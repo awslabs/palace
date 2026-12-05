@@ -933,6 +933,10 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
     Mpi::Print(" Eigenvalue search excludes modes with |Q| < {:.3g}\n",
                iodata.solver.eigenmode.min_q);
     eigen->SetMinQualityFactor(iodata.solver.eigenmode.min_q);
+    if (corrected_eigen)
+    {
+      corrected_eigen->SetMinQualityFactor(iodata.solver.eigenmode.min_q);
+    }
   }
 
   // If desired, use an M-inner product for orthogonalizing the eigenvalue subspace. The

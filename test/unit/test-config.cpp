@@ -1262,6 +1262,78 @@ TEST_CASE("Config refuses a plane wave with the surface-response keys", "[config
   }
 }
 
+TEST_CASE(
+    "Config refuses SynthesisAnchor with a self-consistent surface-response correction",
+    "[config][Serial]")
+{
+  // The anchor modes of adaptive circuit synthesis (#1157) go to the raw reduced model
+  // only: a self-consistent correction (its corrected reduced model) with an anchor is
+  // refused at load, naming the port and the key; the same keys without the correction,
+  // or with the post-processing-only correction (the product path), load.
+  auto MakeConfig = [](const json &correction)
+  {
+    json entry = {{"Index", 1},
+                  {"Attributes", {7}},
+                  {"Type", "MA"},
+                  {"Thickness", 1.0e-9},
+                  {"Permittivity", 4.0}};
+    json port = {{"Index", 1},
+                 {"Attributes", {3}},
+                 {"R", 50.0},
+                 {"L", 1.0e-9},
+                 {"Direction", "+X"},
+                 {"Excitation", true},
+                 {"SynthesisAnchor", true}};
+    json config = {
+        {"Problem", {{"Type", "Driven"}, {"Output", "test_output"}}},
+        {"Model", {{"Mesh", "test.msh"}}},
+        {"Domains", {{"Materials", {{{"Attributes", {1, 2}}}}}}},
+        {"Boundaries",
+         {{"LumpedPort", {port}}, {"Postprocessing", {{"Dielectric", {entry}}}}}},
+        {"Solver",
+         {{"Driven",
+           {{"Samples", {{{"MinFreq", 1.0}, {"MaxFreq", 2.0}, {"FreqStep", 0.5}}}},
+            {"AdaptiveTol", 1.0e-3},
+            {"AdaptiveCircuitSynthesis", true}}}}}};
+    if (!correction.is_null())
+    {
+      config["Solver"]["SurfaceResponseCorrection"] = correction;
+    }
+    return config;
+  };
+  auto Correction = [](const std::string &mode)
+  {
+    json correction = {{"Library", "fabrication-process.json"},
+                       {"TargetInterfaces", {1}},
+                       {"UnmatchedPolicy", "Error"},
+                       {"CorrectionMode", mode}};
+    if (mode != "PostprocessOnly")
+    {
+      correction["Developer"] = true;  // The self-consistent path is parked.
+    }
+    return correction;
+  };
+
+  // The same keys without a correction, and with the post-processing-only correction.
+  CHECK_NOTHROW(IoData(MakeConfig(json()), false));
+  CHECK_NOTHROW(IoData(MakeConfig(Correction("PostprocessOnly")), false));
+
+  // A self-consistent correction (alone or with the post-processing) and an anchor.
+  for (const std::string mode : {"SelfConsistent", "Both"})
+  {
+    CAPTURE(mode);
+    CHECK_THROWS_WITH(
+        IoData(MakeConfig(Correction(mode)), false),
+        Catch::Matchers::ContainsSubstring("\"SynthesisAnchor\" of lumped port 1 is not "
+                                           "supported with a self-consistent "
+                                           "\"SurfaceResponseCorrection\""));
+    // Without the anchor, the self-consistent correction loads.
+    auto config = MakeConfig(Correction(mode));
+    config["Boundaries"]["LumpedPort"][0]["SynthesisAnchor"] = false;
+    CHECK_NOTHROW(IoData(config, false));
+  }
+}
+
 TEST_CASE("Config electrostatic response matrix", "[config][Serial]")
 {
   json config = {{"Problem", {{"Type", "Electrostatic"}, {"Output", "test_output"}}},

@@ -2042,20 +2042,24 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     routine compiled without floating-point contraction (the closest point clamped into the
     triangle's vertex box, the identity in exact arithmetic), used by the grid and by the
     brute force kept as the reference: the two choose the same triangle and value bit for
-    bit. Against the former build, a point where tied triangles meet may take another of
-    them (the former choice depended on how the compiler fused operations).
+    bit. Against the former build, every wall potential may differ by round-off (the former
+    routine was compiled with fused operations and had no clamp) and a point where tied
+    triangles meet may take another of them.
 
   - ONE PASS OVER THE INTERFACES in a run that makes the aggregated surface response matrix
     from prescribed-potential trace sources (`"ResponseMatrix"` and
     `"AggregateResponseMatrix"`, no `"ResponseCorrection"`, every `"Dielectric"` entry with
     `"OwnershipDataFile"`, `"LocalizeEdgeEnergy"` and `"EdgeDistances"`, none with
-    `"SaveLocalEdgeEnergy"`; lane leg-speed, rulings LP-R4, LP-R5): the per-source interface
+    `"SaveLocalEdgeEnergy"`, no frequency-dependent substrate; lane leg-speed, rulings
+    LP-R4, LP-R5): the per-source interface
     pass of the source loop is not run; `surface-Q.csv` and `surface-Q-edge.csv` are still
     written, with the same rows and columns, from the diagonal of the pass after the loop
     (the energy: its total matrix; the edge energies: the loop's own edge windows summed over
-    the amplitudes that pass already holds, made only in such a run).
-    `surface-response-matrix.csv` is unchanged to the bit; the two tables agree with the
-    loop's pass to round-off; every other run is unchanged. No key, no schema change.
+    the amplitudes that pass already holds, made only in such a run). The rows are written
+    after the source loop: a run stopped before the pass after the loop has none.
+    `surface-response-matrix.csv` is unchanged to the bit by this change (with the trace
+    search above, a run with surface traces moves by round-off); the two tables agree with
+    the loop's pass to round-off; every other run is unchanged. No key, no schema change.
 
   - The per-source ownership pass of an interface entry with `OwnershipDataFile`, every
     output unchanged to the bit (package P10d part B; rulings P10D-R1, R8, R9): the
@@ -2165,6 +2169,14 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     [PR 1334](https://github.com/awslabs/palace/pull/1334).
 
 #### Bug Fixes
+
+  - A configuration with `"SynthesisAnchor"` on a lumped port of an adaptive driven sweep with
+    circuit synthesis and a self-consistent `"SurfaceResponseCorrection"` (`"CorrectionMode"`
+    `"SelfConsistent"` or `"Both"`, a parked developer option) is refused at load, naming the
+    port: upstream's anchor modes (#1157) reach the raw reduced model only. With
+    `"PostprocessOnly"` (the default) or without the correction, the run is unchanged. The
+    corrected eigenproblem of a self-consistent run takes the `"MinQ"` search limit (#1205)
+    of the raw solve too. No key, no schema change.
 
   - The four tables that the surface response library's builders turn into the stored
     arrays of a library entry, `surface-response-matrix.csv`, `domain-response-matrix.csv`,
