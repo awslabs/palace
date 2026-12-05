@@ -136,10 +136,13 @@ sha256 only within one platform string (kernel + glibc) and CPU part; the stored
 
 ## Named states and switches
 
-- `CHECK-FLOOR`: the writer's R9 refusal (`store.check_rows`) where the failing reading's own
-  rounding bound, from the digits Palace writes its response matrices with
-  (`store.WRITTEN_DIGITS`), exceeds the bar: the check cannot decide it (a check drive whose
-  energy cancels thousands-fold); nothing stored, as for `CHECK` (ruling P10S-R2).
+- `CHECK-FLOOR`: the writer's R9 refusal (`store.check_rows`) where every failing reading's
+  bound from the digits its inputs were written with exceeds the bar: the served arrays are the
+  limit's combination of the levels, so the bound is the sum over levels of |weight| times the
+  level's own rounding bound (`store.served_floor`), at the digits of that leg's own response
+  table (`store.table_digits`: 13 or 17, no constant); one decidable failure reads `CHECK`.
+  The check cannot decide it (a check drive whose energy cancels thousands-fold); nothing
+  stored, as for `CHECK` (rulings P10S-R2, R4).
 - `CLIPPED-BOX`: a curved section whose box reaches its curvature axis: refused by the store
   by name (P10AE-R23, R25).
 - `WALL`: a section holding a dielectric step the wall section does not serve

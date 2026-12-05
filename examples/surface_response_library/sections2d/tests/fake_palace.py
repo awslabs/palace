@@ -86,6 +86,7 @@ def main(argv):
     e = energies(h, cfg["Solver"]["Order"])
     pots = cfg["Boundaries"]["PrescribedPotential"]
     n, Q1 = len(pots), matrix(pots)
+    digits = int(os.environ.get("FAKE_PALACE_DIGITS", "17"))  # the response table's significant digits
     cols = ["Q_ij (J)", "Q_ij normal (J)", "Q_ij tangential (J)", "Q_total_ij (J)"]
     cols += ["Q_total_ij normal (J)", "Q_total_ij tangential (J)"]
     with open(os.path.join(out, "surface-response-matrix.csv"), "w") as f:
@@ -98,7 +99,7 @@ def main(argv):
                     q = e[d["Type"]] * Q1[i - 1, j - 1]
                     f.write(
                         "%d,1,1.9e-06,%d,%d," % (d["Index"], i, j)
-                        + ",".join(["%.16e" % q] * 6)
+                        + ",".join(["%.*e" % (digits - 1, q)] * 6)
                         + "\n"
                     )
     with open(os.path.join(out, "domain-response-matrix.csv"), "w") as f:

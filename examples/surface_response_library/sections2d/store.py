@@ -699,13 +699,35 @@ def check_rows(A, floor_of=None):
     return ("CHECK-FLOOR" if all(floors) else "CHECK") if floors else None
 
 
-WRITTEN_DIGITS = 13  # Palace's response matrices are written with 13 significant digits (%+.12e)
-
-
-def written_half_unit(x, digits=WRITTEN_DIGITS):
+def written_half_unit(x, digits):
     """h(x): half a unit of the last of digits significant digits of x (0 where x is 0)."""
     x = np.abs(np.asarray(x, float))
     return np.where(x > 0.0, 0.5 * 10.0 ** (np.floor(np.log10(np.where(x > 0.0, x, 1.0))) - digits + 1), 0.0)
+
+
+def table_digits(data, column="Q_total_ij (J)"):
+    """The significant digits a Palace response table (its bytes) is written with: the most
+    mantissa digits of a cell of the column read (13 under %+.12e, 17 under %+.16e): the
+    leg's own file, so the bound is right whatever Palace wrote, without a constant."""
+    rows = data.decode().splitlines()
+    ci = [h.strip() for h in rows[0].split(",")].index(column)
+    m = (r.split(",")[ci].strip().lstrip("+-").lower().split("e")[0].replace(".", "") for r in rows[1:])
+    digits = max((len(x.lstrip("0")) for x in m), default=0)
+    if digits == 0:
+        raise ValueError("DIGITS: the table's column %r holds no nonzero number" % column)
+    return digits
+
+
+def record_digits(read):
+    """served_floor's digits(h_um, leg tag) from a build's records (read(name): the bytes of
+    records/<name>, record_files' names), each level's table read once."""
+    got = {}
+
+    def digits(h, tag):
+        name = "legs/%g/%s/surface-response-matrix.csv" % (h, tag)
+        return got[name] if name in got else got.setdefault(name, table_digits(read(name)))
+
+    return digits
 
 
 def limit_weights(limit, levels):
@@ -838,7 +860,8 @@ def publish(part, target, work, rec, smp, e, state):
         A = entry_arrays(arr, smp, DV.group_order(smp), rec["n_lift"], state == "BUILT")
         cell = (e.get("cell") or {}).get("gate") == "PASS"
         e["npz_sha256"] = write_npz(part, A, state, cell)
-        problem = problem or check_arrays(A, e, floor_reader(arr, rec, smp, e["limit"], lambda h, tag: WRITTEN_DIGITS))
+        digits = record_digits(lambda name: dict(record_files(work, rec))[name])  # read on a failing R9 reading only
+        problem = problem or check_arrays(A, e, floor_reader(arr, rec, smp, e["limit"], digits))
         if e.get("cell") is not None:  # R12 as the reader will give it, in the build's records (never a refusal)
             S0 = [{a: A["%s_s0" % a] for a in ("D", "DC", "DX", "DB", "VC", "VR", "VM", "MR")}] if cell else []
             rec["cell"]["state"] = cellread.cell_state(e["cell"], S0, A.get("EC"), A["C"], e["stamps"]["R_um"])[0]
