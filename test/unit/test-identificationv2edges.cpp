@@ -283,10 +283,12 @@ TEST_CASE("IdentificationV2 edges: a face turning by less than alpha_F is flat",
           "[identificationv2][Serial]")
 {
   // Round 19i's flat test (R19I-R19; P1's owed small commit, item 20): two metal faces on
-  // the edge (0, 0, 0)-(2, 0, 0), one in z = 0, the other turning out of it by about 1e-4
-  // rad (below alpha_F = 2e-4 rad): INTERIOR, far beyond the length tolerance; by 3e-4 rad
-  // two metal half-planes not opposite: UNDECIDED. The same half-plane test is unchanged.
-  for (const double z : {1e-4, -1e-4, 3e-4})
+  // the edge (0, 0, 0)-(2, 0, 0), one in z = 0, the other turning out of it by about z rad:
+  // below alpha_F = 2e-4 rad (1e-4, 1.9e-4 either way) INTERIOR, far beyond the length
+  // tolerance; above it (2.1e-4 either way, 3e-4) two metal half-planes not opposite:
+  // UNDECIDED (alpha_F pinned to 5 %, MINORS-OWED 108). The same half-plane test is
+  // unchanged.
+  for (const double z : {1e-4, -1e-4, 1.9e-4, -1.9e-4, 2.1e-4, -2.1e-4, 3e-4})
   {
     CAPTURE(z);
     BoundaryTriangles t;

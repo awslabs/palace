@@ -17,6 +17,7 @@
 #include <fstream>
 #include <limits>
 #include <numbers>
+#include <optional>
 #include <set>
 #include <span>
 #include <string>
@@ -500,4 +501,50 @@ TEST_CASE("IdentificationV2 statement counts the chords below R / 32",
   CHECK(identv2::StageA(identv2::Guard(MaxAbs(P)), {P, false, true}).short_chords == 2);
   const auto Q = Moved(Poly({{-15 * kR, 0.0}, {15 * kR, 0.0}}, false), kOffX, kOffY);
   CHECK(identv2::StageA(identv2::Guard(MaxAbs(Q)), {Q, false, true}).short_chords == 0);
+}
+
+TEST_CASE("IdentificationV2 statement a loop's short run across the seam keeps its head",
+          "[identificationv2][Serial]")
+{
+  // D:midc (R19I-R7; MINORS-OWED 107): a 10-R square whose corner at the origin is cut by
+  // two chords below R / 32 (from (0, a) by (0.3 a, 0.3 a) to (2 a, 0), a = R / 128), read
+  // from two starts. Started at the cut's middle node, the run crosses the seam with its
+  // midpoint past T: its head (0, a) keeps its place and an arclength below T; started at
+  // the square's next corner, the same run lies inside the loop and its head moves to the
+  // midpoint of the run's end-to-end chord, as on an open chain.
+  const double a = kR / 128, d = 0.3 * a, L = 10 * kR;
+  const std::vector<double> N = {d, d, 2 * a, 0.0, L, 0.0, L, L, 0.0, L, 0.0, a};
+  const auto from = [&N](std::size_t k)
+  {
+    std::vector<double> P;
+    for (std::size_t i = 0; i < 6; i++)
+    {
+      const std::size_t j = (k + i) % 6;
+      P.push_back(kOffX + N[2 * j]), P.push_back(kOffY + N[2 * j + 1]);
+    }
+    return P;
+  };
+  const auto node = [](const identv2::ReadingAtoms &at, double x, double y)
+  {
+    for (std::size_t i = 0; i < at.s.size(); i++)
+    {
+      if (at.P[2 * i] == x && at.P[2 * i + 1] == y)
+      {
+        return std::optional<std::size_t>(i);
+      }
+    }
+    return std::optional<std::size_t>();
+  };
+  const double hx = kOffX + 0.0, hy = kOffY + a, lx = kOffX + 2 * a, ly = kOffY + 0.0;
+  const double mx = 0.5 * (hx + lx), my = 0.5 * (hy + ly);
+  const auto A = identv2::Classify({{{from(0), true, true}}, {}, 0.0}).front().atoms;
+  const auto B = identv2::Classify({{{from(2), true, true}}, {}, 0.0}).front().atoms;
+  REQUIRE((A.short_chords == 2 && B.short_chords == 2));
+  CHECK((A.s.size() == 4 && B.s.size() == 4));
+  const auto head = node(A, hx, hy);
+  REQUIRE(head);
+  CHECK(A.s[*head] < A.T);
+  CHECK(!node(A, mx, my));
+  CHECK(node(B, mx, my));
+  CHECK(!node(B, hx, hy));
 }

@@ -3540,3 +3540,55 @@ TEST_CASE("IdentificationV2 provider an asymmetric compound has one order",
   REQUIRE(plus != std::string::npos);
   CHECK(x.substr(0, plus) != x.substr(plus + 1));
 }
+
+TEST_CASE("IdentificationV2 provider a tie of centre distances keeps the later piece",
+          "[identificationv2][Serial]")
+{
+  // SD (R19I-R25, site prov:773:SDc strict; MINORS-OWED 107): a U of two 90-deg vertices
+  // 10 R apart between 20-R arms at the chip offset: the two members' arm pieces meet
+  // halfway, equally far (5 R) from both members' centres, so the earlier piece is not
+  // taken there: the boundary point reads the later piece's provider, the points 0.5 um to
+  // either side their own pieces'.
+  namespace pl = identv2::polylines;
+  const double R = identv2::kRStatementUm, x0 = pl::kOffX, y0 = pl::kOffY;
+  const std::vector<double> Q = {x0,          y0 - 20 * R, x0,          y0,
+                                 x0 + 10 * R, y0,          x0 + 10 * R, y0 - 20 * R};
+  const auto r = ProvidePoly(Q, false);
+  std::optional<double> x;
+  for (const auto &p0 : r.map.pieces)
+  {
+    for (const auto &p1 : r.map.pieces)
+    {
+      if (p0.prov == 1 && p1.prov == 1 && p0.member != p1.member && p0.b == p1.a)
+      {
+        x = p1.a;
+      }
+    }
+  }
+  REQUIRE(x);
+  const auto o = ReadPoly(r, std::vector<double>{*x - 0.5, *x, *x + 0.5});
+  CHECK(o.prov == std::vector<std::int8_t>{1, 1, 1});
+  CHECK(o.prov_c[1] == o.prov_c[2]);
+  CHECK(o.prov_c[0] != o.prov_c[2]);
+}
+
+TEST_CASE("IdentificationV2 provider appear sources whose reaches touch are one run",
+          "[identificationv2][Serial]")
+{
+  // AP (R19I-R22, exact, no grid; MINORS-OWED 107): two free S-CONC sources (stations at
+  // c_hi, no member) whose reaches r = ell_C + edge touch exactly, x2 - r = x1 + r, form
+  // ONE run: the appear bands are its two banded ends, not four.
+  const double R = identv2::kRStatementUm;
+  identv2::ChainReading rd;
+  auto &at = rd.atoms;
+  const double r = rd.p.ell * R + identv2::kProviderEdgeR * R, x1 = 16.0, x2 = (x1 + r) + r;
+  REQUIRE(x2 - r == x1 + r);
+  at.T = 80.0, at.closed = false, at.st = {x1, x2}, at.C = {rd.p.c_hi, rd.p.c_hi};
+  const identv2::Guard guard(80.0);
+  REQUIRE(identv2::FreeSourcesOf(guard, rd).conc == std::vector<double>{x1, x2});
+  const auto bands =
+      identv2::AppearBands(guard, rd, 0.0, at.T, identv2::StatementArmTable());
+  REQUIRE(bands.size() == 2);
+  CHECK(bands[0][1] == x1 - r);
+  CHECK(bands[1][0] == x2 + r);
+}
