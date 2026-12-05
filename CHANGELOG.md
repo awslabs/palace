@@ -104,6 +104,12 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### Bug Fixes
 
+  - Fixed the wrong results of the x86 containers, for example for adaptive driven sweeps with
+    a frequency-dependent PML: they are built with GCC 14 instead of GCC 15.2, which
+    miscompiles complex arithmetic for targets with FMA
+    ([GCC PR 124802](https://gcc.gnu.org/PR124802)), and the Spack package conflicts with GCC
+    15.1 and 15.2 on x86.
+    [PR 1346](https://github.com/awslabs/palace/pull/1346).
   - Fixed the S-parameters of Floquet ports in `port-floquet-S.csv` for the excitation of a
     wave port with a nonzero `"Offset"`, which lacked the de-embedding factor
     exp(i kₙ d) of the excited wave port: their phase was off by kₙ d, and for a lossy wave
@@ -201,11 +207,13 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### Build system
 
-  - CMake warns about GCC 15.1 and 15.2 (and the snapshots of GCC 16), which miscompile
-    complex arithmetic for targets with FMA, such as `-march=x86-64-v3`, the default of
-    Ubuntu 26.04 on x86, and give for example wrong frequency-dependent PML operators
-    ([GCC PR 124802](https://gcc.gnu.org/PR124802)). Use GCC 14, or 15.3 and later, or add
-    `-fno-tree-slp-vectorize` to `CMAKE_CXX_FLAGS`.
+  - The superbuild and CMake warn about the C, C++, and Fortran compilers with
+    [GCC PR 124802](https://gcc.gnu.org/PR124802), which miscompiles complex arithmetic for
+    x86 targets with FMA, such as `-march=x86-64-v3` (the default of the amd64v3 compiler
+    packages of Ubuntu 26.04) or `-march=native`: GCC 15.1 and 15.2, and the development
+    snapshots before the fix. Use GCC 14, or 15.3 and later, or compile with
+    `-ffp-contract=off`. The LAPACK of the amd64v3 packages of Ubuntu 26.04, compiled with
+    GCC 15.2, has the bug too (in `zlaqr5`), whatever compiles Palace.
     [PR 1346](https://github.com/awslabs/palace/pull/1346).
   - The x86 jobs of the Linux workflow run on Ubuntu 26.04, with GCC 15.3 of Ubuntu 26.10
     until its backport to 26.04 rather than GCC 15.2 or a snapshot of GCC 16, the baseline
