@@ -75,7 +75,12 @@ def compare(entry_a, entry_b):
     if sorted(A[0]) != sorted(A[1]):
         fails.append("arrays: %s against %s" % (sorted(A[0]), sorted(A[1])))
     for name in sorted(set(A[0]) & set(A[1])):
-        bar = digits_bar(name)
+        try:
+            bar = digits_bar(name)
+        except ValueError:  # an array with no bar yet (a version-2 cell array): DIFFERENT by name, never raised
+            found[name] = agree(A[0][name], A[1][name], 0)[1]
+            fails.append("no bar: %s" % name)
+            continue
         ok, found[name] = agree(A[0][name], A[1][name], bar)
         if not ok:
             fails.append("%s: %s" % (name, "not bit for bit" if bar is None else "below %d digits" % bar))

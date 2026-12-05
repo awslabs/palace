@@ -80,7 +80,17 @@ class EqualityTest(unittest.TestCase):
                 self.assertEqual((got["verdict"], got["failures"]), ("DIFFERENT" if fails else "EQUAL", fails))
         self.assertEqual(EQ.digits_bar("Q_s0_SA"), 10)
         with self.assertRaises(ValueError):
-            EQ.digits_bar("EC")  # an array the design names no bar for (a version-2 cell array) is refused
+            EQ.digits_bar("planted_s0")  # an array the check knows no bar for
+
+    def test_an_array_with_no_bar_reads_different_by_its_name_never_raises(self):  # review MINOR-5
+        pair = [self.other(), self.other(platform="Linux-0.0-planted-aarch64-with-glibc0.0")]
+        for d in pair:
+            with np.load(os.path.join(d, "entry.npz")) as z:
+                A = {k: z[k] for k in z.files}
+            np.savez(os.path.join(d, "entry.npz"), planted_s0=np.ones(3), **A)
+        got = EQ.compare(*pair)
+        self.assertEqual((got["verdict"], got["failures"], got["digits"]["planted_s0"]),
+                         ("DIFFERENT", ["no bar: planted_s0"], float("inf")))
 
 
 if __name__ == "__main__":
