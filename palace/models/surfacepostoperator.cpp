@@ -19,6 +19,7 @@
 #include <utility>
 #include "fem/gridfunction.hpp"
 #include "fem/integrator.hpp"
+#include "fem/interfacegram.hpp"
 #include "linalg/vector.hpp"
 #include "models/materialoperator.hpp"
 #include "models/strattonchu.hpp"
@@ -3693,11 +3694,14 @@ SurfacePostOperator::GetInterfaceElectricFieldEnergyMatricesImpl(
 
   std::vector<std::unique_ptr<InterfaceDielectricCoefficient<Type>>> evaluators;
   evaluators.reserve(E.size());
+  // The N coefficients evaluate at the same samples: they share the elements' shapes.
+  ElementVectorShapeCache vector_shapes;
   for (std::size_t i = 0; i < E.size(); i++)
   {
     evaluators.push_back(std::make_unique<InterfaceDielectricCoefficient<Type>>(
         *E[i], mat_op, data.t, data.epsilon, &data.sum_sides_marker,
         data.flux_recovery ? D[i] : nullptr));
+    evaluators.back()->SetVectorShapeCache(&vector_shapes);
   }
 
   std::vector<double> weights, distances, amplitudes;
@@ -3804,8 +3808,9 @@ SurfacePostOperator::GetInterfaceElectricFieldEnergyMatricesImpl(
         }
       }
     }
-    mfem::AddMult_a_AAt(1.0, normal_samples, normal);
-    mfem::AddMult_a_AAt(1.0, tangential_samples, tangential);
+    // MFEM's AddMult_a_AAt(1.0, ...) bit for bit, reading the samples contiguously.
+    AddMultAAtByColumns(normal_samples, normal);
+    AddMultAAtByColumns(tangential_samples, tangential);
   };
   auto Reduce = [&](mfem::DenseMatrix &matrix)
   {

@@ -1659,6 +1659,15 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### Performance Improvements
 
+  - THE BATCHED INTERFACE GRAM after the source loop (the interface response matrices of
+    the N sources; lane leg-speed, ruling LP-R7): the vector shapes of an element at a
+    sample are computed once for the N sources' fields (a cache shared by their N
+    coefficients for one pass) and the products are formed by rank-one updates over the
+    samples in ascending order, which read the sample matrices contiguously. Every
+    amplitude and every matrix entry is equal bit for bit to the former build's (the same
+    MFEM calls on the same data; the same products added to the same sums in the same
+    order); the unit tests compare both forms by memcmp on a mesh of the tree.
+
   - THE TRACE SEARCH of a prescribed-potential surface trace (`"DataFile"` with triangle
     rows; lane leg-speed, ruling LP-R4): the potential at a wall point is still the one of
     the trace triangle at the smallest computed distance, the lowest triangle index among
