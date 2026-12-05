@@ -17,7 +17,8 @@ The problems are the station file's (stations.read, read_record, fold under the 
 process); PLAN.json is the section plan's result (plan.plan) as JSON: its 'reps' [{sha, rank,
 seed}] are read (a seed is built: no row). The list is written as <out>.partial and renamed;
 equal inputs give equal bytes: its sha256 is what the run harness's plan records as the
-list's list_sha256. A representative the fold does not hold, or one with no station record,
+list's list_sha256; the OK line names the plan file read by its sha256 (plan_sha256: the one
+sections2d.planfile printed). A representative the fold does not hold, or one with no station record,
 refuses the list (REFUSED-INPUT): nothing is written.
 
 usage: python -m sections2d.buildlist --stations DIR --record DIR --plan PLAN.json --out SECTIONS.tsv
@@ -152,7 +153,9 @@ def main(argv=None):
         print("BUILDLIST REFUSED-INPUT (%s)" % err)
         return 2
     sha = write(a.out, listed)
-    print("BUILDLIST OK %s rows=%d list_sha256=%s" % (a.out, len(listed), sha))
+    with open(a.plan, "rb") as f:  # the plan file read, by its sha256 (P10S-R3: sections2d.planfile prints it)
+        plan_sha = hashlib.sha256(f.read()).hexdigest()
+    print("BUILDLIST OK %s rows=%d list_sha256=%s plan_sha256=%s" % (a.out, len(listed), sha, plan_sha))
     return 0
 
 

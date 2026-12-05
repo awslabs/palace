@@ -907,7 +907,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
   - THE SECTIONS BUILDER AT SCALE (design sec-scale 3, B1-B7; ruling SS-R5 (2)): `python -m
     sections2d.buildlist` writes the sections' build list (one row a plan representative in rank
-    order, 17 columns, `sample` `-` on every row, the SMPs beside it); `python -m
+    order, 17 columns, `sample` `-` on every row, the SMPs beside it) from the plan file that
+    `python -m sections2d.planfile` writes from a chip's station file and record (ruling P10S-R3:
+    the fold, one `plan.plan` call; the list's OK line names it by its sha256); `python -m
     sections2d.node_build ROW.json` claims, builds, writes and releases one row, safe side by side
     on one store, its last line `ENTRY <word> ...` and return code 0 | 1 | 2 | 3; a run in which
     Palace never wrote its record, whatever the launcher's return code, is the vehicle's cause

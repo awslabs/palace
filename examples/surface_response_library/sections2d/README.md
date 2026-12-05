@@ -28,6 +28,7 @@ these files.
 | `cover_ref.py` | the section cover of record, ported (K4 in 2D, round 13's greedy) |
 | `plan.py` | the library's build plan: a bounded cover of built representatives; the run-time choice |
 | `buildlist.py` | the sections' build list: one row a plan representative in rank order, the SMPs beside it (B1) |
+| `planfile.py` | the chip's section plan file (PLAN.json) from its station file and record: the fold, one `plan.plan` call (P10S-R3) |
 | `node_build.py` | the node command of one row: claim, build, write, release; its last line and return code (B2, B7) |
 | `equality.py` | the equality check of a section across hosts: the meshes on one platform, the arrays at their digits (B6) |
 
@@ -110,8 +111,11 @@ SECTIONS.tsv` writes one TAB-separated row a plan representative to build, in pl
 order (`buildlist.COLUMNS`, 17 columns; `sample` is `-` on every row: a section's p - 1,
 p + 1 and thin legs are its standard recipe), each SMP beside the list as
 `smp/<sha>.smp.json`; PLAN.json is `plan.plan`'s result as JSON (its `reps` are read; a seed
-has no row). Equal inputs give equal bytes; the command prints the list's sha256. A run
-harness builds one row on a node by
+has no row), written from the chip's station file and record by `python -m sections2d.planfile
+--stations DIR --record DIR --out PLAN.json [--nproc N]` (ruling P10S-R3: the list's own fold,
+one `plan.plan` call at t - t / 8, no seeds; equal inputs give equal bytes; it prints the
+file's sha256). Equal inputs give equal lists; the command prints the list's sha256 and the
+plan file's (`plan_sha256`). A run harness builds one row on a node by
 
 ```
 python -m sections2d.node_build ROW.json --store S --work W --launcher L --palace P \
@@ -125,10 +129,11 @@ passes (paladin's within a slot), every `PBS_*` variable unset first; the form, 
 the host's CPU part are recorded beside the binary. Its last line is `ENTRY <STORED|NOT-BUILT|
 REFUSED-EXISTS|REFUSED-INPUT|NOT-RUN> <name|-> <npz sha256|-> [(why)]`, its return code 0 | 1
 | 2 (both refusals) | 3; W is removed after STORED or NOT-BUILT, kept after REFUSED-* or
-NOT-RUN. NOT-RUN is THE VEHICLE'S CAUSE `LAUNCH` (not a NOT BUILT cause): a Palace run that
-ended with a code other than 0 having written no `palace.json`, or a launcher that did not
-start; nothing is stored and the harness makes the section again. The kind's trace tool is
-`python -m sections2d.store traces ENTRY OUTDIR` (`TRACES-OK` | `REFUSED-INPUT`), its
+NOT-RUN. NOT-RUN is THE VEHICLE'S CAUSE `LAUNCH` (not a NOT BUILT cause): a run in which
+Palace never wrote its `palace.json`, whatever the launcher's return code (ruling P10S-R4), or
+a launcher that did not start; nothing is stored and the harness makes the section again. The
+kind's trace tool is `python -m sections2d.store traces ENTRY OUTDIR` (`TRACES-OK` |
+`REFUSED-INPUT`; an entry.npz that is not its `npz_sha256` is `NPZ-SHA`), its
 manifest compared with the entry's `proof.trace_manifest`, a curved section placed as built.
 Two builds of one SMP are compared by `equality.compare(entry_a, entry_b)`: each leg's mesh
 sha256 only within one platform string (kernel + glibc) and CPU part; the stored arrays always
