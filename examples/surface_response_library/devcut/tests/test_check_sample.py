@@ -156,7 +156,7 @@ class TheSecondMeshStep(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
-    def mesh(self, name, levels="cr2,cr4", first=None, third=(), differ=False):
+    def mesh(self, name, levels="cr2,cr4", first=None, third=(), differ=False, absent=False):
         """(exit code, the printed words, the check levels the build was given, MODEL_DIR) of the second mesh step."""
         model, calls = os.path.join(self.tmp, name), []
 
@@ -164,6 +164,8 @@ class TheSecondMeshStep(unittest.TestCase):
             calls.append(check_level)
             meshes = dict(MESHES, **{"thick-cr4.msh2": ["%064x" % 3, 30]})
             meshes.update({"thick-cr2.msh2": ["%064x" % 9, 20]} if differ else {})
+            if absent:
+                meshes.pop("thick-cr2.msh2")
             rec = {"built": True, "cause": None, "levels_asked": list(lv), "meshes": meshes, "base": {"final_tag": "base"},
                    "levels": [level("cr2", []), build.level_state(level("cr4", list(third)), False, check_level)]}
             se.dump(os.path.join(m, "build.json"), rec)
@@ -194,6 +196,12 @@ class TheSecondMeshStep(unittest.TestCase):
         self.assertEqual((rc, out[:2]), (2, ["MESH", "REFUSED"]))
         self.assertIn("CHECK-SAMPLE-MESH", " ".join(out))
         self.assertEqual(entry.load(os.path.join(m, "build.json"))["check_sample"]["meshes_differ"], ["thick-cr2.msh2"])
+
+    def test_a_first_build_mesh_absent_from_the_second_build_is_refused_and_recorded(self):   # P10BC-R117 MINOR-7
+        rc, out, _, m = self.mesh("absent", absent=True)
+        self.assertEqual((rc, out[:2], "CHECK-SAMPLE-MESH" in " ".join(out)), (2, ["MESH", "REFUSED"], True))
+        cs = entry.load(os.path.join(m, "build.json"))["check_sample"]
+        self.assertEqual((cs["meshes_differ"], cs["meshes_equal"]), (["thick-cr2.msh2"], ["thick-base.msh2"]))
 
     def test_the_sample_the_levels_and_the_problem_are_read_before_anything_is_cut(self):
         other = os.path.join(self.tmp, "other")

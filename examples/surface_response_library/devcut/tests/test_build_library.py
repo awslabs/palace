@@ -140,6 +140,17 @@ class BuildLibrary(unittest.TestCase):
                               os.path.join(self.tmp, "store", "3d", "x", "b0001"))
         self.assertFalse(os.path.exists(os.path.join(self.tmp, "store")))
 
+    def test_a_model_without_its_recipe_record_is_refused_at_plan(self):   # P10BC-R117 MINOR-7
+        mdir, prob, _ = se.write_model(self.tmp, staged=False)
+        self.assertEqual(run(["traces", "--model", mdir])[0], 0)
+        b = entry.load(os.path.join(mdir, "build.json"))
+        for k, drop in enumerate((lambda r: r["recipe"].pop("recipe_version"), lambda r: r.pop("recipe"))):
+            drop(b)
+            se.dump(os.path.join(mdir, "build.json"), b)
+            rc, out = run(["plan", "--model", mdir, "--problem", prob, "--prefix", "m%d" % k])
+            self.assertEqual((rc, "RECIPE: the model's meshes are None" in " ".join(out)), (2, True))
+        self.assertFalse(os.path.exists(os.path.join(mdir, "build-list.tsv")))
+
     def test_the_device_step_saves_what_the_cut_reads(self):
         mesh, cfg, out = (os.path.join(self.tmp, n) for n in ("device.msh", "config.json", "dev.npz"))
         se.dump(cfg, synth_mesh.write(mesh))
