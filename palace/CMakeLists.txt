@@ -186,16 +186,16 @@ endif()
 # Add extra CMake modules
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_SOURCE_DIR}/cmake")
 
-# Work around known bugs of the C++ compiler (the superbuild adds the flags to
-# CMAKE_CXX_FLAGS)
-include(CompilerWorkarounds)
-get_compiler_workaround_flags(CXX PALACE_CXX_WORKAROUND_FLAGS)
-foreach(FLAG IN LISTS PALACE_CXX_WORKAROUND_FLAGS)
-  if(NOT " ${CMAKE_CXX_FLAGS} " MATCHES " ${FLAG} ")
-    message(STATUS "Compiling with ${FLAG} to work around a known bug of the C++ compiler")
-    add_compile_options($<$<COMPILE_LANGUAGE:CXX>:${FLAG}>)
-  endif()
-endforeach()
+# GCC 15.1 and 15.2 (and the snapshots of GCC 16) miscompile complex arithmetic in the SLP
+# vectorizer, for example with -march=x86-64-v3, the default of Ubuntu 26.04 on x86 (GCC PR
+# 124802, fixed in GCC 15.3 and 16.1).
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND
+   CMAKE_CXX_COMPILER_VERSION MATCHES "^(15\\.[0-2]|16\\.0)\\." AND
+   NOT CMAKE_CXX_FLAGS MATCHES "-fno-tree-slp-vectorize")
+  message(WARNING "GCC ${CMAKE_CXX_COMPILER_VERSION} can miscompile complex arithmetic "
+    "(https://gcc.gnu.org/PR124802): use GCC 14 or 15.3 and later, or add "
+    "-fno-tree-slp-vectorize to CMAKE_CXX_FLAGS")
+endif()
 
 # Find MPI
 find_package(MPI REQUIRED)
