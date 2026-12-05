@@ -164,7 +164,7 @@ def thresholds():
             station("T-rate-at-GAMMA_MAX", flags=W, traces=[rim(NEAR, BOX)], rates=[[SM.GAMMA_MAX, 0.0, 0.0, 0.0]]),
             station("T-rate-above-GAMMA_MAX", flags=W, traces=[rim(NEAR, BOX)], rates=[[up, 0.0, 0.0, 0.0]]),
             station("T-floor-at-q", flags=W, traces=[rim(NEAR, -h0), (NEAR, h0, BOX, h0 + q, 1)]),
-            station("T-far-end-at-q", flags=W, traces=[rim(NEAR, q)]),
+            station("T-far-end-at-q", flags=W, traces=[(NEAR, 0.5 * q, NEAR, -q, 1), floor(NEAR, q)]),
             station("T-interval-of-one-quantum", metal=station("")["metal"] + [(1, 0.0, q, 3, OTHER)], h=2.0),
             station("T-facing-at-a", metal=facing, h=g),
             station("T-facing-below-a", metal=facing, h=SM.qz(g - q)),

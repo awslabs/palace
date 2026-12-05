@@ -986,8 +986,11 @@ TEST_CASE("IdentificationV2 keys THE PROBLEMS: the thresholds of a probe, a piec
   REQUIRE(ProblemOf(cp, in, b) == ProblemCause::kFormed);
   CHECK(b.lab.size() == a.lab.size() + 1);
   // A window's moment isotropic at 2 r <= 1e-6 |w2|: a triangle at 2 r / |w2| = 3e-6 has
-  // the frames of an anisotropic one (2e-4); frames equal after rounding to 1e-9 dropped:
-  // two isotropic parallelograms whose sides lean 3e-9 and 3e-7 off the axes have as many.
+  // the frames of an anisotropic one (2e-4). An isotropic parallelogram (sides leaning 3e-9
+  // off the axes): its principal axis (45 deg) and each fresh side's direction (0 deg, 90
+  // deg
+  // - 3e-9; the other two parallel to them), four frames each. (The frames' rounding to
+  // 1e-9 never merges two fresh axes: they lie 4.5e-5 rad apart at least.)
   const auto triangle = [](double d)
   {
     return std::vector<std::array<double, 2>>{
@@ -1001,5 +1004,6 @@ TEST_CASE("IdentificationV2 keys THE PROBLEMS: the thresholds of a probe, a piec
     return std::vector<std::array<double, 2>>{
         {-1 - s, -1.0}, {1 - s, -1.0}, {1 + s, 1.0}, {-1 + s, 1.0}, {-1 - s, -1.0}};
   };
-  CHECK(WindowReadings(leaning(3e-9)) == WindowReadings(leaning(3e-7)));
+  CHECK(WindowReadings(leaning(3e-9)) == 12);
+  CHECK(WindowReadings(leaning(3e-7)) == 12);
 }
