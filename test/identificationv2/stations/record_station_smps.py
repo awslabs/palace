@@ -10,7 +10,11 @@ _member, raw_reading; smp.py canonical, dumps, sha), never typed. The product's 
 (identificationv2stationsmp.cpp StationSmpOf) reads the same files in the C++ default stream
 (test-identificationv2stationsmp.cpp) and the builders' suite reads them too
 (sections2d/tests/test_station_smp_fixture.py). The product's claim flag STATION-CHECK stands
-where check() would refuse (REFUSED by st.bad): the fold's first word, in its place (P6-R83).
+where check() would refuse (REFUSED by st.bad): the fold's first word, in its place (P6-R83); a
+frame check()'s frame_tests refuse is FRAME-NZ, next (P6-R87). Every word and member is planted
+twice: walked as planted (n_z = +e_z) and walked the other way (u reversed, n_z = -e_z, every
+height negated: the section read by the side times the sign of n_z, P6-R87), with equal words
+and bytes; a left-handed and a tilted frame are refused FRAME-NZ.
 
     python test/identificationv2/stations/record_station_smps.py [--check]
 """
@@ -38,18 +42,35 @@ NAN = float("nan")
 FIELDS = {  # the StationList fields the twin reads, with the product's dtypes (identificationv2p3btypes.hpp)
     "claim": "<i4", "chain": "<i4", "s": "<f8", "s_lo": "<f8", "s_hi": "<f8", "sub_stretch": "<i4", "kap": "<f8",
     "kR": "<f8", "m_off": "<i8", "m_sheet": "|u1", "m_x_lo": "<f8", "m_x_hi": "<f8", "m_conductor": "<i4",
-    "m_relation": "|u1", "h_facing": "<f8", "w_off": "<i8", "w_seg": "<f8", "w_side": "|i1", "flags": "|u1"}
+    "m_relation": "|u1", "h_facing": "<f8", "w_off": "<i8", "w_seg": "<f8", "w_side": "|i1", "flags": "|u1",
+    "u": "<f8", "n_m": "<f8", "n_z": "<f8"}
+TURN = 1e-3  # a tilted frame: turned about u by this angle (rad)
+FRAMES = {  # (u, n_m, n_z): walked as planted, walked the other way, left-handed, tilted (right-handed)
+    "up": ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)),
+    "down": ((-1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, -1.0)),
+    "left-handed": ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, -1.0)),
+    "tilted": ((1.0, 0.0, 0.0), (0.0, math.cos(TURN), math.sin(TURN)), (0.0, -math.sin(TURN), math.cos(TURN)))}
 OWN, OTHER = 1, 2  # the relations SAME and OTHER
 
 
 def station(name, metal=((0, 0.0, 3.0, 1, OWN), (0, -4.0, -0.5, 2, OTHER)), h=NAN, traces=(), rates=None,
-            kap=0.01, kR=0.019, length=0.002, flags=0, check=False, side=-1):
+            kap=0.01, kR=0.019, length=0.002, flags=0, check=False, side=-1, frame="up"):
     """one planted station: metal (sheet, x_lo, x_hi, conductor, relation), the facing height h, the traces
     (x0, h0, x1, h1, w_side), each trace's four rates (default 0.0), kap, kR, the cell's length (um), the flags,
-    the claim's STATION-CHECK and the substrate side of its sheet."""
+    the claim's STATION-CHECK, the substrate side of its sheet and its frame (FRAMES)."""
     rates = [[0.0] * 4 for _ in traces] if rates is None else rates
     return dict(name=name, metal=list(metal), h=h, traces=list(traces), rates=rates, kap=kap, kR=kR,
-                length=length, flags=flags, check=check, side=side)
+                length=length, flags=flags, check=check, side=side, frame=frame)
+
+
+def walked_back(c):
+    """station c walked the other way: u reversed (n_z = u x n_m = -e_z), every height along n_z negated, the
+    rates of the ends along n_m negated (s runs the other way; a height's rate keeps its sign)."""
+    def neg(x):
+        return x if math.isnan(x) else -x
+    traces = [(x0, neg(h0), x1, neg(h1), sd) for x0, h0, x1, h1, sd in c["traces"]]
+    rates = [[neg(r[0]), r[1], neg(r[2]), r[3]] for r in c["rates"]]
+    return dict(c, name="down:" + c["name"], h=neg(c["h"]), traces=traces, rates=rates, frame="down")
 
 
 def rim(x, depth, side=1, sheet_y=0.0, into=-1.0):
@@ -118,6 +139,10 @@ def cases():
                     side=0),
             station("pair-substrate_side-h_facing-member", side=0, h=-1.0),
             station("pair-h_facing-content", h=-1.0, metal=TOUCH)]
+    out += [walked_back(c) for c in out[:28]]  # every member form and every word, walked the other way
+    out += [station("FRAME-NZ-left-handed", frame="left-handed"), station("FRAME-NZ-tilted", frame="tilted"),
+            station("pair-STATION-CHECK-FRAME-NZ", check=True, frame="tilted"),
+            station("pair-FRAME-NZ-NOT-SECTION", frame="left-handed", kap=NAN, kR=NAN)]
     return out
 
 
@@ -131,6 +156,8 @@ def lists(cs):
         s = 1.0 + k
         a["s"].append(s), a["s_lo"].append(s - c["length"] / 2), a["s_hi"].append(s + c["length"] / 2)
         a["kap"].append(c["kap"]), a["kR"].append(c["kR"]), a["h_facing"].append(c["h"]), a["flags"].append(c["flags"])
+        for f, v in zip(("u", "n_m", "n_z"), FRAMES[c["frame"]]):
+            a[f].append(list(v))
         for sheet, x0, x1, cond, rel in c["metal"]:
             a["m_sheet"].append(sheet), a["m_x_lo"].append(x0), a["m_x_hi"].append(x1)
             a["m_conductor"].append(cond), a["m_relation"].append(rel)
@@ -143,6 +170,8 @@ def lists(cs):
         cflags.append(8 if c["check"] else 0), sides.append(c["side"])
     arrays = {f: np.array(v, dtype=FIELDS[f]) for f, v in a.items()}
     arrays["w_seg"] = arrays["w_seg"].reshape(-1, 4)
+    for f in ("u", "n_m", "n_z"):
+        arrays[f] = arrays[f].reshape(-1, 3)
     sub = {"r_off": np.array(r_off, "<i8"), "rate": np.array(rate, "<f8")}
     return arrays, sub, np.array(cflags, "|u1"), np.array(sides, "|i1")
 
@@ -150,11 +179,16 @@ def lists(cs):
 def words(arrays, sub, cflags, sides):
     """per station main's fold loop (stations.py fold: _skip, then _member; a StationRefused or an SMPError is
     REFUSED by its field): its word ('' a member), weight (1-pm quanta) and SMP bytes (smp.dumps) and sha
-    (smp.sha). check()'s REFUSED (st.bad) stands for the claim's STATION-CHECK. The counts are asserted equal to
-    stations.fold's own on the same list."""
+    (smp.sha). check()'s REFUSED (st.bad) stands for the claim's STATION-CHECK, else for a frame frame_tests
+    refuses (FRAME-NZ). The counts are asserted equal to stations.fold's own on the same list."""
+    flagged = (cflags[arrays["claim"]] & 8) != 0
+    frame_bad = np.zeros(len(flagged), bool)
+    for _, _, bad in ST.frame_tests(arrays):
+        frame_bad |= bad
+
     def stations():
         st = ST.Stations(ST.SCHEMA_P3B, {"R": R}, dict(arrays, substrate_side=sides), sub=sub)
-        st.bad[:] = (cflags[arrays["claim"]] & 8) != 0
+        st.bad[:] = flagged | frame_bad
         return st
     st, out = stations(), []
     wq = st.weight_quanta()
@@ -166,13 +200,13 @@ def words(arrays, sub, cflags, sides):
                 m, h = ST._member(st, k, PROCESS, {})
         except (ST.StationRefused, SM.SMPError) as e:
             why = "REFUSED:" + getattr(e, "field", "content")
-        why = "STATION-CHECK" if why == "REFUSED" else why
+        why = ("STATION-CHECK" if flagged[k] else "FRAME-NZ") if why == "REFUSED" else why
         out.append(dict(cause=why or "", weight_pm=int(wq[k]), bytes=SM.dumps(m) if m else "",
-                        sha256=SM.sha(m) if m else ""))
+                        sha256=SM.sha(m) if m else "", effective_side=ST.effective_side(st, k) if m else 0))
     f = ST.fold(stations(), PROCESS)
     got = {}
     for o in out:
-        key = "REFUSED" if o["cause"].startswith("REFUSED:") or o["cause"] == "STATION-CHECK" else o["cause"]
+        key = "REFUSED" if o["cause"].startswith("REFUSED:") or o["cause"] in ("STATION-CHECK", "FRAME-NZ") else o["cause"]
         if key:
             got[key] = got.get(key, 0) + 1
     assert got == {k: v[0] for k, v in f["skipped"].items()}, (got, f["skipped"])
@@ -195,10 +229,15 @@ def files():
     out.update({"SubStretches.%s.npy" % f: npy(v) for f, v in sub.items()})
     out["ClaimSet.flags.npy"], out["StationRecord.substrate_side.npy"] = npy(cflags), npy(sides)
     rows = [dict(name=c["name"], **w) for c, w in zip(cs, words(arrays, sub, cflags, sides))]
+    by = {r["name"]: r for r in rows}
+    for r in rows:  # walked the other way: the word and the bytes of the station as planted (P6-R87)
+        if r["name"].startswith("down:"):
+            up = by[r["name"][5:]]
+            assert (r["cause"], r["bytes"], r["weight_pm"]) == (up["cause"], up["bytes"], up["weight_pm"]), r["name"]
     doc = {"schema": "p6a-station-smp-fixture-1", "R_header": R, "length_scale": 1.0, "unit_m": 1e-6,
            "process": PROCESS, "stations": rows}
     out["expected.json"] = (json.dumps(doc, indent=1, sort_keys=True) + "\n").encode()
-    man = ["# THE SHARED STATION FIXTURE (P6 lane P6a, commit a1; P6-R76 Q1, P6-R83): "
+    man = ["# THE SHARED STATION FIXTURE (P6 lane P6a, commit a1; P6-R76 Q1, P6-R83, P6-R87): "
            "test/identificationv2/stations/record_station_smps.py with main's sections2d stations.py and smp.py; "
            "synthetic, no chip data; re-made byte for byte by --check", "# file\tbytes\tsha256"]
     man += ["%s\t%d\t%s" % (n, len(b), hashlib.sha256(b).hexdigest()) for n, b in sorted(out.items())]

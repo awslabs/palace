@@ -392,20 +392,35 @@ class TestStations(unittest.TestCase):
             self.assertEqual(f["refused"][field]["why"], "a value not finite")
             self.assertNotIn("NOT-SECTION", f["skipped"])
 
-    def test_a_frame_whose_n_z_is_not_up_is_refused_frame_nz(self):
-        """12.9 measures h along n_z = u x n_m, which erratum E1 allows to be -e_z; the one
-        mirror reads the record's side alone, so a consistent frame with n_z = -e_z is
-        refused by name (FRAME-NZ, counted) until a producer writes one (the general form,
-        the mirror by the side times the sign of n_z, is named, not served)."""
+    def test_a_frame_whose_n_z_is_down_is_read_by_the_frame_s_sign(self):
+        """12.9 measures h along n_z = u x n_m, which erratum E1 makes -e_z on a chain
+        walked metal-right: the section is read by the effective side (the record's side
+        times the sign of n_z, P6-R87), so a station walked the other way (u reversed, every
+        height negated) folds as it does walked the right way; a right-handed
+        frame whose n_z is not vertical is refused by name (FRAME-NZ, counted)."""
+        lists = synth()
+        with tempfile.TemporaryDirectory() as tmp:
+            f0 = ST.fold(stations(tmp, lists), PROCESS)
+        S = lists["StationList"]
+        for k in (3, 5):  # a member facing a sheet at 4.8, a wall station with one trace
+            for name in ("u", "n_z", "h_facing"):
+                S[name][k] = -S[name][k]
+            S["w_seg"][S["w_off"][k] : S["w_off"][k + 1], 1::2] *= -1.0
+        with tempfile.TemporaryDirectory() as tmp:
+            f1 = ST.fold(stations(tmp, lists), PROCESS)
+        self.assertEqual(f1["refused"], {})
+        self.assertGreaterEqual(f0["problem_of"][3], 0)
+        self.assertEqual(f1["problem_of"].tolist(), f0["problem_of"].tolist())
+        self.assertEqual((f1["shas"], f1["skipped"]), (f0["shas"], f0["skipped"]))
 
-        def down(S, B):
-            S["n_m"][1], S["n_z"][1] = [0.0, -1.0, 0.0], [0.0, 0.0, -1.0]
+        def tilted(S, B):  # turned by 1e-3 about u: right-handed, n_z not vertical
+            c, s = np.cos(1e-3), np.sin(1e-3)
+            S["n_m"][1], S["n_z"][1] = [0.0, c, s], [0.0, -s, c]
 
-        f = self.plant("n_z", down)
+        f = self.plant("n_z", tilted)
         self.assertEqual(f["refused"]["n_z"]["stations"], 1)
         self.assertTrue(f["refused"]["n_z"]["why"].startswith("FRAME-NZ"))
-        self.assertEqual(f["skipped"]["REFUSED"], [1, 200000])
-        self.assertEqual(f["problem_of"].tolist(), [0, -1, 0, 1, 1, -1])
+        self.assertEqual(f["skipped"]["REFUSED"][0], 1)
 
     def test_the_rule_check_takes_off_the_stored_ends_rounding(self):
         """G4 (the producer's own check, 11.9): a cell of 8 ulp at s = 2 um is read at a v

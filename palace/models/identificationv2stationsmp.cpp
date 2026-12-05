@@ -110,9 +110,17 @@ std::pair<std::vector<Interval>, std::vector<bool>> FileSheet(const StationSmpIn
   return out;
 }
 
+// stations.py effective_side (P6-R87): the own substrate's side along station k's n_z, the
+// record's side times the sign of n_z . e_z (n_z is +e_z or -e_z: FrameServed); +1 read
+// mirrored.
+int EffectiveSide(const StationList &S, std::size_t k, int substrate_side)
+{
+  return S.n_z[k][2] > 0.0 ? substrate_side : -substrate_side;
+}
+
 // stations.py canonical_heights: THE ONE MIRROR (the own substrate at h < 0): the facing
-// sheet's height (facing false: h_facing NaN) and the traces (x0, h0, x1, h1), a station of
-// substrate side +1 read mirrored (h -> -h).
+// sheet's height (facing false: h_facing NaN) and the traces (x0, h0, x1, h1), heights
+// along n_z, a station of effective side +1 read mirrored (h -> -h).
 struct Heights
 {
   bool facing = false;
@@ -126,7 +134,7 @@ Heights CanonicalHeights(const StationSmpInputs &in, std::size_t k, int substrat
     throw Refused{"substrate_side"};  // SHEET-SIDE: no own substrate side
   }
   const StationList &S = *in.stations;
-  const double sgn = static_cast<double>(-substrate_side);
+  const double sgn = static_cast<double>(-EffectiveSide(S, k, substrate_side));
   const double h = FileLength(S.h_facing[k], in);
   Heights out;
   out.facing = !std::isnan(h);
@@ -550,8 +558,38 @@ json MemberSmp(const StationSmpInputs &in, std::size_t k, int substrate_side)
   return smp;
 }
 
+// stations.py frame_tests (check()'s tests of the frame, P6-R87): u, n_m, n_z of unit
+// length, n_m orthogonal to u, n_z = u x n_m (a left-handed frame fails it), each within
+// TAU; n_z +e_z or -e_z componentwise within TAU. numpy's operations in its order
+// (np.linalg.norm and the dot: the terms summed left to right; np.cross: a1 b2 - a2 b1, a2
+// b0 - a0 b2, a0 b1 - a1 b0); a NaN fails (the Python refuses it 'a value not finite'
+// first).
+constexpr double kStationFrameTau = 1e-9;  // stations.py TAU (relative)
+bool FrameServed(const StationList &S, std::size_t k)
+{
+  const auto &u = S.u[k], &m = S.n_m[k], &z = S.n_z[k];
+  const auto unit = [](const std::array<double, 3> &v)
+  {
+    return std::abs(std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]) - 1.0) <=
+           kStationFrameTau;
+  };
+  const std::array<double, 3> c = {u[1] * m[2] - u[2] * m[1], u[2] * m[0] - u[0] * m[2],
+                                   u[0] * m[1] - u[1] * m[0]};
+  bool up = true, down = true, cross = true;
+  for (std::size_t i = 0; i < 3; i++)
+  {
+    const double e = (i == 2) ? 1.0 : 0.0;
+    up = up && std::abs(z[i] - e) <= kStationFrameTau;
+    down = down && std::abs(z[i] + e) <= kStationFrameTau;
+    cross = cross && std::abs(c[i] - z[i]) <= kStationFrameTau;
+  }
+  const double dot = u[0] * m[0] + u[1] * m[1] + u[2] * m[2];
+  return unit(u) && unit(m) && unit(z) && std::abs(dot) <= kStationFrameTau && cross &&
+         (up || down);
+}
+
 // The fold's skip rules (stations.py _skip under 'p3b-stations-1'), the claim's
-// STATION-CHECK first; empty: a member.
+// STATION-CHECK first, then check()'s frame tests (FRAME-NZ); empty: a member.
 std::string SkipCause(const StationSmpInputs &in, std::size_t k, int substrate_side,
                       double weight)
 {
@@ -559,6 +597,10 @@ std::string SkipCause(const StationSmpInputs &in, std::size_t k, int substrate_s
   if (in.claim_flags[static_cast<std::size_t>(S.claim[k])] & kClaimStationCheck)
   {
     return "STATION-CHECK";
+  }
+  if (!FrameServed(S, k))
+  {
+    return "FRAME-NZ";
   }
   if (std::isnan(FileKap(S.kap[k], in)) && std::isnan(S.kR[k]))
   {
@@ -664,7 +706,9 @@ StationSmp StationSmpOf(const StationSmpInputs &in, std::size_t k, int substrate
 {
   if (!in.stations || !in.subs || k + 1 >= in.stations->m_off.size() ||
       k >= in.stations->claim.size() || in.stations->claim[k] < 0 ||
-      static_cast<std::size_t>(in.stations->claim[k]) >= in.claim_flags.size())
+      static_cast<std::size_t>(in.stations->claim[k]) >= in.claim_flags.size() ||
+      k >= in.stations->u.size() || k >= in.stations->n_m.size() ||
+      k >= in.stations->n_z.size())
   {
     throw std::invalid_argument(
         "StationSmpOf: no lists, or a station or claim beyond them");
@@ -704,6 +748,7 @@ StationSmp StationSmpOf(const StationSmpInputs &in, std::size_t k, int substrate
     return out;
   }
   out.bytes = PythonJsonDumps(out.smp, true);
+  out.effective_side = EffectiveSide(S, k, substrate_side);
   if (const auto refusal = ReadSmpSectionProblem(out.smp, out.problem))
   {
     throw std::logic_error("StationSmpOf: the SMP made is refused by its reader (" +

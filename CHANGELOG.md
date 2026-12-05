@@ -582,6 +582,13 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     repr: `PythonJsonDumps` gains its `compact` form); a shared synthetic fixture
     (`test/data/identificationv2/stationsmp/`: a planted station list holding every word and
     every adjacent pair of the order) is read by the unit cases and the builder's suite.
+    THE FRAME'S SIGN (P6-R87): a station's frame is right-handed and orthonormal with n_z
+    +e_z or -e_z (erratum E1 makes it -e_z on a chain walked metal-right); the section is read
+    with the effective side, the record's substrate side times the sign of n_z (+1 read
+    mirrored), in the sections builder's reader (`sections2d/stations.py` frame_tests,
+    effective_side, canonical_heights) and in the run's twin (FRAME-NZ for any other frame,
+    after STATION-CHECK; `StationSmp.effective_side`); a +e_z station reads as before; the
+    fixture holds every word and member walked both ways.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the

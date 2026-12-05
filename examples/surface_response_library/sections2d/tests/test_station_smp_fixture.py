@@ -1,10 +1,11 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""THE SHARED STATION FIXTURE, the builders' side (package P6, lane P6a; rulings P6-R76 Q1, P6-R83):
+"""THE SHARED STATION FIXTURE, the builders' side (package P6, lane P6a; rulings P6-R76 Q1, P6-R83, P6-R87):
 test/data/identificationv2/stationsmp/ (a planted station list in the station file's form and, per
 station, the fold's word and the SMP's bytes) is re-made byte for byte from this package's own
 stations.py and smp.py by its recorder (test/identificationv2/stations/record_station_smps.py), and
-holds every word of the fold and every adjacent pair of its order. The product's C++ twin
+holds every word of the fold and every adjacent pair of its order, every word and member also walked
+the other way (n_z = -e_z: the same word and bytes, P6-R87). The product's C++ twin
 (identificationv2stationsmp.cpp) reads the same files in the C++ default stream."""
 import importlib.util
 import json
@@ -15,7 +16,7 @@ ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)),
 RECORDER = os.path.join(ROOT, "test", "identificationv2", "stations", "record_station_smps.py")
 DATA = os.path.join(ROOT, "test", "data", "identificationv2", "stationsmp")
 # The fold's words in its order (CONTRACT 6 of lane P6a; REFUSED:w_seg is unreachable: not planted).
-ORDER = ["STATION-CHECK", "NOT-SECTION", "WEIGHT-0", "TRUNC-COND", "WALL-CURVED", "WALL-SIDE",
+ORDER = ["STATION-CHECK", "FRAME-NZ", "NOT-SECTION", "WEIGHT-0", "TRUNC-COND", "WALL-CURVED", "WALL-SIDE",
          "REFUSED:substrate_side", "REFUSED:h_facing", "WALL-NOT-STEP", "WALL", "WALL-FACING", "WALL-FLOOR",
          "WALL-NO-RATE", "WALL-RATE", "REFUSED:m_x_lo", "REFUSED:m_relation", "REFUSED:content"]
 
@@ -41,10 +42,24 @@ class TestStationSmpFixture(unittest.TestCase):
         self.assertGreaterEqual(sum(not r["cause"] for r in rows), 8)  # the members of every SMP form
         self.assertTrue(all(len(r["bytes"]) > 0 and len(r["sha256"]) == 64 for r in rows if not r["cause"]))
         pairs = {r["name"]: r["cause"] for r in rows if r["name"].startswith("pair-")}
-        self.assertEqual(len(pairs), 17)
+        self.assertEqual(len(pairs), 19)
         for name, cause in pairs.items():  # the first word of each pair wins
             first = name[len("pair-"):]
             self.assertTrue(first.startswith(cause.replace("REFUSED:", "")), (name, cause))
+
+    def test_walked_the_other_way_the_same_word_and_bytes(self):
+        """P6-R87: a station walked the other way (u reversed, n_z = -e_z, every height negated) is read by
+        the side times the sign of n_z: its word and bytes are those of the station as planted; a member's
+        effective side is the opposite one."""
+        with open(os.path.join(DATA, "expected.json")) as f:
+            rows = {r["name"]: r for r in json.load(f)["stations"]}
+        down = [n for n in rows if n.startswith("down:")]
+        self.assertEqual(len(down), 28)
+        for n in down:
+            a, b = rows[n], rows[n[len("down:"):]]
+            self.assertEqual((a["cause"], a["bytes"], a["weight_pm"]), (b["cause"], b["bytes"], b["weight_pm"]), n)
+            self.assertEqual(a["effective_side"], -b["effective_side"], n)
+        self.assertEqual(sum(not rows[n]["cause"] for n in down), 8)
 
 
 if __name__ == "__main__":

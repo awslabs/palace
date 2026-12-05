@@ -31,6 +31,7 @@
   {
    "bytes": "{\"R\":1.9,\"a\":5.7,\"cell\":[-0.25,1.5],\"eps_sub\":11.45,\"facing\":null,\"groups\":[{\"id\":0,\"kind\":\"OTHER\"},{\"id\":1,\"kind\":\"OWN\"}],\"kappa\":0.01,\"layers\":{\"MA\":[0.002,10.0],\"MS\":[0.002,11.45],\"SA\":[0.002,4.0]},\"own\":[[-4.0,-0.5,\"OTHER\",0],[0.0,3.0,\"OWN\",1]],\"profile\":{\"angle_deg\":90.0,\"oe\":0.05,\"r_bot\":0.0,\"r_top\":0.0,\"t\":0.1},\"reference\":1,\"version\":\"smp-2\"}",
    "cause": "",
+   "effective_side": -1,
    "name": "member-plain",
    "sha256": "2ed24523f97ddc87a6f272e4aee33f00f615ca799b396ff4662a160e742265c8",
    "weight_pm": 2000
@@ -38,6 +39,7 @@
   {
    "bytes": "{\"R\":1.9,\"a\":5.7,\"cell\":[-0.25,1.5],\"eps_sub\":11.45,\"facing\":{\"g\":2.0,\"intervals\":[[-1.0,1.0,\"OTHER\",2]]},\"groups\":[{\"id\":0,\"kind\":\"OTHER\"},{\"id\":1,\"kind\":\"OWN\"},{\"id\":2,\"kind\":\"OTHER\"}],\"kappa\":0.01,\"layers\":{\"MA\":[0.002,10.0],\"MS\":[0.002,11.45],\"SA\":[0.002,4.0]},\"own\":[[-4.0,-0.5,\"OTHER\",0],[0.0,3.0,\"OWN\",1]],\"profile\":{\"angle_deg\":90.0,\"oe\":0.05,\"r_bot\":0.0,\"r_top\":0.0,\"t\":0.1},\"reference\":1,\"version\":\"smp-2\"}",
    "cause": "",
+   "effective_side": -1,
    "name": "member-facing",
    "sha256": "7ce0d182e9798180d085435c88a42084f7dccc5d0d9bad538f300b6a8b112255",
    "weight_pm": 2000
@@ -45,6 +47,7 @@
   {
    "bytes": "{\"R\":1.9,\"a\":5.7,\"cell\":[-0.25,1.5],\"eps_sub\":11.45,\"facing\":null,\"groups\":[{\"id\":0,\"kind\":\"OTHER\"},{\"id\":1,\"kind\":\"OWN\"}],\"kappa\":0.01,\"layers\":{\"MA\":[0.002,10.0],\"MS\":[0.002,11.45],\"SA\":[0.002,4.0]},\"own\":[[-4.0,-0.5,\"OTHER\",0],[0.0,3.0,\"OWN\",1]],\"profile\":{\"angle_deg\":90.0,\"oe\":0.05,\"r_bot\":0.0,\"r_top\":0.0,\"t\":0.1},\"reference\":1,\"version\":\"smp-2\"}",
    "cause": "",
+   "effective_side": -1,
    "name": "member-facing-beyond",
    "sha256": "2ed24523f97ddc87a6f272e4aee33f00f615ca799b396ff4662a160e742265c8",
    "weight_pm": 2000
@@ -52,6 +55,7 @@
   {
    "bytes": "{\"R\":1.9,\"a\":5.7,\"cell\":[-0.25,1.5],\"eps_sub\":11.45,\"facing\":null,\"groups\":[{\"id\":0,\"kind\":\"OTHER\"},{\"id\":1,\"kind\":\"OWN\"}],\"kappa\":0.3,\"layers\":{\"MA\":[0.002,10.0],\"MS\":[0.002,11.45],\"SA\":[0.002,4.0]},\"own\":[[-4.0,-0.5,\"OTHER\",0],[0.0,3.0,\"OWN\",1]],\"profile\":{\"angle_deg\":90.0,\"oe\":0.05,\"r_bot\":0.0,\"r_top\":0.0,\"t\":0.1},\"reference\":1,\"version\":\"smp-2\"}",
    "cause": "",
+   "effective_side": -1,
    "name": "member-kappa",
    "sha256": "7e6a7216f29143e5dbe3f0003aade53482bb2b801d6dc7476e1582843691ccdf",
    "weight_pm": 2000
@@ -59,6 +63,7 @@
   {
    "bytes": "{\"R\":1.9,\"a\":5.7,\"cell\":[-0.25,1.5],\"eps_sub\":11.45,\"facing\":{\"g\":2.0,\"intervals\":[[-1.0,1.0,\"OTHER\",2]]},\"groups\":[{\"id\":0,\"kind\":\"OTHER\"},{\"id\":1,\"kind\":\"OWN\"},{\"id\":2,\"kind\":\"OTHER\"}],\"kappa\":0.01,\"layers\":{\"MA\":[0.002,10.0],\"MS\":[0.002,11.45],\"SA\":[0.002,4.0]},\"own\":[[-4.0,-0.5,\"OTHER\",0],[0.0,3.0,\"OWN\",1]],\"profile\":{\"angle_deg\":90.0,\"oe\":0.05,\"r_bot\":0.0,\"r_top\":0.0,\"t\":0.1},\"reference\":1,\"version\":\"smp-2\"}",
    "cause": "",
+   "effective_side": 1,
    "name": "member-mirrored",
    "sha256": "7ce0d182e9798180d085435c88a42084f7dccc5d0d9bad538f300b6a8b112255",
    "weight_pm": 2000
@@ -66,6 +71,7 @@
   {
    "bytes": "{\"R\":1.9,\"a\":5.7,\"cell\":[-0.25,null],\"eps_sub\":11.45,\"facing\":null,\"groups\":[{\"id\":0,\"kind\":\"OTHER\"},{\"id\":1,\"kind\":\"OWN\"}],\"kappa\":0.01,\"layers\":{\"MA\":[0.002,10.0],\"MS\":[0.002,11.45],\"SA\":[0.002,4.0]},\"own\":[[-5.7,-0.5,\"OTHER\",0],[0.0,5.7,\"OWN\",1]],\"profile\":{\"angle_deg\":90.0,\"oe\":0.05,\"r_bot\":0.0,\"r_top\":0.0,\"t\":0.1},\"reference\":1,\"version\":\"smp-2\"}",
    "cause": "",
+   "effective_side": -1,
    "name": "member-clipped-merged",
    "sha256": "ad79ff0dd508da117e0b5146182ccc401c125e18897cd16fe67bb0862ea3644b",
    "weight_pm": 2000
@@ -73,6 +79,7 @@
   {
    "bytes": "{\"R\":1.9,\"a\":5.7,\"cell\":[null,1.5],\"eps_sub\":11.45,\"facing\":null,\"groups\":[{\"id\":0,\"kind\":\"OWN\"}],\"kappa\":0.01,\"layers\":{\"MA\":[0.002,10.0],\"MS\":[0.002,11.45],\"SA\":[0.002,4.0]},\"own\":[[0.0,3.0,\"OWN\",0]],\"profile\":{\"angle_deg\":90.0,\"oe\":0.05,\"r_bot\":0.0,\"r_top\":0.0,\"t\":0.1},\"reference\":0,\"version\":\"smp-2\"}",
    "cause": "",
+   "effective_side": -1,
    "name": "member-cell-open",
    "sha256": "be0f59a04a178b41a80dda8858ec270253068fe84850aafd91420b7bbb69c0c6",
    "weight_pm": 2000
@@ -80,6 +87,7 @@
   {
    "bytes": "{\"R\":1.9,\"a\":5.7,\"cell\":[-0.25,1.5],\"eps_sub\":11.45,\"facing\":null,\"groups\":[{\"id\":0,\"kind\":\"OTHER\"},{\"id\":1,\"kind\":\"OWN\"}],\"kappa\":0.01,\"layers\":{\"MA\":[0.002,10.0],\"MS\":[0.002,11.45],\"SA\":[0.002,4.0]},\"own\":[[-4.0,-0.5,\"OTHER\",0],[0.0,3.0,\"OWN\",1]],\"profile\":{\"angle_deg\":90.0,\"oe\":0.05,\"r_bot\":0.0,\"r_top\":0.0,\"t\":0.1},\"reference\":1,\"version\":\"smp-2\",\"walls\":[[\"own\",4.8,1,5.7]]}",
    "cause": "",
+   "effective_side": -1,
    "name": "member-wall",
    "sha256": "dcaba5aade423b7ab1261e026d25aefd80edc03b7a432246922f1805cadf2f0b",
    "weight_pm": 2000
@@ -87,6 +95,7 @@
   {
    "bytes": "",
    "cause": "STATION-CHECK",
+   "effective_side": 0,
    "name": "STATION-CHECK",
    "sha256": "",
    "weight_pm": 2000
@@ -94,6 +103,7 @@
   {
    "bytes": "",
    "cause": "NOT-SECTION",
+   "effective_side": 0,
    "name": "NOT-SECTION",
    "sha256": "",
    "weight_pm": 2000
@@ -101,6 +111,7 @@
   {
    "bytes": "",
    "cause": "WEIGHT-0",
+   "effective_side": 0,
    "name": "WEIGHT-0",
    "sha256": "",
    "weight_pm": 0
@@ -108,6 +119,7 @@
   {
    "bytes": "",
    "cause": "TRUNC-COND",
+   "effective_side": 0,
    "name": "TRUNC-COND",
    "sha256": "",
    "weight_pm": 2000
@@ -115,6 +127,7 @@
   {
    "bytes": "",
    "cause": "WALL-CURVED",
+   "effective_side": 0,
    "name": "WALL-CURVED",
    "sha256": "",
    "weight_pm": 2000
@@ -122,6 +135,7 @@
   {
    "bytes": "",
    "cause": "WALL-SIDE",
+   "effective_side": 0,
    "name": "WALL-SIDE",
    "sha256": "",
    "weight_pm": 2000
@@ -129,6 +143,7 @@
   {
    "bytes": "",
    "cause": "REFUSED:substrate_side",
+   "effective_side": 0,
    "name": "wall-REFUSED:substrate_side",
    "sha256": "",
    "weight_pm": 2000
@@ -136,6 +151,7 @@
   {
    "bytes": "",
    "cause": "REFUSED:h_facing",
+   "effective_side": 0,
    "name": "wall-REFUSED:h_facing",
    "sha256": "",
    "weight_pm": 2000
@@ -143,6 +159,7 @@
   {
    "bytes": "",
    "cause": "WALL-NOT-STEP",
+   "effective_side": 0,
    "name": "WALL-NOT-STEP",
    "sha256": "",
    "weight_pm": 2000
@@ -150,6 +167,7 @@
   {
    "bytes": "",
    "cause": "WALL",
+   "effective_side": 0,
    "name": "WALL",
    "sha256": "",
    "weight_pm": 2000
@@ -157,6 +175,7 @@
   {
    "bytes": "",
    "cause": "WALL-FACING",
+   "effective_side": 0,
    "name": "WALL-FACING",
    "sha256": "",
    "weight_pm": 2000
@@ -164,6 +183,7 @@
   {
    "bytes": "",
    "cause": "WALL-FLOOR",
+   "effective_side": 0,
    "name": "WALL-FLOOR",
    "sha256": "",
    "weight_pm": 2000
@@ -171,6 +191,7 @@
   {
    "bytes": "",
    "cause": "WALL-NO-RATE",
+   "effective_side": 0,
    "name": "WALL-NO-RATE",
    "sha256": "",
    "weight_pm": 2000
@@ -178,6 +199,7 @@
   {
    "bytes": "",
    "cause": "WALL-RATE",
+   "effective_side": 0,
    "name": "WALL-RATE",
    "sha256": "",
    "weight_pm": 2000
@@ -185,6 +207,7 @@
   {
    "bytes": "",
    "cause": "REFUSED:m_x_lo",
+   "effective_side": 0,
    "name": "REFUSED:m_x_lo",
    "sha256": "",
    "weight_pm": 2000
@@ -192,6 +215,7 @@
   {
    "bytes": "",
    "cause": "REFUSED:m_relation",
+   "effective_side": 0,
    "name": "REFUSED:m_relation",
    "sha256": "",
    "weight_pm": 2000
@@ -199,6 +223,7 @@
   {
    "bytes": "",
    "cause": "REFUSED:substrate_side",
+   "effective_side": 0,
    "name": "REFUSED:substrate_side",
    "sha256": "",
    "weight_pm": 2000
@@ -206,6 +231,7 @@
   {
    "bytes": "",
    "cause": "REFUSED:h_facing",
+   "effective_side": 0,
    "name": "REFUSED:h_facing",
    "sha256": "",
    "weight_pm": 2000
@@ -213,6 +239,7 @@
   {
    "bytes": "",
    "cause": "REFUSED:content",
+   "effective_side": 0,
    "name": "REFUSED:content-touch",
    "sha256": "",
    "weight_pm": 2000
@@ -220,6 +247,7 @@
   {
    "bytes": "",
    "cause": "REFUSED:content",
+   "effective_side": 0,
    "name": "REFUSED:content-edge-dropped",
    "sha256": "",
    "weight_pm": 2000
@@ -227,6 +255,7 @@
   {
    "bytes": "",
    "cause": "STATION-CHECK",
+   "effective_side": 0,
    "name": "pair-STATION-CHECK-NOT-SECTION",
    "sha256": "",
    "weight_pm": 2000
@@ -234,6 +263,7 @@
   {
    "bytes": "",
    "cause": "NOT-SECTION",
+   "effective_side": 0,
    "name": "pair-NOT-SECTION-WEIGHT-0",
    "sha256": "",
    "weight_pm": 0
@@ -241,6 +271,7 @@
   {
    "bytes": "",
    "cause": "WEIGHT-0",
+   "effective_side": 0,
    "name": "pair-WEIGHT-0-TRUNC-COND",
    "sha256": "",
    "weight_pm": 0
@@ -248,6 +279,7 @@
   {
    "bytes": "",
    "cause": "TRUNC-COND",
+   "effective_side": 0,
    "name": "pair-TRUNC-COND-WALL-CURVED",
    "sha256": "",
    "weight_pm": 2000
@@ -255,6 +287,7 @@
   {
    "bytes": "",
    "cause": "WALL-CURVED",
+   "effective_side": 0,
    "name": "pair-WALL-CURVED-WALL-SIDE",
    "sha256": "",
    "weight_pm": 2000
@@ -262,6 +295,7 @@
   {
    "bytes": "",
    "cause": "WALL-SIDE",
+   "effective_side": 0,
    "name": "pair-WALL-SIDE-substrate_side",
    "sha256": "",
    "weight_pm": 2000
@@ -269,6 +303,7 @@
   {
    "bytes": "",
    "cause": "REFUSED:substrate_side",
+   "effective_side": 0,
    "name": "pair-substrate_side-h_facing",
    "sha256": "",
    "weight_pm": 2000
@@ -276,6 +311,7 @@
   {
    "bytes": "",
    "cause": "REFUSED:h_facing",
+   "effective_side": 0,
    "name": "pair-h_facing-WALL-NOT-STEP",
    "sha256": "",
    "weight_pm": 2000
@@ -283,6 +319,7 @@
   {
    "bytes": "",
    "cause": "WALL",
+   "effective_side": 0,
    "name": "pair-WALL-WALL-FACING",
    "sha256": "",
    "weight_pm": 2000
@@ -290,6 +327,7 @@
   {
    "bytes": "",
    "cause": "WALL-FACING",
+   "effective_side": 0,
    "name": "pair-WALL-FACING-WALL-FLOOR",
    "sha256": "",
    "weight_pm": 2000
@@ -297,6 +335,7 @@
   {
    "bytes": "",
    "cause": "WALL-FLOOR",
+   "effective_side": 0,
    "name": "pair-WALL-FLOOR-WALL-NO-RATE",
    "sha256": "",
    "weight_pm": 2000
@@ -304,6 +343,7 @@
   {
    "bytes": "",
    "cause": "WALL-NO-RATE",
+   "effective_side": 0,
    "name": "pair-WALL-NO-RATE-WALL-RATE",
    "sha256": "",
    "weight_pm": 2000
@@ -311,6 +351,7 @@
   {
    "bytes": "",
    "cause": "WALL-RATE",
+   "effective_side": 0,
    "name": "pair-WALL-RATE-m_x_lo",
    "sha256": "",
    "weight_pm": 2000
@@ -318,6 +359,7 @@
   {
    "bytes": "",
    "cause": "REFUSED:m_x_lo",
+   "effective_side": 0,
    "name": "pair-m_x_lo-m_relation",
    "sha256": "",
    "weight_pm": 2000
@@ -325,6 +367,7 @@
   {
    "bytes": "",
    "cause": "REFUSED:m_relation",
+   "effective_side": 0,
    "name": "pair-m_relation-substrate_side",
    "sha256": "",
    "weight_pm": 2000
@@ -332,6 +375,7 @@
   {
    "bytes": "",
    "cause": "REFUSED:substrate_side",
+   "effective_side": 0,
    "name": "pair-substrate_side-h_facing-member",
    "sha256": "",
    "weight_pm": 2000
@@ -339,7 +383,264 @@
   {
    "bytes": "",
    "cause": "REFUSED:h_facing",
+   "effective_side": 0,
    "name": "pair-h_facing-content",
+   "sha256": "",
+   "weight_pm": 2000
+  },
+  {
+   "bytes": "{\"R\":1.9,\"a\":5.7,\"cell\":[-0.25,1.5],\"eps_sub\":11.45,\"facing\":null,\"groups\":[{\"id\":0,\"kind\":\"OTHER\"},{\"id\":1,\"kind\":\"OWN\"}],\"kappa\":0.01,\"layers\":{\"MA\":[0.002,10.0],\"MS\":[0.002,11.45],\"SA\":[0.002,4.0]},\"own\":[[-4.0,-0.5,\"OTHER\",0],[0.0,3.0,\"OWN\",1]],\"profile\":{\"angle_deg\":90.0,\"oe\":0.05,\"r_bot\":0.0,\"r_top\":0.0,\"t\":0.1},\"reference\":1,\"version\":\"smp-2\"}",
+   "cause": "",
+   "effective_side": 1,
+   "name": "down:member-plain",
+   "sha256": "2ed24523f97ddc87a6f272e4aee33f00f615ca799b396ff4662a160e742265c8",
+   "weight_pm": 2000
+  },
+  {
+   "bytes": "{\"R\":1.9,\"a\":5.7,\"cell\":[-0.25,1.5],\"eps_sub\":11.45,\"facing\":{\"g\":2.0,\"intervals\":[[-1.0,1.0,\"OTHER\",2]]},\"groups\":[{\"id\":0,\"kind\":\"OTHER\"},{\"id\":1,\"kind\":\"OWN\"},{\"id\":2,\"kind\":\"OTHER\"}],\"kappa\":0.01,\"layers\":{\"MA\":[0.002,10.0],\"MS\":[0.002,11.45],\"SA\":[0.002,4.0]},\"own\":[[-4.0,-0.5,\"OTHER\",0],[0.0,3.0,\"OWN\",1]],\"profile\":{\"angle_deg\":90.0,\"oe\":0.05,\"r_bot\":0.0,\"r_top\":0.0,\"t\":0.1},\"reference\":1,\"version\":\"smp-2\"}",
+   "cause": "",
+   "effective_side": 1,
+   "name": "down:member-facing",
+   "sha256": "7ce0d182e9798180d085435c88a42084f7dccc5d0d9bad538f300b6a8b112255",
+   "weight_pm": 2000
+  },
+  {
+   "bytes": "{\"R\":1.9,\"a\":5.7,\"cell\":[-0.25,1.5],\"eps_sub\":11.45,\"facing\":null,\"groups\":[{\"id\":0,\"kind\":\"OTHER\"},{\"id\":1,\"kind\":\"OWN\"}],\"kappa\":0.01,\"layers\":{\"MA\":[0.002,10.0],\"MS\":[0.002,11.45],\"SA\":[0.002,4.0]},\"own\":[[-4.0,-0.5,\"OTHER\",0],[0.0,3.0,\"OWN\",1]],\"profile\":{\"angle_deg\":90.0,\"oe\":0.05,\"r_bot\":0.0,\"r_top\":0.0,\"t\":0.1},\"reference\":1,\"version\":\"smp-2\"}",
+   "cause": "",
+   "effective_side": 1,
+   "name": "down:member-facing-beyond",
+   "sha256": "2ed24523f97ddc87a6f272e4aee33f00f615ca799b396ff4662a160e742265c8",
+   "weight_pm": 2000
+  },
+  {
+   "bytes": "{\"R\":1.9,\"a\":5.7,\"cell\":[-0.25,1.5],\"eps_sub\":11.45,\"facing\":null,\"groups\":[{\"id\":0,\"kind\":\"OTHER\"},{\"id\":1,\"kind\":\"OWN\"}],\"kappa\":0.3,\"layers\":{\"MA\":[0.002,10.0],\"MS\":[0.002,11.45],\"SA\":[0.002,4.0]},\"own\":[[-4.0,-0.5,\"OTHER\",0],[0.0,3.0,\"OWN\",1]],\"profile\":{\"angle_deg\":90.0,\"oe\":0.05,\"r_bot\":0.0,\"r_top\":0.0,\"t\":0.1},\"reference\":1,\"version\":\"smp-2\"}",
+   "cause": "",
+   "effective_side": 1,
+   "name": "down:member-kappa",
+   "sha256": "7e6a7216f29143e5dbe3f0003aade53482bb2b801d6dc7476e1582843691ccdf",
+   "weight_pm": 2000
+  },
+  {
+   "bytes": "{\"R\":1.9,\"a\":5.7,\"cell\":[-0.25,1.5],\"eps_sub\":11.45,\"facing\":{\"g\":2.0,\"intervals\":[[-1.0,1.0,\"OTHER\",2]]},\"groups\":[{\"id\":0,\"kind\":\"OTHER\"},{\"id\":1,\"kind\":\"OWN\"},{\"id\":2,\"kind\":\"OTHER\"}],\"kappa\":0.01,\"layers\":{\"MA\":[0.002,10.0],\"MS\":[0.002,11.45],\"SA\":[0.002,4.0]},\"own\":[[-4.0,-0.5,\"OTHER\",0],[0.0,3.0,\"OWN\",1]],\"profile\":{\"angle_deg\":90.0,\"oe\":0.05,\"r_bot\":0.0,\"r_top\":0.0,\"t\":0.1},\"reference\":1,\"version\":\"smp-2\"}",
+   "cause": "",
+   "effective_side": -1,
+   "name": "down:member-mirrored",
+   "sha256": "7ce0d182e9798180d085435c88a42084f7dccc5d0d9bad538f300b6a8b112255",
+   "weight_pm": 2000
+  },
+  {
+   "bytes": "{\"R\":1.9,\"a\":5.7,\"cell\":[-0.25,null],\"eps_sub\":11.45,\"facing\":null,\"groups\":[{\"id\":0,\"kind\":\"OTHER\"},{\"id\":1,\"kind\":\"OWN\"}],\"kappa\":0.01,\"layers\":{\"MA\":[0.002,10.0],\"MS\":[0.002,11.45],\"SA\":[0.002,4.0]},\"own\":[[-5.7,-0.5,\"OTHER\",0],[0.0,5.7,\"OWN\",1]],\"profile\":{\"angle_deg\":90.0,\"oe\":0.05,\"r_bot\":0.0,\"r_top\":0.0,\"t\":0.1},\"reference\":1,\"version\":\"smp-2\"}",
+   "cause": "",
+   "effective_side": 1,
+   "name": "down:member-clipped-merged",
+   "sha256": "ad79ff0dd508da117e0b5146182ccc401c125e18897cd16fe67bb0862ea3644b",
+   "weight_pm": 2000
+  },
+  {
+   "bytes": "{\"R\":1.9,\"a\":5.7,\"cell\":[null,1.5],\"eps_sub\":11.45,\"facing\":null,\"groups\":[{\"id\":0,\"kind\":\"OWN\"}],\"kappa\":0.01,\"layers\":{\"MA\":[0.002,10.0],\"MS\":[0.002,11.45],\"SA\":[0.002,4.0]},\"own\":[[0.0,3.0,\"OWN\",0]],\"profile\":{\"angle_deg\":90.0,\"oe\":0.05,\"r_bot\":0.0,\"r_top\":0.0,\"t\":0.1},\"reference\":0,\"version\":\"smp-2\"}",
+   "cause": "",
+   "effective_side": 1,
+   "name": "down:member-cell-open",
+   "sha256": "be0f59a04a178b41a80dda8858ec270253068fe84850aafd91420b7bbb69c0c6",
+   "weight_pm": 2000
+  },
+  {
+   "bytes": "{\"R\":1.9,\"a\":5.7,\"cell\":[-0.25,1.5],\"eps_sub\":11.45,\"facing\":null,\"groups\":[{\"id\":0,\"kind\":\"OTHER\"},{\"id\":1,\"kind\":\"OWN\"}],\"kappa\":0.01,\"layers\":{\"MA\":[0.002,10.0],\"MS\":[0.002,11.45],\"SA\":[0.002,4.0]},\"own\":[[-4.0,-0.5,\"OTHER\",0],[0.0,3.0,\"OWN\",1]],\"profile\":{\"angle_deg\":90.0,\"oe\":0.05,\"r_bot\":0.0,\"r_top\":0.0,\"t\":0.1},\"reference\":1,\"version\":\"smp-2\",\"walls\":[[\"own\",4.8,1,5.7]]}",
+   "cause": "",
+   "effective_side": 1,
+   "name": "down:member-wall",
+   "sha256": "dcaba5aade423b7ab1261e026d25aefd80edc03b7a432246922f1805cadf2f0b",
+   "weight_pm": 2000
+  },
+  {
+   "bytes": "",
+   "cause": "STATION-CHECK",
+   "effective_side": 0,
+   "name": "down:STATION-CHECK",
+   "sha256": "",
+   "weight_pm": 2000
+  },
+  {
+   "bytes": "",
+   "cause": "NOT-SECTION",
+   "effective_side": 0,
+   "name": "down:NOT-SECTION",
+   "sha256": "",
+   "weight_pm": 2000
+  },
+  {
+   "bytes": "",
+   "cause": "WEIGHT-0",
+   "effective_side": 0,
+   "name": "down:WEIGHT-0",
+   "sha256": "",
+   "weight_pm": 0
+  },
+  {
+   "bytes": "",
+   "cause": "TRUNC-COND",
+   "effective_side": 0,
+   "name": "down:TRUNC-COND",
+   "sha256": "",
+   "weight_pm": 2000
+  },
+  {
+   "bytes": "",
+   "cause": "WALL-CURVED",
+   "effective_side": 0,
+   "name": "down:WALL-CURVED",
+   "sha256": "",
+   "weight_pm": 2000
+  },
+  {
+   "bytes": "",
+   "cause": "WALL-SIDE",
+   "effective_side": 0,
+   "name": "down:WALL-SIDE",
+   "sha256": "",
+   "weight_pm": 2000
+  },
+  {
+   "bytes": "",
+   "cause": "REFUSED:substrate_side",
+   "effective_side": 0,
+   "name": "down:wall-REFUSED:substrate_side",
+   "sha256": "",
+   "weight_pm": 2000
+  },
+  {
+   "bytes": "",
+   "cause": "REFUSED:h_facing",
+   "effective_side": 0,
+   "name": "down:wall-REFUSED:h_facing",
+   "sha256": "",
+   "weight_pm": 2000
+  },
+  {
+   "bytes": "",
+   "cause": "WALL-NOT-STEP",
+   "effective_side": 0,
+   "name": "down:WALL-NOT-STEP",
+   "sha256": "",
+   "weight_pm": 2000
+  },
+  {
+   "bytes": "",
+   "cause": "WALL",
+   "effective_side": 0,
+   "name": "down:WALL",
+   "sha256": "",
+   "weight_pm": 2000
+  },
+  {
+   "bytes": "",
+   "cause": "WALL-FACING",
+   "effective_side": 0,
+   "name": "down:WALL-FACING",
+   "sha256": "",
+   "weight_pm": 2000
+  },
+  {
+   "bytes": "",
+   "cause": "WALL-FLOOR",
+   "effective_side": 0,
+   "name": "down:WALL-FLOOR",
+   "sha256": "",
+   "weight_pm": 2000
+  },
+  {
+   "bytes": "",
+   "cause": "WALL-NO-RATE",
+   "effective_side": 0,
+   "name": "down:WALL-NO-RATE",
+   "sha256": "",
+   "weight_pm": 2000
+  },
+  {
+   "bytes": "",
+   "cause": "WALL-RATE",
+   "effective_side": 0,
+   "name": "down:WALL-RATE",
+   "sha256": "",
+   "weight_pm": 2000
+  },
+  {
+   "bytes": "",
+   "cause": "REFUSED:m_x_lo",
+   "effective_side": 0,
+   "name": "down:REFUSED:m_x_lo",
+   "sha256": "",
+   "weight_pm": 2000
+  },
+  {
+   "bytes": "",
+   "cause": "REFUSED:m_relation",
+   "effective_side": 0,
+   "name": "down:REFUSED:m_relation",
+   "sha256": "",
+   "weight_pm": 2000
+  },
+  {
+   "bytes": "",
+   "cause": "REFUSED:substrate_side",
+   "effective_side": 0,
+   "name": "down:REFUSED:substrate_side",
+   "sha256": "",
+   "weight_pm": 2000
+  },
+  {
+   "bytes": "",
+   "cause": "REFUSED:h_facing",
+   "effective_side": 0,
+   "name": "down:REFUSED:h_facing",
+   "sha256": "",
+   "weight_pm": 2000
+  },
+  {
+   "bytes": "",
+   "cause": "REFUSED:content",
+   "effective_side": 0,
+   "name": "down:REFUSED:content-touch",
+   "sha256": "",
+   "weight_pm": 2000
+  },
+  {
+   "bytes": "",
+   "cause": "REFUSED:content",
+   "effective_side": 0,
+   "name": "down:REFUSED:content-edge-dropped",
+   "sha256": "",
+   "weight_pm": 2000
+  },
+  {
+   "bytes": "",
+   "cause": "FRAME-NZ",
+   "effective_side": 0,
+   "name": "FRAME-NZ-left-handed",
+   "sha256": "",
+   "weight_pm": 2000
+  },
+  {
+   "bytes": "",
+   "cause": "FRAME-NZ",
+   "effective_side": 0,
+   "name": "FRAME-NZ-tilted",
+   "sha256": "",
+   "weight_pm": 2000
+  },
+  {
+   "bytes": "",
+   "cause": "STATION-CHECK",
+   "effective_side": 0,
+   "name": "pair-STATION-CHECK-FRAME-NZ",
+   "sha256": "",
+   "weight_pm": 2000
+  },
+  {
+   "bytes": "",
+   "cause": "FRAME-NZ",
+   "effective_side": 0,
+   "name": "pair-FRAME-NZ-NOT-SECTION",
    "sha256": "",
    "weight_pm": 2000
   }

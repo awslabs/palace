@@ -91,6 +91,9 @@ StationFiles ReadStationFiles(const fs::path &dir)
   S.w_seg = Field<std::array<double, 4>>(dir, L("w_seg"));
   S.w_side = Field<std::int8_t>(dir, L("w_side"));
   S.flags = Field<std::uint8_t>(dir, L("flags"));
+  S.u = Field<std::array<double, 3>>(dir, L("u"));
+  S.n_m = Field<std::array<double, 3>>(dir, L("n_m"));
+  S.n_z = Field<std::array<double, 3>>(dir, L("n_z"));
   f.subs.r_off = Field<std::int64_t>(dir, "SubStretches.r_off");
   f.subs.rate = Field<double>(dir, "SubStretches.rate");
   f.claim_flags = Field<std::uint8_t>(dir, "ClaimSet.flags");
@@ -124,7 +127,7 @@ TEST_CASE("IdentificationV2 station SMP: THE SHARED STATION FIXTURE, every stati
   const StationSmpInputs in = InputsOf(f, doc);
   const auto &rows = doc.at("stations");
   REQUIRE(rows.size() == f.stations.claim.size());
-  REQUIRE(rows.size() == 45);
+  REQUIRE(rows.size() == 77);
   std::map<std::string, int> words;
   for (std::size_t k = 0; k < rows.size(); k++)
   {
@@ -134,6 +137,7 @@ TEST_CASE("IdentificationV2 station SMP: THE SHARED STATION FIXTURE, every stati
     CHECK(got.cause == e.at("cause").get<std::string>());
     CHECK(got.weight_pm == e.at("weight_pm").get<std::int64_t>());
     CHECK(got.bytes == e.at("bytes").get<std::string>());
+    CHECK(got.effective_side == e.at("effective_side").get<int>());  // P6-R87
     if (got.cause.empty())
     {
       CHECK(Sha256Hex(got.bytes) == e.at("sha256").get<std::string>());
@@ -141,8 +145,9 @@ TEST_CASE("IdentificationV2 station SMP: THE SHARED STATION FIXTURE, every stati
     }
     words[got.cause]++;
   }
-  CHECK(words.size() == 18);  // the 17 words planted and the members
-  CHECK(words[""] == 8);
+  CHECK(words.size() == 19);  // the 17 words planted, FRAME-NZ (P6-R87) and the members
+  CHECK(words[""] == 16);     // 8 forms, each walked both ways
+  CHECK(words["FRAME-NZ"] == 3);
 }
 
 TEST_CASE(

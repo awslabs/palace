@@ -48,17 +48,22 @@ struct StationSmpInputs
 // info dropped: what decides the model), its bytes (smp.dumps: sorted keys, separators ','
 // and ':', floats by repr) and S0's SectionProblem of it (ReadSmpSectionProblem); else the
 // Python's word, in its order: STATION-CHECK (the claim's kClaimStationCheck, first: the
-// product's in place of check()'s REFUSED), NOT-SECTION, WEIGHT-0, TRUNC-COND, WALL-CURVED,
-// WALL-SIDE, then for a station with a wall flag REFUSED:substrate_side, REFUSED:h_facing,
-// WALL-NOT-STEP, WALL, WALL-FACING, WALL-FLOOR, WALL-NO-RATE, WALL-RATE, then the member's
-// REFUSED:m_x_lo, REFUSED:m_relation, REFUSED:substrate_side, REFUSED:h_facing,
-// REFUSED:w_seg and REFUSED:content (an SMPError of canonical; also a value the quantum
-// cannot round: the Python stops there, the run counts it). weight_pm: the cell's length in
-// 1-pm quanta (Stations.weight_quanta), for every station.
+// product's in place of check()'s REFUSED), FRAME-NZ (check()'s tests of the frame, P6-R87:
+// right-handed and orthonormal, n_z +e_z or -e_z), NOT-SECTION, WEIGHT-0, TRUNC-COND,
+// WALL-CURVED, WALL-SIDE, then for a station with a wall flag REFUSED:substrate_side,
+// REFUSED:h_facing, WALL-NOT-STEP, WALL, WALL-FACING, WALL-FLOOR, WALL-NO-RATE, WALL-RATE,
+// then the member's REFUSED:m_x_lo, REFUSED:m_relation, REFUSED:substrate_side,
+// REFUSED:h_facing, REFUSED:w_seg and REFUSED:content (an SMPError of canonical; also a
+// value the quantum cannot round: the Python stops there, the run counts it). weight_pm:
+// the cell's length in 1-pm quanta (Stations.weight_quanta), for every station.
+// effective_side (a member's; 0 otherwise): the own substrate's side along the frame's n_z,
+// the record's side times the sign of n_z (raw_reading's info substrate_side, P6-R87): +1
+// the section was read mirrored; the placement of a served section uses the same sign.
 struct StationSmp
 {
   std::string cause;
   std::int64_t weight_pm = 0;
+  int effective_side = 0;
   nlohmann::json smp;
   std::string bytes;
   SectionProblem problem;
