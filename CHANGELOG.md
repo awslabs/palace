@@ -109,7 +109,7 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     vectorizer miscompiles complex arithmetic ([GCC PR 124802](https://gcc.gnu.org/PR124802)),
     for example in the frequency-dependent PML operators: CMake and the superbuild compile
     with `-fno-tree-slp-vectorize` with these compilers.
-    [PR XXXX](https://github.com/awslabs/palace/pull/XXXX).
+    [PR 1346](https://github.com/awslabs/palace/pull/1346).
   - Fixed the S-parameters of Floquet ports in `port-floquet-S.csv` for the excitation of a
     wave port with a nonzero `"Offset"`, which lacked the de-embedding factor
     exp(i kₙ d) of the excited wave port: their phase was off by kₙ d, and for a lossy wave
@@ -211,7 +211,7 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     the distribution rather than its snapshot of the GCC development branch, the baseline
     x86-64 build of OpenBLAS rather than its amd64v3 build (compiled by GCC 15.2), and the
     Open MPI 5 settings of oversubscription, binding, and, with ASan, the memory patcher.
-    [PR XXXX](https://github.com/awslabs/palace/pull/XXXX).
+    [PR 1346](https://github.com/awslabs/palace/pull/1346).
   - The required `build-test-arm64-gcc` job of pull requests also runs the unit tests on
     MFEM's debug device, on 1 and 2 processes (the `debug` label of the installed tests),
     which fails on a host access to data whose valid copy is on the device. They ran only
