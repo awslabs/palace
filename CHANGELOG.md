@@ -585,6 +585,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     OPEN_FACE and is RAW as a whole (counted with its length beyond the flagged claims). A
     count formed in double out of its type is a named stop of every process. Nothing is
     served by the stage yet; with the switch off no line of it runs.
+  - IDENTIFICATION v2, PACKAGE P5, THE CLAIMS AN OWNER HOLDS (ruling P5-R34; switch on
+    only): a claim is held by a window when its spans cover more of it than the
+    identification's resolution (a claim no longer than that by the span holding its
+    midpoint); a window that only touches a claim at a loop's start no longer holds it, so
+    a flagged claim there leaves no neighbour raw. The reason of every owner is unchanged.
   - IDENTIFICATION v2, PACKAGE P4 (the owner of a point and the integration over owner
     cells; in progress; decision 2516; design note version 7, rulings P4-R1..R32): THE ARRAY
     CORE (`palace/models/identificationv2ownercells.hpp` / `.cpp`, standard C++ only,

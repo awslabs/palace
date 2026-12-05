@@ -320,7 +320,8 @@ void RunSplitStage(const SplitStageInput &in, SplitStageResult &out)
   { return SplitMetalInBox(d.index, d.device, q); };
   out.split = split::Split(d.claims, in.chains, in.members, d.build.items,
                            *in.classification, in.layer_z, metal, in.params);
-  out.owners = split::MakeOwnerList(out.split, d.claims, d.homes, in.chains);
+  out.owners =
+      split::MakeOwnerList(out.split, d.claims, d.homes, in.chains, in.params.tau_id);
   const split::CutContext cut{in.chains, *in.classification, d.metal.conductors,
                               d.device,  in.layer_z,         metal,
                               in.params};

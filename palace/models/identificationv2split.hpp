@@ -471,11 +471,14 @@ SplitOutcome Split(const ClaimSet &claims, const std::vector<SplitChain> &chains
 std::vector<double> KeptArclength(const SplitChain &chain);
 double KeptOfReading(const SplitChain &chain, const std::vector<double> &xi, double t);
 
-// C10 (note 3.4, 10): the smallest reason bit of the union of the reason sets of the claims
-// whose (t0_r, t1_r) meets a span's open interval (on a loop shifted by -L, 0 and L) [B13
-// tiers.py:101-128]; -1 none. held (when given) receives those claims, increasing.
+// C10 (note 3.4, 10) on THE CLAIMS THE SPANS HOLD (P5-R34, P5's erratum E3): a claim is
+// held when the spans cover more than tau_id of it (per span in span order, per loop turn
+// k = -1, 0, 1: max(min(t1_r + kL, hi) - max(t0_r + kL, lo), 0), summed), a claim no
+// longer than tau_id when a span holds its midpoint in [lo, hi); touching at a point is
+// never holding. Returns the smallest reason bit of the union of their reason sets, -1
+// none [B13 tiers.py:101-128]; held (when given) receives them, increasing.
 std::int8_t SpansReason(const std::vector<SplitPiece> &spans, const ClaimSet &claims,
-                        const std::vector<SplitChain> &chains,
+                        const std::vector<SplitChain> &chains, double tau_id,
                         std::vector<std::int32_t> *held = nullptr);
 
 // THE ONE OWNER LIST (note 7.1; P5-R14, R22, R23 (1), (4), (8), R27, R28) and the row of
@@ -487,9 +490,10 @@ std::int8_t SpansReason(const std::vector<SplitPiece> &spans, const ClaimSet &cl
 // claim that wraps the canonical start, the t1_k of the claim before it); only an end
 // inside a claim is converted, by KeptOfReading. Spans of one owner meeting on one chain
 // are one span; a span holding its whole loop is xi0 = xi1 = 0 with WHOLE_LOOP (E1; on a T1
-// row: xi0 == xi1). prov: T1 the home's claims, T2 P3's member id, T3 / T4 the claims
-// meeting its spans, T5 its run's claims; reason: C10 (-1 on T1); flags bits 3-4 the union
-// of the held claims' STATION-CHECK / OPEN-FACE bits (P5-R33 (C2); T2: its stretches').
+// row: xi0 == xi1). prov: T1 the home's claims, T2 P3's member id, T3 / T4 the claims its
+// spans hold (SpansReason, tau_id), T5 its run's claims; reason: C10 (-1 on T1); flags bits
+// 3-4 the union of the held claims' STATION-CHECK / OPEN-FACE bits (P5-R33 (C2); T2: its
+// stretches').
 struct SplitOwners
 {
   OwnerList list;
@@ -499,7 +503,8 @@ struct SplitOwners
   std::vector<std::int64_t> trunc_row;  // per StretchSet.trunc_runs entry
 };
 SplitOwners MakeOwnerList(const SplitOutcome &split, const ClaimSet &claims,
-                          const SectionHomes &homes, const std::vector<SplitChain> &chains);
+                          const SectionHomes &homes, const std::vector<SplitChain> &chains,
+                          double tau_id);
 
 // THE INPUTS OF A CUT (note 3.6 (b), (c), (g)): P3b's conductors and outer classes, S2's
 // triangles read in place (EdgeClassification.triangle and node), the layers' z, the query.

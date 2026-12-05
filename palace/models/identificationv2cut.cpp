@@ -78,11 +78,10 @@ std::pair<std::size_t, std::size_t> ClaimRange(const ClaimSet &claims, std::int3
 }  // namespace
 
 std::int8_t SpansReason(const std::vector<SplitPiece> &spans, const ClaimSet &claims,
-                        const std::vector<SplitChain> &chains,
+                        const std::vector<SplitChain> &chains, double tau_id,
                         std::vector<std::int32_t> *held)
 {
-  std::uint32_t bits = 0;
-  std::set<std::int32_t> met;
+  std::map<std::int32_t, double> cover;  // per claim met: the length the spans cover of it
   for (const SplitPiece &s : spans)
   {
     const SplitChain &chain = chains[s.chain];
@@ -93,17 +92,34 @@ std::int8_t SpansReason(const std::vector<SplitPiece> &spans, const ClaimSet &cl
     {
       for (std::size_t c = c0; c < c1; c++)
       {
-        if (claims.t1_r[c] + k * L > s.lo.t && claims.t0_r[c] + k * L < s.hi.t)
+        const bool sliver = claims.t1_r[c] - claims.t0_r[c] <= tau_id;
+        const double t0 = claims.t0_r[c] + k * L, t1 = claims.t1_r[c] + k * L;
+        const double part = std::min(t1, s.hi.t) - std::max(t0, s.lo.t),
+                     m = 0.5 * (t0 + t1);
+        if (!sliver && part > 0.0)
         {
-          bits |= claims.reasons[c];
-          met.insert(static_cast<std::int32_t>(c));
+          cover[static_cast<std::int32_t>(c)] += part;
+        }
+        else if (sliver && s.lo.t <= m && m < s.hi.t)
+        {
+          cover[static_cast<std::int32_t>(c)] = std::numeric_limits<double>::infinity();
         }
       }
     }
   }
+  std::uint32_t bits = 0;
+  std::vector<std::int32_t> met;
+  for (const auto &[c, v] : cover)
+  {
+    if (v > tau_id)
+    {
+      bits |= claims.reasons[static_cast<std::size_t>(c)];
+      met.push_back(c);
+    }
+  }
   if (held != nullptr)
   {
-    held->assign(met.begin(), met.end());
+    *held = std::move(met);
   }
   return bits == 0 ? std::int8_t(-1) : static_cast<std::int8_t>(std::countr_zero(bits));
 }
@@ -327,7 +343,8 @@ std::vector<SeamSpan> JoinSpans(std::vector<SeamSpan> s,
 }  // namespace
 
 SplitOwners MakeOwnerList(const SplitOutcome &split, const ClaimSet &claims,
-                          const SectionHomes &homes, const std::vector<SplitChain> &chains)
+                          const SectionHomes &homes, const std::vector<SplitChain> &chains,
+                          double tau_id)
 {
   const Seam seam(claims, homes, chains);
   SeamEnds ends(chains, seam);
@@ -386,7 +403,7 @@ SplitOwners MakeOwnerList(const SplitOutcome &split, const ClaimSet &claims,
       }
     }
     r.spans = JoinSpans(r.spans, chains);
-    r.reason = SpansReason(pieces, claims, chains);
+    r.reason = SpansReason(pieces, claims, chains, tau_id);
     r.prov = {split.t2[i].member};
     rows.push_back(std::move(r));
   }
@@ -399,7 +416,7 @@ SplitOwners MakeOwnerList(const SplitOutcome &split, const ClaimSet &claims,
       r.spans.push_back({s.chain, ends.Of(s.chain, s.lo), ends.Of(s.chain, s.hi), false});
     }
     r.spans = JoinSpans(r.spans, chains);
-    r.reason = SpansReason(grp.spans, claims, chains, &r.prov);
+    r.reason = SpansReason(grp.spans, claims, chains, tau_id, &r.prov);
     r.held = held_of(r.prov);
     rows.push_back(std::move(r));
   }
@@ -815,7 +832,7 @@ std::vector<CutProblem> CutProblems(const SplitOwners &owners, const SplitOutcom
     pb.owner = row;
     pb.e_in = grp.e_in;
     pb.halved = grp.halved;
-    pb.reason = SpansReason(grp.spans, claims, cut.chains);
+    pb.reason = SpansReason(grp.spans, claims, cut.chains, cut.p.tau_id);
     out.push_back(std::move(pb));
   }
   // THE CORNER CUTS (4.7): S = the served stretch with the class arms, a loop model's the
@@ -846,7 +863,7 @@ std::vector<CutProblem> CutProblems(const SplitOwners &owners, const SplitOutcom
     }
     pb.e_in =
         Content(spans, cut.chains, cut.metal_edges, cut.layer_z, cut.metal, cut.p).e_in;
-    pb.reason = SpansReason(spans, claims, cut.chains);
+    pb.reason = SpansReason(spans, claims, cut.chains, cut.p.tau_id);
     pb.ga = m.ga;
     pb.gb = m.gb;
     pb.arm_l = m.arm_l;

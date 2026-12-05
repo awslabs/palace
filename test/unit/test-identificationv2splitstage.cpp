@@ -678,7 +678,8 @@ TEST_CASE("IdentificationV2 split stage: a chip with Lambda_cap at 6 / 8 / 12 R"
         split::Split(d.claims, in.chains, in.members, d.build.items,
                      t->stage.classification, in.layer_z, metal, in.params);
     at("the split");
-    const split::SplitOwners o = split::MakeOwnerList(s, d.claims, d.homes, in.chains);
+    const split::SplitOwners o =
+        split::MakeOwnerList(s, d.claims, d.homes, in.chains, in.params.tau_id);
     at("the owner list");
     const split::CutContext cut{
         in.chains, t->stage.classification, d.metal.conductors, d.device, in.layer_z, metal,

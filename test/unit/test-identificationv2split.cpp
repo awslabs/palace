@@ -1842,7 +1842,7 @@ TEST_CASE("IdentificationV2 split THE OWNER LIST on an open chain: homes copied,
   const SplitOutcome out =
       Split(cl, d.chains, {ChainMembers{}}, ItemSet{}, d.ec, d.layer_z, scan, p);
   const SectionHomes homes = HomesOf(cl, d.chains);
-  const SplitOwners own = MakeOwnerList(out, cl, homes, d.chains);
+  const SplitOwners own = MakeOwnerList(out, cl, homes, d.chains, p.tau_id);
   const OwnerList &o = own.list;
   CHECK(CheckSeam(o, homes, d.chains) == "");
   std::array<std::size_t, 2> ends{0, 0};
@@ -1930,7 +1930,7 @@ TEST_CASE(
       const SplitOutcome out =
           Split(cl, d.chains, {ChainMembers{}}, ItemSet{}, d.ec, d.layer_z, scan, p);
       const SectionHomes homes = HomesOf(cl, d.chains);
-      const OwnerList o = MakeOwnerList(out, cl, homes, d.chains).list;
+      const OwnerList o = MakeOwnerList(out, cl, homes, d.chains, p.tau_id).list;
       CHECK(CheckSeam(o, homes, d.chains) == "");
       std::array<std::size_t, 2> ends{0, 0};
       CHECK(CheckEnds(o, cl, homes, d.chains, OwnEnds(out, d.chains), ends) == "");
@@ -1955,7 +1955,8 @@ TEST_CASE(
       const MetalInBoxFunction scan = d.Scan();
       const SplitOutcome out =
           Split(cl, d.chains, {ChainMembers{}}, ItemSet{}, d.ec, d.layer_z, scan, p);
-      const OwnerList o = MakeOwnerList(out, cl, HomesOf(cl, d.chains), d.chains).list;
+      const OwnerList o =
+          MakeOwnerList(out, cl, HomesOf(cl, d.chains), d.chains, p.tau_id).list;
       CHECK(CheckSeam(o, SectionHomes{}, d.chains) == "");
       REQUIRE(o.tier == std::vector<std::uint8_t>{kTierRawTruncCond});
       CHECK(o.flags[0] == kOwnerWholeLoop);
@@ -1969,7 +1970,7 @@ TEST_CASE(
       const MetalInBoxFunction scan = d.Scan();
       const SplitOutcome out =
           Split(cl, d.chains, {ChainMembers{}}, ItemSet{}, d.ec, d.layer_z, scan, p);
-      const OwnerList o = MakeOwnerList(out, cl, homes, d.chains).list;
+      const OwnerList o = MakeOwnerList(out, cl, homes, d.chains, p.tau_id).list;
       REQUIRE(o.tier == std::vector<std::uint8_t>{kTierSectionHome});
       CHECK(o.flags[0] == (1 | kOwnerWholeLoop));
       CHECK(o.span_xi0[0] == homes.span_xi0[0]);
@@ -1995,7 +1996,7 @@ TEST_CASE("IdentificationV2 split THE OWNER LIST on an anchor-free loop: ends in
     const MetalInBoxFunction scan = d.Scan();
     const SplitOutcome out =
         Split(cl, d.chains, {ChainMembers{}}, ItemSet{}, d.ec, d.layer_z, scan, p);
-    const OwnerList o = MakeOwnerList(out, cl, SectionHomes{}, d.chains).list;
+    const OwnerList o = MakeOwnerList(out, cl, SectionHomes{}, d.chains, p.tau_id).list;
     CHECK(CheckSeam(o, SectionHomes{}, d.chains) == "");
     const auto own = OwnEnds(out, d.chains);
     for (const CappedGroup &g : out.groups)
@@ -2035,7 +2036,7 @@ TEST_CASE(
   const MetalInBoxFunction scan = d.Scan();
   const SplitOutcome out =
       Split(cl, d.chains, {ChainMembers{}}, ItemSet{}, d.ec, d.layer_z, scan, p);
-  const SplitOwners owners = MakeOwnerList(out, cl, SectionHomes{}, d.chains);
+  const SplitOwners owners = MakeOwnerList(out, cl, SectionHomes{}, d.chains, p.tau_id);
   const OwnerList &o = owners.list;
   CHECK(CheckSeam(o, SectionHomes{}, d.chains) == "");
   std::vector<std::int64_t> across;  // the windows whose one span wraps
@@ -2063,6 +2064,105 @@ TEST_CASE(
       std::find_if(pb.begin(), pb.end(), [w](const CutProblem &x) { return x.owner == w; });
   REQUIRE(it != pb.end());
   CHECK(it->reason == kReasonMetal3D);
+}
+
+TEST_CASE("IdentificationV2 split THE HELD CLAIMS across a loop's start: covered longer "
+          "than tau_id, the chain's length one ulp off (P5-R34)",
+          "[identificationv2][Serial]")
+{
+  // P5-R34 (P5's erratum E3): a claim is held by an owner if and only if the owner's spans
+  // cover more than tau_id of it; touching at a point is never holding. The claims are read
+  // on a loop of 16 while the chain's reading length q.back() is 16 or one ulp off it
+  // either way (at a loop's start P3b's start claim t0_r + L and the claim before's t1_r
+  // differ by round-off): every claim is held by exactly the owners whose converted spans
+  // cover a piece of it, T1 homes and T5 runs included, for every start of the walk.
+  const SplitParams p = MakeSplitParams(kR, kX);
+  const std::vector<std::pair<std::string, std::vector<double>>> layouts = {
+      {"SNNNN", {0, 2, 6, 10, 14, 16}},
+      {"NNNSN", {0, 2.5, 6.5, 11, 15, 16}},
+      {"NSNNT", {0, 3, 5, 9, 13, 16}}};
+  std::size_t claims_checked = 0;
+  for (const auto &[kinds, bounds] : layouts)
+  {
+    for (int r = 0; r < 4; r++)
+    {
+      for (const double L : {std::nextafter(16.0, 0.0), 16.0, std::nextafter(16.0, 32.0)})
+      {
+        INFO(kinds << " from node " << r << ", q.back() - 16 = " << L - 16.0);
+        auto [d, cl] = RotatedLoop(r, kinds, bounds);
+        d.chains[0].q.back() = L;
+        const MetalInBoxFunction scan = d.Scan();
+        const SplitOutcome out =
+            Split(cl, d.chains, {ChainMembers{}}, ItemSet{}, d.ec, d.layer_z, scan, p);
+        const SectionHomes homes = HomesOf(cl, d.chains);
+        const OwnerList o = MakeOwnerList(out, cl, homes, d.chains, p.tau_id).list;
+        CHECK(CheckSeam(o, homes, d.chains) == "");
+        for (std::size_t c = 0; c < cl.chain.size(); c++)
+        {
+          INFO("claim " << c << " [" << cl.t0_k[c] << ", " << cl.t1_k[c] << ")");
+          std::vector<std::size_t> want, got;
+          for (std::size_t w = 0; w < o.tier.size(); w++)
+          {
+            double cover = 0.0;  // on the owner's spans, xi = t on this loop
+            for (auto s = o.span_off[w]; s < o.span_off[w + 1]; s++)
+            {
+              const double a = o.span_xi0[s], b = o.span_xi1[s];
+              const std::vector<std::array<double, 2>> iv =
+                  a == b  ? std::vector<std::array<double, 2>>{{0.0, 16.0}}
+                  : a < b ? std::vector<std::array<double, 2>>{{a, b}}
+                          : std::vector<std::array<double, 2>>{{a, 16.0}, {0.0, b}};
+              for (const auto &[lo, hi] : iv)
+              {
+                for (const double k : {-16.0, 0.0, 16.0})
+                {
+                  cover += std::max(
+                      std::min(cl.t1_k[c] + k, hi) - std::max(cl.t0_k[c] + k, lo), 0.0);
+                }
+              }
+            }
+            if (cover > 0.5)
+            {
+              want.push_back(w);
+            }
+            const auto p0 = o.prov.begin() + o.prov_off[w],
+                       p1 = o.prov.begin() + o.prov_off[w + 1];
+            if (o.tier[w] != kTierCornerMember &&
+                std::find(p0, p1, static_cast<std::int32_t>(c)) != p1)
+            {
+              got.push_back(w);
+            }
+          }
+          CHECK(!want.empty());
+          CHECK(got == want);
+          claims_checked++;
+        }
+      }
+    }
+  }
+  CHECK(claims_checked == 3 * 4 * 3 * 5);
+}
+
+TEST_CASE("IdentificationV2 split a claim no longer than tau_id is held by the span that "
+          "holds its midpoint, once (P5-R34)",
+          "[identificationv2][Serial]")
+{
+  // Claims [0, 4), the sliver [4, 4 + tau_id / 2) and [4 + tau_id / 2, 8) on an open chain:
+  // the sliver's two bounds become their midpoint m (U2), the pieces [0, m] and [m, 8] are
+  // two windows; the sliver is held by the one starting at m ([lo, hi)), never by both.
+  const SplitParams p = MakeSplitParams(kR, kX);
+  Device d;
+  d.Chain({{0, 0, 0}, {4, 0, 0}, {8, 0, 0}}, false, 0, {0, 0});
+  ClaimSet cl;
+  AddClaims(cl, 0, {0, 4, 4 + p.tau_id / 2, 8}, {0, 0, 0});
+  const MetalInBoxFunction scan = d.Scan();
+  const SplitOutcome out =
+      Split(cl, d.chains, {ChainMembers{}}, ItemSet{}, d.ec, d.layer_z, scan, p);
+  const OwnerList o = MakeOwnerList(out, cl, SectionHomes{}, d.chains, p.tau_id).list;
+  REQUIRE(o.tier == std::vector<std::uint8_t>{kTierWindow, kTierWindow});
+  CHECK(o.span_xi1[0] == o.span_xi0[1]);
+  CHECK(o.span_xi0[1] > 4.0);
+  CHECK(o.prov == std::vector<std::int32_t>{0, 1, 2});
+  CHECK(o.prov_off == std::vector<std::int64_t>{0, 1, 3});
 }
 
 // THE RECORDED LAYOUTS (note 13.0 (a)): base 13's split on test_caps' random layouts, as
@@ -2480,7 +2580,7 @@ TEST_CASE("IdentificationV2 split the recorded layouts: base 13's owners and cut
     CHECK(FirstDifference(got, r.owners, r.p.tau_id) == "");
     // Commit 5: THE OWNER LIST (U15 on the recorded layouts) and base 13's cuts of the T3
     // windows, matched by their first span within tau_id.
-    const SplitOwners so = MakeOwnerList(out, r.claims, r.homes, r.chains);
+    const SplitOwners so = MakeOwnerList(out, r.claims, r.homes, r.chains, r.p.tau_id);
     CHECK(CheckSeam(so.list, r.homes, r.chains) == "");
     std::array<std::size_t, 2> ends{0, 0};
     CHECK(CheckEnds(so.list, r.claims, r.homes, r.chains, OwnEnds(out, r.chains), ends) ==
@@ -2650,7 +2750,8 @@ TEST_CASE(
   out.region = {0};
   out.t2_region = {0};
   out.t2 = {RegionTemplate{7}};
-  const SplitOwners own = MakeOwnerList(out, cl, HomesOf(cl, d.chains), d.chains);
+  const SplitOwners own = MakeOwnerList(out, cl, HomesOf(cl, d.chains), d.chains,
+                                        MakeSplitParams(kR, kX).tau_id);
   const OwnerList &o = own.list;
   REQUIRE(o.tier.size() == 4);
   const std::uint8_t both = kOwnerStationCheck | kOwnerOpenFace;
