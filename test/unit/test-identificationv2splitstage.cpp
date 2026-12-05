@@ -559,7 +559,9 @@ TEST_CASE("IdentificationV2 split stage: hand arm records and one TURN member on
   // record, and the loop's last claim is flagged TRUNC_COND with P2's members replaced by
   // ONE TURN member over the other claims (their one stretch), the items left out of the
   // domain test: the corner CutProblem carries P3's ArmRecord over the scale bit for bit;
-  // where that stretch is alone in its region, it is T2.
+  // where that stretch is alone in its region, it is T2. The hand reading holds no loop
+  // window either: under round 19i M1's loops are rings read whole (S-ALL, R19I-R8), which
+  // one TURN member replaces.
   const double R = 0.5;
   std::int64_t tried = 0, corners = 0, t2 = 0;
   for (const char *name : {"M1", "M2", "M3", "M4", "M5a", "M5b", "M6a", "M6b", "M7a", "M7b",
@@ -603,6 +605,7 @@ TEST_CASE("IdentificationV2 split stage: hand arm records and one TURN member on
       hand.arms = {arm};
       const ProviderMap *own_map = t->provider.maps.map[c];
       const auto own_clusters = res.reading.clusters;
+      const auto own_window = res.reading.loop_window;
       const auto own_flags = cl.flags[c1 - 1];
       const ItemSet own_items = t->device.build.items;
       t->provider.maps.map[c] = &hand;
@@ -612,6 +615,7 @@ TEST_CASE("IdentificationV2 split stage: hand arm records and one TURN member on
       turn.b = cl.t1_r[c1 - 2] * scale;
       turn.cls = MemberClass::kTurn;
       res.reading.clusters = {turn};
+      res.reading.loop_window.clear();
       t->device.build.items = ItemSet{};
       const SplitStageInput in =
           SplitStageInputOf(t->stage.classification, t->chains, t->statement, t->provider,
@@ -620,6 +624,7 @@ TEST_CASE("IdentificationV2 split stage: hand arm records and one TURN member on
       RunSplitStage(in, r);
       t->provider.maps.map[c] = own_map;
       res.reading.clusters = own_clusters;
+      res.reading.loop_window = own_window;
       cl.flags[c1 - 1] = own_flags;
       t->device.build.items = own_items;
       tried++;
