@@ -38,7 +38,18 @@ NODE_TABLES = {"MUMPS": NODE_TABLE, "STRUMPACK": NODE_TABLE_STRUMPACK}
 # harness's to apply by its class plan (its second class table: tools round 18); this builder plans r8g.48xlarge nodes only
 # (the harness replaces the layout from column 18): recorded here as the setting's values, read by no step of this builder.
 SMALL_CLASSES_STRUMPACK = {"r8g.12xlarge:1:48": (42000, 7.1e6), "r8g.24xlarge:1:96": (54000, 11.1e6)}
-MIN_PER_MTET_SOURCE = 1879.0 / 60.0 / 1.507538 / 83.0    # one node; the measured leg above
+# THE PLAN'S ESTIMATE OF A LEG'S WALL; THE ADMISSION OF THE RUN HARNESS COUNTS ITS LIMIT. THE LEG LAW (rebuild-price PRICE-TABLE
+# version 3.1, METHOD VERSION 3 V3.1; the legs of today's images IR and IM2): on one r8g.48xlarge at 192 ranks t = F + S q (s),
+# F = F0 + F1 N, q = q0 + q1 N (N the leg's unknowns in millions, S its sources), least squares a solver (MUMPS 11 legs, worst
+# residual 6.4 %; STRUMPACK 8, 17.7 %)
+LEG_LAW = {"MUMPS": (40.0, 28.66, 0.1482, 0.1369), "STRUMPACK": (25.4, 26.79, 0.0598, 0.0820)}   # F0, F1, q0, q1
+# AN UPPER ESTIMATE: the law x the largest measured / law of the solver's one-node 192-rank legs of that table (MUMPS 1.097, a
+# count check; STRUMPACK 1.294, the METIS-ordered leg), rounded up to 0.05
+LEG_LAW_UPPER = {"MUMPS": 1.10, "STRUMPACK": 1.30}
+# a leg on two nodes or more: the one-node estimate x TWO_NODE_FACTOR (MUMPS's four two-node legs: measured / estimate 0.945 to
+# 1.337, rounded up); STRUMPACK carried from MUMPS (no two-node leg of today's code); three and four nodes the same wall
+# (PRICE-TABLE V3.1: three nodes at 1.5 x the two-node node-h): PROVISIONAL
+TWO_NODE_FACTOR = 1.35
 LIMIT_FACTOR, LIMIT_FLOOR_MIN = 3.0, 30
 EXPECTED_GB, LARGEST_GB, FETCH = 0.3, 0.15, "tables"
 KIND = "3d"                  # the tool set of BUILD.json's tools this builder's models use (trace tool, entry writer)
@@ -64,15 +75,23 @@ def leg_nodes(n, table=None, measured_before=0):
     return (None, "REFUSED-TABLE") if measured_before else (int(t["measurement_nodes"]), "MEASUREMENT-LEG")
 
 
-def estimate(tets, sources, n_unknowns, table=None, measured_before=0):
-    """(nodes, the word of leg_nodes, peak GB a node (N m(n) / n; a measurement leg at the table's last m), minutes,
-    limit minutes) of one thick leg; a leg the table refuses: ValueError REFUSED-TABLE."""
+def leg_minutes(solver, sources, n_unknowns, nodes):
+    """THE PLAN'S ESTIMATE of a leg's wall in minutes on NODES r8g.48xlarge at 192 ranks a node: the LEG_LAW of its SOLVER at
+    N_UNKNOWNS and SOURCES x LEG_LAW_UPPER, x TWO_NODE_FACTOR on two nodes or more (upper on today's measured legs)."""
+    f0, f1, q0, q1 = LEG_LAW[solver]
+    n = n_unknowns / 1e6
+    return (f0 + f1 * n + sources * (q0 + q1 * n)) * LEG_LAW_UPPER[solver] * (TWO_NODE_FACTOR if nodes >= 2 else 1.0) / 60.0
+
+
+def estimate(solver, sources, n_unknowns, table=None, measured_before=0):
+    """(nodes, the word of leg_nodes, peak GB a node (N m(n) / n; a measurement leg at the table's last m), minutes
+    (leg_minutes of SOLVER), limit minutes) of one thick leg; a leg the table refuses: ValueError REFUSED-TABLE."""
     t = table or NODE_TABLE
     nodes, word = leg_nodes(n_unknowns, t, measured_before)
     if nodes is None:
         raise ValueError("REFUSED-TABLE: a second leg above the node table (%d unknowns): a ruling extends it" % n_unknowns)
     m = t["bytes_per_unknown"][min(nodes, len(t["bytes_per_unknown"])) - 1]
-    minutes = MIN_PER_MTET_SOURCE * tets / 1e6 * sources / nodes
+    minutes = leg_minutes(solver, sources, n_unknowns, nodes)
     return (nodes, word, round(n_unknowns * m / nodes / 1e9, 1), round(minutes, 1),
             max(LIMIT_FLOOR_MIN, math.ceil(LIMIT_FACTOR * minutes)))
 
@@ -109,10 +128,10 @@ def model_rows(mdir, prefix, problem, entry_parent, supersedes=None, node_table=
         n_unk = unknowns(counts[leg["tag"]], order)
         cc = leg["name"] == COUNT_CHECK_LEG                  # P10BC-R87 (c): the count check leg by its own row, one node
         if leg["name"] in by_table:                         # its own row or the table; SIZE: no node count holds it (dropped)
-            nodes, word, peak, minutes, limit = order_leg_estimate(tets[leg["tag"]], leg["sources"], n_unk, order, node_table)
+            nodes, word, peak, minutes, limit = order_leg_estimate(solver, leg["sources"], n_unk, order, node_table)
         else:
             nodes, word, peak, minutes, limit = (count_check_estimate if cc else estimate)(
-                tets[leg["tag"]], leg["sources"], n_unk, node_table, *(() if cc else (measured,)))
+                solver, leg["sources"], n_unk, node_table, *(() if cc else (measured,)))
         measured += word == "MEASUREMENT-LEG"
         rows.append({"name": "%s-%s" % (prefix, leg["name"]), "config": os.path.join(mdir, "lib", leg["name"], "config.json"),
                      "sample": sample_word(leg["name"]),   # column 20 (P10BC-R102)
@@ -201,12 +220,13 @@ def count_check_fits(n_unknowns, table=None):
     return n_unknowns * COUNT_CHECK_ROW["bytes_per_unknown"] * t["share"][1] <= t["node_bytes"] * t["share"][0]
 
 
-def count_check_estimate(tets, sources, n_unknowns, table=None):
-    """P10BC-R87 (c): (1, COUNT-CHECK-ROW, peak GB a node by COUNT_CHECK_ROW, minutes, limit minutes) of a count check leg;
-    ValueError SIZE where it does not fit one node (the sample step drops such a model before its leg is configured)."""
+def count_check_estimate(solver, sources, n_unknowns, table=None):
+    """P10BC-R87 (c): (1, COUNT-CHECK-ROW, peak GB a node by COUNT_CHECK_ROW, minutes (leg_minutes of SOLVER on one node),
+    limit minutes) of a count check leg; ValueError SIZE where it does not fit one node (the sample step drops such a model
+    before its leg is configured)."""
     if not count_check_fits(n_unknowns, table):
         raise ValueError("SIZE: a count check leg of %d unknowns does not fit one node by its row" % n_unknowns)
-    minutes = MIN_PER_MTET_SOURCE * tets / 1e6 * sources
+    minutes = leg_minutes(solver, sources, n_unknowns, 1)
     return (1, "COUNT-CHECK-ROW", round(n_unknowns * COUNT_CHECK_ROW["bytes_per_unknown"] / 1e9, 1), round(minutes, 1),
             max(LIMIT_FLOOR_MIN, math.ceil(LIMIT_FACTOR * minutes)))
 
@@ -217,16 +237,17 @@ def count_check_estimate(tets, sources, n_unknowns, table=None):
 # 129: one leg, 9,513,466 unknowns on one r8g.48xlarge, MUMPS, 192 ranks: 72,303 B by the memory watch, 44 % of the node;
 # Palace's estimate 68,934), 2 nodes 81,000 (three legs at r, MUMPS, 192 ranks: 76,010 / 77,168 / 80,877 B), 3 nodes 87,000
 # (two at r / 2: 86,229 / 86,264 B); under STRUMPACK the same (no Order-5 STRUMPACK leg measured; at Order 4 its 68 / 66 kB are
-# below MUMPS's 73). The time: the Order-4 price x ORDER_TIME_FACTOR (Order 5: the same lane's O5 / O4 node-h on one model, 3.02
-# at r and 3.76 at r / 2, rounded up; Order 3: fewer unknowns than the Order-4 leg on the same mesh). Above the table: SIZE.
+# below MUMPS's 73). The time: leg_minutes at the leg's own unknowns x ORDER_TIME_FACTOR (measured / leg_minutes on model m978's
+# legs of the table, rounded up to 0.05: Order 5 1.109; the third level at Order 4 1.124 (96 ranks, with the harness's class
+# factor 1.33); Order 3 0.643 (48 ranks, 1.79): 1.0). Above the table: SIZE.
 ORDER5_BYTES_PER_UNKNOWN, ORDER5_MIN_NODES = [73000, 81000, 87000], 1
 # P10BC-R117 MINOR-6: no Order-5 leg above the largest a measured leg held on its node count (one node 9,513,466: P10BC-R130;
 # window A r 24,460,933 on 2 nodes, window C r / 2 31,871,244 on 3): the next node count above, SIZE above three
 ORDER5_MEASURED_UNKNOWNS = {1: 9513466, 2: 24460933, 3: 31871244}
-ORDER_TIME_FACTOR = {3: 1.0, 4: 1.0, 5: 3.8}   # 4: the Order-4 price itself (a check sample's third level, MAJOR-1)
+ORDER_TIME_FACTOR = {3: 1.0, 4: 1.15, 5: 1.15}   # 4: a check sample's third level (P10BC-R117 MAJOR-1)
 
 
-def order_leg_estimate(tets, sources, n_unknowns, order, table):
+def order_leg_estimate(solver, sources, n_unknowns, order, table):
     """P10BC-R104 (3): (nodes, word, peak GB a node, minutes, limit minutes) of an element-order leg at ORDER (3 or 5), or of
     a check sample's third level at Order 4 (P10BC-R117 MAJOR-1), on the node TABLE of its solver (Order 5:
     ORDER5_BYTES_PER_UNKNOWN on at least ORDER5_MIN_NODES nodes, to ORDER5_MEASURED_UNKNOWNS): word TABLE, or (None,
@@ -239,7 +260,7 @@ def order_leg_estimate(tets, sources, n_unknowns, order, table):
                   and n_unknowns <= ORDER5_MEASURED_UNKNOWNS[k]), None)
     if n is None:
         return None, "SIZE", None, None, None
-    minutes = MIN_PER_MTET_SOURCE * tets / 1e6 * sources * ORDER_TIME_FACTOR[order] / n
+    minutes = leg_minutes(solver, sources, n_unknowns, n) * ORDER_TIME_FACTOR[order]
     return (n, "TABLE", round(n_unknowns * t["bytes_per_unknown"][n - 1] / n / 1e9, 1), round(minutes, 1),
             max(LIMIT_FLOOR_MIN, math.ceil(LIMIT_FACTOR * minutes)))
 

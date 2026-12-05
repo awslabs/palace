@@ -716,9 +716,9 @@ class EntryWriter(unittest.TestCase):
         mdir, prob, _ = se.write_model(self.tmp, ("base", "cr2"))
         rows = buildlist.model_rows(mdir, "p-m", prob, "3d/k/r/p/THEORY")
         self.assertEqual([(r["name"], r["level"], r["model"], r["layout"], r["limit_min"]) for r in rows],
-                         [("p-m-thick-r", 0, "p-m", "r8g.48xlarge:1:192", 185),
-                          ("p-m-thick-r2", 1, "p-m", "r8g.48xlarge:2:192", 185)])
-        self.assertEqual(rows[0]["est_min"], 61.5)   # the measured leg (1,879 s at 83 sources) at the one count's 163 sources
+                         [("p-m-thick-r", 0, "p-m", "r8g.48xlarge:1:192", 49),
+                          ("p-m-thick-r2", 1, "p-m", "r8g.48xlarge:2:192", 126)])
+        self.assertEqual([r["est_min"] for r in rows], [16.1, 42.0])   # the leg law (MUMPS) at 16.0 M / 32.0 M unknowns, 163 sources
         buildlist.write(os.path.join(self.tmp, "build.tsv"), rows)
         with open(os.path.join(self.tmp, "build.tsv")) as f:
             fields = [l.rstrip("\n").split("\t") for l in f]

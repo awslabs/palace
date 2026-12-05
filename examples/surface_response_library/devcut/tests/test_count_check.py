@@ -72,11 +72,11 @@ class CountSample(unittest.TestCase):
         self.assertTrue(buildlist.count_check_fits(14950312))
         self.assertFalse(buildlist.count_check_fits(14950313))
         self.assertTrue(buildlist.leg_nodes(14950313)[0] == 1)       # the table's own row would still say one node
-        nodes, word, peak, minutes, limit = buildlist.count_check_estimate(1507538, 323, 8132362)
+        nodes, word, peak, minutes, limit = buildlist.count_check_estimate("MUMPS", 323, 8132362)
         self.assertEqual((nodes, word, peak), (1, "COUNT-CHECK-ROW", 650.6))
-        self.assertAlmostEqual(minutes, 1879.0 / 60.0 / 83.0 * 323, places=1)
+        self.assertEqual(minutes, round(buildlist.leg_minutes("MUMPS", 323, 8132362, 1), 1))   # the leg law, one node
         with self.assertRaises(ValueError) as e:
-            buildlist.count_check_estimate(1507538, 323, 14950313)
+            buildlist.count_check_estimate("MUMPS", 323, 14950313)
         self.assertTrue(str(e.exception).startswith("SIZE"))
 
     def test_the_step_records_each_built_models_kind_place_and_cause(self):
