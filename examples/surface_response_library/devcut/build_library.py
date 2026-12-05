@@ -313,8 +313,19 @@ def check_sampled(a, rows):
         leg = r["name"][len(a.prefix) + 1:]
         rec["legs"][leg] = {"order": buildlist.ORDER_LEGS[leg], "unknowns": r["unknowns"], "layout": r["layout"] or None,
                             "cause": "SIZE" if r["node_word"] == "SIZE" else None}
-    records.write_json(os.path.join(a.model, entry.CHECK_SAMPLE_PLAN), dict(rec, third_level=(cs or {}).get("third_level")))
+    records.write_json(os.path.join(a.model, entry.CHECK_SAMPLE_PLAN), dict(rec, third_level=third_level_planned(a, rows, cs)))
     return [r for r in rows if r["node_word"] != "SIZE"], cs
+
+
+def third_level_planned(a, rows, cs):
+    """P10BC-R117 MAJOR-1: the second build's third level (build.json check_sample third_level) with its leg's plan: unknowns,
+    layout and cause SIZE where no node count of the table holds it (the leg not made; buildlist.model_rows)."""
+    tl = (cs or {}).get("third_level")
+    r4 = [r for r in rows if r["name"] == "%s-%s" % (a.prefix, buildlist.THIRD_LEVEL_LEG)]
+    if tl is None or not r4:
+        return tl
+    return dict(tl, unknowns=r4[0]["unknowns"], layout=r4[0]["layout"] or None,
+                cause="SIZE" if r4[0]["node_word"] == "SIZE" else None)
 
 
 def step_recheck(a):

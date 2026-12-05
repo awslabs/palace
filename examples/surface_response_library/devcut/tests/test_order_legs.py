@@ -85,6 +85,8 @@ def folders(root, scale=1.0, solver=None):
     se.dump(lp, dict(lib, legs=[dict(x, **({"solver": solver} if solver else {})) for x in lib["legs"]]))
     b = entry.load(os.path.join(s, "build.json"))
     b["sizes"][0]["thick_counts"] = {k: int(v * scale) for k, v in b["sizes"][0]["thick_counts"].items()}
+    # the third level within the node table (38.4 M unknowns, three nodes): one above it is not made (P10BC-R117 MAJOR-1)
+    next(z for z in b["sizes"] if z["tag"] == "cr4")["thick_counts"] = {k: int(v * 1.2) for k, v in se.counts(1).items()}
     b["check_sample"] = {"sample_sha256": entry.entrycheck.sha256(sample), "first": first, "meshes_differ": [],
                          "third_level": {"tag": "cr4", "leg": "thick-r4", "built": True, "reason": None}}
     se.dump(os.path.join(s, "build.json"), b)
@@ -128,6 +130,26 @@ class ThePlan(unittest.TestCase):
         leg = entry.load(os.path.join(s, entry.CHECK_SAMPLE_PLAN))["legs"]["thick-order5"]
         self.assertEqual((leg["cause"], leg["layout"], leg["unknowns"]), ("SIZE", None, buildlist.unknowns(
             entry.load(os.path.join(s, "build.json"))["sizes"][0]["thick_counts"], 5)))
+
+    def test_a_third_level_no_node_count_holds_is_not_made_size_never_a_measurement_leg(self):
+        """P10BC-R117 MAJOR-1: the third level by the node table alone: 39,000,815 unknowns (MUMPS's three-node line) on
+        three nodes; one more: not made, recorded SIZE; and with r / 2 itself a measurement leg the plan still passes."""
+        edge, meas = 39000815, "%s:%d:%d" % (buildlist.INSTANCE, buildlist.NODE_TABLE["measurement_nodes"], buildlist.RANKS)
+        for n, n2, r4_layout, r2_layout, cause in ((edge, None, "r8g.48xlarge:3:192", None, None),
+                                                    (edge + 1, None, None, None, "SIZE"), (5 * edge, edge + 1, None, meas, "SIZE")):
+            s, ps, _, _, sample, _ = folders(os.path.join(self.tmp, str(n)))
+            b = entry.load(os.path.join(s, "build.json"))
+            for sz in b["sizes"]:
+                m = {"cr4": n, "cr2": n2}.get(sz["tag"])
+                sz["thick_counts"] = {"V": m - 7, "E": 1, "F": 1, "T": 1} if m else sz["thick_counts"]
+            se.dump(os.path.join(s, "build.json"), b)
+            rc, out, rows = self.plan(s, ps, sample)
+            self.assertEqual(rc, 0, out)
+            lay = {r[0]: r[2] for r in rows}
+            tl = entry.load(os.path.join(s, entry.CHECK_SAMPLE_PLAN))["third_level"]
+            self.assertEqual((lay.get("x-thick-r4"), tl["cause"], tl["unknowns"], tl["layout"]), (r4_layout, cause, n, r4_layout))
+            if r2_layout:
+                self.assertEqual(lay["x-thick-r2"], r2_layout)
 
     def test_a_model_not_sampled_is_recorded_and_the_wrong_folders_are_refused(self):
         s, ps, p, pp, sample, _ = folders(self.tmp)
@@ -252,6 +274,20 @@ class TheRecord(unittest.TestCase):
         os.remove(os.path.join(self.s, entry.CHECK_SAMPLE_PLAN))              # a second build's legs without the record
         with self.assertRaisesRegex(entry.InputRefused, "^CHECK-SAMPLE"):
             self.write({"thick-r": "DONE", "thick-r2": "DONE", "thick-order3": "DONE"}, 9)
+
+    def test_a_third_level_not_made_size_is_named_and_the_entry_stored(self):
+        """P10BC-R117 MAJOR-1: a third level above the node table: its leg not made, the reason SIZE, the entry stored."""
+        e0 = self.write({"thick-r": "DONE", "thick-r2": "DONE"})[2]["npz_sha256"]
+        b = entry.load(os.path.join(self.s, "build.json"))
+        next(sz for sz in b["sizes"] if sz["tag"] == "cr4")["thick_counts"] = {"V": 39000809, "E": 1, "F": 1, "T": 1}
+        se.dump(os.path.join(self.s, "build.json"), b)
+        os.remove(os.path.join(self.s, "build-list.tsv"))
+        self.assertEqual(run(["plan", "--model", self.s, "--problem", self.ps, "--prefix", "x", "--form", "THEORY",
+                              "--check-sample", self.sample])[0], 0)
+        w, c, e = self.write({"thick-r": "DONE", "thick-r2": "DONE", "thick-order3": "DONE", "thick-order5": "DONE"}, 2)
+        self.assertEqual((w, e["npz_sha256"], c["third_level_check"], c["third_level_reason"],
+                          c["check_sample"]["third_level"]["cause"], c["check_sample"]["third_level"]["unknowns"]),
+                         ("STORED", e0, None, "SIZE", "SIZE", 39000816))
 
 if __name__ == "__main__":
     unittest.main()

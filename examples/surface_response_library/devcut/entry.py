@@ -600,7 +600,8 @@ def check_sample_plan(mdir):
 def check_sample_record(csp, cause, rows, third, orders, drive, libd):
     """P10BC-R104 (3): (records/convergence.json check_sample, the third level's leg to read or None, why the three-level check
     is not read or None) from the plan step's record CSP. A model not sampled: its cause NOT SAMPLED and its place; a sampled
-    model's second build: its third level (built, the build's reason, its leg's end word) and its order legs
+    model's second build: its third level (built, the build's reason, SIZE where the plan did not make its leg (P10BC-R117
+    MAJOR-1), its leg's end word) and its order legs
     (order_legs_record); an entry NOT-BUILT (CAUSE): nothing read, cause ENTRY:<cause>. Information, no bar."""
     rec = dict({k: csp.get(k) for k in ("rule", "sample_sha256", "first", "chip", "kind", "order", "forced", "sampled",
                                        "cause")}, words=recipe.COUNT_CHECK_WORDS)
@@ -610,8 +611,12 @@ def check_sample_record(csp, cause, rows, third, orders, drive, libd):
         return dict(rec, cause="ENTRY:%s" % cause), None, None
     tl = dict(csp.get("third_level") or {}, end_word=third[0]["end_word"] if third else None)
     rec.update(third_level=tl, order_legs=order_legs_record(csp, rows[0], orders, drive, libd["slots_n"], libd["owned"]))
-    why = ("CAP" if tl.get("reason") == "CAP" else "NOT-BUILT:%s" % tl.get("reason")) if not tl.get("built") else \
-        None if tl["end_word"] == DONE else "LEG:%s" % (tl["end_word"] or "ABSENT")
+    if not tl.get("built"):
+        why = "CAP" if tl.get("reason") == "CAP" else "NOT-BUILT:%s" % tl.get("reason")
+    elif tl.get("cause") == "SIZE":                   # P10BC-R117 MAJOR-1: no node count of the table holds it: not made
+        why = "SIZE"
+    else:
+        why = None if tl["end_word"] == DONE else "LEG:%s" % (tl["end_word"] or "ABSENT")
     return rec, third[0] if why is None else None, why
 
 

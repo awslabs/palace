@@ -98,6 +98,9 @@ def model_rows(mdir, prefix, problem, entry_parent, supersedes=None, node_table=
         b = json.load(f)
     tets = {s["tag"]: s["thick_tets"] for s in b.get("sizes") or []}
     counts = {s["tag"]: s.get("thick_counts") for s in b.get("sizes") or []}
+    # P10BC-R117 MAJOR-1 (R104 (3)): a check sample's third level (a second build's thick-r4) by the node table alone, as
+    # the order legs: SIZE above it (not made), never a measurement leg
+    by_table = set(ORDER_LEGS) | ({THIRD_LEVEL_LEG} if b.get("check_sample") else set())
     rows, model, measured = [], prefix, 0
     for level, leg in enumerate(legs):
         if leg["tag"] not in tets or not tets[leg["tag"]] or not counts.get(leg["tag"]):
@@ -105,7 +108,7 @@ def model_rows(mdir, prefix, problem, entry_parent, supersedes=None, node_table=
         order = int(leg.get("order", ORDER))                # P10BC-R104 (3): an order leg at its own Order (lib/legs.json)
         n_unk = unknowns(counts[leg["tag"]], order)
         cc = leg["name"] == COUNT_CHECK_LEG                  # P10BC-R87 (c): the count check leg by its own row, one node
-        if leg["name"] in ORDER_LEGS:                        # its own row; SIZE: no node count holds it (dropped by the plan)
+        if leg["name"] in by_table:                         # its own row or the table; SIZE: no node count holds it (dropped)
             nodes, word, peak, minutes, limit = order_leg_estimate(tets[leg["tag"]], leg["sources"], n_unk, order, node_table)
         else:
             nodes, word, peak, minutes, limit = (count_check_estimate if cc else estimate)(
@@ -216,12 +219,13 @@ def count_check_estimate(tets, sources, n_unknowns, table=None):
 # MUMPS's 73). The time: the Order-4 price x ORDER_TIME_FACTOR (Order 5: the same lane's O5 / O4 node-h on one model, 3.02 at
 # r and 3.76 at r / 2, rounded up; Order 3: fewer unknowns than the Order-4 leg on the same mesh). Above the table: SIZE.
 ORDER5_BYTES_PER_UNKNOWN, ORDER5_MIN_NODES = [81000, 81000, 87000], 2   # the first entry is never used (two nodes at least)
-ORDER_TIME_FACTOR = {3: 1.0, 5: 3.8}
+ORDER_TIME_FACTOR = {3: 1.0, 4: 1.0, 5: 3.8}   # 4: the Order-4 price itself (a check sample's third level, MAJOR-1)
 
 
 def order_leg_estimate(tets, sources, n_unknowns, order, table):
-    """P10BC-R104 (3): (nodes, word, peak GB a node, minutes, limit minutes) of an element-order leg at ORDER (3 or 5) on the
-    node TABLE of its solver (Order 5: ORDER5_BYTES_PER_UNKNOWN on at least ORDER5_MIN_NODES nodes): word TABLE, or (None,
+    """P10BC-R104 (3): (nodes, word, peak GB a node, minutes, limit minutes) of an element-order leg at ORDER (3 or 5), or of
+    a check sample's third level at Order 4 (P10BC-R117 MAJOR-1), on the node TABLE of its solver (Order 5:
+    ORDER5_BYTES_PER_UNKNOWN on at least ORDER5_MIN_NODES nodes): word TABLE, or (None,
     SIZE, ...) where no node count of the table holds it: the leg is not made (no measurement leg for a check)."""
     t = dict(table, bytes_per_unknown=ORDER5_BYTES_PER_UNKNOWN) if order == 5 else table
     n = next((k for k, m in enumerate(t["bytes_per_unknown"], 1)
