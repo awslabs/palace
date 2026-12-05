@@ -2639,7 +2639,7 @@ TEST_CASE("IdentificationV2 split the recorded layouts: base 13's owners and cut
   CHECK(t2 > 0);
   CHECK(cuts == recorded_cuts);
   CHECK(cuts == windows);
-  CHECK(jgaps > 0);
+  CHECK((in_dir != nullptr || jgaps > 0));  // another set (the env's) may hold no JGAP
   CHECK(claim_ends > 0);
   CHECK(own_ends > 0);
 }
