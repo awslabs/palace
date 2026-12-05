@@ -586,6 +586,21 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     start; the conversion refuses a position outside its chain; the cut problem holds the
     factor to um, set at the seam. No output, key,
     schema or value changes with the switch on or off.
+  - IDENTIFICATION v2, PACKAGE P5, THE SPLIT STAGE AT THE SEAM (commit 6; rulings P5-R32,
+    R33; switch on only): after P3b's device stage, on the root, from P1's chains, P2's
+    reading, P3's map and layers and P3b's lists (now P3b's own types), the split, THE ONE
+    OWNER LIST and the cut problems of every window and corner member
+    (`identificationv2splitstage.cpp`); one summary line and, in the pass's directory, the
+    owner list, the cut problems and a manifest (`split.json`), its seconds in `stage.json`.
+    An owner holding a claim of P3b's station check carries the bits STATION_CHECK /
+    OPEN_FACE and is RAW as a whole (counted with its length beyond the flagged claims). A
+    count formed in double out of its type is a named stop of every process. Nothing is
+    served by the stage yet; with the switch off no line of it runs.
+  - IDENTIFICATION v2, PACKAGE P5, THE CLAIMS AN OWNER HOLDS (ruling P5-R34; switch on
+    only): a claim is held by a window when its spans cover more of it than the
+    identification's resolution (a claim no longer than that by the span holding its
+    midpoint); a window that only touches a claim at a loop's start no longer holds it, so
+    a flagged claim there leaves no neighbour raw. The reason of every owner is unchanged.
   - IDENTIFICATION v2, PACKAGE P4 (the owner of a point and the integration over owner
     cells; in progress; decision 2516; design note version 7, rulings P4-R1..R32): THE ARRAY
     CORE (`palace/models/identificationv2ownercells.hpp` / `.cpp`, standard C++ only,

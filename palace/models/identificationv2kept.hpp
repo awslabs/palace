@@ -94,6 +94,11 @@ KeptIndex BuildKeptIndex(const EdgeClassification &classification, const ChainSe
 // order of positions, the same for every rank count.
 MetalInBox QueryMetalInBox(const KeptIndex &index, const MetalInBoxQuery &query);
 
+// THE BOX QUERY's PLAN TEST (the one definition; package P5's stage calls it too, P5-R33):
+// whether the convex hull of the n plan points p (a triangle's projection or a segment)
+// meets the closed plan box of box, by the separating-axis test.
+bool PlanMeetsBox(const std::array<double, 2> *p, int n, const MetalInBoxQuery &box);
+
 // AN OUTER FACE NEAR A POINT (P3B-R56; erratum E17): whether a kept triangle of outer class
 // cls (KeptDevice.outer_class) meets the cube of half-side a about X, read as its plan
 // projection meeting the plan square (the box query's test) and its z range [z - a, z + a].

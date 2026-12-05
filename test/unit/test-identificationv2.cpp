@@ -29,6 +29,7 @@
 #include "models/identificationv2devicestage.hpp"
 #include "models/identificationv2mesh.hpp"
 #include "models/identificationv2provider.hpp"
+#include "models/identificationv2splitstage.hpp"
 #include "models/laplaceoperator.hpp"
 #include "models/surfaceresponseidentification.hpp"
 #include "models/surfaceresponseoperator.hpp"
@@ -213,6 +214,10 @@ TEST_CASE_METHOD(
       names[std::string(name)] |= 1;
     }
     for (const auto name : identv2::kDeviceDumpFileNames)  // package P3b (commit 7)
+    {
+      names[std::string(name)] |= 1;
+    }
+    for (const auto name : identv2::kSplitDumpFileNames)  // package P5 (commit 6)
     {
       names[std::string(name)] |= 1;
     }
