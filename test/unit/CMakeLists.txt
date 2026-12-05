@@ -333,7 +333,8 @@ catch_discover_tests(unit-tests
 )
 
 # Long regression tests: full-mesh Palace solves that take 10+ minutes
-# even at modest rank counts (transmon eigenmodes). Tagged
+# even at modest rank counts (transmon eigenmodes, driven and eigenmode
+# simulations of a 17-transmon processor). Tagged
 # `[Regression][Long]` and registered as `long-*` ctest entries with
 # label `long`. Default `palace-unit-tests` and
 # `ctest -L "^regression$"` runs skip them; the long-tests CI workflow
