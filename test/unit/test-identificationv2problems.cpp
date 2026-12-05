@@ -303,6 +303,7 @@ const std::map<std::string, std::pair<int, int>> kPlanted3D = {
     {"largest depth just under t", {0, 0}},
     {"K5's prune tie", {0, 0}},
     {"Pythagorean tie", {0, 0}},
+    {"Pythagorean tie, its approach read", {11, 11}},
     {"just beyond the Pythagorean tie", {6, 6}},
     {"GROUND piece against OTHER of another conductor", {0, 4}},
     {"GROUND piece against OTHER of the same conductor", {0, 6}},
@@ -312,9 +313,121 @@ const std::map<std::string, std::pair<int, int>> kPlanted3D = {
     {"metal beyond the reach", {0, 0}},
     {"domain's small end inside", {0, 0}},
     {"domain's small end outside", {1, 1}},
-    {"domain's large end inside", {0, 0}},
+    {"S0's domain end, beyond the 3D clause's", {1, 1}},
     {"domain's large end outside", {1, 1}},
+    {"the 3D clause's domain end inside", {0, 0}},
+    {"the 3D clause's domain end outside", {1, 1}},
     {"halving at the rounding's end", {1, 1}},
+    // THE NARROW-FEATURE CLAUSE ON A 3D KEY (keys/pairset.py narrow3d_fixed, narrow3d_at);
+    // a name's plane symmetry ' [gK]' has its base's answer.
+    {"gap 176:177", {0, 0}},
+    {"gap just beyond 176:177", {9, 9}},
+    {"taper moved within the bound", {0, 0}},
+    {"taper opened at its narrow end", {9, 9}},
+    {"taper beyond the gap's angle", {11, 11}},
+    {"taper beyond the gap's angle, own metal", {0, 0}},
+    {"strip 53:54", {0, 0}},
+    {"strip just beyond 53:54", {10, 10}},
+    {"slot behind a strip", {0, 0}},
+    {"a facing sheet is not read", {0, 0}},
+    {"gap against an overlap", {8, 8}},
+    {"gap against none", {6, 6}},
+    {"a convex corner's other arm, tilted either way", {0, 0}},
+    {"a concave corner's other arm, tilted either way", {0, 0}},
+    {"a convex corner's other arm, tilted by one and two units", {0, 0}},
+    {"a concave corner's other arm, tilted by one and two units", {0, 0}},
+    {"a rounded end beyond the served piece", {0, 0}},
+    {"edge at the gap's angle (binary64, faces)", {9, 9}},
+    {"edge at the gap's angle (binary64, the pair reversed, faces)", {9, 9}},
+    {"edge at the gap's angle (10 digits, does not face)", {11, 11}},
+    {"gap just under D (53-bit)", {9, 9}},
+    {"gap at or just over D (53-bit)", {0, 0}},
+    {"strip just under D (53-bit)", {10, 10}},
+    {"strip at or just over D (53-bit)", {0, 0}},
+    {"gap just under D, the pair reversed (53-bit)", {9, 9}},
+    {"gap at or just over D, the pair reversed (53-bit)", {0, 0}},
+    {"strip just under D, the pair reversed (53-bit)", {10, 10}},
+    {"strip at or just over D, the pair reversed (53-bit)", {0, 0}},
+    {"gap at 176:177, at (53-bit)", {0, 0}},
+    {"gap at 176:177, one float inside (53-bit)", {0, 0}},
+    {"gap at 176:177, one float beyond (53-bit)", {9, 9}},
+    {"strip at 53:54, at (53-bit)", {0, 0}},
+    {"strip at 53:54, one float inside (53-bit)", {0, 0}},
+    {"strip at 53:54, one float beyond (53-bit)", {10, 10}},
+    {"far point beyond the reach, D below it", {0, 0}},
+    {"far point beyond the reach, read", {9, 9}},
+    // the closest approach to another conductor (CLAUSE-3D v3 6; keys/pairset.py
+    // approach3d_fixed, approach3d_at)
+    {"an approach end-on, 176:177", {0, 0}},
+    {"an approach end-on, just beyond 176:177", {11, 11}},
+    {"an approach to the served piece's end, 176:177", {0, 0}},
+    {"an approach to the served piece's end, just beyond 176:177", {11, 11}},
+    {"an approach that touches, in both keys", {0, 0}},
+    {"an approach that touches, against a gap", {11, 11}},
+    {"a second approach is not read", {0, 0}},
+    {"an unserved own piece's gap is not read", {0, 0}},
+    {"an approach in one key only, at its cut (none)", {0, 0}},
+    {"an approach at 177:176, not exact (binary64, holds)", {0, 0}},
+    {"an approach at 177:176, not exact (binary64, the pair reversed, holds)", {0, 0}},
+    {"an approach at 177:176, not exact (10 digits, holds)", {0, 0}},
+    {"approach just under D (53-bit)", {11, 11}},
+    {"approach just under D, the pair reversed (53-bit)", {11, 11}},
+    {"approach at or just over D (53-bit)", {0, 0}},
+    {"approach at or just over D, the pair reversed (53-bit)", {0, 0}},
+    {"approach at 176:177, at (53-bit)", {0, 0}},
+    {"approach at 176:177, at, the pair reversed (53-bit)", {0, 0}},
+    {"approach at 176:177, one float inside (53-bit)", {0, 0}},
+    {"approach at 176:177, one float inside, the pair reversed (53-bit)", {0, 0}},
+    {"approach at 176:177, one float beyond (53-bit)", {11, 11}},
+    {"approach at 176:177, one float beyond, the pair reversed (53-bit)", {11, 11}},
+    {"an approach at the cut against one beyond it, read", {11, 11}},
+    {"an approach at the cut against one beyond it, beyond D", {0, 0}},
+    // the fresh review's planted pairs (ruling P6-R69; keys/pairset.py _exactly_d at each
+    // t, review3d_fixed at its t), each also reversed
+    {"gap exactly D, B's foot exactly t away (53-bit)", {0, 0}},
+    {"gap exactly D, B's foot exactly t away, the pair reversed (53-bit)", {0, 0}},
+    {"gap one float under D, B's foot exactly t away (53-bit)", {9, 9}},
+    {"gap one float under D, B's foot exactly t away, the pair reversed (53-bit)", {9, 9}},
+    {"approach exactly D, B's foot exactly t away (53-bit)", {0, 0}},
+    {"approach exactly D, B's foot exactly t away, the pair reversed (53-bit)", {0, 0}},
+    {"approach one float under D, B's foot exactly t away (53-bit)", {11, 11}},
+    {"approach one float under D, B's foot exactly t away, the pair reversed (53-bit)",
+     {11, 11}},
+    {"a zero-length own piece, a test point only", {0, 0}},
+    {"a zero-length own piece, a test point only, the pair reversed", {0, 0}},
+    {"a far piece parallel to the normal", {0, 0}},
+    {"a far piece parallel to the normal, the pair reversed", {0, 0}},
+    {"a normal grazing a far piece's end", {0, 0}},
+    {"a normal grazing a far piece's end, the pair reversed", {0, 0}},
+    {"two far pieces at one distance, B 0.3 % wider", {0, 0}},
+    {"two far pieces at one distance, B 0.3 % wider, the pair reversed", {0, 0}},
+    {"two far pieces at one distance, B 0.6 % wider", {9, 9}},
+    {"two far pieces at one distance, B 0.6 % wider, the pair reversed", {9, 9}},
+    {"a partner for one far point only", {0, 0}},
+    {"a partner for one far point only, the pair reversed", {0, 0}},
+    {"B's partner on its foot, against a closing wedge", {9, 9}},
+    {"B's partner on its foot, against a closing wedge, the pair reversed", {9, 9}},
+    {"B's partner on its foot, against a width of 0.004 R", {9, 9}},
+    {"B's partner on its foot, against a width of 0.004 R, the pair reversed", {9, 9}},
+    {"a served piece whose ends lie at depth below t", {0, 0}},
+    {"a served piece whose ends lie at depth below t, the pair reversed", {0, 0}},
+    {"GROUND against another conductor's far edge, 1 %, a closer approach held", {9, 4}},
+    {"GROUND against another conductor's far edge, 1 %, a closer approach held, the pair "
+     "reversed",
+     {9, 4}},
+    {"tied far pieces, the own one's partner 1 % apart", {9, 9}},
+    {"tied far pieces, the own one's partner 1 % apart, the pair reversed", {9, 9}},
+    {"a generated corner, its strip facing within theta_w only (seed 1050)", {10, 10}},
+    {"a generated corner, its strip facing within theta_w only (seed 1050), the "
+     "pair reversed",
+     {10, 10}},
+    {"a generated taper, refused at a test point from B's ends (seed 20402)", {8, 8}},
+    {"a generated taper, refused at a test point from B's ends (seed 20402), the pair "
+     "reversed",
+     {8, 8}},
+    {"a generated taper, its closest approach to GROUND (seed 1191)", {11, 11}},
+    {"a generated taper, its closest approach to GROUND (seed 1191), the pair reversed",
+     {11, 11}},
     {"interior tie exactly t (53-bit)", {7, 7}},
     {"interior tie one float beyond (53-bit)", {6, 6}},
     {"interior tie one float inside (53-bit)", {7, 7}},
@@ -365,8 +478,9 @@ void CheckPlanted(const Problems &P, const keysio::PairRows &rows, Decide decide
     if (rows.source[i] != 0)
       continue;
     planted++;
-    const auto cut = rows.name[i].find(" (t");
-    const auto it = intended.find(rows.name[i].substr(0, cut));
+    const std::string name = rows.name[i].substr(0, rows.name[i].rfind(" [g"));
+    const auto cut = name.find(" (t");
+    const auto it = intended.find(name.substr(0, cut));
     if (it == intended.end())
       continue;
     known++;
@@ -375,8 +489,7 @@ void CheckPlanted(const Problems &P, const keysio::PairRows &rows, Decide decide
     for (std::size_t k = 0; k < kTolerancesR.size(); k++)
     {
       const bool at_k = cut == std::string::npos ||
-                        std::stod(rows.name[i].substr(rows.name[i].find('=', cut) + 1)) ==
-                            kTolerancesR[k];
+                        std::stod(name.substr(name.find('=', cut) + 1)) == kTolerancesR[k];
       ok = ok && (!at_k || (c[k] == it->second.first && c[5 + k] == it->second.second));
     }
     as_intended += ok;
@@ -454,9 +567,12 @@ TEST_CASE("IdentificationV2 problems: the StationSMP columns and the arrays' own
   std::size_t refused = 0, outside = 0;
   for (std::size_t i = 0; i < rows.a.size(); i++)
   {
-    outside += rows.name[i].find("end outside") != std::string::npos;
-    refused += rows.name[i].find("end outside") != std::string::npos &&
-               !CheckProblem3D(P[rows.a[i]]).empty();
+    // S0's two domain rows (the 3D clause's own domain row is refused by the clause,
+    // kInput)
+    const bool s0 = rows.name[i].rfind("domain's ", 0) == 0 &&
+                    rows.name[i].find("end outside") != std::string::npos;
+    outside += s0;
+    refused += s0 && !CheckProblem3D(P[rows.a[i]]).empty();
   }
   CHECK(outside == 2);
   CHECK(refused == 2);

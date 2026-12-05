@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cmath>
 #include <string>
+#include "fem/mesh.hpp"
 #include "models/materialoperator.hpp"
 #include "utils/communication.hpp"
 #include "utils/interfaceownership.hpp"
@@ -115,6 +116,9 @@ void WriteCellMatrices(const IoData &iodata, const MaterialOperator &mat_op,
   const auto start = std::chrono::steady_clock::now();
   auto &mesh = *fespace.GetParMesh();
   const int dim = mesh.SpaceDimension();
+  // An axisymmetric (r, z) run: the flag of the mesh the domain operators were assembled on
+  // (their geometry factors carry 2 pi x); the cell's rows are then the revolved cell's.
+  const bool axisymmetric = mat_op.GetMesh().IsAxisymmetric();
   const auto cells = ConfiguredCells(iodata, mesh);
   const bool root = Mpi::Root(mesh.GetComm());
   const Permittivity epsilon = [&mat_op, dim](int attribute, mfem::DenseMatrix &eps)
@@ -143,7 +147,7 @@ void WriteCellMatrices(const IoData &iodata, const MaterialOperator &mat_op,
     matrix_output.table.insert(Column::Integer("basis_i", "basis_i"));
     matrix_output.table.insert(Column::Integer("basis_j", "basis_j"));
     matrix_output.table.insert("D", "D_ij (J)");
-    volume_output.table.insert("V", (dim == 3) ? "V (m^3)" : "A (m^2)");
+    volume_output.table.insert("V", (dim == 3 || axisymmetric) ? "V (m^3)" : "A (m^2)");
     for (int d = 0; d < dim; d++)
     {
       volume_output.table.insert(axes[d], std::string(axes[d]) + " (m)");
@@ -153,7 +157,7 @@ void WriteCellMatrices(const IoData &iodata, const MaterialOperator &mat_op,
   const int n = static_cast<int>(fields.size());
   for (const auto &cell : cells)
   {
-    const auto result = AssembleCellMatrix(fespace, fields, epsilon, cell);
+    const auto result = AssembleCellMatrix(fespace, fields, epsilon, cell, axisymmetric);
     MFEM_VERIFY(result.moments[0][0] > 0.0 && result.moments[1][0] > 0.0,
                 "Electrostatic \"CellMatrix\": the cell of owned slot "
                     << cell.Slot() << " holds no meshed volume!");
@@ -178,7 +182,7 @@ void WriteCellMatrices(const IoData &iodata, const MaterialOperator &mat_op,
       const auto &m = result.moments[l];
       volume_output.table["slot"] << cell.Slot();
       volume_output.table["level"] << kLevels[l];
-      volume_output.table["V"] << m[0] * std::pow(length, dim);
+      volume_output.table["V"] << m[0] * std::pow(length, dim + (axisymmetric ? 1 : 0));
       for (int d = 0; d < dim; d++)
       {
         volume_output.table[axes[d]] << m[d + 1] / m[0] * length;
