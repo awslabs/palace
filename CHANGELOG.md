@@ -943,6 +943,14 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     K6, 2.414 R); the window mesher's wall-bound test discriminates 'added to every band stack'; the
     plan step's docstring names the 20 columns. No Palace code or output changes.
 
+  - A TETRAHEDRON'S PLANE SECTION IS ORDER-FREE (P10BC-R114): the device-cut builder's window step
+    reads where a tetrahedron's edge crosses a slice plane from the edge's lower end
+    (`devcut.window.plane_crossings`, used by the pocket slice and the die slice), so an edge shared
+    by two tetrahedra gives one point whatever their vertex orders. Read from each tetrahedron's own
+    first vertex, two sections met along a slit of round-off width whose mitre seal GEOS returned
+    invalid: a real window was refused by a raw TopologyException. The window step's files of 200
+    other members of two devices are byte for byte as before. No Palace code or output changes.
+
   - THE BUILD LIST'S 20th COLUMN `sample` (P10BC-R102, R104 (1)): one word a leg row of the device-cut
     builder's build list, read by the run harness (a model with a row not `-` keeps its full records
     whole): `count` the count check's leg, `gap` the gap check's leg, `level3` every row of the third
