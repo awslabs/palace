@@ -23,6 +23,8 @@ from sections2d.tests import test_stations as TS
 from sections2d.tests.test_build import chip
 from sections2d.tests.test_smp import as_raw
 
+EST_S = {"CURVED": 550, "STRAIGHT": 460, "NARROW": 510}  # the design's estimates (sec-scale B1), stated here
+
 
 def planned(tmp, seeds=0, extra=None, reverse=False):
     """(stations dir, record dir, PLAN.json, the fold) of test_stations' synthetic station file."""
@@ -83,10 +85,20 @@ class BuildListTest(unittest.TestCase):
                 self.assertEqual((r["station_source"], r["substrate_side"]), (STN.SCHEMA_P3B, "-1"))
                 self.assertEqual(r["metal_definition"], TS.MD["metal_definition"])
                 self.assertEqual(r["entry"], ST.parent_of(smp, BL.library()))
-                self.assertEqual(r["est_s"], str(BL.EST_S[BL.kind_of(smp)]))
+                self.assertEqual(r["est_s"], str(EST_S[BL.kind_of(smp)]))
             self.assertEqual(run(st_dir, rec_dir, plan, out)[0], 0)  # equal inputs: equal bytes
             with open(out, "rb") as f:
                 self.assertEqual(f.read(), data)
+
+    def test_the_estimate_s_kind_is_read_from_the_model_s_curvature_of_either_sign(self):  # the review's X5
+        station = dict(source=STN.SCHEMA_P3B, substrate_side=-1, K=160, K_cause="UNDECIDED", K_grow=0.0)
+        station["metal_definition"] = "planted 1"
+        cases = [(chip(), "NARROW"), (chip(own=[[0.0, 5.7, "sig"]]), "STRAIGHT")]
+        cases += [(S.canonical(dict(as_raw(chip()), kappa=k)), "CURVED") for k in (0.05, -0.05)]  # convex, concave
+        for smp, kind in cases:
+            with self.subTest(kind=kind, kappa=smp.get("kappa", 0.0)):
+                row = BL.row_of(0, smp, station, BL.library())
+                self.assertEqual((row["est_s"], row["curved"]), (str(EST_S[kind]), str(int(kind == "CURVED"))))
 
     def test_a_seed_has_no_row_and_a_representative_not_folded_refuses_the_list(self):
         with tempfile.TemporaryDirectory() as tmp:
