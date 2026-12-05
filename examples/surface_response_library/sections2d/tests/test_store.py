@@ -887,6 +887,36 @@ class TraceProofTest(unittest.TestCase):
         self.assertEqual((line, row), ("ENTRY REFUSED-INPUT - - (TRACE-MANIFEST: mode007.csv does not hold its sha256)", None))
 
 
+class CheckFloorTest(unittest.TestCase):
+    """P10S-R2: an R9 failure the written digits cannot decide reads CHECK-FLOOR; one they can, CHECK."""
+
+    def arrays(self, Q):
+        K = len(Q)
+        A = {"L": np.zeros((0, 3)), "Z": np.zeros((K, 3)), "C": DV.check_weights(0, K)}
+        for t in ST.TYPES:
+            A.update({"Q_s0_" + t: Q, "QX_s0_" + t: A["C"] @ Q})
+            A["QC_s0_" + t] = np.array([c @ Q @ c for c in A["C"]])
+        return A
+
+    def test_a_cancelling_drive_at_the_floor_and_the_same_damage_on_a_plain_one(self):
+        K = 8
+        c1 = DV.check_weights(0, K)[1]
+        u = np.arange(1.0, K + 1) - (np.arange(1.0, K + 1) @ c1) / (c1 @ c1) * c1  # u . c1 = 0
+        cancelling = 1e-12 * np.outer(u, u) + 1e-19 * np.eye(K)  # CHECK2's energy 1e-7 of its terms'
+        plain = 1e-19 * (np.eye(K) + 0.1)
+        for Q, want in ((cancelling, "CHECK-FLOOR"), (plain, "CHECK")):
+            with self.subTest(want=want):
+                A = self.arrays(Q)
+                self.assertIsNone(ST.check_rows(A))
+                A["QC_s0_MS"] = A["QC_s0_MS"] * np.array([1.0, 1.0 + 5e-9])  # CHECK2 off by 5 x the bar
+                self.assertEqual(ST.check_rows(A), want)
+                A = self.arrays(Q)
+                A["QX_s0_SA"][1, 3] += 5e-9 * np.sqrt(abs(A["QC_s0_SA"][1]) * Q[3, 3])  # a cross term 5 x its bar
+                self.assertEqual(ST.check_rows(A), want)
+        h = float(ST.written_half_unit(3.035013853660e-20))  # 13 digits: half a unit of 1e-32
+        self.assertLessEqual(abs(h - 0.5e-32), 1e-12 * 0.5e-32)
+
+
 class LayoutTest(unittest.TestCase):
     """G2's numbering and F2's rows where the group ids are not the page's order."""
 

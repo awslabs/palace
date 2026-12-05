@@ -670,7 +670,11 @@ def check_rows(A):
     """R9 CHECK on a BUILT section's arrays (F4 as SCH-R49 rules it): C bit for bit the
     weights of drive.check_weights over at most CHECK_ROWS_MAX rows; c_k^T Q c_k = QC[k]
     within 1e-9 |QC[k]| and (c_k^T Q)_j = QX[k, j] within 1e-9 sqrt(|QC[k]| |Q_jj|), each
-    Type. Returns CHECK, NONFINITE or None."""
+    Type. Returns CHECK, CHECK-FLOOR, NONFINITE or None. CHECK-FLOOR (ruling P10S-R2): the
+    failing reading's own rounding bound exceeds its bar, so the inputs as WRITTEN (Palace's
+    response CSV, WRITTEN_DIGITS significant digits) cannot decide it: with h(x) = 10^(floor(
+    log10 |x|) - WRITTEN_DIGITS + 1) / 2, the bound of c^T Q c = QC is sum_ij |c_i c_j| h(Q_ij) +
+    h(QC) and of (c^T Q)_j = QX_j is sum_i |c_i| h(Q_ij) + h(QX_j). Never stored either way."""
     nl, K = len(A["L"]), len(A["Z"])
     want = DV.check_weights(nl, K)
     if nl + K > DV.CHECK_ROWS_MAX or A["C"].shape != want.shape:
@@ -681,12 +685,25 @@ def check_rows(A):
         Q, QC, QX = (A["%s_s0_%s" % (a, t)] for a in ("Q", "QC", "QX"))
         if not (np.all(np.isfinite(QC)) and np.all(np.isfinite(QX))):
             return "NONFINITE"
-        if any(abs(c @ Q @ c - qc) > 1e-9 * abs(qc) for c, qc in zip(A["C"], QC)):
-            return "CHECK"
+        C, hQ = np.abs(A["C"]), written_half_unit(Q)
+        for c, qc, ck in zip(A["C"], QC, C):
+            if abs(c @ Q @ c - qc) > 1e-9 * abs(qc):
+                floor = ck @ hQ @ ck + written_half_unit(qc) > 1e-9 * abs(qc)
+                return "CHECK-FLOOR" if floor else "CHECK"
         bar = 1e-9 * np.sqrt(np.abs(QC)[:, None] * np.abs(np.diag(Q))[None, :])
-        if (np.abs(QX - A["C"] @ Q) > bar).any():
-            return "CHECK"
+        over = np.abs(QX - A["C"] @ Q) > bar
+        if over.any():
+            return "CHECK-FLOOR" if ((C @ hQ + written_half_unit(QX) > bar) | ~over).all() else "CHECK"
     return None
+
+
+WRITTEN_DIGITS = 13  # Palace's response matrices are written with 13 significant digits (%+.12e)
+
+
+def written_half_unit(x):
+    """h(x): half a unit of the last of WRITTEN_DIGITS significant digits of x (0 where x is 0)."""
+    x = np.abs(np.asarray(x, float))
+    return np.where(x > 0.0, 0.5 * 10.0 ** (np.floor(np.log10(np.where(x > 0.0, x, 1.0))) - WRITTEN_DIGITS + 1), 0.0)
 
 
 def next_serial(store, parent):
