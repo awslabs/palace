@@ -198,9 +198,11 @@ def count_check_planned(a, mdir):
 
 
 def node_table(a):
-    """S-R6 (2): the node table of --node-table (the harness's), else None (the default, buildlist.NODE_TABLE)."""
+    """S-R6 (2): the node table of --node-table (the harness's), else None (the default: buildlist.NODE_TABLES by the legs'
+    solver). P10BC-R106 (1): a file may name its solver ('solver'; without it the table is MUMPS's: the plan refuses it for
+    legs on another solver, SOLVER-TABLE)."""
     table = entry.load(a.node_table) if a.node_table else None
-    if table is not None and sorted(table) != sorted(buildlist.NODE_TABLE):
+    if table is not None and sorted(set(table) - {"solver"}) != sorted(buildlist.NODE_TABLE):
         raise StepRefused("the node table %s: keys %s, not %s" % (a.node_table, sorted(table), sorted(buildlist.NODE_TABLE)))
     return table
 

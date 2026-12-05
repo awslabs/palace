@@ -28,6 +28,16 @@ INSTANCE, RANKS = "r8g.48xlarge", 192   # the legs' node (the offline lanes' lay
 # plan passes the harness's table there.
 NODE_TABLE = {"bytes_per_unknown": [73000, 73000, 92000], "node_bytes": 1594700000000, "share": [3, 4],
               "measurement_nodes": 4}
+# P10BC-R106 (1), AM-R5 (4): THE SECOND TABLE, for legs on STRUMPACK with PT-Scotch (PROVISIONAL like the first): 68 kB an
+# unknown on one node (to 17.59 M), 66 kB on two (to 36.2 M), both measured (accel-mrs session 3, the largest rounded up);
+# above 36.2 M NOT MEASURED under STRUMPACK: three nodes at MUMPS's 92 kB (to 39.0 M) until a leg holds one. Chosen by the
+# legs' recorded solver (lib/legs.json 'solver'; a leg recorded before the setting is MUMPS's).
+NODE_TABLE_STRUMPACK = dict(NODE_TABLE, bytes_per_unknown=[68000, 66000, 92000])
+NODE_TABLES = {"MUMPS": NODE_TABLE, "STRUMPACK": NODE_TABLE_STRUMPACK}
+# AM-R5 (4): the two small classes under STRUMPACK (bytes an unknown, to the unknowns at 3/4 of the class's memory), the run
+# harness's to apply by its class plan (its second class table: tools round 18); this builder plans r8g.48xlarge nodes only
+# (the harness replaces the layout from column 18): recorded here as the setting's values, read by no step of this builder.
+SMALL_CLASSES_STRUMPACK = {"r8g.12xlarge:1:48": (42000, 7.1e6), "r8g.24xlarge:1:96": (54000, 11.1e6)}
 MIN_PER_MTET_SOURCE = 1879.0 / 60.0 / 1.507538 / 83.0    # one node; the measured leg above
 LIMIT_FACTOR, LIMIT_FLOOR_MIN = 3.0, 30
 EXPECTED_GB, LARGEST_GB, FETCH = 0.3, 0.15, "tables"
@@ -75,6 +85,14 @@ def model_rows(mdir, prefix, problem, entry_parent, supersedes=None, node_table=
     from .configure import ORDER
     with open(os.path.join(mdir, "lib", "legs.json")) as f:
         legs = json.load(f)["legs"]
+    solvers = {leg.get("solver", "MUMPS") for leg in legs} or {"MUMPS"}   # P10BC-R106 (1): before the setting, MUMPS
+    if len(solvers) != 1 or not solvers <= set(NODE_TABLES):
+        raise ValueError("SOLVER-TABLE: the legs' solvers %s, not one of %s" % (sorted(solvers), sorted(NODE_TABLES)))
+    solver = solvers.pop()
+    if node_table is not None and node_table.get("solver", "MUMPS") != solver:   # a table without the word: MUMPS's
+        raise ValueError("SOLVER-TABLE: the node table given is %s's, the legs run %s" % (node_table.get("solver", "MUMPS"),
+                                                                                         solver))
+    node_table = node_table or NODE_TABLES[solver]
     with open(os.path.join(mdir, "build.json")) as f:
         b = json.load(f)
     tets = {s["tag"]: s["thick_tets"] for s in b.get("sizes") or []}

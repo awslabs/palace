@@ -106,7 +106,8 @@ configuration. This directory holds the Python package `devcut/`:
     served at 160 (the rows' prefix) and at 320, both from that leg; INFORMATION, NO BAR; a model
     not sampled, too large, or whose leg did not end DONE carries the cause; the entry stored at
     160 is unchanged. Without `--count-sample` no count check is made (the rebuild passes it).
-  - `configure.py` (P10b-2): the Palace configuration of a model's legs (Order 4, MUMPS, the
+  - `configure.py` (P10b-2): the Palace configuration of a model's legs (Order 4, MUMPS or STRUMPACK
+    by `recipe.LINEAR_SOLVER_3D`, the
     sources as PrescribedPotential, the owned-cell energies by ownership slot at EdgeDistances R)
     and its ownership file; the paths the run reads are inputs; its record lib/legs.json. The
     owned slot is the problem's slot-0 rows mapped into the build frame, SPLIT AT EVERY COVERED
@@ -150,6 +151,15 @@ configuration. This directory holds the Python package `devcut/`:
     (m = 73, 73, 92 kB: one node to 16.4 M unknowns, two to 32.8 M, three to 39.0 M; above, a
     MEASUREMENT-LEG on 4 nodes, a second REFUSED-TABLE); `NODE_TABLE` is the documented default and
     the plan step's `--node-table FILE` (the run harness's table, the same form) replaces it.
+    THE SOLVER (P10BC-R106 (1), AM-R5): `recipe.LINEAR_SOLVER_3D` is ONE setting of the 3D legs:
+    "MUMPS" (default; every configuration as before, byte for byte) or "STRUMPACK" (Type STRUMPACK
+    with the explicit `ColumnOrdering` PTScotch, nothing else of the block changed: an image without
+    that support stops at its first factorisation). Each leg's record in lib/legs.json names its
+    `solver`; the plan takes `NODE_TABLES[solver]` (STRUMPACK: 68 / 66 / 92 kB, one node to 17.59 M,
+    two to 36.2 M, three at MUMPS's 92 kB above: PROVISIONAL) and refuses a `--node-table` file of
+    another solver (a file without a `solver` word is MUMPS's: SOLVER-TABLE). Sections stay on MUMPS.
+    The recipe version does not move with it: the entry's records keep each leg's resolved
+    configuration (`records/legs/<level>/<leg>/postpro/palace_config_resolved.json`).
   - `build_library.py` (P10b-2): THE COMMAND, one step a call (below).
 
 THE JULIA ENVIRONMENT (once, in a fresh clone, before any build or test that meshes): the window

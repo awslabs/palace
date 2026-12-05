@@ -886,6 +886,13 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     WALL-EXTENT. The mesh bytes move: recipe `p10b-recipe-7` (version 1) and `p10b-recipe-8`
     (version 2); sections unchanged. No Palace code or output changes.
 
+  - THE 3D LEGS' SOLVER SETTING (P10BC-R106 (1), AM-R5): `devcut.recipe.LINEAR_SOLVER_3D`, read by
+    the device-cut builder's configuration: "MUMPS" (the default; every configuration as before byte
+    for byte) or "STRUMPACK" (Type STRUMPACK with the explicit `ColumnOrdering` "PTScotch", nothing
+    else of the linear block changed). Each leg's record names its solver; the plan step takes the
+    node table of that solver (a second, PROVISIONAL table for STRUMPACK) and refuses a node table
+    file of another solver. Sections stay on MUMPS. No Palace code or output changes.
+
   - THE BUILD LIST'S 20th COLUMN `sample` (P10BC-R102, R104 (1)): one word a leg row of the device-cut
     builder's build list, read by the run harness (a model with a row not `-` keeps its full records
     whole): `count` the count check's leg, `gap` the gap check's leg, `level3` every row of the third
