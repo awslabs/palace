@@ -62,7 +62,8 @@ def run(
 ):
     """One Palace run in the configuration's directory: (return code, wall s, peak GB). A
     run past timeout_s is killed (its return code then reports the signal). Raises Launch
-    when the run ended with rc != 0 having written no Palace record (palace_record)."""
+    when the run wrote no Palace record (palace_record), whatever its return code: Palace
+    never started (ruling P10S-R4: a launcher that exits 0 without Palace is LAUNCH too)."""
     env = dict(os.environ, OMP_NUM_THREADS="1")
     if lib:
         env["LD_LIBRARY_PATH"] = str(lib) + ":" + os.environ.get("LD_LIBRARY_PATH", "")
@@ -87,7 +88,7 @@ def run(
             if time.time() - t0 > timeout_s:
                 p.kill()
             time.sleep(0.25)
-    if p.returncode != 0 and not written_since(record, t0):
+    if not written_since(record, t0):
         raise Launch(p.returncode, time.time() - t0, "rc %d with no Palace record" % p.returncode)
     return p.returncode, time.time() - t0, peak / 2**30
 

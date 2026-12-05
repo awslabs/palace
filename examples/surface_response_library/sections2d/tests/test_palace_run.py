@@ -43,7 +43,16 @@ class LaunchTest(unittest.TestCase):
             write = "open(os.path.join('post', 'palace.json'), 'w').write('{}')\nsys.exit(1)\n"
             rc, wall, gb = PR.run(cfg, "palace", 1, stand_in(d, write))  # Palace started, then ended: no Launch
             self.assertEqual(rc, 1)
-            self.assertEqual(PR.run(cfg, "palace", 1, stand_in(d, "sys.exit(0)\n"))[0], 0)  # rc 0 is never Launch
+            os.utime(old, (time.time() - 3600, time.time() - 3600))
+            with self.assertRaises(PR.Launch) as got:  # MINOR-6 (P10S-R4): exit 0 without Palace is LAUNCH too
+                PR.run(cfg, "palace", 1, stand_in(d, "sys.exit(0)\n"))
+            self.assertEqual(got.exception.rc, 0)
+
+    def test_a_launcher_killed_by_a_signal_before_palace_is_launch(self):  # the review's X1
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaises(PR.Launch) as got:
+                PR.run(config(d), "palace", 1, stand_in(d, "import signal\nos.kill(os.getpid(), signal.SIGKILL)\n"))
+            self.assertEqual(got.exception.rc, -9)
 
     def test_a_launcher_that_cannot_start_is_launch_with_no_code(self):
         with tempfile.TemporaryDirectory() as d:
