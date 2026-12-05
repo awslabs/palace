@@ -543,13 +543,21 @@ def run_attempts(smp, out, kn, src, recipe, palace, nd, cell=None):
         growth = growth / 2.0
 
 
+def build_K(station, K=None):
+    """The wall modes a build takes (P10BC-R42): the recipe's K where given, else the station
+    record's K where it is above the builder's own (the one count), else the one count."""
+    if K is not None:
+        return K
+    return int(station["K"]) if station is not None and station["K"] > MODE_COUNT else MODE_COUNT
+
+
 def build(smp, out, recipe=None, palace=None, station=None):
     """Build one section model into the work directory out; returns its build record.
     station: the representative station's record (stations.record; P10AE-R32): where its K
     is above the builder's own (the one count), the build takes the larger (P10BC-R42)."""
     recipe = recipe or Recipe()
-    if station is not None and recipe.K is None and station["K"] > MODE_COUNT:
-        recipe = replace(recipe, K=int(station["K"]))
+    if recipe.K is None and build_K(station) != MODE_COUNT:
+        recipe = replace(recipe, K=build_K(station))
     out = os.path.abspath(out)
     os.makedirs(out, exist_ok=True)
     t0 = time.time()

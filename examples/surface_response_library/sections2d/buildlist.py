@@ -1,0 +1,160 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+"""THE SECTIONS' BUILD LIST (design sec-scale 3 B1; SS-R5 (2)): one row a plan representative
+to build, in plan rank order, TAB-separated under a header of COLUMNS:
+
+model (the plan rank), smp_sha256, smp (its canonical SMP, written beside the list as
+smp/<sha>.smp.json: the path relative to the list's directory), kind ('section'), curved
+(0 | 1), G (the SMP's groups), K (the build's K: build.build_K of the station record),
+station_source, substrate_side, K_record, K_cause, K_grow, metal_definition (the
+representative's station record, P10AE-R32), est_s (s at 4 ranks on r8g, 48 side by side:
+EST_S by kind until re-measured), entry (the store parent the build is written under),
+supersedes ('-': the section plan names no entry; the writer finds an older serial itself),
+sample ('-' on every row: a section's p - 1, p + 1 and thin legs are its standard recipe).
+
+The problems are the station file's (stations.read, read_record, fold under the builder's
+process); PLAN.json is the section plan's result (plan.plan) as JSON: its 'reps' [{sha, rank,
+seed}] are read (a seed is built: no row). The list is written as <out>.partial and renamed;
+equal inputs give equal bytes: its sha256 is what the run harness's plan records as the
+list's list_sha256. A representative the fold does not hold, or one with no station record,
+refuses the list (REFUSED-INPUT): nothing is written.
+
+usage: python -m sections2d.buildlist --stations DIR --record DIR --plan PLAN.json --out SECTIONS.tsv
+"""
+
+import argparse
+import hashlib
+import json
+import os
+
+from devcut import recipe as DR
+from devcut.entry import RULE_VERSION
+from keys import pairs as KP
+from keys.plan3d import MATCHING_TOLERANCE_R
+
+from . import axisym as AX
+from . import build as B
+from . import plan as PL
+from . import smp as S
+from . import stations as STN
+from . import store as ST
+
+COLUMNS = ("model", "smp_sha256", "smp", "kind", "curved", "G", "K", "station_source", "substrate_side", "K_record",
+           "K_cause", "K_grow", "metal_definition", "est_s", "entry", "supersedes", "sample")
+EST_S = {"CURVED": 550, "STRAIGHT": 460, "NARROW": 510}  # the design's, measured on chip A's batch (sec-scale B1)
+PROCESS = dict(R=S.R_UM, profile=S.PROFILE, layers=S.LAYERS, eps_sub=S.EPS_SUB)  # the builder's process of record
+
+
+def library():
+    """The library every listed section is stored under (the node command's): the limit form
+    THEORY, the levels of record, the identification rule's version, the default entry version."""
+    return ST.Library("THEORY", B.LEVELS_UM, RULE_VERSION, entry_version=DR.ENTRY_VERSION)
+
+
+def kind_of(smp):
+    """CURVED (kappa != 0), else NARROW (keys.pairs.narrow_widths finds a gap or a strip), else STRAIGHT."""
+    if AX.curved(smp):
+        return "CURVED"
+    gap, strip = KP.narrow_widths(PL.section(smp))
+    return "NARROW" if (gap is not None or strip is not None) else "STRAIGHT"
+
+
+def row_of(rank, smp, station, lib):
+    """One row (column: its text) of a representative of plan rank RANK."""
+    sha = S.sha(smp)
+    if station is None:
+        raise ValueError("K-RECORD: representative %s has no station record" % sha)
+    kind = kind_of(smp)
+    vals = dict(model=int(rank), smp_sha256=sha, smp="smp/%s.smp.json" % sha, kind="section")
+    vals.update(curved=int(AX.curved(smp)), G=len(smp["groups"]), K=B.build_K(station))
+    vals.update(station_source=station["source"], substrate_side=int(station["substrate_side"]))
+    vals.update(K_record=int(station["K"]), K_cause=station["K_cause"], K_grow=repr(float(station["K_grow"])))
+    vals.update(metal_definition=station["metal_definition"], est_s=EST_S[kind], entry=ST.parent_of(smp, lib))
+    vals.update(supersedes="-", sample="-")
+    row = {c: str(vals[c]) for c in COLUMNS}
+    if any(ch in v for v in row.values() for ch in "\t\n\r") or not all(row.values()):
+        raise ValueError("FIELD: a value of representative %s is empty or holds a tab or a line end" % sha)
+    return row
+
+
+def write_smp(out_dir, smp):
+    """smp/<sha>.smp.json beside the list: the canonical bytes (their sha256 is the SMP's sha)."""
+    data, sha = S.dumps(smp).encode(), S.sha(smp)
+    path = os.path.join(out_dir, "smp", "%s.smp.json" % sha)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    if not os.path.exists(path):
+        with open(path + ".partial", "wb") as f:
+            f.write(data)
+        os.replace(path + ".partial", path)
+    with open(path, "rb") as f:
+        if f.read() != data:
+            raise ValueError("SMP: %s holds other bytes" % path)
+
+
+def rows(stations_dir, record_dir, plan_json, lib=None):
+    """The list's rows and the representatives' SMPs [(row, smp)] in plan rank order."""
+    lib = lib or library()
+    st = STN.read(stations_dir, S.R_UM, MATCHING_TOLERANCE_R)
+    STN.read_record(st, record_dir)
+    fold = STN.fold(st, PROCESS)
+    at = {sha: j for j, sha in enumerate(fold["shas"])}
+    with open(plan_json) as f:
+        reps = [r for r in json.load(f)["reps"] if not r["seed"]]
+    ranks = [r["rank"] for r in reps]
+    if any(type(k) is not int for k in ranks) or len(set(ranks)) != len(ranks):
+        raise ValueError("PLAN: the representatives' ranks are not distinct integers")
+    out = []
+    for r in sorted(reps, key=lambda r: r["rank"]):
+        if r["sha"] not in at:
+            raise ValueError("REP-NOT-FOLDED: representative %s is no problem of the station file" % r["sha"])
+        j = at[r["sha"]]
+        smp = S.read(S.identity(fold["smps"][j]))
+        if S.sha(smp) != r["sha"]:
+            raise ValueError("REP-NOT-FOLDED: the fold's SMP of %s has another sha" % r["sha"])
+        out.append((row_of(r["rank"], smp, fold["record_of"][j], lib), smp))
+    return out
+
+
+def write(out, listed):
+    """SECTIONS.tsv (header + one line a row) as <out>.partial, renamed; the SMPs beside it.
+    Returns the list's sha256."""
+    out_dir = os.path.dirname(os.path.abspath(out))
+    for _, smp in listed:
+        write_smp(out_dir, smp)
+    text = "\t".join(COLUMNS) + "\n" + "".join("\t".join(r[c] for c in COLUMNS) + "\n" for r, _ in listed)
+    data = text.encode()
+    with open(out + ".partial", "wb") as f:
+        f.write(data)
+    os.replace(out + ".partial", out)
+    return hashlib.sha256(data).hexdigest()
+
+
+def read(path):
+    """The rows of a build list: [{column: text}] (the header must be COLUMNS)."""
+    with open(path) as f:
+        head = f.readline().rstrip("\n").split("\t")
+        if tuple(head) != COLUMNS:
+            raise ValueError("not a sections build list: header %r" % head)
+        return [dict(zip(COLUMNS, line.rstrip("\n").split("\t"))) for line in f if line.strip()]
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="python -m sections2d.buildlist", description=__doc__.split("\n\n")[0])
+    ap.add_argument("--stations", required=True, help="the station file's directory (stations.read)")
+    ap.add_argument("--record", required=True, help="the station record's directory (stations.read_record)")
+    ap.add_argument("--plan", required=True, help="the section plan's result as JSON ('reps')")
+    ap.add_argument("--out", required=True, help="SECTIONS.tsv")
+    a = ap.parse_args(argv)
+    try:
+        listed = rows(a.stations, a.record, a.plan)
+    except (ValueError, STN.StationRefused) as err:
+        print("BUILDLIST REFUSED-INPUT (%s)" % err)
+        return 2
+    sha = write(a.out, listed)
+    print("BUILDLIST OK %s rows=%d list_sha256=%s" % (a.out, len(listed), sha))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
