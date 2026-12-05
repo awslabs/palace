@@ -199,6 +199,10 @@ class StoreTest(unittest.TestCase):
         )
         self.assertEqual(e["convergence"]["types"]["MA"]["graded"], False)
         self.assertEqual(e["recorded"]["image"]["GitTag"], "planted-fake")  # MINOR-2
+        # B5, B6, B7: the image stamp, the CPU part and the launch form beside the binary
+        self.assertEqual(
+            sorted(e["recorded"]["image"]), ["GitTag", "binary", "cpu_part", "image", "launcher", "sha256"]
+        )
         self.assertNotEqual(e["recorded"]["platform"], "")
         self.assertEqual(e["name"].split("/")[-1], "b0001")
         self.assertEqual(e["name"].split("/")[3], REF.profile_stamp(e["stamps"]["profile"]))

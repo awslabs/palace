@@ -81,14 +81,16 @@ DEVICE_SPACING_UM = 0.005
 
 @dataclass
 class Palace:
-    """How Palace runs: the binary, its launcher's argv up to the rank count, an optional
-    library directory, the ranks and the time cap of one run (s)."""
+    """How Palace runs: the binary, its launcher's argv up to the rank count (the launch form,
+    B7), an optional library directory, the ranks, the time cap of one run (s) and the image
+    the binary runs from (B5: 'NAME:SHA256'; None outside an image). The last two are recorded."""
 
     binary: str
     launcher: tuple = PR.LAUNCHER
     lib: str = None
     nproc: int = 4
     timeout_s: float = 3600.0
+    image: str = None
 
 
 @dataclass
@@ -454,7 +456,9 @@ def drive_set(smp, out, recipe):
 
 def palace_identity(palace, out):
     """T2 (recorded, never compared): the Palace binary that ran, the sha256 of its file
-    (null when the name is no file) and the GitTag of the build's first palace.json."""
+    (null when the name is no file: a path inside an image), the GitTag of the build's first
+    palace.json, the image it ran from (B5: {name, sha256} or null), the launch form (B7)
+    and the CPU model of the host (B6: /proc/cpuinfo's CPU part)."""
     path = shutil.which(palace.binary) or palace.binary
     sha = None
     if os.path.isfile(path):
@@ -469,7 +473,32 @@ def palace_identity(palace, out):
             with open(os.path.join(d, "palace.json")) as f:
                 tag = json.load(f).get("GitTag")
             break
-    return {"binary": palace.binary, "sha256": sha, "GitTag": tag}
+    return {"binary": palace.binary, "sha256": sha, "GitTag": tag, "image": image_stamp(palace.image),
+            "launcher": " ".join(palace.launcher), "cpu_part": cpu_part()}
+
+
+def image_stamp(text):
+    """B5: 'NAME:SHA256' as {name, sha256} (None: no image); anything else a ValueError."""
+    if text is None:
+        return None
+    name, _, sha = str(text).rpartition(":")
+    if not name or len(sha) != 64 or any(c not in "0123456789abcdef" for c in sha):
+        raise ValueError("IMAGE: %r is not NAME:SHA256 (64 lower-case hex digits)" % (text,))
+    return {"name": name, "sha256": sha}
+
+
+def cpu_part(path="/proc/cpuinfo"):
+    """B6: the host's CPU model, /proc/cpuinfo's first 'CPU part' (an Arm core's part number:
+    0xd40 Neoverse V1, 0xd4f Neoverse V2), or None where it names none."""
+    try:
+        with open(path) as f:
+            for line in f:
+                key, _, value = line.partition(":")
+                if key.strip() == "CPU part":
+                    return value.strip()
+    except OSError:
+        pass
+    return None
 
 
 def refusal(smp, wall_served=None):
@@ -688,6 +717,7 @@ def main(argv=None):
         "--launcher", default=" ".join(PR.LAUNCHER), help="argv to the rank count"
     )
     ap.add_argument("--np", type=int, default=4)
+    ap.add_argument("--image", default=None, help="NAME:SHA256 of the image the binary runs from (B5)")
     ap.add_argument(
         "--timeout", type=float, default=3600.0, help="the time cap of one run, s"
     )
@@ -706,7 +736,8 @@ def main(argv=None):
     smp = S.without_facing(smp) if a.without_facing else smp
     levels = tuple(float(x) for x in a.levels.split(","))
     recipe = Recipe(a.form, levels, a.thin, a.eps_conv, K=a.K, keep_mesh=a.keep_mesh)
-    palace = Palace(a.palace, tuple(a.launcher.split()), a.palace_lib, a.np, a.timeout)
+    palace = Palace(a.palace, tuple(a.launcher.split()), a.palace_lib, a.np, a.timeout, a.image)
+    image_stamp(a.image)  # a malformed stamp is refused before any leg
     rec = build(smp, a.out, recipe, palace)
     print(json.dumps({k: rec.get(k) for k in ("sha", "status", "causes", "K", "core_s")}))
     return 0 if rec["status"] == "BUILT" else 1
