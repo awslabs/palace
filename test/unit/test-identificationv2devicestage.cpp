@@ -576,6 +576,48 @@ TEST_CASE("IdentificationV2 device stage: the shared metal fixture through P1, P
   CHECK(open_faces > 0);  // the planted OPEN-FACE read on at least one fixture
 }
 
+TEST_CASE("IdentificationV2 device stage: a section claim's band reaches its home (M17)",
+          "[identificationv2][Serial]")
+{
+  // Package S-B (MINOR-3 of its review): the band contents are read once, by
+  // RunSectionTest, and the homes take them from out.test.band. Fixture M17: two parallel
+  // PEC films one cell apart; at R = 0.4 the section claims 3 and 5 each have the other
+  // film's edge in their band (invariant, offset -2,500 tau quanta) beside a varying
+  // entry; their homes carry it. The values as recorded at the package's tip.
+  const IoData iodata = FixtureIoData("M17");
+  mfem::Mesh serial((FixtureDir("M17") / "mesh.msh2").string());
+  mfem::ParMesh mesh(MPI_COMM_SELF, serial);
+  const EdgeStageResult stage = RunEdgeStage(iodata, mesh, 0.4);
+  const EdgeClassification &ec = stage.classification;
+  const StatementStageResult st = ClassifyChains(ec, stage.chains, stage.X, stage.R);
+  std::vector<std::vector<double>> raw;
+  for (const EdgeChain &ch : stage.chains.chains)
+  {
+    raw.push_back(RawRows(ec, ch, st.scale));
+  }
+  const ProviderLayers layers = LayersOf(Guard(st.X), raw);
+  const DeviceStageInput in = DeviceStageInputOf(
+      iodata, ec, stage.chains, st, stage.gathered, layers.extent, stage.R, stage.X);
+  DeviceStageResult out;
+  RunDeviceStage(in, out);
+  CHECK(out.check.findings.empty());
+  using Entry = std::array<std::int32_t, 3>;
+  REQUIRE(out.test.band.size() == 8);
+  for (std::size_t c = 0; c < out.test.band.size(); c++)
+  {
+    INFO("claim " << c);
+    const bool reached = (c == 3 || c == 5);
+    CHECK(out.test.band[c].invariant ==
+          (reached ? std::vector<Entry>{{-2500, 0, 0}} : std::vector<Entry>{}));
+    CHECK(out.test.band[c].varying == (reached ? 1 : 0));
+  }
+  CHECK(out.homes.claim_off == std::vector<std::int64_t>{0, 1, 2, 3, 4});
+  CHECK(out.homes.claim == std::vector<std::int32_t>{1, 3, 5, 7});
+  CHECK(out.homes.band_off == std::vector<std::int64_t>{0, 0, 1, 2, 2});
+  CHECK(out.homes.band == std::vector<Entry>{{-2500, 0, 0}, {-2500, 0, 0}});
+  CHECK(out.homes.varying == std::vector<std::uint8_t>{0, 1, 1, 0});
+}
+
 TEST_CASE("IdentificationV2 device stage: a bump surface's metal law beside an Ls sheet",
           "[identificationv2][Serial]")
 {

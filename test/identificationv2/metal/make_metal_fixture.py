@@ -190,7 +190,7 @@ def bottom(n):
     return on(2, 0, ((0, n[0]), (0, n[1]), (0, 0)))
 
 
-S, M10N, M1N, M4N = (3, 3, 2), (3, 3, 3), (5, 5, 4), (4, 4, 2)
+S, M10N, M1N, M4N, M17N = (3, 3, 2), (3, 3, 3), (5, 5, 4), (4, 4, 2), (14, 7, 2)
 MU0 = 1.25663706127e-6  # H / m, as Palace's electromagnetics::mu0_
 EQ = MU0 * (0.1 * 1e-6) / math.tanh(0.2 / 0.1)  # M13's Superconductor: lambda 0.1, d 0.2 (mesh units of 1 um)
 
@@ -292,6 +292,10 @@ CASES += [
      'chamfer faces are an OPEN outer face OFF the box (one TRUNC patch, flagged SIDE_UNREAD); a PEC film inside', S,
      {(2, 0, k, 'xy') for k in range(S[2])}, [(10, film(S))], {'PEC': {'Attributes': [10]}}, {10: pec(), 100: OPEN},
      (1, 0, 0, 0, 0, 2), None, None),
+    ('M17', 'two parallel PEC films one cell apart, 12 cells long (package S-B, MINOR-3 of its review): at R = 0.4 a '
+     "section claim's band holds the other film's edge (the device stage's homes read it)", M17N, (),
+     [(10, on(2, 1, ((1, 13), (1, 3), (0, 2)))), (11, on(2, 1, ((1, 13), (4, 6), (0, 2))))],
+     {'PEC': {'Attributes': [10, 11]}}, {10: pec(), 11: pec()}, (2, 0, 0, 0, 0, 96), None, None),
 ]
 
 

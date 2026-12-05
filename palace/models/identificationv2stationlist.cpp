@@ -2095,24 +2095,35 @@ StationCheck CheckStationLists(const StationLists &lists, const ClaimSet &claims
   CheckRates(S, B, p.tau_id, out, rows);
   CheckSubs(S, B, p, out, sub_rows);
   CheckClaims(S, claims, kept, p.tau_id, out, rows);
-  // The claims the findings name: a station row's claim, a sub-stretch row's stations'.
+  // The claims the findings name: a station row's claim, a sub-stretch row's stations'. A
+  // named row that holds no claim (its claim below 0 or not an id; a sub-stretch row with
+  // no station in range) is a row-less finding: every claim is flagged.
+  const std::int64_t n_claims = std::ssize(claims.chain);
   for (const std::int64_t b : sub_rows)
   {
     if (b < 0 || b >= std::ssize(B.station0) || b >= std::ssize(B.n_cells))
     {
+      c.rowless_finding = true;
       continue;
     }
     const std::int64_t i0 = B.station0[b], i1 = i0 + B.n_cells[b];
+    bool any = false;
     for (std::int64_t i = std::max<std::int64_t>(i0, 0); i < i1 && i < std::ssize(S.s); i++)
     {
       rows.push_back(i);
+      any = true;
     }
+    c.rowless_finding = c.rowless_finding || !any;
   }
   for (const std::int64_t i : rows)
   {
-    if (i >= 0 && i < std::ssize(S.claim) && S.claim[i] >= 0)
+    if (i >= 0 && i < std::ssize(S.claim) && S.claim[i] >= 0 && S.claim[i] < n_claims)
     {
       c.claims.push_back(S.claim[i]);
+    }
+    else
+    {
+      c.rowless_finding = true;
     }
   }
   std::sort(c.claims.begin(), c.claims.end());

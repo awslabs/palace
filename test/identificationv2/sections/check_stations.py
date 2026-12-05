@@ -436,17 +436,30 @@ def without_stretches(A, drop):
     return C, int(bad.sum()), int((~kb).sum())
 
 
+def agreement(fl, found):
+    """MINORS-OWED 82: STATION-CHECK flags without a finding in the header (a defect hidden by a flag), or findings
+    without a flag, are refused (fl: the claims' STATION-CHECK bits or None; found: the header's check_findings)."""
+    agree = fl is None or bool(fl.any()) == bool(found)
+    return [] if agree else ["header check_findings (%d) and ClaimSet.flags STATION-CHECK (%d claims) disagree"
+                             % (len(found), int(fl.sum()))]
+
+
+def _agreement_plants(fl):
+    """the agreement rule's two plants: (name, flags, findings); each must be refused."""
+    base = np.zeros(1, bool) if fl is None else np.asarray(fl, bool)
+    on = base.copy()
+    on[0] = True
+    return [("check_findings emptied, flags kept", on, []),
+            ("STATION-CHECK cleared, findings kept", np.zeros_like(base), ["a planted finding"])]
+
+
 def main(argv):
     d, R, t_R = argv[0], float(argv[1]), float(argv[2])
     h, A, bad = load(d)
     run = run_facts(d)
     fl, excluded = flagged_claims(d), None
     found = h.get("check_findings") or []
-    # MINORS-OWED 82: STATION-CHECK flags without a finding in the header (a defect hidden by a flag), or findings
-    # without a flag, are refused.
-    agree = fl is None or bool(fl.any()) == bool(found)
-    out = [] if agree else ["header check_findings (%d) and ClaimSet.flags STATION-CHECK (%d claims) disagree"
-                            % (len(found), int(fl.sum()))]
+    out = agreement(fl, found)
     if fl is not None and fl.any():  # P3B-R55 (2) (d): the flagged claims' stretches excluded BY THEIR FLAG, counted
         c = A[("StationList", "claim")].astype(np.int64)
         drop = (c >= 0) & (c < len(fl)) & fl[np.clip(c, 0, len(fl) - 1)]
@@ -464,6 +477,9 @@ def main(argv):
             f(C)
             got = check(h, C, R, t_R, run) if name != "header" else []
             caught.append(dict(plant=name, caught=any(field in x for x in got), findings=len(got)))
+        for name, f_, fd in _agreement_plants(fl):
+            got = agreement(f_, fd)
+            caught.append(dict(plant=name, caught=any("disagree" in x for x in got), findings=len(got)))
         res["plants"], res["plants_caught"] = caught, sum(c["caught"] for c in caught)
     print(json.dumps(res, indent=1))
     ok = not out and ("--plant" not in argv or res["plants_caught"] == len(res["plants"]))
