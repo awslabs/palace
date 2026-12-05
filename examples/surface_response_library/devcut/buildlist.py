@@ -213,15 +213,16 @@ def count_check_estimate(tets, sources, n_unknowns, table=None):
 
 # P10BC-R104 (3): THE ORDER LEGS' ROWS (PROVISIONAL; the lane's REPORT step 145, G4-G6). Order 3: the node table of the leg's
 # solver (basis: four Order-3 legs of lane jgap-limit at 56,379 to 62,810 B an unknown on one node, under its 73,000). Order 5:
-# bytes an unknown by node count, the largest measured rounded up to the next 1,000 B: 2 nodes 81,000 (three legs at r, MUMPS,
-# 192 ranks: 76,010 / 77,168 / 80,877 B), 3 nodes 87,000 (two at r / 2: 86,229 / 86,264 B); one node NOT MEASURED at Order 5:
-# at least ORDER5_MIN_NODES; under STRUMPACK the same (no Order-5 STRUMPACK leg measured; at Order 4 its 68 / 66 kB are below
-# MUMPS's 73). The time: the Order-4 price x ORDER_TIME_FACTOR (Order 5: the same lane's O5 / O4 node-h on one model, 3.02 at
-# r and 3.76 at r / 2, rounded up; Order 3: fewer unknowns than the Order-4 leg on the same mesh). Above the table: SIZE.
-ORDER5_BYTES_PER_UNKNOWN, ORDER5_MIN_NODES = [81000, 81000, 87000], 2   # the first entry is never used (two nodes at least)
-# P10BC-R117 MINOR-6: no Order-5 leg above the largest a measured leg held on its node count (window A r 24,460,933 on 2
-# nodes, window C r / 2 31,871,244 on 3): SIZE above, until a leg holds more
-ORDER5_MEASURED_UNKNOWNS = {2: 24460933, 3: 31871244}
+# bytes an unknown by node count, the largest measured rounded up to the next 1,000 B: 1 node 73,000 (P10BC-R130, MINORS-OWED
+# 129: one leg, 9,513,466 unknowns on one r8g.48xlarge, MUMPS, 192 ranks: 72,303 B by the memory watch, 44 % of the node;
+# Palace's estimate 68,934), 2 nodes 81,000 (three legs at r, MUMPS, 192 ranks: 76,010 / 77,168 / 80,877 B), 3 nodes 87,000
+# (two at r / 2: 86,229 / 86,264 B); under STRUMPACK the same (no Order-5 STRUMPACK leg measured; at Order 4 its 68 / 66 kB are
+# below MUMPS's 73). The time: the Order-4 price x ORDER_TIME_FACTOR (Order 5: the same lane's O5 / O4 node-h on one model, 3.02
+# at r and 3.76 at r / 2, rounded up; Order 3: fewer unknowns than the Order-4 leg on the same mesh). Above the table: SIZE.
+ORDER5_BYTES_PER_UNKNOWN, ORDER5_MIN_NODES = [73000, 81000, 87000], 1
+# P10BC-R117 MINOR-6: no Order-5 leg above the largest a measured leg held on its node count (one node 9,513,466: P10BC-R130;
+# window A r 24,460,933 on 2 nodes, window C r / 2 31,871,244 on 3): the next node count above, SIZE above three
+ORDER5_MEASURED_UNKNOWNS = {1: 9513466, 2: 24460933, 3: 31871244}
 ORDER_TIME_FACTOR = {3: 1.0, 4: 1.0, 5: 3.8}   # 4: the Order-4 price itself (a check sample's third level, MAJOR-1)
 
 
