@@ -625,13 +625,17 @@ def order_legs_record(csp, r_row, orders, drive, slots_n, owned):
     and layout (the plan step's record CSP), and per Type the relative change v(p -+ 1) / v(p) - 1 of level r's value at
     unit weights (Q's diagonal over the stored drives, as the gap check reads it) against its leg R_ROW at Order p: the OWNED
     slots summed (the served part) and per slot; information, no bar. A leg not made (SIZE), absent or not DONE: its cause
-    (SIZE, LEG:ABSENT, LEG:<end word>), nothing read."""
-    R, got, out = drive_R([r_row]), {r["lib"]: r for r in orders}, {}
+    (SIZE, LEG:ABSENT, LEG:<end word>), nothing read; a leg whose resolved Solver.Order is not its planned Order, or every
+    leg where R_ROW's is not configure.ORDER: LEG:ORDER (P10BC-R117 MINOR-3), nothing read."""
+    from .configure import ORDER
+    order_of = lambda d: load(os.path.join(d, legread.RESOLVED)).get("Solver", {}).get("Order")   # noqa: E731
+    R, got, out, r_ok = drive_R([r_row]), {r["lib"]: r for r in orders}, {}, order_of(r_row["dir"]) == ORDER
     qp = legread.read_leg(r_row["dir"], drive["rows"], R, slots_n)["Q"]
     rel = lambda a, b: float(a / b - 1.0) if b != 0 else None   # noqa: E731
     for leg, pl in sorted(csp["legs"].items()):
         r = got.get(leg)
         why = pl["cause"] or ("LEG:ABSENT" if r is None else None if r["end_word"] == DONE else "LEG:%s" % r["end_word"])
+        why = "LEG:ORDER" if why is None and not (r_ok and order_of(r["dir"]) == pl["order"]) else why
         out[leg] = dict(pl, leg=r["leg"] if r else None, cause=why, types={})
         q = legread.read_leg(r["dir"], drive["rows"], R, slots_n)["Q"] if why is None else {}
         for t in legread.TYPES if why is None else ():

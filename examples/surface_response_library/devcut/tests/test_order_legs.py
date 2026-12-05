@@ -213,9 +213,12 @@ class TheRecord(unittest.TestCase):
         slots = len(entry.load(os.path.join(self.s, "lib", "legs.json"))["slots"])
         with open(os.path.join(self.s, "traces", "trace-manifest.tsv")) as f:
             man = dict(x.rstrip("\n").split("\t") for x in f)
-        for leg, f in (("thick-order3", 1.01), ("thick-order5", 0.98)):     # level r's Q x F at Order 3 and 5
-            q = {(t, k): se.rows_q(len(rows), 3 * i + k, 1.0) * f for i, t in enumerate(se.TYPES) for k in range(slots)}
-            se.write_leg(os.path.join(self.tmp, "s", "runs", leg, "fetched"), rows, q, drive.check_rows(2, se.K), slots)
+        for leg, f in (("thick-order3", 1.01), ("thick-order5", 0.98)):     # level r's Q x F at Order 3 and 5 in the owned
+            # slot 0, x (F + 0.05) in the others: the owned change is slot 0's alone (P10BC-R117 MINOR-7)
+            q = {(t, k): se.rows_q(len(rows), 3 * i + k, 1.0) * (f if k == 0 else f + 0.05) for i, t in enumerate(se.TYPES)
+                 for k in range(slots)}
+            se.write_leg(os.path.join(self.tmp, "s", "runs", leg, "fetched"), rows, q, drive.check_rows(2, se.K), slots,
+                         order=buildlist.ORDER_LEGS[leg])
             se.write_inputs(os.path.join(self.tmp, "s", "runs", leg), "%064x" % 0, man, os.path.join(self.s, "lib", "ownership.csv"))
         self.assertEqual(run(["plan", "--model", self.s, "--problem", self.ps, "--prefix", "x", "--form", "THEORY",
                               "--check-sample", self.sample])[0], 0)
@@ -260,7 +263,8 @@ class TheRecord(unittest.TestCase):
                                                                                           ["MA", "MS", "SA"]))
             for v in ol["types"].values():
                 self.assertAlmostEqual(v["owned"], f - 1.0, places=12)
-                self.assertTrue(all(abs(x - (f - 1.0)) < 1e-12 for x in v["per_slot"].values()))
+                self.assertTrue(all(abs(x - (f - 1.0 + 0.05 * (s != "0"))) < 1e-12 for s, x in v["per_slot"].items()))
+                self.assertGreater(len(v["per_slot"]), 1)
     def test_a_leg_not_made_or_not_ended_and_a_model_not_sampled_are_named_and_the_entry_stored(self):
         e0 = self.write({"thick-r": "DONE", "thick-r2": "DONE"})[2]["npz_sha256"]
         w, c, e = self.write({"thick-r": "DONE", "thick-r2": "DONE", "thick-r4": "STOPPED", "thick-order5": "TIMEOUT"}, 2)
@@ -283,6 +287,20 @@ class TheRecord(unittest.TestCase):
         os.remove(os.path.join(self.s, entry.CHECK_SAMPLE_PLAN))              # a second build's legs without the record
         with self.assertRaisesRegex(entry.InputRefused, "^CHECK-SAMPLE"):
             self.write({"thick-r": "DONE", "thick-r2": "DONE", "thick-order3": "DONE"}, 9)
+
+    def test_an_order_leg_run_at_another_order_is_named_leg_order_and_nothing_read(self):
+        """P10BC-R117 MINOR-3: an Order-4 run passed as thick-order5 (its resolved Solver.Order 4): LEG:ORDER, no change
+        read; level r's leg itself at another Order: every order leg LEG:ORDER. The entry stored each time."""
+        runs, all5 = os.path.join(self.tmp, "s", "runs"), {x: "DONE" for x in ("thick-r", "thick-r2", "thick-r4", "thick-order3",
+                                                                                "thick-order5")}
+        res = lambda leg: os.path.join(runs, leg, "fetched", "postpro", "palace_config_resolved.json")  # noqa: E731
+        for k, (leg, order, want) in enumerate((("thick-order5", 4, ("LEG:ORDER", None)), ("thick-r", 3, ("LEG:ORDER",) * 2))):
+            cfg = entry.load(res(leg))
+            se.dump(res(leg), dict(cfg, Solver=dict(cfg["Solver"], Order=order)))
+            w, c, _ = self.write(all5, 1 + k)
+            ol = c["check_sample"]["order_legs"]
+            self.assertEqual((w, ol["thick-order5"]["cause"], ol["thick-order3"]["cause"], ol["thick-order5"]["types"]),
+                             ("STORED", *want, {}))
 
     def test_a_third_level_not_made_size_is_named_and_the_entry_stored(self):
         """P10BC-R117 MAJOR-1: a third level above the node table: its leg not made, the reason SIZE, the entry stored."""
