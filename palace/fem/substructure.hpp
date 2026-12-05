@@ -188,7 +188,9 @@ inline constexpr int kInterfaceMeshVersion = 1;
 // redesigned region against it (see AddRegionCollar): a Gmsh 2.2 mesh of these faces with
 // that attribute, at the mesh's geometric order (2 at most), with a $PalaceInterface
 // section of the format version, the ID of the model it is written with (model_id), the
-// geometric and discretization orders and the mesh's length unit (length_unit m). Sets
+// geometric and discretization orders and the mesh's length unit (length_unit m), which
+// depends on Γ alone, not on the mesh's numbering or partitioning: nodes numbered by their
+// coordinates, faces oriented out of the region, from their least node, in order. Sets
 // collar, on rank 0, to the collar of the mesh written, for the model to hold (see
 // RegionCollar). Returns the local environment elements written. Collective.
 std::vector<char>

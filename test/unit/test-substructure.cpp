@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <memory>
@@ -1013,6 +1014,104 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
                                  "length_unit 9.9999999999999995e-07"});
   // No environment element is written: the collar is empty.
   CHECK((!Mpi::Root(Mpi::World()) || collar == "palace_collar 1 0\n"));
+}
+
+TEST_CASE_METHOD(palace::test::SharedTempDir,
+                 "The interface file is Γ's, whatever the mesh's numbering",
+                 "[substructure][Serial][Parallel]")
+{
+  // Γ of a second-order mesh of n^3 cubes split at x = 0.5, written from the mesh and from
+  // the mesh with its elements, and so its vertices and faces, numbered the other way
+  // round.
+  constexpr int n = 2;
+  const std::string id = "0123456789abcdef0123456789abcdef";
+  std::vector<std::string> files;
+  for (bool reversed : {false, true})
+  {
+    auto serial = mfem::Mesh::MakeCartesian3D(n, n, n, mfem::Element::TETRAHEDRON);
+    if (reversed)
+    {
+      mfem::Array<int> ordering(serial.GetNE());
+      for (int e = 0; e < serial.GetNE(); e++)
+      {
+        ordering[e] = serial.GetNE() - 1 - e;
+      }
+      serial.ReorderElements(ordering);
+    }
+    for (int e = 0; e < serial.GetNE(); e++)
+    {
+      mfem::Vector c;
+      serial.GetElementCenter(e, c);
+      serial.SetAttribute(e, (c(0) < 0.5) ? 1 : 2);
+    }
+    serial.SetAttributes();
+    serial.SetCurvature(2);
+    mfem::ParMesh mesh(Mpi::World(), serial);
+    mfem::H1_FECollection fec(1, 3);
+    mfem::ParFiniteElementSpace fespace(&mesh, &fec);
+    const auto path =
+        (temp_dir / ("interface_" + std::to_string(reversed) + ".msh")).string();
+    std::string collar;
+    WriteRegionMesh((temp_dir / "region.mesh").string(), path, id, fespace, {1}, {2},
+                    std::vector<char>(fespace.GetTrueVSize(), 0), 1.0, 1.0e-6, collar);
+    std::ifstream in(path);
+    files.emplace_back(std::istreambuf_iterator<char>(in),
+                       std::istreambuf_iterator<char>());
+  }
+  if (!Mpi::Root(Mpi::World()))
+  {
+    return;
+  }
+  CHECK(files[0] == files[1]);
+
+  // The nodes by their coordinates, each face from its least node with its normal out of
+  // the region (+x), the faces by their nodes.
+  std::istringstream file(files[0]);
+  std::vector<std::array<double, 3>> nodes;
+  std::vector<std::vector<int>> faces;
+  for (std::string line; std::getline(file, line);)
+  {
+    if (line == "$Nodes" || line == "$Elements")
+    {
+      const bool elements = (line == "$Elements");
+      std::getline(file, line);
+      const int count = std::stoi(line);
+      for (int i = 0; i < count && std::getline(file, line); i++)
+      {
+        std::istringstream entry(line);
+        int number, type, ntags, tag;
+        entry >> number;
+        if (!elements)
+        {
+          auto &x = nodes.emplace_back();
+          entry >> x[0] >> x[1] >> x[2];
+          continue;
+        }
+        entry >> type >> ntags;
+        for (int t = 0; t < ntags; t++)
+        {
+          entry >> tag;
+        }
+        auto &face = faces.emplace_back();
+        for (int v; entry >> v;)
+        {
+          face.push_back(v);
+        }
+      }
+    }
+  }
+  REQUIRE(faces.size() == 2 * n * n);
+  CHECK(std::ranges::is_sorted(nodes));
+  std::vector<std::vector<int>> keys;
+  for (const auto &face : faces)
+  {
+    CHECK(face[0] == *std::min_element(face.begin(), face.begin() + 3));
+    const auto &a = nodes[face[0] - 1], &b = nodes[face[1] - 1], &c = nodes[face[2] - 1];
+    CHECK((b[1] - a[1]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[1] - a[1]) > 0.0);
+    keys.emplace_back(face.begin(), face.begin() + 3);
+    std::ranges::sort(keys.back());
+  }
+  CHECK(std::ranges::is_sorted(keys));
 }
 
 namespace
