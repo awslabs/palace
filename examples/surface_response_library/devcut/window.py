@@ -377,8 +377,9 @@ def pockets(dev, X, B, planes, spec):
     for p in planes:
         if p["facing"] != "up":
             continue
-        zs = p["z"] - POCKET_SLICE_UM
-        s = np.isin(tt, vac) & inb & (zmin < zs) & (zmax > zs)
+        vb = np.isin(tt, vac) & inb
+        zs = off_node_levels(np.unique(V[vb][:, :, 2]), p["z"] - POCKET_SLICE_UM, -1)   # P10BC-R121 MINOR-4: as B13's slice
+        s = vb & (zmin < zs) & (zmax > zs)
         if not s.any():
             continue
         cuts = []
@@ -406,19 +407,26 @@ class DieError(RuntimeError):
     """NOT-BUILT with the word of B13 (P10b-3 fix (i)): DIE-SLOPE, DIE-METAL, DIE-THIN or DIE-ABSENT."""
 
 
-def die_slice(V, zs, B, deeper):
-    """B13's slice: the union inside the box B of the cross-sections at z = zs of the tetrahedra V (n x 4 x 3), each cut
-    clipped to B, united on the UNION_GRID_UM grid (the plain union left seam artifacts: DESIGN-K m0's die in two parts, DESIGN-K
-    m2's with a zero-width spike) and read by B14; B6's seal is not used (it dropped 2-44 um2 pieces of whole-box
-    slices). A zs within SNAP_UM of a node level moves to the midpoint between it and the next distinct level DEEPER in
+def off_node_levels(lv, zs, deeper):
+    """THE SLICE OFF THE NODE LEVELS (B13's, and B6's since P10BC-R121 MINOR-4): a zs within SNAP_UM of a level of LV (the
+    distinct node z of the tetrahedra read, sorted) moves to the midpoint between it and the next distinct level DEEPER in
     the substrate (deeper = -1 or +1 in z; the shallower one only at the last level): a plane through nodes cuts the
-    tetrahedra touching it in fewer than 3 points, and deeper stays off the trench and every pocket. Returns
-    (the footprint, the move in um)."""
-    lv, z0 = np.unique(V[:, :, 2]), zs
+    tetrahedra touching it in fewer than 3 points, and their union (a die's or a pocket's footprint) gets a hole."""
     j = int(np.argmin(np.abs(lv - zs))) if len(lv) else 0
     if len(lv) > 1 and abs(lv[j] - zs) <= SNAP_UM:
         k = j + (1 if deeper > 0 else -1)
         zs = 0.5 * (lv[j] + lv[k if 0 <= k < len(lv) else 2 * j - k])
+    return zs
+
+
+def die_slice(V, zs, B, deeper):
+    """B13's slice: the union inside the box B of the cross-sections at z = zs of the tetrahedra V (n x 4 x 3), each cut
+    clipped to B, united on the UNION_GRID_UM grid (the plain union left seam artifacts: DESIGN-K m0's die in two parts, DESIGN-K
+    m2's with a zero-width spike) and read by B14; B6's seal is not used (it dropped 2-44 um2 pieces of whole-box
+    slices). zs off the node levels (off_node_levels; deeper stays off the trench and every pocket). Returns (the
+    footprint, the move in um)."""
+    z0 = zs
+    zs = off_node_levels(np.unique(V[:, :, 2]), zs, deeper)
     cuts = []
     for v in V[(V[:, :, 2].min(1) < zs) & (V[:, :, 2].max(1) > zs)]:
         pts = plane_crossings(v, zs)
