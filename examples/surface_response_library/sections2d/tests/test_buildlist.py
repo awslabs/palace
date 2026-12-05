@@ -24,7 +24,7 @@ from sections2d.tests.test_build import chip
 from sections2d.tests.test_smp import as_raw
 
 
-def planned(tmp, seeds=0, extra=None):
+def planned(tmp, seeds=0, extra=None, reverse=False):
     """(stations dir, record dir, PLAN.json, the fold) of test_stations' synthetic station file."""
     st_dir = TS.write(os.path.join(tmp, "st"), TS.synth())
     with open(os.path.join(st_dir, "header.json")) as f:
@@ -36,6 +36,9 @@ def planned(tmp, seeds=0, extra=None):
     fold = STN.fold(st, BL.PROCESS)
     res = PL.plan(fold["smps"], fold["shas"], fold["weight"], 0.02 - 0.02 / 8)
     reps = [dict(r, seed=r["rank"] < seeds) for r in res["reps"]] + (extra or [])
+    if reverse:  # ranks against the shas' order: a list in sha order is caught
+        by_sha = sorted(reps, key=lambda r: r["sha"])
+        reps = [dict(r, rank=len(reps) - 1 - k) for k, r in enumerate(by_sha)]
     path = os.path.join(tmp, "plan.json")
     with open(path, "w") as f:
         json.dump(dict(reps=reps[::-1], record=res["record"]), f)  # any order: the list sorts by rank
@@ -51,7 +54,7 @@ def run(st_dir, rec_dir, plan, out):
 class BuildListTest(unittest.TestCase):
     def test_one_row_a_representative_in_rank_order_with_its_smp_beside_the_list(self):
         with tempfile.TemporaryDirectory() as tmp:
-            st_dir, rec_dir, plan, fold = planned(tmp)
+            st_dir, rec_dir, plan, fold = planned(tmp, reverse=True)
             out = os.path.join(tmp, "list", "SECTIONS.tsv")
             os.makedirs(os.path.dirname(out))
             rc, said = run(st_dir, rec_dir, plan, out)
