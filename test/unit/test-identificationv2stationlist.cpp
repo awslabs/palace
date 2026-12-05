@@ -685,15 +685,29 @@ TEST_CASE("IdentificationV2 stations: the check of a complete station record",
       {"SubStretches.n_cells: their sum", [](StationLists &l) { l.subs.n_cells[0] += 1; }},
       {"no claim holds", [](StationLists &l) { l.stations.claim[0] = -1; }},
       {"StationList.claim: not an id",
-       [](StationLists &l) { l.stations.claim[0] = 1 << 30; }}};
+       [](StationLists &l) { l.stations.claim[0] = 1 << 30; }},
+      // Sub-stretch 0 gives its stations to 1: a finding names sub-stretch 0, of no
+      // station.
+      {"SubStretches.n_cells: not max(1, ceil", [](StationLists &l)
+       {
+         l.subs.n_cells[1] += l.subs.n_cells[0];
+         l.subs.n_cells[0] = 0;
+         l.subs.station0[1] = l.subs.station0[0];
+         for (auto &s : l.stations.sub_stretch)
+         {
+           s = (s == 0) ? 1 : s;
+         }
+       }}};
   // A finding that names no row (a size, a CSR's offsets, the n_cells sum) or rows that
-  // hold no claim (a claim below 0 or not an id) is marked so (the stage then flags every
-  // claim: MINORS-OWED 81); every other rule names its rows' claims.
+  // hold no claim (a claim below 0 or not an id; a sub-stretch of no station) is marked so
+  // (the stage then flags every claim: MINORS-OWED 81); every other rule names its rows'
+  // claims.
   const auto rowless = [](const std::string &finding)
   {
     return finding == "StationList.m_off: not a CSR" || finding == "StationList sizes" ||
            finding == "SubStretches.n_cells: their sum" || finding == "no claim holds" ||
-           finding == "StationList.claim: not an id";
+           finding == "StationList.claim: not an id" ||
+           finding == "SubStretches.n_cells: not max(1, ceil";
   };
   CHECK(!ok.rowless_finding);
   for (const Plant &plant : plants)
