@@ -153,8 +153,9 @@ def canonical_ring(r):
 
 
 def canonical_polygons(pset):
-    """bld-cut rule F1: every ring canonical, holes and polygons sorted by (conductor, first vertex), bumps by footprint:
-    the polygon set does not depend on the order of the device's triangles or pieces."""
+    """bld-cut rule F1: every ring canonical, holes and polygons sorted by (conductor, first vertex), bumps by footprint,
+    each cavity's polygons as the plane's (P10BC-R121 MINOR-1): the polygon set does not depend on the order of the device's
+    triangles or pieces."""
     for pl in pset["Planes"]:
         for q in pl["Polygons"]:
             q["Outer"] = canonical_ring(q["Outer"])
@@ -164,6 +165,11 @@ def canonical_polygons(pset):
         for b in pset["Bumps"]:
             b["Footprint"] = canonical_ring(b["Footprint"])
         pset["Bumps"].sort(key=lambda b: (b["Conductor"], b["Footprint"][0]))
+    for c in pset.get("Cavities", []):
+        for q in c["Polygons"]:
+            q["Outer"] = canonical_ring(q["Outer"])
+            q["Holes"] = sorted((canonical_ring(h) for h in q["Holes"]), key=lambda h: h[0])
+        c["Polygons"].sort(key=lambda q: (q["Outer"][0], len(q["Outer"])))
 
 def clean_slivers(u, B):
     """BUILDER RULE B7 (fix round, minor 5): on ONE conductor's metal of one plane, a slit (a non-metal strip between two
