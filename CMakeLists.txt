@@ -160,6 +160,18 @@ endif()
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_SOURCE_DIR}/cmake")
 include(ArchitectureHelpers)
 
+# Work around known bugs of the compilers, for the dependencies and Palace
+include(${CMAKE_SOURCE_DIR}/palace/cmake/CompilerWorkarounds.cmake)
+foreach(LANG C CXX Fortran)
+  if(CMAKE_${LANG}_COMPILER_LOADED)
+    get_compiler_workaround_flags(${LANG} WORKAROUND_FLAGS)
+    foreach(FLAG IN LISTS WORKAROUND_FLAGS)
+      message(STATUS "Compiling with ${FLAG} to work around a known bug of the ${LANG} compiler")
+      string(APPEND CMAKE_${LANG}_FLAGS " ${FLAG}")
+    endforeach()
+  endif()
+endforeach()
+
 # Intel classic compilers no longer supported (prior to CMake 3.20, the new compilers are
 # detected as Clang instead of IntelLLVM)
 if(CMAKE_C_COMPILER_ID STREQUAL "Intel" OR CMAKE_CXX_COMPILER_ID STREQUAL "Intel")

@@ -98,6 +98,12 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### Bug Fixes
 
+  - Fixed the wrong results of builds with GCC 15.1 or 15.2 for x86 processors with FMA
+    (`-march=x86-64-v3`, the default of Ubuntu 26.04, or `-march=native`), whose SLP
+    vectorizer miscompiles complex arithmetic ([GCC PR 124802](https://gcc.gnu.org/PR124802)),
+    for example in the frequency-dependent PML operators: CMake and the superbuild compile
+    with `-fno-tree-slp-vectorize` with these compilers.
+    [PR XXXX](https://github.com/awslabs/palace/pull/XXXX).
   - Fixed the S-parameters of Floquet ports in `port-floquet-S.csv` for the excitation of a
     wave port with a nonzero `"Offset"`, which lacked the de-embedding factor
     exp(i kₙ d) of the excited wave port: their phase was off by kₙ d, and for a lossy wave

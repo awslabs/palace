@@ -186,6 +186,17 @@ endif()
 # Add extra CMake modules
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_SOURCE_DIR}/cmake")
 
+# Work around known bugs of the C++ compiler (the superbuild adds the flags to
+# CMAKE_CXX_FLAGS)
+include(CompilerWorkarounds)
+get_compiler_workaround_flags(CXX PALACE_CXX_WORKAROUND_FLAGS)
+foreach(FLAG IN LISTS PALACE_CXX_WORKAROUND_FLAGS)
+  if(NOT " ${CMAKE_CXX_FLAGS} " MATCHES " ${FLAG} ")
+    message(STATUS "Compiling with ${FLAG} to work around a known bug of the C++ compiler")
+    add_compile_options($<$<COMPILE_LANGUAGE:CXX>:${FLAG}>)
+  endif()
+endforeach()
+
 # Find MPI
 find_package(MPI REQUIRED)
 if(PALACE_WITH_ARPACK OR PALACE_WITH_STRUMPACK OR PALACE_WITH_MUMPS)
