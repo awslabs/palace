@@ -494,6 +494,96 @@ TEST_CASE_METHOD(palace::test::PerRankTempDir,
   }
 }
 
+// A version-2 section entry through the whole read (draft 7e; its JSON level, the version,
+// ModeCount and ONE-COUNT, is lane idv2-p6b's): the test store's first section made version
+// 2 (K_cause ONE-COUNT, the index's ModeCount its K 80): cell null is D-ABSENT and the
+// builders' gate G-CELL D-REFUSED G-CELL, each with the entry READ and its surface
+// responses equal to the unplanted read's (F8 (6): a D state never refuses an entry); a
+// stamp of gate PASS names F8's members, which this archive lacks (R3: MEMBER-MISSING).
+TEST_CASE_METHOD(
+    palace::test::PerRankTempDir,
+    "IdentificationV2 cell read: a version-2 entry's D states through the store",
+    "[identificationv2][Serial]")
+{
+  const auto options = DeveloperRead();
+  const auto store = temp_dir / "store";
+  const auto plant = [&store](const std::string &kind, const json &cell)
+  {
+    fs::remove_all(store);
+    const auto name = PlantEntry(store, kind,
+                                 [&cell](json &e, const fs::path &)
+                                 {
+                                   e["entry_version"] = 2;
+                                   e["K_cause"] = "ONE-COUNT";
+                                   e["cell"] = cell;
+                                 });
+    auto index = json::parse(FileText(store / "process-library.json"));
+    index["ModeCount"] = 80;
+    WriteText(store / "process-library.json", index.dump(1));
+    return name;
+  };
+  const auto read = [&options](const fs::path &dir, const std::string &name)
+  {
+    const auto index = ReadStoreIndex(dir, options);
+    REQUIRE(!index.refusal);
+    const auto row = std::find_if(index.rows.begin(), index.rows.end(),
+                                  [&name](const auto &r) { return r.name == name; });
+    REQUIRE(row != index.rows.end());
+    return ReadStoredBuild(dir, index, *row, false, options);
+  };
+  const auto same_responses = [](const StoredBuild &a, const StoredBuild &b)
+  {
+    const auto &x = a.stored.responses, &y = b.stored.responses;
+    bool same = !x.empty() && x.size() == y.size();
+    for (std::size_t i = 0; same && i < x.size(); i++)
+    {
+      same = x[i].slot == y[i].slot && x[i].type == y[i].type && x[i].Q == y[i].Q &&
+             x[i].check_energy == y[i].check_energy;
+    }
+    return same;
+  };
+  json stamp = {{"rule", "I7-O1"},
+                {"R_um", 1.9},
+                {"levels", {2, 3}},
+                {"quadrature", "mfem-tet-order6-24pt"},
+                {"subdivision", "red, shortest-diagonal, ties lexicographic"},
+                {"routine_version", "synthetic"},
+                {"gate", "G-CELL"}};
+  const auto fixture = fs::path(PALACE_TEST_DATA_DIR) / "identificationv2" / "p7" / "store";
+  SECTION("cell null: READ, D-ABSENT, the responses as before")
+  {
+    const auto name = plant("section", nullptr);
+    const auto build = read(store, name);
+    REQUIRE(!build.refusal);
+    CHECK(CellStateWord(build.cell) == "D-ABSENT");
+    CHECK(build.cell.detail == "entry_version 2, cell null");
+    CHECK(same_responses(build, read(fixture, name)));
+    CHECK(ReadStoreWords(store, options).at(name) == "READ");
+  }
+  SECTION("the builders' gate G-CELL: READ, D-REFUSED G-CELL, no array, the responses kept")
+  {
+    const auto name = plant("section", stamp);
+    const auto build = read(store, name);
+    REQUIRE(!build.refusal);
+    CHECK(CellStateWord(build.cell) == "D-REFUSED G-CELL");
+    CHECK(build.cell.sub_slots.empty());
+    CHECK(same_responses(build, read(fixture, name)));
+    CHECK(ReadStoreWords(store, options).at(name) == "READ");
+    CHECK(ReadCellStateWords(store, options).at(name) == "D-REFUSED G-CELL");
+  }
+  SECTION("gate PASS without F8's members: MEMBER-MISSING (R3, an entry refusal)")
+  {
+    stamp["gate"] = "PASS";
+    const auto name = plant("section", stamp);
+    CHECK(ReadStoreWords(store, options).at(name) == "REFUSED MEMBER-MISSING");
+  }
+  SECTION("a stamp in a NOT-BUILT entry: FIELD-TYPE (F8 (3): an object only when BUILT)")
+  {
+    const auto name = plant("NOT-BUILT", stamp);
+    CHECK(ReadStoreWords(store, options).at(name) == "REFUSED FIELD-TYPE");
+  }
+}
+
 namespace
 {
 
