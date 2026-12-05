@@ -745,7 +745,7 @@ TEST_CASE_METHOD(
     iodata.problem.output = (temp_dir / out).string();
     mfem::Mesh serial(iodata.model.mesh);
     mfem::ParMesh mesh(MPI_COMM_WORLD, serial);
-    RouteIdentification(request, iodata, mesh, 0.5);
+    RouteIdentification(request, iodata, mesh, {0.5});
   };
   seam("M1", 1.0e-6, "k");
   seam("M1", 3.8e-6, "one");
@@ -1063,8 +1063,7 @@ TEST_CASE("IdentificationV2 device stage: a chip's kept arclength read lane-side
   }
   IoData iodata(config, false);
   const auto mesh = mesh::ReadMesh(iodata, MPI_COMM_WORLD);
-  const double R = iodata.units.Nondimensionalize<Units::ValueType::LENGTH>(
-      kMatchingRadiusWithoutLibraryMeters);
+  const double R = PassRadiusOf(iodata, {}).R;
   EdgeStageResult stage = RunEdgeStage(iodata, *mesh, R);
   if (!Mpi::Root(MPI_COMM_WORLD))
   {

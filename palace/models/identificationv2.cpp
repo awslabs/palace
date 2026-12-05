@@ -4,6 +4,7 @@
 #include "identificationv2.hpp"
 
 #include <array>
+#include <charconv>
 #include <chrono>
 #include <cstdint>
 #include <fstream>
@@ -332,9 +333,33 @@ RouteLibrary(const config::ElectrostaticSolverData::ResponseCorrectionData &requ
   return version4 ? LibraryRoute::kVersion4 : LibraryRoute::kRecord;
 }
 
+PassRadius PassRadiusOf(const IoData &iodata, const LibraryProcess &process)
+{
+  PassRadius r;
+  r.R_um = (process.R_um > 0.0) ? process.R_um : kMatchingRadiusWithoutLibraryMicrometres;
+  if (process.R > 0.0)
+  {
+    r.R = process.R;
+    return r;
+  }
+  // R_um's shortest decimal (d.ddde+XX) with its exponent lowered by 6: metres, read back.
+  std::array<char, 64> text{};
+  const auto end = std::to_chars(text.data(), text.data() + text.size(), r.R_um,
+                                 std::chars_format::scientific)
+                       .ptr;
+  const std::string digits(text.data(), end);
+  const std::size_t e = digits.find('e');
+  const std::string metres =
+      digits.substr(0, e) + "e" + std::to_string(std::stoi(digits.substr(e + 1)) - 6);
+  double R_m = 0.0;
+  std::from_chars(metres.data(), metres.data() + metres.size(), R_m);
+  r.R = iodata.units.Nondimensionalize<Units::ValueType::LENGTH>(R_m);
+  return r;
+}
+
 void RouteIdentification(
     const config::ElectrostaticSolverData::ResponseCorrectionData &request,
-    const IoData &iodata, const mfem::ParMesh &mesh, double matching_radius)
+    const IoData &iodata, const mfem::ParMesh &mesh, const LibraryProcess &process)
 {
   if (!SwitchOn(request))
   {
@@ -342,10 +367,8 @@ void RouteIdentification(
   }
   MPI_Comm comm = mesh.GetComm();
   Mpi::Print(comm, "{}", kSwitchOnLine);
-  const double R = (matching_radius > 0.0)
-                       ? matching_radius
-                       : iodata.units.Nondimensionalize<Units::ValueType::LENGTH>(
-                             kMatchingRadiusWithoutLibraryMeters);
+  const PassRadius radius = PassRadiusOf(iodata, process);
+  const double R = radius.R;
   const auto started = std::chrono::steady_clock::now();
   // Not const: on the root the fold decision reclassifies its classification in place, once
   // P1's files are made (ruling P2-R33 (i)).
@@ -362,9 +385,11 @@ void RouteIdentification(
   // A REFUSED PROFILE (ruling P2-R41): P1's stage has completed, so its files are written
   // as without package P2 (the pass's directory, the same bytes), then the named stop ends
   // the run on every process alike: a later stage's stop does not erase an earlier stage's
-  // files.
-  const double R_um = iodata.units.Dimensionalize<Units::ValueType::LENGTH>(R) * 1e6;
-  if (!ProfileAccepted(R_um))
+  // files. The test reads the radius R stands for (R_um_of_R: never written) and then the
+  // literal radius.R_um that every writer takes: both must be the profile's 1.9 um.
+  const double R_um_of_R = iodata.units.Dimensionalize<Units::ValueType::LENGTH>(R) * 1e6;
+  const double R_um_tested = ProfileAccepted(R_um_of_R) ? radius.R_um : R_um_of_R;
+  if (!ProfileAccepted(R_um_tested))
   {
     const fs::path dir = NextDumpDirectory(iodata);
     EnsureDirectory(dir, comm);
@@ -374,7 +399,7 @@ void RouteIdentification(
                          EdgeStageDumpFiles(stage, length_scale, Mpi::Size(comm), seconds));
     }
   }
-  StopOnProfile(R_um);
+  StopOnProfile(R_um_tested);
   std::map<std::string, std::string> files;  // the pass's dump: P1's files, then P2's
   FoldDecision folds;
   std::string fold_perimeter;

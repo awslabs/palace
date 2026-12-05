@@ -27,7 +27,7 @@ struct NCMeshFile;
 
 }  // namespace mesh
 
-std::stringstream PreprocessFile(const char *filename);
+std::stringstream PreprocessFile(const char *filename, std::string *sha256 = nullptr);
 
 //
 // A parser class for processing the configuration file which controls runtime options.
@@ -55,6 +55,11 @@ public:
   // the seam of identification v2, which reduces them over the processes.
   int mesh_file_digits = 0;
   double mesh_file_max_abs = 0.0;
+
+  // The sha256 of the configuration file's bytes as read from disk, before any
+  // preprocessing (PreprocessFile, through Parse; main keeps it): a sha256sum of the file
+  // gives the same.
+  std::string config_sha256;
 
   // The displacement bound mesh::Load applied to the faces it cracked
   // (CrackDisplacementFactor x h_min / order, mesh units; 0 where nothing was displaced),
@@ -85,7 +90,7 @@ public:
   IoData(const char *filename, bool print);
 
   // Parse a configuration file, returning the JSON object. Does not use MPI.
-  static nlohmann::json Parse(const char *filename);
+  static nlohmann::json Parse(const char *filename, std::string *sha256 = nullptr);
 
   // Validate a parsed configuration file against the JSON schema, aborting on errors.
   // Collective on the world communicator.

@@ -731,7 +731,7 @@ TEST_CASE_METHOD(test::PerRankTempDir,
     iodata.problem.output = (temp_dir / out).string();
     mfem::Mesh serial(iodata.model.mesh);
     mfem::ParMesh mesh(MPI_COMM_WORLD, serial);
-    RouteIdentification(request, iodata, mesh, 0.5);
+    RouteIdentification(request, iodata, mesh, {0.5});
   };
   seam("M1", "m1");
   seam("M8", "m8");
@@ -844,8 +844,7 @@ TEST_CASE("IdentificationV2 split stage: a chip with Lambda_cap at 6 / 8 / 12 R"
   meshes.push_back(mesh::Partition(iodata, std::move(smesh), MPI_COMM_WORLD));
   mesh::RefineMesh(iodata, meshes);
   const auto &mesh = meshes.back();
-  const double R = iodata.units.Nondimensionalize<Units::ValueType::LENGTH>(
-      kMatchingRadiusWithoutLibraryMeters);
+  const double R = PassRadiusOf(iodata, {}).R;
   auto t = std::make_unique<ThroughDevice>();
   RunThroughDevice(iodata, *mesh, R, true, *t);
   if (!Mpi::Root(MPI_COMM_WORLD))

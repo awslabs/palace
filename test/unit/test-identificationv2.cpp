@@ -136,7 +136,7 @@ TEST_CASE_METHOD(test::PerRankTempDir, "IdentificationV2 switch is off by defaul
       const IoData iodata(Units(1.0, 1.0));
       const auto log =
           CaptureStdout(temp_dir / "off.log", [&]()
-                        { identv2::RouteIdentification(request, iodata, *mesh, 0.0); });
+                        { identv2::RouteIdentification(request, iodata, *mesh, {}); });
       CHECK(log.empty());
     }
   }
@@ -177,7 +177,7 @@ TEST_CASE_METHOD(
     iodata.problem.output = (temp_dir / "postpro").string();
     const auto log =
         CaptureStdout(temp_dir / "on.log",
-                      [&]() { identv2::RouteIdentification(on, iodata, *mesh, 0.0); });
+                      [&]() { identv2::RouteIdentification(on, iodata, *mesh, {}); });
     // The pass's dump (package P1, design note 7; package P2, ruling P2-R29): one new
     // iteration<k> holding EXACTLY P1's files, P2's (kStatementDumpFileNames) and P3's
     // (kProviderDumpFileNames) by name,
@@ -284,7 +284,7 @@ TEST_CASE_METHOD(test::PerRankTempDir,
                                  {
                                    try
                                    {
-                                     identv2::RouteIdentification(on, iodata, *mesh, R);
+                                     identv2::RouteIdentification(on, iodata, *mesh, {R});
                                    }
                                    catch (const std::exception &e)
                                    {

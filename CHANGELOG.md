@@ -626,6 +626,16 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     checked once a call. The fixtures hold the thresholds (the near ring, GAMMA_MAX, a floor
     and a far end at one quantum, a facing sheet at the box, the probe tie, a piece of 1e-9
     R, the window's isotropy and frame rounding); IntelLLVM gets `-fp-model=precise` first.
+  - IDENTIFICATION v2, PACKAGE P6, LANE P6a, THE PREFLIGHT (in progress; design note 11.1;
+    rulings P6-R93, P6-R94, P6-R96 to P6-R99): the seam takes the library's process as its
+    index states it (`identv2::LibraryProcess`: the matching radius and the five numbers of
+    Fabrication AS READ, and its LengthUnit), and every radius it writes is that literal
+    (1.9, never formed from R); R is derived from it (`identv2::PassRadiusOf`: without a
+    library 1.9 um is read as the decimal 1.9e-6 m, the R of before, bit for bit). The
+    configuration file's sha256 is taken where its bytes are read (`PreprocessFile`,
+    `IoData::Parse`; `IoData::config_sha256`). `npy::FormatNpzFiles` writes a stored .npz
+    (numpy's form; no ZIP64: a member, an offset or the archive at 4 GiB, or 65,535
+    members, is refused by name).
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the

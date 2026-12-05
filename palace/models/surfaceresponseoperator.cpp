@@ -453,6 +453,8 @@ struct ProcessLibrary
   std::vector<std::string> solve_form_refusals;
   std::string name;
   double matching_radius = 0.0;
+  // The index's MatchingRadius as read (identification v2 writes it unchanged: P6-R93).
+  double matching_radius_as_read = 0.0;
   // The matching radius in metres (the "R (m)" of a spatial coupon's surface response
   // files): the within-R rows a spatial model's surface matrices are read at.
   double matching_radius_m = 0.0;
@@ -1438,7 +1440,8 @@ ProcessLibrary ReadProcessLibrary(const std::string &path, const Units &units,
               "nonnegative!");
   library.name = data.value("Name", std::filesystem::path(path).stem().string());
   const double coordinate_scale = units.GetMeshLengthRelativeScale();
-  library.matching_radius = data.at("MatchingRadius").get<double>() / coordinate_scale;
+  library.matching_radius_as_read = data.at("MatchingRadius").get<double>();
+  library.matching_radius = library.matching_radius_as_read / coordinate_scale;
   MFEM_VERIFY(std::isfinite(library.matching_radius) && library.matching_radius > 0.0,
               "Fabrication-process response-library matching radius must be positive!");
   library.matching_radius_m =
@@ -16150,8 +16153,20 @@ BuildAutomaticResponseData3D(const IoData &iodata, const mfem::ParMesh &mesh,
   // The candidate's EXACT features (their placement reads the device law).
   std::set<int> candidate_exact_features;
   // The seam of identification v2 (its one developer switch; with it on, its stages run as
-  // diagnostics beside the identification of record).
-  identv2::RouteIdentification(request, iodata, mesh, library.matching_radius);
+  // diagnostics beside the identification of record), with the process as the index states
+  // it (the profile only when all five numbers are there, in their order of record).
+  identv2::LibraryProcess process{library.matching_radius, library.matching_radius_as_read,
+                                  std::nullopt, library.length_unit.value_or("")};
+  std::array<double, 5> five{};
+  bool all_five = library.profile.size() >= five.size();
+  for (std::size_t k = 0; all_five && k < five.size(); k++)
+  {
+    all_five = library.profile[k].second.has_value() &&
+               library.profile[k].first == identv2::kProfileNames[k];
+    five[k] = library.profile[k].second.value_or(0.0);
+  }
+  process.profile = all_five ? std::optional(five) : std::nullopt;
+  identv2::RouteIdentification(request, iodata, mesh, process);
   const auto identification = RunGeometryIdentification(
       mesh.GetComm(), geometry, global_segments, library,
       requirements ? *requirements : law_describer, requirements, frame_normal_configured,

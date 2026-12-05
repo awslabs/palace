@@ -644,7 +644,7 @@ TEST_CASE_METHOD(
   config::ElectrostaticSolverData::ResponseCorrectionData request;
   request.identification_v2 = true;
   const double R = 1.9e-6;
-  identv2::RouteIdentification(request, iodata, mesh, R);
+  identv2::RouteIdentification(request, iodata, mesh, {R});
   const auto alone =
       identv2::EdgeStageDumpFiles(identv2::RunEdgeStage(iodata, mesh, R),
                                   iodata.units.GetMeshLengthRelativeScale(), 1, 0.0);
@@ -830,7 +830,7 @@ TEST_CASE_METHOD(test::PerRankTempDir,
   iodata.problem.output = temp_dir.string();
   config::ElectrostaticSolverData::ResponseCorrectionData request;
   request.identification_v2 = true;
-  identv2::RouteIdentification(request, iodata, mesh, 1.9);
+  identv2::RouteIdentification(request, iodata, mesh, {1.9});
   CHECK(identv2::RunEdgeStage(iodata, mesh, 1.9).chains.chains.size() == 2);
   std::vector<std::filesystem::path> passes;
   for (const auto &e :
