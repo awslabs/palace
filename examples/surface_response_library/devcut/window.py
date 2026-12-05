@@ -59,15 +59,18 @@ class CutGeometryError(RuntimeError):
 
 
 class InvalidCutPolygon(ValueError):
-    """P10BC-R121 MINOR-3: a plane or cavity polygon of the cut, as written, that is not a valid polygon although the geometry
+    """P10BC-R121 MINOR-3: a polygon of the cut (plane, cavity, die or bump footprint), as written, that is not a valid polygon although the geometry
     library raised on nothing (the chain of CutGeometryError: where, and the library's reason)."""
 
 
 def check_valid(pset):
-    """P10BC-R121 MINOR-3, before anything is written: every plane polygon and every cavity polygon of PSET (its rings as
-    written) is a valid polygon; the first that is not raises CutGeometryError (InvalidCutPolygon), the metal never repaired."""
+    """P10BC-R121 MINOR-3, before anything is written: every polygon of PSET that a written file holds as rings (the planes,
+    the cavities, the die footprints of B13 and the bump footprints; P10BC-R139 F1) is a valid polygon, its rings as
+    written; the first that is not raises CutGeometryError (InvalidCutPolygon), the metal never repaired."""
     sets = [("plane %s" % pl["Name"], pl["Polygons"]) for pl in pset["Planes"]]
     sets += [("cavity of plane %s" % c["Plane"], c["Polygons"]) for c in pset.get("Cavities", [])]
+    sets += [("die footprint of plane %s" % d["Plane"], d["Polygons"]) for d in pset.get("DieFootprint", [])]
+    sets += [("bump %d" % k, [{"Outer": b["Footprint"], "Holes": []}]) for k, b in enumerate(pset.get("Bumps", []))]
     for what, polys in sets:
         for k, q in enumerate(polys):
             try:

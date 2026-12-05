@@ -80,6 +80,31 @@ class TestCutGeometry(unittest.TestCase):
                              r"^CUT-GEOMETRY: InvalidCutPolygon: cavity of plane L\d polygon 0: Self-intersection\[0\.5 0\.5\]$")
             self.assertEqual([f for _, _, fs in os.walk(d) for f in fs if f.startswith("pset-")], [])
 
+    def test_an_invalid_die_footprint_is_not_built_before_anything_is_written(self):   # P10BC-R139 F1 (B13's set)
+        ring = [list(v) for v in SELF_TOUCHING.exterior.coords[:-1]]
+        die = lambda dev, X, B, out, spec, mu: [{"Plane": out[0]["Name"], "Polygons": [{"Outer": ring, "Holes": []}]}]  # noqa
+        with tempfile.TemporaryDirectory() as d:
+            rec, m = build_planted(d, die_footprints=die)
+            self.assertTrue(m["die_footprints"].called)
+            self.assertEqual((rec["built"], rec["cause"], rec["number"]["reason"]), (False, "CUT-GEOMETRY", "NOT-BUILT"))
+            self.assertRegex(rec["number"]["cause_chain"], r"^CUT-GEOMETRY: InvalidCutPolygon: die footprint of plane "
+                             r"L\d polygon 0: Ring Self-intersection\[1 1\]$")
+            self.assertEqual([f for _, _, fs in os.walk(d) for f in fs if f.startswith("pset-")], [])
+
+    def test_an_invalid_bump_footprint_is_not_built_before_anything_is_written(self):   # P10BC-R139 F1 (the bumps)
+        real = window.finish
+
+        def bump(*a):   # finish with one bump footprint the bow tie (the synthetic device has no bump triangles)
+            a[9]["Bumps"] = [{"Conductor": "ground", "Footprint": [list(v) for v in BOW_TIE.exterior.coords[:-1]]}]
+            return real(*a)
+        with tempfile.TemporaryDirectory() as d:
+            rec, m = build_planted(d, finish=bump)
+            self.assertTrue(m["finish"].called)
+            self.assertEqual((rec["built"], rec["cause"], rec["number"]["reason"]), (False, "CUT-GEOMETRY", "NOT-BUILT"))
+            self.assertRegex(rec["number"]["cause_chain"],
+                             r"^CUT-GEOMETRY: InvalidCutPolygon: bump 0 polygon 0: Self-intersection\[0\.5 0\.5\]$")
+            self.assertEqual([f for _, _, fs in os.walk(d) for f in fs if f.startswith("pset-")], [])
+
     def test_a_ring_the_library_cannot_make_is_named_too(self):
         p = {"Planes": [{"Name": "L1", "Polygons": [{"Conductor": "ground", "Outer": [[0.0, 0.0], [1.0, 0.0]], "Holes": []}]}]}
         with self.assertRaisesRegex(window.CutGeometryError, r"^CUT-GEOMETRY: InvalidCutPolygon: plane L1 polygon 0: "):
