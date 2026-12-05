@@ -734,6 +734,7 @@ std::string StageStopText(std::string_view name, const std::function<void()> &st
 std::string DeviceStageOnRoot(const IoData &iodata, const EdgeStageResult &stage,
                               const ChainSet &chains, const StatementStageResult &statement,
                               std::span<const std::array<double, 2>> extent_um,
+                              DeviceStageResult &r,
                               std::map<std::string, std::string> &files,
                               std::map<std::string, std::string> &station_files,
                               std::string &lines)
@@ -750,7 +751,6 @@ std::string DeviceStageOnRoot(const IoData &iodata, const EdgeStageResult &stage
         const DeviceStageInput in =
             DeviceStageInputOf(iodata, stage.classification, chains, statement,
                                stage.gathered, extent_um, stage.R, stage.X);
-        DeviceStageResult r;
         RunDeviceStage(in, r);
         facts.n_conductors = r.metal.conductors.n_conductors;
         facts.check_findings = r.check.findings;

@@ -339,8 +339,18 @@ SplitOwners MakeOwnerList(const SplitOutcome &split, const ClaimSet &claims,
     std::vector<SeamSpan> spans;
     std::vector<std::int32_t> prov;
     std::int8_t reason = -1;
+    std::uint8_t held = 0;  // bits 3-4 of the claims it holds (P5-R33 (C2))
   };
   std::vector<Row> rows;
+  const auto held_of = [&](const std::vector<std::int32_t> &ids)
+  {
+    std::uint8_t bits = 0;
+    for (const std::int32_t c : ids)
+    {
+      bits |= claims.flags[c] & (kClaimStationCheck | kClaimOpenFace);
+    }
+    return bits;
+  };
   const std::size_t n_homes = homes.span_off.empty() ? 0 : homes.span_off.size() - 1;
   for (std::size_t h = 0; h < n_homes; h++)
   {
@@ -355,6 +365,7 @@ SplitOwners MakeOwnerList(const SplitOutcome &split, const ClaimSet &claims,
     }
     r.prov.assign(homes.claim.begin() + homes.claim_off[h],
                   homes.claim.begin() + homes.claim_off[h + 1]);
+    r.held = held_of(r.prov);
     rows.push_back(std::move(r));
   }
   const auto &strs = split.stretches.stretches;
@@ -371,6 +382,7 @@ SplitOwners MakeOwnerList(const SplitOutcome &split, const ClaimSet &claims,
                            ends.OfClaim(st.claims.back(), 1), false});
         pieces.push_back(
             {st.chain, {st.t0, st.claims.front(), 0}, {st.t1, st.claims.back(), 1}});
+        r.held |= held_of(st.claims);
       }
     }
     r.spans = JoinSpans(r.spans, chains);
@@ -388,6 +400,7 @@ SplitOwners MakeOwnerList(const SplitOutcome &split, const ClaimSet &claims,
     }
     r.spans = JoinSpans(r.spans, chains);
     r.reason = SpansReason(grp.spans, claims, chains, &r.prov);
+    r.held = held_of(r.prov);
     rows.push_back(std::move(r));
   }
   const auto &runs = split.stretches.trunc_runs;
@@ -406,6 +419,7 @@ SplitOwners MakeOwnerList(const SplitOutcome &split, const ClaimSet &claims,
         bits == 0 ? std::int8_t(-1) : static_cast<std::int8_t>(std::countr_zero(bits));
     r.prov = runs[i].claims;
     std::sort(r.prov.begin(), r.prov.end());
+    r.held = held_of(r.prov);
     rows.push_back(std::move(r));
   }
   for (const Row &r : rows)
@@ -455,7 +469,7 @@ SplitOwners MakeOwnerList(const SplitOutcome &split, const ClaimSet &claims,
     o.reason.push_back(r.tier == kTierSectionHome ? std::int8_t(-1) : r.reason);
     const bool home = r.tier == kTierSectionHome;
     o.flags.push_back(static_cast<std::uint8_t>((home ? homes.flags[r.origin] : 0) |
-                                                (whole ? kOwnerWholeLoop : 0)));
+                                                (whole ? kOwnerWholeLoop : 0) | r.held));
     if (home)
     {
       const std::size_t h = r.origin;

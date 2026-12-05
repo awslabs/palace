@@ -168,10 +168,12 @@ std::string StageStopText(std::string_view name, const std::function<void()> &st
 // into files and StationFiles (for 'stations/') into station_files, in mesh units (the
 // lengths times iodata's mesh length scale, W-78-9), with the facts t_R, a_R, the mesh
 // file's sha256 (W-78-7) and the digest of the .npy files already in files (W-78-8).
-// Returns StageStopText's text: on a stop nothing is merged and lines stays empty.
+// Returns StageStopText's text: on a stop nothing is merged and lines stays empty. r: the
+// stage's result, held by the caller (package P5's stage reads it).
 std::string DeviceStageOnRoot(const IoData &iodata, const EdgeStageResult &stage,
                               const ChainSet &chains, const StatementStageResult &statement,
                               std::span<const std::array<double, 2>> extent_um,
+                              DeviceStageResult &r,
                               std::map<std::string, std::string> &files,
                               std::map<std::string, std::string> &station_files,
                               std::string &lines);
