@@ -1995,6 +1995,39 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### Performance Improvements
 
+  - THE BATCHED INTERFACE GRAM after the source loop (the interface response matrices of
+    the N sources; lane leg-speed, ruling LP-R7): the vector shapes of an element at a
+    sample are computed once for the N sources' fields (a cache shared by their N
+    coefficients for one pass) and the products are formed by rank-one updates over the
+    samples in ascending order, which read the sample matrices contiguously. Every
+    amplitude and every matrix entry is equal bit for bit to the former build's (the same
+    MFEM calls on the same data; the same products added to the same sums in the same
+    order); the unit tests compare both forms by memcmp on a mesh of the tree.
+
+  - THE TRACE SEARCH of a prescribed-potential surface trace (`"DataFile"` with triangle
+    rows; lane leg-speed, ruling LP-R4): the potential at a wall point is still the one of
+    the trace triangle at the smallest computed distance, the lowest triangle index among
+    equal distances, but a uniform grid over the triangles' boxes (built once a source)
+    hands a query only the triangles that can reach that minimum, where every triangle was
+    evaluated for every wall point. The choice is defined by ONE out-of-line evaluation
+    routine compiled without floating-point contraction (the closest point clamped into the
+    triangle's vertex box, the identity in exact arithmetic), used by the grid and by the
+    brute force kept as the reference: the two choose the same triangle and value bit for
+    bit. Against the former build, a point where tied triangles meet may take another of
+    them (the former choice depended on how the compiler fused operations).
+
+  - ONE PASS OVER THE INTERFACES in a run that makes the aggregated surface response matrix
+    from prescribed-potential trace sources (`"ResponseMatrix"` and
+    `"AggregateResponseMatrix"`, no `"ResponseCorrection"`, every `"Dielectric"` entry with
+    `"OwnershipDataFile"`, `"LocalizeEdgeEnergy"` and `"EdgeDistances"`, none with
+    `"SaveLocalEdgeEnergy"`; lane leg-speed, rulings LP-R4, LP-R5): the per-source interface
+    pass of the source loop is not run; `surface-Q.csv` and `surface-Q-edge.csv` are still
+    written, with the same rows and columns, from the diagonal of the pass after the loop
+    (the energy: its total matrix; the edge energies: the loop's own edge windows summed over
+    the amplitudes that pass already holds, made only in such a run).
+    `surface-response-matrix.csv` is unchanged to the bit; the two tables agree with the
+    loop's pass to round-off; every other run is unchanged. No key, no schema change.
+
   - The per-source ownership pass of an interface entry with `OwnershipDataFile`, every
     output unchanged to the bit (package P10d part B; rulings P10D-R1, R8, R9): the
     quadrature points the entry keeps (its slot and its `Region`), their physical weights,

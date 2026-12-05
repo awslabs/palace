@@ -200,6 +200,8 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/regression_helpers.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/regression/cases.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-cutcellrule.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-tracetrianglesearch.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-interfacegram.cpp
 )
 
 if(PALACE_WITH_ENZYME)

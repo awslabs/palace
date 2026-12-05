@@ -9,6 +9,7 @@
 #include <fstream>
 #include <limits>
 #include <map>
+#include <optional>
 #include <set>
 #include <sstream>
 #include <string>
@@ -19,6 +20,7 @@
 #include "fem/multigrid.hpp"
 #include "linalg/hypre.hpp"
 #include "linalg/rap.hpp"
+#include "models/tracetrianglesearch.hpp"
 #include "utils/communication.hpp"
 #include "utils/geodata.hpp"
 #include "utils/iodata.hpp"
@@ -40,7 +42,7 @@ private:
   };
 
   std::vector<Sample> curve;
-  std::vector<std::array<Sample, 3>> triangles;
+  std::optional<TraceTriangleGrid> triangle_grid;
   int dimension;
 
   static double Dot(const std::array<double, 3> &a, const std::array<double, 3> &b)
@@ -52,94 +54,6 @@ private:
                                         const std::array<double, 3> &b)
   {
     return {a[0] - b[0], a[1] - b[1], a[2] - b[2]};
-  }
-
-  static std::pair<double, double> EvaluateTriangle(const std::array<Sample, 3> &triangle,
-                                                    const std::array<double, 3> &point)
-  {
-    // Closest-point regions and barycentric coordinates from
-    // "Real-Time Collision Detection", Christer Ericson, section 5.1.5.
-    const auto ab = Subtract(triangle[1].point, triangle[0].point);
-    const auto ac = Subtract(triangle[2].point, triangle[0].point);
-    const auto ap = Subtract(point, triangle[0].point);
-    const double d1 = Dot(ab, ap);
-    const double d2 = Dot(ac, ap);
-    double u, v, w;
-    if (d1 <= 0.0 && d2 <= 0.0)
-    {
-      u = 1.0;
-      v = w = 0.0;
-    }
-    else
-    {
-      const auto bp = Subtract(point, triangle[1].point);
-      const double d3 = Dot(ab, bp);
-      const double d4 = Dot(ac, bp);
-      if (d3 >= 0.0 && d4 <= d3)
-      {
-        v = 1.0;
-        u = w = 0.0;
-      }
-      else
-      {
-        const double vc = d1 * d4 - d3 * d2;
-        if (vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0)
-        {
-          v = d1 / (d1 - d3);
-          u = 1.0 - v;
-          w = 0.0;
-        }
-        else
-        {
-          const auto cp = Subtract(point, triangle[2].point);
-          const double d5 = Dot(ab, cp);
-          const double d6 = Dot(ac, cp);
-          if (d6 >= 0.0 && d5 <= d6)
-          {
-            w = 1.0;
-            u = v = 0.0;
-          }
-          else
-          {
-            const double vb = d5 * d2 - d1 * d6;
-            if (vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0)
-            {
-              w = d2 / (d2 - d6);
-              u = 1.0 - w;
-              v = 0.0;
-            }
-            else
-            {
-              const double va = d3 * d6 - d5 * d4;
-              if (va <= 0.0 && d4 - d3 >= 0.0 && d5 - d6 >= 0.0)
-              {
-                w = (d4 - d3) / ((d4 - d3) + (d5 - d6));
-                u = 0.0;
-                v = 1.0 - w;
-              }
-              else
-              {
-                const double denominator = 1.0 / (va + vb + vc);
-                v = vb * denominator;
-                w = vc * denominator;
-                u = 1.0 - v - w;
-              }
-            }
-          }
-        }
-      }
-    }
-
-    std::array<double, 3> closest;
-    for (int d = 0; d < 3; d++)
-    {
-      closest[d] =
-          u * triangle[0].point[d] + v * triangle[1].point[d] + w * triangle[2].point[d];
-    }
-    const auto delta = Subtract(point, closest);
-    const double value =
-        u * triangle[0].value + v * triangle[1].value + w * triangle[2].value;
-    return {Dot(delta, delta), value};
   }
 
 public:
@@ -220,15 +134,17 @@ public:
     {
       MFEM_VERIFY(dimension == 3, "Prescribed potential surface file \""
                                       << path << "\" requires a three-dimensional mesh!");
+      std::vector<TraceTriangle> triangles;
       triangles.reserve(triangle_samples.size());
       for (const auto &[index, samples] : triangle_samples)
       {
         MFEM_VERIFY(samples.size() == 3,
                     "Triangle " << index << " in prescribed potential surface \"" << path
                                 << "\" must contain exactly 3 rows!");
-        std::array<Sample, 3> triangle{samples[0], samples[1], samples[2]};
-        const auto ab = Subtract(triangle[1].point, triangle[0].point);
-        const auto ac = Subtract(triangle[2].point, triangle[0].point);
+        TraceTriangle triangle{{samples[0].point, samples[1].point, samples[2].point},
+                               {samples[0].value, samples[1].value, samples[2].value}};
+        const auto ab = Subtract(triangle.points[1], triangle.points[0]);
+        const auto ac = Subtract(triangle.points[2], triangle.points[0]);
         const std::array<double, 3> cross = {ab[1] * ac[2] - ab[2] * ac[1],
                                              ab[2] * ac[0] - ab[0] * ac[2],
                                              ab[0] * ac[1] - ab[1] * ac[0]};
@@ -237,6 +153,8 @@ public:
                                            << path << "\"!");
         triangles.push_back(std::move(triangle));
       }
+      // The search's grid, built once a coefficient (one source).
+      triangle_grid.emplace(std::move(triangles));
     }
   }
 
@@ -249,17 +167,13 @@ public:
 
     double closest_distance_sq = std::numeric_limits<double>::infinity();
     double closest_value = 0.0;
-    if (!triangles.empty())
+    if (triangle_grid)
     {
-      for (const auto &triangle : triangles)
-      {
-        const auto [distance_sq, value] = EvaluateTriangle(triangle, point);
-        if (distance_sq < closest_distance_sq)
-        {
-          closest_distance_sq = distance_sq;
-          closest_value = value;
-        }
-      }
+      // The smallest computed distance, the lowest index among equal ones: the grid's
+      // choice is the brute force's over all triangles (models/tracetrianglesearch.hpp).
+      const auto choice = triangle_grid->Nearest(point);
+      closest_distance_sq = choice.distance_sq;
+      closest_value = choice.value;
     }
     else
     {
