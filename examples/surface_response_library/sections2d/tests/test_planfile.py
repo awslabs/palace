@@ -22,9 +22,13 @@ from sections2d import stations as STN
 from sections2d.tests import test_stations as TS
 
 
-def station_files(tmp):
-    """(stations dir, record dir) of test_stations' synthetic station file, K 160 UNDECIDED."""
-    st_dir = TS.write(os.path.join(tmp, "st"), TS.synth())
+def station_files(tmp, claim_3d=()):
+    """(stations dir, record dir) of test_stations' synthetic station file, K 160 UNDECIDED; the
+    stretches claim_3d planted as 3D claims (claim kind 1) in both lists."""
+    lists = TS.synth()
+    for lst in lists.values():
+        lst["claim_kind"][np.isin(lst["stretch"], list(claim_3d))] = STN.CLAIM_3D
+    st_dir = TS.write(os.path.join(tmp, "st"), lists)
     with open(os.path.join(st_dir, "header.json")) as f:
         n = json.load(f)["n_stations"]
     K, cause = np.full(n, 160, np.uint8), np.full(n, STN.K_CAUSES.index("UNDECIDED"), np.uint8)
@@ -53,8 +57,9 @@ class PlanFileTest(unittest.TestCase):
             st = STN.read(st_dir, S.R_UM, 0.02)  # the same steps by hand: the fold, then plan.plan at t - t / 8
             STN.read_record(st, rec_dir)
             fold = STN.fold(st, BL.PROCESS)
-            want = PL.plan(fold["smps"], fold["shas"], fold["weight"], 0.02 - 0.02 / 8)
+            want = PL.plan(fold["smps"], fold["shas"], fold["weight"], 0.02 - 0.02 / 8)  # every station a section's
             self.assertEqual(doc["reps"], want["reps"])
+            self.assertEqual((doc["problems"], doc["problems_section"]), (len(fold["shas"]), len(fold["shas"])))
             self.assertGreaterEqual(len(doc["reps"]), 2)
             self.assertEqual((doc["radius_R"], doc["t_R"], doc["record"]["members"]), (0.0175, 0.02, len(fold["shas"])))
             self.assertFalse(set(PF.RUN_FIELDS) & set(doc["record"]))
@@ -68,6 +73,25 @@ class PlanFileTest(unittest.TestCase):
             self.assertEqual(rc, 0, said)
             self.assertTrue(said.rstrip("\n").endswith(" plan_sha256=%s" % sha), said)
             self.assertEqual([r["smp_sha256"] for r in BL.read(listed)], [r["sha"] for r in doc["reps"]])
+
+    def test_the_cover_weighs_the_section_stations_alone_a_3d_claim_s_are_its_model_s(self):  # P10BC-R80 (4)
+        with tempfile.TemporaryDirectory() as tmp:
+            lists = TS.synth()["StationList"]
+            first = int(lists["stretch"][0])
+            st_dir, rec_dir = station_files(tmp, claim_3d=[first])
+            doc, _ = PF.plan_file(st_dir, rec_dir)
+            st = STN.read(st_dir, S.R_UM, 0.02)
+            STN.read_record(st, rec_dir)
+            fold = STN.fold(st, BL.PROCESS)
+            po, kind, wq = fold["problem_of"], st.a["claim_kind"], st.weight_quanta()
+            self.assertTrue((kind == STN.CLAIM_3D).any() and (kind == STN.CLAIM_T1).any())
+            w0 = np.zeros(len(fold["shas"]), np.int64)
+            for k in np.flatnonzero((kind == STN.CLAIM_T1) & (po >= 0)):
+                w0[po[k]] += wq[k]
+            sel = [i for i in range(len(w0)) if w0[i] > 0]
+            self.assertLess(int(w0.sum()), int(np.asarray(fold["weight"]).sum()))  # the 3D claim's length left out
+            want = PL.plan([fold["smps"][i] for i in sel], [fold["shas"][i] for i in sel], w0[sel], 0.0175)
+            self.assertEqual((doc["reps"], doc["problems_section"]), (want["reps"], len(sel)))
 
     def test_an_existing_file_and_a_missing_record_are_refused_by_name(self):
         with tempfile.TemporaryDirectory() as tmp:

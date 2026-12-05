@@ -5,8 +5,10 @@
 list (buildlist --plan), written from a chip's station file and its station record by the
 product's own steps: stations.read and read_record at the matching tolerance t, stations.fold
 under the builder's process of record (buildlist.PROCESS: the list's own reading, so every
-representative is a problem the list finds), and ONE plan.plan call on the fold's problems at
-t - t / 8 (keys.plan3d's PLANNING_MARGIN: the stations lie within t / 8 of what they stand for),
+representative is a problem the list finds), and ONE plan.plan call on the fold's problems that
+SECTION stations hold, weighed by those stations alone (claim kind T1: the plan of record,
+P10BC-R80 (4); a 3D claim's stations are its model's), at t - t / 8 (keys.plan3d's
+PLANNING_MARGIN: the stations lie within t / 8 of what they stand for),
 no seeds. The file holds the representatives [{sha, rank, seed}] and the plan's record without
 its run's own fields (wall times, memory, pid, nproc: printed, not written), so equal inputs
 give equal bytes; it is written as <out>.partial and renamed, never over an existing file.
@@ -26,6 +28,8 @@ import os
 import resource
 import time
 
+import numpy as np
+
 from keys.plan3d import MATCHING_TOLERANCE_R, PLANNING_MARGIN
 
 from . import buildlist as BL
@@ -38,13 +42,21 @@ RUN_FIELDS = ("wall_s", "peak_gb_self_child", "pid", "nproc")  # the run's own: 
 
 
 def plan_file(stations_dir, record_dir, nproc=1):
-    """(PLAN.json's content, the plan's run fields) of one chip's station file and record."""
+    """(PLAN.json's content, the plan's run fields) of one chip's station file and record. The
+    cover's weights are the SECTION stations' alone (claim kind T1, a section home's stretch:
+    the plan of record, P10BC-R80 (4), R82 (1)): a 3D claim's stations are its model's to serve
+    (the order of serving, P10BC-R15); a problem only 3D stations hold is not covered."""
     st = STN.read(stations_dir, S.R_UM, MATCHING_TOLERANCE_R)
     STN.read_record(st, record_dir)
     fold = STN.fold(st, BL.PROCESS)
-    res = PL.plan(fold["smps"], fold["shas"], fold["weight"], RADIUS_R, nproc=nproc)
+    po, on = fold["problem_of"], st.a["claim_kind"] == STN.CLAIM_T1
+    on = on & (po >= 0)
+    w = np.bincount(po[on], weights=st.weight_quanta()[on], minlength=len(fold["shas"])).astype(np.int64)
+    sel = np.flatnonzero(w > 0).tolist()
+    res = PL.plan([fold["smps"][i] for i in sel], [fold["shas"][i] for i in sel], w[sel], RADIUS_R, nproc=nproc)
     record = {k: v for k, v in res["record"].items() if k not in RUN_FIELDS}
     doc = dict(reps=res["reps"], record=record, radius_R=RADIUS_R, t_R=MATCHING_TOLERANCE_R)
+    doc.update(problems=len(fold["shas"]), problems_section=len(sel))
     return doc, {k: res["record"].get(k) for k in RUN_FIELDS}
 
 
