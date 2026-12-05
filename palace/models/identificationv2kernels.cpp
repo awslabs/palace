@@ -4,6 +4,7 @@
 #include "identificationv2kernels.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <numeric>
@@ -55,14 +56,43 @@ double PairwiseSum(const double *a, std::size_t n)
   return PairwiseSum(a, n2) + PairwiseSum(a + n2, n - n2);
 }
 
+// The partials of one exact sum (MINORS-OWED 109): 32 inline (a double's expansion rarely
+// holds more), the heap only beyond, so a common sum allocates nothing.
+class Partials
+{
+public:
+  double *data() { return heap_.empty() ? local_.data() : heap_.data(); }
+  const double *data() const { return heap_.empty() ? local_.data() : heap_.data(); }
+  std::size_t size() const { return n_; }
+  void Truncate(std::size_t n) { n_ = n; }
+  void PushBack(double x)
+  {
+    if (heap_.empty() && n_ == local_.size())
+    {
+      heap_.assign(local_.begin(), local_.end());  // the one spill: the heap holds them
+    }
+    if (!heap_.empty())
+    {
+      heap_.resize(n_ + 1);
+    }
+    data()[n_++] = x;
+  }
+
+private:
+  std::array<double, 32> local_;
+  std::vector<double> heap_;
+  std::size_t n_ = 0;
+};
+
 // Shewchuk's grow-expansion, as Python's math.fsum: adds x to the exact expansion p (non-
 // overlapping partials of increasing magnitude); false when a partial overflows.
-bool GrowPartials(std::vector<double> &p, double x)
+bool GrowPartials(Partials &p, double x)
 {
+  double *q = p.data();
   std::size_t i = 0;
   for (std::size_t j = 0; j < p.size(); j++)
   {
-    double y = p[j];
+    double y = q[j];
     if (std::abs(x) < std::abs(y))
     {
       std::swap(x, y);
@@ -71,26 +101,27 @@ bool GrowPartials(std::vector<double> &p, double x)
     const double lo = y - (hi - x);
     if (lo != 0.0)
     {
-      p[i++] = lo;
+      q[i++] = lo;
     }
     x = hi;
   }
-  p.resize(i);
+  p.Truncate(i);
   if (x != 0.0 && !std::isfinite(x))
   {
     return false;
   }
   if (x != 0.0)
   {
-    p.push_back(x);
+    p.PushBack(x);
   }
   return true;
 }
 
 // The partials' exact sum rounded once, half to even (math.fsum's last step); +0.0 if none.
-double RoundPartials(const std::vector<double> &p)
+double RoundPartials(const Partials &partials)
 {
-  std::size_t n = p.size();
+  const double *p = partials.data();
+  std::size_t n = partials.size();
   double hi = 0.0, lo = 0.0;
   if (n == 0)
   {
@@ -140,16 +171,19 @@ bool AllFinite(std::span<const double> items)
 
 double Fsum(std::span<const double> items)
 {
-  if (!AllFinite(items))
+  Partials p;  // the finiteness test inside the loop (MINORS-OWED 109)
+  for (std::size_t i = 0; i < items.size(); i++)
   {
-    return NonFiniteSum(items);
-  }
-  std::vector<double> p;
-  for (const double x : items)
-  {
-    if (!GrowPartials(p, x))
+    if (!std::isfinite(items[i]))
     {
-      return 0.0 + PairwiseSum(items.data(), items.size());
+      return NonFiniteSum(items);
+    }
+    if (!GrowPartials(p, items[i]))
+    {
+      // a partial overflows: the file's np.sum fallback, unless an item further on is not
+      // finite (then the IEEE answer, as when every item is tested first)
+      return AllFinite(items.subspan(i + 1)) ? 0.0 + PairwiseSum(items.data(), items.size())
+                                             : NonFiniteSum(items);
     }
   }
   return RoundPartials(p);
@@ -157,11 +191,12 @@ double Fsum(std::span<const double> items)
 
 std::vector<double> CumsumCr(std::span<const double> items)
 {
-  std::vector<double> out(items.size()), p;
-  bool exact = AllFinite(items);
+  std::vector<double> out(items.size());
+  Partials p;
+  bool exact = true;
   for (std::size_t i = 0; exact && i < items.size(); i++)
   {
-    exact = GrowPartials(p, items[i]);
+    exact = std::isfinite(items[i]) && GrowPartials(p, items[i]);
     out[i] = RoundPartials(p);
   }
   if (!exact)

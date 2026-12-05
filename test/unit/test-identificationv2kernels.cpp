@@ -571,6 +571,40 @@ TEST_CASE("IdentificationV2 the sum rule's edge cases", "[identificationv2][Seri
   CHECK((c[0] == 1.0 && c[1] == inf && c[2] == inf));
 }
 
+TEST_CASE("IdentificationV2 the exact sum past its inline partials and at an overflow",
+          "[identificationv2][Serial]")
+{
+  // The stack-first sum (MINORS-OWED 109: 32 partials inline, the heap beyond; the
+  // finiteness test inside the loop) answers as before: 38 non-overlapping powers of two
+  // 2^(-1070 + 55 k), then the negatives of all but the first, sum to that first one
+  // exactly, every prefix correctly rounded (the expansion holds 38 partials at its
+  // widest); a partial that overflows before an infinite item gives the items' IEEE answer
+  // (-inf, not numpy's NaN), one that overflows among finite items numpy's pairwise sum
+  // (+inf).
+  constexpr double inf = std::numeric_limits<double>::infinity();
+  std::vector<double> items;
+  for (int k = 0; k < 38; k++)
+  {
+    items.push_back(std::ldexp(1.0, -1070 + 55 * k));
+  }
+  for (int k = 37; k > 0; k--)
+  {
+    items.push_back(-std::ldexp(1.0, -1070 + 55 * k));
+  }
+  CHECK(identv2::Fsum(items) == std::ldexp(1.0, -1070));
+  const auto c = identv2::CumsumCr(items);
+  for (int i = 0; i < 75; i++)
+  {
+    CAPTURE(i);
+    CHECK(c[i] == std::ldexp(1.0, -1070 + 55 * (i < 38 ? i : 74 - i)));
+  }
+  const double before_inf[] = {1e308, 1e308, -inf}, finite[] = {1e308, 1e308, -1e308};
+  CHECK(identv2::Fsum(before_inf) == -inf);
+  CHECK(identv2::Fsum(finite) == inf);
+  const auto d = identv2::CumsumCr(before_inf);
+  CHECK((d[0] == 1e308 && d[1] == inf && std::isnan(d[2])));
+}
+
 TEST_CASE("IdentificationV2 a scalar's square is libm's pow as the pinned files write it",
           "[identificationv2][Serial]")
 {
