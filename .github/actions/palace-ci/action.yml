@@ -39,6 +39,10 @@ inputs:
     description: 'Additional test cases to run after default tests (space-separated list)'
     required: false
     default: ''
+  debug-device-unit-tests:
+    description: 'Also run the unit tests on the debug device of MFEM, on 1 and 2 processes'
+    required: false
+    default: 'false'
 
 runs:
   using: 'composite'
@@ -78,6 +82,20 @@ runs:
         if [[ "${{ inputs.variant }}" == *"+cuda"* ]]; then
           CUDA_ARCH=$(nvidia-smi --query-gpu=compute_cap --format=csv,noheader | head -1 | tr -d '.')
           CUDA_ARGS="cuda_arch=${CUDA_ARCH}"
+
+          # The image of the GPU runners has several CUDA toolkits, in
+          # /usr/local/cuda-<major>.<minor>, and a new release of the image can
+          # drop the old ones: stop here, with what the image has, if the one
+          # below is gone. It is not the newest one of the image: hypre 3.2.1
+          # does not compile with the Thrust of CUDA 13.5.
+          CUDA_VERSION=13.4
+          CUDA_PREFIX=/usr/local/cuda-${CUDA_VERSION}
+          if [[ ! -x "${CUDA_PREFIX}/bin/nvcc" ]]; then
+            echo "::error::No CUDA ${CUDA_VERSION} toolkit with nvcc in ${CUDA_PREFIX} on this runner." \
+                 "Found: $(ls -d /usr/local/cuda* 2>/dev/null | tr '\n' ' ')"
+            exit 1
+          fi
+          "${CUDA_PREFIX}/bin/nvcc" --version
         else
           CUDA_ARGS=""
         fi
@@ -187,8 +205,8 @@ runs:
             cuda:
               buildable: false
               externals:
-              - spec: cuda@12.9
-                prefix: /usr/local/cuda-12.9/
+              - spec: cuda@${CUDA_VERSION}
+                prefix: ${CUDA_PREFIX}/
             # When some packages are built with OpenMP in a non-OpenMP build,
             # FindSTRUMPACK in MFEM cannot compile the test program. Hopefully,
             # we can remove this when MFEM is not in the superbuild.
@@ -432,6 +450,7 @@ runs:
         variant: ${{ inputs.variant }}
         test-cases: ${{ inputs.test-cases }}
         additional-test-cases: ${{ inputs.additional-test-cases }}
+        debug-device-unit-tests: ${{ inputs.debug-device-unit-tests }}
 
     # We print timing if we don't run the regression tests, otherwise, it will
     # be regression test job that prints the file. (This is for the build-xxx
