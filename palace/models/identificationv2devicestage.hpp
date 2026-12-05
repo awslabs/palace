@@ -108,6 +108,15 @@ struct DeviceStageResult
 };
 void RunDeviceStage(const DeviceStageInput &in, DeviceStageResult &out);
 
+// THE FINDINGS' CLAIMS FLAGGED (P3B-R55 (2), R56; erratum E17), the stage's last step:
+// every claim a finding of the station check names carries STATION-CHECK (a later serving
+// step leaves it raw and counts it by cause), EVERY claim where a finding names no row
+// (MINORS-OWED 81), and OPEN-FACE where one of its stations (S.claim, S.x) has an open
+// outer face within a.
+void FlagCheckedClaims(const StationCheck &check, const StationList &S,
+                       const KeptIndex &index, const KeptDevice &device, double a,
+                       ClaimSet &claims);
+
 // THE CHECK-RESTORE AFTER AN ADAPTIVE ROUND (note 13.5; spec ruling R17 (C)): the stage's
 // front (the metal and conductors, what the root keeps, the kept polylines, the items) on
 // the round's input, compared with the start's: the kept nodes bit for bit, the conductors

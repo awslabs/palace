@@ -19,8 +19,10 @@ about 2e3: ends crossing the whole reach within about 1e-3 um); the largest boun
 error at 1.01 d_min (the in-memory check's smallest) is refused on the lowest-rate sub-stretch, 0.5 and 0.1 d_min
 pass; on the first chip's highest-rate end it is refused from about 64 d_min.
 FLAGGED CLAIMS (P3B-R55 (2), R56, erratum E17): beside a product pass's stations/ the claims flagged STATION-CHECK
-(../ClaimSet.flags.npy bit 3) have their stretches excluded by that flag and counted (excluded_by_flag); the rest is
-checked as before. usage: check_stations.py DIR R T_R [--plant]"""
+(../ClaimSet.flags.npy bit 3) have their stretches excluded by that flag and counted (excluded_by_flag, with the
+unflagged stations the stretch-wide cut takes beside them); the rest is checked as before. A flag without a finding in
+the header's check_findings, or a finding without a flag, is refused (MINORS-OWED 82).
+usage: check_stations.py DIR R T_R [--plant]"""
 import hashlib
 import json
 import os
@@ -439,11 +441,20 @@ def main(argv):
     h, A, bad = load(d)
     run = run_facts(d)
     fl, excluded = flagged_claims(d), None
+    found = h.get("check_findings") or []
+    # MINORS-OWED 82: STATION-CHECK flags without a finding in the header (a defect hidden by a flag), or findings
+    # without a flag, are refused.
+    agree = fl is None or bool(fl.any()) == bool(found)
+    out = [] if agree else ["header check_findings (%d) and ClaimSet.flags STATION-CHECK (%d claims) disagree"
+                            % (len(found), int(fl.sum()))]
     if fl is not None and fl.any():  # P3B-R55 (2) (d): the flagged claims' stretches excluded BY THEIR FLAG, counted
         c = A[("StationList", "claim")].astype(np.int64)
-        A, n_st, n_sub = without_stretches(A, (c >= 0) & (c < len(fl)) & fl[np.clip(c, 0, len(fl) - 1)])
-        excluded = dict(claims_flagged=int(fl.sum()), stations=n_st, sub_stretches=n_sub)
-    out = bad + check(h, A, R, t_R, run)
+        drop = (c >= 0) & (c < len(fl)) & fl[np.clip(c, 0, len(fl) - 1)]
+        A, n_st, n_sub = without_stretches(A, drop)
+        # the stations of unflagged claims that the stretch-wide cut excludes beside the flagged ones
+        excluded = dict(claims_flagged=int(fl.sum()), stations=n_st, sub_stretches=n_sub,
+                        unflagged_stations=n_st - int(drop.sum()))
+    out += bad + check(h, A, R, t_R, run)
     res = dict(dir=d, n_stations=h.get("n_stations"), n_sub=h.get("n_sub"), run_facts=run is not None, findings=out,
                complete=not out, excluded_by_flag=excluded, header_check_findings=h.get("check_findings"))
     if "--plant" in argv:

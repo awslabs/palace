@@ -307,6 +307,15 @@ TEST_CASE(
   f = FlaggedDotMinusTimes(1.0, 1.0, 0.0, 0.0, 0x1p-54, 1.0);
   CHECK((!f.exact && f.value == 1.0 &&
          ExactDotMinusTimesSign(1.0, 1.0, 0.0, 0.0, 0x1p-54, 1.0) == 1));
+  // THE INEXACT VALUE SECOND (MINORS-OWED 74): z (u u - (1 + 2^-51)) with an exact z = 1
+  // times the inexact 0 is not flagged (a flag that reads the first operand only fires
+  // here), its sign +1; an exact zero factor first is the exact 0.
+  f = FlaggedTimesDotMinus(1.0, u, u, -(1.0 + 0x1p-51), 1.0, 0.0);
+  CHECK((!f.exact && f.value == 0.0));
+  CHECK(ExactTimesDotMinusSign(1.0, u, u, -(1.0 + 0x1p-51), 1.0, 0.0) == 1);
+  f = FlaggedTimesDotMinus(0.0, u, u, -(1.0 + 0x1p-51), 1.0, 0.0);
+  CHECK((f.exact && f.value == 0.0 &&
+         ExactTimesDotMinusSign(0.0, u, u, -(1.0 + 0x1p-51), 1.0, 0.0) == 0));
 
   // A SEEDED BATTERY of a million draws (short mantissas, exact and near cancellations,
   // zero factors): a flagged value is the exact value (today's expansion of the same

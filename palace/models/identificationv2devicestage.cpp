@@ -333,17 +333,19 @@ DeviceFront RunDeviceFront(const DeviceStageInput &in, DeviceStageResult &out)
   return f;
 }
 
-// The rest of the stage: the images, the claims, the section test, the homes, the walls
-// and the stations (notes 8 to 11), from the front's arrays.
-// THE FINDINGS' CLAIMS FLAGGED (P3B-R55 (2), R56; erratum E17): every claim a finding of
-// the station check names carries STATION-CHECK (a later serving step leaves it raw and
-// counts it by cause), and OPEN-FACE where one of its stations has an open outer face in
-// its box.
+}  // namespace
+
+// THE FINDINGS' CLAIMS FLAGGED (the header's words; P3B-R55 (2), R56; erratum E17;
+// MINORS-OWED 81).
 void FlagCheckedClaims(const StationCheck &check, const StationList &S,
                        const KeptIndex &index, const KeptDevice &device, double a,
                        ClaimSet &claims)
 {
   const auto n = std::ssize(claims.flags);
+  for (std::int64_t c = 0; c < n && check.rowless_finding; c++)
+  {
+    claims.flags[c] |= kClaimStationCheck;
+  }
   for (const std::int32_t c : check.claims)
   {
     if (c >= 0 && c < n)
@@ -351,7 +353,9 @@ void FlagCheckedClaims(const StationCheck &check, const StationList &S,
       claims.flags[c] |= kClaimStationCheck;
     }
   }
-  for (std::int64_t i = 0; i < std::ssize(S.claim); i++)
+  // The stations both lists hold (a row-less finding may be of their sizes).
+  const auto n_s = std::min(std::ssize(S.claim), std::ssize(S.x));
+  for (std::int64_t i = 0; i < n_s; i++)
   {
     const std::int32_t c = S.claim[i];
     if (c >= 0 && c < n && (claims.flags[c] & kClaimStationCheck) &&
@@ -363,6 +367,11 @@ void FlagCheckedClaims(const StationCheck &check, const StationList &S,
   }
 }
 
+namespace
+{
+
+// The rest of the stage: the images, the claims, the section test, the homes, the walls
+// and the stations (notes 8 to 11), from the front's arrays.
 void RunDeviceRest(const DeviceStageInput &in, DeviceStageResult &out, DeviceFront &front)
 {
   const EdgeClassification &ec = *in.classification;
@@ -661,10 +670,11 @@ std::string DeviceStageLines(const DeviceStageResult &r, double um_per_unit)
     return std::count_if(r.claims.flags.begin(), r.claims.flags.end(),
                          [bit](std::uint8_t f) { return (f & bit) != 0; });
   };
-  out +=
-      fmt::format("identification v2: station check: claims flagged STATION-CHECK {}, of "
-                  "which OPEN-FACE {} (served raw, counted by cause)\n",
-                  flagged(kClaimStationCheck), flagged(kClaimOpenFace));
+  out += fmt::format(
+      "identification v2: station check: claims flagged STATION-CHECK {}, of "
+      "which OPEN-FACE {} (served raw, counted by cause){}\n",
+      flagged(kClaimStationCheck), flagged(kClaimOpenFace),
+      r.check.rowless_finding ? "; EVERY claim, as a finding names no row" : "");
   out += "identification v2: device stage units (s):";
   for (std::size_t i = 0; i < r.unit_seconds.size(); i++)
   {

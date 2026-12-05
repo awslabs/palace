@@ -681,7 +681,16 @@ TEST_CASE("IdentificationV2 stations: the check of a complete station record",
        [](StationLists &l) { l.subs.ev_kind0[0] = kEventMetalNode; }},
       {"StationList.m_off: not a CSR",
        [](StationLists &l) { l.stations.m_off.back() += 1; }},
-      {"StationList sizes", [](StationLists &l) { l.stations.chain.pop_back(); }}};
+      {"StationList sizes", [](StationLists &l) { l.stations.chain.pop_back(); }},
+      {"SubStretches.n_cells: their sum", [](StationLists &l) { l.subs.n_cells[0] += 1; }}};
+  // A finding that names no row (a size, a CSR's offsets, the n_cells sum) is marked so
+  // (the stage then flags every claim: MINORS-OWED 81); every other rule names its rows.
+  const auto rowless = [](const std::string &finding)
+  {
+    return finding == "StationList.m_off: not a CSR" || finding == "StationList sizes" ||
+           finding == "SubStretches.n_cells: their sum";
+  };
+  CHECK(!ok.rowless_finding);
   for (const Plant &plant : plants)
   {
     StationLists bad = L;
@@ -689,12 +698,14 @@ TEST_CASE("IdentificationV2 stations: the check of a complete station record",
     const StationCheck c = CheckStationLists(bad, fx.claims, fx.kept, fx.p, 4);
     INFO(plant.finding);
     CHECK(Finds(c, plant.finding));
+    CHECK(c.rowless_finding == rowless(plant.finding));
   }
   // A broken size stops the rest: one finding.
   StationLists cut = L;
   cut.subs.wall.pop_back();
   const StationCheck sized = CheckStationLists(cut, fx.claims, fx.kept, fx.p, 4);
   CHECK((sized.findings.size() == 1 && Finds(sized, "SubStretches sizes")));
+  CHECK((sized.rowless_finding && sized.claims.empty()));
 }
 
 TEST_CASE("IdentificationV2 stations: the wall traces at a station",
@@ -1239,6 +1250,21 @@ TEST_CASE(
   CHECK(NarrowCells({true, h + 2e-17, r}, kNarrowGapC, l, q) == 0);  // d_min 2e-17
   CHECK(NarrowCells({true, h + 0.5e-9, r}, kNarrowGapC, l, q) == 0);  // d_min 5e-10
   CHECK(NarrowCells({true, h, r}, kNarrowGapC, l, q) == 0);
+  // d_min exactly tau_id closes (MINORS-OWED 79: the guard is <=, not <).
+  CHECK(NarrowCells({true, q.tau_id, 0.0}, kNarrowGapC, l, q) == 0);
+  // A d_min not finite is a named stop, never a count (MINORS-OWED 80): a NaN or infinite
+  // width, an infinite rate, a NaN length.
+  const double nan = std::numeric_limits<double>::quiet_NaN(),
+               inf = std::numeric_limits<double>::infinity();
+  for (const auto &[w, length] :
+       {std::pair{NarrowWidth{true, nan, 0.0}, l}, std::pair{NarrowWidth{true, inf, r}, l},
+        std::pair{NarrowWidth{true, h + 1.0, inf}, l},
+        std::pair{NarrowWidth{true, h + 1.0, r}, nan}})
+  {
+    CHECK_THROWS_WITH(NarrowCells(w, kNarrowGapC, length, q),
+                      ContainsSubstring("the narrow width's d_min ") &&
+                          ContainsSubstring(" of a sub-stretch is not finite (d "));
+  }
   double d = q.tau_id + h;
   while (d - h <= q.tau_id)
   {
