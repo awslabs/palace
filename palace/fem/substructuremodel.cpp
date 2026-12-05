@@ -4,10 +4,12 @@
 #include "substructuremodel.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <random>
 #include <stdexcept>
 #include <fmt/format.h>
 #include "utils/communication.hpp"
@@ -174,6 +176,45 @@ void ModelFile::Append(const std::string &path, MPI_Comm comm, std::uint32_t tag
               "A record of the model holds {:d} bytes instead of {:d}", written, size));
         }
       });
+}
+
+void ModelFile::AppendBytes(const std::string &path, MPI_Comm comm, std::uint32_t tag,
+                            const std::string &bytes)
+{
+  Append(path, comm, tag, static_cast<long long>(bytes.size()), [&](std::ostream &f)
+         { f.write(bytes.data(), static_cast<std::streamsize>(bytes.size())); });
+}
+
+std::optional<std::string> ModelFile::ReadBytes(const std::string &path, std::uint32_t tag,
+                                                MPI_Comm comm)
+{
+  const ModelFile file = Read(path, comm);
+  const Record *r = (file.version == static_cast<int>(kVersion)) ? file.Find(tag) : nullptr;
+  if (!r)
+  {
+    return std::nullopt;
+  }
+  const std::vector<char> p = ReadPayload(path, *r, comm);
+  if (p.size() != static_cast<std::size_t>(r->size))
+  {
+    return std::nullopt;
+  }
+  return std::string(p.begin(), p.end());
+}
+
+std::string ModelFile::NewId(MPI_Comm comm)
+{
+  std::array<std::uint32_t, 4> words = {};
+  if (Mpi::Root(comm))
+  {
+    std::random_device rd;
+    for (auto &w : words)
+    {
+      w = rd();
+    }
+  }
+  MPI_Bcast(words.data(), static_cast<int>(words.size()), MPI_UINT32_T, 0, comm);
+  return fmt::format("{:08x}{:08x}{:08x}{:08x}", words[0], words[1], words[2], words[3]);
 }
 
 void InterfaceRecords::Append(const std::string &path, MPI_Comm comm) const

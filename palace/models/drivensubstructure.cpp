@@ -594,10 +594,10 @@ std::vector<int> DrivenSubstructure::InterfaceBoundaryAttributes(
   return attrs;
 }
 
-std::vector<char>
-DrivenSubstructure::WriteRegionMesh(const std::string &path,
-                                    const std::vector<int> &port_attributes,
-                                    double length_scale) const
+std::vector<char> DrivenSubstructure::WriteRegionMesh(
+    const std::string &path, const std::string &interface_path, const std::string &model_id,
+    const std::vector<int> &port_attributes, double length_scale, double length_unit,
+    std::string &collar) const
 {
   // The region, and the environment elements touching the DOFs of the environment's ports
   // or the region's Dirichlet DOFs (on Γ, set by boundary conditions of the environment).
@@ -630,8 +630,11 @@ DrivenSubstructure::WriteRegionMesh(const std::string &path,
     keep[dl[q]] = keep[dl[q]] || rm[dl[q]];
   }
   std::vector<char> written =
-      palace::WriteRegionMesh(path, fes, region_attrs, env.attrs, keep, length_scale);
-  Mpi::Print(" Writing the mesh of the region for online runs to {}\n", path);
+      palace::WriteRegionMesh(path, interface_path, model_id, fes, region_attrs, env.attrs,
+                              keep, length_scale, length_unit, collar);
+  Mpi::Print(" Writing the mesh of the region for online runs to {}, and the interface to "
+             "{}\n",
+             path, interface_path);
   return written;
 }
 
@@ -738,16 +741,19 @@ bool DrivenSubstructure::OnInterface(const ComplexVector &b) const
 namespace
 {
 
-// The records of a driven model in its file (see substructuring::ModelFile): the interface
-// records; the header, a record per field or group of fields after DHED [kVersion], and the
-// record of the environment (later ones supersede them, as the frequencies of an adaptive
-// sweep are added; a reader skips the records it does not know); and the condensed
-// environment at each frequency, in the order of the frequencies. The header records:
-// DFPC [the fingerprint centers, 9 doubles], DENF [env_fp], DEXC [excitations], DSFP
-// [exc_fp], DPRT [ports], DPRA [port_attributes], DFRQ [omega], DWGT [weights, empty for an
-// exact model] and DSMP [error, tol, passivity, converged (1 or 0)].
+// The records of a driven model in its file (see substructuring::ModelFile): its ID, the
+// interface records and the collar of its mesh of the region; the header, a record per
+// field or group of fields after DHED [kVersion], and the record of the environment (later
+// ones supersede them, as the frequencies of an adaptive sweep are added; a reader skips
+// the records it does not know); and the condensed environment at each frequency, in the
+// order of the frequencies. The header records: DFPC [the fingerprint centers, 9 doubles],
+// DENF [env_fp], DEXC [excitations], DSFP [exc_fp], DPRT [ports], DPRA [port_attributes],
+// DFRQ [omega], DWGT [weights, empty for an exact model] and DSMP [error, tol, passivity,
+// converged (1 or 0)].
 using ModelFile = substructuring::ModelFile;
 using substructuring::InterfaceRecords;
+using substructuring::kModelCollarTag;
+using substructuring::kModelIdTag;
 constexpr std::uint32_t kHeaderTag = ModelFile::Tag("DHED"),
                         kCentersTag = ModelFile::Tag("DFPC"),
                         kEnvFpTag = ModelFile::Tag("DENF"),
@@ -1034,7 +1040,15 @@ void DrivenSubstructureModel::WriteHeader(const std::string &path, bool create) 
   if (create)
   {
     ModelFile::Create(path, MPI_COMM_SELF);
+    if (!id.empty())
+    {
+      ModelFile::AppendBytes(path, MPI_COMM_SELF, kModelIdTag, id);
+    }
     InterfaceRecords{nG, sig_w, signatures, length_scale}.Append(path, MPI_COMM_SELF);
+    if (!collar.empty())
+    {
+      ModelFile::AppendBytes(path, MPI_COMM_SELF, kModelCollarTag, collar);
+    }
   }
   std::vector<double> centers;
   for (const auto &c : fp_centers)
@@ -1106,6 +1120,11 @@ void DrivenSubstructureModel::ReadHeader(const std::string &path, MPI_Comm comm)
     v.resize(p.size() / sizeof(T));
     std::memcpy(v.data(), p.data(), p.size());
   };
+  if (const auto *r = file.Find(kModelIdTag))
+  {
+    const std::vector<char> p = ModelFile::ReadPayload(path, *r, comm);
+    id.assign(p.begin(), p.end());
+  }
   std::vector<int> head;
   read(kHeaderTag, head);
   MFEM_VERIFY(head.size() == 1 && head[0] == kVersion,

@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <ostream>
 #include <string>
 #include <vector>
@@ -83,7 +84,25 @@ struct ModelFile
   static void Append(const std::string &path, MPI_Comm comm, std::uint32_t tag,
                      long long size, const std::function<void(std::ostream &)> &write,
                      const std::function<void()> &others = {});
+
+  // Append a record of the bytes of rank 0, and read the bytes of the last record with the
+  // tag (nullopt if the file holds none, or cannot be read). Collective.
+  static void AppendBytes(const std::string &path, MPI_Comm comm, std::uint32_t tag,
+                          const std::string &bytes);
+  static std::optional<std::string> ReadBytes(const std::string &path, std::uint32_t tag,
+                                              MPI_Comm comm);
+
+  // A new ID of a model (see kModelIdTag): 32 random hexadecimal digits, the same on every
+  // rank. Collective.
+  static std::string NewId(MPI_Comm comm);
 };
+
+// The records of every kind of model: the ID that an offline run gives a model as it
+// creates it, which the interface written with it also holds (see WriteRegionMesh), and the
+// collar of its mesh of the region, which an online run adds to a mesh of the region alone
+// (see RegionCollar).
+inline constexpr std::uint32_t kModelIdTag = ModelFile::Tag("MDID"),
+                               kModelCollarTag = ModelFile::Tag("COLR");
 
 // The records of the interface every substructuring model holds: the signatures of its DOFs
 // (n x width, row-major, see TrueDofSignatures) and the characteristic length of the run

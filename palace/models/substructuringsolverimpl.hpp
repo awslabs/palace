@@ -158,6 +158,7 @@ struct SubstructuringSolver::Impl
   // which gives S_E and every environment interior solve, and how it is factored.
   std::unique_ptr<SchurFactorization<double>> env_schur;
   std::string env_factorization;
+  std::string model_id;  // of the model saved or loaded (see ModelFile::NewId)
   // Block size of the batched multi-RHS environment solves.
   static constexpr int kMaterializeBlock = 32;
   // Relative tolerance of the fingerprint checks of a saved model: the fingerprints are
@@ -547,8 +548,10 @@ struct SubstructuringSolver::Impl
   // touching the region's Dirichlet DOFs (set on Γ by boundary conditions of the
   // environment) and, in magnetostatics, those of the surface currents and of the flux
   // loops not in env_loops (their films whole), whose excitations need their boundaries,
-  // and the two-sided films of RegionFilmClosure. Collective.
-  std::vector<char> WriteRegionMesh(const std::string &path);
+  // and the two-sided films of RegionFilmClosure, and the interface (see
+  // palace::WriteRegionMesh), next to the model at model_path, which they are written with
+  // and which gets the collar. Collective.
+  std::vector<char> WriteRegionMesh(const std::string &model_path);
 
   // Abort if a loaded model was condensed from a different environment than the current
   // one.

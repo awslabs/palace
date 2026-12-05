@@ -118,17 +118,20 @@ struct SignatureMap
 
 // Which of a set of DOFs (H1 or H(curl) signatures of the given width) lie at the point of
 // one of a saved set of DOFs (of saved_width, 13 with the side moments of split DOFs),
-// within the tolerance of MatchSignatureBasis.
+// within the tolerance of MatchSignatureBasis, and in saved_matched (if given) which saved
+// DOFs one of them lies at.
 std::vector<char> MatchSignaturePoints(const std::vector<double> &candidates, int width,
-                                       const std::vector<double> &saved, int saved_width);
+                                       const std::vector<double> &saved, int saved_width,
+                                       std::vector<char> *saved_matched = nullptr);
 
 // The map from the saved to the current signatures, aborting unless the current signatures
-// equal M times the saved ones within a relative tolerance (H1: a permutation). A 13th
-// column (width 13) tells the versions of a DOF of a broken space apart, which must match
-// one to one: a side moment, zero for the other DOFs, which flips with the orientation as
-// the others.
+// equal M times the saved ones within a relative tolerance (H1: a permutation), or with
+// matches, telling whether they do. A 13th column (width 13) tells the versions of a DOF of
+// a broken space apart, which must match one to one: a side moment, zero for the other
+// DOFs, which flips with the orientation as the others.
 SignatureMap MatchSignatureBasis(const std::vector<double> &current,
-                                 const std::vector<double> &saved, int width);
+                                 const std::vector<double> &saved, int width,
+                                 bool *matches = nullptr);
 
 template <typename T>
 std::vector<T> SignatureMap::DualRows(const std::vector<T> &X, int k) const
@@ -168,21 +171,60 @@ RegionPostprocessing(const mfem::ParMesh &mesh, const std::vector<int> &region_a
                      const std::vector<int> &env_bdr_attributes,
                      config::DomainData &domains, config::BoundaryData &boundaries);
 
-// The mesh of the region written next to a saved substructuring model: <model>_region.mesh.
+// The mesh of the region and the interface written next to a saved substructuring model:
+// <model>_region.mesh and <model>_interface.msh.
 std::string RegionMeshPath(const std::string &model_path);
+std::string InterfaceMeshPath(const std::string &model_path);
+
+// The format version of the interface file of WriteRegionMesh.
+inline constexpr int kInterfaceMeshVersion = 1;
 
 // Write a mesh of the region for online substructuring runs from a conforming mesh, from
 // rank 0 in mesh length units (coordinates times length_scale): the region, and the
-// environment elements touching
-// the marked local true DOFs, with their boundary elements. The local boundary elements
-// marked in plain_bdr (if not empty) are written with the attribute of the boundary faces
-// the submesh generates. Returns the local environment elements written. Collective.
-std::vector<char> WriteRegionMesh(const std::string &path,
-                                  mfem::ParFiniteElementSpace &fespace,
-                                  const std::vector<int> &region_attributes,
-                                  const std::vector<int> &environment_attributes,
-                                  const std::vector<char> &keep, double length_scale,
-                                  const std::vector<char> &plain_bdr = {});
+// environment elements touching the marked local true DOFs (the collar), with their
+// boundary elements. The local boundary elements marked in plain_bdr (if not empty) are
+// written with the attribute of the boundary faces the submesh generates. Also writes Γ,
+// the faces between the region and the environment, to interface_path for meshing a
+// redesigned region against it (see AddRegionCollar): a Gmsh 2.2 mesh of these faces with
+// that attribute, at the mesh's geometric order (2 at most), with a $PalaceInterface
+// section of the format version, the ID of the model it is written with (model_id), the
+// geometric and discretization orders and the mesh's length unit (length_unit m), which
+// depends on Γ alone, not on the mesh's numbering or partitioning: nodes numbered by their
+// coordinates, faces oriented out of the region, from their least node, in order. Sets
+// collar, on rank 0, to the collar of the mesh written, for the model to hold (see
+// RegionCollar). Returns the local environment elements written. Collective.
+std::vector<char>
+WriteRegionMesh(const std::string &path, const std::string &interface_path,
+                const std::string &model_id, mfem::ParFiniteElementSpace &fespace,
+                const std::vector<int> &region_attributes,
+                const std::vector<int> &environment_attributes,
+                const std::vector<char> &keep, double length_scale, double length_unit,
+                std::string &collar, const std::vector<char> &plain_bdr = {});
+
+// Whether a serial mesh holds elements of the region only (a mesh of a redesigned region
+// without the collar of AddRegionCollar).
+bool RegionElementsOnly(const mfem::Mesh &mesh, const std::vector<int> &region_attributes);
+
+// The collar of a model's mesh of the region (see WriteRegionMesh), which the model holds
+// for online runs on a mesh of the region alone: a mesh of the collar's elements and of
+// their boundary elements in the mesh of the region, with Γ's faces under the collar
+// (between it and the region) as boundary elements of an attribute of their own, after a
+// line of the format version and that attribute (0, and no mesh, without a collar).
+std::string RegionCollar(const mfem::Mesh &region_mesh,
+                         const std::vector<int> &region_attributes);
+
+// The collar a model holds (see RegionCollar), read by the calling process alone, or
+// nullopt if the model holds none (or cannot be read).
+std::optional<std::string> ReadModelCollar(const std::string &model_path);
+
+// A serial mesh of the region alone (as a mesher meshes a redesigned region against Γ),
+// with a model's collar (see RegionCollar) added, or null without a collar: the collar's
+// elements share the mesh's vertices and nodes (geometric order 2 at most) on Γ, and its
+// boundary elements are those of the model's mesh of the region, under which Γ's faces
+// become interior. Aborts at a face of Γ under the collar which is no boundary face of the
+// mesh.
+std::unique_ptr<mfem::Mesh> AddRegionCollar(const mfem::Mesh &mesh,
+                                            const std::string &collar);
 
 // Whether two moments of AttributeMoments describe the same elements within the relative
 // tolerance (the centroid moments relative to the distance moment, as they may vanish).
@@ -309,6 +351,14 @@ std::vector<char> RegionMeshInterface(mfem::ParFiniteElementSpace &parent_fespac
                                       const std::vector<int> &parent,
                                       const std::vector<double> &saved_signatures,
                                       int saved_width);
+
+// The message of a current interface which MatchSignatureBasis does not match to the saved
+// one (signatures as for MatchSignaturePoints): the point of a DOF of one of them at which
+// the other has none (a saved one first), in mesh length units (coordinates times
+// length_scale), or else their sizes.
+std::string InterfaceDiffersMessage(const std::vector<double> &current, int width,
+                                    const std::vector<double> &saved, int saved_width,
+                                    double length_scale, const std::string &model_path);
 
 // Centers for the three fields of FingerprintField, at fixed fractions of the bounding box
 // of the centers of the elements with the given attributes (the origin without any).
