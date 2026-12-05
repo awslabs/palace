@@ -132,14 +132,13 @@ jobs:
         run: |
           # GCC 15.2 of Ubuntu 26.04 miscompiles complex arithmetic with FMA, which the
           # -march=x86-64-v3 default of the amd64v3 packages of the x86 runners enables
-          # (https://gcc.gnu.org/PR124802). Take gcc-15 (15.3) from Ubuntu 26.10, and nothing
-          # else. TODO: Remove with the backport of GCC 15 from 26.10 to 26.04 (LP: #2169463).
+          # (https://gcc.gnu.org/PR124802). Take the packages of gcc-15 (15.3) from Ubuntu 26.10,
+          # and nothing else. TODO: Remove with the backport of GCC 15 to 26.04 (LP: #2169463).
           if [[ "$(. /etc/os-release && echo $VERSION_CODENAME)" == 'resolute' ]]; then
             echo 'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] http://archive.ubuntu.com/ubuntu stonking main universe' | \
               sudo tee /etc/apt/sources.list.d/stonking.list
             printf '%s\n' \
-              'Package: gcc-15* cpp-15* g++-15* gfortran-15* libgcc-15-dev libstdc++-15-dev libgfortran-15-dev' \
-              'Pin: release n=stonking' 'Pin-Priority: 990' '' \
+              'Package: src:gcc-15' 'Pin: release n=stonking' 'Pin-Priority: 990' '' \
               'Package: *' 'Pin: release n=stonking' 'Pin-Priority: -1' | \
               sudo tee /etc/apt/preferences.d/stonking-gcc-15
             sudo apt-get update
