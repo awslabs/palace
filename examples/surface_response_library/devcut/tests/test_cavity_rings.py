@@ -65,6 +65,10 @@ class CanonicalCavityRings(unittest.TestCase):
         self.assertEqual(json.loads(written(pset([b, a])))["Cavities"][0]["Polygons"][0]["Outer"], down)
         bumps = [{"Conductor": "ground", "Footprint": r} for r in (rotated(up, 2), rotated(down, 1))]
         self.assertEqual(written({"Planes": [], "Bumps": bumps}), written({"Planes": [], "Bumps": bumps[::-1]}))
+        big = [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]]   # two holes touching at their common (2, 2)
+        h1, h2 = [[2.0, 2.0], [4.0, 6.0], [6.0, 4.0]], [[2.0, 2.0], [7.0, 3.0], [7.0, 1.0]]
+        self.assertEqual(written(pset([{"Outer": big, "Holes": [rotated(h1, 1), h2]}])),
+                         written(pset([{"Outer": big, "Holes": [h2, rotated(h1, 2)]}])))
 
     def test_a_polygon_set_without_cavities_is_as_before(self):
         p = pset([])
