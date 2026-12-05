@@ -10,6 +10,7 @@ peak memory is the summed RSS of the run's process tree, sampled every 0.25 s (L
 """
 
 import csv
+import json
 import os
 import subprocess
 import time
@@ -17,6 +18,23 @@ import time
 import numpy as np
 
 LAUNCHER = ("mpirun", "-n")
+
+
+class Launch(RuntimeError):
+    """THE VEHICLE'S CAUSE LAUNCH (SS-R3; design sec-scale 3 B3): a run that ended with a return code
+    other than 0 (rc None: the launcher could not be started) having written no Palace record (no
+    palace.json in its configuration's Problem.Output): Palace did not run; not a signal, not SOLVE."""
+
+    def __init__(self, rc, wall_s, why):
+        super().__init__(why)
+        self.rc, self.wall_s = rc, wall_s
+
+
+def palace_record(cfg_path):
+    """The path of the run's Palace record: palace.json in the configuration's Problem.Output."""
+    with open(cfg_path) as f:
+        out = json.load(f)["Problem"]["Output"]
+    return os.path.join(os.path.dirname(os.path.abspath(cfg_path)), out, "palace.json")
 
 
 def _tree_rss(root):
@@ -43,28 +61,42 @@ def run(
     cfg_path, palace, nproc=4, launcher=LAUNCHER, lib=None, log="palace.log", timeout_s=3600
 ):
     """One Palace run in the configuration's directory: (return code, wall s, peak GB). A
-    run past timeout_s is killed (its return code then reports the signal)."""
+    run past timeout_s is killed (its return code then reports the signal). Raises Launch
+    when the run wrote no Palace record (palace_record), whatever its return code: Palace
+    never started (ruling P10S-R4: a launcher that exits 0 without Palace is LAUNCH too)."""
     env = dict(os.environ, OMP_NUM_THREADS="1")
     if lib:
         env["LD_LIBRARY_PATH"] = str(lib) + ":" + os.environ.get("LD_LIBRARY_PATH", "")
     cmd = list(launcher) + [str(nproc), str(palace), os.path.basename(cfg_path)]
     cwd = os.path.dirname(os.path.abspath(cfg_path))
+    record = palace_record(cfg_path)
     t0, peak = time.time(), 0
     with open(os.path.join(cwd, log), "w") as f:
-        p = subprocess.Popen(
-            cmd,
-            cwd=cwd,
-            stdout=f,
-            stderr=subprocess.STDOUT,
-            env=env,
-            stdin=subprocess.DEVNULL,
-        )
+        try:
+            p = subprocess.Popen(
+                cmd,
+                cwd=cwd,
+                stdout=f,
+                stderr=subprocess.STDOUT,
+                env=env,
+                stdin=subprocess.DEVNULL,
+            )
+        except OSError as err:  # the launcher is no program that can be started here
+            raise Launch(None, time.time() - t0, "the launcher did not start: %s" % err)
         while p.poll() is None:
             peak = max(peak, _tree_rss(p.pid))
             if time.time() - t0 > timeout_s:
                 p.kill()
             time.sleep(0.25)
+    if not written_since(record, t0):
+        raise Launch(p.returncode, time.time() - t0, "rc %d with no Palace record" % p.returncode)
     return p.returncode, time.time() - t0, peak / 2**30
+
+
+def written_since(path, t0):
+    """A file written by this run: present with its time at or after the launch (a file's
+    clock is the kernel's coarse one: 1 s of slack)."""
+    return os.path.isfile(path) and os.path.getmtime(path) >= t0 - 1.0
 
 
 def ended_by_signal(rc):

@@ -10,7 +10,10 @@ A leg that fails is a NOT BUILT cause from the closed list CAUSES, never repaire
 ended by a signal twice: one re-run, ruling P10AE-R11 (c)), LIMIT (a run past its time cap),
 CONVERGENCE (S2.12's record refused on SA or MS), PROFILE (a profile the builder does not
 draw, or one its SMP's films and gaps cannot hold: W-P10a-15), WALL (a dielectric step,
-until its comparison passes). A failed gate or a refused record takes THE ONE AUTOMATIC
+until its comparison passes). A run that ends with a return code other than 0 having written
+no Palace record is the vehicle's cause LAUNCH (palace_run.Launch; not a NOT BUILT cause):
+the build ends at once with status NOT-RUN, writes no build.npz and is made again by the
+run harness. A failed gate or a refused record takes THE ONE AUTOMATIC
 RETRY: every leg rebuilt with the corner levels and the near-edge growth halved. The build
 writes a WORK DIRECTORY (smp.json, build-record.json, build.npz, the traces), never a
 library entry. Units: Q in J of a 1-um slice (Lc = 1 um).
@@ -56,6 +59,8 @@ CAUSES = (
     "WALL",
     "CHECK-ROWS",
 )
+LAUNCH = "LAUNCH"  # B3 (SS-R3): the vehicle's cause, NOT a NOT BUILT cause: the build ends NOT-RUN
+NOT_RUN = "NOT-RUN"  # the status of such a build: no build.npz; the entry writer refuses it
 
 
 def cause_of(cause):
@@ -76,14 +81,16 @@ DEVICE_SPACING_UM = 0.005
 
 @dataclass
 class Palace:
-    """How Palace runs: the binary, its launcher's argv up to the rank count, an optional
-    library directory, the ranks and the time cap of one run (s)."""
+    """How Palace runs: the binary, its launcher's argv up to the rank count (the launch form,
+    B7), an optional library directory, the ranks, the time cap of one run (s) and the image
+    the binary runs from (B5: 'NAME:SHA256'; None outside an image). The last two are recorded."""
 
     binary: str
     launcher: tuple = PR.LAUNCHER
     lib: str = None
     nproc: int = 4
     timeout_s: float = 3600.0
+    image: str = None
 
 
 @dataclass
@@ -109,7 +116,8 @@ class Recipe:
 def write_sources(smp, kn, lift, Z, tdir, devices=()):
     """The DataFiles in Palace's Index order: CHECK and CHECK2 (F4 as SCH-R49 rules it: the
     combination of the stored rows by drive.check_weights, their metal held at 1 V the lift
-    groups each weighs 1), then the lifts (sorted group id), the modes; then one source per
+    groups each weighs 1), then the lifts (sorted group id), the modes, and their manifest
+    (drive.TRACE_MANIFEST, B4: the proof's); then one source per
     device drive (a comparison, not part of the model). Returns [(path, group(s) at 1 V or
     None)]."""
     os.makedirs(tdir, exist_ok=True)
@@ -130,6 +138,7 @@ def write_sources(smp, kn, lift, Z, tdir, devices=()):
         p = os.path.join(tdir, "mode%03d.csv" % j)
         DV.write_trace(p, kn, Z[:, j], pl)
         src.append((p, None))
+    DV.write_trace_manifest(tdir, [os.path.basename(p) for p, _ in src])  # B4: the model's traces
     for k, device in enumerate(devices):
         src.append(device_source(smp, device, os.path.join(tdir, "device%03d.csv" % k)))
     return src
@@ -235,15 +244,20 @@ def run_once(cfgp, palace, log):
 
 def run_leg(cfgp, out, tag, palace):
     """Palace on one configuration; a run ended by a signal is re-run once (P10AE-R11 (c)).
+    A run that did not start Palace (palace_run.Launch) is LAUNCH at once, never re-run.
     Returns (its record, the cause or None)."""
-    rc, wall, gb, capped = run_once(cfgp, palace, tag + ".log")
     r = {}
-    if not capped and PR.ended_by_signal(rc):
-        os.replace(os.path.join(out, tag + ".log"), os.path.join(out, tag + ".signal.log"))
-        r["signal_end"] = {"rc": rc, "palace_s": wall}
-        shutil.rmtree(os.path.join(out, "post-" + tag), ignore_errors=True)
-        rc, wall2, gb, capped = run_once(cfgp, palace, tag + ".log")
-        wall += wall2
+    try:
+        rc, wall, gb, capped = run_once(cfgp, palace, tag + ".log")
+        if not capped and PR.ended_by_signal(rc):
+            os.replace(os.path.join(out, tag + ".log"), os.path.join(out, tag + ".signal.log"))
+            r["signal_end"] = {"rc": rc, "palace_s": wall}
+            shutil.rmtree(os.path.join(out, "post-" + tag), ignore_errors=True)
+            rc, wall2, gb, capped = run_once(cfgp, palace, tag + ".log")
+            wall += wall2
+    except PR.Launch as err:  # B3: the vehicle's cause; the build ends NOT-RUN
+        r.update(palace_rc=err.rc, palace_s=err.wall_s, nproc=palace.nproc, launch=str(err))
+        return r, LAUNCH
     r.update(palace_rc=rc, palace_s=wall, palace_peak_gb=gb, nproc=palace.nproc)
     if capped:
         return r, "LIMIT"
@@ -270,7 +284,7 @@ def solve_leg(smp, mrec, msh, src, out, palace, kind, h, order, cell=None):
         except Exception as e:  # an unreadable output is a failed solve
             cause, r["detail"] = "SOLVE", str(e)[:200]
     if cause is not None:
-        r.update(status="NOT BUILT", cause=cause)
+        r.update(status=NOT_RUN if cause == LAUNCH else "NOT BUILT", cause=cause)
         logs = [os.path.basename(cfgp), tag + ".log", tag + ".signal.log"]
         r["records"] = [n for n in logs if os.path.exists(os.path.join(out, n))]
         return r, None
@@ -340,7 +354,7 @@ def build_legs(smp, kn, src, levels, growth, out, recipe, palace, cell=None):
             sr, m = solve_leg(smp, mrec, msh, src, out, palace, kind, h, order, cell if keyed else None)
             r["solves"].append(sr)
             if m is None:
-                r.update(status="NOT BUILT", cause=sr["cause"])
+                r.update(status=sr["status"], cause=sr["cause"])
                 if not recipe.keep_mesh:
                     os.remove(msh)
                 return legs, mats, sr["cause"]
@@ -444,7 +458,9 @@ def drive_set(smp, out, recipe):
 
 def palace_identity(palace, out):
     """T2 (recorded, never compared): the Palace binary that ran, the sha256 of its file
-    (null when the name is no file) and the GitTag of the build's first palace.json."""
+    (null when the name is no file: a path inside an image), the GitTag of the build's first
+    palace.json, the image it ran from (B5: {name, sha256} or null), the launch form (B7)
+    and the CPU model of the host (B6: /proc/cpuinfo's CPU part)."""
     path = shutil.which(palace.binary) or palace.binary
     sha = None
     if os.path.isfile(path):
@@ -459,7 +475,32 @@ def palace_identity(palace, out):
             with open(os.path.join(d, "palace.json")) as f:
                 tag = json.load(f).get("GitTag")
             break
-    return {"binary": palace.binary, "sha256": sha, "GitTag": tag}
+    return {"binary": palace.binary, "sha256": sha, "GitTag": tag, "image": image_stamp(palace.image),
+            "launcher": " ".join(palace.launcher), "cpu_part": cpu_part()}
+
+
+def image_stamp(text):
+    """B5: 'NAME:SHA256' as {name, sha256} (None: no image); anything else a ValueError."""
+    if text is None:
+        return None
+    name, _, sha = str(text).rpartition(":")
+    if not name or len(sha) != 64 or any(c not in "0123456789abcdef" for c in sha):
+        raise ValueError("IMAGE: %r is not NAME:SHA256 (64 lower-case hex digits)" % (text,))
+    return {"name": name, "sha256": sha}
+
+
+def cpu_part(path="/proc/cpuinfo"):
+    """B6: the host's CPU model, /proc/cpuinfo's first 'CPU part' (an Arm core's part number:
+    0xd40 Neoverse V1, 0xd4f Neoverse V2), or None where it names none."""
+    try:
+        with open(path) as f:
+            for line in f:
+                key, _, value = line.partition(":")
+                if key.strip() == "CPU part":
+                    return value.strip()
+    except OSError:
+        pass
+    return None
 
 
 def refusal(smp, wall_served=None):
@@ -502,13 +543,21 @@ def run_attempts(smp, out, kn, src, recipe, palace, nd, cell=None):
         growth = growth / 2.0
 
 
+def build_K(station, K=None):
+    """The wall modes a build takes (P10BC-R42): the recipe's K where given, else the station
+    record's K where it is above the builder's own (the one count), else the one count."""
+    if K is not None:
+        return K
+    return int(station["K"]) if station is not None and station["K"] > MODE_COUNT else MODE_COUNT
+
+
 def build(smp, out, recipe=None, palace=None, station=None):
     """Build one section model into the work directory out; returns its build record.
     station: the representative station's record (stations.record; P10AE-R32): where its K
     is above the builder's own (the one count), the build takes the larger (P10BC-R42)."""
     recipe = recipe or Recipe()
-    if station is not None and recipe.K is None and station["K"] > MODE_COUNT:
-        recipe = replace(recipe, K=int(station["K"]))
+    if recipe.K is None and build_K(station) != MODE_COUNT:
+        recipe = replace(recipe, K=build_K(station))
     out = os.path.abspath(out)
     os.makedirs(out, exist_ok=True)
     t0 = time.time()
@@ -542,6 +591,9 @@ def build(smp, out, recipe=None, palace=None, station=None):
         if lift
         else np.zeros((len(kn["s"]), 0))
     )
+    if cause == LAUNCH:  # B3: Palace did not run: NOT-RUN, no arrays, nothing to store
+        rec.update(status=NOT_RUN, causes=[LAUNCH])
+        return write_record(out, rec, t0)
     if cause is not None:
         cause_of(cause)  # a cause of the closed list, or a ValueError
         rec["causes"] = [cause]
@@ -681,6 +733,7 @@ def main(argv=None):
         "--launcher", default=" ".join(PR.LAUNCHER), help="argv to the rank count"
     )
     ap.add_argument("--np", type=int, default=4)
+    ap.add_argument("--image", default=None, help="NAME:SHA256 of the image the binary runs from (B5)")
     ap.add_argument(
         "--timeout", type=float, default=3600.0, help="the time cap of one run, s"
     )
@@ -699,7 +752,8 @@ def main(argv=None):
     smp = S.without_facing(smp) if a.without_facing else smp
     levels = tuple(float(x) for x in a.levels.split(","))
     recipe = Recipe(a.form, levels, a.thin, a.eps_conv, K=a.K, keep_mesh=a.keep_mesh)
-    palace = Palace(a.palace, tuple(a.launcher.split()), a.palace_lib, a.np, a.timeout)
+    palace = Palace(a.palace, tuple(a.launcher.split()), a.palace_lib, a.np, a.timeout, a.image)
+    image_stamp(a.image)  # a malformed stamp is refused before any leg
     rec = build(smp, a.out, recipe, palace)
     print(json.dumps({k: rec.get(k) for k in ("sha", "status", "causes", "K", "core_s")}))
     return 0 if rec["status"] == "BUILT" else 1
