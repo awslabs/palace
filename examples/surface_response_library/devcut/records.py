@@ -135,6 +135,10 @@ def job_keywords(step):
         kw.update(row_law=step["row_law"], vertex_ladder_um=step.get("vertex_ladder_um"))
     if step.get("gap_field") is not None:
         kw.update(gap_field=step["gap_field"])
+    if step.get("z_interval_max_um") is not None:   # P10BC-R85 (2): the wall bound the step was meshed with
+        kw.update(z_interval_max_um=step["z_interval_max_um"])
+    if step.get("region_size_max_um") is not None:   # P10BC-R100: the cap ladder's rung the step was meshed with
+        kw.update(region_size_max_um=step["region_size_max_um"])
     return kw
 
 
@@ -162,7 +166,7 @@ def recheck(mdir, keep=False):
         s = w.job(d, tag, tuple(r), mesh.JOB_TIMEOUT_S, gap_stations=b11, **kw)
         m = json.load(open(os.path.join(d, "mesh-%s.json" % tag))) if s == "DONE" else {}
         if m.get("thick", {}).get("per_plane") and m["thick"].get("ok"):
-            mesh.join(d, tag, w.gmsh)
+            mesh.join(d, tag, w.gmsh, kw.get("z_interval_max_um"))   # P10BC-R92: the join as the step's bound made it
         if tag in clipped and s == "DONE":
             clip.apply(cdev, d, tag)
         if tag in levels and os.path.exists(os.path.join(d, "thin-%s.msh2" % tag)):

@@ -33,6 +33,9 @@ from limit import exponents as LE
 from limit import forms as LF
 from limit import stamps as LS
 from limit.profile import INTERFACE_TYPES, Drawn, ProfileRefused
+from devcut import cellread, cellref
+from devcut import recipe as DR
+from devcut.recipe import MODE_COUNT   # P10BC-R85 (3): the one mode count of every stored model, 3D and sections
 
 from . import axisym as AX
 from . import config2d as CF
@@ -87,7 +90,8 @@ class Palace:
 class Recipe:
     """The library's choices stamped on the entry: the limit form and its levels (coarse to
     fine, each the half of the one before), the thin-leg option, the convergence bar, the
-    family tail (FAMILY-TAIL only), the order, the mode count (None: S1.60's rule)."""
+    family tail (FAMILY-TAIL only), the order, the mode count (None: THE ONE COUNT, devcut.recipe.MODE_COUNT: P10BC-R85
+    (3); S1.60's sentence decides nothing)."""
 
     limit_form: str = "THEORY"
     levels_um: tuple = LEVELS_UM
@@ -99,25 +103,7 @@ class Recipe:
     keep_mesh: bool = False
     devices: list = field(default_factory=list)
     wall_served: bool = None  # None: smp.WALL_SECTIONS_SERVED; True: a measurement (N1)
-
-
-def mode_triggers(smp):
-    """S1.60's triggers read for sections: (a junction gap: two groups' own-sheet metal lie
-    < 0.25 R apart, metal of the other plane: the facing sheet carries a group other than
-    ground)."""
-    kinds = {g["id"]: g["kind"] for g in smp["groups"]}
-    far = smp["facing"]["intervals"] if smp["facing"] else []
-    other = any(kinds[gr] != "GROUND" for _, _, _, gr in far)
-    own = smp["own"]
-    jg = any(
-        b[0] - a_[1] < 0.25 * smp["R"] and a_[3] != b[3] for a_, b in zip(own[:-1], own[1:])
-    )
-    return jg, other
-
-
-def mode_count(smp):
-    """The wall modes K: 160 where either trigger holds, else 80."""
-    return 160 if any(mode_triggers(smp)) else 80
+    entry_version: int = DR.ENTRY_VERSION  # the page's F6: 2 keys the thick legs at order p (page 7e's F8; CONTRACT-B2)
 
 
 def write_sources(smp, kn, lift, Z, tdir, devices=()):
@@ -165,6 +151,40 @@ def device_source(smp, device, path):
     pl = (lambda q: AX.place_xy(smp, q)) if AX.curved(smp) else None
     DV.write_trace(path, {"xy": xy}, (np.asarray(device["fun"](xy), float) - vref) / s, pl)
     return path, (sorted(offs) or None)
+
+
+CELL_ON_CURVED = False   # P10BC-R96 Q2: the routine's 2D rule has no radial weight yet: a curved section stays version 1
+CELL_CURVED_WHY = "the routine's 2D rule carries no radial weight yet (P10BC-R96 Q2)"
+QUADRATURE_2D = "mfem-tri-order6"   # F8 (3): the rule a sub-triangle at p = 4 (order 2p - 2; recorded, not compared)
+
+
+def section_sites(smp):
+    """THE SITES OF THE 2D KEY (P7-R57, SCH-R55; CONTRACT-B2 2): every metal end of the own sheet inside the box (|x| < a) at
+    its plane y = 0 in the section frame (um), the owned end (x = 0) slot 0, the others slots 1.. by increasing x."""
+    a = float(smp["a"])
+    ends = sorted({float(x) for iv in smp["own"] for x in iv[:2] if -a < x < a and x != 0.0})
+    return [[0.0, 0.0, 0]] + [[x, 0.0, k] for k, x in enumerate(ends, start=1)]
+
+
+def section_films(smp):
+    """the metal of a section (the film removed from the reference, F8 (1)): the own sheet's intervals x [0, t], the facing
+    sheet's x [g - t, g] (the profile of record: vertical, unrounded ends), as devcut.cellref's rectangles."""
+    t, out = float(smp["profile"]["t"]), [(None, [iv[0], 0.0], [iv[1], float(smp["profile"]["t"])]) for iv in smp["own"]]
+    fac = smp.get("facing")
+    return out + ([(None, [iv[0], fac["g"] - t], [iv[1], fac["g"]]) for iv in fac["intervals"]] if fac else [])
+
+
+def cell_key(smp, recipe):
+    """the 2D CellMatrix key of a version-2 build's keyed legs ({Radius, Sites, OwnedSlots [0]}), or (None, why): version 1, a
+    curved section (CELL_ON_CURVED), or the gate G-CELL (the owned site's R-disk outside the box: no key, no array)."""
+    if recipe.entry_version != 2:
+        return None, None
+    if AX.curved(smp) and not CELL_ON_CURVED:
+        return None, CELL_CURVED_WHY
+    sites, a, R = section_sites(smp), float(smp["a"]), float(smp["R"])
+    if not cellref.gate_2d([q[:2] for q in sites], [q[2] for q in sites], 0, R, [-a, -a], [a, a]):
+        return None, "G-CELL"
+    return {"Radius": R, "Sites": [[float("%.9f" % q[0]), float("%.9f" % q[1]), q[2]] for q in sites], "OwnedSlots": [0]}, None
 
 
 def leg_tag(kind, h, order=ORDER):
@@ -232,11 +252,13 @@ def run_leg(cfgp, out, tag, palace):
     return r, (None if rc == 0 else "SOLVE")
 
 
-def solve_leg(smp, mrec, msh, src, out, palace, kind, h, order):
-    """One solve of a meshed leg at one order: (its record, its matrices or None)."""
+def solve_leg(smp, mrec, msh, src, out, palace, kind, h, order, cell=None):
+    """One solve of a meshed leg at one order: (its record, its matrices or None); CELL: the cut-cell key (cell_key)."""
     tag = leg_tag(kind, h, order)
     cfgp, post = os.path.join(out, tag + ".json"), os.path.join(out, "post-" + tag)
     cfg = CF.config(smp, mrec, msh, src, post, order=order)
+    if cell is not None:   # page 7e's F8 (the ecell CONTRACT s8): the owned site's cell over every source
+        cfg["Solver"]["Electrostatic"]["CellMatrix"] = cell
     CF.write(cfgp, AX.configure(cfg) if AX.curved(smp) else cfg)
     r, cause = run_leg(cfgp, out, tag, palace)
     r.update(tag=tag, order=order, entries=[list(e) for e in CF.dielectric_entries(mrec)])
@@ -257,7 +279,7 @@ def solve_leg(smp, mrec, msh, src, out, palace, kind, h, order):
     return r, mats
 
 
-RECORD_FILES = ("surface-response-matrix.csv", "domain-response-matrix.csv", "palace.json")
+RECORD_FILES = ("surface-response-matrix.csv", "domain-response-matrix.csv", "palace.json", cellread.MATRIX, cellread.VOLUME)
 
 
 def keep_records(post):
@@ -298,7 +320,7 @@ def read_leg(post, n, entries):
     return mats
 
 
-def build_legs(smp, kn, src, levels, growth, out, recipe, palace):
+def build_legs(smp, kn, src, levels, growth, out, recipe, palace, cell=None):
     """Every leg of one attempt, stopping at the first that fails: the thick legs at each
     level (order p; orders p - 1 and p + 1 too at the finest, the convergence record's),
     then the thin leg at the coarsest level (solved only under thin_leg "solved"). Returns
@@ -314,7 +336,8 @@ def build_legs(smp, kn, src, levels, growth, out, recipe, palace):
             return legs, mats, r["cause"]
         r["solves"] = []
         for order in orders:
-            sr, m = solve_leg(smp, mrec, msh, src, out, palace, kind, h, order)
+            keyed = cell is not None and kind == "thick" and order == p and (DR.CELL_KEY_LEVELS == "all" or h == levels[-1])
+            sr, m = solve_leg(smp, mrec, msh, src, out, palace, kind, h, order, cell if keyed else None)
             r["solves"].append(sr)
             if m is None:
                 r.update(status="NOT BUILT", cause=sr["cause"])
@@ -414,7 +437,7 @@ def drive_set(smp, out, recipe):
     """The knots, lifts and modes of the SMP, written as DataFiles (kn, lift, Z, w, src)."""
     kn = DV.knots(smp)
     lift = DV.lifts(kn, smp)
-    Z, w = DV.modes(kn, mode_count(smp) if recipe.K is None else recipe.K)
+    Z, w = DV.modes(kn, MODE_COUNT if recipe.K is None else recipe.K)
     src = write_sources(smp, kn, lift, Z, os.path.join(out, "traces"), recipe.devices)
     return kn, lift, Z, w, src
 
@@ -454,7 +477,7 @@ def refusal(smp, wall_served=None):
     return None if why is None else (S.WALL, why)
 
 
-def run_attempts(smp, out, kn, src, recipe, palace, nd):
+def run_attempts(smp, out, kn, src, recipe, palace, nd, cell=None):
     """The build and its one automatic retry (a failed gate or a refused record): every leg
     rebuilt with the corner levels and the near-edge growth halved. Returns (the attempts,
     the cause or None, the last attempt's matrices, built levels, stamped levels)."""
@@ -463,7 +486,7 @@ def run_attempts(smp, out, kn, src, recipe, palace, nd):
     for attempt in (0, 1):
         adir = out if attempt == 0 else os.path.join(out, "retry")
         os.makedirs(adir, exist_ok=True)
-        legs, mats, cause = build_legs(smp, kn, src, levels, growth, adir, recipe, palace)
+        legs, mats, cause = build_legs(smp, kn, src, levels, growth, adir, recipe, palace, cell)
         a = {"attempt": attempt, "levels_um": levels, "growth": growth, "legs": legs}
         attempts.append(a)
         if cause is None:
@@ -482,9 +505,9 @@ def run_attempts(smp, out, kn, src, recipe, palace, nd):
 def build(smp, out, recipe=None, palace=None, station=None):
     """Build one section model into the work directory out; returns its build record.
     station: the representative station's record (stations.record; P10AE-R32): where its K
-    is above the builder's own (S1.60), the build takes the larger (P10BC-R42)."""
+    is above the builder's own (the one count), the build takes the larger (P10BC-R42)."""
     recipe = recipe or Recipe()
-    if station is not None and recipe.K is None and station["K"] > mode_count(smp):
+    if station is not None and recipe.K is None and station["K"] > MODE_COUNT:
         recipe = replace(recipe, K=int(station["K"]))
     out = os.path.abspath(out)
     os.makedirs(out, exist_ok=True)
@@ -497,7 +520,7 @@ def build(smp, out, recipe=None, palace=None, station=None):
     if station is not None:
         rec["station"] = dict(station)
     refused = refusal(smp, recipe.wall_served)
-    rows = len(smp["groups"]) - 1 + (mode_count(smp) if recipe.K is None else recipe.K)
+    rows = len(smp["groups"]) - 1 + (MODE_COUNT if recipe.K is None else recipe.K)
     if refused is None and rows > DV.CHECK_ROWS_MAX:  # F4's precondition (SCH-R47)
         refused = ("CHECK-ROWS", "%d basis rows: above %d" % (rows, DV.CHECK_ROWS_MAX))
     if refused is not None:
@@ -507,8 +530,9 @@ def build(smp, out, recipe=None, palace=None, station=None):
     nd = len(lift) + Z.shape[1]
     rec.update(K=int(Z.shape[1]), n_lift=len(lift), lift_groups=sorted(lift))
     rec.update(n_knots=len(kn["s"]), n_sources=len(src), n_devices=len(recipe.devices))
+    key, why = cell_key(smp, recipe)
     attempts, cause, mats, levels, stamped = run_attempts(
-        smp, out, kn, src, recipe, palace, nd
+        smp, out, kn, src, recipe, palace, nd, key
     )
     rec["attempts"] = attempts
     rec.update(palace=palace_identity(palace, out), platform=platform.platform())
@@ -530,9 +554,43 @@ def build(smp, out, recipe=None, palace=None, station=None):
         attempts[-1]["convergence"]["third_level_check"] = chk
     rec.update(status="BUILT", levels_um=levels, stamped_levels_um=stamped)
     fill_arrays(arr, mats, served, nd)
+    if recipe.entry_version == 2 and key is not None:   # page 7e's F8: the finest leg's cell (CONTRACT-B2 3)
+        carr, rec["cell"] = cell_arrays(smp, key, attempts, levels, out, recipe.order, nd, len(src))
+        arr.update(carr)
+    elif recipe.entry_version == 2:                    # a curved section: a version-1 entry, why; a gate: G-CELL, no array
+        rec["cell"] = {"entry_version": 1 if why == CELL_CURVED_WHY else 2, "gate": None if why == CELL_CURVED_WHY else why,
+                       "why": why}
     if recipe.devices:
         rec["devices"] = device_values(kn, lift, Z, smp, recipe.devices, mats, levels, nd)
     return write_record(out, rec, t0, arr)
+
+
+def cell_arrays(smp, key, attempts, levels, out, order, nd, n_src):
+    """THE CELL OF A VERSION-2 SECTION (F8; E11: ONE leg, the thick leg of the finest level at order p): {name: array} in the
+    build's row order (store.entry_arrays permutes D and DX as Q), and the record: each keyed level's VC, VM, DC, DB, the
+    reference VR, MR (devcut.cellref on every site, the films removed, the 2D box) and the routine's GitTag."""
+    adir = out if len(attempts) == 1 else os.path.join(out, "retry")
+    posts = [(h, os.path.join(adir, "post-" + leg_tag("thick", h, order))) for h in levels
+             if DR.CELL_KEY_LEVELS == "all" or h == levels[-1]]
+    got = [(h, cellread.read_leg_cells(p, nd, n_src, [0], 2)) for h, p in posts]
+    a, R, sites = float(smp["a"]), float(smp["R"]), key["Sites"]
+    VR, MR, cut = cellref.reference_2d([q[:2] for q in sites], [q[2] for q in sites], 0, R, [-a, -a], [a, a],
+                                       section_films(smp))
+    one, EC = got[-1][1]["slots"][0], got[-1][1]["EC"]
+    arr = {"cell-%s" % k: np.asarray(one[k], float) for k in ("D", "DC", "DX", "DB", "VC", "VM")}
+    arr.update({"cell-VR": VR, "cell-MR": MR + 0.0, "cell-EC": EC})
+    with open(os.path.join(posts[-1][1], "palace.json")) as f:
+        tag = json.load(f).get("GitTag")
+    if not isinstance(tag, str):
+        raise cellread.CellLegRefused("%s/palace.json holds no GitTag" % posts[-1][1])
+    levels_rec = [{"level_um": h, "leg": leg_tag("thick", h, order), "stored": h == posts[-1][0], "EC": c["EC"].tolist(),
+                   "VC": float(c["slots"][0]["VC"][0]),
+                   "VM": c["slots"][0]["VM"].tolist(), "DC": c["slots"][0]["DC"].tolist(), "DB": c["slots"][0]["DB"].tolist()}
+                  for h, c in got]
+    if len(got) > 1:   # SCH-R52: the signed change of DC from the next coarser level over EC (information)
+        levels_rec[-1]["dDC_over_EC"] = ((one["DC"] - got[-2][1]["slots"][0]["DC"]) / EC).tolist()
+    return arr, {"entry_version": 2, "gate": "PASS", "routine_version": tag, "VR": float(VR[0]), "MR": MR.tolist(),
+                 "lattice_undecided_um3": float(cut), "levels": levels_rec, "key": key}
 
 
 def array_name(name, kind, h, order):
@@ -625,7 +683,7 @@ def main(argv=None):
     ap.add_argument("--thin", default="meshed", choices=LS.THIN_LEG_OPTIONS)
     ap.add_argument("--eps-conv", type=float, default=LC.EPS_CONV)
     ap.add_argument(
-        "--K", type=int, default=None, help="wall modes (default: S1.60's rule)"
+        "--K", type=int, default=None, help="wall modes (default: the one count, devcut.recipe.MODE_COUNT)"
     )
     ap.add_argument("--keep-mesh", action="store_true")
     ap.add_argument("--without-facing", action="store_true", help="drop the facing sheet")

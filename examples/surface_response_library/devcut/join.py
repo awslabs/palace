@@ -9,15 +9,18 @@ mesh keeps the LOWER plane's mesh below z_m and the UPPER plane's above it, exce
 CAVITY: vacuum only, checked); the cavity is re-meshed by Gmsh's 3D mesher on its own closed boundary (Delaunay; where
 Delaunay refuses the boundary recovery, the advancing front, once: P10BC-R51): the faces it
 shares with the kept tetrahedra (unchanged) and, on each box wall and each bump wall facet it meets, a new planar
-triangulation of the wall strip between the kept wall triangles below and above (no new node on the strip's edges).
+triangulation of the wall strip between the kept wall triangles below and above (no new node on the strip's edges);
+under the wall bound (P10BC-R92, R93) each strip's polyline on z_m carries the nodes of one side (the one with more
+there; a tie: the lower), that side's half kept, the other half re-triangulated between its row and the polyline, so
+that no strip edge is longer along z than the plane meshes' own wall intervals.
 No device surface is moved: the cavity lies in the gap between the chips; a bump wall in it keeps its plane.
 Checks (a failure raises JoinError: the window fails with class JOIN): no tetrahedron crosses z_m; the cavity is vacuum;
 its boundary is closed (every edge in two triangles); the 3D mesh keeps that boundary exactly; every tetrahedron has
 positive volume; the volume is conserved. Attributes are remapped by physical NAME to the whole window's table
 (mesher-v4's attribute_table: ground 4 / 5, the terminals in the window's order 7 / 8, 10 / 11, ...).
 Run by devcut.mesh in its own process, with the ONE pinned Gmsh's Python module and libraries (devcut/mesher.jl prints
-them): python -B -m devcut.join GMSH_LIB DIR TAG  (DIR/thick-TAG-plane-L1/L2.msh2 -> DIR/thick-TAG.msh2 + .json and
-the record DIR/join-TAG.json)."""
+them): python -B -m devcut.join GMSH_LIB DIR TAG [WALL_BOUND_UM] (DIR/thick-TAG-plane-L1/L2.msh2 -> DIR/thick-TAG.msh2 +
+.json and the record DIR/join-TAG.json)."""
 import json
 import os
 import resource
@@ -30,6 +33,7 @@ from scipy.spatial import cKDTree
 from . import msh2
 
 Z_TOL = 1.0e-9          # a node is on z_m (or on a wall plane) within this (um); the levels are exact
+SIDES = ("lower", "upper")   # P10BC-R93: the side whose z_m nodes a strip's polyline carries (the record's words)
 VACUUM = 2
 # P10BC-R51: the cavity by Gmsh's Delaunay (Algorithm3D 1); where Delaunay refuses its boundary recovery (Gmsh's words
 # below), by the advancing front (Algorithm3D 4: it meshes from the boundary inward), once; the join's checks after either
@@ -226,6 +230,12 @@ def strip(X, groups_tris, zm, normal, new_xyz, base):
         zmap = {int(a): int(ends[0][k]) for a, k in zip(ends[1], j)}
     E = np.concatenate(loop_edges)
     E = np.vectorize(lambda i: zmap.get(int(i), int(i)))(E) if zmap else E
+    loop = walk_loop(E)
+    return mesh_loop(X, loop, normal, new_xyz, base), zmap
+
+
+def walk_loop(E):
+    """the node ids of the one simple closed loop the edges E (pairs) make, in walking order (else JoinError)."""
     nbr = {}
     for a, b in E:
         nbr.setdefault(int(a), []).append(int(b)); nbr.setdefault(int(b), []).append(int(a))
@@ -240,6 +250,12 @@ def strip(X, groups_tris, zm, normal, new_xyz, base):
         loop.append(nx[0])
     if len(loop) != len(nbr):
         raise JoinError("a wall strip's boundary has %d loops" % (1 + (len(nbr) > len(loop))))
+    return loop
+
+
+def mesh_loop(X, loop, normal, new_xyz, base):
+    """the join's planar mesher: the planar loop (node ids) triangulated by Gmsh with no new node on its edges (new
+    interior nodes appended to new_xyz from id base); the triangles (global ids) oriented along NORMAL."""
     import gmsh  # the pinned Gmsh's Python module (see join)
     gmsh.model.add("strip")
     P = X[loop]
@@ -269,7 +285,30 @@ def strip(X, groups_tris, zm, normal, new_xyz, base):
     n = np.cross(allX[T[:, 1]] - allX[T[:, 0]], allX[T[:, 2]] - allX[T[:, 0]])
     flip = n @ normal < 0
     T[flip] = T[flip][:, [0, 2, 1]]
-    return T, zmap
+    return T
+
+
+def half_strip(X, groups_tris, zm, normal, zmap, new_xyz, base):
+    """P10BC-R93 (the wall bound on; R92 amended): one wall strip whose polyline on z_m carries the nodes of ONE side,
+    the side with more z_m nodes on the facet (a tie: the lower), whose own half is kept as its plane mesh has it; the
+    other half is re-triangulated by mesh_loop between its own row and that polyline (ZMAP: an upper node within 1e-9 of
+    a lower one is the lower's). Every node of a half lies within its interval at z_m, so no strip edge is longer along
+    z than the larger of the two; no edge joins the two sides' near-coincident columns. -> (triangles, the side kept)."""
+    T = [np.vectorize(lambda i: zmap.get(int(i), int(i)))(t) if zmap and len(t) else t for t in groups_tris]
+    n = [len(np.unique(t[np.abs(X[t, 2] - zm) < Z_TOL])) for t in T]
+    k = 0 if n[0] >= n[1] else 1
+    K = T[k].copy()
+    nk = np.cross(X[K[:, 1]] - X[K[:, 0]], X[K[:, 2]] - X[K[:, 0]])
+    K[nk @ normal < 0] = K[nk @ normal < 0][:, [0, 2, 1]]   # out of the domain, as mesh_loop orients its triangles
+    if len(T[1 - k]) == 0:
+        return K, SIDES[k]
+    B = []
+    for t in T:
+        u, c = np.unique(np.sort(np.concatenate([t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]]]), axis=1), axis=0,
+                         return_counts=True)
+        B.append((u[c == 1], (np.abs(X[u[c == 1], 2] - zm) < Z_TOL).all(1)))
+    loop = walk_loop(np.concatenate([B[1 - k][0][~B[1 - k][1]], B[k][0][B[k][1]]]))   # its row + the kept polyline
+    return np.concatenate([K, mesh_loop(X, loop, normal, new_xyz, base)]), SIDES[k]
 
 
 def closed_check(S, what):
@@ -341,7 +380,9 @@ def checked_cavity(nt, nc, en, X2, S, ids):
     return X3, CT
 
 
-def join(lower, upper, pset, out, aliases=(None, None)):
+def join(lower, upper, pset, out, aliases=(None, None), wall_z_interval_max_um=None):
+    """WALL_Z_INTERVAL_MAX_UM (P10BC-R92): given when the plane meshes were made under the wall bound: the cavity's wall
+    strips by half_strip (none longer along z than the two intervals at z_m); None: by strip, as before (byte for byte)."""
     import gmsh  # the pinned Gmsh's Python module (main puts its directory first on sys.path)
     rec = {"lower": lower, "upper": upper, "ground_aliases": list(aliases)}
     mA, mB = msh2.read(lower), msh2.read(upper)
@@ -374,6 +415,12 @@ def join(lower, upper, pset, out, aliases=(None, None)):
                 fixed.append(t); fixedt.append(int(tg[i]))
     fixed = np.array(fixed, np.int64).reshape(-1, 3)
     rec["fixed_device_triangles"] = int(len(fixed))
+    zmap = {}
+    if wall_z_interval_max_um is not None:   # P10BC-R92: an upper z_m wall node within 1e-9 of a lower one is the lower's
+        rec["wall_z_interval_max_um"] = float(wall_z_interval_max_um)
+        za, zb = (np.unique(w[np.abs(X[w, 2] - zm) < Z_TOL]) for w in (A["wall"], sh(B["wall"])))
+        dz, jz = cKDTree(X[za]).query(X[zb]) if len(za) and len(zb) else ([], [])
+        zmap = {int(b): int(za[k]) for b, dd, k in zip(zb, dz, jz) if dd < 1e-9}
     new_xyz, strips, stript = [], [], []
     gmsh.initialize()
     try:
@@ -381,7 +428,12 @@ def join(lower, upper, pset, out, aliases=(None, None)):
         for key, g in sorted(groups.items()):
             if len(g["tags"]) != 1:
                 raise JoinError("wall facet %s carries attributes %s" % (key, sorted(g["tags"])))
-            T, _ = strip(X, [np.array(t, np.int64).reshape(-1, 3) for t in g["tris"]], zm, g["normal"], new_xyz, len(X))
+            tris = [np.array(t, np.int64).reshape(-1, 3) for t in g["tris"]]
+            if wall_z_interval_max_um is not None:   # P10BC-R93: the side kept, recorded per facet
+                T, side = half_strip(X, tris, zm, g["normal"], zmap, new_xyz, len(X))
+                rec.setdefault("strip_sides", {})["-".join(map(str, key))] = side
+            else:
+                T, _ = strip(X, tris, zm, g["normal"], new_xyz, len(X))
             strips.append(T); stript.append(np.full(len(T), g["tags"].pop()))
         S = np.concatenate([lids, fixed] + strips)
         closed_check(S, "the cavity's boundary")
@@ -413,6 +465,9 @@ def join(lower, upper, pset, out, aliases=(None, None)):
                 "triangles": int(len(tri)), "min_sicn_all": float(q.min()), "min_sicn_cavity": float(qc.min()),
                 "n_cavity_sicn_below_1e-3": int((qc < 1e-3).sum()),
                 "min_sicn_kept": float(q[:len(tet) - len(CT)].min())})
+    if wall_z_interval_max_um is not None and strips:   # P10BC-R92: the strips' longest z extent (information)
+        zs = X3[np.concatenate(strips), 2]
+        rec["strip_longest_z_um"] = float((zs.max(1) - zs.min(1)).max())
     used_t = set(map(int, np.unique(trit))) | set(map(int, np.unique(tett)))
     names = {dt: n for n, dt in table.items() if dt[1] in used_t}
     for m in (mA, mB):
@@ -438,9 +493,9 @@ def write_manifest(out, lower, upper, rec, names):
         json.dump(man, f, indent=1, default=float)
 
 
-def main(gmsh_lib, d, tag):
+def main(gmsh_lib, d, tag, wall_z_interval_max_um=None):
     """the builders' batch.join: the per-plane meshes of attempt TAG -> DIR/thick-TAG.msh2 + .json; the record (or the
-    JOIN error, never hidden) -> DIR/join-TAG.json."""
+    JOIN error, never hidden) -> DIR/join-TAG.json. WALL_Z_INTERVAL_MAX_UM: the wall bound the planes were meshed with."""
     sys.path.insert(0, gmsh_lib)
     t0 = time.time()
     lo, up = [os.path.join(d, "thick-%s-plane-%s.msh2" % (tag, p)) for p in ("L1", "L2")]
@@ -452,7 +507,8 @@ def main(gmsh_lib, d, tag):
         for p in ("L1", "L2"):
             with open(os.path.join(d, "pset-plane-%s.json" % p)) as f:
                 aliases.append(json.load(f).get("PlaneGroundAlias"))
-        rec, names = join(lo, up, pset, out, aliases=tuple(aliases))
+        rec, names = join(lo, up, pset, out, aliases=tuple(aliases), wall_z_interval_max_um=None if
+                          wall_z_interval_max_um is None else float(wall_z_interval_max_um))
         write_manifest(out, lo, up, rec, names)
         ok, err = True, None
     except Exception as e:  # JoinError or anything else: a failure of class JOIN, never hidden
@@ -464,4 +520,4 @@ def main(gmsh_lib, d, tag):
 
 
 if __name__ == "__main__":
-    main(*sys.argv[1:4])
+    main(*sys.argv[1:5])

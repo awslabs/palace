@@ -27,8 +27,11 @@ JOB_TIMEOUT_S = 1100.0  # a mesh job longer than this is stopped: class TIMEOUT
 
 
 class Worker:
-    def __init__(self, log):
+    def __init__(self, log, region_size_max_um=None):
+        """REGION_SIZE_MAX_UM (P10BC-R100): the cap ladder's rung of the build this worker meshes (um): mesh.attempt and
+        build.level give it to every job (the 15th token, the region's plan size max); None: no 15th token, today's line."""
         self.log, self.p, self.gmsh = log, None, {}
+        self.region_size_max_um = region_size_max_um
 
     def start(self):
         env = dict(os.environ, **SINGLE_THREAD)
@@ -57,7 +60,7 @@ class Worker:
         self.done.set()
 
     def job(self, d, tag, numbers, timeout, gap_stations=False, vertex_zones=False, capped_cell_width=False,
-            row_law="today", vertex_ladder_um=None, gap_field=None):
+            row_law="today", vertex_ladder_um=None, gap_field=None, z_interval_max_um=None, region_size_max_um=None):
         if self.p is None or self.p.poll() is not None:
             self.start()
         self.want = "DONE %s %s" % (d, tag)
@@ -70,6 +73,15 @@ class Worker:
                                    "NaN" if vertex_ladder_um is None else repr(float(vertex_ladder_um)))
         if gap_field is not None:  # NL-R12, R13: the 13th, the class's gap field ('fixed'; the check leg: its divisor)
             vz += " " + (gap_field if gap_field == "fixed" else repr(float(gap_field)))
+        if z_interval_max_um is not None:  # P10BC-R85 (2): the 14th, the wall bound (um); every token before it written
+            vz = " %d %d %s %s %s %r" % (int(bool(vertex_zones)), int(bool(capped_cell_width)), row_law,
+                                         "NaN" if vertex_ladder_um is None else repr(float(vertex_ladder_um)),
+                                         "NaN" if gap_field is None else gap_field if gap_field == "fixed" else
+                                         repr(float(gap_field)), float(z_interval_max_um))
+        if region_size_max_um is not None:  # P10BC-R100: the 15th, the cap ladder's rung (um), after the 14th
+            if z_interval_max_um is None:
+                raise ValueError("region_size_max_um needs z_interval_max_um (the 15th token follows the 14th)")
+            vz += " %r" % float(region_size_max_um)
         self.p.stdin.write("%s %s %r %r %r %r %r %d%s\n" % ((d, tag) + tuple(numbers) + (recipe.VERTEX_COLUMN_Z_RATIO,
                                                                                  int(bool(gap_stations)), vz)))
         self.p.stdin.flush()
@@ -95,14 +107,16 @@ def sha16(path):
     return h.hexdigest()[:16]
 
 
-def join(d, tag, gmsh):
+def join(d, tag, gmsh, z_interval_max_um=None):
     """a two-plane cut: the per-plane thick meshes -> thick-TAG.msh2 (+ .json) by devcut.join in its own process, with the
     pinned Gmsh the worker reported; returns the record (or the JOIN error). The process runs in the package's directory,
-    so the model folder D is made absolute first (P10BC-R49: a relative folder failed)."""
+    so the model folder D is made absolute first (P10BC-R49: a relative folder failed). Z_INTERVAL_MAX_UM: the wall
+    bound the plane meshes were made with (P10BC-R92: the join then splits its wall strips on z_m; None: as before)."""
     d = os.path.abspath(d)
     env = dict(os.environ, LD_LIBRARY_PATH=gmsh["GMSH_LIBPATH"], **SINGLE_THREAD)
     pkg = os.path.dirname(HERE)
-    r = subprocess.run([sys.executable, "-B", "-m", "devcut.join", gmsh["GMSH_LIB"], d, tag], cwd=pkg, env=env,
+    bound = [] if z_interval_max_um is None else [repr(float(z_interval_max_um))]
+    r = subprocess.run([sys.executable, "-B", "-m", "devcut.join", gmsh["GMSH_LIB"], d, tag] + bound, cwd=pkg, env=env,
                        capture_output=True, text=True)
     path = os.path.join(d, "join-%s.json" % tag)
     if r.returncode != 0 or not os.path.exists(path):
@@ -125,9 +139,15 @@ def attempt(w, dev, d, tag, numbers, R, timeout=JOB_TIMEOUT_S, row_law="today", 
         kw.update(row_law=row_law, vertex_ladder_um=ladder)
     if gap_field is not None:  # NL-R12: the junction-gap class's gap field (devcut.recipe.JGAP_GAP_FIELD)
         kw.update(gap_field=gap_field)
+    kw.update(z_interval_max_um=recipe.WALL_DZ_MAX_R * R)   # P10BC-R85 (2): the wall bound in every thick mesh
+    if w.region_size_max_um is not None:  # P10BC-R100: the cap ladder's rung of this build (um)
+        kw.update(region_size_max_um=w.region_size_max_um)
     st = w.job(d, tag, numbers, timeout, gap_stations=b11, **kw)
     rec = {"tag": tag, "recipe": list(numbers), "gap_stations": b11, "mesh_status": st,
-           "mesh_wall_s": round(time.time() - t0, 2), "row_law": row_law, "vertex_ladder_um": ladder}
+           "mesh_wall_s": round(time.time() - t0, 2), "row_law": row_law, "vertex_ladder_um": ladder,
+           "z_interval_max_um": kw["z_interval_max_um"]}
+    if "region_size_max_um" in kw:
+        rec["region_size_max_um"] = kw["region_size_max_um"]
     if gap_field is not None:
         rec["gap_field"] = gap_field
     if vz:
@@ -139,7 +159,7 @@ def attempt(w, dev, d, tag, numbers, R, timeout=JOB_TIMEOUT_S, row_law="today", 
         with open(mp) as f:
             rec["mesh"] = json.load(f)
         if rec["mesh"]["thick"].get("per_plane") and rec["mesh"]["thick"]["ok"]:
-            rec["join"] = join(d, tag, w.gmsh)
+            rec["join"] = join(d, tag, w.gmsh, kw["z_interval_max_um"])
             rec["mesh"]["thick"]["ok"] = rec["join"]["ok"]
         for side in ("thick", "thin"):
             f = os.path.join(d, "%s-%s.msh2" % (side, tag))

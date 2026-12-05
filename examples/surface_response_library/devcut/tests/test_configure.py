@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from devcut import configure, drive, gates
+from devcut import configure, drive, gates, recipe
 
 CLAIM = [[0.0, 0.0, 0.0, 5.0, 0.0, 0.0], [5.0, 0.0, 0.0, 5.0, 1e-12, 0.0]]   # the second piece is shorter than a row
 PSET = {"Planes": [{"SurfaceZ": 0.0, "Polygons": [{"Outer": [[0.0, 0.0], [10.0, 0.0], [10.0, -3.0], [0.0, -3.0]],
@@ -105,6 +105,33 @@ class TestLegConfig(unittest.TestCase):
             configure.leg_config(DRIVE, MANIFEST, set(range(3, 10)) - {6}, "/m.msh2", "/t", "/o.csv", [0.0, 0.0, 1.0, 1.0],
                                  0.0, 1.9, 2)
         self.assertEqual(x.exception.sub, "NO-SA")
+
+
+class TestCellKey(unittest.TestCase):   # page 7e's F8; the ecell CONTRACT s4; P10BC-R96
+    ARGS = (DRIVE, MANIFEST, set(range(3, 10)), "/m/thick-base.msh2", "/t", "/o.csv", [0.0, 0.0, 1.0, 1.0], 0.0, 1.9, 3)
+
+    def test_version_1_has_no_key_and_version_2_adds_only_the_key_on_the_legs_ownership_file(self):
+        v1 = configure.leg_config(*self.ARGS)
+        self.assertEqual(v1, configure.leg_config(*self.ARGS, cell=None))
+        self.assertEqual(sorted(v1["Solver"]["Electrostatic"]), ["AggregateResponseMatrix", "ResponseMatrix", "Save"])
+        v2 = configure.leg_config(*self.ARGS, cell=[0, 1])
+        self.assertEqual(v2["Solver"]["Electrostatic"].pop("CellMatrix"),
+                         {"OwnershipDataFile": "/o.csv", "OwnershipGroup": 1, "OwnedSlots": [0, 1]})
+        self.assertEqual(v2, v1)
+        self.assertEqual({d["OwnershipDataFile"] for d in v1["Boundaries"]["Postprocessing"]["Dielectric"]}, {"/o.csv"})
+
+    def test_the_keyed_legs_are_the_corner_levels_all_or_the_finest_never_a_check_leg(self):
+        from devcut import build_library as bl
+        legs = [("thick-r", "base"), ("thick-r2", "cr2")]
+        self.assertEqual(bl.cell_keyed(legs, 1), [])
+        self.assertEqual(bl.cell_keyed(legs, 2), ["thick-r", "thick-r2"])
+        with mock.patch.object(recipe, "CELL_KEY_LEVELS", "finest"):
+            self.assertEqual(bl.cell_keyed(legs, 2), ["thick-r2"])
+            self.assertEqual(bl.cell_keyed(legs + [("thick-r4", "cr4")], 2), ["thick-r4"])
+            self.assertEqual(bl.cell_keyed([("thick-r", "half")], 2), ["thick-r"])
+        with mock.patch.object(recipe, "CELL_KEY_LEVELS", "some"), self.assertRaises(bl.StepRefused):
+            bl.cell_keyed(legs, 2)
+        self.assertEqual((recipe.ENTRY_VERSION, recipe.CELL_KEY_LEVELS, recipe.CELL_GROUP), (1, "all", 1))
 
 
 def shifted(dy):

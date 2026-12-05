@@ -28,8 +28,8 @@ import numpy as np
 from . import build, buildlist, configure, cut, device, drive, entry, localdev, records, recipe, traces
 
 R_UM_OF_RECORD = 1.9          # a version-1 file's R within 1e-12 relative of it is read as it (the lanes' round-off)
-LEG_OF_LEVEL = {"cr2": "thick-r2", "cr4": "thick-r4"}   # the leg of a corner level (the r leg: thick-r)
-GAP_CHECK_LEG = "thick-gapcheck"                        # NL-R13: the junction-gap class's gap check leg (no level)
+LEG_OF_LEVEL = {"cr2": "thick-r2", "cr4": buildlist.THIRD_LEVEL_LEG}   # the leg of a corner level (the r leg: thick-r)
+GAP_CHECK_LEG = buildlist.GAP_CHECK_LEG                 # NL-R13: the junction-gap class's gap check leg (no level)
 
 
 class StepRefused(Exception):
@@ -101,6 +101,20 @@ def owned_sub_slots(mdir, P):
     return configure.sub_slots(pieces, members, float(P["t_R"]) * float(P["R"]))
 
 
+def cell_keyed(level_legs, entry_version):
+    """THE LEGS THAT CARRY THE CUT-CELL KEY (page 7e's F8; P10BC-R96): none in a version-1 build; in a version-2 build every
+    corner-level leg of LEVEL_LEGS (recipe.CELL_KEY_LEVELS 'all') or the finest level's only ('finest': the one leg the page
+    stores, E11); never the gap check's or the count check's leg (no level of the stored limit)."""
+    if entry_version == 1:
+        return []
+    if entry_version != 2 or recipe.CELL_KEY_LEVELS not in ("all", "finest"):
+        raise StepRefused("entry version %r, key levels %r: 1 or 2, all or finest" % (entry_version, recipe.CELL_KEY_LEVELS))
+    names = [n for n, _ in level_legs]
+    if recipe.CELL_KEY_LEVELS == "all":
+        return names
+    return [max(level_legs, key=lambda leg: recipe.LEVELS.get(leg[1], 1.0))[0]]   # the largest divisor of r: the finest
+
+
 def step_configure(a):
     """DRIVE (step 8, its first half): the drive set on the passing r mesh (devcut.drive) and the Palace configuration of
     every leg built (the r leg and each passing level), with the paths the run reads: the meshes in RUN_MESH_DIR, the
@@ -111,6 +125,7 @@ def step_configure(a):
         return "CONFIGURE", "NUMBER", mdir, "the build's %s" % b["cause"]
     refuse_existing(os.path.join(mdir, "drive"), "a drive set")
     P, tag = read_problem(a.problem, a.test), b["base"]["final_tag"]
+    cplan = count_check_planned(a, mdir)                # P10BC-R87: read (and refused) before anything is written
     try:
         dr = drive.make(mdir, tag, P)
     except drive.Refused as r:
@@ -118,43 +133,76 @@ def step_configure(a):
         records.write_json(os.path.join(mdir, "drive", "refused.json"), dict(r.computed, sub=r.sub, why=r.why))
         return "CONFIGURE", "NUMBER", mdir, "CONDUCTORS:%s" % r.sub
     legs = [("thick-r", tag)] + [(LEG_OF_LEVEL[L["tag"]], L["tag"]) for L in b["levels"] if (L.get("gates") or {}).get("pass")]
+    cell_legs = cell_keyed(legs, a.entry_version)        # page 7e's F8: the corner-level legs that carry the cut-cell key
     if b.get("gap_check"):                              # NL-R13: a BUILT model of the class has passed it (build.cause)
         legs.append((GAP_CHECK_LEG, b["gap_check"]["tag"]))
     md = os.path.abspath(a.run_mesh_dir or os.path.join(mdir, "mesh", "w0000"))
     rd = os.path.abspath(a.run_dir or mdir)
-    run = {"mesh": {t: os.path.join(md, "thick-%s.msh2" % t) for _, t in legs}, "traces": os.path.join(rd, "traces"),
+    if cplan:                                           # P10BC-R87: level r's mesh once more, at twice the count
+        try:
+            dc = drive.make(mdir, tag, P, out=os.path.join(mdir, buildlist.COUNT_CHECK_DRIVE), count_check=True)
+            legs.append((buildlist.COUNT_CHECK_LEG, tag, dc, os.path.join(rd, buildlist.COUNT_CHECK_TRACES)))
+        except drive.Refused as r:                      # the check records, it never ends a model: its refusal named
+            records.write_json(os.path.join(mdir, entry.COUNT_CHECK_PLAN), dict(cplan, cause="DRIVE:%s" % r.sub))
+    run = {"mesh": {leg[1]: os.path.join(md, "thick-%s.msh2" % leg[1]) for leg in legs}, "traces": os.path.join(rd, "traces"),
            "ownership": os.path.join(rd, "lib", "ownership.csv")}
     try:
-        configure.write_legs(mdir, dr, legs, run, os.path.join(mdir, "lib"), P["R"], *owned_sub_slots(mdir, P))
+        configure.write_legs(mdir, dr, legs, run, os.path.join(mdir, "lib"), P["R"], *owned_sub_slots(mdir, P),
+                             cell_legs=cell_legs)
     except configure.ConfigRefused as r:   # OWNERSHIP (P10BC-R57, R67): NOT-BUILT by name, its record stored 0 / 0 (SCH-R46)
         return "CONFIGURE", "NUMBER", mdir, str(r) if r.sub == "OWNERSHIP" else "MESH-GATE:configure:%s" % r.sub
-    return "CONFIGURE", "OK", mdir, "K=%d %s legs=%s" % (dr["K"], dr["K_cause"], ",".join(n for n, _ in legs))
+    return "CONFIGURE", "OK", mdir, "K=%d %s legs=%s" % (dr["K"], dr["K_cause"], ",".join(leg[0] for leg in legs))
 
 
 def step_traces(a):
-    """the wall traces the run reads (the trace tool, devcut.traces) from the drive set's basis, into MODEL_DIR/traces."""
+    """the wall traces the run reads (the trace tool, devcut.traces) from the drive set's basis, into MODEL_DIR/traces (and
+    the count check's, from its own drive set, into MODEL_DIR/buildlist.COUNT_CHECK_TRACES: P10BC-R87)."""
     man = traces.make_traces(os.path.join(a.model, "drive", "basis.npz"), os.path.join(a.model, "traces"))
-    return "TRACES", "OK", a.model, "files=%d" % len(man)
+    cb = os.path.join(a.model, buildlist.COUNT_CHECK_DRIVE, "basis.npz")
+    cc = traces.make_traces(cb, os.path.join(a.model, buildlist.COUNT_CHECK_TRACES)) if os.path.isfile(cb) else []
+    return "TRACES", "OK", a.model, "files=%d" % len(man) + (" count-check=%d" % len(cc) if cc else "")
 
 
 def step_plan(a):
-    """the build list of the model's legs for the job driver (devcut.buildlist: its 17 columns, one row a leg, coarse level
+    """the build list of the model's legs for the job driver (devcut.buildlist: its 18 columns, one row a leg, coarse level
     first) with the entry's parent name (I1: 3d/<key>/<recipe>/<profile stamp>/<limit form>; the serial is the driver's)."""
     out = os.path.join(a.model, "build-list.tsv")
     refuse_existing(out, "a build list")
     pe = entry.read_problem(a.problem, a.test)
-    parent = "3d/%s/%s/%s/%s" % (pe["key"], entry.RECIPE_VERSION, entry.profile_stamp(pe["profile"]), a.form)
-    table = entry.load(a.node_table) if a.node_table else None   # S-R6 (2): the harness's node table, else the default
-    if table is not None and sorted(table) != sorted(buildlist.NODE_TABLE):
-        raise StepRefused("the node table %s: keys %s, not %s" % (a.node_table, sorted(table), sorted(buildlist.NODE_TABLE)))
+    parent = "3d/%s/%s/%s/%s" % (pe["key"], entry.recipe_version_of(a.model), entry.profile_stamp(pe["profile"]), a.form)
+    table = node_table(a)
     rows = buildlist.model_rows(a.model, a.prefix, os.path.abspath(a.problem), parent, a.supersedes, table)
     rows = gap_sampled(a, rows)
-    n = sum(1 for r in rows if not r["name"].endswith("-" + GAP_CHECK_LEG))   # the levels (the gap check leg is none)
+    n = sum(1 for r in rows if not r["name"].endswith(("-" + GAP_CHECK_LEG, "-" + buildlist.COUNT_CHECK_LEG)))   # the levels
     from limit import forms
     if a.form not in forms.FORMS or n not in forms.LEVEL_COUNTS[a.form] or (n == 1 and a.form != "NONE"):
         raise StepRefused("form %s with %d levels: one level is NONE, two or three a form limit/ offers" % (a.form, n))
     buildlist.write(out, rows)
     return "PLAN", "OK", a.model, "legs=%d entry=%s" % (len(rows), parent)
+
+
+def count_check_planned(a, mdir):
+    """P10BC-R87 (b), (c): this model's row of the chip's count check sample (--count-sample, step countsample), recorded in
+    MODEL_DIR/entry.COUNT_CHECK_PLAN (the entry writer reads its cause: NOT SAMPLED, SIZE, or DRIVE:<sub> where the drive set
+    at twice the count is refused); returns the row where its leg is to be made, else None. No sample: no count check, no
+    record. A model the sample does not hold exactly once: refused."""
+    if not a.count_sample:
+        return None
+    s = entry.load(a.count_sample)
+    me = [m for m in s["models"] if m["model"] == os.path.abspath(mdir)]
+    if len(me) != 1:
+        raise StepRefused("COUNT-SAMPLE: %s holds this model %d times, not once" % (a.count_sample, len(me)))
+    plan = dict(me[0], rule=s["rule"], sample=a.count_sample, sample_sha256=entry.entrycheck.sha256(a.count_sample))
+    records.write_json(os.path.join(mdir, entry.COUNT_CHECK_PLAN), plan)
+    return plan if plan["cause"] is None else None
+
+
+def node_table(a):
+    """S-R6 (2): the node table of --node-table (the harness's), else None (the default, buildlist.NODE_TABLE)."""
+    table = entry.load(a.node_table) if a.node_table else None
+    if table is not None and sorted(table) != sorted(buildlist.NODE_TABLE):
+        raise StepRefused("the node table %s: keys %s, not %s" % (a.node_table, sorted(table), sorted(buildlist.NODE_TABLE)))
+    return table
 
 
 def gap_sampled(a, rows):
@@ -226,6 +274,9 @@ def no_hand_table(mdirs, out=None):
                 ended["%s %s" % (r[2], r[3])] = ended.get("%s %s" % (r[2], r[3]), 0) + 1
         lines.append("%-22s %6d %6d %8d  %s" % (kind, len(rs), len(ok), sum(r[4] != "-" for r in ok),
                                                  "; ".join("%s: %d" % kv for kv in sorted(ended.items())) or "-"))
+    recs = [entry.load(os.path.join(m, "build.json")) for m in mdirs if os.path.isfile(os.path.join(m, "build.json"))]
+    lines.append("depth %d of %d build records kept a deeper rung than the ladder's first (P10BC-R85 (1))" % (
+        build.depth_ladder_count(recs), len(recs)))
     return lines
 
 
@@ -252,6 +303,34 @@ def step_gapsample(a):
     return "GAPSAMPLE", "OK", "-", "class=%d sampled=%d of models=%d" % (len(rows), len(pick), len(a.models))
 
 
+def step_countsample(a):
+    """P10BC-R87 (b), (c): THE COUNT CHECK SAMPLE of ONE chip (buildlist.count_check_sample) from its MODELS IN BUILD ORDER
+    (after the mesh step; the models it built): each model's page kind, its r leg's H1 unknowns at configure.ORDER and the
+    cause where its count check leg is not made (NOT SAMPLED; SIZE: sampled, but the leg does not fit one node by
+    buildlist.COUNT_CHECK_ROW); the configure step's --count-sample reads it. Prints how many sampled models SIZE drops."""
+    refuse_existing(a.out, "a count sample")
+    table, rows = node_table(a), []
+    for m in a.models:
+        b = entry.load(os.path.join(m, "build.json"))
+        if not b["built"]:
+            continue
+        counts = {x["tag"]: x.get("thick_counts") for x in b.get("sizes") or []}.get(b["base"]["final_tag"])
+        if not counts:
+            raise StepRefused("COUNT-SAMPLE: %s records no thick mesh counts of its r level" % m)
+        rows.append({"model": os.path.abspath(m), "order": len(rows), "kind": page_kind(b.get("kind")),
+                     "unknowns": buildlist.unknowns(counts, configure.ORDER)})
+    pick = buildlist.count_check_sample([r["kind"] for r in rows])
+    for r in rows:
+        r["sampled"] = r["order"] in pick
+        r["cause"] = entry.NOT_SAMPLED if not r["sampled"] else None if buildlist.count_check_fits(
+            r["unknowns"], table) else entry.COUNT_CHECK_SIZE
+    records.write_json(a.out, {"rule": buildlist.COUNT_SAMPLE_RULE, "every": buildlist.COUNT_SAMPLE_EVERY,
+                               "row": buildlist.COUNT_CHECK_ROW, "models": rows})
+    size = sum(r["cause"] == entry.COUNT_CHECK_SIZE for r in rows)
+    return "COUNTSAMPLE", "OK", "-", "built=%d sampled=%d dropped-SIZE=%d of models=%d" % (
+        len(rows), len(pick), size, len(a.models))
+
+
 def parser():
     ap = argparse.ArgumentParser(prog="python -m devcut.build_library", description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="step", required=True)
@@ -268,6 +347,8 @@ def parser():
     sub.choices["mesh"].add_argument("--label", default=None, help="the problem's name in row.json (default: its path)")
     sub.choices["configure"].add_argument("--run-dir", default=None, help="where the run reads traces/ and lib/")
     sub.choices["configure"].add_argument("--run-mesh-dir", default=None, help="where the run reads the thick meshes")
+    sub.choices["configure"].add_argument("--entry-version", type=int, choices=(1, 2), default=recipe.ENTRY_VERSION,
+                                          help="2: the corner-level legs carry the cut-cell key (page 7e's F8)")
     sub.choices["plan"].add_argument("--form", default="NONE", help="the limit form (one level: NONE)")
     sub.choices["plan"].add_argument("--supersedes", default=None)
     sub.choices["plan"].add_argument("--node-table", default=None, type=os.path.abspath,
@@ -281,11 +362,17 @@ def parser():
     g.add_argument("--out", required=True, type=os.path.abspath)
     sub.choices["plan"].add_argument("--gap-sample", default=None, type=os.path.abspath,
                                      help="the chip's gap check sample (step gapsample; default: the leg planned)")
+    c = sub.add_parser("countsample", help="the count check sample of one chip (its models in build order; P10BC-R87)")
+    c.add_argument("models", nargs="+", type=os.path.abspath)
+    c.add_argument("--out", required=True, type=os.path.abspath)
+    c.add_argument("--node-table", default=None, type=os.path.abspath, help="as the plan step's (the node and its share)")
+    sub.choices["configure"].add_argument("--count-sample", default=None, type=os.path.abspath,
+                                          help="the chip's count check sample (step countsample; default: no count check)")
     return ap
 
 
 STEPS = {"device": step_device, "mesh": step_mesh, "configure": step_configure, "traces": step_traces, "plan": step_plan,
-         "recheck": step_recheck, "table": step_table, "gapsample": step_gapsample}
+         "recheck": step_recheck, "table": step_table, "gapsample": step_gapsample, "countsample": step_countsample}
 
 
 def main(argv):

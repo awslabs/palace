@@ -1140,15 +1140,18 @@ end
 #     the band (r, t) is unchanged;
 #   local_boxes (rule B8, the port-local refinement): (x0, y0, x1, y1, size) plan boxes in which
 #     the size is at most `size`, growing at REGION_GRADING_SLOPE outside them (a Gmsh Box field
-#     each, the minimum with the grading).
+#     each, the minimum with the grading);
+#   size_max_um (P10BC-R100): the largest size of the field (REGION_MESH_SIZE_MAX_UM, or the
+#     builder's cap of the wall's in-plane extent below it).
 struct RegionSizing
     grading_size_um::Float64
     size_at_R_um::Float64
     band_to_R_um::Float64
     local_boxes::Vector{NTuple{5, Float64}}
+    size_max_um::Float64
 end
 RegionSizing(grading_size_um::Float64) =
-    RegionSizing(grading_size_um, NaN, NaN, NTuple{5, Float64}[])
+    RegionSizing(grading_size_um, NaN, NaN, NTuple{5, Float64}[], REGION_MESH_SIZE_MAX_UM)
 
 function region_size_field!(transfinite::Vector{Int32}, sizing::RegionSizing)
     field = gmsh.model.mesh.field
@@ -1161,12 +1164,12 @@ function region_size_field!(transfinite::Vector{Int32}, sizing::RegionSizing)
         field.set_number(threshold, "InField", distance)
         if isnan(sizing.size_at_R_um)
             field.set_number(threshold, "SizeMin", sizing.grading_size_um)
-            field.set_number(threshold, "SizeMax", REGION_MESH_SIZE_MAX_UM)
+            field.set_number(threshold, "SizeMax", sizing.size_max_um)
             field.set_number(threshold, "DistMin", 0.0)
             field.set_number(
                 threshold,
                 "DistMax",
-                (REGION_MESH_SIZE_MAX_UM - sizing.grading_size_um) / REGION_GRADING_SLOPE
+                (sizing.size_max_um - sizing.grading_size_um) / REGION_GRADING_SLOPE
             )
             graded = threshold
         else
@@ -1180,12 +1183,12 @@ function region_size_field!(transfinite::Vector{Int32}, sizing::RegionSizing)
             beyond = field.add("Threshold")
             field.set_number(beyond, "InField", distance)
             field.set_number(beyond, "SizeMin", h)
-            field.set_number(beyond, "SizeMax", REGION_MESH_SIZE_MAX_UM)
+            field.set_number(beyond, "SizeMax", sizing.size_max_um)
             field.set_number(beyond, "DistMin", d)
             field.set_number(
                 beyond,
                 "DistMax",
-                d + (REGION_MESH_SIZE_MAX_UM - h) / REGION_GRADING_SLOPE
+                d + (sizing.size_max_um - h) / REGION_GRADING_SLOPE
             )
             graded = field.add("MathEval")
             field.set_string(graded, "F", "F$(threshold) + F$(beyond) - $(repr(h))")
@@ -1199,7 +1202,7 @@ function region_size_field!(transfinite::Vector{Int32}, sizing::RegionSizing)
     for (x0, y0, x1, y1, s) in sizing.local_boxes
         box = field.add("Box")
         field.set_number(box, "VIn", s)
-        field.set_number(box, "VOut", REGION_MESH_SIZE_MAX_UM)
+        field.set_number(box, "VOut", sizing.size_max_um)
         field.set_number(box, "XMin", x0)
         field.set_number(box, "XMax", x1)
         field.set_number(box, "YMin", y0)
@@ -1209,7 +1212,7 @@ function region_size_field!(transfinite::Vector{Int32}, sizing::RegionSizing)
         field.set_number(
             box,
             "Thickness",
-            (REGION_MESH_SIZE_MAX_UM - s) / REGION_GRADING_SLOPE
+            (sizing.size_max_um - s) / REGION_GRADING_SLOPE
         )
         push!(fields, Float64(box))
     end

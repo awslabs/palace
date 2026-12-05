@@ -848,7 +848,79 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     hold 7d). The review's minors of the first part (MINORS-OWED rows 19, 21, 22, 25, 26): the
     node table's default named a copy of the harness's, a recipe comment without a chip
     measurement, the gap check's record at its own box size, the producer fixture's generator
-    named once (re-made: 49 of 51 files byte-equal). No Palace code, output or schema changes.
+    named once (re-made: 49 of 51 files byte-equal). No Palace code or output changes; class entries
+    carry page draft 7d's flag, refused by 7c3 readers until they hold 7d.
+
+  - THE BUILDERS' SECOND FOLLOW-UP, PART 2, ITEM B3: THE RECIPE OF A 3D MODEL (P10BC-R85 to R87,
+    decision 2535; lane idv2-p10i). THE DEPTH: every plane a model holds keeps 3 R + the pad beyond
+    it (4.41 R at R = 1.9 um) in place of 10 R + the pad; where the graded sweep refuses that depth
+    the model is meshed again at the next rung of a fixed ladder (3.0 to 10.0 R by 0.5 R), recorded
+    in build.json `depth` and counted by the `table` step. THE WALL BOUND: every thick mesh's master
+    z levels subdivided to at most 1 R (the window mesher's new keyword `z_interval_max_um`, off by
+    default: the mesh as before byte for byte) and, P10BC-R91, in the graded sweep's wall columns (the
+    region nodes on the box wall take a z list within the bound; interior columns keep their ladder)
+    and, P10BC-R92 and R93, in the JOIN of a two-plane model (each cavity wall strip at the gap
+    midpoint gets a polyline on z_m at the nodes of ONE side, the side with more there, a tie the
+    lower, recorded per facet in the join's `strip_sides`; that side's half is kept, the other half
+    re-triangulated between its own row and the polyline, in place of one triangulation that spanned
+    both intervals at z_m: 1.47 R on the first chip's two-plane models; the union of the two sides'
+    nodes, R92's first form, made needles of 3.6 nm and a tangled cavity; only when the bound is
+    given, else the join as before byte for byte),
+    checked on every model by the new mesh gate `WALL-Z` (the longest wall edge along z read from the
+    thick mesh; above the bound NOT-BUILT); the walls' longest edges recorded in build.json. ONE MODE
+    COUNT, 160, for every 3D model and every
+    section (`devcut.recipe.MODE_COUNT`; K_cause UNDECIDED, P6-R54); the K sentence leaves the
+    decision path, and with it its tests (80 or 160 by its triggers, its re-read on recorded inputs,
+    a record above a built 80, the store check's K-RECORD plant): they test a rule that decides
+    nothing now; the one count's tests replace them. The build list's 18th column is each leg's H1
+    unknowns (T16-R4 (3): the run harness's class plan reads it). THE COUNT CHECK (3D only, P10BC-R87):
+    the step `countsample` samples the first built model of each kind and every 64th in build order;
+    a sampled model is solved once more on level r's mesh at 320 modes (its own drive set, traces
+    and leg, planned by its own PROVISIONAL node-table row on one node, its class forced in the build
+    list's 19th column; a leg that does not fit: cause SIZE); records/convergence.json `count_check`
+    holds per Type the trace share above 160 and CHECK / CHECK2 served at 160 and 320 (information,
+    no bar); the entry stored at 160 is unchanged. The review's minors of part 2
+    (MINORS-OWED rows 37 to 41). Recipe versions `p10b-recipe-6` (3D) and `p10a-2.1.0` (sections).
+    The section store and its reference reader pin the schema page of record at draft 7e (installed
+    after 7c3; `sections2d.store.PAGE_SHA256`, the reference copy of its tool re-made from the
+    installed tool); entries stay version 1 (K 160, cause UNDECIDED), which 7e reads as before.
+    No Palace code or output changes.
+
+  - THE BUILDERS' SECOND FOLLOW-UP, PART 2, ITEM B3'S IN-PLANE BOUND (P10BC-R98, R100): the one wall
+    bound (1 R) holds for BOTH extents of every wall triangle of a 3D model's thick mesh. The gate
+    `WALL-Z` is renamed `WALL-EXTENT` and reads along z and the larger extent along x or y (lateral
+    and top / bottom faces; `failed_extents` names the reading). THE CAP LADDER: every thick mesh's
+    region plan size max is min(30 um, c_k x the bound), c_k = 2^(-k/2), k = 1, 2, 3 (basis SEARCH),
+    the window mesher's new keyword `region_size_max_um` (NaN, the default: the mesh as before byte
+    for byte; the worker's 15th token); a build starts at k = 1 and goes to the next rung only when
+    the gate's in-plane reading fails, inside the depth ladder; build.json's `wall_cap` records the
+    rung, the three extents and the refused rungs; every rung refused: NOT-BUILT, MESH-GATE, cause
+    WALL-EXTENT. The mesh bytes move: recipe `p10b-recipe-7` (version 1) and `p10b-recipe-8`
+    (version 2); sections unchanged. No Palace code or output changes.
+
+  - THE BUILD LIST'S 20th COLUMN `sample` (P10BC-R102, R104 (1)): one word a leg row of the device-cut
+    builder's build list, read by the run harness (a model with a row not `-` keeps its full records
+    whole): `count` the count check's leg, `gap` the gap check's leg, `level3` every row of the third
+    corner level's leg (`thick-r4`), `-` the corner levels r and r / 2 of the stored limit; `order` (an
+    element-order leg) on no row of a 3D build. Column 19 is written empty on the rows that force no class; columns
+    1 to 19 keep their content. No Palace code or output changes.
+
+  - THE BUILDERS' SECOND FOLLOW-UP, PART 2, ITEM B3'S REVIEW FIXES (P10BC-R97, R99): the graded
+    sweep's band stacks take the levels the wall bound adds to the region's top stack, so the band's
+    wall columns meet the bound at the depth ladder's deeper rungs (rung 3.0: the mesh as before);
+    the build record names the levels added; a wall with no tagged triangle fails the wall gate;
+    every depth rung refused ends NOT-BUILT by DEPTH; a section built off the one count is refused
+    K-COUNT. No Palace code or output changes.
+
+  - THE BUILDERS' SECOND FOLLOW-UP, PART 2, ITEM B2: THE CELL ARRAYS AND THE VERSION-2 ENTRY (page
+    of record draft 7e's F8; P7-R55 to R57): behind `configure --entry-version 2` (the default stays
+    1: configurations and entries as before byte for byte) the corner-level legs carry the cut-cell
+    key `Solver.Electrostatic.CellMatrix` on their own ownership file, and the entry writer stores
+    the arrays of the finest stored level's leg (`devcut.cellread`: D, DC, DX, DB, VC, VM, EC), the
+    computed reference VR, MR (`devcut.cellref`), the cell stamp, the gate G-CELL, the K record's
+    box from the version-2 plan row (`keys.problem3d` under `--entry-version 2`) and K_cause
+    ONE-COUNT; a straight section of a version-2 library likewise (a curved one stays version 1).
+    Recipes `p10b-recipe-8` and `p10a-2.2.0`. No Palace code or output changes.
 
   - THE BUILDERS' SECOND FOLLOW-UP, FIRST PART (P10BC-R72, R74; lane idv2-p10h): THE SECTION
     READER IS TESTED ON THE PRODUCER'S OWN BYTES (P10AE-R47, decision 2524): a fixture written

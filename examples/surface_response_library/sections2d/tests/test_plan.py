@@ -7,6 +7,7 @@ a weight of zero refused, the same stations under each schema planned alike (P10
 
 import tempfile
 import unittest
+from unittest import mock
 
 import numpy as np
 
@@ -20,15 +21,16 @@ from sections2d.tests.test_cover_ref import T, T_R, section
 R = SM.R_UM
 
 
-def population(n=24, seed=5, gap_um=1.0):
-    """section problems whose neighbour's two ends and the facing gap move in steps of 0.3 t
-    (many balls overlap), with random weights; the neighbour's near end gap_um from the own
-    edge (the narrow gap of the clause: 1 um binds it at every step, 5 um at three)."""
+def population(n=24, seed=5, gap_um=1.0, step=0.3):
+    """section problems whose neighbour's two ends and the facing gap move in steps of STEP t
+    (0.3: many balls overlap; 0.5: pairs at t itself), with random weights; the neighbour's near
+    end gap_um from the own edge (the narrow gap of the clause: 1 um binds it at every step, 5 um
+    at three)."""
     rng = np.random.default_rng(seed)
     ms, seen = [], set()
     while len(ms) < n:
         a, b, c = rng.integers(0, 6, 3)
-        m = section(nb=(-5.6 + 0.3 * T * a, -gap_um - 0.3 * T * b), g=4.8 + 0.3 * T * c)
+        m = section(nb=(-5.6 + step * T * a, -gap_um - step * T * b), g=4.8 + step * T * c)
         if SM.sha(m) not in seen:
             seen.add(SM.sha(m)), ms.append(m)
     return ms, [SM.sha(m) for m in ms], rng.integers(1, 40, n).astype(np.int64)
@@ -181,6 +183,28 @@ class TestPlan(unittest.TestCase):
             got = PL.plan(ms, [SM.sha(m) for m in ms], np.ones(2, np.int64), T_R)
             self.assertEqual(len(got["reps"]), want, (nb0, nb1))
             self.assertEqual(PL.serve([ms[0]], ms[1], T_R), 0 if want == 1 else None)
+
+    def test_pairs_at_t_itself_are_planned_as_the_eager_cover(self):
+        """MINOR-4 (P10BC-R86): problems in steps of t / 2 (pairs at t itself) planned at t: the
+        plan = the eager cover (the prefilter's radius holds every pair the predicate decides)."""
+        for seed in (5, 6, 7, 8):
+            ms, sh, w = population(seed=seed, gap_um=5.0, step=0.5)
+            self.assertEqual([r["sha"] for r in PL.plan(ms, sh, w, T_R)["reps"]], eager(ms, sh, w, T_R))
+
+    def test_two_problems_two_exact_r_apart_stay_two_leaders(self):
+        """MINOR-4: the fold is the exact duplicates' (EXACT_R): 2 EXACT_R apart, two leaders."""
+        d = 2.0 * CR.EXACT_R * R + 2 * SM.QUANTUM_UM   # a hair above 2 EXACT_R, a whole number of quanta
+        ms = [section(nb=(-5.6, -1.0)), section(nb=(-5.6 + d, -1.0))]
+        got = PL.plan(ms, [SM.sha(m) for m in ms], np.ones(2, np.int64), T_R)
+        self.assertEqual((got["record"]["leaders"], len(got["reps"])), (2, 1))
+
+    def test_a_member_beyond_its_representative_is_counted(self):
+        """MINOR-4: a fold patched to fold a non-duplicate (4 t apart) into its leader: the plan's
+        member check finds the member beyond its representative."""
+        ms = [section(nb=(-5.6, -1.0)), section(nb=(-5.6 + 4 * T, -1.0))]
+        with mock.patch.object(CR, "fold_exact", return_value=np.array([0, 0])):
+            got = PL.plan(ms, [SM.sha(m) for m in ms], np.ones(2, np.int64), T_R)
+        self.assertGreater(got["record"]["members_beyond"], 0)
 
     def test_the_fold_and_the_role_are_the_plans_distance(self):
         """the exact duplicates' fold decides by the plan's distance: a gap end one quantum inside the box wall against none

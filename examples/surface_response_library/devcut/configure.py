@@ -12,7 +12,7 @@ import os
 
 import numpy as np
 
-from . import clip, msh2
+from . import clip, msh2, recipe
 from .drive import WALL_NAMES, check_rows
 from .gates import MOVE_TOL  # G6b's bar (1 nm): a claim edge lies on the metal edge within it (P10BC-R57)
 
@@ -212,10 +212,11 @@ def dielectric_entries(by, walls, box, zc, R, n_slots, ownership):
     return diel
 
 
-def leg_config(drive, manifest, have, mesh, traces, ownership, box, zc, R, n_slots):
+def leg_config(drive, manifest, have, mesh, traces, ownership, box, zc, R, n_slots, cell=None):
     """ONE THICK LEG's Palace configuration (a dict): DRIVE the drive set's record (devcut.drive.make), MANIFEST / HAVE the
     leg mesh's attribute names and the surface attributes it holds; MESH, TRACES (a directory), OWNERSHIP: the paths the run
-    reads; BOX, ZC: the owned cell's plan box and plane; N_SLOTS: the ownership file's slots."""
+    reads; BOX, ZC: the owned cell's plan box and plane; N_SLOTS: the ownership file's slots; CELL: the owned slots of the
+    cut-cell key (Solver.Electrostatic.CellMatrix on the same ownership file, page 7e's F8; None: no key, version 1)."""
     by, vols, walls = interface_attributes(manifest, have)
     clips = sorted(a for a in clip.CLIP_ATTR.values() if a in have)   # P10BC-R43: no edge on a clip face (no trace there)
     if not by["SA"]:   # P10BC-R39: no substrate-air surface, no edge source the measured models had: NOT-BUILT
@@ -245,6 +246,9 @@ def leg_config(drive, manifest, have, mesh, traces, ownership, box, zc, R, n_slo
                       "Linear": dict(LINEAR)}}
     if grp[0] or clip.CLIP_ATTR["ground"] in clips:   # P10BC-R43: a clip face on the device's ground joins the Ground
         cfg["Boundaries"]["Ground"] = {"Attributes": sorted(grp[0] + [a for a in clips if a == clip.CLIP_ATTR["ground"]])}
+    if cell is not None:   # page 7e's F8 (ecell CONTRACT s4): the cell of each owned slot, over every source of the leg
+        cfg["Solver"]["Electrostatic"]["CellMatrix"] = {"OwnershipDataFile": ownership, "OwnershipGroup": recipe.CELL_GROUP,
+                                                       "OwnedSlots": [int(s) for s in cell]}
     return cfg
 
 
@@ -254,12 +258,15 @@ def write_json_as_palace_reads(path, cfg):
         json.dump(cfg, f, indent=1)
 
 
-def write_legs(mdir, drive, legs, run, out, R, owned=None, members=None):
+def write_legs(mdir, drive, legs, run, out, R, owned=None, members=None, cell_legs=()):
     """THE LEGS OF ONE MODEL: OUT/ownership.csv and OUT/<leg>/config.json for every (leg name, mesh tag) of LEGS, on the drive
-    set DRIVE (devcut.drive.make's record) of the cut MDIR. RUN = the paths the run reads: {"mesh": {tag: path}, "traces":
+    set DRIVE (devcut.drive.make's record) of the cut MDIR (a leg (name, tag, drive, traces) on its own drive set and trace
+    directory: the count check's, P10BC-R87). RUN = the paths the run reads: {"mesh": {tag: path}, "traces":
     directory, "ownership": path}. OWNED = the owned sub-slots (segment lists; None: one, the claim), MEMBERS {member: its
-    sub-slots} (recorded). The last slot = every other edge piece, the owned pieces removed. Returns the record, also written
-    to OUT/legs.json (the entry writer reads the slots and each leg's mesh tag from it)."""
+    sub-slots} (recorded). CELL_LEGS: the legs that carry the cut-cell key over every owned sub-slot (a version-2 build, page
+    7e's F8; recorded as legs.json's 'cell'; none: version 1, no key, no record). The last slot = every other edge piece, the
+    owned pieces removed. Returns the record, also written to OUT/legs.json (the entry writer reads the slots and each leg's
+    mesh tag from it)."""
     w = os.path.join(mdir, "mesh", "w0000")
     with open(os.path.join(mdir, "row.json")) as f:
         W = json.load(f)["windows"][0]
@@ -284,16 +291,20 @@ def write_legs(mdir, drive, legs, run, out, R, owned=None, members=None):
         raise
     n = write_ownership(os.path.join(out, "ownership.csv"), owned, other, R)
     rec = {"slots": n, "owned_slots": len(owned), "legs": []}
+    if cell_legs:
+        rec["cell"] = {"entry_version": 2, "group": recipe.CELL_GROUP, "legs": sorted(cell_legs), "key_levels": recipe.CELL_KEY_LEVELS}
     if members:
         rec["members"] = {u: members[u] for u in sorted(members)}
     made = []
     try:                                   # every leg's configuration made before any is written (P10BC-R39)
-        for name, tag in legs:
+        for leg in legs:   # (name, tag) on DRIVE and run's traces, or (name, tag, its drive set, its traces): the count check
+            name, tag = leg[:2]
+            dr, tr = leg[2:] or (drive, run["traces"])
             with open(os.path.join(w, "thick-%s.json" % tag)) as f:
                 manifest = json.load(f)["attributes"]
             have = present_attributes(os.path.join(w, "thick-%s.msh2" % tag))
-            made.append((name, tag, leg_config(drive, manifest, have, run["mesh"][tag], run["traces"], run["ownership"],
-                                               box, zc, R, len(n))))
+            made.append((name, tag, leg_config(dr, manifest, have, run["mesh"][tag], tr, run["ownership"], box, zc, R,
+                                               len(n), list(range(len(owned))) if name in cell_legs else None)))
     except ConfigRefused as r:
         rec["refused"] = {"sub": r.sub, "why": str(r)}
     for name, tag, cfg in made if "refused" not in rec else []:

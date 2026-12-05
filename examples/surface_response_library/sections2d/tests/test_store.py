@@ -26,11 +26,11 @@ from sections2d.tests.test_mesh2d import needs_gmsh
 from sections2d.tests.test_smp import as_raw
 
 FIXTURES = os.path.join(os.path.dirname(__file__), "fixtures")
-# The schema page's REFERENCE writer and reader: THE TOOL OF RECORD of page 7c3 (decision
-# 2514 / SCH-R50: the schema lane's tools/schema2.py = round 10's schema2-r10.py, byte for
-# byte but for the neutral design labels: REF_SHA256; the page's sha256 is store.PAGE_SHA256; ruling P10AE-R17):
+# The schema page's REFERENCE writer and reader: THE TOOL OF RECORD of page 7e (installed after
+# 7c3, decision 2514 / SCH-R50: the schema lane's tools/schema2.py = round 12's schema2-r12.py,
+# byte for byte but for the neutral design labels: REF_SHA256; the page's sha256 is store.PAGE_SHA256; ruling P10AE-R17):
 # read_library reads back every build, write_index is the stand-in.
-REF_SHA256 = "50381b25f35f87cd63e0f3b493ec54f0039b268fbc4ee6af4d4ee5e7edb918a2"
+REF_SHA256 = "91c59b15847dd3963d311388a69d52a078f5dd60799d0a2898ea0c7c6a104659"
 _spec = importlib.util.spec_from_file_location(
     "schema2_reference", os.path.join(FIXTURES, "schema2_reference.py")
 )
@@ -153,13 +153,13 @@ class StoreTest(unittest.TestCase):
         d = tempfile.mkdtemp(dir=self.tmp)
         return os.path.join(d, "store")
 
-    def test_the_page_pin_and_the_reference_are_7c3s_of_record(self):
-        """Decision 2514 / SCH-R50: the store pins the page of record 7c3 by its sha256, and
+    def test_the_page_pin_and_the_reference_are_of_the_page_of_record(self):
+        """Decision 2514 / SCH-R50: the store pins the page of record (7e) by its sha256, and
         the fixture is that page's tool of record (tools/schema2.py) byte for byte but for
         the neutral design labels."""
         import hashlib
 
-        page = "9cfe931f84fce46c397d95cb72d6a471aa4ddb00208ed723e0562afdcb2a54f1"
+        page = "177a7064ef9811168c2530a58856af941214a614ee67a9b0fa49641b5a0185b5"
         self.assertEqual(ST.PAGE_SHA256, page)
         with open(os.path.join(FIXTURES, "schema2_reference.py"), "rb") as f:
             self.assertEqual(hashlib.sha256(f.read()).hexdigest(), REF_SHA256)
@@ -181,13 +181,14 @@ class StoreTest(unittest.TestCase):
             list(A.keys()),
             ["xy", "s", "group", "L", "Z", "w", "Q_s0_SA", "Q_s0_MS", "Q_s0_MA"] + checks,
         )
-        # groups: 0 the ground (the reference), 1 the strip; one lift, then the 80 modes
+        # groups: 0 the ground (the reference), 1 the strip; one lift, then the 160 modes (the one count)
         self.assertEqual([g["kind"] for g in e["groups"]], ["GROUND", "OWN"])
         np.testing.assert_array_equal(A["L"], arr["L"].T)
         np.testing.assert_array_equal(A["Q_s0_SA"], arr["SA@served"])
-        np.testing.assert_array_equal(A["C"], DV.check_weights(1, 80))  # F4 (SCH-R49)
-        self.assertEqual(A["QX_s0_SA"].shape, (2, 81))
-        self.assertEqual(e["name"].split("/")[2], ST.RECIPE_VERSION)  # F6: p10a-2.0.0
+        np.testing.assert_array_equal(A["C"], DV.check_weights(1, 160))  # F4 (SCH-R49)
+        self.assertEqual(A["QX_s0_SA"].shape, (2, 161))
+        self.assertEqual(e["name"].split("/")[2], ST.RECIPE_VERSION)
+        self.assertEqual(ST.RECIPE_VERSION, "p10a-2.1.0")   # F6 pinned; 2.1.0: the one mode count (P10BC-R85 (3))
         self.assertEqual(
             e["limit"],
             {
@@ -238,9 +239,10 @@ class StoreTest(unittest.TestCase):
         self.assertEqual(
             (e["key"], e["recorded"]["metal_definition"]), (S.sha(bare), "planted 1")
         )
-        check = json.loads(_records(d)["build.json"])["K_check"]
-        want = {"K": 80, "K_cause": "NONE"}
-        self.assertEqual(check, {"product": want, "builder": want, "word": "AGREE"})
+        check = json.loads(_records(d)["build.json"])["K_check"]   # the record's 80 under the one count: DISAGREE
+        self.assertEqual(check, {"product": {"K": 80, "K_cause": "NONE"}, "builder": {"K": 160, "K_cause": "UNDECIDED"},
+                                 "word": "DISAGREE"})
+        self.assertEqual((e["K"], e["K_cause"]), (160, "UNDECIDED"))
 
     def test_a_write_without_its_station_record_is_refused_by_the_page_names(self):
         """P10AE-R31, R32: no record, a side not -1 / +1 (SHEET-SIDE; the fold's set of both
@@ -261,7 +263,6 @@ class StoreTest(unittest.TestCase):
             (dict(REC, K_grow=float("nan")), 0, None, "K-RECORD"),
             (dict(REC, K=160), 0, None, "K-RECORD"),
             (dict(REC, source="base13-sr1"), 0, None, "K-RECORD"),
-            (dict(REC, K=160, K_cause="UNDECIDED"), 0, None, "K-RECORD"),
             (REC, 0, {"cut": "ALONG"}, "BOX"),
             (REC, True, None, "RANK"),
         ):
@@ -284,10 +285,24 @@ class StoreTest(unittest.TestCase):
         )
         self.assertEqual((row, "sections" in os.listdir(store)), (None, False))
 
-    def test_a_record_K_above_the_builders_is_built_and_checked_DISAGREE(self):
-        """P10BC-R42 for sections (P10AE-R32): a record's K 160 (UNDECIDED) above the
-        builder's own 80: built with 160, stored K 160 with the product's cause, K_check
-        DISAGREE."""
+    def test_a_build_off_the_one_count_is_refused_k_count(self):   # P10BC-R97 (3), MINOR-3
+        work = os.path.join(self.tmp, "k80")
+        shutil.copytree(self.built, work)
+        p = os.path.join(work, "build-record.json")
+        with open(p) as f:
+            rec = json.load(f)
+        with open(p, "w") as f:
+            json.dump(dict(rec, K=80), f)                # a recipe's explicit 80: no entry's count any more
+        store = self.store()
+        line, row = ST.write_build(store, work, LIBRARY, 0, REC)
+        self.assertTrue(line.startswith("ENTRY REFUSED-INPUT") and "(K-COUNT" in line, line)
+        self.assertEqual((row, os.path.exists(store) and os.listdir(store)), (None, False))
+
+    def test_a_record_K_at_the_one_count_is_built_and_checked_AGREE(self):
+        """P10BC-R42 for sections (P10AE-R32) under the one count (P10BC-R85 (3)): a record's
+        K 160 (UNDECIDED) = the builder's own: built with 160, stored K 160 UNDECIDED, K_check
+        AGREE (a record above the builder's own cannot arise: the builder holds the one
+        count; the case of a record above a built 80 left with the K sentence)."""
         station = dict(REC, K=160, K_cause="UNDECIDED")
         palace = B.Palace("planted", (sys.executable, "-B", FAKE), None, 1, 60.0)
         work = os.path.join(self.tmp, "k160")
@@ -301,9 +316,9 @@ class StoreTest(unittest.TestCase):
             e = json.load(f)
         check = json.loads(_records(os.path.join(store, row["name"]))["build.json"])
         self.assertEqual(
-            (e["K"], e["K_cause"], check["K_check"]["word"]), (160, "UNDECIDED", "DISAGREE")
+            (e["K"], e["K_cause"], check["K_check"]["word"]), (160, "UNDECIDED", "AGREE")
         )
-        self.assertEqual(check["K_check"]["builder"], {"K": 80, "K_cause": "NONE"})
+        self.assertEqual(check["K_check"]["builder"], {"K": 160, "K_cause": "UNDECIDED"})
 
     def test_not_built_builds_are_stored_with_their_basis_only(self):
         # one profile a library (S2.8): the 80-degree problem goes to a library of its own
@@ -481,16 +496,16 @@ class StoreTest(unittest.TestCase):
             shutil.rmtree(work)
 
     def test_a_mode_count_off_the_rule_is_refused_input(self):
-        """K 81: above the record's 80 (K-RECORD passes) and off the page's rule (B):
-        refused by the rule, nothing stored (a K below the record's is K-RECORD: tested
-        above)."""
+        """K 81: above the record's 80 (K-RECORD passes) and off the one count: refused
+        K-COUNT (P10BC-R97 (3), MINOR-3; before it the page's rule, 80 or 160), nothing
+        stored (a K below the record's is K-RECORD: tested above)."""
         work = os.path.join(self.tmp, "k81")
         palace = B.Palace("planted", (sys.executable, "-B", FAKE), None, 1, 60.0)
         B.build(chip(), work, B.Recipe(levels_um=LEVELS, K=81), palace)
         store = self.store()
         line, row = ST.write_build(store, work, LIBRARY, rank=0, station=REC)
         self.assertTrue(line.startswith("ENTRY REFUSED-INPUT"), line)
-        self.assertIn("REFUSED-INPUT K 81: the page stores 80 or 160", line)
+        self.assertIn("(K-COUNT: the build's K 81 is not the one count 160)", line)
         self.assertIsNone(row)
         self.assertFalse(os.path.exists(os.path.join(store, "sections")))
 
@@ -578,12 +593,13 @@ class StoreTest(unittest.TestCase):
                 A = {k: v.copy() for k, v in good.items()}
                 plant(A)
                 both(A, name)
-        swap = [0, 2, 1] + list(range(3, 81))  # P10BC-R62 (4): a row's trace swapped
+        n = good["Q_s0_SA"].shape[0]   # the basis rows (1 lift + the one count)
+        swap = [0, 2, 1] + list(range(3, n))  # P10BC-R62 (4): a row's trace swapped
 
         def rows_swapped(
             A,
         ):  # on a response whose rows differ (the planted Palace's do not)
-            s = np.arange(1.0, 82.0) / 81.0
+            s = np.arange(1.0, n + 1.0) / n
             for t in ST.TYPES:
                 Q = A["Q_s0_" + t] * np.outer(s, s)
                 A.update({"Q_s0_" + t: Q, "QX_s0_" + t: A["C"] @ Q})

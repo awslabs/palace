@@ -338,6 +338,33 @@ class TestFiles(unittest.TestCase):
         self.assertEqual(self.files(self.run_cli(pop, 4)), base)
         self.assertGreater(len(base), 3)
 
+    def test_entry_version_2_rows_add_the_k_record_box_only(self):  # P10BC-R96 Q1
+        pop = population(seed=7, n=16)
+        o1 = self.run_cli(pop, 1)
+        base, v2 = self.files(o1), self.files(self.run_cli(pop, 1, ["--entry-version", "2"]))
+        self.assertEqual(self.files(self.run_cli(pop, 1, ["--entry-version", "1"])), base)
+        self.assertEqual(sorted(v2), sorted(base))
+        pre = P3.read_preflight(os.path.dirname(o1))
+        box = {P3.key_digest(P): P["box"] for P in pre["problems"]}
+        rows = [n for n in base if n.startswith("rows" + os.sep)]
+        self.assertGreater(len(rows), 1)
+        for n in base:
+            if n == "plan-record.json":
+                b = json.loads(v2[n])
+                self.assertEqual(b["rule"].pop("entry_version"), 2)
+                self.assertEqual(b, json.loads(base[n]))
+            elif n in rows:
+                b = json.loads(v2[n])
+                p, B = b["problem"], box[b["key"]]
+                M = [p.pop("frame_M"), p.pop("frame_O"), p.pop("K_box")]
+                K_box = [B[x] for x in ("x0", "x1", "y0", "y1")]
+                self.assertEqual(M, [[B["M"][0:2], B["M"][2:4]], B["O"], K_box])
+                self.assertEqual(b, json.loads(base[n]))
+            else:  # the problem files and the build list: byte for byte
+                self.assertEqual(v2[n], base[n], n)
+        with self.assertRaises(ValueError):
+            P3.problem_record(pre["problems"][0], 3)
+
     def test_every_file_read_by_the_builder(self):
         out = self.run_cli(population(seed=5, n=24), 2)
         with open(os.path.join(out, "build-list.tsv")) as f:

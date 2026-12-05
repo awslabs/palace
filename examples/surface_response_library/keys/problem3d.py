@@ -456,16 +456,29 @@ def frames_record(P):
     return out
 
 
-def problem_record(P):
+def problem_record(P, entry_version=1):
     """entry.json's 'problem' as the plan row hands it (the page's B; P6-R8: the plan's
-    exact bytes): {readings, frames, K, K_cause, K_grow}."""
-    return dict(
+    exact bytes): {readings, frames, K, K_cause, K_grow}; ENTRY_VERSION 2 (page 7e's B,
+    P10BC-R96 Q1): also the K record's box as the product's frame function gives it,
+    frame_M (rows e1, e2), frame_O (um, plan) and K_box [x0, x1, y0, y1] (um, that frame)."""
+    out = dict(
         readings=readings_record(P),
         frames=frames_record(P),
         K=int(P["K"]),
         K_cause=P["K_cause"],
         K_grow=float(P["box"]["w"]),
     )
+    if entry_version == 2:
+        b = P["box"]
+        M = [float(v) + 0.0 for v in b["M"]]
+        out.update(
+            frame_M=[M[0:2], M[2:4]],
+            frame_O=[float(v) + 0.0 for v in b["O"]],
+            K_box=[float(b[k]) + 0.0 for k in ("x0", "x1", "y0", "y1")],
+        )
+    elif entry_version != 1:
+        raise ValueError("entry_version %r: 1 or 2 (the page's F6)" % (entry_version,))
+    return out
 
 
 def page_kind(P):

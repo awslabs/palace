@@ -25,7 +25,22 @@ from datetime import datetime, timezone
 import numpy as np
 
 V1 = "/Users/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/v1"
+# DRAFT 7e (SCH-R57, SCH-R58; tools/schema2-r12.py): THE ONE MODE COUNT (I3 ModeCount; B ONE-COUNT; R10 MODE-COUNT) and, in a
+# version-2 3D entry, THE K RECORD'S BOX in problem (B; R10 K-BOX); a version-1 entry and an index without ModeCount: as before
+# SCH-R59 (round 7e's fix session): a duplicated key in any JSON object FIELD-TYPE (C2, no_duplicate_keys); ModeCount 1..255 (I3)
+KCAUSE_V2 = "ONE-COUNT"                                    # B (draft 7e; P6-R54 (B)): the only K_cause of a version-2 entry and of its record
+PROBLEM_V2_BOX = {"frame_M": list, "frame_O": list, "K_box": list}   # B (draft 7e): the K record's frame and box (the KRecord's names)
+K_BOX_FRAME_BAR = 1e-12                                    # R10 K-BOX: H4's bound |M M^T - I| entrywise, reused (its basis H4's)
+RULE_VERSION = "10a"                                       # T (draft 7e; P6-R47 Q5): round 19i moves it with the product's constant
+MODE_COUNT_MAX = 255                                       # I3 (SCH-R59): ModeCount 1..255, the product's KRecord holds K in eight bits
 TYPES, SNAP, EPS_M = ("SA", "MS", "MA"), 1e-6, 2.0 ** -40
+# F8 (draft 7d; SCH-R51, SCH-R52, SCH-R54): THE CELL ARRAYS of an entry_version 2 entry (a version-1 entry is read as before: D-ABSENT; F6's two ruled changes aside)
+CELL = {"rule": str, "R_um": float, "levels": list, "quadrature": str, "subdivision": str, "routine_version": str, "gate": str}
+CELL_WORDS = {"rule": "I7-O1", "subdivision": "red, shortest-diagonal, ties lexicographic"}   # F8 (3): compared (cause CELL)
+CELL_LEVELS, CELL_GATES = [2, 3], ("PASS", "G-CELL")      # F8 (3): the rule's levels (cause LEVEL); (4) the builders' gates
+CELL_CAUSES = ("G-CELL", "IDENTITY", "PSD", "SHARE", "LEVEL", "CELL")   # F8 (5): the fixed order; the first failing names it
+PSD_BAR, LEVEL_BAR = 1e-12, 1e-3                           # F8 (5): basis NONE; NONE beyond 'a tenth of the 1 percent bound'
+CELL_BAR_V, CELL_BAR_M_UM = 0.0017, 0.235                  # F8 (5) CELL: PROVISIONAL, BASIS ONE MODEL (3 x the measured)
 PROFILE = ("MetalThickness", "OveretchDepth", "SidewallAngle", "TopRoundingRadius", "BottomRoundingRadius")
 STAMPS = {"profile", "interface_layers", "substrate_permittivity", "R_um", "length_unit", "t_R", "metal_law", "crack_form",
           "rule_version"}
@@ -76,13 +91,24 @@ def dumps(obj):
     return json.dumps(obj, sort_keys=True, indent=1, allow_nan=False)
 
 
+def no_duplicate_keys(where):
+    """C2 (SCH-R59): the object_pairs_hook of every reader: a key twice in one JSON object is refused (FIELD-TYPE)."""
+    def hook(pairs):
+        d = dict(pairs)
+        if len(d) != len(pairs):
+            raise Refused("FIELD-TYPE", "%s: duplicate key %r" % (where, sorted(k for k in d if [p[0] for p in pairs].count(k) > 1)))
+        return d
+    return hook
+
+
 def load_json(path):
-    """C2: NaN and Infinity refused (FIELD-TYPE); a file that is not JSON likewise (never a crash)."""
+    """C2: NaN and Infinity refused (FIELD-TYPE); a duplicated key in any object likewise (SCH-R59); a file that is not
+    JSON likewise (never a crash)."""
     def bad(c):
         raise Refused("FIELD-TYPE", "%s: %s" % (path, c))
     try:
         with open(path) as f:
-            return json.load(f, parse_constant=bad)
+            return json.load(f, parse_constant=bad, object_pairs_hook=no_duplicate_keys(path))
     except (ValueError, UnicodeDecodeError) as x:
         raise Refused("FIELD-TYPE", "%s: not JSON (%s)" % (path, str(x)[:60]))
 
@@ -194,7 +220,8 @@ def check_convergence_record(bdir, e):
     if e["family"] != "3D" or e["state"] != "BUILT" or e["converted_from"] is not None or e["convergence"] is not None:
         return
     man = load_json(os.path.join(bdir, "records", MANIFEST))
-    rec = json.loads(read_record(bdir, "convergence.json", man)) if "convergence.json" in [r["name"] for r in man["records"]] else None
+    rec = json.loads(read_record(bdir, "convergence.json", man), object_pairs_hook=no_duplicate_keys("convergence.json")) \
+        if "convergence.json" in [r["name"] for r in man["records"]] else None
     if not (isinstance(rec, dict) and rec.get("state") == "NOT-MADE" and isinstance(rec.get("reason"), str) and rec["reason"].strip()):
         raise Refused("CONVERGENCE-REASON", "convergence null and records/convergence.json %r" % (rec if rec is None else sorted(rec),))
 
@@ -250,6 +277,9 @@ def member_names(e):
             names += ["seg_s%d" % i for i in range(e["owned_slots"])]
         elif e["box_of"] is not None and e["box_of"]["region"]["cut"] == "OBLIQUE":   # I4, F2: an OBLIQUE section box entry
             names += ["M%d_s0_%s" % (j, t) for j in (0, 1) for t in TYPES]
+    if e["state"] == "BUILT" and (e.get("cell") or {}).get("gate") == "PASS":   # F8 (3) (draft 7d): only in version 2
+        names += ["%s_s%d" % (a, i) for i in range(e["owned_slots"]) for a in ("D", "DC", "DX", "DB", "VC", "VM", "VR", "MR")]
+        names += ["EC"] + (["DM0_s0", "DM1_s0"] if "M0_s0_SA" in names else [])
     return names
 
 
@@ -349,6 +379,13 @@ def read_npz(path, e):
         raise Refused("NPY-FORMAT", str(x)[:60])
 
 
+def cell_shape(k, rows, s3):
+    """F2's shapes of F8's members (draft 7d), or None for every other member."""
+    d = 3 if s3 else 2
+    return {"D": (rows, rows), "DM0": (rows, rows), "DM1": (rows, rows), "DC": (2,), "DB": (2,), "EC": (2,), "DX": (2, rows),
+            "VC": (1,), "VR": (1,), "VM": (d,), "MR": (d,)}.get(k.split("_s")[0])
+
+
 def check_shapes(e, A):
     """R3: SHAPE over every member (a Q of side rows + 2 is named CHECK-IN-Q), then NONFINITE over every member."""
     G, K, s3 = len(e["groups"]), e["K"], e["family"] == "3D"
@@ -358,8 +395,8 @@ def check_shapes(e, A):
     want = {"X": (n, 3), "T": (lead(A["T"]), 3), "group": (n,), "sheet": (n,), "V": (rows, n)} if s3 else \
         {"xy": (n, 2), "s": (n,), "group": (n,), "L": (G - 1, n), "Z": (K, n), "w": (K,)}
     for k, a in A.items():
-        w = (rows, rows) if k.startswith(("Q_s", "M0_s", "M1_s")) else (2,) if k.startswith("QC_s") else (2, rows) if k == "C" or \
-            k.startswith("QX_s") else (max(lead(a), 1), 2, 3) if k.startswith("seg_s") else want[k]
+        w = cell_shape(k, rows, s3) or ((rows, rows) if k.startswith(("Q_s", "M0_s", "M1_s")) else (2,) if k.startswith("QC_s") else (2, rows) if k == "C" or
+                                        k.startswith("QX_s") else (max(lead(a), 1), 2, 3) if k.startswith("seg_s") else want[k])
         if a.shape != w:
             q = k.startswith("Q_s") and a.shape == (rows + 2, rows + 2)
             raise Refused("CHECK-IN-Q" if q else "SHAPE", "%s %s, want %s" % (k, a.shape, w))
@@ -508,6 +545,19 @@ def check_basis(e, A):
             seen.add(s)
 
 
+def check_k_box(p):
+    """R10 K-BOX (draft 7e; SCH-R57 (2)): a version-2 3D entry's K record's box (problem.frame_M, frame_O, K_box, K_grow): every
+    number and the four corners O + (x, y) M finite, x0 < x1, y0 < y1, |M M^T - I| <= H4's 1e-12 entrywise, K_grow > 0."""
+    M, O, b = np.array(p["frame_M"], float), np.array(p["frame_O"], float), np.array(p["K_box"], float)
+    with np.errstate(all="ignore"):
+        corners = O + np.array([[x, y] for x in b[:2] for y in b[2:]]) @ M
+        dev = np.abs(M @ M.T - np.eye(2)).max()
+    if not (np.isfinite(np.r_[M.ravel(), O, b, corners.ravel(), p["K_grow"]]).all() and b[0] < b[1] and b[2] < b[3]
+            and dev <= K_BOX_FRAME_BAR and p["K_grow"] > 0.0):
+        raise Refused("K-BOX", "frame_M %r frame_O %r K_box %r K_grow %r (|M M^T - I| %.3g)" % (
+            p["frame_M"], p["frame_O"], p["K_box"], p["K_grow"], dev))
+
+
 def check_stamps(e, idx, item, fam, twice=False):
     """R10 in the page's order: STAMP (T1 against the index, exact; K with K_cause), K-RECORD (the stored K at least its record's),
     STAMP-CLASS (the two classes exact),
@@ -522,13 +572,20 @@ def check_stamps(e, idx, item, fam, twice=False):
             raise Refused("STAMP", "%s: %r against the index's %r" % (k, s.get(k, "missing"), v))
     if {k: e["limit"][k] for k in ("form", "exponents")} != idx["LimitForm"]:
         raise Refused("STAMP", "limit %r" % e["limit"])
-    if not k_domain_ok(e["K"], e["K_cause"]):
+    ver2, mc = e["entry_version"] == 2, idx.get("ModeCount")    # draft 7e: the version-2 domain, the library's one count
+    if not k_domain_ok(e["K"], e["K_cause"], ver2):
         raise Refused("STAMP", "K %r with K_cause %r" % (e["K"], e["K_cause"]))
     rec = (e["problem"] if e["family"] == "3D" else e["smp"]) if e["converted_from"] is None else {"K": 0, "K_cause": "", "K_grow": 0.0}
+    if ver2 and (mc is None or e["K"] != mc or (e["converted_from"] is None and isinstance(rec, dict) and
+                                                type(rec.get("K")) is int and rec["K"] != mc)):   # a converted entry: no record
+        raise Refused("MODE-COUNT", "K %r, its record's %r, the index's ModeCount %r (I3)" % (
+            e["K"], rec.get("K") if isinstance(rec, dict) else None, mc))
     if not (isinstance(rec, dict) and type(rec.get("K")) is int and isinstance(rec.get("K_cause"), str) and
             type(rec.get("K_grow")) is float and e["K"] >= rec["K"]):     # P6-R28: at least the record's K; no record: K-RECORD
         raise Refused("K-RECORD", "the stored K %d against its record %r" % (e["K"], {k: rec.get(k) for k in ("K", "K_cause", "K_grow")}
                                                                          if isinstance(rec, dict) else None))
+    if ver2 and e["family"] == "3D" and isinstance(rec, dict) and "K_box" in rec:
+        check_k_box(rec)                                        # R10 K-BOX (draft 7e): the K record's box
     if set(e["stamps"]) != STAMPS or set(e["recorded"]) != RECORDED:
         raise Refused("STAMP-CLASS", "stamps %s / recorded %s" % (sorted(set(e["stamps"]) ^ STAMPS),
                                                                sorted(set(e["recorded"]) ^ RECORDED)))
@@ -554,8 +611,11 @@ REGION = {"3D": {"lo": list, "hi": list, "M": list}, "SECTION": {"cut": str, "in
 KCAUSES = ("NONE", "JUNCTION-GAP", "OTHER-PLANE-METAL", "BOTH", "UNDECIDED")   # B (SCH-R36; P6 note 7.6 (c): UNDECIDED)
 
 
-def k_domain_ok(K, cause):
-    """B: K 80 or 160, K_cause one of KCAUSES, 160 iff the cause is not NONE (the stored K and its record alike)."""
+def k_domain_ok(K, cause, ver2=False):
+    """B: a version-1 entry: K 80 or 160, K_cause one of KCAUSES, 160 iff the cause is not NONE; a version-2 entry (draft 7e):
+    K an int > 0 (its value against ModeCount: MODE-COUNT) and K_cause ONE-COUNT; the stored K and its record alike."""
+    if ver2:
+        return type(K) is int and K > 0 and cause == KCAUSE_V2
     return type(K) is int and K in (80, 160) and cause in KCAUSES and (K == 160) == (cause != "NONE")
 
 
@@ -585,8 +645,12 @@ def nested7(e):
         raise Refused("FIELD-TYPE", "problem: %d frames, %d readings" % (len(p["frames"]), len(p["readings"])))
     rec = p if e["family"] == "3D" else e["smp"] if isinstance(e["smp"], dict) else None
     if rec is not None and type(rec.get("K")) is int and isinstance(rec.get("K_cause"), str) and \
-            not k_domain_ok(rec["K"], rec["K_cause"]):              # B (SCH-R36): the K record's domain
+            not k_domain_ok(rec["K"], rec["K_cause"], e["entry_version"] == 2):   # B (SCH-R36; draft 7e): the K record's domain
         raise Refused("FIELD-TYPE", "the K record: K %r, K_cause %r" % (rec["K"], rec["K_cause"]))
+    flat = lambda v, n: isinstance(v, list) and len(v) == n and all(type(x) is float for x in v)   # noqa: E731
+    if p is not None and e["entry_version"] == 2 and not (flat(p["frame_O"], 2) and flat(p["K_box"], 4) and isinstance(
+            p["frame_M"], list) and len(p["frame_M"]) == 2 and all(flat(r, 2) for r in p["frame_M"])):   # B (draft 7e): the shapes
+        raise Refused("FIELD-TYPE", "problem: the K record's box %r" % ({k: p[k] for k in PROBLEM_V2_BOX},))
     if e["box_of"] is not None:
         strict(e["box_of"]["region"], REGION[e["family"]], "box_of.region")
         if e["family"] == "SECTION" and (e["box_of"]["region"]["inside"] not in (-1, 1) or
@@ -604,7 +668,7 @@ def nested(e):
     opt = [("not_built", {"cause": str, "chain": list, "end_words": dict, "node_h": float}),
            ("converted_from", {"lane_path": str, "sha256": str}), ("convergence", {"eps_conv": float, "r_bar": float, "types": dict}),
            ("box_of", {"parent": str, "region": dict, "region_sha256": str, "declared": dict})]   # I4; declared: SCH-R37
-    opt += [("problem", PROBLEM)] if e["family"] == "3D" else []
+    opt += [("problem", dict(PROBLEM, **PROBLEM_V2_BOX) if e["entry_version"] == 2 else PROBLEM)] if e["family"] == "3D" else []   # draft 7e
     for k, spec in sub + [(k, sp) for k, sp in opt if e[k] is not None]:
         strict(e[k], spec, k)
     nested7(e)
@@ -614,7 +678,7 @@ def nested(e):
             raise Refused("FIELD-TYPE", "groups[%d].kind %r" % (i, g["kind"]))
     sec = e["family"] == "SECTION"
     if e["state"] not in (("BUILT", "NOT-BUILT", "WALL") if sec else ("BUILT", "NOT-BUILT")) or \
-            not set(e["flags"]) <= ({"CLIPPED-BOX"} if sec else set()):
+            not (set(e["flags"]) <= {"CLIPPED-BOX"} if sec else e["flags"] in ([], ["JUNCTION-GAP"])):   # B; draft 7d: SCH-R53
         raise Refused("FIELD-TYPE", "state %r flags %r" % (e["state"], e["flags"]))
     if (e["state"] == "NOT-BUILT") != (e["not_built"] is not None):  # SCH-R25: filled iff NOT-BUILT
         raise Refused("FIELD-TYPE", "state %r not_built %r" % (e["state"], e["not_built"]))
@@ -632,6 +696,20 @@ def nested(e):
         raise Refused("LEVELS", "limit.levels_um [] in a %s entry not converted" % e["state"])
     if any(a <= b for a, b in zip(lv, lv[1:])) or not all(0 < h < float("inf") for h in lv):  # SCH-R24, R25
         raise Refused("LEVELS", "limit.levels_um %r" % (lv,))
+    if empty and lv:                                           # SCH-R51 (6), THE OWED ITEM: X1's empty form holds no level
+        raise Refused("LEVELS", "limit.levels_um %r in X1's empty form (no box)" % (lv,))
+    if "cell" in e:                                            # entry_version 2 only (F6; in 1 FIELD-EXTRA by R1)
+        nested_cell(e)
+
+
+def nested_cell(e):
+    """F8 (3), R1 on entry.json cell (draft 7d): strict (C4); levels a list of int; the gate one of its two words; an object only in
+    a BUILT entry (a NOT-BUILT or WALL entry holds no response: null). Its VALUES are F8 (5)'s (cell_state), never a refusal."""
+    c = e["cell"]
+    if c is not None:
+        strict(c, CELL, "cell")
+        if e["state"] != "BUILT" or c["gate"] not in CELL_GATES or not all(type(x) is int for x in c["levels"]):
+            raise Refused("FIELD-TYPE", "cell (gate %r, levels %r) in a %s entry" % (c["gate"], c["levels"], e["state"]))
 
 def canon_digest(obj):
     """OP1's canonical key JSON: sha256 of json.dumps(obj, sort_keys=True, separators=(',', ':'), allow_nan=False)."""
@@ -774,7 +852,9 @@ def read_build(store, item, idx, fam, twice=False, path=None, field="electrostat
     if not os.path.isfile(os.path.join(d, "entry.json")):                    # R10 LISTING: a listed build that is not stored
         raise Refused("LISTING", "%s: no stored build" % item["name"])
     e = load_json(os.path.join(d, "entry.json"))                               # R1
-    strict(e, FIELDS.get(e.get("family") if isinstance(e, dict) else None, FIELDS["3D"]), "entry.json", "entry_version", 1)
+    ver2 = isinstance(e, dict) and type(e.get("entry_version")) is int and e["entry_version"] == 2   # F6 (draft 7d): 1 or 2
+    spec = FIELDS.get(e.get("family") if isinstance(e, dict) else None, FIELDS["3D"])
+    strict(e, dict(spec, cell=(dict, None)) if ver2 else spec, "entry.json", "entry_version", 2 if ver2 else 1)
     nested(e)
     if e["npz_sha256"] is None and (e["state"] == "BUILT" or os.path.exists(os.path.join(d, "entry.npz"))):
         raise Refused("FIELD-TYPE", "npz_sha256 null")
@@ -799,6 +879,46 @@ def read_build(store, item, idx, fam, twice=False, path=None, field="electrostat
     return e, A
 
 
+def cell_state(e, A):
+    """R12 (draft 7d): F8 (5) on an entry R1-R11 READ, cause by cause in the fixed order (each over every owned sub-slot before the
+    next); returns (state, detail): D-READ, D-ABSENT or 'D-REFUSED <CAUSE>': a state of D, NEVER a refusal of the entry."""
+    c = e.get("cell")
+    if c is None:
+        return "D-ABSENT", "entry_version %d%s" % (e["entry_version"], ", cell null" if "cell" in e else "")
+    if c["gate"] == "G-CELL":
+        return "D-REFUSED G-CELL", "the builders' gate (E10): no F8 array"
+    C, EC = A["C"], A["EC"]
+    S = [{a: A["%s_s%d" % (a, i)] for a in ("D", "DC", "DX", "DB", "VC", "VM", "VR", "MR")} for i in range(e["owned_slots"])]
+    sym = lambda M: np.abs(M - M.T).max() <= 1e-12 * np.abs(M).max()   # noqa: E731  (R9's bar)
+    cross = lambda s: not (np.abs(s["DX"] - C @ s["D"]) >                # noqa: E731  (F4's bar)
+                           1e-9 * np.sqrt(np.abs(s["DC"])[:, None] * np.abs(np.diag(s["D"]))[None, :])).any()
+    eig = lambda D: np.linalg.eigvalsh(D)[[0, -1]]                       # noqa: E731  (the smallest, the largest)
+    once = {"IDENTITY": all(sym(A[m]) for m in ("DM0_s0", "DM1_s0") if m in A), "PSD": True,
+            "SHARE": all(sum(s["DC"][k] for s in S) <= EC[k] for k in (0, 1)),   # F8 (5) THE EXACT SUM (SCH-R54 (5)): the cells are disjoint
+            "LEVEL": c["levels"] == CELL_LEVELS,
+            "CELL": all(c[k] == v for k, v in CELL_WORDS.items()) and c["R_um"] == e["stamps"]["R_um"]}
+    each = {"IDENTITY": lambda s: sym(s["D"]) and cross(s) and
+            all(abs(C[k] @ s["D"] @ C[k] - s["DC"][k]) <= 1e-9 * abs(s["DC"][k]) for k in (0, 1)),
+            "PSD": lambda s: eig(s["D"])[0] >= -PSD_BAR * max(eig(s["D"])[1], 0.0),
+            "SHARE": lambda s: all(0.0 <= s["DC"][k] <= EC[k] for k in (0, 1)),
+            "LEVEL": lambda s: all(0.0 <= s["DB"][k] <= LEVEL_BAR * EC[k] for k in (0, 1)),
+            "CELL": lambda s: s["VR"][0] > 0.0 and abs(s["VC"][0] / s["VR"][0] - 1.0) <= CELL_BAR_V and
+            float(np.linalg.norm(s["VM"] - s["MR"])) <= CELL_BAR_M_UM}
+    for cause in CELL_CAUSES[1:]:
+        bad = [i for i, s in enumerate(S) if not each[cause](s)]
+        if bad or not once[cause]:
+            return "D-REFUSED " + cause, "owned sub-slot %d" % bad[0] if bad else \
+                "the sum over the owned sub-slots" if cause == "SHARE" else "the stamp or the moments"
+    return "D-READ", ""
+
+
+def cell_states(store, developer=None, field="electrostatic"):
+    """R12 over a library: {name: (state, detail)} of every listed build R1-R11 READ (read_library's words are unchanged)."""
+    idx, words = read_library(store, developer, field)
+    rows = [(it, "3D") for it in idx["Entries3D"]] + [(it, "SECTION") for it in idx["Sections"]]
+    return {it["name"]: cell_state(*read_build(store, it, idx, fam, field=field)) for it, fam in rows if words.get(it["name"]) == "READ"}
+
+
 ITEM3D = {"key": str, "kind": str, "name": str, "entry_json_sha256": str, "state": str, "served": bool, "rank": (int, None)}
 ITEM2D = {"key": str, "name": str, "entry_json_sha256": str, "state": str, "served": bool, "rank": (int, None)}
 
@@ -811,7 +931,10 @@ def read_library(store, developer=None, field="electrostatic"):
     if developer is None:
         developer = os.environ.get("SCHEMA2_DEVELOPER") == "1"
     idx = load_json(os.path.join(store, "process-library.json"))
-    strict(idx, INDEX, "index", "Version", 4)
+    mc = isinstance(idx, dict) and "ModeCount" in idx              # I3 (draft 7e): with ModeCount a version-2 library
+    strict(idx, dict(INDEX, ModeCount=int) if mc else INDEX, "index", "Version", 4)
+    if mc and not 1 <= idx["ModeCount"] <= MODE_COUNT_MAX:
+        raise Refused("FIELD-TYPE", "index ModeCount %r (an int from 1 to %d)" % (idx["ModeCount"], MODE_COUNT_MAX))
     if idx["Test"] and not developer:
         raise Refused("TEST-LIBRARY", "a test library is read only with Developer: true (SCH-R16)")
     items = [(it, ITEM3D, "3D") for it in idx["Entries3D"]] + [(it, ITEM2D, "SECTION") for it in idx["Sections"]]
@@ -957,7 +1080,7 @@ def entry_json(fam, kind, key, recipe, profile, il, sub, box, groups, repc, K, K
          "limit": {"form": "NONE", "levels_um": [], "exponents": None}, "convergence": None,
          "stamps": {"profile": {k: float(profile[k]) for k in PROFILE}, "interface_layers": il,
                     "substrate_permittivity": sub, "R_um": 1.9, "length_unit": "um", "t_R": 0.02, "metal_law": "PEC",
-                    "crack_form": "NONE", "rule_version": "10a"},
+                    "crack_form": "NONE", "rule_version": RULE_VERSION},
          "recorded": recorded, "proof": proof, "created_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
          "rank": int(key[:7], 16), "box_of": None}         # draft 7: a converted key's rank from its digest (distinct keys)
     e.update({"problem": None} if fam == "3D" else {})    # B: a converted 3D entry's problem is null
@@ -1098,6 +1221,18 @@ def proc_start(pid):
         return None
 
 
+def v2_counts(p):
+    """I3 (draft 7e): (K, its record's K) of a stored VERSION-2 build's entry.json; None for a version-1 or unreadable one."""
+    try:
+        e = load_json(p)
+    except Refused:
+        return None
+    if not (isinstance(e, dict) and type(e.get("entry_version")) is int and e["entry_version"] == 2):
+        return None
+    rec = (e.get("problem") if e.get("family") == "3D" else e.get("smp")) if e.get("converted_from") is None else None
+    return e.get("K"), rec.get("K") if isinstance(rec, dict) else None
+
+
 def index_problems(store, idx):
     """I3's store check of the index (SCH-R38, T15-R21, T15-R26): INDEX-ORDER (a list not in the one order), INDEX-RANK (per
     list a key with two ranks or two keys sharing one rank), LISTING <name> (a listed build not stored with the row's sha)."""
@@ -1110,6 +1245,8 @@ def index_problems(store, idx):
             by.setdefault(r["rank"], set()).add(r["key"]) if r["rank"] is not None else None
             p = os.path.join(store, r["name"], "entry.json")
             out |= set() if os.path.isfile(p) and sha256(p) == r["entry_json_sha256"] else {"LISTING " + r["name"]}
+            ks = v2_counts(p) if os.path.isfile(p) else None          # draft 7e: a version-2 build's K and its record's
+            out |= {"MODE-COUNT"} if ks and any(k != idx.get("ModeCount") for k in ks if k is not None) else set()
         out |= {"INDEX-RANK"} if any(len(s) > 1 for s in list(rk.values()) + list(by.values())) else set()
     return sorted(out)
 
@@ -1157,6 +1294,9 @@ def write_index(store, idx):
         relist(store, idx)                                  # SCH-R22: a stored build not listed is listed again
         if "INDEX-RANK" in index_problems(store, idx):     # T15-R26: nothing written, the lane's stop by name
             raise SystemExit("INDEX-RANK %s: a key with two ranks or two keys sharing one rank: nothing written" % store)
+        if "MODE-COUNT" in index_problems(store, idx):    # I3 (draft 7e): ONE mode count a library: nothing written
+            raise SystemExit("MODE-COUNT %s: a listed version-2 build's K or its record's is not ModeCount %r: nothing written"
+                             % (store, idx.get("ModeCount")))
         if not idx["Test"]:
             mark_served(idx, datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
         p = os.path.join(store, "process-library.json")
@@ -1169,11 +1309,28 @@ def write_index(store, idx):
     return words
 
 
-def new_index(il, sub, profile):
+def new_index(il, sub, profile, mode_count=None):
+    """I3: a new index (Version 4); MODE_COUNT given: the library's one mode count, ModeCount (draft 7e: a version-2 library)."""
     fab = dict({k: float(profile[k]) for k in PROFILE}, SubstratePermittivity=sub, LengthUnit="um", InterfaceLayers=il)
-    return {"Version": 4, "MatchingRadius": 1.9, "MatchingTolerance": 0.02, "Fabrication": fab, "MetalLaw": "PEC",
-            "CrackForm": "NONE", "RuleVersion": "10a", "LimitForm": {"form": "NONE", "exponents": None},
-            "CurvatureTolerance": None, "Test": True, "Entries3D": [], "Sections": [], "Changes": []}
+    idx = {"Version": 4, "MatchingRadius": 1.9, "MatchingTolerance": 0.02, "Fabrication": fab, "MetalLaw": "PEC",
+           "CrackForm": "NONE", "RuleVersion": RULE_VERSION, "LimitForm": {"form": "NONE", "exponents": None},
+           "CurvatureTolerance": None, "Test": True, "Entries3D": [], "Sections": [], "Changes": []}
+    return dict(idx, ModeCount=mode_count) if mode_count is not None else idx
+
+
+def k_record_v2(e, mode_count, frame_M=None, frame_O=None, K_box=None):
+    """THE WRITER'S HALF OF DRAFT 7e (B) for a version-2 entry E (a copy returned): the stored K and its record's K = MODE_COUNT
+    (the index's ModeCount), K_cause ONE-COUNT for both; a 3D entry's problem gains the K record's frame_M [2][2], frame_O [2] (um,
+    plan) and K_box [x0, x1, y0, y1] (um, that frame) as floats (C3's + 0.0); its K_grow (the record's w) is the plan's, as given."""
+    e = json.loads(json.dumps(e))
+    e.update(K=mode_count, K_cause=KCAUSE_V2)
+    rec = e.get("problem") if e["family"] == "3D" else e.get("smp")
+    if isinstance(rec, dict):
+        rec.update(K=mode_count, K_cause=KCAUSE_V2)
+    if e["family"] == "3D" and isinstance(rec, dict):
+        rec.update(frame_M=[[float(v) + 0.0 for v in r] for r in frame_M], frame_O=[float(v) + 0.0 for v in frame_O],
+                   K_box=[float(v) + 0.0 for v in K_box])
+    return e
 
 
 E2E, BC, BS = (os.path.join(V1, "lanes", n) for n in ("identv2-e2e", "bld-cut", "bld-section"))
@@ -1465,7 +1622,7 @@ FAULTS = [  # (the fault, the name it must be refused by, the plant on (entry, a
     ("a deflated member", "DEFLATED", lambda e, A: None, ("V",), False),
     ("a wrong dtype (T as <i8)", "DTYPE", lambda e, A: A.update(T=A["T"].astype("<i8")), (), False),
     ("a missing field (K_cause)", "FIELD-MISSING", lambda e, A: e.pop("K_cause"), (), False),
-    ("an unknown version (entry_version 2)", "VERSION", lambda e, A: e.update(entry_version=2), (), False),
+    ("an unknown version (entry_version 3)", "VERSION", lambda e, A: e.update(entry_version=3), (), False),   # draft 7d: 2 is known
     ("a triangle wound inward", "NORMAL-INWARD", lambda e, A: A["T"].__setitem__(0, A["T"][0][[0, 2, 1]]), (), False),
     ("a non-canonical zero (-0.0 in X)", "ZERO", neg_zero, (), False),
     ("a wrong sha256 (entry.json changed after the index)", "JSON-SHA", lambda e, A: e.update(created_utc="x"), (), True),

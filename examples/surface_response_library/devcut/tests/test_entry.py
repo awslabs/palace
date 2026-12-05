@@ -14,7 +14,7 @@ import unittest
 
 import numpy as np
 
-from devcut import drive, entry, entrycheck, traces
+from devcut import drive, entry, entrycheck, recipe, traces
 from devcut.tests import synth_entry as se
 
 
@@ -132,6 +132,7 @@ class EntryWriter(unittest.TestCase):
         e, _ = self.stored()
         self.assertEqual((word, e["state"], e["not_built"]["cause"], e["not_built"]["chain"], e["not_built"]["node_h"]),
                          ("NOT-BUILT", "NOT-BUILT", "CONVERGENCE", ["gapcheck:SA:+0.6000%"], 0.75))
+        self.assertEqual(e["flags"], ["JUNCTION-GAP"])   # MINOR-5 (P10BC-R86): a NOT-BUILT class entry is flagged too
 
     def test_the_class_is_one_boolean_of_build_json(self):
         """P10BC-R75: the writer reads the class from build.json junction_gap_class alone; a build.json without the
@@ -263,7 +264,7 @@ class EntryWriter(unittest.TestCase):
                          ("NOT-BUILT", "-", None, "MESH-GATE", ["r:G7", "half:G7"]))
         self.assertFalse(os.path.exists(os.path.join(self.target, "entry.npz")))
         self.assertEqual((e["K"], e["K_cause"], e["box"], e["limit"]["levels_um"]),
-                         (80, "NONE", {"lo": [-2.5, -1.0, -21.68], "hi": [3.0, 4.0, 26.48]}, [0.01]))   # the record's K
+                         (160, "UNDECIDED", {"lo": [-2.5, -1.0, -21.68], "hi": [3.0, 4.0, 26.48]}, [0.01]))   # the record's K
         b = entry.load(os.path.join(self.mdir, "build.json"))
         se.dump(os.path.join(self.mdir, "build.json"), dict({k: v for k, v in b.items() if k != "base"}, number={
             "reason": "NOT-BUILT", "word": "CONDUCTORS", "cause": "CONDUCTORS", "cause_chain": "refused"}))   # the cut's
@@ -273,18 +274,17 @@ class EntryWriter(unittest.TestCase):
         self.assertEqual((e["not_built"]["cause"], e["box"], e["limit"]["levels_um"]), ("CONDUCTORS", {"lo": [], "hi": []}, []))
 
     def test_a_drive_set_refused_stores_the_k_and_box_it_computed_never_a_default(self):
-        """P10BC-R54 (MINOR-3): refused.json's K, K_cause (re-read from its inputs) and box are stored; with none computed
-        and no record in the problem: NO-K."""
+        """P10BC-R54 (MINOR-3): refused.json's K, K_cause (the one count, P10BC-R85 (3)) and box are stored; with none
+        computed and no record in the problem: NO-K."""
         mdir, prob, _ = se.write_model(self.tmp)
         os.remove(os.path.join(mdir, "drive", "basis.npz"))
-        kin = dict(se.K_INPUTS, junction_gap={"class": True}, other_plane_area_um2={"GROUND": 50.0})
         box = {"lo": [0.0, 0.0, -1.0], "hi": [10.0, 10.0, 1.0]}
-        se.dump(os.path.join(mdir, "drive", "refused.json"), {"sub": "NO-SHEET-CONTACT", "why": "planted", "K": 160,
-                                                             "K_cause": "BOTH", "k_inputs": kin, "box": box})
+        se.dump(os.path.join(mdir, "drive", "refused.json"), {"sub": "NO-SHEET-CONTACT", "why": "planted", "K": se.K,
+                                                             "K_cause": se.KC, "k_inputs": se.K_INPUTS, "box": box})
         word, _, _ = self.write(levels=())
         e, _ = self.stored()
         self.assertEqual((word, e["not_built"]["chain"], e["K"], e["K_cause"], e["box"], e["limit"]["levels_um"]),
-                         ("NOT-BUILT", ["drive:NO-SHEET-CONTACT"], 160, "BOTH", box, [0.01]))   # R59: build.json's level
+                         ("NOT-BUILT", ["drive:NO-SHEET-CONTACT"], 160, "UNDECIDED", box, [0.01]))   # R59: build.json's level
         shutil.rmtree(self.tmp), os.makedirs(self.tmp)
         mdir, _, _ = se.write_model(self.tmp, built=False, problem_version=1)
         shutil.rmtree(os.path.join(mdir, "drive"))
@@ -390,13 +390,14 @@ class EntryWriter(unittest.TestCase):
             self.assertFalse(os.path.exists(t) or os.path.exists(t + ".partial"))
         self.assertEqual(got, {"X2": "PROBLEM-MODEL", "plan-legs": "PROBLEM-MODEL", "no-record": "PROBLEM-MODEL"})
 
-    def test_k_is_re_read_from_its_recorded_inputs_and_a_leg_needs_its_node_h(self):
-        """P10BC-R54: the review's P09 (K 80 NONE while its recorded inputs hold 50 um2 of other-plane ground): K-SENTENCE;
-        MINOR-5: a leg without node_h: LEG-NODE-H."""
+    def test_a_drive_set_off_the_one_count_is_refused_and_a_leg_needs_its_node_h(self):
+        """P10BC-R85 (3): a drive set recording the K sentence's answer (K 80 NONE) in place of the one count: K-COUNT (the
+        test of the sentence's re-read on its inputs, P10BC-R54's P09, left with the sentence); MINOR-5: a leg without
+        node_h: LEG-NODE-H."""
         def k_planted(m):
             p = os.path.join(m, "drive", "drive.json")
             d = json.load(open(p))
-            se.dump(p, dict(d, k_inputs=dict(d["k_inputs"], other_plane_area_um2={"GROUND": 50.0})))
+            se.dump(p, dict(d, K=80, K_cause="NONE", K_check=dict(d["K_check"], builder={"K": 80, "K_cause": "NONE"})))
         got = [self.refused(k_planted).split(":")[0]]
         shutil.rmtree(self.tmp), os.makedirs(self.tmp)
         se.write_model(self.tmp)
@@ -404,7 +405,7 @@ class EntryWriter(unittest.TestCase):
         prob, plan, legs, b, t = self.args
         with self.assertRaises(entry.InputRefused) as x:
             entry.write_entry(prob, plan, [{k: v for k, v in legs[0].items() if k != "node_h"}], b, t.replace("/b0001", "/b0002"))
-        self.assertEqual(got + [str(x.exception).split(":")[0]], ["K-SENTENCE", "LEG-NODE-H"])
+        self.assertEqual(got + [str(x.exception).split(":")[0]], ["K-COUNT", "LEG-NODE-H"])
 
     def test_every_dielectric_entry_of_a_leg_is_at_the_stamps_layer(self):
         """found by the review's plant P17 re-run on the real model (closing round C4): ONE slot's SA Thickness doubled in
@@ -496,17 +497,20 @@ class EntryWriter(unittest.TestCase):
 
     def test_the_k_record_and_its_check_and_a_drive_set_not_built_with_the_larger_k(self):
         """the page's B, K row: records/build.json K_check {product, builder, word}, 'K-CHECK AGREE <name>' said; a record
-        above the drive set's K (the drive set not built with the larger): K-RECORD (P10BC-R59: the page's R10 name)."""
+        above the drive set's K (a basis of 80 modes under the one count's check and the record's 160): K-RECORD (P10BC-R59:
+        the page's R10 name)."""
         said = []
         se.write_model(self.tmp)
         self.write()
         word, name, _ = entry.write_entry(*self.args[:4], self.target.replace("/b0001", "/b0002"), said=said.append)
         self.assertEqual((said, self.build_record()["K_check"]), (["K-CHECK AGREE %s" % name], {
-            "product": {"K": 80, "K_cause": "NONE"}, "builder": {"K": 80, "K_cause": "NONE"}, "word": "AGREE"}))
+            "product": {"K": 160, "K_cause": "UNDECIDED"}, "builder": {"K": 160, "K_cause": "UNDECIDED"}, "word": "AGREE"}))
         shutil.rmtree(self.tmp), os.makedirs(self.tmp)
-        up = {"K": 160, "K_cause": "UNDECIDED"}
-        self.assertEqual(self.plan_refusal(edit_plan=lambda p: p["problem"].update(up), edit_problem=lambda P: P.update(up)),
-                         "K-RECORD")
+
+        def at_80(m):
+            p = os.path.join(m, "drive", "drive.json")
+            se.dump(p, dict(json.load(open(p)), K=80, K_cause="NONE"))
+        self.assertEqual(self.refused(at_80).split(":")[0], "K-RECORD")
 
     def test_a_wall_failing_the_wall_checks_is_stored_not_built_without_its_basis(self):
         """SCH-R34 (draft 7b's G6): a group with FAR-FACE contacts only: NOT-BUILT CONDUCTORS, no entry.npz, the refusal in
@@ -637,7 +641,7 @@ class EntryWriter(unittest.TestCase):
                 A[k] = np.pad(A[k], ((0, 0), (1, 0)))
         cases = [("DEFLATED", dict(deflate=("V",))), ("DTYPE", dict(edit_a=lambda e, A: A.update(T=A["T"].astype("<i8")))),
                  ("FIELD-MISSING", dict(edit_e=lambda e, A: e.pop("K_cause"))),
-                 ("VERSION", dict(edit_e=lambda e, A: e.update(entry_version=2))),
+                 ("VERSION", dict(edit_e=lambda e, A: e.update(entry_version=3))),   # page 7e (F6): 1 and 2 read
                  ("NORMAL-INWARD", dict(edit_a=lambda e, A: A["T"].__setitem__(0, A["T"][0][[0, 2, 1]]))),
                  ("ZERO", dict(edit_a=first_wall_z0)),
                  ("NO-CONTACT", dict(edit_e=pad_group)),
@@ -648,7 +652,8 @@ class EntryWriter(unittest.TestCase):
                  ("FIELD-TYPE", dict(edit_e=lambda e, A: e.update(not_built={"cause": "LEG", "chain": [], "end_words": {},
                                                                             "node_h": 0.0}))),
                  ("TOPOLOGY", dict(edit_a=lambda e, A: A.update(T=np.vstack([A["T"], A["T"][:1]])))),     # draft 7b
-                 ("K-RECORD", dict(edit_e=lambda e, A: e["problem"].update(K=160, K_cause="UNDECIDED"))),
+                 # (K-RECORD, a stored K below its record's, has no plant at the one count: an entry of 80 modes under
+                 # a record of 160 is SHAPE first; the writer's K-RECORD: test_the_k_record_and_its_check_...)
                  ("KEY", dict(edit_e=lambda e, A: e["problem"]["readings"][0].update(S=[[0.0, 0.0], [2.0, 0.0]]))),
                  ("BOX", dict(edit_e=lambda e, A: e.update(box_of={"parent": "3d/x/b0001", "region": {}, "region_sha256": "0",
                                                                     "declared": {}}))),
@@ -659,7 +664,7 @@ class EntryWriter(unittest.TestCase):
                  ("FIELD-TYPE", dict(edit_e=lambda e, A: e.update(box={"lo": [], "hi": []}))),   # R59: the exemption is
                  ("FIELD-TYPE", dict(edit_e=lambda e, A: e["box"].update(lo=e["box"]["lo"][:2]))),  # a NOT-BUILT's only
                  ("LEVELS", dict(edit_e=lambda e, A: e["limit"].update(levels_um=[]))),
-                 ("STAMP", dict(edit_e=lambda e, A: e.update(K_cause="UNDECIDED")))]
+                 ("STAMP", dict(edit_e=lambda e, A: e.update(K_cause="NONE")))]   # 160 with no cause
         self.assertEqual([plant(**kw) for _, kw in cases], [n for n, _ in cases])
 
     def convergence(self, e_hi_sa):
@@ -711,11 +716,16 @@ class EntryWriter(unittest.TestCase):
         mdir, prob, _ = se.write_model(self.tmp, ("base", "cr2"))
         rows = buildlist.model_rows(mdir, "p-m", prob, "3d/k/r/p/THEORY")
         self.assertEqual([(r["name"], r["level"], r["model"], r["layout"], r["limit_min"]) for r in rows],
-                         [("p-m-thick-r", 0, "p-m", "r8g.48xlarge:1:192", 94), ("p-m-thick-r2", 1, "p-m", "r8g.48xlarge:2:192", 94)])
-        self.assertEqual(rows[0]["est_min"], 31.3)              # the measured leg it is scaled from: 1,879 s
+                         [("p-m-thick-r", 0, "p-m", "r8g.48xlarge:1:192", 185),
+                          ("p-m-thick-r2", 1, "p-m", "r8g.48xlarge:2:192", 185)])
+        self.assertEqual(rows[0]["est_min"], 61.5)   # the measured leg (1,879 s at 83 sources) at the one count's 163 sources
         buildlist.write(os.path.join(self.tmp, "build.tsv"), rows)
         with open(os.path.join(self.tmp, "build.tsv")) as f:
-            self.assertEqual([len(l.rstrip("\n").split("\t")) for l in f], [17, 17])
+            fields = [l.rstrip("\n").split("\t") for l in f]
+        self.assertEqual([len(x) for x in fields], [20, 20])   # T16-R4 (3): column 18 = the leg's H1 unknowns at its Order
+        self.assertEqual([x[17] for x in fields], [str(r["unknowns"]) for r in rows])
+        self.assertEqual([x[18:] for x in fields], [["", "-"], ["", "-"]])   # P10BC-R102: no class; two corner levels
+        self.assertEqual(buildlist.COLUMNS[-1], "unknowns")
 
 
 class ThirdLevelCheck(unittest.TestCase):
@@ -734,6 +744,15 @@ class ThirdLevelCheck(unittest.TestCase):
         self.assertEqual((got["MA"]["form"], got["MA"]["state"], got["MA"]["pass"]), ("TWO-TERM", "REPORTED", None))
         self.assertIsNone(entry.third_level_check(per, levels[:2], P))
         json.dumps(got)                                   # records/convergence.json: plain JSON
+
+
+class KOfTheRefusedDriveSet(unittest.TestCase):   # P10BC-R97 (3), MINOR-3
+    def test_a_drive_set_refused_before_its_k_never_stores_a_count_below_the_one_count(self):
+        one = (recipe.MODE_COUNT, recipe.MODE_COUNT_CAUSE, None)
+        self.assertEqual(entry.k_of(None, {"sub": "NO-CONTACT"}, {"K": 80, "K_cause": "NONE"}), one)
+        self.assertEqual(entry.k_of(None, None, {"K": 160, "K_cause": "JUNCTION-GAP"}), (160, "JUNCTION-GAP", None))  # a tie: the record's
+        with self.assertRaises(entry.InputRefused):
+            entry.k_of(None, None, {"K": None, "K_cause": None})
 
 
 if __name__ == "__main__":

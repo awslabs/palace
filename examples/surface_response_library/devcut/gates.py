@@ -28,6 +28,9 @@ G7 size at the matching radius: the longest edge of the surface triangles at in-
    h_max / R in every record; the 0.5-R figure (pass_declared, H_R_DECLARED) is PRINT-ONLY, never a verdict; the
    longest tetrahedron edge at R in 8 directions of the normal plane printed, not gated.
 G8 caps: tetrahedra <= N_el,max = 5.2 M (P10BC-R6: the window's cap, a corner model's too).
+WALL-EXTENT (P10BC-R91, R98, R100; ME-R41 (2)): BOTH EXTENTS of every wall triangle of the thick mesh (along z, and its larger
+extent along x or y: lateral and top / bottom faces alike) within the one wall bound recipe.WALL_DZ_MAX_R x R (the outcome of
+the wall bound and the cap ladder, read from the mesh, not assumed); the longest wall edge of any direction recorded.
 The device is read once per process (DeviceIndex: arrays in memory, the bounding boxes of its tetrahedra). R is the
 problem's (an input, C2), never a constant here.
     gates.main(MODEL_MESH_DIR, TAG, DEVICE, R)     (meshes thick-TAG.msh2, thin-TAG.msh2)
@@ -41,7 +44,7 @@ import shapely
 from shapely.geometry import LineString, Point, Polygon
 
 from . import conductors as conductor_count
-from . import msh2
+from . import msh2, recipe
 from . import shells
 
 FILM, OE = 0.1, 0.05  # the film and the overetch of the profile of record (um; recipe.PROFILE_OF_RECORD)
@@ -50,6 +53,9 @@ G7_BAR_R = 1.12  # G7's bar in R (P10BC-R3)
 POCKET_WALL_TOL = 0.25  # G6: probes this close (plan, um) to a pocket's wall are not compared (the prism deviation)
 MOVE_TOL = 1e-3  # G6b: a claim-edge point farther than this (um) from the mesh footprint's edge fails
 H_R_DECLARED = 0.5  # PRINT-ONLY (P10BC-R3): the declared figure printed beside G7, never a verdict
+WALL_NAMES = ("exterior_boundary", "substrate_backside")  # the wall (devcut.drive.WALL_NAMES: the drive set's)
+WALL_EXTENT_MARGIN = 1e-6  # WALL-EXTENT: relative round-off margin on the bound (basis: coordinates at 17 digits; NONE)
+GATE_NAMES = ("G1", "G2", "G3", "G4", "G5", "G6", "G6b", "G7", "G8", "WALL-EXTENT")   # a failed one ends the attempt (its word)
 WALL_TOL_UM = 1e-6  # G2 / G3 (P10BC-R26): a sidewall's / a trench wall's z-extent against the profile's film / over-etch
 PROFILE_PROBES = (0.9 * FILM, 1.1 * FILM, -0.9 * OE, -1.1 * OE)  # G6 (P10BC-R26): just inside / outside film and trench
 W_REG = np.linalg.inv(np.array([[1.0, 0.5, 0.5], [0.0, np.sqrt(3) / 2, np.sqrt(3) / 6], [0.0, 0.0, np.sqrt(2.0 / 3.0)]]))
@@ -472,7 +478,8 @@ def main(d, tag, dev_path, R):
         q = res["G1"][side]
         q["pass_at_9.79e-5"] = q["inverted"] == 0 and q["sicn_min"] >= 9.79e-5
         q["pass_at_1e-3"] = q["inverted"] == 0 and q["sicn_min"] >= 1e-3
-    for gname in ("G1", "G2", "G3", "G4", "G5", "G6", "G6b", "G7", "G8"):
+    res["WALL-EXTENT"] = wall_bound(mt, man_t, R, recipe.WALL_DZ_MAX_R)   # P10BC-R91, R100: checked on every model
+    for gname in GATE_NAMES:
         v = res[gname]
         ok = all(x["pass"] for x in v) if isinstance(v, list) else (v["pass"] if "pass" in v else all(x["pass"] for x in v.values()))
         if not ok:
@@ -483,6 +490,29 @@ def main(d, tag, dev_path, R):
     json.dump(res, open(os.path.join(d, "gates-%s.json" % tag), "w"), indent=1, default=float)
     print(json.dumps({"id": res["id"], "tag": tag, "pass": res["pass"], "failed": failed}))
     return res
+
+
+def wall_bound(m, man, R, bound_R):
+    """WALL-EXTENT (P10BC-R91, R98, R100; ME-R41 (2)): THE ONE WALL BOUND READ FROM THE THICK MESH, over the wall's triangles
+    (WALL_NAMES: the lateral faces and the top / bottom faces alike) BOTH EXTENTS of every triangle: along z (longest_z_R; a
+    tall diagonal counts) and its larger extent along x or y (axis_xy_R: a lateral face's horizontal extent, a top / bottom
+    face's in-plane extents), each against BOUND_R x R (x (1 + WALL_EXTENT_MARGIN)); the reading that failed named in
+    failed_extents ('z', 'axis_xy': the cap ladder walks on 'axis_xy'); the longest edge of any direction (information);
+    BOUND_R NaN: the bound off, the gate passes (the extents recorded)."""
+    walls = [int(v["attribute"]) for k, v in man["attributes"].items() if k in WALL_NAMES]
+    X = m.xyz[m.tri[np.isin(m.trit, walls)]]
+    E = X[:, [1, 2, 0]] - X
+    ez = float(np.ptp(X[..., 2], axis=1).max()) if len(X) else 0.0
+    exy = float(np.maximum(np.ptp(X[..., 0], axis=1), np.ptp(X[..., 1], axis=1)).max()) if len(X) else 0.0
+    ea = float(np.linalg.norm(E, axis=2).max()) if len(X) else 0.0
+    off = bool(np.isnan(bound_R))
+    lim = None if off else float(bound_R) * R * (1.0 + WALL_EXTENT_MARGIN)
+    failed = [] if off else [n for n, e in (("z", ez), ("axis_xy", exy)) if not e <= lim]
+    rec = {"longest_z_R": ez / R, "axis_xy_R": exy / R, "longest_any_R": ea / R, "bound_R": None if off else float(bound_R),
+           "margin": WALL_EXTENT_MARGIN, "triangles": int(len(X)), "failed_extents": failed, "pass": not failed}
+    if not off and not len(X):                        # P10BC-R97 (3), MINOR-1: no wall to read is no bound met
+        rec.update({"pass": False, "cause": "no wall triangles"})
+    return rec
 
 
 def mesh_counts(tet):

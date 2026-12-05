@@ -4,7 +4,8 @@
 mesher's schema), the chip description of the thin mesher, and the facts the gates compare against.
 
 The box: the claim's box grown by MODEL_CUT_R (3 R + the pad) in plan, then its walls moved outward by rule B2r; in z, the
-planes within 3 R of the claim's plane, each keeping max(3 R, 10 R) + the pad of its own side. Inside it: every metal
+planes within 3 R of the claim's plane, each keeping max(3 R, Z_KEEP R) + the pad of its own side (Z_KEEP the build's rung of
+devcut.recipe.DEPTH_LADDER_R: 3 R first, P10BC-R85 (1)). Inside it: every metal
 sheet of every plane cut from the device's metal triangles (union per conductor, clipped to the box), bump footprints,
 etched pockets (rule B6, from the device's volumes). NO LUMPED PORT IS DRAWN (rule F2, P10BC-R5) AND NONE IS READ (P10BC-R41,
 decision 2493: no port square, gap axis or port note in the facts). Process stamp: film 0.1 um, overetch 0.05 um. R is an input (choice C2): no R is a constant of this module.
@@ -18,7 +19,7 @@ import shapely.prepared
 from shapely.geometry import LineString, Point, Polygon, box as sbox
 from shapely.geometry.polygon import orient
 
-from . import split_planes
+from . import recipe, split_planes
 from .jsonio import write_json
 from .localdev import SNAP_UM
 
@@ -36,7 +37,8 @@ B10_STEP, B10_TURN_TOL, B10_NEIGHBOUR, B10_RAMP = 0.01, 30.0, 10.0, 0.05  # B10 
 SLIVER_WIDTH = 0.05      # B7 (fix round): same-conductor slits and metal slivers narrower than the 50-nm overetch ...
 SLIVER_MIN_LENGTH = 0.5  # ... and at least this long (um) are below the stamp's resolution: filled / removed
 FILM, OVERETCH = 0.1, 0.05
-Z_KEEP_R = 10.0       # B1': every plane keeps max(3 R, Z_KEEP_R R) + the pad of its sides
+# B1': every plane keeps max(3 R, Z_KEEP R) + the pad of its sides; Z_KEEP the rung of devcut.recipe.DEPTH_LADDER_R that the
+# build asks (its first, 3 R, unless the graded sweep refused it: P10BC-R85 (1)); the widest z (the cut's crop) the top rung
 POCKET_SEARCH_UM = 100.0  # pockets(): a pocket's floor is searched this far below its plane (B1's deepest keep)
 # BUILDER RULE B14 (P10b-3 fix (vi), P10BC-R28): a union is kept when its pieces tile it within UNION_REL_TOL of their
 # sum (round-off <= 6.5e-16 on 1,392 sound unions of 549 cuts) or union_holds reads it sound at F1's SNAP_UM; else it is
@@ -445,20 +447,21 @@ def in_box(X, tris, B, margin=0.0):
     return (hi[:, 0] >= x0 - margin) & (lo[:, 0] <= x1 + margin) & (hi[:, 1] >= y0 - margin) & (lo[:, 1] <= y1 + margin)
 
 
-def window_planes(planes_dev, zc, R, pad):
+def window_planes(planes_dev, zc, R, pad, zkeep_r):
     """B1 / B1': the planes within D + S = 3 R of the claim's plane zc, and the depth each keeps on its two sides."""
-    return [p for p in planes_dev if abs(p["z"] - zc) <= 3.0 * R + pad], max(3.0 * R, Z_KEEP_R * R) + pad
+    return [p for p in planes_dev if abs(p["z"] - zc) <= 3.0 * R + pad], max(3.0 * R, zkeep_r * R) + pad
 
 
 def widest_z(planes_dev, zc, R, pad, zlo_dev, zhi_dev):
-    """the widest z range that main's B1 / B1' can keep for a claim on the plane zc, whatever its box: below, the deepest
+    """the widest z range that main's B1 / B1' can keep for a claim on the plane zc, whatever its box and its rung of the
+    depth ladder (the top rung); below, the deepest
     pocket that pockets() can find (POCKET_SEARCH_UM); devcut.shells' crop rests on it (P10BC-R22, the final box)."""
-    planes, zkeep = window_planes(planes_dev, zc, R, pad)
+    planes, zkeep = window_planes(planes_dev, zc, R, pad, recipe.DEPTH_LADDER_R[-1])
     zlo = max(zlo_dev, min(p["z"] for p in planes) - max(zkeep, POCKET_SEARCH_UM + 3.0 * R))
     return zlo, min(zhi_dev, max(p["z"] for p in planes) + zkeep)
 
 
-def main(dev_path, win_path, wid, outdir, pad, R):
+def main(dev_path, win_path, wid, outdir, pad, R, zkeep_r=recipe.DEPTH_LADDER_R[0]):
     dev = np.load(dev_path) if isinstance(dev_path, str) else dev_path  # a path, or the device read once (gates.DeviceIndex)
     X = dev["X"]
     planes_dev = json.loads(str(dev["planes_json"]))
@@ -485,9 +488,11 @@ def main(dev_path, win_path, wid, outdir, pad, R):
     # BUILDER RULE B1 (E6): the planes within D + S = 3 R of the claim's plane are in the window, and EVERY plane in it
     # keeps 3 R of its own substrate and of the space on its metal side (its edges need the same context as the claim's;
     # a 0.9-um slab of the other substrate is refused by the graded sweep, which needs beta h_(K-1) ~ 1.9 um beyond a step)
-    # B1': the depth kept is max(3 R, Z_KEEP = 10 R): the graded sweep rounds every band row's z range outward to its
+    # B1': the depth kept is max(3 R, Z_KEEP R) (ZKEEP_R: the build's rung of the depth ladder, P10BC-R85 (1)): the graded
+    # sweep rounds every band row's z range outward to its
     # coarser z levels (0.1 ... 5, 10, 20 um) and refuses a range that reaches the box face (5.7 um is too shallow for 8 rows)
-    planes, zkeep = window_planes(planes_dev, zc, R, pad)
+    planes, zkeep = window_planes(planes_dev, zc, R, pad, zkeep_r)
+    w["z_keep_R"] = zkeep_r   # the rung, into facts.json (devcut.build.window_at reads it)
     pk = pockets(dev, X, B, planes, spec)
     zlo = max(lo[2], min(p["z"] - max(zkeep, pk[p["z"]][0] + 3.0 * R if p["z"] in pk else 0.0) for p in planes))
     zhi = min(hi[2], max(p["z"] for p in planes) + zkeep)
@@ -645,7 +650,7 @@ def write(dev, X, w, wid, B, planes, out_planes, metal_union, pset, notes, spec,
         pset["LocalSizes"] = local
         thin["LocalSizes"] = local
     claim = np.array(w["claim_pts"])
-    facts = {"id": wid, "box": list(B.bounds), "z": [zlo, zhi], "claim_z": w["z"], "planes": [
+    facts = {"id": wid, "box": list(B.bounds), "z": [zlo, zhi], "z_keep_R": w["z_keep_R"], "claim_z": w["z"], "planes": [
         {"name": q["Name"], "z": q["SurfaceZ"], "facing": q["Facing"], "substrate": q["SubstrateThickness"],
          "polygons": len(q["Polygons"]), "metal_area": float(m.area), "narrowest": gaps[k]}
         for k, (q, m) in enumerate(zip(out_planes, metal_union))],

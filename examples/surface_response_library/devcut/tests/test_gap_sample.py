@@ -46,6 +46,8 @@ class GapCheckSample(unittest.TestCase):
         self.assertEqual(buildlist.gap_check_sample(g), {0, 8, 16, 13})
         g[13], g[8] = 0.3, 0.1                     # the narrowest already an eighth: nothing more
         self.assertEqual(buildlist.gap_check_sample(g), {0, 8, 16})
+        self.assertIn(16, buildlist.gap_check_sample([0.3] * 17))   # MINOR-5 (P10BC-R86): the stride's last block at
+        self.assertIn(8, buildlist.gap_check_sample([0.3] * 9))     # n = 1 mod 8 is kept
         self.assertEqual(buildlist.gap_check_sample([0.2, 0.1, 0.1]), {0, 1})   # a tie: the first in build order
         self.assertEqual(buildlist.gap_check_sample([]), set())
         self.assertEqual(len(buildlist.gap_check_sample([0.2] * 64)), 8)

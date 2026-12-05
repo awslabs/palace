@@ -38,7 +38,7 @@ configuration. This directory holds the Python package `devcut/`:
     0.25 R apart, on the cut's metal alone: the port clause is withdrawn, P10BC-R41) and the
     trigger of the `gapgrade` retry (the base numbers + rule B11, the window mesher's
     `gap_stations`), bounded by the class: every failed gate is G4 and every ray of a failing
-    plane lies in a gap of the class. A model of the class is flagged K 160 and, once built,
+    plane lies in a gap of the class. A model of the class, once built,
     carries the departure `D-jgap-1` in its build record. THE CLASS'S ONE RECIPE (NL-R12 to
     R15, amended by P10BC-R78): today's rows WITH RULE B11 ON AT EVERY LEVEL (the band's stations
     graded from the B8 zones: without it the B8 sizes do not bind inside the band at level r) and
@@ -65,8 +65,47 @@ configuration. This directory holds the Python package `devcut/`:
     mesh (the mesh's own wall, wound out of the domain), the conductor groups numbered by the
     schema page's rule G2 from the cut's metal (never from a label or a number), a lift for every
     group but the reference, K wall modes (a fixed start vector and sign: a rebuild repeats them),
-    CHECK and CHECK2, the K sentence with its inputs (ruling P10BC-R7; never a default), and the
+    CHECK and CHECK2, K = THE ONE MODE COUNT (`recipe.MODE_COUNT` 160 for every 3D model and
+    every section, its cause `MODE_COUNT_CAUSE` UNDECIDED: P10BC-R85 (3), P6-R54; the K sentence of
+    P10BC-R7 decides nothing), the inputs the wall reads (refused by name, never defaulted), and the
     page's refusals (an island, a wall component with no sheet contact: NOT-BUILT CONDUCTORS).
+  - THE RECIPE OF A 3D MODEL (P10BC-R85, ME-R41, decision 2535; `recipe.py`, version
+    `p10b-recipe-7`; a version-2 build `p10b-recipe-8`): THE DEPTH: every plane a model holds keeps 3 R + the pad beyond it (4.41 R
+    at R = 1.9 um, the model's lateral cut; was 10 R + the pad); where the graded sweep refuses
+    that depth (its box-face refusal) the model is meshed again at the next rung of the fixed
+    ladder `DEPTH_LADDER_R` (3.0 to 10.0 R by 0.5 R), the depth kept and the refused rungs in
+    build.json's `depth`, their count in the `table` step. THE WALL BOUND (the outcome: no wall
+    triangle edge along z above `WALL_DZ_MAX_R` = 1 R): every thick mesh's master z levels are
+    subdivided to at most the bound and, P10BC-R91, the graded sweep's WALL COLUMNS (the region
+    nodes on the box wall) take a z list within it while the interior columns keep their ladder
+    (the window mesher's keyword `z_interval_max_um`, off by default), and, P10BC-R92 and R93, the
+    join of a two-plane model gives each cavity wall strip a polyline on the gap midpoint at the
+    nodes of the side with more there (a tie: the lower; `strip_sides` in the join's record), keeps
+    that side's half and re-triangulates the other (devcut/join.py `half_strip`; only when the
+    bound is given); THE CAP LADDER (P10BC-R98, R100): the bound holds for BOTH extents of
+    every wall triangle, so every thick mesh's region plan size max is c_k x the bound
+    (c_k = 2^(-k/2), k = 1, 2, 3: `WALL_CAP_LADDER_K`, basis SEARCH; the window mesher's keyword
+    `region_size_max_um`), from k = 1, the next rung only when the gate's in-plane reading fails,
+    inside the depth ladder (build.json's `wall_cap`: the rung, the three extents per mesh, the
+    rungs refused; all refused: NOT-BUILT, MESH-GATE, cause WALL-EXTENT); the gate
+    `WALL-EXTENT` reads from every thick mesh both extents of every wall triangle (along z, and
+    the larger along x or y; lateral and top / bottom faces; above the bound, margin 1e-6
+    relative: the attempt fails by that word) and build.json's `sizes` carry the three extents
+    (z, axis_xy, any direction) and the failed readings. THE ONE MODE COUNT: 160 for every 3D model and every
+    section. Sections take the one count and NO count check (P10BC-R87 (a): twice the count sits
+    near the rank of a section's wall; no truncation indicator for sections). THE COUNT CHECK
+    (3D only; P10BC-R85 (4), R87): the step `countsample` over a chip's models in build order
+    samples the first BUILT model of each kind and every 64th built model; the configure step's
+    `--count-sample` gives a sampled model a second drive set at `COUNT_CHECK_K` = 320 modes
+    (`drive-countcheck/`, its traces `traces-countcheck/`) and the leg `thick-countcheck` on
+    level r's mesh, planned by ITS OWN ROW of the node table (`buildlist.COUNT_CHECK_ROW`:
+    80,000 B an unknown from one K-320 leg, PROVISIONAL) on ONE node, its class forced in the
+    build list's 19th column; a sampled model that does not fit is not solved at 320 (cause
+    SIZE, counted by the step). records/convergence.json `count_check`: per Type on the owned
+    slots the share of that leg's response-form trace in modes 160-319 and CHECK / CHECK2
+    served at 160 (the rows' prefix) and at 320, both from that leg; INFORMATION, NO BAR; a model
+    not sampled, too large, or whose leg did not end DONE carries the cause; the entry stored at
+    160 is unchanged. Without `--count-sample` no count check is made (the rebuild passes it).
   - `configure.py` (P10b-2): the Palace configuration of a model's legs (Order 4, MUMPS, the
     sources as PrescribedPotential, the owned-cell energies by ownership slot at EdgeDistances R)
     and its ownership file; the paths the run reads are inputs; its record lib/legs.json. The
@@ -89,6 +128,22 @@ configuration. This directory holds the Python package `devcut/`:
     meshed levels; a model refused before any mesh keeps the empty forms (named for the page). An
     entry of the junction-gap class carries the flag `JUNCTION-GAP` (page draft 7d, SCH-R53; every
     other entry `[]`): a reader of page 7c3 refuses it (FIELD-TYPE) until the readers hold 7d.
+  - `cellread.py`, `cellref.py` (item B2; page 7e's F8; design note v2 with its errata E1-E11):
+    A VERSION-2 BUILD (`configure --entry-version 2`; `recipe.ENTRY_VERSION` stays 1, the default,
+    whose configurations and entries are as before byte for byte) keys its corner-level legs
+    (`CELL_KEY_LEVELS` all | finest; never a gap check or count check leg) with
+    `Solver.Electrostatic.CellMatrix` on the leg's own ownership file (group 1, every owned
+    sub-slot); the entry then holds F8's arrays of ONE LEG, the finest stored level (E11): D, DC,
+    DX, DB (|DC at rule level 3 - at level 2|), VC, VM from the leg's cell-response-matrix.csv and
+    cell-volume.csv (m^3 x 1e18 = um^3, m x 1e6 = um; a section's area x 1 um), EC from the same
+    leg's domain matrix, and VR, MR, THE COMPUTED REFERENCE (`cellref`: the routine's cell from the
+    Signature rows with the film removed, on a lattice of the entry's box, stratified at its last
+    level); the stamp `cell`; the K record's box from the plan row (`problem.frame_M`, `frame_O`,
+    `K_box`: keys/problem3d under `--entry-version 2`); K_cause ONE-COUNT. The gate G-CELL (an owned
+    row within R of the box: no array, the surface responses kept); the writer prints the state the
+    page's R12 gives (D-READ, D-ABSENT, D-REFUSED <cause>), never a refusal of the entry. Recipe
+    `p10b-recipe-8`; a section `p10a-2.2.0`, the 2D key on straight sections only (a curved one stays
+    a version-1 entry, `sections2d.build.CELL_ON_CURVED`).
   - `buildlist.py` (P10b-2): the build list for the job driver (one row a leg, the estimate). A
     leg's NODES BY THE NODE TABLE (S-R6 (2), S-R8): its H1 unknowns at Order 4 from its thick
     mesh's counts (gate G8's `thick_counts`), the smallest n with N m(n) / n <= 3/4 of a node
@@ -126,7 +181,8 @@ THE STEPS (`python -m devcut.build_library <step> ...`; DIR the model directory)
 
     device    --mesh CHIP.msh2 --config CHIP.json --out DEVICE.npz       # once a chip
     mesh      --device DEVICE.npz --problem P.json --model DIR [--levels cr2]
-    configure --model DIR --problem P.json [--run-dir RUN] [--run-mesh-dir MESHDIR]
+    countsample DIR [DIR ...] --out SAMPLE.json [--node-table FILE]     # once a chip, after mesh
+    configure --model DIR --problem P.json [--run-dir RUN] [--run-mesh-dir MESHDIR] [--count-sample SAMPLE.json]
     traces    --model DIR
     plan      --model DIR --problem P.json --prefix NAME [--form NONE]
       (the job driver solves the legs of DIR/build-list.tsv and gives each its end word)
@@ -135,9 +191,15 @@ THE STEPS (`python -m devcut.build_library <step> ...`; DIR the model directory)
     table     DIR [DIR ...] [--out MODELS.tsv]
 
 `mesh`: the frame, the cut, the kinds, the mesh, the gates, the one retry, the levels. `configure`:
-the drive set (a lift a group but the reference, K wall modes, CHECK, CHECK2, the K sentence) and
-every passing leg's Palace configuration. `plan`: the build list (the driver's 17 columns) and the
-entry's name without its serial; one level is served as NONE, two or three by a form limit/ offers
+the drive set (a lift a group but the reference, the one count of wall modes, CHECK, CHECK2) and
+every passing leg's Palace configuration. `plan`: the build list (20 columns: the driver's 17 and,
+18th, the leg's H1 unknowns at its Order, which the run harness's class plan reads to give the leg
+its instance class; the layout column is the builder's own; the 19th, on a count check leg's row
+only (empty on the others), the class `r8g.48xlarge:1:192` it must run on, P10BC-R87 (c); the 20th,
+`sample` (P10BC-R102, R104 (1)), one word a row: `count` the count check's leg, `gap` the gap check's
+leg, `level3` every row of the third corner level's leg (`thick-r4`), `-` the corner levels r and
+r / 2; `order`, an element-order leg, on no
+row of a 3D build; the harness keeps a model with a row not `-` whole) and the entry's name without its serial; one level is served as NONE, two or three by a form limit/ offers
 (`--form`). `entry`: the entry writer (`devcut.entry`), one line `ENTRY <STORED|NOT-BUILT|
 REFUSED-EXISTS|REFUSED-INPUT> <name> <npz sha256|->`; the target is `<store>/<name>/b<NNNN>`.
 

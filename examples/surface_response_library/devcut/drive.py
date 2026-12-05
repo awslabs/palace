@@ -7,11 +7,12 @@ the mesher at every metal crossing (S1.61, read by wall_grading). THE GROUPS are
 page's rule G2 FROM THE METAL (group 0 the ground where the meshed metal holds it, else the own conductor; the others by their
 smallest metal vertex in the build frame), never from a label or a device number (P10BC-R32, R33). A LIFT for every group but
 group 0, K wall modes (zero on every contact, M-orthonormal; a fixed start vector and a fixed sign, so that a rebuild repeats
-them), CHECK and CHECK2 as exact combinations of every row (F4 as amended by SCH-R49: a lift weighed 0 or 1). The K SENTENCE with its inputs (P10BC-R7). What the
+them), CHECK and CHECK2 as exact combinations of every row (F4 as amended by SCH-R49: a lift weighed 0 or 1). K is THE ONE
+MODE COUNT (devcut.recipe.MODE_COUNT, its cause MODE_COUNT_CAUSE: P10BC-R85 (3)); the K sentence of S1.60 decides nothing. What the
 page refuses at the builder (cause CONDUCTORS): a group with no wall contact (L1, NO-CONTACT), a wall component with no sheet
-contact (SCH-R26 as amended by P10BC-R34: one sharing no group with the reference component is recorded), K's inputs
-unreadable, more basis rows than F4's 256 (CHECK-ROWS, SCH-R47), a stored K the wall cannot carry (K-RECORD, P10BC-R42:
-K is decided once by the product, the problem's record; the builder's own K sentence is its check and gives the larger)."""
+contact (SCH-R26 as amended by P10BC-R34: one sharing no group with the reference component is recorded), the drive set's
+inputs unreadable (K-INPUTS), more basis rows than F4's 256 (CHECK-ROWS, SCH-R47), a stored K the wall cannot carry
+(K-RECORD, P10BC-R42: the problem's record above the one count is the larger)."""
 import hashlib
 import json
 import os
@@ -21,15 +22,13 @@ import numpy as np
 import scipy.sparse as sp
 import scipy.sparse.csgraph as csgraph
 import scipy.sparse.linalg as spla
-import shapely
 
-from . import msh2
+from . import msh2, recipe
 
 WALL_NAMES = ("exterior_boundary", "substrate_backside")  # the window mesher's wall surfaces
 SHEET_TOL_UM = 1e-6       # F2: a contact within this of a sheet plane is a SHEET contact (1), any other a FAR-FACE one (2)
 START_SEED = 20261202     # the wall eigensolver's start vector: numpy's frozen RandomState stream (a rebuild repeats it)
-K_BASE, K_RAISED = 80, 160  # S1.60: the two mode counts of the ruled sentence
-OTHER_AREA_MIN_UM2 = 1e-6   # the K sentence's area test: other-plane metal of at least this in the box (a 1-nm x 1-um strip)
+GAP_READ_K = 80   # MINOR-11 (P10BC-R7): the drive record's eigen_gap_at_80 reads the wall operator's gap at mode 80
 CHECK_ROWS_MAX = 256  # F4's precondition (SCH-R47): both check sequences have period 256; a cut of more rows is CHECK-ROWS
 
 
@@ -210,43 +209,21 @@ def wall_grading(X, T, group, R):
     return {"far_um": far, "crossing_um": cross, "far_over_R": far / R, "graded": bool(far <= 4 * R and cross <= far / 4)}
 
 
-def k_sentence(dev, kinds, box, z0, zf, jgap):
-    """P10BC-R7 (S1.60 as amended): K = 160 where the cut is of the junction-gap class (P10c: two conductors of one plane
-    less than 0.25 R apart, P10BC-R4; no port is read, R41) OR metal of the other plane belonging to a
-    conductor NOT IN THE ENTRY'S OWN (the ground included; bump-joined grounds are one conductor) lies in the model's box
-    (an area test over the cut's device metal, whether or not it has an edge there); else 80. Never a default: inputs that
-    cannot be read (the class not read, a plane of the problem not the device's, no own conductor, no box) refuse
-    (K-INPUTS). Returns (K, K_cause, the inputs)."""
+def wall_inputs(dev, kinds, box, z0, zf):
+    """THE DRIVE SET'S INPUTS (recorded as k_inputs): the cut's OWN conductors (its kinds; one or two, P10BC-R33), the device's
+    planes and the model's box. Inputs that cannot be read refuse (K-INPUTS): no box, no own conductor, the problem's own
+    plane z0 or facing plane zf not a device plane, one plane named on a device of several. Since P10BC-R85 (3) K reads none
+    of them (the one count); the K sentence's own inputs (the junction-gap class, the other-plane area) are no longer read."""
     planes = [float(p["z"]) for p in json.loads(str(dev["planes_json"]))]
     own = sorted(int(c) for c, v in kinds.items() if v["kind"] == "OWN")
     on = lambda z: any(abs(z - p) <= SHEET_TOL_UM for p in planes)  # noqa: E731
-    why = ("the junction-gap class was not read" if jgap is None else "no box" if not box else "no own conductor" if not own
+    why = ("no box" if not box else "no own conductor" if not own
            else "the own plane z0 = %r is not a device plane %s" % (z0, planes) if not on(float(z0))
            else "the facing plane zf = %r is not a device plane %s" % (zf, planes) if zf is not None and not on(float(zf))
            else "the device has planes %s, the problem names one" % planes if zf is None and len(planes) > 1 else None)
     if why:
         raise Refused("K-INPUTS", why)
-    X, T, C = dev["X"], dev["metal_tri"], dev["metal_comp"]
-    zt = X[T][:, :, 2]
-    other = (np.ptp(zt, axis=1) < 1e-9) & (np.abs(zt[:, 0] - float(z0)) > SHEET_TOL_UM)
-    tri = shapely.polygons(X[T[other]][:, :, :2])
-    area = shapely.area(shapely.intersection(tri, shapely.box(*[float(v) for v in box])))
-    by = {}
-    for c, a in zip(C[other].tolist(), area.tolist()):
-        k = kinds[str(c)]["kind"]  # the cut kinds OWN from the metal under the own pieces (one or two, P10BC-R33)
-        by[k] = by.get(k, 0.0) + a
-    inputs = {"junction_gap": jgap, "other_plane_area_um2": by, "own": own, "planes_z": planes, "box": list(box)}
-    return k_of_inputs(inputs) + (inputs,)
-
-
-def k_of_inputs(inputs):
-    """THE K SENTENCE ON ITS RECORDED INPUTS (k_sentence's; the entry writer re-reads a drive set's K by it, P10BC-R54):
-    (K, K_cause) from the junction-gap class and the other-plane area of the ground and the OTHER conductors in the box."""
-    by = inputs["other_plane_area_um2"]
-    raised = {"JUNCTION-GAP": bool(inputs["junction_gap"]["class"]),
-              "OTHER-PLANE-METAL": by.get("GROUND", 0.0) + by.get("OTHER", 0.0) >= OTHER_AREA_MIN_UM2}
-    cause = "BOTH" if all(raised.values()) else next((k for k, v in raised.items() if v), "NONE")
-    return (K_RAISED if cause != "NONE" else K_BASE), cause
+    return {"own": own, "planes_z": planes, "box": list(box)}
 
 
 def k_stored(K, cause, P):
@@ -287,11 +264,10 @@ def wind(X, T, R):
 
 
 def cut_wall(mdir, tag, P):
-    """the K sentence, the canonical groups and the wound wall of a built cut MDIR (devcut.cut + devcut.build) on its thick
-    mesh TAG; P the model problem (z0, zf, R). Refused (a NOT-BUILT of cause CONDUCTORS) as the page says."""
+    """the one count (P10BC-R85 (3)), the drive set's inputs, the canonical groups and the wound wall of a built cut MDIR
+    (devcut.cut + devcut.build) on its thick mesh TAG; P the model problem (z0, zf, R). Refused (a NOT-BUILT of cause
+    CONDUCTORS) as the page says."""
     w = os.path.join(mdir, "mesh", "w0000")
-    with open(os.path.join(mdir, "build.json")) as f:
-        b = json.load(f)
     with open(os.path.join(mdir, "kinds.json")) as f:
         kinds = json.load(f)["conductors"]
     with open(os.path.join(w, "facts.json")) as f:
@@ -299,7 +275,8 @@ def cut_wall(mdir, tag, P):
     with open(os.path.join(w, "thick-%s.json" % tag)) as f:
         manifest = json.load(f)["attributes"]
     dev = dict(np.load(os.path.join(mdir, "device.npz")))
-    K, cause, kin = k_sentence(dev, kinds, facts.get("box"), P["z0"], P.get("zf"), b.get("junction_gap"))
+    K, cause = recipe.MODE_COUNT, recipe.MODE_COUNT_CAUSE   # P10BC-R85 (3): the one count, its one cause
+    kin = wall_inputs(dev, kinds, facts.get("box"), P["z0"], P.get("zf"))
     try:
         ground = int(dev["ground_comp"])
         metal = metal_attributes(manifest, ground, facts.get("ground_alias"))
@@ -347,15 +324,18 @@ def wall_sha256(X, T, group, sheet):
     return h.hexdigest()
 
 
-def make(mdir, tag, P, out=None):
+def make(mdir, tag, P, out=None, count_check=False):
     """THE DRIVE SET of the built cut MDIR on its thick mesh TAG (the r level's: every leg of the model reuses it): writes
     OUT (MDIR/drive)/basis.npz in the entry.npz form without a response (X, T, group, sheet, V, C: the trace tool's input)
     and drive.json (K and its inputs, the groups, the walls, the eigenvalues, the grading); returns the record. A cut the
-    page refuses raises Refused (NOT-BUILT, cause CONDUCTORS) and writes nothing."""
+    page refuses raises Refused (NOT-BUILT, cause CONDUCTORS) and writes nothing. COUNT_CHECK: the count check's drive set
+    (P10BC-R87) at recipe.COUNT_CHECK_K modes, never stored as an entry: F4's row precondition (an entry's) is not applied
+    (beyond 256 rows its check drives repeat their weights: named)."""
     out = out or os.path.join(mdir, "drive")
     c = cut_wall(mdir, tag, P)
     G, X, T, group = len(c["gmap"]), c["X"], c["T"], c["group"]
-    K, cause, check = k_stored(c["K"], c["K_cause"], P)   # the record's K when larger: the basis holds the stored K
+    K, cause, check = (recipe.COUNT_CHECK_K, recipe.COUNT_CHECK_CAUSE, None) if count_check else \
+        k_stored(c["K"], c["K_cause"], P)   # the record's K when larger: the basis holds the stored K
     zs = c["sheets_z"]  # P10BC-R34: every sheet plane of the cut, of both chips, from the cut's facts
     sheet = sheet_flags(X, group, zs)
     try:
@@ -364,7 +344,7 @@ def make(mdir, tag, P, out=None):
         r.computed = {"K": c["K"], "K_cause": c["K_cause"], "k_inputs": c["k_inputs"],
                       "box": {"lo": c["box"][0].tolist(), "hi": c["box"][1].tolist()}}
         raise
-    if G - 1 + K > CHECK_ROWS_MAX:                   # F4's precondition (SCH-R47): NOT-BUILT, chain 'drive:CHECK-ROWS'
+    if G - 1 + K > CHECK_ROWS_MAX and not count_check:   # F4's precondition (SCH-R47): NOT-BUILT, chain 'drive:CHECK-ROWS'
         r = Refused("CHECK-ROWS", "%d basis rows (G %d - 1 + K %d) above F4's %d" % (G - 1 + K, G, K, CHECK_ROWS_MAX))
         r.computed = {"K": c["K"], "K_cause": c["K_cause"], "k_inputs": c["k_inputs"],
                       "box": {"lo": c["box"][0].tolist(), "hi": c["box"][1].tolist()}}
@@ -380,7 +360,7 @@ def make(mdir, tag, P, out=None):
     V, lam = wall_basis(X, T, group, G, K)
     rows = ["lift-%03d" % k for k in range(1, G)] + ["mode-%03d" % j for j in range(K)]
     rec = {"tag": tag, "mesh_sha256": msh2.sha256_file(os.path.join(mdir, "mesh", "w0000", "thick-%s.msh2" % tag)),
-           "K": K, "K_cause": cause, "K_check": check, "k_inputs": c["k_inputs"], "eigen_gap_at_80": eigen_gap(lam, K_BASE),
+           "K": K, "K_cause": cause, "K_check": check, "k_inputs": c["k_inputs"], "eigen_gap_at_80": eigen_gap(lam, GAP_READ_K),
            "groups": groups_record(c, c["gmap"], c["metal"], X, group, sheet, float(P["z0"])), "walls": c["walls"], "rows": rows,
            "wall_vertices": int(len(X)), "wall_triangles": int(len(T)), "wall_sha256": wall_sha256(X, T, group, sheet),
            "triangles_turned": c["turned"],
