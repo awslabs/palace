@@ -553,7 +553,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     2.68 um and 1.9 um, unclipped; its Python twin `frame.k_box`, which the fixture's maker
     and the plan's tool call), its corners in the stated order, the one mode count (K
     160, cause UNDECIDED; `FileKCause`). The builders' recipes move to `p10b-recipe-9` and
-    `p10b-recipe-10` (the cut's frame). A shared synthetic fixture
+    `p10b-recipe-10` (the cut's frame; the frame's numbers and its domain now pinned with
+    them). The identification's exact units are compiled with contraction off (IntelLLVM
+    also with `-fp-model=precise`); a compiler with no known such option (other than GNU,
+    Clang, AppleClang and IntelLLVM) is refused at configuration. A shared synthetic fixture
     (`test/data/identificationv2/frame/`) is read bit for bit by the unit cases and the
     builder's Python test; the eight plane images give one box. `identv2::ProblemOf`, the 3D
     problem of a cut as package P5 hands it (note 3.3, 3.4; ruling P6-R81): its kept pieces
