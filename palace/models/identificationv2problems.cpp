@@ -33,7 +33,9 @@ constexpr double kEps = 0x1p-53;  // the unit round-off of binary64
 // in the differences (at most three products of two) has at most 24 terms and fits;
 // SegmentWithin's degree-4 sign may reach 1,280 terms and the clause's degree-8 signs more
 // than 10^4 (its domain caps a nonoverlapping expansion at 1,968), so those may pass the
-// capacity and take the heap. The longest measured on the chips' cover pairs: 42 terms.
+// capacity and take the heap. The longest measured on the chips' cover pairs: 42 terms; the
+// clause review's generated pairs reach 59 and a near-boundary SegmentWithin 71 (past 64:
+// the heap, exact). 64 IS passed: the heap form is a path that runs, not a guard.
 constexpr std::size_t kInlineTerms = 64;
 
 // The terms: in in_ while heap_ is empty, else all of them in heap_ (heap_.size() == n_).
@@ -48,27 +50,9 @@ public:
     CopyInline(o);
     o.Clear();
   }
-  Expansion &operator=(const Expansion &o)
-  {
-    if (this != &o)
-    {
-      n_ = o.n_;
-      heap_ = o.heap_;
-      CopyInline(o);
-    }
-    return *this;
-  }
-  Expansion &operator=(Expansion &&o) noexcept
-  {
-    if (this != &o)
-    {
-      n_ = o.n_;
-      heap_ = std::move(o.heap_);
-      CopyInline(o);
-      o.Clear();
-    }
-    return *this;
-  }
+  // Never assigned (MINORS-OWED 73): a result is built in place or returned.
+  Expansion &operator=(const Expansion &) = delete;
+  Expansion &operator=(Expansion &&) = delete;
 
   std::size_t size() const { return n_; }
   bool empty() const { return n_ == 0; }
@@ -2035,6 +2019,12 @@ T DotMinusTimes(double x0, double y0, double x1, double y1, double w, double z)
 {
   return (Lift<T>(x0) * Lift<T>(y0) + Lift<T>(x1) * Lift<T>(y1) - Lift<T>(w)) * Lift<T>(z);
 }
+// z (x0 y0 + x1 y1 - w): the same polynomial with the factor first.
+template <class T>
+T TimesDotMinus(double z, double x0, double y0, double x1, double y1, double w)
+{
+  return Lift<T>(z) * (Lift<T>(x0) * Lift<T>(y0) + Lift<T>(x1) * Lift<T>(y1) - Lift<T>(w));
+}
 }  // namespace
 
 FlaggedValue FlaggedDotMinusTimes(double x0, double y0, double x1, double y1, double w,
@@ -2047,6 +2037,18 @@ FlaggedValue FlaggedDotMinusTimes(double x0, double y0, double x1, double y1, do
 int ExactDotMinusTimesSign(double x0, double y0, double x1, double y1, double w, double z)
 {
   return ExactSign([&]<class T>() { return DotMinusTimes<T>(x0, y0, x1, y1, w, z); });
+}
+
+FlaggedValue FlaggedTimesDotMinus(double z, double x0, double y0, double x1, double y1,
+                                  double w)
+{
+  const Plain p = TimesDotMinus<Plain>(z, x0, y0, x1, y1, w);
+  return {p.v, p.exact};
+}
+
+int ExactTimesDotMinusSign(double z, double x0, double y0, double x1, double y1, double w)
+{
+  return ExactSign([&]<class T>() { return TimesDotMinus<T>(z, x0, y0, x1, y1, w); });
 }
 
 }  // namespace palace::identv2

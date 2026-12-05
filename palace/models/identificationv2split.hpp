@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 #include "models/identificationv2geometry.hpp"
+#include "models/identificationv2p3btypes.hpp"
 
 namespace palace::identv2::split
 {
@@ -22,9 +23,9 @@ namespace palace::identv2::split
 // arclength t (a claim's t0 / t1 are ClaimSet's t0_r / t1_r) and hands spans in P1's KEPT
 // arclength (the seam, note 7.1). Mesh units throughout; R is the matching radius in them.
 //
-// P3b's lists that P5 reads are held here in their RECORDED FORM: field for field as P3b's
-// note version 3 with its errata names and types them (note 3.4, 3.6), in this namespace so
-// that nothing clashes with P3b's own types when they reach main (the lane's NOTES W1).
+// P3b's lists that P5 reads are P3b's own types (identificationv2p3btypes.hpp), named in
+// this namespace by using-declarations (commit 6; the recorded form of commits 1-5 was
+// equal field for field: the lane's NOTES W1). The box query keeps P5's form (Q18).
 //
 
 using Point2 = std::array<double, 2>;
@@ -55,115 +56,29 @@ struct SplitParams
 };
 SplitParams MakeSplitParams(double R, double X);
 
-// LIST Reason (P3b 12.3): bit indices of ClaimSet.reasons.
-enum ReasonBit : std::uint8_t
-{
-  kReasonMetal3D = 0,
-  kReasonCut = 1,
-  kReasonBent = 2,
-  kReasonCurved = 3,
-  kReasonOblique = 4,
-  kReasonTaper = 5,
-  kReasonFace = 6,
-  kReasonTurnNeighbour = 7
-};
-// ClaimSet.flags (P3b 12.3; E10): bit 0 S_TAPER, bit 1 TAPER_NB, bit 2 TRUNC_COND.
-inline constexpr std::uint8_t kClaimSTaper = 1, kClaimTaperNb = 2, kClaimTruncCond = 4;
-
-// LIST ClaimSet (P3b 12.3): one row a claim, sorted by (chain, t0_k); a claim's id is its
-// row. A TRUNC_COND claim is non-section (P3b 7.4).
-struct ClaimSet
-{
-  std::vector<std::int32_t> chain;
-  std::vector<double> t0_k,
-      t1_k;  // kept-polyline arclength; a loop claim may have t0_k < 0
-  std::vector<double> t0_r, t1_r;  // P2's reading arclength (P5's computation)
-  std::vector<std::uint8_t> section;
-  std::vector<std::uint16_t> reasons;
-  std::vector<std::int8_t> first;
-  std::vector<std::uint8_t> flags;
-};
-
-// LIST DeviceConductors (P3b 12.4): the connected metal, ids 0..n-1 in name order,
-// partition labels only; -1 none (never OWN, W1 or a JGAP side), -2 TWO-PIECES (a welded
-// node).
-inline constexpr std::int32_t kConductorNone = -1, kConductorTwoPieces = -2;
-struct DeviceConductors
-{
-  std::vector<std::int32_t> conductor_of_triangle;
-  std::vector<std::int32_t> conductor_of_subedge;
-  std::vector<std::int32_t> conductor_of_node;
-  std::vector<std::int32_t> conductor_of_piece;
-  std::int32_t n_conductors = 0;
-  std::vector<Point3> name;
-  std::vector<std::uint8_t> alone;
-};
-
-// LIST KeptDevice (P3b 12.6): per kept triangle (S2's order) its outer class (decision
-// 2494) and P3-R1's layer id (-1 a tilted triangle).
-inline constexpr std::uint8_t kOuterNone = 0, kOuterConductor = 1, kOuterOpen = 2,
-                              kOuterOther = 3;
-struct KeptDevice
-{
-  std::vector<std::uint8_t> outer_class;
-  std::vector<std::int32_t> layer;
-};
-
-// LIST ItemSet (P3b 12.7 with erratum E9): the items of K1 that X2's domain test reads.
-enum ItemKind : std::uint8_t
-{
-  kItemLine = 0,
-  kItemBent = 1,
-  kItemEnd = 2,
-  kItemC = 3,
-  kItemF = 4,
-  kItemW = 5,
-  kItemDiel = 6,
-  kItemTrunc = 7,
-  kItemMFace = 8,
-  kItemDFace = 9
-};
-inline constexpr std::uint8_t kItemSideUnread = 1;  // ItemSet.flags bit 0 (E9)
-struct ItemSet
-{
-  std::vector<std::uint8_t> kind;
-  std::vector<Point3> seg_a, seg_b;
-  std::vector<std::int32_t> seg_item;
-  std::vector<std::array<double, 9>> tri;
-  std::vector<std::int32_t> tri_item;
-  std::vector<Point3> plane_p0,
-      plane_n;  // NaN for an edge item; no meaning in a flagged sign
-  std::vector<std::uint8_t> outer_class;
-  std::vector<std::uint8_t> flags;
-};
-
-// LIST SectionHomes (P3b 12.8): handed to P5 only; copied bit for bit into the owner list.
-struct SectionHomes
-{
-  std::vector<std::int64_t> span_off;
-  std::vector<std::int32_t> span_chain;
-  std::vector<double> span_xi0, span_xi1;
-  std::vector<std::int64_t> claim_off;
-  std::vector<std::int32_t> claim;
-  std::vector<std::uint8_t> flags;
-  std::vector<std::int64_t> entry_off;
-  std::vector<std::array<std::int32_t, 8>> entry;
-  std::vector<std::int64_t> band_off;
-  std::vector<std::array<std::int32_t, 3>> band;
-  std::vector<std::uint8_t> varying;
-  std::vector<std::int64_t> facing_off;
-  std::vector<std::int32_t> facing;
-};
+// P3b's LISTS AS P3b TYPES THEM (identificationv2p3btypes.hpp; commit 6 replaces the
+// recorded form of commits 1-5, equal field for field: the lane's NOTES W1): LIST Reason,
+// ClaimSet with its flags (bits 3-4 STATION-CHECK and OPEN-FACE: erratum E17 of P3b's
+// note), DeviceConductors, KeptDevice, ItemSet, SectionHomes.
+using identv2::ClaimSet, identv2::DeviceConductors, identv2::ItemKind, identv2::ItemSet,
+    identv2::KeptDevice, identv2::ReasonBit, identv2::SectionHomes;
+using enum identv2::ReasonBit;
+using enum identv2::ItemKind;
+using identv2::kClaimOpenFace, identv2::kClaimStationCheck, identv2::kClaimSTaper,
+    identv2::kClaimTaperNb, identv2::kClaimTruncCond, identv2::kConductorNone,
+    identv2::kConductorTwoPieces, identv2::kItemSideUnread, identv2::kOuterConductor,
+    identv2::kOuterNone, identv2::kOuterOpen, identv2::kOuterOther;
 
 // LIST MetalInBox (P3b 12.5; P5-R18): THE ONE QUERY of the metal in a closed plan box on
 // given layers (-1 the tilted walls). P5 builds no index: every search of P5's is one call
-// of the query it is handed (P3b's from commit 6; a test-only linear scan before, note 18
-// (l)).
+// of the query it is handed (in Palace the stage's SplitMetalInBox over P3b's one index;
+// in the array tests a test-only linear scan, note 18 (l)). P5's own form: P3b's answer
+// and, asked by a z range, Q18's outer triangles (P5-R33 (C1): the stage forms them).
 struct MetalInBoxQuery
 {
   double x0 = 0.0, x1 = 0.0, y0 = 0.0, y1 = 0.0;
   std::vector<std::int32_t> layers;
-  // Q18 (owed by P3b, P5-R23 (5)): when set, the query also returns the OUTER triangles
+  // Q18: when set, the query also returns the OUTER triangles
   // (KeptDevice.outer_class not 0) meeting the 3D box [x0, x1] x [y0, y1] x [z_lo, z_hi],
   // on every layer and the tilted walls (NaN: not asked).
   double z_lo = std::numeric_limits<double>::quiet_NaN(),
@@ -245,8 +160,14 @@ inline constexpr std::uint8_t kTierSectionHome = 1, kTierCornerMember = 2, kTier
                               kTierContent = 4, kTierRawTruncCond = 5;
 // OwnerList.flags: bits 0 S_TAPER and 1 TAPER_NB (T1 only, SectionHomes.flags bit for bit);
 // bit 2 WHOLE_LOOP on every tier (the owner's span is its whole closed chain; then span_xi0
-// = span_xi1 = the canonical start, and no reader takes a meaning from their equality).
-inline constexpr std::uint8_t kOwnerWholeLoop = 4;
+// = span_xi1 = the canonical start, and no reader takes a meaning from their equality);
+// bits 3 STATION_CHECK and 4 OPEN_FACE on every tier (P5-R32 (1), P5-R33 (C2); erratum E2):
+// the union of ClaimSet.flags bits 3-4 over the claims the owner holds (T1 the home's, T2
+// its stretch's, T3-T5 its provenance): AN OWNER WITH BIT 3 IS RAW AS A WHOLE (never
+// served, by stations or by a model); its tier and spans are unchanged.
+inline constexpr std::uint8_t kOwnerWholeLoop = 4, kOwnerStationCheck = 8,
+                              kOwnerOpenFace = 16;
+static_assert(kOwnerStationCheck == kClaimStationCheck && kOwnerOpenFace == kClaimOpenFace);
 struct OwnerList
 {
   std::vector<std::uint8_t> tier;
@@ -550,11 +471,14 @@ SplitOutcome Split(const ClaimSet &claims, const std::vector<SplitChain> &chains
 std::vector<double> KeptArclength(const SplitChain &chain);
 double KeptOfReading(const SplitChain &chain, const std::vector<double> &xi, double t);
 
-// C10 (note 3.4, 10): the smallest reason bit of the union of the reason sets of the claims
-// whose (t0_r, t1_r) meets a span's open interval (on a loop shifted by -L, 0 and L) [B13
-// tiers.py:101-128]; -1 none. held (when given) receives those claims, increasing.
+// C10 (note 3.4, 10) on THE CLAIMS THE SPANS HOLD (P5-R34, P5's erratum E3): a claim is
+// held when the spans cover more than tau_id of it (per span in span order, per loop turn
+// k = -1, 0, 1: max(min(t1_r + kL, hi) - max(t0_r + kL, lo), 0), summed), a claim no
+// longer than tau_id when a span holds its midpoint in [lo, hi); touching at a point is
+// never holding. Returns the smallest reason bit of the union of their reason sets, -1
+// none [B13 tiers.py:101-128]; held (when given) receives them, increasing.
 std::int8_t SpansReason(const std::vector<SplitPiece> &spans, const ClaimSet &claims,
-                        const std::vector<SplitChain> &chains,
+                        const std::vector<SplitChain> &chains, double tau_id,
                         std::vector<std::int32_t> *held = nullptr);
 
 // THE ONE OWNER LIST (note 7.1; P5-R14, R22, R23 (1), (4), (8), R27, R28) and the row of
@@ -566,8 +490,10 @@ std::int8_t SpansReason(const std::vector<SplitPiece> &spans, const ClaimSet &cl
 // claim that wraps the canonical start, the t1_k of the claim before it); only an end
 // inside a claim is converted, by KeptOfReading. Spans of one owner meeting on one chain
 // are one span; a span holding its whole loop is xi0 = xi1 = 0 with WHOLE_LOOP (E1; on a T1
-// row: xi0 == xi1). prov: T1 the home's claims, T2 P3's member id, T3 / T4 the claims
-// meeting its spans, T5 its run's claims; reason: C10 (-1 on T1).
+// row: xi0 == xi1). prov: T1 the home's claims, T2 P3's member id, T3 / T4 the claims its
+// spans hold (SpansReason, tau_id), T5 its run's claims; reason: C10 (-1 on T1); flags bits
+// 3-4 the union of the held claims' STATION-CHECK / OPEN-FACE bits (P5-R33 (C2); T2: its
+// stretches').
 struct SplitOwners
 {
   OwnerList list;
@@ -577,7 +503,8 @@ struct SplitOwners
   std::vector<std::int64_t> trunc_row;  // per StretchSet.trunc_runs entry
 };
 SplitOwners MakeOwnerList(const SplitOutcome &split, const ClaimSet &claims,
-                          const SectionHomes &homes, const std::vector<SplitChain> &chains);
+                          const SectionHomes &homes, const std::vector<SplitChain> &chains,
+                          double tau_id);
 
 // THE INPUTS OF A CUT (note 3.6 (b), (c), (g)): P3b's conductors and outer classes, S2's
 // triangles read in place (EdgeClassification.triangle and node), the layers' z, the query.

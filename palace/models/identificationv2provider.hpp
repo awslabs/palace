@@ -305,7 +305,9 @@ ProviderMap BuildProviderMap(const Guard &guard, const ChainReading &reading,
 // band of g_strong or g_merge; _free_sources(res, p) [PRh:579-606] (sites prov:556-572):
 // the S-CONC and S-VTX sources outside every cluster's owned extent (um);
 // _appear_bands(res, lo, hi, p) [PRi:660-680] (site prov:581:7; VERSION 3, AP: the runs an
-// exact union of the sources' reaches): where a member may appear in another mesh.
+// exact union of the sources' reaches): where a member may appear in another mesh, with the
+// chain's free sources in `held` (made by the chain's first call that reaches them, read by
+// the later ones: package S-B).
 bool MergeGap(const Guard &guard, double g, const StatementDefaults &p);
 struct FreeSources
 {
@@ -314,7 +316,8 @@ struct FreeSources
 FreeSources FreeSourcesOf(const Guard &guard, const ChainReading &reading);
 std::vector<std::array<double, 2>> AppearBands(const Guard &guard,
                                                const ChainReading &reading, double lo,
-                                               double hi, const ArmTable &table);
+                                               double hi, const ArmTable &table,
+                                               std::optional<FreeSources> &held);
 
 // _pos_tan(res, q) [PRh:127-137] (site prov:117:16): the polyline's position (rows x, y)
 // and unit tangent at the arclengths q.

@@ -433,13 +433,26 @@ std::vector<std::array<double, 2>> AppearRuns(const ChainReading &reading,
 
 std::vector<std::array<double, 2>> AppearBands(const Guard &guard,
                                                const ChainReading &reading, double lo,
-                                               double hi, const ArmTable &table)
+                                               double hi, const ArmTable &table,
+                                               std::optional<FreeSources> &held)
 {
   if (guard.Cmp(S::kprov_581_7, hi - lo, CmpOp::kLe, 1e-9, 0.0, 1e-9))
   {
     return {};
   }
-  const auto runs = AppearRuns(reading, FreeSourcesOf(guard, reading), lo, hi);
+  // The free sources are the chain's (FreeSourcesOf reads the guard and the reading only):
+  // made at the chain's first call that reaches them into `held` and read by every later
+  // one (package S-B); a recording sink (tests only) is shown the pinned file's one
+  // _free_sources a stretch [PRi:667], made again and dropped.
+  if (!held)
+  {
+    held = FreeSourcesOf(guard, reading);
+  }
+  else if (guard.Sink())
+  {
+    FreeSourcesOf(guard, reading);
+  }
+  const auto runs = AppearRuns(reading, *held, lo, hi);
   double reach = table.classes.front().arm;  // max(v[3] for v in p['arms'].values())
   for (const auto &c : table.classes)
   {
@@ -662,6 +675,7 @@ void MapStretches(const Guard &guard, const ChainReading &reading, const ArmTabl
   {
     ext.push_back({cl.a, cl.b});
   }
+  std::optional<FreeSources> held;  // the chain's free sources, from its first stretch
   for (const auto &[lo, hi] : calls.section_stretches(guard, ext, T, closed))
   {
     const auto kl = Neighbour(guard, reading, pm.unrolled, lo, true);
@@ -693,7 +707,7 @@ void MapStretches(const Guard &guard, const ChainReading &reading, const ArmTabl
     {
       pm.pb.push_back({lo, hi}), pm.pb_src.push_back("merge-stretch");
     }
-    for (const auto &band : AppearBands(guard, reading, lo, hi, table))
+    for (const auto &band : AppearBands(guard, reading, lo, hi, table, held))
     {
       pm.pb.push_back(band), pm.pb_src.push_back("appear");
     }

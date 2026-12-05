@@ -364,6 +364,11 @@ struct FlaggedValue
 FlaggedValue FlaggedDotMinusTimes(double x0, double y0, double x1, double y1, double w,
                                   double z);
 int ExactDotMinusTimesSign(double x0, double y0, double x1, double y1, double w, double z);
+// The same with the factor first, z (x0 y0 + x1 y1 - w): its last product's second operand
+// is the one that may be inexact (MINORS-OWED 74).
+FlaggedValue FlaggedTimesDotMinus(double z, double x0, double y0, double x1, double y1,
+                                  double w);
+int ExactTimesDotMinusSign(double z, double x0, double y0, double x1, double y1, double w);
 
 }  // namespace palace::identv2
 

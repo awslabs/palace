@@ -50,6 +50,14 @@ class UnionError(RuntimeError):
     """NOT-BUILT, cause UNION (B14): a union that does not hold its pieces, plainly and on the UNION_GRID_UM grid."""
 
 
+class CutGeometryError(RuntimeError):
+    """NOT-BUILT, cause CUT-GEOMETRY (P10BC-R118 (4)): the geometry library raised inside the window or corner cut (main);
+    the build record keeps the exception's first line. The metal is never repaired (no buffer(0), no make_valid)."""
+
+    def __init__(self, error):
+        super().__init__("CUT-GEOMETRY: %s: %s" % (type(error).__name__, (str(error).splitlines() or [""])[0]))
+
+
 def union_holds(u, pieces, total):
     """B14's reading of a union u of pieces whose areas sum to total: every piece covered but for a band of F1's SNAP_UM
     along its own boundary (a piece thinner than the coordinate quantum is below the cut's precision), and u no larger

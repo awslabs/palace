@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <fstream>
 #include <map>
+#include <memory>
 #include <string>
 #include <fmt/format.h>
 #include <nlohmann/json.hpp>
@@ -16,6 +17,7 @@
 #include "models/identificationv2fold.hpp"
 #include "models/identificationv2mesh.hpp"
 #include "models/identificationv2provider.hpp"
+#include "models/identificationv2splitstage.hpp"
 #include "models/identificationv2statement.hpp"
 #include "models/surfaceresponseidentification.hpp"
 #include "utils/communication.hpp"
@@ -284,12 +286,14 @@ void StopAfterEdgeStage(MPI_Comm comm, const IoData &iodata,
 // exception of the stage or its dump is a named stop too, P3's files not merged
 // (MINORS-OWED 27), among them a table form that no branch of the pinned statement serves,
 // once reached (TABLE-UNSUPPORTED by its name, R19I-R31 Q5). extent_um: P3's layer
-// extents, for package P3b's stage.
+// extents, for package P3b's stage; held: the stage's result, kept by the caller (package
+// P5's stage reads it).
 std::string ProviderStageOnRoot(MPI_Comm comm, const StatementStageResult &statement,
                                 const EdgeClassification &c, const ChainSet &chains,
                                 std::span<const StatementDumpPoints> points,
                                 std::map<std::string, std::string> &files,
-                                std::vector<std::array<double, 2>> &extent_um)
+                                std::vector<std::array<double, 2>> &extent_um,
+                                ProviderStageResult &held)
 {
   const ArmTable *table = nullptr;
   try
@@ -317,7 +321,8 @@ std::string ProviderStageOnRoot(MPI_Comm comm, const StatementStageResult &state
                    LayerLine(provider.layers), ProviderStageLine(provider));
         auto dump = ProviderDumpFiles(provider, statement.X, *table);
         files.merge(dump);
-        extent_um = std::move(provider.layers.extent);
+        extent_um = provider.layers.extent;
+        held = std::move(provider);
       });
 }
 
@@ -466,16 +471,28 @@ void RouteIdentification(
     files.merge(StatementDumpFiles(statement_dump, folds, fold_perimeter));
     AddStatementStageKeys(files.at("stage.json"), statement, cost, folds, fold_perimeter);
     std::vector<std::array<double, 2>> extent_um;
+    ProviderStageResult provider;
     table_stop = ProviderStageOnRoot(comm, statement, stage.classification, chains, points,
-                                     files, extent_um);
+                                     files, extent_um, provider);
     // PACKAGE P3b (design note 13; commit 7): on the root after P3's map, on the pass's
     // classification (after the folds) and chains; P1's gather released after it.
     std::string lines;
+    auto device = std::make_unique<DeviceStageResult>();
     if (table_stop.empty())
     {
-      table_stop = DeviceStageOnRoot(iodata, stage, chains, statement, extent_um, files,
-                                     station_files, lines);
+      table_stop = DeviceStageOnRoot(iodata, stage, chains, statement, extent_um, *device,
+                                     files, station_files, lines);
     }
+    // PACKAGE P5 (its design note 2.1, 14 commit 6): on the root after P3b's stage, from
+    // P3's and P3b's results; its files and line beside theirs. Nothing is served by it.
+    if (table_stop.empty())
+    {
+      std::string split_lines;
+      table_stop = SplitStageOnRoot(iodata, stage, chains, statement, provider, *device,
+                                    files, split_lines);
+      lines += split_lines;
+    }
+    device.reset();
     stage.gathered = BoundaryTriangles();
     Mpi::Print(comm, "{}", lines);
   }

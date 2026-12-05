@@ -14,6 +14,9 @@ wall between contacts: the 1D discrete harmonic extension; its metal held at 1 V
 MODES (the smoothest P1 modes, zero on every contact, M-orthonormal).
 """
 
+import hashlib
+import os
+
 import numpy as np
 import scipy.linalg as sla
 
@@ -230,6 +233,32 @@ def write_trace(path, kn, values, place=None):
         f.write("x,y,z,V\n")
         for (x, y), v in zip(xy, values):
             f.write("%.16e,%.16e,0.0,%.16e\n" % (x, y, v))
+
+
+TRACE_MANIFEST = "trace-manifest.tsv"  # B4: the proof's manifest of a section's traces
+
+
+def write_trace_manifest(tdir, names):
+    """B4: {file: sha256} of the named traces of tdir, written as tdir/TRACE_MANIFEST (the
+    line 'file<TAB>sha256', then one line a file in name order): the build's own (the model's
+    traces, no device drive) and the trace tool's re-made ones, byte for byte alike."""
+    man = {}
+    for name in sorted(names):
+        with open(os.path.join(tdir, name), "rb") as f:
+            man[name] = hashlib.sha256(f.read()).hexdigest()
+    with open(os.path.join(tdir, TRACE_MANIFEST), "w") as f:
+        f.write("file\tsha256\n" + "".join("%s\t%s\n" % kv for kv in man.items()))
+    return man
+
+
+def read_trace_manifest(tdir):
+    """{file: sha256} of tdir/TRACE_MANIFEST; a file of another form is a ValueError."""
+    with open(os.path.join(tdir, TRACE_MANIFEST)) as f:
+        lines = f.read().split("\n")
+    rows = [line.split("\t") for line in lines[1:-1]]
+    if lines[0] != "file\tsha256" or lines[-1] != "" or any(len(r) != 2 for r in rows):
+        raise ValueError("TRACE-MANIFEST: %s is not of the manifest's form" % TRACE_MANIFEST)
+    return dict(rows)
 
 
 def trace_of(kn, lift, Z, a):

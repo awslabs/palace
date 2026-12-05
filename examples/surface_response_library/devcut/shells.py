@@ -7,15 +7,13 @@ device element holding it, across element faces that carry no PEC triangle, ENDS
 FINAL box and z, enlarged on every side by their largest half-width) without reaching a non-PEC boundary face of the
 device or a second conductor (its PEC faces are one connected set). The flood's visited set is the element's COMPONENT:
 the cut (closed_shells) writes the components that are closed and of one conductor, with their extents; the gate
-(exempt) decides on the final box, which the window makes after the cut. PEC = the device's metal (rule C1: PEC, Ground,
-Terminal and the Ls sheets that the library serves by PEC models) and its bump faces."""
-from collections import defaultdict, deque
-
+(exempt) decides on the final box, which the window makes after the cut. PEC = the device's metal (device.device_metal's
+chain metal: the product's one table, P10BC-R118) and its bump faces."""
 import numpy as np
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 
-from . import localdev
+from . import device, localdev
 
 FACES = np.array([[0, 1, 2], [0, 1, 3], [0, 2, 3], [1, 2, 3]])
 INSIDE_TOL_UM = 1e-9  # the flood's inside test: an element lies inside the region within this
@@ -34,20 +32,9 @@ def search_region(box, z):
 
 
 def one_connected(faces):
-    """whether a non-empty set of triangles (vertex triples) is one set connected through shared vertices."""
-    by_v = defaultdict(list)
-    faces = [tuple(f) for f in faces]
-    for n, f in enumerate(faces):
-        for v in f:
-            by_v[v].append(n)
-    seen, q = {0}, deque([0])
-    while q:
-        for v in faces[q.popleft()]:
-            for m in by_v[v]:
-                if m not in seen:
-                    seen.add(m)
-                    q.append(m)
-    return len(seen) == len(faces)
+    """whether a non-empty set of triangles (vertex triples) is ONE conductor's piece by the builders' one rule of a
+    conductor's identity (device.components: shared edges, P10BC-R118): faces meeting at a vertex only are two."""
+    return len(np.unique(device.components(np.asarray([tuple(f) for f in faces], np.int64)))) == 1
 
 
 def components(X, T, metal_tri, bump_tri):

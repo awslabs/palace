@@ -486,6 +486,23 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     factor is an exact 0): a flagged value is the exact value and gives the sign; otherwise
     the expansions decide as before (the unit case: a product inexact by one unit in the
     last place is never flagged; a million seeded draws, every flagged value exact).
+  - IDENTIFICATION v2, THE DEVICE STAGE MADE CHEAPER (package S-B of the speed-ups; rulings
+    SP-R2, SP-R5; no decision changes: the dumps of the twins and the two chips are the same
+    bytes but the seconds and memory): the section claims' band contents are read once
+    (`RunSectionTest`; the stage's second, identical read is removed); the provider map's
+    free sources once per chain (`MapStretches` holds them; a recording sink still sees one
+    call per stretch); the station files' SHA-256 (every array's, the mesh's, the
+    identification digest) by the CPU's SHA-2 instructions where a GCC build for
+    little-endian aarch64 Linux runs on a CPU that has them, else by `palace::Sha256Hex`;
+    the choice is the CPU's capability only (`identificationv2sha256.cpp`; the same digest
+    at every length 0 to 4,096 from 16 starts). The owed minors of these files: a station
+    check finding that names no row (a size, a CSR's offsets, the n_cells sum) or rows that
+    hold no claim (a claim below 0 or not an id, a sub-stretch row with no station) flags
+    every claim STATION-CHECK and says so in the stage's line; a narrow width's d_min that
+    is not finite is a named stop; `check_stations.py` refuses flags and findings that
+    disagree (two plants under `--plant`); the expansions' margin: the
+    chips' cover pairs reach 42 of the 64 inline terms, the clause review's generated pairs
+    59 and a near-boundary `SegmentWithin` 71 (past 64: the heap, exact).
   - IDENTIFICATION v2, PACKAGE P6, THE 3D PLAN OF A LIBRARY BUILD IN PYTHON (the Python
     half of commit a3; rulings P6-R48, R49; Python only, no compiled file: every output is
     unchanged): `examples/surface_response_library/keys/problem3d.py` reads the preflight's
@@ -608,6 +625,21 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     start; the conversion refuses a position outside its chain; the cut problem holds the
     factor to um, set at the seam. No output, key,
     schema or value changes with the switch on or off.
+  - IDENTIFICATION v2, PACKAGE P5, THE SPLIT STAGE AT THE SEAM (commit 6; rulings P5-R32,
+    R33; switch on only): after P3b's device stage, on the root, from P1's chains, P2's
+    reading, P3's map and layers and P3b's lists (now P3b's own types), the split, THE ONE
+    OWNER LIST and the cut problems of every window and corner member
+    (`identificationv2splitstage.cpp`); one summary line and, in the pass's directory, the
+    owner list, the cut problems and a manifest (`split.json`), its seconds in `stage.json`.
+    An owner holding a claim of P3b's station check carries the bits STATION_CHECK /
+    OPEN_FACE and is RAW as a whole (counted with its length beyond the flagged claims). A
+    count formed in double out of its type is a named stop of every process. Nothing is
+    served by the stage yet; with the switch off no line of it runs.
+  - IDENTIFICATION v2, PACKAGE P5, THE CLAIMS AN OWNER HOLDS (ruling P5-R34; switch on
+    only): a claim is held by a window when its spans cover more of it than the
+    identification's resolution (a claim no longer than that by the span holding its
+    midpoint); a window that only touches a claim at a loop's start no longer holds it, so
+    a flagged claim there leaves no neighbour raw. The reason of every owner is unchanged.
   - IDENTIFICATION v2, PACKAGE P4 (the owner of a point and the integration over owner
     cells; in progress; decision 2516; design note version 7, rulings P4-R1..R32): THE ARRAY
     CORE (`palace/models/identificationv2ownercells.hpp` / `.cpp`, standard C++ only,
@@ -1125,12 +1157,41 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     step was refused with cause `CHECK-SAMPLE-MESH`; the section writer checks its arrays before it
     writes `entry.npz` (a missing cell array: `MEMBER-MISSING`). No Palace code or output changes.
 
+  - ONE DEFINITION OF THE DEVICE'S METAL IN THE PRODUCT AND THE BUILDERS (P10BC-R118): the device-cut
+    builder reads a device's metal by the product's one table (`devcut.device.boundary_materials`):
+    `PrescribedPotential` is metal; `Conductivity`, an `Impedance` that is not an Ls sheet and
+    `RationalImpedance` are refused by name, and a `Superconductor` or `FluxLoop` listing alone as the
+    product refuses it (a face on the mesh's box is no metal and no stop); `WavePortPEC` is not metal.
+    The exterior is a set of faces on the box and a conductor is a connected metal piece, the exterior
+    included (`devcut.device.components`, also for a closed shell's one conductor). A test reads every
+    case of `test/data/identificationv2/metal/`. A window or corner cut whose geometry library raises is
+    NOT-BUILT with the cause `CUT-GEOMETRY` and the exception's first line; the metal is never repaired.
+    No Palace code or output changes.
+
   - THE BUILD LIST'S 20th COLUMN `sample` (P10BC-R102, R104 (1)): one word a leg row of the device-cut
     builder's build list, read by the run harness (a model with a row not `-` keeps its full records
     whole): `count` the count check's leg, `gap` the gap check's leg, `level3` every row of the third
     corner level's leg (`thick-r4`), `-` the corner levels r and r / 2 of the stored limit; `order` (an
     element-order leg) on no row of a 3D build. Column 19 is written empty on the rows that force no class; columns
     1 to 19 keep their content. No Palace code or output changes.
+
+  - THE SECTIONS BUILDER AT SCALE (design sec-scale 3, B1-B7; ruling SS-R5 (2)): `python -m
+    sections2d.buildlist` writes the sections' build list (one row a plan representative in rank
+    order, 17 columns, `sample` `-` on every row, the SMPs beside it) from the plan file that
+    `python -m sections2d.planfile` writes from a chip's station file and record (ruling P10S-R3:
+    the fold, one `plan.plan` call; the list's OK line names it by its sha256); `python -m
+    sections2d.node_build ROW.json` claims, builds, writes and releases one row, safe side by side
+    on one store, its last line `ENTRY <word> ...` and return code 0 | 1 | 2 | 3; a run in which
+    Palace never wrote its record, whatever the launcher's return code, is the vehicle's cause
+    LAUNCH (status NOT-RUN, never stored; ruling P10S-R4); the
+    build's trace manifest is carried in the entry's proof and the trace tool (`python -m
+    sections2d.store traces`) places a curved section as built (before: 0 of 162 curved traces
+    equal); the build record names the image, the launch form and the CPU part;
+    `sections2d.equality` compares two builds across hosts; the writer names an R9 refusal that
+    the inputs' written digits cannot decide `CHECK-FLOOR` (rulings P10S-R2, R4: every failing
+    reading at its floor; the bound of the served identity through the limit's weights, at the
+    digits each leg's own response table holds; the bar unchanged, nothing stored). No Palace
+    code or output changes.
 
   - THE BUILDERS' SECOND FOLLOW-UP, PART 2, ITEM B3'S REVIEW FIXES (P10BC-R97, R99): the graded
     sweep's band stacks take the levels the wall bound adds to the region's top stack, so the band's

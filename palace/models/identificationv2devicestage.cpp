@@ -13,6 +13,7 @@
 #include <numeric>
 #include <tuple>
 #include <fmt/format.h>
+#include "models/identificationv2sha256.hpp"
 #include "models/identificationv2statementconstants.hpp"
 #include "models/surfaceresponseidentification.hpp"
 #include "utils/iodata.hpp"
@@ -332,17 +333,19 @@ DeviceFront RunDeviceFront(const DeviceStageInput &in, DeviceStageResult &out)
   return f;
 }
 
-// The rest of the stage: the images, the claims, the section test, the homes, the walls
-// and the stations (notes 8 to 11), from the front's arrays.
-// THE FINDINGS' CLAIMS FLAGGED (P3B-R55 (2), R56; erratum E17): every claim a finding of
-// the station check names carries STATION-CHECK (a later serving step leaves it raw and
-// counts it by cause), and OPEN-FACE where one of its stations has an open outer face in
-// its box.
+}  // namespace
+
+// THE FINDINGS' CLAIMS FLAGGED (the header's words; P3B-R55 (2), R56; erratum E17;
+// MINORS-OWED 81).
 void FlagCheckedClaims(const StationCheck &check, const StationList &S,
                        const KeptIndex &index, const KeptDevice &device, double a,
                        ClaimSet &claims)
 {
   const auto n = std::ssize(claims.flags);
+  for (std::int64_t c = 0; c < n && check.rowless_finding; c++)
+  {
+    claims.flags[c] |= kClaimStationCheck;
+  }
   for (const std::int32_t c : check.claims)
   {
     if (c >= 0 && c < n)
@@ -350,7 +353,9 @@ void FlagCheckedClaims(const StationCheck &check, const StationList &S,
       claims.flags[c] |= kClaimStationCheck;
     }
   }
-  for (std::int64_t i = 0; i < std::ssize(S.claim); i++)
+  // The stations both lists hold (a row-less finding may be of their sizes).
+  const auto n_s = std::min(std::ssize(S.claim), std::ssize(S.x));
+  for (std::int64_t i = 0; i < n_s; i++)
   {
     const std::int32_t c = S.claim[i];
     if (c >= 0 && c < n && (claims.flags[c] & kClaimStationCheck) &&
@@ -362,6 +367,11 @@ void FlagCheckedClaims(const StationCheck &check, const StationList &S,
   }
 }
 
+namespace
+{
+
+// The rest of the stage: the images, the claims, the section test, the homes, the walls
+// and the stations (notes 8 to 11), from the front's arrays.
 void RunDeviceRest(const DeviceStageInput &in, DeviceStageResult &out, DeviceFront &front)
 {
   const EdgeClassification &ec = *in.classification;
@@ -372,11 +382,6 @@ void RunDeviceRest(const DeviceStageInput &in, DeviceStageResult &out, DeviceFro
   const auto &runs = front.runs;
   const auto &n_metal = front.n_metal;
   const auto &conductor = front.conductor;
-  std::vector<OwnLine> own;
-  for (std::size_t c = 0; c < out.kept.size(); c++)
-  {
-    own.push_back(OwnLineOf(out.kept[c], n_metal[c], R));
-  }
   const std::vector<GammaPiece> pieces = GammaPieces(ec, chains);
   const ContextIntervals intervals =
       BuildContextIntervals(pieces, out.build.items, tau_id, tau, D, r_o);
@@ -390,13 +395,12 @@ void RunDeviceRest(const DeviceStageInput &in, DeviceStageResult &out, DeviceFro
   const ClaimSweep w = SweepClaims(pieces, out.kept, runs, out.build, intervals, out.images,
                                    filter, D, tau_id);
   Lap(front, out, "claim sweep");
-  // The section test, the claims and the homes (notes 9, 10).
+  // The section test, the claims and the homes (notes 9, 10). RunSectionTest reads the band
+  // contents and flags the taper neighbours once, on its own claims (package S-B).
   const S2Params p{R, D, tau_id, std::sqrt(kGammaMaxSquared), r_o, tau, kADriveR * R};
   const S2Sources src = BuildS2Sources(out.build, out.images);
   out.test = RunSectionTest(w, pieces, out.kept, n_metal, runs, src, out.build.items, p);
   Lap(front, out, "section test");
-  ReadBandContents(out.test, pieces, own, src, p);
-  FlagTaperNeighbours(out.test, pieces, D);
   out.claims = ClaimSetOf(out.test);
   FillClaimReadings(out.claims, out.kept, in);
   Lap(front, out, "band, taper and claims");
@@ -666,10 +670,11 @@ std::string DeviceStageLines(const DeviceStageResult &r, double um_per_unit)
     return std::count_if(r.claims.flags.begin(), r.claims.flags.end(),
                          [bit](std::uint8_t f) { return (f & bit) != 0; });
   };
-  out +=
-      fmt::format("identification v2: station check: claims flagged STATION-CHECK {}, of "
-                  "which OPEN-FACE {} (served raw, counted by cause)\n",
-                  flagged(kClaimStationCheck), flagged(kClaimOpenFace));
+  out += fmt::format(
+      "identification v2: station check: claims flagged STATION-CHECK {}, of "
+      "which OPEN-FACE {} (served raw, counted by cause){}\n",
+      flagged(kClaimStationCheck), flagged(kClaimOpenFace),
+      r.check.rowless_finding ? "; EVERY claim, as a finding names no row" : "");
   out += "identification v2: device stage units (s):";
   for (std::size_t i = 0; i < r.unit_seconds.size(); i++)
   {
@@ -700,7 +705,7 @@ std::string MeshFileSha256(const std::string &path)
     throw std::runtime_error("identification v2: the mesh file " + path +
                              " cannot be read for the station files' mesh_sha256");
   }
-  return Sha256Hex(bytes);
+  return StationSha256Hex(bytes);
 }
 
 // W-78-8: the identification's dump digest, the sha256 of the lines '<name> <sha256>' of
@@ -711,9 +716,9 @@ std::string NpyDigest(const std::map<std::string, std::string> &files)
   std::string lines;
   for (const auto &[name, bytes] : files)
   {
-    lines += name.ends_with(".npy") ? name + " " + Sha256Hex(bytes) + "\n" : "";
+    lines += name.ends_with(".npy") ? name + " " + StationSha256Hex(bytes) + "\n" : "";
   }
-  return Sha256Hex(lines);
+  return StationSha256Hex(lines);
 }
 
 }  // namespace
@@ -734,6 +739,7 @@ std::string StageStopText(std::string_view name, const std::function<void()> &st
 std::string DeviceStageOnRoot(const IoData &iodata, const EdgeStageResult &stage,
                               const ChainSet &chains, const StatementStageResult &statement,
                               std::span<const std::array<double, 2>> extent_um,
+                              DeviceStageResult &r,
                               std::map<std::string, std::string> &files,
                               std::map<std::string, std::string> &station_files,
                               std::string &lines)
@@ -750,7 +756,6 @@ std::string DeviceStageOnRoot(const IoData &iodata, const EdgeStageResult &stage
         const DeviceStageInput in =
             DeviceStageInputOf(iodata, stage.classification, chains, statement,
                                stage.gathered, extent_um, stage.R, stage.X);
-        DeviceStageResult r;
         RunDeviceStage(in, r);
         facts.n_conductors = r.metal.conductors.n_conductors;
         facts.check_findings = r.check.findings;

@@ -106,6 +106,7 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2sections.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2stationlist.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2devicestage.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2sha256.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2wallside.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2ports.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2armtable.cpp
@@ -117,6 +118,7 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2lookup.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2handover.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2split.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2splitstage.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2stations.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2walk.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2ownercells.cpp
