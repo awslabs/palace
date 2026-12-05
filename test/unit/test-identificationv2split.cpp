@@ -11,6 +11,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <limits>
@@ -2368,10 +2369,9 @@ namespace
 // exact, ends within tau_id (13.0 (a): problem pieces as sets to tau_id).
 std::string CutDifference(const CutProblem &pb, const RecordedCut &rc, double tau)
 {
-  if (pb.own != rc.own || pb.jgap != rc.jgap || pb.A.size() != rc.ab.size())
+  if (pb.own != rc.own || pb.jgap != rc.jgap)
   {
-    return "OWN, JGAP or the piece count (" + std::to_string(pb.A.size()) + " / " +
-           std::to_string(rc.ab.size()) + ")";
+    return "OWN or JGAP";
   }
   std::vector<bool> used(rc.ab.size(), false);
   for (std::size_t k = 0; k < pb.A.size(); k++)
@@ -2390,6 +2390,22 @@ std::string CutDifference(const CutProblem &pb, const RecordedCut &rc, double ta
     if (!found)
     {
       return "piece " + std::to_string(k) + " has no partner";
+    }
+  }
+  // The recorded pieces without a C++ partner (the first named: its ends, kind, conductor).
+  for (std::size_t j = 0; j < rc.ab.size(); j++)
+  {
+    if (!used[j])
+    {
+      const auto &w = rc.ab[j];
+      char text[200];
+      std::snprintf(
+          text, sizeof(text),
+          "the piece count (%zu / %zu): recorded (%.17g, %.17g)-(%.17g, %.17g) kind "
+          "%d cond %d has no partner",
+          pb.A.size(), rc.ab.size(), w[0], w[1], w[2], w[3], int(rc.kind[j]),
+          int(rc.cond[j]));
+      return text;
     }
   }
   return "";
@@ -2434,8 +2450,12 @@ TEST_CASE("IdentificationV2 split the recorded layouts: base 13's owners and cut
           "[identificationv2][Serial]")
 {
   // 30 layouts of test_caps' random_layout (seeds 0-29), recorded with no port declared;
-  // PALACE_IDV2_SPLIT_OUT=<dir> writes the C++ owners of each for the split bridge.
-  const fs::path dir = fs::path(PALACE_TEST_DATA_DIR) / "identificationv2" / "split";
+  // PALACE_IDV2_SPLIT_OUT=<dir> writes the C++ owners of each for the split bridge;
+  // PALACE_IDV2_SPLIT_IN=<dir> reads the recordings of another set (commit 7: the 10k).
+  const char *in_dir = std::getenv("PALACE_IDV2_SPLIT_IN");
+  const fs::path dir = in_dir
+                           ? fs::path(in_dir)
+                           : fs::path(PALACE_TEST_DATA_DIR) / "identificationv2" / "split";
   std::vector<fs::path> files;
   for (const auto &e : fs::directory_iterator(dir))
   {
@@ -2445,7 +2465,7 @@ TEST_CASE("IdentificationV2 split the recorded layouts: base 13's owners and cut
     }
   }
   std::sort(files.begin(), files.end());
-  REQUIRE(files.size() == 30);
+  REQUIRE((in_dir != nullptr || files.size() == 30));
   const char *out_dir = std::getenv("PALACE_IDV2_SPLIT_OUT");
   std::size_t owners = 0, windows = 0, t2 = 0, claim_ends = 0, own_ends = 0, cuts = 0,
               recorded_cuts = 0, jgaps = 0;
@@ -2487,8 +2507,18 @@ TEST_CASE("IdentificationV2 split the recorded layouts: base 13's owners and cut
                                             std::abs(x.first[1] - sp[0].lo.t) <= r.tau_id &&
                                             std::abs(x.first[2] - sp[0].hi.t) <= r.tau_id;
                                    });
-      REQUIRE(rc != r.cuts.end());
-      CHECK(CutDifference(pb, *rc, r.tau_id) == "");
+      if (rc == r.cuts.end())
+      {
+        FAIL_CHECK("a window's cut has no recorded cut of its first span");
+        continue;
+      }
+      const std::string difference = CutDifference(pb, *rc, r.tau_id);
+      if (!difference.empty() && in_dir != nullptr)
+      {
+        std::printf("P5 10k cut: %s: %s\n", file.stem().string().c_str(),
+                    difference.c_str());
+      }
+      CHECK(difference == "");
       cuts++;
       jgaps += pb.jgap;
     }
@@ -2512,4 +2542,129 @@ TEST_CASE("IdentificationV2 split the recorded layouts: base 13's owners and cut
   CHECK(jgaps > 0);
   CHECK(claim_ends > 0);
   CHECK(own_ends > 0);
+}
+
+TEST_CASE("IdentificationV2 split Lambda_cap at 6 / 8 / 12 R on a recorded set (P5-R17)",
+          "[identificationv2][Serial]")
+{
+  // Commit 7 (P5-R17): the split of every recording of PALACE_IDV2_SPLIT_IN (the 10k
+  // layouts of test_caps) at Lambda_cap = 6, 8 and 12 R, every other constant as recorded:
+  // per cap the T3 windows and T4 pieces, their edge in R, the largest E_in in R, and the
+  // T3 windows whose spans are not those of a window at 8 R (the windows that move).
+  // Printed, not judged; skipped without the variable.
+  const char *in_dir = std::getenv("PALACE_IDV2_SPLIT_IN");
+  if (!in_dir)
+  {
+    SKIP("Set PALACE_IDV2_SPLIT_IN (a directory of recordings) to run it");
+  }
+  std::vector<fs::path> files;
+  for (const auto &e : fs::directory_iterator(in_dir))
+  {
+    if (e.path().extension() == ".npz")
+    {
+      files.push_back(e.path());
+    }
+  }
+  std::sort(files.begin(), files.end());
+  using Spans = std::vector<std::array<double, 3>>;
+  const auto spans_of = [](const CappedGroup &g)
+  {
+    Spans s;
+    for (const SplitPiece &p : g.spans)
+    {
+      s.push_back({double(p.chain), p.lo.t, p.hi.t});
+    }
+    return s;
+  };
+  std::array<std::int64_t, 3> n3{}, n4{}, moved{};
+  std::array<double, 3> e3{}, e4{}, emax{}, moved_edge{};
+  for (const fs::path &file : files)
+  {
+    const RecordedLayout r = ReadRecorded(file);
+    std::vector<Spans> at8;
+    // 8 R first: the windows the other caps are read against.
+    for (const std::size_t c : {1, 0, 2})
+    {
+      SplitParams p = r.p;
+      p.lambda_cap = std::array<double, 3>{6.0, 8.0, 12.0}[c] * p.R;
+      const SplitOutcome out = Split(r.claims, r.chains, r.members, r.items, r.metal.ec,
+                                     r.layer_z, ScanWith(r.chains, r.metal), p);
+      std::vector<Spans> windows;
+      for (const CappedGroup &g : out.groups)
+      {
+        const bool w = g.tier == kTierWindow;
+        (w ? n3 : n4)[c]++;
+        (w ? e3 : e4)[c] += g.arclength / p.R;
+        emax[c] = std::max(emax[c], g.e_in / p.R);
+        if (w)
+        {
+          windows.push_back(spans_of(g));
+        }
+      }
+      if (c == 1)
+      {
+        at8 = windows;
+      }
+      for (const CappedGroup &g : out.groups)
+      {
+        const bool m = g.tier == kTierWindow && c != 1 &&
+                       std::find(at8.begin(), at8.end(), spans_of(g)) == at8.end();
+        moved[c] += m ? 1 : 0;
+        moved_edge[c] += m ? g.arclength / p.R : 0.0;
+      }
+    }
+  }
+  for (std::size_t c = 0; c < 3; c++)
+  {
+    std::printf("P5 Lambda_cap %.0f R on %zu layouts: T3 %lld (%.3f R of edge), T4 %lld "
+                "(%.3f R), the largest E_in %.3f R, T3 not a window at 8 R %lld (%.3f R)\n",
+                std::array<double, 3>{6.0, 8.0, 12.0}[c], files.size(), (long long)n3[c],
+                e3[c], (long long)n4[c], e4[c], emax[c], (long long)moved[c],
+                moved_edge[c]);
+  }
+  CHECK(moved[1] == 0);
+}
+
+TEST_CASE(
+    "IdentificationV2 split the owner list's STATION-CHECK and OPEN-FACE bits by tier "
+    "(P5-R33)",
+    "[identificationv2][Serial]")
+{
+  // P5-R32 (1), P5-R33 (C2): an owner's flags bits 3-4 are the union of ClaimSet.flags bits
+  // 3-4 over the claims it holds: a section home (T1) its claims, a corner member (T2) its
+  // stretch's claims, a TRUNC_COND run (T5) its claims; an owner holding none has neither.
+  // A hand-made split of one chain: homes [0, 4] and [12, 16], the T2 stretch [4, 12] of
+  // two claims (the second flagged STATION-CHECK and OPEN-FACE), the T5 run [16, 20]
+  // (flagged STATION-CHECK), the first home's claim flagged STATION-CHECK.
+  Device d;
+  d.Chain({{0, 0, 0}, {10, 0, 0}, {20, 0, 0}}, false, 0, {0, 0});
+  ClaimSet cl;
+  AddClaims(cl, 0, {0, 4, 8, 12, 16, 20}, {1, 0, 0, 1, 0}, {0, 0, 0, 0, 1});
+  cl.flags[0] |= kClaimStationCheck;
+  cl.flags[2] |= kClaimStationCheck | kClaimOpenFace;
+  cl.flags[4] |= kClaimStationCheck;
+  SplitOutcome out;
+  out.stretches = Stretches(cl, d.chains);
+  REQUIRE(out.stretches.stretches.size() == 1);
+  REQUIRE(out.stretches.trunc_runs.size() == 1);
+  out.region = {0};
+  out.t2_region = {0};
+  out.t2 = {RegionTemplate{7}};
+  const SplitOwners own = MakeOwnerList(out, cl, HomesOf(cl, d.chains), d.chains);
+  const OwnerList &o = own.list;
+  REQUIRE(o.tier.size() == 4);
+  const std::uint8_t both = kOwnerStationCheck | kOwnerOpenFace;
+  for (std::size_t r = 0; r < o.tier.size(); r++)
+  {
+    INFO("row " << r << " tier " << int(o.tier[r]) << " from "
+                << o.span_xi0[o.span_off[r]]);
+    const double x0 = o.span_xi0[o.span_off[r]];
+    const std::uint8_t want = x0 == 0.0    ? kOwnerStationCheck
+                              : x0 == 4.0  ? both
+                              : x0 == 16.0 ? kOwnerStationCheck
+                                           : std::uint8_t(0);
+    CHECK((o.flags[r] & both) == want);
+  }
+  CHECK(o.tier[own.t2_row[0]] == kTierCornerMember);
+  CHECK(o.tier[own.trunc_row[0]] == kTierRawTruncCond);
 }

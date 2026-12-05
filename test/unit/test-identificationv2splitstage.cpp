@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -87,10 +88,28 @@ struct ThroughDevice
 void RunThroughDevice(const IoData &iodata, const mfem::ParMesh &mesh, double R, bool fold,
                       ThroughDevice &t)
 {
+  const auto started = std::chrono::steady_clock::now();
+  const auto note = [&](const char *what)
+  {
+    if (fold)
+    {
+      std::fprintf(
+          stderr, "P5 chip: %s at %.1f s, the root's memory %.3f GB (peak %.3f GB)\n", what,
+          std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count(),
+          double(memory_reporting::GetCurrentMemory()) / 1e9,
+          double(memory_reporting::GetPeakMemory()) / 1e9);
+    }
+  };
   t.stage = RunEdgeStage(iodata, mesh, R);
   if (!Mpi::Root(mesh.GetComm()))
   {
     return;
+  }
+  note("P1's edge stage");
+  if (fold)
+  {
+    std::fprintf(stderr, "P5 chip: X = %.17g, R = %.17g (nondimensional), %zu chains\n",
+                 t.stage.X, t.stage.R, t.stage.chains.chains.size());
   }
   EdgeClassification &ec = t.stage.classification;
   if (fold)
@@ -110,12 +129,15 @@ void RunThroughDevice(const IoData &iodata, const mfem::ParMesh &mesh, double R,
   {
     raw.push_back(RawRows(ec, ch, t.statement.scale));
   }
+  note("P2's statement");
   const auto points = StatementDumpPointsOf(t.statement, ec, t.chains, 1.0);
   t.provider = RunProviderStage(t.statement, raw, points, StatementArmTable());
   const DeviceStageInput in =
       DeviceStageInputOf(iodata, ec, t.chains, t.statement, t.stage.gathered,
                          t.provider.layers.extent, t.stage.R, t.stage.X);
+  note("P3's map");
   RunDeviceStage(in, t.device);
+  note("P3b's stage");
 }
 
 // THE SEAM ON THE STAGE'S LIST (note 7.1 (d), U15's form on a real mesh): per kept chain
@@ -359,7 +381,7 @@ TEST_CASE("IdentificationV2 split stage: the shared metal fixture through P1 to 
   // counts by cause (M8: the station check's finding flags claims), the stage's box query
   // against P3b's, the counts against the lists, the dump's names and its manifest.
   const double R = 0.5;
-  std::int64_t cases = 0, owners = 0, compared = 0, flagged = 0, raw = 0;
+  std::int64_t cases = 0, owners = 0, compared = 0, flagged = 0, raw = 0, off_tier = 0;
   for (const char *name : {"M1",       "M2",   "M3",   "M4",  "M5a",  "M5b", "M6a",  "M6b",
                            "M7a",      "M7b",  "M8",   "M9",  "M10",  "M11", "M12",  "M12s",
                            "M12s-box", "M12t", "M12f", "M13", "M13p", "M14", "M15b", "M16"})
@@ -395,6 +417,21 @@ TEST_CASE("IdentificationV2 split stage: the shared metal fixture through P1 to 
     CHECK(n.t1 + n.t2 + n.t3 + n.t4 + n.t5 == static_cast<std::int64_t>(o.tier.size()));
     CHECK(r.problems.size() == static_cast<std::size_t>(n.t3) + in.corners.size());
     CHECK(n.collateral >= -1e-12 * std::max(1.0, n.flagged_length));
+    // The raw owners' length, read here from the list: the flagged claims' length plus the
+    // collateral (P5-R33's two lengths).
+    double raw_length = 0.0;
+    for (std::size_t i = 0; i < o.tier.size(); i++)
+    {
+      for (auto j = o.span_off[i];
+           (o.flags[i] & split::kOwnerStationCheck) && j < o.span_off[i + 1]; j++)
+      {
+        const double L = t->device.kept[o.span_chain[j]].s.back();
+        raw_length += o.span_xi1[j] > o.span_xi0[j] ? o.span_xi1[j] - o.span_xi0[j]
+                                                    : L - o.span_xi0[j] + o.span_xi1[j];
+      }
+    }
+    CHECK(std::abs(n.collateral + n.flagged_length - raw_length) <=
+          1e-12 * std::max(1.0, raw_length));
     CHECK((n.flagged == 0) == (n.raw_owners == 0));
     CHECK(n.open_face <= n.flagged);
     CHECK(n.flagged == (std::string(name) == "M8" ? n.flagged : 0));
@@ -406,6 +443,18 @@ TEST_CASE("IdentificationV2 split stage: the shared metal fixture through P1 to 
     }
     CHECK(QueryAgrees(*t, R, compared) == "");
     const auto files = SplitDumpFiles(r, R, 1.0, 1.0);
+    // Written times k = 3.8: a length times k, the -1 of a row off its tier kept.
+    {
+      const auto a = npy::ParseNpy(SplitDumpFiles(r, R, 3.8, 1.0).at("OwnerList.e_in.npy"));
+      std::vector<double> v(a.data.size() / sizeof(double));
+      std::memcpy(v.data(), a.data.data(), a.data.size());
+      REQUIRE(v.size() == o.e_in.size());
+      for (std::size_t i = 0; i < v.size(); i++)
+      {
+        CHECK(v[i] == (o.e_in[i] == -1.0 ? -1.0 : o.e_in[i] * 3.8));
+        off_tier += o.e_in[i] == -1.0 ? 1 : 0;
+      }
+    }
     CHECK(files.size() == kSplitDumpFileNames.size());
     for (const auto f : kSplitDumpFileNames)
     {
@@ -426,6 +475,7 @@ TEST_CASE("IdentificationV2 split stage: the shared metal fixture through P1 to 
   CHECK(cases == 17);  // the 17 cases P3b's stage runs (M15a stops it; refusals skipped)
   CHECK(flagged > 0);
   CHECK(raw > 0);
+  CHECK(off_tier > 0);
 }
 
 namespace
@@ -516,6 +566,26 @@ TEST_CASE_METHOD(test::PerRankTempDir,
       bit3 += (static_cast<std::uint8_t>(f) & split::kOwnerStationCheck) ? 1 : 0;
     }
     CHECK(bit3 == raw);
+    // The dump's lengths in mesh units: a -1 off its tier stays -1; the last span end of
+    // the pass is the last claim end, both written times k from one value (bit for bit).
+    const auto doubles = [&](const char *f)
+    {
+      const auto a = npy::ParseNpy(BytesOf(pass / f));
+      std::vector<double> v(a.data.size() / sizeof(double));
+      std::memcpy(v.data(), a.data.data(), a.data.size());
+      return v;
+    };
+    const auto tiers = npy::ParseNpy(BytesOf(pass / "OwnerList.tier.npy")).data;
+    const auto e_in = doubles("OwnerList.e_in.npy"),
+               xi1 = doubles("OwnerList.span_xi1.npy"), t1 = doubles("ClaimSet.t1_k.npy");
+    REQUIRE(tiers.size() == e_in.size());
+    for (std::size_t i = 0; i < e_in.size(); i++)
+    {
+      const bool group = tiers[i] == split::kTierWindow || tiers[i] == split::kTierContent;
+      CHECK((group ? e_in[i] >= 0.0 : e_in[i] == -1.0));
+    }
+    CHECK(*std::max_element(xi1.begin(), xi1.end()) ==
+          *std::max_element(t1.begin(), t1.end()));
   }
 }
 
@@ -556,8 +626,19 @@ TEST_CASE("IdentificationV2 split stage: a chip with Lambda_cap at 6 / 8 / 12 R"
   {
     SKIP("Set PALACE_IDV2_P5_CHIP_CONFIG (a run's configuration) to run it");
   }
+  // The mesh as the driver loads it (driver.cpp's LoadMesh): read, the reference length and
+  // the inputs nondimensionalized (BaseSolver::Preprocess), partitioned, refined as asked.
   IoData iodata(config, false);
-  const auto mesh = mesh::ReadMesh(iodata, MPI_COMM_WORLD);
+  auto smesh = mesh::Load(iodata, MPI_COMM_WORLD);
+  if (!(iodata.model.Lc > 0.0))
+  {
+    iodata.model.Lc = mesh::ComputeReferenceLength(smesh, MPI_COMM_WORLD);
+  }
+  iodata.NondimensionalizeInputs(smesh);
+  std::vector<std::unique_ptr<mfem::ParMesh>> meshes;
+  meshes.push_back(mesh::Partition(iodata, std::move(smesh), MPI_COMM_WORLD));
+  mesh::RefineMesh(iodata, meshes);
+  const auto &mesh = meshes.back();
   const double R = iodata.units.Nondimensionalize<Units::ValueType::LENGTH>(
       kMatchingRadiusWithoutLibraryMeters);
   auto t = std::make_unique<ThroughDevice>();
@@ -570,12 +651,90 @@ TEST_CASE("IdentificationV2 split stage: a chip with Lambda_cap at 6 / 8 / 12 R"
   const SplitStageInput in =
       SplitStageInputOf(t->stage.classification, t->chains, t->statement, t->provider,
                         t->device, t->stage.R, t->stage.X, um);
+  // Notes before the stage (stderr): the corner members' S, then the split, the owner list
+  // and the windows' cuts alone, each with the root's memory.
+  double longest = 0.0;
+  std::int64_t nonfinite = 0;
+  for (const split::CornerMember &c : in.corners)
+  {
+    const double l = c.gb - c.ga + c.arm_l + c.arm_r;
+    nonfinite += std::isfinite(l) ? 0 : 1;
+    longest = std::isfinite(l) ? std::max(longest, l) : longest;
+  }
+  std::fprintf(stderr,
+               "P5 chip: %zu corner members, the longest S %.3f R, %lld not finite\n",
+               in.corners.size(), longest / in.params.R, (long long)nonfinite);
+  {
+    const DeviceStageResult &d = t->device;
+    const split::MetalInBoxFunction metal = [&d](const split::MetalInBoxQuery &q)
+    { return SplitMetalInBox(d.index, d.device, q); };
+    const auto at = [&](const char *what)
+    {
+      std::fprintf(stderr, "P5 chip: %s, the root's memory %.3f GB (peak %.3f GB)\n", what,
+                   double(memory_reporting::GetCurrentMemory()) / 1e9,
+                   double(memory_reporting::GetPeakMemory()) / 1e9);
+    };
+    const split::SplitOutcome s =
+        split::Split(d.claims, in.chains, in.members, d.build.items,
+                     t->stage.classification, in.layer_z, metal, in.params);
+    at("the split");
+    const split::SplitOwners o = split::MakeOwnerList(s, d.claims, d.homes, in.chains);
+    at("the owner list");
+    const split::CutContext cut{
+        in.chains, t->stage.classification, d.metal.conductors, d.device, in.layer_z, metal,
+        in.params};
+    const auto windows = split::CutProblems(o, s, {}, d.claims, cut);
+    at("the windows' cuts");
+  }
   SplitStageResult r;
   r.high_water_before = memory_reporting::GetPeakMemory();
   RunSplitStage(in, r);
   r.high_water_after = memory_reporting::GetPeakMemory();
   std::printf("%s", SplitStageLine(r, t->stage.R).c_str());
   CHECK(StageSeam(r.owners.list, *t) == "");
+  {
+    // 13.4: the causes with base 13's form of the conductors (the metal ATTRIBUTE of each
+    // sub-edge and metal triangle, P1's field, in place of P3b's connected metal) beside
+    // the product's: W1 and JGAP windows by each, so that every difference is located.
+    const EdgeClassification &ec = t->stage.classification;
+    DeviceConductors label = t->device.metal.conductors;
+    for (std::size_t e = 0; e < label.conductor_of_subedge.size(); e++)
+    {
+      label.conductor_of_subedge[e] = ec.conductor[e];
+    }
+    for (std::size_t k = 0; k < label.conductor_of_triangle.size(); k++)
+    {
+      label.conductor_of_triangle[k] =
+          t->device.metal.metal_kind[k] ? ec.triangle_attribute[k] : kConductorNone;
+    }
+    const DeviceStageResult &d = t->device;
+    const split::MetalInBoxFunction metal = [&d](const split::MetalInBoxQuery &q)
+    { return SplitMetalInBox(d.index, d.device, q); };
+    const split::CutContext cut{in.chains,  ec,    label,    d.device,
+                                in.layer_z, metal, in.params};
+    const std::vector<split::CutProblem> by_label =
+        split::CutProblems(r.owners, r.split, {}, d.claims, cut);
+    // [metal, attribute] x (W1 by edge, W1 by area, JGAP, OWN-COUNT), windows only
+    std::array<std::array<std::int64_t, 4>, 2> n{};
+    for (std::size_t k = 0; k < 2; k++)
+    {
+      for (const split::CutProblem &pb : k == 0 ? r.problems : by_label)
+      {
+        if (pb.family == split::kFamilyWindow)
+        {
+          n[k][0] += pb.w1 == split::kW1ByEdge ? 1 : 0;
+          n[k][1] += pb.w1 == split::kW1ByArea ? 1 : 0;
+          n[k][2] += pb.jgap ? 1 : 0;
+          n[k][3] += pb.refused_own_count ? 1 : 0;
+        }
+      }
+    }
+    std::printf(
+        "P5 windows' causes, conductors BY THE METAL | BY THE ATTRIBUTE: W1 by edge %lld | "
+        "%lld, by area %lld | %lld, JGAP %lld | %lld, OWN-COUNT %lld | %lld\n",
+        (long long)n[0][0], (long long)n[1][0], (long long)n[0][1], (long long)n[1][1],
+        (long long)n[0][2], (long long)n[1][2], (long long)n[0][3], (long long)n[1][3]);
+  }
   using Spans = std::vector<std::array<double, 3>>;
   const auto spans_of = [](const split::CappedGroup &g)
   {
