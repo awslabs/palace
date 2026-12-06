@@ -371,7 +371,7 @@ TEST_CASE(
   const auto meta = nlohmann::json::parse(files.at("preflight.json"));
   CHECK(Bits(meta["R_um"].get<double>()) == Bits(1.9));
   CHECK(meta["t_R"].get<double>() == 0.02);
-  CHECK((meta["k_source"] == "ONE-COUNT" && meta["rule_version"] == "10a"));
+  CHECK((meta["k_source"] == "ONE-COUNT" && meta["rule_version"] == "10a-19i"));
   CHECK(meta["counts"] == nlohmann::json({{"corners", 0}, {"windows", 2}}));
   CHECK(meta["sheets"] == nlohmann::json::parse(R"([{"substrate_side": -1, "z": 0.0},
                                                    {"substrate_side": 1, "z": 0.0}])"));
