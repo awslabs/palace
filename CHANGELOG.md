@@ -1304,6 +1304,17 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     element count reads `HOST-MESH`; configure names the entry version and its source, `prepare` refuses a
     plan row of another version than the recipe's; a pooled list refuses swapped sets and the pool one
     preflight given twice. No Palace code or output changes.
+  - THE BUILDERS' SESSION BO, ITS FIX ROUND (P10BC-R165, R166): a fault is never a `NOT-BUILT` line. A
+    mesh worker's job is done only on its own `DONE` line (an output that ends without it: `WORKER-DIED`;
+    a `DONE` without its mesh record too); a failed leg whose text is a Julia exception of another type or
+    an out-of-memory or disk text is `MESHER-FAULT`; the mesher's own report on the geometry is run once
+    more in a fresh worker and stands only when the second record is the same (`NO-MESH`), else
+    `MESH-UNREPEATED`; a join process that fails or records another exception than its checks' or
+    Gmsh's is `JOIN-FAULT`; all three are `prepare`'s faults (exit 3), as an OSError outside the named
+    input checks is. A cut refusal's detail is its sub-cause (`PIECE-NO-METAL`, `PIECE-TWO-METALS`,
+    `LABEL-SPLIT`, `LABEL-MERGED`, `OWN-COUNT`). STRUMPACK's two-node factor holds on two nodes only. The
+    preflight reader names an owned row's role code (1 Signature, 0 Boundary) and refuses another row's
+    form (`ROWS`). No Palace code or output changes.
 
   - THE BUILD LIST'S 20th COLUMN `sample` (P10BC-R102, R104 (1)): one word a leg row of the device-cut
     builder's build list, read by the run harness (a model with a row not `-` keeps its full records
