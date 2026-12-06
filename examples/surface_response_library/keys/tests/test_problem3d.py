@@ -141,6 +141,8 @@ class TestPreflightForm(unittest.TestCase):
     def test_refusals_of_the_form_at_the_read(self):  # review MINOR-2: each by its name
         self.assertEqual(P3.RULE_VERSION, DE.RULE_VERSION)  # the builder's class statement
         self.refused("RULE-VERSION", meta=SY.meta(rule_version="10b"))
+        self.assertEqual(P3.RULE_VERSION, "10a-19i")  # ruling RV-R1: round 19i's rules
+        self.refused("RULE-VERSION", meta=SY.meta(rule_version="10a"))  # the rules before them
         self.refused("FIELD", meta=SY.meta(mesh_sha256="x"))
         self.refused_meta("COUNTS", lambda m: m.update(counts={}))
         self.refused_meta("COUNTS", lambda m: m.update(counts=dict(corners=99, windows=99)))

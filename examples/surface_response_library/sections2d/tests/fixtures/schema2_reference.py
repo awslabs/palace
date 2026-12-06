@@ -31,7 +31,7 @@ V1 = "/Users/simlap/bedrock-tests/coupon-accuracy-assessment-20260913/v1"
 KCAUSE_V2 = "ONE-COUNT"                                    # B (draft 7e; P6-R54 (B)): the only K_cause of a version-2 entry and of its record
 PROBLEM_V2_BOX = {"frame_M": list, "frame_O": list, "K_box": list}   # B (draft 7e): the K record's frame and box (the KRecord's names)
 K_BOX_FRAME_BAR = 1e-12                                    # R10 K-BOX: H4's bound |M M^T - I| entrywise, reused (its basis H4's)
-RULE_VERSION = "10a"                                       # T (draft 7e; P6-R47 Q5): round 19i moves it with the product's constant
+RULE_VERSION = "10a-19i"                                   # T (draft 7e; P6-R47 Q5): round 19i moves it with the product's constant
 MODE_COUNT_MAX = 255                                       # I3 (SCH-R59): ModeCount 1..255, the product's KRecord holds K in eight bits
 TYPES, SNAP, EPS_M = ("SA", "MS", "MA"), 1e-6, 2.0 ** -40
 # F8 (draft 7d; SCH-R51, SCH-R52, SCH-R54): THE CELL ARRAYS of an entry_version 2 entry (a version-1 entry is read as before: D-ABSENT; F6's two ruled changes aside)

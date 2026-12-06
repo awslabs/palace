@@ -10,6 +10,7 @@ import tempfile
 import unittest
 
 from devcut import recipe as DR
+from devcut.entry import RULE_VERSION
 from sections2d import build as B
 from sections2d import buildlist as BL
 from sections2d import node_build as N
@@ -24,7 +25,7 @@ class OneDefault(unittest.TestCase):
     def test_the_recipe_s_one_definition_is_every_default_of_the_sections(self):
         self.assertEqual(DR.ENTRY_VERSION, 2)
         self.assertFalse(hasattr(ST, "ENTRY_VERSION"))  # no second constant
-        lib = ST.Library("THEORY", B.LEVELS_UM, "10a")
+        lib = ST.Library("THEORY", B.LEVELS_UM, RULE_VERSION)
         got = (B.Recipe().entry_version, lib.entry_version, BL.library().entry_version, BL.library(1).entry_version)
         self.assertEqual(got, (2, 2, 2, 1))
         self.assertEqual((ST.recipe_version_of(2), ST.recipe_version_of(1)), ("p10a-2.2.0", "p10a-2.1.0"))

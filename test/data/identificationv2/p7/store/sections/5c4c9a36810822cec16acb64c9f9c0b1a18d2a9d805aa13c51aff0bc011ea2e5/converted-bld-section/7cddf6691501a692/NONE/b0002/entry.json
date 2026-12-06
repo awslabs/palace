@@ -18,7 +18,7 @@
   "lane_path": "lanes/bld-section/runs/cover/build-designl/models/rep002-F",
   "sha256": "6ffd65c6b68df402f769396980780427b639f23dd801f566e392197320e85097"
  },
- "created_utc": "2026-12-03T07:48:45Z",
+ "created_utc": "2026-12-06T05:44:50Z",
  "entry_version": 1,
  "family": "SECTION",
  "flags": [],
@@ -256,7 +256,7 @@
    "SidewallAngle": 90.0,
    "TopRoundingRadius": 0.0
   },
-  "rule_version": "10a",
+  "rule_version": "10a-19i",
   "substrate_permittivity": 11.45,
   "t_R": 0.02
  },

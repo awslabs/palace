@@ -4,7 +4,7 @@
  "CurvatureTolerance": null,
  "Entries3D": [
   {
-   "entry_json_sha256": "5ee17272e8370dd81a657a79374e7988b3039daa56726e4ba13dae40d823ce57",
+   "entry_json_sha256": "4098f8f87c173eb7a15345011edfe82dc3de639fac6d10f60e4dda55c1770817",
    "key": "3a1ab82a2000502d97ce5bc6bf047f72bdc946464308cbdfb069836d852ffd3a",
    "kind": "corner-single-vertex",
    "name": "3d/3a1ab82a2000502d97ce5bc6bf047f72bdc946464308cbdfb069836d852ffd3a/p6b-test-1/7cddf6691501a692/NONE/b0001",
@@ -13,7 +13,7 @@
    "state": "NOT-BUILT"
   },
   {
-   "entry_json_sha256": "a198b0688ac158660eda3646c5f2769d10b3af855876fcf9f7a62a723a3909bb",
+   "entry_json_sha256": "bf3648e9059e0df517ddac3c40dd77b1557952cb85bf9facb041a5ebf564d860",
    "key": "3a1ab82a2000502d97ce5bc6bf047f72bdc946464308cbdfb069836d852ffd3a",
    "kind": "corner-single-vertex",
    "name": "3d/3a1ab82a2000502d97ce5bc6bf047f72bdc946464308cbdfb069836d852ffd3a/p6b-test-1/7cddf6691501a692/NONE/b0002",
@@ -22,7 +22,7 @@
    "state": "BUILT"
   },
   {
-   "entry_json_sha256": "3cd1a75261f8c6f2fc713c6b945a337574d545ca6dbef622c0f6999c4fda6e75",
+   "entry_json_sha256": "8fd1abafae379ad3c84ec743f2175b057df914ec25035ca9be1129a4eb4016e2",
    "key": "1599c8964f6933528691b7d290515cb43b3ea97e386b94f0ac563e7fa95e6199",
    "kind": "corner-single-vertex",
    "name": "3d/1599c8964f6933528691b7d290515cb43b3ea97e386b94f0ac563e7fa95e6199/p6b-test-1/7cddf6691501a692/NONE/b0001",
@@ -61,10 +61,10 @@
  "MatchingRadius": 1.9,
  "MatchingTolerance": 0.02,
  "MetalLaw": "PEC",
- "RuleVersion": "10a",
+ "RuleVersion": "10a-19i",
  "Sections": [
   {
-   "entry_json_sha256": "576d0181a798ccae15f35424c61724ef2c3c27ef55fc37151ec85b99df83b287",
+   "entry_json_sha256": "b3e7847641d25ab7a502138cb89951b3369bbdff0df898addb5fad3c6a17a6be",
    "key": "8670efba800da5f527035148e25eeb897893108d10bdb7ee1486de00ca57647d",
    "name": "sections/8670efba800da5f527035148e25eeb897893108d10bdb7ee1486de00ca57647d/p6b-test-1/7cddf6691501a692/NONE/b0001",
    "rank": 1,

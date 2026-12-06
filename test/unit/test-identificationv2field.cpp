@@ -5,8 +5,9 @@
 // application of stored responses (design note 2.3, 2.4; ruling P7-R3; the shared schema
 // page of record, SCHEMA.md draft 7c2, decision 2509) and the binary64 developer dump
 // (MAJOR-3). The test stores test/data/identificationv2/p7/store/ and store-product/ were
-// written by the schema lane's reference tool of record (tools/schema2.py, sha256
-// 39eb6424...) through test/identificationv2/p7store/make_store.py (store-MANIFEST.tsv): a
+// written by the schema lane's reference tool of record of page 7c2 with the rule version
+// moved (tools/schema2-r9b-19i.py.txt, sha256 4dd4aed6...; ruling RV-R2) through
+// test/identificationv2/p7store/make_store.py (store-MANIFEST.tsv): a
 // TEST library of round 6's O4 window w0003, O4 cut w0001 (two owned sub-slots), S7 window
 // w0017 (three groups) and the section rep002-F as BUILT, WALL and NOT-BUILT; a PRODUCT
 // library of a 3D representative REP (a stand-in problem record), an entry BOX built for a
@@ -1364,6 +1365,72 @@ TEST_CASE_METHOD(palace::test::PerRankTempDir,
   }
   CHECK(plants.size() == 165);
   CHECK(names.size() == 46);
+}
+
+TEST_CASE_METHOD(
+    palace::test::PerRankTempDir,
+    "IdentificationV2 store: an entry of the rule version 10a is refused STAMP "
+    "(RV-R1)",
+    "[identificationv2][Serial]")
+{
+  // Ruling RV-R1: the test library is of "10a-19i" (its index and every entry, made by
+  // their generator); a copy of its window build stamped "10a", the rules before round
+  // 19i's, is refused by the stamp check (the entry against its index's RuleVersion).
+  StoreReadOptions options;
+  options.developer = true;
+  options.check_npz_sha256 = true;
+  auto same = CopyBuild(temp_dir / "same", "window");
+  CHECK(same.index.at("RuleVersion") == "10a-19i");
+  CHECK(same.entry.at("stamps").at("rule_version") == "10a-19i");
+  WritePlanted(same);
+  CHECK(Word(same.store, options) == "READ");
+  auto old = CopyBuild(temp_dir / "old", "window");
+  old.entry["stamps"]["rule_version"] = "10a";
+  WritePlanted(old);
+  CHECK(Word(old.store, options) == "REFUSED STAMP");
+}
+
+TEST_CASE_METHOD(palace::test::PerRankTempDir,
+                 "IdentificationV2 store: the sections fixture with one entry of the rule "
+                 "version 10a (RV-R3)",
+                 "[identificationv2][Serial]")
+{
+  // Ruling RV-R3: the sections fixture p7s (its two entries and its index) carries
+  // "10a-19i" (moved by a scripted step: its README); a copy with the flip entry stamped
+  // "10a" (its index row's entry_json_sha256 made again, so only the stamp check can refuse
+  // it) reads that entry REFUSED STAMP and the strip entry READ.
+  const fs::path p7s =
+      fs::path(PALACE_TEST_DATA_DIR) / "identificationv2" / "p7s" / "store";
+  StoreReadOptions options;
+  CHECK(Word(p7s, options) == "READ");
+  const fs::path store = temp_dir / "p7s";
+  fs::copy(p7s, store, fs::copy_options::recursive);
+  json index;
+  std::ifstream(store / "process-library.json") >> index;
+  CHECK(index.at("RuleVersion") == "10a-19i");
+  std::string flip, strip;
+  for (auto &row : index.at("Sections"))
+  {
+    const auto name = row.at("name").get<std::string>();
+    if (!name.starts_with("sections/c7a6bdad"))
+    {
+      strip = name;
+      continue;
+    }
+    flip = name;
+    json entry;
+    std::ifstream(store / name / "entry.json") >> entry;
+    CHECK(entry.at("stamps").at("rule_version") == "10a-19i");
+    entry["stamps"]["rule_version"] = "10a";
+    const std::string text = entry.dump(1);
+    WriteBytes(store / name / "entry.json", text);
+    row["entry_json_sha256"] = Sha256Hex(text);
+  }
+  WriteBytes(store / "process-library.json", index.dump(1));
+  const auto words = ReadStoreWords(store, options);
+  REQUIRE((!flip.empty() && !strip.empty()));
+  CHECK(words.at(flip) == "REFUSED STAMP");
+  CHECK(words.at(strip) == "READ");
 }
 
 TEST_CASE_METHOD(palace::test::PerRankTempDir,

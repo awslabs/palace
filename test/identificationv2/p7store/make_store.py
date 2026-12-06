@@ -3,8 +3,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """Identification v2, package P7 (lane p7-4d): THE TEST STORES of the store reader's unit cases (test-identificationv2field.cpp,
 test-identificationv2placement.cpp), in the form of the shared schema page of record (v1/lanes/idv2-schema/SCHEMA.md, draft 7c2,
-sha256 91629d9c54c420ef...). EVERY BUILD IS WRITTEN BY THE SCHEMA LANE'S REFERENCE TOOL OF RECORD tools/schema2.py (sha256
-39eb6424551abcef..., checked here; its functions called unchanged, never edited):
+sha256 91629d9c54c420ef...). EVERY BUILD IS WRITTEN BY THE SCHEMA LANE'S REFERENCE TOOL OF RECORD of that page with the rule
+version 10a-19i, tools/schema2-r9b-19i.py.txt (r9b with its two literals moved, ruling RV-R2; sha256 4dd4aed66df3af4e...,
+checked here; its functions called unchanged, never edited); the three section builds' converted_from.lane_path are then
+set to the committed aliases by lane rule-version's one scripted step bin/p7alias.py (RV-R2 decision 2: the tool holds
+the lane-side folder name as a literal):
   store/          a TEST library (Test true; every build converted from an offline entry, served false; read only with
                   "Developer": true): round 6's O4 win/w0003 (a window), O4 cut/w0001 (two owned sub-slots), S7 win/w0017 (three
                   groups), bld-section rep002-F BUILT, WALL and NOT-BUILT (the basis only; not_built LEG).
@@ -17,7 +20,7 @@ sha256 91629d9c54c420ef...). EVERY BUILD IS WRITTEN BY THE SCHEMA LANE'S REFEREN
                   moments M0, M1). Stand-in values are not physics: the cases read words, arrays and frames only.
   store-arrays.json   per build of both stores, the reference reader's sha256 of every array it returns (read_build).
   MANIFEST.tsv        the tool's sha256, python and numpy, then every file's bytes and sha256.
-usage: make_store.py TOOL OUT     (TOOL: a byte copy of tools/schema2.py; OUT must not exist)"""
+usage: make_store.py TOOL OUT     (TOOL: a byte copy of tools/schema2-r9b-19i.py.txt named *.py; OUT must not exist)"""
 import copy
 import hashlib
 import importlib.util
@@ -27,7 +30,7 @@ import sys
 
 import numpy as np
 
-TOOL_SHA256 = "39eb6424551abcef248dce02d79b01343cd216354147db8e0817665ac9f8830d"
+TOOL_SHA256 = "4dd4aed66df3af4eac7945baa446831aaaa29198a428cdbc9783ffae70d30675"  # r9b-19i (RV-R2; before: r9b 39eb6424)
 LEG = {"cause": "LEG", "chain": ["r:LIMIT"], "end_words": {"r": "LIMIT"}, "node_h": 0.0}
 CONV = {"eps_conv": 0.01, "r_bar": 0.8,
         "types": {t: {"graded": t != "MA", "delta": 0.0, "r": 0.0, "b_conv": 0.0, "verdict": "PASS"} for t in ("SA", "MS", "MA")}}
