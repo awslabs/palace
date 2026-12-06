@@ -4,7 +4,7 @@
  "CurvatureTolerance": null,
  "Entries3D": [
   {
-   "entry_json_sha256": "7b4afc4451ac59508d4557ee7ba5add01e97ef19fe7f8dcfb5508d83a092f472",
+   "entry_json_sha256": "1f5b1d8ee67100d9adc50c3fe73128c20155cb2c7b95d1c385c310a20087df52",
    "key": "48637c26dd7cbc0e59945ebf420946270d606fcadeb7628806d5ffbbe0ad4e95",
    "kind": "window-plain",
    "name": "3d/48637c26dd7cbc0e59945ebf420946270d606fcadeb7628806d5ffbbe0ad4e95/p10-test-8/7cddf6691501a692/NONE/b0001",
@@ -13,7 +13,7 @@
    "state": "BUILT"
   },
   {
-   "entry_json_sha256": "2319596f18c9d5a002847ce1bcbf52e323e1ed0d46371572bef333240a5f97b8",
+   "entry_json_sha256": "8dac72ceec59df80eefe5940fca79df406df7c01bd6492d3f5a1d39c83b0bf6b",
    "key": "7831ee5a92c223890bed7edf8e777f29ebf6ad45d29339a20e8b903430466180",
    "kind": "window-plain",
    "name": "3d/7831ee5a92c223890bed7edf8e777f29ebf6ad45d29339a20e8b903430466180/p10-test-8/7cddf6691501a692/NONE/b0001",
@@ -52,10 +52,10 @@
  "MatchingRadius": 1.9,
  "MatchingTolerance": 0.02,
  "MetalLaw": "PEC",
- "RuleVersion": "10a",
+ "RuleVersion": "10a-19i",
  "Sections": [
   {
-   "entry_json_sha256": "98f0b630ee25be987c90c615ef6b7d4fd204e16a703778dcfcf7300d01e2ef51",
+   "entry_json_sha256": "999dfc5150628dfde8487537c09cda960d38859f5e89964c2cdfb41bb5a952af",
    "key": "5c4c9a36810822cec16acb64c9f9c0b1a18d2a9d805aa13c51aff0bc011ea2e5",
    "name": "sections/5c4c9a36810822cec16acb64c9f9c0b1a18d2a9d805aa13c51aff0bc011ea2e5/p10-test-8/7cddf6691501a692/NONE/b0001",
    "rank": 2,
@@ -63,7 +63,7 @@
    "state": "BUILT"
   },
   {
-   "entry_json_sha256": "a75ca645f6192d5e3ae5c2beab18a4621f71e8ce95dc3d0667aa13067b5a2c2d",
+   "entry_json_sha256": "0b63b82ed312c81dd81acf50b6877f5d634a390b3dee7016bd45d10b47cdf0c9",
    "key": "a4bbcbc3d67329f784004371add81635b513ffa7bd414971995f00689534031b",
    "name": "sections/a4bbcbc3d67329f784004371add81635b513ffa7bd414971995f00689534031b/p10-test-8/7cddf6691501a692/NONE/b0001",
    "rank": null,

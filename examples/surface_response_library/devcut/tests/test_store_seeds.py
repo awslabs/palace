@@ -46,8 +46,9 @@ def index(store, target, version=None):
     row = dict(key=e["key"], kind=e["kind"], name=os.path.relpath(target, store), entry_json_sha256=entrycheck.sha256(path),
                state=e["state"], served=True, rank=e["rank"])
     out = os.path.join(store, "process-library.json")
-    with open(out, "w") as f:
-        json.dump(dict(Version=4, MatchingTolerance=e["stamps"]["t_R"], Fabrication=e["stamps"]["profile"], Entries3D=[row]), f)
+    with open(out, "w") as f:  # RuleVersion = the entries' stamp (RV-R4: read_store refuses another or none)
+        json.dump(dict(Version=4, MatchingTolerance=e["stamps"]["t_R"], Fabrication=e["stamps"]["profile"],
+                       RuleVersion=e["stamps"]["rule_version"], Entries3D=[row]), f)
     return out, e, target
 
 

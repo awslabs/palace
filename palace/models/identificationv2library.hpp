@@ -38,14 +38,15 @@ inline constexpr double kMatchingToleranceR = 0.02;
 // applies, as the index writes it in RuleVersion (the schema tool of record's value today).
 // The one named constant: the rules round that changes the statement moves it together with
 // the tool and the builders' index. A Version-4 index of another RuleVersion stops the run.
-inline constexpr std::string_view kRuleVersion = "10a";
+// "10a-19i": the statement 10a under round 19i's rules (decision 2564; ruling RV-R1).
+inline constexpr std::string_view kRuleVersion = "10a-19i";
 // The rules of kRuleVersion: the pinned Python sources the site tables
 // identificationv2sites*.hpp are written from when the version was set (sha256, file; read
 // by scripts/check-identificationv2-ruleversion: rules that change without the version,
 // outside a recorded exception, fail that check; ruling R19I-R43):
-//   06b42f95a2e1f855f2ad5aa77bf9205b47143b11fc6a62bbdf52dd5c5ff5a929 classify_r10a_h.py
-//   bf0902381cd4d56d3199a775c2dc4667bbf3ace9c401edabc9539f6a5aecfced classify_r6_h.py
-//   a37b0af06236d983b6dfc5c373eed7f7d17a783af3bdc52489a39d82dd0f7eb5 provider_r16_h.py
+//   6fba99814bf383fc4b82ec2a9568d33f34b9be5927b5f3244663c42fc8a247f9 classify_r10a_i.py
+//   d899d4a5e0d8966b6c7a167a448a206738a00f019b19f2fe851b0d05f42a8a8d classify_r6_i.py
+//   f54da016918be0191e5fd60fe63716d2dc3e75113d86303c57f744a6a93d1d49 provider_r16_i.py
 //   6ef7425b6c9fb2bfadbd552d4e96a8ef8e0709a193cdfb62af5a4ea26b350b80 foldpin.py
 //   3d563969ad720269f6eb2b6441b4c988e177e5d4bf742f493a2cf475f1ba615c plane_rule.py
 

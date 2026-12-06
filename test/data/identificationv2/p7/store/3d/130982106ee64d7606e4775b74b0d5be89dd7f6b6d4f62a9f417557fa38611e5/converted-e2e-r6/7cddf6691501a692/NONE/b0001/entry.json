@@ -20,7 +20,7 @@
   "lane_path": "lanes/identv2-e2e/runs/r6/S7/lib/win/w0017",
   "sha256": "d45c5f490f04fb8d0f1a6df6099363ecc178da447bc152343c7d9d09ff1ea581"
  },
- "created_utc": "2026-12-03T07:48:45Z",
+ "created_utc": "2026-12-06T05:44:50Z",
  "entry_version": 1,
  "family": "3D",
  "flags": [],
@@ -230,7 +230,7 @@
    "SidewallAngle": 90.0,
    "TopRoundingRadius": 0.0
   },
-  "rule_version": "10a",
+  "rule_version": "10a-19i",
   "substrate_permittivity": 11.45,
   "t_R": 0.02
  },

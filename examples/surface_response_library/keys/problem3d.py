@@ -45,7 +45,7 @@ K_SOURCES = ("PRODUCT", "K-ON-REACH", "ONE-COUNT", "BUILDER-BOX")
 PORT_KIND = PR.KINDS.index("window-port")  # no problem file has it (decision 2493)
 EPS_M = entrycheck.EPS_M  # a frame's canonical zero and unit (page C3, H4)
 TIE_QUANTUM_UM = 1e-6  # 6.4: the tie key's lengths in pm
-RULE_VERSION = "10a"  # the class statement of the problems (= devcut.entry.RULE_VERSION)
+RULE_VERSION = "10a-19i"  # the class statement of the problems (= devcut.entry.RULE_VERSION)
 SHA256_FORM = re.compile(r"[0-9a-f]{64}\Z")
 ONE_COUNT_K = 160  # ONE-COUNT: every record K 160, K_cause UNDECIDED (ME-R41, P6-R54)
 UNDECIDED = K_CAUSES.index("UNDECIDED")
@@ -639,11 +639,18 @@ def read_store(index_path):
     every SERVED build of Entries3D, each entry.json checked against its row (_entry) and
     its recipe version read from its name (recipe_of); a BUILT one is a seed in rank; a
     NOT-BUILT one is no seed (P6-R4) and is listed with its cause, for the plan's rule on a
-    key met again (P6-R63 (1)); another state of a 3D build is refused (STORE). Returns
+    key met again (P6-R63 (1)); another state of a 3D build is refused (STORE); an index
+    whose RuleVersion is not RULE_VERSION (or has none) is refused (RULE-VERSION) before any
+    seed is read (RV-R4). Returns
     {seeds [{rank, key, name, recipe, K, P}], other [{rank, key, name, recipe, K, state,
     cause}], t_R}."""
     with open(index_path) as f:
         idx = json.load(f)
+    if idx.get("RuleVersion") != RULE_VERSION:  # RV-R4: an old rule's builds are no seeds
+        raise PreflightRefused(
+            "RULE-VERSION", "%s: RuleVersion %r is not the builders' %r"
+            % (index_path, idx.get("RuleVersion"), RULE_VERSION)
+        )
     root, prof = os.path.dirname(index_path), [
         float(idx["Fabrication"][k]) for k in PROFILE_NAMES
     ]

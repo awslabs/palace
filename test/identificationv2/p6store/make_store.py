@@ -4,7 +4,8 @@
 """Identification v2, package P6, lane P6b (commit b2): THE SYNTHETIC TEST LIBRARY of the library's unit cases
 (test-identificationv2library.cpp), in the form of the shared schema page of record (v1/lanes/idv2-schema/SCHEMA.md, draft
 7c3, sha256 9cfe931f84fce46c...). EVERY PUBLISHED BUILD IS WRITTEN BY THE SCHEMA LANE'S REFERENCE TOOL OF RECORD
-tools/schema2.py (sha256 01ec95b5da2ea56c..., checked here; its functions called unchanged, never edited), FROM HAND-MADE
+tools/schema2-r10-19i.py (= 7c3's tool r10 with the rule version 10a-19i, ruling RV-R2; sha256 41d1e2bb481dbcdf...,
+checked here; its functions called unchanged, never edited), FROM HAND-MADE
 PROBLEMS ONLY: the 3D problems are keys/pairset.py's planted problems (plain3d), the sections hand-written SMPs; no number
 of a chip. A PRODUCT library (Test false, one served build a key):
   3D builds, NOT-BUILT in the page's EMPTY FORM (X1: no box, no archive), each with its representative's problem in the
@@ -21,8 +22,9 @@ of a chip. A PRODUCT library (Test false, one served build a key):
   expected.json   per build its word (READ or REFUSED <check>) and, read, its problem as keys/pairs.py holds it
                   (check_problem3d's dict; section_from_smp's dict), NaN and +inf written null.
   MANIFEST.tsv    the tool's sha256, python and numpy, then every file's bytes and sha256.
-usage: make_store.py TOOL OUT     (TOOL: a byte copy of tools/schema2-r10.py, the 7c3 tool: the stores above; or of
-                                  tools/schema2.py r12, page 7e's tool: main_v2's battery; OUT must not exist)"""
+usage: make_store.py TOOL OUT     (TOOL: a byte copy of tools/schema2-r10-19i.py, the 7c3 tool r10 with the rule version
+                                  moved: the stores above; or of tools/schema2-r13.py, page 7e's tool r12 with it
+                                  moved: main_v2's battery; OUT must not exist)"""
 import copy
 import hashlib
 import importlib.util
@@ -41,7 +43,7 @@ from keys import pairs as PR  # noqa: E402
 from keys import pairset as PS  # noqa: E402
 from sections2d import smp as SMP  # noqa: E402
 
-TOOL_SHA256 = "01ec95b5da2ea56c4e4275ccf33d0b44fca0b0a74fd188be146d1f1da8fdb52d"
+TOOL_SHA256 = "41d1e2bb481dbcdf360dbe07c4c5ff39285ebe0692e21774cd7c2ab4dc519b53"  # r10-19i (RV-R2; before: r10 01ec95b5)
 UTC = "2026-12-04T00:00:00Z"   # every build's created_utc: the store is re-made byte for byte
 METAL = "p3b-metal 1 (stand-in)"
 EMPTY = {"box": {"lo": [], "hi": []}, "groups": [], "rep_conductors": [], "slots": 0, "owned_slots": 0,
@@ -56,7 +58,7 @@ SHARED = ("lab", "cond", "maxdepth", "own", "dz", "cut")
 
 
 def tool(path, sha=TOOL_SHA256):
-    """the reference tool of record, its sha256 checked (SHA: r10's for the version-1 stores, r12's for page 7e's)."""
+    """the reference tool of record, its sha256 checked (SHA: r10-19i's for the version-1 stores, r13's for page 7e's)."""
     with open(path, "rb") as f:
         if hashlib.sha256(f.read()).hexdigest() != sha:
             raise SystemExit("REFUSED: %s is not the tool of record (sha256 %s...)" % (path, sha[:16]))
@@ -407,13 +409,14 @@ def main(tool_path, out):
 
 
 # PAGE 7e (ruling P6-R67): THE VERSION-2 BATTERY of the oracle cases (test-identificationv2library.cpp), written by the
-# page of record 7e's tool (tools/schema2.py r12, sha256 300937ee7b7ada92...) from the same hand-made problems: usage
-# make_store.py TOOL-r12 OUT (OUT: test/data/identificationv2/p6v2). store-v2/ (ModeCount 160): one BUILT version-2 3D
+# page 7e's tool with the rule version 10a-19i (tools/schema2-r13.py, sha256 335e29dad3e05676...; ruling RV-R2) from the
+# same hand-made problems, after the version-1 store above (it reads p6/): usage make_store.py TOOL-r13 OUT (OUT:
+# test/data/identificationv2/p6v2). store-v2/ (ModeCount 160): one BUILT version-2 3D
 # build (its problem symmetric under its mirror, its K record's box not: the reading on the stored box), version-2 and
 # version-1 NOT-BUILT builds beside it, and the page's plants a JSON-only read can see, each a key of its own re-written in
 # place; mc/ and its copies mc-<plant>/: the index's plants. Three plants are lane idv2-p7r's (the cell stamp's interior,
 # the 3D flag JUNCTION-GAP, draft 7d's version-1 LEVELS; ruling P6-R68): named so in expected-v2.json.
-TOOL_SHA256_7E = "300937ee7b7ada92959bba9b27bd302a31dfc7bd6955a9beb102c17949a6a7de"
+TOOL_SHA256_7E = "335e29dad3e056768aed1a76259a94da63ead758d819862f5e91373249b88c29"  # r13 (RV-R2; before: r12 300937ee)
 MODE_COUNT = 160                       # the product's one mode count (kModeCount; ME-R41)
 K_BOX = [-2.0, 2.0, -1.0, 3.0]         # the K record's box, um, in the frame of problem.frames (FRAME): asymmetric in y
 P7R = "idv2-p7r"
@@ -601,7 +604,7 @@ def main_v2(tool_path, out):
             with open(p, "w") as f:
                 f.write(S.dumps(d))
         exp["stores"][name] = record(S, dst, mc, None, want)
-    exp["v1"] = {}                    # the version-1 stores of record (r10's) under this tool: the C++ case compares
+    exp["v1"] = {}                    # the version-1 stores of record (r10-19i's) under this tool: the C++ case compares
     for s in ("store", "store-built"):
         exp["v1"][s] = record(S, os.path.join(HERE, "..", "..", "data", "identificationv2", "p6", s), {}, None, "READ")
         exp["v1"][s]["words"] = S.read_library(os.path.join(HERE, "..", "..", "data", "identificationv2", "p6", s),
