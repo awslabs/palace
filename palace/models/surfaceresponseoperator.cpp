@@ -15033,26 +15033,32 @@ BuildAutomaticResponseData3D(const IoData &iodata, const mfem::ParMesh &mesh,
     // route's check after the mesh, called with the index's fields (its
     // SubstratePermittivity), on the target interfaces the check selects, on every rank,
     // before the identification (a PreflightOnly run too). After the mesh the check's
-    // lengths are in mesh units: the index's, in its LengthUnit, times that unit over one
-    // mesh unit (the check at load scales the configuration's and the index's lengths
-    // alike).
+    // lengths are in mesh units; the check at load, which passed, read the index's lengths
+    // as numbers in mesh units (its LengthUnit, when stated, equals Model.L0 exactly): the
+    // same reading here (scale 1), never the mesh's relative scale.
     std::set<int> v4_targets;
     for (const auto &target : LibraryCheckTargets(iodata, request))
     {
       v4_targets.insert(target.index);
     }
-    const double mesh_unit_m =
-        iodata.units.Dimensionalize<Units::ValueType::LENGTH>(1.0) / coordinate_scale;
+    const auto v4_check = identv2::ReadVersion4LoadCheck(request, 1.0);
+    // Each rank reads the index the root checked at load: a rank whose read is refused
+    // stops with every other one, before the check's collectives.
+    int v4_read = v4_check.library.refusal.empty() ? 1 : 0;
+    Mpi::GlobalMin(1, &v4_read, mesh.GetComm());
+    MFEM_VERIFY(v4_read == 1, "IDENTIFICATION v2 STOP: a rank could not read the Version-4 "
+                              "index the check at load read ("
+                                  << request.library << "): the check after the mesh "
+                                  << "cannot run; a named stop of version 2 ends the run.");
+    CheckSubstratePermittivity(v4_check.library, iodata, request, mesh, v4_targets);
     const identv2::LibraryProcess v4_process =
         identv2::Version4Process(request, coordinate_scale);
-    const double index_to_mesh = LengthUnitMetres(v4_process.length_unit) / mesh_unit_m;
-    CheckSubstratePermittivity(
-        identv2::ReadVersion4LoadCheck(request, index_to_mesh).library, iodata, request,
-        mesh, v4_targets);
     identv2::RouteIdentification(request, iodata, mesh, v4_process, &v4);
     if (requirements)
     {
       // The stated limit of station serving rides on the one record (P6-R113 Q-U).
+      const double mesh_unit_m =
+          iodata.units.Dimensionalize<Units::ValueType::LENGTH>(1.0) / coordinate_scale;
       const std::string limit = identv2::StationServingLimit(v4_process, mesh_unit_m);
       requirements->NoteCensusRefusal(std::string(identv2::kVersion4NotAppliedCensus) +
                                       (limit.empty() ? "" : "; " + limit));
