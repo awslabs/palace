@@ -110,7 +110,8 @@ bool WholeSpanOf(std::uint8_t row_flags, std::int64_t row_spans, double xi0, dou
 // the hand-over's length): the owner's spans on P1's kept arclength (a whole-loop span, by
 // P4-R43 (2)'s reading of a WHOLE_LOOP row, its chain's length chain_length[c]; a span
 // across a loop's start L - xi0 + xi1) times the mesh unit in um, in pm; rint, formed in
-// double; std::logic_error beyond an int64.
+// double, AT LEAST 1 pm (THE FLOOR, ruling P6-R124 MINOR-4: the one number of the weight
+// and the hand-over's length, never 0); std::logic_error beyond an int64.
 std::int64_t OwnedLengthPm(const split::OwnerList &list, std::size_t row,
                            std::span<const double> chain_length, double to_um);
 
@@ -193,6 +194,15 @@ void RunPreflightStage(const PreflightStageInput &in, PreflightStageResult &out)
 // ends, z0 and zf. The weight and the owned stretch are the owner's (OwnedLengthPm,
 // OwnedPolylinesUm: RunPreflightStage sets them, P6-R117).
 void PreflightDeviceSide(const split::CutProblem &cp, double R, PreflightProblem &p);
+// A FORMED problem's own fields (RunPreflightStage; rulings P6-R96 Q3, P6-R117): owner,
+// family (0 corner, 1 window), its layers, its LOCAL substrate side SIDE, the device side
+// (PreflightDeviceSide), the weight (OwnedLengthPm of the owner's row CP.owner of LIST) and
+// the owned stretch (a corner's OwnedPolylinesUm, a window's S).
+void FillFormedProblem(const split::CutProblem &cp, bool is_corner, std::int32_t own,
+                       std::int32_t facing, int side, double R,
+                       const split::OwnerList &list, std::span<const double> chain_length,
+                       std::span<const KeptPolyline> kept, double to_um,
+                       PreflightProblem &p);
 
 // THE PREFLIGHT's FILES (note 11.1; P6p CONTRACT 2; problem3d.py's read_preflight):
 // preflight.json (preflight_version 1, mesh_sha256, config_sha256, R_um the literal, t_R,

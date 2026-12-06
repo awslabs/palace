@@ -241,6 +241,15 @@ TEST_CASE("IdentificationV2 handover: the run's answers, runs, tier-3 answers an
   // THE SUMMARY LINE prints the input refusals, zero or not (P6-R55).
   CHECK_THAT(h.summary, ContainsSubstring("3D owners 4 (served 1, tier 3 1, RAW 2)"));
   CHECK_THAT(h.summary, ContainsSubstring("stations 4 in 3 runs (served 2, RAW 2)"));
+  CHECK_THAT(h.summary, ContainsSubstring(
+                            "not counted (claim kind 1, on no tier-3 owner's stretch) 0"));
+  // P6-R124 (review MINOR-7): o1 holding stretch 6, the three claim-kind-1 stations of
+  // stretch 5 lie on no tier-3 owner's stretch: read, recorded, not counted, said.
+  PlantedRun elsewhere;
+  elsewhere.spans.stretch = {6};
+  CHECK_THAT(
+      elsewhere.Run().summary,
+      ContainsSubstring("not counted (claim kind 1, on no tier-3 owner's stretch) 3"));
   CHECK_THAT(h.summary,
              ContainsSubstring("input refusals 1 (reading pairs 0, of which could "
                                "change the serving entry 0)"));

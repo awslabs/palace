@@ -265,7 +265,7 @@ HandedOwners HandedOwnersOf(const SplitStageInput &split_input,
     }
     // Handed: a formed problem, OWN-COUNT or SHEET-SIDE (their reasons are the lookup's), a
     // tier-5 row; a row with a side word is RAW by it on every tier (P6-R123); a tier-2 or
-    // tier-3 row with no cut is NO-CUT; any other fate is OTHER.
+    // tier-3 row with no cut is NO-CUT; any other fate, on every tier, is OTHER (P6-R124).
     if (const auto side = SideWordOf(list.flags.at(row)))
     {
       h.not_handed[static_cast<std::size_t>(*side)]++;
@@ -277,7 +277,7 @@ HandedOwners HandedOwnersOf(const SplitStageInput &split_input,
       h.not_handed[static_cast<std::size_t>(NotHanded::kNoCut)]++;
       continue;
     }
-    if (cut_tier && fate != static_cast<std::int8_t>(OwnerOutcome::kFormed) &&
+    if (fate != static_cast<std::int8_t>(OwnerOutcome::kFormed) &&
         fate != static_cast<std::int8_t>(OwnerOutcome::kOwnCount) &&
         fate != static_cast<std::int8_t>(OwnerOutcome::kSheetSide) &&
         fate != kFateNoProblem)
@@ -662,6 +662,33 @@ std::vector<std::int64_t> BroadcastOwnerRows(MPI_Comm comm, std::vector<std::int
   rows.resize(static_cast<std::size_t>(n));
   Mpi::BroadcastLarge(n, rows.data(), 0, comm);
   return rows;
+}
+
+Version4LoadCheck ReadVersion4LoadCheckOnEveryRank(
+    const config::ElectrostaticSolverData::ResponseCorrectionData &request,
+    double length_scale, MPI_Comm comm)
+{
+  Version4LoadCheck check;
+  std::string refusal;
+  try
+  {
+    check = ReadVersion4LoadCheck(request, length_scale);
+    refusal = check.library.refusal;
+  }
+  catch (const std::exception &e)
+  {
+    refusal = e.what();
+  }
+  int read = refusal.empty() ? 1 : 0;
+  Mpi::GlobalMin(1, &read, comm);
+  MFEM_VERIFY(read == 1,
+              "IDENTIFICATION v2 STOP: a rank could not read the Version-4 "
+              "index the check at load read ("
+                  << request.library << "): "
+                  << (refusal.empty() ? "another rank's read was refused" : refusal)
+                  << "; the check after the mesh cannot run; a named stop of "
+                  << "version 2 ends the run.");
+  return check;
 }
 
 WiredLookup WireLookup(MPI_Comm comm, const ResponseCorrection &request,

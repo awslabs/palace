@@ -404,7 +404,57 @@ TEST_CASE("IdentificationV2 wiring THE SIDE WORDS: an owner row with bit 5 or 6 
                     static_cast<std::int64_t>(r.row)) == g.owner_row.end());
     CHECK_NOTHROW(CheckLedger(g, q.split.owners.list.tier));
   }
+  // MINOR-2 (P6-R124): a fate the map does not name is OTHER on every tier, a tier-5 row
+  // too.
+  Planted q = p;
+  q.preflight.owner_fate[5] = 42;
+  const HandedOwners g =
+      HandedOwnersOf(q.split_input, q.split, q.preflight, q.claims, q.chains);
+  CHECK(g.not_handed[static_cast<std::size_t>(NotHanded::kOther)] == 1);
+  CHECK(g.owner_row == std::vector<std::int64_t>{1, 3});
+  CHECK_NOTHROW(CheckLedger(g, q.split.owners.list.tier));
   CHECK(NotHandedWord(NotHanded::kOffPlane) == "OFF-PLANE");
   CHECK(NotHandedWord(NotHanded::kMetalSideUndecided) == "METAL-SIDE-UNDECIDED");
   CHECK_FALSE(SideWordOf(split::kOwnerWholeLoop | split::kOwnerStationCheck).has_value());
+}
+
+TEST_CASE("IdentificationV2 wiring THE VERSION-4 INDEX READ BY EVERY RANK: a refusal the "
+          "last rank meets, returned or thrown by the reader, stops every rank by name "
+          "(ruling P6-R124, review MINOR-3)",
+          "[identificationv2][Serial][Parallel]")
+{
+  MPI_Comm comm = MPI_COMM_WORLD;
+  const bool last = Mpi::Rank(comm) + 1 == Mpi::Size(comm);
+  const fs::path store =
+      fs::path(PALACE_TEST_DATA_DIR) / "identificationv2" / "p6" / "store-built";
+  ResponseCorrection request;
+  request.developer = true;
+  request.library = (store / "process-library.json").string();
+  CHECK(ReadVersion4LoadCheckOnEveryRank(request, 1.0, comm).library.refusal.empty());
+  const auto stop_of = [&](const std::string &library_of_last)
+  {
+    ResponseCorrection r = request;
+    r.library = last ? library_of_last : r.library;
+    try
+    {
+      ReadVersion4LoadCheckOnEveryRank(r, 1.0, comm);
+    }
+    catch (const std::exception &e)
+    {
+      return std::string(e.what());
+    }
+    return std::string();
+  };
+  // The index's file name refused (a returned refusal); an index that cannot be read (the
+  // store reader throws): on the last rank only, every rank stops.
+  for (const std::string bad : {(store / "index.json").string(),
+                                (store / "absent" / "process-library.json").string()})
+  {
+    INFO("the last rank's library " << bad);
+    const std::string what = stop_of(bad);
+    CHECK(what.find("IDENTIFICATION v2 STOP: a rank could not read the Version-4 index") !=
+          std::string::npos);
+    const bool other = what.find("another rank's read was refused") != std::string::npos;
+    CHECK(other == !last);
+  }
 }

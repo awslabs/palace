@@ -246,6 +246,15 @@ WiredLookup WireLookup(MPI_Comm comm, const ResponseCorrection &request,
 // The root's owner rows on every rank, their count first (collective; bit for bit).
 std::vector<std::int64_t> BroadcastOwnerRows(MPI_Comm comm, std::vector<std::int64_t> rows);
 
+// THE VERSION-4 INDEX READ BY EVERY RANK after the mesh (ruling P6-R124, review MINOR-3):
+// each rank reads the index the check at load read (ReadVersion4LoadCheck at LENGTH_SCALE);
+// a refusal on ANY rank, returned in the library or thrown by the reader, is told on EVERY
+// rank: the ranks agree by a minimum over COMM, then each stops by one named STOP
+// (MFEM_VERIFY) holding its own refusal's text, or that another rank's read was refused.
+Version4LoadCheck ReadVersion4LoadCheckOnEveryRank(
+    const config::ElectrostaticSolverData::ResponseCorrectionData &request,
+    double length_scale, MPI_Comm comm);
+
 // THE STOP OF A FULL RUN ON A VERSION-4 LIBRARY (P6-R101 Q1): after the dump, on every
 // rank.
 inline constexpr std::string_view kVersion4NotAppliedStop =

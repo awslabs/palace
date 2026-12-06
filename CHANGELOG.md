@@ -713,7 +713,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     other is raw by the fold's word and counted (a cell left out splits its stretch's run),
     with a ledger checked and printed. A mesh not in micrometres (MESH-UNIT) or an index
     without the whole process (NO-PROCESS) leaves every station raw, said in one line on
-    every pass and in the whole-run record (ruling P6-R113). The check
+    every pass and in the whole-run record (ruling P6-R113); today such a mesh stops
+    earlier (the check at load's radius and length-unit rows, or the statement stage's
+    radius stop): identification v2 needs a mesh in micrometres (ruling P6-R124). The check
     after the mesh of the dielectrics at the corrected metal against the library's
     SubstratePermittivity (a foreign dielectric stops the run) runs on this route too, with
     the index's fields, before the identification, a PreflightOnly run included (ruling
@@ -723,7 +725,12 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     the wiring does not name is counted as OTHER, never under another cause (P6-R118); an
     owner row the split stage marks OFF_PLANE or METAL_SIDE_UNDECIDED is raw by that word on
     every tier handed (OFF-PLANE first), and so are the stations of a section home whose
-    owner row carries one (ruling P6-R123). The
+    owner row carries one (ruling P6-R123). A fate the wiring does not name is OTHER on
+    every tier handed; the owned length is at least 1 pm, one number for the weight and the
+    hand-over's length; a rank's read of the Version-4 index after the mesh refused, by a
+    returned refusal or a thrown one, stops every rank by name; the lookup's line says the
+    handed stations it reads but does not count (claim kind 1, on no tier-3 owner's
+    stretch) (ruling P6-R124). The
     hand-over's WEDGE nodes read each span of an owner by the one whole-loop rule (ruling
     P4-R43 (2)): a WHOLE_LOOP row's other spans no longer take their whole chains.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note

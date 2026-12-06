@@ -156,8 +156,10 @@ LookupAnswer InputRefused(const std::string &words)
 }
 
 // THE ONE SUMMARY LINE of the lookup (8.3; P6-R55: the input refusals printed even when 0);
-// `runs` the runs of the counted stations (P6-R64).
-std::string Summary(const HandOver &h, std::int64_t runs)
+// `runs` the runs of the counted stations (P6-R64); `uncounted` the handed stations of
+// claim kind 1 on no tier-3 owner's stretch, read and recorded but not counted (ruling
+// P6-R124).
+std::string Summary(const HandOver &h, std::int64_t runs, std::int64_t uncounted)
 {
   std::array<std::int64_t, 3> owners = {0, 0, 0};  // served, tier 3, RAW
   std::array<std::int64_t, 2> stations = {0, 0};   // served, RAW
@@ -188,7 +190,8 @@ std::string Summary(const HandOver &h, std::int64_t runs)
          " (served " + n(owners[0]) + ", tier 3 " + n(owners[1]) + ", RAW " + n(owners[2]) +
          "); stations " + n(stations[0] + stations[1]) + " in " + n(runs) +
          " runs (served " + n(stations[0]) + ", RAW " + n(stations[1]) +
-         "); input refusals " + n(static_cast<std::int64_t>(h.records.size())) +
+         "), not counted (claim kind 1, on no tier-3 owner's stretch) " + n(uncounted) +
+         "; input refusals " + n(static_cast<std::int64_t>(h.records.size())) +
          " (reading pairs " + n(h.pairs_refused) +
          ", of which could change the serving entry " + n(h.pairs_serving) +
          "); READING-NO-BOX " + n(h.counts.reading_no_box) + ", READING-DIFFERS " +
@@ -244,6 +247,7 @@ HandOver LookupRun(LibraryLookup &lookup, StoreRunKind run,
   }
   // The stations, then per stretch the maximal runs of adjacent cells of equal answer.
   const std::size_t ns = stations.problems.size();
+  std::int64_t uncounted = 0;
   std::vector<LookupAnswer> answers(ns);
   for (std::size_t s = 0; s < ns; s++)
   {
@@ -260,6 +264,10 @@ HandOver LookupRun(LibraryLookup &lookup, StoreRunKind run,
     if (stations.claim_kind.at(s) == 0 || tier3.contains(stations.stretch.at(s)))
     {
       CountAnswer(h.counts, true, -1, st.length_pm, answers[s]);
+    }
+    else
+    {
+      uncounted++;
     }
   }
   std::vector<std::size_t> order(ns);
@@ -313,7 +321,7 @@ HandOver LookupRun(LibraryLookup &lookup, StoreRunKind run,
     h.owner_runs_off.push_back(static_cast<std::int64_t>(h.owner_runs.size()));
     h.owners.push_back(std::move(a));
   }
-  h.summary = Summary(h, runs_counted);
+  h.summary = Summary(h, runs_counted, uncounted);
   return h;
 }
 

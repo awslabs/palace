@@ -469,10 +469,11 @@ TEST_CASE("IdentificationV2 wiring A CELL LEFT OUT SPLITS ITS RUN: a WEIGHT-0 ce
   // row 3 at [1.001, 1.003).
   const std::size_t a = 0, b = 3, z = 10;
   REQUIRE(doc.at("stations")[z].at("cause") == "WEIGHT-0");
-  const auto runs_of_7 = [&](bool gap)
+  const auto runs_of_7 = [&](bool gap, double k)
   {
     WiringFixture w;
     FillWiringFixture(w, f, doc);
+    w.facts.length_scale = k;  // MINOR-1 (c): the handed cells in mesh units x k
     StationList &S = w.device.stations.stations;
     S.stretch[a] = S.stretch[b] = 7;
     S.stretch[z] = gap ? 7 : 200;
@@ -481,6 +482,12 @@ TEST_CASE("IdentificationV2 wiring A CELL LEFT OUT SPLITS ITS RUN: a WEIGHT-0 ce
     const HandedStations h = StationsHandedOf(w.device, w.split, w.split_result,
                                               w.preflight, w.process, w.facts);
     REQUIRE(h.not_handed.at("WEIGHT-0").first == 3);  // row z is WEIGHT-0 still
+    for (std::size_t i = 0; i < h.stations.problems.size(); i++)
+    {
+      const auto row = static_cast<std::size_t>(h.stations.problems[i].station);
+      CHECK(
+          (h.stations.s_lo[i] == S.s_lo[row] * k && h.stations.s_hi[i] == S.s_hi[row] * k));
+    }
     Library empty;
     LibraryLookup lookup(empty, {}, [](const LibraryEntry &) { return SheetContacts{}; });
     OwnerSpans spans;
@@ -496,8 +503,12 @@ TEST_CASE("IdentificationV2 wiring A CELL LEFT OUT SPLITS ITS RUN: a WEIGHT-0 ce
     }
     return n;
   };
-  CHECK(runs_of_7(true) == 2);
-  CHECK(runs_of_7(false) == 1);
+  for (const double k : {1.0, 2.0})
+  {
+    INFO("length scale " << k);
+    CHECK(runs_of_7(true, k) == 2);
+    CHECK(runs_of_7(false, k) == 1);
+  }
 }
 
 TEST_CASE(

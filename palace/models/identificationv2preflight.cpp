@@ -203,6 +203,25 @@ void PreflightDeviceSide(const split::CutProblem &cp, double R, PreflightProblem
   p.zf_um = cp.zf * k;
 }
 
+void FillFormedProblem(const split::CutProblem &cp, bool is_corner, std::int32_t own,
+                       std::int32_t facing, int side, double R,
+                       const split::OwnerList &list, std::span<const double> chain_length,
+                       std::span<const KeptPolyline> kept, double to_um,
+                       PreflightProblem &p)
+{
+  p.owner = cp.owner;
+  p.family = is_corner ? 0 : 1;
+  p.layer = own;
+  p.facing_layer = facing;
+  p.side = side;
+  PreflightDeviceSide(cp, R, p);
+  // THE OWNED LENGTH AND STRETCH: the owner's spans, by the hand-over's one function (its
+  // floor included); a corner owns its turn run (its class arms are T1 homes).
+  const auto row = static_cast<std::size_t>(cp.owner);
+  p.weight_pm = OwnedLengthPm(list, row, chain_length, to_um);
+  p.owned_um = is_corner ? OwnedPolylinesUm(list, row, kept, to_um) : p.S_um;
+}
+
 bool WholeSpanOf(std::uint8_t row_flags, std::int64_t row_spans, double xi0, double xi1)
 {
   return (row_flags & split::kOwnerWholeLoop) != 0 && (xi0 == xi1 || row_spans == 1);
@@ -235,7 +254,7 @@ std::int64_t OwnedLengthPm(const split::OwnerList &list, std::size_t row,
   {
     throw std::logic_error("an owned length outside an int64 of pm");
   }
-  return static_cast<std::int64_t>(pm);
+  return std::max<std::int64_t>(1, static_cast<std::int64_t>(pm));  // THE FLOOR (P6-R124)
 }
 
 std::vector<std::vector<std::array<double, 2>>>
@@ -471,20 +490,8 @@ void RunPreflightStage(const PreflightStageInput &in, PreflightStageResult &out)
     {
       continue;
     }
-    p.owner = cp.owner;
-    p.family = is_corner ? 0 : 1;
-    p.layer = own;
-    p.facing_layer = facing;
-    p.side = side.side;
-    PreflightDeviceSide(cp, in.R, p);
-    // THE OWNED LENGTH AND STRETCH (rulings P6-R96 Q3, P6-R117): the owner's spans, by the
-    // hand-over's one function; a corner owns its turn run (its class arms are T1 homes).
-    const auto row = static_cast<std::size_t>(cp.owner);
-    p.weight_pm = std::max<std::int64_t>(
-        1, OwnedLengthPm(sr.owners.list, row, chain_length, sp.to_um));
-    p.owned_um = is_corner
-                     ? OwnedPolylinesUm(sr.owners.list, row, in.device->kept, sp.to_um)
-                     : p.S_um;
+    FillFormedProblem(cp, is_corner, own, facing, side.side, in.R, sr.owners.list,
+                      chain_length, in.device->kept, sp.to_um, p);
     out.counts.formed[p.family]++;
     out.problems.push_back(std::move(p));
   }

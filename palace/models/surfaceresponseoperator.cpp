@@ -15041,15 +15041,11 @@ BuildAutomaticResponseData3D(const IoData &iodata, const mfem::ParMesh &mesh,
     {
       v4_targets.insert(target.index);
     }
-    const auto v4_check = identv2::ReadVersion4LoadCheck(request, 1.0);
-    // Each rank reads the index the root checked at load: a rank whose read is refused
-    // stops with every other one, before the check's collectives.
-    int v4_read = v4_check.library.refusal.empty() ? 1 : 0;
-    Mpi::GlobalMin(1, &v4_read, mesh.GetComm());
-    MFEM_VERIFY(v4_read == 1, "IDENTIFICATION v2 STOP: a rank could not read the Version-4 "
-                              "index the check at load read ("
-                                  << request.library << "): the check after the mesh "
-                                  << "cannot run; a named stop of version 2 ends the run.");
+    // Each rank reads the index the root checked at load: a refusal on any rank, returned
+    // or thrown by the reader, stops every rank by name before the check's collectives
+    // (ruling P6-R124).
+    const auto v4_check =
+        identv2::ReadVersion4LoadCheckOnEveryRank(request, 1.0, mesh.GetComm());
     CheckSubstratePermittivity(v4_check.library, iodata, request, mesh, v4_targets);
     const identv2::LibraryProcess v4_process =
         identv2::Version4Process(request, coordinate_scale);

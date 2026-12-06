@@ -288,6 +288,26 @@ TEST_CASE("IdentificationV2 preflight THE OWNED LENGTH AND STRETCH: one function
   cp.B = {{1.0 + 5e-10, 1.0}, {3.0, 2.0}};
   PreflightDeviceSide(cp, 1.0, p = PreflightProblem{});
   CHECK(p.ab_um == std::vector<std::array<double, 4>>{{2e3, 2e3, 3e3, 2e3}});
+  // A FORMED corner (FillFormedProblem; review MINOR-1 (a), (b)): row 0's turn run is its
+  // owned stretch, never its S; its local side as read, +1 and -1; its weight the length.
+  cp.owner = 0;
+  for (const int side : {1, -1})
+  {
+    PreflightProblem f;
+    FillFormedProblem(cp, true, 3, -1, side, 1.0, list, L, kept, 1e3, f);
+    CHECK((f.owner == 0 && f.family == 0 && f.layer == 3 && f.facing_layer == -1));
+    CHECK(f.side == side);
+    CHECK(f.owned_um == OwnedPolylinesUm(list, 0, kept, 1e3));
+    CHECK(f.owned_um != f.S_um);
+    CHECK(f.weight_pm == 4000000000);
+  }
+  PreflightProblem window;
+  FillFormedProblem(cp, false, 3, -1, 1, 1.0, list, L, kept, 1e3, window);
+  CHECK((window.family == 1 && window.owned_um == window.S_um));
+  // THE FLOOR (MINOR-4): a span of 1e-4 pm is 1 pm, the weight's and the hand-over's alike.
+  split::OwnerList tiny = list;
+  tiny.span_xi1[0] = 2.0 + 1e-13;
+  CHECK(OwnedLengthPm(tiny, 0, L, 1e3) == 1);
   // Beyond an int64 of pm: a named error, never a wrapped count.
   list.span_xi1[0] = 5e12;
   CHECK_THROWS_AS(OwnedLengthPm(list, 0, L, 1.0), std::logic_error);
