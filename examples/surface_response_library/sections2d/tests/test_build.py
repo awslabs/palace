@@ -38,9 +38,10 @@ def chip(**kw):
 
 
 def fake_build(smp, env=None, timeout_s=60.0, **recipe):
-    """(the build record, its arrays) of a build on the planted Palace (fake_palace.py)."""
+    """(the build record, its arrays) of a build on the planted Palace (fake_palace.py): a VERSION-1 build unless the
+    recipe asks entry_version 2 (P10BC-R142: the default moved to 2; these planted builds mean 1)."""
     palace = B.Palace("planted", (sys.executable, "-B", FAKE), None, 1, timeout_s)
-    recipe = B.Recipe(**dict({"levels_um": LEVELS, "K": 4}, **recipe))
+    recipe = B.Recipe(**dict({"levels_um": LEVELS, "K": 4, "entry_version": 1}, **recipe))
     with tempfile.TemporaryDirectory() as out, mock.patch.dict(os.environ, env or {}):
         rec = B.build(smp, out, recipe, palace)
         path = os.path.join(out, "build.npz")
@@ -194,14 +195,14 @@ class PlantedBuildTest(unittest.TestCase):
             ("missing", ("/nonexistent/mpirun", "-n"), {}, None),
             ("before-palace", (sys.executable, "-B", FAKE), {"FAKE_PALACE_END": "launch"}, 255),
         )
-        library = ST.Library("THEORY", LEVELS, "10a")
+        library = ST.Library("THEORY", LEVELS, "10a", entry_version=1)
         for name, launcher, env, rc in ends:
             with self.subTest(name), tempfile.TemporaryDirectory() as tmp, mock.patch.dict(
                 os.environ, env
             ):
                 out, store = os.path.join(tmp, "work"), os.path.join(tmp, "store")
                 palace = B.Palace("planted", launcher, None, 1, 60.0)
-                rec = B.build(chip(), out, B.Recipe(levels_um=LEVELS, K=4), palace)
+                rec = B.build(chip(), out, B.Recipe(levels_um=LEVELS, K=4, entry_version=1), palace)
                 self.assertEqual((rec["status"], rec["causes"]), ("NOT-RUN", ["LAUNCH"]))
                 self.assertFalse(os.path.exists(os.path.join(out, "build.npz")))
                 self.assertEqual(len(rec["attempts"]), 1)
@@ -250,7 +251,7 @@ class RuleTest(unittest.TestCase):
             (chip(walls=[["own", 5.3, 1, 20.0]]), "WALL"),  # the far ring (P10AE-R34)
         ):
             with self.subTest(cause=cause), tempfile.TemporaryDirectory() as out:
-                rec = B.build(smp, out, B.Recipe(), None)
+                rec = B.build(smp, out, B.Recipe(entry_version=1), None)
                 self.assertEqual((rec["status"], rec["causes"]), ("NOT BUILT", [cause]))
                 self.assertNotIn("attempts", rec)
                 self.assertEqual(sorted(os.listdir(out)), ["build-record.json", "smp.json"])

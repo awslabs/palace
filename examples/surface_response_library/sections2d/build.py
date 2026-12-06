@@ -749,12 +749,14 @@ def main(argv=None):
     )
     ap.add_argument("--keep-mesh", action="store_true")
     ap.add_argument("--without-facing", action="store_true", help="drop the facing sheet")
+    ap.add_argument("--entry-version", type=int, choices=(1, 2), default=DR.ENTRY_VERSION,
+                    help="2: the thick legs keyed for F8's cell arrays (default the recipe's, P10BC-R142)")
     a = ap.parse_args(argv)
     with open(a.smp_json) as f:
         smp = S.read(json.load(f))
     smp = S.without_facing(smp) if a.without_facing else smp
     levels = tuple(float(x) for x in a.levels.split(","))
-    recipe = Recipe(a.form, levels, a.thin, a.eps_conv, K=a.K, keep_mesh=a.keep_mesh)
+    recipe = Recipe(a.form, levels, a.thin, a.eps_conv, K=a.K, keep_mesh=a.keep_mesh, entry_version=a.entry_version)
     palace = Palace(a.palace, tuple(a.launcher.split()), a.palace_lib, a.np, a.timeout, a.image)
     image_stamp(a.image)  # a malformed stamp is refused before any leg
     rec = build(smp, a.out, recipe, palace)

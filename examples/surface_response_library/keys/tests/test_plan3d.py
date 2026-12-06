@@ -155,25 +155,23 @@ class TestRuleM(unittest.TestCase):
         self.assertEqual(res["counts"]["new_by_K"], {"80": 0, "160": 1})
 
     def test_a_built_seed_serves_a_not_built_one_does_not(self):
-        near, far = moved(0, 0.002), moved(1, 0.4)
-        s_built, s_not = moved(7, 0.0), moved(
-            8, 0.405
-        )  # far is within t of the NOT-BUILT one
-        with tempfile.TemporaryDirectory() as d:
-            idx = SY.write_store(
-                d, [(s_built, 0, "BUILT", True), (s_not, 1, "NOT-BUILT", True)]
-            )
-            pre, res = plan_of([near, far], store=idx)
-        seed = [r for r in res["reps"] if r["seed"]]
-        self.assertEqual([(r["rank"], r["members"]) for r in seed], [(0, [0])])
-        self.assertEqual(reading_of(res, 0), [P3.key_digest(s_built), 0, 0])
-        new = [r for r in res["reps"] if not r["seed"]]
-        self.assertEqual(
-            [(r["owner"], r["rank"]) for r in new], [(1, 2)]
-        )  # after both stored ranks
-        self.assertEqual(
-            (res["counts"]["served_by_seeds"], res["counts"]["reading_no_box"]), (1, 1)
-        )
+        for version in (1, 2):  # a store of version-1 entries and one of version-2 entries (P10BC-R142)
+            with self.subTest(entry_version=version):
+                near, far = moved(0, 0.002), moved(1, 0.4)
+                s_built, s_not = moved(7, 0.0), moved(8, 0.405)  # far is within t of the NOT-BUILT one
+                with tempfile.TemporaryDirectory() as d:
+                    idx = SY.write_store(
+                        d, [(s_built, 0, "BUILT", True), (s_not, 1, "NOT-BUILT", True)], entry_version=version
+                    )
+                    pre, res = plan_of([near, far], store=idx)
+                seed = [r for r in res["reps"] if r["seed"]]
+                self.assertEqual([(r["rank"], r["members"]) for r in seed], [(0, [0])])
+                self.assertEqual(reading_of(res, 0), [P3.key_digest(s_built), 0, 0])
+                new = [r for r in res["reps"] if not r["seed"]]
+                self.assertEqual([(r["owner"], r["rank"]) for r in new], [(1, 2)])  # after both stored ranks
+                self.assertEqual(
+                    (res["counts"]["served_by_seeds"], res["counts"]["reading_no_box"]), (1, 1)
+                )
 
     def test_the_k_record_is_an_input_whatever_its_source(self):  # P6-R49 (1)
         pop = population(seed=3, n=12)
@@ -340,9 +338,9 @@ class TestFiles(unittest.TestCase):
 
     def test_entry_version_2_rows_add_the_k_record_box_only(self):  # P10BC-R96 Q1
         pop = population(seed=7, n=16)
-        o1 = self.run_cli(pop, 1)
+        o1 = self.run_cli(pop, 1, ["--entry-version", "1"])  # version 1 by the option (P10BC-R142)
         base, v2 = self.files(o1), self.files(self.run_cli(pop, 1, ["--entry-version", "2"]))
-        self.assertEqual(self.files(self.run_cli(pop, 1, ["--entry-version", "1"])), base)
+        self.assertEqual(self.files(self.run_cli(pop, 1)), v2)  # the default: devcut.recipe.ENTRY_VERSION, 2
         self.assertEqual(sorted(v2), sorted(base))
         pre = P3.read_preflight(os.path.dirname(o1))
         box = {P3.key_digest(P): P["box"] for P in pre["problems"]}
@@ -366,25 +364,26 @@ class TestFiles(unittest.TestCase):
             P3.problem_record(pre["problems"][0], 3)
 
     def test_every_file_read_by_the_builder(self):
-        out = self.run_cli(population(seed=5, n=24), 2)
-        with open(os.path.join(out, "build-list.tsv")) as f:
-            rows = [dict(zip(PL.COLUMNS, x.rstrip("\n").split("\t"))) for x in f][1:]
-        with open(os.path.join(out, "plan-record.json")) as f:
-            rec = json.load(f)
-        self.assertEqual(len(rows), sum(rec["counts"]["representatives_new"].values()))
-        served = sum(int(r["members"]) for r in rows)
-        self.assertEqual(served, len(rec["rows"]))
-        for r in rows:
-            P = DE.read_problem(os.path.join(out, r["problem"]))
-            with open(os.path.join(out, r["plan_row"])) as f:
-                rank, prec = DE.plan_record(json.load(f), P)
-            self.assertEqual(
-                (P["key"], P["kind"], str(P["K"]), str(rank)),
-                (r["key"], r["kind"], r["K"], r["rank"]),
-            )
-            with open(os.path.join(out, r["problem"])) as f:
-                self.assertEqual(len(json.load(f)["members"]), int(r["members"]))
-        self.assertEqual(PL.main(["--preflight", out, "--out", out]), 2)  # written once
+        for version, extra in ((1, ["--entry-version", "1"]), (2, [])):  # version 1 by the option; the default: 2
+            out = self.run_cli(population(seed=5, n=24), 2, extra)
+            with open(os.path.join(out, "build-list.tsv")) as f:
+                rows = [dict(zip(PL.COLUMNS, x.rstrip("\n").split("\t"))) for x in f][1:]
+            with open(os.path.join(out, "plan-record.json")) as f:
+                rec = json.load(f)
+            self.assertEqual(len(rows), sum(rec["counts"]["representatives_new"].values()))
+            served = sum(int(r["members"]) for r in rows)
+            self.assertEqual(served, len(rec["rows"]))
+            for r in rows:
+                P = DE.read_problem(os.path.join(out, r["problem"]))
+                with open(os.path.join(out, r["plan_row"])) as f:
+                    rank, prec = DE.plan_record(json.load(f), P, box=version == 2)
+                self.assertEqual(
+                    (P["key"], P["kind"], str(P["K"]), str(rank)),
+                    (r["key"], r["kind"], r["K"], r["rank"]),
+                )
+                with open(os.path.join(out, r["problem"])) as f:
+                    self.assertEqual(len(json.load(f)["members"]), int(r["members"]))
+            self.assertEqual(PL.main(["--preflight", out, "--out", out]), 2)  # written once
 
     def test_refusals(self):
         pop = [moved(0, 0.0), moved(1, 0.0, K=160)]

@@ -22,7 +22,8 @@ RECIPE_VERSION = "p10b-recipe-9"  # 2 (P10BC-R62, draft 7c2's F6): F4's dense CH
 # ladder, the wall bound, the one mode count (and the count check, P10BC-R87, in the same raise); 7 (P10BC-R98, R100: the
 # mesh bytes move): the wall bound for both extents of every wall triangle, its cap ladder and the gate WALL-EXTENT;
 # 9 (P6-R78; lane P6a's FRAME-F1X.md): rule F1 made exact in both twins (frame.py: the cut's frame moves).
-ENTRY_VERSION = 1   # the page's F6: the default entry_version of a build; 2 (page 7e's F8: the cell arrays) only on the supervisor's word
+ENTRY_VERSION = 2   # the page's F6: THE ONE DEFAULT entry_version of a build, read by both families (P10BC-R142: page 7e's F8,
+# the cell arrays); version 1 only by a command's explicit --entry-version 1 (a test's, a fixture's)
 RECIPE_VERSION_V2 = "p10b-recipe-10"  # I1: a version-2 build's recipe (p10b-recipe-9 + the legs' CellMatrix key and F8's arrays)
 CELL_GROUP = 1      # the ownership group the legs' CellMatrix key reads (groups 1-3 hold the same Signature rows: write_ownership)
 CELL_KEY_LEVELS = "all"   # P10BC-R96: the corner levels whose leg carries the key: "all" (the proof's) or "finest" (E11's one leg)

@@ -22,6 +22,7 @@ sections2d.planfile printed). A representative the fold does not hold, or one wi
 refuses the list (REFUSED-INPUT): nothing is written.
 
 usage: python -m sections2d.buildlist --stations DIR --record DIR --plan PLAN.json --out SECTIONS.tsv
+       [--entry-version 1|2]  (the entry column's version; default devcut.recipe.ENTRY_VERSION, 2)
 """
 
 import argparse
@@ -47,10 +48,14 @@ EST_S = {"CURVED": 550, "STRAIGHT": 460, "NARROW": 510}  # the design's, measure
 PROCESS = dict(R=S.R_UM, profile=S.PROFILE, layers=S.LAYERS, eps_sub=S.EPS_SUB)  # the builder's process of record
 
 
-def library():
+def library(entry_version=None):
     """The library every listed section is stored under (the node command's): the limit form
-    THEORY, the levels of record, the identification rule's version, the default entry version."""
-    return ST.Library("THEORY", B.LEVELS_UM, RULE_VERSION, entry_version=DR.ENTRY_VERSION)
+    THEORY, the levels of record, the identification rule's version and ENTRY_VERSION (None:
+    the recipe's one default, devcut.recipe.ENTRY_VERSION; 1 only by a command's option)."""
+    version = DR.ENTRY_VERSION if entry_version is None else entry_version
+    if version not in (1, 2):
+        raise ValueError("ENTRY-VERSION: %r, not 1 or 2 (the page's F6)" % (version,))
+    return ST.Library("THEORY", B.LEVELS_UM, RULE_VERSION, entry_version=version)
 
 
 def kind_of(smp):
@@ -146,9 +151,11 @@ def main(argv=None):
     ap.add_argument("--record", required=True, help="the station record's directory (stations.read_record)")
     ap.add_argument("--plan", required=True, help="the section plan's result as JSON ('reps')")
     ap.add_argument("--out", required=True, help="SECTIONS.tsv")
+    ap.add_argument("--entry-version", type=int, choices=(1, 2), default=DR.ENTRY_VERSION,
+                    help="the entry version the rows name (their entry column; default the recipe's, P10BC-R142)")
     a = ap.parse_args(argv)
     try:
-        listed = rows(a.stations, a.record, a.plan)
+        listed = rows(a.stations, a.record, a.plan, library(a.entry_version))
     except (ValueError, STN.StationRefused) as err:
         print("BUILDLIST REFUSED-INPUT (%s)" % err)
         return 2
