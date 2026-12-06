@@ -479,6 +479,8 @@ def write(res, pre, out, rule, run=None, entry_version=None):
             supersedes=r["supersedes"],
             problem=P3.problem_record(P, entry_version),
         )
+        if entry_version == 2 and meta["k_source"] == "ONE-COUNT":  # P10BC-R154 (6): the entry's one word, in the row
+            prow["problem"]["K_cause"] = DR.MODE_COUNT_CAUSE_V2  # (the problem file keeps the preflight's UNDECIDED)
         P3.write_json(os.path.join(out, rf), prow)
         vals = dict(r, name="r%05d" % r["rank"], problem=pf, plan_row=rf, entry="")
         vals["supersedes"] = r["supersedes"] or ""

@@ -98,11 +98,14 @@ def plan_record(plan_row, P, box=False):
     if box and isinstance(p, dict) and not set(entrycheck.PROBLEM_BOX) <= set(p):
         raise InputRefused("K-BOX: the plan row's problem holds no K record's box (a version-2 build reads a plan made with "
                            "--entry-version 2, P10BC-R96)")
-    try:
-        entrycheck.problem_record(p, "the plan row's problem", box=box)
+    one = box and isinstance(p, dict) and p.get("K_cause") == recipe.MODE_COUNT_CAUSE_V2   # P10BC-R154 (6): a version-2
+    try:                                       # row of a one-count plan names the entry's word; its file the preflight's
+        entrycheck.problem_record(p, "the plan row's problem", box=box, one_count=one)
     except entrycheck.EntryRefused as x:
         raise InputRefused(str(x))
-    if [p[k] for k in ("K", "K_cause", "K_grow")] != [P[k] for k in ("K", "K_cause", "K_grow")]:
+    have = [P["K"], recipe.MODE_COUNT_CAUSE_V2 if one and P["K_cause"] == recipe.MODE_COUNT_CAUSE else P["K_cause"],
+            P["K_grow"]]
+    if [p[k] for k in ("K", "K_cause", "K_grow")] != have:
         raise InputRefused("K-RECORD: the plan's K record %r is not the problem file's %r" % (
             [p[k] for k in ("K", "K_cause", "K_grow")], [P[k] for k in ("K", "K_cause", "K_grow")]))
     return rank, p
