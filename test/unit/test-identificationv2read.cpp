@@ -187,8 +187,10 @@ TEST_CASE("IdentificationV2 statement guard tally equals the pinned record on th
                               << (bad.empty() ? std::string() : ", the first " + bad[0])
                               << "; flips not compared (C++ / record): " << flips[0] << ", "
                               << flips[1]);
-  CHECK(rec.at("sites").size() == 108);
-  CHECK(called == 103);
+  // the 19i fixture's record (round 19i's site table: 10a:183:11 and r6:306:7 leave, the
+  // collapse and the band read new sites; moved with the fixture by R19I-R4)
+  CHECK(rec.at("sites").size() == 107);
+  CHECK(called == 100);
   CHECK(bad.empty());
 }
 

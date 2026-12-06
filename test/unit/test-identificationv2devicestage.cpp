@@ -864,6 +864,61 @@ TEST_CASE_METHOD(
   CHECK(scaled == 19);
 }
 
+TEST_CASE_METHOD(test::PerRankTempDir,
+                 "IdentificationV2 device stage at the seam: P3's layer extents reach it",
+                 "[identificationv2][Serial][Parallel]")
+{
+  // MINORS-OWED 126 (MINOR-3 of the join check of round 19i): the seam hands P3's layer
+  // extents to P3b's stage (ProviderStageOnRoot's extent_um). M1's two films lie on two
+  // layers: the pass's KeptDevice.layer.npy is the stage's own on P3's extents from P2's
+  // rows (on M1 the fold the seam reads first moves no layer extent), both
+  // layers among the triangles, and no claim of the pass is flagged STATION-CHECK. Without
+  // the extents every triangle reads -1 and every claim is flagged.
+  const double R = 0.5;
+  config::ElectrostaticSolverData::ResponseCorrectionData request;
+  request.identification_v2 = true;
+  IoData iodata = FixtureIoData("M1");
+  iodata.units = Units(1.0e-6, 3.8e-6);
+  iodata.model.mesh = (FixtureDir("M1") / "mesh.msh2").string();
+  iodata.problem.output = (temp_dir / "layers").string();
+  {
+    mfem::Mesh serial(iodata.model.mesh);
+    mfem::ParMesh mesh(MPI_COMM_WORLD, serial);
+    RouteIdentification(request, iodata, mesh, {R});
+  }
+  if (!Mpi::Root(MPI_COMM_WORLD))
+  {
+    return;
+  }
+  mfem::Mesh serial(iodata.model.mesh);
+  mfem::ParMesh mesh(MPI_COMM_SELF, serial);
+  const EdgeStageResult stage = RunEdgeStage(iodata, mesh, R);
+  StatementStageResult st;
+  ProviderLayers layers;
+  DeviceStageInput in;
+  DeviceInputOn(iodata, stage, stage.chains, st, layers, in);
+  REQUIRE(layers.extent.size() == 2);
+  DeviceStageResult out;
+  RunDeviceStage(in, out);
+  const auto data_of = [&](const char *name)
+  {
+    std::ifstream f(OnePass(temp_dir / "layers") / name, std::ios::binary);
+    return npy::ParseNpy(std::string(std::istreambuf_iterator<char>(f), {})).data;
+  };
+  const auto layer = data_of("KeptDevice.layer.npy");
+  std::vector<std::int32_t> got(layer.size() / sizeof(std::int32_t));
+  std::memcpy(got.data(), layer.data(), got.size() * sizeof(std::int32_t));
+  CHECK(got == out.device.layer);
+  CHECK(std::count(got.begin(), got.end(), 0) > 0);
+  CHECK(std::count(got.begin(), got.end(), 1) > 0);
+  const auto flags = data_of("ClaimSet.flags.npy");
+  REQUIRE(!flags.empty());
+  for (const char f : flags)
+  {
+    CHECK((static_cast<std::uint8_t>(f) & kClaimStationCheck) == 0);
+  }
+}
+
 TEST_CASE("IdentificationV2 device stage: a loop walked from four starts (W44)",
           "[identificationv2][Serial]")
 {

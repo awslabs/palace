@@ -142,7 +142,7 @@ void CellGroupOf(const Guard &guard, std::span<const double> s, double T, bool c
       ph.push_back(phi[i]);
     }
   }
-  const double tot = std::abs(Sum(ph, SumOrder::kSequential));
+  const double tot = std::abs(Fsum(ph));
   if (guard.Cmp(k10a_948_15, hi - lo, CmpOp::kLe, p.node_max * kRStatementUm) &&
       guard.Cmp(k10a_948_48, tot, CmpOp::kGe, kPhiNoise, std::nullopt, 0.0,
                 FRunMask(sel, Fi, Fo, closed)))
@@ -291,7 +291,7 @@ SectionPart CutPartNodes(const Guard &guard, std::span<const double> phi,
       a.push_back(fr.f[i] * phi[i]);
     }
   }
-  own_total = own_total + Sum(a, SumOrder::kSequential);
+  own_total = own_total + Fsum(a);
   return CutPartSorted(xs, a, lo, hi, h);
 }
 

@@ -16,11 +16,15 @@
 #include <cstdlib>
 #include <filesystem>
 #include <map>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
 #include <catch2/catch_test_macros.hpp>
 #include "models/identificationv2geometry.hpp"
+#include "models/identificationv2guard.hpp"
+#include "models/identificationv2statement.hpp"
+#include "models/identificationv2statementconstants.hpp"
 #include "utils/npyarray.hpp"
 
 using namespace palace;
@@ -226,7 +230,7 @@ struct ChainRow
   std::vector<Point3> raw, kept;
   bool loop = false;
   std::array<int, 2> ends{0, 0};
-  int conductor = -1;
+  int metal_attribute = -1;
 };
 
 // The chains in the oracle's order (by their sorted raw positions).
@@ -235,7 +239,8 @@ std::vector<ChainRow> Rows(const EdgeClassification &c, const ChainSet &s)
   std::vector<ChainRow> rows;
   for (const auto &ch : s.chains)
   {
-    ChainRow r{{}, {}, ch.loop, {ch.ends[0], ch.ends[1]}, c.conductor[ch.piece.at(0)]};
+    ChainRow r{
+        {}, {}, ch.loop, {ch.ends[0], ch.ends[1]}, c.metal_attribute[ch.piece.at(0)]};
     for (const auto v : ch.node)
     {
       r.raw.push_back(c.node[v]);
@@ -267,8 +272,8 @@ std::vector<double> Flat(const std::vector<ChainRow> &rows, bool kept)
   return out;
 }
 
-// The edge rows (6 end positions, class, conductor) of the metal sub-edges, the n_metal
-// of those with one metal half-plane, and the dielectric edges' end positions.
+// The edge rows (6 end positions, class, metal attribute) of the metal sub-edges, the
+// n_metal of those with one metal half-plane, and the dielectric edges' end positions.
 std::vector<double> EdgeRows(const EdgeClassification &c, const std::vector<double> &oracle,
                              std::size_t &nmetal_bad)
 {
@@ -284,7 +289,7 @@ std::vector<double> EdgeRows(const EdgeClassification &c, const std::vector<doub
     {
       rows.insert(rows.end(), c.node[v].begin(), c.node[v].end());
     }
-    rows.insert(rows.end(), {double(c.edge_class[i]), double(c.conductor[i])});
+    rows.insert(rows.end(), {double(c.edge_class[i]), double(c.metal_attribute[i])});
     for (std::size_t d = 0; d < 3 && c.edge_m[i] == 1 && 11 * k + 10 < oracle.size(); d++)
     {
       nmetal_bad += !(std::abs(c.n_metal[i][d] - oracle[11 * k + 8 + d]) <= 1e-12);
@@ -294,7 +299,7 @@ std::vector<double> EdgeRows(const EdgeClassification &c, const std::vector<doub
 }
 
 // The product against P1's oracle on one variant: the class counts over every sub-edge;
-// the metal sub-edges' positions (bits), classes, conductors and n_metal (1e-12); the
+// the metal sub-edges' positions (bits), classes, metal attributes and n_metal (1e-12); the
 // dielectric edges; every chain's raw (or, light, its count and the node table) and kept
 // positions (bits), loop flag and ends. Returns the number of differences.
 std::size_t OracleDifferences(const Arrays &a, int v, const Variant &x)
@@ -434,8 +439,8 @@ bool SameOutput(const Variant &x, const EdgeClassification &c, const ChainSet &s
          a.raw_fixed == b.raw_fixed && a.raw_nearband == b.raw_nearband &&
          a.chain_ends == b.chain_ends && a.start_rule == b.start_rule &&
          a.piece_class == b.piece_class && a.edge_class == b.edge_class &&
-         a.edge_m == b.edge_m && a.piece_conductor == b.piece_conductor &&
-         a.edge_conductor == b.edge_conductor && a.raw_xyz == b.raw_xyz &&
+         a.edge_m == b.edge_m && a.piece_metal_attribute == b.piece_metal_attribute &&
+         a.edge_metal_attribute == b.edge_metal_attribute && a.raw_xyz == b.raw_xyz &&
          a.piece_nmetal == b.piece_nmetal && a.node_xyz == b.node_xyz &&
          a.undecided_mid == b.undecided_mid && a.undecided_dir == b.undecided_dir &&
          a.edge_nodes == b.edge_nodes && a.undecided_edge == b.undecided_edge &&
@@ -517,8 +522,8 @@ TEST_CASE("IdentificationV2 T7 ports: test_class_sets read as chain sets",
 {
   // base 12's tests/test_class_sets.py at P1 level (its window classes are P5's): its
   // layout's chain sets compared BY CONTENT (kept positions, loop, ends), not by count.
-  // Bars: the set against itself is equal; with one conductor removed, its chains are
-  // unmatched on one side only; with that conductor moved 10 tau off its plane, the counts
+  // Bars: the set against itself is equal; with one metal attribute removed, its chains are
+  // unmatched on one side only; with that attribute moved 10 tau off its plane, the counts
   // are equal and its chains unmatched on each side.
   const auto a = ReadPort("invariance");
   auto run = RunAll(a);
@@ -526,15 +531,16 @@ TEST_CASE("IdentificationV2 T7 ports: test_class_sets read as chain sets",
   const double tau = npy::Float64Values(a.at("tau")).at(0);
   CHECK(tau > 1e3 * FilterTolerance(x.info.X, x.info.R));
   const auto rows = Rows(x.c, x.s);
-  int conductor = -1;  // the largest conductor whose chains are all loops (an island)
+  int attribute = -1;  // the largest metal attribute whose chains are all loops (an island)
   for (const auto &r : rows)
   {
-    const bool island = std::all_of(rows.begin(), rows.end(), [&](const ChainRow &q)
-                                    { return q.conductor != r.conductor || q.loop; });
-    conductor = island ? std::max(conductor, r.conductor) : conductor;
+    const bool island =
+        std::all_of(rows.begin(), rows.end(), [&](const ChainRow &q)
+                    { return q.metal_attribute != r.metal_attribute || q.loop; });
+    attribute = island ? std::max(attribute, r.metal_attribute) : attribute;
   }
   const auto own = std::count_if(rows.begin(), rows.end(), [&](const ChainRow &r)
-                                 { return r.conductor == conductor; });
+                                 { return r.metal_attribute == attribute; });
   REQUIRE(own >= 1);
   Variant self = x;
   self.info.check = kCheckBits;
@@ -542,7 +548,7 @@ TEST_CASE("IdentificationV2 T7 ports: test_class_sets read as chain sets",
   BoundaryTriangles removed, moved = x.input;
   for (std::size_t k = 0; k < x.input.attribute.size(); k++)
   {
-    const bool on = x.input.attribute[k] == conductor && (x.input.kind[k] & kKindMetal);
+    const bool on = x.input.attribute[k] == attribute && (x.input.kind[k] & kKindMetal);
     for (std::size_t c = 0; c < 3 && on; c++)
     {
       moved.xyz[9 * k + 3 * c + 2] += 10 * tau;
@@ -647,7 +653,8 @@ TEST_CASE("IdentificationV2 T7 ports: test_loop_wrap's island is one loop in any
   CHECK(OracleDifferences(a, 0, x) == 0);
   const auto rows = Rows(x.c, x.s);
   REQUIRE(rows.size() == 2);
-  CHECK((rows[0].loop && rows[1].loop && rows[0].conductor != rows[1].conductor));
+  CHECK(
+      (rows[0].loop && rows[1].loop && rows[0].metal_attribute != rows[1].metal_attribute));
   CHECK(SameUnderOrder(x, ByTiles(x.input, 100.0, 0.0, 0.0)));
   CHECK(SameUnderOrder(x, Reordered(x.input, 3013, true)));
 }
@@ -686,7 +693,8 @@ TEST_CASE("IdentificationV2 T7 ports: test_battery_rv11's loops under motions",
   // (circles, stars, polygons with 1-nm nodes, lattices, tied turnings), each as a metal
   // sheet of its own nodes, under 4 of its 8 motions (identity; 17.3 deg and 61.3 deg at
   // chip offsets; mirror + 41.7 deg): equal to P1's oracle, the kept nodes mapped back the
-  // same. Its one-start assertion needs reference round 13: the pending case.
+  // same. Its one-start assertion is withdrawn (R19I-R42): 'a loop reads alike from every
+  // start' below.
   MotionsAndRenumberings("battery-rv11", 124, 2);
 }
 
@@ -695,7 +703,7 @@ TEST_CASE("IdentificationV2 T7 ports: test_anchors' rounded frame mesh under mot
 {
   // base 12's tests/test_anchors.py at P1 level: its rounded-frame mesh under rot17, rot233
   // and mirror_rot17: equal to P1's oracle, the kept nodes mapped back the same. Its A10
-  // readings need reference round 13: the pending case.
+  // readings of a start are withdrawn (R19I-R42): no reading depends on the start.
   MotionsAndRenumberings("anchors", 4, 2);
 }
 
@@ -707,51 +715,96 @@ TEST_CASE("IdentificationV2 T7 ports: test_anchors_total's loops under rolls, se
   // suite's circle_r5, hole_r5, rings_10_11, strip ends, circle_r10) as sheets: equal to
   // P1's oracle; under 8 renumberings (start rolls; half with reversed triangles: both
   // senses) the same bytes; under mirror_rot17 the kept nodes mapped back the same. Its
-  // one-node assertions need reference round 13: the pending case.
+  // one-node assertions of a start are withdrawn (R19I-R42).
   MotionsAndRenumberings("anchors-total", 16, 8);
 }
 
-TEST_CASE("IdentificationV2 T7 ports: the loop start of reference round 13 (PENDING)",
-          "[identificationv2][Serial][pending-round13][!shouldfail]")
+TEST_CASE("IdentificationV2 T7 ports: a loop reads alike from every start",
+          "[identificationv2][Serial]")
 {
-  // PENDING (rulings P1-R5, P1-R14): the assertions of test_battery_rv11, test_anchors and
-  // test_anchors_total that need the loop start of reference round 13: a loop's start maps
-  // to the image of its start under every motion. P1's start is PROVISIONAL (the
-  // lexicographically smallest kept node: a frame's choice), so these assertions fail until
-  // the rule of record lands: the case is marked [!shouldfail] (it passes while they fail;
-  // once they hold, it fails, and the mark is removed with the rule's commit).
-  for (const auto &[name, variants] :
-       {std::pair{"battery-rv11", 124}, std::pair{"anchors", 4},
-        std::pair{"anchors-total", 16}})
+  // Ruling R19I-R42 (P1's item (2), closed by start-freedom): the case that waited for the
+  // loop start of reference round 13 is retired, that rule withdrawn as not needed. On the
+  // battery's loops (circles, stars and lattices among them, and asymmetric ones), in the
+  // base and each of its motions, the statement read from every kept node as the start
+  // reads alike: every field at the stations equal as a periodic sequence, the stations
+  // shifted by the start's arclength modulo the loop's length (round 19i's W; the map's WM
+  // is the provider's case 'a loop's map reads alike from every start'). The discrete
+  // fields are equal; theta, L and kR within the statement's key tau, 1e-7 of their unit
+  // (another start moves the arclengths by round-off).
+  constexpr double tau = 1e-7;
+  const auto read = [](const StatementInput &in, std::size_t k,
+                       const std::vector<double> &P, std::span<const double> q)
   {
-    const auto run = RunAll(ReadPort(name));
-    REQUIRE(run.size() == static_cast<std::size_t>(variants));
-    for (const auto &x : run)
+    const StatementInput one{{{P, true, in.chains[k].metal_left}},
+                             {k < in.others.size() ? in.others[k] : std::vector<double>{}},
+                             in.X};
+    const auto r = Classify(one);
+    return Read(Guard(r.front().guard_X), r.front(), q);
+  };
+  double worst = 0.0;  // the largest difference of theta, L or kR at a station
+  const auto equal = [&worst](double a, double b)
+  {
+    if (std::isnan(a) || std::isnan(b))
     {
-      const auto &b = run.at(static_cast<std::size_t>(std::max(0, x.info.base)));
-      for (const auto &ch : x.s.chains)
+      return std::isnan(a) && std::isnan(b);
+    }
+    worst = std::max(worst, std::abs(a - b));
+    return std::abs(a - b) <= tau;
+  };
+  const auto run = RunAll(ReadPort("battery-rv11"));
+  REQUIRE(run.size() == 124);
+  std::size_t loops = 0, starts = 0;
+  for (std::size_t v = 0; v < run.size(); v++)
+  {
+    const auto st = StatementInputOf(run[v].c, run[v].s, run[v].info.X, run[v].info.R);
+    for (std::size_t k = 0; k < st.input.chains.size(); k++)
+    {
+      const auto &P = st.input.chains[k].P;
+      const std::size_t n = P.size() / 2;
+      if (!st.input.chains[k].closed)
       {
-        std::vector<Point3> kept;  // mapped back to the base's frame
-        for (const auto i : ch.kept)
+        continue;
+      }
+      std::vector<double> s(n + 1, 0.0);  // the kept nodes' arclengths; s[n] the length T
+      for (std::size_t i = 0; i < n; i++)
+      {
+        const std::size_t j = (i + 1) % n;
+        s[i + 1] = s[i] + std::hypot(P[2 * j] - P[2 * i], P[2 * j + 1] - P[2 * i + 1]);
+      }
+      std::vector<double> q;  // the stations 0.037 R + 0.1 R i below T
+      for (std::size_t i = 0; 0.037 * kRStatementUm + i * (0.1 * kRStatementUm) < s[n]; i++)
+      {
+        q.push_back(0.037 * kRStatementUm + i * (0.1 * kRStatementUm));
+      }
+      const auto o0 = read(st.input, k, P, q);
+      loops++;
+      for (std::size_t j = 1; j < n; j++)
+      {
+        std::vector<double> Q(P.begin() + 2 * j, P.end()), qj;
+        Q.insert(Q.end(), P.begin(), P.begin() + 2 * j);
+        for (const double y : q)
         {
-          kept.push_back(Map(x.info, x.c.node[ch.node[i]]));
+          qj.push_back(y >= s[j] ? y - s[j] : y - s[j] + s[n]);
         }
-        for (const auto &bh : b.s.chains)
+        const auto o = read(st.input, k, Q, qj);
+        std::size_t differ = 0;
+        for (std::size_t i = 0; i < q.size(); i++)
         {
-          std::vector<Point3> own;
-          for (const auto i : bh.kept)
-          {
-            own.push_back(b.c.node[bh.node[i]]);
-          }
-          if (x.info.check == kCheckMapped && own.size() == kept.size() &&
-              Within(own, kept, x.info.tol))
-          {
-            CAPTURE(name);
-            CHECK(Near(Map(x.info, x.c.node[ch.node.at(0)]), b.c.node[bh.node.at(0)],
-                       x.info.tol));
-          }
+          const bool same = o.code[i] == o0.code[i] && o.nsub[i] == o0.nsub[i] &&
+                            o.band[i] == o0.band[i] && o.mask[i] == o0.mask[i] &&
+                            o.coarse[i] == o0.coarse[i] && o.poly[i] == o0.poly[i] &&
+                            o.tail[i] == o0.tail[i] && o.tail_cls[i] == o0.tail_cls[i] &&
+                            equal(o.theta[i], o0.theta[i]) && equal(o.L[i], o0.L[i]) &&
+                            equal(o.kR[i], o0.kR[i]);
+          differ += same ? 0 : 1;
         }
+        INFO("variant " << v << ", chain " << k << ", start " << j << " of " << n);
+        CHECK(differ == 0);
+        starts++;
       }
     }
   }
+  CHECK(loops == 124);
+  CHECK(starts == 3448);
+  CHECK(worst <= tau);
 }

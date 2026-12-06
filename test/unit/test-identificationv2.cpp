@@ -196,10 +196,10 @@ TEST_CASE_METHOD(
         names;  // 1 listed and absent, 2 present and unlisted, 3 both
     for (const std::string_view name :
          {"chain_ends.npy",    "chain_loop.npy",     "chain_offsets.npy",
-          "edge_class.npy",    "edge_conductor.npy", "edge_m.npy",
+          "edge_class.npy",    "edge_m.npy",         "edge_metal_attribute.npy",
           "edge_nodes.npy",    "kept.npy",           "kept_offsets.npy",
           "lines.json",        "loop_start.npy",     "node_xyz.npy",
-          "perimeter.json",    "piece_class.npy",    "piece_conductor.npy",
+          "perimeter.json",    "piece_class.npy",    "piece_metal_attribute.npy",
           "piece_nmetal.npy",  "raw_fixed.npy",      "raw_nearband.npy",
           "raw_xyz.npy",       "stage.json",         "start_rule.npy",
           "undecided_dir.npy", "undecided_edge.npy", "undecided_ends.npy",

@@ -30,149 +30,7 @@ double Clip(double x, double lo, double hi)
   return x < lo ? lo : (x > hi ? hi : x);
 }
 
-// CPython's hash of a finite binary64 (Python/pyhash.c _Py_HashDouble, 64-bit: the value
-// modulo 2^61 - 1, 28 bits at a time, then the exponent; -1 is -2).
-std::uint64_t PyFloatHash(double v)
-{
-  constexpr std::uint64_t kModulus = (std::uint64_t(1) << 61) - 1;
-  if (std::isinf(v))
-  {
-    return v > 0 ? 314159 : std::uint64_t(-314159);
-  }
-  int e = 0;
-  double m = std::frexp(v, &e);
-  const bool negative = m < 0;
-  m = negative ? -m : m;
-  std::uint64_t x = 0;
-  while (m != 0.0)
-  {
-    x = ((x << 28) & kModulus) | (x >> (61 - 28));
-    m *= 268435456.0;
-    e -= 28;
-    const auto y = static_cast<std::uint64_t>(m);
-    m -= static_cast<double>(y);
-    x += y;
-    x = x >= kModulus ? x - kModulus : x;
-  }
-  e = e >= 0 ? e % 61 : 61 - 1 - ((-1 - e) % 61);
-  x = ((x << e) & kModulus) | (x >> (61 - e));
-  x = negative ? std::uint64_t(0) - x : x;
-  return x == std::uint64_t(-1) ? std::uint64_t(-2) : x;
-}
-
 }  // namespace
-
-std::vector<double> PythonSetOrder(double x, double y)
-{
-  if (x == y)  // Python's set keeps one of equals (0.0 and -0.0 included): the first
-  {
-    return {x};
-  }
-  // BUILD_SET adds x, then y, to an empty table of 8 slots (set_add_entry: no linear probe
-  // fits in 8 slots; a taken slot moves on by i = 5 i + 1 + (perturb >>= 5)); iteration
-  // goes by slot. A NaN hashes by identity in CPython: not reproducible, the first order
-  // kept.
-  if (std::isnan(x) || std::isnan(y))
-  {
-    return {x, y};
-  }
-  constexpr std::uint64_t kMask = 7;
-  const std::uint64_t ix = PyFloatHash(x) & kMask;
-  std::uint64_t perturb = PyFloatHash(y), iy = perturb & kMask;
-  while (iy == ix)
-  {
-    perturb >>= 5;
-    iy = (iy * 5 + 1 + perturb) & kMask;
-  }
-  return iy < ix ? std::vector<double>{y, x} : std::vector<double>{x, y};
-}
-
-std::vector<int> PythonIntSetOrder(std::span<const int> values)
-{
-  // Objects/setobject.c (CPython 3.13) set_add_entry, set_insert_clean, set_table_resize: 8
-  // slots to start; a probe reads slot i, then i + 1 .. i + 9 when they fit, then moves to
-  // i = 5 i + 1 + (perturb >>= 5); an insertion that brings fill x 5 to mask x 3 grows the
-  // table to the least power of two above 4 x used (2 x used above 50,000), its entries
-  // re-inserted in slot order; nothing is removed (no dummy). Iteration goes by slot.
-  constexpr std::size_t kLinearProbes = 9;
-  std::vector<std::optional<int>> table(8);
-  auto insert = [](std::vector<std::optional<int>> &t, int k, bool clean)
-  {
-    const std::size_t mask = t.size() - 1;
-    // An int's hash is itself (Objects/longobject.c), -1 is -2; read as size_t.
-    const std::uint64_t h =
-        k == -1 ? std::uint64_t(-2) : static_cast<std::uint64_t>(std::int64_t(k));
-    std::uint64_t perturb = h;
-    std::size_t i = h & mask;
-    while (true)
-    {
-      const std::size_t probes = (i + kLinearProbes <= mask) ? kLinearProbes : 0;
-      for (std::size_t j = 0; j <= probes; j++)
-      {
-        if (!t[i + j])
-        {
-          t[i + j] = k;
-          return true;
-        }
-        if (!clean && *t[i + j] == k)
-        {
-          return false;
-        }
-      }
-      perturb >>= 5;
-      i = (i * 5 + 1 + perturb) & mask;
-    }
-  };
-  std::size_t used = 0;
-  for (int k : values)
-  {
-    if (insert(table, k, false) && ++used * 5 >= (table.size() - 1) * 3)
-    {
-      std::size_t n = 8;
-      while (n <= (used > 50000 ? used * 2 : used * 4))
-      {
-        n <<= 1;
-      }
-      std::vector<std::optional<int>> grown(n);
-      for (const auto &e : table)
-      {
-        if (e)
-        {
-          insert(grown, *e, true);
-        }
-      }
-      table.swap(grown);
-    }
-  }
-  std::vector<int> out;
-  for (const auto &e : table)
-  {
-    if (e)
-    {
-      out.push_back(*e);
-    }
-  }
-  return out;
-}
-
-double PyBuiltinSum(std::span<const double> items, PySumItems type)
-{
-  if (items.empty())
-  {
-    return 0.0;  // the int 0
-  }
-  double f = 0.0 + items[0], c = 0.0;
-  for (std::size_t i = 1; i < items.size(); i++)
-  {
-    const double x = items[i], t = f + x;
-    if (type == PySumItems::kPythonFloat)
-    {
-      c += std::abs(f) >= std::abs(x) ? (f - t) + x : (x - t) + f;
-    }
-    f = t;
-  }
-  return (c != 0.0 && std::isfinite(c)) ? f + c : f;
-}
 
 PositionTangent PosTan(const Guard &guard, const ChainReading &reading,
                        std::span<const double> q)
@@ -253,13 +111,12 @@ namespace
 // The stretch's neighbours [PRh:679-680]: the first member (in the map's order) whose end
 // (a member's b at lo, its a at hi) lies within 1e-9 um of x (a loop: modulo T).
 std::optional<std::size_t> Neighbour(const Guard &guard, const ChainReading &reading,
-                                     const std::vector<std::size_t> &mem, double x,
-                                     bool end)
+                                     const std::vector<Member> &mem, double x, bool end)
 {
   const double T = reading.atoms.T;
   for (std::size_t k = 0; k < mem.size(); k++)
   {
-    const auto &cl = reading.clusters[mem[k]];
+    const auto &cl = mem[k];
     const double y = end ? cl.b : cl.a;
     const bool near =
         reading.atoms.closed
@@ -302,11 +159,11 @@ ArmRecord UnionArms(const Guard &guard, const ChainReading &reading, const ArmTa
                     std::size_t k2, double sh)
 {
   std::vector<ArmSub> gr;
-  for (const auto &sb : reading.clusters[pm.members[k]].subs)
+  for (const auto &sb : pm.unrolled[k].subs)
   {
     gr.push_back(ArmSubOf(sb));
   }
-  for (const auto &sb : reading.clusters[pm.members[k2]].subs)
+  for (const auto &sb : pm.unrolled[k2].subs)
   {
     gr.push_back(ArmSubOf(sb));
     gr.back().a = sb.a + sh, gr.back().b = sb.b + sh;
@@ -349,26 +206,26 @@ std::vector<ArmVariants> RisksAndVariants(const Guard &guard, const ChainReading
                                           const ArmTable &table,
                                           const StatementCalls &calls, ProviderMap &pm)
 {
-  for (std::size_t k : pm.members)
+  for (const Member &cl : pm.unrolled)
   {
-    pm.risks.push_back(MemberRisks(guard, reading, reading.clusters[k], table, calls));
+    pm.risks.push_back(MemberRisks(guard, reading, cl, table, calls));
   }
   std::vector<ArmVariants> var;
   for (std::size_t k = 0; k < pm.members.size(); k++)
   {
     const auto &rk = pm.risks[k];
     const bool other = rk.size() > rk.count("merge");  // rk - {'merge'}
-    var.push_back(other ? MemberArmVariants(guard, reading.clusters[pm.members[k]], reading,
-                                            table, calls, rk)
-                        : ArmVariants{pm.arms[k], {pm.arms[k].mL}, {pm.arms[k].mR}});
+    var.push_back(other
+                      ? MemberArmVariants(guard, pm.unrolled[k], reading, table, calls, rk)
+                      : ArmVariants{pm.arms[k], {pm.arms[k].mL}, {pm.arms[k].mR}});
   }
   const auto nb_near = MergePairs(guard, reading, table, calls, pm, var);
   for (std::size_t k = 0; k < pm.members.size(); k++)
   {
     if (pm.risks[k].count("merge") && !nb_near[k])
     {
-      const auto v = MemberArmVariants(guard, reading.clusters[pm.members[k]], reading,
-                                       table, calls, {"decomp"});
+      const auto v =
+          MemberArmVariants(guard, pm.unrolled[k], reading, table, calls, {"decomp"});
       var[k].L = SortedUnion(var[k].L, v.L), var[k].R = SortedUnion(var[k].R, v.R);
       pm.risks[k].insert("decomp");
     }
@@ -427,7 +284,9 @@ void GroupSource(const Guard &guard, const ReadingAtoms &at, const std::vector<d
   {
     vmax = NumpyMaximum(vmax, x);
   }
-  const auto Fm = at.FPhiV.empty() ? std::nullopt : std::optional<double>(FAtMax(v, F));
+  const auto Fm = at.FPhiV.empty()
+                      ? std::nullopt
+                      : std::optional<double>(FAtMax(guard, GuardKind::kA, v, F));
   if (guard.Cmp(S::kprov_563_15, vmax, CmpOp::kLe, hi_t, std::nullopt, 0.0, Fm))
   {
     for (auto i : idx)
@@ -526,63 +385,48 @@ FreeSources FreeSourcesOf(const Guard &guard, const ChainReading &reading)
 namespace
 {
 
-// _appear_bands' points that may carry a member in another mesh [PRh:617-624] (sites
-// prov:589:14, 589:64): within ell_C + edge of a free S-CONC source or within vtx_reach
-// ell_C + edge of a free S-VTX source (r14_appear_free; its off form, the reading's own
-// bits [PRh:622-624], is not ported). The free sources are the chain's (FreeSourcesOf reads
-// the guard and the reading only): made at the chain's first call into `held` and read by
-// every later one (package S-B); a recording sink (tests only) is shown Python's one
-// _free_sources a stretch, made again and dropped.
+// _appear_bands' intervals [PRi:666-677] (VERSION 3, AP, R19I-R22: exact, no grid): sorted,
+// the [max(lo, x - r), min(hi, x + r)] of the free S-CONC sources (r = ell_C + edge) and
+// the free S-VTX sources (r = vtx_reach ell_C + edge) that meet [lo, hi], a loop's sources
+// at each period k T, k from floor(lo / T) - 1 to floor(hi / T) + 1 (r14_appear_free; its
+// off form is not ported); then merged into runs where one starts within the last.
 static_assert(kAppearFree, "r14_appear_free = False is not ported");
-std::vector<std::uint8_t> AppearOn(const Guard &guard, const ChainReading &reading,
-                                   const std::vector<double> &qq,
-                                   std::optional<FreeSources> &held)
+std::vector<std::array<double, 2>> AppearRuns(const ChainReading &reading,
+                                              const FreeSources &fs, double lo, double hi)
 {
-  const auto &at = reading.atoms;
-  if (!held)
+  const double T = reading.atoms.T, ell = reading.p.ell * kR, edge = kProviderEdgeR * kR;
+  const bool closed = reading.atoms.closed;
+  const long k0 = closed ? static_cast<long>(std::floor(lo / T)) - 1 : 0;
+  const long k1 = closed ? static_cast<long>(std::floor(hi / T)) + 2 : 1;
+  std::vector<std::array<double, 2>> iv, runs;
+  for (const auto &[xs, r] : {std::pair(&fs.conc, ell + edge),
+                              std::pair(&fs.vtx, reading.p.vtx_reach * ell + edge)})
   {
-    held = FreeSourcesOf(guard, reading);
-  }
-  else if (guard.Sink())
-  {
-    FreeSourcesOf(guard, reading);
-  }
-  const FreeSources &fs = *held;
-  const double ell = reading.p.ell * kR, edge = kProviderEdgeR * kR;
-  const auto on1 = guard.Cmp(S::kprov_589_14, DistTo(qq, fs.conc, at.T, at.closed),
-                             CmpOp::kLe, ell + edge);
-  const auto on2 = guard.Cmp(S::kprov_589_64, DistTo(qq, fs.vtx, at.T, at.closed),
-                             CmpOp::kLe, reading.p.vtx_reach * ell + edge);
-  std::vector<std::uint8_t> on(qq.size());
-  for (std::size_t i = 0; i < on.size(); i++)
-  {
-    on[i] = on1[i] | on2[i];
-  }
-  return on;
-}
-
-// _appear_bands' bands [PRh:627-633]: each run of points on (np.diff of r_[0, on, 0]) bands
-// [end - reach, end] at its first point and [end, end + reach] at its last, within [lo,
-// hi].
-std::vector<std::array<double, 2>> AppearRunBands(const std::vector<double> &q,
-                                                  const std::vector<std::uint8_t> &on,
-                                                  double lo, double hi, double reach)
-{
-  std::vector<std::array<double, 2>> out;
-  for (std::size_t i = 0; i < on.size(); i++)
-  {
-    if (on[i] && (i == 0 || !on[i - 1]))
+    for (const double x0 : *xs)
     {
-      std::size_t j = i;
-      while (j + 1 < on.size() && on[j + 1])
+      for (long k = k0; k < k1; k++)
       {
-        j++;
+        const double x = closed ? NumpyMod(x0, T) + static_cast<double>(k) * T : x0;
+        if (x + r >= lo && x - r <= hi)
+        {
+          iv.push_back({PyMax(lo, x - r), PyMin(hi, x + r)});
+        }
       }
-      out.push_back({PyMax(lo, q[i] - reach), q[i]});
-      out.push_back({q[j], PyMin(hi, q[j] + reach)});
     }
   }
-  return out;
+  std::sort(iv.begin(), iv.end());
+  for (const auto &[a, b] : iv)
+  {
+    if (!runs.empty() && a <= runs.back()[1])
+    {
+      runs.back()[1] = PyMax(runs.back()[1], b);
+    }
+    else
+    {
+      runs.push_back({a, b});
+    }
+  }
+  return runs;
 }
 
 }  // namespace
@@ -592,24 +436,63 @@ std::vector<std::array<double, 2>> AppearBands(const Guard &guard,
                                                double hi, const ArmTable &table,
                                                std::optional<FreeSources> &held)
 {
-  const auto &at = reading.atoms;
   if (guard.Cmp(S::kprov_581_7, hi - lo, CmpOp::kLe, 1e-9, 0.0, 1e-9))
   {
     return {};
   }
-  const auto q = guard.Arange(S::kprov_583_8, lo, hi, 0.1 * kR);
-  std::vector<double> qq(q);
-  std::transform(q.begin(), q.end(), qq.begin(),
-                 [&](double x) { return at.closed ? NumpyMod(x, at.T) : x; });
-  const auto on = AppearOn(guard, reading, qq, held);
+  // The free sources are the chain's (FreeSourcesOf reads the guard and the reading only):
+  // made at the chain's first call that reaches them into `held` and read by every later
+  // one (package S-B); a recording sink (tests only) is shown the pinned file's one
+  // _free_sources a stretch [PRi:667], made again and dropped.
+  if (!held)
+  {
+    held = FreeSourcesOf(guard, reading);
+  }
+  else if (guard.Sink())
+  {
+    FreeSourcesOf(guard, reading);
+  }
+  const auto runs = AppearRuns(reading, *held, lo, hi);
   double reach = table.classes.front().arm;  // max(v[3] for v in p['arms'].values())
   for (const auto &c : table.classes)
   {
     reach = PyMax(reach, c.arm);
   }
   reach = reach * kR + kPbER * kR;
-  return AppearRunBands(q, on, lo, hi, reach);
+  std::vector<std::array<double, 2>> out;  // each run's ends banded within [lo, hi]
+  for (const auto &[a, b] : runs)
+  {
+    out.push_back({PyMax(lo, a - reach), a}), out.push_back({b, PyMin(hi, b + reach)});
+  }
+  return out;
 }
+
+namespace
+{
+
+// provider_map's _wm [PRi:714-718] (VERSION 2, WM, R19I-R8): a loop's member moved by the
+// whole periods d = round((a - m) / T) T that bring its start a to its routed position m
+// (its extent, its template atoms ts, its sub-clusters' a, b and cen); d = 0: the member
+// itself.
+Member Unrolled(const Member &cl, double m, double T)
+{
+  const double d = std::nearbyint((cl.a - m) / T) * T;
+  if (d == 0.0)
+  {
+    return cl;
+  }
+  Member out = cl;
+  out.a = cl.a - d, out.b = cl.b - d;
+  std::transform(cl.ts.begin(), cl.ts.end(), out.ts.begin(),
+                 [d](double x) { return x - d; });
+  for (auto &sb : out.subs)
+  {
+    sb.a -= d, sb.b -= d, sb.cen -= d;
+  }
+  return out;
+}
+
+}  // namespace
 
 ProviderMap BuildProviderMap(const Guard &guard, const ChainReading &reading,
                              const ArmTable &table, const StatementCalls &calls)
@@ -624,30 +507,42 @@ ProviderMap BuildProviderMap(const Guard &guard, const ChainReading &reading,
   }
   pm.members.resize(reading.clusters.size());
   std::iota(pm.members.begin(), pm.members.end(), std::size_t(0));
-  auto key = [&](std::size_t k)
-  { return closed ? NumpyMod(reading.clusters[k].a, T) : reading.clusters[k].a; };
+  // the order by a, on a loop by the routed position max(mod(a, T), 0) (form (c)): the keys
+  // in the clusters' order first (sorted()'s), then the unrolling's own reads (WM)
+  const auto pos = [&](const Member &cl)
+  { return PyMax(guard.Mod(S::kprov_643_c, cl.a, T), 0.0); };
+  std::vector<double> key;
+  for (const auto &cl : reading.clusters)
+  {
+    key.push_back(closed ? pos(cl) : cl.a);
+  }
   std::stable_sort(pm.members.begin(), pm.members.end(),
-                   [&](std::size_t x, std::size_t y) { return key(x) < key(y); });
+                   [&](std::size_t x, std::size_t y) { return key[x] < key[y]; });
+  for (std::size_t k : pm.members)
+  {
+    const Member &cl = reading.clusters[k];
+    pm.unrolled.push_back(closed ? Unrolled(cl, pos(cl), T) : cl);
+  }
   if (!reading.loop_window.empty() || (closed && pm.members.empty()))
   {
     pm.pieces = {{0.0, T, reading.loop_window.empty() ? 0 : 2, -1}};
     return pm;
   }
-  for (std::size_t k : pm.members)
+  for (const Member &cl : pm.unrolled)
   {
-    pm.arms.push_back(MemberArm(guard, reading.clusters[k], reading, table, calls));
+    pm.arms.push_back(MemberArm(guard, cl, reading, table, calls));
   }
   const auto var = RisksAndVariants(guard, reading, table, calls, pm);
   Envelope(var, pm);
   for (std::size_t k = 0; k < pm.members.size(); k++)
   {
-    const auto &cl = reading.clusters[pm.members[k]];
+    const auto &cl = pm.unrolled[k];
     pm.pieces.push_back({cl.a, cl.b, 2, static_cast<int>(k)});
   }
   MapStretches(guard, reading, table, calls, var, pm);
-  for (std::size_t k : pm.members)  // flags [PRh:761]
+  for (const Member &cl : pm.unrolled)  // flags [PRi:841]
   {
-    pm.mesh_dependent.push_back(MeshDependent(guard, reading.clusters[k], table, calls));
+    pm.mesh_dependent.push_back(MeshDependent(guard, cl, table, calls));
   }
   return pm;
 }
@@ -655,14 +550,18 @@ ProviderMap BuildProviderMap(const Guard &guard, const ChainReading &reading,
 namespace
 {
 
-// The provider edges of one stretch [PRh:690-695]: every boundary x strictly inside it (an
-// arm end, a cut) carries a band of +- edge (revision 10's S-EDGE), in the order Python's
-// set {p1, p2} lists them.
+// The provider edges of one stretch [PRi:797-805]: every boundary x strictly inside it (an
+// arm end, a cut) carries a band of +- edge (revision 10's S-EDGE), the boundaries in value
+// order, two within the guard read as ONE, the smaller (round 19i form (b), R19I-R2 (b)).
 void ProviderEdges(const Guard &guard, double lo, double hi, double p1, double p2,
                    ProviderMap &pm)
 {
   const double e = kProviderEdgeR * kR;
-  for (double x : PythonSetOrder(p1, p2))
+  const auto xs = guard.Cmp(S::kprov_724_b, std::abs(p2 - p1), CmpOp::kLe, 0.0)
+                      ? std::vector<double>{PyMin(p1, p2)}
+                      : (p2 < p1 ? std::vector<double>{p2, p1}  // sorted((p1, p2))
+                                 : std::vector<double>{p1, p2});
+  for (double x : xs)
   {
     if (guard.Cmp(S::kprov_693_15, x, CmpOp::kGt, lo + 1e-9, lo, 1e-9) &&
         guard.Cmp(S::kprov_693_15b, x, CmpOp::kLt, hi - 1e-9, hi, -1e-9))
@@ -712,18 +611,18 @@ void ArmsUnmeasuredAndTails(const Guard &guard, double lo, double hi, double p1,
   }
 }
 
-// One end's variant band [PRh:751-759]: its edge 2.25 R at 'decomp' / 'merge' or no member,
-// else _edge_kind; banded where the ends differ by > 1e-9 or the risks read hold 'kind'
-// (the file reads risks[kl] at j == 0 when kl exists, else risks[kr]: as written).
+// One end's variant band [PRi:858-865]: its edge 2.25 R at 'decomp' / 'merge' or no member,
+// else _edge_kind; banded where the ends differ by > 1e-9 or that end's own member reads
+// 'kind' (MB0, R19I-R22: no band from a missing member).
 void VariantBandAt(const Guard &guard, const ChainReading &reading, double lo, double hi,
                    std::size_t j, std::optional<std::size_t> kl,
                    std::optional<std::size_t> kr, double vmin, double vmax, ProviderMap &pm)
 {
   const auto kk = j == 0 ? kl : kr;
   const bool wide = !kk || pm.risks[*kk].count("decomp") || pm.risks[*kk].count("merge");
-  const double e = wide ? kPbER * kR : EdgeKind(reading.clusters[pm.members[*kk]]);
+  const double e = wide ? kPbER * kR : EdgeKind(pm.unrolled[*kk]);
   static const std::set<std::string> kNoRisk;
-  const auto &rr = (j == 0 && kl) ? pm.risks[*kl] : kr ? pm.risks[*kr] : kNoRisk;
+  const auto &rr = kk ? pm.risks[*kk] : kNoRisk;
   if (guard.Cmp(S::kprov_724_19, vmax - vmin, CmpOp::kGt, 1e-9, 0.0, 1e-9) ||
       rr.count("kind"))
   {
@@ -772,15 +671,15 @@ void MapStretches(const Guard &guard, const ChainReading &reading, const ArmTabl
   const double T = reading.atoms.T;
   const bool closed = reading.atoms.closed;
   std::vector<std::array<double, 2>> ext;
-  for (std::size_t k : pm.members)
+  for (const Member &cl : pm.unrolled)
   {
-    ext.push_back({reading.clusters[k].a, reading.clusters[k].b});
+    ext.push_back({cl.a, cl.b});
   }
   std::optional<FreeSources> held;  // the chain's free sources, from its first stretch
   for (const auto &[lo, hi] : calls.section_stretches(guard, ext, T, closed))
   {
-    const auto kl = Neighbour(guard, reading, pm.members, lo, true);
-    const auto kr = Neighbour(guard, reading, pm.members, hi, false);
+    const auto kl = Neighbour(guard, reading, pm.unrolled, lo, true);
+    const auto kr = Neighbour(guard, reading, pm.unrolled, hi, false);
     std::optional<double> hb, ha;
     if (kl)
     {
@@ -825,13 +724,24 @@ void MapStretches(const Guard &guard, const ChainReading &reading, const ArmTabl
 namespace
 {
 
-// read's pieces by position [PRh:796-799]: sorted by their start (a loop re-based on its
-// first piece's start, modulo T, and sorted again).
-std::vector<ProviderPiece> ReadPieces(const ProviderMap &pm, double T, bool closed)
+// read's pieces by position [PRi:877-882]: sorted by their start, a tie of starts within
+// the guard by the end (round 19i form (e)); a loop re-based on its first piece's start,
+// modulo T, and sorted again so.
+std::vector<ProviderPiece> ReadPieces(const Guard &guard, const ProviderMap &pm, double T,
+                                      bool closed)
 {
-  auto pcs = pm.pieces;
-  auto by_a = [](const ProviderPiece &x, const ProviderPiece &y) { return x.a < y.a; };
-  std::stable_sort(pcs.begin(), pcs.end(), by_a);
+  const auto sorted = [&](SiteRef site, const std::vector<ProviderPiece> &x)
+  {
+    std::vector<double> a;
+    std::transform(x.begin(), x.end(), std::back_inserter(a), [](auto &y) { return y.a; });
+    std::vector<ProviderPiece> out;
+    for (auto i : guard.SortBy(site, a, [&](auto u, auto v) { return x[u].b < x[v].b; }))
+    {
+      out.push_back(x[i]);
+    }
+    return out;
+  };
+  auto pcs = sorted(S::kprov_799_e, pm.pieces);
   if (closed && !pcs.empty())
   {
     const double a0 = pcs.front().a;
@@ -840,7 +750,7 @@ std::vector<ProviderPiece> ReadPieces(const ProviderMap &pm, double T, bool clos
       const double a = a0 + NumpyMod(x.a - a0, T);
       x.b = a + (x.b - x.a), x.a = a;
     }
-    std::stable_sort(pcs.begin(), pcs.end(), by_a);
+    pcs = sorted(S::kprov_802_e, pcs);
   }
   return pcs;
 }
@@ -929,7 +839,7 @@ void MemberCorners(const Guard &guard, const ChainReading &reading, const Provid
 {
   const double T = reading.atoms.T;
   const bool closed = reading.atoms.closed;
-  const auto &subs = reading.clusters[pm.members[k]].subs;
+  const auto &subs = pm.unrolled[k].subs;
   const std::size_t ns = subs.size(), np = pts.size();
   std::vector<double> cen(ns), cq(ns), th(ns), Fth(ns), L(ns), isV(ns), dd(ns * np);
   for (std::size_t s = 0; s < ns; s++)
@@ -957,29 +867,34 @@ void MemberCorners(const Guard &guard, const ChainReading &reading, const Provid
   // an OWNED point's provider is its member as a whole (revision 10's owner): its hull
   // centre
   const double hull = 0.5 * (pm.arms[k].ga + pm.arms[k].gb);
+  std::vector<double> c(np);
   for (std::size_t p = 0; p < np; p++)
   {
-    const double c = prov[pts[p]] == 2 ? hull : cen[idx[p]];
-    // [PRh:840] np.mod(c_, T) is NOT routed through the guard (round 19h's finding 2,
-    // rules19h/PAGE-PINNED.md: a member centred at a loop's seam reads 0 or T by round-off;
-    // unruled): ported as the file has it; the compare reads prov_c modulo the loop.
-    pc[pts[p]] = closed ? NumpyMod(c, T) : c;
+    c[p] = prov[pts[p]] == 2 ? hull : cen[idx[p]];
+  }
+  // round 19i form (c) (R19I-R2 (c)) on a loop: the seam as ONE value, routed, read 0 (not
+  // T)
+  c = closed ? guard.Mod(S::kprov_840_c, c, T) : c;
+  for (std::size_t p = 0; p < np; p++)
+  {
+    pc[pts[p]] = closed ? NumpyMaximum(c[p], 0.0) : c[p];
   }
 }
 
-// THE PROVIDER'S IDENTITY (R12.A-9) [PRh:820-841]: per point the centre of the provider
+// THE PROVIDER'S IDENTITY (R12.A-9) [PRi:915-932]: per point the centre of the provider
 // member's sub-cluster nearest along the chain (ties by the guard's intrinsic order), an
-// owned point its member's hull centre, NaN with no member. The members are taken in the
-// order the file's 'for k in set(kk.tolist())' [PRh:826] lists them (PythonIntSetOrder: an
-// interpreter's order, a defect of the file; no output depends on it, each member writing
-// its own points; the guard's calls follow it).
+// owned point its member's hull centre, NaN with no member; the members taken in value
+// order (round 19i form (b): sorted(set(kk))).
 std::vector<double> ProviderCorners(const Guard &guard, const ChainReading &reading,
                                     const ProviderMap &pm, const std::vector<double> &q,
                                     const std::vector<std::int8_t> &prov,
                                     const std::vector<int> &kk)
 {
   std::vector<double> pc(q.size(), std::numeric_limits<double>::quiet_NaN());
-  for (int k : PythonIntSetOrder(kk))
+  std::vector<int> members(kk.begin(), kk.end());
+  std::sort(members.begin(), members.end());
+  members.erase(std::unique(members.begin(), members.end()), members.end());
+  for (int k : members)
   {
     if (k < 0)
     {
@@ -1072,6 +987,53 @@ std::vector<std::uint8_t> OffsetPoints(const Guard &guard, const ProviderMap &pm
   return offb;
 }
 
+// The distance along the chain (a loop: the shorter way round) from x to the nearest
+// sub-cluster centre 0.5 (a + b) of the unrolled member k (Python's min: the first least).
+double CentreDistance(const ProviderMap &pm, int k, double x, double T, bool closed)
+{
+  const auto &subs = pm.unrolled.at(static_cast<std::size_t>(k)).subs;
+  double best = std::numeric_limits<double>::quiet_NaN();
+  for (std::size_t s = 0; s < subs.size(); s++)
+  {
+    const double d = std::abs(x - 0.5 * (subs[s].a + subs[s].b));
+    const double v = closed ? PyMin(d, T - d) : d;
+    best = s == 0 ? v : PyMin(best, v);
+  }
+  return best;
+}
+
+// ONE STATED SIDE AT AN EXACT PIECE BOUNDARY [PRi:886-894] (VERSION 3, R19I-R25; sites
+// prov:773:SD, SDc): a point within the guard of its piece j's start whose previous piece
+// jm is a member's arm takes that arm when j is the own section, and the arm of the nearer
+// member centre when j is an arm too (the walk's side otherwise).
+void StatedSide(const Guard &guard, const ProviderMap &pm,
+                const std::vector<ProviderPiece> &pcs, const std::vector<double> &qu,
+                double T, bool closed, std::vector<std::size_t> &j)
+{
+  const std::size_t n = j.size(), m = pcs.size();
+  std::vector<std::size_t> jm(n);
+  std::vector<double> d(n);
+  for (std::size_t i = 0; i < n; i++)
+  {
+    jm[i] = closed ? (j[i] + m - 1) % m : (j[i] == 0 ? 0 : j[i] - 1);
+    d[i] = std::abs(qu[i] - pcs[j[i]].a);
+  }
+  const auto at = guard.Cmp(S::kprov_773_SD, d, CmpOp::kLe, 0.0);
+  for (std::size_t i = 0; i < n; i++)
+  {
+    if (!at[i] || jm[i] == j[i] || pcs[jm[i]].prov != 1 || pcs[j[i]].prov > 1)
+    {
+      continue;
+    }
+    if (pcs[j[i]].prov == 0 ||
+        guard.Cmp(S::kprov_773_SDc, CentreDistance(pm, pcs[jm[i]].member, qu[i], T, closed),
+                  CmpOp::kLt, CentreDistance(pm, pcs[j[i]].member, qu[i], T, closed)))
+    {
+      j[i] = jm[i];
+    }
+  }
+}
+
 }  // namespace
 
 ProviderReading ReadProvider(const Guard &guard, const ChainReading &reading,
@@ -1086,7 +1048,7 @@ ProviderReading ReadProvider(const Guard &guard, const ChainReading &reading,
   std::transform(qq.begin(), qq.end(), qq.begin(),
                  [&](double x) { return closed ? NumpyMod(x, T) : Clip(x, 0.0, T); });
   const std::size_t n = qq.size();
-  const auto pcs = ReadPieces(map, T, closed);
+  const auto pcs = ReadPieces(guard, map, T, closed);
   std::vector<double> st, qu(qq);
   std::transform(pcs.begin(), pcs.end(), std::back_inserter(st),
                  [](const auto &x) { return x.a; });
@@ -1096,17 +1058,26 @@ ProviderReading ReadProvider(const Guard &guard, const ChainReading &reading,
     qu = guard.Mod(S::kprov_772_18, qu, T);
     std::transform(qu.begin(), qu.end(), qu.begin(), [&](double x) { return st[0] + x; });
   }
-  std::transform(qu.begin(), qu.end(), qu.begin(), [](double x) { return x + 1e-12; });
-  const auto j = guard.SearchSorted(S::kprov_773_16, st, qu, SearchSide::kRight);
+  std::vector<double> qe(qu);
+  std::transform(qe.begin(), qe.end(), qe.begin(), [](double x) { return x + 1e-12; });
+  const auto js = guard.SearchSorted(S::kprov_773_16, st, qe, SearchSide::kRight);
+  const auto top = static_cast<std::ptrdiff_t>(pcs.size()) - 1;
+  std::vector<std::size_t> j(n);
+  for (std::size_t i = 0; i < n; i++)  // np.clip(searchsorted - 1, 0, len(pcs) - 1)
+  {
+    j[i] =
+        std::min(std::max(static_cast<std::ptrdiff_t>(js[i]) - 1, std::ptrdiff_t(0)), top);
+  }
+  if (pcs.size() > 1)
+  {
+    StatedSide(guard, map, pcs, qu, T, closed, j);
+  }
   out.prov_hits = Hits(guard, pcs, qq, T, closed);
   std::vector<int> kk(n);
   out.prov.resize(n);
-  const auto top = static_cast<std::ptrdiff_t>(pcs.size()) - 1;
   for (std::size_t i = 0; i < n; i++)
   {
-    const auto x =
-        std::min(std::max(static_cast<std::ptrdiff_t>(j[i]) - 1, std::ptrdiff_t(0)), top);
-    kk[i] = pcs[x].member, out.prov[i] = static_cast<std::int8_t>(pcs[x].prov);
+    kk[i] = pcs[j[i]].member, out.prov[i] = static_cast<std::int8_t>(pcs[j[i]].prov);
   }
   OwnedPoints(guard, pcs, qq, T, closed, out.prov, kk);
   out.prov_c = ProviderCorners(guard, reading, map, qq, out.prov, kk);
@@ -1190,7 +1161,7 @@ std::string NeedleStopText(std::span<const std::array<std::size_t, 2>> needles)
 MemberSpans Spans(const Guard &guard, const ChainReading &reading, const ProviderMap &map,
                   std::size_t k)
 {
-  const Member &cl = reading.clusters[map.members[k]];
+  const Member &cl = map.unrolled[k];
   const ArmRecord &ar = map.arms[k];
   const double T = reading.atoms.T;
   MemberSpans sp{ar.ga - cl.a, cl.b - ar.gb, {}, {}};
@@ -1215,119 +1186,93 @@ MemberSpans Spans(const Guard &guard, const ChainReading &reading, const Provide
 namespace
 {
 
-// shares_r15.py sub_label's angle and side, '%.0f' of its angle and shape_of's '15-deg
-// bins' part (Python's round: half to even) of one vertex or fillet sub-cluster.
-bool SubConvex(const SubCluster &sb, bool metal_left)
+// member_status's tokens [PRi:210-214] (site prov:st:1): a vertex / fillet sub-cluster's
+// token is its own arm_class ('~' inherited; the bare name unmeasured); the shape: the
+// tokens by position (a tie within the guard: a fillet first), '+'-joined, the smaller of
+// the two readings; first: the first such sub-cluster's token (read again, as the file).
+std::pair<std::string, std::string> StatusTokens(const Guard &guard,
+                                                 std::span<const SubCluster *const> subs,
+                                                 bool metal_left, const ArmTable &table,
+                                                 const StatementCalls &calls, bool shape)
 {
-  return (sb.theta > 0) == metal_left;
-}
-std::string Deg0(double deg)
-{
-  char buf[64];
-  std::snprintf(buf, sizeof(buf), "%.0f", deg);
-  return buf;
-}
-std::string ShapePart(const SubCluster &sb, bool metal_left)
-{
-  const auto bin = static_cast<long>(std::nearbyint(std::abs(sb.theta) / 15.0));
-  return std::string(1, sb.kind) + std::to_string(15 * bin) +
-         (SubConvex(sb, metal_left) ? "x" : "c");
+  const auto token = [&](const SubCluster &sb)
+  {
+    const auto c = ArmClassOf(guard, ArmSubOf(sb), metal_left, table, calls);
+    return !c.arm ? c.name : (c.inherited ? "~" : "") + c.name;
+  };
+  std::vector<double> a;
+  std::transform(subs.begin(), subs.end(), std::back_inserter(a),
+                 [](auto *s) { return s->a; });
+  std::string f, r;
+  const auto order =
+      guard.SortBy(S::kprov_st_1, a, [&](std::size_t u, std::size_t v)
+                   { return (subs[u]->kind != 'F') < (subs[v]->kind != 'F'); });
+  for (std::size_t i = 0; i < order.size(); i++)
+  {
+    const std::string t = token(*subs[order[i]]);
+    f += (i ? "+" : "") + t, r = t + (i ? "+" : "") + r;
+  }
+  return {std::min(f, r), shape || subs.empty() ? std::string() : token(*subs.front())};
 }
 
-// shape_of(subs, metal_left): the vertex and fillet sub-clusters in chain order (Python's
-// stable sort by a), '+'-joined, the smaller of the two readings.
-std::string ShapeOf(const Member &cl, bool metal_left)
+}  // namespace
+
+MemberStatusReading MemberStatus(const Guard &guard, const Member &cl, const ArmRecord &ar,
+                                 bool metal_left, const ArmTable &table,
+                                 const StatementCalls &calls)
 {
-  std::vector<const SubCluster *> s;
+  const std::string cls = ar.cls.value_or("").empty() ? "NONE" : *ar.cls;
+  const std::string kind = ar.unmeas               ? "UNMEASURED"
+                           : cls == "COMPOUND"     ? "COMPOUND"
+                           : cls == "WINDOW-CLASS" ? "WINDOW"
+                           : cls.back() == '+'     ? "INHERITED"
+                           : cls != "NONE"         ? "EXACT"
+                                                   : "NONE";
+  std::vector<const SubCluster *> subs;
   for (const SubCluster &sb : cl.subs)
   {
-    s.push_back(&sb);
+    subs.insert(subs.end(), sb.kind == 'V' || sb.kind == 'F' ? 1 : 0, &sb);
   }
-  std::stable_sort(s.begin(), s.end(), [](auto *x, auto *y) { return x->a < y->a; });
-  std::vector<std::string> p;
-  for (const SubCluster *sb : s)
-  {
-    if (sb->kind == 'V' || sb->kind == 'F')
-    {
-      p.push_back(ShapePart(*sb, metal_left));
-    }
-  }
-  std::string f, r;
-  for (std::size_t i = 0; i < p.size(); i++)
-  {
-    f += (i ? "+" : "") + p[i];
-    r += (i ? "+" : "") + p[p.size() - 1 - i];
-  }
-  return std::min(f, r);
-}
-
-// member_info(cl, ar, metal_left)'s class (its '+' stripped) and kind and the label's last
-// part, the shape or the first vertex or fillet's side and angle [shares_r15.py:185-186].
-std::string MemberLabel(const char *prefix, const Member &cl, const ArmRecord &ar,
-                        bool metal_left)
-{
-  std::string cls = ar.cls.value_or("");
-  cls = cls.empty() ? "NONE" : cls;
-  const char *kind = ar.unmeas               ? "UNMEASURED"
-                     : cls == "COMPOUND"     ? "COMPOUND"
-                     : cls == "WINDOW-CLASS" ? "WINDOW"
-                     : cls.back() == '+'     ? "INHERITED"
-                     : cls != "NONE"         ? "EXACT"
-                                             : "NONE";
-  cls.erase(cls.find_last_not_of('+') + 1);
-  const std::string k = kind;
-  std::string x;
-  for (std::size_t i = 0;
-       i < cl.subs.size() && x.empty() && k != "COMPOUND" && k != "UNMEASURED"; i++)
-  {
-    const SubCluster &sb = cl.subs[i];
-    if (sb.kind == 'V' || sb.kind == 'F')
-    {
-      x = std::string(SubConvex(sb, metal_left) ? "x " : "c ") + Deg0(std::abs(sb.theta));
-    }
-  }
-  x = (k == "COMPOUND" || k == "UNMEASURED") ? ShapeOf(cl, metal_left) : x;
-  return std::string(prefix) + "|" + cls + "|" + k + "|" + x;
-}
-
-// status14.py status_of's member part: the class's status (EXACT), a bracket (INHERITED:
-// its side and '%.0f' angle in the bracket's open interval, or a bracket of another kind),
-// the proven compound shapes (COMPOUND), a window-class member's window.
-std::pair<char, std::string> KindStatus(const std::string &cls, const std::string &kind,
-                                        const std::string &x, const ArmTable &table)
-{
-  if (kind == "WINDOW")
-  {
-    return {'f', "window"};
-  }
+  const bool shape = kind == "COMPOUND" || kind == "UNMEASURED";
+  auto [joined, first] = StatusTokens(guard, subs, metal_left, table, calls, shape);
+  const std::string x = shape ? joined : first;
+  const std::string base = cls.substr(0, cls.find_last_not_of('+') + 1);
+  const ArmClass *c = table.Find(base);
   if (kind == "EXACT")
   {
-    const ArmClass *c = table.Find(cls);
-    const std::string st = c ? c->status : "UNPROVEN";
-    return {st == "PROVEN" ? 'b' : 'd', st};
+    return {kind, x, c && c->status == "PROVEN" ? 'b' : 'd'};
   }
-  if (kind == "INHERITED")
+  if (kind == "INHERITED" && !subs.empty())
   {
-    const std::optional<double> ang =
-        x.empty() ? std::nullopt : std::optional(std::stod(x.substr(x.find(' ') + 1)));
-    const bool cvx = x.starts_with("x");
-    for (const ArmBracket &b : table.brackets)
-    {
-      if (b.cls == cls &&
-          (b.kind != "V" || (ang && b.convex == cvx && b.lo < *ang && *ang < b.hi)))
-      {
-        return {'c', "BRACKETED"};
-      }
-    }
-    return {'d', "UNPROVEN"};
+    const double th = std::abs(subs.front()->theta);
+    const auto F = subs.front()->F_theta;
+    const bool held = std::any_of(
+        table.brackets.begin(), table.brackets.end(),
+        [&](const ArmBracket &b)
+        {
+          return b.cls == base &&
+                 (b.kind != "V" ||
+                  (c && b.convex == c->convex &&
+                   guard.Cmp(S::kprov_st_2, b.lo, CmpOp::kLt, th, std::nullopt, 0.0, F) &&
+                   guard.Cmp(S::kprov_st_3, th, CmpOp::kLt, b.hi, std::nullopt, 0.0, F)));
+        });
+    return {kind, x, held ? 'c' : 'd'};
   }
   const auto &cp = table.compound_proven;
-  const bool proven = kind == "COMPOUND" && std::find(cp.begin(), cp.end(), x) != cp.end();
-  return proven ? std::pair{'b', "PROVEN"} : std::pair{'d', "UNPROVEN"};
+  if (kind == "COMPOUND")
+  {
+    return {kind, x, std::find(cp.begin(), cp.end(), x) != cp.end() ? 'b' : 'd'};
+  }
+  return {kind, x, kind == "WINDOW" ? 'f' : 'd'};
 }
 
-// status14.py status_of(label, ...) [l.24-55]: the letter and the status word.
-std::pair<char, std::string> LabelStatus(const std::string &lab, const ArmTable &table)
+namespace
+{
+
+// status14.py status_of(label, ...) [l.24-55] on the labels that are no member's, and a
+// member's label ('ARM|' or 'TURN|' kind|x|letter, FORM A) by its own letter: the letter
+// and the status word.
+std::pair<char, std::string> LabelStatus(const std::string &lab)
 {
   if (lab == "PLAIN" || lab == "OWN-TAIL" || lab == "FLAG-CTX" || lab == "WINDOW")
   {
@@ -1343,24 +1288,27 @@ std::pair<char, std::string> LabelStatus(const std::string &lab, const ArmTable 
   {
     return {'d', "UNPROVEN"};
   }
-  const std::size_t p1 = lab.find('|'), p2 = lab.find('|', p1 + 1),
-                    p3 = lab.find('|', p2 + 1);
-  const std::string cls = lab.substr(p1 + 1, p2 - p1 - 1),
-                    kind = lab.substr(p2 + 1, p3 - p2 - 1), x = lab.substr(p3 + 1);
-  return KindStatus(cls, kind, x, table);
+  const char letter = lab.back();
+  return {letter, letter == 'b'   ? "PROVEN"
+                  : letter == 'c' ? "BRACKETED"
+                  : letter == 'f' ? "window"
+                                  : "UNPROVEN"};
 }
 
 // device()'s piece scan [shares_r15.py:163-186]: a TURN member's owned piece labels its
 // code-1 points (a later piece over an earlier), an arm piece its unlabelled provided
 // points (the first piece holding a point); the provider's _inside closed at both ends.
+// Each labelling member's status read once, in member order (np.unique; FORM A).
 void PieceLabels(const Guard &guard, const ChainReading &reading, const ProviderMap &map,
-                 std::span<const double> q, const ProviderReading &o,
-                 std::vector<std::string> &lab)
+                 std::span<const double> q, const ProviderReading &o, const ArmTable &table,
+                 const StatementCalls &calls, std::vector<std::string> &lab)
 {
   const auto &code = o.statement.code;
+  std::vector<int> member(q.size(), -1);
+  std::vector<std::string> prefix(q.size());
   for (const ProviderPiece &pc : map.pieces)
   {
-    const Member *cl = pc.member >= 0 ? &reading.clusters[map.members[pc.member]] : nullptr;
+    const Member *cl = pc.member >= 0 ? &map.unrolled[pc.member] : nullptr;
     const bool turn = pc.prov == 2 && cl && cl->cls == MemberClass::kTurn;
     if (!turn && (pc.prov != 1 || !cl))
     {
@@ -1368,22 +1316,35 @@ void PieceLabels(const Guard &guard, const ChainReading &reading, const Provider
     }
     const auto in =
         Inside(guard, q, pc.a, pc.b, reading.atoms.T, reading.atoms.closed, true);
-    std::string key;
     for (std::size_t i = 0; i < q.size(); i++)
     {
-      if (in[i] && (turn ? code[i] == 1 : o.prov[i] == 1 && lab[i].empty()))
+      if (in[i] &&
+          (turn ? code[i] == 1 : o.prov[i] == 1 && lab[i].empty() && member[i] < 0))
       {
-        key = key.empty() ? MemberLabel(turn ? "TURN" : "ARM", *cl, map.arms[pc.member],
-                                        reading.metal_left)
-                          : key;
-        lab[i] = key;
+        member[i] = pc.member, prefix[i] = turn ? "TURN|" : "ARM|";
       }
     }
+  }
+  std::map<int, std::string> status;  // kind|x|letter of each labelling member
+  for (const int k : member)
+  {
+    status.insert(status.end(), {k, ""});
+  }
+  for (auto &[k, text] : status)
+  {
+    const auto st = k < 0 ? MemberStatusReading{}
+                          : MemberStatus(guard, map.unrolled[k], map.arms[k],
+                                         reading.metal_left, table, calls);
+    text = st.kind + "|" + st.x + "|" + std::string(1, st.letter);
+  }
+  for (std::size_t i = 0; i < q.size(); i++)
+  {
+    lab[i] = member[i] < 0 ? lab[i] : prefix[i] + status.at(member[i]);
   }
 }
 
 // The labels in first use, their letters and words (status_of), each point's label.
-PointStatus StatusTable(const std::vector<std::string> &lab, const ArmTable &table)
+PointStatus StatusTable(const std::vector<std::string> &lab)
 {
   PointStatus st;
   std::map<std::string, int> index;
@@ -1392,7 +1353,7 @@ PointStatus StatusTable(const std::vector<std::string> &lab, const ArmTable &tab
     const auto [it, added] = index.try_emplace(l, static_cast<int>(st.labels.size()));
     if (added)
     {
-      const auto [letter, word] = LabelStatus(l, table);
+      const auto [letter, word] = LabelStatus(l);
       st.labels.push_back(l), st.letter.push_back(letter), st.status.push_back(word);
     }
     st.label.push_back(it->second);
@@ -1404,7 +1365,8 @@ PointStatus StatusTable(const std::vector<std::string> &lab, const ArmTable &tab
 
 PointStatus StatusOf(const Guard &guard, const ChainReading &reading,
                      const ProviderMap &map, std::span<const double> q,
-                     const ProviderReading &o, const ArmTable &table)
+                     const ProviderReading &o, const ArmTable &table,
+                     const StatementCalls &calls)
 {
   const auto &code = o.statement.code;
   std::vector<std::string> lab(q.size());
@@ -1418,12 +1380,12 @@ PointStatus StatusOf(const Guard &guard, const ChainReading &reading,
              : o.tail12[i]  ? "OWN-TAIL"
                             : "PLAIN";
   }
-  PieceLabels(guard, reading, map, q, o, lab);
+  PieceLabels(guard, reading, map, q, o, table, calls, lab);
   for (std::size_t i = 0; i < q.size(); i++)
   {
     lab[i] = !lab[i].empty() ? lab[i] : (o.prov[i] == 3 ? "FACE|" : "OTHER");
   }
-  return StatusTable(lab, table);
+  return StatusTable(lab);
 }
 
 }  // namespace palace::identv2

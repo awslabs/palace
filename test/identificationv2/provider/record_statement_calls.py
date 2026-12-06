@@ -1,12 +1,12 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 """Identification v2, package P3 (ruling P3-R9): THE STATEMENT'S THREE CALLS AS THE PINNED MAP MAKES THEM, per chain, and
-THE MAP'S OUTPUTS beside them (the C++ map's expected answers). Round 19h's provider goldens' set-up (rules19h/tools/
-provgold19h.py: read19h.py's build, arith np, move none; provider_r16_h over classify_r10a_h, GUARD19H_MODE=pin,
+THE MAP'S OUTPUTS beside them (the C++ map's expected answers). Round 19i's provider goldens' set-up (rules19i/tools/
+provgold19i.py: read19i.py's build, arith np, move none; provider_r16_i over classify_r10a_i, GUARD19H_MODE=pin,
 arms_r16.json as of record; main readings, rm=False, at the harness's design points). RECORDED: every call of C10.read,
-C10.section_stretches and C10.arc_length_of whose caller is provider_r16_h (kind 0 / 1 / 2; phase 0 the map's build in
-classify, 1 the main reading; the map's stack of provider_r16_h functions, outer first, '>'-joined; argument bits; result
-fields); per chain, provider site and stack ('prov:*') the guard's calls, values and flips (guard_r19h's _rec, raw). Chains in P2's
+C10.section_stretches and C10.arc_length_of whose caller is provider_r16_i (kind 0 / 1 / 2; phase 0 the map's build in
+classify, 1 the main reading; the map's stack of provider_r16_i functions, outer first, '>'-joined; argument bits; result
+fields); per chain, provider site and stack ('prov:*') the guard's calls, values and flips (guard_r19i's _rec, raw). Chains in P2's
 per-chain asset order (sorted families, harness.cases(False), chain k = dump_chain_reading.py's index). AT A FACTOR ROW
 (a call handing in an F; rulings P3-R16, P3-R20, P3-R21) per chain and site, its stacks summed: fcalls.site / calls / n /
 nF / nb and the digest of its calls' (n, F, g, b, d, ref) as fcall_digest.py defines it, read from the pinned guard's frame.
@@ -15,10 +15,11 @@ nF / nb and the digest of its calls' (n, F, g, b, d, ref) as fcall_digest.py def
   python record_statement_calls.py merge <out.npz> <part0.npz> ...;   python record_statement_calls.py selftest
 writes <out.npz> (asset_layout.save) and <out>.index.json; --fvalues: that chain's (its row in this record) calls at
 that factor site value by value to <out>.fvalues.npz (where a digest differs: the C++ test's PALACE_IDV2_PROVIDER_FVALUES
-writes the same columns); --golden=<golden-provmap-r19h-<set> dir>: every expected field
+writes the same columns); --golden=<golden-provmap-r19i-<set> dir>: every expected field
 checked against it (pb as a set, prov_c modulo T on a loop: rules19h/PAGE-PINNED.md); --needles: needles() alone, per case
 (needle_family); --status (commit 6): per chain the spans of every member and the status of every point of the main reading
-(status_record: shares_r15.py's labels, status14.py's letters over arms_r18.json). Not run by CTest."""
+(status_record: shares_r15.py's labels with each member's FORM A status, the pinned map's member_status; the labels that
+are no member's by status14.py over arms_r18.json). Not run by CTest."""
 import hashlib
 import json
 import os
@@ -72,19 +73,20 @@ OPT = dict((a[2:].split("=", 1) + [""])[:2] for a in sys.argv[4:] if a.startswit
 ONLY = OPT["only"].split(",") if OPT.get("only") else None
 NCASES = int(OPT["ncases"]) if OPT.get("ncases") else None
 PI, PN = (int(x) for x in (OPT.get("part") or "0/1").split("/"))   # block i of n of the sorted families
-TOOLS, HERE = os.path.join(L, "rules19h", "tools"), os.path.dirname(os.path.abspath(__file__))
-os.environ.update(PROVIDER15_ARMS=L + "/proofs/arms_r16.json", RV_CLF=L + "/proofs/provider_r16_h.py", LANE19H=L,
+TOOLS, HERE = os.path.join(L, "rules19i", "tools"), os.path.dirname(os.path.abspath(__file__))
+os.environ.update(PROVIDER15_ARMS=L + "/proofs/arms_r16.json", RV_CLF=L + "/proofs/provider_r16_i.py", LANE19H=L,
                   OMP_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1", MKL_NUM_THREADS="1", PYTHONDONTWRITEBYTECODE="1")
 os.environ.pop("GUARD19H_RECORD", None)
-sys.argv = [TOOLS + "/read19h.py", SET, "np", "none", "/var/tmp/record_statement_calls-unused.json", "1"]
+sys.argv = [TOOLS + "/read19i.py", SET, "np", "none", "/var/tmp/record_statement_calls-unused.json", "1"]
 sys.path[:0] = [TOOLS, os.path.join(HERE, "..", "statement")]
 import numpy as np  # noqa: E402
-import read19h as RV  # noqa: E402   (its set-up only: the harness's build, the 19h modules, the plain arithmetic)
+import read19i as RV  # noqa: E402   (its set-up only: the harness's build, the plain arithmetic; the map provider_r16_i)
 import asset_layout as AL  # noqa: E402
 import fcall_digest as FD  # noqa: E402
 import gen_sites as GS  # noqa: E402
 
 H = RV.H
+os.environ["PROVIDER16_CLASSIFIER"] = "classify_r10a_i"   # read19i's set-up names 19h's: the map reads the pinned one
 MOD = H.load(RV.CLF)
 C10, G = MOD.C10, MOD._G
 PROV = os.path.abspath(MOD.__file__)
@@ -296,8 +298,9 @@ def put_map(cols, res):
     pm = res["pm"]
     cols.scalar("loop_model", 1 if pm["loop_model"] else 0, "|u1"), cols.scalar("null", 1 if res.get("null") else 0, "|u1")
     cols.scalar("T", float(res["T"])), cols.scalar("closed", 1 if res["closed"] else 0, "|u1")
-    ids = [id(c) for c in res["clusters"]]
-    cols.vector("members", [ids.index(id(c)) for c in pm["members"]], "<i8")
+    ids = [id(c) for c in res["clusters"]]   # a member unrolled by WM (round 19i) is a copy: its 'tt' is the cluster's own
+    tts = [id(c["tt"]) for c in res["clusters"]]
+    cols.vector("members", [ids.index(id(c)) if id(c) in ids else tts.index(id(c["tt"])) for c in pm["members"]], "<i8")
     lists = dict(pieces=[("a", 0, "<f8"), ("b", 1, "<f8"), ("prov", 2, "<i8"), ("member", 3, "<i8")],
                  pb=[("a", 0, "<f8"), ("b", 1, "<f8")], unm=[("a", 0, "<f8"), ("b", 1, "<f8")],
                  tails=[("a", 0, "<f8"), ("b", 1, "<f8"), ("cls", 2, "<i8"), ("x", 3, "<f8"), ("side", 4, "<f8"), ("member", 5, "<i8")],
@@ -396,31 +399,30 @@ def needle_family(name, fam, cols, index):
 
 
 def status_functions():
-    """--status: the label functions of proofs/shares_r15.py (radius_arc, sub_label, shape_of, member_info: their source
-    as the file has it, run without importing the module, whose import loads provider_r14) and status14.status_of with
-    arms_r18.json's classes, brackets and compound_proven (the product's table)."""
-    import ast
+    """--status: a member's status by the pinned map's member_status (FORM A, round 19i: R19I-R36 (4), R37, R38) and the
+    labels that are no member's by status14.status_of with arms_r18.json's classes, brackets and compound_proven (the
+    product's table; member_status reads the map's table arms_r16.json, which differs from it only in V120c's arm length:
+    no status reads an arm length)."""
     sys.path.insert(0, os.path.join(L, "proofs"))
     import status14 as ST
-    path = os.path.join(L, "proofs", "shares_r15.py")
-    tree = ast.parse(open(path).read())
-    keep = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in ("radius_arc", "sub_label", "shape_of", "member_info")]
-    ns = dict(np=np, C10=C10, R=C10.R)
-    exec(compile(ast.Module(body=keep, type_ignores=[]), path, "exec"), ns)
-    return ns, ST.status_of, ST.load(os.path.join(L, "proofs", "arms_r18.json"))
+    return MOD.member_status, ST.status_of, ST.load(os.path.join(L, "proofs", "arms_r18.json"))
 
 
-def _key(mi):
-    """device()'s label tail [shares_r15.py:169-170, 185-186]: the shape, or the first sub-cluster's side and angle."""
-    return mi["shape"] if mi["kind"] in ("COMPOUND", "UNMEASURED") else \
-        ("%s %.0f" % ("x" if mi["labs"][0]["convex"] else "c", mi["labs"][0]["deg"]) if mi["labs"] else "")
+def label_status(lb, status_of, tab):
+    """a label's letter and word: a member's label carries its letter ('<TURN|ARM>|kind|x|letter'), its word by the letter;
+    any other label's by status14.status_of."""
+    if lb.startswith(("ARM|", "TURN|")):
+        return lb[-1], {"b": "PROVEN", "c": "BRACKETED", "f": "window"}.get(lb[-1], "UNPROVEN")
+    return status_of(lb, *tab)
 
 
-def status_labels(S15, r, q, o):
-    """--status: shares_r15.device()'s per-point labels [l.152-198] at the main reading's points, as written there, with
-    the pinned map's _inside; a facing point's label is 'FACE|' (facing_keys' corner key omitted: the status reads its
-    prefix only); a null chain is labelled alike (device() skips it)."""
-    T, closed, ml = r["T"], r["closed"], bool(r["p"].get("metal_left", True))
+def status_labels(member_status, r, q, o):
+    """--status: shares_r15.device()'s per-point labels [l.152-198] at the main reading's points (a TURN member's owned
+    piece where code 1, a later piece over an earlier; then an arm piece where prov 1 and unlabelled), the pinned map's
+    _inside; a member's label '<TURN|ARM>|kind|x|letter' by its member_status, read once a labelling member in member
+    order (np.unique, as rules19i/tools/bins19if.py's chain_rows); a facing point's label is 'FACE|'; a null chain is
+    labelled alike (device() skips it)."""
+    T, closed = r["T"], r["closed"]
     code, prov = np.asarray(o["code"]), np.asarray(o["prov"])
     t12, c12 = np.asarray(o["tail12"], bool), np.asarray(o["ctx12"], bool)
     lab = np.full(len(q), "", dtype=object)
@@ -429,20 +431,18 @@ def status_labels(S15, r, q, o):
     own = (code == 0) & (prov == 0)
     lab[own] = np.where(c12[own], "FLAG-CTX", np.where(t12[own], "OWN-TAIL", "PLAIN"))
     pm = r["pm"]
+    mem, pre = np.full(len(q), -1), np.full(len(q), "", dtype=object)
     for a, b, pv, k in pm["pieces"]:
         if pv == 2 and k >= 0 and pm["members"][k]["cls"] == "TURN":
             m2 = MOD._inside(q, a, b, T, closed, True) & (code == 1)
-            if m2.any():
-                lab[m2] = "TURN|%s|%s|%s" % (lambda mi: (mi["cls"], mi["kind"], _key(mi)))(
-                    S15["member_info"](pm["members"][k], pm["arms"][k], ml))
-            continue
-        if pv != 1:
-            continue
-        m = MOD._inside(q, a, b, T, closed, True) & (prov == 1) & (lab == "")
-        if not m.any():
-            continue
-        mi = S15["member_info"](pm["members"][k], pm["arms"][k], ml)
-        lab[m] = "ARM|%s|%s|%s" % (mi["cls"], mi["kind"], _key(mi))
+            mem[m2], pre[m2] = k, "TURN|"
+        elif pv == 1 and k >= 0:
+            m = MOD._inside(q, a, b, T, closed, True) & (prov == 1) & (lab == "") & (mem < 0)
+            mem[m], pre[m] = k, "ARM|"
+    for k in np.unique(mem[mem >= 0]):
+        kind, x, letter = member_status(pm["members"][k], pm["arms"][k], dict(r["p"], **MOD.P12))
+        for i in np.flatnonzero(mem == k):
+            lab[i] = "%s%s|%s|%s" % (pre[i], kind, x, letter)
     lab[(prov == 3) & (lab == "")] = "FACE|"
     lab[lab == ""] = "OTHER"
     return lab
@@ -453,20 +453,20 @@ def status_record(cols, r, x, gid, stf):
     none): sL, sR, its left and right pieces as a, b
     pairs) and per point of the main reading its status label, letter and word; the guard's calls, values and flips of
     these two passes alone (stacks 'spans' and '_inside'; the map's own are the main record's)."""
-    (S15, status_of, tab), stop = stf, r is None
+    (member_status, status_of, tab), stop = stf, r is None
     REC.sites.pop(gid, None), REC.calls.pop(gid, None)
     q, o = (np.zeros(0), None) if stop else [(q, o) for q, o, _ in x.get("at_calls", []) if o is r["out"]][0]
     prev, REC.cur, REC.buf = REC.cur, gid, None
     res = None if stop else x["res"]
     spans = [] if stop else [MOD.spans(res, k) for k in range(len(res["pm"]["arms"]))]   # a member with an arm record
-    lab = [] if stop else status_labels(S15, res, q, o)
+    lab = [] if stop else status_labels(member_status, res, q, o)
     REC.cur, sites = prev, REC.sites.pop(gid, {})
     cols.count("spans", len(spans))
     for sL, sR, pcs in spans:
         cols.scalar("spans.sL", float(sL)), cols.scalar("spans.sR", float(sR))
         for side, nm in (("L", "left"), ("R", "right")):
             cols.vector("spans." + nm, [float(v) for pc in pcs[side] for v in pc])
-    st = [status_of(str(lb), *tab) for lb in lab]
+    st = [label_status(str(lb), status_of, tab) for lb in lab]
     cols.vector("q", q), cols.vector("status.label", [code(lb) for lb in lab], "<i8")
     cols.vector("status.letter", [ord(L_) for L_, _ in st], "|u1"), cols.vector("status.word", [code(w) for _, w in st], "<i8")
     cols.count("sites", len(sites))
@@ -515,8 +515,8 @@ def main():
     for s in REC.stacks:
         cols.vector("stacks", list(s.encode()), "|u1")
     arrays = AL.save(OUT, cols, deflate="stored" not in OPT)
-    pinned = ["provider_r16_h.py", "classify_r10a_h.py", "classify_r6_h.py", "guard_r19h.py", "arms_r16.json"] + \
-        (["shares_r15.py", "status14.py", "arms_r18.json"] if STF is not None else [])
+    pinned = ["provider_r16_i.py", "classify_r10a_i.py", "classify_r6_i.py", "guard_r19i.py", "arms_r16.json"] + \
+        (["status14.py", "arms_r18.json"] if STF is not None else [])
     head = dict(set=SET, part="%d/%d" % (PI, PN), families=len(names), chains=len(index), cases=NCASES, only=ONLY, stacks=REC.stacks,
                 bytes=int(sum(a.nbytes for a in arrays.values())), tool=sha(os.path.abspath(__file__)),
                 pinned_sha256={f: sha(os.path.join(L, "proofs", f)) for f in pinned}, harness=sha(H.__file__))

@@ -1,0 +1,86 @@
+#!/usr/bin/env python3
+
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+"""Usage: check-identificationv2-ruleversion [SOURCE_DIR]
+
+Check that the rules identification v2 applies do not change without its rule version
+(ruling R19I-R43). The rules are named by the pinned Python sources the site tables
+SOURCE_DIR/models/identificationv2sites*.hpp are written from (their '//   <sha256> <file>.py'
+lines); SOURCE_DIR/models/identificationv2library.hpp lists, beside kRuleVersion, the
+sources of that version in the same form. The two sets are equal, or the pair (the version,
+the tables' sources) is a recorded exception below. Returns 0 when they agree, 1 otherwise.
+
+Options:
+  -h, --help     Show this help message and exit
+  SOURCE_DIR     Directory to scan (default: palace)
+"""
+
+import glob
+import os
+import re
+import sys
+
+# THE RECORDED EXCEPTIONS: a version read with sources it does not list, each by its ruling.
+# R19I-R43: round 19i's rules under "10a" until ONE later commit moves the version together
+# with the builders, the schema tool and the fixture stores (before any library is built
+# for use).
+EXCEPTIONS = {
+    (
+        "10a",
+        frozenset(
+            {
+                "6fba99814bf383fc4b82ec2a9568d33f34b9be5927b5f3244663c42fc8a247f9 classify_r10a_i.py",
+                "d899d4a5e0d8966b6c7a167a448a206738a00f019b19f2fe851b0d05f42a8a8d classify_r6_i.py",
+                "f54da016918be0191e5fd60fe63716d2dc3e75113d86303c57f744a6a93d1d49 provider_r16_i.py",
+                "6ef7425b6c9fb2bfadbd552d4e96a8ef8e0709a193cdfb62af5a4ea26b350b80 foldpin.py",
+                "3d563969ad720269f6eb2b6441b4c988e177e5d4bf742f493a2cf475f1ba615c plane_rule.py",
+            }
+        ),
+    ): "R19I-R43",
+}
+SOURCE = re.compile(r"^//   ([0-9a-f]{64}) (\S+\.py)$", re.M)
+
+
+def sources(text):
+    return frozenset(" ".join(m) for m in SOURCE.findall(text))
+
+
+def main(argv):
+    if any(a in ("-h", "--help") for a in argv):
+        print(__doc__)
+        return 0
+    src = argv[0] if argv else "palace"
+    with open(os.path.join(src, "models", "identificationv2library.hpp")) as f:
+        lib = f.read()
+    version = re.search(r'kRuleVersion = "([^"]*)";', lib)
+    tables = frozenset()
+    for path in sorted(glob.glob(os.path.join(src, "models", "identificationv2sites*.hpp"))):
+        with open(path) as f:
+            tables |= sources(f.read())
+    listed = sources(lib)
+    if version is None or not tables or not listed:
+        print("check-identificationv2-ruleversion: no rule version or no rule sources found")
+        return 1
+    version = version.group(1)
+    if tables == listed:
+        print("rule version %s: the site tables' %d sources are its own" % (version, len(tables)))
+        return 0
+    ruling = EXCEPTIONS.get((version, tables))
+    if ruling:
+        print(
+            "rule version %s: the site tables' %d sources are read under it by the recorded "
+            "exception %s (the version is owed its move)" % (version, len(tables), ruling)
+        )
+        return 0
+    print("check-identificationv2-ruleversion: the rules changed without the rule version %s:" % version)
+    for line in sorted(tables - listed):
+        print("  in the site tables only: " + line)
+    for line in sorted(listed - tables):
+        print("  beside the version only: " + line)
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

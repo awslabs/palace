@@ -38,8 +38,8 @@ namespace
 // 1/4 < y < 3/4 (8 triangles) beside a lumped port (attribute 11) over 1/4 < x < 1/2
 // (4 triangles); the rest of the plane holds no boundary element (20 untagged faces). The
 // box's sides keep attributes 1 to 6 (192 triangles). The sheet's edge on the side x = 1
-// is C, its edge on the port P, its two others S. `offset` moves every vertex by (1, 1, 1)
-// x offset; `renumbered` writes the same mesh in another numbering.
+// is C, its three others S (the port leaves no class: decision 2493). `offset` moves every
+// vertex by (1, 1, 1) x offset; `renumbered` writes the same mesh in another numbering.
 mfem::Mesh SheetMesh(double offset = 0.0, bool renumbered = false)
 {
   auto box = mfem::Mesh::MakeCartesian3D(4, 4, 4, mfem::Element::TETRAHEDRON);
@@ -132,7 +132,7 @@ void CheckSameClassification(const EdgeClassification &a, const EdgeClassificati
   CHECK(a.edge == b.edge);
   CHECK(a.edge_class == b.edge_class);
   CHECK(a.edge_m == b.edge_m);
-  CHECK(a.conductor == b.conductor);
+  CHECK(a.metal_attribute == b.metal_attribute);
   CHECK((a.n_metal.size() == b.n_metal.size() &&
          std::memcmp(a.n_metal.data(), b.n_metal.data(),
                      a.n_metal.size() * sizeof(Point3)) == 0));
@@ -173,7 +173,7 @@ TEST_CASE("IdentificationV2 packer reads kinds, materials and untagged faces",
   REQUIRE(t.kind.size() == 224);
   CHECK(t.xyz.size() == 9 * 224);
   CHECK(Count(t, kKindMetal, {0, 1}) == 8);
-  CHECK(Count(t, kKindPort, {0, 1}) == 4);
+  CHECK(Count(t, 0, {0, 1}) == 4);  // the port: no kind bit (decision 2493)
   CHECK(Count(t, kKindUntagged, {0, 1}) == 20);
   CHECK(Count(t, kKindTruncation, {0, -1}) + Count(t, kKindTruncation, {1, -1}) == 192);
   CHECK(pack.quadrilateral_boundary + pack.quadrilateral_other == 0);
@@ -265,17 +265,17 @@ TEST_CASE("IdentificationV2 edge stage is the same at every rank count and parti
     by_class[k]++;
   }
   CHECK(by_class[kClassC] == 2);
-  CHECK(by_class[kClassP] == 2);
-  CHECK(by_class[kClassS] == 4);
+  CHECK(by_class[kClassP] == 0);
+  CHECK(by_class[kClassS] == 6);
   CHECK(by_class[kClassW] + by_class[kClassUndecided] == 0);
   CHECK(reference.triangles == 224);
   CHECK(reference.gathered_bytes == 224 * 88);
   CHECK(reference.classification.untagged_dropped == 0);
   CHECK(reference.X == 1.0);
-  // The perimeter table's lengths (design note 6): S 2 x 1/2, P 1/2, C 1/2; metal = S + P +
-  // C.
+  // The perimeter table's lengths (design note 6): S 3 x 1/2, P 0 (no port), C 1/2; metal
+  // = S + P + C.
   const PerimeterLengths lengths = EdgeLengths(reference.classification);
-  CHECK((lengths.s == 1.0 && lengths.p == 0.5 && lengths.c == 0.5 && lengths.gamma == 1.5));
+  CHECK((lengths.s == 1.5 && lengths.p == 0.0 && lengths.c == 0.5 && lengths.gamma == 1.5));
   CHECK((lengths.metal == 2.0 && lengths.unclassified == 0.0));
   CHECK(lengths.w + lengths.undecided + lengths.diel + lengths.diel_undecided == 0.0);
 

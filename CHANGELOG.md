@@ -416,6 +416,28 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     status at the ties of its label's two roundings (a 15-degree bin at 7.5, 22.5 and 37.5
     degrees; a whole degree at 29.5, 30.5, 44.5 and 67.5 degrees) to the reference's
     rounding, half to even. Tests only: every output is unchanged.
+  - IDENTIFICATION v2, ROUND 19i OF THE RULES (packages P2 and P3, and P1's owed items),
+    behind the developer switch `"IdentificationV2"`: every floating-point sum of the class
+    statement and of the value-provider map is correctly rounded (one sum rule for a sum,
+    each prefix of a running sum, a matrix product's entries and a mean), so no reading
+    depends on the order of its terms; a loop reads alike from every start (the map unrolls
+    its members in their circular order); a node that does not turn is not a node; a needle
+    or a nanometre strip end does not read as a fold; the error factors of the coded
+    decisions take both ends of a chord and the grid's placement. The map's point-status
+    label is the arm class of each member in chain order (no rounded angle: the 15-degree
+    bin and the whole degree leave); the two table forms no shipped table reaches are
+    refused by name (`TABLE-UNSUPPORTED`). The run prints the count of chords below R / 32
+    once; when it is not 0 a CHECK line names the chains (a fold can hide there only with
+    nanometre node noise). The edge stage: the field `conductor` is `metal_attribute` (a
+    sub-edge's smallest metal attribute); ports take no part in the identification (a chip
+    is read from its mesh and material surfaces alone); a face turning by less than 2e-4 rad
+    reads flat; a chain's direction takes its plane from the statement's plane rule; a
+    merged face keeps its dropped copies' metal attributes; a loop's start is a labelling
+    convention no reading depends on. With the switch off nothing changes, except one note
+    of the library check at load: in an electrostatic, eigenmode or driven run with the
+    surface-response keys, a boundary listed only as `Superconductor` or as a `FluxLoop`
+    film is named as a sheet *Palace* applies in magnetostatic runs only, not metal in this
+    run, with what to declare instead (a log line; no value, file or stop changes).
   - IDENTIFICATION v2, PACKAGE P6, THE SHARED FIRST COMMIT S0 (in progress; rulings P6-R40,
     R41; its errata E1, E2): THE ARRAY CORE OF THE LOOKUP
     (`palace/models/identificationv2problems.hpp` / `.cpp`, standard C++ only, compiled with

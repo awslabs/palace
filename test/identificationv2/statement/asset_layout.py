@@ -145,6 +145,7 @@ def _subs(cols, keys):
         cols.scalar(L + ".n_hull", int(k["n_hull"]), "<i8")
         cols.optional(L + ".F_theta", k.get("F_theta"))
         cols.optional(L + ".F_mix", k.get("F_mix"))
+        cols.optional(L + ".F_L", k.get("F_L"))   # round 19i: the factor of L (P3's coded factors read it)
 
 
 def _members(cols, members):

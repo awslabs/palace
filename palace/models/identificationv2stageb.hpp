@@ -41,7 +41,7 @@ struct WorkSub
   std::vector<std::size_t> idx;
   std::vector<double> w;
   double Th = 0.0, L = 0.0, mix = 0.0, cen = 0.0, strength = 0.0;
-  double F_Th = 0.0, F_mix = 0.0;
+  double F_Th = 0.0, F_mix = 0.0, F_L = 0.0;
 };
 
 // THE ONE CONVERSION to the public key [10ah:878-880]: theta = np.degrees(Th), L = L / R,
@@ -62,13 +62,6 @@ double Interp(double x, std::span<const double> xp, std::span<const double> fp);
 // a NaN kept; not the shared NumpyMaximum / NumpyMinimum (numpy's maximum / minimum of
 // zeros).
 double NumpyClip(double x, double lo, double hi);
-
-// Python's built-in sum() of Python floats from its start 0 [10ah:933, 1141]:
-// CPython 3.13's builtin_sum_impl (Python/bltinmodule.c, read at v3.13.12): 0 + the first
-// value, then Neumaier's compensated sum, the compensation added at the end when it is
-// finite and not zero. (Its items at 10ah:918 and 1141's |theta| are numpy scalars: a plain
-// sum there.)
-double PythonSum(std::span<const double> v);
 
 // _LA, _LR [10ah:421-422]: the arc lengths La (um; 0 then np.geomspace(0.01, 12, 60) x R)
 // and the fine reading L of a uniform arc of each (_fine_L_of_arc at 0.125 R
@@ -96,6 +89,7 @@ TurningAtoms FilletAtoms(const Guard &guard, double c, double th, double L);
 struct SubKeyValues
 {
   double Th = 0.0, L = 0.0, mix = 0.0, cen = 0.0, F_Th = 0.0, F_mix = 0.0;
+  double F_L = 0.0;  // the factor of L (um per um; round 19i's F_L, R19I-R10, E8)
 };
 SubKeyValues SubKeys(const Guard &guard, std::span<const double> s, double T, bool closed,
                      std::span<const double> w, std::span<const double> phi,
@@ -155,6 +149,7 @@ struct MemberPassResult
   std::vector<double> wsum;
   int n_closing = 0;
   bool all_loop = false;
+  bool ring = false;  // W: the loop's one component is the ring (no end, no origin)
 };
 MemberPassResult MemberPass(const Guard &guard, const ReadingAtoms &atoms,
                             const StatementDefaults &p);

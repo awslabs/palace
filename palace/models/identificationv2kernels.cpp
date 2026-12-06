@@ -4,10 +4,12 @@
 #include "identificationv2kernels.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <numeric>
 #include <stdexcept>
+#include <utility>
 #include "models/identificationv2sites.hpp"
 #include "models/identificationv2sitesp2.hpp"
 
@@ -54,25 +56,183 @@ double PairwiseSum(const double *a, std::size_t n)
   return PairwiseSum(a, n2) + PairwiseSum(a + n2, n - n2);
 }
 
+// The partials of one exact sum (MINORS-OWED 109): 32 inline (a double's expansion rarely
+// holds more), the heap only beyond, so a common sum allocates nothing.
+class Partials
+{
+public:
+  double *data() { return heap_.empty() ? local_.data() : heap_.data(); }
+  const double *data() const { return heap_.empty() ? local_.data() : heap_.data(); }
+  std::size_t size() const { return n_; }
+  void Truncate(std::size_t n) { n_ = n; }
+  void PushBack(double x)
+  {
+    if (heap_.empty() && n_ == local_.size())
+    {
+      heap_.assign(local_.begin(), local_.end());  // the one spill: the heap holds them
+    }
+    if (!heap_.empty())
+    {
+      heap_.resize(n_ + 1);
+    }
+    data()[n_++] = x;
+  }
+
+private:
+  std::array<double, 32> local_;
+  std::vector<double> heap_;
+  std::size_t n_ = 0;
+};
+
+// Shewchuk's grow-expansion, as Python's math.fsum: adds x to the exact expansion p (non-
+// overlapping partials of increasing magnitude); false when a partial overflows.
+bool GrowPartials(Partials &p, double x)
+{
+  double *q = p.data();
+  std::size_t i = 0;
+  for (std::size_t j = 0; j < p.size(); j++)
+  {
+    double y = q[j];
+    if (std::abs(x) < std::abs(y))
+    {
+      std::swap(x, y);
+    }
+    const double hi = x + y;
+    const double lo = y - (hi - x);
+    if (lo != 0.0)
+    {
+      q[i++] = lo;
+    }
+    x = hi;
+  }
+  p.Truncate(i);
+  if (x != 0.0 && !std::isfinite(x))
+  {
+    return false;
+  }
+  if (x != 0.0)
+  {
+    p.PushBack(x);
+  }
+  return true;
+}
+
+// The partials' exact sum rounded once, half to even (math.fsum's last step); +0.0 if none.
+double RoundPartials(const Partials &partials)
+{
+  const double *p = partials.data();
+  std::size_t n = partials.size();
+  double hi = 0.0, lo = 0.0;
+  if (n == 0)
+  {
+    return hi;
+  }
+  hi = p[--n];
+  while (n > 0)
+  {
+    const double x = hi, y = p[--n];
+    hi = x + y;
+    lo = y - (hi - x);
+    if (lo != 0.0)
+    {
+      break;
+    }
+  }
+  if (n > 0 && ((lo < 0.0 && p[n - 1] < 0.0) || (lo > 0.0 && p[n - 1] > 0.0)))
+  {
+    const double y = lo * 2.0, x = hi + y;
+    hi = (y == x - hi) ? x : hi;
+  }
+  return hi;
+}
+
+// The IEEE answer of items not all finite (math.fsum's special sum; its one error, +inf
+// with -inf, is NaN in the file's np.sum fallback).
+double NonFiniteSum(std::span<const double> items)
+{
+  constexpr double inf = std::numeric_limits<double>::infinity();
+  bool nan = false, pos = false, neg = false;
+  for (const double x : items)
+  {
+    nan = nan || std::isnan(x);
+    pos = pos || x == inf;
+    neg = neg || x == -inf;
+  }
+  return (nan || (pos && neg)) ? std::numeric_limits<double>::quiet_NaN()
+                               : (pos ? inf : -inf);
+}
+
+bool AllFinite(std::span<const double> items)
+{
+  return std::all_of(items.begin(), items.end(), [](double x) { return std::isfinite(x); });
+}
+
 }  // namespace
 
-// A sum of the values in the stated order, each from numpy's identity 0.0 (measured on
-// numpy 2.5.5, shared commit S4: np.sum([]) and np.sum([-0.0]) are +0.0; a start from the
-// first value differs from numpy on an all-negative-zero input only). kPairwise is numpy's
-// np.sum of a contiguous line: 0.0 + pairwise_sum over all n (0 of 414 sizes off in 7 data
-// sets; its leaf's own -0.0 start is not observable after the 0.0).
-double Sum(std::span<const double> v, SumOrder order)
+double Fsum(std::span<const double> items)
 {
-  switch (order)
+  Partials p;  // the finiteness test inside the loop (MINORS-OWED 109)
+  for (std::size_t i = 0; i < items.size(); i++)
   {
-    case SumOrder::kSequential:
-      return std::accumulate(v.begin(), v.end(), 0.0);
-    case SumOrder::kReversed:
-      return std::accumulate(v.rbegin(), v.rend(), 0.0);
-    case SumOrder::kPairwise:
-      return 0.0 + PairwiseSum(v.data(), v.size());
+    if (!std::isfinite(items[i]))
+    {
+      return NonFiniteSum(items);
+    }
+    if (!GrowPartials(p, items[i]))
+    {
+      // a partial overflows: the file's np.sum fallback, unless an item further on is not
+      // finite (then the IEEE answer, as when every item is tested first)
+      return AllFinite(items.subspan(i + 1)) ? 0.0 + PairwiseSum(items.data(), items.size())
+                                             : NonFiniteSum(items);
+    }
   }
-  return 0.0;
+  return RoundPartials(p);
+}
+
+std::vector<double> CumsumCr(std::span<const double> items)
+{
+  std::vector<double> out(items.size());
+  Partials p;
+  bool exact = true;
+  for (std::size_t i = 0; exact && i < items.size(); i++)
+  {
+    exact = std::isfinite(items[i]) && GrowPartials(p, items[i]);
+    out[i] = RoundPartials(p);
+  }
+  if (!exact)
+  {
+    std::partial_sum(items.begin(), items.end(), out.begin());
+  }
+  return out;
+}
+
+std::vector<double> MatmulCr(std::span<const double> A, std::span<const double> B,
+                             std::size_t rows, std::size_t inner, std::size_t cols)
+{
+  std::vector<double> out(rows * cols), prod(inner);
+  for (std::size_t i = 0; i < rows; i++)
+  {
+    for (std::size_t j = 0; j < cols; j++)
+    {
+      for (std::size_t k = 0; k < inner; k++)
+      {
+        prod[k] = A[i * inner + k] * B[k * cols + j];
+      }
+      out[i * cols + j] = Fsum(prod);
+    }
+  }
+  return out;
+}
+
+double MeanCr(std::span<const double> items)
+{
+  return Fsum(items) / static_cast<double>(items.size());
+}
+
+double ScalarSquare(double x)
+{
+  volatile double two = 2.0;
+  return std::pow(x, two);
 }
 
 double Cross(double ax, double ay, double bx, double by)
@@ -82,7 +242,8 @@ double Cross(double ax, double ay, double bx, double by)
 
 double Dot(double ax, double ay, double bx, double by)
 {
-  return ax * bx + ay * by;
+  // fsum_np of the two products [r6_i:62-65]: their one addition, a zero +0.0 (round 19i)
+  return (ax * bx + ay * by) + 0.0;
 }
 
 double ChordNorm(double dx, double dy)
@@ -200,8 +361,8 @@ UnrolledNodes Unroll(std::span<const double> s, double h, bool closed, double T)
 }
 
 HatSum::HatSum(std::span<const double> s, std::span<const double> a, double h, bool closed,
-               double T, SumOrder order)
-  : st_(h / std::sqrt(2.0)), order_(order)
+               double T)
+  : st_(h / std::sqrt(2.0))
 {
   const UnrolledNodes u = Unroll(s, h, closed, T);
   x_ = u.x;
@@ -212,7 +373,7 @@ HatSum::HatSum(std::span<const double> s, std::span<const double> a, double h, b
 }
 
 // HatSum.__call__ [r6h:77-92]: per q the nodes in [q - 2 st, q + 2 st], read over the
-// widest support's M columns (the masked ones 0.0), summed in the stated order, / st.
+// widest support's M columns (the masked ones 0.0), summed by the one sum rule, / st.
 std::vector<double> HatSum::operator()(std::span<const double> q) const
 {
   const std::size_t n = x_.size();
@@ -237,7 +398,7 @@ std::vector<double> HatSum::operator()(std::span<const double> q) const
       const double w = BSplineWeight(std::abs(q[j] - x_[i]) / st_);
       terms[m] = (lo[j] + m < hi[j]) ? w * a_[i] : 0.0;
     }
-    out[j] = Sum(terms, order_) / st_;
+    out[j] = Fsum(terms) / st_;
   }
   return out;
 }

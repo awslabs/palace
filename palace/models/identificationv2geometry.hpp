@@ -39,10 +39,12 @@ double SegmentDistance(const Point3 &Q, const Point3 &A, const Point3 &B);
 std::vector<std::size_t> KeptNodes(std::span<const double> P, bool closed, double X,
                                    double R, std::span<const std::uint8_t> fixed = {});
 
-// The kind bits of a triangle sent to the root (design note 1.1): a metal, truncation or
-// port boundary triangle, or an untagged material-interface face (no boundary element).
-inline constexpr std::uint8_t kKindMetal = 1, kKindTruncation = 2, kKindPort = 4,
-                              kKindUntagged = 8;
+// The kind bits of a triangle sent to the root (design note 1.1): a metal or truncation
+// boundary triangle, or an untagged material-interface face (no boundary element). No port
+// bit: a chip is identified from its mesh and material surfaces alone (decision 2493,
+// P5-R7): a port's boundary element carries no kind bit of its own, as any boundary face
+// that is neither metal nor truncation.
+inline constexpr std::uint8_t kKindMetal = 1, kKindTruncation = 2, kKindUntagged = 8;
 
 // The triangles of every rank, gathered on the root: per triangle its three corner
 // positions (xyz, 9 values, the identification's units), attribute, kind bits and the
@@ -62,7 +64,8 @@ enum EdgeClass : std::int8_t
   kClassNone = 0,
   kClassInterior = 1,
   kClassS = 2,
-  kClassP = 3,
+  kClassP =
+      3,  // base 12's code of a port edge: no longer made (no port bit, decision 2493)
   kClassC = 4,
   kClassUndecided = 5,
   kClassW = 6,
@@ -79,10 +82,11 @@ struct EdgeClassification
   // The welded nodes, in the lexicographic order of their positions (bits, x, then y, z).
   std::vector<Point3> node;
   // The sub-edges of the common subdivision of the merged boundary triangles (node ids
-  // a < b, increasing), their class, m(e), conductor (-1 for none) and n_metal.
+  // a < b, increasing), their class, m(e), metal attribute (the smallest metal attribute
+  // over the sub-edge's metal incidences, -1 for none; not a conductor: P5-R1) and n_metal.
   std::vector<std::array<std::int64_t, 2>> edge;
   std::vector<std::int8_t> edge_class, edge_m;
-  std::vector<int> conductor;
+  std::vector<int> metal_attribute;
   std::vector<Point3> n_metal;
   // The DIEL and DIEL-UNDECIDED edges of the interface surface's own subdivision, their
   // class and their m(e) on that surface.
@@ -91,6 +95,12 @@ struct EdgeClassification
   // The information rows of the perimeter table (design note 6).
   std::int64_t degenerate_dropped = 0, untagged_dropped = 0, merged = 0,
                merged_different_attribute = 0, edge_attribute_differs = 0;
+  // THE MERGE'S DROPPED COPIES (ruling P3B-R31): per kept boundary triangle (in the order
+  // of triangle), the attributes of the coincident copies of the same kind bits that the
+  // merge dropped, increasing, as one CSR (merged_attribute_offsets: one more entry than
+  // the kept triangles), so that a face carrying two metal attributes can be refused.
+  std::vector<std::int64_t> merged_attribute_offsets;
+  std::vector<int> merged_attributes;
   // PACKAGE P2's INPUTS (ruling P2-R1; P2 design note 2.2 (a)-(b), 4.3, 7.7; read by the
   // fold decision, never by P1's dump): the merged boundary triangles (welded node ids
   // increasing, kind bits, attribute) as ClassifyEdges indexes them; per sub-edge of edge,
@@ -134,7 +144,8 @@ struct EdgeChain
   std::vector<std::uint8_t> nearband;
   std::array<std::int8_t, 2> ends{kEndNone, kEndNone};
   // A loop's start rule: 0 = PROVISIONAL, its lexicographically smallest kept node (ruling
-  // P1-R5; the rule of record after reference round 13).
+  // P1-R5). The start is a labelling convention no reading depends on: the statement reads
+  // a loop periodically (W) and the map unrolls its members (WM) (ruling R19I-R42).
   std::int8_t start_rule = 0;
 };
 
@@ -169,9 +180,10 @@ PerimeterLengths EdgeLengths(const EdgeClassification &classification);
 // numbering. Per chain: CSR offsets of its raw nodes and of its kept raw indices, the
 // loop flag, the two end kinds, a loop's start as a raw index (-1 open) and its rule. Per
 // raw node: welded position, fixed, near-tolerance band. Per raw piece (n of a loop's n
-// nodes, n - 1 of an open chain's): class, conductor, n_metal. The classified edges but
-// INTERIOR and NONE (the metal ones S, P, C, W, UNDECIDED in sub-edge order, then DIEL and
-// DIEL-UNDECIDED with their surface's m): nodes into node_xyz, class, m, conductor. Per
+// nodes, n - 1 of an open chain's): class, metal attribute, n_metal. The classified edges
+// but INTERIOR and NONE (the metal ones S, P, C, W, UNDECIDED in sub-edge order, then DIEL
+// and DIEL-UNDECIDED with their surface's m): nodes into node_xyz, class, m, metal
+// attribute. Per
 // UNDECIDED or DIEL-UNDECIDED edge (its rank in that list): the midpoint and the unit
 // direction from its lexicographically smaller end; and (edge, chain, end) for every chain
 // end of kind END on an UNDECIDED edge's node (end 0 = the chain's first node).
@@ -180,7 +192,7 @@ struct EdgeStageDump
   std::vector<std::int64_t> chain_offsets, kept_offsets, kept, loop_start;
   std::vector<std::uint8_t> chain_loop, raw_fixed, raw_nearband;
   std::vector<std::int8_t> chain_ends, start_rule, piece_class, edge_class, edge_m;
-  std::vector<std::int32_t> piece_conductor, edge_conductor;
+  std::vector<std::int32_t> piece_metal_attribute, edge_metal_attribute;
   std::vector<double> raw_xyz, piece_nmetal, node_xyz, undecided_mid, undecided_dir;
   std::vector<std::int64_t> edge_nodes, undecided_edge, undecided_ends;
 };

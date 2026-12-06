@@ -125,6 +125,9 @@ struct ReadingAtoms
   bool closed = false;
   std::optional<std::vector<std::size_t>> keep_map;  // prepared chord -> reading chord
   std::vector<double> folds;                         // S-FOLD positions on s [10ah:258]
+  // the named limit L-FOLD (R19I-R39 (2)): the chords below h = R / 32 that the collapse
+  // reads (10a:144:12's reading), counted after the exact node filter and NTN
+  std::size_t short_chords = 0;
   std::vector<double> Fi, Fo, Fn;  // PQ4 (Fk_i, Fk_o) and PQ5 Fn = Fi + Fo [10ah:613-615]
   std::vector<double> st;          // the straight-run station grid [10ah:616-643]
   std::vector<VertexGroup>
@@ -151,13 +154,14 @@ struct ReadingAtoms
 // conc_sum(s, a, w, h, closed, T) [10ah:578-599]: sum_i a_i (K_h * cell_i)(x), a node with
 // w_i > 0 (guarded at 10a:491:10) a uniform density of mass a_i on s_i +- w_i, any other a
 // point (HatSum bit for bit where no node is spread). Stage A reads k1 = ConcSum(.., ell)
-// and k2 = ConcSum(.., 2 ell) for C; stage B rebuilds k2 from the atoms (s, phiD, wA).
+// and k2 = ConcSum(.., 2 ell) for C; stage B rebuilds k2 from the atoms (s, phiD, wA). The
+// spread nodes are added to the point nodes' HatSum in turn, as the pinned file adds them
+// (10a_i conc_sum: a running sum, not a sum of the one sum rule).
 class ConcSum
 {
 public:
   ConcSum(const Guard &guard, std::span<const double> s, std::span<const double> a,
-          std::span<const double> w, double h, bool closed, double T,
-          SumOrder order = SumOrder::kSequential);
+          std::span<const double> w, double h, bool closed, double T);
   std::vector<double> operator()(std::span<const double> q) const;
 
 private:
@@ -170,7 +174,7 @@ private:
   static Spread Boxes(const Guard &guard, std::span<const double> a,
                       std::span<const double> w);
   ConcSum(Spread spread, std::span<const double> s, std::span<const double> a,
-          std::span<const double> w, double h, bool closed, double T, SumOrder order);
+          std::span<const double> w, double h, bool closed, double T);
   HatSum base_;
   std::vector<double> xs_, xa_, xw_;
   double st_;
@@ -190,6 +194,8 @@ struct SubCluster
   int n_hull = 1;
   std::optional<double> F_theta, F_mix;
   double F_cmax = 0.0;
+  std::optional<double>
+      F_L;  // the factor of L (um per um; round 19i's F_L): P3's coded factors
 };
 
 // The code of a tail class of S-VTX-TAIL (tail_class [10ah:1119-1141]; P_DEFAULT['tail']):
@@ -235,6 +241,8 @@ struct Member
   int n_merged = 0;
   bool mnear = false;
   std::vector<std::string> near;
+  bool ring =
+      false;  // W (R19I-R8): the loop's one member read periodically (no end, no origin)
 };
 
 // One section stretch of the 'cut' density (SectionDensity [10ah:1176-1233]): (lo, hi) on
@@ -375,6 +383,13 @@ SpanMask Owned(const Guard &guard, std::span<const double> s, double T, bool clo
 // arc_length_of(L) [10ah:426-430] (identificationv2members.cpp): the fine arc length of a
 // fillet of read length L (um) by the table _LA / _LR [10ah:421-423] (61 rows, made once).
 double ArcLengthOf(double L_um);
+// _f_la(th, L, kpk = 0, F_L, F_th) [10a_i:504-517] (19i v2 (F), R19I-R23 (i)): the factor
+// (um per um) of fillet_length's La for the provider's coded factors (kpk = 0: the arc's
+// own curvature branch is not reached): none when L carries no factor; 0 when L + gL F_L
+// <= L0; else the ONE-SIDED slope, the largest |slope| of the table's segments that
+// [L - gL F_L, L + gL F_L] meets, times F_L.
+std::optional<double> FArcLength(const Guard &guard, double L_um,
+                                 std::optional<double> F_L);
 
 // r6 _near(p, L, th, mix, F_th, F_mix) [r6h:306-315] (identificationv2windows.cpp): the
 // seams a sub-cluster key lies near: S-LMAX (|L - L_max| within band x L_max, r6:304:7),

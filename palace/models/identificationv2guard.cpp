@@ -182,12 +182,15 @@ void Guard::Record(SiteRef site, std::span<const double> d, std::span<const doub
   }
 }
 
-// _cmp1 [Gh:118-131].
+// _cmp1 [Gh:118-131]; round 19i's T0 [guard_r19i:187-188, 217] (R19I-R16): with a designed
+// value t the file's tie offset eps states a SIDE, not a size: a op t, and within the guard
+// of t the answer is (0 op eps).
 bool Guard::Cmp(SiteRef site, double a, CmpOp op, double b, std::optional<double> t,
                 double eps, std::optional<double> F) const
 {
   CheckHelper(site, GuardHelper::kCmp);
   const GuardKind kind = site.Kind();
+  b = t ? *t : b;
   const bool r = Plain(a, op, b);
   double g = Of(kind);
   if (kind == GuardKind::kUr)
@@ -196,8 +199,8 @@ bool Guard::Cmp(SiteRef site, double a, CmpOp op, double b, std::optional<double
   }
   const double g0 = g;
   g = Raised(kind, g, F);
-  const bool tie = std::abs(eps) <= g;
-  const double d = std::abs(a - ((!t || !tie) ? b : *t));
+  const bool tie = t.has_value() || std::abs(eps) <= g;
+  const double d = std::abs(a - b);
   const bool near = d <= g;
   const bool out = !near ? r : (tie ? Plain(0.0, op, eps) : Inclusive(op));
   const double ref = PyMax(std::abs(a), std::abs(b));
@@ -222,18 +225,19 @@ std::vector<std::uint8_t> Guard::Cmp(SiteRef site, const Operand &a, CmpOp op,
   long flips = 0;
   for (std::size_t i = 0; i < n; i++)
   {
-    const bool r = Plain(a[i], op, b[i]);
-    ref[i] = NumpyMaximum(std::abs(a[i]), std::abs(b[i]));
+    const double bi = x.t ? (*x.t)[i] : b[i];  // T0 (round 19i): a op t
+    const bool r = Plain(a[i], op, bi);
+    ref[i] = NumpyMaximum(std::abs(a[i]), std::abs(bi));
     g0[i] = Of(kind) * (x.scale ? (*x.scale)[i] : 1.0);
     g0[i] = (kind == GuardKind::kUr) ? g0[i] * ref[i] : g0[i];
     g[i] = x.F ? Raised(kind, g0[i], (*x.F)[i]) : g0[i];
-    const bool tie = std::abs(x.eps[i]) <= g[i];
-    d[i] = tie ? std::abs(a[i] - (x.t ? (*x.t)[i] : b[i])) : std::abs(a[i] - b[i]);
+    const bool tie = x.t.has_value() || std::abs(x.eps[i]) <= g[i];
+    d[i] = std::abs(a[i] - bi);
     out[i] = (d[i] <= g[i]) ? (tie ? Plain(0.0, op, x.eps[i]) : Inclusive(op)) : r;
     flips += (out[i] != static_cast<std::uint8_t>(r));
   }
   Record(site, d, g, g0, ref, flips, scalar, PerValue(sink_, x.F ? &*x.F : nullptr, n),
-         PerValue(sink_, &b, n));
+         PerValue(sink_, x.t ? &*x.t : &b, n));
   return out;
 }
 
@@ -355,16 +359,10 @@ double Guard::Round(SiteRef site, double x, std::optional<int> nd,
   return pin;
 }
 
-namespace
-{
-
-// np.sign of binary64: 1, -1, 0 (+0 for either zero), a NaN itself.
 double NumpySign(double x)
 {
   return x > 0 ? 1.0 : (x < 0 ? -1.0 : (x == 0 ? 0.0 : x));
 }
-
-}  // namespace
 
 // sign(site, x, kind, F) [Gh:179-190], one value.
 double Guard::Sign(SiteRef site, double x, std::optional<double> F) const

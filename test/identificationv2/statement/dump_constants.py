@@ -1,7 +1,7 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 """Identification v2, package P2: THE CONSTANTS OF THE PINNED STATEMENT as a json (design note 5.3 (i)). Imports the
-pinned file (classify_r10a_h.py, with classify_r6_h.py and guard_r19h.py beside it) and writes its P_DEFAULT (every
+pinned file (classify_r10a_i.py, with classify_r6_i.py and guard_r19i.py beside it) and writes its P_DEFAULT (every
 key, the measurement options of 3.3 among them), its module constants (R, PHI_TIE_DEG, NODE_NOISE_UM, PHI_NOISE, L0,
 the arc-length table _LA / _LR) and SEAM_BITS, each float as float.hex (binary64 bit for bit) beside its repr, and the
 sha256 of the three files. The C++ table identificationv2statementconstants.hpp is compared with it member by member.
@@ -52,7 +52,7 @@ def kernel_cases(S):
             hat=S.HatSum(s, phi, h, closed, T)(q), f_hat=S._f_hat(s, np.abs(phi), u, du, Fi, Fo, h, closed, T, q),
             f_lin=S._f_lin(u, np.abs(phi), Fi, Fo, closed, du), f_run_one=S._f_run([2, 3, 4], Fi, Fo, closed),
             f_run_wrap=S._f_run([0, 1, len(P) - 1], Fi, Fo, closed), f_run_gaps=S._f_run([1, 3, 4], Fi, Fo, closed),
-            f_at_max=S._f_at_max(np.abs(phi), Fi + Fo), comps=[list(map(int, r[:2])) + [bool(r[2])] for r in
+            f_at_max=S._f_at_max(np.abs(phi), Fi + Fo, "A"), comps=[list(map(int, r[:2])) + [bool(r[2])] for r in
                                                                  S._components(mask, closed)],
             comps_on=[[int(r[0]), int(r[1]), r[2], r[3]] for r in S._comps_on(s, mask, T, closed)],
             hull_gap=[S._hull_gap((1.0, 3.0), (y0, y0 + 2.0), T, closed) for y0 in (2.0, 5.0, T - 1.5, T + 4.0)],
@@ -80,8 +80,8 @@ def kernel_cases(S):
 def main(proofs, out, cases=None):
     os.environ.pop("GUARD19H_RECORD", None)
     sys.path.insert(0, proofs)
-    import classify_r10a_h as S
-    files = ("classify_r10a_h.py", "classify_r6_h.py", "guard_r19h.py")
+    import classify_r10a_i as S
+    files = ("classify_r10a_i.py", "classify_r6_i.py", "guard_r19i.py")
     doc = dict(sha256={f: hashlib.sha256(open(os.path.join(proofs, f), "rb").read()).hexdigest() for f in files},
                P_DEFAULT=_val(S.P_DEFAULT), SEAM_BITS=_val(S.SEAM_BITS),
                module={k: _val(getattr(S, k)) for k in ("R", "PHI_TIE_DEG", "NODE_NOISE_UM", "PHI_NOISE", "L0")},

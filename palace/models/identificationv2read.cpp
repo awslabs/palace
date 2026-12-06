@@ -54,8 +54,8 @@ TailCode CodeOfName(std::string_view name)
 // ratio factor, PQ23) at least 2 R (10a:1017:20) and its whole turning at most 100 deg.
 TailCode FilletTail(const Guard &guard, std::span<const SubCluster> keys)
 {
-  std::vector<double> neg(keys.size()), Fr(keys.size()), Fth(keys.size());
-  double r_min = 0.0, th_sum = 0.0;
+  std::vector<double> neg(keys.size()), Fr(keys.size()), Fth(keys.size()), ath(keys.size());
+  double r_min = 0.0;
   for (std::size_t i = 0; i < keys.size(); i++)
   {
     const SubCluster &k = keys[i];
@@ -63,14 +63,13 @@ TailCode FilletTail(const Guard &guard, std::span<const SubCluster> keys)
     r_min = (i == 0 || r < r_min) ? r : r_min;
     neg[i] = -r;
     Fr[i] = r * (1.0 / PyMax(k.L * kRStatementUm, 1e-300) + k.F_theta.value_or(0.0) / ang);
-    th_sum = (i == 0) ? 0.0 + std::abs(k.theta) : th_sum + std::abs(k.theta);
+    ath[i] = std::abs(k.theta);
     Fth[i] = k.F_theta.value_or(0.0);
   }
-  // [10ah:1141]: the sum of |theta| adds numpy scalars (a plain sum from 0); the sum of the
-  // factors adds Python floats: Python's built-in, compensated sum
-  const double F_sum = stageb::PythonSum(Fth);
-  const bool wide =
-      guard.Cmp(k10a_1017_20, r_min, CmpOp::kGe, 2.0 - 1e-9, 2.0, -1e-9, FAtMax(neg, Fr));
+  // [10ah:1141; 10a_i:1293]: both sums by the one sum rule (sum19i)
+  const double th_sum = Fsum(ath), F_sum = Fsum(Fth);
+  const bool wide = guard.Cmp(k10a_1017_20, r_min, CmpOp::kGe, 2.0 - 1e-9, 2.0, -1e-9,
+                              FAtMax(guard, GuardKind::kLR, neg, Fr));
   return (wide &&
           guard.Cmp(k10a_1017_41, th_sum, CmpOp::kLe, 100.0, std::nullopt, 0.0, F_sum))
              ? TailCode::kF2
@@ -179,7 +178,8 @@ void PeakInBand(const Guard &guard, const ReadingAtoms &at, std::span<const doub
   {
     mx = NumpyMaximum(mx, x);
   }
-  if (guard.Cmp(k10a_1150_15, mx, CmpOp::kLe, hi_t, std::nullopt, 0.0, FAtMax(v, Fv)))
+  if (guard.Cmp(k10a_1150_15, mx, CmpOp::kLe, hi_t, std::nullopt, 0.0,
+                FAtMax(guard, GuardKind::kA, v, Fv)))
   {
     for (const auto i : idx)
     {
@@ -278,9 +278,10 @@ void VertexOnMember(const Guard &guard, const ChainReading &res, const Member &c
 
 // The sub-cluster that gives an in-member point its theta and L [10ah:1177-1182] (site
 // 10a:1179:13): the nearest hull, a tie by the larger |theta| (its factor F_theta, PQ18),
-// the larger L, a vertex first.
+// the larger L, a vertex first; on the ring (W, 10a_i:1459-1461) every distance the shorter
+// way round the loop of length T.
 void MemberKeysAt(const Guard &guard, const Member &cl, std::span<const double> rel,
-                  std::span<const std::uint8_t> ins, PointReading &out)
+                  std::span<const std::uint8_t> ins, double T, PointReading &out)
 {
   const std::size_t n = rel.size(), nk = cl.subs.size();
   std::vector<double> dd(nk * n), ath(nk), Ls(nk), isv(nk), Fth(nk);
@@ -291,6 +292,12 @@ void MemberKeysAt(const Guard &guard, const Member &cl, std::span<const double> 
     {
       const double r = cl.a + rel[i];
       dd[k * n + i] = NumpyMaximum(NumpyMaximum(sb.a - r, r - sb.b), 0.0);
+      for (int j = -1; cl.ring && j <= 1; j++)
+      {
+        const double rj = r + j * T;
+        const double dj = NumpyMaximum(NumpyMaximum(sb.a - rj, rj - sb.b), 0.0);
+        dd[k * n + i] = (j == -1) ? dj : NumpyMinimum(dd[k * n + i], dj);
+      }
     }
     ath[k] = std::abs(sb.theta);
     Ls[k] = sb.L;
@@ -353,7 +360,8 @@ void MemberEdgeAndBits(const Guard &guard, const Member &cl, std::span<const dou
   bits |= (!cl.why.empty() && (banded || cl.mnear)) ? SeamBitOf(cl.why) : 0u;
   for (std::size_t i = 0; i < n; i++)
   {
-    mask[i] |= (ne[i] || n1[i] || n2[i]) ? kSeamEdge : 0u;
+    // W [10a_i:1470-1471]: the ring has no end
+    mask[i] |= (!cl.ring && (ne[i] || n1[i] || n2[i])) ? kSeamEdge : 0u;
     mask[i] |= ins[i] ? bits : 0u;
   }
 }
@@ -392,7 +400,7 @@ void MemberAt(const Guard &guard, const ChainReading &res, const Member &cl,
   {
     out.code[i] = ins[i] ? (cl.cls == MemberClass::kTurn ? 1 : 2) : out.code[i];
   }
-  MemberKeysAt(guard, cl, rel, ins, out);
+  MemberKeysAt(guard, cl, rel, ins, at.T, out);
   MemberEdgeAndBits(guard, cl, rel, ins, at.T, at.closed, edge, out.mask);
 }
 

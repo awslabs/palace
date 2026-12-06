@@ -436,6 +436,7 @@ void PutSubs(Writer &w, std::span<const SubCluster> subs)
     w.Scalar<std::int64_t>(L + ".n_hull", k.n_hull);
     w.Optional(L + ".F_theta", k.F_theta);
     w.Optional(L + ".F_mix", k.F_mix);
+    w.Optional(L + ".F_L", k.F_L);
   }
 }
 
@@ -463,6 +464,8 @@ std::vector<SubCluster> GetSubs(const Reader &r, std::size_t m)
     k.n_hull = int(r.Scalar<std::int64_t>(L + ".n_hull", j));
     k.F_theta = r.Optional(L + ".F_theta", j);
     k.F_mix = r.Optional(L + ".F_mix", j);
+    // round 19i's F_L (an asset written before it holds none)
+    k.F_L = r.Has(L + ".F_L.none") ? r.Optional(L + ".F_L", j) : std::nullopt;
     subs.push_back(std::move(k));
   }
   return subs;

@@ -112,20 +112,6 @@ inline double OrZero(const std::optional<double> &F)
   return (F && *F != 0.0) ? *F : 0.0;
 }
 
-// Python's builtin sum() of a generator as CPython 3.13 takes it (bltinmodule.c
-// builtin_sum_impl; AN INTERPRETER INTERNAL the file leans on, listed in the lane's NOTES):
-// from the int 0 the first item is 0 + x; exact Python floats then add with Neumaier's
-// compensation (CPython 3.12 on), the compensation added at the end when nonzero and
-// finite; numpy float64 items never take that path and add left to right. The file's items
-// are of one type per line (measured): theta np.float64 (np.degrees in the statement),
-// F_theta Python floats.
-enum class PySumItems : std::uint8_t
-{
-  kPythonFloat,
-  kNumpyFloat64
-};
-double PyBuiltinSum(std::span<const double> items, PySumItems type);
-
 // THE STATEMENT'S THREE CALLS (ruling P3-R9): the map reaches P2's read, section_stretches
 // and arc_length_of only through these, in P2's declared signatures (Read,
 // SectionStretches, ArcLengthOf of identificationv2statement.hpp). The stage hands P2's own
@@ -202,9 +188,11 @@ struct OffsetInterval
   double xe = 0.0;
 };
 
-// provider_map(res) [PRh:636-764] of one chain: pieces covering the chain once (a loop
+// provider_map(res) [PRi:702-844] of one chain: pieces covering the chain once (a loop
 // unrolled from 0; sorted by read), the members in the map's order (indices into the
-// reading's clusters: by a, modulo T on a loop) with their arm records, the provider bands
+// reading's clusters: by a, on a loop by its routed position in [0, T), round 19i form (c))
+// and as the map reads them (unrolled: on a loop each moved by the whole periods that bring
+// its start to that position, WM, R19I-R8) with their arm records, the provider bands
 // pb with their sources pb_src (in the file's order of generation), the tails, the
 // unmeasured arm intervals unm and the loop model's flag; per member its flip risks (a set
 // of names: the file reads them by membership and sorted()) and its flag MESH-DEPENDENT
@@ -215,6 +203,7 @@ struct ProviderMap
 {
   std::vector<ProviderPiece> pieces;
   std::vector<std::size_t> members;
+  std::vector<Member> unrolled;
   std::vector<ArmRecord> arms;
   std::vector<std::set<std::string>> risks;
   std::vector<std::array<double, 2>> pb;
@@ -245,6 +234,13 @@ struct ProviderReading
 // radius_arc(Th, L) [PRh:95-97]: a rounded sub-cluster's radius (um) = arc_length_of(L) /
 // |Th| (0: a sharp vertex).
 double RadiusArc(double th_rad, double L_um, const StatementCalls &calls);
+// _f_radius(th, L, F_L, F_th) [PRi:106-113] (19i v2 (F), R19I-R10): the factor (um per um)
+// of radius_arc = La(L) / |th|: F_La / |th| + La F_th / th^2 (F_La: FArcLength, the
+// table's one-sided slope x F_L); none when L carries no factor. The coded factors of
+// prov:273:37 and prov:489:19b (R19I-R28, R36 (1)).
+std::optional<double> FRadius(const Guard &guard, double th_rad, double L_um,
+                              std::optional<double> F_L, std::optional<double> F_th,
+                              const StatementCalls &calls);
 
 // arm_class(sb, p, tab) [PRh:152-181] (sites prov:143-160) and _window_class(sb, p)
 // [PRh:184-190] (sites prov:168-171), with metal_left the chain's key.
@@ -308,9 +304,10 @@ ProviderMap BuildProviderMap(const Guard &guard, const ChainReading &reading,
 // _merge_gap(g, p) [PRh:572-576] (site prov:544:15): the hull gap g (um) in the S-MERGE
 // band of g_strong or g_merge; _free_sources(res, p) [PRh:579-606] (sites prov:556-572):
 // the S-CONC and S-VTX sources outside every cluster's owned extent (um);
-// _appear_bands(res, lo, hi, p) [PRh:609-633] (sites prov:581-589): where a member may
-// appear in another mesh, with the chain's free sources in `held` (made by the chain's
-// first call that reaches them, read by the later ones: package S-B).
+// _appear_bands(res, lo, hi, p) [PRi:660-680] (site prov:581:7; VERSION 3, AP: the runs an
+// exact union of the sources' reaches): where a member may appear in another mesh, with the
+// chain's free sources in `held` (made by the chain's first call that reaches them, read by
+// the later ones: package S-B).
 bool MergeGap(const Guard &guard, double g, const StatementDefaults &p);
 struct FreeSources
 {
@@ -496,15 +493,15 @@ struct MemberSpans
 MemberSpans Spans(const Guard &guard, const ChainReading &reading, const ProviderMap &map,
                   std::size_t k);
 
-// THE STATUS OF A POINT (S1.43; design note 4.4; P3-R3 Q3; W-p3c-11): status14.py status_of
-// (69b0d5505d4636e0) over shares_r15.py device()'s labels (dc1395a6099f9570; sub_label,
-// shape_of, member_info): 'PLAIN' (a), 'FLAG-CTX' or 'OWN-TAIL' (e), 'WINDOW' (f), the
-// facing model 'FACE' (b), a point of a TURN member's owned piece read code 1
-// 'TURN|cls|kind|x' (the last such piece), a provided point of the first arm piece holding
-// it 'ARM|cls|kind|x' (the provider's _inside, closed: sites prov:747-749), any other
-// 'TURN' or 'OTHER' (d). As those files have them, unguarded: theta's sign, the 15-deg and
-// 1-deg roundings, the brackets' open intervals. A developer field (R5): per point its
-// label (an index of labels, in first use), per label its letter (a-f) and status word.
+// THE STATUS OF A POINT (S1.43; design note 4.4; P3-R3 Q3; W-p3c-11; round 19i FORM A,
+// R19I-R36 (4), R37, R38): shares_r15.py device()'s labels (dc1395a6099f9570) with each
+// member's status by member_status [PRi:200-229]: 'PLAIN' (a), 'FLAG-CTX' or 'OWN-TAIL'
+// (e), 'WINDOW' (f), the facing model 'FACE' (b), a point of a TURN member's owned piece
+// read code 1 'TURN|kind|x|letter' (the last such piece), a provided point of the first arm
+// piece holding it 'ARM|kind|x|letter' (the provider's _inside, closed: sites
+// prov:747-749), any other 'TURN' or 'OTHER' (d). No label carries a rounded angle. A
+// developer field (R5): per point its label (an index of labels, in first use), per label
+// its letter (a-f) and word.
 struct PointStatus
 {
   std::vector<std::string> labels, status;
@@ -513,7 +510,26 @@ struct PointStatus
 };
 PointStatus StatusOf(const Guard &guard, const ChainReading &reading,
                      const ProviderMap &map, std::span<const double> q,
-                     const ProviderReading &o, const ArmTable &table);
+                     const ProviderReading &o, const ArmTable &table,
+                     const StatementCalls &calls);
+
+// member_status(cl, ar, p) [PRi:200-229] (FORM A; sites prov:st:1-3): a providing member's
+// kind (UNMEASURED, COMPOUND, WINDOW, INHERITED, EXACT or NONE, as the map reads ar.cls), x
+// (a COMPOUND / UNMEASURED member's shape: its vertex / fillet sub-clusters' tokens in
+// chain order (a tie of positions: a fillet first), '+'-joined, the smaller of the two
+// readings; any other member its first such sub-cluster's token; a token: the sub-cluster's
+// own arm_class, '~' when inherited, the bare name when unmeasured) and its letter: EXACT b
+// iff its class is PROVEN; INHERITED c iff a bracket of its class holds the first
+// sub-cluster (a vertex bracket: of the class's side, lo < |theta| < hi by the guard);
+// COMPOUND b iff its shape is a passing row (compound_proven); WINDOW f; else d.
+struct MemberStatusReading
+{
+  std::string kind, x;
+  char letter;
+};
+MemberStatusReading MemberStatus(const Guard &guard, const Member &cl, const ArmRecord &ar,
+                                 bool metal_left, const ArmTable &table,
+                                 const StatementCalls &calls);
 
 // THE MAP'S LAYERS (identificationv2layers.cpp; rulings P3-R1, P3-R13; note 10.1, 10.4), of
 // chains in P1's order, each given by its kept nodes as rows x, y, z (statement um): per
@@ -672,17 +688,6 @@ std::map<std::string, std::string> ProviderDumpFiles(const ProviderStageResult &
 // The stage's console line (P1's form): chains, layers, points read by prov, the status
 // letters' counts, the stage's seconds on the root.
 std::string ProviderStageLine(const ProviderStageResult &stage);
-
-// THE TWO PLACES WHERE THE PINNED FILE ITERATES A SET (A DEFECT OF THE FILE: an order from
-// the interpreter's hash; round 19h's finding on the order of pb; the rule lane's next
-// round orders by value): each ported as CPython 3.13 lists it, in one function with one
-// call site, so that a sort replaces it in one edit. PythonSetOrder: the set {x, y} of two
-// floats (CPython's float hash, an 8-slot table) at 'for x in {p1, p2}' [PRh:724], the
-// order of the provider edges' bands. PythonIntSetOrder: set(kk.tolist()) of ints given in
-// insertion order (hash k, -1 -> -2; linear probes, the perturbation, the table's growth)
-// at [PRh:826], the order prov_c is formed member by member (no output depends on it).
-std::vector<double> PythonSetOrder(double x, double y);
-std::vector<int> PythonIntSetOrder(std::span<const int> values);
 
 }  // namespace palace::identv2
 

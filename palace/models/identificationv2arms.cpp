@@ -11,6 +11,7 @@
 #include <string_view>
 #include <utility>
 #include "models/identificationv2firstorder.hpp"
+#include "models/identificationv2kernels.hpp"
 #include "models/identificationv2sitesprovider.hpp"
 
 namespace palace::identv2
@@ -46,6 +47,19 @@ ArmSub ArmSubOf(const SubCluster &sb)
 double RadiusArc(double th_rad, double L_um, const StatementCalls &calls)
 {
   return calls.arc_length_of(L_um) / PyMax(std::abs(th_rad), 1e-300);
+}
+
+std::optional<double> FRadius(const Guard &guard, double th_rad, double L_um,
+                              std::optional<double> F_L, std::optional<double> F_th,
+                              const StatementCalls &calls)
+{
+  const auto FLa = FArcLength(guard, L_um, F_L);
+  if (!FLa)
+  {
+    return std::nullopt;
+  }
+  const double a = PyMax(std::abs(th_rad), 1e-300);
+  return *FLa / a + calls.arc_length_of(L_um) * OrZero(F_th) / ScalarSquare(a);  // a ** 2
 }
 
 namespace
@@ -334,12 +348,18 @@ bool FilletClassRisk(const Guard &guard, const SubCluster &sb,
     const double sg = k == 0 ? -1.0 : 1.0;
     r[k] = RadiusArc(th, PyMax(sb.L + sg * dL, 0.0) * kR, calls) / kR;
   }
+  // 19i v2 (F): r_hi's coded factor, L + dL carrying 1.1 F_L (prov:489:19b; 489:19 keeps
+  // round 19h's guard, FOFF)
+  const auto F_hi = sb.F_L ? FRadius(guard, th, PyMax(sb.L + 1.0 * dL, 0.0) * kR,
+                                     (1.0 + 0.1 * 1.0) * *sb.F_L, sb.F_theta, calls)
+                           : std::nullopt;
+  const auto F_hi_R = F_hi ? std::optional<double>(*F_hi / kR) : std::nullopt;
   const bool crosses = std::any_of(
       radii.begin(), radii.end(),
       [&](double x)
       {
         return guard.Cmp(S::kprov_489_19, x, CmpOp::kGe, r[0] - 1e-9, r[0], -1e-9) &&
-               guard.Cmp(S::kprov_489_19b, x, CmpOp::kLe, r[1] + 1e-9, r[1], 1e-9);
+               guard.Cmp(S::kprov_489_19b, x, CmpOp::kLe, r[1] + 1e-9, r[1], 1e-9, F_hi_R);
       });
   const bool fu = std::any_of(
       kFuEdgesDeg.begin(), kFuEdgesDeg.end(),
@@ -532,8 +552,8 @@ std::vector<double> DecompArms(const Guard &guard, const Member &cl, bool ml,
     {
       continue;
     }
-    const double th = PyBuiltinSum(th_i, PySumItems::kNumpyFloat64) + kDThetaBarDeg;
-    const double F_s = PyBuiltinSum(F_i, PySumItems::kPythonFloat);  // R19H.A-2
+    const double th = Fsum(th_i) + kDThetaBarDeg;  // the one sum rule (sum19i)
+    const double F_s = Fsum(F_i);                  // R19H.A-2
     out.push_back(VertexArm(guard, th, cvx, ml, F_s, table, calls));
     if (fillet && guard.Cmp(S::kprov_456_53, th, CmpOp::kGt, 100.0, std::nullopt, 0.0, F_s))
     {
@@ -576,8 +596,8 @@ std::vector<double> VjoinFloor(const Guard &guard, const Member &cl, bool ml, do
       }
       F_i.insert(F_i.end(), vf ? 1 : 0, OrZero(sb.F_theta));
     }
-    const double th = PyBuiltinSum(th_i, PySumItems::kNumpyFloat64);
-    const double F_s = PyBuiltinSum(F_i, PySumItems::kPythonFloat);  // R19H.A-2
+    const double th = Fsum(th_i);  // the one sum rule (sum19i)
+    const double F_s = Fsum(F_i);  // R19H.A-2
     if (guard.Cmp(S::kprov_468_11, th, CmpOp::kGt, 0.0, std::nullopt, 0.0, F_s))
     {
       const double t = PyMax(th / n_sub_max - kArmBandDeg, 1e-3);
@@ -803,8 +823,10 @@ namespace
 
 // mesh_dependent's fillet radii rad (R) and F_rad [PRh:217-221]: radius_arc of each fillet
 // (its arc_length_of called first, fillet by fillet), then R19H.A-2's ratio form of each
-// (a second arc_length_of each) and _f_at_max at the radius that is the minimum; none: 0.
-std::pair<std::vector<double>, double> FilletRadii(std::span<const SubCluster *const> subs,
+// (a second arc_length_of each) and _f_at_max (kind LR, prov_i:266-267) at the radius that
+// is the minimum; none: 0.
+std::pair<std::vector<double>, double> FilletRadii(const Guard &guard,
+                                                   std::span<const SubCluster *const> subs,
                                                    const StatementCalls &calls)
 {
   std::vector<double> rad, v, F;
@@ -824,7 +846,7 @@ std::pair<std::vector<double>, double> FilletRadii(std::span<const SubCluster *c
                           OrZero(fil[k]->F_theta) /
                               PyMax(Radians(std::abs(fil[k]->theta)), 1e-300)));
   }
-  return {rad, rad.empty() ? 0.0 : FAtMax(v, F)};
+  return {rad, rad.empty() ? 0.0 : FAtMax(guard, GuardKind::kLR, v, F)};
 }
 
 // Python's min(xs) of a non-empty list: the first of equals (folded from the left).
@@ -905,21 +927,17 @@ bool MeshDependent(const Guard &guard, const Member &cl, const ArmTable &table,
   {
     return false;
   }
-  // tot and F_tot: builtin sums of Python floats (float(theta); 'F or 0.0'): compensated
-  const double tot = std::abs(PyBuiltinSum(th, PySumItems::kPythonFloat));
-  auto [rad, F_rad] = FilletRadii(subs, calls);
-  const double F_tot = PyBuiltinSum(F, PySumItems::kPythonFloat);
+  // tot and F_tot: the one sum rule (sum19i of float(theta); of 'F or 0.0')
+  const double tot = std::abs(Fsum(th));
+  auto [rad, F_rad] = FilletRadii(guard, subs, calls);
+  const double F_tot = Fsum(F);
   if (lim.form == ScopeLimit::Form::kPerAngle)
   {
     return PerAngleScope(guard, lim, subs, tot, F_tot, std::move(rad), F_rad);
   }
-  return !rad.empty() &&
-         guard.Cmp(S::kprov_208_25, PyMinOf(rad), CmpOp::kLe, lim.r_max_R[0], std::nullopt,
-                   0.0, F_rad) &&
-         (guard.Cmp(S::kprov_208_56, lim.deg_lo, CmpOp::kLe, tot, std::nullopt, 0.0,
-                    F_tot) &&
-          guard.Cmp(S::kprov_208_56b, tot, CmpOp::kLe, lim.deg_hi, std::nullopt, 0.0,
-                    F_tot));
+  // R19I-R31 Q5 (list item 28): the single form prov:208 is not of the pinned statement
+  throw TableUnsupported("a scope limit without its angle field 'deg' (r_max(theta)): the "
+                         "single form prov:208 is not of the pinned statement");
 }
 
 }  // namespace palace::identv2

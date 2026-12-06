@@ -16,6 +16,7 @@
 #include <utility>
 #include <vector>
 #include "identificationv2geometry.hpp"
+#include "identificationv2statement.hpp"
 
 namespace palace::identv2
 {
@@ -157,18 +158,18 @@ void Rotate(EdgeChain &ch, std::size_t s)
   std::sort(ch.kept.begin(), ch.kept.end());
 }
 
-// The reference's direction (design note 2.4; base 12 chains.py:108-125): on a chain in one
-// plane z = const, -1 (reverse) when fewer than half of its raw pieces have the metal on
-// the left, +1 when more; 0 at exactly half or off one plane (C4 decides then).
-int MajorityDirection(const EdgeClassification &c, const EdgeChain &ch)
+// The reference's direction (design note 2.4; base 12 chains.py:108-125), its plane by THE
+// ONE PLANE RULE (round 19i item 25, P2-R31): on a chain that P2's plane rule reads as
+// planar (PlanarChain on RawRows at the statement's scale and guard, as P2's stage reads
+// it), -1 (reverse) when fewer than half of its raw pieces have the metal on the left, +1
+// when more; 0 at exactly half or off the plane (C4 decides then).
+int MajorityDirection(const EdgeClassification &c, const EdgeChain &ch, double X, double R)
 {
   const std::size_t n = ch.node.size();
-  for (std::size_t k = 1; k < n; k++)
+  const double scale = kRStatementUm / R;
+  if (!PlanarChain(Guard(X * scale), RawRows(c, ch, scale)))
   {
-    if (c.node[ch.node[k]][2] != c.node[ch.node[0]][2])
-    {
-      return 0;
-    }
+    return 0;
   }
   std::size_t left = 0;
   for (std::size_t k = 0; k < ch.piece.size(); k++)
@@ -207,9 +208,10 @@ bool C4Reverses(const EdgeChain &ch)
   return ch.node[ch.kept[(p + K - 1) % K]] < ch.node[ch.kept[(p + 1) % K]];
 }
 
-// One walk made a chain (design note 2.2-2.4): its fixed nodes (a class or conductor change
-// between consecutive raw pieces, cyclic on a loop), THE EXACT FILTER on the whole chain,
-// the metal-side counter (ruling P1-R1, W10), the ends, the direction, a loop's start.
+// One walk made a chain (design note 2.2-2.4): its fixed nodes (a class or metal attribute
+// change between consecutive raw pieces, cyclic on a loop), THE EXACT FILTER on the whole
+// chain, the metal-side counter (ruling P1-R1, W10), the ends, the direction, a loop's
+// start.
 EdgeChain FinishChain(const EdgeClassification &c, const std::vector<char> &contact,
                       RawWalk w, double X, double R, std::int64_t &metal_side_nodes)
 {
@@ -225,7 +227,7 @@ EdgeChain FinishChain(const EdgeClassification &c, const std::vector<char> &cont
   auto Changes = [&](std::size_t i, std::size_t j)
   {
     return c.edge_class[ch.piece[i]] != c.edge_class[ch.piece[j]] ||
-           c.conductor[ch.piece[i]] != c.conductor[ch.piece[j]];
+           c.metal_attribute[ch.piece[i]] != c.metal_attribute[ch.piece[j]];
   };
   ch.fixed.assign(n, 0);
   for (std::size_t k = 1; k < m; k++)
@@ -271,7 +273,7 @@ EdgeChain FinishChain(const EdgeClassification &c, const std::vector<char> &cont
     ch.ends = {contact[ch.node.front()] ? kEndEnd : kEndJunction,
                contact[ch.node.back()] ? kEndEnd : kEndJunction};
   }
-  const int direction = MajorityDirection(c, ch);
+  const int direction = MajorityDirection(c, ch, X, R);
   if (direction < 0 || (direction == 0 && C4Reverses(ch)))
   {
     Reverse(ch);
@@ -297,7 +299,7 @@ void AppendChain(const EdgeClassification &c, const EdgeChain &ch, EdgeStageDump
   for (const std::int64_t e : ch.piece)
   {
     d.piece_class.push_back(c.edge_class[e]);
-    d.piece_conductor.push_back(c.conductor[e]);
+    d.piece_metal_attribute.push_back(c.metal_attribute[e]);
     d.piece_nmetal.insert(d.piece_nmetal.end(), c.n_metal[e].begin(), c.n_metal[e].end());
   }
   for (const std::size_t k : ch.kept)
@@ -312,8 +314,8 @@ void AppendChain(const EdgeClassification &c, const EdgeChain &ch, EdgeStageDump
   d.start_rule.push_back(ch.start_rule);
 }
 
-// The dumped edges (EdgeStageDump), their class, m and conductor, and node_xyz: the nodes
-// they use, in node order. Returns their welded node ids.
+// The dumped edges (EdgeStageDump), their class, m and metal attribute, and node_xyz: the
+// nodes they use, in node order. Returns their welded node ids.
 std::vector<std::array<std::int64_t, 2>> AppendEdges(const EdgeClassification &c,
                                                      EdgeStageDump &d)
 {
@@ -325,13 +327,13 @@ std::vector<std::array<std::int64_t, 2>> AppendEdges(const EdgeClassification &c
       edges.push_back(c.edge[e]);
       d.edge_class.push_back(c.edge_class[e]);
       d.edge_m.push_back(c.edge_m[e]);
-      d.edge_conductor.push_back(c.conductor[e]);
+      d.edge_metal_attribute.push_back(c.metal_attribute[e]);
     }
   }
   edges.insert(edges.end(), c.diel_edge.begin(), c.diel_edge.end());
   d.edge_class.insert(d.edge_class.end(), c.diel_class.begin(), c.diel_class.end());
   d.edge_m.insert(d.edge_m.end(), c.diel_m.begin(), c.diel_m.end());
-  d.edge_conductor.resize(edges.size(), -1);
+  d.edge_metal_attribute.resize(edges.size(), -1);
   std::vector<std::int64_t> id(c.node.size(), -1);
   for (const auto &e : edges)
   {

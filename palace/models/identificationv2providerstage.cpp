@@ -237,7 +237,7 @@ ProviderStageResult RunProviderStage(const StatementStageResult &st,
     out.readings.push_back(
         ReadProvider(guard, reading, *out.maps.map[k], q, calls, out.maps.context[k]));
     out.status.push_back(
-        StatusOf(guard, reading, *out.maps.map[k], q, out.readings.back(), table));
+        StatusOf(guard, reading, *out.maps.map[k], q, out.readings.back(), table, calls));
   }
   out.seconds =
       std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
