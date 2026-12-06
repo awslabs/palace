@@ -12,6 +12,9 @@ steps, one step a call, every step's record in the model directory (the guide: t
     python -m devcut.build_library entry     --problem P.json --plan-row ROW --legs LEGS --basis B --target T
     python -m devcut.build_library recheck   --model DIR
     python -m devcut.build_library table     DIR [DIR ...] [--out MODELS.tsv]
+    python -m devcut.build_library samples   --plan-dir D --device [LABEL=]DEVICE.npz [...] [--solver X]   (devcut.samples)
+    python -m devcut.build_library prepare   --plan-dir D --rank K --model-dir M --run-dir S [--solver X]  (devcut.prepare)
+    python -m devcut.build_library index-template --out F [--test]                     (devcut.index_template)
 
 Each step prints one line '<STEP> <word> <model> <detail>': word OK, NUMBER (the model ends there, its cause recorded: a
 result, exit 0) or REFUSED (an input the step refuses, exit 2; a step never overwrites its own output: a re-make is a new
@@ -601,6 +604,9 @@ STEPS = {"device": step_device, "mesh": step_mesh, "configure": step_configure, 
 def main(argv):
     if argv[:1] == ["entry"]:
         return entry.main(argv[1:])
+    if argv[:1] in (["samples"], ["prepare"], ["index-template"]):   # P10BC-R155: the rebuild's commands (their modules)
+        from . import index_template, prepare, samples
+        return {"samples": samples.main, "prepare": prepare.main, "index-template": index_template.main}[argv[0]](argv[1:])
     a = parser().parse_args(argv)
     try:
         step, word, model, detail = STEPS[a.step](a)

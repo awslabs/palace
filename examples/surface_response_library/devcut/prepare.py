@@ -1,0 +1,197 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+"""THE BUILDERS' ONE COMMAND A MODEL (rulings T20-R1 (2), P10BC-R155 (1), R157; the run harness's DESIGN-20b (d)):
+    python -m devcut.build_library prepare --plan-dir D --rank K --model-dir M --run-dir S [--solver X]
+    python -m devcut.build_library prepare --causes
+the model of plan rank K through every builders' step before a leg, in a NEW folder M (an existing M is refused): the cut
+on its set's device and the mesh at the recipe's corner levels (devcut.recipe.CORNER_LEVELS), a check-sampled model's
+second build with the third level in M/check-second, configure (the legs' run folder S, the driver's stage folder: gap B4;
+the solver by --solver; the entry version the plan row's: P10BC-R150), traces, and the model's rows (prefix basename(M),
+the form devcut.recipe.LIMIT_FORM). Its samples are the plan directory's (D/samples.json, devcut.samples): nothing of another
+model is read, so prepare(K) depends on D, K and the options alone and a re-run writes the same rows byte for byte.
+THE LAST LINE, exit 0:  PREPARED <model> rows=<n>      M/build-list.tsv: the model's rows, 21 columns (devcut.buildlist)
+                        NOT-BUILT <model> <CAUSE> <DETAIL>   a refusal of the recipe's own gates: CAUSE the page's (CAUSES),
+                        DETAIL the gate's word (DETAILS; a mesh gate's: its failed gates joined by '+'); M holds build.json
+                        and what the refusing step wrote, M/not-built.tsv ONE row of the 21 columns with no configuration.
+ANY OTHER OUTCOME IS A NONZERO EXIT AND NEVER A NOT-BUILT LINE: 'PREPARE REFUSED' (exit 2: an input refused: M exists, the
+samples absent or of another plan or solver, the plan row's version); 'PREPARE FAULT' (exit 3: a fault word of the build,
+FAULTS, or a word outside the closed lists); an exception (exit 1). A fault never becomes a stored NOT-BUILT entry."""
+import argparse
+import os
+import resource
+import shutil
+import sys
+import time
+from argparse import Namespace
+
+from . import build_library as BL, buildlist, configure, entry, recipe, records, samples
+
+CAUSES = ("CAP", "CONDUCTORS", "CONTENT", "MESH-GATE", "OWNERSHIP", "PROFILE")   # the page's X2 causes before a leg
+_MESH = ("G1", "G2", "G3", "G4", "G6", "G6b", "G7", "G8", "WALL-EXTENT", "CUT-DOMAIN", "NO-MESH", "JOIN", "GAP-BAND", "DEPTH",
+         "CLIP-BC", "UNION", "CUT-GEOMETRY", "DIE-THIN", "DIE-ABSENT", "DIE-SLOPE", "DIE-METAL")
+_DRIVE = ("NO-REFERENCE", "NO-CONTACT", "NO-SHEET-CONTACT", "K-INPUTS", "CHECK-ROWS", "K-RECORD")
+# THE DETAILS (closed): each word a step before a leg ends a model with -> the page's cause it gives alone (the writer's own
+# reading: entry.build_cause, entry.state_of); CAP and CONTENT are the page's, no 3D gate gives them today
+DETAILS = dict([("PROFILE", "PROFILE"), ("CONDUCTORS", "CONDUCTORS"), ("G5", "CONDUCTORS"), ("OWNERSHIP", "OWNERSHIP"),
+                ("NO-SA", "MESH-GATE"), ("ROWS", "MESH-GATE")] + [(w, "MESH-GATE") for w in _MESH] +
+               [(w, "CONDUCTORS") for w in _DRIVE])
+FAULTS = ("BUILD-ERROR", "WORKER-DIED", "TIMEOUT", "GATE-ERROR", "GMSH")   # the build's words for a fault, never NOT-BUILT
+SECOND = "check-second"   # a check-sampled model's second build (its third level), inside M
+
+
+class Fault(Exception):
+    """a fault of the environment or a word outside the closed lists: exit 3, never a NOT-BUILT line."""
+
+
+def not_built(mdir):
+    """(CAUSE, DETAIL) of the model folder MDIR that a step ended; Fault for a fault word or a word outside the lists."""
+    b = entry.load(os.path.join(mdir, "build.json"))
+    if not b["built"]:
+        n = b.get("number") or {}
+        detail = str(n.get("word") or b.get("cause"))
+        if b.get("error") or set(detail.split("+")) & set(FAULTS) or "GMSH" in (n.get("cause"), b.get("cause")):
+            raise Fault("%s %s" % (detail, str(b.get("error") or n.get("cause_chain") or "")[-300:].replace("\n", " ")))
+        cause = entry.build_cause(b)[0]
+    elif os.path.isfile(os.path.join(mdir, "drive", "refused.json")):
+        cause, detail = "CONDUCTORS", entry.load(os.path.join(mdir, "drive", "refused.json"))["sub"]
+    else:
+        sub = (entry.load(os.path.join(mdir, "lib", "legs.json")).get("refused") or {}).get("sub")
+        cause, detail = ("OWNERSHIP" if sub == "OWNERSHIP" else "MESH-GATE"), str(sub)
+    if cause not in CAUSES or not all(w in DETAILS for w in detail.split("+")):
+        raise Fault("UNLISTED %s %s: a refusal outside the closed lists is never stored" % (cause, detail))
+    return cause, detail
+
+
+def plan_row(D, rank):
+    """the plan directory's row of RANK: {name, problem (absolute), supersedes, row (its plan row file)}."""
+    me = [r for r in samples.plan_rows(D) if r["rank"] == rank]
+    if len(me) != 1:
+        raise samples.Refused("RANK: the plan %s holds rank %r %d times" % (D, rank, len(me)))
+    return dict(me[0], problem=os.path.join(D, me[0]["problem"]))
+
+
+class Steps:
+    """the steps of one prepare (the builders' own step functions, one Namespace each), their lines and walls."""
+
+    def __init__(self):
+        self.walls = {}
+
+    def run(self, fn, label, **kw):
+        t0 = time.time()
+        step, word, m, detail = fn(Namespace(**kw))
+        self.walls[label] = round(time.time() - t0, 2)
+        print("%s %s %s %s" % (step, word, m, detail), flush=True)
+        return word
+
+
+def not_built_row(M, mdir, r, solver):
+    """M/not-built.tsv (P10BC-R157 C): ONE row of the list's 21 columns, no configuration: the model, kind, basis, problem,
+    the entry's parent (col 16: the plan row's version names its recipe, devcut.entry.recipe_version_of) and the solver."""
+    pe, name = entry.read_problem(r["problem"]), os.path.basename(M)
+    parent = "3d/%s/%s/%s/%s" % (pe["key"], entry.recipe_version_of(mdir, r["row"]), entry.profile_stamp(pe["profile"]),
+                                 recipe.LIMIT_FORM)
+    row = dict(name=name, config="", layout="", limit_min=0, peak_gb=0, expected_gb=0, largest_gb=0, expect="", fetch="",
+               est_min=0, model=name, level=0, kind=buildlist.KIND, basis=os.path.join(mdir, "drive", "basis.npz"),
+               problem=r["problem"], entry=parent, supersedes=r["supersedes"] or "", unknowns="", sample="-", solver=solver)
+    buildlist.write(os.path.join(M, "not-built.tsv"), [row])
+
+
+def prepare(D, K, M, S, solver=None):
+    """the model of plan rank K of D into the new folder M (its legs' run folder S): (the result line, its Steps)."""
+    D, M, S = (os.path.abspath(x) for x in (D, M, S))
+    if os.path.lexists(M):
+        raise samples.Refused("MODEL-DIR: %s exists: prepare writes a new folder" % M)
+    solver = solver or recipe.LINEAR_SOLVER_3D
+    s = samples.load(D, solver)
+    m, r = samples.model_of(s, K), plan_row(D, K)
+    dev, name, st, t0 = samples.device_of(s, m), os.path.basename(M), Steps(), time.time()
+    os.makedirs(M)
+    lv = ",".join(recipe.CORNER_LEVELS)
+
+    def mesh(mdir, levels, cs=None, first=None):
+        return st.run(BL.step_mesh, "mesh" if first is None else "mesh-second", model=mdir, device=dev, problem=r["problem"],
+                      levels=levels, label=name, test=False, check_sample=cs, first=first)
+
+    def ended(mdir):
+        cause, detail = not_built(mdir)
+        not_built_row(M, mdir, r, solver)
+        return "NOT-BUILT %s %s %s" % (name, cause, detail), st
+    if mesh(M, lv) != "OK":
+        return ended(M)
+    b = entry.load(os.path.join(M, "build.json"))
+    if bool(b["junction_gap_class"]) != bool(m["class"]):
+        raise Fault("SAMPLE-CLASS: the build's junction-gap class %s, the samples' %s" % (b["junction_gap_class"], m["class"]))
+    thick = {k: v for k, v in (b.get("meshes") or {}).items() if k.startswith("thick-")}
+    cx = samples.check_extract(os.path.join(M, "samples", "check.json"), s, m, M, thick if m["check"] else {})
+    planned, second = M, None
+    if m["check"]:                                     # its second build with the third level (P10BC-R104 (3))
+        try:
+            mesh(os.path.join(M, SECOND), lv + "," + buildlist.THIRD_LEVEL, cx, M)
+            planned = os.path.join(M, SECOND)
+        except BL.StepRefused as x:                    # CHECK-SAMPLE-MESH: the first build planned with its record
+            if not str(x).startswith("CHECK-SAMPLE-MESH") or not os.path.isfile(os.path.join(M, SECOND, "build.json")):
+                raise
+            if not entry.load(os.path.join(M, SECOND, "build.json"))["built"]:
+                not_built(os.path.join(M, SECOND))     # a fault in the second build is a fault (raises), never a record
+            second = os.path.join(M, SECOND)
+            print("MESH REFUSED %s %s" % (second, str(x)[:300]), flush=True)
+    pb = entry.load(os.path.join(planned, "build.json"))
+    counts = {x["tag"]: x.get("thick_counts") for x in pb.get("sizes") or []}.get(pb["base"]["final_tag"])
+    ccx = samples.count_extract(os.path.join(M, "samples", "count.json"), s, m, planned,
+                                buildlist.unknowns(counts, configure.ORDER), buildlist.NODE_TABLES[solver])
+    if st.run(BL.step_configure, "configure", model=planned, problem=r["problem"], test=False, entry_version=None,
+              solver=solver, count_sample=ccx, run_dir=S, run_mesh_dir=None) != "OK":
+        return ended(planned)
+    st.run(BL.step_traces, "traces", model=planned)
+    gx = samples.gap_extract(os.path.join(M, "samples", "gap.json"), s, m, planned) if pb.get("gap_check") else None
+    st.run(BL.step_plan, "plan", model=planned, problem=r["problem"], test=False, prefix=name, form=recipe.LIMIT_FORM,
+           supersedes=r["supersedes"] or None, node_table=None, solver=solver, gap_sample=gx, check_sample=cx, second=second)
+    if planned != M:
+        shutil.copyfile(os.path.join(planned, "build-list.tsv"), os.path.join(M, "build-list.tsv"))
+    with open(os.path.join(M, "build-list.tsv")) as f:
+        n = sum(1 for x in f if x.strip())
+    st.walls["all"] = round(time.time() - t0, 2)
+    return "PREPARED %s rows=%d" % (name, n), st
+
+
+def causes_lines():
+    """prepare --causes: the closed lists and the map (the driver's breaker counts by the pair CAUSE, DETAIL)."""
+    return (["CAUSES %s" % " ".join(CAUSES)] + ["DETAIL %s %s" % kv for kv in sorted(DETAILS.items())] +
+            ["FAULTS %s" % " ".join(FAULTS),
+             "LINES PREPARED <model> rows=<n> | NOT-BUILT <model> <CAUSE> <DETAIL> (exit 0); a mesh gate's DETAIL is its failed "
+             "gates joined by '+' (each a DETAIL); any other line or exit is a fault (2 refused input, 3 fault, 1 exception)"])
+
+
+def main(argv):
+    ap = argparse.ArgumentParser(prog="python -m devcut.build_library prepare", description=__doc__.split("\n")[0])
+    ap.add_argument("--plan-dir", type=os.path.abspath)
+    ap.add_argument("--rank", type=int)
+    ap.add_argument("--model-dir", type=os.path.abspath, help="a NEW folder (the driver's <root>/prepare/<P>-<row name>)")
+    ap.add_argument("--run-dir", help="the legs' run folder on the cluster (the driver's stage folder of the model)")
+    ap.add_argument("--solver", choices=recipe.LINEAR_SOLVERS_3D, default=None)
+    ap.add_argument("--causes", action="store_true", help="print the closed lists of causes, details and faults")
+    a = ap.parse_args(argv)
+    if a.causes:
+        print("\n".join(causes_lines()))
+        return 0
+    if None in (a.plan_dir, a.rank, a.model_dir, a.run_dir):
+        ap.error("--plan-dir, --rank, --model-dir and --run-dir are required")
+    name = os.path.basename(a.model_dir)
+    try:
+        line, st = prepare(a.plan_dir, a.rank, a.model_dir, a.run_dir, a.solver)
+    except Fault as x:
+        print("PREPARE FAULT %s %s" % (name, str(x)[:600].replace("\n", " ")))
+        return 3
+    except (samples.Refused, BL.StepRefused, entry.InputRefused, BL.traces.RefusedInput, OSError, KeyError, ValueError) as x:
+        print("PREPARE REFUSED %s %s" % (name, str(x)[:600].replace("\n", " ")))
+        return 2
+    use = [resource.getrusage(w).ru_maxrss / 1e6 for w in (resource.RUSAGE_SELF, resource.RUSAGE_CHILDREN)]
+    records.write_json(os.path.join(a.model_dir, "prepare.json"), {
+        "plan_dir": a.plan_dir, "rank": a.rank, "run_dir": a.run_dir, "solver": a.solver or recipe.LINEAR_SOLVER_3D,
+        "result": line, "walls_s": st.walls, "peak_rss_gb": {"self": round(use[0], 3), "children": round(use[1], 3)}})
+    print(line)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

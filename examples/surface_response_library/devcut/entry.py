@@ -441,6 +441,17 @@ def prove_traces(npz, manifest):
             len(bad), len(got), len(manifest), ", ".join(bad[:3])))
 
 
+def library_exponents(st):
+    """the library's exponents {Type: rate} of the T1 stamps ST (stamps_of's: the profile, the interface layers and the
+    substrate; limit.exponents), as an entry of a form other than NONE and the index template (devcut.index_template)
+    carry them."""
+    from limit import exponents as lexp, stamps as lstamps
+    fab = dict(st["profile"], SubstratePermittivity=st["substrate_permittivity"])
+    rates = lexp.exponents(lstamps.process_from_fields(fab, {t: [v["Thickness"], v["Permittivity"]] for t, v in
+                                                              st["interface_layers"].items()}))
+    return {t: None if rates[t] is None else float(rates[t]) for t in legread.TYPES}
+
+
 def stamps_of(problem, R):
     """T1, THE COMPARED STAMPS: the profile, the configuration's interface layers and substrate (devcut.configure's
     constants), R, and what this builder builds."""
@@ -986,11 +997,7 @@ def write_entry(problem, plan_row, legs, basis, target, field="electrostatic", t
     if version == 2:                                  # B: the cell stamp (null: NOT-BUILT, D-ABSENT)
         e["cell"] = stamp
     if form != "NONE":                                # the library's exponents: the profile's, BUILT or not (T1)
-        from limit import exponents as lexp, stamps as lstamps
-        fab = dict(st["profile"], SubstratePermittivity=st["substrate_permittivity"])
-        rates = lexp.exponents(lstamps.process_from_fields(fab, {t: [v["Thickness"], v["Permittivity"]] for t, v in
-                                                                  st["interface_layers"].items()}))
-        e["limit"]["exponents"] = {t: None if rates[t] is None else float(rates[t]) for t in legread.TYPES}
+        e["limit"]["exponents"] = library_exponents(st)
     rec = {"build": build, "drive": {k: v for k, v in (drive or {}).items() if k != "lam"}, "legs": rows,
            "kinds": load(os.path.join(mdir, "kinds.json")) if os.path.isfile(os.path.join(mdir, "kinds.json")) else None,
            "frame": fr, "K_read": drive is not None, "plan_row": {k: v for k, v in plan_row.items() if k != "convergence"},
