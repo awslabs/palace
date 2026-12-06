@@ -10,6 +10,8 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -25,6 +27,7 @@
 
 using namespace palace;
 using namespace palace::identv2;
+namespace fs = std::filesystem;
 
 TEST_CASE("IdentificationV2 wiring THE PROCESS of a Version-4 index as read: the radius's "
           "literal, R by the Version-3 reader's arithmetic (P6-R101 Q1)",
@@ -50,6 +53,61 @@ TEST_CASE("IdentificationV2 wiring THE PROCESS of a Version-4 index as read: the
   CHECK((!q.profile && q.length_unit.empty() && q.R_um == 1.9));
   const LibraryProcess none = ProcessOfStoreIndex(nlohmann::json::object(), 1.0);
   CHECK((none.R == 0.0 && none.R_um == 0.0 && !none.profile));
+}
+
+TEST_CASE(
+    "IdentificationV2 wiring THE STATIONS' PROCESS from a Version-4 index as read: "
+    "the tree's built store gives the station fixture's process byte for byte; a field "
+    "missing or another length unit is NO-PROCESS; a mesh not in um is MESH-UNIT "
+    "(P6-R103 G6, P6-R113 Q-U)",
+    "[identificationv2][Serial]")
+{
+  const fs::path data = fs::path(PALACE_TEST_DATA_DIR) / "identificationv2";
+  const auto read = [](const fs::path &p)
+  {
+    std::ifstream in(p, std::ios::binary);
+    REQUIRE(in.good());
+    return nlohmann::json::parse(in);
+  };
+  const nlohmann::json index = read(data / "p6" / "store-built" / "process-library.json");
+  const nlohmann::json fixture = read(data / "stationsmp" / "expected.json");
+  const LibraryProcess p = ProcessOfStoreIndex(index, 1.0);
+  const nlohmann::json process = StationProcessOf(p);
+  CHECK(process.dump() == fixture.at("process").dump());  // number types and bits kept
+  CHECK(StationServingLimit(p, 1.0e-6).empty());
+  for (const auto &[field, key] :
+       {std::pair{"InterfaceLayers", ""}, std::pair{"InterfaceLayers", "MA"},
+        std::pair{"SubstratePermittivity", ""}, std::pair{"TopRoundingRadius", ""}})
+  {
+    nlohmann::json cut = index;
+    auto &fab = cut.at("Fabrication");
+    if (std::string(key).empty())
+    {
+      fab.erase(field);
+    }
+    else
+    {
+      fab.at(field).erase(key);
+    }
+    const LibraryProcess q = ProcessOfStoreIndex(cut, 1.0);
+    CHECK(StationProcessOf(q).is_null());
+    const std::string line = StationServingLimit(q, 1.0e-6);
+    CHECK(line.find("NO STATION IS LOOKED UP (NO-PROCESS)") != std::string::npos);
+  }
+  nlohmann::json mm = index;
+  mm.at("Fabrication").at("LengthUnit") = "mm";
+  CHECK(StationProcessOf(ProcessOfStoreIndex(mm, 1.0)).is_null());
+  nlohmann::json text = index;
+  text.at("Fabrication").at("InterfaceLayers").at("SA").at("Thickness") = "0.002";
+  CHECK(StationProcessOf(ProcessOfStoreIndex(text, 1.0)).is_null());
+  // The mesh's unit first (the twin's own order), whatever the process.
+  for (const double unit_m : {1.0e-3, 1.0e-9, 1.000001e-6})
+  {
+    CHECK(StationServingLimit(p, unit_m).find("NO STATION IS LOOKED UP (MESH-UNIT)") !=
+          std::string::npos);
+  }
+  CHECK(StationServingLimit(ProcessOfStoreIndex(mm, 1.0), 1.0e-3).find("(MESH-UNIT)") !=
+        std::string::npos);
 }
 
 namespace

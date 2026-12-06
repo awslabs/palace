@@ -92,6 +92,57 @@ HandedOwners HandedOwnersOf(const SplitStageInput &split_input,
 // naming the first that fails.
 void CheckLedger(const HandedOwners &handed, const std::vector<std::uint8_t> &tier);
 
+// THE STATIONS' PROCESS (P6-R103 G6; P6-R113 Q-U): the SMP's {R, profile {t, oe, angle_deg,
+// r_top, r_bot}, layers {SA, MS, MA: [Thickness, Permittivity]}, eps_sub} from the index's
+// fields as read (LibraryProcess: the inverse of the section builder's one map, sections2d
+// store.py stamps_field), or null: a field missing or not a number, or a LengthUnit that
+// is not micrometres (LengthUnitMetres, a2's PROFILE-UNIT rule; nothing converted): every
+// station is then NOT HANDED, NO-PROCESS.
+inline constexpr std::array<std::string_view, 3> kStationLayerNames = {"SA", "MS", "MA"};
+nlohmann::json StationProcessOf(const LibraryProcess &process);
+inline constexpr std::string_view kNoProcessWord = "NO-PROCESS",
+                                  kMeshUnitWord = "MESH-UNIT";
+
+// THE STATED LIMIT OF STATION SERVING (P6-R113 Q-U, loud): empty, or one line naming why no
+// station of the run is looked up: MESH-UNIT (unit_m, one mesh unit in metres, is not 1e-6:
+// the section builder reads stations in micrometres only; the twin's own order: first),
+// else NO-PROCESS (StationProcessOf null). Printed by the wiring on every pass; the
+// whole-run record of a PreflightOnly run carries it.
+std::string StationServingLimit(const LibraryProcess &process, double unit_m);
+
+// The station file's facts the twin reads (the device stage's StationFileFacts): its R and
+// the mesh length scale (mesh units per identification unit) and one mesh unit in metres.
+struct StationFacts
+{
+  double R_header = 0.0, length_scale = 1.0, unit_m = 1.0e-6;
+};
+
+// THE STATIONS HANDED (P6-R103 G5, G6; CONTRACT-A2A4 7): P3b's StationList rows in row
+// order; a row is handed when a1's twin (StationSmpOf, with the station's own layer's side
+// in the station record) makes it a member: its claim kind, stretch, claim, cell and
+// LookupStation {its row, its SectionProblem, that side, its sheet's name 'layer <k> z <z>
+// um', its weight in pm; smp null: only a box answer reads it and a4 declares no box}.
+// Else it is NOT HANDED, RAW by its word (the twin's; or NO-PROCESS / MESH-UNIT for every
+// row), counted with its cells' length in R; open_face: the STATION-CHECK rows whose claim
+// is OPEN-FACE. A cell left out splits its stretch's run (LookupRun joins only cells whose
+// ends are equal).
+struct HandedStations
+{
+  LookupStations stations;
+  std::map<std::string, std::pair<std::int64_t, double>> not_handed;
+  std::int64_t rows = 0, open_face = 0;
+  double seconds = 0.0;
+  std::string limit;  // StationServingLimit's line, or empty
+};
+HandedStations StationsHandedOf(const DeviceStageResult &device,
+                                const SplitStageInput &split_input,
+                                const PreflightStageResult &preflight,
+                                const LibraryProcess &process, const StationFacts &facts);
+
+// THE STATION LEDGER (P6-R103 G5): the handed rows strictly increasing and below `rows`;
+// handed + not handed by word = `rows`. std::logic_error naming the first that fails.
+void CheckStationLedger(const HandedStations &handed);
+
 // P1's kept chains as the hand-over reads them (the WEDGE nodes): per chain its kept
 // polyline's nodes, kept arclength (the seam's unit) and length, and each kept piece's
 // metal normal.
@@ -122,9 +173,11 @@ std::map<std::string, std::string> WiringDumpFiles(const HandOver &handover,
                                                    const HandedOwners &handed);
 
 // THE WIRING's LINE: the ledger (rows of tiers 2, 3, 5; handed by kind; not handed by word;
-// CONTENT), the hand-over's summary, the files written and the seconds.
-std::string WiringLine(const HandedOwners &handed, const HandOver &handover,
-                       std::size_t files, double seconds);
+// CONTENT), the stations' ledger (rows, handed, not handed by word with the cells' length
+// in R, OPEN-FACE within STATION-CHECK; StationServingLimit's line after it when it fires),
+// the hand-over's summary, the files written and the seconds.
+std::string WiringLine(const HandedOwners &handed, const HandedStations &stations,
+                       const HandOver &handover, std::size_t files, double seconds);
 
 // THE VERSION-4 ROUTE OF A RUN (P6-R101 Q1): the store (the directory of the configured
 // process-library.json) and the kind of run reading it.
@@ -139,17 +192,20 @@ struct Version4Run
 LibraryProcess Version4Process(const ResponseCorrection &request, double length_scale);
 
 // What the root keeps for the lookup once the seam's stages are released: the owners
-// handed, P1's kept chains, a1's sheets per layer (a2's, moved), the mesh unit in um and R.
+// handed, the stations handed (a4 (2)), P1's kept chains, a1's sheets per layer (a2's,
+// moved), the mesh unit in um and R.
 struct WiringRoot
 {
   HandedOwners handed;
+  HandedStations stations;
   std::vector<owners::KeptChain> chains;
   std::vector<PlanSheet> sheets;
   double to_um = 0.0, R = 0.0;
 };
 WiringRoot WiringRootOf(const EdgeClassification &classification, const ChainSet &chains,
                         const DeviceStageResult &device, const SplitStageInput &split_input,
-                        const SplitStageResult &split, PreflightStageResult &&preflight);
+                        const SplitStageResult &split, PreflightStageResult &&preflight,
+                        const LibraryProcess &process, const StationFacts &facts);
 
 // THE WIRING AT THE SEAM (collective; after the seam's earlier stop has been told on every
 // rank): the root reads the store once (ReadLibrary, JSON-only) and runs the lookup of the

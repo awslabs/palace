@@ -15043,17 +15043,19 @@ BuildAutomaticResponseData3D(const IoData &iodata, const mfem::ParMesh &mesh,
     }
     const double mesh_unit_m =
         iodata.units.Dimensionalize<Units::ValueType::LENGTH>(1.0) / coordinate_scale;
-    const double index_to_mesh =
-        LengthUnitMetres(identv2::Version4Process(request, coordinate_scale).length_unit) /
-        mesh_unit_m;
+    const identv2::LibraryProcess v4_process =
+        identv2::Version4Process(request, coordinate_scale);
+    const double index_to_mesh = LengthUnitMetres(v4_process.length_unit) / mesh_unit_m;
     CheckSubstratePermittivity(
         identv2::ReadVersion4LoadCheck(request, index_to_mesh).library, iodata, request,
         mesh, v4_targets);
-    identv2::RouteIdentification(request, iodata, mesh,
-                                 identv2::Version4Process(request, coordinate_scale), &v4);
+    identv2::RouteIdentification(request, iodata, mesh, v4_process, &v4);
     if (requirements)
     {
-      requirements->NoteCensusRefusal(std::string(identv2::kVersion4NotAppliedCensus));
+      // The stated limit of station serving rides on the one record (P6-R113 Q-U).
+      const std::string limit = identv2::StationServingLimit(v4_process, mesh_unit_m);
+      requirements->NoteCensusRefusal(std::string(identv2::kVersion4NotAppliedCensus) +
+                                      (limit.empty() ? "" : "; " + limit));
     }
     ResponseCorrectionData empty;
     empty.unmatched_policy = request.unmatched_policy;

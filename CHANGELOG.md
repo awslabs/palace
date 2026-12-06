@@ -682,7 +682,14 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     run ends as one on a Version-3 library of no model does (its census not evaluated, by one
     named whole-run refusal; the same exit status under either GeometryFailurePolicy: ruling
     P6-R107); any other run stops by name after the dump (that stop leaves with
-    package P7's wiring of the application). The stations are not looked up yet. The check
+    package P7's wiring of the application). The stations are looked up too (ruling
+    P6-R103): every station of the device stage's list that the section builder's fold
+    makes a member (its problem made by the run itself, with the process as the index
+    states it and its sheet's side in the station record) is handed, in row order; every
+    other is raw by the fold's word and counted (a cell left out splits its stretch's run),
+    with a ledger checked and printed. A mesh not in micrometres (MESH-UNIT) or an index
+    without the whole process (NO-PROCESS) leaves every station raw, said in one line on
+    every pass and in the whole-run record (ruling P6-R113). The check
     after the mesh of the dielectrics at the corrected metal against the library's
     SubstratePermittivity (a foreign dielectric stops the run) runs on this route too, with
     the index's fields, before the identification, a PreflightOnly run included (ruling

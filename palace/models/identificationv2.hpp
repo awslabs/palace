@@ -61,6 +61,11 @@ struct LibraryProcess
   double R = 0.0, R_um = 0.0;
   std::optional<std::array<double, 5>> profile;
   std::string length_unit;
+  // A Version-4 index's Fabrication.InterfaceLayers (SA, MS, MA: Thickness, Permittivity)
+  // and Fabrication.SubstratePermittivity as read (the stations' process, ruling P6-R103
+  // G6; absent: one missing or not a number).
+  std::optional<std::array<std::array<double, 2>, 3>> layers;
+  std::optional<double> substrate_permittivity;
 };
 
 // THE MATCHING RADIUS OF A PASS (rulings P6-R93, P6-R94 (1)): R_um, in um AS THE PROCESS

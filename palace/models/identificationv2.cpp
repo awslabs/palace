@@ -549,17 +549,24 @@ void RouteIdentification(
                                    stage, statement, *device, extent_um, split_input, split,
                                    files, station_files, preflight, preflight_lines);
     }
-    // PACKAGE P6, commit a4 (1) (ruling P6-R102): a Version-4 library's owners for the
-    // lookup, formed from P5's and a2's results before they are released.
+    // PACKAGE P6, commits a4 (1), (2) (rulings P6-R102, R103): a Version-4 library's owners
+    // and stations for the lookup, formed from P5's and a2's results before they are
+    // released.
     if (version4 && table_stop.empty() && preflight.stage.refusal.empty())
     {
-      table_stop = StageStopText("the wiring (package P6)",
-                                 [&]()
-                                 {
-                                   wiring = std::make_unique<WiringRoot>(WiringRootOf(
-                                       stage.classification, chains, *device, split_input,
-                                       split, std::move(preflight.stage)));
-                                 });
+      table_stop = StageStopText(
+          "the wiring (package P6)",
+          [&]()
+          {
+            // The station file's facts (the device stage's own).
+            const double k = iodata.units.GetMeshLengthRelativeScale();
+            const StationFacts facts{
+                stage.R * k, k,
+                iodata.units.Dimensionalize<Units::ValueType::LENGTH>(1.0) / k};
+            wiring = std::make_unique<WiringRoot>(
+                WiringRootOf(stage.classification, chains, *device, split_input, split,
+                             std::move(preflight.stage), process, facts));
+          });
     }
     preflight.stage = PreflightStageResult{};
     device.reset();
