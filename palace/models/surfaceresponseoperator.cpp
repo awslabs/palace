@@ -15032,14 +15032,22 @@ BuildAutomaticResponseData3D(const IoData &iodata, const mfem::ParMesh &mesh,
     // THE FOREIGN-DIELECTRIC STOP (decisions 2414, 2416 (3); ruling P6-R113): the Version-3
     // route's check after the mesh, called with the index's fields (its
     // SubstratePermittivity), on the target interfaces the check selects, on every rank,
-    // before the identification (a PreflightOnly run too).
+    // before the identification (a PreflightOnly run too). After the mesh the check's
+    // lengths are in mesh units: the index's, in its LengthUnit, times that unit over one
+    // mesh unit (the check at load scales the configuration's and the index's lengths
+    // alike).
     std::set<int> v4_targets;
     for (const auto &target : LibraryCheckTargets(iodata, request))
     {
       v4_targets.insert(target.index);
     }
+    const double mesh_unit_m =
+        iodata.units.Dimensionalize<Units::ValueType::LENGTH>(1.0) / coordinate_scale;
+    const double index_to_mesh =
+        LengthUnitMetres(identv2::Version4Process(request, coordinate_scale).length_unit) /
+        mesh_unit_m;
     CheckSubstratePermittivity(
-        identv2::ReadVersion4LoadCheck(request, coordinate_scale).library, iodata, request,
+        identv2::ReadVersion4LoadCheck(request, index_to_mesh).library, iodata, request,
         mesh, v4_targets);
     identv2::RouteIdentification(request, iodata, mesh,
                                  identv2::Version4Process(request, coordinate_scale), &v4);
