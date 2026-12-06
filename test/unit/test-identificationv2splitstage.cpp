@@ -1090,8 +1090,13 @@ TEST_CASE(
     {
       continue;
     }
-    SplitStageInput right = in;
-    right.chains[o.span_chain[o.span_off[served->owner]]].metal_left = false;
+    const std::int32_t flip = o.span_chain[o.span_off[served->owner]];
+    StatementStageResult statement = t->statement;  // P2 reads one chain metal-right
+    statement.chains[flip].reading.metal_left = false;
+    const SplitStageInput right =
+        SplitStageInputOf(t->stage.classification, t->chains, statement, t->provider,
+                          t->device, t->stage.R, t->stage.X, 1.0);
+    CHECK(!right.chains[flip].metal_left);
     SplitStageResult rf;
     RunSplitStage(right, rf);
     const auto files = SplitDumpFiles(r, t->stage.R, 1.0, 1.0),
