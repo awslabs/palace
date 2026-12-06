@@ -9,7 +9,7 @@ smp/<sha>.smp.json: the path relative to the list's directory), kind ('section')
 (0 | 1), G (the SMP's groups), K (the build's K: build.build_K of the station record),
 station_source, substrate_side, K_record, K_cause, K_grow, metal_definition (the
 representative's station record, P10AE-R32), est_s (s at 4 ranks on r8g, 48 side by side:
-EST_S by kind until re-measured), entry (the store parent the build is written under),
+EST_S by kind, re-measured: P10BC-R164 (a)), entry (the store parent the build is written under),
 supersedes ('-': the section plan names no entry; the writer finds an older serial itself),
 sample ('-' on every row: a section's p - 1, p + 1 and thin legs are its standard recipe).
 
@@ -49,7 +49,12 @@ from . import store as ST
 
 COLUMNS = ("model", "smp_sha256", "smp", "kind", "curved", "G", "K", "station_source", "substrate_side", "K_record",
            "K_cause", "K_grow", "metal_definition", "est_s", "entry", "supersedes", "sample")
-EST_S = {"CURVED": 550, "STRAIGHT": 460, "NARROW": 510}  # the design's, measured on chip A's batch (sec-scale B1)
+# THE SECTION'S ESTIMATE (s at 4 ranks, 48 side by side on r8g.48xlarge; the run harness admits and slices section jobs by it):
+# ruling P10BC-R164 (a): by kind, the 99th percentile of the node command's wall (claim to store write) of the sections
+# rehearsal's 485 stored version-2 sections (IM2, MUMPS, both chips), rounded up to 10 s: an upper estimate on 99.2 % of
+# them, mean estimate / wall 1.53 (IN SAMPLE). Before: 550 / 460 / 510 (sec-scale B1), upper on 45 % only. The finest
+# leg's unknowns drive the cost (231.7 + 486.8 N s, N its M unknowns, upper on all 485), but no mesh exists at the list.
+EST_S = {"CURVED": 880, "STRAIGHT": 660, "NARROW": 620}
 PROCESS = dict(R=S.R_UM, profile=S.PROFILE, layers=S.LAYERS, eps_sub=S.EPS_SUB)  # the builder's process of record
 
 
