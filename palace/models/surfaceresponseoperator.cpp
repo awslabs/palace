@@ -40,6 +40,7 @@
 #include "models/boundarymodeoperator.hpp"
 #include "models/cornertracebasis.hpp"
 #include "models/identificationv2.hpp"
+#include "models/identificationv2wiring.hpp"
 #include "models/laplaceoperator.hpp"
 #include "models/materialoperator.hpp"
 #include "models/spaceoperator.hpp"
@@ -15003,10 +15004,20 @@ BuildAutomaticResponseData3D(const IoData &iodata, const mfem::ParMesh &mesh,
               "Automatic three-dimensional fabrication-process response matching "
               "requires a three-dimensional mesh!");
   const double coordinate_scale = iodata.units.GetMeshLengthRelativeScale();
-  // Identification v2's library seam: a Version-4 library stops here by name until its
-  // lookup and application are wired into the run (ruling P6-R47 Q2).
-  MFEM_VERIFY(identv2::RouteLibrary(request) != identv2::LibraryRoute::kVersion4,
-              identv2::kVersion4NotWiredStop);
+  // Identification v2's library seam (rulings P6-R47 Q2, P6-R101 Q1): a Version-4 library
+  // takes the v2 route: its stages, the preflight and the lookup of its owners at the seam;
+  // none of today's matching runs and nothing is applied (a full run stops by name there).
+  if (identv2::RouteLibrary(request) == identv2::LibraryRoute::kVersion4)
+  {
+    const identv2::Version4Run v4{std::filesystem::path(request.library).parent_path(),
+                                  maxwell ? identv2::StoreRunKind::kMaxwell
+                                          : identv2::StoreRunKind::kElectrostatic};
+    identv2::RouteIdentification(request, iodata, mesh,
+                                 identv2::Version4Process(request, coordinate_scale), &v4);
+    ResponseCorrectionData empty;
+    empty.unmatched_policy = request.unmatched_policy;
+    return empty;
+  }
   const auto library = ReadProcessLibrary(
       request.library, iodata.units, iodata.InputsNondimensionalized(),
       requirements != nullptr, requirements != nullptr, request.magnetic_leaves);

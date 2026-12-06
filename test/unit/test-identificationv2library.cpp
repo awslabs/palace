@@ -304,8 +304,11 @@ TEST_CASE_METHOD(
   }
   CHECK_THAT(build_2d(config, true, true),
              ContainsSubstring(std::string(identv2::kVersion4TwoDimensionalRefusal)));
+  // The 3D route of a Version-4 library reaches the seam (P6-R101 Q1): on this island of
+  // hexahedra the seam's first stage refuses the mesh by name (the wiring's own stop after
+  // the hand-over is the preflight test's AT THE SEAM case, on a triangle mesh).
   CHECK_THAT(build_3d(config_3d, true, true),
-             ContainsSubstring(std::string(identv2::kVersion4NotWiredStop)));
+             ContainsSubstring("IDENTIFICATION v2 REFUSED (ruling P1-R7)"));
   // DescribeMagneticLeaves cannot read the switch: today's refusal of a Version-4 index.
   IoData units_of(config_3d, false);
   CHECK_THAT(

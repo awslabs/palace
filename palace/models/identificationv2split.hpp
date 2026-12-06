@@ -480,6 +480,10 @@ double KeptOfReading(const SplitChain &chain, const std::vector<double> &xi, dou
 std::int8_t SpansReason(const std::vector<SplitPiece> &spans, const ClaimSet &claims,
                         const std::vector<SplitChain> &chains, double tau_id,
                         std::vector<std::int32_t> *held = nullptr);
+// The pieces of the corner member split.t2[i] that SpansReason reads (its region's
+// stretches in stretch order, each from its first claim's start to its last claim's end):
+// the owner list's T2 row and P6's wiring read one list (ruling P6-R102 G3).
+std::vector<SplitPiece> CornerMemberPieces(const SplitOutcome &split, std::size_t i);
 
 // THE ONE OWNER LIST (note 7.1; P5-R14, R22, R23 (1), (4), (8), R27, R28) and the row of
 // each owner of the split in it. Rows in (layer, chain, first span's xi0) order (12.2): T1

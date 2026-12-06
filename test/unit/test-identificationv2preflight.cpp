@@ -24,6 +24,7 @@
 #include "models/identificationv2preflight.hpp"
 #include "models/identificationv2split.hpp"
 #include "models/identificationv2statement.hpp"
+#include "models/identificationv2wiring.hpp"
 #include "utils/communication.hpp"
 #include "utils/configfile.hpp"
 #include "utils/iodata.hpp"
@@ -438,7 +439,8 @@ std::filesystem::path OnePassOf(const std::filesystem::path &output)
 // coordinates, in units of 3.8 um, scaled to units of Lc), the library's process stated
 // as the index states it (R = 1.9 / Lc as the reader derives it; R_um 1.9 as read).
 void SeamPass(const std::string &name, double Lc_um, const std::filesystem::path &out,
-              const std::optional<std::array<double, 5>> &profile, bool preflight_only)
+              const std::optional<std::array<double, 5>> &profile, bool preflight_only,
+              const Version4Run *version4 = nullptr)
 {
   config::ElectrostaticSolverData::ResponseCorrectionData request;
   request.identification_v2 = true;
@@ -457,7 +459,7 @@ void SeamPass(const std::string &name, double Lc_um, const std::filesystem::path
     v[2] *= scale;
   }
   mfem::ParMesh mesh(MPI_COMM_WORLD, serial);
-  RouteIdentification(request, iodata, mesh, {1.9 / Lc_um, 1.9, profile, "um"});
+  RouteIdentification(request, iodata, mesh, {1.9 / Lc_um, 1.9, profile, "um"}, version4);
 }
 
 }  // namespace
@@ -517,4 +519,77 @@ TEST_CASE_METHOD(
     CHECK(!std::filesystem::exists(temp_dir / "full" / "identification-v2-preflight"));
     CHECK(std::filesystem::is_directory(OnePassOf(temp_dir / "full") / "station-record"));
   }
+}
+
+TEST_CASE_METHOD(
+    palace::test::PerRankTempDir,
+    "IdentificationV2 wiring AT THE SEAM on the tree's built store: the hand-over's dump "
+    "with its owner rows; a full run stops by name on every rank after it (P6-R101 Q1)",
+    "[identificationv2][Serial][Parallel]")
+{
+  const std::array<double, 5> profile = {0.2, 0.05, 90.0, 0.0, 0.0};
+  const Version4Run v4{std::filesystem::path(PALACE_TEST_DATA_DIR) / "identificationv2" /
+                           "p6" / "store-built",
+                       StoreRunKind::kElectrostatic};
+  SeamPass("M1", 3.8, temp_dir / "only", profile, true, &v4);
+  std::string stop;
+  try
+  {
+    SeamPass("M1", 3.8, temp_dir / "full", profile, false, &v4);
+  }
+  catch (const std::exception &e)
+  {
+    stop = e.what();
+  }
+  CHECK(stop.find(std::string(kVersion4NotAppliedStop)) != std::string::npos);
+  if (!Mpi::Root(MPI_COMM_WORLD))
+  {
+    return;
+  }
+  for (const char *run : {"only", "full"})
+  {
+    INFO(run);
+    const auto dump = OnePassOf(temp_dir / run) / "handover";
+    const auto rows = palace::npy::ParseNpy(BytesIn(dump / "owner_row.npy"));
+    const auto tier = palace::npy::ParseNpy(BytesIn(dump / "owner_tier.npy"));
+    CHECK(rows.shape == tier.shape);
+    CHECK(std::filesystem::is_regular_file(dump / "mapped_stretch_xy.npy"));
+  }
+  // The two runs looked the same owners up: the same answers' bytes.
+  CHECK(BytesIn(OnePassOf(temp_dir / "only") / "handover" / "owner_tier.npy") ==
+        BytesIn(OnePassOf(temp_dir / "full") / "handover" / "owner_tier.npy"));
+}
+
+TEST_CASE_METHOD(
+    palace::test::PerRankTempDir,
+    "IdentificationV2 wiring A STOP ON THE ROOT: before the hand-over it is told on every "
+    "rank first; inside the root's lookup it reaches every rank as one (P6-R101 Q1)",
+    "[identificationv2][Serial][Parallel]")
+{
+  const auto stop_of = [&](const std::filesystem::path &store,
+                           const std::optional<std::array<double, 5>> &profile,
+                           const char *out)
+  {
+    const Version4Run v4{store, StoreRunKind::kElectrostatic};
+    try
+    {
+      SeamPass("M1", 3.8, temp_dir / out, profile, true, &v4);
+    }
+    catch (const std::exception &e)
+    {
+      return std::string(e.what());
+    }
+    return std::string();
+  };
+  const auto store =
+      std::filesystem::path(PALACE_TEST_DATA_DIR) / "identificationv2" / "p6";
+  // An earlier stage's stop (no profile in a PreflightOnly run: a2's named stop).
+  const std::string early = stop_of(store / "store-built", std::nullopt, "early");
+  CHECK(early.find("IDENTIFICATION v2 STOP in the preflight (package P6)") !=
+        std::string::npos);
+  // The root's store read refused (no index there): the broadcast's one stop.
+  const std::string late = stop_of(
+      store / "no-such-store", std::array<double, 5>{0.2, 0.05, 90.0, 0.0, 0.0}, "late");
+  CHECK(!late.empty());
+  CHECK(late.find("package P6") != std::string::npos);
 }

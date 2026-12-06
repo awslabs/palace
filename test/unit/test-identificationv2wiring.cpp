@@ -1,0 +1,228 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+// Identification v2, package P6, lane P6a, commit a4 (1) (rulings P6-R101, P6-R102): THE
+// WIRING's own parts on planted inputs: the process of a Version-4 index as read, the
+// owners handed and their ledger (a T2 span touching a claim at its end does not hold it:
+// the split stage's own cover rule), the kept chains, the metal function on a1's sheet and
+// the mapped stretch by the inverse placement. Synthetic data only.
+
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <limits>
+#include <stdexcept>
+#include <string>
+#include <vector>
+#include <catch2/catch_test_macros.hpp>
+#include <nlohmann/json.hpp>
+#include "models/identificationv2.hpp"
+#include "models/identificationv2preflight.hpp"
+#include "models/identificationv2split.hpp"
+#include "models/identificationv2splitstage.hpp"
+#include "models/identificationv2wiring.hpp"
+#include "utils/npyarray.hpp"
+
+using namespace palace;
+using namespace palace::identv2;
+
+TEST_CASE("IdentificationV2 wiring THE PROCESS of a Version-4 index as read: the radius's "
+          "literal, R by the Version-3 reader's arithmetic (P6-R101 Q1)",
+          "[identificationv2][Serial]")
+{
+  const nlohmann::json index = nlohmann::json::parse(R"({"Version": 4,
+      "MatchingRadius": 1.9, "Fabrication": {"MetalThickness": 0.1, "OveretchDepth": 0.05,
+      "SidewallAngle": 90.0, "TopRoundingRadius": 0.0, "BottomRoundingRadius": 0.0,
+      "SubstratePermittivity": 11.45, "LengthUnit": "um"}})");
+  for (const double scale : {1.0, 3.0, 1.0 / 3.0, 2e-2})
+  {
+    const LibraryProcess p = ProcessOfStoreIndex(index, scale);
+    CHECK(p.R_um == 1.9);
+    CHECK(p.R == 1.9 / scale);
+    REQUIRE(p.profile);
+    CHECK(*p.profile == std::array<double, 5>{0.1, 0.05, 90.0, 0.0, 0.0});
+    CHECK(p.length_unit == "um");
+  }
+  nlohmann::json partial = index;
+  partial["Fabrication"].erase("SidewallAngle");
+  partial["Fabrication"]["LengthUnit"] = 1;
+  const LibraryProcess q = ProcessOfStoreIndex(partial, 1.0);
+  CHECK((!q.profile && q.length_unit.empty() && q.R_um == 1.9));
+  const LibraryProcess none = ProcessOfStoreIndex(nlohmann::json::object(), 1.0);
+  CHECK((none.R == 0.0 && none.R_um == 0.0 && !none.profile));
+}
+
+namespace
+{
+
+// A planted hand-out: one open chain of P2's reading arclength [0, 8] (layer 0 at z = 0),
+// claims [0, 4) and [4, 8); owner rows T1, T2 (its stretch [0, 4]: it touches claim 1 at
+// its end), T3 (STATION-CHECK), T3 (SHEET-SIDE), T4, T5 (claim 1).
+struct Planted
+{
+  SplitStageHandOut split;
+  ClaimSet claims;
+  PreflightStageResult preflight;
+  std::vector<owners::KeptChain> chains;
+};
+
+Planted MakePlanted()
+{
+  Planted p;
+  split::SplitChain c;
+  c.x = {{0.0, 0.0, 0.0}, {4.0, 0.0, 0.0}, {8.0, 0.0, 0.0}};
+  c.q = {0.0, 4.0, 8.0};
+  c.layer = 0;
+  p.split.input.chains = {c};
+  p.split.input.layer_z = {0.0};
+  p.split.input.to_um = 1.0;
+  p.split.input.params.tau_id = 1e-9;
+  p.claims.chain = {0, 0};
+  p.claims.t0_k = p.claims.t0_r = {0.0, 4.0};
+  p.claims.t1_k = p.claims.t1_r = {4.0, 8.0};
+  p.claims.section = {0, 0};
+  p.claims.reasons = {1, 2};
+  p.claims.first = {0, 1};
+  p.claims.flags = {0, 0};
+  split::Stretch st;
+  st.chain = 0, st.t0 = 0.0, st.t1 = 4.0, st.claims = {0, 1};
+  p.split.result.split.stretches.stretches = {st};
+  p.split.result.split.region = {0};
+  p.split.result.split.t2_region = {0};
+  p.split.result.split.t2 = {split::RegionTemplate{}};
+  p.split.result.owners.t2_row = {1};
+  split::OwnerList &o = p.split.result.owners.list;
+  o.tier = {split::kTierSectionHome, split::kTierCornerMember, split::kTierWindow,
+            split::kTierWindow,      split::kTierContent,      split::kTierRawTruncCond};
+  o.span_off = {0, 1, 2, 3, 4, 5, 6};
+  o.span_chain = {0, 0, 0, 0, 0, 0};
+  o.span_xi0 = {0.0, 0.0, 4.0, 5.0, 6.0, 7.0};
+  o.span_xi1 = {8.0, 4.0, 5.0, 6.0, 7.0, 8.0};
+  o.prov_off = {0, 1, 2, 3, 4, 5, 6};
+  o.prov = {0, 7, 1, 1, 1, 1};
+  o.flags = {0, 0, split::kOwnerStationCheck, 0, 0, 0};
+  for (const std::int64_t row : {2, 3, 1})
+  {
+    split::CutProblem cp;
+    cp.family = row == 1 ? split::kFamilyCorner : split::kFamilyWindow;
+    cp.owner = row;
+    cp.z0 = 0.0;
+    p.split.result.problems.push_back(cp);
+  }
+  return p;
+}
+
+}  // namespace
+
+TEST_CASE(
+    "IdentificationV2 wiring THE OWNERS HANDED and their ledger; a T2 span touching a "
+    "claim at its end does not hold it (P6-R102 G1-G3)",
+    "[identificationv2][Serial]")
+{
+  Planted p = MakePlanted();
+  p.preflight.owner_fate = {kFateNoProblem,
+                            static_cast<std::int8_t>(OwnerOutcome::kFormed),
+                            static_cast<std::int8_t>(OwnerOutcome::kStationCheck),
+                            static_cast<std::int8_t>(OwnerOutcome::kSheetSide),
+                            kFateNoProblem,
+                            kFateNoProblem};
+  PreflightProblem formed;
+  formed.owner = 1, formed.layer = 0, formed.side = -1;
+  formed.S_um = {{{0.0, 0.0}, {4.0, 0.0}}};
+  p.preflight.problems = {formed};
+  owners::KeptChain k;
+  k.x = {{0.0, 0.0, 0.0}, {4.0, 0.0, 0.0}, {8.0, 0.0, 0.0}};
+  k.xi = {0.0, 4.0, 8.0};
+  k.length = 8.0;
+  k.n_metal = {{0.0, 1.0, 0.0}, {0.0, 1.0, 0.0}};
+  p.chains = {k};
+  const HandedOwners h = HandedOwnersOf(p.split, p.preflight, p.claims, p.chains);
+  CHECK(h.owner_row == std::vector<std::int64_t>{1, 3, 5});
+  CHECK((h.rows == 4 && h.formed == 1 && h.sheet_side == 1 && h.trunc_cond == 1));
+  CHECK(h.not_handed[static_cast<std::size_t>(NotHanded::kStationCheck)] == 1);
+  CHECK(h.not_handed[static_cast<std::size_t>(NotHanded::kContent)] == 1);
+  // The T2's pieces end at t = 4 on claim 1's start: claim 0 alone is held (P5-R34).
+  CHECK(h.spans.stretch == std::vector<std::int32_t>{0, 1, 1});
+  CHECK(h.spans.stretch_off == std::vector<std::int64_t>{0, 1, 2, 3});
+  CHECK(h.spans.span_off == std::vector<std::int64_t>{0, 1, 2, 3});
+  REQUIRE(h.owners.size() == 3);
+  CHECK((h.owners[0].length_pm == 4000000 && h.owners[1].length_pm == 1000000));
+  CHECK((h.owners[0].substrate_side == -1 && h.owners[0].box));
+  CHECK((h.owners[1].substrate_side == 0 && !h.owners[1].box));
+  CHECK(h.owners[1].sheet == "layer 0 z 0 um");
+  CHECK(h.owners[2].tier == split::kTierRawTruncCond);
+  CHECK_NOTHROW(CheckLedger(h, p.split.result.owners.list.tier));
+  // The ledger refuses a row order broken or a count that does not close.
+  HandedOwners bad = h;
+  std::swap(bad.owner_row[0], bad.owner_row[1]);
+  CHECK_THROWS_AS(CheckLedger(bad, p.split.result.owners.list.tier), std::logic_error);
+  bad = h;
+  bad.not_handed[static_cast<std::size_t>(NotHanded::kDomain)]++;
+  CHECK_THROWS_AS(CheckLedger(bad, p.split.result.owners.list.tier), std::logic_error);
+  // A preflight without one fate a row (nothing formed) is not wired.
+  p.preflight.owner_fate.pop_back();
+  CHECK_THROWS_AS(HandedOwnersOf(p.split, p.preflight, p.claims, p.chains),
+                  std::logic_error);
+}
+
+TEST_CASE("IdentificationV2 wiring THE KEPT CHAINS, THE METAL FUNCTION on a1's sheet and "
+          "THE MAPPED STRETCH by the inverse placement (P6-R102 G4)",
+          "[identificationv2][Serial]")
+{
+  KeptPolyline open, loop;
+  open.x = {{0.0, 0.0, 0.0}, {3.0, 0.0, 0.0}};
+  open.s = {0.0, 3.0};
+  loop.loop = true;
+  loop.x = {{0.0, 0.0, 0.0}, {2.0, 0.0, 0.0}, {2.0, 2.0, 0.0}, {0.0, 2.0, 0.0}};
+  loop.s = {0.0, 2.0, 4.0, 6.0, 8.0};
+  const std::vector<std::vector<Point3>> nm = {
+      {{0.0, 1.0, 0.0}},
+      {{0.0, 1.0, 0.0}, {-1.0, 0.0, 0.0}, {0.0, -1.0, 0.0}, {1.0, 0.0, 0.0}}};
+  const auto chains = KeptChainsOf({open, loop}, nm);
+  REQUIRE(chains.size() == 2);
+  CHECK((chains[0].xi == std::vector<double>{0.0, 3.0} && chains[0].length == 3.0));
+  CHECK(
+      (chains[1].xi == std::vector<double>{0.0, 2.0, 4.0, 6.0} && chains[1].length == 8.0));
+  CHECK((chains[1].closed && chains[1].n_metal.size() == 4));
+  CHECK_THROWS_AS(KeptChainsOf({open}, nm), std::logic_error);
+  // a1's sheet of the square loop (metal inside, conductor 7), the mesh unit 0.5 um.
+  split::SplitChain sq;
+  sq.loop = true;
+  sq.x = loop.x;
+  sq.layer = 0;
+  sq.n_metal0 = {0.0, 1.0, 0.0};
+  sq.seg_subedge = {0, 1, 2, 3};
+  const std::vector<PlanSheet> sheets = {SheetOf({sq}, {7, 7, 7, 7}, 0, 0.0)};
+  HandedOwners h;
+  LookupOwner3D o;
+  o.owner = 12;
+  h.owners = {o};
+  h.layers = {{0, -1}};
+  const PlaneMetalFunction metal = SheetMetalFunction(h, sheets, 0.5, 1.0);
+  const PlaneMetal in = metal(12, 0, {0.5, 0.25}), out = metal(12, 0, {1.5, 0.25});
+  CHECK((in.conductor == 7 && in.edge_distance == 0.25));
+  CHECK((out.conductor == -1 && out.edge_distance == 0.5));
+  CHECK((metal(12, 1, {0.5, 0.5}).conductor == -1 &&
+         std::isinf(metal(12, 1, {0.5, 0.5}).edge_distance)));
+  CHECK_THROWS_AS(metal(13, 0, {0.5, 0.5}), std::logic_error);
+  // The mapped stretch: x_u = O_p + x M_p turned back exactly (a quarter turn, an offset).
+  HandOver ho;
+  LookupAnswer a;
+  LookupCandidate c;
+  c.placed.origin = {10.0, -2.0};
+  c.placed.frame = {0.0, 1.0, -1.0, 0.0};
+  a.candidates = {c, c};
+  ho.owners = {a};
+  h.S_um = {{{{10.0, -2.0}, {10.0, 1.0}}, {{13.0, -2.0}}}};
+  h.owner_row = {12};
+  const auto files = WiringDumpFiles(ho, h);
+  CHECK(files.size() == 4);
+  const auto xy = npy::Float64Values(npy::ParseNpy(files.at("mapped_stretch_xy.npy")));
+  CHECK(xy ==
+        std::vector<double>{0.0, 0.0, 3.0, 0.0, 0.0, -3.0, 0.0, 0.0, 3.0, 0.0, 0.0, -3.0});
+  const auto cand = npy::ParseNpy(files.at("mapped_stretch_cand_off.npy"));
+  const auto poly = npy::ParseNpy(files.at("mapped_stretch_poly_off.npy"));
+  CHECK((cand.shape == std::vector<std::size_t>{3} &&
+         poly.shape == std::vector<std::size_t>{5}));
+  CHECK(npy::ParseNpy(files.at("owner_row.npy")).shape == std::vector<std::size_t>{1});
+}

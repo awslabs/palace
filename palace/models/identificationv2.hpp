@@ -85,10 +85,15 @@ bool SwitchOn(const config::ElectrostaticSolverData::ResponseCorrectionData &req
 // the automatic matching just before the identification of record runs, with the process as
 // the library's index states it (LibraryProcess; {} for none). With the switch off it
 // returns at once; with it on the root prints kSwitchOnLine and the edge stage runs on the
-// root (package P1), printing its lines; nothing it computes reaches another output.
+// root (package P1), printing its lines; nothing it computes reaches another output. With
+// `version4` (a Version-4 library: package P6's wiring, ruling P6-R101) the lookup of the
+// pass's 3D owners follows the preflight on every rank (WireLookup); a full run then stops
+// by name, nothing being applied.
+struct Version4Run;
 void RouteIdentification(
     const config::ElectrostaticSolverData::ResponseCorrectionData &request,
-    const IoData &iodata, const mfem::ParMesh &mesh, const LibraryProcess &process);
+    const IoData &iodata, const mfem::ParMesh &mesh, const LibraryProcess &process,
+    const Version4Run *version4 = nullptr);
 
 // THE SECOND SEAM, OF THE LIBRARY (package P6, design note 14.3; rulings P6-R12, P6-R47):
 // called by the three readers of the response library that serve a run (the check at load
@@ -106,16 +111,12 @@ enum class LibraryRoute : std::uint8_t
 LibraryRoute
 RouteLibrary(const config::ElectrostaticSolverData::ResponseCorrectionData &request);
 
-// The words of the Version-4 route where it ends (P6-R25 Q19: version 1 serves
-// three-dimensional meshes; P6-R47 Q2: the three-dimensional route stops by name until the
-// lookup and the application are wired into a run).
+// The words of the Version-4 route where it ends on a two-dimensional mesh (P6-R25 Q19:
+// version 1 serves three-dimensional meshes; the three-dimensional route's end is the
+// wiring's kVersion4NotAppliedStop, ruling P6-R101 Q1).
 inline constexpr std::string_view kVersion4TwoDimensionalRefusal =
     "IDENTIFICATION v2: a Version-4 library (the store of identification v2) is refused on "
     "a two-dimensional mesh: identification v2 serves three-dimensional meshes only.";
-inline constexpr std::string_view kVersion4NotWiredStop =
-    "IDENTIFICATION v2: a Version-4 library (the store of identification v2) cannot serve "
-    "this run yet: its lookup and the application of its stored models are not wired into "
-    "a run; a named stop of version 2 ends the run.";
 
 // THE SEAM's NAMED STOP of package P2 (P1's form: on every process alike, its argument a
 // global quantity). PERMANENT in version 1 (ruling P2-R2; design note 8.4): the class

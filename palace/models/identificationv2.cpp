@@ -21,6 +21,7 @@
 #include "models/identificationv2provider.hpp"
 #include "models/identificationv2splitstage.hpp"
 #include "models/identificationv2statement.hpp"
+#include "models/identificationv2wiring.hpp"
 #include "models/surfaceresponseidentification.hpp"
 #include "utils/communication.hpp"
 #include "utils/iodata.hpp"
@@ -360,7 +361,8 @@ PassRadius PassRadiusOf(const IoData &iodata, const LibraryProcess &process)
 
 void RouteIdentification(
     const config::ElectrostaticSolverData::ResponseCorrectionData &request,
-    const IoData &iodata, const mfem::ParMesh &mesh, const LibraryProcess &process)
+    const IoData &iodata, const mfem::ParMesh &mesh, const LibraryProcess &process,
+    const Version4Run *version4)
 {
   if (!SwitchOn(request))
   {
@@ -464,6 +466,7 @@ void RouteIdentification(
   std::string table_stop;
   std::map<std::string, std::string> station_files;  // package P3b's, for 'stations/'
   PreflightWrite preflight;                          // package P6's (commit a2)
+  std::unique_ptr<WiringRoot> wiring;                // package P6's (commit a4)
   if (Mpi::Root(comm))
   {
     // P1's files (made before the fold) and P2's (kStatementDumpFileNames) in the one
@@ -503,6 +506,19 @@ void RouteIdentification(
                                    station_files, preflight, preflight_lines);
       lines += preflight_lines;
     }
+    // PACKAGE P6, commit a4 (1) (ruling P6-R102): a Version-4 library's owners for the
+    // lookup, formed from P5's and a2's results before they are released.
+    if (version4 && table_stop.empty() && preflight.stage.refusal.empty())
+    {
+      table_stop = StageStopText("the wiring (package P6)",
+                                 [&]()
+                                 {
+                                   wiring = std::make_unique<WiringRoot>(
+                                       WiringRootOf(stage.classification, chains, *device,
+                                                    split, std::move(preflight.stage)));
+                                 });
+    }
+    preflight.stage = PreflightStageResult{};
     device.reset();
     stage.gathered = BoundaryTriangles();
     Mpi::Print(comm, "{}", lines);
@@ -539,6 +555,12 @@ void RouteIdentification(
     WriteEdgeStageDump(dir / "station-record", preflight.record);
   }
   StopOnRootText(comm, table_stop);
+  // PACKAGE P6, commit a4 (1): the lookup and the hand-over on every rank, once the earlier
+  // stop has been told (ruling P6-R101 Q1).
+  if (version4 != nullptr)
+  {
+    WireLookup(comm, request, *version4, wiring.get(), dir);
+  }
 }
 
 void StopOnProfile(double R_um)

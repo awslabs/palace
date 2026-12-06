@@ -648,6 +648,17 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     from the crack's two copies of one kept triangle joined into one face of two volumes
     (`identv2::JoinCrackCopies`, ruling P6-R104; counted in the line), each copy's normal by
     the exact turn test; a problem's input that is not finite is refused by name.
+  - IDENTIFICATION v2, PACKAGE P6, LANE P6a, THE WIRING OF THE LOOKUP (in progress; design
+    note 7.8, 7.9, 13.3, 14.3; rulings P6-R101, P6-R102): with the developer switch on, a
+    Version-4 library (the store) no longer stops before the seam: its process is read from
+    the store's index as stated, the seam's stages and the preflight run, the 3D owners of
+    tiers 2, 3 and 5 are handed to the lookup in owner-list order with their rows (those the
+    preflight left without a problem, and tier 4, stay raw and are counted: a ledger checked
+    and printed), the store is read once on the root and the lookup's answers are broadcast
+    to every rank, and the hand-over is dumped in the pass's `handover/` with the owner rows
+    and each candidate's owned stretch in its build frame. NOTHING IS APPLIED: a PreflightOnly
+    run ends normally; any other run stops by name after the dump (that stop leaves with
+    package P7's wiring of the application). The stations are not looked up yet.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the
