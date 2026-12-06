@@ -8,6 +8,7 @@ import unittest
 
 import numpy as np
 
+from sections2d import build as B
 from sections2d import config2d as CF
 from sections2d import drive as DV
 from sections2d import palace_run as PR
@@ -107,6 +108,21 @@ class ConfigTest(unittest.TestCase):
                     row["smp"], rec, "<DIR>/thick-2nm.msh", src, "<DIR>/post-thick-2nm"
                 )
                 self.assertEqual(json.loads(json.dumps(cfg)), row["config"])
+
+    def test_every_dielectric_entry_is_localized_without_the_per_segment_table(self):
+        # surface-Q-edge-local.csv is no record of a section; Palace measures it once a
+        # source unless SaveLocalEdgeEnergy is false (Palace's default is true).
+        for row in stored_configs():
+            with self.subTest(record=row["record"]):
+                src = [(p, g) for p, g in row["sources"]]
+                rec = {"attributes": row["attributes"]}
+                cfg = CF.config(row["smp"], rec, "m.msh", src, "post")
+                entries = cfg["Boundaries"]["Postprocessing"]["Dielectric"]
+                self.assertEqual(sorted(e["Type"] for e in entries), ["MA", "MS", "SA"])
+                for e in entries:
+                    self.assertIs(e["SaveLocalEdgeEnergy"], False)
+                    self.assertIs(e["LocalizeEdgeEnergy"], True)
+                self.assertNotIn("surface-Q-edge-local.csv", B.RECORD_FILES)
 
     def test_a_trace_file_and_a_response_csv_are_read_back(self):
         kn = DV.knots(stored_configs()[0]["smp"])
