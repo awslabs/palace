@@ -1275,6 +1275,17 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     smallest vertex give one byte form); a raw 2D section reading whose R is not the profile's literal
     is refused `MATCHING-RADIUS` before the quantisation (no snap). No Palace code or output changes.
 
+  - THE BUILDERS' SESSION BN (P10BC-R142, R145 to R150): entry version 2 is the default of both
+    builder families from `devcut.recipe.ENTRY_VERSION` alone (`keys.plan3d`, `configure`,
+    `sections2d.buildlist`, `node_build`, `build`; `--entry-version 1` builds version 1 as before);
+    configure follows its plan row's version and refuses a contradicting option (`K-BOX`,
+    `ENTRY-VERSION`); the section node command refuses a row of the other version (`ENTRY-VERSION`).
+    ONE PLAN OF SEVERAL CHIPS: `sections2d.planfile --set LABEL STATIONS RECORD` (a common problem one
+    model; ranks free of the order of the sets; one set alone as before) and `keys.poolpreflight
+    --set LABEL DIR`. The 3D legs' solver by `configure --solver` (default MUMPS), the build list's
+    21st column. The 3D plan's store reader reads version-2 entries; a version-2 row of a one-count
+    plan names `ONE-COUNT`, the stored problem is the row's bytes. No Palace code or output changes.
+
   - THE BUILD LIST'S 20th COLUMN `sample` (P10BC-R102, R104 (1)): one word a leg row of the device-cut
     builder's build list, read by the run harness (a model with a row not `-` keeps its full records
     whole): `count` the count check's leg, `gap` the gap check's leg, `level3` every row of the third

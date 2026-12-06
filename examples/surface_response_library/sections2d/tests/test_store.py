@@ -37,7 +37,7 @@ _spec = importlib.util.spec_from_file_location(
 )
 REF = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(REF)
-LIBRARY = ST.Library("THEORY", LEVELS, RULE_VERSION)
+LIBRARY = ST.Library("THEORY", LEVELS, RULE_VERSION, entry_version=1)  # version 1 (P10BC-R142: the default is 2; these mean 1)
 # A PLANTED station record (P10AE-R32): the product writes it in its station file; here the
 # tests state it, of the product's form, for the test chips' K of 80.
 REC = dict(source=STN.SCHEMA_P3B, substrate_side=-1, K=80, K_cause="NONE", K_grow=0.0)
@@ -73,7 +73,7 @@ def make_work(root, name, smp, env=None):
     """A build's work directory made on the planted Palace (fake_palace.py)."""
     palace = B.Palace("planted", (sys.executable, "-B", FAKE), None, 1, 60.0)
     with mock.patch.dict(os.environ, env or {}):
-        B.build(smp, os.path.join(root, name), B.Recipe(levels_um=LEVELS), palace)
+        B.build(smp, os.path.join(root, name), B.Recipe(levels_um=LEVELS, entry_version=1), palace)
     return os.path.join(root, name)
 
 
@@ -312,7 +312,7 @@ class StoreTest(unittest.TestCase):
         station = dict(REC, K=160, K_cause="UNDECIDED")
         palace = B.Palace("planted", (sys.executable, "-B", FAKE), None, 1, 60.0)
         work = os.path.join(self.tmp, "k160")
-        B.build(chip(), work, B.Recipe(levels_um=LEVELS), palace, station)
+        B.build(chip(), work, B.Recipe(levels_um=LEVELS, entry_version=1), palace, station)
         store = self.store()
         line, row = ST.write_build(store, work, LIBRARY, rank=0, station=station)
         self.assertTrue(line.startswith("ENTRY STORED"), line)
@@ -350,7 +350,7 @@ class StoreTest(unittest.TestCase):
         stored NOT-BUILT, cause CONDUCTORS, chain word drive:CHECK-ROWS, no entry.npz."""
         work = os.path.join(self.tmp, "rows")
         palace = B.Palace("planted", (sys.executable, "-B", FAKE), None, 1, 60.0)
-        rec = B.build(chip(), work, B.Recipe(levels_um=LEVELS, K=256), palace)
+        rec = B.build(chip(), work, B.Recipe(levels_um=LEVELS, K=256, entry_version=1), palace)
         self.assertEqual((rec["causes"], "attempts" in rec), (["CHECK-ROWS"], False))
         store = self.store()
         line, row = ST.write_build(store, work, LIBRARY, rank=0, station=REC)
@@ -508,7 +508,7 @@ class StoreTest(unittest.TestCase):
         stored (a K below the record's is K-RECORD: tested above)."""
         work = os.path.join(self.tmp, "k81")
         palace = B.Palace("planted", (sys.executable, "-B", FAKE), None, 1, 60.0)
-        B.build(chip(), work, B.Recipe(levels_um=LEVELS, K=81), palace)
+        B.build(chip(), work, B.Recipe(levels_um=LEVELS, K=81, entry_version=1), palace)
         store = self.store()
         line, row = ST.write_build(store, work, LIBRARY, rank=0, station=REC)
         self.assertTrue(line.startswith("ENTRY REFUSED-INPUT"), line)
@@ -519,7 +519,7 @@ class StoreTest(unittest.TestCase):
     def test_a_wall_refused_before_any_model_is_stored_as_wall_without_an_archive(self):
         with tempfile.TemporaryDirectory() as tmp:
             work, store = os.path.join(tmp, "w"), os.path.join(tmp, "store")
-            B.build(chip(walls=[["own", 5.3, 1, 20.0]]), work, B.Recipe(), None)
+            B.build(chip(walls=[["own", 5.3, 1, 20.0]]), work, B.Recipe(entry_version=1), None)
             line, row = ST.write_build(store, work, LIBRARY, rank=0, station=REC)
             self.assertEqual((line.split()[1], line.split()[3]), ("STORED", "-"), line)
             with open(os.path.join(store, row["name"], "entry.json")) as f:
@@ -1028,7 +1028,7 @@ class TodaysReaderTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             palace = B.Palace("planted", (sys.executable, "-B", FAKE), None, 1, 60.0)
             work = os.path.join(tmp, "work")
-            B.build(chip(), work, B.Recipe(levels_um=LEVELS, keep_mesh=True), palace)
+            B.build(chip(), work, B.Recipe(levels_um=LEVELS, keep_mesh=True, entry_version=1), palace)
             store = os.path.join(tmp, "store")
             _, row = ST.write_build(store, work, LIBRARY, rank=0, station=REC)
             ST.publish_batch(store, [row], index_writer)
@@ -1069,7 +1069,7 @@ class RealBuildStoreTest(unittest.TestCase):
         real = B.Palace(PALACE, launcher, os.environ.get("SECTIONS2D_LIB"), nproc)
         with tempfile.TemporaryDirectory() as tmp:
             work, store = os.path.join(tmp, "work"), os.path.join(tmp, "store")
-            self.assertEqual(B.build(smp, work, B.Recipe(), real)["status"], "BUILT")
+            self.assertEqual(B.build(smp, work, B.Recipe(entry_version=1), real)["status"], "BUILT")
             line, row = ST.write_build(store, work, LIBRARY, rank=0, station=REC)
             self.assertTrue(line.startswith("ENTRY STORED"), line)
             ST.publish_batch(store, [row], index_writer)

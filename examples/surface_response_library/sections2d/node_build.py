@@ -25,7 +25,9 @@ did not run: the cause LAUNCH; nothing stored; the harness makes it again). A bu
 (an exception) is REFUSED-INPUT (BUILD-ERROR: ...), its work kept, never stored.
 
 usage: python -m sections2d.node_build ROW.json --store S --work W --launcher L --palace P
-       --image NAME:SHA256 --np 4 [--palace-lib DIR] [--timeout S]
+       --image NAME:SHA256 --np 4 [--palace-lib DIR] [--timeout S] [--entry-version 1|2]
+(the entry version: default devcut.recipe.ENTRY_VERSION, 2; a row whose entry column names the other version is
+REFUSED-INPUT (ENTRY-VERSION: ..), P10BC-R142)
 """
 
 import argparse
@@ -34,6 +36,8 @@ import json
 import os
 import shutil
 import traceback
+
+from devcut import recipe as DR
 
 from . import axisym as AX
 from . import build as B
@@ -62,6 +66,11 @@ def read_row(path, lib):
     smp = S.read(json.loads(data))
     if hashlib.sha256(data).hexdigest() != row["smp_sha256"] or S.sha(smp) != row["smp_sha256"]:
         raise RowRefused("SMP: %s does not hold smp_sha256 %s" % (smp_path, row["smp_sha256"]))
+    named = row["entry"].split("/")[2:3]   # P10BC-R142: the version the list was made for, against this command's
+    listed = {ST.RECIPE_VERSION: 1, ST.RECIPE_VERSION_V2: 2}.get(named[0] if named else None)
+    if listed is not None and listed != lib.entry_version:
+        raise RowRefused("ENTRY-VERSION: the list's entry %s is a version-%d entry; this command builds version %d "
+                         "(--entry-version)" % (row["entry"], listed, lib.entry_version))
     try:
         station = dict(source=row["station_source"], substrate_side=int(row["substrate_side"]))
         station.update(K=int(row["K_record"]), K_cause=row["K_cause"], K_grow=float(row["K_grow"]))
@@ -90,9 +99,9 @@ def claim_refused(store, smp, lib):
     return "ENTRY REFUSED-EXISTS - - (CLAIM: %s %s)" % (S.sha(smp), who)
 
 
-def node_build(row_json, store, work, palace):
-    """claim -> build -> write_build -> release. Returns the last line."""
-    lib = BL.library()
+def node_build(row_json, store, work, palace, entry_version=None):
+    """claim -> build -> write_build -> release (ENTRY_VERSION: buildlist.library's). Returns the last line."""
+    lib = BL.library(entry_version)
     try:
         row, smp, station = read_row(row_json, lib)
     except (OSError, ValueError) as err:
@@ -135,13 +144,15 @@ def main(argv=None):
     ap.add_argument("--np", type=int, default=4)
     ap.add_argument("--palace-lib", default=None, help="put first on LD_LIBRARY_PATH (a bundled binary)")
     ap.add_argument("--timeout", type=float, default=3600.0, help="the time cap of one run, s (LIMIT)")
+    ap.add_argument("--entry-version", type=int, choices=(1, 2), default=DR.ENTRY_VERSION,
+                    help="the entry version built (default the recipe's, P10BC-R142); the row's entry must name it")
     a = ap.parse_args(argv)
     for k in [k for k in os.environ if k.startswith("PBS_")]:  # B7: as paladin does before its mpirun
         del os.environ[k]
     try:
         B.image_stamp(a.image)
         palace = B.Palace(a.palace, tuple(a.launcher.split()), a.palace_lib, a.np, a.timeout, a.image)
-        line = node_build(a.row_json, a.store, os.path.abspath(a.work), palace)
+        line = node_build(a.row_json, a.store, os.path.abspath(a.work), palace, a.entry_version)
     except ValueError as err:
         line = "ENTRY REFUSED-INPUT - - (%s)" % err
     print(line, flush=True)

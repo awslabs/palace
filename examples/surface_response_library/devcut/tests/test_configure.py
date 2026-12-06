@@ -131,7 +131,7 @@ class TestCellKey(unittest.TestCase):   # page 7e's F8; the ecell CONTRACT s4; P
             self.assertEqual(bl.cell_keyed([("thick-r", "half")], 2), ["thick-r"])
         with mock.patch.object(recipe, "CELL_KEY_LEVELS", "some"), self.assertRaises(bl.StepRefused):
             bl.cell_keyed(legs, 2)
-        self.assertEqual((recipe.ENTRY_VERSION, recipe.CELL_KEY_LEVELS, recipe.CELL_GROUP), (1, "all", 1))
+        self.assertEqual((recipe.ENTRY_VERSION, recipe.CELL_KEY_LEVELS, recipe.CELL_GROUP), (2, "all", 1))  # P10BC-R142
 
 
 def shifted(dy):

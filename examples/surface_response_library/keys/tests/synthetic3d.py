@@ -105,10 +105,11 @@ def tiers(problems, n=None):
     return t
 
 
-def write_store(root, entries, t_R=0.02):
+def write_store(root, entries, t_R=0.02, entry_version=1):
     """A synthetic store: process-library.json (the page's I3: the fields read_store reads)
     and per entry (P, rank, state, served[, recipe version]) an entry.json holding its
-    'problem' record and, NOT-BUILT, its not_built cause (MESH-GATE)."""
+    'problem' record and, NOT-BUILT, its not_built cause (MESH-GATE); ENTRY_VERSION 1: no
+    entry_version field (the entries before page 7e); 2: the field, the box, the one count."""
     rows = []
     for P, rank, state, served, *recipe in entries:
         key = P3.key_digest(P)
@@ -116,7 +117,11 @@ def write_store(root, entries, t_R=0.02):
         os.makedirs(os.path.join(root, name), exist_ok=True)
         path = os.path.join(root, name, "entry.json")
         nb = dict(cause="MESH-GATE") if state == "NOT-BUILT" else None
-        P3.write_json(path, dict(problem=P3.problem_record(P), not_built=nb))
+        if entry_version == 1:
+            ent = dict(problem=P3.problem_record(P, 1), not_built=nb)
+        else:
+            ent = dict(entry_version=2, not_built=nb, problem=dict(P3.problem_record(P, 2), K=160, K_cause="ONE-COUNT"))
+        P3.write_json(path, ent)
         with open(path, "rb") as f:
             sha = hashlib.sha256(f.read()).hexdigest()
         rows.append(

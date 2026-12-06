@@ -186,7 +186,7 @@ class TheConfigure(unittest.TestCase):
     def test_a_second_build_gets_the_order_legs_and_its_stored_levels_alone_carry_the_key(self):
         got = {}
 
-        def write_legs(mdir, dr, legs, run_, out, R, *a, cell_legs=()):
+        def write_legs(mdir, dr, legs, run_, out, R, *a, cell_legs=(), solver=None):
             got[os.path.basename(os.path.dirname(mdir))] = ([x[0] for x in legs], sorted(cell_legs))
             return {}
         with tempfile.TemporaryDirectory() as tmp:

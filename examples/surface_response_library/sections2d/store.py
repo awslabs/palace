@@ -65,7 +65,6 @@ from . import smp as S
 from . import stations as STN
 
 PAGE_SHA256 = "1a66a769baff782d00dcf16645ed09d6b9f909a3b549e58900e23a8d1fe950dd"  # 7f
-ENTRY_VERSION = 1
 RECIPE_VERSION = "p10a-2.1.0"  # F6: moves with F4 (the check drives, QC, QX and C); 2.1.0: the one mode count (P10BC-R85 (3))
 RECIPE_VERSION_V2 = "p10a-2.2.0"  # I1: a version-2 section (2.1.0 + the thick legs' CellMatrix key and F8's arrays)
 TYPES = ("SA", "MS", "MA")
