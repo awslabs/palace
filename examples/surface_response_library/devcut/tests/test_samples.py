@@ -75,6 +75,23 @@ class Draw(unittest.TestCase):
         picked, _ = buildlist.check_sample([(m["label"], m["kind"]) for m in ms])
         self.assertEqual({m["rank"] for m in ms if m["check"]}, picked)   # the plan's rows by rank, as main's rule
 
+    def test_a_model_its_cut_refuses_keeps_its_place_a_sampled_one_is_never_replaced(self):
+        """R155 (2): every row of the plan is in the draw; one whose cut refuses (NOT-BUILT to come) keeps its words."""
+        def drawn(refused):
+            facts = {"r%05d" % k: ({"cut": "CONDUCTORS", "class": False, "gap_um": None} if k in refused else
+                                   {"cut": "OK", "class": k % 5 == 0, "gap_um": 0.2}) for k in range(80)}
+            with tempfile.TemporaryDirectory() as t, mock.patch.object(samples.localdev, "Device", lambda p: p), \
+                    mock.patch("devcut.build_library.read_problem", lambda p: {"page_kind": "window-plain"}), \
+                    mock.patch.object(samples, "cut_facts", lambda d, P, tmp, name: facts[name]):
+                D = plan_dir(os.path.join(t, "p"), ["window-plain"] * 80)
+                return [(m["rank"], m["check"], m["count"]) for m in samples.make(D, [(None, device(
+                    os.path.join(t, "d.npz"), "a" * 64))])["models"]]
+        base = drawn(set())
+        picked = [k for k, c, _ in base if c and k % 5]
+        got = drawn(set(picked[:3]))
+        self.assertEqual([(k, c) for k, c, _ in got], [(k, c) for k, c, _ in base])   # the check sample: the same models
+        self.assertEqual(sum(c for _, c, _ in got), 32)
+
 
 class File(unittest.TestCase):
     def setUp(self):
