@@ -124,6 +124,17 @@ class EqualityTest(unittest.TestCase):
         self.assertEqual((got["verdict"], got["failures"]),
                          ("DIFFERENT", ["mesh_sha256: the legs' meshes differ on one platform"]))
 
+    def test_host_mesh_needs_the_build_record_in_both_entries(self):  # P10BC-R165 (3) m6
+        """an entry without records/build.json.gz holds no leg's element count: no leg reads moved, the bars judge."""
+        linux = "Linux-0.0-planted-aarch64-with-glibc0.0"
+        other = self.retriangle(self.other(platform=linux, mesh=True, Z=1e-7))
+        self.assertEqual(EQ.compare(self.entry, other)["verdict"], "HOST-MESH")
+        os.remove(os.path.join(other, "records", "build.json.gz"))
+        self.assertIsNone(EQ.leg_triangles(other))
+        for pair in ((self.entry, other), (other, self.entry)):
+            got = EQ.compare(*pair)
+            self.assertEqual((got["verdict"], got["failures"], "host_mesh" in got), ("DIFFERENT", ["Z: below 8 digits"], False))
+
     def test_an_array_with_no_bar_reads_different_by_its_name_never_raises(self):  # review MINOR-5
         pair = [self.other(), self.other(platform="Linux-0.0-planted-aarch64-with-glibc0.0")]
         for d in pair:

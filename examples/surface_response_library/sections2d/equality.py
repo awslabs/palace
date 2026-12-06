@@ -53,11 +53,11 @@ def host_of(e):
 
 
 def leg_triangles(d):
-    """{leg tag: its mesh's triangles} of the stored build's last attempt (the entry's records/build.json.gz), {} where the
-    entry holds no such record."""
+    """{leg tag: its mesh's triangles} of the stored build's last attempt (the entry's records/build.json.gz), None where the
+    entry holds no such record (P10BC-R165 (3) m6: then no leg reads moved)."""
     p = os.path.join(d, "records", "build.json.gz")
     if not os.path.isfile(p):
-        return {}
+        return None
     with gzip.open(p) as f:
         att = (json.load(f).get("attempts") or [{}])[-1]
     return {str(lg.get("tag")): lg.get("triangles") for lg in att.get("legs") or []}
@@ -118,7 +118,8 @@ def compare(entry_a, entry_b):
         if not ok:
             fails.append("%s: %s" % (name, "not bit for bit" if bar is None else "below %d digits" % bar))
     tri = [leg_triangles(d) for d in (entry_a, entry_b)] if hosts[0][0] != hosts[1][0] and not key_fails else [{}, {}]
-    moved = sorted(k for k in set(tri[0]) | set(tri[1]) if tri[0].get(k) != tri[1].get(k))   # P10BC-R164 (b), R161 (3)
+    moved = [] if None in tri else sorted(k for k in set(tri[0]) | set(tri[1]) if tri[0].get(k) != tri[1].get(k))   # R164 (b);
+    # R165 (3) m6: a leg reads moved only where both entries hold the build record
     if moved:                              # two platforms, a leg of another element count: the host's, never the build's
         return dict(verdict="HOST-MESH", read=read, hosts=[list(h) for h in hosts], failures=[], host_mesh=moved,
                     information=fails, digits=found)
