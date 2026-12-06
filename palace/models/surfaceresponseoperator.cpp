@@ -15006,7 +15006,8 @@ BuildAutomaticResponseData3D(const IoData &iodata, const mfem::ParMesh &mesh,
   const double coordinate_scale = iodata.units.GetMeshLengthRelativeScale();
   // Identification v2's library seam (rulings P6-R47 Q2, P6-R101 Q1): a Version-4 library
   // takes the v2 route: its stages, the preflight and the lookup of its owners at the seam;
-  // none of today's matching runs and nothing is applied (a full run stops by name there).
+  // none of today's matching runs and nothing is applied (a full run stops by name there;
+  // a preflight notes one whole-run census refusal, P6-R107 F1).
   if (identv2::RouteLibrary(request) == identv2::LibraryRoute::kVersion4)
   {
     const identv2::Version4Run v4{std::filesystem::path(request.library).parent_path(),
@@ -15014,6 +15015,10 @@ BuildAutomaticResponseData3D(const IoData &iodata, const mfem::ParMesh &mesh,
                                           : identv2::StoreRunKind::kElectrostatic};
     identv2::RouteIdentification(request, iodata, mesh,
                                  identv2::Version4Process(request, coordinate_scale), &v4);
+    if (requirements)
+    {
+      requirements->NoteCensusRefusal(std::string(identv2::kVersion4NotAppliedCensus));
+    }
     ResponseCorrectionData empty;
     empty.unmatched_policy = request.unmatched_policy;
     return empty;

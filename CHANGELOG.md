@@ -657,7 +657,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     and printed), the store is read once on the root and the lookup's answers are broadcast
     to every rank, and the hand-over is dumped in the pass's `handover/` with the owner rows
     and each candidate's owned stretch in its build frame. NOTHING IS APPLIED: a PreflightOnly
-    run ends normally; any other run stops by name after the dump (that stop leaves with
+    run ends as one on a Version-3 library of no model does (its census not evaluated, by one
+    named whole-run refusal; the same exit status under either GeometryFailurePolicy: ruling
+    P6-R107); any other run stops by name after the dump (that stop leaves with
     package P7's wiring of the application). The stations are not looked up yet.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs

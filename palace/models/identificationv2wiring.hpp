@@ -169,6 +169,14 @@ inline constexpr std::string_view kVersion4NotAppliedStop =
     "named stop of version 2 ends the run. A PreflightOnly run reads the same library and "
     "ends normally.";
 
+// THE ONE WHOLE-RUN RECORD OF A PreflightOnly RUN ON A VERSION-4 LIBRARY (P6-R107 F1): the
+// census refusal its preflight notes, of the class a Version-3 library of no model notes
+// ("the process library has no model"): the census is not evaluated and the run ends with
+// the exit status that one has under either GeometryFailurePolicy.
+inline constexpr std::string_view kVersion4NotAppliedCensus =
+    "identification v2 looked up the owners in the Version-4 library; the application of "
+    "its stored models is not wired (package P7)";
+
 }  // namespace palace::identv2
 
 #endif  // PALACE_MODELS_IDENTIFICATION_V2_WIRING_HPP
