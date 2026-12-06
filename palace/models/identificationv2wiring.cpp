@@ -63,28 +63,6 @@ std::int32_t LayerOfZ(const std::vector<double> &layer_z, double z)
   return -1;
 }
 
-// The length an owner holds (pm): its spans on P1's kept arclength (a whole loop its
-// chain's length; a span across a loop's start L - xi0 + xi1), times the mesh unit in um;
-// rint, formed in double and tested against its type.
-std::int64_t OwnedLengthPm(const split::OwnerList &list, std::size_t row,
-                           std::span<const owners::KeptChain> chains, double to_um)
-{
-  const bool whole = (list.flags.at(row) & split::kOwnerWholeLoop) != 0;
-  double length = 0.0;
-  for (auto k = list.span_off.at(row); k < list.span_off.at(row + 1); k++)
-  {
-    const auto &chain = chains[static_cast<std::size_t>(list.span_chain.at(k))];
-    const double xi0 = list.span_xi0.at(k), xi1 = list.span_xi1.at(k);
-    length += whole ? chain.length : (xi0 <= xi1 ? xi1 - xi0 : chain.length - xi0 + xi1);
-  }
-  const double pm = std::rint(length * to_um * 1e6);
-  if (!(pm >= 0.0 && pm < 0x1p62))
-  {
-    throw std::logic_error("the wiring: an owned length outside an int64 of pm");
-  }
-  return static_cast<std::int64_t>(pm);
-}
-
 }  // namespace
 
 LibraryProcess ProcessOfStoreIndex(const nlohmann::json &index, double length_scale)
@@ -196,6 +174,11 @@ HandedOwners HandedOwnersOf(const SplitStageInput &split_input,
   const split::OwnerList &list = split.owners.list;
   const SplitStageInput &sp = split_input;
   const std::size_t n = list.tier.size();
+  std::vector<double> chain_length;  // the one owned length's input (OwnedLengthPm)
+  for (const owners::KeptChain &c : chains)
+  {
+    chain_length.push_back(c.length);
+  }
   if (preflight.owner_fate.size() != n)
   {
     throw std::logic_error("the wiring: the preflight's fates are not one an owner row");
@@ -289,11 +272,11 @@ HandedOwners HandedOwnersOf(const SplitStageInput &split_input,
         o.problem = p.problem;
         o.box = true;  // a1's K record holds the member's own builder's box
         o.substrate_side = p.side;
-        S = p.S_um;
+        S = p.owned_um;  // the owned stretch: a corner's turn run (P6-R117)
         h.formed++;
       }
     }
-    o.length_pm = OwnedLengthPm(list, row, chains, sp.to_um);
+    o.length_pm = OwnedLengthPm(list, row, chain_length, sp.to_um);
     for (auto k = list.span_off[row]; k < list.span_off[row + 1]; k++)
     {
       h.spans.span_chain.push_back(list.span_chain.at(k));

@@ -226,30 +226,61 @@ TEST_CASE(
   CHECK((both.side == 0 && both.below == 1 && both.above == 1));
 }
 
-TEST_CASE("IdentificationV2 preflight THE WEIGHT: the owned length in integer pm, the mesh "
-          "unit applied (P6-R96 Q3)",
+TEST_CASE("IdentificationV2 preflight THE OWNED LENGTH AND STRETCH: one function of the "
+          "owner's spans for both families; a corner owns its turn run, shorter than its "
+          "cut's S (P6-R96 Q3, P6-R117)",
           "[identificationv2][Serial]")
 {
+  // P1's kept chains: 0 open (0,0) (4,0) (4,4) (8,4), s 0 4 8 12; 1 a loop, the square of
+  // side 2 from (0,0), s 0 2 4 6 8 (its length last). A mesh in mm: to_um 1e3.
+  std::vector<KeptPolyline> kept(2);
+  kept[0].x = {{0.0, 0.0, 0.0}, {4.0, 0.0, 0.0}, {4.0, 4.0, 0.0}, {8.0, 4.0, 0.0}};
+  kept[0].s = {0.0, 4.0, 8.0, 12.0};
+  kept[1].loop = true;
+  kept[1].x = {{0.0, 0.0, 0.0}, {2.0, 0.0, 0.0}, {2.0, 2.0, 0.0}, {0.0, 2.0, 0.0}};
+  kept[1].s = {0.0, 2.0, 4.0, 6.0, 8.0};
+  const std::vector<double> L = {12.0, 8.0};
+  // Rows: 0 a corner's turn run [2, 6] on chain 0; 1 a span across the loop's start [7, 1];
+  // 2 the whole loop; 3 two spans [0, 2] and [10, 12]; 4 a WHOLE_LOOP row of two spans, [2,
+  // 6] on chain 0 and the loop by P5's equal ends (P4-R43 (2): only the latter is whole).
+  split::OwnerList list;
+  list.flags = {0, 0, split::kOwnerWholeLoop, 0, split::kOwnerWholeLoop};
+  list.span_off = {0, 1, 2, 3, 5, 7};
+  list.span_chain = {0, 1, 1, 0, 0, 0, 1};
+  list.span_xi0 = {2.0, 7.0, 0.0, 0.0, 10.0, 2.0, 0.0};
+  list.span_xi1 = {6.0, 1.0, 8.0, 2.0, 12.0, 6.0, 0.0};
+  CHECK(OwnedLengthPm(list, 0, L, 1e3) == 4000000000);
+  CHECK(OwnedLengthPm(list, 1, L, 1e3) == 2000000000);
+  CHECK(OwnedLengthPm(list, 2, L, 1e3) == 8000000000);
+  CHECK(OwnedLengthPm(list, 3, L, 1e3) == 4000000000);
+  CHECK(OwnedLengthPm(list, 4, L, 1e3) == 12000000000);
+  using Poly = std::vector<std::array<double, 2>>;
+  CHECK(OwnedPolylinesUm(list, 0, kept, 1e3) ==
+        std::vector<Poly>{{{2e3, 0.0}, {4e3, 0.0}, {4e3, 2e3}}});
+  CHECK(OwnedPolylinesUm(list, 1, kept, 1e3) ==
+        std::vector<Poly>{{{0.0, 1e3}, {0.0, 0.0}, {1e3, 0.0}}});
+  CHECK(OwnedPolylinesUm(list, 2, kept, 1e3) ==
+        std::vector<Poly>{{{0.0, 0.0}, {2e3, 0.0}, {2e3, 2e3}, {0.0, 2e3}, {0.0, 0.0}}});
+  CHECK(OwnedPolylinesUm(list, 3, kept, 1e3) ==
+        std::vector<Poly>{{{0.0, 0.0}, {2e3, 0.0}}, {{6e3, 4e3}, {8e3, 4e3}}});
+  CHECK(OwnedPolylinesUm(list, 4, kept, 1e3) ==
+        std::vector<Poly>{{{2e3, 0.0}, {4e3, 0.0}, {4e3, 2e3}},
+                          {{0.0, 0.0}, {2e3, 0.0}, {2e3, 2e3}, {0.0, 2e3}, {0.0, 0.0}}});
+  // The corner of row 0: its cut's S is the whole chain (its class arms), 12 mm long; its
+  // weight is its spans' 4 mm (row 0 above), and its S stays the cut's (d_S).
   split::CutProblem cp;
-  cp.to_um = 1e3;  // a mesh in mm: S of 5 um and 1.5 um, a repeated node adds nothing
-  cp.S = {{{0.0, 0.0}, {3e-3, 4e-3}, {3e-3, 4e-3}}, {{1.0, 1.0}, {1.0, 1.0 + 1.5e-3}}};
+  cp.to_um = 1e3;
+  cp.S = {{{0.0, 0.0}, {4.0, 0.0}, {4.0, 4.0}, {8.0, 4.0}}};
   cp.z0 = 2e-3;
   PreflightProblem p;
   PreflightDeviceSide(cp, 1.0, p);
-  CHECK(p.weight_pm == 6500000);
-  CHECK((p.z0_um == 2.0 && std::isnan(p.zf_um)));
-  REQUIRE(p.S_um.size() == 2);
-  CHECK((p.S_um[0].size() == 3 && p.S_um[1].size() == 2 && p.ab_um.empty()));
-  // Below half a pm the weight is 1, never 0; at 2^62 pm or beyond, a named error.
-  cp.to_um = 1.0;
-  cp.S = {{{0.0, 0.0}, {1e-13, 0.0}}};
-  PreflightDeviceSide(cp, 1.0, p = PreflightProblem{});
-  CHECK(p.weight_pm == 1);
-  cp.S = {{{0.0, 0.0}, {5e12, 0.0}}};
-  CHECK_THROWS_AS(PreflightDeviceSide(cp, 1.0, p = PreflightProblem{}), std::logic_error);
-  cp.S = {{{0.0, 0.0}, {4e12, 0.0}}};
-  PreflightDeviceSide(cp, 1.0, p = PreflightProblem{});
-  CHECK(p.weight_pm == 4000000000000000000);
+  CHECK(p.weight_pm == 0);  // the stage sets it from the spans, never from S
+  REQUIRE(p.S_um.size() == 1);
+  CHECK(p.S_um[0].size() == 4);
+  CHECK((p.z0_um == 2.0 && std::isnan(p.zf_um) && p.ab_um.empty()));
+  // Beyond an int64 of pm: a named error, never a wrapped count.
+  list.span_xi1[0] = 5e12;
+  CHECK_THROWS_AS(OwnedLengthPm(list, 0, L, 1.0), std::logic_error);
 }
 
 TEST_CASE("IdentificationV2 preflight A CORNER's KIND by its sub-clusters (base 13's "

@@ -14,6 +14,7 @@
 #include <string_view>
 #include <vector>
 #include "models/identificationv2geometry.hpp"
+#include "models/identificationv2items.hpp"
 #include "models/identificationv2keys.hpp"
 #include "models/identificationv2problems.hpp"
 #include "models/identificationv2split.hpp"
@@ -80,10 +81,12 @@ std::vector<SheetFace> FacesInCut(const split::CutProblem &cp, std::int32_t laye
 int CornerKindOf(const std::vector<SubCluster> &subs);
 
 // ONE FORMED PROBLEM as the file holds it (P6p CONTRACT 2): the owner (its OwnerList row),
-// the family (0 corner, 1 window: problem3d.py's FAMILIES), the weight (the owned length,
-// S's, in integer pm, at least 1: ruling P6-R96 Q3), the own layer and its LOCAL side
-// (P6-R82), z0 / zf in um (NaN: no facing sheet), a1's problem with its K record, and the
-// device side in um: S (= the owned stretch) and the kept pieces' A then B.
+// the family (0 corner, 1 window: problem3d.py's FAMILIES), the weight (THE OWNED LENGTH in
+// integer pm, at least 1, by OwnedLengthPm for both families: rulings P6-R96 Q3, P6-R117),
+// the own layer and its LOCAL side (P6-R82), z0 / zf in um (NaN: no facing sheet), a1's
+// problem with its K record, and the device side in um: S (the cut's stretch, a corner's
+// class arms included: d_S), THE OWNED STRETCH (o_*: a window's S; a corner's turn run, its
+// spans' polylines, P6-R117) and the kept pieces' A then B.
 struct PreflightProblem
 {
   std::int64_t owner = -1;
@@ -93,9 +96,25 @@ struct PreflightProblem
   int side = 0;
   double z0_um = 0.0, zf_um = 0.0;
   Problem3D problem;
-  std::vector<std::vector<std::array<double, 2>>> S_um;
+  std::vector<std::vector<std::array<double, 2>>> S_um, owned_um;
   std::vector<std::array<double, 4>> ab_um;
 };
+
+// THE OWNED LENGTH (rulings P6-R96 Q3, P6-R117; one function for the preflight's weight and
+// the hand-over's length): the owner's spans on P1's kept arclength (a whole-loop span, by
+// P4-R43 (2)'s reading of a WHOLE_LOOP row, its chain's length chain_length[c]; a span
+// across a loop's start L - xi0 + xi1) times the mesh unit in um, in pm; rint, formed in
+// double; std::logic_error beyond an int64.
+std::int64_t OwnedLengthPm(const split::OwnerList &list, std::size_t row,
+                           std::span<const double> chain_length, double to_um);
+
+// THE OWNED STRETCH of a corner (ruling P6-R117): per span its kept polyline from xi0 to
+// xi1 in the walk's direction (the metal on its left), its ends interpolated on their kept
+// pieces, across a loop's start through node 0, a whole-loop span (P4-R43 (2)) closed at
+// node 0; x, y in um.
+std::vector<std::vector<std::array<double, 2>>>
+OwnedPolylinesUm(const split::OwnerList &list, std::size_t row,
+                 std::span<const KeptPolyline> kept, double to_um);
 
 // What the stage counts (its line): a1's OwnerCounts (by OwnerOutcome, OPEN-FACE beside);
 // the corner problems of no owner (a P3 member without a T2 row) and of no sub-cluster;
@@ -152,8 +171,8 @@ struct PreflightStageResult
 };
 void RunPreflightStage(const PreflightStageInput &in, PreflightStageResult &out);
 // A formed problem's device side in um (P6-R96 Q3): S as handed (x to_um), the kept pieces'
-// ends, z0 and zf, and the weight, S's length in integer pm (rint, at least 1; a length of
-// 2^62 pm or more throws std::logic_error).
+// ends, z0 and zf. The weight and the owned stretch are the owner's (OwnedLengthPm,
+// OwnedPolylinesUm: RunPreflightStage sets them, P6-R117).
 void PreflightDeviceSide(const split::CutProblem &cp, double R, PreflightProblem &p);
 
 // THE PREFLIGHT's FILES (note 11.1; P6p CONTRACT 2; problem3d.py's read_preflight):

@@ -11,6 +11,7 @@
 #include <numeric>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <fmt/format.h>
 #include <nlohmann/json.hpp>
@@ -190,32 +191,106 @@ std::int32_t LayerAt(const std::vector<double> &layer_z, double z)
 void PreflightDeviceSide(const split::CutProblem &cp, double R, PreflightProblem &p)
 {
   const double k = cp.to_um;
-  double length_um = 0.0;
   for (const auto &P : cp.S)
   {
     p.S_um.emplace_back();
     for (std::size_t i = 0; i < P.size(); i++)
     {
       p.S_um.back().push_back({P[i][0] * k, P[i][1] * k});
-      if (i > 0)
-      {
-        const double dx = P[i][0] - P[i - 1][0], dy = P[i][1] - P[i - 1][1];
-        length_um += std::sqrt(dx * dx + dy * dy) * k;
-      }
     }
   }
   for (const std::size_t j : KeptPieces(cp, R))
   {
     p.ab_um.push_back({cp.A[j][0] * k, cp.A[j][1] * k, cp.B[j][0] * k, cp.B[j][1] * k});
   }
-  const double pm = std::round(length_um * 1e6);
-  if (!(pm < 0x1p62))
-  {
-    throw std::logic_error("the preflight: an owned length beyond an int64 of pm");
-  }
-  p.weight_pm = std::max<std::int64_t>(1, static_cast<std::int64_t>(pm));
   p.z0_um = cp.z0 * k;
   p.zf_um = cp.zf * k;
+}
+
+namespace
+{
+
+// A span of an owner row is its whole loop (ruling P4-R43 (2), the owner cells' WholeSpan):
+// its row is WHOLE_LOOP (P5 sets it when any span is whole) and its ends are equal, or it
+// is the row's one span.
+bool WholeSpanOf(const split::OwnerList &list, std::size_t row, std::int64_t k)
+{
+  return (list.flags.at(row) & split::kOwnerWholeLoop) != 0 &&
+         (list.span_xi0.at(k) == list.span_xi1.at(k) ||
+          list.span_off.at(row + 1) - list.span_off.at(row) == 1);
+}
+
+}  // namespace
+
+std::int64_t OwnedLengthPm(const split::OwnerList &list, std::size_t row,
+                           std::span<const double> chain_length, double to_um)
+{
+  double length = 0.0;
+  for (auto k = list.span_off.at(row); k < list.span_off.at(row + 1); k++)
+  {
+    const double L = chain_length[static_cast<std::size_t>(list.span_chain.at(k))];
+    const double xi0 = list.span_xi0.at(k), xi1 = list.span_xi1.at(k);
+    length += WholeSpanOf(list, row, k) ? L : (xi0 <= xi1 ? xi1 - xi0 : L - xi0 + xi1);
+  }
+  const double pm = std::rint(length * to_um * 1e6);
+  if (!(pm >= 0.0 && pm < 0x1p62))
+  {
+    throw std::logic_error("an owned length outside an int64 of pm");
+  }
+  return static_cast<std::int64_t>(pm);
+}
+
+std::vector<std::vector<std::array<double, 2>>>
+OwnedPolylinesUm(const split::OwnerList &list, std::size_t row,
+                 std::span<const KeptPolyline> kept, double to_um)
+{
+  std::vector<std::vector<std::array<double, 2>>> out;
+  for (auto k = list.span_off.at(row); k < list.span_off.at(row + 1); k++)
+  {
+    const KeptPolyline &c = kept[static_cast<std::size_t>(list.span_chain.at(k))];
+    const std::size_t n = c.x.size(), m = c.s.size();  // m = n + 1 on a loop: s[n] = L
+    const auto node = [&](std::size_t i) -> std::array<double, 2>
+    { return {c.x[i % n][0] * to_um, c.x[i % n][1] * to_um}; };
+    const auto at = [&](double xi) -> std::array<double, 2>  // on its piece [s_i, s_i+1]
+    {
+      const auto up = std::upper_bound(c.s.begin(), c.s.end(), xi) - c.s.begin();
+      const auto i = std::clamp<std::size_t>(static_cast<std::size_t>(up), 1, m - 1) - 1;
+      const double d = c.s[i + 1] - c.s[i], f = d > 0.0 ? (xi - c.s[i]) / d : 0.0;
+      const auto a = node(i), b = node(i + 1);
+      return {a[0] + f * (b[0] - a[0]), a[1] + f * (b[1] - a[1])};
+    };
+    std::vector<std::array<double, 2>> poly;
+    const auto run = [&](double a, double b, bool first)  // the nodes strictly inside
+    {
+      if (first)
+      {
+        poly.push_back(at(a));
+      }
+      for (std::size_t i = 0; i < m; i++)
+      {
+        if (a < c.s[i] && c.s[i] < b)
+        {
+          poly.push_back(node(i));
+        }
+      }
+      poly.push_back(at(b));
+    };
+    const double L = c.s.back(), xi0 = list.span_xi0.at(k), xi1 = list.span_xi1.at(k);
+    if (WholeSpanOf(list, row, k))
+    {
+      run(0.0, L, true);
+    }
+    else if (xi0 <= xi1)
+    {
+      run(xi0, xi1, true);
+    }
+    else
+    {
+      run(xi0, L, true), run(0.0, xi1, false);  // across the loop's start, through node 0
+    }
+    out.push_back(std::move(poly));
+  }
+  return out;
 }
 
 namespace
@@ -314,6 +389,11 @@ void RunPreflightStage(const PreflightStageInput &in, PreflightStageResult &out)
   const split::MetalInBoxFunction metal = [&](const split::MetalInBoxQuery &q)
   { return SplitMetalInBox(in.device->index, kept, q); };
   const double r_cut = split::kModelCutR * in.R;
+  std::vector<double> chain_length;  // P1's kept chains (a loop's s holds its length last)
+  for (const KeptPolyline &c : in.device->kept)
+  {
+    chain_length.push_back(c.s.empty() ? 0.0 : c.s.back());
+  }
   std::size_t corner = 0;
   for (const split::CutProblem &cp : sr.problems)
   {
@@ -369,6 +449,14 @@ void RunPreflightStage(const PreflightStageInput &in, PreflightStageResult &out)
     p.facing_layer = facing;
     p.side = side.side;
     PreflightDeviceSide(cp, in.R, p);
+    // THE OWNED LENGTH AND STRETCH (rulings P6-R96 Q3, P6-R117): the owner's spans, by the
+    // hand-over's one function; a corner owns its turn run (its class arms are T1 homes).
+    const auto row = static_cast<std::size_t>(cp.owner);
+    p.weight_pm = std::max<std::int64_t>(
+        1, OwnedLengthPm(sr.owners.list, row, chain_length, sp.to_um));
+    p.owned_um = is_corner
+                     ? OwnedPolylinesUm(sr.owners.list, row, in.device->kept, sp.to_um)
+                     : p.S_um;
     out.counts.formed[p.family]++;
     out.problems.push_back(std::move(p));
   }
@@ -403,9 +491,9 @@ PreflightFiles(const PreflightStageResult &r, const PreflightFacts &facts,
   std::vector<std::int32_t> own, cond, oc;
   std::vector<std::int64_t> owner, weight;
   std::vector<double> profile, dz, cut, maxdepth, r_O, r_M, r_ab, s_nodes, dn, z0, zf,
-      box_M, box_O, box, box_w, d_ab, S_nodes;
+      box_M, box_O, box, box_w, d_ab, S_nodes, o_nodes;
   std::vector<std::size_t> n_piece, n_own, n_read, r_pieces, r_polys, poly_nodes, S_polys,
-      S_nodes_n;
+      S_nodes_n, o_polys, o_nodes_n;
   for (const PreflightProblem &p : r.problems)
   {
     const Problem3D &q = p.problem;
@@ -466,6 +554,15 @@ PreflightFiles(const PreflightStageResult &r, const PreflightFacts &facts,
         S_nodes.insert(S_nodes.end(), x.begin(), x.end());
       }
     }
+    o_polys.push_back(p.owned_um.size());
+    for (const auto &P : p.owned_um)
+    {
+      o_nodes_n.push_back(P.size());
+      for (const auto &x : P)
+      {
+        o_nodes.insert(o_nodes.end(), x.begin(), x.end());
+      }
+    }
   }
   if (sheet.size() > 127)
   {
@@ -510,13 +607,15 @@ PreflightFiles(const PreflightStageResult &r, const PreflightFacts &facts,
   z["p_box"] = NpyOf("<f8", {n, 4}, box);
   z["p_box_w"] = NpyOf("<f8", {n}, box_w);
   z["d_ab"] = NpyOf("<f8", {d_ab.size() / 4, 4}, d_ab);
-  // S, and the owned stretch = S (P6-R96 Q3): one CSR form for both.
-  for (const char *name : {"d_S", "o"})
+  // S (the cut's stretch) and THE OWNED STRETCH (a window's S, a corner's turn run:
+  // P6-R96 Q3, P6-R117), each in one CSR form.
+  for (const auto &[prefix, polys, nodes_n, nodes] :
+       {std::tuple{std::string("d_S"), &S_polys, &S_nodes_n, &S_nodes},
+        std::tuple{std::string("o"), &o_polys, &o_nodes_n, &o_nodes}})
   {
-    const std::string prefix(name);
-    z[prefix + "_off"] = NpyOf("<i8", {n + 1}, Offsets(S_polys));
-    z[prefix + "_node_off"] = NpyOf("<i8", {S_nodes_n.size() + 1}, Offsets(S_nodes_n));
-    z[prefix + "_nodes"] = NpyOf("<f8", {S_nodes.size() / 2, 2}, S_nodes);
+    z[prefix + "_off"] = NpyOf("<i8", {n + 1}, Offsets(*polys));
+    z[prefix + "_node_off"] = NpyOf("<i8", {nodes_n->size() + 1}, Offsets(*nodes_n));
+    z[prefix + "_nodes"] = NpyOf("<f8", {nodes->size() / 2, 2}, *nodes);
   }
   z["c_off"] = NpyOf("<i8", {n + 1}, std::vector<std::int64_t>(n + 1, 0));
   z["c_rows"] = NpyOf("<f8", {0, 11}, std::vector<double>());

@@ -660,7 +660,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     members, is refused by name). With the developer switch on, the seam forms every 3D
     owner's problem after the split stage (`identv2::PreflightAtSeam`: the substrate side
     read on the own sheet's faces inside the owner's cut, by the split stage's own plan
-    distance; a corner's kind by its sub-clusters; the owned length as the weight) and
+    distance; a corner's kind by its sub-clusters; the owned length, the owner's spans, as
+    the weight of both families and a corner's turn run as its owned stretch, its class arms
+    staying in the cut's stretch: ruling P6-R117) and
     writes `<Output>/identification-v2-preflight/` (`preflight.json`, `problems3d.npz`,
     `owners.npz`, in the form `keys/problem3d.py` reads) and a station record beside the
     station file; owners left raw are counted by cause in one line. A PreflightOnly run
