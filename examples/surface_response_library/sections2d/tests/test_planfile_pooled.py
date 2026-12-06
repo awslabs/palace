@@ -26,6 +26,7 @@ from sections2d.tests.test_planfile import run, station_files
 # main 4232667a07's plan file of test_planfile.station_files (one set), sha256: one set alone is this, byte for byte
 TODAY_ONE_SET = "03730d3be474202c455fb31798cd550ce8a9119055e03b9442d101001b325320"
 A = TS.A
+MD_B = {"metal_definition": "p3b-conductors planted, set B"}  # set B's record differs: the common problem's is chip1's
 # set B: the isolated edge of set A (stretch 0, three stations: a common problem) and an edge whose facing sheet is at
 # 3.0 um, not 4.8 (stretch 1, two stations: a problem of set B alone)
 OTHER_FACING = [(-A, -2.0, 1, TS.OTHER), (0.0, 2.6, 0, TS.SAME), (4.0, A, 1, TS.OTHER)]
@@ -33,13 +34,14 @@ ROWS_B = TS.ROWS[:3] + [(1, 1, 1.0, 1.3, 0, OTHER_FACING, 3.0, [(-A, A, 1, TS.OT
                         (1, 1, 1.3, 1.5, 0, OTHER_FACING, 3.0, [(-A, A, 1, TS.OTHER)])]
 
 
-def station_set(tmp, name, rows=TS.ROWS, walls=TS.WALLS):
-    """(stations dir, record dir) of a synthetic station file of ROWS (test_stations.synth), K 160 UNDECIDED."""
+def station_set(tmp, name, rows=TS.ROWS, walls=TS.WALLS, head=TS.MD):
+    """(stations dir, record dir) of a synthetic station file of ROWS (test_stations.synth), K 160 UNDECIDED, its record's
+    header HEAD (the definition of metal)."""
     st_dir = TS.write(os.path.join(tmp, name, "st"), TS.synth(rows=rows, walls=walls))
     with open(os.path.join(st_dir, "header.json")) as f:
         n = json.load(f)["n_stations"]
     K, cause = np.full(n, 160, np.uint8), np.full(n, STN.K_CAUSES.index("UNDECIDED"), np.uint8)
-    return st_dir, TS.write_record(os.path.join(tmp, name, "rec"), st_dir, K=K, K_cause=cause)
+    return st_dir, TS.write_record(os.path.join(tmp, name, "rec"), st_dir, head=head, K=K, K_cause=cause)
 
 
 def plan(tmp, name, argv):
@@ -52,7 +54,7 @@ def plan(tmp, name, argv):
 class PooledPlan(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
-        self.a, self.b = station_set(self.tmp, "a"), station_set(self.tmp, "b", ROWS_B, {})
+        self.a, self.b = station_set(self.tmp, "a"), station_set(self.tmp, "b", ROWS_B, {}, MD_B)
         self.sets = ["--set", "chip1", *self.a, "--set", "chip2", *self.b]
 
     def tearDown(self):
@@ -86,7 +88,9 @@ class PooledPlan(unittest.TestCase):
         for s in doc["sets"]:
             self.assertEqual(sum(r["serves"].get(s["label"], 0) for r in doc["reps"]), s["weight"])
         self.assertEqual([s["label"] for s in doc["sets"]], ["chip1", "chip2"])
+        self.assertEqual(len(set(F["shas"])), len(F["shas"]))  # a common problem is one problem of the pool
         self.assertEqual((doc["problems"], doc["problems_section"]), (len(F["shas"]), len(F["shas"])))
+        self.assertEqual(doc["problems"], len(one[0] | one[1]))  # each problem here is its own model
 
     def test_labels_and_sets_are_refused_by_name(self):
         for argv, why in ((["--set", "a/b", *self.a], "LABEL: "), (["--set", "x" * 17, *self.a], "LABEL: "),
@@ -106,6 +110,11 @@ class PooledPlan(unittest.TestCase):
         rc, said = run(BL.main, self.sets[4:] + self.sets[:4] + ["--plan", pooled, "--out", out])
         self.assertEqual(rc, 0, said)
         rows = BL.read(out)
+        again = os.path.join(self.tmp, "list", "again.tsv")  # the options in the other order: the same bytes
+        self.assertEqual(run(BL.main, self.sets + ["--plan", pooled, "--out", again])[0], 0)
+        self.assertEqual(open(again, "rb").read(), open(out, "rb").read())
+        common = [r for r in rows if len(json.loads(data)["reps"][int(r["model"])]["serves"]) == 2]
+        self.assertEqual([r["metal_definition"] for r in common], [TS.MD["metal_definition"]])  # label order: chip1's
         want = sorted((x["rank"], x["sha"]) for x in doc["reps"])
         self.assertEqual([(int(r["model"]), r["smp_sha256"]) for r in rows], want)  # the plan's ranks: unique
         rc, said = run(BL.main, self.sets[:4] + ["--plan", pooled, "--out", out + "2"])  # one set of the two
