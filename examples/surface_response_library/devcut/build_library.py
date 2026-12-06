@@ -173,6 +173,39 @@ def cell_keyed(level_legs, entry_version):
     return [max(level_legs, key=lambda leg: recipe.LEVELS.get(leg[1], 1.0))[0]]   # the largest divisor of r: the finest
 
 
+def plan_row_of(problem):
+    """THE PLAN ROW of a problem file of a plan directory (keys.plan3d.write: PLAN/problems/<key>.problem.json beside
+    PLAN/build-list.tsv, whose one row naming this problem names its plan_row, as the run harness finds it), or None for a
+    problem not in a plan directory (a test's, a lane's: no build-list.tsv with the columns problem and plan_row there)."""
+    d = os.path.dirname(os.path.dirname(os.path.abspath(problem)))
+    lst = os.path.join(d, "build-list.tsv")
+    if not os.path.isfile(lst):
+        return None
+    with open(lst) as f:
+        lines = [x.rstrip("\n").split("\t") for x in f if x.strip()]
+    if not lines or not {"problem", "plan_row"} <= set(lines[0]):
+        return None
+    want = os.path.realpath(problem)
+    hit = [r for r in (dict(zip(lines[0], x)) for x in lines[1:]) if os.path.realpath(os.path.join(d, r["problem"])) == want]
+    if len(hit) != 1:
+        raise StepRefused("PLAN-ROW: %d rows of %s name the problem %s (one expected)" % (len(hit), lst, problem))
+    return entry.load(os.path.join(d, hit[0]["plan_row"]))
+
+
+def entry_version_for(a):
+    """THE ENTRY VERSION CONFIGURED (P10BC-R150; the plan owns the fact): the plan row's when the problem's plan directory
+    gives one (a version-2 row's problem holds the K record's box, keys.problem3d.problem_record), else --entry-version,
+    else the recipe's. An option the row contradicts is refused here, before any leg: K-BOX (2 asked of a version-1 row:
+    the entry step's own word) or ENTRY-VERSION (1 asked of a version-2 row: the entry step refuses it FIELD-EXTRA)."""
+    p = (plan_row_of(a.problem) or {}).get("problem")
+    listed = (2 if set(entry.entrycheck.PROBLEM_BOX) <= set(p) else 1) if isinstance(p, dict) else None
+    if listed is not None and a.entry_version not in (None, listed):
+        raise StepRefused(("K-BOX: the plan row's problem holds no K record's box: a version-2 configure reads a plan made "
+                           "with --entry-version 2" if a.entry_version == 2 else "ENTRY-VERSION: the plan row is a "
+                           "version-2 row (the K record's box): a version-1 entry refuses it FIELD-EXTRA") + " (%s)" % a.problem)
+    return listed or a.entry_version or recipe.ENTRY_VERSION
+
+
 def step_configure(a):
     """DRIVE (step 8, its first half): the drive set on the passing r mesh (devcut.drive) and the Palace configuration of
     every leg built (the r leg and each passing level), with the paths the run reads: the meshes in RUN_MESH_DIR, the
@@ -185,6 +218,7 @@ def step_configure(a):
         raise StepRefused("CHECK-SAMPLE-MESH: %s: the first build's meshes differ" % mdir)
     refuse_existing(os.path.join(mdir, "drive"), "a drive set")
     P, tag = read_problem(a.problem, a.test), b["base"]["final_tag"]
+    version = entry_version_for(a)                     # P10BC-R150: refused here, before any leg, not at the entry
     cplan = count_check_planned(a, mdir)                # P10BC-R87: read (and refused) before anything is written
     try:
         dr = drive.make(mdir, tag, P)
@@ -195,7 +229,7 @@ def step_configure(a):
     legs = [("thick-r", tag)] + [(LEG_OF_LEVEL[L["tag"]], L["tag"]) for L in b["levels"] if (L.get("gates") or {}).get("pass")]
     cs = b.get("check_sample")                           # P10BC-R104 (3): a sampled model's second build (step mesh)
     stored = [x for x in legs if not (cs and x[0] == buildlist.THIRD_LEVEL_LEG)]   # its third level a check, no stored level
-    cell_legs = cell_keyed(stored, a.entry_version)      # page 7e's F8: the corner-level legs that carry the cut-cell key
+    cell_legs = cell_keyed(stored, version)              # page 7e's F8: the corner-level legs that carry the cut-cell key
     if b.get("gap_check"):                              # NL-R13: a BUILT model of the class has passed it (build.cause)
         legs.append((GAP_CHECK_LEG, b["gap_check"]["tag"]))
     if cs:                                              # the element-order legs on level r's mesh, drive set and traces
@@ -510,8 +544,9 @@ def parser():
     sub.choices["mesh"].add_argument("--first", default=None, type=os.path.abspath, help="with --check-sample: its first build")
     sub.choices["configure"].add_argument("--run-dir", default=None, help="where the run reads traces/ and lib/")
     sub.choices["configure"].add_argument("--run-mesh-dir", default=None, help="where the run reads the thick meshes")
-    sub.choices["configure"].add_argument("--entry-version", type=int, choices=(1, 2), default=recipe.ENTRY_VERSION,
-                                          help="2: the corner-level legs carry the cut-cell key (page 7e's F8)")
+    sub.choices["configure"].add_argument("--entry-version", type=int, choices=(1, 2), default=None,
+                                          help="2: the corner-level legs carry the cut-cell key (page 7e's F8); default: the "
+                                               "plan row's version, else devcut.recipe.ENTRY_VERSION (P10BC-R142, R150)")
     sub.choices["plan"].add_argument("--form", default="NONE", help="the limit form (one level: NONE)")
     sub.choices["plan"].add_argument("--supersedes", default=None)
     sub.choices["plan"].add_argument("--node-table", default=None, type=os.path.abspath,
