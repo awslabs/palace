@@ -28,7 +28,7 @@ def meta(**kw):
         config_sha256="1" * 64,
         R_um=R_UM,
         t_R=0.02,
-        rule_version="10a",
+        rule_version="10a-19i",
         k_source="K-ON-REACH",
         profile=dict(zip(P3.PROFILE_NAMES, PS.PROFILE)),
         sheets=[dict(z=0.0, substrate_side=-1), dict(z=4.8, substrate_side=1)],

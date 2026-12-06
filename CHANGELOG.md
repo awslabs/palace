@@ -438,6 +438,17 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     surface-response keys, a boundary listed only as `Superconductor` or as a `FluxLoop`
     film is named as a sheet *Palace* applies in magnetostatic runs only, not metal in this
     run, with what to declare instead (a log line; no value, file or stop changes).
+  - IDENTIFICATION v2, THE RULE VERSION MOVES TO `"10a-19i"` (the class statement 10a under
+    round 19i's rules; rulings RV-R1, RV-R2): the product's constant with the list of the
+    rule files beside it (the version check's recorded exception is removed), the builders'
+    constants (`devcut/entry.py`, `keys/problem3d.py`; the sections' library takes
+    devcut's) and the schema page's draft 7f with its reference tool r13. A Version-4
+    library index of `"10a"` now stops a run at load (`rule version`); a stored entry
+    stamped `"10a"` under an index of `"10a-19i"` is refused `STAMP`; the builders' entry
+    steps (3D and sections) refuse by the word `RULE-VERSION` to write into a store whose
+    index carries another rule version. The test stores are re-made by their generators
+    (each with its tool's rule version moved and nothing else). No library is built yet:
+    with the switch off nothing changes.
   - IDENTIFICATION v2, PACKAGE P6, THE SHARED FIRST COMMIT S0 (in progress; rulings P6-R40,
     R41; its errata E1, E2): THE ARRAY CORE OF THE LOOKUP
     (`palace/models/identificationv2problems.hpp` / `.cpp`, standard C++ only, compiled with

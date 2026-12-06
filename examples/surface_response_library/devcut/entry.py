@@ -14,9 +14,9 @@ BOUND TO THE MODEL (P10BC-R52): each leg by the harness's inputs.json beside its
 wall_sha256, a BUILT entry by its trace manifest and the traces its stored archive re-makes.
     python -m devcut.entry --problem P --plan-row ROW.json --legs LEGS.json --basis B --target T [--test]
     -> last line 'ENTRY <STORED|NOT-BUILT|REFUSED-EXISTS|REFUSED-INPUT> <name> <npz sha256|->' (before it 'K-CHECK <word>
-    <name>' when the problem holds its K record); the page of record: draft 7e (installed after 7c3, decision 2514,
-    SCH-R50; idv2-schema SCHEMA.md sha256 177a7064ef981116...; its reference tool tools/schema2.py sha256
-    300937ee7b7ada92...); its entries stay version 1 (K 160, cause UNDECIDED) until the version-2 writer."""
+    <name>' when the problem holds its K record); the page of record: draft 7f (7e with the rule version 10a-19i, ruling
+    RV-R2; idv2-schema SCHEMA-draft7f.md sha256 1a66a769baff782d...; its reference tool tools/schema2-r13.py sha256
+    335e29dad3e05676...); its entries stay version 1 (K 160, cause UNDECIDED) until the version-2 writer."""
 import argparse
 import csv
 import gzip
@@ -34,7 +34,7 @@ from .drive import check_rows, wall_sha256
 from .recipe import (GAP_CHECK_BARS, GAP_CHECK_DIVISOR, GAP_CHECK_TAG, GAP_CHECK_WORDS, JGAP_MA_UNCERTAINTY, PROFILE_NAMES,
                      RECIPE_VERSION)
 
-METAL_LAW, CRACK_FORM, RULE_VERSION, LENGTH_UNIT = "PEC", "NONE", "10a", "um"   # what this builder builds (T1)
+METAL_LAW, CRACK_FORM, RULE_VERSION, LENGTH_UNIT = "PEC", "NONE", "10a-19i", "um"   # what this builder builds (T1)
 T_R_OF_RECORD = 0.02      # the matching tolerance (in R) of a version-1 problem, which does not carry it
 DONE = "DONE"             # the end word of a leg that completed (the job driver's S3)
 KIND_OF_V1 = {"single_vertex": "corner-single-vertex", "compound": "corner-compound", "fillet": "corner-fillet",
@@ -146,6 +146,14 @@ def matching_radius(R, what):
     if not (type(R) is float and R.hex() == MATCHING_RADIUS_UM.hex()):
         raise InputRefused("MATCHING-RADIUS: %s: R %r is not the profile's literal %r (type and bits)" % (what, R,
                                                                                                     MATCHING_RADIUS_UM))
+
+
+def rule_version(version, what):
+    """RV-R2 (b): an entry is written only into a store whose index carries the builders' RULE_VERSION (the product
+    refuses an index of another rule version at load, and an entry of another than its index's), else InputRefused
+    RULE-VERSION naming WHAT."""
+    if version != RULE_VERSION:
+        raise InputRefused("RULE-VERSION: %s: RuleVersion %r is not the builders' %r" % (what, version, RULE_VERSION))
 
 
 def test_library(target):
@@ -838,7 +846,9 @@ def write_entry(problem, plan_row, legs, basis, target, field="electrostatic", t
     writer's other printed lines ('K-CHECK <AGREE|DISAGREE> <name>')."""
     target, basis, P = os.path.abspath(target).rstrip("/"), os.path.abspath(basis), read_problem(problem, test)
     if os.path.isfile(index_path(target)):              # P10BC-R134 (3): the store's index carries the literal
-        matching_radius(load(index_path(target)).get("MatchingRadius"), "the store's index %s" % index_path(target))
+        idx = load(index_path(target))
+        matching_radius(idx.get("MatchingRadius"), "the store's index %s" % index_path(target))
+        rule_version(idx.get("RuleVersion"), "the store's index %s" % index_path(target))   # RV-R2 (b)
     if test and not P["v1"]:
         raise InputRefused("TEST: the TEST option reads version-1 problems only; %s is of the page's version 2" % problem)
     form = plan_row.get("limit_form") or "NONE"

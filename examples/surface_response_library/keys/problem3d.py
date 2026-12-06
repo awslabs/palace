@@ -44,7 +44,7 @@ K_SOURCES = ("PRODUCT", "K-ON-REACH", "ONE-COUNT", "BUILDER-BOX")
 PORT_KIND = PR.KINDS.index("window-port")  # no problem file has it (decision 2493)
 EPS_M = entrycheck.EPS_M  # a frame's canonical zero and unit (page C3, H4)
 TIE_QUANTUM_UM = 1e-6  # 6.4: the tie key's lengths in pm
-RULE_VERSION = "10a"  # the class statement of the problems (= devcut.entry.RULE_VERSION)
+RULE_VERSION = "10a-19i"  # the class statement of the problems (= devcut.entry.RULE_VERSION)
 SHA256_FORM = re.compile(r"[0-9a-f]{64}\Z")
 ONE_COUNT_K = 160  # ONE-COUNT: every record K 160, K_cause UNDECIDED (ME-R41, P6-R54)
 UNDECIDED = K_CAUSES.index("UNDECIDED")

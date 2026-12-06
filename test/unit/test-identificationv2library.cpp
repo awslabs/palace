@@ -64,7 +64,7 @@ json Version4Index()
           {"Fabrication", fab},
           {"MetalLaw", "PEC"},
           {"CrackForm", "NONE"},
-          {"RuleVersion", "10a"},
+          {"RuleVersion", "10a-19i"},
           {"LimitForm", {{"form", "NONE"}, {"exponents", nullptr}}},
           {"CurvatureTolerance", nullptr},
           {"Test", false},
@@ -175,6 +175,17 @@ TEST_CASE("IdentificationV2 library: package P6's rows of the check at load (L11
   one("MatchingTolerance", std::nextafter(0.02, 0.0), "matching tolerance");
   one("MatchingTolerance", 0.05, "matching tolerance");
   one("RuleVersion", "10b", "rule version");
+  // The rules before round 19i's (ruling RV-R1): an index of "10a" stops by name, both
+  // values in the row; the accepted index above is of "10a-19i".
+  one("RuleVersion", "10a", "rule version");
+  {
+    auto old = Version4Index();
+    old["RuleVersion"] = "10a";
+    const auto rows = rows_of(old);
+    REQUIRE(rows.size() == 1);
+    CHECK(rows[0].config_value == "the product's \"10a-19i\"");
+    CHECK(rows[0].library_value == "\"10a\" (RuleVersion)");
+  }
   one("MetalLaw", "SURFACE-IMPEDANCE", "metal law of a Version-4 library");
   one("CrackForm", "CRACKED", "metal law of a Version-4 library");
   one("CurvatureTolerance", 0.01, "curvature tolerance");
@@ -717,10 +728,10 @@ TEST_CASE(
 }
 
 // PAGE 7e's VERSION-2 BATTERY (test/identificationv2/p6store/make_store.py run with the
-// page's tool of record, tools/schema2.py r12; ruling P6-R67): the product's JSON-only word
-// on every index and build = the tool's, but for the plants only lane idv2-p7r's items can
-// see (ruling P6-R68: the cell stamp's interior, the 3D flag JUNCTION-GAP, the version-1
-// LEVELS), printed and counted.
+// page's tool, tools/schema2-r13.py = r12 with the rule version moved; rulings P6-R67,
+// RV-R2): the product's JSON-only word on every index and build = the tool's, but for the
+// plants only lane idv2-p7r's items can see (ruling P6-R68: the cell stamp's interior, the
+// 3D flag JUNCTION-GAP, the version-1 LEVELS), printed and counted.
 const fs::path kP6V2 = fs::path(PALACE_TEST_DATA_DIR) / "identificationv2" / "p6v2";
 std::string Word(const std::optional<identv2::StoreRefusal> &refusal)
 {

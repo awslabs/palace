@@ -17,6 +17,7 @@ import numpy as np
 
 from devcut import cellread
 from devcut import recipe as DR
+from devcut.entry import RULE_VERSION
 from sections2d import build as B
 from sections2d import store as ST
 from sections2d.tests.test_build import FAKE, LEVELS, chip
@@ -27,7 +28,7 @@ _spec = importlib.util.spec_from_file_location(
     "schema2_reference", os.path.join(os.path.dirname(__file__), "fixtures", "schema2_reference.py"))
 REF = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(REF)
-LIBRARY2 = ST.Library("THEORY", LEVELS, "10a", entry_version=2)
+LIBRARY2 = ST.Library("THEORY", LEVELS, RULE_VERSION, entry_version=2)
 REC2 = dict(REC, K=160, K_cause="UNDECIDED")   # the station's record at the one count (the product's cause today)
 
 

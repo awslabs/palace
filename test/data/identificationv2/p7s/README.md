@@ -34,6 +34,13 @@ then `OUT/store/**/entry.json`, `OUT/store/**/entry.npz`, `OUT/store/process-lib
 and `OUT/builder-projection*` copied here. Made 2026-12-04 with this tree's Palace (the
 lane's worktree at 867e7ffb53 plus its working files; `palace-arm64.bin` sha256 ee4b9ff9...).
 
+On 2026-12-06 the store's rule version moved from "10a" to "10a-19i" (rulings RV-R1, RV-R3)
+by one scripted step (sha256 fc49b67cba6b5e6e...): the two entries' `stamps.rule_version`,
+the index's `RuleVersion` and the index's `entry_json_sha256` that follow; no archive moved.
+THE STORE IS NOT REPRODUCIBLE BY ITS GENERATOR ON TODAY'S TREE: it was made on 2026-12-04
+from a lane worktree, and the generator today writes the recipe p10a-2.1.0 with the one mode
+count; a re-make is owed.
+
 ## Files (bytes, sha256)
 
 | file | bytes | sha256 |
@@ -41,10 +48,10 @@ lane's worktree at 867e7ffb53 plus its working files; `palace-arm64.bin` sha256 
 | builder-projection-flip.npz | 5042 | c9c31b3efae8ce9252c9cfe75aa7e365cbe9f7dbc2b43c5f4c5fa0f29c1bb385 |
 | builder-projection-strip.npz | 5042 | 889e59f0dc23922946a2410964ce36665a27f3b9c9e242942672b5b28cb5823a |
 | builder-projection.json | 777 | a6a1c654fd053a395abf5a1d87917c6701475b6542131ec696347437650db5be |
-| store/process-library.json | 1536 | 6b7a54ea5bca9c80fd68e34ed921cd41efc906c5648388e182899efb54578b4d |
-| store/sections/880997bc.../THEORY/b0001/entry.json (strip) | 11483 | 55fb630238292e157ea9edc3a4d067741de59e347eeb08cba9a336054d46b5c3 |
+| store/process-library.json | 1540 | b2efdc51006c5355ab0c80c6f0995708c868936d3da2c7ab21c55a8983332c03 |
+| store/sections/880997bc.../THEORY/b0001/entry.json (strip) | 11487 | 6b4a0055b6064da3584fcf16276a575a9a4144328c1f820f7aeeccf2a580df13 |
 | store/sections/880997bc.../THEORY/b0001/entry.npz (strip) | 422760 | 26a9a3824177005f2b17945a9ea5ed0a7c412379ceb36d18147f0d211f5e6216 |
-| store/sections/c7a6bdad.../THEORY/b0001/entry.json (flip) | 11628 | cf49bb7ffc1c01429bf2910866144aa8b4c51dd844de65d15bf770649bff1051 |
+| store/sections/c7a6bdad.../THEORY/b0001/entry.json (flip) | 11632 | d12a61cf6f6475fe61c3d4e3787535b9abd4ca6bb25d4a9f169b44772f8bcbe3 |
 | store/sections/c7a6bdad.../THEORY/b0001/entry.npz (flip) | 461968 | baaa7aab2a193f69f88abc516c5ce4916942d5fbd70afc06478d761fc95299b7 |
 
 The full keys: strip 880997bce37f0b046d83db3605295196331476043dc1ef13becfae064e2db2f6, flip

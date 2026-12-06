@@ -29,6 +29,7 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "..", "..", "examples", "surface_response_library"))
 
+from devcut.entry import RULE_VERSION  # noqa: E402  (ruling RV-R1: the builders' one rule version)
 from limit import convergence as LC  # noqa: E402
 from sections2d import build as B  # noqa: E402
 from sections2d import drive as DV  # noqa: E402
@@ -110,7 +111,7 @@ def main(argv=None):
     store = os.path.join(a.out, "store")
     os.makedirs(store)
     palace = B.Palace(a.palace, tuple(a.launcher.split()), None, a.np, 3600.0)
-    library = ST.Library("THEORY", LEVELS, "10a")
+    library = ST.Library("THEORY", LEVELS, RULE_VERSION)
     rows, names = [], {}
     for rank, (label, raw) in enumerate(sorted(PROBLEMS.items())):
         smp = S.canonical(of_record(raw))

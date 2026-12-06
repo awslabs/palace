@@ -37,10 +37,10 @@
  "MatchingRadius": 1.9,
  "MatchingTolerance": 0.02,
  "MetalLaw": "PEC",
- "RuleVersion": "10a",
+ "RuleVersion": "10a-19i",
  "Sections": [
   {
-   "entry_json_sha256": "cf49bb7ffc1c01429bf2910866144aa8b4c51dd844de65d15bf770649bff1051",
+   "entry_json_sha256": "d12a61cf6f6475fe61c3d4e3787535b9abd4ca6bb25d4a9f169b44772f8bcbe3",
    "key": "c7a6bdad56241e368c44a1a320f1f187f3e8f2126fc32f12335f34d894839ed6",
    "name": "sections/c7a6bdad56241e368c44a1a320f1f187f3e8f2126fc32f12335f34d894839ed6/p10a-2.0.0/7cddf6691501a692/THEORY/b0001",
    "rank": 0,
@@ -48,7 +48,7 @@
    "state": "BUILT"
   },
   {
-   "entry_json_sha256": "55fb630238292e157ea9edc3a4d067741de59e347eeb08cba9a336054d46b5c3",
+   "entry_json_sha256": "6b4a0055b6064da3584fcf16276a575a9a4144328c1f820f7aeeccf2a580df13",
    "key": "880997bce37f0b046d83db3605295196331476043dc1ef13becfae064e2db2f6",
    "name": "sections/880997bce37f0b046d83db3605295196331476043dc1ef13becfae064e2db2f6/p10a-2.0.0/7cddf6691501a692/THEORY/b0001",
    "rank": 1,

@@ -12,6 +12,7 @@ from unittest import mock
 
 import numpy as np
 
+from devcut.entry import RULE_VERSION
 from limit import exponents as LE
 from sections2d import build as B
 from sections2d import drive as DV
@@ -194,7 +195,7 @@ class PlantedBuildTest(unittest.TestCase):
             ("missing", ("/nonexistent/mpirun", "-n"), {}, None),
             ("before-palace", (sys.executable, "-B", FAKE), {"FAKE_PALACE_END": "launch"}, 255),
         )
-        library = ST.Library("THEORY", LEVELS, "10a")
+        library = ST.Library("THEORY", LEVELS, RULE_VERSION)
         for name, launcher, env, rc in ends:
             with self.subTest(name), tempfile.TemporaryDirectory() as tmp, mock.patch.dict(
                 os.environ, env
