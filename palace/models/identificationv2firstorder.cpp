@@ -52,13 +52,19 @@ void HatColumn(double x, bool ok, double st, double &B, double &dB)
 
 // _f_hat at one q [10ah:159-168]: the jumps of u B across the chords x F_out (the column
 // after the last 0) + |u B| of the first column x F_in, plus u |phi| dB + |phi| B du, / st.
+// Its four vectors are FHat's, made once a call (speed-up S-C, SP-R9 (2)): every entry it
+// reads is written here first but uB[M], which stays 0.0.
+struct FHatColumns
+{
+  std::vector<double> uB, FO, jumps, pos;
+};
 double FHatAt(const UnrolledNodes &un, std::span<const double> aphi,
               std::span<const double> u, std::span<const double> du,
               std::span<const double> Fi, std::span<const double> Fo, double st, double q,
-              std::size_t lo, std::size_t hi, std::size_t M)
+              std::size_t lo, std::size_t hi, std::size_t M, FHatColumns &w)
 {
   const std::size_t n = un.x.size();
-  std::vector<double> uB(M + 1, 0.0), FO(M), jumps(M), pos(M);
+  std::vector<double> &uB = w.uB, &FO = w.FO, &jumps = w.jumps, &pos = w.pos;
   std::size_t first = 0;
   for (std::size_t m = 0; m < M; m++)
   {
@@ -103,9 +109,11 @@ std::vector<double> FHat(std::span<const double> s, std::span<const double> aphi
     M = std::max(M, hi[j] > lo[j] ? hi[j] - lo[j] : 0);
   }
   std::vector<double> out(q.size(), 0.0);
+  FHatColumns w{std::vector<double>(M + 1, 0.0), std::vector<double>(M),
+                std::vector<double>(M), std::vector<double>(M)};
   for (std::size_t j = 0; j < q.size() && !x0.empty(); j++)
   {
-    out[j] = FHatAt(un, aphi, u, du, Fi, Fo, st, q[j], lo[j], hi[j], M);
+    out[j] = FHatAt(un, aphi, u, du, Fi, Fo, st, q[j], lo[j], hi[j], M, w);
   }
   return out;
 }

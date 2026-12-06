@@ -5,7 +5,9 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
+#include <cstdint>
 #include <limits>
 #include <numeric>
 #include <stdexcept>
@@ -167,9 +169,22 @@ bool AllFinite(std::span<const double> items)
   return std::all_of(items.begin(), items.end(), [](double x) { return std::isfinite(x); });
 }
 
+// Fsum's fast path (EXACT-SUM note of S-C): when every item is finite and the largest
+// exponent field of a non-zero item + the bits of the count is at most 2044, no partial of
+// the grow can overflow (each value < 1.0001 sum |x| < 2^1023): the sum is then RN(S).
+std::uint64_t ExponentField(double x)
+{
+  return (std::bit_cast<std::uint64_t>(x) >> 52) & 0x7FF;
+}
+
+bool NoOverflow(std::uint64_t emax, std::size_t n)
+{
+  return emax + static_cast<std::uint64_t>(std::bit_width(n)) <= 2044;
+}
+
 }  // namespace
 
-double Fsum(std::span<const double> items)
+double FsumPartials(std::span<const double> items)
 {
   Partials p;  // the finiteness test inside the loop (MINORS-OWED 109)
   for (std::size_t i = 0; i < items.size(); i++)
@@ -189,7 +204,30 @@ double Fsum(std::span<const double> items)
   return RoundPartials(p);
 }
 
-std::vector<double> CumsumCr(std::span<const double> items)
+double Fsum(std::span<const double> items)
+{
+  Partials p;
+  std::uint64_t emax = 0;
+  for (const double x : items)
+  {
+    const std::uint64_t e = ExponentField(x);
+    if (e == 0x7FF)
+    {
+      return FsumPartials(items);  // an item not finite: the IEEE answer as before
+    }
+    if (x != 0.0)  // a zero leaves the exact sum, so its RN, as it is
+    {
+      emax = std::max(emax, e);
+      if (!GrowPartials(p, x))
+      {
+        return FsumPartials(items);
+      }
+    }
+  }
+  return NoOverflow(emax, items.size()) ? RoundPartials(p) : FsumPartials(items);
+}
+
+std::vector<double> CumsumCrPartials(std::span<const double> items)
 {
   std::vector<double> out(items.size());
   Partials p;
@@ -204,6 +242,33 @@ std::vector<double> CumsumCr(std::span<const double> items)
     std::partial_sum(items.begin(), items.end(), out.begin());
   }
   return out;
+}
+
+std::vector<double> CumsumCr(std::span<const double> items)
+{
+  std::vector<double> out(items.size());
+  Partials p;
+  std::uint64_t emax = 0;
+  double prefix = 0.0;  // RN of the empty prefix (no partial): +0.0
+  for (std::size_t i = 0; i < items.size(); i++)
+  {
+    const std::uint64_t e = ExponentField(items[i]);
+    if (e == 0x7FF)
+    {
+      return CumsumCrPartials(items);  // an item not finite: np.cumsum as before
+    }
+    if (items[i] != 0.0)  // a zero item leaves the exact prefix sum, so its RN, as it was
+    {
+      emax = std::max(emax, e);
+      if (!GrowPartials(p, items[i]))
+      {
+        return CumsumCrPartials(items);
+      }
+      prefix = RoundPartials(p);
+    }
+    out[i] = prefix;
+  }
+  return NoOverflow(emax, items.size()) ? out : CumsumCrPartials(items);
 }
 
 std::vector<double> MatmulCr(std::span<const double> A, std::span<const double> B,
