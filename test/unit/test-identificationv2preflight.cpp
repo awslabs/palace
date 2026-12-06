@@ -22,6 +22,7 @@
 #include <nlohmann/json.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 #include "fixtures.hpp"
+#include "identificationv2ownercellstesting.hpp"
 #include "models/identificationv2.hpp"
 #include "models/identificationv2devicestage.hpp"
 #include "models/identificationv2geometry.hpp"
@@ -912,4 +913,47 @@ TEST_CASE(
     CHECK_THROWS_WITH(RunPreflightStage(in, bad),
                       "the preflight: a corner cut names no corner member");
   }
+}
+
+TEST_CASE(
+    "IdentificationV2 preflight THE ONE WHOLE-LOOP RULE: the split's WholeSpanOf and the "
+    "owner cells' partition read a span alike on its four readings (ruling P4-R43 (2))",
+    "[identificationv2][Serial]")
+{
+  namespace ot = owners::testing;
+  // Two unit-square loops (length 4). A span of equal ends is whole only in a WHOLE_LOOP
+  // row; a WHOLE_LOOP row's one span is whole whatever its ends; of two, only the one of
+  // equal ends. Span.whole as ReadOwnerList sets it (the flag and equal ends).
+  const std::vector<owners::KeptChain> chains = {
+      ot::Chain({{0.0, 0.0, 0.0}, {1.0, 0.0, 0.0}, {1.0, 1.0, 0.0}, {0.0, 1.0, 0.0}}, true),
+      ot::Chain({{3.0, 0.0, 0.0}, {4.0, 0.0, 0.0}, {4.0, 1.0, 0.0}, {3.0, 1.0, 0.0}},
+                true)};
+  const auto row = [](std::int64_t id, bool whole_loop, std::vector<owners::Span> spans)
+  {
+    for (owners::Span &s : spans)
+    {
+      s.whole = whole_loop && s.t0 == s.t1;
+    }
+    owners::OwnerRecord o = ot::Owner(id, std::move(spans));
+    o.whole_loop = whole_loop;
+    return o;
+  };
+  const auto partition = [&](std::vector<owners::OwnerRecord> o)
+  { return owners::CheckOwnerListPartition(o, chains, 1000.0); };
+  // (1) no flag, one span of equal ends: not whole (a zero-length span stops the list).
+  CHECK_FALSE(WholeSpanOf(0, 1, 0.0, 0.0));
+  const auto one =
+      partition({row(1, false, {{0, 0.0, 0.0}}), row(2, true, {{1, 0.0, 0.0}})});
+  CHECK((!one.ok && one.message.find("chain 0: a zero-length span") != std::string::npos));
+  // (2) the flag, one span of unequal ends: whole (its loop covered).
+  CHECK(WholeSpanOf(split::kOwnerWholeLoop, 1, 0.5, 2.5));
+  CHECK(partition({row(1, true, {{0, 0.5, 2.5}}), row(2, true, {{1, 0.0, 0.0}})}).ok);
+  // (3), (4) the flag, two spans: the one of equal ends whole, the other not (the rest of
+  // its loop another row's).
+  CHECK(WholeSpanOf(split::kOwnerWholeLoop, 2, 0.0, 0.0));
+  CHECK_FALSE(WholeSpanOf(split::kOwnerWholeLoop, 2, 0.0, 2.0));
+  const auto two = partition(
+      {row(1, true, {{0, 0.0, 0.0}, {1, 0.0, 2.0}}), row(2, false, {{1, 2.0, 0.0}})});
+  INFO(two.message);
+  CHECK(two.ok);
 }
