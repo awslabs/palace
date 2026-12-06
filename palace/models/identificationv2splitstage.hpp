@@ -86,6 +86,7 @@ struct SplitStageCounts
   std::int64_t stretches = 0, regions = 0, t1 = 0, t2 = 0, t3 = 0, t4 = 0, t5 = 0;
   std::int64_t halved = 0, cond_none = 0, two_pieces = 0, image_t2 = 0;
   std::int64_t flagged = 0, open_face = 0, raw_owners = 0;
+  std::int64_t metal_side_reversed = 0;  // CutProblem.metal_side_reversed summed
   double largest_region = 0.0, t5_length = 0.0, max_diameter = 0.0, max_arclength = 0.0;
   double max_e_in = 0.0, flagged_length = 0.0, collateral = 0.0;
 };

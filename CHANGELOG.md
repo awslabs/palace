@@ -699,6 +699,13 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     identification's resolution (a claim no longer than that by the span holding its
     midpoint); a window that only touches a claim at a loop's start no longer holds it, so
     a flagged claim there leaves no neighbour raw. The reason of every owner is unchanged.
+  - IDENTIFICATION v2, PACKAGE P5, THE CUT HOLDS THE METAL ON ITS LEFT (rulings P5-R38,
+    R40; switch on only): the split stage reads the statement's metal side of each chain;
+    the cut of a chain read with the metal on its right takes its pieces and its served
+    polylines end to start, so every cut problem holds the metal on the left whatever the
+    walk (counted on the stage's line and in `split.json`: 0 where the walk already holds
+    it). P4's owner cells read P5's list in its own unit, the kept arclength, and no longer
+    the reading arclength (its count CHAIN-END-ULP reads 0).
   - IDENTIFICATION v2, PACKAGE P4 (the owner of a point and the integration over owner
     cells; in progress; decision 2516; design note version 7, rulings P4-R1..R32): THE ARRAY
     CORE (`palace/models/identificationv2ownercells.hpp` / `.cpp`, standard C++ only,

@@ -628,6 +628,27 @@ std::size_t KeptSegmentAt(const SplitChain &chain, double t)
   return std::min(k, q.size() - 2);
 }
 
+// THE METAL SIDE (ruling P5-R38): the order in which the cut takes items of chains (spans,
+// or MetalInBox's kept segments; one chain's items consecutive): the run of a chain whose
+// metal_left is false backward, as the same geometry walked metal-left gives it.
+std::vector<std::size_t> MetalLeftOrder(const std::vector<std::int32_t> &chain_of,
+                                        const std::vector<SplitChain> &chains)
+{
+  std::vector<std::size_t> order;
+  for (std::size_t i = 0, j = 0; i < chain_of.size(); i = j)
+  {
+    for (j = i; j < chain_of.size() && chain_of[j] == chain_of[i]; j++)
+    {
+      order.push_back(j);
+    }
+    if (!chains[chain_of[i]].metal_left)
+    {
+      std::reverse(order.begin() + static_cast<std::ptrdiff_t>(i), order.end());
+    }
+  }
+  return order;
+}
+
 }  // namespace
 
 CutProblem CutOf(const std::vector<SplitPiece> &spans, const CutContext &cut)
@@ -641,10 +662,17 @@ CutProblem CutOf(const std::vector<SplitPiece> &spans, const CutContext &cut)
   CutProblem pb;
   std::vector<std::vector<Point3>> S;
   std::vector<std::int32_t> served_cond;
+  std::vector<std::int32_t> span_chain;
   for (const SplitPiece &s : spans)
   {
+    span_chain.push_back(s.chain);
+  }
+  for (const std::size_t j : MetalLeftOrder(span_chain, cut.chains))
+  {
+    const SplitPiece &s = spans[j];
     const SplitChain &chain = cut.chains[s.chain];
     const std::vector<double> ts = ChainTimes(chain, s.lo.t, s.hi.t);
+    const std::size_t first = served_cond.size();
     S.emplace_back();
     pb.S.emplace_back();
     for (const double t : ts)
@@ -657,6 +685,14 @@ CutProblem CutOf(const std::vector<SplitPiece> &spans, const CutContext &cut)
       const double mid = 0.5 * (ts[i] + ts[i + 1]);
       served_cond.push_back(
           SegmentConductor(chain, KeptSegmentAt(chain, mid), cut.conductors));
+    }
+    if (!chain.metal_left)
+    {
+      std::reverse(S.back().begin(), S.back().end());
+      std::reverse(pb.S.back().begin(), pb.S.back().end());
+      std::reverse(served_cond.begin() + static_cast<std::ptrdiff_t>(first),
+                   served_cond.end());
+      pb.metal_side_reversed += static_cast<std::int64_t>(ts.size()) - 1;
     }
   }
   // The own layer and the facing layer (K18: the nearest other within MODEL_CUT_R R in z; a
@@ -722,17 +758,20 @@ CutProblem CutOf(const std::vector<SplitPiece> &spans, const CutContext &cut)
     double d = 0.0;
   };
   std::array<std::vector<Gathered>, 2> sheet;
-  for (std::size_t i = 0; i < found.kept_chain.size(); i++)
+  for (const std::size_t i : MetalLeftOrder(found.kept_chain, cut.chains))
   {
     const SplitChain &chain = cut.chains[found.kept_chain[i]];
     const int s =
         chain.layer == own_layer ? 0 : ((facing >= 0 && chain.layer == facing) ? 1 : -1);
     const auto k = static_cast<std::size_t>(found.kept_seg[i]);
-    const Point3 &a = chain.x[k], &b = chain.x[(k + 1) % chain.x.size()];
+    const std::size_t k1 = (k + 1) % chain.x.size();
+    const bool reversed = !chain.metal_left;
+    const Point3 &a = chain.x[reversed ? k1 : k], &b = chain.x[reversed ? k : k1];
     const double d = PlanDistance(a, b, S);
     if (s >= 0 && a != b && d <= r_g)
     {
       sheet[s].push_back({a, b, SegmentConductor(chain, k, cut.conductors), d});
+      pb.metal_side_reversed += reversed ? 1 : 0;
     }
   }
   const auto in_own = [&own](std::int32_t c) { return c >= 0 && own.count(c) > 0; };

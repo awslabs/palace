@@ -66,7 +66,8 @@ std::vector<TargetEntry> OwnerCellsTargetsOf(const IoData &iodata,
 
 // THE ROOT'S INPUT (design note 7.2 (a), NOTES W3): P5's owner list as OwnerRecord rows,
 // its flags bits 3-4 per row (the raw causes, P5-R33), and the kept chains: x = P5's kept
-// nodes, xi = P5's kept arclength q bit for bit (a loop's length its last q), n_metal of
+// nodes, xi = P5's kept arclength split::KeptArclength, the list's unit (a loop's length
+// its last value; not SplitChain.q, P2's reading arclength: P5-R40), n_metal of
 // kept piece k = P1's n_metal of its sub-edge (P5's n_metal0 rule); R and delta = P5's
 // tau_id.
 // P4-R43 (1): an open chain's first or last span end within tau_id of its end node's xi

@@ -64,6 +64,7 @@ SplitStageInput SplitStageInputOf(const EdgeClassification &c, const ChainSet &c
       s.q.push_back(KeptPolylineLength(c, ch, res.frame, res.kept_s, scale) / scale);
     }
     s.layer = static_cast<std::int32_t>(provider.layers.layer[i]);
+    s.metal_left = res.reading.metal_left;  // P2's metal side (ruling P5-R38)
     s.a10 = ch.loop ? 0.0 : std::numeric_limits<double>::quiet_NaN();
     const std::size_t segments =
         ch.kept.empty() ? 0 : (ch.loop ? ch.kept.size() : ch.kept.size() - 1);
@@ -308,6 +309,7 @@ SplitStageCounts CountSplit(const SplitStageInput &in, const SplitStageResult &r
     n.refused[f] += p.refused_own_count ? 1 : 0;
     n.leaves_device[f] += p.leaves_device ? 1 : 0;
     n.cond_none += std::count(p.cond.begin(), p.cond.end(), kConductorNone);
+    n.metal_side_reversed += p.metal_side_reversed;
   }
   n.image_t2 = ImageT2(in, s);
   return n;
@@ -355,14 +357,14 @@ std::string SplitStageLine(const SplitStageResult &r, double R)
       "segments {:d}; T2 members within a_drive of an image {:d}; STATION-CHECK claims "
       "{:d} "
       "(OPEN-FACE {:d}) {:.3f} R, owners made raw {:d}, {:.3f} R beyond the flagged "
-      "claims; "
+      "claims; pieces reversed by the metal-side flag {:d}; "
       "{:.3f} s, the root's high water {:.3f} GB (before {:.3f} GB)\n",
       n.stretches, n.regions, n.largest_region / R, n.t1, n.t2, n.t3, n.t4, n.t5,
       n.t5_length / R, n.halved, n.max_diameter / R, n.max_arclength / R, n.max_e_in / R,
       corners, n.w1_edge[0], n.w1_edge[1], n.w1_area[0], n.w1_area[1], n.jgap[0], n.jgap[1],
       n.refused[0], n.refused[1], n.leaves_device[0], n.leaves_device[1], n.cond_none,
       n.two_pieces, n.image_t2, n.flagged, n.open_face, n.flagged_length / R, n.raw_owners,
-      n.collateral / R, r.seconds, double(r.high_water_after) / 1e9,
+      n.collateral / R, n.metal_side_reversed, r.seconds, double(r.high_water_after) / 1e9,
       double(r.high_water_before) / 1e9);
 }
 
@@ -578,7 +580,8 @@ std::map<std::string, std::string> SplitDumpFiles(const SplitStageResult &r, dou
                  {"open_face_claims", n.open_face},
                  {"flagged_length_R", n.flagged_length / R},
                  {"raw_owners", n.raw_owners},
-                 {"collateral_length_R", n.collateral / R}};
+                 {"collateral_length_R", n.collateral / R},
+                 {"metal_side_reversed_pieces", n.metal_side_reversed}};
   files["split.json"] = m.dump(2) + "\n";
   return files;
 }

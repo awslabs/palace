@@ -97,8 +97,11 @@ OwnerCellsRootInput OwnerCellsRootInputOf(const EdgeClassification &classificati
     KeptChain c;
     c.x = s.x;
     c.closed = s.loop;
-    c.xi.assign(s.q.begin(), s.q.begin() + static_cast<std::ptrdiff_t>(s.x.size()));
-    c.length = s.q.empty() ? 0.0 : s.q.back();
+    // The list's unit (ruling P5-R40): P5's kept arclength, split::KeptArclength (one
+    // definition, called); a loop's length its last value, the closing piece's end.
+    const std::vector<double> xi = split::KeptArclength(s);
+    c.xi.assign(xi.begin(), xi.begin() + static_cast<std::ptrdiff_t>(s.x.size()));
+    c.length = xi.empty() ? 0.0 : xi.back();
     for (const std::int64_t e : s.seg_subedge)
     {
       c.n_metal.push_back(classification.n_metal.at(static_cast<std::size_t>(e)));

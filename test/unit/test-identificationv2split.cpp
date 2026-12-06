@@ -1702,6 +1702,87 @@ TEST_CASE("IdentificationV2 split CutOf: LEAVES-DEVICE with the outer class (U13
   CHECK(a.truncation_class == std::vector<std::uint8_t>{kOuterOther, kOuterConductor});
 }
 
+TEST_CASE("IdentificationV2 split CutOf: a chain walked metal-right cuts as the same "
+          "geometry walked metal-left (P5-R38)",
+          "[identificationv2][Serial]")
+{
+  // MINORS-OWED 139 (rulings P5-R37, R38; the lane's METAL-SIDE note 4): the served open
+  // chain and the facing loop walked metal-left (flag true) and metal-right (their kept
+  // nodes backward, the loop from the same start, flag false, spans s -> L - s), a
+  // metal-left chain beside them: every field CutOf forms is BYTE-EQUAL (dyadic
+  // coordinates, so both walks' interpolated span ends are exact), S of two spans included;
+  // the metal- right walk counts its rows stored end to start; the flag, not the walk,
+  // decides.
+  const SplitParams p = MakeSplitParams(kR, kX);
+  const std::vector<Point3> a = {{0, 0, 0}, {4, 0, 0}, {4, 4, 0}};
+  const std::vector<Point3> c = {{0, -2, 1}, {8, -2, 1}, {8, 6, 1}, {0, 6, 1}};
+  const auto device = [&](bool right, bool flag)
+  {
+    Device d;
+    d.layer_z = {0.0, 1.0};
+    d.Chain(right ? std::vector<Point3>(a.rbegin(), a.rend()) : a, false, 0,
+            right ? std::vector<std::int32_t>{1, 0} : std::vector<std::int32_t>{0, 1});
+    d.Chain({{6, -1, 0}, {6, 3, 0}, {7, 3, 0}}, false, 0, {2, 2});
+    d.Chain(right ? std::vector<Point3>{c[0], c[3], c[2], c[1]} : c, true, 1,
+            right ? std::vector<std::int32_t>{3, 0, 3, 3}
+                  : std::vector<std::int32_t>{3, 3, 0, 3});
+    d.chains[0].metal_left = d.chains[2].metal_left = flag;
+    return d;
+  };
+  const auto bytes = [](const CutProblem &q)
+  {
+    std::string out;
+    const auto put = [&out](const void *v, std::size_t n)
+    { out.append(static_cast<const char *>(v), n); };
+    const auto vec = [&put](const auto &v)
+    {
+      const std::size_t n = v.size();
+      put(&n, sizeof n);
+      put(v.data(), n * sizeof(typename std::decay_t<decltype(v)>::value_type));
+    };
+    const std::size_t ns = q.S.size();
+    put(&ns, sizeof ns);
+    for (const auto &s : q.S)
+    {
+      vec(s);
+    }
+    vec(q.A), vec(q.B), vec(q.lab), vec(q.cond), vec(q.own);
+    vec(q.truncation_triangle), vec(q.truncation_class);
+    for (const double x : {q.z0, q.zf, q.dz_R})
+    {
+      put(&x, sizeof x);
+    }
+    const std::array<std::uint8_t, 4> f = {q.w1, q.jgap, q.refused_own_count,
+                                           q.leaves_device};
+    put(f.data(), f.size());
+    return out;
+  };
+  const Device left = device(false, true), right = device(true, false);
+  const Device ignored = device(true, true);  // walked metal-right, the flag not read
+  const MetalInBoxFunction scan_l = left.Scan(), scan_r = right.Scan(),
+                           scan_i = ignored.Scan();
+  const CutContext cl{left.chains, left.ec, left.dc, left.kd, left.layer_z, scan_l, p};
+  const CutContext cr{right.chains, right.ec, right.dc, right.kd, right.layer_z, scan_r, p};
+  const CutContext ci{ignored.chains,  ignored.ec, ignored.dc, ignored.kd,
+                      ignored.layer_z, scan_i,     p};
+  using Cut = std::vector<SplitPiece>;
+  const std::vector<std::tuple<Cut, Cut, std::int64_t>> cuts = {
+      {{{0, {1.0}, {6.0}}}, {{0, {2.0}, {7.0}}}, 8},
+      {{{0, {0.5}, {1.5}}, {0, {3.0}, {6.0}}}, {{0, {2.0}, {5.0}}, {0, {6.5}, {7.5}}}, 9},
+      {{{2, {28.0}, {34.0}}}, {{2, {-2.0}, {4.0}}}, 7}};
+  for (const auto &[l, r, rows] : cuts)
+  {
+    const CutProblem pl = CutOf(l, cl), pr = CutOf(r, cr), pi = CutOf(r, ci);
+    INFO("the cut on chain " << l.front().chain << " of " << l.size() << " span(s)");
+    CHECK(pl.A.size() >= 7);
+    CHECK(bytes(pr) == bytes(pl));
+    CHECK(pl.metal_side_reversed == 0);
+    CHECK(pr.metal_side_reversed == rows);
+    CHECK(bytes(pi) != bytes(pl));
+    CHECK(pi.metal_side_reversed == 0);
+  }
+}
+
 TEST_CASE("IdentificationV2 split the corner cut: S with the class arms, E_in information "
           "(4.7, U11)",
           "[identificationv2][Serial]")
@@ -2163,6 +2244,31 @@ TEST_CASE("IdentificationV2 split a claim no longer than tau_id is held by the s
   CHECK(o.span_xi0[1] > 4.0);
   CHECK(o.prov == std::vector<std::int32_t>{0, 1, 2});
   CHECK(o.prov_off == std::vector<std::int64_t>{0, 1, 3});
+}
+
+TEST_CASE(
+    "IdentificationV2 split THE HELD CLAIMS: one owner covering a claim in two pieces "
+    "holds it by their sum (P5-R34)",
+    "[identificationv2][Serial]")
+{
+  // MINORS-OWED 128: the claim [0, 8) of an open chain met by one owner's two spans in two
+  // pieces of 0.75 tau_id each: neither alone covers more than tau_id, their sum does, so
+  // the owner holds the claim (the cover summed over the spans, never the last one's).
+  const SplitParams p = MakeSplitParams(kR, kX);
+  Device d;
+  d.Chain({{0, 0, 0}, {4, 0, 0}, {8, 0, 0}}, false, 0, {0, 0});
+  ClaimSet cl;
+  AddClaims(cl, 0, {0, 8}, {0});
+  const double h = 0.75 * p.tau_id;
+  const SplitPiece first{0, {4.0 - h}, {4.0}}, second{0, {6.0}, {6.0 + h}};
+  std::vector<std::int32_t> held;
+  SpansReason({first, second}, cl, d.chains, p.tau_id, &held);
+  CHECK(held == std::vector<std::int32_t>{0});
+  for (const SplitPiece &one : {first, second})
+  {
+    SpansReason({one}, cl, d.chains, p.tau_id, &held);
+    CHECK(held.empty());
+  }
 }
 
 // THE RECORDED LAYOUTS (note 13.0 (a)): base 13's split on test_caps' random layouts, as

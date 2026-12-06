@@ -28,6 +28,7 @@
 #include "models/identificationv2devicestage.hpp"
 #include "models/identificationv2fold.hpp"
 #include "models/identificationv2mesh.hpp"
+#include "models/identificationv2ownercellsmesh.hpp"
 #include "models/identificationv2provider.hpp"
 #include "models/identificationv2splitstage.hpp"
 #include "models/surfaceresponseidentification.hpp"
@@ -993,4 +994,131 @@ TEST_CASE("IdentificationV2 split stage: a chip with Lambda_cap at 6 / 8 / 12 R"
         moved_edge / p.R, seconds);
     CHECK((cap != 8.0 || moved == 0));
   }
+}
+
+TEST_CASE(
+    "IdentificationV2 split stage: the list's unit as P4 reads it, a window touching a "
+    "claim at a loop's start, and P2's metal side handed to the cut (P5-R38, R40)",
+    "[identificationv2][Serial]")
+{
+  // P5-R40 (MINORS-OWED 131): an open chain's last span end IS the copy of its kept
+  // arclength (split::KeptArclength's last value = its last claim's t1_k, bit for bit);
+  // P4's input takes that arclength and that period (a loop's: its closing value, the
+  // list's), never SplitChain.q (P2's reading arclength), so CHAIN-END-ULP reads 0.
+  // MINORS-OWED 128: every loop's reading length one ulp short (P3b's start claim and the
+  // claim before it apart by round-off, as on the window twin): a window ending at a loop's
+  // start touches the next claim and the stage's held lists stay as they were. P5-R38: the
+  // stage hands P2's metal side to the cut; a chain read metal-right has its problems' rows
+  // stored end to start and counted, the owner list unchanged.
+  const double R = 0.5;
+  std::int64_t open = 0, q_differs = 0, wrapping = 0, touching = 0, flipped = 0;
+  for (const char *name : {"M1",       "M2",   "M3",   "M4",  "M5a",  "M5b", "M6a",  "M6b",
+                           "M7a",      "M7b",  "M8",   "M9",  "M10",  "M11", "M12",  "M12s",
+                           "M12s-box", "M12t", "M12f", "M13", "M13p", "M14", "M15b", "M16"})
+  {
+    if (!ReadJson(FixtureDir(name) / "expected.json")["refusal"].is_null())
+    {
+      continue;
+    }
+    INFO("case " << name);
+    const IoData iodata = FixtureIoData(name);
+    mfem::Mesh serial((FixtureDir(name) / "mesh.msh2").string());
+    mfem::ParMesh mesh(MPI_COMM_SELF, serial);
+    auto t = std::make_unique<ThroughDevice>();
+    RunThroughDevice(iodata, mesh, R, false, *t);
+    const SplitStageInput in =
+        SplitStageInputOf(t->stage.classification, t->chains, t->statement, t->provider,
+                          t->device, t->stage.R, t->stage.X, 1.0);
+    SplitStageResult r;
+    RunSplitStage(in, r);
+    const split::OwnerList &o = r.owners.list;
+    const ClaimSet &cl = t->device.claims;
+    const owners::OwnerCellsRootInput p4 = owners::OwnerCellsRootInputOf(
+        t->stage.classification, in.chains, o, t->stage.R, in.params.tau_id);
+    CHECK(p4.chain_end_ulp == 0);
+    CHECK(r.counts.metal_side_reversed == 0);
+    for (std::size_t c = 0; c < in.chains.size(); c++)
+    {
+      const split::SplitChain &ch = in.chains[c];
+      CHECK(ch.metal_left == t->statement.chains[c].reading.metal_left);
+      if (ch.x.empty())
+      {
+        continue;
+      }
+      const std::vector<double> xi = split::KeptArclength(ch);
+      CHECK(p4.chains[c].xi == std::vector<double>(xi.begin(), xi.begin() + ch.x.size()));
+      CHECK(p4.chains[c].length == t->device.kept[c].s.back());
+      q_differs += (ch.q.back() != xi.back()) ? 1 : 0;
+      double end = -1.0, last = -1.0;
+      for (std::size_t j = 0; j < o.span_chain.size(); j++)
+      {
+        const bool on = o.span_chain[j] == static_cast<std::int32_t>(c);
+        end = on ? std::max(end, o.span_xi1[j]) : end;
+        wrapping += (on && ch.loop && o.span_xi0[j] > o.span_xi1[j]) ? 1 : 0;
+      }
+      for (std::size_t i = 0; i < cl.chain.size(); i++)
+      {
+        last = (cl.chain[i] == static_cast<std::int32_t>(c)) ? std::max(last, cl.t1_k[i])
+                                                             : last;
+      }
+      if (!ch.loop)
+      {
+        open++;
+        CHECK(end == xi.back());
+        CHECK(last == xi.back());
+      }
+    }
+    SplitStageInput shifted = in;
+    for (split::SplitChain &ch : shifted.chains)
+    {
+      if (ch.loop && !ch.q.empty())
+      {
+        ch.q.back() = std::nextafter(ch.q.back(), 0.0);
+      }
+    }
+    SplitStageResult rs;
+    RunSplitStage(shifted, rs);
+    CHECK(rs.owners.list.prov == o.prov);
+    CHECK(rs.owners.list.prov_off == o.prov_off);
+    const split::OwnerList z =
+        split::MakeOwnerList(rs.split, cl, t->device.homes, shifted.chains, 0.0).list;
+    touching += (z.prov != o.prov) ? 1 : 0;
+    const auto served =
+        std::find_if(r.problems.begin(), r.problems.end(),
+                     [](const split::CutProblem &p) { return p.owner >= 0; });
+    if (served == r.problems.end())
+    {
+      continue;
+    }
+    SplitStageInput right = in;
+    right.chains[o.span_chain[o.span_off[served->owner]]].metal_left = false;
+    SplitStageResult rf;
+    RunSplitStage(right, rf);
+    const auto files = SplitDumpFiles(r, t->stage.R, 1.0, 1.0),
+               files_f = SplitDumpFiles(rf, t->stage.R, 1.0, 1.0);
+    std::int64_t rows = 0;
+    for (const split::CutProblem &p : rf.problems)
+    {
+      rows += p.metal_side_reversed;
+    }
+    CHECK(rows > 0);
+    CHECK(rf.counts.metal_side_reversed == rows);
+    CHECK_THAT(SplitStageLine(rf, t->stage.R),
+               Catch::Matchers::ContainsSubstring(
+                   "pieces reversed by the metal-side flag " + std::to_string(rows) + ";"));
+    for (const auto &[file, bytes] : files)
+    {
+      CHECK((!file.starts_with("OwnerList.") || files_f.at(file) == bytes));
+    }
+    flipped++;
+  }
+  std::printf(
+      "P5 the list's unit: %lld open chains, q.back() != the kept length on %lld "
+      "chains, %lld loop spans across the start, %lld cases touching, %lld flipped\n",
+      (long long)open, (long long)q_differs, (long long)wrapping, (long long)touching,
+      (long long)flipped);
+  CHECK(open == 4);
+  CHECK(wrapping > 0);
+  CHECK(touching > 0);
+  CHECK(flipped > 0);
 }

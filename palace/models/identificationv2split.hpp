@@ -115,6 +115,10 @@ struct SplitChain
   // UNDER IT: P1's EdgeChain.piece of its first raw piece, piece[kept[k]] (an index of
   // EdgeClassification.edge and of DeviceConductors.conductor_of_subedge); -1 none.
   std::vector<std::int64_t> seg_subedge;
+  // P2's metal side of the chain (StatementChainResult.reading.metal_left): false when the
+  // walk holds the metal on its right; the cut then takes the chain's pieces and S end to
+  // start (ruling P5-R38: every CutProblem holds the metal on the left whatever the walk).
+  bool metal_left = true;
 };
 
 // THE PROBLEM OF A WINDOW OR A CORNER CUT (note 6.1), one per T3 window and one per corner
@@ -131,7 +135,7 @@ struct CutProblem
   std::int64_t owner = -1;   // the owner's row in the OwnerList
   std::int32_t member = -1;  // P3's member id (CORNER only)
   std::vector<std::vector<Point2>>
-      S;  // the claim polylines, metal on the left as P1's walk
+      S;  // the claim polylines, metal on the left (SplitChain.metal_left)
   double z0 = 0.0, zf = std::numeric_limits<double>::quiet_NaN(), dz_R = 0.0;
   std::vector<Point2> A, B;
   std::vector<std::int8_t> lab;
@@ -143,6 +147,7 @@ struct CutProblem
   std::vector<std::uint8_t> truncation_class;     // with their outer class (3.7)
   std::uint8_t w1 = kW1None;
   bool jgap = false, halved = false;
+  std::int64_t metal_side_reversed = 0;  // rows of A, B stored end to start by the flag
   double e_in = 0.0;
   std::int8_t reason = -1;  // C10: the smallest reason bit over the overlapping claims
   double ga = 0.0, gb = 0.0, arm_l = 0.0, arm_r = 0.0;  // CORNER: P3's hull and arms
