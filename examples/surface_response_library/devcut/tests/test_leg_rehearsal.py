@@ -68,6 +68,15 @@ class RehearsalLegs(unittest.TestCase):
         self.assertLess(r["rh1-e26821-thick-r2"] * (0.35 / 0.40), 1.0)
         self.assertEqual((buildlist.LEG_LAW_UPPER["STRUMPACK"], buildlist.TWO_NODE_FACTOR["STRUMPACK"]), (1.45, 0.40))
 
+    def test_the_two_node_factor_is_for_two_nodes_only(self):
+        """P10BC-R165 (3) m2: STRUMPACK's 0.40 is measured on two nodes only; three and four nodes keep the factor of
+        before (1.35) until a leg is measured there; MUMPS 1.35 on two nodes or more as before."""
+        self.assertEqual(buildlist.MORE_NODE_FACTOR, {"MUMPS": 1.35, "STRUMPACK": 1.35})
+        one = buildlist.leg_minutes("STRUMPACK", 160, 30e6, 1)
+        for nodes, f in ((2, 0.40), (3, 1.35), (4, 1.35)):
+            self.assertAlmostEqual(buildlist.leg_minutes("STRUMPACK", 160, 30e6, nodes), one * f, places=9)
+        self.assertAlmostEqual(buildlist.leg_minutes("MUMPS", 160, 30e6, 3), buildlist.leg_minutes("MUMPS", 160, 30e6, 2))
+
     def test_mumps_is_unchanged_and_every_measured_leg_counted(self):
         self.assertEqual((buildlist.LEG_LAW_UPPER["MUMPS"], buildlist.TWO_NODE_FACTOR["MUMPS"]), (1.10, 1.35))
         self.assertEqual((len(LEGS), len(REHEARSAL)), (34, 15))
