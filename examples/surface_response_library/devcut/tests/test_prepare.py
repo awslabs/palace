@@ -376,7 +376,8 @@ class MesherFaultsThroughPrepare(PlanFixture):
         with contextlib.redirect_stdout(out), mock.patch.dict(os.environ, env), \
                 mock.patch.object(mesh.subprocess, "Popen", popen), mock.patch.object(build, "window_at", window_at), \
                 mock.patch.object(BL.cut, "cut_problem", lambda dv, P, d, lb: os.makedirs(d, exist_ok=True)), \
-                mock.patch.object(BL.localdev, "Device", lambda p: None), mock.patch.object(gates, "DeviceIndex", lambda p: None):
+                mock.patch.object(BL.localdev, "Device", lambda p: None), mock.patch.object(gates, "DeviceIndex", lambda p: None), \
+                mock.patch.object(records, "code_version", lambda: "test"):   # the package alone (a reviewer's copy) suffices
             rc = BL.main(argv)
         return rc, out.getvalue().splitlines(), M, len(os.listdir(state))
 
