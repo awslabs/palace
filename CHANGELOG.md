@@ -658,7 +658,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     list defect makes its chain's owners raw, counted). The cut keeps every area (rulings
     P4-R44, R45): a kept node with no candidate owner segment of its own is not active, and
     every exact cut is checked against its leaf's area (else the leaf is split, and at the
-    floor counted uncertified by its cause).
+    floor counted uncertified by its cause). A face whose frame is not finite is counted
+    raw by its own cause (DEGENERATE-TARGET-ELEMENT, ruling P4-R46), and a fault on one
+    process is told on every process before the next exchange.
   - IDENTIFICATION v2, PACKAGE P3b (in progress; decisions 2493, 2494): the recorder of the
     reference's claims, section test and stations for the package's unit and chip gates
     (`test/identificationv2/sections/record_sections.py`, not run by CTest): the full set of

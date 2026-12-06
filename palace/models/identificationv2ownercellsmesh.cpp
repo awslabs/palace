@@ -627,12 +627,14 @@ OwnerCellsResult RunOwnerCells(MPI_Comm comm, const std::vector<TargetEntry> &en
       }
       if (!t.flat || !cells.stop.ok)
       {
-        // CURVED-TARGET-ELEMENT (P4-R42 (1)): no cell work; its corners' area booked.
-        cn.curved++;
+        // CURVED-TARGET-ELEMENT (P4-R42 (1)) or DEGENERATE-TARGET-ELEMENT (P4-R46: a face
+        // frame that is not finite): no cell work; its corners' area booked by its cause.
+        const bool degenerate = t.flat && cells.stop.stop == kStopDegenerateTargetElement;
+        (degenerate ? cn.degenerate : cn.curved)++;
         const double area = CornerArea(t.corners);
         for (const std::int32_t e : t.entries)
         {
-          booked.emplace_back(e, kLabelCurved, area);
+          booked.emplace_back(e, degenerate ? kLabelDegenerate : kLabelCurved, area);
           booked.emplace_back(e, kLabelFace, area);
         }
         res.sample_off.push_back(static_cast<std::int64_t>(res.samples.size()));
@@ -704,24 +706,45 @@ OwnerCellsResult RunOwnerCells(MPI_Comm comm, const std::vector<TargetEntry> &en
     largest = std::max(largest, std::abs(std::get<2>(b)));
   }
   Mpi::GlobalMax(1, &largest, comm);
-  const int e_area = ScaleExponent(largest);
+  const int e_area = ScaleExponent(largest);  // one value on every rank: so is a throw
   CellLedger local(e_area, e_area);
-  for (std::size_t k = 0; k + 1 < res.sample_off.size(); k++)
+  try  // P4-R46 (F1): a term that is not finite on one rank is told before the reduction
   {
-    const auto s0 = static_cast<std::size_t>(res.sample_off[k]),
-               s1 = static_cast<std::size_t>(res.sample_off[k + 1]),
-               f0 = static_cast<std::size_t>(res.frame_off[k]),
-               f1 = static_cast<std::size_t>(res.frame_off[k + 1]);
-    const std::vector<std::vector<BernsteinDensity>> none(f1 - f0);
-    local.Add(std::span<const OwnedSample>(res.samples).subspan(s0, s1 - s0),
-              std::span<const std::array<Point2, 3>>(res.roots).subspan(f0, f1 - f0), none);
+    for (std::size_t k = 0; k + 1 < res.sample_off.size(); k++)
+    {
+      const auto s0 = static_cast<std::size_t>(res.sample_off[k]),
+                 s1 = static_cast<std::size_t>(res.sample_off[k + 1]),
+                 f0 = static_cast<std::size_t>(res.frame_off[k]),
+                 f1 = static_cast<std::size_t>(res.frame_off[k + 1]);
+      const std::vector<std::vector<BernsteinDensity>> none(f1 - f0);
+      local.Add(std::span<const OwnedSample>(res.samples).subspan(s0, s1 - s0),
+                std::span<const std::array<Point2, 3>>(res.roots).subspan(f0, f1 - f0),
+                none);
+    }
+    for (const auto &[slot, label, area] : booked)
+    {
+      local.AddTerm(slot, label, -1, area);
+    }
   }
-  for (const auto &[slot, label, area] : booked)
+  catch (const std::exception &err)
   {
-    local.AddTerm(slot, label, -1, area);
+    local_error = err.what();
   }
-  res.ledger = ReduceLedger(comm, local);
-  std::array<std::int64_t, 13> sums{cn.elements,
+  if (AnyRankFailed(comm, local_error, text))
+  {
+    res.stop = {false, "OWNER-CELLS-DEFECT", text};
+    return res;
+  }
+  try
+  {
+    res.ledger = ReduceLedger(comm, local);
+  }
+  catch (const std::exception &err)  // the root's merge failure, thrown on every rank alike
+  {
+    res.stop = {false, "OWNER-CELLS-DEFECT", err.what()};
+    return res;
+  }
+  std::array<std::int64_t, 14> sums{cn.elements,
                                     cn.curved,
                                     cn.bilinear,
                                     cn.leaves,
@@ -733,13 +756,14 @@ OwnerCellsResult RunOwnerCells(MPI_Comm comm, const std::vector<TargetEntry> &en
                                     cn.net_splits,
                                     cn.premise_splits,
                                     cn.uncertified_net,
-                                    cn.uncertified_premise};
+                                    cn.uncertified_premise,
+                                    cn.degenerate};
   Mpi::GlobalSum(static_cast<int>(sums.size()), sums.data(), comm);
   std::tie(cn.elements, cn.curved, cn.bilinear, cn.leaves, cn.cut_leaves, cn.split_roots,
            cn.area_check_splits, cn.uncertified_leaves, cn.samples, cn.net_splits,
-           cn.premise_splits, cn.uncertified_net, cn.uncertified_premise) =
+           cn.premise_splits, cn.uncertified_net, cn.uncertified_premise, cn.degenerate) =
       std::tie(sums[0], sums[1], sums[2], sums[3], sums[4], sums[5], sums[6], sums[7],
-               sums[8], sums[9], sums[10], sums[11], sums[12]);
+               sums[8], sums[9], sums[10], sums[11], sums[12], sums[13]);
   cn.owners = static_cast<std::int64_t>(g.keys.size());
   cn.segments = static_cast<std::int64_t>(g.segments.size());
   for (const std::uint8_t r : geometry.raw)
@@ -848,13 +872,26 @@ CellLedger ReduceLedger(MPI_Comm comm, const CellLedger &local)
     flat.insert(flat.end(), row.begin(), row.end());
   }
   const auto all = Mpi::GatherLarge(flat, 0, comm);
-  std::vector<std::array<std::int64_t, 9>> rows(all.size() / 9);
-  for (std::size_t i = 0; i < rows.size(); i++)
-  {
-    std::copy_n(all.begin() + static_cast<std::ptrdiff_t>(9 * i), 9, rows[i].begin());
-  }
   CellLedger sum(0, 0);  // every merged accumulator keeps its row's scale
-  sum.MergeRows(rows);
+  std::string local_error, text;
+  try  // the root's merge alone can fail (two scales, the carry headroom): told on every
+       // rank
+  {
+    std::vector<std::array<std::int64_t, 9>> rows(all.size() / 9);
+    for (std::size_t i = 0; i < rows.size(); i++)
+    {
+      std::copy_n(all.begin() + static_cast<std::ptrdiff_t>(9 * i), 9, rows[i].begin());
+    }
+    sum.MergeRows(rows);
+  }
+  catch (const std::exception &err)
+  {
+    local_error = err.what();
+  }
+  if (AnyRankFailed(comm, local_error, text))
+  {
+    throw std::runtime_error(text);  // on every rank alike
+  }
   return sum;
 }
 
@@ -863,17 +900,33 @@ CellLedger SampleEnergies(MPI_Comm comm, const OwnerCellsResult &result,
 {
   std::vector<double> term(result.samples.size());
   double largest = 0.0;
-  for (std::size_t k = 0; k + 1 < result.sample_off.size(); k++)
+  std::string local_error, text;
+  try  // P4-R46 (F1): a density that throws or is not finite on one rank is told on all
   {
-    const auto f0 = static_cast<std::size_t>(result.frame_off[k]);
-    for (auto i = static_cast<std::size_t>(result.sample_off[k]);
-         i < static_cast<std::size_t>(result.sample_off[k + 1]); i++)
+    for (std::size_t k = 0; k + 1 < result.sample_off.size(); k++)
     {
-      const OwnedSample &q = result.samples[i];
-      const FaceFrame &f = result.frames[f0 + static_cast<std::size_t>(q.triangle)];
-      term[i] = q.weight * density(FromFace(f, q.x));
-      largest = std::max(largest, std::abs(term[i]));
+      const auto f0 = static_cast<std::size_t>(result.frame_off[k]);
+      for (auto i = static_cast<std::size_t>(result.sample_off[k]);
+           i < static_cast<std::size_t>(result.sample_off[k + 1]); i++)
+      {
+        const OwnedSample &q = result.samples[i];
+        const FaceFrame &f = result.frames[f0 + static_cast<std::size_t>(q.triangle)];
+        term[i] = q.weight * density(FromFace(f, q.x));
+        largest = std::max(largest, std::abs(term[i]));
+        if (!std::isfinite(term[i]))
+        {
+          local_error = "a density term is not finite";
+        }
+      }
     }
+  }
+  catch (const std::exception &err)
+  {
+    local_error = err.what();
+  }
+  if (AnyRankFailed(comm, local_error, text))
+  {
+    throw std::runtime_error(text);  // on every rank alike
   }
   Mpi::GlobalMax(1, &largest, comm);
   CellLedger local(0, ScaleExponent(largest));
@@ -915,9 +968,10 @@ std::vector<double> Scaled(const std::vector<double> &v, double k)
 }
 
 // The ledger's labels of a slot that are not owners, in the dump's column order.
-constexpr std::array<std::int32_t, 8> kFaceColumns = {
+constexpr std::array<std::int32_t, 9> kFaceColumns = {
     kLabelFace,        kPartOutside, kPartUncertified,   kLabelRawStationCheck,
-    kLabelRawOpenFace, kLabelCurved, kLabelRawPartition, kLabelRawKeyTie};
+    kLabelRawOpenFace, kLabelCurved, kLabelRawPartition, kLabelRawKeyTie,
+    kLabelDegenerate};
 
 }  // namespace
 
@@ -1074,7 +1128,7 @@ OwnerCellsDumpFiles(const BroadcastGeometry &geometry,
   j["rule"] = {{"package", "P4"},
                {"design_note", "version 7"},
                {"design_note_sha256_16", "95567ca0e1b0d27a"},
-               {"rulings", "P4-R1..R45"}};
+               {"rulings", "P4-R1..R46"}};
   j["constants"] = {{"R", g.R * k},
                     {"delta", g.delta * k},
                     {"tau_int_over_R", kLeafFloorOverR},
@@ -1092,6 +1146,7 @@ OwnerCellsDumpFiles(const BroadcastGeometry &geometry,
                        "CURVED-TARGET-ELEMENT",
                        "RAW-OWNER-LIST-PARTITION",
                        "RAW-CANONICAL-KEY-TIE",
+                       "DEGENERATE-TARGET-ELEMENT",
                        "owners"};
   j["crossing_causes"] = {
       "NO-STATION-DOMAIN", "BOX-ENTRY-UNREAD",         "RAW-STATION-CHECK",
@@ -1101,6 +1156,7 @@ OwnerCellsDumpFiles(const BroadcastGeometry &geometry,
                  {"segments", cn.segments},
                  {"target_elements", cn.elements},
                  {"CURVED-TARGET-ELEMENT", cn.curved},
+                 {"DEGENERATE-TARGET-ELEMENT", cn.degenerate},
                  {"QUAD-BILINEAR", cn.bilinear},
                  {"leaves", cn.leaves},
                  {"cut_leaves", cn.cut_leaves},
@@ -1153,17 +1209,18 @@ std::string OwnerCellsLine(const BroadcastGeometry &geometry,
              "IDENTIFICATION v2 owner cells (package P4; nothing served): {:d} owners, "
              "{:d} "
              "segments; {:d} target elements over {:d} target entries ({:d} "
-             "CURVED-TARGET-ELEMENT, {:d} QUAD-BILINEAR); {:d} leaves, {:d} cut, {:d} "
+             "CURVED-TARGET-ELEMENT, {:d} DEGENERATE-TARGET-ELEMENT, {:d} QUAD-BILINEAR); "
+             "{:d} leaves, {:d} cut, {:d} "
              "uncertified (area net {:d} refusals / {:d} uncertified; site premise {:d} / "
              "{:d}); raw owners {:d} RAW-STATION-CHECK, {:d} RAW-OPEN-FACE; crossing "
              "owners "
              "{:d} NO-STATION-DOMAIN, {:d} BOX-ENTRY-UNREAD; the ledger's largest closure "
              "{:.3e} "
              "of a face\n",
-             c.owners, c.segments, c.elements, entries.size(), c.curved, c.bilinear,
-             c.leaves, c.cut_leaves, c.uncertified_leaves, c.net_splits, c.uncertified_net,
-             c.premise_splits, c.uncertified_premise, c.raw_station_check, c.raw_open_face,
-             c.crossing[0], c.crossing[1], worst) +
+             c.owners, c.segments, c.elements, entries.size(), c.curved, c.degenerate,
+             c.bilinear, c.leaves, c.cut_leaves, c.uncertified_leaves, c.net_splits,
+             c.uncertified_net, c.premise_splits, c.uncertified_premise,
+             c.raw_station_check, c.raw_open_face, c.crossing[0], c.crossing[1], worst) +
          fmt::format(
              "IDENTIFICATION v2 owner cells: P5's list read (P4-R43): {:d} CHAIN-END-ULP "
              "(largest gap {:.3e} nm; 0 once the split stage copies a chain's end), {:d} "

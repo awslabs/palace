@@ -259,6 +259,7 @@ TEST_CASE_METHOD(
     CHECK(e["closure_relative"].get<double>() <= 1e-12);
   }
   CHECK(m["counts"]["CURVED-TARGET-ELEMENT"].get<std::int64_t>() == 0);
+  CHECK(m["counts"]["DEGENERATE-TARGET-ELEMENT"].get<std::int64_t>() == 0);
   CHECK(m["constants"]["density_degree"].get<int>() == 0);  // C6: 2 (p - 1), p = 1
   CHECK(m["counts"]["target_elements"].get<std::int64_t>() == 52);
   CHECK(m["counts"]["owners"].get<std::int64_t>() > 0);
@@ -697,4 +698,201 @@ TEST_CASE("IdentificationV2 owner cells: one scale for ranks whose areas differ 
     }
   }
   CHECK(r_world.counts.elements == 26);
+}
+
+namespace
+{
+
+// The hand face's elements dealt to the ranks but the last, and `planted` to the last rank
+// alone (to the one rank at 1 rank).
+std::vector<TargetElement> DealtWithPlanted(const std::vector<TargetElement> &planted)
+{
+  const int P = Mpi::Size(MPI_COMM_WORLD), rank = Mpi::Rank(MPI_COMM_WORLD);
+  const auto hand = HandElements();
+  std::vector<TargetElement> mine;
+  for (std::size_t i = 0; i < hand.size(); i++)
+  {
+    const int to = (P == 1) ? 0 : static_cast<int>(i) % (P - 1);
+    (to == rank) ? mine.push_back(hand[i]) : void();
+  }
+  if (rank == P - 1)
+  {
+    mine.insert(mine.end(), planted.begin(), planted.end());
+  }
+  return mine;
+}
+
+}  // namespace
+
+TEST_CASE("IdentificationV2 owner cells: a degenerate element on the last rank is counted",
+          "[identificationv2][Serial][Parallel]")
+{
+  // P4-R46 (F1): on the last rank alone a triangle with two corners at one point, one with
+  // sides of 1e-300 (its side's length underflows) and a quadrilateral with a straight
+  // angle (its half {a, b, c} collinear, its corners' area 1): DEGENERATE-TARGET-ELEMENT,
+  // no cell work, raw by their corners' area; every rank returns (no hang) and the whole
+  // rows close (the hand face 12 + the curved far element 0.5 + 1), bit for bit against one
+  // rank.
+  const bool root = Mpi::Root(MPI_COMM_WORLD);
+  const auto in = HandRoot();
+  const auto g_world = BroadcastOwnerGeometry(MPI_COMM_WORLD, root ? &in : nullptr, 1.0);
+  const auto g_self = BroadcastOwnerGeometry(MPI_COMM_SELF, &in, 1.0);
+  const auto entries = HandEntries();
+  const std::vector<TargetElement> planted{
+      {{{6.0, 0.0, 0.0}, {6.0, 0.0, 0.0}, {7.0, 0.0, 0.0}}, {0, 1, 2}, true, false},
+      {{{0.0, 0.0, 0.0}, {1e-300, 0.0, 0.0}, {0.0, 1e-300, 0.0}}, {0, 1, 2}, true, false},
+      {{{6.0, 0.0, 0.0}, {7.0, 0.0, 0.0}, {8.0, 0.0, 0.0}, {6.0, 1.0, 0.0}},
+       {0, 1, 2},
+       true,
+       false}};
+  auto all = HandElements();
+  all.insert(all.end(), planted.begin(), planted.end());
+  const auto rules = MfemPieceRules(2);
+  const auto r_world = RunOwnerCells(MPI_COMM_WORLD, entries, DealtWithPlanted(planted),
+                                     g_world, rules, {}, nullptr, root ? &in : nullptr);
+  const auto r_self =
+      RunOwnerCells(MPI_COMM_SELF, entries, all, g_self, rules, {}, nullptr, &in);
+  REQUIRE(r_world.stop.ok);
+  REQUIRE(r_self.stop.ok);
+  CHECK(r_world.counts.degenerate == 3);
+  CHECK(r_world.counts.curved == 1);
+  if (!root)
+  {
+    return;
+  }
+  for (std::int32_t slot = 0; slot < 3; slot++)
+  {
+    CAPTURE(slot);
+    CHECK(r_world.ledger.Area(slot, kLabelDegenerate) == 1.0);
+    CHECK(r_world.ledger.Area(slot, kLabelCurved) == 0.5);
+    std::vector<double> parts;
+    for (const std::int32_t label : r_world.ledger.Labels(slot))
+    {
+      (label != kLabelFace) ? parts.push_back(r_world.ledger.Area(slot, label)) : void();
+      CHECK(r_world.ledger.Area(slot, label) == r_self.ledger.Area(slot, label));
+    }
+    CHECK(std::abs(r_world.ledger.Area(slot, kLabelFace) - 13.5) <= 1e-12 * 13.5);
+    CHECK(std::abs(ExactSum(parts) - 13.5) <= 1e-12 * 13.5);
+  }
+}
+
+TEST_CASE("IdentificationV2 owner cells: a defect on the last rank stops every rank alike",
+          "[identificationv2][Serial][Parallel]")
+{
+  // P4-R46 (F1 (b), F2): a triangle with a corner that is not a number, on the last rank
+  // alone: degenerate, its corners' area not finite, so the local ledger's build fails
+  // there; it is told on every rank before the ledger's reduction (no hang): every rank's
+  // stop OWNER-CELLS-DEFECT, the root's text naming the term. A density that is not finite
+  // at the last rank's samples alone: SampleEnergies throws on every rank alike.
+  const bool root = Mpi::Root(MPI_COMM_WORLD);
+  const auto in = HandRoot();
+  const auto g = BroadcastOwnerGeometry(MPI_COMM_WORLD, root ? &in : nullptr, 1.0);
+  const auto entries = HandEntries();
+  const auto rules = MfemPieceRules(2);
+  const std::vector<TargetElement> bad{
+      {{{std::nan(""), 0.0, 0.0}, {7.0, 0.0, 0.0}, {6.0, 1.0, 0.0}}, {0}, true, false}};
+  const auto r = RunOwnerCells(MPI_COMM_WORLD, entries, DealtWithPlanted(bad), g, rules, {},
+                               nullptr, root ? &in : nullptr);
+  CHECK_FALSE(r.stop.ok);
+  CHECK(r.stop.stop == "OWNER-CELLS-DEFECT");
+  if (root)
+  {
+    CHECK(r.stop.message.find("a term is not finite") != std::string::npos);
+  }
+  const std::vector<TargetElement> far{
+      {{{6.0, 0.0, 0.0}, {7.0, 0.0, 0.0}, {6.0, 1.0, 0.0}}, {0}, true, false}};
+  const auto ok = RunOwnerCells(MPI_COMM_WORLD, entries, DealtWithPlanted(far), g, rules,
+                                {}, nullptr, root ? &in : nullptr);
+  REQUIRE(ok.stop.ok);
+  const auto density = [](const Point3 &x) { return (x[0] > 5.5) ? std::nan("") : 1.0; };
+  std::string what;
+  try
+  {
+    SampleEnergies(MPI_COMM_WORLD, ok, density);
+  }
+  catch (const std::exception &err)
+  {
+    what = err.what();
+  }
+  CHECK_FALSE(what.empty());
+  if (root)
+  {
+    CHECK(what.find("a density term is not finite") != std::string::npos);
+  }
+}
+
+TEST_CASE("IdentificationV2 owner cells: the two raw causes are told apart",
+          "[identificationv2][Serial]")
+{
+  // P4-R46 (F2): the T2 owner flagged 8 (STATION-CHECK) and the T1 owner 24 (OPEN-FACE, a
+  // cause within STATION-CHECK): in every row, whole and box, RAW-STATION-CHECK is the T2
+  // owner's cell of the clean run and RAW-OPEN-FACE the T1 owner's, bit for bit, their own
+  // columns 0; counted 1 and 1. Box 1's copies tell the two apart (1 x 1 of the T2 owner's
+  // cell against 0.5 x 1 of the T1 owner's).
+  const auto in_clean = HandRoot();
+  auto in_raw = HandRoot();
+  in_raw.raw = {8, 24};  // rows: 0 the T2 owner, 1 the T1 owner
+  const auto g_clean = BroadcastOwnerGeometry(MPI_COMM_SELF, &in_clean, 1.0);
+  const auto g_raw = BroadcastOwnerGeometry(MPI_COMM_SELF, &in_raw, 1.0);
+  REQUIRE(g_raw.stop.ok);
+  const auto entries = HandEntries();
+  const auto elements = HandElements();
+  const auto rules = MfemPieceRules(2);
+  const auto clean = RunOwnerCells(MPI_COMM_SELF, entries, elements, g_clean, rules, {},
+                                   nullptr, &in_clean);
+  const auto raw =
+      RunOwnerCells(MPI_COMM_SELF, entries, elements, g_raw, rules, {}, nullptr, &in_raw);
+  REQUIRE(clean.stop.ok);
+  REQUIRE(raw.stop.ok);
+  CHECK(raw.counts.raw_station_check == 1);
+  CHECK(raw.counts.raw_open_face == 1);
+  const std::int32_t t1 = 0, t2 = 1;  // canonical indices (the T1 owner first)
+  for (std::int32_t slot = 0; slot < 6; slot++)
+  {
+    CAPTURE(slot);
+    CHECK(raw.ledger.Area(slot, kLabelRawStationCheck) == clean.ledger.Area(slot, t2));
+    CHECK(raw.ledger.Area(slot, kLabelRawOpenFace) == clean.ledger.Area(slot, t1));
+    CHECK(raw.ledger.Area(slot, t1) == 0.0);
+    CHECK(raw.ledger.Area(slot, t2) == 0.0);
+  }
+  CHECK(std::abs(clean.ledger.Area(4, t2) - 1.0) <= 1e-12);
+  CHECK(std::abs(clean.ledger.Area(4, t1) - 0.5) <= 1e-12);
+}
+
+TEST_CASE("IdentificationV2 owner cells: QUAD-BILINEAR tells a trapezoid from a "
+          "parallelogram",
+          "[identificationv2][Serial]")
+{
+  // P4-R42 (1), P4-R46 (F2): the top face (z = 1) of one hexahedron of order 1 (no Nodes):
+  // sheared into a parallelogram (its corners at y = 1 moved by 0.5 in x): flat, not
+  // counted; its corner (1, 1, 1) alone moved: a flat trapezoid, counted QUAD-BILINEAR.
+  for (const bool trapezoid : {false, true})
+  {
+    CAPTURE(trapezoid);
+    mfem::Mesh serial = mfem::Mesh::MakeCartesian3D(1, 1, 1, mfem::Element::HEXAHEDRON);
+    for (int v = 0; v < serial.GetNV(); v++)
+    {
+      double *x = serial.GetVertex(v);
+      x[0] += (x[1] == 1.0 && x[2] == 1.0 && (x[0] == 1.0 || !trapezoid)) ? 0.5 : 0.0;
+    }
+    mfem::ParMesh mesh(MPI_COMM_SELF, serial);
+    std::vector<TargetEntry> entries(1);
+    entries[0].index = 1;
+    mfem::Array<int> vertices;
+    for (int be = 0; be < mesh.GetNBE(); be++)
+    {
+      mesh.GetBdrElementVertices(be, vertices);
+      bool top = true;
+      for (const int v : vertices)
+      {
+        top = top && mesh.GetVertex(v)[2] == 1.0;
+      }
+      top ? entries[0].attributes.push_back(mesh.GetBdrAttribute(be)) : void();
+    }
+    REQUIRE(entries[0].attributes.size() == 1);
+    const auto elements = LocalTargetElements(mesh, entries, 1e-9);
+    REQUIRE(elements.size() == 1);
+    CHECK(elements[0].flat);
+    CHECK(elements[0].bilinear == trapezoid);
+  }
 }

@@ -1289,7 +1289,8 @@ replaces this quadrature ownership on the device side by exact owner cells: ever
 face of the configured interfaces is cut exactly at the walls between the owners of the
 near-edge region (the nearest owner of each point), each owner's area and quadrature
 samples are made inside its pieces, and the sums are exact and the same at every process
-count. An element the cut cannot treat exactly (a curved one) is left raw and counted, never
+count. An element the cut cannot treat exactly (a curved or a degenerate one) is left raw
+and counted, never
 a stop. In this version the cells are a diagnostic written to the identification's dump
 directory; no value is served from them.
 

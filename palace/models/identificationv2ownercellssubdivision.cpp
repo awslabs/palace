@@ -65,18 +65,21 @@ double PolygonArea(std::span<const Point2> q)
   return 0.5 * a;
 }
 
-NamedStop CurvedStop(std::span<const Point3> vertices, int order)
+NamedStop CurvedStop(std::span<const Point3> vertices, int order, bool degenerate = false)
 {
   std::ostringstream msg;
   msg.precision(17);
-  msg << "curved target element: not served by identification v2 in v1 (order " << order
-      << ", vertices";
+  msg << (degenerate ? "degenerate target element (a face frame that is not finite)"
+                     : "curved target element")
+      << ": not served by identification v2 in v1 (order " << order << ", vertices";
   for (const auto &v : vertices)
   {
     msg << " (" << v[0] << ", " << v[1] << ", " << v[2] << ")";
   }
   msg << ")";
-  return {false, std::string(kStopCurvedTargetElement), msg.str()};
+  return {false,
+          std::string(degenerate ? kStopDegenerateTargetElement : kStopCurvedTargetElement),
+          msg.str()};
 }
 
 std::array<Point3, 3> Sorted(std::array<Point3, 3> t)
@@ -94,9 +97,8 @@ TargetTriangles FlatTriangles(std::span<const Point3> vertices, int order, doubl
   if (order == 1 && n == 3)
   {
     out.triangles.push_back(Sorted({vertices[0], vertices[1], vertices[2]}));
-    return out;
   }
-  if (order == 1 && n == 4)
+  else if (order == 1 && n == 4)
   {
     const auto s = static_cast<std::size_t>(
         std::min_element(vertices.begin(), vertices.end()) - vertices.begin());
@@ -104,14 +106,35 @@ TargetTriangles FlatTriangles(std::span<const Point3> vertices, int order, doubl
                  &opp = vertices[(s + 2) % 4], &prev = vertices[(s + 3) % 4];
     const Point3 nrm = Cross3(Sub3(next, v), Sub3(prev, v));
     const double len = Norm3(nrm);
-    if (len > 0.0 && std::fabs(Dot3(Sub3(opp, v), nrm)) <= delta * len)
+    const bool normal = std::isfinite(len) && len > 0.0;  // P4-R46: else degenerate
+    if (!normal || !(std::fabs(Dot3(Sub3(opp, v), nrm)) <= delta * len))
     {
-      out.triangles = {Sorted({v, next, opp}), Sorted({v, opp, prev})};
-      std::sort(out.triangles.begin(), out.triangles.end());
+      out.stop = CurvedStop(vertices, order, !normal);
       return out;
     }
+    out.triangles = {Sorted({v, next, opp}), Sorted({v, opp, prev})};
+    std::sort(out.triangles.begin(), out.triangles.end());
   }
-  out.stop = CurvedStop(vertices, order);
+  else
+  {
+    out.stop = CurvedStop(vertices, order);
+    return out;
+  }
+  // P4-R46: each triangle's face frame (SubdivideElement's, from the same sorted corners)
+  // finite in every component, else the element is degenerate: raw and counted, not cut.
+  for (const auto &t : out.triangles)
+  {
+    const FaceFrame f = MakeFaceFrame(t[0], t[1], t[2]);
+    for (const Point3 &p : {f.o, f.e1, f.e2, f.n})
+    {
+      if (!(std::isfinite(p[0]) && std::isfinite(p[1]) && std::isfinite(p[2])))
+      {
+        out.triangles.clear();
+        out.stop = CurvedStop(vertices, order, true);
+        return out;
+      }
+    }
+  }
   return out;
 }
 

@@ -1939,3 +1939,33 @@ TEST_CASE("IdentificationV2 P4 3: the area net in closed form (P4-R44 (1))",
   CHECK(!PartsSumToLeaf(leaf, std::vector<CutPart>{in}, delta));
   CHECK(!PartsSumToLeaf(leaf, std::vector<CutPart>{}, delta));
 }
+
+TEST_CASE("IdentificationV2 P4 3: a degenerate element is its own cause (P4-R46)",
+          "[identificationv2][Serial]")
+{
+  // A face frame that is not finite is DEGENERATE-TARGET-ELEMENT, not curved and never cut:
+  // two corners at one point; sides of 1e-300 (a side's length underflows); sides of 1e200
+  // (the normal overflows); a quadrilateral whose normal at its smallest vertex is 0 (a
+  // corner repeated) and one with a straight angle (its half {a, b, c} collinear). A
+  // triangle of sides 1e-60 (its frame finite) stays flat; a non-planar quadrilateral
+  // stays curved.
+  const double delta = FilterTolerance(8.0, 1.0);
+  const Point3 a{0.0, 0.0, 0.0}, b{1.0, 0.0, 0.0}, c{2.0, 0.0, 0.0}, d{0.0, 1.0, 0.0};
+  for (const auto &v :
+       {std::vector<Point3>{a, a, b},
+        std::vector<Point3>{a, {1e-300, 0.0, 0.0}, {0.0, 1e-300, 0.0}},
+        std::vector<Point3>{a, {1e200, 0.0, 0.0}, {0.0, 1e200, 0.0}},
+        std::vector<Point3>{a, b, {1.0, 1.0, 0.0}, a}, std::vector<Point3>{a, b, c, d}})
+  {
+    CAPTURE(v.size(), v[1][0]);
+    const auto t = FlatTriangles(v, 1, delta);
+    CHECK((!t.stop.ok && t.stop.stop == kStopDegenerateTargetElement));
+    CHECK(t.triangles.empty());
+    CHECK(t.stop.message.find("degenerate target element") == 0);
+  }
+  const auto small =
+      FlatTriangles(std::vector<Point3>{a, {1e-60, 0.0, 0.0}, {0.0, 1e-60, 0.0}}, 1, delta);
+  CHECK(small.stop.ok);
+  const auto bent = FlatTriangles(std::vector<Point3>{a, b, {1.0, 1.0, 1.0}, d}, 1, delta);
+  CHECK((!bent.stop.ok && bent.stop.stop == kStopCurvedTargetElement));
+}

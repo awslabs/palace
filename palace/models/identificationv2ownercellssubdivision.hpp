@@ -27,6 +27,13 @@ namespace palace::identv2::owners
 // named stop of the switch-on path in v1 (P4-R6).
 inline constexpr std::string_view kStopCurvedTargetElement = "CURVED-TARGET-ELEMENT";
 
+// P4-R46: a target element whose flat triangles' face frames are not finite (two corners
+// at one point; sides so small that a length or the normal underflows; a normal that
+// overflows; a quadrilateral whose normal at its smallest vertex is not finite and above
+// zero) is degenerate, not curved: raw and counted by this word, never cut.
+inline constexpr std::string_view kStopDegenerateTargetElement =
+    "DEGENERATE-TARGET-ELEMENT";
+
 // C4: tau_int, the leaf floor, 1e-3 R (PROVISIONAL, P4-R8; basis none: measured at the
 // code lane's gate by U and b_int).
 inline constexpr double kLeafFloorOverR = 1e-3;
@@ -37,7 +44,8 @@ inline constexpr double kLeafFloorOverR = 1e-3;
 // two neighbours: the two triangles at the smallest vertex. Each triangle's vertices in
 // lexicographic order, the two triangles in the lexicographic order of their vertices.
 // Anything else (order >= 2, a quadrilateral that is not flat, another vertex count): the
-// named stop kStopCurvedTargetElement with the element's vertices. PRECONDITION OF THE
+// named stop kStopCurvedTargetElement with the element's vertices; a degenerate element
+// (above): kStopDegenerateTargetElement. PRECONDITION OF THE
 // CALLER (P4-R40): every triangle given here carries ONE polynomial density (below); a flat
 // parallelogram's field is one on each half; a flat non-parallelogram quadrilateral's is
 // not (its map is bilinear: the field is no polynomial on either half): it is accepted here

@@ -131,7 +131,7 @@ std::vector<TargetElement> LocalTargetElements(const mfem::ParMesh &mesh,
 // round-off.
 inline constexpr std::int32_t kLabelRawStationCheck = -4, kLabelRawOpenFace = -5,
                               kLabelCurved = -6, kLabelFace = -7, kLabelRawPartition = -8,
-                              kLabelRawKeyTie = -9;
+                              kLabelRawKeyTie = -9, kLabelDegenerate = -10;
 
 // A BOXED ENTRY'S CROSSING OWNER (6.4, 6.5; P4-R41 (1)): an owner whose copies lie both
 // inside and outside the box, and the cause it is counted by: NO-STATION-DOMAIN (T1, no D),
@@ -159,13 +159,15 @@ struct CrossingOwner
 };
 
 // THE STAGE'S COUNTS (global; the line and the manifest): target elements, those counted
-// CURVED-TARGET-ELEMENT and QUAD-BILINEAR, the subdivision's leaves, cut leaves, split
+// CURVED-TARGET-ELEMENT, DEGENERATE-TARGET-ELEMENT (P4-R46) and QUAD-BILINEAR, the
+// subdivision's leaves, cut leaves, split
 // roots, area-check splits, uncertified leaves and samples, the exact cuts the area net
 // refused (P4-R44) and the leaves the site premise refused (P4-R45) with the uncertified
 // leaves of each cause, the raw owners by cause, the crossing owners by cause.
 struct OwnerCellsCounts
 {
-  std::int64_t owners = 0, segments = 0, elements = 0, curved = 0, bilinear = 0;
+  std::int64_t owners = 0, segments = 0, elements = 0, curved = 0, bilinear = 0,
+               degenerate = 0;
   std::int64_t leaves = 0, cut_leaves = 0, split_roots = 0, area_check_splits = 0;
   std::int64_t net_splits = 0, premise_splits = 0, uncertified_net = 0,
                uncertified_premise = 0;
@@ -202,10 +204,13 @@ BroadcastGeometry BroadcastOwnerGeometry(MPI_Comm comm, const OwnerCellsRootInpu
 // per local target element (FLAT ones) the certified subdivision and its samples (the
 // whole's in slot e of each entry holding it, a boxed entry's copies inside in slot n + e),
 // the raw owners' parts relabelled by their cause, a curved element's corner area under
-// kLabelCurved; the ledger at ONE area scale (MPI MAX) reduced to the root as integers; the
+// kLabelCurved, a degenerate one's under kLabelDegenerate (P4-R46); the
+// ledger at ONE area scale (MPI MAX) reduced to the root as integers; the
 // crossing owners of each boxed entry on the root with their causes. Kept on each rank: its
 // samples by element (sample_off), its elements' face frames and root triangles by element
-// (frame_off).
+// (frame_off). A defect any rank raises before a collective is told on every rank first
+// (res.stop OWNER-CELLS-DEFECT on every rank); a throw on the root after the last one is
+// the root's alone (the seam tells it).
 // stations: P3b's StationList on the root, read only where stored.station_domain is given.
 struct OwnerCellsResult
 {
@@ -226,12 +231,14 @@ OwnerCellsResult RunOwnerCells(MPI_Comm comm, const std::vector<TargetEntry> &en
 
 // A ledger's sums over the ranks (8.4 (2)): every rank's accumulators (one scale) gathered
 // to the root as their limbs and summed there as integers; the root's result, empty
-// elsewhere. Collective.
+// elsewhere. Collective; a failure of the root's merge is told on every rank: every rank
+// throws its text.
 CellLedger ReduceLedger(MPI_Comm comm, const CellLedger &local);
 
 // THE DENSITY AT THE SAMPLES (7.4; the field's integral is P7's wiring, none at the seam):
 // per (slot, label) the exact sum of weight x density(the sample's physical point), channel
-// 0 of the root's ledger; one scale (MPI MAX) over the ranks. Collective.
+// 0 of the root's ledger; one scale (MPI MAX) over the ranks. Collective; a density that
+// throws or is not finite on any rank is told on every rank: every rank throws its text.
 CellLedger SampleEnergies(MPI_Comm comm, const OwnerCellsResult &result,
                           const std::function<double(const Point3 &)> &density);
 
@@ -240,7 +247,8 @@ CellLedger SampleEnergies(MPI_Comm comm, const OwnerCellsResult &result,
 // direction, metal side), the owner segments, per target entry the areas by owner of its
 // faces whole (OwnerCells.area, TIE part OwnerCells.tie) and of its box's copies inside
 // (OwnerCells.box; 0 unboxed), per slot the ledger's other labels (OwnerCells.face: face,
-// outside, uncertified, raw station-check, raw open-face, curved, the owners' sum), the TIE
+// outside, uncertified, raw station-check, raw open-face, curved, raw partition, raw key
+// tie, degenerate, the owners' sum), the TIE
 // pairs, the crossing owners with their causes, and the manifest owner-cells.json (the
 // rule's stamp, section 9's constants, the counts, the closure per entry). Lengths and
 // areas in mesh units (k = the mesh length scale). No seconds and no bytes: stage.json.
