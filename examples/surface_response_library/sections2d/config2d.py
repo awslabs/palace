@@ -72,7 +72,10 @@ def potentials(rec, sources):
 def dielectrics(smp, rec):
     """One Dielectric entry per owned interface type; Palace's response-matrix path reports
     LOCALIZED entries only, so each is localized at the owned MS line's ends within R and
-    its stored value is the entry's Q_total (its whole attributes)."""
+    its stored value is the entry's Q_total (its whole attributes). The per-segment table
+    surface-Q-edge-local.csv is not a record of a section (build.RECORD_FILES): it is not
+    written (SaveLocalEdgeEnergy false, as devcut.configure's legs), since Palace measures
+    it once a source on the volume near the edges (most of a leg's post-processing)."""
     entries = dielectric_entries(rec)
     ms = sorted(
         i for e in entries if e[2] == "MS" and e[3] == "own" and e[4] == 1 for i in e[1]
@@ -82,6 +85,7 @@ def dielectrics(smp, rec):
         d = {"Index": k, "Attributes": a_, "Type": ty}
         d.update(Thickness=smp["layers"][ty][0], Permittivity=smp["layers"][ty][1])
         d.update(EdgeAttributes=ms, EdgeDistances=[smp["R"]], LocalizeEdgeEnergy=True)
+        d.update(SaveLocalEdgeEnergy=False)
         d.update(EdgeFrameNormal=[0.0, 1.0, 0.0], EdgeExcludeAttributes=[1])
         out.append(d)
     return out

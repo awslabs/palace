@@ -2341,6 +2341,16 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     boxes (log only); `PALACE_RESPONSE_EXCHANGE_BLOCK_QUERIES` is a test-only override of
     the round size (lane fix-response-memory round 3; decision 1501; results bitwise).
 
+  - A SECTION LEG OF THE SURFACE-RESPONSE LIBRARY BUILDS IN LESS THAN HALF THE TIME, every
+    stored array and response table unchanged (ruling SL-R1): the sections builder
+    (`sections2d.config2d`) writes `"SaveLocalEdgeEnergy": false` in each Dielectric entry of
+    its legs, as the 3D builder (`devcut.configure`) already did. Palace's default (true)
+    measured the per-segment local edge energies of `surface-Q-edge-local.csv` once a source
+    on the volume near the edges: 85 % of a section leg's post-processing on four sections
+    (4 ranks), for a table the builder did not keep. The leg writes every other file as
+    before; its configuration record gains the key; the recipe stamp stays `p10a-2.2.0`.
+    No Palace code or output changes.
+
   - Added a STRUMPACK patch for
     [pghysels/STRUMPACK#173](https://github.com/pghysels/STRUMPACK/pull/173), selective
     inversion: the solves with the fronts distributed over several processes use products
