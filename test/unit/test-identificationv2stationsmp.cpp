@@ -324,6 +324,7 @@ struct WiringFixture
 {
   DeviceStageResult device;
   SplitStageInput split;
+  SplitStageResult split_result;  // no owner row of a home unless a case plants one
   PreflightStageResult preflight;
   LibraryProcess process;
   StationFacts facts;
@@ -374,7 +375,7 @@ TEST_CASE("IdentificationV2 wiring THE STATIONS HANDED on the shared station fix
   FillWiringFixture(w, f, doc);
   REQUIRE(StationProcessOf(w.process).dump() == doc.at("process").dump());
   const HandedStations h =
-      StationsHandedOf(w.device, w.split, w.preflight, w.process, w.facts);
+      StationsHandedOf(w.device, w.split, w.split_result, w.preflight, w.process, w.facts);
   CHECK_NOTHROW(CheckStationLedger(h));
   CHECK(h.limit.empty());
   const auto &rows = doc.at("stations");
@@ -435,7 +436,7 @@ TEST_CASE("IdentificationV2 wiring THE STATIONS HANDED on the shared station fix
         std::tuple{no_substrate, mm, std::string(kMeshUnitWord)}})
   {
     const HandedStations none =
-        StationsHandedOf(w.device, w.split, w.preflight, process, facts);
+        StationsHandedOf(w.device, w.split, w.split_result, w.preflight, process, facts);
     CHECK_NOTHROW(CheckStationLedger(none));
     CHECK(none.stations.problems.empty());
     REQUIRE(none.not_handed.size() == 1);
@@ -477,8 +478,8 @@ TEST_CASE("IdentificationV2 wiring A CELL LEFT OUT SPLITS ITS RUN: a WEIGHT-0 ce
     S.stretch[z] = gap ? 7 : 200;
     S.s_lo[z] = 1.001, S.s_hi[z] = 1.0010001;
     S.s_lo[b] = gap ? 1.0010001 : 1.001, S.s_hi[b] = gap ? 1.0030001 : 1.003;
-    const HandedStations h =
-        StationsHandedOf(w.device, w.split, w.preflight, w.process, w.facts);
+    const HandedStations h = StationsHandedOf(w.device, w.split, w.split_result,
+                                              w.preflight, w.process, w.facts);
     REQUIRE(h.not_handed.at("WEIGHT-0").first == 3);  // row z is WEIGHT-0 still
     Library empty;
     LibraryLookup lookup(empty, {}, [](const LibraryEntry &) { return SheetContacts{}; });
@@ -497,4 +498,42 @@ TEST_CASE("IdentificationV2 wiring A CELL LEFT OUT SPLITS ITS RUN: a WEIGHT-0 ce
   };
   CHECK(runs_of_7(true) == 2);
   CHECK(runs_of_7(false) == 1);
+}
+
+TEST_CASE(
+    "IdentificationV2 wiring A HOME's OWNER ROW WITH A SIDE WORD: its T1 stations are "
+    "not handed, counted by the word in the station ledger; OFF-PLANE before "
+    "METAL-SIDE-UNDECIDED (P5-R41, ruling P6-R123)",
+    "[identificationv2][Serial]")
+{
+  const fs::path dir = fs::path(PALACE_TEST_DATA_DIR) / "identificationv2" / "stationsmp";
+  const nlohmann::json doc = nlohmann::json::parse(FileBytes(dir / "expected.json"));
+  const SmpFixtureFiles f = ReadStationFiles(dir);
+  WiringFixture w;
+  FillWiringFixture(w, f, doc);
+  const HandedStations base =
+      StationsHandedOf(w.device, w.split, w.split_result, w.preflight, w.process, w.facts);
+  REQUIRE(!base.stations.problems.empty());
+  // The first handed station's home (its own stretch 100 + k) gets owner row 0.
+  const std::int64_t k = base.stations.problems.front().station;
+  const auto home = static_cast<std::size_t>(
+      w.device.stations.stations.stretch.at(static_cast<std::size_t>(k)));
+  w.split_result.owners.home_row.assign(home + 1, -1);
+  w.split_result.owners.home_row[home] = 0;
+  const auto both =
+      static_cast<std::uint8_t>(split::kOwnerOffPlane | split::kOwnerMetalSideUndecided);
+  for (const auto &[flags, word] :
+       {std::pair{split::kOwnerMetalSideUndecided, "METAL-SIDE-UNDECIDED"},
+        std::pair{split::kOwnerOffPlane, "OFF-PLANE"}, std::pair{both, "OFF-PLANE"}})
+  {
+    INFO("flags " << int(flags));
+    w.split_result.owners.list.flags = {flags};
+    const HandedStations h = StationsHandedOf(w.device, w.split, w.split_result,
+                                              w.preflight, w.process, w.facts);
+    CHECK_NOTHROW(CheckStationLedger(h));
+    CHECK(h.stations.problems.size() + 1 == base.stations.problems.size());
+    CHECK(h.stations.problems.front().station != k);
+    CHECK(h.not_handed.at(word).first == 1);
+    CHECK(h.not_handed.size() == base.not_handed.size() + 1);
+  }
 }

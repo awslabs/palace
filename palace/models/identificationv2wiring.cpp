@@ -161,10 +161,31 @@ std::string StationServingLimit(const LibraryProcess &process, double unit_m)
 std::string_view NotHandedWord(NotHanded cause)
 {
   static constexpr std::array<std::string_view, kNotHandedCount> words = {
-      "STATION-CHECK", "LOOP-KIND",      "S-DEGENERATE",
-      "DOMAIN",        "NO-SUB-CLUSTER", "CONTENT (no lookup reason yet)",
-      "OFF-LAYER",     "NO-CUT",         "OTHER"};
+      "STATION-CHECK",
+      "LOOP-KIND",
+      "S-DEGENERATE",
+      "DOMAIN",
+      "NO-SUB-CLUSTER",
+      "CONTENT (no lookup reason yet)",
+      "OFF-LAYER",
+      "NO-CUT",
+      "OTHER",
+      "OFF-PLANE",
+      "METAL-SIDE-UNDECIDED"};
   return words.at(static_cast<std::size_t>(cause));
+}
+
+std::optional<NotHanded> SideWordOf(std::uint8_t flags)
+{
+  if (flags & split::kOwnerOffPlane)
+  {
+    return NotHanded::kOffPlane;
+  }
+  if (flags & split::kOwnerMetalSideUndecided)
+  {
+    return NotHanded::kMetalSideUndecided;
+  }
+  return std::nullopt;
 }
 
 HandedOwners HandedOwnersOf(const SplitStageInput &split_input,
@@ -243,7 +264,13 @@ HandedOwners HandedOwnersOf(const SplitStageInput &split_input,
       continue;
     }
     // Handed: a formed problem, OWN-COUNT or SHEET-SIDE (their reasons are the lookup's), a
-    // tier-5 row; a tier-2 or tier-3 row with no cut is NO-CUT; any other fate is OTHER.
+    // tier-5 row; a row with a side word is RAW by it on every tier (P6-R123); a tier-2 or
+    // tier-3 row with no cut is NO-CUT; any other fate is OTHER.
+    if (const auto side = SideWordOf(list.flags.at(row)))
+    {
+      h.not_handed[static_cast<std::size_t>(*side)]++;
+      continue;
+    }
     const bool cut_tier = tier != split::kTierRawTruncCond;
     if (cut_tier && cut_of[row] == nullptr)
     {
@@ -325,6 +352,7 @@ HandedOwners HandedOwnersOf(const SplitStageInput &split_input,
 
 HandedStations StationsHandedOf(const DeviceStageResult &device,
                                 const SplitStageInput &split_input,
+                                const SplitStageResult &split,
                                 const PreflightStageResult &preflight,
                                 const LibraryProcess &process, const StationFacts &facts)
 {
@@ -370,6 +398,19 @@ HandedStations StationsHandedOf(const DeviceStageResult &device,
                          ? 1
                          : 0;
       raw(smp.cause, k);
+      continue;
+    }
+    // A T1 station of a home whose owner row carries a side word: RAW by it (P6-R123).
+    const auto &home_row = split.owners.home_row;
+    const std::int64_t hr = (S.claim_kind[k] == kClaimKindT1 && S.stretch[k] >= 0 &&
+                             static_cast<std::size_t>(S.stretch[k]) < home_row.size())
+                                ? home_row[static_cast<std::size_t>(S.stretch[k])]
+                                : -1;
+    if (const auto side =
+            (hr >= 0) ? SideWordOf(split.owners.list.flags.at(static_cast<std::size_t>(hr)))
+                      : std::nullopt)
+    {
+      raw(std::string(NotHandedWord(*side)), k);
       continue;
     }
     // A member: handed, its cell in mesh units as the station file writes it (x k).
@@ -569,13 +610,15 @@ std::string WiringLine(const HandedOwners &handed, const HandedStations &station
       "IDENTIFICATION v2: the wiring (package P6): owners of tiers 2, 3 and 5 {:d}: handed "
       "{:d} (formed {:d}, TRUNC-COND {:d}, OWN-COUNT {:d}, SHEET-SIDE {:d}), not handed "
       "(RAW) STATION-CHECK {:d}, LOOP-KIND {:d}, S-DEGENERATE {:d}, DOMAIN {:d}, "
-      "NO-SUB-CLUSTER {:d}, OFF-LAYER {:d}, NO-CUT {:d}, OTHER {:d}; tier 4: {} {:d}; "
+      "NO-SUB-CLUSTER {:d}, OFF-LAYER {:d}, NO-CUT {:d}, OFF-PLANE {:d}, "
+      "METAL-SIDE-UNDECIDED "
+      "{:d}, OTHER {:d}; tier 4: {} {:d}; "
       "stations {:d}: handed {:d}, not handed (RAW) "
       "{} (OPEN-FACE within STATION-CHECK {:d}; {:.3f} s); the lookup: {}; written: {:d} "
       "files of the hand-over's dump; nothing applied; {:.3f} s\n{}",
       handed.rows, handed.owners.size(), handed.formed, handed.trunc_cond, handed.own_count,
-      handed.sheet_side, nh[0], nh[1], nh[2], nh[3], nh[4], nh[6], nh[7], nh[8],
-      NotHandedWord(NotHanded::kContent), nh[5], stations.rows,
+      handed.sheet_side, nh[0], nh[1], nh[2], nh[3], nh[4], nh[6], nh[7], nh[9], nh[10],
+      nh[8], NotHandedWord(NotHanded::kContent), nh[5], stations.rows,
       stations.stations.problems.size(), raw.empty() ? "none" : raw, stations.open_face,
       stations.seconds, handover.summary, files, seconds,
       stations.limit.empty() ? "" : stations.limit + "\n");
@@ -604,7 +647,7 @@ WiringRoot WiringRootOf(const EdgeClassification &classification, const ChainSet
   w.chains = KeptChainsOf(device.kept, n_metal);
   w.handed = HandedOwnersOf(split_input, split, preflight, device.claims, w.chains);
   CheckLedger(w.handed, split.owners.list.tier);
-  w.stations = StationsHandedOf(device, split_input, preflight, process, facts);
+  w.stations = StationsHandedOf(device, split_input, split, preflight, process, facts);
   CheckStationLedger(w.stations);
   w.sheets = std::move(preflight.sheets);
   w.to_um = split_input.to_um;

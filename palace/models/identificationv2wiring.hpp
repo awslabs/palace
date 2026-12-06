@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <map>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -50,8 +51,10 @@ LibraryProcess ProcessOfStoreIndex(const nlohmann::json &index, double length_sc
 // causes the lookup has no reason for (the owner stays RAW, counted), and CONTENT (tier 4:
 // no lookup reason yet; owed to the lookup's next lane). Ruling P6-R118: OFF-LAYER (a2's:
 // the cut's z is no layer's); NO-CUT (a tier-2 or tier-3 owner the split stage formed no
-// cut for: its own words, OFF-PLANE and METAL-SIDE-UNDECIDED by P5-R41, are in its line);
-// OTHER (a fate of a2 this map does not name: never handed, never another word's count).
+// cut for, with neither side word); OTHER (a fate of a2 this map does not name: never
+// handed, never another word's count). Ruling P6-R123: OFF-PLANE and METAL-SIDE-UNDECIDED
+// (P5-R41, R42: the owner list's bits 5 and 6, RAW AS A WHOLE on every tier), read from
+// the row's flags by SideWordOf on every handed tier (2, 3, 5) before the cut check.
 enum class NotHanded : std::uint8_t
 {
   kStationCheck = 0,
@@ -62,10 +65,15 @@ enum class NotHanded : std::uint8_t
   kContent = 5,
   kOffLayer = 6,
   kNoCut = 7,
-  kOther = 8
+  kOther = 8,
+  kOffPlane = 9,
+  kMetalSideUndecided = 10
 };
-inline constexpr std::size_t kNotHandedCount = 9;
+inline constexpr std::size_t kNotHandedCount = 11;
 std::string_view NotHandedWord(NotHanded cause);
+// The split stage's side word of an owner row's FLAGS: OFF-PLANE (bit 5), else
+// METAL-SIDE-UNDECIDED (bit 6), else none (one word a row, the split stage's order).
+std::optional<NotHanded> SideWordOf(std::uint8_t flags);
 
 // THE 3D OWNERS HANDED (P6-R102 G1, G3): the owner list's rows of tiers 2, 3 and 5 in row
 // order, but those a2 left without a problem by a cause of NotHanded; each with its tier,
@@ -131,7 +139,8 @@ struct StationFacts
 // Else it is NOT HANDED, RAW by its word (the twin's; or NO-PROCESS / MESH-UNIT for every
 // row), counted with its cells' length in R; open_face: the STATION-CHECK rows whose claim
 // is OPEN-FACE. A cell left out splits its stretch's run (LookupRun joins only cells whose
-// ends are equal).
+// ends are equal). A T1 station whose home's owner row (SPLIT's home_row) carries a side
+// word is RAW by that word (ruling P6-R123: the owner is raw as a whole).
 struct HandedStations
 {
   LookupStations stations;
@@ -142,6 +151,7 @@ struct HandedStations
 };
 HandedStations StationsHandedOf(const DeviceStageResult &device,
                                 const SplitStageInput &split_input,
+                                const SplitStageResult &split,
                                 const PreflightStageResult &preflight,
                                 const LibraryProcess &process, const StationFacts &facts);
 

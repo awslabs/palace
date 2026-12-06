@@ -7,6 +7,7 @@
 // the split stage's own cover rule), the kept chains, the metal function on a1's sheet and
 // the mapped stretch by the inverse placement. Synthetic data only.
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -339,4 +340,71 @@ TEST_CASE(
                            root ? root_rows : std::vector<std::int64_t>{7}) == root_rows);
   CHECK(BroadcastOwnerRows(MPI_COMM_WORLD, root ? std::vector<std::int64_t>{} : root_rows)
             .empty());
+}
+
+TEST_CASE("IdentificationV2 wiring THE SIDE WORDS: an owner row with bit 5 or 6 is not "
+          "handed on any tier, counted OFF-PLANE (bit 5, also with 6) or "
+          "METAL-SIDE-UNDECIDED, never NO-CUT (P5-R41, R42; ruling P6-R123)",
+          "[identificationv2][Serial]")
+{
+  Planted p = MakePlanted();
+  p.preflight.owner_fate = {kFateNoProblem,
+                            static_cast<std::int8_t>(OwnerOutcome::kFormed),
+                            static_cast<std::int8_t>(OwnerOutcome::kStationCheck),
+                            static_cast<std::int8_t>(OwnerOutcome::kSheetSide),
+                            kFateNoProblem,
+                            kFateNoProblem};
+  PreflightProblem formed;
+  formed.owner = 1, formed.layer = 0, formed.side = -1;
+  formed.S_um = {{{0.0, 0.0}, {4.0, 0.0}}};
+  p.preflight.problems = {formed};
+  owners::KeptChain k;
+  k.x = {{0.0, 0.0, 0.0}, {4.0, 0.0, 0.0}, {8.0, 0.0, 0.0}};
+  k.xi = {0.0, 4.0, 8.0};
+  k.length = 8.0;
+  k.n_metal = {{0.0, 1.0, 0.0}, {0.0, 1.0, 0.0}};
+  p.chains = {k};
+  const auto off = split::kOwnerOffPlane, und = split::kOwnerMetalSideUndecided;
+  const auto both = static_cast<std::uint8_t>(off | und);
+  // (row, its flags, its cut removed, the word): row 3 a window the split stage formed no
+  // cut for (its fate no problem), row 5 a TRUNC-COND row (tier 5, never a cut), row 1 a
+  // corner with its cut (the bit is read before the cut).
+  struct Row
+  {
+    std::size_t row;
+    std::uint8_t flags;
+    bool drop_cut;
+    NotHanded word;
+  };
+  for (const Row &r : {Row{3, off, true, NotHanded::kOffPlane},
+                       Row{3, und, true, NotHanded::kMetalSideUndecided},
+                       Row{3, both, true, NotHanded::kOffPlane},
+                       Row{5, und, false, NotHanded::kMetalSideUndecided},
+                       Row{1, und, false, NotHanded::kMetalSideUndecided},
+                       Row{3, 0, true, NotHanded::kNoCut}})
+  {
+    INFO("row " << r.row << " flags " << int(r.flags));
+    Planted q = p;
+    if (r.drop_cut)
+    {
+      q.split.problems.erase(q.split.problems.begin() + 1);  // row 3's
+      q.preflight.owner_fate[3] = kFateNoProblem;
+    }
+    q.split.owners.list.flags[r.row] |= r.flags;
+    const HandedOwners g =
+        HandedOwnersOf(q.split_input, q.split, q.preflight, q.claims, q.chains);
+    for (std::size_t c = 0; c < kNotHandedCount; c++)
+    {
+      const bool base = c == static_cast<std::size_t>(NotHanded::kStationCheck) ||
+                        c == static_cast<std::size_t>(NotHanded::kContent);
+      CHECK(g.not_handed[c] == (c == static_cast<std::size_t>(r.word) ? 1 : 0) + base);
+    }
+    CHECK(g.owners.size() == 2u);
+    CHECK(std::find(g.owner_row.begin(), g.owner_row.end(),
+                    static_cast<std::int64_t>(r.row)) == g.owner_row.end());
+    CHECK_NOTHROW(CheckLedger(g, q.split.owners.list.tier));
+  }
+  CHECK(NotHandedWord(NotHanded::kOffPlane) == "OFF-PLANE");
+  CHECK(NotHandedWord(NotHanded::kMetalSideUndecided) == "METAL-SIDE-UNDECIDED");
+  CHECK_FALSE(SideWordOf(split::kOwnerWholeLoop | split::kOwnerStationCheck).has_value());
 }

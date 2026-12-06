@@ -720,7 +720,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     P6-R113). The answers and their owner rows are on every rank after the hand-over; a
     stop of the preflight or the wiring is told after package P4's stage, which it no
     longer skips. An owner the split stage formed no cut for is raw (NO-CUT), and a cause
-    the wiring does not name is counted as OTHER, never under another cause (P6-R118). The
+    the wiring does not name is counted as OTHER, never under another cause (P6-R118); an
+    owner row the split stage marks OFF_PLANE or METAL_SIDE_UNDECIDED is raw by that word on
+    every tier handed (OFF-PLANE first), and so are the stations of a section home whose
+    owner row carries one (ruling P6-R123). The
     hand-over's WEDGE nodes read each span of an owner by the one whole-loop rule (ruling
     P4-R43 (2)): a WHOLE_LOOP row's other spans no longer take their whole chains.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
