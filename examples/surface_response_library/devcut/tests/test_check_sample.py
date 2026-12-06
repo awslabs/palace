@@ -1,11 +1,11 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""P10BC-R104 (3), R106 (2): THE CHECK SAMPLE OF THE REBUILD (devcut.buildlist.check_sample, the step checksample): 32 built
-3D models pooled over the chips, the first built model of each kind held, the rest over (chip, kind) in proportion by largest
-remainder, each stratum's share by a seeded permutation; synthetic strata and model folders only."""
+"""P10BC-R104 (3), R106 (2): THE CHECK SAMPLE OF THE REBUILD (devcut.buildlist.check_sample, drawn from the plan's
+rows by rank: devcut.samples, P10BC-R155 (2)): 32 3D models pooled over the chips, the first model of each kind
+held, the rest over (chip, kind) in proportion by largest remainder, each stratum's share by a seeded permutation; synthetic
+strata and model folders only."""
 import collections
 import io
-import json
 import os
 import shutil
 import tempfile
@@ -13,8 +13,9 @@ import unittest
 from contextlib import redirect_stdout
 from unittest import mock
 
-from devcut import build, build_library, buildlist, entry, recipe
+from devcut import build, build_library, buildlist, entry, recipe, samples
 from devcut.tests import synth_entry as se
+from devcut.tests.test_samples import plan_samples
 
 # 100 built models: chip A 50 of corner-single then 30 of window-plain, chip B 20 of corner-single (list order)
 STRATA = [("A", "corner-single")] * 50 + [("A", "window-plain")] * 30 + [("B", "corner-single")] * 20
@@ -62,35 +63,22 @@ TIES = [("A", "k")] + [("B", "k")] * 3 + [("A", "k")] * 3 + [("A", "z")] * 30
 GOLDEN = [0, 1, 2, 4, 5, 6, 7, 8, 9, 10, 12, 13, 14, 16, 17, 19, 20, 21, 22, 23, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36]
 
 
-class TheStep(unittest.TestCase):
-    def run_step(self, d, lines):
-        lp, out = os.path.join(d, "list.tsv"), os.path.join(d, "sample.json")
-        with open(lp, "w") as f:
-            f.write("".join("%s\t%s\n" % x for x in lines))
-        buf = io.StringIO()
-        with redirect_stdout(buf):
-            rc = build_library.main(["checksample", "--list", lp, "--out", out])
-        return rc, buf.getvalue(), (entry.load(out) if rc == 0 else None)
+class TheExtract(unittest.TestCase):
+    """P10BC-R155 (2): the check sample is drawn from the plan's rows by rank (devcut.samples.draw over buildlist.check_sample;
+    the drawing step over built models is gone); a model's extract carries its row in the form the second mesh step and the
+    plan read (chip, kind, order, forced, sampled, its first build's thick meshes, its cause)."""
 
-    def test_every_listed_model_gets_its_row_and_cause(self):
+    def test_a_models_extract_holds_its_row_and_cause(self):
         with tempfile.TemporaryDirectory() as d:
-            lines = []
-            for k, (chip, kind) in enumerate(STRATA + [("B", "window-plain")]):
-                m = os.path.join(d, "m%03d" % k)
-                os.makedirs(m)
-                with open(os.path.join(m, "build.json"), "w") as f:
-                    json.dump({"built": k != 100, "kind": kind, "meshes": {"thick-base.msh2": ["%064x" % k, 10],
-                                                                         "thin-base.msh2": ["0" * 64, 5]}}, f)
-                lines.append((chip, m))
-            rc, out, s = self.run_step(d, lines)
-            self.assertEqual((rc, out.split()[:2]), (0, ["CHECKSAMPLE", "OK"]))
-            rows = s["models"]
-            self.assertEqual((s["size"], s["seed"], len(rows), sum(r["sampled"] for r in rows)), (32, 20261205, 101, 32))
-            self.assertEqual({r["cause"] for r in rows if not r["sampled"]}, {entry.NOT_SAMPLED, "NOT-BUILT"})
-            self.assertEqual((rows[100]["cause"], rows[0]["forced"], rows[50]["forced"]), ("NOT-BUILT", True, True))
-            self.assertEqual(rows[3]["meshes"], {"thick-base.msh2": ["%064x" % 3, 10]})   # the thick meshes of the first build
-            rc, out, _ = self.run_step(os.path.join(d, "m000"), lines + lines[:1])           # a model listed twice
-            self.assertEqual((rc, out.split()[:2]), (2, ["CHECKSAMPLE", "REFUSED"]))
+            s = plan_samples(os.path.join(d, "samples.json"))
+            meshes = {"thick-base.msh2": ["%064x" % 3, 10]}
+            rows = [entry.load(samples.check_extract(os.path.join(d, "x%d.json" % k), s, dict(
+                rank=k, label="A", kind="corner-compound", check=k == 0, check_forced=k == 0), os.path.join(d, "m%d" % k),
+                meshes if k == 0 else {}))["models"][0] for k in (0, 1)]
+            self.assertEqual([(r["chip"], r["order"], r["sampled"], r["forced"], r["cause"], r["meshes"]) for r in rows],
+                             [("A", 0, True, True, None, meshes), ("A", 1, False, False, entry.NOT_SAMPLED, {})])
+            self.assertEqual((entry.load(os.path.join(d, "x0.json"))["size"], entry.load(os.path.join(d, "x0.json"))["seed"]),
+                             (32, 20261205))
 
 
 def level(tag, failed, err=""):

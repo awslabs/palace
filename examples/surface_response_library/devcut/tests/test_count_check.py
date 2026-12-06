@@ -1,8 +1,8 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""P10BC-R85 (4), R87 (ME-R41 (4) as amended by ME-R43 (2)): THE COUNT CHECK of the 3D models: the sample (the first model
-of each kind and every 64th in build order, of the models the mesh step built: devcut.buildlist.count_check_sample, the step
-countsample), the leg's OWN ROW of the node table (one node only, its forced class in the build list's 19th column; SIZE
+"""P10BC-R85 (4), R87 (ME-R41 (4) as amended by ME-R43 (2)): THE COUNT CHECK of the 3D models: the sample (drawn from the
+plan: the first model of each (kind, class) and every 64th within it, devcut.samples, P10BC-R153 (5); a model's extract),
+the leg's OWN ROW of the node table (one node only, its forced class in the build list's 19th column; SIZE
 where it does not fit), the drive set at twice the count (F4's row precondition is the stored entry's, not this leg's), and
 the record count_check in records/convergence.json (the trace share above the count and the check drives served at both
 counts, from the one leg; information, no bar; NOT SAMPLED / SIZE / a leg not DONE named, the entry stored all the same)."""
@@ -19,8 +19,9 @@ from unittest import mock
 
 import numpy as np
 
-from devcut import build_library as bl, buildlist, drive, entry, recipe
+from devcut import build_library as bl, buildlist, drive, entry, recipe, samples
 from devcut.tests import synth_entry as se
+from devcut.tests.test_samples import plan_samples
 from devcut.tests.test_drive import two_conductor_wall
 
 K2 = recipe.COUNT_CHECK_K
@@ -79,22 +80,23 @@ class CountSample(unittest.TestCase):
             buildlist.count_check_estimate("MUMPS", 323, 14950313)
         self.assertTrue(str(e.exception).startswith("SIZE"))
 
-    def test_the_step_records_each_built_models_kind_place_and_cause(self):
-        m = [se.write_model(os.path.join(self.tmp, k), ("base", "cr2"))[0] for k in "abcd"]
-        for mdir, kind in zip(m, ("corner-compound", "corner-compound", "window-plain", "corner-compound")):
-            set_build(mdir, kind=kind)
-        set_build(m[1], built=False)                                  # NOT-BUILT: not in the sample's order
+    def test_the_models_extract_records_its_kind_place_and_cause(self):
+        """P10BC-R155 (2): drawn from the plan (devcut.samples.draw, by (kind, class)), a model's extract of the plan's samples
+        (devcut.samples.count_extract) carries its word and cause: none, SIZE (its leg at twice the count does not fit one
+        node by the row) or NOT SAMPLED; configure reads it (the drawing step of before, over built models, is gone)."""
+        m = [se.write_model(os.path.join(self.tmp, k), ("base", "cr2"))[0] for k in "acd"]
         small(m[0])
-        small(m[3])                                                   # m[2] keeps 16,007,538 unknowns: SIZE
-        s = os.path.join(self.tmp, "count-sample.json")
-        rc, out = run(["countsample"] + m + ["--out", s])
-        self.assertEqual((rc, out[-1]), (0, "COUNTSAMPLE OK - built=3 sampled=2 dropped-SIZE=1 of models=4"))
-        rows = entry.load(s)["models"]
+        small(m[2])                                                   # m[1] keeps 16,007,538 unknowns: SIZE
+        s, rows = plan_samples(os.path.join(self.tmp, "samples.json")), []
+        for k, (mdir, kind, word) in enumerate(zip(m, ("corner-compound", "window-plain", "corner-compound"), (1, 1, 0))):
+            n = buildlist.unknowns(entry.load(os.path.join(mdir, "build.json"))["sizes"][0]["thick_counts"], 4)
+            p = samples.count_extract(os.path.join(self.tmp, "c%d.json" % k), s,
+                                      {"rank": k, "kind": kind, "count": bool(word)}, mdir, n, buildlist.NODE_TABLE)
+            rows.append(entry.load(p)["models"][0])
         self.assertEqual([(os.path.basename(os.path.dirname(r["model"])), r["order"], r["kind"], r["sampled"], r["cause"])
                           for r in rows], [("a", 0, "corner-compound", True, None), ("c", 1, "window-plain", True, "SIZE"),
                                            ("d", 2, "corner-compound", False, "NOT SAMPLED")])
         self.assertEqual(rows[1]["unknowns"], 16007538)
-        self.assertEqual(run(["countsample"] + m + ["--out", s])[0], 2)   # a step never overwrites its own output
 
     def test_the_plan_gives_the_leg_its_row_one_node_and_its_class_in_column_19(self):
         mdir, prob, _ = se.write_model(self.tmp, ("base", "cr2"))
