@@ -166,6 +166,72 @@ class Pooled(unittest.TestCase):
             samples.bind_devices(self.D, rows, [("chip1", self.a), ("chip2", self.b)])
         self.assertTrue(str(x.exception).startswith("OWNER"))
 
+    def test_a_moved_pool_file_refuses_the_samples_by_samples_plan(self):
+        """P10BC-R165 (3) m5 (the review's mutant R2): the samples of a pooled plan are bound to its POOL.json's sha256 too;
+        a POOL.json changed or removed after the draw is another plan: SAMPLES-PLAN."""
+        pool = os.path.join(self.D, samples.POOL_FILE)
+        with mock.patch.object(samples.localdev, "Device", lambda p: p), \
+                mock.patch("devcut.build_library.read_problem", lambda p: {"page_kind": "corner-compound"}), \
+                mock.patch.object(samples, "cut_facts", lambda dev, P, tmp, name: {"cut": "OK", "class": False, "gap_um": None}):
+            samples.make(self.D, [("chip1", self.a), ("chip2", self.b)], "MUMPS")
+        self.assertEqual(samples.load(self.D, "MUMPS")["plan"]["pool_sha256"], samples.sha256(pool))
+        with open(pool) as f:
+            kept = f.read()
+        for moved in (kept + " ", None):
+            with self.subTest(removed=moved is None):
+                if moved is None:
+                    os.remove(pool)
+                else:
+                    with open(pool, "w") as f:
+                        f.write(moved)
+                with self.assertRaises(samples.Refused) as x:
+                    samples.load(self.D, "MUMPS")
+                self.assertTrue(str(x.exception).startswith("SAMPLES-PLAN"))
+
+
+class Strata(unittest.TestCase):
+    def test_the_check_sample_of_a_two_set_plan_is_drawn_by_set_and_kind(self):
+        """P10BC-R165 (3) m5 (the review's mutant R6): THE RULED STRATA ARE (SET, KIND) (buildlist.check_sample; CONTRACT-B5 3
+        (b), P10BC-R117): on a two-set plan where the two readings differ, the drawn sample is the (set, kind) one."""
+        ms = samples.draw(Draw.models(self, 400, lambda k: ("window-plain", "corner-compound")[k % 5 == 0],
+                                      label_of=lambda k: "chip1" if k % 4 else "chip2"))
+        by_set, by_kind = (buildlist.check_sample([(f(m), m["kind"]) for m in ms])[0] for f in (lambda m: m["label"],
+                                                                                                  lambda m: None))
+        self.assertNotEqual(by_set, by_kind)              # a plan on which the strata matter
+        self.assertEqual({m["rank"] for m in ms if m["check"]}, by_set)
+
+
+class WindowStep(unittest.TestCase):
+    def test_an_exception_of_the_window_step_is_nonzero_and_writes_no_file(self):
+        """P10BC-R165 (3) m5 (the review's mutant R7): only the window builder's named refusals (UNION, DIE-*, CUT-GEOMETRY)
+        are cut words; any other exception of the samples' window step ends the step nonzero with no samples file."""
+        for exc, rc in ((RuntimeError("a fault of the window step"), None), (KeyError("Planes"), 2)):
+            with self.subTest(exc=type(exc).__name__), tempfile.TemporaryDirectory() as t:
+                D = plan_dir(os.path.join(t, "p"), ["window-plain"] * 3)
+                dev = device(os.path.join(t, "d.npz"), "a" * 64)
+
+                def cut_problem(dv, P, mdir, name):
+                    os.makedirs(mdir)
+                    for n in ("kinds.json", "frame.json"):
+                        with open(os.path.join(mdir, n), "w") as f:
+                            json.dump({"conductors": {}} if n == "kinds.json" else {}, f)
+
+                def window_at(*a):
+                    raise exc
+                with mock.patch.object(samples.localdev, "Device", lambda p: p), \
+                        mock.patch("devcut.build_library.read_problem", lambda p: {"page_kind": "window-plain", "R": 1.9,
+                                                                                    "profile_list": []}), \
+                        mock.patch.object(samples.recipe, "check_profile", lambda p: None), \
+                        mock.patch.object(samples.cut, "cut_problem", cut_problem), \
+                        mock.patch.object(samples.gates, "DeviceIndex", lambda p: None), \
+                        mock.patch.object(samples.build, "window_at", window_at):
+                    if rc is None:
+                        with self.assertRaises(RuntimeError):
+                            samples.main(["--plan-dir", D, "--device", dev])
+                    else:
+                        self.assertEqual(samples.main(["--plan-dir", D, "--device", dev]), rc)
+                self.assertEqual([f for f in os.listdir(D) if f.startswith(samples.SAMPLES_FILE)], [])
+
 
 if __name__ == "__main__":
     unittest.main()
