@@ -193,12 +193,8 @@ THE STEPS (`python -m devcut.build_library <step> ...`; DIR the model directory)
 
     device    --mesh CHIP.msh2 --config CHIP.json --out DEVICE.npz       # once a chip
     mesh      --device DEVICE.npz --problem P.json --model DIR [--levels cr2]
-    countsample DIR [DIR ...] --out SAMPLE.json [--node-table FILE]     # once a chip, after mesh
-    checksample --list LIST.tsv --out CHECK.json [--seed N]             # once, both chips, after mesh
-    # (P10BC-R104 (3), R106 (2): 32 built 3D models, LIST one '<chip> TAB <model folder>' a line in build order; the first
-    # built model of each kind held, the rest over (chip, kind) by largest remainder, a seeded permutation in each; ties
-    # by a stratum's first appearance; the set is a function of the whole list's order (P10BC-R117): the rebuild draws
-    # once from the pooled list as written, the first chip's models then the second's, each in build order)
+    # (the count, gap and check samples: drawn once a plan directory from the plan alone, `samples` below; a model's
+    # extract of them is what --count-sample, --gap-sample and --check-sample read: `prepare` writes it)
     mesh      --device DEVICE.npz --problem P.json --model DIR2 --levels cr2,cr4 --check-sample CHECK.json --first DIR
     # (a sampled model's second build: its first build's r and r / 2 meshes proven equal by sha256, else CHECK-SAMPLE-MESH;
     # the third level cr4 over the cell cap (G8 alone) not built, CAP, else by its gates: never the model's cause)
@@ -234,6 +230,30 @@ levels') and its order legs (per Type the relative change of level r's value aga
 leg, the owned slots summed and per slot); information, no bar; a leg not made or not ended is
 named by its cause (SIZE, LEG:<end word>, CAP) and the entry is stored all the same; a model not
 sampled: NOT SAMPLED.
+
+THE REBUILD'S PATH: EVERY COMMAND IN ORDER (P10BC-R155 (5); the page a person or the job driver follows; each command
+reads only what its row names; `python -m` from `examples/surface_response_library`):
+
+| # | command | reads | writes |
+|---|---|---|---|
+| 1 | `keys.poolpreflight --set LABEL DIR [--set ...] --out PRE` | each chip's product preflight | PRE: one preflight of the chips + POOL.json |
+| 2 | `keys.plan3d --preflight PRE --out D [--store S]` | PRE (a store's seeds) | D: problems/, rows/ (each naming its representative's `owner`), build-list.tsv, plan-record.json, plan-run.json, POOL.json copied |
+| 3 | `devcut.build_library device --mesh CHIP.msh2 --config CHIP.json --out DEV.npz` | a chip's thin mesh and configuration | DEV.npz, once a chip |
+| 4 | `devcut.build_library samples --plan-dir D --device [LABEL=]DEV [...] [--solver X]` | D; each set's device, bound by its mesh digest | D/samples.json, once: each model's set, class and gap (its cut, no mesh); the count, gap and check samples |
+| 5 | `devcut.build_library index-template --out F [--test]` | the code's stamps: the recipe, the profile, limit/, the rule version | F: the store's empty index (the driver's index_template) |
+| 6 | `devcut.build_library prepare --plan-dir D --rank K --model-dir M --run-dir S [--solver X]` | D: rank K's row, samples.json, the device | M (new): the builds, configurations, traces; M/build-list.tsv (21 columns) or M/not-built.tsv (one row) |
+| 7 | the job driver | every M's rows; BUILD.json (plan_dir D, index_template F) | the legs' runs; `devcut.build_library entry` a model, into the store |
+| 8 | `sections2d.planfile --set LABEL STATIONS RECORD [--set ...] --out PLAN.json` | each chip's section stations and records | the pooled section plan |
+| 9 | `sections2d.buildlist --set ... --plan PLAN.json --out SECTIONS.tsv` | the same sets; the plan | the section list (its entry column names the version) |
+| 10 | `sections2d.node_build ROW.json --store S --work W --launcher L --palace P --image NAME:SHA256 --np 4` | one list row | the section's entry in the store |
+
+The defaults are the recipe's (`devcut/recipe.py`): entry version 2, the corner levels `CORNER_LEVELS` (cr2: r and r / 2;
+a check-sampled model adds cr4 in M/check-second), the form `LIMIT_FORM` (THEORY), the 3D solver MUMPS (the rebuild's
+build image runs STRUMPACK: give `--solver STRUMPACK` to `samples` and to `prepare` alike: another is refused, SOLVER).
+`prepare` reads no other model's folder: its rows are a function of D, K and the options, byte for byte at a re-run. Its
+last line, exit 0: `PREPARED <model> rows=<n>` or `NOT-BUILT <model> <CAUSE> <DETAIL>` (the closed lists: `prepare
+--causes`); a refused input (an existing M, the samples of another plan or solver) exits 2, a fault of the environment
+(the mesher gone, a timeout, an exception in a build) exits 3 or 1: never a NOT-BUILT line, never a stored entry.
 
 THE ENTRY STEP'S TWO JSON FILES (the job driver writes them; until it is installed, write them by
 hand from `build-list.tsv` and the harness's run directories: the path with no job driver):

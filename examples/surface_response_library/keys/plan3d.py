@@ -24,6 +24,7 @@ import json
 import multiprocessing
 import os
 import resource
+import shutil
 import sys
 import time
 from fractions import Fraction
@@ -33,6 +34,7 @@ from devcut import recipe as DR
 from . import cover3d as C
 from . import pairs as PR
 from . import problem3d as P3
+from .poolpreflight import POOL_FILE
 
 MATCHING_TOLERANCE_R = 0.02  # t, the rule constant (decisions 2439, 2513; P6-R7)
 PLANNING_MARGIN = 8  # the balls at t - t / 8 (P6-R2: a convention; 0.0175 R at t = 0.02 R)
@@ -477,6 +479,7 @@ def write(res, pre, out, rule, run=None, entry_version=None):
             rank=r["rank"],
             box_of=None,
             supersedes=r["supersedes"],
+            owner=int(P["owner"]),  # P10BC-R157 A: the representative's owner (a pooled one: POOL.json's), not the problem's
             problem=P3.problem_record(P, entry_version),
         )
         if entry_version == 2 and meta["k_source"] == "ONE-COUNT":  # P10BC-R154 (6): the entry's one word, in the row
@@ -558,13 +561,17 @@ def main(argv=None):
         resource.getrusage(w).ru_maxrss
         for w in (resource.RUSAGE_SELF, resource.RUSAGE_CHILDREN)
     ]
+    pool = os.path.join(a.preflight, POOL_FILE)   # P10BC-R157 A: a pooled preflight's owners by set, beside the plan
+    pool_sha = {POOL_FILE: P3._sha256(pool)} if os.path.isfile(pool) else {}
     run = dict(
         wall_s=round(time.time() - t0, 1),
         peak_rss_gb=[round(u / 1e6, 3) for u in usage],
         nproc=a.nproc,
-        files_sha256=pre["sha256"],
+        files_sha256=dict(pre["sha256"], **pool_sha),
     )
     rec = write(res, pre, a.out, rule, run, a.entry_version)
+    if pool_sha:   # copied byte for byte (its sha256 in plan-run.json): the builders' samples step routes by it
+        shutil.copyfile(pool, os.path.join(a.out, POOL_FILE))
     c = rec["counts"]
     print(
         "PLAN3D OK %s new=%s seeds=%d not_built=%d wall=%.0fs"

@@ -67,6 +67,14 @@ def pool(sets, out):
         raise P3.PreflightRefused(*why.split(": ", 1))   # LABEL: .. or SET: ..
     if os.path.exists(out):
         raise P3.PreflightRefused("OUT", "%s exists: a preflight is written once" % out)
+    seen = {}                                         # P10BC-R163 (m2): one preflight under two labels is counted twice
+    for label, d in sorted(sets):
+        for k in (os.path.realpath(d), tuple(_sha256(os.path.join(d, f)) if os.path.isfile(os.path.join(d, f)) else d
+                                             for f in FILES)):
+            if k in seen:
+                raise P3.PreflightRefused("SET", "sets %s and %s are one preflight (its path or its three files)" % (
+                    seen[k], label))
+            seen[k] = label
     read = []
     for label, d in sorted(sets):
         pre = P3.read_preflight(d)

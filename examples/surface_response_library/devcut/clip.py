@@ -23,6 +23,11 @@ CLIP_NAME = {"natural": "exterior_clip", "ground": "exterior_clip_ground"}
 TOL_UM = 1e-6                                     # a triangle lies on a side's plane within this
 
 
+class ClipNoFace(ValueError):
+    """CLIP-NO-FACE: a clipped side of the thick mesh holds no exterior triangle (the one refusal of the clip; P10BC-R165
+    (2): any other exception of the clip is a fault, never this word)."""
+
+
 def _binary_triangles(b):
     """a binary msh2 (msh2._binary's reading): node coordinates by id, the triangles' node ids and the byte offsets of
     their physical tags."""
@@ -77,7 +82,7 @@ def retag(path, sides, wall):
                 i, f = rows[j]
                 L[i] = " ".join(f[:3] + [str(CLIP_ATTR[s["bc"]])] + f[4:])
     if any(c == 0 for c, _ in got.values()):
-        raise ValueError("CLIP-NO-FACE: no exterior triangle on a clipped side of %s: %s" % (os.path.basename(path), got))
+        raise ClipNoFace("CLIP-NO-FACE: no exterior triangle on a clipped side of %s: %s" % (os.path.basename(path), got))
     with open(path + ".clip-tmp", "wb") as f:
         f.write(bytes(b) if binary else "\n".join(L).encode())
     os.replace(path + ".clip-tmp", path)

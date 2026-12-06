@@ -193,20 +193,25 @@ def cell_record(mdir):
     return load(p).get("cell") if os.path.isfile(p) else None
 
 
-def entry_version_of(mdir):
-    """The page's entry_version of the model's entry (F6): 2 where its configure step keyed its legs, else 1."""
+def entry_version_of(mdir, plan_row=None):
+    """The page's entry_version of the model's entry (F6): 2 where its configure step keyed its legs; a model whose legs were
+    never configured (a NOT-BUILT before or at configure: no cell record) takes its PLAN ROW's (P10BC-R157 D, R150's rule: 2
+    iff the row's problem holds the K record's box), else 1."""
     c = cell_record(mdir)
-    return 1 if c is None else int(c["entry_version"])
+    if c is not None:
+        return int(c["entry_version"])
+    p = (plan_row or {}).get("problem")
+    return 2 if isinstance(p, dict) and set(entrycheck.PROBLEM_BOX) <= set(p) else 1
 
 
-def recipe_version_of(mdir):
+def recipe_version_of(mdir, plan_row=None):
     """I1: the recipe version naming the model's entry (RECIPE_VERSION_V2 for a version-2 build, else today's). P10BC-R109
     (MINORS-OWED 68): THE NAME IS THE CODE'S, NEVER THE MODEL'S: a model whose build.json was meshed under another recipe than
     this builder's (build.json recipe.recipe_version) is refused, RECIPE (its meshes are not the recipe the name would say)."""
     meshed = (load(os.path.join(mdir, "build.json")).get("recipe") or {}).get("recipe_version")
     if meshed != RECIPE_VERSION:
         raise InputRefused("RECIPE: the model's meshes are %s, this builder names %s" % (meshed, RECIPE_VERSION))
-    return recipe.RECIPE_VERSION_V2 if entry_version_of(mdir) == 2 else RECIPE_VERSION
+    return recipe.RECIPE_VERSION_V2 if entry_version_of(mdir, plan_row) == 2 else RECIPE_VERSION
 
 
 def level_of(build, tag):
@@ -442,6 +447,17 @@ def prove_traces(npz, manifest):
         bad = sorted(k for k in set(got) | set(manifest) if got.get(k) != manifest.get(k))
         raise InputRefused("TRACES: %d of %d traces re-made from the basis differ from the manifest's %d (%s)" % (
             len(bad), len(got), len(manifest), ", ".join(bad[:3])))
+
+
+def library_exponents(st):
+    """the library's exponents {Type: rate} of the T1 stamps ST (stamps_of's: the profile, the interface layers and the
+    substrate; limit.exponents), as an entry of a form other than NONE and the index template (devcut.index_template)
+    carry them."""
+    from limit import exponents as lexp, stamps as lstamps
+    fab = dict(st["profile"], SubstratePermittivity=st["substrate_permittivity"])
+    rates = lexp.exponents(lstamps.process_from_fields(fab, {t: [v["Thickness"], v["Permittivity"]] for t, v in
+                                                              st["interface_layers"].items()}))
+    return {t: None if rates[t] is None else float(rates[t]) for t in legread.TYPES}
 
 
 def stamps_of(problem, R):
@@ -858,8 +874,8 @@ def write_entry(problem, plan_row, legs, basis, target, field="electrostatic", t
     if test and not P["v1"]:
         raise InputRefused("TEST: the TEST option reads version-1 problems only; %s is of the page's version 2" % problem)
     form = plan_row.get("limit_form") or "NONE"
-    version = entry_version_of(os.path.dirname(os.path.dirname(basis)))   # F6: 2 where the configure step keyed the legs
-    name, serial = target_name(target, P, form, recipe_version_of(os.path.dirname(os.path.dirname(basis))))
+    version = entry_version_of(os.path.dirname(os.path.dirname(basis)), plan_row)   # F6; never configured: the row's
+    name, serial = target_name(target, P, form, recipe_version_of(os.path.dirname(os.path.dirname(basis)), plan_row))
     if P["v1"]:
         test_library(target)
     rank, prec = plan_record(plan_row, P, box=version == 2)
@@ -991,11 +1007,7 @@ def write_entry(problem, plan_row, legs, basis, target, field="electrostatic", t
     if version == 2:                                  # B: the cell stamp (null: NOT-BUILT, D-ABSENT)
         e["cell"] = stamp
     if form != "NONE":                                # the library's exponents: the profile's, BUILT or not (T1)
-        from limit import exponents as lexp, stamps as lstamps
-        fab = dict(st["profile"], SubstratePermittivity=st["substrate_permittivity"])
-        rates = lexp.exponents(lstamps.process_from_fields(fab, {t: [v["Thickness"], v["Permittivity"]] for t, v in
-                                                                  st["interface_layers"].items()}))
-        e["limit"]["exponents"] = {t: None if rates[t] is None else float(rates[t]) for t in legread.TYPES}
+        e["limit"]["exponents"] = library_exponents(st)
     rec = {"build": build, "drive": {k: v for k, v in (drive or {}).items() if k != "lam"}, "legs": rows,
            "kinds": load(os.path.join(mdir, "kinds.json")) if os.path.isfile(os.path.join(mdir, "kinds.json")) else None,
            "frame": fr, "K_read": drive is not None, "plan_row": {k: v for k, v in plan_row.items() if k != "convergence"},

@@ -1309,6 +1309,42 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     21st column. The 3D plan's store reader reads version-2 entries; a version-2 row of a one-count
     plan names `ONE-COUNT`, the stored problem is the row's bytes. No Palace code or output changes.
 
+  - THE BUILDERS' SESSION BO (P10BC-R155, R157, R159): the rebuild's builders' commands. `samples --plan-dir D
+    --device [LABEL=]DEV` draws once a plan directory, from the plan alone, the count sample by (kind,
+    junction-gap class), the gap sample per set and the check sample of 32 (`countsample`, `gapsample`,
+    `checksample` go); `prepare --plan-dir D --rank K --model-dir M --run-dir S` takes one model through
+    every step before a leg (last line `PREPARED` or `NOT-BUILT CAUSE DETAIL` from closed lists; a fault
+    exits nonzero); `index-template --out F` writes the store's index from the entries' own stamps. A
+    pooled plan's row names its representative's owner and the plan holds `POOL.json`; a never-configured
+    model's NOT-BUILT entry takes its plan row's version; an owned row off the cut's claim is refused
+    (`OWNED-S`); the STRUMPACK leg estimate's factors re-fit; the section's estimate by kind at the 99th
+    percentile of 485 measured sections; a re-made section on another platform whose leg mesh has another
+    element count reads `HOST-MESH`; configure names the entry version and its source, `prepare` refuses a
+    plan row of another version than the recipe's; a pooled list refuses swapped sets and the pool one
+    preflight given twice. No Palace code or output changes.
+  - THE BUILDERS' SESSION BO, ITS FIX ROUND (P10BC-R165, R166): a fault is never a `NOT-BUILT` line. A
+    mesh worker's job is done only on its own `DONE` line (an output that ends without it: `WORKER-DIED`;
+    a `DONE` without its mesh record too); a failed leg whose text is a Julia exception of another type or
+    an out-of-memory or disk text is `MESHER-FAULT`; the mesher's own report on the geometry is run once
+    more in a fresh worker and stands only when the second record is the same (`NO-MESH`), else
+    `MESH-UNREPEATED`; a join process that fails or records another exception than its checks' or
+    Gmsh's is `JOIN-FAULT`; all three are `prepare`'s faults (exit 3), as an OSError outside the named
+    input checks is; the clip's own refusal alone is `CLIP-NO-FACE`. A cut refusal's detail is its
+    sub-cause (`PIECE-NO-METAL`, `PIECE-TWO-METALS`,
+    `LABEL-SPLIT`, `LABEL-MERGED`, `OWN-COUNT`). STRUMPACK's two-node factor holds on two nodes only. The
+    section's estimate follows the legs' key `SaveLocalEdgeEnergy` false: the 99th percentiles x 0.50,
+    curved 440, straight 330, narrow 310 s (PROVISIONAL: a desktop ratio). The
+    preflight reader names an owned row's role code (1 Signature, 0 Boundary) and refuses another row's
+    form (`ROWS`). No Palace code or output changes.
+  - THE BUILDERS' SESSION BO, ITS SECOND FIX ROUND (P10BC-R169b, R170): a mesh file absent after the
+    mesher's (and the join's) ok record is the fault `MESH-LOST`, never read by the gates as `NO-MESH`;
+    a `NO-MESH` stands only on the mesher's own failure record twice, the same both times; a gate record
+    lost after a `G7`, a `G1` or a `WALL-EXTENT` the gates wrote is a fault, never the end of the rule's
+    retry or of the cap ladder. `prepare` exits 2 (`PREPARE REFUSED`) for a typed refusal of the plan's
+    own inputs wherever raised, and 3 (`PREPARE FAULT`) for a KeyError, a ValueError, an OSError or a
+    traces refusal of the builders' own basis once the model folder exists. No Palace code or output
+    changes.
+
   - THE BUILD LIST'S 20th COLUMN `sample` (P10BC-R102, R104 (1)): one word a leg row of the device-cut
     builder's build list, read by the run harness (a model with a row not `-` keeps its full records
     whole): `count` the count check's leg, `gap` the gap check's leg, `level3` every row of the third

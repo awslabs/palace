@@ -120,6 +120,11 @@ class PooledPlan(unittest.TestCase):
         rc, said = run(BL.main, self.sets[:4] + ["--plan", pooled, "--out", out + "2"])  # one set of the two
         self.assertEqual((rc, said.split(" (")[0]), (2, "BUILDLIST REFUSED-INPUT"))
         self.assertIn("(SETS: the plan is of the sets ['chip1', 'chip2'], the list is given (one)", said)
+        swapped = ["--set", "chip1", *self.b, "--set", "chip2", *self.a]        # P10BC-R163 (m1): the directories swapped
+        rc, said = run(BL.main, swapped + ["--plan", pooled, "--out", out + "3"])  # under the plan's labels
+        self.assertEqual((rc, said.split(" (")[0]), (2, "BUILDLIST REFUSED-INPUT"))
+        self.assertIn("(SETS: the representative ", said)                       # equal counts: caught by a problem's set
+        self.assertFalse(os.path.exists(out + "3"))
         row = os.path.join(self.tmp, "list", "row.json")
         with open(row, "w") as f:
             json.dump(rows[-1], f)

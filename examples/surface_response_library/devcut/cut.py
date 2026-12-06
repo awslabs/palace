@@ -21,6 +21,8 @@ PAD_UM = 2.68                 # MODEL_CUT_R = 3 R + 2.68 um (= 4.41 R at R = 1.9
 WALL_MOVES_UM = 1.9           # B2r: at most 19 moves of 0.1 um outward per wall
 CLAIM_STEP_UM = 0.1           # the claim's sample points (the window builder's form)
 OWN_PROBE_R = 1e-3            # P10BC-R25: an own piece's metal is probed this far (R) on its left: far below any gap (0.06 R)
+# label_partition's refusals by sub-cause (kinds.json 'refused' = 'CONDUCTORS: <SUB-CAUSE>: ...'; prepare's DETAIL: R165 m3)
+CUT_SUB_CAUSES = ("PIECE-NO-METAL", "PIECE-TWO-METALS", "LABEL-SPLIT", "LABEL-MERGED", "OWN-COUNT")
 
 
 def model_cut_um(R):

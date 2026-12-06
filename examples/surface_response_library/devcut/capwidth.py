@@ -19,9 +19,7 @@ def thick_only_g1(gates_record):
 
 
 def retry_fires(d, tag):
-    """the rule's trigger read from the gate record of the attempt or level TAG of the cut in D (none: False)."""
-    p = os.path.join(d, "gates-%s.json" % tag)
-    if not os.path.exists(p):
-        return False
-    with open(p) as f:
+    """the rule's trigger read from the gate record of the attempt or level TAG of the cut in D. Called on a G1 the gates
+    wrote: their record absent is a lost file, an OSError (a fault), never 'no retry' (P10BC-R169b)."""
+    with open(os.path.join(d, "gates-%s.json" % tag)) as f:
         return thick_only_g1(json.load(f))

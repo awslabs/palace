@@ -10,6 +10,7 @@ import io
 import json
 import math
 import os
+import shutil
 import tempfile
 import unittest
 from unittest import mock
@@ -69,6 +70,8 @@ class PoolPreflight(unittest.TestCase):
             with open(os.path.join(out, k), "rb") as f, open(os.path.join(self.c1, k), "rb") as g:
                 self.assertEqual(f.read(), g.read(), k)
         mine = plan_files(out, os.path.join(self.tmp.name, "plan-one"))
+        with open(os.path.join(out, PP.POOL_FILE), "rb") as f:   # P10BC-R157 A: the plan step copies POOL.json beside
+            self.assertEqual(mine.pop(PP.POOL_FILE), f.read())      # its files, byte for byte; the rest is the source's plan
         self.assertEqual(mine, plan_files(self.c1, os.path.join(self.tmp.name, "plan-src")))
         self.assertGreater(len(mine), 3)
 
@@ -117,6 +120,16 @@ class PoolPreflight(unittest.TestCase):
         with mock.patch.object(P3, "read_preflight", lambda d: dict(real(d), refused=[(0, "PLANTED")])):
             rc, said = self.run_cli(["--set", "chip1", self.c1, "--out", os.path.join(t, "r")])
         self.assertIn("(REFUSED-PROBLEMS: set chip1", said)
+        from devcut.entry import RULE_VERSION                 # P10BC-R163 (m3): the builders' one constant, not a literal
+        for k, v in (("rule_version", RULE_VERSION + "-other"), ("preflight_version", P3.PREFLIGHT_VERSION + 1)):
+            other = lambda d, k=k, v=v: dict(real(d), meta=dict(real(d)["meta"], **({k: v} if d == self.c2 else {})))  # noqa
+            with mock.patch.object(P3, "read_preflight", other):   # past the reader's own check: the pool's MISMATCH
+                rc, said = self.run_cli(["--set", "chip1", self.c1, "--set", "chip2", self.c2, "--out", os.path.join(t, k)])
+            self.assertEqual((rc, said.split(" (")[0]), (2, "POOLPREFLIGHT REFUSED-INPUT"), k)
+            self.assertIn("(MISMATCH: %s: chip1 " % k, said)
+        for twin in (self.c1, shutil.copytree(self.c1, os.path.join(t, "copy"))):   # (m2): one preflight, two labels
+            rc, said = self.run_cli(["--set", "chip1", self.c1, "--set", "chip2", twin, "--out", os.path.join(t, "twice")])
+            self.assertEqual((rc, "(SET: sets chip1 and chip2 are one preflight" in said), (2, True), said)
         self.assertIn("(OUT: ", self.run_cli(["--set", "chip1", self.c1, "--out", self.c2])[1])
 
     def test_sheets_that_differ_in_the_last_bits_pool_and_each_problem_keeps_its_own_z(self):  # P10BC-R147 (a)
@@ -135,7 +148,8 @@ class PoolPreflight(unittest.TestCase):
         common = [r for r in PL.plan(pre)["reps"] if sorted(r["members"]) == [0, 1]]
         self.assertEqual(len(common), 1)  # the same corner but for the last bits of its facing sheet: one model
         many = [dict(z=0.1 * k, substrate_side=-1) for k in range(64)]
-        m1, m2 = (preflight(os.path.join(t, "m%d" % k), [moved(0, 0.0)], sheets=many) for k in (1, 2))
+        m1, m2 = (preflight(os.path.join(t, "m%d" % k), [moved(0, 0.0)], sheets=many,   # two chips (R163 (m2): not one twice)
+                            **({"mesh_sha256": "2" * 64} if k == 2 else {})) for k in (1, 2))
         rc, said = self.run_cli(["--set", "chip1", m1, "--set", "chip2", m2, "--out", os.path.join(t, "m")])
         self.assertIn("(SHEETS: 128 sheets in the pool", said)
 

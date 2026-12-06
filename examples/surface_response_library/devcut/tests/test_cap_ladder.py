@@ -24,15 +24,18 @@ def wall(failed):
                             "longest_any_R": 1.6, "failed_extents": list(failed), "pass": not failed}}
 
 
-def walk(outcomes, ladder=recipe.WALL_CAP_LADDER_K):
+def walk(outcomes, ladder=recipe.WALL_CAP_LADDER_K, lose=False):
     """build_model with the meshing planted: OUTCOMES[i] = (the base's gate failures, its WALL-EXTENT failed readings) of
-    the i-th build (the last repeats); returns (the record, the caps each build's worker was given, the rungs asked)."""
+    the i-th build (the last repeats); LOSE: the gate record removed after it is written (a lost file); returns (the record,
+    the caps each build's worker was given, the rungs asked)."""
     caps, asked = [], []
 
     def base(w, dev, d, R):
         fails, ext = outcomes[min(len(caps) - 1, len(outcomes) - 1)]
         with open(os.path.join(d, "gates-base.json"), "w") as f:
             json.dump(wall([] if ext == "DEPTH" else ext), f)
+        if lose:
+            os.remove(os.path.join(d, "gates-base.json"))
         a = {"tag": "base", "gates": {"pass": not fails, "failed": list(fails)}}
         if ext == "DEPTH":
             a = test_depth.refusal("base")
@@ -98,6 +101,15 @@ class CapLadder(unittest.TestCase):
     def test_no_ladder_no_cap(self):
         rec, caps, _ = walk([([], [])], ladder=None)
         self.assertEqual((rec["built"], caps, "wall_cap" in rec), (True, [None], False))
+
+    def test_a_wall_extent_failure_without_its_gate_record_is_a_fault_never_the_ladders_end(self):
+        """P10BC-R169b: the walk reads the extents of a mesh failing WALL-EXTENT from its gate record (build.readings):
+        absent, it is a lost file (an OSError), never 'no in-plane reading' (which would end the ladder NOT-BUILT)."""
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(build.readings(d, "base"), {"tag": "base"})   # a mesh the gates never read: no record
+            self.assertRaises(FileNotFoundError, build.readings, d, "base", True)
+        self.assertRaises(FileNotFoundError, walk, [(["WALL-EXTENT"], ["axis_xy"])], lose=True)   # the walk's own read
+        self.assertEqual(walk([(["G7"], [])], lose=True)[0]["number"]["word"], "G7")   # another gate: its word stands
 
 
 class JobLine(unittest.TestCase):

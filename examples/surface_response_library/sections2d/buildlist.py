@@ -9,7 +9,7 @@ smp/<sha>.smp.json: the path relative to the list's directory), kind ('section')
 (0 | 1), G (the SMP's groups), K (the build's K: build.build_K of the station record),
 station_source, substrate_side, K_record, K_cause, K_grow, metal_definition (the
 representative's station record, P10AE-R32), est_s (s at 4 ranks on r8g, 48 side by side:
-EST_S by kind until re-measured), entry (the store parent the build is written under),
+EST_S by kind, re-measured: P10BC-R164 (a)), entry (the store parent the build is written under),
 supersedes ('-': the section plan names no entry; the writer finds an older serial itself),
 sample ('-' on every row: a section's p - 1, p + 1 and thin legs are its standard recipe).
 
@@ -49,7 +49,20 @@ from . import store as ST
 
 COLUMNS = ("model", "smp_sha256", "smp", "kind", "curved", "G", "K", "station_source", "substrate_side", "K_record",
            "K_cause", "K_grow", "metal_definition", "est_s", "entry", "supersedes", "sample")
-EST_S = {"CURVED": 550, "STRAIGHT": 460, "NARROW": 510}  # the design's, measured on chip A's batch (sec-scale B1)
+# THE SECTION'S ESTIMATE (s at 4 ranks, 48 side by side on r8g.48xlarge; the run harness admits and slices section jobs by it):
+# ruling P10BC-R164 (a): by kind, the 99th percentile of the node command's wall (claim to store write) of the sections
+# rehearsal's 485 stored version-2 sections (IM2, MUMPS, both chips), rounded up to 10 s: an upper estimate on 99.2 % of
+# them, mean estimate / wall 1.53 (IN SAMPLE). Before: 550 / 460 / 510 (sec-scale B1), upper on 45 % only. The finest
+# leg's unknowns drive the cost (231.7 + 486.8 N s, N its M unknowns, upper on all 485), but no mesh exists at the list.
+EST_S_P99 = {"CURVED": 880, "STRAIGHT": 660, "NARROW": 620}   # the 99th percentiles above, before the legs' key
+# PROVISIONAL (ruling P10BC-R168 (2)): with the legs' key SaveLocalEdgeEnergy false (decision 2568) a section's whole wall is
+# 0.454 / 0.413 / 0.414 / 0.423 of before (straight one group, straight two groups, curved convex, curved concave; lane
+# sec-leg-speed: the DESKTOP at 4 ranks, one build at a time; NOT measured on a cluster node; narrow not measured): the
+# estimate is the 99th percentiles x 0.50, one factor above the largest ratio with a margin for 48 builds side by side. To be
+# re-fit on the first real slice set of the section batch: its slice jobs' builds.tsv wall_s (the node command's claim to
+# store write, the record the 485 above were read from: sec-rehearsal readings/jobs/*/builds.tsv), by kind.
+EST_S_KEY_FACTOR = 0.50
+EST_S = {k: int(v * EST_S_KEY_FACTOR) for k, v in EST_S_P99.items()}   # CURVED 440, STRAIGHT 330, NARROW 310 s
 PROCESS = dict(R=S.R_UM, profile=S.PROFILE, layers=S.LAYERS, eps_sub=S.EPS_SUB)  # the builder's process of record
 
 
@@ -155,6 +168,17 @@ def rows_of_sets(sets, plan_json, lib=None):
     named, given = [s["label"] for s in doc.get("sets", [])], sorted(s[0] for s in sets) if len(sets) > 1 else []
     if named != given:
         raise ValueError("SETS: the plan is of the sets %s, the list is given %s" % (named or "(one)", given or "(one)"))
+    for e in doc.get("sets", []):    # P10BC-R163 (m1): each set given is the plan's set of that label (sets swapped: SETS)
+        mine = dict(label=e["label"], problems=fold["problems"][e["label"]], weight=int(fold["weight"][e["label"]].sum()),
+                    problems_section=int((fold["weight"][e["label"]] > 0).sum()))
+        if mine != e:
+            raise ValueError("SETS: the set %s given is not the plan's: %s against the plan's %s" % (e["label"], mine, e))
+    for r in doc["reps"] if doc.get("sets") else []:   # and each representative's own problem lies in sets it serves
+        j = at.get(r["sha"])
+        held = {L for L, w in fold["weight"].items() if j is not None and w[j] > 0}
+        if not held <= set(r.get("serves") or {}):
+            raise ValueError("SETS: the representative %s is a problem of the sets %s given, it serves %s in the plan" % (
+                r["sha"][:16], sorted(held), sorted(r.get("serves") or {})))
     reps = [r for r in doc["reps"] if not r["seed"]]
     ranks = [r["rank"] for r in reps]
     if any(type(k) is not int for k in ranks) or len(set(ranks)) != len(ranks):

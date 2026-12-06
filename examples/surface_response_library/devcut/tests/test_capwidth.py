@@ -29,14 +29,14 @@ class TheTrigger(unittest.TestCase):
         self.assertFalse(capwidth.thick_only_g1(gates_record(["G7"])))
 
     def test_retry_fires_reads_the_gate_record_of_the_tag(self):
+        """the record absent (a lost file after a G1 the gates wrote) is an OSError, never 'no retry' (P10BC-R169b)."""
         for rec, fires in ((gates_record(["G1"], thick=False), True), (gates_record(["G1"], thick=False, thin=False),
-                                                                        False), (None, False)):
+                                                                        False)):
             with tempfile.TemporaryDirectory() as d:
-                if rec is not None:
-                    with open(os.path.join(d, "gates-cr2.json"), "w") as f:
-                        json.dump(rec, f)
+                with open(os.path.join(d, "gates-cr2.json"), "w") as f:
+                    json.dump(rec, f)
                 self.assertEqual(capwidth.retry_fires(d, "cr2"), fires)
-                self.assertFalse(capwidth.retry_fires(d, "base"))
+                self.assertRaises(FileNotFoundError, capwidth.retry_fires, d, "base")
 
     def test_the_retry_tag(self):
         self.assertEqual(recipe.retry_tag(["G1"], False, False, True), "capwidth")
@@ -53,7 +53,7 @@ class JobLine(unittest.TestCase):
             w = mesh.Worker.__new__(mesh.Worker)
             w.p, w.done = mock.Mock(), mock.Mock()
             w.p.poll.return_value = None
-            w.done.wait.return_value = True
+            w.done.wait.side_effect = lambda t: setattr(w, "seen", True) or True   # the worker's DONE line
             kw = {"capped_cell_width": True} if cw else {}
             self.assertEqual(w.job("/d", "cr2", (0.005, 0.25, 0.25, 0.5), 1.0, vertex_zones=vz, **kw), "DONE")
             lines.append(w.p.stdin.write.call_args[0][0])

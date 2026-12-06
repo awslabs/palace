@@ -44,13 +44,19 @@ SMALL_CLASSES_STRUMPACK = {"r8g.12xlarge:1:48": (42000, 7.1e6), "r8g.24xlarge:1:
 # F = F0 + F1 N, q = q0 + q1 N (N the leg's unknowns in millions, S its sources), least squares a solver (MUMPS 11 legs, worst
 # residual 6.4 %; STRUMPACK 8, 17.7 %)
 LEG_LAW = {"MUMPS": (40.0, 28.66, 0.1482, 0.1369), "STRUMPACK": (25.4, 26.79, 0.0598, 0.0820)}   # F0, F1, q0, q1
-# AN UPPER ESTIMATE: the law x the largest measured / law of the solver's one-node 192-rank legs of that table (MUMPS 1.097, a
-# count check; STRUMPACK 1.294, the METIS-ordered leg), rounded up to 0.05
-LEG_LAW_UPPER = {"MUMPS": 1.10, "STRUMPACK": 1.30}
-# a leg on two nodes or more: the one-node estimate x TWO_NODE_FACTOR (MUMPS's four two-node legs: measured / estimate 0.945 to
-# 1.337, rounded up); STRUMPACK carried from MUMPS (no two-node leg of today's code); three and four nodes the same wall
-# (PRICE-TABLE V3.1: three nodes at 1.5 x the two-node node-h): PROVISIONAL
-TWO_NODE_FACTOR = 1.35
+# AN UPPER ESTIMATE ON THE CLASS A LEG RUNS ON (lane idv2-p10i session BO; the run harness's class plan multiplies est_min by
+# its class factor, sprrun.classes: the driver's limits come from that product): the law x LEG_LAW_UPPER of the solver, the
+# smallest multiple of 0.05 that holds every measured leg of the solver (MUMPS 25 legs: 1.10, the largest measured / law of
+# its one-node legs, unchanged; STRUMPACK 24 legs (the price table's 9 and the rehearsal's 15, IR): 1.45, held by the
+# rehearsal's corner d13012 r / 2 on r8g.24xlarge (wall 2.09 x the 192-rank law against the harness's 1.45); IN SAMPLE)
+LEG_LAW_UPPER = {"MUMPS": 1.10, "STRUMPACK": 1.45}
+# a leg on two nodes: the one-node estimate x TWO_NODE_FACTOR of its solver (the wall on its nodes). MUMPS 1.35 (its
+# four two-node legs: measured / estimate 0.945 to 1.337, rounded up); STRUMPACK 0.40 (the rehearsal's two two-node legs,
+# 24.9 and 31.9 M unknowns on IR: wall 0.484 / 0.526 of the one-node law, over 1.45, rounded up to 0.05: TWO NODES ONLY).
+# On three and four nodes MORE_NODE_FACTOR (P10BC-R165 (3) m2): the factor of before (1.35 both) until a leg is measured
+# there (none is: PRICE-TABLE V3.1 prices three nodes at 1.5 x the two-node node-h): PROVISIONAL
+TWO_NODE_FACTOR = {"MUMPS": 1.35, "STRUMPACK": 0.40}
+MORE_NODE_FACTOR = {"MUMPS": 1.35, "STRUMPACK": 1.35}
 LIMIT_FACTOR, LIMIT_FLOOR_MIN = 3.0, 30
 EXPECTED_GB, LARGEST_GB, FETCH = 0.3, 0.15, "tables"
 KIND = "3d"                  # the tool set of BUILD.json's tools this builder's models use (trace tool, entry writer)
@@ -78,10 +84,12 @@ def leg_nodes(n, table=None, measured_before=0):
 
 def leg_minutes(solver, sources, n_unknowns, nodes):
     """THE PLAN'S ESTIMATE of a leg's wall in minutes on NODES r8g.48xlarge at 192 ranks a node: the LEG_LAW of its SOLVER at
-    N_UNKNOWNS and SOURCES x LEG_LAW_UPPER, x TWO_NODE_FACTOR on two nodes or more (upper on today's measured legs)."""
+    N_UNKNOWNS and SOURCES x LEG_LAW_UPPER, x TWO_NODE_FACTOR on two nodes, x MORE_NODE_FACTOR on three or more (upper on
+    today's measured legs; the factor of before where none is measured)."""
     f0, f1, q0, q1 = LEG_LAW[solver]
     n = n_unknowns / 1e6
-    return (f0 + f1 * n + sources * (q0 + q1 * n)) * LEG_LAW_UPPER[solver] * (TWO_NODE_FACTOR if nodes >= 2 else 1.0) / 60.0
+    many = TWO_NODE_FACTOR[solver] if nodes == 2 else MORE_NODE_FACTOR[solver] if nodes >= 3 else 1.0
+    return (f0 + f1 * n + sources * (q0 + q1 * n)) * LEG_LAW_UPPER[solver] * many / 60.0
 
 
 def estimate(solver, sources, n_unknowns, table=None, measured_before=0):

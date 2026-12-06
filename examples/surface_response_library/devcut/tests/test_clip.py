@@ -185,7 +185,7 @@ class Retag(unittest.TestCase):
                 self.assertEqual((len(after), sum(a != b for a, b in zip(before, after)) <= 16), (len(before), True))
             self.assertEqual(clip.retag(p, dict(X1, **Y0G), 3), {"x1": [2, 1.0], "y0": [2, 1.0]})   # idempotent
             self.assertEqual(raw(p), after)
-            with self.assertRaises(ValueError) as x:
+            with self.assertRaises(clip.ClipNoFace) as x:   # the clip's one refusal (P10BC-R165 (2))
                 clip.retag(p, {"x1": dict(X1["x1"], plane=2.0)}, 3)
             self.assertIn("CLIP-NO-FACE", str(x.exception))
 
@@ -259,6 +259,7 @@ class ReTagAfterAPassingGate(unittest.TestCase):
             put(os.path.join(t, "thick-x.json"), json.dumps({"attributes": {"exterior_boundary": {"attribute": 3,
                                                                                                   "dimension": 2}}}).encode())
             put(os.path.join(t, "mesh-x.json"), json.dumps({"thick": {"ok": True}, "thin": {"ok": True}}).encode())
+            put(os.path.join(t, "thin-x.msh2"), b"")   # the thin mesh the record names (unread: the gates stubbed; R169b)
             w = types.SimpleNamespace(job=lambda *a, **k: "DONE", gmsh={}, region_size_max_um=None)
             dev = {"clip_json": np.array(json.dumps({"sides": X1}))} if clipped else {}
             g = {"pass": passing, "failed": [] if passing else ["G7"], "G8": {"thick_tets": 1}}

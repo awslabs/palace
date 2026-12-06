@@ -271,7 +271,7 @@ def write_json_as_palace_reads(path, cfg):
         json.dump(cfg, f, indent=1)
 
 
-def write_legs(mdir, drive, legs, run, out, R, owned=None, members=None, cell_legs=(), solver=None):
+def write_legs(mdir, drive, legs, run, out, R, owned=None, members=None, cell_legs=(), solver=None, entry_version=None):
     """THE LEGS OF ONE MODEL: OUT/ownership.csv and OUT/<leg>/config.json for every (leg name, mesh tag) of LEGS, on the drive
     set DRIVE (devcut.drive.make's record) of the cut MDIR (a leg (name, tag, drive, traces) on its own drive set and trace
     directory: the count check's, P10BC-R87). RUN = the paths the run reads: {"mesh": {tag: path}, "traces":
@@ -305,6 +305,8 @@ def write_legs(mdir, drive, legs, run, out, R, owned=None, members=None, cell_le
         raise
     n = write_ownership(os.path.join(out, "ownership.csv"), owned, other, R)
     rec = {"slots": n, "owned_slots": len(owned), "legs": []}
+    if entry_version:                      # P10BC-R163 (m4): the version configured and its source (row, option, recipe)
+        rec["entry_version"] = dict(entry_version)
     if cell_legs:
         rec["cell"] = {"entry_version": 2, "group": recipe.CELL_GROUP, "legs": sorted(cell_legs), "key_levels": recipe.CELL_KEY_LEVELS}
     if members:

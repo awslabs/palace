@@ -13,9 +13,14 @@ every served Q_s0 / QC_s0 / QX_s0 to 10 digits (11 measured on three kinds); a v
 cell arrays at the provisional bars of DIGITS (ruling P10S-R5; an array with no bar reads
 DIFFERENT 'no bar: <name>'). An array agrees to n digits when max |a - b| <= 10^-n max |a|
 (the lane's measure, R7): it leaves an array's entries far below its largest unread (most of a
-real Q: 93-97 % of its entries lie below 1e-3 of its largest).
+real Q: 93-97 % of its entries lie below 1e-3 of its largest). TWO PLATFORMS AND A LEG'S MESH OF ANOTHER ELEMENT COUNT
+(rulings P10BC-R161 (3), R164 (b): the rehearsal's desktop and node meshes differed by 2-18 triangles in five of six) read
+HOST-MESH, never DIFFERENT: the host's difference, counted by the caller, the arrays' readings kept as information; a
+library's sections are built on one host kind. The count is the trigger, not the sha256: on two platforms equal meshes
+have other bytes (the C library), and those pairs stay judged by the bars; one platform: a differing mesh is DIFFERENT.
 """
 
+import gzip
 import json
 import os
 
@@ -45,6 +50,17 @@ def host_of(e):
     """(platform string, CPU part) of an entry's build (recorded only)."""
     rec = e.get("recorded") or {}
     return rec.get("platform") or None, (rec.get("image") or {}).get("cpu_part")
+
+
+def leg_triangles(d):
+    """{leg tag: its mesh's triangles} of the stored build's last attempt (the entry's records/build.json.gz), None where the
+    entry holds no such record (P10BC-R165 (3) m6: then no leg reads moved)."""
+    p = os.path.join(d, "records", "build.json.gz")
+    if not os.path.isfile(p):
+        return None
+    with gzip.open(p) as f:
+        att = (json.load(f).get("attempts") or [{}])[-1]
+    return {str(lg.get("tag")): lg.get("triangles") for lg in att.get("legs") or []}
 
 
 def digits_bar(name):
@@ -82,7 +98,7 @@ def compare(entry_a, entry_b):
     for key in ("key", "state", "K"):
         if E[0][key] != E[1][key]:
             fails.append("%s: %r against %r" % (key, E[0][key], E[1][key]))
-    hosts = [host_of(e) for e in E]
+    hosts, key_fails = [host_of(e) for e in E], list(fails)
     read = ["arrays"]
     if hosts[0] == hosts[1] and None not in hosts[0]:  # one platform string, one CPU model
         read.insert(0, "mesh_sha256")
@@ -101,6 +117,12 @@ def compare(entry_a, entry_b):
         ok, found[name] = agree(A[0][name], A[1][name], bar)
         if not ok:
             fails.append("%s: %s" % (name, "not bit for bit" if bar is None else "below %d digits" % bar))
+    tri = [leg_triangles(d) for d in (entry_a, entry_b)] if hosts[0][0] != hosts[1][0] and not key_fails else [{}, {}]
+    moved = [] if None in tri else sorted(k for k in set(tri[0]) | set(tri[1]) if tri[0].get(k) != tri[1].get(k))   # R164 (b);
+    # R165 (3) m6: a leg reads moved only where both entries hold the build record
+    if moved:                              # two platforms, a leg of another element count: the host's, never the build's
+        return dict(verdict="HOST-MESH", read=read, hosts=[list(h) for h in hosts], failures=[], host_mesh=moved,
+                    information=fails, digits=found)
     return dict(
         verdict="DIFFERENT" if fails else "EQUAL",
         read=read,

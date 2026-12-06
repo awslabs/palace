@@ -12,6 +12,7 @@ worker in full precision (repr): the value recorded is the value used. The worke
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -24,6 +25,14 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 WINDOW_MESHER = os.path.normpath(os.path.join(HERE, "..", "..", "cpw3d_surface", "window_validation"))
 SINGLE_THREAD = {"OMP_NUM_THREADS": "1", "JULIA_NUM_THREADS": "1", "OPENBLAS_NUM_THREADS": "1", "MKL_NUM_THREADS": "1"}
 JOB_TIMEOUT_S = 1100.0  # a mesh job longer than this is stopped: class TIMEOUT
+# P10BC-R165 (2): WHAT A FAILURE TEXT OF A MESH OR JOIN RECORD IS. The mesher (devcut/mesher.jl run_one) records a failed
+# leg's exception as sprint(showerror, e): Gmsh's errors and the mesher's own refusals (error(...), an ErrorException)
+# print their message alone, every other Julia exception its type first. A leg's text is the geometry's (the mesher's own
+# report that it could not mesh it) unless MESHER_FAULT_TYPE matches a plane's part of it or RESOURCE_TEXT matches it.
+MESHER_FAULT_TYPE = re.compile(r"(?:^|; )(?:L\d+: )?(?:[A-Z][\w.]*(?:Error|Exception)\b|DimensionMismatch\b)")
+RESOURCE_TEXT = re.compile(r"out ?of ?memory|bad_alloc|cannot allocate memory|no space left on device|read-only file system|"
+                           r"permission denied", re.IGNORECASE)
+JOIN_OWN_ERRORS = ("JoinError(", "Exception(")   # the join's record: repr of its checks' JoinError or Gmsh's Exception
 
 
 class Worker:
@@ -36,12 +45,12 @@ class Worker:
     def start(self):
         env = dict(os.environ, **SINGLE_THREAD)
         env.pop("LD_LIBRARY_PATH", None)  # the pinned Gmsh's library path is the join's only
-        self.done, self.want, self.gmsh = threading.Event(), "READY", {}
+        self.done, self.want, self.gmsh, self.seen = threading.Event(), "READY", {}, False
         self.p = subprocess.Popen(["julia", "--project=" + WINDOW_MESHER, os.path.join(HERE, "mesher.jl")],
                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                                   bufsize=1, env=env)
-        threading.Thread(target=self._read, daemon=True).start()
-        if not (self.done.wait(900) and self.p.poll() is None):
+        threading.Thread(target=self._read, args=(self.p, self.done), daemon=True).start()
+        if not (self.done.wait(900) and self.seen):   # P10BC-R165 (2): its own READY line, never the end of its output
             raise RuntimeError("the mesh worker did not start (log: %s)" % getattr(self.log, "name", "?"))
         try:
             records.check_gmsh(self.gmsh.get("GMSH_VERSION"))  # P10BC-R24: another Gmsh is refused by name
@@ -49,21 +58,24 @@ class Worker:
             self.stop()
             raise
 
-    def _read(self):
-        for line in self.p.stdout:
+    def _read(self, p, done):
+        """the output of the worker process P: its event DONE set at the line awaited (seen: the worker's own record of the
+        job) or at the end of its output (the process has ended: never seen); a process stopped before leaves no word."""
+        for line in p.stdout:
             self.log.write(line)
             k, _, v = line.rstrip("\n").partition(" ")
             if k in ("GMSH_LIB", "GMSH_LIBPATH", "GMSH_VERSION", "GMSH_JLL"):
                 self.gmsh[k] = v
-            if self.want and line.strip() == self.want:
-                self.done.set()
-        self.done.set()
+            if done is self.done and self.want and line.strip() == self.want:
+                self.seen = True
+                done.set()
+        done.set()
 
     def job(self, d, tag, numbers, timeout, gap_stations=False, vertex_zones=False, capped_cell_width=False,
             row_law="today", vertex_ladder_um=None, gap_field=None, z_interval_max_um=None, region_size_max_um=None):
         if self.p is None or self.p.poll() is not None:
             self.start()
-        self.want = "DONE %s %s" % (d, tag)
+        self.want, self.seen = "DONE %s %s" % (d, tag), False
         self.done.clear()
         vz = " 1" if vertex_zones else ""  # P10b-3 VERTEX-ZONE: the 9th token only when on (the job line of today else)
         if capped_cell_width:  # P10b-3 CAPPED-CELL-WIDTH: the 10th token only when on (after the 9th, written then)
@@ -86,11 +98,10 @@ class Worker:
                                                                                  int(bool(gap_stations)), vz)))
         self.p.stdin.flush()
         ok = self.done.wait(timeout)
-        died = self.p.poll() is not None
-        if ok and not died:
+        if ok and self.seen:   # the worker's own DONE line (its mesh record is written before it)
             return "DONE"
-        self.stop()
-        return "WORKER-DIED" if died else "TIMEOUT"
+        self.stop()            # P10BC-R165 (2): an output ended without its DONE line is a dead worker, never DONE
+        return "WORKER-DIED" if ok else "TIMEOUT"
 
     def stop(self):
         if self.p is not None:
@@ -107,9 +118,52 @@ def sha16(path):
     return h.hexdigest()[:16]
 
 
+def failed_legs(m):
+    """the legs the mesher's own record M (mesh-TAG.json) reports failed: {side: its error text}."""
+    return {s: str(m[s].get("error")) for s in ("thick", "thin") if not m[s].get("ok")}
+
+
+def lost_legs(d, tag, m):
+    """where the mesher's own record M reports every leg ok (the thick one after its join): the legs whose mesh
+    D/<leg>-TAG.msh2 is absent. A mesh lost after the mesher's ok record is the fault MESH-LOST (P10BC-R169b), never read
+    by the gates as NO-MESH; a failed leg keeps its own word (NO-MESH on its record twice; the sweep's depth text)."""
+    legs = ("thick", "thin")
+    if not all(m[s].get("ok") for s in legs):
+        return []
+    return [s for s in legs if not os.path.exists(os.path.join(d, "%s-%s.msh2" % (s, tag)))]
+
+
+def mesher_record(w, job, d, tag):
+    """THE MESHER'S OWN RECORD OF A MESH JOB (P10BC-R165 (2)): JOB() runs it on the worker W; (status, the record or None,
+    the repeat's record or None). A DONE without D/mesh-TAG.json is WORKER-DIED; a failed leg's fault text MESHER-FAULT;
+    the sweep's depth refusal (recipe.SWEEP_DEPTH_REFUSAL: the depth ladder walks it) stands as recorded; any other failed
+    leg (the mesher's own report on the geometry) is run ONCE MORE in a fresh worker process: the same legs with the same
+    texts again stand (the gates then read no mesh: NO-MESH); anything else is a fault (its word, or MESH-UNREPEATED)."""
+    mp = os.path.join(d, "mesh-%s.json" % tag)
+
+    def run():
+        st = job()
+        if st != "DONE" or not os.path.exists(mp):
+            return ("WORKER-DIED" if st == "DONE" else st), None, {}
+        with open(mp) as f:
+            m = json.load(f)
+        fl = failed_legs(m)
+        bad = any(MESHER_FAULT_TYPE.search(t) or RESOURCE_TEXT.search(t) for t in fl.values())
+        return ("MESHER-FAULT" if bad else "DONE"), m, fl
+
+    st, m, first = run()
+    if st != "DONE" or not first or recipe.SWEEP_DEPTH_REFUSAL in first.get("thick", ""):
+        return st, m, None
+    w.stop()                                         # the repeat ONCE, in a fresh worker process
+    st, m, again = run()
+    rep = {"first": first, "second": again if st == "DONE" else st}
+    return ("MESH-UNREPEATED" if st == "DONE" and again != first else st), m, rep
+
+
 def join(d, tag, gmsh, z_interval_max_um=None):
     """a two-plane cut: the per-plane thick meshes -> thick-TAG.msh2 (+ .json) by devcut.join in its own process, with the
-    pinned Gmsh the worker reported; returns the record (or the JOIN error). The process runs in the package's directory,
+    pinned Gmsh the worker reported; returns the record (or the JOIN error; the word JOIN-FAULT where the join's process
+    failed: P10BC-R165 (2)). The process runs in the package's directory,
     so the model folder D is made absolute first (P10BC-R49: a relative folder failed). Z_INTERVAL_MAX_UM: the wall
     bound the plane meshes were made with (P10BC-R92: the join then splits its wall strips on z_m; None: as before)."""
     d = os.path.abspath(d)
@@ -119,10 +173,15 @@ def join(d, tag, gmsh, z_interval_max_um=None):
     r = subprocess.run([sys.executable, "-B", "-m", "devcut.join", gmsh["GMSH_LIB"], d, tag] + bound, cwd=pkg, env=env,
                        capture_output=True, text=True)
     path = os.path.join(d, "join-%s.json" % tag)
-    if r.returncode != 0 or not os.path.exists(path):
-        return {"ok": False, "error": ("join process rc %d: " % r.returncode + r.stderr)[-600:], "record": {}}
+    if r.returncode != 0 or not os.path.exists(path):   # P10BC-R165 (2): the join PROCESS failed: a fault, never JOIN
+        return {"ok": False, "word": "JOIN-FAULT", "error": ("join process rc %d: " % r.returncode + r.stderr)[-600:],
+                "record": {}}
     with open(path) as f:
-        return json.load(f)
+        rec = json.load(f)
+    err = str(rec.get("error"))
+    if not rec["ok"] and (not err.startswith(JOIN_OWN_ERRORS) or RESOURCE_TEXT.search(err)):
+        rec["word"] = "JOIN-FAULT"   # an exception of the join's process (memory, a file, its code), not of its checks
+    return rec
 
 
 def attempt(w, dev, d, tag, numbers, R, timeout=JOB_TIMEOUT_S, row_law="today", gap_field=None):
@@ -142,7 +201,7 @@ def attempt(w, dev, d, tag, numbers, R, timeout=JOB_TIMEOUT_S, row_law="today", 
     kw.update(z_interval_max_um=recipe.WALL_DZ_MAX_R * R)   # P10BC-R85 (2): the wall bound in every thick mesh
     if w.region_size_max_um is not None:  # P10BC-R100: the cap ladder's rung of this build (um)
         kw.update(region_size_max_um=w.region_size_max_um)
-    st = w.job(d, tag, numbers, timeout, gap_stations=b11, **kw)
+    st, m, rep = mesher_record(w, lambda: w.job(d, tag, numbers, timeout, gap_stations=b11, **kw), d, tag)
     rec = {"tag": tag, "recipe": list(numbers), "gap_stations": b11, "mesh_status": st,
            "mesh_wall_s": round(time.time() - t0, 2), "row_law": row_law, "vertex_ladder_um": ladder,
            "z_interval_max_um": kw["z_interval_max_um"]}
@@ -154,10 +213,10 @@ def attempt(w, dev, d, tag, numbers, R, timeout=JOB_TIMEOUT_S, row_law="today", 
         rec["vertex_zones"] = True
     if cw:
         rec["capped_cell_width"] = True
-    mp = os.path.join(d, "mesh-%s.json" % tag)
-    if st == "DONE" and os.path.exists(mp):
-        with open(mp) as f:
-            rec["mesh"] = json.load(f)
+    if rep is not None:   # P10BC-R165 (2): the mesher's failure on the geometry and its one repeat
+        rec["mesh_repeat"] = rep
+    if st == "DONE":     # the mesher's own record (a DONE without it is WORKER-DIED: mesher_record)
+        rec["mesh"] = m
         if rec["mesh"]["thick"].get("per_plane") and rec["mesh"]["thick"]["ok"]:
             rec["join"] = join(d, tag, w.gmsh, kw["z_interval_max_um"])
             rec["mesh"]["thick"]["ok"] = rec["join"]["ok"]
@@ -166,10 +225,13 @@ def attempt(w, dev, d, tag, numbers, R, timeout=JOB_TIMEOUT_S, row_law="today", 
             if os.path.exists(f):
                 rec["mesh"][side]["sha16"] = sha16(f)
     t1 = time.time()
-    if st != "DONE":  # MINOR-1: a job stopped by its timeout or a dead worker keeps its word (as build.level)
+    lost = lost_legs(d, tag, rec["mesh"]) if st == "DONE" else []   # P10BC-R169b: never gated, a fault
+    if st != "DONE":  # MINOR-1: a timeout, a dead worker or a mesher's fault keeps its word (as build.level)
         rec["gates"] = {"pass": False, "failed": [st]}
     elif rec.get("join") and not rec["join"]["ok"]:
-        rec["gates"] = {"pass": False, "failed": ["JOIN"]}
+        rec["gates"] = {"pass": False, "failed": [rec["join"].get("word", "JOIN")]}   # JOIN-FAULT: the join's process
+    elif lost:
+        rec["gates"] = {"pass": False, "failed": ["MESH-LOST"], "lost": lost}
     else:
         try:
             g = gates.main(d, tag, dev, R)
@@ -180,7 +242,7 @@ def attempt(w, dev, d, tag, numbers, R, timeout=JOB_TIMEOUT_S, row_law="today", 
             try:
                 rec["clip"] = clip.apply(dev, d, tag)
                 rec["mesh"]["thick"]["sha16"] = sha16(os.path.join(d, "thick-%s.msh2" % tag))
-            except ValueError as e:  # CLIP-NO-FACE: recorded, never repaired
+            except clip.ClipNoFace as e:  # CLIP-NO-FACE: recorded, never repaired (another exception: a fault, R165 (2))
                 rec["gates"] = {"pass": False, "failed": ["CLIP-NO-FACE"], "error": str(e)[-600:]}
         if gap_field is not None:  # JG-R15 / H2: the ray-independent count N2 of every B8 gap, beside G4
             rec["gap_counts"] = jgap.gap_counts(d, tag)

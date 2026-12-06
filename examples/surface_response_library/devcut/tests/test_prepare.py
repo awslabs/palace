@@ -1,0 +1,543 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+"""THE BUILDERS' ONE COMMAND A MODEL (devcut.prepare; rulings T20-R1 (2), P10BC-R155 (1), R157 C, E; DESIGN-20b (d)) on a
+synthetic plan directory of 40 models (no mesher: the cut and the build stubbed by a corner's planted meshes' records,
+the drive set by a planted basis; the configure, traces and plan steps the real ones): PREPARED with the rows in M; the
+rows a function of the plan and the rank alone (two orders, byte for byte); a check-sampled model's second build planned;
+NOT-BUILT with its closed cause and detail and M/not-built.tsv; a fault (a build word of the environment) a nonzero exit,
+never a NOT-BUILT line; the refused inputs; THE CLOSED LISTS against every refusal site of the code."""
+import contextlib
+import hashlib
+import io
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+from devcut import build, build_library as BL, clip, cut, drive, entrycheck, gates, mesh, prepare, recipe, records, samples
+from devcut.tests import synth_entry as se
+from devcut.tests.test_configure import DRIVE, MANIFEST
+from devcut.tests.test_samples import device, plan_dir
+from devcut.tests.test_sub_slots import SQUARE
+
+S = [[0.0, 10.0, 0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 10.0, 0.0, 0.0]]
+BOX = dict(frame_M=[[1.0, 0.0], [0.0, 1.0]], frame_O=[0.0, 0.0], K_box=[0.0, 10.0, 0.0, 10.0])
+N = 40                                   # more than the check sample's 32: some models are not check-sampled
+CLASS = {5}                              # the one junction-gap class model (the samples' and its build's)
+
+
+def counts(k):
+    return {key: v // 10 for key, v in se.counts(k).items()}   # 1.6 M unknowns at r: one node, the count check fits
+
+
+def fake_build(word):
+    """devcut.build.build_model's stand-in: a corner's records at the levels asked (WORD: its NUMBER's word, else built)."""
+    def build_model(mdir, R, kind, profile, levels=(), keep_meshes=False, check_level=None):
+        w, cls = os.path.join(mdir, "mesh", "w0000"), os.path.basename(mdir.replace("/check-second", "")) == "m5"
+        os.makedirs(w, exist_ok=True)
+        tags = ["base"] + list(levels) + (["gapcheck"] if cls else [])
+        for p, obj in [("row.json", {"windows": [{"z": 0.0, "claim_segments": S}]}), ("frame.json", {"O": [0.0, 0.0],
+                       "M": [[1.0, 0.0], [0.0, 1.0]]}), ("kinds.json", {"conductors": {}}), ("mesh/w0000/facts.json", {
+                       "box": [-2.0, -2.0, 12.0, 12.0], "z": [-1.0, 1.0]}), ("mesh/w0000/pset-thick.json", SQUARE)] + [
+                ("mesh/w0000/thick-%s.json" % t, {"attributes": MANIFEST}) for t in tags]:
+            se.dump(os.path.join(mdir, p), obj)
+        rec = {"built": word is None, "R_um": R, "kind": kind, "cause": word, "levels_asked": list(levels),
+               "levels": [dict({"tag": t, "recipe": [0.01 / recipe.LEVELS[t], 0.25, 0.25, 0.5], "gates": {"pass": True,
+                                "failed": []}}, **({"check_level": True} if t == check_level else {})) for t in levels],
+               "junction_gap_class": cls, "base": {"attempts": [{"tag": "base", "recipe": [0.01, 0.25, 0.25, 0.5]}],
+                                                   "final": "PASS" if word is None else "FAIL", "final_tag": "base"},
+               "number": None if word is None else {"reason": "NOT-BUILT" if word in prepare.FAULTS else "MESH-GATE",
+                                                     "word": word, "cause": "r:" + word, "cause_chain": "r:" + word},
+               "meshes": {"thick-%s.msh2" % t: [hashlib.sha256(t.encode()).hexdigest(), 1] for t in tags},
+               "stamps": {}, "recipe": recipe.constants(),
+               "sizes": [{"tag": t, "thick_tets": 150754 * (1 + k), "thick_counts": counts(k)} for k, t in enumerate(tags)]}
+        if cls:
+            rec["gap_check"] = {"tag": "gapcheck", "boxes": [{"plane": "L1", "gap_um": 0.2}], "gates": {"pass": True}}
+        se.dump(os.path.join(mdir, "build.json"), rec)
+        return rec
+    return build_model
+
+
+def fake_drive(mdir, tag, P, out=None, count_check=False):
+    """devcut.drive.make's stand-in: the synthetic basis (synth_entry's) and its record (test_configure's DRIVE)."""
+    X, T, g, sh, V, C, lam = se.basis()
+    out = out or os.path.join(mdir, "drive")
+    os.makedirs(out)
+    drive.save_npz(os.path.join(out, "basis.npz"), X=X, T=T, group=g, sheet=sh, V=V, C=C)
+    rec = dict(DRIVE, tag=tag, K=se.K, K_cause=se.KC, rows=["lift-001"] + ["mode-%03d" % j for j in range(se.K)])
+    se.dump(os.path.join(out, "drive.json"), rec)
+    return rec
+
+
+class PlanFixture(unittest.TestCase):
+    """the synthetic plan of N models, its samples, and one prepare a call (the cut and the build stubbed)."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.D = plan_dir(os.path.join(self.tmp, "plan"), ["corner-compound"] * N)
+        for r in samples.plan_rows(self.D):         # the page's A; the rows of a version-2 plan (the K record's box)
+            se.dump(os.path.join(self.D, r["problem"]), dict(se.page_problem(), K_grow=0.25))
+            se.dump(os.path.join(self.D, r["plan_row"]), dict(r["row"], kind="corner-compound", box_of=None, supersedes=None,
+                                                              problem=dict(se.PLAN_PROBLEM, K_grow=0.25, **BOX)))
+        self.dev = device(os.path.join(self.tmp, "dev.npz"), "0" * 64)
+        cls = lambda name: int(name[1:]) in CLASS  # noqa: E731
+        with mock.patch.object(samples.localdev, "Device", lambda p: p), mock.patch.object(
+                samples, "cut_facts", lambda d, P, t, name: {"cut": "OK", "class": cls(name), "gap_um": 0.2 if cls(name) else None}):
+            self.s = samples.make(self.D, [(None, self.dev)])
+        self.sampled = [m["rank"] for m in self.s["models"] if m["check"] and m["rank"] not in CLASS]
+        self.plain = [m["rank"] for m in self.s["models"] if not m["check"] and m["rank"] not in CLASS]
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def run_prepare(self, rank, word=None, solver=None, M=None, extra=()):
+        M = M or os.path.join(self.tmp, "prep", "m%d" % rank)
+        argv = ["prepare", "--plan-dir", self.D, "--rank", str(rank), "--model-dir", M, "--run-dir",
+                "/stage/" + os.path.basename(M)] + (["--solver", solver] if solver else []) + list(extra)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), mock.patch.object(BL.cut, "cut_problem", lambda dv, P, d, lb: os.makedirs(d, exist_ok=True)), \
+                mock.patch.object(BL.localdev, "Device", lambda p: None), mock.patch.object(BL.build, "build_model",
+                                                                                            word if callable(word) else fake_build(word)), \
+                mock.patch.object(BL.drive, "make", fake_drive), \
+                mock.patch.object(BL.configure, "present_attributes", return_value=set(range(3, 10))):
+            rc = BL.main(argv)
+        return rc, out.getvalue().splitlines(), M
+
+    def rows(self, M, name="build-list.tsv"):
+        with open(os.path.join(M, name)) as f:
+            return [x.rstrip("\n").split("\t") for x in f]
+
+
+class Prepare(PlanFixture):
+    def test_prepared_rows_depend_on_the_plan_and_the_rank_alone_two_orders_byte_for_byte(self):
+        ks, got = (self.plain[0], self.sampled[1]), []
+        for order in (ks, ks[::-1]):
+            shutil.rmtree(os.path.join(self.tmp, "prep"), ignore_errors=True)
+            for k in order:
+                rc, out, M = self.run_prepare(k)
+                self.assertEqual((rc, out[-1]), (0, "PREPARED m%d rows=%d" % (k, len(self.rows(M)))), out[-3:])
+            got.append({k: open(os.path.join(self.tmp, "prep", "m%d" % k, "build-list.tsv"), "rb").read() for k in ks})
+        self.assertEqual(got[0], got[1])
+        plain, second = (self.rows(os.path.join(self.tmp, "prep", "m%d" % k)) for k in ks)
+        self.assertEqual({(len(r), r[10], r[20]) for r in plain}, {(21, "m%d" % ks[0], "MUMPS")})   # the model = basename(M)
+        self.assertEqual([r[0] for r in plain], ["m%d-thick-r" % ks[0], "m%d-thick-r2" % ks[0]])
+        self.assertTrue(all("/check-second/" in r[1] for r in second))           # the second build is the one planned
+        self.assertIn("m%d-thick-r4" % ks[1], [r[0] for r in second])             # with its third level (a check)
+        cfg = json.load(open(os.path.join(self.tmp, "prep", "m%d" % ks[0], "lib", "thick-r", "config.json")))
+        self.assertTrue(json.dumps(cfg).count("/stage/m%d/traces/" % ks[0]) > 0)  # the run folder handed in (gap B4)
+
+    def test_the_class_model_and_the_first_model_get_their_count_and_gap_legs_from_the_samples(self):
+        for k, legs in ((CLASS.copy().pop(), ("thick-gapcheck", "thick-countcheck")), (self.plain[0], ())):
+            rc, out, M = self.run_prepare(k)
+            self.assertEqual(rc, 0, out[-3:])
+            names = [r[0] for r in self.rows(M)]
+            self.assertEqual([n for n in names if n.endswith(("countcheck", "gapcheck"))], ["m%d-%s" % (k, x) for x in legs])
+
+    def test_a_refusal_of_the_recipe_is_not_built_with_its_cause_detail_and_one_row(self):
+        k = self.plain[0]
+        rc, out, M = self.run_prepare(k, word="G4+G7")
+        self.assertEqual((rc, out[-1]), (0, "NOT-BUILT m%d MESH-GATE G4+G7" % k))
+        (row,) = self.rows(M, "not-built.tsv")
+        self.assertEqual((len(row), row[0], row[1], row[10], row[13], row[19], row[20]),
+                         (21, "m%d" % k, "", "m%d" % k, os.path.join(M, "drive", "basis.npz"), "-", "MUMPS"))
+        self.assertEqual(row[15].split("/")[2:], [recipe.RECIPE_VERSION_V2, row[15].split("/")[3], recipe.LIMIT_FORM])
+        self.assertFalse(os.path.exists(os.path.join(M, "build-list.tsv")))
+
+    def test_a_refusal_of_the_cut_names_its_sub_cause_as_the_detail(self):
+        """P10BC-R165 (3) m3: a model the cut refuses (kinds.json 'CONDUCTORS: <SUB-CAUSE>: ...', the build's NUMBER word
+        CONDUCTORS as devcut.build writes it) ends 'NOT-BUILT <m> CONDUCTORS <SUB-CAUSE>'; each sub-cause is a listed detail."""
+        for sub in cut.CUT_SUB_CAUSES:
+            def build_model(mdir, *a, **kw):
+                rec = fake_build("CONDUCTORS")(mdir, *a, **kw)
+                why = "CONDUCTORS: %s: 3 of 7 edges" % sub
+                se.dump(os.path.join(mdir, "kinds.json"), {"conductors": {}, "refused": why})
+                rec.update(cause="CONDUCTORS", number={"reason": "NOT-BUILT", "word": "CONDUCTORS", "kind": "x",
+                                                       "cause": "CONDUCTORS", "cause_chain": why, "sizes": []})
+                se.dump(os.path.join(mdir, "build.json"), rec)
+                return rec
+            with self.subTest(sub=sub):
+                rc, out, M = self.run_prepare(self.plain[0], word=build_model, M=os.path.join(self.tmp, "c", sub))
+                self.assertEqual((rc, out[-1]), (0, "NOT-BUILT %s CONDUCTORS %s" % (sub, sub)))
+                self.assertEqual(prepare.DETAILS[sub], "CONDUCTORS")
+
+    def test_a_fault_at_the_check_samples_third_level_is_a_fault_its_gate_a_record(self):
+        """P10BC-R165 (2): the third level of a check-sampled model's second build failing by a fault word (WORKER-DIED)
+        ends PREPARE FAULT exit 3 (was planned as a level not built); by the gates on no mesh (NO-MESH, the mesher's own
+        record twice) it stays the level's record and the model is PREPARED."""
+        for word, want in (("WORKER-DIED", 3), ("NO-MESH", 0)):
+            def build_model(mdir, *a, **kw):
+                rec = fake_build(None)(mdir, *a, **kw)
+                if mdir.endswith(prepare.SECOND):
+                    L = next(x for x in rec["levels"] if x.get("check_level"))
+                    L.update(gates={"pass": False, "failed": [word]}, not_built={"reason": word, "built": None})
+                    se.dump(os.path.join(mdir, "build.json"), rec)
+                return rec
+            with self.subTest(word=word):
+                rc, out, M = self.run_prepare(self.sampled[0], word=build_model, M=os.path.join(self.tmp, "t", word))
+                self.assertEqual((rc, out[-1].split()[:4] if rc else out[-1].split()[0]),
+                                 (want, ["PREPARE", "FAULT", word, "THIRD-LEVEL"] if want else "PREPARED"), out[-3:])
+
+    def test_a_fault_is_a_nonzero_exit_and_never_a_not_built_line(self):
+        for word in prepare.FAULTS[:4]:
+            with self.subTest(word=word):
+                rc, out, M = self.run_prepare(self.plain[0], word=word, M=os.path.join(self.tmp, "f", word))
+                self.assertEqual((rc, out[-1].split()[:2]), (3, ["PREPARE", "FAULT"]))
+                self.assertFalse(any(x.startswith("NOT-BUILT") for x in out))
+                self.assertFalse(os.path.exists(os.path.join(M, "not-built.tsv")))
+
+    def test_the_refused_inputs_are_nonzero_by_name(self):
+        k = self.plain[0]
+        self.assertEqual(self.run_prepare(k)[0], 0)
+        cases = [(dict(rank=k), "MODEL-DIR"), (dict(rank=k, solver="STRUMPACK", M=os.path.join(self.tmp, "x1")), "SOLVER"),
+                 (dict(rank=N + 3, M=os.path.join(self.tmp, "x2")), "RANK")]
+        for kw, word in cases:
+            rc, out, _ = self.run_prepare(kw.pop("rank"), **kw)
+            self.assertEqual((rc, out[-1].split()[:2], out[-1].split()[3].rstrip(":")), (2, ["PREPARE", "REFUSED"], word))
+        os.remove(os.path.join(self.D, samples.SAMPLES_FILE))
+        rc, out, _ = self.run_prepare(k, M=os.path.join(self.tmp, "x3"))
+        self.assertEqual((rc, out[-1].split()[3].rstrip(":")), (2, "SAMPLES"))
+
+    def test_an_oserror_outside_the_named_input_checks_is_a_fault(self):
+        """P10BC-R165 (3) m4: the host's error (here M's parent read-only: EACCES) is PREPARE FAULT exit 3, never a refused
+        input; the named input checks (samples absent: SAMPLES, above) stay refusals."""
+        ro = os.path.join(self.tmp, "ro")
+        os.makedirs(ro)
+        os.chmod(ro, 0o555)
+        try:
+            rc, out, _ = self.run_prepare(self.plain[0], M=os.path.join(ro, "m"))
+        finally:
+            os.chmod(ro, 0o755)
+        self.assertEqual((rc, out[-1].split()[:4]), (3, ["PREPARE", "FAULT", "m", "OSERROR"]))
+
+    def test_once_the_model_folder_exists_an_untyped_error_is_a_fault_before_it_a_refusal(self):
+        """P10BC-R170: exit 2 is for a refusal of the plan's inputs; once M exists a KeyError or a ValueError (here in the
+        traces step) and the builders' own drive/basis.npz unreadable (EACCES: traces re-raises an OSError as it is) are
+        PREPARE FAULT exit 3 (the roll does not pause); before M an untyped error of the plan row stays REFUSED exit 2
+        (the typed refusals after M, OWNED-S among them, stay exit 2: OwnRunThroughPrepare)."""
+        real = BL.step_traces
+
+        def unreadable(a):
+            os.chmod(os.path.join(a.model, "drive", "basis.npz"), 0)
+            return real(a)
+        cases = [("key", mock.patch.object(BL, "step_traces", side_effect=KeyError("V")), 3, "KEYERROR"),
+                 ("value", mock.patch.object(BL, "step_traces", side_effect=ValueError("V")), 3, "VALUEERROR"),
+                 ("basis", mock.patch.object(BL, "step_traces", unreadable), 3, "OSERROR"),
+                 ("row", mock.patch.object(prepare, "plan_row", side_effect=ValueError("V")), 2, "V")]
+        for name, patch, rc_want, word in cases:
+            with self.subTest(name=name), patch:
+                rc, out, M = self.run_prepare(self.plain[0], M=os.path.join(self.tmp, "r170", name))
+            self.assertEqual((rc, out[-1].split()[:4]), (rc_want, ["PREPARE", "FAULT" if rc_want == 3 else "REFUSED", name,
+                                                                  word]), out[-2:])
+            self.assertEqual(os.path.isdir(M), rc_want == 3)
+            self.assertFalse(any(x.startswith("NOT-BUILT") for x in out))
+
+    def test_the_version_built_is_named_and_a_row_of_another_than_the_default_is_refused_unless_asked(self):
+        """P10BC-R163 (m4): configure names the version and its source (line and lib/legs.json); a version-1 plan row (an
+        old option at the plan) is refused ENTRY-VERSION by prepare, built only with --entry-version 1."""
+        k, j = self.plain[0], self.plain[1]
+        rc, out, M = self.run_prepare(k)
+        self.assertIn("entry_version=2 (row)", [x for x in out if x.startswith("CONFIGURE OK")][0])
+        self.assertEqual(entry_load(os.path.join(M, "lib", "legs.json"))["entry_version"], {"version": 2, "source": "row"})
+        r = next(x for x in samples.plan_rows(self.D) if x["rank"] == j)
+        se.dump(os.path.join(self.D, r["plan_row"]), dict(r["row"], problem=dict(se.PLAN_PROBLEM, K_grow=0.25)))
+        rc, out, _ = self.run_prepare(j)
+        self.assertEqual((rc, out[-1].split()[3].rstrip(":")), (2, "ENTRY-VERSION"))
+        rc, out, M = self.run_prepare(j, M=os.path.join(self.tmp, "v1"), extra=("--entry-version", "1"))
+        self.assertEqual((rc, entry_load(os.path.join(M, "lib", "legs.json"))["entry_version"]), (0, {"version": 1,
+                                                                                                    "source": "row"}))
+
+    def test_a_samples_class_other_than_the_builds_is_a_fault(self):
+        k = self.plain[0]
+        s = entry_load(os.path.join(self.D, samples.SAMPLES_FILE))
+        next(m for m in s["models"] if m["rank"] == k)["class"] = True
+        se.dump(os.path.join(self.D, samples.SAMPLES_FILE), s)
+        rc, out, _ = self.run_prepare(k)
+        self.assertEqual((rc, out[-1].split()[:3]), (3, ["PREPARE", "FAULT", "m%d" % k]))
+        self.assertIn("SAMPLE-CLASS", out[-1])
+
+
+def entry_load(path):
+    with open(path) as f:
+        return json.load(f)
+
+
+# words those sites hold that end no model before a leg: the K check's verdict (drive.py, recorded), a refusal of an input
+# (the plan's: ENTRY-VERSION, K-BOX; the count check's SIZE: a record, the model builds)
+NOT_REFUSALS = {"AGREE", "SIZE", "ENTRY-VERSION", "K-BOX"}
+SOURCES = ("build.py", "mesh.py", "gates.py", "window.py", "cut.py", "drive.py", "configure.py")
+SITES = (r'failed"?\]?\s*[=:]\s*\["([A-Z][A-Z0-9-]*)"', r'failed\.append\("([A-Z][A-Z0-9-]*)"', r'"word": "([A-Z][A-Z0-9-]*)"',
+         r'cause="([A-Z][A-Z0-9-]*)"', r'Refused\("([A-Z][A-Z0-9-]*)"', r'raise DieError\("%s: .*\n?.*"(DIE-[A-Z]+)"',
+         r'"(DIE-[A-Z]+)" if', r'raise (?:Union|CutGeometry)Error\("([A-Z-]+):', r'"(CUT-GEOMETRY): %s')
+
+
+class ClosedLists(unittest.TestCase):
+    def test_every_refusal_site_of_the_code_is_a_listed_detail_or_a_fault(self):
+        """the words a step before a leg can end a model with, read from the code's own sites (P10BC-R157 E)."""
+        here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        found = set()
+        for name in SOURCES:
+            with open(os.path.join(here, name)) as f:
+                src = f.read()
+            for pat in SITES:
+                found |= set(re.findall(pat, src))
+        found |= set(gates.GATE_NAMES)
+        self.assertGreater(len(found), 30)
+        self.assertEqual(sorted(found - set(prepare.DETAILS) - set(prepare.FAULTS) - NOT_REFUSALS), [])
+        self.assertEqual(set(prepare.DETAILS.values()) | {"CAP", "CONTENT"}, set(prepare.CAUSES))
+        self.assertTrue(set(prepare.CAUSES) <= set(entrycheck.CAUSES))
+
+    def test_the_cuts_sub_causes_are_the_refusals_label_partition_makes(self):
+        """P10BC-R165 (3) m3: devcut.cut.CUT_SUB_CAUSES is exactly the set of label_partition's refusals (edges: (label,
+        conductor, [device conductors under it]); the own pieces are labels 0 and 1)."""
+        cases = ([(0, 1, [])], [(0, 1, [1, 2])], [(0, 1, [1]), (2, 5, [3]), (3, 5, [4])],
+                 [(0, 1, [1]), (2, 5, [3]), (3, 6, [3])], [(0, 1, [1]), (1, 2, [2]), (0, 3, [3])])
+        got = [cut.label_partition(e)[3].split(":")[0] for e in cases]
+        self.assertEqual(tuple(got), cut.CUT_SUB_CAUSES)
+        self.assertIsNone(cut.label_partition([(0, 1, [1]), (2, 5, [3])])[3])
+
+    def test_causes_prints_both_lists_and_the_map(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(BL.main(["prepare", "--causes"]), 0)
+        lines = out.getvalue().splitlines()
+        self.assertEqual(lines[0], "CAUSES " + " ".join(prepare.CAUSES))
+        self.assertEqual(sum(x.startswith("DETAIL ") for x in lines), len(prepare.DETAILS))
+        self.assertTrue(all("DETAIL %s CONDUCTORS" % s in lines for s in cut.CUT_SUB_CAUSES))   # P10BC-R165 (3) m3
+        self.assertIn("FAULTS " + " ".join(prepare.FAULTS), lines)
+        self.assertTrue({"JOIN-FAULT", "MESHER-FAULT", "MESH-UNREPEATED"} <= set(prepare.FAULTS))   # R165 (2)
+
+
+class OwnRunThroughPrepare(PlanFixture):
+    """P10BC-R159 (b) through prepare: a corner row whose own stretch is the middle third of S (its problem's owned rows; the
+    cut's frame the identity here): slot 0 of M/lib/ownership.csv is exactly the run, the arms in the other slot, the keyed
+    legs name slot 0, the rows follow; an owned end off S is a refused input (OWNED-S), never NOT-BUILT."""
+    RUN = [((0.0, 10.0 / 3.0), (0.0, 0.0)), ((0.0, 0.0), (10.0 / 3.0, 0.0))]
+
+    def own(self, rank, run):
+        r = next(x for x in samples.plan_rows(self.D) if x["rank"] == rank)
+        rows = [[1, 1, 0, 1, 1.9, a[0], a[1], 0.0, b[0], b[1], 0.0] for a, b in run]   # the product's form (P10BC-R166)
+        se.dump(os.path.join(self.D, r["problem"]), dict(entry_load(os.path.join(self.D, r["problem"])), owned=rows))
+
+    def test_the_own_slot_is_the_run_through_prepare_and_an_end_off_s_is_refused(self):
+        k = self.plain[0]
+        self.own(k, self.RUN)
+        rc, out, M = self.run_prepare(k)
+        self.assertEqual(rc, 0, out[-3:])
+        with open(os.path.join(M, "lib", "ownership.csv")) as f:
+            rows = [x.strip().split(",") for x in f][1:]
+        own = sorted({tuple(round(float(v), 6) for v in (x[5], x[6], x[8], x[9])) for x in rows if x[2] == "0"})
+        self.assertEqual({(x[1], x[3]) for x in rows}, {("1", "Signature")})   # role code 1 -> the word (configure)
+        self.assertEqual(own, [(0.0, 0.0, round(10.0 / 3.0, 6), 0.0), (0.0, round(10.0 / 3.0, 6), 0.0, 0.0)])
+        self.assertTrue(any(x[2] == "1" and float(x[5]) == 0.0 and float(x[8]) == 0.0 and
+                            min(float(x[6]), float(x[9])) >= 10.0 / 3.0 - 1e-5 for x in rows))   # the arm: the other slot
+        cfg = entry_load(os.path.join(M, "lib", "thick-r", "config.json"))
+        self.assertEqual(cfg["Solver"]["Electrostatic"]["CellMatrix"]["OwnedSlots"], [0])
+        self.own(self.plain[1], [((0.0, 10.0 / 3.0), (0.0, 0.0)), ((0.0, 0.0), (3.0, -0.5))])
+        rc, out, _ = self.run_prepare(self.plain[1])
+        self.assertEqual((rc, out[-1].split()[:2], out[-1].split()[3].rstrip(":")), (2, ["PREPARE", "REFUSED"], "OWNED-S"))
+
+
+GEOMETRY = "L1: Band collision in partition 1: edge (0, 1) meets edge (2, 3)"   # a mesher's own refusal of the geometry
+TEXTS = {"geometry": GEOMETRY, "killrecord": GEOMETRY, "oom": "L2: OutOfMemoryError()",   # the stand-in's thick texts
+         "geomoom": GEOMETRY + "; L2: OutOfMemoryError()",                   # a fault beside a geometry text (MINOR 1)
+         "geomtype": GEOMETRY + "; L2: ArgumentError: invalid JSON at byte 7",  # a type in the second plane's part
+         "badalloc": "std::bad_alloc", "nospace": "L1: write failed: No space left on device"}   # untyped, the host's
+
+
+def passing_gates(d, tag, dev, R):
+    """the gates' stand-in of a passing mesh: its record written as devcut.gates.main writes it (build.readings reads it)."""
+    g = {"id": "w", "tag": tag, "pass": True, "failed": [], "G8": {"thick_tets": 1}}
+    se.dump(os.path.join(d, "gates-%s.json" % tag), g)
+    return g
+
+
+STANDIN = r'''
+import json, os, signal, sys
+mode, state = os.environ["STANDIN_MODE"], os.environ["STANDIN_STATE"]
+n = len(os.listdir(state))
+open(os.path.join(state, "worker-%%d" %% n), "w").close()
+print("GMSH_LIB -\nGMSH_LIBPATH -\nGMSH_VERSION " + os.environ["STANDIN_GMSH"] + "\nREADY", flush=True)
+for line in sys.stdin:
+    d, tag = line.split()[:2]
+    if mode == "kill":
+        os.kill(os.getpid(), signal.SIGKILL)
+    bad = (%r if n == 0 else None) if mode == "once" else %r.get(mode)
+    per = mode.startswith("join") and (mode != "joinlevel" or tag == "cr2")   # joinlevel: a two-plane cr2 alone
+    rec = {"thick": {"ok": bad is None, "error": bad, "per_plane": per}, "thin": {"ok": True, "error": None}}
+    if mode != "norecord":
+        with open(os.path.join(d, "mesh-%%s.json" %% tag), "w") as f:
+            json.dump(rec, f)
+    if mode in ("levellost", "joinlevel"):   # the meshes written (the base passes by the gates' stand-in)
+        for side in ("thick", "thin"):
+            open(os.path.join(d, "%%s-%%s.msh2" %% (side, tag)), "w").close()
+        if mode == "levellost" and tag == "cr2":   # the corner level's thin mesh lost after the mesher's ok record
+            os.remove(os.path.join(d, "thin-cr2.msh2"))
+    if mode == "killrecord":   # killed between its record and its DONE line
+        os.kill(os.getpid(), signal.SIGKILL)
+    print("DONE %%s %%s" %% (d, tag), flush=True)
+''' % (GEOMETRY, TEXTS)
+JOIN_CHILD = {"join": "import os; os._exit(137)",   # the join's process killed (an out-of-memory kill, a crash)
+              "joinlevel": "import os; os._exit(137)",   # the same at the corner level cr2 (MINOR 1)
+              "joinmem": "import json, sys; json.dump({'ok': False, 'error': 'MemoryError()', 'record': {}}, open(sys.argv[1]"
+                         " + '/join-' + sys.argv[2] + '.json', 'w'))",
+              "joinoom": "import json, sys; json.dump({'ok': False, 'error': \"Exception('out of memory')\", 'record': {}}, "
+                         "open(sys.argv[1] + '/join-' + sys.argv[2] + '.json', 'w'))",   # Gmsh's type, the host's text
+              "joincheck": "import json, sys; json.dump({'ok': False, 'error': \"JoinError('tetrahedra cross z_m = 1')\", "
+                           "'record': {}}, open(sys.argv[1] + '/join-' + sys.argv[2] + '.json', 'w'))"}
+
+
+class MesherFaultsThroughPrepare(PlanFixture):
+    """P10BC-R165 (2): A FAULT IS NEVER A NOT-BUILT LINE. The real build (devcut.build, devcut.mesh) of one model with a
+    stand-in mesher in place of devcut/mesher.jl (a Python worker of the same lines: GMSH_*, READY, the job, DONE) and, for
+    the join, a real child process; the cut and the window builder's inputs stubbed (no planes: no gate before NO-MESH)."""
+
+    def run_standin(self, mode, patches=()):
+        state, script = os.path.join(self.tmp, "state-" + mode), os.path.join(self.tmp, "standin.py")
+        os.makedirs(state)
+        with open(script, "w") as f:
+            f.write(STANDIN)
+        real = subprocess.Popen
+
+        def popen(args, **kw):
+            if args[0] == "julia":
+                args = [sys.executable, "-B", script]
+            elif "devcut.join" in args:
+                args = [sys.executable, "-c", JOIN_CHILD[mode], args[5], args[6]]
+            return real(args, **kw)
+
+        def window_at(dev, mdir, d, R, zkeep_r):
+            se.dump(os.path.join(d, "facts.json"), {"id": "w", "planes": []})
+            se.dump(os.path.join(d, "pset-thick.json"), {"Planes": []})
+        M = os.path.join(self.tmp, "prep", mode)
+        argv = ["prepare", "--plan-dir", self.D, "--rank", str(self.plain[0]), "--model-dir", M, "--run-dir", "/stage/m"]
+        env = {"STANDIN_MODE": mode, "STANDIN_STATE": state, "STANDIN_GMSH": records.lock_check()["lock"]["gmsh"]}
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), mock.patch.dict(os.environ, env), \
+                mock.patch.object(mesh.subprocess, "Popen", popen), mock.patch.object(build, "window_at", window_at), \
+                mock.patch.object(BL.cut, "cut_problem", lambda dv, P, d, lb: os.makedirs(d, exist_ok=True)), \
+                mock.patch.object(BL.localdev, "Device", lambda p: None), mock.patch.object(gates, "DeviceIndex", lambda p: None), \
+                mock.patch.object(records, "code_version", lambda: "test"), contextlib.ExitStack() as more:   # a reviewer's copy
+            for p in patches:   # a case's own stand-ins (the gates' record, the device), over the ones above
+                more.enter_context(p)
+            rc = BL.main(argv)
+        return rc, out.getvalue().splitlines(), M, len(os.listdir(state))
+
+    def test_a_worker_killed_in_the_base_attempt_and_a_dead_join_child_are_faults_exit_3(self):
+        for mode, word, workers in (("kill", "WORKER-DIED", 1), ("killrecord", "WORKER-DIED", 1), ("norecord", "WORKER-DIED", 1),
+                                    ("join", "JOIN-FAULT", 1), ("joinmem", "JOIN-FAULT", 1), ("oom", "MESHER-FAULT", 1)):
+            with self.subTest(mode=mode):
+                rc, out, M, n = self.run_standin(mode)
+                self.assertEqual((rc, out[-1].split()[:4], n), (3, ["PREPARE", "FAULT", mode, word], workers), out[-3:])
+                self.assertFalse(any("NOT-BUILT" in x for x in out))
+                self.assertFalse(os.path.exists(os.path.join(M, "not-built.tsv")))
+
+    def test_no_mesh_needs_the_meshers_own_geometry_record_twice_in_two_worker_processes(self):
+        rc, out, M, n = self.run_standin("geometry")
+        self.assertEqual((rc, out[-1], n), (0, "NOT-BUILT geometry MESH-GATE NO-MESH", 2))
+        a = entry_load(os.path.join(M, "build.json"))["base"]["attempts"][0]
+        self.assertEqual(a["mesh_repeat"], {"first": {"thick": GEOMETRY}, "second": {"thick": GEOMETRY}})
+        rc, out, M, n = self.run_standin("joincheck")      # the join's own check: a refusal, JOIN
+        self.assertEqual((rc, out[-1], n), (0, "NOT-BUILT joincheck MESH-GATE JOIN", 1))
+
+    def test_a_geometry_failure_once_then_a_success_is_a_fault_never_a_mesh_stored_without_a_word(self):
+        rc, out, M, n = self.run_standin("once")
+        self.assertEqual((rc, out[-1].split()[:4], n), (3, ["PREPARE", "FAULT", "once", "MESH-UNREPEATED"], 2))
+        a = entry_load(os.path.join(M, "build.json"))["base"]["attempts"][0]
+        self.assertEqual(a["mesh_repeat"], {"first": {"thick": GEOMETRY}, "second": {}})
+
+    def test_a_corner_level_reads_its_mesh_job_as_the_attempts_do(self):
+        """devcut.build.level: a DONE without its record is WORKER-DIED (was the unlisted word DONE); the mesher's geometry
+        record twice (the worker stopped once between: a fresh process) NO-MESH; a different second text MESH-UNREPEATED."""
+        for texts, want, stops in (([], ["WORKER-DIED"], 0), ([GEOMETRY, GEOMETRY], ["NO-MESH"], 1),
+                                   ([GEOMETRY, GEOMETRY + " "], ["MESH-UNREPEATED"], 1)):
+            with self.subTest(want=want), tempfile.TemporaryDirectory() as d:
+                w, left = mock.Mock(region_size_max_um=None), list(texts)
+
+                def job(d_, tag, *a, **kw):
+                    if left:
+                        se.dump(os.path.join(d_, "mesh-%s.json" % tag), {"thick": {"ok": False, "error": left.pop(0)},
+                                                                       "thin": {"ok": True, "error": None}})
+                    return "DONE"
+                w.job.side_effect = job
+                L = build.level(w, None, d, "cr2", (0.01, 0.25, 0.25, 0.5), "base", 1.9)
+                self.assertEqual((L["gates"]["failed"], w.stop.call_count), (want, stops))
+
+    def test_the_fault_texts_beside_a_geometry_untyped_and_of_the_join_child_are_faults_exit_3(self):
+        """MINOR 1 of the BOF re-review: a typed or resource fault beside a geometry text, an untyped bad_alloc and a full
+        disk are MESHER-FAULT without a repeat; the join child's out-of-memory exception is JOIN-FAULT; a join child dying
+        (137) at the corner level cr2 is JOIN-FAULT there (never the level's JOIN): each exit 3, never a NOT-BUILT line."""
+        for mode, word, chain in [(m, "MESHER-FAULT", "r:MESHER-FAULT") for m in ("geomoom", "geomtype", "badalloc", "nospace")] + [
+                ("joinoom", "JOIN-FAULT", "r:JOIN-FAULT"), ("joinlevel", "JOIN-FAULT", "r:PASS -> cr2:JOIN-FAULT")]:
+            with self.subTest(mode=mode):
+                patches = [mock.patch.object(gates, "main", side_effect=passing_gates),
+                           mock.patch.object(gates, "DeviceIndex", lambda p: {})] if mode == "joinlevel" else []
+                rc, out, M, n = self.run_standin(mode, patches)
+                self.assertEqual((rc, out[-1].split()[:4], n), (3, ["PREPARE", "FAULT", mode, word], 1), out[-3:])
+                self.assertFalse(any("NOT-BUILT" in x for x in out))
+                self.assertFalse(os.path.exists(os.path.join(M, "not-built.tsv")))
+                self.assertEqual(entry_load(os.path.join(M, "build.json"))["number"]["cause_chain"], chain)
+
+    def test_a_mesh_lost_after_the_meshers_ok_record_is_the_fault_mesh_lost_never_not_built(self):
+        """P10BC-R169b: the stand-in's record says ok and it writes no mesh (the base attempt); the base passes and the
+        thin mesh of the corner level is removed after the level's record: MESH-LOST (the gates never called on the
+        missing mesh), exit 3; a NO-MESH the gates read without the mesher's failure record twice (a loss after the
+        check) is a fault too."""
+        for mode, lost, chain in (("lost", None, "r:MESH-LOST"), ("levellost", ["thin"], "r:PASS -> cr2:MESH-LOST"),
+                                  ("lostrace", None, "r:NO-MESH")):
+            with self.subTest(mode=mode):
+                g = mock.Mock(side_effect=passing_gates)
+                patches = [mock.patch.object(gates, "main", g), mock.patch.object(gates, "DeviceIndex", lambda p: {})] if (
+                    mode == "levellost") else [mock.patch.object(mesh, "lost_legs", return_value=[])] if mode == "lostrace" else []
+                rc, out, M, n = self.run_standin(mode, patches)
+                self.assertEqual((rc, out[-1].split()[:4], n), (3, ["PREPARE", "FAULT", mode, "MESH-LOST"], 1), out[-3:])
+                self.assertFalse(any("NOT-BUILT" in x for x in out))
+                self.assertFalse(os.path.exists(os.path.join(M, "not-built.tsv")))
+                b = entry_load(os.path.join(M, "build.json"))
+                self.assertEqual(b["number"]["cause_chain"], chain)
+                if mode == "lost":
+                    self.assertEqual(b["base"]["attempts"][0]["gates"], {"pass": False, "failed": ["MESH-LOST"],
+                                                                         "lost": ["thick", "thin"]})
+                if mode == "levellost":
+                    self.assertEqual((b["levels"][0]["gates"]["lost"], g.call_count), (lost, 1))   # the base's gates only
+
+    def test_no_mesh_unproved_reads_every_mesh_of_the_record_and_wants_the_two_outcomes_equal(self):
+        twice = {"first": {"thick": GEOMETRY}, "second": {"thick": GEOMETRY}}
+        for rep, level, want in ((twice, False, False), (None, False, True), ({"first": {}, "second": {}}, False, True),
+                                 (dict(twice, second={"thick": GEOMETRY + " "}), False, True), (twice, True, False),
+                                 (None, True, True)):
+            a = dict({"tag": "cr2", "gates": {"pass": False, "failed": ["NO-MESH"]}}, **({"mesh_repeat": rep} if rep else {}))
+            b = {"base": {"attempts": [{"tag": "base", "gates": {"pass": True, "failed": []}}]}, "levels": [a]} if level else {
+                "base": {"attempts": [dict(a, tag="base")]}}
+            with self.subTest(rep=rep, level=level):
+                self.assertEqual(prepare.no_mesh_unproved(b), want)
+
+    def test_only_the_clips_own_refusal_is_clip_no_face_any_other_exception_a_fault(self):
+        """the clip after a passing gate (mesh.attempt; build.level the same): ClipNoFace is the refusal CLIP-NO-FACE; any
+        other exception of the clip (a ValueError of numpy or json among them) leaves the attempt: the build's fault."""
+        for exc, want in ((clip.ClipNoFace("CLIP-NO-FACE: no exterior triangle"), ["CLIP-NO-FACE"]), (ValueError("x"), None)):
+            with self.subTest(exc=type(exc).__name__), tempfile.TemporaryDirectory() as d, \
+                    mock.patch.object(mesh.gates, "main", return_value={"pass": True, "failed": []}), \
+                    mock.patch.object(mesh.clip, "apply", side_effect=exc):
+                w = mock.Mock(region_size_max_um=None)
+
+                def job(d_, tag, *a, **kw):   # the mesher's ok record and its two meshes (P10BC-R169b: else MESH-LOST)
+                    se.dump(os.path.join(d_, "mesh-%s.json" % tag), {"thick": {"ok": True, "error": None},
+                                                                   "thin": {"ok": True, "error": None}})
+                    for side in ("thick", "thin"):
+                        open(os.path.join(d_, "%s-%s.msh2" % (side, tag)), "w").close()
+                    return "DONE"
+                w.job.side_effect = job
+                run = lambda: mesh.attempt(w, {"clip_json": "{}"}, d, "base", (0.01, 0.25, 0.25, 0.5), 1.9)  # noqa: E731
+                if want is None:
+                    self.assertRaises(ValueError, run)
+                else:
+                    self.assertEqual(run()["gates"]["failed"], want)
+
+
+if __name__ == "__main__":
+    unittest.main()

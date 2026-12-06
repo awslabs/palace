@@ -4,7 +4,7 @@
 """P10BC-R145, R146 (4): THE 3D LEGS' SOLVER BY OPTION, A PROPERTY OF THE BUILD. configure --solver (default the recipe's,
 MUMPS) writes every leg on it (STRUMPACK with its explicit ColumnOrdering PTScotch), the gap check's leg too; the plan step
 reads it from the legs (node table, leg law) and writes it into the list's column 21; the plan's --solver is a check
-(SOLVER); countsample --solver is recorded and configure refuses a sample made for another; the entry's recorded tools
+(SOLVER); a count sample names its solver (samples --solver) and configure refuses another; the entry's recorded tools
 name it. Synthetic folders only."""
 
 import io
@@ -15,8 +15,9 @@ import unittest
 from unittest import mock
 
 from devcut import build_library as BLD
-from devcut import buildlist, configure, entry, recipe
+from devcut import buildlist, configure, entry, recipe, samples
 from devcut.tests.test_configure import DRIVE
+from devcut.tests.test_samples import plan_samples
 from devcut.tests.test_solver_setting import N17, N34, configured
 
 SMALL = {k: v // 10 for k, v in N17.items()}  # 1.7 M unknowns: a count check leg fits one node
@@ -70,14 +71,11 @@ class SolverOption(unittest.TestCase):
         with tempfile.TemporaryDirectory() as t:
             m = os.path.join(t, "m")
             os.makedirs(m)
-            with open(os.path.join(m, "build.json"), "w") as f:
-                json.dump({"built": True, "kind": "corner-single-vertex", "base": {"final_tag": "r"},
-                           "sizes": [{"tag": "r", "thick_counts": SMALL}]}, f)
-            for solver in (None, "STRUMPACK"):
-                out = os.path.join(t, "s-%s.json" % solver)
-                with mock.patch("sys.stdout", new_callable=io.StringIO) as said:
-                    rc = BLD.main(["countsample", m, "--out", out] + (["--solver", solver] if solver else []))
-                self.assertEqual(rc, 0, said.getvalue())
+            for solver in (None, "STRUMPACK"):                       # a model's extract of the plan's samples (P10BC-R155)
+                out = samples.count_extract(os.path.join(t, "s-%s.json" % solver), plan_samples(
+                    os.path.join(t, "samples.json"), solver or "MUMPS"), {"rank": 0, "kind": "corner-single-vertex",
+                                                                         "count": True}, m, buildlist.unknowns(SMALL, 4),
+                    buildlist.NODE_TABLES[solver or "MUMPS"])
                 self.assertEqual(entry.load(out)["solver"], solver or "MUMPS")
                 for asked in recipe.LINEAR_SOLVERS_3D:
                     a = mock.Mock(count_sample=out)
