@@ -10,6 +10,7 @@
 #include <iterator>
 #include <limits>
 #include <map>
+#include <numeric>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -19,6 +20,7 @@
 #include <mfem.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 #include "fixtures.hpp"
 #include "models/identificationv2.hpp"
 #include "models/identificationv2devicestage.hpp"
@@ -808,4 +810,106 @@ TEST_CASE(
         std::vector<std::int8_t>{kFateOffLayer, kFateOffLayer,
                                  static_cast<std::int8_t>(OwnerOutcome::kStationCheck)});
   CHECK(PreflightStageLine(r, "nothing").find("OFF-LAYER 2") != std::string::npos);
+}
+
+TEST_CASE(
+    "IdentificationV2 preflight A CORNER CUT's MEMBER BY THE CUT's OWN KEY: a corner "
+    "member the split stage forms no cut for (its owner OFF-PLANE or "
+    "METAL-SIDE-UNDECIDED) is skipped, its owner without a problem and counted by its "
+    "word; the others keep their own members, never shifted (ruling P6-R126; P5-R41, "
+    "R42)",
+    "[identificationv2][Serial]")
+{
+  // Three corner members, one a chain, each of member id 0 (a member id is its chain's):
+  // chain 0's of no sub-cluster (NO-SUB-CLUSTER), chain 1's the middle one, chain 2's of
+  // one sub-cluster, its cut off the layers (OFF-LAYER). Taken by position past a missing
+  // cut, or by its id alone, chain 2's cut would read another chain's member.
+  EdgeClassification classification;
+  SplitStageInput sp;
+  sp.classification = &classification;
+  sp.layer_z = {0.0};
+  StatementStageResult statement;
+  statement.chains.resize(3);
+  SplitStageResult sr;
+  split::OwnerList &o = sr.owners.list;
+  o.tier.assign(3, split::kTierCornerMember);
+  o.flags.assign(3, 0);
+  o.span_off = {0, 1, 2, 3};
+  o.span_chain = {0, 1, 2};
+  o.span_xi0.assign(3, 0.0);
+  o.span_xi1.assign(3, 1.0);
+  o.prov_off = {0, 0, 0, 0};
+  for (std::int32_t c = 0; c < 3; c++)
+  {
+    split::SplitChain chain;
+    chain.x = {{0.0, 0.0, 0.0}, {1.0, 0.0, 0.0}};
+    chain.q = {0.0, 1.0};
+    chain.layer = -1;  // no sheet of it
+    sp.chains.push_back(chain);
+    statement.chains[c].reading.clusters.resize(1);
+    sp.corners.push_back({c, 0, 0.25, 0.5, 0.0, 0.0, "", false});
+    split::CutProblem cp;
+    cp.family = split::kFamilyCorner;
+    cp.owner = c;
+    cp.member = 0;
+    cp.z0 = 0.5;  // no layer's
+    sr.problems.push_back(cp);
+  }
+  statement.chains[2].reading.clusters[0].subs.resize(1);
+  DeviceStageResult device;
+  BoundaryTriangles gathered;
+  PreflightStageInput in;
+  in.split = &sp;
+  in.result = &sr;
+  in.statement = &statement;
+  in.device = &device;
+  in.gathered = &gathered;
+  in.permittivity = [](int) { return std::array<double, 3>{1.0, 1.0, 1.0}; };
+  in.profile = std::array<double, 5>{0.2, 0.05, 90.0, 0.0, 0.0};
+  in.length_unit = "um";
+  in.R = 1.0;
+  in.R_um = 1.9;
+  PreflightStageResult all;  // every member with its cut
+  REQUIRE_NOTHROW(RunPreflightStage(in, all));
+  REQUIRE(all.owner_fate ==
+          std::vector<std::int8_t>{kFateNoSubCluster, kFateNoSubCluster, kFateOffLayer});
+  const SplitStageResult with_all = sr;
+  for (const auto &[bit, word] :
+       {std::pair{split::kOwnerOffPlane, NotHanded::kOffPlane},
+        std::pair{split::kOwnerMetalSideUndecided, NotHanded::kMetalSideUndecided}})
+  {
+    INFO("bit " << int(bit));
+    sr = with_all;  // the middle member as the split stage hands it: its bit, no cut
+    sr.problems.erase(sr.problems.begin() + 1);
+    sr.owners.list.flags[1] |= bit;
+    PreflightStageResult r;
+    REQUIRE_NOTHROW(RunPreflightStage(in, r));
+    CHECK(r.owner_fate ==
+          std::vector<std::int8_t>{all.owner_fate[0], kFateNoProblem, all.owner_fate[2]});
+    CHECK((r.counts.no_subcluster == 1 && r.counts.off_layer == 1 && r.problems.empty()));
+    const HandedOwners g = HandedOwnersOf(sp, sr, r, ClaimSet{}, {});
+    for (const NotHanded c : {word, NotHanded::kNoSubCluster, NotHanded::kOffLayer})
+    {
+      CHECK(g.not_handed[static_cast<std::size_t>(c)] == 1);
+    }
+    CHECK(std::accumulate(g.not_handed.begin(), g.not_handed.end(), std::int64_t{0}) == 3);
+    CHECK(g.owners.empty());
+    CHECK_NOTHROW(CheckLedger(g, sr.owners.list.tier));
+  }
+  // A cut of no owner is counted if it names a member; a cut naming none is an internal
+  // contradiction (told on every rank by the stage's stop).
+  PreflightStageResult r;
+  sr = with_all;
+  sr.problems[1].owner = -1;
+  REQUIRE_NOTHROW(RunPreflightStage(in, r));
+  CHECK((r.counts.no_owner == 1 && r.owner_fate[1] == kFateNoProblem));
+  for (const std::int64_t owner : {std::int64_t{-1}, std::int64_t{1}})
+  {
+    INFO("owner " << owner);
+    sr.problems[1].owner = owner;
+    sr.problems[1].member = 3;
+    PreflightStageResult bad;
+    CHECK_THROWS_WITH(RunPreflightStage(in, bad),
+                      "the preflight: a corner cut names no corner member");
+  }
 }

@@ -203,6 +203,15 @@ inline constexpr std::uint8_t kOwnerWholeLoop = 4, kOwnerStationCheck = 8,
                               kOwnerOpenFace = 16, kOwnerOffPlane = 32,
                               kOwnerMetalSideUndecided = 64;
 static_assert(kOwnerStationCheck == kClaimStationCheck && kOwnerOpenFace == kClaimOpenFace);
+// A SPAN IS ITS WHOLE LOOP (ruling P4-R43 (2)): its owner row is WHOLE_LOOP (ROW_FLAGS; the
+// flag is set when any span of the row is whole) and its ends are equal, or it is the row's
+// one span (ROW_SPANS spans). THE ONE READING of the flag: the owner cells' (P4), the owned
+// length and stretch and the hand-over's wedge nodes (P6) call it.
+inline bool WholeSpanOf(std::uint8_t row_flags, std::int64_t row_spans, double xi0,
+                        double xi1)
+{
+  return (row_flags & kOwnerWholeLoop) != 0 && (xi0 == xi1 || row_spans == 1);
+}
 struct OwnerList
 {
   std::vector<std::uint8_t> tier;

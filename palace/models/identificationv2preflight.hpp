@@ -100,11 +100,9 @@ struct PreflightProblem
   std::vector<std::array<double, 4>> ab_um;
 };
 
-// A SPAN IS ITS WHOLE LOOP (ruling P4-R43 (2), the owner cells' WholeSpan): its owner row
-// is WHOLE_LOOP (ROW_FLAGS; P5 sets the flag when any span of the row is whole) and its
-// ends are equal, or it is the row's one span (ROW_SPANS spans). The one reading of the
-// flag for the owned length, the owned stretch and the hand-over's wedge nodes.
-bool WholeSpanOf(std::uint8_t row_flags, std::int64_t row_spans, double xi0, double xi1);
+// A SPAN IS ITS WHOLE LOOP: the split's one function (split::WholeSpanOf, ruling P4-R43
+// (2)), read here for the owned length, the owned stretch and the hand-over's wedge nodes.
+using split::WholeSpanOf;
 
 // THE OWNED LENGTH (rulings P6-R96 Q3, P6-R117; one function for the preflight's weight and
 // the hand-over's length): the owner's spans on P1's kept arclength (a whole-loop span, by

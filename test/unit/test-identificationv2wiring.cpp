@@ -368,7 +368,8 @@ TEST_CASE("IdentificationV2 wiring THE SIDE WORDS: an owner row with bit 5 or 6 
   const auto both = static_cast<std::uint8_t>(off | und);
   // (row, its flags, its cut removed, the word): row 3 a window the split stage formed no
   // cut for (its fate no problem), row 5 a TRUNC-COND row (tier 5, never a cut), row 1 a
-  // corner with its cut (the bit is read before the cut).
+  // corner member with its cut and problem dropped as the split stage hands it (ruling
+  // P6-R126), and once with its cut (the bit is read before the cut).
   struct Row
   {
     std::size_t row;
@@ -380,15 +381,19 @@ TEST_CASE("IdentificationV2 wiring THE SIDE WORDS: an owner row with bit 5 or 6 
                        Row{3, und, true, NotHanded::kMetalSideUndecided},
                        Row{3, both, true, NotHanded::kOffPlane},
                        Row{5, und, false, NotHanded::kMetalSideUndecided},
+                       Row{1, off, true, NotHanded::kOffPlane},
+                       Row{1, und, true, NotHanded::kMetalSideUndecided},
                        Row{1, und, false, NotHanded::kMetalSideUndecided},
                        Row{3, 0, true, NotHanded::kNoCut}})
   {
-    INFO("row " << r.row << " flags " << int(r.flags));
+    INFO("row " << r.row << " flags " << int(r.flags) << " drop " << r.drop_cut);
     Planted q = p;
     if (r.drop_cut)
     {
-      q.split.problems.erase(q.split.problems.begin() + 1);  // row 3's
-      q.preflight.owner_fate[3] = kFateNoProblem;
+      const auto own = static_cast<std::int64_t>(r.row);
+      std::erase_if(q.split.problems, [own](const auto &cp) { return cp.owner == own; });
+      std::erase_if(q.preflight.problems, [own](const auto &f) { return f.owner == own; });
+      q.preflight.owner_fate[r.row] = kFateNoProblem;
     }
     q.split.owners.list.flags[r.row] |= r.flags;
     const HandedOwners g =

@@ -8,7 +8,9 @@
 #include <chrono>
 #include <cmath>
 #include <limits>
+#include <map>
 #include <numeric>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <tuple>
@@ -222,11 +224,6 @@ void FillFormedProblem(const split::CutProblem &cp, bool is_corner, std::int32_t
   p.owned_um = is_corner ? OwnedPolylinesUm(list, row, kept, to_um) : p.S_um;
 }
 
-bool WholeSpanOf(std::uint8_t row_flags, std::int64_t row_spans, double xi0, double xi1)
-{
-  return (row_flags & split::kOwnerWholeLoop) != 0 && (xi0 == xi1 || row_spans == 1);
-}
-
 namespace
 {
 
@@ -430,14 +427,33 @@ void RunPreflightStage(const PreflightStageInput &in, PreflightStageResult &out)
   {
     chain_length.push_back(c.s.empty() ? 0.0 : c.s.back());
   }
-  std::size_t corner = 0;
+  // THE MEMBER OF EACH CORNER CUT BY THE CUT's OWN KEY, never by position (ruling P6-R126):
+  // the split stage forms no cut for a member on an OFF-PLANE or UNDECIDED chain or whose
+  // owner carries a side word (P5-R41, R42); such a member is skipped (the wiring counts
+  // its owner by its word). A member id is its chain's: the key is the cut's member on its
+  // T2 row's chain (the split stage's own match); a cut of no owner reads no member (it is
+  // counted) but must name one. A cut naming none is an internal contradiction.
+  std::map<std::pair<std::int32_t, std::int32_t>, const split::CornerMember *> corner_of;
+  std::set<std::int32_t> corner_member_ids;
+  for (const split::CornerMember &m : sp.corners)
+  {
+    corner_of.emplace(std::pair{m.chain, m.member}, &m);
+    corner_member_ids.insert(m.member);
+  }
+  const split::OwnerList &list = sr.owners.list;
   for (const split::CutProblem &cp : sr.problems)
   {
     const bool is_corner = (cp.family == split::kFamilyCorner);
-    const split::CornerMember *m = is_corner ? &sp.corners.at(corner++) : nullptr;
-    if (m && m->member != cp.member)
+    const split::CornerMember *m = nullptr;
+    if (is_corner && cp.owner >= 0)
     {
-      throw std::logic_error("the preflight: a corner cut out of the corners' order");
+      const auto it =
+          corner_of.find({list.span_chain.at(list.span_off.at(cp.owner)), cp.member});
+      m = (it == corner_of.end()) ? nullptr : it->second;
+    }
+    if (is_corner && (cp.owner >= 0 ? !m : !corner_member_ids.count(cp.member)))
+    {
+      throw std::logic_error("the preflight: a corner cut names no corner member");
     }
     if (cp.owner < 0)
     {
@@ -492,6 +508,13 @@ void RunPreflightStage(const PreflightStageInput &in, PreflightStageResult &out)
     }
     FillFormedProblem(cp, is_corner, own, facing, side.side, in.R, sr.owners.list,
                       chain_length, in.device->kept, sp.to_um, p);
+    // THE SIDE OF A FORMED PROBLEM is the substrate side its own faces read (MINOR-1 of the
+    // a4fix and s11 reviews: the call site is checked, not only the assignment).
+    if (p.side == 0 || p.side != side.side)
+    {
+      throw std::logic_error(
+          "the preflight: a formed problem's side is not its faces' side");
+    }
     out.counts.formed[p.family]++;
     out.problems.push_back(std::move(p));
   }

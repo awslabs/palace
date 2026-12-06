@@ -732,7 +732,20 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     handed stations it reads but does not count (claim kind 1, on no tier-3 owner's
     stretch) (ruling P6-R124). The
     hand-over's WEDGE nodes read each span of an owner by the one whole-loop rule (ruling
-    P4-R43 (2)): a WHOLE_LOOP row's other spans no longer take their whole chains.
+    P4-R43 (2)): a WHOLE_LOOP row's other spans no longer take their whole chains. A corner
+    cut finds its corner member by its own key (its member on its owner row's chain), never
+    by position: a member the split stage forms no cut for (on an OFF-PLANE or undecided
+    chain, or of an owner with a side word) leaves its owner without a problem, counted by
+    its word, the other members unshifted; only a cut naming no member stops (ruling
+    P6-R126). A formed problem's side is checked to be its faces' side; the owner cells and
+    the preflight read the whole-loop rule by one function. The claim-kind-1 stations on
+    the stretch of a 3D owner raw by a side word or by STATION-CHECK stay handed and are
+    counted as not counted, as on any 3D owner's stretch; the owner is counted raw as a
+    whole, so no energy leaves the account. The stations on the stretch of an owner raw by
+    METAL-SIDE-UNDECIDED are never served by a section (a side that cannot be stated cannot
+    orient a section); for OFF-PLANE and STATION-CHECK owners a station is served by a
+    section only by the fallback rule of the order of serving, when the wiring lane rules
+    it (rulings P6-R127, P7-R73).
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the
