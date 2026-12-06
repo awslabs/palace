@@ -4,7 +4,8 @@
 word RULE-VERSION (ENTRY REFUSED-INPUT, nothing written) to store a section into a store whose index (process-library.json)
 carries another RuleVersion than the builders' one value (devcut.entry.RULE_VERSION, "10a-19i"): the rules before round
 19i's ("10a"), another one, none; the index of the builders' value passes to the build's own checks (here: its absent
-work directory)."""
+work directory). RV-R4 (the review's MINOR-1): a Library of another rule version is refused the same way, whatever the
+store's index; the production library (sections2d.buildlist.library) passes."""
 import json
 import os
 import shutil
@@ -12,6 +13,7 @@ import tempfile
 import unittest
 
 from devcut.entry import RULE_VERSION
+from sections2d import buildlist as BL
 from sections2d import store as ST
 from sections2d.tests.test_build import LEVELS
 
@@ -47,6 +49,25 @@ class StoreRuleVersion(unittest.TestCase):
     def test_the_index_of_the_builders_value_passes_to_the_next_check(self):
         with self.assertRaises(FileNotFoundError):   # the build's record: the work directory is absent
             self.write("10a-19i")
+
+    def test_a_library_of_another_rule_version_is_refused_by_name(self):  # RV-R4: the review's MINOR-1
+        for index in (None, RULE_VERSION):  # an empty store; a store of the builders' value
+            if index:
+                with open(os.path.join(self.store, "process-library.json"), "w") as f:
+                    json.dump({"RuleVersion": index}, f)
+            for version in ("10a", "10b"):
+                with self.subTest(index=index, version=version):
+                    library = ST.Library("THEORY", LEVELS, version)
+                    line, row = ST.write_build(self.store, self.work, library, rank=0)
+                    self.assertEqual(line, "ENTRY REFUSED-INPUT - - (RULE-VERSION: the library's %r is not the "
+                                           "builders' '10a-19i')" % version)
+                    self.assertIsNone(row)
+                    self.assertEqual(os.listdir(self.store), ["process-library.json"] if index else [])
+
+    def test_the_production_library_passes_to_the_next_check(self):  # sections2d.buildlist's, at both versions
+        for version in (1, 2):
+            with self.subTest(version=version), self.assertRaises(FileNotFoundError):
+                ST.write_build(self.store, self.work, BL.library(version), rank=0)
 
 
 if __name__ == "__main__":

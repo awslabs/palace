@@ -815,11 +815,15 @@ def write_build(store, work, library, rank, station=None, box=None):
     K-RECORD or SHEET-SIDE); box: an entry built for a box (I4), which this builder does not
     build (BOX). Returns (the exit line 'ENTRY <word> <name> <npz sha256 or ->', the index
     row or None): STORED, NOT-BUILT (stored, X1), REFUSED-EXISTS, REFUSED-INPUT (the
-    .partial removed; a NOT-RUN record, Palace not run: LAUNCH, B3, is refused first)."""
+    .partial removed; a NOT-RUN record, Palace not run: LAUNCH, B3, is refused first; a
+    library or a store's index of another rule version: RULE-VERSION, RV-R2 (b), RV-R4)."""
     if box is not None:  # P10AE-R32 (3): a named gap of v1, nothing stored
         return "ENTRY REFUSED-INPUT - - (BOX: no section built for a box: P10AE-R32)", None
     if isinstance(rank, bool) or not isinstance(rank, (int, np.integer)):
         return "ENTRY REFUSED-INPUT - - (RANK: rank %r is no integer)" % (rank,), None
+    if library.rule_version != RULE_VERSION:  # RV-R4: the stamp is the builders', never the caller's
+        why = "the library's %r is not the builders' %r" % (library.rule_version, RULE_VERSION)
+        return "ENTRY REFUSED-INPUT - - (RULE-VERSION: %s)" % why, None
     index = os.path.join(store, "process-library.json")
     if os.path.isfile(index):  # RV-R2 (b): a store's index of another rule version is refused by name
         with open(index) as f:
