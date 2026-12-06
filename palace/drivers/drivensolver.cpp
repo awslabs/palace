@@ -565,6 +565,32 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
     return certified ? correction : -1.0;
   };
 
+  // With several excitations, the HDM solutions of all of them at the initial samples
+  // first, each sample's operators and preconditioner assembled once for them all: each
+  // excitation's loop below then adds its own to the PROM in the order it would have solved
+  // them (a solution it refines has its system assembled again; see
+  // RomOperator::AddSamplePROM).
+  const auto &prom_indices = iodata.solver.driven.prom_indices;
+  std::map<int, std::vector<ComplexVector>> initial;
+  if (port_excitations.Size() > 1)
+  {
+    Mpi::Print("\nSolving the {:d} excitations at the {:d} initial samples, with the "
+               "operators and the preconditioner of each sample assembled once:\n",
+               port_excitations.Size(), prom_indices.size());
+    for (std::size_t s = 0; s < prom_indices.size(); s++)
+    {
+      for (const auto &[excitation_idx, excitation_spec] : port_excitations)
+      {
+        auto &u = initial[excitation_idx];
+        u.resize(prom_indices.size());
+        u[s].SetSize(E.Size());
+        u[s].UseDevice(true);
+        prom_op.SolveHDM(excitation_idx, omega_sample[prom_indices[s]], u[s]);
+      }
+      prom_op.ReleaseHDMOperators();
+    }
+  }
+
   // Loop excitations to add to PROM.
   //
   // Restart should not really be used for adaptive sweeps, but must work. Construct PROM in
@@ -581,10 +607,20 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
     std::vector<double> max_errors;
     std::size_t counter_rom_sample = 0;
     num_refined_samples = num_unreproduced = 0;
-    for (auto i : iodata.solver.driven.prom_indices)
+    for (std::size_t s = 0; s < prom_indices.size(); s++)
     {
-      auto omega = omega_sample[i];
-      prom_op.SolveHDM(excitation_idx, omega, E);
+      auto omega = omega_sample[prom_indices[s]];
+      if (initial.empty())
+      {
+        prom_op.SolveHDM(excitation_idx, omega, E);
+      }
+      else
+      {
+        auto &u = initial.at(excitation_idx)[s];
+        E = u;
+        u.Real().Destroy();
+        u.Imag().Destroy();
+      }
       max_errors.push_back(UpdatePROM(excitation_idx, omega, counter_rom_sample++));
     }
     MFEM_VERIFY(prom_op.GetReducedDimension() > num_port_modes,

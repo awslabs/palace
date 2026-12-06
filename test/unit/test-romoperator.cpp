@@ -2658,6 +2658,70 @@ TEST_CASE_METHOD(palace::test::SharedTempDir, "RomOperator-SolveHDM-OperatorReus
   CHECK(rel_diff(v, u_b) <= 1.0e-8);
 }
 
+// The adaptive sweep solves every excitation at an initial sample before adding any of
+// them to the PROM (see DrivenSolver::SweepAdaptive), so that the system kept is the last
+// excitation's: AddSamplePROM refines a sample with the system of its own excitation,
+// assembled again. Two ports on the cube, each excited on its own; the sample of the first
+// excitation, scaled so that the PROM does not reproduce it, is refined to the first
+// excitation's solution, not to the second's.
+TEST_CASE_METHOD(palace::test::SharedTempDir,
+                 "RomOperator-AddSamplePROM-RefinesWithItsSystem",
+                 "[romoperator][Serial][Parallel]")
+{
+  MPI_Comm world_comm = Mpi::World();
+  json setup = DependenceTestSetup(temp_dir, 1.0e-12, 500);
+  setup["Boundaries"]["LumpedPort"].push_back(json::object(
+      {{"Index", 2},
+       {"R", 75.0},
+       {"Excitation", uint(2)},
+       {"Elements",
+        json::array(
+            {json::object({{"Attributes", json::array({1})}, {"Direction", "+Y"}}),
+             json::object({{"Attributes", json::array({9, 11})}, {"Direction", "+Y"}}),
+             json::object(
+                 {{"Attributes", json::array({2, 6, 10})}, {"Direction", "+X"}})})}}));
+  IoData iodata(setup, false);
+  auto mesh_io = LoadScaleParMesh2(iodata, world_comm);
+  SpaceOperator space_op(iodata, mesh_io);
+  const auto &sample_f = iodata.solver.driven.sample_f;
+  const double omega = sample_f[sample_f.size() / 3];
+
+  const auto n = space_op.GetNDSpace().GetTrueVSize();
+  auto make_vector = [n]()
+  {
+    ComplexVector v(n);
+    v.UseDevice(true);
+    v = 0.0;
+    return v;
+  };
+  auto rel_diff = [&](const ComplexVector &x, const ComplexVector &y)
+  {
+    ComplexVector d(x);
+    d.UseDevice(true);
+    linalg::AXPY(-1.0, y, d);
+    return linalg::Norml2(world_comm, d) / linalg::Norml2(world_comm, y);
+  };
+
+  // The first excitation's solution, from a RomOperator which solved nothing before.
+  ComplexVector u1_ref = make_vector(), u1 = make_vector(), u2 = make_vector();
+  {
+    RomOperatorTest ref(iodata, space_op, 10);
+    REQUIRE(ref.SolveHDM(1, omega, u1_ref));
+  }
+
+  // Both excitations at ω, the second last; then the first's sample, scaled.
+  RomOperatorTest prom_op(iodata, space_op, 10);
+  REQUIRE(prom_op.SolveHDM(1, omega, u1));
+  REQUIRE(prom_op.SolveHDM(2, omega, u2));
+  REQUIRE(rel_diff(u2, u1_ref) > 1.0e-2);
+  u1 *= 1.0 + 1.0e-3;
+  const auto update = prom_op.AddSamplePROM(1, omega, u1, "sample_e1", 1.0e-8);
+  CHECK(update.num_refined > 0);
+  CHECK(update.reproduced);
+  CHECK(rel_diff(u1, u1_ref) <= 1.0e-8);
+  CHECK(prom_op.GetHDMOperator() == nullptr);
+}
+
 // Tests that the per-port "IncludeInSynthesis" flag suppresses basis vector injection
 // without changing the boundary condition. We reuse the cube_3_2_1 two-port setup, but
 // flip port 1 (non-excited, RLC) to "IncludeInSynthesis": false, leaving port 2 (excited,

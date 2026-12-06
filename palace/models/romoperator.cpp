@@ -1143,10 +1143,35 @@ void RomOperator::CheckWavePortModePairings(double omega, const Eigen::MatrixXcd
 bool RomOperator::SolveHDM(int excitation_idx, double omega, ComplexVector &u,
                            bool initial_guess, double max_rel_correction)
 {
-  // Compute HDM solution at the given frequency. The HDM system operator is applied through
-  // the preconditioner (see SpaceOperator::GetSystemOperator), or else built locally with
-  // the full frequency-dependent operator (A2 + low-rank Floquet DtN). A refers to P and
-  // A2_full, so both must outlive it.
+  // Compute HDM solution at the given frequency.
+  PrepareHDM(excitation_idx, omega);
+
+  // Solve the linear system. A solve started from u with a correction limit (to certify u)
+  // uses the tighter of the linear solver tolerance and the limit: with a looser solver
+  // tolerance, a guess which already meets it would be returned after no iteration, with a
+  // zero correction, however far from the solution it is within this tolerance (with an
+  // exact preconditioner, the relative preconditioned residual of u is its relative error).
+  const double rel_tol = ksp->GetRelTol();
+  const bool limit_correction = initial_guess && max_rel_correction > 0.0;
+  ksp->SetInitialGuess(initial_guess);
+  ksp->SetMaxRelativeCorrection(limit_correction ? max_rel_correction : 0.0);
+  if (limit_correction && max_rel_correction < rel_tol)
+  {
+    ksp->SetRelTol(max_rel_correction);
+  }
+  ksp->Mult(r, u);
+  ksp->SetRelTol(rel_tol);
+  ksp->SetMaxRelativeCorrection(0.0);
+  ksp->SetInitialGuess(false);
+  return ksp->GetConverged() && !ksp->GetCorrectionExceeded();
+}
+
+void RomOperator::PrepareHDM(int excitation_idx, double omega)
+{
+  // The HDM system operator is applied through the preconditioner (see
+  // SpaceOperator::GetSystemOperator), or else built locally with the full
+  // frequency-dependent operator (A2 + low-rank Floquet DtN). A refers to P and A2_full, so
+  // both must outlive it.
   if (omega != hdm_omega || !hdm_A)
   {
     hdm_A.reset();
@@ -1173,28 +1198,10 @@ bool RomOperator::SolveHDM(int excitation_idx, double omega, ComplexVector &u,
   {
     r.Add(1i * omega, RHS1[k]);
   }
-
-  // Solve the linear system. A solve started from u with a correction limit (to certify u)
-  // uses the tighter of the linear solver tolerance and the limit: with a looser solver
-  // tolerance, a guess which already meets it would be returned after no iteration, with a
-  // zero correction, however far from the solution it is within this tolerance (with an
-  // exact preconditioner, the relative preconditioned residual of u is its relative error).
-  const double rel_tol = ksp->GetRelTol();
-  const bool limit_correction = initial_guess && max_rel_correction > 0.0;
-  ksp->SetInitialGuess(initial_guess);
-  ksp->SetMaxRelativeCorrection(limit_correction ? max_rel_correction : 0.0);
-  if (limit_correction && max_rel_correction < rel_tol)
-  {
-    ksp->SetRelTol(max_rel_correction);
-  }
-  ksp->Mult(r, u);
   hdm_b.SetSize(r.Size());
   hdm_b.UseDevice(true);
   hdm_b = r;
-  ksp->SetRelTol(rel_tol);
-  ksp->SetMaxRelativeCorrection(0.0);
-  ksp->SetInitialGuess(false);
-  return ksp->GetConverged() && !ksp->GetCorrectionExceeded();
+  hdm_excitation = excitation_idx;
 }
 
 void RomOperator::ReleaseHDMOperators()
@@ -1203,6 +1210,7 @@ void RomOperator::ReleaseHDMOperators()
   hdm_A2_full.reset();
   hdm_P.reset();
   hdm_omega = std::numeric_limits<double>::quiet_NaN();
+  hdm_excitation = -1;
   hdm_b.Real().Destroy();
   hdm_b.Imag().Destroy();
 }
@@ -1642,6 +1650,13 @@ RomOperator::SampleUpdate RomOperator::AddSamplePROM(int excitation_idx, double 
       break;
     }
     TruncatePROM(n0);
+    // u is refined with the system of its excitation at ω, assembled again if another
+    // solve's is kept (as when the sweep solves every excitation at a sample first; see
+    // DrivenSolver::SweepAdaptive).
+    if (!hdm_A || hdm_omega != omega || hdm_excitation != excitation_idx)
+    {
+      PrepareHDM(excitation_idx, omega);
+    }
     RefineHDM(u);
     update.num_refined++;
   }
