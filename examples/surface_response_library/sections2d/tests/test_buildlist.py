@@ -23,7 +23,7 @@ from sections2d.tests import test_stations as TS
 from sections2d.tests.test_build import chip
 from sections2d.tests.test_smp import as_raw
 
-EST_S = {"CURVED": 880, "STRAIGHT": 660, "NARROW": 620}  # P10BC-R164 (a): the 99th percentiles of the 485 (test_est_s)
+EST_S = {"CURVED": 440, "STRAIGHT": 330, "NARROW": 310}  # P10BC-R168 (2): the 99th percentiles of the 485 x 0.50 (test_est_s)
 
 
 def planned(tmp, seeds=0, extra=None, reverse=False):

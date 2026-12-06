@@ -54,7 +54,15 @@ COLUMNS = ("model", "smp_sha256", "smp", "kind", "curved", "G", "K", "station_so
 # rehearsal's 485 stored version-2 sections (IM2, MUMPS, both chips), rounded up to 10 s: an upper estimate on 99.2 % of
 # them, mean estimate / wall 1.53 (IN SAMPLE). Before: 550 / 460 / 510 (sec-scale B1), upper on 45 % only. The finest
 # leg's unknowns drive the cost (231.7 + 486.8 N s, N its M unknowns, upper on all 485), but no mesh exists at the list.
-EST_S = {"CURVED": 880, "STRAIGHT": 660, "NARROW": 620}
+EST_S_P99 = {"CURVED": 880, "STRAIGHT": 660, "NARROW": 620}   # the 99th percentiles above, before the legs' key
+# PROVISIONAL (ruling P10BC-R168 (2)): with the legs' key SaveLocalEdgeEnergy false (decision 2568) a section's whole wall is
+# 0.454 / 0.413 / 0.414 / 0.423 of before (straight one group, straight two groups, curved convex, curved concave; lane
+# sec-leg-speed: the DESKTOP at 4 ranks, one build at a time; NOT measured on a cluster node; narrow not measured): the
+# estimate is the 99th percentiles x 0.50, one factor above the largest ratio with a margin for 48 builds side by side. To be
+# re-fit on the first real slice set of the section batch: its slice jobs' builds.tsv wall_s (the node command's claim to
+# store write, the record the 485 above were read from: sec-rehearsal readings/jobs/*/builds.tsv), by kind.
+EST_S_KEY_FACTOR = 0.50
+EST_S = {k: int(v * EST_S_KEY_FACTOR) for k, v in EST_S_P99.items()}   # CURVED 440, STRAIGHT 330, NARROW 310 s
 PROCESS = dict(R=S.R_UM, profile=S.PROFILE, layers=S.LAYERS, eps_sub=S.EPS_SUB)  # the builder's process of record
 
 

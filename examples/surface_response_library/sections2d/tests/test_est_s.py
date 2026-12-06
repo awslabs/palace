@@ -17,7 +17,14 @@ MEASURED = {"CURVED": (361, 878.32, 3, 577.0487), "STRAIGHT": (99, 657.15, 1, 13
 
 class EstS(unittest.TestCase):
     def test_each_kinds_estimate_is_its_99th_percentile_rounded_up_to_10_s(self):
-        self.assertEqual(BL.EST_S, {k: 10 * math.ceil(v[1] / 10.0) for k, v in MEASURED.items()})
+        self.assertEqual(BL.EST_S_P99, {k: 10 * math.ceil(v[1] / 10.0) for k, v in MEASURED.items()})
+
+    def test_the_provisional_estimate_with_the_legs_key_is_half_of_it(self):
+        """P10BC-R168 (2): with SaveLocalEdgeEnergy false a section's wall is 0.454 / 0.413 / 0.414 / 0.423 of before (lane
+        sec-leg-speed, the desktop, one build at a time): PROVISIONAL x 0.50, above the largest ratio; re-fit on the first
+        real slice set."""
+        self.assertEqual(BL.EST_S, {"CURVED": 440, "STRAIGHT": 330, "NARROW": 310})
+        self.assertGreater(BL.EST_S_KEY_FACTOR, max(0.454, 0.413, 0.414, 0.423))
 
     def test_an_upper_estimate_on_99_percent_and_its_mean_ratio_named(self):
         n = sum(v[0] for v in MEASURED.values())

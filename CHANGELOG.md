@@ -1332,6 +1332,8 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     input checks is; the clip's own refusal alone is `CLIP-NO-FACE`. A cut refusal's detail is its
     sub-cause (`PIECE-NO-METAL`, `PIECE-TWO-METALS`,
     `LABEL-SPLIT`, `LABEL-MERGED`, `OWN-COUNT`). STRUMPACK's two-node factor holds on two nodes only. The
+    section's estimate follows the legs' key `SaveLocalEdgeEnergy` false: the 99th percentiles x 0.50,
+    curved 440, straight 330, narrow 310 s (PROVISIONAL: a desktop ratio). The
     preflight reader names an owned row's role code (1 Signature, 0 Boundary) and refuses another row's
     form (`ROWS`). No Palace code or output changes.
 
