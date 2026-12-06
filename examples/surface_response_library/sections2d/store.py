@@ -571,9 +571,9 @@ class Library:
 
 
 def entry_version_of(smp, library):
-    """F6: a section's entry_version in LIBRARY: 2 in a version-2 library unless the section is curved (build.CELL_ON_CURVED,
-    P10BC-R96 Q2: such a section is a version-1 entry as today)."""
-    return 2 if library.entry_version == 2 and (B.CELL_ON_CURVED or not B.AX.curved(smp)) else 1
+    """F6: a section's entry_version in LIBRARY: the library's; a curved section too (P10BC-R104, MINORS-OWED 57: the cut-cell
+    routine weights a body of revolution's rule by 2 pi r since decision 2545). SMP: kept for the callers' one signature."""
+    return 2 if library.entry_version == 2 else 1
 
 
 def recipe_version_of(version):

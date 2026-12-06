@@ -14,7 +14,7 @@ from unittest import mock
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", ".."))
 from devcut import build, cut, localdev, mesh, recipe, window  # noqa: E402
-from devcut.tests import synth, test_row_law  # noqa: E402
+from devcut.tests import mesher_env, synth, test_row_law  # noqa: E402
 
 SWEEP = os.path.join(HERE, "..", "..", "..", "cpw3d_surface", "window_validation", "graded_sweep.jl")
 
@@ -139,7 +139,7 @@ class WallBound(unittest.TestCase):
         self.assertEqual(build.records.job_keywords({"row_law": "today"}), {})
 
 
-@unittest.skipUnless(__import__("shutil").which("julia"), "needs Julia and the window mesher's environment")
+@unittest.skipUnless(mesher_env.READY, mesher_env.WHY)
 class WallBoundAtADeeperRung(unittest.TestCase):   # P10BC-R97 (1), MAJOR-1: the band columns at the wall capped too
     def test_the_metal_edges_across_the_wall_meet_the_bound_at_rung_4(self):
         from devcut import gates, msh2

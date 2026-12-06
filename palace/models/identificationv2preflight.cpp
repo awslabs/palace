@@ -690,13 +690,15 @@ std::string PreflightStageOnRoot(const PreflightSeam &seam, const PreflightStage
          refused + " (rulings P6-R96 (i), P6-R98)";
 }
 
-std::string PreflightAtSeam(
-    const IoData &iodata, bool preflight_only, const LibraryProcess &process, double R_um,
-    const EdgeStageResult &stage, const StatementStageResult &statement,
-    const DeviceStageResult &device, std::span<const std::array<double, 2>> extent_um,
-    const SplitStageHandOut &split, const std::map<std::string, std::string> &pass_files,
-    const std::map<std::string, std::string> &station_files, PreflightWrite &write,
-    std::string &lines)
+std::string
+PreflightAtSeam(const IoData &iodata, bool preflight_only, const LibraryProcess &process,
+                double R_um, const EdgeStageResult &stage,
+                const StatementStageResult &statement, const DeviceStageResult &device,
+                std::span<const std::array<double, 2>> extent_um,
+                const SplitStageInput &split_input, const SplitStageResult &split,
+                const std::map<std::string, std::string> &pass_files,
+                const std::map<std::string, std::string> &station_files,
+                PreflightWrite &write, std::string &lines)
 {
   // The first pass's digest of each output directory (ruling P6-R96 Q5).
   static std::map<std::string, std::string> first_digest;
@@ -706,13 +708,13 @@ std::string PreflightAtSeam(
                            iodata.config_sha256.empty() ? none : iodata.config_sha256,
                            iodata.units.GetMeshLengthRelativeScale()};
   PreflightStageInput in;
-  in.split = &split.input;
-  in.result = &split.result;
+  in.split = &split_input;
+  in.result = &split;
   in.statement = &statement;
   in.device = &device;
   in.gathered = &stage.gathered;
   in.permittivity =
-      DeviceStageInputOf(iodata, stage.classification, *split.input.chain_set, statement,
+      DeviceStageInputOf(iodata, stage.classification, *split_input.chain_set, statement,
                          stage.gathered, extent_um, stage.R, stage.X)
           .permittivity;
   in.profile = process.profile;

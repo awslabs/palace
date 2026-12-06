@@ -27,7 +27,6 @@ import numpy as np
 
 from . import build, buildlist, configure, cut, device, drive, entry, localdev, records, recipe, traces
 
-R_UM_OF_RECORD = 1.9          # a version-1 file's R within 1e-12 relative of it is read as it (the lanes' round-off)
 LEG_OF_LEVEL = {"cr2": "thick-r2", "cr4": buildlist.THIRD_LEVEL_LEG}   # the leg of a corner level (the r leg: thick-r)
 GAP_CHECK_LEG = buildlist.GAP_CHECK_LEG                 # NL-R13: the junction-gap class's gap check leg (no level)
 
@@ -39,7 +38,8 @@ class StepRefused(Exception):
 def read_problem(path, test=False):
     """the model problem at PATH as the cut reads it, with 'page_kind' (the schema page's kind) and 'profile_list' (the
     recipe's order): version 2 (the page's A, strict) or, under TEST only, version 1 (the device-cut lane's problem_io: the
-    lanes' assets; P10BC-R53). The version, the kind and the profile are checked by the entry writer's rule (one rule)."""
+    lanes' assets; P10BC-R53). The version, the kind, the profile and R (MATCHING-RADIUS, P10BC-R134: the profile's literal,
+    never snapped) are checked by the entry writer's rule (one rule)."""
     head = entry.read_problem(path, test)
     with open(path) as f:
         P = json.load(f)
@@ -48,8 +48,6 @@ def read_problem(path, test=False):
     for k in ("lab", "cond"):
         P[k] = np.asarray(P[k], np.int64)
     P["S"] = [np.asarray(s, float) for s in P["S"]]
-    if P.get("problem_version") != 2 and abs(float(P["R"]) - R_UM_OF_RECORD) <= 1e-12 * R_UM_OF_RECORD:
-        P["R"] = R_UM_OF_RECORD
     P["page_kind"], P["profile_list"] = head["kind"], [head["profile"][k] for k in recipe.PROFILE_NAMES]
     return P
 

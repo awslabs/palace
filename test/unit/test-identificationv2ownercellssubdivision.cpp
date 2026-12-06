@@ -223,6 +223,7 @@ struct Tally
   std::map<std::int32_t, double> area, tie;
   double F = 0.0, energy = 0.0, energy_whole = 0.0, b_int = 0.0;
   std::int64_t leaves = 0, cut = 0, split_roots = 0, area_checks = 0, stops = 0, roots = 0;
+  std::int64_t net = 0, premise = 0;  // P4-R44's net refusals, P4-R45's premise refusals
   std::int64_t mc = 0, wrong = 0, brute_wrong = 0, unresolved = 0, mc_uncertified = 0;
   std::int64_t band_points = 0, band_strip = 0, band_fail = 0, strips = 0;
   double strip_max = 0.0, strip_sum = 0.0;  // strip widths: the largest in delta, their sum
@@ -274,6 +275,8 @@ Tally Run(const Layout &L, const Triangles &T, double mc_per_area = 0.0,
     t.cut += cells.cut_leaves;
     t.split_roots += cells.split_roots;
     t.area_checks += cells.area_check_splits;
+    t.net += cells.net_splits;
+    t.premise += cells.premise_splits;
     BernsteinDensity rho{D, {}};
     double mean = 0.0;
     for (int k = 0; k < (D + 1) * (D + 2) / 2; k++)
@@ -1729,4 +1732,240 @@ TEST_CASE("IdentificationV2 P4 3: a node and a line symmetric about the face: th
                           << " differ (all inside the band)");
   CHECK(compared >= 100);
   CHECK(differ > 0);
+}
+
+TEST_CASE("IdentificationV2 P4 3: a kept node without an incident candidate segment is not "
+          "active (P4-R45; the twin's failing leaf)",
+          "[identificationv2][Serial]")
+{
+  // A root of r_K = sqrt(80) R whose candidates (the grid's find within R + r_K of its
+  // centroid) hold the far owner segment B-M of a kept piece B-A but not the owner segment
+  // M-A at its kept end A, which lies beyond the find's range: A enters as a kept node of
+  // the piece, active by 4.3's window, with no incident candidate segment (the pocket
+  // twin's failing leaves, REPORT steps 71-73: their area came back as no part). B comes
+  // first in the nodes' order, so B's fan hands the region beyond A's normal to {A, B}. The
+  // piece's line passes 4.17 R from the root: every point of it is OUTSIDE N.
+  const double R = 1.0;
+  const Point3 B{5.0, 9.5, 0.0}, A{10.5, 0.0, 0.0};
+  const auto c = Chain({B, A}, false);
+  const auto L =
+      Build({c}, {Owner(1, {{0, 0.0, 10.0}}), Owner(2, {{0, 10.0, c.length}})}, R, 40.0);
+  Triangles T;
+  T.push_back({Point3{-8.0, -4.0, 0.0}, Point3{8.0, -4.0, 0.0}, Point3{0.0, 8.0, 0.0}});
+  const SegmentGrid grid(L.g.segments, R);
+  // The premise: the find holds owner 1's segment B-M only.
+  const auto found = grid.Near({0.0, 0.0, 0.0}, R + std::sqrt(80.0));
+  REQUIRE(found.size() == 1);
+  CHECK(L.g.segments[found[0]].owner == L.Index(0));
+  CHECK(L.g.segments[found[0]].a == B);
+  const auto cells = SubdivideElement(T[0], 1, L.g, grid);
+  REQUIRE(cells.stop.ok);
+  CHECK(cells.leaves == 1);
+  CHECK(cells.cut_leaves == 1);
+  CHECK(cells.uncertified.empty());
+  CHECK(cells.net_splits == 0);
+  CHECK(cells.premise_splits == 0);
+  const Tally t = Run(L, T, 200.0);
+  CHECK(t.mc > 15000);
+  CHECK(t.unresolved == 0);
+  CHECK(t.wrong == 0);
+  CHECK(t.brute_wrong == 0);
+  CHECK(std::fabs(t.Total() - t.F) <= 1e-12 * t.F);
+  CHECK(std::fabs(t.Of(kPartOutside) - t.F) <= 1e-12 * t.F);
+}
+
+TEST_CASE("IdentificationV2 P4 3: leaves of 4, 8 and 16 R and an element larger than every "
+          "feature against brute force (P4-R44 (2))",
+          "[identificationv2][Serial]")
+{
+  // The dense layout of test_integration_exact l.56-67 (R = 1.9) under roots far larger
+  // than R: equilateral triangles of circumradius 4, 8 and 16 R, centres on a 3 R grid
+  // over the layout, each turned by a seeded angle, and one of 24 R holding the whole
+  // layout. Each root alone: its parts' signed areas sum to it (1e-12), every Monte Carlo
+  // point's label is the point API's and, where clear by 2 delta, the brute-force owner's;
+  // U below 1e-3 of the owned area (the dense layout's own bar).
+  const double R = 1.9;
+  const auto s1 = Chain({{0.0, 0.0, 0.0},
+                         {30.0, 0.0, 0.0},
+                         {30.0, 4.0, 0.0},
+                         {13.0, 4.0, 0.0},
+                         {13.0, 2.0, 0.0},
+                         {10.0, 2.0, 0.0},
+                         {10.0, 4.0, 0.0},
+                         {0.0, 4.0, 0.0}},
+                        true);
+  const auto s2 =
+      Chain({{0.0, 5.2, 0.0}, {30.0, 5.2, 0.0}, {30.0, 8.0, 0.0}, {0.0, 8.0, 0.0}}, true);
+  OwnerRecord d = Owner(4, {{1, 0.0, 0.0}});
+  d.whole_loop = true;
+  const auto L = Build({s1, s2},
+                       {Owner(1, {{0, 0.0, 34.0}}), Owner(2, {{0, 34.0, 58.0}}),
+                        Owner(3, {{0, 58.0, 0.0}}), d},
+                       R, 40.0);
+  const auto equilateral = [](double x, double y, double r, double turn)
+  {
+    std::array<Point3, 3> t{};
+    for (int k = 0; k < 3; k++)
+    {
+      const double a = turn + 2.0 * kPi * k / 3.0;
+      t[k] = {x + r * std::cos(a), y + r * std::sin(a), 0.0};
+    }
+    return t;
+  };
+  std::mt19937_64 rng(56);
+  std::uniform_real_distribution<double> turn(0.0, 2.0 * kPi);
+  Triangles roots;
+  for (const double r : {4.0 * R, 8.0 * R, 16.0 * R})
+  {
+    for (double x = -2.0; x <= 32.0; x += 3.0 * R)
+    {
+      for (double y = -2.0; y <= 10.0; y += 3.0 * R)
+      {
+        roots.push_back(equilateral(x, y, r, turn(rng)));
+      }
+    }
+  }
+  roots.push_back(equilateral(15.0, 4.0, 24.0 * R, turn(rng)));
+  double worst = 0.0, owned = 0.0, U = 0.0;
+  std::int64_t mc = 0, unresolved = 0, wrong = 0, brute = 0, stops = 0, leaves = 0, net = 0;
+  for (const auto &tri : roots)
+  {
+    const Tally t = Run(L, {tri}, 0.5, 7);
+    worst = std::max(worst, std::fabs(t.Total() - t.F) / t.F);
+    owned += t.Owned();
+    U += t.Of(kPartUncertified);
+    mc += t.mc;
+    unresolved += t.unresolved;
+    wrong += t.wrong;
+    brute += t.brute_wrong;
+    stops += t.stops;
+    leaves += t.leaves;
+    net += t.net + t.premise;
+  }
+  WARN("large leaves: " << roots.size() << " roots, " << leaves << " leaves, " << mc
+                        << " points; closure " << worst << "; U / owned " << U / owned);
+  CHECK(stops == 0);
+  CHECK(net == 0);
+  CHECK(mc > 8000);
+  CHECK(unresolved == 0);
+  CHECK(wrong == 0);
+  CHECK(brute == 0);
+  CHECK(worst <= 1e-12);
+  CHECK(U <= 1e-3 * owned);
+}
+
+TEST_CASE("IdentificationV2 P4 3: where the find and the candidate rule disagree the leaf "
+          "is not cut and its area is kept (P4-R45's premise)",
+          "[identificationv2][Serial]")
+{
+  // The failing leaf's piece under a grid that disagrees with the owner segments: the grid
+  // is built on a copy whose segment M-A lies far away, so the find never holds it while
+  // A's cell is in the find's range around a small root holding A. A leaf whose window
+  // reaches A is not cut (the premise), split, and at the floor UNCERTIFIED by its own
+  // cause; the samples of every part still sum to the root.
+  const double R = 1.0;
+  const Point3 B{5.0, 9.5, 0.0}, A{10.5, 0.0, 0.0};
+  const auto c = Chain({B, A}, false);
+  const auto L =
+      Build({c}, {Owner(1, {{0, 0.0, 10.0}}), Owner(2, {{0, 10.0, c.length}})}, R, 40.0);
+  auto moved = L.g.segments;
+  const auto ma = std::find_if(moved.begin(), moved.end(),
+                               [&](const OwnerSegment &s) { return s.b == A; });
+  REQUIRE(ma != moved.end());
+  ma->a = {500.0, 500.0, 0.0};
+  ma->b = {501.0, 500.0, 0.0};
+  const SegmentGrid grid(moved, R);
+  const std::array<Point3, 3> root{Point3{10.0, -0.5, 0.0}, Point3{11.0, -0.5, 0.0},
+                                   Point3{10.5, 0.5, 0.0}};
+  const auto cells = SubdivideElement(root, 1, L.g, grid);
+  REQUIRE(cells.stop.ok);
+  CHECK(cells.premise_splits > 0);
+  CHECK(cells.net_splits == 0);
+  REQUIRE(!cells.uncertified.empty());
+  CHECK(std::all_of(cells.uncertified.begin(), cells.uncertified.end(),
+                    [](const UncertifiedLeaf &u)
+                    { return u.cause == UncertifiedCause::kSitePremise; }));
+  std::vector<OwnedSample> s;
+  AppendElementSamples(cells, MfemRules(2), s);
+  double sum = 0.0, U = 0.0;
+  for (const auto &q : s)
+  {
+    sum += q.weight;
+    U += (q.owner == kPartUncertified) ? q.weight : 0.0;
+  }
+  WARN("premise: " << cells.leaves << " leaves, " << cells.premise_splits << " refused, "
+                   << cells.uncertified.size() << " uncertified, U " << U);
+  CHECK(std::fabs(sum - 0.5) <= 1e-12);
+  CHECK(U > 0.0);
+}
+
+TEST_CASE("IdentificationV2 P4 3: the area net in closed form (P4-R44 (1))",
+          "[identificationv2][Serial]")
+{
+  // RegionArea against closed forms (a disk inside a polygon: pi w^2; the square [-1, 1]^2
+  // above the parabola y = x^2 / 2: 5 / 3) and against the samples of degree 2 (a disk
+  // across two edges); PartsSumToLeaf on a leaf of area 8: the whole leaf, and a disk's
+  // inside with the leaf and the disk subtracted (signed parts, NOTES W12), hold; the same
+  // without the subtracted disk (pi / 4 too much), the inside alone or no part do not.
+  const std::array<Point2, 3> leaf{Point2{0.0, 0.0}, Point2{4.0, 0.0}, Point2{0.0, 4.0}};
+  const double delta = FilterTolerance(40.0, 1.0);
+  const ConvexRegion disk = CapDisk(leaf, {1.0, 1.0}, 0.5);
+  REQUIRE(!disk.circular.empty());
+  CHECK(std::fabs(RegionArea(disk) - kPi / 4.0) <= 1e-14);
+  const ConvexRegion whole{{leaf.begin(), leaf.end()}, {}, {}};
+  CHECK(std::fabs(RegionArea(whole) - 8.0) <= 1e-15);
+  const std::vector<Point2> sq{{-1.0, -1.0}, {1.0, -1.0}, {1.0, 1.0}, {-1.0, 1.0}};
+  const ConvexRegion cap = CapParabola(sq, {0.0, 0.5}, FaceLine{{0.0, 1.0}, 0.5});
+  REQUIRE(cap.parabolic.size() == 1);
+  CHECK(std::fabs(RegionArea(cap) - 5.0 / 3.0) <= 1e-14);
+  const auto rules = MfemRules(2);
+  for (const auto &r : {CapDisk(leaf, {0.5, 0.2}, 1.0), cap})
+  {
+    std::vector<Sample> s;
+    AppendRegionSamples(r, 1.0, rules, s);
+    double w = 0.0;
+    for (const auto &q : s)
+    {
+      w += q.weight;
+    }
+    CHECK(w > 0.5);
+    CHECK(std::fabs(RegionArea(r) - w) <= 1e-13);
+  }
+  const CutPart in{0, 1.0, false, -1, disk}, all{kPartOutside, 1.0, false, -1, whole},
+      minus{kPartOutside, -1.0, false, -1, disk};
+  CHECK(PartsSumToLeaf(leaf, std::vector<CutPart>{all}, delta));
+  CHECK(PartsSumToLeaf(leaf, std::vector<CutPart>{in, all, minus}, delta));
+  CHECK(!PartsSumToLeaf(leaf, std::vector<CutPart>{in, all}, delta));
+  CHECK(!PartsSumToLeaf(leaf, std::vector<CutPart>{in}, delta));
+  CHECK(!PartsSumToLeaf(leaf, std::vector<CutPart>{}, delta));
+}
+
+TEST_CASE("IdentificationV2 P4 3: a degenerate element is its own cause (P4-R46)",
+          "[identificationv2][Serial]")
+{
+  // A face frame that is not finite is DEGENERATE-TARGET-ELEMENT, not curved and never cut:
+  // two corners at one point; sides of 1e-300 (a side's length underflows); sides of 1e200
+  // (the normal overflows); a quadrilateral whose normal at its smallest vertex is 0 (a
+  // corner repeated) and one with a straight angle (its half {a, b, c} collinear). A
+  // triangle of sides 1e-60 (its frame finite) stays flat; a non-planar quadrilateral
+  // stays curved.
+  const double delta = FilterTolerance(8.0, 1.0);
+  const Point3 a{0.0, 0.0, 0.0}, b{1.0, 0.0, 0.0}, c{2.0, 0.0, 0.0}, d{0.0, 1.0, 0.0};
+  for (const auto &v :
+       {std::vector<Point3>{a, a, b},
+        std::vector<Point3>{a, {1e-300, 0.0, 0.0}, {0.0, 1e-300, 0.0}},
+        std::vector<Point3>{a, {1e200, 0.0, 0.0}, {0.0, 1e200, 0.0}},
+        std::vector<Point3>{a, b, {1.0, 1.0, 0.0}, a}, std::vector<Point3>{a, b, c, d}})
+  {
+    CAPTURE(v.size(), v[1][0]);
+    const auto t = FlatTriangles(v, 1, delta);
+    CHECK((!t.stop.ok && t.stop.stop == kStopDegenerateTargetElement));
+    CHECK(t.triangles.empty());
+    CHECK(t.stop.message.find("degenerate target element") == 0);
+  }
+  const auto small =
+      FlatTriangles(std::vector<Point3>{a, {1e-60, 0.0, 0.0}, {0.0, 1e-60, 0.0}}, 1, delta);
+  CHECK(small.stop.ok);
+  const auto bent = FlatTriangles(std::vector<Point3>{a, b, {1.0, 1.0, 1.0}, d}, 1, delta);
+  CHECK((!bent.stop.ok && bent.stop.stop == kStopCurvedTargetElement));
 }

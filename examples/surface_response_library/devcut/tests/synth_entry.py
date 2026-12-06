@@ -12,8 +12,9 @@ import numpy as np
 
 from devcut import configure, drive, entrycheck, recipe, traces
 from devcut.tests import synth_wall as sw
+from limit.profile import MATCHING_RADIUS_UM
 
-R, K, KC, TYPES = 1.9, recipe.MODE_COUNT, recipe.MODE_COUNT_CAUSE, ("SA", "MS", "MA")   # P10BC-R85 (3): the one count
+R, K, KC, TYPES = MATCHING_RADIUS_UM, recipe.MODE_COUNT, recipe.MODE_COUNT_CAUSE, ("SA", "MS", "MA")   # P10BC-R85 (3), R134
 LEVELS = {"base": 0.01, "cr2": 0.005, "cr4": 0.0025, "gapcheck": 0.01}   # gapcheck: NL-R13
 K_INPUTS = {"own": [1], "planes_z": [0.0], "box": [0.0, 0.0, 10.0, 10.0]}   # the drive set's inputs (drive.wall_inputs)
 CELL_OWNED, CELL_OTHER = [5.0, 3.0, 0.0, 5.0, 7.0, 0.0], [[5.0, 0.5, 0.0, 5.0, 3.0, 0.0], [5.0, 7.0, 0.0, 5.0, 9.5, 0.0]]

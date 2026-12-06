@@ -121,19 +121,20 @@ std::string_view NotHandedWord(NotHanded cause)
   return words.at(static_cast<std::size_t>(cause));
 }
 
-HandedOwners HandedOwnersOf(const SplitStageHandOut &split,
+HandedOwners HandedOwnersOf(const SplitStageInput &split_input,
+                            const SplitStageResult &split,
                             const PreflightStageResult &preflight, const ClaimSet &claims,
                             std::span<const owners::KeptChain> chains)
 {
-  const split::OwnerList &list = split.result.owners.list;
-  const SplitStageInput &sp = split.input;
+  const split::OwnerList &list = split.owners.list;
+  const SplitStageInput &sp = split_input;
   const std::size_t n = list.tier.size();
   if (preflight.owner_fate.size() != n)
   {
     throw std::logic_error("the wiring: the preflight's fates are not one an owner row");
   }
   std::vector<const split::CutProblem *> cut_of(n, nullptr);
-  for (const split::CutProblem &cp : split.result.problems)
+  for (const split::CutProblem &cp : split.problems)
   {
     if (cp.owner >= 0)
     {
@@ -148,13 +149,13 @@ HandedOwners HandedOwnersOf(const SplitStageHandOut &split,
   // A T2 row's claims: those its pieces HOLD by the split stage's own cover rule (P5-R34:
   // touching is never holding; ruling P6-R102 G3).
   std::vector<std::vector<std::int32_t>> t2_claims(n);
-  const auto &t2_row = split.result.owners.t2_row;
+  const auto &t2_row = split.owners.t2_row;
   for (std::size_t i = 0; i < t2_row.size(); i++)
   {
     if (t2_row[i] >= 0)
     {
-      split::SpansReason(split::CornerMemberPieces(split.result.split, i), claims,
-                         sp.chains, sp.params.tau_id,
+      split::SpansReason(split::CornerMemberPieces(split.split, i), claims, sp.chains,
+                         sp.params.tau_id,
                          &t2_claims.at(static_cast<std::size_t>(t2_row[i])));
     }
   }
@@ -409,8 +410,8 @@ LibraryProcess Version4Process(const ResponseCorrection &request, double length_
 }
 
 WiringRoot WiringRootOf(const EdgeClassification &classification, const ChainSet &chains,
-                        const DeviceStageResult &device, const SplitStageHandOut &split,
-                        PreflightStageResult &&preflight)
+                        const DeviceStageResult &device, const SplitStageInput &split_input,
+                        const SplitStageResult &split, PreflightStageResult &&preflight)
 {
   WiringRoot w;
   std::vector<std::vector<Point3>> n_metal;
@@ -419,11 +420,11 @@ WiringRoot WiringRootOf(const EdgeClassification &classification, const ChainSet
     n_metal.push_back(KeptMetalNormals(classification, chain));
   }
   w.chains = KeptChainsOf(device.kept, n_metal);
-  w.handed = HandedOwnersOf(split, preflight, device.claims, w.chains);
-  CheckLedger(w.handed, split.result.owners.list.tier);
+  w.handed = HandedOwnersOf(split_input, split, preflight, device.claims, w.chains);
+  CheckLedger(w.handed, split.owners.list.tier);
   w.sheets = std::move(preflight.sheets);
-  w.to_um = split.input.to_um;
-  w.R = split.input.params.R;
+  w.to_um = split_input.to_um;
+  w.R = split_input.params.R;
   return w;
 }
 

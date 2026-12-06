@@ -171,20 +171,15 @@ std::map<std::string, std::string> SplitDumpFiles(const SplitStageResult &r, dou
 // P3b's result; the input, the stage, its line into lines, its files (SplitDumpFiles in
 // mesh units, k = iodata's mesh length scale) merged into files, its seconds and the root's
 // high-water marks as the key "split" of files' stage.json. Returns StageStopText's text:
-// on a stop nothing is merged and lines stays empty. hand_out (when given): the stage's
-// input and result, moved there after its files are made (P6's preflight reads them:
-// ruling P6-R96 (ii)).
-struct SplitStageHandOut
-{
-  SplitStageInput input;
-  SplitStageResult result;
-};
+// on a stop nothing is merged and lines stays empty. held_input, held: the stage's input
+// and result, for package P4's owner cells after it and package P6's preflight and wiring
+// (their readers; ruling P6-R109: one hand-out).
 std::string SplitStageOnRoot(const IoData &iodata, const EdgeStageResult &stage,
                              const ChainSet &chains, const StatementStageResult &statement,
                              const ProviderStageResult &provider,
                              const DeviceStageResult &device,
                              std::map<std::string, std::string> &files, std::string &lines,
-                             SplitStageHandOut *hand_out = nullptr);
+                             SplitStageInput &held_input, SplitStageResult &held);
 
 }  // namespace palace::identv2
 

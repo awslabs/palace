@@ -2,11 +2,13 @@
 # SPDX-License-Identifier: Apache-2.0
 """P10BC-R104 (3), B5 (b): THE CHECK SAMPLE'S ELEMENT-ORDER LEGS (devcut.buildlist.ORDER_LEGS): at Order p - 1 and p + 1 on
 level r's mesh, each configuration the r leg's at its own Order (no cut-cell key); planned at their own Order's H1 unknowns,
-Order 3 by the node table of the legs' solver, Order 5 by its provisional row on two nodes at least; a leg no node count holds
+Order 3 by the node table of the legs' solver, Order 5 by its own row (one node to the measured 9,513,466 unknowns, P10BC-R130;
+the provisional rows above); a leg no node count holds
 is not made (SIZE); the plan step's record of the check sample. Synthetic folders only."""
 import contextlib
 import io
 import json
+import math
 import os
 import shutil
 import tempfile
@@ -52,28 +54,32 @@ class TheLegs(unittest.TestCase):
             self.assertEqual(dict(cfgs[n], Solver=dict(cfgs[n]["Solver"], Order=4)), plain)
         self.assertEqual(key["OwnedSlots"], [0])
 
-    def test_the_rows_order_3_by_the_solvers_table_order_5_by_its_own_on_two_nodes_at_least(self):
+    def test_the_rows_order_3_by_the_solvers_table_order_5_by_its_own_row(self):
         T, S = buildlist.NODE_TABLES["MUMPS"], buildlist.NODE_TABLES["STRUMPACK"]
         est = buildlist.order_leg_estimate
         # 17.0 M at Order 3: 68 kB fits one node (4.62e12 <= 4.78e12 B), 73 kB two
-        self.assertEqual((est(4e6, 163, 17e6, 3, S)[:2], est(4e6, 163, 17e6, 3, T)[:2]), ((1, "TABLE"), (2, "TABLE")))
-        self.assertEqual(est(4e6, 163, 1e6, 5, T)[:3], (2, "TABLE", round(1e6 * 81000 / 2 / 1e9, 1)))   # never one node
-        self.assertEqual(est(4e6, 163, 30e6, 5, T)[:3], (3, "TABLE", round(30e6 * 87000 / 3 / 1e9, 1)))
-        self.assertEqual(est(4e6, 163, 30e6, 5, S)[:3], est(4e6, 163, 30e6, 5, T)[:3])               # the same row
-        self.assertEqual(est(4e6, 163, 45e6, 5, T), (None, "SIZE", None, None, None))                  # no node count
-        self.assertEqual(est(4e6, 163, 60e6, 3, T), (None, "SIZE", None, None, None))                  # no measurement leg
-        self.assertEqual(est(4e6, 163, 30e6, 5, T)[3:], (round(buildlist.MIN_PER_MTET_SOURCE * 4 * 163 * 3.8 / 3, 1),
-                                                          max(30, -(-3 * buildlist.MIN_PER_MTET_SOURCE * 4 * 163 * 3.8 // 3))))
-        self.assertEqual(est(4e6, 163, 5e6, 3, T)[3], buildlist.estimate(4e6, 163, 5e6, T)[3])         # Order 4's price
+        self.assertEqual((est("STRUMPACK", 163, 17e6, 3, S)[:2], est("MUMPS", 163, 17e6, 3, T)[:2]), ((1, "TABLE"), (2, "TABLE")))
+        self.assertEqual(est("MUMPS", 163, 1e6, 5, T)[:3], (1, "TABLE", round(1e6 * 73000 / 1 / 1e9, 1)))   # one node (R130)
+        self.assertEqual(est("MUMPS", 163, 12e6, 5, T)[:3], (2, "TABLE", round(12e6 * 81000 / 2 / 1e9, 1)))  # above it: two
+        self.assertEqual(est("MUMPS", 163, 30e6, 5, T)[:3], (3, "TABLE", round(30e6 * 87000 / 3 / 1e9, 1)))
+        self.assertEqual(est("STRUMPACK", 163, 30e6, 5, S)[:3], est("MUMPS", 163, 30e6, 5, T)[:3])               # the same row
+        self.assertEqual(est("MUMPS", 163, 45e6, 5, T), (None, "SIZE", None, None, None))                  # no node count
+        self.assertEqual(est("MUMPS", 163, 60e6, 3, T), (None, "SIZE", None, None, None))                  # no measurement leg
+        self.assertEqual(est("MUMPS", 163, 30e6, 5, T)[3:], (round(buildlist.leg_minutes("MUMPS", 163, 30e6, 3) * 1.15, 1),
+                                                            max(30, math.ceil(3 * buildlist.leg_minutes("MUMPS", 163, 30e6, 3) * 1.15))))
+        self.assertEqual(est("MUMPS", 163, 5e6, 3, T)[3], buildlist.estimate("MUMPS", 163, 5e6, T)[3])    # Order 3: the law
+        self.assertEqual(est("MUMPS", 163, 5e6, 4, T)[3], round(buildlist.leg_minutes("MUMPS", 163, 5e6, 1) * 1.15, 1))
 
     def test_the_order_5_row_admits_no_leg_above_the_sizes_measured_legs_held(self):
-        """P10BC-R117 MINOR-6: two nodes to 24,460,933 unknowns, three to 31,871,244 (the largest measured legs), SIZE above
-        (the bytes row alone would admit 29.5 M on two nodes and 41.2 M on three)."""
+        """P10BC-R117 MINOR-6, R130: one node to 9,513,466 unknowns, two to 24,460,933, three to 31,871,244 (the largest
+        measured legs), SIZE above (the bytes rows alone would admit 16.4 M on one node, 29.5 M on two and 41.2 M on three)."""
         for solver in ("MUMPS", "STRUMPACK"):
-            est = lambda n: buildlist.order_leg_estimate(4e6, 163, n, 5, buildlist.NODE_TABLES[solver])[:2]  # noqa: E731
+            est = lambda n: buildlist.order_leg_estimate(solver, 163, n, 5, buildlist.NODE_TABLES[solver])[:2]  # noqa: E731
+            self.assertEqual([est(n) for n in (9513466, 9513467, 16e6)], [(1, "TABLE"), (2, "TABLE"), (2, "TABLE")])
             self.assertEqual([est(n) for n in (24460933, 24460934, 31871244)], [(2, "TABLE"), (3, "TABLE"), (3, "TABLE")])
             self.assertEqual([est(n) for n in (31871245, 41e6)], [(None, "SIZE")] * 2)
-        self.assertEqual(buildlist.ORDER5_MEASURED_UNKNOWNS, {2: 24460933, 3: 31871244})
+        self.assertEqual(buildlist.ORDER5_MEASURED_UNKNOWNS, {1: 9513466, 2: 24460933, 3: 31871244})
+        self.assertEqual((buildlist.ORDER5_BYTES_PER_UNKNOWN[0], buildlist.ORDER5_MIN_NODES), (73000, 1))   # 72,303 B up
 
 
 def folders(root, scale=1.0, solver=None):

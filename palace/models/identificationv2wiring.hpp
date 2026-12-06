@@ -24,7 +24,8 @@ namespace palace::identv2
 
 struct LibraryProcess;
 struct PreflightStageResult;
-struct SplitStageHandOut;
+struct SplitStageInput;
+struct SplitStageResult;
 struct DeviceStageResult;
 struct EdgeClassification;
 struct ChainSet;
@@ -81,7 +82,8 @@ struct HandedOwners
   std::int64_t rows = 0;  // the owner list's rows of tiers 2, 3 and 5
   std::int64_t formed = 0, trunc_cond = 0, own_count = 0, sheet_side = 0;
 };
-HandedOwners HandedOwnersOf(const SplitStageHandOut &split,
+HandedOwners HandedOwnersOf(const SplitStageInput &split_input,
+                            const SplitStageResult &split,
                             const PreflightStageResult &preflight, const ClaimSet &claims,
                             std::span<const owners::KeptChain> chains);
 
@@ -146,8 +148,8 @@ struct WiringRoot
   double to_um = 0.0, R = 0.0;
 };
 WiringRoot WiringRootOf(const EdgeClassification &classification, const ChainSet &chains,
-                        const DeviceStageResult &device, const SplitStageHandOut &split,
-                        PreflightStageResult &&preflight);
+                        const DeviceStageResult &device, const SplitStageInput &split_input,
+                        const SplitStageResult &split, PreflightStageResult &&preflight);
 
 // THE WIRING AT THE SEAM (collective; after the seam's earlier stop has been told on every
 // rank): the root reads the store once (ReadLibrary, JSON-only) and runs the lookup of the

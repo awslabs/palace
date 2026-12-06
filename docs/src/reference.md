@@ -1284,6 +1284,16 @@ The quadrature points an ownership entry keeps (its slot and its `Region`), with
 weights, edge-distance windows and nearest edges, are found once per entry and mesh and
 reused by every source's energies; this changes run time only, never a value.
 
+Identification v2 (in development, behind its developer switch `"IdentificationV2"`)
+replaces this quadrature ownership on the device side by exact owner cells: every target
+face of the configured interfaces is cut exactly at the walls between the owners of the
+near-edge region (the nearest owner of each point), each owner's area and quadrature
+samples are made inside its pieces, and the sums are exact and the same at every process
+count. An element the cut cannot treat exactly (a curved or a degenerate one) is left raw
+and counted, never
+a stop. In this version the cells are a diagnostic written to the identification's dump
+directory; no value is served from them.
+
 This path does not by itself qualify a library, establish convergence of the PDE
 field, or prove stability of the assembled domain correction. It is separate from
 the global-device mortar coupling.

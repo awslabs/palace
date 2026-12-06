@@ -30,7 +30,6 @@ namespace palace::identv2
 struct DeviceStageResult;
 struct EdgeStageResult;
 struct LibraryProcess;
-struct SplitStageHandOut;
 struct SplitStageInput;
 struct SplitStageResult;
 struct StatementStageResult;
@@ -227,13 +226,15 @@ std::string PreflightStageOnRoot(const PreflightSeam &seam, const PreflightStage
 // configuration's sha256, the sha256 of no bytes where none was read; tau_id =
 // FilterTolerance(X, R)), the first pass's digest kept per output directory (a process may
 // run several outputs).
-std::string PreflightAtSeam(
-    const IoData &iodata, bool preflight_only, const LibraryProcess &process, double R_um,
-    const EdgeStageResult &stage, const StatementStageResult &statement,
-    const DeviceStageResult &device, std::span<const std::array<double, 2>> extent_um,
-    const SplitStageHandOut &split, const std::map<std::string, std::string> &pass_files,
-    const std::map<std::string, std::string> &station_files, PreflightWrite &write,
-    std::string &lines);
+std::string
+PreflightAtSeam(const IoData &iodata, bool preflight_only, const LibraryProcess &process,
+                double R_um, const EdgeStageResult &stage,
+                const StatementStageResult &statement, const DeviceStageResult &device,
+                std::span<const std::array<double, 2>> extent_um,
+                const SplitStageInput &split_input, const SplitStageResult &split,
+                const std::map<std::string, std::string> &pass_files,
+                const std::map<std::string, std::string> &station_files,
+                PreflightWrite &write, std::string &lines);
 
 }  // namespace palace::identv2
 

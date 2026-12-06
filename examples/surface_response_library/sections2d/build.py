@@ -162,8 +162,6 @@ def device_source(smp, device, path):
     return path, (sorted(offs) or None)
 
 
-CELL_ON_CURVED = False   # P10BC-R96 Q2: the routine's 2D rule has no radial weight yet: a curved section stays version 1
-CELL_CURVED_WHY = "the routine's 2D rule carries no radial weight yet (P10BC-R96 Q2)"
 QUADRATURE_2D = "mfem-tri-order6"   # F8 (3): the rule a sub-triangle at p = 4 (order 2p - 2; recorded, not compared)
 
 
@@ -184,16 +182,17 @@ def section_films(smp):
 
 
 def cell_key(smp, recipe):
-    """the 2D CellMatrix key of a version-2 build's keyed legs ({Radius, Sites, OwnedSlots [0]}), or (None, why): version 1, a
-    curved section (CELL_ON_CURVED), or the gate G-CELL (the owned site's R-disk outside the box: no key, no array)."""
+    """the 2D CellMatrix key of a version-2 build's keyed legs ({Radius, Sites, OwnedSlots [0]}), or (None, why): version 1,
+    or the gate G-CELL (the owned site's R-disk outside the box, a curved section's box clipped at the axis: no key, no
+    array). A curved section's sites are written in its leg's (r, z) half-plane (axisym.place_xy; MINORS-OWED 57)."""
     if recipe.entry_version != 2:
         return None, None
-    if AX.curved(smp) and not CELL_ON_CURVED:
-        return None, CELL_CURVED_WHY
-    sites, a, R = section_sites(smp), float(smp["a"]), float(smp["R"])
-    if not cellref.gate_2d([q[:2] for q in sites], [q[2] for q in sites], 0, R, [-a, -a], [a, a]):
+    sites, a, R, (lo, hi) = section_sites(smp), float(smp["a"]), float(smp["R"]), S.box_x(smp)
+    if not cellref.gate_2d([q[:2] for q in sites], [q[2] for q in sites], 0, R, [lo, -a], [hi, a]):
         return None, "G-CELL"
-    return {"Radius": R, "Sites": [[float("%.9f" % q[0]), float("%.9f" % q[1]), q[2]] for q in sites], "OwnedSlots": [0]}, None
+    at = AX.place_xy(smp, [q[:2] for q in sites]).tolist() if AX.curved(smp) else [q[:2] for q in sites]
+    return {"Radius": R, "Sites": [[float("%.9f" % p[0]), float("%.9f" % p[1]), q[2]] for p, q in zip(at, sites)],
+            "OwnedSlots": [0]}, None
 
 
 def leg_tag(kind, h, order=ORDER):
@@ -609,8 +608,8 @@ def build(smp, out, recipe=None, palace=None, station=None):
     if recipe.entry_version == 2 and key is not None:   # page 7e's F8: the finest leg's cell (CONTRACT-B2 3)
         carr, rec["cell"] = cell_arrays(smp, key, attempts, levels, out, recipe.order, nd, len(src))
         arr.update(carr)
-    elif recipe.entry_version == 2:                    # a curved section: a version-1 entry, why; a gate: G-CELL, no array
-        rec["cell"] = {"entry_version": 1 if why == CELL_CURVED_WHY else 2, "gate": None if why == CELL_CURVED_WHY else why,
+    elif recipe.entry_version == 2:                    # the gate G-CELL: a version-2 entry with no array
+        rec["cell"] = {"entry_version": 2, "gate": why,
                        "why": why}
     if recipe.devices:
         rec["devices"] = device_values(kn, lift, Z, smp, recipe.devices, mats, levels, nd)
@@ -629,10 +628,14 @@ def cell_arrays(smp, key, attempts, levels, out, order, nd, n_src):
     adir = out if len(attempts) == 1 else os.path.join(out, "retry")
     posts = [(h, os.path.join(adir, "post-" + leg_tag("thick", h, order))) for h in levels
              if DR.CELL_KEY_LEVELS == "all" or h == levels[-1]]
-    got = [(h, cellread.read_leg_cells(p, nd, n_src, [0], 2)) for h, p in posts]
-    a, R, sites = float(smp["a"]), float(smp["R"]), key["Sites"]
-    VR, MR, cut = cellref.reference_2d([q[:2] for q in sites], [q[2] for q in sites], 0, R, [-a, -a], [a, a],
-                                       section_films(smp))
+    curved = AX.curved(smp)
+    got = [(h, cellread.read_leg_cells(p, nd, n_src, [0], 2, curved)) for h, p in posts]
+    if curved:   # MINORS-OWED 57, P10BC-R104: the whole revolution's arrays in a straight section's per-um form
+        got = [(h, AX.per_length_cells(smp, c)) for h, c in got]
+    a, R, sites, (lo, hi) = float(smp["a"]), float(smp["R"]), key["Sites"], S.box_x(smp)
+    xy = AX.section_xy(smp, [q[:2] for q in sites]).tolist() if curved else [q[:2] for q in sites]   # the SMP's frame
+    VR, MR, cut = cellref.reference_2d(xy, [q[2] for q in sites], 0, R, [lo, -a], [hi, a], section_films(smp),
+                                       **({"kappa": float(smp["kappa"])} if curved else {}))
     one, EC = got[-1][1]["slots"][0], got[-1][1]["EC"]
     arr = {"cell-%s" % k: np.asarray(one[k], float) for k in ("D", "DC", "DX", "DB", "VC", "VM")}
     arr.update({"cell-VR": VR, "cell-MR": MR + 0.0, "cell-EC": EC})

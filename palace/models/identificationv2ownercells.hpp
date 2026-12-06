@@ -40,11 +40,15 @@ enum class Tier : std::uint8_t
 inline constexpr std::uint8_t kOwnerFlagWholeLoop = 1u << 2;
 
 // A span on one kept chain, its ends in P1's kept-polyline arclength from the chain's
-// canonical start (the seam's unit, mesh units); on a loop it may wrap (t0 > t1).
+// canonical start (the seam's unit, mesh units); on a loop it may wrap (t0 > t1). whole:
+// the span is its whole loop (P4-R43 (2): in a row carrying WHOLE_LOOP, a span with equal
+// ends; the flag is the ROW's fact in P5's list, set when any span of the row is a whole
+// loop).
 struct Span
 {
   std::int32_t chain = -1;
   double t0 = 0.0, t1 = 0.0;
+  bool whole = false;
 };
 
 // One owner as P4 reads it from LIST OwnerList (design note 7.2 (a)).
@@ -105,13 +109,13 @@ inline constexpr double kLengthSumRelativeBar = 1e-12;
 // spans, ordered by t0 by exact comparison, cover the chain with no gap and no overlap:
 // each span's t1 equals the next span's t0 BIT FOR BIT (on a loop the last t1 the first t0
 // across the wrap); an open chain starts at its node 0's xi and ends at its last node's xi
-// bit for bit; every span has positive length (modulo the loop); a WHOLE_LOOP owner holds
-// one span, of a loop, alone on it (its length L_c); every chain index exists and every
-// chain is covered; and the span lengths, summed exactly (ExactAccumulator), equal |Gamma|
-// (the chains' lengths summed exactly) to 1e-12 relative. Every comparison of arclengths is
-// of bit-copies of one producer's stored number. A failure is OWNER-LIST-PARTITION, its
-// message naming the chain, the two spans and the gap or overlap in nm (nm_per_unit: the
-// mesh unit in nm).
+// bit for bit; every span has positive length (modulo the loop); a whole-loop span (P4-R43
+// (2)) lies alone on a loop (its length L_c) and a WHOLE_LOOP row holds one; every chain
+// index exists and every chain is covered; and the span lengths, summed exactly
+// (ExactAccumulator), equal |Gamma| (the chains' lengths summed exactly) to 1e-12 relative.
+// Every comparison of arclengths is of bit-copies of one producer's stored number. A
+// failure is OWNER-LIST-PARTITION, its message naming the chain, the two spans and the gap
+// or overlap in nm (nm_per_unit: the mesh unit in nm).
 NamedStop CheckOwnerListPartition(std::span<const OwnerRecord> owners,
                                   std::span<const KeptChain> chains, double nm_per_unit);
 
@@ -177,7 +181,7 @@ bool WithinDeltaOfLine(const Point3 &p, const Point3 &a, const Point3 &u, double
 // unit direction from P_min into its span; the metal side there (P1's n_metal of that
 // piece); the owner's length (its spans' lengths summed exactly)). Where P_min is the end
 // of several spans, the smallest (direction, metal side) of them. Free of numbering, walk,
-// partition and conductor number. A WHOLE_LOOP owner's span ends are its node 0 and the
+// partition and conductor number. A whole-loop span's ends are its node 0 and the
 // direction along its piece 0. ONE function: every reader takes the key from it.
 struct OwnerKey
 {
@@ -222,8 +226,13 @@ public:
   SegmentGrid(std::span<const OwnerSegment> segments, double cell);
   // The segments whose bounding box meets the box of the ball (x, radius), increasing.
   std::vector<std::int32_t> Near(const Point3 &x, double radius) const;
+  // Whether the cell of point v is one Near(x, radius) reads (its own arithmetic): a point
+  // whose cell it does not read lies beyond radius of x in some coordinate (P4-R45).
+  bool Reads(const Point3 &x, double radius, const Point3 &v) const;
 
 private:
+  void Range(const Point3 &x, double radius, std::array<std::int64_t, 3> &lo,
+             std::array<std::int64_t, 3> &hi) const;
   double h;
   std::vector<std::array<std::int64_t, 3>> key;
   std::vector<std::int32_t> seg;

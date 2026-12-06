@@ -15,7 +15,7 @@ from unittest import mock
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", ".."))
 from devcut import build, recipe  # noqa: E402
-from devcut.tests import synth, test_depth, test_row_law  # noqa: E402
+from devcut.tests import mesher_env, synth, test_depth, test_row_law  # noqa: E402
 
 
 def wall(failed):
@@ -122,7 +122,7 @@ class JobLine(unittest.TestCase):
         self.assertEqual(("region_size_max_um" in a0, w0.calls[0][1].get("region_size_max_um", "absent")), (False, "absent"))
 
 
-@unittest.skipUnless(__import__("shutil").which("julia"), "needs Julia and the window mesher's environment")
+@unittest.skipUnless(mesher_env.READY, mesher_env.WHY)
 class CapLadderOnTheMesher(unittest.TestCase):   # P10BC-R100: the ladder walked on a synthetic model whose first rung fails
     def test_a_first_rung_failing_in_plane_walks_to_a_rung_that_builds(self):
         from devcut import cut, gates, localdev, msh2

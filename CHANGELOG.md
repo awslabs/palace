@@ -754,6 +754,25 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     A face lying in a box's plane goes whole by the half-open rule, its curved segments with
     its chord; the owned edge near a box face is read by the Euclidean distance to the
     faces, a joint of two adjacent cells being no face (ruling P4-R40).
+  - IDENTIFICATION v2, PACKAGE P4, THE OWNER CELLS' STAGE AT THE SEAM (commit 5; rulings
+    P4-R41, R42; switch on only): after P5's split stage, on every process
+    (`identificationv2ownercellsmesh.cpp`): P5's owner list checked and keyed on the root,
+    its owner segments broadcast, every local face of the configured target interfaces cut
+    into exact owner cells (a Region's box on copies), the areas summed exactly over the
+    processes (the same bits at every process count); one summary line and, in the pass's
+    directory, the owner table, the segments, the areas per entry and owner, the tie pairs,
+    the box-crossing owners with their causes and a manifest (`owner-cells.json`), its
+    seconds in `stage.json`. An element the cut cannot treat (a curved one) and an owner
+    P5 marks raw are counted by cause, never a stop. Nothing is served by the stage yet.
+    P5's list is read as the split stage writes it (ruling P4-R43: a chain end within the
+    identification tolerance is the chain's own; the whole-loop flag is a row's fact; a
+    list defect makes its chain's owners raw, counted). The cut keeps every area (rulings
+    P4-R44, R45): a kept node with no candidate owner segment of its own is not active, and
+    every exact cut is checked against its leaf's area (else the leaf is split, and at the
+    floor counted uncertified by its cause). A face whose frame is not finite is counted
+    raw by its own cause (DEGENERATE-TARGET-ELEMENT, ruling P4-R46), a fault on one process
+    is told on every process before the next exchange, and a box's copies book their area
+    so that the ledger closes on the box rows too.
   - IDENTIFICATION v2, PACKAGE P3b (in progress; decisions 2493, 2494): the recorder of the
     reference's claims, section test and stations for the package's unit and chip gates
     (`test/identificationv2/sections/record_sections.py`, not run by CTest): the full set of
@@ -1239,6 +1258,24 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     case of `test/data/identificationv2/metal/`. A window or corner cut whose geometry library raises is
     NOT-BUILT with the cause `CUT-GEOMETRY` and the exception's first line; the metal is never repaired.
     No Palace code or output changes.
+
+  - THE BUILDERS BEFORE THE ONE LIBRARY REBUILD (P10BC-R133, R134): a cavity's rings are canonical as
+    the plane polygons are; a plane or cavity polygon that is not valid although the geometry library
+    raised nowhere is NOT-BUILT `CUT-GEOMETRY` before anything is written; the pocket's slice moves off
+    the mesh's node levels as the die's does. A curved (axisymmetric) section is a version-2 entry: its
+    leg's cut-cell key is written in the (r, z) half-plane and its cell arrays are stored per um of the
+    own edge (`A_eq = V / (2 pi r_e)`, the cell's mean in the section frame). The matching radius is the
+    profile's literal `limit.profile.MATCHING_RADIUS_UM` (1.9 um): a problem of either version or a
+    store index with another R is refused by the word `MATCHING-RADIUS` (no snap). The plan's estimate
+    of a leg's wall is the leg law measured on today's images, an upper estimate; an Order-5 leg runs on
+    one node up to 9,513,466 unknowns. The three mesher-driving tests skip by name without the mesher's
+    git-ignored `Manifest.toml`. No Palace code or output changes.
+
+  - THE BUILDERS' FIX ROUND (P10BC-R139): the cut's validity check before writing covers the die
+    footprints and the bump footprints too (an invalid one is NOT-BUILT `CUT-GEOMETRY`, nothing
+    written); the canonical polygons sort by the whole ring (two polygons touching at their common
+    smallest vertex give one byte form); a raw 2D section reading whose R is not the profile's literal
+    is refused `MATCHING-RADIUS` before the quantisation (no snap). No Palace code or output changes.
 
   - THE BUILD LIST'S 20th COLUMN `sample` (P10BC-R102, R104 (1)): one word a leg row of the device-cut
     builder's build list, read by the run harness (a model with a row not `-` keeps its full records

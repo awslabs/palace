@@ -17,6 +17,7 @@
 #include "models/identificationv2devicestage.hpp"
 #include "models/identificationv2fold.hpp"
 #include "models/identificationv2mesh.hpp"
+#include "models/identificationv2ownercellsmesh.hpp"
 #include "models/identificationv2preflight.hpp"
 #include "models/identificationv2provider.hpp"
 #include "models/identificationv2splitstage.hpp"
@@ -464,9 +465,11 @@ void RouteIdentification(
   // PACKAGE P3 (design note 12; ruling P3-R24 (C)): on the root, after P2's statement, the
   // provider map of every chain read, its files with P1's and P2's once it has completed.
   std::string table_stop;
+  std::string preflight_lines;  // package P6's line, printed after P4's
   std::map<std::string, std::string> station_files;  // package P3b's, for 'stations/'
   PreflightWrite preflight;                          // package P6's (commit a2)
   std::unique_ptr<WiringRoot> wiring;                // package P6's (commit a4)
+  owners::OwnerCellsRootInput cells_input;           // package P4's, from P5's (root)
   if (Mpi::Root(comm))
   {
     // P1's files (made before the fold) and P2's (kStatementDumpFileNames) in the one
@@ -488,23 +491,36 @@ void RouteIdentification(
     }
     // PACKAGE P5 (its design note 2.1, 14 commit 6): on the root after P3b's stage, from
     // P3's and P3b's results; its files and line beside theirs. Nothing is served by it.
-    SplitStageHandOut split;
+    // Its input and result held for P4's input and P6's preflight and wiring after it.
+    SplitStageInput split_input;
+    SplitStageResult split;
     if (table_stop.empty())
     {
       std::string split_lines;
       table_stop = SplitStageOnRoot(iodata, stage, chains, statement, provider, *device,
-                                    files, split_lines, &split);
+                                    files, split_lines, split_input, split);
       lines += split_lines;
+      if (table_stop.empty())
+      {
+        // PACKAGE P4's input on the root, from P5's list and chains (NOTES W3: q bit for
+        // bit).
+        table_stop =
+            StageStopText("the owner cells (package P4)",
+                          [&]()
+                          {
+                            cells_input = owners::OwnerCellsRootInputOf(
+                                stage.classification, split_input.chains, split.owners.list,
+                                stage.R, split_input.params.tau_id);
+                          });
+      }
     }
     // PACKAGE P6, commit a2 (its design note 11.1): the preflight on P5's hand-out; its
     // files and the station record written below, its line beside the others.
     if (table_stop.empty())
     {
-      std::string preflight_lines;
       table_stop = PreflightAtSeam(iodata, request.preflight_only, process, radius.R_um,
-                                   stage, statement, *device, extent_um, split, files,
-                                   station_files, preflight, preflight_lines);
-      lines += preflight_lines;
+                                   stage, statement, *device, extent_um, split_input, split,
+                                   files, station_files, preflight, preflight_lines);
     }
     // PACKAGE P6, commit a4 (1) (ruling P6-R102): a Version-4 library's owners for the
     // lookup, formed from P5's and a2's results before they are released.
@@ -513,15 +529,36 @@ void RouteIdentification(
       table_stop = StageStopText("the wiring (package P6)",
                                  [&]()
                                  {
-                                   wiring = std::make_unique<WiringRoot>(
-                                       WiringRootOf(stage.classification, chains, *device,
-                                                    split, std::move(preflight.stage)));
+                                   wiring = std::make_unique<WiringRoot>(WiringRootOf(
+                                       stage.classification, chains, *device, split_input,
+                                       split, std::move(preflight.stage)));
                                  });
     }
     preflight.stage = PreflightStageResult{};
     device.reset();
     stage.gathered = BoundaryTriangles();
     Mpi::Print(comm, "{}", lines);
+  }
+  // PACKAGE P4 (its design note 8.6, 11 commit 5; rulings P4-R41, R42): on every rank after
+  // P5's stage when the root has no stop pending; its files and line beside the others'.
+  // Nothing is served by it.
+  std::string cells_lines;
+  const std::string cells_stop =
+      owners::OwnerCellsStage(comm, iodata, request.target_interfaces, mesh,
+                              table_stop.empty(), cells_input, files, cells_lines);
+  Mpi::Print(comm, "{}", cells_lines);
+  table_stop = table_stop.empty() ? cells_stop : table_stop;
+  // P6 after P4 (ruling P6-R109; neither reads the other): its line follows P4's, and a P4
+  // stop leaves no P6 file. P6's root data is formed above, from P3b's result the root
+  // releases before P4's stage.
+  if (Mpi::Root(comm))
+  {
+    Mpi::Print(comm, "{}", cells_stop.empty() ? preflight_lines : std::string());
+    if (!cells_stop.empty())
+    {
+      preflight = PreflightWrite{};
+      wiring.reset();
+    }
   }
   // The dump for the bridge (design note 7): one directory per pass of the seam, P3b's
   // station files in its 'stations/' (note 11.8).

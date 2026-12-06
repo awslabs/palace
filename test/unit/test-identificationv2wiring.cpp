@@ -60,7 +60,8 @@ namespace
 // its end), T3 (STATION-CHECK), T3 (SHEET-SIDE), T4, T5 (claim 1).
 struct Planted
 {
-  SplitStageHandOut split;
+  SplitStageInput split_input;
+  SplitStageResult split;
   ClaimSet claims;
   PreflightStageResult preflight;
   std::vector<owners::KeptChain> chains;
@@ -73,10 +74,10 @@ Planted MakePlanted()
   c.x = {{0.0, 0.0, 0.0}, {4.0, 0.0, 0.0}, {8.0, 0.0, 0.0}};
   c.q = {0.0, 4.0, 8.0};
   c.layer = 0;
-  p.split.input.chains = {c};
-  p.split.input.layer_z = {0.0};
-  p.split.input.to_um = 1.0;
-  p.split.input.params.tau_id = 1e-9;
+  p.split_input.chains = {c};
+  p.split_input.layer_z = {0.0};
+  p.split_input.to_um = 1.0;
+  p.split_input.params.tau_id = 1e-9;
   p.claims.chain = {0, 0};
   p.claims.t0_k = p.claims.t0_r = {0.0, 4.0};
   p.claims.t1_k = p.claims.t1_r = {4.0, 8.0};
@@ -86,12 +87,12 @@ Planted MakePlanted()
   p.claims.flags = {0, 0};
   split::Stretch st;
   st.chain = 0, st.t0 = 0.0, st.t1 = 4.0, st.claims = {0, 1};
-  p.split.result.split.stretches.stretches = {st};
-  p.split.result.split.region = {0};
-  p.split.result.split.t2_region = {0};
-  p.split.result.split.t2 = {split::RegionTemplate{}};
-  p.split.result.owners.t2_row = {1};
-  split::OwnerList &o = p.split.result.owners.list;
+  p.split.split.stretches.stretches = {st};
+  p.split.split.region = {0};
+  p.split.split.t2_region = {0};
+  p.split.split.t2 = {split::RegionTemplate{}};
+  p.split.owners.t2_row = {1};
+  split::OwnerList &o = p.split.owners.list;
   o.tier = {split::kTierSectionHome, split::kTierCornerMember, split::kTierWindow,
             split::kTierWindow,      split::kTierContent,      split::kTierRawTruncCond};
   o.span_off = {0, 1, 2, 3, 4, 5, 6};
@@ -107,7 +108,7 @@ Planted MakePlanted()
     cp.family = row == 1 ? split::kFamilyCorner : split::kFamilyWindow;
     cp.owner = row;
     cp.z0 = 0.0;
-    p.split.result.problems.push_back(cp);
+    p.split.problems.push_back(cp);
   }
   return p;
 }
@@ -136,7 +137,8 @@ TEST_CASE(
   k.length = 8.0;
   k.n_metal = {{0.0, 1.0, 0.0}, {0.0, 1.0, 0.0}};
   p.chains = {k};
-  const HandedOwners h = HandedOwnersOf(p.split, p.preflight, p.claims, p.chains);
+  const HandedOwners h =
+      HandedOwnersOf(p.split_input, p.split, p.preflight, p.claims, p.chains);
   CHECK(h.owner_row == std::vector<std::int64_t>{1, 3, 5});
   CHECK((h.rows == 4 && h.formed == 1 && h.sheet_side == 1 && h.trunc_cond == 1));
   CHECK(h.not_handed[static_cast<std::size_t>(NotHanded::kStationCheck)] == 1);
@@ -151,17 +153,17 @@ TEST_CASE(
   CHECK((h.owners[1].substrate_side == 0 && !h.owners[1].box));
   CHECK(h.owners[1].sheet == "layer 0 z 0 um");
   CHECK(h.owners[2].tier == split::kTierRawTruncCond);
-  CHECK_NOTHROW(CheckLedger(h, p.split.result.owners.list.tier));
+  CHECK_NOTHROW(CheckLedger(h, p.split.owners.list.tier));
   // The ledger refuses a row order broken or a count that does not close.
   HandedOwners bad = h;
   std::swap(bad.owner_row[0], bad.owner_row[1]);
-  CHECK_THROWS_AS(CheckLedger(bad, p.split.result.owners.list.tier), std::logic_error);
+  CHECK_THROWS_AS(CheckLedger(bad, p.split.owners.list.tier), std::logic_error);
   bad = h;
   bad.not_handed[static_cast<std::size_t>(NotHanded::kDomain)]++;
-  CHECK_THROWS_AS(CheckLedger(bad, p.split.result.owners.list.tier), std::logic_error);
+  CHECK_THROWS_AS(CheckLedger(bad, p.split.owners.list.tier), std::logic_error);
   // A preflight without one fate a row (nothing formed) is not wired.
   p.preflight.owner_fate.pop_back();
-  CHECK_THROWS_AS(HandedOwnersOf(p.split, p.preflight, p.claims, p.chains),
+  CHECK_THROWS_AS(HandedOwnersOf(p.split_input, p.split, p.preflight, p.claims, p.chains),
                   std::logic_error);
 }
 

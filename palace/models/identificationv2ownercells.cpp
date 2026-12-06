@@ -86,7 +86,8 @@ std::vector<OwnerRecord> ReadOwnerList(const OwnerListColumns &list)
     r.owner_id = list.owner_id[o];
     for (auto k = list.span_off[o]; k < list.span_off[o + 1]; k++)
     {
-      r.spans.push_back({list.span_chain[k], list.span_xi0[k], list.span_xi1[k]});
+      r.spans.push_back({list.span_chain[k], list.span_xi0[k], list.span_xi1[k],
+                         r.whole_loop && list.span_xi0[k] == list.span_xi1[k]});
     }
     r.prov.assign(list.prov.begin() + list.prov_off[o],
                   list.prov.begin() + list.prov_off[o + 1]);
@@ -247,6 +248,18 @@ std::string ChainCover(std::vector<ChainSpan> &s, const KeptChain &chain, std::i
 
 }  // namespace
 
+namespace
+{
+
+// A span is its whole loop (P4-R43 (2)): so marked in a WHOLE_LOOP row by ReadOwnerList
+// (its equal ends), or the one span of a WHOLE_LOOP row (E1's row of one span).
+bool WholeSpan(const OwnerRecord &o, const Span &s)
+{
+  return s.whole || (o.whole_loop && o.spans.size() == 1);
+}
+
+}  // namespace
+
 NamedStop CheckOwnerListPartition(std::span<const OwnerRecord> owners,
                                   std::span<const KeptChain> chains, double nm_per_unit)
 {
@@ -262,20 +275,37 @@ NamedStop CheckOwnerListPartition(std::span<const OwnerRecord> owners,
   for (std::size_t o = 0; o < owners.size(); o++)
   {
     const auto &spans = owners[o].spans;
+    bool whole = false;
     for (std::size_t k = 0; k < spans.size(); k++)
     {
       const std::int32_t c = spans[k].chain;
-      const ChainSpan x{spans[k].t0, spans[k].t1, o, k, owners[o].whole_loop};
+      const ChainSpan x{spans[k].t0, spans[k].t1, o, k, WholeSpan(owners[o], spans[k])};
       if (c < 0 || static_cast<std::size_t>(c) >= chains.size())
       {
         return PartitionStop("a span on chain " + std::to_string(c) +
                              ", which does not exist: " + SpanText(x));
       }
-      if (x.whole && (spans.size() != 1 || !chains[c].closed))
+      if (x.whole && !chains[c].closed)
       {
-        return PartitionStop("a WHOLE_LOOP owner not one span of a loop: " + SpanText(x));
+        return PartitionStop("a WHOLE_LOOP span not on a loop: " + SpanText(x));
       }
+      whole = whole || x.whole;
       on[c].push_back(x);
+    }
+    if (owners[o].whole_loop && !whole)
+    {
+      return PartitionStop("a WHOLE_LOOP owner without a whole-loop span: owner row " +
+                           std::to_string(o));
+    }
+  }
+  for (std::size_t c = 0; c < chains.size(); c++)
+  {
+    for (const auto &x : on[c])
+    {
+      if (x.whole && on[c].size() != 1)
+      {
+        return PartitionStop("a WHOLE_LOOP span not alone on its loop: " + SpanText(x));
+      }
     }
   }
   for (std::size_t c = 0; c < chains.size(); c++)
@@ -354,11 +384,11 @@ OwnerKey CanonicalKey(const OwnerRecord &owner, std::span<const KeptChain> chain
   for (const auto &sp : owner.spans)
   {
     const KeptChain &ch = chains[sp.chain];
-    SpanLengthTerms(sp, owner.whole_loop, ch, terms);
+    const bool whole = WholeSpan(owner, sp);
+    SpanLengthTerms(sp, whole, ch, terms);
     for (const bool forward : {true, false})
     {
-      const double t =
-          owner.whole_loop ? (forward ? 0.0 : ch.length) : (forward ? sp.t0 : sp.t1);
+      const double t = sp.whole ? (forward ? 0.0 : ch.length) : (forward ? sp.t0 : sp.t1);
       const auto [k, tk] = PieceAt(ch, t, forward);
       const OwnerKey end{0, PointAtArclength(ch, k, tk), PieceDirection(ch, k, forward),
                          ch.n_metal[k], 0.0};
@@ -431,7 +461,7 @@ std::vector<OwnerSegment> BuildOwnerSegments(std::span<const OwnerRecord> owners
     for (const auto &sp : owners[r].spans)
     {
       const KeptChain &ch = chains[sp.chain];
-      if (owners[r].whole_loop)
+      if (WholeSpan(owners[r], sp))
       {
         run(ch, sp.chain, k, 0.0, ch.length);
       }
@@ -491,14 +521,35 @@ SegmentGrid::SegmentGrid(std::span<const OwnerSegment> segments, double cell) : 
   }
 }
 
-std::vector<std::int32_t> SegmentGrid::Near(const Point3 &x, double radius) const
+void SegmentGrid::Range(const Point3 &x, double radius, std::array<std::int64_t, 3> &lo,
+                        std::array<std::int64_t, 3> &hi) const
 {
-  std::array<std::int64_t, 3> lo{}, hi{};
   for (int d = 0; d < 3; d++)
   {
     lo[d] = static_cast<std::int64_t>(std::floor((x[d] - radius) / h));
     hi[d] = static_cast<std::int64_t>(std::floor((x[d] + radius) / h));
   }
+}
+
+bool SegmentGrid::Reads(const Point3 &x, double radius, const Point3 &v) const
+{
+  std::array<std::int64_t, 3> lo{}, hi{};
+  Range(x, radius, lo, hi);
+  for (int d = 0; d < 3; d++)
+  {
+    const auto k = static_cast<std::int64_t>(std::floor(v[d] / h));
+    if (k < lo[d] || k > hi[d])
+    {
+      return false;
+    }
+  }
+  return true;
+}
+
+std::vector<std::int32_t> SegmentGrid::Near(const Point3 &x, double radius) const
+{
+  std::array<std::int64_t, 3> lo{}, hi{};
+  Range(x, radius, lo, hi);
   std::vector<std::int32_t> found;
   for (auto i0 = lo[0]; i0 <= hi[0]; i0++)
   {
