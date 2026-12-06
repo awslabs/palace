@@ -208,13 +208,19 @@ def entry_version_for(a):
     gives one (a version-2 row's problem holds the K record's box, keys.problem3d.problem_record), else --entry-version,
     else the recipe's. An option the row contradicts is refused here, before any leg: K-BOX (2 asked of a version-1 row:
     the entry step's own word) or ENTRY-VERSION (1 asked of a version-2 row: the entry step refuses it FIELD-EXTRA)."""
+    return entry_version_and_source(a)[0]
+
+
+def entry_version_and_source(a):
+    """entry_version_for's (version, its source): 'row' (the plan row's), 'option' (--entry-version), 'recipe' (the
+    default): configure names both in its OK line and in lib/legs.json 'entry_version' (P10BC-R163 (m4))."""
     p = (plan_row_of(a.problem) or {}).get("problem")
     listed = (2 if set(entry.entrycheck.PROBLEM_BOX) <= set(p) else 1) if isinstance(p, dict) else None
     if listed is not None and a.entry_version not in (None, listed):
         raise StepRefused(("K-BOX: the plan row's problem holds no K record's box: a version-2 configure reads a plan made "
                            "with --entry-version 2" if a.entry_version == 2 else "ENTRY-VERSION: the plan row is a "
                            "version-2 row (the K record's box): a version-1 entry refuses it FIELD-EXTRA") + " (%s)" % a.problem)
-    return listed or a.entry_version or recipe.ENTRY_VERSION
+    return (listed, "row") if listed else (a.entry_version, "option") if a.entry_version else (recipe.ENTRY_VERSION, "recipe")
 
 
 def step_configure(a):
@@ -229,7 +235,7 @@ def step_configure(a):
         raise StepRefused("CHECK-SAMPLE-MESH: %s: the first build's meshes differ" % mdir)
     refuse_existing(os.path.join(mdir, "drive"), "a drive set")
     P, tag = read_problem(a.problem, a.test), b["base"]["final_tag"]
-    version = entry_version_for(a)                     # P10BC-R150: refused here, before any leg, not at the entry
+    version, vsource = entry_version_and_source(a)     # P10BC-R150: refused here, before any leg; R163 (m4): named
     solver = a.solver or recipe.LINEAR_SOLVER_3D       # P10BC-R146 (4): a property of the build; the plan reads it
     cplan = count_check_planned(a, mdir, solver)        # P10BC-R87: read (and refused) before anything is written
     try:
@@ -258,10 +264,11 @@ def step_configure(a):
            "ownership": os.path.join(rd, "lib", "ownership.csv")}
     try:
         configure.write_legs(mdir, dr, legs, run, os.path.join(mdir, "lib"), P["R"], *owned_sub_slots(mdir, P),
-                             cell_legs=cell_legs, solver=solver)
+                             cell_legs=cell_legs, solver=solver, entry_version={"version": version, "source": vsource})
     except configure.ConfigRefused as r:   # OWNERSHIP (P10BC-R57, R67): NOT-BUILT by name, its record stored 0 / 0 (SCH-R46)
         return "CONFIGURE", "NUMBER", mdir, str(r) if r.sub == "OWNERSHIP" else "MESH-GATE:configure:%s" % r.sub
-    return "CONFIGURE", "OK", mdir, "K=%d %s legs=%s" % (dr["K"], dr["K_cause"], ",".join(leg[0] for leg in legs))
+    return "CONFIGURE", "OK", mdir, "K=%d %s legs=%s entry_version=%d (%s)" % (dr["K"], dr["K_cause"], ",".join(
+        leg[0] for leg in legs), version, vsource)
 
 
 def step_traces(a):

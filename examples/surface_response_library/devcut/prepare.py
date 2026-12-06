@@ -1,7 +1,7 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 """THE BUILDERS' ONE COMMAND A MODEL (rulings T20-R1 (2), P10BC-R155 (1), R157; the run harness's DESIGN-20b (d)):
-    python -m devcut.build_library prepare --plan-dir D --rank K --model-dir M --run-dir S [--solver X]
+    python -m devcut.build_library prepare --plan-dir D --rank K --model-dir M --run-dir S [--solver X] [--entry-version N]
     python -m devcut.build_library prepare --causes
 the model of plan rank K through every builders' step before a leg, in a NEW folder M (an existing M is refused): the cut
 on its set's device and the mesh at the recipe's corner levels (devcut.recipe.CORNER_LEVELS), a check-sampled model's
@@ -96,7 +96,7 @@ def not_built_row(M, mdir, r, solver):
     buildlist.write(os.path.join(M, "not-built.tsv"), [row])
 
 
-def prepare(D, K, M, S, solver=None):
+def prepare(D, K, M, S, solver=None, entry_version=None):
     """the model of plan rank K of D into the new folder M (its legs' run folder S): (the result line, its Steps)."""
     D, M, S = (os.path.abspath(x) for x in (D, M, S))
     if os.path.lexists(M):
@@ -104,6 +104,10 @@ def prepare(D, K, M, S, solver=None):
     solver = solver or recipe.LINEAR_SOLVER_3D
     s = samples.load(D, solver)
     m, r = samples.model_of(s, K), plan_row(D, K)
+    p, want = r["row"].get("problem"), entry_version or recipe.ENTRY_VERSION   # P10BC-R163 (m4): never another silently
+    if (2 if isinstance(p, dict) and set(entry.entrycheck.PROBLEM_BOX) <= set(p) else 1) != want:
+        raise samples.Refused("ENTRY-VERSION: rank %d's plan row is not of version %d (the recipe's default; another only by "
+                              "--entry-version)" % (K, want))
     dev, name, st, t0 = samples.device_of(s, m), os.path.basename(M), Steps(), time.time()
     os.makedirs(M)
     lv = ",".join(recipe.CORNER_LEVELS)
@@ -169,6 +173,8 @@ def main(argv):
     ap.add_argument("--model-dir", type=os.path.abspath, help="a NEW folder (the driver's <root>/prepare/<P>-<row name>)")
     ap.add_argument("--run-dir", help="the legs' run folder on the cluster (the driver's stage folder of the model)")
     ap.add_argument("--solver", choices=recipe.LINEAR_SOLVERS_3D, default=None)
+    ap.add_argument("--entry-version", type=int, choices=(1, 2), default=None,
+                    help="a plan row of another version than devcut.recipe.ENTRY_VERSION is refused unless asked here")
     ap.add_argument("--causes", action="store_true", help="print the closed lists of causes, details and faults")
     a = ap.parse_args(argv)
     if a.causes:
@@ -178,7 +184,7 @@ def main(argv):
         ap.error("--plan-dir, --rank, --model-dir and --run-dir are required")
     name = os.path.basename(a.model_dir)
     try:
-        line, st = prepare(a.plan_dir, a.rank, a.model_dir, a.run_dir, a.solver)
+        line, st = prepare(a.plan_dir, a.rank, a.model_dir, a.run_dir, a.solver, a.entry_version)
     except Fault as x:
         print("PREPARE FAULT %s %s" % (name, str(x)[:600].replace("\n", " ")))
         return 3

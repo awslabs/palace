@@ -155,6 +155,17 @@ def rows_of_sets(sets, plan_json, lib=None):
     named, given = [s["label"] for s in doc.get("sets", [])], sorted(s[0] for s in sets) if len(sets) > 1 else []
     if named != given:
         raise ValueError("SETS: the plan is of the sets %s, the list is given %s" % (named or "(one)", given or "(one)"))
+    for e in doc.get("sets", []):    # P10BC-R163 (m1): each set given is the plan's set of that label (sets swapped: SETS)
+        mine = dict(label=e["label"], problems=fold["problems"][e["label"]], weight=int(fold["weight"][e["label"]].sum()),
+                    problems_section=int((fold["weight"][e["label"]] > 0).sum()))
+        if mine != e:
+            raise ValueError("SETS: the set %s given is not the plan's: %s against the plan's %s" % (e["label"], mine, e))
+    for r in doc["reps"] if doc.get("sets") else []:   # and each representative's own problem lies in sets it serves
+        j = at.get(r["sha"])
+        held = {L for L, w in fold["weight"].items() if j is not None and w[j] > 0}
+        if not held <= set(r.get("serves") or {}):
+            raise ValueError("SETS: the representative %s is a problem of the sets %s given, it serves %s in the plan" % (
+                r["sha"][:16], sorted(held), sorted(r.get("serves") or {})))
     reps = [r for r in doc["reps"] if not r["seed"]]
     ranks = [r["rank"] for r in reps]
     if any(type(k) is not int for k in ranks) or len(set(ranks)) != len(ranks):

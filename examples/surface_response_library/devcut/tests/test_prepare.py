@@ -93,10 +93,10 @@ class PlanFixture(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
-    def run_prepare(self, rank, word=None, solver=None, M=None):
+    def run_prepare(self, rank, word=None, solver=None, M=None, extra=()):
         M = M or os.path.join(self.tmp, "prep", "m%d" % rank)
         argv = ["prepare", "--plan-dir", self.D, "--rank", str(rank), "--model-dir", M, "--run-dir",
-                "/stage/" + os.path.basename(M)] + (["--solver", solver] if solver else [])
+                "/stage/" + os.path.basename(M)] + (["--solver", solver] if solver else []) + list(extra)
         out = io.StringIO()
         with contextlib.redirect_stdout(out), mock.patch.object(BL.cut, "cut_problem", lambda dv, P, d, lb: os.makedirs(d, exist_ok=True)), \
                 mock.patch.object(BL.localdev, "Device", lambda p: None), mock.patch.object(BL.build, "build_model",
@@ -165,6 +165,21 @@ class Prepare(PlanFixture):
         os.remove(os.path.join(self.D, samples.SAMPLES_FILE))
         rc, out, _ = self.run_prepare(k, M=os.path.join(self.tmp, "x3"))
         self.assertEqual((rc, out[-1].split()[3].rstrip(":")), (2, "SAMPLES"))
+
+    def test_the_version_built_is_named_and_a_row_of_another_than_the_default_is_refused_unless_asked(self):
+        """P10BC-R163 (m4): configure names the version and its source (line and lib/legs.json); a version-1 plan row (an
+        old option at the plan) is refused ENTRY-VERSION by prepare, built only with --entry-version 1."""
+        k, j = self.plain[0], self.plain[1]
+        rc, out, M = self.run_prepare(k)
+        self.assertIn("entry_version=2 (row)", [x for x in out if x.startswith("CONFIGURE OK")][0])
+        self.assertEqual(entry_load(os.path.join(M, "lib", "legs.json"))["entry_version"], {"version": 2, "source": "row"})
+        r = next(x for x in samples.plan_rows(self.D) if x["rank"] == j)
+        se.dump(os.path.join(self.D, r["plan_row"]), dict(r["row"], problem=dict(se.PLAN_PROBLEM, K_grow=0.25)))
+        rc, out, _ = self.run_prepare(j)
+        self.assertEqual((rc, out[-1].split()[3].rstrip(":")), (2, "ENTRY-VERSION"))
+        rc, out, M = self.run_prepare(j, M=os.path.join(self.tmp, "v1"), extra=("--entry-version", "1"))
+        self.assertEqual((rc, entry_load(os.path.join(M, "lib", "legs.json"))["entry_version"]), (0, {"version": 1,
+                                                                                                    "source": "row"}))
 
     def test_a_samples_class_other_than_the_builds_is_a_fault(self):
         k = self.plain[0]
