@@ -203,17 +203,19 @@ void PreflightDeviceSide(const split::CutProblem &cp, double R, PreflightProblem
   p.zf_um = cp.zf * k;
 }
 
+bool WholeSpanOf(std::uint8_t row_flags, std::int64_t row_spans, double xi0, double xi1)
+{
+  return (row_flags & split::kOwnerWholeLoop) != 0 && (xi0 == xi1 || row_spans == 1);
+}
+
 namespace
 {
 
-// A span of an owner row is its whole loop (ruling P4-R43 (2), the owner cells' WholeSpan):
-// its row is WHOLE_LOOP (P5 sets it when any span is whole) and its ends are equal, or it
-// is the row's one span.
-bool WholeSpanOf(const split::OwnerList &list, std::size_t row, std::int64_t k)
+// WholeSpanOf on span K of row ROW of LIST.
+bool WholeSpanAt(const split::OwnerList &list, std::size_t row, std::int64_t k)
 {
-  return (list.flags.at(row) & split::kOwnerWholeLoop) != 0 &&
-         (list.span_xi0.at(k) == list.span_xi1.at(k) ||
-          list.span_off.at(row + 1) - list.span_off.at(row) == 1);
+  return WholeSpanOf(list.flags.at(row), list.span_off.at(row + 1) - list.span_off.at(row),
+                     list.span_xi0.at(k), list.span_xi1.at(k));
 }
 
 }  // namespace
@@ -226,7 +228,7 @@ std::int64_t OwnedLengthPm(const split::OwnerList &list, std::size_t row,
   {
     const double L = chain_length[static_cast<std::size_t>(list.span_chain.at(k))];
     const double xi0 = list.span_xi0.at(k), xi1 = list.span_xi1.at(k);
-    length += WholeSpanOf(list, row, k) ? L : (xi0 <= xi1 ? xi1 - xi0 : L - xi0 + xi1);
+    length += WholeSpanAt(list, row, k) ? L : (xi0 <= xi1 ? xi1 - xi0 : L - xi0 + xi1);
   }
   const double pm = std::rint(length * to_um * 1e6);
   if (!(pm >= 0.0 && pm < 0x1p62))
@@ -272,7 +274,7 @@ OwnedPolylinesUm(const split::OwnerList &list, std::size_t row,
       poly.push_back(at(b));
     };
     const double L = c.s.back(), xi0 = list.span_xi0.at(k), xi1 = list.span_xi1.at(k);
-    if (WholeSpanOf(list, row, k))
+    if (WholeSpanAt(list, row, k))
     {
       run(0.0, L, true);
     }
@@ -287,6 +289,25 @@ OwnedPolylinesUm(const split::OwnerList &list, std::size_t row,
     out.push_back(std::move(poly));
   }
   return out;
+}
+
+std::vector<std::array<double, 11>> OwnedRows(const PreflightProblem &p, double R_um)
+{
+  std::vector<std::array<double, 11>> rows;
+  if (p.family != 0)  // a window owns its whole S: no row (P6-R120)
+  {
+    return rows;
+  }
+  for (const auto &P : p.owned_um)
+  {
+    for (std::size_t i = 0; i + 1 < P.size(); i++)
+    {
+      rows.push_back({kOwnedRowGroup, kOwnedRowConductor, kOwnedRowSlot,
+                      kOwnedRowRoleSignature, R_um, P[i][0], P[i][1], p.z0_um, P[i + 1][0],
+                      P[i + 1][1], p.z0_um});
+    }
+  }
+  return rows;
 }
 
 namespace
@@ -624,8 +645,19 @@ PreflightFiles(const PreflightStageResult &r, const PreflightFacts &facts,
     z[prefix + "_node_off"] = NpyOf("<i8", {nodes_n->size() + 1}, Offsets(*nodes_n));
     z[prefix + "_nodes"] = NpyOf("<f8", {nodes->size() / 2, 2}, *nodes);
   }
-  z["c_off"] = NpyOf("<i8", {n + 1}, std::vector<std::int64_t>(n + 1, 0));
-  z["c_rows"] = NpyOf("<f8", {0, 11}, std::vector<double>());
+  std::vector<std::size_t> c_n;  // THE OWNED ROWS (P6-R120, P6-R121)
+  std::vector<double> c_rows;
+  for (const PreflightProblem &p : r.problems)
+  {
+    const auto rows = OwnedRows(p, facts.R_um);
+    c_n.push_back(rows.size());
+    for (const auto &row : rows)
+    {
+      c_rows.insert(c_rows.end(), row.begin(), row.end());
+    }
+  }
+  z["c_off"] = NpyOf("<i8", {n + 1}, Offsets(c_n));
+  z["c_rows"] = NpyOf("<f8", {c_rows.size() / 11, 11}, c_rows);
   std::map<std::string, std::string> owners;
   for (const auto &[name, bytes] : pass_files)
   {

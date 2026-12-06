@@ -405,6 +405,59 @@ TEST_CASE(
   }
 }
 
+TEST_CASE("IdentificationV2 preflight THE OWNED ROWS: a corner states one Signature row of "
+          "slot 0 a segment of its owned polylines, in their order; a window states none "
+          "(page 7f A owned; rulings P6-R119 (1), P6-R120, P6-R121)",
+          "[identificationv2][Serial]")
+{
+  CHECK((kOwnedRowGroup == 1.0 && kOwnedRowConductor == 1.0 && kOwnedRowSlot == 0.0));
+  CHECK((kOwnedRowRoleSignature == 1.0 && kOwnedRowRoleBoundary == 0.0));
+  // A span is its whole loop (P4-R43 (2)): a WHOLE_LOOP row's span of equal ends, or its
+  // one span; never a span of other ends in a row of two.
+  CHECK_FALSE(WholeSpanOf(0, 1, 0.0, 0.0));
+  CHECK(WholeSpanOf(split::kOwnerWholeLoop, 1, 2.0, 6.0));
+  CHECK(WholeSpanOf(split::kOwnerWholeLoop, 2, 0.0, 0.0));
+  CHECK_FALSE(WholeSpanOf(split::kOwnerWholeLoop, 2, 2.0, 6.0));
+  // A corner of two owned polylines (its turn run and a second span) on the sheet z0 4.8
+  // um.
+  PreflightProblem corner = PlantedProblem(5, -1);
+  corner.family = 0;
+  corner.problem.kind = 1;
+  corner.z0_um = 4.8;
+  corner.owned_um = {{{0.1, 0.2}, {3.9, 0.2}, {3.9, 4.0}}, {{-1.0, -2.0}, {-3.0, -2.0}}};
+  using Row = std::array<double, 11>;
+  const std::vector<Row> rows = {{1, 1, 0, 1, 1.9, 0.1, 0.2, 4.8, 3.9, 0.2, 4.8},
+                                 {1, 1, 0, 1, 1.9, 3.9, 0.2, 4.8, 3.9, 4.0, 4.8},
+                                 {1, 1, 0, 1, 1.9, -1.0, -2.0, 4.8, -3.0, -2.0, 4.8}};
+  CHECK(OwnedRows(corner, 1.9) == rows);
+  // A window owns its whole S (its owned_um): no row, the builders' slot 0 is its claim.
+  PreflightProblem window = PlantedProblem(2, 1);
+  window.owned_um = window.S_um;
+  CHECK(OwnedRows(window, 1.9).empty());
+  // In problems3d.npz: c_off 0 0 3 and the corner's three rows, bit for bit.
+  PreflightStageResult r;
+  r.problems = {window, corner};
+  r.counts.formed = {1, 1};
+  const auto files = PreflightFiles(
+      r, {std::string(64, 'a'), std::string(64, 'b'), 1.9, {0.2, 0.05, 90.0, 0.0, 0.0}},
+      {});
+  const std::filesystem::path path =
+      std::filesystem::temp_directory_path() /
+      ("palace-idv2-preflight-rows-" + std::to_string(::getpid()) + ".npz");
+  {
+    std::ofstream out(path, std::ios::binary);
+    out << files.at("problems3d.npz");
+  }
+  const auto z = palace::npy::ReadNpz(path);
+  std::filesystem::remove(path);
+  const std::vector<std::int64_t> off = {0, 0, 3};
+  CHECK(z.at("c_off").data ==
+        std::string(reinterpret_cast<const char *>(off.data()), 8 * off.size()));
+  CHECK(z.at("c_rows").shape == std::vector<std::size_t>{3, 11});
+  CHECK(z.at("c_rows").data ==
+        std::string(reinterpret_cast<const char *>(rows.data()), 8 * 11 * rows.size()));
+}
+
 TEST_CASE(
     "IdentificationV2 preflight THE STATION RECORD: the whole-sheet sides, null for 0, "
     "one count K 160 a station (P6-R76 Q1, P6-R96 Q6)",

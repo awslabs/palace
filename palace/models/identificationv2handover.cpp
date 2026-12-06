@@ -15,6 +15,7 @@
 #include <string>
 #include <tuple>
 #include <utility>
+#include "models/identificationv2preflight.hpp"
 #include "models/identificationv2split.hpp"
 #include "models/surfaceresponseoperator.hpp"
 #include "utils/npyarray.hpp"
@@ -70,20 +71,21 @@ bool SameAnswer(const LookupAnswer &a, const LookupAnswer &b)
 }
 
 // The WEDGE nodes of owner o (8.1): the kept nodes of its span pieces (closed intervals of
-// P1's kept arclength; a piece with xi0 > xi1 runs across a loop's start; a WHOLE_LOOP
-// owner holds its whole chain) that are a chain end or turn convexly: the exact turn sign
-// times the chain's metal side, read exactly from the incoming piece's n_metal, positive
-// (P6-R64: chains with the metal on their right exist).
+// P1's kept arclength; a piece with xi0 > xi1 runs across a loop's start; a span that is
+// its whole loop, by WholeSpanOf, holds its whole chain) that are a chain end or turn
+// convexly: the exact turn sign times the chain's metal side, read exactly from the
+// incoming piece's n_metal, positive (P6-R64: chains with the metal on their right exist).
 void AddWedgeNodes(HandOver &h, const OwnerSpans &spans, std::size_t o,
                    std::span<const owners::KeptChain> chains)
 {
-  const bool whole = (spans.flags.at(o) & split::kOwnerWholeLoop) != 0;
+  const auto row_spans = spans.span_off.at(o + 1) - spans.span_off.at(o);
   for (auto k = spans.span_off.at(o); k < spans.span_off.at(o + 1); k++)
   {
     const auto c = spans.span_chain.at(static_cast<std::size_t>(k));
     const auto &chain = chains[static_cast<std::size_t>(c)];
     const double xi0 = spans.span_xi0[static_cast<std::size_t>(k)],
                  xi1 = spans.span_xi1[static_cast<std::size_t>(k)];
+    const bool whole = WholeSpanOf(spans.flags.at(o), row_spans, xi0, xi1);  // P4-R43 (2)
     const std::size_t n = chain.x.size();
     for (std::size_t j = 0; j < n; j++)
     {

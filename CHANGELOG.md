@@ -662,7 +662,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     read on the own sheet's faces inside the owner's cut, by the split stage's own plan
     distance; a corner's kind by its sub-clusters; the owned length, the owner's spans, as
     the weight of both families and a corner's turn run as its owned stretch, its class arms
-    staying in the cut's stretch: ruling P6-R117) and
+    staying in the cut's stretch: ruling P6-R117; THE OWNED ROWS: a problem states owned rows
+    only where its own stretch is not its claim, so a corner states one Signature row of slot
+    0 (group 1, conductor 1, role code 1, the index's radius literal) a segment of its turn
+    run in that run's order and a window, which owns its whole claim, states none: rulings
+    P6-R120, P6-R121) and
     writes `<Output>/identification-v2-preflight/` (`preflight.json`, `problems3d.npz`,
     `owners.npz`, in the form `keys/problem3d.py` reads) and a station record beside the
     station file; owners left raw are counted by cause in one line (a cut whose z is no
@@ -700,7 +704,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     P6-R113). The answers and their owner rows are on every rank after the hand-over; a
     stop of the preflight or the wiring is told after package P4's stage, which it no
     longer skips. An owner the split stage formed no cut for is raw (NO-CUT), and a cause
-    the wiring does not name is counted as OTHER, never under another cause (P6-R118).
+    the wiring does not name is counted as OTHER, never under another cause (P6-R118). The
+    hand-over's WEDGE nodes read each span of an owner by the one whole-loop rule (ruling
+    P4-R43 (2)): a WHOLE_LOOP row's other spans no longer take their whole chains.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the

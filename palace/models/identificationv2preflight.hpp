@@ -100,6 +100,12 @@ struct PreflightProblem
   std::vector<std::array<double, 4>> ab_um;
 };
 
+// A SPAN IS ITS WHOLE LOOP (ruling P4-R43 (2), the owner cells' WholeSpan): its owner row
+// is WHOLE_LOOP (ROW_FLAGS; P5 sets the flag when any span of the row is whole) and its
+// ends are equal, or it is the row's one span (ROW_SPANS spans). The one reading of the
+// flag for the owned length, the owned stretch and the hand-over's wedge nodes.
+bool WholeSpanOf(std::uint8_t row_flags, std::int64_t row_spans, double xi0, double xi1);
+
 // THE OWNED LENGTH (rulings P6-R96 Q3, P6-R117; one function for the preflight's weight and
 // the hand-over's length): the owner's spans on P1's kept arclength (a whole-loop span, by
 // P4-R43 (2)'s reading of a WHOLE_LOOP row, its chain's length chain_length[c]; a span
@@ -115,6 +121,16 @@ std::int64_t OwnedLengthPm(const split::OwnerList &list, std::size_t row,
 std::vector<std::vector<std::array<double, 2>>>
 OwnedPolylinesUm(const split::OwnerList &list, std::size_t row,
                  std::span<const KeptPolyline> kept, double to_um);
+
+// THE OWNED ROWS (page 7f A 'owned'; rulings P6-R119 (1), P6-R120, P6-R121): a problem
+// states owned rows where its own stretch is not its claim: a corner, one row a segment of
+// its owned polylines (owned_um) in their order; a window owns its whole S and states none
+// (the builders' slot 0 is then the claim). A row is Group, Conductor, Slot, Role, Radius
+// (the index's literal), X0, Y0, Z0, X1, Y1, Z1 (um, device frame, Z = z0_um); only owned
+// Signature rows of slot 0 are stated, the cut's other pieces are the builders'.
+inline constexpr double kOwnedRowGroup = 1.0, kOwnedRowConductor = 1.0, kOwnedRowSlot = 0.0;
+inline constexpr double kOwnedRowRoleBoundary = 0.0, kOwnedRowRoleSignature = 1.0;
+std::vector<std::array<double, 11>> OwnedRows(const PreflightProblem &p, double R_um);
 
 // What the stage counts (its line): a1's OwnerCounts (by OwnerOutcome, OPEN-FACE beside);
 // the corner problems of no owner (a P3 member without a T2 row) and of no sub-cluster;
@@ -182,8 +198,9 @@ void PreflightDeviceSide(const split::CutProblem &cp, double R, PreflightProblem
 // preflight.json (preflight_version 1, mesh_sha256, config_sha256, R_um the literal, t_R,
 // the rule version, k_source ONE-COUNT, the profile as read, sheets, counts),
 // problems3d.npz (pairs.pack3d's arrays of the formed problems in owner order, then
-// EXTRA3D's: p_K 160 and p_K_cause 4 UNDECIDED on every row, ruling P6-R74; c_rows empty,
-// P6-R96 Q3) and owners.npz (the pass's OwnerList.<field>.npy files, the prefix dropped).
+// EXTRA3D's: p_K 160 and p_K_cause 4 UNDECIDED on every row, ruling P6-R74; c_off / c_rows
+// the OwnedRows of each problem, P6-R120) and owners.npz (the pass's OwnerList.<field>.npy
+// files, the prefix dropped).
 // THE SHEETS are the distinct (z um, side) pairs of the formed problems in (z, side) order,
 // p_sheet each problem's pair: ONE LAYER APPEARS TWICE when its owners' local sides differ
 // (P6-R96 Q2; the form has no field for the layer's index). Both npz files by
