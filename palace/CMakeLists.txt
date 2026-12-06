@@ -488,6 +488,13 @@ list(APPEND IDENTIFICATION_V2_ARRAY_SOURCES ${IDENTIFICATION_V2_SPLIT_SOURCES})
 target_sources(${LIB_TARGET_NAME} PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2splitstage.cpp
 )
+# Package P4's mesh unit (the owner cells' stage at the seam): a library source; contraction
+# off as the array units, for its flatness test against delta (P4-R42 (1)).
+target_sources(${LIB_TARGET_NAME} PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2ownercellsmesh.cpp
+)
+list(APPEND IDENTIFICATION_V2_ARRAY_SOURCES
+  ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2ownercellsmesh.cpp)
 # Package P6's library, lookup and keys units (the placement, its exact tie decisions and
 # the frame function's sums) join them.
 list(APPEND IDENTIFICATION_V2_ARRAY_SOURCES

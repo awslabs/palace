@@ -27,6 +27,13 @@ namespace palace::identv2::owners
 // named stop of the switch-on path in v1 (P4-R6).
 inline constexpr std::string_view kStopCurvedTargetElement = "CURVED-TARGET-ELEMENT";
 
+// P4-R46: a target element whose flat triangles' face frames are not finite (two corners
+// at one point; sides so small that a length or the normal underflows; a normal that
+// overflows; a quadrilateral whose normal at its smallest vertex is not finite and above
+// zero) is degenerate, not curved: raw and counted by this word, never cut.
+inline constexpr std::string_view kStopDegenerateTargetElement =
+    "DEGENERATE-TARGET-ELEMENT";
+
 // C4: tau_int, the leaf floor, 1e-3 R (PROVISIONAL, P4-R8; basis none: measured at the
 // code lane's gate by U and b_int).
 inline constexpr double kLeafFloorOverR = 1e-3;
@@ -37,7 +44,8 @@ inline constexpr double kLeafFloorOverR = 1e-3;
 // two neighbours: the two triangles at the smallest vertex. Each triangle's vertices in
 // lexicographic order, the two triangles in the lexicographic order of their vertices.
 // Anything else (order >= 2, a quadrilateral that is not flat, another vertex count): the
-// named stop kStopCurvedTargetElement with the element's vertices. PRECONDITION OF THE
+// named stop kStopCurvedTargetElement with the element's vertices; a degenerate element
+// (above): kStopDegenerateTargetElement. PRECONDITION OF THE
 // CALLER (P4-R40): every triangle given here carries ONE polynomial density (below); a flat
 // parallelogram's field is one on each half; a flat non-parallelogram quadrilateral's is
 // not (its map is bilinear: the field is no polynomial on either half): it is accepted here
@@ -59,21 +67,31 @@ struct ElementPart
   CutPart cut;
 };
 
-// An uncertified leaf (4.5 (ii), 4.7): its vertices in the face frame, its area and the
+// An uncertified leaf (4.5 (ii), 4.7): its vertices in the face frame, its area, the
 // owners within reach of it (U_o: an owner segment at d with d - r_L < R + delta from its
-// centroid).
+// centroid) and why its own cut was not exact: kFloor (4.5: no exact cut of its sites),
+// kAreaNet (P4-R44: its exact cut's parts did not sum to it), kSitePremise (P4-R45: a
+// kept node without an incident candidate segment inside the candidates' range).
+enum class UncertifiedCause : std::int8_t
+{
+  kFloor,
+  kAreaNet,
+  kSitePremise
+};
 struct UncertifiedLeaf
 {
   std::int32_t triangle = 0;
   std::array<Point2, 3> v{};
   double area = 0.0;
   std::vector<std::int32_t> owners;
+  UncertifiedCause cause = UncertifiedCause::kFloor;
 };
 
 // The element's certified subdivision: its triangles' frames and roots (the triangle in
 // its frame, counter-clockwise), the parts, the uncertified leaves and the counts (every
 // leaf tested, the leaves cut exactly, the roots split, the leaves split by 4.3b's area
-// check).
+// check, the exact cuts refused by the area net (P4-R44) and the leaves refused by the
+// site premise (P4-R45)).
 struct ElementCells
 {
   NamedStop stop;
@@ -82,7 +100,16 @@ struct ElementCells
   std::vector<ElementPart> parts;
   std::vector<UncertifiedLeaf> uncertified;
   std::int64_t leaves = 0, cut_leaves = 0, split_roots = 0, area_check_splits = 0;
+  std::int64_t net_splits = 0, premise_splits = 0;
 };
+
+// THE AREA NET (P4-R44 (1)): a region's area in closed form (its chord polygon, w^2 (beta -
+// sin beta cos beta) per circular segment of half angle beta, |(Q - P) x b| / 6 per
+// parabolic segment) and whether parts' signed areas sum to the leaf's within delta x its
+// perimeter (4.3b's bound): SubdivideElement takes an exact cut only where they do.
+double RegionArea(const ConvexRegion &r);
+bool PartsSumToLeaf(const std::array<Point2, 3> &leaf, std::span<const CutPart> parts,
+                    double delta);
 
 // THE CERTIFIED SUBDIVISION (design note 4.2): per flat triangle, its candidate owner
 // segments within R + r_K of its centroid (the grid's find), then leaf by leaf, in the
@@ -90,8 +117,11 @@ struct ElementCells
 // >= R + delta); ONE OWNER (d1 + r_L < R - delta and d1 + r_L + delta <= d2 - r_L, d2 over
 // the ACTIVE sites of another owner); a leaf in an owner wall or wedge plane whose two
 // owners are the only active ones, inside N: whole to the + side as TIE (C29); else the
-// exact cut of its at most two active sites, or of the pieces of 4.3b's fans; else split
-// while its longest edge exceeds tau_int = kLeafFloorOverR R; else UNCERTIFIED.
+// exact cut of its at most two active sites, or of the pieces of 4.3b's fans, taken only
+// where its parts' signed areas sum to the leaf within delta x its perimeter (THE AREA NET,
+// P4-R44) and no kept node in the window lacks an incident candidate segment inside the
+// find's range (P4-R45; beyond it such a node is not active); else split while its longest
+// edge exceeds tau_int = kLeafFloorOverR R; else UNCERTIFIED (with its cause).
 ElementCells SubdivideElement(std::span<const Point3> vertices, int order,
                               const OwnerGeometry &g, const SegmentGrid &grid);
 

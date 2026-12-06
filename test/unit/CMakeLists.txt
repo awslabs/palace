@@ -127,6 +127,7 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2ownercellscut.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2ownercellssubdivision.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2ownercellsboxes.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2ownercellsmesh.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2expansions.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2cellread.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-initialguess.cpp

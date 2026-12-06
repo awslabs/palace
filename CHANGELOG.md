@@ -719,6 +719,25 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     A face lying in a box's plane goes whole by the half-open rule, its curved segments with
     its chord; the owned edge near a box face is read by the Euclidean distance to the
     faces, a joint of two adjacent cells being no face (ruling P4-R40).
+  - IDENTIFICATION v2, PACKAGE P4, THE OWNER CELLS' STAGE AT THE SEAM (commit 5; rulings
+    P4-R41, R42; switch on only): after P5's split stage, on every process
+    (`identificationv2ownercellsmesh.cpp`): P5's owner list checked and keyed on the root,
+    its owner segments broadcast, every local face of the configured target interfaces cut
+    into exact owner cells (a Region's box on copies), the areas summed exactly over the
+    processes (the same bits at every process count); one summary line and, in the pass's
+    directory, the owner table, the segments, the areas per entry and owner, the tie pairs,
+    the box-crossing owners with their causes and a manifest (`owner-cells.json`), its
+    seconds in `stage.json`. An element the cut cannot treat (a curved one) and an owner
+    P5 marks raw are counted by cause, never a stop. Nothing is served by the stage yet.
+    P5's list is read as the split stage writes it (ruling P4-R43: a chain end within the
+    identification tolerance is the chain's own; the whole-loop flag is a row's fact; a
+    list defect makes its chain's owners raw, counted). The cut keeps every area (rulings
+    P4-R44, R45): a kept node with no candidate owner segment of its own is not active, and
+    every exact cut is checked against its leaf's area (else the leaf is split, and at the
+    floor counted uncertified by its cause). A face whose frame is not finite is counted
+    raw by its own cause (DEGENERATE-TARGET-ELEMENT, ruling P4-R46), a fault on one process
+    is told on every process before the next exchange, and a box's copies book their area
+    so that the ledger closes on the box rows too.
   - IDENTIFICATION v2, PACKAGE P3b (in progress; decisions 2493, 2494): the recorder of the
     reference's claims, section test and stations for the package's unit and chip gates
     (`test/identificationv2/sections/record_sections.py`, not run by CTest): the full set of
