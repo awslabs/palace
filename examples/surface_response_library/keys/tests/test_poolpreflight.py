@@ -69,6 +69,8 @@ class PoolPreflight(unittest.TestCase):
             with open(os.path.join(out, k), "rb") as f, open(os.path.join(self.c1, k), "rb") as g:
                 self.assertEqual(f.read(), g.read(), k)
         mine = plan_files(out, os.path.join(self.tmp.name, "plan-one"))
+        with open(os.path.join(out, PP.POOL_FILE), "rb") as f:   # P10BC-R157 A: the plan step copies POOL.json beside
+            self.assertEqual(mine.pop(PP.POOL_FILE), f.read())      # its files, byte for byte; the rest is the source's plan
         self.assertEqual(mine, plan_files(self.c1, os.path.join(self.tmp.name, "plan-src")))
         self.assertGreater(len(mine), 3)
 
