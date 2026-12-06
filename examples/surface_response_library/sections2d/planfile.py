@@ -17,6 +17,13 @@ A module of its own beside buildlist (not a subcommand of plan): plan is the cov
 reads no file; this command, like buildlist, reads a chip's station files and writes one file.
 
 usage: python -m sections2d.planfile --stations DIR --record DIR --out PLAN.json [--nproc N]
+   or: python -m sections2d.planfile --set LABEL STATIONS RECORD [--set ...] --out PLAN.json [--nproc N]
+THE POOLED PLAN (P10BC-R142 (2); decision 2544 (9): one library holds both chips): several station sets, each with a
+label that is the caller's (keys.poolpreflight's rule: at most 16 characters, no slash), make ONE plan (plan_sets):
+the sets are taken in the order of their labels whatever the order of the options, a problem common to the sets is
+one member (its weight the sum of the sets' integer quanta), the ranks are those of the one cover (unique; equal
+inputs give equal bytes); each representative names 'serves' {label: quanta} and the file 'sets'. One set alone, in
+either form, writes the plan file of before byte for byte (no label is written).
 prints PLANFILE OK <out> reps=N problems=M sha256=<the file's sha256> wall=<s> peak_gb=<GB>
 (rc 0), or PLANFILE REFUSED-INPUT (why) (rc 2).
 """
@@ -34,7 +41,6 @@ from keys.plan3d import MATCHING_TOLERANCE_R, PLANNING_MARGIN
 
 from . import buildlist as BL
 from . import plan as PL
-from . import smp as S
 from . import stations as STN
 
 RADIUS_R = MATCHING_TOLERANCE_R - MATCHING_TOLERANCE_R / PLANNING_MARGIN  # t - t / 8
@@ -42,22 +48,43 @@ RUN_FIELDS = ("wall_s", "peak_gb_self_child", "pid", "nproc")  # the run's own: 
 
 
 def plan_file(stations_dir, record_dir, nproc=1):
-    """(PLAN.json's content, the plan's run fields) of one chip's station file and record. The
-    cover's weights are the SECTION stations' alone (claim kind T1, a section home's stretch:
-    the plan of record, P10BC-R80 (4), R82 (1)): a 3D claim's stations are its model's to serve
-    (the order of serving, P10BC-R15); a problem only 3D stations hold is not covered."""
-    st = STN.read(stations_dir, S.R_UM, MATCHING_TOLERANCE_R)
-    STN.read_record(st, record_dir)
-    fold = STN.fold(st, BL.PROCESS)
-    po, on = fold["problem_of"], st.a["claim_kind"] == STN.CLAIM_T1
-    on = on & (po >= 0)
-    w = np.bincount(po[on], weights=st.weight_quanta()[on], minlength=len(fold["shas"])).astype(np.int64)
+    """(PLAN.json's content, the plan's run fields) of one chip's station file and record: plan_sets of that one set
+    (its bytes those of the plan file before pooling, P10BC-R142 (2)). The cover's weights are the SECTION stations'
+    alone (claim kind T1, a section home's stretch: the plan of record, P10BC-R80 (4), R82 (1)): a 3D claim's stations
+    are its model's to serve (the order of serving, P10BC-R15); a problem only 3D stations hold is not covered."""
+    return plan_sets([(None, stations_dir, record_dir)], nproc)
+
+
+def plan_sets(sets, nproc=1):
+    """(PLAN.json's content, the run fields) of SETS [(label, stations dir, record dir)] folded as one (buildlist.fold_sets:
+    the sets in label order, a common problem one member weighing the sum of the sets' quanta, exact integers) and ONE
+    plan.plan call on the members of positive weight. Two or more sets: each representative's 'serves' {label: the
+    quanta of that set's members it serves} and 'sets' [{label, problems, problems_section, weight}]; one set: neither."""
+    F = BL.fold_sets(sets)
+    w = sum(F["weight"].values())
     sel = np.flatnonzero(w > 0).tolist()
-    res = PL.plan([fold["smps"][i] for i in sel], [fold["shas"][i] for i in sel], w[sel], RADIUS_R, nproc=nproc)
+    res = PL.plan([F["smps"][i] for i in sel], [F["shas"][i] for i in sel], w[sel], RADIUS_R, nproc=nproc)
     record = {k: v for k, v in res["record"].items() if k not in RUN_FIELDS}
     doc = dict(reps=res["reps"], record=record, radius_R=RADIUS_R, t_R=MATCHING_TOLERANCE_R)
-    doc.update(problems=len(fold["shas"]), problems_section=len(sel))
+    doc.update(problems=len(F["shas"]), problems_section=len(sel))
+    if len(sets) > 1:
+        pooled_fields(doc, F, sel, res["rep_of"])
     return doc, {k: res["record"].get(k) for k in RUN_FIELDS}
+
+
+def pooled_fields(doc, F, sel, rep_of):
+    """A POOLED PLAN's own fields (P10BC-R142 (2)), in DOC: per representative 'serves' {label: quanta} (the members it
+    serves, by the set whose stations hold them; a label of no such weight is not written) and 'sets'."""
+    labels = sorted(F["weight"])
+    serves = {r["sha"]: dict.fromkeys(labels, 0) for r in doc["reps"]}
+    for k, i in enumerate(sel):
+        if rep_of[k] is not None:
+            for label in labels:
+                serves[rep_of[k]][label] += int(F["weight"][label][i])
+    for r in doc["reps"]:
+        r["serves"] = {label: q for label, q in serves[r["sha"]].items() if q}
+    doc["sets"] = [dict(label=label, problems=F["problems"][label], problems_section=int((F["weight"][label] > 0).sum()),
+                        weight=int(F["weight"][label].sum())) for label in labels]
 
 
 def write(out, doc):
@@ -71,17 +98,21 @@ def write(out, doc):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="python -m sections2d.planfile", description=__doc__.split("\n\n")[0])
-    ap.add_argument("--stations", required=True, help="the station file's directory (stations.read)")
-    ap.add_argument("--record", required=True, help="the station record's directory (stations.read_record)")
+    BL.add_set_arguments(ap)
     ap.add_argument("--out", required=True, help="PLAN.json (a new file)")
     ap.add_argument("--nproc", type=int, default=1, help="the plan's weight-pass workers")
     a = ap.parse_args(argv)
+    try:
+        sets = BL.sets_of(a)
+    except ValueError as err:  # SET: or LABEL: (P10BC-R142 (2))
+        print("PLANFILE REFUSED-INPUT (%s)" % err)
+        return 2
     if os.path.exists(a.out):
         print("PLANFILE REFUSED-INPUT (OUT: %s exists: a plan file is written once)" % a.out)
         return 2
     t0 = time.time()
     try:
-        doc, run = plan_file(a.stations, a.record, a.nproc)
+        doc, run = plan_sets(sets, a.nproc)
     except (OSError, ValueError, STN.StationRefused) as err:
         print("PLANFILE REFUSED-INPUT (%s: %s)" % (type(err).__name__, err))
         return 2

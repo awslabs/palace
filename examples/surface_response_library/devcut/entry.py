@@ -14,9 +14,9 @@ BOUND TO THE MODEL (P10BC-R52): each leg by the harness's inputs.json beside its
 wall_sha256, a BUILT entry by its trace manifest and the traces its stored archive re-makes.
     python -m devcut.entry --problem P --plan-row ROW.json --legs LEGS.json --basis B --target T [--test]
     -> last line 'ENTRY <STORED|NOT-BUILT|REFUSED-EXISTS|REFUSED-INPUT> <name> <npz sha256|->' (before it 'K-CHECK <word>
-    <name>' when the problem holds its K record); the page of record: draft 7e (installed after 7c3, decision 2514,
-    SCH-R50; idv2-schema SCHEMA.md sha256 177a7064ef981116...; its reference tool tools/schema2.py sha256
-    300937ee7b7ada92...); its entries stay version 1 (K 160, cause UNDECIDED) until the version-2 writer."""
+    <name>' when the problem holds its K record); the page of record: draft 7f (7e with the rule version 10a-19i, ruling
+    RV-R2; idv2-schema SCHEMA-draft7f.md sha256 1a66a769baff782d...; its reference tool tools/schema2-r13.py sha256
+    335e29dad3e05676...); its entries stay version 1 (K 160, cause UNDECIDED) until the version-2 writer."""
 import argparse
 import csv
 import gzip
@@ -34,7 +34,7 @@ from .drive import check_rows, wall_sha256
 from .recipe import (GAP_CHECK_BARS, GAP_CHECK_DIVISOR, GAP_CHECK_TAG, GAP_CHECK_WORDS, JGAP_MA_UNCERTAINTY, PROFILE_NAMES,
                      RECIPE_VERSION)
 
-METAL_LAW, CRACK_FORM, RULE_VERSION, LENGTH_UNIT = "PEC", "NONE", "10a", "um"   # what this builder builds (T1)
+METAL_LAW, CRACK_FORM, RULE_VERSION, LENGTH_UNIT = "PEC", "NONE", "10a-19i", "um"   # what this builder builds (T1)
 T_R_OF_RECORD = 0.02      # the matching tolerance (in R) of a version-1 problem, which does not carry it
 DONE = "DONE"             # the end word of a leg that completed (the job driver's S3)
 KIND_OF_V1 = {"single_vertex": "corner-single-vertex", "compound": "corner-compound", "fillet": "corner-fillet",
@@ -98,11 +98,14 @@ def plan_record(plan_row, P, box=False):
     if box and isinstance(p, dict) and not set(entrycheck.PROBLEM_BOX) <= set(p):
         raise InputRefused("K-BOX: the plan row's problem holds no K record's box (a version-2 build reads a plan made with "
                            "--entry-version 2, P10BC-R96)")
-    try:
-        entrycheck.problem_record(p, "the plan row's problem", box=box)
+    one = box and isinstance(p, dict) and p.get("K_cause") == recipe.MODE_COUNT_CAUSE_V2   # P10BC-R154 (6): a version-2
+    try:                                       # row of a one-count plan names the entry's word; its file the preflight's
+        entrycheck.problem_record(p, "the plan row's problem", box=box, one_count=one)
     except entrycheck.EntryRefused as x:
         raise InputRefused(str(x))
-    if [p[k] for k in ("K", "K_cause", "K_grow")] != [P[k] for k in ("K", "K_cause", "K_grow")]:
+    have = [P["K"], recipe.MODE_COUNT_CAUSE_V2 if one and P["K_cause"] == recipe.MODE_COUNT_CAUSE else P["K_cause"],
+            P["K_grow"]]
+    if [p[k] for k in ("K", "K_cause", "K_grow")] != have:
         raise InputRefused("K-RECORD: the plan's K record %r is not the problem file's %r" % (
             [p[k] for k in ("K", "K_cause", "K_grow")], [P[k] for k in ("K", "K_cause", "K_grow")]))
     return rank, p
@@ -146,6 +149,14 @@ def matching_radius(R, what):
     if not (type(R) is float and R.hex() == MATCHING_RADIUS_UM.hex()):
         raise InputRefused("MATCHING-RADIUS: %s: R %r is not the profile's literal %r (type and bits)" % (what, R,
                                                                                                     MATCHING_RADIUS_UM))
+
+
+def rule_version(version, what):
+    """RV-R2 (b): an entry is written only into a store whose index carries the builders' RULE_VERSION (the product
+    refuses an index of another rule version at load, and an entry of another than its index's), else InputRefused
+    RULE-VERSION naming WHAT."""
+    if version != RULE_VERSION:
+        raise InputRefused("RULE-VERSION: %s: RuleVersion %r is not the builders' %r" % (what, version, RULE_VERSION))
 
 
 def test_library(target):
@@ -444,11 +455,14 @@ def stamps_of(problem, R):
             "t_R": float(problem["t_R"]), "metal_law": METAL_LAW, "crack_form": CRACK_FORM, "rule_version": RULE_VERSION}
 
 
-def recorded_of(build, rows, inputs):
-    """T2, THE RECORDED STAMPS (never compared)."""
+def recorded_of(build, rows, inputs, legs=()):
+    """T2, THE RECORDED STAMPS (never compared); LEGS (lib/legs.json's): their linear solver among the tools ('linear_solver',
+    P10BC-R146 (4): which solver built the legs; none written for a model with no configured leg)."""
     s = build.get("stamps") or {}
+    solvers = sorted({leg.get("solver", "MUMPS") for leg in legs})
     return {"image": {r["leg"]: run_record(r["dir"], "selector") or "not recorded" for r in rows},
-            "tools": dict((s.get("versions") or {}).get("have") or {}, devcut=s.get("code_version")),
+            "tools": dict((s.get("versions") or {}).get("have") or {}, devcut=s.get("code_version"),
+                          **({"linear_solver": ",".join(solvers)} if solvers else {})),
             "threads": s.get("threads_env"), "platform": s.get("platform"),
             "ranks": {r["leg"]: (run_record(r["dir"], "nodes") or 0) * (run_record(r["dir"], "ranks_per_node") or 0)
                       for r in rows},
@@ -838,7 +852,9 @@ def write_entry(problem, plan_row, legs, basis, target, field="electrostatic", t
     writer's other printed lines ('K-CHECK <AGREE|DISAGREE> <name>')."""
     target, basis, P = os.path.abspath(target).rstrip("/"), os.path.abspath(basis), read_problem(problem, test)
     if os.path.isfile(index_path(target)):              # P10BC-R134 (3): the store's index carries the literal
-        matching_radius(load(index_path(target)).get("MatchingRadius"), "the store's index %s" % index_path(target))
+        idx = load(index_path(target))
+        matching_radius(idx.get("MatchingRadius"), "the store's index %s" % index_path(target))
+        rule_version(idx.get("RuleVersion"), "the store's index %s" % index_path(target))   # RV-R2 (b)
     if test and not P["v1"]:
         raise InputRefused("TEST: the TEST option reads version-1 problems only; %s is of the page's version 2" % problem)
     form = plan_row.get("limit_form") or "NONE"
@@ -966,7 +982,7 @@ def write_entry(problem, plan_row, legs, basis, target, field="electrostatic", t
          "limit": {"form": form, "levels_um": [r["level_um"] for r in rows] or meshed_levels(build),
                    "exponents": expo}, "convergence": conv,
          "stamps": st, "recorded": dict(recorded_of(build, rows + check, {"problem": problem, "basis": basis, "device.npz": os.path.join(
-             mdir, "device.npz")}), metal_definition=None if P["v1"] else METAL_DEFINITION),
+             mdir, "device.npz")}, lib.get("legs", ())), metal_definition=None if P["v1"] else METAL_DEFINITION),
          "proof": {"builder_source_sha256": tree_sha(os.path.dirname(HERE)), "trace_tool": "devcut.traces %s" % entrycheck.sha256(
              os.path.join(HERE, "traces.py"))[:16], "trace_manifest": manifest},
          "created_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),

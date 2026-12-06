@@ -45,7 +45,7 @@
  "build_serial": 1,
  "convergence": null,
  "converted_from": null,
- "created_utc": "2026-12-03T07:48:44Z",
+ "created_utc": "2026-12-06T05:44:50Z",
  "entry_version": 1,
  "family": "3D",
  "flags": [],
@@ -300,7 +300,7 @@
    "SidewallAngle": 90.0,
    "TopRoundingRadius": 0.0
   },
-  "rule_version": "10a",
+  "rule_version": "10a-19i",
   "substrate_permittivity": 11.45,
   "t_R": 0.02
  },

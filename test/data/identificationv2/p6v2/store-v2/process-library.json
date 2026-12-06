@@ -4,7 +4,7 @@
  "CurvatureTolerance": null,
  "Entries3D": [
   {
-   "entry_json_sha256": "7ae172accac362ec51c8036115caa260085a557629a3167b135a7368b269dba0",
+   "entry_json_sha256": "0d66db63e9e593001db1f6a0060a0ffb160bde7d129df2ed1569cc22819b1a3f",
    "key": "a6a6cd1ab4064e75fc5b10a44911d8cd1cac83c300cf0dd6aec1ab04731d49fa",
    "kind": "corner-single-vertex",
    "name": "3d/a6a6cd1ab4064e75fc5b10a44911d8cd1cac83c300cf0dd6aec1ab04731d49fa/p6b-test-1/7cddf6691501a692/NONE/b0001",
@@ -13,7 +13,7 @@
    "state": "BUILT"
   },
   {
-   "entry_json_sha256": "e7e7bef50d28c2045e2f48691b0c28e3b4aa82f8f696b9ba8bcec70e1618e972",
+   "entry_json_sha256": "69e51dd00cda5ba60f9c7886c502b926e35a94afd9997397a66449fe5cb698c3",
    "key": "3a1ab82a2000502d97ce5bc6bf047f72bdc946464308cbdfb069836d852ffd3a",
    "kind": "corner-single-vertex",
    "name": "3d/3a1ab82a2000502d97ce5bc6bf047f72bdc946464308cbdfb069836d852ffd3a/p6b-test-1/7cddf6691501a692/NONE/b0001",
@@ -22,7 +22,7 @@
    "state": "NOT-BUILT"
   },
   {
-   "entry_json_sha256": "6428d11f31bf11868a4cc8ca2f02f79d0e9662c74608c1f7ebdee3dfa34fdf7f",
+   "entry_json_sha256": "b66c175619b92462dada4416c42319b514dd9df6a4eb4e21b895a10d9bfe3bd7",
    "key": "53afbfa45d744dce8738d8aa595646760898d22a4b162a7068a6271857d03fc4",
    "kind": "corner-single-vertex",
    "name": "3d/53afbfa45d744dce8738d8aa595646760898d22a4b162a7068a6271857d03fc4/p6b-test-1/7cddf6691501a692/NONE/b0001",
@@ -31,7 +31,7 @@
    "state": "NOT-BUILT"
   },
   {
-   "entry_json_sha256": "c5836ef8a2f5da2f19926ffc956933a9e0d884b227b90f186fee7051b05c0fa0",
+   "entry_json_sha256": "8507b1e6cde6300f01c9192a8a70035a6856e1943cdeef1f22a22545eecf227f",
    "key": "1599c8964f6933528691b7d290515cb43b3ea97e386b94f0ac563e7fa95e6199",
    "kind": "corner-single-vertex",
    "name": "3d/1599c8964f6933528691b7d290515cb43b3ea97e386b94f0ac563e7fa95e6199/p6b-test-1/7cddf6691501a692/NONE/b0001",
@@ -40,7 +40,7 @@
    "state": "NOT-BUILT"
   },
   {
-   "entry_json_sha256": "7b82bd6980f32cac6d6dd4ae22f41e198d063080d7f3751a3b6862cf47201839",
+   "entry_json_sha256": "c2d96d2e2a68e50b0abdb165dab4edccea93e457b3ad04fb88e20e5fa6586525",
    "key": "efac80a53f504e8daf17db41742fe8733d17fa9b1dd70fe6ea8e916d74685996",
    "kind": "corner-single-vertex",
    "name": "3d/efac80a53f504e8daf17db41742fe8733d17fa9b1dd70fe6ea8e916d74685996/p6b-test-1/7cddf6691501a692/NONE/b0001",
@@ -49,7 +49,7 @@
    "state": "NOT-BUILT"
   },
   {
-   "entry_json_sha256": "24822411fdf8ba3902bc73c20d66652c95d12b650f2c866a4e8edf97a87d29ea",
+   "entry_json_sha256": "ec15ba945ff551622cabbfd2284d713177c1f9a71f8c9806ca2ee92bf27119af",
    "key": "37a92401a1bb99ff1159847c4d8b99f9d57ad83af79ec077f0766a9ec04a78c7",
    "kind": "corner-single-vertex",
    "name": "3d/37a92401a1bb99ff1159847c4d8b99f9d57ad83af79ec077f0766a9ec04a78c7/p6b-test-1/7cddf6691501a692/NONE/b0001",
@@ -58,7 +58,7 @@
    "state": "NOT-BUILT"
   },
   {
-   "entry_json_sha256": "d6b6f4b393b754c78f05e1aa8af041005ffe360a6dfc276660812181029a5f57",
+   "entry_json_sha256": "ba3d1b0d36967ce17908b329a41e67055d659deb15bcc644aa8c3207ac5dfc55",
    "key": "a2b69e33ff6a11fa02750a235ee3cde5b6ac67d15c58537e2330fc375e6f49b4",
    "kind": "corner-single-vertex",
    "name": "3d/a2b69e33ff6a11fa02750a235ee3cde5b6ac67d15c58537e2330fc375e6f49b4/p6b-test-1/7cddf6691501a692/NONE/b0001",
@@ -67,7 +67,7 @@
    "state": "NOT-BUILT"
   },
   {
-   "entry_json_sha256": "610f57853f92669b3d46e46bde284c21abb19ec035152b08ff4014e27f37476e",
+   "entry_json_sha256": "c4f33c82e5ca57a26ee34c6745162835be9ab48427d61674224fcf121032a181",
    "key": "56a56b27d1bf6c132ea9a53acdc4a0cc90d9a62cbfa442102a33f89541cdde97",
    "kind": "corner-single-vertex",
    "name": "3d/56a56b27d1bf6c132ea9a53acdc4a0cc90d9a62cbfa442102a33f89541cdde97/p6b-test-1/7cddf6691501a692/NONE/b0001",
@@ -76,7 +76,7 @@
    "state": "NOT-BUILT"
   },
   {
-   "entry_json_sha256": "57c14ede9d75b370f3cbaa93294ffaada8823cfa24fad86441781d38d398ba54",
+   "entry_json_sha256": "def48c659194040676589b91b704b431d6833992a8908bf501c337d8f3bcbaba",
    "key": "960a0ea0cf950d37b4b382de127737e64a5a2930b45db7396dcf91490baf4296",
    "kind": "corner-single-vertex",
    "name": "3d/960a0ea0cf950d37b4b382de127737e64a5a2930b45db7396dcf91490baf4296/p6b-test-1/7cddf6691501a692/NONE/b0001",
@@ -85,7 +85,7 @@
    "state": "NOT-BUILT"
   },
   {
-   "entry_json_sha256": "d960a4ccd2441242f57c9fc1edde1e5be7278f4ba8383bec640789a16de4a956",
+   "entry_json_sha256": "d6d782f35e64a89bb83eb885b3b09fa5f8603dd4a7d228ca19c4cbaefdb07d32",
    "key": "50cb31b148da5beea8135845c8cbbacd6289e74c72180301d2bf651cfaa7cc4e",
    "kind": "corner-single-vertex",
    "name": "3d/50cb31b148da5beea8135845c8cbbacd6289e74c72180301d2bf651cfaa7cc4e/p6b-test-1/7cddf6691501a692/NONE/b0001",
@@ -94,7 +94,7 @@
    "state": "NOT-BUILT"
   },
   {
-   "entry_json_sha256": "d749a229aab11a0f24475d5005803b978b9b95eb6dfddf70789c7db49559ddd0",
+   "entry_json_sha256": "8c7a9b750c494ade244f7fe07209d7ef9d90dea09572563aa26229eb81fb4d6d",
    "key": "f7c7631cd23099db47b44b53c0a2e762150d9e263e77b57f8efcbe4b4c4e73d4",
    "kind": "corner-single-vertex",
    "name": "3d/f7c7631cd23099db47b44b53c0a2e762150d9e263e77b57f8efcbe4b4c4e73d4/p6b-test-1/7cddf6691501a692/NONE/b0001",
@@ -103,7 +103,7 @@
    "state": "NOT-BUILT"
   },
   {
-   "entry_json_sha256": "61c35bdf3ece264c20efd0e0df52148eabe64472b51fa1eb08effe264d1f8067",
+   "entry_json_sha256": "9d249008d44b58d3be30fa71f08121ffc631291169e5a088fbda7c560be4349b",
    "key": "afb3aebc5c02e88e665c720559d40a86f39fffdef2125ac26c8a36970d002d09",
    "kind": "corner-single-vertex",
    "name": "3d/afb3aebc5c02e88e665c720559d40a86f39fffdef2125ac26c8a36970d002d09/p6b-test-1/7cddf6691501a692/NONE/b0001",
@@ -112,7 +112,7 @@
    "state": "NOT-BUILT"
   },
   {
-   "entry_json_sha256": "e002210bf74dd8d9106a5f4367c0d11578b28cb90e8739ff2bb19464efd2c056",
+   "entry_json_sha256": "02e909db4867fe57c2adbecf5c00027e7c36a7fbf2e4e4a7c9959642489e885b",
    "key": "c05dec538e4da4fa54343b48884bab4e3b633f1f499c04764380177dd4fbf07c",
    "kind": "corner-single-vertex",
    "name": "3d/c05dec538e4da4fa54343b48884bab4e3b633f1f499c04764380177dd4fbf07c/p6b-test-1/7cddf6691501a692/NONE/b0001",
@@ -121,7 +121,7 @@
    "state": "NOT-BUILT"
   },
   {
-   "entry_json_sha256": "f8c164efa2c2c41eb14751d49ce98d0f13c710983d36f6ccffa5bf2be3d580e2",
+   "entry_json_sha256": "e06f29463c9b94fd3aa6ccd6ba07874a0c303e87dabcee2ec535828b7127ef79",
    "key": "05cc0a529ff1d2a98fa5b59694b8ad755b0424ffd7fbf9c9fb1eae78e86fac77",
    "kind": "corner-single-vertex",
    "name": "3d/05cc0a529ff1d2a98fa5b59694b8ad755b0424ffd7fbf9c9fb1eae78e86fac77/p6b-test-1/7cddf6691501a692/NONE/b0001",
@@ -130,7 +130,7 @@
    "state": "NOT-BUILT"
   },
   {
-   "entry_json_sha256": "b8fe6650a5e3b15736ab245eb88061228ad58c07991aac46cfb890b71ec61914",
+   "entry_json_sha256": "7a7b902f82ea119c3be3093f897eede31fb9409412a735c34a2c4b2af8cc6c70",
    "key": "0b0b8dcc7d941590af3b6b8e81c1af69d726bf82b5e908a15253e639a8e59297",
    "kind": "corner-single-vertex",
    "name": "3d/0b0b8dcc7d941590af3b6b8e81c1af69d726bf82b5e908a15253e639a8e59297/p6b-test-1/7cddf6691501a692/NONE/b0001",
@@ -139,7 +139,7 @@
    "state": "NOT-BUILT"
   },
   {
-   "entry_json_sha256": "58bc688e5f309083e2d19fba8f7d85364bfd99692bb22cd725836940effe3ed6",
+   "entry_json_sha256": "e35799d7d8feced0ae55b5ab482c1f2b87efdbe8a92303edfc23e6ad072a3e2b",
    "key": "5bce0b309fb968d15e4c585b6b1e6edd3c43cd46375f734a0eda33a894a25655",
    "kind": "corner-single-vertex",
    "name": "3d/5bce0b309fb968d15e4c585b6b1e6edd3c43cd46375f734a0eda33a894a25655/p6b-test-1/7cddf6691501a692/NONE/b0001",
@@ -148,7 +148,7 @@
    "state": "NOT-BUILT"
   },
   {
-   "entry_json_sha256": "ee75664b01cf3ab0c5d8653aafbe597e89eb9739598a671df8998ff871b645a1",
+   "entry_json_sha256": "c2620ef229c319fc8ae0f50d7578b880c18242a032c60e4c0482e71df05d1712",
    "key": "7b3cac1356743e4bfb692d9f3c8e21b92e304cbdaf50353a053d2875420715d8",
    "kind": "corner-single-vertex",
    "name": "3d/7b3cac1356743e4bfb692d9f3c8e21b92e304cbdaf50353a053d2875420715d8/p6b-test-1/7cddf6691501a692/NONE/b0001",
@@ -157,7 +157,7 @@
    "state": "NOT-BUILT"
   },
   {
-   "entry_json_sha256": "d2e8827b4f4c7be5dd9de857c6f230f2597e7e174eb5cf6734cb6ef97309645d",
+   "entry_json_sha256": "17d00b5a6fd12b0255bda6ee78903d9c412618ede4d5f5f6674924e864087365",
    "key": "bb4eb3f168b07d8c0ca5e1550a075de79a5acc9f351b60244468a998a60ae458",
    "kind": "corner-single-vertex",
    "name": "3d/bb4eb3f168b07d8c0ca5e1550a075de79a5acc9f351b60244468a998a60ae458/p6b-test-1/7cddf6691501a692/NONE/b0001",
@@ -166,7 +166,7 @@
    "state": "NOT-BUILT"
   },
   {
-   "entry_json_sha256": "85758cea83756609741e0dd8f4e48733a37b845da4980451958f1df529f391bc",
+   "entry_json_sha256": "eb60b17ac7cbf460d520830163634262803e8c6eac5d0bcb961e643933127117",
    "key": "701d2a95f96346938f94d7ba42860c01e2199018f8a640c8afcdcbf211ab487c",
    "kind": "corner-single-vertex",
    "name": "3d/701d2a95f96346938f94d7ba42860c01e2199018f8a640c8afcdcbf211ab487c/p6b-test-1/7cddf6691501a692/NONE/b0001",
@@ -175,7 +175,7 @@
    "state": "NOT-BUILT"
   },
   {
-   "entry_json_sha256": "9f5a84df9b7c7a6ec692f80179793a44f72238bf4eda612f79714c33a816a16d",
+   "entry_json_sha256": "a4e5f6e5cfe28e22d1a82fcd357b99e6acadd6f850a13d020bfe75f7af66c4e2",
    "key": "e7f0ff5bbfba81676f350ee6b2cd3193e9bc4e8498f21ff8b23ec84ea43ea84d",
    "kind": "corner-single-vertex",
    "name": "3d/e7f0ff5bbfba81676f350ee6b2cd3193e9bc4e8498f21ff8b23ec84ea43ea84d/p6b-test-1/7cddf6691501a692/NONE/b0001",
@@ -184,7 +184,7 @@
    "state": "NOT-BUILT"
   },
   {
-   "entry_json_sha256": "e23a4e65295c1dd4bdd0dfe6b66219d421bfc09a7a259741dc4311a2c32ddcf5",
+   "entry_json_sha256": "9d57bd62e11b0046b7f4ef8594cae93add22171ad814cae7867cefcf4ca005a2",
    "key": "266b081c825cd9367b849c9a7628dc07b4a2262ed3c73de202b8aaa214c725f9",
    "kind": "corner-single-vertex",
    "name": "3d/266b081c825cd9367b849c9a7628dc07b4a2262ed3c73de202b8aaa214c725f9/p6b-test-1/7cddf6691501a692/NONE/b0001",
@@ -193,7 +193,7 @@
    "state": "NOT-BUILT"
   },
   {
-   "entry_json_sha256": "869a9ea6b72e12c14363f75905aab6b630e0f04d32bf7052190accd429797028",
+   "entry_json_sha256": "8e5bea92d038975606dcf13ca74d99b4ff1b15bf31acb20d318b8b5919c89527",
    "key": "4aaba00cc5af95ae4644cca090c804d1a9d922388478a3d5e9568e432df47d37",
    "kind": "corner-single-vertex",
    "name": "3d/4aaba00cc5af95ae4644cca090c804d1a9d922388478a3d5e9568e432df47d37/p6b-test-1/7cddf6691501a692/NONE/b0001",
@@ -202,7 +202,7 @@
    "state": "NOT-BUILT"
   },
   {
-   "entry_json_sha256": "163bc90efdcdf8fe74ed619533848fee3b1fedda87ba5ba44d8c09b3e111f36e",
+   "entry_json_sha256": "89930970ee14999a27460466a01a7ede352593a27ac420460a26cbdf11ff8a8f",
    "key": "1a3f7c24054b277ec767eb5c80dcc555f04381425c573cf979824e9cc8c623d9",
    "kind": "corner-single-vertex",
    "name": "3d/1a3f7c24054b277ec767eb5c80dcc555f04381425c573cf979824e9cc8c623d9/p6b-test-1/7cddf6691501a692/NONE/b0001",
@@ -211,7 +211,7 @@
    "state": "NOT-BUILT"
   },
   {
-   "entry_json_sha256": "3dc7a6bea14132b2912986864fc1fb8b51535b1184dd98e923073dc245531b8b",
+   "entry_json_sha256": "653c4bec1d3076aebbdae7a174539a01053ca563bbaabd4c4bbc13c5a89855f4",
    "key": "9ab6271e162ef5e907ffdd9e283f8319daac3f5ad84c06ac59ccf4d8a8ee8ec9",
    "kind": "corner-single-vertex",
    "name": "3d/9ab6271e162ef5e907ffdd9e283f8319daac3f5ad84c06ac59ccf4d8a8ee8ec9/p6b-test-1/7cddf6691501a692/NONE/b0001",
@@ -220,7 +220,7 @@
    "state": "NOT-BUILT"
   },
   {
-   "entry_json_sha256": "e64c16f590837b9316b82253da88a737c952a3fad1efd71c0a73cb6d548a1146",
+   "entry_json_sha256": "a0c341459e51e79064cd391fe605205d968da488f5105a25047147699cb176b8",
    "key": "1a38e9e47457a482565bdda05dd1a203d1e5c9922750c83dc47aa7fdbc6e5837",
    "kind": "corner-single-vertex",
    "name": "3d/1a38e9e47457a482565bdda05dd1a203d1e5c9922750c83dc47aa7fdbc6e5837/p6b-test-1/7cddf6691501a692/NONE/b0001",
@@ -229,7 +229,7 @@
    "state": "NOT-BUILT"
   },
   {
-   "entry_json_sha256": "7b0afaacea579b76061c7ac98a5ba38558892a211fc28ba6c881be9bab808944",
+   "entry_json_sha256": "5dd99c1b37510d998c04cab748939edcb7b48338e39bef2051346fa9462058b0",
    "key": "50a7b275e65c20ecdf3cd8b4af32c5c7f5cf18e37747503326def4c331dff1fd",
    "kind": "corner-single-vertex",
    "name": "3d/50a7b275e65c20ecdf3cd8b4af32c5c7f5cf18e37747503326def4c331dff1fd/p6b-test-1/7cddf6691501a692/NONE/b0001",
@@ -238,7 +238,7 @@
    "state": "NOT-BUILT"
   },
   {
-   "entry_json_sha256": "9f8f563ec733b63daf715f98b6f798ba5615d0ef506dc17a2c79e29d2589cc8a",
+   "entry_json_sha256": "480f829f938aa62dab03782b84b92c4a7a70a4f03e829a7db15df89870c8e5f3",
    "key": "4cc1166ed28ce663835fd3d225003f3fc6aaa28848d21563b7c2eba8ff3dc374",
    "kind": "corner-single-vertex",
    "name": "3d/4cc1166ed28ce663835fd3d225003f3fc6aaa28848d21563b7c2eba8ff3dc374/p6b-test-1/7cddf6691501a692/NONE/b0001",
@@ -247,7 +247,7 @@
    "state": "NOT-BUILT"
   },
   {
-   "entry_json_sha256": "7d64ab6fae9f726edbc4dd8f6690e5c39a58b7a409f5dcaca83e05905b0ae6ce",
+   "entry_json_sha256": "41438c46966e7542fb3589ae3d66bbbfb52f905f6d82ec7d0884646d24bf3a78",
    "key": "da4521f89262a7f718b3097a958272725e4e37f60875e688a13c0d9a9e52511d",
    "kind": "corner-single-vertex",
    "name": "3d/da4521f89262a7f718b3097a958272725e4e37f60875e688a13c0d9a9e52511d/p6b-test-1/7cddf6691501a692/NONE/b0001",
@@ -287,10 +287,10 @@
  "MatchingTolerance": 0.02,
  "MetalLaw": "PEC",
  "ModeCount": 160,
- "RuleVersion": "10a",
+ "RuleVersion": "10a-19i",
  "Sections": [
   {
-   "entry_json_sha256": "25bfd9ddae64f2d1495170849e53c2a3c2dd03e9c28d7a84b50db442822f071a",
+   "entry_json_sha256": "22ee0232803b39d93922abdc7f3e3a75fe9c26c647324225a64dd6262b58d6cf",
    "key": "23d18a05695a5564bf71d770f79ee1ae5fa0c5256ab6bd06ca87c71e34b22362",
    "name": "sections/23d18a05695a5564bf71d770f79ee1ae5fa0c5256ab6bd06ca87c71e34b22362/p6b-test-1/7cddf6691501a692/NONE/b0001",
    "rank": 1,
@@ -298,7 +298,7 @@
    "state": "NOT-BUILT"
   },
   {
-   "entry_json_sha256": "5c5d60bada470aa59980d77d001d10f7f25a91652054ddd7d107823ecb368c40",
+   "entry_json_sha256": "9376f0a1a6973b09d5b8b4eb1946e98d035bca0cad2af9adb58a96248702634c",
    "key": "742535f19f3eec0c4bfd0ba43139744490a7ee22bcb83640deb935dd4ebc40a0",
    "name": "sections/742535f19f3eec0c4bfd0ba43139744490a7ee22bcb83640deb935dd4ebc40a0/p6b-test-1/7cddf6691501a692/NONE/b0001",
    "rank": 2,
@@ -306,7 +306,7 @@
    "state": "NOT-BUILT"
   },
   {
-   "entry_json_sha256": "fa67d9e06fe719bb73c5814f17dff79adf5c744ffd5e1cba21660cb7d8d6c2d6",
+   "entry_json_sha256": "7a4b07c2421550e4707d6b75905228d9e0aadb75298f10b8769ddb5ea0e66248",
    "key": "fbd0d8d624fb712be2e0e6c10555fd6ef6ece947d1dde32536dc9081925bb3b1",
    "name": "sections/fbd0d8d624fb712be2e0e6c10555fd6ef6ece947d1dde32536dc9081925bb3b1/p6b-test-1/7cddf6691501a692/NONE/b0001",
    "rank": 3,
@@ -314,7 +314,7 @@
    "state": "NOT-BUILT"
   },
   {
-   "entry_json_sha256": "2c199f0034f6f7570c190bcc7c2166e90f5ec1f65ad009673ce495858f2a9359",
+   "entry_json_sha256": "9be1a365361f14511142313e1068bc9509bae0ed73c4248a99c202515aed580c",
    "key": "c06b5d5d1cab78696087f1fb8660e405d4658463cccaff23215583a0bfd6d35b",
    "name": "sections/c06b5d5d1cab78696087f1fb8660e405d4658463cccaff23215583a0bfd6d35b/p6b-test-1/7cddf6691501a692/NONE/b0001",
    "rank": 4,
@@ -322,7 +322,7 @@
    "state": "NOT-BUILT"
   },
   {
-   "entry_json_sha256": "59120d91dd27a5ca2232dc0063077b3f905c486259aaddf638b13f65b4a99ccc",
+   "entry_json_sha256": "bb303259b08c65fd4cf3a90e69f93a40e1a62bd232c6443e5208fdcdb4e67c61",
    "key": "f1a8a73e9f52fce1bfc5379e4ea35715c9dcdd8217eb2921fcefc0c2dbc232b9",
    "name": "sections/f1a8a73e9f52fce1bfc5379e4ea35715c9dcdd8217eb2921fcefc0c2dbc232b9/p6b-test-1/7cddf6691501a692/NONE/b0001",
    "rank": 5,

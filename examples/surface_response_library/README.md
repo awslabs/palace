@@ -131,8 +131,9 @@ configuration. This directory holds the Python package `devcut/`:
     entry of the junction-gap class carries the flag `JUNCTION-GAP` (page draft 7d, SCH-R53; every
     other entry `[]`): a reader of page 7c3 refuses it (FIELD-TYPE) until the readers hold 7d.
   - `cellread.py`, `cellref.py` (item B2; page 7e's F8; design note v2 with its errata E1-E11):
-    A VERSION-2 BUILD (`configure --entry-version 2`; `recipe.ENTRY_VERSION` stays 1, the default,
-    whose configurations and entries are as before byte for byte) keys its corner-level legs
+    A VERSION-2 BUILD (`recipe.ENTRY_VERSION` = 2, THE ONE DEFAULT of both families since P10BC-R142:
+    `keys.plan3d`, `configure`, `sections2d.buildlist`, `node_build` and `build` read it; each takes
+    `--entry-version 1` for a version-1 build, whose configurations and entries are as before byte for byte) keys its corner-level legs
     (`CELL_KEY_LEVELS` all | finest; never a gap check or count check leg) with
     `Solver.Electrostatic.CellMatrix` on the leg's own ownership file (group 1, every owned
     sub-slot); the entry then holds F8's arrays of ONE LEG, the finest stored level (E11): D, DC,

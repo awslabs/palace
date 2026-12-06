@@ -28,6 +28,8 @@ import sys
 import time
 from fractions import Fraction
 
+from devcut import recipe as DR
+
 from . import cover3d as C
 from . import pairs as PR
 from . import problem3d as P3
@@ -442,11 +444,13 @@ def input_digests(pre):
     return dict({k: pre["sha256"][k] for k in keep}, problems=content)
 
 
-def write(res, pre, out, rule, run=None, entry_version=1):
+def write(res, pre, out, rule, run=None, entry_version=None):
     """The plan's files in out: problems/<key>.problem.json and rows/<key>.plan-row.json of
     every NEW representative (the builder reads them: devcut.entry.read_problem,
     plan_record), build-list.tsv (one row a model to build), plan-record.json (per member
-    its reading; byte-equal for one plan) and, when given, plan-run.json (time, memory)."""
+    its reading; byte-equal for one plan) and, when given, plan-run.json (time, memory).
+    ENTRY_VERSION: the rows' problem record's (None: devcut.recipe.ENTRY_VERSION)."""
+    entry_version = DR.ENTRY_VERSION if entry_version is None else entry_version
     for d in ("problems", "rows"):
         os.makedirs(os.path.join(out, d), exist_ok=True)
     meta, by_owner = pre["meta"], {P["owner"]: P for P in pre["problems"]}
@@ -475,6 +479,8 @@ def write(res, pre, out, rule, run=None, entry_version=1):
             supersedes=r["supersedes"],
             problem=P3.problem_record(P, entry_version),
         )
+        if entry_version == 2 and meta["k_source"] == "ONE-COUNT":  # P10BC-R154 (6): the entry's one word, in the row
+            prow["problem"]["K_cause"] = DR.MODE_COUNT_CAUSE_V2  # (the problem file keeps the preflight's UNDECIDED)
         P3.write_json(os.path.join(out, rf), prow)
         vals = dict(r, name="r%05d" % r["rank"], problem=pf, plan_row=rf, entry="")
         vals["supersedes"] = r["supersedes"] or ""
@@ -523,8 +529,8 @@ def main(argv=None):
         "--entry-version",
         type=int,
         choices=(1, 2),
-        default=1,
-        help="2: the plan rows carry the K record's box (page 7e's B, P10BC-R96 Q1)",
+        default=DR.ENTRY_VERSION,
+        help="1 | 2 (default the recipe's, P10BC-R142): 2: the plan rows carry the K record's box (page 7e's B, P10BC-R96 Q1)",
     )
     a = ap.parse_args(argv)
     if os.path.exists(a.out):
@@ -546,7 +552,7 @@ def main(argv=None):
         tie="given" if tie else "canonical",
         ground="reference" if role else "merged",
     )
-    if a.entry_version == 2:  # recorded only off the default (version 1 byte-equal)
+    if a.entry_version == 2:  # recorded for version 2 only (a version-1 plan byte-equal to the plans before it)
         rule["entry_version"] = 2
     usage = [
         resource.getrusage(w).ru_maxrss

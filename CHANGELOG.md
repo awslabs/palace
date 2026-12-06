@@ -438,6 +438,22 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     surface-response keys, a boundary listed only as `Superconductor` or as a `FluxLoop`
     film is named as a sheet *Palace* applies in magnetostatic runs only, not metal in this
     run, with what to declare instead (a log line; no value, file or stop changes).
+  - IDENTIFICATION v2, THE RULE VERSION MOVES TO `"10a-19i"` (the class statement 10a under
+    round 19i's rules; rulings RV-R1, RV-R2): the product's constant with the list of the
+    rule files beside it (the version check's recorded exception is removed), the builders'
+    constants (`devcut/entry.py`, `keys/problem3d.py`; the sections' library takes
+    devcut's) and the schema page's draft 7f with its reference tool r13. A Version-4
+    library index of `"10a"` now stops a run at load (`rule version`); a stored entry
+    stamped `"10a"` under an index of `"10a-19i"` is refused `STAMP`; the builders' entry
+    steps (3D and sections) refuse by the word `RULE-VERSION` to write into a store whose
+    index carries another rule version, the sections' writer a library of another one, and
+    the 3D plan's store reader (`keys/problem3d.py` `read_store`) an index of another rule
+    version, or of none, before any seed is read; the check
+    `scripts/check-identificationv2-ruleversion` ties the version to its rule files by a
+    table. The test stores moved by their stamp and the digests that follow alone: p6 and
+    p6v2 re-made by their generators with moved tool copies, p7 by its generator with the
+    scrub's alias step, p7s by one scripted stamp step (it is not reproducible by its
+    generator today). No library is built yet: with the switch off nothing changes.
   - IDENTIFICATION v2, PACKAGE P6, THE SHARED FIRST COMMIT S0 (in progress; rulings P6-R40,
     R41; its errata E1, E2): THE ARRAY CORE OF THE LOOKUP
     (`palace/models/identificationv2problems.hpp` / `.cpp`, standard C++ only, compiled with
@@ -1322,6 +1338,17 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     written); the canonical polygons sort by the whole ring (two polygons touching at their common
     smallest vertex give one byte form); a raw 2D section reading whose R is not the profile's literal
     is refused `MATCHING-RADIUS` before the quantisation (no snap). No Palace code or output changes.
+
+  - THE BUILDERS' SESSION BN (P10BC-R142, R145 to R150): entry version 2 is the default of both
+    builder families from `devcut.recipe.ENTRY_VERSION` alone (`keys.plan3d`, `configure`,
+    `sections2d.buildlist`, `node_build`, `build`; `--entry-version 1` builds version 1 as before);
+    configure follows its plan row's version and refuses a contradicting option (`K-BOX`,
+    `ENTRY-VERSION`); the section node command refuses a row of the other version (`ENTRY-VERSION`).
+    ONE PLAN OF SEVERAL CHIPS: `sections2d.planfile --set LABEL STATIONS RECORD` (a common problem one
+    model; ranks free of the order of the sets; one set alone as before) and `keys.poolpreflight
+    --set LABEL DIR`. The 3D legs' solver by `configure --solver` (default MUMPS), the build list's
+    21st column. The 3D plan's store reader reads version-2 entries; a version-2 row of a one-count
+    plan names `ONE-COUNT`, the stored problem is the row's bytes. No Palace code or output changes.
 
   - THE BUILD LIST'S 20th COLUMN `sample` (P10BC-R102, R104 (1)): one word a leg row of the device-cut
     builder's build list, read by the run harness (a model with a row not `-` keeps its full records

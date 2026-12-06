@@ -9,7 +9,9 @@ Check that the rules identification v2 applies do not change without its rule ve
 (ruling R19I-R43). The rules are named by the pinned Python sources the site tables
 SOURCE_DIR/models/identificationv2sites*.hpp are written from (their '//   <sha256> <file>.py'
 lines); SOURCE_DIR/models/identificationv2library.hpp lists, beside kRuleVersion, the
-sources of that version in the same form. The two sets are equal, or the pair (the version,
+sources of that version in the same form. THE VERSION IS TIED TO ITS RULES by the table
+VERSIONS below (ruling RV-R4): the sources listed beside kRuleVersion are the table's entry
+for that version, and the site tables' sources are the same set, or the pair (the version,
 the tables' sources) is a recorded exception below. Returns 0 when they agree, 1 otherwise.
 
 Options:
@@ -23,22 +25,19 @@ import re
 import sys
 
 # THE RECORDED EXCEPTIONS: a version read with sources it does not list, each by its ruling.
-# R19I-R43: round 19i's rules under "10a" until ONE later commit moves the version together
-# with the builders, the schema tool and the fixture stores (before any library is built
-# for use).
-EXCEPTIONS = {
-    (
-        "10a",
-        frozenset(
-            {
-                "6fba99814bf383fc4b82ec2a9568d33f34b9be5927b5f3244663c42fc8a247f9 classify_r10a_i.py",
-                "d899d4a5e0d8966b6c7a167a448a206738a00f019b19f2fe851b0d05f42a8a8d classify_r6_i.py",
-                "f54da016918be0191e5fd60fe63716d2dc3e75113d86303c57f744a6a93d1d49 provider_r16_i.py",
-                "6ef7425b6c9fb2bfadbd552d4e96a8ef8e0709a193cdfb62af5a4ea26b350b80 foldpin.py",
-                "3d563969ad720269f6eb2b6441b4c988e177e5d4bf742f493a2cf475f1ba615c plane_rule.py",
-            }
-        ),
-    ): "R19I-R43",
+# None since ruling RV-R1: the version "10a-19i" lists round 19i's sources (R19I-R43's
+# exception for "10a" is removed with the move).
+EXCEPTIONS = {}
+# THE RULES OF EACH VERSION (ruling RV-R4): a version moves with a row here, the sources
+# beside kRuleVersion and the site tables' together.
+VERSIONS = {
+    "10a-19i": frozenset((  # the statement 10a under round 19i's rules (decision 2564; RV-R1)
+        "6fba99814bf383fc4b82ec2a9568d33f34b9be5927b5f3244663c42fc8a247f9 classify_r10a_i.py",
+        "d899d4a5e0d8966b6c7a167a448a206738a00f019b19f2fe851b0d05f42a8a8d classify_r6_i.py",
+        "f54da016918be0191e5fd60fe63716d2dc3e75113d86303c57f744a6a93d1d49 provider_r16_i.py",
+        "6ef7425b6c9fb2bfadbd552d4e96a8ef8e0709a193cdfb62af5a4ea26b350b80 foldpin.py",
+        "3d563969ad720269f6eb2b6441b4c988e177e5d4bf742f493a2cf475f1ba615c plane_rule.py",
+    )),
 }
 SOURCE = re.compile(r"^//   ([0-9a-f]{64}) (\S+\.py)$", re.M)
 
@@ -64,6 +63,18 @@ def main(argv):
         print("check-identificationv2-ruleversion: no rule version or no rule sources found")
         return 1
     version = version.group(1)
+    own = VERSIONS.get(version)
+    if own is None:
+        print("check-identificationv2-ruleversion: the rule version %s has no row in VERSIONS" % version)
+        return 1
+    if listed != own:
+        print("check-identificationv2-ruleversion: the sources beside the rule version %s are not "
+              "its row in VERSIONS:" % version)
+        for line in sorted(listed - own):
+            print("  beside the version only: " + line)
+        for line in sorted(own - listed):
+            print("  in its row only: " + line)
+        return 1
     if tables == listed:
         print("rule version %s: the site tables' %d sources are its own" % (version, len(tables)))
         return 0

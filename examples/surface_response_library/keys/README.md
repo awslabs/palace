@@ -12,11 +12,15 @@ output changes with them. The tests are run by `scripts/check-identificationv2-b
 | `problem3d.py` | THE PREFLIGHT'S 3D PROBLEMS: the reader of their file form, the key digest, the tie key, a representative's problem file (the schema page's A) and plan row (B's rank and problem), a store's BUILT representatives as seeds |
 | `cover3d.py` | THE COVER at t - t / 8: the finder (necessary conditions only), the fold of exact duplicates, the decisions by `pairs.within3d`, the lazy greedy with the mode-count relation |
 | `plan3d.py` | THE 3D PLAN, one pass: the cover, every member's assignment by the matching rule at t, its reading, the files the builder reads |
+| `poolpreflight.py` | THE POOLED PREFLIGHT of several chips (P10BC-R146, R147): `--set LABEL DIR` a chip, the sets in label order, owners and sheets moved by offsets, the rule fields compared, `POOL.json` naming the sources; one plan of both chips |
 
 ## The plan
 
     python -m keys.plan3d --preflight DIR [--store STORE/process-library.json --recipe-version V]
-        --out NEW_DIR [--nproc N]
+        --out NEW_DIR [--nproc N] [--entry-version 1|2]
+
+(`--entry-version`: default `devcut.recipe.ENTRY_VERSION`, 2; P10BC-R142.) A plan of several chips:
+`python -m keys.poolpreflight --set chip1 DIR1 --set chip2 DIR2 --out POOLED`, then `--preflight POOLED`.
 
 DIR holds the preflight's three files:
 

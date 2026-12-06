@@ -173,6 +173,39 @@ def cell_keyed(level_legs, entry_version):
     return [max(level_legs, key=lambda leg: recipe.LEVELS.get(leg[1], 1.0))[0]]   # the largest divisor of r: the finest
 
 
+def plan_row_of(problem):
+    """THE PLAN ROW of a problem file of a plan directory (keys.plan3d.write: PLAN/problems/<key>.problem.json beside
+    PLAN/build-list.tsv, whose one row naming this problem names its plan_row, as the run harness finds it), or None for a
+    problem not in a plan directory (a test's, a lane's: no build-list.tsv with the columns problem and plan_row there)."""
+    d = os.path.dirname(os.path.dirname(os.path.abspath(problem)))
+    lst = os.path.join(d, "build-list.tsv")
+    if not os.path.isfile(lst):
+        return None
+    with open(lst) as f:
+        lines = [x.rstrip("\n").split("\t") for x in f if x.strip()]
+    if not lines or not {"problem", "plan_row"} <= set(lines[0]):
+        return None
+    want = os.path.realpath(problem)
+    hit = [r for r in (dict(zip(lines[0], x)) for x in lines[1:]) if os.path.realpath(os.path.join(d, r["problem"])) == want]
+    if len(hit) != 1:
+        raise StepRefused("PLAN-ROW: %d rows of %s name the problem %s (one expected)" % (len(hit), lst, problem))
+    return entry.load(os.path.join(d, hit[0]["plan_row"]))
+
+
+def entry_version_for(a):
+    """THE ENTRY VERSION CONFIGURED (P10BC-R150; the plan owns the fact): the plan row's when the problem's plan directory
+    gives one (a version-2 row's problem holds the K record's box, keys.problem3d.problem_record), else --entry-version,
+    else the recipe's. An option the row contradicts is refused here, before any leg: K-BOX (2 asked of a version-1 row:
+    the entry step's own word) or ENTRY-VERSION (1 asked of a version-2 row: the entry step refuses it FIELD-EXTRA)."""
+    p = (plan_row_of(a.problem) or {}).get("problem")
+    listed = (2 if set(entry.entrycheck.PROBLEM_BOX) <= set(p) else 1) if isinstance(p, dict) else None
+    if listed is not None and a.entry_version not in (None, listed):
+        raise StepRefused(("K-BOX: the plan row's problem holds no K record's box: a version-2 configure reads a plan made "
+                           "with --entry-version 2" if a.entry_version == 2 else "ENTRY-VERSION: the plan row is a "
+                           "version-2 row (the K record's box): a version-1 entry refuses it FIELD-EXTRA") + " (%s)" % a.problem)
+    return listed or a.entry_version or recipe.ENTRY_VERSION
+
+
 def step_configure(a):
     """DRIVE (step 8, its first half): the drive set on the passing r mesh (devcut.drive) and the Palace configuration of
     every leg built (the r leg and each passing level), with the paths the run reads: the meshes in RUN_MESH_DIR, the
@@ -185,7 +218,9 @@ def step_configure(a):
         raise StepRefused("CHECK-SAMPLE-MESH: %s: the first build's meshes differ" % mdir)
     refuse_existing(os.path.join(mdir, "drive"), "a drive set")
     P, tag = read_problem(a.problem, a.test), b["base"]["final_tag"]
-    cplan = count_check_planned(a, mdir)                # P10BC-R87: read (and refused) before anything is written
+    version = entry_version_for(a)                     # P10BC-R150: refused here, before any leg, not at the entry
+    solver = a.solver or recipe.LINEAR_SOLVER_3D       # P10BC-R146 (4): a property of the build; the plan reads it
+    cplan = count_check_planned(a, mdir, solver)        # P10BC-R87: read (and refused) before anything is written
     try:
         dr = drive.make(mdir, tag, P)
     except drive.Refused as r:
@@ -195,7 +230,7 @@ def step_configure(a):
     legs = [("thick-r", tag)] + [(LEG_OF_LEVEL[L["tag"]], L["tag"]) for L in b["levels"] if (L.get("gates") or {}).get("pass")]
     cs = b.get("check_sample")                           # P10BC-R104 (3): a sampled model's second build (step mesh)
     stored = [x for x in legs if not (cs and x[0] == buildlist.THIRD_LEVEL_LEG)]   # its third level a check, no stored level
-    cell_legs = cell_keyed(stored, a.entry_version)      # page 7e's F8: the corner-level legs that carry the cut-cell key
+    cell_legs = cell_keyed(stored, version)              # page 7e's F8: the corner-level legs that carry the cut-cell key
     if b.get("gap_check"):                              # NL-R13: a BUILT model of the class has passed it (build.cause)
         legs.append((GAP_CHECK_LEG, b["gap_check"]["tag"]))
     if cs:                                              # the element-order legs on level r's mesh, drive set and traces
@@ -212,7 +247,7 @@ def step_configure(a):
            "ownership": os.path.join(rd, "lib", "ownership.csv")}
     try:
         configure.write_legs(mdir, dr, legs, run, os.path.join(mdir, "lib"), P["R"], *owned_sub_slots(mdir, P),
-                             cell_legs=cell_legs)
+                             cell_legs=cell_legs, solver=solver)
     except configure.ConfigRefused as r:   # OWNERSHIP (P10BC-R57, R67): NOT-BUILT by name, its record stored 0 / 0 (SCH-R46)
         return "CONFIGURE", "NUMBER", mdir, str(r) if r.sub == "OWNERSHIP" else "MESH-GATE:configure:%s" % r.sub
     return "CONFIGURE", "OK", mdir, "K=%d %s legs=%s" % (dr["K"], dr["K_cause"], ",".join(leg[0] for leg in legs))
@@ -240,7 +275,7 @@ def step_plan(a):
         raise StepRefused(str(x))
     parent = "3d/%s/%s/%s/%s" % (pe["key"], rv, entry.profile_stamp(pe["profile"]), a.form)
     table = node_table(a)
-    rows = buildlist.model_rows(a.model, a.prefix, os.path.abspath(a.problem), parent, a.supersedes, table)
+    rows = buildlist.model_rows(a.model, a.prefix, os.path.abspath(a.problem), parent, a.supersedes, table, a.solver)
     rows = gap_sampled(a, rows)
     rows, cs = check_sampled(a, rows)                    # P10BC-R104 (3): the check sample's legs (SIZE dropped) and record
     checks = (GAP_CHECK_LEG, buildlist.COUNT_CHECK_LEG) + tuple(buildlist.ORDER_LEGS) + (
@@ -253,14 +288,18 @@ def step_plan(a):
     return "PLAN", "OK", a.model, "legs=%d entry=%s" % (len(rows), parent)
 
 
-def count_check_planned(a, mdir):
+def count_check_planned(a, mdir, solver="MUMPS"):
     """P10BC-R87 (b), (c): this model's row of the chip's count check sample (--count-sample, step countsample), recorded in
     MODEL_DIR/entry.COUNT_CHECK_PLAN (the entry writer reads its cause: NOT SAMPLED, SIZE, or DRIVE:<sub> where the drive set
     at twice the count is refused); returns the row where its leg is to be made, else None. No sample: no count check, no
-    record. A model the sample does not hold exactly once: refused."""
+    record. A model the sample does not hold exactly once, or a sample made for another SOLVER than this configure's
+    (its 'solver'; none: MUMPS's, P10BC-R146 (4)): refused, before the record."""
     if not a.count_sample:
         return None
     s = entry.load(a.count_sample)
+    if s.get("solver", "MUMPS") != solver:
+        raise StepRefused("SOLVER: the count sample %s was made for %s, this configure builds %s (--solver)"
+                          % (a.count_sample, s.get("solver", "MUMPS"), solver))
     me = [m for m in s["models"] if m["model"] == os.path.abspath(mdir)]
     if len(me) != 1:
         raise StepRefused("COUNT-SAMPLE: %s holds this model %d times, not once" % (a.count_sample, len(me)))
@@ -441,7 +480,12 @@ def step_countsample(a):
     cause where its count check leg is not made (NOT SAMPLED; SIZE: sampled, but the leg does not fit one node by
     buildlist.COUNT_CHECK_ROW); the configure step's --count-sample reads it. Prints how many sampled models SIZE drops."""
     refuse_existing(a.out, "a count sample")
-    table, rows = node_table(a), []
+    solver = a.solver or recipe.LINEAR_SOLVER_3D        # P10BC-R146 (4): the solver the chip's legs will be configured for
+    given, rows = node_table(a), []
+    if given is not None and given.get("solver", "MUMPS") != solver:   # a file without the word: MUMPS's (node_table)
+        raise StepRefused("SOLVER-TABLE: the node table given is %s's, the sample is for %s" % (given.get("solver", "MUMPS"),
+                                                                                             solver))
+    table = given or buildlist.NODE_TABLES[solver]
     for m in a.models:
         b = entry.load(os.path.join(m, "build.json"))
         if not b["built"]:
@@ -457,7 +501,7 @@ def step_countsample(a):
         r["cause"] = entry.NOT_SAMPLED if not r["sampled"] else None if buildlist.count_check_fits(
             r["unknowns"], table) else entry.COUNT_CHECK_SIZE
     records.write_json(a.out, {"rule": buildlist.COUNT_SAMPLE_RULE, "every": buildlist.COUNT_SAMPLE_EVERY,
-                               "row": buildlist.COUNT_CHECK_ROW, "models": rows})
+                               "row": buildlist.COUNT_CHECK_ROW, "models": rows, "solver": solver})
     size = sum(r["cause"] == entry.COUNT_CHECK_SIZE for r in rows)
     return "COUNTSAMPLE", "OK", "-", "built=%d sampled=%d dropped-SIZE=%d of models=%d" % (
         len(rows), len(pick), size, len(a.models))
@@ -510,8 +554,13 @@ def parser():
     sub.choices["mesh"].add_argument("--first", default=None, type=os.path.abspath, help="with --check-sample: its first build")
     sub.choices["configure"].add_argument("--run-dir", default=None, help="where the run reads traces/ and lib/")
     sub.choices["configure"].add_argument("--run-mesh-dir", default=None, help="where the run reads the thick meshes")
-    sub.choices["configure"].add_argument("--entry-version", type=int, choices=(1, 2), default=recipe.ENTRY_VERSION,
-                                          help="2: the corner-level legs carry the cut-cell key (page 7e's F8)")
+    sub.choices["configure"].add_argument("--entry-version", type=int, choices=(1, 2), default=None,
+                                          help="2: the corner-level legs carry the cut-cell key (page 7e's F8); default: the "
+                                               "plan row's version, else devcut.recipe.ENTRY_VERSION (P10BC-R142, R150)")
+    for name in ("configure", "plan"):   # P10BC-R146 (4): the legs' linear solver, a property of the build
+        sub.choices[name].add_argument("--solver", choices=recipe.LINEAR_SOLVERS_3D, default=None,
+                                       help="configure: the legs' solver (default devcut.recipe.LINEAR_SOLVER_3D); plan: a "
+                                            "check of the legs' (a difference: SOLVER)")
     sub.choices["plan"].add_argument("--form", default="NONE", help="the limit form (one level: NONE)")
     sub.choices["plan"].add_argument("--supersedes", default=None)
     sub.choices["plan"].add_argument("--node-table", default=None, type=os.path.abspath,
@@ -533,6 +582,8 @@ def parser():
     c.add_argument("models", nargs="+", type=os.path.abspath)
     c.add_argument("--out", required=True, type=os.path.abspath)
     c.add_argument("--node-table", default=None, type=os.path.abspath, help="as the plan step's (the node and its share)")
+    c.add_argument("--solver", choices=recipe.LINEAR_SOLVERS_3D, default=None,
+                   help="the solver the legs will be configured for (default the recipe's; recorded; configure refuses another)")
     sub.choices["configure"].add_argument("--count-sample", default=None, type=os.path.abspath,
                                           help="the chip's count check sample (step countsample; default: no count check)")
     s = sub.add_parser("checksample", help="the rebuild's check sample of 3D models, both chips pooled (P10BC-R104 (3))")

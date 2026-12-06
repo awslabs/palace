@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """The store of a 2D section build: one BUILD of the library written as the shared schema
-page rules it (v1/lanes/idv2-schema/SCHEMA.md, the page of record at draft 7e, installed
-2026-12-04 after 7c3 (decision 2514 / SCH-R50), sha256 177a7064ef9811168c2530a58856af941214a614ee67a9b0fa49641b5a0185b5; its
+page rules it (v1/lanes/idv2-schema/SCHEMA.md, the page of record at draft 7f = 7e with the
+rule version 10a-19i (ruling RV-R2), sha256 1a66a769baff782d00dcf16645ed09d6b9f909a3b549e58900e23a8d1fe950dd; its
 F4 as ruling SCH-R49 makes it: the check drives' lift weights 0 or 1; page sections cited).
 
 A build is the directory sections/<sha>/<recipe version>/<profile stamp>/<limit
@@ -54,6 +54,7 @@ from limit import forms as LF
 from limit import stamps as LS
 from devcut import cellread
 from devcut import recipe as DR
+from devcut.entry import RULE_VERSION   # RV-R2 (b): the builders' one rule version
 from devcut.recipe import MODE_COUNT, MODE_COUNT_CAUSE   # P10BC-R85 (3): the one count and its one cause
 
 from . import build as B
@@ -63,8 +64,7 @@ from . import mesh2d as MH
 from . import smp as S
 from . import stations as STN
 
-PAGE_SHA256 = "177a7064ef9811168c2530a58856af941214a614ee67a9b0fa49641b5a0185b5"  # 7e
-ENTRY_VERSION = 1
+PAGE_SHA256 = "1a66a769baff782d00dcf16645ed09d6b9f909a3b549e58900e23a8d1fe950dd"  # 7f
 RECIPE_VERSION = "p10a-2.1.0"  # F6: moves with F4 (the check drives, QC, QX and C); 2.1.0: the one mode count (P10BC-R85 (3))
 RECIPE_VERSION_V2 = "p10a-2.2.0"  # I1: a version-2 section (2.1.0 + the thick legs' CellMatrix key and F8's arrays)
 TYPES = ("SA", "MS", "MA")
@@ -815,11 +815,22 @@ def write_build(store, work, library, rank, station=None, box=None):
     K-RECORD or SHEET-SIDE); box: an entry built for a box (I4), which this builder does not
     build (BOX). Returns (the exit line 'ENTRY <word> <name> <npz sha256 or ->', the index
     row or None): STORED, NOT-BUILT (stored, X1), REFUSED-EXISTS, REFUSED-INPUT (the
-    .partial removed; a NOT-RUN record, Palace not run: LAUNCH, B3, is refused first)."""
+    .partial removed; a NOT-RUN record, Palace not run: LAUNCH, B3, is refused first; a
+    library or a store's index of another rule version: RULE-VERSION, RV-R2 (b), RV-R4)."""
     if box is not None:  # P10AE-R32 (3): a named gap of v1, nothing stored
         return "ENTRY REFUSED-INPUT - - (BOX: no section built for a box: P10AE-R32)", None
     if isinstance(rank, bool) or not isinstance(rank, (int, np.integer)):
         return "ENTRY REFUSED-INPUT - - (RANK: rank %r is no integer)" % (rank,), None
+    if library.rule_version != RULE_VERSION:  # RV-R4: the stamp is the builders', never the caller's
+        why = "the library's %r is not the builders' %r" % (library.rule_version, RULE_VERSION)
+        return "ENTRY REFUSED-INPUT - - (RULE-VERSION: %s)" % why, None
+    index = os.path.join(store, "process-library.json")
+    if os.path.isfile(index):  # RV-R2 (b): a store's index of another rule version is refused by name
+        with open(index) as f:
+            got = json.load(f).get("RuleVersion")
+        if got != RULE_VERSION:
+            why = "the store's index %s: RuleVersion %r is not the builders' %r" % (index, got, RULE_VERSION)
+            return "ENTRY REFUSED-INPUT - - (RULE-VERSION: %s)" % why, None
     with open(os.path.join(work, "build-record.json")) as f:
         rec = json.load(f)
     if rec.get("status") == B.NOT_RUN:  # B3: Palace did not run (LAUNCH): never stored, made again

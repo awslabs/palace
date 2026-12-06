@@ -882,7 +882,7 @@ TEST_CASE(
     "and one unit in the last place apart (page 7e)",
     "[identificationv2][lookup][Serial]")
 {
-  // test/identificationv2/p6store/make_store.py's page-7e store (tools/schema2.py r12): its
+  // test/identificationv2/p6store/make_store.py's page-7e store (tools/schema2-r13.py): its
   // one BUILT build, version 2, has two readings (the build frame and its mirror in y) with
   // the same arrays, so all four pairs match, and its K record's box [-2, 2] x [-1, 3] um
   // in the frame of problem.frames, READ FROM THE FILE (ruling P6-R67), not planted.

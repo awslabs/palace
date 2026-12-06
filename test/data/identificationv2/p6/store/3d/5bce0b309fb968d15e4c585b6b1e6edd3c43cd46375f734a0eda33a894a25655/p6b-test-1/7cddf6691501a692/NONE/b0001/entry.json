@@ -101,7 +101,7 @@
    "SidewallAngle": 90.0,
    "TopRoundingRadius": 0.0
   },
-  "rule_version": "10a",
+  "rule_version": "10a-19i",
   "substrate_permittivity": 11.45,
   "t_R": 0.02
  },
