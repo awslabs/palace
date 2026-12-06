@@ -905,3 +905,50 @@ TEST_CASE("IdentificationV2 owner cells: QUAD-BILINEAR tells a trapezoid from a 
     CHECK(elements[0].bilinear == trapezoid);
   }
 }
+
+TEST_CASE("IdentificationV2 owner cells: the split stage's side words read as raw "
+          "(P5-R41, R42)",
+          "[identificationv2][Serial]")
+{
+  // OwnerList.flags bits 5 OFF_PLANE (32) and 6 METAL_SIDE_UNDECIDED (64): P4's reader
+  // takes each as raw as a whole (its raw bit 3, kRawSide beside it; bits 3-4 as before);
+  // the owners stay in the partition and their cells are booked RAW-STATION-CHECK, counted
+  // apart (raw_side) on the line and in the JSON.
+  HandList h;
+  h.Chain(false, {{0, 0, 0}, {1, 0, 0}, {2, 0, 0}, {3, 0, 0}}, {0.0, 1.0, 2.0, 3.0});
+  h.Add(3, split::kOwnerOffPlane, {{0, 0.0, 1.0}});
+  h.Add(2, split::kOwnerMetalSideUndecided, {{0, 1.0, 2.0}});
+  h.Add(3, split::kOwnerStationCheck | split::kOwnerOpenFace, {{0, 2.0, 3.0}});
+  const auto in = OwnerCellsRootInputOf(h.c, h.chains, h.list, 0.5, 1e-9);
+  REQUIRE(in.owners.size() == 3);
+  constexpr std::uint8_t side = split::kOwnerStationCheck | kRawSide;
+  CHECK(in.raw == std::vector<std::uint8_t>{side, side, 24});
+  // the ledger: HandRoot's two owners raw by a side word, against the clean run
+  const auto in_clean = HandRoot();
+  auto in_side = HandRoot();
+  in_side.raw = {side, side};
+  const auto g_clean = BroadcastOwnerGeometry(MPI_COMM_SELF, &in_clean, 1.0);
+  const auto g_side = BroadcastOwnerGeometry(MPI_COMM_SELF, &in_side, 1.0);
+  REQUIRE(g_side.stop.ok);
+  const auto entries = HandEntries();
+  const auto elements = HandElements();
+  const auto rules = MfemPieceRules(2);
+  const auto clean = RunOwnerCells(MPI_COMM_SELF, entries, elements, g_clean, rules, {},
+                                   nullptr, &in_clean);
+  const auto raw =
+      RunOwnerCells(MPI_COMM_SELF, entries, elements, g_side, rules, {}, nullptr, &in_side);
+  REQUIRE(raw.stop.ok);
+  CHECK(raw.counts.owners == 2);
+  CHECK(raw.counts.raw_station_check == 2);
+  CHECK(raw.counts.raw_side == 2);
+  CHECK(clean.counts.raw_side == 0);
+  const std::int32_t t1 = 0, t2 = 1;
+  for (std::int32_t slot = 0; slot < 6; slot++)
+  {
+    CAPTURE(slot);
+    CHECK(raw.ledger.Area(slot, t1) == 0.0);
+    CHECK(raw.ledger.Area(slot, t2) == 0.0);
+    CHECK(std::abs(raw.ledger.Area(slot, kLabelRawStationCheck) -
+                   clean.ledger.Area(slot, t1) - clean.ledger.Area(slot, t2)) <= 1e-14);
+  }
+}

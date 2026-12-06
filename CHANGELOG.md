@@ -715,6 +715,24 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     identification's resolution (a claim no longer than that by the span holding its
     midpoint); a window that only touches a claim at a loop's start no longer holds it, so
     a flagged claim there leaves no neighbour raw. The reason of every owner is unchanged.
+  - IDENTIFICATION v2, PACKAGE P5, THE CUT HOLDS THE METAL ON ITS LEFT (rulings P5-R38,
+    R40; switch on only): the split stage reads the statement's metal side of each chain;
+    the cut of a chain read with the metal on its right takes its pieces and its served
+    polylines end to start, so every cut problem holds the metal on the left whatever the
+    walk (counted on the stage's line and in `split.json`: 0 where the walk already holds
+    it). P4's owner cells read P5's list in its own unit, the kept arclength, and no longer
+    the reading arclength (its count CHAIN-END-ULP reads 0).
+  - IDENTIFICATION v2, PACKAGE P5, THE PLAN SIDE DECIDED BY THE PIECES (rulings P5-R41,
+    R42; switch on only; amends the entry above): the split stage no longer takes the
+    statement's flag as the cut's side; a chain in a plane z = const is metal-left or
+    metal-right only when every raw piece that decides agrees; a chain with pieces of both
+    sides or none that decides is UNDECIDED and its owners are raw by the word
+    METAL-SIDE-UNDECIDED; a chain off the z planes has no 3D problem: its windows and corner
+    members are raw by the word OFF-PLANE. A cut that would gather a piece of an undecided
+    chain, or whose plan region holds off-plane metal, is not formed and its owner is raw by
+    that word. Both words are `OwnerList.flags` bits 5 and 6, counted with their length on
+    the stage's line and in `split.json`; P4 reads them as raw (booked RAW-STATION-CHECK,
+    counted apart on its line).
   - IDENTIFICATION v2, PACKAGE P4 (the owner of a point and the integration over owner
     cells; in progress; decision 2516; design note version 7, rulings P4-R1..R32): THE ARRAY
     CORE (`palace/models/identificationv2ownercells.hpp` / `.cpp`, standard C++ only,
@@ -2348,6 +2366,16 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     per-rank receive counts of the candidate exchange and the most-loaded ranks' routing
     boxes (log only); `PALACE_RESPONSE_EXCHANGE_BLOCK_QUERIES` is a test-only override of
     the round size (lane fix-response-memory round 3; decision 1501; results bitwise).
+
+  - A SECTION LEG OF THE SURFACE-RESPONSE LIBRARY BUILDS IN LESS THAN HALF THE TIME, every
+    stored array and response table unchanged (ruling SL-R1): the sections builder
+    (`sections2d.config2d`) writes `"SaveLocalEdgeEnergy": false` in each Dielectric entry of
+    its legs, as the 3D builder (`devcut.configure`) already did. Palace's default (true)
+    measured the per-segment local edge energies of `surface-Q-edge-local.csv` once a source
+    on the volume near the edges: 85 % of a section leg's post-processing on four sections
+    (4 ranks), for a table the builder did not keep. The leg writes every other file as
+    before; its configuration record gains the key; the recipe stamp stays `p10a-2.2.0`.
+    No Palace code or output changes.
 
   - Added a STRUMPACK patch for
     [pghysels/STRUMPACK#173](https://github.com/pghysels/STRUMPACK/pull/173), selective
