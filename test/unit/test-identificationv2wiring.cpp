@@ -15,6 +15,7 @@
 #include <limits>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
@@ -23,6 +24,7 @@
 #include "models/identificationv2split.hpp"
 #include "models/identificationv2splitstage.hpp"
 #include "models/identificationv2wiring.hpp"
+#include "utils/communication.hpp"
 #include "utils/npyarray.hpp"
 
 using namespace palace;
@@ -212,6 +214,26 @@ TEST_CASE(
   CHECK(h.owners[1].sheet == "layer 0 z 0 um");
   CHECK(h.owners[2].tier == split::kTierRawTruncCond);
   CHECK_NOTHROW(CheckLedger(h, p.split.owners.list.tier));
+  // Each RAW fate of a row is counted under its own word, and under no other (review
+  // MINOR-4).
+  for (const auto &[fate, word] :
+       {std::pair{static_cast<std::int8_t>(OwnerOutcome::kStationCheck),
+                  NotHanded::kStationCheck},
+        std::pair{static_cast<std::int8_t>(OwnerOutcome::kLoopKind), NotHanded::kLoopKind},
+        std::pair{static_cast<std::int8_t>(OwnerOutcome::kDegenerateS),
+                  NotHanded::kDegenerateS},
+        std::pair{static_cast<std::int8_t>(OwnerOutcome::kDomain), NotHanded::kDomain},
+        std::pair{kFateNoSubCluster, NotHanded::kNoSubCluster}})
+  {
+    Planted q = p;
+    q.preflight.owner_fate[2] = fate;
+    const HandedOwners g =
+        HandedOwnersOf(q.split_input, q.split, q.preflight, q.claims, q.chains);
+    for (std::size_t c = 0; c < static_cast<std::size_t>(NotHanded::kContent); c++)
+    {
+      CHECK(g.not_handed[c] == (c == static_cast<std::size_t>(word) ? 1 : 0));
+    }
+  }
   // The ledger refuses a row order broken or a count that does not close.
   HandedOwners bad = h;
   std::swap(bad.owner_row[0], bad.owner_row[1]);
@@ -285,4 +307,17 @@ TEST_CASE("IdentificationV2 wiring THE KEPT CHAINS, THE METAL FUNCTION on a1's s
   CHECK((cand.shape == std::vector<std::size_t>{3} &&
          poly.shape == std::vector<std::size_t>{5}));
   CHECK(npy::ParseNpy(files.at("owner_row.npy")).shape == std::vector<std::size_t>{1});
+}
+
+TEST_CASE(
+    "IdentificationV2 wiring THE OWNER ROWS handed on, on every rank: the root's, bit "
+    "for bit, whatever another rank held (review MINOR-7)",
+    "[identificationv2][Serial][Parallel]")
+{
+  const std::vector<std::int64_t> root_rows = {3, 5, 9, std::int64_t(1) << 40};
+  const bool root = Mpi::Root(MPI_COMM_WORLD);
+  CHECK(BroadcastOwnerRows(MPI_COMM_WORLD,
+                           root ? root_rows : std::vector<std::int64_t>{7}) == root_rows);
+  CHECK(BroadcastOwnerRows(MPI_COMM_WORLD, root ? std::vector<std::int64_t>{} : root_rows)
+            .empty());
 }

@@ -492,6 +492,8 @@ void RouteIdentification(
   // PACKAGE P3 (design note 12; ruling P3-R24 (C)): on the root, after P2's statement, the
   // provider map of every chain read, its files with P1's and P2's once it has completed.
   std::string table_stop;
+  // Package P6's stop, kept apart: P4's every-rank stage runs before it is told.
+  std::string p6_stop;
   std::string preflight_lines;  // package P6's line, printed after P4's
   std::map<std::string, std::string> station_files;  // package P3b's, for 'stations/'
   PreflightWrite preflight;                          // package P6's (commit a2)
@@ -545,16 +547,17 @@ void RouteIdentification(
     // files and the station record written below, its line beside the others.
     if (table_stop.empty())
     {
-      table_stop = PreflightAtSeam(iodata, request.preflight_only, process, radius.R_um,
-                                   stage, statement, *device, extent_um, split_input, split,
-                                   files, station_files, preflight, preflight_lines);
+      p6_stop = PreflightAtSeam(iodata, request.preflight_only, process, radius.R_um, stage,
+                                statement, *device, extent_um, split_input, split, files,
+                                station_files, preflight, preflight_lines);
     }
     // PACKAGE P6, commits a4 (1), (2) (rulings P6-R102, R103): a Version-4 library's owners
     // and stations for the lookup, formed from P5's and a2's results before they are
     // released.
-    if (version4 && table_stop.empty() && preflight.stage.refusal.empty())
+    if (version4 && table_stop.empty() && p6_stop.empty() &&
+        preflight.stage.refusal.empty())
     {
-      table_stop = StageStopText(
+      p6_stop = StageStopText(
           "the wiring (package P6)",
           [&]()
           {
@@ -581,7 +584,10 @@ void RouteIdentification(
       owners::OwnerCellsStage(comm, iodata, request.target_interfaces, mesh,
                               table_stop.empty(), cells_input, files, cells_lines);
   Mpi::Print(comm, "{}", cells_lines);
-  table_stop = table_stop.empty() ? cells_stop : table_stop;
+  // The first stop of P1-P5, P4 and P6, in that order (a P6 stop is told after P4's stage).
+  table_stop = !table_stop.empty()   ? table_stop
+               : !cells_stop.empty() ? cells_stop
+                                     : p6_stop;
   // P6 after P4 (ruling P6-R109; neither reads the other): its line follows P4's, and a P4
   // stop leaves no P6 file. P6's root data is formed above, from P3b's result the root
   // releases before P4's stage.
@@ -627,10 +633,11 @@ void RouteIdentification(
   }
   StopOnRootText(comm, table_stop);
   // PACKAGE P6, commit a4 (1): the lookup and the hand-over on every rank, once the earlier
-  // stop has been told (ruling P6-R101 Q1).
+  // stop has been told (ruling P6-R101 Q1); what it hands on (the answers and their owner
+  // rows, on every rank) is applied by package P7: nothing is applied here.
   if (version4 != nullptr)
   {
-    WireLookup(comm, request, *version4, wiring.get(), dir);
+    static_cast<void>(WireLookup(comm, request, *version4, wiring.get(), dir));
   }
 }
 

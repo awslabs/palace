@@ -695,7 +695,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     after the mesh of the dielectrics at the corrected metal against the library's
     SubstratePermittivity (a foreign dielectric stops the run) runs on this route too, with
     the index's fields, before the identification, a PreflightOnly run included (ruling
-    P6-R113).
+    P6-R113). The answers and their owner rows are on every rank after the hand-over; a
+    stop of the preflight or the wiring is told after package P4's stage, which it no
+    longer skips.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the

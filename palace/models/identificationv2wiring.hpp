@@ -213,10 +213,22 @@ WiringRoot WiringRootOf(const EdgeClassification &classification, const ChainSet
 // root's work reaches every rank as one named stop); the hand-over's dump
 // (HandOverDumpFiles and WiringDumpFiles) into dir / "handover" by the root; the wiring's
 // line. A full run then stops by name on every rank (kVersion4NotAppliedStop); a
-// PreflightOnly run returns. root: the root's WiringRoot (nullptr elsewhere, or where the
-// preflight formed nothing).
-void WireLookup(MPI_Comm comm, const ResponseCorrection &request, const Version4Run &v4,
-                const WiringRoot *root, const std::filesystem::path &dir);
+// PreflightOnly run returns what is handed on, on every rank alike (review MINOR-7): the
+// hand-over as broadcast and its owners' OwnerList rows (the root's
+// HandedOwners::owner_row, broadcast; std::logic_error on every rank where their count is
+// not the hand-over's owners'). root: the root's WiringRoot (nullptr elsewhere, or where
+// the preflight formed nothing).
+struct WiredLookup
+{
+  HandOver handover;
+  std::vector<std::int64_t> owner_row;
+};
+WiredLookup WireLookup(MPI_Comm comm, const ResponseCorrection &request,
+                       const Version4Run &v4, const WiringRoot *root,
+                       const std::filesystem::path &dir);
+
+// The root's owner rows on every rank, their count first (collective; bit for bit).
+std::vector<std::int64_t> BroadcastOwnerRows(MPI_Comm comm, std::vector<std::int64_t> rows);
 
 // THE STOP OF A FULL RUN ON A VERSION-4 LIBRARY (P6-R101 Q1): after the dump, on every
 // rank.

@@ -185,9 +185,9 @@ std::int32_t LayerAt(const std::vector<double> &layer_z, double z)
 
 }  // namespace
 
-// The device side of a formed problem in um: S (the owned stretch), the kept pieces' A
-// then B (ProblemOf's own rows: KeptPieces), the weight (S's length in integer pm, at least
-// 1: a count formed in double and tested against its type).
+// The device side of a formed problem in um: S (the cut's stretch, x to_um), the kept
+// pieces' A then B (ProblemOf's own rows: KeptPieces), z0 and zf; the weight and the owned
+// stretch are the owner's (RunPreflightStage).
 void PreflightDeviceSide(const split::CutProblem &cp, double R, PreflightProblem &p)
 {
   const double k = cp.to_um;

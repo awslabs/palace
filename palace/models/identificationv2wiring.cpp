@@ -593,15 +593,26 @@ WiringRoot WiringRootOf(const EdgeClassification &classification, const ChainSet
   return w;
 }
 
-void WireLookup(MPI_Comm comm, const ResponseCorrection &request, const Version4Run &v4,
-                const WiringRoot *root, const std::filesystem::path &dir)
+std::vector<std::int64_t> BroadcastOwnerRows(MPI_Comm comm, std::vector<std::int64_t> rows)
+{
+  auto n = static_cast<std::int64_t>(rows.size());
+  Mpi::Broadcast(1, &n, 0, comm);
+  rows.resize(static_cast<std::size_t>(n));
+  Mpi::BroadcastLarge(n, rows.data(), 0, comm);
+  return rows;
+}
+
+WiredLookup WireLookup(MPI_Comm comm, const ResponseCorrection &request,
+                       const Version4Run &v4, const WiringRoot *root,
+                       const std::filesystem::path &dir)
 {
   const auto started = std::chrono::steady_clock::now();
   const HandedOwners none;
   const HandedOwners &handed = root ? root->handed : none;
   const HandedStations no_stations;
   const HandedStations &stations = root ? root->stations : no_stations;
-  const HandOver h = BroadcastHandOver(
+  WiredLookup out;
+  out.handover = BroadcastHandOver(
       comm,
       [&]() -> HandOver
       {
@@ -638,6 +649,12 @@ void WireLookup(MPI_Comm comm, const ResponseCorrection &request, const Version4
                          stations.stations, chains);
       },
       ReadHandOverPolicy(request, request.preflight_only));
+  const HandOver &h = out.handover;
+  out.owner_row = BroadcastOwnerRows(comm, handed.owner_row);
+  if (out.owner_row.size() != h.owners.size())
+  {
+    throw std::logic_error("the wiring: the owners' rows are not one a hand-over owner");
+  }
   auto files = HandOverDumpFiles(h);
   EnsureDirectory(dir / "handover", comm);
   if (Mpi::Root(comm))
@@ -649,6 +666,7 @@ void WireLookup(MPI_Comm comm, const ResponseCorrection &request, const Version4
     Mpi::Print(comm, "{}", WiringLine(handed, stations, h, files.size(), seconds));
   }
   MFEM_VERIFY(request.preflight_only, kVersion4NotAppliedStop);
+  return out;
 }
 
 }  // namespace palace::identv2

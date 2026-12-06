@@ -1,6 +1,7 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+#include <algorithm>
 #include <bit>
 #include <cmath>
 #include <cstdint>
@@ -278,6 +279,12 @@ TEST_CASE("IdentificationV2 preflight THE OWNED LENGTH AND STRETCH: one function
   REQUIRE(p.S_um.size() == 1);
   CHECK(p.S_um[0].size() == 4);
   CHECK((p.z0_um == 2.0 && std::isnan(p.zf_um) && p.ab_um.empty()));
+  // Two pieces, the first of 5e-10 R (not kept: KeptPieces' 1e-9 R): the kept one's A, B
+  // in um.
+  cp.A = {{1.0, 1.0}, {2.0, 2.0}};
+  cp.B = {{1.0 + 5e-10, 1.0}, {3.0, 2.0}};
+  PreflightDeviceSide(cp, 1.0, p = PreflightProblem{});
+  CHECK(p.ab_um == std::vector<std::array<double, 4>>{{2e3, 2e3, 3e3, 2e3}});
   // Beyond an int64 of pm: a named error, never a wrapped count.
   list.span_xi1[0] = 5e12;
   CHECK_THROWS_AS(OwnedLengthPm(list, 0, L, 1.0), std::logic_error);
@@ -549,6 +556,13 @@ TEST_CASE_METHOD(
   {
     CHECK(!std::filesystem::exists(temp_dir / "full" / "identification-v2-preflight"));
     CHECK(std::filesystem::is_directory(OnePassOf(temp_dir / "full") / "station-record"));
+    // P4's every-rank stage ran in both runs, the stop told after it (review MINOR-1).
+    for (const char *run : {"only", "full"})
+    {
+      INFO(run);
+      CHECK(std::filesystem::is_regular_file(OnePassOf(temp_dir / run) /
+                                             "OwnerCells.entry.npy"));
+    }
   }
 }
 
@@ -623,4 +637,50 @@ TEST_CASE_METHOD(
       store / "no-such-store", std::array<double, 5>{0.2, 0.05, 90.0, 0.0, 0.0}, "late");
   CHECK(!late.empty());
   CHECK(late.find("package P6") != std::string::npos);
+}
+
+TEST_CASE_METHOD(
+    palace::test::PerRankTempDir,
+    "IdentificationV2 preflight THE LATER PASSES of one output: a pass equal to the first "
+    "by digest writes nothing; one whose owner list moved writes its own in its pass "
+    "directory; the first pass's files stay (P6-R96 Q5; review MINOR-3)",
+    "[identificationv2][Serial][Parallel]")
+{
+  const std::array<double, 5> profile = {0.2, 0.05, 90.0, 0.0, 0.0};
+  const auto out = temp_dir / "passes";
+  std::vector<std::filesystem::path> seen;
+  const auto next_pass = [&]()  // the pass directory the last call made
+  {
+    std::filesystem::path made;
+    for (const auto &e :
+         std::filesystem::directory_iterator(out / "diagnostics" / "identification-v2"))
+    {
+      if (std::find(seen.begin(), seen.end(), e.path()) == seen.end())
+      {
+        made = e.path();
+      }
+    }
+    seen.push_back(made);
+    return made;
+  };
+  const bool root = Mpi::Root(MPI_COMM_WORLD);  // the root writes the files
+  const auto first = out / "identification-v2-preflight";
+  SeamPass("M1", 3.8, out, profile, true);
+  const auto pass1 = root ? next_pass() : std::filesystem::path();
+  const std::string owners = root ? BytesIn(first / "owners.npz") : std::string();
+  SeamPass("M1", 3.8, out, profile, true);  // the same input: equal by digest
+  const auto pass2 = root ? next_pass() : std::filesystem::path();
+  SeamPass("M8", 3.8, out, profile, true);  // another mesh: its owner list moved
+  const auto pass3 = root ? next_pass() : std::filesystem::path();
+  if (!root)
+  {
+    return;
+  }
+  CHECK(!std::filesystem::exists(pass1 / "identification-v2-preflight"));
+  CHECK(!std::filesystem::exists(pass2 / "identification-v2-preflight"));
+  REQUIRE(std::filesystem::is_regular_file(pass3 / "identification-v2-preflight" /
+                                           "owners.npz"));
+  CHECK(BytesIn(pass3 / "identification-v2-preflight" / "owners.npz") != owners);
+  CHECK(BytesIn(first / "owners.npz") == owners);
+  CHECK(std::filesystem::is_regular_file(pass2 / "station-record" / "header.json"));
 }
