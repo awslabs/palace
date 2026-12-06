@@ -101,6 +101,28 @@ using MetalInBoxFunction = std::function<MetalInBox(const MetalInBoxQuery &)>;
 // length appended, so q.size() = x.size() + 1 on a loop, x.size() on an open chain),
 // P3-R1's layer id (-1 tilted) and P2's A10 start of an anchor-free loop (reading arclength
 // in [0, q.back()); NaN on an open chain).
+// THE PLAN SIDE OF A CHAIN (rulings P5-R41, P5-R42; METAL-SIDE.md 6): in a plane z = const
+// decided by its raw pieces, left against right among those that decide (MetalLeft's
+// u x n_metal . e_z of each piece; a zero-cross piece does not decide): all left
+// kMetalLeft, all right kMetalRight (the cut takes the chain end to start), both sides or
+// none UNDECIDED; off the z planes kOffPlane (no 3D problem in v1).
+enum class PlanSide : std::uint8_t
+{
+  kMetalLeft = 0,
+  kMetalRight = 1,
+  kUndecidedBothSides = 2,
+  kUndecidedNoDecider = 3,
+  kOffPlane = 4
+};
+inline bool Undecided(PlanSide s)
+{
+  return s == PlanSide::kUndecidedBothSides || s == PlanSide::kUndecidedNoDecider;
+}
+// THE ONE PLACE THE SIDE IS DECIDED: P1's raw pieces of ch (raw piece k from raw node k to
+// node k + 1, a loop's last back to node 0; its n_metal c.n_metal[ch.piece[k]]); z_plane:
+// P2's plane rule (StatementChainResult.frame.z_plane).
+PlanSide PlanSideOf(const EdgeClassification &c, const EdgeChain &ch, bool z_plane);
+
 struct SplitChain
 {
   bool loop = false;
@@ -115,10 +137,11 @@ struct SplitChain
   // UNDER IT: P1's EdgeChain.piece of its first raw piece, piece[kept[k]] (an index of
   // EdgeClassification.edge and of DeviceConductors.conductor_of_subedge); -1 none.
   std::vector<std::int64_t> seg_subedge;
-  // P2's metal side of the chain (StatementChainResult.reading.metal_left): false when the
-  // walk holds the metal on its right; the cut then takes the chain's pieces and S end to
-  // start (ruling P5-R38: every CutProblem holds the metal on the left whatever the walk).
-  bool metal_left = true;
+  // The chain's plan side (PlanSideOf; ruling P5-R41): kMetalRight when the walk holds the
+  // metal on its right; the cut then takes the chain's pieces and S end to start, so that
+  // every CutProblem holds the metal on the left. An UNDECIDED or OFF-PLANE chain's owners
+  // are raw by their word (OwnerList.flags bits 5-6).
+  PlanSide side = PlanSide::kMetalLeft;
 };
 
 // THE PROBLEM OF A WINDOW OR A CORNER CUT (note 6.1), one per T3 window and one per corner
@@ -135,7 +158,7 @@ struct CutProblem
   std::int64_t owner = -1;   // the owner's row in the OwnerList
   std::int32_t member = -1;  // P3's member id (CORNER only)
   std::vector<std::vector<Point2>>
-      S;  // the claim polylines, metal on the left (SplitChain.metal_left)
+      S;  // the claim polylines, metal on the left (SplitChain.side)
   double z0 = 0.0, zf = std::numeric_limits<double>::quiet_NaN(), dz_R = 0.0;
   std::vector<Point2> A, B;
   std::vector<std::int8_t> lab;
@@ -147,7 +170,10 @@ struct CutProblem
   std::vector<std::uint8_t> truncation_class;     // with their outer class (3.7)
   std::uint8_t w1 = kW1None;
   bool jgap = false, halved = false;
-  std::int64_t metal_side_reversed = 0;  // rows of A, B stored end to start by the flag
+  std::int64_t metal_side_reversed = 0;  // rows of A, B stored end to start by the side
+  // OwnerList.flags bits 5-6 the cut found (P5-R42): a kept segment of an OFF-PLANE chain
+  // in its plan region, a piece of an UNDECIDED chain gathered; then no problem is formed.
+  std::uint8_t side_raw = 0;
   double e_in = 0.0;
   std::int8_t reason = -1;  // C10: the smallest reason bit over the overlapping claims
   double ga = 0.0, gb = 0.0, arm_l = 0.0, arm_r = 0.0;  // CORNER: P3's hull and arms
@@ -169,9 +195,13 @@ inline constexpr std::uint8_t kTierSectionHome = 1, kTierCornerMember = 2, kTier
 // bits 3 STATION_CHECK and 4 OPEN_FACE on every tier (P5-R32 (1), P5-R33 (C2); erratum E2):
 // the union of ClaimSet.flags bits 3-4 over the claims the owner holds (T1 the home's, T2
 // its stretch's, T3-T5 its provenance): AN OWNER WITH BIT 3 IS RAW AS A WHOLE (never
-// served, by stations or by a model); its tier and spans are unchanged.
+// served, by stations or by a model); its tier and spans are unchanged. Bits 5 OFF_PLANE
+// and 6 METAL_SIDE_UNDECIDED on every tier (P5-R41, R42; METAL-SIDE.md 6): the owner holds
+// a span on a chain of that plan side (OFF_PLANE: T2 and T3 only, the cut families) or its
+// cut found one; AN OWNER WITH BIT 5 OR 6 IS RAW AS A WHOLE and has no cut problem.
 inline constexpr std::uint8_t kOwnerWholeLoop = 4, kOwnerStationCheck = 8,
-                              kOwnerOpenFace = 16;
+                              kOwnerOpenFace = 16, kOwnerOffPlane = 32,
+                              kOwnerMetalSideUndecided = 64;
 static_assert(kOwnerStationCheck == kClaimStationCheck && kOwnerOpenFace == kClaimOpenFace);
 struct OwnerList
 {
@@ -554,8 +584,11 @@ struct CornerMember
 // THE CUT PROBLEMS (note 6.1, 7.2): one per T3 window in row order (its group's spans;
 // halved and E_in from X6), then one per corner member in input order (S = [ga - arm_l, gb
 // + arm_r], a loop model's the whole loop; owner the T2 row of that member, else -1);
-// reason C10 over the problem's spans. No problem for T1, T2, T4 or T5 owners.
-std::vector<CutProblem> CutProblems(const SplitOwners &owners, const SplitOutcome &split,
+// reason C10 over the problem's spans. No problem for T1, T2, T4 or T5 owners. NO PROBLEM
+// FOR AN OWNER RAW BY ITS PLAN SIDE (P5-R41, R42): one with OwnerList.flags bit 5 or 6, or
+// whose cut finds one (CutProblem.side_raw: those bits are then set on owners.list.flags);
+// a corner member's cut on an UNDECIDED or OFF-PLANE chain is not formed either.
+std::vector<CutProblem> CutProblems(SplitOwners &owners, const SplitOutcome &split,
                                     const std::vector<CornerMember> &corners,
                                     const ClaimSet &claims, const CutContext &cut);
 

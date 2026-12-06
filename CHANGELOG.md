@@ -706,6 +706,17 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     walk (counted on the stage's line and in `split.json`: 0 where the walk already holds
     it). P4's owner cells read P5's list in its own unit, the kept arclength, and no longer
     the reading arclength (its count CHAIN-END-ULP reads 0).
+  - IDENTIFICATION v2, PACKAGE P5, THE PLAN SIDE DECIDED BY THE PIECES (rulings P5-R41,
+    R42; switch on only; amends the entry above): the split stage no longer takes the
+    statement's flag as the cut's side; a chain in a plane z = const is metal-left or
+    metal-right only when every raw piece that decides agrees; a chain with pieces of both
+    sides or none that decides is UNDECIDED and its owners are raw by the word
+    METAL-SIDE-UNDECIDED; a chain off the z planes has no 3D problem: its windows and corner
+    members are raw by the word OFF-PLANE. A cut that would gather a piece of an undecided
+    chain, or whose plan region holds off-plane metal, is not formed and its owner is raw by
+    that word. Both words are `OwnerList.flags` bits 5 and 6, counted with their length on
+    the stage's line and in `split.json`; P4 reads them as raw (booked RAW-STATION-CHECK,
+    counted apart on its line).
   - IDENTIFICATION v2, PACKAGE P4 (the owner of a point and the integration over owner
     cells; in progress; decision 2516; design note version 7, rulings P4-R1..R32): THE ARRAY
     CORE (`palace/models/identificationv2ownercells.hpp` / `.cpp`, standard C++ only,

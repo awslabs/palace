@@ -114,8 +114,10 @@ OwnerCellsRootInput OwnerCellsRootInputOf(const EdgeClassification &classificati
   in.owners = ReadOwnerList(cols);
   for (const std::uint8_t f : list.flags)
   {
-    in.raw.push_back(
-        static_cast<std::uint8_t>(f & (split::kOwnerStationCheck | split::kOwnerOpenFace)));
+    const bool side = f & (split::kOwnerOffPlane | split::kOwnerMetalSideUndecided);
+    in.raw.push_back(static_cast<std::uint8_t>(
+        (f & (split::kOwnerStationCheck | split::kOwnerOpenFace)) |
+        (side ? (split::kOwnerStationCheck | kRawSide) : 0)));
   }
   // P4-R43 (1), CHAIN-END-ULP: an open chain's first or last span end within tau_id of its
   // end node's xi IS that end: the chain's own number replaces the list's (no two paths are
@@ -780,6 +782,7 @@ OwnerCellsResult RunOwnerCells(MPI_Comm comm, const std::vector<TargetEntry> &en
     cn.raw_open_face += (r & split::kOwnerOpenFace) ? 1 : 0;
     cn.raw_station_check +=
         ((r & split::kOwnerStationCheck) && !(r & split::kOwnerOpenFace)) ? 1 : 0;
+    cn.raw_side += ((r & kRawSide) && !(r & split::kOwnerOpenFace)) ? 1 : 0;
   }
   // THE CROSSING OWNERS (6.4, 6.5): every rank's marks gathered to the root and joined.
   std::vector<std::int64_t> marks;
@@ -1180,6 +1183,7 @@ OwnerCellsDumpFiles(const BroadcastGeometry &geometry,
                  {"uncertified_leaves by the site premise", cn.uncertified_premise},
                  {"samples", cn.samples},
                  {"RAW-STATION-CHECK owners", cn.raw_station_check},
+                 {"RAW-STATION-CHECK owners by the split stage's side words", cn.raw_side},
                  {"RAW-OPEN-FACE owners", cn.raw_open_face},
                  {"crossing", cn.crossing},
                  {"CHAIN-END-ULP", geometry.chain_end_ulp},
@@ -1228,7 +1232,8 @@ std::string OwnerCellsLine(const BroadcastGeometry &geometry,
              "CURVED-TARGET-ELEMENT, {:d} DEGENERATE-TARGET-ELEMENT, {:d} QUAD-BILINEAR); "
              "{:d} leaves, {:d} cut, {:d} "
              "uncertified (area net {:d} refusals / {:d} uncertified; site premise {:d} / "
-             "{:d}); raw owners {:d} RAW-STATION-CHECK, {:d} RAW-OPEN-FACE; crossing "
+             "{:d}); raw owners {:d} RAW-STATION-CHECK (of which {:d} by the split stage's "
+             "side words OFF-PLANE and METAL-SIDE-UNDECIDED), {:d} RAW-OPEN-FACE; crossing "
              "owners "
              "{:d} NO-STATION-DOMAIN, {:d} BOX-ENTRY-UNREAD; the ledger's largest closure "
              "{:.3e} "
@@ -1236,10 +1241,13 @@ std::string OwnerCellsLine(const BroadcastGeometry &geometry,
              c.owners, c.segments, c.elements, entries.size(), c.curved, c.degenerate,
              c.bilinear, c.leaves, c.cut_leaves, c.uncertified_leaves, c.net_splits,
              c.uncertified_net, c.premise_splits, c.uncertified_premise,
-             c.raw_station_check, c.raw_open_face, c.crossing[0], c.crossing[1], worst) +
+             c.raw_station_check, c.raw_side, c.raw_open_face, c.crossing[0], c.crossing[1],
+             worst) +
          fmt::format(
              "IDENTIFICATION v2 owner cells: P5's list read (P4-R43): {:d} CHAIN-END-ULP "
-             "(largest gap {:.3e} nm; 0 once the split stage copies a chain's end), {:d} "
+             "(largest gap {:.3e} nm; 0: P4 reads the list in its kept arclength "
+             "(P5-R40)), "
+             "{:d} "
              "WHOLE_LOOP rows of several spans, OWNER-LIST-PARTITION {:d} chains / {:d} "
              "owners "
              "({:.6e} nm), CANONICAL-KEY-TIE {:d} owners (raw and counted)\n",

@@ -64,7 +64,8 @@ SplitStageInput SplitStageInputOf(const EdgeClassification &c, const ChainSet &c
       s.q.push_back(KeptPolylineLength(c, ch, res.frame, res.kept_s, scale) / scale);
     }
     s.layer = static_cast<std::int32_t>(provider.layers.layer[i]);
-    s.metal_left = res.reading.metal_left;  // P2's metal side (ruling P5-R38)
+    // the plan side by P1's raw pieces, P2's plane rule read (rulings P5-R41, R42)
+    s.side = split::PlanSideOf(c, ch, res.frame.z_plane);
     s.a10 = ch.loop ? 0.0 : std::numeric_limits<double>::quiet_NaN();
     const std::size_t segments =
         ch.kept.empty() ? 0 : (ch.loop ? ch.kept.size() : ch.kept.size() - 1);
@@ -264,14 +265,21 @@ SplitStageCounts CountSplit(const SplitStageInput &in, const SplitStageResult &r
   for (const split::SplitChain &c : in.chains)
   {
     kept_length.push_back(c.x.empty() ? 0.0 : split::KeptArclength(c).back());
+    n.off_plane_chains += (c.side == split::PlanSide::kOffPlane) ? 1 : 0;
+    n.undecided_chains += split::Undecided(c.side) ? 1 : 0;
+    n.both_sides_chains += (c.side == split::PlanSide::kUndecidedBothSides) ? 1 : 0;
   }
   double raw_length = 0.0;
   for (std::size_t o = 0; o < L.tier.size(); o++)
   {
     double length = 0.0;
+    bool off_plane_span = false, undecided_span = false;  // a span's chain of that side
     for (auto j = L.span_off[o]; j < L.span_off[o + 1]; j++)
     {
       length += SpanLength(L.span_xi0[j], L.span_xi1[j], kept_length[L.span_chain[j]]);
+      const split::PlanSide p = in.chains[L.span_chain[j]].side;
+      off_plane_span = off_plane_span || p == split::PlanSide::kOffPlane;
+      undecided_span = undecided_span || split::Undecided(p);
     }
     const std::uint8_t t = L.tier[o];
     (t == 1 ? n.t1 : t == 2 ? n.t2 : t == 3 ? n.t3 : t == 4 ? n.t4 : n.t5)++;
@@ -286,6 +294,16 @@ SplitStageCounts CountSplit(const SplitStageInput &in, const SplitStageResult &r
     {
       n.raw_owners++;
       raw_length += length;
+    }
+    if (L.flags[o] & split::kOwnerOffPlane)
+    {
+      n.off_plane_owners[off_plane_span ? 0 : 1]++;
+      n.off_plane_length[off_plane_span ? 0 : 1] += length;
+    }
+    if (L.flags[o] & split::kOwnerMetalSideUndecided)
+    {
+      n.undecided_owners[undecided_span ? 0 : 1]++;
+      n.undecided_length[undecided_span ? 0 : 1] += length;
     }
   }
   for (std::size_t i = 0; i < claims.flags.size(); i++)
@@ -357,15 +375,22 @@ std::string SplitStageLine(const SplitStageResult &r, double R)
       "segments {:d}; T2 members within a_drive of an image {:d}; STATION-CHECK claims "
       "{:d} "
       "(OPEN-FACE {:d}) {:.3f} R, owners made raw {:d}, {:.3f} R beyond the flagged "
-      "claims; pieces reversed by the metal-side flag {:d}; "
+      "claims; pieces reversed by the metal-side flag {:d}; chains off the z planes {:d}, "
+      "of "
+      "an undecided metal side {:d} ({:d} with pieces of both sides); owners raw OFF-PLANE "
+      "{:d} ({:.3f} R) and by their cut {:d} ({:.3f} R), METAL-SIDE-UNDECIDED {:d} ({:.3f} "
+      "R) and by their cut {:d} ({:.3f} R); "
       "{:.3f} s, the root's high water {:.3f} GB (before {:.3f} GB)\n",
       n.stretches, n.regions, n.largest_region / R, n.t1, n.t2, n.t3, n.t4, n.t5,
       n.t5_length / R, n.halved, n.max_diameter / R, n.max_arclength / R, n.max_e_in / R,
       corners, n.w1_edge[0], n.w1_edge[1], n.w1_area[0], n.w1_area[1], n.jgap[0], n.jgap[1],
       n.refused[0], n.refused[1], n.leaves_device[0], n.leaves_device[1], n.cond_none,
       n.two_pieces, n.image_t2, n.flagged, n.open_face, n.flagged_length / R, n.raw_owners,
-      n.collateral / R, n.metal_side_reversed, r.seconds, double(r.high_water_after) / 1e9,
-      double(r.high_water_before) / 1e9);
+      n.collateral / R, n.metal_side_reversed, n.off_plane_chains, n.undecided_chains,
+      n.both_sides_chains, n.off_plane_owners[0], n.off_plane_length[0] / R,
+      n.off_plane_owners[1], n.off_plane_length[1] / R, n.undecided_owners[0],
+      n.undecided_length[0] / R, n.undecided_owners[1], n.undecided_length[1] / R,
+      r.seconds, double(r.high_water_after) / 1e9, double(r.high_water_before) / 1e9);
 }
 
 namespace
@@ -581,7 +606,16 @@ std::map<std::string, std::string> SplitDumpFiles(const SplitStageResult &r, dou
                  {"flagged_length_R", n.flagged_length / R},
                  {"raw_owners", n.raw_owners},
                  {"collateral_length_R", n.collateral / R},
-                 {"metal_side_reversed_pieces", n.metal_side_reversed}};
+                 {"metal_side_reversed_pieces", n.metal_side_reversed},
+                 {"off_plane_chains", n.off_plane_chains},
+                 {"metal_side_undecided_chains", n.undecided_chains},
+                 {"metal_side_both_sides_chains", n.both_sides_chains},
+                 {"off_plane_owners_own_collateral", n.off_plane_owners},
+                 {"off_plane_length_R_own_collateral",
+                  {n.off_plane_length[0] / R, n.off_plane_length[1] / R}},
+                 {"metal_side_undecided_owners_own_collateral", n.undecided_owners},
+                 {"metal_side_undecided_length_R_own_collateral",
+                  {n.undecided_length[0] / R, n.undecided_length[1] / R}}};
   files["split.json"] = m.dump(2) + "\n";
   return files;
 }

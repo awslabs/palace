@@ -1726,7 +1726,8 @@ TEST_CASE("IdentificationV2 split CutOf: a chain walked metal-right cuts as the 
     d.Chain(right ? std::vector<Point3>{c[0], c[3], c[2], c[1]} : c, true, 1,
             right ? std::vector<std::int32_t>{3, 0, 3, 3}
                   : std::vector<std::int32_t>{3, 3, 0, 3});
-    d.chains[0].metal_left = d.chains[2].metal_left = flag;
+    d.chains[0].side = d.chains[2].side =
+        flag ? PlanSide::kMetalLeft : PlanSide::kMetalRight;
     return d;
   };
   const auto bytes = [](const CutProblem &q)
@@ -1803,8 +1804,9 @@ TEST_CASE("IdentificationV2 split the corner cut: S with the class arms, E_in in
     const std::vector<CornerMember> corners = {{0, 3, 2.0, 4.0, 3.0, 2.0, "V90", false},
                                                {2, 0, 1.0, 2.0, 1.0, 1.0, "", true}};
     const SplitOutcome none;
+    SplitOwners no_owners;
     const std::vector<CutProblem> pb =
-        CutProblems(SplitOwners{}, none, corners, ClaimSet{}, cut);
+        CutProblems(no_owners, none, corners, ClaimSet{}, cut);
     REQUIRE(pb.size() == 2);
     got.push_back(pb[0]);
     const CutProblem &a = pb[0];
@@ -1848,6 +1850,7 @@ TEST_CASE("IdentificationV2 split the corner cut's owner: its own member's T2 ro
   owners.t2_row = {1, 2, 0};
   owners.list.span_off = {0, 1, 2, 3};
   owners.list.span_chain = {1, 0, 0};
+  owners.list.flags = {0, 0, 0};
   const std::vector<CornerMember> corners = {{0, 3, 2.0, 4.0, 1.0, 1.0, "V90", false},
                                              {0, 5, 12.0, 14.0, 1.0, 1.0, "V90", false},
                                              {1, 9, 2.0, 4.0, 1.0, 1.0, "", false}};
@@ -2117,7 +2120,7 @@ TEST_CASE(
   const MetalInBoxFunction scan = d.Scan();
   const SplitOutcome out =
       Split(cl, d.chains, {ChainMembers{}}, ItemSet{}, d.ec, d.layer_z, scan, p);
-  const SplitOwners owners = MakeOwnerList(out, cl, SectionHomes{}, d.chains, p.tau_id);
+  SplitOwners owners = MakeOwnerList(out, cl, SectionHomes{}, d.chains, p.tau_id);
   const OwnerList &o = owners.list;
   CHECK(CheckSeam(o, SectionHomes{}, d.chains) == "");
   std::vector<std::int64_t> across;  // the windows whose one span wraps
@@ -2686,7 +2689,7 @@ TEST_CASE("IdentificationV2 split the recorded layouts: base 13's owners and cut
     CHECK(FirstDifference(got, r.owners, r.p.tau_id) == "");
     // Commit 5: THE OWNER LIST (U15 on the recorded layouts) and base 13's cuts of the T3
     // windows, matched by their first span within tau_id.
-    const SplitOwners so = MakeOwnerList(out, r.claims, r.homes, r.chains, r.p.tau_id);
+    SplitOwners so = MakeOwnerList(out, r.claims, r.homes, r.chains, r.p.tau_id);
     CHECK(CheckSeam(so.list, r.homes, r.chains) == "");
     std::array<std::size_t, 2> ends{0, 0};
     CHECK(CheckEnds(so.list, r.claims, r.homes, r.chains, OwnEnds(out, r.chains), ends) ==
@@ -2874,4 +2877,124 @@ TEST_CASE(
   }
   CHECK(o.tier[own.t2_row[0]] == kTierCornerMember);
   CHECK(o.tier[own.trunc_row[0]] == kTierRawTruncCond);
+}
+
+TEST_CASE(
+    "IdentificationV2 split PlanSideOf: the plan side decided by the pieces, unanimous "
+    "(P5-R41)",
+    "[identificationv2][Serial]")
+{
+  // Ten raw pieces along +x (u = e_x); a piece's n_metal (0, 1, 0) is left, (0, -1, 0)
+  // right, (0, 0, 1) or NaN zero-cross (no decider). P2's 'at least half' would read the
+  // first two chains metal-right and turn them; unanimity reads left / undecided.
+  const Point3 L{0, 1, 0}, Rt{0, -1, 0}, Z{0, 0, 1}, N{std::nan(""), 0, 0};
+  const auto side = [&](const std::vector<Point3> &m, bool loop, bool z_plane)
+  {
+    palace::identv2::EdgeClassification c;
+    palace::identv2::EdgeChain ch;
+    ch.loop = loop;
+    const std::size_t n = loop ? m.size() : m.size() + 1;
+    for (std::size_t k = 0; k < n; k++)
+    {
+      // an open chain along x; a loop on the unit square's corners (four pieces)
+      c.node.push_back(loop ? Point3{double(k == 1 || k == 2), double(k >= 2), 0.0}
+                            : Point3{double(k), 0.0, 0.0});
+      ch.node.push_back(static_cast<std::int64_t>(k));
+    }
+    for (std::size_t k = 0; k < m.size(); k++)
+    {
+      c.n_metal.push_back(m[k]);
+      ch.piece.push_back(static_cast<std::int64_t>(k));
+    }
+    return PlanSideOf(c, ch, z_plane);
+  };
+  const std::vector<Point3> mixed = {L, Rt, Rt, Rt, Rt,
+                                     Z, Z,  Z,  Z,  Z};  // the review's 1 / 4 / 5
+  CHECK(side(mixed, false, true) == PlanSide::kUndecidedBothSides);
+  CHECK(side({L, L, Z, Z, N}, false, true) == PlanSide::kMetalLeft);
+  CHECK(side({Rt, Z, Rt, Rt}, false, true) == PlanSide::kMetalRight);
+  CHECK(side({Z, N, Z}, false, true) == PlanSide::kUndecidedNoDecider);
+  CHECK(side({L, L, Z, Z, N}, false, false) == PlanSide::kOffPlane);
+  CHECK(Undecided(PlanSide::kUndecidedBothSides));
+  CHECK(Undecided(PlanSide::kUndecidedNoDecider));
+  CHECK(!Undecided(PlanSide::kMetalRight));
+  // the unit square walked counterclockwise, every n_metal inward (left); the closing piece
+  // (node 3 back to node 0, u = -e_y) outward instead: its side decides too.
+  const Point3 in0{0, 1, 0}, in1{-1, 0, 0}, in2{0, -1, 0}, in3{1, 0, 0};
+  CHECK(side({in0, in1, in2, in3}, true, true) == PlanSide::kMetalLeft);
+  CHECK(side({in0, in1, in2, Point3{-1, 0, 0}}, true, true) ==
+        PlanSide::kUndecidedBothSides);
+  CHECK(side({Point3{0, -1, 0}, Point3{1, 0, 0}, Point3{0, 1, 0}, Point3{-1, 0, 0}}, true,
+             true) == PlanSide::kMetalRight);
+}
+
+TEST_CASE(
+    "IdentificationV2 split CutProblems: no problem for an owner raw by its plan side, "
+    "nor for a cut holding off-plane metal or an undecided piece (P5-R41, R42)",
+    "[identificationv2][Serial]")
+{
+  // Served chains on layer 0, 40 R apart in y: 0 the control (an off-plane segment 5.7 R
+  // off in plan, inside the query's box, beyond r_g = 4.51 R); 1 with an OFF-PLANE chain's
+  // vertical segment 2 R beside it in plan at z 3..4 (any z); 3 with an UNDECIDED chain's
+  // segment 2 R beside it on its layer; 5 UNDECIDED itself; 6 OFF-PLANE itself. Windows on
+  // chains 0, 1, 3, 5, 6 (rows 0-4); corner members 10, 11, 12 on chains 0, 1, 6 (rows
+  // 5-7).
+  const SplitParams p = MakeSplitParams(kR, kX);
+  Device d;
+  d.Chain({{0, 0, 0}, {10, 0, 0}}, false, 0, {0});
+  d.Chain({{0, 40, 0}, {10, 40, 0}}, false, 0, {1});
+  d.Chain({{5, 42, 3}, {5, 42, 4}}, false, -1, {2});
+  d.Chain({{0, 80, 0}, {10, 80, 0}}, false, 0, {3});
+  d.Chain({{2, 82, 0}, {8, 82, 0}}, false, 0, {4});
+  d.Chain({{0, 120, 0}, {10, 120, 0}}, false, 0, {5});
+  d.Chain({{0, 160, 1}, {10, 160, 2}}, false, -1, {6});
+  d.Chain({{14, 4, 0}, {14, 4, 1}}, false, -1, {7});
+  for (const std::size_t c : {2, 6, 7})
+  {
+    d.chains[c].side = PlanSide::kOffPlane;
+  }
+  d.chains[4].side = PlanSide::kUndecidedNoDecider;
+  d.chains[5].side = PlanSide::kUndecidedBothSides;
+  const MetalInBoxFunction scan = d.Scan();
+  const CutContext cut{d.chains, d.ec, d.dc, d.kd, d.layer_z, scan, p};
+  SplitOutcome split;
+  for (const std::int32_t c : {0, 1, 3, 5, 6})
+  {
+    CappedGroup g;
+    g.spans = {{c, {2.0}, {8.0}}};
+    split.groups.push_back(g);
+  }
+  split.t2 = {RegionTemplate{10}, RegionTemplate{11}, RegionTemplate{12}};
+  SplitOwners owners;
+  owners.group_row = {0, 1, 2, 3, 4};
+  owners.t2_row = {5, 6, 7};
+  owners.list.span_off = {0, 1, 2, 3, 4, 5, 6, 7, 8};
+  owners.list.span_chain = {0, 1, 3, 5, 6, 0, 1, 6};
+  // the own words as MakeOwnerList sets them (rows 3 and 4; row 7 OFF-PLANE by its chain)
+  owners.list.flags = {
+      0, 0, 0, kOwnerMetalSideUndecided, kOwnerOffPlane, 0, 0, kOwnerOffPlane};
+  const std::vector<CornerMember> corners = {{0, 10, 4.0, 6.0, 1.0, 1.0, "V90", false},
+                                             {1, 11, 4.0, 6.0, 1.0, 1.0, "V90", false},
+                                             {6, 12, 4.0, 6.0, 1.0, 1.0, "V90", false}};
+  CHECK(CutOf({{1, {2.0}, {8.0}}}, cut).side_raw == kOwnerOffPlane);
+  CHECK(CutOf({{3, {2.0}, {8.0}}}, cut).side_raw == kOwnerMetalSideUndecided);
+  CHECK(CutOf({{0, {0.0}, {10.0}}}, cut).side_raw == 0);
+  const std::vector<CutProblem> pb = CutProblems(owners, split, corners, ClaimSet{}, cut);
+  REQUIRE(pb.size() == 2);
+  CHECK((pb[0].family == kFamilyWindow && pb[0].owner == 0));
+  CHECK((pb[1].family == kFamilyCorner && pb[1].owner == 5 && pb[1].member == 10));
+  CHECK(owners.list.flags ==
+        std::vector<std::uint8_t>{0, kOwnerOffPlane, kOwnerMetalSideUndecided,
+                                  kOwnerMetalSideUndecided, kOwnerOffPlane, 0,
+                                  kOwnerOffPlane, kOwnerOffPlane});
+  // the control's problem is the one formed without the off-plane chains beside it
+  Device far = d;
+  far.chains.resize(1);
+  const MetalInBoxFunction scan_far = far.Scan();
+  const CutContext cut_far{far.chains, far.ec, far.dc, far.kd, far.layer_z, scan_far, p};
+  const CutProblem alone = CutOf({{0, {2.0}, {8.0}}}, cut_far);
+  CHECK(alone.A == pb[0].A);
+  CHECK(alone.B == pb[0].B);
+  CHECK(alone.lab == pb[0].lab);
+  CHECK(alone.S == pb[0].S);
 }
