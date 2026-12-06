@@ -292,7 +292,8 @@ class EntryWriter(unittest.TestCase):
         P = entry.read_problem(os.path.join(self.tmp, "problem.json"), test=True)
         t = os.path.join(self.tmp, "store", "3d", P["key"], entry.RECIPE_VERSION, entry.profile_stamp(P["profile"]), "NONE", "b0001")
         os.makedirs(os.path.join(self.tmp, "store"))
-        se.dump(os.path.join(self.tmp, "store", "process-library.json"), {"Test": True, "MatchingRadius": se.R})      # a test library (W17)
+        se.dump(os.path.join(self.tmp, "store", "process-library.json"), {"Test": True, "MatchingRadius": se.R,
+                                                                           "RuleVersion": entry.RULE_VERSION})      # a test library (W17)
         with self.assertRaises(entry.InputRefused) as x:
             entry.write_entry(os.path.join(self.tmp, "problem.json"), dict(se.PLAN, legs=[], limit_form="NONE"), [],
                               os.path.join(mdir, "drive", "basis.npz"), t, test=True)
@@ -550,7 +551,8 @@ class EntryWriter(unittest.TestCase):
         bp = os.path.join(self.tmp, "m", "build.json")         # a folder meshed before P10BC-R58: read under TEST (W25)
         se.dump(bp, {k: v for k, v in json.load(open(bp)).items() if k != "problem_file"})
         os.makedirs(os.path.join(self.tmp, "store"))
-        se.dump(os.path.join(self.tmp, "store", "process-library.json"), {"Test": True, "MatchingRadius": se.R})
+        se.dump(os.path.join(self.tmp, "store", "process-library.json"), {"Test": True, "MatchingRadius": se.R,
+                                                                           "RuleVersion": entry.RULE_VERSION})
         prob = os.path.join(self.tmp, "problem.json")
         P = entry.read_problem(prob, test=True)
         t = os.path.join(self.tmp, "store", "3d", P["key"], entry.RECIPE_VERSION, entry.profile_stamp(P["profile"]), "NONE", "b0001")
