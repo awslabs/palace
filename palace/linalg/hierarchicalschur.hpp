@@ -98,11 +98,31 @@ public:
   // (seconds) and the growth of their peak memory there (bytes, added up): in proportion to
   // its share of the work (its time by its processes) or of the memory, the larger, as the
   // fronts are placed. Empty unless the slowest leaf, of a second at least, would take a
-  // tenth less, at its work over its new processes.
+  // twentieth less, at its work over its new processes.
   static std::vector<int> BalancedLeafProcesses(const std::vector<double> &seconds,
                                                 const std::vector<int> &processes,
                                                 const std::vector<double> &memory,
                                                 int nranks);
+
+  // The processes of each front at each depth, from the deepest, the fronts in the order of
+  // their subtrees.
+  std::vector<std::vector<int>> FrontProcesses() const;
+
+  // The processes of each front from the next factorization on, as FrontProcesses gives
+  // them (the same on every process; at each depth, at least one each, all of them in all).
+  void RebalanceFronts(const std::vector<std::vector<int>> &processes);
+
+  // The processes of each front at each depth for the time its elimination took on its
+  // processes (seconds) and the memory of its dense matrix (bytes): at each depth in
+  // proportion to its work (its time by its processes), each with processes enough for its
+  // matrix to take at most budget bytes on each, or the most a front takes now, the larger.
+  // Empty unless the slowest fronts of the depths, of a second at least in all, would take
+  // a twentieth less in all, at their work over their new processes.
+  static std::vector<std::vector<int>>
+  BalancedFrontProcesses(const std::vector<std::vector<double>> &seconds,
+                         const std::vector<std::vector<int>> &processes,
+                         const std::vector<std::vector<double>> &bytes, double budget,
+                         int nranks);
 
 private:
   // A row's node in the tree (that of its separator or its leaf; the root's for an extra
@@ -180,6 +200,11 @@ private:
   // with the tree's order of its interior from the processes of its rows. Collective.
   void MakeLeaf();
 
+  // The fronts at each depth on the given processes (see FrontProcesses): their layouts,
+  // the front this process takes part in at each depth, on its grid, and the rows of its
+  // boundary in its parent's front. Collective.
+  void PlaceFronts(const std::vector<std::vector<int>> &processes);
+
   MPI_Comm comm, leaf_comm = MPI_COMM_NULL;
   int mb, nk, ns = 0, num_leaves = 1, levels = 0, leaf_depth = 0;
 
@@ -232,10 +257,15 @@ private:
 
   // The nodes with a front above the leaf, from the deepest to the root; the layout of the
   // front of every node of the tree, by its index plus one (the root's front alone, of a
-  // tree of one leaf, first); and the fronts this process takes part in, from the deepest
-  // to the root, whose last front's trailing block is the Schur complement.
+  // tree of one leaf, first); the nodes at each depth, from the deepest, in the order of
+  // their subtrees, with the processes of their fronts from the next factorization
+  // (pending, if they change) and the time of each front's last elimination; and the fronts
+  // this process takes part in, from the deepest to the root, whose last front's trailing
+  // block is the Schur complement.
   std::vector<Node> nodes;
   std::vector<Layout> layout;
+  std::vector<std::vector<int>> level_nodes, pending_fronts;
+  std::vector<std::vector<double>> front_seconds;
   std::vector<Front> fronts;
 };
 

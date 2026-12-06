@@ -6,6 +6,7 @@
 #if defined(MFEM_USE_MUMPS)
 
 #include <algorithm>
+#include <cmath>
 #include <limits>
 #include <numeric>
 #include <string>
@@ -262,6 +263,58 @@ void SolveDiagonal(const T *d, int ld, const T *e, int k, T *x, int ldx, int m)
   }
 }
 
+// Shares of n processes in proportion to the (positive) weights, each at least its floor
+// (the floors adding up to n at most): those which Proportional gives below their floors
+// set at them, and the others shared again, until none is.
+std::vector<int> ProportionalWithFloors(const std::vector<long double> &w,
+                                        const std::vector<int> &floors, int n)
+{
+  const std::size_t k = w.size();
+  std::vector<int> share(k, 0);
+  std::vector<char> fixed(k, 0);
+  while (true)
+  {
+    int left = n;
+    std::vector<std::size_t> free;
+    std::vector<long double> wf;
+    for (std::size_t i = 0; i < k; i++)
+    {
+      if (fixed[i])
+      {
+        left -= floors[i];
+      }
+      else
+      {
+        free.push_back(i);
+        wf.push_back(w[i]);
+      }
+    }
+    if (free.empty())
+    {
+      return share;
+    }
+    const auto s = Proportional(wf, left);
+    bool below = false;
+    for (std::size_t j = 0; j < free.size(); j++)
+    {
+      if (s[j] < floors[free[j]])
+      {
+        fixed[free[j]] = 1;
+        share[free[j]] = floors[free[j]];
+        below = true;
+      }
+    }
+    if (!below)
+    {
+      for (std::size_t j = 0; j < free.size(); j++)
+      {
+        share[free[j]] = s[j];
+      }
+      return share;
+    }
+  }
+}
+
 // The dense elimination of the first nv rows and columns of a symmetric front [V, B] on a
 // grid (F, the local part of this process, of which the lower triangle is referenced):
 // F_VV = P L D L^T P^T, D block diagonal of 1 x 1 and 2 x 2 blocks, by blocks of the grid's
@@ -442,9 +495,10 @@ double EliminateFront(const BlockCyclicGrid &grid, std::vector<T> &F, int nv, in
 // entry among Schur variables, which goes to the root's front.
 constexpr int kSchurNode = -2, kRootKept = -3;
 
-// The leaves are rebalanced when the slowest takes a second at least and would take a tenth
-// less (see HierarchicalSchurSolverT::BalancedLeafProcesses).
-constexpr double kBalanceSeconds = 1.0, kBalanceGain = 0.9;
+// The leaves, and the fronts, are rebalanced when the slowest take a second at least and
+// would take a twentieth less (see HierarchicalSchurSolverT::BalancedLeafProcesses and
+// BalancedFrontProcesses).
+constexpr double kBalanceSeconds = 1.0, kBalanceGain = 0.95;
 
 // An entry sent to the process that holds it, with the node it is assigned to.
 struct Routed
@@ -882,9 +936,10 @@ HierarchicalSchurSolverT<T>::HierarchicalSchurSolverT(
       first[v + 1] = std::min(first[v + 1], q);
     }
   }
+  std::vector<std::vector<int>> shares;
   for (int d = max_depth - 1; d >= top; d--)
   {
-    std::vector<int> at;
+    auto &at = level_nodes.emplace_back();
     for (int v = -1; v < nn; v++)
     {
       if (is_front[v + 1] && layout[v + 1].depth == d)
@@ -912,60 +967,9 @@ HierarchicalSchurSolverT<T>::HierarchicalSchurSolverT(
       work.push_back(
           std::max(flops[i] / total_flops, entries[i] / std::max(total_entries, 1.0L)));
     }
-    const auto share = Proportional(work, nranks);
-    for (std::size_t i = 0, r0 = 0; i < at.size(); r0 += share[i++])
-    {
-      auto &L = layout[at[i] + 1];
-      L.r0 = static_cast<int>(r0);
-      L.np = share[i];
-      const auto shape = BlockCyclicGrid::Shape(L.np, L.nv + L.nb);
-      L.nprow = shape[0];
-      L.npcol = shape[1];
-    }
-
-    // The front of this process at this depth, on its own communicator.
-    int id = -2;
-    for (int v : at)
-    {
-      const auto &L = layout[v + 1];
-      id = (rank >= L.r0 && rank < L.r0 + L.np) ? v : id;
-    }
-    MFEM_VERIFY(id >= -1, "HierarchicalSchurSolver: a process off the fronts of a depth!");
-    const auto &L = layout[id + 1];
-    Front &fr = fronts.emplace_back();
-    fr.id = id;
-    fr.depth = d;
-    fr.nv = L.nv;
-    fr.nb = L.nb;
-    MPI_Comm_split(comm, id + 1, rank, &fr.comm);
-    fr.grid = std::make_unique<BlockCyclicGrid>(fr.comm, L.nv + L.nb, 0, mb);
-    MFEM_VERIFY(fr.grid->NumProcessRows() == L.nprow &&
-                    fr.grid->NumProcessCols() == L.npcol,
-                "HierarchicalSchurSolver: a front's grid is not of its layout!");
+    shares.push_back(Proportional(work, nranks));
   }
-
-  // The rows in its parent's front of each front's boundary, from the first process of the
-  // node's subtree, which has them, to the processes of its front.
-  for (auto &fr : fronts)
-  {
-    if (fr.depth == top)
-    {
-      continue;
-    }
-    std::vector<std::vector<int>> out(nranks);
-    const Node *nd = node_at(fr.depth);
-    if (nd && Mpi::Rank(nd->comm) == 0)
-    {
-      const auto &L = layout[nd->id + 1];
-      for (int q = L.r0; q < L.r0 + L.np; q++)
-      {
-        out[q] = nd->up;
-      }
-    }
-    fr.up = Exchange(comm, std::move(out));
-    MFEM_VERIFY(static_cast<int>(fr.up.size()) == fr.nb,
-                "HierarchicalSchurSolver: a front without the rows of its boundary!");
-  }
+  PlaceFronts(shares);
 
   // The leaf's partial factorization, at the first values.
   const long peak0 = memory_reporting::GetPeakMemory();
@@ -1026,6 +1030,45 @@ HierarchicalSchurSolverT<T>::HierarchicalSchurSolverT(
                "slowest in about {:.1f} s (from {:.1f} s)\n",
                *lo_new, *hi_new, *lo, *hi, expected, slowest);
     RebalanceLeaves(balanced);
+  }
+
+  // The processes of the fronts from the next factorization on, for the times of their
+  // first eliminations.
+  // A front may take a quarter of the highest peak of the ranks on each of its processes:
+  // the fronts follow the leaves, whose factors are released by then.
+  double peak = static_cast<double>(peak2);
+  MPI_Allreduce(MPI_IN_PLACE, &peak, 1, MPI_DOUBLE, MPI_MAX, comm);
+  const auto placed = FrontProcesses();
+  std::vector<std::vector<double>> bytes(level_nodes.size());
+  double slowest = 0.0, expected = 0.0;
+  for (std::size_t l = 0; l < level_nodes.size(); l++)
+  {
+    for (int v : level_nodes[l])
+    {
+      const auto &L = layout[v + 1];
+      bytes[l].push_back(static_cast<double>(sizeof(T)) * (L.nv + L.nb) * (L.nv + L.nb));
+    }
+  }
+  const auto replaced =
+      BalancedFrontProcesses(front_seconds, placed, bytes, 0.25 * peak, nranks);
+  if (!replaced.empty())
+  {
+    for (std::size_t l = 0; l < level_nodes.size(); l++)
+    {
+      double now = 0.0, then = 0.0;
+      for (std::size_t i = 0; i < level_nodes[l].size(); i++)
+      {
+        now = std::max(now, front_seconds[l][i]);
+        then = std::max(then, front_seconds[l][i] * placed[l][i] / replaced[l][i]);
+      }
+      slowest += now;
+      expected += then;
+    }
+    Mpi::Print(comm,
+               " Hierarchical condensation: the fronts placed by their first elimination, "
+               "for the slowest of each level in about {:.1f} s in all (from {:.1f} s)\n",
+               expected, slowest);
+    RebalanceFronts(replaced);
   }
 }
 
@@ -1132,7 +1175,13 @@ void HierarchicalSchurSolverT<T>::Factor(bool first)
   // and the front it took part in at the depth below to its parent's, each to the lower
   // triangle of its front (the elimination references no other; see EliminateFront); then
   // each front is added up and eliminated.
+  if (!pending_fronts.empty())
+  {
+    PlaceFronts(pending_fronts);
+    pending_fronts.clear();
+  }
   std::vector<double> level_seconds, level_flops, level_fastest;
+  std::vector<std::vector<double>> seconds(level_nodes.size());
   for (std::size_t l = 0; l < fronts.size(); l++)
   {
     Front &fr = fronts[l];
@@ -1218,7 +1267,19 @@ void HierarchicalSchurSolverT<T>::Factor(bool first)
     level_seconds.push_back(t - t_assembled);
     level_flops.push_back(flops);
     level_fastest.push_back(own);
+    const auto &at = level_nodes[l];
+    seconds[l].assign(at.size(), 0.0);
+    seconds[l][std::find(at.begin(), at.end(), fr.id) - at.begin()] =
+        fr.grid->InGrid() ? own : 0.0;
   }
+
+  // Each front's time: that of the slowest of its processes.
+  for (auto &level : seconds)
+  {
+    MPI_Allreduce(MPI_IN_PLACE, level.data(), static_cast<int>(level.size()), MPI_DOUBLE,
+                  MPI_MAX, comm);
+  }
+  front_seconds = std::move(seconds);
 
   // The time of the stages (each that of its slowest leaf or node, with the fastest's), and
   // the fronts' by level, from the deepest.
@@ -1298,6 +1359,166 @@ std::vector<int> HierarchicalSchurSolverT<T>::BalancedLeafProcesses(
     return {};
   }
   return share;
+}
+
+template <typename T>
+std::vector<std::vector<int>> HierarchicalSchurSolverT<T>::FrontProcesses() const
+{
+  std::vector<std::vector<int>> processes(level_nodes.size());
+  for (std::size_t l = 0; l < level_nodes.size(); l++)
+  {
+    for (int v : level_nodes[l])
+    {
+      processes[l].push_back(layout[v + 1].np);
+    }
+  }
+  return processes;
+}
+
+template <typename T>
+void HierarchicalSchurSolverT<T>::RebalanceFronts(
+    const std::vector<std::vector<int>> &processes)
+{
+  bool valid = processes.size() == level_nodes.size();
+  for (std::size_t l = 0; valid && l < processes.size(); l++)
+  {
+    valid = processes[l].size() == level_nodes[l].size() &&
+            std::all_of(processes[l].begin(), processes[l].end(),
+                        [](int np) { return np > 0; }) &&
+            std::accumulate(processes[l].begin(), processes[l].end(), 0) == Mpi::Size(comm);
+  }
+  MFEM_VERIFY(valid,
+              "HierarchicalSchurSolver: not a share of the processes for each front!");
+  pending_fronts =
+      (processes != FrontProcesses()) ? processes : std::vector<std::vector<int>>{};
+}
+
+template <typename T>
+std::vector<std::vector<int>> HierarchicalSchurSolverT<T>::BalancedFrontProcesses(
+    const std::vector<std::vector<double>> &seconds,
+    const std::vector<std::vector<int>> &processes,
+    const std::vector<std::vector<double>> &bytes, double budget, int nranks)
+{
+  MFEM_VERIFY(processes.size() == seconds.size() && bytes.size() == seconds.size(),
+              "HierarchicalSchurSolver: not a time, processes and memory of each front!");
+  double cap = budget;
+  for (std::size_t l = 0; l < seconds.size(); l++)
+  {
+    MFEM_VERIFY(processes[l].size() == seconds[l].size() &&
+                    bytes[l].size() == seconds[l].size(),
+                "HierarchicalSchurSolver: not a time, processes and memory of each front!");
+    for (std::size_t i = 0; i < seconds[l].size(); i++)
+    {
+      cap = std::max(cap, bytes[l][i] / processes[l][i]);
+    }
+  }
+  std::vector<std::vector<int>> shares;
+  double slowest = 0.0, expected = 0.0;
+  for (std::size_t l = 0; l < seconds.size(); l++)
+  {
+    const std::size_t n = seconds[l].size();
+    long double total_work = 0.0L;
+    double now = 0.0;
+    for (std::size_t i = 0; i < n; i++)
+    {
+      total_work += static_cast<long double>(seconds[l][i]) * processes[l][i];
+      now = std::max(now, seconds[l][i]);
+    }
+    auto &share = shares.emplace_back(processes[l]);
+    if (n > 1 && total_work > 0.0L)
+    {
+      std::vector<long double> w(n);
+      std::vector<int> floors(n);
+      for (std::size_t i = 0; i < n; i++)
+      {
+        w[i] = std::max(static_cast<long double>(seconds[l][i]) * processes[l][i],
+                        total_work * 1.0e-6L);
+        floors[i] = std::max(1, static_cast<int>(std::ceil(bytes[l][i] / cap)));
+      }
+      share = ProportionalWithFloors(w, floors, nranks);
+    }
+    double then = 0.0;
+    for (std::size_t i = 0; i < n; i++)
+    {
+      then = std::max(then, seconds[l][i] * processes[l][i] / share[i]);
+    }
+    slowest += now;
+    expected += then;
+  }
+  if (slowest < kBalanceSeconds || shares == processes || expected > kBalanceGain * slowest)
+  {
+    return {};
+  }
+  return shares;
+}
+
+template <typename T>
+void HierarchicalSchurSolverT<T>::PlaceFronts(
+    const std::vector<std::vector<int>> &processes)
+{
+  const int rank = Mpi::Rank(comm), nranks = Mpi::Size(comm);
+  for (auto &fr : fronts)
+  {
+    fr.grid.reset();
+    if (fr.comm != MPI_COMM_NULL)
+    {
+      MPI_Comm_free(&fr.comm);
+    }
+  }
+  fronts.clear();
+  for (std::size_t l = 0; l < level_nodes.size(); l++)
+  {
+    const auto &at = level_nodes[l];
+    for (std::size_t i = 0, r0 = 0; i < at.size(); r0 += processes[l][i++])
+    {
+      auto &L = layout[at[i] + 1];
+      L.r0 = static_cast<int>(r0);
+      L.np = processes[l][i];
+      const auto shape = BlockCyclicGrid::Shape(L.np, L.nv + L.nb);
+      L.nprow = shape[0];
+      L.npcol = shape[1];
+    }
+
+    // The front of this process at this depth, on its own communicator.
+    int id = -2;
+    for (int v : at)
+    {
+      const auto &L = layout[v + 1];
+      id = (rank >= L.r0 && rank < L.r0 + L.np) ? v : id;
+    }
+    MFEM_VERIFY(id >= -1, "HierarchicalSchurSolver: a process off the fronts of a depth!");
+    const auto &L = layout[id + 1];
+    Front &fr = fronts.emplace_back();
+    fr.id = id;
+    fr.depth = L.depth;
+    fr.nv = L.nv;
+    fr.nb = L.nb;
+    MPI_Comm_split(comm, id + 1, rank, &fr.comm);
+    fr.grid = std::make_unique<BlockCyclicGrid>(fr.comm, L.nv + L.nb, 0, mb);
+    MFEM_VERIFY(fr.grid->NumProcessRows() == L.nprow &&
+                    fr.grid->NumProcessCols() == L.npcol,
+                "HierarchicalSchurSolver: a front's grid is not of its layout!");
+  }
+
+  // The rows in its parent's front of each front's boundary, from the first process of the
+  // node's subtree, which has them, to the processes of its front.
+  for (std::size_t l = 0; l + 1 < fronts.size(); l++)
+  {
+    Front &fr = fronts[l];
+    std::vector<std::vector<int>> out(nranks);
+    const Node *nd = (fr.depth < leaf_depth) ? &nodes[leaf_depth - 1 - fr.depth] : nullptr;
+    if (nd && Mpi::Rank(nd->comm) == 0)
+    {
+      const auto &L = layout[nd->id + 1];
+      for (int q = L.r0; q < L.r0 + L.np; q++)
+      {
+        out[q] = nd->up;
+      }
+    }
+    fr.up = Exchange(comm, std::move(out));
+    MFEM_VERIFY(static_cast<int>(fr.up.size()) == fr.nb,
+                "HierarchicalSchurSolver: a front without the rows of its boundary!");
+  }
 }
 
 template <typename T>

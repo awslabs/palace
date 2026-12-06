@@ -8189,6 +8189,20 @@ TEST_CASE("HierarchicalSchurSolver condenses as MUMPS does on the same entries",
     CHECK((engine.SeparatorRows() > 0) == (nranks > 1));
     CHECK((ancestors > 1) == (nranks > 2));
     compare(engine.ReleaseSchur(), mumps.ReleaseSchur(), "first");
+    // The fronts moved before the refactor, at each depth of several (from 4 processes):
+    // one process to the first, the rest to the last, as rebalanced fronts are.
+    auto processes = engine.FrontProcesses();
+    bool moved = false;
+    for (auto &level : processes)
+    {
+      if (level.size() > 1)
+      {
+        std::fill(level.begin(), level.end(), 1);
+        level.back() = nranks - static_cast<int>(level.size() - 1);
+        moved = true;
+      }
+    }
+    engine.RebalanceFronts(processes);
     for (auto *f : {static_cast<SchurFactorization<T> *>(&engine),
                     static_cast<SchurFactorization<T> *>(&mumps)})
     {
@@ -8200,6 +8214,8 @@ TEST_CASE("HierarchicalSchurSolver condenses as MUMPS does on the same entries",
     }
     const auto S = engine.ReleaseSchur();
     compare(S, mumps.ReleaseSchur(), "refactored");
+    CHECK((engine.FrontProcesses() == processes));
+    CHECK(moved == (nranks > 3));
     const BlockCyclicGrid grid(comm, ns, 0, 16);
     compare(grid.GatherToRoot(engine.ReleaseSchurBlocks(grid)), S, "on a grid");
     typename SchurFactorization<T>::VecType x(nt), y(nt);
@@ -8736,7 +8752,7 @@ TEST_CASE("HierarchicalSchurSolver balances its leaves by their work",
 {
   // The processes of each leaf for its time on its processes and its memory: in proportion
   // to the larger of its shares of the work (process-seconds) and of the memory, if the
-  // slowest leaf, of a second at least, gains a tenth.
+  // slowest leaf, of a second at least, gains a twentieth.
   using Solver = HierarchicalSchurSolver;
   CHECK(Solver::BalancedLeafProcesses({10.0, 10.0}, {4, 4}, {1.0, 1.0}, 8).empty());
   CHECK(Solver::BalancedLeafProcesses({0.9, 0.1}, {4, 4}, {1.0, 1.0}, 8).empty());
@@ -8751,6 +8767,43 @@ TEST_CASE("HierarchicalSchurSolver balances its leaves by their work",
   CHECK(Solver::BalancedLeafProcesses({10.0, 5.0, 5.0, 2.0}, {4, 4, 4, 4},
                                       {1.0, 1.0, 1.0, 1.0},
                                       16) == std::vector<int>{6, 4, 3, 3});
+  // 100 and 85 process-seconds on 20 processes: 11 and 9, the slowest 9.44 s instead of 10.
+  CHECK(Solver::BalancedLeafProcesses({10.0, 8.5}, {10, 10}, {100.0, 85.0}, 20) ==
+        std::vector<int>{11, 9});
+}
+
+TEST_CASE("HierarchicalSchurSolver balances its fronts by their work",
+          "[substructure][Serial]")
+{
+  // The processes of each front at each depth for its time on its processes and the memory
+  // of its matrix: in proportion to its work at its depth, each with processes enough for
+  // its matrix to take at most the budget on each (or the most a front takes now), if the
+  // slowest fronts of the depths, of a second at least in all, gain a twentieth in all.
+  using Solver = HierarchicalSchurSolver;
+  using Shares = std::vector<std::vector<int>>;
+  const Shares now = {{4, 4}, {8}};
+  // A depth of two fronts of 1 GB, of 40 and 16 process-seconds, on 8 processes: with a
+  // budget of 500 MB a process, 6 and 2, the slowest 8 s instead of 10, and the root's 2 s
+  // as they are. With 250 MB, the most a front takes now, or a second front of 2 GB, which
+  // needs 4 processes, as they are.
+  CHECK(Solver::BalancedFrontProcesses({{10.0, 4.0}, {2.0}}, now, {{1.0e9, 1.0e9}, {1.0e9}},
+                                       5.0e8, 8) == Shares{{6, 2}, {8}});
+  CHECK(Solver::BalancedFrontProcesses({{10.0, 4.0}, {2.0}}, now, {{1.0e9, 1.0e9}, {1.0e9}},
+                                       2.5e8, 8)
+            .empty());
+  CHECK(Solver::BalancedFrontProcesses({{10.0, 4.0}, {2.0}}, now, {{1.0e9, 2.0e9}, {1.0e9}},
+                                       5.0e8, 8)
+            .empty());
+  // Under a second, even, or a gain under a twentieth: as they are.
+  CHECK(Solver::BalancedFrontProcesses({{0.5, 0.2}, {0.1}}, now, {{1.0e9, 1.0e9}, {1.0e9}},
+                                       5.0e8, 8)
+            .empty());
+  CHECK(Solver::BalancedFrontProcesses({{5.0, 5.0}, {2.0}}, now, {{1.0e9, 1.0e9}, {1.0e9}},
+                                       5.0e8, 8)
+            .empty());
+  CHECK(Solver::BalancedFrontProcesses({{10.0, 9.0}, {2.0}}, {{5, 5}, {10}},
+                                       {{1.0e9, 1.0e9}, {1.0e9}}, 1.0e12, 10)
+            .empty());
 }
 #endif
 
