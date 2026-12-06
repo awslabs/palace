@@ -50,7 +50,8 @@ def not_built(mdir):
         n = b.get("number") or {}
         detail = str(n.get("word") or b.get("cause"))
         if b.get("error") or set(detail.split("+")) & set(FAULTS) or "GMSH" in (n.get("cause"), b.get("cause")):
-            raise Fault("%s %s" % (detail, str(b.get("error") or n.get("cause_chain") or "")[-300:].replace("\n", " ")))
+            last = (str(b.get("error") or "").strip().splitlines() or [str(n.get("cause_chain") or "")])[-1]   # its message
+            raise Fault("%s %s" % (detail, last[-300:]))
         cause = entry.build_cause(b)[0]
     elif os.path.isfile(os.path.join(mdir, "drive", "refused.json")):
         cause, detail = "CONDUCTORS", entry.load(os.path.join(mdir, "drive", "refused.json"))["sub"]

@@ -1275,6 +1275,20 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     21st column. The 3D plan's store reader reads version-2 entries; a version-2 row of a one-count
     plan names `ONE-COUNT`, the stored problem is the row's bytes. No Palace code or output changes.
 
+  - THE BUILDERS' SESSION BO (P10BC-R155, R157, R159): the rebuild's builders' commands. `samples --plan-dir D
+    --device [LABEL=]DEV` draws once a plan directory, from the plan alone, the count sample by (kind,
+    junction-gap class), the gap sample per set and the check sample of 32 (`countsample`, `gapsample`,
+    `checksample` go); `prepare --plan-dir D --rank K --model-dir M --run-dir S` takes one model through
+    every step before a leg (last line `PREPARED` or `NOT-BUILT CAUSE DETAIL` from closed lists; a fault
+    exits nonzero); `index-template --out F` writes the store's index from the entries' own stamps. A
+    pooled plan's row names its representative's owner and the plan holds `POOL.json`; a never-configured
+    model's NOT-BUILT entry takes its plan row's version; an owned row off the cut's claim is refused
+    (`OWNED-S`); the STRUMPACK leg estimate's factors re-fit; the section's estimate by kind at the 99th
+    percentile of 485 measured sections; a re-made section on another platform whose leg mesh has another
+    element count reads `HOST-MESH`; configure names the entry version and its source, `prepare` refuses a
+    plan row of another version than the recipe's; a pooled list refuses swapped sets and the pool one
+    preflight given twice. No Palace code or output changes.
+
   - THE BUILD LIST'S 20th COLUMN `sample` (P10BC-R102, R104 (1)): one word a leg row of the device-cut
     builder's build list, read by the run harness (a model with a row not `-` keeps its full records
     whole): `count` the count check's leg, `gap` the gap check's leg, `level3` every row of the third
