@@ -86,6 +86,13 @@ struct SplitStageCounts
   std::int64_t stretches = 0, regions = 0, t1 = 0, t2 = 0, t3 = 0, t4 = 0, t5 = 0;
   std::int64_t halved = 0, cond_none = 0, two_pieces = 0, image_t2 = 0;
   std::int64_t flagged = 0, open_face = 0, raw_owners = 0;
+  std::int64_t metal_side_reversed = 0;  // CutProblem.metal_side_reversed summed
+  // THE PLAN SIDE (P5-R41, R42): chains OFF-PLANE, UNDECIDED, of them with pieces of both
+  // sides; owners raw by OFF-PLANE and by METAL-SIDE-UNDECIDED and their length, [0] by
+  // their own spans, [1] by their cut only (collateral).
+  std::int64_t off_plane_chains = 0, undecided_chains = 0, both_sides_chains = 0;
+  std::array<std::int64_t, 2> off_plane_owners{}, undecided_owners{};
+  std::array<double, 2> off_plane_length{}, undecided_length{};
   double largest_region = 0.0, t5_length = 0.0, max_diameter = 0.0, max_arclength = 0.0;
   double max_e_in = 0.0, flagged_length = 0.0, collateral = 0.0;
 };
