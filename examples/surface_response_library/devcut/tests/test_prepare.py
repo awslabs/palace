@@ -214,6 +214,28 @@ class Prepare(PlanFixture):
             os.chmod(ro, 0o755)
         self.assertEqual((rc, out[-1].split()[:4]), (3, ["PREPARE", "FAULT", "m", "OSERROR"]))
 
+    def test_once_the_model_folder_exists_an_untyped_error_is_a_fault_before_it_a_refusal(self):
+        """P10BC-R170: exit 2 is for a refusal of the plan's inputs; once M exists a KeyError or a ValueError (here in the
+        traces step) and the builders' own drive/basis.npz unreadable (EACCES: traces re-raises an OSError as it is) are
+        PREPARE FAULT exit 3 (the roll does not pause); before M an untyped error of the plan row stays REFUSED exit 2
+        (the typed refusals after M, OWNED-S among them, stay exit 2: OwnRunThroughPrepare)."""
+        real = BL.step_traces
+
+        def unreadable(a):
+            os.chmod(os.path.join(a.model, "drive", "basis.npz"), 0)
+            return real(a)
+        cases = [("key", mock.patch.object(BL, "step_traces", side_effect=KeyError("V")), 3, "KEYERROR"),
+                 ("value", mock.patch.object(BL, "step_traces", side_effect=ValueError("V")), 3, "VALUEERROR"),
+                 ("basis", mock.patch.object(BL, "step_traces", unreadable), 3, "OSERROR"),
+                 ("row", mock.patch.object(prepare, "plan_row", side_effect=ValueError("V")), 2, "V")]
+        for name, patch, rc_want, word in cases:
+            with self.subTest(name=name), patch:
+                rc, out, M = self.run_prepare(self.plain[0], M=os.path.join(self.tmp, "r170", name))
+            self.assertEqual((rc, out[-1].split()[:4]), (rc_want, ["PREPARE", "FAULT" if rc_want == 3 else "REFUSED", name,
+                                                                  word]), out[-2:])
+            self.assertEqual(os.path.isdir(M), rc_want == 3)
+            self.assertFalse(any(x.startswith("NOT-BUILT") for x in out))
+
     def test_the_version_built_is_named_and_a_row_of_another_than_the_default_is_refused_unless_asked(self):
         """P10BC-R163 (m4): configure names the version and its source (line and lib/legs.json); a version-1 plan row (an
         old option at the plan) is refused ENTRY-VERSION by prepare, built only with --entry-version 1."""

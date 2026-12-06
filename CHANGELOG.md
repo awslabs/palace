@@ -1336,6 +1336,14 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     curved 440, straight 330, narrow 310 s (PROVISIONAL: a desktop ratio). The
     preflight reader names an owned row's role code (1 Signature, 0 Boundary) and refuses another row's
     form (`ROWS`). No Palace code or output changes.
+  - THE BUILDERS' SESSION BO, ITS SECOND FIX ROUND (P10BC-R169b, R170): a mesh file absent after the
+    mesher's (and the join's) ok record is the fault `MESH-LOST`, never read by the gates as `NO-MESH`;
+    a `NO-MESH` stands only on the mesher's own failure record twice, the same both times; a gate record
+    lost after a `G7`, a `G1` or a `WALL-EXTENT` the gates wrote is a fault, never the end of the rule's
+    retry or of the cap ladder. `prepare` exits 2 (`PREPARE REFUSED`) for a typed refusal of the plan's
+    own inputs wherever raised, and 3 (`PREPARE FAULT`) for a KeyError, a ValueError, an OSError or a
+    traces refusal of the builders' own basis once the model folder exists. No Palace code or output
+    changes.
 
   - THE BUILD LIST'S 20th COLUMN `sample` (P10BC-R102, R104 (1)): one word a leg row of the device-cut
     builder's build list, read by the run harness (a model with a row not `-` keeps its full records

@@ -14,11 +14,13 @@ THE LAST LINE, exit 0:  PREPARED <model> rows=<n>      M/build-list.tsv: the mod
                         DETAIL the gate's word (DETAILS; a mesh gate's: its failed gates joined by '+'; the cut's refusal:
                         its sub-cause, devcut.cut.CUT_SUB_CAUSES); M holds build.json
                         and what the refusing step wrote, M/not-built.tsv ONE row of the 21 columns with no configuration.
-ANY OTHER OUTCOME IS A NONZERO EXIT AND NEVER A NOT-BUILT LINE: 'PREPARE REFUSED' (exit 2: an input refused: M exists, the
-samples absent or of another plan or solver, the plan row's version); 'PREPARE FAULT' (exit 3: a fault word of the build,
-FAULTS, a word outside the closed lists, or an OSError of the host outside those named checks); an exception (exit 1). A
+ANY OTHER OUTCOME IS A NONZERO EXIT AND NEVER A NOT-BUILT LINE: 'PREPARE REFUSED' (exit 2: a typed, named refusal of the
+plan's own inputs wherever raised: M exists, the samples absent or of another plan or solver, the plan row's version, the
+owned rows, ...; an untyped KeyError / ValueError only before M is made: P10BC-R170); 'PREPARE FAULT' (exit 3: a fault
+word of the build, FAULTS, a word outside the closed lists, an OSError of the host outside those named checks, a KeyError,
+a ValueError or a traces refusal of the builders' own basis once M exists); an exception (exit 1). A
 fault never becomes a stored NOT-BUILT entry. A NOT-BUILT by NO-MESH rests on the mesher's own failure record twice
-(devcut.mesh.mesher_record: P10BC-R165 (2))."""
+(devcut.mesh.mesher_record: P10BC-R165 (2)); a mesh absent after the mesher's ok record is the fault MESH-LOST (R169b)."""
 import argparse
 import os
 import resource
@@ -210,7 +212,13 @@ def main(argv):
     except Fault as x:
         print("PREPARE FAULT %s %s" % (name, str(x)[:600].replace("\n", " ")))
         return 3
-    except (samples.Refused, BL.StepRefused, entry.InputRefused, BL.traces.RefusedInput, KeyError, ValueError) as x:
+    except (samples.Refused, BL.StepRefused, entry.InputRefused) as x:   # P10BC-R170: a typed refusal of the plan's inputs
+        print("PREPARE REFUSED %s %s" % (name, str(x)[:600].replace("\n", " ")))
+        return 2
+    except (BL.traces.RefusedInput, KeyError, ValueError) as x:   # untyped: refused before M exists, else a fault (R170)
+        if os.path.lexists(a.model_dir):   # M exists (prepare refuses an existing M first): the builders' own making
+            print("PREPARE FAULT %s %s %s" % (name, type(x).__name__.upper(), str(x)[:600].replace("\n", " ")))
+            return 3
         print("PREPARE REFUSED %s %s" % (name, str(x)[:600].replace("\n", " ")))
         return 2
     except OSError as x:   # P10BC-R165 (3) m4: the host's (EACCES, EISDIR, ENOSPC, a file gone), never a refused input

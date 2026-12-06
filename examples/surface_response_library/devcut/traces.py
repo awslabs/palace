@@ -36,7 +36,7 @@ def read_basis(path):
         with np.load(path, allow_pickle=False) as z:
             A = {k: z[k] for k in ("X", "T", "group", "V")}
             C = z["C"] if "C" in z.files else None
-    except (OSError, KeyError, ValueError) as e:
+    except (KeyError, ValueError) as e:   # an OSError is the host's (prepare: a fault), re-raised as it is (P10BC-R170)
         raise RefusedInput("%s: %s" % (path, e))
     X, T, g, V = A["X"], A["T"], A["group"], A["V"]
     if X.ndim != 2 or X.shape[1] != 3 or T.ndim != 2 or T.shape[1] != 3 or g.shape != (len(X),) or \
