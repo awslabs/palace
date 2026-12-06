@@ -223,12 +223,13 @@ def dielectric_entries(by, walls, box, zc, R, n_slots, ownership):
     return diel
 
 
-def leg_config(drive, manifest, have, mesh, traces, ownership, box, zc, R, n_slots, cell=None, order=ORDER):
+def leg_config(drive, manifest, have, mesh, traces, ownership, box, zc, R, n_slots, cell=None, order=ORDER, solver=None):
     """ONE THICK LEG's Palace configuration (a dict): DRIVE the drive set's record (devcut.drive.make), MANIFEST / HAVE the
     leg mesh's attribute names and the surface attributes it holds; MESH, TRACES (a directory), OWNERSHIP: the paths the run
     reads; BOX, ZC: the owned cell's plan box and plane; N_SLOTS: the ownership file's slots; CELL: the owned slots of the
     cut-cell key (Solver.Electrostatic.CellMatrix on the same ownership file, page 7e's F8; None: no key, version 1); ORDER
-    the leg's Solver.Order (ORDER; the check sample's element-order legs: buildlist.ORDER_LEGS, P10BC-R104 (3))."""
+    the leg's Solver.Order (ORDER; the check sample's element-order legs: buildlist.ORDER_LEGS, P10BC-R104 (3)); SOLVER the
+    legs' linear solver (None: devcut.recipe.LINEAR_SOLVER_3D; the configure step's --solver, P10BC-R146 (4))."""
     by, vols, walls = interface_attributes(manifest, have)
     clips = sorted(a for a in clip.CLIP_ATTR.values() if a in have)   # P10BC-R43: no edge on a clip face (no trace there)
     if not by["SA"]:   # P10BC-R39: no substrate-air surface, no edge source the measured models had: NOT-BUILT
@@ -255,7 +256,7 @@ def leg_config(drive, manifest, have, mesh, traces, ownership, box, zc, R, n_slo
                           "Postprocessing": {"Dielectric": dielectric_entries(by, sorted(walls + clips), box, zc, R, n_slots,
                                                                               ownership)}},
            "Solver": {"Order": order, "Electrostatic": {"Save": 0, "ResponseMatrix": True, "AggregateResponseMatrix": True},
-                      "Linear": linear_block(recipe.LINEAR_SOLVER_3D)}}
+                      "Linear": linear_block(recipe.LINEAR_SOLVER_3D if solver is None else solver)}}
     if grp[0] or clip.CLIP_ATTR["ground"] in clips:   # P10BC-R43: a clip face on the device's ground joins the Ground
         cfg["Boundaries"]["Ground"] = {"Attributes": sorted(grp[0] + [a for a in clips if a == clip.CLIP_ATTR["ground"]])}
     if cell is not None:   # page 7e's F8 (ecell CONTRACT s4): the cell of each owned slot, over every source of the leg
@@ -270,14 +271,15 @@ def write_json_as_palace_reads(path, cfg):
         json.dump(cfg, f, indent=1)
 
 
-def write_legs(mdir, drive, legs, run, out, R, owned=None, members=None, cell_legs=()):
+def write_legs(mdir, drive, legs, run, out, R, owned=None, members=None, cell_legs=(), solver=None):
     """THE LEGS OF ONE MODEL: OUT/ownership.csv and OUT/<leg>/config.json for every (leg name, mesh tag) of LEGS, on the drive
     set DRIVE (devcut.drive.make's record) of the cut MDIR (a leg (name, tag, drive, traces) on its own drive set and trace
     directory: the count check's, P10BC-R87). RUN = the paths the run reads: {"mesh": {tag: path}, "traces":
     directory, "ownership": path}. OWNED = the owned sub-slots (segment lists; None: one, the claim), MEMBERS {member: its
     sub-slots} (recorded). CELL_LEGS: the legs that carry the cut-cell key over every owned sub-slot (a version-2 build, page
     7e's F8; recorded as legs.json's 'cell'; none: version 1, no key, no record). The last slot = every other edge piece, the
-    owned pieces removed. Returns the record, also written to OUT/legs.json (the entry writer reads the slots and each leg's
+    owned pieces removed. SOLVER: every leg's linear solver (leg_config; each leg's record names it: 'solver'). Returns the
+    record, also written to OUT/legs.json (the entry writer reads the slots and each leg's
     mesh tag from it)."""
     w = os.path.join(mdir, "mesh", "w0000")
     with open(os.path.join(mdir, "row.json")) as f:
@@ -317,7 +319,7 @@ def write_legs(mdir, drive, legs, run, out, R, owned=None, members=None, cell_le
             have = present_attributes(os.path.join(w, "thick-%s.msh2" % tag))
             made.append((name, tag, leg_config(dr, manifest, have, run["mesh"][tag], tr, run["ownership"], box, zc, R,
                                                len(n), list(range(len(owned))) if name in cell_legs else None,
-                                               buildlist.ORDER_LEGS.get(name, ORDER))))
+                                               buildlist.ORDER_LEGS.get(name, ORDER), solver)))
     except ConfigRefused as r:
         rec["refused"] = {"sub": r.sub, "why": str(r)}
     for name, tag, cfg in made if "refused" not in rec else []:

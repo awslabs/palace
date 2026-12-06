@@ -39,7 +39,7 @@ class SampleColumn(unittest.TestCase):
             buildlist.write(path, rows)
             with open(path) as f:
                 fields = [line.rstrip("\n").split("\t") for line in f]
-        self.assertEqual([len(x) for x in fields], [20] * 4)
+        self.assertEqual([len(x) for x in fields], [21] * 4)   # P10BC-R146 (4): column 21 the legs' solver
         self.assertEqual([x[17] for x in fields], [str(r["unknowns"]) for r in rows])        # column 18 as before
-        self.assertEqual([x[18:] for x in fields], [["", "-"]] * 2 + [["", "level3"], ["", "gap"]])   # 19 empty, 20 the word
+        self.assertEqual([x[18:] for x in fields], [["", "-", "MUMPS"]] * 2 + [["", "level3", "MUMPS"], ["", "gap", "MUMPS"]])
         self.assertEqual([x[:18] for x in fields], [[str(r[c]) for c in buildlist.COLUMNS] for r in rows])
