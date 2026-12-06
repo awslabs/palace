@@ -1272,7 +1272,8 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     ONE PLAN OF SEVERAL CHIPS: `sections2d.planfile --set LABEL STATIONS RECORD` (a common problem one
     model; ranks free of the order of the sets; one set alone as before) and `keys.poolpreflight
     --set LABEL DIR`. The 3D legs' solver by `configure --solver` (default MUMPS), the build list's
-    21st column. No Palace code or output changes.
+    21st column. The 3D plan's store reader reads version-2 entries; a version-2 row of a one-count
+    plan names `ONE-COUNT`, the stored problem is the row's bytes. No Palace code or output changes.
 
   - THE BUILD LIST'S 20th COLUMN `sample` (P10BC-R102, R104 (1)): one word a leg row of the device-cut
     builder's build list, read by the run harness (a model with a row not `-` keeps its full records
