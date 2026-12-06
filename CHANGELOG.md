@@ -678,6 +678,88 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     checked once a call. The fixtures hold the thresholds (the near ring, GAMMA_MAX, a floor
     and a far end at one quantum, a facing sheet at the box, the probe tie, a piece of 1e-9
     R, the window's isotropy and frame rounding); IntelLLVM gets `-fp-model=precise` first.
+  - IDENTIFICATION v2, PACKAGE P6, LANE P6a, THE PREFLIGHT (in progress; design note 11.1;
+    rulings P6-R93, P6-R94, P6-R96 to P6-R99): the seam takes the library's process as its
+    index states it (`identv2::LibraryProcess`: the matching radius and the five numbers of
+    Fabrication AS READ, and its LengthUnit), and every radius it writes is that literal
+    (1.9, never formed from R); R is derived from it (`identv2::PassRadiusOf`: without a
+    library 1.9 um is read as the decimal 1.9e-6 m, the R of before, bit for bit). The
+    configuration file's sha256 is taken where its bytes are read (`PreprocessFile`,
+    `IoData::Parse`; `IoData::config_sha256`). `npy::FormatNpzFiles` writes a stored .npz
+    (numpy's form; no ZIP64: a member, an offset or the archive at 4 GiB, or 65,535
+    members, is refused by name). With the developer switch on, the seam forms every 3D
+    owner's problem after the split stage (`identv2::PreflightAtSeam`: the substrate side
+    read on the own sheet's faces inside the owner's cut, by the split stage's own plan
+    distance; a corner's kind by its sub-clusters; the owned length, the owner's spans, as
+    the weight of both families and a corner's turn run as its owned stretch, its class arms
+    staying in the cut's stretch: ruling P6-R117; THE OWNED ROWS: a problem states owned rows
+    only where its own stretch is not its claim, so a corner states one Signature row of slot
+    0 (group 1, conductor 1, role code 1, the index's radius literal) a segment of its turn
+    run in that run's order and a window, which owns its whole claim, states none: rulings
+    P6-R120, P6-R121) and
+    writes `<Output>/identification-v2-preflight/` (`preflight.json`, `problems3d.npz`,
+    `owners.npz`, in the form `keys/problem3d.py` reads) and a station record beside the
+    station file; owners left raw are counted by cause in one line (a cut whose z is no
+    layer's, a film off the z planes, is one such cause, OFF-LAYER, never a stop: ruling
+    P6-R118). A PreflightOnly run
+    with no profile in micrometres in the library index, or whose files exceed the form,
+    stops by name; any other run prints the line. Nothing is served or applied. On a mesh
+    cracked along its metal (`Model.CrackInternalBoundaryElements`) a sheet's side is read
+    from the crack's two copies of one kept triangle joined into one face of two volumes
+    (`identv2::JoinCrackCopies`, ruling P6-R104; counted in the line), each copy's normal by
+    the exact turn test; a problem's input that is not finite is refused by name.
+  - IDENTIFICATION v2, PACKAGE P6, LANE P6a, THE WIRING OF THE LOOKUP (in progress; design
+    note 7.8, 7.9, 13.3, 14.3; rulings P6-R101, P6-R102): with the developer switch on, a
+    Version-4 library (the store) no longer stops before the seam: its process is read from
+    the store's index as stated, the seam's stages and the preflight run, the 3D owners of
+    tiers 2, 3 and 5 are handed to the lookup in owner-list order with their rows (those the
+    preflight left without a problem, and tier 4, stay raw and are counted: a ledger checked
+    and printed), the store is read once on the root and the lookup's answers are broadcast
+    to every rank, and the hand-over is dumped in the pass's `handover/` with the owner rows
+    and each candidate's owned stretch in its build frame. NOTHING IS APPLIED: a PreflightOnly
+    run ends as one on a Version-3 library of no model does (its census not evaluated, by one
+    named whole-run refusal; the same exit status under either GeometryFailurePolicy: ruling
+    P6-R107); any other run stops by name after the dump (that stop leaves with
+    package P7's wiring of the application). The stations are looked up too (ruling
+    P6-R103): every station of the device stage's list that the section builder's fold
+    makes a member (its problem made by the run itself, with the process as the index
+    states it and its sheet's side in the station record) is handed, in row order; every
+    other is raw by the fold's word and counted (a cell left out splits its stretch's run),
+    with a ledger checked and printed. A mesh not in micrometres (MESH-UNIT) or an index
+    without the whole process (NO-PROCESS) leaves every station raw, said in one line on
+    every pass and in the whole-run record (ruling P6-R113); today such a mesh stops
+    earlier (the check at load's radius and length-unit rows, or the statement stage's
+    radius stop): identification v2 needs a mesh in micrometres (ruling P6-R124). The check
+    after the mesh of the dielectrics at the corrected metal against the library's
+    SubstratePermittivity (a foreign dielectric stops the run) runs on this route too, with
+    the index's fields, before the identification, a PreflightOnly run included (ruling
+    P6-R113). The answers and their owner rows are on every rank after the hand-over; a
+    stop of the preflight or the wiring is told after package P4's stage, which it no
+    longer skips. An owner the split stage formed no cut for is raw (NO-CUT), and a cause
+    the wiring does not name is counted as OTHER, never under another cause (P6-R118); an
+    owner row the split stage marks OFF_PLANE or METAL_SIDE_UNDECIDED is raw by that word on
+    every tier handed (OFF-PLANE first), and so are the stations of a section home whose
+    owner row carries one (ruling P6-R123). A fate the wiring does not name is OTHER on
+    every tier handed; the owned length is at least 1 pm, one number for the weight and the
+    hand-over's length; a rank's read of the Version-4 index after the mesh refused, by a
+    returned refusal or a thrown one, stops every rank by name; the lookup's line says the
+    handed stations it reads but does not count (claim kind 1, on no tier-3 owner's
+    stretch) (ruling P6-R124). The
+    hand-over's WEDGE nodes read each span of an owner by the one whole-loop rule (ruling
+    P4-R43 (2)): a WHOLE_LOOP row's other spans no longer take their whole chains. A corner
+    cut finds its corner member by its own key (its member on its owner row's chain), never
+    by position: a member the split stage forms no cut for (on an OFF-PLANE or undecided
+    chain, or of an owner with a side word) leaves its owner without a problem, counted by
+    its word, the other members unshifted; only a cut naming no member stops (ruling
+    P6-R126). A formed problem's side is checked to be its faces' side; the owner cells and
+    the preflight read the whole-loop rule by one function. The claim-kind-1 stations on
+    the stretch of a 3D owner raw by a side word or by STATION-CHECK stay handed and are
+    counted as not counted, as on any 3D owner's stretch; the owner is counted raw as a
+    whole, so no energy leaves the account. The stations on the stretch of an owner raw by
+    METAL-SIDE-UNDECIDED are never served by a section (a side that cannot be stated cannot
+    orient a section); for OFF-PLANE and STATION-CHECK owners a station is served by a
+    section only by the fallback rule of the order of serving, when the wiring lane rules
+    it (rulings P6-R127, P7-R73).
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the

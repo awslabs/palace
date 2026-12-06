@@ -152,7 +152,8 @@ def thresholds():
     """THE THRESHOLDS (P6-R89 F2, the a1 review's MAJOR-2): a station on each side of every bound a twin could
     move silently, the values by main's arithmetic (asserted here): the near ring's 2.7 R and the grid value
     below it, GAMMA_MAX and the double above, a floor at |h1 - h0| = q, a far end at q, an interval of one
-    quantum, a facing sheet at g + oe = a and one quantum below, h_f = 0; a cell end not finite (m2)."""
+    quantum, a facing sheet at g + oe = a and one quantum below, h_f = 0; a cell end not finite (m2), also with
+    kap = kR = NaN (the narrow check's F-b: _skip's order, REFUSED:s_lo before NOT-SECTION)."""
     W, q, oe = 1, SM.QUANTUM_UM, SM.PROFILE["oe"]
     x27, a = SM.NEAR_RING_R * R, SM.qz(SM.A_R * R)
     g, h0 = SM.qz(a - oe), -1.5e-6
@@ -171,7 +172,8 @@ def thresholds():
             station("T-facing-on-the-own-sheet", metal=facing, h=0.0),
             station("T-cell-lo-not-finite", cell=(NAN, 0.001)),
             station("T-cell-hi-not-finite", cell=(-0.001, math.inf)),
-            station("T-cell-both-not-finite", cell=(-math.inf, NAN))]
+            station("T-cell-both-not-finite", cell=(-math.inf, NAN)),
+            station("T-cell-lo-not-finite-NOT-SECTION", cell=(NAN, 0.001), kap=NAN, kR=NAN)]
 
 
 def lists(cs):

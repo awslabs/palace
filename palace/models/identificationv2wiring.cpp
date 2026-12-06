@@ -1,0 +1,761 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+#include "models/identificationv2wiring.hpp"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <limits>
+#include <stdexcept>
+#include <fmt/format.h>
+#include "models/identificationv2.hpp"
+#include "models/identificationv2devicestage.hpp"
+#include "models/identificationv2field.hpp"
+#include "models/identificationv2geometry.hpp"
+#include "models/identificationv2library.hpp"
+#include "models/identificationv2mesh.hpp"
+#include "models/identificationv2preflight.hpp"
+#include "models/identificationv2sections.hpp"
+#include "models/identificationv2split.hpp"
+#include "models/identificationv2splitstage.hpp"
+#include "models/identificationv2stationsmp.hpp"
+#include "models/surfaceresponselibrarycheck.hpp"
+#include "utils/communication.hpp"
+#include "utils/npyarray.hpp"
+#include "utils/outputdir.hpp"
+
+namespace palace::identv2
+{
+
+namespace
+{
+
+// An int64 array's .npy bytes (C order, little-endian).
+std::string NpyInt64(const std::vector<std::int64_t> &v, std::vector<std::size_t> shape)
+{
+  npy::NpyArray a;
+  a.descr = "<i8";
+  a.shape = std::move(shape);
+  a.data.assign(reinterpret_cast<const char *>(v.data()), v.size() * sizeof(std::int64_t));
+  return npy::FormatNpy(a);
+}
+
+std::string NpyFloat64(const std::vector<double> &v, std::vector<std::size_t> shape)
+{
+  npy::NpyArray a;
+  a.descr = "<f8";
+  a.shape = std::move(shape);
+  a.data.assign(reinterpret_cast<const char *>(v.data()), v.size() * sizeof(double));
+  return npy::FormatNpy(a);
+}
+
+// The layer whose least z is z exactly (P5 hands that z), -1 none: a2's rule.
+std::int32_t LayerOfZ(const std::vector<double> &layer_z, double z)
+{
+  for (std::size_t l = 0; l < layer_z.size(); l++)
+  {
+    if (layer_z[l] == z)
+    {
+      return static_cast<std::int32_t>(l);
+    }
+  }
+  return -1;
+}
+
+}  // namespace
+
+LibraryProcess ProcessOfStoreIndex(const nlohmann::json &index, double length_scale)
+{
+  LibraryProcess p;
+  const auto radius = index.find("MatchingRadius");
+  if (radius != index.end() && radius->is_number())
+  {
+    p.R_um = radius->get<double>();
+    p.R = p.R_um / length_scale;
+  }
+  const auto fab = index.find("Fabrication");
+  if (fab == index.end() || !fab->is_object())
+  {
+    return p;
+  }
+  std::array<double, 5> five{};
+  bool all = true;
+  for (std::size_t k = 0; k < five.size(); k++)
+  {
+    const auto v = fab->find(std::string(kProfileNames[k]));
+    all = all && v != fab->end() && v->is_number();
+    five[k] = all ? v->get<double>() : 0.0;
+  }
+  p.profile = all ? std::optional(five) : std::nullopt;
+  const auto unit = fab->find("LengthUnit");
+  p.length_unit = (unit != fab->end() && unit->is_string()) ? unit->get<std::string>() : "";
+  // The stations' process (P6-R103 G6): the three layers and the substrate, as read.
+  const auto number = [](const nlohmann::json &o, const char *key) -> std::optional<double>
+  {
+    const auto v = o.is_object() ? o.find(key) : o.end();
+    return (v != o.end() && v->is_number()) ? std::optional(v->get<double>())
+                                            : std::nullopt;
+  };
+  const auto layers = fab->find("InterfaceLayers");
+  std::array<std::array<double, 2>, 3> three{};
+  bool held = layers != fab->end() && layers->is_object();
+  for (std::size_t k = 0; held && k < kStationLayerNames.size(); k++)
+  {
+    const auto layer = layers->find(std::string(kStationLayerNames[k]));
+    const auto th = layer != layers->end() ? number(*layer, "Thickness") : std::nullopt;
+    const auto eps = layer != layers->end() ? number(*layer, "Permittivity") : std::nullopt;
+    held = th && eps;
+    three[k] = {th.value_or(0.0), eps.value_or(0.0)};
+  }
+  p.layers = held ? std::optional(three) : std::nullopt;
+  p.substrate_permittivity = number(*fab, "SubstratePermittivity");
+  return p;
+}
+
+nlohmann::json StationProcessOf(const LibraryProcess &process)
+{
+  if (process.R_um <= 0.0 || !process.profile || !process.layers ||
+      !process.substrate_permittivity || LengthUnitMetres(process.length_unit) != 1.0e-6)
+  {
+    return nlohmann::json();
+  }
+  const auto &p = *process.profile;
+  nlohmann::json layers = nlohmann::json::object();
+  for (std::size_t k = 0; k < kStationLayerNames.size(); k++)
+  {
+    layers[std::string(kStationLayerNames[k])] = {(*process.layers)[k][0],
+                                                  (*process.layers)[k][1]};
+  }
+  return {
+      {"R", process.R_um},
+      {"profile",
+       {{"t", p[0]}, {"oe", p[1]}, {"angle_deg", p[2]}, {"r_top", p[3]}, {"r_bot", p[4]}}},
+      {"layers", layers},
+      {"eps_sub", *process.substrate_permittivity}};
+}
+
+std::string StationServingLimit(const LibraryProcess &process, double unit_m)
+{
+  if (std::abs(unit_m - 1.0e-6) > 1.0e-18)  // the twin's (and the station file's) test
+  {
+    return fmt::format(
+        "IDENTIFICATION v2: NO STATION IS LOOKED UP ({}): the mesh's length unit is {:.9g} "
+        "m, and the section builder reads stations in micrometres only: every station "
+        "near a metal edge is left raw (a stated limit of identification v2: a device "
+        "mesh in micrometres)",
+        kMeshUnitWord, unit_m);
+  }
+  if (StationProcessOf(process).is_null())
+  {
+    return fmt::format(
+        "IDENTIFICATION v2: NO STATION IS LOOKED UP ({}): the Version-4 index states no "
+        "whole process for the stations (MatchingRadius, Fabrication's five profile "
+        "numbers, InterfaceLayers SA / MS / MA, SubstratePermittivity and LengthUnit in "
+        "micrometres): every station near a metal edge is left raw",
+        kNoProcessWord);
+  }
+  return "";
+}
+
+std::string_view NotHandedWord(NotHanded cause)
+{
+  static constexpr std::array<std::string_view, kNotHandedCount> words = {
+      "STATION-CHECK",
+      "LOOP-KIND",
+      "S-DEGENERATE",
+      "DOMAIN",
+      "NO-SUB-CLUSTER",
+      "CONTENT (no lookup reason yet)",
+      "OFF-LAYER",
+      "NO-CUT",
+      "OTHER",
+      "OFF-PLANE",
+      "METAL-SIDE-UNDECIDED"};
+  return words.at(static_cast<std::size_t>(cause));
+}
+
+std::optional<NotHanded> SideWordOf(std::uint8_t flags)
+{
+  if (flags & split::kOwnerOffPlane)
+  {
+    return NotHanded::kOffPlane;
+  }
+  if (flags & split::kOwnerMetalSideUndecided)
+  {
+    return NotHanded::kMetalSideUndecided;
+  }
+  return std::nullopt;
+}
+
+HandedOwners HandedOwnersOf(const SplitStageInput &split_input,
+                            const SplitStageResult &split,
+                            const PreflightStageResult &preflight, const ClaimSet &claims,
+                            std::span<const owners::KeptChain> chains)
+{
+  const split::OwnerList &list = split.owners.list;
+  const SplitStageInput &sp = split_input;
+  const std::size_t n = list.tier.size();
+  std::vector<double> chain_length;  // the one owned length's input (OwnedLengthPm)
+  for (const owners::KeptChain &c : chains)
+  {
+    chain_length.push_back(c.length);
+  }
+  if (preflight.owner_fate.size() != n)
+  {
+    throw std::logic_error("the wiring: the preflight's fates are not one an owner row");
+  }
+  std::vector<const split::CutProblem *> cut_of(n, nullptr);
+  for (const split::CutProblem &cp : split.problems)
+  {
+    if (cp.owner >= 0)
+    {
+      cut_of.at(static_cast<std::size_t>(cp.owner)) = &cp;
+    }
+  }
+  std::vector<const PreflightProblem *> formed_of(n, nullptr);
+  for (const PreflightProblem &p : preflight.problems)
+  {
+    formed_of.at(static_cast<std::size_t>(p.owner)) = &p;
+  }
+  // A T2 row's claims: those its pieces HOLD by the split stage's own cover rule (P5-R34:
+  // touching is never holding; ruling P6-R102 G3).
+  std::vector<std::vector<std::int32_t>> t2_claims(n);
+  const auto &t2_row = split.owners.t2_row;
+  for (std::size_t i = 0; i < t2_row.size(); i++)
+  {
+    if (t2_row[i] >= 0)
+    {
+      split::SpansReason(split::CornerMemberPieces(split.split, i), claims, sp.chains,
+                         sp.params.tau_id,
+                         &t2_claims.at(static_cast<std::size_t>(t2_row[i])));
+    }
+  }
+  HandedOwners h;
+  h.spans.span_off = {0};
+  h.spans.stretch_off = {0};
+  for (std::size_t row = 0; row < n; row++)
+  {
+    const std::uint8_t tier = list.tier[row];
+    if (tier == split::kTierContent)
+    {
+      h.not_handed[static_cast<std::size_t>(NotHanded::kContent)]++;
+      continue;
+    }
+    if (tier != split::kTierCornerMember && tier != split::kTierWindow &&
+        tier != split::kTierRawTruncCond)
+    {
+      continue;
+    }
+    h.rows++;
+    const std::int8_t fate = preflight.owner_fate[row];
+    const std::array<std::pair<std::int8_t, NotHanded>, 6> raw = {
+        {{static_cast<std::int8_t>(OwnerOutcome::kStationCheck), NotHanded::kStationCheck},
+         {static_cast<std::int8_t>(OwnerOutcome::kLoopKind), NotHanded::kLoopKind},
+         {static_cast<std::int8_t>(OwnerOutcome::kDegenerateS), NotHanded::kDegenerateS},
+         {static_cast<std::int8_t>(OwnerOutcome::kDomain), NotHanded::kDomain},
+         {kFateNoSubCluster, NotHanded::kNoSubCluster},
+         {kFateOffLayer, NotHanded::kOffLayer}}};
+    const auto r = std::find_if(raw.begin(), raw.end(),
+                                [fate](const auto &x) { return x.first == fate; });
+    if (r != raw.end())
+    {
+      h.not_handed[static_cast<std::size_t>(r->second)]++;
+      continue;
+    }
+    // Handed: a formed problem, OWN-COUNT or SHEET-SIDE (their reasons are the lookup's), a
+    // tier-5 row; a row with a side word is RAW by it on every tier (P6-R123); a tier-2 or
+    // tier-3 row with no cut is NO-CUT; any other fate, on every tier, is OTHER (P6-R124).
+    if (const auto side = SideWordOf(list.flags.at(row)))
+    {
+      h.not_handed[static_cast<std::size_t>(*side)]++;
+      continue;
+    }
+    const bool cut_tier = tier != split::kTierRawTruncCond;
+    if (cut_tier && cut_of[row] == nullptr)
+    {
+      h.not_handed[static_cast<std::size_t>(NotHanded::kNoCut)]++;
+      continue;
+    }
+    if (fate != static_cast<std::int8_t>(OwnerOutcome::kFormed) &&
+        fate != static_cast<std::int8_t>(OwnerOutcome::kOwnCount) &&
+        fate != static_cast<std::int8_t>(OwnerOutcome::kSheetSide) &&
+        fate != kFateNoProblem)
+    {
+      h.not_handed[static_cast<std::size_t>(NotHanded::kOther)]++;
+      continue;
+    }
+    LookupOwner3D o;
+    o.owner = static_cast<std::int64_t>(row);
+    o.tier = tier;
+    std::array<std::int32_t, 2> layers = {-1, -1};
+    std::vector<std::vector<std::array<double, 2>>> S;
+    if (tier == split::kTierRawTruncCond)
+    {
+      h.trunc_cond++;
+    }
+    else
+    {
+      const split::CutProblem *cp = cut_of[row];
+      if (cp == nullptr || fate == kFateNoProblem)
+      {
+        throw std::logic_error("the wiring: a tier-2 or tier-3 owner without its problem");
+      }
+      layers = {LayerOfZ(sp.layer_z, cp->z0), LayerOfZ(sp.layer_z, cp->zf)};
+      o.z = cp->z0 * sp.to_um;
+      o.sheet = fmt::format("layer {:d} z {:.17g} um", layers[0], o.z);
+      o.own_count = (fate == static_cast<std::int8_t>(OwnerOutcome::kOwnCount));
+      h.own_count += o.own_count ? 1 : 0;
+      h.sheet_side += (fate == static_cast<std::int8_t>(OwnerOutcome::kSheetSide)) ? 1 : 0;
+      if (fate == static_cast<std::int8_t>(OwnerOutcome::kFormed))
+      {
+        if (formed_of.at(row) == nullptr)
+        {
+          throw std::logic_error("the wiring: a formed owner without its problem");
+        }
+        const PreflightProblem &p = *formed_of[row];
+        o.problem = p.problem;
+        o.box = true;  // a1's K record holds the member's own builder's box
+        o.substrate_side = p.side;
+        S = p.owned_um;  // the owned stretch: a corner's turn run (P6-R117)
+        h.formed++;
+      }
+    }
+    o.length_pm = OwnedLengthPm(list, row, chain_length, sp.to_um);
+    for (auto k = list.span_off[row]; k < list.span_off[row + 1]; k++)
+    {
+      h.spans.span_chain.push_back(list.span_chain.at(k));
+      h.spans.span_xi0.push_back(list.span_xi0.at(k));
+      h.spans.span_xi1.push_back(list.span_xi1.at(k));
+    }
+    h.spans.span_off.push_back(static_cast<std::int64_t>(h.spans.span_chain.size()));
+    h.spans.flags.push_back(list.flags[row]);
+    // Its claim-kind-1 stretches: T2 the claims its pieces hold; T3, T5 its provenance.
+    if (tier == split::kTierCornerMember)
+    {
+      const auto &held = t2_claims[row];
+      h.spans.stretch.insert(h.spans.stretch.end(), held.begin(), held.end());
+    }
+    else
+    {
+      h.spans.stretch.insert(h.spans.stretch.end(), list.prov.begin() + list.prov_off[row],
+                             list.prov.begin() + list.prov_off[row + 1]);
+    }
+    h.spans.stretch_off.push_back(static_cast<std::int64_t>(h.spans.stretch.size()));
+    h.owners.push_back(std::move(o));
+    h.owner_row.push_back(static_cast<std::int64_t>(row));
+    h.layers.push_back(layers);
+    h.S_um.push_back(std::move(S));
+  }
+  return h;
+}
+
+HandedStations StationsHandedOf(const DeviceStageResult &device,
+                                const SplitStageInput &split_input,
+                                const SplitStageResult &split,
+                                const PreflightStageResult &preflight,
+                                const LibraryProcess &process, const StationFacts &facts)
+{
+  const auto started = std::chrono::steady_clock::now();
+  HandedStations h;
+  const StationList &S = device.stations.stations;
+  h.rows = static_cast<std::int64_t>(S.s.size());
+  const auto raw = [&](const std::string &word, std::size_t k)
+  {
+    auto &[n, length] = h.not_handed[word];
+    n++;
+    const double cell = S.s_hi[k] - S.s_lo[k];
+    length +=
+        std::isfinite(cell) ? cell / split_input.params.R : 0.0;  // else 0 R, its word
+  };
+  const bool mesh_unit = std::abs(facts.unit_m - 1.0e-6) > 1.0e-18;
+  h.limit = StationServingLimit(process, facts.unit_m);
+  const bool limited = !h.limit.empty();
+  StationSmpInputs in;
+  in.stations = &S;
+  in.subs = &device.stations.subs;
+  in.claim_flags = device.claims.flags;
+  in.length_scale = facts.length_scale;
+  in.unit_m = facts.unit_m;
+  in.R_header = facts.R_header;
+  in.process = limited ? nlohmann::json() : StationProcessOf(process);
+  for (std::size_t k = 0; k < S.s.size(); k++)
+  {
+    if (limited)
+    {
+      raw(std::string(mesh_unit ? kMeshUnitWord : kNoProcessWord), k);
+      continue;
+    }
+    const std::int32_t l = split_input.chains.at(S.chain[k]).layer;
+    const int side = (l >= 0 && static_cast<std::size_t>(l) < preflight.layer_side.size())
+                         ? preflight.layer_side[l].side
+                         : 0;
+    StationSmp smp = StationSmpOf(in, k, side);
+    if (!smp.cause.empty())
+    {
+      h.open_face += (smp.cause == "STATION-CHECK" &&
+                      (device.claims.flags.at(S.claim[k]) & kClaimOpenFace))
+                         ? 1
+                         : 0;
+      raw(smp.cause, k);
+      continue;
+    }
+    // A T1 station of a home whose owner row carries a side word: RAW by it (P6-R123).
+    const auto &home_row = split.owners.home_row;
+    const std::int64_t hr = (S.claim_kind[k] == kClaimKindT1 && S.stretch[k] >= 0 &&
+                             static_cast<std::size_t>(S.stretch[k]) < home_row.size())
+                                ? home_row[static_cast<std::size_t>(S.stretch[k])]
+                                : -1;
+    if (const auto side =
+            (hr >= 0) ? SideWordOf(split.owners.list.flags.at(static_cast<std::size_t>(hr)))
+                      : std::nullopt)
+    {
+      raw(std::string(NotHandedWord(*side)), k);
+      continue;
+    }
+    // A member: handed, its cell in mesh units as the station file writes it (x k).
+    LookupStations &L = h.stations;
+    L.claim_kind.push_back(S.claim_kind[k]);
+    L.stretch.push_back(S.stretch[k]);
+    L.claim.push_back(S.claim[k]);
+    L.s_lo.push_back(S.s_lo[k] * facts.length_scale);
+    L.s_hi.push_back(S.s_hi[k] * facts.length_scale);
+    LookupStation st;
+    st.station = static_cast<std::int64_t>(k);
+    st.problem = std::move(smp.problem);
+    st.substrate_side = side;
+    st.sheet = fmt::format("layer {:d} z {:.17g} um", l,
+                           split_input.layer_z.at(l) * split_input.to_um);
+    st.length_pm = smp.weight_pm;
+    L.problems.push_back(std::move(st));
+  }
+  h.seconds =
+      std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+  return h;
+}
+
+void CheckStationLedger(const HandedStations &handed)
+{
+  const auto &L = handed.stations;
+  const std::size_t n = L.problems.size();
+  if (L.claim_kind.size() != n || L.stretch.size() != n || L.claim.size() != n ||
+      L.s_lo.size() != n || L.s_hi.size() != n)
+  {
+    throw std::logic_error("the station ledger: the handed columns differ in length");
+  }
+  for (std::size_t i = 0; i < n; i++)
+  {
+    const std::int64_t row = L.problems[i].station;
+    if (row < 0 || row >= handed.rows || (i > 0 && !(L.problems[i - 1].station < row)))
+    {
+      throw std::logic_error("the station ledger: handed rows not strictly increasing "
+                             "within the list at " +
+                             std::to_string(i));
+    }
+  }
+  std::int64_t raw = 0;
+  for (const auto &[word, count] : handed.not_handed)
+  {
+    raw += count.first;
+  }
+  if (static_cast<std::int64_t>(n) + raw != handed.rows)
+  {
+    throw std::logic_error(fmt::format("the station ledger: {:d} handed + {:d} not handed "
+                                       "against {:d} rows of the StationList",
+                                       n, raw, handed.rows));
+  }
+}
+
+void CheckLedger(const HandedOwners &handed, const std::vector<std::uint8_t> &tier)
+{
+  for (std::size_t i = 1; i < handed.owner_row.size(); i++)
+  {
+    if (!(handed.owner_row[i - 1] < handed.owner_row[i]))
+    {
+      throw std::logic_error("the wiring's ledger: owner_row not strictly increasing at " +
+                             std::to_string(i));
+    }
+  }
+  std::int64_t rows = 0, content = 0, raw = 0;
+  for (const std::uint8_t t : tier)
+  {
+    rows += (t == split::kTierCornerMember || t == split::kTierWindow ||
+             t == split::kTierRawTruncCond)
+                ? 1
+                : 0;
+    content += (t == split::kTierContent) ? 1 : 0;
+  }
+  for (std::size_t c = 0; c < kNotHandedCount; c++)
+  {
+    raw += (c == static_cast<std::size_t>(NotHanded::kContent)) ? 0 : handed.not_handed[c];
+  }
+  const auto handed_n = static_cast<std::int64_t>(handed.owner_row.size());
+  if (handed_n + raw != rows || rows != handed.rows ||
+      handed.not_handed[static_cast<std::size_t>(NotHanded::kContent)] != content ||
+      handed.formed + handed.trunc_cond + handed.own_count + handed.sheet_side != handed_n)
+  {
+    throw std::logic_error(fmt::format(
+        "the wiring's ledger: {:d} handed + {:d} not handed against {:d} rows of tiers 2, "
+        "3 "
+        "and 5; CONTENT {:d} against {:d} rows of tier 4",
+        handed_n, raw, rows,
+        handed.not_handed[static_cast<std::size_t>(NotHanded::kContent)], content));
+  }
+}
+
+std::vector<owners::KeptChain> KeptChainsOf(const std::vector<KeptPolyline> &kept,
+                                            const std::vector<std::vector<Point3>> &n_metal)
+{
+  if (kept.size() != n_metal.size())
+  {
+    throw std::logic_error("the wiring: kept polylines and metal normals of other counts");
+  }
+  std::vector<owners::KeptChain> chains(kept.size());
+  for (std::size_t c = 0; c < kept.size(); c++)
+  {
+    const KeptPolyline &k = kept[c];
+    owners::KeptChain &out = chains[c];
+    out.x = k.x;
+    out.closed = k.loop;
+    out.xi.assign(k.s.begin(), k.s.begin() + static_cast<std::ptrdiff_t>(k.x.size()));
+    out.length = k.s.empty() ? 0.0 : k.s.back();  // a loop's s holds its whole length last
+    out.n_metal = n_metal[c];
+  }
+  return chains;
+}
+
+PlaneMetalFunction SheetMetalFunction(const HandedOwners &handed,
+                                      const std::vector<PlanSheet> &sheets, double to_um,
+                                      double R)
+{
+  std::map<std::int64_t, std::size_t> at;
+  for (std::size_t i = 0; i < handed.owners.size(); i++)
+  {
+    at[handed.owners[i].owner] = i;
+  }
+  return [&handed, &sheets, at = std::move(at), to_um,
+          R](std::int64_t owner, int plane, const std::array<double, 2> &xy) -> PlaneMetal
+  {
+    const auto i = at.find(owner);
+    if (i == at.end() || (plane != 0 && plane != 1))
+    {
+      throw std::logic_error("the wiring's metal function: owner " + std::to_string(owner) +
+                             " or plane " + std::to_string(plane) + " not handed");
+    }
+    const std::int32_t layer = handed.layers[i->second][static_cast<std::size_t>(plane)];
+    if (layer < 0)
+    {
+      return {-1, std::numeric_limits<double>::infinity()};
+    }
+    const ProbeRead r = ReadProbe(sheets.at(static_cast<std::size_t>(layer)),
+                                  {xy[0] / to_um, xy[1] / to_um}, R);
+    return {r.metal ? r.cond : -1, r.d * to_um};
+  };
+}
+
+std::map<std::string, std::string> MappedStretchFiles(const HandOver &handover,
+                                                      const HandedOwners &handed)
+{
+  if (handover.owners.size() != handed.owners.size())
+  {
+    throw std::logic_error(
+        "the wiring: the hand-over and the owners handed differ in size");
+  }
+  std::vector<std::int64_t> cand_off = {0}, poly_off = {0};
+  std::vector<double> xy;
+  for (std::size_t o = 0; o < handover.owners.size(); o++)
+  {
+    for (const LookupCandidate &c : handover.owners[o].candidates)
+    {
+      // x = (x_u - O_p) M_p^T: M_p (row-major) is orthogonal, its inverse its transpose.
+      const auto &O = c.placed.origin;
+      const auto &M = c.placed.frame;
+      for (const auto &polyline : handed.S_um[o])
+      {
+        for (const auto &p : polyline)
+        {
+          const double d0 = p[0] - O[0], d1 = p[1] - O[1];
+          xy.push_back(d0 * M[0] + d1 * M[1]);
+          xy.push_back(d0 * M[2] + d1 * M[3]);
+        }
+        poly_off.push_back(static_cast<std::int64_t>(xy.size() / 2));
+      }
+      cand_off.push_back(static_cast<std::int64_t>(poly_off.size() - 1));
+    }
+  }
+  return {{"mapped_stretch_cand_off.npy", NpyInt64(cand_off, {cand_off.size()})},
+          {"mapped_stretch_poly_off.npy", NpyInt64(poly_off, {poly_off.size()})},
+          {"mapped_stretch_xy.npy", NpyFloat64(xy, {xy.size() / 2, 2})}};
+}
+
+std::map<std::string, std::string> WiringDumpFiles(const HandOver &handover,
+                                                   const HandedOwners &handed)
+{
+  auto files = MappedStretchFiles(handover, handed);
+  files["owner_row.npy"] = NpyInt64(handed.owner_row, {handed.owner_row.size()});
+  return files;
+}
+
+std::string WiringLine(const HandedOwners &handed, const HandedStations &stations,
+                       const HandOver &handover, std::size_t files, double seconds)
+{
+  const auto &nh = handed.not_handed;
+  std::string raw;
+  for (const auto &[word, count] : stations.not_handed)
+  {
+    raw += fmt::format("{}{} {:d} ({:.6g} R)", raw.empty() ? "" : ", ", word, count.first,
+                       count.second);
+  }
+  return fmt::format(
+      "IDENTIFICATION v2: the wiring (package P6): owners of tiers 2, 3 and 5 {:d}: handed "
+      "{:d} (formed {:d}, TRUNC-COND {:d}, OWN-COUNT {:d}, SHEET-SIDE {:d}), not handed "
+      "(RAW) STATION-CHECK {:d}, LOOP-KIND {:d}, S-DEGENERATE {:d}, DOMAIN {:d}, "
+      "NO-SUB-CLUSTER {:d}, OFF-LAYER {:d}, NO-CUT {:d}, OFF-PLANE {:d}, "
+      "METAL-SIDE-UNDECIDED "
+      "{:d}, OTHER {:d}; tier 4: {} {:d}; "
+      "stations {:d}: handed {:d}, not handed (RAW) "
+      "{} (OPEN-FACE within STATION-CHECK {:d}; {:.3f} s); the lookup: {}; written: {:d} "
+      "files of the hand-over's dump; nothing applied; {:.3f} s\n{}",
+      handed.rows, handed.owners.size(), handed.formed, handed.trunc_cond, handed.own_count,
+      handed.sheet_side, nh[0], nh[1], nh[2], nh[3], nh[4], nh[6], nh[7], nh[9], nh[10],
+      nh[8], NotHandedWord(NotHanded::kContent), nh[5], stations.rows,
+      stations.stations.problems.size(), raw.empty() ? "none" : raw, stations.open_face,
+      stations.seconds, handover.summary, files, seconds,
+      stations.limit.empty() ? "" : stations.limit + "\n");
+}
+
+LibraryProcess Version4Process(const ResponseCorrection &request, double length_scale)
+{
+  StoreReadOptions options;
+  options.developer = request.developer;
+  const StoreIndex index =
+      ReadStoreIndex(std::filesystem::path(request.library).parent_path(), options);
+  return index.refusal ? LibraryProcess{} : ProcessOfStoreIndex(index.fields, length_scale);
+}
+
+WiringRoot WiringRootOf(const EdgeClassification &classification, const ChainSet &chains,
+                        const DeviceStageResult &device, const SplitStageInput &split_input,
+                        const SplitStageResult &split, PreflightStageResult &&preflight,
+                        const LibraryProcess &process, const StationFacts &facts)
+{
+  WiringRoot w;
+  std::vector<std::vector<Point3>> n_metal;
+  for (const EdgeChain &chain : chains.chains)
+  {
+    n_metal.push_back(KeptMetalNormals(classification, chain));
+  }
+  w.chains = KeptChainsOf(device.kept, n_metal);
+  w.handed = HandedOwnersOf(split_input, split, preflight, device.claims, w.chains);
+  CheckLedger(w.handed, split.owners.list.tier);
+  w.stations = StationsHandedOf(device, split_input, split, preflight, process, facts);
+  CheckStationLedger(w.stations);
+  w.sheets = std::move(preflight.sheets);
+  w.to_um = split_input.to_um;
+  w.R = split_input.params.R;
+  return w;
+}
+
+std::vector<std::int64_t> BroadcastOwnerRows(MPI_Comm comm, std::vector<std::int64_t> rows)
+{
+  auto n = static_cast<std::int64_t>(rows.size());
+  Mpi::Broadcast(1, &n, 0, comm);
+  rows.resize(static_cast<std::size_t>(n));
+  Mpi::BroadcastLarge(n, rows.data(), 0, comm);
+  return rows;
+}
+
+Version4LoadCheck ReadVersion4LoadCheckOnEveryRank(
+    const config::ElectrostaticSolverData::ResponseCorrectionData &request,
+    double length_scale, MPI_Comm comm)
+{
+  Version4LoadCheck check;
+  std::string refusal;
+  try
+  {
+    check = ReadVersion4LoadCheck(request, length_scale);
+    refusal = check.library.refusal;
+  }
+  catch (const std::exception &e)
+  {
+    refusal = e.what();
+  }
+  int read = refusal.empty() ? 1 : 0;
+  Mpi::GlobalMin(1, &read, comm);
+  MFEM_VERIFY(read == 1,
+              "IDENTIFICATION v2 STOP: a rank could not read the Version-4 "
+              "index the check at load read ("
+                  << request.library << "): "
+                  << (refusal.empty() ? "another rank's read was refused" : refusal)
+                  << "; the check after the mesh cannot run; a named stop of "
+                  << "version 2 ends the run.");
+  return check;
+}
+
+WiredLookup WireLookup(MPI_Comm comm, const ResponseCorrection &request,
+                       const Version4Run &v4, const WiringRoot *root,
+                       const std::filesystem::path &dir)
+{
+  const auto started = std::chrono::steady_clock::now();
+  const HandedOwners none;
+  const HandedOwners &handed = root ? root->handed : none;
+  const HandedStations no_stations;
+  const HandedStations &stations = root ? root->stations : no_stations;
+  WiredLookup out;
+  out.handover = BroadcastHandOver(
+      comm,
+      [&]() -> HandOver
+      {
+        StoreReadOptions options;
+        options.developer = request.developer;
+        options.json_only = true;
+        options.run = v4.run;
+        const std::string stop = "IDENTIFICATION v2 STOP in the wiring (package P6): ";
+        Library library;
+        try
+        {
+          library = ReadLibrary(v4.store, options);
+        }
+        catch (const std::exception &e)
+        {
+          throw std::runtime_error(stop + "the store cannot be read: " + e.what());
+        }
+        if (library.index.refusal)
+        {
+          throw std::runtime_error(
+              stop + "the store's index is refused: " + library.index.refusal->check +
+              " (" + library.index.refusal->what + ")");
+        }
+        LibraryLookup lookup(library, LookupOptions{v4.run, {}}, [&](const LibraryEntry &e)
+                             { return ReadCandidateContacts(v4.store, e); });
+        const PlaneMetalFunction metal =
+            root ? SheetMetalFunction(root->handed, root->sheets, root->to_um, root->R)
+                 : PlaneMetalFunction([](std::int64_t, int, const std::array<double, 2> &)
+                                      { return PlaneMetal{}; });
+        const std::span<const owners::KeptChain> chains =
+            root ? std::span<const owners::KeptChain>(root->chains)
+                 : std::span<const owners::KeptChain>();
+        return LookupRun(lookup, v4.run, handed.owners, handed.spans, metal,
+                         stations.stations, chains);
+      },
+      ReadHandOverPolicy(request, request.preflight_only));
+  const HandOver &h = out.handover;
+  out.owner_row = BroadcastOwnerRows(comm, handed.owner_row);
+  if (out.owner_row.size() != h.owners.size())
+  {
+    throw std::logic_error("the wiring: the owners' rows are not one a hand-over owner");
+  }
+  auto files = HandOverDumpFiles(h);
+  EnsureDirectory(dir / "handover", comm);
+  if (Mpi::Root(comm))
+  {
+    files.merge(WiringDumpFiles(h, handed));
+    WriteEdgeStageDump(dir / "handover", files);
+    const double seconds =
+        std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+    Mpi::Print(comm, "{}", WiringLine(handed, stations, h, files.size(), seconds));
+  }
+  MFEM_VERIFY(request.preflight_only, kVersion4NotAppliedStop);
+  return out;
+}
+
+}  // namespace palace::identv2

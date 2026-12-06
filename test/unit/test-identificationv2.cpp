@@ -29,6 +29,7 @@
 #include "models/identificationv2devicestage.hpp"
 #include "models/identificationv2mesh.hpp"
 #include "models/identificationv2ownercellsmesh.hpp"
+#include "models/identificationv2preflight.hpp"
 #include "models/identificationv2provider.hpp"
 #include "models/identificationv2splitstage.hpp"
 #include "models/laplaceoperator.hpp"
@@ -137,7 +138,7 @@ TEST_CASE_METHOD(test::PerRankTempDir, "IdentificationV2 switch is off by defaul
       const IoData iodata(Units(1.0, 1.0));
       const auto log =
           CaptureStdout(temp_dir / "off.log", [&]()
-                        { identv2::RouteIdentification(request, iodata, *mesh, 0.0); });
+                        { identv2::RouteIdentification(request, iodata, *mesh, {}); });
       CHECK(log.empty());
     }
   }
@@ -178,7 +179,7 @@ TEST_CASE_METHOD(
     iodata.problem.output = (temp_dir / "postpro").string();
     const auto log =
         CaptureStdout(temp_dir / "on.log",
-                      [&]() { identv2::RouteIdentification(on, iodata, *mesh, 0.0); });
+                      [&]() { identv2::RouteIdentification(on, iodata, *mesh, {}); });
     // The pass's dump (package P1, design note 7; package P2, ruling P2-R29): one new
     // iteration<k> holding EXACTLY P1's files, P2's (kStatementDumpFileNames) and P3's
     // (kProviderDumpFileNames) by name,
@@ -223,6 +224,10 @@ TEST_CASE_METHOD(
       names[std::string(name)] |= 1;
     }
     for (const auto name : identv2::owners::kOwnerCellsDumpFileNames)  // package P4
+    {
+      names[std::string(name)] |= 1;
+    }
+    for (const auto name : identv2::kPreflightPassDumpNames)  // package P6 (commit a2)
     {
       names[std::string(name)] |= 1;
     }
@@ -289,7 +294,7 @@ TEST_CASE_METHOD(test::PerRankTempDir,
                                  {
                                    try
                                    {
-                                     identv2::RouteIdentification(on, iodata, *mesh, R);
+                                     identv2::RouteIdentification(on, iodata, *mesh, {R});
                                    }
                                    catch (const std::exception &e)
                                    {

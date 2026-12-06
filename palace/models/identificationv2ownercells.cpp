@@ -16,6 +16,7 @@
 #include <string>
 #include <tuple>
 #include <utility>
+#include "models/identificationv2split.hpp"
 
 namespace palace::identv2::owners
 {
@@ -251,11 +252,12 @@ std::string ChainCover(std::vector<ChainSpan> &s, const KeptChain &chain, std::i
 namespace
 {
 
-// A span is its whole loop (P4-R43 (2)): so marked in a WHOLE_LOOP row by ReadOwnerList
-// (its equal ends), or the one span of a WHOLE_LOOP row (E1's row of one span).
+// A span is its whole loop (P4-R43 (2)) by the split's one reading of the WHOLE_LOOP flag
+// (split::WholeSpanOf; ReadOwnerList's span.whole is its equal-ends half).
 bool WholeSpan(const OwnerRecord &o, const Span &s)
 {
-  return s.whole || (o.whole_loop && o.spans.size() == 1);
+  return split::WholeSpanOf(o.whole_loop ? split::kOwnerWholeLoop : 0,
+                            static_cast<std::int64_t>(o.spans.size()), s.t0, s.t1);
 }
 
 }  // namespace

@@ -666,6 +666,42 @@ TEST_CASE("IdentificationV2 keys THE PROBLEMS: conductor names and the chains' o
   }
 }
 
+TEST_CASE("IdentificationV2 keys THE SHEET SIDE ON A CRACK: two copies of one volume each, "
+          "opposite normals, are one face of two volumes (P6-R104)",
+          "[identificationv2][Serial]")
+{
+  const std::vector<std::array<double, 3>> eps = {{1.0, 1.0, 1.0}, {11.45, 11.45, 11.45}};
+  const auto perm = [&eps](int m) { return eps.at(m); };
+  bool joined = false;
+  // The substrate (1) below, vacuum (0) above: the lower copy's outward normal points up.
+  const SheetFace lower{1, 1, -1}, upper{-1, 0, -1};
+  for (const auto &copies :
+       {std::vector<SheetFace>{lower, upper}, std::vector<SheetFace>{upper, lower}})
+  {
+    const auto f = JoinCrackCopies(copies, joined);
+    REQUIRE((joined && f.size() == 1));
+    CHECK((f[0].nz == 1 && f[0].m0 == 1 && f[0].m1 == 0));
+    // The crack reads as its uncracked twin (the substrate below).
+    CHECK(SheetSideOf(f, perm).side ==
+          SheetSideOf(std::vector<SheetFace>{{1, 1, 0}}, perm).side);
+    CHECK(SheetSideOf(f, perm).side == -1);
+  }
+  // Three copies; two of one normal's sign; a copy of two volumes: kept as they are.
+  for (const auto &copies :
+       {std::vector<SheetFace>{lower, upper, upper}, std::vector<SheetFace>{lower, lower},
+        std::vector<SheetFace>{lower, SheetFace{-1, 0, 1}}})
+  {
+    CHECK(JoinCrackCopies(copies, joined).size() == copies.size());
+    CHECK_FALSE(joined);
+  }
+  CHECK(SheetSideOf(JoinCrackCopies(std::vector<SheetFace>{lower, lower}, joined), perm)
+            .one_volume == 2);
+  // One material on both sides of the crack: joined, no side (SHEET-SIDE).
+  const auto same =
+      JoinCrackCopies(std::vector<SheetFace>{{1, 1, -1}, {-1, 1, -1}}, joined);
+  CHECK((joined && SheetSideOf(same, perm).side == 0 && SheetSideOf(same, perm).none == 1));
+}
+
 TEST_CASE("IdentificationV2 keys THE SHEET SIDE: a local fact of the owner's cut (P6-R82)",
           "[identificationv2][Serial]")
 {
@@ -889,6 +925,37 @@ TEST_CASE("IdentificationV2 keys THE PROBLEMS: a pad turned by cos and sin, and 
     (k == 0 ? bad.B.pop_back() : k == 1 ? bad.lab.pop_back() : bad.cond.pop_back());
     CHECK_THROWS_AS(formed(clean, a, bad), std::invalid_argument);
   }
+  // A coordinate that is not finite (the narrow check's F-a): a piece end, a node of S, the
+  // corner's origin (with S's corner node) each an input error; a chain's node or metal
+  // normal in SheetOf too.
+  const double nan = std::numeric_limits<double>::quiet_NaN(),
+               inf = std::numeric_limits<double>::infinity();
+  for (int k = 0; k < 3; k++)
+  {
+    bad = clean.cp;
+    (k == 0 ? bad.A[2][1] : k == 1 ? bad.S[0][2][0] : bad.S[0][1][0]) = k == 0 ? nan : inf;
+    CHECK_THROWS_AS(formed(clean, a, bad), std::invalid_argument);
+  }
+  for (int k = 0; k < 2; k++)
+  {
+    Pad broken = PadOf(false);
+    (k == 0 ? broken.chains[1].x[2][0] : broken.chains[0].n_metal0[1]) = nan;
+    CHECK_THROWS_AS(SheetOf(broken.chains, cond_of_subedge, 0, 0.0), std::invalid_argument);
+  }
+}
+
+TEST_CASE("IdentificationV2 keys THE FLUSH of a reading's coordinate at its bound (the "
+          "narrow check's F-b)",
+          "[identificationv2][Serial]")
+{
+  const double bound = 0x1p-100, below = std::nextafter(bound, 0.0);
+  CHECK((FlushBelowDomain(bound) == bound && FlushBelowDomain(-bound) == -bound));
+  for (const double v : {below, -below, std::numeric_limits<double>::denorm_min()})
+  {
+    CHECK(FlushBelowDomain(v) == 0.0);
+    CHECK_FALSE(std::signbit(FlushBelowDomain(v)));
+  }
+  CHECK(FlushBelowDomain(1.0) == 1.0);
 }
 
 namespace

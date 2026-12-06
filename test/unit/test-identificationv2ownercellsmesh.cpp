@@ -234,7 +234,7 @@ TEST_CASE_METHOD(
               std::array{0.0, 0.0, 0.0, 2.5, 5.0, 5.0});
     mfem::Mesh serial(iodata.model.mesh);
     mfem::ParMesh mesh(comm, serial);
-    RouteIdentification(request, iodata, mesh, 0.5);
+    RouteIdentification(request, iodata, mesh, {0.5});
   };
   seam(MPI_COMM_WORLD, "world");
   seam(MPI_COMM_SELF, "self");
@@ -291,7 +291,7 @@ TEST_CASE_METHOD(
   AddTarget(iodata, 1, InterfaceDielectric::MA, {10});
   mfem::Mesh serial(iodata.model.mesh);
   mfem::ParMesh mesh(MPI_COMM_WORLD, serial);
-  RouteIdentification(request, iodata, mesh, 0.5);
+  RouteIdentification(request, iodata, mesh, {0.5});
   if (!Mpi::Root(MPI_COMM_WORLD))
   {
     return;

@@ -447,8 +447,7 @@ TEST_CASE("IdentificationV2 conductors: a chip's kept set read lane-side (ruling
   }
   IoData iodata(config, false);
   const auto mesh = mesh::ReadMesh(iodata, MPI_COMM_WORLD);
-  const double R = iodata.units.Nondimensionalize<Units::ValueType::LENGTH>(
-      kMatchingRadiusWithoutLibraryMeters);
+  const double R = PassRadiusOf(iodata, {}).R;
   const auto stage = RunEdgeStage(iodata, *mesh, R);
   if (Mpi::Root(MPI_COMM_WORLD))
   {

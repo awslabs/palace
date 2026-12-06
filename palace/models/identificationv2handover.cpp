@@ -15,6 +15,7 @@
 #include <string>
 #include <tuple>
 #include <utility>
+#include "models/identificationv2preflight.hpp"
 #include "models/identificationv2split.hpp"
 #include "models/surfaceresponseoperator.hpp"
 #include "utils/npyarray.hpp"
@@ -70,20 +71,21 @@ bool SameAnswer(const LookupAnswer &a, const LookupAnswer &b)
 }
 
 // The WEDGE nodes of owner o (8.1): the kept nodes of its span pieces (closed intervals of
-// P1's kept arclength; a piece with xi0 > xi1 runs across a loop's start; a WHOLE_LOOP
-// owner holds its whole chain) that are a chain end or turn convexly: the exact turn sign
-// times the chain's metal side, read exactly from the incoming piece's n_metal, positive
-// (P6-R64: chains with the metal on their right exist).
+// P1's kept arclength; a piece with xi0 > xi1 runs across a loop's start; a span that is
+// its whole loop, by WholeSpanOf, holds its whole chain) that are a chain end or turn
+// convexly: the exact turn sign times the chain's metal side, read exactly from the
+// incoming piece's n_metal, positive (P6-R64: chains with the metal on their right exist).
 void AddWedgeNodes(HandOver &h, const OwnerSpans &spans, std::size_t o,
                    std::span<const owners::KeptChain> chains)
 {
-  const bool whole = (spans.flags.at(o) & split::kOwnerWholeLoop) != 0;
+  const auto row_spans = spans.span_off.at(o + 1) - spans.span_off.at(o);
   for (auto k = spans.span_off.at(o); k < spans.span_off.at(o + 1); k++)
   {
     const auto c = spans.span_chain.at(static_cast<std::size_t>(k));
     const auto &chain = chains[static_cast<std::size_t>(c)];
     const double xi0 = spans.span_xi0[static_cast<std::size_t>(k)],
                  xi1 = spans.span_xi1[static_cast<std::size_t>(k)];
+    const bool whole = WholeSpanOf(spans.flags.at(o), row_spans, xi0, xi1);  // P4-R43 (2)
     const std::size_t n = chain.x.size();
     for (std::size_t j = 0; j < n; j++)
     {
@@ -154,8 +156,10 @@ LookupAnswer InputRefused(const std::string &words)
 }
 
 // THE ONE SUMMARY LINE of the lookup (8.3; P6-R55: the input refusals printed even when 0);
-// `runs` the runs of the counted stations (P6-R64).
-std::string Summary(const HandOver &h, std::int64_t runs)
+// `runs` the runs of the counted stations (P6-R64); `uncounted` the handed stations of
+// claim kind 1 on no tier-3 owner's stretch, read and recorded but not counted (ruling
+// P6-R124).
+std::string Summary(const HandOver &h, std::int64_t runs, std::int64_t uncounted)
 {
   std::array<std::int64_t, 3> owners = {0, 0, 0};  // served, tier 3, RAW
   std::array<std::int64_t, 2> stations = {0, 0};   // served, RAW
@@ -186,7 +190,8 @@ std::string Summary(const HandOver &h, std::int64_t runs)
          " (served " + n(owners[0]) + ", tier 3 " + n(owners[1]) + ", RAW " + n(owners[2]) +
          "); stations " + n(stations[0] + stations[1]) + " in " + n(runs) +
          " runs (served " + n(stations[0]) + ", RAW " + n(stations[1]) +
-         "); input refusals " + n(static_cast<std::int64_t>(h.records.size())) +
+         "), not counted (claim kind 1, on no tier-3 owner's stretch) " + n(uncounted) +
+         "; input refusals " + n(static_cast<std::int64_t>(h.records.size())) +
          " (reading pairs " + n(h.pairs_refused) +
          ", of which could change the serving entry " + n(h.pairs_serving) +
          "); READING-NO-BOX " + n(h.counts.reading_no_box) + ", READING-DIFFERS " +
@@ -242,6 +247,7 @@ HandOver LookupRun(LibraryLookup &lookup, StoreRunKind run,
   }
   // The stations, then per stretch the maximal runs of adjacent cells of equal answer.
   const std::size_t ns = stations.problems.size();
+  std::int64_t uncounted = 0;
   std::vector<LookupAnswer> answers(ns);
   for (std::size_t s = 0; s < ns; s++)
   {
@@ -258,6 +264,10 @@ HandOver LookupRun(LibraryLookup &lookup, StoreRunKind run,
     if (stations.claim_kind.at(s) == 0 || tier3.contains(stations.stretch.at(s)))
     {
       CountAnswer(h.counts, true, -1, st.length_pm, answers[s]);
+    }
+    else
+    {
+      uncounted++;
     }
   }
   std::vector<std::size_t> order(ns);
@@ -311,7 +321,7 @@ HandOver LookupRun(LibraryLookup &lookup, StoreRunKind run,
     h.owner_runs_off.push_back(static_cast<std::int64_t>(h.owner_runs.size()));
     h.owners.push_back(std::move(a));
   }
-  h.summary = Summary(h, runs_counted);
+  h.summary = Summary(h, runs_counted, uncounted);
   return h;
 }
 

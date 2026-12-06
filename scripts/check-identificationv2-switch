@@ -18,11 +18,12 @@ kSwitchOnLine is none of them):
                          models/identificationv2.cpp 1 (identv2::SwitchOn, the one reader)
   SwitchOn               models/identificationv2.hpp 1, models/identificationv2.cpp 3
   RouteIdentification    models/identificationv2.hpp 1, models/identificationv2.cpp 1,
-                         models/surfaceresponseoperator.cpp 1 (the seam)
+                         models/surfaceresponseoperator.cpp 2 (the seam: the Version-4
+                         route's call, ruling P6-R101, then the record route's)
   RouteLibrary           models/identificationv2.hpp 1, models/identificationv2.cpp 1,
                          models/surfaceresponseoperator.cpp 3 (the library's seam)
-and the seam's call lies in BuildAutomaticResponseData3D, as the statement just before
-the call of RunGeometryIdentification; the library's seam is called once in each of
+and the seam's calls lie in BuildAutomaticResponseData3D, the record route's (the last) as
+the statement just before the call of RunGeometryIdentification; the library's seam is called once in each of
 CheckResponseLibraryAtLoad, BuildAutomaticResponseData2D and BuildAutomaticResponseData3D,
 each before that function's call of ReadProcessLibrary.
 
@@ -70,7 +71,7 @@ SwitchOn models/identificationv2.hpp 1
 SwitchOn models/identificationv2.cpp 3
 RouteIdentification models/identificationv2.hpp 1
 RouteIdentification models/identificationv2.cpp 1
-RouteIdentification models/surfaceresponseoperator.cpp 1
+RouteIdentification models/surfaceresponseoperator.cpp 2
 RouteLibrary models/identificationv2.hpp 1
 RouteLibrary models/identificationv2.cpp 1
 RouteLibrary models/surfaceresponseoperator.cpp 3

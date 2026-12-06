@@ -192,11 +192,12 @@ int main(int argc, char *argv[])
   // A configuration file which cannot be opened is reported after MPI_Init. The
   // configuration file is the last argument (the surface-response options precede it).
   nlohmann::json config;
+  std::string config_sha256;  // the configuration file's, as Parse read it (IoData's)
   int early_device_id = -1;
   if (exit_option.empty() && !dryrun && argc >= 2 &&
       std::ifstream(argv[argc - 1]).is_open())
   {
-    config = IoData::Parse(argv[argc - 1]);
+    config = IoData::Parse(argv[argc - 1], &config_sha256);
     const nlohmann::json::json_pointer device("/Solver/Device");
     if (config.contains(device) && config[device] == "GPU")
     {
@@ -309,10 +310,11 @@ int main(int argc, char *argv[])
   PrintPalaceBanner(world_comm);
   if (config.is_null())
   {
-    config = IoData::Parse(argv[argc - 1]);
+    config = IoData::Parse(argv[argc - 1], &config_sha256);
   }
   IoData::Validate(config);
   IoData iodata(config, false);
+  iodata.config_sha256 = config_sha256;
   // The configuration's PreflightOnly key selects the same mode as the option (for front
   // ends that pass no command-line option) under the same exit rules.
   const std::string preflight_key = palace::SurfaceResponsePreflightKey(iodata);

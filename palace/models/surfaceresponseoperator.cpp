@@ -40,6 +40,7 @@
 #include "models/boundarymodeoperator.hpp"
 #include "models/cornertracebasis.hpp"
 #include "models/identificationv2.hpp"
+#include "models/identificationv2wiring.hpp"
 #include "models/laplaceoperator.hpp"
 #include "models/materialoperator.hpp"
 #include "models/spaceoperator.hpp"
@@ -453,6 +454,8 @@ struct ProcessLibrary
   std::vector<std::string> solve_form_refusals;
   std::string name;
   double matching_radius = 0.0;
+  // The index's MatchingRadius as read (identification v2 writes it unchanged: P6-R93).
+  double matching_radius_as_read = 0.0;
   // The matching radius in metres (the "R (m)" of a spatial coupon's surface response
   // files): the within-R rows a spatial model's surface matrices are read at.
   double matching_radius_m = 0.0;
@@ -1438,7 +1441,8 @@ ProcessLibrary ReadProcessLibrary(const std::string &path, const Units &units,
               "nonnegative!");
   library.name = data.value("Name", std::filesystem::path(path).stem().string());
   const double coordinate_scale = units.GetMeshLengthRelativeScale();
-  library.matching_radius = data.at("MatchingRadius").get<double>() / coordinate_scale;
+  library.matching_radius_as_read = data.at("MatchingRadius").get<double>();
+  library.matching_radius = library.matching_radius_as_read / coordinate_scale;
   MFEM_VERIFY(std::isfinite(library.matching_radius) && library.matching_radius > 0.0,
               "Fabrication-process response-library matching radius must be positive!");
   library.matching_radius_m =
@@ -3314,12 +3318,15 @@ namespace
 // next to the corrected metal are judged with the layer rows of the check at load (the
 // effects on one target interface add). One message per run (a tolerated mismatch is in
 // the request's record after it); every rank decides alike (the mismatches are reduced).
+// `inputs`: the library as the check reads it, on either route (ruling P6-R113: the
+// foreign-dielectric stop does not depend on the index's version): LibraryCheckInputs of
+// the Version-3 reader's library, or ReadVersion4LoadCheck's of a Version-4 index.
 void CheckSubstratePermittivity(
-    const ProcessLibrary &library, const IoData &iodata,
+    const LibraryCheckLibrary &inputs, const IoData &iodata,
     const config::ElectrostaticSolverData::ResponseCorrectionData &request,
     const mfem::ParMesh &mesh, const std::set<int> &target_interfaces)
 {
-  if (!library.substrate_permittivity)
+  if (!inputs.substrate_permittivity)
   {
     return;
   }
@@ -3334,16 +3341,14 @@ void CheckSubstratePermittivity(
     }
   }
   const auto mismatches = FindSubstratePermittivityMismatches(
-      iodata, mesh, boundary_attributes, *library.substrate_permittivity);
+      iodata, mesh, boundary_attributes, *inputs.substrate_permittivity);
   const auto targets = LibraryCheckTargets(iodata, request);
   auto substrate_rows =
-      SubstrateMeshRows(iodata, mismatches, *library.substrate_permittivity, targets);
+      SubstrateMeshRows(iodata, mismatches, *inputs.substrate_permittivity, targets);
   if (substrate_rows.empty())
   {
     return;
   }
-  const auto inputs = LibraryCheckInputs(library, request.library, iodata.boundaries,
-                                         iodata.units.GetMeshLengthRelativeScale());
   auto rows = FindLibraryLoadRows(iodata, request, targets, inputs);
   rows.insert(rows.end(), std::make_move_iterator(substrate_rows.begin()),
               std::make_move_iterator(substrate_rows.end()));
@@ -3362,6 +3367,17 @@ void CheckSubstratePermittivity(
   RecordLibraryMismatch(report, owner);
   MFEM_VERIFY(!report.stop, "The response-correction library check after the mesh stops "
                             "the run (the rows above)!");
+}
+
+// The Version-3 route's form: the run's own reader's library, as the check reads it.
+void CheckSubstratePermittivity(
+    const ProcessLibrary &library, const IoData &iodata,
+    const config::ElectrostaticSolverData::ResponseCorrectionData &request,
+    const mfem::ParMesh &mesh, const std::set<int> &target_interfaces)
+{
+  CheckSubstratePermittivity(LibraryCheckInputs(library, request.library, iodata.boundaries,
+                                                iodata.units.GetMeshLengthRelativeScale()),
+                             iodata, request, mesh, target_interfaces);
 }
 
 void MapLibraryInterfaces(
@@ -15004,10 +15020,49 @@ BuildAutomaticResponseData3D(const IoData &iodata, const mfem::ParMesh &mesh,
               "Automatic three-dimensional fabrication-process response matching "
               "requires a three-dimensional mesh!");
   const double coordinate_scale = iodata.units.GetMeshLengthRelativeScale();
-  // Identification v2's library seam: a Version-4 library stops here by name until its
-  // lookup and application are wired into the run (ruling P6-R47 Q2).
-  MFEM_VERIFY(identv2::RouteLibrary(request) != identv2::LibraryRoute::kVersion4,
-              identv2::kVersion4NotWiredStop);
+  // Identification v2's library seam (rulings P6-R47 Q2, P6-R101 Q1): a Version-4 library
+  // takes the v2 route: its stages, the preflight and the lookup of its owners at the seam;
+  // none of today's matching runs and nothing is applied (a full run stops by name there;
+  // a preflight notes one whole-run census refusal, P6-R107 F1).
+  if (identv2::RouteLibrary(request) == identv2::LibraryRoute::kVersion4)
+  {
+    const identv2::Version4Run v4{std::filesystem::path(request.library).parent_path(),
+                                  maxwell ? identv2::StoreRunKind::kMaxwell
+                                          : identv2::StoreRunKind::kElectrostatic};
+    // THE FOREIGN-DIELECTRIC STOP (decisions 2414, 2416 (3); ruling P6-R113): the Version-3
+    // route's check after the mesh, called with the index's fields (its
+    // SubstratePermittivity), on the target interfaces the check selects, on every rank,
+    // before the identification (a PreflightOnly run too). After the mesh the check's
+    // lengths are in mesh units; the check at load, which passed, read the index's lengths
+    // as numbers in mesh units (its LengthUnit, when stated, equals Model.L0 exactly): the
+    // same reading here (scale 1), never the mesh's relative scale.
+    std::set<int> v4_targets;
+    for (const auto &target : LibraryCheckTargets(iodata, request))
+    {
+      v4_targets.insert(target.index);
+    }
+    // Each rank reads the index the root checked at load: a refusal on any rank, returned
+    // or thrown by the reader, stops every rank by name before the check's collectives
+    // (ruling P6-R124).
+    const auto v4_check =
+        identv2::ReadVersion4LoadCheckOnEveryRank(request, 1.0, mesh.GetComm());
+    CheckSubstratePermittivity(v4_check.library, iodata, request, mesh, v4_targets);
+    const identv2::LibraryProcess v4_process =
+        identv2::Version4Process(request, coordinate_scale);
+    identv2::RouteIdentification(request, iodata, mesh, v4_process, &v4);
+    if (requirements)
+    {
+      // The stated limit of station serving rides on the one record (P6-R113 Q-U).
+      const double mesh_unit_m =
+          iodata.units.Dimensionalize<Units::ValueType::LENGTH>(1.0) / coordinate_scale;
+      const std::string limit = identv2::StationServingLimit(v4_process, mesh_unit_m);
+      requirements->NoteCensusRefusal(std::string(identv2::kVersion4NotAppliedCensus) +
+                                      (limit.empty() ? "" : "; " + limit));
+    }
+    ResponseCorrectionData empty;
+    empty.unmatched_policy = request.unmatched_policy;
+    return empty;
+  }
   const auto library = ReadProcessLibrary(
       request.library, iodata.units, iodata.InputsNondimensionalized(),
       requirements != nullptr, requirements != nullptr, request.magnetic_leaves);
@@ -16154,8 +16209,20 @@ BuildAutomaticResponseData3D(const IoData &iodata, const mfem::ParMesh &mesh,
   // The candidate's EXACT features (their placement reads the device law).
   std::set<int> candidate_exact_features;
   // The seam of identification v2 (its one developer switch; with it on, its stages run as
-  // diagnostics beside the identification of record).
-  identv2::RouteIdentification(request, iodata, mesh, library.matching_radius);
+  // diagnostics beside the identification of record), with the process as the index states
+  // it (the profile only when all five numbers are there, in their order of record).
+  identv2::LibraryProcess process{library.matching_radius, library.matching_radius_as_read,
+                                  std::nullopt, library.length_unit.value_or("")};
+  std::array<double, 5> five{};
+  bool all_five = library.profile.size() >= five.size();
+  for (std::size_t k = 0; all_five && k < five.size(); k++)
+  {
+    all_five = library.profile[k].second.has_value() &&
+               library.profile[k].first == identv2::kProfileNames[k];
+    five[k] = library.profile[k].second.value_or(0.0);
+  }
+  process.profile = all_five ? std::optional(five) : std::nullopt;
+  identv2::RouteIdentification(request, iodata, mesh, process);
   const auto identification = RunGeometryIdentification(
       mesh.GetComm(), geometry, global_segments, library,
       requirements ? *requirements : law_describer, requirements, frame_normal_configured,

@@ -203,6 +203,15 @@ inline constexpr std::uint8_t kOwnerWholeLoop = 4, kOwnerStationCheck = 8,
                               kOwnerOpenFace = 16, kOwnerOffPlane = 32,
                               kOwnerMetalSideUndecided = 64;
 static_assert(kOwnerStationCheck == kClaimStationCheck && kOwnerOpenFace == kClaimOpenFace);
+// A SPAN IS ITS WHOLE LOOP (ruling P4-R43 (2)): its owner row is WHOLE_LOOP (ROW_FLAGS; the
+// flag is set when any span of the row is whole) and its ends are equal, or it is the row's
+// one span (ROW_SPANS spans). THE ONE READING of the flag: the owner cells' (P4), the owned
+// length and stretch and the hand-over's wedge nodes (P6) call it.
+inline bool WholeSpanOf(std::uint8_t row_flags, std::int64_t row_spans, double xi0,
+                        double xi1)
+{
+  return (row_flags & kOwnerWholeLoop) != 0 && (xi0 == xi1 || row_spans == 1);
+}
 struct OwnerList
 {
   std::vector<std::uint8_t> tier;
@@ -515,6 +524,10 @@ double KeptOfReading(const SplitChain &chain, const std::vector<double> &xi, dou
 std::int8_t SpansReason(const std::vector<SplitPiece> &spans, const ClaimSet &claims,
                         const std::vector<SplitChain> &chains, double tau_id,
                         std::vector<std::int32_t> *held = nullptr);
+// The pieces of the corner member split.t2[i] that SpansReason reads (its region's
+// stretches in stretch order, each from its first claim's start to its last claim's end):
+// the owner list's T2 row and P6's wiring read one list (ruling P6-R102 G3).
+std::vector<SplitPiece> CornerMemberPieces(const SplitOutcome &split, std::size_t i);
 
 // THE ONE OWNER LIST (note 7.1; P5-R14, R22, R23 (1), (4), (8), R27, R28) and the row of
 // each owner of the split in it. Rows in (layer, chain, first span's xi0) order (12.2): T1
@@ -569,6 +582,12 @@ struct CutContext
 // answer within MODEL_CUT_R R of S in 3D, handed with its class. E_in is set by
 // CutProblems.
 CutProblem CutOf(const std::vector<SplitPiece> &spans, const CutContext &cut);
+
+// W1's AREA TEST (5.3 (iv)): the exact plan distance of a triangle to the polylines S (0
+// when a point of S lies in it; z ignored). Also P6's preflight's test of an own-sheet face
+// inside an owner's cut (ruling P6-R96 Q1).
+double PlanTriangleDistance(const std::array<Point3, 3> &t,
+                            const std::vector<std::vector<Point3>> &S);
 
 // P3's member with an arm record as the corner cut reads it (note 3.3, 4.7): its chain and
 // member id, the hull [ga, gb] and the class arms beyond each end (ArmRecord's mL, mR) in

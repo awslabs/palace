@@ -241,6 +241,15 @@ TEST_CASE("IdentificationV2 handover: the run's answers, runs, tier-3 answers an
   // THE SUMMARY LINE prints the input refusals, zero or not (P6-R55).
   CHECK_THAT(h.summary, ContainsSubstring("3D owners 4 (served 1, tier 3 1, RAW 2)"));
   CHECK_THAT(h.summary, ContainsSubstring("stations 4 in 3 runs (served 2, RAW 2)"));
+  CHECK_THAT(h.summary, ContainsSubstring(
+                            "not counted (claim kind 1, on no tier-3 owner's stretch) 0"));
+  // P6-R124 (review MINOR-7): o1 holding stretch 6, the three claim-kind-1 stations of
+  // stretch 5 lie on no tier-3 owner's stretch: read, recorded, not counted, said.
+  PlantedRun elsewhere;
+  elsewhere.spans.stretch = {6};
+  CHECK_THAT(
+      elsewhere.Run().summary,
+      ContainsSubstring("not counted (claim kind 1, on no tier-3 owner's stretch) 3"));
   CHECK_THAT(h.summary,
              ContainsSubstring("input refusals 1 (reading pairs 0, of which could "
                                "change the serving entry 0)"));
@@ -349,6 +358,32 @@ TEST_CASE("IdentificationV2 handover: the WEDGE test takes the chain's metal sid
   h = repeated.Run();
   CHECK(h.owners[1].reason == LookupReason::kNoModel);
   CHECK(h.wedge_off == std::vector<std::int64_t>{0, 4, 8, 8, 8});
+}
+
+TEST_CASE(
+    "IdentificationV2 handover: a WHOLE_LOOP owner row of two spans takes WEDGE nodes "
+    "span by span, by WholeSpanOf, never the row's flag for every span (8.1; P4-R43 "
+    "(2), P6-R119 (2))",
+    "[identificationv2][handover][Serial]")
+{
+  // o1 as the window twin's owner of two spans: its row WHOLE_LOOP, the square whole (P5's
+  // equal ends) and the open chain from 0 to 0.5 only: the open chain's end at 0 (never its
+  // end at 2) and the square's four corners. The row's flag read for every span gave 6.
+  PlantedRun planted;
+  planted.spans.span_chain = {0, 1, 0, 0};
+  planted.spans.span_xi0 = {0.0, 0.0, 0.0, 0.0};
+  planted.spans.span_xi1 = {0.0, 0.5, 0.0, 3.0};
+  planted.spans.flags = {split::kOwnerWholeLoop, split::kOwnerWholeLoop, 0, 0};
+  const auto h = planted.Run();
+  CHECK(h.owners[1].reason == LookupReason::kNoModel);
+  CHECK(h.wedge_off == std::vector<std::int64_t>{0, 4, 9, 9, 9});
+  std::vector<std::pair<std::int32_t, double>> nodes;
+  for (std::size_t i = 4; i < h.wedge.size(); i++)
+  {
+    nodes.emplace_back(h.wedge[i].chain, h.wedge[i].s);
+  }
+  CHECK(nodes == std::vector<std::pair<std::int32_t, double>>{
+                     {1, 0}, {0, 0}, {0, 1}, {0, 2}, {0, 3}});
 }
 
 TEST_CASE("IdentificationV2 handover: the policies' stops after the lookup (8.4; P6-R55)",

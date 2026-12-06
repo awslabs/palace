@@ -158,9 +158,6 @@ LibraryCheckTargets(const IoData &iodata,
   return targets;
 }
 
-namespace
-{
-
 // The metres of a Fabrication.LengthUnit word (0: not a unit this check knows). The micro
 // forms: "um", the micro sign U+00B5, the Greek mu U+03BC, "micron".
 double LengthUnitMetres(const std::string &unit)
@@ -171,6 +168,9 @@ double LengthUnitMetres(const std::string &unit)
   const auto it = units.find(unit);
   return it != units.end() ? it->second : 0.0;
 }
+
+namespace
+{
 
 LibraryCheckRow StopRow(std::string quantity, std::string entry, std::string config_value,
                         std::string library_value, std::string tolerance = "exact")

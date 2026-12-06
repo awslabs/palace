@@ -848,9 +848,6 @@ WallTraces WallTracesAt(std::span<const WallFace> faces, std::span<const std::in
   return out;
 }
 
-namespace
-{
-
 // The welded node of a gathered corner p (P1's weld: the nodes sorted by position, each
 // class at its smallest copy): the node at p, else the nearest within tol (the lower id on
 // a tie), else -1.
@@ -880,6 +877,9 @@ std::int64_t WeldedNodeOf(const std::vector<Point3> &node, const Point3 &p, doub
   }
   return best;
 }
+
+namespace
+{
 
 // LowerSide (ruling P3B-R36 (B)): the header's one definition.
 

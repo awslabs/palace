@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -48,6 +49,17 @@ std::string FormatNpy(const NpyArray &array);
 // are checked; a deflated member needs a build with zlib.
 std::map<std::string, std::string> ReadNpzFiles(const fs::path &path);
 std::map<std::string, NpyArray> ReadNpz(const fs::path &path);
+
+// ReadNpzFiles' inverse, numpy.savez's form (numpy.load reads it): each .npy file as the
+// STORED member '<name>.npy', in name order, with its CRC-32; version 2.0, no flag, every
+// date the first of 1980, no extra field: the same files give the same bytes. NO ZIP64 IS
+// WRITTEN: 65,535 members or more, a member, an offset or the archive at 4 GiB or more
+// throws NpzLimitError naming it (a limit, never a partial archive).
+struct NpzLimitError : std::length_error
+{
+  using std::length_error::length_error;
+};
+std::string FormatNpzFiles(const std::map<std::string, std::string> &files);
 
 // THE HARDENED READ of the stored library (schema page F1, F7): every member of a .npz in
 // its central directory's order, a repeated name listed again: its name ('.npy' kept), its

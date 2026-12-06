@@ -20,9 +20,24 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <tuple>
+#include <utility>
 #include <vector>
+#include <fmt/format.h>
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
+// The lookup's headers before the device stage's: the station list's function NarrowWidths
+// would hide the section problem's struct of that name (one namespace).
+#include "models/identificationv2.hpp"
+#include "models/identificationv2handover.hpp"
+#include "models/identificationv2library.hpp"
+#include "models/identificationv2lookup.hpp"
+#include "models/identificationv2problems.hpp"
+#include "models/identificationv2wiring.hpp"
+
+#include "models/identificationv2devicestage.hpp"
+#include "models/identificationv2preflight.hpp"
+#include "models/identificationv2splitstage.hpp"
 #include "models/identificationv2stationsmp.hpp"
 #include "models/surfaceresponseidentification.hpp"
 #include "utils/npyarray.hpp"
@@ -62,16 +77,16 @@ std::vector<T> Field(const fs::path &dir, const std::string &name)
 }
 
 // The station file's fields the twin reads, the claims' flags and the stations' sides.
-struct StationFiles
+struct SmpFixtureFiles
 {
   StationList stations;
   SubStretches subs;
   std::vector<std::uint8_t> claim_flags;
   std::vector<std::int8_t> sides;
 };
-StationFiles ReadStationFiles(const fs::path &dir)
+SmpFixtureFiles ReadStationFiles(const fs::path &dir)
 {
-  StationFiles f;
+  SmpFixtureFiles f;
   StationList &S = f.stations;
   const auto L = [](const char *name) { return std::string("StationList.") + name; };
   S.claim = Field<std::int32_t>(dir, L("claim"));
@@ -101,7 +116,7 @@ StationFiles ReadStationFiles(const fs::path &dir)
   return f;
 }
 
-StationSmpInputs InputsOf(const StationFiles &f, const nlohmann::json &doc)
+StationSmpInputs InputsOf(const SmpFixtureFiles &f, const nlohmann::json &doc)
 {
   StationSmpInputs in;
   in.stations = &f.stations;
@@ -123,11 +138,11 @@ TEST_CASE("IdentificationV2 station SMP: THE SHARED STATION FIXTURE, every stati
   const fs::path dir = fs::path(PALACE_TEST_DATA_DIR) / "identificationv2" / "stationsmp";
   const nlohmann::json doc = nlohmann::json::parse(FileBytes(dir / "expected.json"));
   REQUIRE(doc.at("schema") == "p6a-station-smp-fixture-1");
-  const StationFiles f = ReadStationFiles(dir);
+  const SmpFixtureFiles f = ReadStationFiles(dir);
   const StationSmpInputs in = InputsOf(f, doc);
   const auto &rows = doc.at("stations");
   REQUIRE(rows.size() == f.stations.claim.size());
-  REQUIRE(rows.size() == 90);  // 77 + the 13 thresholds of P6-R89 F2 (names T-...)
+  REQUIRE(rows.size() == 91);  // 77 + the 14 thresholds of P6-R89 F2 and F-b (names T-...)
   std::map<std::string, int> words;
   for (std::size_t k = 0; k < rows.size(); k++)
   {
@@ -149,7 +164,9 @@ TEST_CASE("IdentificationV2 station SMP: THE SHARED STATION FIXTURE, every stati
                               // REFUSED:s_hi (a cell end not finite, m2) and the members
   CHECK(words[""] == 21);     // 8 forms, each walked both ways, and 5 thresholds' members
   CHECK(words["FRAME-NZ"] == 3);
-  CHECK((words["REFUSED:s_lo"] == 2 && words["REFUSED:s_hi"] == 1));
+  // REFUSED:s_lo: also a cell end not finite with kap = kR = NaN (the narrow check's F-b:
+  // _skip's order, the cell before NOT-SECTION).
+  CHECK((words["REFUSED:s_lo"] == 3 && words["REFUSED:s_hi"] == 1));
 }
 
 TEST_CASE(
@@ -212,7 +229,7 @@ TEST_CASE("IdentificationV2 station SMP: a chip's station files against the Pyth
   }
   const nlohmann::json doc =
       nlohmann::json::parse(FileBytes(fs::path(dir) / "inputs.json"));
-  const StationFiles f = ReadStationFiles(dir);
+  const SmpFixtureFiles f = ReadStationFiles(dir);
   const StationSmpInputs in = InputsOf(f, doc);
   const auto words = doc.at("words").get<std::vector<std::string>>();
   const auto cause = Field<std::uint8_t>(dir, "python.cause");
@@ -274,7 +291,7 @@ TEST_CASE(
     throw std::out_of_range(name);
   };
   const std::size_t plain = at("member-plain"), wall = at("member-wall");
-  StationFiles f = ReadStationFiles(dir);
+  SmpFixtureFiles f = ReadStationFiles(dir);
   f.stations.kap[plain] = 0x1p101;  // a member's SMP would hold a kappa S0's reader refuses
   CHECK(StationSmpOf(InputsOf(f, doc), plain, f.sides[plain]).cause == "REFUSED:content");
   f = ReadStationFiles(dir);
@@ -295,4 +312,239 @@ TEST_CASE(
                   std::invalid_argument);
   f = ReadStationFiles(dir);
   CHECK(StationSmpOf(InputsOf(f, doc), wall, f.sides[wall]).cause.empty());
+}
+
+namespace
+{
+
+// The fixture as the wiring reads it (a4 (2)): each station on a chain and a layer of its
+// own whose whole-sheet side is the fixture's side (the station record's side by layer),
+// layer k at z = k / 2 um; claim kind 0, stretch 100 + k; the cells in um (k = 1).
+struct WiringFixture
+{
+  DeviceStageResult device;
+  SplitStageInput split;
+  SplitStageResult split_result;  // no owner row of a home unless a case plants one
+  PreflightStageResult preflight;
+  LibraryProcess process;
+  StationFacts facts;
+};
+void FillWiringFixture(WiringFixture &w, const SmpFixtureFiles &f,
+                       const nlohmann::json &doc)
+{
+  const std::size_t n = f.stations.claim.size();
+  w.device.stations.stations = f.stations;
+  w.device.stations.subs = f.subs;
+  w.device.claims.flags = f.claim_flags;
+  StationList &S = w.device.stations.stations;
+  S.s = Field<double>(fs::path(PALACE_TEST_DATA_DIR) / "identificationv2" / "stationsmp",
+                      "StationList.s");
+  S.claim_kind.assign(n, kClaimKindT1);
+  S.stretch.resize(n), S.chain.resize(n);
+  w.split.chains.resize(n), w.split.layer_z.resize(n), w.preflight.layer_side.resize(n);
+  for (std::size_t k = 0; k < n; k++)
+  {
+    S.stretch[k] = static_cast<std::int32_t>(100 + k), S.chain[k] = static_cast<int>(k);
+    w.split.chains[k].layer = static_cast<std::int32_t>(k);
+    w.split.layer_z[k] = 0.5 * static_cast<double>(k);
+    w.preflight.layer_side[k].side = f.sides[k];
+  }
+  w.split.to_um = 1.0, w.split.params.R = 1.9;
+  w.process = {
+      1.9,
+      1.9,
+      std::array<double, 5>{0.1, 0.05, 90.0, 0.0, 0.0},
+      "um",
+      std::array<std::array<double, 2>, 3>{{{0.002, 4.0}, {0.002, 11.45}, {0.002, 10.0}}},
+      11.45};
+  w.facts = {doc.at("R_header").get<double>(), doc.at("length_scale").get<double>(),
+             doc.at("unit_m").get<double>()};
+}
+
+}  // namespace
+
+TEST_CASE("IdentificationV2 wiring THE STATIONS HANDED on the shared station fixture: the "
+          "twin's members in row order with their problems, every other row RAW by its "
+          "word, the ledger, NO-PROCESS and MESH-UNIT (P6-R103 G5, G6; P6-R113 Q-U)",
+          "[identificationv2][Serial]")
+{
+  const fs::path dir = fs::path(PALACE_TEST_DATA_DIR) / "identificationv2" / "stationsmp";
+  const nlohmann::json doc = nlohmann::json::parse(FileBytes(dir / "expected.json"));
+  const SmpFixtureFiles f = ReadStationFiles(dir);
+  WiringFixture w;
+  FillWiringFixture(w, f, doc);
+  REQUIRE(StationProcessOf(w.process).dump() == doc.at("process").dump());
+  const HandedStations h =
+      StationsHandedOf(w.device, w.split, w.split_result, w.preflight, w.process, w.facts);
+  CHECK_NOTHROW(CheckStationLedger(h));
+  CHECK(h.limit.empty());
+  const auto &rows = doc.at("stations");
+  std::map<std::string, std::int64_t> words;
+  std::size_t i = 0, open_face = 0;
+  for (std::size_t k = 0; k < rows.size(); k++)
+  {
+    const std::string cause = rows[k].at("cause").get<std::string>();
+    if (!cause.empty())
+    {
+      words[cause]++;
+      open_face += (cause == "STATION-CHECK" &&
+                    (f.claim_flags.at(f.stations.claim[k]) & kClaimOpenFace))
+                       ? 1
+                       : 0;
+      continue;
+    }
+    REQUIRE(i < h.stations.problems.size());
+    const LookupStation &st = h.stations.problems[i];
+    CHECK(st.station == static_cast<std::int64_t>(k));
+    const StationSmp twin = StationSmpOf(InputsOf(f, doc), k, f.sides[k]);
+    CHECK(BucketKey2D(st.problem) == BucketKey2D(twin.problem));
+    CHECK(st.problem.x0 == twin.problem.x0);
+    CHECK(st.problem.x1 == twin.problem.x1);
+    CHECK(st.length_pm == rows[k].at("weight_pm").get<std::int64_t>());
+    CHECK(st.substrate_side == f.sides[k]);
+    CHECK(st.sheet == fmt::format("layer {:d} z {:.17g} um", k, 0.5 * k));
+    CHECK(st.smp.is_null());
+    CHECK(h.stations.s_lo[i] == f.stations.s_lo[k]);
+    CHECK(h.stations.stretch[i] == static_cast<std::int32_t>(100 + k));
+    i++;
+  }
+  CHECK(i == h.stations.problems.size());
+  CHECK(i == 21);
+  CHECK(h.rows == static_cast<std::int64_t>(rows.size()));
+  CHECK(h.open_face == static_cast<std::int64_t>(open_face));
+  REQUIRE(h.not_handed.size() == words.size());
+  for (const auto &[word, count] : words)
+  {
+    CHECK(h.not_handed.at(word).first == count);
+    CHECK(std::isfinite(h.not_handed.at(word).second));
+  }
+  // Every row NOT HANDED by the run's one limit, counted with its cells' length in R (a
+  // cell whose ends are not finite counts 0 R: its word says why).
+  double length_R = 0.0;
+  for (std::size_t k = 0; k < rows.size(); k++)
+  {
+    const double cell = f.stations.s_hi[k] - f.stations.s_lo[k];
+    length_R += std::isfinite(cell) ? cell / 1.9 : 0.0;
+  }
+  LibraryProcess no_substrate = w.process;
+  no_substrate.substrate_permittivity.reset();
+  StationFacts mm = w.facts;
+  mm.unit_m = 1.0e-3;
+  for (const auto &[process, facts, word] :
+       {std::tuple{no_substrate, w.facts, std::string(kNoProcessWord)},
+        std::tuple{w.process, mm, std::string(kMeshUnitWord)},
+        std::tuple{no_substrate, mm, std::string(kMeshUnitWord)}})
+  {
+    const HandedStations none =
+        StationsHandedOf(w.device, w.split, w.split_result, w.preflight, process, facts);
+    CHECK_NOTHROW(CheckStationLedger(none));
+    CHECK(none.stations.problems.empty());
+    REQUIRE(none.not_handed.size() == 1);
+    CHECK(none.not_handed.at(word).first == static_cast<std::int64_t>(rows.size()));
+    CHECK(std::abs(none.not_handed.at(word).second - length_R) <= 1e-12 * length_R);
+    CHECK(none.limit.find("NO STATION IS LOOKED UP (" + word + ")") != std::string::npos);
+  }
+  // THE LEDGER refuses what does not add up or is out of order.
+  HandedStations more = h;
+  more.rows++;
+  CHECK_THROWS_AS(CheckStationLedger(more), std::logic_error);
+  HandedStations swapped = h;
+  std::swap(swapped.stations.problems[0], swapped.stations.problems[1]);
+  CHECK_THROWS_AS(CheckStationLedger(swapped), std::logic_error);
+  HandedStations ragged = h;
+  ragged.stations.s_hi.pop_back();
+  CHECK_THROWS_AS(CheckStationLedger(ragged), std::logic_error);
+}
+
+TEST_CASE("IdentificationV2 wiring A CELL LEFT OUT SPLITS ITS RUN: a WEIGHT-0 cell between "
+          "two members of one stretch gives two runs, the members alone abutting one "
+          "(P6-R103 G5)",
+          "[identificationv2][Serial]")
+{
+  const fs::path dir = fs::path(PALACE_TEST_DATA_DIR) / "identificationv2" / "stationsmp";
+  const nlohmann::json doc = nlohmann::json::parse(FileBytes(dir / "expected.json"));
+  const SmpFixtureFiles f = ReadStationFiles(dir);
+  // Rows 0 and 3 (members) and 10 (WEIGHT-0) on stretch 7: [0.999, 1.001), then the
+  // WEIGHT-0 cell of 0.1 pm, then [1.0010001, 1.0030001); the control: row 10 elsewhere and
+  // row 3 at [1.001, 1.003).
+  const std::size_t a = 0, b = 3, z = 10;
+  REQUIRE(doc.at("stations")[z].at("cause") == "WEIGHT-0");
+  const auto runs_of_7 = [&](bool gap, double k)
+  {
+    WiringFixture w;
+    FillWiringFixture(w, f, doc);
+    w.facts.length_scale = k;  // MINOR-1 (c): the handed cells in mesh units x k
+    StationList &S = w.device.stations.stations;
+    S.stretch[a] = S.stretch[b] = 7;
+    S.stretch[z] = gap ? 7 : 200;
+    S.s_lo[z] = 1.001, S.s_hi[z] = 1.0010001;
+    S.s_lo[b] = gap ? 1.0010001 : 1.001, S.s_hi[b] = gap ? 1.0030001 : 1.003;
+    const HandedStations h = StationsHandedOf(w.device, w.split, w.split_result,
+                                              w.preflight, w.process, w.facts);
+    REQUIRE(h.not_handed.at("WEIGHT-0").first == 3);  // row z is WEIGHT-0 still
+    for (std::size_t i = 0; i < h.stations.problems.size(); i++)
+    {
+      const auto row = static_cast<std::size_t>(h.stations.problems[i].station);
+      CHECK(
+          (h.stations.s_lo[i] == S.s_lo[row] * k && h.stations.s_hi[i] == S.s_hi[row] * k));
+    }
+    Library empty;
+    LibraryLookup lookup(empty, {}, [](const LibraryEntry &) { return SheetContacts{}; });
+    OwnerSpans spans;
+    spans.span_off = {0}, spans.stretch_off = {0};
+    const PlaneMetalFunction metal = [](std::int64_t, int, const std::array<double, 2> &)
+    { return PlaneMetal{}; };
+    const HandOver ho =
+        LookupRun(lookup, StoreRunKind::kElectrostatic, {}, spans, metal, h.stations, {});
+    std::int64_t n = 0;
+    for (const auto &run : ho.runs)
+    {
+      n += (run.claim_kind == kClaimKindT1 && run.stretch == 7) ? 1 : 0;
+    }
+    return n;
+  };
+  for (const double k : {1.0, 2.0})
+  {
+    INFO("length scale " << k);
+    CHECK(runs_of_7(true, k) == 2);
+    CHECK(runs_of_7(false, k) == 1);
+  }
+}
+
+TEST_CASE(
+    "IdentificationV2 wiring A HOME's OWNER ROW WITH A SIDE WORD: its T1 stations are "
+    "not handed, counted by the word in the station ledger; OFF-PLANE before "
+    "METAL-SIDE-UNDECIDED (P5-R41, ruling P6-R123)",
+    "[identificationv2][Serial]")
+{
+  const fs::path dir = fs::path(PALACE_TEST_DATA_DIR) / "identificationv2" / "stationsmp";
+  const nlohmann::json doc = nlohmann::json::parse(FileBytes(dir / "expected.json"));
+  const SmpFixtureFiles f = ReadStationFiles(dir);
+  WiringFixture w;
+  FillWiringFixture(w, f, doc);
+  const HandedStations base =
+      StationsHandedOf(w.device, w.split, w.split_result, w.preflight, w.process, w.facts);
+  REQUIRE(!base.stations.problems.empty());
+  // The first handed station's home (its own stretch 100 + k) gets owner row 0.
+  const std::int64_t k = base.stations.problems.front().station;
+  const auto home = static_cast<std::size_t>(
+      w.device.stations.stations.stretch.at(static_cast<std::size_t>(k)));
+  w.split_result.owners.home_row.assign(home + 1, -1);
+  w.split_result.owners.home_row[home] = 0;
+  const auto both =
+      static_cast<std::uint8_t>(split::kOwnerOffPlane | split::kOwnerMetalSideUndecided);
+  for (const auto &[flags, word] :
+       {std::pair{split::kOwnerMetalSideUndecided, "METAL-SIDE-UNDECIDED"},
+        std::pair{split::kOwnerOffPlane, "OFF-PLANE"}, std::pair{both, "OFF-PLANE"}})
+  {
+    INFO("flags " << int(flags));
+    w.split_result.owners.list.flags = {flags};
+    const HandedStations h = StationsHandedOf(w.device, w.split, w.split_result,
+                                              w.preflight, w.process, w.facts);
+    CHECK_NOTHROW(CheckStationLedger(h));
+    CHECK(h.stations.problems.size() + 1 == base.stations.problems.size());
+    CHECK(h.stations.problems.front().station != k);
+    CHECK(h.not_handed.at(word).first == 1);
+    CHECK(h.not_handed.size() == base.not_handed.size() + 1);
+  }
 }

@@ -4,6 +4,7 @@
 #include "identificationv2.hpp"
 
 #include <array>
+#include <charconv>
 #include <chrono>
 #include <cstdint>
 #include <fstream>
@@ -17,9 +18,11 @@
 #include "models/identificationv2fold.hpp"
 #include "models/identificationv2mesh.hpp"
 #include "models/identificationv2ownercellsmesh.hpp"
+#include "models/identificationv2preflight.hpp"
 #include "models/identificationv2provider.hpp"
 #include "models/identificationv2splitstage.hpp"
 #include "models/identificationv2statement.hpp"
+#include "models/identificationv2wiring.hpp"
 #include "models/surfaceresponseidentification.hpp"
 #include "utils/communication.hpp"
 #include "utils/iodata.hpp"
@@ -360,9 +363,34 @@ RouteLibrary(const config::ElectrostaticSolverData::ResponseCorrectionData &requ
   return version4 ? LibraryRoute::kVersion4 : LibraryRoute::kRecord;
 }
 
+PassRadius PassRadiusOf(const IoData &iodata, const LibraryProcess &process)
+{
+  PassRadius r;
+  r.R_um = (process.R_um > 0.0) ? process.R_um : kMatchingRadiusWithoutLibraryMicrometres;
+  if (process.R > 0.0)
+  {
+    r.R = process.R;
+    return r;
+  }
+  // R_um's shortest decimal (d.ddde+XX) with its exponent lowered by 6: metres, read back.
+  std::array<char, 64> text{};
+  const auto end = std::to_chars(text.data(), text.data() + text.size(), r.R_um,
+                                 std::chars_format::scientific)
+                       .ptr;
+  const std::string digits(text.data(), end);
+  const std::size_t e = digits.find('e');
+  const std::string metres =
+      digits.substr(0, e) + "e" + std::to_string(std::stoi(digits.substr(e + 1)) - 6);
+  double R_m = 0.0;
+  std::from_chars(metres.data(), metres.data() + metres.size(), R_m);
+  r.R = iodata.units.Nondimensionalize<Units::ValueType::LENGTH>(R_m);
+  return r;
+}
+
 void RouteIdentification(
     const config::ElectrostaticSolverData::ResponseCorrectionData &request,
-    const IoData &iodata, const mfem::ParMesh &mesh, double matching_radius)
+    const IoData &iodata, const mfem::ParMesh &mesh, const LibraryProcess &process,
+    const Version4Run *version4)
 {
   if (!SwitchOn(request))
   {
@@ -370,10 +398,8 @@ void RouteIdentification(
   }
   MPI_Comm comm = mesh.GetComm();
   Mpi::Print(comm, "{}", kSwitchOnLine);
-  const double R = (matching_radius > 0.0)
-                       ? matching_radius
-                       : iodata.units.Nondimensionalize<Units::ValueType::LENGTH>(
-                             kMatchingRadiusWithoutLibraryMeters);
+  const PassRadius radius = PassRadiusOf(iodata, process);
+  const double R = radius.R;
   const auto started = std::chrono::steady_clock::now();
   // Not const: on the root the fold decision reclassifies its classification in place, once
   // P1's files are made (ruling P2-R33 (i)).
@@ -390,9 +416,11 @@ void RouteIdentification(
   // A REFUSED PROFILE (ruling P2-R41): P1's stage has completed, so its files are written
   // as without package P2 (the pass's directory, the same bytes), then the named stop ends
   // the run on every process alike: a later stage's stop does not erase an earlier stage's
-  // files.
-  const double R_um = iodata.units.Dimensionalize<Units::ValueType::LENGTH>(R) * 1e6;
-  if (!ProfileAccepted(R_um))
+  // files. The test reads the radius R stands for (R_um_of_R: never written) and then the
+  // literal radius.R_um that every writer takes: both must be the profile's 1.9 um.
+  const double R_um_of_R = iodata.units.Dimensionalize<Units::ValueType::LENGTH>(R) * 1e6;
+  const double R_um_tested = ProfileAccepted(R_um_of_R) ? radius.R_um : R_um_of_R;
+  if (!ProfileAccepted(R_um_tested))
   {
     const fs::path dir = NextDumpDirectory(iodata);
     EnsureDirectory(dir, comm);
@@ -402,7 +430,7 @@ void RouteIdentification(
                          EdgeStageDumpFiles(stage, length_scale, Mpi::Size(comm), seconds));
     }
   }
-  StopOnProfile(R_um);
+  StopOnProfile(R_um_tested);
   std::map<std::string, std::string> files;  // the pass's dump: P1's files, then P2's
   FoldDecision folds;
   std::string fold_perimeter;
@@ -464,7 +492,12 @@ void RouteIdentification(
   // PACKAGE P3 (design note 12; ruling P3-R24 (C)): on the root, after P2's statement, the
   // provider map of every chain read, its files with P1's and P2's once it has completed.
   std::string table_stop;
+  // Package P6's stop, kept apart: P4's every-rank stage runs before it is told.
+  std::string p6_stop;
+  std::string preflight_lines;  // package P6's line, printed after P4's
   std::map<std::string, std::string> station_files;  // package P3b's, for 'stations/'
+  PreflightWrite preflight;                          // package P6's (commit a2)
+  std::unique_ptr<WiringRoot> wiring;                // package P6's (commit a4)
   owners::OwnerCellsRootInput cells_input;           // package P4's, from P5's (root)
   if (Mpi::Root(comm))
   {
@@ -487,11 +520,12 @@ void RouteIdentification(
     }
     // PACKAGE P5 (its design note 2.1, 14 commit 6): on the root after P3b's stage, from
     // P3's and P3b's results; its files and line beside theirs. Nothing is served by it.
+    // Its input and result held for P4's input and P6's preflight and wiring after it.
+    SplitStageInput split_input;
+    SplitStageResult split;
     if (table_stop.empty())
     {
       std::string split_lines;
-      SplitStageInput split_input;
-      SplitStageResult split;
       table_stop = SplitStageOnRoot(iodata, stage, chains, statement, provider, *device,
                                     files, split_lines, split_input, split);
       lines += split_lines;
@@ -509,6 +543,35 @@ void RouteIdentification(
                           });
       }
     }
+    // PACKAGE P6, commit a2 (its design note 11.1): the preflight on P5's hand-out; its
+    // files and the station record written below, its line beside the others.
+    if (table_stop.empty())
+    {
+      p6_stop = PreflightAtSeam(iodata, request.preflight_only, process, radius.R_um, stage,
+                                statement, *device, extent_um, split_input, split, files,
+                                station_files, preflight, preflight_lines);
+    }
+    // PACKAGE P6, commits a4 (1), (2) (rulings P6-R102, R103): a Version-4 library's owners
+    // and stations for the lookup, formed from P5's and a2's results before they are
+    // released.
+    if (version4 && table_stop.empty() && p6_stop.empty() &&
+        preflight.stage.refusal.empty())
+    {
+      p6_stop = StageStopText(
+          "the wiring (package P6)",
+          [&]()
+          {
+            // The station file's facts (the device stage's own).
+            const double k = iodata.units.GetMeshLengthRelativeScale();
+            const StationFacts facts{
+                stage.R * k, k,
+                iodata.units.Dimensionalize<Units::ValueType::LENGTH>(1.0) / k};
+            wiring = std::make_unique<WiringRoot>(
+                WiringRootOf(stage.classification, chains, *device, split_input, split,
+                             std::move(preflight.stage), process, facts));
+          });
+    }
+    preflight.stage = PreflightStageResult{};
     device.reset();
     stage.gathered = BoundaryTriangles();
     Mpi::Print(comm, "{}", lines);
@@ -521,7 +584,22 @@ void RouteIdentification(
       owners::OwnerCellsStage(comm, iodata, request.target_interfaces, mesh,
                               table_stop.empty(), cells_input, files, cells_lines);
   Mpi::Print(comm, "{}", cells_lines);
-  table_stop = table_stop.empty() ? cells_stop : table_stop;
+  // The first stop of P1-P5, P4 and P6, in that order (a P6 stop is told after P4's stage).
+  table_stop = !table_stop.empty()   ? table_stop
+               : !cells_stop.empty() ? cells_stop
+                                     : p6_stop;
+  // P6 after P4 (ruling P6-R109; neither reads the other): its line follows P4's, and a P4
+  // stop leaves no P6 file. P6's root data is formed above, from P3b's result the root
+  // releases before P4's stage.
+  if (Mpi::Root(comm))
+  {
+    Mpi::Print(comm, "{}", cells_stop.empty() ? preflight_lines : std::string());
+    if (!cells_stop.empty())
+    {
+      preflight = PreflightWrite{};
+      wiring.reset();
+    }
+  }
   // The dump for the bridge (design note 7): one directory per pass of the seam, P3b's
   // station files in its 'stations/' (note 11.8).
   const fs::path dir = NextDumpDirectory(iodata);
@@ -533,7 +611,34 @@ void RouteIdentification(
     WriteEdgeStageDump(dir, files);
     WriteStationFiles(dir / "stations", station_files);
   }
+  // P6's preflight directory (the first pass's, or this pass's own: PreflightAtSeam) and
+  // the station record beside P3b's station file.
+  std::array<int, 2> with = {preflight.preflight.empty() ? 0 : (preflight.in_pass ? 2 : 1),
+                             preflight.record.empty() ? 0 : 1};
+  Mpi::Broadcast(2, with.data(), 0, comm);
+  const fs::path pre = (with[0] == 2 ? dir : fs::path(iodata.problem.output)) /
+                       "identification-v2-preflight";
+  if (with[0])
+  {
+    EnsureDirectory(pre, comm);
+  }
+  if (with[1])
+  {
+    EnsureDirectory(dir / "station-record", comm);
+  }
+  if (Mpi::Root(comm))
+  {
+    WriteEdgeStageDump(pre, preflight.preflight);
+    WriteEdgeStageDump(dir / "station-record", preflight.record);
+  }
   StopOnRootText(comm, table_stop);
+  // PACKAGE P6, commit a4 (1): the lookup and the hand-over on every rank, once the earlier
+  // stop has been told (ruling P6-R101 Q1); what it hands on (the answers and their owner
+  // rows, on every rank) is applied by package P7: nothing is applied here.
+  if (version4 != nullptr)
+  {
+    static_cast<void>(WireLookup(comm, request, *version4, wiring.get(), dir));
+  }
 }
 
 void StopOnProfile(double R_um)

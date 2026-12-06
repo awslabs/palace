@@ -519,6 +519,12 @@ PlanSheet SheetOf(const std::vector<split::SplitChain> &chains,
     {
       continue;
     }
+    if (!std::isfinite(c.n_metal0[0]) || !std::isfinite(c.n_metal0[1]) ||
+        !std::all_of(c.x.begin(), c.x.end(), [](const split::Point3 &p)
+                     { return std::isfinite(p[0]) && std::isfinite(p[1]); }))
+    {
+      throw std::invalid_argument("SheetOf: a chain's node or metal normal is not finite");
+    }
     const double ux = c.x[1][0] - c.x[0][0], uy = c.x[1][1] - c.x[0][1];
     const std::int8_t side = (ux * c.n_metal0[1] - uy * c.n_metal0[0] > 0.0) ? 1 : -1;
     if (c.seg_subedge.size() != (c.loop ? n : n - 1))
@@ -741,6 +747,25 @@ std::array<double, 2> CornerOrigin(const split::SplitChain &chain,
   return {p[0], p[1]};
 }
 
+std::vector<std::size_t> KeptPieces(const split::CutProblem &cp, double R)
+{
+  std::vector<std::size_t> kept;
+  for (std::size_t k = 0; k < cp.A.size(); k++)
+  {
+    const double dx = cp.B[k][0] - cp.A[k][0], dy = cp.B[k][1] - cp.A[k][1];
+    if (std::sqrt(dx * dx + dy * dy) > 1e-9 * R)
+    {
+      kept.push_back(k);
+    }
+  }
+  return kept;
+}
+
+double FlushBelowDomain(double v)
+{
+  return v != 0.0 && std::abs(v) < 0x1p-100 ? 0.0 : v;
+}
+
 ProblemCause ProblemOf(const split::CutProblem &cp, const ProblemInputs &in, Problem3D &out)
 {
   out = Problem3D{};
@@ -764,6 +789,21 @@ ProblemCause ProblemOf(const split::CutProblem &cp, const ProblemInputs &in, Pro
   {
     throw std::invalid_argument(
         "ProblemOf: an empty polyline in S, or A, B, lab and cond of other sizes");
+  }
+  // Every coordinate the problem reads is finite (an input error otherwise, as above): the
+  // nodes of S, the piece ends, a corner's origin (a window's is not read) and, with a
+  // facing sheet, its plane and dz_R (read only with one).
+  const auto finite2 = [](const split::Point2 &p)
+  { return std::isfinite(p[0]) && std::isfinite(p[1]); };
+  if (!std::all_of(cp.S.begin(), cp.S.end(), [&](const auto &s)
+                   { return std::all_of(s.begin(), s.end(), finite2); }) ||
+      !std::all_of(cp.A.begin(), cp.A.end(), finite2) ||
+      !std::all_of(cp.B.begin(), cp.B.end(), finite2) ||
+      (cp.family == split::kFamilyCorner && !finite2(in.corner_O)) ||
+      (facing && !(std::isfinite(cp.zf) && std::isfinite(cp.dz_R))))
+  {
+    throw std::invalid_argument("ProblemOf: a node of S, a piece end, the corner's origin, "
+                                "zf or dz_R is not finite");
   }
   // The radius in um is the caller's (the profile's literal, P6-R93), never R x to_um.
   if (!(in.R_um > 0.0) || !(std::abs(in.R * cp.to_um - in.R_um) <= 1e-9 * in.R_um))
@@ -789,15 +829,12 @@ ProblemCause ProblemOf(const split::CutProblem &cp, const ProblemInputs &in, Pro
   }
   // The kept pieces (longer than 1e-9 R) with P5's labels and conductors, and their depths.
   std::vector<std::array<double, 4>> piece;
-  for (std::size_t k = 0; k < cp.A.size(); k++)
+  for (const std::size_t k : KeptPieces(cp, R))
   {
-    if (length(cp.A[k][0], cp.A[k][1], cp.B[k][0], cp.B[k][1]) > 1e-9 * R)
-    {
-      piece.push_back({cp.A[k][0], cp.A[k][1], cp.B[k][0], cp.B[k][1]});
-      out.lab.push_back(static_cast<std::uint8_t>(cp.lab[k]));
-      out.cond.push_back(cp.cond[k]);
-      out.maxdepth.push_back(cut_R - PieceToS(piece.back(), cp.S) / R);
-    }
+    piece.push_back({cp.A[k][0], cp.A[k][1], cp.B[k][0], cp.B[k][1]});
+    out.lab.push_back(static_cast<std::uint8_t>(cp.lab[k]));
+    out.cond.push_back(cp.cond[k]);
+    out.maxdepth.push_back(cut_R - PieceToS(piece.back(), cp.S) / R);
   }
   out.kind = in.kind;
   out.profile = in.profile;
@@ -812,14 +849,11 @@ ProblemCause ProblemOf(const split::CutProblem &cp, const ProblemInputs &in, Pro
     r.O = {O[0] * to_um, O[1] * to_um};
     r.M = M;
     const bool rev = M[0] * M[3] - M[1] * M[2] < 0.0;
-    // A non-zero coordinate below the input domain (2^-100 R: the round-off of a design's
-    // cos / sin, forty orders below any length resolved) is written +0.0 (P6-R89 (b)).
-    const auto flush = [](double v)
-    { return v != 0.0 && std::abs(v) < 0x1p-100 ? 0.0 : v; };
+    // A non-zero coordinate below the input domain is written +0.0 (FlushBelowDomain).
     const auto tf = [&](double x, double y, std::vector<double> &to)
     {
-      to.push_back(flush(((x - O[0]) * M[0] + (y - O[1]) * M[1]) / R));
-      to.push_back(flush(((x - O[0]) * M[2] + (y - O[1]) * M[3]) / R));
+      to.push_back(FlushBelowDomain(((x - O[0]) * M[0] + (y - O[1]) * M[1]) / R));
+      to.push_back(FlushBelowDomain(((x - O[0]) * M[2] + (y - O[1]) * M[3]) / R));
     };
     for (const auto &q : piece)
     {
@@ -941,6 +975,19 @@ SheetSideRead SheetSideOf(std::span<const SheetFace> faces,
   const bool one = out.none == 0 && (out.below == 0) != (out.above == 0);
   out.side = one ? (out.below > 0 ? -1 : 1) : 0;
   return out;
+}
+
+std::vector<SheetFace> JoinCrackCopies(std::span<const SheetFace> copies, bool &joined)
+{
+  joined = copies.size() == 2 && copies[0].m0 >= 0 && copies[0].m1 < 0 &&
+           copies[1].m0 >= 0 && copies[1].m1 < 0 && copies[0].nz * copies[1].nz == -1;
+  if (!joined)
+  {
+    return {copies.begin(), copies.end()};
+  }
+  const SheetFace &up = copies[0].nz > 0 ? copies[0] : copies[1],
+                  &down = copies[0].nz > 0 ? copies[1] : copies[0];
+  return {SheetFace{1, up.m0, down.m0}};
 }
 
 OwnerOutcome FormOwnerProblem(const split::CutProblem &cp, std::uint8_t owner_flags,

@@ -747,6 +747,14 @@
    "name": "T-cell-both-not-finite",
    "sha256": "",
    "weight_pm": 0
+  },
+  {
+   "bytes": "",
+   "cause": "REFUSED:s_lo",
+   "effective_side": 0,
+   "name": "T-cell-lo-not-finite-NOT-SECTION",
+   "sha256": "",
+   "weight_pm": 0
   }
  ],
  "unit_m": 1e-06

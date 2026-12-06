@@ -307,6 +307,15 @@ NpyArray ParseHeader(std::string_view file, std::size_t &start)
   return array;
 }
 
+// Appends v as ZIP's little-endian integer of `bytes` bytes (at most 8).
+void PutLittle(std::string &out, std::uint64_t v, int bytes)
+{
+  for (int i = 0; i < bytes; i++)
+  {
+    out.push_back(static_cast<char>((v >> (8 * i)) & 0xffu));
+  }
+}
+
 }  // namespace
 
 NpyArray ParseNpyHeader(std::string_view file)
@@ -356,6 +365,57 @@ std::map<std::string, std::string> ReadNpzFiles(const fs::path &path)
   return members;
 }
 
+std::string FormatNpzFiles(const std::map<std::string, std::string> &files)
+{
+  constexpr std::uint64_t limit = 0xFFFFFFFFu;  // a 4-byte field at its top means ZIP64
+  const auto check = [](bool ok, const std::string &what)
+  {
+    if (!ok)
+    {
+      throw NpzLimitError("NumPy .npz: " + what + " needs ZIP64, which is not written");
+    }
+  };
+  check(files.size() < 0xFFFFu, std::to_string(files.size()) + " members");
+  std::string out, directory;
+  for (const auto &[stem, bytes] : files)
+  {
+    const std::string name = stem + ".npy";
+    check(bytes.size() < limit && out.size() < limit, "the member " + name);
+    const std::uint64_t at = out.size(), crc = Crc32(bytes);
+    // The local header, then the central entry: version 2.0, no flag, STORED, DOS time 0
+    // and date 1980-01-01 (0x21), the CRC-32, both sizes, the name's length, no extra
+    // field.
+    for (std::string *h : {&out, &directory})
+    {
+      const bool central = (h == &directory);
+      PutLittle(*h, central ? 0x02014b50u : 0x04034b50u, 4);
+      PutLittle(*h, central ? 0x00140014u : 0x0014u, central ? 4 : 2);  // made by, needed
+      PutLittle(*h, 0, 4);                                              // flags, method
+      PutLittle(*h, 0x00210000u, 4);                                    // time, date
+      PutLittle(*h, crc, 4);
+      PutLittle(*h, bytes.size(), 4);
+      PutLittle(*h, bytes.size(), 4);
+      PutLittle(*h, name.size(), 4);  // the name's length, no extra field
+      if (central)
+      {
+        h->append(10, '\0');  // comment, disk, internal and external attributes
+        PutLittle(*h, at, 4);
+      }
+      *h += name;
+    }
+    out += bytes;
+  }
+  check(out.size() + directory.size() < limit, "the archive");
+  const std::uint64_t n = files.size(), at = out.size(), size = directory.size();
+  out += directory;
+  PutLittle(out, 0x06054b50u, 4);
+  PutLittle(out, 0, 4);              // this disk, the directory's disk
+  PutLittle(out, n | (n << 16), 4);  // the entries on this disk, and in all
+  PutLittle(out, size, 4);
+  PutLittle(out, at, 4);
+  PutLittle(out, 0, 2);  // no comment
+  return out;
+}
 std::map<std::string, NpyArray> ReadNpz(const fs::path &path)
 {
   std::map<std::string, NpyArray> arrays;

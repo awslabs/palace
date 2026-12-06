@@ -34,7 +34,9 @@
 namespace palace
 {
 
-std::stringstream PreprocessFile(const char *filename)
+std::string Sha256Hex(const std::string &text);  // models/surfaceresponseidentification.hpp
+
+std::stringstream PreprocessFile(const char *filename, std::string *sha256)
 {
   // Read configuration file into memory and return as a stringstream.
   std::string file;
@@ -48,6 +50,10 @@ std::stringstream PreprocessFile(const char *filename)
     buf << fi.rdbuf();
     fi.close();
     file = buf.str();
+  }
+  if (sha256)
+  {
+    *sha256 = Sha256Hex(file);
   }
 
   // Strip C and C++ style comments (//, /* */) using regex. Correctly handles comments
@@ -183,11 +189,11 @@ IoData::IoData(const Units &units) : units(units), init(false)
   fem::DefaultIntegrationOrder::p_trial = -1;
 }
 
-json IoData::Parse(const char *filename)
+json IoData::Parse(const char *filename, std::string *sha256)
 {
   // Open configuration file and preprocess: strip whitespace, comments, and expand integer
   // ranges.
-  std::stringstream buffer = PreprocessFile(filename);
+  std::stringstream buffer = PreprocessFile(filename, sha256);
 
   // Parse the configuration file. Use a callback function to detect and throw errors for
   // duplicate keys.

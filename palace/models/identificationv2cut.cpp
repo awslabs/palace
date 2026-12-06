@@ -124,6 +124,22 @@ std::int8_t SpansReason(const std::vector<SplitPiece> &spans, const ClaimSet &cl
   return bits == 0 ? std::int8_t(-1) : static_cast<std::int8_t>(std::countr_zero(bits));
 }
 
+std::vector<SplitPiece> CornerMemberPieces(const SplitOutcome &split, std::size_t i)
+{
+  std::vector<SplitPiece> pieces;
+  const auto &strs = split.stretches.stretches;
+  for (std::size_t s = 0; s < strs.size(); s++)
+  {
+    if (split.region[s] == split.t2_region.at(i))
+    {
+      const Stretch &st = strs[s];
+      pieces.push_back(
+          {st.chain, {st.t0, st.claims.front(), 0}, {st.t1, st.claims.back(), 1}});
+    }
+  }
+  return pieces;
+}
+
 namespace
 {
 
@@ -389,7 +405,6 @@ SplitOwners MakeOwnerList(const SplitOutcome &split, const ClaimSet &claims,
   for (std::size_t i = 0; i < split.t2_region.size(); i++)
   {
     Row r{kTierCornerMember, i};
-    std::vector<SplitPiece> pieces;
     for (std::size_t s = 0; s < strs.size(); s++)
     {
       if (split.region[s] == split.t2_region[i])
@@ -397,13 +412,11 @@ SplitOwners MakeOwnerList(const SplitOutcome &split, const ClaimSet &claims,
         const Stretch &st = strs[s];
         r.spans.push_back({st.chain, ends.OfClaim(st.claims.front(), 0),
                            ends.OfClaim(st.claims.back(), 1), false});
-        pieces.push_back(
-            {st.chain, {st.t0, st.claims.front(), 0}, {st.t1, st.claims.back(), 1}});
         r.held |= held_of(st.claims);
       }
     }
     r.spans = JoinSpans(r.spans, chains);
-    r.reason = SpansReason(pieces, claims, chains, tau_id);
+    r.reason = SpansReason(CornerMemberPieces(split, i), claims, chains, tau_id);
     r.prov = {split.t2[i].member};
     rows.push_back(std::move(r));
   }
@@ -565,6 +578,8 @@ bool InPlanTriangle(const Point3 &x, const std::array<Point3, 3> &t)
          (k[0] <= 0.0 && k[1] <= 0.0 && k[2] <= 0.0);
 }
 
+}  // namespace
+
 // THE AREA TEST of W1 (5.3 (iv)): the exact plan distance of a triangle to the polylines S:
 // 0 when a point of S lies in it, else the least distance of its edges to S's segments (a
 // segment crossing it meets an edge).
@@ -588,6 +603,9 @@ double PlanTriangleDistance(const std::array<Point3, 3> &t,
   }
   return d;
 }
+
+namespace
+{
 
 // The least 3D distance of a triangle to the polylines S (base 13's exact segment-triangle
 // distance per segment of S).
