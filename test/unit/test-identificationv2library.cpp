@@ -202,6 +202,39 @@ TEST_CASE("IdentificationV2 library: package P6's rows of the check at load (L11
   CHECK(identv2::Version4IndexRows(refused, "x").empty());
 }
 
+TEST_CASE("IdentificationV2 library: every fixture store is of the product's rule version "
+          "(RV-R1)",
+          "[identificationv2][library][Serial]")
+{
+  // Ruling RV-R1: the stores the unit cases load (test/data/identificationv2: their
+  // generators or one scripted step made them) carry kRuleVersion in every index and every
+  // entry's stamps. The store reader reads a store consistent with itself whole, so a store
+  // left at the rules before round 19i's would pass the cases that read it: this case names
+  // it.
+  const fs::path data = fs::path(PALACE_TEST_DATA_DIR) / "identificationv2";
+  std::size_t indexes = 0, entries = 0;
+  for (const auto *tree : {"p6", "p6v2", "p7", "p7s"})
+  {
+    for (const auto &file : fs::recursive_directory_iterator(data / tree))
+    {
+      const auto name = file.path().filename().string();
+      if (name != "process-library.json" && name != "entry.json")
+      {
+        continue;
+      }
+      CAPTURE(file.path().string());
+      json j;
+      std::ifstream(file.path()) >> j;
+      const json &rule =
+          name == "entry.json" ? j.at("stamps").at("rule_version") : j.at("RuleVersion");
+      CHECK(rule == std::string(identv2::kRuleVersion));
+      (name == "entry.json" ? entries : indexes)++;
+    }
+  }
+  CHECK(indexes == 15);
+  CHECK(entries == 90);
+}
+
 TEST_CASE_METHOD(
     test::SurfaceResponseFiles,
     "IdentificationV2 library: a Version-4 library at the three callers and at "
