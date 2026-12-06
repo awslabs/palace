@@ -55,11 +55,11 @@ bool MetalLeft(const EdgeClassification &c, const EdgeChain &ch)
   return 2 * left >= ch.piece.size();
 }
 
-// The component of p along the unit vector e (a frame's projection; summed in component
-// order, the file built with contraction off).
+// The component of p along the unit vector e (a frame's projection): FrameAlong, the one
+// form the provider's FramePlaceOf calls too (MINORS-OWED 30).
 double Along(const Point3 &p, const Point3 &e)
 {
-  return p[0] * e[0] + p[1] * e[1] + p[2] * e[2];
+  return FrameAlong(p, e);
 }
 
 // The same count for a chain off the z planes, in its plane's frame (base 13 curve.py
@@ -215,6 +215,11 @@ ChainFrame OffPlaneFrame(const EdgeClassification &c, const EdgeChain &ch, doubl
   return frame;
 }
 }  // namespace
+
+double FrameAlong(const std::array<double, 3> &p, const std::array<double, 3> &e)
+{
+  return p[0] * e[0] + p[1] * e[1] + p[2] * e[2];
+}
 
 // The profile line of version 1 [design note 8.4; base 12 params.py SC_UNIT]: the library
 // radius R_um must equal the statement's 1.9 um to |R_um / 1.9 - 1| <= 1e-12.

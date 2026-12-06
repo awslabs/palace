@@ -210,6 +210,8 @@ StatementCalls ProviderStageCalls()
   calls.read = Read;
   calls.section_stretches = SectionStretches;
   calls.arc_length_of = ArcLengthOf;
+  calls.read_bands = ReadBandsOf;
+  calls.read_with_bands = ReadWithBands;
   return calls;
 }
 

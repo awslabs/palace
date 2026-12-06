@@ -360,6 +360,19 @@ std::vector<ChainReading> Classify(const StatementInput &input, GuardSink *sink 
 PointReading Read(const Guard &guard, const ChainReading &reading,
                   std::span<const double> q);
 
+// Read's two chain-level parts, which read no point (speed-up S-C, plan step 3): the
+// stations whose concentration is in the S-CONC band and the S-VTX band points. A caller
+// that reads one chain many times makes them once (ReadBandsOf) and reads with them: the
+// same PointReading as Read's, which makes them at each call (a guard sink records them
+// there, in the file's order: the records' reader uses Read).
+struct ReadBands
+{
+  std::vector<double> conc, vtx;
+};
+ReadBands ReadBandsOf(const Guard &guard, const ChainReading &reading);
+PointReading ReadWithBands(const Guard &guard, const ChainReading &reading,
+                           const ReadBands &bands, std::span<const double> q);
+
 // suite_read(chains) [10ah:1364-1372] (identificationv2read.cpp).
 std::vector<SuiteReading> SuiteRead(const StatementInput &input, GuardSink *sink = nullptr);
 
@@ -449,6 +462,11 @@ struct ChainFrame
   double z = 0.0;
   std::array<double, 3> e1{1.0, 0.0, 0.0}, e2{0.0, 1.0, 0.0}, normal{0.0, 0.0, 1.0};
 };
+
+// The component of p along a frame's unit vector e, as the statement projects a node into
+// its chain's frame and the provider places a point there (FramePlaceOf): summed in
+// component order, p[0] e[0] + p[1] e[1] + p[2] e[2] (contraction off).
+double FrameAlong(const std::array<double, 3> &p, const std::array<double, 3> &e);
 
 // One chain's reading on the mesh: P1's chain index (ChainSet order), its frame, P1's kept
 // raw indices in walk order and per kept node its reading arclength (statement um; the

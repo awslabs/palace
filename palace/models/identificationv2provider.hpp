@@ -125,6 +125,12 @@ struct StatementCalls
       const Guard &, std::span<const std::array<double, 2>>, double, bool)>
       section_stretches;
   std::function<double(double)> arc_length_of;
+  // read in its two parts (speed-up S-C; P2's ReadBandsOf and Read with the bands): the
+  // member loop of a chain makes the bands once; empty: every read through read.
+  std::function<ReadBands(const Guard &, const ChainReading &)> read_bands;
+  std::function<PointReading(const Guard &, const ChainReading &, const ReadBands &,
+                             std::span<const double>)>
+      read_with_bands;
 };
 
 // _sub11 [PRh:389-391]: a sub-cluster key in the arm functions' form: Th =

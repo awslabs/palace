@@ -237,9 +237,10 @@ FramePlace FramePlaceOf(std::span<const StatementChainResult> chains)
 {
   return [chains](std::size_t chain, double x, double y, double z)
   {
+    // P2's own projection of a node (FrameAlong; MINORS-OWED 30): one arithmetic form
     const ChainFrame &f = chains[chain].frame;
-    return std::array{x * f.e1[0] + y * f.e1[1] + z * f.e1[2],
-                      x * f.e2[0] + y * f.e2[1] + z * f.e2[2]};
+    const std::array<double, 3> p{x, y, z};
+    return std::array{FrameAlong(p, f.e1), FrameAlong(p, f.e2)};
   };
 }
 

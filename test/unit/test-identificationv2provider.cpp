@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <limits>
@@ -2577,14 +2578,21 @@ TEST_CASE("IdentificationV2 provider map holds a chain's free sources for that c
   // reads them. The loop of the case above with a free S-CONC source at 15 (C = c_hi,
   // outside the member [9, 11]) has appear bands, the same loop without it none; each
   // mapped again after the other gives its own first map (no held value crosses chains).
-  const auto loop = [](bool source)
+  // A third loop holds the S-VTX source alone (a band point at 15; MINORS-OWED 140): its
+  // bands, mapped after the S-CONC loop, reach both stretches (a reader of the held
+  // sources that drops their S-VTX half fails here).
+  const auto loop = [](int source)  // 0 none, 1 the S-CONC source, 2 the S-VTX source
   {
     identv2::ChainReading rd;
     rd.atoms.T = 20.0, rd.atoms.closed = true;
     rd.atoms.P = {0, 0, 5, 0, 5, 5, 0, 5}, rd.atoms.s = {0, 5, 10, 15};
-    if (source)
+    if (source == 1)
     {
       rd.atoms.st = {15.0}, rd.atoms.C = {rd.p.c_hi};
+    }
+    if (source == 2)
+    {
+      rd.atoms.vband_pts = {15.0};
     }
     identv2::Member m;
     m.a = 9.0, m.b = 11.0;
@@ -2615,10 +2623,13 @@ TEST_CASE("IdentificationV2 provider map holds a chain's free sources for that c
     }
     return n;
   };
-  const auto with = loop(true), without = loop(false);
+  const auto with = loop(1), without = loop(0), vtx = loop(2);
   CHECK(identv2::FreeSourcesOf(guard, with).conc == std::vector<double>{15.0});
   CHECK(identv2::FreeSourcesOf(guard, without).conc.empty());
+  CHECK(identv2::FreeSourcesOf(guard, vtx).conc.empty());
+  CHECK(identv2::FreeSourcesOf(guard, vtx).vtx == std::vector<double>{15.0});
   const auto a1 = map(without), b1 = map(with), a2 = map(without), b2 = map(with);
+  const auto c1 = map(vtx);
   CHECK(appear(a1) == 0);
   CHECK(appear(b1) > 0);
   CHECK(appear_in(b1, 11.0, 14.0) > 0);
@@ -2626,6 +2637,8 @@ TEST_CASE("IdentificationV2 provider map holds a chain's free sources for that c
   CHECK(appear_in(b1, 11.0, 14.0) + appear_in(b1, 16.0, 19.0) == std::size_t(appear(b1)));
   CHECK((a2.pb == a1.pb && a2.pb_src == a1.pb_src));
   CHECK((b2.pb == b1.pb && b2.pb_src == b1.pb_src));
+  CHECK(appear_in(c1, 11.0, 14.0) > 0);
+  CHECK(appear_in(c1, 16.0, 19.0) > 0);
 }
 
 namespace
@@ -3650,4 +3663,46 @@ TEST_CASE("IdentificationV2 provider appear sources whose reaches touch are one 
   REQUIRE(bands.size() == 2);
   CHECK(bands[0][1] == x1 - r);
   CHECK(bands[1][0] == x2 + r);
+}
+
+TEST_CASE(
+    "IdentificationV2 provider map reads its members with the chain's bands made once",
+    "[identificationv2][Serial]")
+{
+  // Speed-up S-C, plan step 3: RisksAndVariants reads every member of a chain with the
+  // chain-level bands made once (ProviderStageCalls binds ReadBandsOf and ReadWithBands);
+  // with those two cleared every read goes through Read. On stage B's fixture's 52 chains
+  // the two maps are the same: the members' risks, the bands and their sources, the
+  // unmeasured intervals, the mesh-dependent flags (the doubles byte for byte).
+  const auto dir =
+      std::filesystem::path(PALACE_TEST_DATA_DIR) / "identificationv2" / "statement";
+  auto in = identv2::io::StageAFromColumns(
+      identv2::io::ReadColumns(dir / "stageb-fixture-a.npz"));
+  const auto with = identv2::ProviderStageCalls();
+  auto without = with;
+  without.read_bands = nullptr, without.read_with_bands = nullptr;
+  const auto bytes = [](const std::vector<std::array<double, 2>> &a,
+                        const std::vector<std::array<double, 2>> &b)
+  {
+    return a.size() == b.size() &&
+           (a.empty() || std::memcmp(a.data(), b.data(), a.size() * sizeof(a[0])) == 0);
+  };
+  std::size_t chains = 0, same = 0, members = 0;
+  for (auto &c : in)
+  {
+    const identv2::Guard guard(c.X);
+    const auto res = identv2::StageB(guard, std::move(c.atoms), c.others, c.metal_left);
+    const auto a =
+        identv2::BuildProviderMap(guard, res, identv2::StatementArmTable(), with);
+    const auto b =
+        identv2::BuildProviderMap(guard, res, identv2::StatementArmTable(), without);
+    chains++, members += a.risks.size();
+    same += a.risks == b.risks && bytes(a.pb, b.pb) && a.pb_src == b.pb_src &&
+            bytes(a.unm, b.unm) && a.mesh_dependent == b.mesh_dependent &&
+            a.loop_model == b.loop_model && a.pieces.size() == b.pieces.size();
+  }
+  INFO(chains << " chains, " << members << " members");
+  CHECK(chains == 52);
+  CHECK(same == chains);
+  CHECK(members > 0);
 }

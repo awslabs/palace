@@ -6,9 +6,12 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -226,4 +229,76 @@ TEST_CASE("IdentificationV2 statement reads no field at no point",
     read_none += identv2::Read(g, res, {}).code.empty() ? 1 : 0;
   }
   CHECK((fixture.size() == 52 && read_none == fixture.size()));
+}
+
+namespace
+{
+
+// Two vectors of one type with the same bytes (doubles bit for bit, NaN as NaN).
+template <class T>
+bool SameBytes(const std::vector<T> &a, const std::vector<T> &b)
+{
+  return a.size() == b.size() &&
+         (a.empty() || std::memcmp(a.data(), b.data(), a.size() * sizeof(T)) == 0);
+}
+
+// Every per-point array of two readings byte for byte.
+bool SameReading(const identv2::PointReading &a, const identv2::PointReading &b)
+{
+  return SameBytes(a.code, b.code) && SameBytes(a.theta, b.theta) && SameBytes(a.L, b.L) &&
+         SameBytes(a.nsub, b.nsub) && SameBytes(a.kR, b.kR) && SameBytes(a.band, b.band) &&
+         SameBytes(a.mask, b.mask) && SameBytes(a.coarse, b.coarse) &&
+         SameBytes(a.poly, b.poly) && SameBytes(a.tail, b.tail) &&
+         SameBytes(a.tail_cls, b.tail_cls);
+}
+
+}  // namespace
+
+TEST_CASE("IdentificationV2 statement read with its chain-level bands made once is read's",
+          "[identificationv2][Serial]")
+{
+  // Speed-up S-C, plan step 3: ReadBandsOf (the S-CONC stations in band, the S-VTX band
+  // points) made once a chain and ReadWithBands give Read's every per-point array byte for
+  // byte, on stage B's fixture (52 chains at their ends, nodes, seams and members' edges +-
+  // 1e-12 and a grid), at all its points at once, one point at a time and at none; a null
+  // chain's bands are empty.
+  const auto dir =
+      std::filesystem::path(PALACE_TEST_DATA_DIR) / "identificationv2" / "statement";
+  auto in = identv2::io::StageAFromColumns(
+      identv2::io::ReadColumns(dir / "stageb-fixture-a.npz"));
+  const auto pc = identv2::io::ReadColumns(dir / "stageb-fixture-q.npz");
+  const auto q = npy::Float64Values(pc.at("q"));
+  std::vector<std::int64_t> off(in.size() + 1, 0);
+  REQUIRE(pc.at("q.off").data.size() == off.size() * sizeof(std::int64_t));
+  std::memcpy(off.data(), pc.at("q.off").data.data(), off.size() * sizeof(std::int64_t));
+  std::size_t chains = 0, same = 0, points = 0, same_points = 0;
+  for (std::size_t k = 0; k < in.size(); k++)
+  {
+    const identv2::Guard guard(in[k].X);
+    const auto res =
+        identv2::StageB(guard, std::move(in[k].atoms), in[k].others, in[k].metal_left);
+    const std::span<const double> qk(q.data() + off[k], q.data() + off[k + 1]);
+    const auto bands = identv2::ReadBandsOf(guard, res);
+    chains++;
+    same += SameReading(identv2::Read(guard, res, qk),
+                        identv2::ReadWithBands(guard, res, bands, qk)) &&
+            SameReading(identv2::Read(guard, res, {}),
+                        identv2::ReadWithBands(guard, res, bands, {}));
+    for (std::size_t i = 0; i < qk.size(); i++)
+    {
+      points++;
+      same_points +=
+          SameReading(identv2::Read(guard, res, qk.subspan(i, 1)),
+                      identv2::ReadWithBands(guard, res, bands, qk.subspan(i, 1)));
+    }
+    if (res.atoms.null)
+    {
+      CHECK((bands.conc.empty() && bands.vtx.empty()));
+    }
+  }
+  INFO(chains << " chains, " << points << " points");
+  CHECK(chains == 52);
+  CHECK(same == chains);
+  CHECK(same_points == points);
+  CHECK(points > 0);
 }

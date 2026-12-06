@@ -206,9 +206,23 @@ std::vector<ArmVariants> RisksAndVariants(const Guard &guard, const ChainReading
                                           const ArmTable &table,
                                           const StatementCalls &calls, ProviderMap &pm)
 {
+  // Every member reads the chain (MemberRisks): its chain-level bands made once (speed-up
+  // S-C), a read of this reading by this guard with them, any other through calls.read;
+  // a guard with a sink (the records) reads as before.
+  StatementCalls once = calls;
+  std::optional<ReadBands> bands;
+  if (calls.read_bands && calls.read_with_bands && guard.Sink() == nullptr)
+  {
+    bands = calls.read_bands(guard, reading);
+    once.read = [&](const Guard &g, const ChainReading &r, std::span<const double> q)
+    {
+      return (&g == &guard && &r == &reading) ? calls.read_with_bands(g, r, *bands, q)
+                                              : calls.read(g, r, q);
+    };
+  }
   for (const Member &cl : pm.unrolled)
   {
-    pm.risks.push_back(MemberRisks(guard, reading, cl, table, calls));
+    pm.risks.push_back(MemberRisks(guard, reading, cl, table, once));
   }
   std::vector<ArmVariants> var;
   for (std::size_t k = 0; k < pm.members.size(); k++)

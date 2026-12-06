@@ -503,6 +503,16 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     disagree (two plants under `--plant`); the expansions' margin: the
     chips' cover pairs reach 42 of the 64 inline terms, the clause review's generated pairs
     59 and a near-boundary `SegmentWithin` 71 (past 64: the heap, exact).
+  - IDENTIFICATION v2, THE FOLD, THE STATEMENT AND THE PROVIDER MAP MADE CHEAPER (package
+    S-C of the speed-ups; rulings SP-R8, SP-R9; no decision changes: the dumps of the twins
+    and the two chips are the same bytes but the seconds and memory): the one sum rule's
+    exact sum skips its zero items and answers by the partials of the others where every
+    item is finite and no partial can overflow (there the correctly rounded sum is one
+    number), else by the routine of round 19i, kept whole (`FsumPartials`,
+    `CumsumCrPartials`); `FHatAt`'s four vectors are made once a `FHat` call; `Read`'s two
+    chain-level parts (`ReadBandsOf`) are made once a chain for the provider map's member
+    risks (`ReadWithBands`; a guard with a sink reads as before); the provider's in-frame
+    place of a point is the statement's own projection (`FrameAlong`).
   - IDENTIFICATION v2, PACKAGE P6, THE 3D PLAN OF A LIBRARY BUILD IN PYTHON (the Python
     half of commit a3; rulings P6-R48, R49; Python only, no compiled file: every output is
     unchanged): `examples/surface_response_library/keys/problem3d.py` reads the preflight's
