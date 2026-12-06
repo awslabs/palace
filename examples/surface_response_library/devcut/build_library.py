@@ -152,14 +152,22 @@ def mesh_refusal(b):
 
 def owned_sub_slots(mdir, P):
     """P10BC-R60 (the page's S1): the problem's owned slot 0 mapped into the cut's build frame and split at every covered
-    member's mapped end (devcut.configure.sub_slots, within t = t_R R); (None, None) where the problem gives no owned rows."""
+    member's mapped end (devcut.configure.sub_slots, within t = t_R R); (None, None) where the problem gives no owned rows.
+    P10BC-R159 (P6-R117: a corner's own stretch may be its turn run alone, shorter than S): every end of an owned row lies
+    on the cut's claim S (row.json claim_segments, within t), else REFUSED OWNED-S (the plan's problem, never a NOT-BUILT)."""
     if not P.get("owned"):
         return None, None
     fr, row = entry.load(os.path.join(mdir, "frame.json")), entry.load(os.path.join(mdir, "row.json"))["windows"][0]
     pieces, members = configure.problem_owned(P, fr["O"], fr["M"], float(row["z"]))
     if pieces is None:
         return None, None
-    return configure.sub_slots(pieces, members, float(P["t_R"]) * float(P["R"]))
+    t, S = float(P["t_R"]) * float(P["R"]), [np.asarray(s, float) for s in row["claim_segments"]]
+    ends = np.array([p[k:k + 2] for p in pieces for k in (0, 3)], float)
+    off = np.min([configure.seg_dist(ends, s[:2], s[3:5])[0] for s in S], axis=0)
+    if off.max() > t:
+        raise StepRefused("OWNED-S: an owned row's end lies %.6g um off the cut's claim S (t = %.6g um): %s" % (
+            off.max(), t, ends[int(off.argmax())].tolist()))
+    return configure.sub_slots(pieces, members, t)
 
 
 def cell_keyed(level_legs, entry_version):
