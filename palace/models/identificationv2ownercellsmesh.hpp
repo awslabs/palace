@@ -204,7 +204,8 @@ BroadcastGeometry BroadcastOwnerGeometry(MPI_Comm comm, const OwnerCellsRootInpu
 // per local target element (FLAT ones) the certified subdivision and its samples (the
 // whole's in slot e of each entry holding it, a boxed entry's copies inside in slot n + e),
 // the raw owners' parts relabelled by their cause, a curved element's corner area under
-// kLabelCurved, a degenerate one's under kLabelDegenerate (P4-R46); the
+// kLabelCurved, a degenerate one's under kLabelDegenerate (P4-R46), a boxed entry's copies
+// inside by their closed-form area under kLabelFace of slot n + e (the box closure); the
 // ledger at ONE area scale (MPI MAX) reduced to the root as integers; the
 // crossing owners of each boxed entry on the root with their causes. Kept on each rank: its
 // samples by element (sample_off), its elements' face frames and root triangles by element
@@ -248,7 +249,7 @@ CellLedger SampleEnergies(MPI_Comm comm, const OwnerCellsResult &result,
 // faces whole (OwnerCells.area, TIE part OwnerCells.tie) and of its box's copies inside
 // (OwnerCells.box; 0 unboxed), per slot the ledger's other labels (OwnerCells.face: face,
 // outside, uncertified, raw station-check, raw open-face, curved, raw partition, raw key
-// tie, degenerate, the owners' sum), the TIE
+// tie, degenerate, the owners' sum; a box row's face its copies' area), the TIE
 // pairs, the crossing owners with their causes, and the manifest owner-cells.json (the
 // rule's stamp, section 9's constants, the counts, the closure per entry). Lengths and
 // areas in mesh units (k = the mesh length scale). No seconds and no bytes: stage.json.

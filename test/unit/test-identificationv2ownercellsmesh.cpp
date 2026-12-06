@@ -257,6 +257,12 @@ TEST_CASE_METHOD(
     CAPTURE(e.dump());
     CHECK(e["face"].get<double>() > 0.0);
     CHECK(e["closure_relative"].get<double>() <= 1e-12);
+    // P4-R46 (F3): a box row books its copies' area and closes as the whole row does.
+    CHECK(e["box_closure_relative"].get<double>() <= 1e-12);
+    CHECK((e["boxed"].get<bool>()
+               ? e["box_face"].get<double>() > 0.0 &&
+                     e["box_face"].get<double>() < e["face"].get<double>()
+               : e["box_face"].get<double>() == 0.0));
   }
   CHECK(m["counts"]["CURVED-TARGET-ELEMENT"].get<std::int64_t>() == 0);
   CHECK(m["counts"]["DEGENERATE-TARGET-ELEMENT"].get<std::int64_t>() == 0);
@@ -380,16 +386,19 @@ TEST_CASE("IdentificationV2 owner cells: the stored inputs, empty and filled by 
       CHECK(std::abs(ExactSum(parts) - 12.5) <= 1e-12 * 12.5);
       CHECK(r.ledger.Area(slot, kLabelCurved) == 0.5);
     }
-    // The boxes' copies inside (slots 3 + 1, 3 + 2): 1.5 x 2 and 3.25 x 2 of the face.
+    // The boxes' copies inside (slots 3 + 1, 3 + 2): 1.5 x 2 and 3.25 x 2 of the face,
+    // booked as the box row's face (P4-R46 (F3)) and closed by the copies' labels.
     for (const auto &[slot, expected] : {std::pair{4, 3.0}, std::pair{5, 6.5}})
     {
       std::vector<double> inside;
       for (const std::int32_t label : r.ledger.Labels(slot))
       {
-        inside.push_back(r.ledger.Area(slot, label));
+        (label != kLabelFace) ? inside.push_back(r.ledger.Area(slot, label)) : void();
       }
       CHECK(std::abs(ExactSum(inside) - expected) <= 1e-12 * expected);
+      CHECK(std::abs(r.ledger.Area(slot, kLabelFace) - expected) <= 1e-12 * expected);
     }
+    CHECK(r.ledger.Area(3, kLabelFace) == 0.0);  // entry 0 is not boxed
   }
   StoredOwnerInputs stored;
   stored.station_domain = {{-0.5, 0.5, -0.5, 0.5}, {-0.5, 0.5, -0.5, 0.5}};

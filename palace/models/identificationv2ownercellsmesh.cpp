@@ -673,6 +673,12 @@ OwnerCellsResult RunOwnerCells(MPI_Comm comm, const std::vector<TargetEntry> &en
           const auto copies = ClipToBox(cells.frames, cells.parts,
                                         entries[static_cast<std::size_t>(e)].box);
           NoteCopies(copies, crossing[static_cast<std::size_t>(e)]);
+          // P4-R46 (F3): the box row's face is its copies' closed-form area (the outside
+          // label's included), read against their samples as the whole's face is.
+          for (const ElementPart &p : copies.inside)
+          {
+            booked.emplace_back(n + e, kLabelFace, p.cut.sign * RegionArea(p.cut.region));
+          }
           const std::size_t from = res.samples.size();
           AppendPartSamples(copies.inside, n + e, rules, res.samples);
           BookRaw(res.samples, geometry, from);
@@ -1137,7 +1143,9 @@ OwnerCellsDumpFiles(const BroadcastGeometry &geometry,
                     {"arc_points", ArcPoints(D)},
                     {"parabola_points", ParabolaPoints(D)},
                     {"mesh_length_scale", k}};
-  j["slots"] = "slot e < n: entry e's faces whole; slot n + e: its box's copies inside";
+  j["slots"] =
+      "slot e < n: entry e's faces whole; slot n + e: its box's copies inside (its "
+      "face: the copies' closed-form area)";
   j["face_columns"] = {"face",
                        "outside",
                        "uncertified",
@@ -1182,13 +1190,18 @@ OwnerCellsDumpFiles(const BroadcastGeometry &geometry,
   for (std::size_t e = 0; e < n; e++)
   {
     const auto sums = SlotOf(l, static_cast<std::int32_t>(e));
+    const auto in_box = SlotOf(l, static_cast<std::int32_t>(n + e));  // P4-R46 (F3)
     j["entries"].push_back(
         {{"index", entries[e].index},
          {"type", entries[e].type},
          {"boxed", entries[e].boxed},
          {"face", sums.col[0] * k2},
          {"closure", sums.closure * k2},
-         {"closure_relative", (sums.col[0] > 0.0) ? sums.closure / sums.col[0] : 0.0}});
+         {"closure_relative", (sums.col[0] > 0.0) ? sums.closure / sums.col[0] : 0.0},
+         {"box_face", in_box.col[0] * k2},
+         {"box_closure", in_box.closure * k2},
+         {"box_closure_relative",
+          (in_box.col[0] > 0.0) ? in_box.closure / in_box.col[0] : 0.0}});
   }
   f["owner-cells.json"] = j.dump(2) + "\n";
   return f;
@@ -1199,10 +1212,10 @@ std::string OwnerCellsLine(const BroadcastGeometry &geometry,
                            const OwnerCellsResult &result)
 {
   const OwnerCellsCounts &c = result.counts;
-  double worst = 0.0;
-  for (std::size_t e = 0; e < entries.size(); e++)
+  double worst = 0.0;  // over the whole rows and the box rows (P4-R46 (F3))
+  for (std::size_t s = 0; s < 2 * entries.size(); s++)
   {
-    const auto sums = SlotOf(result.ledger, static_cast<std::int32_t>(e));
+    const auto sums = SlotOf(result.ledger, static_cast<std::int32_t>(s));
     worst = std::max(worst, (sums.col[0] > 0.0) ? sums.closure / sums.col[0] : 0.0);
   }
   return fmt::format(
