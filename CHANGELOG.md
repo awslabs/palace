@@ -682,7 +682,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     run ends as one on a Version-3 library of no model does (its census not evaluated, by one
     named whole-run refusal; the same exit status under either GeometryFailurePolicy: ruling
     P6-R107); any other run stops by name after the dump (that stop leaves with
-    package P7's wiring of the application). The stations are not looked up yet.
+    package P7's wiring of the application). The stations are not looked up yet. The check
+    after the mesh of the dielectrics at the corrected metal against the library's
+    SubstratePermittivity (a foreign dielectric stops the run) runs on this route too, with
+    the index's fields, before the identification, a PreflightOnly run included (ruling
+    P6-R113).
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the

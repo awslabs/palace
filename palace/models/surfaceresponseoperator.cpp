@@ -3318,12 +3318,15 @@ namespace
 // next to the corrected metal are judged with the layer rows of the check at load (the
 // effects on one target interface add). One message per run (a tolerated mismatch is in
 // the request's record after it); every rank decides alike (the mismatches are reduced).
+// `inputs`: the library as the check reads it, on either route (ruling P6-R113: the
+// foreign-dielectric stop does not depend on the index's version): LibraryCheckInputs of
+// the Version-3 reader's library, or ReadVersion4LoadCheck's of a Version-4 index.
 void CheckSubstratePermittivity(
-    const ProcessLibrary &library, const IoData &iodata,
+    const LibraryCheckLibrary &inputs, const IoData &iodata,
     const config::ElectrostaticSolverData::ResponseCorrectionData &request,
     const mfem::ParMesh &mesh, const std::set<int> &target_interfaces)
 {
-  if (!library.substrate_permittivity)
+  if (!inputs.substrate_permittivity)
   {
     return;
   }
@@ -3338,16 +3341,14 @@ void CheckSubstratePermittivity(
     }
   }
   const auto mismatches = FindSubstratePermittivityMismatches(
-      iodata, mesh, boundary_attributes, *library.substrate_permittivity);
+      iodata, mesh, boundary_attributes, *inputs.substrate_permittivity);
   const auto targets = LibraryCheckTargets(iodata, request);
   auto substrate_rows =
-      SubstrateMeshRows(iodata, mismatches, *library.substrate_permittivity, targets);
+      SubstrateMeshRows(iodata, mismatches, *inputs.substrate_permittivity, targets);
   if (substrate_rows.empty())
   {
     return;
   }
-  const auto inputs = LibraryCheckInputs(library, request.library, iodata.boundaries,
-                                         iodata.units.GetMeshLengthRelativeScale());
   auto rows = FindLibraryLoadRows(iodata, request, targets, inputs);
   rows.insert(rows.end(), std::make_move_iterator(substrate_rows.begin()),
               std::make_move_iterator(substrate_rows.end()));
@@ -3366,6 +3367,17 @@ void CheckSubstratePermittivity(
   RecordLibraryMismatch(report, owner);
   MFEM_VERIFY(!report.stop, "The response-correction library check after the mesh stops "
                             "the run (the rows above)!");
+}
+
+// The Version-3 route's form: the run's own reader's library, as the check reads it.
+void CheckSubstratePermittivity(
+    const ProcessLibrary &library, const IoData &iodata,
+    const config::ElectrostaticSolverData::ResponseCorrectionData &request,
+    const mfem::ParMesh &mesh, const std::set<int> &target_interfaces)
+{
+  CheckSubstratePermittivity(LibraryCheckInputs(library, request.library, iodata.boundaries,
+                                                iodata.units.GetMeshLengthRelativeScale()),
+                             iodata, request, mesh, target_interfaces);
 }
 
 void MapLibraryInterfaces(
@@ -15017,6 +15029,18 @@ BuildAutomaticResponseData3D(const IoData &iodata, const mfem::ParMesh &mesh,
     const identv2::Version4Run v4{std::filesystem::path(request.library).parent_path(),
                                   maxwell ? identv2::StoreRunKind::kMaxwell
                                           : identv2::StoreRunKind::kElectrostatic};
+    // THE FOREIGN-DIELECTRIC STOP (decisions 2414, 2416 (3); ruling P6-R113): the Version-3
+    // route's check after the mesh, called with the index's fields (its
+    // SubstratePermittivity), on the target interfaces the check selects, on every rank,
+    // before the identification (a PreflightOnly run too).
+    std::set<int> v4_targets;
+    for (const auto &target : LibraryCheckTargets(iodata, request))
+    {
+      v4_targets.insert(target.index);
+    }
+    CheckSubstratePermittivity(
+        identv2::ReadVersion4LoadCheck(request, coordinate_scale).library, iodata, request,
+        mesh, v4_targets);
     identv2::RouteIdentification(request, iodata, mesh,
                                  identv2::Version4Process(request, coordinate_scale), &v4);
     if (requirements)
