@@ -6,7 +6,9 @@ import json
 
 import numpy as np
 
-R = 1.9
+from limit.profile import MATCHING_RADIUS_UM
+
+R = MATCHING_RADIUS_UM   # the profile's literal (P10BC-R134)
 RECTS = [(0, 0, (-30, 30, -30, -6)), (0, 0, (-30, -6, -6, 30)), (0, 1, (2, 24, 2, 24)),   # (plane, piece, box)
          (1, 0, (-30, 30, 10, 30))]
 ZS = (0.0, 4.8)

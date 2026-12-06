@@ -1205,6 +1205,24 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     NOT-BUILT with the cause `CUT-GEOMETRY` and the exception's first line; the metal is never repaired.
     No Palace code or output changes.
 
+  - THE BUILDERS BEFORE THE ONE LIBRARY REBUILD (P10BC-R133, R134): a cavity's rings are canonical as
+    the plane polygons are; a plane or cavity polygon that is not valid although the geometry library
+    raised nowhere is NOT-BUILT `CUT-GEOMETRY` before anything is written; the pocket's slice moves off
+    the mesh's node levels as the die's does. A curved (axisymmetric) section is a version-2 entry: its
+    leg's cut-cell key is written in the (r, z) half-plane and its cell arrays are stored per um of the
+    own edge (`A_eq = V / (2 pi r_e)`, the cell's mean in the section frame). The matching radius is the
+    profile's literal `limit.profile.MATCHING_RADIUS_UM` (1.9 um): a problem of either version or a
+    store index with another R is refused by the word `MATCHING-RADIUS` (no snap). The plan's estimate
+    of a leg's wall is the leg law measured on today's images, an upper estimate; an Order-5 leg runs on
+    one node up to 9,513,466 unknowns. The three mesher-driving tests skip by name without the mesher's
+    git-ignored `Manifest.toml`. No Palace code or output changes.
+
+  - THE BUILDERS' FIX ROUND (P10BC-R139): the cut's validity check before writing covers the die
+    footprints and the bump footprints too (an invalid one is NOT-BUILT `CUT-GEOMETRY`, nothing
+    written); the canonical polygons sort by the whole ring (two polygons touching at their common
+    smallest vertex give one byte form); a raw 2D section reading whose R is not the profile's literal
+    is refused `MATCHING-RADIUS` before the quantisation (no snap). No Palace code or output changes.
+
   - THE BUILD LIST'S 20th COLUMN `sample` (P10BC-R102, R104 (1)): one word a leg row of the device-cut
     builder's build list, read by the run harness (a model with a row not `-` keeps its full records
     whole): `count` the count check's leg, `gap` the gap check's leg, `level3` every row of the third

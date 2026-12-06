@@ -73,6 +73,7 @@ def read_problem(path, test=False):
                    K_grow=P["K_grow"], substrate_side=P["substrate_side"])
     if sorted(out["profile"]) != sorted(PROFILE_NAMES) or any(type(v) not in (int, float) for v in out["profile"].values()):
         raise InputRefused("FIELD-TYPE: problem %s: profile %r" % (path, out["profile"]))
+    matching_radius(P.get("R"), "problem %s" % path)   # P10BC-R134: both versions, the plan, mesh and entry steps
     return dict(out, profile={k: float(out["profile"][k]) for k in PROFILE_NAMES})
 
 
@@ -130,13 +131,27 @@ def bind_problem(build, P, plan_row, mdir):
             raise InputRefused("PROBLEM-MODEL: the plan row's leg %s is of the folder %s, not %s" % (m["name"], folder, mdir))
 
 
-def test_library(target):
-    """W17 (P10BC-R53): what the TEST option stores goes to a TEST library: the target's store holds its index
-    process-library.json with Test true (I3, SCH-R16), else REFUSED-INPUT TEST-LIBRARY."""
+def index_path(target):
+    """the store's index <store>/process-library.json (I3) of an entry TARGET <store>/3d/<key>/<recipe>/<profile>/<form>/b<N>."""
     store = target
     for _ in range(6):
         store = os.path.dirname(store)
-    p = os.path.join(store, "process-library.json")
+    return os.path.join(store, "process-library.json")
+
+
+def matching_radius(R, what):
+    """P6-R93, P10BC-R134: R is the profile's literal limit.profile.MATCHING_RADIUS_UM (a float of the same bits), else
+    InputRefused MATCHING-RADIUS naming WHAT; never snapped or re-formed."""
+    from limit.profile import MATCHING_RADIUS_UM
+    if not (type(R) is float and R.hex() == MATCHING_RADIUS_UM.hex()):
+        raise InputRefused("MATCHING-RADIUS: %s: R %r is not the profile's literal %r (type and bits)" % (what, R,
+                                                                                                    MATCHING_RADIUS_UM))
+
+
+def test_library(target):
+    """W17 (P10BC-R53): what the TEST option stores goes to a TEST library: the target's store holds its index
+    process-library.json with Test true (I3, SCH-R16), else REFUSED-INPUT TEST-LIBRARY."""
+    p = index_path(target)
     if not (os.path.isfile(p) and load(p).get("Test") is True):
         raise InputRefused("TEST-LIBRARY: the TEST option writes only into a test library (%s with Test true)" % p)
 
@@ -822,6 +837,8 @@ def write_entry(problem, plan_row, legs, basis, target, field="electrostatic", t
     version-1 problem's entry, stamped converted, into a test library (P10BC-R53, W17). SAID: a callable given the
     writer's other printed lines ('K-CHECK <AGREE|DISAGREE> <name>')."""
     target, basis, P = os.path.abspath(target).rstrip("/"), os.path.abspath(basis), read_problem(problem, test)
+    if os.path.isfile(index_path(target)):              # P10BC-R134 (3): the store's index carries the literal
+        matching_radius(load(index_path(target)).get("MatchingRadius"), "the store's index %s" % index_path(target))
     if test and not P["v1"]:
         raise InputRefused("TEST: the TEST option reads version-1 problems only; %s is of the page's version 2" % problem)
     form = plan_row.get("limit_form") or "NONE"

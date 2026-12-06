@@ -58,6 +58,29 @@ class CutGeometryError(RuntimeError):
         super().__init__("CUT-GEOMETRY: %s: %s" % (type(error).__name__, (str(error).splitlines() or [""])[0]))
 
 
+class InvalidCutPolygon(ValueError):
+    """P10BC-R121 MINOR-3: a polygon of the cut (plane, cavity, die or bump footprint), as written, that is not a valid polygon although the geometry
+    library raised on nothing (the chain of CutGeometryError: where, and the library's reason)."""
+
+
+def check_valid(pset):
+    """P10BC-R121 MINOR-3, before anything is written: every polygon of PSET that a written file holds as rings (the planes,
+    the cavities, the die footprints of B13 and the bump footprints; P10BC-R139 F1) is a valid polygon, its rings as
+    written; the first that is not raises CutGeometryError (InvalidCutPolygon), the metal never repaired."""
+    sets = [("plane %s" % pl["Name"], pl["Polygons"]) for pl in pset["Planes"]]
+    sets += [("cavity of plane %s" % c["Plane"], c["Polygons"]) for c in pset.get("Cavities", [])]
+    sets += [("die footprint of plane %s" % d["Plane"], d["Polygons"]) for d in pset.get("DieFootprint", [])]
+    sets += [("bump %d" % k, [{"Outer": b["Footprint"], "Holes": []}]) for k, b in enumerate(pset.get("Bumps", []))]
+    for what, polys in sets:
+        for k, q in enumerate(polys):
+            try:
+                why = shapely.is_valid_reason(Polygon(q["Outer"], q["Holes"]))
+            except (ValueError, shapely.errors.ShapelyError) as e:   # a ring the library cannot even make
+                why = "%s: %s" % (type(e).__name__, e)
+            if why != "Valid Geometry":
+                raise CutGeometryError(InvalidCutPolygon("%s polygon %d: %s" % (what, k, why)))
+
+
 def union_holds(u, pieces, total):
     """B14's reading of a union u of pieces whose areas sum to total: every piece covered but for a band of F1's SNAP_UM
     along its own boundary (a piece thinner than the coordinate quantum is below the cut's precision), and u no larger
@@ -153,17 +176,23 @@ def canonical_ring(r):
 
 
 def canonical_polygons(pset):
-    """bld-cut rule F1: every ring canonical, holes and polygons sorted by (conductor, first vertex), bumps by footprint:
-    the polygon set does not depend on the order of the device's triangles or pieces."""
+    """bld-cut rule F1: every ring canonical, holes and polygons sorted by (conductor, the whole ring; P10BC-R139 F2: two
+    polygons touching at their common smallest vertex do not tie), bumps by footprint, each cavity's polygons as the plane's
+    (P10BC-R121 MINOR-1): the polygon set does not depend on the order of the device's triangles or pieces."""
     for pl in pset["Planes"]:
         for q in pl["Polygons"]:
             q["Outer"] = canonical_ring(q["Outer"])
-            q["Holes"] = sorted((canonical_ring(h) for h in q["Holes"]), key=lambda h: h[0])
-        pl["Polygons"].sort(key=lambda q: (q["Conductor"], q["Outer"][0], len(q["Outer"])))
+            q["Holes"] = sorted(canonical_ring(h) for h in q["Holes"])
+        pl["Polygons"].sort(key=lambda q: (q["Conductor"], q["Outer"], q["Holes"]))
     if pset.get("Bumps"):
         for b in pset["Bumps"]:
             b["Footprint"] = canonical_ring(b["Footprint"])
-        pset["Bumps"].sort(key=lambda b: (b["Conductor"], b["Footprint"][0]))
+        pset["Bumps"].sort(key=lambda b: (b["Conductor"], b["Footprint"]))
+    for c in pset.get("Cavities", []):
+        for q in c["Polygons"]:
+            q["Outer"] = canonical_ring(q["Outer"])
+            q["Holes"] = sorted(canonical_ring(h) for h in q["Holes"])
+        c["Polygons"].sort(key=lambda q: (q["Outer"], q["Holes"]))
 
 def clean_slivers(u, B):
     """BUILDER RULE B7 (fix round, minor 5): on ONE conductor's metal of one plane, a slit (a non-metal strip between two
@@ -351,8 +380,9 @@ def pockets(dev, X, B, planes, spec):
     for p in planes:
         if p["facing"] != "up":
             continue
-        zs = p["z"] - POCKET_SLICE_UM
-        s = np.isin(tt, vac) & inb & (zmin < zs) & (zmax > zs)
+        vb = np.isin(tt, vac) & inb
+        zs = off_node_levels(np.unique(V[vb][:, :, 2]), p["z"] - POCKET_SLICE_UM, -1)   # P10BC-R121 MINOR-4: as B13's slice
+        s = vb & (zmin < zs) & (zmax > zs)
         if not s.any():
             continue
         cuts = []
@@ -380,19 +410,26 @@ class DieError(RuntimeError):
     """NOT-BUILT with the word of B13 (P10b-3 fix (i)): DIE-SLOPE, DIE-METAL, DIE-THIN or DIE-ABSENT."""
 
 
-def die_slice(V, zs, B, deeper):
-    """B13's slice: the union inside the box B of the cross-sections at z = zs of the tetrahedra V (n x 4 x 3), each cut
-    clipped to B, united on the UNION_GRID_UM grid (the plain union left seam artifacts: DESIGN-K m0's die in two parts, DESIGN-K
-    m2's with a zero-width spike) and read by B14; B6's seal is not used (it dropped 2-44 um2 pieces of whole-box
-    slices). A zs within SNAP_UM of a node level moves to the midpoint between it and the next distinct level DEEPER in
+def off_node_levels(lv, zs, deeper):
+    """THE SLICE OFF THE NODE LEVELS (B13's, and B6's since P10BC-R121 MINOR-4): a zs within SNAP_UM of a level of LV (the
+    distinct node z of the tetrahedra read, sorted) moves to the midpoint between it and the next distinct level DEEPER in
     the substrate (deeper = -1 or +1 in z; the shallower one only at the last level): a plane through nodes cuts the
-    tetrahedra touching it in fewer than 3 points, and deeper stays off the trench and every pocket. Returns
-    (the footprint, the move in um)."""
-    lv, z0 = np.unique(V[:, :, 2]), zs
+    tetrahedra touching it in fewer than 3 points, and their union (a die's or a pocket's footprint) gets a hole."""
     j = int(np.argmin(np.abs(lv - zs))) if len(lv) else 0
     if len(lv) > 1 and abs(lv[j] - zs) <= SNAP_UM:
         k = j + (1 if deeper > 0 else -1)
         zs = 0.5 * (lv[j] + lv[k if 0 <= k < len(lv) else 2 * j - k])
+    return zs
+
+
+def die_slice(V, zs, B, deeper):
+    """B13's slice: the union inside the box B of the cross-sections at z = zs of the tetrahedra V (n x 4 x 3), each cut
+    clipped to B, united on the UNION_GRID_UM grid (the plain union left seam artifacts: DESIGN-K m0's die in two parts, DESIGN-K
+    m2's with a zero-width spike) and read by B14; B6's seal is not used (it dropped 2-44 um2 pieces of whole-box
+    slices). zs off the node levels (off_node_levels; deeper stays off the trench and every pocket). Returns (the
+    footprint, the move in um)."""
+    z0 = zs
+    zs = off_node_levels(np.unique(V[:, :, 2]), zs, deeper)
     cuts = []
     for v in V[(V[:, :, 2].min(1) < zs) & (V[:, :, 2].max(1) > zs)]:
         pts = plane_crossings(v, zs)
@@ -450,7 +487,7 @@ def die_footprints(dev, X, B, out_planes, spec, metal_union):
                 "DIE-SLOPE" if slope > DIE_SLOPE_UM else "DIE-METAL", name, slope, off))
         polys = [{"Outer": canonical_ring(ring(g.exterior.coords)), "Holes": sorted(canonical_ring(ring(h.coords))
                   for h in g.interiors)} for g in (orient(p, 1.0) for p in polys_of(far))]
-        out.append({"Plane": name, "Polygons": sorted(polys, key=lambda p: p["Outer"][0]), "Source": {  # F1's 1e-6
+        out.append({"Plane": name, "Polygons": sorted(polys, key=lambda p: (p["Outer"], p["Holes"])), "Source": {  # F1's 1e-6
             "rule": "B13", **{k: round(float(v), 6) for k, v in (("box_um2", B.area), ("die_um2", far.area), ("edge_um", edge),
                                 ("slope_um", slope), ("far_depth_um", keep - DIE_SLICE_UM), ("moved_um", moved))}}})
     return out
@@ -642,6 +679,7 @@ def finish(dev, X, w, wid, B, planes, out_planes, metal_union, label_of, pset, s
 def write(dev, X, w, wid, B, planes, out_planes, metal_union, pset, notes, spec, outdir, zlo, zhi):
     os.makedirs(outdir, exist_ok=True)
     canonical_polygons(pset)   # bld-cut rule F1: rings from their smallest vertex, polygons sorted (order-free)
+    check_valid(pset)          # P10BC-R121 MINOR-3: an invalid polygon that raised nowhere is named, not written
     # the thin polygon set: the same geometry, no pocket
     thin = json.loads(json.dumps(pset))
     thin.pop("Ports", None)  # the thin mesher of the round cuts the pockets (fix 3): Cavities stay

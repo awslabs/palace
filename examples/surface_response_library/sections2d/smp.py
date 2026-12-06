@@ -17,10 +17,10 @@ import hashlib
 import json
 import math
 
-from limit.profile import Layer, Process, Profile, one_process, refuse_undrawn
+from limit.profile import MATCHING_RADIUS_UM, Layer, Process, Profile, one_process, refuse_undrawn
 
 QUANTUM_UM = 1e-6  # coordinates rounded to 1 pm: far below t = 0.02 R and the film 0.1 um
-R_UM = 1.9
+R_UM = MATCHING_RADIUS_UM  # the profile's literal (P10BC-R134): the builders' one definition, limit.profile
 A_R = 3.0  # the box half-width a = 3 R
 D_R = 1.0 + math.sqrt(
     2.0
@@ -167,6 +167,12 @@ def canonical(raw):
     if missing:
         raise SMPError("the raw reading has no %s (no default)" % ", ".join(missing))
     R = float(raw["R"])
+    # P10BC-R134, R139 F3: an R that is not the profile's literal is refused, never snapped by qz
+    if R.hex() != MATCHING_RADIUS_UM.hex():
+        raise SMPError(
+            "MATCHING-RADIUS: the raw reading's R %r is not the profile's literal %r (bits)"
+            % (raw["R"], MATCHING_RADIUS_UM)
+        )
     a = qz(raw.get("a", A_R * R))
     flip = bool(raw.get("mirrored", False))
     own = _sheet(raw["own"], a, flip)

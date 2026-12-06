@@ -72,12 +72,14 @@ def cell_matrices(post, n_src, slots):
     return out
 
 
-def cell_volumes(post, slots, dim):
-    """{(slot, level): (the meshed cell's volume in um^3 (a 2D leg: its area in um^2, = um^3 of the 1-um slice), its
-    centroid in um (DIM,))} of POST/cell-volume.csv: every slot of SLOTS at both LEVELS once, the volume > 0 (else CELL-LEG)."""
+def cell_volumes(post, slots, dim, axisymmetric=False):
+    """{(slot, level): (the meshed cell's volume in um^3 (a 2D leg: its area in um^2, = um^3 of the 1-um slice; an
+    AXISYMMETRIC 2D leg (P10BC-R104, the ecell lane's A2): the volume of the revolved cell in um^3, header V (m^3)), its
+    centroid in um (DIM,) (axisymmetric: the revolved cell's mean (r, z))} of POST/cell-volume.csv: every slot of SLOTS at
+    both LEVELS once, the volume > 0 (else CELL-LEG)."""
     path = os.path.join(post, VOLUME)
     t = _table(path)
-    vol, scale = ("V (m^3)", UM3_PER_M3) if dim == 3 else ("A (m^2)", UM2_PER_M2)
+    vol, scale = ("V (m^3)", UM3_PER_M3) if dim == 3 or axisymmetric else ("A (m^2)", UM2_PER_M2)
     axes = ["%s (m)" % a for a in "xyz"[:dim]]
     if any(h not in t for h in ["Slot", "Level", vol] + axes) or len(t) != 3 + dim:
         raise CellLegRefused("%s: the columns %s for a %dD leg" % (path, sorted(t), dim))
@@ -124,10 +126,11 @@ def slot_arrays(M, V, slot, n_rows):
             "VC": np.array([V[(slot, 3)][0]]), "VM": V[(slot, 3)][1].copy()}
 
 
-def read_leg_cells(post, n_rows, n_src, slots, dim):
+def read_leg_cells(post, n_rows, n_src, slots, dim, axisymmetric=False):
     """THE CELL ARRAYS OF ONE LEG: {"EC": (2,), "slots": {slot: slot_arrays}, "levels": {slot: {level: {VC, VM, DC}}}} from
-    the leg's POST directory; N_SRC its sources (2 + N_ROWS, + a section's device drives), SLOTS the owned slots, DIM 3 or 2."""
-    M, V, EC = cell_matrices(post, n_src, slots), cell_volumes(post, slots, dim), check_energies(post)
+    the leg's POST directory; N_SRC its sources (2 + N_ROWS, + a section's device drives), SLOTS the owned slots, DIM 3 or 2;
+    AXISYMMETRIC: a curved section's leg (cell_volumes; its energies those of the whole revolution, as Palace writes them)."""
+    M, V, EC = cell_matrices(post, n_src, slots), cell_volumes(post, slots, dim, axisymmetric), check_energies(post)
     levels = {s: {L: {"VC": V[(s, L)][0], "VM": V[(s, L)][1].tolist(), "DC": [M[(s, L)][0, 0], M[(s, L)][1, 1]]}
                   for L in LEVELS} for s in slots}
     return {"EC": EC, "slots": {s: slot_arrays(M, V, s, n_rows) for s in slots}, "levels": levels}
