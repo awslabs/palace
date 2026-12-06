@@ -23,6 +23,8 @@ refuses the list (REFUSED-INPUT): nothing is written.
 
 usage: python -m sections2d.buildlist --stations DIR --record DIR --plan PLAN.json --out SECTIONS.tsv
        [--entry-version 1|2]  (the entry column's version; default devcut.recipe.ENTRY_VERSION, 2)
+   or: python -m sections2d.buildlist --set LABEL STATIONS RECORD [--set ...] --plan PLAN.json ...
+       (a pooled plan's sets, as sections2d.planfile was given them: P10BC-R142 (2); fold_sets)
 """
 
 import argparse
@@ -30,9 +32,12 @@ import hashlib
 import json
 import os
 
+import numpy as np
+
 from devcut import recipe as DR
 from devcut.entry import RULE_VERSION
 from keys import pairs as KP
+from keys import poolpreflight as KPP
 from keys.plan3d import MATCHING_TOLERANCE_R
 
 from . import axisym as AX
@@ -98,15 +103,59 @@ def write_smp(out_dir, smp):
             raise ValueError("SMP: %s holds other bytes" % path)
 
 
+def section_weights(st, fold):
+    """Per problem of FOLD the weight (1-pm quanta, int64) of the SECTION stations of ST that hold it (claim kind T1:
+    the plan of record's weights, P10BC-R80 (4)); a problem only 3D stations hold weighs 0."""
+    po = fold["problem_of"]
+    on = (st.a["claim_kind"] == STN.CLAIM_T1) & (po >= 0)
+    return np.bincount(po[on], weights=st.weight_quanta()[on], minlength=len(fold["shas"])).astype(np.int64)
+
+
+def fold_sets(sets):
+    """THE STATION SETS FOLDED AS ONE (P10BC-R142 (2)): SETS [(label, stations dir, record dir)] in the order of their
+    labels (sorted; one set may have the label None); each read at t and folded under PROCESS (stations.read,
+    read_record, fold); a problem (its SMP sha) is ONE problem at its first place in that order, with per set its
+    section weight, and the first record holding the largest K in that order (P10AE-R38 over the sets' stations).
+    Returns {shas, smps, record_of, weight: {label: int64 a problem}, problems: {label: the set's problems}}."""
+    out, at, per = dict(shas=[], smps=[], record_of=[], weight={}, problems={}), {}, []
+    for label, st_dir, rec_dir in sorted(sets, key=lambda s: s[0] or ""):
+        st = STN.read(st_dir, S.R_UM, MATCHING_TOLERANCE_R)
+        STN.read_record(st, rec_dir)
+        fold = STN.fold(st, PROCESS)
+        idx = []
+        for j, sha in enumerate(fold["shas"]):
+            i = at.setdefault(sha, len(out["shas"]))
+            r = fold["record_of"][j]
+            if i == len(out["shas"]):
+                out["shas"].append(sha), out["smps"].append(fold["smps"][j]), out["record_of"].append(r)
+            elif r is not None and (out["record_of"][i] is None or r["K"] > out["record_of"][i]["K"]):
+                out["record_of"][i] = r
+            idx.append(i)
+        per.append((label, np.array(idx, np.int64), section_weights(st, fold)))
+        out["problems"][label] = len(fold["shas"])
+    for label, idx, w in per:  # a set's problems are distinct: one place each
+        out["weight"][label] = np.zeros(len(out["shas"]), np.int64)
+        out["weight"][label][idx] = w
+    return out
+
+
 def rows(stations_dir, record_dir, plan_json, lib=None):
-    """The list's rows and the representatives' SMPs [(row, smp)] in plan rank order."""
+    """The list's rows and the representatives' SMPs [(row, smp)] in plan rank order (one station set)."""
+    return rows_of_sets([(None, stations_dir, record_dir)], plan_json, lib)
+
+
+def rows_of_sets(sets, plan_json, lib=None):
+    """The list's rows [(row, smp)] in plan rank order of a plan of SETS (fold_sets; the plan's 'sets' labels, none for
+    one set, must be the sets given: else SETS); a pooled plan's rows are those of one plan (P10BC-R142 (2))."""
     lib = lib or library()
-    st = STN.read(stations_dir, S.R_UM, MATCHING_TOLERANCE_R)
-    STN.read_record(st, record_dir)
-    fold = STN.fold(st, PROCESS)
+    fold = fold_sets(sets)
     at = {sha: j for j, sha in enumerate(fold["shas"])}
     with open(plan_json) as f:
-        reps = [r for r in json.load(f)["reps"] if not r["seed"]]
+        doc = json.load(f)
+    named, given = [s["label"] for s in doc.get("sets", [])], sorted(s[0] for s in sets) if len(sets) > 1 else []
+    if named != given:
+        raise ValueError("SETS: the plan is of the sets %s, the list is given %s" % (named or "(one)", given or "(one)"))
+    reps = [r for r in doc["reps"] if not r["seed"]]
     ranks = [r["rank"] for r in reps]
     if any(type(k) is not int for k in ranks) or len(set(ranks)) != len(ranks):
         raise ValueError("PLAN: the representatives' ranks are not distinct integers")
@@ -145,17 +194,38 @@ def read(path):
         return [dict(zip(COLUMNS, line.rstrip("\n").split("\t"))) for line in f if line.strip()]
 
 
+def add_set_arguments(ap):
+    """The station sets of a command: --stations DIR --record DIR (one set), or --set LABEL STATIONS RECORD once a set
+    (P10BC-R142 (2); LABEL the caller's, by keys.poolpreflight's rule: the 3D pool's option and label alike)."""
+    ap.add_argument("--stations", help="the station file's directory (stations.read): one set")
+    ap.add_argument("--record", help="the station record's directory (stations.read_record): one set")
+    ap.add_argument("--set", nargs=3, action="append", metavar=("LABEL", "STATIONS", "RECORD"),
+                    help="a station set and its label (%s); once a set, in any order" % KPP.LABEL_RULE)
+
+
+def sets_of(a):
+    """[(label, stations dir, record dir)] of the options (label None: the one set of --stations), else ValueError."""
+    if a.set and (a.stations or a.record) or not a.set and not (a.stations and a.record):
+        raise ValueError("SET: --stations with --record (one set), or --set LABEL STATIONS RECORD (one or more)")
+    if not a.set:
+        return [(None, a.stations, a.record)]
+    why = KPP.labels_refused([s[0] for s in a.set])
+    dirs = [os.path.realpath(s[1]) for s in a.set]
+    if why or len(set(dirs)) != len(dirs):
+        raise ValueError(why or "SET: a station file is given twice")
+    return [tuple(s) for s in a.set]
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="python -m sections2d.buildlist", description=__doc__.split("\n\n")[0])
-    ap.add_argument("--stations", required=True, help="the station file's directory (stations.read)")
-    ap.add_argument("--record", required=True, help="the station record's directory (stations.read_record)")
+    add_set_arguments(ap)
     ap.add_argument("--plan", required=True, help="the section plan's result as JSON ('reps')")
     ap.add_argument("--out", required=True, help="SECTIONS.tsv")
     ap.add_argument("--entry-version", type=int, choices=(1, 2), default=DR.ENTRY_VERSION,
                     help="the entry version the rows name (their entry column; default the recipe's, P10BC-R142)")
     a = ap.parse_args(argv)
     try:
-        listed = rows(a.stations, a.record, a.plan, library(a.entry_version))
+        listed = rows_of_sets(sets_of(a), a.plan, library(a.entry_version))
     except (ValueError, STN.StationRefused) as err:
         print("BUILDLIST REFUSED-INPUT (%s)" % err)
         return 2
