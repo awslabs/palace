@@ -53,7 +53,7 @@ class JobLine(unittest.TestCase):
             w = mesh.Worker.__new__(mesh.Worker)
             w.p, w.done = mock.Mock(), mock.Mock()
             w.p.poll.return_value = None
-            w.done.wait.return_value = True
+            w.done.wait.side_effect = lambda t: setattr(w, "seen", True) or True   # the worker's DONE line
             kw = {"capped_cell_width": True} if cw else {}
             self.assertEqual(w.job("/d", "cr2", (0.005, 0.25, 0.25, 0.5), 1.0, vertex_zones=vz, **kw), "DONE")
             lines.append(w.p.stdin.write.call_args[0][0])

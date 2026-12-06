@@ -28,7 +28,8 @@ class Stdin:
         self.lines.append(s)
 
     def flush(self):
-        self.w.done.set()  # the job's DONE line at once
+        self.w.seen = True  # the job's DONE line at once (the worker's own record: mesh.Worker._read)
+        self.w.done.set()
 
 
 class Proc:

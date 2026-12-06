@@ -39,7 +39,8 @@ def level(w, dev, d, tag, numbers, from_tag, R, gap_stations=False, vertex_zones
     kw.update(z_interval_max_um=recipe.WALL_DZ_MAX_R * R)   # P10BC-R85 (2): the wall bound in every thick mesh
     if w.region_size_max_um is not None:  # P10BC-R100: the cap ladder's rung of this build (um)
         kw.update(region_size_max_um=w.region_size_max_um)
-    s = w.job(d, tag, numbers, LEVEL_TIMEOUT_S, gap_stations=gap_stations, **kw)
+    s, m, rep = mesh.mesher_record(w, lambda: w.job(d, tag, numbers, LEVEL_TIMEOUT_S, gap_stations=gap_stations, **kw),
+                                   d, tag)
     rec = {"tag": tag, "from_tag": from_tag, "recipe": list(numbers), "gap_stations": bool(gap_stations),
            "mesh_status": s, "mesh_wall_s": round(time.time() - t0, 2), "row_law": row_law,
            "vertex_ladder_um": vertex_ladder_um, "z_interval_max_um": kw["z_interval_max_um"]}   # NL-R7: the law, the ladder
@@ -51,10 +52,10 @@ def level(w, dev, d, tag, numbers, from_tag, R, gap_stations=False, vertex_zones
         rec["vertex_zones"] = True
     if capped_cell_width:
         rec["capped_cell_width"] = True
-    mp = os.path.join(d, "mesh-%s.json" % tag)
-    if s == "DONE" and os.path.exists(mp):
-        with open(mp) as f:
-            rec["mesh"] = json.load(f)
+    if rep is not None:   # P10BC-R165 (2): the mesher's failure on the geometry and its one repeat
+        rec["mesh_repeat"] = rep
+    if s == "DONE":       # the mesher's own record (a DONE without it is WORKER-DIED: mesh.mesher_record)
+        rec["mesh"] = m
         if rec["mesh"]["thick"].get("per_plane") and rec["mesh"]["thick"]["ok"]:
             rec["join"] = mesh.join(d, tag, w.gmsh, kw["z_interval_max_um"])
         if rec["mesh"]["thick"]["ok"] and (not rec.get("join") or rec["join"]["ok"]):
@@ -72,7 +73,7 @@ def level(w, dev, d, tag, numbers, from_tag, R, gap_stations=False, vertex_zones
             if gap_field is not None:  # JG-R15 / H2: N2 of every B8 gap at the level, beside G4
                 rec["gap_counts"] = jgap.gap_counts(d, tag)
         else:
-            rec["gates"] = {"pass": False, "failed": ["JOIN" if rec.get("join") else "NO-MESH"]}
+            rec["gates"] = {"pass": False, "failed": [rec["join"].get("word", "JOIN") if rec.get("join") else "NO-MESH"]}
         th = os.path.join(d, "thin-%s.msh2" % tag)
         if os.path.exists(th):
             os.remove(th)
@@ -148,7 +149,8 @@ def cause(rec):
     return None
 
 
-NOT_BUILT = {"BUILD-ERROR", "NO-MESH", "JOIN", "TIMEOUT", "WORKER-DIED", "GATE-ERROR"}
+NOT_BUILT = {"BUILD-ERROR", "NO-MESH", "JOIN", "TIMEOUT", "WORKER-DIED", "GATE-ERROR", "JOIN-FAULT", "MESHER-FAULT",
+             "MESH-UNREPEATED"}   # no mesh gated (the faults among them: devcut.prepare.FAULTS)
 
 
 def readings(d, tag):

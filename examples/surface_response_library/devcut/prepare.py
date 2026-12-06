@@ -11,11 +11,14 @@ the form devcut.recipe.LIMIT_FORM). Its samples are the plan directory's (D/samp
 model is read, so prepare(K) depends on D, K and the options alone and a re-run writes the same rows byte for byte.
 THE LAST LINE, exit 0:  PREPARED <model> rows=<n>      M/build-list.tsv: the model's rows, 21 columns (devcut.buildlist)
                         NOT-BUILT <model> <CAUSE> <DETAIL>   a refusal of the recipe's own gates: CAUSE the page's (CAUSES),
-                        DETAIL the gate's word (DETAILS; a mesh gate's: its failed gates joined by '+'); M holds build.json
+                        DETAIL the gate's word (DETAILS; a mesh gate's: its failed gates joined by '+'; the cut's refusal:
+                        its sub-cause, devcut.cut.CUT_SUB_CAUSES); M holds build.json
                         and what the refusing step wrote, M/not-built.tsv ONE row of the 21 columns with no configuration.
 ANY OTHER OUTCOME IS A NONZERO EXIT AND NEVER A NOT-BUILT LINE: 'PREPARE REFUSED' (exit 2: an input refused: M exists, the
 samples absent or of another plan or solver, the plan row's version); 'PREPARE FAULT' (exit 3: a fault word of the build,
-FAULTS, or a word outside the closed lists); an exception (exit 1). A fault never becomes a stored NOT-BUILT entry."""
+FAULTS, a word outside the closed lists, or an OSError of the host outside those named checks); an exception (exit 1). A
+fault never becomes a stored NOT-BUILT entry. A NOT-BUILT by NO-MESH rests on the mesher's own failure record twice
+(devcut.mesh.mesher_record: P10BC-R165 (2))."""
 import argparse
 import os
 import resource
@@ -24,7 +27,7 @@ import sys
 import time
 from argparse import Namespace
 
-from . import build_library as BL, buildlist, configure, entry, recipe, records, samples
+from . import build_library as BL, buildlist, configure, cut, entry, recipe, records, samples
 
 CAUSES = ("CAP", "CONDUCTORS", "CONTENT", "MESH-GATE", "OWNERSHIP", "PROFILE")   # the page's X2 causes before a leg
 _MESH = ("G1", "G2", "G3", "G4", "G6", "G6b", "G7", "G8", "WALL-EXTENT", "CUT-DOMAIN", "NO-MESH", "JOIN", "GAP-BAND", "DEPTH",
@@ -34,8 +37,9 @@ _DRIVE = ("NO-REFERENCE", "NO-CONTACT", "NO-SHEET-CONTACT", "K-INPUTS", "CHECK-R
 # reading: entry.build_cause, entry.state_of); CAP and CONTENT are the page's, no 3D gate gives them today
 DETAILS = dict([("PROFILE", "PROFILE"), ("CONDUCTORS", "CONDUCTORS"), ("G5", "CONDUCTORS"), ("OWNERSHIP", "OWNERSHIP"),
                 ("NO-SA", "MESH-GATE"), ("ROWS", "MESH-GATE")] + [(w, "MESH-GATE") for w in _MESH] +
-               [(w, "CONDUCTORS") for w in _DRIVE])
-FAULTS = ("BUILD-ERROR", "WORKER-DIED", "TIMEOUT", "GATE-ERROR", "GMSH")   # the build's words for a fault, never NOT-BUILT
+               [(w, "CONDUCTORS") for w in _DRIVE + cut.CUT_SUB_CAUSES])   # the cut's sub-causes: P10BC-R165 (3) m3
+FAULTS = ("BUILD-ERROR", "WORKER-DIED", "TIMEOUT", "GATE-ERROR", "GMSH", "JOIN-FAULT", "MESHER-FAULT",   # never NOT-BUILT:
+          "MESH-UNREPEATED")   # the build's words for a fault (devcut.mesh.mesher_record, devcut.mesh.join: P10BC-R165 (2))
 SECOND = "check-second"   # a check-sampled model's second build (its third level), inside M
 
 
@@ -53,6 +57,9 @@ def not_built(mdir):
             last = (str(b.get("error") or "").strip().splitlines() or [str(n.get("cause_chain") or "")])[-1]   # its message
             raise Fault("%s %s" % (detail, last[-300:]))
         cause = entry.build_cause(b)[0]
+        if detail == "CONDUCTORS":   # the cut's refusal (kinds.json): its DETAIL is the sub-cause (P10BC-R165 (3) m3)
+            why = str(entry.load(os.path.join(mdir, "kinds.json")).get("refused"))   # 'CONDUCTORS: <SUB-CAUSE>: ...'
+            detail = (why.split(": ") + ["?"])[1]
     elif os.path.isfile(os.path.join(mdir, "drive", "refused.json")):
         cause, detail = "CONDUCTORS", entry.load(os.path.join(mdir, "drive", "refused.json"))["sub"]
     else:
@@ -107,8 +114,8 @@ def prepare(D, K, M, S, solver=None, entry_version=None):
     m, r = samples.model_of(s, K), plan_row(D, K)
     p, want = r["row"].get("problem"), entry_version or recipe.ENTRY_VERSION   # P10BC-R163 (m4): never another silently
     if (2 if isinstance(p, dict) and set(entry.entrycheck.PROBLEM_BOX) <= set(p) else 1) != want:
-        raise samples.Refused("ENTRY-VERSION: rank %d's plan row is not of version %d (the recipe's default; another only by "
-                              "--entry-version)" % (K, want))
+        raise samples.Refused("ENTRY-VERSION: rank %d's plan row is not of version %d (the version asked: default "
+                              "devcut.recipe.ENTRY_VERSION; another only by --entry-version)" % (K, want))
     dev, name, st, t0 = samples.device_of(s, m), os.path.basename(M), Steps(), time.time()
     os.makedirs(M)
     lv = ",".join(recipe.CORNER_LEVELS)
@@ -133,6 +140,9 @@ def prepare(D, K, M, S, solver=None, entry_version=None):
         try:
             mesh(os.path.join(M, SECOND), lv + "," + buildlist.THIRD_LEVEL, cx, M)
             planned = os.path.join(M, SECOND)
+            third = entry.load(os.path.join(planned, "build.json"))["check_sample"]["third_level"] or {}
+            if set(str(third.get("reason")).split("+")) & set(FAULTS):   # P10BC-R165 (2): a fault, never the level's gate
+                raise Fault("THIRD-LEVEL %s: the check sample's third level %s" % (third["reason"], third["tag"]))
         except BL.StepRefused as x:                    # CHECK-SAMPLE-MESH: the first build planned with its record
             if not str(x).startswith("CHECK-SAMPLE-MESH") or not os.path.isfile(os.path.join(M, SECOND, "build.json")):
                 raise
@@ -189,9 +199,12 @@ def main(argv):
     except Fault as x:
         print("PREPARE FAULT %s %s" % (name, str(x)[:600].replace("\n", " ")))
         return 3
-    except (samples.Refused, BL.StepRefused, entry.InputRefused, BL.traces.RefusedInput, OSError, KeyError, ValueError) as x:
+    except (samples.Refused, BL.StepRefused, entry.InputRefused, BL.traces.RefusedInput, KeyError, ValueError) as x:
         print("PREPARE REFUSED %s %s" % (name, str(x)[:600].replace("\n", " ")))
         return 2
+    except OSError as x:   # P10BC-R165 (3) m4: the host's (EACCES, EISDIR, ENOSPC, a file gone), never a refused input
+        print("PREPARE FAULT %s OSERROR %s" % (name, str(x)[:600].replace("\n", " ")))
+        return 3
     use = [resource.getrusage(w).ru_maxrss / 1e6 for w in (resource.RUSAGE_SELF, resource.RUSAGE_CHILDREN)]
     records.write_json(os.path.join(a.model_dir, "prepare.json"), {
         "plan_dir": a.plan_dir, "rank": a.rank, "run_dir": a.run_dir, "solver": a.solver or recipe.LINEAR_SOLVER_3D,
