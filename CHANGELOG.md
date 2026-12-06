@@ -1311,7 +1311,8 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     more in a fresh worker and stands only when the second record is the same (`NO-MESH`), else
     `MESH-UNREPEATED`; a join process that fails or records another exception than its checks' or
     Gmsh's is `JOIN-FAULT`; all three are `prepare`'s faults (exit 3), as an OSError outside the named
-    input checks is. A cut refusal's detail is its sub-cause (`PIECE-NO-METAL`, `PIECE-TWO-METALS`,
+    input checks is; the clip's own refusal alone is `CLIP-NO-FACE`. A cut refusal's detail is its
+    sub-cause (`PIECE-NO-METAL`, `PIECE-TWO-METALS`,
     `LABEL-SPLIT`, `LABEL-MERGED`, `OWN-COUNT`). STRUMPACK's two-node factor holds on two nodes only. The
     preflight reader names an owned row's role code (1 Signature, 0 Boundary) and refuses another row's
     form (`ROWS`). No Palace code or output changes.
