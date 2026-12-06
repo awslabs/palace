@@ -39,12 +39,21 @@ DETAILS = dict([("PROFILE", "PROFILE"), ("CONDUCTORS", "CONDUCTORS"), ("G5", "CO
                 ("NO-SA", "MESH-GATE"), ("ROWS", "MESH-GATE")] + [(w, "MESH-GATE") for w in _MESH] +
                [(w, "CONDUCTORS") for w in _DRIVE + cut.CUT_SUB_CAUSES])   # the cut's sub-causes: P10BC-R165 (3) m3
 FAULTS = ("BUILD-ERROR", "WORKER-DIED", "TIMEOUT", "GATE-ERROR", "GMSH", "JOIN-FAULT", "MESHER-FAULT",   # never NOT-BUILT:
-          "MESH-UNREPEATED")   # the build's words for a fault (devcut.mesh.mesher_record, devcut.mesh.join: P10BC-R165 (2))
+          "MESH-UNREPEATED", "MESH-LOST")   # the build's words for a fault (devcut.mesh: P10BC-R165 (2), R169b)
 SECOND = "check-second"   # a check-sampled model's second build (its third level), inside M
 
 
 class Fault(Exception):
     """a fault of the environment or a word outside the closed lists: exit 3, never a NOT-BUILT line."""
+
+
+def no_mesh_unproved(b):
+    """P10BC-R169b: the build record B holds a mesh (an attempt, a level or its first try, the gap check leg) that read
+    NO-MESH without the mesher's own failure record twice (mesh_repeat, its first and second outcomes equal)."""
+    tried = (b.get("base") or {}).get("attempts", []) + [x for L in b.get("levels", []) + [
+        g for g in [b.get("gap_check")] if g] for x in (L.get("first"), L) if x]
+    reps = [a.get("mesh_repeat") or {} for a in tried if "NO-MESH" in (a.get("gates") or {}).get("failed", [])]
+    return any(not (r.get("first") and r.get("first") == r.get("second")) for r in reps)
 
 
 def not_built(mdir):
@@ -56,6 +65,8 @@ def not_built(mdir):
         if b.get("error") or set(detail.split("+")) & set(FAULTS) or "GMSH" in (n.get("cause"), b.get("cause")):
             last = (str(b.get("error") or "").strip().splitlines() or [str(n.get("cause_chain") or "")])[-1]   # its message
             raise Fault("%s %s" % (detail, last[-300:]))
+        if "NO-MESH" in detail.split("+") and no_mesh_unproved(b):   # a mesh absent that the mesher never refused
+            raise Fault("MESH-LOST NO-MESH without the mesher's own failure record twice: %s" % n.get("cause_chain"))
         cause = entry.build_cause(b)[0]
         if detail == "CONDUCTORS":   # the cut's refusal (kinds.json): its DETAIL is the sub-cause (P10BC-R165 (3) m3)
             why = str(entry.load(os.path.join(mdir, "kinds.json")).get("refused"))   # 'CONDUCTORS: <SUB-CAUSE>: ...'

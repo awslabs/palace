@@ -321,6 +321,19 @@ class OwnRunThroughPrepare(PlanFixture):
 
 
 GEOMETRY = "L1: Band collision in partition 1: edge (0, 1) meets edge (2, 3)"   # a mesher's own refusal of the geometry
+TEXTS = {"geometry": GEOMETRY, "killrecord": GEOMETRY, "oom": "L2: OutOfMemoryError()",   # the stand-in's thick texts
+         "geomoom": GEOMETRY + "; L2: OutOfMemoryError()",                   # a fault beside a geometry text (MINOR 1)
+         "geomtype": GEOMETRY + "; L2: ArgumentError: invalid JSON at byte 7",  # a type in the second plane's part
+         "badalloc": "std::bad_alloc", "nospace": "L1: write failed: No space left on device"}   # untyped, the host's
+
+
+def passing_gates(d, tag, dev, R):
+    """the gates' stand-in of a passing mesh: its record written as devcut.gates.main writes it (build.readings reads it)."""
+    g = {"id": "w", "tag": tag, "pass": True, "failed": [], "G8": {"thick_tets": 1}}
+    se.dump(os.path.join(d, "gates-%s.json" % tag), g)
+    return g
+
+
 STANDIN = r'''
 import json, os, signal, sys
 mode, state = os.environ["STANDIN_MODE"], os.environ["STANDIN_STATE"]
@@ -331,18 +344,27 @@ for line in sys.stdin:
     d, tag = line.split()[:2]
     if mode == "kill":
         os.kill(os.getpid(), signal.SIGKILL)
-    bad = {"geometry": %r, "once": %r if n == 0 else None, "killrecord": %r, "oom": "L2: OutOfMemoryError()"}.get(mode)
-    rec = {"thick": {"ok": bad is None, "error": bad, "per_plane": mode.startswith("join")}, "thin": {"ok": True, "error": None}}
+    bad = (%r if n == 0 else None) if mode == "once" else %r.get(mode)
+    per = mode.startswith("join") and (mode != "joinlevel" or tag == "cr2")   # joinlevel: a two-plane cr2 alone
+    rec = {"thick": {"ok": bad is None, "error": bad, "per_plane": per}, "thin": {"ok": True, "error": None}}
     if mode != "norecord":
         with open(os.path.join(d, "mesh-%%s.json" %% tag), "w") as f:
             json.dump(rec, f)
+    if mode in ("levellost", "joinlevel"):   # the meshes written (the base passes by the gates' stand-in)
+        for side in ("thick", "thin"):
+            open(os.path.join(d, "%%s-%%s.msh2" %% (side, tag)), "w").close()
+        if mode == "levellost" and tag == "cr2":   # the corner level's thin mesh lost after the mesher's ok record
+            os.remove(os.path.join(d, "thin-cr2.msh2"))
     if mode == "killrecord":   # killed between its record and its DONE line
         os.kill(os.getpid(), signal.SIGKILL)
     print("DONE %%s %%s" %% (d, tag), flush=True)
-''' % (GEOMETRY, GEOMETRY, GEOMETRY)
+''' % (GEOMETRY, TEXTS)
 JOIN_CHILD = {"join": "import os; os._exit(137)",   # the join's process killed (an out-of-memory kill, a crash)
+              "joinlevel": "import os; os._exit(137)",   # the same at the corner level cr2 (MINOR 1)
               "joinmem": "import json, sys; json.dump({'ok': False, 'error': 'MemoryError()', 'record': {}}, open(sys.argv[1]"
                          " + '/join-' + sys.argv[2] + '.json', 'w'))",
+              "joinoom": "import json, sys; json.dump({'ok': False, 'error': \"Exception('out of memory')\", 'record': {}}, "
+                         "open(sys.argv[1] + '/join-' + sys.argv[2] + '.json', 'w'))",   # Gmsh's type, the host's text
               "joincheck": "import json, sys; json.dump({'ok': False, 'error': \"JoinError('tetrahedra cross z_m = 1')\", "
                            "'record': {}}, open(sys.argv[1] + '/join-' + sys.argv[2] + '.json', 'w'))"}
 
@@ -352,7 +374,7 @@ class MesherFaultsThroughPrepare(PlanFixture):
     stand-in mesher in place of devcut/mesher.jl (a Python worker of the same lines: GMSH_*, READY, the job, DONE) and, for
     the join, a real child process; the cut and the window builder's inputs stubbed (no planes: no gate before NO-MESH)."""
 
-    def run_standin(self, mode):
+    def run_standin(self, mode, patches=()):
         state, script = os.path.join(self.tmp, "state-" + mode), os.path.join(self.tmp, "standin.py")
         os.makedirs(state)
         with open(script, "w") as f:
@@ -377,7 +399,9 @@ class MesherFaultsThroughPrepare(PlanFixture):
                 mock.patch.object(mesh.subprocess, "Popen", popen), mock.patch.object(build, "window_at", window_at), \
                 mock.patch.object(BL.cut, "cut_problem", lambda dv, P, d, lb: os.makedirs(d, exist_ok=True)), \
                 mock.patch.object(BL.localdev, "Device", lambda p: None), mock.patch.object(gates, "DeviceIndex", lambda p: None), \
-                mock.patch.object(records, "code_version", lambda: "test"):   # the package alone (a reviewer's copy) suffices
+                mock.patch.object(records, "code_version", lambda: "test"), contextlib.ExitStack() as more:   # a reviewer's copy
+            for p in patches:   # a case's own stand-ins (the gates' record, the device), over the ones above
+                more.enter_context(p)
             rc = BL.main(argv)
         return rc, out.getvalue().splitlines(), M, len(os.listdir(state))
 
@@ -421,6 +445,55 @@ class MesherFaultsThroughPrepare(PlanFixture):
                 L = build.level(w, None, d, "cr2", (0.01, 0.25, 0.25, 0.5), "base", 1.9)
                 self.assertEqual((L["gates"]["failed"], w.stop.call_count), (want, stops))
 
+    def test_the_fault_texts_beside_a_geometry_untyped_and_of_the_join_child_are_faults_exit_3(self):
+        """MINOR 1 of the BOF re-review: a typed or resource fault beside a geometry text, an untyped bad_alloc and a full
+        disk are MESHER-FAULT without a repeat; the join child's out-of-memory exception is JOIN-FAULT; a join child dying
+        (137) at the corner level cr2 is JOIN-FAULT there (never the level's JOIN): each exit 3, never a NOT-BUILT line."""
+        for mode, word, chain in [(m, "MESHER-FAULT", "r:MESHER-FAULT") for m in ("geomoom", "geomtype", "badalloc", "nospace")] + [
+                ("joinoom", "JOIN-FAULT", "r:JOIN-FAULT"), ("joinlevel", "JOIN-FAULT", "r:PASS -> cr2:JOIN-FAULT")]:
+            with self.subTest(mode=mode):
+                patches = [mock.patch.object(gates, "main", side_effect=passing_gates),
+                           mock.patch.object(gates, "DeviceIndex", lambda p: {})] if mode == "joinlevel" else []
+                rc, out, M, n = self.run_standin(mode, patches)
+                self.assertEqual((rc, out[-1].split()[:4], n), (3, ["PREPARE", "FAULT", mode, word], 1), out[-3:])
+                self.assertFalse(any("NOT-BUILT" in x for x in out))
+                self.assertFalse(os.path.exists(os.path.join(M, "not-built.tsv")))
+                self.assertEqual(entry_load(os.path.join(M, "build.json"))["number"]["cause_chain"], chain)
+
+    def test_a_mesh_lost_after_the_meshers_ok_record_is_the_fault_mesh_lost_never_not_built(self):
+        """P10BC-R169b: the stand-in's record says ok and it writes no mesh (the base attempt); the base passes and the
+        thin mesh of the corner level is removed after the level's record: MESH-LOST (the gates never called on the
+        missing mesh), exit 3; a NO-MESH the gates read without the mesher's failure record twice (a loss after the
+        check) is a fault too."""
+        for mode, lost, chain in (("lost", None, "r:MESH-LOST"), ("levellost", ["thin"], "r:PASS -> cr2:MESH-LOST"),
+                                  ("lostrace", None, "r:NO-MESH")):
+            with self.subTest(mode=mode):
+                g = mock.Mock(side_effect=passing_gates)
+                patches = [mock.patch.object(gates, "main", g), mock.patch.object(gates, "DeviceIndex", lambda p: {})] if (
+                    mode == "levellost") else [mock.patch.object(mesh, "lost_legs", return_value=[])] if mode == "lostrace" else []
+                rc, out, M, n = self.run_standin(mode, patches)
+                self.assertEqual((rc, out[-1].split()[:4], n), (3, ["PREPARE", "FAULT", mode, "MESH-LOST"], 1), out[-3:])
+                self.assertFalse(any("NOT-BUILT" in x for x in out))
+                self.assertFalse(os.path.exists(os.path.join(M, "not-built.tsv")))
+                b = entry_load(os.path.join(M, "build.json"))
+                self.assertEqual(b["number"]["cause_chain"], chain)
+                if mode == "lost":
+                    self.assertEqual(b["base"]["attempts"][0]["gates"], {"pass": False, "failed": ["MESH-LOST"],
+                                                                         "lost": ["thick", "thin"]})
+                if mode == "levellost":
+                    self.assertEqual((b["levels"][0]["gates"]["lost"], g.call_count), (lost, 1))   # the base's gates only
+
+    def test_no_mesh_unproved_reads_every_mesh_of_the_record_and_wants_the_two_outcomes_equal(self):
+        twice = {"first": {"thick": GEOMETRY}, "second": {"thick": GEOMETRY}}
+        for rep, level, want in ((twice, False, False), (None, False, True), ({"first": {}, "second": {}}, False, True),
+                                 (dict(twice, second={"thick": GEOMETRY + " "}), False, True), (twice, True, False),
+                                 (None, True, True)):
+            a = dict({"tag": "cr2", "gates": {"pass": False, "failed": ["NO-MESH"]}}, **({"mesh_repeat": rep} if rep else {}))
+            b = {"base": {"attempts": [{"tag": "base", "gates": {"pass": True, "failed": []}}]}, "levels": [a]} if level else {
+                "base": {"attempts": [dict(a, tag="base")]}}
+            with self.subTest(rep=rep, level=level):
+                self.assertEqual(prepare.no_mesh_unproved(b), want)
+
     def test_only_the_clips_own_refusal_is_clip_no_face_any_other_exception_a_fault(self):
         """the clip after a passing gate (mesh.attempt; build.level the same): ClipNoFace is the refusal CLIP-NO-FACE; any
         other exception of the clip (a ValueError of numpy or json among them) leaves the attempt: the build's fault."""
@@ -429,8 +502,14 @@ class MesherFaultsThroughPrepare(PlanFixture):
                     mock.patch.object(mesh.gates, "main", return_value={"pass": True, "failed": []}), \
                     mock.patch.object(mesh.clip, "apply", side_effect=exc):
                 w = mock.Mock(region_size_max_um=None)
-                w.job.side_effect = lambda d_, tag, *a, **kw: se.dump(os.path.join(d_, "mesh-%s.json" % tag), {
-                    "thick": {"ok": True, "error": None}, "thin": {"ok": True, "error": None}}) or "DONE"
+
+                def job(d_, tag, *a, **kw):   # the mesher's ok record and its two meshes (P10BC-R169b: else MESH-LOST)
+                    se.dump(os.path.join(d_, "mesh-%s.json" % tag), {"thick": {"ok": True, "error": None},
+                                                                   "thin": {"ok": True, "error": None}})
+                    for side in ("thick", "thin"):
+                        open(os.path.join(d_, "%s-%s.msh2" % (side, tag)), "w").close()
+                    return "DONE"
+                w.job.side_effect = job
                 run = lambda: mesh.attempt(w, {"clip_json": "{}"}, d, "base", (0.01, 0.25, 0.25, 0.5), 1.9)  # noqa: E731
                 if want is None:
                     self.assertRaises(ValueError, run)

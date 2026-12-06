@@ -58,7 +58,9 @@ def level(w, dev, d, tag, numbers, from_tag, R, gap_stations=False, vertex_zones
         rec["mesh"] = m
         if rec["mesh"]["thick"].get("per_plane") and rec["mesh"]["thick"]["ok"]:
             rec["join"] = mesh.join(d, tag, w.gmsh, kw["z_interval_max_um"])
-        if rec["mesh"]["thick"]["ok"] and (not rec.get("join") or rec["join"]["ok"]):
+        ok = rec["mesh"]["thick"]["ok"] and (not rec.get("join") or rec["join"]["ok"])
+        lost = mesh.lost_legs(d, tag, rec["mesh"]) if ok else []   # P10BC-R169b: a mesh lost is never gated
+        if ok and not lost:
             try:
                 g = gates.main(d, tag, dev, R)
                 rec.update(gates={"pass": g["pass"], "failed": g["failed"]}, thick_tets=g["G8"].get("thick_tets"))
@@ -72,6 +74,8 @@ def level(w, dev, d, tag, numbers, from_tag, R, gap_stations=False, vertex_zones
             rec["thick_sha16"] = mesh.sha16(os.path.join(d, "thick-%s.msh2" % tag))
             if gap_field is not None:  # JG-R15 / H2: N2 of every B8 gap at the level, beside G4
                 rec["gap_counts"] = jgap.gap_counts(d, tag)
+        elif lost:
+            rec["gates"] = {"pass": False, "failed": ["MESH-LOST"], "lost": lost}
         else:
             rec["gates"] = {"pass": False, "failed": [rec["join"].get("word", "JOIN") if rec.get("join") else "NO-MESH"]}
         th = os.path.join(d, "thin-%s.msh2" % tag)
@@ -150,13 +154,15 @@ def cause(rec):
 
 
 NOT_BUILT = {"BUILD-ERROR", "NO-MESH", "JOIN", "TIMEOUT", "WORKER-DIED", "GATE-ERROR", "JOIN-FAULT", "MESHER-FAULT",
-             "MESH-UNREPEATED"}   # no mesh gated (the faults among them: devcut.prepare.FAULTS)
+             "MESH-UNREPEATED", "MESH-LOST"}   # no mesh gated (the faults among them: devcut.prepare.FAULTS)
 
 
-def readings(d, tag):
-    """an attempt's or level's sizes and G7's h_max / R per leg (P10BC-R3), from its gate record."""
+def readings(d, tag, gated=False):
+    """an attempt's or level's sizes and G7's h_max / R per leg (P10BC-R3), from its gate record; GATED (it failed
+    WALL-EXTENT: the cap ladder's walk reads its extents, in_plane_refusal): the record absent is a lost file, an OSError
+    (a fault, P10BC-R169b), never a refusal without its readings."""
     p = os.path.join(d, "gates-%s.json" % tag)
-    if not os.path.exists(p):
+    if not os.path.exists(p) and not gated:
         return {"tag": tag}
     with open(p) as f:
         g = json.load(f)
@@ -313,9 +319,8 @@ def build_at_depth(mdir, R, kind, profile, levels, keep_meshes, zkeep_r, refused
     w.stop()
     rec["stamps"]["gmsh"] = dict(w.gmsh)  # the ONE pinned Gmsh the worker and the join used
     rec["stamps"]["versions"] = records.lock_check(w.gmsh.get("GMSH_VERSION"))
-    tags = [a["tag"] for a in rec.get("base", {}).get("attempts", [])] + [L["tag"] for L in rec["levels"]] + (
-        [rec["gap_check"]["tag"]] if rec.get("gap_check") else [])
-    rec["sizes"] = [readings(d, t) for t in tags]
+    recs = rec.get("base", {}).get("attempts", []) + rec["levels"] + ([rec["gap_check"]] if rec.get("gap_check") else [])
+    rec["sizes"] = [readings(d, x["tag"], "WALL-EXTENT" in x["gates"]["failed"]) for x in recs]   # R169b: the walk's
     rec.update(cause=cause(rec), wall_s=round(time.time() - t0, 2))
     rec["number"] = number(rec, kind)
     rec["meshes"] = records.keep_as_sha256(d, keep_meshes)

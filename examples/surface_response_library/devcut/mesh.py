@@ -123,6 +123,16 @@ def failed_legs(m):
     return {s: str(m[s].get("error")) for s in ("thick", "thin") if not m[s].get("ok")}
 
 
+def lost_legs(d, tag, m):
+    """where the mesher's own record M reports every leg ok (the thick one after its join): the legs whose mesh
+    D/<leg>-TAG.msh2 is absent. A mesh lost after the mesher's ok record is the fault MESH-LOST (P10BC-R169b), never read
+    by the gates as NO-MESH; a failed leg keeps its own word (NO-MESH on its record twice; the sweep's depth text)."""
+    legs = ("thick", "thin")
+    if not all(m[s].get("ok") for s in legs):
+        return []
+    return [s for s in legs if not os.path.exists(os.path.join(d, "%s-%s.msh2" % (s, tag)))]
+
+
 def mesher_record(w, job, d, tag):
     """THE MESHER'S OWN RECORD OF A MESH JOB (P10BC-R165 (2)): JOB() runs it on the worker W; (status, the record or None,
     the repeat's record or None). A DONE without D/mesh-TAG.json is WORKER-DIED; a failed leg's fault text MESHER-FAULT;
@@ -215,10 +225,13 @@ def attempt(w, dev, d, tag, numbers, R, timeout=JOB_TIMEOUT_S, row_law="today", 
             if os.path.exists(f):
                 rec["mesh"][side]["sha16"] = sha16(f)
     t1 = time.time()
+    lost = lost_legs(d, tag, rec["mesh"]) if st == "DONE" else []   # P10BC-R169b: never gated, a fault
     if st != "DONE":  # MINOR-1: a timeout, a dead worker or a mesher's fault keeps its word (as build.level)
         rec["gates"] = {"pass": False, "failed": [st]}
     elif rec.get("join") and not rec["join"]["ok"]:
         rec["gates"] = {"pass": False, "failed": [rec["join"].get("word", "JOIN")]}   # JOIN-FAULT: the join's process
+    elif lost:
+        rec["gates"] = {"pass": False, "failed": ["MESH-LOST"], "lost": lost}
     else:
         try:
             g = gates.main(d, tag, dev, R)

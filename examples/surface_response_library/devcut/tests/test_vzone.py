@@ -109,11 +109,13 @@ class TheOneRetry(unittest.TestCase):
         self.assertEqual(recipe.numbers({"planes": []}, "vzone"), recipe.numbers({"planes": []}, "base"))
 
     def test_retry_zones_writes_only_where_the_record_triggers(self):
-        for rec, n in ((gates_record(["G7"], thick=False), 4), (gates_record(["G7"], thick=False, thin=False), 0), (None, 0)):
+        for rec, n in ((gates_record(["G7"], thick=False), 4), (gates_record(["G7"], thick=False, thin=False), 0), (None, None)):
             with tempfile.TemporaryDirectory() as d:
                 jdump(pset([SQUARE]), os.path.join(d, "pset-thick.json"))
-                if rec is not None:
-                    jdump(rec, os.path.join(d, "gates-cr2.json"))
+                if rec is None:   # the record absent after a G7 the gates wrote: a lost file, an OSError (P10BC-R169b)
+                    self.assertRaises(FileNotFoundError, vzone.retry_zones, d, "cr2", R)
+                    continue
+                jdump(rec, os.path.join(d, "gates-cr2.json"))
                 self.assertEqual(vzone.retry_zones(d, "cr2", R), n)
                 self.assertEqual(os.path.exists(os.path.join(d, "pset-thick.vz.json")), n > 0)
 
@@ -136,7 +138,8 @@ def levels_of(base_tag, level_failed):
             mock.patch.object(build.mesh, "base_and_retry", return_value=base), \
             mock.patch.object(build, "level", side_effect=level), \
             mock.patch.object(build.vzone, "retry_zones", return_value=4) as rz, \
-            mock.patch.object(build.records, "lock_check", return_value={}):
+            mock.patch.object(build.capwidth, "retry_fires", return_value=False), \
+            mock.patch.object(build.records, "lock_check", return_value={}):   # the other rule's trigger (it reads a record)
         worker.return_value.gmsh = {}
         rec = build.build_model(d, R, "PLAIN", list(recipe.PROFILE_OF_RECORD))
     return calls, rec["levels"], rz.call_count, rec["built"]

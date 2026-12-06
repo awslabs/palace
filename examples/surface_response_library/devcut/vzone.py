@@ -55,11 +55,9 @@ def zoned_path(path):
 def retry_zones(d, tag, R):
     """the rule's trigger for the attempt or level TAG of the cut in D: where its gate record failed G7 alone, on the thick
     mesh alone, the zoned thick sets are written and their zone count returned (0: no vertex qualifies); else 0 and
-    nothing written."""
-    p = os.path.join(d, "gates-%s.json" % tag)
-    if not os.path.exists(p):
-        return 0
-    with open(p) as f:
+    nothing written. Called on a G7 the gates wrote: their record absent is a lost file, an OSError (a fault), never 'no
+    retry' (P10BC-R169b: a refusal is never proved by a file's absence)."""
+    with open(os.path.join(d, "gates-%s.json" % tag)) as f:
         return write_zoned_sets(d, R) if thick_only_g7(json.load(f)) else 0
 
 
