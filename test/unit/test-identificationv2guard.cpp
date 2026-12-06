@@ -27,6 +27,7 @@
 #include "models/identificationv2guard.hpp"
 #include "models/identificationv2sites.hpp"
 #include "models/identificationv2sitesp2.hpp"
+#include "models/identificationv2sitesprovider.hpp"
 #include "models/identificationv2statementconstants.hpp"
 
 using namespace palace;
@@ -119,7 +120,6 @@ TEST_CASE("IdentificationV2 statement constants are the pinned file's, bit for b
   const auto &m = j.at("module");
   CHECK(Hex(m.at("R")) == identv2::kRStatementUm);
   CHECK(Hex(m.at("PHI_TIE_DEG")) == identv2::kPhiTieDeg);
-  CHECK(Hex(m.at("NODE_NOISE_UM")) == identv2::kNodeNoiseUm);
   CHECK(Hex(m.at("PHI_NOISE")) == identv2::kPhiNoise);
   CHECK(Hex(j.at("guard").at("ELL_A")) == identv2::kGuardAngleScaleUm);
   CHECK(Hex(j.at("guard").at("EPS")) == DBL_EPSILON);
@@ -383,10 +383,10 @@ TEST_CASE("IdentificationV2 guard breaks ties by the stated keys",
 TEST_CASE("IdentificationV2 site tables are keyed on the record's call strings",
           "[identificationv2][Serial]")
 {
-  // gen_sites.py's tables: the statement's 195 call strings (round 19h's classify_r10a_h
-  // 189, classify_r6_h 5, HalfTurn's derived sign) and the plane rule's one.
+  // gen_sites.py's tables: the statement's 200 call strings (round 19i's classify_r10a_i
+  // 193, classify_r6_i 6, HalfTurn's derived sign) and the plane rule's one.
   const auto &t = st::kTable;
-  CHECK(t.size() == 195);
+  CHECK(t.size() == 200);
   std::set<std::string_view> calls;
   for (std::size_t i = 0; i < t.size(); i++)
   {
@@ -395,7 +395,7 @@ TEST_CASE("IdentificationV2 site tables are keyed on the record's call strings",
     calls.insert(t[i].call);
   }
   CHECK(calls.size() == t.size());
-  CHECK(st::k10a_444_62.calls == 2);
+  CHECK(st::k10a_444_62.calls == 1);  // read once in the 19i file (10a_i:665)
   CHECK(st::k10a_177_18.rows == "10a:177:18m");
   CHECK(st::k10a_177_18r.helper == identv2::GuardHelper::kSign);
   CHECK(st::k10a_177_18r.factor == "Fw");
@@ -699,4 +699,50 @@ TEST_CASE("IdentificationV2 guard answers as the pinned file's record on further
                                          << " call strings, pinned-differs calls "
                                          << flips);
   CHECK(files > 0);
+}
+
+TEST_CASE("IdentificationV2 guard a tie offset states a side not a size",
+          "[identificationv2][Serial]")
+{
+  // test_guard_r19i.py's test_a_tie_offset_states_a_side_not_a_size (round 19i, T0,
+  // R19I-R16): b = t + eps with eps the file's literal window; a op t, and within the guard
+  // of t the side is eps's sign: its size is not read (the guard's domain as the case's).
+  const identv2::Guard g(5124.0);
+  const double gL = g.gL(), t = 3.0;
+  using identv2::CmpOp;
+  const auto &L = st::k10a_105_7;                                    // cmp, kind L
+  CHECK_FALSE(g.Cmp(L, t + gL / 4, CmpOp::kGe, t + 1e-9, t, 1e-9));  // at t: 0 >= 1e-9
+  CHECK(g.Cmp(L, t + gL / 4, CmpOp::kGe, t - 1e-9, t, -1e-9));       // at t: 0 >= -1e-9
+  CHECK_FALSE(g.Cmp(L, t + gL / 4, CmpOp::kGe, t + 1e-3, t, 1e-3));  // as 1e-9: no size
+  CHECK(g.Cmp(L, t + 4 * gL, CmpOp::kGe, t + 1e-3, t, 1e-3));        // a >= t, not t + eps
+  // the element-wise path reads the same four
+  const std::vector<double> eps{1e-9, -1e-9, 1e-3, 1e-3};  // an Operand is a view
+  identv2::CmpExtra x;
+  x.t = identv2::Operand(t);
+  x.eps = identv2::Operand(eps);
+  const std::vector<double> a{t + gL / 4, t + gL / 4, t + gL / 4, t + 4 * gL};
+  const std::vector<double> b{t + 1e-9, t - 1e-9, t + 1e-3, t + 1e-3};
+  CHECK(g.Cmp(L, identv2::Operand(a), CmpOp::kGe, identv2::Operand(b), x) ==
+        std::vector<std::uint8_t>{0, 1, 0, 1});
+}
+
+TEST_CASE("IdentificationV2 guard count and searchsorted pin to the guard",
+          "[identificationv2][Serial]")
+{
+  // test_guard_r19i.py's test_count_and_searchsorted_pin_to_the_guard: a count within its
+  // guard of an integer reads the integer under ceil, floor and int; searchsorted counts an
+  // element within the guard of v as equal to v.
+  const identv2::Guard g(5124.0);
+  const double gL = g.gL(), h = 0.25;
+  const auto &N = st::k10a_109_34;  // count, kind N
+  CHECK(g.Count(N, 5.0 + 1e-13, h, identv2::CountHow::kCeil) == 5.0);
+  CHECK(g.Count(N, 5.0 - 1e-13, h, identv2::CountHow::kFloor) == 5.0);
+  CHECK(g.Count(N, 5.0 - 1e-13, h, identv2::CountHow::kInt) == 5.0);
+  CHECK(g.Count(N, 5.3, h, identv2::CountHow::kCeil) == 6.0);
+  const auto &S = identv2::sites_provider::kprov_106_16;  // searchsorted, kind L
+  const std::vector<double> a{1.0, 2.0, 3.0};
+  using identv2::SearchSide;
+  CHECK(g.SearchSorted(S, a, identv2::Operand(2.0 + gL / 4), SearchSide::kLeft)[0] == 1);
+  CHECK(g.SearchSorted(S, a, identv2::Operand(2.0 - gL / 4), SearchSide::kRight)[0] == 2);
+  CHECK(g.SearchSorted(S, a, identv2::Operand(2.0 + 4 * gL), SearchSide::kLeft)[0] == 2);
 }

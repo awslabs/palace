@@ -36,8 +36,12 @@ namespace palace::identv2
 
 // The factor at an extremum of computed keys (gap G-U32, ruling P2-R14), defined in
 // identificationv2reading.cpp (stage A's one place for that choice).
-double FactorAtMaximum(std::span<const double> keys, std::span<const double> F);
-double FactorAtMinimum(std::span<const double> keys, std::span<const double> F);
+double FactorAtMaximum(const Guard &guard, GuardKind kind, std::span<const double> keys,
+                       std::span<const double> F);
+double FactorAtMinimum(const Guard &guard, GuardKind kind, std::span<const double> keys,
+                       std::span<const double> F);
+// groups = sort_by(10a:649:e, groups + iso, ...) and isV (round 19i's e), defined there.
+void JoinGroups(const Guard &guard, ReadingAtoms &atoms);
 
 }  // namespace palace::identv2
 
@@ -545,8 +549,7 @@ StageASets(const char *dir, const std::string &prefix = "")
 // is compiled with contraction on: its one product feeding a sum (j T) is exact here.
 std::vector<double> ConcSumFull(const identv2::Guard &guard, std::span<const double> s,
                                 std::span<const double> a, std::span<const double> w,
-                                double h, bool closed, double T, identv2::SumOrder order,
-                                std::span<const double> q)
+                                double h, bool closed, double T, std::span<const double> q)
 {
   const auto box = guard.Cmp(identv2::sites_statement::k10a_491_10, identv2::Operand(w),
                              identv2::CmpOp::kGt, 0.0);
@@ -557,7 +560,7 @@ std::vector<double> ConcSumFull(const identv2::Guard &guard, std::span<const dou
     point_a[i] = box[i] ? 0.0 : a[i];
     wmax = box[i] ? std::max(wmax, w[i]) : wmax;
   }
-  std::vector<double> out = identv2::HatSum(s, point_a, h, closed, T, order)(q);
+  std::vector<double> out = identv2::HatSum(s, point_a, h, closed, T)(q);
   const double st = h / std::sqrt(2.0);
   const long k = closed ? static_cast<long>(std::ceil((2 * st + wmax) / T)) + 1 : 0;
   REQUIRE(k <= 2);
@@ -600,35 +603,41 @@ TEST_CASE("IdentificationV2 statement concentration sum is conc_sum's",
     const auto s = Hexes(c.at("s")), phi = Hexes(c.at("phi")), w = Hexes(c.at("w"));
     const auto q = Hexes(c.at("q")), want = Hexes(c.at("conc"));
     const auto got = identv2::ConcSum(guard, s, phi, w, 2 * 1.9, name == "loop", T)(q);
-    const auto pairwise = identv2::ConcSum(guard, s, phi, w, 2 * 1.9, name == "loop", T,
-                                           identv2::SumOrder::kPairwise)(q);
     REQUIRE(got.size() == want.size());
     for (std::size_t k = 0; k < q.size(); k++)
     {
+      // the one sum rule of round 19i within 1e-14 of the 19h file's numpy-order value
       CHECK(std::abs(got[k] - want[k]) <= 1e-14 * (1.0 + std::abs(want[k])));
-      // numpy's order (shared commit S4): conc_sum's own value bit for bit at h = 2 R.
-      CHECK(std::bit_cast<std::uint64_t>(pairwise[k]) ==
-            std::bit_cast<std::uint64_t>(want[k]));
     }
   }
 }
 
-// Gap G-U32 (ruling P2-R14): stage A's factor at an extremum of keys is the pinned rule's
-// (_f_at_max: the element that is the extremum; at an exact tie, signed zeros too, the
-// largest F); a key one ulp off the extremum is not a tie.
-TEST_CASE("IdentificationV2 statement factor at an extremum is the pinned rule's",
+// Round 19i's a2 (R19I-R5; the 19h case of the exact tie moves by it): stage A's factor at
+// an extremum of keys is the largest F among the stations within their OWN guard of the
+// extremum (one ulp off ties; signed zeros tie); a station farther than its own guard does
+// not, whatever the others' guards.
+TEST_CASE("IdentificationV2 statement factor at an extremum reads each station's own guard",
           "[identificationv2][Serial]")
 {
+  const identv2::Guard guard(100.0);
+  const auto kA = identv2::GuardKind::kA;
   const std::vector<double> F = {5.0, 2.0, 7.0, 4.0, 9.0};
   const std::vector<double> high = {1.0, 3.0, 2.0, 3.0, std::nextafter(3.0, 0.0)};
   const std::vector<double> low = {2.0, -1.0, 0.5, -1.0, std::nextafter(-1.0, 0.0)};
-  CHECK(identv2::FactorAtMaximum(high, F) == 4.0);
-  CHECK(identv2::FactorAtMinimum(low, F) == 4.0);
+  CHECK(identv2::FactorAtMaximum(guard, kA, high, F) == 9.0);
+  CHECK(identv2::FactorAtMinimum(guard, kA, low, F) == 9.0);
   const std::vector<double> zeros = {0.0, -0.0, 1.0}, zeros_low = {0.0, -0.0, -1.0};
-  const std::vector<double> F3 = {5.0, 2.0, 7.0}, F3r = {2.0, 5.0, 7.0};
-  CHECK(identv2::FactorAtMaximum(zeros_low, F3) == 5.0);
-  CHECK(identv2::FactorAtMinimum(zeros, F3) == 5.0);
-  CHECK(identv2::FactorAtMaximum(zeros_low, F3r) == 5.0);
+  const std::vector<double> F3 = {5.0, 2.0, 7.0};
+  CHECK(identv2::FactorAtMaximum(guard, kA, zeros_low, F3) == 5.0);
+  CHECK(identv2::FactorAtMinimum(guard, kA, zeros, F3) == 5.0);
+  // d between the guard of F = 3 and that of F = 100: only the second station ties
+  const double g3 = guard.Raised(kA, guard.Of(kA), 3.0);
+  const double g100 = guard.Raised(kA, guard.Of(kA), 100.0);
+  const double d = 0.5 * g100;
+  REQUIRE(d > 2.0 * g3);
+  const std::vector<double> two = {3.0, 3.0 - d};
+  CHECK(identv2::FactorAtMaximum(guard, kA, two, std::vector<double>{0.5, 3.0}) == 0.5);
+  CHECK(identv2::FactorAtMaximum(guard, kA, two, std::vector<double>{0.5, 100.0}) == 100.0);
 }
 
 // Ruling P2-R16: ConcSum's windowed form = the full form bit for bit, both sum orders, on
@@ -642,10 +651,9 @@ TEST_CASE(
                        const std::vector<double> &a, const std::vector<double> &w,
                        bool closed, double T, const std::vector<double> &q)
   {
-    for (const auto order : {identv2::SumOrder::kSequential, identv2::SumOrder::kPairwise})
     {
-      const auto got = identv2::ConcSum(guard, s, a, w, 2 * 1.9, closed, T, order)(q);
-      const auto want = ConcSumFull(guard, s, a, w, 2 * 1.9, closed, T, order, q);
+      const auto got = identv2::ConcSum(guard, s, a, w, 2 * 1.9, closed, T)(q);
+      const auto want = ConcSumFull(guard, s, a, w, 2 * 1.9, closed, T, q);
       REQUIRE(got.size() == want.size());
       std::size_t differ = 0;
       for (std::size_t m = 0; m < q.size(); m++)
@@ -997,5 +1005,30 @@ TEST_CASE("IdentificationV2 statement stage A keeps its discrete fields under in
     CHECK(shift == inputs.size());
     CHECK(mirrored == inputs.size());
     CHECK(reversed_folds == inputs.size());
+  }
+}
+
+// Round 19i's form e (items 10, 16; site 10a:649:e): stage A's vertex groups and isolated
+// sharp nodes are ordered by their start a; two whose a lie within the L guard of each
+// other are ordered by their stated keys (soft, b), not by a's last bits; farther apart, by
+// a.
+TEST_CASE("IdentificationV2 statement vertex groups tied in a read by their stated keys",
+          "[identificationv2][Serial]")
+{
+  const identv2::Guard guard(100.0);
+  const double g = guard.Of(identv2::GuardKind::kL);
+  for (const double d : {0.5 * g, 4.0 * g})
+  {
+    INFO("the groups' starts " << d / g << " guards apart");
+    identv2::ReadingAtoms atoms;
+    atoms.s = {0.0, 1.0, 2.0, 3.0};
+    atoms.groups = {{{2}, 1.0 + d, 1.5, 1.0, false}};
+    atoms.iso = {{{1}, 1.0, 1.2, 1.0, true}};
+    identv2::JoinGroups(guard, atoms);
+    REQUIRE(atoms.groups.size() == 2);
+    const bool tied = d < g;
+    CHECK(atoms.groups[0].soft == !tied);
+    CHECK(atoms.groups[1].soft == tied);
+    CHECK(atoms.isV == std::vector<std::uint8_t>{0, 1, 1, 0});
   }
 }

@@ -156,15 +156,15 @@ TEST_CASE("IdentificationV2 chains: a sheet's loop, its start, direction and fix
   CHECK((set.loops == 1 && set.raw_nodes == 4 && set.kept_nodes == 4));
   CHECK(set.metal_side_nodes == 0);
 
-  // A 2 x 1 sheet with a port face under half its lower side: the lower side is S | P, so
-  // its collinear middle node is FIXED and kept (a class change), the upper side's middle
-  // node is removed; the change nodes are fixed, nothing else.
+  // A 2 x 1 sheet whose lower right triangle carries metal attribute 2: the pieces on its
+  // lower and right sides change attribute (no edge class changes since the port bit left,
+  // decision 2493), so the lower side's collinear middle node is FIXED and kept, the upper
+  // side's middle node is removed; the change nodes are fixed, nothing else.
   BoundaryTriangles s;
   Add(s, {{{0, 0, 0}, {1, 0, 0}, {1, 1, 0}}}, 1, kKindMetal);
   Add(s, {{{0, 0, 0}, {1, 1, 0}, {0, 1, 0}}}, 1, kKindMetal);
-  Add(s, {{{1, 0, 0}, {2, 0, 0}, {2, 1, 0}}}, 1, kKindMetal);
+  Add(s, {{{1, 0, 0}, {2, 0, 0}, {2, 1, 0}}}, 2, kKindMetal);
   Add(s, {{{1, 0, 0}, {2, 1, 0}, {1, 1, 0}}}, 1, kKindMetal);
-  Add(s, {{{1, 0, 0}, {2, 0, 0}, {1.5, 0, -1}}}, 2, kKindPort);
   const auto cs = ClassifyBoundaryTriangles(s, 2.0, kR);
   const auto sp = BuildChains(cs, 2.0, kR);
   REQUIRE(sp.chains.size() == 1);
@@ -172,19 +172,20 @@ TEST_CASE("IdentificationV2 chains: a sheet's loop, its start, direction and fix
   CHECK(Walk(cs, lp) ==
         std::vector<Point3>{
             {0, 0, 0}, {1, 0, 0}, {2, 0, 0}, {2, 1, 0}, {1, 1, 0}, {0, 1, 0}});
-  CHECK(lp.fixed == std::vector<std::uint8_t>{0, 1, 1, 0, 0, 0});
+  CHECK(lp.fixed == std::vector<std::uint8_t>{0, 1, 0, 1, 0, 0});
   CHECK(lp.kept == std::vector<std::size_t>{0, 1, 2, 3, 5});
-  CHECK(cs.edge_class[lp.piece[1]] == kClassP);
+  CHECK((cs.metal_attribute[lp.piece[1]] == 2 && cs.edge_class[lp.piece[1]] == kClassS));
 
-  // The square with a port face under its lower side: the change nodes are the loop's start
-  // and the next node, so the closing pair of pieces (the last and the first) fixes node 0.
+  // The square whose lower right triangle carries attribute 2: the change nodes are the
+  // loop's start and node 2, so the closing pair of pieces (the last and the first) fixes
+  // node 0.
   BoundaryTriangles q;
-  Square(q);
-  Add(q, {{{0, 0, 0}, {1, 0, 0}, {0.5, 0, -1}}}, 2, kKindPort);
+  Add(q, {{{0, 0, 0}, {1, 0, 0}, {1, 1, 0}}}, 2, kKindMetal);
+  Add(q, {{{0, 0, 0}, {1, 1, 0}, {0, 1, 0}}}, 1, kKindMetal);
   const auto cq = ClassifyBoundaryTriangles(q, 1.0, kR);
   const auto sq = BuildChains(cq, 1.0, kR);
   REQUIRE(sq.chains.size() == 1);
-  CHECK(sq.chains[0].fixed == std::vector<std::uint8_t>{1, 1, 0, 0});
+  CHECK(sq.chains[0].fixed == std::vector<std::uint8_t>{1, 0, 1, 0});
 
   // MINOR-3 of the code review: the start is the smallest KEPT node, not the smallest raw
   // node: the square's left side carries a node at x = -tol / 4, the loop's smallest raw
@@ -292,6 +293,27 @@ TEST_CASE("IdentificationV2 chains: a loop off one plane takes C4's sense",
   }
 }
 
+TEST_CASE("IdentificationV2 chains: the direction takes its plane from P2's plane rule",
+          "[identificationv2][Serial]")
+{
+  // Round 19i item 25 (P2-R31): a chain P2's plane rule reads as planar (PlanarChain on the
+  // rows P2 reads, at its guard) is walked with the metal on its left, also where its z
+  // values differ by round-off (the exact z test left it to C4, which walks this square
+  // clockwise: the metal on the right); a node far off the plane leaves it to C4.
+  for (const double dz : {0.0, 1e-15, -3e-16})
+  {
+    CAPTURE(dz);
+    BoundaryTriangles s;
+    Add(s, {{{0, 0, 0}, {1, 0, 0}, {1, 1, dz}}}, 1, kKindMetal);
+    Add(s, {{{0, 0, 0}, {1, 1, dz}, {0, 1, 0}}}, 1, kKindMetal);
+    const auto c = ClassifyBoundaryTriangles(s, 1.0, kR);
+    const auto set = BuildChains(c, 1.0, kR);
+    REQUIRE(set.chains.size() == 1);
+    CHECK(Walk(c, set.chains[0]) ==
+          std::vector<Point3>{{0, 0, 0}, {1, 0, 0}, {1, 1, dz}, {0, 1, 0}});
+  }
+}
+
 TEST_CASE("IdentificationV2 chains: the metal-side counter of ruling P1-R1",
           "[identificationv2][Serial]")
 {
@@ -305,7 +327,7 @@ TEST_CASE("IdentificationV2 chains: the metal-side counter of ruling P1-R1",
     c.edge = {{0, 1}, {1, 2}, {2, 3}};
     c.edge_class = {kClassS, kClassS, kClassS};
     c.edge_m = {1, 1, 1};
-    c.conductor = {1, 1, 1};
+    c.metal_attribute = {1, 1, 1};
     c.n_metal = {n0, n1, n2};
     const auto set = BuildChains(c, 3.0, kR);
     REQUIRE(set.chains.size() == 1);
@@ -332,7 +354,7 @@ TEST_CASE("IdentificationV2 chains: the near-tolerance band of the load line",
     c.edge = {{0, 1}, {1, 2}};
     c.edge_class = {kClassS, kClassS};
     c.edge_m = {1, 1};
-    c.conductor = {1, 1};
+    c.metal_attribute = {1, 1};
     c.n_metal = {{0, 1, 0}, {0, 1, 0}};
     const auto set = BuildChains(c, 2.0, kR);
     REQUIRE(set.chains.size() == 1);
@@ -436,20 +458,19 @@ TEST_CASE("IdentificationV2 chains: the dump's arrays of a loop and of a fold",
   CHECK((d.edge_class.size() == 4 && d.node_xyz.size() == 12 && d.undecided_edge.empty()));
   CHECK((d.raw_xyz == std::vector<double>{0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0}));
 
-  // The 2 x 1 sheet with a port face under half its lower side: per raw node the fixed
-  // flags (the S | P change nodes), per raw piece the class and conductor, the kept set.
+  // The 2 x 1 sheet whose lower right triangle carries metal attribute 2: per raw node the
+  // fixed flags (the attribute change nodes), per raw piece the class and metal attribute,
+  // the kept set.
   BoundaryTriangles s;
   Add(s, {{{0, 0, 0}, {1, 0, 0}, {1, 1, 0}}}, 1, kKindMetal);
   Add(s, {{{0, 0, 0}, {1, 1, 0}, {0, 1, 0}}}, 1, kKindMetal);
-  Add(s, {{{1, 0, 0}, {2, 0, 0}, {2, 1, 0}}}, 1, kKindMetal);
+  Add(s, {{{1, 0, 0}, {2, 0, 0}, {2, 1, 0}}}, 2, kKindMetal);
   Add(s, {{{1, 0, 0}, {2, 1, 0}, {1, 1, 0}}}, 1, kKindMetal);
-  Add(s, {{{1, 0, 0}, {2, 0, 0}, {1.5, 0, -1}}}, 2, kKindPort);
   const auto cs = ClassifyBoundaryTriangles(s, 2.0, kR);
   const auto ds = DumpArrays(cs, BuildChains(cs, 2.0, kR));
-  CHECK(ds.raw_fixed == std::vector<std::uint8_t>{0, 1, 1, 0, 0, 0});
-  CHECK(ds.piece_class ==
-        std::vector<std::int8_t>{kClassS, kClassP, kClassS, kClassS, kClassS, kClassS});
-  CHECK(ds.piece_conductor == std::vector<std::int32_t>(6, 1));
+  CHECK(ds.raw_fixed == std::vector<std::uint8_t>{0, 1, 0, 1, 0, 0});
+  CHECK(ds.piece_class == std::vector<std::int8_t>(6, kClassS));
+  CHECK(ds.piece_metal_attribute == std::vector<std::int32_t>{1, 2, 2, 1, 1, 1});
   CHECK((ds.kept == std::vector<std::int64_t>{0, 1, 2, 3, 5} &&
          ds.kept_offsets == std::vector<std::int64_t>{0, 5}));
 
@@ -471,7 +492,7 @@ TEST_CASE("IdentificationV2 chains: the dump's arrays of a loop and of a fold",
            df.undecided_edge.size() == 1));
   const auto u = df.undecided_edge[0];
   CHECK((df.edge_class[u] == kClassUndecided && df.edge_m[u] == 2 &&
-         df.edge_conductor[u] == 1));
+         df.edge_metal_attribute[u] == 1));
   const auto a = df.edge_nodes[2 * u], b = df.edge_nodes[2 * u + 1];
   CHECK(
       (std::vector<double>(df.node_xyz.begin() + 3 * a, df.node_xyz.begin() + 3 * a + 3) ==
@@ -484,7 +505,7 @@ TEST_CASE("IdentificationV2 chains: the dump's arrays of a loop and of a fold",
   CHECK(df.undecided_ends == std::vector<std::int64_t>{0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 1, 1});
 
   // Two interface faces (materials 1 | 2) on one edge, not opposite: a DIEL-UNDECIDED row
-  // (no metal, no conductor, no chain end).
+  // (no metal, no metal attribute, no chain end).
   BoundaryTriangles g;
   g.xyz = {5, 0, 0, 6, 0, 0, 5.5, 1, 0, 5, 0, 0, 6, 0, 0, 5.5, 0, 1};
   g.attribute = {20, 20};
@@ -495,6 +516,6 @@ TEST_CASE("IdentificationV2 chains: the dump's arrays of a loop and of a fold",
   REQUIRE(dg.undecided_edge.size() == 1);
   const auto v = dg.undecided_edge[0];
   CHECK((dg.edge_class[v] == kClassDielUndecided && dg.edge_m[v] == 2 &&
-         dg.edge_conductor[v] == -1));
+         dg.edge_metal_attribute[v] == -1));
   CHECK((dg.undecided_mid == std::vector<double>{5.5, 0, 0} && dg.undecided_ends.empty()));
 }

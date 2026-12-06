@@ -278,7 +278,12 @@ bool SameHalfPlane(const Point3 &w, const Point3 &n, double tol)
 
 // m(e), OPPOSITE and n_metal of one edge of unit direction d (design note 1.4; base 12's
 // _metal_halfplanes and _count_halfplanes) from the w of its selected incidences, in C3's
-// order.
+// order. THE FLAT TEST (OPPOSITE) by a physical angle (round 19i, R19I-R19, the measured
+// form ref13f): |w . pn| <= max(tol, alpha_F |w|) with alpha_F = 2e-4 rad, so that flat
+// faces turning by less than alpha_F are read flat whatever digits the mesh file holds; the
+// same-half-plane test keeps tol.
+constexpr double kFlatAngleRad = 2e-4;
+
 HalfPlanes CountHalfPlanes(const std::vector<Point3> &w, const Point3 &d, double tol)
 {
   HalfPlanes h;
@@ -309,7 +314,8 @@ HalfPlanes CountHalfPlanes(const std::vector<Point3> &w, const Point3 &d, double
   if (rep.size() == 2)
   {
     const Point3 pn = Cross(d, h.n_metal);
-    h.opposite = Dot(rep[1], h.n_metal) < 0.0 && std::abs(Dot(rep[1], pn)) <= tol;
+    h.opposite = Dot(rep[1], h.n_metal) < 0.0 &&
+                 std::abs(Dot(rep[1], pn)) <= std::max(tol, kFlatAngleRad * Norm(rep[1]));
   }
   return h;
 }
@@ -326,21 +332,28 @@ struct WeldedTriangle
 
 // THE MERGE (design note 1.3 (c), C2): coincident triangles of the same kind bits count
 // once; the kept copy has the smallest attribute (then side materials), never the gather's
-// first.
+// first; the dropped copies' attributes are kept per kept triangle (P3B-R31).
 void MergeBoundaryTriangles(std::vector<WeldedTriangle> &tri, EdgeClassification &out)
 {
   std::sort(tri.begin(), tri.end());
   std::size_t kept = 0;
+  out.merged_attribute_offsets.clear();
+  out.merged_attributes.clear();
   for (std::size_t i = 0; i < tri.size(); i++)
   {
     if (kept > 0 && tri[kept - 1].v == tri[i].v && tri[kept - 1].kind == tri[i].kind)
     {
       out.merged++;
       out.merged_different_attribute += (tri[i].attribute != tri[kept - 1].attribute);
+      out.merged_attributes.push_back(tri[i].attribute);
       continue;
     }
+    out.merged_attribute_offsets.push_back(
+        static_cast<std::int64_t>(out.merged_attributes.size()));
     tri[kept++] = tri[i];
   }
+  out.merged_attribute_offsets.push_back(
+      static_cast<std::int64_t>(out.merged_attributes.size()));
   tri.resize(kept);
 }
 
@@ -371,14 +384,14 @@ void DropUntagged(std::vector<WeldedTriangle> &untagged,
 }
 
 // THE CLASSES (design note 1.5; SPEC S1.2), from m(e) and the non-metal incidences.
-std::int8_t EdgeClassOf(const HalfPlanes &h, bool truncation, bool port)
+std::int8_t EdgeClassOf(const HalfPlanes &h, bool truncation)
 {
   switch (h.m)
   {
     case 0:
       return kClassNone;
     case 1:
-      return truncation ? kClassC : (port ? kClassP : kClassS);
+      return truncation ? kClassC : kClassS;
     case 2:
       return h.opposite ? kClassInterior : kClassUndecided;
     default:
@@ -398,7 +411,8 @@ std::size_t EdgeEnd(const std::vector<Incidence> &inc, std::size_t i)
 }
 
 // The sub-edges of the merged boundary triangles with their classes (design note 1.3-1.5);
-// the conductor is the smallest attribute over the edge's metal incidences (C2, MINOR-2).
+// the metal attribute is the smallest attribute over the edge's metal incidences (C2,
+// MINOR-2; not a conductor: P5-R1).
 void ClassifyEdges(const std::vector<WeldedTriangle> &tri, double tol,
                    EdgeClassification &out)
 {
@@ -416,7 +430,7 @@ void ClassifyEdges(const std::vector<WeldedTriangle> &tri, double tol,
       out.edge_tri.push_back(inc[k].tri);
     }
     out.edge_tri_offsets.push_back(static_cast<std::int64_t>(out.edge_tri.size()));
-    bool truncation = false, port = false;
+    bool truncation = false;
     int lowest = -1, highest = -1;
     w.clear();
     for (std::size_t k = i; k < j; k++)
@@ -425,7 +439,6 @@ void ClassifyEdges(const std::vector<WeldedTriangle> &tri, double tol,
       if (!(t.kind & kKindMetal))
       {
         truncation |= (t.kind & kKindTruncation) != 0;
-        port |= (t.kind & kKindPort) != 0;
         continue;
       }
       w.push_back(FarPerpendicular(out.node, inc[k]));
@@ -435,9 +448,9 @@ void ClassifyEdges(const std::vector<WeldedTriangle> &tri, double tol,
     const Point3 d = Unit(Minus(out.node[inc[i].hi], out.node[inc[i].lo]));
     const HalfPlanes h = CountHalfPlanes(w, d, tol);
     out.edge.push_back({inc[i].lo, inc[i].hi});
-    out.edge_class.push_back(EdgeClassOf(h, truncation, port));
+    out.edge_class.push_back(EdgeClassOf(h, truncation));
     out.edge_m.push_back(static_cast<std::int8_t>(std::min(h.m, 127)));
-    out.conductor.push_back(lowest);
+    out.metal_attribute.push_back(lowest);
     out.n_metal.push_back(h.n_metal);
     out.edge_attribute_differs += (lowest != highest);
     out.edge_truncation.push_back(truncation);
@@ -457,7 +470,7 @@ void ClassifyDielectricEdges(const std::vector<WeldedTriangle> &boundary,
                              const std::vector<WeldedTriangle> &untagged, double tol,
                              EdgeClassification &out)
 {
-  constexpr std::uint8_t kinds = kKindMetal | kKindTruncation | kKindPort;
+  constexpr std::uint8_t kinds = kKindMetal | kKindTruncation;
   std::vector<Triangle> surface, exterior;
   for (const WeldedTriangle &t : boundary)
   {

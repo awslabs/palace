@@ -19,7 +19,8 @@ def cross(ax, ay, bx, by):
 
 
 def dot(ax, ay, bx, by):
-    return ax * bx + ay * by, [math.fma(ax, bx, ay * by), math.fma(ay, by, ax * bx)]
+    # round 19i: fsum_np of the two products (their one addition, a zero +0.0)
+    return (ax * bx + ay * by) + 0.0, [math.fma(ax, bx, ay * by) + 0.0, math.fma(ay, by, ax * bx) + 0.0]
 
 
 def norm(dx, dy):
@@ -47,14 +48,13 @@ def cdf(x, st):
 def hat3(q, s0, s1, s2, a0, a1, a2, h):
     st = h / math.sqrt(2.0)
     w = [weight(abs(q - s) / st)[0] for s in (s0, s1, s2)]
-    t = [w[0] * a0, w[1] * a1, w[2] * a2]
-    return ((t[0] + t[1]) + t[2]) / st, [(math.fma(w[1], a1, t[0]) + t[2]) / st,
-                                         math.fma(w[2], a2, t[0] + t[1]) / st]
+    t = [w[0] * a0, w[1] * a1, w[2] * a2]   # round 19i: the sum by the one sum rule (math.fsum)
+    return math.fsum(t) / st, [(math.fma(w[1], a1, t[0]) + t[2]) / st, math.fma(w[2], a2, t[0] + t[1]) / st]
 
 
 def flin(w0, w1, w2, fi0, fo0, fo1, fo2):
     j = [abs(w0 - w1) * fo0, abs(w1 - w2) * fo1, abs(w2 - 0.0) * fo2]
-    s = (j[0] + j[1]) + j[2]
+    s = math.fsum(j)   # round 19i: the one sum rule
     plain = (s + abs(w0) * fi0) + 0.0
     return plain, [(math.fma(abs(w0), fi0, s)) + 0.0, (math.fma(abs(w1 - w2), fo1, j[0]) + j[2] + abs(w0) * fi0)]
 

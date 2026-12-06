@@ -176,17 +176,9 @@ const json &Entries(const json &d, const char *key)
 FacingEntry ParseFacing(const json &f)
 {
   const std::string where = "a 'facing' entry";
-  FacingEntry e{String(f, "kind", where),
-                Number(f, "deg", where),
-                Number(f, "tol", where),
-                Boolean(f, "convex", where),
-                Number(f, "g_lo", where),
-                Number(f, "g_hi", where),
-                std::nullopt};
-  if (e.kind != "V")
-  {
-    e.r = Number(f, "r", where);
-  }
+  FacingEntry e{String(f, "kind", where), Number(f, "deg", where),
+                Number(f, "tol", where),  Boolean(f, "convex", where),
+                Number(f, "g_lo", where), Number(f, "g_hi", where)};
   return e;
 }
 
@@ -229,8 +221,9 @@ std::vector<double> Numbers(const json &o, const char *key, const std::string &w
 
 // SCOPE_LIMIT15 = d.get('scope_limit_r16') or d.get('scope_limit_r10') [provider_r16_h.py]:
 // mesh_dependent reads a 'deg' grid when the region has one (searchsorted over it and the
-// bounds at k, k + 1: an ascending grid of two angles or more, one bound each), else one
-// bound r_max_R in [deg_lo, deg_hi]; the band is read where the map sets mesh_dep.
+// bounds at k, k + 1: an ascending grid of two angles or more, one bound each); a region
+// without 'deg' is the single form, refused by name where mesh_dependent reaches it
+// (TABLE-UNSUPPORTED, R19I-R31 Q5); the band is read where the map sets mesh_dep.
 ScopeLimit ParseScopeLimit(const json &d)
 {
   ScopeLimit s;
@@ -253,9 +246,6 @@ ScopeLimit ParseScopeLimit(const json &d)
   if (!lim.contains("deg"))
   {
     s.form = ScopeLimit::Form::kSingle;
-    s.r_max_R = {Number(lim, "r_max_R", where)};
-    s.deg_lo = Number(lim, "deg_lo", where);
-    s.deg_hi = Number(lim, "deg_hi", where);
     return s;
   }
   s.form = ScopeLimit::Form::kPerAngle;
@@ -312,7 +302,7 @@ ArmTable ParseArmTable(std::string_view text)
   // d.get('facing', [the file's default of load_arms]).
   if (!d.contains("facing"))
   {
-    t.facing = {FacingEntry{"V", 90.0, 5.0, true, 1.5, 3.0, std::nullopt}};
+    t.facing = {FacingEntry{"V", 90.0, 5.0, true, 1.5, 3.0}};
   }
   for (const json &f : Entries(d, "facing"))
   {

@@ -188,6 +188,12 @@ std::string LibraryCheckMessage(const LibraryCheckReport &report,
                                 const LibraryCheckLibrary &library, const std::string &when,
                                 const LibrarySubstrateLine &substrate_line);
 
+// THE SHEETS PALACE APPLIES IN MAGNETOSTATIC RUNS ONLY (ruling SC-R1): in an electrostatic,
+// eigenmode or driven run, one named line per boundary attribute listed as Superconductor
+// or as a FluxLoop film that is not metal in this run (MetalBoundaryConditionsByAttribute);
+// none in another problem type. A note: no value changes.
+std::vector<std::string> MagnetostaticOnlySheetLines(const IoData &iodata);
+
 // The tolerated mismatches of `report` into the request's record (empty: none).
 void RecordLibraryMismatch(
     const LibraryCheckReport &report,

@@ -89,7 +89,6 @@ inline constexpr StatementDefaults kStatementDefaults{};
 // The module constants of the pinned files and the guard.
 inline constexpr double kRStatementUm = 1.9;  // R (um) [r6h:29; guard_r19h R]
 inline constexpr double kPhiTieDeg = 1e-9;    // PHI_TIE_DEG [10ah:99]
-inline constexpr double kNodeNoiseUm = 1e-3;  // NODE_NOISE_UM (um) [10ah:102]
 inline constexpr double kPhiNoise =
     2 * 1e-3 / (0.125 * 1.9);                   // PHI_NOISE (rad) [10ah:1053]
 inline constexpr double kCollapseH = 1.9 / 32;  // collapse's h = R / 32 (um) [10ah:201]

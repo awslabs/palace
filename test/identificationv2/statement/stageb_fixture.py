@@ -1,7 +1,7 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 """Identification v2, package P2, worker B (review MAJOR-1, ruling P2-R18): THE ALWAYS-ON FIXTURE OF STAGE B AND read(),
-made from the pinned statement (round 19h's classify_r10a_h through guard_r19h, GUARD19H_MODE=pin, its record on):
+made from the pinned statement (round 19i's classify_r10a_i through guard_r19i, GUARD19H_MODE=pin, its record on):
   python stageb_fixture.py <identv2 lane> <out dir>
 writes in <out dir> (the in-tree copy: test/data/identificationv2/statement/; a re-make gives the same bytes):
   stageb-fixture-a.npz     the stage-A asset of every chain (asset_layout.stage_a: StageB's feed; stored members)
@@ -11,7 +11,7 @@ writes in <out dir> (the in-tree copy: test/data/identificationv2/statement/; a 
   stageb-fixture-rec.json  the pinned file's guard record of the same reading (classify, then read() once at q), per
                            stage-B call string (every k<site> of identificationv2{members,cells,windows,read}.cpp):
                            calls, values, values inside the guard, flips, values inside the raised guard only, the
-                           largest raise (guard_r19h._rec / _rec_raise)
+                           largest raise (guard_r19i._rec / _rec_raise)
   stageb-fixture-MANIFEST.json  the chains (name, kind, classification, points), each file's sha256, the rule lane's
                            files' sha256, the interpreter (python, numpy)
 THE CHAINS: the 10 map chains of asset-small (map12_arm_end_d3, map12_loop_p10, map12_pair_v90_d9, map12_taper_in_arm;
@@ -50,7 +50,7 @@ MAP = ("map12_arm_end_d3", "map12_loop_p10", "map12_pair_v90_d9", "map12_taper_i
 MAP_EXTRA = (("map12_loop_p10", "nq32-even-n0-free-hNone-jog1"), ("map12_loop_p15", "nq4-jit30-n0-free-h0.5"),
              ("map12_loop_p20", "nq3-jit30-n0-free-h0.5"), ("map12_loop_p10", "nq1-grade4-n0-free-hNone"),
              ("map12_loop_p10", "nq2-alt2-n0-free-hNone"))
-RULE_FILES = ("proofs/classify_r10a_h.py", "proofs/guard_r19h.py", "proofs/classify_r6_h.py", "curve-suite/harness.py")
+RULE_FILES = ("proofs/classify_r10a_i.py", "proofs/guard_r19i.py", "proofs/classify_r6_i.py", "curve-suite/harness.py")
 FLIP_EXEMPT = ("10a:444:39", "10a:446:24")   # gate_wrappers.py's: flips at exact ties, not compared
 EDGE = 1e-12   # the offset of a point beside a node, a seam or a member's edge
 
@@ -95,7 +95,7 @@ def attack_chains(R, EPS):
     t = lambda P: _place(P, A, O)  # noqa: E731
     v = lambda deg: _path(R, ("L", 8, 4), ("T", deg), ("L", 8, 4))  # noqa: E731
     flat = np.c_[np.arange(41) * R / 2 + O[0], np.full(41, O[1])]
-    gL = 4096.0 * EPS * (float(np.max(np.abs(flat))) + R)   # guard_r19h.begin's width of this chain's domain
+    gL = 4096.0 * EPS * (float(np.max(np.abs(flat))) + R)   # guard_r19i.begin's width of this chain's domain
     flat[:, 1] += 0.5 * gL * ((np.arange(41) * 7) % 5 - 2) / 2   # within +-0.5 gL of a line
     k96 = np.arange(96) * 2 * np.pi / 96
     one = [
@@ -188,17 +188,17 @@ def sha256(path):
 
 
 def main(L, OUT):
-    os.environ.update(SUITE_P2_FORM="r10a", SUITE_INPUT_FILTER="exact-r19e", SUITE_INPUT_WRITE="full-r19f",
+    os.environ.update(SUITE_P2_FORM="r19i", SUITE_INPUT_FILTER="exact-r19e", SUITE_INPUT_WRITE="full-r19f",
                       SUITE_FAMILIES="families_r12", GUARD19H_MODE="pin", PYTHONDONTWRITEBYTECODE="1")
     for k in ("GUARD19H_RECORD", "GUARD19H_X_UM", "SUITE_INPUT_FILTER_X_UM"):
         os.environ.pop(k, None)   # the record is switched on below, around the statement's calls only
     sys.path[:0] = [L + "/curve-suite", L + "/proofs", HERE]
     import asset_layout as AL
-    import guard_r19h as GR
+    import guard_r19i as GR
     import harness as H
-    mod = H.load(L + "/proofs/classify_r10a_h.py")
+    mod = H.load(L + "/proofs/classify_r10a_i.py")
     trace = AL.tracer(mod.classify_chain.__code__, AL.cut_line(mod))
-    rec_dir = tempfile.mkdtemp(prefix="stageb-fixture-")   # guard_r19h.flush's files: removed at the end
+    rec_dir = tempfile.mkdtemp(prefix="stageb-fixture-")   # guard_r19i.flush's files: removed at the end
     parts_a, parts_r, reads, qs, index = [], [], [], [], []   # the columns per classification, merged in order
 
     def classification(ins, points, label):

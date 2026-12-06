@@ -20,16 +20,32 @@ namespace palace::identv2
 // a chain. The arithmetic kernels are exported so that the bit canary reads them.
 //
 
-// The order of a sum (design note 6.7 (iv)): the file's order left to right (the product),
-// or reversed, or numpy's np.sum of a line (the test binary's two other orders); each
-// starts from numpy's identity 0.0 (shared commit S4).
-enum class SumOrder : std::uint8_t
-{
-  kSequential,
-  kReversed,
-  kPairwise
-};
-double Sum(std::span<const double> v, SumOrder order);
+// THE ONE SUM RULE OF ROUND 19i (R19I-R4; guard_r19i.fsum_np, sum19i): a float sum of the
+// statement or of the provider map is the CORRECTLY ROUNDED sum of its items, in any order:
+// their exact sum held as non-overlapping partials (Shewchuk's expansion, as Python's
+// math.fsum) rounded once, half to even; an exact zero is +0.0. Items not all finite: the
+// IEEE answer (NaN, or the infinity of the one sign present); finite items whose partials
+// overflow: numpy's pairwise sum (the file's np.sum fallback).
+double Fsum(std::span<const double> items);
+
+// Every prefix of the running sum correctly rounded (guard_r19i.cumsum_cr): out[i] =
+// Fsum(items[0..i]); a sequence with an item that is not finite: np.cumsum's sequential
+// prefixes (so are finite items whose prefix overflows, where the file stops).
+std::vector<double> CumsumCr(std::span<const double> items);
+
+// A (rows x inner) times B (inner x cols), both row-major: each entry the Fsum of its
+// rounded products A[i][k] B[k][j] (guard_r19i.matmul_cr).
+std::vector<double> MatmulCr(std::span<const double> A, std::span<const double> B,
+                             std::size_t rows, std::size_t inner, std::size_t cols);
+
+// Fsum(items) over their count (guard_r19i.mean_cr).
+double MeanCr(std::span<const double> items);
+
+// A scalar's square as the pinned files write it (x ** 2 of a Python float or of a numpy
+// float64 scalar): libm's pow(x, 2), which differs from x * x in the last bit on about
+// 0.08 % of doubles; its exponent is read from a volatile, so that the compiler does not
+// fold the call into x * x. (An array's ** 2 is numpy's x * x.)
+double ScalarSquare(double x);
 
 // The arithmetic kernels the bit canary reads (plain binary64, no fused form): a node's
 // cross and dot of its unit chords (r6 _prep [r6h:56-60]), a chord's norm
@@ -48,12 +64,13 @@ double BSplineCdf(double x, double st);
 
 // classify_r6_h.HatSum [r6h:64-92]: f(x) = sum_i a_i K_h(x - x_i) / st, K the centred cubic
 // B-spline of unit mass with knot step st = h / sqrt 2, evaluated over the nodes in its
-// support (a loop unrolled k = ceil(3 h / T) + 1 periods each way, a stable sort).
+// support (a loop unrolled k = ceil(3 h / T) + 1 periods each way, a stable sort); each
+// sum by the one sum rule (r6_i:96).
 class HatSum
 {
 public:
   HatSum(std::span<const double> s, std::span<const double> a, double h, bool closed,
-         double T, SumOrder order = SumOrder::kSequential);
+         double T);
   std::vector<double> operator()(std::span<const double> q) const;
   double Step() const { return st_; }
   std::span<const double> Nodes() const { return x_; }
@@ -62,7 +79,6 @@ public:
 private:
   std::vector<double> x_, a_;
   double st_;
-  SumOrder order_;
 };
 
 // The nodes of a loop unrolled 2 k + 1 times and stably sorted, as HatSum and _f_hat build

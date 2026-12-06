@@ -5,6 +5,7 @@
 #define PALACE_MODELS_IDENTIFICATION_V2_ARM_TABLE_HPP
 
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -52,9 +53,9 @@ struct ArmClass
   std::optional<double> effective_tail;
 };
 
-// An entry of 'facing' [provider_r16_h.py in_facing_domain]: the proven facing domain of a
-// corner class at a gap in [g_lo, g_hi] (R): kind "V" a vertex within tol of deg (deg), any
-// other kind a fillet of arc radius within 2 % of r (R) turning within tol of deg.
+// An entry of 'facing' [provider_r16_i.py in_facing_domain]: the proven facing domain of a
+// corner class at a gap in [g_lo, g_hi] (R): kind "V" a vertex within tol of deg (deg); any
+// other kind is refused by name where the map reaches it (TableUnsupported, R19I-R31 Q5).
 struct FacingEntry
 {
   std::string kind;
@@ -63,7 +64,6 @@ struct FacingEntry
   bool convex;
   double g_lo;
   double g_hi;
-  std::optional<double> r;
 };
 
 // An entry of 'brackets' [status14.py status_of]: an inherited class cls whose reading lies
@@ -97,10 +97,11 @@ struct ClassEdge
   double band_deg;
 };
 
-// The mesh-dependent region [provider_r16_h.py SCOPE_LIMIT15, mesh_dependent]: the table's
+// The mesh-dependent region [provider_r16_i.py SCOPE_LIMIT15, mesh_dependent]: the table's
 // 'scope_limit_r16', else its 'scope_limit_r10' (kNone when neither is a non-empty object):
-// with 'deg' a bound per angle of a grid (r_max_R[k] at deg[k]; R16.B-4), without it the
-// one bound r_max_R[0] in [deg_lo, deg_hi] (R15.B-3); band = its 'band' (absent: false).
+// with 'deg' a bound per angle of a grid (r_max_R[k] at deg[k]; R16.B-4); without it the
+// single form kSingle, refused by name when reached (R19I-R31 Q5); band = its 'band'
+// (absent: false).
 struct ScopeLimit
 {
   enum class Form
@@ -112,9 +113,18 @@ struct ScopeLimit
   Form form = Form::kNone;
   std::vector<double> deg;
   std::vector<double> r_max_R;
-  double deg_lo = 0.0;
-  double deg_hi = 0.0;
   bool band = false;
+};
+
+// A form of the table no branch of the pinned statement serves (R19I-R31 Q5, list item 28:
+// a scope limit without 'deg', a facing entry of a kind other than V), thrown where the
+// statement reaches it: the provider stage stops by its text, the field named.
+struct TableUnsupported : std::invalid_argument
+{
+  explicit TableUnsupported(const std::string &what)
+    : std::invalid_argument("identification v2: TABLE-UNSUPPORTED: " + what)
+  {
+  }
 };
 
 // The table as the map reads it (design note 4.1-4.2): the classes in the file's order; the

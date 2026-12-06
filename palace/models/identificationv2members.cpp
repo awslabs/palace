@@ -176,71 +176,56 @@ double NumpyClip(double x, double lo, double hi)
   return (hi < y) ? hi : y;
 }
 
-double PythonSum(std::span<const double> v)
-{
-  if (v.empty())
-  {
-    return 0.0;
-  }
-  double f = 0.0 + v[0], c = 0.0;
-  for (std::size_t i = 1; i < v.size(); i++)
-  {
-    const double x = v[i], t = f + x;
-    c += (std::abs(f) >= std::abs(x)) ? (f - t) + x : (x - t) + f;
-    f = t;
-  }
-  return (c != 0.0 && std::isfinite(c)) ? f + c : f;
-}
-
 namespace
 {
 
-// _fine_L_of_arc(La, hL) [10ah:407-420]: numpy's np.sum of K's rows, of K and of the two
-// moments (the shared Sum in its pairwise order: numpy's since the shared S4, ruling
-// P2-R10), its cumsum (the first value, then running).
+// _fine_L_of_arc(La, hL) [10ah:407-420; 10a_i:470-480]: the sums of K's rows, of K and of
+// the two moments and the cumsum of pw, each by the one sum rule.
 double FineLOfArc(double La, double hL)
 {
   const double st = hL / std::sqrt(2.0);
   const double dx = std::min(st, std::max(La, st)) / 64.0;
   const auto x = NumpyArange(-2.0 * st - dx, La + 2.0 * st + dx, dx);
   const auto t = (La > 0) ? NumpyArange(0.0, La + dx / 2, dx) : std::vector<double>{0.0};
-  std::vector<double> K(x.size()), row(t.size()), m1(x.size()), m0(x.size());
+  std::vector<double> K(x.size()), row(t.size()), m1(x.size()), m0(x.size()), pw(x.size());
   for (std::size_t i = 0; i < x.size(); i++)
   {
     for (std::size_t j = 0; j < t.size(); j++)
     {
       row[j] = BSplineWeight(std::abs(x[i] - t[j]) / st);
     }
-    K[i] = Sum(row, SumOrder::kPairwise);
+    K[i] = Fsum(row);
   }
-  const double Ks = Sum(K, SumOrder::kPairwise);
-  double o = 0.0;
+  const double Ks = Fsum(K);
   for (std::size_t i = 0; i < x.size(); i++)
   {
-    const double pw = K[i] / Ks, pos = x[i] - x[0];
-    o = (i == 0) ? pw : o + pw;
-    m1[i] = pw * pos * (o - 0.5 * pw);
-    m0[i] = pw * pos;
+    pw[i] = K[i] / Ks;
   }
-  return 12.0 * Sum(m1, SumOrder::kPairwise) - 6.0 * Sum(m0, SumOrder::kPairwise);
+  const auto o = CumsumCr(pw);
+  for (std::size_t i = 0; i < x.size(); i++)
+  {
+    const double pos = x[i] - x[0];
+    m1[i] = pw[i] * pos * (o[i] - 0.5 * pw[i]);
+    m0[i] = pw[i] * pos;
+  }
+  return 12.0 * Fsum(m1) - 6.0 * Fsum(m0);
 }
 
-// sub_keys' Gini reading [10ah:479-481]: o = cumsum(pw) / Pm, L, cen.
+// sub_keys' Gini reading [10ah:479-481; 10a_i:555-557]: o = cumsum(pw) / Pm, L, cen (each
+// sum and prefix by the one sum rule).
 void SubKeysGini(SubKeyValues &out, std::span<const double> pw, std::span<const double> pos,
                  std::span<const double> qs, double Pm)
 {
   std::vector<double> t1(pw.size()), t2(pw.size()), t3(pw.size());
-  double cs = 0.0;
+  const auto cs = CumsumCr(pw);
   for (std::size_t i = 0; i < pw.size(); i++)
   {
-    cs = (i == 0) ? pw[i] : cs + pw[i];
-    t1[i] = pw[i] * pos[i] * (cs / Pm - 0.5 * pw[i] / Pm);
+    t1[i] = pw[i] * pos[i] * (cs[i] / Pm - 0.5 * pw[i] / Pm);
     t2[i] = pw[i] * pos[i];
     t3[i] = pw[i] * qs[i];
   }
-  out.L = 12.0 * Sum(t1, SumOrder::kSequential) / Pm -
-          6.0 * Sum(t2, SumOrder::kSequential) / Pm;
-  out.cen = Sum(t3, SumOrder::kSequential) / Pm;
+  out.L = 12.0 * Fsum(t1) / Pm - 6.0 * Fsum(t2) / Pm;
+  out.cen = Fsum(t3) / Pm;
 }
 
 // sub_keys' mix and F_mix (PQ17) [10ah:484-486]; L = max(L, 0).
@@ -257,18 +242,80 @@ SubKeyValues SubKeysMix(SubKeyValues out, std::span<const double> dens,
     }
   }
   const double den = std::max(sa, 1e-300);
-  out.mix = Sum(neg, SumOrder::kSequential) / den;
-  out.F_mix =
-      (Sum(Fn, SumOrder::kSequential) + out.mix * Sum(F_d, SumOrder::kSequential)) / den;
+  out.mix = Fsum(neg) / den;
+  out.F_mix = (Fsum(Fn) + out.mix * Fsum(F_d)) / den;
   out.L = std::max(out.L, 0.0);
   return out;
 }
 
-// sub_keys' reading of its density on the grid qs [10ah:472-486] (sites 10a:384:16,
-// 388:7): L (Gini) and cen, mix and F_mix (PQ17).
+// What sub_keys' factor of L reads beyond its density on the grid [10a_i:566-581]: the
+// sub's HatSum kf (of w phi at ell_L), the nodes s with |phi|, w, the weights' slope du,
+// the chords' factors Fi, Fo, and the grid qm as the density was read (a loop's: mod T).
+struct FLInputs
+{
+  const HatSum &kf;
+  std::span<const double> s, aphi, w, du, Fi, Fo, qm;
+  double hL, T;
+  bool closed;
+};
+
+// The Gini form's gradients of L at each grid point [10a_i:567-575]: dL / dpw (dLw) and the
+// grid's own term (dLx), from cw = cumsum(pw), cwp = cumsum(pw pos) by the one sum rule.
+std::array<std::vector<double>, 2>
+GiniGradients(std::span<const double> pw, std::span<const double> pos, double L, double Pm)
+{
+  const std::size_t m = pw.size();
+  std::vector<double> pwpos(m), dLw(m), dLx(m);
+  for (std::size_t i = 0; i < m; i++)
+  {
+    pwpos[i] = pw[i] * pos[i];
+  }
+  const auto cw = CumsumCr(pw), cwp = CumsumCr(pwpos);
+  const double P2 = ScalarSquare(Pm);  // the file's Pm ** 2 (a numpy float64 scalar)
+  for (std::size_t i = 0; i < m; i++)
+  {
+    const double gj =
+        pos[i] * cw[i] - cwp[i] + (cwp[m - 1] - cwp[i]) - pos[i] * (Pm - cw[i]);
+    dLw[i] = 6.0 * (gj - L * Pm / 3.0) / P2;
+    dLx[i] = 6.0 * pw[i] * (2.0 * cw[i] - pw[i] - Pm) / P2;
+  }
+  return {dLw, dLx};
+}
+
+// sub_keys' factor of L [10a_i:566-581] (R19I-R10; FIX ROUND, ERRATA-19I E8): sum |dL /
+// dpw| F_d3 (F_d3: _f_hat with 3 x the weights' slope, the plateau's edges) + 2 (|A_a| +
+// |A_b|) (the grid's placement through the kernel's own slope). F_cen is not ported (read
+// by none).
+double SubKeysFL(const FLInputs &in, std::span<const double> pw,
+                 std::span<const double> pos, double L, double Pm, double sg)
+{
+  const std::size_t m = pw.size();
+  const auto [dLw, dLx] = GiniGradients(pw, pos, L, Pm);
+  std::vector<double> du3(in.du.size());
+  for (std::size_t i = 0; i < du3.size(); i++)
+  {
+    du3[i] = 3.0 * in.du[i];
+  }
+  const auto F_d3 =
+      FHat(in.s, in.aphi, in.w, du3, in.Fi, in.Fo, in.hL, in.closed, in.T, in.qm);
+  const auto slope = HatSlope(in.kf, in.qm);
+  const auto t = Linspace(0.0, 1.0, m);
+  std::vector<double> e(m), Aa(m), Ab(m);
+  for (std::size_t i = 0; i < m; i++)
+  {
+    const double dd = sg * slope[i] * ((pw[i] > 0) ? 1.0 : 0.0);
+    e[i] = std::abs(dLw[i]) * F_d3[i];
+    Ab[i] = t[i] * (dLw[i] * dd + dLx[i]);
+    Aa[i] = (1.0 - t[i]) * dLw[i] * dd - t[i] * dLx[i];
+  }
+  return Fsum(e) + 2.0 * (std::abs(Fsum(Aa)) + std::abs(Fsum(Ab)));
+}
+
+// sub_keys' reading of its density on the grid qs [10a_i:549-581] (sites 10a:384:16,
+// 388:7): L (Gini) and cen, mix and F_mix (PQ17), and F_L where Pm > 0 and L > 0.
 SubKeyValues SubKeysTail(const Guard &guard, SubKeyValues out, std::span<const double> qs,
                          std::span<const double> dens, std::span<const double> F_d,
-                         double a, double b)
+                         double a, double b, const FLInputs &fl)
 {
   const std::size_t m = qs.size();
   const double sg =
@@ -282,17 +329,22 @@ SubKeyValues SubKeysTail(const Guard &guard, SubKeyValues out, std::span<const d
     adens[i] = std::abs(dens[i]);
     neg[i] = NumpyMaximum(0.0, -sg * dens[i]);
   }
-  const double Pm = Sum(pw, SumOrder::kSequential), sa = Sum(adens, SumOrder::kSequential);
+  const double Pm = Fsum(pw), sa = Fsum(adens);
   CmpExtra extra;
   extra.scale = Operand(sa);
-  extra.F = Operand(Sum(F_d, SumOrder::kSequential));
+  extra.F = Operand(Fsum(F_d));
   out.L = 0.0;
   out.cen = 0.5 * (a + b);
   if (guard.Cmp(k10a_388_7, Operand(Pm), CmpOp::kGt, Operand(0.0), extra)[0])
   {
     SubKeysGini(out, pw, pos, qs, Pm);
   }
-  return SubKeysMix(out, dens, neg, F_d, sg, sa);
+  out = SubKeysMix(out, dens, neg, F_d, sg, sa);
+  if (Pm > 0 && out.L > 0)
+  {
+    out.F_L = SubKeysFL(fl, pw, pos, out.L, Pm, sg);
+  }
+  return out;
 }
 
 }  // namespace
@@ -314,6 +366,7 @@ SubCluster PublicKey(const WorkSub &sb)
   k.F_theta = sb.F_Th;
   k.F_mix = sb.F_mix;
   k.F_cmax = sb.F_cmax;
+  k.F_L = sb.F_L;
   return k;
 }
 
@@ -342,7 +395,8 @@ const ArcLengthTable &ArcLengths()
   return table;
 }
 
-// fillet_length [10ah:432-441] with kpk = 0.
+// fillet_length [10a_i:494-501] with kpk = 0 (joint_on_arc off): arc_length_of(L); its
+// curvature branch (round 19i's L2 test La > 0, R19I-R25) needs kpk > 0 and is not reached.
 double FilletLength(double, double L)
 {
   return ArcLengthOf(L);
@@ -367,7 +421,7 @@ TurningAtoms FilletAtoms(const Guard &guard, double c, double th, double L)
   return out;
 }
 
-// sub_keys [10ah:458-486].
+// sub_keys [10a_i:536-582].
 SubKeyValues SubKeys(const Guard &guard, std::span<const double> s, double T, bool closed,
                      std::span<const double> w, std::span<const double> phi,
                      const StatementDefaults &p, double a, double b,
@@ -384,7 +438,7 @@ SubKeyValues SubKeys(const Guard &guard, std::span<const double> s, double T, bo
   }
   const HatSum kf(s, wphi, hL, closed, T);
   SubKeyValues out;
-  out.Th = Sum(wphi, SumOrder::kSequential);
+  out.Th = Fsum(wphi);
   const double count =
       guard.Count(k10a_382_55, (b - a + ell / 2) / (ell / 64), ell / 64, CountHow::kInt);
   const auto qs = Linspace(a - ell / 4, b + ell / 4,
@@ -397,7 +451,8 @@ SubKeyValues SubKeys(const Guard &guard, std::span<const double> s, double T, bo
   const auto dens = kf(qm);
   out.F_Th = FLin(w, aphi, Fi, Fo, closed, Operand(du));
   const auto F_d = FHat(s, aphi, w, du, Fi, Fo, hL, closed, T, qm);
-  return SubKeysTail(guard, out, qs, dens, F_d, a, b);
+  return SubKeysTail(guard, out, qs, dens, F_d, a, b,
+                     FLInputs{kf, s, aphi, w, du, Fi, Fo, qm, hL, T, closed});
 }
 
 namespace
@@ -528,6 +583,7 @@ void ReKey(const PassContext &cx, WorkSub &sb)
   sb.strength = std::abs(k.Th);
   sb.F_Th = k.F_Th;
   sb.F_mix = k.F_mix;
+  sb.F_L = k.F_L;
 }
 
 // The shares and the keys [10ah:752-760]: np.where(anyh, ih, w), / np.maximum(1, wtot) (the
@@ -538,14 +594,21 @@ void ShareWeights(const PassContext &cx, std::vector<WorkSub> &subs,
 {
   const auto &at = cx.at;
   const std::size_t n = at.s.size();
-  std::vector<double> wtot(n, 0.0);
+  std::vector<double> wtot(n), w(subs.size());
   for (std::size_t k = 0; k < subs.size(); k++)
   {
     for (std::size_t i = 0; i < n; i++)
     {
       subs[k].w[i] = anyh[i] ? static_cast<double>(IH[k][i]) : subs[k].w[i];
-      wtot[i] = wtot[i] + subs[k].w[i];
     }
+  }
+  for (std::size_t i = 0; i < n; i++)
+  {
+    for (std::size_t k = 0; k < subs.size(); k++)
+    {
+      w[k] = subs[k].w[i];
+    }
+    wtot[i] = Fsum(w);  // by the one sum rule (10a_i:891)
   }
   for (auto &sb : subs)
   {
@@ -719,6 +782,92 @@ int Closing(const PassContext &cx, std::vector<std::vector<WorkSub>> &comps)
   return n_closing;
 }
 
+// _loop_comp's crossed boundaries [10a_i:605-614]: every pair x = gr[o[i]] -> y = gr[o[j]]
+// forward from x (the gap y.a - x.b the forward way on the circular order) below its reach
+// crosses the boundaries after o[i] .. o[j - 1]; every pair read (the site's record).
+std::vector<std::uint8_t> LoopCrossings(const PassContext &cx,
+                                        const std::vector<WorkSub> &gr,
+                                        std::span<const double> A,
+                                        std::span<const std::size_t> o)
+{
+  const std::size_t n = gr.size();
+  std::vector<std::uint8_t> cross(n, 0);
+  for (std::size_t i = 0; i < n; i++)
+  {
+    const WorkSub &x = gr[o[i]];
+    for (std::size_t d = 1; d < n; d++)
+    {
+      const std::size_t j = (i + d) % n;
+      const WorkSub &y = gr[o[j]];
+      const double g = A[o[j]] + ((j <= i) ? cx.at.T : 0.0) - (A[o[i]] + (x.b - x.a));
+      if (cx.guard.Cmp(k10a_W_1, g, CmpOp::kLt, Reach(cx, x, y)))
+      {
+        for (std::size_t k = i; k < i + d; k++)
+        {
+          cross[k % n] = 1;
+        }
+      }
+    }
+  }
+  return cross;
+}
+
+// _loop_comp's answer [10a_i:615-627]: the ring (every boundary crossed: gr kept) or the
+// arc beginning after the first boundary left uncrossed, each sub re-based by q = round((A
+// - (T past the walk's origin) - a) / T) whole periods (Python's round: half to even).
+bool LoopRebase(std::vector<WorkSub> &gr, std::span<const double> A,
+                std::span<const std::size_t> o, std::span<const std::uint8_t> cross,
+                double T)
+{
+  const std::size_t n = gr.size();
+  const auto first = std::find(cross.begin(), cross.end(), 0);
+  if (first == cross.end())
+  {
+    return true;
+  }
+  const std::size_t k0 = (static_cast<std::size_t>(first - cross.begin()) + 1) % n;
+  std::vector<WorkSub> out;
+  out.reserve(n);
+  for (std::size_t m = 0; m < n; m++)
+  {
+    const std::size_t i = (k0 + m) % n;
+    WorkSub x = std::move(gr[o[i]]);
+    const double q = std::nearbyint((A[o[i]] - ((k0 > 0 && i >= k0) ? T : 0.0) - x.a) / T);
+    if (q != 0.0)
+    {
+      x.a = x.a + q * T;
+      x.b = x.b + q * T;
+      x.cen = x.cen + q * T;
+    }
+    out.push_back(std::move(x));
+  }
+  gr = std::move(out);
+  return false;
+}
+
+// _loop_comp [10a_i:596-627] (W, R19I-R8; site 10a:W:1): one component of a loop read
+// periodically, its subs in circular order (by a mod T, then length). The boundary after
+// each sub is crossed when some pair x -> y, forward from x, has its gap below reach(x, y);
+// no boundary left uncrossed: THE RING (true; gr as it was); one left: the arc beginning
+// after it, its subs re-based by whole periods to run in walk order from there.
+bool LoopComp(const PassContext &cx, std::vector<WorkSub> &gr)
+{
+  const std::size_t n = gr.size();
+  const double T = cx.at.T;
+  std::vector<double> A(n);
+  std::vector<std::size_t> o(n);
+  for (std::size_t i = 0; i < n; i++)
+  {
+    A[i] = NumpyMod(gr[i].a, T);
+    o[i] = i;
+  }
+  std::stable_sort(
+      o.begin(), o.end(), [&](std::size_t i, std::size_t j)
+      { return std::pair(A[i], gr[i].b - gr[i].a) < std::pair(A[j], gr[j].b - gr[j].a); });
+  const std::vector<std::uint8_t> cross = LoopCrossings(cx, gr, A, o);
+  return LoopRebase(gr, A, o, cross, T);
+}
+
 // merge_near(x, y, g) [10ah:819-822] (sites 10a:719:16, 719:44, 720:44): a gap within +-25
 // % of the pair's reach, or two fillets inside 1.25 g_strong whose stronger one turns
 // within
@@ -738,7 +887,8 @@ bool MergeNear(const PassContext &cx, const WorkSub &x, const WorkSub &y, double
   }
   const std::array<double, 2> sv{x.strength, y.strength}, Fv{x.F_Th, y.F_Th};
   return cx.guard.Cmp(k10a_720_44, std::abs(std::max(x.strength, y.strength) - tm),
-                      CmpOp::kLe, cx.m * tm, std::nullopt, 0.0, FAtMax(sv, Fv));
+                      CmpOp::kLe, cx.m * tm, std::nullopt, 0.0,
+                      FAtMax(cx.guard, GuardKind::kA, sv, Fv));
 }
 
 // A pair of subs and its gap, for the S-MERGE band.
@@ -781,6 +931,14 @@ void MergeBand(const PassContext &cx, std::vector<std::vector<WorkSub>> &comps)
         pairs.push_back({&gr[i], &gr[j], gr[j].a - gr[i].b});
       }
     }
+    for (std::size_t i = 0; cx.at.closed && nc == 1 && i < gr.size(); i++)
+    {
+      for (std::size_t j = i + 1; j < gr.size(); j++)
+      {
+        // W [10a_i:969-970]: one component on a loop read the other way round too
+        pairs.push_back({&gr[j], &gr[i], gr[i].a + cx.at.T - gr[j].b});
+      }
+    }
     for (std::size_t j = 0; j < nbd; j++)
     {
       if (j == k || (j + 1) % std::max<std::size_t>(nc, 1) == k)
@@ -802,13 +960,18 @@ void MergeBand(const PassContext &cx, std::vector<std::vector<WorkSub>> &comps)
   }
 }
 
-// all_loop [10ah:832-833] (site 10a:731:20): a loop read whole by one run, or one member
-// whose hull + 2 ell reaches T - g_merge R.
-bool AllLoop(const PassContext &cx, const std::vector<std::vector<WorkSub>> &comps)
+// all_loop [10a_i:975-976] (site 10a:731:20): a loop read whole by one run, or THE RING
+// (W), or one member whose hull + 2 ell reaches T - g_merge R.
+bool AllLoop(const PassContext &cx, const std::vector<std::vector<WorkSub>> &comps,
+             bool ring)
 {
   if (!cx.at.closed)
   {
     return false;
+  }
+  if (ring)
+  {
+    return true;
   }
   for (const auto &r : cx.at.runs)
   {
@@ -834,6 +997,10 @@ void OwnedExtents(const PassContext &cx, MemberPassResult &out)
   for (const auto &gr : comps)
   {
     out.ext.push_back({HullA(gr) - mg, HullB(gr) + mg});
+  }
+  if (out.ring)
+  {
+    out.ext[0][1] = out.ext[0][0] + T;  // W [10a_i:982-983]: the ring owns the whole loop
   }
   out.open_end.assign(nc, 0);
   for (std::size_t k = 0; nc >= 2 && k < nc - (cx.at.closed ? 0 : 1); k++)
@@ -942,8 +1109,11 @@ MemberPassResult MemberPass(const Guard &guard, const ReadingAtoms &atoms,
   WeighSubs(cx, subs);
   out.comps = Compound(cx, std::move(subs));
   out.n_closing = Closing(cx, out.comps);
+  // W [10a_i:948-950]: one component on a loop is the ring or one arc, read periodically
+  out.ring = cx.at.closed && out.comps.size() == 1 && out.comps[0].size() > 1 &&
+             LoopComp(cx, out.comps[0]);
   MergeBand(cx, out.comps);
-  out.all_loop = AllLoop(cx, out.comps);
+  out.all_loop = AllLoop(cx, out.comps, out.ring);
   OwnedExtents(cx, out);
   CutKeys(cx, out);
   return out;
@@ -956,6 +1126,33 @@ double ArcLengthOf(double L_um)
 {
   const auto &t = stageb::ArcLengths();
   return (L_um > t.LR[0]) ? stageb::Interp(L_um, t.LR, t.LA) : 0.0;
+}
+
+std::optional<double> FArcLength(const Guard &guard, double L_um, std::optional<double> F_L)
+{
+  if (!F_L)
+  {
+    return std::nullopt;
+  }
+  const auto &t = stageb::ArcLengths();
+  const double e = guard.gL() * *F_L;
+  if (L_um + e <= t.LR[0])
+  {
+    return 0.0;
+  }
+  const auto at = [&](double x)  // int(np.clip(np.searchsorted(_LR, x), 1, len(_LR) - 1))
+  {
+    const auto i = std::lower_bound(t.LR.begin(), t.LR.end(), x) - t.LR.begin();
+    return std::clamp<std::ptrdiff_t>(i, 1, std::ssize(t.LR) - 1);
+  };
+  double slope = 0.0;  // max(...) of the segments' |slopes|: Python's, the first largest
+  const auto k0 = at(L_um - e), k1 = at(L_um + e);
+  for (auto k = k0; k <= k1; k++)
+  {
+    const double v = std::abs((t.LA[k] - t.LA[k - 1]) / (t.LR[k] - t.LR[k - 1]));
+    slope = (k == k0 || v > slope) ? v : slope;
+  }
+  return slope * *F_L;
 }
 
 }  // namespace palace::identv2

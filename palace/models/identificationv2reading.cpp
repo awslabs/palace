@@ -22,8 +22,10 @@ using namespace sites_statement;
 // STAGE A's functions defined in identificationv2polyline.cpp (the shared statement.hpp,
 // frozen after the shared commits, declares only the functions that cross stages; these
 // two units are one stage and one owner).
-void Collapse(const Guard &guard, const PreparedChain &prep, bool closed,
+void Collapse(const Guard &guard, const PreparedChain &prep, bool closed, double theta_max,
               ReadingAtoms &atoms, double h = kCollapseH);
+std::optional<std::vector<std::size_t>> Turnless(const Guard &guard, PreparedChain &prep,
+                                                 bool closed, double tau);
 std::vector<double> StraightRunGrid(const Guard &guard, const ReadingAtoms &atoms,
                                     double ell);
 ChordRecord Record(const Guard &guard, std::span<const double> phi,
@@ -34,21 +36,21 @@ ChordRecord Record(const Guard &guard, std::span<const double> phi,
 // THE FACTOR AT AN EXTREMUM OF COMPUTED KEYS (gap G-U32, ruling P2-R14). Stage A reads
 // every factor taken at a maximum (a node group's F_pk [10ah:368], a core's F_cores [:695])
 // or at a minimum (F_Cmax [:678], a gap's F_gaps [:701], S-JOIN's [:713]) of keys through
-// these two, and each chooses the station whose factor is taken in one line: today the
-// pinned rule, _f_at_max's (the element that is the extremum; at an exact tie the largest
-// F). It does not tell apart keys within the arithmetic bound of each other (the gate lists
-// such ties: ruling P2-R12); the tie-free form owed by the rule lane (the largest F among
-// the stations within tau of the extremum) replaces these two lines.
-double FactorAtMaximum(std::span<const double> keys, std::span<const double> F)
+// these two, each with the kind of its site: round 19i's _f_at_max (a2, R19I-R5: the
+// largest F among the stations that tie the extremum within their own guard; ruling
+// P2-R12's ties are read by this form).
+double FactorAtMaximum(const Guard &guard, GuardKind kind, std::span<const double> keys,
+                       std::span<const double> F)
 {
-  return FAtMax(keys, F);
+  return FAtMax(guard, kind, keys, F);
 }
 
-double FactorAtMinimum(std::span<const double> keys, std::span<const double> F)
+double FactorAtMinimum(const Guard &guard, GuardKind kind, std::span<const double> keys,
+                       std::span<const double> F)
 {
   std::vector<double> negated(keys.size());
   std::transform(keys.begin(), keys.end(), negated.begin(), [](double x) { return -x; });
-  return FAtMax(negated, F);
+  return FAtMax(guard, kind, negated, F);
 }
 
 namespace
@@ -264,7 +266,7 @@ SharpGroup LowGroup(const Guard &guard, const ReadingAtoms &atoms,
       phis.push_back(atoms.phi[i]);
     }
   }
-  q.tot = std::abs(Sum(phis, SumOrder::kSequential));
+  q.tot = std::abs(Fsum(phis));
   for (const std::size_t k : q.idx)
   {
     vs.push_back(v[k]);
@@ -275,7 +277,7 @@ SharpGroup LowGroup(const Guard &guard, const ReadingAtoms &atoms,
   {
     q.peak = NumpyMaximum(q.peak, x);
   }
-  q.F_pk = FactorAtMaximum(vs, Fs);
+  q.F_pk = FactorAtMaximum(guard, GuardKind::kA, vs, Fs);
   q.F_tot = FRunMask(sel, atoms.Fi, atoms.Fo, atoms.closed);
   return q;
 }
@@ -550,7 +552,7 @@ std::vector<std::uint8_t> RecordVertices(const Guard &guard, const ReadingAtoms 
     {
       ph.push_back(atoms.phi[k]);
     }
-    const double tg = std::abs(Sum(ph, SumOrder::kSequential));
+    const double tg = std::abs(Fsum(ph));
     const double Ftg = FRun(gr.idx, atoms.Fi, atoms.Fo, atoms.closed);
     bool drop = false;
     for (const std::ptrdiff_t k : {static_cast<std::ptrdiff_t>(gr.idx.front()) - 1,
@@ -597,7 +599,7 @@ void Concentration(const Guard &guard, const StatementDefaults &p, ReadingAtoms 
     atoms.C[k] = Degrees(ell * NumpyMaximum(0.0, std::abs(k1[k]) - std::abs(k2[k])));
     atoms.F_C[k] = ell * (f1[k] + f2[k]);
   }
-  atoms.F_Cmax = ns ? FactorAtMinimum(atoms.C, atoms.F_C) : 0.0;
+  atoms.F_Cmax = ns ? FactorAtMinimum(guard, GuardKind::kD, atoms.C, atoms.F_C) : 0.0;
   atoms.hi = guard.Cmp(k10a_581_13, Operand(atoms.C), CmpOp::kGt, Operand(p.c_hi),
                        WithF(atoms.F_C));
   atoms.lo = guard.Cmp(k10a_581_28, Operand(atoms.C), CmpOp::kGt, Operand(p.c_lo),
@@ -606,7 +608,7 @@ void Concentration(const Guard &guard, const StatementDefaults &p, ReadingAtoms 
 
 // The cores of a run [10ah:686-697] (pos its stations unrolled from its first, Cs / Fs its
 // C and F_C): each maximal stretch of hi, its extent, largest C and factor (PQ12).
-void RunCores(std::span<const double> pos, std::span<const double> Cs,
+void RunCores(const Guard &guard, std::span<const double> pos, std::span<const double> Cs,
               std::span<const double> Fs, std::span<const std::uint8_t> hix, ConcRun &run)
 {
   for (std::size_t j = 0; j < hix.size(); j++)
@@ -624,8 +626,8 @@ void RunCores(std::span<const double> pos, std::span<const double> Cs,
         cmax = NumpyMaximum(cmax, Cs[i]);
       }
       run.cores.push_back(Core{pos[j], pos[k], cmax});
-      run.F_cores.push_back(
-          FactorAtMaximum(Cs.subspan(j, k + 1 - j), Fs.subspan(j, k + 1 - j)));
+      run.F_cores.push_back(FactorAtMaximum(guard, GuardKind::kD, Cs.subspan(j, k + 1 - j),
+                                            Fs.subspan(j, k + 1 - j)));
       j = k;
     }
   }
@@ -633,7 +635,7 @@ void RunCores(std::span<const double> pos, std::span<const double> Cs,
 
 // The gaps between a run's cores [10ah:698-701]: the smallest C of each (inf when empty)
 // and its factor (at that minimum; 0 for an empty gap).
-void RunGaps(std::span<const double> pos, std::span<const double> Cs,
+void RunGaps(const Guard &guard, std::span<const double> pos, std::span<const double> Cs,
              std::span<const double> Fs, ConcRun &run)
 {
   for (std::size_t q = 0; q + 1 < run.cores.size(); q++)
@@ -648,15 +650,16 @@ void RunGaps(std::span<const double> pos, std::span<const double> Cs,
       cmin = NumpyMinimum(cmin, Cs[i]);
     }
     run.gaps_c.push_back(cmin);
-    run.F_gaps.push_back(
-        (g1 > g0) ? FactorAtMinimum(Cs.subspan(g0, g1 - g0), Fs.subspan(g0, g1 - g0))
-                  : 0.0);
+    run.F_gaps.push_back((g1 > g0) ? FactorAtMinimum(guard, GuardKind::kD,
+                                                     Cs.subspan(g0, g1 - g0),
+                                                     Fs.subspan(g0, g1 - g0))
+                                   : 0.0);
   }
 }
 
 // The concentration's runs [10ah:680-703]: each component of lo holding a core, on its
 // stations unrolled from its first; sorted by their first core's start (a stable sort).
-void ConcRuns(ReadingAtoms &atoms)
+void ConcRuns(const Guard &guard, ReadingAtoms &atoms)
 {
   for (const MaskRun &r : Components(atoms.lo, atoms.closed))
   {
@@ -682,8 +685,8 @@ void ConcRuns(ReadingAtoms &atoms)
     run.full = r.full;
     run.i0 = r.i0;
     run.i1 = r.i1;
-    RunCores(pos, Cs, Fs, hix, run);
-    RunGaps(pos, Cs, Fs, run);
+    RunCores(guard, pos, Cs, Fs, hix, run);
+    RunGaps(guard, pos, Cs, Fs, run);
     atoms.runs.push_back(std::move(run));
   }
   std::stable_sort(atoms.runs.begin(), atoms.runs.end(),
@@ -710,7 +713,7 @@ void SJoinGap(const Guard &guard, const StatementDefaults &p, const ReadingAtoms
     F_seg.push_back(atoms.F_C[k]);
   }
   if (guard.Cmp(k10a_611_24, smin, CmpOp::kGe, p.c_lo * (1 - p.band), std::nullopt, 0.0,
-                FactorAtMinimum(seg, F_seg)))
+                FactorAtMinimum(guard, GuardKind::kD, seg, F_seg)))
   {
     A.jn_out = B.jn_in = true;
   }
@@ -754,13 +757,29 @@ void SJoin(const Guard &guard, const StatementDefaults &p, ReadingAtoms &atoms)
   }
 }
 
-// groups = sorted(groups + iso, key a), a stable sort, and the vertex nodes isV
-// [10ah:649-652].
-void JoinGroups(ReadingAtoms &atoms)
+}  // namespace
+
+// groups = sort_by(10a:649:e, groups + iso, key a, kind L, tie (soft, b)): round 19i's form
+// (outside the unit's own namespace: its unit case reads it)
+// e (items 10, 16): groups within the guard of each other's a ordered by their stated keys;
+// and the vertex nodes isV [10a_i:787-790].
+void JoinGroups(const Guard &guard, ReadingAtoms &atoms)
 {
-  atoms.groups.insert(atoms.groups.end(), atoms.iso.begin(), atoms.iso.end());
-  std::stable_sort(atoms.groups.begin(), atoms.groups.end(),
-                   [](const VertexGroup &x, const VertexGroup &y) { return x.a < y.a; });
+  std::vector<VertexGroup> all = std::move(atoms.groups);
+  all.insert(all.end(), atoms.iso.begin(), atoms.iso.end());
+  std::vector<double> keys(all.size());
+  for (std::size_t i = 0; i < all.size(); i++)
+  {
+    keys[i] = all[i].a;
+  }
+  const auto order = guard.SortBy(
+      k10a_649_e, keys, [&all](std::size_t i, std::size_t j)
+      { return std::pair(all[i].soft, all[i].b) < std::pair(all[j].soft, all[j].b); });
+  atoms.groups.clear();
+  for (const auto i : order)
+  {
+    atoms.groups.push_back(std::move(all[i]));
+  }
   atoms.isV.assign(atoms.s.size(), 0);
   for (const VertexGroup &gr : atoms.groups)
   {
@@ -770,6 +789,9 @@ void JoinGroups(ReadingAtoms &atoms)
     }
   }
 }
+
+namespace
+{
 
 // The record of a reading chord given back to each prepared chord inside it [10ah:943-945].
 ChordRecord RecordThrough(const ChordRecord &rec, std::span<const std::size_t> keep_map)
@@ -798,7 +820,7 @@ void ReadAtoms(const Guard &guard, const StatementDefaults &p, ReadingAtoms &ato
   atoms.st = StraightRunGrid(guard, atoms, p.ell * kRStatementUm);
   VertexGroups(guard, p, atoms);
   SharpNodes(guard, p, atoms);
-  JoinGroups(atoms);
+  JoinGroups(guard, atoms);
   atoms.isV_rec = RecordVertices(guard, atoms);
   atoms.phiD.resize(n);
   for (std::size_t i = 0; i < n; i++)
@@ -807,7 +829,7 @@ void ReadAtoms(const Guard &guard, const StatementDefaults &p, ReadingAtoms &ato
   }
   atoms.wA = ArcSpread(guard, p, atoms, atoms.isV);
   Concentration(guard, p, atoms);
-  ConcRuns(atoms);
+  ConcRuns(guard, atoms);
   SJoin(guard, p, atoms);
   atoms.record_c =
       Record(guard, atoms.phi, atoms.c, atoms.closed, p, atoms.isV_rec, atoms.Fi, atoms.Fo);
@@ -833,14 +855,14 @@ ConcSum::Spread ConcSum::Boxes(const Guard &guard, std::span<const double> a,
 
 // conc_sum(s, a, w, h, closed, T) [10ah:578-599].
 ConcSum::ConcSum(const Guard &guard, std::span<const double> s, std::span<const double> a,
-                 std::span<const double> w, double h, bool closed, double T, SumOrder order)
-  : ConcSum(Boxes(guard, a, w), s, a, w, h, closed, T, order)
+                 std::span<const double> w, double h, bool closed, double T)
+  : ConcSum(Boxes(guard, a, w), s, a, w, h, closed, T)
 {
 }
 
 ConcSum::ConcSum(Spread spread, std::span<const double> s, std::span<const double> a,
-                 std::span<const double> w, double h, bool closed, double T, SumOrder order)
-  : base_(s, spread.point_a, h, closed, T, order), st_(h / std::sqrt(2.0))
+                 std::span<const double> w, double h, bool closed, double T)
+  : base_(s, spread.point_a, h, closed, T), st_(h / std::sqrt(2.0))
 {
   double wmax = 0.0;
   bool any = false;
@@ -930,7 +952,19 @@ ReadingAtoms StageA(const Guard &guard, const StatementChain &chain,
     return atoms;
   }
   atoms.T = prep.T;
-  Collapse(guard, prep, chain.closed, atoms);
+  // NTN before the collapse; a raw chord's record: its NTN chord's, then that chord's
+  // reading chord [10a_i:748-751]
+  const auto ntn_map = Turnless(guard, prep, chain.closed, p.tau_id * kRStatementUm);
+  Collapse(guard, prep, chain.closed, p.Theta_max, atoms);
+  if (ntn_map)
+  {
+    std::vector<std::size_t> composed(ntn_map->size());
+    for (std::size_t j = 0; j < composed.size(); j++)
+    {
+      composed[j] = atoms.keep_map ? (*atoms.keep_map)[(*ntn_map)[j]] : (*ntn_map)[j];
+    }
+    atoms.keep_map = std::move(composed);
+  }
   ReadAtoms(guard, p, atoms);
   return atoms;
 }

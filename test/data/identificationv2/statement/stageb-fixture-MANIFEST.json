@@ -173,14 +173,14 @@
 "attack",
 "classification-9",
 0,
-119
+122
 ],
 [
 "loop-8.8R-3",
 "attack",
 "classification-10",
 0,
-132
+138
 ],
 [
 "tails-v90-v90",
@@ -194,7 +194,7 @@
 "attack",
 "classification-12",
 0,
-315
+317
 ],
 [
 "corners-3",
@@ -208,14 +208,14 @@
 "attack",
 "classification-14",
 0,
-234
+237
 ],
 [
 "fillet-2R-100",
 "attack",
 "classification-15",
 0,
-235
+244
 ],
 [
 "vertex-beside-arc",
@@ -243,14 +243,14 @@
 "attack",
 "classification-19",
 0,
-810
+1062
 ],
 [
 "fillet-3R-200",
 "attack",
 "classification-20",
 0,
-283
+313
 ],
 [
 "vertex-85",
@@ -264,14 +264,14 @@
 "attack",
 "classification-22",
 0,
-178
+180
 ],
 [
 "vertex-50",
 "attack",
 "classification-23",
 0,
-177
+180
 ],
 [
 "vertex-fine-cells",
@@ -299,49 +299,49 @@
 "attack",
 "classification-27",
 0,
-258
+270
 ],
 [
 "arcs-gap-1R",
 "attack",
 "classification-28",
 0,
-259
+265
 ],
 [
 "arcs-gap-2R",
 "attack",
 "classification-29",
 0,
-273
+288
 ],
 [
 "cfillet-100-r2-4",
 "attack",
 "classification-30",
 0,
-217
+220
 ],
 [
 "cfillet-120-r1.2-4",
 "attack",
 "classification-31",
 0,
-209
+212
 ],
 [
 "cfillet-135-r1-6",
 "attack",
 "classification-32",
 0,
-214
+220
 ],
 [
 "cfillet-150-r1.2-6",
 "attack",
 "classification-33",
 0,
-220
+232
 ],
 [
 "facing-a",
@@ -355,36 +355,36 @@
 "attack",
 "classification-34",
 1,
-193
+196
 ],
 [
 "merge-pair-45-28-g3",
 "attack",
 "classification-35",
 0,
-286
+319
 ]
 ],
 "head": {
 "chains": 52,
 "files": {
-"stageb-fixture-a.npz": "b19588733cf10231bd53fce66568642f532099a5cd4acbd708be010be2d82840",
-"stageb-fixture-q.npz": "4b2d6f7dd065b7390502a078f887ce288f4d014bc90b078fd53cca126d9bba6f",
-"stageb-fixture-r.npz": "702b2cefb5241ef0a0ac1a72d988c8bb10e525911113e7a45615bdb73472abaa",
-"stageb-fixture-rec.json": "176ce0bdf39b86a012eb79d01a7e87f3ac5a636132b4ee8264d0e1681691c272"
+"stageb-fixture-a.npz": "0ccab0392e2e491671655f32e769a1e080601e2f200343ca5cd22b3cfc21afb7",
+"stageb-fixture-q.npz": "2c76eef317082e3b1432de407955a94a87d205a5d1b2058ff8fef232bbb20eb4",
+"stageb-fixture-r.npz": "94a5af39e19de9681193b16705ee636a615bb9b087b832e3523149d45c4d1450",
+"stageb-fixture-rec.json": "5d213a273a3b4d4ac9a0c0143603a2a76361e00183825cdb91fd31be763c7007"
 },
 "numpy": "2.5.5",
-"points": 11545,
+"points": 11948,
 "python": "3.13.12",
 "rule_lane_sha256": {
-"curve-suite/harness.py": "7ebc94bb46c310415ed04d18ccb4bc01ad350205ccfa635f5c0dff7e2b610728",
-"proofs/classify_r10a_h.py": "06b42f95a2e1f855f2ad5aa77bf9205b47143b11fc6a62bbdf52dd5c5ff5a929",
-"proofs/classify_r6_h.py": "bf0902381cd4d56d3199a775c2dc4667bbf3ace9c401edabc9539f6a5aecfced",
-"proofs/guard_r19h.py": "0e7762b10271e4d5d393f171a5e4caf00525ce45753422ff6576759110b4b513"
+"curve-suite/harness.py": "c93050f19741b09511ff184cd81a36f383fd2875bd6356c65fbdf2aea1d4e4cc",
+"proofs/classify_r10a_i.py": "6fba99814bf383fc4b82ec2a9568d33f34b9be5927b5f3244663c42fc8a247f9",
+"proofs/classify_r6_i.py": "d899d4a5e0d8966b6c7a167a448a206738a00f019b19f2fe851b0d05f42a8a8d",
+"proofs/guard_r19i.py": "86774791708987e8a336c9e4e607f556788d3a7aad65ab72e010c0dcc4e904fc"
 },
-"sites": 108,
-"sites_called": 103,
-"sites_inside": 55,
+"sites": 107,
+"sites_called": 100,
+"sites_inside": 54,
 "tool": "test/identificationv2/statement/stageb_fixture.py"
 }
 }

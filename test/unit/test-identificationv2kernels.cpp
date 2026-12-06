@@ -227,11 +227,8 @@ TEST_CASE(
     const identv2::NodeFactors F = identv2::FIo(chords, closed, s.size());
     CHECK(F.in == Hexes(c.at("Fi")));
     CHECK(F.out == Hexes(c.at("Fo")));
-    // HatSum: numpy's pairwise sum ported bit for bit; the product's sequential sum within
-    // 1e-14.
-    const auto hat = Hexes(c.at("hat"));
-    CHECK(identv2::HatSum(s, phi, h, closed, T, identv2::SumOrder::kPairwise)(q) == hat);
-    CHECK(MaxRel(identv2::HatSum(s, phi, h, closed, T)(q), hat, 1e-3) <= 1e-14);
+    // HatSum: the one sum rule of round 19i, bit for bit the 19i file's.
+    CHECK(identv2::HatSum(s, phi, h, closed, T)(q) == Hexes(c.at("hat")));
     std::vector<double> aphi(phi.size());
     std::transform(phi.begin(), phi.end(), aphi.begin(),
                    [](double x) { return std::abs(x); });
@@ -245,19 +242,15 @@ TEST_CASE(
     CHECK(identv2::FRun(wrap, F.in, F.out, closed) == Hex(c.at("f_run_wrap")));
     CHECK(MaxRel({identv2::FRun(gaps, F.in, F.out, closed)}, {Hex(c.at("f_run_gaps"))}) <=
           1e-15);
-    // In numpy's order (shared commit S4) _f_hat, _f_lin and _f_run bit for bit.
-    constexpr auto pw = identv2::SumOrder::kPairwise;
-    CHECK(identv2::FHat(s, aphi, u, du, F.in, F.out, h, closed, T, q, pw) ==
-          Hexes(c.at("f_hat")));
-    CHECK(identv2::FLin(u, aphi, F.in, F.out, closed, identv2::Operand(du), pw) ==
-          Hex(c.at("f_lin")));
-    CHECK(identv2::FRun(gaps, F.in, F.out, closed, pw) == Hex(c.at("f_run_gaps")));
     std::vector<double> Fn(n);
     for (std::size_t i = 0; i < n; i++)
     {
       Fn[i] = F.in[i] + F.out[i];
     }
-    CHECK(identv2::FAtMax(aphi, Fn) == Hex(c.at("f_at_max")));
+    // _f_at_max with kind A (round 19i's a2) under the case's guard
+    const identv2::Guard guard(Hex(c.at("X")));
+    CHECK(identv2::FAtMax(guard, identv2::GuardKind::kA, aphi, Fn) ==
+          Hex(c.at("f_at_max")));
     std::vector<std::uint8_t> mask;
     for (const auto &m : c.at("mask"))
     {
@@ -278,7 +271,6 @@ TEST_CASE(
       CHECK(grid[k].lo == Hex(c.at("comps_on")[k][2]));
       CHECK(grid[k].hi == Hex(c.at("comps_on")[k][3]));
     }
-    const identv2::Guard guard(Hex(c.at("X")));
     const auto gaps_py = Hexes(c.at("hull_gap"));
     const double y0s[] = {2.0, 5.0, T - 1.5, T + 4.0};
     for (std::size_t k = 0; k < 4; k++)
@@ -296,23 +288,20 @@ TEST_CASE(
   }
 }
 
-TEST_CASE("IdentificationV2 statement sums in three orders", "[identificationv2][Serial]")
+TEST_CASE("IdentificationV2 statement sums read alike in every order",
+          "[identificationv2][Serial]")
 {
-  // The product sums left to right; the test binary also reads reversed and numpy's np.sum
-  // (design note 6.7 (iv)); each from numpy's identity 0.0 (shared commit S4): numpy's
-  // np.sum of w is 1.0 and of negative zeros +0.0.
-  const std::vector<double> v(20, 0.1), w{1e16, 1.0, -1e16, 1.0}, z(3, -0.0);
-  CHECK(identv2::Sum(v, identv2::SumOrder::kSequential) == 2.0000000000000004);
-  CHECK(identv2::Sum(w, identv2::SumOrder::kSequential) == 1.0);
-  CHECK(identv2::Sum(w, identv2::SumOrder::kReversed) == 0.0);
-  CHECK(identv2::Sum({}, identv2::SumOrder::kPairwise) == 0.0);
-  CHECK(identv2::Sum(w, identv2::SumOrder::kPairwise) == 1.0);
-  for (const auto order : {identv2::SumOrder::kSequential, identv2::SumOrder::kReversed,
-                           identv2::SumOrder::kPairwise})
-  {
-    CHECK(SameBits(identv2::Sum(z, order), 0.0));
-    CHECK(SameBits(identv2::Sum({}, order), 0.0));
-  }
+  // Round 19i's one sum rule (R19I-R4) replaces the three orders of round 19h (left to
+  // right, reversed, numpy's np.sum): the correctly rounded sum reads one value in every
+  // order, where the orders read 2.0000000000000004 (v) and 1.0, 0.0 (w); zeros +0.0.
+  std::vector<double> v(20, 0.1), w{1e16, 1.0, -1e16, 1.0};
+  const std::vector<double> z(3, -0.0);
+  CHECK(identv2::Fsum(v) == 2.0);
+  CHECK(identv2::Fsum(w) == 2.0);
+  std::reverse(w.begin(), w.end());
+  CHECK(identv2::Fsum(w) == 2.0);
+  CHECK(SameBits(identv2::Fsum(z), 0.0));
+  CHECK(SameBits(identv2::Fsum({}), 0.0));
 }
 
 namespace
@@ -368,11 +357,11 @@ bool SameValue(double a, double b)
 
 }  // namespace
 
-TEST_CASE("IdentificationV2 statement sums and extrema are numpy's over sizes",
+TEST_CASE("IdentificationV2 statement extrema are numpy's over sizes",
           "[identificationv2][Serial]")
 {
-  // sum-cases.json (sum_cases.py; numpy 2.5.5, shared commit S4): numpy's np.sum of seven
-  // sets at sizes 0..400 and np.max / np.min of three; a sequential sum is numpy's below 8.
+  // sum-cases.json (sum_cases.py; numpy 2.5.5, shared commit S4): np.max / np.min of three
+  // sets at sizes 0..400 (its np.sum values are round 19h's rule: round 19i sums by Fsum).
   std::ifstream in(StatementData() / "sum-cases.json");
   REQUIRE(in.good());
   const auto doc = nlohmann::json::parse(in);
@@ -384,13 +373,10 @@ TEST_CASE("IdentificationV2 statement sums and extrema are numpy's over sizes",
     const bool extrema = doc.at("max").contains(sets[k]);
     const auto hi = extrema ? HexList(doc.at("max").at(sets[k])) : std::vector<double>{};
     const auto lo = extrema ? HexList(doc.at("min").at(sets[k])) : std::vector<double>{};
-    std::size_t pairwise = 0, sequential = 0, max = 0, min = 0;
+    std::size_t max = 0, min = 0;
     for (std::size_t n = 0; n < want.size(); n++)
     {
       const auto v = Draws(sets[k], k, n);
-      pairwise += !SameValue(identv2::Sum(v, identv2::SumOrder::kPairwise), want[n]);
-      sequential +=
-          n < 8 && !SameValue(identv2::Sum(v, identv2::SumOrder::kSequential), want[n]);
       double a = n ? v[0] : 0.0, b = a;
       for (std::size_t i = 1; i < n; i++)
       {
@@ -401,8 +387,6 @@ TEST_CASE("IdentificationV2 statement sums and extrema are numpy's over sizes",
       min += extrema && n && !SameValue(b, lo[n - 1]);
     }
     CHECK(want.size() == 401);
-    CHECK(pairwise == 0);
-    CHECK(sequential == 0);
     CHECK(max == 0);
     CHECK(min == 0);
   }
@@ -413,11 +397,12 @@ TEST_CASE("IdentificationV2 statement sums and extrema are numpy's over sizes",
   CHECK(std::signbit(identv2::NumpyMinimum(-0.0, 0.0)));
 }
 
-TEST_CASE("IdentificationV2 statement run factor in numpy's order is _f_run's",
+TEST_CASE("IdentificationV2 statement run factor is the one sum rule's",
           "[identificationv2][Serial]")
 {
-  // sum-cases.json: the pinned file's own _f_run over m = 2..400 nodes with one gap (its
-  // np.sum branch), Fi a positive set and Fo |cancel| of 401 nodes (shared commit S4).
+  // _f_run over m = 2..400 nodes with one gap (its sum branch) on the draws of
+  // sum-cases.json: Fsum of Fi + Fo over the nodes (round 19i, 10a_i:226), in any order of
+  // the nodes; at two nodes equal to the 19h file's numpy sum (one addition).
   std::ifstream in(StatementData() / "sum-cases.json");
   REQUIRE(in.good());
   const auto doc = nlohmann::json::parse(in);
@@ -425,18 +410,229 @@ TEST_CASE("IdentificationV2 statement run factor in numpy's order is _f_run's",
   const auto Fi = Draws("positive", 0, 401);
   auto Fo = Draws("cancel", 2, 401);
   std::transform(Fo.begin(), Fo.end(), Fo.begin(), [](double x) { return std::abs(x); });
-  std::size_t pairwise = 0, sequential = 0;
+  std::size_t differ = 0, small = 0;
   for (std::size_t m = 2; m < 401; m++)
   {
     std::vector<std::size_t> sel(m);
     std::iota(sel.begin(), sel.end(), 0);
     std::transform(sel.begin() + m / 2, sel.end(), sel.begin() + m / 2,
                    [](std::size_t i) { return i + 1; });
-    pairwise += !SameBits(identv2::FRun(sel, Fi, Fo, false, identv2::SumOrder::kPairwise),
-                          want[m - 2]);
-    sequential += m < 8 && !SameBits(identv2::FRun(sel, Fi, Fo, false), want[m - 2]);
+    std::vector<double> terms;
+    for (const std::size_t i : sel)
+    {
+      terms.push_back(Fi[i] + Fo[i]);
+    }
+    std::reverse(terms.begin(), terms.end());
+    differ += !SameBits(identv2::FRun(sel, Fi, Fo, false), identv2::Fsum(terms));
+    small += m == 2 && !SameBits(identv2::FRun(sel, Fi, Fo, false), want[m - 2]);
   }
   CHECK(want.size() == 399);
-  CHECK(pairwise == 0);
-  CHECK(sequential == 0);
+  CHECK(differ == 0);
+  CHECK(small == 0);
+}
+
+namespace
+{
+
+// THE ONE SUM RULE (round 19i, R19I-R4): Python's math.fsum of drawn cases
+// (test/identificationv2/statement/gate_wrappers.py fsum; the values of lcg_values, a
+// cancel case appends the negatives of the first half).
+struct FsumCase
+{
+  int n, spread, cancel;
+  const char *sum;
+};
+// Python 3.13.12's math.fsum (gate_wrappers.py fsum); a plain sum differs on 34 of 66.
+const FsumCase kFsum[] = {
+    {1, 0, 0, "-0x1.af62ce37827eep-1"},     {2, 0, 0, "-0x1.f243c9a63f23cp-2"},
+    {3, 0, 0, "0x1.24689ef4dfb1cp-2"},      {5, 0, 0, "-0x1.94b0ddcb1e9b0p+0"},
+    {8, 0, 0, "0x1.1d84d3e172babp+0"},      {9, 0, 0, "0x1.0bdb02d240d14p+1"},
+    {16, 0, 0, "-0x1.de84386bfb7aap+0"},    {33, 0, 0, "0x1.a0301a6edc6c6p-1"},
+    {64, 0, 0, "0x1.ff6b65e5f2629p+1"},     {100, 0, 0, "0x1.edc4e444090fep+3"},
+    {400, 0, 0, "0x1.29a4ada95eb98p+3"},    {1, 0, 1, "-0x1.af62ce37827eep-1"},
+    {2, 0, 1, "0x1.6b734b2f8613cp-2"},      {3, 0, 1, "0x1.20444b0c5948cp+0"},
+    {5, 0, 1, "-0x1.5052a4dfc596bp+0"},     {8, 0, 1, "-0x1.d31bc69eca5b0p-4"},
+    {9, 0, 1, "0x1.7f05184aac41cp+0"},      {16, 0, 1, "0x1.649ef559dc528p-2"},
+    {33, 0, 1, "-0x1.19a727bbe9cd5p+1"},    {64, 0, 1, "0x1.62835ecd2faffp+0"},
+    {100, 0, 1, "0x1.4f4871338e67fp+3"},    {400, 0, 1, "0x1.e879d57701a30p+3"},
+    {1, 20, 0, "0x1.ea397ff06c38ep-18"},    {2, 20, 0, "0x1.eac0c62eb5c83p+3"},
+    {3, 20, 0, "0x1.303b698d57588p-5"},     {5, 20, 0, "0x1.51de4a227c9b9p+14"},
+    {8, 20, 0, "-0x1.1bf88fa8124fbp+16"},   {9, 20, 0, "0x1.976bc028fa813p+9"},
+    {16, 20, 0, "0x1.4e208c10546d3p+15"},   {33, 20, 0, "0x1.3177107837cd7p+17"},
+    {64, 20, 0, "-0x1.b43a986cf2e73p+20"},  {100, 20, 0, "-0x1.3dc02c8b6e1dfp+20"},
+    {400, 20, 0, "0x1.d47eb57e45effp+20"},  {1, 20, 1, "0x1.ea397ff06c38ep-18"},
+    {2, 20, 1, "0x1.38d4d61b75350p-20"},    {3, 20, 1, "0x1.301cb50cdebdcp-5"},
+    {5, 20, 1, "0x1.51de49f9295ddp+14"},    {8, 20, 1, "0x1.80710ce57ff69p+13"},
+    {9, 20, 1, "0x1.513d97994a215p+9"},     {16, 20, 1, "0x1.5b547e011101fp+15"},
+    {33, 20, 1, "0x1.04037dba0cd17p+14"},   {64, 20, 1, "-0x1.bb475150a0ceap+19"},
+    {100, 20, 1, "-0x1.3cc7a023cb0c2p+20"}, {400, 20, 1, "0x1.733cffb705177p+20"},
+    {1, 60, 0, "0x1.1d721c4049a84p-45"},    {2, 60, 0, "-0x1.ec46f5ca743f8p+53"},
+    {3, 60, 0, "-0x1.a26730ba4c7eep+1"},    {5, 60, 0, "0x1.228e32cbdd328p+13"},
+    {8, 60, 0, "0x1.211ed5a352b64p+48"},    {9, 60, 0, "0x1.07e4608078bfdp+57"},
+    {16, 60, 0, "-0x1.e8a42b8e11fc8p+52"},  {33, 60, 0, "-0x1.3200be885fa4ep+38"},
+    {64, 60, 0, "-0x1.4be65005e6837p+59"},  {100, 60, 0, "-0x1.ad60e6f5bf7d2p+57"},
+    {400, 60, 0, "0x1.ad5e1e56eb665p+58"},  {1, 60, 1, "0x1.1d721c4049a84p-45"},
+    {2, 60, 1, "-0x1.ec46f5ca743f8p+53"},   {3, 60, 1, "-0x1.a26730bb6aff8p+1"},
+    {5, 60, 1, "0x1.7f83b4ff3c119p+6"},     {8, 60, 1, "-0x1.a434128d395f7p-11"},
+    {9, 60, 1, "0x1.8fa6658c6e089p+54"},    {16, 60, 1, "-0x1.edc159264d108p+52"},
+    {33, 60, 1, "-0x1.237d3c41876e0p+38"},  {64, 60, 1, "-0x1.4aa73488d4899p+59"},
+    {100, 60, 1, "-0x1.23d7eb49e5396p+57"}, {400, 60, 1, "0x1.ddf3dfda87c93p+56"},
+};
+
+// gate_wrappers.py lcg_values: the case's binary64 values, exactly as Python draws them;
+// cancel appends the negatives of the first half (gate_wrappers.py fsum_case).
+std::vector<double> FsumValues(int n, int spread, bool cancel)
+{
+  std::uint64_t s =
+      static_cast<std::uint64_t>(n) * 1000 + static_cast<std::uint64_t>(spread);
+  std::vector<double> v;
+  for (int k = 0; k < n; k++)
+  {
+    s = s * 6364136223846793005ULL + 1442695040888963407ULL;
+    const auto m = static_cast<std::int64_t>((s >> 11) & ((1ULL << 53) - 1)) - (1LL << 52);
+    s = s * 6364136223846793005ULL + 1442695040888963407ULL;
+    const int e =
+        static_cast<int>((s >> 33) % static_cast<std::uint64_t>(2 * spread + 1)) - spread;
+    v.push_back(std::ldexp(static_cast<double>(m), e - 52));
+  }
+  for (int k = 0; cancel && k < n / 2; k++)
+  {
+    v.push_back(-v[k]);
+  }
+  return v;
+}
+
+}  // namespace
+
+TEST_CASE("IdentificationV2 the one sum rule is correctly rounded",
+          "[identificationv2][Serial]")
+{
+  // Round 19i's one sum rule (R19I-R4; guard_r19i.fsum_np, cumsum_cr, matmul_cr,
+  // mean_cr): every case equals Python's math.fsum bit for bit in any order of its items;
+  // every prefix of the running sum is the sum of that prefix; a product's entry is the
+  // sum of its rounded products; a mean is the sum over the count. A plain left-to-right
+  // sum misses 34 of the 66 cases.
+  int plain_differs = 0;
+  for (const auto &c : kFsum)
+  {
+    INFO("n " << c.n << ", spread " << c.spread << ", cancel " << c.cancel);
+    auto v = FsumValues(c.n, c.spread, c.cancel != 0);
+    const double want = std::strtod(c.sum, nullptr);
+    CHECK(std::bit_cast<std::uint64_t>(identv2::Fsum(v)) ==
+          std::bit_cast<std::uint64_t>(want));
+    const auto prefix = identv2::CumsumCr(v);
+    for (std::size_t i = 0; i < v.size(); i++)
+    {
+      CHECK(prefix[i] == identv2::Fsum(std::span<const double>(v).first(i + 1)));
+    }
+    CHECK(identv2::MeanCr(v) == want / static_cast<double>(v.size()));
+    plain_differs += (std::accumulate(v.begin(), v.end(), 0.0) != want) ? 1 : 0;
+    std::reverse(v.begin(), v.end());
+    CHECK(identv2::Fsum(v) == want);
+    std::rotate(v.begin(), v.begin() + static_cast<std::ptrdiff_t>(v.size() / 3), v.end());
+    CHECK(identv2::Fsum(v) == want);
+  }
+  CHECK(plain_differs == 34);
+  // a product: A (3 x 2) of drawn values times B (2 x 4); then the transpose's (2 x 3)(3 x
+  // 2)
+  const auto a = FsumValues(6, 20, false), b = FsumValues(8, 20, false);
+  const auto ab = identv2::MatmulCr(a, b, 3, 2, 4);
+  for (std::size_t i = 0; i < 3; i++)
+  {
+    for (std::size_t j = 0; j < 4; j++)
+    {
+      const double p[2] = {a[2 * i] * b[j], a[2 * i + 1] * b[4 + j]};
+      CHECK(ab[4 * i + j] == identv2::Fsum(p));
+    }
+  }
+}
+
+TEST_CASE("IdentificationV2 the sum rule's edge cases", "[identificationv2][Serial]")
+{
+  // guard_r19i's edge cases (test_guard_r19i.py): an exact zero is +0.0; items not all
+  // finite give the IEEE answer; cancellation is exact; half-even across partials
+  // (math.fsum([1e-16, 1, 1e16]) = 1e16 + 2); an empty sum is +0.0; a prefix after an
+  // infinite item is the sequential IEEE prefix (np.cumsum).
+  constexpr double inf = std::numeric_limits<double>::infinity();
+  const double zeros[] = {-0.0, -0.0}, one_inf[] = {1.0, inf}, both[] = {inf, -inf};
+  CHECK(identv2::Fsum(zeros) == 0.0);
+  CHECK(!std::signbit(identv2::Fsum(zeros)));
+  CHECK(!std::signbit(identv2::CumsumCr(zeros)[0]));
+  CHECK(identv2::Fsum(one_inf) == inf);
+  CHECK(std::isnan(identv2::Fsum(both)));
+  const double cancel[] = {1e16, 1.0, -1e16}, even[] = {1e-16, 1.0, 1e16};
+  CHECK(identv2::Fsum(cancel) == 1.0);
+  CHECK(std::accumulate(std::begin(cancel), std::end(cancel), 0.0) != 1.0);
+  CHECK(identv2::Fsum(even) == 10000000000000002.0);
+  CHECK(identv2::Fsum({}) == 0.0);
+  CHECK(!std::signbit(identv2::Fsum({})));
+  const double tail[] = {1.0, inf, -2.0};
+  const auto c = identv2::CumsumCr(tail);
+  CHECK((c[0] == 1.0 && c[1] == inf && c[2] == inf));
+}
+
+TEST_CASE("IdentificationV2 the exact sum past its inline partials and at an overflow",
+          "[identificationv2][Serial]")
+{
+  // The stack-first sum (MINORS-OWED 109: 32 partials inline, the heap beyond; the
+  // finiteness test inside the loop) answers as before: 38 non-overlapping powers of two
+  // 2^(-1070 + 55 k), then the negatives of all but the first, sum to that first one
+  // exactly, every prefix correctly rounded (the expansion holds 38 partials at its
+  // widest); a partial that overflows before an infinite item gives the items' IEEE answer
+  // (-inf, not numpy's NaN), one that overflows among finite items numpy's pairwise sum
+  // (+inf).
+  constexpr double inf = std::numeric_limits<double>::infinity();
+  std::vector<double> items;
+  for (int k = 0; k < 38; k++)
+  {
+    items.push_back(std::ldexp(1.0, -1070 + 55 * k));
+  }
+  for (int k = 37; k > 0; k--)
+  {
+    items.push_back(-std::ldexp(1.0, -1070 + 55 * k));
+  }
+  CHECK(identv2::Fsum(items) == std::ldexp(1.0, -1070));
+  const auto c = identv2::CumsumCr(items);
+  for (int i = 0; i < 75; i++)
+  {
+    CAPTURE(i);
+    CHECK(c[i] == std::ldexp(1.0, -1070 + 55 * (i < 38 ? i : 74 - i)));
+  }
+  const double before_inf[] = {1e308, 1e308, -inf}, finite[] = {1e308, 1e308, -1e308};
+  CHECK(identv2::Fsum(before_inf) == -inf);
+  CHECK(identv2::Fsum(finite) == inf);
+  const auto d = identv2::CumsumCr(before_inf);
+  CHECK((d[0] == 1e308 && d[1] == inf && std::isnan(d[2])));
+  // Past the spill a LOW partial changes and the expansion shrinks back under 32 (the join
+  // check's MINOR-1): the 38 powers, 3 x 2^-1070 (the lowest partial becomes 4 x 2^-1070),
+  // the negatives of the top 37, then 1, -1 and 2^-1070: 5 x 2^-1070 exactly. A stack that
+  // is read again once the heap holds 32 or fewer, or a shrink that drops the heap, gives
+  // 4 or 2 x 2^-1070.
+  std::vector<double> low;
+  for (int k = 0; k < 38; k++)
+  {
+    low.push_back(std::ldexp(1.0, -1070 + 55 * k));
+  }
+  low.push_back(3.0 * std::ldexp(1.0, -1070));
+  for (int k = 37; k > 0; k--)
+  {
+    low.push_back(-std::ldexp(1.0, -1070 + 55 * k));
+  }
+  low.insert(low.end(), {1.0, -1.0, std::ldexp(1.0, -1070)});
+  CHECK(identv2::Fsum(low) == 5.0 * std::ldexp(1.0, -1070));
+  CHECK(identv2::CumsumCr(low).back() == 5.0 * std::ldexp(1.0, -1070));
+}
+
+TEST_CASE("IdentificationV2 a scalar's square is libm's pow as the pinned files write it",
+          "[identificationv2][Serial]")
+{
+  // The pinned files' x ** 2 of a Python float or a numpy float64 scalar (provider_r16_i.py
+  // _f_radius's a ** 2; classify_r10a_i.py's Pm ** 2 and _hat_slope's st ** 2) is libm's
+  // pow(x, 2): at x = 0x1.9a985b7202552p+6 (102.64878633631932) Python and numpy give
+  // 10536.773336319335, one ulp below x * x (10536.773336319337; math.pow, numpy 2.5.5).
+  volatile double x = 0x1.9a985b7202552p+6;
+  CHECK(identv2::ScalarSquare(x) == 10536.773336319335);
+  CHECK(x * x == 10536.773336319337);
+  CHECK(identv2::ScalarSquare(3.0) == 9.0);
+  CHECK(identv2::ScalarSquare(-0.5) == 0.25);
 }

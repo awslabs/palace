@@ -10,15 +10,15 @@
 namespace palace::identv2
 {
 
-// _f_io [10ah:137-144]: inv = 1.0 / c; a loop: (np.roll(inv, 1)[:n], inv[:n]); an open
-// chain: (np.r_[0.0, inv], np.r_[inv, 0.0]).
+// _f_io [10a_i:145-152]: inv = 2.0 / c (round 19i's f2); a loop: (np.roll(inv, 1)[:n],
+// inv[:n]); an open chain: (np.r_[0.0, inv], np.r_[inv, 0.0]).
 NodeFactors FIo(std::span<const double> chords, bool closed, std::size_t n)
 {
   const std::size_t m = chords.size();
   std::vector<double> inv(m);
   for (std::size_t i = 0; i < m; i++)
   {
-    inv[i] = 1.0 / chords[i];
+    inv[i] = 2.0 / chords[i];
   }
   NodeFactors f;
   if (closed)
@@ -55,7 +55,7 @@ void HatColumn(double x, bool ok, double st, double &B, double &dB)
 double FHatAt(const UnrolledNodes &un, std::span<const double> aphi,
               std::span<const double> u, std::span<const double> du,
               std::span<const double> Fi, std::span<const double> Fo, double st, double q,
-              std::size_t lo, std::size_t hi, std::size_t M, SumOrder order)
+              std::size_t lo, std::size_t hi, std::size_t M)
 {
   const std::size_t n = un.x.size();
   std::vector<double> uB(M + 1, 0.0), FO(M), jumps(M), pos(M);
@@ -74,8 +74,8 @@ double FHatAt(const UnrolledNodes &un, std::span<const double> aphi,
   {
     jumps[m] = std::abs(uB[m] - uB[m + 1]) * FO[m];
   }
-  const double jump = Sum(jumps, order) + std::abs(uB[0]) * Fi[first];
-  return (jump + Sum(pos, order)) / st;
+  const double jump = Fsum(jumps) + std::abs(uB[0]) * Fi[first];
+  return (jump + Fsum(pos)) / st;
 }
 
 }  // namespace
@@ -84,7 +84,7 @@ double FHatAt(const UnrolledNodes &un, std::span<const double> aphi,
 std::vector<double> FHat(std::span<const double> s, std::span<const double> aphi,
                          std::span<const double> u, std::span<const double> du,
                          std::span<const double> Fi, std::span<const double> Fo, double h,
-                         bool closed, double T, std::span<const double> q, SumOrder order)
+                         bool closed, double T, std::span<const double> q)
 {
   const UnrolledNodes un = Unroll(s, h, closed, T);
   const std::vector<double> &x0 = un.x;
@@ -105,7 +105,7 @@ std::vector<double> FHat(std::span<const double> s, std::span<const double> aphi
   std::vector<double> out(q.size(), 0.0);
   for (std::size_t j = 0; j < q.size() && !x0.empty(); j++)
   {
-    out[j] = FHatAt(un, aphi, u, du, Fi, Fo, st, q[j], lo[j], hi[j], M, order);
+    out[j] = FHatAt(un, aphi, u, du, Fi, Fo, st, q[j], lo[j], hi[j], M);
   }
   return out;
 }
@@ -113,7 +113,7 @@ std::vector<double> FHat(std::span<const double> s, std::span<const double> aphi
 // _f_lin [10ah:172-178].
 double FLin(std::span<const double> w, std::span<const double> aphi,
             std::span<const double> Fi, std::span<const double> Fo, bool closed,
-            const Operand &du, SumOrder order)
+            const Operand &du)
 {
   const std::size_t n = w.size();
   std::vector<double> jumps(n), pos(aphi.size());
@@ -126,12 +126,13 @@ double FLin(std::span<const double> w, std::span<const double> aphi,
   {
     pos[i] = aphi[i] * du[i];
   }
-  return Sum(jumps, order) + ((closed || n == 0) ? 0.0 : std::abs(w[0]) * Fi[0]) +
-         Sum(pos, order);
+  return Fsum(jumps) + ((closed || n == 0) ? 0.0 : std::abs(w[0]) * Fi[0]) + Fsum(pos);
 }
 
-// _f_at_max [10ah:181-184]: np.max(F[v == np.max(v)]).
-double FAtMax(std::span<const double> v, std::span<const double> F)
+// _f_at_max [10a_i:204-213] with its kind: sel = v >= np.max(v) - raised(kind, guard(kind),
+// F); np.max(F[sel]).
+double FAtMax(const Guard &guard, GuardKind kind, std::span<const double> v,
+              std::span<const double> F)
 {
   if (v.empty())
   {
@@ -142,11 +143,12 @@ double FAtMax(std::span<const double> v, std::span<const double> F)
   {
     vmax = NumpyMaximum(vmax, x);
   }
+  const double g0 = guard.Of(kind);
   bool any = false;
   double f = 0.0;
   for (std::size_t i = 0; i < v.size(); i++)
   {
-    if (v[i] == vmax)
+    if (v[i] >= vmax - guard.Raised(kind, g0, F[i]))
     {
       f = any ? NumpyMaximum(f, F[i]) : F[i];
       any = true;
@@ -161,7 +163,7 @@ double FAtMax(std::span<const double> v, std::span<const double> F)
 
 // _f_run [10ah:187-198], on node indices.
 double FRun(std::span<const std::size_t> sel, std::span<const double> Fi,
-            std::span<const double> Fo, bool closed, SumOrder order)
+            std::span<const double> Fo, bool closed)
 {
   std::vector<std::size_t> k(sel.begin(), sel.end());
   std::sort(k.begin(), k.end());
@@ -190,12 +192,12 @@ double FRun(std::span<const std::size_t> sel, std::span<const double> Fi,
   {
     terms.push_back(Fi[i] + Fo[i]);
   }
-  return Sum(terms, order);
+  return Fsum(terms);
 }
 
 // _f_run of a boolean mask: np.where(sel)[0].
 double FRunMask(std::span<const std::uint8_t> mask, std::span<const double> Fi,
-                std::span<const double> Fo, bool closed, SumOrder order)
+                std::span<const double> Fo, bool closed)
 {
   std::vector<std::size_t> k;
   for (std::size_t i = 0; i < mask.size(); i++)
@@ -205,7 +207,42 @@ double FRunMask(std::span<const std::uint8_t> mask, std::span<const double> Fi,
       k.push_back(i);
     }
   }
-  return FRun(k, Fi, Fo, closed, order);
+  return FRun(k, Fi, Fo, closed);
+}
+
+// _hat_slope [10a_i:180-192]: the support [q - 2 st, q + 2 st] by HatSum's searchsorted;
+// B'(x) = -2 x + 1.5 x^2 (x <= 1), -0.5 (2 - x)^2 (x <= 2), else 0.
+std::vector<double> HatSlope(const HatSum &kf, std::span<const double> q)
+{
+  const auto x = kf.Nodes(), a = kf.Weights();
+  const double st = kf.Step();
+  const std::size_t n = x.size();
+  std::vector<std::size_t> lo(q.size()), hi(q.size());
+  std::size_t M = 1;
+  for (std::size_t j = 0; j < q.size(); j++)
+  {
+    lo[j] = std::partition_point(x.begin(), x.end(),
+                                 [&](double v) { return NumpyLess(v, q[j] - 2 * st); }) -
+            x.begin();
+    hi[j] = std::partition_point(x.begin(), x.end(),
+                                 [&](double v) { return !NumpyLess(q[j] + 2 * st, v); }) -
+            x.begin();
+    M = std::max(M, hi[j] > lo[j] ? hi[j] - lo[j] : 0);
+  }
+  std::vector<double> out(q.size(), 0.0), terms(M);
+  for (std::size_t j = 0; j < q.size() && n; j++)
+  {
+    for (std::size_t m = 0; m < M; m++)
+    {
+      const std::size_t i = std::min(lo[j] + m, n - 1);
+      const double d = q[j] - x[i], u = std::abs(d) / st;
+      const double dB = (u <= 1) ? -2.0 * u + 1.5 * (u * u)
+                                 : ((u <= 2) ? -0.5 * ((2 - u) * (2 - u)) : 0.0);
+      terms[m] = (lo[j] + m < hi[j]) ? dB * NumpySign(d) * a[i] : 0.0;
+    }
+    out[j] = Fsum(terms) / ScalarSquare(st);  // st ** 2 (a numpy float64 scalar)
+  }
+  return out;
 }
 
 }  // namespace palace::identv2

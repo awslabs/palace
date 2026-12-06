@@ -81,7 +81,7 @@ void PrintEdgeStage(MPI_Comm comm, const EdgeStageResult &stage, double seconds)
              "IDENTIFICATION v2: triangles dropped: {:d} degenerate, {:d} untagged faces "
              "equal to a boundary triangle; {:d} merged ({:d} of different attributes); "
              "{:d} edges whose metal faces differ in attribute; quadrilateral faces left "
-             "out: {:d} metal, port or truncation, {:d} other\n",
+             "out: {:d} metal or truncation, {:d} other\n",
              c.degenerate_dropped, c.untagged_dropped, c.merged,
              c.merged_different_attribute, c.edge_attribute_differs,
              stage.quadrilateral_boundary, stage.quadrilateral_other);
@@ -198,6 +198,31 @@ void PrintStatementStage(MPI_Comm comm, const StatementStageResult &st,
       "members' ends); scale 1.9 / R = {:.17g}, X = {:.17g} statement um\n",
       read, z_plane, read - z_plane, std::int64_t(st.non_planar.size()), metal_right,
       members, turn, members - turn, std::int64_t(dump.s.size()), st.scale, st.X);
+  // the named limit L-FOLD (R19I-R39 (2)): the chords below R / 32 that the collapse reads,
+  // after the exact node filter, printed once; a nonzero count is a CHECK on its chains
+  std::int64_t short_chords = 0;
+  std::string with;
+  std::size_t n_with = 0;
+  for (const auto &c : st.chains)
+  {
+    short_chords += std::int64_t(c.reading.atoms.short_chords);
+    if (c.reading.atoms.short_chords > 0 && n_with++ < 20)
+    {
+      with += (with.empty() ? "" : ", ") + std::to_string(c.chain);
+    }
+  }
+  Mpi::Print(comm,
+             "IDENTIFICATION v2: class statement: {:d} chords below R / 32 after the exact "
+             "node filter on {:d} chains (the named limit L-FOLD)\n",
+             short_chords, std::int64_t(n_with));
+  if (short_chords > 0)
+  {
+    Mpi::Print(
+        comm,
+        "IDENTIFICATION v2: CHECK: chords below R / 32 present: a fold can hide there "
+        "only with nanometre node noise (chains {}{})\n",
+        with, n_with > 20 ? " and " + std::to_string(n_with - 20) + " more" : "");
+  }
   Mpi::Print(comm,
              "IDENTIFICATION v2: class statement: root memory {:d} B before; process "
              "high-water mark {:d} B before, {:d} B after; {:.2f} s, the dump's reading "
@@ -260,8 +285,10 @@ void StopAfterEdgeStage(MPI_Comm comm, const IoData &iodata,
 // every chain the statement read (LayersOf on the rows P2's plane rule reads); its lines
 // printed, its files merged into the pass's. Returns the stop's text (empty: none): an
 // exception of the stage or its dump is a named stop too, P3's files not merged
-// (MINORS-OWED 27). extent_um: P3's layer extents, for package P3b's stage; held: the
-// stage's result, kept by the caller (package P5's stage reads it).
+// (MINORS-OWED 27), among them a table form that no branch of the pinned statement serves,
+// once reached (TABLE-UNSUPPORTED by its name, R19I-R31 Q5). extent_um: P3's layer
+// extents, for package P3b's stage; held: the stage's result, kept by the caller (package
+// P5's stage reads it).
 std::string ProviderStageOnRoot(MPI_Comm comm, const StatementStageResult &statement,
                                 const EdgeClassification &c, const ChainSet &chains,
                                 std::span<const StatementDumpPoints> points,

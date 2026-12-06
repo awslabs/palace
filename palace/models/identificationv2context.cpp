@@ -127,8 +127,14 @@ CornerRows CtxCorners(const Guard &guard, const ChainReading &reading, const Ctx
       }
       const double ra =
           sb.kind == 'F' ? RadiusArc(Radians(th), sb.L * kR, calls) / kR : 0.0;
-      if (sb.kind == 'F' && guard.Cmp(S::kprov_273_37, ra, CmpOp::kGt,
-                                      cp.fillet_max_R + 1e-12, cp.fillet_max_R, 1e-12))
+      const auto Fra =
+          sb.kind == 'F'  // 19i v2 (F): the radius's coded factor
+              ? FRadius(guard, Radians(th), sb.L * kR, sb.F_L, sb.F_theta, calls)
+              : std::nullopt;
+      if (sb.kind == 'F' &&
+          guard.Cmp(S::kprov_273_37, ra, CmpOp::kGt, cp.fillet_max_R + 1e-12,
+                    cp.fillet_max_R, 1e-12,
+                    Fra ? std::optional<double>(*Fra / kR) : std::nullopt))
       {
         continue;
       }
@@ -176,8 +182,7 @@ CornerRows UncertainCorners(const Guard &guard, const ChainReading &reading,
     {
       for (std::size_t i = 0; i < own.Size() && !map.risks[k].empty(); i++)
       {
-        if (OwnCornerOnMember(guard, own.s[i], reading.clusters[map.members[k]], at.T,
-                              at.closed))
+        if (OwnCornerOnMember(guard, own.s[i], map.unrolled[k], at.T, at.closed))
         {
           sq.push_back(own.s[i]);
         }
@@ -389,33 +394,33 @@ std::vector<double> AbsDiff(const std::vector<double> &v, double c)
   return out;
 }
 
-// in_facing_domain's class test of one entry [PRh:327-334] (sites prov:300:37-303:87) on
+// in_facing_domain's class test of one entry [PRi:369-385] (sites prov:300:37, 301:28) on
 // the box rows: a vertex within tol + dth of its angle (with dg > 0 a corner of arc radius
-// <= 0.5 R reads as a vertex too, R13.G-5 (c)) or a fillet of radius within 2 % of r; and
-// of the entry's sign. Every compare runs over every box row, as numpy's.
+// <= 0.5 R reads as a vertex too, R13.G-5 (c)), of the entry's sign; an entry of another
+// kind is refused by name (R19I-R31 Q5, list item 28: the kind-F branch prov:303 left).
+// Every compare runs over every box row, as numpy's.
 std::vector<std::uint8_t> FacingClassOk(const Guard &guard, const BoxRows &b,
                                         const FacingEntry &f, double dg, double dth)
 {
+  if (f.kind != "V")
+  {
+    throw TableUnsupported("a facing entry of kind '" + f.kind +
+                           "' (field 'kind': only 'V' is served)");
+  }
   const std::size_t n = b.row.size();
-  std::vector<std::uint8_t> ok(n, 0), r05(n, 0), c1(n, 1);
+  std::vector<std::uint8_t> ok(n, 0), r05(n, 0);
   CmpExtra xF, x05;
   xF.F = Fcc(b), x05.t = 0.5, x05.eps = 1e-9;
-  if (f.kind == "V" && dg > 0)
+  if (dg > 0)
   {
     r05 = guard.Cmp(S::kprov_300_37, b.ra, CmpOp::kLe, 0.5 + 1e-9, x05);
   }
-  if (f.kind != "V")
-  {
-    c1 = guard.Cmp(S::kprov_303_40, AbsDiff(b.ra, *f.r), CmpOp::kLe, 0.02 * *f.r);
-  }
-  const auto dth_ = AbsDiff(b.th, f.deg);
-  const auto c2 = f.kind == "V"
-                      ? guard.Cmp(S::kprov_301_28, dth_, CmpOp::kLe, f.tol + dth, xF)
-                      : guard.Cmp(S::kprov_303_87, dth_, CmpOp::kLe, f.tol + dth, xF);
+  const auto c2 =
+      guard.Cmp(S::kprov_301_28, AbsDiff(b.th, f.deg), CmpOp::kLe, f.tol + dth, xF);
   for (std::size_t i = 0; i < n; i++)
   {
-    const bool kind_ok = f.kind == "V" ? (b.vertex[i] > 0 || r05[i]) : b.vertex[i] == 0;
-    ok[i] = kind_ok && c1[i] && c2[i] && ((b.convex[i] > 0) == f.convex);
+    const bool vertex = b.vertex[i] > 0 || r05[i];
+    ok[i] = vertex && c2[i] && ((b.convex[i] > 0) == f.convex);
   }
   return ok;
 }
