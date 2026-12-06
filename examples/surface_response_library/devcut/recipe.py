@@ -69,6 +69,11 @@ MODE_COUNT_CAUSE = "UNDECIDED"   # P6-R54 (A): the one count's K_cause until the
 MODE_COUNT_CAUSE_V2 = "ONE-COUNT"   # page 7e's B (P6-R54 (B)): the only K_cause of a version-2 entry and of its record
 JGAP_DEPARTURE = "D-jgap-1"  # the named departure (JG-R1; 5.7) in the record of every model of the class that builds
 LEVELS = {"cr2": 2.0, "cr4": 4.0}  # a corner level: the passing recipe's r divided; every other number equal (4.5)
+# P10BC-R157 B: THE LIBRARY'S CORNER LEVELS AND LIMIT FORM (decision 2496: two levels, r and cr2; the check sample adds cr4 by
+# its word; THEORY the form of record, one form a library), read by build_library prepare and index-template alike; not in
+# constants(): the build record and the entry carry their levels and form as before (no stamp moves)
+CORNER_LEVELS = ("cr2",)
+LIMIT_FORM = "THEORY"
 VERTEX_COLUMN_Z_RATIO = 16.0  # rule F3 in every thick mesh (the measured sliver law; bld-cut RESULT l.54-67)
 B4_THIN_DIVISOR = 3.0  # rule B4: the thin near-edge size <= the narrowest gap or metal width / this
 # NL-R7 THE ROW LAW OF THE REBUILD (the nested-levels lane): NESTED ROWS (the band's row ends at r 2^(k-1), so a level r/2
