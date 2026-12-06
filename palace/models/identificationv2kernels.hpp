@@ -132,6 +132,30 @@ double HullGap(const Guard &guard, double x_lo, double x_hi, double y_lo, double
 std::vector<double> DistTo(std::span<const double> q, std::span<const double> pts, double T,
                            bool closed);
 
+// THE POINT WINDOWS of a call's points (speed-up S-C, plan step 4): q sorted once (a
+// stable sort, ties in input order). Of(lo, hi, T, closed) gives the positions of the
+// points with lo <= q <= hi and, on a loop, those with fl(lo + T) <= q where lo <= 0 and
+// those with q <= fl(hi - T) where hi >= T, each once; EVERY position when the points are
+// not all finite, or on a loop when T is not positive, a point lies outside [0, T], hi - lo
+// >= T, lo <= -T or hi >= 2 T. A caller skips the other points only where it holds the
+// proof that its exact test rejects them (the margin's note: WindowMargin).
+class PointWindows
+{
+public:
+  explicit PointWindows(std::span<const double> q);
+  std::span<const std::size_t> Of(double lo, double hi, double T, bool closed);
+
+private:
+  std::vector<std::size_t> order_, out_;
+  std::vector<double> sorted_;
+  bool finite_;
+};
+
+// The window's margin beyond a member's or an interval's ends [a, b]: m = 2 (ee + 1e-6 +
+// 4 g) + 64 eps (T + |a| + |b| + ee), at least twice the reach D of any write (ee = ell +
+// edge for Read's members, 0 for Inside's intervals; g the length guard gL).
+double WindowMargin(double ee, double g, double T, double a, double b);
+
 // THE PLANE RULE (ruling P3-R1 (a); test/identificationv2/statement/plane_rule.py; site
 // 'p2:plane', kind L): a chain is PLANAR when the spread of its z (max - min, numpy's NaN
 // propagation: a NaN reads non-planar) is within the length guard of zero; xyz holds its

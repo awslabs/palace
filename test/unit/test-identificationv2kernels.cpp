@@ -774,3 +774,63 @@ TEST_CASE(
     }
   }
 }
+
+TEST_CASE("IdentificationV2 the point windows are their stated windows",
+          "[identificationv2][Serial]")
+{
+  // Speed-up S-C, plan step 4: PointWindows::Of against its statement read point by point
+  // (each position at most once; every position where the statement says so), on 10,000
+  // seeded sets of 0 to 40 points with ties, both ends of [0, T] and the seam, windows
+  // inside, across either end, wider than the loop and empty; a NaN point takes every one.
+  std::mt19937_64 rng(20261206);
+  std::uniform_real_distribution<double> u01(0.0, 1.0);
+  std::size_t sets = 0, same = 0;
+  for (int s = 0; s < 10000; s++)
+  {
+    const double T = (s % 3 == 0) ? 10.0 : 0.5 + 100.0 * u01(rng);
+    const bool closed = s % 2 == 0;
+    std::vector<double> q(rng() % 41);
+    for (auto &x : q)
+    {
+      const auto r = rng() % 8;
+      x = r == 0   ? 0.0
+          : r == 1 ? T
+          : r == 2 ? std::nextafter(T, 0.0)
+          : r == 3 ? std::floor(4.0 * u01(rng)) * 0.25 * T
+                   : T * u01(rng);
+    }
+    const double w = (rng() % 4 == 0) ? 1.5 * T * u01(rng) : 0.2 * T * u01(rng);
+    double lo = -1.2 * T + 3.4 * T * u01(rng), hi = (rng() % 10 == 0) ? lo - w : lo + w;
+    if (!q.empty() && rng() % 3 == 0)  // a window's ends on points (and their shifts)
+    {
+      const double s = (rng() % 2 == 0) ? 0.0 : (rng() % 2 == 0 ? T : -T);
+      lo = q[rng() % q.size()] - s, hi = std::max(lo, q[rng() % q.size()] + s);
+    }
+    identv2::PointWindows pw(q);
+    const auto got = pw.Of(lo, hi, T, closed);
+    std::vector<std::size_t> want;
+    const bool every =
+        !(lo <= hi) || (closed && (std::any_of(q.begin(), q.end(),
+                                               [T](double x) { return x < 0 || x > T; }) ||
+                                   !(hi - lo < T) || !(lo > -T) || !(hi < 2.0 * T)));
+    for (std::size_t i = 0; i < q.size(); i++)
+    {
+      const bool in = (lo <= q[i] && q[i] <= hi) ||
+                      (closed && lo <= 0.0 && lo + T <= q[i]) ||
+                      (closed && hi >= T && q[i] <= hi - T);
+      if (every || in)
+      {
+        want.push_back(i);
+      }
+    }
+    std::vector<std::size_t> g(got.begin(), got.end());
+    std::sort(g.begin(), g.end());
+    sets++;
+    same += (g == want);
+  }
+  CHECK(same == sets);
+  std::vector<double> q{1.0, std::nan(""), 3.0};
+  identv2::PointWindows pw(q);
+  CHECK(pw.Of(0.5, 1.5, 10.0, false).size() == 3);
+  CHECK(identv2::PointWindows(std::vector<double>{}).Of(0.0, 1.0, 10.0, true).empty());
+}

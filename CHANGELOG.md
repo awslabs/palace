@@ -512,7 +512,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     `CumsumCrPartials`); `FHatAt`'s four vectors are made once a `FHat` call; `Read`'s two
     chain-level parts (`ReadBandsOf`) are made once a chain for the provider map's member
     risks (`ReadWithBands`; a guard with a sink reads as before); the provider's in-frame
-    place of a point is the statement's own projection (`FrameAlong`).
+    place of a point is the statement's own projection (`FrameAlong`); `Read`'s members and
+    the provider's intervals read only the points of their windows (`PointWindows`: the
+    points sorted once a call; the window [a - m, b + m] with the margin `WindowMargin`, at
+    least twice the reach of any write; a guard with a sink, a point or a key that is not
+    finite reads every point; `InsideOf`).
   - IDENTIFICATION v2, PACKAGE P6, THE 3D PLAN OF A LIBRARY BUILD IN PYTHON (the Python
     half of commit a3; rulings P6-R48, R49; Python only, no compiled file: every output is
     unchanged): `examples/surface_response_library/keys/problem3d.py` reads the preflight's

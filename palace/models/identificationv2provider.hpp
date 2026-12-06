@@ -18,6 +18,7 @@
 #include <vector>
 #include "models/identificationv2armtable.hpp"
 #include "models/identificationv2guard.hpp"
+#include "models/identificationv2kernels.hpp"
 #include "models/identificationv2statement.hpp"
 
 namespace palace::identv2
@@ -339,6 +340,15 @@ PositionTangent PosTan(const Guard &guard, const ChainReading &reading,
 // closed at T).
 std::vector<std::uint8_t> Inside(const Guard &guard, std::span<const double> q, double a,
                                  double b, double T, bool closed, bool last);
+
+// Inside by the point windows of q (speed-up S-C, plan step 4; the margin's note
+// INDEX-MARGIN): no 1 reaches a point farther than D = g + 1e-6 + rounding from [a, b] (on
+// the loop), so Inside reads the points of the window [a - m, b + m] only (m =
+// WindowMargin(0, g, T, a, b)) and the others are 0: Inside's every answer. Inside itself
+// with a guard sink, a margin that is not finite or b < a. pw holds the points of q.
+std::vector<std::uint8_t> InsideOf(const Guard &guard, PointWindows &pw,
+                                   std::span<const double> q, double a, double b, double T,
+                                   bool closed, bool last);
 
 // THE CORNER ROWS OF ONE LAYER (design note 7.1; P3-R1 (d)): ctx_corners' rows of every
 // chain of the layer [PRh:280-304] (or the uncertain corners' [PRh:964-983]), chain by

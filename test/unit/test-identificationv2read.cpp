@@ -302,3 +302,70 @@ TEST_CASE("IdentificationV2 statement read with its chain-level bands made once 
   CHECK(same_points == points);
   CHECK(points > 0);
 }
+
+TEST_CASE("IdentificationV2 statement read by the members' windows is the full loop's",
+          "[identificationv2][Serial]")
+{
+  // Speed-up S-C, plan step 4 (INDEX-MARGIN): Read without a guard sink (each member on the
+  // points of its window) == Read with one (every member over every point), every per-point
+  // array byte for byte, on stage B's fixture: at its own points and at points planted at
+  // every member's ends +- 0, 1e-12, g, edge, ell, ee, ee + g, m and 2 m (each +- 1 ulp; on
+  // a loop also a period away), at 0 and T; each set also reversed and every third point.
+  const auto dir =
+      std::filesystem::path(PALACE_TEST_DATA_DIR) / "identificationv2" / "statement";
+  auto in = identv2::io::StageAFromColumns(
+      identv2::io::ReadColumns(dir / "stageb-fixture-a.npz"));
+  const auto pc = identv2::io::ReadColumns(dir / "stageb-fixture-q.npz");
+  const auto q = npy::Float64Values(pc.at("q"));
+  std::vector<std::int64_t> off(in.size() + 1, 0);
+  REQUIRE(pc.at("q.off").data.size() == off.size() * sizeof(std::int64_t));
+  std::memcpy(off.data(), pc.at("q.off").data.data(), off.size() * sizeof(std::int64_t));
+  std::size_t sets = 0, same = 0, members = 0, points = 0;
+  for (std::size_t k = 0; k < in.size(); k++)
+  {
+    const identv2::Guard guard(in[k].X);
+    SiteTally tally;
+    const identv2::Guard full(in[k].X, &tally);
+    const auto res =
+        identv2::StageB(guard, std::move(in[k].atoms), in[k].others, in[k].metal_left);
+    const double T = res.atoms.T, g = guard.gL(), R = identv2::kRStatementUm;
+    const double edge = identv2::kReadEdge * R, ell = res.p.ell * R, ee = ell + edge;
+    std::vector<double> raw(q.begin() + off[k], q.begin() + off[k + 1]);
+    raw.insert(raw.end(), {0.0, T});
+    for (const auto &cl : res.clusters)
+    {
+      members++;
+      const double m = identv2::WindowMargin(ee, g, T, cl.a, cl.b);
+      for (const double e : {cl.a, cl.b})
+      {
+        for (const double d : {0.0, 1e-12, g, edge, ell, ee, ee + g, m, 2 * m})
+        {
+          for (const double s : res.atoms.closed ? std::vector<double>{-T, 0.0, T}
+                                                 : std::vector<double>{0.0})
+          {
+            for (const double x : {e - d + s, e + d + s})
+            {
+              raw.insert(raw.end(),
+                         {x, std::nextafter(x, -1e300), std::nextafter(x, 1e300)});
+            }
+          }
+        }
+      }
+    }
+    std::vector<double> qr(raw.rbegin(), raw.rend()), q3;
+    for (std::size_t i = 0; i < raw.size(); i += 3)
+    {
+      q3.push_back(raw[i]);
+    }
+    for (const auto *qq : {&raw, &qr, &q3})
+    {
+      sets++;
+      points += qq->size();
+      same += SameReading(identv2::Read(guard, res, *qq), identv2::Read(full, res, *qq));
+    }
+  }
+  INFO(members << " members, " << points << " points");
+  CHECK(members > 0);
+  CHECK(sets == 3 * in.size());
+  CHECK(same == sets);
+}

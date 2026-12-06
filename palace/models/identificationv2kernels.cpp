@@ -598,4 +598,67 @@ std::vector<double> DistTo(std::span<const double> q, std::span<const double> pt
   return DistToSorted(q, x);
 }
 
+PointWindows::PointWindows(std::span<const double> q)
+  : order_(q.size()), sorted_(q.size()),
+    finite_(std::all_of(q.begin(), q.end(), [](double x) { return std::isfinite(x); }))
+{
+  std::iota(order_.begin(), order_.end(), std::size_t{0});
+  if (finite_)
+  {
+    std::stable_sort(order_.begin(), order_.end(),
+                     [&q](std::size_t i, std::size_t j) { return q[i] < q[j]; });
+  }
+  for (std::size_t k = 0; k < q.size(); k++)
+  {
+    sorted_[k] = q[order_[k]];
+  }
+}
+
+std::span<const std::size_t> PointWindows::Of(double lo, double hi, double T, bool closed)
+{
+  const std::size_t n = order_.size();
+  if (!finite_ || !(lo <= hi) ||
+      (closed && (!(T > 0.0) || n == 0 || sorted_.front() < 0.0 || sorted_.back() > T ||
+                  !(hi - lo < T) || !(lo > -T) || !(hi < 2.0 * T))))
+  {
+    return order_;
+  }
+  const auto at = [this](double x, bool upper)
+  {
+    const auto it = upper ? std::upper_bound(sorted_.begin(), sorted_.end(), x)
+                          : std::lower_bound(sorted_.begin(), sorted_.end(), x);
+    return static_cast<std::size_t>(it - sorted_.begin());
+  };
+  std::array<std::array<std::size_t, 2>, 3> run{};
+  std::size_t runs = 0;
+  run[runs++] = {at(lo, false), at(hi, true)};
+  if (closed && lo <= 0.0)
+  {
+    run[runs++] = {at(lo + T, false), n};
+  }
+  if (closed && hi >= T)
+  {
+    run[runs++] = {0, at(hi - T, true)};
+  }
+  std::sort(run.begin(), run.begin() + runs);  // by start: overlapping runs taken once
+  out_.clear();
+  std::size_t done = 0;
+  for (std::size_t r = 0; r < runs; r++)
+  {
+    for (std::size_t k = std::max(run[r][0], done); k < run[r][1]; k++)
+    {
+      out_.push_back(order_[k]);
+    }
+    done = std::max(done, run[r][1]);
+  }
+  return out_;
+}
+
+double WindowMargin(double ee, double g, double T, double a, double b)
+{
+  const double eps = std::numeric_limits<double>::epsilon();
+  return 2.0 * (ee + 1e-6 + 4.0 * g) +
+         64.0 * eps * (std::abs(T) + std::abs(a) + std::abs(b) + ee);
+}
+
 }  // namespace palace::identv2

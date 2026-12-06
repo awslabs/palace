@@ -105,6 +105,36 @@ std::vector<std::uint8_t> Inside(const Guard &guard, std::span<const double> q, 
   return m;
 }
 
+std::vector<std::uint8_t> InsideOf(const Guard &guard, PointWindows &pw,
+                                   std::span<const double> q, double a, double b, double T,
+                                   bool closed, bool last)
+{
+  const double m = WindowMargin(0.0, guard.gL(), T, a, b);
+  const auto pos = (!guard.Sink() && std::isfinite(m) && a <= b)
+                       ? pw.Of(a - m, b + m, T, closed)
+                       : std::span<const std::size_t>{};
+  if (pos.size() == q.size() || guard.Sink() || !std::isfinite(m) || !(a <= b))
+  {
+    return Inside(guard, q, a, b, T, closed, last);
+  }
+  std::vector<std::uint8_t> out(q.size(), 0);
+  if (pos.empty())
+  {
+    return out;
+  }
+  std::vector<double> qs(pos.size());
+  for (std::size_t j = 0; j < pos.size(); j++)
+  {
+    qs[j] = q[pos[j]];
+  }
+  const auto in = Inside(guard, qs, a, b, T, closed, last);
+  for (std::size_t j = 0; j < pos.size(); j++)
+  {
+    out[pos[j]] = in[j];
+  }
+  return out;
+}
+
 namespace
 {
 
@@ -927,15 +957,15 @@ std::vector<double> ProviderCorners(const Guard &guard, const ChainReading &read
   return pc;
 }
 
-// Any of the intervals iv holds the point (flag [PRh:842]).
-std::vector<std::uint8_t> Flag(const Guard &guard,
+// Any of the intervals iv holds the point (flag [PRh:842]); pw holds the points of q.
+std::vector<std::uint8_t> Flag(const Guard &guard, PointWindows &pw,
                                const std::vector<std::array<double, 2>> &iv,
                                const std::vector<double> &q, double T, bool closed)
 {
   std::vector<std::uint8_t> out(q.size(), 0);
   for (const auto &[a, b] : iv)
   {
-    const auto m = Inside(guard, q, a, b, T, closed, true);
+    const auto m = InsideOf(guard, pw, q, a, b, T, closed, true);
     for (std::size_t i = 0; i < q.size(); i++)
     {
       out[i] |= m[i];
@@ -946,13 +976,13 @@ std::vector<std::uint8_t> Flag(const Guard &guard,
 
 // The own tails (R12.A-7) [PRh:843-846]: own-section points within a tail carry it; two
 // tails of different class on one point: UNMEASURED.
-void TailPoints(const Guard &guard, const ProviderMap &pm, const std::vector<double> &q,
-                double T, bool closed, ProviderReading &out)
+void TailPoints(const Guard &guard, PointWindows &pw, const ProviderMap &pm,
+                const std::vector<double> &q, double T, bool closed, ProviderReading &out)
 {
   out.tail12.assign(q.size(), 0), out.tail12_cls.assign(q.size(), "");
   for (const auto &tl : pm.tails)
   {
-    const auto m = Inside(guard, q, tl.a, tl.b, T, closed, true);
+    const auto m = InsideOf(guard, pw, q, tl.a, tl.b, T, closed, true);
     for (std::size_t i = 0; i < q.size(); i++)
     {
       const bool mi = m[i] && out.prov[i] == 0;
@@ -971,15 +1001,15 @@ void TailPoints(const Guard &guard, const ProviderMap &pm, const std::vector<dou
 // are flagged with its class (the last interval in the file's order wins) and not provided
 // by the facing model (prov 3 -> 0); a banded interval bands its points, else its reach's
 // far end +- 0.25 R is banded (offb, returned).
-std::vector<std::uint8_t> OffsetPoints(const Guard &guard, const ProviderMap &pm,
-                                       const std::vector<double> &q, double T, bool closed,
-                                       ProviderReading &out)
+std::vector<std::uint8_t> OffsetPoints(const Guard &guard, PointWindows &pw,
+                                       const ProviderMap &pm, const std::vector<double> &q,
+                                       double T, bool closed, ProviderReading &out)
 {
   const std::size_t n = q.size();
   std::vector<std::uint8_t> off(n), offb(n);
   for (const auto &iv : pm.offsets)
   {
-    auto m = Inside(guard, q, iv.a, iv.b, T, closed, true);
+    auto m = InsideOf(guard, pw, q, iv.a, iv.b, T, closed, true);
     for (std::size_t i = 0; i < n; i++)
     {
       m[i] = m[i] && out.statement.code[i] == 0;
@@ -988,9 +1018,9 @@ std::vector<std::uint8_t> OffsetPoints(const Guard &guard, const ProviderMap &pm
         off[i] = 1, out.ctx12_cls[i] = iv.cls;
       }
     }
-    const auto e =
-        iv.band ? m
-                : Inside(guard, q, iv.xe - 0.25 * kR, iv.xe + 0.25 * kR, T, closed, true);
+    const auto e = iv.band ? m
+                           : InsideOf(guard, pw, q, iv.xe - 0.25 * kR, iv.xe + 0.25 * kR, T,
+                                      closed, true);
     std::transform(offb.begin(), offb.end(), e.begin(), offb.begin(), std::logical_or<>());
   }
   for (std::size_t i = 0; i < n; i++)
@@ -1095,10 +1125,11 @@ ProviderReading ReadProvider(const Guard &guard, const ChainReading &reading,
   }
   OwnedPoints(guard, pcs, qq, T, closed, out.prov, kk);
   out.prov_c = ProviderCorners(guard, reading, map, qq, out.prov, kk);
-  TailPoints(guard, map, qq, T, closed, out);
+  PointWindows pw(qq);  // the intervals' index: Inside by windows (speed-up S-C)
+  TailPoints(guard, pw, map, qq, T, closed, out);
   const auto cr = ReadContext(guard, reading, context, qq, out.statement.code, out.prov);
   out.ctx12 = cr.main.ctx, out.ctx12_cls = cr.main.cls;
-  const auto offb = OffsetPoints(guard, map, qq, T, closed, out);
+  const auto offb = OffsetPoints(guard, pw, map, qq, T, closed, out);
   // mdep and mband [PRh:897-901]: the points of a MESH-DEPENDENT member's pieces (mdep: its
   // provided points); the table's band flags every one
   const auto &table = context.table ? *context.table : StatementArmTable();
@@ -1112,8 +1143,8 @@ ProviderReading ReadProvider(const Guard &guard, const ChainReading &reading,
     out.mesh_dep[i] = md && (out.prov[i] == 1 || out.prov[i] == 2);
     mband[i] = md && table.scope_limit.band;
   }
-  out.prov_band = Flag(guard, map.pb, qq, T, closed);
-  out.arm_unm = Flag(guard, map.unm, qq, T, closed);
+  out.prov_band = Flag(guard, pw, map.pb, qq, T, closed);
+  out.arm_unm = Flag(guard, pw, map.unm, qq, T, closed);
   out.ctx12_dom.resize(n);
   for (std::size_t i = 0; i < n; i++)
   {
