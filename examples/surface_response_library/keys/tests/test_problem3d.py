@@ -270,9 +270,12 @@ class TestBuilderInputs(unittest.TestCase):
             (P3.key_digest(P), "corner-single-vertex", 160, "OTHER-PLANE-METAL", -1),
         )
         self.assertEqual(doc["chord"], [[0.0, 1.0], [-1.0, 0.0]])
-        rec = P3.problem_record(P)
+        rec = P3.problem_record(P, 1)  # version 1 by the argument (P10BC-R142)
         EC.problem_record(rec)
         DE.plan_record(dict(rank=3, box_of=None, problem=rec), got)
+        rec2 = P3.problem_record(P)  # the default, devcut.recipe.ENTRY_VERSION 2: the K record's box too
+        EC.problem_record(rec2, box=True)
+        DE.plan_record(dict(rank=3, box_of=None, problem=rec2), got, box=True)
 
     def test_refused_problem_files(self):
         P = SY.place(PS.plain3d(), 0)

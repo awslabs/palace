@@ -24,6 +24,7 @@ import re
 import numpy as np
 
 from devcut import entrycheck
+from devcut import recipe as DR
 
 from . import pairs as PR
 
@@ -456,11 +457,13 @@ def frames_record(P):
     return out
 
 
-def problem_record(P, entry_version=1):
+def problem_record(P, entry_version=None):
     """entry.json's 'problem' as the plan row hands it (the page's B; P6-R8: the plan's
     exact bytes): {readings, frames, K, K_cause, K_grow}; ENTRY_VERSION 2 (page 7e's B,
     P10BC-R96 Q1): also the K record's box as the product's frame function gives it,
-    frame_M (rows e1, e2), frame_O (um, plan) and K_box [x0, x1, y0, y1] (um, that frame)."""
+    frame_M (rows e1, e2), frame_O (um, plan) and K_box [x0, x1, y0, y1] (um, that frame).
+    None: devcut.recipe.ENTRY_VERSION (the one default, P10BC-R142)."""
+    entry_version = DR.ENTRY_VERSION if entry_version is None else entry_version
     out = dict(
         readings=readings_record(P),
         frames=frames_record(P),
@@ -614,8 +617,9 @@ def _entry(root, e):
         )
     with open(path) as f:
         ent = json.load(f)
-    try:
-        entrycheck.problem_record(ent.get("problem"))
+    try:  # a version-2 entry's problem holds the K record's box and the one count (entrycheck.nested7's rule)
+        v2 = isinstance(ent, dict) and ent.get("entry_version") == 2
+        entrycheck.problem_record(ent.get("problem"), box=v2, one_count=v2)
     except (entrycheck.EntryRefused, AttributeError, TypeError) as x:
         raise PreflightRefused("STORE", "%s: %s" % (e["name"], x))
     if entrycheck.canon_digest(ent["problem"]["readings"]) != e["key"]:

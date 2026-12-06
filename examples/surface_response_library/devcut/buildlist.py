@@ -4,7 +4,8 @@
 row a THICK LEG of a configured model, in the pack list's columns (name, config, layout, limit_min, peak_gb, expected_gb,
 largest_gb, expect, fetch, est_min, model, level) + the build list's (kind, basis, problem, entry, supersedes) + COLUMN 18,
 the leg's H1 UNKNOWNS at its Order (T16-R4 (3): the run harness's class plan reads it to give the leg its instance class and
-replaces the layout by it; the layout here stays as computed). The legs of a
+replaces the layout by it; the layout here stays as computed); COLUMN 21 the legs' linear solver (P10BC-R146 (4): the
+configure step's --solver, read from lib/legs.json; 19 the forced class, 20 the sample word). The legs of a
 model are one MODEL UNIT (I1), coarse level first (level 0, 1, ...). THE ESTIMATE (I2): NODES BY THE NODE TABLE (S-R6 (2),
 S-R8) from the leg's H1 unknowns at its Order (its thick mesh's counts, devcut.gates.mesh_counts), the peak a node from the
 same table; minutes from the device-cut lane's
@@ -96,19 +97,25 @@ def estimate(solver, sources, n_unknowns, table=None, measured_before=0):
             max(LIMIT_FLOOR_MIN, math.ceil(LIMIT_FACTOR * minutes)))
 
 
-def model_rows(mdir, prefix, problem, entry_parent, supersedes=None, node_table=None):
+def model_rows(mdir, prefix, problem, entry_parent, supersedes=None, node_table=None, solver=None):
     """the rows of the model MDIR (its lib/legs.json and build.json): leg names PREFIX-<leg>, the configurations
     MDIR/lib/<leg>/config.json, the basis MDIR/drive/basis.npz, the entry's parent ENTRY_PARENT (I1, without b<NNNN>); a
     model of the junction-gap class holds its gap check leg last (NL-R13; the class's recipe is ruled, NL-R12). The nodes
     of a leg by NODE_TABLE (S-R6 (2)) or the NODE_TABLE given, from its thick mesh's counts at its Order (configure.ORDER; an
-    element-order leg of the check sample at its own, by its own row: order_leg_estimate)."""
+    element-order leg of the check sample at its own, by its own row: order_leg_estimate). THE SOLVER is the legs' (the
+    configure step's --solver, P10BC-R146 (4)): every row names it (column 21); SOLVER given (the plan step's --solver, a
+    check) and the legs' differ: SOLVER."""
     from .configure import ORDER
     with open(os.path.join(mdir, "lib", "legs.json")) as f:
         legs = json.load(f)["legs"]
     solvers = {leg.get("solver", "MUMPS") for leg in legs} or {"MUMPS"}   # P10BC-R106 (1): before the setting, MUMPS
     if len(solvers) != 1 or not solvers <= set(NODE_TABLES):
         raise ValueError("SOLVER-TABLE: the legs' solvers %s, not one of %s" % (sorted(solvers), sorted(NODE_TABLES)))
-    solver = solvers.pop()
+    legs_solver = solvers.pop()
+    if solver is not None and solver != legs_solver:   # P10BC-R146 (4): the plan's word, a check of the configure's
+        raise ValueError("SOLVER: the plan asks %s, the legs of %s were configured for %s (configure --solver)"
+                         % (solver, mdir, legs_solver))
+    solver = legs_solver
     if node_table is not None and node_table.get("solver", "MUMPS") != solver:   # a table without the word: MUMPS's
         raise ValueError("SOLVER-TABLE: the node table given is %s's, the legs run %s" % (node_table.get("solver", "MUMPS"),
                                                                                          solver))
@@ -139,7 +146,7 @@ def model_rows(mdir, prefix, problem, entry_parent, supersedes=None, node_table=
                      "expected_gb": EXPECTED_GB, "largest_gb": LARGEST_GB, "expect": "", "fetch": FETCH, "est_min": minutes,
                      "model": model, "level": level, "kind": KIND, "basis": os.path.join(mdir, "drive", "basis.npz"),
                      "problem": problem, "entry": entry_parent, "supersedes": supersedes or "", "unknowns": n_unk,
-                     "node_word": word})   # node_word: the plan's record (not a column of the driver's list)
+                     "solver": solver, "node_word": word})   # node_word: the plan's record (not a column of the driver's list)
         if cc:
             rows[-1]["class"] = COUNT_CHECK_CLASS            # column 19: the class the harness must not change
     return rows
@@ -148,9 +155,11 @@ def model_rows(mdir, prefix, problem, entry_parent, supersedes=None, node_table=
 def write(path, rows):
     """the build list as the driver reads it (tab-separated, no header, the columns above; COLUMN 19 the forced instance
     class, the run harness's 'class', on a count check leg's row only (P10BC-R87 (c), one node), empty on the others;
-    COLUMN 20 the row's 'sample' word, P10BC-R102: sample_word)."""
+    COLUMN 20 the row's 'sample' word, P10BC-R102: sample_word; COLUMN 21 the legs' linear solver, P10BC-R146 (4): the run
+    harness's list readers read a 21-column list as the 20 columns, lane idv2-p10i bn/harness-21col.json)."""
     with open(path, "w") as f:
-        f.write("".join("\t".join([str(r[c]) for c in COLUMNS] + [r.get("class", ""), r["sample"]]) + "\n" for r in rows))
+        f.write("".join("\t".join([str(r[c]) for c in COLUMNS] + [r.get("class", ""), r["sample"], r["solver"]]) + "\n"
+                        for r in rows))
 
 
 # P10BC-R80 (2): THE GAP CHECK LEG ON A SAMPLE of the junction-gap class (the recipe, B11 with gap / 4 at every level and the
