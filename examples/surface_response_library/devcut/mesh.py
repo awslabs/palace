@@ -229,7 +229,7 @@ def attempt(w, dev, d, tag, numbers, R, timeout=JOB_TIMEOUT_S, row_law="today", 
             try:
                 rec["clip"] = clip.apply(dev, d, tag)
                 rec["mesh"]["thick"]["sha16"] = sha16(os.path.join(d, "thick-%s.msh2" % tag))
-            except ValueError as e:  # CLIP-NO-FACE: recorded, never repaired
+            except clip.ClipNoFace as e:  # CLIP-NO-FACE: recorded, never repaired (another exception: a fault, R165 (2))
                 rec["gates"] = {"pass": False, "failed": ["CLIP-NO-FACE"], "error": str(e)[-600:]}
         if gap_field is not None:  # JG-R15 / H2: the ray-independent count N2 of every B8 gap, beside G4
             rec["gap_counts"] = jgap.gap_counts(d, tag)

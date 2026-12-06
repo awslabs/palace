@@ -67,7 +67,7 @@ def level(w, dev, d, tag, numbers, from_tag, R, gap_stations=False, vertex_zones
             if rec["gates"]["pass"] and "clip_json" in dev:   # P10BC-R43: the clip face re-tagged after a passing gate
                 try:
                     rec["clip"] = clip.apply(dev, d, tag)
-                except ValueError as e:  # CLIP-NO-FACE: recorded, never repaired
+                except clip.ClipNoFace as e:  # CLIP-NO-FACE: recorded, never repaired (another exception: a fault, R165 (2))
                     rec["gates"] = {"pass": False, "failed": ["CLIP-NO-FACE"], "error": str(e)[-400:]}
             rec["thick_sha16"] = mesh.sha16(os.path.join(d, "thick-%s.msh2" % tag))
             if gap_field is not None:  # JG-R15 / H2: N2 of every B8 gap at the level, beside G4

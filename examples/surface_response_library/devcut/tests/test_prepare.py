@@ -19,7 +19,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from devcut import build, build_library as BL, cut, drive, entrycheck, gates, mesh, prepare, recipe, records, samples
+from devcut import build, build_library as BL, clip, cut, drive, entrycheck, gates, mesh, prepare, recipe, records, samples
 from devcut.tests import synth_entry as se
 from devcut.tests.test_configure import DRIVE, MANIFEST
 from devcut.tests.test_samples import device, plan_dir
@@ -419,6 +419,22 @@ class MesherFaultsThroughPrepare(PlanFixture):
                 w.job.side_effect = job
                 L = build.level(w, None, d, "cr2", (0.01, 0.25, 0.25, 0.5), "base", 1.9)
                 self.assertEqual((L["gates"]["failed"], w.stop.call_count), (want, stops))
+
+    def test_only_the_clips_own_refusal_is_clip_no_face_any_other_exception_a_fault(self):
+        """the clip after a passing gate (mesh.attempt; build.level the same): ClipNoFace is the refusal CLIP-NO-FACE; any
+        other exception of the clip (a ValueError of numpy or json among them) leaves the attempt: the build's fault."""
+        for exc, want in ((clip.ClipNoFace("CLIP-NO-FACE: no exterior triangle"), ["CLIP-NO-FACE"]), (ValueError("x"), None)):
+            with self.subTest(exc=type(exc).__name__), tempfile.TemporaryDirectory() as d, \
+                    mock.patch.object(mesh.gates, "main", return_value={"pass": True, "failed": []}), \
+                    mock.patch.object(mesh.clip, "apply", side_effect=exc):
+                w = mock.Mock(region_size_max_um=None)
+                w.job.side_effect = lambda d_, tag, *a, **kw: se.dump(os.path.join(d_, "mesh-%s.json" % tag), {
+                    "thick": {"ok": True, "error": None}, "thin": {"ok": True, "error": None}}) or "DONE"
+                run = lambda: mesh.attempt(w, {"clip_json": "{}"}, d, "base", (0.01, 0.25, 0.25, 0.5), 1.9)  # noqa: E731
+                if want is None:
+                    self.assertRaises(ValueError, run)
+                else:
+                    self.assertEqual(run()["gates"]["failed"], want)
 
 
 if __name__ == "__main__":
