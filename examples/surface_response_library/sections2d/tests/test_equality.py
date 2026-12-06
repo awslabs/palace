@@ -3,6 +3,7 @@
 
 """B6 (design sec-scale 3): the equality check of a section across hosts, on planted entries."""
 
+import gzip
 import json
 import os
 import shutil
@@ -101,6 +102,27 @@ class EqualityTest(unittest.TestCase):
                 self.assertEqual(got["verdict"], "EQUAL", got["failures"])
                 got = EQ.compare(v2, self.other(platform=linux, mesh=True, src=v2, **{name: 10.0 ** -(bar - 1)}))
                 self.assertEqual(got["failures"], ["%s: below %d digits" % (name, bar)])
+
+    def retriangle(self, d, step=2):
+        """the copy D's first leg remeshed by STEP triangles (records/build.json.gz, the stored build record)."""
+        p = os.path.join(d, "records", "build.json.gz")
+        with gzip.open(p) as f:
+            rec = json.load(f)
+        rec["attempts"][-1]["legs"][0]["triangles"] += step
+        with gzip.open(p, "wt") as f:
+            json.dump(rec, f)
+        return d
+
+    def test_two_platforms_and_a_leg_of_another_element_count_read_host_mesh_one_platform_different(self):  # P10BC-R164
+        linux = "Linux-0.0-planted-aarch64-with-glibc0.0"
+        self.assertTrue(all(isinstance(v, int) for v in EQ.leg_triangles(self.entry).values()))
+        got = EQ.compare(self.entry, self.retriangle(self.other(platform=linux, mesh=True, Z=1e-7)))
+        self.assertEqual((got["verdict"], got["failures"], len(got["host_mesh"])), ("HOST-MESH", [], 1))
+        self.assertEqual(got["information"], ["Z: below 8 digits"])          # the arrays' readings: information only
+        base = self.other(cpu="0xd40")                                         # one platform: a build difference
+        got = EQ.compare(base, self.retriangle(self.other(cpu="0xd40", mesh=True)))
+        self.assertEqual((got["verdict"], got["failures"]),
+                         ("DIFFERENT", ["mesh_sha256: the legs' meshes differ on one platform"]))
 
     def test_an_array_with_no_bar_reads_different_by_its_name_never_raises(self):  # review MINOR-5
         pair = [self.other(), self.other(platform="Linux-0.0-planted-aarch64-with-glibc0.0")]
