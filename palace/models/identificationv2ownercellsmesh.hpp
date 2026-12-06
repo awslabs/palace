@@ -65,8 +65,10 @@ std::vector<TargetEntry> OwnerCellsTargetsOf(const IoData &iodata,
                                              const std::vector<int> &target_interfaces);
 
 // THE ROOT'S INPUT (design note 7.2 (a), NOTES W3): P5's owner list as OwnerRecord rows,
-// its flags bits 3-4 per row (the raw causes, P5-R33), and the kept chains: x = P5's kept
-// nodes, xi = P5's kept arclength q bit for bit (a loop's length its last q), n_metal of
+// its flags bits 3-4 per row (the raw causes, P5-R33; bits 5-6, P5's side words, read as
+// bit 3 with kRawSide: P5-R42), and the kept chains: x = P5's kept
+// nodes, xi = P5's kept arclength split::KeptArclength, the list's unit (a loop's length
+// its last value; not SplitChain.q, P2's reading arclength: P5-R40), n_metal of
 // kept piece k = P1's n_metal of its sub-edge (P5's n_metal0 rule); R and delta = P5's
 // tau_id.
 // P4-R43 (1): an open chain's first or last span end within tau_id of its end node's xi
@@ -172,7 +174,7 @@ struct OwnerCellsCounts
   std::int64_t net_splits = 0, premise_splits = 0, uncertified_net = 0,
                uncertified_premise = 0;
   std::int64_t uncertified_leaves = 0, samples = 0, raw_station_check = 0,
-               raw_open_face = 0;
+               raw_open_face = 0, raw_side = 0;
   std::array<std::int64_t, 9> crossing{};
 };
 
@@ -183,7 +185,10 @@ struct OwnerCellsCounts
 // root: the root's input (nullptr on the other ranks). Collective.
 // raw: P5's flags bits 3-4 and, P4-R43 (3), bit 5 OWNER-LIST-PARTITION (a span on a chain
 // failing the load check alone) and bit 6 CANONICAL-KEY-TIE; their counts on the root.
-inline constexpr std::uint8_t kRawPartition = 32, kRawKeyTie = 64;
+// P5's side words (flags bits 5-6, OFF-PLANE and METAL-SIDE-UNDECIDED; P5-R41, R42): raw
+// as a whole, read as bit 3 with bit 7 beside it (kRawSide): booked RAW-STATION-CHECK, of
+// which the line and the JSON count them apart.
+inline constexpr std::uint8_t kRawPartition = 32, kRawKeyTie = 64, kRawSide = 128;
 struct BroadcastGeometry
 {
   NamedStop stop;

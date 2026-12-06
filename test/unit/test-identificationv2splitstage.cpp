@@ -11,11 +11,14 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <limits>
+#include <map>
 #include <memory>
 #include <set>
 #include <span>
+#include <sstream>
 #include <string>
 #include <vector>
 #include <mfem.hpp>
@@ -28,6 +31,7 @@
 #include "models/identificationv2devicestage.hpp"
 #include "models/identificationv2fold.hpp"
 #include "models/identificationv2mesh.hpp"
+#include "models/identificationv2ownercellsmesh.hpp"
 #include "models/identificationv2provider.hpp"
 #include "models/identificationv2splitstage.hpp"
 #include "models/surfaceresponseidentification.hpp"
@@ -888,7 +892,7 @@ TEST_CASE("IdentificationV2 split stage: a chip with Lambda_cap at 6 / 8 / 12 R"
         split::Split(d.claims, in.chains, in.members, d.build.items,
                      t->stage.classification, in.layer_z, metal, in.params);
     at("the split");
-    const split::SplitOwners o =
+    split::SplitOwners o =
         split::MakeOwnerList(s, d.claims, d.homes, in.chains, in.params.tau_id);
     at("the owner list");
     const split::CutContext cut{
@@ -993,4 +997,599 @@ TEST_CASE("IdentificationV2 split stage: a chip with Lambda_cap at 6 / 8 / 12 R"
         moved_edge / p.R, seconds);
     CHECK((cap != 8.0 || moved == 0));
   }
+}
+
+TEST_CASE(
+    "IdentificationV2 split stage: the list's unit as P4 reads it, a window touching a "
+    "claim at a loop's start, and the plan side handed to the cut (P5-R38, R40, R41)",
+    "[identificationv2][Serial]")
+{
+  // P5-R40 (MINORS-OWED 131): an open chain's last span end IS the copy of its kept
+  // arclength (split::KeptArclength's last value = its last claim's t1_k, bit for bit);
+  // P4's input takes that arclength and that period (a loop's: its closing value, the
+  // list's), never SplitChain.q (P2's reading arclength), so CHAIN-END-ULP reads 0.
+  // MINORS-OWED 128: every loop's reading length one ulp short (P3b's start claim and the
+  // claim before it apart by round-off, as on the window twin): a window ending at a loop's
+  // start touches the next claim and the stage's held lists stay as they were. P5-R38, R41:
+  // a chain whose plan side is metal-right has its problems' rows stored end to start and
+  // counted, the owner list unchanged; one with pieces of both sides is UNDECIDED.
+  const double R = 0.5;
+  std::int64_t open = 0, q_differs = 0, wrapping = 0, touching = 0, flipped = 0,
+               both_sides = 0;
+  for (const char *name : {"M1",       "M2",   "M3",   "M4",  "M5a",  "M5b", "M6a",  "M6b",
+                           "M7a",      "M7b",  "M8",   "M9",  "M10",  "M11", "M12",  "M12s",
+                           "M12s-box", "M12t", "M12f", "M13", "M13p", "M14", "M15b", "M16"})
+  {
+    if (!ReadJson(FixtureDir(name) / "expected.json")["refusal"].is_null())
+    {
+      continue;
+    }
+    INFO("case " << name);
+    const IoData iodata = FixtureIoData(name);
+    mfem::Mesh serial((FixtureDir(name) / "mesh.msh2").string());
+    mfem::ParMesh mesh(MPI_COMM_SELF, serial);
+    auto t = std::make_unique<ThroughDevice>();
+    RunThroughDevice(iodata, mesh, R, false, *t);
+    const SplitStageInput in =
+        SplitStageInputOf(t->stage.classification, t->chains, t->statement, t->provider,
+                          t->device, t->stage.R, t->stage.X, 1.0);
+    SplitStageResult r;
+    RunSplitStage(in, r);
+    const split::OwnerList &o = r.owners.list;
+    const ClaimSet &cl = t->device.claims;
+    const owners::OwnerCellsRootInput p4 = owners::OwnerCellsRootInputOf(
+        t->stage.classification, in.chains, o, t->stage.R, in.params.tau_id);
+    CHECK(p4.chain_end_ulp == 0);
+    CHECK(r.counts.metal_side_reversed == 0);
+    for (std::size_t c = 0; c < in.chains.size(); c++)
+    {
+      const split::SplitChain &ch = in.chains[c];
+      // the split's plan side (P5-R41) agrees with P2's flag on every decided fixture chain
+      CHECK(ch.side != split::PlanSide::kOffPlane);
+      CHECK(!split::Undecided(ch.side));
+      CHECK((ch.side == split::PlanSide::kMetalLeft) ==
+            t->statement.chains[c].reading.metal_left);
+      if (ch.x.empty())
+      {
+        continue;
+      }
+      const std::vector<double> xi = split::KeptArclength(ch);
+      CHECK(p4.chains[c].xi == std::vector<double>(xi.begin(), xi.begin() + ch.x.size()));
+      CHECK(p4.chains[c].length == t->device.kept[c].s.back());
+      q_differs += (ch.q.back() != xi.back()) ? 1 : 0;
+      double end = -1.0, last = -1.0;
+      for (std::size_t j = 0; j < o.span_chain.size(); j++)
+      {
+        const bool on = o.span_chain[j] == static_cast<std::int32_t>(c);
+        end = on ? std::max(end, o.span_xi1[j]) : end;
+        wrapping += (on && ch.loop && o.span_xi0[j] > o.span_xi1[j]) ? 1 : 0;
+      }
+      for (std::size_t i = 0; i < cl.chain.size(); i++)
+      {
+        last = (cl.chain[i] == static_cast<std::int32_t>(c)) ? std::max(last, cl.t1_k[i])
+                                                             : last;
+      }
+      if (!ch.loop)
+      {
+        open++;
+        CHECK(end == xi.back());
+        CHECK(last == xi.back());
+      }
+    }
+    SplitStageInput shifted = in;
+    for (split::SplitChain &ch : shifted.chains)
+    {
+      if (ch.loop && !ch.q.empty())
+      {
+        ch.q.back() = std::nextafter(ch.q.back(), 0.0);
+      }
+    }
+    SplitStageResult rs;
+    RunSplitStage(shifted, rs);
+    CHECK(rs.owners.list.prov == o.prov);
+    CHECK(rs.owners.list.prov_off == o.prov_off);
+    const split::OwnerList z =
+        split::MakeOwnerList(rs.split, cl, t->device.homes, shifted.chains, 0.0).list;
+    touching += (z.prov != o.prov) ? 1 : 0;
+    const auto served =
+        std::find_if(r.problems.begin(), r.problems.end(),
+                     [](const split::CutProblem &p) { return p.owner >= 0; });
+    if (served == r.problems.end())
+    {
+      continue;
+    }
+    const std::int32_t flip = o.span_chain[o.span_off[served->owner]];
+    SplitStageInput right = in;  // one chain's plan side planted metal-right (P5-R41)
+    right.chains[flip].side = split::PlanSide::kMetalRight;
+    SplitStageResult rf;
+    RunSplitStage(right, rf);
+    const auto files = SplitDumpFiles(r, t->stage.R, 1.0, 1.0),
+               files_f = SplitDumpFiles(rf, t->stage.R, 1.0, 1.0);
+    std::int64_t rows = 0;
+    for (const split::CutProblem &p : rf.problems)
+    {
+      rows += p.metal_side_reversed;
+    }
+    CHECK(rows > 0);
+    CHECK(rf.counts.metal_side_reversed == rows);
+    CHECK_THAT(SplitStageLine(rf, t->stage.R),
+               Catch::Matchers::ContainsSubstring(
+                   "pieces reversed by the metal-side flag " + std::to_string(rows) + ";"));
+    for (const auto &[file, bytes] : files)
+    {
+      CHECK((!file.starts_with("OwnerList.") || files_f.at(file) == bytes));
+    }
+    flipped++;
+    // PIECES OF BOTH SIDES (P5-R41 (1), (3)): the chain's last raw piece read with its
+    // n_metal turned (not its first kept segment's: n_metal0 and the split stay): the chain
+    // UNDECIDED; every owner with a span on it raw by METAL-SIDE-UNDECIDED (own), none of
+    // those in a problem; P4 reads them raw (its bit 3 with kRawSide) and keeps them.
+    EdgeClassification turned = t->stage.classification;
+    Point3 &m = turned.n_metal[t->chains.chains[flip].piece.back()];
+    m = {-m[0], -m[1], -m[2]};
+    const SplitStageInput both =
+        SplitStageInputOf(turned, t->chains, t->statement, t->provider, t->device,
+                          t->stage.R, t->stage.X, 1.0);
+    REQUIRE(both.chains[flip].side == split::PlanSide::kUndecidedBothSides);
+    SplitStageResult rb;
+    RunSplitStage(both, rb);
+    const split::OwnerList &ob = rb.owners.list;
+    const owners::OwnerCellsRootInput p4b = owners::OwnerCellsRootInputOf(
+        turned, both.chains, ob, t->stage.R, both.params.tau_id);
+    CHECK(p4b.owners.size() == ob.tier.size());
+    std::int64_t own = 0, flagged_b = 0;
+    for (std::size_t w = 0; w < ob.tier.size(); w++)
+    {
+      bool holds = false;
+      for (auto j = ob.span_off[w]; j < ob.span_off[w + 1]; j++)
+      {
+        holds = holds || ob.span_chain[j] == flip;
+      }
+      const bool raw = ob.flags[w] & split::kOwnerMetalSideUndecided;
+      CHECK((!holds || raw));
+      own += holds ? 1 : 0;
+      flagged_b += raw ? 1 : 0;
+      CHECK(bool(p4b.raw[w] & owners::kRawSide) == raw);
+      CHECK((!raw || (p4b.raw[w] & split::kOwnerStationCheck)));
+    }
+    for (const split::CutProblem &p : rb.problems)
+    {
+      CHECK((p.owner < 0 || !(ob.flags[p.owner] & split::kOwnerMetalSideUndecided)));
+    }
+    CHECK(own > 0);
+    CHECK(rb.counts.undecided_chains == 1);
+    CHECK(rb.counts.both_sides_chains == 1);
+    CHECK(rb.counts.undecided_owners[0] == own);
+    CHECK(rb.counts.undecided_owners[0] + rb.counts.undecided_owners[1] == flagged_b);
+    CHECK(rb.counts.undecided_length[0] > 0.0);
+    CHECK(rb.problems.size() < r.problems.size());
+    both_sides++;
+  }
+  std::printf(
+      "P5 the list's unit: %lld open chains, q.back() != the kept length on %lld "
+      "chains, %lld loop spans across the start, %lld cases touching, %lld flipped, %lld "
+      "of both sides\n",
+      (long long)open, (long long)q_differs, (long long)wrapping, (long long)touching,
+      (long long)flipped, (long long)both_sides);
+  CHECK(open == 4);
+  CHECK(wrapping > 0);
+  CHECK(touching > 0);
+  CHECK(flipped > 0);
+  CHECK(both_sides == flipped);
+}
+
+namespace
+{
+
+// THE REVIEW'S SYNTHETIC FIXTURES (lane idv2-p5c's review battery, make_fixtures.py, here
+// in C++; ruling P5-R41 (4)): a block of n unit cubes, each cut into its six Kuhn
+// tetrahedra (attribute 1 below n_z / 2, else 2); boundary triangles: every face whose
+// three nodes pass `metal` (attribute 10, PEC), else the block's outer faces (100); mirror:
+// x -> n_x - x once the faces are chosen. The script's msh2 text, read by MFEM as its files
+// are.
+using Node3 = std::array<int, 3>;
+std::string KuhnBlockMsh(const Node3 &n,
+                         const std::function<bool(const std::array<Node3, 3> &)> &metal,
+                         bool mirror)
+{
+  std::vector<Node3> v;
+  for (int x = 0; x <= n[0]; x++)
+  {
+    for (int y = 0; y <= n[1]; y++)
+    {
+      for (int z = 0; z <= n[2]; z++)
+      {
+        v.push_back({x, y, z});
+      }
+    }
+  }
+  const auto id = [&n](const Node3 &p)
+  { return (p[0] * (n[1] + 1) + p[1]) * (n[2] + 1) + p[2]; };
+  std::vector<std::pair<std::array<int, 4>, int>> tets;
+  std::map<std::array<int, 3>, int> count;  // faces by their sorted node ids, in order
+  for (int cx = 0; cx < n[0]; cx++)
+  {
+    for (int cy = 0; cy < n[1]; cy++)
+    {
+      for (int cz = 0; cz < n[2]; cz++)
+      {
+        std::array<int, 3> axes = {0, 1, 2};
+        do
+        {
+          Node3 q = {cx, cy, cz};
+          std::array<int, 4> t = {id(q), 0, 0, 0};
+          for (int k = 0; k < 3; k++)
+          {
+            q[axes[k]]++;
+            t[k + 1] = id(q);
+          }
+          tets.push_back({t, cz < n[2] / 2 ? 1 : 2});
+          std::array<int, 4> s = t;
+          std::sort(s.begin(), s.end());
+          for (int skip = 0; skip < 4; skip++)
+          {
+            std::array<int, 3> f;
+            for (int k = 0, j = 0; k < 4; k++)
+            {
+              if (k != skip)
+              {
+                f[j++] = s[k];
+              }
+            }
+            count[f]++;
+          }
+        } while (std::next_permutation(axes.begin(), axes.end()));
+      }
+    }
+  }
+  std::vector<std::pair<std::array<int, 3>, int>> tris;
+  for (const auto &[f, c] : count)
+  {
+    if (metal({v[f[0]], v[f[1]], v[f[2]]}) || c == 1)
+    {
+      tris.push_back({f, metal({v[f[0]], v[f[1]], v[f[2]]}) ? 10 : 100});
+    }
+  }
+  for (Node3 &p : v)
+  {
+    p[0] = mirror ? n[0] - p[0] : p[0];
+  }
+  std::ostringstream o;
+  o << "$MeshFormat\n2.2 0 8\n$EndMeshFormat\n$Nodes\n" << v.size() << "\n";
+  for (std::size_t i = 0; i < v.size(); i++)
+  {
+    o << i + 1 << " " << v[i][0] << " " << v[i][1] << " " << v[i][2] << "\n";
+  }
+  o << "$EndNodes\n$Elements\n" << tris.size() + tets.size() << "\n";
+  std::size_t e = 0;
+  for (const auto &[f, a] : tris)
+  {
+    o << ++e << " 2 2 " << a << " " << a << " " << f[0] + 1 << " " << f[1] + 1 << " "
+      << f[2] + 1 << "\n";
+  }
+  for (auto [t, a] : tets)
+  {
+    const auto d = [&](int m, int k) { return v[t[m]][k] - v[t[0]][k]; };
+    const int det = d(1, 0) * (d(2, 1) * d(3, 2) - d(2, 2) * d(3, 1)) -
+                    d(1, 1) * (d(2, 0) * d(3, 2) - d(2, 2) * d(3, 0)) +
+                    d(1, 2) * (d(2, 0) * d(3, 1) - d(2, 1) * d(3, 0));
+    t = det < 0 ? std::array<int, 4>{t[0], t[1], t[3], t[2]} : t;
+    o << ++e << " 4 2 " << a << " " << a << " " << t[0] + 1 << " " << t[1] + 1 << " "
+      << t[2] + 1 << " " << t[3] + 1 << "\n";
+  }
+  o << "$EndElements\n";
+  return o.str();
+}
+
+}  // namespace
+
+namespace
+{
+
+// One synthetic block through P1 to P5 as a chip runs them (the folds; R = 0.5 mesh units,
+// as the review's case ran them).
+struct SyntheticRun
+{
+  std::unique_ptr<ThroughDevice> t = std::make_unique<ThroughDevice>();
+  SplitStageInput in;
+  SplitStageResult r;
+};
+std::unique_ptr<SyntheticRun> RunSynthetic(const std::string &msh)
+{
+  IoData iodata(Units(1.0, 1.0));
+  iodata.model.L0 = 1e-6;
+  for (const auto &[attribute, eps] : {std::pair{1, 11.45}, std::pair{2, 1.0}})
+  {
+    auto &m = iodata.domains.materials.emplace_back();
+    m.attributes = {attribute};
+    m.epsilon_r.s.fill(eps);
+  }
+  iodata.boundaries = config::BoundaryData(json::parse(R"({"PEC": {"Attributes": [10]}})"));
+  std::istringstream text(msh);
+  mfem::Mesh serial(text);
+  mfem::ParMesh mesh(MPI_COMM_SELF, serial);
+  auto run = std::make_unique<SyntheticRun>();
+  RunThroughDevice(iodata, mesh, 0.5, true, *run->t);
+  const ThroughDevice &t = *run->t;
+  run->in = SplitStageInputOf(t.stage.classification, t.chains, t.statement, t.provider,
+                              t.device, t.stage.R, t.stage.X, 1.0);
+  RunSplitStage(run->in, run->r);
+  return run;
+}
+
+// True when owner row w of o holds a span on a chain c with on(c).
+bool HoldsChain(const split::OwnerList &o, std::size_t w,
+                const std::function<bool(std::int32_t)> &on)
+{
+  for (auto j = o.span_off[w]; j < o.span_off[w + 1]; j++)
+  {
+    if (on(o.span_chain[j]))
+    {
+      return true;
+    }
+  }
+  return false;
+}
+
+// The dump files but split.json (its seconds and memory).
+std::map<std::string, std::string> ProblemAndListFiles(const SplitStageResult &r, double R)
+{
+  auto f = SplitDumpFiles(r, R, 1.0, 1.0);
+  f.erase("split.json");
+  return f;
+}
+
+// The review's metal rules on a block's node triples (make_fixtures.py metal_rule).
+bool AllOf(const std::array<Node3, 3> &P, const std::function<bool(const Node3 &)> &f)
+{
+  return f(P[0]) && f(P[1]) && f(P[2]);
+}
+bool In(const Node3 &p, const Node3 &lo, const Node3 &hi)
+{
+  return lo[0] <= p[0] && p[0] <= hi[0] && lo[1] <= p[1] && p[1] <= hi[1] &&
+         lo[2] <= p[2] && p[2] <= hi[2];
+}
+
+// One line of a synthetic run's plan-side counts.
+void TellSides(const char *name, const SyntheticRun &run)
+{
+  const SplitStageCounts &n = run.r.counts;
+  std::printf("P5 plan side, %s: %zu chains (OFF-PLANE %lld, UNDECIDED %lld, both sides "
+              "%lld); %zu owners, raw OFF-PLANE %lld | %lld, METAL-SIDE-UNDECIDED %lld | "
+              "%lld (own | by the cut); %zu problems\n",
+              name, run.in.chains.size(), (long long)n.off_plane_chains,
+              (long long)n.undecided_chains, (long long)n.both_sides_chains,
+              run.r.owners.list.tier.size(), (long long)n.off_plane_owners[0],
+              (long long)n.off_plane_owners[1], (long long)n.undecided_owners[0],
+              (long long)n.undecided_owners[1], run.r.problems.size());
+}
+
+}  // namespace
+
+TEST_CASE("IdentificationV2 split stage: the review's films, horizontal, tilted both ways "
+          "and vertical, by their plan side (P5-R41)",
+          "[identificationv2][Serial]")
+{
+  // The review's fixtures FH, FTm, FTp, FV on a 10 x 10 x 6 block: FH a film z = 3 (the
+  // control, metal-left, its files as the cut by P2's flag gives them); FTm a film on x = z
+  // (P2 reads it metal-left in its own frame, metal-right in plan), FTp its mirror:
+  // OFF-PLANE, their T2 / T3 owners raw, nothing handed on; FV three vertical walls: their
+  // edges in z = const UNDECIDED (no deciding piece), their vertical-plane chains
+  // OFF-PLANE.
+  using split::PlanSide;
+  const Node3 block = {10, 10, 6};
+  const auto film_h = [](const std::array<Node3, 3> &P)
+  {
+    return AllOf(P,
+                 [](const Node3 &p) { return p[2] == 3 && In(p, {1, 1, 3}, {7, 7, 3}); });
+  };
+  const auto film_t = [](const std::array<Node3, 3> &P)
+  {
+    return AllOf(P, [](const Node3 &p)
+                 { return p[0] == p[2] && In(p, {1, 1, 1}, {5, 7, 5}); });
+  };
+  const auto walls = [](const std::array<Node3, 3> &P)
+  {
+    return AllOf(P,
+                 [](const Node3 &p) { return p[1] == 2 && In(p, {2, 2, 3}, {7, 2, 4}); }) ||
+           AllOf(P,
+                 [](const Node3 &p) { return p[0] == 2 && In(p, {2, 2, 3}, {2, 6, 4}); }) ||
+           AllOf(P,
+                 [](const Node3 &p) { return p[0] == 7 && In(p, {7, 2, 3}, {7, 6, 4}); });
+  };
+  {
+    INFO("FH");
+    const auto run = RunSynthetic(KuhnBlockMsh(block, film_h, false));
+    TellSides("FH", *run);
+    const SplitStageResult &r = run->r;
+    REQUIRE(!run->in.chains.empty());
+    for (const split::SplitChain &c : run->in.chains)
+    {
+      CHECK(c.side == PlanSide::kMetalLeft);
+    }
+    CHECK(r.counts.off_plane_chains + r.counts.undecided_chains == 0);
+    CHECK(r.counts.off_plane_owners[0] + r.counts.undecided_owners[0] == 0);
+    CHECK(!r.problems.empty());
+    SplitStageInput by_flag = run->in;  // the cut's rule before P5-R41
+    for (std::size_t c = 0; c < by_flag.chains.size(); c++)
+    {
+      by_flag.chains[c].side = run->t->statement.chains[c].reading.metal_left
+                                   ? PlanSide::kMetalLeft
+                                   : PlanSide::kMetalRight;
+    }
+    SplitStageResult rf;
+    RunSplitStage(by_flag, rf);
+    CHECK(ProblemAndListFiles(rf, run->t->stage.R) ==
+          ProblemAndListFiles(r, run->t->stage.R));
+  }
+  for (const bool mirror : {false, true})
+  {
+    INFO((mirror ? "FTp" : "FTm"));
+    const auto run = RunSynthetic(KuhnBlockMsh(block, film_t, mirror));
+    TellSides(mirror ? "FTp" : "FTm", *run);
+    const split::OwnerList &o = run->r.owners.list;
+    REQUIRE(!run->in.chains.empty());
+    for (std::size_t c = 0; c < run->in.chains.size(); c++)
+    {
+      CHECK(run->in.chains[c].side == PlanSide::kOffPlane);
+      CHECK(run->t->statement.chains[c].reading.metal_left == !mirror);
+    }
+    std::int64_t cut_owners = 0;
+    for (std::size_t w = 0; w < o.tier.size(); w++)
+    {
+      const bool cut_family =
+          o.tier[w] == split::kTierCornerMember || o.tier[w] == split::kTierWindow;
+      CHECK(bool(o.flags[w] & split::kOwnerOffPlane) == cut_family);
+      CHECK(!(o.flags[w] & split::kOwnerMetalSideUndecided));
+      cut_owners += cut_family ? 1 : 0;
+    }
+    CHECK(cut_owners > 0);
+    CHECK(run->r.problems.empty());
+    CHECK(run->r.counts.off_plane_owners == std::array<std::int64_t, 2>{cut_owners, 0});
+    CHECK(run->r.counts.off_plane_length[0] > 0.0);
+  }
+  {
+    INFO("FV");
+    const auto run = RunSynthetic(KuhnBlockMsh(block, walls, false));
+    TellSides("FV", *run);
+    const auto &chains = run->in.chains;
+    const split::OwnerList &o = run->r.owners.list;
+    std::int64_t undecided = 0, off_plane = 0, t1_raw = 0;
+    for (std::size_t c = 0; c < chains.size(); c++)
+    {
+      const bool z_plane = run->t->statement.chains[c].frame.z_plane;
+      CHECK(chains[c].side ==
+            (z_plane ? PlanSide::kUndecidedNoDecider : PlanSide::kOffPlane));
+      undecided += z_plane ? 1 : 0;
+      off_plane += z_plane ? 0 : 1;
+    }
+    CHECK(undecided > 0);
+    CHECK(off_plane > 0);
+    for (std::size_t w = 0; w < o.tier.size(); w++)
+    {
+      const bool cut_family =
+          o.tier[w] == split::kTierCornerMember || o.tier[w] == split::kTierWindow;
+      const bool on_undecided = HoldsChain(o, w, [&](std::int32_t c)
+                                           { return split::Undecided(chains[c].side); });
+      const bool on_off_plane = HoldsChain(
+          o, w, [&](std::int32_t c) { return chains[c].side == PlanSide::kOffPlane; });
+      CHECK(bool(o.flags[w] & split::kOwnerMetalSideUndecided) == on_undecided);
+      CHECK(bool(o.flags[w] & split::kOwnerOffPlane) == (cut_family && on_off_plane));
+      t1_raw += (o.tier[w] == split::kTierSectionHome && on_undecided) ? 1 : 0;
+    }
+    CHECK(t1_raw > 0);
+    CHECK(run->r.problems.empty());
+    CHECK(run->r.counts.undecided_chains == undecided);
+    CHECK(run->r.counts.both_sides_chains == 0);
+    CHECK(run->r.counts.undecided_owners[1] + run->r.counts.off_plane_owners[1] == 0);
+    CHECK_THAT(SplitStageLine(run->r, run->t->stage.R),
+               Catch::Matchers::ContainsSubstring("of an undecided metal side " +
+                                                  std::to_string(undecided) + " (0 with"));
+  }
+}
+
+TEST_CASE("IdentificationV2 split stage: a vertical film standing inside a film's corner "
+          "cut leaves that owner raw OFF-PLANE and its neighbours as they were (P5-R42)",
+          "[identificationv2][Serial]")
+{
+  // A film z = 5 (x, y in [3, 9]) on a 12 x 12 x 10 block, alone (A) and with a vertical
+  // film on the plane x = y over (1, 1)-(2, 2) at z 8..9 (B): 1.41 mesh units (2.8 R) from
+  // the film's corner (3, 3) in plan, 3 above it (no facing layer). In B every owner of the
+  // film's chain whose cut in A holds S within r_g of the vertical film in plan is raw by
+  // OFF-PLANE by its cut and has no problem; every other owner's problem is A's.
+  using split::PlanSide;
+  const Node3 block = {12, 12, 10};
+  const auto film = [](const std::array<Node3, 3> &P)
+  {
+    return AllOf(P,
+                 [](const Node3 &p) { return p[2] == 5 && In(p, {3, 3, 5}, {9, 9, 5}); });
+  };
+  const auto with_wall = [&film](const std::array<Node3, 3> &P)
+  {
+    return film(P) || AllOf(P, [](const Node3 &p)
+                            { return p[0] == p[1] && In(p, {1, 1, 8}, {2, 2, 9}); });
+  };
+  const auto a = RunSynthetic(KuhnBlockMsh(block, film, false));
+  const auto b = RunSynthetic(KuhnBlockMsh(block, with_wall, false));
+  TellSides("corner A (the film alone)", *a);
+  TellSides("corner B (with the vertical film)", *b);
+  const auto film_chain = [](const SyntheticRun &run)
+  {
+    std::int32_t f = -1;
+    for (std::size_t c = 0; c < run.in.chains.size(); c++)
+    {
+      f = (run.in.chains[c].side == PlanSide::kMetalLeft) ? std::int32_t(c) : f;
+    }
+    return f;
+  };
+  const std::int32_t fa = film_chain(*a), fb = film_chain(*b);
+  REQUIRE(fa >= 0);
+  REQUIRE(fb >= 0);
+  CHECK(b->r.counts.off_plane_chains > 0);
+  const double r_g = (split::kModelCutR + split::kKeyMarginR) * b->in.params.R;
+  const auto near_wall = [r_g](const split::CutProblem &p)
+  {
+    double d = std::numeric_limits<double>::infinity();
+    for (const auto &P : p.S)
+    {
+      for (std::size_t i = 0; i + 1 < P.size(); i++)
+      {
+        d = std::min(d, split::SegmentSegmentDistance({1, 1, 0}, {2, 2, 0},
+                                                      {P[i][0], P[i][1], 0},
+                                                      {P[i + 1][0], P[i + 1][1], 0}));
+      }
+    }
+    return d <= r_g;
+  };
+  // the film's owners by their first span, with their problem (nullptr: none)
+  const auto owners_of = [](const SyntheticRun &run, std::int32_t f)
+  {
+    const split::OwnerList &o = run.r.owners.list;
+    std::map<std::pair<double, double>, std::pair<std::size_t, const split::CutProblem *>>
+        m;
+    for (std::size_t w = 0; w < o.tier.size(); w++)
+    {
+      if (o.span_chain[o.span_off[w]] == f)
+      {
+        const auto pb = std::find_if(run.r.problems.begin(), run.r.problems.end(),
+                                     [w](const split::CutProblem &p)
+                                     { return p.owner == std::int64_t(w); });
+        m[{o.span_xi0[o.span_off[w]], o.span_xi1[o.span_off[w]]}] = {
+            w, pb == run.r.problems.end() ? nullptr : &*pb};
+      }
+    }
+    return m;
+  };
+  const auto oa = owners_of(*a, fa), ob = owners_of(*b, fb);
+  REQUIRE(oa.size() == ob.size());
+  std::int64_t raw = 0, unaffected = 0;
+  for (const auto &[key, wa] : oa)
+  {
+    const auto &[w, pb] = ob.at(key);
+    const std::uint8_t flags = b->r.owners.list.flags[w];
+    CHECK(!(flags & split::kOwnerMetalSideUndecided));
+    if (wa.second == nullptr)
+    {
+      continue;  // no cut in A (T1, T4, T5)
+    }
+    CHECK(bool(flags & split::kOwnerOffPlane) == near_wall(*wa.second));
+    CHECK((pb == nullptr) == near_wall(*wa.second));
+    if (pb != nullptr)
+    {
+      CHECK(pb->S == wa.second->S);
+      CHECK(pb->A == wa.second->A);
+      CHECK(pb->B == wa.second->B);
+      CHECK(pb->lab == wa.second->lab);
+      CHECK(pb->own.size() == wa.second->own.size());  // ids: B's partition has one more
+    }
+    raw += (pb == nullptr) ? 1 : 0;
+    unaffected += (pb != nullptr) ? 1 : 0;
+  }
+  std::printf("P5 plan side, corner cut: %lld owners raw OFF-PLANE by their cut, %lld "
+              "problems as without the vertical film\n",
+              (long long)raw, (long long)unaffected);
+  CHECK(raw > 0);
+  CHECK(unaffected > 0);
+  CHECK(b->r.counts.off_plane_owners[1] == raw);
+  CHECK(b->r.counts.off_plane_length[1] > 0.0);
 }

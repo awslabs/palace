@@ -473,12 +473,19 @@ SplitOwners MakeOwnerList(const SplitOutcome &split, const ClaimSet &claims,
     o.tier.push_back(r.tier);
     o.owner_id.push_back(row);
     bool whole = false;
+    // The plan side's words (P5-R41): OFF-PLANE on the two cut families, UNDECIDED on every
+    // tier.
+    const bool cut_family = r.tier == kTierCornerMember || r.tier == kTierWindow;
+    std::uint8_t side = 0;
     for (const SeamSpan &s : r.spans)
     {
       o.span_chain.push_back(s.chain);
       o.span_xi0.push_back(s.lo.xi);
       o.span_xi1.push_back(s.hi.xi);
       whole = whole || s.whole;
+      const PlanSide p = chains[s.chain].side;
+      side |= Undecided(p) ? kOwnerMetalSideUndecided : 0;
+      side |= (cut_family && p == PlanSide::kOffPlane) ? kOwnerOffPlane : 0;
     }
     o.span_off.push_back(static_cast<std::int64_t>(o.span_chain.size()));
     o.prov.insert(o.prov.end(), r.prov.begin(), r.prov.end());
@@ -486,7 +493,8 @@ SplitOwners MakeOwnerList(const SplitOutcome &split, const ClaimSet &claims,
     o.reason.push_back(r.tier == kTierSectionHome ? std::int8_t(-1) : r.reason);
     const bool home = r.tier == kTierSectionHome;
     o.flags.push_back(static_cast<std::uint8_t>((home ? homes.flags[r.origin] : 0) |
-                                                (whole ? kOwnerWholeLoop : 0) | r.held));
+                                                (whole ? kOwnerWholeLoop : 0) | r.held |
+                                                side));
     if (home)
     {
       const std::size_t h = r.origin;
@@ -628,7 +636,50 @@ std::size_t KeptSegmentAt(const SplitChain &chain, double t)
   return std::min(k, q.size() - 2);
 }
 
+// THE METAL SIDE (rulings P5-R38, P5-R41): the order in which the cut takes items of chains
+// (spans, or MetalInBox's kept segments; one chain's items consecutive): the run of a chain
+// whose side is kMetalRight backward, as the same geometry walked metal-left gives it.
+std::vector<std::size_t> MetalLeftOrder(const std::vector<std::int32_t> &chain_of,
+                                        const std::vector<SplitChain> &chains)
+{
+  std::vector<std::size_t> order;
+  for (std::size_t i = 0, j = 0; i < chain_of.size(); i = j)
+  {
+    for (j = i; j < chain_of.size() && chain_of[j] == chain_of[i]; j++)
+    {
+      order.push_back(j);
+    }
+    if (chains[chain_of[i]].side == PlanSide::kMetalRight)
+    {
+      std::reverse(order.begin() + static_cast<std::ptrdiff_t>(i), order.end());
+    }
+  }
+  return order;
+}
+
 }  // namespace
+
+PlanSide PlanSideOf(const EdgeClassification &c, const EdgeChain &ch, bool z_plane)
+{
+  if (!z_plane)
+  {
+    return PlanSide::kOffPlane;
+  }
+  const std::size_t n = ch.node.size();
+  std::size_t left = 0, right = 0;
+  for (std::size_t k = 0; k < ch.piece.size(); k++)
+  {
+    const Point3 &a = c.node[ch.node[k]], &b = c.node[ch.node[(k + 1) % n]];
+    const Point3 &m = c.n_metal[ch.piece[k]];
+    const double s = (b[0] - a[0]) * m[1] - (b[1] - a[1]) * m[0];  // MetalLeft's, exact
+    left += (s > 0.0) ? 1 : 0;
+    right += (s < 0.0) ? 1 : 0;
+  }
+  return (left > 0 && right > 0) ? PlanSide::kUndecidedBothSides
+         : (left > 0)            ? PlanSide::kMetalLeft
+         : (right > 0)           ? PlanSide::kMetalRight
+                                 : PlanSide::kUndecidedNoDecider;
+}
 
 CutProblem CutOf(const std::vector<SplitPiece> &spans, const CutContext &cut)
 {
@@ -641,10 +692,17 @@ CutProblem CutOf(const std::vector<SplitPiece> &spans, const CutContext &cut)
   CutProblem pb;
   std::vector<std::vector<Point3>> S;
   std::vector<std::int32_t> served_cond;
+  std::vector<std::int32_t> span_chain;
   for (const SplitPiece &s : spans)
   {
+    span_chain.push_back(s.chain);
+  }
+  for (const std::size_t j : MetalLeftOrder(span_chain, cut.chains))
+  {
+    const SplitPiece &s = spans[j];
     const SplitChain &chain = cut.chains[s.chain];
     const std::vector<double> ts = ChainTimes(chain, s.lo.t, s.hi.t);
+    const std::size_t first = served_cond.size();
     S.emplace_back();
     pb.S.emplace_back();
     for (const double t : ts)
@@ -657,6 +715,14 @@ CutProblem CutOf(const std::vector<SplitPiece> &spans, const CutContext &cut)
       const double mid = 0.5 * (ts[i] + ts[i + 1]);
       served_cond.push_back(
           SegmentConductor(chain, KeptSegmentAt(chain, mid), cut.conductors));
+    }
+    if (chain.side == PlanSide::kMetalRight)
+    {
+      std::reverse(S.back().begin(), S.back().end());
+      std::reverse(pb.S.back().begin(), pb.S.back().end());
+      std::reverse(served_cond.begin() + static_cast<std::ptrdiff_t>(first),
+                   served_cond.end());
+      pb.metal_side_reversed += static_cast<std::int64_t>(ts.size()) - 1;
     }
   }
   // The own layer and the facing layer (K18: the nearest other within MODEL_CUT_R R in z; a
@@ -722,18 +788,37 @@ CutProblem CutOf(const std::vector<SplitPiece> &spans, const CutContext &cut)
     double d = 0.0;
   };
   std::array<std::vector<Gathered>, 2> sheet;
-  for (std::size_t i = 0; i < found.kept_chain.size(); i++)
+  for (const std::size_t i : MetalLeftOrder(found.kept_chain, cut.chains))
   {
     const SplitChain &chain = cut.chains[found.kept_chain[i]];
     const int s =
         chain.layer == own_layer ? 0 : ((facing >= 0 && chain.layer == facing) ? 1 : -1);
     const auto k = static_cast<std::size_t>(found.kept_seg[i]);
-    const Point3 &a = chain.x[k], &b = chain.x[(k + 1) % chain.x.size()];
+    const std::size_t k1 = (k + 1) % chain.x.size();
+    const bool reversed = chain.side == PlanSide::kMetalRight;
+    const Point3 &a = chain.x[reversed ? k1 : k], &b = chain.x[reversed ? k : k1];
     const double d = PlanDistance(a, b, S);
     if (s >= 0 && a != b && d <= r_g)
     {
       sheet[s].push_back({a, b, SegmentConductor(chain, k, cut.conductors), d});
+      pb.metal_side_reversed += reversed ? 1 : 0;
+      pb.side_raw |= Undecided(chain.side) ? kOwnerMetalSideUndecided : 0;
     }
+  }
+  // OFF-PLANE METAL IN THE CUT (P5-R42): a kept segment of an OFF-PLANE chain whose plan
+  // projection lies within r_g of S, at any z. It lies on P3b's tilted walls (layer -1),
+  // which the one query does not ask: one more query over the same plan box.
+  MetalInBoxQuery walls{box.x0, box.x1, box.y0, box.y1, box.layers};
+  walls.layers.push_back(-1);
+  const MetalInBox tilted = cut.metal(walls);
+  for (std::size_t i = 0; i < tilted.kept_chain.size(); i++)
+  {
+    const SplitChain &chain = cut.chains[tilted.kept_chain[i]];
+    const auto k = static_cast<std::size_t>(tilted.kept_seg[i]);
+    const Point3 &a = chain.x[k], &b = chain.x[(k + 1) % chain.x.size()];
+    pb.side_raw |= (chain.side == PlanSide::kOffPlane && PlanDistance(a, b, S) <= r_g)
+                       ? kOwnerOffPlane
+                       : 0;
   }
   const auto in_own = [&own](std::int32_t c) { return c >= 0 && own.count(c) > 0; };
   for (int s = 0; s < 2; s++)
@@ -810,7 +895,7 @@ CutProblem CutOf(const std::vector<SplitPiece> &spans, const CutContext &cut)
   return pb;
 }
 
-std::vector<CutProblem> CutProblems(const SplitOwners &owners, const SplitOutcome &split,
+std::vector<CutProblem> CutProblems(SplitOwners &owners, const SplitOutcome &split,
                                     const std::vector<CornerMember> &corners,
                                     const ClaimSet &claims, const CutContext &cut)
 {
@@ -824,10 +909,23 @@ std::vector<CutProblem> CutProblems(const SplitOwners &owners, const SplitOutcom
     }
   }
   std::sort(windows.begin(), windows.end());
+  // THE PLAN SIDE (P5-R41, R42): an owner raw by a side word gets no problem; a cut that
+  // finds one sets it on its owner and is not formed.
+  std::vector<std::uint8_t> &flags = owners.list.flags;
+  constexpr std::uint8_t side_words = kOwnerOffPlane | kOwnerMetalSideUndecided;
   for (const auto &[row, g] : windows)
   {
+    if (flags.at(row) & side_words)
+    {
+      continue;
+    }
     const CappedGroup &grp = split.groups[g];
     CutProblem pb = CutOf(grp.spans, cut);
+    if (pb.side_raw != 0)
+    {
+      flags.at(row) |= pb.side_raw;
+      continue;
+    }
     pb.family = kFamilyWindow;
     pb.owner = row;
     pb.e_in = grp.e_in;
@@ -841,6 +939,10 @@ std::vector<CutProblem> CutProblems(const SplitOwners &owners, const SplitOutcom
   for (const CornerMember &m : corners)
   {
     const SplitChain &chain = cut.chains[m.chain];
+    if (Undecided(chain.side) || chain.side == PlanSide::kOffPlane)
+    {
+      continue;
+    }
     const double L = chain.q.back();
     double a = m.loop_model ? 0.0 : m.ga - m.arm_l, b = m.loop_model ? L : m.gb + m.arm_r;
     if (!chain.loop)
@@ -860,6 +962,18 @@ std::vector<CutProblem> CutProblems(const SplitOwners &owners, const SplitOutcom
       {
         pb.owner = row;
       }
+    }
+    if (pb.owner >= 0 && (flags.at(pb.owner) & side_words))
+    {
+      continue;
+    }
+    if (pb.side_raw != 0)
+    {
+      if (pb.owner >= 0)  // a member without a T2 row: its cut is not formed either
+      {
+        flags.at(pb.owner) |= pb.side_raw;
+      }
+      continue;
     }
     pb.e_in =
         Content(spans, cut.chains, cut.metal_edges, cut.layer_z, cut.metal, cut.p).e_in;
