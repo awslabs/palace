@@ -18,6 +18,7 @@
 #include <vector>
 #include "models/identificationv2armtable.hpp"
 #include "models/identificationv2guard.hpp"
+#include "models/identificationv2kernels.hpp"
 #include "models/identificationv2statement.hpp"
 
 namespace palace::identv2
@@ -125,6 +126,12 @@ struct StatementCalls
       const Guard &, std::span<const std::array<double, 2>>, double, bool)>
       section_stretches;
   std::function<double(double)> arc_length_of;
+  // read in its two parts (speed-up S-C; P2's ReadBandsOf and Read with the bands): the
+  // member loop of a chain makes the bands once; empty: every read through read.
+  std::function<ReadBands(const Guard &, const ChainReading &)> read_bands;
+  std::function<PointReading(const Guard &, const ChainReading &, const ReadBands &,
+                             std::span<const double>)>
+      read_with_bands;
 };
 
 // _sub11 [PRh:389-391]: a sub-cluster key in the arm functions' form: Th =
@@ -333,6 +340,15 @@ PositionTangent PosTan(const Guard &guard, const ChainReading &reading,
 // closed at T).
 std::vector<std::uint8_t> Inside(const Guard &guard, std::span<const double> q, double a,
                                  double b, double T, bool closed, bool last);
+
+// Inside by the point windows of q (speed-up S-C, plan step 4; the margin's note
+// INDEX-MARGIN): no 1 reaches a point farther than D = g + 1e-6 + rounding from [a, b] (on
+// the loop), so Inside reads the points of the window [a - m, b + m] only (m =
+// WindowMargin(0, g, T, a, b)) and the others are 0: Inside's every answer. Inside itself
+// with a guard sink, a margin that is not finite or b < a. pw holds the points of q.
+std::vector<std::uint8_t> InsideOf(const Guard &guard, PointWindows &pw,
+                                   std::span<const double> q, double a, double b, double T,
+                                   bool closed, bool last);
 
 // THE CORNER ROWS OF ONE LAYER (design note 7.1; P3-R1 (d)): ctx_corners' rows of every
 // chain of the layer [PRh:280-304] (or the uncertain corners' [PRh:964-983]), chain by

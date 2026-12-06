@@ -5,7 +5,9 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
+#include <cstdint>
 #include <limits>
 #include <numeric>
 #include <stdexcept>
@@ -167,9 +169,22 @@ bool AllFinite(std::span<const double> items)
   return std::all_of(items.begin(), items.end(), [](double x) { return std::isfinite(x); });
 }
 
+// Fsum's fast path (EXACT-SUM note of S-C): when every item is finite and the largest
+// exponent field of a non-zero item + the bits of the count is at most 2044, no partial of
+// the grow can overflow (each value < 1.0001 sum |x| < 2^1023): the sum is then RN(S).
+std::uint64_t ExponentField(double x)
+{
+  return (std::bit_cast<std::uint64_t>(x) >> 52) & 0x7FF;
+}
+
+bool NoOverflow(std::uint64_t emax, std::size_t n)
+{
+  return emax + static_cast<std::uint64_t>(std::bit_width(n)) <= 2044;
+}
+
 }  // namespace
 
-double Fsum(std::span<const double> items)
+double FsumPartials(std::span<const double> items)
 {
   Partials p;  // the finiteness test inside the loop (MINORS-OWED 109)
   for (std::size_t i = 0; i < items.size(); i++)
@@ -189,7 +204,30 @@ double Fsum(std::span<const double> items)
   return RoundPartials(p);
 }
 
-std::vector<double> CumsumCr(std::span<const double> items)
+double Fsum(std::span<const double> items)
+{
+  Partials p;
+  std::uint64_t emax = 0;
+  for (const double x : items)
+  {
+    const std::uint64_t e = ExponentField(x);
+    if (e == 0x7FF)
+    {
+      return FsumPartials(items);  // an item not finite: the IEEE answer as before
+    }
+    if (x != 0.0)  // a zero leaves the exact sum, so its RN, as it is
+    {
+      emax = std::max(emax, e);
+      if (!GrowPartials(p, x))
+      {
+        return FsumPartials(items);
+      }
+    }
+  }
+  return NoOverflow(emax, items.size()) ? RoundPartials(p) : FsumPartials(items);
+}
+
+std::vector<double> CumsumCrPartials(std::span<const double> items)
 {
   std::vector<double> out(items.size());
   Partials p;
@@ -204,6 +242,33 @@ std::vector<double> CumsumCr(std::span<const double> items)
     std::partial_sum(items.begin(), items.end(), out.begin());
   }
   return out;
+}
+
+std::vector<double> CumsumCr(std::span<const double> items)
+{
+  std::vector<double> out(items.size());
+  Partials p;
+  std::uint64_t emax = 0;
+  double prefix = 0.0;  // RN of the empty prefix (no partial): +0.0
+  for (std::size_t i = 0; i < items.size(); i++)
+  {
+    const std::uint64_t e = ExponentField(items[i]);
+    if (e == 0x7FF)
+    {
+      return CumsumCrPartials(items);  // an item not finite: np.cumsum as before
+    }
+    if (items[i] != 0.0)  // a zero item leaves the exact prefix sum, so its RN, as it was
+    {
+      emax = std::max(emax, e);
+      if (!GrowPartials(p, items[i]))
+      {
+        return CumsumCrPartials(items);
+      }
+      prefix = RoundPartials(p);
+    }
+    out[i] = prefix;
+  }
+  return NoOverflow(emax, items.size()) ? out : CumsumCrPartials(items);
 }
 
 std::vector<double> MatmulCr(std::span<const double> A, std::span<const double> B,
@@ -531,6 +596,69 @@ std::vector<double> DistTo(std::span<const double> q, std::span<const double> pt
     }
   }
   return DistToSorted(q, x);
+}
+
+PointWindows::PointWindows(std::span<const double> q)
+  : order_(q.size()), sorted_(q.size()),
+    finite_(std::all_of(q.begin(), q.end(), [](double x) { return std::isfinite(x); }))
+{
+  std::iota(order_.begin(), order_.end(), std::size_t{0});
+  if (finite_)
+  {
+    std::stable_sort(order_.begin(), order_.end(),
+                     [&q](std::size_t i, std::size_t j) { return q[i] < q[j]; });
+  }
+  for (std::size_t k = 0; k < q.size(); k++)
+  {
+    sorted_[k] = q[order_[k]];
+  }
+}
+
+std::span<const std::size_t> PointWindows::Of(double lo, double hi, double T, bool closed)
+{
+  const std::size_t n = order_.size();
+  if (!finite_ || !(lo <= hi) ||
+      (closed && (!(T > 0.0) || n == 0 || sorted_.front() < 0.0 || sorted_.back() > T ||
+                  !(hi - lo < T) || !(lo > -T) || !(hi < 2.0 * T))))
+  {
+    return order_;
+  }
+  const auto at = [this](double x, bool upper)
+  {
+    const auto it = upper ? std::upper_bound(sorted_.begin(), sorted_.end(), x)
+                          : std::lower_bound(sorted_.begin(), sorted_.end(), x);
+    return static_cast<std::size_t>(it - sorted_.begin());
+  };
+  std::array<std::array<std::size_t, 2>, 3> run{};
+  std::size_t runs = 0;
+  run[runs++] = {at(lo, false), at(hi, true)};
+  if (closed && lo <= 0.0)
+  {
+    run[runs++] = {at(lo + T, false), n};
+  }
+  if (closed && hi >= T)
+  {
+    run[runs++] = {0, at(hi - T, true)};
+  }
+  std::sort(run.begin(), run.begin() + runs);  // by start: overlapping runs taken once
+  out_.clear();
+  std::size_t done = 0;
+  for (std::size_t r = 0; r < runs; r++)
+  {
+    for (std::size_t k = std::max(run[r][0], done); k < run[r][1]; k++)
+    {
+      out_.push_back(order_[k]);
+    }
+    done = std::max(done, run[r][1]);
+  }
+  return out_;
+}
+
+double WindowMargin(double ee, double g, double T, double a, double b)
+{
+  const double eps = std::numeric_limits<double>::epsilon();
+  return 2.0 * (ee + 1e-6 + 4.0 * g) +
+         64.0 * eps * (std::abs(T) + std::abs(a) + std::abs(b) + ee);
 }
 
 }  // namespace palace::identv2

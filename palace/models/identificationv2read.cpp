@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <limits>
 #include <numbers>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -134,14 +135,13 @@ std::vector<std::uint8_t> NearPoints(const Guard &guard, SiteRef site,
   return guard.Cmp(site, Operand(DistTo(q, pts, T, closed)), CmpOp::kLe, Operand(reach));
 }
 
-// S-CONC [10ah:1263-1265] (sites 10a:1139:15, 1139:44, 1140:21): the points within ell +
-// edge of a station whose concentration lies within +-25 % of c_hi (F: F_C, PQ10).
-void ConcBand(const Guard &guard, const ChainReading &res, std::span<const double> q,
-              std::vector<std::uint32_t> &mask)
+// S-CONC [10ah:1263-1265] (sites 10a:1139:15, 1139:44): the stations whose concentration
+// lies within +-25 % of c_hi (F: F_C, PQ10); a chain-level part of Read (ReadBands).
+std::vector<double> ConcStations(const Guard &guard, const ChainReading &res)
 {
   const auto &at = res.atoms;
   const auto &p = res.p;
-  const double R = kRStatementUm, m = p.band;
+  const double m = p.band;
   CmpExtra f;
   f.F = Operand(at.F_C);
   const auto lo =
@@ -156,10 +156,19 @@ void ConcBand(const Guard &guard, const ChainReading &res, std::span<const doubl
       near.push_back(at.st[i]);
     }
   }
-  OrBits(
-      mask,
-      NearPoints(guard, k10a_1140_21, q, near, at.T, at.closed, p.ell * R + kReadEdge * R),
-      kSeamConc);
+  return near;
+}
+
+// The points within ell + edge of those stations (site 10a:1140:21).
+void ConcBand(const Guard &guard, const ChainReading &res, std::span<const double> q,
+              std::span<const double> near, std::vector<std::uint32_t> &mask)
+{
+  const auto &at = res.atoms;
+  const double R = kRStatementUm;
+  OrBits(mask,
+         NearPoints(guard, k10a_1140_21, q, near, at.T, at.closed,
+                    res.p.ell * R + kReadEdge * R),
+         kSeamConc);
 }
 
 // One component's peak [10ah:1275-1276] (site 10a:1150:15, F = FAtMax over it): within
@@ -404,6 +413,78 @@ void MemberAt(const Guard &guard, const ChainReading &res, const Member &cl,
   MemberEdgeAndBits(guard, cl, rel, ins, at.T, at.closed, edge, out.mask);
 }
 
+// A member's keys are finite (its sub-clusters' ends, theta, L, F_theta): MemberKeysAt's
+// tie-break meets no NaN, so it cannot throw at a point that a window leaves out.
+bool FiniteKeys(const Member &cl)
+{
+  return std::all_of(cl.subs.begin(), cl.subs.end(),
+                     [](const SubCluster &sb)
+                     {
+                       return std::isfinite(sb.a) && std::isfinite(sb.b) &&
+                              std::isfinite(sb.theta) && std::isfinite(sb.L) &&
+                              std::isfinite(sb.F_theta.value_or(0.0));
+                     });
+}
+
+// MemberAt at the points pos of q only: their q and the five fields MemberAt writes (code,
+// theta, L, nsub, mask) gathered into sub, read, and written back.
+void MemberAtPoints(const Guard &guard, const ChainReading &res, const Member &cl,
+                    std::span<const double> q, std::span<const double> cb,
+                    std::span<const std::size_t> pos, std::vector<double> &qs,
+                    PointReading &sub, PointReading &out)
+{
+  const std::size_t k = pos.size();
+  qs.resize(k), sub.code.resize(k), sub.theta.resize(k), sub.L.resize(k);
+  sub.nsub.resize(k), sub.mask.resize(k);
+  for (std::size_t j = 0; j < k; j++)
+  {
+    const std::size_t i = pos[j];
+    qs[j] = q[i], sub.code[j] = out.code[i], sub.theta[j] = out.theta[i];
+    sub.L[j] = out.L[i], sub.nsub[j] = out.nsub[i], sub.mask[j] = out.mask[i];
+  }
+  MemberAt(guard, res, cl, qs, cb, sub);
+  for (std::size_t j = 0; j < k; j++)
+  {
+    const std::size_t i = pos[j];
+    out.code[i] = sub.code[j], out.theta[i] = sub.theta[j], out.L[i] = sub.L[j];
+    out.nsub[i] = sub.nsub[j], out.mask[i] = sub.mask[j];
+  }
+}
+
+// The members at the points [10ah:1162-1191] by the point windows (speed-up S-C, plan step
+// 4; the margin's note INDEX-MARGIN): a member writes no point farther than D from [a, b]
+// (on the loop), so MemberAt reads the points of its window [a - m, b + m] only, members in
+// the file's order; each point's arithmetic is its own, so every answer is the full loop's.
+// Every point with a guard sink (its record holds every value of a call), and for a member
+// whose margin or keys are not finite or whose b < a.
+void MembersAt(const Guard &guard, const ChainReading &res, std::span<const double> q,
+               std::span<const double> cb, PointReading &out)
+{
+  const double ee = res.p.ell * kRStatementUm + kReadEdge * kRStatementUm;
+  std::optional<PointWindows> pw;
+  if (!guard.Sink() && q.size() > 1)
+  {
+    pw.emplace(q);
+  }
+  std::vector<double> qs;
+  PointReading sub;
+  for (const auto &cl : res.clusters)
+  {
+    const double m = WindowMargin(ee, guard.gL(), res.atoms.T, cl.a, cl.b);
+    const bool windowed = pw && std::isfinite(m) && cl.a <= cl.b && FiniteKeys(cl);
+    const auto pos = windowed ? pw->Of(cl.a - m, cl.b + m, res.atoms.T, res.atoms.closed)
+                              : std::span<const std::size_t>{};
+    if (!windowed || pos.size() == q.size())
+    {
+      MemberAt(guard, res, cl, q, cb, out);
+    }
+    else if (!pos.empty())
+    {
+      MemberAtPoints(guard, res, cl, q, cb, pos, qs, sub, out);
+    }
+  }
+}
+
 // COARSE-CURVE [10ah:1195-1199] (sites 10a:1196:19, 1199:13): the points within
 // coarse_reach ell + edge of the ends of a recorded chord whose sagitta exceeds rec_lo
 // sigma_stable R.
@@ -545,7 +626,12 @@ void ReadTail(const Guard &guard, const ChainReading &res, std::span<const doubl
 // read(res, q) [10ah:1247-1350] (its S-VTX band reach site 10a:1158:21, S-FOLD's 1161:21,
 // the loop band's 1194:39, S-POLY's 1204:26). Python's read() first rebinds the guard to
 // the classification's (_G.use(res)): a guard of another domain is refused here.
-PointReading Read(const Guard &guard, const ChainReading &res, std::span<const double> q_in)
+namespace
+{
+
+// read(res, q) with its chain-level parts given (bands) or made here in the file's order.
+PointReading ReadWith(const Guard &guard, const ChainReading &res, const ReadBands *bands,
+                      std::span<const double> q_in)
 {
   if (guard.X() != res.guard_X)
   {
@@ -578,20 +664,49 @@ PointReading Read(const Guard &guard, const ChainReading &res, std::span<const d
   }
   const auto ks =
       stageb::SectionDensityAt(guard, res.ks, at.s, p.ell_S * R, at.closed, at.T, q);
-  ConcBand(guard, res, q, out.mask);
-  const auto cb = VertexBandPoints(guard, res);
+  std::vector<double> own_conc, own_vtx;  // made here, in the file's order, when not given
+  if (!bands)
+  {
+    own_conc = ConcStations(guard, res);
+  }
+  ConcBand(guard, res, q, bands ? bands->conc : own_conc, out.mask);
+  if (!bands)
+  {
+    own_vtx = VertexBandPoints(guard, res);
+  }
+  const std::vector<double> &cb = bands ? bands->vtx : own_vtx;
   OrBits(out.mask,
          NearPoints(guard, k10a_1158_21, q, cb, at.T, at.closed, p.vtx_reach * ell + edge),
          kSeamVtx);
   OrBits(out.mask,
          NearPoints(guard, k10a_1161_21, q, at.folds, at.T, at.closed, ell + edge),
          kSeamFold);
-  for (const auto &cl : res.clusters)
-  {
-    MemberAt(guard, res, cl, q, cb, out);
-  }
+  MembersAt(guard, res, q, cb, out);
   ReadTail(guard, res, q, ks, out);
   return out;
+}
+
+}  // namespace
+
+PointReading Read(const Guard &guard, const ChainReading &res, std::span<const double> q)
+{
+  return ReadWith(guard, res, nullptr, q);
+}
+
+ReadBands ReadBandsOf(const Guard &guard, const ChainReading &res)
+{
+  if (guard.X() != res.guard_X)
+  {
+    throw std::invalid_argument("Read: the guard's domain X is not the classification's");
+  }
+  return res.atoms.null ? ReadBands{}
+                        : ReadBands{ConcStations(guard, res), VertexBandPoints(guard, res)};
+}
+
+PointReading ReadWithBands(const Guard &guard, const ChainReading &res,
+                           const ReadBands &bands, std::span<const double> q)
+{
+  return ReadWith(guard, res, &bands, q);
 }
 
 // classify(chains) [10ah:1352-1363]: the guard set once (begin(): the stated domain X, else

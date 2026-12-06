@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
@@ -477,4 +478,25 @@ TEST_CASE("IdentificationV2 provider map places a point in each chain's own fram
   const auto place = identv2::FramePlaceOf(chains);
   CHECK(place(0, 3.0, 4.0, 5.0) == std::array{3.0, 4.0});
   CHECK(place(1, 3.0, 4.0, 5.0) == std::array{-5.0, 2.5});
+  // MINORS-OWED 30: a TILTED plane (its unit vectors' components all inexact): the place is
+  // P2's own projection FrameAlong bit for bit, as the statement projects a node, and the
+  // in-order sum the stage wrote before (x e[0] + y e[1] + z e[2], unfused: the products
+  // held in volatiles, as this test file is not compiled with contraction off).
+  const double c = std::cos(0.3), s = std::sin(0.3), t = std::cos(1.1), w = std::sin(1.1);
+  chains[1].frame.e1 = {c * t, c * w, -s};
+  chains[1].frame.e2 = {-w, t, 0.0};
+  const auto tilted = identv2::FramePlaceOf(chains);
+  for (const auto &p : {std::array{3.0, 4.0, 5.0}, std::array{-1234.567, 0.1, 4.8},
+                        std::array{1e-9, -7e3, 2.4}})
+  {
+    const auto uv = tilted(1, p[0], p[1], p[2]);
+    const auto &e1 = chains[1].frame.e1, &e2 = chains[1].frame.e2;
+    CHECK(std::bit_cast<std::uint64_t>(uv[0]) ==
+          std::bit_cast<std::uint64_t>(identv2::FrameAlong(p, e1)));
+    CHECK(std::bit_cast<std::uint64_t>(uv[1]) ==
+          std::bit_cast<std::uint64_t>(identv2::FrameAlong(p, e2)));
+    volatile double m0 = p[0] * e1[0], m1 = p[1] * e1[1], m2 = p[2] * e1[2];
+    const double in_order = (m0 + m1) + m2;
+    CHECK(std::bit_cast<std::uint64_t>(uv[0]) == std::bit_cast<std::uint64_t>(in_order));
+  }
 }

@@ -26,12 +26,23 @@ namespace palace::identv2
 // math.fsum) rounded once, half to even; an exact zero is +0.0. Items not all finite: the
 // IEEE answer (NaN, or the infinity of the one sign present); finite items whose partials
 // overflow: numpy's pairwise sum (the file's np.sum fallback).
+// THE FAST PATH (speed-up S-C): zero items are skipped (the exact sum is the same); when
+// every item is finite and no partial can overflow (largest exponent field + the bits of
+// the count <= 2044: every value of the grow stays below 1.0001 sum |x| < 2^1023) the
+// answer is RN(S), one number whatever the algorithm; any other input is answered by
+// FsumPartials. The same bits as FsumPartials on every input.
 double Fsum(std::span<const double> items);
+
+// The sum rule by Shewchuk's partials over every item (the routine of round 19i,
+// unchanged): Fsum's fallback and the reference its tests compare with.
+double FsumPartials(std::span<const double> items);
 
 // Every prefix of the running sum correctly rounded (guard_r19i.cumsum_cr): out[i] =
 // Fsum(items[0..i]); a sequence with an item that is not finite: np.cumsum's sequential
-// prefixes (so are finite items whose prefix overflows, where the file stops).
+// prefixes (so are finite items whose prefix overflows, where the file stops). Under
+// Fsum's condition a zero item repeats the prefix before it; else CumsumCrPartials.
 std::vector<double> CumsumCr(std::span<const double> items);
+std::vector<double> CumsumCrPartials(std::span<const double> items);
 
 // A (rows x inner) times B (inner x cols), both row-major: each entry the Fsum of its
 // rounded products A[i][k] B[k][j] (guard_r19i.matmul_cr).
@@ -120,6 +131,30 @@ double HullGap(const Guard &guard, double x_lo, double x_hi, double y_lo, double
 // the nearest of pts (inf when there is none).
 std::vector<double> DistTo(std::span<const double> q, std::span<const double> pts, double T,
                            bool closed);
+
+// THE POINT WINDOWS of a call's points (speed-up S-C, plan step 4): q sorted once (a
+// stable sort, ties in input order). Of(lo, hi, T, closed) gives the positions of the
+// points with lo <= q <= hi and, on a loop, those with fl(lo + T) <= q where lo <= 0 and
+// those with q <= fl(hi - T) where hi >= T, each once; EVERY position when the points are
+// not all finite, or on a loop when T is not positive, a point lies outside [0, T], hi - lo
+// >= T, lo <= -T or hi >= 2 T. A caller skips the other points only where it holds the
+// proof that its exact test rejects them (the margin's note: WindowMargin).
+class PointWindows
+{
+public:
+  explicit PointWindows(std::span<const double> q);
+  std::span<const std::size_t> Of(double lo, double hi, double T, bool closed);
+
+private:
+  std::vector<std::size_t> order_, out_;
+  std::vector<double> sorted_;
+  bool finite_;
+};
+
+// The window's margin beyond a member's or an interval's ends [a, b]: m = 2 (ee + 1e-6 +
+// 4 g) + 64 eps (T + |a| + |b| + ee), at least twice the reach D of any write (ee = ell +
+// edge for Read's members, 0 for Inside's intervals; g the length guard gL).
+double WindowMargin(double ee, double g, double T, double a, double b);
 
 // THE PLANE RULE (ruling P3-R1 (a); test/identificationv2/statement/plane_rule.py; site
 // 'p2:plane', kind L): a chain is PLANAR when the spread of its z (max - min, numpy's NaN

@@ -14,6 +14,7 @@
 #include <limits>
 #include <map>
 #include <numeric>
+#include <random>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -635,4 +636,201 @@ TEST_CASE("IdentificationV2 a scalar's square is libm's pow as the pinned files 
   CHECK(x * x == 10536.773336319337);
   CHECK(identv2::ScalarSquare(3.0) == 9.0);
   CHECK(identv2::ScalarSquare(-0.5) == 0.25);
+}
+
+namespace
+{
+
+// Speed-up S-C (EXACT-SUM note): Fsum against FsumPartials and CumsumCr against
+// CumsumCrPartials, bit for bit, every value.
+bool SameSum(const std::vector<double> &x)
+{
+  bool same = SameBits(identv2::Fsum(x), identv2::FsumPartials(x));
+  const auto a = identv2::CumsumCr(x), b = identv2::CumsumCrPartials(x);
+  same = same && a.size() == b.size();
+  for (std::size_t i = 0; same && i < a.size(); i++)
+  {
+    same = SameBits(a[i], b[i]);
+  }
+  return same;
+}
+
+// A double of random sign and mantissa, its exponent field in [lo, hi] (0: a subnormal).
+double RandomDouble(std::mt19937_64 &g, std::uint64_t lo, std::uint64_t hi)
+{
+  const std::uint64_t e = std::uniform_int_distribution<std::uint64_t>(lo, hi)(g);
+  const std::uint64_t m = g() & ((std::uint64_t(1) << 52) - 1), s = g() & 1;
+  return std::bit_cast<double>((s << 63) | (e << 52) | m);
+}
+
+std::uint64_t ExponentField(double x)
+{
+  return (std::bit_cast<std::uint64_t>(x) >> 52) & 0x7FF;
+}
+
+}  // namespace
+
+TEST_CASE(
+    "IdentificationV2 the exact sum's fast path gives the partials' bits on random sets",
+    "[identificationv2][Serial]")
+{
+  // Fsum takes its fast path only where no partial can overflow; there both routines give
+  // the correctly rounded sum. 100,000 seeded sets: sizes 0 to 64 (one in 50 up to 4,096),
+  // a quarter of the items +-0, exponents over the whole range or within 60 of a centre
+  // (cancellation), the overflow edge among them (then both take the partials).
+  std::mt19937_64 g(20261206);
+  const std::size_t sets = 100000;
+  std::size_t same = 0, fast = 0;
+  for (std::size_t k = 0; k < sets; k++)
+  {
+    const std::size_t n = (k % 50 == 0) ? g() % 4097 : g() % 65;
+    const bool cluster = (k % 3) != 0;
+    const std::uint64_t c = g() % 2047;
+    const std::uint64_t lo = cluster && c > 60 ? c - 60 : 0,
+                        hi = cluster ? std::min<std::uint64_t>(c + 60, 2046) : 2046;
+    std::vector<double> x(n);
+    std::uint64_t emax = 0;
+    for (auto &v : x)
+    {
+      v = (g() % 4 == 0) ? ((g() & 1) ? -0.0 : 0.0) : RandomDouble(g, lo, hi);
+      emax = (v != 0.0) ? std::max(emax, ExponentField(v)) : emax;
+    }
+    fast += (emax + std::bit_width(n) <= 2044);
+    same += SameSum(x);
+  }
+  CHECK(same == sets);
+  CHECK(fast > sets / 2);
+}
+
+TEST_CASE(
+    "IdentificationV2 the exact sum's fast path on cancellation, ties, subnormals and "
+    "the overflow edge",
+    "[identificationv2][Serial]")
+{
+  constexpr double inf = std::numeric_limits<double>::infinity();
+  constexpr double big = std::numeric_limits<double>::max();
+  constexpr double tiny = std::numeric_limits<double>::denorm_min();
+  constexpr double mn = std::numeric_limits<double>::min();
+  const double u = std::ldexp(1.0, -53), odd = 1.0 + 2 * u;
+  // Every ordered set of one to three of these values, and each triple spread among zeros.
+  const std::vector<double> sp{0.0,
+                               -0.0,
+                               1.0,
+                               -1.0,
+                               u,
+                               -u,
+                               u * u,
+                               -u * u,
+                               odd,
+                               tiny,
+                               -tiny,
+                               mn,
+                               -mn,
+                               big,
+                               -big,
+                               std::ldexp(1.0, 1021),
+                               inf,
+                               -inf,
+                               std::numeric_limits<double>::quiet_NaN()};
+  std::size_t sets = 0, same = 0;
+  for (const double a : sp)
+  {
+    same += SameSum({a}), sets++;
+    for (const double b : sp)
+    {
+      same += SameSum({a, b}), sets++;
+      for (const double c : sp)
+      {
+        same += SameSum({a, b, c}) + SameSum({-0.0, a, 0.0, b, 0.0, c, u}), sets += 2;
+      }
+    }
+  }
+  CHECK(same == sets);
+  // Their values too: ties to even, above and below a tie, cancellation, signed zeros, a
+  // subnormal result, an overflow (numpy's pairwise sum, as before).
+  CHECK(identv2::Fsum(std::vector<double>{1.0, u}) == 1.0);
+  CHECK(identv2::Fsum(std::vector<double>{0.0, 1.0, u, u * u}) == 1.0 + 2 * u);
+  CHECK(identv2::Fsum(std::vector<double>{1.0, u, -u * u, -0.0}) == 1.0);
+  CHECK(identv2::Fsum(std::vector<double>{odd, u}) == 1.0 + 4 * u);
+  const double h = std::ldexp(1.0, 1000), l = std::ldexp(1.0, -1000);
+  CHECK(identv2::Fsum(std::vector<double>{h, l, -h}) == l);
+  CHECK(SameBits(identv2::Fsum(std::vector<double>{-0.0, -0.0}), 0.0));
+  CHECK(SameBits(identv2::Fsum(std::vector<double>{-0.0, -5.0, 0.0}), -5.0));
+  CHECK(SameBits(identv2::Fsum(std::vector<double>{mn, -tiny, 0.0}), mn - tiny));
+  CHECK(identv2::Fsum(std::vector<double>{big, big}) == inf);
+  // Long runs of zeros around a few items (the arc-length table's rows), and sets at the
+  // edge of the fast path's condition (exponent field 2044 - the bits of n, and one above).
+  std::vector<double> z(8192, 0.0);
+  z[17] = 0.3, z[4000] = -1e-17, z[8191] = 2.5e-3, z[5] = -0.0, z[6] = 7.0;
+  CHECK(SameSum(z));
+  for (const std::size_t n : std::vector<std::size_t>{3, 7, 8, 1000})
+  {
+    for (const int de : {0, 1})
+    {
+      const int field = 2044 - static_cast<int>(std::bit_width(n)) + de;
+      std::vector<double> x(n, std::ldexp(1.75, field - 1023));
+      x[1] = -0.999 * x[1];
+      CHECK(SameSum(x));
+    }
+  }
+}
+
+TEST_CASE("IdentificationV2 the point windows are their stated windows",
+          "[identificationv2][Serial]")
+{
+  // Speed-up S-C, plan step 4: PointWindows::Of against its statement read point by point
+  // (each position at most once; every position where the statement says so), on 10,000
+  // seeded sets of 0 to 40 points with ties, both ends of [0, T] and the seam, windows
+  // inside, across either end, wider than the loop and empty; a NaN point takes every one.
+  std::mt19937_64 rng(20261206);
+  std::uniform_real_distribution<double> u01(0.0, 1.0);
+  std::size_t sets = 0, same = 0;
+  for (int s = 0; s < 10000; s++)
+  {
+    const double T = (s % 3 == 0) ? 10.0 : 0.5 + 100.0 * u01(rng);
+    const bool closed = s % 2 == 0;
+    std::vector<double> q(rng() % 41);
+    for (auto &x : q)
+    {
+      const auto r = rng() % 8;
+      x = r == 0   ? 0.0
+          : r == 1 ? T
+          : r == 2 ? std::nextafter(T, 0.0)
+          : r == 3 ? std::floor(4.0 * u01(rng)) * 0.25 * T
+                   : T * u01(rng);
+    }
+    const double w = (rng() % 4 == 0) ? 1.5 * T * u01(rng) : 0.2 * T * u01(rng);
+    double lo = -1.2 * T + 3.4 * T * u01(rng), hi = (rng() % 10 == 0) ? lo - w : lo + w;
+    if (!q.empty() && rng() % 3 == 0)  // a window's ends on points (and their shifts)
+    {
+      const double s = (rng() % 2 == 0) ? 0.0 : (rng() % 2 == 0 ? T : -T);
+      lo = q[rng() % q.size()] - s, hi = std::max(lo, q[rng() % q.size()] + s);
+    }
+    identv2::PointWindows pw(q);
+    const auto got = pw.Of(lo, hi, T, closed);
+    std::vector<std::size_t> want;
+    const bool every =
+        !(lo <= hi) || (closed && (std::any_of(q.begin(), q.end(),
+                                               [T](double x) { return x < 0 || x > T; }) ||
+                                   !(hi - lo < T) || !(lo > -T) || !(hi < 2.0 * T)));
+    for (std::size_t i = 0; i < q.size(); i++)
+    {
+      const bool in = (lo <= q[i] && q[i] <= hi) ||
+                      (closed && lo <= 0.0 && lo + T <= q[i]) ||
+                      (closed && hi >= T && q[i] <= hi - T);
+      if (every || in)
+      {
+        want.push_back(i);
+      }
+    }
+    std::vector<std::size_t> g(got.begin(), got.end());
+    std::sort(g.begin(), g.end());
+    sets++;
+    same += (g == want);
+  }
+  CHECK(same == sets);
+  std::vector<double> q{1.0, std::nan(""), 3.0};
+  identv2::PointWindows pw(q);
+  CHECK(pw.Of(0.5, 1.5, 10.0, false).size() == 3);
+  CHECK(identv2::PointWindows(std::vector<double>{}).Of(0.0, 1.0, 10.0, true).empty());
 }
