@@ -105,11 +105,13 @@ def tiers(problems, n=None):
     return t
 
 
-def write_store(root, entries, t_R=0.02, entry_version=1):
+def write_store(root, entries, t_R=0.02, entry_version=1, rule_version=P3.RULE_VERSION):
     """A synthetic store: process-library.json (the page's I3: the fields read_store reads)
     and per entry (P, rank, state, served[, recipe version]) an entry.json holding its
     'problem' record and, NOT-BUILT, its not_built cause (MESH-GATE); ENTRY_VERSION 1: no
-    entry_version field (the entries before page 7e); 2: the field, the box, the one count."""
+    entry_version field (the entries before page 7e); 2: the field, the box, the one count.
+    The index's RuleVersion is rule_version, the builders' constant by default (RV-R4);
+    None writes no RuleVersion field."""
     rows = []
     for P, rank, state, served, *recipe in entries:
         key = P3.key_digest(P)
@@ -142,6 +144,8 @@ def write_store(root, entries, t_R=0.02, entry_version=1):
         Entries3D=rows,
         Sections=[],
     )
+    if rule_version is not None:
+        index["RuleVersion"] = rule_version
     path = os.path.join(root, "process-library.json")
     with open(path, "w") as f:
         json.dump(index, f, sort_keys=True, indent=1)

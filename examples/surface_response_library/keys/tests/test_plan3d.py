@@ -197,6 +197,32 @@ class TestRuleM(unittest.TestCase):
         self.assertEqual(reading_of(res, 1)[0], res["reps"][1]["key"])
 
 
+class TestStoreRuleVersion(unittest.TestCase):  # RV-R4: the review's MAJOR-1
+    """A store index whose RuleVersion is not the builders' constant, or has none, seeds
+    nothing: read_store refuses it RULE-VERSION before any seed is read."""
+
+    def test_an_index_of_the_old_rule_version_or_of_none_is_refused_before_any_seed(self):
+        s, m = moved(7, 0.0), moved(1, 0.019, weight=1)  # m: within t of the built s
+        for version in ("10a", None):  # the rules before round 19i; no field
+            with self.subTest(version), tempfile.TemporaryDirectory() as d:
+                idx = SY.write_store(d, [(s, 0, "BUILT", True)], rule_version=version)
+                with mock.patch.object(P3, "_entry", side_effect=AssertionError("a seed read")):
+                    with self.assertRaises(P3.PreflightRefused) as c:
+                        plan_of([m], store=idx)
+                self.assertEqual(c.exception.code, "RULE-VERSION")
+                self.assertIn("RuleVersion %r" % (version,), str(c.exception))
+
+    def test_an_index_of_the_builders_rule_version_seeds(self):
+        s, m = moved(7, 0.0), moved(1, 0.019, weight=1)
+        with tempfile.TemporaryDirectory() as d:
+            idx = SY.write_store(d, [(s, 0, "BUILT", True)])
+            with open(idx) as f:
+                self.assertEqual(json.load(f)["RuleVersion"], DE.RULE_VERSION)
+            pre, res = plan_of([m], store=idx)
+        self.assertEqual(reading_of(res, 1)[0], P3.key_digest(s))  # served by the seed
+        self.assertEqual([r for r in res["reps"] if not r["seed"]], [])
+
+
 class TestStoredKeyMetAgain(unittest.TestCase):  # P6-R63 (1), MINOR-3
     def plan_with_not_built(self, recipe):
         s_not = moved(8, 0.0)  # a stored NOT-BUILT model of recipe SY.RECIPE, rank 0
