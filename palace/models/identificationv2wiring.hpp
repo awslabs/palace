@@ -48,7 +48,10 @@ LibraryProcess ProcessOfStoreIndex(const nlohmann::json &index, double length_sc
 
 // WHY AN OWNER OF TIER 2, 3 OR 5 IS NOT HANDED, or a tier-4 owner (P6-R102 G1, G2): a2's
 // causes the lookup has no reason for (the owner stays RAW, counted), and CONTENT (tier 4:
-// no lookup reason yet; owed to the lookup's next lane).
+// no lookup reason yet; owed to the lookup's next lane). Ruling P6-R118: OFF-LAYER (a2's:
+// the cut's z is no layer's); NO-CUT (a tier-2 or tier-3 owner the split stage formed no
+// cut for: its own words, OFF-PLANE and METAL-SIDE-UNDECIDED by P5-R41, are in its line);
+// OTHER (a fate of a2 this map does not name: never handed, never another word's count).
 enum class NotHanded : std::uint8_t
 {
   kStationCheck = 0,
@@ -56,9 +59,12 @@ enum class NotHanded : std::uint8_t
   kDegenerateS = 2,
   kDomain = 3,
   kNoSubCluster = 4,
-  kContent = 5
+  kContent = 5,
+  kOffLayer = 6,
+  kNoCut = 7,
+  kOther = 8
 };
-inline constexpr std::size_t kNotHandedCount = 6;
+inline constexpr std::size_t kNotHandedCount = 9;
 std::string_view NotHandedWord(NotHanded cause);
 
 // THE 3D OWNERS HANDED (P6-R102 G1, G3): the owner list's rows of tiers 2, 3 and 5 in row

@@ -166,7 +166,7 @@ namespace
 {
 
 // The own or facing layer of a cut: the layer whose least z is z (P5 hands that z); -1
-// none (z NaN).
+// none (z NaN) or no layer's z (a film off the z planes: the caller counts it, P6-R118).
 std::int32_t LayerAt(const std::vector<double> &layer_z, double z)
 {
   for (std::size_t l = 0; l < layer_z.size(); l++)
@@ -175,10 +175,6 @@ std::int32_t LayerAt(const std::vector<double> &layer_z, double z)
     {
       return static_cast<std::int32_t>(l);
     }
-  }
-  if (!std::isnan(z))
-  {
-    throw std::logic_error("the preflight: a cut's z is no layer's");
   }
   return -1;
 }
@@ -426,12 +422,23 @@ void RunPreflightStage(const PreflightStageInput &in, PreflightStageResult &out)
     }
     const std::int32_t own = LayerAt(sp.layer_z, cp.z0),
                        facing = LayerAt(sp.layer_z, cp.zf);
+    // OFF-LAYER (rulings P5-R41, P6-R118): the cut's own or facing z is no layer's; an
+    // owner without a problem, counted, never a stop (a STATION-CHECK owner counts as such
+    // first).
+    const bool off_layer = own < 0 || (facing < 0 && !std::isnan(cp.zf));
+    if (off_layer && !(flags & split::kOwnerStationCheck))
+    {
+      out.counts.off_layer++;
+      out.owner_fate.at(cp.owner) = kFateOffLayer;
+      continue;
+    }
     pin.profile = *in.profile;
-    pin.own = &sheets.at(own);
+    pin.own = off_layer ? nullptr : &sheets.at(own);
     pin.facing = (facing >= 0) ? &sheets.at(facing) : nullptr;
     pin.R = in.R;
     pin.R_um = in.R_um;
-    const std::vector<SheetFace> f = FacesInCut(cp, own, faces, c, metal, r_cut);
+    const std::vector<SheetFace> f =
+        off_layer ? std::vector<SheetFace>() : FacesInCut(cp, own, faces, c, metal, r_cut);
     PreflightProblem p;
     SheetSideRead side;
     const OwnerOutcome outcome = FormOwnerProblem(cp, flags, pin, f, in.permittivity,
@@ -720,14 +727,17 @@ std::string PreflightStageLine(const PreflightStageResult &r, const std::string 
       "windows; owners RAW: STATION-CHECK {:d} (OPEN-FACE {:d}), OWN-COUNT {:d}, LOOP-KIND "
       "{:d}, S-DEGENERATE {:d}, DOMAIN {:d}, SHEET-SIDE {:d}; corner cuts of no owner "
       "{:d}, "
-      "NO-SUB-CLUSTER {:d}; faces inside the cuts: {:d} of two volumes read, {:d} of one "
-      "skipped; cracks joined (two copies of one volume each) {:d}; whole-sheet sides: {}; "
-      "layers with both local sides {:d} (such a layer is "
+      "NO-SUB-CLUSTER {:d}, OFF-LAYER {:d}; faces inside the cuts: {:d} of two volumes "
+      "read, "
+      "{:d} of one skipped; cracks joined (two copies of one volume each) {:d}; "
+      "whole-sheet "
+      "sides: {}; layers with both local sides {:d} (such a layer is "
       "two sheets of preflight.json); written: {}; {:.3f} s\n",
       r.refusal.empty() ? "formed" : "REFUSED " + r.refusal, r.counts.formed[0],
       r.counts.formed[1], o[1], r.counts.owners.open_face, o[2], o[3], o[4], o[5], o[6],
-      r.counts.no_owner, r.counts.no_subcluster, r.counts.faces_two, r.counts.faces_one,
-      r.counts.cracks_joined, sides, r.counts.layers_two_sides, written, r.seconds);
+      r.counts.no_owner, r.counts.no_subcluster, r.counts.off_layer, r.counts.faces_two,
+      r.counts.faces_one, r.counts.cracks_joined, sides, r.counts.layers_two_sides, written,
+      r.seconds);
 }
 
 std::string PreflightStageOnRoot(const PreflightSeam &seam, const PreflightStageInput &in,

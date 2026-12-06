@@ -215,7 +215,14 @@ TEST_CASE(
   CHECK(h.owners[2].tier == split::kTierRawTruncCond);
   CHECK_NOTHROW(CheckLedger(h, p.split.owners.list.tier));
   // Each RAW fate of a row is counted under its own word, and under no other (review
-  // MINOR-4).
+  // MINOR-4); a fate the map does not name is OTHER; a tier-3 row the split stage formed no
+  // cut for is NO-CUT (ruling P6-R118). Row 2 (or 3, its cut removed); row 4 is CONTENT.
+  const auto drop_cut = [](Planted q)
+  {
+    q.split.problems.erase(q.split.problems.begin() + 1);  // row 3's
+    q.preflight.owner_fate[3] = kFateNoProblem;
+    return q;
+  };
   for (const auto &[fate, word] :
        {std::pair{static_cast<std::int8_t>(OwnerOutcome::kStationCheck),
                   NotHanded::kStationCheck},
@@ -223,16 +230,28 @@ TEST_CASE(
         std::pair{static_cast<std::int8_t>(OwnerOutcome::kDegenerateS),
                   NotHanded::kDegenerateS},
         std::pair{static_cast<std::int8_t>(OwnerOutcome::kDomain), NotHanded::kDomain},
-        std::pair{kFateNoSubCluster, NotHanded::kNoSubCluster}})
+        std::pair{kFateNoSubCluster, NotHanded::kNoSubCluster},
+        std::pair{kFateOffLayer, NotHanded::kOffLayer},
+        std::pair{std::int8_t{42}, NotHanded::kOther},
+        std::pair{kFateNoProblem, NotHanded::kNoCut}})
   {
-    Planted q = p;
-    q.preflight.owner_fate[2] = fate;
+    INFO("word " << NotHandedWord(word));
+    Planted q = word == NotHanded::kNoCut ? drop_cut(p) : p;
+    q.preflight.owner_fate[word == NotHanded::kNoCut ? 3 : 2] = fate;
     const HandedOwners g =
         HandedOwnersOf(q.split_input, q.split, q.preflight, q.claims, q.chains);
-    for (std::size_t c = 0; c < static_cast<std::size_t>(NotHanded::kContent); c++)
+    for (std::size_t c = 0; c < kNotHandedCount; c++)
     {
-      CHECK(g.not_handed[c] == (c == static_cast<std::size_t>(word) ? 1 : 0));
+      const auto expect = (c == static_cast<std::size_t>(word))                  ? 1
+                          : (c == static_cast<std::size_t>(NotHanded::kContent)) ? 1
+                          : (c == static_cast<std::size_t>(NotHanded::kStationCheck) &&
+                             word == NotHanded::kNoCut)
+                              ? 1
+                              : 0;
+      CHECK(g.not_handed[c] == expect);
     }
+    CHECK(g.owners.size() == (word == NotHanded::kNoCut ? 2u : 3u));  // rows 1, (3), 5
+    CHECK_NOTHROW(CheckLedger(g, q.split.owners.list.tier));
   }
   // The ledger refuses a row order broken or a count that does not close.
   HandedOwners bad = h;

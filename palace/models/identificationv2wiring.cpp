@@ -162,7 +162,8 @@ std::string_view NotHandedWord(NotHanded cause)
 {
   static constexpr std::array<std::string_view, kNotHandedCount> words = {
       "STATION-CHECK", "LOOP-KIND",      "S-DEGENERATE",
-      "DOMAIN",        "NO-SUB-CLUSTER", "CONTENT (no lookup reason yet)"};
+      "DOMAIN",        "NO-SUB-CLUSTER", "CONTENT (no lookup reason yet)",
+      "OFF-LAYER",     "NO-CUT",         "OTHER"};
   return words.at(static_cast<std::size_t>(cause));
 }
 
@@ -227,17 +228,34 @@ HandedOwners HandedOwnersOf(const SplitStageInput &split_input,
     }
     h.rows++;
     const std::int8_t fate = preflight.owner_fate[row];
-    const std::array<std::pair<std::int8_t, NotHanded>, 5> raw = {
+    const std::array<std::pair<std::int8_t, NotHanded>, 6> raw = {
         {{static_cast<std::int8_t>(OwnerOutcome::kStationCheck), NotHanded::kStationCheck},
          {static_cast<std::int8_t>(OwnerOutcome::kLoopKind), NotHanded::kLoopKind},
          {static_cast<std::int8_t>(OwnerOutcome::kDegenerateS), NotHanded::kDegenerateS},
          {static_cast<std::int8_t>(OwnerOutcome::kDomain), NotHanded::kDomain},
-         {kFateNoSubCluster, NotHanded::kNoSubCluster}}};
+         {kFateNoSubCluster, NotHanded::kNoSubCluster},
+         {kFateOffLayer, NotHanded::kOffLayer}}};
     const auto r = std::find_if(raw.begin(), raw.end(),
                                 [fate](const auto &x) { return x.first == fate; });
     if (r != raw.end())
     {
       h.not_handed[static_cast<std::size_t>(r->second)]++;
+      continue;
+    }
+    // Handed: a formed problem, OWN-COUNT or SHEET-SIDE (their reasons are the lookup's), a
+    // tier-5 row; a tier-2 or tier-3 row with no cut is NO-CUT; any other fate is OTHER.
+    const bool cut_tier = tier != split::kTierRawTruncCond;
+    if (cut_tier && cut_of[row] == nullptr)
+    {
+      h.not_handed[static_cast<std::size_t>(NotHanded::kNoCut)]++;
+      continue;
+    }
+    if (cut_tier && fate != static_cast<std::int8_t>(OwnerOutcome::kFormed) &&
+        fate != static_cast<std::int8_t>(OwnerOutcome::kOwnCount) &&
+        fate != static_cast<std::int8_t>(OwnerOutcome::kSheetSide) &&
+        fate != kFateNoProblem)
+    {
+      h.not_handed[static_cast<std::size_t>(NotHanded::kOther)]++;
       continue;
     }
     LookupOwner3D o;
@@ -551,11 +569,12 @@ std::string WiringLine(const HandedOwners &handed, const HandedStations &station
       "IDENTIFICATION v2: the wiring (package P6): owners of tiers 2, 3 and 5 {:d}: handed "
       "{:d} (formed {:d}, TRUNC-COND {:d}, OWN-COUNT {:d}, SHEET-SIDE {:d}), not handed "
       "(RAW) STATION-CHECK {:d}, LOOP-KIND {:d}, S-DEGENERATE {:d}, DOMAIN {:d}, "
-      "NO-SUB-CLUSTER {:d}; tier 4: {} {:d}; stations {:d}: handed {:d}, not handed (RAW) "
+      "NO-SUB-CLUSTER {:d}, OFF-LAYER {:d}, NO-CUT {:d}, OTHER {:d}; tier 4: {} {:d}; "
+      "stations {:d}: handed {:d}, not handed (RAW) "
       "{} (OPEN-FACE within STATION-CHECK {:d}; {:.3f} s); the lookup: {}; written: {:d} "
       "files of the hand-over's dump; nothing applied; {:.3f} s\n{}",
       handed.rows, handed.owners.size(), handed.formed, handed.trunc_cond, handed.own_count,
-      handed.sheet_side, nh[0], nh[1], nh[2], nh[3], nh[4],
+      handed.sheet_side, nh[0], nh[1], nh[2], nh[3], nh[4], nh[6], nh[7], nh[8],
       NotHandedWord(NotHanded::kContent), nh[5], stations.rows,
       stations.stations.problems.size(), raw.empty() ? "none" : raw, stations.open_face,
       stations.seconds, handover.summary, files, seconds,

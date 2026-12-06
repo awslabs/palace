@@ -665,7 +665,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     staying in the cut's stretch: ruling P6-R117) and
     writes `<Output>/identification-v2-preflight/` (`preflight.json`, `problems3d.npz`,
     `owners.npz`, in the form `keys/problem3d.py` reads) and a station record beside the
-    station file; owners left raw are counted by cause in one line. A PreflightOnly run
+    station file; owners left raw are counted by cause in one line (a cut whose z is no
+    layer's, a film off the z planes, is one such cause, OFF-LAYER, never a stop: ruling
+    P6-R118). A PreflightOnly run
     with no profile in micrometres in the library index, or whose files exceed the form,
     stops by name; any other run prints the line. Nothing is served or applied. On a mesh
     cracked along its metal (`Model.CrackInternalBoundaryElements`) a sheet's side is read
@@ -697,7 +699,8 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     the index's fields, before the identification, a PreflightOnly run included (ruling
     P6-R113). The answers and their owner rows are on every rank after the hand-over; a
     stop of the preflight or the wiring is told after package P4's stage, which it no
-    longer skips.
+    longer skips. An owner the split stage formed no cut for is raw (NO-CUT), and a cause
+    the wiring does not name is counted as OTHER, never under another cause (P6-R118).
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the

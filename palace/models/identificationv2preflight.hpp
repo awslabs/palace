@@ -118,13 +118,15 @@ OwnedPolylinesUm(const split::OwnerList &list, std::size_t row,
 
 // What the stage counts (its line): a1's OwnerCounts (by OwnerOutcome, OPEN-FACE beside);
 // the corner problems of no owner (a P3 member without a T2 row) and of no sub-cluster;
-// the faces inside the cuts by their volumes (two read, one skipped); the problems formed
-// (corners, windows); the layers that appear with both sides (one layer, two entries of
-// preflight.json's sheets, ruling P6-R96 Q2).
+// the owners whose cut's z is no layer's (OFF-LAYER: a film off the z planes, rulings
+// P5-R41, P6-R118; counted after STATION-CHECK and NO-SUB-CLUSTER, before ProblemOf's
+// causes); the faces inside the cuts by their volumes (two read, one skipped); the problems
+// formed (corners, windows); the layers that appear with both sides (one layer, two entries
+// of preflight.json's sheets, ruling P6-R96 Q2).
 struct PreflightCounts
 {
   OwnerCounts owners;
-  std::int64_t no_owner = 0, no_subcluster = 0, faces_two = 0, faces_one = 0,
+  std::int64_t no_owner = 0, no_subcluster = 0, off_layer = 0, faces_two = 0, faces_one = 0,
                cracks_joined = 0;
   std::array<std::int64_t, 2> formed{};
   std::int64_t layers_two_sides = 0;
@@ -152,8 +154,9 @@ struct PreflightStageInput
 // every face of the layer: the station record's side, a count for the 3D owners); the
 // refusal (empty, or NO-PROFILE / PROFILE-UNIT: then nothing is formed, P6-R98 (1), (2));
 // for the wiring (a4, P6-R102 G1): per owner list row its fate (kFateNoProblem: no cut
-// problem of it; else its OwnerOutcome, or kFateNoSubCluster) and per layer a1's sheet.
-inline constexpr std::int8_t kFateNoProblem = -1, kFateNoSubCluster = 7;
+// problem of it; else its OwnerOutcome, kFateNoSubCluster or kFateOffLayer) and per layer
+// a1's sheet.
+inline constexpr std::int8_t kFateNoProblem = -1, kFateNoSubCluster = 7, kFateOffLayer = 8;
 struct PreflightStageResult
 {
   std::vector<PreflightProblem> problems;

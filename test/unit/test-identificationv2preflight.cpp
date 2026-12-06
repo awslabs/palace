@@ -13,6 +13,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 #include <unistd.h>
 #include <mfem.hpp>
@@ -20,10 +21,12 @@
 #include <nlohmann/json.hpp>
 #include "fixtures.hpp"
 #include "models/identificationv2.hpp"
+#include "models/identificationv2devicestage.hpp"
 #include "models/identificationv2geometry.hpp"
 #include "models/identificationv2keys.hpp"
 #include "models/identificationv2preflight.hpp"
 #include "models/identificationv2split.hpp"
+#include "models/identificationv2splitstage.hpp"
 #include "models/identificationv2statement.hpp"
 #include "models/identificationv2wiring.hpp"
 #include "utils/communication.hpp"
@@ -683,4 +686,53 @@ TEST_CASE_METHOD(
   CHECK(BytesIn(pass3 / "identification-v2-preflight" / "owners.npz") != owners);
   CHECK(BytesIn(first / "owners.npz") == owners);
   CHECK(std::filesystem::is_regular_file(pass2 / "station-record" / "header.json"));
+}
+
+TEST_CASE(
+    "IdentificationV2 preflight A CUT OFF THE LAYERS: a cut whose own or facing z is no "
+    "layer's is an owner without a problem, counted OFF-LAYER, never a stop; a "
+    "STATION-CHECK owner counts as such first (rulings P5-R41, P6-R118)",
+    "[identificationv2][Serial]")
+{
+  EdgeClassification classification;
+  SplitStageInput sp;
+  sp.classification = &classification;
+  sp.layer_z = {0.0, 1.0};
+  SplitStageResult sr;
+  sr.owners.list.tier = {split::kTierWindow, split::kTierWindow, split::kTierWindow};
+  sr.owners.list.flags = {0, 0, split::kOwnerStationCheck};
+  // Row 0 its own z between the layers; row 1 its facing z; row 2 off too, STATION-CHECK.
+  for (const auto &[z0, zf] : {std::pair{0.5, std::numeric_limits<double>::quiet_NaN()},
+                               std::pair{0.0, 0.25}, std::pair{0.75, 1.0}})
+  {
+    split::CutProblem cp;
+    cp.owner = static_cast<std::int64_t>(sr.problems.size());
+    cp.z0 = z0;
+    cp.zf = zf;
+    sr.problems.push_back(cp);
+  }
+  StatementStageResult statement;
+  DeviceStageResult device;
+  BoundaryTriangles gathered;
+  PreflightStageInput in;
+  in.split = &sp;
+  in.result = &sr;
+  in.statement = &statement;
+  in.device = &device;
+  in.gathered = &gathered;
+  in.permittivity = [](int) { return std::array<double, 3>{1.0, 1.0, 1.0}; };
+  in.profile = std::array<double, 5>{0.2, 0.05, 90.0, 0.0, 0.0};
+  in.length_unit = "um";
+  in.R = 1.0;
+  in.R_um = 1.9;
+  PreflightStageResult r;
+  REQUIRE_NOTHROW(RunPreflightStage(in, r));
+  CHECK(r.problems.empty());
+  CHECK(r.counts.off_layer == 2);
+  CHECK(r.counts.owners.outcome[static_cast<std::size_t>(OwnerOutcome::kStationCheck)] ==
+        1);
+  CHECK(r.owner_fate ==
+        std::vector<std::int8_t>{kFateOffLayer, kFateOffLayer,
+                                 static_cast<std::int8_t>(OwnerOutcome::kStationCheck)});
+  CHECK(PreflightStageLine(r, "nothing").find("OFF-LAYER 2") != std::string::npos);
 }
