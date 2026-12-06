@@ -173,6 +173,28 @@ class TestPreflightForm(unittest.TestCase):
         bare["owned"] = []
         self.refused("OWNED", problems=[bare])
 
+    def test_an_owned_row_has_one_form_its_role_code_1_signature(self):  # P10BC-R166, P6-R121
+        """THE PRODUCT'S FORM (a corner's run: Group 1, Conductor 1, Slot 0, Role 1, R, X0, Y0, z0, X1, Y1, z0; um) is
+        read and kept in the problem file as four ints; a row of role 0 (Boundary), group 2, slot 1, or a conductor below
+        1 or not whole is refused ROWS with the row."""
+        self.assertEqual(P3.OWNED_ROLE_CODES, {1: "Signature", 0: "Boundary"})
+        self.assertEqual(P3.OWNED_ROLE_CODES[P3.OWNED_ROW_ROLE], "Signature")
+        good = [1, 1, 0, 1, 1.9, 0.5, 0.0, 0.0, 1.0, 0.0, 0.0]
+        for k, v in ((3, 0), (0, 2), (2, 1), (1, 0), (1, 1.5)):
+            with self.subTest(field=k, value=v):
+                p = SY.place(PS.plain3d(), 0)
+                p["rows"] = [good, good[:k] + [v] + good[k + 1 :]]
+                self.refused("ROWS", problems=[p])
+        p = SY.place(PS.plain3d(), 0)
+        p["rows"] = [good, good[:5] + [1.0, 0.0, 0.0, 1.5, 0.0, 0.0]]
+        self.write(problems=[p])
+        got = P3.read_preflight(self.d)
+        (Q,) = got["problems"]
+        self.assertEqual(Q["rows"][0], [float(v) for v in good])
+        owned = P3.problem_file(Q, got["meta"], [])["owned"]
+        self.assertEqual([r[:4] for r in owned], [[1, 1, 0, 1]] * 2)
+        self.assertTrue(all(type(v) is int for r in owned for v in r[:4]))
+
     def test_refusals_of_the_meta(self):
         self.refused("FIELD", meta=dict(SY.meta(), extra=1))
         self.refused("VERSION", meta=SY.meta(preflight_version=2))

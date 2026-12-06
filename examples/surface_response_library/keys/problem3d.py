@@ -112,6 +112,14 @@ EXTRA3D = {
     "c_off": (np.int64, (), "n+1"),
     "c_rows": (np.float64, (11,), "c_off"),
 }
+# THE OWNED ROW (c_rows, 11 numbers: Group, Conductor, Slot, Role, Radius, X0, Y0, Z0, X1, Y1,
+# Z1; um, the device frame) and ITS ROLE CODE (rulings P6-R121, P10BC-R166): the ownership files
+# and their readers name the role by a WORD, this float form by a number: 1 = Signature,
+# 0 = Boundary. The product states Signature rows of group 1, conductor 1, slot 0 only (a
+# corner's run; a window none); read_preflight refuses any other (ROWS); the problem file keeps
+# the first four as ints.
+OWNED_ROLE_CODES = {1: "Signature", 0: "Boundary"}
+OWNED_ROW_GROUP, OWNED_ROW_SLOT, OWNED_ROW_ROLE = 1, 0, 1  # the one form (Role 1 = Signature)
 PACK3D_CSR = (
     ("p_piece_off", "k_lab"),
     ("p_own_off", "p_own"),
@@ -242,6 +250,15 @@ def _form(P, z, p, meta, o, fam, sheet):
             raise PreflightRefused("FRAME", "owner %d: a reading's frame" % o)
     if not np.all(np.isfinite(z["c_rows"][z["c_off"][p] : z["c_off"][p + 1]])):
         raise PreflightRefused("ROWS", "owner %d: c_rows not finite" % o)
+    for r in z["c_rows"][z["c_off"][p] : z["c_off"][p + 1]]:  # P10BC-R166: an owned row's form
+        g, c, s, role = (float(v) for v in r[:4])
+        form = (OWNED_ROW_GROUP, OWNED_ROW_SLOT, OWNED_ROW_ROLE)
+        if (g, s, role) != form or c < 1 or c != int(c):
+            raise PreflightRefused(
+                "ROWS",
+                "owner %d: owned row %s is not Group %d, Conductor >= 1, Slot %d, Role %d (%s)"
+                % ((o, [float(v) for v in r]) + form + (OWNED_ROLE_CODES[OWNED_ROW_ROLE],)),
+            )
     owned = _polylines(z["o_off"], z["o_node_off"], z["o_nodes"], p)
     if not owned or any(len(s) < 2 or not np.all(np.isfinite(s)) for s in owned):
         raise PreflightRefused("OWNED", "owner %d: no owned stretch" % o)
