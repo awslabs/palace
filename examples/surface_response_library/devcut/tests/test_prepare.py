@@ -72,7 +72,9 @@ def fake_drive(mdir, tag, P, out=None, count_check=False):
     return rec
 
 
-class Prepare(unittest.TestCase):
+class PlanFixture(unittest.TestCase):
+    """the synthetic plan of N models, its samples, and one prepare a call (the cut and the build stubbed)."""
+
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
         self.D = plan_dir(os.path.join(self.tmp, "plan"), ["corner-compound"] * N)
@@ -108,6 +110,8 @@ class Prepare(unittest.TestCase):
         with open(os.path.join(M, name)) as f:
             return [x.rstrip("\n").split("\t") for x in f]
 
+
+class Prepare(PlanFixture):
     def test_prepared_rows_depend_on_the_plan_and_the_rank_alone_two_orders_byte_for_byte(self):
         ks, got = (self.plain[0], self.sampled[1]), []
         for order in (ks, ks[::-1]):
@@ -213,3 +217,32 @@ class ClosedLists(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OwnRunThroughPrepare(PlanFixture):
+    """P10BC-R159 (b) through prepare: a corner row whose own stretch is the middle third of S (its problem's owned rows; the
+    cut's frame the identity here): slot 0 of M/lib/ownership.csv is exactly the run, the arms in the other slot, the keyed
+    legs name slot 0, the rows follow; an owned end off S is a refused input (OWNED-S), never NOT-BUILT."""
+    RUN = [((0.0, 10.0 / 3.0), (0.0, 0.0)), ((0.0, 0.0), (10.0 / 3.0, 0.0))]
+
+    def own(self, rank, run):
+        r = next(x for x in samples.plan_rows(self.D) if x["rank"] == rank)
+        rows = [[g, 1, 0, "Signature", 1.9, a[0], a[1], 0.0, b[0], b[1], 0.0] for g in (1, 2, 3) for a, b in run]
+        se.dump(os.path.join(self.D, r["problem"]), dict(entry_load(os.path.join(self.D, r["problem"])), owned=rows))
+
+    def test_the_own_slot_is_the_run_through_prepare_and_an_end_off_s_is_refused(self):
+        k = self.plain[0]
+        self.own(k, self.RUN)
+        rc, out, M = self.run_prepare(k)
+        self.assertEqual(rc, 0, out[-3:])
+        with open(os.path.join(M, "lib", "ownership.csv")) as f:
+            rows = [x.strip().split(",") for x in f][1:]
+        own = sorted({tuple(round(float(v), 6) for v in (x[5], x[6], x[8], x[9])) for x in rows if x[2] == "0"})
+        self.assertEqual(own, [(0.0, 0.0, round(10.0 / 3.0, 6), 0.0), (0.0, round(10.0 / 3.0, 6), 0.0, 0.0)])
+        self.assertTrue(any(x[2] == "1" and float(x[5]) == 0.0 and float(x[8]) == 0.0 and
+                            min(float(x[6]), float(x[9])) >= 10.0 / 3.0 - 1e-5 for x in rows))   # the arm: the other slot
+        cfg = entry_load(os.path.join(M, "lib", "thick-r", "config.json"))
+        self.assertEqual(cfg["Solver"]["Electrostatic"]["CellMatrix"]["OwnedSlots"], [0])
+        self.own(self.plain[1], [((0.0, 10.0 / 3.0), (0.0, 0.0)), ((0.0, 0.0), (3.0, -0.5))])
+        rc, out, _ = self.run_prepare(self.plain[1])
+        self.assertEqual((rc, out[-1].split()[:2], out[-1].split()[3].rstrip(":")), (2, ["PREPARE", "REFUSED"], "OWNED-S"))
