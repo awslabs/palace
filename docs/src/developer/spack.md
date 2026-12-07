@@ -290,16 +290,14 @@ spack info local.mfem | head -n 4
 
 #### Dependency Versions
 
-The Spack build of `palace@develop` builds the dependency versions of the
-superbuild, in `cmake/ExternalGitTags.cmake`. The recipe requires some of them:
-the versions of hypre, MFEM, LIBXSMM, STRUMPACK, and SuperLU_DIST, to which its
-patches apply, and the versions that Spack would not choose (libCEED,
-json-schema-validator, fmt, PETSc, and SLEPc; the local repository adds the
-versions of libCEED and json-schema-validator that `spack-packages` lacks). The
-other versions come from the `spack-packages` commit that CI pins. After they
-concretize, the Spack CI jobs check that every dependency has the version of the
-superbuild, so a change of the pin or of a tag of the superbuild has to update
-the other side as well. To check an environment locally:
+The Spack CI jobs build the dependency versions of the superbuild, in
+`cmake/ExternalGitTags.cmake`, without requiring them in the recipe: they come
+from the `spack-packages` commit that CI pins, and from the patches in
+`spack_repo/patches`, which add the versions that `spack-packages` lacks. After
+they concretize, the jobs check that every dependency has the version of the
+superbuild (`scripts/check-spack-versions` lists the differences that it
+allows), so a change of the pin or of a tag of the superbuild has to update the
+other side as well. To check an environment locally:
 
 ```sh
 spack -e . concretize -f --test root
