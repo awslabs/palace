@@ -262,6 +262,17 @@ CellClassTable CellClassTableOf(const HandOver &handover, const HandedStations &
     }
     t.run_raw_off.push_back(static_cast<std::int64_t>(t.run_raw.size() / 2));
   }
+  // Per run its sub-intervals' ends (W4d; ServedRun's ends times its span).
+  t.run_end_off.push_back(0);
+  for (std::size_t r = 0; r < nr; r++)
+  {
+    const double span = handover.runs[r].s_hi - handover.runs[r].s_lo;
+    for (std::size_t i = 0; raw_of[r] && i < raw_of[r]->ends.size(); i++)
+    {
+      t.run_end.push_back(raw_of[r]->ends[i] * span);  // a share 1 gives the span itself
+    }
+    t.run_end_off.push_back(static_cast<std::int64_t>(t.run_end.size()));
+  }
   return t;
 }
 
@@ -278,6 +289,8 @@ void BroadcastCellClassTable(MPI_Comm comm, CellClassTable &table)
   BroadcastArray(table.run_served, comm);
   BroadcastArray(table.run_raw_off, comm);
   BroadcastArray(table.run_raw, comm);
+  BroadcastArray(table.run_end_off, comm);
+  BroadcastArray(table.run_end, comm);
   std::string words;  // the runs' words, each ended by a newline (no word holds one)
   for (std::size_t r = 0; Mpi::Root(comm) && r < table.run_word.size(); r++)
   {
@@ -410,6 +423,7 @@ SampleKey CellClassifier::Key(std::int32_t label, const Point3 &x) const
     const bool wedge = owners::WedgeFoot(foot);
     key.run = (wedge || it == home_runs.end()) ? -1 : RunHolding(it->second, foot);
     key.clipped = key.run >= 0 && InRawInterval(key.run, foot);
+    key.run_unit = (key.run >= 0) ? RunUnit(key.run, foot) : -1;
     key.fixed = wedge ? owners::kPartWedge : kClassNoRun;
     return key;
   }
@@ -424,23 +438,38 @@ SampleKey CellClassifier::Key(std::int32_t label, const Point3 &x) const
   const std::int64_t cover = table.owner_cover[h];
   key.in_cover = cover >= 0 &&
                  FootInCover(table.covers[static_cast<std::size_t>(cover)], foot.x, to_um);
+  if (key.in_cover && !table.covers[static_cast<std::size_t>(cover)].spans.empty())
+  {
+    key.slot_unit =
+        FootSubSlot(table.covers[static_cast<std::size_t>(cover)], foot.x, to_um);
+    if (key.slot_unit < 0)
+    {
+      throw std::logic_error("IDENTIFICATION v2 the cells' classifier: a foot IN a cover "
+                             "that no sub-slot's span holds");
+    }
+  }
   key.wedge = owners::WedgeFoot(foot);
   const auto b = static_cast<std::size_t>(handover.owner_runs_off[h]),
              e = static_cast<std::size_t>(handover.owner_runs_off[h + 1]);
   key.run = RunHolding(std::span(handover.owner_runs).subspan(b, e - b), foot);
   key.clipped = key.run >= 0 && InRawInterval(key.run, foot);
+  key.run_unit = (key.run >= 0) ? RunUnit(key.run, foot) : -1;
   return key;
+}
+
+double CellClassifier::RunOffset(std::int64_t r, const owners::Foot &foot) const
+{
+  const StationRun &run = handover.runs[static_cast<std::size_t>(r)];
+  const owners::KeptChain &chain = geometry.g.chains[static_cast<std::size_t>(foot.chain)];
+  return chain.closed ? owners::NonNegativeRemainder(foot.s - run.s_lo, chain.length)
+                      : foot.s - run.s_lo;
 }
 
 bool CellClassifier::InRawInterval(std::int64_t r, const owners::Foot &foot) const
 {
   const auto ru = static_cast<std::size_t>(r);
   const StationRun &run = handover.runs[ru];
-  const owners::KeptChain &chain = geometry.g.chains[static_cast<std::size_t>(foot.chain)];
-  const double span = run.s_hi - run.s_lo,
-               d = chain.closed
-                       ? owners::NonNegativeRemainder(foot.s - run.s_lo, chain.length)
-                       : foot.s - run.s_lo;
+  const double span = run.s_hi - run.s_lo, d = RunOffset(r, foot);
   for (auto i = table.run_raw_off[ru]; i < table.run_raw_off[ru + 1]; i++)
   {
     const double d0 = table.run_raw[2 * std::size_t(i)],
@@ -451,6 +480,20 @@ bool CellClassifier::InRawInterval(std::int64_t r, const owners::Foot &foot) con
     }
   }
   return false;
+}
+
+std::int64_t CellClassifier::RunUnit(std::int64_t r, const owners::Foot &foot) const
+{
+  const auto ru = static_cast<std::size_t>(r);
+  const auto first = table.run_end.begin() + table.run_end_off[ru],
+             last = table.run_end.begin() + table.run_end_off[ru + 1];
+  const double d = RunOffset(r, foot);
+  if (last - first < 2 || d < *first || d > *(last - 1))
+  {
+    return -1;
+  }
+  const auto above = std::upper_bound(first, last, d);  // the first end beyond d
+  return (above == last) ? (last - first) - 2 : (above - first) - 1;  // the last closed
 }
 
 std::int32_t CellClassifier::RunClass(std::int64_t r, bool clipped, std::size_t f) const
@@ -484,6 +527,27 @@ std::int32_t CellClassifier::Class(const SampleKey &key, std::size_t f) const
                      : (key.run >= 0 ? RunClass(key.run, key.clipped, f) : kClassNoRun);
   }
   return static_cast<std::int32_t>(k >= 0 ? k : kClassOwnerWord - key.owner);
+}
+
+std::int64_t CellClassifier::Unit(const SampleKey &key, std::size_t f) const
+{
+  const std::int32_t c = Class(key, f);
+  if (c < 0)
+  {
+    return -1;
+  }
+  if (key.owner >= 0)
+  {
+    const std::size_t at = static_cast<std::size_t>(key.owner * table.parts) + f;
+    if (static_cast<ServedBy>(table.owner_record_by[at]) == ServedBy::kStoredModel)
+    {
+      return key.slot_unit;  // IN: its record (Class's rule)
+    }
+  }
+  const bool run_record =
+      key.run >= 0 &&
+      table.run_record[static_cast<std::size_t>(key.run * table.parts) + f] == c;
+  return run_record ? key.run_unit : -1;
 }
 
 std::vector<owners::CellLedger> ServingCellLedgers(MPI_Comm comm, const SurfaceCells &cells,
@@ -575,6 +639,11 @@ std::vector<owners::CellLedger> ServingCellLedgers(MPI_Comm comm, const SurfaceC
         const std::int32_t label = classify.Class(keyed[j].key, f);
         local.AddTerm(q.box, label, -1, q.weight);
         local.AddTerm(q.box, label, 0, term[j]);
+        const std::int64_t u = (q.box < n) ? classify.Unit(keyed[j].key, f) : -1;
+        if (u >= 0)  // the per-entry rows' unit (W4d)
+        {
+          local.AddTerm(q.box, label, static_cast<std::int32_t>(1 + u), term[j]);
+        }
       }
     }
     catch (const std::exception &err)

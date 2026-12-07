@@ -69,12 +69,15 @@ struct ServingSettings
 // ONE APPLIED PLACEMENT AT ONE FIELD PART: the group potentials (V_ref first; CONDUCTORS:
 // `groups.conductors`, no amplitudes and no energies at this part), the amplitudes a =
 // (alpha, beta) in the stored row order and the energies over the owned sub-slots per Type
-// (OwnedSlotEnergies's order of record). The load is not kept.
+// (OwnedSlotEnergies's order of record); per assigned sub-slot (sp.sub_slots' order) its
+// own energies (OwnedSlotEnergies on that sub-slot alone: the per-entry rows' units). The
+// load is not kept.
 struct PlacementField
 {
   GroupPotentials groups;
   std::vector<double> amplitudes;
   std::vector<TypeEnergy> energies;
+  std::vector<std::vector<TypeEnergy>> slot_energies;
 };
 
 // ONE PLACEMENT OF A RANK'S BLOCK AFTER THE SERVING: `by` kStoredModel (applied: one record
@@ -83,7 +86,9 @@ struct PlacementField
 // run's, its own runs, WR-R4) or kRaw (none passes: `word` NOT-BUILT or STAMP); the
 // passed-over candidates' words in rank, each its own refusal's; `drive`: its vertices and
 // rule points held by none (or a rule point twice); `cover`: per polyline of the taken
-// candidate's mapped stretch, AssignSubSlots' covered intervals (um; empty: none taken).
+// candidate's mapped stretch, AssignSubSlots' covered intervals (um; empty: none taken);
+// `spans` per polyline AssignSubSlots' spans (its order) and `span_unit` each span's
+// sub-slot as its index in sp.sub_slots (the per-entry rows' unit).
 struct PlacementServing
 {
   ServedBy by = ServedBy::kStoredModel;
@@ -91,7 +96,8 @@ struct PlacementServing
   std::vector<std::string> passed_over;
   std::size_t drive = 0;
   std::vector<PlacementField> fields;
-  std::vector<std::vector<std::array<double, 2>>> cover;
+  std::vector<std::vector<std::array<double, 2>>> cover, spans;
+  std::vector<std::vector<std::int64_t>> span_unit;
 };
 
 // THE TAKING OF ONE OWNER'S MODEL (contract 3.1; ruling P6-R24), not collective: its
@@ -164,11 +170,16 @@ std::vector<std::vector<double>> SectionGroupPoints(const StoredBuild &section,
 // A SERVED RECORD (contract 3): the declarations' per-owner record of one field part and,
 // for a section run's record, the run's index in HandOver::runs (-1 else): a section
 // home's run (record.owner -1) or a run of a 3D owner's own (its NOT-BUILT model or its
-// run-time fallback: record.owner that owner).
+// run-time fallback: record.owner that owner). `units`: per unit of the per-entry rows
+// (WR-R9 Q12 (A)) its served energy by Type (the order of record; a Type the unit stores
+// none of: 0): a placement's assigned sub-slots (sp.sub_slots' order), a run's
+// sub-intervals (in order; a left-out one 0); empty where the part formed none (raw,
+// CONDUCTORS, a second consumer's part): then the record is the unit.
 struct ServedRecord
 {
   OwnerRecord record;
   std::int64_t run = -1;
+  std::vector<std::array<double, kServedTypes>> units;
 };
 
 // THE RECORDS OF ONE PLACEMENT, one a field part ({f, 0}, f < parts): its cause and word;
@@ -217,7 +228,9 @@ struct ServingRunSettings
 // applied) and the clipped stations of its p + 1 set (count; weight, um). raw_intervals:
 // its sub-intervals holding a clipped station (ruling WR-R9: raw as a whole by
 // STATION-CLIPPED), ascending, each as its ends' shares of the stretch's length (the last
-// end 1); raw_length: theirs in um.
+// end 1); raw_length: theirs in um. ends: the ends of all its sub-intervals as shares of
+// the stretch's length (the first 0, the last 1; the per-entry rows' units; empty: none
+// applied).
 struct ServedRun
 {
   std::int64_t run = -1, owner = -1;
@@ -227,6 +240,7 @@ struct ServedRun
   double clipped_weight = 0.0;
   std::vector<std::array<double, 2>> raw_intervals;
   double raw_length = 0.0;
+  std::vector<double> ends;
 };
 // A RUN'S RAW SUB-INTERVALS from its application `app` at its stations `at` (ruling WR-R9):
 // those holding a clipped station, their breakpoints as shares of the length of the
@@ -234,6 +248,11 @@ struct ServedRun
 // out.raw_length. None where no station was applied.
 void RawIntervalsOf(const StretchApplication &app, const StretchStations &at,
                     const SectionStretch &s, ServedRun &out);
+// A RUN'S SUB-INTERVALS' ENDS (W4d): the breakpoints of `at` as shares of the length of the
+// stretch s as RawIntervalsOf forms them (the last 1), into out.ends; none where no station
+// was applied (RawIntervalsOf's rule).
+void SubIntervalEndsOf(const StretchApplication &app, const StretchStations &at,
+                       const SectionStretch &s, ServedRun &out);
 
 // THE SERVING OF A RUN (contract 1 S8, 3; W3d), every field part at once ({f, 0}): the
 // root's plan placements to their ranks by their work (PlacementWork, OwnerBlocks), the
@@ -263,11 +282,13 @@ using SectionConsumer = std::function<void(const SectionPass &)>;
 // covers: per owner served by its stored model (kStoredModel), on the root in owner order
 // (W4; ruling P7-R72): its placement with the taken candidate alone (taken 0: the placed
 // frame and the mapped stretch, um) and, per polyline of that stretch, PlacementServing's
-// cover (the covered intervals: a foot outside them is the owner's OWN-STRETCH).
+// cover (the covered intervals: a foot outside them is the owner's OWN-STRETCH), and its
+// spans and their units (the per-entry rows', PlacementServing's).
 struct ServedCover
 {
   ServedPlacement placement;
-  std::vector<std::vector<std::array<double, 2>>> cover;
+  std::vector<std::vector<std::array<double, 2>>> cover, spans;
+  std::vector<std::vector<std::int64_t>> span_unit;
 };
 struct ServedEnergies
 {
@@ -293,6 +314,10 @@ std::vector<ServedCover> UnpackServedCovers(std::string_view bytes);
 // (MappedStretchOf; z the mapped stretch's), then CoveredOnStretch on its polylines and
 // covered intervals: true IN (a stored cell of the served model), false OWN-STRETCH.
 bool FootInCover(const ServedCover &cover, const Point3 &x, double to_um);
+// THE FOOT'S SUB-SLOT IN A COVER (W4d): x mapped as FootInCover maps it, SpanOnStretch on
+// the cover's spans: that span's unit (its sub-slot's index in the placement's sub_slots);
+// -1 where no span holds it. std::logic_error: a span without its unit.
+std::int64_t FootSubSlot(const ServedCover &cover, const Point3 &x, double to_um);
 
 // A STATION RUN'S CAUSE AND WORD (contract 4; one definition: the plan's L2 and the cells'
 // totals read it; W4c): a section home's run (claim kind 0) served, or raw by the lookup's

@@ -836,6 +836,14 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     the cell ledgers' identities (the classes' areas against the owner cells' per entry;
     the energies against the raw one, not read where an element carries no samples). No
     run reaches it yet; every output file is unchanged.
+  - IDENTIFICATION v2, THE WIRING, the per-entry rows (lane idv2-wire, W4d; ruling WR-R9):
+    a served model's energy is kept per sub-slot and a section run's per sub-interval, each
+    surface sample is given its unit, and per field part every target entry gets its row:
+    with one unboxed entry of a Type the Type's total; with several the served energy
+    shared by the thin energy of each unit (a record without units by its own), the rows
+    that took a share of a unit lying in two entries counted with that share, the rows'
+    sum checked against the total; a boxed entry NOT-EVALUATED. No run reaches it yet;
+    every output file is unchanged.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the

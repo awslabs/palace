@@ -95,6 +95,11 @@ void ServeChunk(mfem::ParMesh &mesh, const std::vector<ServedPlacement> &block,
         pf.amplitudes = ProjectWallLoad(build.stored, build.prepared, loads.at(p).at(f),
                                         pf.groups.potential);
         pf.energies = OwnedSlotEnergies(build.stored, pf.amplitudes, chunk[p].owned_slots);
+        for (const int slot : chunk[p].owned_slots)  // the per-entry rows' units (W4d)
+        {
+          pf.slot_energies.push_back(
+              OwnedSlotEnergies(build.stored, pf.amplitudes, std::vector<int>{slot}));
+        }
       }
     }
   }
@@ -158,12 +163,19 @@ void TakeStoredModel(ServedPlacement &sp, HeldEntries &held, const fs::path &sto
   {
     const auto a = AssignSubSlots(build.stored, polyline, t_um);
     out.cover.push_back(a.covered);
+    out.spans.push_back(a.spans);
     for (const int slot : a.slots)
     {
       if (std::find(sp.sub_slots.begin(), sp.sub_slots.end(), slot) == sp.sub_slots.end())
       {
         sp.sub_slots.push_back(slot);
       }
+    }
+    auto &unit = out.span_unit.emplace_back();
+    for (const int slot : a.slots)
+    {
+      const auto at = std::find(sp.sub_slots.begin(), sp.sub_slots.end(), slot);
+      unit.push_back(static_cast<std::int64_t>(at - sp.sub_slots.begin()));
     }
     sp.uncovered += a.uncovered;
     sp.excess[0] = std::max(sp.excess[0], a.excess[0]);

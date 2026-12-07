@@ -653,6 +653,7 @@ TEST_CASE("IdentificationV2 serving RECORDS AND THE CANONICAL GATHER: one a fiel
   PlacementField served, spread;
   served.groups.spread = {1.0e-4, 3.0e-4};
   served.energies = {{"MA", 3.0 + rank}, {"SA", 1.0 + rank}, {"MS", 2.0 + rank}};
+  served.slot_energies = {{{"SA", 0.25 + rank}, {"MA", 1.0}}, {{"MS", 2.0 + rank}}};
   spread.groups.spread = {0.5};
   spread.groups.conductors = true;
   s.fields = {served, spread};
@@ -662,12 +663,16 @@ TEST_CASE("IdentificationV2 serving RECORDS AND THE CANONICAL GATHER: one a fiel
   CHECK(records[0].record.served ==
         std::array<double, 3>{1.0 + rank, 2.0 + rank, 3.0 + rank});
   CHECK(records[0].record.departure == 3.0e-4);
+  using Units = std::vector<std::array<double, 3>>;  // W4d: by Type, a Type not stored 0
+  CHECK(records[0].units == Units{{0.25 + rank, 0.0, 1.0}, {0.0, 2.0 + rank, 0.0}});
+  CHECK(records[1].units.empty());
   CHECK(records[1].record.by == ServedBy::kSectionConductors);
   CHECK(records[1].record.word == kConductorsWord);
   CHECK(records[1].record.served == std::array<double, 3>{0.0, 0.0, 0.0});
   ServedRecord home;  // a section home's run
   home.run = rank, home.record.by = ServedBy::kSectionOwner;
   home.record.served = {0.1 * rank, 0.2, std::nextafter(0.3, 1.0)};
+  home.units = {{0.5, 0.0, std::nextafter(0.1, 1.0)}};
   records.insert(records.begin(), home);
   const auto all = GatherServedRecords(records, MPI_COMM_WORLD);
   if (rank == 0)
@@ -683,12 +688,16 @@ TEST_CASE("IdentificationV2 serving RECORDS AND THE CANONICAL GATHER: one a fiel
         CHECK(o.row == 100 + from);
         CHECK(o.field.field == f);
         CHECK(o.served[0] == ((f == 0) ? 1.0 + from : 0.0));
+        CHECK(
+            all[static_cast<std::size_t>(2 * r + f)].units ==
+            ((f == 0) ? Units{{0.25 + from, 0.0, 1.0}, {0.0, 2.0 + from, 0.0}} : Units{}));
       }
       const auto &h = all[static_cast<std::size_t>(2 * np + r)];
       CHECK(h.run == r);
       CHECK(h.record.owner == -1);
       CHECK(h.record.served ==
             std::array<double, 3>{0.1 * r, 0.2, std::nextafter(0.3, 1.0)});
+      CHECK(h.units == Units{{0.5, 0.0, std::nextafter(0.1, 1.0)}});
     }
   }
   // A served model without one of the Types: a defect, never a silent 0.
@@ -899,6 +908,22 @@ TEST_CASE("IdentificationV2 serving THE DRIVER: the blocks to the ranks, the fal
              e->record.departure == s.record.departure));
     }
     CHECK((s.run < 0 || s.record.by == ServedBy::kRaw || s.record.served[0] > 0.0));
+    // W4d: a served record's units sum to its served energy (to round-off); a stored
+    // model's and an applied run's served records have units.
+    if (s.record.word.empty() && s.record.by != ServedBy::kRaw &&
+        (s.run >= 0 || s.record.by == ServedBy::kStoredModel))
+    {
+      REQUIRE(!s.units.empty());
+      for (std::size_t t = 0; t < 3; t++)
+      {
+        double sum = 0.0, scale = 0.0;
+        for (const auto &u : s.units)
+        {
+          sum += u[t], scale += std::abs(u[t]);
+        }
+        CHECK(std::abs(sum - s.record.served[t]) <= 1.0e-12 * scale);
+      }
+    }
   }
   std::size_t matched = 0;
   for (const auto &x : expected)
@@ -920,6 +945,10 @@ TEST_CASE("IdentificationV2 serving THE DRIVER: the blocks to the ranks, the fal
     CHECK(reference.runs[i].run == runs[i].first);
     CHECK(reference.runs[i].by == runs[i].second);
     CHECK((reference.runs[i].build == section && reference.runs[i].word.empty()));
+    const auto &ends = reference.runs[i].ends;  // W4d: its sub-intervals' ends, shares
+    REQUIRE(ends.size() >= 2);
+    CHECK((std::abs(ends.front()) <= 1.0e-12 && ends.back() == 1.0 &&
+           std::is_sorted(ends.begin(), ends.end())));
   }
   // THE COVERS (W4): one a stored-model owner (the three served, CONDUCTORS' among them),
   // in owner order, its taken candidate alone with one covered list a polyline; the bytes
@@ -933,6 +962,8 @@ TEST_CASE("IdentificationV2 serving THE DRIVER: the blocks to the ranks, the fal
     REQUIRE((c.placement.candidates.size() == 1 && c.placement.taken == 0));
     CHECK(c.cover.size() == c.placement.candidates[0].stretch.size());
     CHECK(!c.cover.at(0).empty());
+    CHECK((c.spans.size() == c.cover.size() && c.span_unit.size() == c.spans.size() &&
+           c.span_unit.at(0).size() == c.spans.at(0).size() && !c.spans.at(0).empty()));
   }
   const auto again = UnpackServedCovers(PackServedCovers(reference.covers));
   REQUIRE(again.size() == reference.covers.size());
@@ -1058,6 +1089,23 @@ TEST_CASE("IdentificationV2 serving THE FOOT IN A COVER: mapped by the taken can
   CHECK_FALSE(FootInCover(cover, {2.5, 6.0, 0.1}, to_um));
   CHECK(FootInCover(cover, {2.5, 2.5, 0.1}, to_um));        // the closed end
   CHECK_FALSE(FootInCover(cover, {2.5, 1.0, 0.1}, to_um));  // arclength 0
+  // W4d: THE FOOT'S SUB-SLOT: two spans [2, 4], [4, 6] of the sub-slots 1 and 0 of the
+  // placement: arclength 3 (y = 3) in the first, the shared end 4 (y = 3.5) the first's, 5
+  // (y = 4) the second's, 9 (y = 6) none; a span without its unit is refused.
+  cover.spans = {{{2.0, 4.0}, {4.0, 6.0}}};
+  cover.span_unit = {{1, 0}};
+  CHECK(FootSubSlot(cover, {2.5, 3.0, 0.1}, to_um) == 1);
+  CHECK(FootSubSlot(cover, {2.5, 3.5, 0.1}, to_um) == 1);
+  CHECK(FootSubSlot(cover, {2.5, 4.0, 0.1}, to_um) == 0);
+  CHECK(FootSubSlot(cover, {2.5, 6.0, 0.1}, to_um) == -1);
+  cover.span_unit = {{1}};
+  CHECK_THROWS_AS(FootSubSlot(cover, {2.5, 4.0, 0.1}, to_um), std::logic_error);
+  // The spans in bytes with the cover.
+  cover.span_unit = {{1, 0}};
+  const auto back = UnpackServedCovers(PackServedCovers({cover}));
+  REQUIRE(back.size() == 1);
+  CHECK((back[0].spans == cover.spans && back[0].span_unit == cover.span_unit &&
+         back[0].cover == cover.cover));
   // Nothing covered: every foot is OWN-STRETCH.
   cover.cover = {{}};
   CHECK_FALSE(FootInCover(cover, {2.5, 3.0, 0.1}, to_um));

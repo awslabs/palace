@@ -159,6 +159,8 @@ struct SubSlotAssignment
   double excess[2] = {0.0, 0.0};
   bool to_fallback = false;
   std::vector<std::array<double, 2>> covered;
+  std::vector<std::array<double, 2>>
+      spans;  // per assigned sub-slot (as `slots`): [from, to]
 };
 SubSlotAssignment AssignSubSlots(const StoredEntry &entry,
                                  std::span<const double> member_stretch, double t);
@@ -171,6 +173,16 @@ SubSlotAssignment AssignSubSlots(const StoredEntry &entry,
 bool CoveredOnStretch(const std::vector<std::vector<double>> &stretch,
                       const std::vector<std::vector<std::array<double, 2>>> &covered,
                       const double *p);
+// THE SUB-SLOT OF A POINT ON A STRETCH (the wiring's per-entry rows; ruling WR-R9 Q12):
+// p placed as CoveredOnStretch places it; {its polyline, the index in spans[polyline]
+// (AssignSubSlots' `spans` of that polyline, in their order) of the first span (closed)
+// holding it}; the index -1 where none holds it (then CoveredOnStretch is false on the
+// covered intervals of the same assignments: they are the spans' union).
+// std::invalid_argument: the two lists' sizes differ.
+std::array<std::int64_t, 2>
+SpanOnStretch(const std::vector<std::vector<double>> &stretch,
+              const std::vector<std::vector<std::array<double, 2>>> &spans,
+              const double *p);
 
 }  // namespace palace::identv2
 

@@ -80,6 +80,48 @@ ServingLedgerCheck CheckServingLedgers(const owners::CellLedger &ledger,
 // The identities' line of a part, printed by the run on the root.
 std::string ServingLedgerLine(const ServingLedgerCheck &check, std::size_t f);
 
+// THE RAW ENERGY PER TYPE (W4d; one definition, for V2TotalsOf and V2RowsOf): U_T^raw =
+// the exact sum of raw_entry[e] (Palace's interface energy of target entry e) over the
+// UNBOXED entries of Type T; 0 for a Type with none. std::logic_error: the sizes differ.
+std::array<double, kServedTypes> RawByType(std::span<const owners::TargetEntry> entries,
+                                           std::span<const double> raw_entry);
+
+// THE PER-ENTRY ROWS OF FIELD PART f (W4d; ruling WR-R9 Q12 (A) sharpened), on the root,
+// one a target entry in entry order. A boxed entry: word NOT-EVALUATED, its raw only. A
+// Type with ONE unboxed entry: its row's corrected IS the Type's total (bit for bit, no
+// flag). Several: U_e = the exact sum of U_e^raw, -theta_e(k) for each SERVED record k and
+// its served energy shared at the finest unit the foot gives: per unit u of k (its sub-slot
+// or sub-interval, ServedRecord::units) with theta_T(k, u) != 0, served_k(u) x theta_e(k,
+// u) / theta_T(k, u) (the ledger's channel 1 + u); the rest R_k = served_k less those units
+// by the record's own shares theta_e(k) / theta_T(k) (theta_T(k) = 0: its areas). A unit
+// (or a rest holding a unit without thin energy, or a record without units) is SPLIT when
+// two or more entries receive a non-zero share of it: per row split_units counts those it
+// shares, split_energy (J) sums its shares of them. THE ROWS' LINE per Type: |SUM_e U_e -
+// U_T| against (terms + 2) 2^-52 SUM |terms|: above it std::logic_error (a wrong row would
+// print); so too a raw_entry whose RawByType is not totals.raw bit for bit, or a label that
+// is not a record at part f.
+struct V2Row
+{
+  std::int32_t entry = -1;
+  std::size_t type = 0;
+  std::string word;
+  double raw = 0.0, corrected = 0.0, split_energy = 0.0;
+  std::int64_t split_units = 0;
+};
+struct V2Rows
+{
+  std::vector<V2Row> rows;
+  std::array<double, kServedTypes> residual{}, bar{};
+  std::array<std::int64_t, kServedTypes> entries{};
+};
+V2Rows V2RowsOf(std::size_t f, const owners::CellLedger &ledger,
+                std::span<const owners::TargetEntry> entries,
+                std::span<const ServedRecord> records, const V2Totals &totals,
+                std::span<const double> raw_entry);
+// The rows' line of a part (the Types' residuals and bars; the split rows, their largest
+// share of a corrected energy; the entries NOT-EVALUATED), printed by the run on the root.
+std::string V2RowsLine(const V2Rows &rows, std::size_t f);
+
 }  // namespace palace::identv2
 
 #endif  // PALACE_MODELS_IDENTIFICATION_V2_SERVING_TOTALS_HPP

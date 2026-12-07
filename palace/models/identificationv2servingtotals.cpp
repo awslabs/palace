@@ -86,6 +86,70 @@ std::vector<std::int32_t> LabelsOf(const owners::CellLedger &ledger,
   return out;
 }
 
+// THE ROWS' SHARING OF ONE UNIT (W4d): `amount` over a Type's entries by `weights` (their
+// exact sum not 0): entry i's share amount x (w_i / SUM w) appended to its terms; where
+// `flag` and two or more shares are not 0, the unit is SPLIT: each such row counts it.
+void ShareUnit(double amount, std::span<const double> weights, bool flag,
+               std::vector<std::vector<double>> &terms, std::span<V2Row *const> rows,
+               double &abs_sum)
+{
+  const double total = owners::ExactSum(weights);
+  std::vector<double> share(weights.size());
+  for (std::size_t i = 0; i < weights.size(); i++)
+  {
+    share[i] = amount * (weights[i] / total);
+  }
+  const auto shared =
+      std::count_if(share.begin(), share.end(), [](double s) { return s != 0.0; });
+  for (std::size_t i = 0; i < weights.size(); i++)
+  {
+    terms[i].push_back(share[i]), abs_sum += std::abs(share[i]);
+    if (flag && shared >= 2 && share[i] != 0.0)
+    {
+      rows[i]->split_units++, rows[i]->split_energy += share[i];
+    }
+  }
+}
+
+// ONE SERVED RECORD'S PART OF A TYPE'S ROWS (W4d): -theta_e(k) to each row; its units
+// shared by their thin energy (a unit without any is left to the rest); the rest by the
+// record's own shares (theta_T(k) = 0: by its areas).
+void ShareRecord(std::int32_t label, std::size_t T, const owners::CellLedger &ledger,
+                 std::span<const std::int32_t> slots, const ServedRecord &sr,
+                 std::vector<std::vector<double>> &terms, std::span<V2Row *const> rows,
+                 double &abs_sum)
+{
+  const std::size_t n = slots.size();
+  std::vector<double> theta(n), area(n), w(n), rest = {sr.record.served[T]};
+  for (std::size_t i = 0; i < n; i++)
+  {
+    theta[i] = ledger.Energy(slots[i], label, 0), area[i] = ledger.Area(slots[i], label);
+    terms[i].push_back(-theta[i]), abs_sum += std::abs(theta[i]);
+  }
+  bool unplaced = sr.units.empty();
+  for (std::size_t u = 0; u < sr.units.size(); u++)
+  {
+    for (std::size_t i = 0; i < n; i++)
+    {
+      w[i] = ledger.Energy(slots[i], label, static_cast<std::int32_t>(1 + u));
+    }
+    if (owners::ExactSum(w) == 0.0)
+    {
+      unplaced = unplaced || sr.units[u][T] != 0.0;
+      continue;
+    }
+    rest.push_back(-sr.units[u][T]);
+    ShareUnit(sr.units[u][T], w, true, terms, rows, abs_sum);
+  }
+  const bool by_energy = owners::ExactSum(theta) != 0.0;
+  if (!by_energy && owners::ExactSum(area) == 0.0)
+  {
+    TotalsDefect(fmt::format("the record {} has no thin energy and no area", label));
+  }
+  ShareUnit(owners::ExactSum(rest), by_energy ? theta : area, unplaced, terms, rows,
+            abs_sum);
+}
+
 }  // namespace
 
 std::size_t ServedTypeOf(int interface_type)
@@ -320,6 +384,125 @@ std::string ServingLedgerLine(const ServingLedgerCheck &check, std::size_t f)
     line += (T + 1 < kServedTypes) ? "," : "";
   }
   return line;
+}
+
+std::array<double, kServedTypes> RawByType(std::span<const owners::TargetEntry> entries,
+                                           std::span<const double> raw_entry)
+{
+  if (raw_entry.size() != entries.size())
+  {
+    TotalsDefect("one raw energy a target entry");
+  }
+  const auto slots = UnboxedSlots(entries);
+  std::array<double, kServedTypes> out{};
+  for (std::size_t T = 0; T < kServedTypes; T++)
+  {
+    std::vector<double> terms;
+    for (const std::int32_t e : slots[T])
+    {
+      terms.push_back(raw_entry[static_cast<std::size_t>(e)]);
+    }
+    out[T] = owners::ExactSum(terms);
+  }
+  return out;
+}
+
+V2Rows V2RowsOf(std::size_t f, const owners::CellLedger &ledger,
+                std::span<const owners::TargetEntry> entries,
+                std::span<const ServedRecord> records, const V2Totals &totals,
+                std::span<const double> raw_entry)
+{
+  const auto slots = UnboxedSlots(entries);
+  const auto raw = RawByType(entries, raw_entry);
+  V2Rows out;
+  for (std::size_t e = 0; e < entries.size(); e++)
+  {
+    V2Row &row = out.rows.emplace_back();
+    row.entry = static_cast<std::int32_t>(e), row.type = ServedTypeOf(entries[e].type);
+    row.raw = raw_entry[e], row.word = entries[e].boxed ? "NOT-EVALUATED" : "";
+  }
+  for (std::size_t T = 0; T < kServedTypes; T++)
+  {
+    out.entries[T] = static_cast<std::int64_t>(slots[T].size());
+    if (raw[T] != totals.raw[T])
+    {
+      TotalsDefect(fmt::format("the rows' raw {} energy is not the totals'", T));
+    }
+    if (slots[T].size() == 1)  // its row is the Type's total
+    {
+      out.rows[static_cast<std::size_t>(slots[T][0])].corrected = totals.corrected[T];
+    }
+    if (slots[T].size() < 2)
+    {
+      continue;
+    }
+    const std::size_t n = slots[T].size();
+    std::vector<std::vector<double>> terms(n);
+    std::vector<V2Row *> rows;
+    double abs_sum = std::abs(totals.corrected[T]);
+    for (std::size_t i = 0; i < n; i++)
+    {
+      rows.push_back(&out.rows[static_cast<std::size_t>(slots[T][i])]);
+      terms[i].push_back(rows[i]->raw), abs_sum += std::abs(rows[i]->raw);
+    }
+    for (const std::int32_t label : LabelsOf(ledger, slots[T]))
+    {
+      const auto k = static_cast<std::size_t>(label);
+      if (label >= 0 && (k >= records.size() ||
+                         records[k].record.field.field != static_cast<std::int32_t>(f)))
+      {
+        TotalsDefect(fmt::format("the label {} is not a record at part {}", label, f));
+      }
+      if (label >= 0 && RecordServed(records[k].record))  // raw labels stay in U_e^raw
+      {
+        ShareRecord(label, T, ledger, slots[T], records[k], terms, rows, abs_sum);
+      }
+    }
+    std::vector<double> check = {-totals.corrected[T]};
+    std::size_t count = 0;
+    for (std::size_t i = 0; i < n; i++)
+    {
+      rows[i]->corrected = owners::ExactSum(terms[i]);
+      check.push_back(rows[i]->corrected), count += terms[i].size();
+    }
+    out.residual[T] = std::abs(owners::ExactSum(check));
+    out.bar[T] = static_cast<double>(count + 2) * std::ldexp(1.0, -52) * abs_sum;
+    if (!(out.residual[T] <= out.bar[T]))  // THE ROWS' LINE: a wrong row would print
+    {
+      TotalsDefect(fmt::format("the {} rows sum to their total within {:.3e}, above their "
+                               "bar {:.3e}",
+                               kServedTypeNames[T], out.residual[T], out.bar[T]));
+    }
+  }
+  return out;
+}
+
+std::string V2RowsLine(const V2Rows &rows, std::size_t f)
+{
+  std::string line = fmt::format("Identification v2 rows (part {}):", f);
+  for (std::size_t T = 0; T < kServedTypes; T++)
+  {
+    const std::int64_t n = rows.entries[T];
+    line += fmt::format(" {} ", kServedTypeNames[T]);
+    line += (n == 0)   ? std::string("no entry")
+            : (n == 1) ? std::string("one entry (the total)")
+                       : fmt::format("{} entries, sum within {:.3e} (bar {:.3e})", n,
+                                     rows.residual[T], rows.bar[T]);
+    line += (T + 1 < kServedTypes) ? "," : ";";
+  }
+  std::int64_t split = 0, boxed = 0;
+  double largest = 0.0;
+  for (const V2Row &r : rows.rows)
+  {
+    boxed += r.word.empty() ? 0 : 1;
+    split += (r.split_units > 0) ? 1 : 0;
+    largest = (r.split_units > 0 && r.corrected != 0.0)
+                  ? std::max(largest, std::abs(r.split_energy / r.corrected))
+                  : largest;
+  }
+  return line + fmt::format(" rows with split units {} (largest share {:.3e}); "
+                            "NOT-EVALUATED {}",
+                            split, largest, boxed);
 }
 
 }  // namespace palace::identv2

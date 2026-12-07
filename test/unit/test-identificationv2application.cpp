@@ -834,6 +834,27 @@ TEST_CASE("IdentificationV2 application: a member's cover chained by geometry (G
   CHECK(shuffled.slots == std::vector<int>{3, 5, 7});
   CHECK_FALSE(shuffled.to_fallback);
   CHECK(std::max({shuffled.uncovered, shuffled.excess[0], shuffled.excess[1]}) <= 1.0e-12);
+  // W4d: each assigned sub-slot's span, aligned with `slots`; a point's sub-slot is the
+  // first closed span holding its place (the shared end 3: sub-slot 3's), none in a gap
+  // (where CoveredOnStretch is false too).
+  REQUIRE(shuffled.spans.size() == 3);
+  for (std::size_t i = 0; i < 3; i++)
+  {
+    CHECK(std::abs(shuffled.spans[i][0] - 3.0 * double(i)) <= 1.0e-12);
+    CHECK(std::abs(shuffled.spans[i][1] - 3.0 * double(i + 1)) <= 1.0e-12);
+  }
+  const std::vector<std::vector<double>> line = {stretch};
+  const std::vector<std::vector<std::array<double, 2>>> spans = {shuffled.spans},
+                                                        gapped = {{shuffled.spans[0],
+                                                                   shuffled.spans[2]}};
+  const double p0[3] = {1.0, 0.4, 0.0}, p1[3] = {3.0, -0.2, 0.0}, p2[3] = {7.5, 0.0, 0.0},
+               p3[3] = {4.5, 0.1, 0.0};
+  CHECK(SpanOnStretch(line, spans, p0) == std::array<std::int64_t, 2>{0, 0});
+  CHECK(SpanOnStretch(line, spans, p1) == std::array<std::int64_t, 2>{0, 0});
+  CHECK(SpanOnStretch(line, spans, p2) == std::array<std::int64_t, 2>{0, 2});
+  CHECK(SpanOnStretch(line, gapped, p3) == std::array<std::int64_t, 2>{0, -1});
+  CHECK_FALSE(CoveredOnStretch(line, {{{0.0, 3.0}, {6.0, 9.0}}}, p3));
+  CHECK_THROWS_AS(SpanOnStretch(line, {}, p0), std::invalid_argument);
   // An interior gap between two sub-slots: 1.5 t uncovered is printed and kept; 3 t SLOTS.
   for (const double gap : {1.5, 3.0})
   {

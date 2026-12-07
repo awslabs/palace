@@ -213,6 +213,7 @@ std::string PackServedCovers(const std::vector<ServedCover> &list)
   for (const auto &c : list)
   {
     w.Put(PackServedPlacements({c.placement})), w.Put(c.cover);
+    w.Put(c.spans), w.Put(c.span_unit);
   }
   return std::move(w.out);
 }
@@ -224,7 +225,7 @@ std::vector<ServedCover> UnpackServedCovers(std::string_view bytes)
   for (auto &c : list)
   {
     std::string placement;
-    r.Get(placement), r.Get(c.cover);
+    r.Get(placement), r.Get(c.cover), r.Get(c.spans), r.Get(c.span_unit);
     auto one = UnpackServedPlacements(placement);
     if (one.size() != 1)
     {
@@ -239,13 +240,42 @@ std::vector<ServedCover> UnpackServedCovers(std::string_view bytes)
   return list;
 }
 
-bool FootInCover(const ServedCover &cover, const Point3 &x, double to_um)
+namespace
+{
+
+// The foot x mapped into the taken candidate's build frame (FootInCover's and FootSubSlot's
+// one rule): MappedStretchOf as the plan maps the owner's stretch, z the mapped stretch's.
+std::array<double, 3> CoverPoint(const ServedCover &cover, const Point3 &x, double to_um)
 {
   const ServedCandidate &c = cover.placement.candidates.at(0);
   const auto mapped = MappedStretchOf(c.placed, {{{x[0] * to_um, x[1] * to_um}}});
   const double z = (c.stretch.empty() || c.stretch[0].size() < 3) ? 0.0 : c.stretch[0][2];
-  const double p[3] = {mapped.at(0).at(0)[0], mapped.at(0).at(0)[1], z};
-  return CoveredOnStretch(c.stretch, cover.cover, p);
+  return {mapped.at(0).at(0)[0], mapped.at(0).at(0)[1], z};
+}
+
+}  // namespace
+
+bool FootInCover(const ServedCover &cover, const Point3 &x, double to_um)
+{
+  const auto p = CoverPoint(cover, x, to_um);
+  return CoveredOnStretch(cover.placement.candidates.at(0).stretch, cover.cover, p.data());
+}
+
+std::int64_t FootSubSlot(const ServedCover &cover, const Point3 &x, double to_um)
+{
+  const auto p = CoverPoint(cover, x, to_um);
+  const auto [line, k] =
+      SpanOnStretch(cover.placement.candidates.at(0).stretch, cover.spans, p.data());
+  if (k < 0)
+  {
+    return -1;
+  }
+  const auto &units = cover.span_unit.at(static_cast<std::size_t>(line));
+  if (static_cast<std::size_t>(k) >= units.size())
+  {
+    throw std::logic_error("the serving's cover: a span without its unit");
+  }
+  return units[static_cast<std::size_t>(k)];
 }
 
 namespace
@@ -306,11 +336,55 @@ std::vector<ServedStretch> BroadcastStretches(const std::vector<ServedStretch> &
   return UnpackServedStretches(bytes);
 }
 
+// A run's served energies per sub-interval of `at` at part f (the per-entry rows' units,
+// W4d): SUM w_j E_T(j) over its p + 1 stations (set 0) in Gauss order, the station sums'
+// own products; a sub-interval holding a clipped station 0 (left out, WR-R9); none where a
+// station holds no energies at f.
+std::vector<std::array<double, kServedTypes>>
+SubIntervalEnergies(const StretchApplication &app, const StretchStations &at, std::size_t f)
+{
+  const auto &st = at.stations;
+  if (at.breakpoints.size() < 2 || app.stations.size() != st.size())
+  {
+    return {};
+  }
+  std::vector<char> left_out(at.breakpoints.size() - 1, 0);
+  for (std::size_t j = 0; j < st.size(); j++)
+  {
+    if (app.stations[j].fields.size() <= f)
+    {
+      return {};
+    }
+    left_out.at(st[j].interval) |= app.stations[j].clipped ? 1 : 0;
+  }
+  std::vector<std::array<double, kServedTypes>> out(left_out.size(),
+                                                    std::array<double, kServedTypes>{});
+  for (std::size_t j = 0; j < st.size(); j++)
+  {
+    if (st[j].set != 0 || left_out[st[j].interval] != 0)
+    {
+      continue;
+    }
+    for (std::size_t t = 0; t < kServedTypes; t++)
+    {
+      for (const TypeEnergy &e : app.stations[j].fields[f].energies)
+      {
+        if (e.type == kServedTypeNames[t])
+        {
+          out[st[j].interval][t] += st[j].weight * e.energy;
+        }
+      }
+    }
+  }
+  return out;
+}
+
 // One record a part of an applied section run: its cause, or raw by its word (the
 // application's fallback) or by CONDUCTORS at that part; served: the p + 1 station sums by
 // Type; departure: its groups' largest spread there (V).
 std::vector<ServedRecord> RecordsOfRun(const ServedStretch &s,
-                                       const StretchApplication &app, std::int64_t row,
+                                       const StretchApplication &app,
+                                       const StretchStations &at, std::int64_t row,
                                        std::size_t parts)
 {
   std::vector<ServedRecord> out;
@@ -348,6 +422,7 @@ std::vector<ServedRecord> RecordsOfRun(const ServedStretch &s,
       }
       o.served[t] = e->energy;
     }
+    sr.units = SubIntervalEnergies(app, at, f);
   }
   return out;
 }
@@ -377,6 +452,21 @@ void RawIntervalsOf(const StretchApplication &app, const StretchStations &at,
       out.raw_intervals.push_back({offset(i), offset(i + 1)});
       out.raw_length += b[i + 1] - b[i];
     }
+  }
+}
+
+void SubIntervalEndsOf(const StretchApplication &app, const StretchStations &at,
+                       const SectionStretch &s, ServedRun &out)
+{
+  const auto &b = at.breakpoints;
+  if (b.size() < 2 || app.stations.size() != at.stations.size())
+  {
+    return;
+  }
+  const double L = s.xi1 - s.xi0;
+  for (std::size_t i = 0; i < b.size(); i++)
+  {
+    out.ends.push_back((i + 1 == b.size()) ? 1.0 : (b[i] - s.xi0) / L);
   }
 }
 
@@ -552,7 +642,7 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
     {
       const auto &s = pass[app.stretch];
       const std::int64_t row = (s.owner >= 0) ? route.owner_row.at(s.owner) : -1;
-      const auto r = RecordsOfRun(s, app, row, parts);
+      const auto r = RecordsOfRun(s, app, stations.at(app.stretch), row, parts);
       records.insert(records.end(), r.begin(), r.end());
       runs.Put(static_cast<std::int64_t>(app.stretch));
       runs.Put(static_cast<std::int64_t>(app.clipped[0])), runs.Put(app.clipped_weight[0]);
@@ -565,6 +655,8 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
         runs.Put(d0), runs.Put(d1);
       }
       runs.Put(raw.raw_length);
+      SubIntervalEndsOf(app, stations.at(app.stretch), stretches[app.stretch], raw);
+      runs.Put(raw.ends);
     }
   }
   catch (const std::exception &e)
@@ -602,7 +694,7 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
     {
       r.Get(d0), r.Get(d1);
     }
-    r.Get(run.raw_length);
+    r.Get(run.raw_length), r.Get(run.ends);
   }
   std::sort(out.runs.begin(), out.runs.end(),
             [](const ServedRun &a, const ServedRun &b) { return a.run < b.run; });
@@ -616,6 +708,7 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
       c.placement = block[i];
       c.placement.candidates = {block[i].candidates.at(std::size_t(block[i].taken))};
       c.placement.taken = 0, c.cover = served[i].cover;
+      c.spans = served[i].spans, c.span_unit = served[i].span_unit;
     }
   }
   Writer packed;

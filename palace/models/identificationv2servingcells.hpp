@@ -51,7 +51,9 @@ SurfaceCells CutSurfaceCells(MPI_Comm comm, const mfem::ParMesh &mesh,
 // its stretch (its s_hi closed) and per part (at r * parts + f) its record's index (-1:
 // none) and whether that record is SERVED (an empty word, a cause not kRaw); its word
 // (RunCauseOf's) and its raw sub-intervals (ServedRun's; at run_raw_off[r] to
-// run_raw_off[r + 1] of run_raw, two offsets each). std::logic_error naming the first
+// run_raw_off[r + 1] of run_raw, two offsets each) and its sub-intervals' ends (ServedRun's
+// ends times its span, the per-entry rows' units: at run_end_off[r] to run_end_off[r + 1]
+// of run_end). std::logic_error naming the first
 // input that is not one (a record twice, a record outside the parts, a stored-model owner
 // without its record at a part, a run's raw sub-intervals twice, more owners, runs or
 // records than the classes' labels hold).
@@ -59,11 +61,11 @@ struct CellClassTable
 {
   std::int64_t parts = 0;
   std::vector<std::uint8_t> owner_by, owner_record_by;
-  std::vector<std::int64_t> owner_record, owner_cover, run_record, run_raw_off;
+  std::vector<std::int64_t> owner_record, owner_cover, run_record, run_raw_off, run_end_off;
   std::vector<std::int32_t> run_chain;
   std::vector<std::uint8_t> run_closed, run_served;
   std::vector<std::string> run_word;
-  std::vector<double> run_raw;
+  std::vector<double> run_raw, run_end;
   std::vector<ServedCover> covers;
 };
 CellClassTable CellClassTableOf(const HandOver &handover, const HandedStations &stations,
@@ -88,11 +90,13 @@ inline constexpr std::int64_t kClassOwnersMax = (1 << 29) - (1 << 20),
 // A SAMPLE'S KEY, its class at every part at once: `fixed` where owner and run are -1; a
 // section home's run; or a hand-over owner h with its foot IN its cover, a WEDGE foot and
 // the run of its own runs holding the foot (-1: none); `clipped`: the foot lies in a raw
-// sub-interval of that run.
+// sub-interval of that run. The per-entry rows' units (W4d): `slot_unit` the sub-slot of
+// the cover holding an IN foot (FootSubSlot), `run_unit` the sub-interval of `run` holding
+// the foot (-1: none).
 struct SampleKey
 {
   std::int32_t fixed = owners::kPartOutside;
-  std::int64_t owner = -1, run = -1;
+  std::int64_t owner = -1, run = -1, slot_unit = -1, run_unit = -1;
   bool in_cover = false, wedge = false, clipped = false;
 };
 
@@ -109,7 +113,10 @@ struct SampleKey
 // kClassOwnerWord - h. A run HOLDS a foot on its chain when s_lo <= s < s_hi (on a loop
 // (s - s_lo) mod L_c < s_hi - s_lo); none so: the last run of its stretch, closed at its
 // s_hi; a raw sub-interval [d0, d1] of offsets from s_lo holds it when d0 <= d < d1, the
-// span's last closed. It keeps references to its arguments.
+// span's last closed. Unit(key, f): the unit of Class(key, f) (W4d): an IN record's
+// slot_unit, a run's record's run_unit; -1 for every other class. A run's sub-interval
+// [e_i, e_(i+1)) holds the foot's offset as a raw one does (the last closed). It keeps
+// references to its arguments.
 class CellClassifier
 {
 public:
@@ -118,11 +125,14 @@ public:
                  double to_um);
   SampleKey Key(std::int32_t label, const Point3 &x) const;
   std::int32_t Class(const SampleKey &key, std::size_t f) const;
+  std::int64_t Unit(const SampleKey &key, std::size_t f) const;
 
 private:
   std::int64_t RunHolding(std::span<const std::int64_t> runs,
                           const owners::Foot &foot) const;
+  double RunOffset(std::int64_t r, const owners::Foot &foot) const;
   bool InRawInterval(std::int64_t r, const owners::Foot &foot) const;
+  std::int64_t RunUnit(std::int64_t r, const owners::Foot &foot) const;
   std::int32_t RunClass(std::int64_t r, bool clipped, std::size_t f) const;
   const owners::BroadcastGeometry &geometry;
   const CellClassTable &table;
@@ -143,10 +153,11 @@ using SurfaceDensity =
 // the cut its class at f, keyed by slot (e: the element's faces whole, into each UNBOXED
 // entry e holding it; n + e: a boxed entry's copies inside its box; a boxed entry's faces
 // whole are not keyed) and class: channel -1 the sample's weight (an area), channel 0 the
-// weight times density(e, f, be, x). One area scale over the run and one energy scale a
-// part (MPI MAX); each reduced to the root (ReduceLedger; empty elsewhere). A density that
-// throws or is not finite, or a key that throws, on any rank is told on every rank
-// (std::runtime_error, the same text). Collective.
+// weight times density(e, f, be, x), and in an unboxed slot channel 1 + u the same term
+// where the class has a unit u (Unit; the per-entry rows', W4d). One area scale over the
+// run and one energy scale a part (MPI MAX); each reduced to the root (ReduceLedger; empty
+// elsewhere). A density that throws or is not finite, or a key that throws, on any rank is
+// told on every rank (std::runtime_error, the same text). Collective.
 std::vector<owners::CellLedger> ServingCellLedgers(MPI_Comm comm, const SurfaceCells &cells,
                                                    const CellClassifier &classify,
                                                    std::size_t parts,
