@@ -183,13 +183,19 @@ struct DeviceFields
   mfem::ParFiniteElementSpace fes;
   std::vector<std::unique_ptr<mfem::ParGridFunction>> parts;
   std::vector<const mfem::ParGridFunction *> pointers;
-  explicit DeviceFields(mfem::ParMesh &mesh, int basis = mfem::BasisType::GaussLobatto)
+  explicit DeviceFields(mfem::ParMesh &mesh, int basis = mfem::BasisType::GaussLobatto,
+                        double um_per_unit = 1.0)
     : fec(4, 3, basis), fes(&mesh, &fec)
   {
     for (const double c : kScales)
     {
-      mfem::FunctionCoefficient coefficient([c](const mfem::Vector &x)
-                                            { return Potential(x, c); });
+      mfem::FunctionCoefficient coefficient(
+          [c, um_per_unit](const mfem::Vector &x)
+          {
+            mfem::Vector um(x);
+            um *= um_per_unit;
+            return Potential(um, c);
+          });
       parts.push_back(std::make_unique<mfem::ParGridFunction>(&fes));
       parts.back()->ProjectCoefficient(coefficient);
       pointers.push_back(parts.back().get());
@@ -403,6 +409,56 @@ TEST_CASE("IdentificationV2 serving ENERGIES BY KNOWN ANSWER: a block's stored m
   CHECK_THROWS_AS(ServeStoredModels(mesh, bad, held, EnergiesStore(), index, Options(),
                                     fields.pointers, excitation, Settings()),
                   std::runtime_error);
+}
+
+TEST_CASE("IdentificationV2 serving THE MESH'S UNIT: a mesh in another length unit serves "
+          "the same amplitudes and energies",
+          "[identificationv2][Serial]")
+{
+  // A run's mesh is in Palace's nondimensional unit (one unit = L_c um), the stored walls
+  // in um: the walk's loads are integrals over the placed triangles in the mesh's unit, the
+  // stored gauge and basis in um^2. The same device in um and in units of 7.5 um (its
+  // potentials the same functions of the point in um; the walk's tolerances in the mesh's
+  // unit) serves the same values.
+  const double unit = 7.5;
+  const auto index = ReadStoreIndex(EnergiesStore(), Options());
+  const std::vector<double> excitation = {1.0, 1.0};
+  std::vector<std::vector<PlacementServing>> out;
+  for (const double s : {1.0, unit})
+  {
+    HeldEntries held;
+    std::vector<ServedPlacement> block = {
+        Served(0, kOneGroup, held, kI, {0.0, 0.0}),
+        Served(1, kThreeGroups, held, kTurn, {5.0, -3.0}),
+        Served(2, kOneGroup, held, kMirror, {-4.0, 6.0}, 1.5)};
+    auto serial = DeviceBox(6);
+    for (int v = 0; v < serial.GetNV(); v++)
+    {
+      double *x = serial.GetVertex(v);
+      for (int d = 0; d < 3; d++)
+      {
+        x[d] /= s;
+      }
+    }
+    mfem::ParMesh mesh(MPI_COMM_SELF, serial);
+    DeviceFields fields(mesh, mfem::BasisType::GaussLobatto, s);
+    ServingSettings settings = Settings();
+    settings.length_scale = 1.0 / s;
+    settings.walk.tau /= s;
+    settings.walk.delta_out /= s;
+    out.push_back(ServeStoredModels(mesh, block, held, EnergiesStore(), index, Options(),
+                                    fields.pointers, excitation, settings));
+  }
+  REQUIRE(out[0].size() == out[1].size());
+  for (std::size_t p = 0; p < out[0].size(); p++)
+  {
+    CAPTURE(p);
+    REQUIRE(out[0][p].by == ServedBy::kStoredModel);
+    REQUIRE(out[1][p].by == ServedBy::kStoredModel);
+    REQUIRE(out[1][p].fields.size() == 2);
+    CHECK(!out[0][p].fields[0].energies.empty());
+    CHECK(Worst(out[1][p].fields[0], out[0][p].fields[0]) <= 1.0e-9);
+  }
 }
 
 TEST_CASE("IdentificationV2 serving CHUNKS AND RANKS: a block's values at every rank "

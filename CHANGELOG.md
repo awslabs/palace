@@ -907,6 +907,13 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     element's own field there (the decomposition is exact for it) instead of stopping the
     run; a sample off the element's plane, or a map that does not converge, still stops.
     Switch-off outputs unchanged.
+  - IDENTIFICATION v2, THE WIRING, the stored 3D models' wall load in the stored wall's
+    measure (lane idv2-wire, the end-to-end case): the walk integrates the device's
+    potential over the placed wall in the mesh's length unit, the stored gauge and wall
+    basis are in um; the load is now scaled to um^2 before its projection. Before, a run
+    whose mesh unit is not 1 um (every Palace run: the mesh is nondimensional) served
+    amplitudes too small by the square of the length scale and energies by its fourth
+    power. Switch-off outputs unchanged.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the
