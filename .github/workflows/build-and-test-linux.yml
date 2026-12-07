@@ -135,8 +135,9 @@ jobs:
           # -march=x86-64-v3 default of the amd64v3 packages of the x86 runners enables
           # (https://gcc.gnu.org/PR124802). Until 26.04 has a fixed gcc-15 (LP: #2169463,
           # LP: #2175491), take the packages of gcc-15 (15.3) from Ubuntu 26.10, and nothing else.
-          # This turns itself off when 26.04 updates gcc-15. TODO: Remove then, at the latest
-          # when 26.10 reaches its end of life (July 2027) and leaves archive.ubuntu.com.
+          # This turns itself off when 26.04 updates gcc-15. TODO(awslabs/palace#1354): Remove
+          # then, at the latest when 26.10 reaches its end of life (July 2027) and leaves
+          # archive.ubuntu.com.
           GCC_15=$(apt-cache policy gcc-15 | awk '/Candidate:/ {print $2}')
           if [[ "$(. /etc/os-release && echo $VERSION_CODENAME)" == 'resolute' ]] &&
              dpkg --compare-versions "$GCC_15" le 15.2.0-16ubuntu1; then
@@ -239,8 +240,8 @@ jobs:
           # amd64v3 OpenBLAS has the LAPACK of the amd64v3 build of lapack, whose zlaqr5 GCC
           # 15.2 miscompiled (https://gcc.gnu.org/PR124802), and SLEPc then gives inaccurate
           # eigenpairs (the Lorentz cavity test of test-eigenmodedriver.cpp): install the
-          # baseline x86-64 build of OpenBLAS. TODO: Remove when Ubuntu rebuilds lapack, and
-          # then openblas, for amd64v3 with a fixed GCC.
+          # baseline x86-64 build of OpenBLAS. TODO(awslabs/palace#1354): Remove when Ubuntu
+          # rebuilds lapack, and then openblas, for amd64v3 with a fixed GCC.
           if apt-config dump APT::Architecture-Variants | grep -q amd64v3; then
             sudo apt-get -o APT::Architecture-Variants= update
             sudo apt-get -o APT::Architecture-Variants= install -y $OPENBLAS
