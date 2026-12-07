@@ -381,6 +381,8 @@ for line in sys.stdin:
         os.kill(os.getpid(), signal.SIGKILL)
     print("DONE %%s %%s" %% (d, tag), flush=True)
 ''' % (GEOMETRY, TEXTS)
+JOIN_CALL = ("import json, os, signal, sys; n = len([f for f in os.listdir(sys.argv[1]) if f.startswith('call-')]); "
+             "open(os.path.join(sys.argv[1], 'call-%d' % n), 'w').close(); ")   # the join child's calls counted in its folder
 JOIN_CHILD = {"join": "import os; os._exit(137)",   # the join's process killed (an out-of-memory kill, a crash)
               "joinlevel": "import os; os._exit(137)",   # the same at the corner level cr2 (MINOR 1)
               "joinmem": "import json, sys; json.dump({'ok': False, 'error': 'MemoryError()', 'record': {}}, open(sys.argv[1]"
@@ -388,7 +390,12 @@ JOIN_CHILD = {"join": "import os; os._exit(137)",   # the join's process killed 
               "joinoom": "import json, sys; json.dump({'ok': False, 'error': \"Exception('out of memory')\", 'record': {}}, "
                          "open(sys.argv[1] + '/join-' + sys.argv[2] + '.json', 'w'))",   # Gmsh's type, the host's text
               "joincheck": "import json, sys; json.dump({'ok': False, 'error': \"JoinError('tetrahedra cross z_m = 1')\", "
-                           "'record': {}}, open(sys.argv[1] + '/join-' + sys.argv[2] + '.json', 'w'))"}
+                           "'record': {}}, open(sys.argv[1] + '/join-' + sys.argv[2] + '.json', 'w'))",
+              # P10BC-R181: the first way dies by SIGSEGV twice, then the second way dies too / refuses by its own check
+              "joinsegv3": JOIN_CALL + "os.kill(os.getpid(), signal.SIGSEGV)",
+              "joinsegvcheck": JOIN_CALL + "n < 2 and os.kill(os.getpid(), signal.SIGSEGV); json.dump({'ok': False, 'error': "
+                               "\"JoinError('tetrahedra cross z_m = 1')\", 'record': {}}, open(sys.argv[1] + '/join-' + "
+                               "sys.argv[2] + '.json', 'w'))"}
 
 
 class MesherFaultsThroughPrepare(PlanFixture):
@@ -481,6 +488,23 @@ class MesherFaultsThroughPrepare(PlanFixture):
                 self.assertFalse(any("NOT-BUILT" in x for x in out))
                 self.assertFalse(os.path.exists(os.path.join(M, "not-built.tsv")))
                 self.assertEqual(entry_load(os.path.join(M, "build.json"))["number"]["cause_chain"], chain)
+
+    def test_a_join_child_dying_by_sigsegv_twice_then_its_second_way_dying_or_refusing_is_join_fault_exit_3(self):
+        """P10BC-R181 through prepare: the first way dies by SIGSEGV twice (two fresh children), the second way (the front
+        from the start) dies by SIGSEGV too, or its own check refuses: JOIN-FAULT, exit 3, never a NOT-BUILT line (the
+        join after a SIGSEGV never makes a stored JOIN); three children; build.json says so."""
+        for mode in ("joinsegv3", "joinsegvcheck"):
+            with self.subTest(mode=mode):
+                rc, out, M, n = self.run_standin(mode)
+                self.assertEqual((rc, out[-1].split()[:4], n), (3, ["PREPARE", "FAULT", mode, "JOIN-FAULT"], 1), out[-3:])
+                self.assertFalse(any("NOT-BUILT" in x for x in out))
+                self.assertFalse(os.path.exists(os.path.join(M, "not-built.tsv")))
+                b = entry_load(os.path.join(M, "build.json"))
+                j = b["base"]["attempts"][0]["join"]
+                self.assertEqual((j["join_way"], j["first_way_rc"], b["joined_after_signal"], b["number"]["cause_chain"]),
+                                 ("front-after-signal", [-11, -11], {"base": 2}, "r:JOIN-FAULT"))
+                W = os.path.join(M, "mesh", "w0000")
+                self.assertEqual(sorted(f for f in os.listdir(W) if f.startswith("call-")), ["call-0", "call-1", "call-2"])
 
     def test_a_mesh_lost_after_the_meshers_ok_record_is_the_fault_mesh_lost_never_not_built(self):
         """P10BC-R169b: the stand-in's record says ok and it writes no mesh (the base attempt); the base passes and the

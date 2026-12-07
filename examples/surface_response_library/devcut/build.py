@@ -330,7 +330,10 @@ def build_at_depth(mdir, R, kind, profile, levels, keep_meshes, zkeep_r, refused
                                                        for x in (L.get("first"), L) if x]
     front = [a["tag"] for a in tried if ((a.get("join") or {}).get("record") or {}).get("join_method") == "front"]
     if front:  # P10BC-R51: a cavity meshed by the advancing front where Delaunay refused its boundary recovery
-        rec["joined_by_front"] = front
+        rec["joined_by_front"] = front   # (and P10BC-R181: by the second way after two SIGSEGV deaths of the first)
+    signals = signal_joins(tried)
+    if signals:  # P10BC-R181: the levels whose join's first way died by SIGSEGV: {tag: 1 (then clean) or 2 (the front)}
+        rec["joined_after_signal"] = signals
     records.write_json(os.path.join(mdir, "build.json"), rec)
     return rec
 
@@ -418,3 +421,10 @@ def front_join_count(recs):
     """P10BC-R51: how many build records of a build set were joined (at any attempt or level) by the advancing front; the
     set builder prints it beside its other counts."""
     return sum(1 for b in recs if b.get("joined_by_front"))
+
+
+def signal_joins(tried):
+    """P10BC-R181: {tag: how many times its join's first way died by SIGSEGV} over the attempts and levels TRIED, for
+    those where it did (devcut.mesh.join's first_way_rc): 1 = then a clean first way (its mesh), 2 = the second way."""
+    return {a["tag"]: n for a in tried
+            for n in [((a.get("join") or {}).get("first_way_rc") or []).count(mesh.JOIN_CRASH_RC)] if n}

@@ -1440,6 +1440,16 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     own inputs wherever raised, and 3 (`PREPARE FAULT`) for a KeyError, a ValueError, an OSError or a
     traces refusal of the builders' own basis once the model folder exists. No Palace code or output
     changes.
+  - THE TWO-PLANE JOIN'S SECOND WAY (P10BC-R181): on a few cavities (both planes' metal outlines
+    identical in plan, a bump clipped by the cut's box) Gmsh 4.15.2's Netgen optimizer dies by
+    SIGSEGV on zero-volume slivers of exactly coplanar nodes, every time, so such a model had no
+    entry. The device-cut builder now runs a join child that died by SIGSEGV once more in a fresh
+    process; a second SIGSEGV on the same inputs makes the join by its second way, the cavity by the
+    advancing front from the start (`devcut.join --cavity-front`), recorded as `join_way`
+    `front-after-signal` with the first way's return codes, and `joined_after_signal` in build.json.
+    Every other death, and any refusal after a SIGSEGV, stays the fault `JOIN-FAULT`; every mesh the
+    first way makes is unchanged, the recipe version too; a later Gmsh that meshes those cavities
+    never reaches the second way. No Palace code or output changes.
 
   - THE BUILD LIST'S 20th COLUMN `sample` (P10BC-R102, R104 (1)): one word a leg row of the device-cut
     builder's build list, read by the run harness (a model with a row not `-` keeps its full records

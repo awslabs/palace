@@ -54,7 +54,15 @@ configuration. This directory holds the Python package `devcut/`:
     uncertainty of about 7 %; the third level `cr4` over the cell cap G8 not built (CAP).
   - `mesh.py`, `mesher.jl`, `join.py`: one Julia worker meshes the thick leg with the window
     mesher and the thin leg with `surface_response_identification/mesh_thin_window.jl`; a
-    two-plane cut's per-plane thick meshes are joined with the same pinned Gmsh.
+    two-plane cut's per-plane thick meshes are joined with the same pinned Gmsh. The join's
+    cavity is meshed by Delaunay with Gmsh's and Netgen's optimizers; on a few geometries (both
+    planes' metal outlines identical in plan, a bump clipped by the cut's box) Gmsh 4.15.2's
+    Netgen optimizer dies by SIGSEGV on zero-volume slivers of exactly coplanar nodes. The join's
+    child then runs once more in a fresh process; a second SIGSEGV is the geometry's, and the join
+    is made by its second way, the cavity by the advancing front from the start (`join_way`
+    'front-after-signal' and `first_way_rc` in the join's record, `joined_after_signal` in
+    build.json; P10BC-R181). Every other death, and any refusal after a SIGSEGV, is JOIN-FAULT.
+    A later Gmsh that meshes those cavities never reaches the second way.
   - `gates.py`, `conductors.py`: the gates G1-G8 (G7 at 1.12 R; the 0.5-R figure printed only;
     G6 probes at 0.9 and 1.1 of the film and of the over-etch depth, and G2 / G3 read the walls'
     height against the profile within 1e-6 um, so a film or trench off the profile fails).

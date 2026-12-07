@@ -13,6 +13,7 @@ import hashlib
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import threading
@@ -20,6 +21,7 @@ import time
 import traceback
 
 from . import capwidth, clip, gates, jgap, recipe, records, vzone
+from .join import FRONT_FLAG
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WINDOW_MESHER = os.path.normpath(os.path.join(HERE, "..", "..", "cpw3d_surface", "window_validation"))
@@ -33,6 +35,9 @@ MESHER_FAULT_TYPE = re.compile(r"(?:^|; )(?:L\d+: )?(?:[A-Z][\w.]*(?:Error|Excep
 RESOURCE_TEXT = re.compile(r"out ?of ?memory|bad_alloc|cannot allocate memory|no space left on device|read-only file system|"
                            r"permission denied", re.IGNORECASE)
 JOIN_OWN_ERRORS = ("JoinError(", "Exception(")   # the join's record: repr of its checks' JoinError or Gmsh's Exception
+# P10BC-R181: the one death of the join's child that, twice on the same inputs in two fresh processes, is the geometry's
+# (Gmsh 4.15.2's Netgen optimizer dies on some cavities' zero-volume slivers): then the join's second way (FRONT_FLAG)
+JOIN_CRASH_RC = -signal.SIGSEGV
 
 
 class Worker:
@@ -160,27 +165,45 @@ def mesher_record(w, job, d, tag):
     return ("MESH-UNREPEATED" if st == "DONE" and again != first else st), m, rep
 
 
+def join_child(d, tag, gmsh, bound, front_first=False):
+    """one join child in a FRESH process: python -B -m devcut.join in the package's directory, with the pinned Gmsh the
+    worker reported (its libraries alone on LD_LIBRARY_PATH), single-threaded; FRONT_FIRST: the second way's token."""
+    env = dict(os.environ, LD_LIBRARY_PATH=gmsh["GMSH_LIBPATH"], **SINGLE_THREAD)
+    return subprocess.run([sys.executable, "-B", "-m", "devcut.join", gmsh["GMSH_LIB"], d, tag] + bound +
+                          ([FRONT_FLAG] if front_first else []), cwd=os.path.dirname(HERE), env=env, capture_output=True,
+                          text=True)
+
+
 def join(d, tag, gmsh, z_interval_max_um=None):
     """a two-plane cut: the per-plane thick meshes -> thick-TAG.msh2 (+ .json) by devcut.join in its own process, with the
     pinned Gmsh the worker reported; returns the record (or the JOIN error; the word JOIN-FAULT where the join's process
     failed: P10BC-R165 (2)). The process runs in the package's directory,
     so the model folder D is made absolute first (P10BC-R49: a relative folder failed). Z_INTERVAL_MAX_UM: the wall
-    bound the plane meshes were made with (P10BC-R92: the join then splits its wall strips on z_m; None: as before)."""
+    bound the plane meshes were made with (P10BC-R92: the join then splits its wall strips on z_m; None: as before).
+    P10BC-R181, THE SECOND WAY: a child that dies by SIGSEGV is run once more in a fresh process; a second SIGSEGV on the
+    same inputs is the geometry's: the join is then made by the second way (FRONT_FLAG: the cavity by the front from the
+    start), a fresh process. One SIGSEGV then a clean first way: the first way's mesh. Any other end of the repeat, any
+    refusal or death of the second way, every other death: JOIN-FAULT (a join after a SIGSEGV is never a stored JOIN).
+    The record says so: join_way ('first' | 'front-after-signal') and first_way_rc (the first way's return codes)."""
     d = os.path.abspath(d)
-    env = dict(os.environ, LD_LIBRARY_PATH=gmsh["GMSH_LIBPATH"], **SINGLE_THREAD)
-    pkg = os.path.dirname(HERE)
     bound = [] if z_interval_max_um is None else [repr(float(z_interval_max_um))]
-    r = subprocess.run([sys.executable, "-B", "-m", "devcut.join", gmsh["GMSH_LIB"], d, tag] + bound, cwd=pkg, env=env,
-                       capture_output=True, text=True)
-    path = os.path.join(d, "join-%s.json" % tag)
+    path, rcs = os.path.join(d, "join-%s.json" % tag), []
+    while len(rcs) < 2 and (not rcs or rcs[-1] == JOIN_CRASH_RC):
+        r = join_child(d, tag, gmsh, bound)
+        rcs.append(r.returncode)
+    way = "first"
+    if rcs == [JOIN_CRASH_RC, JOIN_CRASH_RC]:
+        r, way = join_child(d, tag, gmsh, bound, front_first=True), "front-after-signal"
+    stamp = {"join_way": way, "first_way_rc": rcs}
     if r.returncode != 0 or not os.path.exists(path):   # P10BC-R165 (2): the join PROCESS failed: a fault, never JOIN
-        return {"ok": False, "word": "JOIN-FAULT", "error": ("join process rc %d: " % r.returncode + r.stderr)[-600:],
-                "record": {}}
+        return dict({"ok": False, "word": "JOIN-FAULT", "error": ("join process rc %d: " % r.returncode + r.stderr)[-600:],
+                     "record": {}}, **stamp)
     with open(path) as f:
         rec = json.load(f)
     err = str(rec.get("error"))
-    if not rec["ok"] and (not err.startswith(JOIN_OWN_ERRORS) or RESOURCE_TEXT.search(err)):
-        rec["word"] = "JOIN-FAULT"   # an exception of the join's process (memory, a file, its code), not of its checks
+    if not rec["ok"] and (len(rcs) > 1 or not err.startswith(JOIN_OWN_ERRORS) or RESOURCE_TEXT.search(err)):
+        rec["word"] = "JOIN-FAULT"   # the process's own exception (memory, a file, its code), or a refusal after a SIGSEGV
+    rec.update(stamp)
     return rec
 
 
