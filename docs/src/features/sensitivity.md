@@ -91,7 +91,15 @@ relative changes, such as ``\varepsilon \, \partial J / \partial \varepsilon``, 
 `"Permittivity"` (electrostatic and eigenmode simulations), its `"Permeability"` and
 `"LondonDepth"` (magnetostatic and eigenmode simulations), and its `"LossTan"` and
 `"Conductivity"` (eigenmode simulations), where nonzero. Eigenmode simulations also give
-those with respect to relative changes of the `"R"`, `"L"` and `"C"` of each lumped port.
+those with respect to relative changes of the `"R"`, `"L"` and `"C"` of each lumped port,
+and magnetostatic ones with respect to relative changes of the width of each element of
+each surface current source, through its current density at a fixed current.
+
+With `"Gradient": true`, *Palace* also writes the gradient of each output with respect to
+the positions of the mesh nodes (see below), and the derivative along any velocity is its
+dot product with the velocity at the nodes. A table costs memory and time in proportion to
+the number of parameters, and the gradients in proportion to the number of outputs, so
+they suit many parameters, such as the control points of splines.
 
 ## Output
 
@@ -127,6 +135,41 @@ port property:
 
 The derivatives with respect to a parameter are in the unit of the quantity per unit of
 the parameter, and those with respect to a property per relative change of it.
+
+With `"Gradient": true`, the entry `"Gradient"` describes the file of the gradients:
+
+```json
+"Gradient":
+{
+  "File": "sensitivity-gradient.bin",
+  "Nodes": 77188,
+  "Outputs": [{"Quantity": "Capacitance", "Terminals": [1, 1]}, ...]
+}
+```
+
+  - **Layout.** The file holds `"Nodes"` × 3 double-precision values, in native byte order,
+    of the positions of the nodes in mesh length units. Then come as many values for the
+    gradient of each of the `"Outputs"`, in its unit per mesh length unit. Eigenmode outputs
+    give their `"Mode"` instead of `"Terminals"`.
+  - **Contraction.** The derivative of an output along a velocity ``V`` is
+    ``\sum_k g_k \cdot V(x_k)`` over the nodes ``x_k``.
+  - **Refined nodes.** The nodes are those of the mesh after *Palace* refines it. Where it
+    refines the mesh, or moves the nodes of a Gmsh mesh of third order or higher, the
+    derivative is that of moving its nodes along ``V``. It differs from the derivative along
+    a table by the interpolation error of ``V``.
+  - **Ports and sources.** The gradients leave out how the per-square values of lumped ports
+    and the current densities of sources change with their shape. Add the derivatives with
+    respect to `"R"` and `"L"`, minus that with respect to `"C"`, times the relative change
+    along ``V`` of the ratio of the width to the length of the port. For a source, add the
+    derivative with respect to the width of each element times its relative change.
+
+```julia
+using JSON
+gradient = JSON.parsefile("postpro/sensitivity.json")["Gradient"]
+data = reinterpret(Float64, read(joinpath("postpro", gradient["File"])))
+X = reshape(data, 3, gradient["Nodes"], :)  # positions, then the gradient of each output
+dJ(o, V) = sum(X[:, k, 1 + o]' * V(X[:, k, 1]) for k = 1:size(X, 2))
+```
 
 The configurations
 [`spheres_sensitivity.json`](https://github.com/awslabs/palace/blob/main/examples/spheres/spheres_sensitivity.json),

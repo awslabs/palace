@@ -445,6 +445,37 @@ nlohmann::json ReadSensitivities(const std::filesystem::path &output)
   return nlohmann::json::parse(fi);
 }
 
+// The gradients of a Palace run written with "Gradient", contracted with a velocity at the
+// nodes: the derivatives along it of the outputs, which go to outputs.
+std::vector<double> ContractGradients(
+    const std::filesystem::path &output,
+    const std::function<std::array<double, 3>(const std::array<double, 3> &)> &V,
+    nlohmann::json &outputs)
+{
+  const auto gradient = ReadSensitivities(output).at("Gradient");
+  outputs = gradient.at("Outputs");
+  const auto n = static_cast<std::size_t>(gradient.at("Nodes").get<long long>());
+  std::ifstream fi(output / gradient.at("File").get<std::string>(), std::ios::binary);
+  REQUIRE(fi.is_open());
+  std::vector<double> data(3 * n * (outputs.size() + 1));
+  fi.read(reinterpret_cast<char *>(data.data()),
+          static_cast<std::streamsize>(data.size() * sizeof(double)));
+  REQUIRE(static_cast<std::size_t>(fi.gcount()) == data.size() * sizeof(double));
+  std::vector<double> d(outputs.size(), 0.0);
+  for (std::size_t k = 0; k < n; k++)
+  {
+    const auto v = V({data[3 * k], data[3 * k + 1], data[3 * k + 2]});
+    for (std::size_t o = 0; o < outputs.size(); o++)
+    {
+      for (int c = 0; c < 3; c++)
+      {
+        d[o] += data[3 * n * (o + 1) + 3 * k + c] * v[c];
+      }
+    }
+  }
+  return d;
+}
+
 }  // namespace
 
 TEST_CASE("Electrostatic capacitance sensitivities", "[sensitivity][Serial][Parallel]")
@@ -1551,6 +1582,176 @@ TEST_CASE_METHOD(palace::test::SharedTempDir, "Design velocities",
     const double fd = (4.0 * d2 - d1) / 3.0;
     INFO("Volume derivative " << dvolume[p][0] << ", finite difference " << fd);
     CHECK(std::abs(dvolume[p][0] - fd) <= 1.0e-8 * Volume(m.mesh->Get())[0]);
+  }
+}
+
+TEST_CASE_METHOD(palace::test::SharedTempDir,
+                 "Gradients with respect to the node positions",
+                 "[sensitivity][Serial][Parallel]")
+{
+  // The gradients written with "Gradient", contracted with a velocity at the nodes, against
+  // the derivatives along the same velocity given as a table, for each type of problem:
+  // they agree to rounding where Palace keeps the nodes of the file, or refines the mesh
+  // and the velocity is affine. The derivatives with respect to the widths of the sources,
+  // and to the R, L and C of lumped ports, chain with the velocity's change of those.
+  auto Check = [](double d, double ref, double tol)
+  {
+    INFO("contracted gradient " << d << ", derivative " << ref << ", relative difference "
+                                << (d - ref) / ref);
+    CHECK(std::abs(d - ref) <= tol);
+  };
+
+  SECTION("Electrostatic, with uniform refinement")
+  {
+    auto smesh = CurvedCube(mfem::Element::HEXAHEDRON, 2);
+    const VelocityField V = [](const std::array<double, 3> &x) -> std::array<double, 3>
+    {
+      return {0.3 + x[0] - 2.0 * x[1] + 0.5 * x[2], -1.0 + 0.25 * x[0] + x[2],
+              2.0 - x[0] + 3.0 * x[1] - x[2]};
+    };
+    const auto path = temp_dir / "cube.mesh";
+    WriteMesh(smesh, mfem::Vector(smesh.GetNodes()->Size()) = 0.0, 0.0, path);
+    WriteVelocityTable(smesh, "a", NodalVelocity(smesh, V), temp_dir / "velocities.csv");
+    auto config = CubeConfig(path, temp_dir);
+    config["Sensitivity"]["Gradient"] = true;
+    const auto output = RunPalace(config);
+    const auto capacitance = ReadSensitivities(output).at("Capacitance");
+    const auto terminals = capacitance.at("Terminals").get<std::vector<int>>();
+    nlohmann::json outputs;
+    const auto d = ContractGradients(output, V, outputs);
+    REQUIRE(outputs.size() == terminals.size() * (terminals.size() + 1) / 2);
+    for (std::size_t o = 0; o < outputs.size(); o++)
+    {
+      REQUIRE(outputs[o].at("Quantity") == "Capacitance");
+      const auto t = outputs[o].at("Terminals").get<std::vector<int>>();
+      const auto i = std::ranges::find(terminals, t[0]) - terminals.begin(),
+                 j = std::ranges::find(terminals, t[1]) - terminals.begin();
+      const double ref = capacitance.at("Derivatives").at("a")[i][j];
+      Check(d[o], ref, 1.0e-10 * std::abs(ref));
+    }
+  }
+
+  SECTION("Magnetostatic, with the widths of the sources")
+  {
+    // The velocity of the test at fixed currents, which widens the two sources by 0.3 and
+    // 0.2 of their widths.
+    auto smesh =
+        mfem::Mesh::MakeCartesian3D(4, 4, 4, mfem::Element::HEXAHEDRON, 1.0, 1.0, 1.0);
+    for (int e = 0; e < smesh.GetNE(); e++)
+    {
+      mfem::Vector center;
+      smesh.GetElementCenter(e, center);
+      smesh.SetAttribute(e, (center(2) < 0.5) ? 1 : 2);
+    }
+    smesh.SetAttributes();
+    smesh.EnsureNodes();
+    const VelocityField V = [](const std::array<double, 3> &x) -> std::array<double, 3>
+    {
+      const double bubble = x[0] * (1.0 - x[0]) * x[1] * (1.0 - x[1]) * x[2] * (1.0 - x[2]);
+      return {0.3 * x[0] * (1.0 - x[0]) * std::sin(2.0 * x[1] + x[2]),
+              0.3 * x[1] + 0.5 * bubble, 0.2 * x[2] + 0.5 * bubble * std::cos(x[0] + x[1])};
+    };
+    const auto path = temp_dir / "cube.mesh";
+    WriteMesh(smesh, mfem::Vector(smesh.GetNodes()->Size()) = 0.0, 0.0, path);
+    WriteVelocityTable(smesh, "p", NodalVelocity(smesh, V), temp_dir / "velocities.csv");
+    const nlohmann::json config = {
+        {"Problem", {{"Type", "Magnetostatic"}, {"Output", (temp_dir / "out").string()}}},
+        {"Model", {{"Mesh", path.string()}, {"L0", 1.0e-3}, {"Lc", 1.0}}},
+        {"Domains",
+         {{"Materials",
+           {{{"Attributes", {1}}}, {{"Attributes", {2}}, {"Permeability", 2.0}}}}}},
+        {"Boundaries",
+         {{"PEC", {{"Attributes", {1, 3, 5}}}},
+          {"SurfaceCurrent",
+           {{{"Index", 1}, {"Attributes", {6}}, {"Direction", "+X"}},
+            {{"Index", 2}, {"Attributes", {2}}, {"Direction", "+X"}}}}}},
+        {"Solver", {{"Order", 2}, {"Linear", {{"Tol", 1.0e-12}, {"MaxIts", 1000}}}}},
+        {"Sensitivity",
+         {{"Velocities", (temp_dir / "velocities.csv").string()}, {"Gradient", true}}}};
+    const auto output = RunPalace(config);
+    const auto inductance = ReadSensitivities(output).at("Inductance");
+    const auto &derivatives = inductance.at("Derivatives");
+    nlohmann::json outputs;
+    const auto d = ContractGradients(output, V, outputs);
+    REQUIRE(outputs.size() == 3);
+    const std::array<std::pair<std::string, double>, 2> widths = {
+        std::pair{"SurfaceCurrent[1].Elements[1].Width", 0.3},
+        std::pair{"SurfaceCurrent[2].Elements[1].Width", 0.2}};
+    for (std::size_t o = 0; o < outputs.size(); o++)
+    {
+      REQUIRE(outputs[o].at("Quantity") == "Inductance");
+      const auto t = outputs[o].at("Terminals").get<std::vector<int>>();
+      const int i = t[0] - 1, j = t[1] - 1;
+      // The derivative along the table takes the change of the widths by central
+      // differences, to about 1e-10.
+      double chained = d[o], terms = std::abs(d[o]);
+      for (const auto &[name, dlogw] : widths)
+      {
+        chained += derivatives.at(name)[i][j].get<double>() * dlogw;
+        terms += std::abs(derivatives.at(name)[i][j].get<double>() * dlogw);
+      }
+      const double ref = derivatives.at("p")[i][j];
+      Check(chained, ref, 1.0e-8 * terms);
+    }
+  }
+
+  SECTION("Eigenmode, with a lumped port the velocity keeps")
+  {
+    // The lossy cavity of the eigenmode test, with a velocity which moves the interface of
+    // the dielectrics and vanishes on the boundary, the port included.
+    auto smesh =
+        mfem::Mesh::MakeCartesian3D(4, 3, 4, mfem::Element::HEXAHEDRON, 1.0, 0.8, 0.6);
+    for (int e = 0; e < smesh.GetNE(); e++)
+    {
+      mfem::Vector center;
+      smesh.GetElementCenter(e, center);
+      smesh.SetAttribute(e, (center(2) < 0.3) ? 1 : 2);
+    }
+    smesh.SetAttributes();
+    smesh.EnsureNodes();
+    const VelocityField V = [](const std::array<double, 3> &x) -> std::array<double, 3>
+    {
+      const double b =
+          40.0 * x[0] * (1.0 - x[0]) * x[1] * (0.8 - x[1]) * x[2] * (0.6 - x[2]);
+      return {b, 0.5 * b, -0.7 * b};
+    };
+    const auto path = temp_dir / "cavity.mesh";
+    WriteMesh(smesh, mfem::Vector(smesh.GetNodes()->Size()) = 0.0, 0.0, path);
+    WriteVelocityTable(smesh, "p", NodalVelocity(smesh, V), temp_dir / "velocities.csv");
+    const nlohmann::json config = {
+        {"Problem", {{"Type", "Eigenmode"}, {"Output", (temp_dir / "out").string()}}},
+        {"Model", {{"Mesh", path.string()}, {"L0", 1.0e-2}, {"Lc", 1.0}}},
+        {"Domains",
+         {{"Materials",
+           {{{"Attributes", {1}}, {"Permittivity", 2.0}, {"LossTan", 0.01}},
+            {{"Attributes", {2}}, {"Permittivity", 4.0}, {"LossTan", 0.002}}}}}},
+        {"Boundaries",
+         {{"PEC", {{"Attributes", {1, 2, 4, 5, 6}}}},
+          {"LumpedPort",
+           {{{"Index", 1},
+             {"R", 2000.0},
+             {"L", 1.0e-9},
+             {"C", 1.0e-13},
+             {"Attributes", {3}},
+             {"Direction", "+Y"}}}}}},
+        {"Solver",
+         {{"Order", 2},
+          {"Eigenmode", {{"N", 2}, {"Target", 10.0}, {"Tol", 1.0e-11}}},
+          {"Linear", {{"Tol", 1.0e-12}, {"MaxIts", 1000}}}}},
+        {"Sensitivity",
+         {{"Velocities", (temp_dir / "velocities.csv").string()}, {"Gradient", true}}}};
+    const auto output = RunPalace(config);
+    const auto sensitivities = ReadSensitivities(output);
+    nlohmann::json outputs;
+    const auto d = ContractGradients(output, V, outputs);
+    REQUIRE(outputs.size() == 4);
+    for (std::size_t o = 0; o < outputs.size(); o++)
+    {
+      const auto quantity = outputs[o].at("Quantity").get<std::string>();
+      const int m = outputs[o].at("Mode").get<int>() - 1;
+      const double ref = sensitivities.at(quantity).at("Derivatives").at("p")[m];
+      Check(d[o], ref, 1.0e-10 * std::abs(ref));
+    }
   }
 }
 

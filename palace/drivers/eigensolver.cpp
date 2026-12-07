@@ -1264,6 +1264,11 @@ void EigenSolver::PostprocessSensitivities(
   // lumped ports, the per-square values R q_e, L q_e and C / q_e of each element e change
   // with its shape, through q_e = n w_e / l_e (see LumpedPortData).
   const DesignVelocities velocities(design_velocities.get(), iodata, space_op.GetMesh());
+  std::unique_ptr<NodalGradients> gradients;
+  if (iodata.sensitivity.gradient)
+  {
+    gradients = std::make_unique<NodalGradients>(iodata, space_op.GetMesh());
+  }
   const int n_modes = static_cast<int>(omega.size());
   Mpi::Print("\nComputing the sensitivities of {:d} mode{}\n", n_modes,
              (n_modes > 1) ? "s" : "");
@@ -1382,6 +1387,7 @@ void EigenSolver::PostprocessSensitivities(
   std::vector<std::vector<std::complex<double>>> domega(
       names.size(), std::vector<std::complex<double>>(n_modes, 0.0));
   std::vector<bool> degenerate(n_modes, false);
+  std::vector<Vector> domega_r(gradients ? n_modes : 0), domega_i(domega_r.size());
   auto omega_eb = omega;
   const ExtraSystemMatrixFunction funcA2 =
       [&space_op](std::complex<double> l) -> std::optional<std::unique_ptr<ComplexOperator>>
@@ -1466,7 +1472,7 @@ void EigenSolver::PostprocessSensitivities(
     auto Derivative = [&](const ComplexOperator *dT) -> std::complex<double>
     { return dT ? c * TransposeProduct(comm, *dT, x, y) : 0.0; };
     std::size_t k = 0;
-    if (velocities.Size() > 0)
+    if (velocities.Size() > 0 || gradients)
     {
       const auto dT = space_op.GetSystemShapeDerivative(1.0, lambda, lambda2, omega[m]);
       Vector gr, gi;
@@ -1475,6 +1481,16 @@ void EigenSolver::PostprocessSensitivities(
       for (std::size_t p = 0; p < velocities.Size(); p++)
       {
         domega[k++][m] = c * std::complex<double>(dr[p], di[p]);
+      }
+      if (gradients)
+      {
+        // The real and imaginary parts of the gradient of ω, c (gr + i gi).
+        domega_r[m] = gr;
+        domega_r[m] *= c.real();
+        domega_r[m].Add(-c.imag(), gi);
+        domega_i[m] = gr;
+        domega_i[m] *= c.imag();
+        domega_i[m].Add(c.real(), gi);
       }
     }
     for (const auto &term : material_terms)
@@ -1551,12 +1567,30 @@ void EigenSolver::PostprocessSensitivities(
       }
     }
   }
+  if (gradients)
+  {
+    for (int m = 0; m < n_modes; m++)
+    {
+      if (degenerate[m])
+      {
+        continue;
+      }
+      gradients->Add({{"Quantity", "Frequency"}, {"Mode", m + 1}}, domega_r[m], GHz);
+      if (!Q[m].is_null())
+      {
+        Vector gQ(domega_r[m]);
+        gQ *= aQ[m][0];
+        gQ.Add(aQ[m][1], domega_i[m]);
+        gradients->Add({{"Quantity", "QualityFactor"}, {"Mode", m + 1}}, gQ, 1.0);
+      }
+    }
+  }
   const nlohmann::json sensitivities = {
       {"Frequency",
        {{"Unit", "GHz"}, {"Modes", modes}, {"Value", f}, {"Derivatives", std::move(df)}}},
       {"QualityFactor",
        {{"Unit", ""}, {"Modes", modes}, {"Value", Q}, {"Derivatives", std::move(dQ)}}}};
-  WriteSensitivities(sensitivities, post_dir, comm);
+  WriteSensitivities(sensitivities, post_dir, comm, gradients.get());
 }
 
 }  // namespace palace

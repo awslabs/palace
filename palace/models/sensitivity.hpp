@@ -4,6 +4,7 @@
 #ifndef PALACE_MODELS_SENSITIVITY_HPP
 #define PALACE_MODELS_SENSITIVITY_HPP
 
+#include <array>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -66,6 +67,40 @@ public:
   Differentiate(const std::function<std::vector<double>(const mfem::ParMesh &)> &f) const;
 };
 
+//
+// The gradients of outputs with respect to the positions of the mesh nodes, at the owned
+// true DOFs of the mesh nodal space (config["Sensitivity"]["Gradient"]). The derivative of
+// an output along a velocity is the sum over the nodes of the dot product of its gradient
+// with the velocity there, for any number of velocities, without a table of them.
+//
+class NodalGradients
+{
+private:
+  const mfem::ParMesh &mesh;
+
+  // The true DOFs of the components of each owned node (-1 for components beyond the space
+  // dimension), and the mesh length units of a nondimensional length.
+  std::vector<std::array<int, 3>> tdofs;
+  double scale;
+
+  // The description and the gradient of each output, three values per owned node in its
+  // unit per mesh length unit, as the bytes of this process's part of the file.
+  std::vector<nlohmann::json> outputs;
+  std::vector<std::string> parts;
+
+public:
+  NodalGradients(const IoData &iodata, const Mesh &mesh);
+  ~NodalGradients();
+
+  // Add the gradient g of an output described by entry, on the true DOFs of the mesh nodal
+  // space in nondimensional units, times unit, the dimensional unit of the output.
+  void Add(nlohmann::json entry, const Vector &g, double unit);
+
+  // Write the positions of the nodes and the gradients to sensitivity-gradient.bin in
+  // post_dir, and return their description for sensitivity.json. Collective.
+  nlohmann::json Write(const std::filesystem::path &post_dir);
+};
+
 // The products u_jᵀ op u_i of L-vectors, for a symmetric operator.
 mfem::DenseMatrix GramMatrix(const mfem::Operator &op, const std::vector<Vector> &u,
                              MPI_Comm comm);
@@ -78,10 +113,14 @@ nlohmann::json ToJson(const mfem::DenseMatrix &A, double scale);
 std::string MaterialDerivativeName(int m, const std::string &property);
 std::string LumpedPortDerivativeName(int idx, const std::string &element);
 
-// Write the sensitivities to sensitivity.json in the given directory, from the root.
-// Collective.
-void WriteSensitivities(const nlohmann::json &sensitivities,
-                        const std::filesystem::path &post_dir, MPI_Comm comm);
+// The name of the derivatives with respect to a relative change of the width of element e
+// (0-based) of surface current source idx.
+std::string SurfaceCurrentDerivativeName(int idx, int e);
+
+// Write the sensitivities to sensitivity.json in the given directory, from the root, with
+// the gradients if given. Collective.
+void WriteSensitivities(nlohmann::json sensitivities, const std::filesystem::path &post_dir,
+                        MPI_Comm comm, NodalGradients *gradients = nullptr);
 
 }  // namespace palace
 

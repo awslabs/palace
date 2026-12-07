@@ -449,6 +449,11 @@
         "Velocities": {
           "type": "string",
           "description": "Path to a CSV table of the velocities of the design parameters at nodes of the input mesh: the columns `x`, `y` and `z` of the coordinates of each node, in mesh length units, then the columns `<name>.x`, `<name>.y` and `<name>.z` of the velocity of each parameter, in mesh length units per unit of the parameter. The velocity is zero at the nodes the table does not list."
+        },
+        "Gradient": {
+          "type": "boolean",
+          "default": false,
+          "description": "Write the gradients of the outputs with respect to the positions of the nodes of the mesh to `sensitivity-gradient.bin`, so that their derivatives along any velocities are their dot products with the velocities at the nodes, without a table of velocities."
         }
       }
     }

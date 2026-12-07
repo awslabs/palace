@@ -59,7 +59,8 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     of their velocities at the nodes of the input mesh, for example from DeviceLayout.jl,
     which *Palace* carries through its refinement of the mesh, so that the derivatives are
     those of simulations on morphed input meshes, at fixed lumped port elements and source
-    currents. SchemaVer 6-7-0.
+    currents. With `"Gradient"`, it also writes the gradients of the outputs with respect to
+    the positions of the mesh nodes, for any number of parameters. SchemaVer 6-7-0.
     [PR 1127](https://github.com/awslabs/palace/pull/1127).
 
 #### Interface Changes
