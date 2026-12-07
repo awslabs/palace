@@ -20,6 +20,8 @@ namespace
 
 constexpr const char *kEnergiesSite = "the serving's energies (lane idv2-wire, W3)";
 
+}  // namespace
+
 // A defect raised on some ranks (an exception's text), told on every rank before the next
 // collective: every rank throws with the texts gathered on the root (elsewhere the site).
 void StopOnAnyRank(MPI_Comm comm, const std::string &local_error)
@@ -35,6 +37,9 @@ void StopOnAnyRank(MPI_Comm comm, const std::string &local_error)
   throw std::runtime_error(std::string("IDENTIFICATION v2 STOP in ") + kEnergiesSite +
                            ": " + std::string(all.begin(), all.end()));
 }
+
+namespace
+{
 
 // One chunk of a rank's applied placements (`members`, indices into `block`; empty on a
 // rank with fewer chunks): located, walked and projected at every field part; per
