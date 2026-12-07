@@ -2338,6 +2338,10 @@ ElectrostaticSolverData::ElectrostaticSolverData(const json &electrostatic,
   response_matrix = electrostatic.value("ResponseMatrix", response_matrix);
   aggregate_response_matrix =
       electrostatic.value("AggregateResponseMatrix", aggregate_response_matrix);
+  block_solve_size = electrostatic.value("BlockSolveSize", block_solve_size);
+  MFEM_VERIFY(block_solve_size >= 0, "Electrostatic \"BlockSolveSize\" must be >= 0!");
+  cell_matrix_blas = electrostatic.value("CellMatrixBLAS", cell_matrix_blas);
+  phase_timers = electrostatic.value("PhaseTimers", phase_timers);
   if (auto it = electrostatic.find("CellMatrix"); it != electrostatic.end())
   {
     MFEM_VERIFY(it->is_object(), "Electrostatic \"CellMatrix\" must be an object!");

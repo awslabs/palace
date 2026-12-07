@@ -69,6 +69,11 @@ public:
   int NumTotalMult() const { return ksp_mult; }
   int NumTotalMultIterations() const { return ksp_mult_it; }
   int NumTotalMultUnconverged() const { return ksp_mult_unconverged; }
+
+  // Test only: x[k] = B rhs[k] for k in [first, first + count) by one block application
+  // of a wrapped sparse direct solver; false when the preconditioner is not one.
+  bool BlockMultPreconditioner(const std::vector<VecType> &rhs, std::vector<VecType> &x,
+                               int first, int count) const;
   double GetInitialResidual() const { return ksp->GetInitialRes(); }
   double GetFinalResidual() const { return ksp->GetFinalRes(); }
   double GetFinalRelativeResidual() const

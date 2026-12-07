@@ -2567,6 +2567,13 @@ public:
   // Whether to sum response-matrix entries over physical edges before writing them.
   bool aggregate_response_matrix = false;
 
+  // Test-only switches of a response-matrix run (utils/prototype.hpp), off by default:
+  // the block size of the sources' sparse direct solves (0: one source at a time), the
+  // cell matrix's products by BLAS, and the sub-step timers of the post-processing.
+  int block_solve_size = 0;
+  bool cell_matrix_blas = false;
+  bool phase_timers = false;
+
   // The cut-cell matrix of the energy-consistent total (Solver.Electrostatic.CellMatrix,
   // absent by default): the cells of the owned slots, from the Signature rows of an
   // ownership file's group (3D) or from inline point sites with their radius (2D), written
