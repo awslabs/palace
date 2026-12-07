@@ -20,7 +20,7 @@ namespace palace
 
 DesignVelocities::DesignVelocities(const mesh::NodalFields *fields, const IoData &iodata,
                                    const Mesh &mesh)
-  : mesh(mesh.Get())
+  : mesh(mesh.Get()), scale(iodata.units.GetMeshLengthRelativeScale())
 {
   if (!fields)
   {
@@ -29,43 +29,53 @@ DesignVelocities::DesignVelocities(const mesh::NodalFields *fields, const IoData
   names = fields->GetNames();
   const auto *nodal_fespace =
       dynamic_cast<const mfem::ParFiniteElementSpace *>(this->mesh.GetNodes()->FESpace());
-
-  // The velocities on the true DOFs of the nodal space, in nondimensional units.
-  const double scale = iodata.units.GetMeshLengthRelativeScale();
-  const int sdim = this->mesh.SpaceDimension();
   for (std::size_t p = 0; p < names.size(); p++)
   {
     const auto &values = fields->GetNodalValues(p);
     MFEM_VERIFY(nodal_fespace && values.ParFESpace() == nodal_fespace,
                 "The design velocities are not on the nodal space of the mesh!");
-    const auto *h_values = values.HostRead();
-    auto &V = velocities.emplace_back(nodal_fespace->GetTrueVSize());
-    V.UseDevice(true);
-    V = 0.0;
-    auto *h_V = V.HostReadWrite();
-    for (int i = 0; i < nodal_fespace->GetNDofs(); i++)
+    velocities.push_back(&values);
+  }
+  for (int vdof = 0; vdof < nodal_fespace->GetVSize(); vdof++)
+  {
+    if (const int tdof = nodal_fespace->GetLocalTDofNumber(vdof); tdof >= 0)
     {
-      for (int c = 0; c < sdim; c++)
-      {
-        const int vdof = nodal_fespace->DofToVDof(i, c);
-        const int tdof = nodal_fespace->GetLocalTDofNumber(vdof);
-        if (tdof >= 0)
-        {
-          h_V[tdof] = h_values[vdof] / scale;
-        }
-      }
+      owned_vdofs.push_back(vdof);
+      owned_tdofs.push_back(tdof);
     }
   }
 }
 
 DesignVelocities::~DesignVelocities() = default;
 
+Vector DesignVelocities::GetVelocity(std::size_t p) const
+{
+  const auto &nodal_fespace = *velocities[p]->ParFESpace();
+  Vector V(nodal_fespace.GetTrueVSize());
+  V.UseDevice(true);
+  V = 0.0;
+  const auto *h_v = velocities[p]->HostRead();
+  auto *h_V = V.HostReadWrite();
+  for (std::size_t k = 0; k < owned_vdofs.size(); k++)
+  {
+    h_V[owned_tdofs[k]] = h_v[owned_vdofs[k]] / scale;
+  }
+  return V;
+}
+
 std::vector<double> DesignVelocities::Contract(const Vector &g) const
 {
-  std::vector<double> d(Size());
+  std::vector<double> d(Size(), 0.0);
+  const auto *h_g = g.HostRead();
   for (std::size_t p = 0; p < Size(); p++)
   {
-    d[p] = linalg::LocalDot(g, velocities[p]);
+    const auto *h_v = velocities[p]->HostRead();
+    double s = 0.0;
+    for (std::size_t k = 0; k < owned_vdofs.size(); k++)
+    {
+      s += h_g[owned_tdofs[k]] * h_v[owned_vdofs[k]];
+    }
+    d[p] = s / scale;
   }
   Mpi::GlobalSum(static_cast<int>(d.size()), d.data(), mesh.GetComm());
   return d;
@@ -111,17 +121,15 @@ std::vector<std::vector<double>> DesignVelocities::Differentiate(
     extent = std::max(extent, hi[c] - lo[c]);
   }
 
-  mfem::Vector V_l(nodal_fespace.GetVSize());
   for (std::size_t p = 0; p < Size(); p++)
   {
-    double v_max = velocities[p].Normlinf();
+    double v_max = velocities[p]->Normlinf() / scale;
     Mpi::GlobalMax(1, &v_max, comm);
     const double h = (v_max > 0.0) ? 1.0e-6 * extent / v_max : 1.0;
-    nodal_fespace.GetProlongationMatrix()->Mult(velocities[p], V_l);
     auto Evaluate = [&](double t)
     {
       nodes = X;
-      nodes.Add(t, V_l);
+      nodes.Add(t / scale, *velocities[p]);
       moved_mesh->NodesUpdated();
       return f(*moved_mesh);
     };
