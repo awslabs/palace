@@ -3267,7 +3267,9 @@ TEST_CASE("rectangular_guide_boundarymode_waveportpec",
 // with vacuum, at 0.1 GHz, below the cutoff c₀ / 2W ≈ 0.15 GHz of TE10:
 // kₙ = −i √((π/W)² − k²), the root which decays along the guide. The error of a mode is
 // estimated only when it is propagating, so that the solve computes no error indicator and
-// writes no error-indicators.csv.
+// writes no error-indicators.csv. The target is the automatic one, not n_eff = 1, where the
+// shift cancels the vacuum mass term of the transverse block: SuperLU_DIST does not factor
+// the system with its curl-curl block accurately, and finds a spurious mode.
 TEST_CASE("rectangular_guide_boundarymode_cutoff", "[Serial][Parallel][GPU][Regression]")
 {
   palace::test::RegressionOptions opts;
