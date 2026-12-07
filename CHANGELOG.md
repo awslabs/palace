@@ -85,7 +85,7 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     previous adaptive simulation or a prism mesh, could not be saved before:
     `"ExportPrerefinedMesh"` exports neither nonconforming meshes nor the refinement of
     `"UniformLevels"`. SchemaVer 6-7-1
-    [PR YYYY](https://github.com/awslabs/palace/pull/YYYY).
+    [PR 1348](https://github.com/awslabs/palace/pull/1348).
 
 #### Performance Improvements
 
