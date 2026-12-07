@@ -806,7 +806,14 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     takes an optional integrand (`SectionIntegrand`; without one its arithmetic is
     unchanged bit for bit); a run whose contacts depart by more than 2 % of the field's
     largest conductor potential difference (the 3D pass's and the sections') is
-    CONDUCTORS. No run calls it yet: every output is unchanged.
+    CONDUCTORS. No run calls it yet: every output is unchanged. The whole field
+    (`identificationv2maxwelltotals.hpp`): from the served records on, a Maxwell field's
+    two parts are one whole field, combined with Palace's time-average weight 1/2 (its
+    records, its class table, its sample densities, its cell integrand eps |E|^2 of both
+    parts), so that the serving's own ledgers, device cells and totals run on it
+    unchanged; the cell rule integrates a Nedelec field's eps |E|^2 exactly on an affine
+    element (its element order + 1; a potential's rule unchanged). No run calls it yet:
+    every output is unchanged.
   - IDENTIFICATION v2, THE WIRING, the stored models' energies (lane idv2-wire, W3a;
     `identificationv2servingenergies.hpp`): on a rank's block of served owners, each
     owner's first candidate in rank whose archive passes is taken, its frame checked against
