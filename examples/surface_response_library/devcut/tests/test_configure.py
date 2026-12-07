@@ -113,7 +113,8 @@ class TestCellKey(unittest.TestCase):   # page 7e's F8; the ecell CONTRACT s4; P
     def test_version_1_has_no_key_and_version_2_adds_only_the_key_on_the_legs_ownership_file(self):
         v1 = configure.leg_config(*self.ARGS)
         self.assertEqual(v1, configure.leg_config(*self.ARGS, cell=None))
-        self.assertEqual(sorted(v1["Solver"]["Electrostatic"]), ["AggregateResponseMatrix", "ResponseMatrix", "Save"])
+        self.assertEqual(sorted(v1["Solver"]["Electrostatic"]),
+                         ["AggregateResponseMatrix", "BlockSolveSize", "ResponseMatrix", "Save"])   # AC-R2: + the block solve
         v2 = configure.leg_config(*self.ARGS, cell=[0, 1])
         self.assertEqual(v2["Solver"]["Electrostatic"].pop("CellMatrix"),
                          {"OwnershipDataFile": "/o.csv", "OwnershipGroup": 1, "OwnedSlots": [0, 1]})

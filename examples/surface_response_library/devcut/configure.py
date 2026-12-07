@@ -6,7 +6,8 @@ from the device-cut lane's config.py (ownership_csv, other_pieces, leg) and cfg/
 drive set's sources as PrescribedPotential
 (Index 1 CHECK, 2 CHECK2, then the basis rows in the page's order), the owned-cell energies through Postprocessing Dielectric
 with OwnershipDataFile / OwnershipGroup (1 SA, 2 MS, 3 MA) / OwnershipSlot and LocalizeEdgeEnergy at EdgeDistances = [R],
-ResponseMatrix + AggregateResponseMatrix. No new Palace key. The paths the run reads (the mesh, the traces, the ownership
+ResponseMatrix + AggregateResponseMatrix, and the sources solved in blocks (BlockSolveSize: recipe.BLOCK_SOLVE_SIZE_3D;
+AC-R2). The paths the run reads (the mesh, the traces, the ownership
 file) are inputs: they are where the run sees them. R comes from the problem (M11): no micron length stands for it."""
 import json
 import os
@@ -256,7 +257,9 @@ def leg_config(drive, manifest, have, mesh, traces, ownership, box, zc, R, n_slo
            "Boundaries": {"PrescribedPotential": pp,
                           "Postprocessing": {"Dielectric": dielectric_entries(by, sorted(walls + clips), box, zc, R, n_slots,
                                                                               ownership)}},
-           "Solver": {"Order": order, "Electrostatic": {"Save": 0, "ResponseMatrix": True, "AggregateResponseMatrix": True},
+           "Solver": {"Order": order,
+                      "Electrostatic": {"Save": 0, "ResponseMatrix": True, "AggregateResponseMatrix": True,
+                                        "BlockSolveSize": recipe.BLOCK_SOLVE_SIZE_3D},   # AC-R2: the block solve
                       "Linear": linear_block(recipe.LINEAR_SOLVER_3D if solver is None else solver)}}
     if grp[0] or clip.CLIP_ATTR["ground"] in clips:   # P10BC-R43: a clip face on the device's ground joins the Ground
         cfg["Boundaries"]["Ground"] = {"Attributes": sorted(grp[0] + [a for a in clips if a == clip.CLIP_ATTR["ground"]])}

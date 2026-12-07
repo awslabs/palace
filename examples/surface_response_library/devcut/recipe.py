@@ -52,6 +52,14 @@ LINEAR_SOLVERS_3D = ("MUMPS", "STRUMPACK")
 # keeps 16 B an unknown an iteration up to MaxSize = MaxIts = 1000 (about 580 GB at 36 M unknowns) where a leg iterates
 # many times; the entry records each leg's TotalIts against its TotalSolves (legread.solver_counts, the flag).
 KSP_TYPE_3D = "FGMRES"
+# AC-R2 (lane build-accel): THE 3D LEGS' BLOCK SOLVE, Solver.Electrostatic.BlockSolveSize of every 3D leg (the same legs as
+# KSP_TYPE_3D; the sections have none): after the first source, the right-hand sides of 54 sources at a time are solved by ONE
+# application of the factorisation, and each solution is the initial guess of that source's own FGMRES solve (0 iterations
+# when it holds). Measured at real size on five legs (lane build-speed2, session 3): a further 9 to 12 % of a leg on top of
+# FGMRES; the stored numbers within 3.8e-14 of their largest entry (the bar 1e-9); 9 to 15 % more memory. The recipe
+# version does not move (no stored number moves beyond the floor). AN IMAGE WITHOUT THE KEY REFUSES SUCH A LEG AT LOAD (the
+# schema): the key needs an image of main with it.
+BLOCK_SOLVE_SIZE_3D = 54
 # S2.8's five profile parameters of the library of record: MetalThickness, OveretchDepth (um), SidewallAngle (deg),
 # TopRoundingRadius, BottomRoundingRadius (um)
 PROFILE_NAMES = ("MetalThickness", "OveretchDepth", "SidewallAngle", "TopRoundingRadius", "BottomRoundingRadius")
@@ -220,7 +228,7 @@ def constants():
             "wall_cap_ladder": None if WALL_CAP_LADDER_K is None else {"k": list(WALL_CAP_LADDER_K), "c_k": "2^(-k/2)",
                                                                        "basis": "SEARCH"},
             "count_check": {"K": COUNT_CHECK_K, "cause": COUNT_CHECK_CAUSE, "words": COUNT_CHECK_WORDS},
-            "ksp_type_3d": KSP_TYPE_3D}
+            "ksp_type_3d": KSP_TYPE_3D, "block_solve_size_3d": BLOCK_SOLVE_SIZE_3D}
 
 
 def gap_boxes(local_sizes, r, divisor=1.0):

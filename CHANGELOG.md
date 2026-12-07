@@ -1488,6 +1488,12 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     and solves and a flag where they exceed the solves (records/build.json `linear_solver`). A model
     prepared under `p10b-recipe-9` is refused (RECIPE) and prepared again. No Palace code or output
     changes.
+  - THE 3D LEGS' BLOCK SOLVE (AC-R2): every 3D leg of the device-cut builder now names
+    `Solver.Electrostatic.BlockSolveSize` 54 (`devcut.recipe.BLOCK_SOLVE_SIZE_3D`; the key of
+    `drivers/electrostaticblocksolve`): measured at real size on five legs as a further 9 to 12 % of
+    a leg on top of FGMRES, with the stored numbers within 3.8e-14 of their largest entry and 9 to
+    15 % more memory. The recipe version does not move; the build record names the size
+    (`block_solve_size_3d`); an image without the key refuses such a leg at load. Sections unchanged.
   - THE 3D LEGS' KRYLOV WRAPPER (BS2-R3): every 3D leg of the device-cut builder now names KSPType
     FGMRES (`devcut.recipe.KSP_TYPE_3D`, was CG) for both solvers, so that the exact factorisation
     is applied once a source instead of three times, measured on three legs as -21.0, -23.4 and

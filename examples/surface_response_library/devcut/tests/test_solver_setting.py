@@ -1,7 +1,8 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 """P10BC-R106 (1), AM-R5: THE 3D LEGS' SOLVER SETTING (devcut.recipe.LINEAR_SOLVER_3D). The default writes every
-configuration as before, byte for byte but the KSPType (BS2-R3: devcut.recipe.KSP_TYPE_3D); STRUMPACK changes the Type and adds
+configuration as before, byte for byte but the KSPType (BS2-R3: devcut.recipe.KSP_TYPE_3D) and the BlockSolveSize (AC-R2:
+devcut.recipe.BLOCK_SOLVE_SIZE_3D); STRUMPACK changes the Type and adds
 the explicit PT-Scotch ordering, nothing else;
 the leg's record names its solver; the plan takes the second node table by it (a table file of another solver refused)."""
 import hashlib
@@ -30,12 +31,15 @@ def cfg(drive, n, cell=None):
 
 class SolverSetting(unittest.TestCase):
     def test_the_default_is_mumps_and_writes_the_configurations_as_before_but_the_ksp_type(self):
-        """BS2-R3: the KSPType FGMRES in its place (the block's second key); with CG put back, the bytes of before."""
+        """BS2-R3: the KSPType FGMRES in its place (the block's second key); AC-R2: the BlockSolveSize in its place (the
+        Electrostatic block's fourth key); with CG put back and the size taken out, the bytes of before."""
         self.assertEqual(recipe.LINEAR_SOLVER_3D, "MUMPS")
         for drive, n, cell, sha in BEFORE:
             c = cfg(drive, n, cell)
             self.assertEqual(list(c["Solver"]["Linear"].items())[1], ("KSPType", "FGMRES"))
             c["Solver"]["Linear"]["KSPType"] = "CG"
+            self.assertEqual(list(c["Solver"]["Electrostatic"].items())[3], ("BlockSolveSize", 54))
+            del c["Solver"]["Electrostatic"]["BlockSolveSize"]
             self.assertEqual(hashlib.sha256(json.dumps(c, indent=1).encode()).hexdigest(), sha)
 
     def test_strumpack_changes_the_type_and_adds_the_explicit_ptscotch_ordering_only(self):

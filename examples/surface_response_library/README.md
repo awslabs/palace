@@ -195,6 +195,13 @@ configuration. This directory holds the Python package `devcut/`:
     iteration (records/build.json `linear_solver` flags it). It moves with the builders' batch in
     one recipe move (`p10b-recipe-11`, a version-2 build `p10b-recipe-12`; `constants()` records
     `ksp_type_3d`). Sections keep their CG block.
+    THE BLOCK SOLVE (AC-R2): `recipe.BLOCK_SOLVE_SIZE_3D` = 54 as `Solver.Electrostatic.BlockSolveSize`
+    of every 3D leg (the same legs): after the first source, 54 sources' right-hand sides a call of
+    the factorisation, each solution the initial guess of that source's own FGMRES solve (measured
+    at real size on five legs: a further 9 to 12 % of a leg, the stored numbers within 3.8e-14 of
+    their largest entry, 9 to 15 % more memory). The recipe version does not move; `constants()`
+    records `block_solve_size_3d`. An image without the key refuses such a leg at load (the schema):
+    the key needs an image of main that has it. Sections have no such key.
   - `build_library.py` (P10b-2): THE COMMAND, one step a call (below).
 
 THE JULIA ENVIRONMENT (once, in a fresh clone or extract, before any build or test that meshes):
