@@ -46,8 +46,11 @@ LINEAR_SOLVERS_3D = ("MUMPS", "STRUMPACK")
 # Measured on three real legs of the final plan on the build image (base CG then FGMRES on the same nodes; STRUMPACK): Palace
 # Total -21.0 % (4.30 M unknowns, 48 ranks), -23.4 % (9.74 M, 192 ranks), -16.1 % (20.1 M, 384 ranks); every stored matrix
 # within 1.6e-14, 2.7e-14, 6.9e-15 of its largest entry (the bar 1e-8); every source one iteration, residual below 1e-13.
-# Where an application does not converge (a factorisation that is not exact), the same Tol 1e-10 still rules and the
-# iteration goes on, up to MaxIts, as under CG.
+# Where an application does not converge (a factorisation that is not exact), FGMRES then iterates to Tol 1e-10 on the l2
+# residual (recurrence estimate) relative to ||b||_2, CG on the B-norm; with an inexact preconditioner both give the same
+# accuracy order on a desktop test (STRUMPACK-MP 7.0e-10 vs 5.8e-10, BoomerAMG 3.8e-9 vs 4.0e-9). THE MEMORY TERM: FGMRES
+# keeps 16 B an unknown an iteration up to MaxSize = MaxIts = 1000 (about 580 GB at 36 M unknowns) where a leg iterates
+# many times; the entry records each leg's TotalIts against its TotalSolves (legread.solver_counts, the flag).
 KSP_TYPE_3D = "FGMRES"
 # S2.8's five profile parameters of the library of record: MetalThickness, OveretchDepth (um), SidewallAngle (deg),
 # TopRoundingRadius, BottomRoundingRadius (um)

@@ -183,8 +183,12 @@ configuration. This directory holds the Python package `devcut/`:
     leg under both solvers (levels, element-order legs, count check, gap check): the exact
     factorisation converges in one application, applied once a source instead of three times
     (measured on three legs: Palace's total time -21.0, -23.4 and -16.1 %, every stored matrix
-    within 3e-14 of its largest entry); the same `Tol` 1e-10 rules where it would not. It moves the
-    recipe (`p10b-recipe-11`, a version-2 build `p10b-recipe-12`; `constants()` records
+    within 3e-14 of its largest entry). Where it would not converge in one, FGMRES iterates to `Tol`
+    1e-10 on the l2 residual (recurrence estimate) relative to ||b||_2, CG on the B-norm; with an
+    inexact preconditioner both give the same accuracy order on a desktop test (STRUMPACK-MP 7.0e-10
+    vs 5.8e-10, BoomerAMG 3.8e-9 vs 4.0e-9); a leg iterating many times holds 16 B an unknown an
+    iteration (records/build.json `linear_solver` flags it). It moves with the builders' batch in
+    one recipe move (`p10b-recipe-11`, a version-2 build `p10b-recipe-12`; `constants()` records
     `ksp_type_3d`). Sections keep their CG block.
   - `build_library.py` (P10b-2): THE COMMAND, one step a call (below).
 
