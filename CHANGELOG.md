@@ -51,6 +51,12 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     (`farfield-rcs.csv`, `rcs-monostatic.csv`). See the new example
     `examples/rcs_coated_sphere`. SchemaVer 6-5-0
     [PR 1212](https://github.com/awslabs/palace/pull/1212).
+  - Added `MattisBardeen` and `TabulatedConductivity` terms to frequency-dependent
+    `Permittivity` objects, for superconductors and other conductors with a complex
+    conductivity `σ(ω) = σ₁ - iσ₂`, in driven, boundary mode, and eigenmode simulations,
+    and an optional `"Permittivity"` of the conductor on finite conductivity boundaries,
+    which models superconducting films by their surface impedance. SchemaVer 6-7-0
+    [PR 1309](https://github.com/awslabs/palace/pull/1309).
   - Added shape and material sensitivities. With the `"Sensitivity"` section, *Palace*
     writes the derivatives of the capacitance and inductance matrices (electrostatic and
     magnetostatic simulations), and of the frequencies and quality factors of the eigenmodes,
@@ -60,7 +66,7 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     which *Palace* carries through its refinement of the mesh, so that the derivatives are
     those of simulations on morphed input meshes, at fixed lumped port elements and source
     currents. With `"Gradient"`, it also writes the gradients of the outputs with respect to
-    the positions of the mesh nodes, for any number of parameters. SchemaVer 6-7-0.
+    the positions of the mesh nodes, for any number of parameters. SchemaVer 6-8-0.
     [PR 1127](https://github.com/awslabs/palace/pull/1127).
 
 #### Interface Changes
@@ -79,6 +85,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     solves and accept eigenpairs at their first restart only below `Tol / 10`, and solves
     after one of over 10 cycles use 6 more basis vectors and `Tol / 10`. SchemaVer 6-6-0
     [PR 1205](https://github.com/awslabs/palace/pull/1205).
+  - `"BoundaryMode"` simulations now stop when a boundary attribute is given more than one
+    boundary condition, as the other simulation types do, instead of adding the terms of
+    each. `"WavePortPEC"` still overrides the other boundary conditions of an attribute.
+    [PR 1298](https://github.com/awslabs/palace/pull/1298).
 
 #### Performance Improvements
 
@@ -97,6 +107,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     of each process is selected, and its context created, before `MPI_Init`, so that MPI
     libraries which set up the communication between the GPUs of a node in `MPI_Init`,
     like Open MPI 5, can do so. [PR 1260](https://github.com/awslabs/palace/pull/1260).
+  - When the real and imaginary parts of a complex-valued matrix have the same sparsity
+    pattern, the local rows for the sparse direct solvers in complex arithmetic add the two
+    parts in place, so each row sorts half as many entries. For a matrix with 749k unknowns
+    on one process, this step takes 1.6 s instead of 3.6 s.
+    [PR 1334](https://github.com/awslabs/palace/pull/1334).
 
 #### Bug Fixes
 
@@ -156,26 +171,69 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     stalls now ends early, `"MaxRestart"` also bounds the convergences of a guess below the
     target, and a `"PreconditionerLag"` of `0` is taken as `1`. SchemaVer 6-6-1
     [PR 1299](https://github.com/awslabs/palace/pull/1299).
+  - Fixed the reference admittance `Y_ref` of wave ports in `rom-port-reference.csv`, which
+    depended on round-off and on the basis: the ports of a symmetric line differed by up to
+    about 130%. It is now the admittance of the port's load at its terminal with the other
+    basis vectors held at zero, so that `|Y_ref| = 1/Z_0` at the center of the band; for
+    hybrid modes, it can be several times its value in version 0.19.0.
+    [PR 1217](https://github.com/awslabs/palace/pull/1217).
+  - `"BoundaryMode"` simulations and wave port modes apply the second-order absorbing
+    boundary condition (`"Absorbing"` with `"Order": 2`) on the edges of the cross-section,
+    and wave ports its term along these edges, which changes their results (in a guide with
+    absorbing sides, |S11| goes from −37 to −79 dB). Modes on non-passive edges warn.
+    [PR 1298](https://github.com/awslabs/palace/pull/1298).
+  - Fixed the boundary-mode `Sn` output for materials whose out-of-plane permeability
+    differs from the in-plane one: the in-plane magnetic field of the mode was computed with
+    the out-of-plane inverse permeability, so that `Sn` did not integrate to the mode power.
+    [PR 1298](https://github.com/awslabs/palace/pull/1298).
+  - Fixed the modes of `"BoundaryMode"` simulations and wave ports with an anisotropic
+    permeability, which changes their results: for μ = diag(μx, μy, μz), the mode with E
+    along y had the kₙ of μy instead of μx (TM01 of `cylinder_driven_wave_tm_aniso` goes
+    from 75.2 to 90.19 1/m, against 90.22). A μ tilted from the normal now warns.
+    [PR 1298](https://github.com/awslabs/palace/pull/1298).
+  - Fixed the domain energies of boundary mode simulations, which omitted the out-of-plane
+    electric field and the in-plane magnetic flux density: the magnetic energy of a
+    quasi-TEM mode was nearly zero, and the electric energy of a mode with a longitudinal
+    field was incomplete (a TM mode of a hollow guide lost 36% to 41% of it).
+    [PR 1308](https://github.com/awslabs/palace/pull/1308).
+  - Fixed the surface impedance of finite conductivity boundaries with a thickness of more
+    than about 700 skin depths, which was NaN and aborted the solve.
+    [PR 1309](https://github.com/awslabs/palace/pull/1309).
 
 #### Documentation
 
   - Added the microstrip patch antenna example and a PML section to the dipole antenna
     example, and described the PML in the boundary conditions guide.
     [PR 1048](https://github.com/awslabs/palace/pull/1048).
+  - Added the superconducting line example, which reproduces the propagation of
+    picosecond pulses on a Nb microstrip with the Mattis-Bardeen conductivity of the films,
+    meshed or as surface impedance boundaries.
+    [PR 1309](https://github.com/awslabs/palace/pull/1309).
 
 #### Build system
 
+  - The required `build-test-arm64-gcc` job of pull requests also runs the unit tests on
+    MFEM's debug device, on 1 and 2 processes (the `debug` label of the installed tests),
+    which fails on a host access to data whose valid copy is on the device. They ran only
+    in the long tests, after the merge.
+    [PR 1337](https://github.com/awslabs/palace/pull/1337).
   - Concurrent runs of the tests no longer overwrite or delete each other's temporary
     files, which made them fail or hang, or register fewer installed tests. Without
     `--regression-run-dir`, each run of `palace-unit-tests` stages its regression cases in
     a new temporary directory, which keeps only the stages of failing cases.
     [PR 1307](https://github.com/awslabs/palace/pull/1307).
-  - The superbuild builds the versions of hypre (v3.2.1), MUMPS (5.9.2), PETSc, and SLEPc
-    (v3.26.1) that the Spack build uses with the updated spack-packages pin.
-    [PR 1274](https://github.com/awslabs/palace/pull/1274).
+  - The superbuild builds the versions of hypre (v3.2.1), MUMPS (5.9.2), PETSc (v3.26.2),
+    and SLEPc (v3.26.1) that the Spack build uses with the updated spack-packages pin.
+    [PR 1274](https://github.com/awslabs/palace/pull/1274),
+    [PR 1343](https://github.com/awslabs/palace/pull/1343).
   - Fixed the LIBXSMM build on macOS with `SDKROOT` set, with
     [libxsmm/libxsmm#1116](https://github.com/libxsmm/libxsmm/pull/1116).
     [PR 1249](https://github.com/awslabs/palace/pull/1249).
+  - Added long regression cases on the 17-transmon processor of the DemoQPU17 example of
+    DeviceLayout.jl: `qpu17_driven_uniform`, `qpu17_driven_synth` (adaptive sweep with
+    circuit synthesis), and `qpu17_eigenmode`. Their mesh is gzip-compressed, so they are
+    skipped when MFEM is built without zlib.
+    [PR 1342](https://github.com/awslabs/palace/pull/1342).
 
 ## [0.20.0] - 2026-11-23
 

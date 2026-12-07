@@ -426,12 +426,12 @@ void SpaceOperator::GetFrequencyDependentPermittivityA2Coefficients(
   for (std::size_t i = 0; i < real.size(); i++)
   {
     // A material without mesh support contributes nothing and is not evaluated, since it
-    // may be singular at this frequency. Without the pole terms, only the
-    // Djordjevic-Sarkar terms remain.
+    // may be singular at this frequency. Without the pole terms, only the non-rational
+    // terms remain.
     const std::complex<double> value =
         !mat_op.HasFrequencyDependentPermittivitySupport(i) ? 0.0
         : include_poles ? mat_op.EvaluateFrequencyDependentPermittivityA2(i, s)
-                        : mat_op.EvaluateDjordjevicSarkarPermittivityA2(i, s);
+                        : mat_op.EvaluateNonRationalPermittivityA2(i, s);
     real[i] = value.real();
     imag[i] = value.imag();
   }
@@ -3501,22 +3501,19 @@ bool SpaceOperator::AddExcitationVector2Internal(int excitation_idx, double omeg
   MFEM_VERIFY(marker.Size() > 0,
               "No excited wave port found for excitation index " << excitation_idx << "!");
   {
-    mfem::LinearForm rhs2(&GetNDSpace().Get());
-    rhs2.AddBoundaryIntegrator(new VectorFEBoundaryLFIntegrator(fbr), marker);
-    rhs2.UseFastAssembly(false);
-    rhs2.UseDevice(false);
-    rhs2.Assemble();
-    rhs2.UseDevice(true);
-    GetNDSpace().GetProlongationMatrix()->AddMultTranspose(rhs2, RHS2.Real());
-  }
-  {
-    mfem::LinearForm rhs2(&GetNDSpace().Get());
-    rhs2.AddBoundaryIntegrator(new VectorFEBoundaryLFIntegrator(fbi), marker);
-    rhs2.UseFastAssembly(false);
-    rhs2.UseDevice(false);
-    rhs2.Assemble();
-    rhs2.UseDevice(true);
-    GetNDSpace().GetProlongationMatrix()->AddMultTranspose(rhs2, RHS2.Imag());
+    mfem::LinearForm rhs2r(&GetNDSpace().Get()), rhs2i(&GetNDSpace().Get());
+    rhs2r.AddBoundaryIntegrator(new VectorFEBoundaryLFIntegrator(fbr), marker);
+    rhs2i.AddBoundaryIntegrator(new VectorFEBoundaryLFIntegrator(fbi), marker);
+    wave_port_op.AddExcitationEdgeIntegrators(excitation_idx, omega, rhs2r, rhs2i, marker);
+    for (auto [rhs2, v] :
+         {std::pair{&rhs2r, &RHS2.Real()}, std::pair{&rhs2i, &RHS2.Imag()}})
+    {
+      rhs2->UseFastAssembly(false);
+      rhs2->UseDevice(false);
+      rhs2->Assemble();
+      rhs2->UseDevice(true);
+      GetNDSpace().GetProlongationMatrix()->AddMultTranspose(*rhs2, *v);
+    }
   }
   return true;
 }

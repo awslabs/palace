@@ -174,7 +174,7 @@ set(EXTERN_PETSC_GIT_BRANCH
   "Git branch for external PETSc build"
 )
 set(EXTERN_PETSC_GIT_TAG
-  "v3.26.1" CACHE STRING
+  "v3.26.2" CACHE STRING
   "Git tag for external PETSc build"
 )
 

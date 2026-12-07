@@ -271,9 +271,9 @@ to group cases into separate sweeps.
     These cases are tagged `[Regression][Long]` and registered as
     `long-*` ctest entries (label `long`); the long-tests CI workflow
     runs them via `ctest -L "^long$"` when the `trigger-long-tests`
-    PR label is applied. In an installed test tree, the `long` label also
-    covers the unit tests on the debug device (`debug-np1-*` and
-    `debug-np2-*`).
+    PR label is applied. In an installed test tree, the `debug` label
+    selects the unit tests on the debug device (`debug-np1-*` and
+    `debug-np2-*`), and the `long` label covers them too.
 
 Category tags are orthogonal to execution-style tags: a regression case is
 still `[Serial][Parallel][GPU][Regression]` because the same case is valid
@@ -514,15 +514,17 @@ data rather than reading from the source-tree `examples/` directory.
     Intel), MPI implementations (Open MPI, MPICH, Intel MPI), math libraries
     (OpenBLAS, ARMPL, MKL), and link/integer options across x86, ARM, macOS, and
     GPU runners. Each configuration runs the full unit test suite (serial +
-    parallel) and all default regression tests.
+    parallel) and all default regression tests. The `build-test-arm64-gcc`
+    job of `spack.yml`, a required check, also runs the unit tests on MFEM's
+    debug device (`--device debug`, on 1 and 2 processes), which fails on a
+    host access to data whose valid copy is on the device: `operator[]` and
+    `operator()` do not synchronize, so on a GPU such an access reads stale
+    data. Use `HostRead`, `HostWrite`, or `HostReadWrite` in tests too.
  3. Long tests (`long-tests.yml`): Expensive test cases (e.g.,
-    `transmon/transmon_amr`) that are too slow to run on every push, on a
-    Graviton4 (`arm64-8g`) runner. They also
-    run the unit tests on MFEM's debug device (`--device debug`, on 1 and 2
-    processes), which fails on a host access to data whose valid copy is on
-    the device: `operator[]` and `operator()` do not synchronize, so on a GPU
-    such an access reads stale data. Use `HostRead`, `HostWrite`, or
-    `HostReadWrite` in tests too.
+    `transmon/transmon_amr`, and the driven and eigenmode simulations of the
+    17-transmon processor in `qpu17/`) that are too slow to run on every
+    push, on a Graviton4 (`arm64-8g`) runner. They also run the unit tests on
+    the debug device.
 
 The `long-tests` check is required for merging, but long test execution is
 opt-in. The check passes when long testing is deferred. To request an
@@ -589,7 +591,7 @@ ctest -L "^regression$" -j "$(nproc)" --output-on-failure
 # Just the cpw eigen cases
 ctest -L "^regression$" -R cpw_.*_eigen -j "$(nproc)" --output-on-failure
 
-# Long regression cases (transmon eigenmodes)
+# Long regression cases (transmon eigenmodes, driven and eigenmode 17-transmon processor)
 ctest -L "^long$" -j "$(nproc)" --output-on-failure
 ```
 

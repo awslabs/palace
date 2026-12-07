@@ -34,6 +34,7 @@
 #include "utils/filesystem.hpp"
 #include "utils/geodata.hpp"
 #include "utils/iodata.hpp"
+#include "utils/permittivitymodel.hpp"
 #include "utils/tablecsv.hpp"
 #include "utils/timer.hpp"
 #include "utils/units.hpp"
@@ -782,6 +783,7 @@ RomOperator::RomOperator(const IoData &iodata, SpaceOperator &space_op,
     sweep_omega_min = *std::ranges::min_element(sample_f);
     sweep_omega_max = *std::ranges::max_element(sample_f);
   }
+  conductor_terms = permittivity::ConductorTerms(iodata.domains, iodata.boundaries);
   if (iodata.solver.driven.adaptive_circuit_synthesis)
   {
     // The response of a wave port or absorbing boundary next to a frequency-dependent
@@ -823,6 +825,45 @@ RomOperator::RomOperator(const IoData &iodata, SpaceOperator &space_op,
     WarnResonances(fmt::format("The absorbing boundary (attributes {})",
                                fmt::join(farfield_attrs, ", ")),
                    farfield_attrs);
+
+    // The conductivity of a Mattis-Bardeen term changes abruptly at the gap frequency 2Δ/h,
+    // the onset of pair breaking, which the fits of the conductor terms do not represent.
+    std::vector<std::string> gaps;
+    auto AddGaps = [&](const std::vector<config::PermittivityTermData> &terms,
+                       const std::string &name, const std::vector<int> &attrs)
+    {
+      for (const auto &term : terms)
+      {
+        const auto *mb = std::get_if<config::MattisBardeenData>(&term);
+        if (mb && 2.0 * mb->omega_gap >= sweep_omega_min &&
+            2.0 * mb->omega_gap <= sweep_omega_max)
+        {
+          gaps.push_back(fmt::format("{:.6g} GHz ({} with attributes {})",
+                                     2.0 * mb->omega_gap * unit_GHz, name,
+                                     fmt::join(attrs, ", ")));
+        }
+      }
+    };
+    for (const auto &material : iodata.domains.materials)
+    {
+      AddGaps(material.permittivity_terms, "material", material.attributes);
+    }
+    for (const auto &data : iodata.boundaries.conductivity)
+    {
+      if (data.permittivity)
+      {
+        AddGaps(data.permittivity->terms, "conductivity boundary", data.attributes);
+      }
+    }
+    if (!gaps.empty())
+    {
+      Mpi::Warning(
+          "The gap frequency 2Δ/h of a MattisBardeen permittivity term lies inside "
+          "the band of the sweep, at {}!\nCircuit synthesis fits the conductor "
+          "terms, which change abruptly at the gap, and can miss AdaptiveTol "
+          "there: split the band at the gap frequency.\n",
+          fmt::join(gaps, ", "));
+    }
   }
   // Floor the fit/rank tolerances at the synthesis EVP accuracy floor: resolving finer than
   // the port modes are solved just chases eigensolver noise (see
@@ -2578,8 +2619,9 @@ void RomOperator::AddFrequencyDependentPermittivitySynthesis(
   // s - p on its diagonal and couplings s·q_j·u_j, q_j² = -r·λ_j (BuildAugmentedPencil).
   // Splitting it instead into r·(s + p) + r·p²/(s - p) cancels catastrophically for a pole
   // far from the band, and the truncation of weak directions would then remove only the
-  // proper part. A Djordjevic-Sarkar term is fit, with its polynomial part restricted to
-  // the directions of its aux block for the same reason.
+  // proper part. The non-rational terms (Djordjevic-Sarkar and conductor terms) are fit,
+  // with their polynomial part restricted to the directions of their aux block for the same
+  // reason.
   const auto &mat_op = space_op.GetMaterialOp();
   constexpr std::complex<double> i(0.0, 1.0);
   WavePortAuxBlock exact;
@@ -2591,14 +2633,14 @@ void RomOperator::AddFrequencyDependentPermittivitySynthesis(
     exact.poles.push_back(term.pole);
     exact.residues.push_back(term.residue);
   }
-  if (mat_op.HasDjordjevicSarkarPermittivity(material_idx))
+  if (mat_op.HasNonRationalPermittivity(material_idx))
   {
     MFEM_VERIFY(sweep_omega_max > sweep_omega_min,
-                "Circuit synthesis of a DjordjevicSarkar permittivity requires a nonzero "
-                "frequency band!");
+                "Circuit synthesis of a non-rational permittivity (DjordjevicSarkar, "
+                "MattisBardeen, TabulatedConductivity) requires a nonzero frequency band!");
     auto f = [&mat_op, material_idx, i](std::complex<double> omega)
-    { return mat_op.EvaluateDjordjevicSarkarPermittivityA2(material_idx, i * omega) / i; };
-    const auto ds = FitScalarDispersion(label + "_djordjevic_sarkar", Mp_r, f,
+    { return mat_op.EvaluateNonRationalPermittivityA2(material_idx, i * omega) / i; };
+    const auto ds = FitScalarDispersion(label + "_nonrational", Mp_r, f,
                                         /*allow_augment=*/true);
     Eigen::MatrixXcd Mp_kept = Mp_r;
     if (ds.aux)
@@ -3237,8 +3279,8 @@ RomOperator::CalculateNormalizedPROMMatrices(const Units &units) const
   }
 
   // Frequency-dependent permittivity, one material at a time. Outside the band guard: the
-  // pole terms are realized exactly without sampling, and a Djordjevic-Sarkar term without
-  // a band is an error rather than silently omitted.
+  // pole terms are realized exactly without sampling, and a non-rational term without a
+  // band is an error rather than silently omitted.
   for (const auto &term : bdr_terms)
   {
     if (term.kind == BoundaryTermKind::Permittivity)
@@ -3661,6 +3703,56 @@ void RomOperator::AddPMLSynthesis(Eigen::MatrixXcd &Kr_corr, Eigen::MatrixXcd &C
   }
 }
 
+std::vector<long> RomOperator::WavePortLoadRows(const std::vector<std::string> &labels,
+                                                std::size_t num_basis, int port_idx)
+{
+  // The terminal, then the auxiliary states of the port, which follow the basis vectors.
+  // The other basis vectors, the imaginary part of the port's mode among them, are held at
+  // zero: a basis vector constrains the Schur complement whatever its size in the field,
+  // and the load of a port whose fit has poles, realized on the directions of its boundary
+  // mass above the rank tolerance (KeptDirectionsMass), is singular on the rows of the
+  // samples.
+  const long terminal = LabelIndex(labels, fmt::format("waveport_{:d}_re", port_idx));
+  MFEM_VERIFY(terminal >= 0 && static_cast<std::size_t>(terminal) < num_basis,
+              "Missing wave-port terminal row for port reference output!");
+  const auto prefix = fmt::format("waveport_{:d}_", port_idx);
+  std::vector<long> rows{terminal};
+  for (std::size_t i = num_basis; i < labels.size(); i++)
+  {
+    if (labels[i].starts_with(prefix))
+    {
+      rows.push_back(static_cast<long>(i));
+    }
+  }
+  return rows;
+}
+
+std::complex<double>
+RomOperator::WavePortReferenceAdmittance(const NormalizedMatrices::PortLoad &load,
+                                         const std::vector<long> &rows,
+                                         std::complex<double> s)
+{
+  // The auxiliary states are coupled only to the basis vectors (BuildAugmentedPencil), so
+  // their block is diagonal and the Schur complement is Y_tt - Σₐ Y_ta Y_at / Y_aa.
+  auto Y = [&load, s](long i, long j)
+  {
+    std::complex<double> y = (*load.L_inv)(i, j) / s + s * (*load.C)(i, j);
+    if (load.R_inv)
+    {
+      y += (*load.R_inv)(i, j);
+    }
+    return y;
+  };
+  const long t = rows[0];
+  std::complex<double> y_ref = Y(t, t);
+  for (std::size_t k = 1; k < rows.size(); k++)
+  {
+    const long a = rows[k];
+    y_ref -= Y(t, a) * Y(a, t) / Y(a, a);
+  }
+  return y_ref;
+}
+
 void RomOperator::PrintPortReferenceData(const Units &units, const fs::path &post_dir,
                                          const NormalizedMatrices &matrices) const
 {
@@ -3679,7 +3771,10 @@ void RomOperator::PrintPortReferenceData(const Units &units, const fs::path &pos
     RefType type;
     int port_idx;
     std::string label;
-    const WavePortDispersionFit *wave_fit = nullptr;
+    // For a wave port, its load and the rows of its reference admittance
+    // (WavePortLoadRows).
+    const NormalizedMatrices::PortLoad *load = nullptr;
+    std::vector<long> rows = {};
   };
 
   std::vector<RefPort> refs;
@@ -3694,7 +3789,7 @@ void RomOperator::PrintPortReferenceData(const Units &units, const fs::path &pos
     const auto label = fmt::format("port_{:d}_re", port_idx);
     if (LabelIndex(v_node_label, label) >= 0)
     {
-      refs.push_back({RefType::Lumped, port_idx, label, nullptr});
+      refs.push_back({RefType::Lumped, port_idx, label});
     }
   }
   for (const auto &[port_idx, port_data] : space_op.GetWavePortOp())
@@ -3710,7 +3805,7 @@ void RomOperator::PrintPortReferenceData(const Units &units, const fs::path &pos
     const auto label = fmt::format("waveport_{:d}_re", port_idx);
     if (fit_it != matrices.wave_port_fits.end() && LabelIndex(v_node_label, label) >= 0)
     {
-      refs.push_back({RefType::Wave, port_idx, label, &(*fit_it)});
+      refs.push_back({RefType::Wave, port_idx, label});
     }
   }
   if (refs.empty())
@@ -3734,66 +3829,18 @@ void RomOperator::PrintPortReferenceData(const Units &units, const fs::path &pos
     total_labels.push_back(lab);
   }
 
-  auto wave_y_ref = [&](const RefPort &ref, double omega) -> std::complex<double>
+  for (auto &ref : refs)
   {
-    if (!(omega > 0.0))
+    if (ref.type == RefType::Wave)
     {
-      return {0.0, 0.0};
+      const auto load_it = std::ranges::find_if(matrices.port_loads, [&ref](const auto &pl)
+                                                { return pl.label == ref.label; });
+      MFEM_VERIFY(load_it != matrices.port_loads.end(),
+                  "Missing wave-port load pencil for port reference output!");
+      ref.load = &(*load_it);
+      ref.rows = WavePortLoadRows(total_labels, v_node_label.size(), ref.port_idx);
     }
-    const auto load_it = std::ranges::find_if(matrices.port_loads, [&ref](const auto &pl)
-                                              { return pl.label == ref.label; });
-    MFEM_VERIFY(load_it != matrices.port_loads.end(),
-                "Missing wave-port load pencil for port reference output!");
-    const long phys = LabelIndex(total_labels, ref.label);
-    MFEM_VERIFY(phys >= 0, "Missing wave-port physical row for port reference output!");
-
-    // Full-size port admittance from the load pencil (already in physical units).
-    const std::complex<double> s_phys = 1i * omega * omega0;
-    Eigen::MatrixXcd Y = (*load_it->L_inv) / s_phys + s_phys * (*load_it->C);
-    if (load_it->R_inv)
-    {
-      Y += *load_it->R_inv;
-    }
-
-    // Order the physical port row first, then any internal (imag/aux) rows carrying load,
-    // and Schur-complement the internal rows onto the physical row for the terminal
-    // admittance.
-    std::vector<long> rows{phys};
-    for (long i = 0; i < Y.rows(); i++)
-    {
-      if (i != phys &&
-          (Y.row(i).cwiseAbs().maxCoeff() > 0.0 || Y.col(i).cwiseAbs().maxCoeff() > 0.0))
-      {
-        rows.push_back(i);
-      }
-    }
-    const long n = static_cast<long>(rows.size());
-    Eigen::MatrixXcd Ys(n, n);
-    for (long i = 0; i < n; i++)
-    {
-      for (long j = 0; j < n; j++)
-      {
-        Ys(i, j) = Y(rows[i], rows[j]);
-      }
-    }
-    std::complex<double> y_eff = Ys(0, 0);
-    if (n > 1)
-    {
-      // The internal block spans a huge dynamic range (L⁻¹ ~ 1e14, C ~ 1e-14), so the
-      // default rank threshold spuriously flags it as deficient; keep all pivots and guard
-      // only against a genuinely singular solve producing non-finite entries.
-      const long ni = n - 1;
-      Eigen::FullPivLU<Eigen::MatrixXcd> lu(Ys.bottomRightCorner(ni, ni));
-      lu.setThreshold(1.0e-300);
-      const std::complex<double> corr =
-          (Ys.block(0, 1, 1, ni) * lu.solve(Ys.block(1, 0, ni, 1)))(0, 0);
-      if (std::isfinite(corr.real()) && std::isfinite(corr.imag()))
-      {
-        y_eff -= corr;
-      }
-    }
-    return y_eff;
-  };
+  }
 
   Mpi::Print(" Printing PROM port reference admittance to disk.\n");
   auto out = TableWithCSVFile(post_dir / "rom-port-reference.csv");
@@ -3831,9 +3878,10 @@ void RomOperator::PrintPortReferenceData(const Units &units, const fs::path &pos
         const auto &port_data = space_op.GetLumpedPortOp().GetPort(ref.port_idx);
         y_ref = unit_ohm_inv / port_data.GetExcitationRefResistance();
       }
-      else
+      else if (omega > 0.0)
       {
-        y_ref = wave_y_ref(ref, omega);
+        // The load pencil is in physical units.
+        y_ref = WavePortReferenceAdmittance(*ref.load, ref.rows, 1i * omega * omega0);
       }
       const std::complex<double> z_ref =
           (std::abs(y_ref) > 0.0) ? (1.0 / y_ref) : std::complex<double>{0.0, 0.0};
@@ -4586,7 +4634,7 @@ void RomOperator::ComputeEigenvalueEstimateErrors(
   res.UseDevice(true);
   const double freq_to_omega_nd =
       2.0 * std::numbers::pi * units.Nondimensionalize<Units::ValueType::FREQUENCY>(1.0);
-  std::string unavailable;
+  std::string unavailable, inaccurate;
   for (auto &est : estimates)
   {
     // Physical complex frequency f (GHz) → nondimensional complex angular frequency.
@@ -4611,6 +4659,18 @@ void RomOperator::ComputeEigenvalueEstimateErrors(
       // Pure aux-state root: no basis content at all; flag with an O(1) sentinel since
       // the mode has no HDM representation.
       est.error_abs = est.error_bkwd = 1.0;
+      continue;
+    }
+
+    // Outside a table of the conductor terms, or where the first-order continuation of
+    // their conductivity is inaccurate, the residual does not measure the error.
+    if (permittivity::GetConductorTermAccuracy(conductor_terms, omega) !=
+        permittivity::ConductorTermAccuracy::ACCURATE)
+    {
+      est.errors_available = false;
+      est.error_abs = est.error_bkwd = std::numeric_limits<double>::quiet_NaN();
+      inaccurate +=
+          fmt::format("\n f = {:+.6e} {:+.6e}i GHz", est.freq_re_GHz, est.freq_im_GHz);
       continue;
     }
 
@@ -4651,6 +4711,16 @@ void RomOperator::ComputeEigenvalueEstimateErrors(
                  "Errors of synthesized-system eigenvalue estimates not evaluated (NaN), "
                  "as a wave port mode did not converge at the complex frequency:{}\n",
                  unavailable);
+  }
+  if (!inaccurate.empty())
+  {
+    Mpi::Warning(comm,
+                 "Errors of synthesized-system eigenvalue estimates not evaluated (NaN), "
+                 "as the conductor permittivity terms are not accurate at the complex "
+                 "frequency: outside a TabulatedConductivity table, or at Q < 10 or above "
+                 "the gap frequency 2Δ/h of a MattisBardeen term, for the first-order "
+                 "continuation of the conductivity:{}\n",
+                 inaccurate);
   }
 }
 

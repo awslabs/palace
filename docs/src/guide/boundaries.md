@@ -67,14 +67,18 @@ boundary conditions, can be applied using the `"Absorbing"` boundary keyword und
 first-order absorbing boundary condition is a special case of the above impedance boundary
 and is available for eigenmode or frequency or time domain driven simulation types. The
 second-order absorbing boundary condition is only available for frequency domain
-simulations; its boundary curl operator requires a 3D mesh. It neglects the term depending
-on the divergence of the tangential field (see
+simulations; its boundary curl operator requires a 3D mesh, except in the 2D eigenvalue
+problems of [mode analysis](problem.md#Mode-analysis-problems) and of wave ports, where it
+applies to the field of the mode on the edges of the cross-section. It neglects the term
+depending on the divergence of the tangential field (see
 [Other boundary conditions](../reference.md#Other-boundary-conditions)), so that it only
 improves on the first-order condition for TE fields, with the electric field tangential to
 the boundary: for TM plane waves, the two conditions are the same. It is also not passive for
 fields whose tangential wavenumber on the boundary exceeds ``\sqrt{2}`` times the
-wavenumber in the material, like evanescent fields of guided modes below the light line or
-of Floquet periodic structures. *Palace* warns when the part of the
+wavenumber in the material, like evanescent fields of guided modes below the light line, as
+on the edges of a cross-section where the effective index of a mode exceeds ``\sqrt{2}``
+times the refractive index of the material, or of Floquet periodic structures. *Palace*
+warns when the part of the
 [Floquet wave vector](../config/reference.md#config-boundaries-periodic-floquetwavevector)
 tangential to an absorbing boundary exceeds this limit at the lowest frequency of the
 simulation.
@@ -485,8 +489,8 @@ A finite conductivity boundary condition can be specified using the
 [`"Conductivity"`](../config/reference.md#config-boundaries-conductivity) boundary
 keyword. This boundary condition models the effect of a boundary with non-infinite
 conductivity (an imperfect conductor) for conductors with thickness much larger than the
-skin depth. It is available only for frequency domain driven and eigenmode simulations. For more
-information see the
+skin depth. It is available for frequency domain driven, eigenmode, and boundary mode
+simulations. For more information see the
 [Other boundary conditions](../reference.md#Other-boundary-conditions) section of the
 reference.
 
@@ -497,6 +501,18 @@ conductor: as a single sheet by default, or as independent surfaces with `"Crack
 computational domain (only one conductor surface), the
 [`"External"`](../config/reference.md#config-boundaries-conductivity) flag should be set
 for the thickness correction.
+
+The conductor can also be given a relative permittivity,
+[`"Permittivity"`](../config/reference.md#config-boundaries-conductivity), a number or the
+object form of a [frequency-dependent permittivity](model.md#Frequency-dependent-permittivity),
+which adds its displacement and polarization currents to the conductivity in the surface
+impedance. With a `"MattisBardeen"` or `"TabulatedConductivity"` term, this models
+superconducting films without resolving the penetration depth in the mesh, when the film is
+wide compared to its thickness. The energy stored in the films, the kinetic energy of the
+carriers and the magnetic energy inside the films, is in none of the domain energies:
+participation ratios and other energy-based outputs miss it, and the magnetic energy of an
+eigenmode falls short of its electric energy by it (see
+[Limits of stored-energy accounting](postprocessing.md#Limits-of-stored-energy-accounting)).
 
 ## Interior boundaries
 
@@ -657,7 +673,11 @@ for implementation details.
     intersect the wave port boundary will be considered as PEC in the 2D boundary mode
     analysis. Impedance (`"Impedance"`), absorbing (`"Absorbing"`), and conductivity
     (`"Conductivity"`) boundaries are treated as Robin boundary conditions in the wave port
-    eigenvalue problem, matching the standalone boundary mode solver.
+    eigenvalue problem, matching the standalone boundary mode solver. With a second-order
+    absorbing boundary condition, the port mode has its term on the edges of the cross-section,
+    and the wave port boundary condition its term along the edges where the port meets the
+    absorbing boundary, which the absorbing boundary beyond the port would give, so that the
+    port is matched to its mode there too.
     [`config["Boundaries"]["WavePortPEC"`](../config/reference.md#config-boundaries-waveportpec)
     allows forcing specific boundary attributes to act as PEC in the wave port solve,
     overriding any other boundary condition (e.g. impedance or absorbing) that may be

@@ -214,8 +214,7 @@ void MaterialOperator::SetUpMaterialProperties(
         }
       }
     }
-    fd.djordjevic_sarkar_terms =
-        permittivity::DjordjevicSarkarTerms(data.permittivity_terms);
+    fd.nonrational_terms = permittivity::NonRationalTerms(data.permittivity_terms);
   }
 
   // Set up material properties of the different domain regions, represented with element-
@@ -248,7 +247,7 @@ void MaterialOperator::SetUpMaterialProperties(
   {
     const auto &fd = frequency_dependent_materials[i];
     model_support[i] =
-        mat_marker[i] && (!fd.pole_terms.empty() || !fd.djordjevic_sarkar_terms.empty());
+        mat_marker[i] && (!fd.pole_terms.empty() || !fd.nonrational_terms.empty());
     model_support[nm + i] = mat_marker[i] && !fd.terms.empty();
   }
   Mpi::GlobalOr(static_cast<int>(2 * nm), model_support.get(), mesh.GetComm());
@@ -330,7 +329,8 @@ void MaterialOperator::SetUpMaterialProperties(
       MFEM_VERIFY(
           std::ranges::all_of(data.epsilon_r.s, [](double x) { return std::isfinite(x); }),
           "Electrostatic problem type requires a finite static material "
-          "permittivity, which a pole at zero frequency (Drude) does not have!");
+          "permittivity, which a pole at zero frequency (Drude) or a conductor term "
+          "(MattisBardeen, TabulatedConductivity) does not have!");
       if (!internal::mat::IsIdentity(data.mu_r) || internal::mat::IsValid(data.sigma) ||
           std::abs(data.lambda_L) > 0.0)
       {
@@ -620,24 +620,22 @@ MaterialOperator::EvaluateFrequencyDependentPermittivityA2(std::size_t material_
                 "Material permittivity pole-residue evaluation is singular at s = pole!");
     value += term.residue * s * s / (s - term.pole);
   }
-  return value + EvaluateDjordjevicSarkarPermittivityA2(material_idx, s);
+  return value + EvaluateNonRationalPermittivityA2(material_idx, s);
 }
 
 std::complex<double>
-MaterialOperator::EvaluateDjordjevicSarkarPermittivityA2(std::size_t material_idx,
-                                                         std::complex<double> s) const
+MaterialOperator::EvaluateNonRationalPermittivityA2(std::size_t material_idx,
+                                                    std::complex<double> s) const
 {
-  std::complex<double> value = 0.0;
-  for (const auto &term :
-       frequency_dependent_materials.at(material_idx).djordjevic_sarkar_terms)
+  const auto &terms = frequency_dependent_materials.at(material_idx).nonrational_terms;
+  for (const auto &term : terms)
   {
-    MFEM_VERIFY(s != -term.omega_lower && s != -term.omega_upper,
+    const auto *t = std::get_if<config::DjordjevicSarkarData>(&term);
+    MFEM_VERIFY(!t || (s != -t->omega_lower && s != -t->omega_upper),
                 "DjordjevicSarkar permittivity evaluation is singular at a frequency "
                 "bound!");
-    value +=
-        term.strength * s * s * std::log((s + term.omega_upper) / (s + term.omega_lower));
   }
-  return value;
+  return s * s * permittivity::Susceptibility(terms, s);
 }
 
 std::vector<std::complex<double>>
@@ -680,12 +678,9 @@ std::vector<double> MaterialOperator::GetPermittivityResonances(std::size_t mate
 
 bool MaterialOperator::HasFrequencyDependentPermittivityA2() const
 {
-  return std::ranges::any_of(frequency_dependent_materials,
-                             [](const auto &fd)
-                             {
-                               return fd.support && (!fd.pole_terms.empty() ||
-                                                     !fd.djordjevic_sarkar_terms.empty());
-                             });
+  return std::ranges::any_of(
+      frequency_dependent_materials, [](const auto &fd)
+      { return fd.support && (!fd.pole_terms.empty() || !fd.nonrational_terms.empty()); });
 }
 
 double MaterialOperator::GetMaxMuEpsilon() const
@@ -1110,11 +1105,15 @@ void RotateMaterialDefinitions(std::vector<config::MaterialData> &materials,
   // Rotate a 3x3 symmetric M into the local frame and encode the result as a
   // SymmetricMatrixData<3>. The rotated tensor is block-diagonal in the local frame:
   //   leading 2x2 = R^T M R   (in-plane)
-  //   (2, 2)     = n^T M n    (out-of-plane)
+  //   (2, 2)     = n^T M n    (out-of-plane), or 1 / (n^T M⁻¹ n) with inverse_normal
   //   cross terms 0.
   // We represent the 2x2 block via its 2x2 eigendecomposition (two unit eigenvectors
-  // lifted to 3D with a trailing 0) and the scalar out-of-plane via (0, 0, 1).
-  auto Rotated = [&](const mfem::DenseMatrix &M3)
+  // lifted to 3D with a trailing 0) and the scalar out-of-plane via (0, 0, 1). For the
+  // permeability, the 2D mode solve takes the inverse of the in-plane block, (μₜₜ)⁻¹, and
+  // the out-of-plane component of the inverse, (μ⁻¹)ₙₙ, as for a 2D mesh (see
+  // mode_assembly::GetTransverseInvPermeability), dropping the terms which couple the
+  // normal and in-plane parts of the magnetic field of a tilted μ.
+  auto Rotated = [&](const mfem::DenseMatrix &M3, bool inverse_normal)
   {
     mfem::DenseMatrix temp(3, 2), A(2, 2);
     Mult(M3, R, temp);
@@ -1141,7 +1140,13 @@ void RotateMaterialDefinitions(std::vector<config::MaterialData> &materials,
       w1 = {1.0, 0.0};
       w2 = {0.0, 1.0};
     }
-    const double sn = M3.InnerProduct(normal, normal);
+    double sn = M3.InnerProduct(normal, normal);
+    if (inverse_normal)
+    {
+      mfem::DenseMatrix M3inv(M3);
+      M3inv.Invert();
+      sn = 1.0 / M3inv.InnerProduct(normal, normal);
+    }
     config::SymmetricMatrixData<3> out(0.0);
     out.s = {s1, s2, sn};
     out.v = {{{w1[0], w1[1], 0.0}, {w2[0], w2[1], 0.0}, {0.0, 0.0, 1.0}}};
@@ -1151,18 +1156,69 @@ void RotateMaterialDefinitions(std::vector<config::MaterialData> &materials,
   // An isotropic tensor is invariant under rotation. It stays exactly isotropic, not
   // isotropic up to the roundoff of the rotation, so that checks which require a scalar
   // property (frequency-dependent materials) hold in every frame.
-  auto Rotate = [&](config::SymmetricMatrixData<3> &data)
+  auto Rotate = [&](config::SymmetricMatrixData<3> &data, bool inverse_normal = false)
   {
-    data = internal::mat::IsIsotropic(data) ? config::SymmetricMatrixData<3>(data.s[0])
-                                            : Rotated(internal::mat::ToDenseMatrix(data));
+    data = internal::mat::IsIsotropic(data)
+               ? config::SymmetricMatrixData<3>(data.s[0])
+               : Rotated(internal::mat::ToDenseMatrix(data), inverse_normal);
   };
   for (auto &data : materials)
   {
-    Rotate(data.mu_r);
+    Rotate(data.mu_r, true);
     Rotate(data.epsilon_r);
     Rotate(data.tandelta);
     Rotate(data.sigma);
     // `lambda_L` is a scalar length; unchanged by rotation.
+  }
+}
+
+void WarnTiltedPermeability(const std::vector<config::MaterialData> &materials,
+                            const mfem::Vector &normal, const mfem::Mesh *mesh,
+                            MPI_Comm comm, const std::string &where)
+{
+  // The materials of the elements of the cross-section, on any process.
+  std::vector<int> used(materials.size(), 0);
+  for (int e = 0; mesh && e < mesh->GetNE(); e++)
+  {
+    const int attr = mesh->GetAttribute(e);
+    for (std::size_t i = 0; i < materials.size(); i++)
+    {
+      const auto &attrs = materials[i].attributes;
+      used[i] = used[i] || (std::ranges::find(attrs, attr) != attrs.end());
+    }
+  }
+  Mpi::GlobalMax(static_cast<int>(used.size()), used.data(), comm);
+  mfem::Vector n(normal), mu_n(3);
+  n /= n.Norml2();
+  std::vector<int> attributes;
+  for (std::size_t i = 0; i < materials.size(); i++)
+  {
+    const auto &mu_r = materials[i].mu_r;
+    if (!used[i] || internal::mat::IsIsotropic(mu_r))
+    {
+      continue;
+    }
+    const auto mu = internal::mat::ToDenseMatrix(mu_r);
+    mu.Mult(n, mu_n);
+    mu_n.Add(-(n * mu_n), n);
+    if (mu_n.Norml2() > 1.0e-6 * mu.FNorm())
+    {
+      attributes.insert(attributes.end(), materials[i].attributes.begin(),
+                        materials[i].attributes.end());
+    }
+  }
+  if (!attributes.empty())
+  {
+    std::ranges::sort(attributes);
+    Mpi::Warning(
+        "The permeability of the materials with attributes {} has no principal axis along "
+        "the normal of {}: the 2D mode solve keeps the inverse of the in-plane part of μ "
+        "and "
+        "the normal part of μ⁻¹, and drops the terms which couple the normal and in-plane "
+        "parts of the magnetic field. The propagation constant of the modes with the "
+        "electric field along a principal axis in the plane is then exact, but not their "
+        "field, nor the impedances and wave port S-parameters computed from it.\n",
+        fmt::join(attributes, ", "), where);
   }
 }
 
