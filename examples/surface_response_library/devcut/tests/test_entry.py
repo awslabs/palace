@@ -69,7 +69,9 @@ class EntryWriter(unittest.TestCase):
         got = entry.read_records(os.path.join(self.target, "records"))
         self.assertIn("legs/0.01/thick-r/postpro/surface-response-matrix.csv", got)
         with open(os.path.join(self.target, "records", "convergence.json")) as f:
-            self.assertEqual(json.load(f)["state"], "NOT-MADE")       # P10BC-R38: no order legs in this build
+            c = json.load(f)                                           # P10BC-R38: no order legs in this build
+        self.assertEqual((c["state"], c["reason"]), ("NOT-MADE", "order legs on the check sample only: none in this build "
+                                                     "(P10BC-R38, R179)"))   # MINORS-OWED 159: the reason's text
         self.assertEqual(entry.write_entry(*self.args), ("REFUSED-EXISTS", name, "-"))   # M6: nothing stored is replaced
 
     def test_the_trace_tool_remakes_the_traces_from_the_stored_archive_byte_for_byte(self):
@@ -755,7 +757,10 @@ class ThirdLevelCheck(unittest.TestCase):
         got = entry.third_level_check(per, levels, P)
         E = {t: [np.diag(per[h]["Q"][(t, 0)]) + np.diag(per[h]["Q"][(t, 1)]) for h in levels] for t in ("SA", "MS", "MA")}
         want = lcheck.check_model("3D", E, exponents.exponents(P), two_term=exponents.two_term_rates(P))
-        self.assertEqual(got, entry.json_safe(want))
+        self.assertEqual({t: {k: v for k, v in r.items() if k != "pair_limits"} for t, r in got.items()}, entry.json_safe(want))
+        for t, a in exponents.exponents(P).items():       # P10BC-R183 (3): the two pair limits at the rate, their difference
+            l12, l24 = (float(np.sum(E[t][k + 1]) + (np.sum(E[t][k + 1]) - np.sum(E[t][k])) / (2.0 ** a - 1.0)) for k in (0, 1))
+            self.assertEqual(got[t]["pair_limits"], {"L_h_h2": l12, "L_h2_h4": l24, "difference": l24 / l12 - 1.0})
         self.assertEqual((got["MA"]["form"], got["MA"]["state"], got["MA"]["pass"]), ("TWO-TERM", "REPORTED", None))
         self.assertIsNone(entry.third_level_check(per, levels[:2], P))
         json.dumps(got)                                   # records/convergence.json: plain JSON
