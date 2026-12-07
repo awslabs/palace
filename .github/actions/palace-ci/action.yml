@@ -125,7 +125,9 @@ runs:
         else
           # A requirement of gcc@15.3 for C and C++ would apply to the gcc of the group too: Palace
           # asks for it, and its dependencies follow. The GCC of the runner, or LLVM, builds the
-          # group, for a generic target, so that the runners of an architecture share it.
+          # group, for the CPU of the runner rather than the generic target of the containers:
+          # they push to the same build cache without path padding, and their binaries could not
+          # be relocated into the padded install tree here.
           if [[ "${{ inputs.toolchain }}" == "gcc" ]]; then
             PALACE_SPEC="${PALACE_SPEC} %${GCC_SPEC}"
           fi
@@ -133,10 +135,6 @@ runs:
               explicit: false
               specs:
               - ${GCC_SPEC}
-              override:
-                concretizer:
-                  targets:
-                    granularity: generic
             - group: palace
               needs: [compilers]
               specs:
