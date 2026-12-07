@@ -2249,7 +2249,10 @@ void PostOperator<solver_t>::MeasureFloquetPorts() const
       bool is_driving = (data.excitation == measurement_cache.ex_idx);
       auto S_all = data.GetAllSParameters(*E, is_driving);
 
-      // For circular excitation, rotate TE/TM output to RHC/LHC basis.
+      // For circular excitation, rotate TE/TM output to RHC/LHC basis, which rotate by the
+      // right-hand rule about the direction of propagation of the outgoing wave: RHC is
+      // (ê_TE − iσ ê_TM)/√2, with σ the orientation of the TE/TM pair about the port
+      // normal (FloquetPortData::GetOrientation).
       // Unitary: |S_RHC|² + |S_LHC|² = |S_TE|² + |S_TM|² (energy conserved).
       if (circular_output)
       {
@@ -2266,8 +2269,9 @@ void PostOperator<solver_t>::MeasureFloquetPorts() const
           auto it_tm = S_all.find({m, n, false});
           auto s_te = (it_te != S_all.end()) ? it_te->second : 0.0;
           auto s_tm = (it_tm != S_all.end()) ? it_tm->second : 0.0;
-          circ[{m, n, true}] = (s_te + 1i * s_tm) * inv_sqrt2;   // RHC
-          circ[{m, n, false}] = (s_te - 1i * s_tm) * inv_sqrt2;  // LHC
+          const std::complex<double> i_sigma = 1i * data.GetOrientation(m, n);
+          circ[{m, n, true}] = (s_te + i_sigma * s_tm) * inv_sqrt2;   // RHC
+          circ[{m, n, false}] = (s_te - i_sigma * s_tm) * inv_sqrt2;  // LHC
         }
         S_all = std::move(circ);
       }

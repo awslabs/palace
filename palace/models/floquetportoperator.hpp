@@ -117,15 +117,21 @@ public:
     return is_te ? (std::abs(inc_alpha_te) > 1e-14) : (std::abs(inc_alpha_tm) > 1e-14);
   }
 
-  // Get the complex polarization coefficient for the incident mode.
-  [[nodiscard]] std::complex<double> GetIncidentAlpha(bool is_te) const
-  {
-    return is_te ? inc_alpha_te : inc_alpha_tm;
-  }
+  // Get the complex polarization coefficient of the incident mode in the TE/TM basis of the
+  // (0,0) order.
+  [[nodiscard]] std::complex<double> GetIncidentAlpha(bool is_te) const;
   [[nodiscard]] bool HasCircularExcitation() const
   {
     return std::abs(inc_alpha_te) > 1e-14 && std::abs(inc_alpha_tm) > 1e-14;
   }
+
+  // Orientation σ = ±1 of the TE and TM polarization vectors of order (m, n) about the
+  // outward normal of the port, the sign of (ê_TE × ê_TM) · n. The circular polarizations
+  // rotate by the right-hand rule about the direction of propagation, so that right-hand
+  // circular is (ê_TE + iσ ê_TM)/√2 for the wave which enters the domain, and
+  // (ê_TE − iσ ê_TM)/√2 for a wave which leaves it. σ is 1 at oblique incidence, and −1
+  // at normal incidence on a port whose normal points along a negative coordinate axis.
+  [[nodiscard]] double GetOrientation(int m, int n) const;
 
   FloquetPortData(const config::FloquetPortData &data,
                   const config::PeriodicBoundaryData &periodic, const Units &units,
@@ -231,7 +237,8 @@ private:
   mfem::Vector kF_config_Lc;
 
   // Incident polarization coefficients: E_inc = α_TE ê_TE + α_TM ê_TM.
-  // TE: (1,0). TM: (0,1). RHC: (1,j)/√2. LHC: (1,-j)/√2.
+  // TE: (1,0). TM: (0,1). RHC: (1,j)/√2. LHC: (1,-j)/√2, for a TE/TM pair which is
+  // right-handed about the port normal (GetIncidentAlpha applies the orientation).
   std::complex<double> inc_alpha_te, inc_alpha_tm;
 
   // MPI communicator.

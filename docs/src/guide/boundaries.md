@@ -749,7 +749,11 @@ for implementation details.
     `S[P<port>(<m>,<n>)<pol>][<exc>]` where `<port>` is the port index, `(<m>,<n>)` is
     the diffraction order, `<pol>` is the polarization (TE/TM or RHC/LHC for circular
     excitation), and `<exc>` is the excitation index. Values of `nan` are given to non-propagating
-    modes.
+    modes. The circular polarizations `"RHC"` and `"LHC"` rotate by the right-hand and
+    left-hand rule about the direction of propagation (the IEEE convention, for the time
+    dependence ``e^{i\omega t}``): that of the incident wave into the domain, and that of
+    each outgoing wave out of it. A transparent structure keeps the handedness of a circular
+    wave, and reflection at normal incidence on an isotropic structure reverses it.
 
     The port boundary must be planar and on the true boundary of the computational domain.
     The medium adjacent to the port must be homogeneous and isotropic. For a
