@@ -287,7 +287,9 @@ void SubIntervalEndsOf(const StretchApplication &app, const StretchStations &at,
 // excitations empty, WR-R7). section_consumer: THE SECTION HOOK (WR-R7), on every rank once
 // after the section pass's applications, before their records are formed: the rank's runs
 // (their stretches and stations), the held sections and the applications (writable: the
-// per-part sums and the word).
+// per-part sums and the word). section_fields, integrand (WR-R10): the section pass's
+// fields where section_fields is not empty (its excitations then empty; a Maxwell run's),
+// else `fields` and `excitation`; the integrand ApplySectionsAtStations' (empty: today's).
 struct SectionPass
 {
   const std::vector<SectionStretch> &stretches;
@@ -313,13 +315,15 @@ struct ServedEnergies
   std::vector<ServedRun> runs;
   std::vector<ServedCover> covers;
 };
-ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
-                             const ServingPlan &plan, const StoreReadOptions &options,
-                             std::span<const mfem::ParGridFunction *const> fields,
-                             std::span<const double> excitation,
-                             const ServingRunSettings &settings,
-                             const ChunkConsumer &consumer = {}, std::size_t parts = 0,
-                             const SectionConsumer &section_consumer = {});
+ServedEnergies
+ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route, const ServingPlan &plan,
+              const StoreReadOptions &options,
+              std::span<const mfem::ParGridFunction *const> fields,
+              std::span<const double> excitation, const ServingRunSettings &settings,
+              const ChunkConsumer &consumer = {}, std::size_t parts = 0,
+              const SectionConsumer &section_consumer = {},
+              std::span<const mfem::ParGridFunction *const> section_fields = {},
+              const SectionIntegrand &integrand = {});
 
 // THE COVERS IN BYTES (as the plan's pieces): every field in order; Unpack throws
 // std::runtime_error on bytes that are not one such list.

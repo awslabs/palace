@@ -513,7 +513,9 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
                              std::span<const double> excitation,
                              const ServingRunSettings &settings,
                              const ChunkConsumer &consumer, std::size_t field_parts,
-                             const SectionConsumer &section_consumer)
+                             const SectionConsumer &section_consumer,
+                             std::span<const mfem::ParGridFunction *const> section_fields,
+                             const SectionIntegrand &integrand)
 {
   MPI_Comm comm = mesh.GetComm();
   const bool root = Mpi::Root(comm);
@@ -666,8 +668,10 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
   StopOnAnyRank(comm, error);
   const StationWalkSettings walk = {kInFaceToleranceOverR * R * ls, kDeltaOutOverR * R * ls,
                                     ls};
-  auto apps = ApplySectionsAtStations(mesh, stretches, run_rank, stations, sections, fields,
-                                      excitation, walk);
+  const bool own = !section_fields.empty();  // a Maxwell run's (WR-R10)
+  auto apps = ApplySectionsAtStations(
+      mesh, stretches, run_rank, stations, sections, own ? section_fields : fields,
+      own ? std::span<const double>{} : excitation, walk, integrand);
   if (section_consumer)  // THE SECTION HOOK (WR-R7): before the runs' records are formed
   {
     section_consumer(SectionPass{stretches, stations, sections, apps});
