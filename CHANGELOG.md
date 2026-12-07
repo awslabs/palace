@@ -823,7 +823,17 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     the totals, the rows, the ledgers' identities, the device cells' energies on the
     Nedelec space, the energy-consistent total and MA's numbers, with the sections' scale,
     the stored models' largest conductor potential difference and the feet that are no
-    anchor. No run calls it yet: every output is unchanged.
+    anchor. No run calls it yet: every output is unchanged. EIGENMODE AND DRIVEN RUNS ON A
+    VERSION-4 LIBRARY with `"IdentificationV2": true` (developer) now end with the table
+    (`identificationv2maxwellrun.hpp`): the run is the raw run (the solve, the frequencies,
+    the ports' quality factors and energy participations are unchanged); an eigenmode run
+    serves every converged mode once after its mode loop, a driven run each post-processed
+    field alone (an adaptive sweep's expanded field at each output frequency); each field's
+    rows carry p corrected over the energy-consistent total and over the raw total, the
+    lines name the totals, the ledgers, the coverage, the sections' scale and the feet, and
+    palace.json holds `SurfaceResponse.V2Serving`. Such a run asking for a self-consistent
+    or fixed-flux correction stops by name. Runs without the switch, and electrostatic runs,
+    are unchanged.
   - IDENTIFICATION v2, THE WIRING, the stored models' energies (lane idv2-wire, W3a;
     `identificationv2servingenergies.hpp`): on a rank's block of served owners, each
     owner's first candidate in rank whose archive passes is taken, its frame checked against

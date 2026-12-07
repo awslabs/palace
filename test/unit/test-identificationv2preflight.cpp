@@ -583,11 +583,16 @@ struct HeldSeam
 };
 HeldSeam SeamHeld(const std::string &name, double Lc_um, const std::filesystem::path &out,
                   const std::optional<std::array<double, 5>> &profile, bool preflight_only,
-                  const Version4Run *version4, int max_it = 0)
+                  const Version4Run *version4, int max_it = 0, bool both = false)
 {
   config::ElectrostaticSolverData::ResponseCorrectionData request;
   request.identification_v2 = true;
   request.preflight_only = preflight_only;
+  if (both)
+  {
+    request.correction_mode =
+        config::ElectrostaticSolverData::ResponseCorrectionData::CorrectionMode::BOTH;
+  }
   HeldSeam held{FixtureIoData(name), nullptr, nullptr};
   IoData &iodata = held.iodata;
   iodata.model.refinement.max_it = max_it;
@@ -690,9 +695,9 @@ TEST_CASE_METHOD(
 TEST_CASE_METHOD(
     palace::test::PerRankTempDir,
     "IdentificationV2 wiring AT THE SEAM on the tree's built store: the hand-over's dump "
-    "with its owner rows; a full electrostatic run goes on with the route, a Maxwell one "
-    "or one with adaptive rounds stops by name on every rank after it (lane idv2-wire, "
-    "W6b)",
+    "with its owner rows; a full electrostatic or Maxwell run goes on with the route, a "
+    "Maxwell one asking for a parked part or one with adaptive rounds stops by name on "
+    "every rank after it (lanes idv2-wire W6b, idv2-wire-mx MX5b)",
     "[identificationv2][Serial][Parallel]")
 {
   const std::array<double, 5> profile = {0.2, 0.05, 90.0, 0.0, 0.0};
@@ -704,15 +709,17 @@ TEST_CASE_METHOD(
   std::shared_ptr<const ServingRoute> route;
   SeamPassReturning("M1", 3.8, temp_dir / "full", profile, false, &v4, &route);
   CHECK(route != nullptr);
-  for (const auto &[out, run, max_it, words] :
-       {std::tuple{"maxwell", &maxwell, 0, kVersion4MaxwellNotWiredStop},
-        std::tuple{"rounds", &v4, 1, kVersion4AdaptiveNotWiredStop}})
+  CHECK(SeamHeld("M1", 3.8, temp_dir / "maxwell", profile, false, &maxwell).route !=
+        nullptr);
+  for (const auto &[out, run, max_it, both, words] :
+       {std::tuple{"parked", &maxwell, 0, true, kVersion4MaxwellParkedModeStop},
+        std::tuple{"rounds", &v4, 1, false, kVersion4AdaptiveNotWiredStop}})
   {
     INFO(out);
     std::string stop;
     try
     {
-      SeamHeld("M1", 3.8, temp_dir / out, profile, false, run, max_it);
+      SeamHeld("M1", 3.8, temp_dir / out, profile, false, run, max_it, both);
     }
     catch (const std::exception &e)
     {

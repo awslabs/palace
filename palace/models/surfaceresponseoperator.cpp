@@ -35956,9 +35956,9 @@ void SurfaceResponseOperator::ConfigureMaxwellResponse(
     }
     else
     {
-      local_config = BuildAutomaticResponseData3D(iodata, fespace.GetParMesh(), mat_op,
-                                                  *request, true, &local_diagnostics,
-                                                  nullptr, &local_statistics, film_seam);
+      local_config = BuildAutomaticResponseData3D(
+          iodata, fespace.GetParMesh(), mat_op, *request, true, &local_diagnostics, nullptr,
+          &local_statistics, film_seam, &serving_route);
     }
     MFEM_VERIFY(!impedance_rule_candidate || dimension == 3,
                 "The impedance-metal rule's candidate is built on three-dimensional meshes "
@@ -36035,6 +36035,13 @@ void SurfaceResponseOperator::ConfigureMaxwellResponse(
   {
     raw_fallback = true;
     geometry_ledger.Enforce("Maxwell surface-response configuration");
+    return;
+  }
+  // IDENTIFICATION v2's ROUTE (lane idv2-wire-mx, MX5b): a Version-4 library's full run
+  // holds the route and no configuration: the raw form at construction (the driver saves
+  // this record, releases the operator, runs the thin solve and serves the route after it).
+  if (serving_route)
+  {
     return;
   }
   // The mirror planes for the fail-closed check of the Maxwell line samples (no mirror in

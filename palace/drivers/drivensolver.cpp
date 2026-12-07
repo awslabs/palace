@@ -23,6 +23,7 @@
 #include "linalg/operator.hpp"
 #include "linalg/vector.hpp"
 #include "models/floquetportoperator.hpp"
+#include "models/identificationv2maxwellrun.hpp"
 #include "models/lumpedportoperator.hpp"
 #include "models/planewaveoperator.hpp"
 #include "models/portexcitations.hpp"
@@ -164,6 +165,16 @@ ErrorIndicator DrivenSolver::SweepUniform(SpaceOperator &space_op) const
   // elimination is required on the RHS.
   std::unique_ptr<ComplexOperator> K, C, M;
   SurfaceResponseOperator *response_correction = post_op.GetSurfaceResponseOperator();
+  // IDENTIFICATION v2's ROUTE (lane idv2-wire-mx, MX5b; contract 5): the route the seam
+  // held; the operator's record saved and the operator dropped (the solves and outputs are
+  // the raw run's); each post-processed field served alone after its outputs (QM5 (A)).
+  const auto v2_route = TakeMaxwellServingRoute(response_correction);
+  identv2::MaxwellRunRecord v2_record;
+  if (v2_route)
+  {
+    post_op.ReleaseSurfaceResponseOperator();
+    response_correction = nullptr;
+  }
   if (response_correction && iodata.model.refinement.max_it == 0)
   {
     // Round 2b B3 (decision 1484): no AMR construction follows (Refinement.MaxIts 0).
@@ -470,6 +481,22 @@ ErrorIndicator DrivenSolver::SweepUniform(SpaceOperator &space_op) const
       }
       auto total_domain_energy =
           post_op.MeasureAndPrintAll(excitation_idx, int(omega_i), E, B, omega);
+      if (v2_route)
+      {
+        // The new route's serving of this field alone (MX5b; QM5 (A)).
+        const auto parts = identv2::MaxwellPartsInVolts(
+            E, space_op.GetNDSpace().Get(),
+            iodata.units.Dimensionalize<Units::ValueType::VOLTAGE>(1.0));
+        const identv2::MaxwellSolvedField field{parts[0].get(), parts[1].get()};
+        const identv2::MaxwellFieldRaw raw = identv2::MaxwellFieldRawOf(
+            post_op.GetCachedMaxwellEnergies(), int(omega_i) + 1,
+            iodata.units.Dimensionalize<Units::ValueType::FREQUENCY>(omega) / (2 * M_PI),
+            int(excitation_idx));
+        identv2::ServeMaxwellBatch(
+            iodata, *iodata.solver.surface_response_correction, space_op.GetMaterialOp(),
+            post_op.GetSurfacePostOp(), space_op.GetNDSpace().GetParMesh(), *v2_route,
+            {&field, 1}, {&raw, 1}, *surface_participation, v2_record);
+      }
 
       // Calculate and record the error indicators.
       Mpi::Print(" Updating solution error estimates\n");
@@ -492,6 +519,10 @@ ErrorIndicator DrivenSolver::SweepUniform(SpaceOperator &space_op) const
     }
   }
   post_op.MeasureFinalize(indicator);
+  if (v2_route)
+  {
+    SaveMaxwellServingRecord(v2_record);
+  }
   if (corrected_ksp)
   {
     // Not released (no last solve ran); otherwise its totals were saved at its release.
@@ -524,6 +555,15 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
                                             &impedance_candidate_geometry);
   post_op.SetSurfaceParticipationTable(surface_participation.get());
   SurfaceResponseOperator *response_correction = post_op.GetSurfaceResponseOperator();
+  // IDENTIFICATION v2's ROUTE (MX5b; contract 5): as the uniform sweep's; each output
+  // frequency's expanded field served alone after its outputs (QM5 (A)).
+  const auto v2_route = TakeMaxwellServingRoute(response_correction);
+  identv2::MaxwellRunRecord v2_record;
+  if (v2_route)
+  {
+    post_op.ReleaseSurfaceResponseOperator();
+    response_correction = nullptr;
+  }
   if (response_correction && iodata.model.refinement.max_it == 0)
   {
     // Round 2b B3 (decision 1484): no AMR construction follows (Refinement.MaxIts 0).
@@ -976,13 +1016,15 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
 
     // Reduced postprocessing evaluates the outputs from the reduced solution, mostly
     // without expanding it. Never with a surface response correction: its gate and
-    // corrected energies need the full field postprocessing below.
+    // corrected energies (or identification v2's serving) need the full field
+    // postprocessing below.
     const Eigen::VectorXcd y = prom_op.GetReducedSolution(excitation_idx);
     if (save_basis)
     {
       post_op.RecordBasisCoefficients(excitation_idx, omega_i, omega_sample.size(), y);
     }
-    const bool reduced = !response_correction && post_op.HasReducedPostprocessing() &&
+    const bool reduced = !response_correction && !v2_route &&
+                         post_op.HasReducedPostprocessing() &&
                          !post_op.WillWriteFields(static_cast<int>(omega_i));
     const bool expand = !reduced || post_op.ReducedPostprocessingNeedsField(excitation_idx);
     if (expand)
@@ -1065,6 +1107,22 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
       post_op.SetSurfaceResponseCorrectedField(E_corrected, corrected_flux);
     }
     post_op.MeasureAndPrintAll(excitation_idx, int(omega_i), E, B, omega);
+    if (v2_route)
+    {
+      // The new route's serving of this output frequency's field alone (MX5b; QM5 (A)).
+      const auto parts = identv2::MaxwellPartsInVolts(
+          E, space_op.GetNDSpace().Get(),
+          iodata.units.Dimensionalize<Units::ValueType::VOLTAGE>(1.0));
+      const identv2::MaxwellSolvedField field{parts[0].get(), parts[1].get()};
+      const identv2::MaxwellFieldRaw raw = identv2::MaxwellFieldRawOf(
+          post_op.GetCachedMaxwellEnergies(), int(omega_i) + 1,
+          iodata.units.Dimensionalize<Units::ValueType::FREQUENCY>(omega) / (2 * M_PI),
+          excitation_idx);
+      identv2::ServeMaxwellBatch(iodata, *iodata.solver.surface_response_correction,
+                                 space_op.GetMaterialOp(), post_op.GetSurfacePostOp(),
+                                 space_op.GetNDSpace().GetParMesh(), *v2_route, {&field, 1},
+                                 {&raw, 1}, *surface_participation, v2_record);
+    }
   };
 
   // The PROM (and the port modes) depend on frequency, not excitation: assemble, factor,
@@ -1116,6 +1174,10 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
   }
   space_op.GetWavePortOp().PrintReducedModelStats();
   post_op.MeasureFinalize(indicator);
+  if (v2_route)
+  {
+    SaveMaxwellServingRecord(v2_record);
+  }
   if (self_consistent_response)
   {
     MFEM_ASSERT(corrected_prom_op, "Missing corrected adaptive driven solver!");

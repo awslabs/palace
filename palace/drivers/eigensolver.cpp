@@ -29,6 +29,7 @@
 #include "linalg/rap.hpp"
 #include "linalg/slepc.hpp"
 #include "linalg/vector.hpp"
+#include "models/identificationv2maxwellrun.hpp"
 #include "models/lumpedportoperator.hpp"
 #include "models/postoperator.hpp"
 #include "models/spaceoperator.hpp"
@@ -743,6 +744,17 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
              type == EigenSolverBackend::ARPACK ? "ARPACK" : "SLEPc");
   auto eigen = MakeEigenvalueSolver();
   SurfaceResponseOperator *response_correction = post_op.GetSurfaceResponseOperator();
+  // IDENTIFICATION v2's ROUTE (lane idv2-wire-mx, MX5b; contract 4): the route the seam
+  // held; the operator's record saved and the operator dropped (the solve and the per-mode
+  // outputs are the raw run's); every converged mode served once after the mode loop.
+  const auto v2_route = TakeMaxwellServingRoute(response_correction);
+  std::vector<identv2::MaxwellFieldRaw> v2_raw;
+  std::vector<std::array<std::unique_ptr<mfem::ParGridFunction>, 2>> v2_E;  // Re, Im (V)
+  if (v2_route)
+  {
+    post_op.ReleaseSurfaceResponseOperator();
+    response_correction = nullptr;
+  }
   if (response_correction && iodata.model.refinement.max_it == 0)
   {
     // Round 2b B3 (decision 1484): no AMR construction follows (Refinement.MaxIts 0).
@@ -1712,6 +1724,19 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
     }
     auto total_domain_energy =
         post_op.MeasureAndPrintAll(i, E, B, omega, error_abs, error_bkwd, num_report);
+    if (v2_route)
+    {
+      // The new route's raw energies of this mode and its field in volts, served after the
+      // loop (MX5b).
+      v2_raw.push_back(identv2::MaxwellFieldRawOf(
+          post_op.GetCachedMaxwellEnergies(), i + 1,
+          iodata.units.Dimensionalize<Units::ValueType::FREQUENCY>(omega.real()) /
+              (2 * M_PI),
+          0));
+      v2_E.push_back(identv2::MaxwellPartsInVolts(
+          E, space_op.GetNDSpace().Get(),
+          iodata.units.Dimensionalize<Units::ValueType::VOLTAGE>(1.0)));
+    }
     if (mark_not_applied)
     {
       // M5: no printed measurement = marked (fail-closed).
@@ -1744,6 +1769,24 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
         "frequency-dependent permittivity.\n",
         (longitudinal.size() > 1) ? "s" : "", fmt::join(longitudinal, ", "),
         (longitudinal.size() > 1) ? "have" : "has", longitudinal_tol);
+  }
+  // IDENTIFICATION v2's SERVING AFTER THE MODE LOOP (lane idv2-wire-mx, MX5b): every
+  // converged mode at once; its rows into the table and palace.json's
+  // SurfaceResponse.V2Serving.
+  if (v2_route)
+  {
+    BlockTimer response_timer(Timer::POSTPRO_RESPONSE);
+    std::vector<identv2::MaxwellSolvedField> fields(v2_raw.size());
+    for (std::size_t F = 0; F < fields.size(); F++)
+    {
+      fields[F].re = v2_E.at(F)[0].get(), fields[F].im = v2_E.at(F)[1].get();
+    }
+    identv2::MaxwellRunRecord record;
+    identv2::ServeMaxwellBatch(iodata, *iodata.solver.surface_response_correction,
+                               space_op.GetMaterialOp(), post_op.GetSurfacePostOp(),
+                               space_op.GetNDSpace().GetParMesh(), *v2_route, fields,
+                               v2_raw, *surface_participation, record);
+    SaveMaxwellServingRecord(record);
   }
   post_op.MeasureFinalize(indicator);
   if (mark_not_applied && mode_matching_pairs > 0 && Mpi::Root(space_op.GetComm()))

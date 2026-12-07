@@ -64,12 +64,14 @@ struct MaxwellServedSolve
 // route.cells_input); the class table on the root (CellClassTableOf at parts = fields),
 // broadcast; the cell ledgers (ServingCellLedgers, MaxwellFieldDensity of run.density
 // times joule: run.density at part 2 F + p is Palace's interface coefficient of the
-// entry's Type on that part in the peak form); per whole field on the root RawByType,
-// V2TotalsOf, CheckServingLedgers, V2RowsOf; the device pieces once (DevicePiecesOf), per
-// whole field DeviceCellsAt and DeviceCellEnergies (MaxwellCellIntegrand on the field's
-// Nedelec space, to_joule joule / volt^2), then ConsistentTotalOf with E_raw = raw_total
-// times joule; MA's numbers (MaServedOf). Every field has both parts on one Nedelec space
-// (else std::invalid_argument). A defect on any rank is told on every rank. Collective.
+// entry's Type on that part in the peak form; run.density_part, when set, is called at
+// parts 2 F and 2 F + 1 before whole field F's first density); per whole field on the root
+// RawByType, V2TotalsOf, CheckServingLedgers, V2RowsOf; the device pieces once
+// (DevicePiecesOf), per whole field DeviceCellsAt and DeviceCellEnergies
+// (MaxwellCellIntegrand on the field's Nedelec space, to_joule joule / volt^2), then
+// ConsistentTotalOf with E_raw = raw_total times joule; MA's numbers (MaServedOf). Every
+// field has both parts on one Nedelec space (else std::invalid_argument). A defect on any
+// rank is told on every rank. Collective.
 MaxwellServedSolve ServeMaxwellSolvedRun(mfem::ParMesh &mesh, const ServingRoute &route,
                                          std::span<const MaxwellSolvedField> fields,
                                          const SolvedRun &run, WalkMesh &walk,

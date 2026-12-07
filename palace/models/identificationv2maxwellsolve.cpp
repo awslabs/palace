@@ -162,8 +162,18 @@ MaxwellServedSolve ServeMaxwellSolvedRun(mfem::ParMesh &mesh, const ServingRoute
   // The part density in Palace's units times joule; the whole field's by MaxwellWhole.
   const SurfaceDensity part = [&](std::int32_t e, std::size_t f, int be, const Point3 &x)
   { return joule * run.density(e, f, be, x); };
+  // Whole field F's density reads both its parts at every sample: both formed before it.
+  DensityPart whole_part;
+  if (run.density_part)
+  {
+    whole_part = [&run](std::size_t F)
+    {
+      run.density_part(2 * F);
+      run.density_part(2 * F + 1);
+    };
+  }
   const std::vector<owners::CellLedger> ledgers =
-      ServingCellLedgers(comm, cells, classify, n, MaxwellFieldDensity(part));
+      ServingCellLedgers(comm, cells, classify, n, MaxwellFieldDensity(part), whole_part);
   // Per whole field on the root: the totals, the ledgers' identities, the per-entry rows.
   std::vector<std::vector<double>> raw_entry(n);
   try

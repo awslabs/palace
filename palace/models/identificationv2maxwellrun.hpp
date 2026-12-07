@@ -1,0 +1,171 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+#ifndef PALACE_MODELS_IDENTIFICATION_V2_MAXWELL_RUN_HPP
+#define PALACE_MODELS_IDENTIFICATION_V2_MAXWELL_RUN_HPP
+
+#include <array>
+#include <map>
+#include <memory>
+#include <set>
+#include <span>
+#include <string>
+#include <vector>
+#include "linalg/vector.hpp"
+#include "models/identificationv2electrostaticserving.hpp"
+#include "models/identificationv2handover.hpp"
+#include "models/identificationv2maxwellfeet.hpp"
+#include "models/identificationv2maxwellsolve.hpp"
+#include "models/identificationv2servingsolve.hpp"
+#include "models/surfaceparticipationtable.hpp"
+
+namespace mfem
+{
+class ParFiniteElementSpace;
+class ParGridFunction;
+class ParMesh;
+}  // namespace mfem
+
+namespace palace
+{
+class IoData;
+class MaterialOperator;
+class SurfacePostOperator;
+}  // namespace palace
+
+namespace palace::identv2
+{
+
+//
+// THE INPUTS OF AN EIGENMODE OR DRIVEN RUN ON THE NEW ROUTE (lane idv2-wire-mx, commit
+// MX5b; contract 1 M8-M11, 3.4; rulings WM-R2, WM-R5, WM-R7): the electrostatic run's
+// inputs (ElectrostaticSolvedRun, W6b) in the form of a complex Maxwell field, and the
+// feet of the run's walls. Not part of Palace's interface.
+//
+
+// THE MAXWELL RUN'S INPUTS (for ServeMaxwellSolvedRun of `fields`), the same on every
+// rank, from ONE read of the Version-4 index (Version4Process):
+// - run: ElectrostaticSolvedRun's settings (the target entries, P4's density degree, um and
+//   nm of one Palace length unit, R by PassRadiusOf and from it t, tau, delta_out and the
+//   cracked attributes, no mirror planes, Solver.Order, volt and joule, the request's
+//   developer flag, the real part of the permittivity) with the run kind kMaxwell; THE
+//   DENSITY at part f = 2 F + p (p = 0 the real part, 1 the imaginary): Palace's interface
+//   coefficient of the entry (GetUnfilteredCoefficient, the TOTAL component; called, never
+//   copied) at that part of field F read as a real field, at the sample mapped back into
+//   its boundary element (InterfaceDensityAt), in the peak form and in Palace's units: the
+//   fields are the caller's, in volts (MaxwellSolvedField), so the coefficient's value is
+//   divided by volt^2. density_part(f), on every rank before part f's first density,
+//   copies the part into a real field on its Nedelec space and exchanges its face
+//   neighbours' values; both parts of one field are held at once (MaxwellFieldDensity
+//   reads parts 2 F and 2 F + 1 at every sample). A target entry asking for flux recovery,
+//   a sample that does not map into its boundary element, a part beyond the fields:
+//   std::runtime_error; a density read before its part was formed: std::logic_error.
+// - feet (WM-R5; contract 3.1): the boundary attributes whose class is METAL
+//   (ReadBoundaryMaterials' kMaterialMetal, sorted), their faces (DeviceMetalFaces of
+//   `mesh`: collective), the run's delta_out and length scale, and the index's
+//   Fabrication.MetalThickness as read (um); a process without its profile:
+//   std::runtime_error (the load reads a Version-4 index's Fabrication whole).
+// `mat_op`, `surf` and the fields outlive every use of the density. Collective.
+struct MaxwellRunInputs
+{
+  SolvedRun run;
+  MaxwellFeet feet;
+};
+MaxwellRunInputs MaxwellRunInputsOf(const IoData &iodata, const ResponseCorrection &request,
+                                    const MaterialOperator &mat_op,
+                                    const SurfacePostOperator &surf, mfem::ParMesh &mesh,
+                                    std::span<const MaxwellSolvedField> fields);
+
+// ONE FIELD'S RAW ENERGIES AS PALACE MEASURED THEM (Palace's units; after its
+// MeasureAndPrintAll), kept for the serving after the field loop: `energies` in the
+// electrostatic form (source: the table's point, a mode's index from 1 or a driven step's;
+// domain: the field's ElectricEnergyNormalization, E_elec + E_cap, the participations'
+// denominator; per postprocessing interface its energy and loss tangent), the field's
+// frequency (Re f, GHz) and its excitation index (0 for a mode).
+struct MaxwellFieldRaw
+{
+  SourceRawEnergies energies;
+  double frequency = 0.0;
+  int excitation = 0;
+};
+
+// THE MAXWELL RUN'S SERVING ON THE NEW ROUTE AFTER ITS FIELD LOOP (MX5b; contract 4, 5; the
+// form of ServeElectrostaticRun, W6b): every field at once (an eigenmode run's converged
+// modes; a driven run's solutions at its post-processed frequencies): the fields' raw
+// energies from `raw` (raw_total its domain, raw_entry by the target entries:
+// SolvedPartOf's rule; the caller's raw_total and raw_entry are not read), the inputs
+// (MaxwellRunInputsOf), ServeMaxwellSolvedRun on a walk of `mesh`; on the root per field
+// the lines (its totals and owners read DRIVE, its ledgers', its rows', per Type its
+// coverage line, THE READING: the sections' A_max, the scale and its count (WM-R6), the 3D
+// pass's A_max), once the feet that are no anchor and the words; the rows
+// (V2ParticipationRows, each with the field's frequency and excitation) and palace.json's
+// block. `raw`: one a field in `fields`' order (std::logic_error otherwise). Collective;
+// the results on the root (empty elsewhere).
+struct MaxwellServing
+{
+  MaxwellServedSolve solve;
+  std::vector<SurfaceParticipationRow> rows;
+  nlohmann::json metadata;
+};
+MaxwellServing ServeMaxwellRun(
+    const IoData &iodata, const ResponseCorrection &request, const MaterialOperator &mat_op,
+    const SurfacePostOperator &surf, mfem::ParMesh &mesh, const ServingRoute &route,
+    std::span<const MaxwellSolvedField> fields, std::span<const MaxwellFieldRaw> raw,
+    const std::map<int, std::string> &types, const std::set<int> &regions);
+
+// A FIELD'S PARTS IN VOLTS (MaxwellSolvedField's form; the walls' potentials then in
+// volts): the real and imaginary parts of the true-dof field E (Palace's units) on `nd`,
+// times volt.
+std::array<std::unique_ptr<mfem::ParGridFunction>, 2>
+MaxwellPartsInVolts(const ComplexVector &E, mfem::ParFiniteElementSpace &nd, double volt);
+
+// THE RUN'S SERVED RESULT OVER ITS BATCHES (QM5 (A): an eigenmode run's modes one batch, a
+// driven run's fields one batch each), kept on the root for the run's end: palace.json's
+// block (every batch's Fields in the run's order; the words, the bar and the feet's counts
+// (the walls': every batch's) once; the records summed) and the per-owner file's records
+// (each batch's whole fields numbered on in the run's order) and sources
+// (WriteServedOwnersTable's). AddMaxwellBatch, on the root only: `raw` the batch's, one a
+// whole field of `served` (std::logic_error otherwise).
+struct MaxwellRunRecord
+{
+  nlohmann::json metadata;
+  ServedSolve owners;
+  std::vector<SourceRawEnergies> sources;
+};
+void AddMaxwellBatch(MaxwellRunRecord &record, const MaxwellServing &served,
+                     std::span<const MaxwellFieldRaw> raw);
+
+// ONE FIELD'S RAW ENERGIES FROM POSTOPERATOR'S CACHED RECORD (GetCachedMaxwellEnergies:
+// its domain, the interfaces' energies and loss tangents) at the table's point, the
+// field's frequency (Re f, GHz) and its excitation.
+template <typename CachedEnergies>
+MaxwellFieldRaw MaxwellFieldRawOf(const CachedEnergies &cached, int point, double frequency,
+                                  int excitation)
+{
+  MaxwellFieldRaw raw;
+  raw.energies.source = point;
+  raw.energies.domain = cached.domain;
+  for (const auto &[interface, energy] : cached.interfaces)
+  {
+    raw.energies.interfaces[interface] = {energy.energy, energy.loss_tangent};
+  }
+  raw.frequency = frequency;
+  raw.excitation = excitation;
+  return raw;
+}
+
+// ONE BATCH OF A MAXWELL RUN ON THE NEW ROUTE (MX5b; QM5 (A)): ServeMaxwellRun over
+// `fields` with `raw` (the types of `surf`'s interfaces and the regions among those `raw`
+// measured: PostOperator::GetInterfaceTypes' and GetRegionInterfaces' rules), its rows into
+// `table` (the root's) and, on the root, the batch into `record` (AddMaxwellBatch).
+// Collective.
+void ServeMaxwellBatch(const IoData &iodata, const ResponseCorrection &request,
+                       const MaterialOperator &mat_op, const SurfacePostOperator &surf,
+                       mfem::ParMesh &mesh, const ServingRoute &route,
+                       std::span<const MaxwellSolvedField> fields,
+                       std::span<const MaxwellFieldRaw> raw,
+                       SurfaceParticipationTable &table, MaxwellRunRecord &record);
+
+}  // namespace palace::identv2
+
+#endif  // PALACE_MODELS_IDENTIFICATION_V2_MAXWELL_RUN_HPP
