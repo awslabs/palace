@@ -64,10 +64,6 @@ void ServeChunk(mfem::ParMesh &mesh, const std::vector<ServedPlacement> &block,
   const auto walked = WalkPlacedWalls(mesh, chunk, held, located, settings.walk);
   const auto loads = ProjectPlacedWalls(walked, chunk, held, fields, comm);
   const auto values = EvaluatePlacedVertices(located, fields, comm);
-  if (consumer)
-  {
-    consumer(WalkedChunk{members, chunk, located, walked});
-  }
   std::string error;
   try
   {
@@ -107,6 +103,11 @@ void ServeChunk(mfem::ParMesh &mesh, const std::vector<ServedPlacement> &block,
     error = std::string(e.what()) + "\n";
   }
   StopOnAnyRank(comm, error);
+  if (consumer)  // after the chunk's own records (WR-R7): nothing of the consumer's is
+                 // overwritten
+  {
+    consumer(WalkedChunk{members, chunk, located, walked, held, out, false});
+  }
 }
 
 }  // namespace
@@ -227,6 +228,13 @@ ServeStoredModels(mfem::ParMesh &mesh, std::vector<ServedPlacement> &block,
   {
     const auto &members = (static_cast<std::size_t>(k) < chunks.size()) ? chunks[k] : none;
     ServeChunk(mesh, block, members, held, fields, excitation, settings, consumer, out);
+  }
+  if (consumer)  // THE LAST CALL (WR-R7): every rank, the whole block's records
+  {
+    const std::vector<Placement> no_placements;
+    const LocatedWalls no_located;
+    const WalkedWalls no_walked;
+    consumer(WalkedChunk{none, no_placements, no_located, no_walked, held, out, true});
   }
   return out;
 }

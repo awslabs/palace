@@ -359,12 +359,13 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
                              std::span<const mfem::ParGridFunction *const> fields,
                              std::span<const double> excitation,
                              const ServingRunSettings &settings,
-                             const ChunkConsumer &consumer)
+                             const ChunkConsumer &consumer, std::size_t field_parts,
+                             const SectionConsumer &section_consumer)
 {
   MPI_Comm comm = mesh.GetComm();
   const bool root = Mpi::Root(comm);
   const int P = Mpi::Size(comm), rank = Mpi::Rank(comm);
-  const std::size_t parts = fields.size();
+  const std::size_t parts = (field_parts == 0) ? fields.size() : field_parts;
   std::string error;
   StoreIndex index;  // read once a rank
   try
@@ -512,8 +513,12 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
   StopOnAnyRank(comm, error);
   const StationWalkSettings walk = {kInFaceToleranceOverR * R * ls, kDeltaOutOverR * R * ls,
                                     ls};
-  const auto apps = ApplySectionsAtStations(mesh, stretches, run_rank, stations, sections,
-                                            fields, excitation, walk);
+  auto apps = ApplySectionsAtStations(mesh, stretches, run_rank, stations, sections, fields,
+                                      excitation, walk);
+  if (section_consumer)  // THE SECTION HOOK (WR-R7): before the runs' records are formed
+  {
+    section_consumer(SectionPass{stretches, stations, sections, apps});
+  }
   Writer runs;  // per applied run: its index in the pass, clipped, weight, build, word
   try
   {

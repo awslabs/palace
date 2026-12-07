@@ -425,7 +425,7 @@ TEST_CASE("IdentificationV2 serving CHUNKS AND RANKS: a block's values at every 
     HeldEntries held;
     auto settings = Settings();
     settings.triangle_budget = budget;
-    std::size_t calls = 0, members = 0;  // the second consumer's view of the chunks
+    std::size_t calls = 0, members = 0, last = 0;  // the second consumer's view
     const auto out = ServeStoredModels(
         mesh, block, held, EnergiesStore(), index, Options(), fields.pointers, excitation,
         settings,
@@ -433,6 +433,18 @@ TEST_CASE("IdentificationV2 serving CHUNKS AND RANKS: a block's values at every 
         {
           calls++, members += chunk.members.size();
           CHECK(chunk.placements.size() == chunk.members.size());
+          CHECK(chunk.serving.size() == block.size());  // WR-R7: the block's records
+          for (const std::size_t i : chunk.members)     // set before the consumer is called
+          {
+            CHECK((chunk.serving[i].drive > 0 || !chunk.serving[i].fields.empty()));
+          }
+          if (chunk.last)  // once, after the last chunk: no member; the records writable
+          {
+            last++;
+            CHECK(chunk.members.empty());
+            (!chunk.serving.empty()) ? chunk.serving[0].passed_over.push_back("HOOK")
+                                     : void();
+          }
           if (!chunk.members.empty())
           {
             CHECK(chunk.located.offsets.size() == chunk.members.size() + 1);
@@ -448,6 +460,8 @@ TEST_CASE("IdentificationV2 serving CHUNKS AND RANKS: a block's values at every 
     }
     CHECK(members == applied);  // every applied placement in one chunk, DRIVE's too
     CHECK(calls >= ((members > 0) ? 1u : 0u));
+    CHECK(last == 1);
+    CHECK((out.empty() || out[0].passed_over.back() == "HOOK"));
     std::vector<double> flat;
     for (std::size_t p = 0; p < block.size(); p++)
     {
@@ -818,8 +832,19 @@ TEST_CASE("IdentificationV2 serving THE DRIVER: the blocks to the ranks, the fal
   const auto run = [&](mfem::ParMesh &mesh)
   {
     DeviceFields fields(mesh);
-    return ServeEnergies(mesh, route, Mpi::Root(mesh.GetComm()) ? plan : ServingPlan(),
-                         Options(), fields.pointers, excitation, settings);
+    // The part count given (WR-R7: the same as the fields'), the section hook once a rank.
+    std::size_t pass_calls = 0;
+    auto served = ServeEnergies(
+        mesh, route, Mpi::Root(mesh.GetComm()) ? plan : ServingPlan(), Options(),
+        fields.pointers, excitation, settings, {}, excitation.size(),
+        [&](const SectionPass &pass)
+        {
+          pass_calls++;
+          CHECK(pass.stations.size() == pass.stretches.size());
+          CHECK(pass.applications.size() <= pass.stretches.size());
+        });
+    CHECK(pass_calls == 1);
+    return served;
   };
   auto whole_serial = DeviceBox(6), serial = DeviceBox(6);
   mfem::ParMesh whole(MPI_COMM_SELF, whole_serial), mesh(MPI_COMM_WORLD, serial);
