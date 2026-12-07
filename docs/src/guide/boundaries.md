@@ -661,6 +661,15 @@ for implementation details.
     lumped port. To use this functionality, use the `"Elements"` object under
     [`"LumpedPort"`](../config/reference.md#config-boundaries-lumpedport).
 
+    In a native 2D model, lumped-port resistances and all reported powers and energies
+    correspond to a strip with out-of-plane depth equal to the characteristic length
+    [`config["Model"]["Lc"]`](../config/reference.md#config-model-lc), by default the
+    largest bounding-box dimension, converted to physical units by `L0`. They are not
+    per-unit-length values. Divide reported powers and energies by this physical depth
+    to obtain per-unit-length quantities. The port resistance normalization also changes
+    with `Lc`: for example, a port with `"Lc": 0.25` and `R = 50 Ω` gives the same
+    S-parameters and energies as `"Lc": 1` with `R = 12.5 Ω`.
+
   - [`config["Boundaries"]["WavePort"]`](../config/reference.md#config-boundaries-waveport) :
     Numeric wave ports are available for frequency domain driven and eigenmode simulations. In this case,
     a port boundary condition is applied with an optional excitation using a modal field
