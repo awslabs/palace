@@ -192,6 +192,8 @@ fs::path RunLeg(const fs::path &dir, const std::string &stem, const std::string 
                 std::optional<int> block_size)
 {
   test::RunElectrostatic(BlockSolveConfig(dir, stem, type, block_size));
+  // The root writes the outputs: every process reads them after it.
+  Mpi::Barrier(Mpi::World());
   return dir / stem;
 }
 
