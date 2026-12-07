@@ -1,0 +1,85 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+#ifndef PALACE_MODELS_IDENTIFICATION_V2_SERVING_TOTALS_HPP
+#define PALACE_MODELS_IDENTIFICATION_V2_SERVING_TOTALS_HPP
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <span>
+#include <string>
+#include <vector>
+#include "models/identificationv2servingcells.hpp"
+
+namespace palace::identv2
+{
+
+// THE TOTALS OF THE SERVING (lane idv2-wire, W4c; contract 3.5 and 4; rulings WR-R2 Q4,
+// WR-R9). All of it on the root, from the serving's cell ledger of one field part
+// (ServingCellLedgers), P4's ledger of the same cut (SurfaceCells::result.ledger), the
+// class table, the plan and the root's records. Not collective: a throw is the root's alone
+// (the caller tells it on every rank before the next collective).
+
+// The Type of a target entry (TargetEntry::type, InterfaceDielectric as an integer) in the
+// order of record (SA 0, MS 1, MA 2); std::logic_error for any other (DEFAULT is never a
+// target: ConfiguredTargetInterfaces).
+std::size_t ServedTypeOf(int interface_type);
+
+// A RECORD IS SERVED at its part when its word is empty and its cause is not kRaw.
+bool RecordServed(const OwnerRecord &record);
+
+// A CLASS LABEL'S WORD (contract 4): the word its raw energy is counted by. P4's labels by
+// P4's words (UNCERTIFIED, RAW-STATION-CHECK, RAW-OPEN-FACE, CURVED-TARGET-ELEMENT,
+// RAW-OWNER-LIST-PARTITION, RAW-CANONICAL-KEY-TIE, DEGENERATE-TARGET-ELEMENT); WEDGE,
+// OWN-STRETCH, NO-RUN, NOT-HANDED, CONTENT, NO-FOOT, STATION-CLIPPED; an owner's label the
+// plan's word of that owner; a run's label the table's word of that run; a record's label
+// its own word (empty: served). OUTSIDE and the face label have no word; they and a label
+// that is none of these: std::logic_error.
+std::string CellClassWord(std::int32_t label, const CellClassTable &table,
+                          const ServingPlan &plan, std::span<const ServedRecord> records);
+
+// THE TOTALS OF FIELD PART f (contract 3.5; WR-R2 Q4 (A); WR-R9 Q12 (A): EXACT over the
+// UNBOXED target entries of each Type): theta_T(label) = SUM over those entries e of Type T
+// of the ledger's energy of (slot e, label). corrected U_T = U_T^raw - SUM theta_T(k) + SUM
+// served_k[T] over the SERVED records k at part f, as ONE exact sum (nothing served:
+// U_T^raw bit for bit); near_edge N_T = SUM theta_T over every label but OUTSIDE;
+// by_cause[by][T] the served records' theta_T by their cause, by_cause[kRaw][T] the rest of
+// N_T, which raw_by_word splits by CellClassWord. Each record at part f gets thin[T] =
+// theta_T(k). `raw`: U_T^raw per Type over the same entries (Palace's own interface
+// energy). A Type with no unboxed entry: all its numbers 0, no served value read.
+// raw_total, consistent_total, covered_share and pieces_without_d are E_cons's (W5): left 0
+// here.
+V2Totals V2TotalsOf(std::size_t f, const owners::CellLedger &ledger,
+                    std::span<const owners::TargetEntry> entries,
+                    const CellClassTable &table, const ServingPlan &plan,
+                    std::vector<ServedRecord> &records,
+                    const std::array<double, kServedTypes> &raw);
+
+// THE CELL LEDGERS' IDENTITIES OF ONE FIELD PART (contract 4 L3, L5). L3 per target entry e
+// (its slot e unboxed, n + e boxed): the serving's ledger REFINES P4's: each of P4's sample
+// labels below 0 (OUTSIDE, UNCERTIFIED, P4's raw causes) has its P4 area, and every other
+// class together has P4's owners' area (its labels >= 0); residual: the largest difference
+// over the slot's face area (P4's face label), its bar (labels of both in the slot + 2) x
+// 2^-52 (each key's sum rounded once): above it std::logic_error (a class lost or kept
+// twice would print a wrong number). L5 per Type: |SUM theta_T over every label - U_T^raw|
+// over |U_T^raw| (0 where both are 0), information until its bar is set (WR-R2 Q4); NOT
+// READ where P4 booked a CURVED or DEGENERATE area in an unboxed slot of that Type (no
+// sample carries its energy). entries: per Type its unboxed target entries.
+struct ServingLedgerCheck
+{
+  std::vector<double> l3_residual, l3_bar;
+  std::array<double, kServedTypes> l5_residual{};
+  std::array<bool, kServedTypes> l5_read{};
+  std::array<std::int64_t, kServedTypes> entries{};
+};
+ServingLedgerCheck CheckServingLedgers(const owners::CellLedger &ledger,
+                                       const owners::CellLedger &p4,
+                                       std::span<const owners::TargetEntry> entries,
+                                       const std::array<double, kServedTypes> &raw);
+// The identities' line of a part, printed by the run on the root.
+std::string ServingLedgerLine(const ServingLedgerCheck &check, std::size_t f);
+
+}  // namespace palace::identv2
+
+#endif  // PALACE_MODELS_IDENTIFICATION_V2_SERVING_TOTALS_HPP

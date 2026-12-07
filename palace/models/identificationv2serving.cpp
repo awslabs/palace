@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "models/identificationv2serving.hpp"
+#include "models/identificationv2servingenergies.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -251,6 +252,46 @@ std::string ServedFrameDiffers(const ServedCandidate &c, const StoredBuild &buil
   return {};
 }
 
+RunCause RunCauseOf(const StationRun &run, std::span<const std::int64_t> holders,
+                    std::span<const ServedBy> owner_by,
+                    std::span<const std::string> owner_word)
+{
+  const bool served = run.answer.reason == LookupReason::kServed;
+  RunCause c;
+  c.word = LookupReasonCode(run.answer.reason);
+  if (run.claim_kind == 0)
+  {
+    c.by = served ? ServedBy::kSectionOwner : ServedBy::kRaw;
+    return c;
+  }
+  if (holders.size() != 1)
+  {
+    c.word = holders.empty() ? "NO-OWNER" : "SHARED-STRETCH";
+    return c;
+  }
+  c.owner = holders[0];
+  const auto o = static_cast<std::size_t>(c.owner);
+  if (c.owner < 0 || o >= owner_by.size() || o >= owner_word.size())
+  {
+    throw std::logic_error(fmt::format("IDENTIFICATION v2 a run's holder {} is not one of "
+                                       "the plan's {} owners",
+                                       c.owner, owner_by.size()));
+  }
+  if (owner_by[o] == ServedBy::kStoredModel)
+  {
+    c.by = ServedBy::kStoredModel;  // its owner's 3D model covers it (W3: the fallback)
+  }
+  else if (owner_by[o] == ServedBy::kSectionNotBuilt)
+  {
+    c.by = served ? ServedBy::kSectionNotBuilt : ServedBy::kRaw;
+  }
+  else
+  {
+    c.word = owner_word[o];  // a raw owner's
+  }
+  return c;
+}
+
 ServingPlan PlanServing(const ServingRoute &route)
 {
   if (!route.root)
@@ -363,34 +404,7 @@ ServingPlan PlanServing(const ServingRoute &route)
   {
     const StationRun &run = h.runs[r];
     const bool served = run.answer.reason == LookupReason::kServed;
-    ServedBy by = ServedBy::kRaw;
-    std::int64_t owner = -1;
-    std::string word(LookupReasonCode(run.answer.reason));
-    if (run.claim_kind == 0)
-    {
-      by = served ? ServedBy::kSectionOwner : ServedBy::kRaw;
-    }
-    else if (holders[r].size() != 1)
-    {
-      word = holders[r].empty() ? "NO-OWNER" : "SHARED-STRETCH";
-    }
-    else
-    {
-      owner = holders[r][0];
-      const ServedBy held_by = plan.owner_by[static_cast<std::size_t>(owner)];
-      if (held_by == ServedBy::kStoredModel)
-      {
-        by = ServedBy::kStoredModel;  // its owner's 3D model covers it (W3: the fallback)
-      }
-      else if (held_by == ServedBy::kSectionNotBuilt)
-      {
-        by = served ? ServedBy::kSectionNotBuilt : ServedBy::kRaw;
-      }
-      else
-      {
-        word = plan.owner_word[static_cast<std::size_t>(owner)];  // a raw owner's
-      }
-    }
+    auto [by, owner, word] = RunCauseOf(run, holders[r], plan.owner_by, plan.owner_word);
     const auto b = static_cast<std::size_t>(by);
     g.station_count[b] += facts[r].stations, g.station_pm[b] += facts[r].pm;
     if (by == ServedBy::kRaw)

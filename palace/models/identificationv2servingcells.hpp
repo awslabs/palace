@@ -9,6 +9,7 @@
 #include <functional>
 #include <map>
 #include <span>
+#include <string>
 #include <vector>
 #include <mpi.h>
 #include "models/identificationv2ownercellsboxes.hpp"
@@ -48,16 +49,21 @@ SurfaceCells CutSurfaceCells(MPI_Comm comm, const mfem::ParMesh &mesh,
 // record's cause (none: the plan's); its cover's index (-1: none). Per run r of
 // HandOver::runs: its chain (that of its stations; -1: none), whether it is the last run of
 // its stretch (its s_hi closed) and per part (at r * parts + f) its record's index (-1:
-// none). std::logic_error naming the first input that is not one (a record twice, a record
-// outside the parts, a stored-model owner without its record at a part, more owners, runs
-// or records than the classes' labels hold).
+// none) and whether that record is SERVED (an empty word, a cause not kRaw); its word
+// (RunCauseOf's) and its raw sub-intervals (ServedRun's; at run_raw_off[r] to
+// run_raw_off[r + 1] of run_raw, two offsets each). std::logic_error naming the first
+// input that is not one (a record twice, a record outside the parts, a stored-model owner
+// without its record at a part, a run's raw sub-intervals twice, more owners, runs or
+// records than the classes' labels hold).
 struct CellClassTable
 {
   std::int64_t parts = 0;
   std::vector<std::uint8_t> owner_by, owner_record_by;
-  std::vector<std::int64_t> owner_record, owner_cover, run_record;
+  std::vector<std::int64_t> owner_record, owner_cover, run_record, run_raw_off;
   std::vector<std::int32_t> run_chain;
-  std::vector<std::uint8_t> run_closed;
+  std::vector<std::uint8_t> run_closed, run_served;
+  std::vector<std::string> run_word;
+  std::vector<double> run_raw;
   std::vector<ServedCover> covers;
 };
 CellClassTable CellClassTableOf(const HandOver &handover, const HandedStations &stations,
@@ -70,22 +76,24 @@ void BroadcastCellClassTable(MPI_Comm comm, CellClassTable &table);
 // (>= 0): IN of a stored model, a served or raw run's record, a 3D owner's own record (its
 // word); or a word: WEDGE (kPartWedge), OWN-STRETCH, NO-RUN, NOT-HANDED, CONTENT, NO-FOOT;
 // an owner with no record at the part: kClassOwnerWord - h (the plan's word); a run with
-// no record at the part: kClassRunWord - r (raw by the plan's word).
+// no record at the part: kClassRunWord - r (raw by the plan's word); a foot in a raw
+// sub-interval of a run whose record at the part is served: STATION-CLIPPED (WR-R9).
 inline constexpr std::int32_t kClassOwnStretch = -11, kClassNoRun = -12,
                               kClassNotHanded = -13, kClassContent = -14,
-                              kClassNoFoot = -15;
+                              kClassNoFoot = -15, kClassStationClipped = -16;
 inline constexpr std::int32_t kClassOwnerWord = -(1 << 20), kClassRunWord = -(1 << 29);
 inline constexpr std::int64_t kClassOwnersMax = (1 << 29) - (1 << 20),
                               kClassRunsMax = (std::int64_t{1} << 31) - (1 << 29);
 
 // A SAMPLE'S KEY, its class at every part at once: `fixed` where owner and run are -1; a
 // section home's run; or a hand-over owner h with its foot IN its cover, a WEDGE foot and
-// the run of its own runs holding the foot (-1: none).
+// the run of its own runs holding the foot (-1: none); `clipped`: the foot lies in a raw
+// sub-interval of that run.
 struct SampleKey
 {
   std::int32_t fixed = owners::kPartOutside;
   std::int64_t owner = -1, run = -1;
-  bool in_cover = false, wedge = false;
+  bool in_cover = false, wedge = false, clipped = false;
 };
 
 // THE CLASSIFIER (W4b). Key(c, x): P4's label c of a sample (its owner as the cut decided
@@ -94,12 +102,14 @@ struct SampleKey
 // WEDGE (WedgeFoot), else the claim-kind-0 run on the foot's chain holding its s, else
 // NO-RUN; tiers 2, 3, 5: h by its OwnerList row (none: NOT-HANDED), IN where its cover
 // holds the foot (FootInCover), WEDGE, the run of its own runs holding the foot.
-// Class(key, f): a run's record at f, else kClassRunWord - r; an owner h whose record at f
-// is by kStoredModel: IN (that record) or OWN-STRETCH; by a section cause with runs of its
-// own: WEDGE, its run's class, or NO-RUN; else its record at f (its word) or
+// Class(key, f): a run's record at f (STATION-CLIPPED where the foot lies in one of its raw
+// sub-intervals and that record is served), else kClassRunWord - r; an owner h whose
+// record at f is by kStoredModel: IN (that record) or OWN-STRETCH; by a section cause with
+// runs of its own: WEDGE, its run's class, or NO-RUN; else its record at f (its word) or
 // kClassOwnerWord - h. A run HOLDS a foot on its chain when s_lo <= s < s_hi (on a loop
 // (s - s_lo) mod L_c < s_hi - s_lo); none so: the last run of its stretch, closed at its
-// s_hi. It keeps references to its arguments.
+// s_hi; a raw sub-interval [d0, d1] of offsets from s_lo holds it when d0 <= d < d1, the
+// span's last closed. It keeps references to its arguments.
 class CellClassifier
 {
 public:
@@ -112,7 +122,8 @@ public:
 private:
   std::int64_t RunHolding(std::span<const std::int64_t> runs,
                           const owners::Foot &foot) const;
-  std::int32_t RunClass(std::int64_t r, std::size_t f) const;
+  bool InRawInterval(std::int64_t r, const owners::Foot &foot) const;
+  std::int32_t RunClass(std::int64_t r, bool clipped, std::size_t f) const;
   const owners::BroadcastGeometry &geometry;
   const CellClassTable &table;
   const HandOver &handover;

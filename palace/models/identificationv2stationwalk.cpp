@@ -724,13 +724,21 @@ std::vector<StretchApplication> ApplySectionsAtStations(
         }
       }
       // THE STATION SUMS (design note 19.6): the sub-intervals in order, a sub-interval's
-      // stations in Gauss order, each set apart; the clipped stations left out.
+      // stations in Gauss order, each set apart; the clipped stations left out, and with
+      // them every station of their sub-interval in both sets (ruling WR-R9: such a
+      // sub-interval is raw as a whole, STATION-CLIPPED).
+      std::vector<char> left_out;
+      for (std::size_t j = 0; j < st.size(); j++)
+      {
+        left_out.resize(std::max(left_out.size(), st[j].interval + 1), 0);
+        left_out[st[j].interval] |= app.stations[j].clipped ? 1 : 0;
+      }
       for (int set = 0; set < 2 && !g.conductors; set++)
       {
         auto &sum = app.sums[fi][set];
         for (std::size_t j = 0; j < st.size(); j++)
         {
-          if (st[j].set != set || app.stations[j].clipped)
+          if (st[j].set != set || left_out[st[j].interval] != 0)
           {
             continue;
           }

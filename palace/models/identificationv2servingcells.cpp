@@ -214,6 +214,54 @@ CellClassTable CellClassTableOf(const HandOver &handover, const HandedStations &
       }
     }
   }
+  // Per run its word (RunCauseOf, its holders as the plan reads them) and per part whether
+  // its record is served.
+  std::vector<std::vector<std::int64_t>> holders(nr);
+  for (std::size_t o = 0; o < no; o++)
+  {
+    for (auto k = handover.owner_runs_off.at(o); k < handover.owner_runs_off.at(o + 1); k++)
+    {
+      const std::int64_t r = handover.owner_runs.at(static_cast<std::size_t>(k));
+      holders.at(static_cast<std::size_t>(r)).push_back(static_cast<std::int64_t>(o));
+    }
+  }
+  t.run_served.assign(nr * P, 0);
+  for (std::size_t r = 0; r < nr; r++)
+  {
+    t.run_word.push_back(
+        RunCauseOf(handover.runs[r], holders[r], plan.owner_by, plan.owner_word).word);
+    for (std::size_t f = 0; f < P; f++)
+    {
+      const std::int64_t k = t.run_record[r * P + f];
+      const OwnerRecord *o = (k >= 0) ? &served.records[std::size_t(k)].record : nullptr;
+      t.run_served[r * P + f] = (o && o->word.empty() && o->by != ServedBy::kRaw) ? 1 : 0;
+    }
+  }
+  // Per run its raw sub-intervals (WR-R9; ServedRun's shares of its stretch times its span,
+  // the last end the span itself; at most one served run a run).
+  std::vector<const ServedRun *> raw_of(nr, nullptr);
+  for (const ServedRun &run : served.runs)
+  {
+    if (run.run < 0 || static_cast<std::size_t>(run.run) >= nr ||
+        raw_of[static_cast<std::size_t>(run.run)] != nullptr)
+    {
+      TableDefect(fmt::format("the served run {} is not one run's", run.run));
+    }
+    raw_of[static_cast<std::size_t>(run.run)] = &run;
+  }
+  t.run_raw_off.push_back(0);
+  for (std::size_t r = 0; r < nr; r++)
+  {
+    const double span = handover.runs[r].s_hi - handover.runs[r].s_lo;
+    for (std::size_t i = 0; raw_of[r] && i < raw_of[r]->raw_intervals.size(); i++)
+    {
+      for (const double share : raw_of[r]->raw_intervals[i])
+      {
+        t.run_raw.push_back(share * span);  // a share 1 gives the span itself
+      }
+    }
+    t.run_raw_off.push_back(static_cast<std::int64_t>(t.run_raw.size() / 2));
+  }
   return t;
 }
 
@@ -227,6 +275,23 @@ void BroadcastCellClassTable(MPI_Comm comm, CellClassTable &table)
   BroadcastArray(table.run_record, comm);
   BroadcastArray(table.run_chain, comm);
   BroadcastArray(table.run_closed, comm);
+  BroadcastArray(table.run_served, comm);
+  BroadcastArray(table.run_raw_off, comm);
+  BroadcastArray(table.run_raw, comm);
+  std::string words;  // the runs' words, each ended by a newline (no word holds one)
+  for (std::size_t r = 0; Mpi::Root(comm) && r < table.run_word.size(); r++)
+  {
+    words += table.run_word[r] + '\n';
+  }
+  std::vector<char> word_bytes(words.begin(), words.end());
+  BroadcastArray(word_bytes, comm);
+  table.run_word.clear();
+  for (auto at = word_bytes.begin(); at != word_bytes.end();)
+  {
+    const auto end = std::find(at, word_bytes.end(), '\n');
+    table.run_word.emplace_back(at, end);
+    at = (end == word_bytes.end()) ? end : end + 1;
+  }
   const std::string packed = Mpi::Root(comm) ? PackServedCovers(table.covers) : "";
   std::vector<char> bytes(packed.begin(), packed.end());
   BroadcastArray(bytes, comm);
@@ -344,6 +409,7 @@ SampleKey CellClassifier::Key(std::int32_t label, const Point3 &x) const
     const auto it = home_runs.find(foot.chain);
     const bool wedge = owners::WedgeFoot(foot);
     key.run = (wedge || it == home_runs.end()) ? -1 : RunHolding(it->second, foot);
+    key.clipped = key.run >= 0 && InRawInterval(key.run, foot);
     key.fixed = wedge ? owners::kPartWedge : kClassNoRun;
     return key;
   }
@@ -362,12 +428,39 @@ SampleKey CellClassifier::Key(std::int32_t label, const Point3 &x) const
   const auto b = static_cast<std::size_t>(handover.owner_runs_off[h]),
              e = static_cast<std::size_t>(handover.owner_runs_off[h + 1]);
   key.run = RunHolding(std::span(handover.owner_runs).subspan(b, e - b), foot);
+  key.clipped = key.run >= 0 && InRawInterval(key.run, foot);
   return key;
 }
 
-std::int32_t CellClassifier::RunClass(std::int64_t r, std::size_t f) const
+bool CellClassifier::InRawInterval(std::int64_t r, const owners::Foot &foot) const
 {
-  const std::int64_t k = table.run_record[static_cast<std::size_t>(r * table.parts) + f];
+  const auto ru = static_cast<std::size_t>(r);
+  const StationRun &run = handover.runs[ru];
+  const owners::KeptChain &chain = geometry.g.chains[static_cast<std::size_t>(foot.chain)];
+  const double span = run.s_hi - run.s_lo,
+               d = chain.closed
+                       ? owners::NonNegativeRemainder(foot.s - run.s_lo, chain.length)
+                       : foot.s - run.s_lo;
+  for (auto i = table.run_raw_off[ru]; i < table.run_raw_off[ru + 1]; i++)
+  {
+    const double d0 = table.run_raw[2 * std::size_t(i)],
+                 d1 = table.run_raw[2 * std::size_t(i) + 1];
+    if (d0 <= d && (d < d1 || (d1 == span && d == span)))
+    {
+      return true;
+    }
+  }
+  return false;
+}
+
+std::int32_t CellClassifier::RunClass(std::int64_t r, bool clipped, std::size_t f) const
+{
+  const auto at = static_cast<std::size_t>(r * table.parts) + f;
+  const std::int64_t k = table.run_record[at];
+  if (clipped && table.run_served[at] != 0)
+  {
+    return kClassStationClipped;
+  }
   return static_cast<std::int32_t>(k >= 0 ? k : kClassRunWord - r);
 }
 
@@ -375,7 +468,7 @@ std::int32_t CellClassifier::Class(const SampleKey &key, std::size_t f) const
 {
   if (key.owner < 0)
   {
-    return (key.run < 0) ? key.fixed : RunClass(key.run, f);
+    return (key.run < 0) ? key.fixed : RunClass(key.run, key.clipped, f);
   }
   const auto h = static_cast<std::size_t>(key.owner);
   const std::size_t at = h * static_cast<std::size_t>(table.parts) + f;
@@ -388,7 +481,7 @@ std::int32_t CellClassifier::Class(const SampleKey &key, std::size_t f) const
   if (SectionCause(by) && handover.owner_runs_off[h] < handover.owner_runs_off[h + 1])
   {
     return key.wedge ? owners::kPartWedge
-                     : (key.run >= 0 ? RunClass(key.run, f) : kClassNoRun);
+                     : (key.run >= 0 ? RunClass(key.run, key.clipped, f) : kClassNoRun);
   }
   return static_cast<std::int32_t>(k >= 0 ? k : kClassOwnerWord - key.owner);
 }

@@ -849,6 +849,16 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     parts where its scalar fields are empty; the section pass hands its runs, stations, held
     sections and applications to a second consumer before their records are formed. The
     electrostatic serving is unchanged; every output file is unchanged.
+  - IDENTIFICATION v2, THE WIRING, the totals (lane idv2-wire, W4c; rulings WR-R2, WR-R9):
+    a section's sub-interval that holds a clipped station is left out of its run's sums as
+    a whole, in both station sets, and the surface cells whose foot lies in it keep their
+    thin energy, counted STATION-CLIPPED; a run's cause and word have one definition for
+    the plan and the totals; per field part and Type, over the unboxed target entries, the
+    corrected interface energy by the replacement form (the raw one with nothing served,
+    bit for bit), the near-edge energy by cause and by word, each record's thin energy, and
+    the cell ledgers' identities (the classes' areas against the owner cells' per entry;
+    the energies against the raw one, not read where an element carries no samples). No
+    run reaches it yet; every output file is unchanged.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the
