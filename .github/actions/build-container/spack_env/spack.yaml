@@ -67,7 +67,7 @@ spack:
   - palace_base:
     - >-
       palace@develop+libxsmm+superlu-dist+mumps+sundials+strumpack+slepc+arpack+int64~parmetis
-      %gcc@14 ^openblas ^openmpi schedulers=none fabrics=ofi
+      %gcc@15 ^openblas ^openmpi schedulers=none fabrics=ofi
   - cuda_constraints:
     # Palace and its CUDA-capable dependencies receive the same multi-valued
     # architecture constraint. This is the single source of truth for the CUDA
@@ -86,7 +86,7 @@ spack:
       - [$cuda_constraints]
   specs:
     # FIXME(awslabs/palace#731): re-enable the `compilers` spec group when the
-    # underlying Spack spec-groups bug is fixed; gcc-14 is currently apt-
+    # underlying Spack spec-groups bug is fixed; gcc-15 is currently apt-
     # installed in PalaceDockerfile.
     #
     # - group: compilers
@@ -96,7 +96,7 @@ spack:
     #   specs:
     #     # If you change this, you might need to change PalaceDockerfile so
     #     # that we remove the compiler from the container
-    #     - gcc@14
+    #     - gcc@15
     #   override:
     #     concretizer:
     #       # Do not force the target to be specific, let it generic, so that
