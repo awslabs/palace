@@ -65,6 +65,7 @@ target_sources(${LIB_TARGET_NAME}
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2servingrecords.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2servingrun.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2maxwelllines.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2maxwellserving.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/laplaceoperator.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/lumpedportoperator.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/materialoperator.cpp

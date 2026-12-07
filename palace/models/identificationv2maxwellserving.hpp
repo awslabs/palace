@@ -1,0 +1,108 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+#ifndef PALACE_MODELS_IDENTIFICATION_V2_MAXWELL_SERVING_HPP
+#define PALACE_MODELS_IDENTIFICATION_V2_MAXWELL_SERVING_HPP
+
+#include <map>
+#include <span>
+#include <string>
+#include <vector>
+#include <mfem.hpp>
+#include "models/identificationv2maxwelllines.hpp"
+#include "models/identificationv2servingenergies.hpp"
+#include "models/identificationv2walk.hpp"
+
+namespace palace::identv2
+{
+
+class WalkMesh;
+
+//
+// THE STORED MODELS SERVED TO A MAXWELL FIELD (lane idv2-wire-mx, commit MX2; contract 3.1,
+// 3.2; design note P7M 2.1-2.9): the held pieces of the placed walls' segments integrated
+// on their cells, both parts, then read on each owner by the Maxwell array core. Not part
+// of Palace's interface.
+//
+
+// A MAXWELL FIELD'S TWO PARTS on one Nedelec space (a mode, or a driven solution at one
+// frequency): the real part and the imaginary part (null: a real field, its integrals 0).
+struct MaxwellFieldParts
+{
+  const mfem::ParGridFunction *re = nullptr, *im = nullptr;
+};
+
+// THE LINE INTEGRALS OF THE HELD PIECES (the cell side; not collective): per piece of
+// `pieces` (a rank's ClipVisitedLines) and field, the integral of E.dl over its [t0, t1],
+// both parts: values[2 (fields x i + f) + part]. A piece's segment comes from its visit's
+// placed vertices (`visits`, ordered by (owner, triangle): LineSegmentsOf), its points from
+// PieceGaussPoints at LineGaussCount(p) points (p the space's largest order), each part SUM
+// weight E(x) . (p1 - p0), both parts from ONE evaluation of the cell's Nedelec basis a
+// point (CalcVShape; the real and imaginary local dofs dotted with it: GetVectorValue's
+// arithmetic). The fields share one Nedelec space (else std::invalid_argument); a piece
+// with no visit of its (owner, triangle) is a defect (std::logic_error).
+std::vector<double> IntegrateLinePieces(WalkMesh &walk, std::span<const LinePiece> pieces,
+                                        std::span<const WalkVisit> visits,
+                                        std::span<const MaxwellFieldParts> fields,
+                                        double tau);
+
+// A BUILD'S MAXWELL WALL, prepared once a run where a placement of it is first read: the
+// load (PrepareMaxwellWall: the stored sheet flags, the sheet plane {frame z0}) and, on an
+// accepted wall, its edges' readers (EdgeReaders).
+struct MaxwellHeldWall
+{
+  MaxwellWall wall;
+  std::vector<std::vector<EdgeReader>> readers;
+};
+using MaxwellHeldWalls = std::map<std::string, MaxwellHeldWall>;
+
+// ONE FIELD OF A PLACEMENT AFTER THE MAXWELL READ: the core's read (relative to A_max = 1:
+// FinishMaxwellReads divides its spreads and ratio by the run's A_max) and per part the
+// applied record: groups = V of that part and the field's spreads, the amplitudes
+// (ProjectWallLoad on the median form's load of that part) and the energies over the owned
+// sub-slots (OwnedSlotEnergies; the parts' sum = MaxwellSlotEnergies).
+struct MaxwellPlacementField
+{
+  MaxwellFieldRead read;
+  PlacementField part[2];
+};
+
+// ONE PLACEMENT OF A CHUNK AFTER THE MAXWELL READ (on its owner): `refusal` the Maxwell
+// load's (nothing read); `untiled` its segments that its pieces do not tile (TileSegment)
+// plus R2.3's normal segments (MX2 clips none of them): > 0 is DRIVE, nothing read; else
+// one record a field.
+struct MaxwellPlacementRead
+{
+  std::string refusal;
+  std::size_t untiled = 0;
+  std::vector<MaxwellPlacementField> fields;
+};
+
+// THE MAXWELL READ OF A WALKED CHUNK (contract 3.1 (1)-(3); collective): the visited cells'
+// pieces (ClipVisitedLines on walked.visits), their integrals (IntegrateLinePieces)
+// gathered on the owners with both parts of every field (GatherLinePieces); then per
+// placement of the chunk on its owner: its build's wall (`walls`), the tiling, the edge
+// integrals e in the stored edge order (per segment its pieces' partials, one a piece at
+// its t0, by AssembleSegmentIntegrals; per edge its readers' weight x the triangle's edge
+// sign x the segment's integral, in the readers' order), the read (ReadMaxwellField at
+// A_max = 1), the median loads (TriangleMedianLoads per triangle of its pieces' median
+// stretches; MedianLoad), the amplitudes and energies of each part. `placements` and
+// `walked` as ServeChunk walked them (walked.offsets[p]: placement p's first triangle); a
+// placement with no triangle is skipped (empty record). A defect on any rank stops every
+// rank.
+std::vector<MaxwellPlacementRead>
+ReadMaxwellChunk(WalkMesh &walk, const std::vector<Placement> &placements,
+                 const WalkedWalls &walked, const HeldEntries &held,
+                 MaxwellHeldWalls &walls, std::span<const MaxwellFieldParts> fields,
+                 double tau);
+
+// THE RUN'S A_max AND THE READINGS (contract 3.2; ruling P7M-R6, R19; collective, after the
+// last chunk): per field A_max = the largest entry amplitude A_e of the rank's reads, an
+// exact max over ranks; each read's spreads and ratio divided by it (A_max = 0: NO-READING,
+// has_reading false, the ratio and spreads 0). Returns A_max per field.
+std::vector<double> FinishMaxwellReads(std::vector<MaxwellPlacementRead> &reads,
+                                       std::size_t fields, MPI_Comm comm);
+
+}  // namespace palace::identv2
+
+#endif  // PALACE_MODELS_IDENTIFICATION_V2_MAXWELL_SERVING_HPP

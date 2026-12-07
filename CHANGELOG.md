@@ -785,7 +785,12 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     triangle's three edges (each decided on a chord 2 tau inside its triangle, so that an
     edge on a crack is read on its triangle's side) and three medians (cut at their
     stations), with floor(p / 2) + 1 Gauss points a piece; the pieces go to their owner in
-    one order at every rank count, where each segment's tiling is checked.
+    one order at every rank count, where each segment's tiling is checked. The field read
+    (`identificationv2maxwellserving.hpp`): each piece's integral of E.dl, both parts of a
+    mode or a driven solution from one evaluation of the cell's basis a point, goes to its
+    owner; there each placed wall reads the field's potential by the Maxwell array core,
+    then its amplitudes and energies per part, with the field's
+    largest conductor potential difference taken over every rank. No run calls it yet.
   - IDENTIFICATION v2, THE WIRING, the stored models' energies (lane idv2-wire, W3a;
     `identificationv2servingenergies.hpp`): on a rank's block of served owners, each
     owner's first candidate in rank whose archive passes is taken, its frame checked against

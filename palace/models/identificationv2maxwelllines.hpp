@@ -85,6 +85,13 @@ std::vector<LinePoint> PieceGaussPoints(mfem::ParMesh &mesh, const LinePiece &pi
 // double).
 std::vector<LinePiece> GatherLinePieces(std::span<const LinePiece> pieces, MPI_Comm comm);
 
+// The same with each piece's values (MX2, the field form): `width` values a piece of
+// `pieces` (values[width x i] on) travel beside it; `out` holds them in the returned
+// pieces' order. Equal pieces (one holder's) keep the holder's order.
+std::vector<LinePiece> GatherLinePieces(std::span<const LinePiece> pieces,
+                                        std::span<const double> values, int width,
+                                        MPI_Comm comm, std::vector<double> &out);
+
 // THE TILING OF ONE SEGMENT (ledger L7, contract 4): the pieces one triangle gives it,
 // sorted by (t0, t1): the length of [0, 1] they leave uncovered and the length covered
 // twice, each beyond kLineTilingTolerance (a crack's sliver, as the old route's); tiled:

@@ -13,6 +13,7 @@
 #include <mfem.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include "models/identificationv2maxwelllines.hpp"
+#include "models/identificationv2maxwellserving.hpp"
 #include "models/identificationv2walkmeshtables.hpp"
 #include "utils/communication.hpp"
 
@@ -410,6 +411,157 @@ TEST_CASE("IdentificationV2 Maxwell lines: the Gauss points integrate a field of
         }
         INFO("order " << p << " triangle " << i << " segment " << s);
         CHECK(std::abs(sums[kLineSegments * i + s] - integral) <= 1.0e-10 * scale);
+      }
+    }
+  }
+}
+
+TEST_CASE("IdentificationV2 Maxwell lines: exact line integrals of both parts from one "
+          "basis evaluation (MX2)",
+          "[identificationv2][Serial][Parallel]")
+{
+  // MXT-2: part p of E = -grad V_p (V_p cubic) + c_p (-y, x, 0), in the Nedelec space of
+  // order 3 (E.dl of degree 2 along a line: 2 points exact). Each piece's integrals equal
+  // GetVectorValue's sum at the same points bit for bit (one basis evaluation feeds both
+  // parts), a real field's Im is 0, and on the owner each segment's sum of its partials
+  // (AssembleSegmentIntegrals) is V_p(p0) - V_p(p1) + c_p (x0 y1 - y0 x1) to 1e-13 of
+  // its scale (the integral of |E| |d|); one rank gives the same pieces and sums to 1e-14.
+  const double c[2] = {0.013, -0.021};
+  const auto V = [](int p, const double *x)
+  {
+    return (p == 0) ? 1.0e-3 * (x[0] * x[0] * x[1] - 0.5 * x[1] * x[2] * x[2]) + 0.02 * x[0]
+                    : 2.0e-3 * (x[2] * x[2] * x[2] - x[0] * x[1] * x[2]) - 0.01 * x[2];
+  };
+  const auto Field = [&](int p, const double *x, double *v)
+  {
+    const double g[3] = {(p == 0) ? 2.0e-3 * x[0] * x[1] + 0.02 : -2.0e-3 * x[1] * x[2],
+                         (p == 0) ? 1.0e-3 * (x[0] * x[0] - 0.5 * x[2] * x[2])
+                                  : -2.0e-3 * x[0] * x[2],
+                         (p == 0) ? -1.0e-3 * x[1] * x[2]
+                                  : 2.0e-3 * (3.0 * x[2] * x[2] - x[0] * x[1]) - 0.01};
+    v[0] = -g[0] - c[p] * x[1];
+    v[1] = -g[1] + c[p] * x[0];
+    v[2] = -g[2];
+  };
+  const auto triangles = LinesTriangles();
+  const auto Sums = [&](MPI_Comm comm, std::vector<LinePiece> &owned)
+  {
+    auto serial = LinesBox(4, 40.0);
+    mfem::ParMesh mesh(comm, serial);
+    WalkMesh walk(mesh);
+    std::vector<WalkVisit> visits;
+    for (std::size_t i = 0; i < triangles.size(); i++)
+    {
+      visits.push_back(VisitOf(mesh, triangles[i], static_cast<std::int64_t>(i), 0));
+    }
+    const auto local = ClipVisitedLines(walk, visits, kTau);
+    mfem::ND_FECollection fec(3, 3);
+    mfem::ParFiniteElementSpace fes(&mesh, &fec);
+    mfem::ParGridFunction E[2] = {mfem::ParGridFunction(&fes), mfem::ParGridFunction(&fes)};
+    for (int p = 0; p < 2; p++)
+    {
+      mfem::VectorFunctionCoefficient f(3, [&](const mfem::Vector &x, mfem::Vector &v)
+                                        { Field(p, x.GetData(), v.GetData()); });
+      E[p].ProjectCoefficient(f);
+    }
+    const MaxwellFieldParts fields[2] = {{&E[0], &E[1]}, {&E[1], nullptr}};
+    const auto values = IntegrateLinePieces(walk, local, visits, fields, kTau);
+    REQUIRE(values.size() == 4 * local.size());
+    const auto rule = GaussLegendre(LineGaussCount(3));
+    mfem::Vector value(3);
+    for (std::size_t i = 0; i < local.size(); i++)
+    {
+      PlacedTriangle t;
+      t.vertex = triangles[local[i].triangle];
+      const auto segment = LineSegmentsOf(t, walk.lattice, kTau)[local[i].segment];
+      double own[2] = {0.0, 0.0};
+      for (const auto &point : PieceGaussPoints(mesh, local[i], segment, rule))
+      {
+        for (int p = 0; p < 2; p++)
+        {
+          E[p].GetVectorValue(local[i].element, point.ip, value);
+          double dot = 0.0;
+          for (int k = 0; k < 3; k++)
+          {
+            dot += value(k) * (segment.p1[k] - segment.p0[k]);
+          }
+          own[p] += point.weight * dot;
+        }
+      }
+      CHECK((values[4 * i] == own[0] && values[4 * i + 1] == own[1]));
+      CHECK((values[4 * i + 2] == own[1] && values[4 * i + 3] == 0.0));
+    }
+    std::vector<double> carried;
+    owned = GatherLinePieces(local, values, 4, comm, carried);
+    // Per triangle and segment of the first field, both parts, from the partials.
+    std::vector<double> sums(2 * kLineSegments * triangles.size(), 0.0);
+    for (std::size_t i = 0; i < triangles.size(); i++)
+    {
+      std::vector<SegmentPartial> partials;
+      for (std::size_t j = 0; j < owned.size(); j++)
+      {
+        if (owned[j].triangle == static_cast<std::int64_t>(i))
+        {
+          partials.push_back(
+              {owned[j].segment, owned[j].t0, carried[4 * j], carried[4 * j + 1]});
+        }
+      }
+      std::vector<double> re, im;
+      AssembleSegmentIntegrals(kLineSegments, partials, re, im);
+      for (int s = 0; s < kLineSegments; s++)
+      {
+        sums[2 * (kLineSegments * i + s)] = re[s];
+        sums[2 * (kLineSegments * i + s) + 1] = im[s];
+      }
+    }
+    return sums;
+  };
+  std::vector<LinePiece> all_pieces, one_pieces;
+  const auto all = Sums(MPI_COMM_WORLD, all_pieces);
+  const auto one = Sums(MPI_COMM_SELF, one_pieces);
+  if (!Mpi::Root(MPI_COMM_WORLD))
+  {
+    CHECK(all_pieces.empty());
+    return;
+  }
+  CHECK(Keys(all_pieces) == Keys(one_pieces));
+  auto serial = LinesBox(4, 40.0);
+  mfem::ParMesh mesh(MPI_COMM_SELF, serial);
+  WalkMesh walk(mesh);
+  const auto exact = GaussLegendre(6);
+  for (std::size_t i = 0; i < triangles.size(); i++)
+  {
+    PlacedTriangle t;
+    t.vertex = triangles[i];
+    const auto segments = LineSegmentsOf(t, walk.lattice, kTau);
+    for (int s = 0; s < kLineSegments; s++)
+    {
+      const auto &g = segments[s];
+      for (int p = 0; p < 2; p++)
+      {
+        double scale = 0.0;
+        for (std::size_t j = 0; j < exact.x.size(); j++)
+        {
+          const double u = 0.5 * (1.0 + exact.x[j]);
+          double x[3], v[3], dot = 0.0;
+          for (int k = 0; k < 3; k++)
+          {
+            x[k] = g.p0[k] + u * (g.p1[k] - g.p0[k]);
+          }
+          Field(p, x, v);
+          for (int k = 0; k < 3; k++)
+          {
+            dot += v[k] * v[k];  // |E| |d|: a segment across the field has E.dl = 0
+          }
+          scale += 0.5 * exact.w[j] * std::sqrt(dot) *
+                   std::hypot(g.p1[0] - g.p0[0], g.p1[1] - g.p0[1], g.p1[2] - g.p0[2]);
+        }
+        const double closed = V(p, g.p0.data()) - V(p, g.p1.data()) +
+                              c[p] * (g.p0[0] * g.p1[1] - g.p0[1] * g.p1[0]);
+        const double got = all[2 * (kLineSegments * i + s) + p];
+        INFO("triangle " << i << " segment " << s << " part " << p);
+        CHECK(std::abs(got - closed) <= 1.0e-13 * scale);
+        CHECK(std::abs(got - one[2 * (kLineSegments * i + s) + p]) <= 1.0e-14 * scale);
       }
     }
   }

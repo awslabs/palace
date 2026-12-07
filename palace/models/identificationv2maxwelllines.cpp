@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numeric>
 #include <stdexcept>
 #include <tuple>
 #include <vector>
@@ -136,20 +137,31 @@ std::vector<LinePoint> PieceGaussPoints(mfem::ParMesh &mesh, const LinePiece &pi
 
 std::vector<LinePiece> GatherLinePieces(std::span<const LinePiece> pieces, MPI_Comm comm)
 {
+  std::vector<double> none;
+  return GatherLinePieces(pieces, {}, 0, comm, none);
+}
+
+std::vector<LinePiece> GatherLinePieces(std::span<const LinePiece> pieces,
+                                        std::span<const double> values, int width,
+                                        MPI_Comm comm, std::vector<double> &out_values)
+{
   constexpr std::int64_t kExact = std::int64_t(1) << 53;
   const int size = Mpi::Size(comm), rank = Mpi::Rank(comm);
-  bool defect = false;
+  const std::size_t w = static_cast<std::size_t>(std::max(width, 0));
+  bool defect = width < 0 || values.size() != w * pieces.size();
   std::vector<std::vector<double>> to(size);
-  for (const auto &p : pieces)
+  for (std::size_t i = 0; i < pieces.size() && !defect; i++)
   {
-    defect =
-        defect || p.triangle < 0 || p.triangle > kExact || p.owner < 0 || p.owner >= size;
+    const auto &p = pieces[i];
+    defect = p.triangle < 0 || p.triangle > kExact || p.owner < 0 || p.owner >= size;
     if (!defect)
     {
       to[p.owner].insert(to[p.owner].end(),
                          {static_cast<double>(p.triangle), static_cast<double>(p.segment),
                           static_cast<double>(p.stretch), static_cast<double>(p.holder),
                           static_cast<double>(p.element), p.t0, p.t1});
+      to[p.owner].insert(to[p.owner].end(), values.begin() + w * i,
+                         values.begin() + w * (i + 1));
     }
   }
   // A defect on one rank is told on every rank before the exchange.
@@ -157,21 +169,34 @@ std::vector<LinePiece> GatherLinePieces(std::span<const LinePiece> pieces, MPI_C
   if (defect)
   {
     throw std::logic_error("IDENTIFICATION v2 STOP in the Maxwell line pieces: a piece's "
-                           "owner or triangle index is out of range");
+                           "owner or triangle index is out of range, or its values do not "
+                           "match the pieces");
   }
   const auto from = Exchange(std::move(to), comm);
-  std::vector<LinePiece> out;
+  std::vector<LinePiece> got;
+  std::vector<const double *> payload;
   for (const auto &records : from)
   {
-    for (std::size_t at = 0; at + 7 <= records.size(); at += 7)
+    for (std::size_t at = 0; at + 7 + w <= records.size(); at += 7 + w)
     {
       const double *r = records.data() + at;
-      out.push_back({rank, static_cast<std::int64_t>(r[0]), static_cast<int>(r[1]),
+      got.push_back({rank, static_cast<std::int64_t>(r[0]), static_cast<int>(r[1]),
                      static_cast<int>(r[2]), static_cast<int>(r[3]), static_cast<int>(r[4]),
                      r[5], r[6]});
+      payload.push_back(r + 7);
     }
   }
-  std::sort(out.begin(), out.end(), PieceOrder);
+  std::vector<std::size_t> order(got.size());
+  std::iota(order.begin(), order.end(), std::size_t(0));
+  std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b)
+                   { return PieceOrder(got[a], got[b]); });
+  std::vector<LinePiece> out;
+  out_values.clear();
+  for (const auto i : order)
+  {
+    out.push_back(got[i]);
+    out_values.insert(out_values.end(), payload[i], payload[i] + w);
+  }
   return out;
 }
 

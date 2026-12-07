@@ -1,0 +1,344 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+#include "models/identificationv2maxwellserving.hpp"
+
+#include <algorithm>
+#include <cstdint>
+#include <stdexcept>
+#include <string>
+#include <tuple>
+#include "models/identificationv2application.hpp"
+#include "models/identificationv2field.hpp"
+#include "models/identificationv2stations.hpp"
+#include "models/identificationv2walkmeshtables.hpp"
+#include "utils/communication.hpp"
+
+namespace palace::identv2
+{
+
+namespace
+{
+
+// The build's wall, prepared where a placement of it is first read.
+const MaxwellHeldWall &HeldWall(const HeldEntries &held, const std::string &name,
+                                MaxwellHeldWalls &walls)
+{
+  auto it = walls.find(name);
+  if (it == walls.end())
+  {
+    const StoredBuild &build = held.builds.at(name);
+    // The sheet plane of R2.3's feet: the frame's z0 (a facing sheet's plane: MX2b's).
+    const std::vector<double> planes = {build.entry.at("frame").at("z0").get<double>()};
+    MaxwellHeldWall w;
+    w.wall = PrepareMaxwellWall(build.stored, build.sheet, planes);
+    if (w.wall.accepted)
+    {
+      w.readers = EdgeReaders(w.wall, build.sheet);
+    }
+    it = walls.emplace(name, std::move(w)).first;
+  }
+  return it->second;
+}
+
+// One placement's read on its owner: `pieces` its triangles' (stored triangle = triangle -
+// first), ordered by (triangle, segment, t0, t1, holder), `values` 2 nf a piece beside
+// them.
+MaxwellPlacementRead ReadPlacement(const StoredBuild &build,
+                                   const MaxwellHeldWall &held_wall,
+                                   const Placement &placement, std::int64_t first,
+                                   std::span<const LinePiece> pieces,
+                                   std::span<const double> values, std::size_t nf)
+{
+  MaxwellPlacementRead out;
+  const MaxwellWall &wall = held_wall.wall;
+  if (!wall.accepted)
+  {
+    out.refusal = wall.refusal;
+    return out;
+  }
+  const std::size_t nt = build.stored.cells.size() / 3;
+  // Each triangle's and segment's pieces: [start[6 j + s], start[6 j + s + 1]).
+  std::vector<std::size_t> start(kLineSegments * nt + 1, pieces.size());
+  for (std::size_t k = pieces.size(); k-- > 0;)
+  {
+    const std::int64_t j = pieces[k].triangle - first;
+    if (pieces[k].segment < 0 || pieces[k].segment >= kLineSegments)
+    {
+      throw std::logic_error("a line piece's segment is out of range");
+    }
+    start[kLineSegments * static_cast<std::size_t>(j) + pieces[k].segment] = k;
+  }
+  for (std::size_t c = start.size() - 1; c-- > 0;)
+  {
+    start[c] = std::min(start[c], start[c + 1]);
+  }
+  for (std::size_t c = 0; c + 1 < start.size(); c++)
+  {
+    out.untiled +=
+        TileSegment(pieces.subspan(start[c], start[c + 1] - start[c])).tiled ? 0 : 1;
+  }
+  out.untiled += wall.segment_vertex.size();  // R2.3's normal segments: no pieces in MX2
+  if (out.untiled > 0)
+  {
+    return out;
+  }
+  const std::size_t ne = wall.edge_owner.size(), w = 2 * nf;
+  for (std::size_t f = 0; f < nf; f++)
+  {
+    std::vector<double> edge[2] = {std::vector<double>(3 * nt),
+                                   std::vector<double>(3 * nt)};
+    std::vector<TriangleMedianLoad> loads(nt);
+    for (std::size_t j = 0; j < nt; j++)
+    {
+      std::vector<SegmentPartial> partials;
+      std::vector<MedianPartial> medians;
+      for (std::size_t k = start[kLineSegments * j]; k < start[kLineSegments * (j + 1)];
+           k++)
+      {
+        const double re = values[w * k + 2 * f], im = values[w * k + 2 * f + 1];
+        if (pieces[k].segment < 3)
+        {
+          partials.push_back({pieces[k].segment, pieces[k].t0, re, im});
+        }
+        else
+        {
+          medians.push_back(
+              {static_cast<int>(j), pieces[k].segment - 3, pieces[k].stretch, re, im});
+        }
+      }
+      std::vector<double> re, im;
+      AssembleSegmentIntegrals(3, partials, re, im);
+      for (int k = 0; k < 3; k++)
+      {
+        edge[0][3 * j + k] = re[k], edge[1][3 * j + k] = im[k];
+      }
+      const auto load = TriangleMedianLoads(wall, static_cast<int>(j), medians);
+      loads[j].triangle = static_cast<int>(j);
+      std::copy(load.begin(), load.end(), loads[j].load);
+    }
+    // e in the stored edge order: per edge its readers' weight x sign x segment integral.
+    std::vector<double> e[2] = {std::vector<double>(ne, 0.0), std::vector<double>(ne, 0.0)};
+    for (std::size_t i = 0; i < ne; i++)
+    {
+      for (const auto &r : held_wall.readers[i])
+      {
+        const std::size_t at = 3 * static_cast<std::size_t>(r.triangle) + r.edge;
+        for (int p = 0; p < 2; p++)
+        {
+          e[p][i] += r.weight * (wall.triangle_signs[at] * edge[p][at]);
+        }
+      }
+    }
+    MaxwellPlacementField &mf = out.fields.emplace_back();
+    mf.read = ReadMaxwellField(build.stored, wall, e[0], e[1], {}, {}, 1.0);
+    std::vector<double> b[2];
+    MedianLoad(build.stored, wall, mf.read, loads, b);
+    for (int p = 0; p < 2; p++)
+    {
+      PlacementField &pf = mf.part[p];
+      pf.groups.potential = mf.read.V[p];
+      pf.groups.spread = mf.read.spread;
+      pf.amplitudes = ProjectWallLoad(build.stored, build.prepared, b[p], mf.read.V[p]);
+      pf.energies = OwnedSlotEnergies(build.stored, pf.amplitudes, placement.owned_slots);
+    }
+  }
+  return out;
+}
+
+}  // namespace
+
+std::vector<double> IntegrateLinePieces(WalkMesh &walk, std::span<const LinePiece> pieces,
+                                        std::span<const WalkVisit> visits,
+                                        std::span<const MaxwellFieldParts> fields,
+                                        double tau)
+{
+  const std::size_t nf = fields.size();
+  std::vector<double> values(2 * nf * pieces.size(), 0.0);
+  if (nf == 0)
+  {
+    return values;
+  }
+  const mfem::ParFiniteElementSpace *fes =
+      fields[0].re ? fields[0].re->ParFESpace() : nullptr;
+  bool shared = fes != nullptr && fes->GetVDim() == 1 &&
+                fes->FEColl()->GetRangeType(3) == mfem::FiniteElement::VECTOR;
+  for (const auto &f : fields)
+  {
+    shared =
+        shared && f.re && f.re->ParFESpace() == fes && (!f.im || f.im->ParFESpace() == fes);
+  }
+  if (!shared)
+  {
+    throw std::invalid_argument("IntegrateLinePieces: the fields' parts do not share one "
+                                "Nedelec space");
+  }
+  const auto rule = GaussLegendre(LineGaussCount(fes->GetMaxElementOrder()));
+  mfem::Array<int> vdofs;
+  mfem::DofTransformation doftrans;
+  mfem::Vector part, value(3);
+  mfem::DenseMatrix vshape, local;
+  for (std::size_t i = 0; i < pieces.size(); i++)
+  {
+    const auto &piece = pieces[i];
+    const auto at = std::lower_bound(
+        visits.begin(), visits.end(), piece, [](const WalkVisit &v, const LinePiece &p)
+        { return std::tie(v.owner, v.triangle) < std::tie(p.owner, p.triangle); });
+    if (at == visits.end() || at->owner != piece.owner || at->triangle != piece.triangle)
+    {
+      throw std::logic_error("IDENTIFICATION v2 STOP in the Maxwell line integrals: a "
+                             "piece has no visit of its triangle");
+    }
+    PlacedTriangle t;
+    t.vertex = at->vertex;
+    t.orientation = at->orientation;
+    const auto segment = LineSegmentsOf(t, walk.lattice, tau)[piece.segment];
+    const double d[3] = {segment.p1[0] - segment.p0[0], segment.p1[1] - segment.p0[1],
+                         segment.p1[2] - segment.p0[2]};
+    // The cell's local dofs of every field part once a piece (a real field's Im: 0).
+    const mfem::FiniteElement &fe = *fes->GetFE(piece.element);
+    const int dof = fe.GetDof();
+    fes->GetElementVDofs(piece.element, vdofs, doftrans);
+    local.SetSize(dof, static_cast<int>(2 * nf));
+    local = 0.0;
+    for (std::size_t f = 0; f < nf; f++)
+    {
+      for (int p = 0; p < 2; p++)
+      {
+        const mfem::ParGridFunction *gf = (p == 0) ? fields[f].re : fields[f].im;
+        if (gf)
+        {
+          gf->GetSubVector(vdofs, part);
+          doftrans.InvTransformPrimal(part);
+          std::copy(part.begin(), part.end(), local.GetColumn(static_cast<int>(2 * f) + p));
+        }
+      }
+    }
+    vshape.SetSize(dof, 3);
+    mfem::ElementTransformation &T = *fes->GetElementTransformation(piece.element);
+    for (const auto &point : PieceGaussPoints(walk.mesh, piece, segment, rule))
+    {
+      T.SetIntPoint(&point.ip);
+      fe.CalcVShape(T, vshape);
+      for (int c = 0; c < 2 * static_cast<int>(nf); c++)
+      {
+        const mfem::Vector column(local.GetColumn(c), dof);
+        vshape.MultTranspose(column, value);
+        double dot = 0.0;
+        for (int k = 0; k < 3; k++)
+        {
+          dot += value(k) * d[k];
+        }
+        values[2 * nf * i + c] += point.weight * dot;
+      }
+    }
+  }
+  return values;
+}
+
+std::vector<MaxwellPlacementRead>
+ReadMaxwellChunk(WalkMesh &walk, const std::vector<Placement> &placements,
+                 const WalkedWalls &walked, const HeldEntries &held,
+                 MaxwellHeldWalls &walls, std::span<const MaxwellFieldParts> fields,
+                 double tau)
+{
+  MPI_Comm comm = walk.mesh.GetComm();
+  const std::size_t nf = fields.size();
+  std::string error;
+  std::vector<LinePiece> local;
+  std::vector<double> values;
+  try
+  {
+    local = ClipVisitedLines(walk, walked.visits, tau);
+    values = IntegrateLinePieces(walk, local, walked.visits, fields, tau);
+  }
+  catch (const std::exception &e)
+  {
+    error = e.what(), local.clear(), values.clear();
+  }
+  StopOnAnyRank(comm, error);
+  std::vector<double> carried;
+  const auto owned =
+      GatherLinePieces(local, values, static_cast<int>(2 * nf), comm, carried);
+  std::vector<MaxwellPlacementRead> out(placements.size());
+  try
+  {
+    const auto Below = [](const LinePiece &piece, std::int64_t t)
+    { return piece.triangle < t; };
+    std::size_t used = 0;
+    for (std::size_t p = 0; p < placements.size(); p++)
+    {
+      const auto first = static_cast<std::int64_t>(walked.offsets.at(p)),
+                 last = static_cast<std::int64_t>(walked.offsets.at(p + 1));
+      if (first == last)
+      {
+        continue;
+      }
+      const StoredBuild &build = held.builds.at(placements[p].build);
+      if (static_cast<std::size_t>(last - first) != build.stored.cells.size() / 3)
+      {
+        throw std::logic_error("a walked placement's triangles are not its build's");
+      }
+      const auto a = static_cast<std::size_t>(
+          std::lower_bound(owned.begin(), owned.end(), first, Below) - owned.begin());
+      const auto b = static_cast<std::size_t>(
+          std::lower_bound(owned.begin(), owned.end(), last, Below) - owned.begin());
+      used += b - a;
+      out[p] = ReadPlacement(
+          build, HeldWall(held, placements[p].build, walls), placements[p], first,
+          std::span<const LinePiece>(owned).subspan(a, b - a),
+          std::span<const double>(carried).subspan(2 * nf * a, 2 * nf * (b - a)), nf);
+    }
+    if (used != owned.size())
+    {
+      throw std::logic_error("a line piece belongs to no placement of the chunk");
+    }
+  }
+  catch (const std::exception &e)
+  {
+    error = std::string("IDENTIFICATION v2 STOP in the Maxwell read: ") + e.what();
+  }
+  StopOnAnyRank(comm, error);
+  return out;
+}
+
+std::vector<double> FinishMaxwellReads(std::vector<MaxwellPlacementRead> &reads,
+                                       std::size_t fields, MPI_Comm comm)
+{
+  std::vector<double> amax(fields, 0.0);
+  bool defect = false;
+  for (const auto &r : reads)
+  {
+    defect = defect || (!r.fields.empty() && r.fields.size() != fields);
+    for (std::size_t f = 0; f < r.fields.size() && !defect; f++)
+    {
+      amax[f] = std::max(amax[f], r.fields[f].read.entry_amplitude);
+    }
+  }
+  Mpi::GlobalOr(1, &defect, comm);
+  if (defect)
+  {
+    throw std::logic_error(
+        "IDENTIFICATION v2 STOP in the Maxwell read: a placement's reads "
+        "are not one a field");
+  }
+  Mpi::GlobalMax(static_cast<int>(fields), amax.data(), comm);
+  for (auto &r : reads)
+  {
+    for (std::size_t f = 0; f < r.fields.size(); f++)
+    {
+      MaxwellFieldRead &read = r.fields[f].read;
+      read.has_reading = amax[f] > 0.0;
+      read.ratio = read.has_reading ? read.reading / amax[f] : 0.0;
+      for (auto &g : read.spread)
+      {
+        g = read.has_reading ? g / amax[f] : 0.0;
+      }
+      r.fields[f].part[0].groups.spread = read.spread;
+      r.fields[f].part[1].groups.spread = read.spread;
+    }
+  }
+  return amax;
+}
+
+}  // namespace palace::identv2

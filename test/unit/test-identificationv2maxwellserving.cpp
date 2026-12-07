@@ -1,0 +1,283 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <string>
+#include <vector>
+#include <mfem.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include "models/identificationv2application.hpp"
+#include "models/identificationv2field.hpp"
+#include "models/identificationv2library.hpp"
+#include "models/identificationv2maxwellserving.hpp"
+#include "models/identificationv2servingenergies.hpp"
+#include "models/identificationv2walkmeshtables.hpp"
+#include "utils/communication.hpp"
+
+namespace palace::identv2
+{
+
+namespace
+{
+
+// The mesh side's test store (two converted 3D builds: one group, three groups).
+fs::path MaxwellStore()
+{
+  return fs::path(PALACE_TEST_DATA_DIR) / "identificationv2" / "p7" / "store";
+}
+const std::string kOneGroupBuild =
+    "3d/95b013290e4146c7b96c48e0a67f52d83a42963ccac2a7774c2cbb165a20ba7c/"
+    "converted-e2e-r6/7cddf6691501a692/NONE/b0001";
+const std::string kThreeGroupBuild =
+    "3d/130982106ee64d7606e4775b74b0d5be89dd7f6b6d4f62a9f417557fa38611e5/"
+    "converted-e2e-r6/7cddf6691501a692/NONE/b0001";
+
+StoreReadOptions MaxwellOptions()
+{
+  StoreReadOptions options;
+  options.developer = true;
+  return options;
+}
+
+// The device box [-30, 30]^3 um, n^3 cubes in tetrahedra.
+mfem::Mesh MaxwellBox(int n)
+{
+  auto mesh =
+      mfem::Mesh::MakeCartesian3D(n, n, n, mfem::Element::TETRAHEDRON, 60.0, 60.0, 60.0);
+  for (int v = 0; v < mesh.GetNV(); v++)
+  {
+    for (int d = 0; d < 3; d++)
+    {
+      mesh.GetVertex(v)[d] -= 30.0;
+    }
+  }
+  return mesh;
+}
+
+// A potential of degree 4 about V_ref = 0.37 V and its field E = -grad V.
+constexpr double kScale = 0.002;
+double BoxPotential(const mfem::Vector &x)
+{
+  const double u = x(0) / 30.0, v = x(1) / 30.0, w = x(2) / 30.0;
+  return 0.37 +
+         kScale * (u * u * v - 0.5 * v * w * w + 0.25 * u * u * u * u + 0.3 * w - 0.2 * u);
+}
+void BoxField(const mfem::Vector &x, mfem::Vector &E)
+{
+  const double u = x(0) / 30.0, v = x(1) / 30.0, w = x(2) / 30.0, s = kScale / 30.0;
+  E(0) = -s * (2.0 * u * v + u * u * u - 0.2);
+  E(1) = -s * (u * u - 0.5 * w * w);
+  E(2) = -s * (0.3 - v * w);
+}
+
+// A served owner of a converted build placed at frame M with its stored plan centre at d
+// (one candidate, the lookup's frame composed, its stretch the stored sub-slots').
+ServedPlacement MaxwellServed(std::int64_t owner, const std::string &build,
+                              HeldEntries &held, std::array<double, 4> M,
+                              std::array<double, 2> d)
+{
+  std::vector<std::string> names = {build};
+  for (const auto &[name, kept] : held.builds)
+  {
+    if (name != build)
+    {
+      names.push_back(name);
+    }
+  }
+  HoldEntries(held, MaxwellStore(), ReadStoreIndex(MaxwellStore(), MaxwellOptions()), names,
+              MaxwellOptions());
+  const StoredBuild &b = held.builds.at(build);
+  const auto &X = b.stored.X;
+  std::array<double, 2> lo = {X[0], X[1]}, hi = lo;
+  for (std::size_t v = 0; v < X.size() / 3; v++)
+  {
+    for (int k = 0; k < 2; k++)
+    {
+      lo[k] = std::min(lo[k], X[3 * v + k]), hi[k] = std::max(hi[k], X[3 * v + k]);
+    }
+  }
+  const std::array<double, 2> c = {0.5 * (lo[0] + hi[0]), 0.5 * (lo[1] + hi[1])};
+  ServedCandidate sc;
+  Placement &p = sc.placement;
+  p.owner = owner, p.build = build, p.reading = {0, 0}, p.frame = M, p.z = 0.0;
+  p.origin = {d[0] - (c[0] * M[0] + c[1] * M[2]), d[1] - (c[0] * M[1] + c[1] * M[3])};
+  p.candidates.push_back({build, p.reading});
+  sc.placed = ComposePlacedFrame(p, p.reading, b).value();
+  for (const auto &s : b.stored.sub_slots)
+  {
+    sc.stretch.push_back(s.polyline);
+  }
+  ServedPlacement sp;
+  sp.owner = owner;
+  sp.candidates.push_back(std::move(sc));
+  return sp;
+}
+
+// The walk of a Maxwell read: its rule points as the serving's, the visits recorded.
+ServingSettings MaxwellSettings()
+{
+  ServingSettings s;
+  s.t_um = kMatchingToleranceR * 1.9;
+  s.walk.tau = kInFaceToleranceOverR * 1.9;
+  s.walk.delta_out = kDeltaOutOverR * 1.9;
+  s.walk.record_visits = true;
+  return s;
+}
+
+// The largest |x_i - y_i| over the largest |y_i| (infinite where the sizes differ).
+double Relative(const std::vector<double> &x, const std::vector<double> &y)
+{
+  if (x.size() != y.size() || y.empty())
+  {
+    return INFINITY;
+  }
+  double d = 0.0, m = 0.0;
+  for (std::size_t i = 0; i < y.size(); i++)
+  {
+    d = std::max(d, std::abs(x[i] - y[i])), m = std::max(m, std::abs(y[i]));
+  }
+  return d / m;
+}
+std::vector<double> Energies(const std::vector<TypeEnergy> &energies, double scale = 1.0)
+{
+  std::vector<double> out;
+  for (const auto &e : energies)
+  {
+    out.push_back(scale * e.energy);
+  }
+  return out;
+}
+
+}  // namespace
+
+TEST_CASE("IdentificationV2 Maxwell serving A POTENTIAL READ AS A MAXWELL FIELD (MX2)",
+          "[identificationv2][Serial][Parallel]")
+{
+  // MXT-3 (the known answer, contract 3.1): E = -grad V of a degree-4 potential about
+  // V_ref = 0.37 V read through the serving's own walk (ServeStoredModels' second consumer)
+  // as E (Im 0) and as (1 + 2i) E, against the electrostatic route on V in the same call.
+  // With the electrostatic contact potentials (the read's phi and V moved by the constant
+  // c = V_es,0 - V_mx,0: a + c a(M~ 1, 1), the route being linear) the amplitudes and
+  // energies to 1e-12 and 3e-11; with the read's own to 1e-5 and 2e-5 (the stored model's
+  // response to a uniform potential). A real field's Im is 0; Im = 2 Re to 1e-14 (energies
+  // 4 x); the parts' energies sum to MaxwellSlotEnergies; A_max of (1 + 2i) E is sqrt(5)
+  // E's, the same on every rank; the ratio is the reading over it (this V varies over each
+  // group's contacts: no 2 % bar is read here).
+  MPI_Comm comm = MPI_COMM_WORLD;
+  const bool root = Mpi::Root(comm);
+  HeldEntries held;
+  std::vector<ServedPlacement> block;
+  if (root)
+  {
+    block = {MaxwellServed(0, kOneGroupBuild, held, {1.0, 0.0, 0.0, 1.0}, {0.0, 0.0}),
+             MaxwellServed(1, kThreeGroupBuild, held, {0.0, 1.0, -1.0, 0.0}, {5.0, -3.0})};
+  }
+  auto serial = MaxwellBox(6);
+  mfem::ParMesh mesh(comm, serial);
+  mfem::H1_FECollection h1(4, 3);
+  mfem::ParFiniteElementSpace scalar(&mesh, &h1);
+  mfem::ParGridFunction V(&scalar);
+  mfem::FunctionCoefficient potential(BoxPotential);
+  V.ProjectCoefficient(potential);
+  mfem::ND_FECollection nd(4, 3);
+  mfem::ParFiniteElementSpace vector(&mesh, &nd);
+  mfem::ParGridFunction E(&vector), E2(&vector);
+  mfem::VectorFunctionCoefficient field(3, BoxField);
+  E.ProjectCoefficient(field);
+  E2 = E;
+  E2 *= 2.0;
+  const MaxwellFieldParts parts[2] = {{&E, nullptr}, {&E, &E2}};
+  WalkMesh walk(mesh);
+  MaxwellHeldWalls walls;
+  std::vector<MaxwellPlacementRead> reads(block.size());
+  const auto settings = MaxwellSettings();
+  const ChunkConsumer consumer = [&](const WalkedChunk &chunk)
+  {
+    auto r = ReadMaxwellChunk(walk, chunk.placements, chunk.walked, held, walls, parts,
+                              settings.walk.tau);
+    for (std::size_t p = 0; p < r.size(); p++)
+    {
+      reads[chunk.members[p]] = std::move(r[p]);
+    }
+  };
+  const std::vector<const mfem::ParGridFunction *> scalars = {&V};
+  const std::vector<double> excitation = {1.0};
+  const auto index = ReadStoreIndex(MaxwellStore(), MaxwellOptions());
+  const auto out =
+      ServeStoredModels(mesh, block, held, MaxwellStore(), index, MaxwellOptions(), scalars,
+                        excitation, settings, consumer);
+  const auto amax = FinishMaxwellReads(reads, 2, comm);
+  REQUIRE(amax.size() == 2);
+  CHECK(std::abs(amax[1] - std::sqrt(5.0) * amax[0]) <= 1.0e-14 * amax[1]);
+  double lo = amax[0], hi = amax[0];
+  Mpi::GlobalMin(1, &lo, comm);
+  Mpi::GlobalMax(1, &hi, comm);
+  CHECK(lo == hi);  // the same A_max on every rank (the reads are all on the root)
+  if (!root)
+  {
+    CHECK(out.empty());
+    return;
+  }
+  REQUIRE(out.size() == 2);
+  for (std::size_t p = 0; p < 2; p++)
+  {
+    CAPTURE(p);
+    REQUIRE(out[p].by == ServedBy::kStoredModel);
+    const auto &r = reads[p];
+    if (p == 1 && !r.refusal.empty())
+    {
+      CHECK(r.refusal.find("NO-SHARED-GROUP") != std::string::npos);
+      continue;
+    }
+    REQUIRE(r.refusal.empty());
+    REQUIRE(r.untiled == 0);
+    REQUIRE(r.fields.size() == 2);
+    const PlacementField &es = out[p].fields.at(0);
+    const std::string &name = block[p].candidates[0].placement.build;
+    const StoredBuild &build = held.builds.at(name);
+    const MaxwellHeldWall &hw = walls.at(name);
+    const auto &slots = block[p].sub_slots;
+    const MaxwellFieldRead &read = r.fields[0].read;
+    CHECK((read.has_reading && read.ratio == read.reading / amax[0]));
+    const double c = es.groups.potential.at(0) - read.V[0].at(0);
+    MaxwellFieldRead ones;
+    ones.phi[0].assign(build.stored.X.size() / 3, 1.0);
+    ones.phi[1].assign(build.stored.X.size() / 3, 0.0);
+    ones.V[0].assign(build.stored.groups, 1.0);
+    ones.V[1].assign(build.stored.groups, 0.0);
+    std::vector<double> b1[2];
+    MedianLoad(build.stored, hw.wall, ones, {}, b1);
+    const auto a1 = ProjectWallLoad(build.stored, build.prepared, b1[0], ones.V[0]);
+    const auto &a = r.fields[0].part[0].amplitudes;
+    std::vector<double> same = a, twice = a;
+    for (std::size_t i = 0; i < a.size(); i++)
+    {
+      same[i] += c * a1.at(i), twice[i] *= 2.0;
+    }
+    CHECK(Relative(same, es.amplitudes) <= 1.0e-12);
+    CHECK(Relative(Energies(OwnedSlotEnergies(build.stored, same, slots)),
+                   Energies(es.energies)) <= 3.0e-11);
+    CHECK(Relative(a, es.amplitudes) <= 1.0e-5);
+    CHECK(Relative(Energies(r.fields[0].part[0].energies), Energies(es.energies)) <=
+          2.0e-5);
+    const auto &im = r.fields[0].part[1].amplitudes;
+    CHECK(std::all_of(im.begin(), im.end(), [](double x) { return x == 0.0; }));
+    CHECK(r.fields[1].part[0].amplitudes == a);
+    CHECK(Relative(r.fields[1].part[1].amplitudes, twice) <= 1.0e-14);
+    CHECK(Relative(Energies(r.fields[1].part[1].energies),
+                   Energies(r.fields[0].part[0].energies, 4.0)) <= 1.0e-14);
+    const auto both = MaxwellSlotEnergies(build.stored, r.fields[1].part[0].amplitudes,
+                                          r.fields[1].part[1].amplitudes, slots);
+    auto sum = Energies(r.fields[1].part[0].energies);
+    const auto second = Energies(r.fields[1].part[1].energies);
+    for (std::size_t i = 0; i < sum.size() && i < second.size(); i++)
+    {
+      sum[i] += second[i];
+    }
+    CHECK(Relative(sum, Energies(both)) <= 1.0e-15);
+  }
+}
+
+}  // namespace palace::identv2
