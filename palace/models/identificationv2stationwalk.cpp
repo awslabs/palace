@@ -475,13 +475,15 @@ std::vector<StretchApplication> ApplySectionsAtStations(
     mfem::ParMesh &mesh, const std::vector<SectionStretch> &stretches,
     std::span<const int> rank_of, const std::vector<StretchStations> &stations,
     const HeldEntries &held, std::span<const mfem::ParGridFunction *const> fields,
-    std::span<const double> excitation, const StationWalkSettings &settings)
+    std::span<const double> excitation, const StationWalkSettings &settings,
+    const SectionIntegrand &integrand)
 {
   MPI_Comm comm = mesh.GetComm();
   const int size = Mpi::Size(comm), rank = Mpi::Rank(comm);
   const std::size_t F = fields.size();
-  MFEM_VERIFY(F >= 1 && excitation.size() == F && rank_of.size() == stretches.size() &&
-                  stations.size() == stretches.size(),
+  MFEM_VERIFY(F >= 1 && fields[0] &&
+                  (excitation.size() == F || (integrand.station && excitation.empty())) &&
+                  rank_of.size() == stretches.size() && stations.size() == stretches.size(),
               "The sections at their stations need a field, its excitation and a rank and "
               "stations a stretch!");
   const int order = fields[0]->ParFESpace()->GetMaxElementOrder(), m = order + 1;
@@ -545,7 +547,7 @@ std::vector<StretchApplication> ApplySectionsAtStations(
               PlacedKnot(frame, &xy[2 * last], ls), inward);
         }
       }
-      for (std::size_t k = 0; k < s.group_points.size(); k++)
+      for (std::size_t k = 0; k < s.group_points.size() && !integrand.station; k++)
       {
         for (std::size_t q = 0; q < s.group_points[k].size() / 3; q++)
         {
@@ -611,9 +613,16 @@ std::vector<StretchApplication> ApplySectionsAtStations(
       }
       for (std::size_t fi = 0; fi < F; fi++)
       {
-        for (const auto &p : ip)
+        const auto before = r.size();
+        r.resize(before + ip.size());
+        if (integrand.piece)
         {
-          r.push_back(fields[fi]->GetValue(cell, p));
+          integrand.piece(fields[fi], cell, ip, item.p0, item.p1,
+                          std::span<double>(r).subspan(before));
+        }
+        for (std::size_t q = 0; q < ip.size() && !integrand.piece; q++)
+        {
+          r[before + q] = fields[fi]->GetValue(cell, ip[q]);
         }
       }
     }
@@ -677,7 +686,7 @@ std::vector<StretchApplication> ApplySectionsAtStations(
       auto &g = app.groups[fi];
       g.potential.assign(G, 0.0);
       g.spread.assign(G, 0.0);
-      for (std::size_t k = 0; k < G; k++)
+      for (std::size_t k = 0; k < G && !integrand.station; k++)
       {
         double sum = 0.0, lo = std::numeric_limits<double>::infinity(), hi = -lo;
         for (const std::size_t id : probes[ai][k])
@@ -694,8 +703,10 @@ std::vector<StretchApplication> ApplySectionsAtStations(
         g.spread[k] = std::isfinite(g.potential[k]) ? hi - lo : g.potential[k];
       }
       const double bar =
-          kGroupSpreadBar * std::max(std::abs(excitation[fi]), kGroupSpreadFloor);
-      for (std::size_t k = 0; k < G; k++)
+          integrand.station
+              ? 0.0
+              : kGroupSpreadBar * std::max(std::abs(excitation[fi]), kGroupSpreadFloor);
+      for (std::size_t k = 0; k < G && !integrand.station; k++)
       {
         g.conductors = g.conductors || !std::isfinite(g.potential[k]) ||
                        !std::isfinite(g.spread[k]) || g.spread[k] > bar;
@@ -707,19 +718,31 @@ std::vector<StretchApplication> ApplySectionsAtStations(
         rec.fields.resize(F);
         auto &sf = rec.fields[fi];
         sf.load.assign(n, 0.0);
+        std::vector<std::vector<PieceValues>> wall(subs[ai].size());
+        std::vector<double> lengths(subs[ai].size());
+        for (std::size_t u = 0; u < subs[ai].size(); u++)
+        {
+          wall[u] = values(walls[ai][j][u], fi);
+          lengths[u] = owned[walls[ai][j][u]].length;
+        }
+        GroupPotentials own;  // the station's own group potentials (WM-R6): the integrand's
+        if (integrand.station)
+        {
+          integrand.station(ai, j, fi, b, subs[ai], lengths, wall, own);
+          g.conductors = g.conductors || own.conductors;
+        }
+        const GroupPotentials &use = integrand.station ? own : g;
         double uncovered = 0.0;
         for (std::size_t u = 0; u < subs[ai].size(); u++)
         {
-          const std::size_t id = walls[ai][j][u];
-          const auto pv = values(id, fi);
-          AddSubSegmentLoad(subs[ai][u], n, owned[id].length, pv, order, sf.load);
-          uncovered += UncoveredFraction(pv) * owned[id].length;
+          AddSubSegmentLoad(subs[ai][u], n, lengths[u], wall[u], order, sf.load);
+          uncovered += UncoveredFraction(wall[u]) * lengths[u];
         }
         rec.uncovered = uncovered;
         rec.clipped = uncovered > clip_bar;
-        if (!g.conductors)
+        if (!use.conductors)
         {
-          sf.amplitudes = ProjectWallLoad(b.stored, b.prepared, sf.load, g.potential);
+          sf.amplitudes = ProjectWallLoad(b.stored, b.prepared, sf.load, use.potential);
           sf.energies = OwnedSlotEnergies(b.stored, sf.amplitudes, std::vector<int>{0});
         }
       }
