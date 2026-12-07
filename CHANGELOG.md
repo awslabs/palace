@@ -901,6 +901,12 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     clipped station no longer stops the run as if its section stored no response of a Type:
     its served energies are 0 a Type and its whole length is raw, counted by STATION-CLIPPED.
     A section storing no response of a served Type still stops. Switch-off outputs unchanged.
+  - IDENTIFICATION v2, THE WIRING, the surface density at a sample outside its element
+    (lane idv2-wire, the end-to-end case): the owner cells' signed parts have samples
+    outside their boundary element, on its plane; the new route's density now reads the
+    element's own field there (the decomposition is exact for it) instead of stopping the
+    run; a sample off the element's plane, or a map that does not converge, still stops.
+    Switch-off outputs unchanged.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the

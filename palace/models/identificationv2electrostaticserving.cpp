@@ -51,14 +51,23 @@ double InterfaceDensityAt(mfem::Coefficient &coefficient, mfem::ParMesh &mesh,
   inverse.SetInitialGuessType(mfem::InverseElementTransformation::Center);
   mfem::Vector point(const_cast<double *>(x.data()), 3);
   mfem::IntegrationPoint ip;
-  if (inverse.Transform(point, ip) != mfem::InverseElementTransformation::Inside)
-  {
-    throw std::runtime_error(
-        fmt::format("IDENTIFICATION v2 STOP in the serving: a sample of target interface "
-                    "{} does not map into its boundary element {}",
-                    interface, be));
-  }
+  const int found = inverse.Transform(point, ip);
   T.SetIntPoint(&ip);
+  mfem::Vector image(3);
+  T.Transform(ip, image);
+  image -= point;
+  const double off = image.Normlinf(), scale = std::sqrt(std::abs(T.Weight()));
+  if (found == mfem::InverseElementTransformation::Unknown || !(off <= 1.0e-10 * scale))
+  {
+    throw std::runtime_error(fmt::format(
+        "IDENTIFICATION v2 STOP in the serving: a sample of target interface {} is not a "
+        "point of the plane of its boundary element {} (its map {}; off by {:.3e}, the "
+        "element's scale {:.3e})",
+        interface, be,
+        (found == mfem::InverseElementTransformation::Unknown) ? "did not converge"
+                                                               : "converged",
+        off, scale));
+  }
   return electromagnetics::TimeAverageWeight(false) * coefficient.Eval(T, ip);
 }
 

@@ -356,7 +356,27 @@ TEST_CASE("IdentificationV2 serving THE SURFACE DENSITY: Palace's interface coef
       {
         sum += weight * InterfaceDensityAt(*coefficient, pmesh, 1, be, x);
       }
-      CHECK_THROWS_AS(InterfaceDensityAt(*coefficient, pmesh, 1, be, {5.0, 5.0, 1.0}),
+      // A point of the plane OUTSIDE be reads be's own density extended (owner cells'
+      // signed parts have samples there): the quadratic through three inside points of a
+      // line predicts it at reference (-1, 1/3); a point off the plane stops.
+      const auto at = [&](double s)
+      {
+        mfem::IntegrationPoint p;
+        p.Set2(s, 1.0 / 3.0);
+        mfem::Vector y(3);
+        T->Transform(p, y);
+        return Point3{y(0), y(1), y(2)};
+      };
+      const auto f = [&](double s)
+      { return InterfaceDensityAt(*coefficient, pmesh, 1, be, at(s)); };
+      const double s = -1.0, a = 0.1, b = 0.3, c = 0.5;
+      const double predicted = (s - b) * (s - c) / ((a - b) * (a - c)) * f(a) +
+                               (s - a) * (s - c) / ((b - a) * (b - c)) * f(b) +
+                               (s - a) * (s - b) / ((c - a) * (c - b)) * f(c);
+      CHECK_THAT(f(s), WithinRel(predicted, 1.0e-9));
+      Point3 off = at(b);
+      off[2] += 0.5;
+      CHECK_THROWS_AS(InterfaceDensityAt(*coefficient, pmesh, 1, be, off),
                       std::runtime_error);
     }
     Mpi::GlobalSum(1, &sum, Mpi::World());
