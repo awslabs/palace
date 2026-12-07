@@ -83,6 +83,7 @@ void ServeChunk(mfem::ParMesh &mesh, const std::vector<ServedPlacement> &block,
   const auto walked = WalkPlacedWalls(mesh, chunk, held, located, settings.walk);
   const auto loads = ProjectPlacedWalls(walked, chunk, held, fields, comm);
   const auto values = EvaluatePlacedVertices(located, fields, comm);
+  const double um2_per_unit2 = 1.0 / (settings.length_scale * settings.length_scale);
   std::string error;
   try
   {
@@ -113,8 +114,16 @@ void ServeChunk(mfem::ParMesh &mesh, const std::vector<ServedPlacement> &block,
         {
           continue;  // CONDUCTORS at this part: the fallback's
         }
-        pf.amplitudes = ProjectWallLoad(build.stored, build.prepared, loads.at(p).at(f),
-                                        pf.groups.potential);
+        // THE LOAD IN THE STORED WALL'S MEASURE: the walk integrates over the placed
+        // triangles, in the mesh's unit; the stored gauge and basis are in um^2 (Z^T M Z =
+        // I): the load scaled by (um per mesh unit)^2 before the projection.
+        std::vector<double> b(loads.at(p).at(f));
+        for (double &x : b)
+        {
+          x *= um2_per_unit2;
+        }
+        pf.amplitudes =
+            ProjectWallLoad(build.stored, build.prepared, b, pf.groups.potential);
         pf.energies = OwnedSlotEnergies(build.stored, pf.amplitudes, chunk[p].owned_slots);
         for (const int slot : chunk[p].owned_slots)  // the per-entry rows' units (W4d)
         {

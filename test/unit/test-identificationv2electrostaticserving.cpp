@@ -23,6 +23,7 @@
 #include "models/surfacepostoperator.hpp"
 #include "utils/communication.hpp"
 #include "utils/configfile.hpp"
+#include "utils/constants.hpp"
 #include "utils/labels.hpp"
 
 namespace palace
@@ -383,6 +384,48 @@ TEST_CASE("IdentificationV2 serving THE SURFACE DENSITY: Palace's interface coef
     CHECK(reference > 0.0);
     CHECK_THAT(sum, WithinRel(reference, 1.0e-12));
   }
+}
+
+TEST_CASE(
+    "IdentificationV2 serving THE SURFACE DENSITY'S PLANE BAR: a tiny element far from "
+    "the origin holds its samples' rounding",
+    "[identificationv2][Serial]")
+{
+  // A sample is a point of its element's plane to its coordinates' rounding: on an element
+  // of scale 1e-6 at 0.6 from the origin (a nondimensional mesh's sliver) a few ulps off
+  // the plane is a point of it; 1e-12 off is not.
+  auto serial = mfem::Mesh::MakeCartesian3D(1, 1, 1, mfem::Element::TETRAHEDRON, 1.0e-6,
+                                            1.0e-6, 1.0e-6);
+  for (int v = 0; v < serial.GetNV(); v++)
+  {
+    double *x = serial.GetVertex(v);
+    for (int d = 0; d < 3; d++)
+    {
+      x[d] += 0.6;
+    }
+  }
+  mfem::ParMesh pmesh(MPI_COMM_SELF, serial);
+  mfem::ConstantCoefficient density(2.0);
+  const double weight = electromagnetics::TimeAverageWeight(false);
+  int checked = 0;
+  for (int be = 0; be < pmesh.GetNBE(); be++)
+  {
+    auto *T = pmesh.GetBdrElementTransformation(be);
+    mfem::Vector c(3), n(3);
+    T->Transform(mfem::Geometries.GetCenter(T->GetGeometryType()), c);
+    if (std::abs(c(2) - (0.6 + 1.0e-6)) > 1.0e-12)
+    {
+      continue;  // the top face z = 0.6 + 1e-6
+    }
+    Point3 x{c(0), c(1), c(2)};
+    x[2] = std::nextafter(std::nextafter(x[2], 1.0), 1.0);
+    x[2] = std::nextafter(std::nextafter(x[2], 1.0), 1.0);
+    CHECK(InterfaceDensityAt(density, pmesh, 1, be, x) == 2.0 * weight);
+    x[2] = c(2) + 1.0e-12;
+    CHECK_THROWS_AS(InterfaceDensityAt(density, pmesh, 1, be, x), std::runtime_error);
+    checked++;
+  }
+  CHECK(checked == 2);
 }
 
 TEST_CASE("IdentificationV2 serving THE COVERAGE LINE: served and raw shares of the "

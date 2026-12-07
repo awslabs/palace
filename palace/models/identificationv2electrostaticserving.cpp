@@ -57,7 +57,11 @@ double InterfaceDensityAt(mfem::Coefficient &coefficient, mfem::ParMesh &mesh,
   T.Transform(ip, image);
   image -= point;
   const double off = image.Normlinf(), scale = std::sqrt(std::abs(T.Weight()));
-  if (found == mfem::InverseElementTransformation::Unknown || !(off <= 1.0e-10 * scale))
+  // The bar: 1e-10 of the element's scale, plus 64 ulps of the point (its coordinates'
+  // own rounding, which a tiny element far from the origin would not hold).
+  const double bar =
+      1.0e-10 * scale + 64.0 * std::numeric_limits<double>::epsilon() * point.Normlinf();
+  if (found == mfem::InverseElementTransformation::Unknown || !(off <= bar))
   {
     throw std::runtime_error(fmt::format(
         "IDENTIFICATION v2 STOP in the serving: a sample of target interface {} is not a "

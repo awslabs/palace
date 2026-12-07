@@ -323,6 +323,39 @@ TEST_CASE("IdentificationV2 serving THE SAMPLES' CLASSES AND ENERGIES: the hand 
   }
   CHECK(checked > 200);
   CHECK(wrong == 0);
+  // THE HAND-OVER IN THE STATION FILE'S UNIT (the wiring writes the handed stations and so
+  // the runs x the stations' length_scale, the mesh file's unit): the table reads the runs
+  // in P4's kept arclength, so every sample's class is the same (k = 4: exact in binary).
+  HandOver h4 = h;
+  for (StationRun &run : h4.runs)
+  {
+    run.s_lo *= 4.0, run.s_hi *= 4.0;
+  }
+  HandedStations hs4 = CellsStations(h4);
+  hs4.length_scale = 4.0;
+  const CellClassTable t4 = CellClassTableOf(h4, hs4, CellsPlan(), served, 2);
+  CHECK((t4.run_s == t_self.run_s && t4.run_raw == t_self.run_raw &&
+         t4.run_end == t_self.run_end && t_world.run_s == t_self.run_s));
+  const CellClassifier k4(c_self.geometry, t4, h4, owner_row, 1.0);
+  std::int64_t differ = 0;
+  for (std::size_t k = 0; k + 1 < r.sample_off.size(); k++)
+  {
+    for (auto i = static_cast<std::size_t>(r.sample_off[k]);
+         i < static_cast<std::size_t>(r.sample_off[k + 1]); i++)
+    {
+      const OwnedSample &q = r.samples[i];
+      const Point3 x =
+          FromFace(r.frames[static_cast<std::size_t>(r.frame_off[k] + q.triangle)], q.x);
+      for (std::size_t f = 0; f < 2; f++)
+      {
+        differ +=
+            (k4.Class(k4.Key(q.owner, x), f) == k_self.Class(k_self.Key(q.owner, x), f))
+                ? 0
+                : 1;
+      }
+    }
+  }
+  CHECK(differ == 0);
   const SurfaceDensity density = [](std::int32_t, std::size_t f, int be, const Point3 &x)
   {
     if (be < 1000)
