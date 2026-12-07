@@ -43,7 +43,10 @@ std::string CellClassWord(std::int32_t label, const CellClassTable &table,
 // UNBOXED target entries of each Type): theta_T(label) = SUM over those entries e of Type T
 // of the ledger's energy of (slot e, label). corrected U_T = U_T^raw - SUM theta_T(k) + SUM
 // served_k[T] over the SERVED records k at part f, as ONE exact sum (nothing served:
-// U_T^raw bit for bit); near_edge N_T = SUM theta_T over every label but OUTSIDE;
+// U_T^raw bit for bit), but a served record whose net thin energy and net area over those
+// entries are both exactly 0 holds no target region at T (P4's signed copies cancelling in
+// one class) and enters neither this sum nor V2RowsOf (one predicate, D6); near_edge N_T =
+// SUM theta_T over every label but OUTSIDE;
 // by_cause[by][T] the served records' theta_T by their cause, by_cause[kRaw][T] the rest of
 // N_T, which raw_by_word splits by CellClassWord. Each record at part f gets thin[T] =
 // theta_T(k). `raw`: U_T^raw per Type over the same entries (Palace's own interface

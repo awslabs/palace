@@ -1312,3 +1312,56 @@ TEST_CASE("IdentificationV2 serving MA'S NUMBERS: the bar at 2 percent and r_bar
   ma.erase("3d/a");
   CHECK_THROWS_AS(MaServedOf(0, records, served, ma, ledger, entries), std::logic_error);
 }
+
+TEST_CASE("IdentificationV2 serving A SERVED RECORD WITHOUT A TARGET REGION: cancelling "
+          "signed copies enter neither U_T nor the rows; a net area alone does",
+          "[identificationv2][Serial]")
+{
+  // D6 (ruling WR-R17 (2)): one predicate for V2TotalsOf and V2RowsOf. Two unboxed SA
+  // entries (raw U_e 10, 20); four served records at part 0: k0 (thin 0.5 in entry 0,
+  // served 2), k1 (P4's signed copies of one region: +/- area and energy in both entries,
+  // net 0 and 0; served 7), k2 (thin 1.5 in entry 1, served 3), k3 (net area 0.5 in entry
+  // 0, its energy copies cancelling; served 4: a region with no thin energy, by its area).
+  std::vector<TargetEntry> entries(2);
+  entries[0].type = entries[1].type = static_cast<int>(InterfaceDielectric::SA);
+  std::vector<ServedRecord> records(4);
+  const std::array<double, 4> served = {2.0, 7.0, 3.0, 4.0};
+  for (std::size_t k = 0; k < records.size(); k++)
+  {
+    auto &o = records[k].record;
+    o.owner = static_cast<std::int64_t>(k), o.field = {0, 0};
+    o.by = (k == 0) ? ServedBy::kStoredModel : ServedBy::kSectionOwner;
+    o.served = {served[k], 0.0, 0.0};
+  }
+  CellLedger ledger(ScaleExponent(1.0), ScaleExponent(4.0));
+  ledger.AddTerm(0, 0, -1, 1.0), ledger.AddTerm(0, 0, 0, 0.5);
+  for (const std::int32_t e : {0, 1})
+  {
+    for (const double sign : {1.0, -1.0})
+    {
+      ledger.AddTerm(e, 1, -1, sign * 0.25), ledger.AddTerm(e, 1, 0, sign * 0.125);
+    }
+  }
+  ledger.AddTerm(1, 2, -1, 1.0), ledger.AddTerm(1, 2, 0, 1.5);
+  ledger.AddTerm(0, 3, -1, 0.5), ledger.AddTerm(0, 3, 0, 0.375);
+  ledger.AddTerm(0, 3, 0, -0.375);
+  REQUIRE(ledger.Labels(0) == std::vector<std::int32_t>{0, 1, 3});
+  REQUIRE(ledger.Labels(1) == std::vector<std::int32_t>{1, 2});
+  const std::vector<double> raw_entry = {10.0, 20.0};
+  const auto raw = RawByType(entries, raw_entry);
+  const V2Totals v =
+      V2TotalsOf(0, ledger, entries, CellClassTable{}, ServingPlan{}, records, raw);
+  // U_T: 30 - 0.5 + 2 - 1.5 + 3 + 4 (k1's 7 not in it); its thin 0; N_T 2.
+  CHECK(v.corrected[0] == 37.0);
+  CHECK(v.near_edge[0] == 2.0);
+  CHECK(records[1].record.thin[0] == 0.0);
+  CHECK(v.by_cause[static_cast<std::size_t>(ServedBy::kSectionOwner)][0] == 1.5);
+  // The rows: k0 and k3 all entry 0's (k3 by its area), k2 entry 1's; k1 none (before D6
+  // the rows stopped on it while U_T gained its 7).
+  V2Rows rows;
+  REQUIRE_NOTHROW(rows = V2RowsOf(0, ledger, entries, records, v, raw_entry));
+  REQUIRE(rows.rows.size() == 2);
+  CHECK(rows.rows[0].corrected == 10.0 - 0.5 + 2.0 + 4.0);
+  CHECK(rows.rows[1].corrected == 20.0 - 1.5 + 3.0);
+  CHECK(rows.residual[0] <= rows.bar[0]);
+}

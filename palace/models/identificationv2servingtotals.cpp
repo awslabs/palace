@@ -89,6 +89,21 @@ std::vector<std::int32_t> LabelsOf(const owners::CellLedger &ledger,
   return out;
 }
 
+// ONE PREDICATE FOR THE TOTALS AND THE ROWS (D6): a label holds a target region at a Type
+// unless its net thin energy and its net area over the Type's slots are both exactly 0
+// (P4's signed copies of one region cancelling in one class): a served record that holds
+// none enters neither U_T nor the rows.
+bool HoldsTargetRegion(const owners::CellLedger &ledger,
+                       std::span<const std::int32_t> slots, std::int32_t label)
+{
+  std::vector<double> energy, area;
+  for (const std::int32_t s : slots)
+  {
+    energy.push_back(ledger.Energy(s, label, 0)), area.push_back(ledger.Area(s, label));
+  }
+  return owners::ExactSum(energy) != 0.0 || owners::ExactSum(area) != 0.0;
+}
+
 // THE ROWS' SHARING OF ONE UNIT (W4d): `amount` over a Type's entries by `weights` (their
 // exact sum not 0): entry i's share amount x (w_i / SUM w) appended to its terms; where
 // `flag` and two or more shares are not 0, the unit is SPLIT: each such row counts it.
@@ -259,8 +274,11 @@ V2Totals V2TotalsOf(std::size_t f, const owners::CellLedger &ledger,
         o.thin[T] = theta;
         if (RecordServed(o))  // THE REPLACEMENT FORM (WR-R2 Q4 (A))
         {
-          corrected.push_back(-theta), corrected.push_back(o.served[T]);
-          by[static_cast<std::size_t>(o.by)].push_back(theta);
+          if (HoldsTargetRegion(ledger, slots[T], label))  // else none of it (D6)
+          {
+            corrected.push_back(-theta), corrected.push_back(o.served[T]);
+            by[static_cast<std::size_t>(o.by)].push_back(theta);
+          }
           continue;
         }
       }
@@ -495,7 +513,8 @@ V2Rows V2RowsOf(std::size_t f, const owners::CellLedger &ledger,
       {
         TotalsDefect(fmt::format("the label {} is not a record at part {}", label, f));
       }
-      if (label >= 0 && RecordServed(records[k].record))  // raw labels stay in U_e^raw
+      if (label >= 0 && RecordServed(records[k].record) &&  // raw labels stay in U_e^raw
+          HoldsTargetRegion(ledger, slots[T], label))       // as in V2TotalsOf (D6)
       {
         ShareRecord(label, T, ledger, slots[T], records[k], terms, rows, abs_sum);
       }
