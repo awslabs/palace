@@ -34213,7 +34213,10 @@ SurfaceResponseOperator::SurfaceResponseOperator(
           Mpi::Print("Wrote response-geometry cache: {}\n", geometry_cache->string());
         }
       }
-      if (automatic_geometry)
+      // An identification v2 route (a Version-4 library) caches no geometry: every
+      // adaptive level re-makes its route on its own mesh (lane idv2-census, K1; ruling
+      // CN-R8 Q1); a cached level would hold no route.
+      if (automatic_geometry && !serving_route)
       {
         auto impl = std::make_shared<SurfaceResponseGeometry::Impl>();
         impl->config = std::move(*automatic_config);
