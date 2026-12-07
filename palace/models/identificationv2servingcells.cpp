@@ -1,0 +1,497 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+#include "models/identificationv2servingcells.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <fmt/format.h>
+#include <mfem.hpp>
+#include "models/identificationv2ownercellscut.hpp"
+#include "utils/communication.hpp"
+
+namespace palace::identv2
+{
+
+namespace
+{
+
+[[noreturn]] void TableDefect(const std::string &what)
+{
+  throw std::logic_error("IDENTIFICATION v2 the cells' class table: " + what);
+}
+
+// One array from the root to every rank, its length first (bit for bit).
+template <typename T>
+void BroadcastArray(std::vector<T> &v, MPI_Comm comm)
+{
+  std::int64_t n = static_cast<std::int64_t>(v.size());
+  Mpi::Broadcast(1, &n, 0, comm);
+  v.resize(static_cast<std::size_t>(n));
+  Mpi::BroadcastLarge(n, v.data(), 0, comm);
+}
+
+bool SectionCause(ServedBy by)
+{
+  return by != ServedBy::kStoredModel && by != ServedBy::kRaw;
+}
+
+}  // namespace
+
+SurfaceCells CutSurfaceCells(MPI_Comm comm, const mfem::ParMesh &mesh,
+                             std::vector<owners::TargetEntry> entries, int D,
+                             double nm_per_unit,
+                             const owners::OwnerCellsRootInput *root_input)
+{
+  SurfaceCells out;
+  out.entries = std::move(entries);
+  std::string local_error;
+  try
+  {
+    out.geometry = owners::BroadcastOwnerGeometry(comm, root_input, nm_per_unit);
+  }
+  catch (const std::exception &err)
+  {
+    local_error = err.what();
+  }
+  StopOnAnyRank(comm, local_error);
+  if (!out.geometry.stop.ok)  // broadcast: the same on every rank
+  {
+    throw std::runtime_error("IDENTIFICATION v2 STOP " + out.geometry.stop.stop + ": " +
+                             out.geometry.stop.message);
+  }
+  std::vector<owners::TargetElement> elements;
+  try
+  {
+    elements = owners::LocalTargetElements(mesh, out.entries, out.geometry.g.delta);
+    for (const auto &t : elements)
+    {
+      out.boundary_elements.push_back(t.boundary_element);
+    }
+  }
+  catch (const std::exception &err)
+  {
+    local_error = err.what();
+  }
+  StopOnAnyRank(comm, local_error);
+  try  // a throw on the root after the cut's last collective is told by StopOnAnyRank
+  {
+    out.result = owners::RunOwnerCells(comm, out.entries, elements, out.geometry,
+                                       owners::MfemPieceRules(D), {}, nullptr, root_input);
+  }
+  catch (const std::exception &err)
+  {
+    local_error = err.what();
+  }
+  StopOnAnyRank(comm, local_error);
+  if (!out.result.stop.ok)  // OWNER-CELLS-DEFECT: set on every rank alike
+  {
+    throw std::runtime_error("IDENTIFICATION v2 STOP " + out.result.stop.stop + ": " +
+                             out.result.stop.message);
+  }
+  return out;
+}
+
+CellClassTable CellClassTableOf(const HandOver &handover, const HandedStations &stations,
+                                const ServingPlan &plan, const ServedEnergies &served,
+                                std::size_t parts)
+{
+  const std::size_t no = handover.owners.size(), nr = handover.runs.size(), P = parts;
+  if (plan.owner_by.size() != no)
+  {
+    TableDefect(fmt::format("the plan's {} owners are not the hand-over's {}",
+                            plan.owner_by.size(), no));
+  }
+  // The labels' ranges (counts formed in double, tested against the label's type).
+  if (static_cast<double>(no) > static_cast<double>(kClassOwnersMax) ||
+      static_cast<double>(nr) > static_cast<double>(kClassRunsMax) ||
+      static_cast<double>(served.records.size()) >
+          static_cast<double>(std::numeric_limits<std::int32_t>::max()))
+  {
+    TableDefect("more owners, runs or records than the classes' labels hold");
+  }
+  CellClassTable t;
+  t.parts = static_cast<std::int64_t>(P);
+  t.owner_record.assign(no * P, -1);
+  t.run_record.assign(nr * P, -1);
+  for (std::size_t k = 0; k < served.records.size(); k++)
+  {
+    const ServedRecord &s = served.records[k];
+    const FieldPart &fp = s.record.field;
+    if (fp.field < 0 || static_cast<std::size_t>(fp.field) >= P || fp.part != 0)
+    {
+      TableDefect(fmt::format("record {}: its part ({}, {}) is not one of the run's {}", k,
+                              fp.field, fp.part, P));
+    }
+    const auto f = static_cast<std::size_t>(fp.field);
+    const bool own = s.run < 0;
+    const std::int64_t i = own ? s.record.owner : s.run;
+    if (i < 0 || static_cast<std::size_t>(i) >= (own ? no : nr))
+    {
+      TableDefect(fmt::format("record {}: its {} {} is not one of the hand-over's", k,
+                              own ? "owner" : "run", i));
+    }
+    std::int64_t &at =
+        (own ? t.owner_record : t.run_record)[static_cast<std::size_t>(i) * P + f];
+    if (at != -1)
+    {
+      TableDefect(fmt::format("records {} and {} of one {} at part {}", at, k,
+                              own ? "owner" : "run", f));
+    }
+    at = static_cast<std::int64_t>(k);
+  }
+  t.owner_cover.assign(no, -1);
+  for (std::size_t i = 0; i < served.covers.size(); i++)
+  {
+    const std::int64_t o = served.covers[i].placement.owner;
+    if (o < 0 || static_cast<std::size_t>(o) >= no ||
+        t.owner_cover[static_cast<std::size_t>(o)] != -1)
+    {
+      TableDefect(fmt::format("cover {}: its owner {} is not one owner's", i, o));
+    }
+    t.owner_cover[static_cast<std::size_t>(o)] = static_cast<std::int64_t>(i);
+  }
+  t.covers = served.covers;
+  for (std::size_t o = 0; o < no; o++)
+  {
+    t.owner_by.push_back(static_cast<std::uint8_t>(plan.owner_by[o]));
+    for (std::size_t f = 0; f < P; f++)
+    {
+      const std::int64_t k = t.owner_record[o * P + f];
+      const ServedBy by = (k >= 0) ? served.records[static_cast<std::size_t>(k)].record.by
+                                   : plan.owner_by[o];
+      if (by == ServedBy::kStoredModel && (k < 0 || t.owner_cover[o] < 0))
+      {
+        TableDefect(fmt::format("owner {} served by its stored model at part {} without "
+                                "its record or its cover",
+                                o, f));
+      }
+      t.owner_record_by.push_back(static_cast<std::uint8_t>(by));
+    }
+  }
+  // Per run its chain (that of the handed stations whose cells it holds) and its stretch's
+  // last run (the largest s_hi of its (claim kind, stretch)).
+  std::map<std::pair<std::uint8_t, std::int32_t>, std::vector<std::size_t>> runs_of;
+  for (std::size_t r = 0; r < nr; r++)
+  {
+    runs_of[{handover.runs[r].claim_kind, handover.runs[r].stretch}].push_back(r);
+  }
+  t.run_chain.assign(nr, -1);
+  t.run_closed.assign(nr, 0);
+  for (const auto &[key, runs] : runs_of)
+  {
+    const auto last =
+        std::max_element(runs.begin(), runs.end(), [&](auto a, auto b)
+                         { return handover.runs[a].s_hi < handover.runs[b].s_hi; });
+    t.run_closed[*last] = 1;
+  }
+  const LookupStations &L = stations.stations;
+  const std::size_t ns = L.claim_kind.size();
+  if (L.stretch.size() != ns || L.s_lo.size() != ns || L.s_hi.size() != ns ||
+      stations.chain.size() != ns)
+  {
+    TableDefect("the handed stations' columns differ in length");
+  }
+  for (std::size_t i = 0; i < ns; i++)
+  {
+    const auto it = runs_of.find({L.claim_kind[i], L.stretch[i]});
+    for (const std::size_t r :
+         (it == runs_of.end()) ? std::vector<std::size_t>{} : it->second)
+    {
+      const StationRun &run = handover.runs[r];
+      if (run.s_lo <= L.s_lo[i] && L.s_hi[i] <= run.s_hi)
+      {
+        if (t.run_chain[r] >= 0 && t.run_chain[r] != stations.chain[i])
+        {
+          TableDefect(fmt::format("run {}: its stations lie on two chains", r));
+        }
+        t.run_chain[r] = stations.chain[i];
+        break;
+      }
+    }
+  }
+  return t;
+}
+
+void BroadcastCellClassTable(MPI_Comm comm, CellClassTable &table)
+{
+  Mpi::Broadcast(1, &table.parts, 0, comm);
+  BroadcastArray(table.owner_by, comm);
+  BroadcastArray(table.owner_record_by, comm);
+  BroadcastArray(table.owner_record, comm);
+  BroadcastArray(table.owner_cover, comm);
+  BroadcastArray(table.run_record, comm);
+  BroadcastArray(table.run_chain, comm);
+  BroadcastArray(table.run_closed, comm);
+  const std::string packed = Mpi::Root(comm) ? PackServedCovers(table.covers) : "";
+  std::vector<char> bytes(packed.begin(), packed.end());
+  BroadcastArray(bytes, comm);
+  if (!Mpi::Root(comm))
+  {
+    table.covers = UnpackServedCovers(std::string_view(bytes.data(), bytes.size()));
+  }
+}
+
+CellClassifier::CellClassifier(const owners::BroadcastGeometry &geometry,
+                               const CellClassTable &table, const HandOver &handover,
+                               std::span<const std::int64_t> owner_row, double to_um)
+  : geometry(geometry), table(table), handover(handover),
+    grid(geometry.g.segments, geometry.g.R), to_um(to_um)
+{
+  const std::size_t no = handover.owners.size(), nr = handover.runs.size();
+  const auto P = static_cast<std::size_t>(table.parts);
+  if (owner_row.size() != no || table.owner_by.size() != no ||
+      table.owner_record.size() != no * P || table.owner_record_by.size() != no * P ||
+      table.owner_cover.size() != no || table.run_record.size() != nr * P ||
+      table.run_chain.size() != nr || table.run_closed.size() != nr ||
+      handover.owner_runs_off.size() != no + 1 ||
+      geometry.row.size() != geometry.tier.size())
+  {
+    throw std::logic_error("IDENTIFICATION v2 the cells' classifier: the class table, "
+                           "the hand-over and the owner rows differ in their counts");
+  }
+  for (std::size_t h = 0; h < no; h++)
+  {
+    if (!owner_of_row.emplace(owner_row[h], static_cast<std::int64_t>(h)).second)
+    {
+      throw std::logic_error("IDENTIFICATION v2 the cells' classifier: an owner row twice");
+    }
+  }
+  for (std::size_t r = 0; r < nr; r++)
+  {
+    if (handover.runs[r].claim_kind == 0 && table.run_chain[r] >= 0)
+    {
+      home_runs[table.run_chain[r]].push_back(static_cast<std::int64_t>(r));
+    }
+  }
+  for (const std::int64_t r : handover.owner_runs)
+  {
+    if (r < 0 || static_cast<std::size_t>(r) >= nr)
+    {
+      throw std::logic_error("IDENTIFICATION v2 the cells' classifier: an owner's run is "
+                             "not one of the hand-over's");
+    }
+  }
+}
+
+std::int64_t CellClassifier::RunHolding(std::span<const std::int64_t> runs,
+                                        const owners::Foot &foot) const
+{
+  if (foot.chain < 0 || static_cast<std::size_t>(foot.chain) >= geometry.g.chains.size())
+  {
+    return -1;
+  }
+  const owners::KeptChain &chain = geometry.g.chains[static_cast<std::size_t>(foot.chain)];
+  const auto holds = [&](const StationRun &run, bool closed_end)
+  {
+    if (!chain.closed)
+    {
+      return foot.s >= run.s_lo &&
+             (foot.s < run.s_hi || (closed_end && foot.s == run.s_hi));
+    }
+    const double d = owners::NonNegativeRemainder(foot.s - run.s_lo, chain.length),
+                 w = run.s_hi - run.s_lo;
+    return d < w || (closed_end && d == w);
+  };
+  for (const bool closed_end : {false, true})
+  {
+    for (const std::int64_t r : runs)
+    {
+      const auto ru = static_cast<std::size_t>(r);
+      if (table.run_chain[ru] == foot.chain && (!closed_end || table.run_closed[ru] != 0) &&
+          holds(handover.runs[ru], closed_end))
+      {
+        return r;
+      }
+    }
+  }
+  return -1;
+}
+
+SampleKey CellClassifier::Key(std::int32_t label, const Point3 &x) const
+{
+  SampleKey key;
+  if (label < 0)
+  {
+    key.fixed = label;  // P4's: OUTSIDE, UNCERTIFIED, a raw cause
+    return key;
+  }
+  const auto c = static_cast<std::size_t>(label);
+  if (c >= geometry.tier.size())
+  {
+    throw std::logic_error(
+        fmt::format("IDENTIFICATION v2 the cells' classifier: owner {} unknown", label));
+  }
+  const auto tier = static_cast<owners::Tier>(geometry.tier[c]);
+  if (tier == owners::Tier::kContent)
+  {
+    key.fixed = kClassContent;
+    return key;
+  }
+  const owners::OwnerFoot of = owners::FootOnOwner(geometry.g, grid, x, label);
+  if (!of.found)
+  {
+    key.fixed = kClassNoFoot;
+    return key;
+  }
+  const owners::Foot &foot = of.foot;
+  if (tier == owners::Tier::kSectionHome)
+  {
+    const auto it = home_runs.find(foot.chain);
+    const bool wedge = owners::WedgeFoot(foot);
+    key.run = (wedge || it == home_runs.end()) ? -1 : RunHolding(it->second, foot);
+    key.fixed = wedge ? owners::kPartWedge : kClassNoRun;
+    return key;
+  }
+  const auto it = owner_of_row.find(geometry.row[c]);
+  if (it == owner_of_row.end())
+  {
+    key.fixed = kClassNotHanded;
+    return key;
+  }
+  const auto h = static_cast<std::size_t>(it->second);
+  key.owner = it->second;
+  const std::int64_t cover = table.owner_cover[h];
+  key.in_cover = cover >= 0 &&
+                 FootInCover(table.covers[static_cast<std::size_t>(cover)], foot.x, to_um);
+  key.wedge = owners::WedgeFoot(foot);
+  const auto b = static_cast<std::size_t>(handover.owner_runs_off[h]),
+             e = static_cast<std::size_t>(handover.owner_runs_off[h + 1]);
+  key.run = RunHolding(std::span(handover.owner_runs).subspan(b, e - b), foot);
+  return key;
+}
+
+std::int32_t CellClassifier::RunClass(std::int64_t r, std::size_t f) const
+{
+  const std::int64_t k = table.run_record[static_cast<std::size_t>(r * table.parts) + f];
+  return static_cast<std::int32_t>(k >= 0 ? k : kClassRunWord - r);
+}
+
+std::int32_t CellClassifier::Class(const SampleKey &key, std::size_t f) const
+{
+  if (key.owner < 0)
+  {
+    return (key.run < 0) ? key.fixed : RunClass(key.run, f);
+  }
+  const auto h = static_cast<std::size_t>(key.owner);
+  const std::size_t at = h * static_cast<std::size_t>(table.parts) + f;
+  const auto by = static_cast<ServedBy>(table.owner_record_by[at]);
+  const std::int64_t k = table.owner_record[at];
+  if (by == ServedBy::kStoredModel)
+  {
+    return key.in_cover ? static_cast<std::int32_t>(k) : kClassOwnStretch;
+  }
+  if (SectionCause(by) && handover.owner_runs_off[h] < handover.owner_runs_off[h + 1])
+  {
+    return key.wedge ? owners::kPartWedge
+                     : (key.run >= 0 ? RunClass(key.run, f) : kClassNoRun);
+  }
+  return static_cast<std::int32_t>(k >= 0 ? k : kClassOwnerWord - key.owner);
+}
+
+std::vector<owners::CellLedger> ServingCellLedgers(MPI_Comm comm, const SurfaceCells &cells,
+                                                   const CellClassifier &classify,
+                                                   std::size_t parts,
+                                                   const SurfaceDensity &density)
+{
+  const owners::OwnerCellsResult &res = cells.result;
+  const auto n = static_cast<std::int32_t>(cells.entries.size());
+  struct Keyed
+  {
+    std::size_t sample = 0;
+    std::int32_t entry = 0;
+    int be = -1;
+    Point3 x{};
+    SampleKey key;
+  };
+  std::vector<Keyed> keyed;
+  double largest_area = 0.0;
+  std::string local_error;
+  try  // each sample's key once, whatever the part
+  {
+    if (res.sample_off.size() != cells.boundary_elements.size() + 1 ||
+        res.frame_off.size() != res.sample_off.size())
+    {
+      throw std::logic_error("the cut's elements are not the boundary elements'");
+    }
+    for (std::size_t k = 0; k + 1 < res.sample_off.size(); k++)
+    {
+      const auto f0 = static_cast<std::size_t>(res.frame_off[k]);
+      for (auto i = static_cast<std::size_t>(res.sample_off[k]);
+           i < static_cast<std::size_t>(res.sample_off[k + 1]); i++)
+      {
+        const owners::OwnedSample &q = res.samples[i];
+        if (q.box < 0 || q.box >= 2 * n)
+        {
+          throw std::logic_error(fmt::format("a sample's slot {} is not one", q.box));
+        }
+        const std::int32_t e = (q.box < n) ? q.box : q.box - n;
+        if (q.box < n && cells.entries[static_cast<std::size_t>(e)].boxed)
+        {
+          continue;  // a boxed entry's faces whole: its box's copies serve it
+        }
+        const Point3 x =
+            owners::FromFace(res.frames[f0 + static_cast<std::size_t>(q.triangle)], q.x);
+        keyed.push_back({i, e, cells.boundary_elements[k], x, classify.Key(q.owner, x)});
+        largest_area = std::max(largest_area, std::abs(q.weight));
+      }
+    }
+  }
+  catch (const std::exception &err)
+  {
+    local_error = err.what();
+  }
+  StopOnAnyRank(comm, local_error);
+  Mpi::GlobalMax(1, &largest_area, comm);
+  const int e_area = owners::ScaleExponent(largest_area);  // one value on every rank
+  std::vector<owners::CellLedger> out;
+  std::vector<double> term(keyed.size());
+  for (std::size_t f = 0; f < parts; f++)
+  {
+    double largest = 0.0;
+    try
+    {
+      for (std::size_t j = 0; j < keyed.size(); j++)
+      {
+        const Keyed &s = keyed[j];
+        term[j] = res.samples[s.sample].weight * density(s.entry, f, s.be, s.x);
+        largest = std::max(largest, std::abs(term[j]));
+        if (!std::isfinite(term[j]))
+        {
+          throw std::runtime_error(
+              fmt::format("a density term at part {} is not finite", f));
+        }
+      }
+    }
+    catch (const std::exception &err)
+    {
+      local_error = err.what();
+    }
+    StopOnAnyRank(comm, local_error);
+    Mpi::GlobalMax(1, &largest, comm);
+    owners::CellLedger local(e_area, owners::ScaleExponent(largest));
+    try
+    {
+      for (std::size_t j = 0; j < keyed.size(); j++)
+      {
+        const owners::OwnedSample &q = res.samples[keyed[j].sample];
+        const std::int32_t label = classify.Class(keyed[j].key, f);
+        local.AddTerm(q.box, label, -1, q.weight);
+        local.AddTerm(q.box, label, 0, term[j]);
+      }
+    }
+    catch (const std::exception &err)
+    {
+      local_error = err.what();
+    }
+    StopOnAnyRank(comm, local_error);
+    out.push_back(owners::ReduceLedger(comm, local));
+  }
+  return out;
+}
+
+}  // namespace palace::identv2

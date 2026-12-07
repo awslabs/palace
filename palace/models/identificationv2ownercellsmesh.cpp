@@ -244,6 +244,7 @@ std::vector<TargetElement> LocalTargetElements(const mfem::ParMesh &mesh,
     }
     TargetElement t;
     t.entries = it->second;
+    t.boundary_element = be;
     mesh.GetBdrElementVertices(be, vertices);
     for (const int v : vertices)
     {

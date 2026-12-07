@@ -115,12 +115,14 @@ int DensityDegree(const IoData &iodata);
 // entry list) and its form: FLAT (P4-R42 (1): every node of the mesh's Nodes within delta,
 // per coordinate, of the affine, for a quadrilateral bilinear, image of its reference node
 // through the corners), CURVED (not so), and for a flat quadrilateral whether it is a
-// parallelogram (|v0 - v1 + v2 - v3| <= delta per coordinate; else QUAD-BILINEAR).
+// parallelogram (|v0 - v1 + v2 - v3| <= delta per coordinate; else QUAD-BILINEAR); its
+// index among the mesh's boundary elements (the wiring's density reads it, W4b).
 struct TargetElement
 {
   std::vector<Point3> corners;
   std::vector<std::int32_t> entries;
   bool flat = true, bilinear = false;
+  int boundary_element = -1;
 };
 std::vector<TargetElement> LocalTargetElements(const mfem::ParMesh &mesh,
                                                const std::vector<TargetEntry> &entries,

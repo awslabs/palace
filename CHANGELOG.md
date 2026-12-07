@@ -826,6 +826,14 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     cells' own foot rule; a foot mapped into the build frame is IN where a covered interval
     holds it, else the owner's OWN-STRETCH. No run reaches it yet; every output file is
     unchanged.
+  - IDENTIFICATION v2, THE WIRING, the samples' classes and energies (lane idv2-wire, W4b):
+    the owner cells are cut again after the solve from the held input, as the seam's own
+    stage cuts them; a class table made on the root from the plan and the served records
+    and broadcast; each sample's class at each field part from its foot on its owner: IN
+    (a stored model's cell) or OWN-STRETCH, the run holding the foot (a section home's or
+    the owner's own), WEDGE, or raw by its word; per field part one exact ledger of the
+    classes' areas and of the weights times a density the caller gives. No run reaches it
+    yet; every output file is unchanged.
   - IDENTIFICATION v2, THE WIRING, the second consumer's hooks (lane idv2-wire; ruling
     WR-R7): the walked chunk's consumer is called after the chunk's own records are set and
     once more after the last chunk, with the held entries and the block's records, which it

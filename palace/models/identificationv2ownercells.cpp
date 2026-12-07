@@ -982,14 +982,19 @@ double NonNegativeRemainder(double a, double L)
   return (r >= L) ? std::nextafter(L, 0.0) : r;
 }
 
+bool WedgeFoot(const Foot &foot)
+{
+  return foot.kind == FootKind::kChainEnd ||
+         (foot.kind == FootKind::kKeptNode && foot.turn > 0);
+}
+
 std::int64_t FootCell(const Foot &foot, const KeptChain &chain,
                       const StationCellColumns &stations,
                       std::span<const std::int64_t> owner_stations,
                       const SubStretchColumns &subs,
                       std::span<const std::int64_t> owner_subs)
 {
-  if (foot.kind == FootKind::kChainEnd ||
-      (foot.kind == FootKind::kKeptNode && foot.turn > 0))
+  if (WedgeFoot(foot))
   {
     return kFootCellWedge;
   }

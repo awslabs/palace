@@ -322,6 +322,10 @@ struct SubStretchColumns
 };
 inline constexpr std::int64_t kFootCellWedge = -1, kFootCellNone = -2;
 
+// A WEDGE FOOT (design note 3.6 (3); P4-R23): a chain end, or a kept node that turns
+// convexly (its exact turn sign positive). FootCell's first rule; the wiring's too (W4b).
+bool WedgeFoot(const Foot &foot);
+
 // mod as the non-negative remainder of a by L > 0, in [0, L) (design note 3.6 (3); not C's
 // fmod): a value that rounds to L is the largest double below L.
 double NonNegativeRemainder(double a, double L);

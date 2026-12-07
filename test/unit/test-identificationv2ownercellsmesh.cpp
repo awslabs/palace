@@ -903,6 +903,7 @@ TEST_CASE("IdentificationV2 owner cells: QUAD-BILINEAR tells a trapezoid from a 
     REQUIRE(elements.size() == 1);
     CHECK(elements[0].flat);
     CHECK(elements[0].bilinear == trapezoid);
+    CHECK(mesh.GetBdrAttribute(elements[0].boundary_element) == entries[0].attributes[0]);
   }
 }
 
