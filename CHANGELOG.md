@@ -1462,6 +1462,18 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     and solves and a flag where they exceed the solves (records/build.json `linear_solver`). A model
     prepared under `p10b-recipe-9` is refused (RECIPE) and prepared again. No Palace code or output
     changes.
+  - THE BATCH'S FIX ROUND (P10BC-R185; inside the batch's one recipe move), ONE JOIN WAY A MODEL:
+    where a level's join child dies by SIGSEGV twice inside the cavity's volume mesh generation (the
+    child's mark `join-TAG.cavity-mark` left by both deaths), the device-cut builder clears the
+    model's window and builds it again with EVERY join by the advancing front (the base, its retry,
+    the levels, the check sample's third level, the gap check leg): no stored ladder mixes two cavity
+    meshers; build.json `front_decided_by` names the level and its children's codes, each join has
+    `join_way` `front` (it replaces `front-after-signal` above). Two SIGSEGV of which one left no mark
+    are `JOIN-FAULT`, as any death or refusal of the front; before each join child the record and
+    joined mesh of an earlier child are removed. The batch exists as two tips, the CG tip and the
+    FGMRES tip (the 3D legs' `KSPType`), which name the same recipe versions `p10b-recipe-11` / `-12`
+    for different leg settings: only ONE of them is ever merged; the other's setting, if ever wanted
+    later, is a new recipe move. No Palace code or output changes.
 
   - THE BUILD LIST'S 20th COLUMN `sample` (P10BC-R102, R104 (1)): one word a leg row of the device-cut
     builder's build list, read by the run harness (a model with a row not `-` keeps its full records

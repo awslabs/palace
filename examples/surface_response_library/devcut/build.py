@@ -59,7 +59,7 @@ def level(w, dev, d, tag, numbers, from_tag, R, gap_stations=False, vertex_zones
     if s == "DONE":       # the mesher's own record (a DONE without it is WORKER-DIED: mesh.mesher_record)
         rec["mesh"] = m
         if rec["mesh"]["thick"].get("per_plane") and rec["mesh"]["thick"]["ok"]:
-            rec["join"] = mesh.join(d, tag, w.gmsh, kw["z_interval_max_um"])
+            rec["join"] = mesh.join(d, tag, w.gmsh, kw["z_interval_max_um"], front=w.join_front)   # R185 (1)
         ok = rec["mesh"]["thick"]["ok"] and (not rec.get("join") or rec["join"]["ok"])
         lost = mesh.lost_legs(d, tag, rec["mesh"]) if ok else []   # P10BC-R169b: a mesh lost is never gated
         if ok and not lost:
@@ -233,6 +233,23 @@ def clear_window(d):
             os.remove(p)
 
 
+def first_pass_joins(d):
+    """P10BC-R185 (1): the joins the first way made in D before a level's crash decided the model's one way (information,
+    read before D is cleared): {tag: {join_method, cavity_tets_new, min_sicn_cavity, gates_failed}} from each join-TAG.json
+    and gates-TAG.json (the crashed level has no join record: its children's are removed before each child)."""
+    out = {}
+    for n in sorted(f for f in os.listdir(d) if f.startswith("join-") and f.endswith(".json")):
+        tag = n[len("join-"):-len(".json")]
+        with open(os.path.join(d, n)) as f:
+            j = json.load(f).get("record") or {}
+        g = os.path.join(d, "gates-%s.json" % tag)
+        out[tag] = {k: j.get(k) for k in ("join_method", "cavity_tets_new", "min_sicn_cavity")}
+        if os.path.exists(g):
+            with open(g) as f:
+                out[tag]["gates_failed"] = json.load(f).get("failed")
+    return out
+
+
 def depth_refusal(rec):
     """P10BC-R85 (1): the first mesh of a build record (an attempt, a level or its first try, the gap check leg) whose thick
     leg the graded sweep refused at the box's depth (recipe.SWEEP_DEPTH_REFUSAL in its error): {tag, error}; else None. The
@@ -246,14 +263,18 @@ def depth_refusal(rec):
     return None
 
 
-def build_at_depth(mdir, R, kind, profile, levels, keep_meshes, zkeep_r, refused, cap_um=None, check_level=None):
+def build_at_depth(mdir, R, kind, profile, levels, keep_meshes, zkeep_r, refused, cap_um=None, check_level=None,
+                   front_decided=None):
     """the meshes of one cut model (MODEL_DIR/device.npz and row.json from devcut.cut) by the recipe at the depth ladder's rung
     ZKEEP_R (REFUSED: the rungs the graded sweep refused before it; devcut.build.build_model walks the ladder): the window
     builder's inputs at that rung, the base and the one retry, the levels asked and, for a cut of the junction-gap class, its gap
     check leg (NL-R13; its fixed gap in every mesh, NL-R12); CAP_UM (P10BC-R100): the cap ladder's rung, every thick mesh's
     region plan size max (None: no cap); CHECK_LEVEL (P10BC-R104 (3)): the check sample's third level (buildlist.THIRD_LEVEL),
     whose failure is recorded on its level (cap: CAP; not_built: its gates) and is no cause; returns and writes
-    MODEL_DIR/build.json."""
+    MODEL_DIR/build.json. P10BC-R185 (1), ONE WAY A MODEL, DECIDED HERE ALONE: where a join's first way dies by SIGSEGV in
+    the cavity's mesher twice (devcut.mesh.FrontDecided: the base, its retry, a level, its retry, the check sample's third
+    level or the gap check leg), the window is cleared (every input and mesh of this build, as a new rung) and the model
+    is built again, FRONT_DECIDED (that level's record, front_decided_by) given: a fresh worker, every join by the front."""
     t0 = time.time()
     d = os.path.join(mdir, "mesh", "w0000")
     rec = {"model": os.path.abspath(mdir), "start": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "kind": kind,
@@ -261,6 +282,8 @@ def build_at_depth(mdir, R, kind, profile, levels, keep_meshes, zkeep_r, refused
            "stamps": dict(records.stamps(), rule_version=RULE_VERSION),   # MINORS-OWED 156: the rule version built by
            "junction_gap_class": False,   # P10BC-R75: the class, ONE boolean (set below)
            "depth": {"z_keep_R": zkeep_r, "depth_um": max(3.0 * R, zkeep_r * R) + PAD_UM, "refused": list(refused)}}
+    if front_decided is not None:   # P10BC-R185 (1): the level whose first way's crash decided the model's one way
+        rec["front_decided_by"] = front_decided
     try:
         recipe.check_profile(profile)
     except recipe.ProfileRefused as e:  # C3: refused by name, nothing meshed
@@ -290,11 +313,22 @@ def build_at_depth(mdir, R, kind, profile, levels, keep_meshes, zkeep_r, refused
         return rec
     os.makedirs(d, exist_ok=True)
     dev = gates.DeviceIndex(os.path.join(mdir, "device.npz"))
-    w = mesh.Worker(open(os.path.join(d, "worker.log"), "a", buffering=1), region_size_max_um=cap_um)
+    w = mesh.Worker(open(os.path.join(d, "worker.log"), "a", buffering=1), region_size_max_um=cap_um,
+                    **({"join_front": True} if front_decided is not None else {}))   # none when off: today's call
+
+    def by_the_front(e):   # P10BC-R185 (1): the model built again in a cleared window, every join by the front
+        if front_decided is not None:   # the front's build never raises it: a second decision is the code's own fault
+            raise e
+        w.stop()
+        decided = dict(e.decision, first_pass=first_pass_joins(d), first_pass_wall_s=round(time.time() - t0, 2))
+        clear_window(d)
+        return build_at_depth(mdir, R, kind, profile, levels, keep_meshes, zkeep_r, refused, cap_um, check_level, decided)
     try:
         window_at(dev, mdir, d, R, zkeep_r)
         rec["base"] = {k: v for k, v in mesh.base_and_retry(w, dev, d, R).items() if k != "facts"}
         rec["junction_gap_class"] = bool((rec["base"].get("junction_gap") or {}).get("class"))   # the sentence's, jgap
+    except mesh.FrontDecided as e:   # the base or its retry
+        return by_the_front(e)
     except records.GmshRefused as e:  # P10BC-R24: the worker's Gmsh refused by name, nothing meshed
         n = {"reason": "STAMP", "word": "GMSH", "kind": kind, "cause": "GMSH", "cause_chain": str(e), "sizes": []}
         rec["stamps"].update(gmsh=dict(w.gmsh), versions=records.lock_check(w.gmsh.get("GMSH_VERSION")))
@@ -314,11 +348,14 @@ def build_at_depth(mdir, R, kind, profile, levels, keep_meshes, zkeep_r, refused
         tag0 = rec["base"]["final_tag"]
         a0 = [a for a in rec["base"]["attempts"] if a["tag"] == tag0][-1]
         jg = rec["junction_gap_class"]
-        for tag in levels:  # each level from the passing attempt (passing_level: its keywords and the level's one retry)
-            L = passing_level(w, dev, d, tag, recipe.level_numbers(a0["recipe"], tag), a0, tag0, R, a0.get("gap_field"))
-            rec["levels"].append(level_state(L, jg, check_level))
-        if jg:
-            rec["gap_check"] = gap_check_leg(w, dev, d, a0, tag0, R)
+        try:
+            for tag in levels:  # each level from the passing attempt (passing_level: its keywords and the level's one retry)
+                L = passing_level(w, dev, d, tag, recipe.level_numbers(a0["recipe"], tag), a0, tag0, R, a0.get("gap_field"))
+                rec["levels"].append(level_state(L, jg, check_level))
+            if jg:
+                rec["gap_check"] = gap_check_leg(w, dev, d, a0, tag0, R)
+        except mesh.FrontDecided as e:   # a level, its retry, the check sample's third level, the gap check leg
+            return by_the_front(e)
     w.stop()
     rec["stamps"]["gmsh"] = dict(w.gmsh)  # the ONE pinned Gmsh the worker and the join used
     rec["stamps"]["versions"] = records.lock_check(w.gmsh.get("GMSH_VERSION"))
@@ -333,8 +370,8 @@ def build_at_depth(mdir, R, kind, profile, levels, keep_meshes, zkeep_r, refused
                                                        for x in (L.get("first"), L) if x]
     front = [a["tag"] for a in tried if ((a.get("join") or {}).get("record") or {}).get("join_method") == "front"]
     if front:  # P10BC-R51: a cavity meshed by the advancing front where Delaunay refused its boundary recovery
-        rec["joined_by_front"] = front   # (and P10BC-R181: by the second way after two SIGSEGV deaths of the first)
-    signals = signal_joins(tried)
+        rec["joined_by_front"] = front   # (and P10BC-R185 (1): every join of a model whose first way crashed twice)
+    signals = dict(signal_joins(tried), **({front_decided["tag"]: 2} if front_decided else {}))
     if signals:  # P10BC-R181: the levels whose join's first way died by SIGSEGV: {tag: 1 (then clean) or 2 (the front)}
         rec["joined_after_signal"] = signals
     records.write_json(os.path.join(mdir, "build.json"), rec)

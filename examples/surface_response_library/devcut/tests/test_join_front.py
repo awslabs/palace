@@ -111,6 +111,19 @@ class TestSecondWayCavity(unittest.TestCase):
             join.cavity_by_rule(Gmsh(refuse=(join.FRONT,)), X, S, np.unique(S), {}, front_first=True)
 
 
+class TestCavityMark(unittest.TestCase):
+    def test_the_mark_exists_only_while_the_cavitys_volume_mesh_is_generated(self):
+        """P10BC-R185 (2): join.mesh_cavity writes the cavity mark just before generate(3) and removes it right after, also
+        when generate(3) raises (Delaunay's refusal, then the front: two generations, the mark in each, none after)."""
+        for refuse, front_first in (((), False), ((join.DELAUNAY,), False), ((), True)):
+            with self.subTest(refuse=refuse, front_first=front_first), tempfile.TemporaryDirectory() as d:
+                mark, seen, g = os.path.join(d, join.CAVITY_MARK % "base"), [], Gmsh(refuse)
+                real = g.generate
+                g.generate = lambda: seen.append(os.path.exists(mark)) or real()
+                join.cavity_by_rule(g, X, S, np.unique(S), {}, front_first, mark)
+                self.assertEqual((seen, os.listdir(d)), ([True] * (1 + len(refuse)), []))
+
+
 class TestRecord(unittest.TestCase):
     def level(self, method, first_way_rc=None):
         def level(w, dev, d, tag, numbers, from_tag, R, gap_stations=False, vertex_zones=False, capped_cell_width=False):
