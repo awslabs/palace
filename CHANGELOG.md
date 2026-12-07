@@ -218,6 +218,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
   - Fixed the LIBXSMM build on macOS with `SDKROOT` set, with
     [libxsmm/libxsmm#1116](https://github.com/libxsmm/libxsmm/pull/1116).
     [PR 1249](https://github.com/awslabs/palace/pull/1249).
+  - Added long regression cases on the 17-transmon processor of the DemoQPU17 example of
+    DeviceLayout.jl: `qpu17_driven_uniform`, `qpu17_driven_synth` (adaptive sweep with
+    circuit synthesis), and `qpu17_eigenmode`. Their mesh is gzip-compressed, so they are
+    skipped when MFEM is built without zlib.
+    [PR 1342](https://github.com/awslabs/palace/pull/1342).
 
 ## [0.20.0] - 2026-11-23
 

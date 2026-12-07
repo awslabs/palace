@@ -1653,11 +1653,15 @@ palace::test::CustomCheck CompareRomEigenvalues(double bkwd_max, double rtol_re,
 // Compare the live field-derived S parameters against a reconstruction that solves the
 // synthesized pencil with the frequency-dependent projected wave-port source/observation
 // vectors. Hybrid modes rotate with frequency, so these coupling maps are required in
-// addition to the fixed L/R/C pencil.
-palace::test::CustomCheck TestWavePortCoupledRoundTrip(double atol)
+// addition to the fixed L/R/C pencil. With rtol, the tolerances also scale with the largest
+// entry of S at the frequency. With coupled_ports_only, the S parameters of the ports left
+// out of the synthesis ("IncludeInSynthesis": false), which have no column in
+// rom-coupled-S.csv, are not compared.
+palace::test::CustomCheck TestWavePortCoupledRoundTrip(double atol, double rtol = 0.0,
+                                                       bool coupled_ports_only = false)
 {
-  return [atol](palace::Table &actual, palace::Table &,
-                const std::filesystem::path &actual_path)
+  return [atol, rtol, coupled_ports_only](palace::Table &actual, palace::Table &,
+                                          const std::filesystem::path &actual_path)
   {
     namespace fs = std::filesystem;
     const fs::path dir = actual_path.parent_path();
@@ -1843,6 +1847,21 @@ palace::test::CustomCheck TestWavePortCoupledRoundTrip(double atol)
       REQUIRE(de_re[p] >= 0);
       REQUIRE(de_im[p] >= 0);
     }
+    // The columns of each entry of rom-coupled-S, looked up once for all frequencies.
+    std::vector<std::array<int, 2>> s_cols(np * np);
+    for (long obs = 0; obs < np; obs++)
+    {
+      for (long drive = 0; drive < np; drive++)
+      {
+        const auto key = "S[" + std::to_string(g_ports[obs]) + "][" +
+                         std::to_string(g_ports[drive]) + "]";
+        INFO(key);
+        s_cols[obs * np + drive] = {find(circuit, "Re{" + key + "}"),
+                                    find(circuit, "Im{" + key + "}")};
+        REQUIRE(s_cols[obs * np + drive][0] >= 0);
+        REQUIRE(s_cols[obs * np + drive][1] >= 0);
+      }
+    }
     for (std::size_t r = 0; r < circuit.n_rows(); r++)
     {
       // Reconstruct the boundary-plane S = H Y_syn⁻¹ G - I from the exported CSVs.
@@ -1856,28 +1875,38 @@ palace::test::CustomCheck TestWavePortCoupledRoundTrip(double atol)
       {
         deembed[p] = {circuit[de_re[p]].data[r], circuit[de_im[p]].data[r]};
       }
+      // With rtol, the tolerance also scales with the largest entry of S at the frequency:
+      // near a resonance of a high-Q circuit the pencil is nearly singular, and the entries
+      // of reactive ports, referenced to a unit resistance, can be large.
+      double s_max = 0.0;
+      for (const auto &[re, im] : s_cols)
+      {
+        s_max = std::max(s_max, std::abs(std::complex<double>(circuit[re].data[r],
+                                                              circuit[im].data[r])));
+      }
       for (long obs = 0; obs < np; obs++)
       {
         for (long drive = 0; drive < np; drive++)
         {
-          const auto key = "S[" + std::to_string(g_ports[obs]) + "][" +
-                           std::to_string(g_ports[drive]) + "]";
-          const int re = find(circuit, "Re{" + key + "}");
-          const int im = find(circuit, "Im{" + key + "}");
-          REQUIRE(re >= 0);
-          REQUIRE(im >= 0);
+          const auto [re, im] = s_cols[obs * np + drive];
           // The exported G/H/L/R/C plus de-embed factors must rebuild the exported S.
           const std::complex<double> s_rec =
               S_csv(obs, drive) * deembed[obs] * deembed[drive];
           const std::complex<double> s_rom(circuit[re].data[r], circuit[im].data[r]);
-          INFO("row " << r + 1 << " " << key << " CSV-reconstructed " << s_rec
-                      << " vs rom-coupled-S " << s_rom);
-          CHECK(std::abs(s_rec - s_rom) <= 1.0e-9);
+          INFO("row " << r + 1 << " S[" << g_ports[obs] << "][" << g_ports[drive]
+                      << "] CSV-reconstructed " << s_rec << " vs rom-coupled-S " << s_rom);
+          CHECK(std::abs(s_rec - s_rom) <= 1.0e-9 + rtol * s_max);
         }
       }
     }
 
     // rom-coupled-S vs the live field-derived port-S (physics; cross-backend tolerance).
+    struct Compared
+    {
+      std::string key;
+      int mag, phase, re, im;
+    };
+    std::vector<Compared> compared;
     for (std::size_t c = 0; c < actual.n_cols(); c++)
     {
       const std::string &header = actual[c].header_text;
@@ -1891,18 +1920,35 @@ palace::test::CustomCheck TestWavePortCoupledRoundTrip(double atol)
       const int phase = find(actual, "arg(" + key + ") (deg.)");
       const int re = find(circuit, "Re{" + key + "}");
       const int im = find(circuit, "Im{" + key + "}");
+      if (coupled_ports_only && re < 0 && im < 0)
+      {
+        continue;
+      }
       REQUIRE(phase >= 0);
       REQUIRE(re >= 0);
       REQUIRE(im >= 0);
-      for (std::size_t r = 0; r < actual.n_rows(); r++)
+      compared.push_back({key, static_cast<int>(c), phase, re, im});
+    }
+    CHECK(!compared.empty());
+    for (std::size_t r = 0; r < actual.n_rows(); r++)
+    {
+      auto field = [&](const Compared &s)
       {
-        const double mag = std::pow(10.0, actual[c].data[r] / 20.0);
-        const double arg = std::numbers::pi * actual[phase].data[r] / 180.0;
-        const std::complex<double> field = mag * std::exp(std::complex<double>(0.0, arg));
-        const std::complex<double> synth(circuit[re].data[r], circuit[im].data[r]);
-        INFO("row " << r + 1 << " " << key << ": synthesized " << synth << " vs field "
-                    << field);
-        CHECK(std::abs(synth - field) <= atol);
+        const double mag = std::pow(10.0, actual[s.mag].data[r] / 20.0);
+        const double arg = std::numbers::pi * actual[s.phase].data[r] / 180.0;
+        return mag * std::exp(std::complex<double>(0.0, arg));
+      };
+      double s_max = 0.0;
+      for (const auto &s : compared)
+      {
+        s_max = std::max(s_max, std::abs(field(s)));
+      }
+      for (const auto &s : compared)
+      {
+        const std::complex<double> synth(circuit[s.re].data[r], circuit[s.im].data[r]);
+        INFO("row " << r + 1 << " " << s.key << ": synthesized " << synth << " vs field "
+                    << field(s));
+        CHECK(std::abs(synth - field(s)) <= atol + rtol * s_max);
       }
     }
   };
@@ -5342,6 +5388,147 @@ TEST_CASE("transmon_amr", "[Serial][Parallel][GPU][Regression][Long]")
   opts.linear_solver_policy = force_default_solver;
   opts.eigen_solver_policy = force_default_solver;
   palace::test::RunRegressionCase("transmon", "transmon_amr.json", "transmon_amr", opts);
+}
+
+// --- qpu17: the 17-transmon processor of the DemoQPU17 example of DeviceLayout.jl, on a
+// 15 mm x 15 mm sapphire chip, with 42 readout, drive, and flux lines terminated by 50 Ω
+// lumped ports and the 34 Josephson junctions of its SQUIDs as lumped ports with an
+// inductance and a capacitance. input/qpu17/mesh/mesh.jl generates the mesh and the
+// configuration files. At Order 2 the model has 7.1M unknowns, and 1.3M on the coarse level
+// of the p-multigrid preconditioner. Tagged `[Regression][Long]` like the transmon cases:
+// on 64 Graviton4 cores, the uniform case takes 4 minutes and the adaptive case 14. The
+// mesh is stored gzip-compressed, which MFEM reads only when it is built with zlib.
+
+// The readout input of the first feedline (port 38), which couples to the line through a
+// series capacitor, driven at 4, 6, and 8 GHz: below, between, and in the band of the
+// readout resonators and their Purcell filters. Between 24 and 64 processes on Graviton3,
+// Graviton4, and x86 nodes, the S-parameters differ by up to 1.2e-7, and the energies by up
+// to 8e-6 relative to each one, at most 6% of the tolerances.
+TEST_CASE("qpu17_driven_uniform", "[Serial][Parallel][GPU][Regression][Long]")
+{
+#if !defined(MFEM_USE_ZLIB)
+  SKIP("The qpu17 mesh is gzip-compressed, and MFEM is built without zlib");
+#endif
+  palace::test::RegressionOptions opts;
+  opts.rtol = 1.0e-4;
+  opts.atol = 1.0e-20;
+  opts.excluded_columns = {"Maximum", "Minimum"};
+  opts.custom_checks["port-S.csv"] = [compare_s = ComparePortSParameters(1.0e-4, 1.0e-6)](
+                                         palace::Table &actual, palace::Table &reference,
+                                         const std::filesystem::path &actual_path)
+  {
+    compare_s(actual, reference, actual_path);
+    // Passivity: the 50 Ω ports (1 to 42) carry away at most the incident power, less what
+    // the substrate and the absorbing boundary dissipate.
+    for (std::size_t r = 0; r < actual.n_rows(); r++)
+    {
+      double power = 0.0;
+      for (auto &column : actual)
+      {
+        const std::string &header = column.header_text;
+        if (header.starts_with("|S[") && std::stoi(header.substr(3)) <= 42)
+        {
+          power += std::pow(10.0, column.data[r] / 10.0);
+        }
+      }
+      INFO("row " << r + 1 << ": power carried away by the 50 Ω ports " << power);
+      CHECK(power <= 1.0);
+    }
+  };
+  // The incident voltage and current are 10 V and 0.2 A.
+  opts.custom_checks["port-V.csv"] = CompareComplexValues(opts.rtol, 1.0e-5);
+  opts.custom_checks["port-I.csv"] = CompareComplexValues(opts.rtol, 1.0e-7);
+  opts.paraview_fields = false;
+  opts.linear_solver_policy = force_default_solver;
+  palace::test::RunRegressionCase("qpu17", "qpu17_driven_uniform.json", "driven_uniform",
+                                  opts);
+}
+
+// A junction of the first transmon of that feedline (port 43) driven with an adaptive sweep
+// from 3.745 to 3.77 GHz, with circuit synthesis of the 34 junctions: the 50 Ω lines
+// terminate the model, but are left out of the synthesized circuit. The band holds the mode
+// at 3.7664 GHz with a Q of 1.41e4 (the dielectric loss) of another transmon, that of
+// junctions 61 and 62 (qpu17_eigenmode), which the excited junction barely participates in
+// (EPR 7e-6), and the sweep converges with 8 samples. The S-parameters of the junctions,
+// which are referenced to the impedance unit (376.7 Ω), reach 1.8e3 near the mode. On 24 to
+// 64 processes on Graviton3, Graviton4, and x86 nodes, the sweep takes the same samples,
+// and the S-parameters differ by up to 3.5e-4 (2e-7 of the largest at the frequency,
+// and 7.7e-5 for those below 1), the energies by 3e-6 relative to each one, and the Q of
+// the mode by 6e-8, at most 7% of the tolerances. The port voltages and currents are the
+// S-parameters, scaled for each port, so they are only checked to be written.
+TEST_CASE("qpu17_driven_synth", "[Serial][Parallel][Regression][Long]")
+{
+#if !defined(MFEM_USE_ZLIB)
+  SKIP("The qpu17 mesh is gzip-compressed, and MFEM is built without zlib");
+#endif
+  palace::test::RegressionOptions opts;
+  opts.rtol = 1.0e-4;
+  opts.atol = 1.0e-20;
+  opts.skip_rowcount = true;
+  opts.excluded_columns = {"Maximum", "Minimum", "Mean", "Error (Bkwd.)", "Error (Abs.)"};
+  opts.unstored_files = {"rom-Linv",
+                         "rom-Rinv",
+                         "rom-C-",
+                         "rom-portload-",
+                         "rom-orthogonalization-matrix-R",
+                         "rom-eigenvectors",
+                         "rom-coupled-S",
+                         "rom-coupled-G",
+                         "rom-coupled-H",
+                         "port-V.csv",
+                         "port-I.csv"};
+  opts.required_unstored_files = {"rom-coupled-S.csv", "rom-coupled-G.csv",
+                                  "rom-coupled-H.csv", "port-V.csv", "port-I.csv"};
+  opts.excluded_files = {"error-indicators.csv"};
+  opts.custom_checks["rom-eigenvalues.csv"] =
+      CompareRomEigenvalues(/*bkwd_max=*/1.0e-8, /*rtol_re=*/1.0e-6, /*rtol_im=*/1.0e-3,
+                            /*atol_im=*/1.0e-6, /*rtol_q=*/1.0e-3);
+  // On 32 to 64 processes on Graviton4 and x86 nodes, the synthesized circuit reproduces
+  // the S-parameters of the reduced model to 3e-8 to 1e-7 of the largest at each frequency,
+  // and the S-parameters which it exports are rebuilt from its matrices to 1e-7 to 4e-7:
+  // near the mode the pencil is nearly singular (condition number up to 6e9), so the
+  // rebuild is limited by the precision of the exported matrices.
+  opts.custom_checks["port-S.csv"] = [round_trip = TestWavePortCoupledRoundTrip(
+                                          1.0e-6, 5.0e-6, /*coupled_ports_only=*/true),
+                                      compare_s = ComparePortSParameters(1.0e-4, 1.0e-3)](
+                                         palace::Table &actual, palace::Table &reference,
+                                         const std::filesystem::path &actual_path)
+  {
+    round_trip(actual, reference, actual_path);
+    compare_s(actual, reference, actual_path);
+  };
+  opts.paraview_fields = false;
+  opts.linear_solver_policy = force_default_solver;
+  palace::test::RunRegressionCase("qpu17", "qpu17_driven_synth.json", "driven_synth", opts);
+}
+
+// The mode nearest 3.766 GHz, with a subspace of 6 vectors, so that the eigensolver
+// converges in one iteration, of 6 linear solves: the mode of qpu17_driven_synth, at 3.7664
+// GHz with a Q of 1.41e4, which the synthesized circuit of that case has to 2e-10 in
+// frequency and 1e-7 in Q. The two junctions of its transmon each have an energy
+// participation of 0.49, and the flux and drive lines of that transmon (ports 29 and 30)
+// the shortest external Q, 6.1e7 and 2.4e7. κ_ext, as in the transmon cases, and the energy
+// participations are compared by magnitude: their signs, those of the real parts of the
+// currents of the ports, are not meaningful for the ports which barely couple to the mode
+// (on 192 processes, the participations of junctions 65 and 66, 8e-10, change sign). On 32
+// to 192 processes on Graviton4 and x86 nodes, the outputs differ by up to 9e-5 relative to
+// each one (the external Q of those ports), less than a tenth of the tolerance.
+TEST_CASE("qpu17_eigenmode", "[Serial][Parallel][GPU][Regression][Long]")
+{
+#if !defined(MFEM_USE_ZLIB)
+  SKIP("The qpu17 mesh is gzip-compressed, and MFEM is built without zlib");
+#endif
+  palace::test::RegressionOptions opts;
+  opts.rtol = 1.0e-3;
+  opts.atol = 1.0e-16;
+  opts.excluded_columns = {"Maximum", "Minimum", "Mean",  "Error (Bkwd.)", "Error (Abs.)",
+                           "Re{V[",   "Im{V[",   "Re{I[", "Im{I["};
+  opts.abs_columns = {"\u03ba_ext", "p["};
+  opts.skip_rowcount = true;
+  opts.paraview_fields = false;
+  opts.linear_solver_policy = force_default_solver;
+  opts.eigen_solver_policy = force_default_solver;
+  palace::test::RunRegressionCase("qpu17", "qpu17_eigenmode.json", "eigenmode", opts);
 }
 
 // adapter_slp is a dormant entry in runtests.jl: the case is listed in
