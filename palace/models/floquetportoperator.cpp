@@ -798,6 +798,31 @@ void FloquetPortData::AddBoundaryTerms(std::vector<const ComplexVector *> &v,
   }
 }
 
+double FloquetPortData::GetOrientation(int m, int n) const
+{
+  const auto it = std::ranges::find_if(orders, [m, n](const FloquetOrder &order)
+                                       { return order.m == m && order.n == n; });
+  MFEM_VERIFY(it != orders.end(), "Floquet order (" << m << ", " << n << ") not found!");
+  const auto &e_te = it->e_pol[PolIndex(true)];
+  const auto &e_tm = it->e_pol[PolIndex(false)];
+  const double orientation = (e_te(1) * e_tm(2) - e_te(2) * e_tm(1)) * port_normal(0) +
+                             (e_te(2) * e_tm(0) - e_te(0) * e_tm(2)) * port_normal(1) +
+                             (e_te(0) * e_tm(1) - e_te(1) * e_tm(0)) * port_normal(2);
+  return (orientation < 0.0) ? -1.0 : 1.0;
+}
+
+std::complex<double> FloquetPortData::GetIncidentAlpha(bool is_te) const
+{
+  // A circular polarization rotates by the right-hand rule about the direction of
+  // propagation, so the phase of its TM part relative to the TE part depends on the
+  // orientation of the TE/TM pair, unlike that of a linear polarization.
+  if (is_te)
+  {
+    return inc_alpha_te;
+  }
+  return HasCircularExcitation() ? GetOrientation(0, 0) * inc_alpha_tm : inc_alpha_tm;
+}
+
 FloquetPortData::IncidentNormalization
 FloquetPortData::ComputeIncidentNormalization(double omega) const
 {
@@ -915,8 +940,8 @@ FloquetPortData::GetExcitationCoefficients(double omega) const
                                      : norm.c_inc * 2.0 * 1i * alpha * lambda / mu_r_port;
   };
   std::array<std::complex<double>, 2> s;
-  s[PolIndex(true)] = coeff(inc_alpha_te, norm.lambda_te_00);
-  s[PolIndex(false)] = coeff(inc_alpha_tm, norm.lambda_tm_00);
+  s[PolIndex(true)] = coeff(GetIncidentAlpha(true), norm.lambda_te_00);
+  s[PolIndex(false)] = coeff(GetIncidentAlpha(false), norm.lambda_tm_00);
   return s;
 }
 

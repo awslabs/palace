@@ -128,6 +128,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
   - Fixed the abort `Column abs_P1_0_0_TM_exc1 not found in table` of driven simulations
     whose Floquet port excitation has a circular `"IncidentPolarization"` (`"RHC"` or
     `"LHC"`). [PR 1351](https://github.com/awslabs/palace/pull/1351).
+  - Fixed the handedness of circular Floquet port polarizations at normal incidence on a
+    port whose outward normal points along a negative coordinate axis: its `"RHC"`
+    excitation was left-handed, and its outputs were labeled with the opposite handedness,
+    so that vacuum turned an RHC wave into an LHC one between two ports. Linear TE/TM
+    results do not change. [PR 1351](https://github.com/awslabs/palace/pull/1351).
   - Fixed the S-parameters of Floquet ports in `port-floquet-S.csv` for the excitation of a
     wave port with a nonzero `"Offset"`, which lacked the de-embedding factor
     exp(i kₙ d) of the excited wave port: their phase was off by kₙ d, and for a lossy wave
