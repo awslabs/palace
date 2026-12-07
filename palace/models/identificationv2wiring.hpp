@@ -243,7 +243,7 @@ WiringRoot WiringRootOf(const EdgeClassification &classification, const ChainSet
 // hand-over as broadcast and its owners' OwnerList rows (the root's
 // HandedOwners::owner_row, broadcast; std::logic_error on every rank where their count is
 // not the hand-over's owners'); a full run's named stops (kVersion4MaxwellNotWiredStop,
-// kVersion4AdaptiveNotWiredStop) are the
+// kVersion4AdaptiveNotWiredStop: a Maxwell run with adaptive rounds) are the
 // caller's, after the serving plan (lane idv2-wire, W2). root: the root's WiringRoot
 // (nullptr elsewhere, or where the preflight formed nothing). builds: the index's build
 // names by entry index (what LookupCandidate::entry indexes), on every rank;
@@ -285,8 +285,9 @@ inline constexpr std::string_view kVersion4MaxwellNotWiredStop =
     "normally.";
 inline constexpr std::string_view kVersion4AdaptiveNotWiredStop =
     "IDENTIFICATION v2: a Version-4 library with adaptive rounds (Model.Refinement.MaxIts "
-    "above 0): the new route serves the first mesh only and its later rounds are not wired "
-    "yet; a named stop of version 2 ends the run. Run without adaptive rounds (MaxIts 0).";
+    "above 0) in an eigenmode or driven run: the new route's adaptive rounds are wired for "
+    "electrostatic runs only; a named stop of version 2 ends the run. Run the eigenmode or "
+    "driven problem without adaptive rounds (MaxIts 0).";
 
 // THE ONE WHOLE-RUN RECORD OF A PreflightOnly RUN ON A VERSION-4 LIBRARY (P6-R107 F1): the
 // census refusal its preflight notes, of the class a Version-3 library of no model notes
