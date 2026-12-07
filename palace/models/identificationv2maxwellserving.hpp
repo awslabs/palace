@@ -103,6 +103,34 @@ ReadMaxwellChunk(WalkMesh &walk, const std::vector<Placement> &placements,
 std::vector<double> FinishMaxwellReads(std::vector<MaxwellPlacementRead> &reads,
                                        std::size_t fields, MPI_Comm comm);
 
+// THE MAXWELL READING'S BAR (contract 3.2; ruling P7M-R6): a placement whose reading at a
+// field exceeds 2 % of the run's A_max is CONDUCTORS at that field (both parts).
+inline constexpr double kMaxwellReadingBar = 0.02;
+
+// THE MAXWELL SERVING OF A RUN'S STORED MODELS (commit MX2; contract 3.1, 3.2; rulings
+// WM-R3, P7M-R6): the state of ServeStoredModels' second consumer in a Maxwell run (no
+// scalar fields; the walk's record_visits on). `reads` one a block record, `amax` per field
+// after the last call.
+struct MaxwellServingState
+{
+  WalkMesh &walk;
+  std::span<const MaxwellFieldParts> fields;
+  double tau = 0.0;
+  MaxwellHeldWalls walls;
+  std::vector<MaxwellPlacementRead> reads;
+  std::vector<double> amax;
+};
+
+// The consumer (collective on every call). On a chunk: ReadMaxwellChunk on its members;
+// a member the chunk's own records serve by its stored model (kStoredModel) and whose
+// Maxwell load refused its wall goes to its own runs (NO-SHARED-GROUP: kSectionUnanchored)
+// or raw (STAMP: any other word of the load); one with an untiled segment goes to DRIVE
+// (drive += the segments); else its read is kept. After the last chunk: FinishMaxwellReads,
+// then each kept member's fields = two PlacementField a field (part f = 2 field + Re / Im),
+// both CONDUCTORS (no amplitudes, no energies) where the field's ratio exceeds
+// kMaxwellReadingBar. A DRIVE of the chunk's own (its rule points) stays as it is.
+ChunkConsumer MaxwellChunkConsumer(MaxwellServingState &state);
+
 }  // namespace palace::identv2
 
 #endif  // PALACE_MODELS_IDENTIFICATION_V2_MAXWELL_SERVING_HPP

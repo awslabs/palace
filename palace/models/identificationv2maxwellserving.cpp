@@ -341,4 +341,66 @@ std::vector<double> FinishMaxwellReads(std::vector<MaxwellPlacementRead> &reads,
   return amax;
 }
 
+ChunkConsumer MaxwellChunkConsumer(MaxwellServingState &state)
+{
+  return [&state](const WalkedChunk &chunk)
+  {
+    auto &serving = chunk.serving;
+    state.reads.resize(serving.size());
+    if (chunk.last)
+    {
+      state.amax =
+          FinishMaxwellReads(state.reads, state.fields.size(), state.walk.mesh.GetComm());
+      for (std::size_t i = 0; i < serving.size(); i++)
+      {
+        auto &s = serving[i];
+        const auto &r = state.reads[i];
+        if (s.by != ServedBy::kStoredModel || r.fields.empty())
+        {
+          continue;
+        }
+        s.fields.clear();
+        for (const auto &field : r.fields)
+        {
+          for (const auto &part : field.part)
+          {
+            PlacementField &pf = s.fields.emplace_back(part);
+            if (field.read.ratio > kMaxwellReadingBar)
+            {
+              pf.groups.conductors = true;
+              pf.amplitudes.clear(), pf.energies.clear();
+            }
+          }
+        }
+      }
+      return;
+    }
+    auto reads = ReadMaxwellChunk(state.walk, chunk.placements, chunk.walked, chunk.held,
+                                  state.walls, state.fields, state.tau);
+    for (std::size_t p = 0; p < reads.size(); p++)
+    {
+      auto &s = serving.at(chunk.members[p]);
+      auto &r = reads[p];
+      if (s.by != ServedBy::kStoredModel)
+      {
+        continue;
+      }
+      if (!r.refusal.empty())
+      {
+        const bool unanchored = r.refusal.rfind(kNoSharedGroupWord, 0) == 0;
+        s.by = unanchored ? ServedBy::kSectionUnanchored : ServedBy::kRaw;
+        s.word = unanchored ? kNoSharedGroupWord : "STAMP";
+      }
+      else if (r.untiled > 0)
+      {
+        s.by = ServedBy::kSectionDrive, s.word = kDriveWord, s.drive += r.untiled;
+      }
+      else
+      {
+        state.reads[chunk.members[p]] = std::move(r);
+      }
+    }
+  };
+}
+
 }  // namespace palace::identv2

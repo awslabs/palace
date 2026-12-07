@@ -195,8 +195,12 @@ TEST_CASE("IdentificationV2 Maxwell serving A POTENTIAL READ AS A MAXWELL FIELD 
   const auto settings = MaxwellSettings();
   const ChunkConsumer consumer = [&](const WalkedChunk &chunk)
   {
-    auto r = ReadMaxwellChunk(walk, chunk.placements, chunk.walked, held, walls, parts,
-                              settings.walk.tau);
+    if (chunk.last)
+    {
+      return;  // every rank at once: nothing is read after the last chunk here
+    }
+    auto r = ReadMaxwellChunk(walk, chunk.placements, chunk.walked, chunk.held, walls,
+                              parts, settings.walk.tau);
     for (std::size_t p = 0; p < r.size(); p++)
     {
       reads[chunk.members[p]] = std::move(r[p]);
@@ -278,6 +282,72 @@ TEST_CASE("IdentificationV2 Maxwell serving A POTENTIAL READ AS A MAXWELL FIELD 
     }
     CHECK(Relative(sum, Energies(both)) <= 1.0e-15);
   }
+}
+
+TEST_CASE("IdentificationV2 Maxwell serving THE READING AT ITS BAR after the last chunk, "
+          "field by field (MX2)",
+          "[identificationv2][Serial][Parallel]")
+{
+  // The consumer's last call on planted reads (A_e = 1 at both fields: A_max = 1 on every
+  // rank): a reading 1e-11 either side of 2 % makes that field CONDUCTORS (both parts, no
+  // amplitudes, no energies) and leaves the other field served as read; a record the chunk
+  // served otherwise (its rule points' DRIVE) is not touched.
+  auto serial = MaxwellBox(2);
+  mfem::ParMesh mesh(MPI_COMM_WORLD, serial);
+  WalkMesh walk(mesh);
+  const MaxwellFieldParts none[2] = {};
+  MaxwellServingState state{walk, none, 1.0e-5};
+  const double below = kMaxwellReadingBar - 1.0e-11, above = kMaxwellReadingBar + 1.0e-11;
+  const double readings[3][2] = {{below, above}, {above, below}, {below, below}};
+  state.reads.resize(3);
+  for (int i = 0; i < 3; i++)
+  {
+    for (int f = 0; f < 2; f++)
+    {
+      auto &mf = state.reads[i].fields.emplace_back();
+      mf.read.entry_amplitude = 1.0, mf.read.reading = readings[i][f];
+      mf.read.spread = {0.5};
+      for (int p = 0; p < 2; p++)
+      {
+        mf.part[p].amplitudes = {1.0 + p, 2.0 * f};
+        mf.part[p].energies = {{"SA", 3.0 + i}};
+      }
+    }
+  }
+  std::vector<std::size_t> members;
+  std::vector<Placement> placements;
+  LocatedWalls located;
+  WalkedWalls walked;
+  HeldEntries held;
+  std::vector<PlacementServing> serving(3);
+  serving[2].by = ServedBy::kSectionDrive, serving[2].word = kDriveWord;
+  MaxwellChunkConsumer(state)({members, placements, located, walked, held, serving, true});
+  REQUIRE(state.amax.size() == 2);
+  CHECK((state.amax[0] == 1.0 && state.amax[1] == 1.0));
+  for (int i = 0; i < 2; i++)
+  {
+    CAPTURE(i);
+    REQUIRE(serving[i].fields.size() == 4);
+    CHECK(serving[i].by == ServedBy::kStoredModel);
+    for (int f = 0; f < 2; f++)
+    {
+      for (int p = 0; p < 2; p++)
+      {
+        const auto &pf = serving[i].fields[2 * f + p];
+        CAPTURE(f, p);
+        CHECK(pf.groups.conductors == (readings[i][f] > kMaxwellReadingBar));
+        CHECK(pf.groups.spread == std::vector<double>{0.5});
+        CHECK(pf.amplitudes.size() == (pf.groups.conductors ? 0 : 2));
+        if (!pf.groups.conductors)
+        {
+          CHECK(pf.amplitudes == std::vector<double>{1.0 + p, 2.0 * f});
+          CHECK(pf.energies.at(0).energy == 3.0 + i);
+        }
+      }
+    }
+  }
+  CHECK(serving[2].by == ServedBy::kSectionDrive);
+  CHECK(serving[2].fields.empty());
 }
 
 }  // namespace palace::identv2
