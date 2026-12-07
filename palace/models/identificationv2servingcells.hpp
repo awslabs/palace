@@ -1,0 +1,146 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+#ifndef PALACE_MODELS_IDENTIFICATION_V2_SERVING_CELLS_HPP
+#define PALACE_MODELS_IDENTIFICATION_V2_SERVING_CELLS_HPP
+
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <span>
+#include <vector>
+#include <mpi.h>
+#include "models/identificationv2ownercellsboxes.hpp"
+#include "models/identificationv2ownercellsmesh.hpp"
+#include "models/identificationv2servingenergies.hpp"
+
+namespace mfem
+{
+class ParMesh;
+}  // namespace mfem
+
+namespace palace::identv2
+{
+
+// THE CELLS ON THE SURFACE AFTER THE SOLVE (lane idv2-wire, W4b; contract 3.4; WR-R2 Q2):
+// P4's cut run again from the held root input as the seam's own stage runs it
+// (OwnerCellsStage: stations none, the stored inputs empty) on the rank's local target
+// elements, and per element its boundary element. `entries`: OwnerCellsTargetsOf's; D:
+// DensityDegree's. A defect or a named stop of the cut on any rank is told on every rank
+// (std::runtime_error, the same text). Collective.
+struct SurfaceCells
+{
+  owners::BroadcastGeometry geometry;
+  std::vector<owners::TargetEntry> entries;
+  std::vector<int> boundary_elements;
+  owners::OwnerCellsResult result;
+};
+SurfaceCells CutSurfaceCells(MPI_Comm comm, const mfem::ParMesh &mesh,
+                             std::vector<owners::TargetEntry> entries, int D,
+                             double nm_per_unit,
+                             const owners::OwnerCellsRootInput *root_input);
+
+// THE CLASS TABLE (W4b): made on the root from the hand-over, the handed stations, the plan
+// and the served records (ServeEnergies' root result), the same on every rank after
+// BroadcastCellClassTable. Per hand-over owner h: the plan's cause; per field part f (at
+// h * parts + f) the index of its own record among the root's records (-1: none) and that
+// record's cause (none: the plan's); its cover's index (-1: none). Per run r of
+// HandOver::runs: its chain (that of its stations; -1: none), whether it is the last run of
+// its stretch (its s_hi closed) and per part (at r * parts + f) its record's index (-1:
+// none). std::logic_error naming the first input that is not one (a record twice, a record
+// outside the parts, a stored-model owner without its record at a part, more owners, runs
+// or records than the classes' labels hold).
+struct CellClassTable
+{
+  std::int64_t parts = 0;
+  std::vector<std::uint8_t> owner_by, owner_record_by;
+  std::vector<std::int64_t> owner_record, owner_cover, run_record;
+  std::vector<std::int32_t> run_chain;
+  std::vector<std::uint8_t> run_closed;
+  std::vector<ServedCover> covers;
+};
+CellClassTable CellClassTableOf(const HandOver &handover, const HandedStations &stations,
+                                const ServingPlan &plan, const ServedEnergies &served,
+                                std::size_t parts);
+void BroadcastCellClassTable(MPI_Comm comm, CellClassTable &table);
+
+// THE CLASSES OF A SAMPLE (W4b; contract 3.4, 4): P4's labels kept (kPartOutside,
+// kPartUncertified and the raw causes of ownercellsmesh.hpp); the index of a root's record
+// (>= 0): IN of a stored model, a served or raw run's record, a 3D owner's own record (its
+// word); or a word: WEDGE (kPartWedge), OWN-STRETCH, NO-RUN, NOT-HANDED, CONTENT, NO-FOOT;
+// an owner with no record at the part: kClassOwnerWord - h (the plan's word); a run with
+// no record at the part: kClassRunWord - r (raw by the plan's word).
+inline constexpr std::int32_t kClassOwnStretch = -11, kClassNoRun = -12,
+                              kClassNotHanded = -13, kClassContent = -14,
+                              kClassNoFoot = -15;
+inline constexpr std::int32_t kClassOwnerWord = -(1 << 20), kClassRunWord = -(1 << 29);
+inline constexpr std::int64_t kClassOwnersMax = (1 << 29) - (1 << 20),
+                              kClassRunsMax = (std::int64_t{1} << 31) - (1 << 29);
+
+// A SAMPLE'S KEY, its class at every part at once: `fixed` where owner and run are -1; a
+// section home's run; or a hand-over owner h with its foot IN its cover, a WEDGE foot and
+// the run of its own runs holding the foot (-1: none).
+struct SampleKey
+{
+  std::int32_t fixed = owners::kPartOutside;
+  std::int64_t owner = -1, run = -1;
+  bool in_cover = false, wedge = false;
+};
+
+// THE CLASSIFIER (W4b). Key(c, x): P4's label c of a sample (its owner as the cut decided
+// it, never decided again) and its physical point x (mesh units): c < 0 kept; tier 4
+// CONTENT; the foot on owner c (FootOnOwner; none: NO-FOOT); tier 1 (a section home):
+// WEDGE (WedgeFoot), else the claim-kind-0 run on the foot's chain holding its s, else
+// NO-RUN; tiers 2, 3, 5: h by its OwnerList row (none: NOT-HANDED), IN where its cover
+// holds the foot (FootInCover), WEDGE, the run of its own runs holding the foot.
+// Class(key, f): a run's record at f, else kClassRunWord - r; an owner h whose record at f
+// is by kStoredModel: IN (that record) or OWN-STRETCH; by a section cause with runs of its
+// own: WEDGE, its run's class, or NO-RUN; else its record at f (its word) or
+// kClassOwnerWord - h. A run HOLDS a foot on its chain when s_lo <= s < s_hi (on a loop
+// (s - s_lo) mod L_c < s_hi - s_lo); none so: the last run of its stretch, closed at its
+// s_hi. It keeps references to its arguments.
+class CellClassifier
+{
+public:
+  CellClassifier(const owners::BroadcastGeometry &geometry, const CellClassTable &table,
+                 const HandOver &handover, std::span<const std::int64_t> owner_row,
+                 double to_um);
+  SampleKey Key(std::int32_t label, const Point3 &x) const;
+  std::int32_t Class(const SampleKey &key, std::size_t f) const;
+
+private:
+  std::int64_t RunHolding(std::span<const std::int64_t> runs,
+                          const owners::Foot &foot) const;
+  std::int32_t RunClass(std::int64_t r, std::size_t f) const;
+  const owners::BroadcastGeometry &geometry;
+  const CellClassTable &table;
+  const HandOver &handover;
+  owners::SegmentGrid grid;
+  std::map<std::int64_t, std::int64_t> owner_of_row;
+  std::map<std::int32_t, std::vector<std::int64_t>> home_runs;  // chain -> its runs
+  double to_um;
+};
+
+// THE DENSITY OF A SAMPLE (the caller's; W6: Palace's interface coefficient of the entry's
+// Type): target entry e, field part f, the local boundary element be and the sample's
+// physical point x (mesh units).
+using SurfaceDensity =
+    std::function<double(std::int32_t e, std::size_t f, int be, const Point3 &x)>;
+
+// THE CELL LEDGERS OF THE SERVING (W4b; contract 4 L3, L5), one a field part: per sample of
+// the cut its class at f, keyed by slot (e: the element's faces whole, into each UNBOXED
+// entry e holding it; n + e: a boxed entry's copies inside its box; a boxed entry's faces
+// whole are not keyed) and class: channel -1 the sample's weight (an area), channel 0 the
+// weight times density(e, f, be, x). One area scale over the run and one energy scale a
+// part (MPI MAX); each reduced to the root (ReduceLedger; empty elsewhere). A density that
+// throws or is not finite, or a key that throws, on any rank is told on every rank
+// (std::runtime_error, the same text). Collective.
+std::vector<owners::CellLedger> ServingCellLedgers(MPI_Comm comm, const SurfaceCells &cells,
+                                                   const CellClassifier &classify,
+                                                   std::size_t parts,
+                                                   const SurfaceDensity &density);
+
+}  // namespace palace::identv2
+
+#endif  // PALACE_MODELS_IDENTIFICATION_V2_SERVING_CELLS_HPP
