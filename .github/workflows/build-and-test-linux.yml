@@ -31,6 +31,7 @@ jobs:
           filters: |
             test:
               - 'palace/**'
+              - 'CMakeLists.txt'
               - 'cmake/**'
               - 'extern/**'
               - 'examples/**'
@@ -132,9 +133,13 @@ jobs:
         run: |
           # GCC 15.2 of Ubuntu 26.04 miscompiles complex arithmetic with FMA, which the
           # -march=x86-64-v3 default of the amd64v3 packages of the x86 runners enables
-          # (https://gcc.gnu.org/PR124802). Take the packages of gcc-15 (15.3) from Ubuntu 26.10,
-          # and nothing else. TODO: Remove with the backport of GCC 15 to 26.04 (LP: #2169463).
-          if [[ "$(. /etc/os-release && echo $VERSION_CODENAME)" == 'resolute' ]]; then
+          # (https://gcc.gnu.org/PR124802). Until 26.04 has a fixed gcc-15 (LP: #2169463,
+          # LP: #2175491), take the packages of gcc-15 (15.3) from Ubuntu 26.10, and nothing else.
+          # This turns itself off when 26.04 updates gcc-15. TODO: Remove then, at the latest
+          # when 26.10 reaches its end of life (July 2027) and leaves archive.ubuntu.com.
+          GCC_15=$(apt-cache policy gcc-15 | awk '/Candidate:/ {print $2}')
+          if [[ "$(. /etc/os-release && echo $VERSION_CODENAME)" == 'resolute' ]] &&
+             dpkg --compare-versions "$GCC_15" le 15.2.0-16ubuntu1; then
             echo 'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] http://archive.ubuntu.com/ubuntu stonking main universe' | \
               sudo tee /etc/apt/sources.list.d/stonking.list
             printf '%s\n' \
@@ -148,17 +153,22 @@ jobs:
           # packages the next major version ahead of its release as a snapshot of the GCC
           # development branch (version N-YYYYMMDD, "(experimental)" or "(prerelease)"), and
           # may not update it to the release: gcc-16 of Ubuntu 26.04 is 16-20260322.
+          GCC_VERSION=
           for v in $(apt-cache search --names-only '^gcc-[0-9]+$' | cut -d' ' -f1 | cut -d'-' -f2 | sort -rn); do
             CANDIDATE=$(apt-cache policy gcc-$v | awk '/Candidate:/ {print $2}')
             if [[ -z "$CANDIDATE" || "$CANDIDATE" == '(none)' ]]; then
               continue
             elif [[ "$CANDIDATE" =~ ^[0-9]+-[0-9]{8} ]]; then
               echo "Skipping gcc-$v $CANDIDATE, a snapshot of the GCC development branch"
-            elif apt-cache show g++-$v gfortran-$v > /dev/null 2>&1; then
+            elif apt-cache show g++-$v > /dev/null 2>&1 && apt-cache show gfortran-$v > /dev/null 2>&1; then
               GCC_VERSION=$v
               break
             fi
           done
+          if [[ -z "$GCC_VERSION" ]]; then
+            echo "::error::No GCC release found"
+            exit 1
+          fi
           sudo apt-get install -y gcc-$GCC_VERSION g++-$GCC_VERSION gfortran-$GCC_VERSION
           if gcc-$GCC_VERSION --version | head -n1 | grep -E '\((experimental|prerelease)\)'; then
             echo "::error::gcc-$GCC_VERSION is not a GCC release"
