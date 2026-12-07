@@ -420,8 +420,29 @@ TEST_CASE("IdentificationV2 serving CHUNKS AND RANKS: a block's values at every 
     HeldEntries held;
     auto settings = Settings();
     settings.triangle_budget = budget;
-    const auto out = ServeStoredModels(mesh, block, held, EnergiesStore(), index, Options(),
-                                       fields.pointers, excitation, settings);
+    std::size_t calls = 0, members = 0;  // the second consumer's view of the chunks
+    const auto out = ServeStoredModels(
+        mesh, block, held, EnergiesStore(), index, Options(), fields.pointers, excitation,
+        settings,
+        [&](const WalkedChunk &chunk)
+        {
+          calls++, members += chunk.members.size();
+          CHECK(chunk.placements.size() == chunk.members.size());
+          if (!chunk.members.empty())
+          {
+            CHECK(chunk.located.offsets.size() == chunk.members.size() + 1);
+            CHECK(chunk.walked.offsets.size() == chunk.members.size() + 1);
+          }
+          CHECK((budget > 1 || chunk.members.size() <= 1));
+        });
+    std::size_t applied = 0;
+    for (const auto &o : out)
+    {
+      applied +=
+          (o.by == ServedBy::kStoredModel || o.by == ServedBy::kSectionDrive) ? 1 : 0;
+    }
+    CHECK(members == applied);  // every applied placement in one chunk, DRIVE's too
+    CHECK(calls >= ((members > 0) ? 1u : 0u));
     std::vector<double> flat;
     for (std::size_t p = 0; p < block.size(); p++)
     {
@@ -476,6 +497,33 @@ TEST_CASE("IdentificationV2 serving CHUNKS AND RANKS: a block's values at every 
       CHECK(worst <= 1.0e-11);
     }
   }
+}
+
+TEST_CASE("IdentificationV2 serving THE PASS-OVER: each candidate by its own word; none "
+          "anchored (NO-SHARED-GROUP): its own runs, never raw",
+          "[identificationv2][Serial]")
+{
+  HeldEntries held;
+  auto two = Served(0, kOneGroup, held, kI, {0.0, 0.0});
+  two.candidates.push_back(
+      Served(0, kThreeGroups, held, kTurn, {5.0, -3.0}).candidates.front());
+  auto one = Served(1, kOneGroup, held, kI, {0.0, 0.0});
+  // The one-group entry held as a Maxwell run's read refuses it (the reader's word).
+  held.builds.at(kOneGroup).refusal = StoreRefusal{kNoSharedGroupWord, "planted"};
+  const auto index = ReadStoreIndex(EnergiesStore(), Options());
+  auto options = Options();
+  options.run = StoreRunKind::kMaxwell;
+  PlacementServing out;
+  TakeStoredModel(two, held, EnergiesStore(), index, options, Settings().t_um, out);
+  CHECK(two.taken == 1);
+  CHECK(out.by == ServedBy::kStoredModel);
+  CHECK(out.passed_over == std::vector<std::string>{kNoSharedGroupWord});
+  CHECK(!two.sub_slots.empty());
+  TakeStoredModel(one, held, EnergiesStore(), index, options, Settings().t_um, out);
+  CHECK(one.taken == -1);
+  CHECK(out.by == ServedBy::kSectionUnanchored);
+  CHECK(out.word == kNoSharedGroupWord);
+  CHECK(out.passed_over == std::vector<std::string>{kNoSharedGroupWord});
 }
 
 }  // namespace palace::identv2

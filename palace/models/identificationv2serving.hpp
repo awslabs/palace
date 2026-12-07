@@ -54,12 +54,16 @@ enum class ServedBy : std::uint8_t
   kSectionDrive = 3,       // a 3D owner's run-time fallback DRIVE: its own station runs
   kSectionSlots = 4,       // ... SLOTS
   kSectionConductors = 5,  // ... CONDUCTORS (at that field part only)
-  kRaw = 6                 // raw: its thin energy kept, counted by its word
+  kRaw = 6,                // raw: its thin energy kept, counted by its word
+  kSectionUnanchored = 7   // a 3D owner no candidate of which anchors a Maxwell field
+                           // (NO-SHARED-GROUP, P7-R31; WR-R4): its own station runs
 };
-inline constexpr std::size_t kServedByCount = 7;
+inline constexpr std::size_t kServedByCount = 8;
 
 // One field part: an electrostatic excitation's potential (part 0); a Maxwell field's real
-// (0) or imaginary (1) part of one mode or frequency (the Maxwell form's).
+// (0) or imaginary (1) part of one mode or frequency, or the whole field (kFieldPartWhole:
+// its two parts combined with the time-average weight, ruling WR-R4; the Maxwell form's).
+inline constexpr std::uint8_t kFieldPartWhole = 2;
 struct FieldPart
 {
   std::int32_t field = 0;

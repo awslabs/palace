@@ -7,6 +7,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <span>
 #include <string>
 #include <vector>
@@ -45,6 +46,8 @@ inline constexpr std::int64_t kServingTriangleBudget = 1000000;
 // application.hpp's kSubSlotRefusalReason (SLOTS).
 inline constexpr const char *kDriveWord = "DRIVE";
 inline constexpr const char *kConductorsWord = "CONDUCTORS";
+inline constexpr const char *kNoSharedGroupWord =
+    "NO-SHARED-GROUP";  // the reader's (P7-R31)
 
 // The serving's settings of one mesh: the matching tolerance t (um, the sub-slots' bound:
 // kMatchingToleranceR R), um to the mesh's unit, the walk's settings (mesh units), the
@@ -70,9 +73,10 @@ struct PlacementField
 
 // ONE PLACEMENT OF A RANK'S BLOCK AFTER THE SERVING: `by` kStoredModel (applied: one record
 // a field part), kSectionDrive or kSectionSlots (the run-time fallback, `word` DRIVE or
-// SLOTS) or kRaw (no candidate passes: `word` the pass-over's NOT-BUILT or STAMP); the
-// passed-over candidates' words in rank; `drive`: its vertices and rule points held by
-// none (or a rule point twice).
+// SLOTS), kSectionUnanchored (none passes and one was refused NO-SHARED-GROUP: a Maxwell
+// run's, its own runs, WR-R4) or kRaw (none passes: `word` NOT-BUILT or STAMP); the
+// passed-over candidates' words in rank, each its own refusal's; `drive`: its vertices and
+// rule points held by none (or a rule point twice).
 struct PlacementServing
 {
   ServedBy by = ServedBy::kStoredModel;
@@ -94,19 +98,33 @@ void TakeStoredModel(ServedPlacement &sp, HeldEntries &held, const fs::path &sto
                      const StoreIndex &index, const StoreReadOptions &options, double t_um,
                      PlacementServing &out);
 
+// A WALKED CHUNK FOR A SECOND CONSUMER (ruling WR-R4 (2): the Maxwell form reads its line
+// pieces on the same walk): the chunk's placements (their indices in `block`, their placed
+// form with the owned sub-slots), located and walked. The consumer is called on every rank
+// once a chunk (an empty chunk too), after the chunk's own reads: it may be collective.
+struct WalkedChunk
+{
+  const std::vector<std::size_t> &members;
+  const std::vector<Placement> &placements;
+  const LocatedWalls &located;
+  const WalkedWalls &walked;
+};
+using ChunkConsumer = std::function<void(const WalkedChunk &)>;
+
 // THE STORED MODELS OF A RANK'S BLOCK (contract 3.1, 5; design note 19.4, 19.5): each
 // placement taken (TakeStoredModel; a defect on any rank stops every rank, named); the
 // applied ones walked in chunks (LocatePlacedWalls, WalkPlacedWalls, ProjectPlacedWalls,
 // EvaluatePlacedVertices); DRIVE; per field part the groups (ReadGroupPotentials at
 // `excitation`, the part's largest potential), the amplitudes (ProjectWallLoad) and the
 // energies (OwnedSlotEnergies on the sub-slots). One record a placement of `block`, in its
-// order. Scalar fields. Collective.
+// order. Scalar fields (none: the walk alone, for `consumer`). Collective.
 std::vector<PlacementServing>
 ServeStoredModels(mfem::ParMesh &mesh, std::vector<ServedPlacement> &block,
                   HeldEntries &held, const fs::path &store, const StoreIndex &index,
                   const StoreReadOptions &options,
                   std::span<const mfem::ParGridFunction *const> fields,
-                  std::span<const double> excitation, const ServingSettings &settings);
+                  std::span<const double> excitation, const ServingSettings &settings,
+                  const ChunkConsumer &consumer = {});
 
 }  // namespace palace::identv2
 

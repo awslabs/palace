@@ -43,7 +43,7 @@ void ServeChunk(mfem::ParMesh &mesh, const std::vector<ServedPlacement> &block,
                 const std::vector<std::size_t> &members, const HeldEntries &held,
                 std::span<const mfem::ParGridFunction *const> fields,
                 std::span<const double> excitation, const ServingSettings &settings,
-                std::vector<PlacementServing> &out)
+                const ChunkConsumer &consumer, std::vector<PlacementServing> &out)
 {
   MPI_Comm comm = mesh.GetComm();
   std::vector<Placement> chunk;
@@ -59,6 +59,10 @@ void ServeChunk(mfem::ParMesh &mesh, const std::vector<ServedPlacement> &block,
   const auto walked = WalkPlacedWalls(mesh, chunk, held, located, settings.walk);
   const auto loads = ProjectPlacedWalls(walked, chunk, held, fields, comm);
   const auto values = EvaluatePlacedVertices(located, fields, comm);
+  if (consumer)
+  {
+    consumer(WalkedChunk{members, chunk, located, walked});
+  }
   std::string error;
   try
   {
@@ -127,6 +131,12 @@ void TakeStoredModel(ServedPlacement &sp, HeldEntries &held, const fs::path &sto
   }
   if (sp.taken < 0)
   {
+    const auto &w = out.passed_over;  // a Maxwell run's unanchored walls: its own runs
+    if (std::find(w.begin(), w.end(), kNoSharedGroupWord) != w.end())
+    {
+      out.by = ServedBy::kSectionUnanchored, out.word = kNoSharedGroupWord;
+      return;
+    }
     out.by = ServedBy::kRaw, out.word = (!built && not_built) ? "NOT-BUILT" : "STAMP";
     return;
   }
@@ -164,7 +174,8 @@ ServeStoredModels(mfem::ParMesh &mesh, std::vector<ServedPlacement> &block,
                   HeldEntries &held, const fs::path &store, const StoreIndex &index,
                   const StoreReadOptions &options,
                   std::span<const mfem::ParGridFunction *const> fields,
-                  std::span<const double> excitation, const ServingSettings &settings)
+                  std::span<const double> excitation, const ServingSettings &settings,
+                  const ChunkConsumer &consumer)
 {
   MPI_Comm comm = mesh.GetComm();
   std::vector<PlacementServing> out(block.size());
@@ -209,7 +220,7 @@ ServeStoredModels(mfem::ParMesh &mesh, std::vector<ServedPlacement> &block,
   for (int k = 0; k < calls; k++)
   {
     const auto &members = (static_cast<std::size_t>(k) < chunks.size()) ? chunks[k] : none;
-    ServeChunk(mesh, block, members, held, fields, excitation, settings, out);
+    ServeChunk(mesh, block, members, held, fields, excitation, settings, consumer, out);
   }
   return out;
 }
