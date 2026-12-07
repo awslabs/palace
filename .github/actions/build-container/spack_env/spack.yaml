@@ -3,7 +3,7 @@
 
 # Template to build a fully configured Palace with Spack.
 # 
-# - Compiler: GCC 14
+# - Compiler: GCC 15.3, built by Spack
 # - Math library: OpenBlas
 # - MPI Implementation: OpenMPI (with AWS EFA)
 
@@ -67,7 +67,7 @@ spack:
   - palace_base:
     - >-
       palace@develop+libxsmm+superlu-dist+mumps+sundials+strumpack+slepc+arpack+int64~parmetis
-      %gcc@14 ^openblas ^openmpi schedulers=none fabrics=ofi
+      %gcc@15.3 ^openblas ^openmpi schedulers=none fabrics=ofi
   - cuda_constraints:
     # Palace and its CUDA-capable dependencies receive the same multi-valued
     # architecture constraint. This is the single source of truth for the CUDA
@@ -85,28 +85,27 @@ spack:
       - [$palace_base]
       - [$cuda_constraints]
   specs:
-    # FIXME(awslabs/palace#731): re-enable the `compilers` spec group when the
-    # underlying Spack spec-groups bug is fixed; gcc-14 is currently apt-
-    # installed in PalaceDockerfile. Spack can then build GCC 15.3 or later
-    # instead (not 15.1 or 15.2: https://gcc.gnu.org/PR124802).
-    #
-    # - group: compilers
-    #   # explicit false means that we do not want to include this in the
-    #   # container, unless something depends on it
-    #   explicit: false
-    #   specs:
-    #     # If you change this, you might need to change PalaceDockerfile so
-    #     # that we remove the compiler from the container
-    #     - gcc@14
-    #   override:
-    #     concretizer:
-    #       # Do not force the target to be specific, let it generic, so that
-    #       # we can reuse compilers across different machines.
-    #       targets:
-    #         granularity: generic
+    # Compile gcc with Spack, then use it to compile everything else: GCC 15.3,
+    # not 15.1 or 15.2, which miscompile complex arithmetic for x86 targets with
+    # FMA (https://gcc.gnu.org/PR124802). Installing this group with
+    # `--only dependencies` needs the backport of spack/spack#53111 in
+    # spack_repo/patches/spack (awslabs/palace#731).
+  - group: compilers
+    # explicit false means that we do not want to include this in the
+    # container, unless something depends on it
+    explicit: false
+    specs:
+      # If you change this, you might need to change PalaceDockerfile so
+      # that we remove the compiler from the container
+      - gcc@15.3
+    override:
+      concretizer:
+        # Do not force the target to be specific, let it generic, so that
+        # we can reuse compilers across different machines.
+        targets:
+          granularity: generic
   - group: palace
-    # FIXME(awslabs/palace#731): re-enable with `compilers` group above.
-    # needs: [compilers]
+    needs: [compilers]
     specs:
     - $palace
     override:

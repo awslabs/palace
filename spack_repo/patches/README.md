@@ -19,3 +19,6 @@ git diff > package-name-description.diff
 Please remove outdated patches if you find any (e.g., when upstream PRs are
 merged). To this end, we recommend including the PR number to the name of the
 file, e.g., `pr2580.diff`.
+
+Patches of Spack itself are in `spack/`, and are applied to the Spack of the
+container build (`.github/actions/build-container/spack_env/PalaceDockerfile`).

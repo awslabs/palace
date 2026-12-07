@@ -105,8 +105,8 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 #### Bug Fixes
 
   - Fixed wrong results of the x86 containers, for example of adaptive driven sweeps with a
-    frequency-dependent PML: the containers are built with GCC 14 instead of GCC 15.2, which
-    miscompiles complex arithmetic for x86 targets with FMA
+    frequency-dependent PML: the containers are built with GCC 15.3, which Spack builds,
+    instead of GCC 15.2, which miscompiles complex arithmetic for x86 targets with FMA
     ([GCC PR 124802](https://gcc.gnu.org/PR124802)), and the Spack package conflicts with
     GCC 15.1 and 15.2 on x86.
     [PR 1349](https://github.com/awslabs/palace/pull/1349).
