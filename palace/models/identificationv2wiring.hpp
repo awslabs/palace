@@ -36,8 +36,9 @@ struct ChainSet;
 // 14.3 (2); rulings P6-R101, P6-R102): THE WIRING OF THE LOOKUP INTO A RUN. With the switch
 // on and a Version-4 library, after the preflight (a2) the root forms the 3D owners the
 // lookup reads, the one lookup runs inside the broadcast of the hand-over, and the
-// hand-over's dump is written. NOTHING IS APPLIED: a full run stops by name after the
-// dump (kVersion4NotAppliedStop); a PreflightOnly run serves no corrected feature.
+// hand-over's dump is written. NOTHING IS APPLIED HERE: a full electrostatic run is served
+// after its solve (lane idv2-wire, W6b), a Maxwell one or one with adaptive rounds stops by
+// name after the dump; a PreflightOnly run serves no corrected feature.
 //
 
 // THE PROCESS OF A VERSION-4 INDEX AS READ (P6-R98 (1), R101 Q1): R_um its MatchingRadius
@@ -241,7 +242,8 @@ WiringRoot WiringRootOf(const EdgeClassification &classification, const ChainSet
 // line. It returns what is handed on, on every rank alike (review MINOR-7): the
 // hand-over as broadcast and its owners' OwnerList rows (the root's
 // HandedOwners::owner_row, broadcast; std::logic_error on every rank where their count is
-// not the hand-over's owners'); a full run's named stop (kVersion4NotAppliedStop) is the
+// not the hand-over's owners'); a full run's named stops (kVersion4MaxwellNotWiredStop,
+// kVersion4AdaptiveNotWiredStop) are the
 // caller's, after the serving plan (lane idv2-wire, W2). root: the root's WiringRoot
 // (nullptr elsewhere, or where the preflight formed nothing). builds: the index's build
 // names by entry index (what LookupCandidate::entry indexes), on every rank;
@@ -270,22 +272,30 @@ Version4LoadCheck ReadVersion4LoadCheckOnEveryRank(
     const config::ElectrostaticSolverData::ResponseCorrectionData &request,
     double length_scale, MPI_Comm comm);
 
-// THE STOP OF A FULL RUN ON A VERSION-4 LIBRARY (P6-R101 Q1): after the dump, on every
-// rank.
-inline constexpr std::string_view kVersion4NotAppliedStop =
+// THE STOPS OF A FULL RUN ON A VERSION-4 LIBRARY that the wiring does not serve yet
+// (P6-R101 Q1; lane idv2-wire, W6b, contract 6), after the dump, on every rank: an
+// eigenmode or a driven run (the Maxwell form, lane p7-8) and an electrostatic run with
+// adaptive rounds (lane p7-7: a later round would read a cached configuration without the
+// route).
+inline constexpr std::string_view kVersion4MaxwellNotWiredStop =
     "IDENTIFICATION v2: a Version-4 library (the store of identification v2): its owners "
-    "were looked up and the hand-over dumped, but the application of its stored models is "
-    "not wired into a run yet (package P7 wires it; this stop leaves with that wiring); a "
-    "named stop of version 2 ends the run. A PreflightOnly run reads the same library and "
-    "ends normally.";
+    "were looked up and the hand-over dumped, but the Maxwell form of version 2 (eigenmode "
+    "and driven runs) is not wired yet; a named stop of version 2 ends the run. An "
+    "electrostatic run serves the same library; a PreflightOnly run reads it and ends "
+    "normally.";
+inline constexpr std::string_view kVersion4AdaptiveNotWiredStop =
+    "IDENTIFICATION v2: a Version-4 library with adaptive rounds (Model.Refinement.MaxIts "
+    "above 0): the new route serves the first mesh only and its later rounds are not wired "
+    "yet; a named stop of version 2 ends the run. Run without adaptive rounds (MaxIts 0).";
 
 // THE ONE WHOLE-RUN RECORD OF A PreflightOnly RUN ON A VERSION-4 LIBRARY (P6-R107 F1): the
 // census refusal its preflight notes, of the class a Version-3 library of no model notes
 // ("the process library has no model"): the census is not evaluated and the run ends with
 // the exit status that one has under either GeometryFailurePolicy.
 inline constexpr std::string_view kVersion4NotAppliedCensus =
-    "identification v2 looked up the owners in the Version-4 library; the application of "
-    "its stored models is not wired (package P7)";
+    "identification v2 looked up the owners in the Version-4 library; a PreflightOnly run "
+    "applies none of its stored models (a full electrostatic run serves them after the "
+    "solve)";
 
 }  // namespace palace::identv2
 

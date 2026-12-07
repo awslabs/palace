@@ -1358,8 +1358,12 @@ private:
 
 public:
   // The held route of identification v2 (lane idv2-wire): null unless a Version-4 library
-  // was routed with the switch on.
-  const identv2::ServingRoute *GetServingRoute() const { return serving_route.get(); }
+  // was routed with the switch on; shared with the driver that serves after the solve
+  // (W6b).
+  const std::shared_ptr<const identv2::ServingRoute> &GetServingRoute() const
+  {
+    return serving_route;
+  }
 
   struct EnergyCorrection
   {

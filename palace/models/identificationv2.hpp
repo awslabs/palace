@@ -121,8 +121,8 @@ LibraryRoute
 RouteLibrary(const config::ElectrostaticSolverData::ResponseCorrectionData &request);
 
 // The words of the Version-4 route where it ends on a two-dimensional mesh (P6-R25 Q19:
-// version 1 serves three-dimensional meshes; the three-dimensional route's end is the
-// wiring's kVersion4NotAppliedStop, ruling P6-R101 Q1).
+// version 1 serves three-dimensional meshes; the three-dimensional route's full run is
+// served after its solve, lane idv2-wire W6b).
 inline constexpr std::string_view kVersion4TwoDimensionalRefusal =
     "IDENTIFICATION v2: a Version-4 library (the store of identification v2) is refused on "
     "a two-dimensional mesh: identification v2 serves three-dimensional meshes only.";

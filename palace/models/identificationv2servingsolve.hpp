@@ -56,12 +56,15 @@ struct SolvedPart
 // of an element attribute (the material operator's, Palace's units); volt and joule: the V
 // and J of one Palace unit of potential and energy (the cells' integral of a potential in
 // volts is then in J times volt^-2 joule); the serving's settings and the store's options.
+// density_part: called on every rank before part f's first density (ServingCellLedgers'):
+// the caller's collective work of that part (W6b: Palace's E); none: nothing.
 struct SolvedRun
 {
   std::vector<owners::TargetEntry> entries;
   int density_degree = 0;
   double nm_per_unit = 0.0, um_per_unit = 0.0;
   SurfaceDensity density;
+  DensityPart density_part;
   cutcell::Permittivity epsilon;
   double volt = 1.0, joule = 1.0;
   ServingRunSettings settings;

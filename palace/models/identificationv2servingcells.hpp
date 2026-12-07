@@ -158,11 +158,16 @@ using SurfaceDensity =
 // where the class has a unit u (Unit; the per-entry rows', W4d). One area scale over the
 // run and one energy scale a part (MPI MAX); each reduced to the root (ReduceLedger; empty
 // elsewhere). A density that throws or is not finite, or a key that throws, on any rank is
-// told on every rank (std::runtime_error, the same text). Collective.
+// told on every rank (std::runtime_error, the same text). `density_part` (none: nothing) is
+// called on every rank before part f's first density, outside its terms: the caller's
+// collective work for that part (W6b: Palace's E of the part); its throw on any rank is
+// told on every rank as the density's. Collective.
+using DensityPart = std::function<void(std::size_t f)>;
 std::vector<owners::CellLedger> ServingCellLedgers(MPI_Comm comm, const SurfaceCells &cells,
                                                    const CellClassifier &classify,
                                                    std::size_t parts,
-                                                   const SurfaceDensity &density);
+                                                   const SurfaceDensity &density,
+                                                   const DensityPart &density_part = {});
 
 }  // namespace palace::identv2
 

@@ -142,6 +142,7 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2maxwelltotals.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2maxwellsolve.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2servingcells.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2electrostaticserving.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-initialguess.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-interfaceownership.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-interfaceregion.cpp

@@ -555,7 +555,8 @@ std::int64_t CellClassifier::Unit(const SampleKey &key, std::size_t f) const
 std::vector<owners::CellLedger> ServingCellLedgers(MPI_Comm comm, const SurfaceCells &cells,
                                                    const CellClassifier &classify,
                                                    std::size_t parts,
-                                                   const SurfaceDensity &density)
+                                                   const SurfaceDensity &density,
+                                                   const DensityPart &density_part)
 {
   const owners::OwnerCellsResult &res = cells.result;
   const auto n = static_cast<std::int32_t>(cells.entries.size());
@@ -614,6 +615,10 @@ std::vector<owners::CellLedger> ServingCellLedgers(MPI_Comm comm, const SurfaceC
     double largest = 0.0;
     try
     {
+      if (density_part)
+      {
+        density_part(f);  // on every rank, before any term of the part
+      }
       for (std::size_t j = 0; j < keyed.size(); j++)
       {
         const Keyed &s = keyed[j];
