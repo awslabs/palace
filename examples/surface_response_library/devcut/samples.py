@@ -137,8 +137,11 @@ def check_fit(dev, P, scratch, name, count, table):
     None) by its own builds at the samples step, as prepare makes them (the mesh step's functions, no mesh kept): the first
     build (devcut.cut, devcut.build.build_model at the corner levels), whose level r decides the order legs and the count
     check, then only where they fit the second build with the third level as the check level; devcut.buildlist.
-    check_legs_unfit on the node TABLE (COUNT: a model of the count sample); ({}, BUILD:<cause>) where a build is not built
-    (a NOT-BUILT or, at prepare, a fault: no leg of it runs). The scratch folders are removed."""
+    check_legs_unfit on the node TABLE (COUNT: a model of the count sample); ({}, BUILD:<cause> <detail>) where a build is
+    NOT-BUILT (devcut.prepare.not_built's reading: no leg of it runs). A build that ends in prepare's FAULT class (the
+    environment, a worker, a join: devcut.prepare.Fault) refuses the step by name, FAULT (nothing written: never a silent
+    'held'). The scratch folders are removed."""
+    from .prepare import Fault, not_built          # prepare's own reading of an unbuilt build (one rule)
     unfit, why = {}, None
     for k, levels in enumerate((tuple(recipe.CORNER_LEVELS), tuple(recipe.CORNER_LEVELS) + (buildlist.THIRD_LEVEL,))):
         mdir = os.path.join(scratch, "%s-%d" % (name, k))
@@ -146,7 +149,11 @@ def check_fit(dev, P, scratch, name, count, table):
             cut.cut_problem(dev, P, mdir, name)
             b = build.build_model(mdir, P["R"], P["page_kind"], P["profile_list"], levels,
                                   check_level=buildlist.THIRD_LEVEL if k else None)
-            unfit, why = ({}, "BUILD:%s" % b["cause"]) if not b["built"] else (buildlist.check_legs_unfit(b, table, count), None)
+            try:
+                unfit, why = ({}, "BUILD:%s %s" % not_built(mdir)) if not b["built"] else (
+                    buildlist.check_legs_unfit(b, table, count), None)
+            except Fault as x:
+                raise Refused("FAULT: %s's build %s at the samples step: %s" % (name, ",".join(levels), x))
         finally:
             shutil.rmtree(mdir, ignore_errors=True)
         if unfit or why:

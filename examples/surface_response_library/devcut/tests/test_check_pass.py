@@ -4,6 +4,7 @@
 model cannot run by the rules that decide them at prepare (devcut.buildlist.check_legs_unfit: the third level over the cell
 cap or no node count, an order leg no node count holds, a count check no one node holds), the walk of the samples step
 (devcut.samples.pass_forced) and its record in samples.json, the forced model's own build at that step (check_fit)."""
+import json
 import os
 import tempfile
 import unittest
@@ -116,8 +117,14 @@ class OwnBuild(unittest.TestCase):
     def fit(self, first, second):
         """check_fit with the mesh step's functions stood in: the first build's record FIRST, the second's SECOND."""
         calls, recs = [], [first, second]
+
+        def build_model(mdir, *a, **k):                       # writes its record as devcut.build does
+            calls.append((a[3], k))
+            with open(os.path.join(mdir, "build.json"), "w") as f:
+                json.dump(recs[0], f)
+            return recs.pop(0)
         with tempfile.TemporaryDirectory() as t, mock.patch.object(samples.cut, "cut_problem", lambda d, P, m, n: os.makedirs(
-                m)), mock.patch.object(samples.build, "build_model", lambda *a, **k: calls.append((a[4], k)) or recs.pop(0)):
+                m)), mock.patch.object(samples.build, "build_model", build_model):
             got = samples.check_fit(None, {"R": 1.9, "page_kind": "corner-compound", "profile_list": []}, t, "r1", False,
                                     STRUMPACK)
             self.assertEqual(os.listdir(t), [])                   # both scratch builds removed
@@ -132,8 +139,11 @@ class OwnBuild(unittest.TestCase):
                                                                {"check_level": buildlist.THIRD_LEVEL})])
         got, calls = self.fit(dict(first, sizes=record(368750, 0)["sizes"]), None)   # order 5 SIZE: no second build
         self.assertEqual((got, len(calls)), (({"thick-order5": "SIZE"}, None), 1))
-        got, calls = self.fit(dict(first, built=False, cause="DEPTH"), None)
-        self.assertEqual((got, len(calls)), (({}, "BUILD:DEPTH"), 1))
+        depth = {"reason": "MESH-GATE", "word": "DEPTH", "cause": "DEPTH", "cause_chain": "depth: the 15 rungs refused"}
+        got, calls = self.fit(dict(first, built=False, cause="DEPTH", number=depth), None)   # prepare's NOT-BUILT reading
+        self.assertEqual((got, len(calls)), (({}, "BUILD:MESH-GATE DEPTH"), 1))
+        with self.assertRaisesRegex(samples.Refused, "^FAULT: r1's build cr2 at the samples step: BUILD-ERROR "):
+            self.fit(dict(first, built=False, cause="BUILD-ERROR", error="RuntimeError: the mesh worker did not start"), None)
 
 
 if __name__ == "__main__":
