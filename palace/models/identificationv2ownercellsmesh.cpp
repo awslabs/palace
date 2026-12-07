@@ -572,17 +572,21 @@ void BookRaw(std::vector<OwnedSample> &samples, const BroadcastGeometry &geometr
   for (std::size_t i = from; i < samples.size(); i++)
   {
     OwnedSample &q = samples[i];
-    const std::uint8_t raw =
-        (q.owner >= 0) ? geometry.raw[static_cast<std::size_t>(q.owner)] : 0;
-    q.owner = (raw & split::kOwnerOpenFace)       ? kLabelRawOpenFace
-              : (raw & split::kOwnerStationCheck) ? kLabelRawStationCheck
-              : (raw & kRawPartition)             ? kLabelRawPartition
-              : (raw & kRawKeyTie)                ? kLabelRawKeyTie
-                                                  : q.owner;
+    q.owner = SampleLabelOf(geometry, q.owner);
   }
 }
 
 }  // namespace
+
+std::int32_t SampleLabelOf(const BroadcastGeometry &geometry, std::int32_t owner)
+{
+  const std::uint8_t raw = (owner >= 0) ? geometry.raw[static_cast<std::size_t>(owner)] : 0;
+  return (raw & split::kOwnerOpenFace)       ? kLabelRawOpenFace
+         : (raw & split::kOwnerStationCheck) ? kLabelRawStationCheck
+         : (raw & kRawPartition)             ? kLabelRawPartition
+         : (raw & kRawKeyTie)                ? kLabelRawKeyTie
+                                             : owner;
+}
 
 namespace
 {

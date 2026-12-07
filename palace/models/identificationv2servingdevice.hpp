@@ -1,0 +1,106 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+#ifndef PALACE_MODELS_IDENTIFICATION_V2_SERVING_DEVICE_HPP
+#define PALACE_MODELS_IDENTIFICATION_V2_SERVING_DEVICE_HPP
+
+#include <cstddef>
+#include <cstdint>
+#include <span>
+#include <vector>
+#include <mpi.h>
+#include "models/cutcellrule.hpp"
+#include "models/identificationv2servingcells.hpp"
+
+namespace mfem
+{
+class ParFiniteElementSpace;
+}  // namespace mfem
+
+namespace palace::identv2
+{
+
+// THE DEVICE PIECES (lane idv2-wire, W5b; contract 3.3; WR-R2 Q5 (A)): the device's own
+// claim-plane segments (P4's owner segments, mesh units: the set that partitions the
+// surfaces) cut where a sample's class may change along them: on its chain at every run's
+// s_lo, s_hi and raw sub-interval ends (mod L_c on a loop), and on a stored-model owner's
+// segments at its cover's interval ends (each end's point on the mapped stretch against the
+// owner's segments mapped into the build frame by MappedStretchOf, the classifier's map:
+// the nearest segment cut at the end's projection). A piece [first, last] of P4 segment
+// `segment` keeps the classifier's key of its midpoint under its owner's sample label
+// (SampleLabelOf: a raw owner's pieces raw). A SITE: a WEDGE node (an open chain's end, a
+// kept node whose turn sign is convex) with the key of its own point under the label of
+// OwnerOfPoint's owner there (P4's rule at the node) and its adjacent pieces (`in` the one
+// ending there, `out` the one starting there; -1: none). radius R and tie_tolerance P4's
+// delta (mesh units). std::logic_error: a segment's owner outside the geometry.
+struct DevicePiece
+{
+  std::int64_t segment = -1;
+  std::int32_t owner = -1;  // the segment's (P4's canonical index)
+  Point3 first{}, last{};
+  SampleKey key;
+};
+struct DeviceSite
+{
+  Point3 x{};
+  SampleKey key;
+  std::int64_t in = -1, out = -1;
+};
+struct DevicePieces
+{
+  std::vector<DevicePiece> pieces;
+  std::vector<DeviceSite> sites;
+  double radius = 0.0, tie_tolerance = 0.0;
+};
+DevicePieces DevicePiecesOf(const owners::BroadcastGeometry &geometry,
+                            const CellClassTable &table, const HandOver &handover,
+                            std::span<const std::int64_t> owner_row,
+                            const CellClassifier &classify, double to_um);
+
+// THE DEVICE CELLS OF FIELD PART f (W5b): the pieces as the cut-cell rule's segments, a
+// piece's slot by its class at f (Class): n + 1 + k where the class is a SERVED record k
+// (record_served[k]; n = record_served.size()), 2 n + 1 else; consecutive pieces of one P4
+// segment with one slot as one segment. A site whose class at f differs from an adjacent
+// piece's is a POINT SITE of slot k (served k) or n (else): below every piece's slot, so
+// its node's wedge region (whose points tie between the adjacent pieces) takes the node's
+// class. `slots`: the served records' slots that occur, increasing; `record`: per slot its
+// record. boundary_wedges: the sites whose two adjacent pieces have two owners and two
+// classes at f (P4's cut halves that wedge region by the node's wedge plane; the device
+// cell gives it wholly to the node's class): the count for the run's line.
+// std::invalid_argument: f outside the table's parts, more records than the slots' int
+// holds; std::logic_error: a class naming a record outside record_served.
+struct DeviceCells
+{
+  std::vector<cutcell::Segment> segments;
+  std::vector<int> slots;
+  std::vector<std::int64_t> record;
+  std::int64_t boundary_wedges = 0;
+  double radius = 0.0, tie_tolerance = 0.0;
+};
+DeviceCells DeviceCellsAt(const DevicePieces &pieces, const CellClassifier &classify,
+                          const CellClassTable &table,
+                          std::span<const std::uint8_t> record_served, std::size_t f);
+
+// THE ROOT'S RECORDS SERVED (RecordServed per record, canonical order) on every rank.
+// Collective.
+std::vector<std::uint8_t> RecordsServedOf(MPI_Comm comm,
+                                          std::span<const ServedRecord> records);
+
+// THE DEVICE CELLS' ENERGIES OF FIELD PART f (W5b; contract 3.3, 3.5):
+// PartitionCellEnergies of the cells (q the field's integrand: PotentialDensity(phi_f) in
+// electrostatics) times to_joule (the J of one unit of the integral); on the root per
+// record k of the slots: cell_device = to_joule SUM over k's slots of level 3, cell_bar =
+// to_joule |SUM level 3 - SUM level 2|, cell_device_d = cell_device where its cell word is
+// D-READ, else 0. `records`: the root's (empty elsewhere). Collective.
+// std::invalid_argument: to_joule not positive and finite; a slot's record outside the
+// root's records or not at part f: a std::runtime_error on every rank (StopOnAnyRank)
+// before the integral.
+void DeviceCellEnergies(const mfem::ParFiniteElementSpace &fespace,
+                        const cutcell::CellIntegrand &q,
+                        const cutcell::Permittivity &epsilon, const DeviceCells &cells,
+                        double to_joule, std::size_t f, std::vector<ServedRecord> &records,
+                        bool axisymmetric = false);
+
+}  // namespace palace::identv2
+
+#endif  // PALACE_MODELS_IDENTIFICATION_V2_SERVING_DEVICE_HPP

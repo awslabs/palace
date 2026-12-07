@@ -885,6 +885,16 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     pieces with D of [E_dev - a^T D a] as one exact sum and the covered share. The cell
     read's unit leaves the exact list (its decisions are tolerance tests). No run reaches
     it yet; every output file is unchanged.
+  - IDENTIFICATION v2, THE WIRING, the device cells and their energies (lane idv2-wire,
+    W5b; contract 3.3, ruling WR-R2 Q5 (A)): the device's own claim-plane segments (the
+    owner cells' set that partitions the surfaces) cut where a sample's class may change
+    (the runs' ends and raw sub-intervals, a stored model's cover ends), each piece classed
+    at its midpoint as the surfaces' samples are; per field part the served records' slots,
+    a wedge node's point site where its own class differs from a neighbour's (its wedge
+    region keeps the node's class; one at an owner boundary counted); the cut-cell rule's
+    energies of those cells on the served records (the value, its bar, the part with D).
+    A raw owner's relabelling is one definition for the cut and the cells. No run reaches
+    it yet; every output file is unchanged.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the

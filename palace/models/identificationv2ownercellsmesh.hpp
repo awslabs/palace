@@ -207,6 +207,11 @@ struct BroadcastGeometry
 BroadcastGeometry BroadcastOwnerGeometry(MPI_Comm comm, const OwnerCellsRootInput *root,
                                          double nm_per_unit);
 
+// A SAMPLE'S LABEL OF OWNER c (P4-R42 (2)): a raw owner's cause (OPEN-FACE where bit 4 is
+// set, else STATION-CHECK, PARTITION, KEY-TIE), else c (a label below 0 unchanged): the
+// cut's one rule, and the wiring's device pieces' (W5b).
+std::int32_t SampleLabelOf(const BroadcastGeometry &geometry, std::int32_t owner);
+
 // THE STAGE ON EVERY RANK (design note 8.6; 7.3's OwnedSamples and CellIntegrals' areas):
 // per local target element (FLAT ones) the certified subdivision and its samples (the
 // whole's in slot e of each entry holding it, a boxed entry's copies inside in slot n + e),

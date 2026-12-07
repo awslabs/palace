@@ -8,10 +8,14 @@
 #include <numbers>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 #include <vector>
+#include <fmt/format.h>
 #include <mfem.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include "models/identificationv2cellread.hpp"
 #include "models/identificationv2servingcells.hpp"
+#include "models/identificationv2servingdevice.hpp"
 #include "models/identificationv2servingtotals.hpp"
 #include "utils/communication.hpp"
 #include "utils/labels.hpp"
@@ -854,4 +858,294 @@ TEST_CASE("IdentificationV2 serving THE ENERGY-CONSISTENT TOTAL: the served piec
     V2Totals x;
     CHECK_THROWS_AS(ConsistentTotalOf(0, d, E_raw, x), std::logic_error);
   }
+}
+
+namespace
+{
+
+// THE HAND ROUTE OF THE DEVICE CELLS (W5b): W4b's route, `bent`: the chain turned at node 2
+// (x = (4, 0)) towards +y (the turned arm's metal at -x), a convex node between rows 1, 2.
+OwnerCellsRootInput DeviceRouteRoot(bool bent)
+{
+  OwnerCellsRootInput in = CellsRoot();
+  for (int k = 3; bent && k <= 6; k++)
+  {
+    in.chains[0].x[k] = {4.0, 2.0 * (k - 2), 0.0};
+  }
+  for (int k = 2; bent && k < 6; k++)
+  {
+    in.chains[0].n_metal[k] = {-1.0, 0.0, 0.0};
+  }
+  return in;
+}
+
+// W4b's records and cover, h 1's run r2 ([4, 5)) with its raw sub-interval [0.5, 1] of its
+// span (x in [4.5, 5]: STATION-CLIPPED where r2's record is served).
+ServedEnergies DeviceRouteServed()
+{
+  ServedEnergies served = CellsServed();
+  ServedRun &r2 = served.runs.emplace_back();
+  r2.run = 2, r2.owner = 1, r2.by = ServedBy::kSectionNotBuilt;
+  r2.raw_intervals = {{0.5, 1.0}};
+  return served;
+}
+
+using DeviceSegment = std::tuple<int, Point3, Point3>;
+std::vector<DeviceSegment> SegmentsOf(const DeviceCells &cells)
+{
+  std::vector<DeviceSegment> out;
+  for (const cutcell::Segment &s : cells.segments)
+  {
+    out.emplace_back(s.slot, s.first, s.direction);
+  }
+  return out;
+}
+
+}  // namespace
+
+TEST_CASE(
+    "IdentificationV2 serving THE DEVICE CELLS: the hand route's pieces cut where the "
+    "class changes, their slots and the wedge sites",
+    "[identificationv2][Serial]")
+{
+  // W5b on the hand route (one mesh unit 1 um; n = 9 records: a served record k's pieces
+  // slot 10 + k, its sites k; raw pieces 19, raw sites 9). Part 0: [0, 2] k7, [2, 3] k0 (h
+  // 0's cover: its end cuts the segment; [3, 4] OWN-STRETCH), [4, 4.5) k5 (r2; [4.5, 5] its
+  // raw sub-interval and r3's [5, 6] one raw segment), the rest raw; part 1: [0, 2] k8,
+  // [2, 4] k2 (one segment), [4, 4.5) k6. The chain end at 0 (the home's WEDGE) a raw site;
+  // the one at 12 (CONTENT beside raw) none. Bent at x = 4: that convex node raw beside a
+  // served piece, owned on its two sides by two owners: a raw site and one boundary wedge.
+  // A raw owner's pieces are raw; a part outside the table and a class naming a record
+  // outside the flags are refused.
+  const HandOver h = CellsHandOver();
+  const ServedEnergies served = DeviceRouteServed();
+  const CellClassTable table =
+      CellClassTableOf(h, CellsStations(h), CellsPlan(), served, 2);
+  const std::vector<std::int64_t> owner_row = {1, 2, 3};
+  std::vector<std::uint8_t> flags;
+  for (const ServedRecord &r : served.records)
+  {
+    flags.push_back(RecordServed(r.record) ? 1 : 0);
+  }
+  const Point3 o{0.0, 0.0, 0.0};
+  const auto x = [](double a) { return Point3{a, 0.0, 0.0}; };
+  const std::array<std::vector<DeviceSegment>, 2> straight = {{{{17, o, x(2)},
+                                                                {10, x(2), x(1)},
+                                                                {19, x(3), x(1)},
+                                                                {15, x(4), x(0.5)},
+                                                                {19, x(4.5), x(1.5)},
+                                                                {19, x(6), x(2)},
+                                                                {19, x(8), x(2)},
+                                                                {19, x(10), x(2)},
+                                                                {9, o, o}},
+                                                               {{18, o, x(2)},
+                                                                {12, x(2), x(2)},
+                                                                {16, x(4), x(0.5)},
+                                                                {19, x(4.5), x(1.5)},
+                                                                {19, x(6), x(2)},
+                                                                {19, x(8), x(2)},
+                                                                {19, x(10), x(2)},
+                                                                {9, o, o}}}};
+  const std::array<std::vector<int>, 2> slots = {{{10, 15, 17}, {12, 16, 18}}};
+  const std::array<std::vector<std::int64_t>, 2> records = {{{0, 5, 7}, {2, 6, 8}}};
+  for (const bool bent : {false, true})
+  {
+    const auto in = DeviceRouteRoot(bent);
+    const auto geometry = BroadcastOwnerGeometry(MPI_COMM_SELF, &in, 1.0);
+    const CellClassifier classify(geometry, table, h, owner_row, 1.0);
+    const DevicePieces pieces =
+        DevicePiecesOf(geometry, table, h, owner_row, classify, 1.0);
+    CHECK(pieces.sites.size() == (bent ? 3u : 2u));
+    CHECK((pieces.radius == 0.5 && pieces.tie_tolerance == 1e-9));
+    for (std::size_t f = 0; f < 2; f++)
+    {
+      INFO("bent " << bent << " part " << f);
+      const DeviceCells cells = DeviceCellsAt(pieces, classify, table, flags, f);
+      CHECK(cells.slots == slots[f]);
+      CHECK(cells.record == records[f]);
+      CHECK((cells.radius == 0.5 && cells.tie_tolerance == 1e-9));
+      if (!bent)
+      {
+        CHECK(SegmentsOf(cells) == straight[f]);
+        CHECK(cells.boundary_wedges == 0);
+        continue;
+      }
+      const auto got = SegmentsOf(cells);
+      REQUIRE(got.size() == straight[f].size() + 1);
+      CHECK(got.back() == DeviceSegment{9, x(4), o});
+      CHECK(got[got.size() - 2] == DeviceSegment{9, o, o});
+      CHECK(cells.boundary_wedges == 1);
+    }
+    if (bent)
+    {
+      continue;
+    }
+    // Row 2's owner relabelled PARTITION (P4's raw cause): its pieces raw, k5 gone.
+    auto raw_geometry = geometry;
+    for (std::size_t c = 0; c < raw_geometry.row.size(); c++)
+    {
+      raw_geometry.raw[c] = (raw_geometry.row[c] == 2) ? kRawPartition : 0;
+    }
+    const CellClassifier raw_classify(raw_geometry, table, h, owner_row, 1.0);
+    const DevicePieces raw_pieces =
+        DevicePiecesOf(raw_geometry, table, h, owner_row, raw_classify, 1.0);
+    const DeviceCells raw_cells = DeviceCellsAt(raw_pieces, raw_classify, table, flags, 0);
+    CHECK(raw_cells.slots == std::vector<int>{10, 17});
+    CHECK(std::get<0>(SegmentsOf(raw_cells)[3]) == 19);
+    CHECK_THROWS_AS(DeviceCellsAt(pieces, classify, table, flags, 2),
+                    std::invalid_argument);
+    const std::vector<std::uint8_t> short_flags(3, 1);
+    CHECK_THROWS_AS(DeviceCellsAt(pieces, classify, table, short_flags, 0),
+                    std::logic_error);
+  }
+}
+
+TEST_CASE("IdentificationV2 serving THE DEVICE CELLS' ENERGIES: the hand route's cells by "
+          "closed form, the whole mesh as the field's energy, at every rank count",
+          "[identificationv2][Serial][Parallel]")
+{
+  // W5b on tetrahedra of [-1, 6] x [-0.75, 0.75]^2 (edge 0.25 = R / 2): phi = y (order 3),
+  // eps = 2, to_joule 3: a served record's cell energy is 3 pi R^2 L (L its pieces'
+  // length: k7 2, k0 1, k5 0.5 at part 0; k8 2, k2 2, k6 0.5 at part 1) within 1e-3 at
+  // level 3 (ERRATA E1's bar); its numbers are the rule's own (PartitionCellEnergies of the
+  // same cells: level 3 times 3, the bar |level 3 - level 2| times 3) bit for bit;
+  // cell_device_d only where D-READ (k0, k2); the same at every rank count (1e-12);
+  // ConsistentTotalOf takes them. Every piece in one served slot with R = 100: the cell is
+  // the mesh, its energy 1/2 phi^T K phi of the solver's form (order 2, phi = x^2 + y z)
+  // times 3 (1e-11).
+  const MPI_Comm world = Mpi::World();
+  const bool root = Mpi::Root(world);
+  const HandOver h = CellsHandOver();
+  const ServedEnergies served = DeviceRouteServed();
+  CellClassTable table = root
+                             ? CellClassTableOf(h, CellsStations(h), CellsPlan(), served, 2)
+                             : CellClassTable{};
+  BroadcastCellClassTable(world, table);
+  const auto in = DeviceRouteRoot(false);
+  const auto geometry = BroadcastOwnerGeometry(world, root ? &in : nullptr, 1.0);
+  const std::vector<std::int64_t> owner_row = {1, 2, 3};
+  const CellClassifier classify(geometry, table, h, owner_row, 1.0);
+  const DevicePieces pieces = DevicePiecesOf(geometry, table, h, owner_row, classify, 1.0);
+  std::vector<ServedRecord> all = served.records;
+  all[0].cell_word = all[2].cell_word = kCellReadWord, all[5].cell_word = "D-ABSENT";
+  const std::vector<ServedRecord> mine = root ? all : std::vector<ServedRecord>{};
+  const auto flags = RecordsServedOf(world, mine);
+  CHECK(flags.size() == all.size());
+  auto serial =
+      mfem::Mesh::MakeCartesian3D(28, 6, 6, mfem::Element::TETRAHEDRON, 7.0, 1.5, 1.5);
+  serial.Transform([](const mfem::Vector &p, mfem::Vector &q)
+                   { q = p, q(0) -= 1.0, q(1) -= 0.75, q(2) -= 0.75; });
+  const cutcell::Permittivity eps2 = [](int, mfem::DenseMatrix &e)
+  {
+    e = 0.0;
+    for (int i = 0; i < e.Height(); i++)
+    {
+      e(i, i) = 2.0;
+    }
+  };
+  // The cells' energies of part f on comm (phi = y in order 3: the rule's order 4, as the
+  // cut-cell rule's closed forms) and the rule's own numbers.
+  const auto device = [&](MPI_Comm comm, std::vector<ServedRecord> recs,
+                          const DeviceCells &c, std::size_t f,
+                          std::vector<std::array<double, 2>> &rule)
+  {
+    mfem::ParMesh mesh(comm, serial);
+    mfem::H1_FECollection fec(3, 3);
+    mfem::ParFiniteElementSpace fespace(&mesh, &fec);
+    mfem::ParGridFunction phi(&fespace);
+    mfem::FunctionCoefficient y([](const mfem::Vector &p) { return p(1); });
+    phi.ProjectCoefficient(y);
+    const auto q = cutcell::PotentialDensity(phi);
+    rule = cutcell::PartitionCellEnergies(fespace, q, eps2, c.segments, c.radius,
+                                          c.tie_tolerance, c.slots);
+    DeviceCellEnergies(fespace, q, eps2, c, 3.0, f, recs);
+    return recs;
+  };
+  const double pi = std::numbers::pi, R = 0.5;
+  const std::array<std::map<std::int64_t, double>, 2> length = {
+      {{{7, 2.0}, {0, 1.0}, {5, 0.5}}, {{8, 2.0}, {2, 2.0}, {6, 0.5}}}};
+  for (std::size_t f = 0; f < 2; f++)
+  {
+    const DeviceCells cells = DeviceCellsAt(pieces, classify, table, flags, f);
+    std::vector<std::array<double, 2>> rule, rule_self;
+    const auto w = device(world, mine, cells, f, rule);
+    const auto s = device(MPI_COMM_SELF, all, cells, f, rule_self);
+    if (!root)
+    {
+      CHECK(w.empty());
+      continue;
+    }
+    REQUIRE((w.size() == all.size() && rule.size() == cells.slots.size()));
+    for (const auto &[k, L] : length[f])
+    {
+      INFO("part " << f << " record " << k);
+      const identv2::OwnerRecord &o = w[static_cast<std::size_t>(k)].record;
+      double l2 = 0.0, l3 = 0.0;
+      for (std::size_t i = 0; i < cells.slots.size(); i++)
+      {
+        if (cells.record[i] == k)
+        {
+          l2 += rule[i][0], l3 += rule[i][1];
+        }
+      }
+      const double exact = 3.0 * pi * R * R * L;
+      fmt::print("W5b device cell part {} record {}: {:.12e} J (closed form {:.12e}), bar "
+                 "{:.3e}\n",
+                 f, k, o.cell_device, exact, o.cell_bar);
+      CHECK(std::abs(o.cell_device / exact - 1.0) <= 1e-3);
+      CHECK((o.cell_device == 3.0 * l3 && o.cell_bar == 3.0 * std::abs(l3 - l2)));
+      CHECK(std::abs(o.cell_device / s[static_cast<std::size_t>(k)].record.cell_device -
+                     1.0) <= 1e-12);
+      CHECK(o.cell_device_d == ((k == 0 || k == 2) ? o.cell_device : 0.0));
+    }
+    CHECK((w[3].record.cell_device == 0.0 && w[4].record.cell_device == 0.0));
+    if (f == 0)
+    {
+      std::vector<ServedRecord> d = w;
+      const double d0 = d[0].record.cell_device;
+      d[0].record.cell_stored = 0.25 * d0;
+      V2Totals totals;
+      ConsistentTotalOf(0, d, 1.0, totals);
+      CHECK(std::abs(totals.consistent_total - (1.0 - 0.75 * d0)) <= 1e-15);
+      const double every = d0 + d[5].record.cell_device + d[7].record.cell_device;
+      CHECK(std::abs(totals.covered_share / (d0 / every) - 1.0) <= 1e-15);
+    }
+  }
+  // The whole mesh in one served slot of k7 (R = 100): 3 x 1/2 phi^T K phi.
+  DeviceCells whole = DeviceCellsAt(pieces, classify, table, flags, 0);
+  for (cutcell::Segment &seg : whole.segments)
+  {
+    seg.slot = 17;
+  }
+  whole.slots = {17}, whole.record = {7}, whole.radius = 100.0;
+  mfem::ParMesh mesh(world, serial);
+  mfem::H1_FECollection fec(2, 3);
+  mfem::ParFiniteElementSpace fespace(&mesh, &fec);
+  mfem::ParGridFunction phi(&fespace), Kphi(&fespace);
+  mfem::FunctionCoefficient g([](const mfem::Vector &p)
+                              { return p(0) * p(0) + p(1) * p(2); });
+  phi.ProjectCoefficient(g);
+  mfem::ConstantCoefficient two(2.0);
+  mfem::ParBilinearForm a(&fespace);
+  a.AddDomainIntegrator(new mfem::DiffusionIntegrator(two));
+  a.Assemble();
+  a.Finalize();
+  a.Mult(phi, Kphi);
+  double energy = phi * Kphi;  // this rank's elements' sum
+  Mpi::GlobalSum(1, &energy, world);
+  std::vector<ServedRecord> recs = mine;
+  DeviceCellEnergies(fespace, cutcell::PotentialDensity(phi), eps2, whole, 3.0, 0, recs);
+  if (root)
+  {
+    const double E = 1.5 * energy;
+    fmt::print("W5b the whole mesh as one cell: {:.15e} J, 1/2 phi^T K phi {:.15e} J\n",
+               recs[7].record.cell_device, E);
+    CHECK(std::abs(recs[7].record.cell_device / E - 1.0) <= 1e-11);
+  }
+  CHECK_THROWS_AS(DeviceCellEnergies(fespace, cutcell::PotentialDensity(phi), eps2, whole,
+                                     0.0, 0, recs),
+                  std::invalid_argument);
+  CHECK_THROWS_AS(DeviceCellEnergies(fespace, cutcell::PotentialDensity(phi), eps2, whole,
+                                     3.0, 1, recs),
+                  std::runtime_error);
 }
