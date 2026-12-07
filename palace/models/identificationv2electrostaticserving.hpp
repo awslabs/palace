@@ -53,7 +53,8 @@ struct SourceRawEnergies
 // lie OUTSIDE the element on its plane: owner cells' signed parts have samples there (P4's
 // decomposition, exact for the element's polynomial extended), so the element's own field
 // is read at the reference point wherever it falls. std::runtime_error naming `interface`:
-// the map does not converge, or x lies off be's plane by more than 1e-10 of its scale.
+// the map does not converge, or x lies off be's plane by more than 1e-10 of its scale
+// plus 64 ulps of x.
 double InterfaceDensityAt(mfem::Coefficient &coefficient, mfem::ParMesh &mesh,
                           int interface, int be, const Point3 &x);
 
