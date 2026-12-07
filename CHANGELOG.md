@@ -989,6 +989,22 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     end-to-end case): a sample is a point of its element's plane within 1e-10 of the
     element's scale plus 64 ulps of its coordinates; the bar without the ulps stopped a run
     on a sliver far from the origin of a nondimensional mesh. Switch-off outputs unchanged.
+  - IDENTIFICATION v2, THE WIRING, a served record without a target region (lane
+    idv2-wire, the end-to-end case): one predicate for the totals U_T and the per-entry
+    rows: a served record whose net thin energy and net area over a Type's unboxed entries
+    are both exactly 0 (signed copies of one region cancelling) enters neither; before, the
+    rows stopped on it while U_T silently gained its served energy. Switch-off outputs
+    unchanged.
+  - IDENTIFICATION v2, THE WIRING, the energy-consistent total's guard (lane idv2-wire,
+    ruling WR-R17 (3)): a served record read with its cell form (D-READ) whose device cells
+    were not evaluated adds nothing to E_cons and is counted under D-NOT-EVALUATED (the
+    total then reads ECONS-PARTIAL); before, its stored cell energy was added against a
+    device energy of 0 that had not been formed. Switch-off outputs unchanged.
+  - IDENTIFICATION v2, THE WIRING, the guard counts pieces only (lane idv2-wire, the
+    end-to-end case): a D-READ record with neither a device cell nor a stored cell energy
+    (every station of its run left out: raw as a whole by its run's word) holds no piece
+    and is not counted under D-NOT-EVALUATED; the twins' all-clipped runs had made the
+    rows read ECONS-PARTIAL with nothing missing. Switch-off outputs unchanged.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the

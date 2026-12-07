@@ -29,6 +29,10 @@ namespace
 // The cause a served record without a judged cell form (an empty cell word) is counted by.
 constexpr const char *kCellNotJudgedWord = "D-NOT-JUDGED";
 
+// The cause a D-READ record whose device cells were not evaluated is counted by (one a
+// record: none of its pieces holds a device energy; WR-R17 (3)).
+constexpr const char *kCellNotEvaluatedWord = "D-NOT-EVALUATED";
+
 // The words of the labels below 0 (contract 4): P4's (OUTSIDE has none) and the serving's
 // classes (servingcells.hpp).
 constexpr std::array<std::pair<std::int32_t, const char *>, 15> kLabelWords = {
@@ -87,6 +91,21 @@ std::vector<std::int32_t> LabelsOf(const owners::CellLedger &ledger,
   std::sort(out.begin(), out.end());
   out.erase(std::unique(out.begin(), out.end()), out.end());
   return out;
+}
+
+// ONE PREDICATE FOR THE TOTALS AND THE ROWS (D6): a label holds a target region at a Type
+// unless its net thin energy and its net area over the Type's slots are both exactly 0
+// (P4's signed copies of one region cancelling in one class): a served record that holds
+// none enters neither U_T nor the rows.
+bool HoldsTargetRegion(const owners::CellLedger &ledger,
+                       std::span<const std::int32_t> slots, std::int32_t label)
+{
+  std::vector<double> energy, area;
+  for (const std::int32_t s : slots)
+  {
+    energy.push_back(ledger.Energy(s, label, 0)), area.push_back(ledger.Area(s, label));
+  }
+  return owners::ExactSum(energy) != 0.0 || owners::ExactSum(area) != 0.0;
 }
 
 // THE ROWS' SHARING OF ONE UNIT (W4d): `amount` over a Type's entries by `weights` (their
@@ -259,8 +278,11 @@ V2Totals V2TotalsOf(std::size_t f, const owners::CellLedger &ledger,
         o.thin[T] = theta;
         if (RecordServed(o))  // THE REPLACEMENT FORM (WR-R2 Q4 (A))
         {
-          corrected.push_back(-theta), corrected.push_back(o.served[T]);
-          by[static_cast<std::size_t>(o.by)].push_back(theta);
+          if (HoldsTargetRegion(ledger, slots[T], label))  // else none of it (D6)
+          {
+            corrected.push_back(-theta), corrected.push_back(o.served[T]);
+            by[static_cast<std::size_t>(o.by)].push_back(theta);
+          }
           continue;
         }
       }
@@ -315,6 +337,14 @@ void ConsistentTotalOf(std::size_t f, std::span<const ServedRecord> records, dou
       TotalsDefect(fmt::format("owner {} run {}: a read cell form with pieces without D "
                                "or two device energies",
                                o.owner, s.run));
+    }
+    if (!s.cell_device_evaluated)  // a zero never stands for an E_dev not formed
+    {
+      if (o.cell_stored != 0.0)  // else no piece: every station left out, raw by its run
+      {
+        totals.pieces_without_d[kCellNotEvaluatedWord] += 1;
+      }
+      continue;
     }
     consistent.push_back(-o.cell_device_d), consistent.push_back(o.cell_stored);
     with_d.push_back(o.cell_device_d);
@@ -495,7 +525,8 @@ V2Rows V2RowsOf(std::size_t f, const owners::CellLedger &ledger,
       {
         TotalsDefect(fmt::format("the label {} is not a record at part {}", label, f));
       }
-      if (label >= 0 && RecordServed(records[k].record))  // raw labels stay in U_e^raw
+      if (label >= 0 && RecordServed(records[k].record) &&  // raw labels stay in U_e^raw
+          HoldsTargetRegion(ledger, slots[T], label))       // as in V2TotalsOf (D6)
       {
         ShareRecord(label, T, ledger, slots[T], records[k], terms, rows, abs_sum);
       }
