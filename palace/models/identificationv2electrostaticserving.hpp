@@ -97,7 +97,7 @@ V2Coverage V2CoverageOf(const V2Totals &totals, std::size_t type,
 
 // THE ROWS OF ONE SOURCE ON THE NEW ROUTE (W6b; rulings WR-R2 Q1 (A), WR-R12), one per
 // interface Palace measured, in its order: p_raw and q_raw as today's rows; an interface
-// outside the target entries NOT-TARGET as today; a target entry: identification_v2 set
+// outside the target entries NOT-TARGET as today; a target entry: version4_route set
 // (the information sentence; its resolution stays NOT-EVALUATED, so its summary reads
 // DO-NOT-USE: WR-R12 QB), econs_partial where the part has served pieces without D; a
 // boxed entry is not evaluated (p_corrected NaN, its reason says so); else p_corrected =
@@ -125,7 +125,7 @@ std::string V2CoverageLine(int source, std::size_t type, const V2Totals &totals,
 // one potential a source in volts (V[k] on the H1 space times volt), ServeSolvedRun; on the
 // root the lines (per source its totals, its ledgers', its rows' and per Type THE COVERAGE
 // LINE; once, the words of the route), the rows (V2ParticipationRows) and palace.json's
-// SurfaceResponse.IdentificationV2. `raw`: one a source in V's order (std::logic_error
+// SurfaceResponse.V2Serving. `raw`: one a source in V's order (std::logic_error
 // otherwise). Collective; the results on the root (empty elsewhere).
 struct ElectrostaticServing
 {

@@ -136,7 +136,7 @@ TEST_CASE("IdentificationV2 serving THE ROWS OF A SOURCE on the new route: both 
   CHECK(rows[0].q_corrected == 1.0 / ((0.5 / 8.0) * 1.0e-3));
   CHECK(rows[0].coverage == "LOW");
   CHECK(rows[0].uncovered_share == 0.06 / 2.0);
-  CHECK(rows[0].identification_v2);
+  CHECK(rows[0].version4_route);
   CHECK(rows[0].econs_partial);
   CHECK_FALSE(rows[0].ma_library_unconverged);
   // MA 2: served beyond its bar on this entry; nothing raw: OK.
@@ -151,7 +151,7 @@ TEST_CASE("IdentificationV2 serving THE ROWS OF A SOURCE on the new route: both 
   CHECK(rows[2].reason.find("boxed") != std::string::npos);
   CHECK(rows[2].coverage == "NOT-MEASURED");
   CHECK(rows[3].coverage == "NOT-TARGET");
-  CHECK_FALSE(rows[3].identification_v2);
+  CHECK_FALSE(rows[3].version4_route);
   CHECK(std::isnan(rows[3].p_corrected_raw_total));
   // The words (the table's own functions): DO-NOT-USE with the information sentence.
   const auto verdict = BuiltInParticipationVerdictBars();
@@ -229,7 +229,11 @@ TEST_CASE_METHOD(test::PerRankTempDir,
     CAPTURE(v2);
     const auto path = temp_dir / (v2 ? "v2.csv" : "today.csv");
     SurfaceParticipationTable table(path.string(), "Electrostatic", 2,
-                                    BuiltInParticipationVerdictBars(), v2);
+                                    BuiltInParticipationVerdictBars());
+    if (v2)
+    {
+      table.UseRawTotalColumn();  // as the run that takes the route calls it
+    }
     for (const auto &row : rows)
     {
       table.AddRow(row);

@@ -233,7 +233,7 @@ V2ParticipationRows(const SourceRawEnergies &raw, const std::map<int, std::strin
     }
     const std::size_t e = entry->second;
     const V2Row &v2 = part.rows.rows[e];
-    row.identification_v2 = true;
+    row.version4_route = true;
     row.econs_partial = partial;
     if (entries[e].boxed)
     {

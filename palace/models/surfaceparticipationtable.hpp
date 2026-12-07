@@ -289,7 +289,7 @@ struct SurfaceParticipationRow
   // p_corrected_raw_total of a table of that route; p_corrected is U / E_cons there) and
   // the three words above (their row flags and information).
   double p_corrected_raw_total = std::numeric_limits<double>::quiet_NaN();
-  bool identification_v2 = false, ma_library_unconverged = false, econs_partial = false;
+  bool version4_route = false, ma_library_unconverged = false, econs_partial = false;
   // Not columns: the Maxwell gates of the row's fixed-trace estimate (flags and summary).
   ParticipationMaxwellGates gates;
   std::vector<ParticipationHistoryEntry> history;
@@ -452,6 +452,9 @@ public:
                             ParticipationVerdictBars bars, bool raw_total_column = false);
   const std::string &Problem() const { return problem; }
   const ParticipationVerdictBars &Bars() const { return bars; }
+  // The table of identification v2's route (lane idv2-wire, W6b): called by the run that
+  // takes the route, before any row: the table again with raw_total_column.
+  void UseRawTotalColumn();
   // A row of the level being solved (root; iteration, unknowns and the join are set by
   // FinishLevel).
   void AddRow(SurfaceParticipationRow row) { current.push_back(std::move(row)); }

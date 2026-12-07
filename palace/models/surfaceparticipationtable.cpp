@@ -796,7 +796,7 @@ std::string ParticipationInformation(const SurfaceParticipationRow &row)
     return std::string();
   }
   std::vector<std::string> parts;
-  if (row.identification_v2)
+  if (row.version4_route)
   {
     parts.push_back(kParticipationV2ResolutionNotEvaluated);
   }
@@ -1055,6 +1055,15 @@ SurfaceParticipationTable::SurfaceParticipationTable(std::string path, std::stri
   table.insert(Column::Text("flags", "flags"));
   table.insert(Column::Text("information", "information"));
   table.insert(Column::Text("reason", "reason"));
+}
+
+void SurfaceParticipationTable::UseRawTotalColumn()
+{
+  MFEM_VERIFY(!started && current.empty(),
+              "The surface-participation table takes its column over the raw total before "
+              "its first row!");
+  const std::string path(file.get_csv_filepath());
+  *this = SurfaceParticipationTable(path, problem, order, bars, true);
 }
 
 void SurfaceParticipationTable::FinishLevel(int iteration, long long int unknowns,

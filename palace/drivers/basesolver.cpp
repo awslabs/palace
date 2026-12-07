@@ -17,7 +17,6 @@
 #include "fem/mesh.hpp"
 #include "linalg/ksp.hpp"
 #include "models/domainpostoperator.hpp"
-#include "models/identificationv2.hpp"
 #include "models/materialoperator.hpp"
 #include "models/portexcitations.hpp"
 #include "models/postoperator.hpp"
@@ -383,29 +382,22 @@ std::string ConductorConsistencyBanner(const json &statistics)
 std::unique_ptr<SurfaceParticipationTable>
 NewSurfaceParticipationTable(const IoData &iodata, const fs::path &dir)
 {
-  auto Table = [&](const auto &request, bool raw_total_column)
+  auto Table = [&](const auto &request)
   {
     return std::make_unique<SurfaceParticipationTable>(
         (dir / kSurfaceParticipationFile).string(),
         ParticipationProblemName(iodata.problem.type), iodata.solver.order,
-        ParticipationVerdictBarsFor(request.resolution.bars_file), raw_total_column);
+        ParticipationVerdictBarsFor(request.resolution.bars_file));
   };
   const auto &electrostatic = iodata.solver.electrostatic.response_correction;
   const auto &maxwell = iodata.solver.surface_response_correction;
   switch (iodata.problem.type)
   {
     case ProblemType::ELECTROSTATIC:
-      // Identification v2's route (lane idv2-wire, W6b): its column over the raw total on a
-      // full run's table (a PreflightOnly run's table keeps its columns).
-      return electrostatic
-                 ? Table(*electrostatic, !electrostatic->preflight_only &&
-                                             identv2::SwitchOn(*electrostatic) &&
-                                             identv2::RouteLibrary(*electrostatic) ==
-                                                 identv2::LibraryRoute::kVersion4)
-                 : nullptr;
+      return electrostatic ? Table(*electrostatic) : nullptr;
     case ProblemType::EIGENMODE:
     case ProblemType::DRIVEN:
-      return maxwell ? Table(*maxwell, false) : nullptr;
+      return maxwell ? Table(*maxwell) : nullptr;
     default:
       return nullptr;
   }

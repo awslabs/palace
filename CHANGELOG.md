@@ -893,7 +893,7 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     the coverage word from the near-edge energy and its raw part, every row DO-NOT-USE
     until the new route's resolution census exists), the run prints per source the totals,
     the ledgers' and the rows' lines and per Type the coverage line, palace.json gets
-    SurfaceResponse.IdentificationV2, and PatchEnergy writes surface-response-owners.csv.
+    SurfaceResponse.V2Serving, and PatchEnergy writes surface-response-owners.csv.
     An eigenmode or driven full run and one with adaptive rounds stop by name after the
     lookup; a PreflightOnly run's census record is reworded. Switch-off outputs unchanged.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note

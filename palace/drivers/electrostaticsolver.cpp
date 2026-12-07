@@ -1245,12 +1245,16 @@ ElectrostaticSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
     {
       // IDENTIFICATION v2's ROUTE (lane idv2-wire, W6b; ruling WR-R14 (1)): the raw form at
       // construction: the operator's record saved (its coverage partition has no cell: the
-      // new route's coverage is SurfaceResponse.IdentificationV2), the solve without it,
+      // new route's coverage is SurfaceResponse.V2Serving), the solve without it,
       // the held route served once after the source loop.
       v2_route = response_correction->GetServingRoute();
       v2_owner_file = patch_energy_response;
+      if (surface_participation)
+      {
+        surface_participation->UseRawTotalColumn();  // WR-R2 Q1 (A): that route's table
+      }
       response_correction->GetCoverageRunRecord().no_cells_reason =
-          "identification v2: the new route's coverage is SurfaceResponse.IdentificationV2";
+          "identification v2: the new route's coverage is SurfaceResponse.V2Serving";
       SaveMetadata(*response_correction);
       response_correction.reset();
       postprocess_response = self_consistent_response = patch_energy_response = false;
@@ -2907,7 +2911,7 @@ ElectrostaticSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
   }
 
   // IDENTIFICATION v2's SERVING AFTER THE SOLVE (lane idv2-wire, W6b): every source at
-  // once; its rows into the table, palace.json's SurfaceResponse.IdentificationV2 and,
+  // once; its rows into the table, palace.json's SurfaceResponse.V2Serving and,
   // under PatchEnergy, the per-owner file surface-response-owners.csv.
   if (v2_route)
   {
@@ -2927,7 +2931,7 @@ ElectrostaticSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
     {
       surface_participation->AddRow(row);
     }
-    SaveSurfaceResponseMetadata("IdentificationV2", served.metadata);
+    SaveSurfaceResponseMetadata("V2Serving", served.metadata);
     if (root && v2_owner_file)
     {
       identv2::WriteServedOwnersTable((post_dir / "surface-response-owners.csv").string(),
