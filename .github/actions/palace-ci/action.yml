@@ -100,10 +100,9 @@ runs:
           CUDA_ARGS=""
         fi
 
-        # GCC 15.3, which Spack builds in the group `compilers`, compiles the gcc toolchain and the
-        # Fortran of the llvm one, rather than the GCC of the runner, which depends on its OS: GCC
-        # 15.1 and 15.2 miscompile complex arithmetic for x86 targets with FMA
-        # (https://gcc.gnu.org/PR124802).
+        # GCC 15.3, which Spack builds, compiles the gcc toolchain and the Fortran of the llvm one,
+        # rather than the GCC of the runner, which depends on its OS: GCC 15.1 and 15.2 miscompile
+        # complex arithmetic for x86 targets with FMA (https://gcc.gnu.org/PR124802).
         GCC_SPEC="gcc@15.3"
         if [[ "${{ inputs.toolchain }}" == "intel-oneapi" ]]; then
           MATH_LIBS="${{ inputs.math-libs || 'intel-oneapi-mkl' }}"
@@ -120,31 +119,16 @@ runs:
           FORTRAN_COMPILER="${GCC_SPEC}"
         fi
         PALACE_SPEC="local.palace@develop+libxsmm+superlu-dist+mumps+sundials+strumpack+slepc+arpack${{ inputs.variant }} ${CUDA_ARGS}"
-        if [[ "${{ inputs.toolchain }}" == "intel-oneapi" ]]; then
-          SPECS="    - ${PALACE_SPEC}"
-        else
-          # A requirement of gcc@15.3 for C and C++ would apply to the gcc of the group too: Palace
-          # asks for it, and its dependencies follow. The GCC of the runner, or LLVM, builds the
-          # group, for the CPU of the runner rather than the generic target of the containers:
-          # they push to the same build cache without path padding, and their binaries could not
-          # be relocated into the padded install tree here.
-          if [[ "${{ inputs.toolchain }}" == "gcc" ]]; then
-            PALACE_SPEC="${PALACE_SPEC} %${GCC_SPEC}"
-          fi
-          SPECS="    - group: compilers
-              explicit: false
-              specs:
-              - ${GCC_SPEC}
-            - group: palace
-              needs: [compilers]
-              specs:
-              - ${PALACE_SPEC}"
+        if [[ "${{ inputs.toolchain }}" == "gcc" ]]; then
+          # Palace asks for GCC 15.3, and its dependencies follow. A requirement of gcc@15.3 for
+          # C and C++ would apply to the compilers of GCC 15.3 itself.
+          PALACE_SPEC="${PALACE_SPEC} %${GCC_SPEC}"
         fi
 
         cat << EOF > spack.yaml
         spack:
           specs:
-        ${SPECS}
+            - ${PALACE_SPEC}
           view: false
           config:
             install_tree:
@@ -206,6 +190,18 @@ runs:
         INTELEOF
         fi
 
+        # CMake checks for these packages that Fortran objects link into a C++ executable. The
+        # Clang of Ubuntu links position-independent executables, for which the GCC of Ubuntu
+        # compiles by default, unlike the GCC that Spack builds.
+        if [[ "${{ inputs.toolchain }}" == "llvm" ]]; then
+          cat << LLVMEOF >> spack.yaml
+            superlu-dist:
+              require: fflags=-fPIC
+            strumpack:
+              require: fflags=-fPIC
+        LLVMEOF
+        fi
+
         if [[ "${{ inputs.use-develop-deps }}" == "true" ]]; then
           cat << DEVEOF >> spack.yaml
             hypre:
@@ -251,6 +247,40 @@ runs:
                 secret_variable: GITHUB_TOKEN
         EOF
 
+        # GCC has an environment of its own, with the same store: Spack offers the compilers of its
+        # store to the environment of Palace. A group of that environment, as in the containers,
+        # would leave Palace out of the default group, the only one that --test root applies to.
+        # The toolchain builds GCC, since its requirements apply to the compilers of GCC too.
+        if [[ "${{ inputs.toolchain }}" != "intel-oneapi" ]]; then
+          mkdir -p compilers
+          cat << EOF > compilers/spack.yaml
+        spack:
+          specs:
+            - ${GCC_SPEC}
+          view: false
+          config:
+            install_tree:
+              root: ${HOME}/opt/spack
+              padded_length: 256
+          concretizer:
+            reuse: false
+            unify: true
+          packages:
+            c:
+              require: [${C_CXX_COMPILER}]
+            cxx:
+              require: [${C_CXX_COMPILER}]
+          mirrors:
+            local-buildcache:
+              binary: true
+              url: oci://ghcr.io/awslabs/${PALACE_BUILD_CACHE_NAME}
+              signed: false
+              access_pair:
+                id_variable: GITHUB_USER
+                secret_variable: GITHUB_TOKEN
+        EOF
+        fi
+
     - name: Configure Compilers
       shell: bash
       run: |
@@ -289,6 +319,45 @@ runs:
         spack -e . bootstrap now
         end_timer "Bootstrap"
 
+    # Spack looks in its source cache before downloading and checks the sha256,
+    # but every runner starts with an empty one. Keep the URL patches across runs
+    # so building a dependency from source does not need GitHub to serve them.
+    # Files are named by their sha256; patches have no extension, while source
+    # archives always do (.tar.gz, .zip, ...), so they are left out.
+    - name: Restore Spack patches
+      id: spack-patches
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          spack/var/spack/cache/_source-cache/archive/*/*
+          !spack/var/spack/cache/_source-cache/archive/*/*.*
+        # No entry has this exact key, so this restores the most recent one.
+        key: spack-patches
+        restore-keys: spack-patches-
+
+    # Install GCC before the environment of Palace is concretized, and push it.
+    - name: Build Compilers
+      if: inputs.toolchain != 'intel-oneapi'
+      shell: bash
+      run: |
+        source /tmp/timing_functions.sh
+        start_timer
+        spack -e compilers compiler find
+        spack -e compilers concretize
+        # Retry to ride out transient source-fetch failures, as for the dependencies.
+        for attempt in 1 2 3; do
+          if spack -e compilers install --only-concrete --no-check-signature --show-log-on-error -j $(nproc); then
+            break
+          elif [ "$attempt" -eq 3 ]; then
+            exit 1
+          fi
+          sleep $((120 * attempt))
+        done
+        if [[ "${PALACE_BUILD_CACHE_WRITE:-false}" == "true" ]]; then
+          spack -e compilers buildcache push --allow-missing --with-build-dependencies --unsigned local-buildcache || true
+        fi
+        end_timer "Build Compilers"
+
     - name: Concretize
       shell: bash
       env:
@@ -307,45 +376,6 @@ runs:
       if: inputs.use-develop-deps != 'true' && inputs.spack-packages-commit != ''
       shell: bash
       run: ./scripts/check-spack-versions spack.lock
-
-    # Spack looks in its source cache before downloading and checks the sha256,
-    # but every runner starts with an empty one. Keep the URL patches across runs
-    # so building a dependency from source does not need GitHub to serve them.
-    # Files are named by their sha256; patches have no extension, while source
-    # archives always do (.tar.gz, .zip, ...), so they are left out.
-    - name: Restore Spack patches
-      id: spack-patches
-      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      with:
-        path: |
-          spack/var/spack/cache/_source-cache/archive/*/*
-          !spack/var/spack/cache/_source-cache/archive/*/*.*
-        # No entry has this exact key, so this restores the most recent one.
-        key: spack-patches
-        restore-keys: spack-patches-
-
-    # Install the compilers first, without --test: --test root runs the tests of the packages
-    # with the names of the roots of the environment, gcc among them. `buildcache push --only
-    # dependencies` skips the roots (awslabs/palace#731), so push them here.
-    - name: Build Compilers
-      if: inputs.toolchain != 'intel-oneapi'
-      shell: bash
-      run: |
-        source /tmp/timing_functions.sh
-        start_timer
-        # Retry to ride out transient source-fetch failures, as for the dependencies.
-        for attempt in 1 2 3; do
-          if spack -e . install --only-concrete --no-check-signature --show-log-on-error -j $(nproc) gcc@15.3; then
-            break
-          elif [ "$attempt" -eq 3 ]; then
-            exit 1
-          fi
-          sleep $((120 * attempt))
-        done
-        if [[ "${PALACE_BUILD_CACHE_WRITE:-false}" == "true" ]]; then
-          spack -e . buildcache push --allow-missing --unsigned local-buildcache gcc@15.3 || true
-        fi
-        end_timer "Build Compilers"
 
     - name: Build Dependencies
       shell: bash
