@@ -1450,6 +1450,18 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     Every other death, and any refusal after a SIGSEGV, stays the fault `JOIN-FAULT`; every mesh the
     first way makes is unchanged, the recipe version too; a later Gmsh that meshes those cavities
     never reaches the second way. No Palace code or output changes.
+  - THE BUILDERS' BATCH BEFORE THE REBUILD (P10BC-R183; ONE recipe move with the join's second way
+    above: `p10b-recipe-11`, a version-2 build `p10b-recipe-12`): a check sample's entry stores its
+    order record in the builders' own form (`check_sample.order_record`: S2.12's delta, r, b_conv and
+    h_move of Orders 3, 4, 5 at level r) and its third level's pair limits in records/convergence.json,
+    as information (the entry's convergence stays null; the NOT-MADE reason names where the order legs
+    are); the samples step passes a forced check sample whose extra legs cannot run (the third level
+    over the cell cap, an order leg or a count check no node count holds) to the next model of its
+    kind by rank, recorded in samples.json (`check_pass`); build.json carries the rule version the
+    builders ran with (`stamps.rule_version`); the entry records each leg's linear-solver iterations
+    and solves and a flag where they exceed the solves (records/build.json `linear_solver`). A model
+    prepared under `p10b-recipe-9` is refused (RECIPE) and prepared again. No Palace code or output
+    changes.
 
   - THE BUILD LIST'S 20th COLUMN `sample` (P10BC-R102, R104 (1)): one word a leg row of the device-cut
     builder's build list, read by the run harness (a model with a row not `-` keeps its full records

@@ -79,7 +79,7 @@ configuration. This directory holds the Python package `devcut/`:
     P10BC-R7 decides nothing), the inputs the wall reads (refused by name, never defaulted), and the
     page's refusals (an island, a wall component with no sheet contact: NOT-BUILT CONDUCTORS).
   - THE RECIPE OF A 3D MODEL (P10BC-R85, ME-R41, decision 2535; `recipe.py`, version
-    `p10b-recipe-9`; a version-2 build `p10b-recipe-10`): THE DEPTH: every plane a model holds keeps 3 R + the pad beyond it (4.41 R
+    `p10b-recipe-11`; a version-2 build `p10b-recipe-12`): THE DEPTH: every plane a model holds keeps 3 R + the pad beyond it (4.41 R
     at R = 1.9 um, the model's lateral cut; was 10 R + the pad); where the graded sweep refuses
     that depth (its box-face refusal) the model is meshed again at the next rung of the fixed
     ladder `DEPTH_LADDER_R` (3.0 to 10.0 R by 0.5 R), the depth kept and the refused rungs in
@@ -115,6 +115,15 @@ configuration. This directory holds the Python package `devcut/`:
     served at 160 (the rows' prefix) and at 320, both from that leg; INFORMATION, NO BAR; a model
     not sampled, too large, or whose leg did not end DONE carries the cause; the entry stored at
     160 is unchanged. Without `--count-sample` no count check is made (the rebuild passes it).
+    THE VERSION MOVE OF THE BUILDERS' BATCH BEFORE THE REBUILD (P10BC-R183, one move: `p10b-recipe-11`,
+    a version-2 build `p10b-recipe-12`): the join's second way (above); a check sample's
+    records/convergence.json `check_sample.order_record` (S2.12's summed probe of Orders 3, 4, 5 at
+    level r, h_move against Order 4 at r / 2: delta, r, b_conv, h_move; information, no gate: the
+    entry's convergence stays null, the NOT-MADE reason says 'order legs on the check sample only')
+    and `third_level_check[T].pair_limits`; a forced check sample whose extra legs cannot run passes,
+    at the samples step, to the next model of its kind (samples.json `check_pass`); build.json's
+    `stamps.rule_version`; records/build.json `linear_solver` (each leg's TotalIts and TotalSolves,
+    a flag where the iterations exceed the solves).
   - `configure.py` (P10b-2): the Palace configuration of a model's legs (Order 4, MUMPS or STRUMPACK
     by `recipe.LINEAR_SOLVER_3D`, the
     sources as PrescribedPotential, the owned-cell energies by ownership slot at EdgeDistances R)
@@ -153,7 +162,7 @@ configuration. This directory holds the Python package `devcut/`:
     `K_box`: keys/problem3d under `--entry-version 2`); K_cause ONE-COUNT. The gate G-CELL (an owned
     row within R of the box: no array, the surface responses kept); the writer prints the state the
     page's R12 gives (D-READ, D-ABSENT, D-REFUSED <cause>), never a refusal of the entry. Recipe
-    `p10b-recipe-10`; a section `p10a-2.2.0`, the 2D key on straight sections only (a curved one stays
+    `p10b-recipe-12`; a section `p10a-2.2.0`, the 2D key on straight sections only (a curved one stays
     a version-1 entry, `sections2d.build.CELL_ON_CURVED`).
   - `buildlist.py` (P10b-2): the build list for the job driver (one row a leg, the estimate). A
     leg's NODES BY THE NODE TABLE (S-R6 (2), S-R8): its H1 unknowns at Order 4 from its thick
