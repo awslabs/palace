@@ -937,6 +937,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     were not evaluated adds nothing to E_cons and is counted under D-NOT-EVALUATED (the
     total then reads ECONS-PARTIAL); before, its stored cell energy was added against a
     device energy of 0 that had not been formed. Switch-off outputs unchanged.
+  - IDENTIFICATION v2, THE WIRING, the guard counts pieces only (lane idv2-wire, the
+    end-to-end case): a D-READ record with neither a device cell nor a stored cell energy
+    (every station of its run left out: raw as a whole by its run's word) holds no piece
+    and is not counted under D-NOT-EVALUATED; the twins' all-clipped runs had made the
+    rows read ECONS-PARTIAL with nothing missing. Switch-off outputs unchanged.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the

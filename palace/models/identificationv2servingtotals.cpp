@@ -340,7 +340,10 @@ void ConsistentTotalOf(std::size_t f, std::span<const ServedRecord> records, dou
     }
     if (!s.cell_device_evaluated)  // a zero never stands for an E_dev not formed
     {
-      totals.pieces_without_d[kCellNotEvaluatedWord] += 1;
+      if (o.cell_stored != 0.0)  // else no piece: every station left out, raw by its run
+      {
+        totals.pieces_without_d[kCellNotEvaluatedWord] += 1;
+      }
       continue;
     }
     consistent.push_back(-o.cell_device_d), consistent.push_back(o.cell_stored);

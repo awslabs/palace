@@ -65,8 +65,10 @@ V2Totals V2TotalsOf(std::size_t f, const owners::CellLedger &ledger,
 // [cell_device_d - cell_stored] as ONE exact sum (none: E_raw bit for bit); a served record
 // without D keeps its surface value and adds nothing: its pieces_without_d counted under
 // its cell word (empty: D-NOT-JUDGED); a D-READ record whose device cells were not
-// evaluated (ServedRecord::cell_device_evaluated false) adds nothing and is counted once
-// under D-NOT-EVALUATED (WR-R17 (3)); covered_share = SUM cell_device_d / SUM cell_device
+// evaluated (ServedRecord::cell_device_evaluated false) adds nothing and, where its stored
+// cell energy is not 0, is counted once under D-NOT-EVALUATED (WR-R17 (3); a record with
+// neither holds no piece: every station of its run left out, raw by the run's word);
+// covered_share = SUM cell_device_d / SUM cell_device
 // over the served records (0 where that device energy is 0); raw_total = E_raw. A record
 // not served adds nothing. std::logic_error: a served record without D holding a stored or
 // a D-read device energy, or one with D holding pieces without D or a device energy that

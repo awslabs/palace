@@ -961,6 +961,14 @@ TEST_CASE("IdentificationV2 serving THE ENERGY-CONSISTENT TOTAL: the served piec
   CHECK(u.covered_share == t.covered_share);
   CHECK(u.pieces_without_d.size() == 4);
   CHECK(u.pieces_without_d.at("D-NOT-EVALUATED") == 1);
+  // A D-READ record with neither a device cell nor a stored cell energy (every station of
+  // its run left out: raw as a whole by its run's word) holds no piece: nothing counted.
+  unformed.push_back(CellRecord(0, true, kCellReadWord, 0.0, 0.0, 0.0, 0));
+  unformed.back().cell_device_evaluated = false;
+  V2Totals v;
+  ConsistentTotalOf(0, unformed, E_raw, v);
+  CHECK(v.consistent_total == t.consistent_total);
+  CHECK(v.pieces_without_d == u.pieces_without_d);
 }
 
 namespace
