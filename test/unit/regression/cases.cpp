@@ -4099,6 +4099,34 @@ TEST_CASE("floquet_dielectric_slab_circular", "[Serial][Parallel][Regression]")
   palace::test::RunRegressionCase("dielectric_slab", "circular.json", "circular", opts);
 }
 
+// A left-hand circular wave at 45° incidence through vacuum between the ports of the slab
+// mesh leaves through port 2 with all its power in the LHC channel. TE and TM carry
+// different powers per unit tangential field at oblique incidence: equal tangential fields
+// would make the wave elliptical, with the fraction (1 - cos θ)² / (2 (1 + cos² θ)) of
+// its power in the RHC channel, -15.4 dB at 45°.
+TEST_CASE("floquet_vacuum_circular_oblique", "[Serial][Parallel][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.paraview_fields = false;
+  opts.unstored_files = {"domain-E.csv", "error-indicators.csv"};
+  opts.custom_checks["port-floquet-S.csv"] =
+      [](palace::Table &actual, palace::Table &, const std::filesystem::path &)
+  {
+    REQUIRE(actual.n_rows() == 1);
+    REQUIRE(actual.n_cols() == 9);
+    for (std::size_t c = 1; c + 1 < actual.n_cols(); c += 2)
+    {
+      const auto &header = actual[c].header_text;
+      INFO("Floquet channel: " << header);
+      const double magnitude = std::pow(10.0, actual[c].data[0] / 20.0);
+      const double expected = (header == "|S[P2(0;0)LHC][1]| (dB)") ? 1.0 : 0.0;
+      CHECK(std::abs(magnitude - expected) < 1.0e-8);
+    }
+  };
+  palace::test::RunRegressionCase("dielectric_slab", "circular_oblique.json",
+                                  "circular_oblique", opts);
+}
+
 // Adaptive sweep of a 5 mm slab with the Lorentz permittivity 2 + f0^2 / (f0^2 - f^2 +
 // i gamma f), f0 = 2 GHz and gamma = 0.2 GHz, between vacuum Floquet ports at normal
 // incidence. Nine frequencies from 1 to 3 GHz cross the resonance and the band of negative

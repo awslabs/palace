@@ -236,24 +236,27 @@ private:
   // Stored for computing frequency-dependent BZ offsets.
   mfem::Vector kF_config_Lc;
 
-  // Incident polarization coefficients: E_inc = α_TE ê_TE + α_TM ê_TM.
+  // Incident polarization coefficients: the amplitudes of the TE and TM parts of the
+  // unit-power incident wave in units of √W, so that |α_TE|² + |α_TM|² = 1.
   // TE: (1,0). TM: (0,1). RHC: (1,j)/√2. LHC: (1,-j)/√2, for a TE/TM pair which is
-  // right-handed about the port normal (GetIncidentAlpha applies the orientation).
+  // right-handed about the port normal (GetIncidentAlpha applies the orientation). TE and
+  // TM carry different powers per unit tangential field at oblique incidence, so the equal
+  // powers keep a circular wave circular there.
   std::complex<double> inc_alpha_te, inc_alpha_tm;
 
   // MPI communicator.
   MPI_Comm comm;
 
-  // Compute the effective DtN eigenvalue and unit-power normalization for the incident
-  // polarization, for AddExcitationVector and for GetAllSParameters at the driving port.
+  // Compute the DtN eigenvalues and the field amplitudes of the unit-power incident wave,
+  // for AddExcitationVector.
   struct IncidentNormalization
   {
     std::complex<double> gamma_00;      // Propagation constant of the (0,0) mode
     std::complex<double> lambda_te_00;  // TE DtN eigenvalue: γ
     std::complex<double> lambda_tm_00;  // TM DtN eigenvalue: ω²με/γ
-    // Weighted real power per unit amplitude: |α_TE|² Re{λ_TE} + |α_TM|² Re{λ_TM}.
-    double lambda_eff;
-    double c_inc;  // Unit-power scale factor: 1/√(λ_eff |Γ| / (2ωμ))
+    // Tangential field amplitudes of the TE (0) and TM (1) parts, α_p / √(Re{λ_p} |Γ| /
+    // (2ωμ)), for the real power Re{λ_p} |Γ| / (2ωμ) per unit amplitude.
+    std::array<std::complex<double>, 2> amplitude;
   };
   IncidentNormalization ComputeIncidentNormalization(double omega) const;
 
