@@ -224,7 +224,9 @@ TEST_CASE("MfemWrapperSolver solves several right-hand sides in one call",
       CHECK(linalg::Norml2(comm, diff) <= 1.0e-13 * linalg::Norml2(comm, x_ref[k]));
     }
 
-    // One right-hand side in one call: the same bits as Mult.
+    // One right-hand side in one call: the same bits as Mult for STRUMPACK (MFEM's
+    // ArrayMult of one column is its Mult); MUMPS's parallel solves of one right-hand side
+    // are equal at round-off only, from one solve to the next.
     mfem::Array<const Vector *> B1(1);
     mfem::Array<Vector *> X1(1);
     B1[0] = B[2];
@@ -234,7 +236,10 @@ TEST_CASE("MfemWrapperSolver solves several right-hand sides in one call",
     bool same =
         std::memcmp(x[2].HostRead(), x_ref[2].HostRead(), n_loc * sizeof(double)) == 0;
     Mpi::GlobalAnd(1, &same, comm);
-    CHECK(same);
+    Vector diff(x[2]);
+    diff -= x_ref[2];
+    CHECK(linalg::Norml2(comm, diff) <= 1.0e-13 * linalg::Norml2(comm, x_ref[2]));
+    CHECK((same || name == "MUMPS"));
   }
 
   // The wrapped solver is applied once to all the columns, not once a column.

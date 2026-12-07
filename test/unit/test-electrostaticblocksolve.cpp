@@ -306,9 +306,10 @@ TEST_CASE_METHOD(
 {
   WriteBlockSolveFixture(temp_dir);
   const auto types = DirectSolverTypes();
-  if (types.empty())
+  if (types.empty() || types.front() != "STRUMPACK")
   {
-    SKIP("no sparse direct solver in this build");
+    // MUMPS's parallel solves are reproducible at round-off only, not to the bit.
+    SKIP("the byte identity needs STRUMPACK in this build");
   }
   const auto absent = RunLeg(temp_dir, "absent", types.front(), std::nullopt);
   const auto zero = RunLeg(temp_dir, "zero", types.front(), 0);
