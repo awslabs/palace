@@ -450,6 +450,20 @@ void BaseSolver::SolveEstimateMarkRefine(std::vector<std::unique_ptr<Mesh>> &mes
     err = linalg::Norml2(comm, refinement_indicators);
   }
 
+  // "SaveAdaptMesh" saves the mesh of the final solve. When no adaptation iteration saved
+  // it (no AMR, or the initial solve already met the tolerance or the maximum size), save
+  // it now, as an adapted mesh is: it differs from the input mesh when Palace refined it,
+  // for example with refinement boxes.
+  if (refinement.save_adapt_mesh && it == 0)
+  {
+    mesh::RebalanceMesh(iodata, *mesh.back(), &mesh_counts);
+    mesh::CompleteMeshEntityCounts(*mesh.back(), mesh_counts);
+    if (mesh_counts.valid)
+    {
+      SaveMetadata(mesh_counts);
+    }
+  }
+
   // The last converged solve is never archived: its output stays in post_dir. A failed
   // solve after refinement leaves iteration it as the last converged one, already recorded
   // above.

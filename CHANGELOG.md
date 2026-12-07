@@ -78,6 +78,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     boundary condition, as the other simulation types do, instead of adding the terms of
     each. `"WavePortPEC"` still overrides the other boundary conditions of an attribute.
     [PR 1298](https://github.com/awslabs/palace/pull/1298).
+  - `config["Model"]["Refinement"]["SaveAdaptMesh"]` now saves the mesh of the final solve
+    also when no adaptation iteration runs (`"MaxIts": 0`, or the initial solve meets
+    `"Tol"` or exceeds `"MaxSize"`), so that a mesh refined with boxes can be reused.
+    SchemaVer 6-7-1 [PR 1348](https://github.com/awslabs/palace/pull/1348).
 
 #### Performance Improvements
 
