@@ -54,7 +54,20 @@ configuration. This directory holds the Python package `devcut/`:
     uncertainty of about 7 %; the third level `cr4` over the cell cap G8 not built (CAP).
   - `mesh.py`, `mesher.jl`, `join.py`: one Julia worker meshes the thick leg with the window
     mesher and the thin leg with `surface_response_identification/mesh_thin_window.jl`; a
-    two-plane cut's per-plane thick meshes are joined with the same pinned Gmsh.
+    two-plane cut's per-plane thick meshes are joined with the same pinned Gmsh. The join's
+    cavity is meshed by Delaunay with Gmsh's and Netgen's optimizers; on a few geometries (both
+    planes' metal outlines identical in plan, a bump clipped by the cut's box) Gmsh 4.15.2's
+    Netgen optimizer dies by SIGSEGV on zero-volume slivers of exactly coplanar nodes. The join's
+    child then runs once more in a fresh process. The child marks the cavity's volume mesh
+    generation (`join-TAG.cavity-mark`, written just before it and removed right after); when
+    both deaths by SIGSEGV left the mark, the geometry crashes the cavity's mesher and the model
+    has ONE join way, the advancing front: `build.py` clears the window and builds the model
+    again, every level, retry, check level and gap check leg joined by the front from the start
+    (`join_way` 'front' in each join's record; `front_decided_by`, `joined_by_front` and
+    `joined_after_signal` in build.json; P10BC-R181, R185). Two SIGSEGV of which one left no
+    mark, every other death, and any refusal after a SIGSEGV or by the front, is JOIN-FAULT;
+    before each child the record and joined mesh of an earlier child are removed. A later Gmsh
+    that meshes those cavities never reaches the front.
   - `gates.py`, `conductors.py`: the gates G1-G8 (G7 at 1.12 R; the 0.5-R figure printed only;
     G6 probes at 0.9 and 1.1 of the film and of the over-etch depth, and G2 / G3 read the walls'
     height against the profile within 1e-6 um, so a film or trench off the profile fails).
@@ -71,7 +84,7 @@ configuration. This directory holds the Python package `devcut/`:
     P10BC-R7 decides nothing), the inputs the wall reads (refused by name, never defaulted), and the
     page's refusals (an island, a wall component with no sheet contact: NOT-BUILT CONDUCTORS).
   - THE RECIPE OF A 3D MODEL (P10BC-R85, ME-R41, decision 2535; `recipe.py`, version
-    `p10b-recipe-9`; a version-2 build `p10b-recipe-10`): THE DEPTH: every plane a model holds keeps 3 R + the pad beyond it (4.41 R
+    `p10b-recipe-11`; a version-2 build `p10b-recipe-12`): THE DEPTH: every plane a model holds keeps 3 R + the pad beyond it (4.41 R
     at R = 1.9 um, the model's lateral cut; was 10 R + the pad); where the graded sweep refuses
     that depth (its box-face refusal) the model is meshed again at the next rung of the fixed
     ladder `DEPTH_LADDER_R` (3.0 to 10.0 R by 0.5 R), the depth kept and the refused rungs in
@@ -107,6 +120,15 @@ configuration. This directory holds the Python package `devcut/`:
     served at 160 (the rows' prefix) and at 320, both from that leg; INFORMATION, NO BAR; a model
     not sampled, too large, or whose leg did not end DONE carries the cause; the entry stored at
     160 is unchanged. Without `--count-sample` no count check is made (the rebuild passes it).
+    THE VERSION MOVE OF THE BUILDERS' BATCH BEFORE THE REBUILD (P10BC-R183, one move: `p10b-recipe-11`,
+    a version-2 build `p10b-recipe-12`): the join's second way (above); a check sample's
+    records/convergence.json `check_sample.order_record` (S2.12's summed probe of Orders 3, 4, 5 at
+    level r, h_move against Order 4 at r / 2: delta, r, b_conv, h_move; information, no gate: the
+    entry's convergence stays null, the NOT-MADE reason says 'order legs on the check sample only')
+    and `third_level_check[T].pair_limits`; a forced check sample whose extra legs cannot run passes,
+    at the samples step, to the next model of its kind (samples.json `check_pass`); build.json's
+    `stamps.rule_version`; records/build.json `linear_solver` (each leg's TotalIts and TotalSolves,
+    a flag where the iterations exceed the solves).
   - `configure.py` (P10b-2): the Palace configuration of a model's legs (Order 4, MUMPS or STRUMPACK
     by `recipe.LINEAR_SOLVER_3D`, the
     sources as PrescribedPotential, the owned-cell energies by ownership slot at EdgeDistances R)
@@ -145,7 +167,7 @@ configuration. This directory holds the Python package `devcut/`:
     `K_box`: keys/problem3d under `--entry-version 2`); K_cause ONE-COUNT. The gate G-CELL (an owned
     row within R of the box: no array, the surface responses kept); the writer prints the state the
     page's R12 gives (D-READ, D-ABSENT, D-REFUSED <cause>), never a refusal of the entry. Recipe
-    `p10b-recipe-10`; a section `p10a-2.2.0`, the 2D key on straight sections only (a curved one stays
+    `p10b-recipe-12`; a section `p10a-2.2.0`, the 2D key on straight sections only (a curved one stays
     a version-1 entry, `sections2d.build.CELL_ON_CURVED`).
   - `buildlist.py` (P10b-2): the build list for the job driver (one row a leg, the estimate). A
     leg's NODES BY THE NODE TABLE (S-R6 (2), S-R8): its H1 unknowns at Order 4 from its thick
@@ -164,11 +186,17 @@ configuration. This directory holds the Python package `devcut/`:
     configuration (`records/legs/<level>/<leg>/postpro/palace_config_resolved.json`).
   - `build_library.py` (P10b-2): THE COMMAND, one step a call (below).
 
-THE JULIA ENVIRONMENT (once, in a fresh clone, before any build or test that meshes): the window
-mesher's `Project.toml` pins Gmsh exactly (`[compat]` gmsh_jll, Gmsh, OCCT_jll, JSON; its
-Manifest.toml is not tracked), so the environment is resolved from it:
+THE JULIA ENVIRONMENT (once, in a fresh clone or extract, before any build or test that meshes):
+the window mesher's `Project.toml` pins Gmsh exactly (`[compat]` gmsh_jll, Gmsh, OCCT_jll,
+JSON), and the library roll builds with ONE Manifest of it: copy that pinned Manifest in at
+the git-ignored path `examples/cpw3d_surface/window_validation/Manifest.toml` (sha256
+`889d19f9303d687740c8ae093f5e3b18da18910ed7c403470080406d1b4341b1`, the one the library roll's
+`BUILD.json` `source.manifest` names and checks), check its sha256, then install exactly it:
 
     julia --project=examples/cpw3d_surface/window_validation -e 'using Pkg; Pkg.instantiate()'
+
+Without the Manifest, `Pkg.instantiate()` resolves a new one (other versions of the unpinned
+packages): never build library entries from such an environment.
 
 BUILDING A LIBRARY ENTRY: THE COMMAND (from `examples/surface_response_library`, the Julia
 environment instantiated, `julia` on the path, the lock file's Python with numpy, scipy, shapely).

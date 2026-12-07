@@ -11,7 +11,7 @@ walls at least 3.41 R from every owned cell (devcut.cut.model_cut_um: 3 R + 2.68
 clusters tried (up to +1.34 % against 5 R), no value of record uses it yet, and it is ruled after a thick truth leg exists:
 its numbers are pinned unchanged (tests/test_recipe_pin.py), not ruled."""
 
-RECIPE_VERSION = "p10b-recipe-9"  # 2 (P10BC-R62, draft 7c2's F6): F4's dense CHECK drives; 3 (NL-R7): the row law
+RECIPE_VERSION = "p10b-recipe-11"  # 2 (P10BC-R62, draft 7c2's F6): F4's dense CHECK drives; 3 (NL-R7): the row law
 # and SCH-R49's check drives: the page of record 7c3 (decision 2514) names p10b-recipe-3 in its I1 as this form;
 # 4 (NL-R12, R13, R15; P10BC-R72 (1)): the junction-gap class's fixed gap and its gap check leg (the page's form unchanged);
 # in the same version (ONE RAISE A MERGE: the version names main's recipes and part 1 of the builders' second follow-up is
@@ -21,10 +21,14 @@ RECIPE_VERSION = "p10b-recipe-9"  # 2 (P10BC-R62, draft 7c2's F6): F4's dense CH
 # legs' EstimatorMG false (P10BC-R80 (3)); 6 (part 2's item B3, P10BC-R85; one raise for its merge): the depth with its
 # ladder, the wall bound, the one mode count (and the count check, P10BC-R87, in the same raise); 7 (P10BC-R98, R100: the
 # mesh bytes move): the wall bound for both extents of every wall triangle, its cap ladder and the gate WALL-EXTENT;
-# 9 (P6-R78; lane P6a's FRAME-F1X.md): rule F1 made exact in both twins (frame.py: the cut's frame moves).
+# 9 (P6-R78; lane P6a's FRAME-F1X.md): rule F1 made exact in both twins (frame.py: the cut's frame moves); 11 (P10BC-R183:
+# the builders' batch before the rebuild, ONE move; 10 is 9's version-2 name): the join's second way after two SIGSEGV deaths
+# (P10BC-R181: a model the first way cannot join is joined by the front; every other mesh as before), a check sample's order
+# record and third-level pair limits stored, a forced check sample that cannot run passed to the next of its kind, the
+# rule version in build.json's stamps, each leg's iterations and solves recorded.
 ENTRY_VERSION = 2   # the page's F6: THE ONE DEFAULT entry_version of a build, read by both families (P10BC-R142: page 7e's F8,
 # the cell arrays); version 1 only by a command's explicit --entry-version 1 (a test's, a fixture's)
-RECIPE_VERSION_V2 = "p10b-recipe-10"  # I1: a version-2 build's recipe (p10b-recipe-9 + the legs' CellMatrix key and F8's arrays)
+RECIPE_VERSION_V2 = "p10b-recipe-12"  # I1: a version-2 build's recipe (p10b-recipe-11 + the legs' CellMatrix key and F8's arrays)
 CELL_GROUP = 1      # the ownership group the legs' CellMatrix key reads (groups 1-3 hold the same Signature rows: write_ownership)
 CELL_KEY_LEVELS = "all"   # P10BC-R96: the corner levels whose leg carries the key: "all" (the proof's) or "finest" (E11's one leg)
 # P10BC-R106 (1), AM-R5: THE 3D LEGS' LINEAR SOLVER: THE DEFAULT of the configure step's --solver (P10BC-R146 (4): a

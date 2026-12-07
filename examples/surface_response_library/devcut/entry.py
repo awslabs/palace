@@ -509,6 +509,18 @@ def json_safe(x):
     return None if isinstance(x, float) and not np.isfinite(x) else x
 
 
+def not_made_reason(cs):
+    """MINORS-OWED 159 (P10BC-R179 (3)): the NOT-MADE reason of records/convergence.json from the check sample's record CS
+    (None: a model not sampled): the order legs run on the check sample only, at level r; their record is information."""
+    o = (cs or {}).get("order_record")
+    if o is None:
+        return "order legs on the check sample only: none in this build (P10BC-R38, R179)"
+    if o["cause"]:
+        return "order legs on the check sample only: this sampled model's were not read (%s)" % o["cause"]
+    return ("order legs on the check sample only: this sampled model's ran at level r, their record is "
+            "check_sample.order_record (information, no gate); S2.12's record at the finest level is not made")
+
+
 def convergence_records(plan_row, rows, form):
     """(entry.json's convergence, records/convergence.json): the caller's record (P10e's limit/convergence.py
     model_record, given as plan_row['convergence']) in the page's form; else null and NOT-MADE with the evidence that does
@@ -516,7 +528,7 @@ def convergence_records(plan_row, rows, form):
     rec = plan_row.get("convergence")
     if rec is not None:
         return page_convergence(rec), json_safe(rec)
-    return None, {"state": "NOT-MADE", "reason": "no order legs (p - 1, p + 1) in this build (P10BC-R38)",
+    return None, {"state": "NOT-MADE", "reason": not_made_reason(None),
                   "evidence": {"levels_um": [r["level_um"] for r in rows], "limit_form": form,
                                "third_level": len(rows) >= 3, "end_words": {r["leg"]: r["end_word"] for r in rows}}}
 
@@ -656,7 +668,8 @@ def check_sample_record(csp, cause, rows, third, orders, drive, libd):
     if cause is not None:
         return dict(rec, cause="ENTRY:%s" % cause), None, None
     tl = dict(csp.get("third_level") or {}, end_word=third[0]["end_word"] if third else None)
-    rec.update(third_level=tl, order_legs=order_legs_record(csp, rows[0], orders, drive, libd["slots_n"], libd["owned"]))
+    ol = order_legs_record(csp, rows[0], orders, drive, libd["slots_n"], libd["owned"])
+    rec.update(third_level=tl, order_legs=ol, order_record=order_record(rows, orders, ol, drive, libd["slots_n"], libd["owned"]))
     if not tl.get("built"):
         why = "CAP" if tl.get("reason") == "CAP" else "NOT-BUILT:%s" % tl.get("reason")
     elif tl.get("cause") == "SIZE":                   # P10BC-R117 MAJOR-1: no node count of the table holds it: not made
@@ -691,16 +704,58 @@ def order_legs_record(csp, r_row, orders, drive, slots_n, owned):
     return out
 
 
+ORDER_RECORD_FORM = ("S2.12's summed probe (limit.convergence.type_record) at level_um, the level the element-order legs ran; "
+                     "h_move against Order p at pair_level_um (the finer level of the pair); the owned slots' energies at "
+                     "unit weights over the stored drives")
+
+
+def owned_energies(leg_dir, drive, R, slots_n, owned):
+    """{Type: the OWNED slots' energy at unit weights over the stored drives} of one leg (Q's diagonal summed over the
+    drives, then over slots 0 .. OWNED - 1, as order_legs_record sums it)."""
+    q = legread.read_leg(leg_dir, drive["rows"], R, slots_n)["Q"]
+    return {t: sum(float(np.trace(q[(t, s)])) for s in range(owned)) for t in legread.TYPES}
+
+
+def order_record(rows, orders, legs, drive, slots_n, owned):
+    """P10BC-R183 (3), MINORS-OWED 159: THE ORDER RECORD of a sampled model (check_sample.order_record) in the builders' own
+    form (ORDER_RECORD_FORM): per Type delta, r, b_conv and h_move of Orders p - 1, p, p + 1 at level r (ROWS[0]) with Order
+    p at level r / 2 (ROWS[1]). Information, no gate: S2.12's refusal is not applied, the entry's convergence stays null.
+    Not made (its cause, no Type) unless both order legs were read (LEGS: order_legs_record's) and level r / 2 exists."""
+    from limit.convergence import EPS_CONV, type_record
+    from .configure import ORDER
+    lo, hi = (next(k for k, o in buildlist.ORDER_LEGS.items() if o == ORDER + d) for d in (-1, 1))
+    why = ["%s %s" % (k, (legs.get(k) or {}).get("cause", "LEG:ABSENT")) for k in (lo, hi)
+           if (legs.get(k) or {}).get("cause", "LEG:ABSENT") is not None] + (["no level r / 2"] if len(rows) < 2 else [])
+    rec = {"level_um": rows[0]["level_um"], "pair_level_um": rows[1]["level_um"] if len(rows) > 1 else None,
+           "orders": [ORDER - 1, ORDER, ORDER + 1], "form": ORDER_RECORD_FORM, "words": recipe.COUNT_CHECK_WORDS,
+           "cause": "; ".join(why) or None, "types": {}}
+    if why:
+        return rec
+    got, R = {r["lib"]: r for r in orders}, drive_R([rows[0]])
+    E = [owned_energies(d, drive, R, slots_n, owned) for d in (got[lo]["dir"], rows[0]["dir"], got[hi]["dir"], rows[1]["dir"])]
+    for t in legread.TYPES:
+        s = type_record(*(e[t] for e in E), EPS_CONV)["summed"]
+        rec["types"][t] = {k: s[k][0] for k in ("delta", "r", "b_conv", "h_move")}
+    return json_safe(rec)
+
+
 def third_level_check(per, levels, process):
     """NL-R8 (b), P10BC-R73 (4): THE THIRD-LEVEL CHECK of a model read at three corner levels (limit.check.check_model,
     the 3D bars), MA's by the two-term form of the profile's two lines (limit.exponents.two_term_rates); a Type's
     energies at a level: each stored drive's own energy over the whole model (Q's diagonal summed over the slots).
-    REPORTED in records/convergence.json (third_level_check): it fails no entry (S2.7). None below three levels."""
+    REPORTED in records/convergence.json (third_level_check): it fails no entry (S2.7). None below three levels. Each Type
+    with a rate also carries pair_limits (P10BC-R183 (3), MINORS-OWED 159): the limits of the pairs (h, h / 2) and (h / 2,
+    h / 4) at its rate of record (limit.check.extrapolate, the summed drives) and their signed relative difference."""
     if len(levels) != 3:
         return None
     from limit import check as lcheck, exponents
     E = {t: [sum(np.diag(q) for (tq, _), q in sorted(per[h]["Q"].items()) if tq == t) for h in levels] for t in legread.TYPES}
-    return json_safe(lcheck.check_model("3D", E, exponents.exponents(process), two_term=exponents.two_term_rates(process)))
+    rates = exponents.exponents(process)
+    out = lcheck.check_model("3D", E, rates, two_term=exponents.two_term_rates(process))
+    for t in [t for t in legread.TYPES if rates[t] is not None]:
+        l12, l24 = (float(lcheck.extrapolate(np.sum(E[t][k]), np.sum(E[t][k + 1]), rates[t])) for k in (0, 1))
+        out[t]["pair_limits"] = {"L_h_h2": l12, "L_h2_h4": l24, "difference": l24 / l12 - 1.0 if l12 != 0 else None}
+    return json_safe(out)
 
 
 def arrays_of(basis, drive, rows, lib, form, problem, check3=None):
@@ -940,6 +995,8 @@ def write_entry(problem, plan_row, legs, basis, target, field="electrostatic", t
     if csp is not None:
         conv_rec["check_sample"], read3, why = check_sample_record(csp, cause, rows, third, orders, drive, libd)
         conv_rec.update({"third_level_check": None, "third_level_reason": why} if why else {})
+        if conv is None:                              # MINORS-OWED 159: the reason names where the order record is
+            conv_rec["reason"] = not_made_reason(conv_rec["check_sample"])
     for r in rows + third + orders if cause is None else []:   # EVERY Dielectric entry (a Type and slot) at the stamp's layer
         ds = load(os.path.join(r["dir"], legread.RESOLVED))["Boundaries"]["Postprocessing"]["Dielectric"]
         bad = [d["Index"] for d in ds if st["interface_layers"].get(d["Type"]) != {"Thickness": d["Thickness"],
@@ -1012,6 +1069,8 @@ def write_entry(problem, plan_row, legs, basis, target, field="electrostatic", t
            "kinds": load(os.path.join(mdir, "kinds.json")) if os.path.isfile(os.path.join(mdir, "kinds.json")) else None,
            "frame": fr, "K_read": drive is not None, "plan_row": {k: v for k, v in plan_row.items() if k != "convergence"},
            "K_check": K_check, "wall": wall}            # B's K row: the K check; X1 / SCH-R34: the wall's refusal
+    rec["linear_solver"] = {r["leg"]: legread.solver_counts(r["dir"]) for r in rows + check + count + third + orders
+                            if r["end_word"] == DONE}  # P10BC-R183 (3): each ended leg's iterations and solves, a flag
     items = [("build.json", dumps(rec).encode()), ("problem.json", P["raw"]), ("convergence.json", dumps(conv_rec).encode())]
     items += [("sources.json", dumps({"lam": drive["lam"], "rows": drive["rows"]}).encode())] if drive else []
     items += leg_items(rows, mdir) + citems

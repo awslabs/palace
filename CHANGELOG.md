@@ -1440,6 +1440,40 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     own inputs wherever raised, and 3 (`PREPARE FAULT`) for a KeyError, a ValueError, an OSError or a
     traces refusal of the builders' own basis once the model folder exists. No Palace code or output
     changes.
+  - THE TWO-PLANE JOIN'S SECOND WAY (P10BC-R181): on a few cavities (both planes' metal outlines
+    identical in plan, a bump clipped by the cut's box) Gmsh 4.15.2's Netgen optimizer dies by
+    SIGSEGV on zero-volume slivers of exactly coplanar nodes, every time, so such a model had no
+    entry. The device-cut builder now runs a join child that died by SIGSEGV once more in a fresh
+    process; a second SIGSEGV on the same inputs makes the join by its second way, the cavity by the
+    advancing front from the start (`devcut.join --cavity-front`), recorded as `join_way`
+    `front-after-signal` with the first way's return codes, and `joined_after_signal` in build.json.
+    Every other death, and any refusal after a SIGSEGV, stays the fault `JOIN-FAULT`; every mesh the
+    first way makes is unchanged, the recipe version too; a later Gmsh that meshes those cavities
+    never reaches the second way. No Palace code or output changes.
+  - THE BUILDERS' BATCH BEFORE THE REBUILD (P10BC-R183; ONE recipe move with the join's second way
+    above: `p10b-recipe-11`, a version-2 build `p10b-recipe-12`): a check sample's entry stores its
+    order record in the builders' own form (`check_sample.order_record`: S2.12's delta, r, b_conv and
+    h_move of Orders 3, 4, 5 at level r) and its third level's pair limits in records/convergence.json,
+    as information (the entry's convergence stays null; the NOT-MADE reason names where the order legs
+    are); the samples step passes a forced check sample whose extra legs cannot run (the third level
+    over the cell cap, an order leg or a count check no node count holds) to the next model of its
+    kind by rank, recorded in samples.json (`check_pass`); build.json carries the rule version the
+    builders ran with (`stamps.rule_version`); the entry records each leg's linear-solver iterations
+    and solves and a flag where they exceed the solves (records/build.json `linear_solver`). A model
+    prepared under `p10b-recipe-9` is refused (RECIPE) and prepared again. No Palace code or output
+    changes.
+  - THE BATCH'S FIX ROUND (P10BC-R185; inside the batch's one recipe move), ONE JOIN WAY A MODEL:
+    where a level's join child dies by SIGSEGV twice inside the cavity's volume mesh generation (the
+    child's mark `join-TAG.cavity-mark` left by both deaths), the device-cut builder clears the
+    model's window and builds it again with EVERY join by the advancing front (the base, its retry,
+    the levels, the check sample's third level, the gap check leg): no stored ladder mixes two cavity
+    meshers; build.json `front_decided_by` names the level and its children's codes, each join has
+    `join_way` `front` (it replaces `front-after-signal` above). Two SIGSEGV of which one left no mark
+    are `JOIN-FAULT`, as any death or refusal of the front; before each join child the record and
+    joined mesh of an earlier child are removed. The batch exists as two tips, the CG tip and the
+    FGMRES tip (the 3D legs' `KSPType`), which name the same recipe versions `p10b-recipe-11` / `-12`
+    for different leg settings: only ONE of them is ever merged; the other's setting, if ever wanted
+    later, is a new recipe move. No Palace code or output changes.
 
   - THE BUILD LIST'S 20th COLUMN `sample` (P10BC-R102, R104 (1)): one word a leg row of the device-cut
     builder's build list, read by the run harness (a model with a row not `-` keeps its full records
