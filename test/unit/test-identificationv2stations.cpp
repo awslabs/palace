@@ -744,7 +744,9 @@ double CheckClosedForm(const StationRun &run, const std::vector<SectionStretch> 
     REQUIRE(app.fallback.empty());
     const auto &s = stretches[app.stretch];
     const auto &b = held.builds.at(s.build);
-    const int s_z = (s.substrate_side == 1) ? 1 : -1;
+    // The physics (WR-R22), not the product's rule: a section is stored canonical, its own
+    // substrate at y < 0 lands on the member's substrate side, whatever the entry's side.
+    const int s_z = -s.substrate_side;
     std::vector<double> V;
     for (const auto &pts : s.group_points)
     {
@@ -800,7 +802,8 @@ TEST_CASE("IdentificationV2 stations: T-QUAD, a station's K-vector against its c
   // A polynomial potential of degree p (2, 4) written exactly into H1 of order p on the box
   // [0, 20] x [-8, 8]^2 um (cells of 2 um); three stretches: along x on the mesh's edge
   // line (mesh nodes every 2 um), along x off every node line with the metal on its right
-  // and a mirrored substrate side (s_z = -1), along y on a node line; a synthetic section
+  // and the member's substrate below (s_z = +1; the others' above: s_z = -1, WR-R22),
+  // along y on a node line; a synthetic section
   // of half-width 3 um, K = 6. Every station's K-vector equals the closed form (the wall's
   // loads integrated directly) within 1e-13; the sums too; the same bits in every
   // partition.
@@ -835,6 +838,16 @@ TEST_CASE("IdentificationV2 stations: T-QUAD, a station's K-vector against its c
     const double worst = CheckClosedForm(reference, stretches, held, g);
     CHECK(worst <= 1.0e-13);
     Report(p == 2 ? "known-closed-form-p2" : "known-closed-form-p4", worst);
+    // THE FOUR PAIRS (WR-R22): the same stretches (member sides +1 and -1) against entries
+    // built on the other side (-1): the same placement and closed form (the entry's side
+    // decides nothing); with +1 above, the pairs a frame by the entry's side mirrored.
+    HeldEntries other = held;
+    for (auto &[name, b] : other.builds)
+    {
+      b.entry["substrate_side"] = -1;
+    }
+    CHECK(CheckClosedForm(RunStations(whole, stretches, other, g, p), stretches, other,
+                          g) <= 1.0e-13);
     ForEachPartition([&](bool renumbered) { return Box(box, renumbered); },
                      [&](mfem::ParMesh &mesh)
                      { CompareRuns(RunStations(mesh, stretches, held, g, p), reference); });
@@ -964,8 +977,8 @@ TEST_CASE(
   // The closed form that ignores the kink differs (the test sees the split).
   const auto &b = held.builds.at("kink");
   const auto &st = reference.stations[0].stations[0];
-  const auto split = ClosedFormLoad(b, st, 1, 1, g, 2.0),
-             whole_load = ClosedFormLoad(b, st, 1, 1, g);
+  const auto split = ClosedFormLoad(b, st, 1, -1, g, 2.0),
+             whole_load = ClosedFormLoad(b, st, 1, -1, g);
   double moved = 0.0;
   for (std::size_t k = 0; k < split.size(); k++)
   {
@@ -1084,7 +1097,7 @@ TEST_CASE("IdentificationV2 stations: a station clipped by the device's wall",
       CHECK(pa.stations[j].clipped == (i == 0));
       if (i == 1)
       {
-        const auto want_load = ClosedFormLoad(sec, ps[j], 1, 1, Quadratic, NAN, 0.5);
+        const auto want_load = ClosedFormLoad(sec, ps[j], 1, -1, Quadratic, NAN, 0.5);
         const auto &got = pa.stations[j].fields.at(0).load;
         REQUIRE(got.size() == want_load.size());
         double scale = 0.0, d = 0.0;
@@ -1166,7 +1179,7 @@ TEST_CASE("IdentificationV2 stations: a curved stretch against the limit of stra
       V.push_back(GroupPointValue(Quadratic, pts, 0));
     }
     const auto a =
-        ProjectWallLoad(b.stored, b.prepared, ClosedFormLoad(b, st, 1, 1, Quadratic), V);
+        ProjectWallLoad(b.stored, b.prepared, ClosedFormLoad(b, st, 1, -1, Quadratic), V);
     limit += 0.25 * M_PI * rule.w[q] * 20.0 *
              OwnedSlotEnergies(b.stored, a, std::vector<int>{0})[0].energy;
   }
@@ -1334,7 +1347,7 @@ TEST_CASE(
       st.point = {1.0 + 0.5 * k + 0.25 * (rule.x[q] + 1.0), 0.0, 0.0};
       st.tangent = {1.0, 0.0, 0.0};
       const auto a =
-          ProjectWallLoad(b.stored, b.prepared, ClosedFormLoad(b, st, 1, 1, g), V);
+          ProjectWallLoad(b.stored, b.prepared, ClosedFormLoad(b, st, 1, -1, g), V);
       exact +=
           0.25 * rule.w[q] * OwnedSlotEnergies(b.stored, a, std::vector<int>{0})[0].energy;
     }
@@ -1542,8 +1555,11 @@ TEST_CASE("IdentificationV2 stations: the per-piece form against the builder's p
       const auto x = p.get<std::vector<double>>();
       line.insert(line.end(), x.begin(), x.end());
     }
+    // The builder's projection was placed with up = +e_z (make_sections.py: s_z by the
+    // entry's side +1, the rule before WR-R22); by WR-R22 that is the placement at a member
+    // whose substrate lies below its sheet: the stretch's substrate side -1.
     const std::vector<SectionStretch> stretches = {
-        Stretch(0, name.get<std::string>(), line, 0.0, 20.0, 1, 1, groups)};
+        Stretch(0, name.get<std::string>(), line, 0.0, 20.0, 1, -1, groups)};
     const auto run = RunStations(whole, stretches, held, Quadratic, 2);
     const auto &app = run.apps.at(0);
     REQUIRE(app.fallback.empty());

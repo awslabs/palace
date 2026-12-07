@@ -523,7 +523,7 @@ std::vector<StretchApplication> ApplySectionsAtStations(
     {
       const auto &b = held.builds.at(s.build);
       const int s_z =
-          (s.substrate_side == b.entry.at("substrate_side").get<int>()) ? 1 : -1;
+          SectionStationSz(s.substrate_side);  // WR-R22: the member's side alone
       const auto &xy = b.stored.X;
       const std::size_t n = xy.size() / 2;
       subs.back() = WallSubSegments(xy, b.stored.group);
