@@ -201,8 +201,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
   - Documented that the unit voltage of electrostatic terminals and the unit current of
     magnetostatic sources are units of the non-dimensional unit system, about 19.41 V and
     51.5 mA (written to `terminal-V.csv` and `terminal-I.csv`), that the energies and fields
-    of each terminal or source are those of this voltage or current, and that the unit of
-    the `"FluxAmounts"` of flux loops depends on the characteristic length.
+    of each terminal or source are those of this voltage or current, that the unit of the
+    `"FluxAmounts"` of flux loops depends on the characteristic length, and that a 2D model
+    is a slab whose depth is the characteristic length.
     [PR 1313](https://github.com/awslabs/palace/pull/1313).
 
 #### Build system
