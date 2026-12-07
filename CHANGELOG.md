@@ -81,6 +81,12 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### Performance Improvements
 
+  - With `config["Solver"]["Linear"]["ComplexCoarseSolve"]`, and for the PML subdomain
+    solves, cuDSS now factors the complex-valued matrix in complex arithmetic instead of
+    the equivalent real-valued system of twice the size, as SuperLU_DIST, STRUMPACK, and
+    MUMPS do. On one V100, a direct solve with 749k complex unknowns peaks at 15.4 GiB of
+    GPU memory instead of 29.4 GiB. Results change at the level of the linear solver
+    tolerance. [PR 1333](https://github.com/awslabs/palace/pull/1333).
   - Added a STRUMPACK patch for
     [pghysels/STRUMPACK#173](https://github.com/pghysels/STRUMPACK/pull/173), selective
     inversion: the solves with the fronts distributed over several processes use products
