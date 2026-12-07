@@ -8,6 +8,8 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <string_view>
+#include <tuple>
 #include <vector>
 #include <mfem.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -172,14 +174,17 @@ PlacementField KnownAnswer(const StoredBuild &b, const ServedPlacement &sp,
   return pf;
 }
 
-// The two parts' fields in H1 of order 4 on `mesh` (each potential written exactly).
+// The two parts' fields in H1 of order 4 on `mesh` (each potential written exactly), on
+// Gauss-Lobatto nodes or on closed uniform ones (on the box's integer vertices every node
+// then has the same coordinates, so the same value, from each cell that holds it).
 struct DeviceFields
 {
-  mfem::H1_FECollection fec{4, 3};
+  mfem::H1_FECollection fec;
   mfem::ParFiniteElementSpace fes;
   std::vector<std::unique_ptr<mfem::ParGridFunction>> parts;
   std::vector<const mfem::ParGridFunction *> pointers;
-  explicit DeviceFields(mfem::ParMesh &mesh) : fes(&mesh, &fec)
+  explicit DeviceFields(mfem::ParMesh &mesh, int basis = mfem::BasisType::GaussLobatto)
+    : fec(4, 3, basis), fes(&mesh, &fec)
   {
     for (const double c : kScales)
     {
@@ -413,10 +418,10 @@ TEST_CASE("IdentificationV2 serving CHUNKS AND RANKS: a block's values at every 
       Served(4, kThreeGroups, all, kMirror, {-6.0, -2.0})};
   const auto index = ReadStoreIndex(EnergiesStore(), Options());
   const std::vector<double> excitation = {1.0, 1.0};
-  const auto serve =
-      [&](mfem::ParMesh &mesh, std::vector<ServedPlacement> block, std::int64_t budget)
+  const auto serve = [&](mfem::ParMesh &mesh, std::vector<ServedPlacement> block,
+                         std::int64_t budget, int basis = mfem::BasisType::GaussLobatto)
   {
-    DeviceFields fields(mesh);
+    DeviceFields fields(mesh, basis);
     HeldEntries held;
     auto settings = Settings();
     settings.triangle_budget = budget;
@@ -453,6 +458,8 @@ TEST_CASE("IdentificationV2 serving CHUNKS AND RANKS: a block's values at every 
   auto whole_serial = DeviceBox(6);
   mfem::ParMesh whole(MPI_COMM_SELF, whole_serial);
   const auto reference = ByOwner(serve(whole, placements, kServingTriangleBudget));
+  const auto uniform = ByOwner(
+      serve(whole, placements, kServingTriangleBudget, mfem::BasisType::ClosedUniform));
   REQUIRE(reference.size() == placements.size());
   const int np = Mpi::Size(MPI_COMM_WORLD), rank = Mpi::Rank(MPI_COMM_WORLD);
   std::vector<std::int64_t> work;
@@ -481,6 +488,14 @@ TEST_CASE("IdentificationV2 serving CHUNKS AND RANKS: a block's values at every 
     mfem::ParMesh mesh(MPI_COMM_WORLD, serial);
     const auto one_chunk = serve(mesh, block, kServingTriangleBudget);
     const auto chunked = serve(mesh, block, 1);  // each placement a chunk of its own
+    // WR-R6 (a): a field of the same bits at every node gives the same bits at every rank
+    // count (the serving's sums are partition-free given the point values).
+    const auto bits =
+        serve(mesh, block, kServingTriangleBudget, mfem::BasisType::ClosedUniform);
+    if (rank == 0)
+    {
+      CHECK(ByOwner(bits) == uniform);
+    }
     if (rank != 0)
     {
       continue;
@@ -665,6 +680,313 @@ TEST_CASE("IdentificationV2 serving RECORDS AND THE CANONICAL GATHER: one a fiel
   // A served model without one of the Types: a defect, never a silent 0.
   s.fields[0].energies.pop_back();
   CHECK_THROWS_AS(RecordsOfPlacement(sp, s, 0, 2), std::logic_error);
+}
+
+namespace
+{
+
+// Every field of two placements, equal.
+bool SamePlacement(const Placement &a, const Placement &b)
+{
+  bool same = a.owner == b.owner && a.candidates.size() == b.candidates.size() &&
+              a.origin == b.origin && a.frame == b.frame && a.z == b.z &&
+              a.substrate_side == b.substrate_side && a.owned_slots == b.owned_slots &&
+              a.build == b.build && a.reading == b.reading && a.fallback == b.fallback &&
+              a.passed_over == b.passed_over;
+  for (std::size_t c = 0; same && c < a.candidates.size(); c++)
+  {
+    same = a.candidates[c].build == b.candidates[c].build &&
+           a.candidates[c].reading == b.candidates[c].reading;
+  }
+  return same;
+}
+
+bool SameServed(const ServedPlacement &a, const ServedPlacement &b)
+{
+  bool same = a.owner == b.owner && a.candidates.size() == b.candidates.size() &&
+              a.taken == b.taken && a.sub_slots == b.sub_slots &&
+              a.uncovered == b.uncovered && a.excess == b.excess;
+  for (std::size_t c = 0; same && c < a.candidates.size(); c++)
+  {
+    const auto &x = a.candidates[c], &y = b.candidates[c];
+    same = SamePlacement(x.placement, y.placement) && x.placed.origin == y.placed.origin &&
+           x.placed.frame == y.placed.frame && x.placed.z_member == y.placed.z_member &&
+           x.placed.z0 == y.placed.z0 && x.placed.s_z == y.placed.s_z &&
+           x.stretch == y.stretch;
+  }
+  return same;
+}
+
+bool SameStretch(const ServedStretch &a, const ServedStretch &b)
+{
+  const auto &x = a.stretch, &y = b.stretch;
+  return a.owner == b.owner && a.run == b.run && a.by == b.by && a.builds == b.builds &&
+         x.owner == y.owner && x.build == y.build && x.polyline == y.polyline &&
+         x.xi0 == y.xi0 && x.xi1 == y.xi1 && x.metal_side == y.metal_side &&
+         x.substrate_side == y.substrate_side && x.group_points == y.group_points &&
+         x.fallback == y.fallback;
+}
+
+// A run of the driver's cases: its stretch 20 um along x at height y on the sheet z = 0.
+ServedStretch RunAlong(std::int64_t run, std::int64_t owner, ServedBy by,
+                       const std::string &build, double y, int substrate_side)
+{
+  ServedStretch s;
+  s.owner = owner, s.run = run, s.by = by, s.builds = {build};
+  s.stretch.owner = owner, s.stretch.polyline = {-10.0, y, 0.0, 10.0, y, 0.0};
+  s.stretch.xi0 = 0.0, s.stretch.xi1 = 20.0, s.stretch.substrate_side = substrate_side;
+  return s;
+}
+
+}  // namespace
+
+TEST_CASE("IdentificationV2 serving THE PLAN'S PIECES IN BYTES: every field kept; bytes "
+          "that are not one list refused",
+          "[identificationv2][Serial]")
+{
+  HeldEntries all;
+  auto a = Served(3, kThreeGroups, all, kTurn, {5.0, -3.0});
+  const auto b = Served(7, kOneGroup, all, kMirror, {-4.0, 6.0}, 1.5);
+  auto &p = a.candidates[0].placement;  // every field a value of its own
+  p.substrate_side = -1, p.owned_slots = {0, 2}, p.fallback = "W";
+  p.passed_over = {"STAMP", "NOT-BUILT"}, p.candidates.push_back({"x/y", {2, 5}});
+  a.candidates.push_back(b.candidates[0]);
+  a.candidates[1].placed.s_z = -1, a.candidates[1].placed.z0 = 0.125;
+  a.taken = 1, a.sub_slots = {1, 0}, a.uncovered = 0.25, a.excess = {0.5, 0.75};
+  const std::vector<ServedPlacement> list = {a, b, ServedPlacement()};
+  const std::string bytes = PackServedPlacements(list);
+  const auto back = UnpackServedPlacements(bytes);
+  REQUIRE(back.size() == list.size());
+  for (std::size_t i = 0; i < list.size(); i++)
+  {
+    CHECK(SameServed(back[i], list[i]));
+  }
+  CHECK(UnpackServedPlacements(PackServedPlacements({})).empty());
+  for (const std::size_t cut :
+       {std::size_t(0), std::size_t(5), bytes.size() / 2, bytes.size() - 1})
+  {
+    CHECK_THROWS_AS(UnpackServedPlacements(std::string_view(bytes).substr(0, cut)),
+                    std::runtime_error);
+  }
+  CHECK_THROWS_AS(UnpackServedPlacements(bytes + "x"), std::runtime_error);
+  auto s = RunAlong(4, 2, ServedBy::kSectionDrive, "b", -5.0, -1);
+  s.builds.push_back("c"), s.stretch.build = "b", s.stretch.metal_side = -1;
+  s.stretch.group_points = {{1.0, 2.0, 3.0}, {4.0, 5.0, 6.0, 7.0, 8.0, 9.0}};
+  s.stretch.fallback = "GROUPS";
+  const std::vector<ServedStretch> runs = {
+      s, RunAlong(0, -1, ServedBy::kSectionOwner, "a", 0.0, 1)};
+  const std::string run_bytes = PackServedStretches(runs);
+  const auto runs_back = UnpackServedStretches(run_bytes);
+  REQUIRE(runs_back.size() == runs.size());
+  CHECK((SameStretch(runs_back[0], runs[0]) && SameStretch(runs_back[1], runs[1])));
+  CHECK_THROWS_AS(UnpackServedStretches(std::string_view(run_bytes).substr(0, 20)),
+                  std::runtime_error);
+  CHECK_THROWS_AS(UnpackServedStretches(run_bytes + "x"), std::runtime_error);
+}
+
+TEST_CASE("IdentificationV2 serving THE DRIVER: the blocks to the ranks, the fallback and "
+          "the section pass, one canonical list at every rank count",
+          "[identificationv2][Serial][Parallel]")
+{
+  HeldEntries all;
+  ServingPlan plan;
+  plan.placements = {Served(0, kOneGroup, all, kI, {0.0, 0.0}),
+                     Served(1, kThreeGroups, all, kTurn, {5.0, -3.0}),
+                     Served(2, kOneGroup, all, kMirror, {-4.0, 6.0}, 1.5),
+                     Served(3, kThreeGroups, all, kI, {500.0, 0.0})};  // DRIVE
+  const auto index = ReadStoreIndex(EnergiesStore(), Options());
+  const auto row = std::find_if(index.rows.begin(), index.rows.end(), [](const auto &r)
+                                { return r.family == "SECTION" && r.state == "BUILT"; });
+  REQUIRE(row != index.rows.end());
+  const std::string section = row->name;
+  HoldEntries(all, EnergiesStore(), index, {section}, Options());
+  const int side = all.builds.at(section).entry.at("substrate_side").get<int>();
+  // A section home's run; owner 3's and owner 0's held runs (DRIVE; CONDUCTORS at part 1
+  // only); a NOT-BUILT owner's run.
+  plan.stretches = {RunAlong(0, -1, ServedBy::kSectionOwner, section, 0.0, side),
+                    RunAlong(1, 3, ServedBy::kStoredModel, section, 5.0, side),
+                    RunAlong(2, 0, ServedBy::kStoredModel, section, -5.0, side),
+                    RunAlong(4, 9, ServedBy::kSectionNotBuilt, section, 10.0, side)};
+  ServingRoute route;
+  route.store = EnergiesStore();
+  for (std::int64_t o = 0; o < 10; o++)
+  {
+    route.owner_row.push_back(100 + o);
+  }
+  const std::vector<double> excitation = {1.0, 1.0};
+  const ServingRunSettings settings = {Settings(), 4, 1.9};
+  const auto run = [&](mfem::ParMesh &mesh)
+  {
+    DeviceFields fields(mesh);
+    return ServeEnergies(mesh, route, Mpi::Root(mesh.GetComm()) ? plan : ServingPlan(),
+                         Options(), fields.pointers, excitation, settings);
+  };
+  auto whole_serial = DeviceBox(6), serial = DeviceBox(6);
+  mfem::ParMesh whole(MPI_COMM_SELF, whole_serial), mesh(MPI_COMM_WORLD, serial);
+  const auto reference = run(whole);
+  const auto got = run(mesh);
+  // The placements' records bit for bit those of the block served directly (the bytes).
+  DeviceFields fields(whole);
+  HeldEntries held;
+  auto block = plan.placements;
+  const auto direct =
+      ServeStoredModels(whole, block, held, EnergiesStore(), index, Options(),
+                        fields.pointers, excitation, settings.models);
+  std::vector<ServedRecord> expected;
+  for (std::size_t i = 0; i < block.size(); i++)
+  {
+    const auto r = RecordsOfPlacement(block[i], direct[i], 100 + block[i].owner, 2);
+    expected.insert(expected.end(), r.begin(), r.end());
+  }
+  using Key = std::tuple<std::int64_t, std::int64_t, std::int32_t, ServedBy, std::string>;
+  const std::vector<Key> keys = {{0, -1, 0, ServedBy::kStoredModel, ""},
+                                 {0, -1, 1, ServedBy::kSectionConductors, kConductorsWord},
+                                 {0, 2, 1, ServedBy::kRaw, kConductorsWord},
+                                 {1, -1, 0, ServedBy::kStoredModel, ""},
+                                 {1, -1, 1, ServedBy::kSectionConductors, kConductorsWord},
+                                 {2, -1, 0, ServedBy::kStoredModel, ""},
+                                 {2, -1, 1, ServedBy::kSectionConductors, kConductorsWord},
+                                 {3, -1, 0, ServedBy::kSectionDrive, kDriveWord},
+                                 {3, -1, 1, ServedBy::kSectionDrive, kDriveWord},
+                                 {3, 1, 0, ServedBy::kSectionDrive, ""},
+                                 {3, 1, 1, ServedBy::kRaw, kConductorsWord},
+                                 {9, 4, 0, ServedBy::kSectionNotBuilt, ""},
+                                 {9, 4, 1, ServedBy::kRaw, kConductorsWord},
+                                 {-1, 0, 0, ServedBy::kSectionOwner, ""},
+                                 {-1, 0, 1, ServedBy::kRaw, kConductorsWord}};
+  const auto key = [](const ServedRecord &s)
+  { return Key{s.record.owner, s.run, s.record.field.field, s.record.by, s.record.word}; };
+  std::vector<Key> reference_keys;
+  for (const auto &s : reference.records)
+  {
+    reference_keys.push_back(key(s));
+  }
+  CHECK(reference_keys == keys);
+  for (const auto &s : reference.records)
+  {
+    CAPTURE(s.record.owner, s.run, s.record.field.field);
+    CHECK((s.record.row == ((s.record.owner >= 0) ? 100 + s.record.owner : -1)));
+    const auto e = std::find_if(expected.begin(), expected.end(), [&](const auto &x)
+                                { return s.run < 0 && key(x) == key(s); });
+    if (e != expected.end())
+    {
+      CHECK((e->record.served == s.record.served &&
+             e->record.departure == s.record.departure));
+    }
+    CHECK((s.run < 0 || s.record.by == ServedBy::kRaw || s.record.served[0] > 0.0));
+  }
+  std::size_t matched = 0;
+  for (const auto &x : expected)
+  {
+    matched += std::count_if(reference.records.begin(), reference.records.end(),
+                             [&](const auto &s) { return s.run < 0 && key(s) == key(x); });
+  }
+  CHECK(matched == expected.size());
+  // The runs in run order: each its cause, the section taken, applied.
+  REQUIRE(reference.runs.size() == 4);
+  const std::vector<std::pair<std::int64_t, ServedBy>> runs = {
+      {0, ServedBy::kSectionOwner},
+      {1, ServedBy::kSectionDrive},
+      {2, ServedBy::kSectionConductors},
+      {4, ServedBy::kSectionNotBuilt}};
+  for (std::size_t i = 0; i < runs.size(); i++)
+  {
+    CAPTURE(i);
+    CHECK(reference.runs[i].run == runs[i].first);
+    CHECK(reference.runs[i].by == runs[i].second);
+    CHECK((reference.runs[i].build == section && reference.runs[i].word.empty()));
+  }
+  // At every rank count the same list; its numbers to 1e-11 of one rank's (WR-R6 (a)).
+  if (!Mpi::Root(MPI_COMM_WORLD))
+  {
+    CHECK((got.records.empty() && got.runs.empty()));
+    return;
+  }
+  const auto close = [](double x, double y)
+  { return std::abs(x - y) <= 1.0e-11 * std::max({std::abs(x), std::abs(y), 1.0e-300}); };
+  REQUIRE(got.records.size() == reference.records.size());
+  for (std::size_t i = 0; i < got.records.size(); i++)
+  {
+    const auto &x = got.records[i].record, &y = reference.records[i].record;
+    CAPTURE(i, x.owner, got.records[i].run);
+    CHECK(key(got.records[i]) == key(reference.records[i]));
+    CHECK((close(x.served[0], y.served[0]) && close(x.served[1], y.served[1]) &&
+           close(x.served[2], y.served[2]) && close(x.departure, y.departure)));
+  }
+  REQUIRE(got.runs.size() == reference.runs.size());
+  for (std::size_t i = 0; i < got.runs.size(); i++)
+  {
+    const auto &x = got.runs[i], &y = reference.runs[i];
+    CHECK((x.run == y.run && x.owner == y.owner && x.by == y.by && x.build == y.build &&
+           x.word == y.word && x.clipped == y.clipped &&
+           close(x.clipped_weight, y.clipped_weight)));
+  }
+}
+
+TEST_CASE("IdentificationV2 serving CONDUCTORS AT ITS BAR: a spread 1e-11 either side of "
+          "the bar reads the same word at every rank count (WR-R6 (2))",
+          "[identificationv2][Serial][Parallel]")
+{
+  HeldEntries all;
+  const std::vector<ServedPlacement> placements = {
+      Served(0, kOneGroup, all, kI, {0.0, 0.0}),
+      Served(1, kThreeGroups, all, kTurn, {5.0, -3.0})};
+  const auto index = ReadStoreIndex(EnergiesStore(), Options());
+  const std::vector<double> excitation = {1.0, 1.0};
+  // Two potentials 0.37 V + s (x + y / 2) / (30 um), each written exactly.
+  const auto serve =
+      [&](mfem::ParMesh &mesh, std::vector<ServedPlacement> block, std::array<double, 2> s)
+  {
+    mfem::H1_FECollection fec(4, 3);
+    mfem::ParFiniteElementSpace fes(&mesh, &fec);
+    std::vector<std::unique_ptr<mfem::ParGridFunction>> parts;
+    std::vector<const mfem::ParGridFunction *> pointers;
+    for (const double c : s)
+    {
+      mfem::FunctionCoefficient f([c](const mfem::Vector &x)
+                                  { return 0.37 + c * (x(0) + 0.5 * x(1)) / 30.0; });
+      parts.push_back(std::make_unique<mfem::ParGridFunction>(&fes));
+      parts.back()->ProjectCoefficient(f);
+      pointers.push_back(parts.back().get());
+    }
+    HeldEntries held;
+    return ServeStoredModels(mesh, block, held, EnergiesStore(), index, Options(), pointers,
+                             excitation, Settings());
+  };
+  const auto largest = [](const PlacementField &f)
+  { return *std::max_element(f.groups.spread.begin(), f.groups.spread.end()); };
+  auto whole_serial = DeviceBox(6), serial = DeviceBox(6);
+  mfem::ParMesh whole(MPI_COMM_SELF, whole_serial), mesh(MPI_COMM_WORLD, serial);
+  const double bar = kGroupSpreadBar * std::max(excitation[0], kGroupSpreadFloor);
+  const int np = Mpi::Size(MPI_COMM_WORLD), rank = Mpi::Rank(MPI_COMM_WORLD);
+  for (std::size_t p = 0; p < placements.size(); p++)
+  {
+    CAPTURE(p, np);
+    const auto unit = serve(whole, {placements[p]}, {1.0, 1.0});  // the spread at slope 1
+    REQUIRE(unit[0].by == ServedBy::kStoredModel);
+    const double D = largest(unit[0].fields[0]);
+    REQUIRE(D > 0.0);
+    const std::array<double, 2> s = {bar / D * (1.0 - 1.0e-11), bar / D * (1.0 + 1.0e-11)};
+    const auto one = serve(whole, {placements[p]}, s);
+    std::vector<ServedPlacement> block;
+    if (static_cast<int>(p) % np == rank)
+    {
+      block.push_back(placements[p]);
+    }
+    const auto many = serve(mesh, block, s);
+    for (const auto *out : {&one, &many})
+    {
+      if (out->empty())
+      {
+        continue;
+      }
+      const auto &f = (*out)[0].fields;
+      INFO("the spreads over the bar: " << largest(f[0]) / bar << ", "
+                                        << largest(f[1]) / bar);
+      CHECK((largest(f[0]) < bar && largest(f[1]) > bar));
+      CHECK((!f[0].groups.conductors && f[1].groups.conductors));
+    }
+  }
 }
 
 }  // namespace palace::identv2

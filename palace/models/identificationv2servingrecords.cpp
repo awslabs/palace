@@ -221,13 +221,14 @@ std::vector<ServedRecord> GatherServedRecords(const std::vector<ServedRecord> &r
   {
     out.push_back(GetRecord(all, at));
   }
-  // The canonical order: the hand-over's owners, then the section homes' runs; within one,
-  // field then part (never the ranks' order).
+  // The canonical order: the hand-over's owners (each its own record, run -1, before its
+  // runs' by run), then the section homes' runs; within one, field then part (never the
+  // ranks' order).
   const auto key = [](const ServedRecord &s)
   {
     const auto &r = s.record;
-    return std::make_tuple(r.owner < 0, (r.owner < 0) ? s.run : r.owner, r.field.field,
-                           r.field.part);
+    return std::make_tuple(r.owner < 0, (r.owner < 0) ? s.run : r.owner, s.run,
+                           r.field.field, r.field.part);
   };
   std::stable_sort(out.begin(), out.end(), [&](const ServedRecord &a, const ServedRecord &b)
                    { return key(a) < key(b); });

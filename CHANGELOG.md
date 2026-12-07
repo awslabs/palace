@@ -794,6 +794,15 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     midpoint of the group's widest metal interval of the entry's own section problem, placed
     at every station of the run, and reads GROUPS (raw, counted) where no point lies surely
     on the device's metal. No run reaches it yet; every output file is unchanged.
+  - IDENTIFICATION v2, THE WIRING, the serving's driver (lane idv2-wire, W3d; ruling WR-R6):
+    after the solve the root's placements go to their ranks by their stored work, each rank
+    reads the library's index once and serves its block; the owners sent to their own
+    sections by DRIVE, SLOTS, NO-SHARED-GROUP or CONDUCTORS (at that field part only) are
+    collected on the root, and a second pass serves the section homes' runs, the runs of the
+    owners whose model is not built and those owners' runs, each by the first of its
+    sections that is built and accepted; every record is gathered in the canonical order.
+    A word that decides raw or served reads the same at every rank count. No run reaches it
+    yet; every output file is unchanged.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the

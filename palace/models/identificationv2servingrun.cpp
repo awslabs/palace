@@ -1,0 +1,523 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+#include <algorithm>
+#include <cstring>
+#include <map>
+#include <set>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <type_traits>
+#include <vector>
+#include <fmt/format.h>
+#include <mfem.hpp>
+#include "models/identificationv2application.hpp"
+#include "models/identificationv2servingenergies.hpp"
+#include "utils/communication.hpp"
+
+// THE SERVING'S DRIVER (lane idv2-wire, commit W3d; contract 1 S8, 3, 5): the plan's
+// placements to their ranks, the stored models served, the fallback set, the section pass
+// and the canonical gather.
+
+namespace palace::identv2
+{
+
+namespace
+{
+
+// The bytes of the plan's pieces: every field in order, a size before each list.
+struct Writer
+{
+  std::string out;
+  template <class T>
+  void Put(const T &v)
+  {
+    static_assert(std::is_trivially_copyable_v<T>);
+    out.append(reinterpret_cast<const char *>(&v), sizeof(T));
+  }
+  void Put(const std::string &s)
+  {
+    Put(static_cast<std::int64_t>(s.size()));
+    out.append(s);
+  }
+  template <class T>
+  void Put(const std::vector<T> &v)
+  {
+    Put(static_cast<std::int64_t>(v.size()));
+    for (const auto &x : v)
+    {
+      Put(x);
+    }
+  }
+};
+
+struct Reader
+{
+  std::string_view in;
+  std::size_t at = 0;
+  void Need(std::size_t bytes)
+  {
+    if (bytes > in.size() - at)
+    {
+      throw std::runtime_error("the serving's bytes end inside a field");
+    }
+  }
+  template <class T>
+  void Get(T &v)
+  {
+    static_assert(std::is_trivially_copyable_v<T>);
+    Need(sizeof(T));
+    std::memcpy(&v, in.data() + at, sizeof(T));
+    at += sizeof(T);
+  }
+  std::size_t Size(std::size_t least_bytes)
+  {
+    std::int64_t n = 0;
+    Get(n);
+    if (n < 0 || static_cast<std::size_t>(n) > (in.size() - at) / least_bytes)
+    {
+      throw std::runtime_error("the serving's bytes give a size beyond their end");
+    }
+    return static_cast<std::size_t>(n);
+  }
+  void Get(std::string &s)
+  {
+    const std::size_t n = Size(1);
+    s.assign(in.data() + at, n);
+    at += n;
+  }
+  template <class T>
+  void Get(std::vector<T> &v)
+  {
+    v.resize(Size(std::is_trivially_copyable_v<T> ? sizeof(T) : sizeof(std::int64_t)));
+    for (auto &x : v)
+    {
+      Get(x);
+    }
+  }
+};
+
+void PutPlacement(Writer &w, const Placement &p)
+{
+  w.Put(p.owner), w.Put(static_cast<std::int64_t>(p.candidates.size()));
+  for (const auto &c : p.candidates)
+  {
+    w.Put(c.build), w.Put(c.reading);
+  }
+  w.Put(p.origin), w.Put(p.frame), w.Put(p.z), w.Put(p.substrate_side);
+  w.Put(p.owned_slots), w.Put(p.build), w.Put(p.reading), w.Put(p.fallback);
+  w.Put(p.passed_over);
+}
+
+void GetPlacement(Reader &r, Placement &p)
+{
+  r.Get(p.owner);
+  p.candidates.resize(r.Size(2 * sizeof(std::int64_t)));
+  for (auto &c : p.candidates)
+  {
+    r.Get(c.build), r.Get(c.reading);
+  }
+  r.Get(p.origin), r.Get(p.frame), r.Get(p.z), r.Get(p.substrate_side);
+  r.Get(p.owned_slots), r.Get(p.build), r.Get(p.reading), r.Get(p.fallback);
+  r.Get(p.passed_over);
+}
+
+void PutStretch(Writer &w, const SectionStretch &s)
+{
+  w.Put(s.owner), w.Put(s.build), w.Put(s.polyline), w.Put(s.xi0), w.Put(s.xi1);
+  w.Put(s.metal_side), w.Put(s.substrate_side), w.Put(s.group_points), w.Put(s.fallback);
+}
+
+void GetStretch(Reader &r, SectionStretch &s)
+{
+  r.Get(s.owner), r.Get(s.build), r.Get(s.polyline), r.Get(s.xi0), r.Get(s.xi1);
+  r.Get(s.metal_side), r.Get(s.substrate_side), r.Get(s.group_points), r.Get(s.fallback);
+}
+
+}  // namespace
+
+std::string PackServedPlacements(const std::vector<ServedPlacement> &list)
+{
+  Writer w;
+  w.Put(static_cast<std::int64_t>(list.size()));
+  for (const auto &sp : list)
+  {
+    w.Put(sp.owner), w.Put(static_cast<std::int64_t>(sp.candidates.size()));
+    for (const auto &c : sp.candidates)
+    {
+      PutPlacement(w, c.placement);
+      w.Put(c.placed.origin), w.Put(c.placed.frame), w.Put(c.placed.z_member);
+      w.Put(c.placed.z0), w.Put(c.placed.s_z), w.Put(c.stretch);
+    }
+    w.Put(sp.taken), w.Put(sp.sub_slots), w.Put(sp.uncovered), w.Put(sp.excess);
+  }
+  return std::move(w.out);
+}
+
+std::vector<ServedPlacement> UnpackServedPlacements(std::string_view bytes)
+{
+  Reader r{bytes};
+  std::vector<ServedPlacement> list(r.Size(2 * sizeof(std::int64_t)));
+  for (auto &sp : list)
+  {
+    r.Get(sp.owner);
+    sp.candidates.resize(r.Size(sizeof(std::int64_t)));
+    for (auto &c : sp.candidates)
+    {
+      GetPlacement(r, c.placement);
+      r.Get(c.placed.origin), r.Get(c.placed.frame), r.Get(c.placed.z_member);
+      r.Get(c.placed.z0), r.Get(c.placed.s_z), r.Get(c.stretch);
+    }
+    r.Get(sp.taken), r.Get(sp.sub_slots), r.Get(sp.uncovered), r.Get(sp.excess);
+  }
+  if (r.at != bytes.size())
+  {
+    throw std::runtime_error("the serving's placement bytes run past their list");
+  }
+  return list;
+}
+
+std::string PackServedStretches(const std::vector<ServedStretch> &list)
+{
+  Writer w;
+  w.Put(static_cast<std::int64_t>(list.size()));
+  for (const auto &s : list)
+  {
+    w.Put(s.owner), w.Put(s.run), w.Put(s.by), w.Put(s.builds);
+    PutStretch(w, s.stretch);
+  }
+  return std::move(w.out);
+}
+
+std::vector<ServedStretch> UnpackServedStretches(std::string_view bytes)
+{
+  Reader r{bytes};
+  std::vector<ServedStretch> list(r.Size(2 * sizeof(std::int64_t)));
+  for (auto &s : list)
+  {
+    r.Get(s.owner), r.Get(s.run), r.Get(s.by), r.Get(s.builds);
+    GetStretch(r, s.stretch);
+  }
+  if (r.at != bytes.size())
+  {
+    throw std::runtime_error("the serving's stretch bytes run past their list");
+  }
+  return list;
+}
+
+namespace
+{
+
+// THE SECTION PASS-OVER's test of one candidate: held as an accepted BUILT section with its
+// arrays and a 1D wall (StretchFallback's tests of the build, in its order).
+bool ServesAsSection(const HeldEntries &held, const std::string &name)
+{
+  const auto it = held.builds.find(name);
+  if (it == held.builds.end())
+  {
+    return false;
+  }
+  const auto &b = it->second;
+  return !b.refusal && b.prepared.accepted && b.row.family == "SECTION" &&
+         b.row.state == "BUILT" && b.has_arrays && b.stored.wall_dimension == 1;
+}
+
+// The root's placements to their ranks (rank_of, OwnerBlocks's), each rank's in plan order.
+std::vector<ServedPlacement> ScatterPlacements(const std::vector<ServedPlacement> &all,
+                                               const std::vector<int> &rank_of,
+                                               MPI_Comm comm)
+{
+  const int P = Mpi::Size(comm);
+  std::vector<char> data;
+  std::vector<std::int64_t> counts(static_cast<std::size_t>(P), 0);
+  if (Mpi::Root(comm))
+  {
+    for (int r = 0; r < P; r++)
+    {
+      std::vector<ServedPlacement> block;
+      for (std::size_t i = 0; i < all.size(); i++)
+      {
+        if (rank_of[i] == r)
+        {
+          block.push_back(all[i]);
+        }
+      }
+      const std::string bytes = PackServedPlacements(block);
+      data.insert(data.end(), bytes.begin(), bytes.end());
+      counts[static_cast<std::size_t>(r)] = static_cast<std::int64_t>(bytes.size());
+    }
+  }
+  const auto mine = Mpi::ScattervLarge(data, counts, 0, comm);
+  return UnpackServedPlacements(std::string_view(mine.data(), mine.size()));
+}
+
+// The root's list on every rank.
+std::vector<ServedStretch> BroadcastStretches(const std::vector<ServedStretch> &list,
+                                              MPI_Comm comm)
+{
+  std::string bytes = Mpi::Root(comm) ? PackServedStretches(list) : std::string();
+  auto n = static_cast<std::int64_t>(bytes.size());
+  Mpi::Broadcast(1, &n, 0, comm);
+  bytes.resize(static_cast<std::size_t>(n));
+  Mpi::BroadcastLarge(n, bytes.data(), 0, comm);
+  return UnpackServedStretches(bytes);
+}
+
+// One record a part of an applied section run: its cause, or raw by its word (the
+// application's fallback) or by CONDUCTORS at that part; served: the p + 1 station sums by
+// Type; departure: its groups' largest spread there (V).
+std::vector<ServedRecord> RecordsOfRun(const ServedStretch &s,
+                                       const StretchApplication &app, std::int64_t row,
+                                       std::size_t parts)
+{
+  std::vector<ServedRecord> out;
+  for (std::size_t f = 0; f < parts; f++)
+  {
+    ServedRecord &sr = out.emplace_back();
+    OwnerRecord &o = sr.record;
+    sr.run = s.run;
+    o.owner = s.owner, o.row = row, o.field = {static_cast<std::int32_t>(f), 0};
+    o.by = s.by;
+    if (!app.fallback.empty())
+    {
+      o.by = ServedBy::kRaw, o.word = app.fallback;
+      continue;
+    }
+    for (const double spread : app.groups.at(f).spread)
+    {
+      o.departure = std::max(o.departure, spread);
+    }
+    if (app.groups[f].conductors)
+    {
+      o.by = ServedBy::kRaw, o.word = kConductorsWord;
+      continue;
+    }
+    const auto &sums = app.sums.at(f)[0];
+    for (std::size_t t = 0; t < kServedTypes; t++)
+    {
+      const auto e = std::find_if(sums.begin(), sums.end(), [&](const TypeEnergy &x)
+                                  { return x.type == kServedTypeNames[t]; });
+      if (e == sums.end())
+      {
+        throw std::logic_error(fmt::format("run {}: its served section stores no {} "
+                                           "response in its owned slot",
+                                           s.run, kServedTypeNames[t]));
+      }
+      o.served[t] = e->energy;
+    }
+  }
+  return out;
+}
+
+}  // namespace
+
+ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
+                             const ServingPlan &plan, const StoreReadOptions &options,
+                             std::span<const mfem::ParGridFunction *const> fields,
+                             std::span<const double> excitation,
+                             const ServingRunSettings &settings,
+                             const ChunkConsumer &consumer)
+{
+  MPI_Comm comm = mesh.GetComm();
+  const bool root = Mpi::Root(comm);
+  const int P = Mpi::Size(comm), rank = Mpi::Rank(comm);
+  const std::size_t parts = fields.size();
+  std::string error;
+  StoreIndex index;  // read once a rank
+  try
+  {
+    index = ReadStoreIndex(route.store, options);
+  }
+  catch (const std::exception &e)
+  {
+    error = std::string(e.what()) + "\n";
+  }
+  StopOnAnyRank(comm, error);
+  // THE STORED MODELS: each placement's work by its candidates' builds; the blocks.
+  auto listed = static_cast<std::int64_t>(root ? plan.placements.size() : 0);
+  Mpi::Broadcast(1, &listed, 0, comm);
+  std::vector<Placement> work_list(static_cast<std::size_t>(listed));
+  for (std::size_t i = 0; root && i < work_list.size(); i++)
+  {
+    for (const auto &c : plan.placements[i].candidates)
+    {
+      work_list[i].candidates.push_back({c.placement.build, c.placement.reading});
+    }
+  }
+  const auto rank_of = OwnerBlocks(PlacementWork(route.store, index, work_list, comm), P);
+  auto block = ScatterPlacements(plan.placements, rank_of, comm);
+  std::vector<PlacementServing> served;
+  {
+    HeldEntries held;  // the stored 3D models, dropped after their pass
+    served = ServeStoredModels(mesh, block, held, route.store, index, options, fields,
+                               excitation, settings.models, consumer);
+  }
+  std::vector<ServedRecord> records;
+  std::vector<std::int64_t> fallback;  // (owner, part or -1: every part, its cause)
+  try
+  {
+    for (std::size_t i = 0; i < block.size(); i++)
+    {
+      const auto &s = served[i];
+      const std::int64_t o = block[i].owner;
+      const auto r = RecordsOfPlacement(block[i], s, route.owner_row.at(o), parts);
+      records.insert(records.end(), r.begin(), r.end());
+      if (s.by == ServedBy::kSectionDrive || s.by == ServedBy::kSectionSlots ||
+          s.by == ServedBy::kSectionUnanchored)
+      {
+        fallback.insert(fallback.end(), {o, -1, static_cast<std::int64_t>(s.by)});
+      }
+      for (std::size_t f = 0; s.by == ServedBy::kStoredModel && f < parts; f++)
+      {
+        if (s.fields.at(f).groups.conductors)
+        {
+          fallback.insert(fallback.end(),
+                          {o, static_cast<std::int64_t>(f),
+                           static_cast<std::int64_t>(ServedBy::kSectionConductors)});
+        }
+      }
+    }
+  }
+  catch (const std::exception &e)
+  {
+    error = std::string(e.what()) + "\n";
+  }
+  StopOnAnyRank(comm, error);
+  // THE FALLBACK SET on the root: per owner its cause and the parts it needs; the pass's
+  // runs: the section homes', the NOT-BUILT owners', the fallback owners' held runs.
+  const auto all_fallback = Mpi::GatherLarge(fallback, 0, comm);
+  std::map<std::int64_t, std::pair<ServedBy, std::vector<bool>>> needs;
+  std::vector<ServedStretch> pass;
+  if (root)
+  {
+    for (std::size_t k = 0; k + 2 < all_fallback.size(); k += 3)
+    {
+      auto &[by, at] = needs[all_fallback[k]];
+      by = static_cast<ServedBy>(all_fallback[k + 2]);
+      at.resize(parts, false);
+      for (std::size_t f = 0; f < parts; f++)
+      {
+        at[f] = at[f] || all_fallback[k + 1] < 0 ||
+                all_fallback[k + 1] == static_cast<std::int64_t>(f);
+      }
+    }
+    for (const auto &s : plan.stretches)
+    {
+      const auto it = needs.find(s.owner);
+      if (s.by != ServedBy::kStoredModel || it != needs.end())
+      {
+        pass.push_back(s);
+        pass.back().by = (s.by == ServedBy::kStoredModel) ? it->second.first : s.by;
+      }
+    }
+  }
+  pass = BroadcastStretches(pass, comm);
+  // THE SECTION PASS: the runs to their ranks, their stations, each run's build in rank
+  // and its group points on its rank (none: GROUPS, the application's word).
+  std::vector<SectionStretch> stretches;
+  for (const auto &s : pass)
+  {
+    stretches.push_back(s.stretch);
+  }
+  const double R = settings.R_um, ls = settings.models.length_scale;
+  const auto run_rank = OwnerBlocks(StretchWork(stretches, R), P);
+  const auto stations = StationsOnMesh(mesh, stretches, run_rank, settings.order, ls,
+                                       kInFaceToleranceOverR * R);
+  HeldEntries sections;
+  try
+  {
+    std::set<std::string> names;
+    for (std::size_t i = 0; i < pass.size(); i++)
+    {
+      if (run_rank[i] == rank)
+      {
+        names.insert(pass[i].builds.begin(), pass[i].builds.end());
+      }
+    }
+    HoldEntries(sections, route.store, index, {names.begin(), names.end()}, options);
+    for (std::size_t i = 0; i < pass.size(); i++)
+    {
+      if (run_rank[i] != rank)
+      {
+        continue;
+      }
+      const auto &builds = pass[i].builds;
+      const auto taken = std::find_if(builds.begin(), builds.end(), [&](const auto &b)
+                                      { return ServesAsSection(sections, b); });
+      auto &s = stretches[i];
+      s.build = (taken != builds.end()) ? *taken : (builds.empty() ? "" : builds[0]);
+      s.group_points.clear();
+      if (taken != builds.end())
+      {
+        try
+        {
+          s.group_points =
+              SectionGroupPoints(sections.builds.at(s.build), stations[i].stations,
+                                 s.metal_side, s.substrate_side, settings.models.t_um);
+        }
+        catch (const std::runtime_error &)
+        {
+          s.group_points.clear();  // its SMP refused: no group point (GROUPS)
+        }
+      }
+    }
+  }
+  catch (const std::exception &e)
+  {
+    error = std::string(e.what()) + "\n";
+  }
+  StopOnAnyRank(comm, error);
+  const StationWalkSettings walk = {kInFaceToleranceOverR * R * ls, kDeltaOutOverR * R * ls,
+                                    ls};
+  const auto apps = ApplySectionsAtStations(mesh, stretches, run_rank, stations, sections,
+                                            fields, excitation, walk);
+  Writer runs;  // per applied run: its index in the pass, clipped, weight, build, word
+  try
+  {
+    for (const auto &app : apps)
+    {
+      const auto &s = pass[app.stretch];
+      const std::int64_t row = (s.owner >= 0) ? route.owner_row.at(s.owner) : -1;
+      const auto r = RecordsOfRun(s, app, row, parts);
+      records.insert(records.end(), r.begin(), r.end());
+      runs.Put(static_cast<std::int64_t>(app.stretch));
+      runs.Put(static_cast<std::int64_t>(app.clipped[0])), runs.Put(app.clipped_weight[0]);
+      runs.Put(stretches[app.stretch].build), runs.Put(app.fallback);
+    }
+  }
+  catch (const std::exception &e)
+  {
+    error = std::string(e.what()) + "\n";
+  }
+  StopOnAnyRank(comm, error);
+  // THE CANONICAL GATHER; a fallback owner's runs at its fallback's parts only.
+  ServedEnergies out;
+  for (auto &g : GatherServedRecords(records, comm))
+  {
+    const auto it = needs.find(g.record.owner);
+    if (g.run >= 0 && it != needs.end() &&
+        !it->second.second.at(static_cast<std::size_t>(g.record.field.field)))
+    {
+      continue;
+    }
+    out.records.push_back(std::move(g));
+  }
+  const std::vector<char> mine(runs.out.begin(), runs.out.end());
+  const auto all_runs = Mpi::GatherLarge(mine, 0, comm);
+  Reader r{std::string_view(all_runs.data(), all_runs.size())};
+  while (r.at < all_runs.size())
+  {
+    std::int64_t i = 0;
+    r.Get(i);
+    const auto &s = pass.at(static_cast<std::size_t>(i));
+    ServedRun &run = out.runs.emplace_back();
+    run.run = s.run, run.owner = s.owner, run.by = s.by;
+    r.Get(run.clipped), r.Get(run.clipped_weight), r.Get(run.build), r.Get(run.word);
+  }
+  std::sort(out.runs.begin(), out.runs.end(),
+            [](const ServedRun &a, const ServedRun &b) { return a.run < b.run; });
+  return out;
+}
+
+}  // namespace palace::identv2

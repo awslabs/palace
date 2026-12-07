@@ -11,6 +11,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 #include <mpi.h>
 #include "models/identificationv2field.hpp"
@@ -153,7 +154,9 @@ std::vector<std::vector<double>> SectionGroupPoints(const StoredBuild &section,
                                                     double t_um);
 
 // A SERVED RECORD (contract 3): the declarations' per-owner record of one field part and,
-// for a section home's run (record.owner -1), the run's index in HandOver::runs (-1 else).
+// for a section run's record, the run's index in HandOver::runs (-1 else): a section
+// home's run (record.owner -1) or a run of a 3D owner's own (its NOT-BUILT model or its
+// run-time fallback: record.owner that owner).
 struct ServedRecord
 {
   OwnerRecord record;
@@ -170,10 +173,72 @@ std::vector<ServedRecord> RecordsOfPlacement(const ServedPlacement &sp,
                                              std::size_t parts);
 
 // THE CANONICAL GATHER (design note 19.7; WR-R4 (2): any field part's records): every
-// rank's records on the root ordered by (the hand-over owner; then the section homes' runs
-// by run), then field and part; empty elsewhere. Collective.
+// rank's records on the root ordered by (the hand-over owner, its own record before its
+// runs' by run; then the section homes' runs by run), then field and part; empty
+// elsewhere. Collective.
 std::vector<ServedRecord> GatherServedRecords(const std::vector<ServedRecord> &records,
                                               MPI_Comm comm);
+
+// A defect raised on some ranks (an exception's text), told on every rank before the next
+// collective: every rank throws std::runtime_error with the texts gathered on the root.
+void StopOnAnyRank(MPI_Comm comm, const std::string &local_error);
+
+// THE PLAN'S PIECES IN BYTES (the driver's blocks to the ranks, W3d): every field of each,
+// in order (no padding byte); Unpack throws std::runtime_error on bytes that are not one
+// such list.
+std::string PackServedPlacements(const std::vector<ServedPlacement> &list);
+std::vector<ServedPlacement> UnpackServedPlacements(std::string_view bytes);
+std::string PackServedStretches(const std::vector<ServedStretch> &list);
+std::vector<ServedStretch> UnpackServedStretches(std::string_view bytes);
+
+// THE SERVING RUN'S SETTINGS (W3d): the stored models' (t, um to the mesh's unit, the
+// walk, the chunk), the device field's order (the stations' Gauss order) and R (um): the
+// stretches' work (StretchWork), the stations' tau kInFaceToleranceOverR R and clip bar
+// kDeltaOutOverR R.
+struct ServingRunSettings
+{
+  ServingSettings models;
+  int order = 1;
+  double R_um = 0.0;
+};
+
+// ONE RUN OF THE SECTION PASS: the run, its owner (-1: a section home's), its cause (a 3D
+// owner's fallback run: that owner's run-time cause), the build taken (the first of its
+// candidates in rank held as an accepted BUILT section; none: the first, whose own word
+// ends the run), its word (StretchFallback's: LISTING, STAMP, SECTION, GROUPS; empty:
+// applied) and the clipped stations of its p + 1 set (count; weight, um).
+struct ServedRun
+{
+  std::int64_t run = -1, owner = -1;
+  ServedBy by = ServedBy::kSectionOwner;
+  std::string build, word;
+  std::int64_t clipped = 0;
+  double clipped_weight = 0.0;
+};
+
+// THE SERVING OF A RUN (contract 1 S8, 3; W3d), every field part at once ({f, 0}): the
+// root's plan placements to their ranks by their work (PlacementWork, OwnerBlocks), the
+// index read once a rank, the stored models served (ServeStoredModels; `consumer` its
+// second consumer); the fallback set on the root (DRIVE, SLOTS, NO-SHARED-GROUP: every
+// part; CONDUCTORS: its parts); THE SECTION PASS: the section homes', the NOT-BUILT owners'
+// and the fallback owners' runs to their ranks (StretchWork, OwnerBlocks), their stations
+// (StationsOnMesh), each run's build and group points (SectionGroupPoints), applied
+// (ApplySectionsAtStations): one record a run and part (served: the p + 1 station sums by
+// Type; its word or CONDUCTORS: raw, word kept; departure: its largest group spread, V).
+// On the root the records in canonical order (a fallback owner's runs at its fallback's
+// parts only) and the runs in run order; empty elsewhere. `plan` is read on the root only.
+// A defect on any rank stops every rank, named. Collective.
+struct ServedEnergies
+{
+  std::vector<ServedRecord> records;
+  std::vector<ServedRun> runs;
+};
+ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
+                             const ServingPlan &plan, const StoreReadOptions &options,
+                             std::span<const mfem::ParGridFunction *const> fields,
+                             std::span<const double> excitation,
+                             const ServingRunSettings &settings,
+                             const ChunkConsumer &consumer = {});
 
 }  // namespace palace::identv2
 
