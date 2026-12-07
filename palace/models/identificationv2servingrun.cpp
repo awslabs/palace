@@ -439,19 +439,7 @@ std::vector<ServedRecord> RecordsOfRun(const ServedStretch &s,
       o.by = ServedBy::kRaw, o.word = kConductorsWord;
       continue;
     }
-    const auto &sums = app.sums.at(f)[0];
-    for (std::size_t t = 0; t < kServedTypes; t++)
-    {
-      const auto e = std::find_if(sums.begin(), sums.end(), [&](const TypeEnergy &x)
-                                  { return x.type == kServedTypeNames[t]; });
-      if (e == sums.end())
-      {
-        throw std::logic_error(fmt::format("run {}: its served section stores no {} "
-                                           "response in its owned slot",
-                                           s.run, kServedTypeNames[t]));
-      }
-      o.served[t] = e->energy;
-    }
+    o.served = RunServedSums(app, at, f, s.run);
     sr.units = SubIntervalEnergies(app, at, f);
     sr.cell_word = (cell != nullptr) ? CellStateWord(*cell) : std::string();
     if (cell != nullptr && cell->state == CellState::kRead)
@@ -490,6 +478,43 @@ void RawIntervalsOf(const StretchApplication &app, const StretchStations &at,
       out.raw_length += b[i + 1] - b[i];
     }
   }
+}
+
+std::array<double, kServedTypes> RunServedSums(const StretchApplication &app,
+                                               const StretchStations &at, std::size_t f,
+                                               std::int64_t run)
+{
+  const auto &sums = app.sums.at(f)[0];
+  std::array<double, kServedTypes> out{};
+  if (sums.empty() && !at.stations.empty() && app.stations.size() == at.stations.size())
+  {
+    std::vector<char> left_out;
+    for (std::size_t j = 0; j < at.stations.size(); j++)
+    {
+      left_out.resize(std::max(left_out.size(), at.stations[j].interval + 1), 0);
+      left_out[at.stations[j].interval] |= app.stations[j].clipped ? 1 : 0;
+    }
+    const bool kept =
+        std::any_of(at.stations.begin(), at.stations.end(), [&](const Station &st)
+                    { return st.set == 0 && left_out[st.interval] == 0; });
+    if (!kept)
+    {
+      return out;
+    }
+  }
+  for (std::size_t t = 0; t < kServedTypes; t++)
+  {
+    const auto e = std::find_if(sums.begin(), sums.end(), [&](const TypeEnergy &x)
+                                { return x.type == kServedTypeNames[t]; });
+    if (e == sums.end())
+    {
+      throw std::logic_error(fmt::format("run {}: its served section stores no {} "
+                                         "response in its owned slot",
+                                         run, kServedTypeNames[t]));
+    }
+    out[t] = e->energy;
+  }
+  return out;
 }
 
 void SubIntervalEndsOf(const StretchApplication &app, const StretchStations &at,

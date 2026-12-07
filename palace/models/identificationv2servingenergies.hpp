@@ -265,6 +265,15 @@ struct ServedRun
 // out.raw_length. None where no station was applied.
 void RawIntervalsOf(const StretchApplication &app, const StretchStations &at,
                     const SectionStretch &s, ServedRun &out);
+// A RUN'S SERVED ENERGIES at part f by Type (kServedTypeNames' order): its station sums of
+// set 0 (app.sums). An EMPTY sum where every station of set 0 is left out (each of its
+// sub-intervals holds a clipped station: the run is raw as a whole by STATION-CLIPPED,
+// ruling WR-R9; the station walk's sums are then empty by its rule) reads 0 a Type; a sum
+// without a Type otherwise throws (a served section storing no response of that Type in
+// its owned slot: `run` names it).
+std::array<double, kServedTypes> RunServedSums(const StretchApplication &app,
+                                               const StretchStations &at, std::size_t f,
+                                               std::int64_t run);
 // A RUN'S SUB-INTERVALS' ENDS (W4d): the breakpoints of `at` as shares of the length of the
 // stretch s as RawIntervalsOf forms them (the last 1), into out.ends; none where no station
 // was applied (RawIntervalsOf's rule).

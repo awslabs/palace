@@ -896,6 +896,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     SurfaceResponse.V2Serving, and PatchEnergy writes surface-response-owners.csv.
     An eigenmode or driven full run and one with adaptive rounds stop by name after the
     lookup; a PreflightOnly run's census record is reworded. Switch-off outputs unchanged.
+  - IDENTIFICATION v2, THE WIRING, a section run raw as a whole (lane idv2-wire, the
+    end-to-end case; ruling WR-R9): a served section run whose every sub-interval holds a
+    clipped station no longer stops the run as if its section stored no response of a Type:
+    its served energies are 0 a Type and its whole length is raw, counted by STATION-CLIPPED.
+    A section storing no response of a served Type still stops. Switch-off outputs unchanged.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the

@@ -790,6 +790,61 @@ TEST_CASE("IdentificationV2 serving A RUN'S RAW SUB-INTERVALS: the clipped stati
   CHECK(none.raw_intervals.empty());
 }
 
+TEST_CASE("IdentificationV2 serving THE RUN SUMS: a run whose every sub-interval holds a "
+          "clipped station serves 0 a Type; a missing Type otherwise stops",
+          "[identificationv2][Serial]")
+{
+  // Ruling WR-R9: a sub-interval holding a clipped station is raw as a whole, and the
+  // station walk leaves the run's sums EMPTY when every sub-interval is so (its rule). Such
+  // a run is raw as a whole by STATION-CLIPPED: its served energies are 0 a Type, not a
+  // stop naming a Type its section stores. Three sub-intervals of 8 um, two stations of set
+  // 0 and one of set 1 a sub-interval.
+  StretchStations at;
+  at.breakpoints = {0.0, 2.0, 5.0, 8.0};
+  StretchApplication app;
+  for (std::size_t i = 0; i < 3; i++)
+  {
+    for (int j = 0; j < 3; j++)
+    {
+      Station st;
+      st.interval = i, st.set = (j < 2) ? 0 : 1, st.gauss = j % 2, st.weight = 1.0;
+      at.stations.push_back(st);
+      app.stations.emplace_back().clipped = (j == 2 - static_cast<int>(i % 3));
+    }
+  }
+  app.sums.resize(1);
+  const auto stop_text = [&](std::int64_t run)
+  {
+    try
+    {
+      RunServedSums(app, at, 0, run);
+    }
+    catch (const std::logic_error &e)
+    {
+      return std::string(e.what());
+    }
+    return std::string("no stop");
+  };
+  // (1) Every sub-interval holds a clipped station (of set 0 or of set 1): 0 a Type.
+  CHECK(RunServedSums(app, at, 0, 7) == std::array<double, kServedTypes>{0.0, 0.0, 0.0});
+  // (2) The sums as the walk forms them: read by Type in the order of record.
+  app.sums[0][0] = {{"MA", 3.0}, {"SA", 1.0}, {"MS", 2.0}};
+  CHECK(RunServedSums(app, at, 0, 7) == std::array<double, kServedTypes>{1.0, 2.0, 3.0});
+  // (3) A sum without a Type: the stop names the run and the Type.
+  app.sums[0][0].pop_back();
+  CHECK(stop_text(7) ==
+        "run 7: its served section stores no MS response in its owned slot");
+  // (4) Empty sums while a station of set 0 is kept (sub-interval 1 holds no clipped
+  // station): not the all-clipped case, so the stop stands.
+  app.sums[0][0].clear();
+  app.stations[4].clipped = false;
+  CHECK(stop_text(9) ==
+        "run 9: its served section stores no SA response in its owned slot");
+  // (5) A sub-interval whose only clipped station is of set 1 is left out as well.
+  app.stations[5].clipped = true;
+  CHECK(RunServedSums(app, at, 0, 9) == std::array<double, kServedTypes>{0.0, 0.0, 0.0});
+}
+
 namespace
 {
 
