@@ -5,8 +5,12 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <limits>
+#include <map>
 #include <memory>
+#include <set>
+#include <stdexcept>
 #include <utility>
 #include "utils/communication.hpp"
 
@@ -472,6 +476,30 @@ void VerifyAxisymmetric(const mfem::Mesh &mesh, bool axisymmetric)
               "The cut cell's axisymmetric (r, z) measure needs a two-dimensional mesh!");
 }
 
+// CALLER 2's integral on one element at one level (one definition for both of its forms):
+// 1/2 SUM over the rule's points of w |J| q, with the revolution measure in an axisymmetric
+// run.
+double ElementCellEnergy(mfem::ElementTransformation &T, const mfem::IntegrationRule &rule,
+                         const mfem::DenseMatrix &eps, bool axisymmetric, mfem::Vector &x,
+                         const CellIntegrand &q)
+{
+  double element = 0.0;
+  for (int i = 0; i < rule.GetNPoints(); i++)
+  {
+    const auto &ip = rule.IntPoint(i);
+    T.SetIntPoint(&ip);
+    const double value = q(T, eps);
+    if (axisymmetric)
+    {
+      T.Transform(ip, x);
+      element += 0.5 * ip.weight * T.Weight() * RevolutionMeasure(x) * value;
+      continue;
+    }
+    element += 0.5 * ip.weight * T.Weight() * value;
+  }
+  return element;
+}
+
 }  // namespace
 
 bool BuildElementRules(mfem::ElementTransformation &T, const CellIndicator &cell,
@@ -691,6 +719,18 @@ CellMatrix AssembleCellMatrix(mfem::ParFiniteElementSpace &fespace,
   return result;
 }
 
+CellIntegrand PotentialDensity(const mfem::ParGridFunction &phi)
+{
+  const int dim = phi.ParFESpace()->GetParMesh()->SpaceDimension();
+  return [&phi, grad = mfem::Vector(dim), flux = mfem::Vector(dim)](
+             mfem::ElementTransformation &T, const mfem::DenseMatrix &eps) mutable
+  {
+    phi.GetGradient(T, grad);
+    eps.Mult(grad, flux);
+    return grad * flux;
+  };
+}
+
 std::vector<std::array<double, 2>> CellEnergies(const mfem::ParGridFunction &phi,
                                                 const Permittivity &epsilon,
                                                 const std::vector<CellIndicator> &cells,
@@ -704,7 +744,8 @@ std::vector<std::array<double, 2>> CellEnergies(const mfem::ParGridFunction &phi
   mfem::IsoparametricTransformation T;
   ElementRules rules;
   mfem::DenseMatrix eps(dim);
-  mfem::Vector grad(dim), flux(dim), x(dim);
+  mfem::Vector x(dim);
+  const CellIntegrand q = PotentialDensity(phi);
   for (int e = 0; e < mesh.GetNE(); e++)
   {
     const int order = fespace.GetFE(e)->GetOrder();
@@ -723,24 +764,7 @@ std::vector<std::array<double, 2>> CellEnergies(const mfem::ParGridFunction &phi
       }
       for (int l = 0; l < 2; l++)
       {
-        double element = 0.0;
-        for (int i = 0; i < rules.level[l].GetNPoints(); i++)
-        {
-          const auto &ip = rules.level[l].IntPoint(i);
-          T.SetIntPoint(&ip);
-          phi.GetGradient(T, grad);
-          eps.Mult(grad, flux);
-          if (axisymmetric)
-          {
-            T.Transform(ip, x);
-            element += 0.5 * ip.weight * T.Weight() * RevolutionMeasure(x) * (grad * flux);
-          }
-          else
-          {
-            element += 0.5 * ip.weight * T.Weight() * (grad * flux);
-          }
-        }
-        totals[k][l].Add(element);
+        totals[k][l].Add(ElementCellEnergy(T, rules.level[l], eps, axisymmetric, x, q));
       }
     }
   }
@@ -750,6 +774,258 @@ std::vector<std::array<double, 2>> CellEnergies(const mfem::ParGridFunction &phi
     energies[k] = {totals[k][0].Value(), totals[k][1].Value()};
   }
   Mpi::GlobalSum(static_cast<int>(2 * cells.size()), energies.data()->data(),
+                 mesh.GetComm());
+  return energies;
+}
+
+namespace
+{
+
+// The relative and the coordinate-scaled margins on the partition's reach: the segments a
+// ball's reach finds include every one CellIndicator::Near keeps (its distance's round-off
+// is far below either).
+constexpr double kReachMargin = 1e-9, kCoordinateMargin = 1e-12;
+
+// THE SEGMENTS' CANDIDATE GRID (the partition's caller): a uniform grid of cell h; a
+// segment is registered in the cell of each of its points sampled at most h / 2 apart (its
+// ends among them). It only FINDS candidates: Near(c, reach) reads the cells within reach +
+// h of c in each coordinate and keeps the segments whose box grown by reach holds c,
+// increasing.
+class SegmentBins
+{
+  using Key = std::array<std::int64_t, 3>;
+  double h;
+  int dim;
+  std::vector<std::array<double, 6>> box;
+  std::vector<std::pair<Key, std::size_t>> cells;
+
+  Key KeyOf(const double *x) const
+  {
+    Key key{};
+    for (int d = 0; d < dim; d++)
+    {
+      key[d] = static_cast<std::int64_t>(std::floor(x[d] / h));
+    }
+    return key;
+  }
+
+public:
+  SegmentBins(const std::vector<Segment> &segments, const std::vector<std::size_t> &taken,
+              int dim_, double h_);
+  std::vector<std::size_t> Near(const double *c, double reach) const;
+};
+
+SegmentBins::SegmentBins(const std::vector<Segment> &segments,
+                         const std::vector<std::size_t> &taken, int dim_, double h_)
+  : h(h_), dim(dim_), box(segments.size())
+{
+  for (const std::size_t k : taken)
+  {
+    const Segment &s = segments[k];
+    double length = 0.0;
+    for (int d = 0; d < dim; d++)
+    {
+      const double u = s.first[d], v = u + s.direction[d];
+      box[k][d] = std::min(u, v), box[k][3 + d] = std::max(u, v);
+      length += s.direction[d] * s.direction[d];
+    }
+    const auto n = static_cast<std::int64_t>(std::ceil(2.0 * std::sqrt(length) / h));
+    for (std::int64_t i = 0; i <= n; i++)
+    {
+      const double t = (n > 0) ? static_cast<double>(i) / static_cast<double>(n) : 0.0;
+      double x[3] = {};
+      for (int d = 0; d < dim; d++)
+      {
+        x[d] = s.first[d] + t * s.direction[d];
+      }
+      cells.emplace_back(KeyOf(x), k);
+    }
+  }
+  std::sort(cells.begin(), cells.end());
+  cells.erase(std::unique(cells.begin(), cells.end()), cells.end());
+}
+
+std::vector<std::size_t> SegmentBins::Near(const double *c, double reach) const
+{
+  Key lo{}, hi{};
+  double count = 1.0;
+  for (int d = 0; d < dim; d++)
+  {
+    lo[d] = static_cast<std::int64_t>(std::floor((c[d] - reach - h) / h));
+    hi[d] = static_cast<std::int64_t>(std::floor((c[d] + reach + h) / h));
+    count *= static_cast<double>(hi[d] - lo[d] + 1);
+  }
+  std::vector<std::size_t> found;
+  if (count > static_cast<double>(cells.size()))  // a ball wider than the grid holds
+  {
+    for (const auto &[key, k] : cells)
+    {
+      bool inside = true;
+      for (int d = 0; d < dim; d++)
+      {
+        inside = inside && key[d] >= lo[d] && key[d] <= hi[d];
+      }
+      if (inside)
+      {
+        found.push_back(k);
+      }
+    }
+  }
+  else  // every cell of the box by one index over the dimensions (2D and 3D alike)
+  {
+    const auto total = static_cast<std::int64_t>(count);
+    for (std::int64_t i = 0; i < total; i++)
+    {
+      Key key{};
+      std::int64_t rest = i;
+      for (int d = 0; d < dim; d++)
+      {
+        const std::int64_t n = hi[d] - lo[d] + 1;
+        key[d] = lo[d] + rest % n, rest /= n;
+      }
+      auto it =
+          std::lower_bound(cells.begin(), cells.end(), std::make_pair(key, std::size_t{0}));
+      for (; it != cells.end() && it->first == key; ++it)
+      {
+        found.push_back(it->second);
+      }
+    }
+  }
+  std::sort(found.begin(), found.end());
+  found.erase(std::unique(found.begin(), found.end()), found.end());
+  std::erase_if(found,
+                [&](std::size_t k)
+                {
+                  bool out = false;
+                  for (int d = 0; d < dim; d++)
+                  {
+                    out = out || c[d] < box[k][d] - reach || c[d] > box[k][3 + d] + reach;
+                  }
+                  return out;
+                });
+  return found;
+}
+
+}  // namespace
+
+std::vector<std::array<double, 2>>
+PartitionCellEnergies(const mfem::ParFiniteElementSpace &fespace, const CellIntegrand &q,
+                      const Permittivity &epsilon, const std::vector<Segment> &segments,
+                      double radius, double tie_tolerance, const std::vector<int> &slots,
+                      bool axisymmetric)
+{
+  std::map<int, std::size_t> wanted;
+  if (!(radius > 0.0) || !std::isfinite(radius))
+  {
+    throw std::invalid_argument("PartitionCellEnergies: a positive finite radius");
+  }
+  for (std::size_t k = 0; k < slots.size(); k++)
+  {
+    if (!wanted.emplace(slots[k], k).second)
+    {
+      throw std::invalid_argument("PartitionCellEnergies: a slot wanted twice");
+    }
+  }
+  auto &mesh = *fespace.GetParMesh();
+  VerifyAxisymmetric(mesh, axisymmetric);
+  const int dim = mesh.SpaceDimension();
+  // Each local element's ball (the routine's own: the whole element's), their box and the
+  // coordinates' scale: the grid holds only the segments within reach of that box.
+  std::vector<std::array<double, 4>> ball(mesh.GetNE());
+  mfem::IsoparametricTransformation T;
+  std::array<double, 3> lo, hi;
+  lo.fill(std::numeric_limits<double>::infinity()), hi.fill(-lo[0]);
+  double r_max = 0.0, scale = 1.0;
+  for (int e = 0; e < mesh.GetNE(); e++)
+  {
+    mesh.GetElementTransformation(e, &T);
+    ElementMap map(T);
+    SubElement root = {};
+    for (int v = 1; v <= map.Dimension(); v++)
+    {
+      root[v][v - 1] = 1.0;
+    }
+    map.Ball(root, ball[e].data(), ball[e][3]);
+    r_max = std::max(r_max, ball[e][3]);
+    for (int d = 0; d < dim; d++)
+    {
+      lo[d] = std::min(lo[d], ball[e][d]), hi[d] = std::max(hi[d], ball[e][d]);
+      scale = std::max(scale, std::abs(ball[e][d]));
+    }
+  }
+  for (const auto &s : segments)
+  {
+    for (int d = 0; d < dim; d++)
+    {
+      scale =
+          std::max({scale, std::abs(s.first[d]), std::abs(s.first[d] + s.direction[d])});
+    }
+  }
+  const auto reach = [&](double r)
+  {
+    return (radius + 2.0 * r + tie_tolerance) * (1.0 + kReachMargin) +
+           kCoordinateMargin * scale;
+  };
+  std::vector<std::size_t> taken;  // the segments within reach of the elements' box
+  for (std::size_t k = 0; k < segments.size(); k++)
+  {
+    bool out = false;
+    for (int d = 0; d < dim; d++)
+    {
+      const double u = segments[k].first[d], v = u + segments[k].direction[d];
+      out = out || std::max(u, v) < lo[d] - reach(r_max) ||
+            std::min(u, v) > hi[d] + reach(r_max);
+    }
+    if (!out)
+    {
+      taken.push_back(k);
+    }
+  }
+  const SegmentBins bins(segments, taken, dim, 2.0 * radius);
+  std::vector<std::array<CompensatedSum, 2>> totals(slots.size());
+  ElementRules rules;
+  mfem::DenseMatrix eps(dim);
+  mfem::Vector x(dim);
+  for (int e = 0; e < mesh.GetNE(); e++)
+  {
+    std::vector<Segment> near;
+    std::set<int> owned;  // the wanted slots among them, increasing
+    for (const std::size_t k : bins.Near(ball[e].data(), reach(ball[e][3])))
+    {
+      near.push_back(segments[k]);
+      if (wanted.count(segments[k].slot) > 0)
+      {
+        owned.insert(segments[k].slot);
+      }
+    }
+    const int order = fespace.GetFE(e)->GetOrder();
+    bool have_eps = false;
+    for (const int slot : owned)
+    {
+      mesh.GetElementTransformation(e, &T);
+      const CellIndicator cell(near, radius, tie_tolerance, slot, dim);
+      if (!BuildElementRules(T, cell, CallerRuleOrder(order, T, axisymmetric), rules))
+      {
+        continue;
+      }
+      if (!have_eps)
+      {
+        epsilon(mesh.GetAttribute(e), eps);
+        have_eps = true;
+      }
+      for (int l = 0; l < 2; l++)
+      {
+        totals[wanted.at(slot)][l].Add(
+            ElementCellEnergy(T, rules.level[l], eps, axisymmetric, x, q));
+      }
+    }
+  }
+  std::vector<std::array<double, 2>> energies(slots.size());
+  for (std::size_t k = 0; k < slots.size(); k++)
+  {
+    energies[k] = {totals[k][0].Value(), totals[k][1].Value()};
+  }
+  Mpi::GlobalSum(static_cast<int>(2 * slots.size()), energies.data()->data(),
                  mesh.GetComm());
   return energies;
 }

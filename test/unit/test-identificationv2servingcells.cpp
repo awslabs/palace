@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <map>
 #include <numbers>
 #include <stdexcept>
 #include <string>
@@ -780,4 +781,77 @@ TEST_CASE("IdentificationV2 serving A RUN'S RAW SUB-INTERVALS: the clipped stati
   app.stations[3].clipped = true;
   RawIntervalsOf(app, at, s, none);
   CHECK(none.raw_intervals.empty());
+}
+
+namespace
+{
+
+// A record at part f for the energy-consistent total's case: served (an empty word, by a
+// stored model) or raw, its cell word, device energies (every piece; those with D), stored
+// energy and pieces without D.
+ServedRecord CellRecord(std::int32_t f, bool served, const std::string &cell_word,
+                        double device, double device_d, double stored, std::int64_t pieces)
+{
+  ServedRecord s;
+  s.record.field = {f, 0};
+  s.record.by = served ? ServedBy::kStoredModel : ServedBy::kRaw;
+  s.record.word = served ? "" : "NOT-BUILT";
+  s.cell_word = cell_word;
+  s.record.cell_device = device, s.record.cell_device_d = device_d;
+  s.record.cell_stored = stored, s.record.pieces_without_d = pieces;
+  return s;
+}
+
+}  // namespace
+
+TEST_CASE("IdentificationV2 serving THE ENERGY-CONSISTENT TOTAL: the served pieces with D "
+          "replaced, the others kept and counted by cause, the covered share",
+          "[identificationv2][Serial]")
+{
+  // ConsistentTotalOf (W5; contract 3.5; decision 2572): E_cons = E_raw - SUM over the
+  // served D-READ records at part f of [E_dev - a^T D a], one exact sum; a served record
+  // without D adds nothing and is counted under its cell word (empty: D-NOT-JUDGED); a raw
+  // record and a record of another part add nothing; the covered share by the device
+  // cells' energy; nothing served or no D: E_cons = E_raw bit for bit, the share 0; the
+  // defects that would print a wrong number refused.
+  const double E_raw = 10.0;
+  const std::vector<ServedRecord> records = {
+      CellRecord(0, true, kCellReadWord, 0.75, 0.75, 0.6, 0),
+      CellRecord(0, true, "D-ABSENT", 0.25, 0.0, 0.0, 2),
+      CellRecord(0, true, "D-REFUSED PSD", 0.125, 0.0, 0.0, 1),
+      CellRecord(0, true, "", 0.0625, 0.0, 0.0, 1),
+      CellRecord(0, false, "", 0.0, 0.0, 0.0, 0),
+      CellRecord(1, true, kCellReadWord, 9.0, 9.0, 1.0, 0)};
+  V2Totals t;
+  ConsistentTotalOf(0, records, E_raw, t);
+  CHECK(t.raw_total == E_raw);
+  CHECK(t.consistent_total == (E_raw - 0.75) + 0.6);
+  CHECK(t.covered_share == 0.75 / 1.1875);
+  const std::map<std::string, std::int64_t> counts = {
+      {"D-ABSENT", 2}, {"D-REFUSED PSD", 1}, {"D-NOT-JUDGED", 1}};
+  CHECK(t.pieces_without_d == counts);
+  V2Totals one;
+  ConsistentTotalOf(1, records, 20.0, one);
+  CHECK(one.consistent_total == 12.0);
+  CHECK(one.covered_share == 1.0);
+  CHECK(one.pieces_without_d.empty());
+  const double odd = 0.1 + 0.2;  // not a sum of the records' numbers
+  for (const auto &list :
+       {std::vector<ServedRecord>{}, std::vector<ServedRecord>{records[1], records[4]}})
+  {
+    V2Totals none;
+    ConsistentTotalOf(0, list, odd, none);
+    CHECK(none.consistent_total == odd);  // bit for bit
+    CHECK(none.covered_share == 0.0);
+  }
+  const std::vector<std::vector<ServedRecord>> defects = {
+      {CellRecord(0, true, "D-ABSENT", 0.25, 0.0, 0.5, 2)},
+      {CellRecord(0, true, "D-ABSENT", 0.25, 0.25, 0.0, 2)},
+      {CellRecord(0, true, kCellReadWord, 0.75, 0.75, 0.6, 1)},
+      {CellRecord(0, true, kCellReadWord, 0.75, 0.5, 0.6, 0)}};
+  for (const auto &d : defects)
+  {
+    V2Totals x;
+    CHECK_THROWS_AS(ConsistentTotalOf(0, d, E_raw, x), std::logic_error);
+  }
 }

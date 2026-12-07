@@ -137,6 +137,10 @@ std::vector<ServedRecord> RecordsOfPlacement(const ServedPlacement &sp,
       }
       o.served[t] = e->energy;
     }
+    out.back().cell_word = s.cell_word;  // the cell form (W5)
+    o.cell_stored = pf.cell;
+    o.pieces_without_d =
+        (s.cell_word == kCellReadWord) ? 0 : static_cast<std::int64_t>(sp.sub_slots.size());
     for (const auto &slot : pf.slot_energies)  // the per-entry rows' units (W4d)
     {
       auto &u = out.back().units.emplace_back();
@@ -197,6 +201,8 @@ void PutRecord(std::string &out, const ServedRecord &s)
       Put(out, x);
     }
   }
+  Put(out, static_cast<std::uint64_t>(s.cell_word.size()));
+  out.append(s.cell_word);
 }
 
 ServedRecord GetRecord(const std::vector<char> &in, std::size_t &at)
@@ -234,6 +240,12 @@ ServedRecord GetRecord(const std::vector<char> &in, std::size_t &at)
       x = Get<double>(in, at);
     }
   }
+  const auto w = Get<std::uint64_t>(in, at);
+  if (in.size() - at < w)
+  {
+    throw std::logic_error("the serving's gather: a truncated cell word");
+  }
+  s.cell_word.assign(in.data() + at, w), at += w;
   return s;
 }
 

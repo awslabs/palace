@@ -1841,4 +1841,97 @@ TEST_CASE("CutCellRule axisymmetric callers equal at every rank count",
                     Catch::Matchers::ContainsSubstring("needs a two-dimensional mesh"));
 }
 
+namespace
+{
+
+// The segments of one partition on the fixture meshes: lines along x across the domain cut
+// into unit pieces, their slots cycling over five, and in 2D a point site; R 0.3 (the
+// grid's cell 0.6: a 2D ball's box reads fewer cells than the grid holds, the grid's own
+// path; a 3D one reads more, the path over every cell).
+std::vector<Segment> PartitionSegments(int dim)
+{
+  std::vector<Segment> segments;
+  const int lines = (dim == 3) ? 6 : 8, length = (dim == 3) ? 5 : 4;
+  for (int i = 0; i < lines; i++)
+  {
+    const double y = 0.25 + ((dim == 3) ? 1.0 : 0.5) * i;
+    const double z = (dim == 3) ? 1.0 + 0.5 * (i % 3) : 0.0;
+    for (int k = 0; k < length; k++)
+    {
+      segments.push_back({(i + k) % 5, {static_cast<double>(k), y, z}, {1.0, 0.0, 0.0}});
+    }
+  }
+  if (dim == 2)
+  {
+    segments.push_back({3, {1.7, 1.1, 0.0}, {0.0, 0.0, 0.0}});
+  }
+  return segments;
+}
+
+}  // namespace
+
+TEST_CASE("CutCellRule the cells of one partition equal the cells one at a time",
+          "[CutCell][Serial][Parallel]")
+{
+  // PartitionCellEnergies (the wiring's device side, W5) against CellEnergies on
+  // CellIndicator(every segment, R, tol, slot) slot by slot: BIT FOR BIT at both levels,
+  // in 2D and 3D, on the plain and the curved fixture mesh, for the wanted slots out of
+  // order and one no segment holds (its energies 0), at every rank count; another integrand
+  // (q = 2) gives the cell's volume as caller 1 does (1e-13); a slot wanted twice and a
+  // radius that is not positive refused.
+  MPI_Comm comm = Mpi::World();
+  const double R = 0.3, tol = 1e-12;
+  const std::vector<int> slots = {3, 0, 7, 4};
+  for (const int dim : {2, 3})
+  {
+    for (const int nodes : {0, 2})
+    {
+      auto serial = FixtureMesh(dim, nodes);
+      mfem::ParMesh mesh(comm, serial);
+      mfem::H1_FECollection fec(2, dim);
+      mfem::ParFiniteElementSpace fespace(&mesh, &fec);
+      mfem::ParGridFunction phi(&fespace);
+      mfem::FunctionCoefficient f(
+          [dim](const mfem::Vector &x)
+          { return std::sin(x(0)) * x(1) + ((dim == 3) ? x(2) * x(2) * x(0) : x(0)); });
+      phi.ProjectCoefficient(f);
+      const auto segments = PartitionSegments(dim);
+      const auto all =
+          cutcell::PartitionCellEnergies(fespace, cutcell::PotentialDensity(phi),
+                                         FixturePermittivity, segments, R, tol, slots);
+      std::vector<CellIndicator> cells;
+      for (const int slot : slots)
+      {
+        cells.emplace_back(segments, R, tol, slot, dim);
+      }
+      const auto one = cutcell::CellEnergies(phi, FixturePermittivity, cells);
+      REQUIRE(all.size() == slots.size());
+      for (std::size_t k = 0; k < slots.size(); k++)
+      {
+        INFO("dim " << dim << " nodes " << nodes << " slot " << slots[k]);
+        CHECK(all[k][0] == one[k][0]);
+        CHECK(all[k][1] == one[k][1]);
+        CHECK(((slots[k] == 7) ? (all[k][1] == 0.0) : (all[k][1] > 0.0)));
+      }
+      // Another integrand (WR-R4 (4)): q = 2 integrates each cell's volume, caller 1's.
+      const auto volume = cutcell::PartitionCellEnergies(
+          fespace, [](mfem::ElementTransformation &, const mfem::DenseMatrix &)
+          { return 2.0; }, FixturePermittivity, segments, R, tol, {0});
+      const auto M = cutcell::AssembleCellMatrix(fespace, {&phi}, FixturePermittivity,
+                                                 CellIndicator(segments, R, tol, 0, dim));
+      for (int l = 0; l < 2; l++)
+      {
+        CHECK(std::abs(volume[0][l] / M.moments[l][0] - 1.0) <= 1e-13);
+      }
+      const auto q = cutcell::PotentialDensity(phi);
+      CHECK_THROWS_AS(cutcell::PartitionCellEnergies(fespace, q, FixturePermittivity,
+                                                     segments, R, tol, {0, 3, 0}),
+                      std::invalid_argument);
+      CHECK_THROWS_AS(cutcell::PartitionCellEnergies(fespace, q, FixturePermittivity,
+                                                     segments, 0.0, tol, slots),
+                      std::invalid_argument);
+    }
+  }
+}
+
 }  // namespace palace
