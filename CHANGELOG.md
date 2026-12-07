@@ -201,6 +201,16 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### Build system
 
+  - The superbuild and CMake warn about the C, C++, and Fortran compilers with
+    [GCC PR 124802](https://gcc.gnu.org/PR124802), which miscompiles complex arithmetic for
+    x86 targets with FMA, such as `-march=x86-64-v3` (the default of the amd64v3 compiler
+    packages of Ubuntu 26.04) or `-march=native`: GCC 15.1 and 15.2, and the development
+    snapshots before the fix, when the flags enable vectorization and
+    `-ffp-contract=fast`. Unless cross-compiling, they run a test of the bug, which sees a
+    fix that a distribution backported. Use GCC 14, or 15.3 and later, or compile with
+    `-ffp-contract=off`. The LAPACK of the amd64v3 packages of Ubuntu 26.04, compiled with
+    GCC 15.2, has the bug too (in `zlaqr5`), whatever compiles Palace.
+    [PR 1346](https://github.com/awslabs/palace/pull/1346).
   - The required `build-test-arm64-gcc` job of pull requests also runs the unit tests on
     MFEM's debug device, on 1 and 2 processes (the `debug` label of the installed tests),
     which fails on a host access to data whose valid copy is on the device. They ran only

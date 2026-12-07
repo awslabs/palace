@@ -42,6 +42,7 @@ jobs:
           filters: |
             test:
               - 'palace/**'
+              - 'CMakeLists.txt'
               - 'cmake/**'
               - 'extern/**'
               - 'examples/**'
