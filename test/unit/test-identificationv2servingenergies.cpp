@@ -896,10 +896,28 @@ TEST_CASE("IdentificationV2 serving THE DRIVER: the blocks to the ranks, the fal
     CHECK(reference.runs[i].by == runs[i].second);
     CHECK((reference.runs[i].build == section && reference.runs[i].word.empty()));
   }
+  // THE COVERS (W4): one a stored-model owner (the three served, CONDUCTORS' among them),
+  // in owner order, its taken candidate alone with one covered list a polyline; the bytes
+  // kept.
+  REQUIRE(reference.covers.size() == 3);
+  for (std::size_t i = 0; i < reference.covers.size(); i++)
+  {
+    const auto &c = reference.covers[i];
+    CAPTURE(i, c.placement.owner);
+    CHECK((i == 0 || reference.covers[i - 1].placement.owner < c.placement.owner));
+    REQUIRE((c.placement.candidates.size() == 1 && c.placement.taken == 0));
+    CHECK(c.cover.size() == c.placement.candidates[0].stretch.size());
+    CHECK(!c.cover.at(0).empty());
+  }
+  const auto again = UnpackServedCovers(PackServedCovers(reference.covers));
+  REQUIRE(again.size() == reference.covers.size());
+  CHECK(PackServedCovers(again) == PackServedCovers(reference.covers));
+  CHECK_THROWS_AS(UnpackServedCovers(PackServedCovers(reference.covers) + "x"),
+                  std::runtime_error);
   // At every rank count the same list; its numbers to 1e-11 of one rank's (WR-R6 (a)).
   if (!Mpi::Root(MPI_COMM_WORLD))
   {
-    CHECK((got.records.empty() && got.runs.empty()));
+    CHECK((got.records.empty() && got.runs.empty() && got.covers.empty()));
     return;
   }
   const auto close = [](double x, double y)
@@ -921,6 +939,7 @@ TEST_CASE("IdentificationV2 serving THE DRIVER: the blocks to the ranks, the fal
            x.word == y.word && x.clipped == y.clipped &&
            close(x.clipped_weight, y.clipped_weight)));
   }
+  CHECK(PackServedCovers(got.covers) == PackServedCovers(reference.covers));
 }
 
 TEST_CASE("IdentificationV2 serving CONDUCTORS AT ITS BAR: a spread 1e-11 either side of "
@@ -987,6 +1006,36 @@ TEST_CASE("IdentificationV2 serving CONDUCTORS AT ITS BAR: a spread 1e-11 either
       CHECK((!f[0].groups.conductors && f[1].groups.conductors));
     }
   }
+}
+
+TEST_CASE("IdentificationV2 serving THE FOOT IN A COVER: mapped by the taken candidate's "
+          "frame, IN inside the covered intervals, OWN-STRETCH outside (P7-R72)",
+          "[identificationv2][Serial]")
+{
+  // A mirroring frame M_p = [[0, 1], [1, 0]], O_p = (2, 3) um, z0 = 0.5 um; one mesh unit
+  // 2 um. The owner's stretch S_um (5, 3)-(5, 13) maps to (0, 3)-(10, 3) (x = M_p (u -
+  // O_p)), covered [2, 6]: a foot (mesh units) at y = 3, 6 and 2.5 lies at arclength 3, 9
+  // and 2 there.
+  ServedCover cover;
+  ServedCandidate &c = cover.placement.candidates.emplace_back();
+  c.placed.origin = {2.0, 3.0};
+  c.placed.frame = {0.0, 1.0, 1.0, 0.0};
+  c.placed.z0 = 0.5;
+  const auto mapped = MappedStretchOf(c.placed, {{{5.0, 3.0}, {5.0, 13.0}}});
+  REQUIRE((mapped.size() == 1 && mapped[0].size() == 2));
+  CHECK((mapped[0][0] == std::array<double, 2>{0.0, 3.0} &&
+         mapped[0][1] == std::array<double, 2>{10.0, 3.0}));
+  c.stretch = {{0.0, 3.0, 0.5, 10.0, 3.0, 0.5}};
+  cover.placement.taken = 0;
+  cover.cover = {{{2.0, 6.0}}};
+  const double to_um = 2.0;
+  CHECK(FootInCover(cover, {2.5, 3.0, 0.1}, to_um));
+  CHECK_FALSE(FootInCover(cover, {2.5, 6.0, 0.1}, to_um));
+  CHECK(FootInCover(cover, {2.5, 2.5, 0.1}, to_um));        // the closed end
+  CHECK_FALSE(FootInCover(cover, {2.5, 1.0, 0.1}, to_um));  // arclength 0
+  // Nothing covered: every foot is OWN-STRETCH.
+  cover.cover = {{}};
+  CHECK_FALSE(FootInCover(cover, {2.5, 3.0, 0.1}, to_um));
 }
 
 }  // namespace palace::identv2

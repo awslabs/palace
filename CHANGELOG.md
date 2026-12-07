@@ -803,6 +803,14 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     sections that is built and accepted; every record is gathered in the canonical order.
     A word that decides raw or served reads the same at every rank count. No run reaches it
     yet; every output file is unchanged.
+  - IDENTIFICATION v2, THE WIRING, the covers (lane idv2-wire, W4a; ruling P7-R72): the
+    sub-slots' assignment also returns the union of their spans along the owner's stretch
+    (the intervals its uncovered length already reads), the serving keeps it per polyline
+    and gathers on the root, per owner served by its stored model, the taken candidate and
+    its covered intervals; a point's foot on its owner (the owner given) by the owner
+    cells' own foot rule; a foot mapped into the build frame is IN where a covered interval
+    holds it, else the owner's OWN-STRETCH. No run reaches it yet; every output file is
+    unchanged.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the

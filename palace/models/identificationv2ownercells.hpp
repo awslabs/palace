@@ -294,6 +294,18 @@ struct PointOwner
 PointOwner OwnerOfPoint(const OwnerGeometry &geometry, const SegmentGrid &grid,
                         const Point3 &x);
 
+// THE FOOT ON A GIVEN OWNER (the wiring's cells, W4): a sample's owner is the cut's and is
+// never decided again; its foot by OwnerOfPoint's rule (C34) among the candidates
+// OwnerOfPoint keeps (within delta of the nearest, the dominated dropped): the nearest of
+// `owner`'s, two within delta the lexicographically smaller. found false: none of its kept.
+struct OwnerFoot
+{
+  bool found = false;
+  Foot foot;
+};
+OwnerFoot FootOnOwner(const OwnerGeometry &geometry, const SegmentGrid &grid,
+                      const Point3 &x, std::int32_t owner);
+
 // The columns of P3b's lists that a foot's cell reads (design note 6.7 (0)): of LIST
 // StationList chain, s_lo, s_hi (indexed by station id); of LIST SubStretches chain,
 // ev_node0, ev_node1 (the chain's kept-node index of a KEPT-NODE event, else -1), station0,

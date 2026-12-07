@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdio>
+#include <limits>
 #include <stdexcept>
 #include <utility>
 
@@ -528,10 +529,12 @@ SubSlotAssignment AssignSubSlots(const StoredEntry &entry,
     if (spans[k].first > to)
     {
       covered += to - from;
+      assignment.covered.push_back({from, to});
       from = spans[k].first;
     }
     to = std::max(to, spans[k].second);
   }
+  assignment.covered.push_back({from, to});
   assignment.uncovered = std::max(0.0, length - (covered + (to - from)));
   // The chain: the pieces in their order along the stretch, each run in its sense; EXCESS =
   // the chain's length before the stretch's first point and after its last.
@@ -557,6 +560,38 @@ SubSlotAssignment AssignSubSlots(const StoredEntry &entry,
                            assignment.excess[0] > kSubSlotEndBound * t ||
                            assignment.excess[1] > kSubSlotEndBound * t;
   return assignment;
+}
+
+bool CoveredOnStretch(const std::vector<std::vector<double>> &stretch,
+                      const std::vector<std::vector<std::array<double, 2>>> &covered,
+                      const double *p)
+{
+  if (stretch.size() != covered.size())
+  {
+    throw std::invalid_argument("CoveredOnStretch: one covered list a polyline");
+  }
+  std::size_t line = stretch.size();
+  Nearest best{std::numeric_limits<double>::infinity(), 0.0};
+  for (std::size_t k = 0; k < stretch.size(); k++)
+  {
+    if (stretch[k].size() < 3)
+    {
+      continue;
+    }
+    const auto n = NearestOnPolyline(stretch[k], p);
+    if (n.distance < best.distance)
+    {
+      best = n, line = k;
+    }
+  }
+  for (std::size_t k = 0; line < covered.size() && k < covered[line].size(); k++)
+  {
+    if (covered[line][k][0] <= best.along && best.along <= covered[line][k][1])
+    {
+      return true;
+    }
+  }
+  return false;
 }
 
 }  // namespace palace::identv2

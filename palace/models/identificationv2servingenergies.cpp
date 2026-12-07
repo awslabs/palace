@@ -156,6 +156,7 @@ void TakeStoredModel(ServedPlacement &sp, HeldEntries &held, const fs::path &sto
   for (const auto &polyline : c.stretch)
   {
     const auto a = AssignSubSlots(build.stored, polyline, t_um);
+    out.cover.push_back(a.covered);
     for (const int slot : a.slots)
     {
       if (std::find(sp.sub_slots.begin(), sp.sub_slots.end(), slot) == sp.sub_slots.end())

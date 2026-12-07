@@ -900,42 +900,79 @@ Foot MakeFoot(const Candidate &c, const OwnerGeometry &g)
   return f;
 }
 
+// The candidates OwnerOfPoint decides among: within delta of the nearest (its distance in
+// `nearest`), the dominated feet dropped.
+std::vector<Candidate> KeptCandidates(const OwnerGeometry &geometry,
+                                      const SegmentGrid &grid, const Point3 &x,
+                                      double &nearest)
+{
+  nearest = std::numeric_limits<double>::infinity();
+  std::vector<Candidate> S;
+  for (const auto i : grid.Near(x, geometry.R + geometry.delta))
+  {
+    S.push_back(MakeCandidate(x, geometry.segments[i], i));
+    nearest = std::min(nearest, S.back().d);
+  }
+  std::erase_if(S, [&](const Candidate &c) { return c.d > nearest + geometry.delta; });
+  if (!S.empty())
+  {
+    DropDominatedFeet(S, geometry);
+  }
+  return S;
+}
+
+// The foot (C34): the nearest point within owner o's candidates of S; two within delta: the
+// lexicographically smaller. nullptr: none of o's.
+const Candidate *FootAmong(const std::vector<Candidate> &S, std::int32_t o,
+                           const OwnerGeometry &geometry)
+{
+  double d_o = std::numeric_limits<double>::infinity();
+  for (const auto &c : S)
+  {
+    d_o = (geometry.segments[c.seg].owner == o) ? std::min(d_o, c.d) : d_o;
+  }
+  const Candidate *f = nullptr;
+  for (const auto &c : S)
+  {
+    f = (geometry.segments[c.seg].owner == o && c.d <= d_o + geometry.delta &&
+         (f == nullptr || c.f < f->f))
+            ? &c
+            : f;
+  }
+  return f;
+}
+
 }  // namespace
 
 PointOwner OwnerOfPoint(const OwnerGeometry &geometry, const SegmentGrid &grid,
                         const Point3 &x)
 {
   PointOwner r;
-  r.distance = std::numeric_limits<double>::infinity();
-  std::vector<Candidate> S;
-  for (const auto i : grid.Near(x, geometry.R + geometry.delta))
-  {
-    S.push_back(MakeCandidate(x, geometry.segments[i], i));
-    r.distance = std::min(r.distance, S.back().d);
-  }
-  std::erase_if(S, [&](const Candidate &c) { return c.d > r.distance + geometry.delta; });
+  std::vector<Candidate> S = KeptCandidates(geometry, grid, x, r.distance);
   if (S.empty())
   {
     return r;
   }
-  DropDominatedFeet(S, geometry);
   const std::int32_t o = DecideOwner(x, S, geometry);
   // The foot (C34): the nearest point within the owner's candidates (the dominated dropped
   // above); two within delta: the lexicographically smaller.
-  std::erase_if(S, [&](const Candidate &c) { return geometry.segments[c.seg].owner != o; });
-  double d_o = std::numeric_limits<double>::infinity();
-  for (const auto &c : S)
-  {
-    d_o = std::min(d_o, c.d);
-  }
-  const Candidate *f = nullptr;
-  for (const auto &c : S)
-  {
-    f = (c.d <= d_o + geometry.delta && (f == nullptr || c.f < f->f)) ? &c : f;
-  }
+  const Candidate *f = FootAmong(S, o, geometry);
   r.owner = (r.distance < geometry.R) ? o : -1;
   r.foot = MakeFoot(*f, geometry);
   return r;
+}
+
+OwnerFoot FootOnOwner(const OwnerGeometry &geometry, const SegmentGrid &grid,
+                      const Point3 &x, std::int32_t owner)
+{
+  double nearest = 0.0;
+  const std::vector<Candidate> S = KeptCandidates(geometry, grid, x, nearest);
+  OwnerFoot out;
+  if (const Candidate *f = FootAmong(S, owner, geometry))
+  {
+    out.found = true, out.foot = MakeFoot(*f, geometry);
+  }
+  return out;
 }
 
 double NonNegativeRemainder(double a, double L)
