@@ -125,6 +125,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     [pghysels/STRUMPACK#180](https://github.com/pghysels/STRUMPACK/pull/180): the
     distributed STRUMPACK solver crashed in its reordering for matrices with 2³¹ or more
     nonzeros. [PR 1356](https://github.com/awslabs/palace/pull/1356).
+  - Fixed the abort `Column abs_P1_0_0_TM_exc1 not found in table` of driven simulations
+    whose Floquet port excitation has a circular `"IncidentPolarization"` (`"RHC"` or
+    `"LHC"`). [PR 1351](https://github.com/awslabs/palace/pull/1351).
   - Fixed the S-parameters of Floquet ports in `port-floquet-S.csv` for the excitation of a
     wave port with a nonzero `"Offset"`, which lacked the de-embedding factor
     exp(i kₙ d) of the excited wave port: their phase was off by kₙ d, and for a lossy wave
