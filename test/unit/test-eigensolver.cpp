@@ -506,4 +506,79 @@ TEST_CASE_METHOD(test::SurfaceResponseFiles,
 #endif
 }
 
+// MINORS-OWED 132: the self-consistent corrected solve's MinQ bound. The convex PEC island
+// (CorrectionMode Both) with the box's face of attribute 6 absorbing (first order): the
+// problem is damped, so MinQ > 0.5 restricts the search to |Q| >= MinQ; the corrected solve
+// must be restricted as the raw one is. |Q| of a solve's first eigenvalue lambda (= i
+// omega) is |lambda| / (2 |Re lambda|), read from its line "Found ... (first = a+bi)".
+// Read without MinQ (the first four raw modes: |Q| 6.34, 11.9, 3.65, 7.76 at 0.145 to 0.251
+// GHz; the corrected solve's first 6.82): the nearest mode is below MinQ = 9 in both solves
+// without the bound and above it in both with it.
+TEST_CASE_METHOD(test::SurfaceResponseFiles,
+                 "Eigenmode MinQ bounds the self-consistent corrected solve",
+                 "[eigensolver][surface-response][Serial]")
+{
+#if !defined(MFEM_USE_GSLIB)
+  SKIP("SurfaceResponseOperator requires MFEM_USE_GSLIB");
+#else
+  MPI_Comm comm = Mpi::World();
+  const fs::path mesh_path = temp.temp_dir / "damped-island.mesh";
+  {
+    mfem::Mesh serial = MakeSerialIslandMesh();
+    std::ofstream output(mesh_path);
+    serial.Print(output);
+  }
+  test::json config = ConvexMaxwellIslandConfig(test::CrackPolicy::Legacy);
+  config["Model"]["Mesh"] = mesh_path.string();
+  config["Model"]["L0"] = 1.0;
+  config["Model"]["Lc"] = 1.0;
+  config["Boundaries"]["Ground"]["Attributes"] = {1, 2, 3, 4, 5, 9};
+  config["Boundaries"]["Absorbing"] = {{"Attributes", {6}}, {"Order", 1}};
+  config["Solver"]["SurfaceResponseCorrection"]["Developer"] = true;
+  config["Solver"]["SurfaceResponseCorrection"]["CorrectionMode"] = "Both";
+  config["Solver"]["Eigenmode"] = {{"Target", 0.05}, {"N", 1}, {"Save", 0}};
+  // The run's log; the first eigenvalue's |Q| of the line that holds `found`.
+  auto Run = [&](const std::string &stem, double min_q)
+  {
+    test::json run = config;
+    run["Problem"]["Output"] = (temp.temp_dir / stem).string();
+    run["Solver"]["Eigenmode"]["MinQ"] = min_q;
+    IoData iodata(run, false);
+    MakeOutputFolder(iodata, comm);
+    BlockTimer::Reset();
+    std::fflush(stdout);
+    const int saved = dup(fileno(stdout));
+    std::FILE *log = std::fopen((temp.temp_dir / (stem + ".log")).c_str(), "w");
+    REQUIRE(log != nullptr);
+    dup2(fileno(log), fileno(stdout));
+    palace::Run(iodata, comm, utils::ConfigureOmp(), /*git_tag=*/nullptr);
+    std::fflush(stdout);
+    dup2(saved, fileno(stdout));
+    close(saved);
+    std::fclose(log);
+    std::ifstream text(temp.temp_dir / (stem + ".log"));
+    return std::string(std::istreambuf_iterator<char>(text),
+                       std::istreambuf_iterator<char>());
+  };
+  auto FirstQ = [](const std::string &log, const std::string &found)
+  {
+    const auto at = log.find(found);
+    REQUIRE(at != std::string::npos);
+    const auto first = log.find("(first = ", at);
+    REQUIRE(first != std::string::npos);
+    double a = 0.0, b = 0.0;
+    REQUIRE(std::sscanf(log.c_str() + first, "(first = %le%lei", &a, &b) == 2);
+    return std::hypot(a, b) / (2.0 * std::abs(a));
+  };
+  constexpr double min_q = 9.0;
+  const std::string unbounded = Run("unbounded", 0.0);
+  const std::string bounded = Run("bounded", min_q);
+  CHECK(FirstQ(unbounded, " converged eigenvalue") < min_q);
+  CHECK(FirstQ(unbounded, " converged corrected eigenvalue") < min_q);
+  CHECK(bounded.find("Eigenvalue search excludes modes with |Q| < 9") != std::string::npos);
+  CHECK(FirstQ(bounded, " converged eigenvalue") >= min_q);
+  CHECK(FirstQ(bounded, " converged corrected eigenvalue") >= min_q);
+#endif
+}
+
 }  // namespace palace
