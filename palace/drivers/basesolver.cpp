@@ -3,7 +3,6 @@
 
 #include "basesolver.hpp"
 
-#include <algorithm>
 #include <array>
 #include <utility>
 #include <mfem.hpp>
@@ -317,23 +316,6 @@ void BaseSolver::SolveEstimateMarkRefine(std::vector<std::unique_ptr<Mesh>> &mes
   // True topological entity counts of the final adapted mesh.
   mesh::MeshEntityCounts mesh_counts;
 
-  // Without adaptation, the mesh solved on differs from the input mesh when Palace refined
-  // it (refinement boxes or spheres, or uniform levels): with "SaveAdaptMesh", it is saved
-  // as an adapted mesh is, so that it can be reused.
-  const auto refines = [](const auto &regions)
-  { return std::ranges::any_of(regions, [](const auto &r) { return r.ref_levels > 0; }); };
-  if (!use_amr && refinement.save_adapt_mesh &&
-      (refinement.uniform_ref_levels > 0 || refinement.ser_uniform_ref_levels > 0 ||
-       refines(refinement.GetBoxes()) || refines(refinement.GetSpheres())))
-  {
-    mesh::RebalanceMesh(iodata, *mesh.back(), &mesh_counts);
-    mesh::CompleteMeshEntityCounts(*mesh.back(), mesh_counts);
-    if (mesh_counts.valid)
-    {
-      SaveMetadata(mesh_counts);
-    }
-  }
-
   // Main AMR loop.
   int it = 0;
   while (use_amr && ContinueAdaptation(it, ntdof, err))
@@ -466,6 +448,20 @@ void BaseSolver::SolveEstimateMarkRefine(std::vector<std::unique_ptr<Mesh>> &mes
     std::tie(refinement_indicators, masked_pml_elements) =
         BuildRefinementIndicators(indicators);
     err = linalg::Norml2(comm, refinement_indicators);
+  }
+
+  // "SaveAdaptMesh" saves the mesh of the final solve. When no adaptation iteration saved
+  // it (no AMR, or the initial solve already met the tolerance or the maximum size), save
+  // it now, as an adapted mesh is: it differs from the input mesh when Palace refined it,
+  // for example with refinement boxes.
+  if (refinement.save_adapt_mesh && it == 0)
+  {
+    mesh::RebalanceMesh(iodata, *mesh.back(), &mesh_counts);
+    mesh::CompleteMeshEntityCounts(*mesh.back(), mesh_counts);
+    if (mesh_counts.valid)
+    {
+      SaveMetadata(mesh_counts);
+    }
   }
 
   // The last converged solve is never archived: its output stays in post_dir. A failed

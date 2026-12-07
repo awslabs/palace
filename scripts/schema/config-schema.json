@@ -549,7 +549,7 @@
         },
         "SaveAdaptMesh": {
           "type": "boolean",
-          "description": "Save the final adapted mesh to disk, or, without adaptation, the mesh refined by refinement boxes, spheres, or uniform levels.",
+          "description": "Save the mesh of the final solve to disk: the final adapted mesh or, when no adaptation iteration runs, the mesh of the initial solve, such as a mesh refined with refinement boxes.",
           "default": false,
           "x-palace-advanced": true
         },

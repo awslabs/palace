@@ -1297,13 +1297,15 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
 }
 
 TEST_CASE_METHOD(palace::test::SharedTempDir,
-                 "SaveAdaptMesh saves a mesh refined by Palace without adaptation",
+                 "SaveAdaptMesh saves the mesh of the final solve without adaptation",
                  "[basesolver][Serial][Parallel]")
 {
-  // Without adaptation ("MaxIts": 0), the mesh solved on is saved, as an adapted mesh is,
-  // when Palace refined the input mesh, and only then. The meshes of the test stand for the
-  // refined meshes: a nonconforming prism mesh for a refinement box, saved in parallel, and
-  // a conforming tetrahedral mesh for a uniform refinement level.
+  // When no adaptation iteration runs, because "MaxIts" is 0 or because the initial solve
+  // already meets the tolerance, the mesh of the final solve is saved, as an adapted mesh
+  // is. The meshes of the test stand for the meshes solved on: a nonconforming prism mesh
+  // for a mesh refined with a box, saved in parallel, a conforming tetrahedral mesh for a
+  // uniform refinement level, and the same mesh for an input mesh which Palace did not
+  // refine.
   MPI_Comm comm = MPI_COMM_WORLD;
   enum class Refined
   {
@@ -1312,13 +1314,16 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
     NONE
   };
   const auto refined = GENERATE(Refined::BOX, Refined::UNIFORM, Refined::NONE);
-  CAPTURE(static_cast<int>(refined));
+  // With "MaxIts" = 2, the zero error indicators of the solver meet the tolerance.
+  const int max_it = GENERATE(0, 2);
+  CAPTURE(static_cast<int>(refined), max_it);
 
   Units units(1.0, 1.0);
   IoData iodata(units);
   iodata.problem.output = temp_dir.string();
   iodata.model.mesh = "model.msh";
-  iodata.model.refinement.max_it = 0;
+  iodata.model.refinement.max_it = max_it;
+  iodata.model.refinement.tol = 1.0e-2;
   iodata.model.refinement.save_adapt_mesh = true;
   mfem::Mesh serial_mesh;
   if (refined == Refined::BOX)
@@ -1347,8 +1352,8 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
 
   const auto saved = fs::exists(temp_dir / "model.meshgz") ? temp_dir / "model.meshgz"
                                                            : temp_dir / "model.mesh";
-  CHECK(fs::exists(saved) == (refined != Refined::NONE));
-  if (refined != Refined::NONE && Mpi::Root(comm))
+  REQUIRE(fs::exists(saved));
+  if (Mpi::Root(comm))
   {
     mfem::named_ifgzstream fi(saved.string());
     mfem::Mesh read(fi);
