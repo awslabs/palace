@@ -998,7 +998,12 @@ PartitionCellEnergies(const mfem::ParFiniteElementSpace &fespace, const CellInte
         owned.insert(segments[k].slot);
       }
     }
-    const int order = fespace.GetFE(e)->GetOrder();
+    // A vector-valued element's field (ND_p: degree p) has the degree of an H1_(p+1)
+    // potential's gradient: its order + 1 integrates eps |E|^2 (degree 2p) exactly on an
+    // affine element (ruling WM-R7 Q1); a scalar (H1) element's order is the potential's.
+    const mfem::FiniteElement &fe = *fespace.GetFE(e);
+    const int order =
+        fe.GetOrder() + (fe.GetRangeType() == mfem::FiniteElement::VECTOR ? 1 : 0);
     bool have_eps = false;
     for (const int slot : owned)
     {

@@ -143,7 +143,8 @@ std::vector<std::array<double, 2>> CellEnergies(const mfem::ParGridFunction &phi
 // keeps, in their order); an element near none is skipped. std::invalid_argument: a slot
 // wanted twice, a radius that is not positive and finite. q: the integrand at the current
 // point of T (T.SetIntPoint done), given the element's permittivity: eps grad phi . grad
-// phi for a potential (PotentialDensity).
+// phi for a potential (PotentialDensity). A vector-valued space (ND_p): the rule's order
+// is that of its element order + 1 (eps |E|^2 of degree 2p exact on an affine element).
 using CellIntegrand =
     std::function<double(mfem::ElementTransformation &T, const mfem::DenseMatrix &eps)>;
 CellIntegrand PotentialDensity(const mfem::ParGridFunction &phi);
