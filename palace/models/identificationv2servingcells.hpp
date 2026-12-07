@@ -53,7 +53,8 @@ SurfaceCells CutSurfaceCells(MPI_Comm comm, const mfem::ParMesh &mesh,
 // (RunCauseOf's) and its raw sub-intervals (ServedRun's; at run_raw_off[r] to
 // run_raw_off[r + 1] of run_raw, two offsets each) and its sub-intervals' ends (ServedRun's
 // ends times its span, the per-entry rows' units: at run_end_off[r] to run_end_off[r + 1]
-// of run_end). std::logic_error naming the first
+// of run_end). A record's part is 0 or a Maxwell field's whole (kFieldPartWhole: its
+// field index then a whole field's). std::logic_error naming the first
 // input that is not one (a record twice, a record outside the parts, a stored-model owner
 // without its record at a part, a run's raw sub-intervals twice, more owners, runs or
 // records than the classes' labels hold).

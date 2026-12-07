@@ -122,7 +122,9 @@ CellClassTable CellClassTableOf(const HandOver &handover, const HandedStations &
   {
     const ServedRecord &s = served.records[k];
     const FieldPart &fp = s.record.field;
-    if (fp.field < 0 || static_cast<std::size_t>(fp.field) >= P || fp.part != 0)
+    // Its part: 0 (one field part) or a Maxwell field's whole (ruling WM-R7 Q2).
+    if (fp.field < 0 || static_cast<std::size_t>(fp.field) >= P ||
+        (fp.part != 0 && fp.part != kFieldPartWhole))
     {
       TableDefect(fmt::format("record {}: its part ({}, {}) is not one of the run's {}", k,
                               fp.field, fp.part, P));
