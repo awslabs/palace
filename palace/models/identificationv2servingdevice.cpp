@@ -77,16 +77,16 @@ std::vector<std::vector<double>> ChainCuts(const std::vector<owners::KeptChain> 
       continue;
     }
     const owners::KeptChain &chain = chains[static_cast<std::size_t>(c)];
-    const StationRun &run = handover.runs[r];
+    const double s_lo = table.run_s.at(2 * r), s_hi = table.run_s.at(2 * r + 1);
     auto &at = cuts[static_cast<std::size_t>(c)];
     const auto put = [&](double s)
     { at.push_back(chain.closed ? owners::NonNegativeRemainder(s, chain.length) : s); };
-    put(run.s_lo);
-    put(run.s_hi);
+    put(s_lo);
+    put(s_hi);
     for (auto i = table.run_raw_off[r]; i < table.run_raw_off[r + 1]; i++)
     {
-      put(run.s_lo + table.run_raw[2 * static_cast<std::size_t>(i)]);
-      put(run.s_lo + table.run_raw[2 * static_cast<std::size_t>(i) + 1]);
+      put(s_lo + table.run_raw[2 * static_cast<std::size_t>(i)]);
+      put(s_lo + table.run_raw[2 * static_cast<std::size_t>(i) + 1]);
     }
   }
   for (auto &at : cuts)

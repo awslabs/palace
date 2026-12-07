@@ -251,10 +251,21 @@ CellClassTable CellClassTableOf(const HandOver &handover, const HandedStations &
     }
     raw_of[static_cast<std::size_t>(run.run)] = &run;
   }
+  // Per run its [s_lo, s_hi) in P4's kept arclength: the hand-over's are in the station
+  // file's unit (x its length_scale, mesh units per identification unit).
+  if (!(stations.length_scale > 0.0) || !std::isfinite(stations.length_scale))
+  {
+    TableDefect("the handed stations' length scale is not positive and finite");
+  }
+  for (std::size_t r = 0; r < nr; r++)
+  {
+    t.run_s.push_back(handover.runs[r].s_lo / stations.length_scale);
+    t.run_s.push_back(handover.runs[r].s_hi / stations.length_scale);
+  }
   t.run_raw_off.push_back(0);
   for (std::size_t r = 0; r < nr; r++)
   {
-    const double span = handover.runs[r].s_hi - handover.runs[r].s_lo;
+    const double span = t.run_s[2 * r + 1] - t.run_s[2 * r];
     for (std::size_t i = 0; raw_of[r] && i < raw_of[r]->raw_intervals.size(); i++)
     {
       for (const double share : raw_of[r]->raw_intervals[i])
@@ -268,7 +279,7 @@ CellClassTable CellClassTableOf(const HandOver &handover, const HandedStations &
   t.run_end_off.push_back(0);
   for (std::size_t r = 0; r < nr; r++)
   {
-    const double span = handover.runs[r].s_hi - handover.runs[r].s_lo;
+    const double span = t.run_s[2 * r + 1] - t.run_s[2 * r];
     for (std::size_t i = 0; raw_of[r] && i < raw_of[r]->ends.size(); i++)
     {
       t.run_end.push_back(raw_of[r]->ends[i] * span);  // a share 1 gives the span itself
@@ -293,6 +304,7 @@ void BroadcastCellClassTable(MPI_Comm comm, CellClassTable &table)
   BroadcastArray(table.run_raw, comm);
   BroadcastArray(table.run_end_off, comm);
   BroadcastArray(table.run_end, comm);
+  BroadcastArray(table.run_s, comm);
   std::string words;  // the runs' words, each ended by a newline (no word holds one)
   for (std::size_t r = 0; Mpi::Root(comm) && r < table.run_word.size(); r++)
   {
@@ -328,7 +340,7 @@ CellClassifier::CellClassifier(const owners::BroadcastGeometry &geometry,
       table.owner_record.size() != no * P || table.owner_record_by.size() != no * P ||
       table.owner_cover.size() != no || table.run_record.size() != nr * P ||
       table.run_chain.size() != nr || table.run_closed.size() != nr ||
-      handover.owner_runs_off.size() != no + 1 ||
+      table.run_s.size() != 2 * nr || handover.owner_runs_off.size() != no + 1 ||
       geometry.row.size() != geometry.tier.size())
   {
     throw std::logic_error("IDENTIFICATION v2 the cells' classifier: the class table, "
@@ -366,15 +378,15 @@ std::int64_t CellClassifier::RunHolding(std::span<const std::int64_t> runs,
     return -1;
   }
   const owners::KeptChain &chain = geometry.g.chains[static_cast<std::size_t>(foot.chain)];
-  const auto holds = [&](const StationRun &run, bool closed_end)
+  const auto holds = [&](std::size_t ru, bool closed_end)
   {
+    const double s_lo = table.run_s[2 * ru], s_hi = table.run_s[2 * ru + 1];
     if (!chain.closed)
     {
-      return foot.s >= run.s_lo &&
-             (foot.s < run.s_hi || (closed_end && foot.s == run.s_hi));
+      return foot.s >= s_lo && (foot.s < s_hi || (closed_end && foot.s == s_hi));
     }
-    const double d = owners::NonNegativeRemainder(foot.s - run.s_lo, chain.length),
-                 w = run.s_hi - run.s_lo;
+    const double d = owners::NonNegativeRemainder(foot.s - s_lo, chain.length),
+                 w = s_hi - s_lo;
     return d < w || (closed_end && d == w);
   };
   for (const bool closed_end : {false, true})
@@ -383,7 +395,7 @@ std::int64_t CellClassifier::RunHolding(std::span<const std::int64_t> runs,
     {
       const auto ru = static_cast<std::size_t>(r);
       if (table.run_chain[ru] == foot.chain && (!closed_end || table.run_closed[ru] != 0) &&
-          holds(handover.runs[ru], closed_end))
+          holds(ru, closed_end))
       {
         return r;
       }
@@ -461,17 +473,16 @@ SampleKey CellClassifier::Key(std::int32_t label, const Point3 &x) const
 
 double CellClassifier::RunOffset(std::int64_t r, const owners::Foot &foot) const
 {
-  const StationRun &run = handover.runs[static_cast<std::size_t>(r)];
+  const double s_lo = table.run_s[2 * static_cast<std::size_t>(r)];
   const owners::KeptChain &chain = geometry.g.chains[static_cast<std::size_t>(foot.chain)];
-  return chain.closed ? owners::NonNegativeRemainder(foot.s - run.s_lo, chain.length)
-                      : foot.s - run.s_lo;
+  return chain.closed ? owners::NonNegativeRemainder(foot.s - s_lo, chain.length)
+                      : foot.s - s_lo;
 }
 
 bool CellClassifier::InRawInterval(std::int64_t r, const owners::Foot &foot) const
 {
   const auto ru = static_cast<std::size_t>(r);
-  const StationRun &run = handover.runs[ru];
-  const double span = run.s_hi - run.s_lo, d = RunOffset(r, foot);
+  const double span = table.run_s[2 * ru + 1] - table.run_s[2 * ru], d = RunOffset(r, foot);
   for (auto i = table.run_raw_off[ru]; i < table.run_raw_off[ru + 1]; i++)
   {
     const double d0 = table.run_raw[2 * std::size_t(i)],

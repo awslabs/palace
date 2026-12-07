@@ -54,7 +54,10 @@ SurfaceCells CutSurfaceCells(MPI_Comm comm, const mfem::ParMesh &mesh,
 // run_raw_off[r + 1] of run_raw, two offsets each) and its sub-intervals' ends (ServedRun's
 // ends times its span, the per-entry rows' units: at run_end_off[r] to run_end_off[r + 1]
 // of run_end). A record's part is 0 or a Maxwell field's whole (kFieldPartWhole: its
-// field index then a whole field's). std::logic_error naming the first
+// field index then a whole field's). run_s: per run its [s_lo, s_hi) in P4's kept
+// arclength (2 a run: the hand-over's, in the station file's unit, over the handed
+// stations' length_scale), the unit of a sample's foot; run_raw and run_end in it too.
+// std::logic_error naming the first
 // input that is not one (a record twice, a record outside the parts, a stored-model owner
 // without its record at a part, a run's raw sub-intervals twice, more owners, runs or
 // records than the classes' labels hold).
@@ -66,7 +69,7 @@ struct CellClassTable
   std::vector<std::int32_t> run_chain;
   std::vector<std::uint8_t> run_closed, run_served;
   std::vector<std::string> run_word;
-  std::vector<double> run_raw, run_end;
+  std::vector<double> run_raw, run_end, run_s;
   std::vector<ServedCover> covers;
 };
 CellClassTable CellClassTableOf(const HandOver &handover, const HandedStations &stations,
