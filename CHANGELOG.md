@@ -205,12 +205,6 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### Build system
 
-  - The setup of the self-hosted CI runners supports Ubuntu 26.04: LLVM comes from the
-    Ubuntu archive, without the apt.llvm.org snapshots added with `apt-key`, which Ubuntu
-    26.04 doesn't have, and on x86 GCC 15.3 of Ubuntu 26.10 replaces its GCC 15.2, which
-    miscompiles complex arithmetic for targets with FMA
-    ([GCC PR 124802](https://gcc.gnu.org/PR124802)).
-    [PR 1353](https://github.com/awslabs/palace/pull/1353).
   - The superbuild and CMake warn about the C, C++, and Fortran compilers with
     [GCC PR 124802](https://gcc.gnu.org/PR124802), which miscompiles complex arithmetic for
     x86 targets with FMA, such as `-march=x86-64-v3` (the default of the amd64v3 compiler
