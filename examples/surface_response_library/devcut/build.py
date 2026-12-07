@@ -5,8 +5,9 @@ mesh_model.py): the base attempt and the one retry by rule (devcut.mesh), then t
 recipe with r divided, the same cut, rule F3 in every mesh, the same gates; a level that fails ends the model), the cause
 of a model that does not build as a NUMBER (S1.57's reason word, the kind, the cause chain per attempt, the sizes), and
 THE BUILD RECORD (MODEL_DIR/build.json): every attempt's gates with G7's h_max / R, the recipe's constants, the stamps of
-4.7, P10c's junction-gap class with its K-160 flag and the departures (D-jgap-1); the meshes kept as sha256 + bytes (DISK
-rule 3) and removed unless asked to keep them.
+4.7 with the rule version the builders ran with (stamps.rule_version = devcut.entry.RULE_VERSION, MINORS-OWED 156: the run
+harness compares it with the store's index), P10c's junction-gap class with its K-160 flag and the departures (D-jgap-1); the
+meshes kept as sha256 + bytes (DISK rule 3) and removed unless asked to keep them.
     build_model(MODEL_DIR, R, kind, levels)   (MODEL_DIR/device.npz, row.json; meshes in MODEL_DIR/mesh/w0000)"""
 import json
 import os
@@ -18,6 +19,7 @@ import shapely.errors
 
 from . import capwidth, clip, gates, jgap, mesh, recipe, records, vzone, window
 from .cut import PAD_UM
+from .entry import RULE_VERSION
 
 LEVEL_TIMEOUT_S = 1100.0  # a level's mesh job longer than this is stopped: class TIMEOUT
 
@@ -256,7 +258,8 @@ def build_at_depth(mdir, R, kind, profile, levels, keep_meshes, zkeep_r, refused
     d = os.path.join(mdir, "mesh", "w0000")
     rec = {"model": os.path.abspath(mdir), "start": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "kind": kind,
            "R_um": R, "levels_asked": list(levels), "levels": [], "recipe": recipe.constants(), "gate_bars": gates.bars(),
-           "stamps": records.stamps(), "junction_gap_class": False,   # P10BC-R75: the class, ONE boolean (set below)
+           "stamps": dict(records.stamps(), rule_version=RULE_VERSION),   # MINORS-OWED 156: the rule version built by
+           "junction_gap_class": False,   # P10BC-R75: the class, ONE boolean (set below)
            "depth": {"z_keep_R": zkeep_r, "depth_um": max(3.0 * R, zkeep_r * R) + PAD_UM, "refused": list(refused)}}
     try:
         recipe.check_profile(profile)

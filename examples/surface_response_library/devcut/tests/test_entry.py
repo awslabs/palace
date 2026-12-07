@@ -81,6 +81,17 @@ class EntryWriter(unittest.TestCase):
         with self.assertRaises(traces.RefusedInput):                # an existing OUTDIR is never written over
             traces.make_traces(os.path.join(self.target, "entry.npz"), os.path.join(self.tmp, "proved"))
 
+    def test_the_entry_keeps_the_build_records_rule_version(self):
+        """MINORS-OWED 156: the build record's stamps.rule_version (devcut.build's) is kept in records/build.json."""
+        mdir, _, self.q = se.write_model(self.tmp, ("base",))
+        b = entry.load(os.path.join(mdir, "build.json"))
+        se.dump(os.path.join(mdir, "build.json"), dict(b, stamps=dict(b["stamps"], rule_version=entry.RULE_VERSION)))
+        self.write()
+        p = os.path.join(self.target, "records", "build.json")
+        rec = json.load(open(p)) if os.path.isfile(p) else json.loads(gzip.open(p + ".gz").read())
+        self.assertEqual((rec["build"].get("stamps") or {}).get("rule_version"), entry.RULE_VERSION)
+        self.assertEqual(self.stored()[0]["stamps"]["rule_version"], entry.RULE_VERSION)
+
     def test_two_levels_serve_the_theory_form_of_limit(self):
         from limit import exponents, forms, stamps
         word, _, _ = self.write(("base", "cr2"), "THEORY")
