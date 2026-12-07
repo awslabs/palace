@@ -776,6 +776,13 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     side (ruling P7-R70), and the plan's ledgers of owners, length and stations, printed as
     one line; a ledger that does not close stops the run by name on every rank. PreflightOnly
     runs and every output file are unchanged.
+  - IDENTIFICATION v2, THE WIRING, the stored models' energies (lane idv2-wire, W3a;
+    `identificationv2servingenergies.hpp`): on a rank's block of served owners, each
+    owner's first candidate in rank whose archive passes is taken, its frame checked against
+    the lookup's, its sub-slots assigned on its mapped own stretch; the placed walls are
+    located, walked and projected in chunks of at most 1,000,000 stored triangles, all field
+    parts at once; the run-time words DRIVE, SLOTS and CONDUCTORS send an owner to its
+    fallback. No run reaches it yet; every output file is unchanged.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the

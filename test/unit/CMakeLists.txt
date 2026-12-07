@@ -133,6 +133,7 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2expansions.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2cellread.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2serving.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2servingenergies.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-initialguess.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-interfaceownership.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-interfaceregion.cpp
