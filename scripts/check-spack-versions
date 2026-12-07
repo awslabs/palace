@@ -8,8 +8,8 @@
 Compares the version of each dependency in cmake/ExternalGitTags.cmake (its tag, or the
 version in the URL of its release archive) and of Catch2 in test/unit/CMakeLists.txt with
 the version in each given spack.lock. A dependency that is not in an environment (a variant
-that is off) is not compared. Run it after `spack concretize` (with `--test root`, the
-environment also has Catch2).
+that is off) is not compared, but one that every build of Palace has must be there. Run it
+after `spack concretize` (with `--test root`, the environment also has Catch2).
 
 Usage: check-spack-versions [--source-dir DIR] SPACK_LOCK [SPACK_LOCK ...]
 """
@@ -50,10 +50,25 @@ SPACK_NAMES = {
     "ZFP": "zfp",
 }
 
-ENTRY = re.compile(r'set\(EXTERN_(\w+?)_(GIT_TAG|URL)\s+"([^"]*)"')
+# Dependencies of every build of Palace: the check fails when one of them is not in a lock, for
+# example after a wrong entry in SPACK_NAMES or a package that spack-packages renamed
+ALWAYS = (
+    "eigen",
+    "fmt",
+    "hypre",
+    "libceed",
+    "metis",
+    "mfem",
+    "nlohmann-json",
+    "nlohmann-json-schema-validator",
+    "scnlib",
+)
+
+ENTRY = re.compile(r'^\s*set\(EXTERN_(\w+?)_(GIT_TAG|URL)\s+"([^"]*)"', re.M)
 # The version in the URL of a release archive, e.g. .../download/v3.12.0/json.tar.xz
 URL_VERSION = re.compile(r"/v?(\d+(?:\.\d+)+)(?=/|\.tar|\.zip)")
-CATCH2 = re.compile(r"FetchContent_Declare\(\s*Catch2\s.*?GIT_TAG\s+(\S+)", re.S)
+# The GIT_TAG of the Catch2 declaration, not one of a later FetchContent_Declare
+CATCH2 = re.compile(r"FetchContent_Declare\(\s*Catch2\s[^)]*?GIT_TAG\s+([^\s)]+)")
 SHA = re.compile(r"[0-9a-f]{40}")
 
 
@@ -71,6 +86,8 @@ def superbuild_versions(source_dir):
     for m in ENTRY.finditer(text):
         name, kind, value = m.groups()
         where = (path, line_of(text, m.start()), f"EXTERN_{name}_{kind}")
+        if name in (versions if kind == "GIT_TAG" else urls):
+            raise ValueError(f"{path}:{where[1]}: {where[2]} is set twice")
         if kind == "GIT_TAG":
             versions[name] = (value, *where)
         elif not value.endswith(".git"):
@@ -86,8 +103,9 @@ def superbuild_versions(source_dir):
     with open(os.path.join(source_dir, path)) as f:
         text = f.read()
     m = CATCH2.search(text)
-    if m:
-        versions["CATCH2"] = (m.group(1), path, line_of(text, m.start(1)), "Catch2 GIT_TAG")
+    if not m:
+        raise ValueError(f"{path}: no GIT_TAG in the FetchContent_Declare of Catch2")
+    versions["CATCH2"] = (m.group(1), path, line_of(text, m.start(1)), "Catch2 GIT_TAG")
     return versions
 
 
@@ -145,13 +163,20 @@ def main():
         try:
             with open(lock) as f:
                 specs = json.load(f)["concrete_specs"].values()
-        except (OSError, ValueError, KeyError) as e:
-            print(f"::error::Cannot read {lock}: {e}")
+            nodes = {}
+            for spec in specs:
+                commit = spec.get("parameters", {}).get("commit")
+                nodes.setdefault(spec["name"], set()).add((spec["version"], commit))
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+            print(f"::error::Cannot read {lock}: {e!r}")
             return 2
-        nodes = {}
-        for spec in specs:
-            commit = spec.get("parameters", {}).get("commit")
-            nodes.setdefault(spec["name"], set()).add((spec["version"], commit))
+        missing = [package for package in ALWAYS if package not in nodes]
+        if missing:
+            print(
+                f"::error::{lock} has no {', '.join(missing)}, which every build of Palace "
+                "has: check SPACK_NAMES in scripts/check-spack-versions."
+            )
+            return 2
         checked = 0
         for name, (tag, path, line, setting) in sorted(superbuild.items()):
             package = SPACK_NAMES[name]
@@ -172,8 +197,7 @@ def main():
                 print(
                     f"::error file={path},line={line}::The superbuild builds {package} "
                     f"{expected} ({setting}), Spack {found} ({lock}). Build the same "
-                    "version in both: change the superbuild, or the version that "
-                    "spack_repo/local/packages/palace/package.py requires."
+                    "version in both: change the superbuild, or what Spack builds."
                 )
         print(f"{lock}: compared {checked} dependencies with the superbuild")
     print(f"{mismatches} version(s) differ from the superbuild")
