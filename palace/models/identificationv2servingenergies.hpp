@@ -214,7 +214,10 @@ struct ServingRunSettings
 // owner's fallback run: that owner's run-time cause), the build taken (the first of its
 // candidates in rank held as an accepted BUILT section; none: the first, whose own word
 // ends the run), its word (StretchFallback's: LISTING, STAMP, SECTION, GROUPS; empty:
-// applied) and the clipped stations of its p + 1 set (count; weight, um).
+// applied) and the clipped stations of its p + 1 set (count; weight, um). raw_intervals:
+// its sub-intervals holding a clipped station (ruling WR-R9: raw as a whole by
+// STATION-CLIPPED), ascending, each as its ends' shares of the stretch's length (the last
+// end 1); raw_length: theirs in um.
 struct ServedRun
 {
   std::int64_t run = -1, owner = -1;
@@ -222,7 +225,15 @@ struct ServedRun
   std::string build, word;
   std::int64_t clipped = 0;
   double clipped_weight = 0.0;
+  std::vector<std::array<double, 2>> raw_intervals;
+  double raw_length = 0.0;
 };
+// A RUN'S RAW SUB-INTERVALS from its application `app` at its stations `at` (ruling WR-R9):
+// those holding a clipped station, their breakpoints as shares of the length of the
+// stretch s (the last end 1), appended to out.raw_intervals, their length (um) to
+// out.raw_length. None where no station was applied.
+void RawIntervalsOf(const StretchApplication &app, const StretchStations &at,
+                    const SectionStretch &s, ServedRun &out);
 
 // THE SERVING OF A RUN (contract 1 S8, 3; W3d), every field part at once ({f, 0}): the
 // root's plan placements to their ranks by their work (PlacementWork, OwnerBlocks), the
@@ -282,6 +293,22 @@ std::vector<ServedCover> UnpackServedCovers(std::string_view bytes);
 // (MappedStretchOf; z the mapped stretch's), then CoveredOnStretch on its polylines and
 // covered intervals: true IN (a stored cell of the served model), false OWN-STRETCH.
 bool FootInCover(const ServedCover &cover, const Point3 &x, double to_um);
+
+// A STATION RUN'S CAUSE AND WORD (contract 4; one definition: the plan's L2 and the cells'
+// totals read it; W4c): a section home's run (claim kind 0) served, or raw by the lookup's
+// word; a run of claim kind 1 held by no owner (NO-OWNER) or by two (SHARED-STRETCH); held
+// by one owner (`owner`, a hand-over index): by kStoredModel where that owner's model
+// serves (its run-time fallback's run), served or raw by the lookup's word where its model
+// is NOT-BUILT, else raw by that owner's word. `word` is the lookup's where none other is.
+struct RunCause
+{
+  ServedBy by = ServedBy::kRaw;
+  std::int64_t owner = -1;
+  std::string word;
+};
+RunCause RunCauseOf(const StationRun &run, std::span<const std::int64_t> holders,
+                    std::span<const ServedBy> owner_by,
+                    std::span<const std::string> owner_word);
 
 }  // namespace palace::identv2
 

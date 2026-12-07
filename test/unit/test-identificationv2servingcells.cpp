@@ -6,11 +6,14 @@
 #include <cstdint>
 #include <numbers>
 #include <stdexcept>
+#include <string>
 #include <vector>
 #include <mfem.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include "models/identificationv2servingcells.hpp"
+#include "models/identificationv2servingtotals.hpp"
 #include "utils/communication.hpp"
+#include "utils/labels.hpp"
 
 using namespace palace;
 using namespace palace::identv2;
@@ -93,7 +96,7 @@ std::vector<TargetElement> CellsElements()
 }
 
 // The hand-over of the route: three owners, four runs (r0 the home's, claim kind 0; r1 h
-// 0's; r2, r3 h 1's), one handed station a run.
+// 0's; r2, r3 h 1's; r3 not served by the lookup: NO-MODEL), one handed station a run.
 HandOver CellsHandOver()
 {
   HandOver h;
@@ -107,6 +110,7 @@ HandOver CellsHandOver()
     run.claim_kind = (r == 0) ? 0 : 1;
     run.stretch = stretch[r];
     run.s_lo = s[r][0], run.s_hi = s[r][1];
+    run.answer.reason = (r == 3) ? LookupReason::kNoModel : LookupReason::kServed;
     h.runs.push_back(run);
   }
   h.owner_runs_off = {0, 1, 3, 3};
@@ -270,6 +274,9 @@ TEST_CASE("IdentificationV2 serving THE SAMPLES' CLASSES AND ENERGIES: the hand 
          t_world.owner_record_by == t_self.owner_record_by &&
          t_world.run_record == t_self.run_record && t_world.run_chain == t_self.run_chain &&
          t_world.run_closed == t_self.run_closed && t_world.covers.size() == 1));
+  CHECK((t_world.run_word == t_self.run_word && t_world.run_served == t_self.run_served &&
+         t_world.run_raw_off == t_self.run_raw_off && t_world.run_raw == t_self.run_raw &&
+         t_self.run_word.size() == 4));
   const std::vector<std::int64_t> owner_row = {1, 2, 3};
   const CellClassifier k_world(c_world.geometry, t_world, h, owner_row, 1.0);
   const CellClassifier k_self(c_self.geometry, t_self, h, owner_row, 1.0);
@@ -436,4 +443,224 @@ TEST_CASE("IdentificationV2 serving THE CELLS CUT AGAIN on a mesh: its boundary 
     return 1.0;
   };
   CHECK_THROWS_AS(ServingCellLedgers(world, cells, classify, 2, bad), std::runtime_error);
+}
+
+TEST_CASE("IdentificationV2 serving A RUN'S CAUSE: one definition for the plan and the "
+          "totals",
+          "[identificationv2][Serial]")
+{
+  // W4c (finding (a)): the rule PlanServing applied inline, now RunCauseOf: no holder
+  // NO-OWNER, two SHARED-STRETCH (raw), a stored-model holder kStoredModel, a NOT-BUILT
+  // holder served or raw by the lookup's word, a raw holder raw by its word; a section
+  // home's run served or raw; a holder that is not the plan's refused.
+  StationRun run;
+  run.claim_kind = 1;
+  run.answer.reason = LookupReason::kServed;
+  const std::vector<ServedBy> by = {ServedBy::kStoredModel, ServedBy::kSectionNotBuilt,
+                                    ServedBy::kRaw};
+  const std::vector<std::string> word = {"", "", "OFF-PLANE"};
+  const auto cause = [&](std::vector<std::int64_t> holders)
+  { return RunCauseOf(run, holders, by, word); };
+  const std::string served(LookupReasonCode(LookupReason::kServed));
+  CHECK((cause({}).by == ServedBy::kRaw && cause({}).word == "NO-OWNER"));
+  CHECK((cause({0, 1}).by == ServedBy::kRaw && cause({0, 1}).word == "SHARED-STRETCH"));
+  CHECK((cause({0}).by == ServedBy::kStoredModel && cause({0}).owner == 0));
+  CHECK((cause({1}).by == ServedBy::kSectionNotBuilt && cause({1}).word == served));
+  CHECK((cause({2}).by == ServedBy::kRaw && cause({2}).word == "OFF-PLANE"));
+  CHECK(cause({2}).owner == 2);
+  CHECK_THROWS_AS(cause({3}), std::logic_error);
+  run.answer.reason = LookupReason::kStamp;
+  const std::string stamp(LookupReasonCode(LookupReason::kStamp));
+  CHECK((cause({1}).by == ServedBy::kRaw && cause({1}).word == stamp));
+  run.claim_kind = 0;
+  CHECK((cause({}).by == ServedBy::kRaw && cause({}).word == stamp));
+  run.answer.reason = LookupReason::kServed;
+  CHECK((cause({}).by == ServedBy::kSectionOwner && cause({}).owner == -1));
+}
+
+TEST_CASE(
+    "IdentificationV2 serving THE TOTALS: the replacement form, the coverage by cause "
+    "and word, STATION-CLIPPED, the ledgers' identities",
+    "[identificationv2][Serial]")
+{
+  // W4c on the hand route, its entries SA (entry 0 unboxed, entry 1 boxed), the density
+  // (1 + f)(1 + x + 2 y^2). The home's run r0 [0, 2] holds one raw sub-interval [1, 2]
+  // (its stretch's shares 0.5, 1; ruling WR-R9; its end at an element edge, so that its
+  // cells' areas are exact). Served values planted (SA): 2 h 0's model at part
+  // 0, 5 its run r1 at part 1, 3 r2, 4 r0; U_T^raw the face's whole energy (1 + f) 644 / 3
+  // (no curved element). In closed form: theta of a strip [a, b] x [-R, R] is
+  // (b - a)(1 + (a + b) / 2) + (b - a) / 6; of the left end's half disc (WEDGE)
+  // 9 pi / 64 - 1 / 12, of the right end's (CONTENT) 105 pi / 64 + 1 / 12.
+  const auto in = CellsRoot();
+  auto entries = CellsEntries();
+  entries[0].type = entries[1].type = static_cast<int>(InterfaceDielectric::SA);
+  const auto all = CellsElements();
+  SurfaceCells cells;
+  cells.geometry = BroadcastOwnerGeometry(MPI_COMM_SELF, &in, 1.0);
+  cells.entries = entries;
+  for (const auto &t : all)
+  {
+    cells.boundary_elements.push_back(t.boundary_element);
+  }
+  cells.result = RunOwnerCells(MPI_COMM_SELF, entries, all, cells.geometry,
+                               MfemPieceRules(2), {}, nullptr, &in);
+  const HandOver h = CellsHandOver();
+  ServedEnergies served = CellsServed();
+  ServedRun &clip = served.runs.emplace_back();
+  clip.run = 0, clip.owner = -1, clip.by = ServedBy::kSectionOwner;
+  clip.raw_intervals = {{0.5, 1.0}};
+  const std::array<double, 9> planted = {2.0, 0.0, 5.0, 0.0, 0.0, 3.0, 3.0, 4.0, 4.0};
+  for (std::size_t k = 0; k < planted.size(); k++)
+  {
+    served.records[k].record.served = {planted[k], 0.0, 0.0};
+  }
+  const ServingPlan plan = CellsPlan();
+  const CellClassTable t = CellClassTableOf(h, CellsStations(h), plan, served, 2);
+  const std::string s(LookupReasonCode(LookupReason::kServed)),
+      no_model(LookupReasonCode(LookupReason::kNoModel));
+  CHECK(t.run_word == std::vector<std::string>{s, s, s, no_model});
+  CHECK(t.run_served == std::vector<std::uint8_t>{1, 1, 0, 1, 1, 1, 0, 0});
+  CHECK(t.run_raw_off == std::vector<std::int64_t>{0, 1, 1, 1, 1});
+  CHECK(t.run_raw == std::vector<double>{1.0, 2.0});
+  served.runs.push_back(clip);
+  CHECK_THROWS_AS(CellClassTableOf(h, CellsStations(h), plan, served, 2), std::logic_error);
+  const std::vector<std::int64_t> owner_row = {1, 2, 3};
+  const CellClassifier classify(cells.geometry, t, h, owner_row, 1.0);
+  const SurfaceDensity density = [](std::int32_t, std::size_t f, int, const Point3 &x)
+  { return (1.0 + double(f)) * (1.0 + x[0] + 2.0 * x[1] * x[1]); };
+  const auto ledgers = ServingCellLedgers(MPI_COMM_SELF, cells, classify, 2, density);
+  const auto strip = [](double a, double b)
+  { return (b - a) * (1.0 + 0.5 * (a + b)) + (b - a) / 6.0; };
+  const double pi = std::numbers::pi, wedge = 9.0 * pi / 64.0 - 1.0 / 12.0,
+               end = 105.0 * pi / 64.0 + 1.0 / 12.0;
+  const auto near = [](double a, double b) { return std::abs(a - b) <= 1e-12 * 500.0; };
+  const double in0 = strip(2, 3), r0 = strip(0, 1), r2 = strip(4, 5);
+  const auto kb = [](ServedBy b) { return static_cast<std::size_t>(b); };
+  const std::array<double, 3> raw0 = {644.0 / 3.0, 0.0, 0.0},
+                              raw1 = {1288.0 / 3.0, 0.0, 0.0};
+  for (std::size_t f = 0; f < 2; f++)
+  {
+    CAPTURE(f);
+    std::vector<ServedRecord> records = served.records;
+    const double m = 1.0 + double(f);
+    const V2Totals v =
+        V2TotalsOf(f, ledgers[f], entries, t, plan, records, f ? raw1 : raw0);
+    const double first = f ? strip(2, 4) : in0;  // h 0: its model at 0, its run r1 at 1
+    CHECK(near(v.corrected[0],
+               m * (644.0 / 3.0 - first - r0 - r2) + (f ? 5.0 : 2.0) + 4.0 + 3.0));
+    CHECK(near(v.by_cause[kb(f ? ServedBy::kSectionConductors : ServedBy::kStoredModel)][0],
+               m * first));
+    CHECK(near(v.by_cause[kb(ServedBy::kSectionOwner)][0], m * r0));
+    CHECK(near(v.by_cause[kb(ServedBy::kSectionNotBuilt)][0], m * r2));
+    CHECK(near(v.raw_by_word.at("STATION-CLIPPED")[0], m * strip(1, 2)));
+    CHECK(near(v.raw_by_word.at(no_model)[0], m * (strip(5, 6) + strip(6, 8))));
+    CHECK(near(v.raw_by_word.at("NOT-HANDED")[0], m * strip(8, 10)));
+    CHECK(near(v.raw_by_word.at("CONTENT")[0], m * (strip(10, 12) + end)));
+    CHECK(near(v.raw_by_word.at("WEDGE")[0], m * wedge));
+    CHECK(v.raw_by_word.count("OWN-STRETCH") == (f ? 0u : 1u));
+    if (f == 0)
+    {
+      CHECK(near(v.raw_by_word.at("OWN-STRETCH")[0], strip(3, 4)));
+    }
+    // The coverage closes: N_T = served + raw, the raw by its words.
+    std::vector<double> causes, words;
+    for (std::size_t b = 0; b < kServedByCount; b++)
+    {
+      causes.push_back(v.by_cause[b][0]);
+    }
+    for (const auto &[w, e] : v.raw_by_word)
+    {
+      words.push_back(e[0]);
+    }
+    CHECK(near(v.near_edge[0], ExactSum(causes)));
+    CHECK(near(v.by_cause[kb(ServedBy::kRaw)][0], ExactSum(words)));
+    CHECK((v.corrected[1] == 0.0 && v.near_edge[2] == 0.0 && v.raw[1] == 0.0));
+    CHECK(near(records[f ? 2 : 0].record.thin[0], m * first));
+    CHECK(near(records[f ? 6 : 5].record.thin[0], m * r2));
+    // NOTHING SERVED: every record raw by a word: U_T = U_T^raw bit for bit.
+    std::vector<ServedRecord> none = served.records;
+    for (auto &x : none)
+    {
+      x.record.word = "STAMP";
+    }
+    const V2Totals w = V2TotalsOf(f, ledgers[f], entries, t, plan, none, f ? raw1 : raw0);
+    CHECK(w.corrected[0] == (f ? raw1 : raw0)[0]);
+    CHECK(w.by_cause[kb(ServedBy::kSectionOwner)][0] == 0.0);
+    CHECK(near(w.raw_by_word.at("STAMP")[0], m * (first + r0 + r2)));
+    CHECK(near(w.near_edge[0], v.near_edge[0]));
+  }
+  // THE LEDGERS' IDENTITIES: L3 per entry within its bar, L5 at the planted U_T^raw; a
+  // class's area lost is refused; a curved element's area in P4's ledger: L5 not read.
+  const ServingLedgerCheck c =
+      CheckServingLedgers(ledgers[0], cells.result.ledger, entries, raw0);
+  REQUIRE(c.l3_residual.size() == 2);
+  CHECK((c.l3_residual[0] <= c.l3_bar[0] && c.l3_residual[1] <= c.l3_bar[1]));
+  CHECK(c.entries == std::array<std::int64_t, 3>{1, 0, 0});
+  CHECK(c.l5_read == std::array<bool, 3>{true, false, false});
+  CHECK(c.l5_residual[0] <= 1e-12);
+  const std::string line = ServingLedgerLine(c, 0);
+  CHECK((line.find("L5 SA ") != std::string::npos &&
+         line.find("MS no entry") != std::string::npos));
+  const double piece =
+      0.5 * std::abs(cells.result.samples.at(0).weight);  // below the scales
+  auto lost = ledgers[0];
+  lost.AddTerm(0, kClassOwnStretch, -1, piece);
+  CHECK_THROWS_AS(CheckServingLedgers(lost, cells.result.ledger, entries, raw0),
+                  std::logic_error);
+  auto curved = cells.result.ledger;
+  curved.AddTerm(0, kLabelCurved, -1, piece);
+  CHECK_FALSE(CheckServingLedgers(ledgers[0], curved, entries, raw0).l5_read[0]);
+  // The words and the Types.
+  std::vector<ServedRecord> records = served.records;
+  CHECK(CellClassWord(kClassOwnerWord - 2, t, plan, records) == "NO-MODEL");
+  CHECK(CellClassWord(kClassRunWord - 3, t, plan, records) == no_model);
+  CHECK(CellClassWord(kLabelRawOpenFace, t, plan, records) == "RAW-OPEN-FACE");
+  CHECK(CellClassWord(0, t, plan, records).empty());
+  CHECK_THROWS_AS(CellClassWord(kPartOutside, t, plan, records), std::logic_error);
+  CHECK_THROWS_AS(CellClassWord(kLabelFace, t, plan, records), std::logic_error);
+  CHECK_THROWS_AS(CellClassWord(kClassOwnerWord - 3, t, plan, records), std::logic_error);
+  CHECK(ServedTypeOf(static_cast<int>(InterfaceDielectric::SA)) == 0);
+  CHECK(ServedTypeOf(static_cast<int>(InterfaceDielectric::MS)) == 1);
+  CHECK(ServedTypeOf(static_cast<int>(InterfaceDielectric::MA)) == 2);
+  CHECK_THROWS_AS(ServedTypeOf(static_cast<int>(InterfaceDielectric::DEFAULT)),
+                  std::logic_error);
+}
+
+TEST_CASE("IdentificationV2 serving A RUN'S RAW SUB-INTERVALS: the clipped stations' "
+          "sub-intervals on the run's span",
+          "[identificationv2][Serial]")
+{
+  // WR-R9: a stretch of 8 um (breakpoints 0, 2, 5, 8), two stations a sub-interval; a
+  // station of sub-interval 1 and one of 2 clipped: the raw sub-intervals as shares of the
+  // stretch, [0.25, 0.625] and [0.625, 1] (the last end 1 exactly), their length 6 um. None
+  // where no station was applied.
+  StretchStations at;
+  at.breakpoints = {0.0, 2.0, 5.0, 8.0};
+  StretchApplication app;
+  for (std::size_t i = 0; i < 3; i++)
+  {
+    for (int j = 0; j < 2; j++)
+    {
+      Station st;
+      st.interval = i, st.gauss = j;
+      at.stations.push_back(st);
+      app.stations.emplace_back().clipped = (i == 1 && j == 1) || (i == 2 && j == 0);
+    }
+  }
+  SectionStretch s;
+  s.xi0 = 0.0, s.xi1 = 8.0;
+  ServedRun out;
+  RawIntervalsOf(app, at, s, out);
+  REQUIRE(out.raw_intervals.size() == 2);
+  CHECK(out.raw_intervals[0] == std::array<double, 2>{0.25, 0.625});
+  CHECK(out.raw_intervals[1] == std::array<double, 2>{0.625, 1.0});
+  CHECK(out.raw_length == 6.0);
+  app.stations[3].clipped = app.stations[4].clipped = false;
+  ServedRun none;
+  RawIntervalsOf(app, at, s, none);
+  CHECK((none.raw_intervals.empty() && none.raw_length == 0.0));
+  app.stations.pop_back();
+  app.stations[3].clipped = true;
+  RawIntervalsOf(app, at, s, none);
+  CHECK(none.raw_intervals.empty());
 }

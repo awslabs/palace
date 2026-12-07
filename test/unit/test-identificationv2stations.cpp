@@ -1020,21 +1020,34 @@ TEST_CASE("IdentificationV2 stations: a station clipped by the device's wall",
   CHECK(clipped < st.size());
   CHECK(app.clipped[0] + app.clipped[1] == clipped);
   CHECK(app.clipped_weight == weight);
-  // The sums hold the stations not clipped, and only those (in their order).
+  // The sums hold the stations of the sub-intervals holding no clipped station, and only
+  // those (in their order): a clipped station's siblings of both sets are left out with it
+  // (ruling WR-R9), and some are.
+  std::vector<char> raw_interval(st.back().interval + 1, 0);
+  for (std::size_t j = 0; j < st.size(); j++)
+  {
+    raw_interval[st[j].interval] |= app.stations[j].clipped ? 1 : 0;
+  }
+  std::size_t siblings = 0;
   for (int set = 0; set < 2; set++)
   {
     double u = 0.0;
+    std::size_t summed = 0;
     for (std::size_t j = 0; j < st.size(); j++)
     {
-      if (st[j].set == set && !app.stations[j].clipped)
+      siblings += (set == 0 && raw_interval[st[j].interval] && !app.stations[j].clipped);
+      if (st[j].set == set && !raw_interval[st[j].interval])
       {
         u += st[j].weight * app.stations[j].fields[0].energies[0].energy;
+        summed++;
       }
     }
-    REQUIRE(app.sums[0][set].size() == 3);
-    CHECK(app.sums[0][set][0].energy == u);
+    REQUIRE(app.sums[0][set].size() == (summed > 0 ? 3u : 0u));
+    CHECK((summed == 0 || app.sums[0][set][0].energy == u));
   }
+  CHECK(siblings > 0);
   Report("clip-stations", static_cast<double>(clipped));
+  Report("clip-sub-intervals", static_cast<double>(raw_interval.size()));
   Report("clip-uncovered-error-um", worst);
   ForEachPartition(
       [&](bool renumbered) { return Box(box, renumbered); }, [&](mfem::ParMesh &mesh)

@@ -354,6 +354,32 @@ std::vector<ServedRecord> RecordsOfRun(const ServedStretch &s,
 
 }  // namespace
 
+void RawIntervalsOf(const StretchApplication &app, const StretchStations &at,
+                    const SectionStretch &s, ServedRun &out)
+{
+  const auto &b = at.breakpoints;
+  if (b.size() < 2 || app.stations.size() != at.stations.size())
+  {
+    return;
+  }
+  std::vector<char> raw(b.size() - 1, 0);
+  for (std::size_t j = 0; j < at.stations.size(); j++)
+  {
+    raw.at(at.stations[j].interval) |= app.stations[j].clipped ? 1 : 0;
+  }
+  const double L = s.xi1 - s.xi0;
+  const auto offset = [&](std::size_t i)
+  { return (i + 1 == b.size()) ? 1.0 : (b[i] - s.xi0) / L; };
+  for (std::size_t i = 0; i < raw.size(); i++)
+  {
+    if (raw[i] != 0)
+    {
+      out.raw_intervals.push_back({offset(i), offset(i + 1)});
+      out.raw_length += b[i + 1] - b[i];
+    }
+  }
+}
+
 ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
                              const ServingPlan &plan, const StoreReadOptions &options,
                              std::span<const mfem::ParGridFunction *const> fields,
@@ -531,6 +557,14 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
       runs.Put(static_cast<std::int64_t>(app.stretch));
       runs.Put(static_cast<std::int64_t>(app.clipped[0])), runs.Put(app.clipped_weight[0]);
       runs.Put(stretches[app.stretch].build), runs.Put(app.fallback);
+      ServedRun raw;
+      RawIntervalsOf(app, stations.at(app.stretch), stretches[app.stretch], raw);
+      runs.Put(static_cast<std::int64_t>(raw.raw_intervals.size()));
+      for (const auto &[d0, d1] : raw.raw_intervals)
+      {
+        runs.Put(d0), runs.Put(d1);
+      }
+      runs.Put(raw.raw_length);
     }
   }
   catch (const std::exception &e)
@@ -561,6 +595,14 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
     ServedRun &run = out.runs.emplace_back();
     run.run = s.run, run.owner = s.owner, run.by = s.by;
     r.Get(run.clipped), r.Get(run.clipped_weight), r.Get(run.build), r.Get(run.word);
+    std::int64_t n = 0;
+    r.Get(n);
+    run.raw_intervals.resize(static_cast<std::size_t>(n));
+    for (auto &[d0, d1] : run.raw_intervals)
+    {
+      r.Get(d0), r.Get(d1);
+    }
+    r.Get(run.raw_length);
   }
   std::sort(out.runs.begin(), out.runs.end(),
             [](const ServedRun &a, const ServedRun &b) { return a.run < b.run; });
