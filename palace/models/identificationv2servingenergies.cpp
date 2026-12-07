@@ -1,0 +1,228 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+#include "models/identificationv2servingenergies.hpp"
+
+#include <algorithm>
+#include <stdexcept>
+#include <string>
+#include <vector>
+#include <fmt/format.h>
+#include <mfem.hpp>
+#include "models/identificationv2application.hpp"
+#include "utils/communication.hpp"
+
+namespace palace::identv2
+{
+
+namespace
+{
+
+constexpr const char *kEnergiesSite = "the serving's energies (lane idv2-wire, W3)";
+
+// A defect raised on some ranks (an exception's text), told on every rank before the next
+// collective: every rank throws with the texts gathered on the root (elsewhere the site).
+void StopOnAnyRank(MPI_Comm comm, const std::string &local_error)
+{
+  bool failed = !local_error.empty();
+  Mpi::GlobalOr(1, &failed, comm);
+  if (!failed)
+  {
+    return;
+  }
+  const std::vector<char> mine(local_error.begin(), local_error.end());
+  const auto all = Mpi::GatherLarge(mine, 0, comm);
+  throw std::runtime_error(std::string("IDENTIFICATION v2 STOP in ") + kEnergiesSite +
+                           ": " + std::string(all.begin(), all.end()));
+}
+
+// One chunk of a rank's applied placements (`members`, indices into `block`; empty on a
+// rank with fewer chunks): located, walked and projected at every field part; per
+// placement DRIVE, else per part its groups, amplitudes and energies. Collective.
+void ServeChunk(mfem::ParMesh &mesh, const std::vector<ServedPlacement> &block,
+                const std::vector<std::size_t> &members, const HeldEntries &held,
+                std::span<const mfem::ParGridFunction *const> fields,
+                std::span<const double> excitation, const ServingSettings &settings,
+                const ChunkConsumer &consumer, std::vector<PlacementServing> &out)
+{
+  MPI_Comm comm = mesh.GetComm();
+  std::vector<Placement> chunk;
+  for (const std::size_t i : members)
+  {
+    Placement p =
+        block[i].candidates.at(static_cast<std::size_t>(block[i].taken)).placement;
+    p.owned_slots = block[i].sub_slots;
+    chunk.push_back(std::move(p));
+  }
+  const auto located =
+      LocatePlacedWalls(mesh, chunk, held, settings.length_scale, settings.walk.delta_out);
+  const auto walked = WalkPlacedWalls(mesh, chunk, held, located, settings.walk);
+  const auto loads = ProjectPlacedWalls(walked, chunk, held, fields, comm);
+  const auto values = EvaluatePlacedVertices(located, fields, comm);
+  if (consumer)
+  {
+    consumer(WalkedChunk{members, chunk, located, walked});
+  }
+  std::string error;
+  try
+  {
+    for (std::size_t p = 0; p < chunk.size(); p++)
+    {
+      PlacementServing &s = out[members[p]];
+      if (located.unplaced.at(p))
+      {
+        throw std::logic_error(fmt::format("owner {}: its taken model {} is not placed",
+                                           chunk[p].owner, chunk[p].build));
+      }
+      s.drive = located.drive.at(p) + walked.drive.at(p);
+      if (s.drive > 0)
+      {
+        s.by = ServedBy::kSectionDrive, s.word = kDriveWord;
+        continue;
+      }
+      const StoredBuild &build = held.builds.at(chunk[p].build);
+      const std::size_t v0 = located.offsets.at(p), nv = located.offsets.at(p + 1) - v0;
+      for (std::size_t f = 0; f < fields.size(); f++)
+      {
+        PlacementField &pf = s.fields.emplace_back();
+        pf.groups = ReadGroupPotentials(
+            build, std::span<const double>(values.at(f)).subspan(v0, nv), excitation[f]);
+        if (pf.groups.conductors)
+        {
+          continue;  // CONDUCTORS at this part: the fallback's
+        }
+        pf.amplitudes = ProjectWallLoad(build.stored, build.prepared, loads.at(p).at(f),
+                                        pf.groups.potential);
+        pf.energies = OwnedSlotEnergies(build.stored, pf.amplitudes, chunk[p].owned_slots);
+      }
+    }
+  }
+  catch (const std::exception &e)
+  {
+    error = std::string(e.what()) + "\n";
+  }
+  StopOnAnyRank(comm, error);
+}
+
+}  // namespace
+
+void TakeStoredModel(ServedPlacement &sp, HeldEntries &held, const fs::path &store,
+                     const StoreIndex &index, const StoreReadOptions &options, double t_um,
+                     PlacementServing &out)
+{
+  out = PlacementServing{};
+  sp.taken = -1, sp.sub_slots.clear(), sp.uncovered = 0.0, sp.excess = {0.0, 0.0};
+  bool built = false, not_built = false;  // among the candidates' index rows
+  for (std::size_t k = 0; k < sp.candidates.size() && sp.taken < 0; k++)
+  {
+    std::vector<Placement> one = {sp.candidates[k].placement};
+    ServeCandidates(one, held, store, index, options);
+    const auto row =
+        std::find_if(index.rows.begin(), index.rows.end(), [&](const StoreIndexRow &r)
+                     { return r.name == one[0].candidates.at(0).build; });
+    built = built || (row != index.rows.end() && row->state == "BUILT");
+    not_built = not_built || (row != index.rows.end() && row->state == "NOT-BUILT");
+    if (!one[0].build.empty())
+    {
+      sp.taken = static_cast<int>(k);
+    }
+    out.passed_over.insert(out.passed_over.end(), one[0].passed_over.begin(),
+                           one[0].passed_over.end());
+  }
+  if (sp.taken < 0)
+  {
+    const auto &w = out.passed_over;  // a Maxwell run's unanchored walls: its own runs
+    if (std::find(w.begin(), w.end(), kNoSharedGroupWord) != w.end())
+    {
+      out.by = ServedBy::kSectionUnanchored, out.word = kNoSharedGroupWord;
+      return;
+    }
+    out.by = ServedBy::kRaw, out.word = (!built && not_built) ? "NOT-BUILT" : "STAMP";
+    return;
+  }
+  const ServedCandidate &c = sp.candidates[static_cast<std::size_t>(sp.taken)];
+  const StoredBuild &build = held.builds.at(c.placement.build);
+  if (const auto differs = ServedFrameDiffers(c, build); !differs.empty())
+  {
+    throw std::logic_error(fmt::format("owner {}: the frame composed again differs from "
+                                       "the lookup's: {}",
+                                       c.placement.owner, differs));
+  }
+  for (const auto &polyline : c.stretch)
+  {
+    const auto a = AssignSubSlots(build.stored, polyline, t_um);
+    for (const int slot : a.slots)
+    {
+      if (std::find(sp.sub_slots.begin(), sp.sub_slots.end(), slot) == sp.sub_slots.end())
+      {
+        sp.sub_slots.push_back(slot);
+      }
+    }
+    sp.uncovered += a.uncovered;
+    sp.excess[0] = std::max(sp.excess[0], a.excess[0]);
+    sp.excess[1] = std::max(sp.excess[1], a.excess[1]);
+  }
+  const double bound = kSubSlotEndBound * t_um;
+  if (sp.sub_slots.empty() || sp.excess[0] > bound || sp.excess[1] > bound)
+  {
+    out.by = ServedBy::kSectionSlots, out.word = kSubSlotRefusalReason;
+  }
+}
+
+std::vector<PlacementServing>
+ServeStoredModels(mfem::ParMesh &mesh, std::vector<ServedPlacement> &block,
+                  HeldEntries &held, const fs::path &store, const StoreIndex &index,
+                  const StoreReadOptions &options,
+                  std::span<const mfem::ParGridFunction *const> fields,
+                  std::span<const double> excitation, const ServingSettings &settings,
+                  const ChunkConsumer &consumer)
+{
+  MPI_Comm comm = mesh.GetComm();
+  std::vector<PlacementServing> out(block.size());
+  std::string error;
+  try
+  {
+    if (excitation.size() != fields.size())
+    {
+      throw std::logic_error("one excitation potential a field part is needed");
+    }
+    for (std::size_t i = 0; i < block.size(); i++)
+    {
+      TakeStoredModel(block[i], held, store, index, options, settings.t_um, out[i]);
+    }
+  }
+  catch (const std::exception &e)
+  {
+    error = std::string(e.what()) + "\n";
+  }
+  StopOnAnyRank(comm, error);
+  // The applied placements in consecutive chunks of the triangle budget.
+  std::vector<std::vector<std::size_t>> chunks;
+  std::int64_t in_chunk = 0;
+  for (std::size_t i = 0; i < block.size(); i++)
+  {
+    if (out[i].by != ServedBy::kStoredModel)
+    {
+      continue;
+    }
+    const auto &c = block[i].candidates[static_cast<std::size_t>(block[i].taken)];
+    const auto n = static_cast<std::int64_t>(
+        held.builds.at(c.placement.build).stored.cells.size() / 3);
+    if (chunks.empty() || (in_chunk > 0 && in_chunk + n > settings.triangle_budget))
+    {
+      chunks.emplace_back(), in_chunk = 0;
+    }
+    chunks.back().push_back(i), in_chunk += n;
+  }
+  int calls = static_cast<int>(chunks.size());
+  Mpi::GlobalMax(1, &calls, comm);
+  const std::vector<std::size_t> none;
+  for (int k = 0; k < calls; k++)
+  {
+    const auto &members = (static_cast<std::size_t>(k) < chunks.size()) ? chunks[k] : none;
+    ServeChunk(mesh, block, members, held, fields, excitation, settings, consumer, out);
+  }
+  return out;
+}
+
+}  // namespace palace::identv2

@@ -781,6 +781,24 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     visited on each rank (`WalkSettings::record_visits`, off by default), where the line
     pieces of an eigenmode or driven field are to be clipped; with it off the walk is
     unchanged bit for bit. No run sets it yet: every output of a run is unchanged.
+  - IDENTIFICATION v2, THE WIRING, the stored models' energies (lane idv2-wire, W3a;
+    `identificationv2servingenergies.hpp`): on a rank's block of served owners, each
+    owner's first candidate in rank whose archive passes is taken, its frame checked against
+    the lookup's, its sub-slots assigned on its mapped own stretch; the placed walls are
+    located, walked and projected in chunks of at most 1,000,000 stored triangles, all field
+    parts at once; the run-time words DRIVE, SLOTS and CONDUCTORS send an owner to its
+    fallback. A walked chunk is handed to a second consumer (the Maxwell form's), a field
+    part may be a Maxwell field's whole field, and a Maxwell run's owner none of whose
+    candidates anchors the field (NO-SHARED-GROUP) goes to its own station runs, counted
+    apart. No run reaches it yet; every output file is unchanged.
+  - IDENTIFICATION v2, THE WIRING, the records and the sections' group points (lane
+    idv2-wire, W3c; ruling WR-R5): one record a served owner and field part, its energies by
+    Type in the order of record (a Type the served model does not store stops the run by
+    name), gathered on the root in the canonical order (the owners, then the section homes'
+    runs) whatever the ranks; a served section reads each stored group's potential at the
+    midpoint of the group's widest metal interval of the entry's own section problem, placed
+    at every station of the run, and reads GROUPS (raw, counted) where no point lies surely
+    on the device's metal. No run reaches it yet; every output file is unchanged.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the

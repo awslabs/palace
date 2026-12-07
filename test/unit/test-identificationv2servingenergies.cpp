@@ -1,0 +1,670 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <functional>
+#include <map>
+#include <memory>
+#include <string>
+#include <vector>
+#include <mfem.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include "models/identificationv2library.hpp"
+#include "models/identificationv2servingenergies.hpp"
+#include "utils/communication.hpp"
+
+namespace palace::identv2
+{
+
+namespace
+{
+
+// The mesh side's test store (round 6's O4 window w0003 with one group and S7 window w0017
+// with three, converted in the device frame: their reading pair is (0, 0)).
+fs::path EnergiesStore()
+{
+  return fs::path(PALACE_TEST_DATA_DIR) / "identificationv2" / "p7" / "store";
+}
+const std::string kOneGroup =
+    "3d/95b013290e4146c7b96c48e0a67f52d83a42963ccac2a7774c2cbb165a20ba7c/"
+    "converted-e2e-r6/7cddf6691501a692/NONE/b0001";
+const std::string kThreeGroups =
+    "3d/130982106ee64d7606e4775b74b0d5be89dd7f6b6d4f62a9f417557fa38611e5/"
+    "converted-e2e-r6/7cddf6691501a692/NONE/b0001";
+
+StoreReadOptions Options()
+{
+  StoreReadOptions options;
+  options.developer = true;
+  return options;
+}
+
+// The device box [-30, 30]^3 um, n^3 cubes in tetrahedra.
+mfem::Mesh DeviceBox(int n)
+{
+  auto mesh =
+      mfem::Mesh::MakeCartesian3D(n, n, n, mfem::Element::TETRAHEDRON, 60.0, 60.0, 60.0);
+  for (int v = 0; v < mesh.GetNV(); v++)
+  {
+    double *x = mesh.GetVertex(v);
+    for (int d = 0; d < 3; d++)
+    {
+      x[d] -= 30.0;
+    }
+  }
+  return mesh;
+}
+
+// Two potentials of degree 4 about V_ref = 0.37 V: part 0 varies by at most 9e-3 V over the
+// box (its groups' spread below the 2 % bar at 1 V), part 1 by about 1.7 V a um (CONDUCTORS
+// on every entry, the three-group entry's small contact sets too).
+double Potential(const mfem::Vector &x, double c)
+{
+  const double u = x(0) / 30.0, v = x(1) / 30.0, w = x(2) / 30.0;
+  return 0.37 +
+         c * (u * u * v - 0.5 * v * w * w + 0.25 * u * u * u * u + 0.3 * w - 0.2 * u);
+}
+constexpr std::array<double, 2> kScales = {0.002, 50.0};
+
+// A served owner of a converted build placed at frame M with its stored plan centre at d
+// and its sheet at z (page H2): one candidate, the lookup's frame composed, its stretch the
+// stored sub-slots' polylines (each one polyline) unless `stretch` is given.
+ServedPlacement Served(std::int64_t owner, const std::string &build, HeldEntries &held,
+                       std::array<double, 4> M, std::array<double, 2> d, double z = 0.0)
+{
+  std::vector<std::string> names = {build};  // HoldEntries holds exactly its names
+  for (const auto &[name, kept] : held.builds)
+  {
+    if (name != build)
+    {
+      names.push_back(name);
+    }
+  }
+  HoldEntries(held, EnergiesStore(), ReadStoreIndex(EnergiesStore(), Options()), names,
+              Options());
+  const StoredBuild &b = held.builds.at(build);
+  const auto &X = b.stored.X;
+  std::array<double, 2> lo = {X[0], X[1]}, hi = lo;
+  for (std::size_t v = 0; v < X.size() / 3; v++)
+  {
+    for (int k = 0; k < 2; k++)
+    {
+      lo[k] = std::min(lo[k], X[3 * v + k]), hi[k] = std::max(hi[k], X[3 * v + k]);
+    }
+  }
+  const std::array<double, 2> c = {0.5 * (lo[0] + hi[0]), 0.5 * (lo[1] + hi[1])};
+  ServedCandidate sc;
+  Placement &p = sc.placement;
+  p.owner = owner, p.build = build, p.reading = {0, 0}, p.frame = M, p.z = z;
+  p.origin = {d[0] - (c[0] * M[0] + c[1] * M[2]), d[1] - (c[0] * M[1] + c[1] * M[3])};
+  p.candidates.push_back({build, p.reading});
+  sc.placed = ComposePlacedFrame(p, p.reading, b).value();
+  for (const auto &s : b.stored.sub_slots)
+  {
+    sc.stretch.push_back(s.polyline);
+  }
+  ServedPlacement sp;
+  sp.owner = owner;
+  sp.candidates.push_back(std::move(sc));
+  return sp;
+}
+
+// THE KNOWN ANSWER of one applied placement at the potential g (T17-e by the run): the load
+// by MFEM's degree-10 rule on each placed stored triangle (exact for g phi of degree 5),
+// the groups read from g at the placed vertices, a and the energies by the array core.
+PlacementField KnownAnswer(const StoredBuild &b, const ServedPlacement &sp,
+                           const std::function<double(const mfem::Vector &)> &g,
+                           double excitation)
+{
+  const ServedCandidate &c = sp.candidates.at(static_cast<std::size_t>(sp.taken));
+  const auto &X = b.stored.X;
+  const auto &T = b.stored.cells;
+  const auto place = [&](std::size_t v)
+  {
+    const auto p = PlacedPoint(c.placed, X.data() + 3 * v);
+    mfem::Vector x(3);
+    x(0) = p[0], x(1) = p[1], x(2) = p[2];
+    return x;
+  };
+  std::vector<double> load(X.size() / 3, 0.0), at(X.size() / 3, 0.0);
+  for (std::size_t v = 0; v < at.size(); v++)
+  {
+    at[v] = g(place(v));
+  }
+  const auto &rule = mfem::IntRules.Get(mfem::Geometry::TRIANGLE, 10);
+  for (std::size_t t = 0; t < T.size() / 3; t++)
+  {
+    std::array<mfem::Vector, 3> v;
+    for (int k = 0; k < 3; k++)
+    {
+      v[k] = place(static_cast<std::size_t>(T[3 * t + k]));
+    }
+    const double e1[3] = {v[1](0) - v[0](0), v[1](1) - v[0](1), v[1](2) - v[0](2)},
+                 e2[3] = {v[2](0) - v[0](0), v[2](1) - v[0](1), v[2](2) - v[0](2)};
+    const double area =
+        0.5 * std::hypot(e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2],
+                         e1[0] * e2[1] - e1[1] * e2[0]);
+    for (int i = 0; i < rule.GetNPoints(); i++)
+    {
+      const auto &ip = rule.IntPoint(i);
+      const double l[3] = {1.0 - ip.x - ip.y, ip.x, ip.y};
+      mfem::Vector x(3);
+      for (int d = 0; d < 3; d++)
+      {
+        x(d) = l[0] * v[0](d) + l[1] * v[1](d) + l[2] * v[2](d);
+      }
+      const double wg = 2.0 * ip.weight * area * g(x);
+      for (int k = 0; k < 3; k++)
+      {
+        load[static_cast<std::size_t>(T[3 * t + k])] += wg * l[k];
+      }
+    }
+  }
+  PlacementField pf;
+  pf.groups = ReadGroupPotentials(b, at, excitation);
+  if (!pf.groups.conductors)
+  {
+    pf.amplitudes = ProjectWallLoad(b.stored, b.prepared, load, pf.groups.potential);
+    pf.energies = OwnedSlotEnergies(b.stored, pf.amplitudes, sp.sub_slots);
+  }
+  return pf;
+}
+
+// The two parts' fields in H1 of order 4 on `mesh` (each potential written exactly).
+struct DeviceFields
+{
+  mfem::H1_FECollection fec{4, 3};
+  mfem::ParFiniteElementSpace fes;
+  std::vector<std::unique_ptr<mfem::ParGridFunction>> parts;
+  std::vector<const mfem::ParGridFunction *> pointers;
+  explicit DeviceFields(mfem::ParMesh &mesh) : fes(&mesh, &fec)
+  {
+    for (const double c : kScales)
+    {
+      mfem::FunctionCoefficient coefficient([c](const mfem::Vector &x)
+                                            { return Potential(x, c); });
+      parts.push_back(std::make_unique<mfem::ParGridFunction>(&fes));
+      parts.back()->ProjectCoefficient(coefficient);
+      pointers.push_back(parts.back().get());
+    }
+  }
+};
+
+ServingSettings Settings()
+{
+  ServingSettings s;
+  s.t_um = kMatchingToleranceR * 1.9;
+  s.walk.tau = kInFaceToleranceOverR * 1.9;
+  s.walk.delta_out = kDeltaOutOverR * 1.9;
+  return s;
+}
+
+// The largest difference of two parts' amplitudes and energies, relative to the largest
+// amplitude and energy of `y` (infinite where their CONDUCTORS or sizes differ).
+double Worst(const PlacementField &x, const PlacementField &y)
+{
+  if (x.groups.conductors != y.groups.conductors ||
+      x.amplitudes.size() != y.amplitudes.size() || x.energies.size() != y.energies.size())
+  {
+    return INFINITY;
+  }
+  double worst = 0.0, a_scale = 0.0, e_scale = 0.0;
+  for (std::size_t i = 0; i < y.amplitudes.size(); i++)
+  {
+    a_scale = std::max(a_scale, std::abs(y.amplitudes[i]));
+  }
+  for (std::size_t i = 0; i < y.energies.size(); i++)
+  {
+    e_scale = std::max(e_scale, std::abs(y.energies[i].energy));
+    if (x.energies[i].type != y.energies[i].type)
+    {
+      return INFINITY;
+    }
+  }
+  for (std::size_t i = 0; i < y.amplitudes.size(); i++)
+  {
+    worst = std::max(worst, std::abs(x.amplitudes[i] - y.amplitudes[i]) / a_scale);
+  }
+  for (std::size_t i = 0; i < y.energies.size(); i++)
+  {
+    worst =
+        std::max(worst, std::abs(x.energies[i].energy - y.energies[i].energy) / e_scale);
+  }
+  return worst;
+}
+
+// A placement's record flattened (owner, cause, drive, per part: CONDUCTORS, then the
+// amplitudes and energies with their counts), to gather the ranks' blocks on the root.
+void Flatten(std::int64_t owner, const PlacementServing &s, std::vector<double> &out)
+{
+  out.insert(out.end(),
+             {static_cast<double>(owner), static_cast<double>(s.by),
+              static_cast<double>(s.drive), static_cast<double>(s.fields.size())});
+  for (const auto &f : s.fields)
+  {
+    out.push_back(f.groups.conductors ? 1.0 : 0.0);
+    out.push_back(static_cast<double>(f.amplitudes.size()));
+    out.insert(out.end(), f.amplitudes.begin(), f.amplitudes.end());
+    out.push_back(static_cast<double>(f.energies.size()));
+    for (const auto &e : f.energies)
+    {
+      out.push_back(e.energy);
+    }
+  }
+}
+
+// The flattened records on the root by owner (each owner's record a vector).
+std::map<std::int64_t, std::vector<double>> ByOwner(const std::vector<double> &all)
+{
+  std::map<std::int64_t, std::vector<double>> out;
+  for (std::size_t at = 0; at < all.size();)
+  {
+    const std::size_t from = at;
+    const auto parts = static_cast<std::size_t>(all[at + 3]);
+    at += 4;
+    for (std::size_t f = 0; f < parts; f++)
+    {
+      at += 1;
+      at += 1 + static_cast<std::size_t>(all[at]);
+      at += 1 + static_cast<std::size_t>(all[at]);
+    }
+    out[static_cast<std::int64_t>(all[from])].assign(all.begin() + from, all.begin() + at);
+  }
+  return out;
+}
+
+// One owner's flattened record read back: its cause, drive and parts (types unnamed).
+PlacementServing Unflatten(const std::vector<double> &r)
+{
+  PlacementServing s;
+  s.by = static_cast<ServedBy>(static_cast<int>(r.at(1)));
+  s.drive = static_cast<std::size_t>(r.at(2));
+  std::size_t at = 4;
+  for (std::size_t f = 0; f < static_cast<std::size_t>(r.at(3)); f++)
+  {
+    PlacementField &pf = s.fields.emplace_back();
+    pf.groups.conductors = r.at(at++) != 0.0;
+    const auto na = static_cast<std::size_t>(r.at(at++));
+    pf.amplitudes.assign(r.begin() + at, r.begin() + at + na);
+    at += na;
+    const auto ne = static_cast<std::size_t>(r.at(at++));
+    for (std::size_t e = 0; e < ne; e++)
+    {
+      pf.energies.push_back({"", r.at(at++)});
+    }
+  }
+  return s;
+}
+
+// The largest Worst of two owners' records over their parts (infinite where the cause,
+// drive or part count differ).
+double WorstRecord(const std::vector<double> &x, const std::vector<double> &y)
+{
+  const auto a = Unflatten(x), b = Unflatten(y);
+  if (a.by != b.by || a.drive != b.drive || a.fields.size() != b.fields.size())
+  {
+    return INFINITY;
+  }
+  double worst = 0.0;
+  for (std::size_t f = 0; f < a.fields.size(); f++)
+  {
+    worst = std::max(worst, a.fields[f].amplitudes.empty()
+                                ? (b.fields[f].amplitudes.empty() ? 0.0 : INFINITY)
+                                : Worst(a.fields[f], b.fields[f]));
+  }
+  return worst;
+}
+
+const std::array<double, 4> kI = {1.0, 0.0, 0.0, 1.0}, kTurn = {0.0, 1.0, -1.0, 0.0},
+                            kMirror = {1.0, 0.0, 0.0, -1.0};
+
+}  // namespace
+
+TEST_CASE("IdentificationV2 serving ENERGIES BY KNOWN ANSWER: a block's stored models "
+          "through the run's path; DRIVE, SLOTS, STAMP; CONDUCTORS at one part of two",
+          "[identificationv2][Serial]")
+{
+  HeldEntries held;
+  std::vector<ServedPlacement> block = {
+      Served(0, kOneGroup, held, kI, {0.0, 0.0}),
+      Served(1, kThreeGroups, held, kTurn, {5.0, -3.0}),
+      Served(2, kOneGroup, held, kMirror, {-4.0, 6.0}, 1.5),
+      Served(3, kThreeGroups, held, kI, {500.0, 0.0}),
+      Served(4, kOneGroup, held, kI, {0.0, 0.0}),
+      Served(5, kOneGroup, held, kI, {0.0, 0.0})};
+  // Owner 3 lies outside the device (DRIVE); owner 4's stretch starts 3 t after its first
+  // sub-slot's start (an EXCESS of 3 t: SLOTS); owner 5's one candidate is not listed
+  // (LISTING: none passes, STAMP).
+  const double t = Settings().t_um;
+  auto &line = block[4].candidates[0].stretch.front();
+  const double d[3] = {line[3] - line[0], line[4] - line[1], line[5] - line[2]};
+  const double L = std::hypot(d[0], d[1], d[2]);
+  REQUIRE(L > 4.0 * t);
+  for (int k = 0; k < 3; k++)
+  {
+    line[k] += 3.0 * t * d[k] / L;
+  }
+  block[5].candidates[0].placement.candidates[0].build = "3d/not-listed";
+  auto serial = DeviceBox(6);
+  mfem::ParMesh mesh(MPI_COMM_SELF, serial);
+  DeviceFields fields(mesh);
+  const std::vector<double> excitation = {1.0, 1.0};
+  const auto index = ReadStoreIndex(EnergiesStore(), Options());
+  const auto out = ServeStoredModels(mesh, block, held, EnergiesStore(), index, Options(),
+                                     fields.pointers, excitation, Settings());
+  REQUIRE(out.size() == block.size());
+  for (std::size_t p = 0; p < 3; p++)
+  {
+    CAPTURE(p);
+    CHECK(out[p].by == ServedBy::kStoredModel);
+    CHECK(out[p].word.empty());
+    CHECK(out[p].drive == 0);
+    CHECK(block[p].taken == 0);
+    CHECK(!block[p].sub_slots.empty());
+    CHECK(block[p].uncovered <= 1.0e-12);
+    REQUIRE(out[p].fields.size() == 2);
+    const auto &b = held.builds.at(block[p].candidates[0].placement.build);
+    const auto known = KnownAnswer(
+        b, block[p], [](const mfem::Vector &x) { return Potential(x, kScales[0]); }, 1.0);
+    REQUIRE(!known.groups.conductors);
+    CHECK(std::abs(out[p].fields[0].groups.potential[0] - 0.37) < 0.01);  // V_ref
+    CHECK(!out[p].fields[0].energies.empty());
+    const double worst = Worst(out[p].fields[0], known);
+    INFO("the largest relative difference to the known answer: " << worst);
+    CHECK(worst <= 1.0e-10);
+    CHECK(out[p].fields[1].groups.conductors);
+    CHECK(out[p].fields[1].amplitudes.empty());
+    CHECK(out[p].fields[1].energies.empty());
+  }
+  CHECK(out[1].fields[0].groups.potential.size() == 3);  // the lifts' groups read
+  CHECK(out[3].by == ServedBy::kSectionDrive);
+  CHECK(out[3].word == kDriveWord);
+  CHECK(out[3].drive > 0);
+  CHECK(out[3].fields.empty());
+  CHECK(out[4].by == ServedBy::kSectionSlots);
+  CHECK(out[4].word == kSubSlotRefusalReason);
+  CHECK(std::abs(block[4].excess[0] - 3.0 * t) <= 1.0e-9);
+  CHECK(out[4].fields.empty());
+  CHECK(out[5].by == ServedBy::kRaw);
+  CHECK(out[5].word == "STAMP");
+  CHECK(out[5].passed_over == std::vector<std::string>{"LISTING"});
+  CHECK(block[5].taken == -1);
+  // A frame composed again that differs from the lookup's by one ulp: a named stop.
+  std::vector<ServedPlacement> bad = {Served(0, kOneGroup, held, kI, {0.0, 0.0})};
+  auto &origin = bad[0].candidates[0].placed.origin[0];
+  origin = std::nextafter(origin, INFINITY);
+  CHECK_THROWS_AS(ServeStoredModels(mesh, bad, held, EnergiesStore(), index, Options(),
+                                    fields.pointers, excitation, Settings()),
+                  std::runtime_error);
+}
+
+TEST_CASE("IdentificationV2 serving CHUNKS AND RANKS: a block's values at every rank "
+          "count, with and without Nodes, in chunks of one placement or of all",
+          "[identificationv2][Serial][Parallel]")
+{
+  HeldEntries all;
+  const std::vector<ServedPlacement> placements = {
+      Served(0, kOneGroup, all, kI, {0.0, 0.0}),
+      Served(1, kThreeGroups, all, kTurn, {5.0, -3.0}),
+      Served(2, kOneGroup, all, kMirror, {-4.0, 6.0}, 1.5),
+      Served(3, kThreeGroups, all, kI, {500.0, 0.0}),
+      Served(4, kThreeGroups, all, kMirror, {-6.0, -2.0})};
+  const auto index = ReadStoreIndex(EnergiesStore(), Options());
+  const std::vector<double> excitation = {1.0, 1.0};
+  const auto serve =
+      [&](mfem::ParMesh &mesh, std::vector<ServedPlacement> block, std::int64_t budget)
+  {
+    DeviceFields fields(mesh);
+    HeldEntries held;
+    auto settings = Settings();
+    settings.triangle_budget = budget;
+    std::size_t calls = 0, members = 0;  // the second consumer's view of the chunks
+    const auto out = ServeStoredModels(
+        mesh, block, held, EnergiesStore(), index, Options(), fields.pointers, excitation,
+        settings,
+        [&](const WalkedChunk &chunk)
+        {
+          calls++, members += chunk.members.size();
+          CHECK(chunk.placements.size() == chunk.members.size());
+          if (!chunk.members.empty())
+          {
+            CHECK(chunk.located.offsets.size() == chunk.members.size() + 1);
+            CHECK(chunk.walked.offsets.size() == chunk.members.size() + 1);
+          }
+          CHECK((budget > 1 || chunk.members.size() <= 1));
+        });
+    std::size_t applied = 0;
+    for (const auto &o : out)
+    {
+      applied +=
+          (o.by == ServedBy::kStoredModel || o.by == ServedBy::kSectionDrive) ? 1 : 0;
+    }
+    CHECK(members == applied);  // every applied placement in one chunk, DRIVE's too
+    CHECK(calls >= ((members > 0) ? 1u : 0u));
+    std::vector<double> flat;
+    for (std::size_t p = 0; p < block.size(); p++)
+    {
+      Flatten(block[p].owner, out[p], flat);
+    }
+    return Mpi::GatherLarge(flat, 0, mesh.GetComm());
+  };
+  auto whole_serial = DeviceBox(6);
+  mfem::ParMesh whole(MPI_COMM_SELF, whole_serial);
+  const auto reference = ByOwner(serve(whole, placements, kServingTriangleBudget));
+  REQUIRE(reference.size() == placements.size());
+  const int np = Mpi::Size(MPI_COMM_WORLD), rank = Mpi::Rank(MPI_COMM_WORLD);
+  std::vector<std::int64_t> work;
+  for (const auto &p : placements)
+  {
+    work.push_back(static_cast<std::int64_t>(
+        all.builds.at(p.candidates[0].placement.build).stored.cells.size() / 3));
+  }
+  const auto rank_of = OwnerBlocks(work, np);
+  std::vector<ServedPlacement> block;
+  for (std::size_t i = 0; i < placements.size(); i++)
+  {
+    if (rank_of[i] == rank)
+    {
+      block.push_back(placements[i]);
+    }
+  }
+  for (const bool nodes : {false, true})
+  {
+    CAPTURE(np, nodes);
+    auto serial = DeviceBox(6);
+    if (nodes)
+    {
+      serial.EnsureNodes();  // as Palace's LoadMesh, before partitioning
+    }
+    mfem::ParMesh mesh(MPI_COMM_WORLD, serial);
+    const auto one_chunk = serve(mesh, block, kServingTriangleBudget);
+    const auto chunked = serve(mesh, block, 1);  // each placement a chunk of its own
+    if (rank != 0)
+    {
+      continue;
+    }
+    CHECK(chunked == one_chunk);  // bit for bit
+    const auto got = ByOwner(one_chunk);
+    REQUIRE(got.size() == reference.size());
+    for (const auto &[owner, record] : reference)
+    {
+      CAPTURE(owner);
+      REQUIRE(got.contains(owner));
+      const double worst = WorstRecord(got.at(owner), record);
+      INFO("the largest relative difference to one rank's: " << worst);
+      CHECK(worst <= 1.0e-11);
+    }
+  }
+}
+
+TEST_CASE("IdentificationV2 serving THE PASS-OVER: each candidate by its own word; none "
+          "anchored (NO-SHARED-GROUP): its own runs, never raw",
+          "[identificationv2][Serial]")
+{
+  HeldEntries held;
+  auto two = Served(0, kOneGroup, held, kI, {0.0, 0.0});
+  two.candidates.push_back(
+      Served(0, kThreeGroups, held, kTurn, {5.0, -3.0}).candidates.front());
+  auto one = Served(1, kOneGroup, held, kI, {0.0, 0.0});
+  // The one-group entry held as a Maxwell run's read refuses it (the reader's word).
+  held.builds.at(kOneGroup).refusal = StoreRefusal{kNoSharedGroupWord, "planted"};
+  const auto index = ReadStoreIndex(EnergiesStore(), Options());
+  auto options = Options();
+  options.run = StoreRunKind::kMaxwell;
+  PlacementServing out;
+  TakeStoredModel(two, held, EnergiesStore(), index, options, Settings().t_um, out);
+  CHECK(two.taken == 1);
+  CHECK(out.by == ServedBy::kStoredModel);
+  CHECK(out.passed_over == std::vector<std::string>{kNoSharedGroupWord});
+  CHECK(!two.sub_slots.empty());
+  TakeStoredModel(one, held, EnergiesStore(), index, options, Settings().t_um, out);
+  CHECK(one.taken == -1);
+  CHECK(out.by == ServedBy::kSectionUnanchored);
+  CHECK(out.word == kNoSharedGroupWord);
+  CHECK(out.passed_over == std::vector<std::string>{kNoSharedGroupWord});
+}
+
+namespace
+{
+
+// A planted section problem of half-width a = 10 um: per sheet its intervals (x0, x1,
+// group), the facing sheet at g = 8 um when `facing`.
+SectionProblem Planted(const std::vector<std::array<double, 3>> &own,
+                       const std::vector<std::array<double, 3>> &facing)
+{
+  SectionProblem p;
+  p.a = 10.0, p.g = 8.0, p.facing = !facing.empty();
+  for (int j = 0; j < 2; j++)
+  {
+    for (const auto &[x0, x1, g] : (j == 0) ? own : facing)
+    {
+      p.x0[j].push_back(x0), p.x1[j].push_back(x1);
+      p.group[j].push_back(static_cast<std::int32_t>(g)), p.kind[j].push_back(0);
+    }
+  }
+  return p;
+}
+
+}  // namespace
+
+TEST_CASE("IdentificationV2 serving SECTION GROUP POINTS by the widest interval, 2 t "
+          "inside the device's metal (WR-R5)",
+          "[identificationv2][Serial]")
+{
+  const double t = Settings().t_um, a = 10.0;
+  using Points = std::vector<std::array<double, 2>>;
+  // 2.1 t closed: its midpoint; a half-open interval 2 t inside its closed end.
+  auto got = SectionGroupFramePoints(Planted({{-a, -0.5, 1}, {0.0, 2.1 * t, 0}}, {}), 2, t);
+  REQUIRE(got.has_value());
+  CHECK(*got == Points{{0.5 * (0.0 + 2.1 * t), 0.0}, {-0.5 - 2.0 * t, 0.0}});
+  got = SectionGroupFramePoints(Planted({{0.0, 2.0, 0}, {4.0, a, 1}}, {}), 2, t);
+  REQUIRE(got.has_value());
+  CHECK((*got)[1] == std::array<double, 2>{4.0 + 2.0 * t, 0.0});
+  // 1.9 t closed: no guaranteed point (GROUPS).
+  CHECK(!SectionGroupFramePoints(Planted({{0.0, 1.9 * t, 0}}, {}), 1, t).has_value());
+  // The widest wins; a tie keeps the own sheet; the facing sheet's point at y = g.
+  got = SectionGroupFramePoints(Planted({{-a, -6.0, 1}, {0.0, 3.0, 0}, {4.0, 9.0, 1}},
+                                        {{-9.0, -4.0, 1}, {-2.0, 6.0, 2}}),
+                                3, t);
+  REQUIRE(got.has_value());
+  CHECK(*got == Points{{1.5, 0.0}, {6.5, 0.0}, {2.0, 8.0}});
+  // Open at both ends: its midpoint; a group with no interval: GROUPS.
+  got = SectionGroupFramePoints(Planted({{-a, a, 0}}, {}), 1, t);
+  REQUIRE(got.has_value());
+  CHECK(*got == Points{{0.0, 0.0}});
+  CHECK(!SectionGroupFramePoints(Planted({{-a, a, 0}}, {}), 2, t).has_value());
+  // Placed at the stations of a run from a stored section's SMP: each station's frame.
+  const auto index = ReadStoreIndex(EnergiesStore(), Options());
+  const auto row =
+      std::find_if(index.rows.begin(), index.rows.end(), [](const StoreIndexRow &r)
+                   { return r.family == "SECTION" && r.state == "BUILT"; });
+  REQUIRE(row != index.rows.end());
+  HeldEntries held;
+  HoldEntries(held, EnergiesStore(), index, {row->name}, Options());
+  const StoredBuild &b = held.builds.at(row->name);
+  SectionProblem p;
+  REQUIRE(!ReadSmpSectionProblem(b.entry.at("smp"), p).has_value());
+  const auto frame_points = SectionGroupFramePoints(p, b.stored.groups, t);
+  REQUIRE(frame_points.has_value());
+  std::vector<Station> stations(2);
+  stations[0].point = {1.0, 2.0, 0.5}, stations[0].tangent = {1.0, 0.0, 0.0};
+  stations[1].point = {3.0, 2.5, 0.5}, stations[1].tangent = {0.6, 0.8, 0.0};
+  const int side = b.entry.at("substrate_side").get<int>();
+  for (const int sheet_side : {side, -side})
+  {
+    CAPTURE(sheet_side);
+    const auto points = SectionGroupPoints(b, stations, -1, sheet_side, t);
+    REQUIRE(points.size() == frame_points->size());
+    for (std::size_t k = 0; k < points.size(); k++)
+    {
+      REQUIRE(points[k].size() == 3 * stations.size());
+      for (std::size_t j = 0; j < stations.size(); j++)
+      {
+        const auto frame = FrameOfStation(stations[j], -1, (sheet_side == side) ? 1 : -1);
+        const auto x = PlacedKnot(frame, (*frame_points)[k].data(), 1.0);
+        CHECK(
+            std::vector<double>(points[k].begin() + 3 * j, points[k].begin() + 3 * j + 3) ==
+            std::vector<double>(x.begin(), x.end()));
+        CHECK(x[2] == 0.5 + ((sheet_side == side) ? 1.0 : -1.0) * (*frame_points)[k][1]);
+      }
+    }
+  }
+}
+
+TEST_CASE("IdentificationV2 serving RECORDS AND THE CANONICAL GATHER: one a field part, "
+          "by owner then run on the root whatever the ranks",
+          "[identificationv2][Serial][Parallel]")
+{
+  const int np = Mpi::Size(MPI_COMM_WORLD), rank = Mpi::Rank(MPI_COMM_WORLD);
+  ServedPlacement sp;
+  sp.owner = 10 - rank;  // the ranks' blocks in reverse canonical order
+  PlacementServing s;
+  PlacementField served, spread;
+  served.groups.spread = {1.0e-4, 3.0e-4};
+  served.energies = {{"MA", 3.0 + rank}, {"SA", 1.0 + rank}, {"MS", 2.0 + rank}};
+  spread.groups.spread = {0.5};
+  spread.groups.conductors = true;
+  s.fields = {served, spread};
+  auto records = RecordsOfPlacement(sp, s, 100 + rank, 2);
+  REQUIRE(records.size() == 2);
+  CHECK(records[0].record.by == ServedBy::kStoredModel);
+  CHECK(records[0].record.served ==
+        std::array<double, 3>{1.0 + rank, 2.0 + rank, 3.0 + rank});
+  CHECK(records[0].record.departure == 3.0e-4);
+  CHECK(records[1].record.by == ServedBy::kSectionConductors);
+  CHECK(records[1].record.word == kConductorsWord);
+  CHECK(records[1].record.served == std::array<double, 3>{0.0, 0.0, 0.0});
+  ServedRecord home;  // a section home's run
+  home.run = rank, home.record.by = ServedBy::kSectionOwner;
+  home.record.served = {0.1 * rank, 0.2, std::nextafter(0.3, 1.0)};
+  records.insert(records.begin(), home);
+  const auto all = GatherServedRecords(records, MPI_COMM_WORLD);
+  if (rank == 0)
+  {
+    REQUIRE(all.size() == static_cast<std::size_t>(3 * np));
+    for (int r = 0; r < np; r++)
+    {
+      const int from = np - 1 - r;  // owner 10 - from, gathered first
+      for (int f = 0; f < 2; f++)
+      {
+        const auto &o = all[static_cast<std::size_t>(2 * r + f)].record;
+        CHECK(o.owner == 10 - from);
+        CHECK(o.row == 100 + from);
+        CHECK(o.field.field == f);
+        CHECK(o.served[0] == ((f == 0) ? 1.0 + from : 0.0));
+      }
+      const auto &h = all[static_cast<std::size_t>(2 * np + r)];
+      CHECK(h.run == r);
+      CHECK(h.record.owner == -1);
+      CHECK(h.record.served ==
+            std::array<double, 3>{0.1 * r, 0.2, std::nextafter(0.3, 1.0)});
+    }
+  }
+  // A served model without one of the Types: a defect, never a silent 0.
+  s.fields[0].energies.pop_back();
+  CHECK_THROWS_AS(RecordsOfPlacement(sp, s, 0, 2), std::logic_error);
+}
+
+}  // namespace palace::identv2

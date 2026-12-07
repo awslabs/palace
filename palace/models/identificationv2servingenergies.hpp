@@ -1,0 +1,180 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+#ifndef PALACE_MODELS_IDENTIFICATION_V2_SERVING_ENERGIES_HPP
+#define PALACE_MODELS_IDENTIFICATION_V2_SERVING_ENERGIES_HPP
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <optional>
+#include <span>
+#include <string>
+#include <vector>
+#include <mpi.h>
+#include "models/identificationv2field.hpp"
+#include "models/identificationv2problems.hpp"
+#include "models/identificationv2serving.hpp"
+#include "models/identificationv2walk.hpp"
+
+namespace mfem
+{
+
+class ParGridFunction;
+class ParMesh;
+
+}  // namespace mfem
+
+namespace palace::identv2
+{
+
+//
+// THE ENERGIES OF THE SERVING (lane idv2-wire, commit W3; contract 3.1, 5): after the
+// solve, all field parts in one batch, each rank serves the stored-model owners of its
+// block: the candidate taken, its frame checked, its sub-slots assigned, its wall located,
+// walked and projected in chunks, its groups read, its amplitudes and energies formed.
+// The run-time words DRIVE and SLOTS (once a mesh) and CONDUCTORS (per field part) send an
+// owner to the fallback of its own station runs.
+//
+
+// THE WALK'S CHUNK (contract 2: never a chip's placed walls at once): a rank walks its
+// block's applied placements in consecutive chunks of at most this many stored triangles
+// (a larger placement is a chunk of its own); every rank makes as many walk calls as the
+// rank with the most chunks (empty blocks elsewhere).
+inline constexpr std::int64_t kServingTriangleBudget = 1000000;
+
+// The run-time words of the fallback (contract 4, 5; design note 8.4, 19.9, 21), beside
+// application.hpp's kSubSlotRefusalReason (SLOTS).
+inline constexpr const char *kDriveWord = "DRIVE";
+inline constexpr const char *kConductorsWord = "CONDUCTORS";
+inline constexpr const char *kNoSharedGroupWord =
+    "NO-SHARED-GROUP";  // the reader's (P7-R31)
+// The Types' names in their order of record (the stored responses' and kServedTypes's).
+inline constexpr std::array<const char *, kServedTypes> kServedTypeNames = {"SA", "MS",
+                                                                            "MA"};
+
+// The serving's settings of one mesh: the matching tolerance t (um, the sub-slots' bound:
+// kMatchingToleranceR R), um to the mesh's unit, the walk's settings (mesh units), the
+// chunk's budget.
+struct ServingSettings
+{
+  double t_um = 0.0;
+  double length_scale = 1.0;
+  WalkSettings walk;
+  std::int64_t triangle_budget = kServingTriangleBudget;
+};
+
+// ONE APPLIED PLACEMENT AT ONE FIELD PART: the group potentials (V_ref first; CONDUCTORS:
+// `groups.conductors`, no amplitudes and no energies at this part), the amplitudes a =
+// (alpha, beta) in the stored row order and the energies over the owned sub-slots per Type
+// (OwnedSlotEnergies's order of record). The load is not kept.
+struct PlacementField
+{
+  GroupPotentials groups;
+  std::vector<double> amplitudes;
+  std::vector<TypeEnergy> energies;
+};
+
+// ONE PLACEMENT OF A RANK'S BLOCK AFTER THE SERVING: `by` kStoredModel (applied: one record
+// a field part), kSectionDrive or kSectionSlots (the run-time fallback, `word` DRIVE or
+// SLOTS), kSectionUnanchored (none passes and one was refused NO-SHARED-GROUP: a Maxwell
+// run's, its own runs, WR-R4) or kRaw (none passes: `word` NOT-BUILT or STAMP); the
+// passed-over candidates' words in rank, each its own refusal's; `drive`: its vertices and
+// rule points held by none (or a rule point twice).
+struct PlacementServing
+{
+  ServedBy by = ServedBy::kStoredModel;
+  std::string word;
+  std::vector<std::string> passed_over;
+  std::size_t drive = 0;
+  std::vector<PlacementField> fields;
+};
+
+// THE TAKING OF ONE OWNER'S MODEL (contract 3.1; ruling P6-R24), not collective: its
+// candidates in rank, each by its own member placement, read through ServeCandidates one
+// at a time (held: read once, kept); the first that passes is taken (`sp.taken`), its frame
+// composed again against the lookup's (ServedFrameDiffers: a defect, std::logic_error), its
+// sub-slots assigned on its mapped stretch (AssignSubSlots on each polyline at t_um, the
+// slots united in their order: `sp.sub_slots`, `uncovered` summed, `excess` the largest a
+// side). Sets `out` by, word and passed_over: SLOTS where no sub-slot is assigned or an
+// EXCESS exceeds kSubSlotEndBound t (UNCOVERED alone is OWN-STRETCH, ruling P7-R72).
+void TakeStoredModel(ServedPlacement &sp, HeldEntries &held, const fs::path &store,
+                     const StoreIndex &index, const StoreReadOptions &options, double t_um,
+                     PlacementServing &out);
+
+// A WALKED CHUNK FOR A SECOND CONSUMER (ruling WR-R4 (2): the Maxwell form reads its line
+// pieces on the same walk): the chunk's placements (their indices in `block`, their placed
+// form with the owned sub-slots), located and walked. The consumer is called on every rank
+// once a chunk (an empty chunk too), after the chunk's own reads: it may be collective.
+struct WalkedChunk
+{
+  const std::vector<std::size_t> &members;
+  const std::vector<Placement> &placements;
+  const LocatedWalls &located;
+  const WalkedWalls &walked;
+};
+using ChunkConsumer = std::function<void(const WalkedChunk &)>;
+
+// THE STORED MODELS OF A RANK'S BLOCK (contract 3.1, 5; design note 19.4, 19.5): each
+// placement taken (TakeStoredModel; a defect on any rank stops every rank, named); the
+// applied ones walked in chunks (LocatePlacedWalls, WalkPlacedWalls, ProjectPlacedWalls,
+// EvaluatePlacedVertices); DRIVE; per field part the groups (ReadGroupPotentials at
+// `excitation`, the part's largest potential), the amplitudes (ProjectWallLoad) and the
+// energies (OwnedSlotEnergies on the sub-slots). One record a placement of `block`, in its
+// order. Scalar fields (none: the walk alone, for `consumer`). Collective.
+std::vector<PlacementServing>
+ServeStoredModels(mfem::ParMesh &mesh, std::vector<ServedPlacement> &block,
+                  HeldEntries &held, const fs::path &store, const StoreIndex &index,
+                  const StoreReadOptions &options,
+                  std::span<const mfem::ParGridFunction *const> fields,
+                  std::span<const double> excitation, const ServingSettings &settings,
+                  const ChunkConsumer &consumer = {});
+
+// THE GROUP POINTS OF A SECTION RUN, in the section frame (ruling WR-R5; the contract's
+// erratum E1): per stored group k (of `groups`) its widest interval of `p` (ties: the own
+// sheet before the facing, then the smallest x0), its point at y 0 on the own sheet or y
+// g on the facing one: an interval closed at both ends its midpoint, std::nullopt (GROUPS)
+// when it is not wider than 2 t (no guaranteed point on the device's metal); a half-open
+// interval (x0 = -a or x1 = a to half a pm: its metal runs to the section's edge) 2 t
+// inside its one closed end; open at both ends its midpoint. A group with no interval:
+// std::nullopt. Lengths um.
+std::optional<std::vector<std::array<double, 2>>>
+SectionGroupFramePoints(const SectionProblem &p, int groups, double t_um);
+
+// The same placed at each station of a run (FrameOfStation at `metal_side` and s_z, the
+// owner's sheet side against the entry's; PlacedKnot in um), from the served section
+// entry's SMP: per group its points, one a station, in station order (GroupPoints of
+// ApplySectionsAtStations). Empty: GROUPS (that function's own word for it). Throws
+// std::runtime_error where the entry's SMP is refused by ReadSmpSectionProblem.
+std::vector<std::vector<double>> SectionGroupPoints(const StoredBuild &section,
+                                                    std::span<const Station> stations,
+                                                    int metal_side, int substrate_side,
+                                                    double t_um);
+
+// A SERVED RECORD (contract 3): the declarations' per-owner record of one field part and,
+// for a section home's run (record.owner -1), the run's index in HandOver::runs (-1 else).
+struct ServedRecord
+{
+  OwnerRecord record;
+  std::int64_t run = -1;
+};
+
+// THE RECORDS OF ONE PLACEMENT, one a field part ({f, 0}, f < parts): its cause and word;
+// at a part whose groups spread kSectionConductors, CONDUCTORS; served = its energies per
+// Type in the order of record (SA, MS, MA; a Type the entry does not store: a defect,
+// std::logic_error); departure = its groups' largest spread there (V); the residual is not
+// formed here (0). `row`: the owner's OwnerList row.
+std::vector<ServedRecord> RecordsOfPlacement(const ServedPlacement &sp,
+                                             const PlacementServing &s, std::int64_t row,
+                                             std::size_t parts);
+
+// THE CANONICAL GATHER (design note 19.7; WR-R4 (2): any field part's records): every
+// rank's records on the root ordered by (the hand-over owner; then the section homes' runs
+// by run), then field and part; empty elsewhere. Collective.
+std::vector<ServedRecord> GatherServedRecords(const std::vector<ServedRecord> &records,
+                                              MPI_Comm comm);
+
+}  // namespace palace::identv2
+
+#endif  // PALACE_MODELS_IDENTIFICATION_V2_SERVING_ENERGIES_HPP
