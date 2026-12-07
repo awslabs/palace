@@ -168,11 +168,13 @@ ServeStoredModels(mfem::ParMesh &mesh, std::vector<ServedPlacement> &block,
 std::optional<std::vector<std::array<double, 2>>>
 SectionGroupFramePoints(const SectionProblem &p, int groups, double t_um);
 
-// The same placed at each station of a run (FrameOfStation at `metal_side` and s_z, the
-// owner's sheet side against the entry's; PlacedKnot in um), from the served section
-// entry's SMP: per group its points, one a station, in station order (GroupPoints of
-// ApplySectionsAtStations). Empty: GROUPS (that function's own word for it). Throws
-// std::runtime_error where the entry's SMP is refused by ReadSmpSectionProblem.
+// The same placed at each station of a run (FrameOfStation at `metal_side` and
+// SectionStationSz(substrate_side), the member's own sheet side alone, WR-R22; PlacedKnot
+// in um), from the served section entry's SMP: per group its points, one a station, in
+// station order (GroupPoints of ApplySectionsAtStations). Empty: GROUPS (that function's
+// own word for it). Throws std::runtime_error where the entry's SMP is refused by
+// ReadSmpSectionProblem, std::logic_error SECTION-FRAME where a station's frame would place
+// the section's own substrate off the member's substrate side (the guard, WR-R22 (iii)).
 std::vector<std::vector<double>> SectionGroupPoints(const StoredBuild &section,
                                                     std::span<const Station> stations,
                                                     int metal_side, int substrate_side,

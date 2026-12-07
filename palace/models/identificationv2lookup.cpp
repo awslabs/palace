@@ -818,7 +818,7 @@ LookupAnswer LibraryLookup::FindStation(const LookupStation &station) const
     c.entry = i;
     c.reading = {0, 0};
     const auto &e = entry.build.entry;
-    c.placed.s_z = (station.substrate_side == e.at("substrate_side").get<int>()) ? 1 : -1;
+    c.placed.s_z = SectionStationSz(station.substrate_side);  // WR-R22: a section's
     for (const auto &declared : options_.boxes)
     {
       c.box_entry.push_back(FindBoxEntry(entry.build.row.name, station.smp, declared));

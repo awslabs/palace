@@ -349,6 +349,14 @@ std::optional<PlacedFrame> ComposePlacedFrame(const Placement &placement,
 std::array<double, 3> PlacedPoint(const PlacedFrame &f, const double *x);   // um
 std::array<double, 3> PlacedNormal(const PlacedFrame &f, const double *n);  // unit
 
+// A STORED SECTION's s_z at a member station (ruling WR-R22; sections only: a stored 3D
+// build keeps the rule above): a section is stored canonical (its own substrate at y < 0,
+// its own sheet at y = 0, the facing sheet at y = +g), so the frame's up (s_z e_z) is the
+// normal of the member's own sheet pointing away from the member's own substrate, into the
+// gap: s_z = -member_substrate_side (-1 or +1, the device's station record), never decided
+// by the entry's (its representative's) side. std::invalid_argument for another side.
+int SectionStationSz(int member_substrate_side);
+
 // THE PASS-OVER (page I3 and R's footer; ruling P7-R36): each placement of `block` is
 // served by its first candidate in rank whose index row is BUILT (a 3D build; in a product
 // library the key's SERVED build, SCH-R22), read whole (R1 to R11) and not refused, not
