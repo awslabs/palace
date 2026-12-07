@@ -157,25 +157,25 @@ const MmsCase &CurvedCylinderTrigCase()
 using namespace palace::testing::mms::electrostatic;
 
 TEST_CASE("Electrostatic MMS analytic is exact for a polynomial in the FE space",
-          "[electrostatic][mms][analytic][Serial][Parallel]")
+          "[electrostatic][mms][analytic][Serial][Parallel][Long]")
 {
   CheckPolynomialExactness(analytic::PolynomialCase());
 }
 
 TEST_CASE("Electrostatic MMS analytic handles a Neumann boundary",
-          "[electrostatic][mms][analytic][Serial][Parallel]")
+          "[electrostatic][mms][analytic][Serial][Parallel][Long]")
 {
   CheckNeumannBoundary(analytic::PolynomialCase());
 }
 
 TEST_CASE("Electrostatic MMS analytic converges at the optimal rate",
-          "[electrostatic][mms][analytic][Serial][Parallel]")
+          "[electrostatic][mms][analytic][Serial][Parallel][Long]")
 {
   CheckOptimalConvergence(analytic::NonHomogeneousCase());
 }
 
 TEST_CASE("Electrostatic MMS analytic converges on curved tetrahedra",
-          "[electrostatic][mms][analytic][Serial][Parallel]")
+          "[electrostatic][mms][analytic][Serial][Parallel][Long]")
 {
   CheckCurvedConvergence(analytic::CurvedCylinderCase());
 }

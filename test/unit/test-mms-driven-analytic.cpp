@@ -211,45 +211,45 @@ const MmsCase &NeumannTrigCase()
 using namespace palace::testing::mms::driven;
 
 TEST_CASE("Driven MMS analytic mass projection is exact for a polynomial in the FE space",
-          "[driven][mms][analytic][Serial][Parallel]")
+          "[driven][mms][analytic][Serial][Parallel][Long]")
 {
   CheckMassProjectionExactness(analytic::PolynomialCase());
 }
 
 TEST_CASE("Driven MMS analytic mass projection converges at the optimal rate",
-          "[driven][mms][analytic][Serial][Parallel]")
+          "[driven][mms][analytic][Serial][Parallel][Long]")
 {
   CheckMassProjectionConvergence(analytic::TrigCase());
 }
 
 TEST_CASE("Driven MMS analytic is exact for a polynomial in the FE space",
-          "[driven][mms][analytic][Serial][Parallel]")
+          "[driven][mms][analytic][Serial][Parallel][Long]")
 {
   CheckPolynomialExactness(analytic::PolynomialCase());
 }
 
 TEST_CASE("Driven MMS analytic converges at the optimal rate",
-          "[driven][mms][analytic][Serial][Parallel]")
+          "[driven][mms][analytic][Serial][Parallel][Long]")
 {
   CheckOptimalConvergence(analytic::TrigCase());
 }
 
 TEST_CASE(
     "Driven MMS analytic with a Neumann face is exact for a polynomial in the FE space",
-    "[driven][mms][analytic][Serial][Parallel]")
+    "[driven][mms][analytic][Serial][Parallel][Long]")
 {
   CheckNeumannExactness(analytic::NeumannPolynomialCase());
 }
 
 TEST_CASE("Driven MMS analytic with a Neumann face converges at the optimal rate",
-          "[driven][mms][analytic][Serial][Parallel]")
+          "[driven][mms][analytic][Serial][Parallel][Long]")
 {
   CheckNeumannConvergence(analytic::NeumannTrigCase());
 }
 
 TEST_CASE("Driven MMS analytic with an impedance face is exact for a polynomial in the FE "
           "space",
-          "[driven][mms][analytic][Serial][Parallel]")
+          "[driven][mms][analytic][Serial][Parallel][Long]")
 {
   // The Neumann-face fields: their tangential trace on x = 1 is nonzero, so the impedance
   // term γ n×(n×E) acts on the manufactured field itself.
@@ -257,7 +257,7 @@ TEST_CASE("Driven MMS analytic with an impedance face is exact for a polynomial 
 }
 
 TEST_CASE("Driven MMS analytic with an impedance face converges at the optimal rate",
-          "[driven][mms][analytic][Serial][Parallel]")
+          "[driven][mms][analytic][Serial][Parallel][Long]")
 {
   CheckImpedanceConvergence(analytic::NeumannTrigCase());
 }
