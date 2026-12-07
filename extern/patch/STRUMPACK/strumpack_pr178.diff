@@ -1,0 +1,57 @@
+diff --git a/src/sparse/fronts/FrontDenseMPI.cpp b/src/sparse/fronts/FrontDenseMPI.cpp
+index d796cce1..81d3cff3 100644
+--- a/src/sparse/fronts/FrontDenseMPI.cpp
++++ b/src/sparse/fronts/FrontDenseMPI.cpp
+@@ -217,6 +217,12 @@ namespace strumpack {
+     // kept inverted when the other is not. The inverses are computed in
+     // a copy of F11. A limit below 1 (the condition number is at least
+     // 1) skips the inversion.
++    // Row i of |U11^-1| has the diagonal entry 1 / |u_ii| and its other
++    // entries are nonnegative, so the condition number of U11 is at
++    // least max_i (|U11| e)_i / |u_ii|. A pivot that is small compared
++    // to its row makes this lower bound large. If it is already above
++    // the limit, U11 is not inverted, which saves its PxTRTRI, and
++    // condU is this bound.
+     condL = condU = 0.;
+     const double limit = opts.selective_inversion_max_cond();
+     if (limit < 1) return 0;
+@@ -224,17 +230,24 @@ namespace strumpack {
+     std::vector<double> e(n, 1.);
+     // s = [|L11| e; |U11| e], then t = [|L11^-1| sL; |U11^-1| sU]
+     auto s = abs_tri_mv(F11_, e, e);
++    for (int i=0; i<n; i++)
++      if (F11_.is_local_fixed(i, i))
++        condU = std::max(condU, s[n+i] / std::abs(F11_.global_fixed(i, i)));
++    condU = grid()->Comm_active().all_reduce(condU, MPI_MAX);
++    bool invU = condU <= limit;
+     DistM_t Finv(F11_);
+-    condU = std::numeric_limits<double>::infinity();
+-    int info = scalapack::ptrtri
+-      ('U', 'N', n, Finv.data(), Finv.I(), Finv.J(), Finv.desc());
++    if (invU && scalapack::ptrtri
++        ('U', 'N', n, Finv.data(), Finv.I(), Finv.J(), Finv.desc())) {
++      invU = false;
++      condU = std::numeric_limits<double>::infinity();
++    }
+     scalapack::ptrtri
+       ('L', 'U', n, Finv.data(), Finv.I(), Finv.J(), Finv.desc());
+     std::vector<double> sL(s.begin(), s.begin() + n),
+       sU(s.begin() + n, s.end());
+     auto t = abs_tri_mv(Finv, sL, sU);
+     condL = max_cond(t.data(), t.data() + n);
+-    if (!info) condU = max_cond(t.data() + n, t.data() + 2 * n);
++    if (invU) condU = max_cond(t.data() + n, t.data() + 2 * n);
+     // the same choice on all processes of the front
+     std::vector<int> inv = {condL <= limit, condU <= limit};
+     grid()->Comm_active().all_reduce(inv, MPI_MIN);
+@@ -249,8 +262,8 @@ namespace strumpack {
+             F11_(r,c) = Finv(r,c);
+       }
+     // PxTRTRI: n^3 / 3 for each triangle
+-    return (is_complex<scalar_t>() ? 4 : 1) * 2 * (long long)n * n * n / 3 /
+-      F11_.npactives();
++    return (is_complex<scalar_t>() ? 4 : 1) * (1 + invU) * (long long)n *
++      n * n / 3 / F11_.npactives();
+   }
+ 
+   template<typename scalar_t,typename integer_t> void
