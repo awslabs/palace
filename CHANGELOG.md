@@ -780,7 +780,12 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     rulings WM-R1, WM-R2): the placed walls' walk can keep the cells each placed triangle
     visited on each rank (`WalkSettings::record_visits`, off by default), where the line
     pieces of an eigenmode or driven field are to be clipped; with it off the walk is
-    unchanged bit for bit. No run sets it yet: every output of a run is unchanged.
+    unchanged bit for bit. No run sets it yet: every output of a run is unchanged. The
+    line pieces (`identificationv2maxwelllines.hpp`): each visited cell clips a placed
+    triangle's three edges (each decided on a chord 2 tau inside its triangle, so that an
+    edge on a crack is read on its triangle's side) and three medians (cut at their
+    stations), with floor(p / 2) + 1 Gauss points a piece; the pieces go to their owner in
+    one order at every rank count, where each segment's tiling is checked.
   - IDENTIFICATION v2, THE WIRING, the stored models' energies (lane idv2-wire, W3a;
     `identificationv2servingenergies.hpp`): on a rank's block of served owners, each
     owner's first candidate in rank whose archive passes is taken, its frame checked against

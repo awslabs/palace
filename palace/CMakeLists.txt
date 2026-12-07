@@ -503,6 +503,10 @@ list(APPEND IDENTIFICATION_V2_ARRAY_SOURCES
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2stationsmp.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2lookup.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2preflight.cpp)
+# The Maxwell line pieces (lane idv2-wire-mx: the decision lines, the stations' cuts, the
+# Gauss points) join them.
+list(APPEND IDENTIFICATION_V2_ARRAY_SOURCES
+  ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2maxwelllines.cpp)
 # They need the floating-point operations kept exact as written (no contraction into fused
 # operations, no reassociation): GNU, Clang and AppleClang by -ffp-contract=off, IntelLLVM
 # also by -fp-model=precise (its default is fast), given FIRST: a -fp-model after
