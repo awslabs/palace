@@ -12,7 +12,9 @@ the plan alone (no model's result is read, so a model's prepare depends on the p
 - CHECK (P10BC-R104 (3), R106 (2); 32 models, the USER's): devcut.buildlist.check_sample over the plan's rows by rank, the
   strata (set, kind), the first model of each kind forced.
 A SAMPLED MODEL THAT ENDS NOT-BUILT IS REPORTED, NOT REPLACED: the file is never drawn again (a second samples step refuses
-an existing file); prepare records the NOT-BUILT model's cause, its sample word stays.
+an existing file); prepare records the NOT-BUILT model's cause, its sample word stays. A FORCED CHECK SAMPLE WHOSE EXTRA
+LEGS CANNOT RUN (SIZE, the cell cap: P10BC-R183 (3)) PASSES, at this step, to the next model of its kind by rank whose legs
+fit (CHECK_PASS_RULE; each forced model and each candidate built once here by the mesh step's functions, check_fit).
     python -m devcut.build_library samples --plan-dir D --device [LABEL=]DEV [--device ...] [--solver X]"""
 import hashlib
 import json
@@ -30,6 +32,10 @@ COUNT_RULE = ("P10BC-R153 (5), R157 F: the stratum (kind, class); the first mode
 GAP_RULE = "P10BC-R80 (2), R155 (2): of each set, its narrowest-gap class model and every eighth class model by rank"
 CHECK_RULE = ("P10BC-R104 (3), R155 (2): devcut.buildlist.check_sample over the plan's rows by rank (strata (set, kind); the "
               "first model of each kind forced); a sampled model that ends NOT-BUILT is reported, not replaced")
+CHECK_PASS_RULE = ("P10BC-R183 (3): a forced model whose extra legs cannot run (devcut.buildlist.check_legs_unfit on its own "
+                   "build with the third level, made at the samples step: the third level over the cell cap, an order leg "
+                   "or a count check no node count holds) passes to the next model of its kind by rank, not already "
+                   "sampled, whose legs fit (a model whose cut or build is refused passed over); each read records why")
 
 
 class Refused(Exception):
@@ -126,6 +132,28 @@ def cut_facts(dev, P, scratch, name):
         shutil.rmtree(mdir, ignore_errors=True)
 
 
+def check_fit(dev, P, scratch, name, count, table):
+    """P10BC-R183 (3), MINORS-OWED 160: ({leg: CAP | SIZE} of the extra legs a check sample of this problem could not run,
+    None) by its own builds at the samples step, as prepare makes them (the mesh step's functions, no mesh kept): the first
+    build (devcut.cut, devcut.build.build_model at the corner levels), whose level r decides the order legs and the count
+    check, then only where they fit the second build with the third level as the check level; devcut.buildlist.
+    check_legs_unfit on the node TABLE (COUNT: a model of the count sample); ({}, BUILD:<cause>) where a build is not built
+    (a NOT-BUILT or, at prepare, a fault: no leg of it runs). The scratch folders are removed."""
+    unfit, why = {}, None
+    for k, levels in enumerate((tuple(recipe.CORNER_LEVELS), tuple(recipe.CORNER_LEVELS) + (buildlist.THIRD_LEVEL,))):
+        mdir = os.path.join(scratch, "%s-%d" % (name, k))
+        try:
+            cut.cut_problem(dev, P, mdir, name)
+            b = build.build_model(mdir, P["R"], P["page_kind"], P["profile_list"], levels,
+                                  check_level=buildlist.THIRD_LEVEL if k else None)
+            unfit, why = ({}, "BUILD:%s" % b["cause"]) if not b["built"] else (buildlist.check_legs_unfit(b, table, count), None)
+        finally:
+            shutil.rmtree(mdir, ignore_errors=True)
+        if unfit or why:
+            break
+    return unfit, why
+
+
 def draw(models):
     """the three samples on MODELS (rank order; each with kind, label, class, gap_um): count, gap, check, check_forced."""
     seen = {}
@@ -141,6 +169,29 @@ def draw(models):
     picked, forced = buildlist.check_sample([(m["label"], m["kind"]) for m in models])   # CHECK: the plan's rows by rank
     for k, m in enumerate(models):
         m.update(check=k in picked, check_forced=k in forced)
+    return models
+
+
+def pass_forced(models, fit):
+    """P10BC-R183 (3), MINORS-OWED 160 (CHECK_PASS_RULE): each forced check sample of MODELS (draw's, rank order) whose extra
+    legs cannot run (FIT(m) = check_fit's pair) passes to the next model of its kind by rank, not already sampled, whose
+    legs fit; a model whose cut or build is refused is passed over; each model FIT read records check_pass {word HELD,
+    PASSED, PASSED-OVER, REPLACES or NO-REPLACEMENT, for / to (ranks), unfit, build}. A forced model whose own build is
+    refused is HELD (a sampled model that ends NOT-BUILT is reported, not replaced); no model fitting: NO-REPLACEMENT."""
+    for f in [m for m in models if m["check_forced"]]:
+        unfit, why = fit(f)
+        f["check_pass"] = {"word": "PASSED" if unfit else "HELD", "for": None, "to": None, "unfit": unfit, "build": why}
+        for m in [m for m in models if unfit and m["kind"] == f["kind"] and m["rank"] > f["rank"] and not m["check"]]:
+            u, w = fit(m) if m["cut"] == "OK" else ({}, "CUT:%s" % m["cut"])
+            m["check_pass"] = {"word": "PASSED-OVER" if u or w else "REPLACES", "for": f["rank"], "to": None, "unfit": u,
+                               "build": w}
+            if not (u or w):
+                m.update(check=True, check_forced=True)
+                f.update(check=False, check_forced=False)
+                f["check_pass"]["to"] = m["rank"]
+                break
+        else:
+            f["check_pass"]["word"] = "NO-REPLACEMENT" if unfit else f["check_pass"]["word"]
     return models
 
 
@@ -161,6 +212,9 @@ def make(D, given, solver=None, scratch=None):
             P = read_problem(os.path.join(D, r["problem"]))
             models.append(dict(rank=r["rank"], name=r["name"], kind=P["page_kind"], label=label,
                                **cut_facts(by[label], P, tmp, r["name"])))
+        table, path = buildlist.NODE_TABLES[solver], {r["rank"]: os.path.join(D, r["problem"]) for r in rows}
+        pass_forced(draw(models), lambda m: check_fit(by[m["label"]], read_problem(path[m["rank"]]), tmp, m["name"],
+                                                      m["count"], table))   # R183 (3): the forced samples' own builds
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     pool = os.path.join(D, POOL_FILE)
@@ -168,9 +222,9 @@ def make(D, given, solver=None, scratch=None):
         "build_list_sha256": sha256(os.path.join(D, "build-list.tsv")), "models": len(rows),
         "pool_sha256": sha256(pool) if os.path.isfile(pool) else None},
         "rule": {"count": COUNT_RULE, "count_every": buildlist.COUNT_SAMPLE_EVERY, "count_row": buildlist.COUNT_CHECK_ROW,
-                 "gap": GAP_RULE, "gap_every": buildlist.GAP_SAMPLE_EVERY, "check": CHECK_RULE,
+                 "gap": GAP_RULE, "gap_every": buildlist.GAP_SAMPLE_EVERY, "check": CHECK_RULE, "check_pass": CHECK_PASS_RULE,
                  "check_size": buildlist.CHECK_SAMPLE_SIZE, "check_seed": buildlist.CHECK_SAMPLE_SEED},
-        "models": draw(models)}
+        "models": models}
     with open(out + ".partial", "w") as f:
         json.dump(doc, f, indent=1, sort_keys=True)
     os.replace(out + ".partial", out)

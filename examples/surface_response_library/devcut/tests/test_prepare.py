@@ -87,7 +87,8 @@ class PlanFixture(unittest.TestCase):
         self.dev = device(os.path.join(self.tmp, "dev.npz"), "0" * 64)
         cls = lambda name: int(name[1:]) in CLASS  # noqa: E731
         with mock.patch.object(samples.localdev, "Device", lambda p: p), mock.patch.object(
-                samples, "cut_facts", lambda d, P, t, name: {"cut": "OK", "class": cls(name), "gap_um": 0.2 if cls(name) else None}):
+                samples, "cut_facts", lambda d, P, t, name: {"cut": "OK", "class": cls(name), "gap_um": 0.2 if cls(name) else None}), \
+                mock.patch.object(samples, "check_fit", lambda *a: ({}, None)):   # P10BC-R183 (3): the forced builds stood in
             self.s = samples.make(self.D, [(None, self.dev)])
         self.sampled = [m["rank"] for m in self.s["models"] if m["check"] and m["rank"] not in CLASS]
         self.plain = [m["rank"] for m in self.s["models"] if not m["check"] and m["rank"] not in CLASS]
