@@ -1604,8 +1604,8 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
   // The gradients written with "Gradient", contracted with a velocity at the nodes, against
   // the derivatives along the same velocity given as a table, for each type of problem:
   // they agree to rounding where Palace keeps the nodes of the file, or refines the mesh
-  // and the velocity is affine. The derivatives with respect to the widths of the sources,
-  // and to the R, L and C of lumped ports, chain with the velocity's change of those.
+  // and the velocity is affine. The derivatives with respect to the widths of the elements
+  // of the sources and lumped ports chain with the velocity's changes of those.
   auto Check = [](double d, double ref, double tol)
   {
     INFO("contracted gradient " << d << ", derivative " << ref << ", relative difference "
@@ -1687,8 +1687,8 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
     const auto d = ContractGradients(output, V, outputs);
     REQUIRE(outputs.size() == 3);
     const std::array<std::pair<std::string, double>, 2> widths = {
-        std::pair{"SurfaceCurrent[1].Elements[1].Width", 0.3},
-        std::pair{"SurfaceCurrent[2].Elements[1].Width", 0.2}};
+        std::pair{"SurfaceCurrents[1].Elements[1].Width", 0.3},
+        std::pair{"SurfaceCurrents[2].Elements[1].Width", 0.2}};
     for (std::size_t o = 0; o < outputs.size(); o++)
     {
       REQUIRE(outputs[o].at("Quantity") == "Inductance");
@@ -1707,10 +1707,12 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
     }
   }
 
-  SECTION("Eigenmode, with a lumped port the velocity keeps")
+  SECTION("Eigenmode, with a lumped port of two elements")
   {
-    // The lossy cavity of the eigenmode test, with a velocity which moves the interface of
-    // the dielectrics and vanishes on the boundary, the port included.
+    // The lossy cavity of the eigenmode test, with a port of two elements on the face
+    // x = 1, above and below z = 0.3, and a velocity which keeps them rectangles: it
+    // changes the ratios n w_e / l_e of their widths along z to their lengths along y by
+    // 0.9 α - 0.8 β and 0.3 α - 0.8 β.
     auto smesh =
         mfem::Mesh::MakeCartesian3D(4, 3, 4, mfem::Element::HEXAHEDRON, 1.0, 0.8, 0.6);
     for (int e = 0; e < smesh.GetNE(); e++)
@@ -1719,13 +1721,28 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
       smesh.GetElementCenter(e, center);
       smesh.SetAttribute(e, (center(2) < 0.3) ? 1 : 2);
     }
+    for (int be = 0; be < smesh.GetNBE(); be++)
+    {
+      mfem::Array<int> vertices;
+      smesh.GetBdrElementVertices(be, vertices);
+      double z = 0.0;
+      for (const int v : vertices)
+      {
+        z += smesh.GetVertex(v)[2] / vertices.Size();
+      }
+      if (smesh.GetBdrAttribute(be) == 3 && z < 0.3)
+      {
+        smesh.SetBdrAttribute(be, 7);
+      }
+    }
     smesh.SetAttributes();
     smesh.EnsureNodes();
+    constexpr double alpha = 0.5, beta = 0.25;
     const VelocityField V = [](const std::array<double, 3> &x) -> std::array<double, 3>
     {
       const double b =
           40.0 * x[0] * (1.0 - x[0]) * x[1] * (0.8 - x[1]) * x[2] * (0.6 - x[2]);
-      return {b, 0.5 * b, -0.7 * b};
+      return {b, 0.5 * b + beta * x[1] * x[1], -0.7 * b + alpha * x[2] * x[2]};
     };
     const auto path = temp_dir / "cavity.mesh";
     WriteMesh(smesh, mfem::Vector(smesh.GetNodes()->Size()) = 0.0, 0.0, path);
@@ -1744,8 +1761,9 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
              {"R", 2000.0},
              {"L", 1.0e-9},
              {"C", 1.0e-13},
-             {"Attributes", {3}},
-             {"Direction", "+Y"}}}}}},
+             {"Elements",
+              {{{"Attributes", {3}}, {"Direction", "+Y"}},
+               {{"Attributes", {7}}, {"Direction", "+Y"}}}}}}}}},
         {"Solver",
          {{"Order", 2},
           {"Eigenmode", {{"N", 2}, {"Target", 10.0}, {"Tol", 1.0e-11}}},
@@ -1757,12 +1775,24 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
     nlohmann::json outputs;
     const auto d = ContractGradients(output, V, outputs);
     REQUIRE(outputs.size() == 4);
+    const std::array<std::pair<std::string, double>, 2> widths = {
+        std::pair{"LumpedPorts[1].Elements[1].Width", 0.9 * alpha - 0.8 * beta},
+        std::pair{"LumpedPorts[1].Elements[2].Width", 0.3 * alpha - 0.8 * beta}};
     for (std::size_t o = 0; o < outputs.size(); o++)
     {
       const auto quantity = outputs[o].at("Quantity").get<std::string>();
       const int m = outputs[o].at("Mode").get<int>() - 1;
-      const double ref = sensitivities.at(quantity).at("Derivatives").at("p")[m];
-      Check(d[o], ref, 1.0e-10 * std::abs(ref));
+      const auto &derivatives = sensitivities.at(quantity).at("Derivatives");
+      // As for the sources, the derivative along the table takes the change of the port by
+      // central differences.
+      double chained = d[o], terms = std::abs(d[o]);
+      for (const auto &[name, dlogq] : widths)
+      {
+        const double D = derivatives.at(name)[m].get<double>() * dlogq;
+        chained += D;
+        terms += std::abs(D);
+      }
+      Check(chained, derivatives.at("p")[m].get<double>(), 1.0e-8 * terms);
     }
   }
 }

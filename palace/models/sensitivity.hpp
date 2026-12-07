@@ -35,9 +35,9 @@ private:
   const mfem::ParMesh &mesh;
   std::vector<std::string> names;
 
-  // The velocity of each parameter on the nodal space of the mesh, as the mesh carries it,
-  // in mesh length units per unit of the parameter, and the mesh length units of a
-  // nondimensional length.
+  // The velocity of each parameter on the nodal space of the mesh, as the mesh carries it
+  // in its fields, which outlive this object, in mesh length units per unit of the
+  // parameter, and the mesh length units of a nondimensional length.
   std::vector<const mfem::ParGridFunction *> velocities;
   double scale = 1.0;
 
@@ -83,8 +83,9 @@ private:
   std::vector<std::array<int, 3>> tdofs;
   double scale;
 
-  // The description and the gradient of each output, three values per owned node in its
-  // unit per mesh length unit, as the bytes of this process's part of the file.
+  // The description of each output, and this process's parts of the file as bytes: the
+  // positions of the owned nodes in mesh length units, then the gradient of each output in
+  // its unit per mesh length unit, three values per node.
   std::vector<nlohmann::json> outputs;
   std::vector<std::string> parts;
 
@@ -98,7 +99,7 @@ public:
 
   // Write the positions of the nodes and the gradients to sensitivity-gradient.bin in
   // post_dir, and return their description for sensitivity.json. Collective.
-  nlohmann::json Write(const std::filesystem::path &post_dir);
+  nlohmann::json Write(const std::filesystem::path &post_dir) const;
 };
 
 // The products u_jᵀ op u_i of L-vectors, for a symmetric operator.
@@ -113,14 +114,15 @@ nlohmann::json ToJson(const mfem::DenseMatrix &A, double scale);
 std::string MaterialDerivativeName(int m, const std::string &property);
 std::string LumpedPortDerivativeName(int idx, const std::string &element);
 
-// The name of the derivatives with respect to a relative change of the width of element e
-// (0-based) of surface current source idx.
-std::string SurfaceCurrentDerivativeName(int idx, int e);
+// The names of the derivatives with respect to a relative change of the width of element e
+// (0-based) of a lumped port or a surface current source.
+std::string LumpedPortWidthDerivativeName(int idx, int e);
+std::string SurfaceCurrentWidthDerivativeName(int idx, int e);
 
 // Write the sensitivities to sensitivity.json in the given directory, from the root, with
 // the gradients if given. Collective.
 void WriteSensitivities(nlohmann::json sensitivities, const std::filesystem::path &post_dir,
-                        MPI_Comm comm, NodalGradients *gradients = nullptr);
+                        MPI_Comm comm, const NodalGradients *gradients = nullptr);
 
 }  // namespace palace
 

@@ -1422,11 +1422,37 @@ void EigenSolver::PostprocessSensitivities(
       names.push_back(LumpedPortDerivativeName(term.idx, port_elements[term.element]));
     }
   }
+
+  // The derivatives with respect to a relative change of the width of each port element,
+  // to which its per-square values R q_e and L q_e are proportional and C / q_e inversely
+  // so, for the clients of the gradients to chain with the changes of q_e = n w_e / l_e.
+  std::map<std::pair<int, int>, std::size_t> width_names;
+  for (const auto &term : port_terms)
+  {
+    if (width_names.try_emplace({term.idx, term.elem}, names.size()).second)
+    {
+      names.push_back(LumpedPortWidthDerivativeName(term.idx, term.elem));
+    }
+  }
   std::vector<std::vector<std::complex<double>>> domega(
       names.size(), std::vector<std::complex<double>>(n_modes, 0.0));
   std::vector<bool> degenerate(n_modes, false);
-  std::vector<Vector> domega_r(gradients ? n_modes : 0), domega_i(domega_r.size());
   auto omega_eb = omega;
+
+  // f = Re{ω} / 2π and Q = |ω| / 2 |Im{ω}|, with dQ = ar Re{dω} + ai Im{dω}: {Q, ar, ai}.
+  // The quality factor of a mode without losses is not defined.
+  const double GHz = iodata.units.Dimensionalize<Units::ValueType::FREQUENCY>(1.0) /
+                     (2.0 * std::numbers::pi);
+  auto QualityFactor = [](std::complex<double> w) -> std::optional<std::array<double, 3>>
+  {
+    if (w.imag() == 0.0)
+    {
+      return std::nullopt;
+    }
+    const double Q = 0.5 * std::abs(w) / std::abs(w.imag());
+    return std::array{Q, Q * w.real() / std::norm(w),
+                      Q * (w.imag() / std::norm(w) - 1.0 / w.imag())};
+  };
   const ExtraSystemMatrixFunction funcA2 =
       [&space_op](std::complex<double> l) -> std::optional<std::unique_ptr<ComplexOperator>>
   {
@@ -1522,13 +1548,19 @@ void EigenSolver::PostprocessSensitivities(
       }
       if (gradients)
       {
-        // The real and imaginary parts of the gradient of ω, c (gr + i gi).
-        domega_r[m] = gr;
-        domega_r[m] *= c.real();
-        domega_r[m].Add(-c.imag(), gi);
-        domega_i[m] = gr;
-        domega_i[m] *= c.imag();
-        domega_i[m].Add(c.real(), gi);
+        // The real and imaginary parts of the gradient of ω, c (gr + i gi), and that of Q.
+        Vector dwr(gr), dwi(gi);
+        dwr *= c.real();
+        dwr.Add(-c.imag(), gi);
+        dwi *= c.real();
+        dwi.Add(c.imag(), gr);
+        gradients->Add({{"Quantity", "Frequency"}, {"Mode", m + 1}}, dwr, GHz);
+        if (const auto q = QualityFactor(omega_eb[m]))
+        {
+          dwr *= (*q)[1];
+          dwr.Add((*q)[2], dwi);
+          gradients->Add({{"Quantity", "QualityFactor"}, {"Mode", m + 1}}, dwr, 1.0);
+        }
       }
     }
     for (const auto &term : material_terms)
@@ -1553,14 +1585,11 @@ void EigenSolver::PostprocessSensitivities(
         domega[p][m] += dw * dlogc[p][t];
       }
       domega[port_names.at({term.idx, term.element})][m] += dw;
+      domega[width_names.at({term.idx, term.elem})][m] += (term.element == 2) ? -dw : dw;
     }
   }
 
-  // f = Re{ω} / 2π and Q = |ω| / 2 |Im{ω}|, with dQ = ar Re{dω} + ai Im{dω}. The quality
-  // factor of a mode without losses is not defined, nor are the derivatives of a degenerate
-  // mode.
-  const double GHz = iodata.units.Dimensionalize<Units::ValueType::FREQUENCY>(1.0) /
-                     (2.0 * std::numbers::pi);
+  // The derivatives of a degenerate mode are not defined.
   std::vector<int> modes(n_modes);
   auto f = nlohmann::json::array(), Q = nlohmann::json::array();
   std::vector<std::array<double, 2>> aQ(n_modes, {0.0, 0.0});
@@ -1569,14 +1598,15 @@ void EigenSolver::PostprocessSensitivities(
     const auto w = omega_eb[m];
     modes[m] = m + 1;
     f.push_back(w.real() * GHz);
-    if (w.imag() == 0.0)
+    if (const auto q = QualityFactor(w))
+    {
+      Q.push_back((*q)[0]);
+      aQ[m] = {(*q)[1], (*q)[2]};
+    }
+    else
     {
       Q.push_back(nullptr);
-      continue;
     }
-    const double Qm = 0.5 * std::abs(w) / std::abs(w.imag());
-    Q.push_back(Qm);
-    aQ[m] = {Qm * w.real() / std::norm(w), Qm * (w.imag() / std::norm(w) - 1.0 / w.imag())};
   }
   nlohmann::json df = nlohmann::json::object(), dQ = nlohmann::json::object();
   for (std::size_t k = 0; k < names.size(); k++)
@@ -1602,24 +1632,6 @@ void EigenSolver::PostprocessSensitivities(
       else
       {
         dQk.push_back(aQ[m][0] * dw.real() + aQ[m][1] * dw.imag());
-      }
-    }
-  }
-  if (gradients)
-  {
-    for (int m = 0; m < n_modes; m++)
-    {
-      if (degenerate[m])
-      {
-        continue;
-      }
-      gradients->Add({{"Quantity", "Frequency"}, {"Mode", m + 1}}, domega_r[m], GHz);
-      if (!Q[m].is_null())
-      {
-        Vector gQ(domega_r[m]);
-        gQ *= aQ[m][0];
-        gQ.Add(aQ[m][1], domega_i[m]);
-        gradients->Add({{"Quantity", "QualityFactor"}, {"Mode", m + 1}}, gQ, 1.0);
       }
     }
   }

@@ -92,7 +92,8 @@ relative changes, such as ``\varepsilon \, \partial J / \partial \varepsilon``, 
 `"LondonDepth"` (magnetostatic and eigenmode simulations), and its `"LossTan"` and
 `"Conductivity"` (eigenmode simulations), where nonzero. Eigenmode simulations also give
 those with respect to relative changes of the `"R"`, `"L"` and `"C"` of each lumped port,
-and magnetostatic ones with respect to relative changes of the width of each element of
+and of the width of each of its elements through its per-square values. Magnetostatic
+simulations give those with respect to relative changes of the width of each element of
 each surface current source, through its current density at a fixed current.
 
 With `"Gradient": true`, *Palace* also writes the gradient of each output with respect to
@@ -158,10 +159,10 @@ With `"Gradient": true`, the entry `"Gradient"` describes the file of the gradie
     derivative is that of moving its nodes along ``V``. It differs from the derivative along
     a table by the interpolation error of ``V``.
   - **Ports and sources.** The gradients leave out how the per-square values of lumped ports
-    and the current densities of sources change with their shape. Add the derivatives with
-    respect to `"R"` and `"L"`, minus that with respect to `"C"`, times the relative change
-    along ``V`` of the ratio of the width to the length of the port. For a source, add the
-    derivative with respect to the width of each element times its relative change.
+    and the current densities of sources change with their shape. For each of their
+    elements, add the derivative with respect to its width, such as
+    `"LumpedPorts[1].Elements[1].Width"`, times the relative change along ``V`` of the ratio
+    of its width to its length (lumped ports) or of its width (sources).
 
 ```julia
 using JSON

@@ -1076,7 +1076,8 @@ void MagnetostaticSolver::PostprocessSensitivities(CurlCurlOperator &curlcurl_op
             D(i, j) = WidthDerivative(k, i, j);
           }
         }
-        derivatives[SurfaceCurrentDerivativeName(idx, static_cast<int>(e))] = ToJson(D, H);
+        derivatives[SurfaceCurrentWidthDerivativeName(idx, static_cast<int>(e))] =
+            ToJson(D, H);
       }
     }
   }
