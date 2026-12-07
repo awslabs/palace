@@ -1440,6 +1440,12 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     own inputs wherever raised, and 3 (`PREPARE FAULT`) for a KeyError, a ValueError, an OSError or a
     traces refusal of the builders' own basis once the model folder exists. No Palace code or output
     changes.
+  - THE 3D LEGS' KRYLOV WRAPPER (BS2-R3): every 3D leg of the device-cut builder now names KSPType
+    FGMRES (`devcut.recipe.KSP_TYPE_3D`, was CG) for both solvers, so that the exact factorisation
+    is applied once a source instead of three times, measured on three legs as -21.0, -23.4 and
+    -16.1 % of Palace's total time with every stored matrix within 3e-14 of its largest entry, and
+    the recipe moves to `p10b-recipe-11` (version 2 `p10b-recipe-12`; sections unchanged; no Palace
+    code or output changes).
 
   - THE BUILD LIST'S 20th COLUMN `sample` (P10BC-R102, R104 (1)): one word a leg row of the device-cut
     builder's build list, read by the run harness (a model with a row not `-` keeps its full records
