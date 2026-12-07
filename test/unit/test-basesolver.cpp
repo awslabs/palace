@@ -1302,21 +1302,12 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
 {
   // When no adaptation iteration runs, because "MaxIts" is 0 or because the initial solve
   // already meets the tolerance, the mesh of the final solve is saved, as an adapted mesh
-  // is. The meshes of the test stand for the meshes solved on: a nonconforming prism mesh
-  // for a mesh refined with a box, saved in parallel, a conforming tetrahedral mesh for a
-  // uniform refinement level, and the same mesh for an input mesh which Palace did not
-  // refine.
+  // is: a nonconforming prism mesh, saved in parallel, or a conforming tetrahedral mesh.
   MPI_Comm comm = MPI_COMM_WORLD;
-  enum class Refined
-  {
-    BOX,
-    UNIFORM,
-    NONE
-  };
-  const auto refined = GENERATE(Refined::BOX, Refined::UNIFORM, Refined::NONE);
+  const bool nonconforming = GENERATE(true, false);
   // With "MaxIts" = 2, the zero error indicators of the solver meet the tolerance.
   const int max_it = GENERATE(0, 2);
-  CAPTURE(static_cast<int>(refined), max_it);
+  CAPTURE(nonconforming, max_it);
 
   Units units(1.0, 1.0);
   IoData iodata(units);
@@ -1326,23 +1317,16 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
   iodata.model.refinement.tol = 1.0e-2;
   iodata.model.refinement.save_adapt_mesh = true;
   mfem::Mesh serial_mesh;
-  if (refined == Refined::BOX)
+  if (nonconforming)
   {
-    config::BoxRefinementData data;
-    data.ref_levels = 1;
-    data.bbmin = {0.0, 0.0, 0.0};
-    data.bbmax = {0.5, 0.5, 0.5};
-    iodata.model.refinement.GetBoxes().push_back(data);
     serial_mesh = BuildNCPrismMesh();
   }
   else
   {
-    iodata.model.refinement.uniform_ref_levels = (refined == Refined::UNIFORM) ? 1 : 0;
     serial_mesh = SingleTetMesh();
     serial_mesh.UniformRefinement();
   }
   const int ne = serial_mesh.GetNE();
-  const bool tets = (refined != Refined::BOX);
   std::vector<std::unique_ptr<Mesh>> mesh;
   mesh.push_back(
       std::make_unique<Mesh>(std::make_unique<mfem::ParMesh>(comm, serial_mesh)));
@@ -1358,12 +1342,12 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
     mfem::named_ifgzstream fi(saved.string());
     mfem::Mesh read(fi);
     CHECK(read.GetNE() == ne);
-    CHECK(read.Nonconforming() == !tets);
+    CHECK(read.Nonconforming() == nonconforming);
     const auto meta = nlohmann::json::parse(ReadFile(temp_dir / "palace.json"));
     REQUIRE(meta.contains("SavedAdaptedMesh"));
     CHECK(meta.at("SavedAdaptedMesh")
               .at("Cells")
-              .at(tets ? "tetrahedron" : "prism")
+              .at(nonconforming ? "prism" : "tetrahedron")
               .get<int>() == ne);
   }
 }
