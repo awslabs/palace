@@ -48,13 +48,26 @@ std::string CellClassWord(std::int32_t label, const CellClassTable &table,
 // N_T, which raw_by_word splits by CellClassWord. Each record at part f gets thin[T] =
 // theta_T(k). `raw`: U_T^raw per Type over the same entries (Palace's own interface
 // energy). A Type with no unboxed entry: all its numbers 0, no served value read.
-// raw_total, consistent_total, covered_share and pieces_without_d are E_cons's (W5): left 0
-// here.
+// raw_total, consistent_total, covered_share and pieces_without_d are ConsistentTotalOf's:
+// left 0 here.
 V2Totals V2TotalsOf(std::size_t f, const owners::CellLedger &ledger,
                     std::span<const owners::TargetEntry> entries,
                     const CellClassTable &table, const ServingPlan &plan,
                     std::vector<ServedRecord> &records,
                     const std::array<double, kServedTypes> &raw);
+
+// THE ENERGY-CONSISTENT TOTAL OF FIELD PART f, formed here alone (contract 3.5; EC (a1);
+// decision 2572, WR-R2 Q6): over the root's records at part f that are SERVED
+// (RecordServed) with the cell word D-READ, consistent_total E_cons = E_raw - SUM
+// [cell_device_d - cell_stored] as ONE exact sum (none: E_raw bit for bit); a served record
+// without D keeps its surface value and adds nothing: its pieces_without_d counted under
+// its cell word (empty: D-NOT-JUDGED); covered_share = SUM cell_device_d / SUM cell_device
+// over the served records (0 where that device energy is 0); raw_total = E_raw. A record
+// not served adds nothing. std::logic_error: a served record without D holding a stored or
+// a D-read device energy, or one with D holding pieces without D or a device energy that
+// differs between the two sums (a wrong number would print).
+void ConsistentTotalOf(std::size_t f, std::span<const ServedRecord> records, double E_raw,
+                       V2Totals &totals);
 
 // THE CELL LEDGERS' IDENTITIES OF ONE FIELD PART (contract 4 L3, L5). L3 per target entry e
 // (its slot e unboxed, n + e boxed): the serving's ledger REFINES P4's: each of P4's sample

@@ -26,6 +26,9 @@ namespace
   throw std::logic_error("IDENTIFICATION v2 the serving's totals: " + what);
 }
 
+// The cause a served record without a judged cell form (an empty cell word) is counted by.
+constexpr const char *kCellNotJudgedWord = "D-NOT-JUDGED";
+
 // The words of the labels below 0 (contract 4): P4's (OUTSIDE has none) and the serving's
 // classes (servingcells.hpp).
 constexpr std::array<std::pair<std::int32_t, const char *>, 15> kLabelWords = {
@@ -281,6 +284,45 @@ V2Totals V2TotalsOf(std::size_t f, const owners::CellLedger &ledger,
     }
   }
   return out;
+}
+
+void ConsistentTotalOf(std::size_t f, std::span<const ServedRecord> records, double E_raw,
+                       V2Totals &totals)
+{
+  std::vector<double> consistent = {E_raw}, with_d, every;
+  for (const ServedRecord &s : records)
+  {
+    const OwnerRecord &o = s.record;
+    if (o.field.field != static_cast<std::int32_t>(f) || !RecordServed(o))
+    {
+      continue;
+    }
+    every.push_back(o.cell_device);
+    if (s.cell_word != kCellReadWord)  // its surface value kept, nothing added (2572)
+    {
+      if (o.cell_stored != 0.0 || o.cell_device_d != 0.0)
+      {
+        TotalsDefect(fmt::format("owner {} run {}: a cell form not read with a stored or a "
+                                 "D-read device energy",
+                                 o.owner, s.run));
+      }
+      totals.pieces_without_d[s.cell_word.empty() ? kCellNotJudgedWord : s.cell_word] +=
+          o.pieces_without_d;
+      continue;
+    }
+    if (o.pieces_without_d != 0 || o.cell_device_d != o.cell_device)
+    {
+      TotalsDefect(fmt::format("owner {} run {}: a read cell form with pieces without D "
+                               "or two device energies",
+                               o.owner, s.run));
+    }
+    consistent.push_back(-o.cell_device_d), consistent.push_back(o.cell_stored);
+    with_d.push_back(o.cell_device_d);
+  }
+  totals.raw_total = E_raw;
+  totals.consistent_total = owners::ExactSum(consistent);
+  const double all = owners::ExactSum(every);
+  totals.covered_share = (all != 0.0) ? owners::ExactSum(with_d) / all : 0.0;
 }
 
 ServingLedgerCheck CheckServingLedgers(const owners::CellLedger &ledger,

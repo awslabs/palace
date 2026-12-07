@@ -425,6 +425,11 @@ endif()
 # The array core of package P4 (identificationv2ownercells.cpp, identificationv2ownercellscut.cpp,
 # identificationv2ownercellssubdivision.cpp, identificationv2ownercellsboxes.cpp) is one of them: its exact orientation sign and exact sums are error-free transformations of
 # unfused binary64, and its leaf cuts share their cut points bit for bit.
+# The cell read of a version-2 entry (identificationv2cellread.cpp) is NOT listed (MINORS-OWED
+# 137): Eigen's kernels it calls fuse by explicit instructions whatever the option, and its
+# decisions on the arrays (R12: IDENTITY, symmetric to 1e-12 of the largest entry; PSD, the
+# smallest eigenvalue at least -1e-12 of the largest; LEVEL, CELL) are tolerance tests far
+# above that rounding, and SHARE's exact sum is of additions alone (nothing to contract).
 set(IDENTIFICATION_V2_ARRAY_SOURCES
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2application.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2chains.cpp
@@ -457,7 +462,6 @@ set(IDENTIFICATION_V2_ARRAY_SOURCES
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2sections.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2stationlist.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2devicestage.cpp
-  ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2cellread.cpp
 )
 # Package P3's sources (the value-provider map; every one an array unit) join the library and
 # the array units here.

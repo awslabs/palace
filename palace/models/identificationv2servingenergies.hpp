@@ -70,15 +70,24 @@ struct ServingSettings
 // `groups.conductors`, no amplitudes and no energies at this part), the amplitudes a =
 // (alpha, beta) in the stored row order and the energies over the owned sub-slots per Type
 // (OwnedSlotEnergies's order of record); per assigned sub-slot (sp.sub_slots' order) its
-// own energies (OwnedSlotEnergies on that sub-slot alone: the per-entry rows' units). The
-// load is not kept.
+// own energies (OwnedSlotEnergies on that sub-slot alone: the per-entry rows' units);
+// `cell` the cell form's energy over the assigned sub-slots (OwnedCellEnergy; 0 where the
+// build's cell form is not D-READ: the energy-consistent total's stored side, W5). The load
+// is not kept.
 struct PlacementField
 {
   GroupPotentials groups;
   std::vector<double> amplitudes;
   std::vector<TypeEnergy> energies;
   std::vector<std::vector<TypeEnergy>> slot_energies;
+  double cell = 0.0;
 };
+
+// THE CELL FORM'S ENERGY OF A MEMBER (W5; page F8; EC (e1)): SUM over `owned_slots` of
+// a^T D_s a (ResponseEnergy, the one form's energy) of a D-READ cell, in that order;
+// std::logic_error where the cell is not D-READ or a slot holds no arrays of it.
+double OwnedCellEnergy(const StoredCell &cell, std::span<const double> a,
+                       std::span<const int> owned_slots);
 
 // ONE PLACEMENT OF A RANK'S BLOCK AFTER THE SERVING: `by` kStoredModel (applied: one record
 // a field part), kSectionDrive or kSectionSlots (the run-time fallback, `word` DRIVE or
@@ -88,7 +97,8 @@ struct PlacementField
 // rule points held by none (or a rule point twice); `cover`: per polyline of the taken
 // candidate's mapped stretch, AssignSubSlots' covered intervals (um; empty: none taken);
 // `spans` per polyline AssignSubSlots' spans (its order) and `span_unit` each span's
-// sub-slot as its index in sp.sub_slots (the per-entry rows' unit).
+// sub-slot as its index in sp.sub_slots (the per-entry rows' unit); `cell_word` the taken
+// build's cell state in words (CellStateWord; empty: none taken).
 struct PlacementServing
 {
   ServedBy by = ServedBy::kStoredModel;
@@ -98,6 +108,7 @@ struct PlacementServing
   std::vector<PlacementField> fields;
   std::vector<std::vector<std::array<double, 2>>> cover, spans;
   std::vector<std::vector<std::int64_t>> span_unit;
+  std::string cell_word;
 };
 
 // THE TAKING OF ONE OWNER'S MODEL (contract 3.1; ruling P6-R24), not collective: its
@@ -174,12 +185,18 @@ std::vector<std::vector<double>> SectionGroupPoints(const StoredBuild &section,
 // (WR-R9 Q12 (A)) its served energy by Type (the order of record; a Type the unit stores
 // none of: 0): a placement's assigned sub-slots (sp.sub_slots' order), a run's
 // sub-intervals (in order; a left-out one 0); empty where the part formed none (raw,
-// CONDUCTORS, a second consumer's part): then the record is the unit.
+// CONDUCTORS, a second consumer's part): then the record is the unit. THE CELL FORM (W5;
+// page F8): `cell_word` the served build's cell state in words (CellStateWord: D-READ,
+// D-ABSENT, D-REFUSED <cause>; empty: not judged); where D-READ, record.cell_stored is its
+// energy at this part (J: a placement's a^T D a over its assigned sub-slots, a run's
+// SUM w_j a_j^T D a_j over the p + 1 stations of its served sub-intervals), else
+// record.pieces_without_d counts its pieces (a placement's assigned sub-slots; a run: 1).
 struct ServedRecord
 {
   OwnerRecord record;
   std::int64_t run = -1;
   std::vector<std::array<double, kServedTypes>> units;
+  std::string cell_word;
 };
 
 // THE RECORDS OF ONE PLACEMENT, one a field part ({f, 0}, f < parts): its cause and word;

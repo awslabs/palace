@@ -38,6 +38,25 @@ void StopOnAnyRank(MPI_Comm comm, const std::string &local_error)
                            ": " + std::string(all.begin(), all.end()));
 }
 
+double OwnedCellEnergy(const StoredCell &cell, std::span<const double> a,
+                       std::span<const int> owned_slots)
+{
+  if (cell.state != CellState::kRead)
+  {
+    throw std::logic_error("the cell form's energy of a cell that is not D-READ");
+  }
+  double energy = 0.0;
+  for (const int slot : owned_slots)
+  {
+    if (slot < 0 || static_cast<std::size_t>(slot) >= cell.sub_slots.size())
+    {
+      throw std::logic_error(fmt::format("the cell form holds no sub-slot {}", slot));
+    }
+    energy += ResponseEnergy(cell.sub_slots[static_cast<std::size_t>(slot)].D, a);
+  }
+  return energy;
+}
+
 namespace
 {
 
@@ -82,6 +101,8 @@ void ServeChunk(mfem::ParMesh &mesh, const std::vector<ServedPlacement> &block,
         continue;
       }
       const StoredBuild &build = held.builds.at(chunk[p].build);
+      s.cell_word = CellStateWord(build.cell);
+      const bool cell_read = build.cell.state == CellState::kRead;
       const std::size_t v0 = located.offsets.at(p), nv = located.offsets.at(p + 1) - v0;
       for (std::size_t f = 0; f < fields.size(); f++)
       {
@@ -99,6 +120,10 @@ void ServeChunk(mfem::ParMesh &mesh, const std::vector<ServedPlacement> &block,
         {
           pf.slot_energies.push_back(
               OwnedSlotEnergies(build.stored, pf.amplitudes, std::vector<int>{slot}));
+        }
+        if (cell_read)  // the energy-consistent total's stored side (W5)
+        {
+          pf.cell = OwnedCellEnergy(build.cell, pf.amplitudes, chunk[p].owned_slots);
         }
       }
     }

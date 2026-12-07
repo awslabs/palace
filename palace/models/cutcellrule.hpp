@@ -132,6 +132,27 @@ std::vector<std::array<double, 2>> CellEnergies(const mfem::ParGridFunction &phi
                                                 const std::vector<CellIndicator> &cells,
                                                 bool axisymmetric = false);
 
+// CALLER 2 FOR THE CELLS OF ONE PARTITION (the wiring's device side, W5; WR-R4 (4): one
+// loop, one filter, one rule; the integrand a parameter): one segment set (every slot of
+// the partition) and the owned slots wanted; per wanted slot (in `slots`' order) 1/2
+// INTEGRAL over its cell of q, summed over the processes, at levels 2 and 3, the rule's
+// order the space's element order's (FieldRuleOrder). With q = PotentialDensity(phi) and
+// fespace phi's, the value CellEnergies gives for CellIndicator(segments, radius,
+// tie_tolerance, slot, dim), BIT FOR BIT: each element is built only for the wanted slots
+// among the segments a uniform grid finds near its ball (every segment CellIndicator::Near
+// keeps, in their order); an element near none is skipped. std::invalid_argument: a slot
+// wanted twice, a radius that is not positive and finite. q: the integrand at the current
+// point of T (T.SetIntPoint done), given the element's permittivity: eps grad phi . grad
+// phi for a potential (PotentialDensity).
+using CellIntegrand =
+    std::function<double(mfem::ElementTransformation &T, const mfem::DenseMatrix &eps)>;
+CellIntegrand PotentialDensity(const mfem::ParGridFunction &phi);
+std::vector<std::array<double, 2>>
+PartitionCellEnergies(const mfem::ParFiniteElementSpace &fespace, const CellIntegrand &q,
+                      const Permittivity &epsilon, const std::vector<Segment> &segments,
+                      double radius, double tie_tolerance, const std::vector<int> &slots,
+                      bool axisymmetric = false);
+
 }  // namespace palace::cutcell
 
 #endif  // PALACE_MODELS_CUT_CELL_RULE_HPP

@@ -844,6 +844,16 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     that took a share of a unit lying in two entries counted with that share, the rows'
     sum checked against the total; a boxed entry NOT-EVALUATED. No run reaches it yet;
     every output file is unchanged.
+  - IDENTIFICATION v2, THE WIRING, the energy-consistent total's stored side and its sum
+    (lane idv2-wire, W5a; rulings WR-R2 Q6, WR-R4 (4), decision 2572): the cut-cell rule's
+    device caller for the cells of one partition (one segment set, the wanted slots, the
+    integrand a parameter; each element built only for the slots a grid finds near it, the
+    value of the one-cell form bit for bit); the served records' cell form energy a^T D a
+    over the assigned sub-slots or a run's stations where the build's cell form is read,
+    else its pieces counted by the cell state's word; E_cons = E_raw - SUM over the served
+    pieces with D of [E_dev - a^T D a] as one exact sum and the covered share. The cell
+    read's unit leaves the exact list (its decisions are tolerance tests). No run reaches
+    it yet; every output file is unchanged.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the

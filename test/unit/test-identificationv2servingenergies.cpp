@@ -1111,4 +1111,84 @@ TEST_CASE("IdentificationV2 serving THE FOOT IN A COVER: mapped by the taken can
   CHECK_FALSE(FootInCover(cover, {2.5, 3.0, 0.1}, to_um));
 }
 
+TEST_CASE("IdentificationV2 serving THE CELL FORM'S STORED SIDE: a^T D a over the assigned "
+          "sub-slots of a D-READ build; its word and pieces through the records",
+          "[identificationv2][Serial]")
+{
+  // W5 (page F8; EC (e1); decision 2572): a build's cell form planted as its own SA
+  // responses' Q (D_s = Q_SA,s), so that its energy over the assigned sub-slots is the
+  // served SA energy (one form, the amplitudes Q uses: within 1e-14 of it); a build of the
+  // store as it is keeps its word and energy 0; the records carry the word, cell_stored and
+  // the pieces without D (the assigned sub-slots); CONDUCTORS at part 1: raw, nothing;
+  // OwnedCellEnergy refuses a cell not read and a slot it lacks.
+  HeldEntries held;
+  std::vector<ServedPlacement> block = {Served(0, kOneGroup, held, kI, {0.0, 0.0}),
+                                        Served(1, kThreeGroups, held, kTurn, {5.0, -3.0})};
+  StoredBuild &planted = held.builds.at(kThreeGroups);
+  const std::string as_stored = CellStateWord(held.builds.at(kOneGroup).cell);
+  REQUIRE(as_stored != kCellReadWord);
+  planted.cell = StoredCell{};
+  planted.cell.state = CellState::kRead;
+  for (const auto &r : planted.stored.responses)
+  {
+    if (r.type == "SA")
+    {
+      planted.cell.sub_slots.resize(
+          std::max(planted.cell.sub_slots.size(), static_cast<std::size_t>(r.slot) + 1));
+      planted.cell.sub_slots[static_cast<std::size_t>(r.slot)].D = r.Q;
+    }
+  }
+  auto serial = DeviceBox(6);
+  mfem::ParMesh mesh(MPI_COMM_SELF, serial);
+  DeviceFields fields(mesh);
+  const std::vector<double> excitation = {1.0, 1.0};
+  const auto index = ReadStoreIndex(EnergiesStore(), Options());
+  const auto out = ServeStoredModels(mesh, block, held, EnergiesStore(), index, Options(),
+                                     fields.pointers, excitation, Settings());
+  REQUIRE(out.size() == 2);
+  for (std::size_t p = 0; p < 2; p++)
+  {
+    CAPTURE(p);
+    REQUIRE(out[p].by == ServedBy::kStoredModel);
+    REQUIRE(out[p].fields.size() == 2);
+    const auto &pf = out[p].fields[0];
+    const auto sa = std::find_if(pf.energies.begin(), pf.energies.end(),
+                                 [](const TypeEnergy &e) { return e.type == "SA"; });
+    REQUIRE(sa != pf.energies.end());
+    const auto records = RecordsOfPlacement(block[p], out[p], 10 + p, 2);
+    REQUIRE(records.size() == 2);
+    CHECK(records[1].record.word == kConductorsWord);  // part 1: raw, nothing of D
+    CHECK(records[1].record.cell_stored == 0.0);
+    CHECK(records[1].record.pieces_without_d == 0);
+    const auto &r = records[0];
+    if (p == 0)  // the store's build as it is
+    {
+      CHECK(out[p].cell_word == as_stored);
+      CHECK(pf.cell == 0.0);
+      CHECK(r.cell_word == as_stored);
+      CHECK(r.record.cell_stored == 0.0);
+      CHECK(r.record.pieces_without_d ==
+            static_cast<std::int64_t>(block[p].sub_slots.size()));
+      continue;
+    }
+    CHECK(out[p].cell_word == kCellReadWord);
+    INFO("cell " << pf.cell << " SA " << sa->energy);
+    CHECK(sa->energy > 0.0);
+    CHECK(std::abs(pf.cell - sa->energy) <= 1e-14 * sa->energy);
+    CHECK(r.cell_word == kCellReadWord);
+    CHECK(r.record.cell_stored == pf.cell);
+    CHECK(r.record.pieces_without_d == 0);
+    const auto gathered = GatherServedRecords(records, MPI_COMM_SELF);
+    REQUIRE(gathered.size() == 2);
+    CHECK(gathered[0].cell_word == kCellReadWord);
+    CHECK(gathered[0].record.cell_stored == pf.cell);
+  }
+  const std::vector<int> beyond = {static_cast<int>(planted.cell.sub_slots.size())};
+  CHECK_THROWS_AS(OwnedCellEnergy(planted.cell, out[1].fields[0].amplitudes, beyond),
+                  std::logic_error);
+  CHECK_THROWS_AS(OwnedCellEnergy(held.builds.at(kOneGroup).cell,
+                                  out[0].fields[0].amplitudes, std::vector<int>{0}),
+                  std::logic_error);
+}
+
 }  // namespace palace::identv2

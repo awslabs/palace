@@ -379,13 +379,43 @@ SubIntervalEnergies(const StretchApplication &app, const StretchStations &at, st
   return out;
 }
 
+// A run's cell form energy at part f (W5; page F8): SUM w_j a_j^T D a_j (ResponseEnergy on
+// the section's one owned sub-slot's D) over its p + 1 stations (set 0) in Gauss order,
+// the stations of a left-out sub-interval adding none (SubIntervalEnergies' rule).
+double RunCellEnergy(const StretchApplication &app, const StretchStations &at,
+                     std::size_t f, const StoredCell &cell)
+{
+  const auto &st = at.stations;
+  if (at.breakpoints.size() < 2 || app.stations.size() != st.size())
+  {
+    return 0.0;
+  }
+  std::vector<char> left_out(at.breakpoints.size() - 1, 0);
+  for (std::size_t j = 0; j < st.size(); j++)
+  {
+    left_out.at(st[j].interval) |= app.stations[j].clipped ? 1 : 0;
+  }
+  double energy = 0.0;
+  for (std::size_t j = 0; j < st.size(); j++)
+  {
+    if (st[j].set == 0 && left_out[st[j].interval] == 0)
+    {
+      const auto &a = app.stations[j].fields.at(f).amplitudes;
+      energy += st[j].weight * OwnedCellEnergy(cell, a, std::vector<int>{0});
+    }
+  }
+  return energy;
+}
+
 // One record a part of an applied section run: its cause, or raw by its word (the
 // application's fallback) or by CONDUCTORS at that part; served: the p + 1 station sums by
-// Type; departure: its groups' largest spread there (V).
+// Type; departure: its groups' largest spread there (V); the cell form's word and, where
+// D-READ, its energy (RunCellEnergy), else one piece without D (W5). `cell`: the held
+// section's cell form (none: not held).
 std::vector<ServedRecord> RecordsOfRun(const ServedStretch &s,
                                        const StretchApplication &app,
                                        const StretchStations &at, std::int64_t row,
-                                       std::size_t parts)
+                                       std::size_t parts, const StoredCell *cell)
 {
   std::vector<ServedRecord> out;
   for (std::size_t f = 0; f < parts; f++)
@@ -423,6 +453,13 @@ std::vector<ServedRecord> RecordsOfRun(const ServedStretch &s,
       o.served[t] = e->energy;
     }
     sr.units = SubIntervalEnergies(app, at, f);
+    sr.cell_word = (cell != nullptr) ? CellStateWord(*cell) : std::string();
+    if (cell != nullptr && cell->state == CellState::kRead)
+    {
+      o.cell_stored = RunCellEnergy(app, at, f, *cell);
+      continue;
+    }
+    o.pieces_without_d = 1;
   }
   return out;
 }
@@ -642,7 +679,10 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
     {
       const auto &s = pass[app.stretch];
       const std::int64_t row = (s.owner >= 0) ? route.owner_row.at(s.owner) : -1;
-      const auto r = RecordsOfRun(s, app, stations.at(app.stretch), row, parts);
+      const auto held = sections.builds.find(stretches[app.stretch].build);
+      const StoredCell *cell =
+          (held != sections.builds.end()) ? &held->second.cell : nullptr;
+      const auto r = RecordsOfRun(s, app, stations.at(app.stretch), row, parts, cell);
       records.insert(records.end(), r.begin(), r.end());
       runs.Put(static_cast<std::int64_t>(app.stretch));
       runs.Put(static_cast<std::int64_t>(app.clipped[0])), runs.Put(app.clipped_weight[0]);
