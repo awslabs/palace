@@ -20,6 +20,7 @@
 #include <random>
 #include <set>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 #include <sys/resource.h>
@@ -2238,4 +2239,97 @@ TEST_CASE("IdentificationV2 walk: the battery on round 6's crops (G3, G9)",
   {
     npy::WriteNpy(out / "stats.npy", npy::Float64Array({stats.size() / 7, 7}, stats));
   }
+}
+
+TEST_CASE("IdentificationV2 walk: the visits kept for the Maxwell line pieces (WM-R2 QM3)",
+          "[identificationv2][Serial][Parallel]")
+{
+  // Lane idv2-wire-mx, commit MX1: with record_visits the walk keeps the cells each placed
+  // triangle visited and nothing else moves (the electrostatic walk bit-equal); each cell
+  // holding a rule point of a triangle is one of its visits; the visits over the ranks are
+  // the serial walk's in every partition (a cell is visited by the rank that owns it).
+  HeldEntries all;
+  const auto placements = NonconformingWalls(all);
+  const auto Key = [](const WalkVisit &v) { return std::tie(v.owner, v.triangle); };
+  const auto Walk = [&](mfem::ParMesh &mesh)
+  {
+    MPI_Comm comm = mesh.GetComm();
+    std::vector<std::int64_t> work;
+    for (const auto &p : placements)
+    {
+      work.push_back(
+          static_cast<std::int64_t>(all.builds.at(p.build).stored.cells.size() / 3));
+    }
+    const auto rank_of = OwnerBlocks(work, Mpi::Size(comm));
+    std::vector<Placement> block;
+    HeldEntries held;
+    for (std::size_t i = 0; i < placements.size(); i++)
+    {
+      if (rank_of[i] == Mpi::Rank(comm))
+      {
+        block.push_back(placements[i]);
+        held.builds.insert(*all.builds.find(placements[i].build));
+      }
+    }
+    auto settings = Settings();
+    const auto walls = LocatePlacedWalls(mesh, block, held, 1.0, settings.delta_out);
+    const auto off = WalkPlacedWalls(mesh, block, held, walls, settings);
+    settings.record_visits = true;
+    const auto on = WalkPlacedWalls(mesh, block, held, walls, settings);
+    CHECK(off.visits.empty());
+    CHECK(on.offsets == off.offsets);
+    CHECK(on.drive == off.drive);
+    CHECK(on.centroid_starts == off.centroid_starts);
+    REQUIRE(on.triangles.size() == off.triangles.size());
+    for (std::size_t t = 0; t < on.triangles.size(); t++)
+    {
+      const auto &a = on.triangles[t], &b = off.triangles[t];
+      CHECK(std::tie(a.held, a.doubled, a.extended, a.mirrored) ==
+            std::tie(b.held, b.doubled, b.extended, b.mirrored));
+      CHECK(std::bit_cast<std::uint64_t>(a.area) == std::bit_cast<std::uint64_t>(b.area));
+    }
+    REQUIRE(on.held_points.size() == off.held_points.size());
+    for (std::size_t i = 0; i < on.held_points.size(); i++)
+    {
+      const auto &a = on.held_points[i], &b = off.held_points[i];
+      CHECK(std::tie(a.owner, a.triangle, a.q, a.element) ==
+            std::tie(b.owner, b.triangle, b.q, b.element));
+      for (int d = 0; d < 3; d++)
+      {
+        CHECK(std::bit_cast<std::uint64_t>(a.reference[d]) ==
+              std::bit_cast<std::uint64_t>(b.reference[d]));
+      }
+      CHECK(std::bit_cast<std::uint64_t>(a.area) == std::bit_cast<std::uint64_t>(b.area));
+      WalkVisit v;
+      v.owner = a.owner;
+      v.triangle = a.triangle;
+      const auto at = std::lower_bound(on.visits.begin(), on.visits.end(), v,
+                                       [&](const WalkVisit &x, const WalkVisit &y)
+                                       { return Key(x) < Key(y); });
+      REQUIRE((at != on.visits.end() && Key(*at) == Key(v)));
+      CHECK(std::binary_search(at->elements.begin(), at->elements.end(), a.element));
+    }
+    double cells = 0.0;
+    for (std::size_t i = 0; i < on.visits.size(); i++)
+    {
+      const auto &e = on.visits[i].elements;
+      CHECK((i == 0 || Key(on.visits[i - 1]) < Key(on.visits[i])));
+      CHECK(!e.empty());
+      CHECK(std::adjacent_find(e.begin(), e.end(), std::greater_equal<int>()) == e.end());
+      CHECK((e.front() >= 0 && e.back() < mesh.GetNE()));
+      cells += static_cast<double>(e.size());
+    }
+    // The count over the ranks, formed in double and tested against its type.
+    double count = cells;
+    Mpi::GlobalSum(1, &count, comm);
+    REQUIRE(count == std::floor(count));
+    REQUIRE(count < 9.007199254740992e15);
+    return static_cast<std::int64_t>(count);
+  };
+  auto whole_serial = NonconformingBox();
+  mfem::ParMesh whole(MPI_COMM_SELF, whole_serial);
+  const auto reference = Walk(whole);
+  CHECK(reference > 0);
+  ForEachPartition([](bool) { return NonconformingBox(); },
+                   [&](mfem::ParMesh &mesh) { CHECK(Walk(mesh) == reference); });
 }

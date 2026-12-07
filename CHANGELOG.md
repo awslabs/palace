@@ -776,6 +776,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     side (ruling P7-R70), and the plan's ledgers of owners, length and stations, printed as
     one line; a ledger that does not close stops the run by name on every rank. PreflightOnly
     runs and every output file are unchanged.
+  - IDENTIFICATION v2, THE MAXWELL FORM OF THE WIRING (lane idv2-wire-mx, in progress;
+    rulings WM-R1, WM-R2): the placed walls' walk can keep the cells each placed triangle
+    visited on each rank (`WalkSettings::record_visits`, off by default), where the line
+    pieces of an eigenmode or driven field are to be clipped; with it off the walk is
+    unchanged bit for bit. No run sets it yet: every output of a run is unchanged.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the

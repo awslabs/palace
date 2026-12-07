@@ -971,6 +971,19 @@ WalkedWalls WalkPlacedWalls(mfem::ParMesh &mesh, const std::vector<Placement> &b
   const auto nearest =
       MergeResults(Exchange(Results(walker, settings.record_holders, size, 0), comm),
                    walked, settings.record_holders);
+  // The triangles that visited this rank's cells, for the Maxwell line pieces (WM-R2 QM3):
+  // every item is made once a triangle, its visited cells sorted and unique.
+  for (const auto &item : walker.items)
+  {
+    if (settings.record_visits && !item.mirror && !item.visited.empty())
+    {
+      walked.visits.push_back(
+          {item.owner, item.orientation, item.triangle, item.vertex, item.visited});
+    }
+  }
+  std::sort(walked.visits.begin(), walked.visits.end(),
+            [](const WalkVisit &a, const WalkVisit &b)
+            { return std::tie(a.owner, a.triangle) < std::tie(b.owner, b.triangle); });
   walker.Release();
   // A point held by none (design note 19.8 (6), 19.9): within delta_out of the nearest
   // boundary face, that cell's rank evaluates it extended; else beyond a Natural truncation
