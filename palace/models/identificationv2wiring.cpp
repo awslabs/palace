@@ -408,6 +408,7 @@ HandedStations StationsHandedOf(const DeviceStageResult &device,
   };
   const bool mesh_unit = std::abs(facts.unit_m - 1.0e-6) > 1.0e-18;
   h.limit = StationServingLimit(process, facts.unit_m);
+  h.length_scale = facts.length_scale;
   const bool limited = !h.limit.empty();
   StationSmpInputs in;
   in.stations = &S;
@@ -458,6 +459,8 @@ HandedStations StationsHandedOf(const DeviceStageResult &device,
     L.claim.push_back(S.claim[k]);
     L.s_lo.push_back(S.s_lo[k] * facts.length_scale);
     L.s_hi.push_back(S.s_hi[k] * facts.length_scale);
+    h.chain.push_back(S.chain[k]);
+    h.effective_side.push_back(static_cast<std::int8_t>(smp.effective_side));
     LookupStation st;
     st.station = static_cast<std::int64_t>(k);
     st.problem = std::move(smp.problem);
@@ -591,6 +594,26 @@ PlaneMetalFunction SheetMetalFunction(const HandedOwners &handed,
   };
 }
 
+std::vector<std::vector<std::array<double, 2>>>
+MappedStretchOf(const PlacedFrame &placed,
+                const std::vector<std::vector<std::array<double, 2>>> &S_um)
+{
+  // x = (x_u - O_p) M_p^T: M_p (row-major) is orthogonal, its inverse its transpose.
+  const auto &O = placed.origin;
+  const auto &M = placed.frame;
+  std::vector<std::vector<std::array<double, 2>>> out;
+  for (const auto &polyline : S_um)
+  {
+    auto &mapped = out.emplace_back();
+    for (const auto &p : polyline)
+    {
+      const double d0 = p[0] - O[0], d1 = p[1] - O[1];
+      mapped.push_back({d0 * M[0] + d1 * M[1], d0 * M[2] + d1 * M[3]});
+    }
+  }
+  return out;
+}
+
 std::map<std::string, std::string> MappedStretchFiles(const HandOver &handover,
                                                       const HandedOwners &handed)
 {
@@ -605,16 +628,11 @@ std::map<std::string, std::string> MappedStretchFiles(const HandOver &handover,
   {
     for (const LookupCandidate &c : handover.owners[o].candidates)
     {
-      // x = (x_u - O_p) M_p^T: M_p (row-major) is orthogonal, its inverse its transpose.
-      const auto &O = c.placed.origin;
-      const auto &M = c.placed.frame;
-      for (const auto &polyline : handed.S_um[o])
+      for (const auto &polyline : MappedStretchOf(c.placed, handed.S_um[o]))
       {
         for (const auto &p : polyline)
         {
-          const double d0 = p[0] - O[0], d1 = p[1] - O[1];
-          xy.push_back(d0 * M[0] + d1 * M[1]);
-          xy.push_back(d0 * M[2] + d1 * M[3]);
+          xy.push_back(p[0]), xy.push_back(p[1]);
         }
         poly_off.push_back(static_cast<std::int64_t>(xy.size() / 2));
       }
@@ -802,7 +820,6 @@ WiredLookup WireLookup(MPI_Comm comm, const ResponseCorrection &request,
         std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
     Mpi::Print(comm, "{}", WiringLine(handed, stations, h, files.size(), seconds));
   }
-  MFEM_VERIFY(request.preflight_only, kVersion4NotAppliedStop);
   return out;
 }
 

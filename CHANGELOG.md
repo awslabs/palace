@@ -768,6 +768,14 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     record, the totals of a field part) is declared in `identificationv2serving.hpp`. Nothing
     is applied yet: a full run still stops by name after the dumps; every output of a run is
     unchanged.
+  - IDENTIFICATION v2, THE WIRING, the serving plan (lane idv2-wire, W2): a full run with a
+    Version-4 library makes the serving plan on the root before its named stop: each handed
+    owner by the order of serving (a stored 3D model; its own station runs where its model
+    was planned and not built; else raw by the lookup's word), each served candidate's member
+    placement and mapped own stretch, each station run's stretch with the reader's effective
+    side (ruling P7-R70), and the plan's ledgers of owners, length and stations, printed as
+    one line; a ledger that does not close stops the run by name on every rank. PreflightOnly
+    runs and every output file are unchanged.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the

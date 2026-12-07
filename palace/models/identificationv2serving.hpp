@@ -69,31 +69,62 @@ struct FieldPart
 // The Types in their order of record.
 inline constexpr std::size_t kServedTypes = 3;  // SA, MS, MA
 
-// THE SERVING PLAN (contract 1 S7; made on the root from the held route, broadcast): per
-// owner served by a stored 3D model its placement (the member's reading frame, the
-// candidate taken, the owned sub-slots assigned on its mapped own stretch); per station
-// run that serves its stretch (ApplySectionsAtStations' input) and the cause it serves by;
-// the wedge nodes of the owners served by sections (raw, WEDGE).
+// THE SERVING PLAN (contract 1 S7): made on the root from the held route (PlanServing; its
+// blocks go to their ranks with the serving, W3). Per hand-over owner its cause and word
+// (the lookup's word of a raw owner; NOT-BUILT; empty for a stored model). Per owner served
+// by a stored 3D model its candidates in rank (ruling P6-R24: the serving takes the first
+// whose archive passes), each with the member's placement of that candidate alone
+// (MemberPlacement), the lookup's placed frame and the owner's own stretch mapped into the
+// build frame (MappedStretchOf at the build's z0; x y z a point, um). Where the entry is
+// held (W3): the candidate taken, its frame composed again and checked against the lookup's
+// (ServedFrameDiffers), its sub-slots by AssignSubSlots on its mapped stretch. Per station
+// run that serves its stretch, or is HELD for its stored-model owner's run-time fallback
+// (by kStoredModel): the run, its owner (-1: a section home's), the cause, the candidates'
+// builds in rank and the stretch (its group points are placed where the build is held, W3).
+struct ServedCandidate
+{
+  Placement placement;
+  PlacedFrame placed;
+  std::vector<std::vector<double>> stretch;
+};
 struct ServedPlacement
 {
   std::int64_t owner = -1;  // the hand-over's owner index (canonical order)
-  Placement placement;
-  PlacedFrame placed;  // = the candidate's, re-composed and asserted equal
+  std::vector<ServedCandidate> candidates;
+  int taken = -1;
   std::vector<int> sub_slots;
-  std::array<double, 2> uncovered = {0.0, 0.0}, excess = {0.0, 0.0};  // um, per end
+  double uncovered = 0.0;                     // um
+  std::array<double, 2> excess = {0.0, 0.0};  // um, per end
 };
 struct ServedStretch
 {
   std::int64_t owner = -1;  // the hand-over's owner index; -1: a section home's run
   std::int64_t run = -1;    // its index in HandOver::runs
   ServedBy by = ServedBy::kSectionOwner;
+  std::vector<std::string> builds;
   SectionStretch stretch;
+};
+// THE PLAN'S LEDGERS (contract 4; checked where formed, std::logic_error naming the one
+// that fails): L1 the owner list's rows of tiers 2, 3, 5 = handed + not handed by word,
+// handed = the owners by cause; L4 the handed owned length (pm) by cause; L2 the handed
+// stations = the stations of the runs (each in exactly one) by cause, with their length
+// (pm); held_runs: the served runs HELD for a stored-model owner's fallback. Raw owners
+// and stations by word: {count, pm}. Exact integers on the root.
+struct PlanLedger
+{
+  std::int64_t rows = 0, handed = 0, content = 0, runs = 0, stations = 0, held_runs = 0;
+  std::map<std::string, std::int64_t> not_handed;
+  std::array<std::int64_t, kServedByCount> owners{}, owner_pm{}, station_count{},
+      station_pm{};
+  std::map<std::string, std::array<std::int64_t, 2>> raw_owners, raw_stations;
 };
 struct ServingPlan
 {
+  std::vector<ServedBy> owner_by;
+  std::vector<std::string> owner_word;
   std::vector<ServedPlacement> placements;
   std::vector<ServedStretch> stretches;
-  std::vector<WedgeNode> wedge;
+  PlanLedger ledger;
 };
 
 // THE PER-OWNER RECORD of one field part (contract 3; the root gathers them in canonical
@@ -128,6 +159,23 @@ struct V2Totals
   std::map<std::string, std::array<double, kServedTypes>> raw_by_word;
   std::map<std::string, std::int64_t> pieces_without_d;
 };
+
+// THE MEMBER'S PLACEMENT of one candidate, as the lookup composes it (its M6): the owner's
+// canonical index, the frame (O_m, M_m) of the candidate's member reading i_m of its
+// problem, its sheet's z and substrate side, the candidate {build, reading} alone, build
+// and reading set. std::logic_error where i_m is not a reading of the problem.
+Placement MemberPlacement(const LookupOwner3D &owner, const LookupCandidate &c,
+                          const std::string &build);
+// THE FRAME CHECK where the entry is held (contract 3.1, one definition): the candidate's
+// placement composed again (ComposePlacedFrame) against the lookup's placed frame, every
+// number bit for bit: empty when equal, else what differs (a defect: a named stop).
+std::string ServedFrameDiffers(const ServedCandidate &c, const StoredBuild &build);
+// THE SERVING PLAN of the held route, on the root (route.root set; not collective):
+// std::logic_error naming a ledger that fails or an input that is not one (a run whose
+// stations lie on two chains or two sides, a station in no run or in two).
+ServingPlan PlanServing(const ServingRoute &route);
+// The plan's line (L1, L4, L2), printed by the run on the root.
+std::string ServingPlanLine(const PlanLedger &ledger);
 
 }  // namespace palace::identv2
 

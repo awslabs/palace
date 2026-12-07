@@ -140,10 +140,16 @@ struct StationFacts
 // row), counted with its cells' length in R; open_face: the STATION-CHECK rows whose claim
 // is OPEN-FACE. A cell left out splits its stretch's run (LookupRun joins only cells whose
 // ends are equal). A T1 station whose home's owner row (SPLIT's home_row) carries a side
-// word is RAW by that word (ruling P6-R123: the owner is raw as a whole).
+// word is RAW by that word (ruling P6-R123: the owner is raw as a whole). Per handed
+// station (the order of `stations`) for the serving (lane idv2-wire): its P1 chain and the
+// reader twin's effective side (StationSmp::effective_side, P6-R87, P7-R70); length_scale:
+// the station file's (mesh units per identification unit).
 struct HandedStations
 {
   LookupStations stations;
+  std::vector<std::int32_t> chain;
+  std::vector<std::int8_t> effective_side;
+  double length_scale = 1.0;
   std::map<std::string, std::pair<std::int64_t, double>> not_handed;
   std::int64_t rows = 0, open_face = 0;
   double seconds = 0.0;
@@ -179,7 +185,11 @@ PlaneMetalFunction SheetMetalFunction(const HandedOwners &handed,
 // exactly; O_p one subtraction). Three arrays: mapped_stretch_cand_off (int64, per
 // candidate into the polylines, CSR), mapped_stretch_poly_off (int64, per polyline into the
 // points, CSR) and mapped_stretch_xy (float64 [n, 2], um). Nothing in a4 decides by it
-// (P7's slots will).
+// (P7's slots will). MappedStretchOf: one candidate's map of S_um (the polylines in their
+// order), the one definition the dump and the serving plan call.
+std::vector<std::vector<std::array<double, 2>>>
+MappedStretchOf(const PlacedFrame &placed,
+                const std::vector<std::vector<std::array<double, 2>>> &S_um);
 std::map<std::string, std::string> MappedStretchFiles(const HandOver &handover,
                                                       const HandedOwners &handed);
 
@@ -228,14 +238,15 @@ WiringRoot WiringRootOf(const EdgeClassification &classification, const ChainSet
 // handed owners inside BroadcastHandOver (a stop of the policies or an exception of the
 // root's work reaches every rank as one named stop); the hand-over's dump
 // (HandOverDumpFiles and WiringDumpFiles) into dir / "handover" by the root; the wiring's
-// line. A full run then stops by name on every rank (kVersion4NotAppliedStop); a
-// PreflightOnly run returns what is handed on, on every rank alike (review MINOR-7): the
+// line. It returns what is handed on, on every rank alike (review MINOR-7): the
 // hand-over as broadcast and its owners' OwnerList rows (the root's
 // HandedOwners::owner_row, broadcast; std::logic_error on every rank where their count is
-// not the hand-over's owners'). root: the root's WiringRoot (nullptr elsewhere, or where
-// the preflight formed nothing). builds: the index's build names by entry index (what
-// LookupCandidate::entry indexes), on every rank; handover_bytes: the hand-over's packed
-// size, the bytes each rank holds (lane idv2-wire, contract 2).
+// not the hand-over's owners'); a full run's named stop (kVersion4NotAppliedStop) is the
+// caller's, after the serving plan (lane idv2-wire, W2). root: the root's WiringRoot
+// (nullptr elsewhere, or where the preflight formed nothing). builds: the index's build
+// names by entry index (what LookupCandidate::entry indexes), on every rank;
+// handover_bytes: the hand-over's packed size, the bytes each rank holds (lane idv2-wire,
+// contract 2).
 struct WiredLookup
 {
   HandOver handover;

@@ -656,6 +656,26 @@ RouteIdentification(const config::ElectrostaticSolverData::ResponseCorrectionDat
   Mpi::Print(comm,
              "Identification v2 serving: the hand-over holds {:d} bytes on every rank\n",
              route->handover_bytes);
+  // A FULL run: the serving plan on the root with its ledgers L1, L4, L2 (lane idv2-wire,
+  // W2; a failing one is a named stop on every rank), then the run's named stop: the
+  // application after the solve is not wired yet.
+  if (!request.preflight_only)
+  {
+    std::string plan_stop;
+    if (Mpi::Root(comm) && route->root)
+    {
+      try
+      {
+        Mpi::Print(comm, "{}", ServingPlanLine(PlanServing(*route).ledger));
+      }
+      catch (const std::exception &e)
+      {
+        plan_stop = std::string("IDENTIFICATION v2 STOP in the serving plan: ") + e.what();
+      }
+    }
+    StopOnRootText(comm, plan_stop);
+  }
+  MFEM_VERIFY(request.preflight_only, kVersion4NotAppliedStop);
   return route;
 }
 
