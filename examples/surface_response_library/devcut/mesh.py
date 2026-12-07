@@ -21,7 +21,7 @@ import time
 import traceback
 
 from . import capwidth, clip, gates, jgap, recipe, records, vzone
-from .join import FRONT_FLAG
+from .join import CAVITY_MARK, FRONT_FLAG
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WINDOW_MESHER = os.path.normpath(os.path.join(HERE, "..", "..", "cpw3d_surface", "window_validation"))
@@ -36,16 +36,28 @@ RESOURCE_TEXT = re.compile(r"out ?of ?memory|bad_alloc|cannot allocate memory|no
                            r"permission denied", re.IGNORECASE)
 JOIN_OWN_ERRORS = ("JoinError(", "Exception(")   # the join's record: repr of its checks' JoinError or Gmsh's Exception
 # P10BC-R181: the one death of the join's child that, twice on the same inputs in two fresh processes, is the geometry's
-# (Gmsh 4.15.2's Netgen optimizer dies on some cavities' zero-volume slivers): then the join's second way (FRONT_FLAG)
+# (Gmsh 4.15.2's Netgen optimizer dies on some cavities' zero-volume slivers); R185: only where both deaths left the cavity
+# mark, and then the model's every join is by the front (FrontDecided)
 JOIN_CRASH_RC = -signal.SIGSEGV
 
 
+class FrontDecided(Exception):
+    """P10BC-R185 (1), ONE WAY A MODEL: the first way's join child of a level died by SIGSEGV twice, both inside the cavity's
+    volume mesh generation (both left the cavity mark): the model's EVERY level is to be joined by the front. Raised by
+    join to devcut.build.build_at_depth, the one place that decides (DECISION: the level's tag and its children's codes)."""
+
+    def __init__(self, tag, rcs, marks):
+        super().__init__("the join of %s died by SIGSEGV in the cavity's mesher twice: every join by the front" % tag)
+        self.decision = {"tag": tag, "first_way_rc": list(rcs), "first_way_cavity_mark": list(marks)}
+
+
 class Worker:
-    def __init__(self, log, region_size_max_um=None):
+    def __init__(self, log, region_size_max_um=None, join_front=False):
         """REGION_SIZE_MAX_UM (P10BC-R100): the cap ladder's rung of the build this worker meshes (um): mesh.attempt and
-        build.level give it to every job (the 15th token, the region's plan size max); None: no 15th token, today's line."""
+        build.level give it to every job (the 15th token, the region's plan size max); None: no 15th token, today's line.
+        JOIN_FRONT (P10BC-R185 (1)): every join of the build this worker meshes is by the front (join's FRONT)."""
         self.log, self.p, self.gmsh = log, None, {}
-        self.region_size_max_um = region_size_max_um
+        self.region_size_max_um, self.join_front = region_size_max_um, join_front
 
     def start(self):
         env = dict(os.environ, **SINGLE_THREAD)
@@ -167,41 +179,51 @@ def mesher_record(w, job, d, tag):
 
 def join_child(d, tag, gmsh, bound, front_first=False):
     """one join child in a FRESH process: python -B -m devcut.join in the package's directory, with the pinned Gmsh the
-    worker reported (its libraries alone on LD_LIBRARY_PATH), single-threaded; FRONT_FIRST: the second way's token."""
+    worker reported (its libraries alone on LD_LIBRARY_PATH), single-threaded; FRONT_FIRST: the second way's token.
+    P10BC-R185 (3): the record, the joined mesh and its manifest of an earlier child (or attempt) of TAG and the cavity
+    mark are removed first: what the parent reads after it is this child's alone."""
+    for f in ("join-%s.json", "thick-%s.msh2", "thick-%s.json", CAVITY_MARK):
+        if os.path.exists(os.path.join(d, f % tag)):
+            os.remove(os.path.join(d, f % tag))
     env = dict(os.environ, LD_LIBRARY_PATH=gmsh["GMSH_LIBPATH"], **SINGLE_THREAD)
     return subprocess.run([sys.executable, "-B", "-m", "devcut.join", gmsh["GMSH_LIB"], d, tag] + bound +
                           ([FRONT_FLAG] if front_first else []), cwd=os.path.dirname(HERE), env=env, capture_output=True,
                           text=True)
 
 
-def join(d, tag, gmsh, z_interval_max_um=None):
+def join(d, tag, gmsh, z_interval_max_um=None, front=False):
     """a two-plane cut: the per-plane thick meshes -> thick-TAG.msh2 (+ .json) by devcut.join in its own process, with the
     pinned Gmsh the worker reported; returns the record (or the JOIN error; the word JOIN-FAULT where the join's process
     failed: P10BC-R165 (2)). The process runs in the package's directory,
     so the model folder D is made absolute first (P10BC-R49: a relative folder failed). Z_INTERVAL_MAX_UM: the wall
     bound the plane meshes were made with (P10BC-R92: the join then splits its wall strips on z_m; None: as before).
-    P10BC-R181, THE SECOND WAY: a child that dies by SIGSEGV is run once more in a fresh process; a second SIGSEGV on the
-    same inputs is the geometry's: the join is then made by the second way (FRONT_FLAG: the cavity by the front from the
-    start), a fresh process. One SIGSEGV then a clean first way: the first way's mesh. Any other end of the repeat, any
-    refusal or death of the second way, every other death: JOIN-FAULT (a join after a SIGSEGV is never a stored JOIN).
-    The record says so: join_way ('first' | 'front-after-signal') and first_way_rc (the first way's return codes)."""
+    P10BC-R181 AS R185 RULES IT: a child that dies by SIGSEGV is run once more in a fresh process (a crash once may be the
+    host); when BOTH deaths were SIGSEGV inside the cavity's volume mesh generation (both left join.CAVITY_MARK), the
+    geometry crashes the cavity's mesher: FrontDecided is raised (ONE WAY A MODEL: the model's every join by the front,
+    decided by devcut.build.build_at_depth). One SIGSEGV then a clean first way: the first way's mesh. Two SIGSEGV of which
+    one left no mark, any other end of the repeat, every other death: JOIN-FAULT (a join after a SIGSEGV is never a
+    stored JOIN). FRONT (R185 (1); the build's Worker.join_front): one fresh child, the cavity by the front from the start
+    (FRONT_FLAG); any end but its join is JOIN-FAULT. The record says so: join_way ('first' | 'front'), first_way_rc and
+    first_way_cavity_mark (each first-way child's return code and whether it left the mark)."""
     d = os.path.abspath(d)
     bound = [] if z_interval_max_um is None else [repr(float(z_interval_max_um))]
-    path, rcs = os.path.join(d, "join-%s.json" % tag), []
-    while len(rcs) < 2 and (not rcs or rcs[-1] == JOIN_CRASH_RC):
+    path, mark, rcs, marks = os.path.join(d, "join-%s.json" % tag), os.path.join(d, CAVITY_MARK % tag), [], []
+    while not front and len(rcs) < 2 and (not rcs or rcs[-1] == JOIN_CRASH_RC):
         r = join_child(d, tag, gmsh, bound)
         rcs.append(r.returncode)
-    way = "first"
-    if rcs == [JOIN_CRASH_RC, JOIN_CRASH_RC]:
-        r, way = join_child(d, tag, gmsh, bound, front_first=True), "front-after-signal"
-    stamp = {"join_way": way, "first_way_rc": rcs}
+        marks.append(r.returncode == JOIN_CRASH_RC and os.path.exists(mark))
+    if marks == [True, True]:
+        raise FrontDecided(tag, rcs, marks)
+    if front:
+        r = join_child(d, tag, gmsh, bound, front_first=True)
+    stamp = {"join_way": "front" if front else "first", "first_way_rc": rcs, "first_way_cavity_mark": marks}
     if r.returncode != 0 or not os.path.exists(path):   # P10BC-R165 (2): the join PROCESS failed: a fault, never JOIN
         return dict({"ok": False, "word": "JOIN-FAULT", "error": ("join process rc %d: " % r.returncode + r.stderr)[-600:],
                      "record": {}}, **stamp)
     with open(path) as f:
         rec = json.load(f)
     err = str(rec.get("error"))
-    if not rec["ok"] and (len(rcs) > 1 or not err.startswith(JOIN_OWN_ERRORS) or RESOURCE_TEXT.search(err)):
+    if not rec["ok"] and (front or len(rcs) > 1 or not err.startswith(JOIN_OWN_ERRORS) or RESOURCE_TEXT.search(err)):
         rec["word"] = "JOIN-FAULT"   # the process's own exception (memory, a file, its code), or a refusal after a SIGSEGV
     rec.update(stamp)
     return rec
@@ -241,7 +263,7 @@ def attempt(w, dev, d, tag, numbers, R, timeout=JOB_TIMEOUT_S, row_law="today", 
     if st == "DONE":     # the mesher's own record (a DONE without it is WORKER-DIED: mesher_record)
         rec["mesh"] = m
         if rec["mesh"]["thick"].get("per_plane") and rec["mesh"]["thick"]["ok"]:
-            rec["join"] = join(d, tag, w.gmsh, kw["z_interval_max_um"])
+            rec["join"] = join(d, tag, w.gmsh, kw["z_interval_max_um"], front=w.join_front)   # R185 (1): the model's way
             rec["mesh"]["thick"]["ok"] = rec["join"]["ok"]
         for side in ("thick", "thin"):
             f = os.path.join(d, "%s-%s.msh2" % (side, tag))

@@ -40,6 +40,9 @@ VACUUM = 2
 # below), by the advancing front (Algorithm3D 4: it meshes from the boundary inward), once; the join's checks after either
 DELAUNAY, FRONT, DELAUNAY_REFUSAL = 1, 4, "Could not recover boundary mesh"
 FRONT_FLAG = "--cavity-front"   # P10BC-R181: the token of the join's second way (the cavity by the front from the start)
+# P10BC-R185 (2): THE CAVITY MARK, a file in the model's folder that exists only while the cavity's volume mesh is generated:
+# devcut.mesh.join takes the front only when both SIGSEGV deaths of the first way left it (the cavity's mesher crashed)
+CAVITY_MARK = "join-%s.cavity-mark"
 FIXED = {"substrate": (3, 1), "vacuum": (3, 2), "exterior_boundary": (2, 3), "ground_air": (2, 4),
          "ground_substrate": (2, 5), "substrate_air": (2, 6), "substrate_backside": (2, 9), "exterior_ends": (2, 11460)}
 
@@ -324,9 +327,11 @@ def closed_check(S, what):
         raise JoinError("%s is not consistently oriented" % what)
 
 
-def mesh_cavity(gmsh, X2, S, ids, algorithm):
+def mesh_cavity(gmsh, X2, S, ids, algorithm, mark=None):
     """the cavity's 3D mesh by Gmsh's ALGORITHM on its closed boundary S (one discrete surface, its volume); returns the
-    nodes' tags and coordinates and the volume's tetrahedra (the Gmsh calls of the join's first form, in their order)."""
+    nodes' tags and coordinates and the volume's tetrahedra (the Gmsh calls of the join's first form, in their order).
+    MARK (P10BC-R185 (2)): the path of the cavity mark, written just before generate(3) and removed right after it (also
+    when it raises): a process that dies inside the generation leaves it."""
     gmsh.model.add("cavity")
     e = gmsh.model.addDiscreteEntity(2)
     gmsh.model.mesh.addNodes(2, e, (ids + 1).tolist(), X2[ids].ravel().tolist())
@@ -336,22 +341,29 @@ def mesh_cavity(gmsh, X2, S, ids, algorithm):
     for k, val in (("Mesh.Algorithm3D", algorithm), ("Mesh.Optimize", 1), ("Mesh.OptimizeNetgen", 1), ("Mesh.Renumber", 0),
                    ("Mesh.MeshSizeMax", 30.0)):
         gmsh.option.setNumber(k, val)
-    gmsh.model.mesh.generate(3)
+    if mark:
+        open(mark, "w").close()
+    try:
+        gmsh.model.mesh.generate(3)
+    finally:
+        if mark and os.path.exists(mark):
+            os.remove(mark)
     nt, nc, _ = gmsh.model.mesh.getNodes()
     _, _, en = gmsh.model.mesh.getElements(3, v)
     return nt, nc, en
 
 
-def cavity_by_rule(gmsh, X2, S, ids, rec, front_first=False):
+def cavity_by_rule(gmsh, X2, S, ids, rec, front_first=False, mark=None):
     """P10BC-R51: the cavity by Delaunay; where Delaunay refuses its boundary recovery (Gmsh's words DELAUNAY_REFUSAL),
     by the advancing front, once, named in REC (join_method, delaunay_refusal); any other error, or a refusal of the
-    front too, propagates (the JOIN error). FRONT_FIRST (P10BC-R181): the join's second way, run by devcut.mesh.join only
-    after the first way's process died by SIGSEGV twice: the cavity by the front from the start (join_method front)."""
+    front too, propagates (the JOIN error). FRONT_FIRST (P10BC-R181, R185 (1)): the model's every join by the front, as
+    devcut.mesh.join runs it once a level's first way died by SIGSEGV in the cavity's mesher twice: the cavity by the
+    front from the start (join_method front). MARK: the cavity mark of each generation (mesh_cavity)."""
     if front_first:
         rec.update(join_method="front")
-        return mesh_cavity(gmsh, X2, S, ids, FRONT)
+        return mesh_cavity(gmsh, X2, S, ids, FRONT, mark)
     try:
-        return mesh_cavity(gmsh, X2, S, ids, DELAUNAY)
+        return mesh_cavity(gmsh, X2, S, ids, DELAUNAY, mark)
     except Exception as ex:
         if DELAUNAY_REFUSAL not in str(ex):
             raise
@@ -360,7 +372,7 @@ def cavity_by_rule(gmsh, X2, S, ids, rec, front_first=False):
         gmsh.finalize()
         gmsh.initialize()
         gmsh.option.setNumber("General.Verbosity", 1)
-        return mesh_cavity(gmsh, X2, S, ids, FRONT)
+        return mesh_cavity(gmsh, X2, S, ids, FRONT, mark)
 
 
 def checked_cavity(nt, nc, en, X2, S, ids):
@@ -386,10 +398,11 @@ def checked_cavity(nt, nc, en, X2, S, ids):
     return X3, CT
 
 
-def join(lower, upper, pset, out, aliases=(None, None), wall_z_interval_max_um=None, front_first=False):
+def join(lower, upper, pset, out, aliases=(None, None), wall_z_interval_max_um=None, front_first=False, mark=None):
     """WALL_Z_INTERVAL_MAX_UM (P10BC-R92): given when the plane meshes were made under the wall bound: the cavity's wall
     strips by half_strip (none longer along z than the two intervals at z_m); None: by strip, as before (byte for byte).
-    FRONT_FIRST (P10BC-R181): the cavity by the advancing front from the start (cavity_by_rule)."""
+    FRONT_FIRST (P10BC-R181): the cavity by the advancing front from the start (cavity_by_rule). MARK (P10BC-R185 (2)):
+    the cavity mark's path (mesh_cavity)."""
     import gmsh  # the pinned Gmsh's Python module (main puts its directory first on sys.path)
     rec = {"lower": lower, "upper": upper, "ground_aliases": list(aliases)}
     mA, mB = msh2.read(lower), msh2.read(upper)
@@ -446,7 +459,7 @@ def join(lower, upper, pset, out, aliases=(None, None), wall_z_interval_max_um=N
         closed_check(S, "the cavity's boundary")
         X2 = np.concatenate([X, np.array(new_xyz).reshape(-1, 3)])
         ids = np.unique(S)
-        nt, nc, en = cavity_by_rule(gmsh, X2, S, ids, rec, front_first)
+        nt, nc, en = cavity_by_rule(gmsh, X2, S, ids, rec, front_first, mark)
     finally:
         gmsh.finalize()
     X3, CT = checked_cavity(nt, nc, en, X2, S, ids)
@@ -503,7 +516,8 @@ def write_manifest(out, lower, upper, rec, names):
 def main(gmsh_lib, d, tag, wall_z_interval_max_um=None, front_first=False):
     """the builders' batch.join: the per-plane meshes of attempt TAG -> DIR/thick-TAG.msh2 + .json; the record (or the
     JOIN error, never hidden) -> DIR/join-TAG.json. WALL_Z_INTERVAL_MAX_UM: the wall bound the planes were meshed with.
-    FRONT_FIRST (the token FRONT_FLAG; P10BC-R181): the join's second way (the cavity by the front from the start)."""
+    FRONT_FIRST (the token FRONT_FLAG; P10BC-R181): the join's second way (the cavity by the front from the start).
+    DIR/CAVITY_MARK (P10BC-R185 (2)) exists only while the cavity's volume mesh is generated."""
     sys.path.insert(0, gmsh_lib)
     t0 = time.time()
     lo, up = [os.path.join(d, "thick-%s-plane-%s.msh2" % (tag, p)) for p in ("L1", "L2")]
@@ -516,7 +530,8 @@ def main(gmsh_lib, d, tag, wall_z_interval_max_um=None, front_first=False):
             with open(os.path.join(d, "pset-plane-%s.json" % p)) as f:
                 aliases.append(json.load(f).get("PlaneGroundAlias"))
         rec, names = join(lo, up, pset, out, aliases=tuple(aliases), wall_z_interval_max_um=None if
-                          wall_z_interval_max_um is None else float(wall_z_interval_max_um), front_first=front_first)
+                          wall_z_interval_max_um is None else float(wall_z_interval_max_um), front_first=front_first,
+                          mark=os.path.join(d, CAVITY_MARK % tag))
         write_manifest(out, lo, up, rec, names)
         ok, err = True, None
     except Exception as e:  # JoinError or anything else: a failure of class JOIN, never hidden

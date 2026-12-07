@@ -166,7 +166,7 @@ def recheck(mdir, keep=False):
         s = w.job(d, tag, tuple(r), mesh.JOB_TIMEOUT_S, gap_stations=b11, **kw)
         m = json.load(open(os.path.join(d, "mesh-%s.json" % tag))) if s == "DONE" else {}
         if m.get("thick", {}).get("per_plane") and m["thick"].get("ok"):
-            mesh.join(d, tag, w.gmsh, kw.get("z_interval_max_um"))   # P10BC-R92: the join as the step's bound made it
+            mesh.join(d, tag, w.gmsh, kw.get("z_interval_max_um"), front="front_decided_by" in b)   # R92; R185 (1)
         if tag in clipped and s == "DONE":
             clip.apply(cdev, d, tag)
         if tag in levels and os.path.exists(os.path.join(d, "thin-%s.msh2" % tag)):

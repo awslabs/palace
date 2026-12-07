@@ -58,11 +58,16 @@ configuration. This directory holds the Python package `devcut/`:
     cavity is meshed by Delaunay with Gmsh's and Netgen's optimizers; on a few geometries (both
     planes' metal outlines identical in plan, a bump clipped by the cut's box) Gmsh 4.15.2's
     Netgen optimizer dies by SIGSEGV on zero-volume slivers of exactly coplanar nodes. The join's
-    child then runs once more in a fresh process; a second SIGSEGV is the geometry's, and the join
-    is made by its second way, the cavity by the advancing front from the start (`join_way`
-    'front-after-signal' and `first_way_rc` in the join's record, `joined_after_signal` in
-    build.json; P10BC-R181). Every other death, and any refusal after a SIGSEGV, is JOIN-FAULT.
-    A later Gmsh that meshes those cavities never reaches the second way.
+    child then runs once more in a fresh process. The child marks the cavity's volume mesh
+    generation (`join-TAG.cavity-mark`, written just before it and removed right after); when
+    both deaths by SIGSEGV left the mark, the geometry crashes the cavity's mesher and the model
+    has ONE join way, the advancing front: `build.py` clears the window and builds the model
+    again, every level, retry, check level and gap check leg joined by the front from the start
+    (`join_way` 'front' in each join's record; `front_decided_by`, `joined_by_front` and
+    `joined_after_signal` in build.json; P10BC-R181, R185). Two SIGSEGV of which one left no
+    mark, every other death, and any refusal after a SIGSEGV or by the front, is JOIN-FAULT;
+    before each child the record and joined mesh of an earlier child are removed. A later Gmsh
+    that meshes those cavities never reaches the front.
   - `gates.py`, `conductors.py`: the gates G1-G8 (G7 at 1.12 R; the 0.5-R figure printed only;
     G6 probes at 0.9 and 1.1 of the film and of the over-etch depth, and G2 / G3 read the walls'
     height against the profile within 1e-6 um, so a film or trench off the profile fails).
@@ -192,11 +197,17 @@ configuration. This directory holds the Python package `devcut/`:
     `ksp_type_3d`). Sections keep their CG block.
   - `build_library.py` (P10b-2): THE COMMAND, one step a call (below).
 
-THE JULIA ENVIRONMENT (once, in a fresh clone, before any build or test that meshes): the window
-mesher's `Project.toml` pins Gmsh exactly (`[compat]` gmsh_jll, Gmsh, OCCT_jll, JSON; its
-Manifest.toml is not tracked), so the environment is resolved from it:
+THE JULIA ENVIRONMENT (once, in a fresh clone or extract, before any build or test that meshes):
+the window mesher's `Project.toml` pins Gmsh exactly (`[compat]` gmsh_jll, Gmsh, OCCT_jll,
+JSON), and the library roll builds with ONE Manifest of it: copy that pinned Manifest in at
+the git-ignored path `examples/cpw3d_surface/window_validation/Manifest.toml` (sha256
+`889d19f9303d687740c8ae093f5e3b18da18910ed7c403470080406d1b4341b1`, the one the library roll's
+`BUILD.json` `source.manifest` names and checks), check its sha256, then install exactly it:
 
     julia --project=examples/cpw3d_surface/window_validation -e 'using Pkg; Pkg.instantiate()'
+
+Without the Manifest, `Pkg.instantiate()` resolves a new one (other versions of the unpinned
+packages): never build library entries from such an environment.
 
 BUILDING A LIBRARY ENTRY: THE COMMAND (from `examples/surface_response_library`, the Julia
 environment instantiated, `julia` on the path, the lock file's Python with numpy, scipy, shapely).

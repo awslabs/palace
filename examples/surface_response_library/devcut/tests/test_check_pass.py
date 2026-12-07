@@ -86,6 +86,18 @@ class Walk(unittest.TestCase):
         self.assertEqual([(m["check"], m["check_forced"], (m.get("check_pass") or {}).get("word")) for m in ms],
                          [(True, True, "HELD"), (False, False, None), (True, True, "NO-REPLACEMENT")])
 
+    def test_the_replacement_is_of_the_forced_models_kind_never_a_fitting_model_of_another_kind_ranked_before(self):
+        """the check's MINOR-3 (its mutation O3): rank 2, of the other kind, fits and ranks before rank 3, of the forced
+        model's kind: rank 3 replaces rank 0; rank 2 is never read and stays as the draw left it."""
+        ms = models(["c", "w", "w", "c"])
+        fit = {0: ({"thick-order5": "SIZE"}, None), 1: ({}, None), 2: ({}, None), 3: ({}, None)}
+        seen = []
+        samples.pass_forced(ms, lambda m: seen.append(m["rank"]) or fit[m["rank"]])
+        self.assertEqual(seen, [0, 3, 1])
+        self.assertEqual([(m["rank"], m["kind"]) for m in ms if m["check_forced"]], [(1, "w"), (3, "c")])
+        self.assertEqual((ms[0]["check_pass"]["to"], ms[3]["check_pass"]["word"], "check_pass" in ms[2], ms[2]["check"]),
+                         (3, "REPLACES", False, False))
+
 
 class File(unittest.TestCase):
     def make(self, unfit):
