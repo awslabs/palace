@@ -2404,6 +2404,15 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### Performance Improvements
 
+  - THE BATCHED INTERFACE EVALUATION of the interface response matrices (ruling AC-R2 Q4;
+    always on): the N coefficients of the pass share, at each sample, the neighbour
+    transformations and the normal made by the first one
+    (`InterfaceDielectricCoefficient::SetGeometrySource`; any other coefficient makes its
+    own), and each field's dofs on an element are gathered and transformed once for the
+    element's samples (`ElementVectorShapeCache`). Every amplitude is formed by the same
+    operations in the same order from the same inputs: the tables are equal bit for bit to
+    the former build's; the unit tests compare both forms by memcmp on a mesh of the tree.
+
   - THE BATCHED INTERFACE GRAM after the source loop (the interface response matrices of
     the N sources; lane leg-speed, ruling LP-R7): the vector shapes of an element at a
     sample are computed once for the N sources' fields (a cache shared by their N
