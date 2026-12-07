@@ -31,6 +31,10 @@ namespace palace
 class IoData;
 class MaterialOperator;
 class SurfacePostOperator;
+namespace config
+{
+struct BoundaryData;
+}  // namespace config
 }  // namespace palace
 
 namespace palace::identv2
@@ -70,11 +74,22 @@ struct MaxwellRunInputs
 {
   SolvedRun run;
   MaxwellFeet feet;
+  std::vector<Point3> port_points;  // PortFacePointsOf(PortFaceAttributesOf)
 };
 MaxwellRunInputs MaxwellRunInputsOf(const IoData &iodata, const ResponseCorrection &request,
                                     const MaterialOperator &mat_op,
                                     const SurfacePostOperator &surf, mfem::ParMesh &mesh,
                                     std::span<const MaxwellSolvedField> fields);
+
+// THE FACES OF PORT-IN-CELL (QM9 (A); contract 5): the boundary attributes of the lumped
+// ports (every element's), the wave ports, the Floquet ports, the absorbing (Farfield)
+// faces and the impedance faces with Rs or Cs (an Ls-only sheet is metal), sorted, once.
+std::vector<int> PortFaceAttributesOf(const config::BoundaryData &boundaries);
+
+// Their points on this rank: per local boundary element of `mesh` with one of `attributes`
+// (sorted), its vertices and its centroid (the vertices' mean), in mesh units.
+std::vector<Point3> PortFacePointsOf(const mfem::ParMesh &mesh,
+                                     std::span<const int> attributes);
 
 // ONE FIELD'S RAW ENERGIES AS PALACE MEASURED THEM (Palace's units; after its
 // MeasureAndPrintAll), kept for the serving after the field loop: `energies` in the
@@ -97,7 +112,8 @@ struct MaxwellFieldRaw
 // (MaxwellRunInputsOf), ServeMaxwellSolvedRun on a walk of `mesh`; on the root per field
 // the lines (its totals and owners read DRIVE, its ledgers', its rows', per Type its
 // coverage line, THE READING: the sections' A_max, the scale and its count (WM-R6), the 3D
-// pass's A_max), once the feet that are no anchor and the words; the rows
+// pass's A_max, PORT-IN-CELL (QM9; palace.json's PortInCell a field, PortFacePoints once)),
+// once the feet that are no anchor and the words; the rows
 // (V2ParticipationRows, each with the field's frequency and excitation) and palace.json's
 // block. `raw`: one a field in `fields`' order (std::logic_error otherwise). Collective;
 // the results on the root (empty elsewhere).
@@ -121,8 +137,9 @@ MaxwellPartsInVolts(const ComplexVector &E, mfem::ParFiniteElementSpace &nd, dou
 
 // THE RUN'S SERVED RESULT OVER ITS BATCHES (QM5 (A): an eigenmode run's modes one batch, a
 // driven run's fields one batch each), kept on the root for the run's end: palace.json's
-// block (every batch's Fields in the run's order; the words, the bar and the feet's counts
-// (the walls': every batch's) once; the records summed) and the per-owner file's records
+// block (every batch's Fields in the run's order; the words, the bar, the feet's counts and
+// the port-face points (the walls' and faces': every batch's) once; the records summed) and
+// the per-owner file's records
 // (each batch's whole fields numbered on in the run's order) and sources
 // (WriteServedOwnersTable's). AddMaxwellBatch, on the root only: `raw` the batch's, one a
 // whole field of `served` (std::logic_error otherwise).

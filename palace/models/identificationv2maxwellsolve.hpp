@@ -4,8 +4,11 @@
 #ifndef PALACE_MODELS_IDENTIFICATION_V2_MAXWELL_SOLVE_HPP
 #define PALACE_MODELS_IDENTIFICATION_V2_MAXWELL_SOLVE_HPP
 
+#include <cstdint>
+#include <functional>
 #include <span>
 #include <vector>
+#include <mpi.h>
 #include "models/identificationv2maxwellsections.hpp"
 #include "models/identificationv2servingsolve.hpp"
 
@@ -48,13 +51,17 @@ struct MaxwellSolvedField
 // identities, boundary wedges and MA numbers); per field on every rank the sections' scale
 // (WM-R6: the final scale and the count of 3D owners read CONDUCTORS within the bar of it)
 // and the 3D pass's A_max; the feet that are no anchor over the run (WM-R5, counts over
-// ranks formed in double).
+// ranks formed in double). port_in_cell (QM9 (A), information): per field the served
+// records whose cell holds a point of `port_points` (PortInCellCounts); port_points their
+// number over ranks.
 struct MaxwellServedSolve
 {
   ServedSolve solve;
   std::vector<MaxwellSectionScale> scales;
   std::vector<double> amax;
   double feet_off_metal = 0.0, feet_beyond_thickness = 0.0;
+  std::vector<double> port_in_cell;
+  double port_points = 0.0;
 };
 
 // THE RUN'S SERVING AFTER THE SOLVE OF A MAXWELL RUN (MX5a): the plan on the root
@@ -69,13 +76,26 @@ struct MaxwellServedSolve
 // RawByType, V2TotalsOf, CheckServingLedgers, V2RowsOf; the device pieces once
 // (DevicePiecesOf), per whole field DeviceCellsAt and DeviceCellEnergies
 // (MaxwellCellIntegrand on the field's Nedelec space, to_joule joule / volt^2), then
-// ConsistentTotalOf with E_raw = raw_total times joule; MA's numbers (MaServedOf). Every
+// ConsistentTotalOf with E_raw = raw_total times joule; MA's numbers (MaServedOf); per
+// whole field PORT-IN-CELL of the rank's `port_points` (mesh units): the point's class
+// (OwnerOfPoint's owner, SampleLabelOf, the classifier) naming a served record. Every
 // field has both parts on one Nedelec space (else std::invalid_argument). A defect on any
 // rank is told on every rank. Collective.
 MaxwellServedSolve ServeMaxwellSolvedRun(mfem::ParMesh &mesh, const ServingRoute &route,
                                          std::span<const MaxwellSolvedField> fields,
                                          const SolvedRun &run, WalkMesh &walk,
-                                         const MaxwellFeet &feet);
+                                         const MaxwellFeet &feet,
+                                         std::span<const Point3> port_points = {});
+
+// PORT-IN-CELL (QM9 (A); contract 3 table, 5; information, no action): per field F <
+// `fields` the number of distinct records k < `records` that served_at(p, F) names for a
+// point p < `points` of the rank's (-1: none; a served record whose cell holds the point)
+// on any rank, formed in double (the flags' exact max over ranks, summed); every field 0
+// where no rank has a point. A record outside [0, records) or a throw of served_at on any
+// rank is told on every rank (std::runtime_error, the same text). Collective.
+std::vector<double>
+PortInCellCounts(MPI_Comm comm, std::size_t points, std::size_t fields, std::size_t records,
+                 const std::function<std::int64_t(std::size_t, std::size_t)> &served_at);
 
 }  // namespace palace::identv2
 

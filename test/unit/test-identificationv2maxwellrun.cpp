@@ -32,6 +32,7 @@
 
 using namespace palace;
 using namespace palace::identv2;
+using Catch::Matchers::WithinAbs;
 using Catch::Matchers::WithinRel;
 
 // THE MAXWELL RUN'S INPUTS (MX5b): on the unit cube's top face (PEC, an MA entry), two
@@ -157,4 +158,85 @@ TEST_CASE("IdentificationV2 Maxwell run THE INPUTS: the density of each part in 
     CHECK_THROWS_AS(run.density(0, 0, be, x), std::logic_error);  // part 2 holds its slot
   }
   CHECK_THROWS_AS(run.density_part(4), std::runtime_error);
+}
+
+TEST_CASE(
+    "IdentificationV2 Maxwell run MXT-12 PORT-IN-CELL: the faces of the ports and the "
+    "absorbing and lossy faces (an Ls sheet is metal), their points on each rank, "
+    "per field the distinct served records over ranks; a bad record stops every rank",
+    "[identificationv2][Serial][Parallel]")
+{
+  MPI_Comm comm = MPI_COMM_WORLD;
+  const int rank = Mpi::Rank(comm), size = Mpi::Size(comm);
+  SECTION("the attributes")
+  {
+    config::BoundaryData b;
+    b.farfield.attributes = {7};
+    config::internal::ElementData e1, e2;
+    e1.attributes = {3};
+    e2.attributes = {4, 3};
+    b.lumpedport[1].elements = {e1, e2};
+    b.waveport[2].attributes = {9};
+    b.floquetport[3].attributes = {14};
+    b.impedance.resize(3);
+    b.impedance[0].Rs = 50.0, b.impedance[0].attributes = {11};
+    b.impedance[1].Cs = 1.0e-15, b.impedance[1].attributes = {12};
+    b.impedance[2].Ls = 4.5e-14, b.impedance[2].attributes = {13};  // an Ls sheet: metal
+    CHECK(PortFaceAttributesOf(b) == std::vector<int>{3, 4, 7, 9, 11, 12, 14});
+    CHECK(PortFaceAttributesOf(config::BoundaryData{}).empty());
+  }
+  SECTION("the points")
+  {
+    // The unit box of 2 x 2 x 1 cubes in tetrahedra: the bottom (attribute 1) 8 triangles,
+    // the face y = 0 (attribute 2) 4: each its 3 vertices and its centroid.
+    auto serial = mfem::Mesh::MakeCartesian3D(2, 2, 1, mfem::Element::TETRAHEDRON);
+    mfem::ParMesh mesh(comm, serial);
+    const std::vector<int> attributes = {1, 2};
+    const std::vector<Point3> points = PortFacePointsOf(mesh, attributes);
+    double count = static_cast<double>(points.size());
+    Mpi::GlobalSum(1, &count, comm);
+    CHECK(count == 48.0);
+    REQUIRE(points.size() % 4 == 0);
+    for (std::size_t i = 0; i < points.size(); i += 4)
+    {
+      for (int d = 0; d < 3; d++)
+      {
+        const double c = (points[i][d] + points[i + 1][d] + points[i + 2][d]) / 3.0;
+        CHECK_THAT(points[i + 3][d], WithinAbs(c, 1.0e-15));
+      }
+      const bool bottom = points[i][2] == 0.0 && points[i + 1][2] == 0.0;
+      const bool side = points[i][1] == 0.0 && points[i + 1][1] == 0.0;
+      CHECK((bottom || side));
+    }
+    CHECK(PortFacePointsOf(mesh, std::vector<int>{}).empty());
+  }
+  SECTION("the counts")
+  {
+    // Field 0: records 0 and 1 on every rank (several points each); field 1: none;
+    // field 2: record 4 at rank 0's first point alone. Ranks above 0 hold 3 points, rank 0
+    // 4: the distinct served records over ranks, whatever the ranks.
+    const std::size_t points = (rank == 0) ? 4 : 3;
+    const auto at = [rank](std::size_t p, std::size_t F) -> std::int64_t
+    {
+      if (F == 0)
+      {
+        return static_cast<std::int64_t>((static_cast<std::size_t>(rank) + p) % 2);
+      }
+      return (F == 2 && rank == 0 && p == 0) ? 4 : -1;
+    };
+    CHECK(PortInCellCounts(comm, points, 3, 5, at) == std::vector<double>{2.0, 0.0, 1.0});
+    // One rank's points alone (the others none): the same flags over ranks.
+    const std::size_t only = (rank == size - 1) ? 4 : 0;
+    const auto last = [](std::size_t p, std::size_t F) -> std::int64_t
+    { return F == 1 ? static_cast<std::int64_t>(p % 3) : -1; };
+    CHECK(PortInCellCounts(comm, only, 2, 5, last) == std::vector<double>{0.0, 3.0});
+    // No point on any rank: every field 0, served_at never called.
+    const auto never = [](std::size_t, std::size_t) -> std::int64_t
+    { throw std::logic_error("called"); };
+    CHECK(PortInCellCounts(comm, 0, 2, 5, never) == std::vector<double>{0.0, 0.0});
+    // A record outside the records on the last rank: every rank stops.
+    const auto bad = [rank, size](std::size_t, std::size_t) -> std::int64_t
+    { return rank == size - 1 ? 5 : 0; };
+    CHECK_THROWS_AS(PortInCellCounts(comm, 1, 1, 5, bad), std::runtime_error);
+  }
 }

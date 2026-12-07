@@ -833,7 +833,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     lines name the totals, the ledgers, the coverage, the sections' scale and the feet, and
     palace.json holds `SurfaceResponse.V2Serving`. Such a run asking for a self-consistent
     or fixed-flux correction stops by name. Runs without the switch, and electrostatic runs,
-    are unchanged.
+    are unchanged. Each field's reading line and its `V2Serving` entry count the served
+    owners whose near-edge cell holds a point of a lumped, wave or Floquet port, an absorbing
+    face or an impedance face with Rs or Cs (`PORT-IN-CELL`, information: those owners stay
+    served).
   - IDENTIFICATION v2, THE WIRING, the stored models' energies (lane idv2-wire, W3a;
     `identificationv2servingenergies.hpp`): on a rank's block of served owners, each
     owner's first candidate in rank whose archive passes is taken, its frame checked against

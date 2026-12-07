@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <optional>
 #include <stdexcept>
@@ -16,6 +17,7 @@
 #include <mfem.hpp>
 #include "models/identificationv2maxwellserving.hpp"
 #include "models/identificationv2maxwelltotals.hpp"
+#include "models/identificationv2ownercells.hpp"
 #include "models/identificationv2servingdevice.hpp"
 #include "models/identificationv2wiring.hpp"
 #include "utils/communication.hpp"
@@ -89,7 +91,8 @@ std::pair<double, double> FeetCounts(const MaxwellServingState &state, MPI_Comm 
 MaxwellServedSolve ServeMaxwellSolvedRun(mfem::ParMesh &mesh, const ServingRoute &route,
                                          std::span<const MaxwellSolvedField> fields,
                                          const SolvedRun &run, WalkMesh &walk,
-                                         const MaxwellFeet &feet)
+                                         const MaxwellFeet &feet,
+                                         std::span<const Point3> port_points)
 {
   MPI_Comm comm = mesh.GetComm();
   const bool root = Mpi::Root(comm);
@@ -231,6 +234,32 @@ MaxwellServedSolve ServeMaxwellSolvedRun(mfem::ParMesh &mesh, const ServingRoute
       out.solve.parts[F].boundary_wedges = at.boundary_wedges;
     }
   }
+  // PORT-IN-CELL: a port face's point keyed once (P4's rule at a point), classed a field.
+  std::vector<SampleKey> port_keys;
+  try
+  {
+    const owners::SegmentGrid grid(cells.geometry.g.segments, cells.geometry.g.R);
+    for (const Point3 &x : port_points)
+    {
+      const owners::PointOwner po = owners::OwnerOfPoint(cells.geometry.g, grid, x);
+      port_keys.push_back(classify.Key(owners::SampleLabelOf(cells.geometry, po.owner), x));
+    }
+  }
+  catch (const std::exception &e)
+  {
+    local_error = std::string("the port faces' keys: ") + e.what();
+  }
+  StopOnAnyRank(comm, local_error);
+  out.port_in_cell = PortInCellCounts(
+      comm, port_keys.size(), n, record_served.size(),
+      [&](std::size_t p, std::size_t F) -> std::int64_t
+      {
+        const std::int32_t k = classify.Class(port_keys[p], F);
+        return (k >= 0 && record_served.at(static_cast<std::size_t>(k)) != 0) ? k : -1;
+      });
+  double port_count = static_cast<double>(port_points.size());
+  Mpi::GlobalSum(1, &port_count, comm);
+  out.port_points = port_count;
   // E_cons (E_raw = the field's time-averaged electric energy) and MA's numbers.
   try
   {
@@ -251,6 +280,54 @@ MaxwellServedSolve ServeMaxwellSolvedRun(mfem::ParMesh &mesh, const ServingRoute
   StopOnAnyRank(comm, local_error);
   out.solve.records = std::move(whole.records);
   return out;
+}
+
+std::vector<double>
+PortInCellCounts(MPI_Comm comm, std::size_t points, std::size_t fields, std::size_t records,
+                 const std::function<std::int64_t(std::size_t, std::size_t)> &served_at)
+{
+  double any = static_cast<double>(points);
+  Mpi::GlobalSum(1, &any, comm);
+  std::vector<double> counts(fields, 0.0);
+  if (any == 0.0 || records == 0)
+  {
+    return counts;
+  }
+  std::vector<double> flag(fields * records, 0.0);  // field-major: F * records + k
+  std::string local_error;
+  try
+  {
+    for (std::size_t p = 0; p < points; p++)
+    {
+      for (std::size_t F = 0; F < fields; F++)
+      {
+        const std::int64_t k = served_at(p, F);
+        if (k < -1 || k >= static_cast<std::int64_t>(records))
+        {
+          throw std::logic_error(
+              fmt::format("record {} of {} at point {}, field {}", k, records, p, F));
+        }
+        if (k >= 0)
+        {
+          flag[F * records + static_cast<std::size_t>(k)] = 1.0;
+        }
+      }
+    }
+  }
+  catch (const std::exception &e)
+  {
+    local_error = std::string("PORT-IN-CELL: ") + e.what();
+  }
+  StopOnAnyRank(comm, local_error);
+  Mpi::GlobalMaxLarge(flag, comm);
+  for (std::size_t F = 0; F < fields; F++)
+  {
+    for (std::size_t k = 0; k < records; k++)
+    {
+      counts[F] += flag[F * records + k];
+    }
+  }
+  return counts;
 }
 
 }  // namespace palace::identv2

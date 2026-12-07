@@ -3,6 +3,7 @@
 
 #include "models/identificationv2maxwellrun.hpp"
 
+#include <algorithm>
 #include <array>
 #include <limits>
 #include <memory>
@@ -208,7 +209,63 @@ MaxwellRunInputs MaxwellRunInputsOf(const IoData &iodata, const ResponseCorrecti
   feet.delta_out = run.settings.models.walk.delta_out;
   feet.length_scale = run.settings.models.length_scale;
   feet.metal_thickness = (*process.profile)[0];
+  inputs.port_points = PortFacePointsOf(mesh, PortFaceAttributesOf(iodata.boundaries));
   return inputs;
+}
+
+std::vector<int> PortFaceAttributesOf(const config::BoundaryData &boundaries)
+{
+  std::set<int> out(boundaries.farfield.attributes.begin(),
+                    boundaries.farfield.attributes.end());
+  for (const auto &[index, port] : boundaries.lumpedport)
+  {
+    for (const auto &element : port.elements)
+    {
+      out.insert(element.attributes.begin(), element.attributes.end());
+    }
+  }
+  for (const auto &[index, port] : boundaries.waveport)
+  {
+    out.insert(port.attributes.begin(), port.attributes.end());
+  }
+  for (const auto &[index, port] : boundaries.floquetport)
+  {
+    out.insert(port.attributes.begin(), port.attributes.end());
+  }
+  for (const auto &z : boundaries.impedance)
+  {
+    if (z.Rs != 0.0 || z.Cs != 0.0)
+    {
+      out.insert(z.attributes.begin(), z.attributes.end());
+    }
+  }
+  return {out.begin(), out.end()};
+}
+
+std::vector<Point3> PortFacePointsOf(const mfem::ParMesh &mesh,
+                                     std::span<const int> attributes)
+{
+  std::vector<Point3> out;
+  mfem::Array<int> vertices;
+  for (int be = 0; be < mesh.GetNBE(); be++)
+  {
+    if (!std::binary_search(attributes.begin(), attributes.end(), mesh.GetBdrAttribute(be)))
+    {
+      continue;
+    }
+    mesh.GetBdrElementVertices(be, vertices);
+    Point3 centroid = {0.0, 0.0, 0.0};
+    for (const int v : vertices)
+    {
+      const Point3 &x = out.emplace_back(WalkVertex(mesh, v));
+      for (int d = 0; d < 3; d++)
+      {
+        centroid[d] += x[d] / vertices.Size();
+      }
+    }
+    out.push_back(centroid);
+  }
+  return out;
 }
 
 MaxwellServing ServeMaxwellRun(
@@ -245,7 +302,8 @@ MaxwellServing ServeMaxwellRun(
   }
   WalkMesh walk(mesh);
   MaxwellServing out;
-  out.solve = ServeMaxwellSolvedRun(mesh, route, solved, inputs.run, walk, inputs.feet);
+  out.solve = ServeMaxwellSolvedRun(mesh, route, solved, inputs.run, walk, inputs.feet,
+                                    inputs.port_points);
   MPI_Comm comm = mesh.GetComm();
   if (!Mpi::Root(comm))
   {
@@ -298,8 +356,10 @@ MaxwellServing ServeMaxwellRun(
         comm,
         "Identification v2 Maxwell reading, field {}: the sections' A_max {:.6e} V, "
         "the scale {:.6e} V ({:.0f} 3D owners read CONDUCTORS within the bar of it), "
-        "the 3D pass's A_max {:.6e} V\n",
-        F, scale.sections, scale.scale, scale.stricter, out.solve.amax.at(F));
+        "the 3D pass's A_max {:.6e} V; PORT-IN-CELL {:.0f} served owners (a port or "
+        "absorbing face in the cell, of {:.0f} port-face points; information)\n",
+        F, scale.sections, scale.scale, scale.stricter, out.solve.amax.at(F),
+        out.solve.port_in_cell.at(F), out.solve.port_points);
     for (auto &row : V2ParticipationRows(raw[F].energies, types, regions,
                                          inputs.run.entries, part, bars))
     {
@@ -310,6 +370,7 @@ MaxwellServing ServeMaxwellRun(
     out.metadata["Fields"].push_back(FieldMetadata(raw[F], part,
                                                    static_cast<std::int64_t>(drive.size()),
                                                    scale, out.solve.amax.at(F)));
+    out.metadata["Fields"].back()["PortInCell"] = out.solve.port_in_cell.at(F);
   }
   Mpi::Print(
       comm,
@@ -322,6 +383,7 @@ MaxwellServing ServeMaxwellRun(
   out.metadata["MaLibraryConvergenceBar"] = kMaLibraryConvergenceBar;
   out.metadata["FeetOffMetal"] = out.solve.feet_off_metal;
   out.metadata["FeetBeyondThickness"] = out.solve.feet_beyond_thickness;
+  out.metadata["PortFacePoints"] = out.solve.port_points;
   return out;
 }
 
@@ -370,6 +432,7 @@ void AddMaxwellBatch(MaxwellRunRecord &record, const MaxwellServing &served,
   // The feet are the walls' (geometry alone): every batch reads the same counts.
   m["FeetOffMetal"] = served.solve.feet_off_metal;
   m["FeetBeyondThickness"] = served.solve.feet_beyond_thickness;
+  m["PortFacePoints"] = served.solve.port_points;
 }
 
 void ServeMaxwellBatch(const IoData &iodata, const ResponseCorrection &request,
