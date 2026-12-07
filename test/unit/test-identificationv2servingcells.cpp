@@ -894,6 +894,7 @@ ServedRecord CellRecord(std::int32_t f, bool served, const std::string &cell_wor
   s.cell_word = cell_word;
   s.record.cell_device = device, s.record.cell_device_d = device_d;
   s.record.cell_stored = stored, s.record.pieces_without_d = pieces;
+  s.cell_device_evaluated = true;
   return s;
 }
 
@@ -949,6 +950,17 @@ TEST_CASE("IdentificationV2 serving THE ENERGY-CONSISTENT TOTAL: the served piec
     V2Totals x;
     CHECK_THROWS_AS(ConsistentTotalOf(0, d, E_raw, x), std::logic_error);
   }
+  // WR-R17 (3): a D-READ record whose device cells were not evaluated adds nothing (its
+  // stored 0.5 and its zero E_dev stay out) and is counted once under D-NOT-EVALUATED.
+  std::vector<ServedRecord> unformed = records;
+  unformed.push_back(CellRecord(0, true, kCellReadWord, 0.0, 0.0, 0.5, 0));
+  unformed.back().cell_device_evaluated = false;
+  V2Totals u;
+  ConsistentTotalOf(0, unformed, E_raw, u);
+  CHECK(u.consistent_total == t.consistent_total);
+  CHECK(u.covered_share == t.covered_share);
+  CHECK(u.pieces_without_d.size() == 4);
+  CHECK(u.pieces_without_d.at("D-NOT-EVALUATED") == 1);
 }
 
 namespace
@@ -1188,8 +1200,10 @@ TEST_CASE("IdentificationV2 serving THE DEVICE CELLS' ENERGIES: the hand route's
       CHECK(std::abs(o.cell_device / s[static_cast<std::size_t>(k)].record.cell_device -
                      1.0) <= 1e-12);
       CHECK(o.cell_device_d == ((k == 0 || k == 2) ? o.cell_device : 0.0));
+      CHECK(w[static_cast<std::size_t>(k)].cell_device_evaluated);
     }
     CHECK((w[3].record.cell_device == 0.0 && w[4].record.cell_device == 0.0));
+    CHECK((!w[3].cell_device_evaluated && !w[4].cell_device_evaluated));
     if (f == 0)
     {
       std::vector<ServedRecord> d = w;

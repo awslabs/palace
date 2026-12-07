@@ -411,6 +411,7 @@ void DeviceCellEnergies(const mfem::ParFiniteElementSpace &fespace,
     r.record.cell_device = to_joule * s[1];
     r.record.cell_bar = to_joule * std::abs(s[1] - s[0]);
     r.record.cell_device_d = (r.cell_word == kCellReadWord) ? r.record.cell_device : 0.0;
+    r.cell_device_evaluated = true;
   }
 }
 

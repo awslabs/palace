@@ -91,7 +91,8 @@ std::vector<std::uint8_t> RecordsServedOf(MPI_Comm comm,
 // electrostatics) times to_joule (the J of one unit of the integral); on the root per
 // record k of the slots: cell_device = to_joule SUM over k's slots of level 3, cell_bar =
 // to_joule |SUM level 3 - SUM level 2|, cell_device_d = cell_device where its cell word is
-// D-READ, else 0. `records`: the root's (empty elsewhere). Collective.
+// D-READ, else 0; and cell_device_evaluated = true (a record without a slot keeps false:
+// E_cons leaves it out). `records`: the root's (empty elsewhere). Collective.
 // std::invalid_argument: to_joule not positive and finite; a slot's record outside the
 // root's records or not at part f: a std::runtime_error on every rank (StopOnAnyRank)
 // before the integral.

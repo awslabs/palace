@@ -29,6 +29,10 @@ namespace
 // The cause a served record without a judged cell form (an empty cell word) is counted by.
 constexpr const char *kCellNotJudgedWord = "D-NOT-JUDGED";
 
+// The cause a D-READ record whose device cells were not evaluated is counted by (one a
+// record: none of its pieces holds a device energy; WR-R17 (3)).
+constexpr const char *kCellNotEvaluatedWord = "D-NOT-EVALUATED";
+
 // The words of the labels below 0 (contract 4): P4's (OUTSIDE has none) and the serving's
 // classes (servingcells.hpp).
 constexpr std::array<std::pair<std::int32_t, const char *>, 15> kLabelWords = {
@@ -333,6 +337,11 @@ void ConsistentTotalOf(std::size_t f, std::span<const ServedRecord> records, dou
       TotalsDefect(fmt::format("owner {} run {}: a read cell form with pieces without D "
                                "or two device energies",
                                o.owner, s.run));
+    }
+    if (!s.cell_device_evaluated)  // a zero never stands for an E_dev not formed
+    {
+      totals.pieces_without_d[kCellNotEvaluatedWord] += 1;
+      continue;
     }
     consistent.push_back(-o.cell_device_d), consistent.push_back(o.cell_stored);
     with_d.push_back(o.cell_device_d);

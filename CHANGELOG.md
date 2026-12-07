@@ -932,6 +932,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     are both exactly 0 (signed copies of one region cancelling) enters neither; before, the
     rows stopped on it while U_T silently gained its served energy. Switch-off outputs
     unchanged.
+  - IDENTIFICATION v2, THE WIRING, the energy-consistent total's guard (lane idv2-wire,
+    ruling WR-R17 (3)): a served record read with its cell form (D-READ) whose device cells
+    were not evaluated adds nothing to E_cons and is counted under D-NOT-EVALUATED (the
+    total then reads ECONS-PARTIAL); before, its stored cell energy was added against a
+    device energy of 0 that had not been formed. Switch-off outputs unchanged.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the
