@@ -1138,7 +1138,8 @@ TEST_CASE("IdentificationV2 Maxwell: R2.3's normal segments on a two-component w
                                             : TwoComponentWall(2, 1, kWallVertexSheet);
     const auto &entry = planted.entry;
     const std::vector<double> planes = {0.0, 4.8};
-    const auto sheet_only = PrepareMaxwellWall(entry, planted.sheet, planes);
+    const auto sheet_only =
+        PrepareMaxwellWall(entry, planted.sheet, planes, MaxwellAnchor::kSheet);
     const auto wall = (anchored_by == 2)
                           ? sheet_only
                           : PrepareMaxwellWall(entry, planted.sheet, planes,
@@ -1841,7 +1842,8 @@ TEST_CASE("IdentificationV2 Maxwell against the offline reference on stored wall
     // conductor touches the first component on its far face only) is refused
     // NO-SHARED-GROUP under kSheet; the offline numbers are its far-face reading, compared
     // under kSheetOrFarFace.
-    const auto sheet_only = PrepareMaxwellWall(entry, sheet, values(z, "planes"));
+    const auto sheet_only =
+        PrepareMaxwellWall(entry, sheet, values(z, "planes"), MaxwellAnchor::kSheet);
     CHECK(sheet_only.refusal.rfind(sheet_only.accepted ? "" : "NO-SHARED-GROUP", 0) == 0);
     const auto wall = sheet_only.accepted
                           ? sheet_only

@@ -791,6 +791,14 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     owner; there each placed wall reads the field's potential by the Maxwell array core,
     then its amplitudes and energies per part, with the field's
     largest conductor potential difference taken over every rank. No run calls it yet.
+    R2.3's feet (`identificationv2maxwellfeet.hpp`): a wall component that meets a
+    conductor only on its far face reads it, for a Maxwell field, through the line integral
+    from the contact to its foot on the nearer sheet plane (z0, or the facing sheet's, read
+    from the wall's sheet contacts), walked in the device by a general segment flood
+    (`identificationv2segmentflood.hpp`, the station walk's, shown equal to it bit for
+    bit); a foot that does not lie on the device's metal, or lies farther than the
+    library's metal thickness from its contact, is no anchor and is counted. A Maxwell run
+    no longer refuses such a wall at load. No run calls it yet: every output is unchanged.
   - IDENTIFICATION v2, THE WIRING, the stored models' energies (lane idv2-wire, W3a;
     `identificationv2servingenergies.hpp`): on a rank's block of served owners, each
     owner's first candidate in rank whose archive passes is taken, its frame checked against

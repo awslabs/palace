@@ -11,6 +11,7 @@
 #include "models/identificationv2application.hpp"
 #include "models/identificationv2field.hpp"
 #include "models/identificationv2library.hpp"
+#include "models/identificationv2maxwellfeet.hpp"
 #include "models/identificationv2maxwellserving.hpp"
 #include "models/identificationv2servingenergies.hpp"
 #include "models/identificationv2walkmeshtables.hpp"
@@ -193,14 +194,15 @@ TEST_CASE("IdentificationV2 Maxwell serving A POTENTIAL READ AS A MAXWELL FIELD 
   MaxwellHeldWalls walls;
   std::vector<MaxwellPlacementRead> reads(block.size());
   const auto settings = MaxwellSettings();
+  const MaxwellFeet feet;  // these walls hold no R2.3 segment
   const ChunkConsumer consumer = [&](const WalkedChunk &chunk)
   {
     if (chunk.last)
     {
       return;  // every rank at once: nothing is read after the last chunk here
     }
-    auto r = ReadMaxwellChunk(walk, chunk.placements, chunk.walked, chunk.held, walls,
-                              parts, settings.walk.tau);
+    auto r = ReadMaxwellChunk(walk, chunk.placements, chunk.located, chunk.walked,
+                              chunk.held, walls, parts, settings.walk.tau, feet);
     for (std::size_t p = 0; p < r.size(); p++)
     {
       reads[chunk.members[p]] = std::move(r[p]);

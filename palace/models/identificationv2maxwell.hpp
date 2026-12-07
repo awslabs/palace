@@ -46,14 +46,15 @@ struct WallFactor
 // are those with a SHEET contact on a component of group 0 (kSheet), or with a SHEET or a
 // FAR-FACE contact on one (kSheetOrFarFace: the far-face clause, p7-8a's reading made
 // order-free); a component is ANCHORED when it holds a SHEET contact of an anchoring group
-// (one step, not transitive; no component singled out by its number). Today SHEET contacts
-// only: one constant, so that the ruling of P7M-R13 changes by it alone.
+// (one step, not transitive; no component singled out by its number). THE SETTING OF RECORD
+// IS kSheetOrFarFace (ruling P7M-R22, set in commit MX2b with the run's guard on the feet:
+// ruling WM-R5 Q2); kSheet stays for the tests.
 enum class MaxwellAnchor
 {
   kSheet,
   kSheetOrFarFace
 };
-inline constexpr MaxwellAnchor kMaxwellAnchor = MaxwellAnchor::kSheet;
+inline constexpr MaxwellAnchor kMaxwellAnchor = MaxwellAnchor::kSheetOrFarFace;
 
 // What the Maxwell load makes of a 3D entry (design note 2.2 (a), 2.5, 2.10's first row),
 // once per entry: its edges (a < b, in lexicographic order: the stored edge order), each
@@ -97,10 +98,15 @@ struct MaxwellWall
 // (its rows and responses are the electrostatic load's, PrepareStoredEntry); a wall that
 // fails them, a degenerate triangle or a flag that disagrees with the groups is refused
 // too. `anchor` = which contacts anchor (kMaxwellAnchor; the other setting for its tests).
+// `far_off` (empty, or one flag a vertex; commit MX2b, ruling WM-R5 Q2): a FAR-FACE vertex
+// flagged 1 is no anchor and has no R2.3 segment (the run found its foot off the device's
+// metal, or beyond the metal thickness from its plane); its group and every other check
+// are as without the flag. Another size is a contract violation (std::invalid_argument).
 MaxwellWall PrepareMaxwellWall(const StoredEntry &entry,
                                std::span<const std::uint8_t> sheet,
                                std::span<const double> sheet_planes,
-                               MaxwellAnchor anchor = kMaxwellAnchor);
+                               MaxwellAnchor anchor = kMaxwellAnchor,
+                               std::span<const std::uint8_t> far_off = {});
 
 // K x = D^T (M1 (D x)), one value per vertex (every vertex, roots included).
 std::vector<double> WallStiffnessProduct(const MaxwellWall &wall,

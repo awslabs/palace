@@ -10,6 +10,7 @@
 #include <tuple>
 #include "models/identificationv2application.hpp"
 #include "models/identificationv2field.hpp"
+#include "models/identificationv2maxwellfeet.hpp"
 #include "models/identificationv2stations.hpp"
 #include "models/identificationv2walkmeshtables.hpp"
 #include "utils/communication.hpp"
@@ -28,10 +29,19 @@ const MaxwellHeldWall &HeldWall(const HeldEntries &held, const std::string &name
   if (it == walls.end())
   {
     const StoredBuild &build = held.builds.at(name);
-    // The sheet plane of R2.3's feet: the frame's z0 (a facing sheet's plane: MX2b's).
-    const std::vector<double> planes = {build.entry.at("frame").at("z0").get<double>()};
+    // The sheet planes of R2.3's feet: z0 and the facing sheet's (EntrySheetPlanes, MX2b).
+    const auto planes = EntrySheetPlanes(build.stored, build.sheet,
+                                         build.entry.at("frame").at("z0").get<double>());
     MaxwellHeldWall w;
-    w.wall = PrepareMaxwellWall(build.stored, build.sheet, planes);
+    w.planes = planes.z;
+    if (!planes.refusal.empty())
+    {
+      w.wall.refusal = planes.refusal;
+    }
+    else
+    {
+      w.wall = PrepareMaxwellWall(build.stored, build.sheet, w.planes);
+    }
     if (w.wall.accepted)
     {
       w.readers = EdgeReaders(w.wall, build.sheet);
@@ -43,20 +53,27 @@ const MaxwellHeldWall &HeldWall(const HeldEntries &held, const std::string &name
 
 // One placement's read on its owner: `pieces` its triangles' (stored triangle = triangle -
 // first), ordered by (triangle, segment, t0, t1, holder), `values` 2 nf a piece beside
-// them.
+// them, `foot` its feet (ReadMaxwellFeet).
 MaxwellPlacementRead ReadPlacement(const StoredBuild &build,
                                    const MaxwellHeldWall &held_wall,
                                    const Placement &placement, std::int64_t first,
                                    std::span<const LinePiece> pieces,
-                                   std::span<const double> values, std::size_t nf)
+                                   std::span<const double> values, std::size_t nf,
+                                   const MaxwellFootRead &foot)
 {
   MaxwellPlacementRead out;
-  const MaxwellWall &wall = held_wall.wall;
-  if (!wall.accepted)
+  const MaxwellWall &held = held_wall.wall;
+  if (!held.accepted)
   {
-    out.refusal = wall.refusal;
+    out.refusal = held.refusal;
     return out;
   }
+  const std::size_t ns = held.segment_vertex.size();
+  if (foot.off.size() != ns || foot.s[0].size() != nf * ns || foot.s[1].size() != nf * ns)
+  {
+    throw std::logic_error("a placement's feet are not its wall's");
+  }
+  out.feet_off_metal = foot.off_metal, out.feet_beyond_thickness = foot.beyond_thickness;
   const std::size_t nt = build.stored.cells.size() / 3;
   // Each triangle's and segment's pieces: [start[6 j + s], start[6 j + s + 1]).
   std::vector<std::size_t> start(kLineSegments * nt + 1, pieces.size());
@@ -78,11 +95,54 @@ MaxwellPlacementRead ReadPlacement(const StoredBuild &build,
     out.untiled +=
         TileSegment(pieces.subspan(start[c], start[c + 1] - start[c])).tiled ? 0 : 1;
   }
-  out.untiled += wall.segment_vertex.size();  // R2.3's normal segments: no pieces in MX2
+  out.untiled += foot.untiled;  // R2.3's anchoring feet not tiled or not seeded
   if (out.untiled > 0)
   {
     return out;
   }
+  // THE MASKED LOAD (ruling WM-R5 Q2): a foot that is no anchor masked (its contact no
+  // anchor, its segment not read); the anchoring feet's integrals, field after field.
+  MaxwellWall masked;
+  std::vector<int> kept;
+  std::vector<double> s[2];
+  for (std::size_t j = 0; j < ns; j++)
+  {
+    if (!foot.off[j])
+    {
+      kept.push_back(held.segment_vertex[j]);
+    }
+  }
+  for (std::size_t f = 0; f < nf; f++)
+  {
+    for (std::size_t j = 0; j < ns; j++)
+    {
+      for (int p = 0; p < 2 && !foot.off[j]; p++)
+      {
+        s[p].push_back(foot.s[p][f * ns + j]);
+      }
+    }
+  }
+  if (kept.size() < ns)
+  {
+    std::vector<std::uint8_t> mask(build.stored.group.size(), 0);
+    for (std::size_t j = 0; j < ns; j++)
+    {
+      mask[held.segment_vertex[j]] = foot.off[j];
+    }
+    masked = PrepareMaxwellWall(build.stored, build.sheet, held_wall.planes, kMaxwellAnchor,
+                                mask);
+    if (!masked.accepted)
+    {
+      out.refusal = masked.refusal;
+      return out;
+    }
+    if (masked.segment_vertex != kept)
+    {
+      throw std::logic_error("a masked wall's R2.3 segments are not the anchoring feet");
+    }
+  }
+  const MaxwellWall &wall = (kept.size() < ns) ? masked : held;
+  const std::size_t nk = kept.size();
   const std::size_t ne = wall.edge_owner.size(), w = 2 * nf;
   for (std::size_t f = 0; f < nf; f++)
   {
@@ -131,7 +191,9 @@ MaxwellPlacementRead ReadPlacement(const StoredBuild &build,
       }
     }
     MaxwellPlacementField &mf = out.fields.emplace_back();
-    mf.read = ReadMaxwellField(build.stored, wall, e[0], e[1], {}, {}, 1.0);
+    mf.read = ReadMaxwellField(build.stored, wall, e[0], e[1],
+                               std::span<const double>(s[0]).subspan(f * nk, nk),
+                               std::span<const double>(s[1]).subspan(f * nk, nk), 1.0);
     std::vector<double> b[2];
     MedianLoad(build.stored, wall, mf.read, loads, b);
     for (int p = 0; p < 2; p++)
@@ -148,10 +210,10 @@ MaxwellPlacementRead ReadPlacement(const StoredBuild &build,
 
 }  // namespace
 
-std::vector<double> IntegrateLinePieces(WalkMesh &walk, std::span<const LinePiece> pieces,
-                                        std::span<const WalkVisit> visits,
-                                        std::span<const MaxwellFieldParts> fields,
-                                        double tau)
+std::vector<double>
+IntegrateSegmentPieces(mfem::ParMesh &mesh, std::span<const LinePiece> pieces,
+                       std::span<const MaxwellFieldParts> fields,
+                       const std::function<LineSegment(std::size_t)> &segment_of)
 {
   const std::size_t nf = fields.size();
   std::vector<double> values(2 * nf * pieces.size(), 0.0);
@@ -181,18 +243,7 @@ std::vector<double> IntegrateLinePieces(WalkMesh &walk, std::span<const LinePiec
   for (std::size_t i = 0; i < pieces.size(); i++)
   {
     const auto &piece = pieces[i];
-    const auto at = std::lower_bound(
-        visits.begin(), visits.end(), piece, [](const WalkVisit &v, const LinePiece &p)
-        { return std::tie(v.owner, v.triangle) < std::tie(p.owner, p.triangle); });
-    if (at == visits.end() || at->owner != piece.owner || at->triangle != piece.triangle)
-    {
-      throw std::logic_error("IDENTIFICATION v2 STOP in the Maxwell line integrals: a "
-                             "piece has no visit of its triangle");
-    }
-    PlacedTriangle t;
-    t.vertex = at->vertex;
-    t.orientation = at->orientation;
-    const auto segment = LineSegmentsOf(t, walk.lattice, tau)[piece.segment];
+    const LineSegment segment = segment_of(i);
     const double d[3] = {segment.p1[0] - segment.p0[0], segment.p1[1] - segment.p0[1],
                          segment.p1[2] - segment.p0[2]};
     // The cell's local dofs of every field part once a piece (a real field's Im: 0).
@@ -216,7 +267,7 @@ std::vector<double> IntegrateLinePieces(WalkMesh &walk, std::span<const LinePiec
     }
     vshape.SetSize(dof, 3);
     mfem::ElementTransformation &T = *fes->GetElementTransformation(piece.element);
-    for (const auto &point : PieceGaussPoints(walk.mesh, piece, segment, rule))
+    for (const auto &point : PieceGaussPoints(mesh, piece, segment, rule))
     {
       T.SetIntPoint(&point.ip);
       fe.CalcVShape(T, vshape);
@@ -236,11 +287,34 @@ std::vector<double> IntegrateLinePieces(WalkMesh &walk, std::span<const LinePiec
   return values;
 }
 
-std::vector<MaxwellPlacementRead>
-ReadMaxwellChunk(WalkMesh &walk, const std::vector<Placement> &placements,
-                 const WalkedWalls &walked, const HeldEntries &held,
-                 MaxwellHeldWalls &walls, std::span<const MaxwellFieldParts> fields,
-                 double tau)
+std::vector<double> IntegrateLinePieces(WalkMesh &walk, std::span<const LinePiece> pieces,
+                                        std::span<const WalkVisit> visits,
+                                        std::span<const MaxwellFieldParts> fields,
+                                        double tau)
+{
+  const auto segment_of = [&](std::size_t i)
+  {
+    const auto &piece = pieces[i];
+    const auto at = std::lower_bound(
+        visits.begin(), visits.end(), piece, [](const WalkVisit &v, const LinePiece &p)
+        { return std::tie(v.owner, v.triangle) < std::tie(p.owner, p.triangle); });
+    if (at == visits.end() || at->owner != piece.owner || at->triangle != piece.triangle)
+    {
+      throw std::logic_error("IDENTIFICATION v2 STOP in the Maxwell line integrals: a "
+                             "piece has no visit of its triangle");
+    }
+    PlacedTriangle t;
+    t.vertex = at->vertex;
+    t.orientation = at->orientation;
+    return LineSegmentsOf(t, walk.lattice, tau)[piece.segment];
+  };
+  return IntegrateSegmentPieces(walk.mesh, pieces, fields, segment_of);
+}
+
+std::vector<MaxwellPlacementRead> ReadMaxwellChunk(
+    WalkMesh &walk, const std::vector<Placement> &placements, const LocatedWalls &located,
+    const WalkedWalls &walked, const HeldEntries &held, MaxwellHeldWalls &walls,
+    std::span<const MaxwellFieldParts> fields, double tau, const MaxwellFeet &feet)
 {
   MPI_Comm comm = walk.mesh.GetComm();
   const std::size_t nf = fields.size();
@@ -260,6 +334,24 @@ ReadMaxwellChunk(WalkMesh &walk, const std::vector<Placement> &placements,
   std::vector<double> carried;
   const auto owned =
       GatherLinePieces(local, values, static_cast<int>(2 * nf), comm, carried);
+  // R2.3'S FEET (MX2b): each walked placement's wall held on its owner, then the feet.
+  std::vector<const MaxwellWall *> wall_of(placements.size(), nullptr);
+  try
+  {
+    for (std::size_t p = 0; p < placements.size(); p++)
+    {
+      if (walked.offsets.at(p) != walked.offsets.at(p + 1))
+      {
+        wall_of[p] = &HeldWall(held, placements[p].build, walls).wall;
+      }
+    }
+  }
+  catch (const std::exception &e)
+  {
+    error = std::string("IDENTIFICATION v2 STOP in the Maxwell read: ") + e.what();
+  }
+  StopOnAnyRank(comm, error);
+  const auto foot = ReadMaxwellFeet(walk, placements, located, held, wall_of, fields, feet);
   std::vector<MaxwellPlacementRead> out(placements.size());
   try
   {
@@ -287,7 +379,8 @@ ReadMaxwellChunk(WalkMesh &walk, const std::vector<Placement> &placements,
       out[p] = ReadPlacement(
           build, HeldWall(held, placements[p].build, walls), placements[p], first,
           std::span<const LinePiece>(owned).subspan(a, b - a),
-          std::span<const double>(carried).subspan(2 * nf * a, 2 * nf * (b - a)), nf);
+          std::span<const double>(carried).subspan(2 * nf * a, 2 * nf * (b - a)), nf,
+          foot[p]);
     }
     if (used != owned.size())
     {
@@ -375,8 +468,13 @@ ChunkConsumer MaxwellChunkConsumer(MaxwellServingState &state)
       }
       return;
     }
-    auto reads = ReadMaxwellChunk(state.walk, chunk.placements, chunk.walked, chunk.held,
-                                  state.walls, state.fields, state.tau);
+    if (!state.feet)
+    {
+      throw std::logic_error("the Maxwell serving state has no feet (MaxwellFeet)");
+    }
+    auto reads =
+        ReadMaxwellChunk(state.walk, chunk.placements, chunk.located, chunk.walked,
+                         chunk.held, state.walls, state.fields, state.tau, *state.feet);
     for (std::size_t p = 0; p < reads.size(); p++)
     {
       auto &s = serving.at(chunk.members[p]);
@@ -395,10 +493,8 @@ ChunkConsumer MaxwellChunkConsumer(MaxwellServingState &state)
       {
         s.by = ServedBy::kSectionDrive, s.word = kDriveWord, s.drive += r.untiled;
       }
-      else
-      {
-        state.reads[chunk.members[p]] = std::move(r);
-      }
+      // Every read kept (a refused or untiled one has no field: its feet's counts stay).
+      state.reads[chunk.members[p]] = std::move(r);
     }
   };
 }

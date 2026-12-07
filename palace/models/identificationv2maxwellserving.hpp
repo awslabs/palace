@@ -4,6 +4,7 @@
 #ifndef PALACE_MODELS_IDENTIFICATION_V2_MAXWELL_SERVING_HPP
 #define PALACE_MODELS_IDENTIFICATION_V2_MAXWELL_SERVING_HPP
 
+#include <functional>
 #include <map>
 #include <span>
 #include <string>
@@ -17,6 +18,7 @@ namespace palace::identv2
 {
 
 class WalkMesh;
+struct MaxwellFeet;
 
 //
 // THE STORED MODELS SERVED TO A MAXWELL FIELD (lane idv2-wire-mx, commit MX2; contract 3.1,
@@ -46,13 +48,23 @@ std::vector<double> IntegrateLinePieces(WalkMesh &walk, std::span<const LinePiec
                                         std::span<const MaxwellFieldParts> fields,
                                         double tau);
 
+// The same for pieces of any segments (commit MX2b: R2.3's feet): piece i's segment is
+// segment_of(i) (its ends p0, p1 are read); IntegrateLinePieces is this with its visits'
+// segments. Not collective.
+std::vector<double>
+IntegrateSegmentPieces(mfem::ParMesh &mesh, std::span<const LinePiece> pieces,
+                       std::span<const MaxwellFieldParts> fields,
+                       const std::function<LineSegment(std::size_t)> &segment_of);
+
 // A BUILD'S MAXWELL WALL, prepared once a run where a placement of it is first read: the
-// load (PrepareMaxwellWall: the stored sheet flags, the sheet plane {frame z0}) and, on an
-// accepted wall, its edges' readers (EdgeReaders).
+// load (PrepareMaxwellWall: the stored sheet flags, the sheet planes of EntrySheetPlanes:
+// their refusal is the wall's, a STAMP word) and, on an accepted wall, its edges' readers
+// (EdgeReaders); `planes` kept for a placement's masked load (MX2b).
 struct MaxwellHeldWall
 {
   MaxwellWall wall;
   std::vector<std::vector<EdgeReader>> readers;
+  std::vector<double> planes;
 };
 using MaxwellHeldWalls = std::map<std::string, MaxwellHeldWall>;
 
@@ -68,13 +80,15 @@ struct MaxwellPlacementField
 };
 
 // ONE PLACEMENT OF A CHUNK AFTER THE MAXWELL READ (on its owner): `refusal` the Maxwell
-// load's (nothing read); `untiled` its segments that its pieces do not tile (TileSegment)
-// plus R2.3's normal segments (MX2 clips none of them): > 0 is DRIVE, nothing read; else
-// one record a field.
+// load's (nothing read; a placement whose feet leave a component unanchored: its masked
+// load's NO-SHARED-GROUP); `untiled` its segments that its pieces do not tile (TileSegment)
+// plus its anchoring feet not tiled or not seeded (ReadMaxwellFeet): > 0 is DRIVE, nothing
+// read; else one record a field. THE FEET THAT ARE NO ANCHOR, counted (ruling WM-R5):
+// `feet_off_metal`, `feet_beyond_thickness`.
 struct MaxwellPlacementRead
 {
   std::string refusal;
-  std::size_t untiled = 0;
+  std::size_t untiled = 0, feet_off_metal = 0, feet_beyond_thickness = 0;
   std::vector<MaxwellPlacementField> fields;
 };
 
@@ -86,15 +100,18 @@ struct MaxwellPlacementRead
 // its t0, by AssembleSegmentIntegrals; per edge its readers' weight x the triangle's edge
 // sign x the segment's integral, in the readers' order), the read (ReadMaxwellField at
 // A_max = 1), the median loads (TriangleMedianLoads per triangle of its pieces' median
-// stretches; MedianLoad), the amplitudes and energies of each part. `placements` and
+// stretches; MedianLoad), the amplitudes and energies of each part. R2.3'S FEET (MX2b):
+// ReadMaxwellFeet on the chunk's walls (`located` its placed vertices, `feet` the run's);
+// a placement with a foot that is no anchor is loaded again with those contacts masked
+// (PrepareMaxwellWall's far_off) and read on that wall with the anchoring feet's
+// integrals. `placements`, `located` and
 // `walked` as ServeChunk walked them (walked.offsets[p]: placement p's first triangle); a
 // placement with no triangle is skipped (empty record). A defect on any rank stops every
 // rank.
-std::vector<MaxwellPlacementRead>
-ReadMaxwellChunk(WalkMesh &walk, const std::vector<Placement> &placements,
-                 const WalkedWalls &walked, const HeldEntries &held,
-                 MaxwellHeldWalls &walls, std::span<const MaxwellFieldParts> fields,
-                 double tau);
+std::vector<MaxwellPlacementRead> ReadMaxwellChunk(
+    WalkMesh &walk, const std::vector<Placement> &placements, const LocatedWalls &located,
+    const WalkedWalls &walked, const HeldEntries &held, MaxwellHeldWalls &walls,
+    std::span<const MaxwellFieldParts> fields, double tau, const MaxwellFeet &feet);
 
 // THE RUN'S A_max AND THE READINGS (contract 3.2; ruling P7M-R6, R19; collective, after the
 // last chunk): per field A_max = the largest entry amplitude A_e of the rank's reads, an
@@ -109,13 +126,15 @@ inline constexpr double kMaxwellReadingBar = 0.02;
 
 // THE MAXWELL SERVING OF A RUN'S STORED MODELS (commit MX2; contract 3.1, 3.2; rulings
 // WM-R3, P7M-R6): the state of ServeStoredModels' second consumer in a Maxwell run (no
-// scalar fields; the walk's record_visits on). `reads` one a block record, `amax` per field
-// after the last call.
+// scalar fields; the walk's record_visits on). `feet` the run's (MX2b; null: a chunk with a
+// placement to read is a defect). `reads` one a block record, `amax` per field after the
+// last call.
 struct MaxwellServingState
 {
   WalkMesh &walk;
   std::span<const MaxwellFieldParts> fields;
   double tau = 0.0;
+  const MaxwellFeet *feet = nullptr;
   MaxwellHeldWalls walls;
   std::vector<MaxwellPlacementRead> reads;
   std::vector<double> amax;

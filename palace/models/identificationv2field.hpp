@@ -150,8 +150,12 @@ WallComponentRefusal(const std::vector<WallComponent> &components, StoreRunKind 
                      std::span<const StoreRunKind> refused_runs = kUnanchoredRefusedRuns);
 
 // The components no SHEET contact anchors (SCH-R29), by their index: refused for a Maxwell
-// field, served and listed (a fact) for an electrostatic one.
-std::vector<std::size_t> UnanchoredComponents(const std::vector<WallComponent> &components);
+// field, served and listed (a fact) for an electrostatic one. `far_face` (the Maxwell
+// refusal's, kMaxwellAnchor: P7M-R22): a FAR-FACE contact of a group on a component with a
+// group-0 SHEET contact makes that group anchoring too (the run's guard on the contact's
+// foot, per placement, is commit MX2b's); the electrostatic fact reads without it.
+std::vector<std::size_t> UnanchoredComponents(const std::vector<WallComponent> &components,
+                                              bool far_face = false);
 
 // One build as the reader makes it (page B, F): `entry` = its entry.json; with an archive
 // (npz_sha256 not null) its arrays as the array core's StoredEntry (a BUILT build with
