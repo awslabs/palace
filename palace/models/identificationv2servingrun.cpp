@@ -206,6 +206,48 @@ std::vector<ServedStretch> UnpackServedStretches(std::string_view bytes)
   return list;
 }
 
+std::string PackServedCovers(const std::vector<ServedCover> &list)
+{
+  Writer w;
+  w.Put(static_cast<std::int64_t>(list.size()));
+  for (const auto &c : list)
+  {
+    w.Put(PackServedPlacements({c.placement})), w.Put(c.cover);
+  }
+  return std::move(w.out);
+}
+
+std::vector<ServedCover> UnpackServedCovers(std::string_view bytes)
+{
+  Reader r{bytes};
+  std::vector<ServedCover> list(r.Size(2 * sizeof(std::int64_t)));
+  for (auto &c : list)
+  {
+    std::string placement;
+    r.Get(placement), r.Get(c.cover);
+    auto one = UnpackServedPlacements(placement);
+    if (one.size() != 1)
+    {
+      throw std::runtime_error("the serving's cover bytes hold no one placement");
+    }
+    c.placement = std::move(one[0]);
+  }
+  if (r.at != bytes.size())
+  {
+    throw std::runtime_error("the serving's cover bytes run past their list");
+  }
+  return list;
+}
+
+bool FootInCover(const ServedCover &cover, const Point3 &x, double to_um)
+{
+  const ServedCandidate &c = cover.placement.candidates.at(0);
+  const auto mapped = MappedStretchOf(c.placed, {{{x[0] * to_um, x[1] * to_um}}});
+  const double z = (c.stretch.empty() || c.stretch[0].size() < 3) ? 0.0 : c.stretch[0][2];
+  const double p[3] = {mapped.at(0).at(0)[0], mapped.at(0).at(0)[1], z};
+  return CoveredOnStretch(c.stretch, cover.cover, p);
+}
+
 namespace
 {
 
@@ -317,12 +359,13 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
                              std::span<const mfem::ParGridFunction *const> fields,
                              std::span<const double> excitation,
                              const ServingRunSettings &settings,
-                             const ChunkConsumer &consumer)
+                             const ChunkConsumer &consumer, std::size_t field_parts,
+                             const SectionConsumer &section_consumer)
 {
   MPI_Comm comm = mesh.GetComm();
   const bool root = Mpi::Root(comm);
   const int P = Mpi::Size(comm), rank = Mpi::Rank(comm);
-  const std::size_t parts = fields.size();
+  const std::size_t parts = (field_parts == 0) ? fields.size() : field_parts;
   std::string error;
   StoreIndex index;  // read once a rank
   try
@@ -470,8 +513,12 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
   StopOnAnyRank(comm, error);
   const StationWalkSettings walk = {kInFaceToleranceOverR * R * ls, kDeltaOutOverR * R * ls,
                                     ls};
-  const auto apps = ApplySectionsAtStations(mesh, stretches, run_rank, stations, sections,
-                                            fields, excitation, walk);
+  auto apps = ApplySectionsAtStations(mesh, stretches, run_rank, stations, sections, fields,
+                                      excitation, walk);
+  if (section_consumer)  // THE SECTION HOOK (WR-R7): before the runs' records are formed
+  {
+    section_consumer(SectionPass{stretches, stations, sections, apps});
+  }
   Writer runs;  // per applied run: its index in the pass, clipped, weight, build, word
   try
   {
@@ -517,6 +564,42 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
   }
   std::sort(out.runs.begin(), out.runs.end(),
             [](const ServedRun &a, const ServedRun &b) { return a.run < b.run; });
+  // THE COVERS (W4): each stored-model owner's taken candidate and covered intervals.
+  std::vector<ServedCover> covers;
+  for (std::size_t i = 0; i < block.size(); i++)
+  {
+    if (served[i].by == ServedBy::kStoredModel && block[i].taken >= 0)
+    {
+      ServedCover &c = covers.emplace_back();
+      c.placement = block[i];
+      c.placement.candidates = {block[i].candidates.at(std::size_t(block[i].taken))};
+      c.placement.taken = 0, c.cover = served[i].cover;
+    }
+  }
+  Writer packed;
+  packed.Put(PackServedCovers(covers));
+  const std::vector<char> my_covers(packed.out.begin(), packed.out.end());
+  const auto all_covers = Mpi::GatherLarge(my_covers, 0, comm);
+  try
+  {
+    Reader rc{std::string_view(all_covers.data(), all_covers.size())};
+    for (std::string list; rc.at < all_covers.size();)
+    {
+      rc.Get(list);
+      for (auto &c : UnpackServedCovers(list))
+      {
+        out.covers.push_back(std::move(c));
+      }
+    }
+  }
+  catch (const std::exception &e)
+  {
+    error = std::string(e.what()) + "\n";
+  }
+  StopOnAnyRank(comm, error);
+  std::stable_sort(out.covers.begin(), out.covers.end(),
+                   [](const ServedCover &a, const ServedCover &b)
+                   { return a.placement.owner < b.placement.owner; });
   return out;
 }
 

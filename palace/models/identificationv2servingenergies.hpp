@@ -82,7 +82,8 @@ struct PlacementField
 // SLOTS), kSectionUnanchored (none passes and one was refused NO-SHARED-GROUP: a Maxwell
 // run's, its own runs, WR-R4) or kRaw (none passes: `word` NOT-BUILT or STAMP); the
 // passed-over candidates' words in rank, each its own refusal's; `drive`: its vertices and
-// rule points held by none (or a rule point twice).
+// rule points held by none (or a rule point twice); `cover`: per polyline of the taken
+// candidate's mapped stretch, AssignSubSlots' covered intervals (um; empty: none taken).
 struct PlacementServing
 {
   ServedBy by = ServedBy::kStoredModel;
@@ -90,6 +91,7 @@ struct PlacementServing
   std::vector<std::string> passed_over;
   std::size_t drive = 0;
   std::vector<PlacementField> fields;
+  std::vector<std::vector<std::array<double, 2>>> cover;
 };
 
 // THE TAKING OF ONE OWNER'S MODEL (contract 3.1; ruling P6-R24), not collective: its
@@ -106,14 +108,20 @@ void TakeStoredModel(ServedPlacement &sp, HeldEntries &held, const fs::path &sto
 
 // A WALKED CHUNK FOR A SECOND CONSUMER (ruling WR-R4 (2): the Maxwell form reads its line
 // pieces on the same walk): the chunk's placements (their indices in `block`, their placed
-// form with the owned sub-slots), located and walked. The consumer is called on every rank
-// once a chunk (an empty chunk too), after the chunk's own reads: it may be collective.
+// form with the owned sub-slots), located and walked, the held entries and the block's
+// records (WR-R7: writable; member p's is serving[members[p]]). The consumer is called on
+// every rank once a chunk (an empty chunk too), after the chunk's own records are set, and
+// once more after the last chunk (`last`: no member, the whole block's records): it may be
+// collective; what it sets is read when the fallback set is formed.
 struct WalkedChunk
 {
   const std::vector<std::size_t> &members;
   const std::vector<Placement> &placements;
   const LocatedWalls &located;
   const WalkedWalls &walked;
+  const HeldEntries &held;
+  std::vector<PlacementServing> &serving;
+  bool last = false;
 };
 using ChunkConsumer = std::function<void(const WalkedChunk &)>;
 
@@ -228,17 +236,52 @@ struct ServedRun
 // On the root the records in canonical order (a fallback owner's runs at its fallback's
 // parts only) and the runs in run order; empty elsewhere. `plan` is read on the root only.
 // A defect on any rank stops every rank, named. Collective.
+// parts: the field parts (0: fields.size(); a Maxwell run: 2 a field, its scalar fields and
+// excitations empty, WR-R7). section_consumer: THE SECTION HOOK (WR-R7), on every rank once
+// after the section pass's applications, before their records are formed: the rank's runs
+// (their stretches and stations), the held sections and the applications (writable: the
+// per-part sums and the word).
+struct SectionPass
+{
+  const std::vector<SectionStretch> &stretches;
+  const std::vector<StretchStations> &stations;
+  const HeldEntries &held;
+  std::vector<StretchApplication> &applications;
+};
+using SectionConsumer = std::function<void(const SectionPass &)>;
+// covers: per owner served by its stored model (kStoredModel), on the root in owner order
+// (W4; ruling P7-R72): its placement with the taken candidate alone (taken 0: the placed
+// frame and the mapped stretch, um) and, per polyline of that stretch, PlacementServing's
+// cover (the covered intervals: a foot outside them is the owner's OWN-STRETCH).
+struct ServedCover
+{
+  ServedPlacement placement;
+  std::vector<std::vector<std::array<double, 2>>> cover;
+};
 struct ServedEnergies
 {
   std::vector<ServedRecord> records;
   std::vector<ServedRun> runs;
+  std::vector<ServedCover> covers;
 };
 ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
                              const ServingPlan &plan, const StoreReadOptions &options,
                              std::span<const mfem::ParGridFunction *const> fields,
                              std::span<const double> excitation,
                              const ServingRunSettings &settings,
-                             const ChunkConsumer &consumer = {});
+                             const ChunkConsumer &consumer = {}, std::size_t parts = 0,
+                             const SectionConsumer &section_consumer = {});
+
+// THE COVERS IN BYTES (as the plan's pieces): every field in order; Unpack throws
+// std::runtime_error on bytes that are not one such list.
+std::string PackServedCovers(const std::vector<ServedCover> &list);
+std::vector<ServedCover> UnpackServedCovers(std::string_view bytes);
+
+// THE FOOT'S PLACE IN A COVER (W4; ruling P7-R72): the foot x (mesh units; to_um the um of
+// one) mapped into the taken candidate's build frame as the plan maps the owner's stretch
+// (MappedStretchOf; z the mapped stretch's), then CoveredOnStretch on its polylines and
+// covered intervals: true IN (a stored cell of the served model), false OWN-STRETCH.
+bool FootInCover(const ServedCover &cover, const Point3 &x, double to_um);
 
 }  // namespace palace::identv2
 
