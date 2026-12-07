@@ -859,6 +859,13 @@ TEST_CASE("IdentificationV2 serving THE DRIVER: the blocks to the ranks, the fal
   mfem::ParMesh whole(MPI_COMM_SELF, whole_serial), mesh(MPI_COMM_WORLD, serial);
   const auto reference = run(whole);
   const auto got = run(mesh);
+  // WR-R10: the section pass reads section_fields where they are given (the excitations
+  // then empty): today's call, without an integrand, refuses that.
+  {
+    DeviceFields own(whole);
+    CHECK_THROWS(ServeEnergies(whole, route, plan, Options(), own.pointers, excitation,
+                               settings, {}, excitation.size(), {}, own.pointers));
+  }
   // The placements' records bit for bit those of the block served directly (the bytes).
   DeviceFields fields(whole);
   HeldEntries held;

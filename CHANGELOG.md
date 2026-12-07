@@ -863,7 +863,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     region keeps the node's class; one at an owner boundary counted); the cut-cell rule's
     energies of those cells on the served records (the value, its bar, the part with D).
     A raw owner's relabelling is one definition for the cut and the cells. No run reaches
-    it yet; every output file is unchanged.
+    it yet; every output file is unchanged. The section pass of the serving takes its own
+    fields and the station walk's section integrand (ruling WR-R10; the walk's integrand
+    taken from the Maxwell lane as it is): today's arithmetic by default. Also taken from
+    that lane (ruling WR-R11): the cut-cell rule integrates a vector-valued element's field
+    at its order + 1, and the class table accepts a whole field's records.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the
