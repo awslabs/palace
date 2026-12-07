@@ -188,6 +188,17 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
   - Fixed the surface impedance of finite conductivity boundaries with a thickness of more
     than about 700 skin depths, which was NaN and aborted the solve.
     [PR 1309](https://github.com/awslabs/palace/pull/1309).
+  - Added an MFEM patch for [mfem/mfem#5817](https://github.com/mfem/mfem/pull/5817),
+    which fixes the parallel finite element spaces of nonconforming meshes with prisms. An
+    edge inside a refined face can belong to prisms which touch the face only along this
+    edge, and when such a prism was on another process than the refined elements of the
+    face, and that process owned the edge, the edge was not constrained: the spaces were not
+    conforming, and their numbers of unknowns depended on the partition. With a few such
+    edges, the multigrid preconditioner diverged, with first preconditioned residuals of
+    1e12 or more, linear solves which "converged" in one or two iterations, and spurious
+    eigenmodes, for example on meshes with a layer of prisms refined with
+    `config["Model"]["Refinement"]["Boxes"]`.
+    [PR 1352](https://github.com/awslabs/palace/pull/1352).
 
 #### Documentation
 

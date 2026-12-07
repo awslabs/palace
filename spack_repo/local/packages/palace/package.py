@@ -732,6 +732,17 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
                 sha256="8a5cfeaf4fa4d7f9e9fe656413096beb8bad0d6ac46558c3484a368e1695577a",
                 when="@4.10:",
             ),
+            # https://github.com/mfem/mfem/pull/5817 (narrow to @4.10.0 once merged upstream
+            # and Lookahead flags it): parallel spaces on nonconforming meshes with prisms
+            # constrain the interior edges of master faces whose slave faces are on other
+            # processes
+            patch(
+                "https://raw.githubusercontent.com/awslabs/palace/"
+                "57674f6ebf8f3d85acdabdee3973e764dce98305/extern/patch/mfem/"
+                "mfem_pr5817.diff",
+                sha256="45e0b4c05d5dee5b6246c207073249dfcd7e8b40a31c9abc843cccbef05ca1e3",
+                when="@4.10:",
+            ),
         ],
     )
 
