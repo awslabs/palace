@@ -1,7 +1,8 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 """P10BC-R106 (1), AM-R5: THE 3D LEGS' SOLVER SETTING (devcut.recipe.LINEAR_SOLVER_3D). The default writes every
-configuration as before, byte for byte; STRUMPACK changes the Type and adds the explicit PT-Scotch ordering, nothing else;
+configuration as before, byte for byte but the KSPType (BS2-R3: devcut.recipe.KSP_TYPE_3D); STRUMPACK changes the Type and adds
+the explicit PT-Scotch ordering, nothing else;
 the leg's record names its solver; the plan takes the second node table by it (a table file of another solver refused)."""
 import hashlib
 import json
@@ -15,7 +16,8 @@ from devcut.tests.test_configure import DRIVE, DRIVE4, MANIFEST
 from devcut.tests.test_sub_slots import SQUARE
 
 BOX = [0.0, 0.0, 1.0, 1.0]
-# sha256 of json.dumps(config, indent=1) made on p10i fbba178501 (before the setting): two drive sets, and one keyed leg
+# sha256 of json.dumps(config, indent=1) made on p10i fbba178501 (before the setting; KSPType CG): two drive sets, and one
+# keyed leg
 BEFORE = ((DRIVE, 2, None, "36b0037943a5481add4aa9cc2f4479f3809995d9538b79fd121fcc0ded68e304"),
           (DRIVE4, 2, None, "eabf655593c761da5065b6b1b2ceb8cae254cbab1564bbbc3b16a0a5db79ce3b"),
           (DRIVE, 3, [0, 1], "3911e99b39d8313b0e994da8a9def52bc85a01d9dcb604e9730c03ff680dfe74"))
@@ -27,10 +29,14 @@ def cfg(drive, n, cell=None):
 
 
 class SolverSetting(unittest.TestCase):
-    def test_the_default_is_mumps_and_writes_the_configurations_byte_for_byte_as_before(self):
+    def test_the_default_is_mumps_and_writes_the_configurations_as_before_but_the_ksp_type(self):
+        """BS2-R3: the KSPType FGMRES in its place (the block's second key); with CG put back, the bytes of before."""
         self.assertEqual(recipe.LINEAR_SOLVER_3D, "MUMPS")
         for drive, n, cell, sha in BEFORE:
-            self.assertEqual(hashlib.sha256(json.dumps(cfg(drive, n, cell), indent=1).encode()).hexdigest(), sha)
+            c = cfg(drive, n, cell)
+            self.assertEqual(list(c["Solver"]["Linear"].items())[1], ("KSPType", "FGMRES"))
+            c["Solver"]["Linear"]["KSPType"] = "CG"
+            self.assertEqual(hashlib.sha256(json.dumps(c, indent=1).encode()).hexdigest(), sha)
 
     def test_strumpack_changes_the_type_and_adds_the_explicit_ptscotch_ordering_only(self):
         a = cfg(DRIVE, 3, [0])
