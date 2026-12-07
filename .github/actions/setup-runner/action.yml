@@ -136,20 +136,6 @@ runs:
       run: |
         source /tmp/timing_functions.sh
         start_timer
-        # GCC 15.2 of Ubuntu 26.04 miscompiles complex arithmetic for x86 targets with FMA
-        # (https://gcc.gnu.org/PR124802), such as the native targets of the Spack builds. Take
-        # the packages of gcc-15 (15.3) from Ubuntu 26.10, and nothing else. TODO: Remove with
-        # the backport of GCC 15 to 26.04 (LP: #2169463).
-        if [[ "$(. /etc/os-release && echo "$VERSION_CODENAME")" == 'resolute' && "$(uname -m)" == 'x86_64' ]]; then
-          echo 'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] http://archive.ubuntu.com/ubuntu stonking main universe' | \
-            sudo tee /etc/apt/sources.list.d/stonking.list
-          printf '%s\n' \
-            'Package: src:gcc-15' 'Pin: release n=stonking' 'Pin-Priority: 990' '' \
-            'Package: *' 'Pin: release n=stonking' 'Pin-Priority: -1' | \
-            sudo tee /etc/apt/preferences.d/stonking-gcc-15
-          sudo apt-get update
-          sudo apt-get install -y gcc-15 g++-15 gfortran-15
-        fi
         sudo apt-get install -y gcc g++ gfortran libgomp1
         end_timer "Setup GNU"
         
