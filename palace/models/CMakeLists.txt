@@ -72,6 +72,7 @@ target_sources(${LIB_TARGET_NAME}
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2maxwellfeet.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2maxwellsections.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2maxwelltotals.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2servingsolve.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2servingtotals.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/laplaceoperator.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/lumpedportoperator.cpp

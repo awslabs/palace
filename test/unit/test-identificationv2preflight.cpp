@@ -10,6 +10,7 @@
 #include <iterator>
 #include <limits>
 #include <map>
+#include <memory>
 #include <numeric>
 #include <optional>
 #include <stdexcept>
@@ -27,11 +28,16 @@
 #include "models/identificationv2devicestage.hpp"
 #include "models/identificationv2geometry.hpp"
 #include "models/identificationv2keys.hpp"
+#include "models/identificationv2library.hpp"
+#include "models/identificationv2ownercellsmesh.hpp"
 #include "models/identificationv2preflight.hpp"
 #include "models/identificationv2serving.hpp"
+#include "models/identificationv2servingsolve.hpp"
+#include "models/identificationv2servingtotals.hpp"
 #include "models/identificationv2split.hpp"
 #include "models/identificationv2splitstage.hpp"
 #include "models/identificationv2statement.hpp"
+#include "models/identificationv2walk.hpp"
 #include "models/identificationv2wiring.hpp"
 #include "utils/communication.hpp"
 #include "utils/configfile.hpp"
@@ -567,17 +573,23 @@ void SeamPass(const std::string &name, double Lc_um, const std::filesystem::path
 {
   SeamPassReturning(name, Lc_um, out, profile, preflight_only, version4, nullptr);
 }
-// The same pass, keeping the route the seam returns (lane idv2-wire, W1).
-void SeamPassReturning(const std::string &name, double Lc_um,
-                       const std::filesystem::path &out,
-                       const std::optional<std::array<double, 5>> &profile,
-                       bool preflight_only, const Version4Run *version4,
-                       std::shared_ptr<const ServingRoute> *route)
+// The same pass, keeping the route the seam returns (lane idv2-wire, W1), its mesh and its
+// IoData (W6a: the serving after the solve runs on the seam's own mesh).
+struct HeldSeam
+{
+  IoData iodata;
+  std::unique_ptr<mfem::ParMesh> mesh;
+  std::shared_ptr<const ServingRoute> route;
+};
+HeldSeam SeamHeld(const std::string &name, double Lc_um, const std::filesystem::path &out,
+                  const std::optional<std::array<double, 5>> &profile, bool preflight_only,
+                  const Version4Run *version4)
 {
   config::ElectrostaticSolverData::ResponseCorrectionData request;
   request.identification_v2 = true;
   request.preflight_only = preflight_only;
-  IoData iodata = FixtureIoData(name);
+  HeldSeam held{FixtureIoData(name), nullptr, nullptr};
+  IoData &iodata = held.iodata;
   iodata.units = Units(1.0e-6, Lc_um * 1.0e-6);
   iodata.model.mesh = (FixtureDir(name) / "mesh.msh2").string();
   iodata.problem.output = out.string();
@@ -590,9 +602,18 @@ void SeamPassReturning(const std::string &name, double Lc_um,
     v[1] *= scale;
     v[2] *= scale;
   }
-  mfem::ParMesh mesh(MPI_COMM_WORLD, serial);
-  auto held = RouteIdentification(request, iodata, mesh, {1.9 / Lc_um, 1.9, profile, "um"},
-                                  version4);
+  held.mesh = std::make_unique<mfem::ParMesh>(MPI_COMM_WORLD, serial);
+  held.route = RouteIdentification(request, iodata, *held.mesh,
+                                   {1.9 / Lc_um, 1.9, profile, "um"}, version4);
+  return held;
+}
+void SeamPassReturning(const std::string &name, double Lc_um,
+                       const std::filesystem::path &out,
+                       const std::optional<std::array<double, 5>> &profile,
+                       bool preflight_only, const Version4Run *version4,
+                       std::shared_ptr<const ServingRoute> *route)
+{
+  auto held = SeamHeld(name, Lc_um, out, profile, preflight_only, version4).route;
   if (route != nullptr)
   {
     *route = std::move(held);
@@ -1040,4 +1061,168 @@ TEST_CASE(
       {row(1, true, {{0, 0.0, 0.0}, {1, 0.0, 2.0}}), row(2, false, {{1, 2.0, 0.0}})});
   INFO(two.message);
   CHECK(two.ok);
+}
+
+namespace
+{
+
+// The serving after the solve (lane idv2-wire, W6a) on a held seam: a potential of order 2
+// (volts, times `volt`), a density and raw energies in Palace's units, eps 2.
+ServedSolve ServeHeldSeam(HeldSeam &seam, double volt, double joule)
+{
+  mfem::ParMesh &mesh = *seam.mesh;
+  mfem::H1_FECollection fec(2, mesh.Dimension());
+  mfem::ParFiniteElementSpace fes(&mesh, &fec);
+  std::vector<std::unique_ptr<mfem::ParGridFunction>> phi;
+  SolvedRun run;
+  // M1 holds no interface of its own: an MA and an SA entry on its metal (P4's cut keys its
+  // samples by entry, the seam's own run having none).
+  for (const auto type : {InterfaceDielectric::MA, InterfaceDielectric::SA})
+  {
+    owners::TargetEntry &e = run.entries.emplace_back();
+    e.index = static_cast<int>(run.entries.size()), e.type = static_cast<int>(type);
+    e.attributes = seam.iodata.boundaries.pec.attributes;
+    std::sort(e.attributes.begin(), e.attributes.end());
+  }
+  run.density_degree = owners::DensityDegree(seam.iodata);
+  run.um_per_unit = seam.iodata.units.Dimensionalize<Units::ValueType::LENGTH>(1.0) * 1e6;
+  run.nm_per_unit = 1000.0 * run.um_per_unit;
+  run.density = [](std::int32_t e, std::size_t f, int, const Point3 &x)
+  { return 1.0 + 0.25 * static_cast<double>(f) + 0.125 * e + 0.0625 * x[0]; };
+  run.epsilon = [](int, mfem::DenseMatrix &eps)
+  {
+    eps.SetSize(3);
+    eps = 0.0;
+    eps(0, 0) = eps(1, 1) = eps(2, 2) = 2.0;
+  };
+  run.volt = volt, run.joule = joule;
+  const double R_um = 1.9, R = R_um / run.um_per_unit;
+  run.settings.models.t_um = kMatchingToleranceR * R_um;
+  run.settings.models.length_scale = 1.0 / run.um_per_unit;
+  run.settings.models.walk.tau = kInFaceToleranceOverR * R;
+  run.settings.models.walk.delta_out = kDeltaOutOverR * R;
+  run.settings.order = 2, run.settings.R_um = R_um;
+  std::vector<SolvedPart> parts;
+  for (int f = 0; f < 2; f++)
+  {
+    auto &p = phi.emplace_back(std::make_unique<mfem::ParGridFunction>(&fes));
+    mfem::FunctionCoefficient c([f, volt](const mfem::Vector &x)
+                                { return volt * (0.5 + 0.25 * x(0) - 0.125 * f * x(1)); });
+    p->ProjectCoefficient(c);
+    parts.push_back({p.get(), 10.0 + f, std::vector<double>(run.entries.size(), 0.0)});
+    for (std::size_t e = 0; e < run.entries.size(); e++)
+    {
+      parts.back().raw_entry[e] = 2.0 + static_cast<double>(e) + 0.5 * f;
+    }
+  }
+  return ServeSolvedRun(mesh, *seam.route, parts, run);
+}
+
+}  // namespace
+
+TEST_CASE_METHOD(
+    palace::test::PerRankTempDir,
+    "IdentificationV2 serving THE RUN AFTER THE SOLVE on the tree's built store and on an "
+    "empty index: every stage on the seam's route, nothing served raw bit for bit, the "
+    "units by powers of two (lane idv2-wire, W6a)",
+    "[identificationv2][Serial][Parallel]")
+{
+  const std::array<double, 5> profile = {0.2, 0.05, 90.0, 0.0, 0.0};
+  const std::filesystem::path built = std::filesystem::path(PALACE_TEST_DATA_DIR) /
+                                      "identificationv2" / "p6" / "store-built";
+  // THE EMPTY INDEX (the designer's first run): the built store's index without a row.
+  const auto empty = temp_dir / "store-empty";
+  std::filesystem::create_directories(empty);
+  {
+    nlohmann::json index =
+        nlohmann::json::parse(std::ifstream(built / "process-library.json"));
+    index["Entries3D"] = nlohmann::json::array(),
+    index["Sections"] = nlohmann::json::array();
+    std::ofstream(empty / "process-library.json") << index.dump(2);
+  }
+  const bool root = Mpi::Root(MPI_COMM_WORLD);
+  for (const auto &store : {built, empty})
+  {
+    INFO(store.filename().string());
+    const Version4Run v4{store, StoreRunKind::kElectrostatic};
+    HeldSeam seam = SeamHeld("M1", 3.8, temp_dir / store.filename(), profile, true, &v4);
+    REQUIRE(seam.route != nullptr);
+    const ServedSolve one = ServeHeldSeam(seam, 1.0, 1.0);
+    const ServedSolve four = ServeHeldSeam(seam, 2.0, 4.0);
+    REQUIRE(one.parts.size() == (root ? 2u : 0u));
+    REQUIRE(four.parts.size() == one.parts.size());
+    REQUIRE(four.records.size() == one.records.size());
+    std::size_t served = 0;
+    for (std::size_t f = 0; f < one.parts.size(); f++)
+    {
+      INFO("part " << f);
+      const V2Totals &a = one.parts[f].totals, &b = four.parts[f].totals;
+      // THE UNITS: a potential twice as large in volts and a joule four times: every
+      // energy four times, bit for bit (powers of two are exact); every share the same.
+      CHECK(a.raw_total == 10.0 + f);
+      CHECK(b.raw_total == 4.0 * a.raw_total);
+      CHECK(b.consistent_total == 4.0 * a.consistent_total);
+      CHECK(b.covered_share == a.covered_share);
+      // No served piece has D on either store (version-1 entries; no entry): E_cons =
+      // E_raw.
+      CHECK(a.consistent_total == a.raw_total);
+      for (std::size_t T = 0; T < kServedTypes; T++)
+      {
+        CHECK(b.raw[T] == 4.0 * a.raw[T]);
+        CHECK(b.corrected[T] == 4.0 * a.corrected[T]);
+        CHECK(b.near_edge[T] == 4.0 * a.near_edge[T]);
+        // THE REPLACEMENT FORM, read from the records: U_T = U_T^raw - theta + served.
+        double U = a.raw[T], scale = std::abs(a.raw[T]);
+        for (const ServedRecord &k : one.records)
+        {
+          if (k.record.field.field == static_cast<std::int32_t>(f) &&
+              RecordServed(k.record))
+          {
+            U += k.record.served[T] - k.record.thin[T];
+            scale += std::abs(k.record.served[T]) + std::abs(k.record.thin[T]);
+            served += (T == 0);
+          }
+        }
+        CHECK(std::abs(U - a.corrected[T]) <= 1e-14 * scale);
+        // THE COVERAGE: served + raw by cause = the near-edge energy; the raw by word.
+        double by = 0.0, words = 0.0;
+        for (const auto &c : a.by_cause)
+        {
+          by += c[T];
+        }
+        for (const auto &[word, w] : a.raw_by_word)
+        {
+          words += w[T];
+        }
+        CHECK(std::abs(by - a.near_edge[T]) <= 1e-14 * std::abs(a.near_edge[T]));
+        CHECK(std::abs(words - a.by_cause[static_cast<std::size_t>(ServedBy::kRaw)][T]) <=
+              1e-14 * std::abs(a.near_edge[T]));
+        if (store == empty)  // THE FIRST RUN: nothing served, the raw total bit for bit
+        {
+          CHECK(a.corrected[T] == a.raw[T]);
+          CHECK(a.by_cause[static_cast<std::size_t>(ServedBy::kRaw)][T] == a.near_edge[T]);
+        }
+        CHECK((T == 1) == (a.near_edge[T] == 0.0));  // the cut reached both entries' faces
+      }
+      CHECK(four.parts[f].ma.graded == 4.0 * one.parts[f].ma.graded);
+      CHECK(one.parts[f].ma.beyond == 0.0);  // no entry of either store has a record
+      for (std::size_t e = 0; e < one.parts[f].check.l3_residual.size(); e++)
+      {
+        CHECK(one.parts[f].check.l3_residual[e] <= one.parts[f].check.l3_bar[e]);
+      }
+      for (std::size_t r = 0; r < one.parts[f].rows.rows.size(); r++)
+      {
+        CHECK(four.parts[f].rows.rows[r].corrected ==
+              4.0 * one.parts[f].rows.rows[r].corrected);
+      }
+    }
+    CHECK((store != empty || served == 0));
+    Mpi::Print(MPI_COMM_WORLD,
+               "W6a {}: {} owners and {} runs handed; {} records, {} served at the two "
+               "parts; N_SA {:.6e} J, raw by word {}\n",
+               store.filename().string(), seam.route->handover.owners.size(),
+               seam.route->handover.runs.size(), one.records.size(), served,
+               one.parts.empty() ? 0.0 : one.parts[0].totals.near_edge[0],
+               one.parts.empty() ? 0 : one.parts[0].totals.raw_by_word.size());
+  }
 }

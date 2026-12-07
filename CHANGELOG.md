@@ -909,6 +909,14 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     taken from the Maxwell lane as it is): today's arithmetic by default. Also taken from
     that lane (ruling WR-R11): the cut-cell rule integrates a vector-valued element's field
     at its order + 1, and the class table accepts a whole field's records.
+  - IDENTIFICATION v2, THE WIRING, the run's serving after the solve (lane idv2-wire, W6a;
+    contract 1 S8-S11): one driver from the route the seam holds and the solved fields
+    (potentials in volts; Palace's energies and the interface density with its joule) to,
+    per excitation, the totals, the per-entry rows, the ledgers' identities, the device
+    cells' energies and the energy-consistent total, and MA's numbers of what was served
+    (ruling WR-R12: a served build's stored MA tail bound against a named 2 percent bar and
+    its r_bar; the share beyond it, the share with no record, the mean and largest bound).
+    No run reaches it yet; every output file is unchanged.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the

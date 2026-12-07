@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <map>
 #include <numbers>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <tuple>
@@ -13,9 +14,11 @@
 #include <fmt/format.h>
 #include <mfem.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <nlohmann/json.hpp>
 #include "models/identificationv2cellread.hpp"
 #include "models/identificationv2servingcells.hpp"
 #include "models/identificationv2servingdevice.hpp"
+#include "models/identificationv2servingsolve.hpp"
 #include "models/identificationv2servingtotals.hpp"
 #include "utils/communication.hpp"
 #include "utils/labels.hpp"
@@ -1148,4 +1151,76 @@ TEST_CASE("IdentificationV2 serving THE DEVICE CELLS' ENERGIES: the hand route's
   CHECK_THROWS_AS(DeviceCellEnergies(fespace, cutcell::PotentialDensity(phi), eps2, whole,
                                      3.0, 1, recs),
                   std::runtime_error);
+}
+
+TEST_CASE("IdentificationV2 serving MA'S NUMBERS: the bar at 2 percent and r_bar, the "
+          "ungraded, the theta-weighted mean and the largest b_conv, per entry (ruling "
+          "WR-R12 QA)",
+          "[identificationv2][Serial]")
+{
+  // THE RECORD as entry.json stores it; null: none; a field missing: refused.
+  const auto entry = [](double b_conv, double r)
+  {
+    return nlohmann::json{{"convergence",
+                           {{"eps_conv", 0.01},
+                            {"r_bar", 0.8},
+                            {"types", {{"MA", {{"b_conv", b_conv}, {"r", r}}}}}}}};
+  };
+  CHECK(!MaRecordOf(nlohmann::json{{"convergence", nullptr}}).has_value());
+  const auto read = MaRecordOf(entry(0.02, 0.8));
+  REQUIRE(read.has_value());
+  CHECK((read->b_conv == 0.02 && read->r == 0.8 && read->r_bar == 0.8 && read->Within()));
+  CHECK(!MaRecordOf(entry(0.0201, 0.5))->Within());
+  CHECK(!MaRecordOf(entry(0.01, 0.8000001))->Within());
+  nlohmann::json no_r = entry(0.01, 0.5);
+  no_r["convergence"]["types"]["MA"].erase("r");
+  CHECK_THROWS_AS(MaRecordOf(no_r), std::runtime_error);
+  // Four served records at part 0 (a stored model's own, three runs), one raw, one at
+  // part 1.
+  const auto record =
+      [](std::int64_t owner, std::int64_t run, ServedBy by, std::int32_t f, double theta)
+  {
+    ServedRecord k;
+    k.record.owner = owner, k.run = run, k.record.by = by, k.record.field = {f, 0};
+    k.record.thin[2] = theta;
+    k.record.word = (by == ServedBy::kRaw) ? "NO-MODEL" : "";
+    return k;
+  };
+  const std::vector<ServedRecord> records = {
+      record(0, -1, ServedBy::kStoredModel, 0, 2.0),
+      record(-1, 3, ServedBy::kSectionOwner, 0, 1.0),
+      record(-1, 5, ServedBy::kSectionOwner, 0, 4.0), record(1, -1, ServedBy::kRaw, 0, 8.0),
+      record(-1, 3, ServedBy::kSectionOwner, 1, 16.0)};
+  ServedEnergies served;
+  ServedCover &cover = served.covers.emplace_back();
+  cover.placement.owner = 0, cover.placement.taken = 0;
+  cover.placement.candidates.emplace_back().placement.build = "3d/a";
+  served.runs.resize(2);
+  served.runs[0].run = 3, served.runs[0].build = "sections/b";
+  served.runs[1].run = 5, served.runs[1].build = "sections/c";
+  CHECK(ServedBuildOf(records[0], served) == "3d/a");
+  CHECK(ServedBuildOf(records[2], served) == "sections/c");
+  CHECK_THROWS_AS(ServedBuildOf(record(-1, 4, ServedBy::kSectionOwner, 0, 1.0), served),
+                  std::logic_error);
+  std::map<std::string, std::optional<MaRecord>> ma = {
+      {"3d/a", std::nullopt},
+      {"sections/b", read},
+      {"sections/c", MaRecordOf(entry(0.0201, 0.5))}};
+  // The ledger: theta_e(k) of record 2 in the MA entry 0 (3 of its 4) and the SA entry 1.
+  std::vector<TargetEntry> entries(2);
+  entries[0].type = static_cast<int>(InterfaceDielectric::MA);
+  entries[1].type = static_cast<int>(InterfaceDielectric::SA);
+  CellLedger ledger(ScaleExponent(1.0), ScaleExponent(4.0));
+  ledger.AddTerm(0, 2, 0, 3.0), ledger.AddTerm(1, 2, 0, 1.0);
+  const MaServed m = MaServedOf(0, records, served, ma, ledger, entries);
+  CHECK((m.beyond == 4.0 && m.ungraded == 2.0 && m.graded == 5.0));
+  CHECK(m.mean_b_conv == (1.0 * 0.02 + 4.0 * 0.0201) / 5.0);
+  CHECK(m.largest_b_conv == 0.0201);
+  CHECK((m.beyond_entry == std::vector<double>{3.0, 0.0}));
+  // r beyond r_bar alone puts a record beyond the bar; a build without its reading:
+  // refused.
+  ma["sections/b"]->r = 0.8000001;
+  CHECK(MaServedOf(0, records, served, ma, ledger, entries).beyond == 5.0);
+  ma.erase("3d/a");
+  CHECK_THROWS_AS(MaServedOf(0, records, served, ma, ledger, entries), std::logic_error);
 }
