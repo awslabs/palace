@@ -657,9 +657,10 @@ RouteIdentification(const config::ElectrostaticSolverData::ResponseCorrectionDat
              "Identification v2 serving: the hand-over holds {:d} bytes on every rank\n",
              route->handover_bytes);
   // A FULL run: the serving plan on the root with its ledgers L1, L4, L2 (lane idv2-wire,
-  // W2; a failing one is a named stop on every rank); an electrostatic run without adaptive
-  // rounds goes on with the route held for the serving after its solve (W6b), a Maxwell one
-  // or one with adaptive rounds stops by name.
+  // W2; a failing one is a named stop on every rank); an electrostatic run goes on with the
+  // route held for the serving after its solve (W6b), also with adaptive rounds: each level
+  // re-makes its route (lane idv2-census, K1); a Maxwell one stops by name, and one with
+  // adaptive rounds by its own name.
   if (!request.preflight_only)
   {
     std::string plan_stop;
@@ -678,7 +679,8 @@ RouteIdentification(const config::ElectrostaticSolverData::ResponseCorrectionDat
   }
   MFEM_VERIFY(request.preflight_only || version4->run == StoreRunKind::kElectrostatic,
               kVersion4MaxwellNotWiredStop);
-  MFEM_VERIFY(request.preflight_only || iodata.model.refinement.max_it == 0,
+  MFEM_VERIFY(request.preflight_only || iodata.model.refinement.max_it == 0 ||
+                  version4->run == StoreRunKind::kElectrostatic,
               kVersion4AdaptiveNotWiredStop);
   return route;
 }

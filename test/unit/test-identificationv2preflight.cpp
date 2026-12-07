@@ -706,7 +706,7 @@ TEST_CASE_METHOD(
   CHECK(route != nullptr);
   for (const auto &[out, run, max_it, words] :
        {std::tuple{"maxwell", &maxwell, 0, kVersion4MaxwellNotWiredStop},
-        std::tuple{"rounds", &v4, 1, kVersion4AdaptiveNotWiredStop}})
+        std::tuple{"rounds", &maxwell, 1, kVersion4MaxwellNotWiredStop}})
   {
     INFO(out);
     std::string stop;
@@ -720,6 +720,8 @@ TEST_CASE_METHOD(
     }
     CHECK(stop.find(std::string(words)) != std::string::npos);
   }
+  CHECK(SeamHeld("M1", 3.8, temp_dir / "es-rounds", profile, false, &v4, 1).route !=
+        nullptr);
   if (!Mpi::Root(MPI_COMM_WORLD))
   {
     return;
