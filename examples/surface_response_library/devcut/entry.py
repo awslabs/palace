@@ -1069,6 +1069,8 @@ def write_entry(problem, plan_row, legs, basis, target, field="electrostatic", t
            "kinds": load(os.path.join(mdir, "kinds.json")) if os.path.isfile(os.path.join(mdir, "kinds.json")) else None,
            "frame": fr, "K_read": drive is not None, "plan_row": {k: v for k, v in plan_row.items() if k != "convergence"},
            "K_check": K_check, "wall": wall}            # B's K row: the K check; X1 / SCH-R34: the wall's refusal
+    rec["linear_solver"] = {r["leg"]: legread.solver_counts(r["dir"]) for r in rows + check + count + third + orders
+                            if r["end_word"] == DONE}  # P10BC-R183 (3): each ended leg's iterations and solves, a flag
     items = [("build.json", dumps(rec).encode()), ("problem.json", P["raw"]), ("convergence.json", dumps(conv_rec).encode())]
     items += [("sources.json", dumps({"lam": drive["lam"], "rows": drive["rows"]}).encode())] if drive else []
     items += leg_items(rows, mdir) + citems

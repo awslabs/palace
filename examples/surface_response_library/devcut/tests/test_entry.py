@@ -94,6 +94,18 @@ class EntryWriter(unittest.TestCase):
         self.assertEqual((rec["build"].get("stamps") or {}).get("rule_version"), entry.RULE_VERSION)
         self.assertEqual(self.stored()[0]["stamps"]["rule_version"], entry.RULE_VERSION)
 
+    def test_the_entry_records_each_legs_iterations_and_solves_and_flags_more_iterations(self):
+        """P10BC-R183 (3), the FGMRES check's MINOR-3: records/build.json linear_solver {leg: legread.solver_counts}."""
+        mdir, _, self.q = se.write_model(self.tmp, ("base", "cr2"))
+        se.dump(os.path.join(self.tmp, "runs", "thick-r", "fetched", "postpro", "palace.json"),
+                {"LinearSolver": {"TotalIts": 324, "TotalSolves": 162}})       # a stand-in output: two iterations a solve
+        self.assertEqual(self.write(("base", "cr2"))[0], "STORED")             # information: nothing refused
+        p = os.path.join(self.target, "records", "build.json")
+        rec = json.load(open(p)) if os.path.isfile(p) else json.loads(gzip.open(p + ".gz").read())
+        self.assertEqual(rec["linear_solver"], {"run-thick-r": {"total_its": 324, "total_solves": 162, "its_above_solves": True},
+                                                "run-thick-r2": {"total_its": None, "total_solves": None,
+                                                                 "its_above_solves": None}})
+
     def test_two_levels_serve_the_theory_form_of_limit(self):
         from limit import exponents, forms, stamps
         word, _, _ = self.write(("base", "cr2"), "THEORY")
