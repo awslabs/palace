@@ -816,7 +816,14 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     every output is unchanged. A Maxwell run's serving (`ServeMaxwellEnergies`) reads the
     fields' two parts in the stored models' pass and in the sections' pass, then the
     sections' reading against the field's largest conductor potential difference. No run
-    calls it yet: every output is unchanged.
+    calls it yet: every output is unchanged. A Maxwell run's serving after the solve
+    (`identificationv2maxwellsolve.hpp`, `ServeMaxwellSolvedRun`): the electrostatic
+    serving after the solve in the form of whole Maxwell fields (the fields' two parts in
+    volts per mesh unit, Palace's time-averaged electric and interface energies), per field
+    the totals, the rows, the ledgers' identities, the device cells' energies on the
+    Nedelec space, the energy-consistent total and MA's numbers, with the sections' scale,
+    the stored models' largest conductor potential difference and the feet that are no
+    anchor. No run calls it yet: every output is unchanged.
   - IDENTIFICATION v2, THE WIRING, the stored models' energies (lane idv2-wire, W3a;
     `identificationv2servingenergies.hpp`): on a rank's block of served owners, each
     owner's first candidate in rank whose archive passes is taken, its frame checked against
