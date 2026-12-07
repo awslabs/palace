@@ -63,6 +63,44 @@ std::int32_t LayerOfZ(const std::vector<double> &layer_z, double z)
   return -1;
 }
 
+// The root's names on every rank, their count and sizes first (collective; bit for bit).
+// The counts come from the root alone, so a size beyond one broadcast is refused on every
+// rank alike, before the next collective.
+std::vector<std::string> BroadcastNames(MPI_Comm comm,
+                                        const std::vector<std::string> &names)
+{
+  std::vector<std::int64_t> head = {0, 0};
+  std::vector<std::int64_t> sizes;
+  std::string all;
+  if (Mpi::Root(comm))
+  {
+    for (const auto &name : names)
+    {
+      sizes.push_back(static_cast<std::int64_t>(name.size()));
+      all += name;
+    }
+    head = {static_cast<std::int64_t>(sizes.size()), static_cast<std::int64_t>(all.size())};
+  }
+  MPI_Bcast(head.data(), 2, MPI_INT64_T, 0, comm);
+  if (head[0] > std::numeric_limits<int>::max() ||
+      head[1] > std::numeric_limits<int>::max())
+  {
+    throw std::logic_error("the wiring: the index's build names exceed one broadcast");
+  }
+  sizes.resize(static_cast<std::size_t>(head[0]));
+  all.resize(static_cast<std::size_t>(head[1]));
+  MPI_Bcast(sizes.data(), static_cast<int>(head[0]), MPI_INT64_T, 0, comm);
+  MPI_Bcast(all.data(), static_cast<int>(head[1]), MPI_CHAR, 0, comm);
+  std::vector<std::string> out;
+  std::size_t at = 0;
+  for (const auto size : sizes)
+  {
+    out.push_back(all.substr(at, static_cast<std::size_t>(size)));
+    at += static_cast<std::size_t>(size);
+  }
+  return out;
+}
+
 }  // namespace
 
 LibraryProcess ProcessOfStoreIndex(const nlohmann::json &index, double length_scale)
@@ -701,6 +739,7 @@ WiredLookup WireLookup(MPI_Comm comm, const ResponseCorrection &request,
   const HandedStations no_stations;
   const HandedStations &stations = root ? root->stations : no_stations;
   WiredLookup out;
+  std::vector<std::string> names;  // the index's build names, on the root
   out.handover = BroadcastHandOver(
       comm,
       [&]() -> HandOver
@@ -725,6 +764,10 @@ WiredLookup WireLookup(MPI_Comm comm, const ResponseCorrection &request,
               stop + "the store's index is refused: " + library.index.refusal->check +
               " (" + library.index.refusal->what + ")");
         }
+        for (const auto &entry : library.entries)
+        {
+          names.push_back(entry.build.row.name);
+        }
         LibraryLookup lookup(library, LookupOptions{v4.run, {}}, [&](const LibraryEntry &e)
                              { return ReadCandidateContacts(v4.store, e); });
         const PlaneMetalFunction metal =
@@ -744,6 +787,11 @@ WiredLookup WireLookup(MPI_Comm comm, const ResponseCorrection &request,
   {
     throw std::logic_error("the wiring: the owners' rows are not one a hand-over owner");
   }
+  out.builds = BroadcastNames(comm, names);
+  std::int64_t bytes =
+      Mpi::Root(comm) ? static_cast<std::int64_t>(PackHandOver(h).size()) : 0;
+  MPI_Bcast(&bytes, 1, MPI_INT64_T, 0, comm);
+  out.handover_bytes = static_cast<std::size_t>(bytes);
   auto files = HandOverDumpFiles(h);
   EnsureDirectory(dir / "handover", comm);
   if (Mpi::Root(comm))

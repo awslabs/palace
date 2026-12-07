@@ -20,6 +20,7 @@
 #include "models/identificationv2ownercellsmesh.hpp"
 #include "models/identificationv2preflight.hpp"
 #include "models/identificationv2provider.hpp"
+#include "models/identificationv2serving.hpp"
 #include "models/identificationv2splitstage.hpp"
 #include "models/identificationv2statement.hpp"
 #include "models/identificationv2wiring.hpp"
@@ -387,14 +388,14 @@ PassRadius PassRadiusOf(const IoData &iodata, const LibraryProcess &process)
   return r;
 }
 
-void RouteIdentification(
-    const config::ElectrostaticSolverData::ResponseCorrectionData &request,
-    const IoData &iodata, const mfem::ParMesh &mesh, const LibraryProcess &process,
-    const Version4Run *version4)
+std::shared_ptr<const ServingRoute>
+RouteIdentification(const config::ElectrostaticSolverData::ResponseCorrectionData &request,
+                    const IoData &iodata, const mfem::ParMesh &mesh,
+                    const LibraryProcess &process, const Version4Run *version4)
 {
   if (!SwitchOn(request))
   {
-    return;
+    return nullptr;
   }
   MPI_Comm comm = mesh.GetComm();
   Mpi::Print(comm, "{}", kSwitchOnLine);
@@ -634,11 +635,28 @@ void RouteIdentification(
   StopOnRootText(comm, table_stop);
   // PACKAGE P6, commit a4 (1): the lookup and the hand-over on every rank, once the earlier
   // stop has been told (ruling P6-R101 Q1); what it hands on (the answers and their owner
-  // rows, on every rank) is applied by package P7: nothing is applied here.
-  if (version4 != nullptr)
+  // rows, on every rank) is HELD for the serving after the solve (lane idv2-wire, WR-R2
+  // Q2): with the wiring's root and P4's input on the root.
+  if (version4 == nullptr)
   {
-    static_cast<void>(WireLookup(comm, request, *version4, wiring.get(), dir));
+    return nullptr;
   }
+  WiredLookup wired = WireLookup(comm, request, *version4, wiring.get(), dir);
+  auto route = std::make_shared<ServingRoute>();
+  route->store = version4->store, route->run = version4->run;
+  route->handover = std::move(wired.handover),
+  route->owner_row = std::move(wired.owner_row);
+  route->builds = std::move(wired.builds), route->handover_bytes = wired.handover_bytes;
+  route->root = std::move(wiring);
+  if (Mpi::Root(comm))
+  {
+    route->cells_input =
+        std::make_unique<owners::OwnerCellsRootInput>(std::move(cells_input));
+  }
+  Mpi::Print(comm,
+             "Identification v2 serving: the hand-over holds {:d} bytes on every rank\n",
+             route->handover_bytes);
+  return route;
 }
 
 void StopOnProfile(double R_um)

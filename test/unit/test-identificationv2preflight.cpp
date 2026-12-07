@@ -28,6 +28,7 @@
 #include "models/identificationv2geometry.hpp"
 #include "models/identificationv2keys.hpp"
 #include "models/identificationv2preflight.hpp"
+#include "models/identificationv2serving.hpp"
 #include "models/identificationv2split.hpp"
 #include "models/identificationv2splitstage.hpp"
 #include "models/identificationv2statement.hpp"
@@ -555,9 +556,23 @@ std::filesystem::path OnePassOf(const std::filesystem::path &output)
 // One seam pass on fixture `name` at the reference length Lc_um (L0 = 1 um; the fixture's
 // coordinates, in units of 3.8 um, scaled to units of Lc), the library's process stated
 // as the index states it (R = 1.9 / Lc as the reader derives it; R_um 1.9 as read).
+void SeamPassReturning(const std::string &name, double Lc_um,
+                       const std::filesystem::path &out,
+                       const std::optional<std::array<double, 5>> &profile,
+                       bool preflight_only, const Version4Run *version4,
+                       std::shared_ptr<const ServingRoute> *route);
 void SeamPass(const std::string &name, double Lc_um, const std::filesystem::path &out,
               const std::optional<std::array<double, 5>> &profile, bool preflight_only,
               const Version4Run *version4 = nullptr)
+{
+  SeamPassReturning(name, Lc_um, out, profile, preflight_only, version4, nullptr);
+}
+// The same pass, keeping the route the seam returns (lane idv2-wire, W1).
+void SeamPassReturning(const std::string &name, double Lc_um,
+                       const std::filesystem::path &out,
+                       const std::optional<std::array<double, 5>> &profile,
+                       bool preflight_only, const Version4Run *version4,
+                       std::shared_ptr<const ServingRoute> *route)
 {
   config::ElectrostaticSolverData::ResponseCorrectionData request;
   request.identification_v2 = true;
@@ -576,7 +591,12 @@ void SeamPass(const std::string &name, double Lc_um, const std::filesystem::path
     v[2] *= scale;
   }
   mfem::ParMesh mesh(MPI_COMM_WORLD, serial);
-  RouteIdentification(request, iodata, mesh, {1.9 / Lc_um, 1.9, profile, "um"}, version4);
+  auto held = RouteIdentification(request, iodata, mesh, {1.9 / Lc_um, 1.9, profile, "um"},
+                                  version4);
+  if (route != nullptr)
+  {
+    *route = std::move(held);
+  }
 }
 
 }  // namespace
@@ -682,6 +702,70 @@ TEST_CASE_METHOD(
   // The two runs looked the same owners up: the same answers' bytes.
   CHECK(BytesIn(OnePassOf(temp_dir / "only") / "handover" / "owner_tier.npy") ==
         BytesIn(OnePassOf(temp_dir / "full") / "handover" / "owner_tier.npy"));
+}
+
+TEST_CASE_METHOD(
+    palace::test::PerRankTempDir,
+    "IdentificationV2 serving THE HELD ROUTE on the tree's built store: a PreflightOnly "
+    "pass "
+    "returns the hand-over as dumped, its owner rows, the index's build names and its "
+    "size; "
+    "the root holds the wiring's root and P4's input (lane idv2-wire, WR-R2 Q2)",
+    "[identificationv2][Serial][Parallel]")
+{
+  const std::array<double, 5> profile = {0.2, 0.05, 90.0, 0.0, 0.0};
+  const Version4Run v4{std::filesystem::path(PALACE_TEST_DATA_DIR) / "identificationv2" /
+                           "p6" / "store-built",
+                       StoreRunKind::kElectrostatic};
+  std::shared_ptr<const ServingRoute> route;
+  SeamPassReturning("M1", 3.8, temp_dir / "held", profile, true, &v4, &route);
+  REQUIRE(route != nullptr);
+  CHECK(route->store == v4.store);
+  CHECK(route->run == StoreRunKind::kElectrostatic);
+  CHECK(route->owner_row.size() == route->handover.owners.size());
+  CHECK(route->handover_bytes == PackHandOver(route->handover).size());
+  CHECK(!route->builds.empty());
+  std::size_t candidates = 0;
+  for (const auto &answer : route->handover.owners)
+  {
+    for (const auto &c : answer.candidates)
+    {
+      CHECK(c.entry < route->builds.size());
+      candidates++;
+    }
+  }
+  // Every rank holds the same hand-over: its packed bytes are equal everywhere.
+  const std::string packed = PackHandOver(route->handover);
+  std::string root_packed = Mpi::Root(MPI_COMM_WORLD) ? packed : std::string();
+  int n = static_cast<int>(root_packed.size());
+  Mpi::Broadcast(1, &n, 0, MPI_COMM_WORLD);
+  root_packed.resize(static_cast<std::size_t>(n));
+  Mpi::Broadcast(n, root_packed.data(), 0, MPI_COMM_WORLD);
+  CHECK(packed == root_packed);
+  const bool root = Mpi::Root(MPI_COMM_WORLD);
+  CHECK((route->cells_input != nullptr) == root);
+  // Without a Version-4 library nothing is held (the record route's pass).
+  std::shared_ptr<const ServingRoute> none;
+  SeamPassReturning("M1", 3.8, temp_dir / "v3", profile, true, nullptr, &none);
+  CHECK(none == nullptr);
+  if (!root)
+  {
+    CHECK(route->root == nullptr);
+    return;
+  }
+  REQUIRE(route->root != nullptr);
+  CHECK(route->root->handed.owner_row == route->owner_row);
+  // The held hand-over is the one dumped: every file of the dump, byte for byte.
+  const auto dump = OnePassOf(temp_dir / "held") / "handover";
+  auto files = HandOverDumpFiles(route->handover);
+  files.merge(WiringDumpFiles(route->handover, route->root->handed));
+  CHECK(files.size() > 2);
+  for (const auto &[name, bytes] : files)
+  {
+    INFO(name);
+    CHECK(BytesIn(dump / name) == bytes);
+  }
+  INFO("candidates handed: " << candidates);
 }
 
 TEST_CASE_METHOD(

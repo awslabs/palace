@@ -233,11 +233,15 @@ WiringRoot WiringRootOf(const EdgeClassification &classification, const ChainSet
 // hand-over as broadcast and its owners' OwnerList rows (the root's
 // HandedOwners::owner_row, broadcast; std::logic_error on every rank where their count is
 // not the hand-over's owners'). root: the root's WiringRoot (nullptr elsewhere, or where
-// the preflight formed nothing).
+// the preflight formed nothing). builds: the index's build names by entry index (what
+// LookupCandidate::entry indexes), on every rank; handover_bytes: the hand-over's packed
+// size, the bytes each rank holds (lane idv2-wire, contract 2).
 struct WiredLookup
 {
   HandOver handover;
   std::vector<std::int64_t> owner_row;
+  std::vector<std::string> builds;
+  std::size_t handover_bytes = 0;
 };
 WiredLookup WireLookup(MPI_Comm comm, const ResponseCorrection &request,
                        const Version4Run &v4, const WiringRoot *root,

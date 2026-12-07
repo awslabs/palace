@@ -6,6 +6,7 @@
 
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -93,12 +94,15 @@ bool SwitchOn(const config::ElectrostaticSolverData::ResponseCorrectionData &req
 // root (package P1), printing its lines; nothing it computes reaches another output. With
 // `version4` (a Version-4 library: package P6's wiring, ruling P6-R101) the lookup of the
 // pass's 3D owners follows the preflight on every rank (WireLookup); a full run then stops
-// by name, nothing being applied.
+// by name, nothing being applied. It returns THE HELD ROUTE of a Version-4 pass (the
+// hand-over on every rank; the wiring's root and P4's root input on the root: lane
+// idv2-wire, WR-R2 Q2) for the serving after the solve; null otherwise.
 struct Version4Run;
-void RouteIdentification(
-    const config::ElectrostaticSolverData::ResponseCorrectionData &request,
-    const IoData &iodata, const mfem::ParMesh &mesh, const LibraryProcess &process,
-    const Version4Run *version4 = nullptr);
+struct ServingRoute;
+std::shared_ptr<const ServingRoute>
+RouteIdentification(const config::ElectrostaticSolverData::ResponseCorrectionData &request,
+                    const IoData &iodata, const mfem::ParMesh &mesh,
+                    const LibraryProcess &process, const Version4Run *version4 = nullptr);
 
 // THE SECOND SEAM, OF THE LIBRARY (package P6, design note 14.3; rulings P6-R12, P6-R47):
 // called by the three readers of the response library that serve a run (the check at load

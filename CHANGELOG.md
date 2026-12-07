@@ -760,6 +760,14 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     orient a section); for OFF-PLANE and STATION-CHECK owners a station is served by a
     section only by the fallback rule of the order of serving, when the wiring lane rules
     it (rulings P6-R127, P7-R73).
+  - IDENTIFICATION v2, PACKAGE P7, THE WIRING (lane idv2-wire, in progress; rulings WR-R1,
+    WR-R2): with the switch on and a Version-4 library the seam now HOLDS what it hands on:
+    the hand-over and its owners' rows on every rank, the index's build names, and on the
+    root the wiring's root and the owner cells' input, for the serving after the solve; the
+    log names the hand-over's bytes a rank. Its interface (the serving plan, the per-owner
+    record, the totals of a field part) is declared in `identificationv2serving.hpp`. Nothing
+    is applied yet: a full run still stops by name after the dumps; every output of a run is
+    unchanged.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the
