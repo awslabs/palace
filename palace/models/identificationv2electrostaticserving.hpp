@@ -49,8 +49,11 @@ struct SourceRawEnergies
 // THE NEW ROUTE'S SURFACE DENSITY AT ONE SAMPLE (one definition: ElectrostaticSolvedRun's
 // density): Palace's interface coefficient (GetUnfilteredCoefficient of the interface at
 // the part's E) at x mapped back into boundary element be of `mesh` (MFEM's Newton from
-// the centre; Palace's length units), times the time-average weight of a real field.
-// std::runtime_error naming `interface`: x does not map into be.
+// the centre; Palace's length units), times the time-average weight of a real field. x may
+// lie OUTSIDE the element on its plane: owner cells' signed parts have samples there (P4's
+// decomposition, exact for the element's polynomial extended), so the element's own field
+// is read at the reference point wherever it falls. std::runtime_error naming `interface`:
+// the map does not converge, or x lies off be's plane by more than 1e-10 of its scale.
 double InterfaceDensityAt(mfem::Coefficient &coefficient, mfem::ParMesh &mesh,
                           int interface, int be, const Point3 &x);
 
