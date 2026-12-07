@@ -64,6 +64,15 @@ ALWAYS = (
     "scnlib",
 )
 
+# Differences that the check allows, as (Spack package, superbuild version, Spack version), so
+# that it fails again when either side changes
+ALLOWED = {
+    # The CUDA files of Palace do not compile with fmt 12.2.0 and 12.2.1, which lack
+    # fmtlib/fmt#4813, so the superbuild builds 12.1.0, which Spack builds only with CUDA
+    # (Umpire requires it)
+    ("fmt", "12.1.0", "12.2.0"),
+}
+
 ENTRY = re.compile(r'^\s*set\(EXTERN_(\w+?)_(GIT_TAG|URL)\s+"([^"]*)"', re.M)
 # The version in the URL of a release archive, e.g. .../download/v3.12.0/json.tar.xz
 URL_VERSION = re.compile(r"/v?(\d+(?:\.\d+)+)(?=/|\.tar|\.zip)")
@@ -190,6 +199,12 @@ def main():
                         continue
                     found = f"{version} (commit {commit})" if commit else version
                 elif same_version(expected, version):
+                    continue
+                elif (package, expected, version) in ALLOWED:
+                    print(
+                        f"{lock}: Spack builds {package} {version}, the superbuild {expected}: "
+                        "allowed, see ALLOWED in scripts/check-spack-versions"
+                    )
                     continue
                 else:
                     found = version
