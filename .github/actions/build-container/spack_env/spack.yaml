@@ -3,7 +3,7 @@
 
 # Template to build a fully configured Palace with Spack.
 # 
-# - Compiler: GCC 15
+# - Compiler: GCC 14
 # - Math library: OpenBlas
 # - MPI Implementation: OpenMPI (with AWS EFA)
 
@@ -67,7 +67,7 @@ spack:
   - palace_base:
     - >-
       palace@develop+libxsmm+superlu-dist+mumps+sundials+strumpack+slepc+arpack+int64~parmetis
-      %gcc@15 ^openblas ^openmpi schedulers=none fabrics=ofi
+      %gcc@14 ^openblas ^openmpi schedulers=none fabrics=ofi
   - cuda_constraints:
     # Palace and its CUDA-capable dependencies receive the same multi-valued
     # architecture constraint. This is the single source of truth for the CUDA
@@ -86,8 +86,9 @@ spack:
       - [$cuda_constraints]
   specs:
     # FIXME(awslabs/palace#731): re-enable the `compilers` spec group when the
-    # underlying Spack spec-groups bug is fixed; gcc-15 is currently apt-
-    # installed in PalaceDockerfile.
+    # underlying Spack spec-groups bug is fixed; gcc-14 is currently apt-
+    # installed in PalaceDockerfile. Spack can then build GCC 15.3 or later
+    # instead (not 15.1 or 15.2: https://gcc.gnu.org/PR124802).
     #
     # - group: compilers
     #   # explicit false means that we do not want to include this in the
@@ -96,7 +97,7 @@ spack:
     #   specs:
     #     # If you change this, you might need to change PalaceDockerfile so
     #     # that we remove the compiler from the container
-    #     - gcc@15
+    #     - gcc@14
     #   override:
     #     concretizer:
     #       # Do not force the target to be specific, let it generic, so that
