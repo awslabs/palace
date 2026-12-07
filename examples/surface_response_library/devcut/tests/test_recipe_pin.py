@@ -13,7 +13,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspa
 from devcut import cut, frame, recipe, vzone, window  # noqa: E402
 
 RECORD = {
-    "recipe_version": "p10b-recipe-11",   # P10BC-R183: the builders' batch before the rebuild (P6-R78, recipe 9: rule F1 exact)
+    "recipe_version": "p10b-recipe-11",   # P10BC-R183: the builders' batch with BS2-R3's FGMRES (recipe 9: rule F1 exact)
     "profile": {"MetalThickness": 0.1, "OveretchDepth": 0.05, "SidewallAngle": 90.0, "TopRoundingRadius": 0.0,
                 "BottomRoundingRadius": 0.0},
     "recipes": {"base": [0.01, 0.25, 0.25, 0.5], "half": [0.005, 0.125, 0.125, 0.25], "gapgrade": [0.01, 0.25, 0.25, 0.5],
@@ -28,7 +28,8 @@ RECORD = {
     "depth_ladder_R": [3.0, 3.5, 4.0, 4.5, 5.0, 5.5, 6.0, 6.5, 7.0, 7.5, 8.0, 8.5, 9.0, 9.5, 10.0],   # P10BC-R85 (1)
     "sweep_depth_refusal": "would end on a box face", "wall_dz_max_R": 1.0,
     "wall_cap_ladder": {"k": [1, 2, 3], "c_k": "2^(-k/2)", "basis": "SEARCH"},   # P10BC-R100
-    "count_check": {"K": 320, "cause": "COUNT-CHECK", "words": "information, no bar"}}   # P10BC-R87
+    "count_check": {"K": 320, "cause": "COUNT-CHECK", "words": "information, no bar"},   # P10BC-R87
+    "ksp_type_3d": "FGMRES"}   # BS2-R3
 WINDOW = {"B10_NEIGHBOUR": 10.0, "B10_RAMP": 0.05, "B10_STEP": 0.01, "B10_TURN_TOL": 30.0, "B2_STEP": 0.1, "B2_STEPS": 19,
           "B8_CELL": 0.5, "B8_DIVISOR": 4.0, "B8_GAP": 1.0, "B8_MARGIN": 0.25, "CORNER_DEG": 30.0, "CORNER_FACTOR": 5.0,
           "DIE_AREA_TOL": 1e-06, "DIE_SLICE_UM": 0.5, "DIE_SLOPE_UM": 0.001, "DIE_SNAP_UM": 2e-06, "FILM": 0.1,
@@ -59,7 +60,7 @@ class RecipePin(unittest.TestCase):
     def test_a_changed_number_moves_the_record(self):
         """the vertex zone's size at 25 R (the number decision 2511 found unpinned), a level's divisor, a recipe's r."""
         for name, value in (("VZONE_SIZE_R", 25.0), ("LEVELS", {"cr2": 2.0, "cr4": 5.0}),
-                            ("RECIPES", dict(recipe.RECIPES, base=(0.02, 0.25, 0.25, 0.5)))):
+                            ("RECIPES", dict(recipe.RECIPES, base=(0.02, 0.25, 0.25, 0.5))), ("KSP_TYPE_3D", "CG")):
             with mock.patch.object(recipe, name, value):
                 self.assertNotEqual(recipe.constants(), RECORD, name)
 

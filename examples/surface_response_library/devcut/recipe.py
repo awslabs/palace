@@ -25,7 +25,8 @@ RECIPE_VERSION = "p10b-recipe-11"  # 2 (P10BC-R62, draft 7c2's F6): F4's dense C
 # the builders' batch before the rebuild, ONE move; 10 is 9's version-2 name): the join's second way after two SIGSEGV deaths
 # (P10BC-R181: a model the first way cannot join is joined by the front; every other mesh as before), a check sample's order
 # record and third-level pair limits stored, a forced check sample that cannot run passed to the next of its kind, the
-# rule version in build.json's stamps, each leg's iterations and solves recorded.
+# rule version in build.json's stamps, each leg's iterations and solves recorded; and (BS2-R3) the 3D legs' Krylov wrapper
+# KSP_TYPE_3D (FGMRES; was CG): the legs' configurations move.
 ENTRY_VERSION = 2   # the page's F6: THE ONE DEFAULT entry_version of a build, read by both families (P10BC-R142: page 7e's F8,
 # the cell arrays); version 1 only by a command's explicit --entry-version 1 (a test's, a fixture's)
 RECIPE_VERSION_V2 = "p10b-recipe-12"  # I1: a version-2 build's recipe (p10b-recipe-11 + the legs' CellMatrix key and F8's arrays)
@@ -39,6 +40,18 @@ CELL_KEY_LEVELS = "all"   # P10BC-R96: the corner levels whose leg carries the k
 # its solver (lib/legs.json 'solver'), and the entry's records keep each leg's resolved configuration (palace_config_resolved.json).
 LINEAR_SOLVER_3D = "MUMPS"
 LINEAR_SOLVERS_3D = ("MUMPS", "STRUMPACK")
+# BS2-R3: THE 3D LEGS' KRYLOV WRAPPER, the KSPType of every 3D leg's Solver.Linear block under both solvers (the levels, the
+# element-order legs, the count check, the gap check; the sections keep their own block). The factorisation is exact, so as
+# the preconditioner it converges in one application: CG applies it three times a source (B r0, B b, B r1), FGMRES once.
+# Measured on three real legs of the final plan on the build image (base CG then FGMRES on the same nodes; STRUMPACK): Palace
+# Total -21.0 % (4.30 M unknowns, 48 ranks), -23.4 % (9.74 M, 192 ranks), -16.1 % (20.1 M, 384 ranks); every stored matrix
+# within 1.6e-14, 2.7e-14, 6.9e-15 of its largest entry (the bar 1e-8); every source one iteration, residual below 1e-13.
+# Where an application does not converge (a factorisation that is not exact), FGMRES then iterates to Tol 1e-10 on the l2
+# residual (recurrence estimate) relative to ||b||_2, CG on the B-norm; with an inexact preconditioner both give the same
+# accuracy order on a desktop test (STRUMPACK-MP 7.0e-10 vs 5.8e-10, BoomerAMG 3.8e-9 vs 4.0e-9). THE MEMORY TERM: FGMRES
+# keeps 16 B an unknown an iteration up to MaxSize = MaxIts = 1000 (about 580 GB at 36 M unknowns) where a leg iterates
+# many times; the entry records each leg's TotalIts against its TotalSolves (legread.solver_counts, the flag).
+KSP_TYPE_3D = "FGMRES"
 # S2.8's five profile parameters of the library of record: MetalThickness, OveretchDepth (um), SidewallAngle (deg),
 # TopRoundingRadius, BottomRoundingRadius (um)
 PROFILE_NAMES = ("MetalThickness", "OveretchDepth", "SidewallAngle", "TopRoundingRadius", "BottomRoundingRadius")
@@ -206,7 +219,8 @@ def constants():
             "depth_ladder_R": list(DEPTH_LADDER_R), "sweep_depth_refusal": SWEEP_DEPTH_REFUSAL, "wall_dz_max_R": WALL_DZ_MAX_R,
             "wall_cap_ladder": None if WALL_CAP_LADDER_K is None else {"k": list(WALL_CAP_LADDER_K), "c_k": "2^(-k/2)",
                                                                        "basis": "SEARCH"},
-            "count_check": {"K": COUNT_CHECK_K, "cause": COUNT_CHECK_CAUSE, "words": COUNT_CHECK_WORDS}}
+            "count_check": {"K": COUNT_CHECK_K, "cause": COUNT_CHECK_CAUSE, "words": COUNT_CHECK_WORDS},
+            "ksp_type_3d": KSP_TYPE_3D}
 
 
 def gap_boxes(local_sizes, r, divisor=1.0):

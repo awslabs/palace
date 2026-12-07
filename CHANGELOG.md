@@ -1462,6 +1462,13 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     and solves and a flag where they exceed the solves (records/build.json `linear_solver`). A model
     prepared under `p10b-recipe-9` is refused (RECIPE) and prepared again. No Palace code or output
     changes.
+  - THE 3D LEGS' KRYLOV WRAPPER (BS2-R3): every 3D leg of the device-cut builder now names KSPType
+    FGMRES (`devcut.recipe.KSP_TYPE_3D`, was CG) for both solvers, so that the exact factorisation
+    is applied once a source instead of three times, measured on three legs as -21.0, -23.4 and
+    -16.1 % of Palace's total time with every stored matrix within 3e-14 of its largest entry, in
+    the same recipe move as the builders' batch above (`p10b-recipe-11`, version 2 `p10b-recipe-12`;
+    sections unchanged). No Palace code change; the stored tables move at round-off only (<= 2.7e-14
+    of the largest entry).
   - THE BATCH'S FIX ROUND (P10BC-R185; inside the batch's one recipe move), ONE JOIN WAY A MODEL:
     where a level's join child dies by SIGSEGV twice inside the cavity's volume mesh generation (the
     child's mark `join-TAG.cavity-mark` left by both deaths), the device-cut builder clears the
