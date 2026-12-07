@@ -23,11 +23,14 @@ characteristic length [`config["Model"]["Lc"]`](../config/reference.md#config-mo
 which by default is the largest dimension of the mesh, and so changes with its extent (the
 log prints it in meters). The terminals, current sources, and ports of the configuration
 span this depth, and the results are those of the slab: divide the capacitances, energies,
-powers, and fluxes by the depth in meters for their values per unit length. The `"R"`,
-`"L"`, and `"C"` of a lumped port are those of the port over the whole depth, so the same
-values give different results for another depth: a port with `"R": 50` in a slab 0.25 m
-deep gives the same S-parameters and energies as one with `"R": 12.5` in a slab 1 m deep.
-The surface values `"Rs"`, `"Ls"`, and `"Cs"` of a port do not depend on the depth.
+powers, and fluxes by the depth in meters for their values per unit length. A source
+current spans the depth too, so the inductances and magnetic energies of a 2D magnetostatic
+model vary inversely with it: multiply the inductances by the depth for values that do not
+depend on it. The `"R"`, `"L"`, and `"C"` of a lumped port are those of the port over the
+whole depth, so the same values give different results for another depth: a port with
+`"R": 50` in a slab 0.25 m deep gives the same S-parameters and energies as one with
+`"R": 12.5` in a slab 1 m deep. The surface values `"Rs"`, `"Ls"`, and `"Cs"` of a port do
+not depend on the depth.
 
 MFEM supports a [wide variety](https://mfem.org/mesh-formats/) of mesh formats. In
 addition, *Palace* has built-in support for
