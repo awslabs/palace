@@ -137,6 +137,18 @@ std::vector<ServedRecord> RecordsOfPlacement(const ServedPlacement &sp,
       }
       o.served[t] = e->energy;
     }
+    for (const auto &slot : pf.slot_energies)  // the per-entry rows' units (W4d)
+    {
+      auto &u = out.back().units.emplace_back();
+      u.fill(0.0);
+      for (std::size_t t = 0; t < kServedTypes; t++)
+      {
+        for (const TypeEnergy &x : slot)
+        {
+          u[t] = (x.type == kServedTypeNames[t]) ? x.energy : u[t];
+        }
+      }
+    }
   }
   return out;
 }
@@ -177,6 +189,14 @@ void PutRecord(std::string &out, const ServedRecord &s)
   Put(out, r.cell_device), Put(out, r.cell_device_d), Put(out, r.cell_bar);
   Put(out, r.cell_stored), Put(out, r.pieces_without_d), Put(out, r.residual);
   Put(out, r.departure);
+  Put(out, static_cast<std::uint64_t>(s.units.size()));
+  for (const auto &u : s.units)
+  {
+    for (const double x : u)
+    {
+      Put(out, x);
+    }
+  }
 }
 
 ServedRecord GetRecord(const std::vector<char> &in, std::size_t &at)
@@ -201,6 +221,19 @@ ServedRecord GetRecord(const std::vector<char> &in, std::size_t &at)
   r.cell_bar = Get<double>(in, at), r.cell_stored = Get<double>(in, at);
   r.pieces_without_d = Get<std::int64_t>(in, at), r.residual = Get<double>(in, at);
   r.departure = Get<double>(in, at);
+  const auto units = Get<std::uint64_t>(in, at);
+  if ((in.size() - at) / (kServedTypes * sizeof(double)) < units)
+  {
+    throw std::logic_error("the serving's gather: truncated units");
+  }
+  s.units.resize(units);
+  for (auto &u : s.units)
+  {
+    for (double &x : u)
+    {
+      x = Get<double>(in, at);
+    }
+  }
   return s;
 }
 

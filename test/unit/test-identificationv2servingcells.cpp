@@ -266,10 +266,19 @@ TEST_CASE("IdentificationV2 serving THE SAMPLES' CLASSES AND ENERGIES: the hand 
   const SurfaceCells c_world = cells_of(world, mine, root ? &in : nullptr);
   const SurfaceCells c_self = cells_of(MPI_COMM_SELF, all, &in);
   const HandOver h = CellsHandOver();
+  ServedEnergies served = CellsServed();  // W4d: the units' spans and ends broadcast too
+  served.covers[0].spans = {{{0.0, 0.5}, {0.5, 1.0}}};
+  served.covers[0].span_unit = {{0, 1}};
+  ServedRun &r0 = served.runs.emplace_back();
+  r0.run = 0, r0.owner = -1, r0.by = ServedBy::kSectionOwner, r0.ends = {0.0, 0.5, 1.0};
   const CellClassTable t_self =
-      CellClassTableOf(h, CellsStations(h), CellsPlan(), CellsServed(), 2);
+      CellClassTableOf(h, CellsStations(h), CellsPlan(), served, 2);
   CellClassTable t_world = root ? t_self : CellClassTable{};
   BroadcastCellClassTable(world, t_world);
+  CHECK((t_world.run_end_off == t_self.run_end_off && t_world.run_end == t_self.run_end &&
+         t_self.run_end.size() == 3 &&
+         t_world.covers.at(0).spans == served.covers[0].spans &&
+         t_world.covers[0].span_unit == served.covers[0].span_unit));
   CHECK((t_world.owner_record == t_self.owner_record &&
          t_world.owner_record_by == t_self.owner_record_by &&
          t_world.run_record == t_self.run_record && t_world.run_chain == t_self.run_chain &&
@@ -546,6 +555,14 @@ TEST_CASE(
     const V2Totals v =
         V2TotalsOf(f, ledgers[f], entries, t, plan, records, f ? raw1 : raw0);
     const double first = f ? strip(2, 4) : in0;  // h 0: its model at 0, its run r1 at 1
+    // W4d: ONE unboxed entry of the Type: its row IS the total, bit for bit, no flag; the
+    // boxed entry NOT-EVALUATED with its raw only.
+    const std::vector<double> raw_entry = {(f ? raw1 : raw0)[0], 7.0};
+    CHECK(RawByType(entries, raw_entry) == (f ? raw1 : raw0));
+    const V2Rows rows = V2RowsOf(f, ledgers[f], entries, records, v, raw_entry);
+    CHECK((rows.rows.at(0).corrected == v.corrected[0] && rows.rows[0].split_units == 0));
+    CHECK((rows.rows.at(1).word == "NOT-EVALUATED" && rows.rows[1].raw == 7.0));
+    CHECK(V2RowsLine(rows, f).find("SA one entry (the total)") != std::string::npos);
     CHECK(near(v.corrected[0],
                m * (644.0 / 3.0 - first - r0 - r2) + (f ? 5.0 : 2.0) + 4.0 + 3.0));
     CHECK(near(v.by_cause[kb(f ? ServedBy::kSectionConductors : ServedBy::kStoredModel)][0],
@@ -624,6 +641,106 @@ TEST_CASE(
   CHECK(ServedTypeOf(static_cast<int>(InterfaceDielectric::MA)) == 2);
   CHECK_THROWS_AS(ServedTypeOf(static_cast<int>(InterfaceDielectric::DEFAULT)),
                   std::logic_error);
+}
+
+TEST_CASE("IdentificationV2 serving THE PER-ENTRY ROWS: two unboxed entries of one Type, "
+          "the units' shares, the split flag, the rows' line",
+          "[identificationv2][Serial]")
+{
+  // W4d (ruling WR-R9 Q12 (A) sharpened) on the hand route with BOTH entries unboxed SA;
+  // the density (1 + f)(1 + x) in entry 0 and (1 + f) for x < 2 (0 beyond) in entry 1: a
+  // strip [a, b] x [-R, R] holds (1 + f)(b - a)(1 + (a + b) / 2) in entry 0 and (1 + f)
+  // (b - a) in entry 1 (b <= 2). The units: h 0's model two sub-slots (its cover's spans
+  // [0, 0.5], [0.5, 1]), the home's run r0 two sub-intervals [0, 1], [1, 2] (ends 0, 0.5,
+  // 1). Served (SA): part 0 k0 2 (units 1.5, 0.5), k5 (r2) 3 (none), k7 (r0) 4.25
+  // (units 2.5, 1.5 and 0.25 in a third unit without samples); part 1 k2 (r1) 5, k6 (r2) 3,
+  // k8 (r0) 4, none with units. Raw U_e: 100, 50 at part 0; 200, 100 at part 1.
+  const auto in = CellsRoot();
+  auto entries = CellsEntries();
+  entries[0].type = entries[1].type = static_cast<int>(InterfaceDielectric::SA);
+  entries[1].boxed = entries[1].box.axis_box = false;
+  const auto all = CellsElements();
+  SurfaceCells cells;
+  cells.geometry = BroadcastOwnerGeometry(MPI_COMM_SELF, &in, 1.0);
+  cells.entries = entries;
+  for (const auto &t : all)
+  {
+    cells.boundary_elements.push_back(t.boundary_element);
+  }
+  cells.result = RunOwnerCells(MPI_COMM_SELF, entries, all, cells.geometry,
+                               MfemPieceRules(2), {}, nullptr, &in);
+  const HandOver h = CellsHandOver();
+  ServedEnergies served = CellsServed();
+  served.covers[0].spans = {{{0.0, 0.5}, {0.5, 1.0}}};
+  served.covers[0].span_unit = {{0, 1}};
+  ServedRun &r0 = served.runs.emplace_back();
+  r0.run = 0, r0.owner = -1, r0.by = ServedBy::kSectionOwner, r0.ends = {0.0, 0.5, 1.0};
+  const std::array<double, 9> planted = {2.0, 0.0, 5.0, 0.0, 0.0, 3.0, 3.0, 4.25, 4.0};
+  for (std::size_t k = 0; k < planted.size(); k++)
+  {
+    served.records[k].record.served = {planted[k], 0.0, 0.0};
+  }
+  served.records[0].units = {{1.5, 0.0, 0.0}, {0.5, 0.0, 0.0}};
+  served.records[7].units = {{2.5, 0.0, 0.0}, {1.5, 0.0, 0.0}, {0.25, 0.0, 0.0}};
+  const ServingPlan plan = CellsPlan();
+  const CellClassTable t = CellClassTableOf(h, CellsStations(h), plan, served, 2);
+  CHECK(t.run_end_off == std::vector<std::int64_t>{0, 3, 3, 3, 3});
+  CHECK(t.run_end == std::vector<double>{0.0, 1.0, 2.0});
+  const std::vector<std::int64_t> owner_row = {1, 2, 3};
+  const CellClassifier classify(cells.geometry, t, h, owner_row, 1.0);
+  const SurfaceDensity density = [](std::int32_t e, std::size_t f, int, const Point3 &x)
+  { return (1.0 + double(f)) * (e == 0 ? 1.0 + x[0] : (x[0] < 2.0 ? 1.0 : 0.0)); };
+  const auto ledgers = ServingCellLedgers(MPI_COMM_SELF, cells, classify, 2, density);
+  const auto near = [](double a, double b) { return std::abs(a - b) <= 1e-12 * 500.0; };
+  // THE UNIT CHANNELS: r0's sub-intervals exact (their ends at element edges); h 0's two
+  // sub-slots partition its record (classed per sample: the end 2.5 inside an element).
+  CHECK((near(ledgers[0].Energy(0, 7, 1), 1.5) && near(ledgers[0].Energy(0, 7, 2), 2.5)));
+  CHECK((near(ledgers[0].Energy(1, 7, 1), 1.0) && near(ledgers[0].Energy(1, 7, 2), 1.0)));
+  CHECK((ledgers[0].Energy(0, 7, 3) == 0.0 && near(ledgers[1].Energy(0, 8, 1), 3.0)));
+  CHECK((ledgers[0].Energy(0, 0, 1) > 0.0 && ledgers[0].Energy(0, 0, 2) > 0.0));
+  CHECK(near(ledgers[0].Energy(0, 0, 1) + ledgers[0].Energy(0, 0, 2), 3.5));
+  CHECK(ledgers[0].Energy(1, 0, 1) == 0.0);
+  const std::array<std::vector<double>, 2> raw_entry = {std::vector<double>{100.0, 50.0},
+                                                        std::vector<double>{200.0, 100.0}};
+  for (std::size_t f = 0; f < 2; f++)
+  {
+    CAPTURE(f);
+    std::vector<ServedRecord> records = served.records;
+    const auto raw = RawByType(entries, raw_entry[f]);
+    CHECK(raw == std::array<double, 3>{f ? 300.0 : 150.0, 0.0, 0.0});
+    const V2Totals v = V2TotalsOf(f, ledgers[f], entries, t, plan, records, raw);
+    CHECK(near(v.corrected[0], f ? 273.0 : 144.25));
+    const V2Rows rows = V2RowsOf(f, ledgers[f], entries, records, v, raw_entry[f]);
+    REQUIRE(rows.rows.size() == 2);
+    const V2Row &a = rows.rows[0], &b = rows.rows[1];
+    CHECK((a.word.empty() && b.word.empty() && a.raw == raw_entry[f][0]));
+    CHECK(rows.entries == std::array<std::int64_t, 3>{2, 0, 0});
+    CHECK(rows.residual[0] <= rows.bar[0]);
+    // Part 0: k0's and k5's shares all entry 0's (no thin energy of entry 1 there: not
+    // split); k7's two units by their own shares and its rest 0.25 (the unit without
+    // samples) by k7's, 4 : 2: three split units each. Part 1: k8 without units by its
+    // shares 8 : 4 (split), k2 and k6 entry 0's.
+    const double e0 = f ? 8.0 / 3.0 : 1.5 + 1.5 * 2.5 / 3.5 + 0.25 * 4.0 / 6.0,
+                 e1 = f ? 4.0 / 3.0 : 1.0 + 1.5 / 3.5 + 0.25 * 2.0 / 6.0;
+    CHECK(near(a.corrected, f ? 200.0 - 35.0 + 8.0 + e0 : 100.0 - 13.0 + 5.0 + e0));
+    CHECK(near(b.corrected, f ? 100.0 - 4.0 + e1 : 50.0 - 2.0 + e1));
+    CHECK((a.split_units == (f ? 1 : 3) && b.split_units == (f ? 1 : 3)));
+    CHECK((near(a.split_energy, e0) && near(b.split_energy, e1)));
+    CHECK(near(a.corrected + b.corrected, v.corrected[0]));
+    const std::string line = V2RowsLine(rows, f);
+    CHECK((line.find("SA 2 entries") != std::string::npos &&
+           line.find("MS no entry") != std::string::npos &&
+           line.find("rows with split units 2") != std::string::npos &&
+           line.find("NOT-EVALUATED 0") != std::string::npos));
+    // The rows' line refuses a total they do not sum to and a raw that is not the totals'.
+    V2Totals off = v;
+    off.corrected[0] += 1.0;
+    CHECK_THROWS_AS(V2RowsOf(f, ledgers[f], entries, records, off, raw_entry[f]),
+                    std::logic_error);
+    std::vector<double> other = raw_entry[f];
+    other[1] += 1.0;
+    CHECK_THROWS_AS(V2RowsOf(f, ledgers[f], entries, records, v, other), std::logic_error);
+  }
 }
 
 TEST_CASE("IdentificationV2 serving A RUN'S RAW SUB-INTERVALS: the clipped stations' "
