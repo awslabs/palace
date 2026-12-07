@@ -224,7 +224,7 @@ ServedSolve ServeSolvedRun(mfem::ParMesh &mesh, const ServingRoute &route,
   const SurfaceDensity density = [&](std::int32_t e, std::size_t f, int be, const Point3 &x)
   { return joule * run.density(e, f, be, x); };
   const std::vector<owners::CellLedger> ledgers =
-      ServingCellLedgers(comm, cells, classify, parts.size(), density);
+      ServingCellLedgers(comm, cells, classify, parts.size(), density, run.density_part);
   // Per part on the root: the totals, the ledgers' identities, the per-entry rows.
   std::vector<std::vector<double>> raw_entry(parts.size());
   try

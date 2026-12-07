@@ -876,6 +876,14 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     (ruling WR-R12: a served build's stored MA tail bound against a named 2 percent bar and
     its r_bar; the share beyond it, the share with no record, the mean and largest bound).
     No run reaches it yet; every output file is unchanged.
+  - IDENTIFICATION v2, THE WIRING, the electrostatic run's inputs and rows (lane idv2-wire,
+    W6b-1; rulings WR-R2 Q1, WR-R12): the coverage status of a cell from its shares is one
+    function (today's cells call it unchanged); the participation table holds the new
+    route's fields (the column 'p corrected over the raw total', on that route's table only;
+    the flags MA-LIBRARY-UNCONVERGED and ECONS-PARTIAL; the sentence that the route's
+    resolution is not evaluated yet); the run's inputs from Palace's solve (the surface
+    density is Palace's interface coefficient at E = -Grad V, formed once a part on every
+    rank) and the rows of a source. No run reaches it yet; every output file is unchanged.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the

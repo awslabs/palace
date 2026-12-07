@@ -80,6 +80,16 @@ inline constexpr double kMaxwellGateMaximumLibraryDistance = 0.8;
 inline constexpr double kMaxwellGateMaximumCurvatureRatio = 0.25;
 inline constexpr const char *kParticipationBoundaryLawFlag = "boundary law not verified";
 inline constexpr const char *kParticipationMaNotCertified = "MA not certified";
+// Identification v2's route (lane idv2-wire, W6b): an MA row of an entry with served thin
+// MA energy on a build whose stored MA estimate is beyond its bar (ruling WR-R12 QA), a row
+// of an excitation whose energy-consistent total holds served pieces without their cell
+// form (WR-R2 Q6) and the information sentence of every target row there (WR-R12 QB).
+inline constexpr const char *kParticipationMaLibraryUnconvergedFlag =
+    "MA-LIBRARY-UNCONVERGED";
+inline constexpr const char *kParticipationEconsPartialFlag = "ECONS-PARTIAL";
+inline constexpr const char *kParticipationV2ResolutionNotEvaluated =
+    "resolution not evaluated under identification v2 (the census of the new route is "
+    "not built yet)";
 
 // The summary word of a row (column `summary`; SUPERVISOR-RULINGS R5, lane v1wordscode).
 inline constexpr const char *kParticipationSummaryOk = "OK";
@@ -275,6 +285,11 @@ struct SurfaceParticipationRow
   // Not a column: a tolerated library mismatch acts on this value (an interface row of a
   // listed target interface; a region row or a Type total of an affected Type).
   bool library_mismatch = false;
+  // Identification v2's route (W6b): p over the raw total U / E_raw (the column
+  // p_corrected_raw_total of a table of that route; p_corrected is U / E_cons there) and
+  // the three words above (their row flags and information).
+  double p_corrected_raw_total = std::numeric_limits<double>::quiet_NaN();
+  bool identification_v2 = false, ma_library_unconverged = false, econs_partial = false;
   // Not columns: the Maxwell gates of the row's fixed-trace estimate (flags and summary).
   ParticipationMaxwellGates gates;
   std::vector<ParticipationHistoryEntry> history;
@@ -431,8 +446,10 @@ class SurfaceParticipationTable
 public:
   // `path` the table file; `problem` Electrostatic / Eigenmode / Driven; `order` the FE
   // order of the run (the bar's order).
+  // `raw_total_column`: the table of identification v2's route (lane idv2-wire, W6b): the
+  // column p_corrected_raw_total beside p_corrected (ruling WR-R2 Q1 (A)).
   SurfaceParticipationTable(std::string path, std::string problem, int order,
-                            ParticipationVerdictBars bars);
+                            ParticipationVerdictBars bars, bool raw_total_column = false);
   const std::string &Problem() const { return problem; }
   const ParticipationVerdictBars &Bars() const { return bars; }
   // A row of the level being solved (root; iteration, unknowns and the join are set by
