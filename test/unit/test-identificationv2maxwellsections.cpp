@@ -1,0 +1,564 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+// THE SECTIONS SERVED TO A MAXWELL FIELD (lane idv2-wire-mx, commit MX3; contract 3.3;
+// rulings WM-R2 QM4, WM-R4, WM-R6): the section pass with the Maxwell integrand on a
+// Nedelec field against the electrostatic pass on its potential (MXS-1: a potential and a
+// loop), each station's own potentials on a voltage that varies along the run (MXS-2), the
+// reading, its scale and the count of WM-R6 (MXS-3). Synthetic, hand-made fixtures only.
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdio>
+#include <cstdlib>
+#include <functional>
+#include <limits>
+#include <numeric>
+#include <set>
+#include <string>
+#include <vector>
+#include <mfem.hpp>
+#include <catch2/catch_message.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include "models/identificationv2application.hpp"
+#include "models/identificationv2field.hpp"
+#include "models/identificationv2maxwellsections.hpp"
+#include "models/identificationv2maxwellserving.hpp"
+#include "models/identificationv2stations.hpp"
+#include "models/identificationv2walk.hpp"
+#include "models/identificationv2walkmeshtables.hpp"
+#include "utils/communication.hpp"
+
+using namespace palace;
+using namespace palace::identv2;
+
+namespace
+{
+
+// THE SYNTHETIC SECTION of the stations' cases (test-identificationv2stations.cpp's
+// SectionBuild, written again here): the closed square wall of half-width a drawn
+// counterclockwise from (-a, -a), knots every 2a / per_side and at the contacts' ends; the
+// own film's contact (group 1) on the right side at y in [0, film], the ground's (group 0)
+// on the left at the same heights; rows: group 1's lift, then K modes zero on every
+// contact, M-orthonormal; Q of SA, MS, MA fixed symmetric positive matrices.
+std::array<double, 2> PerimeterPoint(double a, double s)
+{
+  s = std::fmod(s, 8.0 * a);
+  if (s < 2.0 * a)
+  {
+    return {-a + s, -a};
+  }
+  if (s < 4.0 * a)
+  {
+    return {a, -a + (s - 2.0 * a)};
+  }
+  if (s < 6.0 * a)
+  {
+    return {a - (s - 4.0 * a), a};
+  }
+  return {-a, a - (s - 6.0 * a)};
+}
+
+StoredBuild SectionBuild(double a, int per_side, int K, double film = 0.1)
+{
+  std::set<double> perimeter;
+  for (int k = 0; k < 4 * per_side; k++)
+  {
+    perimeter.insert(2.0 * a * k / per_side);
+  }
+  const std::array<std::array<double, 3>, 2> contacts = {
+      {{3 * a, 3 * a + film, 1.0}, {7 * a - film, 7 * a, 0.0}}};
+  for (const auto &c : contacts)
+  {
+    perimeter.insert(c[0]);
+    perimeter.insert(c[1]);
+  }
+  StoredBuild b;
+  b.row.name = "sec";
+  b.row.family = "SECTION";
+  b.row.state = "BUILT";
+  b.has_arrays = true;
+  b.entry = {{"substrate_side", 1}};
+  auto &s = b.stored;
+  s.wall_dimension = 1;
+  s.groups = 2;
+  std::vector<double> at;
+  for (const double x : perimeter)
+  {
+    const auto p = PerimeterPoint(a, x);
+    s.X.insert(s.X.end(), p.begin(), p.end());
+    at.push_back(x);
+    int g = -1;
+    for (const auto &c : contacts)
+    {
+      g = (x >= c[0] && x <= c[1]) ? static_cast<int>(c[2]) : g;
+    }
+    s.group.push_back(g);
+  }
+  const std::size_t n = s.group.size();
+  for (std::size_t k = 0; k < n; k++)
+  {
+    s.cells.insert(s.cells.end(), {static_cast<int>(k), static_cast<int>((k + 1) % n)});
+  }
+  for (std::size_t k = 0; k < n; k++)
+  {
+    s.rows.push_back((s.group[k] == 1)   ? 1.0
+                     : (s.group[k] == 0) ? 0.0
+                                         : (s.X[2 * k] + a) / (2 * a));
+  }
+  s.row_kind = {StoredRowKind::kLift};
+  s.row_group = {1};
+  std::vector<std::vector<double>> modes;
+  for (int k = 1; modes.size() < static_cast<std::size_t>(K); k++)
+  {
+    std::vector<double> v(n, 0.0);
+    for (std::size_t i = 0; i < n; i++)
+    {
+      v[i] = (s.group[i] < 0) ? std::sin(k * M_PI * at[i] / (8 * a)) : 0.0;
+    }
+    for (const auto &u : modes)
+    {
+      const auto Mu = WallMassProduct(s, u);
+      const double c = std::inner_product(v.begin(), v.end(), Mu.begin(), 0.0);
+      for (std::size_t i = 0; i < n; i++)
+      {
+        v[i] -= c * u[i];
+      }
+    }
+    const auto Mv = WallMassProduct(s, v);
+    const double norm = std::sqrt(std::inner_product(v.begin(), v.end(), Mv.begin(), 0.0));
+    for (auto &x : v)
+    {
+      x /= norm;
+    }
+    modes.push_back(v);
+    s.rows.insert(s.rows.end(), v.begin(), v.end());
+    s.row_kind.push_back(StoredRowKind::kMode);
+    s.row_group.push_back(-1);
+  }
+  const std::size_t R = 1 + K;
+  for (const auto &[type, scale] :
+       {std::pair{"SA", 1.0e-18}, std::pair{"MS", 2.0e-18}, std::pair{"MA", 5.0e-19}})
+  {
+    std::vector<double> Q(R * R);
+    for (std::size_t i = 0; i < R; i++)
+    {
+      for (std::size_t j = 0; j < R; j++)
+      {
+        Q[i * R + j] = scale * ((i == j ? 2.0 + i : 0.0) +
+                                0.25 / (1.0 + std::abs(double(i) - double(j))));
+      }
+    }
+    s.responses.push_back({0, type, Q, std::nullopt});
+  }
+  b.prepared = PrepareStoredEntry(s);
+  return b;
+}
+
+// The device box [0, 20] x [-8, 8] x [-8, 8] um in cubes of 2 um, six tetrahedra each.
+mfem::Mesh Box()
+{
+  auto box =
+      mfem::Mesh::MakeCartesian3D(10, 8, 8, mfem::Element::TETRAHEDRON, 20.0, 16.0, 16.0);
+  for (int v = 0; v < box.GetNV(); v++)
+  {
+    double *x = box.GetVertex(v);
+    x[1] -= 8.0;
+    x[2] -= 8.0;
+  }
+  return box;
+}
+
+using Field = std::function<double(const mfem::Vector &)>;
+using VectorField = std::function<void(const mfem::Vector &, mfem::Vector &)>;
+
+// A potential V written into H1 of `order` on closed uniform nodes (a polynomial of degree
+// <= order with dyadic coefficients: exact at every node) and the Maxwell field E = -grad V
+// in Nedelec of `order` (the discrete gradient: exact) plus `loop` projected (null: none).
+struct TestFields
+{
+  mfem::H1_FECollection h1c;
+  mfem::ND_FECollection ndc;
+  mfem::ParFiniteElementSpace h1, nd;
+  mfem::ParGridFunction V, E;
+  TestFields(mfem::ParMesh &mesh, int order, const Field &v, const VectorField &loop = {})
+    : h1c(order, 3, mfem::BasisType::ClosedUniform), ndc(order, 3), h1(&mesh, &h1c),
+      nd(&mesh, &ndc), V(&h1), E(&nd)
+  {
+    mfem::FunctionCoefficient c(v);
+    V.ProjectCoefficient(c);
+    mfem::ParDiscreteLinearOperator grad(&h1, &nd);
+    grad.AddDomainInterpolator(new mfem::GradientInterpolator());
+    grad.Assemble();
+    grad.Finalize();
+    grad.Mult(V, E);
+    E *= -1.0;
+    if (loop)
+    {
+      mfem::VectorFunctionCoefficient l(3, loop);
+      mfem::ParGridFunction X(&nd);
+      X.ProjectCoefficient(l);
+      E += X;
+    }
+  }
+};
+
+constexpr double kHalfWidth = 3.0, kFilm = 0.1;
+
+// A straight stretch along x on the line (y, z), its span [1, 19] um.
+SectionStretch Stretch(std::int64_t owner, double y, double z, int metal, int substrate)
+{
+  SectionStretch s;
+  s.owner = owner;
+  s.build = "sec";
+  s.polyline = {0.0, y, z, 20.0, y, z};
+  s.xi0 = 1.0;
+  s.xi1 = 19.0;
+  s.metal_side = metal;
+  s.substrate_side = substrate;
+  return s;
+}
+
+// One section pass on `mesh` (um; R = 1 um): the owner blocks, the stations, each stretch's
+// group points at its first station's placed contacts (group 0 at (-a, film / 2), group 1
+// at (a, film / 2): the electrostatic pass's probes), then the electrostatic pass on V or
+// (`maxwell`) the Maxwell pass on the parts {E, null} with the integrand.
+struct SectionRun
+{
+  std::vector<int> blocks;
+  std::vector<SectionStretch> stretches;
+  std::vector<StretchStations> stations;
+  std::vector<StretchApplication> apps;
+  MaxwellSectionState state;
+};
+SectionRun Run(mfem::ParMesh &mesh, std::vector<SectionStretch> stretches,
+               const HeldEntries &held, const TestFields &f, int order, bool maxwell)
+{
+  SectionRun run;
+  const double R = 1.0, tau = kInFaceToleranceOverR * R;
+  run.blocks = OwnerBlocks(StretchWork(stretches, R), Mpi::Size(mesh.GetComm()));
+  run.stations = StationsOnMesh(mesh, stretches, run.blocks, order, 1.0, tau);
+  for (std::size_t i = 0; i < stretches.size(); i++)
+  {
+    auto &s = stretches[i];
+    if (run.stations[i].stations.empty())
+    {
+      continue;
+    }
+    const int s_z = (s.substrate_side == 1) ? 1 : -1;  // the build's substrate side is 1
+    const auto frame = FrameOfStation(run.stations[i].stations[0], s.metal_side, s_z);
+    for (const double x : {-kHalfWidth, kHalfWidth})
+    {
+      const double xy[2] = {x, 0.5 * kFilm};
+      const auto p = PlacedKnot(frame, xy, 1.0);
+      s.group_points.push_back({p[0], p[1], p[2]});
+    }
+  }
+  run.stretches = stretches;
+  const StationWalkSettings walk = {tau, kDeltaOutOverR * R, 1.0};
+  if (maxwell)
+  {
+    const std::array<const mfem::ParGridFunction *, 2> parts = {&f.E, nullptr};
+    run.apps = ApplySectionsAtStations(mesh, run.stretches, run.blocks, run.stations, held,
+                                       parts, {}, walk, MaxwellSectionIntegrand(run.state));
+  }
+  else
+  {
+    const std::array<const mfem::ParGridFunction *, 1> fields = {&f.V};
+    const std::array<double, 1> excitation = {1.0};
+    run.apps = ApplySectionsAtStations(mesh, run.stretches, run.blocks, run.stations, held,
+                                       fields, excitation, walk);
+  }
+  return run;
+}
+
+// The x component of a station frame's normal x up (the wall's counterclockwise sense).
+double NormalCrossUp(const SectionStretch &s, const Station &station)
+{
+  const auto frame =
+      FrameOfStation(station, s.metal_side, (s.substrate_side == 1) ? 1 : -1);
+  return frame.normal[1] * frame.up[2] - frame.normal[2] * frame.up[1];
+}
+
+void Report(const char *what, double value)
+{
+  if (std::getenv("IDENTV2_MX_REPORT") && Mpi::Root(MPI_COMM_WORLD))
+  {
+    std::printf("MX-REPORT %s %.6e\n", what, value);
+  }
+}
+
+// W: constant on both contacts (y = +-a) and at the probes, varying around the wall.
+double W(const mfem::Vector &x)
+{
+  return 0.5 + 0.25 * x(1) + (x(1) * x(1) - 9.0) * (0.125 + 0.0625 * x(2));
+}
+
+}  // namespace
+
+TEST_CASE("IdentificationV2 Maxwell sections: MXS-1 a potential and a loop",
+          "[identificationv2][Serial][Parallel]")
+{
+  // V = W + (y^2 - 9) x / 32 (constant on both contacts and at the probes; varying around
+  // the wall and along the run), p = 3; its Nedelec gradient plus a rigid rotation c (0,
+  // -z, y) about the stretches' line (curl 2 c e_x), on two stretches (metal and substrate
+  // sides +1 and -1). THE MAXWELL PASS = THE ELECTROSTATIC PASS ON V: every station's
+  // K-vector (relative to its largest) and the sums within 1e-12; the Im part (null) 0. THE
+  // ROTATION ALONE: each station's misclosure = -8 c a^2 (n x u)_x within 1e-12 and, after
+  // the spread by arc length, no potential: K-vectors within 1e-12 of 8 c a^2.
+  HeldEntries held;
+  held.builds.emplace("sec", SectionBuild(kHalfWidth, 6, 6, kFilm));
+  REQUIRE(held.builds.at("sec").prepared.accepted);
+  const std::vector<SectionStretch> stretches = {Stretch(0, 0.0, 0.0, 1, 1),
+                                                 Stretch(6, 0.0, 0.0, -1, -1)};
+  const int p = 3;
+  const double c = 0.0625, M0 = 8.0 * c * kHalfWidth * kHalfWidth;
+  const Field V = [](const mfem::Vector &x)
+  { return W(x) + 0.03125 * (x(1) * x(1) - 9.0) * x(0); };
+  const VectorField loop = [c](const mfem::Vector &x, mfem::Vector &e)
+  {
+    e.SetSize(3);
+    e(0) = 0.0;
+    e(1) = -c * x(2);
+    e(2) = c * x(1);
+  };
+  auto serial = Box();
+  mfem::ParMesh mesh(MPI_COMM_WORLD, serial);
+  const TestFields both(mesh, p, V, loop);
+  const TestFields rotation(mesh, p, [](const mfem::Vector &) { return 0.0; }, loop);
+  const auto es = Run(mesh, stretches, held, both, p, false);
+  const auto mx = Run(mesh, stretches, held, both, p, true);
+  const auto rot = Run(mesh, stretches, held, rotation, p, true);
+  REQUIRE(es.apps.size() == mx.apps.size());
+  REQUIRE(rot.apps.size() == mx.apps.size());
+  double worst = 0.0, worst_sum = 0.0, worst_m = 0.0, worst_loop = 0.0, served = 0.0;
+  for (std::size_t ai = 0; ai < mx.apps.size(); ai++)
+  {
+    const auto &e = es.apps[ai], &m = mx.apps[ai], &r = rot.apps[ai];
+    REQUIRE(e.fallback.empty());
+    REQUIRE(m.groups.size() == 2);
+    CHECK_FALSE(m.groups[0].conductors);
+    const auto &s = mx.stretches[m.stretch];
+    const auto &st = mx.stations[m.stretch].stations;
+    for (std::size_t j = 0; j < st.size(); j++)
+    {
+      const auto &a = e.stations[j].fields[0].amplitudes;
+      const auto &b = m.stations[j].fields[0].amplitudes;
+      REQUIRE(a.size() == b.size());
+      double scale = 0.0;
+      for (const double x : a)
+      {
+        scale = std::max(scale, std::abs(x));
+      }
+      for (std::size_t k = 0; k < a.size(); k++)
+      {
+        worst = std::max(worst, std::abs(a[k] - b[k]) / scale);
+      }
+      for (const double x : m.stations[j].fields[1].amplitudes)
+      {
+        CHECK(x == 0.0);
+      }
+      const double M = -M0 * NormalCrossUp(s, st[j]);
+      worst_m =
+          std::max(worst_m, std::abs(rot.state.reads[ai][j][0].misclosure[0] - M) / M0);
+      for (const double x : r.stations[j].fields[0].amplitudes)
+      {
+        worst_loop = std::max(worst_loop, std::abs(x) / M0);
+      }
+      served += 1.0;
+    }
+    for (int set = 0; set < 2; set++)
+    {
+      REQUIRE(m.sums[0][set].size() == e.sums[0][set].size());
+      for (std::size_t t = 0; t < e.sums[0][set].size(); t++)
+      {
+        const double x = e.sums[0][set][t].energy;
+        worst_sum = std::max(worst_sum, std::abs(m.sums[0][set][t].energy - x) / x);
+      }
+      for (const auto &t : m.sums[1][set])
+      {
+        CHECK(t.energy == 0.0);
+      }
+    }
+  }
+  Mpi::GlobalSum(1, &served, MPI_COMM_WORLD);
+  CHECK(served == 2.0 * 10.0 * (2 * p + 3));
+  CHECK(worst <= 1.0e-12);
+  CHECK(worst_sum <= 1.0e-12);
+  CHECK(worst_m <= 1.0e-12);
+  CHECK(worst_loop <= 1.0e-12);
+  Report("mxs1-k-vector", worst);
+  Report("mxs1-sums", worst_sum);
+  Report("mxs1-misclosure", worst_m);
+  Report("mxs1-loop-potential", worst_loop);
+  // The reading of the gradient (no departure at a contact): served, the sums unchanged.
+  auto apps = mx.apps;
+  const auto scale =
+      FinishMaxwellSections(mx.state, apps, mx.stations, nullptr, 1, MPI_COMM_WORLD);
+  REQUIRE(scale.size() == 1u);
+  CHECK(std::abs(scale[0].scale - 1.5) <= 1.0e-12 * 1.5);
+  for (std::size_t ai = 0; ai < apps.size(); ai++)
+  {
+    CHECK_FALSE(apps[ai].groups[0].conductors);
+    CHECK(apps[ai].sums[0][0].size() == mx.apps[ai].sums[0][0].size());
+  }
+}
+
+TEST_CASE("IdentificationV2 Maxwell sections: MXS-2 each station its own potentials",
+          "[identificationv2][Serial][Parallel]")
+{
+  // V = (1 + beta x) W, beta = 1 / 16 per um: the run's conductor voltage grows linearly
+  // along the run (a standing wave's slope; 1.0625 to 2.1875 times W's over the span), p =
+  // 4. In a station's plane the field is (1 + beta x_j) W's, so (ruling WM-R6) the run's
+  // sums = SUM_j w_j (1 + beta x_j)^2 E_j(W) within 1e-12 (E_j(W): the same station under
+  // W) and the sections' A_max = max_j (1 + beta x_j) |W_1 - W_0| (|W_1 - W_0| = 1.5)
+  // within 1e-12. A RUN-MEAN POTENTIAL (each station's V_ref, the run's mean V_1 - V_ref)
+  // moves the sums by more than 1 % (the amount printed with IDENTV2_MX_REPORT).
+  HeldEntries held;
+  held.builds.emplace("sec", SectionBuild(kHalfWidth, 6, 6, kFilm));
+  const auto &b = held.builds.at("sec");
+  const std::vector<SectionStretch> stretches = {Stretch(0, 0.0, 0.0, 1, 1),
+                                                 Stretch(6, 0.0, 0.0, -1, -1)};
+  const int p = 4;
+  const double beta = 0.0625;
+  const Field V = [beta](const mfem::Vector &x) { return (1.0 + beta * x(0)) * W(x); };
+  auto serial = Box();
+  mfem::ParMesh mesh(MPI_COMM_WORLD, serial);
+  const TestFields fw(mesh, p, W), fv(mesh, p, V);
+  const auto mw = Run(mesh, stretches, held, fw, p, true);
+  const auto mv = Run(mesh, stretches, held, fv, p, true);
+  double worst = 0.0, mean_route = std::numeric_limits<double>::infinity(), amax = 0.0;
+  for (std::size_t ai = 0; ai < mv.apps.size(); ai++)
+  {
+    const auto &app = mv.apps[ai];
+    const auto &st = mv.stations[app.stretch].stations;
+    std::array<std::vector<double>, 2> closed, mean;
+    double alpha = 0.0;
+    for (std::size_t j = 0; j < st.size(); j++)
+    {
+      const auto &V_j = mv.state.reads[ai][j][0].potential[0];
+      alpha += (V_j[1] - V_j[0]) / static_cast<double>(st.size());
+      amax = std::max(amax, (1.0 + beta * st[j].point[0]) * 1.5);
+    }
+    for (std::size_t j = 0; j < st.size(); j++)
+    {
+      const double f = 1.0 + beta * st[j].point[0];
+      const auto &E_w = mw.apps[ai].stations[j].fields[0].energies;
+      const auto &V_j = mv.state.reads[ai][j][0].potential[0];
+      const std::vector<double> run_mean = {V_j[0], V_j[0] + alpha};
+      const auto a =
+          ProjectWallLoad(b.stored, b.prepared, app.stations[j].fields[0].load, run_mean);
+      const auto E_mean = OwnedSlotEnergies(b.stored, a, std::vector<int>{0});
+      auto &c = closed[st[j].set];
+      auto &m = mean[st[j].set];
+      c.resize(E_w.size(), 0.0);
+      m.resize(E_w.size(), 0.0);
+      for (std::size_t t = 0; t < E_w.size(); t++)
+      {
+        c[t] += st[j].weight * f * f * E_w[t].energy;
+        m[t] += st[j].weight * E_mean[t].energy;
+      }
+    }
+    for (int set = 0; set < 2; set++)
+    {
+      REQUIRE(app.sums[0][set].size() == closed[set].size());
+      for (std::size_t t = 0; t < closed[set].size(); t++)
+      {
+        const double x = app.sums[0][set][t].energy;
+        worst = std::max(worst, std::abs(x - closed[set][t]) / closed[set][t]);
+        mean_route = std::min(mean_route, std::abs(mean[set][t] - x) / x);
+      }
+    }
+  }
+  Mpi::GlobalMax(1, &worst, MPI_COMM_WORLD);
+  Mpi::GlobalMax(1, &amax, MPI_COMM_WORLD);
+  Mpi::GlobalMin(1, &mean_route, MPI_COMM_WORLD);
+  CHECK(worst <= 1.0e-12);
+  CHECK(mean_route > 1.0e-2);
+  Report("mxs2-closed-form", worst);
+  Report("mxs2-run-mean-potential-smallest-shift", mean_route);
+  auto apps = mv.apps;
+  const auto scale =
+      FinishMaxwellSections(mv.state, apps, mv.stations, nullptr, 1, MPI_COMM_WORLD);
+  CHECK(std::abs(scale[0].sections - amax) <= 1.0e-12 * amax);
+  CHECK(scale[0].scale == scale[0].sections);
+  CHECK(scale[0].stricter == 0.0);
+}
+
+TEST_CASE("IdentificationV2 Maxwell sections: MXS-3 the reading, its scale and the count",
+          "[identificationv2][Serial][Parallel]")
+{
+  // V = W + delta z, p = 3: across each contact (its two knots at the heights 0 and the
+  // film's 0.1 um) the potential departs by 0.05 delta from the group's mean: each run's
+  // spread per group = 0.05 delta (part 0; 1e-12), part 1's 0; the reading 0.05 delta
+  // against the scale |V_1 - V_0| = 1.5. delta = 2 (6.7 % > 2 %): CONDUCTORS, both parts,
+  // the sums emptied; delta = 1/4 (0.83 %): served, the sums kept. THE SCALE (WM-R6 Q1
+  // (B)): a 3D pass's A_max of 100 serves delta = 2. THE COUNT (WM-R6): with the 3D pass's
+  // A_max 1 and three reads planted on the root at ratios 0.025 (CONDUCTORS by its own
+  // A_max, within the bar against the scale 1.5), 0.5 (beyond it) and 0.01 (not
+  // CONDUCTORS): 1.
+  HeldEntries held;
+  held.builds.emplace("sec", SectionBuild(kHalfWidth, 6, 6, kFilm));
+  const std::vector<SectionStretch> stretches = {Stretch(0, 0.0, 0.0, 1, 1),
+                                                 Stretch(6, 0.0, 0.0, -1, -1)};
+  const int p = 3;
+  auto serial = Box();
+  mfem::ParMesh mesh(MPI_COMM_WORLD, serial);
+  WalkMesh walk(mesh);
+  const auto planted = [](double ratio)
+  {
+    MaxwellPlacementRead r;
+    r.fields.resize(1);
+    auto &x = r.fields[0].read;
+    x.has_reading = true;
+    x.reading = ratio;
+    x.ratio = ratio;
+    return r;
+  };
+  for (const double delta : {2.0, 0.25})
+  {
+    CAPTURE(delta);
+    const TestFields f(mesh, p,
+                       [delta](const mfem::Vector &x) { return W(x) + delta * x(2); });
+    const auto mx = Run(mesh, stretches, held, f, p, true);
+    auto apps = mx.apps;
+    const auto own =
+        FinishMaxwellSections(mx.state, apps, mx.stations, nullptr, 1, MPI_COMM_WORLD);
+    CHECK(std::abs(own[0].scale - 1.5) <= 1.0e-12 * 1.5);
+    const bool conductors = delta > 1.0;
+    double worst = 0.0;
+    for (const auto &app : apps)
+    {
+      for (std::size_t part = 0; part < 2; part++)
+      {
+        CHECK(app.groups[part].conductors == conductors);
+        CHECK(app.sums[part][0].empty() == conductors);
+        CHECK(app.sums[part][1].empty() == conductors);
+      }
+      REQUIRE(app.groups[0].spread.size() == 2u);
+      for (std::size_t k = 0; k < 2; k++)
+      {
+        worst = std::max(worst,
+                         std::abs(app.groups[0].spread[k] - 0.05 * delta) / (0.05 * delta));
+        CHECK(app.groups[1].spread[k] == 0.0);
+      }
+    }
+    CHECK(worst <= 1.0e-12);
+    MaxwellServingState three_d{walk, {}, 0.0, nullptr, {}, {}, {conductors ? 100.0 : 1.0}};
+    if (Mpi::Root(MPI_COMM_WORLD) && !conductors)
+    {
+      three_d.reads = {planted(0.025), planted(0.5), planted(0.01)};
+    }
+    apps = mx.apps;
+    const auto with =
+        FinishMaxwellSections(mx.state, apps, mx.stations, &three_d, 1, MPI_COMM_WORLD);
+    CHECK(with[0].sections == own[0].sections);
+    CHECK(with[0].scale == std::max(own[0].sections, three_d.amax[0]));
+    CHECK(with[0].stricter == (conductors ? 0.0 : 1.0));
+    for (const auto &app : apps)
+    {
+      CHECK_FALSE(app.groups[0].conductors);
+      CHECK_FALSE(app.sums[0][0].empty());
+    }
+  }
+}

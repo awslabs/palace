@@ -799,6 +799,14 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     bit); a foot that does not lie on the device's metal, or lies farther than the
     library's metal thickness from its contact, is no anchor and is counted. A Maxwell run
     no longer refuses such a wall at load. No run calls it yet: every output is unchanged.
+    The sections (`identificationv2maxwellsections.hpp`): a station run served by its
+    section model reads a Maxwell field through the line integral of E.dl along each
+    station's closed wall (its misclosure spread by arc length), each station with its own
+    conductor potentials, then the section's own load and array core; the sections' pass
+    takes an optional integrand (`SectionIntegrand`; without one its arithmetic is
+    unchanged bit for bit); a run whose contacts depart by more than 2 % of the field's
+    largest conductor potential difference (the 3D pass's and the sections') is
+    CONDUCTORS. No run calls it yet: every output is unchanged.
   - IDENTIFICATION v2, THE WIRING, the stored models' energies (lane idv2-wire, W3a;
     `identificationv2servingenergies.hpp`): on a rank's block of served owners, each
     owner's first candidate in rank whose archive passes is taken, its frame checked against

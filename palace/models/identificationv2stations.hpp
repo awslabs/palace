@@ -7,6 +7,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <optional>
 #include <span>
@@ -261,6 +262,30 @@ struct StretchApplication
   std::array<double, 2> clipped_weight = {0.0, 0.0};
 };
 
+// THE SECTION INTEGRAND (rulings WM-R4, WM-R6): an optional replacement of what a piece
+// sends and of how its owner reads one station's wall; an empty member: today's arithmetic.
+// `piece`, on the piece's cell's rank: the p + 1 values of `field` (may be null) the piece
+// sends, written into `values` (one a parameter; `ip` their reference points in `cell`; the
+// item p0 -> p1, mesh units). `station`, on the owner: one station's wall (application
+// `app`, station `j`) at field `field`, per sub-segment in order (`lengths` theirs, um) its
+// pieces sorted by (t0, t1): their values made the potentials at their parameters, and
+// `groups` the station's group potentials (conductors: the run is CONDUCTORS at that
+// field). With `station` the probes are not walked and the application's groups hold zeros
+// (the reading: the caller's).
+struct SectionIntegrand
+{
+  std::function<void(const mfem::ParGridFunction *field, int cell,
+                     std::span<const mfem::IntegrationPoint> ip,
+                     const std::array<double, 3> &p0, const std::array<double, 3> &p1,
+                     std::span<double> values)>
+      piece;
+  std::function<void(std::size_t app, std::size_t j, std::size_t field,
+                     const StoredBuild &build, std::span<const WallSubSegment> subs,
+                     std::span<const double> lengths,
+                     std::vector<std::vector<PieceValues>> &wall, GroupPotentials &groups)>
+      station;
+};
+
 // THE SECTIONS AT THEIR STATIONS OF THIS RANK'S BLOCK (design note 7.3, 7.4, 19.6): per
 // stretch the owner rank holds (rank_of), each station's wall placed and cut into its
 // sub-segments, each group's reading points as probes 2 tau long along +e_z; each item
@@ -271,12 +296,14 @@ struct StretchApplication
 // (ExtendedReference from the nodes); one record a piece to the owner, which sorts an
 // item's pieces by (t0, t1) and assembles b in the fixed order: BIT-EQUAL at every rank
 // count and partition given the same field. `excitation`: per field its largest potential
-// (the group spread's bar). Scalar fields. Collective.
+// (the group spread's bar). Scalar fields; with `integrand` any fields it reads
+// (`excitation` then unread: it may be empty). Collective.
 std::vector<StretchApplication> ApplySectionsAtStations(
     mfem::ParMesh &mesh, const std::vector<SectionStretch> &stretches,
     std::span<const int> rank_of, const std::vector<StretchStations> &stations,
     const HeldEntries &held, std::span<const mfem::ParGridFunction *const> fields,
-    std::span<const double> excitation, const StationWalkSettings &settings);
+    std::span<const double> excitation, const StationWalkSettings &settings,
+    const SectionIntegrand &integrand = {});
 
 // THE BINARY64 DEVELOPER DUMP OF THE SECTIONS (design note 14, T18-a; ruling P7-R13; the 3D
 // form's OwnerDumpFiles, followed): one OwnerDumpRecord a served station and field (owner,

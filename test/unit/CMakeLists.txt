@@ -138,6 +138,7 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2maxwellserving.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2segmentflood.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2maxwellfeet.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2maxwellsections.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2servingcells.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-initialguess.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-interfaceownership.cpp
@@ -330,6 +331,7 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|IntelLLVM")
            ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2maxwelllines.cpp
            ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2maxwellserving.cpp
            ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2maxwellfeet.cpp
+           ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2maxwellsections.cpp
     APPEND PROPERTY COMPILE_OPTIONS "-ffp-contract=off"
   )
 endif()
