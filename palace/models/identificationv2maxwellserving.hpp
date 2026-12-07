@@ -101,7 +101,9 @@ struct MaxwellPlacementRead
 // its t0, by AssembleSegmentIntegrals; per edge its readers' weight x the triangle's edge
 // sign x the segment's integral, in the readers' order), the read (ReadMaxwellField at
 // A_max = 1), the median loads (TriangleMedianLoads per triangle of its pieces' median
-// stretches; MedianLoad), the amplitudes and energies of each part. R2.3'S FEET (MX2b):
+// stretches; MedianLoad), the amplitudes and energies of each part, its energies a sub-slot
+// (the per-entry rows' units) and its cell form's energy (OwnedCellEnergy where the build's
+// cell is D-READ; else 0), the electrostatic chunk's PlacementField. R2.3'S FEET (MX2b):
 // ReadMaxwellFeet on the chunk's walls (`located` its placed vertices, `feet` the run's);
 // a placement with a foot that is no anchor is loaded again with those contacts masked
 // (PrepareMaxwellWall's far_off) and read on that wall with the anchoring feet's

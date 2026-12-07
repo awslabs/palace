@@ -9,6 +9,7 @@
 #include <mfem.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include "models/identificationv2application.hpp"
+#include "models/identificationv2cellread.hpp"
 #include "models/identificationv2field.hpp"
 #include "models/identificationv2library.hpp"
 #include "models/identificationv2maxwellfeet.hpp"
@@ -176,6 +177,25 @@ TEST_CASE("IdentificationV2 Maxwell serving A POTENTIAL READ AS A MAXWELL FIELD 
     block = {MaxwellServed(0, kOneGroupBuild, held, {1.0, 0.0, 0.0, 1.0}, {0.0, 0.0}),
              MaxwellServed(1, kThreeGroupBuild, held, {0.0, 1.0, -1.0, 0.0}, {5.0, -3.0})};
   }
+  // The one-group build's cell form planted as its own SA responses' Q (D_s = Q_SA,s; the
+  // wiring's W5 case's form): a part's cell energy over the assigned sub-slots is then its
+  // served SA energy (the end-to-end case found a Maxwell read that formed no cell energy
+  // and no sub-slot energies: the consistent total's stored side and the rows' units).
+  if (root)
+  {
+    StoredBuild &planted = held.builds.at(kOneGroupBuild);
+    planted.cell = StoredCell{};
+    planted.cell.state = CellState::kRead;
+    for (const auto &r : planted.stored.responses)
+    {
+      if (r.type == "SA")
+      {
+        planted.cell.sub_slots.resize(
+            std::max(planted.cell.sub_slots.size(), static_cast<std::size_t>(r.slot) + 1));
+        planted.cell.sub_slots[static_cast<std::size_t>(r.slot)].D = r.Q;
+      }
+    }
+  }
   auto serial = MaxwellBox(6);
   mfem::ParMesh mesh(comm, serial);
   mfem::H1_FECollection h1(4, 3);
@@ -284,6 +304,26 @@ TEST_CASE("IdentificationV2 Maxwell serving A POTENTIAL READ AS A MAXWELL FIELD 
       sum[i] += second[i];
     }
     CHECK(Relative(sum, Energies(both)) <= 1.0e-15);
+    // Every part's energies a sub-slot (W4d) and its cell form's energy (W5).
+    for (const auto &field : r.fields)
+    {
+      for (const PlacementField &pf : field.part)
+      {
+        REQUIRE(pf.slot_energies.size() == slots.size());
+        for (std::size_t k = 0; k < slots.size(); k++)
+        {
+          CHECK(Energies(pf.slot_energies[k]) ==
+                Energies(OwnedSlotEnergies(build.stored, pf.amplitudes,
+                                           std::vector<int>{slots[k]})));
+        }
+        const auto sa = std::find_if(pf.energies.begin(), pf.energies.end(),
+                                     [](const TypeEnergy &x) { return x.type == "SA"; });
+        REQUIRE(sa != pf.energies.end());
+        CHECK(std::abs(pf.cell - (p == 0 ? sa->energy : 0.0)) <=
+              1.0e-14 * std::abs(sa->energy));
+      }
+    }
+    CHECK((p != 0 || r.fields[0].part[0].cell > 0.0));
   }
 }
 

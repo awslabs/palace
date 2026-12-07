@@ -836,7 +836,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     are unchanged. Each field's reading line and its `V2Serving` entry count the served
     owners whose near-edge cell holds a point of a lumped, wave or Floquet port, an absorbing
     face or an impedance face with Rs or Cs (`PORT-IN-CELL`, information: those owners stay
-    served).
+    served). A Maxwell field's 3D stored-model owners now carry their cell energy a^T D a (the
+    energy-consistent total's stored side) and their energies a sub-slot (the rows' units),
+    as the electrostatic serving forms them.
   - IDENTIFICATION v2, THE WIRING, the stored models' energies (lane idv2-wire, W3a;
     `identificationv2servingenergies.hpp`): on a rank's block of served owners, each
     owner's first candidate in rank whose archive passes is taken, its frame checked against

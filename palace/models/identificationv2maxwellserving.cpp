@@ -9,6 +9,7 @@
 #include <string>
 #include <tuple>
 #include "models/identificationv2application.hpp"
+#include "models/identificationv2cellread.hpp"
 #include "models/identificationv2field.hpp"
 #include "models/identificationv2maxwellfeet.hpp"
 #include "models/identificationv2stations.hpp"
@@ -203,6 +204,15 @@ MaxwellPlacementRead ReadPlacement(const StoredBuild &build,
       pf.groups.spread = mf.read.spread;
       pf.amplitudes = ProjectWallLoad(build.stored, build.prepared, b[p], mf.read.V[p]);
       pf.energies = OwnedSlotEnergies(build.stored, pf.amplitudes, placement.owned_slots);
+      for (const int slot : placement.owned_slots)  // the per-entry rows' units (W4d)
+      {
+        pf.slot_energies.push_back(
+            OwnedSlotEnergies(build.stored, pf.amplitudes, std::vector<int>{slot}));
+      }
+      if (build.cell.state == CellState::kRead)  // the consistent total's stored side (W5)
+      {
+        pf.cell = OwnedCellEnergy(build.cell, pf.amplitudes, placement.owned_slots);
+      }
     }
   }
   return out;
@@ -461,7 +471,8 @@ ChunkConsumer MaxwellChunkConsumer(MaxwellServingState &state)
             if (field.read.ratio > kMaxwellReadingBar)
             {
               pf.groups.conductors = true;
-              pf.amplitudes.clear(), pf.energies.clear();
+              pf.amplitudes.clear(), pf.energies.clear(), pf.slot_energies.clear();
+              pf.cell = 0.0;
             }
           }
         }
