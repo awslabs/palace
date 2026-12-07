@@ -34274,6 +34274,13 @@ SurfaceResponseOperator::SurfaceResponseOperator(
     geometry_ledger.Enforce("electrostatic surface-response configuration");
     return;
   }
+  // IDENTIFICATION v2's ROUTE (lane idv2-wire, W6b; ruling WR-R14 (1)): a Version-4
+  // library's full run holds the route and no configuration: the raw form at construction
+  // (the driver saves this record, runs the thin solve and serves the route after it).
+  if (serving_route)
+  {
+    return;
+  }
   MFEM_VERIFY(!config->models.empty() && !config->patches.empty(),
               "Surface response correction requires at least one model and patch!");
   SetupStamp("geometry");

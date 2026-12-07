@@ -361,4 +361,91 @@ TEST_CASE("IdentificationV2 serving THE SURFACE DENSITY: Palace's interface coef
   }
 }
 
+TEST_CASE("IdentificationV2 serving THE COVERAGE LINE: served and raw shares of the "
+          "near-edge energy by cause and word, the run-time fallbacks apart, MA's numbers",
+          "[identificationv2][Serial]")
+{
+  V2Totals t;
+  const auto by = [&](ServedBy b) -> std::array<double, kServedTypes> &
+  { return t.by_cause[static_cast<std::size_t>(b)]; };
+  CHECK(V2CoverageLine(3, kSA, t, MaServed{}) ==
+        "Identification v2 coverage SA, source 3: no near-edge energy");
+  t.near_edge[kSA] = 4.0;
+  by(ServedBy::kStoredModel)[kSA] = 3.6;
+  by(ServedBy::kSectionOwner)[kSA] = 0.12;
+  by(ServedBy::kSectionNotBuilt)[kSA] = 0.08;
+  by(ServedBy::kSectionDrive)[kSA] = 0.04;
+  by(ServedBy::kSectionSlots)[kSA] = 0.02;
+  by(ServedBy::kSectionConductors)[kSA] = 0.01;
+  by(ServedBy::kSectionUnanchored)[kSA] = 0.01;
+  by(ServedBy::kRaw)[kSA] = 0.12;
+  t.raw_by_word["NO-MODEL"][kSA] = 0.08;
+  t.raw_by_word["WEDGE"][kSA] = 0.04;
+  t.raw_by_word["OWN-STRETCH"][kMA] = 1.0;  // another Type's word: not on SA's line
+  const std::string line = V2CoverageLine(3, kSA, t, MaServed{});
+  CAPTURE(line);
+  CHECK(
+      line ==
+      "Identification v2 coverage SA, source 3: served 97.00 % of the near-edge energy "
+      "N_T 4.000000e+00 J: 3D models 90.00 %, sections 7.00 % (section owners 3.00 %, "
+      "NOT-BUILT 2.00 %, run-time fallbacks DRIVE 1.00 %, SLOTS 0.50 %, CONDUCTORS 0.25 %, "
+      "UNANCHORED 0.25 %); raw 3.00 % by word {NO-MODEL 2.00 %, WEDGE 1.00 %}; served + "
+      "raw 100.00 %");
+  // MA: of N_MA, what was served beyond the library bar and without a record.
+  t.near_edge[kMA] = 2.0;
+  by(ServedBy::kStoredModel)[kMA] = 1.0;
+  by(ServedBy::kRaw)[kMA] = 1.0;
+  MaServed ma;
+  ma.beyond = 0.1, ma.ungraded = 0.5, ma.graded = 0.5, ma.mean_b_conv = 0.0125,
+  ma.largest_b_conv = 0.03;
+  const std::string ma_line = V2CoverageLine(3, kMA, t, ma);
+  CAPTURE(ma_line);
+  CHECK(ma_line.find("served 50.00 %") != std::string::npos);
+  CHECK(ma_line.find("raw 50.00 % by word {OWN-STRETCH 50.00 %}") != std::string::npos);
+  CHECK(ma_line.find("beyond the library bar (0.02) 5.00 % of N_MA, without a convergence "
+                     "record 25.00 %, b_conv mean 0.0125 and largest 0.03") !=
+        std::string::npos);
+  CHECK(line.find("N_MA") == std::string::npos);
+}
+
+TEST_CASE_METHOD(test::PerRankTempDir,
+                 "IdentificationV2 serving THE PER-OWNER FILE: one row a served record of "
+                 "each source, its cause, word and energies",
+                 "[identificationv2][Serial]")
+{
+  ServedSolve solve;
+  for (const auto &[field, by, word, served] :
+       {std::tuple{0, ServedBy::kStoredModel, "", 1.5},
+        std::tuple{1, ServedBy::kRaw, "NO-MODEL", 0.0}})
+  {
+    ServedRecord &r = solve.records.emplace_back();
+    r.record.owner = 4, r.record.row = 9, r.record.field.field = field, r.record.by = by;
+    r.record.word = word, r.record.served[kSA] = served, r.record.thin[kSA] = 0.25;
+  }
+  std::vector<SourceRawEnergies> raw(2);
+  raw[0].source = 11, raw[1].source = 12;
+  const auto path = temp_dir / "surface-response-owners.csv";
+  WriteServedOwnersTable(path.string(), solve, raw);
+  std::ifstream in(path);
+  std::string line;
+  std::getline(in, line);
+  const auto h = Fields(line);
+  const auto Column = [&](const std::string &name)
+  { return static_cast<std::size_t>(std::find(h.begin(), h.end(), name) - h.begin()); };
+  REQUIRE(Column("served by") < h.size());
+  std::vector<std::vector<std::string>> rows;
+  while (std::getline(in, line))
+  {
+    rows.push_back(Fields(line));
+  }
+  REQUIRE(rows.size() == 2);
+  CHECK(std::stod(rows[0][Column("source")]) == 11.0);
+  CHECK(std::stod(rows[1][Column("source")]) == 12.0);
+  CHECK(rows[0][Column("served by")] == "3D models");
+  CHECK(rows[1][Column("served by")] == "raw");
+  CHECK(rows[1][Column("word")] == "NO-MODEL");
+  CHECK(std::stod(rows[0][Column("served SA (J)")]) == 1.5);
+  CHECK(std::stod(rows[1][Column("thin SA (J)")]) == 0.25);
+}
+
 }  // namespace palace

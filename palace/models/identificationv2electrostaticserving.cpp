@@ -3,6 +3,7 @@
 
 #include "models/identificationv2electrostaticserving.hpp"
 
+#include <array>
 #include <cmath>
 #include <limits>
 #include <memory>
@@ -18,9 +19,11 @@
 #include "models/laplaceoperator.hpp"
 #include "models/materialoperator.hpp"
 #include "models/surfacepostoperator.hpp"
+#include "utils/communication.hpp"
 #include "utils/constants.hpp"
 #include "utils/iodata.hpp"
 #include "utils/labels.hpp"
+#include "utils/tablecsv.hpp"
 
 namespace palace::identv2
 {
@@ -248,6 +251,254 @@ V2ParticipationRows(const SourceRawEnergies &raw, const std::map<int, std::strin
         part.ma.beyond_entry[e] > 0.0;
   }
   return rows;
+}
+
+namespace
+{
+
+// The causes' names (ServedBy's order) on the coverage line and in palace.json.
+constexpr std::array<const char *, kServedByCount> kCauseNames = {
+    "3D models", "section owners", "NOT-BUILT", "DRIVE",
+    "SLOTS",     "CONDUCTORS",     "raw",       "UNANCHORED"};
+
+double Of(const V2Totals &totals, ServedBy by, std::size_t type)
+{
+  return totals.by_cause.at(static_cast<std::size_t>(by)).at(type);
+}
+
+}  // namespace
+
+std::string V2CoverageLine(int source, std::size_t type, const V2Totals &totals,
+                           const MaServed &ma)
+{
+  const double N = totals.near_edge.at(type);
+  std::string line = fmt::format(
+      "Identification v2 coverage {}, source {}: ", kServedTypeNames.at(type), source);
+  if (!(N > 0.0))
+  {
+    return line + "no near-edge energy";
+  }
+  const auto pc = [N](double energy) { return 100.0 * energy / N; };
+  double served = 0.0, sections = 0.0;
+  for (std::size_t b = 0; b < kServedByCount; b++)
+  {
+    const auto by = static_cast<ServedBy>(b);
+    served += (by == ServedBy::kRaw) ? 0.0 : Of(totals, by, type);
+    sections +=
+        (by == ServedBy::kRaw || by == ServedBy::kStoredModel) ? 0.0 : Of(totals, by, type);
+  }
+  const double raw = Of(totals, ServedBy::kRaw, type);
+  line += fmt::format(
+      "served {:.2f} % of the near-edge energy N_T {:.6e} J: 3D models {:.2f} %, sections "
+      "{:.2f} % (section owners {:.2f} %, NOT-BUILT {:.2f} %, run-time fallbacks DRIVE "
+      "{:.2f} %, SLOTS {:.2f} %, CONDUCTORS {:.2f} %, UNANCHORED {:.2f} %); raw {:.2f} % "
+      "by "
+      "word {{",
+      pc(served), N, pc(Of(totals, ServedBy::kStoredModel, type)), pc(sections),
+      pc(Of(totals, ServedBy::kSectionOwner, type)),
+      pc(Of(totals, ServedBy::kSectionNotBuilt, type)),
+      pc(Of(totals, ServedBy::kSectionDrive, type)),
+      pc(Of(totals, ServedBy::kSectionSlots, type)),
+      pc(Of(totals, ServedBy::kSectionConductors, type)),
+      pc(Of(totals, ServedBy::kSectionUnanchored, type)), pc(raw));
+  bool first = true;
+  for (const auto &[word, energy] : totals.raw_by_word)
+  {
+    if (energy.at(type) != 0.0)
+    {
+      line += fmt::format("{}{} {:.2f} %", first ? "" : ", ", word, pc(energy.at(type)));
+      first = false;
+    }
+  }
+  line += fmt::format("}}; served + raw {:.2f} %", pc(served) + pc(raw));
+  if (type == ServedTypeOf(static_cast<int>(InterfaceDielectric::MA)))
+  {
+    line +=
+        fmt::format("; MA of what was served: beyond the library bar ({:g}) {:.2f} % of "
+                    "N_MA, without a convergence record {:.2f} %, b_conv mean {:.4g} "
+                    "and largest {:.4g}",
+                    kMaLibraryConvergenceBar, pc(ma.beyond), pc(ma.ungraded),
+                    ma.mean_b_conv, ma.largest_b_conv);
+  }
+  return line;
+}
+
+namespace
+{
+
+nlohmann::json SourceMetadata(int source, const ServedPartResult &part, std::int64_t drive)
+{
+  const V2Totals &t = part.totals;
+  nlohmann::json s;
+  s["Source"] = source;
+  s["RawTotal"] = t.raw_total;
+  s["ConsistentTotal"] = t.consistent_total;
+  s["CoveredShare"] = t.covered_share;
+  s["PiecesWithoutD"] = t.pieces_without_d;
+  s["DriveOwners"] = drive;
+  for (std::size_t T = 0; T < kServedTypes; T++)
+  {
+    auto &type = s["Types"][kServedTypeNames[T]];
+    type["Raw"] = t.raw[T];
+    type["Corrected"] = t.corrected[T];
+    type["NearEdge"] = t.near_edge[T];
+    for (std::size_t b = 0; b < kServedByCount; b++)
+    {
+      type["ByCause"][kCauseNames[b]] = t.by_cause[b][T];
+    }
+    for (const auto &[word, energy] : t.raw_by_word)
+    {
+      type["RawByWord"][word] = energy[T];
+    }
+    type["L5"] = part.check.l5_read[T] ? nlohmann::json(part.check.l5_residual[T])
+                                       : nlohmann::json(nullptr);
+    type["RowsResidual"] = part.rows.residual[T];
+  }
+  s["MA"] = {{"Beyond", part.ma.beyond},
+             {"Ungraded", part.ma.ungraded},
+             {"Graded", part.ma.graded},
+             {"MeanBConv", part.ma.mean_b_conv},
+             {"LargestBConv", part.ma.largest_b_conv}};
+  s["BoundaryWedges"] = part.boundary_wedges;
+  return s;
+}
+
+}  // namespace
+
+ElectrostaticServing
+ServeElectrostaticRun(const IoData &iodata, const ResponseCorrection &request,
+                      LaplaceOperator &laplace_op, const SurfacePostOperator &surf,
+                      const ServingRoute &route, std::span<const Vector> V,
+                      std::span<const SourceRawEnergies> raw,
+                      const std::map<int, std::string> &types, const std::set<int> &regions)
+{
+  if (raw.size() != V.size())
+  {
+    throw std::logic_error(fmt::format(
+        "identification v2 serving: raw energies of {} sources for {} solved sources",
+        raw.size(), V.size()));
+  }
+  const SolvedRun run = ElectrostaticSolvedRun(iodata, request, laplace_op,
+                                               laplace_op.GetMaterialOp(), surf, V);
+  mfem::ParFiniteElementSpace &h1 = laplace_op.GetH1Space().Get();
+  std::vector<std::unique_ptr<mfem::ParGridFunction>> potentials;
+  std::vector<SolvedPart> parts;
+  for (std::size_t k = 0; k < V.size(); k++)
+  {
+    auto &phi = *potentials.emplace_back(std::make_unique<mfem::ParGridFunction>(&h1));
+    phi.SetFromTrueDofs(V[k]);
+    phi *= run.volt;  // the potential in volts (a stored Q is J per V^2)
+    parts.push_back(SolvedPartOf(raw[k], run.entries, phi));
+  }
+  ElectrostaticServing out;
+  out.solve = ServeSolvedRun(laplace_op.GetH1Space().GetParMesh(), route, parts, run);
+  MPI_Comm comm = laplace_op.GetComm();
+  if (!Mpi::Root(comm))
+  {
+    return out;
+  }
+  const CoverageThresholds bars{request.coverage.build_target,
+                                request.coverage.max_uncovered_share};
+  const std::string words =
+      "Identification v2: p corrected is over the energy-consistent total E_cons and the "
+      "column 'p corrected over the raw total' over E_raw; every row of the new route "
+      "reads DO-NOT-USE until its resolution census exists";
+  for (std::size_t k = 0; k < raw.size(); k++)
+  {
+    const ServedPartResult &part = out.solve.parts.at(k);
+    std::set<std::int64_t> drive;
+    for (const auto &r : out.solve.records)
+    {
+      if (r.record.field.field == static_cast<std::int32_t>(k) &&
+          r.record.by == ServedBy::kSectionDrive)
+      {
+        drive.insert(r.record.owner);
+      }
+    }
+    std::int64_t without_d = 0;
+    for (const auto &[word, count] : part.totals.pieces_without_d)
+    {
+      without_d += count;
+    }
+    Mpi::Print(comm,
+               "Identification v2 totals, source {}: E_raw {:.9e} J, E_cons {:.9e} J "
+               "(covered share {:.4f}; served pieces without D {}); owners read DRIVE {}\n",
+               raw[k].source, part.totals.raw_total, part.totals.consistent_total,
+               part.totals.covered_share, without_d, drive.size());
+    Mpi::Print(comm, "{}\n{}\n", ServingLedgerLine(part.check, k),
+               V2RowsLine(part.rows, k));
+    for (std::size_t T = 0; T < kServedTypes; T++)
+    {
+      if (part.check.entries[T] > 0)
+      {
+        Mpi::Print(comm, "{}\n", V2CoverageLine(raw[k].source, T, part.totals, part.ma));
+      }
+    }
+    for (auto &row : V2ParticipationRows(raw[k], types, regions, run.entries, part, bars))
+    {
+      out.rows.push_back(std::move(row));
+    }
+    out.metadata["Sources"].push_back(
+        SourceMetadata(raw[k].source, part, static_cast<std::int64_t>(drive.size())));
+  }
+  Mpi::Print(comm, "{}\n", words);
+  out.metadata["Words"] = words;
+  out.metadata["Records"] = out.solve.records.size();
+  out.metadata["MaLibraryConvergenceBar"] = kMaLibraryConvergenceBar;
+  return out;
+}
+
+void WriteServedOwnersTable(const std::string &path, const ServedSolve &solve,
+                            std::span<const SourceRawEnergies> raw)
+{
+  TableWithCSVFile file(path);
+  auto &table = file.table;
+  table.insert(Column::Integer("source", "source"));
+  table.insert(Column::Integer("owner", "owner"));
+  table.insert(Column::Integer("row", "OwnerList row"));
+  table.insert(Column::Integer("run", "run"));
+  table.insert(Column::Text("by", "served by"));
+  table.insert(Column::Text("word", "word"));
+  for (const char *kind : {"served", "thin"})
+  {
+    for (std::size_t T = 0; T < kServedTypes; T++)
+    {
+      table.insert(fmt::format("{}_{}", kind, kServedTypeNames[T]),
+                   fmt::format("{} {} (J)", kind, kServedTypeNames[T]));
+    }
+  }
+  table.insert("cell_device", "device cells (J)");
+  table.insert("cell_device_d", "device cells with D (J)");
+  table.insert("cell_stored", "stored cell energy (J)");
+  table.insert(Column::Integer("pieces_without_d", "pieces without D"));
+  table.insert(Column::Text("cell_word", "cell form"));
+  for (const auto &served : solve.records)
+  {
+    const OwnerRecord &r = served.record;
+    const auto f = static_cast<std::size_t>(r.field.field);
+    if (f >= raw.size())
+    {
+      throw std::logic_error(fmt::format(
+          "identification v2 serving: a record of part {} of {} sources", f, raw.size()));
+    }
+    table["source"] << static_cast<double>(raw[f].source);
+    table["owner"] << static_cast<double>(r.owner);
+    table["row"] << static_cast<double>(r.row);
+    table["run"] << static_cast<double>(served.run);
+    table["by"] << std::string(kCauseNames.at(static_cast<std::size_t>(r.by)));
+    table["word"] << (r.word.empty() ? std::string("-") : r.word);
+    for (std::size_t T = 0; T < kServedTypes; T++)
+    {
+      table[fmt::format("served_{}", kServedTypeNames[T])] << r.served[T];
+      table[fmt::format("thin_{}", kServedTypeNames[T])] << r.thin[T];
+    }
+    table["cell_device"] << r.cell_device;
+    table["cell_device_d"] << r.cell_device_d;
+    table["cell_stored"] << r.cell_stored;
+    table["pieces_without_d"] << static_cast<double>(r.pieces_without_d);
+    table["cell_word"] << (served.cell_word.empty() ? std::string("-") : served.cell_word);
+  }
+  file.WriteFullTableTrunc();
 }
 
 }  // namespace palace::identv2

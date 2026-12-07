@@ -583,13 +583,14 @@ struct HeldSeam
 };
 HeldSeam SeamHeld(const std::string &name, double Lc_um, const std::filesystem::path &out,
                   const std::optional<std::array<double, 5>> &profile, bool preflight_only,
-                  const Version4Run *version4)
+                  const Version4Run *version4, int max_it = 0)
 {
   config::ElectrostaticSolverData::ResponseCorrectionData request;
   request.identification_v2 = true;
   request.preflight_only = preflight_only;
   HeldSeam held{FixtureIoData(name), nullptr, nullptr};
   IoData &iodata = held.iodata;
+  iodata.model.refinement.max_it = max_it;
   iodata.units = Units(1.0e-6, Lc_um * 1.0e-6);
   iodata.model.mesh = (FixtureDir(name) / "mesh.msh2").string();
   iodata.problem.output = out.string();
@@ -689,24 +690,36 @@ TEST_CASE_METHOD(
 TEST_CASE_METHOD(
     palace::test::PerRankTempDir,
     "IdentificationV2 wiring AT THE SEAM on the tree's built store: the hand-over's dump "
-    "with its owner rows; a full run stops by name on every rank after it (P6-R101 Q1)",
+    "with its owner rows; a full electrostatic run goes on with the route, a Maxwell one "
+    "or one with adaptive rounds stops by name on every rank after it (lane idv2-wire, "
+    "W6b)",
     "[identificationv2][Serial][Parallel]")
 {
   const std::array<double, 5> profile = {0.2, 0.05, 90.0, 0.0, 0.0};
   const Version4Run v4{std::filesystem::path(PALACE_TEST_DATA_DIR) / "identificationv2" /
                            "p6" / "store-built",
                        StoreRunKind::kElectrostatic};
+  const Version4Run maxwell{v4.store, StoreRunKind::kMaxwell};
   SeamPass("M1", 3.8, temp_dir / "only", profile, true, &v4);
-  std::string stop;
-  try
+  std::shared_ptr<const ServingRoute> route;
+  SeamPassReturning("M1", 3.8, temp_dir / "full", profile, false, &v4, &route);
+  CHECK(route != nullptr);
+  for (const auto &[out, run, max_it, words] :
+       {std::tuple{"maxwell", &maxwell, 0, kVersion4MaxwellNotWiredStop},
+        std::tuple{"rounds", &v4, 1, kVersion4AdaptiveNotWiredStop}})
   {
-    SeamPass("M1", 3.8, temp_dir / "full", profile, false, &v4);
+    INFO(out);
+    std::string stop;
+    try
+    {
+      SeamHeld("M1", 3.8, temp_dir / out, profile, false, run, max_it);
+    }
+    catch (const std::exception &e)
+    {
+      stop = e.what();
+    }
+    CHECK(stop.find(std::string(words)) != std::string::npos);
   }
-  catch (const std::exception &e)
-  {
-    stop = e.what();
-  }
-  CHECK(stop.find(std::string(kVersion4NotAppliedStop)) != std::string::npos);
   if (!Mpi::Root(MPI_COMM_WORLD))
   {
     return;

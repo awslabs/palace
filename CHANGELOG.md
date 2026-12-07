@@ -884,6 +884,18 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     resolution is not evaluated yet); the run's inputs from Palace's solve (the surface
     density is Palace's interface coefficient at E = -Grad V, formed once a part on every
     rank) and the rows of a source. No run reaches it yet; every output file is unchanged.
+  - IDENTIFICATION v2, THE WIRING, the electrostatic run on the new route (lane idv2-wire,
+    W6b-2; contract 6; rulings WR-R12, WR-R14): with the switch on and a Version-4 library
+    a full electrostatic run without adaptive rounds no longer stops after the lookup: the
+    operator takes the raw form at construction, the run solves, and after the source loop
+    the held route is served once over every source; surface-participation.csv gets the
+    rows (p corrected over the energy-consistent total, the new column over the raw total,
+    the coverage word from the near-edge energy and its raw part, every row DO-NOT-USE
+    until the new route's resolution census exists), the run prints per source the totals,
+    the ledgers' and the rows' lines and per Type the coverage line, palace.json gets
+    SurfaceResponse.IdentificationV2, and PatchEnergy writes surface-response-owners.csv.
+    An eigenmode or driven full run and one with adaptive rounds stop by name after the
+    lookup; a PreflightOnly run's census record is reworded. Switch-off outputs unchanged.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the

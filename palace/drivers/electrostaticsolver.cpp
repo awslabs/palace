@@ -13,6 +13,7 @@
 #include "linalg/ksp.hpp"
 #include "linalg/operator.hpp"
 #include "models/cutcelloutput.hpp"
+#include "models/identificationv2electrostaticserving.hpp"
 #include "models/laplaceoperator.hpp"
 #include "models/postoperator.hpp"
 #include "models/responsetables.hpp"
@@ -1152,6 +1153,11 @@ ElectrostaticSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
               "The response-archive mode Reduce (PALACE_RESPONSE_REDUCE_ONLY) reduces "
               "archived fields of a configuration without ResponseCorrection!");
   std::unique_ptr<SurfaceResponseOperator> response_correction;
+  // IDENTIFICATION v2's ROUTE (lane idv2-wire, W6b): the route the seam held, the per-owner
+  // file's request (PatchEnergy) and each source's raw energies, served after the loop.
+  std::shared_ptr<const identv2::ServingRoute> v2_route;
+  bool v2_owner_file = false;
+  std::vector<identv2::SourceRawEnergies> v2_raw;
   std::unique_ptr<SumOperator> corrected_K;
   const Operator *system_K = K.get();
   // The patch table (surface-response-patches.csv): written at construction and rewritten
@@ -1235,7 +1241,21 @@ ElectrostaticSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
     {
       ReleaseResponseMatrixCaches();
     }
-    if (response_correction->IsRawFallback())
+    if (response_correction->GetServingRoute())
+    {
+      // IDENTIFICATION v2's ROUTE (lane idv2-wire, W6b; ruling WR-R14 (1)): the raw form at
+      // construction: the operator's record saved (its coverage partition has no cell: the
+      // new route's coverage is SurfaceResponse.IdentificationV2), the solve without it,
+      // the held route served once after the source loop.
+      v2_route = response_correction->GetServingRoute();
+      v2_owner_file = patch_energy_response;
+      response_correction->GetCoverageRunRecord().no_cells_reason =
+          "identification v2: the new route's coverage is SurfaceResponse.IdentificationV2";
+      SaveMetadata(*response_correction);
+      response_correction.reset();
+      postprocess_response = self_consistent_response = patch_energy_response = false;
+    }
+    else if (response_correction->IsRawFallback())
     {
       std::string classes;
       for (const auto &fallback : response_correction->GetGeometryFallbacks())
@@ -2266,6 +2286,17 @@ ElectrostaticSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
 
     // Measurement and printing.
     auto total_domain_energy = post_op.MeasureAndPrintAll(step, V[step], E, idx);
+    if (v2_route)
+    {
+      // The new route's raw energies of this source (W6b), served after the loop.
+      const auto energies = post_op.GetCachedElectrostaticEnergies();
+      auto &raw = v2_raw.emplace_back();
+      raw.source = idx, raw.domain = energies.domain;
+      for (const auto &[interface, energy] : energies.interfaces)
+      {
+        raw.interfaces[interface] = {energy.energy, energy.loss_tangent};
+      }
+    }
     if (surface_participation && participation_raw_fallback && root)
     {
       // CUT-PLAN step 4 (lane v1table): a RawFallback run's raw rows (surface-Q.csv's).
@@ -2873,6 +2904,35 @@ ElectrostaticSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
 
     // Next terminal.
     step++;
+  }
+
+  // IDENTIFICATION v2's SERVING AFTER THE SOLVE (lane idv2-wire, W6b): every source at
+  // once; its rows into the table, palace.json's SurfaceResponse.IdentificationV2 and,
+  // under PatchEnergy, the per-owner file surface-response-owners.csv.
+  if (v2_route)
+  {
+    BlockTimer response_timer(Timer::POSTPRO_RESPONSE);
+    std::set<int> indices;
+    for (const auto &source : v2_raw)
+    {
+      for (const auto &[interface, energy] : source.interfaces)
+      {
+        indices.insert(interface);
+      }
+    }
+    const auto served = identv2::ServeElectrostaticRun(
+        iodata, *response_config, laplace_op, post_op.GetSurfacePostOp(), *v2_route, V,
+        v2_raw, post_op.GetInterfaceTypes(), post_op.GetRegionInterfaces(indices));
+    for (const auto &row : served.rows)
+    {
+      surface_participation->AddRow(row);
+    }
+    SaveSurfaceResponseMetadata("IdentificationV2", served.metadata);
+    if (root && v2_owner_file)
+    {
+      identv2::WriteServedOwnersTable((post_dir / "surface-response-owners.csv").string(),
+                                      served.solve, v2_raw);
+    }
   }
 
   // Postprocess the capacitance matrix only for equipotential terminal solutions.

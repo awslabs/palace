@@ -111,6 +111,41 @@ V2ParticipationRows(const SourceRawEnergies &raw, const std::map<int, std::strin
                     std::span<const owners::TargetEntry> entries,
                     const ServedPartResult &part, const CoverageThresholds &thresholds);
 
+// THE DESIGNER'S COVERAGE LINE OF TYPE T AT ONE SOURCE (contract 4; rulings WR-R2 Q3,
+// WR-R12 QA, WR-R14 QD), in percent of the near-edge energy N_T: served x = 3D models +
+// section owners + NOT-BUILT models' runs + the run-time fallbacks DRIVE, SLOTS, CONDUCTORS
+// and UNANCHORED (counted apart), raw y by word, and x + y; for MA, of N_MA: the served
+// share beyond the library bar, the served share without a record, and the weighted mean
+// and largest stored b_conv of what was served. N_T = 0: no near-edge energy.
+std::string V2CoverageLine(int source, std::size_t type, const V2Totals &totals,
+                           const MaServed &ma);
+
+// THE ELECTROSTATIC RUN'S SERVING ON THE NEW ROUTE AFTER ITS SOURCE LOOP (W6b; contract 1
+// S8-S12; ruling WR-R14 (1)), every source at once: the inputs (ElectrostaticSolvedRun),
+// one potential a source in volts (V[k] on the H1 space times volt), ServeSolvedRun; on the
+// root the lines (per source its totals, its ledgers', its rows' and per Type THE COVERAGE
+// LINE; once, the words of the route), the rows (V2ParticipationRows) and palace.json's
+// SurfaceResponse.IdentificationV2. `raw`: one a source in V's order (std::logic_error
+// otherwise). Collective; the results on the root (empty elsewhere).
+struct ElectrostaticServing
+{
+  ServedSolve solve;
+  std::vector<SurfaceParticipationRow> rows;
+  nlohmann::json metadata;
+};
+ElectrostaticServing ServeElectrostaticRun(
+    const IoData &iodata, const ResponseCorrection &request, LaplaceOperator &laplace_op,
+    const SurfacePostOperator &surf, const ServingRoute &route, std::span<const Vector> V,
+    std::span<const SourceRawEnergies> raw, const std::map<int, std::string> &types,
+    const std::set<int> &regions);
+
+// THE PER-OWNER FILE (surface-response-owners.csv; WR-R2 Q1 (A): written as today's patch
+// file is, under PatchEnergy), on the root through the table writer: one row a served
+// record (owner, OwnerList row, run, cause, word, served and thin energies per Type in J,
+// the cell form's energies and word) of each source.
+void WriteServedOwnersTable(const std::string &path, const ServedSolve &solve,
+                            std::span<const SourceRawEnergies> raw);
+
 }  // namespace palace::identv2
 
 #endif  // PALACE_MODELS_IDENTIFICATION_V2_ELECTROSTATIC_SERVING_HPP
