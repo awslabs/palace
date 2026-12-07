@@ -753,7 +753,9 @@ for implementation details.
     left-hand rule about the direction of propagation (the IEEE convention, for the time
     dependence ``e^{i\omega t}``): that of the incident wave into the domain, and that of
     each outgoing wave out of it. A transparent structure keeps the handedness of a circular
-    wave, and reflection at normal incidence on an isotropic structure reverses it.
+    wave, and reflection at normal incidence on an isotropic structure reverses it. The TE
+    and TM parts of a circular wave carry the same power, so that it is circular also at
+    oblique incidence.
 
     The port boundary must be planar and on the true boundary of the computational domain.
     The medium adjacent to the port must be homogeneous and isotropic. For a

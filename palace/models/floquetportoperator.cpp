@@ -832,14 +832,23 @@ FloquetPortData::ComputeIncidentNormalization(double omega) const
               "Incident Floquet mode is evanescent or not found!");
   norm.lambda_te_00 = DtNEigenvalue(true, norm.gamma_00, omega, mu_eps_port);
   norm.lambda_tm_00 = DtNEigenvalue(false, norm.gamma_00, omega, mu_eps_port);
-  // The unit power is the time-averaged real power through the port, Re{λ} per unit
-  // amplitude: the incident mode is normalized to carry 1 W also in a lossy port medium.
-  norm.lambda_eff = std::norm(inc_alpha_te) * norm.lambda_te_00.real() +
-                    std::norm(inc_alpha_tm) * norm.lambda_tm_00.real();
-  MFEM_VERIFY(norm.lambda_eff > 0.0,
-              "Incident Floquet mode carries no power into the port medium!");
-  double p_unit = norm.lambda_eff * port_area / (2.0 * omega * mu_r_port);
-  norm.c_inc = 1.0 / std::sqrt(p_unit);
+  // The unit power is the time-averaged real power through the port, Re{λ} |Γ| / (2ωμ) per
+  // unit amplitude: the incident mode is normalized to carry 1 W also in a lossy port
+  // medium, |α_p|² W in polarization p.
+  for (bool is_te : {true, false})
+  {
+    const auto alpha = GetIncidentAlpha(is_te);
+    auto &amplitude = norm.amplitude[PolIndex(is_te)];
+    if (std::abs(alpha) < 1e-14)
+    {
+      amplitude = 0.0;
+      continue;
+    }
+    const double lambda = (is_te ? norm.lambda_te_00 : norm.lambda_tm_00).real();
+    MFEM_VERIFY(lambda > 0.0,
+                "Incident Floquet mode carries no power into the port medium!");
+    amplitude = alpha / std::sqrt(lambda * port_area / (2.0 * omega * mu_r_port));
+  }
   return norm;
 }
 
@@ -909,18 +918,17 @@ FloquetPortData::GetAllSParameters(const GridFunction &E, bool subtract_incident
   }
 
   // Subtract the incident field contribution at the driving port, whose incident (0,0)
-  // mode must carry power. The unit-power incident wave has the amplitude c_inc α_p in
-  // polarization p, so S_{0,0,p} -= √(Re{λ_p} / λ_eff) α_p.
+  // mode must carry power. The unit-power incident wave has the amplitude α_p in units of
+  // √W in polarization p, so S_{0,0,p} -= α_p.
   if (subtract_incident)
   {
-    const auto norm = ComputeIncidentNormalization(omega0);
+    MFEM_VERIFY(gamma0.real() > 0.0, "Incident Floquet mode is evanescent or not found!");
     for (auto &[key, S] : result)
     {
       auto [m, n, is_te] = key;
       if (IsIncidentMode(m, n, is_te))
       {
-        const double lambda_p = (is_te ? norm.lambda_te_00 : norm.lambda_tm_00).real();
-        S -= std::sqrt(lambda_p / norm.lambda_eff) * GetIncidentAlpha(is_te);
+        S -= GetIncidentAlpha(is_te);
       }
     }
   }
@@ -931,17 +939,13 @@ FloquetPortData::GetAllSParameters(const GridFunction &E, bool subtract_incident
 std::array<std::complex<double>, 2>
 FloquetPortData::GetExcitationCoefficients(double omega) const
 {
-  // s_p = c_inc × 2i × α_p × λ_p / μ_r for the polarizations of the incident field.
+  // s_p = 2i λ_p a_p / μ_r for the tangential field amplitudes a_p of the incident wave.
   const auto norm = ComputeIncidentNormalization(omega);
-  auto coeff = [&](std::complex<double> alpha,
-                   std::complex<double> lambda) -> std::complex<double>
-  {
-    return (std::abs(alpha) < 1e-14) ? 0.0
-                                     : norm.c_inc * 2.0 * 1i * alpha * lambda / mu_r_port;
-  };
   std::array<std::complex<double>, 2> s;
-  s[PolIndex(true)] = coeff(GetIncidentAlpha(true), norm.lambda_te_00);
-  s[PolIndex(false)] = coeff(GetIncidentAlpha(false), norm.lambda_tm_00);
+  s[PolIndex(true)] =
+      2.0 * 1i * norm.lambda_te_00 * norm.amplitude[PolIndex(true)] / mu_r_port;
+  s[PolIndex(false)] =
+      2.0 * 1i * norm.lambda_tm_00 * norm.amplitude[PolIndex(false)] / mu_r_port;
   return s;
 }
 

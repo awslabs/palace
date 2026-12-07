@@ -133,6 +133,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     excitation was left-handed, and its outputs were labeled with the opposite handedness,
     so that vacuum turned an RHC wave into an LHC one between two ports. Linear TE/TM
     results do not change. [PR 1351](https://github.com/awslabs/palace/pull/1351).
+  - Fixed the circular Floquet port excitation at oblique incidence θ, which was elliptical
+    with an axial ratio of 1/cos θ: its TE and TM parts had the same tangential field, not
+    the same power. Through vacuum at 45°, 2.9% of its power (-15.4 dB) came out with the
+    opposite handedness. [PR 1351](https://github.com/awslabs/palace/pull/1351).
   - Fixed the S-parameters of Floquet ports in `port-floquet-S.csv` for the excitation of a
     wave port with a nonzero `"Offset"`, which lacked the de-embedding factor
     exp(i kₙ d) of the excited wave port: their phase was off by kₙ d, and for a lossy wave
