@@ -8,11 +8,13 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
 #include <mpi.h>
 #include "models/identificationv2field.hpp"
+#include "models/identificationv2problems.hpp"
 #include "models/identificationv2serving.hpp"
 #include "models/identificationv2walk.hpp"
 
@@ -48,6 +50,9 @@ inline constexpr const char *kDriveWord = "DRIVE";
 inline constexpr const char *kConductorsWord = "CONDUCTORS";
 inline constexpr const char *kNoSharedGroupWord =
     "NO-SHARED-GROUP";  // the reader's (P7-R31)
+// The Types' names in their order of record (the stored responses' and kServedTypes's).
+inline constexpr std::array<const char *, kServedTypes> kServedTypeNames = {"SA", "MS",
+                                                                            "MA"};
 
 // The serving's settings of one mesh: the matching tolerance t (um, the sub-slots' bound:
 // kMatchingToleranceR R), um to the mesh's unit, the walk's settings (mesh units), the
@@ -125,6 +130,50 @@ ServeStoredModels(mfem::ParMesh &mesh, std::vector<ServedPlacement> &block,
                   std::span<const mfem::ParGridFunction *const> fields,
                   std::span<const double> excitation, const ServingSettings &settings,
                   const ChunkConsumer &consumer = {});
+
+// THE GROUP POINTS OF A SECTION RUN, in the section frame (ruling WR-R5; the contract's
+// erratum E1): per stored group k (of `groups`) its widest interval of `p` (ties: the own
+// sheet before the facing, then the smallest x0), its point at y 0 on the own sheet or y
+// g on the facing one: an interval closed at both ends its midpoint, std::nullopt (GROUPS)
+// when it is not wider than 2 t (no guaranteed point on the device's metal); a half-open
+// interval (x0 = -a or x1 = a to half a pm: its metal runs to the section's edge) 2 t
+// inside its one closed end; open at both ends its midpoint. A group with no interval:
+// std::nullopt. Lengths um.
+std::optional<std::vector<std::array<double, 2>>>
+SectionGroupFramePoints(const SectionProblem &p, int groups, double t_um);
+
+// The same placed at each station of a run (FrameOfStation at `metal_side` and s_z, the
+// owner's sheet side against the entry's; PlacedKnot in um), from the served section
+// entry's SMP: per group its points, one a station, in station order (GroupPoints of
+// ApplySectionsAtStations). Empty: GROUPS (that function's own word for it). Throws
+// std::runtime_error where the entry's SMP is refused by ReadSmpSectionProblem.
+std::vector<std::vector<double>> SectionGroupPoints(const StoredBuild &section,
+                                                    std::span<const Station> stations,
+                                                    int metal_side, int substrate_side,
+                                                    double t_um);
+
+// A SERVED RECORD (contract 3): the declarations' per-owner record of one field part and,
+// for a section home's run (record.owner -1), the run's index in HandOver::runs (-1 else).
+struct ServedRecord
+{
+  OwnerRecord record;
+  std::int64_t run = -1;
+};
+
+// THE RECORDS OF ONE PLACEMENT, one a field part ({f, 0}, f < parts): its cause and word;
+// at a part whose groups spread kSectionConductors, CONDUCTORS; served = its energies per
+// Type in the order of record (SA, MS, MA; a Type the entry does not store: a defect,
+// std::logic_error); departure = its groups' largest spread there (V); the residual is not
+// formed here (0). `row`: the owner's OwnerList row.
+std::vector<ServedRecord> RecordsOfPlacement(const ServedPlacement &sp,
+                                             const PlacementServing &s, std::int64_t row,
+                                             std::size_t parts);
+
+// THE CANONICAL GATHER (design note 19.7; WR-R4 (2): any field part's records): every
+// rank's records on the root ordered by (the hand-over owner; then the section homes' runs
+// by run), then field and part; empty elsewhere. Collective.
+std::vector<ServedRecord> GatherServedRecords(const std::vector<ServedRecord> &records,
+                                              MPI_Comm comm);
 
 }  // namespace palace::identv2
 

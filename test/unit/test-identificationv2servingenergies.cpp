@@ -526,4 +526,145 @@ TEST_CASE("IdentificationV2 serving THE PASS-OVER: each candidate by its own wor
   CHECK(out.passed_over == std::vector<std::string>{kNoSharedGroupWord});
 }
 
+namespace
+{
+
+// A planted section problem of half-width a = 10 um: per sheet its intervals (x0, x1,
+// group), the facing sheet at g = 8 um when `facing`.
+SectionProblem Planted(const std::vector<std::array<double, 3>> &own,
+                       const std::vector<std::array<double, 3>> &facing)
+{
+  SectionProblem p;
+  p.a = 10.0, p.g = 8.0, p.facing = !facing.empty();
+  for (int j = 0; j < 2; j++)
+  {
+    for (const auto &[x0, x1, g] : (j == 0) ? own : facing)
+    {
+      p.x0[j].push_back(x0), p.x1[j].push_back(x1);
+      p.group[j].push_back(static_cast<std::int32_t>(g)), p.kind[j].push_back(0);
+    }
+  }
+  return p;
+}
+
+}  // namespace
+
+TEST_CASE("IdentificationV2 serving SECTION GROUP POINTS by the widest interval, 2 t "
+          "inside the device's metal (WR-R5)",
+          "[identificationv2][Serial]")
+{
+  const double t = Settings().t_um, a = 10.0;
+  using Points = std::vector<std::array<double, 2>>;
+  // 2.1 t closed: its midpoint; a half-open interval 2 t inside its closed end.
+  auto got = SectionGroupFramePoints(Planted({{-a, -0.5, 1}, {0.0, 2.1 * t, 0}}, {}), 2, t);
+  REQUIRE(got.has_value());
+  CHECK(*got == Points{{0.5 * (0.0 + 2.1 * t), 0.0}, {-0.5 - 2.0 * t, 0.0}});
+  got = SectionGroupFramePoints(Planted({{0.0, 2.0, 0}, {4.0, a, 1}}, {}), 2, t);
+  REQUIRE(got.has_value());
+  CHECK((*got)[1] == std::array<double, 2>{4.0 + 2.0 * t, 0.0});
+  // 1.9 t closed: no guaranteed point (GROUPS).
+  CHECK(!SectionGroupFramePoints(Planted({{0.0, 1.9 * t, 0}}, {}), 1, t).has_value());
+  // The widest wins; a tie keeps the own sheet; the facing sheet's point at y = g.
+  got = SectionGroupFramePoints(Planted({{-a, -6.0, 1}, {0.0, 3.0, 0}, {4.0, 9.0, 1}},
+                                        {{-9.0, -4.0, 1}, {-2.0, 6.0, 2}}),
+                                3, t);
+  REQUIRE(got.has_value());
+  CHECK(*got == Points{{1.5, 0.0}, {6.5, 0.0}, {2.0, 8.0}});
+  // Open at both ends: its midpoint; a group with no interval: GROUPS.
+  got = SectionGroupFramePoints(Planted({{-a, a, 0}}, {}), 1, t);
+  REQUIRE(got.has_value());
+  CHECK(*got == Points{{0.0, 0.0}});
+  CHECK(!SectionGroupFramePoints(Planted({{-a, a, 0}}, {}), 2, t).has_value());
+  // Placed at the stations of a run from a stored section's SMP: each station's frame.
+  const auto index = ReadStoreIndex(EnergiesStore(), Options());
+  const auto row =
+      std::find_if(index.rows.begin(), index.rows.end(), [](const StoreIndexRow &r)
+                   { return r.family == "SECTION" && r.state == "BUILT"; });
+  REQUIRE(row != index.rows.end());
+  HeldEntries held;
+  HoldEntries(held, EnergiesStore(), index, {row->name}, Options());
+  const StoredBuild &b = held.builds.at(row->name);
+  SectionProblem p;
+  REQUIRE(!ReadSmpSectionProblem(b.entry.at("smp"), p).has_value());
+  const auto frame_points = SectionGroupFramePoints(p, b.stored.groups, t);
+  REQUIRE(frame_points.has_value());
+  std::vector<Station> stations(2);
+  stations[0].point = {1.0, 2.0, 0.5}, stations[0].tangent = {1.0, 0.0, 0.0};
+  stations[1].point = {3.0, 2.5, 0.5}, stations[1].tangent = {0.6, 0.8, 0.0};
+  const int side = b.entry.at("substrate_side").get<int>();
+  for (const int sheet_side : {side, -side})
+  {
+    CAPTURE(sheet_side);
+    const auto points = SectionGroupPoints(b, stations, -1, sheet_side, t);
+    REQUIRE(points.size() == frame_points->size());
+    for (std::size_t k = 0; k < points.size(); k++)
+    {
+      REQUIRE(points[k].size() == 3 * stations.size());
+      for (std::size_t j = 0; j < stations.size(); j++)
+      {
+        const auto frame = FrameOfStation(stations[j], -1, (sheet_side == side) ? 1 : -1);
+        const auto x = PlacedKnot(frame, (*frame_points)[k].data(), 1.0);
+        CHECK(
+            std::vector<double>(points[k].begin() + 3 * j, points[k].begin() + 3 * j + 3) ==
+            std::vector<double>(x.begin(), x.end()));
+        CHECK(x[2] == 0.5 + ((sheet_side == side) ? 1.0 : -1.0) * (*frame_points)[k][1]);
+      }
+    }
+  }
+}
+
+TEST_CASE("IdentificationV2 serving RECORDS AND THE CANONICAL GATHER: one a field part, "
+          "by owner then run on the root whatever the ranks",
+          "[identificationv2][Serial][Parallel]")
+{
+  const int np = Mpi::Size(MPI_COMM_WORLD), rank = Mpi::Rank(MPI_COMM_WORLD);
+  ServedPlacement sp;
+  sp.owner = 10 - rank;  // the ranks' blocks in reverse canonical order
+  PlacementServing s;
+  PlacementField served, spread;
+  served.groups.spread = {1.0e-4, 3.0e-4};
+  served.energies = {{"MA", 3.0 + rank}, {"SA", 1.0 + rank}, {"MS", 2.0 + rank}};
+  spread.groups.spread = {0.5};
+  spread.groups.conductors = true;
+  s.fields = {served, spread};
+  auto records = RecordsOfPlacement(sp, s, 100 + rank, 2);
+  REQUIRE(records.size() == 2);
+  CHECK(records[0].record.by == ServedBy::kStoredModel);
+  CHECK(records[0].record.served ==
+        std::array<double, 3>{1.0 + rank, 2.0 + rank, 3.0 + rank});
+  CHECK(records[0].record.departure == 3.0e-4);
+  CHECK(records[1].record.by == ServedBy::kSectionConductors);
+  CHECK(records[1].record.word == kConductorsWord);
+  CHECK(records[1].record.served == std::array<double, 3>{0.0, 0.0, 0.0});
+  ServedRecord home;  // a section home's run
+  home.run = rank, home.record.by = ServedBy::kSectionOwner;
+  home.record.served = {0.1 * rank, 0.2, std::nextafter(0.3, 1.0)};
+  records.insert(records.begin(), home);
+  const auto all = GatherServedRecords(records, MPI_COMM_WORLD);
+  if (rank == 0)
+  {
+    REQUIRE(all.size() == static_cast<std::size_t>(3 * np));
+    for (int r = 0; r < np; r++)
+    {
+      const int from = np - 1 - r;  // owner 10 - from, gathered first
+      for (int f = 0; f < 2; f++)
+      {
+        const auto &o = all[static_cast<std::size_t>(2 * r + f)].record;
+        CHECK(o.owner == 10 - from);
+        CHECK(o.row == 100 + from);
+        CHECK(o.field.field == f);
+        CHECK(o.served[0] == ((f == 0) ? 1.0 + from : 0.0));
+      }
+      const auto &h = all[static_cast<std::size_t>(2 * np + r)];
+      CHECK(h.run == r);
+      CHECK(h.record.owner == -1);
+      CHECK(h.record.served ==
+            std::array<double, 3>{0.1 * r, 0.2, std::nextafter(0.3, 1.0)});
+    }
+  }
+  // A served model without one of the Types: a defect, never a silent 0.
+  s.fields[0].energies.pop_back();
+  CHECK_THROWS_AS(RecordsOfPlacement(sp, s, 0, 2), std::logic_error);
+}
+
 }  // namespace palace::identv2
