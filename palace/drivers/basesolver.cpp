@@ -305,8 +305,14 @@ void BaseSolver::SolveEstimateMarkRefine(std::vector<std::unique_ptr<Mesh>> &mes
               "Initial solve did not converge; no converged result to fall back on!");
   auto BuildRefinementIndicators = [&](const ErrorIndicator &current_indicators)
   {
+    // A solve which estimates no error, such as a boundary mode solve whose requested modes
+    // are not propagating, returns an empty indicator: there is nothing to mask, and its
+    // zero norm ends the adaptation.
     Vector refinement_indicators(current_indicators.Local());
-    int masked = MaskPMLRefinementIndicators(iodata, *mesh.back(), refinement_indicators);
+    int masked =
+        (current_indicators.NumSamples() > 0)
+            ? MaskPMLRefinementIndicators(iodata, *mesh.back(), refinement_indicators)
+            : 0;
     Mpi::GlobalSum(1, &masked, comm);
     return std::pair{std::move(refinement_indicators), masked};
   };
