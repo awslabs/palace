@@ -499,4 +499,38 @@ ChunkConsumer MaxwellChunkConsumer(MaxwellServingState &state)
   };
 }
 
+MaxwellServedEnergies ServeMaxwellEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
+                                           const ServingPlan &plan,
+                                           const StoreReadOptions &options,
+                                           ServingRunSettings settings,
+                                           MaxwellServingState &state)
+{
+  settings.models.walk.record_visits = true;  // the line pieces' cells (WM-R2 QM3)
+  settings.models.walk.mirror_band = 0.0;     // a Maxwell field is not mirrored
+  std::vector<const mfem::ParGridFunction *> parts;
+  for (const MaxwellFieldParts &f : state.fields)
+  {
+    if (!f.re)
+    {
+      throw std::invalid_argument("ServeMaxwellEnergies: a field without its real part");
+    }
+    parts.push_back(f.re), parts.push_back(f.im);
+  }
+  if (parts.empty())
+  {
+    throw std::invalid_argument("ServeMaxwellEnergies: a Maxwell run of no field");
+  }
+  MaxwellSectionState sections;
+  MaxwellServedEnergies out;
+  const SectionConsumer finish = [&](const SectionPass &pass)
+  {
+    out.scales = FinishMaxwellSections(sections, pass.applications, pass.stations, &state,
+                                       state.fields.size(), mesh.GetComm());
+  };
+  out.served = ServeEnergies(mesh, route, plan, options, {}, {}, settings,
+                             MaxwellChunkConsumer(state), parts.size(), finish, parts,
+                             MaxwellSectionIntegrand(sections));
+  return out;
+}
+
 }  // namespace palace::identv2

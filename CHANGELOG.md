@@ -813,7 +813,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     parts), so that the serving's own ledgers, device cells and totals run on it
     unchanged; the cell rule integrates a Nedelec field's eps |E|^2 exactly on an affine
     element (its element order + 1; a potential's rule unchanged). No run calls it yet:
-    every output is unchanged.
+    every output is unchanged. A Maxwell run's serving (`ServeMaxwellEnergies`) reads the
+    fields' two parts in the stored models' pass and in the sections' pass, then the
+    sections' reading against the field's largest conductor potential difference. No run
+    calls it yet: every output is unchanged.
   - IDENTIFICATION v2, THE WIRING, the stored models' energies (lane idv2-wire, W3a;
     `identificationv2servingenergies.hpp`): on a rank's block of served owners, each
     owner's first candidate in rank whose archive passes is taken, its frame checked against

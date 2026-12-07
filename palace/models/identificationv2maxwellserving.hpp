@@ -11,6 +11,7 @@
 #include <vector>
 #include <mfem.hpp>
 #include "models/identificationv2maxwelllines.hpp"
+#include "models/identificationv2maxwellsections.hpp"
 #include "models/identificationv2servingenergies.hpp"
 #include "models/identificationv2walk.hpp"
 
@@ -149,6 +150,24 @@ struct MaxwellServingState
 // both CONDUCTORS (no amplitudes, no energies) where the field's ratio exceeds
 // kMaxwellReadingBar. A DRIVE of the chunk's own (its rule points) stays as it is.
 ChunkConsumer MaxwellChunkConsumer(MaxwellServingState &state);
+
+// THE SERVING OF A MAXWELL RUN (commit MX4b; contract 1 S8, 3.1-3.3; rulings WM-R3, WM-R6
+// Q2, WR-R10): ServeEnergies with no scalar field and two parts a field of state.fields
+// (part 2 F + p: Re, Im), the walk's record_visits on and its mirror band 0 (set here):
+// the 3D pass through MaxwellChunkConsumer(state), then the section pass on the same parts
+// with MaxwellSectionIntegrand, its post-hook FinishMaxwellSections against the 3D pass's
+// A_max (state.amax). `scales`: per field the sections' (WM-R6: the run prints the scale
+// and the count). Collective.
+struct MaxwellServedEnergies
+{
+  ServedEnergies served;
+  std::vector<MaxwellSectionScale> scales;
+};
+MaxwellServedEnergies ServeMaxwellEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
+                                           const ServingPlan &plan,
+                                           const StoreReadOptions &options,
+                                           ServingRunSettings settings,
+                                           MaxwellServingState &state);
 
 }  // namespace palace::identv2
 

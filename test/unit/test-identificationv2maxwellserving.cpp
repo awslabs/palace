@@ -14,6 +14,7 @@
 #include "models/identificationv2maxwellfeet.hpp"
 #include "models/identificationv2maxwellserving.hpp"
 #include "models/identificationv2servingenergies.hpp"
+#include "models/identificationv2servingtotals.hpp"
 #include "models/identificationv2walkmeshtables.hpp"
 #include "utils/communication.hpp"
 
@@ -350,6 +351,118 @@ TEST_CASE("IdentificationV2 Maxwell serving THE READING AT ITS BAR after the las
   }
   CHECK(serving[2].by == ServedBy::kSectionDrive);
   CHECK(serving[2].fields.empty());
+}
+
+TEST_CASE("IdentificationV2 Maxwell serving A MAXWELL RUN THROUGH THE SERVING'S DRIVER "
+          "(MX4b)",
+          "[identificationv2][Serial][Parallel]")
+{
+  // ServeMaxwellEnergies (WR-R10): one run's 3D pass and section pass on E = -grad V read
+  // as two Maxwell fields, E (Im 0) and (1 + 2i) E: every owner's and run's record at the
+  // four parts; field 1's real part = field 0's (bit for bit), its imaginary part 4 x
+  // (1e-12), field 0's imaginary part 0, the same cause and word at both fields (the
+  // reading's ratio is field-free); the placements walked with their visits recorded (no
+  // DRIVE: set by the function); the section home's run read through the parts and the
+  // integrand (else the section pass refuses the call; its own A_max is 0 in this fixture:
+  // the sections' known answers are MXS-1 to MXS-3); the scale per field >= the 3D pass's
+  // A_max > 0; field 1's scale, sections' A_max and A_max sqrt(5) x field 0's. This V does
+  // not hold a conductor at one potential: the reading leaves no owner or run served (a
+  // word on each; the energies of a served owner against the electrostatic route: MXT-3
+  // above, and the full runs of MX5).
+  MPI_Comm comm = MPI_COMM_WORLD;
+  const bool root = Mpi::Root(comm);
+  HeldEntries all;
+  ServingPlan plan;
+  plan.placements = {
+      MaxwellServed(0, kOneGroupBuild, all, {1.0, 0.0, 0.0, 1.0}, {0.0, 0.0}),
+      MaxwellServed(1, kThreeGroupBuild, all, {0.0, 1.0, -1.0, 0.0}, {5.0, -3.0})};
+  const auto index = ReadStoreIndex(MaxwellStore(), MaxwellOptions());
+  const auto row = std::find_if(index.rows.begin(), index.rows.end(), [](const auto &r)
+                                { return r.family == "SECTION" && r.state == "BUILT"; });
+  REQUIRE(row != index.rows.end());
+  const std::string section = row->name;
+  HoldEntries(all, MaxwellStore(), index, {section}, MaxwellOptions());
+  ServedStretch home;  // a section home's run, 20 um along x at y = 12 um on z = 0
+  home.owner = -1, home.run = 0, home.by = ServedBy::kSectionOwner, home.builds = {section};
+  home.stretch.owner = -1, home.stretch.polyline = {-10.0, 12.0, 0.0, 10.0, 12.0, 0.0};
+  home.stretch.xi0 = 0.0, home.stretch.xi1 = 20.0;
+  home.stretch.substrate_side =
+      all.builds.at(section).entry.at("substrate_side").get<int>();
+  plan.stretches = {home};
+  ServingRoute route;
+  route.store = MaxwellStore();
+  route.owner_row = {100, 101};
+  ServingRunSettings settings = {MaxwellSettings(), 4, 1.9};
+  settings.models.walk.record_visits = false;  // set by ServeMaxwellEnergies itself
+  auto serial = MaxwellBox(6);
+  mfem::ParMesh mesh(comm, serial);
+  mfem::ND_FECollection nd(4, 3);
+  mfem::ParFiniteElementSpace vector(&mesh, &nd);
+  mfem::ParGridFunction E(&vector), E2(&vector);
+  mfem::VectorFunctionCoefficient field(3, BoxField);
+  E.ProjectCoefficient(field);
+  E2 = E;
+  E2 *= 2.0;
+  const MaxwellFieldParts parts[2] = {{&E, nullptr}, {&E, &E2}};
+  WalkMesh walk(mesh);
+  const MaxwellFeet feet;  // these walls hold no R2.3 segment
+  MaxwellServingState state = {walk, parts, MaxwellSettings().walk.tau, &feet, {}, {}, {}};
+  const ServingPlan mine = root ? plan : ServingPlan();
+  const auto mx =
+      ServeMaxwellEnergies(mesh, route, mine, MaxwellOptions(), settings, state);
+  REQUIRE((mx.scales.size() == 2 && state.amax.size() == 2));
+  for (std::size_t F = 0; F < 2; F++)
+  {
+    CHECK(mx.scales[F].scale >= state.amax[F]);
+  }
+  for (const auto &[a, b] : {std::array<double, 2>{mx.scales[0].scale, mx.scales[1].scale},
+                             {mx.scales[0].sections, mx.scales[1].sections},
+                             {state.amax[0], state.amax[1]}})
+  {
+    CHECK(std::abs(b - std::sqrt(5.0) * a) <= 1e-12 * b);
+  }
+  CHECK((mx.scales[0].scale > 0.0 && state.amax[0] > 0.0));  // the 3D reads read the field
+  if (!root)
+  {
+    CHECK(mx.served.records.empty());
+    return;
+  }
+  const auto find = [](const std::vector<ServedRecord> &list, std::int64_t owner,
+                       std::int64_t run, std::int32_t f) -> const ServedRecord *
+  {
+    const auto it = std::find_if(
+        list.begin(), list.end(), [&](const ServedRecord &s)
+        { return s.record.owner == owner && s.run == run && s.record.field.field == f; });
+    return (it != list.end()) ? &*it : nullptr;
+  };
+  const auto relative = [](const std::array<double, kServedTypes> &x,
+                           const std::array<double, kServedTypes> &y, double m)
+  {
+    double d = 0.0, n = 0.0;
+    for (std::size_t T = 0; T < kServedTypes; T++)
+    {
+      d = std::max(d, std::abs(x[T] - m * y[T])), n = std::max(n, std::abs(m * y[T]));
+    }
+    return (n > 0.0) ? d / n : d;
+  };
+  CHECK(mx.served.records.size() == 12);  // owners 0 and 1, the home's run: 4 parts each
+  for (const auto &[owner, run] : {std::array<std::int64_t, 2>{0, -1}, {1, -1}, {-1, 0}})
+  {
+    INFO("owner " << owner << " run " << run);
+    const ServedRecord *a0 = find(mx.served.records, owner, run, 0),
+                       *a1 = find(mx.served.records, owner, run, 1),
+                       *b0 = find(mx.served.records, owner, run, 2),
+                       *b1 = find(mx.served.records, owner, run, 3);
+    REQUIRE((a0 && a1 && b0 && b1));
+    INFO("cause " << static_cast<int>(a0->record.by) << " word " << a0->record.word);
+    CHECK(b0->record.served == a0->record.served);
+    CHECK(relative(a1->record.served, a0->record.served, 0.0) == 0.0);
+    CHECK(relative(b1->record.served, a0->record.served, 4.0) <= 1e-12);
+    CHECK((a0->record.by == b0->record.by && a0->record.word == b0->record.word));
+    CHECK((a1->record.word == a0->record.word && b1->record.word == b0->record.word));
+    CHECK(a0->record.by != ServedBy::kSectionDrive);
+    CHECK((!RecordServed(a0->record) && !a0->record.word.empty()));
+  }
 }
 
 }  // namespace palace::identv2
