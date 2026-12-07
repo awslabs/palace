@@ -123,7 +123,7 @@ public:
   }
 
   // Access the underlying solver.
-  const mfem::Solver &GetSolver() { return *pc; }
+  const mfem::Solver &GetSolver() const { return *pc; }
 
   // Configure whether or not to save the assembled operator.
   void SetSaveAssembled(bool save) { save_assembled = save; }
@@ -148,6 +148,10 @@ public:
   void SetOperator(const OperType &op) override;
 
   void Mult(const VecType &x, VecType &y) const override;
+
+  // Apply the wrapped solver to several right-hand sides in one call (mfem::Solver's
+  // ArrayMult: a sparse direct solver solves them together). Real-valued form only.
+  void MultArray(const mfem::Array<const Vector *> &X, mfem::Array<Vector *> &Y) const;
 };
 
 }  // namespace palace
