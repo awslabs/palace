@@ -548,12 +548,24 @@ TEST_CASE("Electrostatic capacitance sensitivities", "[sensitivity][Serial][Para
 TEST_CASE("Eigenmode system shape derivatives", "[sensitivity][Serial][Parallel]")
 {
   // The gradient of xᵀ T(λ) x for a complex λ and vector x, against finite differences of
-  // the assembled form on moved meshes.
+  // the assembled form on moved meshes, also with a frequency-dependent permittivity of the
+  // conductor of the conductivity boundary.
   auto type = GENERATE(mfem::Element::HEXAHEDRON, mfem::Element::TETRAHEDRON);
   auto order = GENERATE(1, 2);
   auto amr = GENERATE(false, true);
-  INFO("Element type: " << type << ", order: " << order << ", AMR: " << amr);
-  EigenProblem problem(type, order, amr);
+  auto conductor = GENERATE(false, true);
+  INFO("Element type: " << type << ", order: " << order << ", AMR: " << amr
+                        << ", conductor permittivity: " << conductor);
+  EigenProblem problem(type, order, amr,
+                       [conductor](IoData &iodata)
+                       {
+                         if (conductor)
+                         {
+                           iodata.boundaries.conductivity[0].permittivity =
+                               config::PermittivityModelData{11.7,
+                                                             {config::DrudeData{2.0, 0.3}}};
+                         }
+                       });
   auto &mesh = *problem.mesh[0];
   SpaceOperator space_op(problem.iodata, problem.mesh);
   const std::complex<double> lambda(0.05, 1.3),
