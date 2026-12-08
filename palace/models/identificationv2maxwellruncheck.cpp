@@ -103,7 +103,7 @@ struct Reader
 
 void PutRow(Writer &w, const MaxwellRunCheck &r)
 {
-  w.Put(r.field), w.Put(r.run), w.Put(r.build), w.Put(r.cause);
+  w.Put(r.field), w.Put(r.run), w.Put(r.build), w.Put(r.cause), w.Put(r.defect);
   w.Put(r.reading), w.Put(r.contact), w.Put(r.wall_scale), w.Put(r.misclosure);
   w.Put(r.misclosure_rel), w.Put(r.polyline), w.Put(r.xi0), w.Put(r.xi1);
   w.Put(r.list), w.Put(r.key), w.Put(r.pieces);
@@ -112,7 +112,7 @@ void PutRow(Writer &w, const MaxwellRunCheck &r)
 MaxwellRunCheck GetRow(Reader &r)
 {
   MaxwellRunCheck x;
-  r.Get(x.field), r.Get(x.run), r.Get(x.build), r.Get(x.cause);
+  r.Get(x.field), r.Get(x.run), r.Get(x.build), r.Get(x.cause), r.Get(x.defect);
   r.Get(x.reading), r.Get(x.contact), r.Get(x.wall_scale), r.Get(x.misclosure);
   r.Get(x.misclosure_rel), r.Get(x.polyline), r.Get(x.xi0), r.Get(x.xi1);
   r.Get(x.list), r.Get(x.key), r.Get(x.pieces);
@@ -333,7 +333,7 @@ void WriteMaxwellRunChecks(const std::string &path, std::span<const MaxwellRunCh
   table.insert(Column::Integer("stretch", "stretch"));
   table.insert("s_lo", "s_lo (mesh units)");
   table.insert("s_hi", "s_hi (mesh units)");
-  for (const char *name : {"list", "key", "build", "cause"})
+  for (const char *name : {"list", "key", "build", "cause", "defect"})
   {
     table.insert(Column::Text(name, name));
   }
@@ -358,9 +358,9 @@ void WriteMaxwellRunChecks(const std::string &path, std::span<const MaxwellRunCh
           "identification v2 Maxwell run checks: a row of field {} of {} sources", r.field,
           raw.size()));
     }
-    std::map<std::string, std::string> text = {{"list", r.list},     {"key", r.key},
-                                               {"build", r.build},   {"cause", r.cause},
-                                               {"groups", r.groups}, {"tied", r.tied}};
+    std::map<std::string, std::string> text = {
+        {"list", r.list},     {"key", r.key},       {"build", r.build}, {"cause", r.cause},
+        {"defect", r.defect}, {"groups", r.groups}, {"tied", r.tied}};
     for (auto &[name, cell] : text)
     {
       cell = cell.empty() ? std::string("-") : cell;  // an empty cell reads '-'

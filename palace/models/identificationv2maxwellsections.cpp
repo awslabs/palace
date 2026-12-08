@@ -139,20 +139,31 @@ void ReadStationPart(const SectionWallPotentials &w,
   const std::size_t G = groups.potential.size();
   bool finite = w.anchored;
   groups.potential = ReadableGroupPotentials(runs, w.knot, static_cast<int>(G));
+  std::uint8_t defect = w.anchored ? 0 : kReadNotAnchored;
   for (std::size_t k = 0; k < G; k++)
   {
+    const bool read = std::any_of(runs.begin(), runs.end(), [k](const ContactRun &r)
+                                  { return r.readable && r.group == static_cast<int>(k); });
+    defect = (defect == 0 && !read) ? kReadNoReadableRun : defect;
     finite = finite && std::isfinite(groups.potential[k]);  // no readable run: NaN
   }
-  auto &dep = rd.departure[part];
-  dep.clear();
-  for (const auto &run : runs)  // the readable runs' knots alone: a sliver is not read
+  auto &dep = rd.departure[part], &on = rd.on_plane[part];
+  dep.clear(), on.clear();
+  for (const auto &run : runs)  // the readable runs alone: a sliver is not read
   {
-    for (std::size_t c = 0; run.readable && c < run.knots.size(); c++)
+    const std::size_t k = static_cast<std::size_t>(run.group);
+    for (std::size_t c = 0; run.readable && c < run.knots.size(); c++)  // information
     {
-      const std::size_t k = static_cast<std::size_t>(run.group);
       dep.push_back(w.knot[static_cast<std::size_t>(run.knots[c])] - groups.potential[k]);
       finite = finite && std::isfinite(dep.back());
-      groups.spread[k] = std::max(groups.spread[k], std::abs(dep.back()));
+    }
+    // THE READING ON THE SHEET-PLANE KNOTS ONLY (WM-R25 Q1 (A)): at the run's knots on its
+    // sheet's plane (WM-R14 Q2), never along the stored film's thickness, where the device
+    // has no metal.
+    for (std::size_t c = 0; run.readable && c < run.reading.size(); c++)
+    {
+      on.push_back(w.knot[static_cast<std::size_t>(run.reading[c])] - groups.potential[k]);
+      groups.spread[k] = std::max(groups.spread[k], std::abs(on.back()));
     }
   }
   // The wall's phi - V_0 at its pieces' parameters, in order (the contact check's scale).
@@ -168,6 +179,8 @@ void ReadStationPart(const SectionWallPotentials &w,
     }
   }
   groups.conductors = !finite;
+  rd.defect =
+      (finite || rd.defect != 0) ? rd.defect : (defect != 0 ? defect : kReadNotFinite);
   rd.anchored = rd.anchored && w.anchored;
   rd.potential[part] = groups.potential;
   rd.spread[part] = groups.spread;
@@ -178,14 +191,14 @@ void ReadStationPart(const SectionWallPotentials &w,
   }
   if (part == 1 && finite)
   {
-    if (rd.departure[0].size() != dep.size() || rd.potential[0].size() != G ||
-        (!rd.wall.empty() && rd.wall.size() != off.size()))
+    if (rd.departure[0].size() != dep.size() || rd.on_plane[0].size() != on.size() ||
+        rd.potential[0].size() != G || (!rd.wall.empty() && rd.wall.size() != off.size()))
     {
       throw std::logic_error("a Maxwell station's parts read different walls");
     }
-    for (std::size_t c = 0; c < dep.size(); c++)
+    for (std::size_t c = 0; c < on.size(); c++)
     {
-      rd.reading = std::max(rd.reading, std::hypot(rd.departure[0][c], dep[c]));
+      rd.reading = std::max(rd.reading, std::hypot(rd.on_plane[0][c], on[c]));
     }
     for (std::size_t k = 1; k < G; k++)
     {
@@ -401,6 +414,16 @@ std::vector<MaxwellSectionScale> FinishMaxwellSections(
             app.groups[2 * f].conductors || app.groups[2 * f + 1].conductors;
         x.cause =
             defect ? "DEFECT" : (by_contact ? "CONTACT" : (conductors ? "READING" : "-"));
+        for (std::size_t j = 0; defect && x.defect == "-" && j < state.reads[ai].size();
+             j++)
+        {
+          const std::uint8_t d =
+              (f < state.reads[ai][j].size()) ? state.reads[ai][j][f].defect : 0;
+          x.defect = (d == kReadNotAnchored)     ? "NOT-ANCHORED"
+                     : (d == kReadNoReadableRun) ? "NO-READABLE-RUN"
+                     : (d == kReadNotFinite)     ? "NOT-FINITE"
+                                                 : "-";
+        }
         const double scale = (out[f].scale > 0.0) ? out[f].scale : MaxwellRunCheck::kNaN;
         x.reading = reading / scale, x.contact = contact, x.wall_scale = wall_scale;
         x.misclosure = misclosure, x.misclosure_rel = misclosure / scale;

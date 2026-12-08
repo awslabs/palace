@@ -66,12 +66,12 @@ std::array<double, 2> PerimeterPoint(double a, double s)
   return {-a, a - (s - 6.0 * a)};
 }
 
-// With `g` > 0 (ruling WM-R12) group 1 holds a second contact run on the right side at y in
-// [g - film, g]: the facing sheet's interval [x_facing, a] of the own film's group. The SMP
-// (the contact runs' intervals): group 0's [-a, -a / 2] and group 1's [0, a] on the own
-// sheet.
+// With `g` > 0 (ruling WM-R12) group `facing_group` (1: the own film's; 0: the ground's)
+// holds a contact run on the right side at y in [g - film, g]: the facing sheet's interval
+// [x_facing, a]. The SMP (the contact runs' intervals): group 0's [-a, -a / 2] and group
+// 1's [0, a] on the own sheet.
 StoredBuild SectionBuild(double a, int per_side, int K, double film = 0.1, double g = 0.0,
-                         double x_facing = 0.0)
+                         double x_facing = 0.0, int facing_group = 1)
 {
   std::set<double> perimeter;
   for (int k = 0; k < 4 * per_side; k++)
@@ -82,7 +82,7 @@ StoredBuild SectionBuild(double a, int per_side, int K, double film = 0.1, doubl
                                                  {7 * a - film, 7 * a, 0.0}};
   if (g > 0.0)
   {
-    contacts.push_back({3 * a + g - film, 3 * a + g, 1.0});
+    contacts.push_back({3 * a + g - film, 3 * a + g, static_cast<double>(facing_group)});
   }
   for (const auto &c : contacts)
   {
@@ -106,7 +106,10 @@ StoredBuild SectionBuild(double a, int per_side, int K, double film = 0.1, doubl
       {"groups", {{{"id", 0}, {"kind", "GROUND"}}, {{"id", 1}, {"kind", "OWN"}}}},
       {"own", {{-a, -0.5 * a, "GROUND", 0}, {0.0, a, "OWN", 1}}},
       {"facing", (g > 0.0)
-                     ? nlohmann::json{{"g", g}, {"intervals", {{x_facing, a, "OWN", 1}}}}
+                     ? nlohmann::json{{"g", g},
+                                      {"intervals",
+                                       {{x_facing, a, facing_group == 1 ? "OWN" : "GROUND",
+                                         facing_group}}}}
                      : nlohmann::json(nullptr)}};
   auto &s = b.stored;
   s.wall_dimension = 1;
@@ -522,11 +525,11 @@ TEST_CASE("IdentificationV2 Maxwell sections: MXS-3 the reading, its scale and t
 {
   // V = W + delta z, p = 3: across each contact (its two knots at the heights 0 and the
   // film's 0.1 um) the potential departs by 0.1 delta from the group's reading at its knot
-  // on the sheet plane (WM-R14 Q2): each run's spread per group = 0.1 delta (part 0;
-  // 1e-12), part 1's 0; the reading 0.1 delta against the scale |V_1 - V_0| = 1.5. delta =
-  // 2 (13.3 % > 2 %): CONDUCTORS, both parts, the sums emptied; delta = 1/4 (1.67 %):
-  // served, the sums kept. THE SCALE (WM-R6 Q1
-  // (B)): a 3D pass's A_max of 100 serves delta = 2. THE COUNT (WM-R6): with the 3D pass's
+  // on the sheet plane (WM-R14 Q2), where the device has no metal: THE READING IS ON THE
+  // SHEET-PLANE KNOTS ONLY (WM-R25 Q1 (A)): each group's spread 0 (1e-12) and every run
+  // served at delta = 2 (the film-height drop 13.3 % of the scale |V_1 - V_0| = 1.5 refused
+  // it before) and at delta = 1/4, the sums kept; the every-knot departures (information)
+  // still 0.1 delta. THE COUNT (WM-R6): with the 3D pass's
   // A_max 1 and three reads planted on the root at ratios 0.025 (CONDUCTORS by its own
   // A_max, within the bar against the scale 1.5), 0.5 (beyond it) and 0.01 (not
   // CONDUCTORS): 1.
@@ -558,7 +561,7 @@ TEST_CASE("IdentificationV2 Maxwell sections: MXS-3 the reading, its scale and t
     const auto own = FinishMaxwellSections(mx.state, apps, mx.stretches, mx.stations,
                                            nullptr, 1, MPI_COMM_WORLD);
     CHECK(std::abs(own[0].scale - 1.5) <= 1.0e-12 * 1.5);
-    const bool conductors = delta > 1.0;
+    const bool conductors = false;  // WM-R25 Q1 (A): the film-height drop is not read
     double worst = 0.0;
     for (const auto &app : apps)
     {
@@ -571,12 +574,24 @@ TEST_CASE("IdentificationV2 Maxwell sections: MXS-3 the reading, its scale and t
       REQUIRE(app.groups[0].spread.size() == 2u);
       for (std::size_t k = 0; k < 2; k++)
       {
-        worst = std::max(worst,
-                         std::abs(app.groups[0].spread[k] - 0.1 * delta) / (0.1 * delta));
+        worst = std::max(worst, std::abs(app.groups[0].spread[k]) / (0.1 * delta));
         CHECK(app.groups[1].spread[k] == 0.0);
       }
     }
     CHECK(worst <= 1.0e-12);
+    double film = 0.0;  // the every-knot departures (information): the film-height drop
+    for (const auto &reads : mx.state.reads)
+    {
+      for (const auto &station : reads)
+      {
+        for (const double d : station.at(0).departure[0])
+        {
+          film = std::max(film, std::abs(d));
+        }
+      }
+    }
+    Mpi::GlobalMax(1, &film, MPI_COMM_WORLD);
+    CHECK(std::abs(film - 0.1 * delta) <= 1.0e-12 * delta);
     MaxwellServingState three_d{walk, {}, 0.0, nullptr, {}, {}, {conductors ? 100.0 : 1.0}};
     if (Mpi::Root(MPI_COMM_WORLD) && !conductors)
     {
@@ -746,8 +761,8 @@ TEST_CASE_METHOD(palace::test::PerRankTempDir,
   // MXS-5's wide runs CONTACT (departure 0.125 over the wall's scale 9; one run's second
   // station planted at 0.5 over a scale of 123: its row reads that station's scale), its
   // slivers served '-' (departure 0); a run whose station pass set CONDUCTORS planted
-  // before the finish: DEFECT whatever its numbers; MXS-3's delta = 2: READING (0.2 / 1.5),
-  // delta = 1/4 served (0.25 x 0.1 / 1.5), a potential: no misclosure (1e-12 of the scale);
+  // before the finish: DEFECT whatever its numbers; MXS-3's delta = 2 and 1/4 served, the
+  // on-plane reading 0 (WM-R25 Q1 (A)), a potential: no misclosure (1e-12 of the scale);
   // a stretch whose build is not held: the application's own word, its numbers NaN. The
   // decisions are the same with and without the rows. Each row names its run (the stretch's
   // owner), build and stretch. Would fail: the order CONTACT before DEFECT, the wall's
@@ -858,9 +873,7 @@ TEST_CASE_METHOD(palace::test::PerRankTempDir,
                      : 0.0;
         continue;
       }
-      const double reading = 0.1 * delta / 1.5;
-      wrong += (x.cause != (delta > 1.0 ? "READING" : "-") ||
-                std::abs(x.reading - reading) > 1.0e-12 * reading ||
+      wrong += (x.cause != "-" || !(std::abs(x.reading) <= 1.0e-12) ||
                 std::abs(scale[0].scale - 1.5) > 1.0e-12 * 1.5 ||
                 !(x.misclosure_rel <= 1.0e-12) || !(x.contact <= kContactRunBar))
                    ? 1.0
@@ -917,5 +930,104 @@ TEST_CASE_METHOD(palace::test::PerRankTempDir,
     const std::string a = bytes(temp_dir / "world.csv");
     CHECK(a == bytes(temp_dir / "self.csv"));
     CHECK(a.find("CONTACT") != std::string::npos);
+  }
+}
+
+TEST_CASE("IdentificationV2 Maxwell sections: MXS-7 the reading on the sheet-plane knots "
+          "(WM-R25)",
+          "[identificationv2][Serial][Parallel]")
+{
+  // Ruling WM-R25 Q1 (A), written here in the section's own coordinates (x across the edge,
+  // y up: the frame's n = +e_y for metal side +1, up = SectionStationSz(1) e_z), g = 2, the
+  // film 0.1, p = 4, t = 0.02. (a) THE GROUND ON THE FACING SHEET in a uniform gap field:
+  // V = (x + 3) (1 - y / 2) / 4: group 1's own run reads 1.5, group 0's runs (own at x =
+  // -3, facing at x = 3, y = 2) 0 and 0: every on-plane knot agrees: SERVED, reading 0; its
+  // film knots depart by 0.075 = 5 % of the scale 1.5 (the every-knot departures,
+  // information): the old reading refused it. (b) A REAL DEPARTURE ON THE PLANE: group 1
+  // own and facing, V = W + (x + 3) y / 16 + (x^2 - 9) y^2: its runs read 1.25 and 2.0,
+  // each 0.375 from their mean, the scale 1.875: READING at 0.2, the wall's |phi - V_0|
+  // about 80 keeping the contact check under its bar. (c) A LOOP REMAINDER: group 1 own and
+  // facing, E = -grad W plus a rotation about the line (y, z) = (2, 0) (the field is not a
+  // potential; a rotation about the stretch's own line spreads uniformly and leaves no
+  // trace, MXS-1): the runs' readings differ: refused. Would fail: the reading over every
+  // knot ((a) refused), the on-plane departure dropped ((b), (c) served).
+  const double g = 2.0, t = 0.02;
+  const double up = SectionStationSz(1);
+  HeldEntries held;
+  StoredBuild ground = SectionBuild(kHalfWidth, 6, 6, kFilm, g, 1.0, 0);
+  ground.row.name = "sec-ground";
+  held.builds.emplace(ground.row.name, std::move(ground));
+  StoredBuild own = SectionBuild(kHalfWidth, 6, 6, kFilm, g, 1.0, 1);
+  own.row.name = "sec-own";
+  held.builds.emplace(own.row.name, std::move(own));
+  auto serial = Box();
+  mfem::ParMesh mesh(MPI_COMM_WORLD, serial);
+  const auto ys = [up](const mfem::Vector &x) { return up * x(2); };
+  const Field gap = [ys](const mfem::Vector &x)
+  { return 0.25 * (x(1) + 3.0) * (1.0 - 0.5 * ys(x)); };
+  const Field real = [ys](const mfem::Vector &x)
+  {
+    const double y = ys(x);
+    return W(x) + 0.0625 * (x(1) + 3.0) * y + (x(1) * x(1) - 9.0) * y * y;
+  };
+  const VectorField loop = [](const mfem::Vector &x, mfem::Vector &e)
+  {
+    e.SetSize(3);
+    e(0) = 0.0, e(1) = -0.0625 * x(2), e(2) = 0.0625 * (x(1) - 2.0);
+  };
+  struct Case
+  {
+    const char *name, *build;
+    const Field *v;
+    const VectorField *loop;
+  };
+  for (const Case &c :
+       {Case{"gap", "sec-ground", &gap, nullptr}, Case{"real", "sec-own", &real, nullptr},
+        Case{"loop", "sec-own", nullptr, &loop}})
+  {
+    CAPTURE(c.name);
+    std::vector<SectionStretch> one = {Stretch(0, 0.0, 0.0, 1, 1)};
+    one[0].build = c.build;
+    const TestFields f(mesh, 4, c.v ? *c.v : Field(W), c.loop ? *c.loop : VectorField());
+    auto mx = Run(mesh, one, held, f, 4, true, t);
+    auto apps = mx.apps;
+    std::vector<MaxwellRunCheck> rows;
+    FinishMaxwellSections(mx.state, apps, mx.stretches, mx.stations, nullptr, 1,
+                          MPI_COMM_WORLD, &rows);
+    double n = static_cast<double>(rows.size()), wrong = 0.0, film = 0.0;
+    for (const auto &x : rows)
+    {
+      CAPTURE(x.cause, x.reading, x.contact, x.misclosure_rel);
+      const std::string name = c.name;
+      wrong += (name == "gap" && (x.cause != "-" || !(std::abs(x.reading) <= 1.0e-12)))
+                   ? 1.0
+                   : 0.0;
+      wrong +=
+          (name == "real" && (x.cause != "READING" || std::abs(x.reading - 0.2) > 1.0e-9 ||
+                              !(x.contact <= kContactRunBar)))
+              ? 1.0
+              : 0.0;
+      wrong += (name == "loop" && x.cause == "-") ? 1.0 : 0.0;
+    }
+    for (const auto &reads : mx.state.reads)
+    {
+      for (const auto &station : reads)
+      {
+        for (const double d : station.at(0).departure[0])
+        {
+          film = std::max(film, std::abs(d));
+        }
+      }
+    }
+    Mpi::GlobalSum(1, &n, MPI_COMM_WORLD);
+    Mpi::GlobalSum(1, &wrong, MPI_COMM_WORLD);
+    Mpi::GlobalMax(1, &film, MPI_COMM_WORLD);
+    CHECK(n == 1.0);
+    CHECK(wrong == 0.0);
+    if (std::string(c.name) == "gap")  // what the old reading read: 5 % of the scale
+    {
+      CHECK(std::abs(film - 0.075) <= 1.0e-9);
+      CHECK(film / 1.5 > kMaxwellReadingBar);
+    }
   }
 }

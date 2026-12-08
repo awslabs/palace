@@ -46,7 +46,9 @@ struct MaxwellRunPiece
 // anchored or a group with no readable contact run), CONTACT (the largest contact
 // departure beyond kContactRunBar, WM-R12 (3)), READING (the largest reading beyond
 // kMaxwellReadingBar of the field's scale, P7M-R6), or the application's own word (the
-// run not read); `reading` that largest reading over the scale (NaN: a scale of 0);
+// run not read); `defect` a DEFECT's sub-cause (WM-R25 Q2: NOT-ANCHORED, NO-READABLE-RUN or
+// NOT-FINITE, the first station's that holds one; '-' else); `reading` that largest
+// reading (on the sheet-plane knots, WM-R25 Q1) over the scale (NaN: a scale of 0);
 // `contact` the largest contact departure as decided; `wall_scale` (V) the wall's largest
 // |phi - V_0| at the station of that departure; `misclosure` (V) the run's largest
 // |(Re, Im)| misclosure of a wall's line integrals and `misclosure_rel` it over the scale;
@@ -61,7 +63,7 @@ struct MaxwellRunCheck
   static constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
   std::int32_t field = 0;
   std::int64_t run = -1;
-  std::string build, cause;
+  std::string build, cause, defect = "-";
   double reading = kNaN, contact = kNaN, wall_scale = kNaN, misclosure = kNaN,
          misclosure_rel = kNaN;
   std::vector<double> polyline;
@@ -106,7 +108,7 @@ MaxwellRunChecksOnRoot(MPI_Comm comm, const std::vector<MaxwellRunCheck> &rows,
                        std::span<const ServedRecord> whole, double t_um);
 
 // The file (TableWithCSVFile): source (raw[field].source), run, claim, stretch, s_lo,
-// s_hi, list, key, build, cause, reading, contact, wall_scale_V, misclosure_V,
+// s_hi, list, key, build, cause, defect, reading, contact, wall_scale_V, misclosure_V,
 // misclosure_rel, groups, tied, thin_SA, thin_MS, thin_MA. A row of a field beyond `raw`
 // or a text cell holding a comma: std::logic_error.
 void WriteMaxwellRunChecks(const std::string &path, std::span<const MaxwellRunCheck> rows,

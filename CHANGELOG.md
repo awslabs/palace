@@ -862,6 +862,13 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     the reading, the contact departure, the wall's scale, the misclosure, the stored
     groups' pieces against the device's conductors at the run's stations (TIED) and the
     thin energies. Information only: no value changes.
+    THE READING ON THE SHEET-PLANE KNOTS (ruling WM-R25; VALUE-CHANGING on the new route):
+    a section's reading bar (P7M-R6) reads each readable contact run at its knots on its
+    sheet's plane only, never along the stored film's thickness, where the device has no
+    metal: runs refused by the film-height drop alone are now served (they were raw, none
+    served wrongly); a departure between a group's runs or a loop remainder still refuses.
+    The per-run table names a DEFECT's sub-cause (NOT-ANCHORED, NO-READABLE-RUN,
+    NOT-FINITE).
   - IDENTIFICATION v2, THE WIRING, the stored models' energies (lane idv2-wire, W3a;
     `identificationv2servingenergies.hpp`): on a rank's block of served owners, each
     owner's first candidate in rank whose archive passes is taken, its frame checked against

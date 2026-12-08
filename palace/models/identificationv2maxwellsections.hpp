@@ -22,6 +22,9 @@ namespace palace::identv2
 struct MaxwellServingState;
 struct MaxwellRunCheck;
 
+inline constexpr std::uint8_t kReadNotAnchored = 1, kReadNoReadableRun = 2,
+                              kReadNotFinite = 3;
+
 //
 // THE SECTIONS SERVED TO A MAXWELL FIELD (lane idv2-wire-mx, commit MX3; contract 3.3;
 // rulings WM-R2 QM4 (A, provisional: the 1D form of the offline rule's R5.2), WM-R4,
@@ -56,20 +59,26 @@ SectionWallPotentials MaxwellWallPotentials(std::span<const WallSubSegment> subs
 
 // ONE STATION'S READ AT ONE FIELD (ruling WM-R6: its own group potentials and gauge): per
 // part the group potentials V_k (WM-R12 (2): the mean over group k's readable contact runs
-// of each run's mean of phi, ReadableGroupPotentials), each contact knot's departure phi -
-// V_k (in knot order), each group's largest departure, the misclosure; once both parts are
-// read, the reading (the largest complex modulus of a contact knot's departure), the
+// of each run's mean of phi, ReadableGroupPotentials), each readable run's departure phi -
+// V_k at every knot (`departure`, information) and at its knots on its sheet's plane
+// (`on_plane`: WM-R25 Q1 (A): ContactRun::reading, never along the stored film's
+// thickness; in run order), each group's largest on-plane departure, the misclosure; once
+// both parts are read, the reading (the largest complex modulus of the on-plane
+// departures), the
 // amplitude (the largest complex modulus of V_k - V_0) and `contact` (WM-R12 (3):
 // ContactRunDeparture over the wall's largest modulus of phi - V_0, its pieces' values and
 // contact knots). `knot`, `wall`: part 0's contact knots' phi and its wall's phi - V_0 (the
 // pieces' values in order) until part 1 is read. `contact_scale`: that wall's largest
 // modulus of phi - V_0 (V), the contact check's scale (WM-R23 (A): the per-run rows).
+// `defect` (WM-R25 Q2): the first of a part read CONDUCTORS, kReadNotAnchored, then
+// kReadNoReadableRun (a group without a readable contact run), else kReadNotFinite.
 struct MaxwellStationRead
 {
-  std::array<std::vector<double>, 2> potential, departure, spread;
+  std::array<std::vector<double>, 2> potential, departure, on_plane, spread;
   std::array<double, 2> misclosure = {0.0, 0.0};
   bool anchored = true;
   double reading = 0.0, amplitude = 0.0, contact = 0.0, contact_scale = 0.0;
+  std::uint8_t defect = 0;
   std::vector<double> knot, wall;
 };
 
