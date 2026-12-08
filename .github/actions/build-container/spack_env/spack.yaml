@@ -67,7 +67,7 @@ spack:
   - palace_base:
     - >-
       palace@develop+libxsmm+superlu-dist+mumps+sundials+strumpack+slepc+arpack+int64~parmetis
-      %%gcc@16 ^openblas ^openmpi schedulers=none fabrics=ofi
+      %gcc@16 ^openblas ^openmpi schedulers=none fabrics=ofi
   - cuda_constraints:
     # Palace and its CUDA-capable dependencies receive the same multi-valued
     # architecture constraint. This is the single source of truth for the CUDA
@@ -85,10 +85,12 @@ spack:
       - [$palace_base]
       - [$cuda_constraints]
   specs:
-    # Compile gcc with Spack, then use it to compile everything else (%% in the
-    # Palace spec propagates it to the dependencies). Installing this group with
-    # `--only dependencies` needs the backport of spack/spack#53111 in
-    # spack_repo/patches/spack (awslabs/palace#731).
+    # Compile gcc with Spack, then use it to compile everything else. Installing
+    # this group with `--only dependencies` needs the backport of
+    # spack/spack#53111 in spack_repo/patches/spack (awslabs/palace#731).
+    # Palace asks for it with %gcc, not %%gcc: propagated to its dependencies,
+    # the compiler would build a second zstd and zlib-ng next to those of this
+    # group, which Palace otherwise reuses, and the view cannot hold both.
   - group: compilers
     # explicit false means that we do not want to include this in the
     # container, unless something depends on it
