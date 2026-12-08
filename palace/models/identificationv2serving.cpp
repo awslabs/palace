@@ -444,6 +444,7 @@ ServingPlan PlanServing(const ServingRoute &route)
             fmt::format("run {}: a candidate's entry {} is not the index's", r, c.entry));
       }
       st.builds.push_back(route.builds[c.entry]);
+      st.unread_places.push_back(c.unread_places);  // WR-R54
     }
     const auto chain = static_cast<std::size_t>(facts[r].chain);
     if (st.builds.empty() || chain >= w.chains.size())

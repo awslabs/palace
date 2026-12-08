@@ -1049,6 +1049,19 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     (a run splits where they change), the hand-over carries them and its dump lists each
     by key (run_unread_places.npy: stretch, s_lo, s_hi, entry, sheet, side). Switch-off
     outputs unchanged.
+  - IDENTIFICATION v2, THE SECTION RUNS READ NO CONTACT AT A PLACE NOT READ (lane
+    idv2-wire, ruling WR-R54; VALUE-CHANGING on the new route): the serving hands the
+    served build's places not read to the sections at their stations, and the contact
+    check of a section run (the departure of a group's runs from their mean, WR-R27)
+    leaves out every contact run at such a place; the group's potential is still read at
+    its group point, and no bar changes. On the census lane's level meshes 5 and 6 of the
+    pocket twin every section run's departure above a quarter of the bar came from one
+    such contact, read off the device's metal beside its edge; it grew as the mesh was
+    refined, so runs turned raw CONDUCTORS from one level to the next. palace.json counts
+    the contact runs and the places left out and the (run, group) pairs left with no
+    place read, where the check is blind (ContactUnreadRunsSections,
+    ContactUnreadPlacesSections, ContactBlindGroupsSections beside the contact counts).
+    Switch-off outputs unchanged.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the

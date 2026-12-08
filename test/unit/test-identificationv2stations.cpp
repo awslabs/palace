@@ -1651,3 +1651,90 @@ TEST_CASE(
   uncovered[4].clear();
   CHECK(std::isinf(SectionContactDeparture(runs, subs, group, uncovered, 1.0, 2)));
 }
+
+TEST_CASE("IdentificationV2 stations: the places the lookup did not read leave the contact "
+          "check, and a run split by them serves the same sums (ruling WR-R54)",
+          "[identificationv2][Serial]")
+{
+  // The SYNTHETIC flip section of p7s (own: ground [-a, -2], OWN [0, 2.6], ground [4, a];
+  // facing at g = 4.8: ground [-a, a]): group 0's four contact runs lie at the four places.
+  // The stretch y = 0.3, z = 0.1 along x in [0, 20]; t = 0.038 (every run readable).
+  const fs::path dir = fs::path(PALACE_TEST_DATA_DIR) / "identificationv2" / "p7s";
+  json record;
+  {
+    std::ifstream in(dir / "builder-projection.json");
+    in >> record;
+  }
+  StoreReadOptions options;
+  const auto index = ReadStoreIndex(dir / "store", options);
+  REQUIRE(!index.refusal);
+  const std::string flip = record.at("builds").at("flip").get<std::string>();
+  HeldEntries held;
+  HoldEntries(held, dir / "store", index, {flip}, options);
+  const BoxSpec box;
+  auto serial = Box(box, false);
+  mfem::ParMesh whole(MPI_COMM_SELF, serial);
+  std::vector<double> line;
+  for (const auto &p : record.at("polyline"))
+  {
+    const auto x = p.get<std::vector<double>>();
+    line.insert(line.end(), x.begin(), x.end());
+  }
+  const std::vector<std::vector<double>> groups = {
+      record.at("group_points")[0].get<std::vector<double>>(),
+      record.at("group_points")[1].get<std::vector<double>>()};
+  const auto stretch = [&](double xi0, double xi1, std::uint8_t places)
+  {
+    auto s = Stretch(0, flip, line, xi0, xi1, 1, -1, groups);
+    s.unread_places = places;
+    return s;
+  };
+  const std::uint8_t facing =
+      (1u << ContactPlaceBit(1, -1)) | (1u << ContactPlaceBit(1, 1));
+  const double t = 0.038;
+  // A field 0 at both sides (|y - 0.3| = 5.7) on both sheets: every contact reads group 0's
+  // one potential; the facing places masked on the second part only.
+  const Field even = [](const mfem::Vector &x)
+  { return 0.25 * ((x(1) - 0.3) * (x(1) - 0.3) - 5.7 * 5.7) + 0.5 * x(0) / 20.0; };
+  const auto one = RunStations(whole, {stretch(0.0, 20.0, 0)}, held, even, 2, 1.0, t);
+  const auto two = RunStations(whole, {stretch(0.0, 9.3, 0), stretch(9.3, 20.0, facing)},
+                               held, even, 2, 1.0, t);
+  REQUIRE((one.apps.size() == 1 && two.apps.size() == 2));
+  for (const auto *run : {&one, &two})
+  {
+    for (const auto &app : run->apps)
+    {
+      REQUIRE(app.fallback.empty());
+      CHECK(!app.groups.at(0).conductors);  // served: the same word on both forms
+      CHECK(app.contact.at(0) <= 1.0e-12);
+    }
+  }
+  CHECK((one.apps[0].unread_runs == 0.0 && one.apps[0].unread_places == 0.0));
+  CHECK((two.apps[0].unread_runs == 0.0 && two.apps[0].unread_places == 0.0));
+  CHECK((two.apps[1].unread_runs == 2.0 && two.apps[1].unread_places == 2.0 &&
+         two.apps[1].blind_groups == 0.0));
+  for (std::size_t type = 0; type < 3; type++)
+  {
+    const double u1 = TypeSum(one, type), u2 = TypeSum(two, type);
+    CHECK(u1 != 0.0);
+    CHECK(std::abs(u2 - u1) <= 1.0e-12 * std::abs(u1));
+  }
+  // A field that departs at the facing sheet only ((z - 0.1)^2): unmasked the facing runs
+  // depart from the own ones (CONDUCTORS); with the facing places not read, the own runs
+  // alone are checked (they agree): served. Every place masked: group 0 is blind.
+  const Field facing_off = [&](const mfem::Vector &x)
+  { return even(x) + 0.1 * (x(2) - 0.1) * (x(2) - 0.1); };
+  const auto open =
+      RunStations(whole, {stretch(0.0, 20.0, 0)}, held, facing_off, 2, 1.0, t);
+  const auto masked =
+      RunStations(whole, {stretch(0.0, 20.0, facing)}, held, facing_off, 2, 1.0, t);
+  const auto blind =
+      RunStations(whole, {stretch(0.0, 20.0, 15)}, held, facing_off, 2, 1.0, t);
+  CHECK(open.apps.at(0).contact.at(0) > kContactRunBar);
+  CHECK(open.apps.at(0).groups.at(0).conductors);
+  CHECK(masked.apps.at(0).contact.at(0) <= 1.0e-12);
+  CHECK(!masked.apps.at(0).groups.at(0).conductors);
+  CHECK((blind.apps.at(0).unread_runs == 4.0 && blind.apps.at(0).unread_places == 4.0 &&
+         blind.apps.at(0).blind_groups == 1.0));
+  CHECK(blind.apps.at(0).contact.at(0) == 0.0);
+}

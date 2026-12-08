@@ -122,6 +122,7 @@ std::vector<ContactRun> SectionContactRuns(std::span<const double> xy,
                          run.group, run.knots.front(), found));
     }
     run.readable = ContactReadable(run.length, t_um);
+    run.sheet = sheet, run.side = side;  // its place (WR-R54)
     // WM-R14 Q2: read on its own sheet's plane alone (the device's metal), never over the
     // stored film's thickness.
     const double plane = (sheet == 1) ? p.g : 0.0;

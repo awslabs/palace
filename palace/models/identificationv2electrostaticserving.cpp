@@ -407,7 +407,10 @@ nlohmann::json SourceMetadata(int source, const ServedPartResult &part, std::int
                   {"ContactLargestPassing", finite_or_null(c.largest_passing)},
                   {"ContactSmallestRefused", finite_or_null(c.smallest_refused)},
                   {"ContactUnreadRows3D", c.unread_rows},
-                  {"ContactUnreadPlacements3D", c.unread_placements}};
+                  {"ContactUnreadPlacements3D", c.unread_placements},
+                  {"ContactUnreadRunsSections", c.unread_section_runs},
+                  {"ContactUnreadPlacesSections", c.unread_section_places},
+                  {"ContactBlindGroupsSections", c.blind_section_groups}};
   return s;
 }
 

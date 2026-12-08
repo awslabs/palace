@@ -131,12 +131,14 @@ void PutStretch(Writer &w, const SectionStretch &s)
 {
   w.Put(s.owner), w.Put(s.build), w.Put(s.polyline), w.Put(s.xi0), w.Put(s.xi1);
   w.Put(s.metal_side), w.Put(s.substrate_side), w.Put(s.group_points), w.Put(s.fallback);
+  w.Put(s.unread_places);  // WR-R54
 }
 
 void GetStretch(Reader &r, SectionStretch &s)
 {
   r.Get(s.owner), r.Get(s.build), r.Get(s.polyline), r.Get(s.xi0), r.Get(s.xi1);
   r.Get(s.metal_side), r.Get(s.substrate_side), r.Get(s.group_points), r.Get(s.fallback);
+  r.Get(s.unread_places);  // WR-R54
 }
 
 // The 3D placements' share of every part's contact counts (WR-R32), over the ranks: sums;
@@ -227,7 +229,7 @@ std::string PackServedStretches(const std::vector<ServedStretch> &list)
   w.Put(static_cast<std::int64_t>(list.size()));
   for (const auto &s : list)
   {
-    w.Put(s.owner), w.Put(s.run), w.Put(s.by), w.Put(s.builds);
+    w.Put(s.owner), w.Put(s.run), w.Put(s.by), w.Put(s.builds), w.Put(s.unread_places);
     PutStretch(w, s.stretch);
   }
   return std::move(w.out);
@@ -239,7 +241,7 @@ std::vector<ServedStretch> UnpackServedStretches(std::string_view bytes)
   std::vector<ServedStretch> list(r.Size(2 * sizeof(std::int64_t)));
   for (auto &s : list)
   {
-    r.Get(s.owner), r.Get(s.run), r.Get(s.by), r.Get(s.builds);
+    r.Get(s.owner), r.Get(s.run), r.Get(s.by), r.Get(s.builds), r.Get(s.unread_places);
     GetStretch(r, s.stretch);
   }
   if (r.at != bytes.size())
@@ -719,6 +721,10 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
                                       { return ServesAsSection(sections, b); });
       auto &s = stretches[i];
       s.build = (taken != builds.end()) ? *taken : (builds.empty() ? "" : builds[0]);
+      const auto at = static_cast<std::size_t>(
+          ((taken != builds.end()) ? taken : builds.begin()) - builds.begin());
+      s.unread_places =  // WR-R54: the served build's places the lookup did not read
+          (at < pass[i].unread_places.size()) ? pass[i].unread_places[at] : 0;
       s.group_points.clear();
       if (taken != builds.end())
       {
@@ -776,6 +782,7 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
       SubIntervalEndsOf(app, stations.at(app.stretch), stretches[app.stretch], raw);
       runs.Put(raw.ends);
       runs.Put(app.contact), runs.Put(static_cast<std::int64_t>(app.sliver ? 1 : 0));
+      runs.Put(app.unread_runs), runs.Put(app.unread_places), runs.Put(app.blind_groups);
     }
   }
   catch (const std::exception &e)
@@ -818,6 +825,7 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
     r.Get(run.raw_length), r.Get(run.ends);
     std::int64_t sliver = 0;
     r.Get(run.contact), r.Get(sliver);
+    r.Get(run.unread_runs), r.Get(run.unread_places), r.Get(run.blind_groups);  // WR-R54
     run.sliver = sliver != 0;
   }
   std::sort(out.runs.begin(), out.runs.end(),

@@ -278,6 +278,9 @@ struct ServedRun
   // whether a contact run of its section is a sliver (StretchApplication's).
   std::vector<double> contact;
   bool sliver = false;
+  // The places not read (WR-R54; StretchApplication's): its runs left out of the check,
+  // its places, its groups left with no readable run. Counts in double.
+  double unread_runs = 0.0, unread_places = 0.0, blind_groups = 0.0;
 };
 // THE CONTACT CHECK'S COUNTS OF ONE PART (rulings WR-R27, WR-R32; palace.json's keys the
 // Maxwell route's): the section runs and the 3D placements refused by it (CONDUCTORS:
@@ -289,6 +292,9 @@ struct ContactCounts
   // The 3D placements' SHEET contacts not read (the lookup's map did not read them: WR-R50)
   // and the placements holding any: the same at every part.
   double unread_rows = 0.0, unread_placements = 0.0;
+  // The section runs' contact runs and places the lookup did not read and their groups
+  // left with no place read (the check blind there: WR-R54): the same at every part.
+  double unread_section_runs = 0.0, unread_section_places = 0.0, blind_section_groups = 0.0;
   double largest_passing = std::numeric_limits<double>::quiet_NaN(),
          smallest_refused = std::numeric_limits<double>::quiet_NaN();
 };

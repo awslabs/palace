@@ -45,7 +45,9 @@ inline constexpr const char *kContactSliverWord = "CONTACT-SLIVER";
 // closed wall's order, a 3D piece's ascending), its length along the wall (um), whether it
 // is read (ContactReadable) and `reading`, the knots it is read at (WM-R14 Q2: a section's
 // on its own sheet plane, the device's metal, never over the stored film's thickness; a 3D
-// piece's all, its SHEET contacts lying on a sheet plane).
+// piece's all, its SHEET contacts lying on a sheet plane). A section's run also names its
+// place (ruling WR-R54): its sheet (0 own, 1 facing) and side (-1: x = -a, +1: x = +a); a
+// 3D piece's: sheet -1, side 0.
 struct ContactRun
 {
   int group = -1;
@@ -53,6 +55,7 @@ struct ContactRun
   double length = 0.0;
   bool readable = false;
   std::vector<int> reading;
+  int sheet = -1, side = 0;
 };
 
 // A SECTION WALL'S CONTACT RUNS (WM-R12 (1)): the maximal runs of consecutive knots of one
