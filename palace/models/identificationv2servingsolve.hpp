@@ -7,6 +7,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <map>
 #include <optional>
 #include <span>
@@ -105,9 +106,15 @@ MaServed MaServedOf(std::size_t f, std::span<const ServedRecord> records,
                     const owners::CellLedger &ledger,
                     std::span<const owners::TargetEntry> entries);
 
+// THE CONTACT CHECK'S COUNTS OF ONE PART (ContactCounts,
+// identificationv2servingenergies.hpp): the section runs' share of part f
+// (ServedRun::contact, ::sliver), added to `counts`.
+void AddSectionContactCounts(std::span<const ServedRun> runs, std::size_t f,
+                             ContactCounts &counts);
+
 // THE SERVING OF ONE PART ON THE ROOT: its totals (V2TotalsOf, then ConsistentTotalOf), its
 // per-entry rows, the ledgers' identities (against P4's own ledger of the cut), the device
-// cells' boundary wedges and MA's numbers.
+// cells' boundary wedges, MA's numbers and the contact check's counts.
 struct ServedPartResult
 {
   V2Totals totals;
@@ -115,6 +122,7 @@ struct ServedPartResult
   ServingLedgerCheck check;
   std::int64_t boundary_wedges = 0;
   MaServed ma;
+  ContactCounts contacts;
 };
 struct ServedSolve
 {
