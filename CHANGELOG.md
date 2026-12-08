@@ -57,16 +57,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     and an optional `"Permittivity"` of the conductor on finite conductivity boundaries,
     which models superconducting films by their surface impedance. SchemaVer 6-7-0
     [PR 1309](https://github.com/awslabs/palace/pull/1309).
-  - Added `config["Problem"]["OutputFormats"]["InteriorBoundaries"]`. With `"TwoSided"`,
-    the ParaView boundary data collection has one cell for each side of an interior boundary,
-    such as a metal sheet or a material interface, with the fields, energy densities, and
-    Poynting vector of that side instead of the averages of the two sides, and the surface
-    charge and current of that side instead of their totals. The cells are tagged by the
-    domain attribute of their side (`DomainAttribute`) and the unit normal pointing into it
-    (`Normal`), so that, for example, the fields on the substrate and vacuum faces of a
-    metal sheet, whose averaged normal electric field nearly vanishes, can be postprocessed
-    from the boundary output alone. The default, `"Average"`, keeps the previous output.
-    SchemaVer 6-8-0 [PR 1358](https://github.com/awslabs/palace/pull/1358).
+  - Added `config["Problem"]["OutputFormats"]["InteriorBoundaries"]`. With `"TwoSided"`, the
+    ParaView boundary output writes each side of an interior boundary, such as a metal
+    sheet, as its own cell with the fields of that side instead of their average, tagged by
+    `DomainAttribute` and `Normal`. The default, `"Average"`, is unchanged. SchemaVer 6-8-0
+    [PR 1358](https://github.com/awslabs/palace/pull/1358).
 
 #### Interface Changes
 
