@@ -648,11 +648,12 @@ PostOperator<solver_t>::PostOperator(
       // Round 2a R2 (decision 1475 (1)): the root's Records spilled to the output
       // directory.
       surface_response_op->SpillConductorConsistencyRecords(iodata.problem.output);
-      if (surface_response_op->IsRawFallback())
+      if (surface_response_op->IsRawFallback() || surface_response_op->GetServingRoute())
       {
         // A whole-run geometry fallback (USER decision 1000 (b) / 1001): no model / patch
         // applied; the drivers save the operator's record + banner and the Maxwell outputs
-        // are the raw run's (nothing measured or printed for the correction).
+        // are the raw run's (nothing measured or printed for the correction). The same
+        // flags for identification v2's held route (MX5b): its driver serves the route.
         surface_response_postprocess_enabled = false;
         surface_response_self_consistent_enabled = false;
         surface_response_patch_energy_enabled = false;
@@ -683,8 +684,9 @@ PostOperator<solver_t>::PostOperator(
       // same order; the operator reads them nowhere after the construction), held once,
       // in the compact exact form (lane L1, ruling 1682).
       surface_response_model_raw = surface_response_op->ReleaseModelRawClaimPortionList();
-      // Ruling 1688 (lane L1): the stage-0 Missing LENGTH line (root; log only).
-      if (!surface_response_op->IsRawFallback())
+      // Ruling 1688 (lane L1): the stage-0 Missing LENGTH line (root; log only); none for
+      // identification v2's held route (MX5b: the operator has no configuration).
+      if (!surface_response_op->IsRawFallback() && !surface_response_op->GetServingRoute())
       {
         const auto [missing, method_gap] = SplitCoverageUncoveredByKeyClass(
             surface_response_uncovered, surface_response_op->GetCoverageKeyRecords());

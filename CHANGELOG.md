@@ -813,6 +813,102 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     side (ruling P7-R70), and the plan's ledgers of owners, length and stations, printed as
     one line; a ledger that does not close stops the run by name on every rank. PreflightOnly
     runs and every output file are unchanged.
+  - IDENTIFICATION v2, THE MAXWELL FORM OF THE WIRING (lane idv2-wire-mx, in progress;
+    rulings WM-R1, WM-R2): the placed walls' walk can keep the cells each placed triangle
+    visited on each rank (`WalkSettings::record_visits`, off by default), where the line
+    pieces of an eigenmode or driven field are to be clipped; with it off the walk is
+    unchanged bit for bit. No run sets it yet: every output of a run is unchanged. The
+    line pieces (`identificationv2maxwelllines.hpp`): each visited cell clips a placed
+    triangle's three edges (each decided on a chord 2 tau inside its triangle, so that an
+    edge on a crack is read on its triangle's side) and three medians (cut at their
+    stations), with floor(p / 2) + 1 Gauss points a piece; the pieces go to their owner in
+    one order at every rank count, where each segment's tiling is checked. The field read
+    (`identificationv2maxwellserving.hpp`): each piece's integral of E.dl, both parts of a
+    mode or a driven solution from one evaluation of the cell's basis a point, goes to its
+    owner; there each placed wall reads the field's potential by the Maxwell array core,
+    then its amplitudes and energies per part, with the field's
+    largest conductor potential difference taken over every rank. No run calls it yet.
+    R2.3's feet (`identificationv2maxwellfeet.hpp`): a wall component that meets a
+    conductor only on its far face reads it, for a Maxwell field, through the line integral
+    from the contact to its foot on the nearer sheet plane (z0, or the facing sheet's, read
+    from the wall's sheet contacts), walked in the device by a general segment flood
+    (`identificationv2segmentflood.hpp`, the station walk's, shown equal to it bit for
+    bit); a foot that does not lie on the device's metal, or lies farther than the
+    library's metal thickness from its contact, is no anchor and is counted. A Maxwell run
+    no longer refuses such a wall at load. No run calls it yet: every output is unchanged.
+    The sections (`identificationv2maxwellsections.hpp`): a station run served by its
+    section model reads a Maxwell field through the line integral of E.dl along each
+    station's closed wall (its misclosure spread by arc length), each station with its own
+    conductor potentials, then the section's own load and array core; the sections' pass
+    takes an optional integrand (`SectionIntegrand`; without one its arithmetic is
+    unchanged bit for bit); a run whose contacts depart by more than 2 % of the field's
+    largest conductor potential difference (the 3D pass's and the sections') is
+    CONDUCTORS. No run calls it yet: every output is unchanged. The whole field
+    (`identificationv2maxwelltotals.hpp`): from the served records on, a Maxwell field's
+    two parts are one whole field, combined with Palace's time-average weight 1/2 (its
+    records, its class table, its sample densities, its cell integrand eps |E|^2 of both
+    parts), so that the serving's own ledgers, device cells and totals run on it
+    unchanged; the cell rule integrates a Nedelec field's eps |E|^2 exactly on an affine
+    element (its element order + 1; a potential's rule unchanged). No run calls it yet:
+    every output is unchanged. A Maxwell run's serving (`ServeMaxwellEnergies`) reads the
+    fields' two parts in the stored models' pass and in the sections' pass, then the
+    sections' reading against the field's largest conductor potential difference. No run
+    calls it yet: every output is unchanged. A Maxwell run's serving after the solve
+    (`identificationv2maxwellsolve.hpp`, `ServeMaxwellSolvedRun`): the electrostatic
+    serving after the solve in the form of whole Maxwell fields (the fields' two parts in
+    volts per mesh unit, Palace's time-averaged electric and interface energies), per field
+    the totals, the rows, the ledgers' identities, the device cells' energies on the
+    Nedelec space, the energy-consistent total and MA's numbers, with the sections' scale,
+    the stored models' largest conductor potential difference and the feet that are no
+    anchor. No run calls it yet: every output is unchanged. EIGENMODE AND DRIVEN RUNS ON A
+    VERSION-4 LIBRARY with `"IdentificationV2": true` (developer) now end with the table
+    (`identificationv2maxwellrun.hpp`): the run is the raw run (the solve, the frequencies,
+    the ports' quality factors and energy participations are unchanged); an eigenmode run
+    serves every converged mode once after its mode loop, a driven run each post-processed
+    field alone (an adaptive sweep's expanded field at each output frequency); each field's
+    rows carry p corrected over the energy-consistent total and over the raw total, the
+    lines name the totals, the ledgers, the coverage, the sections' scale and the feet, and
+    palace.json holds `SurfaceResponse.V2Serving`. Such a run asking for a self-consistent
+    or fixed-flux correction stops by name. Runs without the switch, and electrostatic runs,
+    are unchanged. Each field's reading line and its `V2Serving` entry count the served
+    owners whose near-edge cell holds a point of a lumped, wave or Floquet port, an absorbing
+    face or an impedance face with Rs or Cs (`PORT-IN-CELL`, information: those owners stay
+    served). A Maxwell field's 3D stored-model owners now carry their cell energy a^T D a (the
+    energy-consistent total's stored side) and their energies a sub-slot (the rows' units),
+    as the electrostatic serving forms them. THE CONTACT RUNS (rulings WM-R12, WM-R13;
+    `identificationv2contactruns.hpp`, one definition for both routes): a stored model's
+    contact at its wall is read only where its length along the wall exceeds twice the
+    matching tolerance (a section's metal interval by its width, a 3D wall's piece of SHEET
+    contacts by its edges); a narrower one (CONTACT-SLIVER, counted) is not read. A
+    section's group potential under a Maxwell field is the mean over its readable runs of
+    each run's reading at its knots on its own sheet plane, the device's metal, never over
+    the stored film's thickness (before: the mean over all its contact knots, a sliver's
+    among them); a 3D wall's sliver pieces leave its pools and anchor nothing. Per station
+    and field the readable runs of one group must share one potential: a run's reading
+    departing from its group's by more than 2 % (interim, a derived bar) of the wall's
+    largest |phi - V_ref| makes the owner
+    CONDUCTORS at that field, in both Maxwell reads; each field's line counts them.
+    THE DEVICE CELLS' RULES ONCE A GEOMETRY (rulings WM-R20, WM-R21; the electrostatic
+    route's WR-R34): a Maxwell run's device cells' cut-cell rules are formed once and
+    applied to every mode or driven sample whose cells are the same, every value bit for
+    bit as before; a stage line counts the fields and the rules formed.
+    THE PER-RUN TABLE (rulings WM-R23, WM-R24; Developer, the new route only): a Maxwell
+    run writes `postpro/surface-response-maxwell-runs.csv`, one row a section run and
+    field: the run and its key (claim kind, stretch, s_lo, s_hi), the entry by its index
+    key and list, the cause as decided (DEFECT, CONTACT, READING, served or the run's word),
+    the reading, the contact departure, the wall's scale, the misclosure, the stored
+    groups' pieces against the device's conductors at the run's stations (TIED) and the
+    thin energies. Information only: no value changes.
+    THE READING ON THE SHEET-PLANE KNOTS (ruling WM-R25; VALUE-CHANGING on the new route):
+    a section's reading bar (P7M-R6) reads each readable contact run at its knots on its
+    sheet's plane only, never along the stored film's thickness, where the device has no
+    metal: runs refused by the film-height drop alone are now served (they were raw, none
+    served wrongly); a departure between a group's runs or a loop remainder still refuses.
+    The per-run table names a DEFECT's sub-cause (NOT-ANCHORED, NO-READABLE-RUN,
+    NOT-FINITE).
+    THE BOXED ROWS OF A MAXWELL RUN (ruling WM-R27; the electrostatic route's WR-R31, R37,
+    R38 joined): a boxed target entry's row for every mode and driven field, its line and
+    coverage in palace.json's BoxedRows per field, its column in the per-owner file.
   - IDENTIFICATION v2, THE WIRING, the stored models' energies (lane idv2-wire, W3a;
     `identificationv2servingenergies.hpp`): on a rank's block of served owners, each
     owner's first candidate in rank whose archive passes is taken, its frame checked against

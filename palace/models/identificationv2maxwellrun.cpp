@@ -1,0 +1,549 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+#include "models/identificationv2maxwellrun.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <limits>
+#include <memory>
+#include <stdexcept>
+#include <vector>
+#include <fmt/format.h>
+#include <mfem.hpp>
+#include "fem/gridfunction.hpp"
+#include "models/identificationv2.hpp"
+#include "models/identificationv2conductors.hpp"
+#include "models/identificationv2contactruns.hpp"
+#include "models/identificationv2electrostaticserving.hpp"
+#include "models/identificationv2field.hpp"
+#include "models/identificationv2library.hpp"
+#include "models/identificationv2ownercellsmesh.hpp"
+#include "models/identificationv2servingtotals.hpp"
+#include "models/identificationv2walk.hpp"
+#include "models/identificationv2walkmeshtables.hpp"
+#include "models/identificationv2wiring.hpp"
+#include "models/materialoperator.hpp"
+#include "models/surfacepostoperator.hpp"
+#include "utils/communication.hpp"
+#include "utils/enum_string.hpp"
+#include "utils/iodata.hpp"
+
+namespace palace::identv2
+{
+
+namespace
+{
+
+// One part's density state: the part as a real field on its Nedelec space and the target
+// entries' coefficients on it (each formed at its first sample).
+struct MaxwellPartDensity
+{
+  std::size_t f = std::numeric_limits<std::size_t>::max();
+  std::unique_ptr<GridFunction> E;
+  std::vector<std::unique_ptr<mfem::Coefficient>> coefficients;
+};
+
+// The causes' names (ServedBy's order): ServeElectrostaticRun's file-local table (W6b),
+// repeated for palace.json's keys.
+constexpr std::array<const char *, kServedByCount> kCauseNames = {
+    "3D models", "section owners", "NOT-BUILT", "DRIVE",
+    "SLOTS",     "CONDUCTORS",     "raw",       "UNANCHORED"};
+
+// The Maxwell twin of ServeElectrostaticRun's file-local SourceMetadata (W6b; its keys),
+// with the field's point, frequency, excitation and reading.
+nlohmann::json FieldMetadata(const MaxwellFieldRaw &raw, const ServedPartResult &part,
+                             std::int64_t drive, const MaxwellSectionScale &scale,
+                             double amax)
+{
+  const V2Totals &t = part.totals;
+  nlohmann::json s;
+  s["Source"] = raw.energies.source;
+  s["Frequency"] = raw.frequency;
+  s["Excitation"] = raw.excitation;
+  s["RawTotal"] = t.raw_total;
+  s["ConsistentTotal"] = t.consistent_total;
+  s["CoveredShare"] = t.covered_share;
+  s["PiecesWithoutD"] = t.pieces_without_d;
+  s["DriveOwners"] = drive;
+  for (std::size_t T = 0; T < kServedTypes; T++)
+  {
+    auto &type = s["Types"][kServedTypeNames[T]];
+    type["Raw"] = t.raw[T];
+    type["Corrected"] = t.corrected[T];
+    type["NearEdge"] = t.near_edge[T];
+    for (std::size_t b = 0; b < kServedByCount; b++)
+    {
+      type["ByCause"][kCauseNames[b]] = t.by_cause[b][T];
+    }
+    for (const auto &[word, energy] : t.raw_by_word)
+    {
+      type["RawByWord"][word] = energy[T];
+    }
+    type["L5"] = part.check.l5_read[T] ? nlohmann::json(part.check.l5_residual[T])
+                                       : nlohmann::json(nullptr);
+    type["RowsResidual"] = part.rows.residual[T];
+  }
+  for (const V2Row &r : part.rows.rows)  // the boxed rows (WR-R31, WR-R37; ruling WM-R27)
+  {
+    if (r.boxed)
+    {
+      s["BoxedRows"].push_back({{"Entry", r.entry},
+                                {"Raw", r.raw},
+                                {"Corrected", r.corrected},
+                                {"WholeCorrection", r.box_whole},
+                                {"LineResidual", r.box_residual},
+                                {"LineBar", r.box_bar},
+                                {"SplitUnits", r.split_units},
+                                {"SplitEnergy", r.split_energy},
+                                {"CrossingServed", r.crossing_served},
+                                {"NearEdge", r.box_near},
+                                {"RawNearEdge", r.box_raw}});
+    }
+  }
+  s["MA"] = {{"Beyond", part.ma.beyond},
+             {"Ungraded", part.ma.ungraded},
+             {"Graded", part.ma.graded},
+             {"MeanBConv", part.ma.mean_b_conv},
+             {"LargestBConv", part.ma.largest_b_conv}};
+  s["BoundaryWedges"] = part.boundary_wedges;
+  s["Reading"] = {{"SectionsAmax", scale.sections},
+                  {"Scale", scale.scale},
+                  {"ConductorsWithinBar", scale.stricter},
+                  {"Amax3D", amax},
+                  {"ContactConductorsSections", scale.contact_runs},
+                  {"ContactConductors3D", scale.contact_3d},
+                  {"ContactSliverSections", scale.sliver_runs},
+                  {"ContactSliver3D", scale.sliver_3d},
+                  {"ContactLargestPassing", scale.largest_passing},
+                  {"ContactSmallestRefused", std::isfinite(scale.smallest_refused)
+                                                 ? nlohmann::json(scale.smallest_refused)
+                                                 : nlohmann::json(nullptr)}};
+  return s;
+}
+
+}  // namespace
+
+MaxwellRunInputs MaxwellRunInputsOf(const IoData &iodata, const ResponseCorrection &request,
+                                    const MaterialOperator &mat_op,
+                                    const SurfacePostOperator &surf, mfem::ParMesh &mesh,
+                                    std::span<const MaxwellSolvedField> fields)
+{
+  MaxwellRunInputs inputs;
+  SolvedRun &run = inputs.run;
+  run.entries = owners::OwnerCellsTargetsOf(iodata, request.target_interfaces);
+  run.density_degree = owners::DensityDegree(iodata);
+  run.um_per_unit = iodata.units.Dimensionalize<Units::ValueType::LENGTH>(1.0) * 1.0e6;
+  run.nm_per_unit = 1000.0 * run.um_per_unit;
+  const LibraryProcess process =
+      Version4Process(request, iodata.units.GetMeshLengthRelativeScale());
+  const PassRadius radius = PassRadiusOf(iodata, process);
+  run.settings.models.t_um = kMatchingToleranceR * radius.R_um;
+  run.settings.models.length_scale = 1.0 / run.um_per_unit;
+  run.settings.models.walk.tau = kInFaceToleranceOverR * radius.R;
+  run.settings.models.walk.delta_out = kDeltaOutOverR * radius.R;
+  run.settings.models.walk.crack_attributes.insert(
+      iodata.boundaries.cracked_attributes.begin(),
+      iodata.boundaries.cracked_attributes.end());
+  run.settings.order = iodata.solver.order;
+  run.settings.R_um = radius.R_um;
+  run.volt = iodata.units.Dimensionalize<Units::ValueType::VOLTAGE>(1.0);
+  run.joule = iodata.units.Dimensionalize<Units::ValueType::ENERGY>(1.0);
+  run.options.developer = request.developer;
+  run.options.run = StoreRunKind::kMaxwell;
+  const int dim = mesh.SpaceDimension();
+  run.epsilon = [&mat_op, dim](int attribute, mfem::DenseMatrix &eps)
+  {
+    const auto tensor = mat_op.GetPermittivityReal(attribute);
+    eps.SetSize(dim);
+    for (int i = 0; i < dim; i++)
+    {
+      for (int j = 0; j < dim; j++)
+      {
+        eps(i, j) = tensor(i, j);
+      }
+    }
+  };
+  std::vector<int> interface_of;
+  for (const auto &entry : run.entries)
+  {
+    interface_of.push_back(entry.index);
+  }
+  // Part f is held in slot f % 2: a field's two parts at once.
+  auto state = std::make_shared<std::array<MaxwellPartDensity, 2>>();
+  run.density_part = [fields, state, n = interface_of.size()](std::size_t f)
+  {
+    const mfem::ParGridFunction *part =
+        (f < 2 * fields.size()) ? (f % 2 == 0 ? fields[f / 2].re : fields[f / 2].im)
+                                : nullptr;
+    if (part == nullptr)
+    {
+      throw std::runtime_error(fmt::format(
+          "identification v2 serving: part {} of {} solved parts", f, 2 * fields.size()));
+    }
+    auto &slot = (*state)[f % 2];
+    slot.E = std::make_unique<GridFunction>(*part->ParFESpace());
+    slot.E->Real() = *part;
+    slot.E->Real().ExchangeFaceNbrData();
+    slot.coefficients.clear();
+    slot.coefficients.resize(n);
+    slot.f = f;
+  };
+  run.density = [&mesh, &mat_op, &surf, state, interface_of,
+                 volt = run.volt](std::int32_t e, std::size_t f, int be, const Point3 &x)
+  {
+    auto &slot = (*state)[f % 2];
+    if (slot.f != f || !slot.E)
+    {
+      throw std::logic_error(fmt::format(
+          "identification v2 serving: the density of part {} read before its E", f));
+    }
+    auto &coefficient = slot.coefficients.at(static_cast<std::size_t>(e));
+    const int interface = interface_of.at(static_cast<std::size_t>(e));
+    if (!coefficient)
+    {
+      const auto &data = surf.eps_surfs.at(interface);
+      if (data.flux_recovery)
+      {
+        throw std::runtime_error(fmt::format(
+            "IDENTIFICATION v2 STOP in the serving: target interface {} asks for flux "
+            "recovery; the new route's surface density reads E alone",
+            interface));
+      }
+      coefficient = data.GetUnfilteredCoefficient(*slot.E, nullptr, mat_op,
+                                                  InterfaceDielectricComponent::TOTAL);
+    }
+    return InterfaceDensityAt(*coefficient, mesh, interface, be, x) / (volt * volt);
+  };
+  // The feet: the profile is read on every rank alike, so its stop comes before the
+  // collective faces on every rank.
+  if (!process.profile)
+  {
+    throw std::runtime_error(
+        "IDENTIFICATION v2 STOP in the serving: the Version-4 library's index states no "
+        "Fabrication.MetalThickness (the feet of a Maxwell run's walls read it)");
+  }
+  MaxwellFeet &feet = inputs.feet;
+  for (const auto &[attribute, material] : ReadBoundaryMaterials(iodata))
+  {
+    if (material.material == kMaterialMetal)
+    {
+      feet.metal_attributes.push_back(attribute);
+    }
+  }
+  feet.metal = DeviceMetalFaces(mesh, feet.metal_attributes);
+  feet.delta_out = run.settings.models.walk.delta_out;
+  feet.length_scale = run.settings.models.length_scale;
+  feet.metal_thickness = (*process.profile)[0];
+  inputs.port_points = PortFacePointsOf(mesh, PortFaceAttributesOf(iodata.boundaries));
+  return inputs;
+}
+
+std::vector<int> PortFaceAttributesOf(const config::BoundaryData &boundaries)
+{
+  std::set<int> out(boundaries.farfield.attributes.begin(),
+                    boundaries.farfield.attributes.end());
+  for (const auto &[index, port] : boundaries.lumpedport)
+  {
+    for (const auto &element : port.elements)
+    {
+      out.insert(element.attributes.begin(), element.attributes.end());
+    }
+  }
+  for (const auto &[index, port] : boundaries.waveport)
+  {
+    out.insert(port.attributes.begin(), port.attributes.end());
+  }
+  for (const auto &[index, port] : boundaries.floquetport)
+  {
+    out.insert(port.attributes.begin(), port.attributes.end());
+  }
+  for (const auto &z : boundaries.impedance)
+  {
+    if (z.Rs != 0.0 || z.Cs != 0.0)
+    {
+      out.insert(z.attributes.begin(), z.attributes.end());
+    }
+  }
+  return {out.begin(), out.end()};
+}
+
+std::vector<Point3> PortFacePointsOf(const mfem::ParMesh &mesh,
+                                     std::span<const int> attributes)
+{
+  std::vector<Point3> out;
+  mfem::Array<int> vertices;
+  for (int be = 0; be < mesh.GetNBE(); be++)
+  {
+    if (!std::binary_search(attributes.begin(), attributes.end(), mesh.GetBdrAttribute(be)))
+    {
+      continue;
+    }
+    mesh.GetBdrElementVertices(be, vertices);
+    Point3 centroid = {0.0, 0.0, 0.0};
+    for (const int v : vertices)
+    {
+      const Point3 &x = out.emplace_back(WalkVertex(mesh, v));
+      for (int d = 0; d < 3; d++)
+      {
+        centroid[d] += x[d] / vertices.Size();
+      }
+    }
+    out.push_back(centroid);
+  }
+  return out;
+}
+
+MaxwellServing ServeMaxwellRun(
+    const IoData &iodata, const ResponseCorrection &request, const MaterialOperator &mat_op,
+    const SurfacePostOperator &surf, mfem::ParMesh &mesh, const ServingRoute &route,
+    std::span<const MaxwellSolvedField> fields, std::span<const MaxwellFieldRaw> raw,
+    const std::map<int, std::string> &types, const std::set<int> &regions)
+{
+  if (raw.size() != fields.size())
+  {
+    throw std::logic_error(fmt::format(
+        "identification v2 serving: raw energies of {} fields for {} solved fields",
+        raw.size(), fields.size()));
+  }
+  std::vector<MaxwellSolvedField> solved(fields.begin(), fields.end());
+  const MaxwellRunInputs inputs =
+      MaxwellRunInputsOf(iodata, request, mat_op, surf, mesh, solved);
+  for (std::size_t F = 0; F < solved.size(); F++)
+  {
+    // SolvedPartOf's rule (W6b-1): the field energy and each target entry's energy.
+    solved[F].raw_total = raw[F].energies.domain;
+    solved[F].raw_entry.clear();
+    for (const auto &entry : inputs.run.entries)
+    {
+      const auto it = raw[F].energies.interfaces.find(entry.index);
+      if (it == raw[F].energies.interfaces.end())
+      {
+        throw std::logic_error(fmt::format(
+            "identification v2 serving: no energy of target interface {} at field {}",
+            entry.index, F));
+      }
+      solved[F].raw_entry.push_back(it->second.energy);
+    }
+  }
+  WalkMesh walk(mesh);
+  MaxwellServing out;
+  out.solve = ServeMaxwellSolvedRun(mesh, route, solved, inputs.run, walk, inputs.feet,
+                                    inputs.port_points);
+  MPI_Comm comm = mesh.GetComm();
+  if (!Mpi::Root(comm))
+  {
+    return out;
+  }
+  const CoverageThresholds bars{request.coverage.build_target,
+                                request.coverage.max_uncovered_share};
+  const std::string words =
+      "Identification v2: p corrected is over the energy-consistent total E_cons and the "
+      "column 'p corrected over the raw total' over E_raw; every row of the new route "
+      "reads DO-NOT-USE until its resolution census exists; the surface participations "
+      "alone are corrected: the frequencies, the quality factors of the ports and the "
+      "ports' energy participations are the thin run's";
+  for (std::size_t F = 0; F < raw.size(); F++)
+  {
+    const ServedPartResult &part = out.solve.solve.parts.at(F);
+    std::set<std::int64_t> drive;
+    for (const auto &r : out.solve.solve.records)
+    {
+      if (r.record.field.field == static_cast<std::int32_t>(F) &&
+          r.record.by == ServedBy::kSectionDrive)
+      {
+        drive.insert(r.record.owner);
+      }
+    }
+    std::int64_t without_d = 0;
+    for (const auto &[word, count] : part.totals.pieces_without_d)
+    {
+      without_d += count;
+    }
+    const int point = raw[F].energies.source;
+    Mpi::Print(comm,
+               "Identification v2 totals, field {} (point {}, Re f {:.9e} GHz, excitation "
+               "{}): E_raw {:.9e} J, E_cons {:.9e} J (covered share {:.4f}; served pieces "
+               "without D {}); owners read DRIVE {}\n",
+               F, point, raw[F].frequency, raw[F].excitation, part.totals.raw_total,
+               part.totals.consistent_total, part.totals.covered_share, without_d,
+               drive.size());
+    Mpi::Print(comm, "{}\n{}\n", ServingLedgerLine(part.check, F),
+               V2RowsLine(part.rows, F));
+    for (std::size_t T = 0; T < kServedTypes; T++)
+    {
+      if (part.check.entries[T] > 0)
+      {
+        Mpi::Print(comm, "{}\n", V2CoverageLine(point, T, part.totals, part.ma));
+      }
+    }
+    const MaxwellSectionScale &scale = out.solve.scales.at(F);
+    Mpi::Print(
+        comm,
+        "Identification v2 Maxwell reading, field {}: the sections' A_max {:.6e} V, "
+        "the scale {:.6e} V ({:.0f} 3D owners read CONDUCTORS within the bar of it), "
+        "the 3D pass's A_max {:.6e} V; PORT-IN-CELL {:.0f} served owners (a port or "
+        "absorbing face in the cell, of {:.0f} port-face points; information)\n",
+        F, scale.sections, scale.scale, scale.stricter, out.solve.amax.at(F),
+        out.solve.port_in_cell.at(F), out.solve.port_points);
+    double conductors = 0.0;
+    for (const auto &r : out.solve.solve.records)
+    {
+      conductors += (r.record.field.field == static_cast<std::int32_t>(F) &&
+                     r.record.word == kConductorsWord)  // a section run's: by kRaw
+                        ? 1.0
+                        : 0.0;
+    }
+    const auto word = part.totals.raw_by_word.find(kConductorsWord);
+    const auto share = [&](std::size_t T)
+    {
+      return (word == part.totals.raw_by_word.end() || !(part.totals.near_edge[T] > 0.0))
+                 ? 0.0
+                 : word->second[T] / part.totals.near_edge[T];
+    };
+    Mpi::Print(
+        comm,
+        "Identification v2 Maxwell contact runs, field {} (WM-R12, WM-R13; the bar "
+        "{:.0f} % INTERIM): CONDUCTORS by their contact runs {:.0f} section runs and "
+        "{:.0f} 3D owners (CONDUCTORS in all {:.0f} records: N_T share SA {:.6f}, MS "
+        "{:.6f}, MA {:.6f}); served holding a CONTACT-SLIVER {:.0f} section runs and "
+        "{:.0f} 3D owners; the largest departure passed {:.6e}, the smallest refused "
+        "{:.6e}\n",
+        F, 100.0 * kContactRunBar, scale.contact_runs, scale.contact_3d, conductors,
+        share(0), share(1), share(2), scale.sliver_runs, scale.sliver_3d,
+        scale.largest_passing, scale.smallest_refused);
+    for (auto &row : V2ParticipationRows(raw[F].energies, types, regions,
+                                         inputs.run.entries, part, bars))
+    {
+      row.frequency = raw[F].frequency;
+      row.excitation = raw[F].excitation;
+      out.rows.push_back(std::move(row));
+    }
+    out.metadata["Fields"].push_back(FieldMetadata(raw[F], part,
+                                                   static_cast<std::int64_t>(drive.size()),
+                                                   scale, out.solve.amax.at(F)));
+    out.metadata["Fields"].back()["PortInCell"] = out.solve.port_in_cell.at(F);
+  }
+  Mpi::Print(
+      comm,
+      "Identification v2 Maxwell feet: {:.0f} off the metal, {:.0f} beyond the metal "
+      "thickness (no anchor)\n",
+      out.solve.feet_off_metal, out.solve.feet_beyond_thickness);
+  Mpi::Print(comm, "{}\n", words);
+  out.metadata["Words"] = words;
+  out.metadata["Records"] = out.solve.solve.records.size();
+  out.metadata["MaLibraryConvergenceBar"] = kMaLibraryConvergenceBar;
+  out.metadata["FeetOffMetal"] = out.solve.feet_off_metal;
+  out.metadata["FeetBeyondThickness"] = out.solve.feet_beyond_thickness;
+  out.metadata["PortFacePoints"] = out.solve.port_points;
+  return out;
+}
+
+std::array<std::unique_ptr<mfem::ParGridFunction>, 2>
+MaxwellPartsInVolts(const ComplexVector &E, mfem::ParFiniteElementSpace &nd, double volt)
+{
+  std::array<std::unique_ptr<mfem::ParGridFunction>, 2> parts;
+  for (std::size_t p = 0; p < 2; p++)
+  {
+    parts[p] = std::make_unique<mfem::ParGridFunction>(&nd);
+    parts[p]->SetFromTrueDofs(p == 0 ? E.Real() : E.Imag());
+    *parts[p] *= volt;
+  }
+  return parts;
+}
+
+void AddMaxwellBatch(MaxwellRunRecord &record, const MaxwellServing &served,
+                     std::span<const MaxwellFieldRaw> raw)
+{
+  const auto fields = served.metadata.find("Fields");
+  if (served.solve.solve.parts.size() != raw.size() || fields == served.metadata.end() ||
+      fields->size() != raw.size())
+  {
+    throw std::logic_error(fmt::format(
+        "identification v2 serving: a batch of {} whole fields with raw energies of {}",
+        served.solve.solve.parts.size(), raw.size()));
+  }
+  const auto base = static_cast<std::int32_t>(record.sources.size());
+  // The boxes' columns (WR-R31's addition): the same boxed entries in every batch, each
+  // record's box energy appended with its record.
+  const ServedSolve &batch = served.solve.solve;
+  if (record.owners.records.empty())
+  {
+    record.owners.boxed_entries = batch.boxed_entries;
+    record.owners.box_thin.assign(batch.boxed_entries.size(), {});
+  }
+  bool boxes = record.owners.boxed_entries == batch.boxed_entries &&
+               batch.box_thin.size() == batch.boxed_entries.size();
+  for (std::size_t j = 0; boxes && j < batch.box_thin.size(); j++)
+  {
+    boxes = batch.box_thin[j].size() == batch.records.size();
+    auto &column = record.owners.box_thin[j];
+    column.insert(column.end(), batch.box_thin[j].begin(), batch.box_thin[j].end());
+  }
+  if (!boxes)
+  {
+    throw std::logic_error("identification v2 serving: a batch of other boxes' columns");
+  }
+  for (const auto &field : *fields)
+  {
+    record.metadata["Fields"].push_back(field);
+  }
+  for (ServedRecord r : served.solve.solve.records)
+  {
+    r.record.field.field += base;
+    record.owners.records.push_back(std::move(r));
+  }
+  for (MaxwellRunCheck c : served.solve.run_checks)
+  {
+    c.field += base;
+    record.run_checks.push_back(std::move(c));
+  }
+  for (const auto &field : raw)
+  {
+    record.sources.push_back(field.energies);
+  }
+  auto &m = record.metadata;
+  m["Words"] = served.metadata.at("Words");
+  m["MaLibraryConvergenceBar"] = served.metadata.at("MaLibraryConvergenceBar");
+  m["Records"] = m.value("Records", std::size_t(0)) + served.solve.solve.records.size();
+  // The feet are the walls' (geometry alone): every batch reads the same counts.
+  m["FeetOffMetal"] = served.solve.feet_off_metal;
+  m["FeetBeyondThickness"] = served.solve.feet_beyond_thickness;
+  m["PortFacePoints"] = served.solve.port_points;
+}
+
+void ServeMaxwellBatch(const IoData &iodata, const ResponseCorrection &request,
+                       const MaterialOperator &mat_op, const SurfacePostOperator &surf,
+                       mfem::ParMesh &mesh, const ServingRoute &route,
+                       std::span<const MaxwellSolvedField> fields,
+                       std::span<const MaxwellFieldRaw> raw,
+                       SurfaceParticipationTable &table, MaxwellRunRecord &record)
+{
+  std::map<int, std::string> types;
+  for (const auto &[idx, data] : surf.eps_surfs)
+  {
+    types[idx] = palace::ToString(data.type);
+  }
+  std::set<int> indices;
+  for (const auto &field : raw)
+  {
+    for (const auto &[interface, energy] : field.energies.interfaces)
+    {
+      indices.insert(interface);
+    }
+  }
+  const MaxwellServing served =
+      ServeMaxwellRun(iodata, request, mat_op, surf, mesh, route, fields, raw, types,
+                      surf.GetRegionInterfaces(indices));
+  if (Mpi::Root(mesh.GetComm()))
+  {
+    for (const auto &row : served.rows)
+    {
+      table.AddRow(row);
+    }
+    AddMaxwellBatch(record, served, raw);
+  }
+}
+
+}  // namespace palace::identv2

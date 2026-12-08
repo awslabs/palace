@@ -1,0 +1,505 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+#include "identificationv2maxwellsections.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <stdexcept>
+#include <string>
+#include <mfem.hpp>
+#include "models/identificationv2library.hpp"
+#include "models/identificationv2maxwellruncheck.hpp"
+#include "models/identificationv2maxwellserving.hpp"
+#include "models/identificationv2problems.hpp"
+#include "utils/communication.hpp"
+
+namespace palace::identv2
+{
+
+namespace
+{
+
+// The integral of a piece's interpolant of g over [a, b] (inside its [t0, t1]): mfem's
+// Gauss rule on the segment, exact to the interpolant's degree.
+double PieceIntegral(const PieceValues &p, double a, double b)
+{
+  const int degree = std::max(static_cast<int>(p.values.size()) - 1, 1);
+  const auto &rule = mfem::IntRules.Get(mfem::Geometry::SEGMENT, degree);
+  double sum = 0.0;
+  for (int q = 0; q < rule.GetNPoints(); q++)
+  {
+    const auto &ip = rule.IntPoint(q);
+    sum += ip.weight * InterpolatePiece(p.values, p.t0, p.t1, a + ip.x * (b - a));
+  }
+  return sum * (b - a);
+}
+
+}  // namespace
+
+SectionWallPotentials MaxwellWallPotentials(std::span<const WallSubSegment> subs,
+                                            std::span<const double> lengths,
+                                            std::span<const int> group,
+                                            std::vector<std::vector<PieceValues>> &wall)
+{
+  const std::size_t U = subs.size(), n = group.size();
+  if (lengths.size() != U || wall.size() != U)
+  {
+    throw std::invalid_argument("MaxwellWallPotentials: one length and one piece list a "
+                                "sub-segment");
+  }
+  SectionWallPotentials out;
+  out.knot.assign(n, std::numeric_limits<double>::quiet_NaN());
+  std::size_t start = U;
+  for (std::size_t u = 0; u < U && start == U; u++)
+  {
+    start = (group[subs[u].first] >= 0) ? u : U;
+  }
+  if (start == U)
+  {
+    return out;
+  }
+  out.anchored = true;
+  // Once around from the start: per sub-segment its arc and phi at t = 0, per piece phi at
+  // its t0; the misclosure phi at the end.
+  std::vector<double> arc(U, 0.0), at_start(U, 0.0);
+  std::vector<std::vector<double>> before(U);
+  double phi = 0.0, L = 0.0;
+  for (std::size_t step = 0; step < U; step++)
+  {
+    const std::size_t u = (start + step) % U;
+    arc[u] = L;
+    at_start[u] = phi;
+    L += lengths[u];
+    for (const auto &p : wall[u])
+    {
+      before[u].push_back(phi);
+      phi -= PieceIntegral(p, p.t0, p.t1);
+    }
+  }
+  out.misclosure = phi;
+  const auto spread = [&](std::size_t u, double t)
+  { return out.misclosure * (arc[u] + t * lengths[u]) / L; };
+  // The contact knots (a sub-segment's last knot is the next one's first): phi from the
+  // piece holding the knot, else the value after the pieces before it (a gap adds nothing).
+  for (std::size_t u = 0; u < U; u++)
+  {
+    const auto &sub = subs[u];
+    for (std::size_t l = 0; l < sub.segments; l++)
+    {
+      const std::size_t i = (sub.first + l) % n;
+      if (group[i] < 0)
+      {
+        continue;
+      }
+      const double t = sub.t[l];
+      double v = at_start[u];
+      for (std::size_t q = 0; q < wall[u].size() && t >= wall[u][q].t0; q++)
+      {
+        const auto &p = wall[u][q];
+        v = before[u][q] - PieceIntegral(p, p.t0, std::min(t, p.t1));
+        if (t <= p.t1)
+        {
+          break;
+        }
+      }
+      out.knot[i] = v - spread(u, t);
+    }
+  }
+  // The pieces' values made phi at their parameters.
+  for (std::size_t u = 0; u < U; u++)
+  {
+    for (std::size_t q = 0; q < wall[u].size(); q++)
+    {
+      auto &p = wall[u][q];
+      const auto t = PieceParameters(p.t0, p.t1, static_cast<int>(p.values.size()) - 1);
+      std::vector<double> v(t.size());
+      for (std::size_t j = 0; j < t.size(); j++)
+      {
+        v[j] = before[u][q] - PieceIntegral(p, p.t0, t[j]) - spread(u, t[j]);
+      }
+      p.values = std::move(v);
+    }
+  }
+  return out;
+}
+
+namespace
+{
+
+// One station's read of one part (the integrand's station member): the group potentials
+// (WM-R12 (2): its readable contact runs), the departures and spreads into `groups` and
+// `rd`; CONDUCTORS where it cannot be served.
+void ReadStationPart(const SectionWallPotentials &w,
+                     const std::vector<std::vector<PieceValues>> &wall,
+                     std::span<const ContactRun> runs, std::size_t part,
+                     GroupPotentials &groups, MaxwellStationRead &rd)
+{
+  const std::size_t G = groups.potential.size();
+  bool finite = w.anchored;
+  groups.potential = ReadableGroupPotentials(runs, w.knot, static_cast<int>(G));
+  std::uint8_t defect = w.anchored ? 0 : kReadNotAnchored;
+  for (std::size_t k = 0; k < G; k++)
+  {
+    const bool read = std::any_of(runs.begin(), runs.end(), [k](const ContactRun &r)
+                                  { return r.readable && r.group == static_cast<int>(k); });
+    defect = (defect == 0 && !read) ? kReadNoReadableRun : defect;
+    finite = finite && std::isfinite(groups.potential[k]);  // no readable run: NaN
+  }
+  auto &dep = rd.departure[part], &on = rd.on_plane[part];
+  dep.clear(), on.clear();
+  for (const auto &run : runs)  // the readable runs alone: a sliver is not read
+  {
+    const std::size_t k = static_cast<std::size_t>(run.group);
+    for (std::size_t c = 0; run.readable && c < run.knots.size(); c++)  // information
+    {
+      dep.push_back(w.knot[static_cast<std::size_t>(run.knots[c])] - groups.potential[k]);
+      finite = finite && std::isfinite(dep.back());
+    }
+    // THE READING ON THE SHEET-PLANE KNOTS ONLY (WM-R25 Q1 (A)): at the run's knots on its
+    // sheet's plane (WM-R14 Q2), never along the stored film's thickness, where the device
+    // has no metal.
+    for (std::size_t c = 0; run.readable && c < run.reading.size(); c++)
+    {
+      on.push_back(w.knot[static_cast<std::size_t>(run.reading[c])] - groups.potential[k]);
+      groups.spread[k] = std::max(groups.spread[k], std::abs(on.back()));
+    }
+  }
+  // The wall's phi - V_0 at its pieces' parameters, in order (the contact check's scale).
+  std::vector<double> off;
+  for (std::size_t u = 0; finite && G > 0 && u < wall.size(); u++)
+  {
+    for (const auto &p : wall[u])
+    {
+      for (const double v : p.values)
+      {
+        off.push_back(v - groups.potential[0]);
+      }
+    }
+  }
+  groups.conductors = !finite;
+  rd.defect =
+      (finite || rd.defect != 0) ? rd.defect : (defect != 0 ? defect : kReadNotFinite);
+  rd.anchored = rd.anchored && w.anchored;
+  rd.potential[part] = groups.potential;
+  rd.spread[part] = groups.spread;
+  rd.misclosure[part] = w.misclosure;
+  if (part == 0)
+  {
+    rd.knot = w.knot, rd.wall = std::move(off);
+  }
+  if (part == 1 && finite)
+  {
+    if (rd.departure[0].size() != dep.size() || rd.on_plane[0].size() != on.size() ||
+        rd.potential[0].size() != G || (!rd.wall.empty() && rd.wall.size() != off.size()))
+    {
+      throw std::logic_error("a Maxwell station's parts read different walls");
+    }
+    for (std::size_t c = 0; c < on.size(); c++)
+    {
+      rd.reading = std::max(rd.reading, std::hypot(rd.on_plane[0][c], on[c]));
+    }
+    for (std::size_t k = 1; k < G; k++)
+    {
+      rd.amplitude =
+          std::max(rd.amplitude, std::hypot(rd.potential[0][k] - rd.potential[0][0],
+                                            groups.potential[k] - groups.potential[0]));
+    }
+    // THE CONTACT CHECK (WM-R12 (3)): the readable runs' means against V_k over the wall's
+    // largest modulus of phi - V_0.
+    double scale = 0.0;
+    for (std::size_t i = 0; i < rd.wall.size(); i++)
+    {
+      scale = std::max(scale, std::hypot(rd.wall[i], off[i]));
+    }
+    const std::vector<double> phi[2] = {rd.knot, w.knot},
+                              V[2] = {rd.potential[0], groups.potential};
+    rd.contact = ContactRunDeparture(runs, phi, V, scale);
+    rd.contact_scale = scale;
+  }
+  if (part == 1)
+  {
+    rd.knot.clear(), rd.wall.clear();
+    rd.knot.shrink_to_fit(), rd.wall.shrink_to_fit();
+  }
+}
+
+// A run's row at whole field f (WM-R23 (A)): its run, build and stretch as applied.
+MaxwellRunCheck RunCheckOf(const StretchApplication &app,
+                           const std::vector<SectionStretch> &stretches, std::size_t f)
+{
+  const auto &s = stretches.at(app.stretch);
+  MaxwellRunCheck x;
+  x.field = static_cast<std::int32_t>(f), x.run = s.owner, x.build = s.build;
+  x.polyline = s.polyline, x.xi0 = s.xi0, x.xi1 = s.xi1;
+  return x;
+}
+
+}  // namespace
+
+SectionIntegrand MaxwellSectionIntegrand(MaxwellSectionState &state)
+{
+  SectionIntegrand out;
+  out.piece = [](const mfem::ParGridFunction *field, int cell,
+                 std::span<const mfem::IntegrationPoint> ip,
+                 const std::array<double, 3> &p0, const std::array<double, 3> &p1,
+                 std::span<double> values)
+  {
+    mfem::Vector E(3);
+    for (std::size_t q = 0; q < ip.size(); q++)
+    {
+      values[q] = 0.0;
+      if (field)
+      {
+        field->GetVectorValue(cell, ip[q], E);
+        for (int d = 0; d < 3; d++)
+        {
+          values[q] += E(d) * (p1[d] - p0[d]);
+        }
+      }
+    }
+  };
+  out.station =
+      [&state](std::size_t app, std::size_t j, std::size_t field, const StoredBuild &build,
+               std::span<const WallSubSegment> subs, std::span<const double> lengths,
+               std::vector<std::vector<PieceValues>> &wall, GroupPotentials &groups)
+  {
+    auto &reads = state.reads;
+    reads.resize(std::max(reads.size(), app + 1));
+    reads[app].resize(std::max(reads[app].size(), j + 1));
+    reads[app][j].resize(std::max(reads[app][j].size(), field / 2 + 1));
+    const std::size_t G = static_cast<std::size_t>(std::max(build.stored.groups, 0));
+    groups.potential.assign(G, 0.0);
+    groups.spread.assign(G, 0.0);
+    try
+    {
+      auto runs = state.runs.find(build.row.name);
+      if (runs == state.runs.end())
+      {
+        SectionProblem p;
+        if (const auto refused = ReadSmpSectionProblem(build.entry.at("smp"), p))
+        {
+          throw std::logic_error("CONTACT-RUN: the section " + build.row.name +
+                                 "'s SMP is refused: " + refused->check);
+        }
+        // The SMP's group ids of each wall group: the entry's rep_conductors (the schema).
+        const auto smp_groups =
+            build.entry.at("rep_conductors").get<std::vector<std::vector<int>>>();
+        runs = state.runs
+                   .emplace(build.row.name,
+                            SectionContactRuns(build.stored.X, build.stored.group, p,
+                                               smp_groups, state.t_um))
+                   .first;
+      }
+      const auto w = MaxwellWallPotentials(subs, lengths, build.stored.group, wall);
+      ReadStationPart(w, wall, runs->second, field % 2, groups, reads[app][j][field / 2]);
+    }
+    catch (const std::exception &e)
+    {
+      state.defect += std::string(e.what()) + "\n";
+      groups.conductors = true;
+    }
+  };
+  return out;
+}
+
+std::vector<MaxwellSectionScale> FinishMaxwellSections(
+    const MaxwellSectionState &state, std::vector<StretchApplication> &apps,
+    const std::vector<SectionStretch> &stretches,
+    const std::vector<StretchStations> &stations, const MaxwellServingState *three_d,
+    std::size_t fields, MPI_Comm comm, std::vector<MaxwellRunCheck> *rows)
+{
+  std::string defect = state.defect;
+  for (const auto &app : apps)
+  {
+    defect += (app.stretch < stretches.size()) ? "" : "a section run of no stretch\n";
+  }
+  StopOnAnyRank(comm, defect);
+  // Per applied run the stations entering its sums: not clipped, and no clipped station in
+  // their sub-interval (ruling WR-R9).
+  const auto entering = [&](std::size_t ai)
+  {
+    const auto &app = apps[ai];
+    const auto &st = stations.at(app.stretch).stations;
+    std::vector<char> left_out, in(st.size(), 0);
+    for (std::size_t j = 0; j < st.size() && j < app.stations.size(); j++)
+    {
+      left_out.resize(std::max(left_out.size(), st[j].interval + 1), 0);
+      left_out[st[j].interval] |= app.stations[j].clipped ? 1 : 0;
+    }
+    for (std::size_t j = 0; j < st.size() && j < app.stations.size(); j++)
+    {
+      in[j] = (left_out[st[j].interval] == 0 && j < state.reads[ai].size()) ? 1 : 0;
+    }
+    return in;
+  };
+  const std::size_t A = std::min(apps.size(), state.reads.size());
+  std::vector<double> amax(fields, 0.0);
+  for (std::size_t ai = 0; ai < A; ai++)
+  {
+    const auto in = entering(ai);
+    for (std::size_t j = 0; j < in.size(); j++)
+    {
+      for (std::size_t f = 0; in[j] && f < fields && f < state.reads[ai][j].size(); f++)
+      {
+        amax[f] = std::max(amax[f], state.reads[ai][j][f].amplitude);
+      }
+    }
+  }
+  Mpi::GlobalMax(static_cast<int>(fields), amax.data(), comm);
+  std::vector<MaxwellSectionScale> out(fields);
+  for (std::size_t f = 0; f < fields; f++)
+  {
+    out[f].sections = amax[f];
+    out[f].scale =
+        std::max(amax[f], (three_d && f < three_d->amax.size()) ? three_d->amax[f] : 0.0);
+  }
+  for (std::size_t ai = 0; rows && ai < apps.size(); ai++)  // the runs not read
+  {
+    const bool word = !apps[ai].fallback.empty();
+    for (std::size_t f = 0; (word || ai >= A) && f < fields; f++)
+    {
+      rows->push_back(RunCheckOf(apps[ai], stretches, f));
+      rows->back().cause = word ? apps[ai].fallback : "-";
+    }
+  }
+  for (std::size_t ai = 0; ai < A; ai++)
+  {
+    auto &app = apps[ai];
+    if (!app.fallback.empty() || app.groups.size() < 2 * fields)
+    {
+      continue;
+    }
+    const auto in = entering(ai);
+    for (std::size_t f = 0; f < fields; f++)
+    {
+      double reading = 0.0, contact = 0.0, misclosure = 0.0;
+      double wall_scale = MaxwellRunCheck::kNaN;
+      std::array<std::vector<double>, 2> spread;
+      for (std::size_t part = 0; part < 2; part++)
+      {
+        spread[part].assign(app.groups[2 * f + part].potential.size(), 0.0);
+      }
+      for (std::size_t j = 0; j < in.size(); j++)
+      {
+        if (!in[j] || f >= state.reads[ai][j].size())
+        {
+          continue;
+        }
+        const auto &rd = state.reads[ai][j][f];
+        reading = std::max(reading, rd.reading);
+        if (rd.contact >= contact)  // the station of the largest (NaN: not read)
+        {
+          contact = rd.contact, wall_scale = rd.contact_scale;
+        }
+        misclosure = std::max(misclosure, std::hypot(rd.misclosure[0], rd.misclosure[1]));
+        for (std::size_t part = 0; part < 2; part++)
+        {
+          for (std::size_t k = 0; k < spread[part].size() && k < rd.spread[part].size();
+               k++)
+          {
+            spread[part][k] = std::max(spread[part][k], rd.spread[part][k]);
+          }
+        }
+      }
+      const bool by_contact = contact > kContactRunBar;  // WM-R12 (3)
+      const bool conductors =
+          app.groups[2 * f].conductors || app.groups[2 * f + 1].conductors || by_contact ||
+          (out[f].scale > 0.0 && reading / out[f].scale > kMaxwellReadingBar);
+      if (rows)  // THE PER-RUN ROW (WM-R23 (A)): the cause in the order of the bars
+      {
+        auto x = RunCheckOf(app, stretches, f);
+        const bool defect =
+            app.groups[2 * f].conductors || app.groups[2 * f + 1].conductors;
+        x.cause =
+            defect ? "DEFECT" : (by_contact ? "CONTACT" : (conductors ? "READING" : "-"));
+        for (std::size_t j = 0; defect && x.defect == "-" && j < state.reads[ai].size();
+             j++)
+        {
+          const std::uint8_t d =
+              (f < state.reads[ai][j].size()) ? state.reads[ai][j][f].defect : 0;
+          x.defect = (d == kReadNotAnchored)     ? "NOT-ANCHORED"
+                     : (d == kReadNoReadableRun) ? "NO-READABLE-RUN"
+                     : (d == kReadNotFinite)     ? "NOT-FINITE"
+                                                 : "-";
+        }
+        const double scale = (out[f].scale > 0.0) ? out[f].scale : MaxwellRunCheck::kNaN;
+        x.reading = reading / scale, x.contact = contact, x.wall_scale = wall_scale;
+        x.misclosure = misclosure, x.misclosure_rel = misclosure / scale;
+        rows->push_back(std::move(x));
+      }
+      const auto runs = state.runs.find(stretches.at(app.stretch).build);
+      const bool sliver = runs != state.runs.end() &&
+                          std::any_of(runs->second.begin(), runs->second.end(),
+                                      [](const ContactRun &r) { return !r.readable; });
+      auto &o = out[f];
+      o.largest_passing =
+          by_contact ? o.largest_passing : std::max(o.largest_passing, contact);
+      o.smallest_refused =
+          by_contact ? std::min(o.smallest_refused, contact) : o.smallest_refused;
+      o.contact_runs += by_contact ? 1.0 : 0.0;
+      o.sliver_runs += (sliver && !conductors) ? 1.0 : 0.0;
+      for (std::size_t part = 0; part < 2; part++)
+      {
+        auto &g = app.groups[2 * f + part];
+        g.spread = spread[part];
+        g.conductors = conductors;
+        if (conductors)
+        {
+          app.sums.at(2 * f + part) = {};
+        }
+      }
+    }
+  }
+  // THE CONTACT RUNS' COUNTS (WM-R12, WM-R13; over ranks, in double): the sections' runs
+  // and the 3D reads' owners CONDUCTORS by their contact runs and those served holding a
+  // CONTACT-SLIVER; the largest departure that passed, the smallest refused.
+  std::vector<double> counts(4 * fields, 0.0), range(2 * fields, 0.0);
+  for (std::size_t f = 0; f < fields; f++)
+  {
+    const auto &o = out[f];
+    const bool three =
+        three_d && f < three_d->contact_count.size() && f < three_d->contact.size();
+    counts[4 * f] = o.contact_runs, counts[4 * f + 1] = o.sliver_runs;
+    counts[4 * f + 2] = three ? three_d->contact_count[f][0] : 0.0;
+    counts[4 * f + 3] = three ? three_d->contact_count[f][1] : 0.0;
+    range[2 * f] = std::max(o.largest_passing, three ? three_d->contact[f][0] : 0.0);
+    range[2 * f + 1] =
+        -std::min(o.smallest_refused,
+                  three ? three_d->contact[f][1] : std::numeric_limits<double>::infinity());
+  }
+  Mpi::GlobalSum(static_cast<int>(counts.size()), counts.data(), comm);
+  Mpi::GlobalMax(static_cast<int>(range.size()), range.data(), comm);
+  for (std::size_t f = 0; f < fields; f++)
+  {
+    auto &o = out[f];
+    o.contact_runs = counts[4 * f], o.sliver_runs = counts[4 * f + 1];
+    o.contact_3d = counts[4 * f + 2], o.sliver_3d = counts[4 * f + 3];
+    o.largest_passing = range[2 * f], o.smallest_refused = -range[2 * f + 1];
+  }
+  // THE COUNT OF WM-R6 (information): the 3D reads CONDUCTORS by their own A_max whose
+  // reading against the scale is within the bar.
+  std::vector<double> stricter(fields, 0.0);
+  for (std::size_t r = 0; three_d && r < three_d->reads.size(); r++)
+  {
+    const auto &read = three_d->reads[r];
+    for (std::size_t f = 0; f < fields && f < read.fields.size(); f++)
+    {
+      const auto &x = read.fields[f].read;
+      if (x.has_reading && x.ratio > kMaxwellReadingBar && out[f].scale > 0.0 &&
+          x.reading / out[f].scale <= kMaxwellReadingBar)
+      {
+        stricter[f] += 1.0;
+      }
+    }
+  }
+  Mpi::GlobalSum(static_cast<int>(fields), stricter.data(), comm);
+  for (std::size_t f = 0; f < fields; f++)
+  {
+    out[f].stricter = stricter[f];
+  }
+  return out;
+}
+
+}  // namespace palace::identv2

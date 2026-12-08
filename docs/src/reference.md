@@ -3546,6 +3546,48 @@ fraction, not a statistical confidence interval.
 The implementation and validation work required for production use is tracked in the
 [thin-metal surface-response roadmap](developer/surface_response_roadmap.md).
 
+#### Identification v2 on a Maxwell field
+
+With `"IdentificationV2": true` (it needs `"Developer": true`) and a Version-4 library
+(the store of identification v2), an eigenmode or driven run is the raw thin-metal run:
+its solve, its frequencies, the quality factors of its ports and their energy
+participations are unchanged, and none of the corrections above is applied. After the
+solve, the surface participations are corrected by post-processing alone, by the same
+route as an electrostatic run's: each near-edge owner is served by a stored model, by its
+section runs, or left raw and counted by a word. An eigenmode run serves every converged
+mode once, after its mode loop; a driven run serves each post-processed field alone (an
+adaptive sweep's field expanded at each output frequency; its reduced post-processing is
+not used on this route).
+
+The stored models are electrostatic. A Maxwell field drives them through its potential on
+the placed wall, read from the line integrals of `E` along the wall's edges, for its real
+and imaginary parts apart; a part whose wall does not hold each conductor at one
+potential, within 2 % of the field's largest conductor potential difference, is not served
+by its model: the owner falls back to its own section runs, and a section run failing the
+same reading keeps its thin energy raw (both counted `CONDUCTORS`). The stored models are
+read against their own pass's largest difference, the section runs against the larger of
+it and their own (the scale), so the stored side is the stricter: a stored model it sends to
+its section runs may lie within the bar of the final scale, and those are counted. The two
+parts' energies are then
+combined with the time-average weight `1/2` of a complex peak phasor, as Palace's raw
+energies are, so that a mode or a driven solution is one field for the totals and the
+rows. The near-edge premise is quasi-static: the library radius `R` must be small against
+the wavelength, which the reading's 2 % bar checks field by field.
+
+Per field the log prints the totals line (the raw total `E_raw`, the participations'
+denominator `U = E_elec + E_cap`; the energy-consistent total `E_cons`), the ledgers', the
+rows' and the coverage lines of each type, and the reading (the sections' largest
+conductor potential difference, the scale and the count of stored models read
+`CONDUCTORS` within the bar of it); once, the feet that anchor no wall and the words of the
+route. Each row of `surface-participation.csv` carries `p corrected` over `E_cons` and
+`p corrected over the raw total` over `E_raw`, at the mode's index or the driven step, its
+frequency and its excitation; `palace.json` holds `SurfaceResponse.V2Serving` (one entry
+a field) and, with `"PatchEnergy": true`, `surface-response-owners.csv` lists the served
+records. Every row of this route reads `DO-NOT-USE` until its resolution census exists. A
+Maxwell run on a Version-4 library asking for a self-consistent correction
+(`CorrectionMode` `"SelfConsistent"` or `"Both"`) or a fixed-flux one stops by name, as
+does one with adaptive mesh refinement.
+
 ### Coverage of the response correction
 
 Every corrected run (both solve families) measures how much of the surface energy the

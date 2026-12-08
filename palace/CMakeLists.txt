@@ -507,6 +507,16 @@ list(APPEND IDENTIFICATION_V2_ARRAY_SOURCES
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2stationsmp.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2lookup.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2preflight.cpp)
+# The Maxwell line pieces (lane idv2-wire-mx: the decision lines, the stations' cuts, the
+# Gauss points) and their field integrals join them.
+list(APPEND IDENTIFICATION_V2_ARRAY_SOURCES
+  ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2maxwelllines.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2maxwellserving.cpp)
+# R2.3's feet (lane idv2-wire-mx, MX2b) join them; the general segment flood they walk
+# (identificationv2segmentflood.cpp) is the station walk's mesh side and is compiled as it is
+# (as the walk's unit), so that the two give the same pieces bit for bit.
+list(APPEND IDENTIFICATION_V2_ARRAY_SOURCES
+  ${CMAKE_CURRENT_SOURCE_DIR}/models/identificationv2maxwellfeet.cpp)
 # They need the floating-point operations kept exact as written (no contraction into fused
 # operations, no reassociation): GNU, Clang and AppleClang by -ffp-contract=off, IntelLLVM
 # also by -fp-model=precise (its default is fast), given FIRST: a -fp-model after

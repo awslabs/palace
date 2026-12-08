@@ -242,7 +242,7 @@ WiringRoot WiringRootOf(const EdgeClassification &classification, const ChainSet
 // line. It returns what is handed on, on every rank alike (review MINOR-7): the
 // hand-over as broadcast and its owners' OwnerList rows (the root's
 // HandedOwners::owner_row, broadcast; std::logic_error on every rank where their count is
-// not the hand-over's owners'); a full run's named stops (kVersion4MaxwellNotWiredStop,
+// not the hand-over's owners'); a full run's named stops (kVersion4MaxwellParkedModeStop,
 // kVersion4AdaptiveNotWiredStop: a Maxwell run with adaptive rounds) are the
 // caller's, after the serving plan (lane idv2-wire, W2). root: the root's WiringRoot
 // (nullptr elsewhere, or where the preflight formed nothing). builds: the index's build
@@ -272,17 +272,17 @@ Version4LoadCheck ReadVersion4LoadCheckOnEveryRank(
     const config::ElectrostaticSolverData::ResponseCorrectionData &request,
     double length_scale, MPI_Comm comm);
 
-// THE STOPS OF A FULL RUN ON A VERSION-4 LIBRARY that the wiring does not serve yet
-// (P6-R101 Q1; lane idv2-wire, W6b, contract 6), after the dump, on every rank: an
-// eigenmode or a driven run (the Maxwell form, lane p7-8) and an electrostatic run with
-// adaptive rounds (lane p7-7: a later round would read a cached configuration without the
-// route).
-inline constexpr std::string_view kVersion4MaxwellNotWiredStop =
-    "IDENTIFICATION v2: a Version-4 library (the store of identification v2): its owners "
-    "were looked up and the hand-over dumped, but the Maxwell form of version 2 (eigenmode "
-    "and driven runs) is not wired yet; a named stop of version 2 ends the run. An "
-    "electrostatic run serves the same library; a PreflightOnly run reads it and ends "
-    "normally.";
+// THE STOPS OF A FULL RUN ON A VERSION-4 LIBRARY that the wiring does not serve (P6-R101
+// Q1; lane idv2-wire, W6b, contract 6; lane idv2-wire-mx, MX5b, QM8), after the dump, on
+// every rank: an eigenmode or a driven run asking for a parked part of the correction (the
+// new route is post-processing only) and a run with adaptive rounds (lane p7-7: a later
+// round would read a cached configuration without the route).
+inline constexpr std::string_view kVersion4MaxwellParkedModeStop =
+    "IDENTIFICATION v2: a Version-4 library (the store of identification v2) on an "
+    "eigenmode or driven run asking for a parked part of the correction (CorrectionMode "
+    "\"SelfConsistent\" or \"Both\", or TranslationalDomainCorrection \"FixedFlux\"): the "
+    "new route corrects the surface participations after the solve only; a named stop of "
+    "version 2 ends the run. Run with CorrectionMode \"PostprocessOnly\".";
 inline constexpr std::string_view kVersion4AdaptiveNotWiredStop =
     "IDENTIFICATION v2: a Version-4 library with adaptive rounds (Model.Refinement.MaxIts "
     "above 0) in an eigenmode or driven run: the new route's adaptive rounds are wired for "

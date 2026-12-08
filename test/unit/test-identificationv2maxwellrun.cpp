@@ -1,0 +1,294 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+#include <cmath>
+#include <filesystem>
+#include <memory>
+#include <span>
+#include <stdexcept>
+#include <utility>
+#include <vector>
+#include <mfem.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include "fem/coefficient.hpp"
+#include "fem/fespace.hpp"
+#include "fem/gridfunction.hpp"
+#include "fem/integrator.hpp"
+#include "fem/mesh.hpp"
+#include "models/identificationv2.hpp"
+#include "models/identificationv2electrostaticserving.hpp"
+#include "models/identificationv2field.hpp"
+#include "models/identificationv2library.hpp"
+#include "models/identificationv2maxwellrun.hpp"
+#include "models/identificationv2walk.hpp"
+#include "models/identificationv2wiring.hpp"
+#include "models/materialoperator.hpp"
+#include "models/surfacepostoperator.hpp"
+#include "utils/communication.hpp"
+#include "utils/configfile.hpp"
+#include "utils/iodata.hpp"
+#include "utils/labels.hpp"
+#include "utils/units.hpp"
+
+using namespace palace;
+using namespace palace::identv2;
+using Catch::Matchers::WithinAbs;
+using Catch::Matchers::WithinRel;
+
+// THE MAXWELL RUN'S INPUTS (MX5b): on the unit cube's top face (PEC, an MA entry), two
+// fields of a Nedelec field E (Palace's units): F0 = (E, 2 E), F1 = (3 E, -E), each part
+// given in volts. The density at part 2 F + p is Palace's interface coefficient of that
+// part in Palace's units (the volt-scaled part's value over volt^2): F0's parts read 1 and
+// 4 times E's, F1's 9 and 1 times; a field's two parts are held at once, a third part
+// replaces the first; the run's settings and feet are the store's.
+TEST_CASE("IdentificationV2 Maxwell run THE INPUTS: the density of each part in Palace's "
+          "units, both parts of a field held at once, the settings and feet of the store",
+          "[identificationv2][Serial][Parallel]")
+{
+  auto serial = mfem::Mesh::MakeCartesian3D(2, 2, 1, mfem::Element::TETRAHEDRON);
+  int top = -1;
+  mfem::Vector center(3);
+  for (int be = 0; be < serial.GetNBE() && top < 0; be++)
+  {
+    auto *T = serial.GetBdrElementTransformation(be);
+    T->Transform(mfem::Geometries.GetCenter(T->GetGeometryType()), center);
+    top = (std::abs(center(2) - 1.0) < 1e-12) ? serial.GetBdrAttribute(be) : -1;
+  }
+  REQUIRE(top > 0);
+  Mesh mesh(std::make_unique<mfem::ParMesh>(Mpi::World(), serial));
+  mfem::ParMesh &pmesh = mesh.Get();
+  mfem::H1_FECollection h1(2, 3);
+  mfem::ND_FECollection nd(2, 3);
+  FiniteElementSpace h1_space(mesh, &h1), nd_space(mesh, &nd);
+  fem::DefaultIntegrationOrder::p_trial = 2;
+  IoData iodata(Units(1.0e-6, 3.8e-6));
+  iodata.solver.order = 2;
+  iodata.boundaries.pec.attributes = {top};
+  config::InterfaceDielectricData data;
+  data.attributes = {top};
+  data.type = InterfaceDielectric::MA;
+  data.t = 0.2;
+  data.epsilon_r = 2.0;
+  config::BoundaryPostData post;  // Palace's operator's entry: no edge distances
+  post.dielectric.emplace(1, data);
+  data.edge_distances = {1.9};  // the identification's target (ConfiguredTargetInterfaces)
+  iodata.boundaries.postpro.dielectric.emplace(1, data);
+  config::ElectrostaticSolverData::ResponseCorrectionData request;
+  request.library = (std::filesystem::path(PALACE_TEST_DATA_DIR) / "identificationv2" /
+                     "p6" / "store-built" / "process-library.json")
+                        .string();
+  request.developer = true;
+  request.target_interfaces = {1};
+  config::PeriodicBoundaryData periodic;
+  config::MaterialData material;
+  material.attributes = {1};
+  MaterialOperator materials({material}, periodic, ProblemType::EIGENMODE, mesh);
+  SurfacePostOperator surf(post, ProblemType::EIGENMODE, materials, h1_space, nd_space);
+  const double volt = iodata.units.Dimensionalize<Units::ValueType::VOLTAGE>(1.0);
+  REQUIRE(std::abs(volt - 1.0) > 1.0e-3);  // the division by volt^2 is read
+  GridFunction E(nd_space, false);
+  mfem::VectorFunctionCoefficient linear(3,
+                                         [](const mfem::Vector &x, mfem::Vector &e)
+                                         {
+                                           e.SetSize(3);
+                                           e(0) = 0.5 * x(1);
+                                           e(1) = 0.25 - x(0);
+                                           e(2) = 1.0 + x(0);
+                                         });
+  E.Real().ProjectCoefficient(linear);
+  E.Real().ExchangeFaceNbrData();
+  std::vector<std::unique_ptr<mfem::ParGridFunction>> parts;
+  for (const double c : {1.0, 2.0, 3.0, -1.0})
+  {
+    auto &part =
+        *parts.emplace_back(std::make_unique<mfem::ParGridFunction>(&nd_space.Get()));
+    part = E.Real();
+    part *= c * volt;
+  }
+  const std::vector<MaxwellSolvedField> fields = {{parts[0].get(), parts[1].get()},
+                                                  {parts[2].get(), parts[3].get()}};
+  const MaxwellRunInputs inputs =
+      MaxwellRunInputsOf(iodata, request, materials, surf, pmesh, fields);
+  const SolvedRun &run = inputs.run;
+  CHECK(run.options.run == StoreRunKind::kMaxwell);
+  CHECK(run.volt == volt);
+  REQUIRE(run.entries.size() == 1);
+  CHECK(run.entries[0].index == 1);
+  const LibraryProcess process =
+      Version4Process(request, iodata.units.GetMeshLengthRelativeScale());
+  REQUIRE(process.profile);
+  const PassRadius radius = PassRadiusOf(iodata, process);
+  CHECK(run.settings.models.t_um == kMatchingToleranceR * radius.R_um);
+  CHECK(run.settings.models.walk.delta_out == kDeltaOutOverR * radius.R);
+  CHECK(inputs.feet.metal_attributes == std::vector<int>{top});
+  CHECK(inputs.feet.metal_thickness == (*process.profile)[0]);
+  CHECK(inputs.feet.delta_out == run.settings.models.walk.delta_out);
+  CHECK(inputs.feet.length_scale == run.settings.models.length_scale);
+  // Palace's coefficient on E itself, at the top face's element centres.
+  auto reference = surf.eps_surfs.at(1).GetUnfilteredCoefficient(E, nullptr, materials);
+  std::vector<std::pair<int, Point3>> samples;
+  for (int be = 0; be < pmesh.GetNBE(); be++)
+  {
+    if (pmesh.GetBdrAttribute(be) == top)
+    {
+      auto *T = pmesh.GetBdrElementTransformation(be);
+      T->Transform(mfem::Geometries.GetCenter(T->GetGeometryType()), center);
+      samples.push_back({be, {center(0), center(1), center(2)}});
+    }
+  }
+  CHECK_THROWS_AS(
+      run.density(0, 0, samples.empty() ? 0 : samples[0].first, {0.5, 0.5, 1.0}),
+      std::logic_error);  // before its part was formed
+  run.density_part(0);
+  run.density_part(1);
+  for (const auto &[be, x] : samples)
+  {
+    const double e = InterfaceDensityAt(*reference, pmesh, 1, be, x);
+    CHECK(e > 0.0);
+    CHECK_THAT(run.density(0, 0, be, x), WithinRel(e, 1.0e-13));
+    CHECK_THAT(run.density(0, 1, be, x), WithinRel(4.0 * e, 1.0e-13));
+  }
+  run.density_part(2);
+  run.density_part(3);
+  for (const auto &[be, x] : samples)
+  {
+    const double e = InterfaceDensityAt(*reference, pmesh, 1, be, x);
+    CHECK_THAT(run.density(0, 2, be, x), WithinRel(9.0 * e, 1.0e-13));
+    CHECK_THAT(run.density(0, 3, be, x), WithinRel(e, 1.0e-13));
+    CHECK_THROWS_AS(run.density(0, 0, be, x), std::logic_error);  // part 2 holds its slot
+  }
+  CHECK_THROWS_AS(run.density_part(4), std::runtime_error);
+}
+
+TEST_CASE(
+    "IdentificationV2 Maxwell run MXT-12 PORT-IN-CELL: the faces of the ports and the "
+    "absorbing and lossy faces (an Ls sheet is metal), their points on each rank, "
+    "per field the distinct served records over ranks; a bad record stops every rank",
+    "[identificationv2][Serial][Parallel]")
+{
+  MPI_Comm comm = MPI_COMM_WORLD;
+  const int rank = Mpi::Rank(comm), size = Mpi::Size(comm);
+  SECTION("the attributes")
+  {
+    config::BoundaryData b;
+    b.farfield.attributes = {7};
+    config::internal::ElementData e1, e2;
+    e1.attributes = {3};
+    e2.attributes = {4, 3};
+    b.lumpedport[1].elements = {e1, e2};
+    b.waveport[2].attributes = {9};
+    b.floquetport[3].attributes = {14};
+    b.impedance.resize(3);
+    b.impedance[0].Rs = 50.0, b.impedance[0].attributes = {11};
+    b.impedance[1].Cs = 1.0e-15, b.impedance[1].attributes = {12};
+    b.impedance[2].Ls = 4.5e-14, b.impedance[2].attributes = {13};  // an Ls sheet: metal
+    CHECK(PortFaceAttributesOf(b) == std::vector<int>{3, 4, 7, 9, 11, 12, 14});
+    CHECK(PortFaceAttributesOf(config::BoundaryData{}).empty());
+  }
+  SECTION("the points")
+  {
+    // The unit box of 2 x 2 x 1 cubes in tetrahedra: the bottom (attribute 1) 8 triangles,
+    // the face y = 0 (attribute 2) 4: each its 3 vertices and its centroid.
+    auto serial = mfem::Mesh::MakeCartesian3D(2, 2, 1, mfem::Element::TETRAHEDRON);
+    mfem::ParMesh mesh(comm, serial);
+    const std::vector<int> attributes = {1, 2};
+    const std::vector<Point3> points = PortFacePointsOf(mesh, attributes);
+    double count = static_cast<double>(points.size());
+    Mpi::GlobalSum(1, &count, comm);
+    CHECK(count == 48.0);
+    REQUIRE(points.size() % 4 == 0);
+    for (std::size_t i = 0; i < points.size(); i += 4)
+    {
+      for (int d = 0; d < 3; d++)
+      {
+        const double c = (points[i][d] + points[i + 1][d] + points[i + 2][d]) / 3.0;
+        CHECK_THAT(points[i + 3][d], WithinAbs(c, 1.0e-15));
+      }
+      const bool bottom = points[i][2] == 0.0 && points[i + 1][2] == 0.0;
+      const bool side = points[i][1] == 0.0 && points[i + 1][1] == 0.0;
+      CHECK((bottom || side));
+    }
+    CHECK(PortFacePointsOf(mesh, std::vector<int>{}).empty());
+  }
+  SECTION("the counts")
+  {
+    // Field 0: records 0 and 1 on every rank (several points each); field 1: none;
+    // field 2: record 4 at rank 0's first point alone. Ranks above 0 hold 3 points, rank 0
+    // 4: the distinct served records over ranks, whatever the ranks.
+    const std::size_t points = (rank == 0) ? 4 : 3;
+    const auto at = [rank](std::size_t p, std::size_t F) -> std::int64_t
+    {
+      if (F == 0)
+      {
+        return static_cast<std::int64_t>((static_cast<std::size_t>(rank) + p) % 2);
+      }
+      return (F == 2 && rank == 0 && p == 0) ? 4 : -1;
+    };
+    CHECK(PortInCellCounts(comm, points, 3, 5, at) == std::vector<double>{2.0, 0.0, 1.0});
+    // One rank's points alone (the others none): the same flags over ranks.
+    const std::size_t only = (rank == size - 1) ? 4 : 0;
+    const auto last = [](std::size_t p, std::size_t F) -> std::int64_t
+    { return F == 1 ? static_cast<std::int64_t>(p % 3) : -1; };
+    CHECK(PortInCellCounts(comm, only, 2, 5, last) == std::vector<double>{0.0, 3.0});
+    // No point on any rank: every field 0, served_at never called.
+    const auto never = [](std::size_t, std::size_t) -> std::int64_t
+    { throw std::logic_error("called"); };
+    CHECK(PortInCellCounts(comm, 0, 2, 5, never) == std::vector<double>{0.0, 0.0});
+    // A record outside the records on the last rank: every rank stops.
+    const auto bad = [rank, size](std::size_t, std::size_t) -> std::int64_t
+    { return rank == size - 1 ? 5 : 0; };
+    CHECK_THROWS_AS(PortInCellCounts(comm, 1, 1, 5, bad), std::runtime_error);
+  }
+}
+
+TEST_CASE("IdentificationV2 Maxwell run THE BATCHES NUMBERED ON (AddMaxwellBatch)",
+          "[identificationv2][Serial]")
+{
+  // QM5 (A): a driven run's fields one batch each. The second batch's records and per-run
+  // rows (WM-R23 (A)) carry its whole fields after the first batch's, its raw energies'
+  // sources appended in order, its boxes' columns with its records. Would fail: a row's
+  // field not numbered on (every driven sample's rows read as the first excitation's).
+  MaxwellRunRecord record;
+  for (int b = 0; b < 2; b++)
+  {
+    MaxwellServing served;
+    served.solve.solve.parts.resize(1);
+    served.solve.solve.records.resize(1);
+    served.solve.run_checks.resize(2);
+    served.solve.run_checks[0].run = 7, served.solve.run_checks[1].run = 9;
+    served.solve.solve.boxed_entries = {3};  // one boxed entry: its column a record
+    served.solve.solve.box_thin = {{0.5 + b}};
+    served.metadata["Fields"] = nlohmann::json::array({nlohmann::json::object()});
+    served.metadata["Words"] = nlohmann::json::object();
+    served.metadata["MaLibraryConvergenceBar"] = 0.01;
+    MaxwellFieldRaw raw;
+    raw.energies.source = 10 + b;
+    AddMaxwellBatch(record, served, std::span<const MaxwellFieldRaw>(&raw, 1));
+  }
+  REQUIRE(record.run_checks.size() == 4u);
+  REQUIRE(record.owners.records.size() == 2u);
+  REQUIRE(record.sources.size() == 2u);
+  for (std::size_t i = 0; i < 4; i++)
+  {
+    CHECK(record.run_checks[i].field == static_cast<std::int32_t>(i / 2));
+    CHECK(record.run_checks[i].run == ((i % 2 == 0) ? 7 : 9));
+  }
+  CHECK(record.owners.records[1].record.field.field == 1);
+  CHECK((record.sources[0].source == 10 && record.sources[1].source == 11));
+  // The boxes' columns (ruling WM-R27): appended with their records; another batch's boxes
+  // refused.
+  REQUIRE(record.owners.boxed_entries == std::vector<int>{3});
+  CHECK(record.owners.box_thin == std::vector<std::vector<double>>{{0.5, 1.5}});
+  MaxwellServing other;
+  other.solve.solve.parts.resize(1);
+  other.solve.solve.records.resize(1);
+  other.solve.solve.boxed_entries = {4};
+  other.solve.solve.box_thin = {{2.5}};
+  other.metadata = {{"Fields", nlohmann::json::array({nlohmann::json::object()})},
+                    {"Words", nlohmann::json::object()},
+                    {"MaLibraryConvergenceBar", 0.01}};
+  MaxwellFieldRaw raw;
+  CHECK_THROWS_AS(AddMaxwellBatch(record, other, std::span<const MaxwellFieldRaw>(&raw, 1)),
+                  std::logic_error);
+}

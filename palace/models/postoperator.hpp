@@ -954,6 +954,18 @@ public:
   {
     return surface_response_op.get();
   }
+  // IDENTIFICATION v2's held route (lane idv2-wire-mx, MX5b): the driver that takes the
+  // route from the operator (after saving the operator's record) drops the operator, so
+  // that the run's measurements, rows and files are the raw run's (the raw fallback's
+  // flags).
+  void ReleaseSurfaceResponseOperator()
+  {
+    surface_response_op.reset();
+    surface_response_postprocess_enabled = false;
+    surface_response_self_consistent_enabled = false;
+    surface_response_patch_energy_enabled = false;
+    surface_response_uncovered_feature_energy_enabled = false;
+  }
   // The impedance-metal rule's palace.json block (SurfaceResponse.ImpedanceRuleCandidate;
   // RECORD only, root's; null under "Off").
   const nlohmann::json *GetImpedanceRuleCandidateRecord() const
@@ -1254,6 +1266,28 @@ public:
                   "Missing cached electrostatic interface energy!");
       interface->second.edge_energies.push_back(SurfacePostOperator::InterfaceEdgeEnergy{
           edge.distance, edge.energy_outside, edge.energy_annulus});
+    }
+    return energies;
+  }
+
+  // The raw energies of the current Maxwell field already measured by MeasureAndPrintAll
+  // (lane idv2-wire-mx, MX5b; the electrostatic record's form): domain = the
+  // participations' denominator U (Measurement::ElectricEnergyNormalization), per interface
+  // its energy and loss tangent.
+  template <ProblemType U = solver_t>
+  auto GetCachedMaxwellEnergies() const
+      -> std::enable_if_t<U == ProblemType::EIGENMODE || U == ProblemType::DRIVEN,
+                          ElectrostaticEnergyData>
+  {
+    ElectrostaticEnergyData energies;
+    const auto normalization = measurement_cache.ElectricEnergyNormalization();
+    MFEM_VERIFY(normalization, "Missing cached electric energy of the Maxwell field!");
+    energies.domain = *normalization;
+    for (const auto &interface : measurement_cache.interface_eps_i)
+    {
+      energies.interfaces.emplace(interface.idx,
+                                  typename ElectrostaticEnergyData::Interface{
+                                      interface.energy, interface.tandelta, {}});
     }
     return energies;
   }

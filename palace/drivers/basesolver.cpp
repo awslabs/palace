@@ -17,6 +17,7 @@
 #include "fem/mesh.hpp"
 #include "linalg/ksp.hpp"
 #include "models/domainpostoperator.hpp"
+#include "models/identificationv2maxwellrun.hpp"
 #include "models/materialoperator.hpp"
 #include "models/portexcitations.hpp"
 #include "models/postoperator.hpp"
@@ -1307,6 +1308,40 @@ void BaseSolver::SaveSurfaceResponseMetadata(const std::string &key,
     meta["SurfaceResponse"][key] = value;
     WriteMetadata(post_dir, meta);
   }
+}
+
+void BaseSolver::SaveMaxwellServingRecord(const identv2::MaxwellRunRecord &record) const
+{
+  SaveSurfaceResponseMetadata("V2Serving", record.metadata);
+  if (root && iodata.solver.surface_response_correction &&
+      iodata.solver.surface_response_correction->patch_energy)
+  {
+    identv2::WriteServedOwnersTable((post_dir / "surface-response-owners.csv").string(),
+                                    record.owners, record.sources);
+  }
+  if (root && iodata.solver.surface_response_correction &&
+      iodata.solver.surface_response_correction->developer)  // WM-R23 (A)
+  {
+    identv2::WriteMaxwellRunChecks((post_dir / identv2::kMaxwellRunChecksFile).string(),
+                                   record.run_checks, record.sources);
+  }
+}
+
+std::shared_ptr<const identv2::ServingRoute>
+BaseSolver::TakeMaxwellServingRoute(SurfaceResponseOperator *op) const
+{
+  if (!op || !op->GetServingRoute())
+  {
+    return nullptr;
+  }
+  if (surface_participation)
+  {
+    surface_participation->UseRawTotalColumn();  // WR-R2 Q1 (A): that route's table
+  }
+  op->GetCoverageRunRecord().no_cells_reason =
+      "identification v2: the new route's coverage is SurfaceResponse.V2Serving";
+  SaveMetadata(*op);
+  return op->GetServingRoute();
 }
 
 PreflightCensusOutcome BaseSolver::PreflightResolutionCensus(

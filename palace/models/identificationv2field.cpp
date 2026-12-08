@@ -17,6 +17,7 @@
 #include <tuple>
 #include <utility>
 #include <fmt/format.h>
+#include "models/identificationv2maxwell.hpp"
 #include "models/surfaceresponseidentification.hpp"
 #include "models/surfaceresponselibrarycheck.hpp"
 #include "utils/communication.hpp"
@@ -1208,7 +1209,11 @@ WallComponentRefusal(const std::vector<WallComponent> &components, StoreRunKind 
       }
     }
   }
-  const auto apart = UnanchoredComponents(components);
+  // A Maxwell field's anchors (the far-face clause of P7M-R22: kMaxwellAnchor; the guard on
+  // the feet is the run's, per placement: commit MX2b).
+  const auto apart = UnanchoredComponents(
+      components,
+      run == StoreRunKind::kMaxwell && kMaxwellAnchor == MaxwellAnchor::kSheetOrFarFace);
   if (!apart.empty() &&
       std::find(refused_runs.begin(), refused_runs.end(), run) != refused_runs.end())
   {
@@ -1221,15 +1226,17 @@ WallComponentRefusal(const std::vector<WallComponent> &components, StoreRunKind 
   return std::nullopt;
 }
 
-std::vector<std::size_t> UnanchoredComponents(const std::vector<WallComponent> &components)
+std::vector<std::size_t> UnanchoredComponents(const std::vector<WallComponent> &components,
+                                              bool far_face)
 {
-  std::set<int>
-      anchors;  // the groups with a SHEET contact on a component with one of group 0
+  std::set<int> anchors;  // the groups with a SHEET (far_face: or a FAR-FACE) contact on a
+                          // component with a SHEET contact of group 0
   for (const auto &c : components)
   {
     if (std::find(c.sheet_groups.begin(), c.sheet_groups.end(), 0) != c.sheet_groups.end())
     {
-      anchors.insert(c.sheet_groups.begin(), c.sheet_groups.end());
+      const auto &groups = far_face ? c.contact_groups : c.sheet_groups;
+      anchors.insert(groups.begin(), groups.end());
     }
   }
   std::vector<std::size_t> apart;

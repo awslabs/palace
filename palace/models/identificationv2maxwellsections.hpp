@@ -1,0 +1,140 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+#ifndef PALACE_MODELS_IDENTIFICATION_V2_MAXWELL_SECTIONS_HPP
+#define PALACE_MODELS_IDENTIFICATION_V2_MAXWELL_SECTIONS_HPP
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <map>
+#include <span>
+#include <string>
+#include <vector>
+#include <mpi.h>
+#include "models/identificationv2contactruns.hpp"
+#include "models/identificationv2stations.hpp"
+
+namespace palace::identv2
+{
+
+struct MaxwellServingState;
+struct MaxwellRunCheck;
+
+inline constexpr std::uint8_t kReadNotAnchored = 1, kReadNoReadableRun = 2,
+                              kReadNotFinite = 3;
+
+//
+// THE SECTIONS SERVED TO A MAXWELL FIELD (lane idv2-wire-mx, commit MX3; contract 3.3;
+// rulings WM-R2 QM4 (A, provisional: the 1D form of the offline rule's R5.2), WM-R4,
+// WM-R6): a station run served by its section model under a mode or a driven solution. The
+// section pass is the electrostatic one (ApplySectionsAtStations) with the integrand below:
+// each piece sends E.(p1 - p0) at its p + 1 parameters, both parts of every field (field 2
+// f + part); on the owner each station's wall gets its potentials by the line integral
+// along the closed wall, its own group potentials (its own gauge), then the section's load
+// and array core unchanged. Not part of Palace's interface.
+//
+
+// THE POTENTIALS ALONG ONE STATION'S CLOSED WALL (contract 3.3): `wall` per sub-segment in
+// order (`subs`, `lengths` um) its pieces sorted by (t0, t1), holding g = E.(p1 - p0) at
+// their PieceParameters (p0 -> p1 the placed sub-segment, mesh units); `group` per knot
+// (the stored wall's). The walk starts at the first sub-segment whose first knot is a
+// contact (group >= 0) and goes once around: phi = 0 there and then less the integral of
+// each piece's interpolant of g (Gauss, exact to the interpolant's degree p), an uncovered
+// gap adding nothing; the misclosure M = phi at the end (the loop remainder of the field,
+// V); every value then less M s / L (s its arc length from the start, L the wall's). On
+// return the pieces hold phi at their parameters and `knot` phi at every contact knot (NaN
+// at a free one). No contact at a sub-segment's first knot: not anchored, nothing changed.
+struct SectionWallPotentials
+{
+  bool anchored = false;
+  double misclosure = 0.0;
+  std::vector<double> knot;
+};
+SectionWallPotentials MaxwellWallPotentials(std::span<const WallSubSegment> subs,
+                                            std::span<const double> lengths,
+                                            std::span<const int> group,
+                                            std::vector<std::vector<PieceValues>> &wall);
+
+// ONE STATION'S READ AT ONE FIELD (ruling WM-R6: its own group potentials and gauge): per
+// part the group potentials V_k (WM-R12 (2): the mean over group k's readable contact runs
+// of each run's mean of phi, ReadableGroupPotentials), each readable run's departure phi -
+// V_k at every knot (`departure`, information) and at its knots on its sheet's plane
+// (`on_plane`: WM-R25 Q1 (A): ContactRun::reading, never along the stored film's
+// thickness; in run order), each group's largest on-plane departure, the misclosure; once
+// both parts are read, the reading (the largest complex modulus of the on-plane
+// departures), the
+// amplitude (the largest complex modulus of V_k - V_0) and `contact` (WM-R12 (3):
+// ContactRunDeparture over the wall's largest modulus of phi - V_0, its pieces' values and
+// contact knots). `knot`, `wall`: part 0's contact knots' phi and its wall's phi - V_0 (the
+// pieces' values in order) until part 1 is read. `contact_scale`: that wall's largest
+// modulus of phi - V_0 (V), the contact check's scale (WM-R23 (A): the per-run rows).
+// `defect` (WM-R25 Q2): the first of a part read CONDUCTORS, kReadNotAnchored, then
+// kReadNoReadableRun (a group without a readable contact run), else kReadNotFinite.
+struct MaxwellStationRead
+{
+  std::array<std::vector<double>, 2> potential, departure, on_plane, spread;
+  std::array<double, 2> misclosure = {0.0, 0.0};
+  bool anchored = true;
+  double reading = 0.0, amplitude = 0.0, contact = 0.0, contact_scale = 0.0;
+  std::uint8_t defect = 0;
+  std::vector<double> knot, wall;
+};
+
+// THE STATE OF ONE MAXWELL SECTION PASS (one a pass): per application
+// (ApplySectionsAtStations's order), station and field its read, filled by the integrand's
+// station member; `defect` a station's that cannot be read (its text; the run then stops on
+// every rank in FinishMaxwellSections, before its first collective); `t_um` the matching
+// tolerance t (the readable contacts' 2 t, ServingSettings::t_um) and `runs` per served
+// build its wall's contact runs
+// (SectionContactRuns on its SMP, formed where a station of it is first read).
+struct MaxwellSectionState
+{
+  std::vector<std::vector<std::vector<MaxwellStationRead>>> reads;
+  std::string defect;
+  double t_um = 0.0;
+  std::map<std::string, std::vector<ContactRun>> runs;
+};
+
+// THE INTEGRAND OF A MAXWELL SECTION PASS (ruling WM-R4): `piece` g = E.(p1 - p0) at the
+// piece's parameters (a null part: 0); `station` MaxwellWallPotentials, then the station's
+// group potentials (V_k, WM-R12 (2)), its spreads (each group's largest departure of that
+// part) and its read into `state`; CONDUCTORS (the run at that field) where the wall is not
+// anchored, a group has no readable contact run or a value is not finite. The fields are
+// the parts in the order 2 f + part (part 0 Re, 1 Im); ApplySectionsAtStations reads part 0
+// before part 1.
+SectionIntegrand MaxwellSectionIntegrand(MaxwellSectionState &state);
+
+// THE SECTIONS' READING (contract 3.2, 3.3; ruling WM-R6; collective, after the pass): per
+// field the sections' own A_max = the largest station amplitude over the stations entering
+// the sums (not clipped, their sub-interval not left out), an exact max over ranks; THE
+// SCALE = max(it, the 3D pass's A_max: `three_d`, null for none). A run whose largest such
+// station reading exceeds kMaxwellReadingBar of the scale, whose largest station contact
+// departure exceeds kContactRunBar (WM-R12 (3)), or with one part CONDUCTORS already, is
+// CONDUCTORS at that field (both parts; their sums emptied); a scale of 0: NO-READING (the
+// contact check still acts). Per part each group's spread = its largest over those
+// stations (the run's departure). Per field returned: the sections' A_max, the scale, THE
+// COUNT (WM-R6, information) of the 3D reads CONDUCTORS by their own A_max whose reading
+// against the scale is within the bar (a count over ranks, formed in double), and THE
+// CONTACT RUNS' COUNTS over ranks (formed in double): the section runs and the 3D owners
+// (their read in `three_d`) CONDUCTORS by the contact check, those served holding a
+// CONTACT-SLIVER, and over both kinds the largest contact departure that passed and the
+// smallest refused (none: infinity). `rows` (null: none): per run decided and field its
+// MaxwellRunCheck, appended where the run is decided (rulings WM-R23 (A), WM-R24; an
+// application with a word: that word, its numbers NaN).
+struct MaxwellSectionScale
+{
+  double sections = 0.0, scale = 0.0, stricter = 0.0;
+  double contact_runs = 0.0, sliver_runs = 0.0, contact_3d = 0.0, sliver_3d = 0.0;
+  double largest_passing = 0.0, smallest_refused = std::numeric_limits<double>::infinity();
+};
+std::vector<MaxwellSectionScale> FinishMaxwellSections(
+    const MaxwellSectionState &state, std::vector<StretchApplication> &apps,
+    const std::vector<SectionStretch> &stretches,
+    const std::vector<StretchStations> &stations, const MaxwellServingState *three_d,
+    std::size_t fields, MPI_Comm comm, std::vector<MaxwellRunCheck> *rows = nullptr);
+
+}  // namespace palace::identv2
+
+#endif  // PALACE_MODELS_IDENTIFICATION_V2_MAXWELL_SECTIONS_HPP
