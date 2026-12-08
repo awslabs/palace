@@ -499,6 +499,7 @@ TEST_CASE("IdentificationV2 resolution: A BOXED TARGET ROW (ruling CN-R23) is re
     throw std::logic_error("no such row");
   };
   const std::string note = kResolutionBoxWallsNote;
+  CHECK(note.find(',') == std::string::npos);  // the table writes its cells unquoted
   // One mesh: MARGINAL, the one-mesh sentence and the walls note, CHECK.
   const auto one = TableLevel(Rows(1, 1000, 0.020, 0.010, 2.0), nullptr);
   const auto &box1 = Interface(one, 901);

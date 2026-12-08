@@ -52,9 +52,10 @@ inline constexpr double kWallsQuantile = 0.90;
 inline constexpr const char *kResolutionOneMeshSentence =
     "resolution not evaluated: one mesh; run adaptive rounds";
 // The note in a boxed row's information cell (ruling CN-R23): its m90_wall is its Type's
-// over the whole device (RowWallsM90), never the box's own.
+// over the whole device (RowWallsM90), never the box's own. No comma: the table's cells are
+// written unquoted.
 inline constexpr const char *kResolutionBoxWallsNote =
-    "walls h/R m90: the Type's over the whole device, not the box's own";
+    "walls h/R m90: the Type's over the whole device (not the box's own)";
 // The convergence reasons this test adds to the table's (after "MOVING: "): the anchor
 // holds another served set (OWNERS-CHANGED: ServedSetRecord), or a level's walls were not
 // read (WALLS-NOT-READ: such a value never settles; ruling CN-R8 Q3).
