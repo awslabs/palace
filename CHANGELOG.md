@@ -775,8 +775,13 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     with at least 1.2 times fewer unknowns under the same route and served set, with the
     walls refined; else `MARGINAL` (`CHECK`) with its reason; a run on one mesh reads
     `MARGINAL` with 'resolution not evaluated: one mesh; run adaptive rounds'; a boxed
-    entry or a box value stays `NOT-EVALUATED` (`DO-NOT-USE`). The walls census is not on a
-    path yet: every row reads `MOVING: WALLS-NOT-READ`. `palace.json` gains
+    entry or a box value stays `NOT-EVALUATED` (`DO-NOT-USE`). THE WALLS CENSUS (ruling
+    CN-R11; `identificationv2wallscensus.{hpp,cpp}`): at every level each served record's
+    walls are read once (a 3D placement's placed wall vertices, a section run's station
+    knots; h the largest longest edge of the leaves holding a point, the lower median a
+    piece, over R; a stage line gives its seconds); a row's m90_wall is the served-energy
+    weighted 90 % quantile of its source's records of its Type, `NaN` (`WALLS-NOT-READ`)
+    where a record with energy has none. `palace.json` gains
     `SurfaceResponse.V2Serving.Resolution` (the constants, their bases, the tag, the route
     digest). Switch-off outputs unchanged.
   - IDENTIFICATION v2, PACKAGE P7, THE WIRING (lane idv2-wire, in progress; rulings WR-R1,

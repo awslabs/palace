@@ -177,8 +177,19 @@ port or truncation faces refused; the crack displacement at a quarter of the wel
 a metal-side flip at a removed node); the identification of record runs unchanged otherwise.
 With it off nothing of version 2 runs. An in-memory adaptive run
 passes the seam once, on the starting mesh: later rounds restore the cached geometry
-without identifying again. A later stage's settings are constants read under the switch,
-never configuration keys.
+without identifying again, except on the version-2 route (a Version-4 library): an adaptive
+electrostatic run there re-makes the route at every level (nothing of a level's route is
+held) and prints the table, the coverage line and the ledgers at every level; each corrected
+row is read by the settled test (`identificationv2resolution.hpp`): RESOLVED-INTERIM when
+the value, over E_cons and over E_raw, moved by less than 1 % per doubling of the unknowns
+since the latest earlier level with at least 1.2 times fewer unknowns, with the same route
+and served owners and the walls' elements refined (m90_wall,
+`identificationv2wallscensus.hpp`, at most 0.95 times the anchor's); else MARGINAL with its
+reason; one fixed mesh reads MARGINAL with "resolution not evaluated: one mesh; run adaptive
+rounds". Both read CHECK in the summary word; the constants and their bases are in
+`palace.json` (`SurfaceResponse.V2Serving.Resolution`), INTERIM until re-measured on the
+product's route. An eigenmode or driven run with adaptive rounds stops by name. A later
+stage's settings are constants read under the switch, never configuration keys.
 The test bridge `palace/utils/npyarray.hpp` reads and writes NumPy `.npy` / `.npz` files bit
 for bit, so that unit tests feed stored binary64 test arrays (the identification's reference
 suite) to product code unchanged and stages dump their arrays for NumPy to read back exactly.
