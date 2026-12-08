@@ -675,7 +675,7 @@ TEST_CASE("IdentificationV2 resolution: THE SERVED SET'S HELD RECORD (ruling CN-
   CHECK(reading.convergence == "MOVING: OWNERS-CHANGED");
   CHECK(reading.information.find("between iterations 1 and 2 (owner records the same; "
                                  "section length entered 2e-05 um") != std::string::npos);
-  CHECK(reading.information.find("left 0 um (0 %) of 13 um served)") != std::string::npos);
+  CHECK(reading.information.find("left 0 um (0 %) of 13 um served; ") != std::string::npos);
   // The table writes its cells unquoted: no information text of the test holds a comma.
   CHECK(reading.information.find(',') == std::string::npos);
   CHECK(std::string(kResolutionOneMeshSentence).find(',') == std::string::npos);
@@ -712,6 +712,66 @@ TEST_CASE(
   CHECK_THROWS_AS(ServedSetRecordOf(route, SolveOf(route, ServedBy::kStoredModel, ""), 0,
                                     MPI_COMM_SELF),
                   std::logic_error);
+}
+
+TEST_CASE(
+    "IdentificationV2 resolution: THE HELD SHARE (ruling CN-R27): a served set that "
+    "changed by a weight of 2e-8 N_T is held and named; by 2e-4 N_T CHANGED; a change "
+    "in one Type's energy holds the other Types' rows; an owner record's change alike",
+    "[identificationv2][Serial]")
+{
+  // A level by hand: stretch 1 over [0, 10], stretch 2 over [5, hi] (its run's records
+  // weigh w by Type), owner 7 by `by` (weight 1e-9); stretch 1's run 1e-3; N_T = 1 by Type.
+  const auto Level = [](double hi, ServedSetWeight w, ServedBy by = ServedBy::kStoredModel)
+  {
+    const auto route = RouteOf({{1, 0.0, 10.0}, {2, 5.0, hi}});
+    ServedSolve solve = SolveOf(route, by, by == ServedBy::kStoredModel ? "" : "DRIVE");
+    for (auto &s : solve.records)
+    {
+      s.record.served = (s.run == 1)  ? w
+                        : (s.run < 0) ? ServedSetWeight{1e-9, 1e-9, 1e-9}
+                                      : ServedSetWeight{1e-3, 1e-3, 1e-3};
+      s.record.thin = {-0.5 * s.record.served[0], 0.0, 0.0};  // |served| is the larger
+    }
+    solve.parts.emplace_back();
+    solve.parts.back().totals.near_edge = {1.0, 1.0, 1.0};
+    return ServedSetRecordOf(route, solve, 0, MPI_COMM_SELF);
+  };
+  const double q10 = 20.0 * kServedSetEndToleranceR;  // 10 q R (R = 2)
+  const auto Read = [](const auto &a, const auto &b, int type)
+  {
+    return ReadResolution({2, 2000.0, {1.001, 1.001}, 2.0, b->digest, b, type},
+                          {{1, 1000.0, {1.0, 1.0}, 3.0, a->digest, a, type}},
+                          "Electrostatic", false);
+  };
+  // 1e-8 at both levels: 2e-8 of N_T: held, the value SETTLED, the change named.
+  const auto a = Level(8.0, {1e-8, 1e-8, 1e-8});
+  auto reading = Read(a, Level(8.0 + q10, {1e-8, 1e-8, 1e-8}), 0);
+  CHECK(reading.settled);
+  CHECK(reading.information.rfind("SERVED-SET-HELD: the served set changed between "
+                                  "iterations 1 and 2",
+                                  0) == 0);
+  CHECK(reading.information.find("weight 2e-08 of N_T: held: at most 0.0001)") !=
+        std::string::npos);
+  CHECK(reading.information.find(',') == std::string::npos);
+  // 1e-4 at both levels: 2e-4 of N_T: CHANGED.
+  const auto b = Level(8.0, {1e-4, 1e-4, 1e-4});
+  reading = Read(b, Level(8.0 + q10, {1e-4, 1e-4, 1e-4}), 0);
+  CHECK_FALSE(reading.settled);
+  CHECK(reading.convergence == "MOVING: OWNERS-CHANGED");
+  CHECK(reading.information.find("weight 0.0002 of N_T: above 0.0001)") !=
+        std::string::npos);
+  // SA's energy only: SA's row CHANGED, MS's and MA's held; a row of no Type never held.
+  const auto c = Level(8.0, {1e-4, 1e-9, 0.0});
+  const auto d = Level(8.0 + q10, {1e-4, 1e-9, 0.0});
+  CHECK(Read(c, d, 0).convergence == "MOVING: OWNERS-CHANGED");
+  CHECK(Read(c, d, 1).settled);
+  CHECK(Read(c, d, 2).settled);
+  CHECK(Read(c, d, -1).convergence == "MOVING: OWNERS-CHANGED");
+  // Owner 7 by its DRIVE instead of its model (1e-9 at both levels): held.
+  reading = Read(a, Level(8.0, {1e-8, 1e-8, 1e-8}, ServedBy::kSectionDrive), 1);
+  CHECK(reading.settled);
+  CHECK(reading.information.find("owner records changed") != std::string::npos);
 }
 
 TEST_CASE(

@@ -9,6 +9,7 @@
 #include <set>
 #include <stdexcept>
 #include <tuple>
+#include <utility>
 #include <fmt/format.h>
 #include "models/identificationv2handover.hpp"
 #include "models/identificationv2serving.hpp"
@@ -21,6 +22,8 @@
 
 namespace palace::identv2
 {
+
+static_assert(kServedSetTypes == kServedTypes, "the held record's Types are the serving's");
 
 double ResolutionReading::PrintedPerDoubling() const
 {
@@ -86,29 +89,43 @@ ResolutionReading ReadResolution(const ResolutionLevel &level,
   else if (reading.anchor >= 0)
   {
     // The anchor holds the same served set (ruling CN-R19): by the held records where both
-    // are held, else by the digests; the route's digest is no condition.
+    // are held, else by the digests; the route's digest is no condition. A changed set
+    // whose changed records weigh at most the held share of N_T still holds (CN-R27),
+    // named.
     const ResolutionLevel &anchor = history[reading.anchor];
     std::string changed;
+    bool held = false;  // changed and within the held share (ruling CN-R27)
     if (anchor.served_set && level.served_set)
     {
       const ServedSetChange c = CompareServedSets(*anchor.served_set, *level.served_set);
       const auto share = [&](double um) { return 100.0 * um / c.served_um; };
-      changed = c.same ? ""
-                       : fmt::format("the served set changed between iterations {:d} and "
-                                     "{:d} (owner records {}; section length entered "
-                                     "{:.6g} um ({:.3g} %); left {:.6g} um ({:.3g} %) of "
-                                     "{:.6g} um served)",
-                                     anchor.iteration, level.iteration,
-                                     c.owners_changed ? "changed" : "the same",
-                                     c.entered_um, share(c.entered_um), c.left_um,
-                                     share(c.left_um), c.served_um);
+      const int t = level.type;
+      const bool typed = t >= 0 && t < static_cast<int>(kServedSetTypes);
+      const double w = typed ? c.weight[t] : std::numeric_limits<double>::quiet_NaN();
+      held = !c.same && c.HeldFor(t);
+      changed =
+          c.same ? ""
+                 : fmt::format("the served set changed between iterations {:d} and "
+                               "{:d} (owner records {}; section length entered "
+                               "{:.6g} um ({:.3g} %); left {:.6g} um ({:.3g} %) of "
+                               "{:.6g} um served; the changed records' weight {:.3g} "
+                               "of N_T: {} {:g})",
+                               anchor.iteration, level.iteration,
+                               c.owners_changed ? "changed" : "the same", c.entered_um,
+                               share(c.entered_um), c.left_um, share(c.left_um),
+                               c.served_um, (w > 0.0) ? w / c.near_edge[t] : w,
+                               held ? "held: at most" : "above", kServedSetHeldEnergyShare);
     }
     else if (anchor.served_digest != level.served_digest)
     {
       changed = fmt::format("the served owners changed between iterations {:d} and {:d}",
                             anchor.iteration, level.iteration);
     }
-    if (!changed.empty())
+    if (held)
+    {
+      reading.information = fmt::format("{}: {}", kResolutionServedSetHeld, changed);
+    }
+    else if (!changed.empty())
     {
       why = fmt::format("MOVING: {}", kResolutionOwnersChanged);
       reading.information = fmt::format("{}: {}", kResolutionOwnersChanged, changed);
@@ -174,7 +191,8 @@ void ReadRowResolution(SurfaceParticipationRow &row, bool first_level)
                       {row.p_corrected, row.p_corrected_raw_total},
                       row.m90,
                       row.served_digest,
-                      row.served_set},
+                      row.served_set,
+                      ServedSetTypeOf(row.type)},
                      history, row.problem, first_level);
   // The anchor only moves forward: a record older than it is never read again (CN-R20).
   for (int j = 0; j < reading.anchor; j++)
@@ -226,7 +244,27 @@ std::size_t ServedSetRecord::Bytes() const
     n += sizeof(key) + std::get<2>(key).capacity() + 64 +  // a map node's links
          union_.capacity() * sizeof(union_[0]);
   }
+  // The weights (ruling CN-R27): a map node a key, its key copied.
+  for (const auto &[key, w] : owner_weight)
+  {
+    n += sizeof(key) + std::get<4>(key).capacity() + 64 + sizeof(w);
+  }
+  for (const auto &[key, w] : section_weight)
+  {
+    n += sizeof(key) + std::get<2>(key).capacity() + 64 + sizeof(w);
+  }
   return n;
+}
+
+bool ServedSetChange::HeldFor(int t) const
+{
+  return t >= 0 && t < static_cast<int>(weight.size()) &&
+         weight[t] <= kServedSetHeldEnergyShare * near_edge[t];
+}
+
+int ServedSetTypeOf(const std::string &type)
+{
+  return (type == "SA") ? 0 : (type == "MS") ? 1 : (type == "MA") ? 2 : -1;
 }
 
 namespace
@@ -263,6 +301,26 @@ ServedSetChange CompareServedSets(const ServedSetRecord &anchor,
 {
   ServedSetChange c;
   c.owners_changed = anchor.owners != level.owners;
+  // The weight of what changed (ruling CN-R27): each changed key's or owner record's whole
+  // weight at both levels; N_T the smaller of the two levels'.
+  const auto add = [&c](const ServedSetWeight *w)
+  {
+    for (std::size_t t = 0; w && t < w->size(); t++)
+    {
+      c.weight[t] += (*w)[t];
+    }
+  };
+  for (std::size_t t = 0; t < c.near_edge.size(); t++)
+  {
+    c.near_edge[t] = std::min(anchor.near_edge[t], level.near_edge[t]);
+  }
+  for (const auto &[x, y] : {std::pair{&anchor, &level}, std::pair{&level, &anchor}})
+  {
+    for (const auto &[key, w] : x->owner_weight)
+    {
+      add(y->owner_weight.count(key) ? nullptr : &w);
+    }
+  }
   const double q = std::max(anchor.q_s, level.q_s);
   std::set<ServedSetRecord::SectionKey> keys;
   for (const auto *r : {&anchor, &level})
@@ -289,6 +347,9 @@ ServedSetChange CompareServedSets(const ServedSetRecord &anchor,
       c.entered_um += (LengthOf(b) - common) * level.to_um;
       c.left_um += (LengthOf(a) - common) * anchor.to_um;
       c.same = false;
+      const auto wa = anchor.section_weight.find(key), wb = level.section_weight.find(key);
+      add(wa == anchor.section_weight.end() ? nullptr : &wa->second);
+      add(wb == level.section_weight.end() ? nullptr : &wb->second);
     }
   }
   c.same = c.same && !c.owners_changed;
@@ -366,15 +427,30 @@ std::shared_ptr<const ServedSetRecord> ServedSetRecordOf(const ServingRoute &rou
     {
       continue;
     }
+    // The record's weight by Type (ruling CN-R27): max(|served|, |thin|).
+    const auto add = [&o](ServedSetWeight &w)
+    {
+      for (std::size_t t = 0; t < w.size(); t++)
+      {
+        w[t] += std::max(std::abs(o.served[t]), std::abs(o.thin[t]));
+      }
+    };
     const int by = static_cast<int>(o.by);
     if (served.run < 0)
     {
       const auto t = tier.find(o.owner);
       r->owners.emplace_back(o.owner, o.row, t == tier.end() ? 0 : t->second, by, o.word);
+      add(r->owner_weight[r->owners.back()]);
       continue;
     }
     const StationRun &run = route.handover.runs.at(static_cast<std::size_t>(served.run));
     r->sections[{run.stretch, by, o.word}].push_back({run.s_lo, run.s_hi});
+    add(r->section_weight[{run.stretch, by, o.word}]);
+  }
+  for (const auto &part : solve.parts)
+  {
+    r->near_edge =
+        (part.totals.field.field == field) ? part.totals.near_edge : r->near_edge;
   }
   std::sort(r->owners.begin(), r->owners.end());
   for (auto &[key, u] : r->sections)
@@ -403,6 +479,11 @@ nlohmann::json ResolutionMetadata(const std::string &route_digest)
   out["MinUnknownsRatio"] = Constant(kSettledMinUnknownsRatio, "rule");
   out["MaxWallsRatio"] = Constant(kSettledMaxWallsRatio, "rule");
   out["WallsQuantile"] = Constant(kWallsQuantile, "rule");
+  out["ServedSetEndToleranceR"] = Constant(kServedSetEndToleranceR, "rule");
+  out["ServedSetHeldEnergyShare"] = Constant(
+      kServedSetHeldEnergyShare,
+      "derived: a change of that weight moves a value by at most one percent of the "
+      "settle bar (not interim)");
   out["RouteDigest"] = route_digest;
   return out;
 }

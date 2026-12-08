@@ -68,6 +68,19 @@ inline constexpr const char *kResolutionWallsNotRead = "WALLS-NOT-READ";
 // mesh edge.
 inline constexpr double kServedSetEndToleranceR = 1e-6;
 
+// THE HELD SHARE, DERIVED (ruling CN-R27; not measured, not interim): two levels whose
+// served sets differ still hold the same set for a row of Type T when the weight of what
+// changed is at most this share of the field part's near-edge energy N_T (the smaller of
+// the two levels'): a change of that weight moves the row by at most 1e-4, one percent of
+// T's 1 %. The weight: per changed (stretch, cause, word) key or owner record, SUM
+// max(|served|, |thin|) of its records of Type T, counted whole at both levels (an upper
+// bound).
+inline constexpr double kServedSetHeldEnergyShare = 1e-4;
+inline constexpr const char *kResolutionServedSetHeld = "SERVED-SET-HELD";
+inline constexpr std::size_t kServedSetTypes =
+    3;  // SA, MS, MA (the serving's kServedTypes)
+using ServedSetWeight = std::array<double, kServedSetTypes>;
+
 // THE SERVED SET'S HELD RECORD of one level and field part (ruling CN-R19): the served
 // owner records without a station run by (owner id, OwnerList row, tier, cause, word), and
 // per (stretch, cause, word) the union of the served station runs' arclength intervals
@@ -80,6 +93,9 @@ struct ServedSetRecord
   using SectionKey = std::tuple<std::int32_t, int, std::string>;
   std::vector<OwnerKey> owners;  // sorted
   std::map<SectionKey, std::vector<std::array<double, 2>>> sections;
+  std::map<OwnerKey, ServedSetWeight> owner_weight;      // ruling CN-R27: by Type
+  std::map<SectionKey, ServedSetWeight> section_weight;  // ruling CN-R27: by Type
+  ServedSetWeight near_edge{};                           // the field part's N_T by Type
   double q_s = 0.0, to_um = 1.0;
   std::string digest;
   std::size_t Intervals() const;
@@ -94,6 +110,9 @@ struct ServedSetChange
 {
   bool same = true, owners_changed = false;
   double entered_um = 0.0, left_um = 0.0, served_um = 0.0;
+  ServedSetWeight weight{}, near_edge{};  // the changed keys' weight; the smaller N_T
+  // CN-R27: held for Type t (0 SA, 1 MS, 2 MA) when weight <= the held share of N_T.
+  bool HeldFor(int t) const;
 };
 ServedSetChange CompareServedSets(const ServedSetRecord &anchor,
                                   const ServedSetRecord &level);
@@ -113,7 +132,11 @@ struct ResolutionLevel
   double m90_wall = std::numeric_limits<double>::quiet_NaN();
   std::string served_digest;
   std::shared_ptr<const ServedSetRecord> served_set;
+  int type = -1;  // the row's Type (0 SA, 1 MS, 2 MA; -1: none, no held share: CN-R27)
 };
+
+// A Type's index in the held record's weights: 0 SA, 1 MS, 2 MA, -1 any other name.
+int ServedSetTypeOf(const std::string &type);
 
 // The reading of a level against its earlier levels: the anchor's index in the history (the
 // latest earlier level with growth >= G; -1: none), g by column (NaN: not read), SETTLED,

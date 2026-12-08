@@ -790,7 +790,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     stretch the union of its served runs' intervals (no run partition, run index or model
     answer), held in the table's history (one a level and field part, released once older
     than the row's anchor); two levels hold the same set when every interval end agrees
-    within 1e-6 R; an `OWNERS-CHANGED` row names the section length that entered and left;
+    within 1e-6 R (in the hand-over's unit), or when what changed weighs at most 1e-4 of the
+    field part's near-edge energy of the row's Type (ruling CN-R27: an upper bound, each
+    changed key's records whole at both levels; the row reads `SERVED-SET-HELD` with the
+    change named); an `OWNERS-CHANGED` row names the section length that entered and left;
     the route's digest is `palace.json`'s record only, no condition. `palace.json` gains
     `SurfaceResponse.V2Serving.Resolution` (the constants, their bases, the tag, the route
     digest). Switch-off outputs unchanged.
