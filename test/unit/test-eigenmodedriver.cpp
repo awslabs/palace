@@ -65,6 +65,28 @@ fs::path WriteBoxMesh(const fs::path &dir)
   return path;
 }
 
+// The box of WriteBoxMesh, of attribute 1 below z = 0.3 cm and 2 above.
+fs::path WriteLayeredBoxMesh(const fs::path &dir)
+{
+  const auto path = dir / "layered-box.mesh";
+  if (Mpi::Root(Mpi::World()))
+  {
+    auto mesh =
+        mfem::Mesh::MakeCartesian3D(2, 2, 2, mfem::Element::HEXAHEDRON, 1.0, 0.8, 0.6);
+    for (int e = 0; e < mesh.GetNE(); e++)
+    {
+      mfem::Vector center;
+      mesh.GetElementCenter(e, center);
+      mesh.SetAttribute(e, (center(2) < 0.3) ? 1 : 2);
+    }
+    mesh.SetAttributes();
+    std::ofstream out(path);
+    mesh.Print(out);
+  }
+  Mpi::Barrier(Mpi::World());
+  return path;
+}
+
 // The complex eigenfrequencies f = Re{f} + i Im{f} (GHz) and backward errors of an
 // eigenmode solve of the given configuration, with its output in dir / name.
 struct Eigenvalues
@@ -92,6 +114,20 @@ Eigenvalues RunEigenmode(json config, const fs::path &dir, const std::string &na
     out.backward_error.push_back(eig.table[4].data[i]);
   }
   return out;
+}
+
+// The column with the given header of a CSV file of the output.
+std::vector<double> ReadColumn(const fs::path &file, const std::string &header)
+{
+  TableWithCSVFile csv(file.string(), /*load_existing_file=*/true);
+  for (const auto &col : csv.table)
+  {
+    if (col.header_text == header)
+    {
+      return col.data;
+    }
+  }
+  return {};
 }
 
 json BoxConfig(const fs::path &mesh, const json &permittivity, const json &boundaries,
@@ -1102,6 +1138,97 @@ TEST_CASE_METHOD(test::SharedTempDir, "Eigenmode driver: warnings of the conduct
         mb.find("The conductivity of the conductor permittivity terms is continued to the "
                 "complex frequency of eigenmodes 1, 2 from its real part to first order") !=
         std::string::npos);
+  }
+}
+
+TEST_CASE_METHOD(test::SharedTempDir,
+                 "Eigenmode driver: divergence-free projection with losses",
+                 "[eigenmodedriver][Serial][Parallel]")
+{
+  // A box with two dielectric layers. The eigenvectors are divergence-free with respect to
+  // the mass matrix of the problem: with the complex permittivity ε (1 - i tan δ) where the
+  // loss tangents differ, and with the charge of the capacitance of a lumped port, which
+  // the projection of the eigenvalue solve must keep. The modes, their backward errors and
+  // their energies are then those of the solve without the projection, also for the SLP
+  // solver, whose iterates are projected. With a conductivity, the projection would change
+  // the eigenvalues, and it is disabled: that case guards the condition which disables it.
+  const std::string losses =
+      GENERATE(as<std::string>(), "LossTan", "CapacitivePort", "SLP", "Conductivity");
+  CAPTURE(losses);
+  const auto mesh = WriteLayeredBoxMesh(temp_dir);
+  json lower = {{"Attributes", {1}}, {"Permittivity", 2.0}},
+       upper = {{"Attributes", {2}}, {"Permittivity", 4.0}};
+  json boundaries = {{"PEC", {{"Attributes", {1, 2, 3, 4, 5, 6}}}}};
+  json eigenmode = {{"N", 2}, {"Target", 10.0}, {"Tol", 1.0e-11}};
+  if (losses == "Conductivity")
+  {
+    lower["Conductivity"] = 0.3;
+  }
+  else if (losses == "CapacitivePort")
+  {
+    // A uniform loss tangent, for a finite Q.
+    lower["LossTan"] = upper["LossTan"] = 0.01;
+    boundaries = {
+        {"PEC", {{"Attributes", {1, 2, 4, 5, 6}}}},
+        {"LumpedPort",
+         {{{"Index", 1}, {"C", 1.0e-13}, {"Attributes", {3}}, {"Direction", "+Y"}}}}};
+  }
+  else
+  {
+    lower["LossTan"] = 0.01;
+    upper["LossTan"] = 0.002;
+    if (losses == "SLP")
+    {
+#if !defined(PALACE_WITH_SLEPC)
+      SKIP("SLP requires the SLEPc eigensolver");
+#endif
+      // A finite conductivity on the top wall makes the problem nonlinear.
+      boundaries = {{"PEC", {{"Attributes", {1, 2, 3, 4, 5}}}},
+                    {"Conductivity", {{{"Attributes", {6}}, {"Conductivity", 5.8e7}}}}};
+      eigenmode["N"] = 1;
+      eigenmode["NonlinearType"] = "SLP";
+      eigenmode["MaxIts"] = 10;
+    }
+  }
+  auto Config = [&](bool divfree)
+  {
+    json config = {
+        {"Problem", {{"Type", "Eigenmode"}, {"Verbose", 0}}},
+        {"Model", {{"Mesh", mesh.string()}, {"L0", 1.0e-2}}},
+        {"Domains",
+         {{"Materials", {lower, upper}},
+          {"Postprocessing", {{"Energy", {{{"Index", 1}, {"Attributes", {1}}}}}}}}},
+        {"Boundaries", boundaries},
+        {"Solver",
+         {{"Order", 2},
+          {"Device", "CPU"},
+          {"Eigenmode", eigenmode},
+          {"Linear", {{"Type", "Default"}, {"Tol", 1.0e-12}, {"MaxIts", 100}}}}}};
+    if (!divfree)
+    {
+      config["Solver"]["Linear"]["DivFreeMaxIts"] = 0;
+    }
+    return config;
+  };
+  const auto modes = RunEigenmode(Config(true), temp_dir, "projection");
+  const auto reference = RunEigenmode(Config(false), temp_dir, "reference");
+  const std::size_t n = eigenmode["N"];
+  REQUIRE(modes.f.size() >= n);
+  REQUIRE(reference.f.size() >= n);
+  const auto energy = ReadColumn(temp_dir / "projection" / "domain-E.csv", "E_elec[1] (J)");
+  const auto energy_ref =
+      ReadColumn(temp_dir / "reference" / "domain-E.csv", "E_elec[1] (J)");
+  REQUIRE(energy.size() >= n);
+  REQUIRE(energy_ref.size() >= n);
+  auto Q = [](std::complex<double> f) { return std::abs(f) / (2.0 * std::abs(f.imag())); };
+  for (std::size_t i = 0; i < n; i++)
+  {
+    const auto f = modes.f[i], f_ref = reference.f[i];
+    CAPTURE(i, f, f_ref, modes.backward_error[i], energy[i], energy_ref[i]);
+    CHECK(std::abs(f.real() - f_ref.real()) <= 1.0e-10 * f_ref.real());
+    CHECK(std::abs(Q(f) - Q(f_ref)) <= 1.0e-10 * Q(f_ref));
+    CHECK(modes.backward_error[i] <= 1.0e-10);
+    CHECK(std::abs(energy[i] / energy_ref[i] - 1.0) <= 1.0e-8);
   }
 }
 

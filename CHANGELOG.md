@@ -108,6 +108,19 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### Bug Fixes
 
+  - Fixed the eigenvectors of eigenmode simulations with loss tangents which vary between
+    materials or directions, or with a lumped port or impedance boundary which has only a
+    capacitance: the divergence-free projection of the eigenvalue solve removed part of
+    them. This changed the energies (by 16% for a domain of a test cavity with a capacitive
+    lumped port), the errors in `eig.csv` and its `Im{f}` and `Q` from the energy balance,
+    and kept `"NonlinearType": "SLP"` from converging; the eigenvalues were right.
+    [PR 1340](https://github.com/awslabs/palace/pull/1340).
+  - Fixed the eigenmodes of simulations with a conductivity in a material: the
+    divergence-free projection of the eigenvalue solve changed them, for example by a
+    relative 8e-4 in the frequency and 5.5e-3 in `Q` for a cavity half filled with
+    σ = 0.2 ωε, and it is now disabled with a conductivity, as `"DivFreeTol"` documents.
+    SchemaVer 6-7-2
+    [PR 1340](https://github.com/awslabs/palace/pull/1340).
   - Fixed the S-parameters of Floquet ports in `port-floquet-S.csv` for the excitation of a
     wave port with a nonzero `"Offset"`, which lacked the de-embedding factor
     exp(i kₙ d) of the excited wave port: their phase was off by kₙ d, and for a lossy wave
