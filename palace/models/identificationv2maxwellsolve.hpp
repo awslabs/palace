@@ -10,6 +10,7 @@
 #include <vector>
 #include <mpi.h>
 #include "models/identificationv2maxwellsections.hpp"
+#include "models/identificationv2servingdevice.hpp"
 #include "models/identificationv2servingsolve.hpp"
 
 namespace mfem
@@ -74,8 +75,8 @@ struct MaxwellServedSolve
 // entry's Type on that part in the peak form; run.density_part, when set, is called at
 // parts 2 F and 2 F + 1 before whole field F's first density); per whole field on the root
 // RawByType, V2TotalsOf, CheckServingLedgers, V2RowsOf; the device pieces once
-// (DevicePiecesOf), per whole field DeviceCellsAt and DeviceCellEnergies
-// (MaxwellCellIntegrand on the field's Nedelec space, to_joule joule / volt^2), then
+// (DevicePiecesOf), the device cells' energies of every whole field by
+// MaxwellDeviceCellEnergies (DeviceCellsAt per whole field, to_joule joule / volt^2), then
 // ConsistentTotalOf with E_raw = raw_total times joule; MA's numbers (MaServedOf); per
 // whole field PORT-IN-CELL of the rank's `port_points` (mesh units): the point's class
 // (OwnerOfPoint's owner, SampleLabelOf, the classifier) naming a served record. Every
@@ -86,6 +87,25 @@ MaxwellServedSolve ServeMaxwellSolvedRun(mfem::ParMesh &mesh, const ServingRoute
                                          const SolvedRun &run, WalkMesh &walk,
                                          const MaxwellFeet &feet,
                                          std::span<const Point3> port_points = {});
+
+// THE DEVICE CELLS' ENERGIES OF EVERY WHOLE FIELD (rulings WM-R20, WM-R21; the wiring's
+// WR-R34): field F's cells cells_of(F) (a throw on any rank told on every rank); the
+// cut-cell rules formed once a geometry (DeviceCellRules) and kept while a field's cells
+// are the same (SameCellGeometry) on the same Nedelec space, agreed over the ranks: one
+// build for every mode or driven sample of a mesh; each field's records set by
+// DeviceCellEnergies on the rules with MaxwellCellIntegrand of its real and imaginary
+// parts, bit for bit as on its own cells; a closing stage line (fields, rules). Returns per
+// field its cells' boundary wedges and the number of rule builds. Collective.
+struct MaxwellDeviceCellCounts
+{
+  std::vector<std::int64_t> boundary_wedges;
+  std::size_t rule_builds = 0;
+};
+MaxwellDeviceCellCounts
+MaxwellDeviceCellEnergies(MPI_Comm comm, std::span<const MaxwellSolvedField> fields,
+                          const std::function<DeviceCells(std::size_t)> &cells_of,
+                          const cutcell::Permittivity &epsilon, double to_joule,
+                          std::vector<ServedRecord> &records);
 
 // PORT-IN-CELL (QM9 (A); contract 3 table, 5; information, no action): per field F <
 // `fields` the number of distinct records k < `records` that served_at(p, F) names for a

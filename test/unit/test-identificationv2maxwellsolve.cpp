@@ -17,10 +17,12 @@
 #include <nlohmann/json.hpp>
 #include "fixtures.hpp"
 #include "models/identificationv2.hpp"
+#include "models/identificationv2cellread.hpp"
 #include "models/identificationv2field.hpp"
 #include "models/identificationv2library.hpp"
 #include "models/identificationv2maxwellfeet.hpp"
 #include "models/identificationv2maxwellsolve.hpp"
+#include "models/identificationv2maxwelltotals.hpp"
 #include "models/identificationv2ownercellsmesh.hpp"
 #include "models/identificationv2servingsolve.hpp"
 #include "models/identificationv2walk.hpp"
@@ -301,4 +303,108 @@ TEST_CASE_METHOD(
                mx.route->handover.runs.size(), b.solve.records.size(), served,
                b.scales[0].scale, b.amax[0]);
   }
+}
+
+TEST_CASE("IdentificationV2 Maxwell solve MXT-11 THE DEVICE CELLS' RULES ONCE A GEOMETRY: "
+          "three modes on one cut and a fourth on another, every record bit for bit as "
+          "on its own cells (rulings WM-R20, WM-R21)",
+          "[identificationv2][Serial][Parallel]")
+{
+  // Four whole fields on Nedelec order 2 of the unit cube (48 tetrahedra), each part a
+  // field of its own: fields 0, 1, 2 on one cut (two slots; field F's slots moved up by 10
+  // F, an order-kept relabelling; its own records 2 F, 2 F + 1), field 3's first segment
+  // moved: the rules formed twice (fields 0 and 3); every record's cell energy, bar, D and
+  // flag BIT FOR BIT those of DeviceCellEnergies on the field's own cells (the rules
+  // rebuilt a field); the wedges a field; a throw of one field's cells on the root alone
+  // told on every rank; a field without its imaginary part refused.
+  MPI_Comm comm = Mpi::World();
+  const bool root = Mpi::Root(comm);
+  mfem::Mesh serial =
+      mfem::Mesh::MakeCartesian3D(2, 2, 2, mfem::Element::TETRAHEDRON, 1.0, 1.0, 1.0);
+  mfem::ParMesh mesh(comm, serial);
+  mfem::ND_FECollection fec(2, 3);
+  mfem::ParFiniteElementSpace nd(&mesh, &fec);
+  std::vector<std::unique_ptr<mfem::ParGridFunction>> E;
+  std::vector<MaxwellSolvedField> fields;
+  for (int F = 0; F < 4; F++)
+  {
+    for (int p = 0; p < 2; p++)
+    {
+      auto &g = E.emplace_back(std::make_unique<mfem::ParGridFunction>(&nd));
+      mfem::VectorFunctionCoefficient c(3,
+                                        [F, p](const mfem::Vector &x, mfem::Vector &v)
+                                        {
+                                          v.SetSize(3);
+                                          v(0) = (1.0 + F) * x(1) * x(2) - p;
+                                          v(1) = x(0) * x(0) + 0.5 * F * p;
+                                          v(2) = (p - 0.25 * F) * x(1);
+                                        });
+      g->ProjectCoefficient(c);
+    }
+    fields.push_back({E[2 * F].get(), E[2 * F + 1].get(), 1.0, {}});
+  }
+  const cutcell::Permittivity eps = [](int, mfem::DenseMatrix &e)
+  {
+    e.SetSize(3);
+    e = 0.0;
+    e(0, 0) = 2.0, e(1, 1) = 3.0, e(2, 2) = 5.0;
+  };
+  std::vector<DeviceCells> cells(4);
+  for (int F = 0; F < 4; F++)
+  {
+    DeviceCells &c = cells[F];
+    c.segments = {{10 * F, {0.0, 0.3, 0.45}, {1.0, 0.0, 0.0}},
+                  {10 * F + 1, {0.0, 0.75, 0.6}, {1.0, 0.0, 0.0}}};
+    c.slots = {10 * F, 10 * F + 1}, c.record = {2 * F, 2 * F + 1};
+    c.radius = 0.35, c.tie_tolerance = 1e-12, c.boundary_wedges = 7 + F;
+  }
+  cells[3].segments[0].first[1] = 0.32;  // another cut
+  REQUIRE(SameCellGeometry(cells[0], cells[2]));
+  REQUIRE(!SameCellGeometry(cells[0], cells[3]));
+  std::vector<ServedRecord> mine;
+  for (int k = 0; root && k < 8; k++)
+  {
+    ServedRecord &r = mine.emplace_back();
+    r.record.field.field = k / 2;
+    r.cell_word = (k % 3 == 0) ? kCellReadWord : "D-ABSENT";
+  }
+  std::vector<ServedRecord> apart = mine, together = mine;
+  for (std::size_t F = 0; F < 4; F++)
+  {
+    DeviceCellEnergies(nd, MaxwellCellIntegrand(*fields[F].re, *fields[F].im), eps,
+                       cells[F], 3.0, F, apart);
+  }
+  const auto cells_of = [&cells](std::size_t F) { return cells.at(F); };
+  const MaxwellDeviceCellCounts n =
+      MaxwellDeviceCellEnergies(comm, fields, cells_of, eps, 3.0, together);
+  CHECK(n.rule_builds == 2);
+  CHECK(n.boundary_wedges == std::vector<std::int64_t>{7, 8, 9, 10});
+  for (std::size_t k = 0; k < mine.size(); k++)
+  {
+    INFO("record " << k);
+    const OwnerRecord &a = apart[k].record, &b = together[k].record;
+    CHECK((apart[k].cell_device_evaluated && together[k].cell_device_evaluated));
+    CHECK((a.cell_device > 0.0 && a.cell_bar >= 0.0));
+    CHECK((b.cell_device == a.cell_device && b.cell_bar == a.cell_bar &&
+           b.cell_device_d == a.cell_device_d));
+    CHECK(b.cell_device_d == ((k % 3 == 0) ? b.cell_device : 0.0));
+  }
+  // The fields differ on the one cut (each record its own field's energy).
+  CHECK((!root || (apart[0].record.cell_device != apart[2].record.cell_device &&
+                   apart[2].record.cell_device != apart[4].record.cell_device)));
+  std::vector<ServedRecord> stopped = mine;
+  const auto planted = [&cells, root](std::size_t F) -> DeviceCells
+  {
+    if (F == 1 && root)
+    {
+      throw std::runtime_error("a planted defect");
+    }
+    return cells.at(F);
+  };
+  CHECK_THROWS_AS(MaxwellDeviceCellEnergies(comm, fields, planted, eps, 3.0, stopped),
+                  std::runtime_error);
+  std::vector<MaxwellSolvedField> half = fields;
+  half[2].im = nullptr;
+  CHECK_THROWS_AS(MaxwellDeviceCellEnergies(comm, half, cells_of, eps, 3.0, stopped),
+                  std::invalid_argument);
 }

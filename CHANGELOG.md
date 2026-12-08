@@ -851,6 +851,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     departing from its group's by more than 2 % (interim, a derived bar) of the wall's
     largest |phi - V_ref| makes the owner
     CONDUCTORS at that field, in both Maxwell reads; each field's line counts them.
+    THE DEVICE CELLS' RULES ONCE A GEOMETRY (rulings WM-R20, WM-R21; the electrostatic
+    route's WR-R34): a Maxwell run's device cells' cut-cell rules are formed once and
+    applied to every mode or driven sample whose cells are the same, every value bit for
+    bit as before; a stage line counts the fields and the rules formed.
   - IDENTIFICATION v2, THE WIRING, the stored models' energies (lane idv2-wire, W3a;
     `identificationv2servingenergies.hpp`): on a rank's block of served owners, each
     owner's first candidate in rank whose archive passes is taken, its frame checked against

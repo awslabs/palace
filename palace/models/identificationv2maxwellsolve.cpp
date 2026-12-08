@@ -4,6 +4,7 @@
 #include "models/identificationv2maxwellsolve.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <functional>
@@ -18,6 +19,7 @@
 #include "models/identificationv2maxwellserving.hpp"
 #include "models/identificationv2maxwelltotals.hpp"
 #include "models/identificationv2ownercells.hpp"
+#include "models/identificationv2serving.hpp"
 #include "models/identificationv2servingdevice.hpp"
 #include "models/identificationv2wiring.hpp"
 #include "utils/communication.hpp"
@@ -201,7 +203,7 @@ MaxwellServedSolve ServeMaxwellSolvedRun(mfem::ParMesh &mesh, const ServingRoute
     local_error = std::string("the totals: ") + e.what();
   }
   StopOnAnyRank(comm, local_error);
-  // The device cells: the pieces once, per whole field their energies on the Nedelec space.
+  // The device cells: the pieces once, the rules once a geometry, the energies a field.
   DevicePieces pieces;
   try
   {
@@ -214,25 +216,13 @@ MaxwellServedSolve ServeMaxwellSolvedRun(mfem::ParMesh &mesh, const ServingRoute
   }
   StopOnAnyRank(comm, local_error);
   const std::vector<std::uint8_t> record_served = RecordsServedOf(comm, whole.records);
-  for (std::size_t F = 0; F < n; F++)
+  const MaxwellDeviceCellCounts device = MaxwellDeviceCellEnergies(
+      comm, fields, [&](std::size_t F)
+      { return DeviceCellsAt(pieces, classify, table, record_served, F); }, run.epsilon,
+      joule / (volt * volt), whole.records);
+  for (std::size_t F = 0; root && F < n; F++)
   {
-    DeviceCells at;
-    try
-    {
-      at = DeviceCellsAt(pieces, classify, table, record_served, F);
-    }
-    catch (const std::exception &e)
-    {
-      local_error = std::string("the device cells: ") + e.what();
-    }
-    StopOnAnyRank(comm, local_error);
-    DeviceCellEnergies(*fields[F].re->ParFESpace(),
-                       MaxwellCellIntegrand(*fields[F].re, *fields[F].im), run.epsilon, at,
-                       joule / (volt * volt), F, whole.records);
-    if (root)
-    {
-      out.solve.parts[F].boundary_wedges = at.boundary_wedges;
-    }
+    out.solve.parts[F].boundary_wedges = device.boundary_wedges[F];
   }
   // PORT-IN-CELL: a port face's point keyed once (P4's rule at a point), classed a field.
   std::vector<SampleKey> port_keys;
@@ -279,6 +269,63 @@ MaxwellServedSolve ServeMaxwellSolvedRun(mfem::ParMesh &mesh, const ServingRoute
   }
   StopOnAnyRank(comm, local_error);
   out.solve.records = std::move(whole.records);
+  return out;
+}
+
+MaxwellDeviceCellCounts
+MaxwellDeviceCellEnergies(MPI_Comm comm, std::span<const MaxwellSolvedField> fields,
+                          const std::function<DeviceCells(std::size_t)> &cells_of,
+                          const cutcell::Permittivity &epsilon, double to_joule,
+                          std::vector<ServedRecord> &records)
+{
+  for (const MaxwellSolvedField &field : fields)
+  {
+    if (field.re == nullptr || field.im == nullptr)
+    {
+      throw std::invalid_argument("the device cells' energies: a field without both parts");
+    }
+  }
+  // The rules kept with the cells and the space of the field that formed them (WR-R34).
+  std::optional<cutcell::PartitionCellRules> rules;
+  DeviceCells first;
+  std::size_t rules_field = 0;
+  MaxwellDeviceCellCounts out;
+  out.boundary_wedges.assign(fields.size(), 0);
+  std::string local_error;
+  const auto started = std::chrono::steady_clock::now();
+  for (std::size_t F = 0; F < fields.size(); F++)
+  {
+    DeviceCells at;
+    try
+    {
+      at = cells_of(F);
+    }
+    catch (const std::exception &e)
+    {
+      local_error = std::string("the device cells: ") + e.what();
+    }
+    StopOnAnyRank(comm, local_error);
+    out.boundary_wedges[F] = at.boundary_wedges;
+    const mfem::ParFiniteElementSpace &fespace = *fields[F].re->ParFESpace();
+    bool same = rules.has_value() && SameCellGeometry(first, at) &&
+                &fespace == fields[rules_field].re->ParFESpace();
+    Mpi::GlobalAnd(1, &same, comm);
+    if (!same)
+    {
+      rules = DeviceCellRules(fespace, at, F);
+      rules_field = F, out.rule_builds++;
+    }
+    DeviceCellEnergies(*rules, fespace, MaxwellCellIntegrand(*fields[F].re, *fields[F].im),
+                       epsilon, at.record, to_joule, F, records);
+    if (!same)
+    {
+      first = std::move(at);
+    }
+  }
+  PrintServingStage(comm,
+                    fmt::format("the device cells: {} fields on {} rules", fields.size(),
+                                out.rule_builds),
+                    started);
   return out;
 }
 
