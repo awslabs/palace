@@ -193,7 +193,10 @@ against the whole run's served set (the stricter reading); its m90_wall is its T
 the whole device, not the box's own (its information cell says so). Both read CHECK in the
 summary word; the constants and their bases are in
 `palace.json` (`SurfaceResponse.V2Serving.Resolution`), INTERIM until re-measured on the
-product's route. An eigenmode or driven run with adaptive rounds stops by name. A later
+product's route. An eigenmode or driven run with adaptive rounds is read the same way, each
+field's rows against their own chain: a mode by the table's join (on the new route a mode the
+rule left unjoined joins the one previous mode whose fingerprint alone passes, both ways), a
+driven sample by its point and frequency; a row with no chain reads MOVING: UNMATCHED. A later
 stage's settings are constants read under the switch, never configuration keys.
 The test bridge `palace/utils/npyarray.hpp` reads and writes NumPy `.npy` / `.npz` files bit
 for bit, so that unit tests feed stored binary64 test arrays (the identification's reference
