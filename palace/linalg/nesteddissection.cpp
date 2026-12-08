@@ -335,33 +335,48 @@ NestedDissection(MPI_Comm comm, int n_loc, const std::vector<int> &irn,
   MPI_Comm_split(comm, leaf, rank, &group);
   const int gsize = Mpi::Size(group);
   const bool groot = Mpi::Root(group);
-  auto gather =
-      [&](const std::vector<int> &x, std::vector<int> &xcnt, std::vector<int> &xdsp)
+  // The processes' vectors on the group's first process, in rank order, with their counts
+  // and offsets there: each received at its offset, since those of a leaf's entries can
+  // pass 2^31 (from about 25 M rows at third order), out of MPI_Gatherv's int
+  // displacements.
+  auto gather = [&](const std::vector<int> &x, std::vector<long long> &xcnt,
+                    std::vector<long long> &xdsp)
   {
-    const int m = static_cast<int>(x.size());
+    const long long m = static_cast<long long>(x.size());
+    MFEM_VERIFY(m <= std::numeric_limits<int>::max(),
+                "NestedDissection: fewer than 2^31 entries of a leaf on a process!");
     xcnt.assign(gsize, 0);
     xdsp.assign(gsize, 0);
-    MPI_Gather(&m, 1, MPI_INT, xcnt.data(), 1, MPI_INT, 0, group);
+    MPI_Gather(&m, 1, MPI_LONG_LONG, xcnt.data(), 1, MPI_LONG_LONG, 0, group);
     std::vector<int> y;
     if (groot)
     {
       std::partial_sum(xcnt.begin(), xcnt.end() - 1, xdsp.begin() + 1);
-      y.resize(
-          std::max<std::size_t>(static_cast<std::size_t>(xdsp.back()) + xcnt.back(), 1));
+      y.resize(static_cast<std::size_t>(std::max(xdsp.back() + xcnt.back(), 1LL)));
+      std::copy(x.begin(), x.end(), y.begin());
+      std::vector<MPI_Request> req(gsize - 1);
+      for (int p = 1; p < gsize; p++)
+      {
+        MPI_Irecv(y.data() + xdsp[p], static_cast<int>(xcnt[p]), MPI_INT, p, 0, group,
+                  &req[p - 1]);
+      }
+      MPI_Waitall(gsize - 1, req.data(), MPI_STATUSES_IGNORE);
     }
-    MPI_Gatherv(x.data(), m, MPI_INT, y.data(), xcnt.data(), xdsp.data(), MPI_INT, 0,
-                group);
+    else
+    {
+      MPI_Send(x.data(), static_cast<int>(m), MPI_INT, 0, 0, group);
+    }
     return y;
   };
-  std::vector<int> row_cnt, row_dsp, pair_cnt, pair_dsp;
+  std::vector<long long> row_cnt, row_dsp, pair_cnt, pair_dsp;
   const auto rows_all = gather(my_rows, row_cnt, row_dsp);
   auto pairs_all = gather(pairs, pair_cnt, pair_dsp);
   pairs = {};
   std::vector<int> leaf_pos(std::max<std::size_t>(my_rows.size(), 1), 0), pos_all;
   if (groot)
   {
-    const idx_t nl_all = static_cast<idx_t>(row_dsp.back()) + row_cnt.back();
-    const std::size_t npairs = static_cast<std::size_t>(pair_dsp.back()) + pair_cnt.back();
+    const idx_t nl_all = static_cast<idx_t>(row_dsp.back() + row_cnt.back());
+    const auto npairs = static_cast<std::size_t>(pair_dsp.back() + pair_cnt.back());
     // The leaf indices of the entries' rows and columns (-1 for a column off the leaf).
     const auto rows_end = rows_all.begin() + nl_all;
     for (std::size_t q = 0; q < npairs; q++)
@@ -375,14 +390,20 @@ NestedDissection(MPI_Comm comm, int n_loc, const std::vector<int> &irn,
     if (nl_all > 1)
     {
       std::vector<idx_t> deg(nl_all + 1, 0);
+      long long nadj = 0;
       for (std::size_t q = 0; q + 1 < npairs; q += 2)
       {
         if (pairs_all[q] >= 0 && pairs_all[q + 1] >= 0)
         {
           deg[pairs_all[q] + 1]++;
           deg[pairs_all[q + 1] + 1]++;
+          nadj += 2;
         }
       }
+      MFEM_VERIFY(
+          nadj <= std::numeric_limits<idx_t>::max(),
+          "NestedDissection: the graph of a leaf has more entries than METIS's "
+          "indices hold (build with 64-bit integers, or set a smaller \"LeafSize\")!");
       std::partial_sum(deg.begin(), deg.end(), deg.begin());
       std::vector<idx_t> adjncy(std::max<idx_t>(deg[nl_all], 1)),
           fill(deg.begin(), deg.end() - 1), perm(nl_all);
@@ -395,6 +416,7 @@ NestedDissection(MPI_Comm comm, int n_loc, const std::vector<int> &irn,
           adjncy[fill[b]++] = a;
         }
       }
+      pairs_all = {};  // (not held with METIS's copies of the graph)
       idx_t nl = nl_all, options[METIS_NOPTIONS];
       METIS_SetDefaultOptions(options);
       MFEM_VERIFY(METIS_NodeND(&nl, deg.data(), adjncy.data(), nullptr, options,
@@ -403,7 +425,10 @@ NestedDissection(MPI_Comm comm, int n_loc, const std::vector<int> &irn,
     }
     pos_all.assign(iperm.begin(), iperm.end());
   }
-  MPI_Scatterv(pos_all.data(), row_cnt.data(), row_dsp.data(), MPI_INT, leaf_pos.data(),
+  // (The rows of a leaf, as all of them, number fewer than 2^31.)
+  const std::vector<int> row_cnt32(row_cnt.begin(), row_cnt.end()),
+      row_dsp32(row_dsp.begin(), row_dsp.end());
+  MPI_Scatterv(pos_all.data(), row_cnt32.data(), row_dsp32.data(), MPI_INT, leaf_pos.data(),
                static_cast<int>(my_rows.size()), MPI_INT, 0, group);
   MPI_Comm_free(&group);
   order.leaf_pos.assign(n_loc, -1);
