@@ -2,13 +2,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include <cmath>
+#include <fstream>
 #include <limits>
+#include <map>
 #include <string>
 #include <vector>
 #include <catch2/catch_test_macros.hpp>
+#include "fixtures.hpp"
 #include "models/identificationv2resolution.hpp"
 #include "models/surfaceparticipationtable.hpp"
 #include "models/surfaceresponsecoverage.hpp"
+#include "utils/communication.hpp"
 
 namespace palace
 {
@@ -305,6 +309,49 @@ TEST_CASE("IdentificationV2 resolution: THE WALLS GUARD (F) and walls not read; 
   reading = ReadResolution(now, one, "Electrostatic", false);
   CHECK(reading.convergence == "MOVING: NO-VALUE");
   CHECK(std::isnan(reading.PrintedPerDoubling()));
+}
+
+TEST_CASE_METHOD(
+    palace::test::PerRankTempDir,
+    "IdentificationV2 resolution: a later level's call of UseRawTotalColumn keeps "
+    "the table's column and its rows; a table with rows and without the column "
+    "still stops (ruling CN-R10)",
+    "[identificationv2][Serial]")
+{
+  SurfaceParticipationRow row;
+  row.problem = "Electrostatic";
+  row.type = "SA";
+  row.interface = 1;
+  row.p_raw = 0.01;
+  const auto path = temp_dir / "levels.csv";
+  SurfaceParticipationTable table(path.string(), "Electrostatic", 2,
+                                  BuiltInParticipationVerdictBars());
+  table.UseRawTotalColumn();  // level 1's construction
+  table.AddRow(row);
+  table.FinishLevel(1, 1000, true, MPI_COMM_WORLD);
+  CHECK_NOTHROW(table.UseRawTotalColumn());  // level 2's construction
+  table.AddRow(row);
+  table.FinishLevel(2, 2000, true, MPI_COMM_WORLD);
+  if (Mpi::Root(MPI_COMM_WORLD))
+  {
+    std::ifstream in(path);
+    std::string header, line;
+    std::getline(in, header);
+    std::map<int, int> rows;  // by iteration: the row and its Type total a level
+    while (std::getline(in, line))
+    {
+      rows[std::stoi(line.substr(0, line.find(',')))]++;
+    }
+    CHECK(rows == std::map<int, int>{{1, 2}, {2, 2}});
+    const std::string column = "p corrected over the raw total";
+    const auto at = header.find(column);
+    CHECK(at != std::string::npos);
+    CHECK(header.find(column, at + 1) == std::string::npos);
+  }
+  SurfaceParticipationTable plain((temp_dir / "plain.csv").string(), "Electrostatic", 2,
+                                  BuiltInParticipationVerdictBars());
+  plain.AddRow(row);
+  CHECK_THROWS(plain.UseRawTotalColumn());
 }
 
 }  // namespace palace

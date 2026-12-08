@@ -760,6 +760,17 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     orient a section); for OFF-PLANE and STATION-CHECK owners a station is served by a
     section only by the fallback rule of the order of serving, when the wiring lane rules
     it (rulings P6-R127, P7-R73).
+  - IDENTIFICATION v2, THE ADAPTIVE ROUNDS AND THE SETTLED TEST (lane idv2-census, in
+    progress; rulings CN-R5, CN-R8, CN-R9): an electrostatic run with a Version-4 library
+    and adaptive rounds (`Model.Refinement.MaxIts` above 0) no longer stops by name: a
+    Version-4 route caches no response geometry, so every adaptive level re-makes its whole
+    route on its own mesh (the identification, the lookup, the hand-over and the serving
+    after the solve) and prints its table, coverage line and ledgers; an eigenmode or
+    driven run with adaptive rounds keeps its named stop. The settled test of the new route
+    (`palace/models/identificationv2resolution.{hpp,cpp}`: the working definition D1w on
+    both columns, the route and served-set digests, the walls guard, its constants named
+    once with their bases, all interim) is on no path yet: the new route's rows still read
+    NOT-EVALUATED. Switch-off outputs unchanged.
   - IDENTIFICATION v2, PACKAGE P7, THE WIRING (lane idv2-wire, in progress; rulings WR-R1,
     WR-R2): with the switch on and a Version-4 library the seam now HOLDS what it hands on:
     the hand-over and its owners' rows on every rank, the index's build names, and on the
