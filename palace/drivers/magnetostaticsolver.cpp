@@ -1034,8 +1034,9 @@ void MagnetostaticSolver::PostprocessSensitivities(CurlCurlOperator &curlcurl_op
   auto derivatives = nlohmann::json::object();
 
   // The products b_ieᵀ A_j of the share of each element of each source with the solutions,
-  // and the derivatives with respect to a relative change of the width of each element, at
-  // fixed geometry: ∂M_ij/∂log w_e = -(T_ij + T_ji) / (I_i I_j) per unit ∂log w_e.
+  // and the derivatives with respect to a relative change of the width of each uniform
+  // element, at fixed geometry: ∂M_ij/∂log w_e = -(T_ij + T_ji) / (I_i I_j) per unit
+  // ∂log w_e.
   std::vector<int> source;
   std::vector<double> bA;
   {
@@ -1068,6 +1069,11 @@ void MagnetostaticSolver::PostprocessSensitivities(CurlCurlOperator &curlcurl_op
     {
       for (std::size_t e = 0; e < data.elements.size(); e++, k++)
       {
+        // The current density of a coaxial element depends on no width of its geometry.
+        if (dynamic_cast<const CoaxialElementData *>(data.elements[e].source.get()))
+        {
+          continue;
+        }
         mfem::DenseMatrix D(n);
         for (int i = 0; i < n; i++)
         {

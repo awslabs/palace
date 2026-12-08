@@ -1721,6 +1721,26 @@ TEST_CASE("Config Sensitivity", "[config][Serial]")
     coaxial["Boundaries"]["SurfaceCurrent"][1]["Direction"] = "+R";
     CHECK_THROWS_WITH(IoData(coaxial, false),
                       ContainsSubstring("coaxial surface current sources"));
+    // The gradient too, while the material derivatives alone are available.
+    coaxial["Sensitivity"] = {{"Gradient", true}};
+    CHECK_THROWS_WITH(IoData(coaxial, false),
+                      ContainsSubstring("coaxial surface current sources"));
+    coaxial["Sensitivity"] = json::object();
+    CHECK_NOTHROW(IoData(coaxial, false));
+  }
+
+  SECTION("Periodic boundaries")
+  {
+    auto config = Config({{"Gradient", true}});
+    config["Boundaries"]["Periodic"] = {{"BoundaryPairs",
+                                         {{{"DonorAttributes", {4}},
+                                           {"ReceiverAttributes", {5}},
+                                           {"Translation", {1.0, 0.0, 0.0}}}}}};
+    CHECK_THROWS_WITH(IoData(config, false), ContainsSubstring("periodic boundaries"));
+    config["Sensitivity"] = {{"Velocities", "velocities.csv"}};
+    CHECK_THROWS_WITH(IoData(config, false), ContainsSubstring("periodic boundaries"));
+    config["Sensitivity"] = json::object();
+    CHECK_NOTHROW(IoData(config, false));
   }
 }
 

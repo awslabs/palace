@@ -1797,4 +1797,34 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
   }
 }
 
+TEST_CASE_METHOD(palace::test::SharedTempDir,
+                 "Magnetostatic material derivatives with a coaxial source",
+                 "[sensitivity][Serial][Parallel]")
+{
+  // The current density of a coaxial source element depends on no width of its geometry, so
+  // it has no width derivative, while the material derivatives are written: with all the
+  // energy in the material, μ ∂M/∂μ = M.
+  const auto mesh = std::filesystem::path(PALACE_TEST_DATA_DIR) / "regression" / "input" /
+                    "coaxial" / "mesh" / "coaxial.msh";
+  const nlohmann::json config = {
+      {"Problem", {{"Type", "Magnetostatic"}, {"Output", (temp_dir / "out").string()}}},
+      {"Model", {{"Mesh", mesh.string()}, {"L0", 1.0e-6}}},
+      {"Domains", {{"Materials", {{{"Attributes", {1}}, {"Permeability", 2.0}}}}}},
+      {"Boundaries",
+       {{"PEC", {{"Attributes", {2, 4}}}},
+        {"SurfaceCurrent", {{{"Index", 1}, {"Attributes", {3}}, {"Direction", "+R"}}}}}},
+      {"Solver",
+       {{"Order", 1},
+        {"Linear",
+         {{"Type", "AMS"}, {"KSPType", "CG"}, {"Tol", 1.0e-12}, {"MaxIts", 500}}}}},
+      {"Sensitivity", nlohmann::json::object()}};
+  const auto inductance = ReadSensitivities(RunPalace(config)).at("Inductance");
+  const auto &derivatives = inductance.at("Derivatives");
+  CHECK(!derivatives.contains("SurfaceCurrents[1].Elements[1].Width"));
+  REQUIRE(derivatives.contains("Materials[1].Permeability"));
+  const double M = inductance.at("Value")[0][0].get<double>(),
+               dM = derivatives.at("Materials[1].Permeability")[0][0].get<double>();
+  CHECK(std::abs(dM - M) <= 1.0e-8 * std::abs(M));
+}
+
 }  // namespace palace

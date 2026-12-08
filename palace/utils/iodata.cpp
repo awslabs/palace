@@ -1285,6 +1285,9 @@ void IoData::CheckConfiguration()
   // problems.
   if (!sensitivity.empty())
   {
+    // Shape sensitivities, from velocities or the gradient, as opposed to the derivatives
+    // with respect to material and lumped port properties alone.
+    const bool shape = !sensitivity.velocities.empty() || sensitivity.gradient;
     MFEM_VERIFY(problem.type == ProblemType::ELECTROSTATIC ||
                     problem.type == ProblemType::MAGNETOSTATIC ||
                     problem.type == ProblemType::EIGENMODE,
@@ -1340,14 +1343,13 @@ void IoData::CheckConfiguration()
                 source.second.elements, [](const auto &element)
                 { return element.coordinate_system == CoordinateSystem::CYLINDRICAL; });
           });
-      MFEM_VERIFY(sensitivity.velocities.empty() || !coaxial_sources,
-                  "\"Sensitivity\" \"Velocities\" is not available with coaxial surface "
-                  "current sources!");
+      MFEM_VERIFY(!shape || !coaxial_sources,
+                  "\"Sensitivity\" \"Velocities\" and \"Gradient\" are not available with "
+                  "coaxial surface current sources!");
     }
-    MFEM_VERIFY(sensitivity.velocities.empty() ||
-                    boundaries.periodic.boundary_pairs.empty(),
-                "\"Sensitivity\" \"Velocities\" is not available with periodic "
-                "boundaries!");
+    MFEM_VERIFY(!shape || boundaries.periodic.boundary_pairs.empty(),
+                "\"Sensitivity\" \"Velocities\" and \"Gradient\" are not available with "
+                "periodic boundaries!");
   }
 
   // Configure settings for quadrature rules and partial assembly.

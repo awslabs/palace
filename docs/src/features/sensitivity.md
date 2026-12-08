@@ -94,7 +94,8 @@ relative changes, such as ``\varepsilon \, \partial J / \partial \varepsilon``, 
 those with respect to relative changes of the `"R"`, `"L"` and `"C"` of each lumped port,
 and of the width of each of its elements through its per-square values. Magnetostatic
 simulations give those with respect to relative changes of the width of each element of
-each surface current source, through its current density at a fixed current.
+each surface current source, through its current density at a fixed current, except for
+coaxial elements, whose current density depends on no width.
 
 With `"Gradient": true`, *Palace* also writes the gradient of each output with respect to
 the positions of the mesh nodes (see below), and the derivative along any velocity is its
@@ -202,8 +203,8 @@ gmsh.finalize()
 
 ## Limitations
 
-  - Velocities are not available with periodic boundaries or coaxial surface current
-    sources, eigenmode sensitivities not with wave ports, Floquet ports, a Floquet wave
+  - Velocities and the gradient are not available with periodic boundaries or coaxial
+    surface current sources, eigenmode sensitivities not with wave ports, Floquet ports, a Floquet wave
     vector, PML regions or frequency-dependent permittivities, and magnetostatic ones not
     with flux loops, superconductors or shorted inactive ports.
   - With domain conductivity, eigenmode sensitivities require the divergence-free
