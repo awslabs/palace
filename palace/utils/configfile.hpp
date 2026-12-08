@@ -2567,6 +2567,13 @@ public:
   // Whether to sum response-matrix entries over physical edges before writing them.
   bool aggregate_response_matrix = false;
 
+  // Test-only switches of a response-matrix run (utils/prototype.hpp), off by default:
+  // the block size of the sources' sparse direct solves (0: one source at a time), the
+  // cell matrix's products by BLAS, and the sub-step timers of the post-processing.
+  int block_solve_size = 0;
+  bool cell_matrix_blas = false;
+  bool phase_timers = false;
+
   // The cut-cell matrix of the energy-consistent total (Solver.Electrostatic.CellMatrix,
   // absent by default): the cells of the owned slots, from the Signature rows of an
   // ownership file's group (3D) or from inline point sites with their radius (2D), written
@@ -2825,6 +2832,12 @@ public:
   // solves with a factorization, slower factorizations. Not a configuration key: set from
   // the problem type in IoData::CheckConfiguration.
   bool strumpack_selective_inversion = false;
+
+  // [test only] The selective inversion by a key (STRUMPACKSelectiveInversion; -1: not
+  // given, the problem type decides), and the positive definite form of the STRUMPACK
+  // fronts (STRUMPACKPositiveDefinite; needs a STRUMPACK which has it).
+  int strumpack_selective_inversion_key = -1;
+  bool strumpack_positive_definite = false;
 
   // Option to enable 3D process grid for SuperLU_DIST solver.
   bool superlu_3d = false;

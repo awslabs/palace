@@ -371,6 +371,13 @@ list(APPEND STRUMPACK_PATCH_FILES
 list(APPEND STRUMPACK_PATCH_FILES
   "${CMAKE_SOURCE_DIR}/extern/patch/STRUMPACK/patch_ptscotch_ordering.diff"
 )
+# [test only] A positive definite path of the dense fronts (Cholesky of F11, one triangular
+# solve, a lower rank-k update of F22, stored in the LU layout), behind the options
+# enable_symmetric() and enable_positive_definite(), and per-part timers of the numerical
+# factorization printed in verbose mode
+list(APPEND STRUMPACK_PATCH_FILES
+  "${CMAKE_SOURCE_DIR}/extern/patch/STRUMPACK/strumpack_spd_fronts.diff"
+)
 
 include(ExternalProject)
 ExternalProject_Add(strumpack

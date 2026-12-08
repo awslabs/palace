@@ -148,6 +148,13 @@ public:
   void SetOperator(const OperType &op) override;
 
   void Mult(const VecType &x, VecType &y) const override;
+
+  // Test only: the wrapped solver applied to several right-hand sides in one call.
+  void BlockMult(const mfem::Array<const mfem::Vector *> &X,
+                 mfem::Array<mfem::Vector *> &Y) const
+  {
+    pc->ArrayMult(X, Y);
+  }
 };
 
 }  // namespace palace

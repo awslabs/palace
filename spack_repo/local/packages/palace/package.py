@@ -276,6 +276,9 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
             # As extern/patch/STRUMPACK/patch_ptscotch_ordering.diff: parallel column
             # ordering with PT-Scotch separators and METIS for the subgraph of each process
             patch("strumpack-ptscotch-ordering.diff", when="@8.1.0+scotch"),
+            # [test only] As extern/patch/STRUMPACK/strumpack_spd_fronts.diff: a positive
+            # definite path of the dense fronts and per-part timers of the factorization
+            patch("strumpack-spd-fronts.diff", when="@8.1.0"),
         ],
     )
 

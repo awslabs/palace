@@ -3942,6 +3942,25 @@
           "description": "Sum `surface-response-matrix.csv` entries over physical edges before writing. The output retains one synthetic edge per interface and matching radius, reducing coupon output size while preserving the interface-aggregated core- and full-patch response operators.",
           "default": false
         },
+        "BlockSolveSize": {
+          "type": "integer",
+          "description": "Test only. Solve the sources' linear systems before the source loop in blocks of this many right-hand sides by one application of the sparse direct solver (0: one source at a time).",
+          "minimum": 0,
+          "default": 0,
+          "x-palace-advanced": true
+        },
+        "CellMatrixBLAS": {
+          "type": "boolean",
+          "description": "Test only. Form the products of the cell matrix with BLAS.",
+          "default": false,
+          "x-palace-advanced": true
+        },
+        "PhaseTimers": {
+          "type": "boolean",
+          "description": "Test only. Print the sub-step timers of the cell matrix and of the interface response pass.",
+          "default": false,
+          "x-palace-advanced": true
+        },
         "CellMatrix": {
           "type": "object",
           "description": "The cut-cell matrix of the energy-consistent total, written beside `domain-response-matrix.csv` (absent by default; requires `ResponseMatrix`): for each owned slot at the cut-cell rule's levels 2 and 3, `cell-response-matrix.csv` (one half of the integral over the cell of eps grad phi_i . grad phi_j over every prescribed-potential source) and `cell-volume.csv` (the cell's meshed volume, or area in 2D, and centroid). The cell of a slot is the set of points within the radius of the cell's segments whose nearest segment belongs to the slot (ties to the smaller slot): in 3D the Signature rows of one `OwnershipDataFile` group (Boundary rows refused), in 2D inline point `Sites` with their `Radius`.",
@@ -4890,6 +4909,17 @@
           "description": "Number of butterfly levels for STRUMPACK HODLR compression.",
           "minimum": 0,
           "default": 1,
+          "x-palace-advanced": true
+        },
+        "STRUMPACKSelectiveInversion": {
+          "type": "boolean",
+          "description": "[test only] Selective inversion of the distributed STRUMPACK fronts. If omitted, the problem type decides.",
+          "x-palace-advanced": true
+        },
+        "STRUMPACKPositiveDefinite": {
+          "type": "boolean",
+          "description": "[test only] Factor the dense STRUMPACK fronts in their positive definite form.",
+          "default": false,
           "x-palace-advanced": true
         },
         "SuperLU3DCommunicator": {

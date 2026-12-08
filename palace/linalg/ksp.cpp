@@ -330,7 +330,7 @@ ConfigurePreconditionerSolver(const config::LinearSolverData &linear,
           linear, comm, linear.sym_factorization, linear.strumpack_compression_type,
           linear.strumpack_lr_tol, linear.strumpack_butterfly_l,
           linear.strumpack_lossy_precision, linear.reorder_reuse, print, true,
-          linear.strumpack_selective_inversion);
+          linear.strumpack_selective_inversion, linear.strumpack_positive_definite);
 #endif
       break;
     case LinearSolver::STRUMPACK_MP:
@@ -572,6 +572,35 @@ void BaseKspSolver<OperType>::Mult(const VecType &x, VecType &y) const
   }
   ksp_mult++;
   ksp_mult_it += ksp->GetNumIterations();
+}
+
+template <OperatorType OperType>
+bool BaseKspSolver<OperType>::BlockMultPreconditioner(const std::vector<VecType> &rhs,
+                                                      std::vector<VecType> &x, int first,
+                                                      int count) const
+{
+  if constexpr (std::is_same_v<OperType, Operator>)
+  {
+    const auto *wrapper = dynamic_cast<const MfemWrapperSolver<Operator> *>(pc.get());
+    if (!wrapper)
+    {
+      return false;
+    }
+    mfem::Array<const mfem::Vector *> X(count);
+    mfem::Array<mfem::Vector *> Y(count);
+    for (int k = 0; k < count; k++)
+    {
+      X[k] = &rhs[first + k];
+      Y[k] = &x[first + k];
+    }
+    BlockTimer bt(Timer::KSP_PRECONDITIONER, use_timer);
+    wrapper->BlockMult(X, Y);
+    return true;
+  }
+  else
+  {
+    return false;
+  }
 }
 
 template class BaseKspSolver<Operator>;

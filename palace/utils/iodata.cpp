@@ -1215,7 +1215,10 @@ void IoData::CheckConfiguration()
   // which pays when a factorization serves many solves: the modes, time steps, terminals
   // or sources of the other problem types, against the few tens of solves of one frequency
   // and excitation of a driven problem.
-  solver.linear.strumpack_selective_inversion = (problem.type != ProblemType::DRIVEN);
+  solver.linear.strumpack_selective_inversion =
+      (solver.linear.strumpack_selective_inversion_key < 0)
+          ? (problem.type != ProblemType::DRIVEN)
+          : (solver.linear.strumpack_selective_inversion_key > 0);
   // Magnetostatic superconducting domains, with a London depth.
   const bool london_domains =
       problem.type == ProblemType::MAGNETOSTATIC &&

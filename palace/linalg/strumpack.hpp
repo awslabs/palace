@@ -109,7 +109,8 @@ public:
   StrumpackSolverBase(MPI_Comm comm, SymbolicFactorization reorder,
                       SparseCompression compression, double lr_tol, int butterfly_l,
                       int lossy_prec, bool reorder_reuse, int print,
-                      bool factor_size_mapping = true, bool selective_inversion = false);
+                      bool factor_size_mapping = true, bool selective_inversion = false,
+                      bool positive_definite = false);
 
   StrumpackSolverBase(const IoData &iodata, MPI_Comm comm, int print)
     : StrumpackSolverBase(comm, iodata.solver.linear.sym_factorization,

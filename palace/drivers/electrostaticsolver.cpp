@@ -24,6 +24,7 @@
 #include "utils/enum_string.hpp"
 #include "utils/iodata.hpp"
 #include "utils/outputdir.hpp"
+#include "utils/prototype.hpp"
 #include "utils/tablecsv.hpp"
 #include "utils/timer.hpp"
 
@@ -2158,6 +2159,59 @@ ElectrostaticSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
         });
   };
 
+  // Test-only switches of this run (config["Solver"]["Electrostatic"]; all off by
+  // default, the run is then unchanged).
+  prototype::GetOptions().cell_matrix_blas = iodata.solver.electrostatic.cell_matrix_blas;
+  prototype::GetOptions().phase_timers = iodata.solver.electrostatic.phase_timers;
+
+  // Test-only block solve ("BlockSolveSize" > 0): every right-hand side is formed first,
+  // the first source is solved alone (it carries the factorization), the others in blocks
+  // by one application of the sparse direct solver to several right-hand sides. The source
+  // loop below checks each solution's residual and runs the Krylov solver on a source
+  // above the tolerance.
+  const int block_size = (self_consistent_response || archive_recycle_initial_guess)
+                             ? 0
+                             : iodata.solver.electrostatic.block_solve_size;
+  std::vector<Vector> RHS_block;
+  std::vector<char> block_solved(n_step, 0);
+  if (block_size > 0)
+  {
+    const auto t_block = Timer::Now();
+    RHS_block.resize(n_step);
+    int s = 0;
+    for (const auto &[idx, data] : laplace_op.GetSources())
+    {
+      (void)data;
+      RHS_block[s].SetSize(Grad.Width());
+      RHS_block[s].UseDevice(true);
+      laplace_op.GetExcitationVector(idx, *K, V[s], RHS_block[s]);
+      s++;
+    }
+    const double t_rhs = Timer::Duration(Timer::Now() - t_block).count();
+    Mpi::Print("\nBlock solve of {:d} sources in blocks of {:d}: right-hand sides {:.2f} s\n",
+               n_step, block_size, t_rhs);
+    bool ok = true;
+    for (int first = 0; first < n_step && ok;)
+    {
+      const int count = (first == 0) ? 1 : std::min(block_size, n_step - first);
+      const auto t_one = Timer::Now();
+      ok = ksp.BlockMultPreconditioner(RHS_block, V, first, count);
+      for (int k = 0; ok && k < count; k++)
+      {
+        block_solved[first + k] = 1;
+      }
+      if (ok)
+      {
+        Mpi::Print(" Block of {:d} from source {:d}: {:.2f} s\n", count, first + 1,
+                   Timer::Duration(Timer::Now() - t_one).count());
+      }
+      first += count;
+    }
+    Mpi::Print(" Block solves {:.2f} s{}\n",
+               Timer::Duration(Timer::Now() - t_block).count() - t_rhs,
+               ok ? "" : " (not a wrapped sparse direct solver: one source at a time)");
+  }
+
   // Main loop over terminal boundaries.
   Mpi::Print("\nComputing electrostatic fields for {:d} {}\n", n_step,
              (n_step > 1) ? "sources" : "source");
@@ -2174,7 +2228,16 @@ ElectrostaticSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
     // Form and solve the linear system for a prescribed nonzero voltage on the specified
     // terminal.
     Mpi::Print("\n");
-    laplace_op.GetExcitationVector(idx, *K, V[step], RHS);
+    const bool block_solution = block_size > 0 && block_solved[step];
+    if (block_solution)
+    {
+      RHS = RHS_block[step];
+      RHS_block[step].Destroy();
+    }
+    else
+    {
+      laplace_op.GetExcitationVector(idx, *K, V[step], RHS);
+    }
     if (archive_recycle_initial_guess && previous_archive_solution.Size() == V[step].Size())
     {
       Vector essential_values;
@@ -2204,7 +2267,25 @@ ElectrostaticSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
       const auto solves_before = ksp.NumTotalMult();
       const auto iterations_before = ksp.NumTotalMultIterations();
       const auto solve_start = Timer::Now();
-      ksp.Mult(RHS, V[step]);
+      if (block_solution)
+      {
+        // The block solution's residual in the l2 norm, by one operator application.
+        Vector r(RHS.Size());
+        r.UseDevice(true);
+        K->Mult(V[step], r);
+        linalg::AXPBY(1.0, RHS, -1.0, r);
+        const double rel = linalg::Norml2(laplace_op.GetComm(), r) / rhs_norm;
+        Mpi::Print("   Block solution: relative residual {:.6e}\n", rel);
+        if (!(rel <= iodata.solver.linear.tol))
+        {
+          Mpi::Print("   Block solution above the tolerance: the Krylov solver runs\n");
+          ksp.Mult(RHS, V[step]);
+        }
+      }
+      else
+      {
+        ksp.Mult(RHS, V[step]);
+      }
       source_solve_seconds = Timer::Duration(Timer::Now() - solve_start).count();
       source_iterations = ksp.NumTotalMultIterations() - iterations_before;
       raw_linear_solves += ksp.NumTotalMult() - solves_before;

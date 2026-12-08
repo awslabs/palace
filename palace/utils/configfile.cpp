@@ -2338,6 +2338,10 @@ ElectrostaticSolverData::ElectrostaticSolverData(const json &electrostatic,
   response_matrix = electrostatic.value("ResponseMatrix", response_matrix);
   aggregate_response_matrix =
       electrostatic.value("AggregateResponseMatrix", aggregate_response_matrix);
+  block_solve_size = electrostatic.value("BlockSolveSize", block_solve_size);
+  MFEM_VERIFY(block_solve_size >= 0, "Electrostatic \"BlockSolveSize\" must be >= 0!");
+  cell_matrix_blas = electrostatic.value("CellMatrixBLAS", cell_matrix_blas);
+  phase_timers = electrostatic.value("PhaseTimers", phase_timers);
   if (auto it = electrostatic.find("CellMatrix"); it != electrostatic.end())
   {
     MFEM_VERIFY(it->is_object(), "Electrostatic \"CellMatrix\" must be an object!");
@@ -3174,6 +3178,13 @@ LinearSolverData::LinearSolverData(const json &linear)
   strumpack_lossy_precision =
       linear.value("STRUMPACKLossyPrecision", strumpack_lossy_precision);
   strumpack_butterfly_l = linear.value("STRUMPACKButterflyLevels", strumpack_butterfly_l);
+  if (linear.contains("STRUMPACKSelectiveInversion"))
+  {
+    strumpack_selective_inversion_key =
+        linear.at("STRUMPACKSelectiveInversion").get<bool>() ? 1 : 0;
+  }
+  strumpack_positive_definite =
+      linear.value("STRUMPACKPositiveDefinite", strumpack_positive_definite);
   superlu_3d = linear.value("SuperLU3DCommunicator", superlu_3d);
   ams_vector_interp = linear.value("AMSVectorInterpolation", ams_vector_interp);
   ams_singular_op = linear.value("AMSSingularOperator", ams_singular_op);

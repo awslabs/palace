@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <complex>
 #include <cstring>
@@ -34,6 +35,7 @@
 #include "utils/metaledge.hpp"
 #include "utils/ownershipquadrature.hpp"
 #include "utils/prettyprint.hpp"
+#include "utils/prototype.hpp"
 #include "utils/timer.hpp"
 
 namespace palace
@@ -3694,6 +3696,11 @@ SurfacePostOperator::GetInterfaceElectricFieldEnergyMatricesImpl(
 
   std::vector<std::unique_ptr<InterfaceDielectricCoefficient<Type>>> evaluators;
   evaluators.reserve(E.size());
+  const bool pt_timers = prototype::GetOptions().phase_timers;
+  double pt_t[2] = {0.0, 0.0};
+  const auto pt_start = std::chrono::steady_clock::now();
+  auto pt_sec = [](std::chrono::steady_clock::time_point a)
+  { return std::chrono::duration<double>(std::chrono::steady_clock::now() - a).count(); };
   // The N coefficients evaluate at the same samples: they share the elements' shapes.
   ElementVectorShapeCache vector_shapes;
   for (std::size_t i = 0; i < E.size(); i++)
@@ -3780,9 +3787,11 @@ SurfacePostOperator::GetInterfaceElectricFieldEnergyMatricesImpl(
   }
 
   const int sample_count = static_cast<int>(weights.size());
+  pt_t[0] = pt_sec(pt_start);
   auto Assemble = [&](const std::vector<double> *inside_weights, mfem::DenseMatrix &normal,
                       mfem::DenseMatrix &tangential)
   {
+    const auto pt_a = std::chrono::steady_clock::now();
     normal.SetSize(basis_size);
     normal = 0.0;
     tangential.SetSize(basis_size);
@@ -3811,6 +3820,7 @@ SurfacePostOperator::GetInterfaceElectricFieldEnergyMatricesImpl(
     // MFEM's AddMult_a_AAt(1.0, ...) bit for bit, reading the samples contiguously.
     AddMultAAtByColumns(normal_samples, normal);
     AddMultAAtByColumns(tangential_samples, tangential);
+    pt_t[1] += pt_sec(pt_a);
   };
   auto Reduce = [&](mfem::DenseMatrix &matrix)
   {
@@ -3875,6 +3885,16 @@ SurfacePostOperator::GetInterfaceElectricFieldEnergyMatricesImpl(
                      E.front()->GetComm());
     }
     result.push_back(std::move(entry));
+  }
+  if (pt_timers)
+  {
+    double mx[3] = {pt_t[0], pt_t[1], double(sample_count)}, sm[3] = {pt_t[0], pt_t[1], double(sample_count)};
+    Mpi::GlobalMax(3, mx, E.front()->GetComm());
+    Mpi::GlobalSum(3, sm, E.front()->GetComm());
+    Mpi::Print(E.front()->GetComm(),
+               " Interface pass timers, entry {:d}: s max over ranks (sum): evaluations {:.2f} "
+               "({:.2f}), products {:.2f} ({:.2f}); samples max {:.0f} sum {:.0f}\n",
+               interface_index, mx[0], sm[0], mx[1], sm[1], mx[2], sm[2]);
   }
   return result;
 }
