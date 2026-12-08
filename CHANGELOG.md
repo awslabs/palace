@@ -19,6 +19,18 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### Interface Changes
 
+  - THE CHOLESKY FRONTS OF STRUMPACK (rulings CF-R1, CF-R2): a new key
+    `"Solver"`/`"Linear"`/`"STRUMPACKCholesky"` (false by default: without it STRUMPACK is
+    given no new option and every output is unchanged). When true, STRUMPACK factors the
+    dense fronts of the electrostatic matrix by Cholesky (`F11 = L L^H`, one triangular
+    solve and a symmetric update: about half the operations of LU) and stores L once (no
+    `F12`, no pivots); its matrix equilibration, which would make the matrix unsymmetric, is
+    skipped. A front whose pivot block is not positive definite is factored by LU (the
+    answer stays right) and the log says how many. A new STRUMPACK patch of the superbuild
+    and the Spack package (`strumpack_cholesky_fronts.diff`). Refused at load unless
+    `"Type"` is STRUMPACK, the problem is electrostatic, no `"STRUMPACKCompressionType"`
+    is set and STRUMPACK is a CPU build with the patch. SchemaVer 8-6-0
+
   - THE BLOCK SOLVE OF THE ELECTROSTATIC SOURCES (ruling AC-R1, AC-R2): a new key
     `"Solver"`/`"Electrostatic"`/`"BlockSolveSize"` (absent or 0 by default: without it no
     new code runs and every output is unchanged). With n > 0, the first source is solved as
