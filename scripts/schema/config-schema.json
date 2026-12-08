@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "urn:palace:schema:6-7-3",
+  "$id": "urn:palace:schema:6-8-0",
   "title": "Configuration File Schema",
   "description": "Palace configuration file schema for 3D electromagnetic simulations.",
   "type": "object",
@@ -487,6 +487,21 @@
           "type": "boolean",
           "description": "Set to `true` to output fields in MFEM grid function format for visualization with [GLVis](https://glvis.org/).",
           "default": false
+        },
+        "InteriorBoundaries": {
+          "type": "string",
+          "description": "Representation of interior boundary faces, which have domain elements on both sides (such as metal sheets with a `\"PEC\"` boundary condition, or material interfaces), in the boundary data collection of the [ParaView output](../guide/postprocessing.md#Visualization). Exterior boundary faces have a single side, and are written once with either value.",
+          "oneOf": [
+            {
+              "const": "Average",
+              "description": "One cell for each face. The fields, energy densities, and Poynting vector are the averages of their values on the two sides of the face, and the surface charge `Q_s` and surface current `J_s` are the total charge and current of both sides."
+            },
+            {
+              "const": "TwoSided",
+              "description": "One cell for each side of the face, as for a mesh cracked along the face: the fields, energy densities, Poynting vector, surface charge `Q_s`, and surface current `J_s` are those of that side. The cell field `DomainAttribute` is the attribute of the domain element on that side, and the point field `Normal` the unit normal to the face pointing into it."
+            }
+          ],
+          "default": "Average"
         }
       }
     },

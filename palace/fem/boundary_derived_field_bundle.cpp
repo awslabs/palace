@@ -157,9 +157,11 @@ BoundaryDerivedFieldBundle::BoundaryDerivedFieldBundle(
       const auto &points = side ? entry.points_b : entry.points_a;
       const double normal_sign =
           side ? (entry.flip ? 1.0 : -1.0) : (entry.flip ? -1.0 : 1.0);
-      // Only interfaces average physical fields. Exterior faces retain their single
-      // physical side, while charge/current are oriented in both cases.
-      const double average_scale = entry.elem_b >= 0 ? 0.5 : 1.0;
+      // Only interfaces average physical fields, unless the output is two-sided, with one
+      // copy of the face for each side. Exterior faces retain their single physical side,
+      // while charge/current are oriented in all cases.
+      const double average_scale =
+          (entry.elem_b >= 0 && !sampling_plan->TwoSided()) ? 0.5 : 1.0;
       RouteKey key;
       // Keep a separate fused apply for every canonical plan group, physical side, and
       // ghost route. The fixed EVAL_NONE restrictions below carry only those routes.
@@ -220,7 +222,14 @@ BoundaryDerivedFieldBundle::BoundaryDerivedFieldBundle(
       MFEM_VERIFY(entry_perm.size() == static_cast<std::size_t>(nq) &&
                       entry.face_jacobians.size() == static_cast<std::size_t>(6 * nq),
                   "Invalid face Jacobian route in boundary derived bundle!");
+      // The traces of both sides share the trace layout, while the derived output of side B
+      // has its own cell in the two-sided output layout.
       const int point_base = sampling_plan->BufferBases()[entry.bdr_elem];
+      const int out_base = sampling_plan->TwoSided()
+                               ? sampling_plan->OutputBase(entry, route.side)
+                               : point_base;
+      MFEM_VERIFY(point_base >= 0 && out_base >= 0,
+                  "Invalid point base in boundary derived bundle!");
       const int attr = SideAttribute(pmesh, entry, route.side);
       // The libCEED material contexts are indexed by the same process-local attribute
       // numbering supplied by Mesh::GetCeedAttributes() in the legacy physical-trace
@@ -234,7 +243,7 @@ BoundaryDerivedFieldBundle::BoundaryDerivedFieldBundle(
         geom_offsets[e * nq + q] = static_cast<CeedInt>(e * 6 * nq + q);
         attr_offsets[e * nq + q] = static_cast<CeedInt>(e * nq + q);
         trace_offsets[e * nq + q] = static_cast<CeedInt>(point_base + q);
-        out_offsets[e * nq + q] = static_cast<CeedInt>(point_base + original_q);
+        out_offsets[e * nq + q] = static_cast<CeedInt>(out_base + original_q);
         attrs[e * nq + q] = ceed_attr;
         for (int c = 0; c < 6; c++)
         {
@@ -299,11 +308,11 @@ BoundaryDerivedFieldBundle::BoundaryDerivedFieldBundle(
 
       const int output_comp = batched_complex ? 25 : 15;
       CeedElemRestriction out_restriction;
-      const int trace_points = trace_cache->NumPoints();
+      const int output_points = sampling_plan->NumOutputPoints();
       PalaceCeedCall(
           ceed, CeedElemRestrictionCreate(
-                    ceed, static_cast<CeedInt>(num_elem), nq, output_comp, trace_points,
-                    static_cast<CeedSize>(output_comp) * trace_points, CEED_MEM_HOST,
+                    ceed, static_cast<CeedInt>(num_elem), nq, output_comp, output_points,
+                    static_cast<CeedSize>(output_comp) * output_points, CEED_MEM_HOST,
                     CEED_COPY_VALUES, out_offsets.data(), &out_restriction));
       scratch.restrictions.push_back(out_restriction);
 
@@ -414,7 +423,7 @@ const FaceSamplingPlan *BoundaryDerivedFieldBundle::SamplingPlan() const
 
 int BoundaryDerivedFieldBundle::BufferSize(PointFieldKind kind) const
 {
-  return BufferNumComp(kind) * trace_cache->NumPoints();
+  return BufferNumComp(kind) * sampling_plan->NumOutputPoints();
 }
 
 int BoundaryDerivedFieldBundle::BufferNumComp(PointFieldKind kind) const
@@ -424,7 +433,7 @@ int BoundaryDerivedFieldBundle::BufferNumComp(PointFieldKind kind) const
 
 const std::vector<int> &BoundaryDerivedFieldBundle::BufferBases() const
 {
-  return sampling_plan->BufferBases();
+  return sampling_plan->OutputBases();
 }
 
 const Vector &BoundaryDerivedFieldBundle::GetRegisteredPacked(double omega) const
@@ -436,7 +445,7 @@ const Vector &BoundaryDerivedFieldBundle::GetRegisteredPacked(double omega) cons
 int BoundaryDerivedFieldBundle::RegisteredPackedSize() const
 {
   MFEM_VERIFY(valid, "Invalid boundary-derived bundle packed output size request!");
-  return (E->HasImag() && B->HasImag() ? 25 : 15) * trace_cache->NumPoints();
+  return (E->HasImag() && B->HasImag() ? 25 : 15) * sampling_plan->NumOutputPoints();
 }
 
 BoundaryDerivedFieldBundle::PackedSlice
@@ -452,7 +461,7 @@ BoundaryDerivedFieldBundle::RegisteredSlice(PointFieldKind kind, bool imaginary_
               "Quadratic boundary-derived fields have one combined complex slice, not "
               "an imaginary-phase slice!");
   RequireSlice(slice);
-  const int points = trace_cache->NumPoints();
+  const int points = sampling_plan->NumOutputPoints();
   return {SliceOffset(slice, points, batched_complex, imaginary_phase),
           SliceNumComp(slice) * points, SliceNumComp(slice)};
 }
@@ -615,7 +624,7 @@ BoundaryDerivedFieldBundle::Get(const Vector &E_source, const Vector &B_source,
       trace_cache->Get(*rt_fespace, batched_complex ? B->Real() : B_source);
   MFEM_VERIFY(e_traces.num_comp == 3 && b_traces.num_comp == 3,
               "3D derived boundary bundle requires vector physical traces!");
-  const int points = trace_cache->NumPoints();
+  const int points = sampling_plan->NumOutputPoints();
   phase.batched_complex = batched_complex;
   phase.packed.SetSize((batched_complex ? 25 : 15) * points);
   phase.packed.UseDevice(true);
@@ -707,7 +716,7 @@ void BoundaryDerivedFieldBundle::Copy(PointFieldKind kind, const Vector &E_sourc
   const Slice slice_id = ToSlice(kind);
   RequireSlice(slice_id);
   const auto &phase = Get(E_source, B_source, omega);
-  const int points = trace_cache->NumPoints();
+  const int points = sampling_plan->NumOutputPoints();
   const int size = SliceNumComp(slice_id) * points;
   MFEM_VERIFY(buffer.Size() == size,
               "Invalid output buffer size for boundary-derived field bundle!");
