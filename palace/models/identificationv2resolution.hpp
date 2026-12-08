@@ -7,8 +7,12 @@
 #include <array>
 #include <cstdint>
 #include <limits>
+#include <map>
+#include <memory>
 #include <string>
+#include <tuple>
 #include <vector>
+#include <mpi.h>
 #include <nlohmann/json.hpp>
 #include "models/surfaceparticipationtable.hpp"
 
@@ -48,16 +52,53 @@ inline constexpr double kWallsQuantile = 0.90;
 inline constexpr const char *kResolutionOneMeshSentence =
     "resolution not evaluated: one mesh; run adaptive rounds";
 // The convergence reasons this test adds to the table's (after "MOVING: "): the anchor
-// holds another route or another served set (OWNERS-CHANGED), or a level's walls were not
+// holds another served set (OWNERS-CHANGED: ServedSetRecord), or a level's walls were not
 // read (WALLS-NOT-READ: such a value never settles; ruling CN-R8 Q3).
 inline constexpr const char *kResolutionOwnersChanged = "OWNERS-CHANGED";
 inline constexpr const char *kResolutionWallsNotRead = "WALLS-NOT-READ";
 
+// q, a RULE of the held record (ruling CN-R19): two interval ends of a served set are the
+// same when they differ by at most q R: far above the round-off of a refined chain's
+// arclength (8.1e-14 measured between two levels of an adaptive ladder) and far below a
+// mesh edge.
+inline constexpr double kServedSetEndToleranceR = 1e-6;
+
+// THE SERVED SET'S HELD RECORD of one level and field part (ruling CN-R19): the served
+// owner records without a station run by (owner id, OwnerList row, tier, cause, word), and
+// per (stretch, cause, word) the union of the served station runs' arclength intervals
+// [s_lo, s_hi] (the hand-over's units), ascending and disjoint; the run partition, the run
+// indices and the runs' model answers are left out. q_s = q R and to_um (um a unit) in the
+// hand-over's units; digest = sha256 hex of the record (the rows' served_digest).
+struct ServedSetRecord
+{
+  using OwnerKey = std::tuple<std::int64_t, std::int64_t, int, int, std::string>;
+  using SectionKey = std::tuple<std::int32_t, int, std::string>;
+  std::vector<OwnerKey> owners;  // sorted
+  std::map<SectionKey, std::vector<std::array<double, 2>>> sections;
+  double q_s = 0.0, to_um = 1.0;
+  std::string digest;
+  std::size_t Intervals() const;
+  std::size_t Bytes() const;
+};
+
+// Two levels' served sets (the anchor's, then the level read's): the same when the owner
+// records are equal and every union holds as many intervals, each end within q_s; else
+// the served section length that entered (in the level's union, not the anchor's) and that
+// left, beside the level's whole served section length (um).
+struct ServedSetChange
+{
+  bool same = true, owners_changed = false;
+  double entered_um = 0.0, left_um = 0.0, served_um = 0.0;
+};
+ServedSetChange CompareServedSets(const ServedSetRecord &anchor,
+                                  const ServedSetRecord &level);
+
 // One level of a corrected value (a table row's key: point, excitation, interface, Type):
 // its iteration and unknowns, the value in both columns (U / E_cons and U / E_raw; both
-// are judged, ruling CN-R8 Q2), its walls' m90_wall (NaN: not read), and the digests of the
-// level's route and of the row's served set (sha256 hex; two levels name the same owners
-// only when both are equal).
+// are judged, ruling CN-R8 Q2), its walls' m90_wall (NaN: not read), the digest of the
+// row's served set and its held record (ruling CN-R19: two levels hold the same served set
+// when CompareServedSets reads their records the same; where a record was released or never
+// held, when the digests are equal). The route's digest is palace.json's record only.
 struct ResolutionLevel
 {
   int iteration = 0;
@@ -65,14 +106,15 @@ struct ResolutionLevel
   std::array<double, 2> p = {std::numeric_limits<double>::quiet_NaN(),
                              std::numeric_limits<double>::quiet_NaN()};
   double m90_wall = std::numeric_limits<double>::quiet_NaN();
-  std::string route_digest, served_digest;
+  std::string served_digest;
+  std::shared_ptr<const ServedSetRecord> served_set;
 };
 
 // The reading of a level against its earlier levels: the anchor's index in the history (the
 // latest earlier level with growth >= G; -1: none), g by column (NaN: not read), SETTLED,
 // and the row's words: convergence (SETTLED- INTERIM, MOVING or MOVING: <why>), resolution
 // (RESOLVED-INTERIM or MARGINAL) and the information sentence (the one-mesh sentence, or
-// which digest changed; else empty).
+// how the served set changed: the section length that entered and left; else empty).
 struct ResolutionReading
 {
   int anchor = -1;
@@ -109,13 +151,19 @@ void ReadRowResolution(SurfaceParticipationRow &row, bool first_level);
 struct ServingRoute;
 struct ServedSolve;
 // THE ROUTE DIGEST of a level (addendum A4): sha256 hex of the packed hand-over
-// (PackHandOver) followed by the owners' OwnerList rows (int64, as held); two levels with
-// equal digests number the same owners.
+// (PackHandOver) followed by the owners' OwnerList rows (int64, as held): palace.json's
+// record of the level only, no condition of the test (its run ends are doubles a refinement
+// rounds: ruling CN-R19).
 std::string RouteDigest(const ServingRoute &route);
+// THE SERVED SET'S HELD RECORD of field `field` (ServedSetRecord; on the root, from the
+// level's hand-over runs and the root's handed owners' tiers), its size (records,
+// intervals, bytes) printed in the level's stage line. A placement's record carries every
+// Type its entry stores: the record is the field's, the same for each of its Types.
+std::shared_ptr<const ServedSetRecord> ServedSetRecordOf(const ServingRoute &route,
+                                                         const ServedSolve &solve,
+                                                         std::int32_t field, MPI_Comm comm);
 // THE SERVED-SET DIGEST of field `field` (addendum B1): sha256 hex over the sorted (owner,
-// OwnerList row, station run, cause, word) of every served record of that field. A
-// placement's record carries every Type its entry stores: the digest is the field's, the
-// same for each of its Types.
+// OwnerList row, station run, cause, word) of every served record of that field.
 std::string ServedSetDigest(const ServedSolve &solve, std::int32_t field);
 // palace.json SurfaceResponse.V2Serving.Resolution of a level (addendum B7): the test's
 // constants, each with its basis, the tag INTERIM and the level's route digest (the level's

@@ -1,17 +1,21 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+#include <array>
 #include <cmath>
 #include <fstream>
 #include <limits>
 #include <map>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <vector>
 #include <catch2/catch_test_macros.hpp>
 #include "fixtures.hpp"
+#include "models/identificationv2handover.hpp"
 #include "models/identificationv2resolution.hpp"
 #include "models/identificationv2servingsolve.hpp"
+#include "models/identificationv2wiring.hpp"
 #include "models/surfaceparticipationtable.hpp"
 #include "models/surfaceresponsecoverage.hpp"
 #include "utils/communication.hpp"
@@ -105,12 +109,11 @@ const std::vector<MeasuredLadder> &MeasuredLadders()
 }
 
 // A level of one value: both columns the same value (the ladders measured U / E_raw only),
-// the same route and served set at every level.
+// the same served set at every level (its digest; no record held).
 ResolutionLevel LevelOf(int iteration, double unknowns, double p, double m90_wall,
-                        const std::string &route = "route",
                         const std::string &served = "set")
 {
-  return {iteration, unknowns, {p, p}, m90_wall, route, served};
+  return {iteration, unknowns, {p, p}, m90_wall, served};
 }
 
 }  // namespace
@@ -238,14 +241,15 @@ TEST_CASE(
   CHECK(bars.WordSuffix("Eigenmode") == "-INTERIM");
 }
 
-TEST_CASE("IdentificationV2 resolution: A SERVED SET OR A ROUTE THAT CHANGES breaks the "
-          "anchor (OWNERS-CHANGED); the next level anchors after it",
+TEST_CASE("IdentificationV2 resolution: A SERVED SET THAT CHANGES breaks the anchor "
+          "(OWNERS-CHANGED); the route's digest is no condition; the next level anchors "
+          "after it",
           "[identificationv2][Serial]")
 {
   std::vector<ResolutionLevel> history = {LevelOf(1, 1000.0, 1.0, 4.0),
                                           LevelOf(2, 2000.0, 1.001, 3.0)};
-  // Level 3: the same value, another served set: no anchor across it.
-  const auto served = LevelOf(3, 4000.0, 1.0015, 2.0, "route", "other set");
+  // Level 3: the same value, another served set (no record held: the digests): no anchor.
+  const auto served = LevelOf(3, 4000.0, 1.0015, 2.0, "other set");
   auto reading = ReadResolution(served, history, "Electrostatic", false);
   CHECK_FALSE(reading.settled);
   CHECK(reading.resolution == "MARGINAL");
@@ -253,15 +257,13 @@ TEST_CASE("IdentificationV2 resolution: A SERVED SET OR A ROUTE THAT CHANGES bre
   CHECK(reading.information ==
         "OWNERS-CHANGED: the served owners changed between iterations 2 and 3");
   CHECK(std::isnan(reading.PrintedPerDoubling()));
-  // The same with another route (its digest is read first).
-  auto route = served;
-  route.route_digest = "other route";
-  reading = ReadResolution(route, history, "Electrostatic", false);
-  CHECK(reading.information ==
-        "OWNERS-CHANGED: the identification changed between iterations 2 and 3");
-  // Level 4 anchors at level 3 (the same digests): read again.
+  // The same served set: read (a route digest is not held by the test at all).
+  reading =
+      ReadResolution(LevelOf(3, 4000.0, 1.0015, 2.0), history, "Electrostatic", false);
+  CHECK(reading.settled);
+  // Level 4 anchors at level 3 (the same digest): read again.
   history.push_back(served);
-  reading = ReadResolution(LevelOf(4, 8000.0, 1.0016, 1.5, "route", "other set"), history,
+  reading = ReadResolution(LevelOf(4, 8000.0, 1.0016, 1.5, "other set"), history,
                            "Electrostatic", false);
   CHECK(reading.anchor == 2);
   CHECK(reading.settled);
@@ -363,7 +365,7 @@ namespace
 // table's iteration and unknowns, set by hand).
 SurfaceParticipationRow V2LevelRow(int interface, const char *type, int iteration,
                                    long long unknowns, double p, double p_raw_total,
-                                   double m90, const char *route)
+                                   double m90, const char *served)
 {
   SurfaceParticipationRow row;
   row.problem = "Electrostatic";
@@ -377,8 +379,8 @@ SurfaceParticipationRow V2LevelRow(int interface, const char *type, int iteratio
   row.p_raw = row.p_corrected = p;
   row.p_corrected_raw_total = p_raw_total;
   row.m90 = m90;
-  row.route_digest = route;
-  row.served_digest = "served";
+  row.route_digest = "route";  // palace.json's record only: no condition
+  row.served_digest = served;
   return row;
 }
 
@@ -408,8 +410,8 @@ const SurfaceParticipationRow &RowOf(const std::vector<SurfaceParticipationRow> 
 }  // namespace
 
 TEST_CASE("IdentificationV2 resolution: THROUGH THE TABLE (JoinParticipationLevel): one "
-          "mesh, a settled level, a route that changes, walls not read and a boxed row, "
-          "each with its words and summary",
+          "mesh, a settled level, a served set that changes, walls not read and a boxed "
+          "row, each with its words and summary",
           "[identificationv2][Serial]")
 {
   const auto bars = BuiltInParticipationVerdictBars();
@@ -446,7 +448,7 @@ TEST_CASE("IdentificationV2 resolution: THROUGH THE TABLE (JoinParticipationLeve
   const auto &sa2 = RowOf(two, "SA", true);
   REQUIRE(sa2.history.size() == 1);
   CHECK(sa2.history[0].iteration == 1);
-  CHECK(sa2.history[0].route_digest == "A");
+  CHECK(sa2.history[0].served_digest == "A");
   CHECK(sa2.history[0].p_corrected_raw_total == 0.009);
   CHECK(sa2.resolution == "RESOLVED-INTERIM");
   CHECK(sa2.convergence == "SETTLED-INTERIM");
@@ -456,13 +458,14 @@ TEST_CASE("IdentificationV2 resolution: THROUGH THE TABLE (JoinParticipationLeve
   CHECK(RowOf(two, "SA", false).resolution == "RESOLVED-INTERIM");
   CHECK(ParticipationSummary(RowOf(two, "MS", true), bars) ==
         kParticipationSummaryDoNotUse);
-  // Level 3: another route: OWNERS-CHANGED, its reason in the information cell.
+  // Level 3: another served set (digests; no record held): OWNERS-CHANGED, its reason in
+  // the information cell.
   const auto three = TableLevel(Rows(3, 4000, 0.01005, 0.009045, 1.0, "B"), &two);
   const auto &sa3 = RowOf(three, "SA", false);
   CHECK(sa3.resolution == "MARGINAL");
   CHECK(sa3.convergence == "MOVING: OWNERS-CHANGED");
   CHECK(ParticipationInformation(sa3) ==
-        "OWNERS-CHANGED: the identification changed between iterations 2 and 3");
+        "OWNERS-CHANGED: the served owners changed between iterations 2 and 3");
   // Level 2 with its walls not read: WALLS-NOT-READ, MARGINAL.
   const auto blind = TableLevel(Rows(2, 2000, 0.01005, 0.009045, std::nan(""), "A"), &one);
   CHECK(RowOf(blind, "SA", true).convergence == "MOVING: WALLS-NOT-READ");
@@ -510,6 +513,96 @@ TEST_CASE("IdentificationV2 resolution: THE DIGESTS: the served set's is free of
   CHECK(json.at("MaxWallsRatio").at("Value") == 0.95);
   CHECK(json.at("WallsQuantile").at("Value") == 0.90);
   CHECK(json.at("MinUnknownsRatio").at("Basis") == "rule");
+}
+
+namespace
+{
+
+// A level's route by hand: R = 2 (the hand-over's units, 1 um a unit), owner 7 handed (tier
+// 3), the station runs given.
+ServingRoute RouteOf(std::vector<std::array<double, 3>> runs)
+{
+  ServingRoute route;
+  route.root = std::make_unique<WiringRoot>();
+  route.root->R = 2.0, route.root->to_um = 1.0;
+  route.root->handed.owners.emplace_back();
+  route.root->handed.owners.back().owner = 7, route.root->handed.owners.back().tier = 3;
+  for (const auto &[stretch, lo, hi] : runs)
+  {
+    StationRun run;
+    run.stretch = static_cast<std::int32_t>(stretch), run.s_lo = lo, run.s_hi = hi;
+    route.handover.runs.push_back(run);
+  }
+  return route;
+}
+
+// The served solve of field 0: every run of the route served by its section home, and owner
+// 7 served by `by` with `word`.
+ServedSolve SolveOf(const ServingRoute &route, ServedBy by, const char *word)
+{
+  ServedSolve solve;
+  for (std::size_t k = 0; k <= route.handover.runs.size(); k++)
+  {
+    ServedRecord served;
+    const bool owner = k == route.handover.runs.size();
+    served.record.owner = owner ? 7 : -1, served.record.row = owner ? 17 : -1;
+    served.record.by = owner ? by : ServedBy::kSectionOwner;
+    served.record.word = owner ? word : "";
+    served.run = owner ? -1 : static_cast<std::int64_t>(k);
+    solve.records.push_back(served);
+  }
+  return solve;
+}
+
+}  // namespace
+
+TEST_CASE("IdentificationV2 resolution: THE SERVED SET'S HELD RECORD (ruling CN-R19): "
+          "another run partition with ends moved by 1e-13 reads the same; an interval "
+          "changed by 10 q and a 3D owner's word read CHANGED, with the lengths",
+          "[identificationv2][Serial]")
+{
+  const auto Record = [](const ServingRoute &route, ServedBy by = ServedBy::kStoredModel,
+                         const char *word = "")
+  { return ServedSetRecordOf(route, SolveOf(route, by, word), 0, MPI_COMM_SELF); };
+  // Level 1: stretch 1 served over [0, 10] in two runs, stretch 2 over [5, 8].
+  const auto a = Record(RouteOf({{1, 0.0, 4.0}, {1, 4.0, 10.0}, {2, 5.0, 8.0}}));
+  CHECK(a->Intervals() == 2);
+  REQUIRE(a->owners.size() == 1);
+  CHECK(std::get<2>(a->owners[0]) == 3);  // the tier of the handed owner
+  CHECK(a->q_s == 2.0 * kServedSetEndToleranceR);
+  // The same geometry in three runs, two ends moved by 1e-13: the same served set.
+  const auto b = Record(RouteOf(
+      {{1, 0.0, 3.0}, {1, 3.0, 10.0 + 1e-13}, {2, 5.0 - 1e-13, 6.0}, {2, 6.0, 8.0}}));
+  CHECK(a->digest != b->digest);  // the digest sees 1e-13; the condition does not
+  CHECK(CompareServedSets(*a, *b).same);
+  // Stretch 2's interval longer by 10 q: CHANGED, entered 10 q, left 0, of 13 + 10 q
+  // served.
+  const double q10 = 10.0 * a->q_s;
+  const auto c =
+      CompareServedSets(*a, *Record(RouteOf({{1, 0.0, 10.0}, {2, 5.0, 8.0 + q10}})));
+  CHECK_FALSE(c.same);
+  CHECK_FALSE(c.owners_changed);
+  CHECK(std::abs(c.entered_um - q10) < 1e-12);
+  CHECK(c.left_um == 0.0);
+  CHECK(std::abs(c.served_um - (13.0 + q10)) < 1e-12);
+  // Owner 7 served by its run-time DRIVE instead of its model: CHANGED (the owner records).
+  const auto d = CompareServedSets(*a, *Record(RouteOf({{1, 0.0, 10.0}, {2, 5.0, 8.0}}),
+                                               ServedBy::kSectionDrive, "DRIVE"));
+  CHECK_FALSE(d.same);
+  CHECK(d.owners_changed);
+  CHECK(d.entered_um == 0.0);
+  // Through the test: the same set reads on (SETTLED); a changed one names its lengths.
+  const ResolutionLevel one{1, 1000.0, {1.0, 1.0}, 3.0, a->digest, a};
+  auto reading = ReadResolution({2, 2000.0, {1.001, 1.001}, 2.0, b->digest, b}, {one},
+                                "Electrostatic", false);
+  CHECK(reading.settled);
+  const auto e = Record(RouteOf({{1, 0.0, 10.0}, {2, 5.0, 8.0 + q10}}));
+  reading = ReadResolution({2, 2000.0, {1.001, 1.001}, 2.0, e->digest, e}, {one},
+                           "Electrostatic", false);
+  CHECK(reading.convergence == "MOVING: OWNERS-CHANGED");
+  CHECK(reading.information.find("between iterations 1 and 2 (owner records the same; "
+                                 "section length entered 2e-05 um") != std::string::npos);
+  CHECK(reading.information.find("left 0 um (0 %) of 13 um served)") != std::string::npos);
 }
 
 }  // namespace palace

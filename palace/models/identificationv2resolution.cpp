@@ -5,14 +5,19 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
+#include <set>
+#include <stdexcept>
 #include <tuple>
 #include <fmt/format.h>
 #include "models/identificationv2handover.hpp"
 #include "models/identificationv2serving.hpp"
 #include "models/identificationv2servingsolve.hpp"
 #include "models/identificationv2sha256.hpp"
+#include "models/identificationv2wiring.hpp"
 #include "models/surfaceresponsecoverage.hpp"
 #include "models/surfaceresponseresolution.hpp"
+#include "utils/communication.hpp"
 
 namespace palace::identv2
 {
@@ -80,18 +85,33 @@ ResolutionReading ReadResolution(const ResolutionLevel &level,
   }
   else if (reading.anchor >= 0)
   {
-    // The anchor names the same owners only with both digests equal (addendum A4, B2).
+    // The anchor holds the same served set (ruling CN-R19): by the held records where both
+    // are held, else by the digests; the route's digest is no condition.
     const ResolutionLevel &anchor = history[reading.anchor];
-    const char *changed = anchor.route_digest != level.route_digest ? "the identification"
-                          : anchor.served_digest != level.served_digest
-                              ? "the served owners"
-                              : nullptr;
-    if (changed)
+    std::string changed;
+    if (anchor.served_set && level.served_set)
+    {
+      const ServedSetChange c = CompareServedSets(*anchor.served_set, *level.served_set);
+      const auto share = [&](double um) { return 100.0 * um / c.served_um; };
+      changed = c.same ? ""
+                       : fmt::format("the served set changed between iterations {:d} and "
+                                     "{:d} (owner records {}; section length entered "
+                                     "{:.6g} um ({:.3g} %), left {:.6g} um ({:.3g} %) of "
+                                     "{:.6g} um served)",
+                                     anchor.iteration, level.iteration,
+                                     c.owners_changed ? "changed" : "the same",
+                                     c.entered_um, share(c.entered_um), c.left_um,
+                                     share(c.left_um), c.served_um);
+    }
+    else if (anchor.served_digest != level.served_digest)
+    {
+      changed = fmt::format("the served owners changed between iterations {:d} and {:d}",
+                            anchor.iteration, level.iteration);
+    }
+    if (!changed.empty())
     {
       why = fmt::format("MOVING: {}", kResolutionOwnersChanged);
-      reading.information =
-          fmt::format("{}: {} changed between iterations {:d} and {:d}",
-                      kResolutionOwnersChanged, changed, anchor.iteration, level.iteration);
+      reading.information = fmt::format("{}: {}", kResolutionOwnersChanged, changed);
       reading.per_doubling.fill(std::numeric_limits<double>::quiet_NaN());
     }
   }
@@ -140,19 +160,14 @@ void ReadRowResolution(SurfaceParticipationRow &row, bool first_level)
   std::vector<ResolutionLevel> history;
   for (const auto &e : row.history)
   {
-    history.push_back({e.iteration,
-                       e.unknowns,
-                       {e.p, e.p_corrected_raw_total},
-                       e.m90,
-                       e.route_digest,
-                       e.served_digest});
+    history.push_back(
+        {e.iteration, e.unknowns, {e.p, e.p_corrected_raw_total}, e.m90, e.served_digest});
   }
   const ResolutionReading reading =
       ReadResolution({row.iteration,
                       static_cast<double>(row.unknowns),
                       {row.p_corrected, row.p_corrected_raw_total},
                       row.m90,
-                      row.route_digest,
                       row.served_digest},
                      history, row.problem, first_level);
   row.per_doubling = reading.PrintedPerDoubling();
@@ -191,6 +206,184 @@ std::string ServedSetDigest(const ServedSolve &solve, std::int32_t field)
     bytes += fmt::format("{:d} {:d} {:d} {:d} {}\n", owner, row, run, by, word);
   }
   return StationSha256Hex(bytes);
+}
+
+std::size_t ServedSetRecord::Intervals() const
+{
+  std::size_t n = 0;
+  for (const auto &[key, union_] : sections)
+  {
+    n += union_.size();
+  }
+  return n;
+}
+
+std::size_t ServedSetRecord::Bytes() const
+{
+  std::size_t n = sizeof(*this) + digest.capacity();
+  for (const auto &o : owners)
+  {
+    n += sizeof(o) + std::get<4>(o).capacity();
+  }
+  for (const auto &[key, union_] : sections)
+  {
+    n += sizeof(key) + std::get<2>(key).capacity() + 64 +  // a map node's links
+         union_.capacity() * sizeof(union_[0]);
+  }
+  return n;
+}
+
+namespace
+{
+
+using Union = std::vector<std::array<double, 2>>;
+
+double LengthOf(const Union &u)
+{
+  double n = 0.0;
+  for (const auto &[lo, hi] : u)
+  {
+    n += hi - lo;
+  }
+  return n;
+}
+
+// The length of the intersection of two ascending disjoint unions.
+double CommonLength(const Union &a, const Union &b)
+{
+  double n = 0.0;
+  for (std::size_t i = 0, j = 0; i < a.size() && j < b.size();)
+  {
+    n += std::max(0.0, std::min(a[i][1], b[j][1]) - std::max(a[i][0], b[j][0]));
+    (a[i][1] < b[j][1]) ? i++ : j++;
+  }
+  return n;
+}
+
+}  // namespace
+
+ServedSetChange CompareServedSets(const ServedSetRecord &anchor,
+                                  const ServedSetRecord &level)
+{
+  ServedSetChange c;
+  c.owners_changed = anchor.owners != level.owners;
+  const double q = std::max(anchor.q_s, level.q_s);
+  std::set<ServedSetRecord::SectionKey> keys;
+  for (const auto *r : {&anchor, &level})
+  {
+    for (const auto &[key, u] : r->sections)
+    {
+      keys.insert(key);
+    }
+  }
+  const Union none;
+  for (const auto &key : keys)
+  {
+    const auto ia = anchor.sections.find(key), ib = level.sections.find(key);
+    const Union &a = (ia == anchor.sections.end()) ? none : ia->second;
+    const Union &b = (ib == level.sections.end()) ? none : ib->second;
+    const bool same =
+        a.size() == b.size() &&
+        std::equal(a.begin(), a.end(), b.begin(), [q](const auto &x, const auto &y)
+                   { return std::abs(x[0] - y[0]) <= q && std::abs(x[1] - y[1]) <= q; });
+    c.served_um += LengthOf(b) * level.to_um;
+    if (!same)
+    {
+      const double common = CommonLength(a, b);
+      c.entered_um += (LengthOf(b) - common) * level.to_um;
+      c.left_um += (LengthOf(a) - common) * anchor.to_um;
+      c.same = false;
+    }
+  }
+  c.same = c.same && !c.owners_changed;
+  return c;
+}
+
+namespace
+{
+
+// The union of intervals (any order): ascending, disjoint, two touching within q joined.
+void MergeUnion(Union &u, double q)
+{
+  std::sort(u.begin(), u.end());
+  Union out;
+  for (const auto &x : u)
+  {
+    if (!out.empty() && x[0] <= out.back()[1] + q)
+    {
+      out.back()[1] = std::max(out.back()[1], x[1]);
+      continue;
+    }
+    out.push_back(x);
+  }
+  u = std::move(out);
+}
+
+std::string RecordDigest(const ServedSetRecord &r)
+{
+  std::string bytes;
+  for (const auto &[owner, row, tier, by, word] : r.owners)
+  {
+    bytes += fmt::format("O {:d} {:d} {:d} {:d} {}\n", owner, row, tier, by, word);
+  }
+  for (const auto &[key, u] : r.sections)
+  {
+    const auto &[stretch, by, word] = key;
+    for (const auto &[lo, hi] : u)
+    {
+      bytes += fmt::format("S {:d} {:d} {} {:.17g} {:.17g}\n", stretch, by, word, lo, hi);
+    }
+  }
+  return StationSha256Hex(bytes);
+}
+
+}  // namespace
+
+std::shared_ptr<const ServedSetRecord> ServedSetRecordOf(const ServingRoute &route,
+                                                         const ServedSolve &solve,
+                                                         std::int32_t field, MPI_Comm comm)
+{
+  if (!route.root)
+  {
+    throw std::logic_error("identification v2 resolution: the served set's record reads "
+                           "the route's root (its R, its handed owners' tiers)");
+  }
+  auto r = std::make_shared<ServedSetRecord>();
+  r->q_s = kServedSetEndToleranceR * route.root->R, r->to_um = route.root->to_um;
+  std::map<std::int64_t, int> tier;
+  for (const auto &o : route.root->handed.owners)
+  {
+    tier[o.owner] = o.tier;
+  }
+  for (const auto &served : solve.records)
+  {
+    const OwnerRecord &o = served.record;
+    if (o.field.field != field)
+    {
+      continue;
+    }
+    const int by = static_cast<int>(o.by);
+    if (served.run < 0)
+    {
+      const auto t = tier.find(o.owner);
+      r->owners.emplace_back(o.owner, o.row, t == tier.end() ? 0 : t->second, by, o.word);
+      continue;
+    }
+    const StationRun &run = route.handover.runs.at(static_cast<std::size_t>(served.run));
+    r->sections[{run.stretch, by, o.word}].push_back({run.s_lo, run.s_hi});
+  }
+  std::sort(r->owners.begin(), r->owners.end());
+  for (auto &[key, u] : r->sections)
+  {
+    MergeUnion(u, r->q_s);
+  }
+  r->digest = RecordDigest(*r);
+  Mpi::Print(
+      comm,
+      "Identification v2 resolution, the served set's held record of part {:d}: {:d} "
+      "owner records, {:d} section intervals, {:d} B\n",
+      field, r->owners.size(), r->Intervals(), r->Bytes());
+  return r;
 }
 
 nlohmann::json ResolutionMetadata(const std::string &route_digest)
