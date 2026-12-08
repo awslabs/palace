@@ -797,6 +797,14 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     the route's digest is `palace.json`'s record only, no condition. `palace.json` gains
     `SurfaceResponse.V2Serving.Resolution` (the constants, their bases, the tag, the route
     digest). Switch-off outputs unchanged.
+  - IDENTIFICATION v2, THE RESOLUTION WORD OF EIGENMODE AND DRIVEN RUNS (lane idv2-census,
+    step two; in progress; rulings CN-R31, CN-R32): A CHANGE OF THE MAXWELL OUTPUTS: since
+    the join of the Maxwell serving, an eigenmode or driven run of the new route on one mesh
+    reads its rows `MARGINAL` with the sentence `resolution not evaluated: one mesh; run
+    adaptive rounds`, summary `CHECK` (they read `NOT-EVALUATED`, `DO-NOT-USE`): decision
+    2580's rule for every run of the new route on one mesh. A row of the new route whose
+    served set was not read at its level or at its anchor (an empty digest) reads `MOVING:
+    SERVED-SET-NOT-READ` and never settles. Switch-off outputs unchanged.
   - IDENTIFICATION v2, PACKAGE P7, THE WIRING (lane idv2-wire, in progress; rulings WR-R1,
     WR-R2): with the switch on and a Version-4 library the seam now HOLDS what it hands on:
     the hand-over and its owners' rows on every rank, the index's build names, and on the

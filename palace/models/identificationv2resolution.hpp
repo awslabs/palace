@@ -57,10 +57,13 @@ inline constexpr const char *kResolutionOneMeshSentence =
 inline constexpr const char *kResolutionBoxWallsNote =
     "walls h/R m90: the Type's over the whole device (not the box's own)";
 // The convergence reasons this test adds to the table's (after "MOVING: "): the anchor
-// holds another served set (OWNERS-CHANGED: ServedSetRecord), or a level's walls were not
-// read (WALLS-NOT-READ: such a value never settles; ruling CN-R8 Q3).
+// holds another served set (OWNERS-CHANGED: ServedSetRecord), a level's walls were not
+// read (WALLS-NOT-READ: such a value never settles; ruling CN-R8 Q3), or the served set of
+// the level or of its anchor was not read (SERVED-SET-NOT-READ: an empty digest is never
+// the same set; ruling CN-R32).
 inline constexpr const char *kResolutionOwnersChanged = "OWNERS-CHANGED";
 inline constexpr const char *kResolutionWallsNotRead = "WALLS-NOT-READ";
+inline constexpr const char *kResolutionServedSetNotRead = "SERVED-SET-NOT-READ";
 
 // q, a RULE of the held record (ruling CN-R19): two interval ends of a served set are the
 // same when they differ by at most q R: far above the round-off of a refined chain's

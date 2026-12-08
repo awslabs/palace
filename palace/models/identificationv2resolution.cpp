@@ -95,7 +95,17 @@ ResolutionReading ReadResolution(const ResolutionLevel &level,
     const ResolutionLevel &anchor = history[reading.anchor];
     std::string changed;
     bool held = false;  // changed and within the held share (ruling CN-R27)
-    if (anchor.served_set && level.served_set)
+    if (anchor.served_digest.empty() || level.served_digest.empty())
+    {
+      // A served set not read (an empty digest) is never the same set: two empty digests
+      // would compare equal (ruling CN-R32); no number is compared.
+      why = fmt::format("MOVING: {}", kResolutionServedSetNotRead);
+      reading.information = fmt::format(
+          "{}: no served-set record at iteration {:d}", kResolutionServedSetNotRead,
+          level.served_digest.empty() ? level.iteration : anchor.iteration);
+      reading.per_doubling.fill(std::numeric_limits<double>::quiet_NaN());
+    }
+    else if (anchor.served_set && level.served_set)
     {
       const ServedSetChange c = CompareServedSets(*anchor.served_set, *level.served_set);
       const auto share = [&](double um) { return 100.0 * um / c.served_um; };
