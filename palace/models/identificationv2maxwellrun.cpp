@@ -20,9 +20,11 @@
 #include "models/identificationv2field.hpp"
 #include "models/identificationv2library.hpp"
 #include "models/identificationv2ownercellsmesh.hpp"
+#include "models/identificationv2resolution.hpp"
 #include "models/identificationv2servingtotals.hpp"
 #include "models/identificationv2walk.hpp"
 #include "models/identificationv2walkmeshtables.hpp"
+#include "models/identificationv2wallscensus.hpp"
 #include "models/identificationv2wiring.hpp"
 #include "models/materialoperator.hpp"
 #include "models/surfacepostoperator.hpp"
@@ -340,10 +342,13 @@ MaxwellServing ServeMaxwellRun(
                                 request.coverage.max_uncovered_share};
   const std::string words =
       "Identification v2: p corrected is over the energy-consistent total E_cons and the "
-      "column 'p corrected over the raw total' over E_raw; every row of the new route "
-      "reads DO-NOT-USE until its resolution census exists; the surface participations "
+      "column 'p corrected over the raw total' over E_raw; a row reads RESOLVED-INTERIM "
+      "(CHECK) only when settled under adaptive rounds (the settled test, interim; its "
+      "constants measured on electrostatic runs); the surface participations "
       "alone are corrected: the frequencies, the quality factors of the ports and the "
       "ports' energy participations are the thin run's";
+  const std::string route_digest = RouteDigest(route);  // the settled test's (idv2-census)
+  out.metadata["Resolution"] = ResolutionMetadata(route_digest);
   for (std::size_t F = 0; F < raw.size(); F++)
   {
     const ServedPartResult &part = out.solve.solve.parts.at(F);
@@ -413,11 +418,17 @@ MaxwellServing ServeMaxwellRun(
         F, 100.0 * kContactRunBar, scale.contact_runs, scale.contact_3d, conductors,
         share(0), share(1), share(2), scale.sliver_runs, scale.sliver_3d,
         scale.largest_passing, scale.smallest_refused);
+    const auto served_set =
+        ServedSetRecordOf(route, out.solve.solve, static_cast<std::int32_t>(F), comm);
+    const auto m90 = WallsM90(out.solve.solve.records, out.solve.solve.walls,
+                              static_cast<std::int32_t>(F));
     for (auto &row : V2ParticipationRows(raw[F].energies, types, regions,
                                          inputs.run.entries, part, bars))
     {
       row.frequency = raw[F].frequency;
       row.excitation = raw[F].excitation;
+      SetRowResolutionRecords({&row, 1}, route_digest, served_set, m90, inputs.run.entries,
+                              raw[F].ports);  // the settled test's (idv2-census)
       out.rows.push_back(std::move(row));
     }
     out.metadata["Fields"].push_back(FieldMetadata(raw[F], part,
@@ -505,6 +516,10 @@ void AddMaxwellBatch(MaxwellRunRecord &record, const MaxwellServing &served,
   }
   auto &m = record.metadata;
   m["Words"] = served.metadata.at("Words");
+  if (served.metadata.contains("Resolution"))  // the settled test's (idv2-census)
+  {
+    m["Resolution"] = served.metadata.at("Resolution");
+  }
   m["MaLibraryConvergenceBar"] = served.metadata.at("MaLibraryConvergenceBar");
   m["Records"] = m.value("Records", std::size_t(0)) + served.solve.solve.records.size();
   // The feet are the walls' (geometry alone): every batch reads the same counts.
