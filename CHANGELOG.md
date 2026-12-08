@@ -953,6 +953,17 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     every case's expected frame was written by the same rule. A served section station
     whose frame would place its substrate off the member's side stops the serving
     (SECTION-FRAME). Switch-off outputs unchanged.
+  - IDENTIFICATION v2, THE SECTION LOOKUP SPREAD OVER THE RANKS (lane idv2-wire, ruling
+    WR-R25 (A)): the stations' answers (`FindStation`) were made on the root alone, every
+    station against every stored section of its bucket: a chip's 2.3 M stations against
+    14,392 sections did not end within 90 minutes. `SpreadStationAnswers` broadcasts the
+    lookup's section entries once from the root (each one's problem and the rows
+    `FindStation` reads), answers the stations in contiguous blocks in their order, one a
+    rank, and gathers the answers on the root, where the runs, the 3D lookup and the
+    hand-over are formed as before: the hand-over is the same to the byte at any process
+    count; a rank's failure is a named stop told on every rank. The wiring prints a line of
+    stage times (the store read; the section lookup with its stations, representatives,
+    buckets and pairs tested; the 3D lookup and the runs). Switch-off outputs unchanged.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the

@@ -179,13 +179,20 @@ struct LookupOptions
 // once by `contacts` and kept (a std::runtime_error of `contacts` is the candidate's
 // archive refusal ZIP: the next candidate in rank, P6-R24). Throws LookupInputError naming
 // an owner's problem that fails its own checks (CheckProblem3D, CheckSectionProblem).
+// FindStation adds to `pairs_tested` (when given) the representatives it tested by
+// Within2D. SectionEntries: the entries the section buckets hold, ascending (what a rank
+// answering stations needs of the library: WR-R25 (A)).
 class LibraryLookup
 {
 public:
   LibraryLookup(const Library &library, LookupOptions options, ContactsFunction contacts);
   LookupAnswer Find3D(const LookupOwner3D &owner, const PlaneMetalFunction &metal);
-  LookupAnswer FindStation(const LookupStation &station) const;
+  LookupAnswer FindStation(const LookupStation &station,
+                           std::int64_t *pairs_tested = nullptr) const;
   const Library &library() const { return library_; }
+  const LookupOptions &options() const { return options_; }
+  std::vector<std::size_t> SectionEntries() const;
+  std::size_t SectionBuckets() const { return buckets2d_.size(); }
 
 private:
   struct Reading3DRow

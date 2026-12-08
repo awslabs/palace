@@ -459,6 +459,17 @@ LibraryLookup::LibraryLookup(const Library &library, LookupOptions options,
   }
 }
 
+std::vector<std::size_t> LibraryLookup::SectionEntries() const
+{
+  std::vector<std::size_t> out;
+  for (const auto &[key, entries] : buckets2d_)
+  {
+    out.insert(out.end(), entries.begin(), entries.end());
+  }
+  std::sort(out.begin(), out.end());
+  return out;
+}
+
 std::int64_t LibraryLookup::FindBoxEntry(const std::string &parent,
                                          const nlohmann::json &problem,
                                          const nlohmann::json &declared) const
@@ -742,7 +753,8 @@ LookupAnswer LibraryLookup::Find3D(const LookupOwner3D &owner,
   return answer;
 }
 
-LookupAnswer LibraryLookup::FindStation(const LookupStation &station) const
+LookupAnswer LibraryLookup::FindStation(const LookupStation &station,
+                                        std::int64_t *pairs_tested) const
 {
   LookupAnswer answer;
   if (station.substrate_side != 1 && station.substrate_side != -1)
@@ -758,6 +770,10 @@ LookupAnswer LibraryLookup::FindStation(const LookupStation &station) const
   }
   std::vector<std::size_t> within;
   const auto bucket = buckets2d_.find(BucketKey2D(station.problem));
+  if (pairs_tested && bucket != buckets2d_.end())
+  {
+    *pairs_tested += static_cast<std::int64_t>(bucket->second.size());
+  }
   for (std::size_t k = 0; bucket != buckets2d_.end() && k < bucket->second.size(); k++)
   {
     const auto i = bucket->second[k];
