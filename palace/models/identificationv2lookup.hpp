@@ -195,6 +195,9 @@ public:
   const Library &library() const { return library_; }
   const LookupOptions &options() const { return options_; }
   std::vector<std::size_t> SectionEntries() const;
+  // The 3D entries M offers (in buckets3d_), ascending: those whose contacts Find3D can
+  // read (ruling WR-R41 (3): the wiring reads them over the ranks).
+  std::vector<std::size_t> Entries3D() const;
   std::size_t SectionBuckets() const { return buckets2d_.size(); }
   std::vector<std::size_t> SectionCandidates(const SectionProblem &station) const;
 

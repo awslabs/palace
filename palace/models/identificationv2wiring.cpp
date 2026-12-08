@@ -22,6 +22,7 @@
 #include "models/identificationv2mesh.hpp"
 #include "models/identificationv2preflight.hpp"
 #include "models/identificationv2sections.hpp"
+#include "models/identificationv2serving.hpp"
 #include "models/identificationv2split.hpp"
 #include "models/identificationv2splitstage.hpp"
 #include "models/identificationv2stationsmp.hpp"
@@ -755,6 +756,128 @@ Version4LoadCheck ReadVersion4LoadCheckOnEveryRank(
 namespace
 {
 
+// A string's size and bytes appended (SpreadSheetContacts' messages).
+void AppendSized(std::string &out, std::string_view s)
+{
+  const auto n = static_cast<std::int64_t>(s.size());
+  out.append(reinterpret_cast<const char *>(&n), sizeof(n)), out.append(s);
+}
+
+// The sized string at `at` (false: not this message's form).
+bool TakeSized(const std::string &bytes, std::size_t &at, std::string &s)
+{
+  std::int64_t n = 0;
+  if (at + sizeof(n) > bytes.size())
+  {
+    return false;
+  }
+  std::memcpy(&n, bytes.data() + at, sizeof(n));
+  at += sizeof(n);
+  if (n < 0 || n > static_cast<std::int64_t>(bytes.size() - at))
+  {
+    return false;
+  }
+  s = bytes.substr(at, static_cast<std::size_t>(n)), at += static_cast<std::size_t>(n);
+  return true;
+}
+
+// A message of any size, point to point, chunked at INT_MAX.
+void SendBytes(MPI_Comm comm, int to, int tag, const std::string &out)
+{
+  const auto n = static_cast<std::int64_t>(out.size());
+  MPI_Send(&n, 1, MPI_INT64_T, to, tag, comm);
+  for (std::int64_t at = 0; at < n; at += INT_MAX)
+  {
+    const auto k = static_cast<int>(std::min<std::int64_t>(INT_MAX, n - at));
+    MPI_Send(out.data() + at, k, MPI_CHAR, to, tag, comm);
+  }
+}
+
+std::string RecvBytes(MPI_Comm comm, int from, int tag)
+{
+  std::int64_t n = 0;
+  MPI_Recv(&n, 1, MPI_INT64_T, from, tag, comm, MPI_STATUS_IGNORE);
+  std::string bytes(static_cast<std::size_t>(n), '\0');
+  for (std::int64_t at = 0; at < n; at += INT_MAX)
+  {
+    const auto k = static_cast<int>(std::min<std::int64_t>(INT_MAX, n - at));
+    MPI_Recv(bytes.data() + at, k, MPI_CHAR, from, tag, comm, MPI_STATUS_IGNORE);
+  }
+  return bytes;
+}
+
+// One build's contacts as ReadSheetContacts reads an unrefused build, appended: a flag
+// (0: the read threw: left to the root; 1: read; 3: read and refused), the refusal's words,
+// the rows' count and each row's vertex, x and group.
+void AppendContacts(std::string &out, const std::filesystem::path &store,
+                    const std::string &name, const std::string &json_bytes)
+{
+  SheetContacts c;
+  try
+  {
+    StoredBuild build;
+    build.row.name = name, build.entry = nlohmann::json::parse(json_bytes);
+    c = ReadSheetContacts(store, build);
+  }
+  catch (...)
+  {
+    out.push_back('\0');
+    return;
+  }
+  out.push_back(c.refusal ? '\3' : '\1');
+  if (c.refusal)
+  {
+    AppendSized(out, c.refusal->check), AppendSized(out, c.refusal->what);
+  }
+  const auto n = static_cast<std::int64_t>(c.rows.size());
+  out.append(reinterpret_cast<const char *>(&n), sizeof(n));
+  for (const auto &row : c.rows)
+  {
+    out.append(reinterpret_cast<const char *>(&row.vertex), sizeof(row.vertex));
+    out.append(reinterpret_cast<const char *>(row.x.data()), sizeof(row.x));
+    out.append(reinterpret_cast<const char *>(&row.group), sizeof(row.group));
+  }
+}
+
+// The contacts AppendContacts appended at `at`, into `c` (none: the read threw); false: not
+// its form (the rest of the block is left to the root).
+bool TakeContacts(const std::string &bytes, std::size_t &at,
+                  std::optional<SheetContacts> &c)
+{
+  c.reset();
+  const char flag = at < bytes.size() ? bytes[at++] : '\xff';
+  if (flag == '\0' || (flag != '\1' && flag != '\3'))
+  {
+    return flag == '\0';
+  }
+  auto &s = c.emplace();
+  if (flag == '\3' && !(TakeSized(bytes, at, s.refusal.emplace().check) &&
+                        TakeSized(bytes, at, s.refusal->what)))
+  {
+    return false;
+  }
+  std::int64_t n = 0;
+  constexpr std::size_t row = 2 * sizeof(std::int32_t) + 3 * sizeof(double);
+  if (at + sizeof(n) > bytes.size())
+  {
+    return false;
+  }
+  std::memcpy(&n, bytes.data() + at, sizeof(n));
+  at += sizeof(n);
+  if (n < 0 || static_cast<std::uint64_t>(n) > (bytes.size() - at) / row)
+  {
+    return false;
+  }
+  s.rows.resize(static_cast<std::size_t>(n));
+  for (auto &r : s.rows)
+  {
+    std::memcpy(&r.vertex, bytes.data() + at, sizeof(r.vertex)), at += sizeof(r.vertex);
+    std::memcpy(r.x.data(), bytes.data() + at, sizeof(r.x)), at += sizeof(r.x);
+    std::memcpy(&r.group, bytes.data() + at, sizeof(r.group)), at += sizeof(r.group);
+  }
+  return true;
+}
+
 }  // namespace
 
 // The read is the file system's latency per file (lane idv2-wire, REPORT step 315).
@@ -843,6 +966,86 @@ std::map<std::string, EntryFiles> SpreadEntryFiles(MPI_Comm comm,
   return files;
 }
 
+std::map<std::string, SheetContacts>
+SpreadSheetContacts(MPI_Comm comm, const std::filesystem::path &store,
+                    const std::vector<std::pair<std::string, std::string>> &root,
+                    int &blocks)
+{
+  constexpr int kTag = 7927;  // the contacts' point-to-point messages (and kTag + 1)
+  const int P = Mpi::Size(comm), me = Mpi::Rank(comm);
+  const auto lo = [&](int r)
+  { return static_cast<std::size_t>(static_cast<std::int64_t>(root.size()) * r / P); };
+  for (int r = 1; me == 0 && r < P; r++)
+  {
+    std::string block;  // block r's names and entry.json's bytes (empty: left to the root)
+    try
+    {
+      for (auto k = lo(r); k < lo(r + 1); k++)
+      {
+        AppendSized(block, root[k].first), AppendSized(block, root[k].second);
+      }
+    }
+    catch (...)
+    {
+      block.clear();
+    }
+    SendBytes(comm, r, kTag, block);
+  }
+  std::string out;  // this rank's contacts, in its block's order
+  const std::string in = me == 0 ? std::string() : RecvBytes(comm, 0, kTag);
+  try
+  {
+    if (me == 0)
+    {
+      for (auto k = lo(0); k < lo(1); k++)
+      {
+        AppendContacts(out, store, root[k].first, root[k].second);
+      }
+    }
+    std::string name, bytes;
+    for (std::size_t at = 0; at < in.size();)
+    {
+      if (!TakeSized(in, at, name) || !TakeSized(in, at, bytes))
+      {
+        throw std::runtime_error("the contacts' block: not its form");
+      }
+      AppendContacts(out, store, name, bytes);
+    }
+  }
+  catch (...)
+  {
+    out.assign(1, '\xff');  // this block left to the root
+  }
+  std::map<std::string, SheetContacts> contacts;
+  if (me != 0)
+  {
+    SendBytes(comm, 0, kTag + 1, out);
+    return contacts;
+  }
+  const auto unpack = [&](const std::string &bytes, int r)
+  {
+    std::size_t at = 0;
+    std::optional<SheetContacts> c;
+    for (auto k = lo(r); k < lo(r + 1); k++)
+    {
+      if (!TakeContacts(bytes, at, c))
+      {
+        return;  // not this block's form: the rest left to the root
+      }
+      if (c)
+      {
+        contacts.emplace(root[k].first, std::move(*c));
+      }
+    }
+    blocks++;
+  };
+  unpack(out, 0);
+  for (int r = 1; r < P; r++)
+  {
+    unpack(RecvBytes(comm, r, kTag + 1), r);
+  }
+  return contacts;
+}
 namespace
 {
 
@@ -924,6 +1127,42 @@ WiredLookup WireLookup(MPI_Comm comm, const ResponseCorrection &request,
   int blocks = 0;
   const auto entry_files = SpreadEntryFiles(comm, v4.store, rows, blocks);
   const auto files_read = std::chrono::steady_clock::now();
+  // The candidates' contacts (WR-R41 (3)): those read over the ranks, each taken once; the
+  // others read on the root, counted with their archives' bytes and seconds.
+  std::map<std::string, SheetContacts> spread_contacts;
+  std::int64_t root_reads = 0;
+  std::uintmax_t root_read_bytes = 0;
+  double root_read_seconds = 0.0;
+  const ContactsFunction contacts = [&](const LibraryEntry &e) -> SheetContacts
+  {
+    if (const auto c = spread_contacts.find(e.build.row.name); c != spread_contacts.end())
+    {
+      SheetContacts taken = std::move(c->second);
+      spread_contacts.erase(c);
+      return taken;
+    }
+    const auto t0 = std::chrono::steady_clock::now();
+    std::error_code ec;
+    const auto archive = v4.store / e.build.row.name / "entry.npz";
+    const auto size = e.build.refusal ? 0 : std::filesystem::file_size(archive, ec);
+    root_reads++, root_read_bytes += ec ? 0 : size;
+    const auto lap = [&]()
+    {
+      root_read_seconds +=
+          std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    };
+    try
+    {
+      auto c = ReadCandidateContacts(v4.store, e);
+      lap();
+      return c;
+    }
+    catch (...)
+    {
+      lap();
+      throw;
+    }
+  };
   try
   {
     if (on_root)
@@ -933,8 +1172,7 @@ WiredLookup WireLookup(MPI_Comm comm, const ResponseCorrection &request,
       {
         names.push_back(entry.build.row.name);
       }
-      lookup.emplace(*library, LookupOptions{v4.run, {}}, [&](const LibraryEntry &e)
-                     { return ReadCandidateContacts(v4.store, e); });
+      lookup.emplace(*library, LookupOptions{v4.run, {}}, contacts);
     }
   }
   catch (...)
@@ -976,6 +1214,30 @@ WiredLookup WireLookup(MPI_Comm comm, const ResponseCorrection &request,
                since(spread), slowest, answers.pairs_tested,
                static_cast<double>(answers.pairs_tested) / n);
   }
+  // The candidates' contacts over the ranks (WR-R41 (3)): the 3D entries M offers whose
+  // builds are not refused, each with entry.json's bytes as the store read gave them.
+  std::vector<std::pair<std::string, std::string>> offered;
+  for (const std::size_t i :
+       (on_root && read == 1) ? lookup->Entries3D() : std::vector<std::size_t>())
+  {
+    const auto &build = library->entries[i].build;
+    const auto f = entry_files.find(build.row.name);
+    if (!build.refusal && f != entry_files.end() && f->second.json)
+    {
+      offered.emplace_back(build.row.name, *f->second.json);
+    }
+  }
+  const auto contacts_started = std::chrono::steady_clock::now();
+  int contact_blocks = 0;
+  if (read == 1)
+  {
+    spread_contacts = SpreadSheetContacts(comm, v4.store, offered, contact_blocks);
+  }
+  const double contacts_seconds = since(contacts_started);
+  const std::size_t contacts_spread = spread_contacts.size(),
+                    contacts_offered = offered.size();
+  offered.clear();
+  double find3d_seconds = 0.0;
   out.handover = BroadcastHandOver(
       comm,
       [&]() -> HandOver
@@ -993,15 +1255,22 @@ WiredLookup WireLookup(MPI_Comm comm, const ResponseCorrection &request,
             root ? std::span<const owners::KeptChain>(root->chains)
                  : std::span<const owners::KeptChain>();
         auto h = LookupRun(*lookup, v4.run, handed.owners, handed.spans, metal,
-                           stations.stations, chains, std::move(answers));
+                           stations.stations, chains, std::move(answers), &find3d_seconds);
         seconds_3d = since(run);
         return h;
       },
       ReadHandOverPolicy(request, request.preflight_only));
+  const std::string memory = ServingMemoryWords(comm);  // collective (WR-R41 (4))
   Mpi::Print(comm,
              "Identification v2 wiring, stage times: the 3D lookup of {:d} owners and the "
-             "runs {:.2f} s (on the root)\n",
-             handed.owners.size(), seconds_3d);
+             "runs {:.2f} s (on the root; the contacts of {:d} of {:d} offered 3D entries "
+             "read over the ranks in {:.2f} s, {:d} of {:d} blocks received; the owners' "
+             "Find3D {:.2f} s, the contacts read on the root among them {:.2f} s: {:d} "
+             "reads, {:d} bytes of archives; {:d} WEDGE nodes); {}\n",
+             handed.owners.size(), seconds_3d, contacts_spread, contacts_offered,
+             contacts_seconds, contact_blocks, Mpi::Size(comm), find3d_seconds,
+             root_read_seconds, root_reads, root_read_bytes, out.handover.wedge.size(),
+             memory);
   const HandOver &h = out.handover;
   out.owner_row = BroadcastOwnerRows(comm, handed.owner_row);
   if (out.owner_row.size() != h.owners.size())

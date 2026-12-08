@@ -549,14 +549,26 @@ std::string TimedServingPlanLine(const ServingRoute &route)
                      seconds.count(), double(memory_reporting::GetPeakMemory()) / 1e9);
 }
 
+std::string ServingMemoryWords(MPI_Comm comm)
+{
+  const auto current = memory_reporting::GetCurrentMemoryStats(comm);
+  const auto peak = memory_reporting::GetPeakMemoryStats(comm);
+  return fmt::format("over the ranks: current {:.3f} GB at most, {:.3f} GB in all; high "
+                     "water {:.3f} GB at most, {:.3f} GB in all",
+                     double(current.max) / 1e9, double(current.sum) / 1e9,
+                     double(peak.max) / 1e9, double(peak.sum) / 1e9);
+}
+
 void PrintServingStage(MPI_Comm comm, std::string_view what,
                        std::chrono::steady_clock::time_point started)
 {
   const std::chrono::duration<double> seconds = std::chrono::steady_clock::now() - started;
+  const std::string memory = ServingMemoryWords(comm);
   Mpi::Print(comm,
              "Identification v2 serving, stage times: {} {:.2f} s; the root's high water "
-             "{:.3f} GB\n",
-             what, seconds.count(), double(memory_reporting::GetPeakMemory()) / 1e9);
+             "{:.3f} GB; {}\n",
+             what, seconds.count(), double(memory_reporting::GetPeakMemory()) / 1e9,
+             memory);
 }
 
 }  // namespace palace::identv2

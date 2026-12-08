@@ -11,6 +11,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <limits>
@@ -537,4 +538,112 @@ TEST_CASE(
     CHECK(a.refused == b.refused);
     CHECK(a.raised == b.raised);
   }
+}
+
+TEST_CASE(
+    "IdentificationV2 wiring the candidates' contacts over the ranks equal the root's own "
+    "read (ruling WR-R41 (3))",
+    "[identificationv2][Serial][Parallel]")
+{
+  // SpreadSheetContacts at every rank count against ReadCandidateContacts on the root, on
+  // the four stores of the tree with 3D archives: every unrefused build with entry.json's
+  // bytes as ReadEntryFiles reads them (the 3D ones: their rows bit for bit; the sections:
+  // read and refused, FIELD-TYPE, with the root's words); a 3D build's bytes under a name
+  // no store holds: read and refused as the root's own read; a build given bytes that
+  // are not JSON: left to the root (not in the map); a store with no 3D build's bytes: the
+  // spread's size alone. Every block kept. Then the lookup's offered 3D entries
+  // (Entries3D): ascending, each one's problem read, ranked.
+  MPI_Comm comm = Mpi::World();
+  const fs::path data = fs::path(PALACE_TEST_DATA_DIR) / "identificationv2";
+  StoreReadOptions options;
+  options.json_only = true;
+  std::size_t rows_compared = 0;
+  for (const fs::path &store : {data / "p6" / "store-built", data / "p6v2" / "store-v2",
+                                data / "p7" / "store-product", data / "p7" / "store"})
+  {
+    CAPTURE(store.string());
+    std::optional<Library> library;
+    std::vector<std::pair<std::string, std::string>> offered;
+    std::string bytes_3d;
+    if (Mpi::Root(comm))
+    {
+      library.emplace(ReadLibrary(store, options));
+      for (const auto &entry : library->entries)
+      {
+        const auto json = ReadEntryFiles(store, entry.build.row.name).json;
+        bytes_3d = (json && entry.build.row.family == "3D") ? *json : bytes_3d;
+        if (!entry.build.refusal && json)
+        {
+          offered.emplace_back(entry.build.row.name, *json);
+        }
+      }
+      if (!bytes_3d.empty())  // a store whose index is refused reads no build
+      {
+        offered.emplace_back("3d/no-such-build", bytes_3d);
+        offered.emplace_back(offered.front().first + "-not-json", "{not json");
+      }
+    }
+    int blocks = 0;
+    const auto spread = SpreadSheetContacts(comm, store, offered, blocks);
+    if (!Mpi::Root(comm))
+    {
+      CHECK(spread.empty());
+      continue;
+    }
+    CHECK(blocks == Mpi::Size(comm));
+    CAPTURE(offered.size());
+    if (bytes_3d.empty())
+    {
+      CHECK(spread.size() == offered.size());
+      continue;
+    }
+    CHECK(!spread.count(offered.front().first + "-not-json"));
+    CHECK(spread.size() == offered.size() - 1);
+    for (const auto &entry : library->entries)
+    {
+      CAPTURE(entry.build.row.name);
+      const auto at = spread.find(entry.build.row.name);
+      if (at == spread.end())
+      {
+        CHECK(entry.build.refusal.has_value());
+        continue;
+      }
+      const SheetContacts own = ReadCandidateContacts(store, entry);
+      const SheetContacts &got = at->second;
+      REQUIRE(own.refusal.has_value() == got.refusal.has_value());
+      if (own.refusal)
+      {
+        CHECK(own.refusal->check == got.refusal->check);
+        CHECK(own.refusal->what == got.refusal->what);
+      }
+      CHECK((entry.build.row.family == "3D" ||
+             (own.refusal && own.refusal->check == "FIELD-TYPE")));
+      REQUIRE(own.rows.size() == got.rows.size());
+      for (std::size_t k = 0; k < own.rows.size(); k++, rows_compared++)
+      {
+        CHECK(own.rows[k].vertex == got.rows[k].vertex);
+        CHECK(own.rows[k].group == got.rows[k].group);
+        CHECK(std::memcmp(own.rows[k].x.data(), got.rows[k].x.data(),
+                          sizeof(own.rows[k].x)) == 0);
+      }
+    }
+    StoredBuild missing;
+    missing.row.name = "3d/no-such-build", missing.entry = nlohmann::json::parse(bytes_3d);
+    const SheetContacts none = ReadSheetContacts(store, missing);
+    REQUIRE(none.refusal);
+    REQUIRE(spread.at("3d/no-such-build").refusal);
+    CHECK(spread.at("3d/no-such-build").refusal->check == none.refusal->check);
+    CHECK(spread.at("3d/no-such-build").refusal->what == none.refusal->what);
+    const LibraryLookup lookup(*library, {}, [](const LibraryEntry &) -> SheetContacts
+                               { throw std::logic_error("no contact read here"); });
+    const auto offered3d = lookup.Entries3D();
+    CHECK(std::is_sorted(offered3d.begin(), offered3d.end()));
+    CHECK(std::adjacent_find(offered3d.begin(), offered3d.end()) == offered3d.end());
+    for (const std::size_t i : offered3d)
+    {
+      CHECK(library->entries[i].problem.has_value());
+      CHECK(library->entries[i].build.row.rank.has_value());
+    }
+  }
+  CHECK((!Mpi::Root(comm) || rows_compared > 0));
 }

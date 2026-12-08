@@ -12,6 +12,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 #include <nlohmann/json.hpp>
 #include "models/identificationv2handover.hpp"
@@ -269,6 +270,18 @@ std::map<std::string, EntryFiles> SpreadEntryFiles(MPI_Comm comm,
                                                    const std::filesystem::path &store,
                                                    const std::vector<std::string> &root,
                                                    int &blocks);
+
+// THE CANDIDATES' SHEET CONTACTS OVER THE RANKS (ruling WR-R41 (3); WireLookup's 3D
+// lookup): the root's builds (`root`: each one's name and entry.json's bytes, on the root
+// alone) sent in blocks in their order, one a rank; rank r reads each one's contacts as
+// ReadSheetContacts reads an unrefused build (its entry the parse of those bytes) and sends
+// them to the root; a build whose read threw is left out (the lookup's ContactsFunction
+// then reads it on the root: the same answer or exception). Collective: the root's map by
+// name (empty elsewhere); `blocks` the blocks the root kept.
+std::map<std::string, SheetContacts>
+SpreadSheetContacts(MPI_Comm comm, const std::filesystem::path &store,
+                    const std::vector<std::pair<std::string, std::string>> &root,
+                    int &blocks);
 
 // The root's owner rows on every rank, their count first (collective; bit for bit).
 std::vector<std::int64_t> BroadcastOwnerRows(MPI_Comm comm, std::vector<std::int64_t> rows);

@@ -240,7 +240,8 @@ HandOver LookupRun(LibraryLookup &lookup, StoreRunKind run,
 HandOver LookupRun(LibraryLookup &lookup, StoreRunKind run,
                    const std::vector<LookupOwner3D> &owners, const OwnerSpans &spans,
                    const PlaneMetalFunction &metal, const LookupStations &stations,
-                   std::span<const owners::KeptChain> chains, StationAnswers given)
+                   std::span<const owners::KeptChain> chains, StationAnswers given,
+                   double *find3d_seconds)
 {
   HandOver h;
   h.run = run;
@@ -252,6 +253,7 @@ HandOver LookupRun(LibraryLookup &lookup, StoreRunKind run,
   h.wedge_off.assign(1, 0);
   for (std::size_t o = 0; o < owners.size(); o++)
   {
+    const auto started = std::chrono::steady_clock::now();
     try
     {
       found[o] = lookup.Find3D(owners[o], metal);
@@ -259,6 +261,11 @@ HandOver LookupRun(LibraryLookup &lookup, StoreRunKind run,
     catch (const LookupInputError &e)
     {
       found[o] = InputRefused(e.what());
+    }
+    if (find3d_seconds)
+    {
+      *find3d_seconds +=
+          std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
     }
     if (!Raw3D(found[o].reason))
     {

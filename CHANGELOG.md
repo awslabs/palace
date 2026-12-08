@@ -1011,6 +1011,15 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     before; a block a rank could not read is read by the root. Its stage line gives the
     files' seconds and the blocks received. Every value and output bit for bit as before;
     switch-off outputs unchanged.
+  - IDENTIFICATION v2, THE 3D LOOKUP'S CONTACTS OVER THE RANKS AND THE MEMORY BY STAGE (lane
+    idv2-wire, ruling WR-R41): the candidates' SHEET contacts of the 3D entries the lookup
+    offers are read over the ranks (each rank a block, parsed from the entry.json bytes the
+    store read holds) and taken by the root's lookup once each; a build a rank could not
+    read is read by the root. The 3D lookup's stage line splits its seconds (the contacts
+    read over the ranks, the owners' Find3D, the contacts read on the root with their
+    archives' bytes, the WEDGE nodes); every serving stage line and the 3D lookup's give
+    the memory over the ranks (current and high water: the largest rank and the sum).
+    Every value and output bit for bit as before; switch-off outputs unchanged.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the

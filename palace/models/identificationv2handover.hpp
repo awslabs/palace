@@ -137,6 +137,8 @@ HandOver LookupRun(LibraryLookup &lookup, StoreRunKind run,
 // the representatives Within2D tested, summed. The LookupRun below takes them in place of
 // its own FindStation calls and throws `stop` after its 3D owners (the order of the stops
 // as above); the LookupRun above is it on AnswerStations(lookup, stations.problems).
+// find3d_seconds (given): the seconds of the owners' Find3D calls, their candidates'
+// contact reads among them, added to it (the wiring's stage line: WR-R41 (3)).
 struct StationAnswers
 {
   std::vector<LookupAnswer> answers;
@@ -148,7 +150,8 @@ StationAnswers AnswerStations(const LibraryLookup &lookup,
 HandOver LookupRun(LibraryLookup &lookup, StoreRunKind run,
                    const std::vector<LookupOwner3D> &owners, const OwnerSpans &spans,
                    const PlaneMetalFunction &metal, const LookupStations &stations,
-                   std::span<const owners::KeptChain> chains, StationAnswers answers);
+                   std::span<const owners::KeptChain> chains, StationAnswers answers,
+                   double *find3d_seconds = nullptr);
 
 // THE SECTION LOOKUP SPREAD OVER THE RANKS (WR-R25 (A)): the root's stations in contiguous
 // blocks in their order, one a rank; the library's section entries (SectionEntries: each

@@ -501,6 +501,21 @@ std::vector<std::size_t> LibraryLookup::SectionEntries() const
   return out;
 }
 
+std::vector<std::size_t> LibraryLookup::Entries3D() const
+{
+  std::vector<std::size_t> out;
+  for (const auto &[key, rows] : buckets3d_)
+  {
+    for (const auto &row : rows)
+    {
+      out.push_back(row.entry);
+    }
+  }
+  std::sort(out.begin(), out.end());
+  out.erase(std::unique(out.begin(), out.end()), out.end());
+  return out;
+}
+
 std::vector<std::size_t> LibraryLookup::SectionPlaces(const SectionIndex &index,
                                                       const SectionProblem &station) const
 {

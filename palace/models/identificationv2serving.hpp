@@ -186,8 +186,14 @@ std::string ServingPlanLine(const PlanLedger &ledger);
 // The plan made on the root and its line, then a line of its stage time (seconds; the
 // root's high water, GB): what a full run prints (WR-R25 (A)).
 std::string TimedServingPlanLine(const ServingRoute &route);
-// A serving stage's line (WR-R25 (A)): on the root, 'Identification v2 serving, stage
-// times: <what> X s; the root's high water X GB', X the seconds since `started`.
+// The memory over the ranks (WR-R41 (4); collective): 'over the ranks: current X GB at
+// most, X GB in all; high water X GB at most, X GB in all' (the high water: each rank's
+// getrusage maximum RSS, which the kernel may update after the current RSS; the sum is not
+// a simultaneous peak).
+std::string ServingMemoryWords(MPI_Comm comm);
+// A serving stage's line (WR-R25 (A); collective: WR-R41 (4)): on the root,
+// 'Identification v2 serving, stage times: <what> X s; the root's high water X GB; <the
+// memory over the ranks>', X the seconds since `started`.
 void PrintServingStage(MPI_Comm comm, std::string_view what,
                        std::chrono::steady_clock::time_point started);
 
