@@ -631,9 +631,26 @@ TEST_CASE("Saved Nédélec DOFs are mapped across meshes and partitions",
   // linear form and the mass matrix of one space into those of the other (dual quantities,
   // x_cur = M^-T x_saved), the matrix from the shares of its lower triangle onto a grid of
   // the processes, as a model's S_E is read (see RedistributeTriangle).
+  //
+  // Also elements of a few microns far from the origin of a chip some centimetres long, in
+  // units of its length: their signatures are small against the matching tolerance (see
+  // SignatureTolerance), and DOFs at nearby points with similar tangents must not be
+  // paired.
   const int order = GENERATE(1, 2);
-  CAPTURE(order);
-  mfem::Mesh base = mfem::Mesh::MakeCartesian3D(2, 2, 2, mfem::Element::TETRAHEDRON);
+  const double side = GENERATE(1.0, 1.0e-4);
+  CAPTURE(order, side);
+  mfem::Mesh base =
+      mfem::Mesh::MakeCartesian3D(2, 2, 2, mfem::Element::TETRAHEDRON, side, side, side);
+  if (side < 1.0)
+  {
+    for (int v = 0; v < base.GetNV(); v++)
+    {
+      double *x = base.GetVertex(v);
+      x[0] += 0.05;
+      x[1] -= 0.01;
+      x[2] += 0.002;
+    }
+  }
   mfem::Mesh perm(3, base.GetNV(), base.GetNE());
   const int nv = base.GetNV();
   for (int v = 0; v < nv; v++)
