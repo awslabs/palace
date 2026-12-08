@@ -2068,7 +2068,8 @@ TEST_CASE("CutCellRule a rebuild from held rules equals the build",
   // every element kept; (1) one line's slots changed and one piece moved; (2) the labels of
   // two slots swapped (a piece of each lies on one line: their tie goes to the smaller);
   // (3) a wanted slot no longer wanted: some kept, some built; (4) another radius: none
-  // kept. The held rules are left empty.
+  // kept; (5) the slots relabelled, order kept, but one piece of slot 3 given a slot of its
+  // own (one held slot paired with two). The held rules are left empty.
   MPI_Comm comm = Mpi::World();
   const double R = 0.3, tol = 1e-12;
   const std::vector<int> slots = {3, 0, 7, 4};
@@ -2114,9 +2115,9 @@ TEST_CASE("CutCellRule a rebuild from held rules equals the build",
       auto segments = PartitionSegments(dim);
       segments.push_back({4, segments[0].first, segments[0].direction});  // 0 and 4 tie
       const int length = (dim == 3) ? 5 : 4;
-      std::vector<std::vector<Segment>> changed(5, segments);
-      std::vector<std::vector<int>> wanted(5, slots);
-      std::vector<double> radius(5, R);
+      std::vector<std::vector<Segment>> changed(6, segments);
+      std::vector<std::vector<int>> wanted(6, slots);
+      std::vector<double> radius(6, R);
       for (auto &s : changed[0])
       {
         s.slot = 3 * s.slot + 11;
@@ -2134,7 +2135,13 @@ TEST_CASE("CutCellRule a rebuild from held rules equals the build",
       wanted[2] = {3, 4, 7, 0};
       wanted[3] = {3, 7, 4};
       radius[4] = 1.25 * R;
-      for (int c = 0; c < 5; c++)
+      for (auto &s : changed[5])
+      {
+        s.slot *= 10;
+      }
+      changed[5][3].slot = 35;  // line 0's piece 3 (slot 3) apart from the other 3s
+      wanted[5] = {30, 0, 70, 40, 35};
+      for (int c = 0; c < 6; c++)
       {
         INFO("dim " << dim << " nodes " << nodes << " case " << c);
         auto held = cutcell::BuildPartitionCellRules(fespace, segments, R, tol, slots);
