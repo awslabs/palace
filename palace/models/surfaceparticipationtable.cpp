@@ -13,6 +13,7 @@
 #include <mfem.hpp>
 #include <nlohmann/json.hpp>
 #include "embedded_verdict_bars.hpp"
+#include "models/identificationv2resolution.hpp"
 #include "models/surfaceresponsecoverage.hpp"
 #include "models/surfaceresponseidentification.hpp"
 #include "models/surfaceresponseresolution.hpp"
@@ -658,8 +659,9 @@ JoinParticipationLevel(std::vector<SurfaceParticipationRow> &rows,
       {
         matched = true;
         row.history = match->history;
-        row.history.push_back(
-            {static_cast<double>(match->unknowns), match->p_corrected, match->m90});
+        row.history.push_back({static_cast<double>(match->unknowns), match->p_corrected,
+                               match->m90, match->p_corrected_raw_total, match->iteration,
+                               match->route_digest, match->served_digest});
         if (std::isfinite(row.p_corrected) && std::isfinite(match->p_corrected) &&
             match->p_corrected != 0.0)
         {
@@ -684,6 +686,7 @@ JoinParticipationLevel(std::vector<SurfaceParticipationRow> &rows,
       row.resolution = ParticipationResolutionWord(row.m90, order, indicator.settled,
                                                    row.region, bars, row.problem);
     }
+    identv2::ReadRowResolution(row, previous == nullptr);  // v2 rows only (idv2-census)
     if (row.type_total)
     {
       type_rows[{row.point, row.excitation, row.type}] = &row;
@@ -700,6 +703,8 @@ JoinParticipationLevel(std::vector<SurfaceParticipationRow> &rows,
       row.per_doubling = total->second->per_doubling;
       row.convergence = total->second->convergence;
       row.resolution = total->second->resolution;
+      row.resolution_read = total->second->resolution_read;
+      row.resolution_information = total->second->resolution_information;
     }
     row.flags = ParticipationFlags(row);
     row.information = ParticipationInformation(row);
@@ -796,9 +801,10 @@ std::string ParticipationInformation(const SurfaceParticipationRow &row)
     return std::string();
   }
   std::vector<std::string> parts;
-  if (row.version4_route)
+  if (row.version4_route && !(row.resolution_read && row.resolution_information.empty()))
   {
-    parts.push_back(kParticipationV2ResolutionNotEvaluated);
+    parts.push_back(row.resolution_read ? row.resolution_information
+                                        : kParticipationV2ResolutionNotEvaluated);
   }
   if (row.sheet_served)
   {
