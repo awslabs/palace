@@ -472,6 +472,71 @@ TEST_CASE("IdentificationV2 resolution: THROUGH THE TABLE (JoinParticipationLeve
   CHECK(RowOf(blind, "SA", true).resolution == "MARGINAL");
 }
 
+TEST_CASE("IdentificationV2 resolution: A BOXED TARGET ROW (ruling CN-R23) is read by the "
+          "same test on its own values and its own history, beside an unboxed row of its "
+          "Type; its walls note; its summary at most CHECK",
+          "[identificationv2][Serial]")
+{
+  const auto bars = BuiltInParticipationVerdictBars();
+  // One level: the boxed row of interface 901 and the unboxed row of interface 1, both SA.
+  auto Rows = [&](int it, long long n, double box, double whole, double m90)
+  {
+    auto boxed = V2LevelRow(901, "SA", it, n, box, 0.9 * box, m90, "A");
+    boxed.region = true;
+    return std::vector<SurfaceParticipationRow>{
+        V2LevelRow(1, "SA", it, n, whole, 0.9 * whole, m90, "A"), boxed};
+  };
+  auto Interface = [](const std::vector<SurfaceParticipationRow> &rows,
+                      int interface) -> const SurfaceParticipationRow &
+  {
+    for (const auto &row : rows)
+    {
+      if (row.interface == interface && !row.type_total)
+      {
+        return row;
+      }
+    }
+    throw std::logic_error("no such row");
+  };
+  const std::string note = kResolutionBoxWallsNote;
+  // One mesh: MARGINAL, the one-mesh sentence and the walls note, CHECK.
+  const auto one = TableLevel(Rows(1, 1000, 0.020, 0.010, 2.0), nullptr);
+  const auto &box1 = Interface(one, 901);
+  CHECK(box1.resolution_read);
+  CHECK(box1.resolution == "MARGINAL");
+  CHECK(box1.convergence == "MOVING: FIRST-ITERATION");
+  CHECK(ParticipationInformation(box1) ==
+        std::string(kResolutionOneMeshSentence) + "; " + note);
+  CHECK(ParticipationSummary(box1, bars) == kParticipationSummaryCheck);
+  CHECK(ParticipationInformation(Interface(one, 1)) == kResolutionOneMeshSentence);
+  // Twice the unknowns: the box moved 0.5 % (SETTLED), the unboxed row 5 % (MOVING), each
+  // read on its own history.
+  const auto two = TableLevel(Rows(2, 2000, 0.0201, 0.0105, 1.5), &one);
+  const auto &box2 = Interface(two, 901);
+  REQUIRE(box2.history.size() == 1);
+  CHECK(box2.history[0].iteration == 1);
+  CHECK(box2.history[0].p_corrected_raw_total == 0.9 * 0.020);
+  CHECK(box2.convergence == "SETTLED-INTERIM");
+  CHECK(box2.resolution == "RESOLVED-INTERIM");
+  CHECK(std::abs(box2.per_doubling - 0.5) < 1e-9);
+  CHECK(ParticipationInformation(box2) == note);
+  CHECK(ParticipationSummary(box2, bars) == kParticipationSummaryCheck);
+  const auto &whole2 = Interface(two, 1);
+  REQUIRE(whole2.history.size() == 1);
+  CHECK(whole2.history[0].p_corrected_raw_total == 0.9 * 0.010);
+  CHECK(whole2.convergence == "MOVING");
+  CHECK(whole2.resolution == "MARGINAL");
+  CHECK(RowOf(two, "SA", true).resolution == "MARGINAL");
+  // The box moved 5 % a doubling, the unboxed row 0.5 %: the box MOVING, MARGINAL, CHECK.
+  const auto moved = TableLevel(Rows(2, 2000, 0.021, 0.01005, 1.5), &one);
+  const auto &box3 = Interface(moved, 901);
+  CHECK(box3.convergence == "MOVING");
+  CHECK(box3.resolution == "MARGINAL");
+  CHECK(ParticipationInformation(box3) == note);
+  CHECK(ParticipationSummary(box3, bars) == kParticipationSummaryCheck);
+  CHECK(Interface(moved, 1).resolution == "RESOLVED-INTERIM");
+}
+
 TEST_CASE(
     "IdentificationV2 resolution: THE DIGESTS: the served set's is free of the "
     "records' order and reads one field; the route's reads the owners' rows (palace.json's "

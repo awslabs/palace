@@ -149,9 +149,10 @@ void ReadRowResolution(SurfaceParticipationRow &row, bool first_level)
     return;
   }
   const bool target = row.coverage != CoverageStatusName(CoverageStatus::NOT_TARGET);
-  if (row.region || !row.reason.empty())
+  if (!row.reason.empty() || (row.region && !target))
   {
-    // Not read (a box value; a boxed target entry): NOT-EVALUATED, whatever its m90.
+    // Not read: a row with a reason not to be evaluated (NOT-EVALUATED, whatever its m90),
+    // a box value that is no target (unchanged). A boxed target row is read (CN-R23).
     row.resolution =
         target ? std::string(ResolutionStatusName(ResolutionStatus::NOT_EVALUATED))
                : row.resolution;
@@ -187,6 +188,11 @@ void ReadRowResolution(SurfaceParticipationRow &row, bool first_level)
     row.resolution = reading.resolution;
   }
   row.resolution_information = reading.information;
+  if (row.region)  // its m90 is its Type's over the whole device (CN-R23)
+  {
+    row.resolution_information += (row.resolution_information.empty() ? "" : "; ") +
+                                  std::string(kResolutionBoxWallsNote);
+  }
   row.resolution_read = true;
 }
 

@@ -775,7 +775,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     with at least 1.2 times fewer unknowns holding the same served set, with the
     walls refined; else `MARGINAL` (`CHECK`) with its reason; a run on one mesh reads
     `MARGINAL` with 'resolution not evaluated: one mesh; run adaptive rounds'; a boxed
-    entry or a box value stays `NOT-EVALUATED` (`DO-NOT-USE`). THE WALLS CENSUS (ruling
+    target row (ruling CN-R23) is read by the same test on its own values and its own
+    history against the whole run's served set, its information cell naming its m90_wall as
+    its Type's over the whole device (its summary stays at most `CHECK` by the box rule); a
+    target with a reason not to be evaluated stays `NOT-EVALUATED` (`DO-NOT-USE`).
+    THE WALLS CENSUS (ruling
     CN-R11; `identificationv2wallscensus.{hpp,cpp}`): at every level each served record's
     walls are read once (a 3D placement's placed wall vertices, a section run's station
     knots; h the largest longest edge of the leaves holding a point, the lower median a

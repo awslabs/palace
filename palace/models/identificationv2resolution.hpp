@@ -51,6 +51,10 @@ inline constexpr double kWallsQuantile = 0.90;
 // The information sentence of a row on one fixed mesh (the USER's words, ruling WR-R21).
 inline constexpr const char *kResolutionOneMeshSentence =
     "resolution not evaluated: one mesh; run adaptive rounds";
+// The note in a boxed row's information cell (ruling CN-R23): its m90_wall is its Type's
+// over the whole device (RowWallsM90), never the box's own.
+inline constexpr const char *kResolutionBoxWallsNote =
+    "walls h/R m90: the Type's over the whole device, not the box's own";
 // The convergence reasons this test adds to the table's (after "MOVING: "): the anchor
 // holds another served set (OWNERS-CHANGED: ServedSetRecord), or a level's walls were not
 // read (WALLS-NOT-READ: such a value never settles; ruling CN-R8 Q3).
@@ -141,11 +145,14 @@ ResolutionReading ReadResolution(const ResolutionLevel &level,
                                  const std::string &problem, bool first_level);
 
 // THE TABLE'S READING OF A ROW (JoinParticipationLevel, at each level): on a row of
-// identification v2's route (version4_route) that is no box value and holds no reason not
-// to be evaluated (a boxed target entry), the test on the row's level (iteration, unknowns,
-// p_corrected, p_corrected_raw_total, m90 = m90_wall, the digests) against its join chain
-// (row.history); it writes per_doubling (PrintedPerDoubling), convergence, resolution (a
-// target row), resolution_information and resolution_read. Any other row: unchanged.
+// identification v2's route (version4_route) that holds no reason not to be evaluated and
+// is a whole row or a boxed target row (ruling CN-R23: its own values and its own join
+// chain by the row's key, the whole run's held served-set record: the stricter reading; its
+// information carries kResolutionBoxWallsNote), the test on the row's level (iteration,
+// unknowns, p_corrected, p_corrected_raw_total, m90 = m90_wall, the digests) against its
+// join chain (row.history); it writes per_doubling (PrintedPerDoubling), convergence,
+// resolution (a target row), resolution_information and resolution_read. A target row with
+// a reason: NOT-EVALUATED. Any other row: unchanged.
 void ReadRowResolution(SurfaceParticipationRow &row, bool first_level);
 
 struct ServingRoute;
