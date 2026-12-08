@@ -386,6 +386,7 @@ nlohmann::json SourceMetadata(int source, const ServedPartResult &part, std::int
                                 {"LineBar", r.box_bar},
                                 {"SplitUnits", r.split_units},
                                 {"SplitEnergy", r.split_energy},
+                                {"CrossingServed", r.crossing_served},
                                 {"NearEdge", r.box_near},
                                 {"RawNearEdge", r.box_raw}});
     }

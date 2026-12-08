@@ -377,7 +377,7 @@ TEST_CASE("IdentificationV2 serving THE SAMPLES' CLASSES AND ENERGIES: the hand 
   REQUIRE((l_world.size() == 2 && l_self.size() == 2));
   for (std::size_t f = 0; f < 2; f++)
   {
-    for (std::int32_t slot = 0; slot < 5; slot++)  // 4: the Type's whole (WR-R37)
+    for (std::int32_t slot = 0; slot < 10; slot++)  // 4: the whole, 9: box 1's share
     {
       CAPTURE(f, slot);
       REQUIRE(l_world[f].Labels(slot) == l_self[f].Labels(slot));
@@ -402,6 +402,9 @@ TEST_CASE("IdentificationV2 serving THE SAMPLES' CLASSES AND ENERGIES: the hand 
   CHECK((l_self[0].Labels(4) == l_self[0].Labels(0) &&
          l_self[0].Energy(4, 7, 0) == l_self[0].Energy(0, 7, 0) &&
          l_self[1].Area(4, 8) == l_self[1].Area(0, 8)));
+  // Box 1's share (slot 9, WR-R38): h 0's samples all in the box: its whole's, bit for bit.
+  CHECK((l_self[0].Energy(9, 0, 0) == l_self[0].Energy(4, 0, 0) &&
+         l_self[0].Energy(9, 0, 0) > 0.0 && l_self[0].Area(9, 7) < l_self[0].Area(4, 7)));
   const auto near = [](double a, double b) { return std::abs(a - b) <= 1e-12 * 30.0; };
   const double wedge = std::numbers::pi * 0.25 / 2.0;  // a half disc of radius R
   const auto &a0 = l_self[0];
@@ -901,8 +904,23 @@ TEST_CASE(
                v.corrected[0]));
     if (f == 0)
     {
-      CHECK(near(b.corrected, 50.0 - 1.5 - 0.4640625));
-      CHECK((b.split_units == 2 && near(b.split_energy, 0.825 + 0.0859375)));
+      // WR-R38: k0's whole (its samples all in the box: s = 1 bit for bit), k7's unit [0,
+      // 1] nothing, its unit [1, 2] and its rest CROSSING, their shares from the whole's
+      // own samples in the box (slot 15 over slot 13), in (0, 1): a quadrature estimate of
+      // the exact 1.375 / 2.5 and 1.375 / 4; the bracket is k7's 1.5 + 0.25 J all in or
+      // out.
+      const std::int32_t S = BoxShareSlot(5, 1);
+      CHECK((S == 15 && ledgers[0].Energy(S, 0, 1) == ledgers[0].Energy(W, 0, 1) &&
+             ledgers[0].Energy(S, 0, 2) == ledgers[0].Energy(W, 0, 2) &&
+             ledgers[0].Energy(S, 7, 1) == 0.0));
+      const double s2 = ledgers[0].Energy(S, 7, 2) / ledgers[0].Energy(W, 7, 2),
+                   sr = ledgers[0].Energy(S, 7, 0) / ledgers[0].Energy(W, 7, 0);
+      CHECK((s2 > 0.0 && s2 < 1.0 && sr > 0.0 && sr < 1.0));
+      CHECK(near(b.corrected, 50.0 - 3.5 - 1.375 + 2.0 + 1.5 * s2 + 0.25 * sr));
+      CHECK((b.split_units == 2 && b.crossing_served == 1.75));
+      CHECK(near(b.split_energy, 1.5 * s2 + 0.25 * sr));
+      CHECK(
+          (b.corrected >= 50.0 - 3.5 - 1.375 + 2.0 && b.corrected <= 50.0 - 2.875 + 1.75));
     }
     // EVERY TARGET BOXED (the twins' form): each box evaluated, the same rows, and the
     // tiling boxes' corrections the unboxed correction.
@@ -928,6 +946,33 @@ TEST_CASE(
     records_b[f ? 8 : 7].record.served[0] = std::numeric_limits<double>::infinity();
     CHECK_THROWS_AS(V2RowsOf(f, all_boxed[f], boxed, records_b, vb, raw_b),
                     std::logic_error);
+  }
+  // THE SHARE'S GUARD (WR-R38) on a ledger by hand: one boxed SA entry (copies slot 1, its
+  // Type's whole slot 5, its share slot 6), one served record without units (1 J): its
+  // share 0.25 gives 3 - 0.5 + 0.25; a share above its whole (2 of 1) stops by name.
+  std::vector<TargetEntry> one(1, entries[1]);
+  std::vector<ServedRecord> rec(1);
+  rec[0].record.field.field = 0, rec[0].record.by = ServedBy::kStoredModel;
+  rec[0].record.served = {1.0, 0.0, 0.0};
+  for (const double in_box : {0.25, 2.0})
+  {
+    CellLedger hand(ScaleExponent(4.0), ScaleExponent(4.0));
+    for (const auto &[slot, value] :
+         std::array<std::pair<std::int32_t, double>, 3>{{{1, 0.5}, {5, 1.0}, {6, in_box}}})
+    {
+      hand.AddTerm(slot, 0, -1, value), hand.AddTerm(slot, 0, 0, value);
+    }
+    const std::vector<double> raw_one = {3.0};
+    if (in_box < 1.0)
+    {
+      const V2Rows r = V2RowsOf(0, hand, one, rec, V2Totals{}, raw_one);
+      CHECK((r.rows.at(0).corrected == 2.75 && r.rows[0].split_units == 1 &&
+             r.rows[0].crossing_served == 1.0));
+    }
+    else
+    {
+      CHECK_THROWS_AS(V2RowsOf(0, hand, one, rec, V2Totals{}, raw_one), std::logic_error);
+    }
   }
 }
 

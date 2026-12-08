@@ -158,15 +158,17 @@ using SurfaceDensity =
 // entry e holding it; n + e: a boxed entry's copies inside its box; 2n + T, THE TYPE'S
 // WHOLE (WR-R37; TypeWholeSlot): every element of a target entry of Type T once, its faces
 // whole by the lowest unboxed entry of T holding it, else the lowest boxed one; a boxed
-// entry's faces whole are keyed only there) and class: channel -1 the sample's weight (an
-// area), channel 0 the weight times density(e, f, be, x), and in every slot channel 1 + u
-// the same term where the class has a unit u (Unit; the per-entry rows', W4d, and the boxed
-// rows', WR-R31). One area scale over the run and one energy scale a part (MPI MAX); each
-// reduced to the root (ReduceLedger; empty elsewhere). A density that throws or is not
-// finite, or a key that throws, on any rank is told on every rank (std::runtime_error, the
-// same text). `density_part` (none: nothing) is called on every rank before part f's first
-// density, outside its terms: the caller's collective work for that part (W6b: Palace's E
-// of the part); its throw on any rank is told on every rank as the density's. Collective.
+// entry's faces whole are keyed only there; 2n + 4 + b, A BOX'S SHARE (WR-R38;
+// BoxShareSlot): those of the whole's samples on b's elements whose point is in b's box)
+// and class: channel -1 the sample's weight (an area), channel 0 the weight times
+// density(e, f, be, x), and in every slot channel 1 + u the same term where the class has a
+// unit u (Unit; the per-entry rows', W4d, and the boxed rows', WR-R31). One area scale over
+// the run and one energy scale a part (MPI MAX); each reduced to the root (ReduceLedger;
+// empty elsewhere). A density that throws or is not finite, or a key that throws, on any
+// rank is told on every rank (std::runtime_error, the same text). `density_part` (none:
+// nothing) is called on every rank before part f's first density, outside its terms: the
+// caller's collective work for that part (W6b: Palace's E of the part); its throw on any
+// rank is told on every rank as the density's. Collective.
 using DensityPart = std::function<void(std::size_t f)>;
 std::vector<owners::CellLedger> ServingCellLedgers(MPI_Comm comm, const SurfaceCells &cells,
                                                    const CellClassifier &classify,
@@ -177,6 +179,11 @@ std::vector<owners::CellLedger> ServingCellLedgers(MPI_Comm comm, const SurfaceC
 // entry's type t (TargetEntry::type, InterfaceDielectric as an integer); std::logic_error
 // for a type that is not one.
 std::int32_t TypeWholeSlot(std::size_t entries, int interface_type);
+// The ledgers' slot of A BOX'S SHARE (WR-R38): 2 n + 4 + b for the boxed entry b: the
+// samples of its Type's whole on the elements that hold b whose point lies in b's box (the
+// half-open rule of owners::BoxPlane): a share's numerator from its denominator's own
+// samples (the box's copies have their own quadrature: not these).
+std::int32_t BoxShareSlot(std::size_t entries, std::size_t b);
 
 }  // namespace palace::identv2
 
