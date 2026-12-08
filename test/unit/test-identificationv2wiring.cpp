@@ -552,12 +552,13 @@ TEST_CASE(
   // no store holds: read and refused as the root's own read; a build given bytes that
   // are not JSON: left to the root (not in the map); a store with no 3D build's bytes: the
   // spread's size alone. Every block kept. Then the lookup's offered 3D entries
-  // (Entries3D): ascending, each one's problem read, ranked.
+  // (Entries3D): ascending, each one's problem read, ranked; and the wiring's offer of them
+  // (OfferedContactBuilds): their bytes, never a refused build.
   MPI_Comm comm = Mpi::World();
   const fs::path data = fs::path(PALACE_TEST_DATA_DIR) / "identificationv2";
   StoreReadOptions options;
   options.json_only = true;
-  std::size_t rows_compared = 0;
+  std::size_t rows_compared = 0, offered_total = 0, planted_total = 0;
   for (const fs::path &store : {data / "p6" / "store-built", data / "p6v2" / "store-v2",
                                 data / "p7" / "store-product", data / "p7" / "store"})
   {
@@ -644,6 +645,44 @@ TEST_CASE(
       CHECK(library->entries[i].problem.has_value());
       CHECK(library->entries[i].build.row.rank.has_value());
     }
+    // The wiring's offer (OfferedContactBuilds): every pair holds its build's entry.json
+    // bytes; then on a copy of the library with every offered build refused but the first
+    // (JSON-SHA, planted), the offer is the first one's alone: a refused build is never
+    // offered.
+    std::map<std::string, EntryFiles> files;
+    for (const auto &entry : library->entries)
+    {
+      files.emplace(entry.build.row.name, ReadEntryFiles(store, entry.build.row.name));
+    }
+    const auto offer = OfferedContactBuilds(*library, lookup, files);
+    for (const auto &[name, bytes] : offer)
+    {
+      CHECK(bytes == *files.at(name).json);
+    }
+    Library refused = *library;
+    std::set<std::string> planted;
+    for (std::size_t j = 0; j < offer.size(); j++)
+    {
+      for (auto &entry : refused.entries)
+      {
+        if (j > 0 && entry.build.row.name == offer[j].first)
+        {
+          entry.build.refusal = StoreRefusal{"JSON-SHA", "planted"};
+          planted.insert(offer[j].first);
+        }
+      }
+    }
+    const LibraryLookup refused_lookup(refused, {},
+                                       [](const LibraryEntry &) -> SheetContacts
+                                       { throw std::logic_error("no contact read here"); });
+    const auto kept = OfferedContactBuilds(refused, refused_lookup, files);
+    CHECK(kept.size() == offer.size() - planted.size());
+    for (const auto &[name, bytes] : kept)
+    {
+      CHECK(!planted.count(name));
+    }
+    offered_total += offer.size(), planted_total += planted.size();
   }
   CHECK((!Mpi::Root(comm) || rows_compared > 0));
+  CHECK((!Mpi::Root(comm) || (offered_total >= 2 && planted_total >= 1)));
 }

@@ -1046,6 +1046,24 @@ SpreadSheetContacts(MPI_Comm comm, const std::filesystem::path &store,
   }
   return contacts;
 }
+
+std::vector<std::pair<std::string, std::string>>
+OfferedContactBuilds(const Library &library, const LibraryLookup &lookup,
+                     const std::map<std::string, EntryFiles> &files)
+{
+  std::vector<std::pair<std::string, std::string>> offered;
+  for (const std::size_t i : lookup.Entries3D())
+  {
+    const StoredBuild &build = library.entries.at(i).build;
+    const auto f = files.find(build.row.name);
+    if (!build.refusal && f != files.end() && f->second.json)
+    {
+      offered.emplace_back(build.row.name, *f->second.json);
+    }
+  }
+  return offered;
+}
+
 namespace
 {
 
@@ -1214,19 +1232,10 @@ WiredLookup WireLookup(MPI_Comm comm, const ResponseCorrection &request,
                since(spread), slowest, answers.pairs_tested,
                static_cast<double>(answers.pairs_tested) / n);
   }
-  // The candidates' contacts over the ranks (WR-R41 (3)): the 3D entries M offers whose
-  // builds are not refused, each with entry.json's bytes as the store read gave them.
-  std::vector<std::pair<std::string, std::string>> offered;
-  for (const std::size_t i :
-       (on_root && read == 1) ? lookup->Entries3D() : std::vector<std::size_t>())
-  {
-    const auto &build = library->entries[i].build;
-    const auto f = entry_files.find(build.row.name);
-    if (!build.refusal && f != entry_files.end() && f->second.json)
-    {
-      offered.emplace_back(build.row.name, *f->second.json);
-    }
-  }
+  // The candidates' contacts over the ranks (WR-R41 (3)).
+  std::vector<std::pair<std::string, std::string>> offered =
+      (on_root && read == 1) ? OfferedContactBuilds(*library, *lookup, entry_files)
+                             : std::vector<std::pair<std::string, std::string>>();
   const auto contacts_started = std::chrono::steady_clock::now();
   int contact_blocks = 0;
   if (read == 1)

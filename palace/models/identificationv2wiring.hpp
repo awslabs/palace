@@ -283,6 +283,14 @@ SpreadSheetContacts(MPI_Comm comm, const std::filesystem::path &store,
                     const std::vector<std::pair<std::string, std::string>> &root,
                     int &blocks);
 
+// THE BUILDS OFFERED TO THE CONTACTS' SPREAD (ruling WR-R41 (3)): the 3D entries `lookup`
+// offers (Entries3D) whose builds are not refused and whose entry.json bytes `files` holds,
+// each with those bytes, in the library's order. A refused build is never offered: its
+// contacts are its refusal, which the root's own read gives.
+std::vector<std::pair<std::string, std::string>>
+OfferedContactBuilds(const Library &library, const LibraryLookup &lookup,
+                     const std::map<std::string, EntryFiles> &files);
+
 // The root's owner rows on every rank, their count first (collective; bit for bit).
 std::vector<std::int64_t> BroadcastOwnerRows(MPI_Comm comm, std::vector<std::int64_t> rows);
 
