@@ -597,6 +597,16 @@ download_patch(MFEM_PATCH_FILES "${MFEM_PATCH_DIR}"
   8a5cfeaf4fa4d7f9e9fe656413096beb8bad0d6ac46558c3484a368e1695577a
 )
 
+# https://github.com/mfem/mfem/pull/5817
+# Parallel spaces on nonconforming meshes with prisms constrain the edges in the interior of
+# a master face which belong to prisms that touch the face only along the edge, when these
+# prisms are on another process than the slave faces. Applied after the patches above.
+download_patch(MFEM_PATCH_FILES "${MFEM_PATCH_DIR}"
+  mfem_pr5817.diff
+  "https://raw.githubusercontent.com/awslabs/palace/57674f6ebf8f3d85acdabdee3973e764dce98305/extern/patch/mfem/mfem_pr5817.diff"
+  45e0b4c05d5dee5b6246c207073249dfcd7e8b40a31c9abc843cccbef05ca1e3
+)
+
 include(ExternalProject)
 ExternalProject_Add(mfem
   DEPENDS           ${MFEM_DEPENDENCIES}
