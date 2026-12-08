@@ -81,6 +81,13 @@ DeviceCells DeviceCellsAt(const DevicePieces &pieces, const CellClassifier &clas
                           const CellClassTable &table,
                           std::span<const std::uint8_t> record_served, std::size_t f);
 
+// TWO PARTS' CELLS ARE THE SAME (ruling WR-R33 (2)) when their radius, tie tolerance and
+// segments' end points are equal bit for bit and their slots (the segments' and the wanted,
+// a part's own records' numbers) are equal once each is replaced by its rank among that
+// part's slot values: the cut cell reads a slot only by == and min, so the rules and the
+// energies are the same wanted slot for wanted slot (the i-th of each).
+bool SameCellGeometry(const DeviceCells &a, const DeviceCells &b);
+
 // THE ROOT'S RECORDS SERVED (RecordServed per record, canonical order) on every rank.
 // Collective.
 std::vector<std::uint8_t> RecordsServedOf(MPI_Comm comm,
@@ -101,6 +108,26 @@ void DeviceCellEnergies(const mfem::ParFiniteElementSpace &fespace,
                         const cutcell::Permittivity &epsilon, const DeviceCells &cells,
                         double to_joule, std::size_t f, std::vector<ServedRecord> &records,
                         bool axisymmetric = false);
+
+// THE DEVICE CELLS' RULES, FORMED ONCE A GEOMETRY (ruling WR-R34): BuildPartitionCellRules
+// of the cells of part f on the space's elements, for every field part whose cells are the
+// same (SameCellGeometry): every source, mode or sample on this space; its stage line (the
+// counts over the ranks; the largest rank's rule points and MB; the build's seconds at most
+// and on average). Collective.
+cutcell::PartitionCellRules DeviceCellRules(const mfem::ParFiniteElementSpace &fespace,
+                                            const DeviceCells &cells, std::size_t f,
+                                            bool axisymmetric = false);
+
+// THE DEVICE CELLS' ENERGIES OF FIELD PART f ON RULES FORMED (ruling WR-R34): record[i]
+// the record at f of the rules' i-th wanted slot; what DeviceCellEnergies sets, bit for
+// bit, with the same refusals (a record not one a slot is refused as one outside the
+// root's); its stage line. Collective.
+void DeviceCellEnergies(const cutcell::PartitionCellRules &rules,
+                        const mfem::ParFiniteElementSpace &fespace,
+                        const cutcell::CellIntegrand &q,
+                        const cutcell::Permittivity &epsilon,
+                        const std::vector<std::int64_t> &record, double to_joule,
+                        std::size_t f, std::vector<ServedRecord> &records);
 
 }  // namespace palace::identv2
 

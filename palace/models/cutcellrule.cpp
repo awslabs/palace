@@ -4,6 +4,7 @@
 #include "cutcellrule.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -64,16 +65,24 @@ double CellIndicator::Distance(const double *x, std::size_t k) const
 
 bool CellIndicator::Contains(const double *x) const
 {
-  double best = std::numeric_limits<double>::infinity();
+  double best = 0.0;
+  int foot = 0;
+  Nearest(x, best, foot);
+  return best <= radius && foot == slot;
+}
+
+void CellIndicator::Nearest(const double *x, double &best, int &foot) const
+{
+  best = std::numeric_limits<double>::infinity();
   for (std::size_t k = 0; k < segments.size(); k++)
   {
     best = std::min(best, Distance(x, k));
   }
+  foot = std::numeric_limits<int>::max();
   if (!(best <= radius))
   {
-    return false;
+    return;
   }
-  int foot = std::numeric_limits<int>::max();
   for (std::size_t k = 0; k < segments.size(); k++)
   {
     if (Distance(x, k) <= best + tie_tolerance)
@@ -81,7 +90,6 @@ bool CellIndicator::Contains(const double *x) const
       foot = std::min(foot, segments[k].slot);
     }
   }
-  return foot == slot;
 }
 
 int CellIndicator::Classify(const double *c, double r) const
@@ -94,6 +102,27 @@ int CellIndicator::Classify(const double *c, double r) const
     double &nearest = (segments[k].slot == slot) ? owned : other;
     nearest = std::min(nearest, d);
   }
+  return Decide(owned, other, r);
+}
+
+void CellIndicator::SlotMinima(const double *c, const std::vector<int> &slots,
+                               std::vector<double> &owned, std::vector<double> &other) const
+{
+  owned.assign(slots.size(), std::numeric_limits<double>::infinity());
+  other.assign(slots.size(), std::numeric_limits<double>::infinity());
+  for (std::size_t k = 0; k < segments.size(); k++)
+  {
+    const double d = Distance(c, k);
+    for (std::size_t i = 0; i < slots.size(); i++)
+    {
+      double &nearest = (segments[k].slot == slots[i]) ? owned[i] : other[i];
+      nearest = std::min(nearest, d);
+    }
+  }
+}
+
+int CellIndicator::Decide(double owned, double other, double r) const
+{
   if (owned + r <= radius && owned + r + tie_tolerance < other - r)
   {
     return 1;
@@ -394,6 +423,21 @@ void Refine(const SubElement &s, ElementMap &map, std::vector<SubElement> &child
 // The order-q rule mapped onto a sub-element of reference measure scale x the parent's,
 // its points in the parent's reference coordinates; with a cell, only the points where the
 // indicator is 1 (the sampled rule), without one every point (a sub-element wholly inside).
+// The parent's reference coordinates of a sub-element's rule point (its barycentric map).
+Point RulePoint(const SubElement &s, const mfem::IntegrationPoint &ip, int dim)
+{
+  const double lambda[3] = {ip.x, ip.y, ip.z};
+  Point xi = s[0];
+  for (int v = 1; v <= dim; v++)
+  {
+    for (int d = 0; d < dim; d++)
+    {
+      xi[d] += lambda[v - 1] * (s[v][d] - s[0][d]);
+    }
+  }
+  return xi;
+}
+
 void AddRule(const SubElement &s, const mfem::IntegrationRule &ir, double scale,
              ElementMap &map, const CellIndicator *cell, mfem::IntegrationRule &rule)
 {
@@ -401,15 +445,7 @@ void AddRule(const SubElement &s, const mfem::IntegrationRule &ir, double scale,
   for (int i = 0; i < ir.GetNPoints(); i++)
   {
     const auto &ip = ir.IntPoint(i);
-    const double lambda[3] = {ip.x, ip.y, ip.z};
-    Point xi = s[0];
-    for (int v = 1; v <= dim; v++)
-    {
-      for (int d = 0; d < dim; d++)
-      {
-        xi[d] += lambda[v - 1] * (s[v][d] - s[0][d]);
-      }
-    }
+    const Point xi = RulePoint(s, ip, dim);
     if (cell)
     {
       double x[3] = {};
@@ -422,6 +458,44 @@ void AddRule(const SubElement &s, const mfem::IntegrationRule &ir, double scale,
     mfem::IntegrationPoint point;
     point.Set(xi[0], xi[1], xi[2], ip.weight * scale);
     rule.Append(point);
+  }
+}
+
+// AddRule's sampled form for the undecided slots `open` of one sub-element at once (ruling
+// WR-R33): each point's nearest distance and foot slot formed once (Nearest); the point
+// enters, at each level l with k = kLevels[l], the rule of the one open slot that is its
+// foot within the radius: what AddRule with that slot's cell adds there, point for point.
+void AddSampledRules(const SubElement &s, const mfem::IntegrationRule &ir, double scale,
+                     int k, ElementMap &map, const CellIndicator &near,
+                     const std::vector<int> &slots, const std::vector<std::size_t> &open,
+                     std::vector<ElementRules> &rules, PartitionWork &work)
+{
+  const int dim = map.Dimension();
+  for (int i = 0; i < ir.GetNPoints(); i++)
+  {
+    const auto &ip = ir.IntPoint(i);
+    const Point xi = RulePoint(s, ip, dim);
+    double x[3] = {}, best = 0.0;
+    int foot = 0;
+    map.Map(xi, x);
+    near.Nearest(x, best, foot);
+    work.points++;
+    for (const std::size_t j : open)
+    {
+      if (!(best <= near.Radius() && foot == slots[j]))
+      {
+        continue;
+      }
+      mfem::IntegrationPoint point;
+      point.Set(xi[0], xi[1], xi[2], ip.weight * scale);
+      for (int l = 0; l < 2; l++)
+      {
+        if (k == kLevels[l])
+        {
+          rules[j].level[l].Append(point);
+        }
+      }
+    }
   }
 }
 
@@ -552,6 +626,100 @@ bool BuildElementRules(mfem::ElementTransformation &T, const CellIndicator &cell
     std::swap(live, next);
   }
   return rules.level[0].GetNPoints() > 0 || rules.level[1].GetNPoints() > 0;
+}
+
+std::vector<bool> BuildSlotRules(mfem::ElementTransformation &T, const CellIndicator &cell,
+                                 const std::vector<int> &slots, int rule_order,
+                                 std::vector<ElementRules> &rules, PartitionWork &work)
+{
+  rules.resize(slots.size());
+  for (auto &slot_rules : rules)
+  {
+    for (auto &rule : slot_rules.level)
+    {
+      rule.SetSize(0);
+    }
+  }
+  std::vector<bool> built(slots.size(), false);
+  ElementMap map(T);
+  const int dim = map.Dimension();
+  MFEM_VERIFY(cell.Dimension() == dim, "The cut cell's dimension is not the mesh's!");
+  const mfem::IntegrationRule &ir = mfem::IntRules.Get(T.GetGeometryType(), rule_order);
+  SubElement root = {};
+  for (int v = 1; v <= dim; v++)
+  {
+    root[v][v - 1] = 1.0;
+  }
+  double c[3] = {}, r = 0.0;
+  map.Ball(root, c, r);
+  const CellIndicator near = cell.Near(c, r);
+  if (near.Empty())
+  {
+    return built;
+  }
+  // BuildElementRules' levels for every slot at once: a live sub-element with its open
+  // slots (undecided at every coarser level), met in the order of each slot's own pass.
+  std::vector<std::pair<SubElement, std::vector<std::size_t>>> live(1), next;
+  live[0].first = root;
+  for (std::size_t i = 0; i < slots.size(); i++)
+  {
+    live[0].second.push_back(i);
+  }
+  std::vector<int> open_slots;
+  std::vector<double> owned, other;
+  std::vector<SubElement> children;
+  for (int k = 0; k <= kLevels[1]; k++)
+  {
+    const double scale = std::ldexp(1.0, -k * dim);
+    next.clear();
+    for (const auto &[s, open] : live)
+    {
+      double cs[3] = {}, rs = 0.0;
+      map.Ball(s, cs, rs);
+      open_slots.clear();
+      for (const std::size_t i : open)
+      {
+        open_slots.push_back(slots[i]);
+      }
+      near.SlotMinima(cs, open_slots, owned, other);
+      work.balls++;
+      std::vector<std::size_t> undecided;
+      for (std::size_t j = 0; j < open.size(); j++)
+      {
+        const int inside = near.Decide(owned[j], other[j], rs);
+        for (int l = 0; l < 2 && inside > 0; l++)
+        {
+          if (k <= kLevels[l])
+          {
+            AddRule(s, ir, scale, map, nullptr, rules[open[j]].level[l]);
+          }
+        }
+        if (inside == 0)
+        {
+          undecided.push_back(open[j]);
+        }
+      }
+      if (!undecided.empty() && (k == kLevels[0] || k == kLevels[1]))
+      {
+        AddSampledRules(s, ir, scale, k, map, near, slots, undecided, rules, work);
+      }
+      if (!undecided.empty() && k < kLevels[1])
+      {
+        children.clear();
+        Refine(s, map, children);
+        for (const auto &child : children)
+        {
+          next.emplace_back(child, undecided);
+        }
+      }
+    }
+    std::swap(live, next);
+  }
+  for (std::size_t i = 0; i < slots.size(); i++)
+  {
+    built[i] = rules[i].level[0].GetNPoints() > 0 || rules[i].level[1].GetNPoints() > 0;
+  }
+  return built;
 }
 
 std::array<std::vector<double>, 2> IntegrateDensity(mfem::Mesh &mesh,
@@ -914,6 +1082,16 @@ PartitionCellEnergies(const mfem::ParFiniteElementSpace &fespace, const CellInte
                       double radius, double tie_tolerance, const std::vector<int> &slots,
                       bool axisymmetric)
 {
+  const PartitionCellRules rules = BuildPartitionCellRules(
+      fespace, segments, radius, tie_tolerance, slots, axisymmetric);
+  return ApplyPartitionCellRules(rules, fespace, q, epsilon);
+}
+
+PartitionCellRules BuildPartitionCellRules(const mfem::ParFiniteElementSpace &fespace,
+                                           const std::vector<Segment> &segments,
+                                           double radius, double tie_tolerance,
+                                           const std::vector<int> &slots, bool axisymmetric)
+{
   std::map<int, std::size_t> wanted;
   if (!(radius > 0.0) || !std::isfinite(radius))
   {
@@ -982,10 +1160,12 @@ PartitionCellEnergies(const mfem::ParFiniteElementSpace &fespace, const CellInte
     }
   }
   const SegmentBins bins(segments, taken, dim, 2.0 * radius);
-  std::vector<std::array<CompensatedSum, 2>> totals(slots.size());
-  ElementRules rules;
-  mfem::DenseMatrix eps(dim);
-  mfem::Vector x(dim);
+  PartitionCellRules out;
+  out.mesh = &mesh, out.slots = slots.size(), out.axisymmetric = axisymmetric;
+  PartitionWork &local = out.work;
+  std::vector<ElementRules> rules;
+  std::vector<int> owned_slots;
+  const auto started = std::chrono::steady_clock::now();
   for (int e = 0; e < mesh.GetNE(); e++)
   {
     std::vector<Segment> near;
@@ -1004,33 +1184,72 @@ PartitionCellEnergies(const mfem::ParFiniteElementSpace &fespace, const CellInte
     const mfem::FiniteElement &fe = *fespace.GetFE(e);
     const int order =
         fe.GetOrder() + (fe.GetRangeType() == mfem::FiniteElement::VECTOR ? 1 : 0);
-    bool have_eps = false;
-    for (const int slot : owned)
+    if (owned.empty())
     {
-      mesh.GetElementTransformation(e, &T);
-      const CellIndicator cell(near, radius, tie_tolerance, slot, dim);
-      if (!BuildElementRules(T, cell, CallerRuleOrder(order, T, axisymmetric), rules))
+      continue;
+    }
+    owned_slots.assign(owned.begin(), owned.end());
+    local.elements++;
+    local.slot_elements += static_cast<std::int64_t>(owned_slots.size());
+    local.near_segments += static_cast<std::int64_t>(near.size());
+    mesh.GetElementTransformation(e, &T);
+    const CellIndicator cell(std::move(near), radius, tie_tolerance, owned_slots[0], dim);
+    const auto built = BuildSlotRules(
+        T, cell, owned_slots, CallerRuleOrder(order, T, axisymmetric), rules, local);
+    PartitionCellRules::Element stored{e, {}};
+    for (std::size_t i = 0; i < owned_slots.size(); i++)
+    {
+      if (built[i])
       {
-        continue;
+        local.rule_points +=
+            rules[i].level[0].GetNPoints() + rules[i].level[1].GetNPoints();
+        stored.slots.emplace_back(wanted.at(owned_slots[i]), std::move(rules[i]));
       }
-      if (!have_eps)
-      {
-        epsilon(mesh.GetAttribute(e), eps);
-        have_eps = true;
-      }
+    }
+    if (!stored.slots.empty())
+    {
+      out.elements.push_back(std::move(stored));
+    }
+  }
+  local.seconds =
+      std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+  return out;
+}
+
+std::vector<std::array<double, 2>>
+ApplyPartitionCellRules(const PartitionCellRules &rules,
+                        const mfem::ParFiniteElementSpace &fespace, const CellIntegrand &q,
+                        const Permittivity &epsilon)
+{
+  auto &mesh = *fespace.GetParMesh();
+  if (rules.mesh != &mesh)
+  {
+    throw std::invalid_argument("ApplyPartitionCellRules: a space on another mesh");
+  }
+  const int dim = mesh.SpaceDimension();
+  std::vector<std::array<CompensatedSum, 2>> totals(rules.slots);
+  mfem::IsoparametricTransformation T;
+  mfem::DenseMatrix eps(dim);
+  mfem::Vector x(dim);
+  for (const auto &element : rules.elements)
+  {
+    mesh.GetElementTransformation(element.element, &T);
+    epsilon(mesh.GetAttribute(element.element), eps);
+    for (const auto &[k, slot_rules] : element.slots)
+    {
       for (int l = 0; l < 2; l++)
       {
-        totals[wanted.at(slot)][l].Add(
-            ElementCellEnergy(T, rules.level[l], eps, axisymmetric, x, q));
+        totals[k][l].Add(
+            ElementCellEnergy(T, slot_rules.level[l], eps, rules.axisymmetric, x, q));
       }
     }
   }
-  std::vector<std::array<double, 2>> energies(slots.size());
-  for (std::size_t k = 0; k < slots.size(); k++)
+  std::vector<std::array<double, 2>> energies(rules.slots);
+  for (std::size_t k = 0; k < rules.slots; k++)
   {
     energies[k] = {totals[k][0].Value(), totals[k][1].Value()};
   }
-  Mpi::GlobalSum(static_cast<int>(2 * slots.size()), energies.data()->data(),
+  Mpi::GlobalSum(static_cast<int>(2 * rules.slots), energies.data()->data(),
                  mesh.GetComm());
   return energies;
 }

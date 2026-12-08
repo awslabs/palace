@@ -4,13 +4,16 @@
 #include "models/identificationv2servingsolve.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <utility>
 #include <fmt/format.h>
 #include <mfem.hpp>
 #include "models/identificationv2contactruns.hpp"
+#include "models/identificationv2serving.hpp"
 #include "models/identificationv2servingdevice.hpp"
 #include "models/identificationv2wallscensus.hpp"
 #include "models/identificationv2wiring.hpp"
@@ -288,6 +291,12 @@ ServedSolve ServeSolvedRun(mfem::ParMesh &mesh, const ServingRoute &route,
   }
   StopOnAnyRank(comm, local_error);
   const std::vector<std::uint8_t> record_served = RecordsServedOf(comm, served.records);
+  // The device cells' rules once a geometry (WR-R34): a part whose cells are those of the
+  // rules' part (SameCellGeometry, one space; agreed over the ranks) is applied to them.
+  std::optional<cutcell::PartitionCellRules> rules;
+  DeviceCells first;
+  std::size_t rules_part = 0, builds = 0;
+  const auto cells_started = std::chrono::steady_clock::now();
   for (std::size_t f = 0; f < parts.size(); f++)
   {
     DeviceCells at;
@@ -300,9 +309,6 @@ ServedSolve ServeSolvedRun(mfem::ParMesh &mesh, const ServingRoute &route,
       local_error = std::string("the device cells: ") + e.what();
     }
     StopOnAnyRank(comm, local_error);
-    DeviceCellEnergies(*parts[f].potential->ParFESpace(),
-                       cutcell::PotentialDensity(*parts[f].potential), run.epsilon, at,
-                       joule / (volt * volt), f, served.records);
     if (root)
     {
       out.parts[f].boundary_wedges = at.boundary_wedges;
@@ -310,7 +316,25 @@ ServedSolve ServeSolvedRun(mfem::ParMesh &mesh, const ServingRoute &route,
           (f < served.contacts.size()) ? served.contacts[f] : ContactCounts{};
       AddSectionContactCounts(served.runs, f, out.parts[f].contacts);
     }
+    const auto &fespace = *parts[f].potential->ParFESpace();
+    bool same = rules.has_value() && SameCellGeometry(first, at) &&
+                &fespace == parts[rules_part].potential->ParFESpace();
+    Mpi::GlobalAnd(1, &same, comm);
+    if (!same)
+    {
+      rules = DeviceCellRules(fespace, at, f);
+      rules_part = f, builds++;
+    }
+    DeviceCellEnergies(*rules, fespace, cutcell::PotentialDensity(*parts[f].potential),
+                       run.epsilon, at.record, joule / (volt * volt), f, served.records);
+    if (!same)
+    {
+      first = std::move(at);
+    }
   }
+  PrintServingStage(
+      comm, fmt::format("the device cells: {} fields on {} rules", parts.size(), builds),
+      cells_started);
   // E_cons and MA's numbers on the root (each served build's entry read once, JSON only).
   try
   {
