@@ -66,7 +66,7 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     (`Normal`), so that, for example, the fields on the substrate and vacuum faces of a
     metal sheet, whose averaged normal electric field nearly vanishes, can be postprocessed
     from the boundary output alone. The default, `"Average"`, keeps the previous output.
-    SchemaVer 6-8-0 [PR XXXX](https://github.com/awslabs/palace/pull/XXXX).
+    SchemaVer 6-8-0 [PR 1358](https://github.com/awslabs/palace/pull/1358).
 
 #### Interface Changes
 
