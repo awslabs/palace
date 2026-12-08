@@ -42,12 +42,14 @@ jobs:
           filters: |
             test:
               - 'palace/**'
+              - 'CMakeLists.txt'
               - 'cmake/**'
               - 'extern/**'
               - 'examples/**'
               - 'test/unit/**'
               - 'test/data/**'
               - 'spack_repo/**'
+              - 'scripts/check-spack-versions'
               - 'docs/src/developer/spack/**'
               - '.github/workflows/spack-macos.yml'
 
@@ -132,6 +134,9 @@ jobs:
           PALACE_REF="${PALACE_REF//\//-}"
           spack -e . develop --path="$(pwd)" local.palace@git."${PALACE_REF}"=develop
           spack -e . concretize -f --test root
+
+      - name: Check dependency versions
+        run: ./scripts/check-spack-versions spack.lock
 
       - name: Build Dependencies
         run: |

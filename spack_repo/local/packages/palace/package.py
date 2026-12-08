@@ -212,8 +212,10 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
     # https://github.com/pghysels/STRUMPACK/pull/174, which add the option to store the
     # permutation of the distributed solver once per node, and of the source changes of
     # https://github.com/pghysels/STRUMPACK/pull/173, which add the option to invert the
-    # triangular factors of the distributed fronts (selective inversion). Kept off the
-    # `with` blocks so the Palace variants are not folded into the patch condition.
+    # triangular factors of the distributed fronts (selective inversion), and with
+    # https://github.com/pghysels/STRUMPACK/pull/180 for matrices with 2^31 or more
+    # nonzeros. Kept off the `with` blocks so the Palace variants are not folded into the
+    # patch condition.
     depends_on(
         "strumpack@8.1.0",
         when="@0.20:+strumpack",
@@ -270,6 +272,12 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
                 "0b00898094ba6aea3f4f4f55da5e428c6bd40eb5/extern/patch/STRUMPACK/"
                 "strumpack_pr173.diff",
                 sha256="b1c059fd008af16e53f036bdcc9ea14b3d33b79b3a05ad06f12175b46b2e6d06",
+                when="@8.1.0",
+            ),
+            patch(
+                "https://github.com/pghysels/STRUMPACK/commit/"
+                "c5698897e9a0c38599b8935787a4333fc21452d5.diff?full_index=1",
+                sha256="391a89c1b7b9bb8f974a8bb1cb81886f8ed64999be0f8b0e48197e7cc4f35c0a",
                 when="@8.1.0",
             ),
         ],
@@ -736,6 +744,17 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
                 "7cd9da1d2e2c77e4e272f668504f5e2f90de756a/extern/patch/mfem/"
                 "mfem_pr5754.diff",
                 sha256="8a5cfeaf4fa4d7f9e9fe656413096beb8bad0d6ac46558c3484a368e1695577a",
+                when="@4.10:",
+            ),
+            # https://github.com/mfem/mfem/pull/5817 (narrow to @4.10.0 once merged upstream
+            # and Lookahead flags it): parallel spaces on nonconforming meshes with prisms
+            # constrain the interior edges of master faces whose slave faces are on other
+            # processes
+            patch(
+                "https://raw.githubusercontent.com/awslabs/palace/"
+                "57674f6ebf8f3d85acdabdee3973e764dce98305/extern/patch/mfem/"
+                "mfem_pr5817.diff",
+                sha256="45e0b4c05d5dee5b6246c207073249dfcd7e8b40a31c9abc843cccbef05ca1e3",
                 when="@4.10:",
             ),
         ],

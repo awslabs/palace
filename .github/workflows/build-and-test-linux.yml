@@ -31,6 +31,7 @@ jobs:
           filters: |
             test:
               - 'palace/**'
+              - 'CMakeLists.txt'
               - 'cmake/**'
               - 'extern/**'
               - 'examples/**'
@@ -106,11 +107,18 @@ jobs:
     runs-on: >-
       ${{ matrix.arch != 'x86' && 'ubuntu-22.04-arm' ||
       github.repository == 'awslabs/palace' && 'palace_ubuntu-latest_16-core' ||
-      'ubuntu-24.04' }}
+      'ubuntu-26.04' }}
     env:
-      # Open MPI 4 gives one slot per physical core; the test rank counts come
-      # from nproc, which counts hardware threads.
+      # Open MPI gives one slot per physical core; the test rank counts come from nproc,
+      # which counts hardware threads. Open MPI 4 reads the OMPI_MCA_ setting and Open MPI 5
+      # (Ubuntu 26.04) the PRTE_MCA_ one.
       OMPI_MCA_rmaps_base_oversubscribe: '1'
+      PRTE_MCA_rmaps_default_mapping_policy: ':oversubscribe'
+      # Disable Open MPI's CPU binding (as in spack-macos.yml): it binds each rank to one
+      # core (Open MPI 5 also for more than two ranks), so concurrent test cases all pile
+      # onto the same cores, and each rank's OpenMP threads share its core.
+      OMPI_MCA_hwloc_base_binding_policy: none
+      PRTE_MCA_hwloc_default_binding_policy: none
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: needs.filter.outputs.test == 'true'
@@ -123,15 +131,52 @@ jobs:
       - name: Configure GNU compilers
         if: needs.filter.outputs.test == 'true'
         run: |
-          # Find latest gnu compiler versions
-          LATEST_GFORTRAN=$(apt-cache search '^gfortran-[0-9]+$' | sort -V | tail -n1 | cut -d' ' -f1)
-          LATEST_GCC=$(apt-cache search '^gcc-[0-9]+$' | sort -V | tail -n1 | cut -d' ' -f1)
-          LATEST_GPP=$(apt-cache search '^g\+\+-[0-9]+$' | sort -V | tail -n1 | cut -d' ' -f1)
-          GFORT_VERSION=$(echo $LATEST_GFORTRAN | cut -d'-' -f2)
-          GCC_VERSION=$(echo $LATEST_GCC | cut -d'-' -f2)
-          sudo apt-get install -y $LATEST_GFORTRAN $LATEST_GCC $LATEST_GPP
-          sudo update-alternatives --install $(which gfortran) gfortran $(which gfortran-$GFORT_VERSION) ${GFORT_VERSION}0
-          sudo update-alternatives --set gfortran $(which gfortran-$GFORT_VERSION)
+          # GCC 15.2 of Ubuntu 26.04 miscompiles complex arithmetic with FMA, which the
+          # -march=x86-64-v3 default of the amd64v3 packages of the x86 runners enables
+          # (https://gcc.gnu.org/PR124802). Until 26.04 has a fixed gcc-15 (LP: #2169463,
+          # LP: #2175491), take the packages of gcc-15 (15.3) from Ubuntu 26.10, and nothing else.
+          # This turns itself off when 26.04 updates gcc-15. TODO(awslabs/palace#1354): Remove
+          # then, at the latest when 26.10 reaches its end of life (July 2027) and leaves
+          # archive.ubuntu.com.
+          GCC_15=$(apt-cache policy gcc-15 | awk '/Candidate:/ {print $2}')
+          if [[ "$(. /etc/os-release && echo $VERSION_CODENAME)" == 'resolute' ]] &&
+             dpkg --compare-versions "$GCC_15" le 15.2.0-16ubuntu1; then
+            echo 'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] http://archive.ubuntu.com/ubuntu stonking main universe' | \
+              sudo tee /etc/apt/sources.list.d/stonking.list
+            printf '%s\n' \
+              'Package: src:gcc-15' 'Pin: release n=stonking' 'Pin-Priority: 990' '' \
+              'Package: *' 'Pin: release n=stonking' 'Pin-Priority: -1' | \
+              sudo tee /etc/apt/preferences.d/stonking-gcc-15
+            sudo apt-get update
+          fi
+
+          # The latest GNU compiler version which the distribution has as a release. Ubuntu
+          # packages the next major version ahead of its release as a snapshot of the GCC
+          # development branch (version N-YYYYMMDD, "(experimental)" or "(prerelease)"), and
+          # may not update it to the release: gcc-16 of Ubuntu 26.04 is 16-20260322.
+          GCC_VERSION=
+          for v in $(apt-cache search --names-only '^gcc-[0-9]+$' | cut -d' ' -f1 | cut -d'-' -f2 | sort -rn); do
+            CANDIDATE=$(apt-cache policy gcc-$v | awk '/Candidate:/ {print $2}')
+            if [[ -z "$CANDIDATE" || "$CANDIDATE" == '(none)' ]]; then
+              continue
+            elif [[ "$CANDIDATE" =~ ^[0-9]+-[0-9]{8} ]]; then
+              echo "Skipping gcc-$v $CANDIDATE, a snapshot of the GCC development branch"
+            elif apt-cache show g++-$v > /dev/null 2>&1 && apt-cache show gfortran-$v > /dev/null 2>&1; then
+              GCC_VERSION=$v
+              break
+            fi
+          done
+          if [[ -z "$GCC_VERSION" ]]; then
+            echo "::error::No GCC release found"
+            exit 1
+          fi
+          sudo apt-get install -y gcc-$GCC_VERSION g++-$GCC_VERSION gfortran-$GCC_VERSION
+          if gcc-$GCC_VERSION --version | head -n1 | grep -E '\((experimental|prerelease)\)'; then
+            echo "::error::gcc-$GCC_VERSION is not a GCC release"
+            exit 1
+          fi
+          sudo update-alternatives --install $(which gfortran) gfortran $(which gfortran-$GCC_VERSION) ${GCC_VERSION}0
+          sudo update-alternatives --set gfortran $(which gfortran-$GCC_VERSION)
           sudo update-alternatives --install $(which gcc) gcc $(which gcc-$GCC_VERSION) ${GCC_VERSION}0 \
               --slave $(which g++) g++ $(which g++-$GCC_VERSION) \
               --slave $(which gcov) gcov $(which gcov-$GCC_VERSION) \
@@ -151,6 +196,12 @@ jobs:
         if: needs.filter.outputs.test == 'true' && matrix.mpi == 'openmpi'
         run: |
           sudo apt-get install -y openmpi-bin libopenmpi-dev
+          if [[ "${{ matrix.with-sanitizers }}" == 'true' ]]; then
+            # Open MPI 5 rewrites the code of mmap, munmap, and the like in memory to
+            # intercept them (its memory/patcher component, which it opens for UCX), and
+            # this breaks the ASan interceptors of these functions: MPI_Init crashes.
+            echo "OMPI_MCA_memory=^patcher" >> $GITHUB_ENV
+          fi
       - name: Configure MPICH
         if: needs.filter.outputs.test == 'true' && matrix.mpi == 'mpich'
         run: |
@@ -181,9 +232,22 @@ jobs:
         if: needs.filter.outputs.test == 'true' && matrix.math-libs == 'openblas'
         run: |
           if [[ "${{ matrix.with-openmp }}" == 'openmp' ]]; then
-            sudo apt-get install -y libopenblas-openmp-dev
+            OPENBLAS=libopenblas-openmp-dev
           else
-            sudo apt-get install -y libopenblas-serial-dev
+            OPENBLAS=libopenblas-serial-dev
+          fi
+          # The x86 runners of Ubuntu 26.04 install the amd64v3 builds of the packages. The
+          # amd64v3 OpenBLAS has the LAPACK of the amd64v3 build of lapack, whose zlaqr5 GCC
+          # 15.2 miscompiled (https://gcc.gnu.org/PR124802), and SLEPc then gives inaccurate
+          # eigenpairs (the Lorentz cavity test of test-eigenmodedriver.cpp): install the
+          # baseline x86-64 build of OpenBLAS. TODO(awslabs/palace#1354): Remove when Ubuntu
+          # rebuilds lapack, and then openblas, for amd64v3 with a fixed GCC.
+          if apt-config dump APT::Architecture-Variants | grep -q amd64v3; then
+            sudo apt-get -o APT::Architecture-Variants= update
+            sudo apt-get -o APT::Architecture-Variants= install -y $OPENBLAS
+            sudo apt-get update  # Back to the package lists of the runner's variant
+          else
+            sudo apt-get install -y $OPENBLAS
           fi
       - name: Install GCC OpenMP runtime
         if: needs.filter.outputs.test == 'true' && matrix.with-openmp == 'openmp'
@@ -420,14 +484,6 @@ jobs:
           fi
           if [[ "${{ matrix.math-libs }}" == 'armpl' ]]; then
             export LD_LIBRARY_PATH="$ARMPL_DIR/lib:$LD_LIBRARY_PATH"
-          fi
-
-          # Disable Open MPI's CPU binding (as in spack-macos.yml): with two ranks, each is
-          # bound to one core, so concurrent cases all pile onto the same two cores, and
-          # each rank's OpenMP threads share its core.
-          if [[ "${{ matrix.mpi }}" == 'openmpi' ]]; then
-            export OMPI_MCA_hwloc_base_binding_policy=none
-            export PRTE_MCA_hwloc_default_binding_policy=none
           fi
 
           # Configure sanitizer options

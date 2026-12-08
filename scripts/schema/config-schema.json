@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "urn:palace:schema:6-7-0",
+  "$id": "urn:palace:schema:6-7-2",
   "title": "Configuration File Schema",
   "description": "Palace configuration file schema for 3D electromagnetic simulations.",
   "type": "object",
@@ -549,7 +549,7 @@
         },
         "SaveAdaptMesh": {
           "type": "boolean",
-          "description": "Save the final adapted mesh to disk.",
+          "description": "Save the mesh of the final solve to disk: the final adapted mesh or, when no adaptation iteration runs, the mesh of the initial solve, such as a mesh refined with refinement boxes.",
           "default": false,
           "x-palace-advanced": true
         },
@@ -3891,7 +3891,7 @@
         },
         "DivFreeTol": {
           "type": "number",
-          "description": "Relative tolerance for divergence-free cleaning used in the eigenmode simulation type. Ignored when a nonzero Floquet wave vector is specified or when a nonzero [LondonDepth](@ref config-domains-materials-londondepth) is used.",
+          "description": "Relative tolerance for divergence-free cleaning used in the eigenmode simulation type. Ignored when a nonzero Floquet wave vector is specified, or with a nonzero [LondonDepth](@ref config-domains-materials-londondepth), a [Conductivity](@ref config-domains-materials-conductivity) or a frequency-dependent [Permittivity](@ref config-domains-materials-permittivity) in a material, or a [PML](@ref config-domains-pml).",
           "minimum": 0.0,
           "default": 1e-12
         },

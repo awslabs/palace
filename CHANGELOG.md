@@ -78,6 +78,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     boundary condition, as the other simulation types do, instead of adding the terms of
     each. `"WavePortPEC"` still overrides the other boundary conditions of an attribute.
     [PR 1298](https://github.com/awslabs/palace/pull/1298).
+  - `config["Model"]["Refinement"]["SaveAdaptMesh"]` now saves the mesh of the final solve
+    also when no adaptation iteration runs (`"MaxIts": 0`, or the initial solve meets
+    `"Tol"` or exceeds `"MaxSize"`), so that a mesh refined with boxes can be reused.
+    SchemaVer 6-7-1 [PR 1348](https://github.com/awslabs/palace/pull/1348).
 
 #### Performance Improvements
 
@@ -110,6 +114,23 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     ([GCC PR 124802](https://gcc.gnu.org/PR124802)), and the Spack package conflicts with
     GCC 15.1 and 15.2 on x86.
     [PR 1349](https://github.com/awslabs/palace/pull/1349).
+  - Fixed the eigenvectors of eigenmode simulations with loss tangents which vary between
+    materials or directions, or with a lumped port or impedance boundary which has only a
+    capacitance: the divergence-free projection of the eigenvalue solve removed part of
+    them. This changed the energies (by 16% for a domain of a test cavity with a capacitive
+    lumped port), the errors in `eig.csv` and its `Im{f}` and `Q` from the energy balance,
+    and kept `"NonlinearType": "SLP"` from converging; the eigenvalues were right.
+    [PR 1340](https://github.com/awslabs/palace/pull/1340).
+  - Fixed the eigenmodes of simulations with a conductivity in a material: the
+    divergence-free projection of the eigenvalue solve changed them, for example by a
+    relative 8e-4 in the frequency and 5.5e-3 in `Q` for a cavity half filled with
+    σ = 0.2 ωε, and it is now disabled with a conductivity, as `"DivFreeTol"` documents.
+    SchemaVer 6-7-2
+    [PR 1340](https://github.com/awslabs/palace/pull/1340).
+  - Added a STRUMPACK patch for
+    [pghysels/STRUMPACK#180](https://github.com/pghysels/STRUMPACK/pull/180): the
+    distributed STRUMPACK solver crashed in its reordering for matrices with 2³¹ or more
+    nonzeros. [PR 1356](https://github.com/awslabs/palace/pull/1356).
   - Fixed the S-parameters of Floquet ports in `port-floquet-S.csv` for the excitation of a
     wave port with a nonzero `"Offset"`, which lacked the de-embedding factor
     exp(i kₙ d) of the excited wave port: their phase was off by kₙ d, and for a lossy wave
@@ -194,6 +215,12 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
   - Fixed the surface impedance of finite conductivity boundaries with a thickness of more
     than about 700 skin depths, which was NaN and aborted the solve.
     [PR 1309](https://github.com/awslabs/palace/pull/1309).
+  - Added an MFEM patch for [mfem/mfem#5817](https://github.com/mfem/mfem/pull/5817): on
+    nonconforming meshes with prisms, some edges inside refined faces were not constrained
+    in parallel, so the number of unknowns depended on the partition, and the multigrid
+    preconditioner could diverge and give spurious eigenmodes, for example on prism layers
+    refined with `config["Model"]["Refinement"]["Boxes"]`.
+    [PR 1352](https://github.com/awslabs/palace/pull/1352).
 
 #### Documentation
 
@@ -207,6 +234,16 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### Build system
 
+  - The superbuild and CMake warn about the C, C++, and Fortran compilers with
+    [GCC PR 124802](https://gcc.gnu.org/PR124802), which miscompiles complex arithmetic for
+    x86 targets with FMA, such as `-march=x86-64-v3` (the default of the amd64v3 compiler
+    packages of Ubuntu 26.04) or `-march=native`: GCC 15.1 and 15.2, and the development
+    snapshots before the fix, when the flags enable vectorization and
+    `-ffp-contract=fast`. Unless cross-compiling, they run a test of the bug, which sees a
+    fix that a distribution backported. Use GCC 14, or 15.3 and later, or compile with
+    `-ffp-contract=off`. The LAPACK of the amd64v3 packages of Ubuntu 26.04, compiled with
+    GCC 15.2, has the bug too (in `zlaqr5`), whatever compiles Palace.
+    [PR 1346](https://github.com/awslabs/palace/pull/1346).
   - The required `build-test-arm64-gcc` job of pull requests also runs the unit tests on
     MFEM's debug device, on 1 and 2 processes (the `debug` label of the installed tests),
     which fails on a host access to data whose valid copy is on the device. They ran only

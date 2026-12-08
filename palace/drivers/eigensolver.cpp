@@ -637,14 +637,15 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
       !space_op.GetMaterialOp().HasWaveVector() &&
       !space_op.GetMaterialOp().HasLondonDepth() &&
       !space_op.GetMaterialOp().HasFrequencyDependentPermittivity() &&
-      !space_op.GetMaterialOp().HasPML())
+      !space_op.GetMaterialOp().HasPML() && !space_op.GetMaterialOp().HasConductivity())
   {
     Mpi::Print(" Configuring divergence-free projection\n");
     constexpr int divfree_verbose = 0;
     divfree = std::make_unique<DivFreeSolver<ComplexVector>>(
-        space_op.GetMaterialOp(), space_op.GetNDSpace(), space_op.GetH1Spaces(),
-        space_op.GetAuxBdrTDofLists(), iodata.solver.linear.divfree_tol,
-        iodata.solver.linear.divfree_max_it, divfree_verbose);
+        space_op.GetMaterialOp(), space_op.GetMassBdrCoefficient(), space_op.GetNDSpace(),
+        space_op.GetH1Spaces(), space_op.GetAuxBdrTDofLists(), *M,
+        iodata.solver.linear.divfree_tol, iodata.solver.linear.divfree_max_it,
+        divfree_verbose);
     eigen->SetDivFreeProjector(*divfree);
   }
   else if (iodata.solver.linear.divfree_max_it > 0 &&
@@ -653,6 +654,19 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
     Mpi::Print(" Skipping divergence-free projection for frequency-dependent permittivity: "
                "the fixed ε∞ projector does not enforce ∇·(ε(ω)E) = 0 at material "
                "interfaces.\n");
+  }
+  else if (iodata.solver.linear.divfree_max_it > 0 &&
+           space_op.GetMaterialOp().HasConductivity() &&
+           !space_op.GetMaterialOp().HasWaveVector() &&
+           !space_op.GetMaterialOp().HasLondonDepth() && !space_op.GetMaterialOp().HasPML())
+  {
+    // With the conductivity, the eigenvectors satisfy ∇·((iωε + σ)E) = 0, and projecting
+    // the vectors of the eigenvalue solve with ∇·(εE) = 0 at the interfaces of conductive
+    // regions changes its modes: for example by a relative 8e-4 in the frequency and 5.5e-3
+    // in the Q of eig.csv for a cavity half filled with σ = 0.2 ωε.
+    Mpi::Print(" Skipping divergence-free projection for conductivity: the projector with "
+               "the permittivity does not enforce ∇·((iωε + σ)E) = 0 at the interfaces of "
+               "conductive regions.\n");
   }
 
   // If using Floquet BCs, a correction term (kp x E) needs to be added to the B field.

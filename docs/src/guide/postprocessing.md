@@ -273,9 +273,13 @@ The results in the top level directory will always be those from the most recent
 solve.
 
 When [`config["Model"]["Refinement"]["SaveAdaptMesh"]`](../config/reference.md#config-model-refinement)
-is enabled and adaptation was performed, *Palace* saves the adapted mesh to disk and also
-records a `SavedAdaptedMesh` block in `palace.json` summarizing its topology. When *Palace*
-is built with `zlib`, the saved mesh is gzip-compressed and written with a `.meshgz`
+is enabled, *Palace* saves the mesh of the final solve to disk and also records a
+`SavedAdaptedMesh` block in `palace.json` summarizing its topology. With adaptation, this is
+the final adapted mesh. When no adaptation iteration runs (`"MaxIts": 0`, or when the initial
+solve already meets `"Tol"` or exceeds `"MaxSize"`), it is the mesh of the initial solve,
+saved after that solve; it differs from the input mesh when *Palace* refined it, for example
+with refinement boxes, and a simulation can then use it as its mesh without refining it
+again. When *Palace* is built with `zlib`, the saved mesh is gzip-compressed and written with a `.meshgz`
 extension; without `zlib` it is written uncompressed as `.mesh`. MFEM detects the compression
 from the file contents when reading, so either file can be used directly as a restart mesh. A
 nonconforming mesh is written by all processes in parallel: the file keeps the refinement
