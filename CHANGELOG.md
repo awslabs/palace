@@ -804,7 +804,16 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     adaptive rounds`, summary `CHECK` (they read `NOT-EVALUATED`, `DO-NOT-USE`): decision
     2580's rule for every run of the new route on one mesh. A row of the new route whose
     served set was not read at its level or at its anchor (an empty digest) reads `MOVING:
-    SERVED-SET-NOT-READ` and never settles. Switch-off outputs unchanged.
+    SERVED-SET-NOT-READ` and never settles. EIGENMODE AND DRIVEN RUNS OF THE NEW ROUTE UNDER
+    ADAPTIVE ROUNDS (the stop lifted in the step's last commit): the route is made again on
+    every level's mesh; each field's rows carry the route's digest, the field's own held
+    served-set record, its walls' `m90_wall` (the walls census runs in the Maxwell serving)
+    and, for a mode, its lumped ports' |EPR| in the join's fingerprint; the settled test reads
+    every row at every level against its own chain: a mode by the table's join, then, on the
+    new route only, a mode the rule left unjoined joins the one previous mode no mode joined
+    when its fingerprint passes with that one alone, both ways (a crossing of two distinct
+    modes is followed; anything ambiguous stays `MOVING: UNMATCHED`); a driven sample by its
+    point and frequency. The old route's joins are unchanged. Switch-off outputs unchanged.
   - IDENTIFICATION v2, PACKAGE P7, THE WIRING (lane idv2-wire, in progress; rulings WR-R1,
     WR-R2): with the switch on and a Version-4 library the seam now HOLDS what it hands on:
     the hand-over and its owners' rows on every rank, the index's build names, and on the

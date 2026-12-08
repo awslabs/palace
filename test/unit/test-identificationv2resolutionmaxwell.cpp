@@ -230,4 +230,105 @@ TEST_CASE(
   CHECK(wrong.at(1).nearest == 1);  // the frequency's nearest, whichever mode it is
 }
 
+TEST_CASE("IdentificationV2 resolution of a Maxwell run: THROUGH THE TABLE "
+          "(JoinParticipationLevel): eigenmode rows follow their modes, each mode read "
+          "against its own served set; a crossing followed on the new route and refused on "
+          "the old; a mode that enters reads MOVING: UNMATCHED (ruling CN-R32)",
+          "[identificationv2][Serial]")
+{
+  // Two modes keep their order; mode 2's served set changes, mode 1's does not.
+  const auto one =
+      Join(LevelRows("Eigenmode", 1, 1000, 2.0,
+                     {Field{1, 5.00, 0.8, 0.2, "A1"}, Field{2, 6.00, 0.2, 0.8, "B1"}}),
+           nullptr);
+  const auto two = Join(LevelRows("Eigenmode", 2, 2000, 1.5,
+                                  {Field{1, 5.02, 0.8008, 0.2002, "A1"},
+                                   Field{2, 6.03, 0.2002, 0.8008, "B2"}}),
+                        &one);
+  CHECK((two.joins.at(1).joined && two.joins.at(1).nearest == 1));
+  CHECK((two.joins.at(2).joined && two.joins.at(2).nearest == 2));
+  REQUIRE(RowAt(two, 1, 1).history.size() == 1);
+  CHECK(RowAt(two, 1, 1).history[0].p == 0.8);
+  CHECK(RowAt(two, 1, 1).resolution == kResolved);
+  CHECK(RowAt(two, 2, 1).convergence == "MOVING: " + std::string(kResolutionOwnersChanged));
+  CHECK(RowAt(two, 2, 1).resolution == kMarginal);
+  // Two distinct modes cross: the new route's rows follow their modes (each its own value
+  // and served set); the old route's are refused by the rule, its joins the rule's alone.
+  for (const bool v2 : {true, false})
+  {
+    INFO((v2 ? "the new route" : "the old route"));
+    const std::vector<Field> before = {Field{1, 5.00, 0.8, 0.2, "A"},
+                                       Field{2, 5.10, 0.2, 0.8, "B"}},
+                             after = {Field{1, 5.02, 0.2002, 0.8008, "B"},
+                                      Field{2, 5.12, 0.8008, 0.2002, "A"}};
+    const auto first = Join(LevelRows("Eigenmode", 1, 1000, 2.0, before, v2), nullptr);
+    const auto second = Join(LevelRows("Eigenmode", 2, 2000, 1.5, after, v2), &first);
+    if (v2)
+    {
+      CHECK(second.joins.at(1).nearest == 2);
+      CHECK(second.joins.at(2).nearest == 1);
+      CHECK(RowAt(second, 1, 1).history.at(0).p == 0.2);  // mode B's own SA
+      CHECK(RowAt(second, 2, 1).history.at(0).p == 0.8);  // mode A's own SA
+      CHECK(RowAt(second, 1, 1).resolution == kResolved);
+      CHECK(RowAt(second, 2, 2).resolution == kResolved);
+      continue;
+    }
+    ParticipationModeSignature a, b, c, d;  // the old route's rule on the same fingerprints
+    a.point = 1, a.frequency = 5.00, a.participation = {{1, 0.8}, {2, 0.2}};
+    b.point = 2, b.frequency = 5.10, b.participation = {{1, 0.2}, {2, 0.8}};
+    c.point = 1, c.frequency = 5.02, c.participation = {{1, 0.2002}, {2, 0.8008}};
+    d.point = 2, d.frequency = 5.12, d.participation = {{1, 0.8008}, {2, 0.2002}};
+    const auto rule = MatchParticipationModes({a, b}, {c, d});
+    for (int point : {1, 2})
+    {
+      CHECK(!second.joins.at(point).joined);
+      CHECK(second.joins.at(point).nearest == rule.at(point).nearest);
+      CHECK(second.joins.at(point).failed == rule.at(point).failed);
+      CHECK(second.joins.at(point).overlap == rule.at(point).overlap);
+      CHECK(RowAt(second, point, 1).history.empty());
+      CHECK(RowAt(second, point, 1).convergence == "MOVING: UNMATCHED");
+    }
+  }
+  // A mode enters below at level 2 (the points shift by one): the old modes follow by
+  // frequency; the new one is refused and reads MOVING: UNMATCHED, MARGINAL.
+  const auto entered =
+      Join(LevelRows("Eigenmode", 2, 2000, 1.5,
+                     {Field{1, 4.50, 0.5, 0.5, "C"}, Field{2, 5.01, 0.8008, 0.2002, "A1"},
+                      Field{3, 6.01, 0.2002, 0.8008, "B1"}}),
+           &one);
+  CHECK(!entered.joins.at(1).joined);
+  CHECK(entered.joins.at(2).nearest == 1);
+  CHECK(entered.joins.at(3).nearest == 2);
+  CHECK(RowAt(entered, 1, 1).convergence == "MOVING: UNMATCHED");
+  CHECK(RowAt(entered, 1, 1).resolution == kMarginal);
+  CHECK(RowAt(entered, 2, 1).resolution == kResolved);
+  CHECK(RowAt(entered, 3, 2).history.at(0).p == 0.8);  // mode B's own MS
+}
+
+TEST_CASE(
+    "IdentificationV2 resolution of a Maxwell run: THROUGH THE TABLE, driven rows follow "
+    "their samples by (point, frequency) exactly; a sample moved by 1e-9 reads MOVING: "
+    "UNMATCHED (ruling CN-R32 Q4 (A))",
+    "[identificationv2][Serial]")
+{
+  const auto Samples = [](double second)
+  {
+    return std::vector<Field>{Field{1, 100.0, 0.8, 0.2, "S1"},
+                              Field{2, second, 0.7, 0.3, "S2"}};
+  };
+  const auto one = Join(LevelRows("Driven", 1, 1000, 2.0, Samples(200.0)), nullptr);
+  const auto two = Join(LevelRows("Driven", 2, 2000, 1.5, Samples(200.0)), &one);
+  const auto three =
+      Join(LevelRows("Driven", 3, 4000, 1.1, Samples(200.0 * (1.0 + 1e-9))), &two);
+  for (int point : {1, 2})
+  {
+    CHECK(RowAt(two, point, 1).resolution == kResolved);
+  }
+  CHECK(RowAt(three, 1, 1).history.size() == 2);
+  CHECK(RowAt(three, 1, 1).resolution == kResolved);
+  CHECK(RowAt(three, 2, 1).history.empty());
+  CHECK(RowAt(three, 2, 1).convergence == "MOVING: UNMATCHED");
+  CHECK(RowAt(three, 2, 1).resolution == kMarginal);
+}
+
 }  // namespace palace
