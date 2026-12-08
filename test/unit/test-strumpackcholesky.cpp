@@ -331,6 +331,63 @@ TEST_CASE_METHOD(test::SharedTempDir,
   CHECK(MaxRelativeDifference(X_chol, X_lu) <= (local ? 1.0e-12 : 1.0e-10));
 }
 
+TEST_CASE_METHOD(test::SharedTempDir, "STRUMPACK Cholesky fronts store the factor once",
+                 "[strumpackcholesky][Serial][Parallel]")
+{
+  // STRUMPACK's count of the factors' nonzeros (the blocks the fronts store): a Cholesky
+  // front stores ds^2 + ds du and an LU front ds^2 + 2 ds du (ds, du: the sizes of its
+  // separator and of its update block; the ds of the n fronts add up to the size N). On
+  // the electrostatic matrix at Order 2 (no front by LU) the count is below LU's by the
+  // sum of ds du, and 2 nnz - nnz_lu, the sum of ds^2, is at least N^2 / n. Negated
+  // (negative definite), every front is factored by LU, with two or more processes the
+  // distributed fronts at the top of the tree among them, and the counts are equal.
+  struct Probe : public StrumpackSolver
+  {
+    using StrumpackSolver::StrumpackSolver;
+    long long FactorNonzeros() const { return this->solver_->factor_nonzeros(); }
+  };
+  const bool negative = GENERATE(false, true);
+  CAPTURE(negative);
+  MPI_Comm comm = Mpi::World();
+  const auto c = MakeCholeskyCase(temp_dir, 2);
+  const auto &K = dynamic_cast<const ParOperator &>(
+      dynamic_cast<const MultigridOperator &>(*c.K).GetFinestOperator());
+  mfem::HypreParMatrix A(K.ParallelAssemble());
+  if (negative)
+  {
+    A *= -1.0;
+  }
+  Probe lu(comm, SymbolicFactorization::DEFAULT, SparseCompression::NONE, 0.0, 1, 0, false,
+           0),
+      chol(comm, SymbolicFactorization::DEFAULT, SparseCompression::NONE, 0.0, 1, 0, false,
+           0, true, false, true);
+  lu.SetOperator(A);
+  chol.SetOperator(A);
+  const auto B = RightHandSides(A.Height(), 1);
+  const auto X_lu = Solve(lu, B, false);
+  std::vector<Vector> X_chol;
+  const auto output = test::CaptureStdout([&] { X_chol = Solve(chol, B, false); });
+  std::size_t n, n_lu;
+  chol.GetCholeskyFronts(n, n_lu);
+  const long long nnz = chol.FactorNonzeros(), nnz_lu = lu.FactorNonzeros(),
+                  N = A.GetGlobalNumRows();
+  CHECK(n > 0);
+  if (negative)
+  {
+    CHECK(n_lu == n);
+    CHECK(nnz == nnz_lu);
+  }
+  else
+  {
+    CHECK(n_lu == 0);
+    CHECK(nnz < nnz_lu);
+    CHECK((2 * nnz - nnz_lu) * static_cast<long long>(n) >= N * N);
+  }
+  CHECK((output.find("not positive definite") != std::string::npos) ==
+        (negative && Mpi::Root(comm)));
+  CHECK(MaxRelativeDifference(X_chol, X_lu) <= 1.0e-12);
+}
+
 TEST_CASE("STRUMPACK Cholesky fronts only when asked", "[strumpackcholesky][Serial]")
 {
   // Without the key STRUMPACK is given no symmetric or positive definite option.
