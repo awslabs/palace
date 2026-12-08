@@ -6,10 +6,14 @@
 
 #include <array>
 #include <cstdint>
+#include <map>
+#include <memory>
 #include <span>
+#include <string>
 #include <utility>
 #include <vector>
 #include "models/identificationv2ownercellsmesh.hpp"
+#include "models/identificationv2resolution.hpp"
 #include "models/identificationv2servingenergies.hpp"
 
 namespace mfem
@@ -46,6 +50,11 @@ public:
   // pieces (a placement's located wall vertices; an applied run's station knots).
   ChunkConsumer Placements();
   SectionConsumer Sections();
+  // The same hooks composed with another consumer of the same pass (a Maxwell serving's
+  // chunk consumer and its sections' finish; ruling CN-R32, E-13): this census's hook,
+  // then `next` when it is set.
+  ChunkConsumer Placements(ChunkConsumer next);
+  SectionConsumer Sections(SectionConsumer next);
 
   // Per record of `records` (the root's canonical gather; empty elsewhere), in order, its
   // h / R; NaN: not read. Collective (every rank, once, after ServeEnergies).
@@ -79,6 +88,18 @@ std::array<double, kServedTypes> WallsM90(const std::vector<ServedRecord> &recor
 // is the interface's.
 double RowWallsM90(int interface, std::span<const owners::TargetEntry> entries,
                    const std::array<double, kServedTypes> &m90);
+
+// THE SETTLED TEST'S RECORDS ON ONE FIELD'S ROWS (ruling CN-R32; the Maxwell serving's
+// call, E-12; the electrostatic serving's form): each row's route digest, the field's held
+// served-set record and its digest (empty when `served_set` is null), its walls' m90_wall
+// (RowWallsM90 of `m90` at the row's interface) and the field's lumped ports' |EPR| (an
+// eigenmode's join fingerprint, E-14; empty for a driven field).
+void SetRowResolutionRecords(std::span<SurfaceParticipationRow> rows,
+                             const std::string &route_digest,
+                             const std::shared_ptr<const ServedSetRecord> &served_set,
+                             const std::array<double, kServedTypes> &m90,
+                             std::span<const owners::TargetEntry> entries,
+                             const std::map<int, double> &ports);
 
 }  // namespace palace::identv2
 

@@ -75,6 +75,30 @@ SectionConsumer WallsCensus::Sections()
   };
 }
 
+ChunkConsumer WallsCensus::Placements(ChunkConsumer next)
+{
+  return [census = Placements(), next = std::move(next)](const WalkedChunk &chunk)
+  {
+    census(chunk);
+    if (next)
+    {
+      next(chunk);
+    }
+  };
+}
+
+SectionConsumer WallsCensus::Sections(SectionConsumer next)
+{
+  return [census = Sections(), next = std::move(next)](const SectionPass &pass)
+  {
+    census(pass);
+    if (next)
+    {
+      next(pass);
+    }
+  };
+}
+
 std::vector<double> WallsCensus::Readings(const std::vector<ServedRecord> &records) const
 {
   const auto started = std::chrono::steady_clock::now();
@@ -179,6 +203,23 @@ double RowWallsM90(int interface, std::span<const owners::TargetEntry> entries,
     }
   }
   return std::numeric_limits<double>::quiet_NaN();
+}
+
+void SetRowResolutionRecords(std::span<SurfaceParticipationRow> rows,
+                             const std::string &route_digest,
+                             const std::shared_ptr<const ServedSetRecord> &served_set,
+                             const std::array<double, kServedTypes> &m90,
+                             std::span<const owners::TargetEntry> entries,
+                             const std::map<int, double> &ports)
+{
+  for (SurfaceParticipationRow &row : rows)
+  {
+    row.route_digest = route_digest;
+    row.served_digest = served_set ? served_set->digest : std::string();
+    row.served_set = served_set;
+    row.m90 = RowWallsM90(row.interface, entries, m90);  // the walls' h / R
+    row.mode_ports = ports;
+  }
 }
 
 }  // namespace palace::identv2

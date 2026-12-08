@@ -4,6 +4,8 @@
 #include <array>
 #include <cmath>
 #include <limits>
+#include <map>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -162,11 +164,66 @@ TEST_CASE("IdentificationV2 walls census: THE HOOKS AND THE READINGS on a graded
     CHECK(m90[0] == h[1]);
     CHECK((std::isnan(m90[1]) && std::isnan(m90[2])));
   }
+  // The hooks composed with another consumer of the same pass (ruling CN-R32, E-13): the
+  // census's pieces and readings unchanged, the other consumer called once a chunk and once
+  // a pass; an empty `next` is the census alone.
+  WallsCensus composed(mesh, 2.0, 1.0), alone(mesh, 2.0, 1.0);
+  int chunks = 0, passes = 0;
+  const auto chunk_hook = composed.Placements([&](const WalkedChunk &) { chunks++; });
+  chunk_hook(WalkedChunk{members, placements, located, walked, held, serving});
+  chunk_hook(WalkedChunk{members, placements, located, walked, held, serving, true});
+  composed.Sections([&](const SectionPass &)
+                    { passes++; })(SectionPass{stretches, stations, sections, apps});
+  alone.Placements(ChunkConsumer{})(
+      WalkedChunk{members, placements, located, walked, held, serving});
+  alone.Sections(SectionConsumer{})(SectionPass{stretches, stations, sections, apps});
+  CHECK(chunks == 2);
+  CHECK(passes == 1);
+  CHECK(composed.Keys() == census.Keys());
+  CHECK(alone.Keys() == census.Keys());
+  const auto hc = composed.Readings(records);
+  REQUIRE(hc.size() == h.size());
+  for (std::size_t k = 0; k < h.size(); k++)
+  {
+    CHECK((hc[k] == h[k] || (std::isnan(hc[k]) && std::isnan(h[k]))));
+  }
   // A piece read twice (a defect) stops every rank.
   WallsCensus twice(mesh, 2.0, 1.0);
   twice.Placements()(WalkedChunk{members, placements, located, walked, held, serving});
   twice.Placements()(WalkedChunk{members, placements, located, walked, held, serving});
   CHECK_THROWS_AS(twice.Readings(records), std::runtime_error);
+}
+
+TEST_CASE("IdentificationV2 walls census: THE SETTLED TEST'S RECORDS ON ONE FIELD'S ROWS "
+          "(SetRowResolutionRecords; ruling CN-R32, E-12, E-14): the route's digest, the "
+          "field's record and its digest, each row's m90_wall by its Type, the ports",
+          "[identificationv2][Serial]")
+{
+  std::vector<owners::TargetEntry> entries(2);
+  entries[0].index = 3, entries[0].type = static_cast<int>(InterfaceDielectric::MS);
+  entries[1].index = 5, entries[1].type = static_cast<int>(InterfaceDielectric::SA);
+  std::vector<SurfaceParticipationRow> rows(3);
+  rows[0].interface = 3, rows[1].interface = 5, rows[2].interface = 9;  // 9: no entry
+  auto record = std::make_shared<ServedSetRecord>();
+  record->digest = "field-digest";
+  const std::array<double, kServedTypes> m90 = {1.5, 2.5, 3.5};  // SA, MS, MA
+  const std::map<int, double> ports = {{7, 0.9}};
+  SetRowResolutionRecords(rows, "route-digest", record, m90, entries, ports);
+  CHECK(rows[0].m90 == 2.5);
+  CHECK(rows[1].m90 == 1.5);
+  CHECK(std::isnan(rows[2].m90));
+  for (const auto &row : rows)
+  {
+    CHECK(row.route_digest == "route-digest");
+    CHECK(row.served_digest == "field-digest");
+    CHECK(row.served_set == record);
+    CHECK(row.mode_ports == ports);
+  }
+  // No record formed: an empty digest (read MOVING: SERVED-SET-NOT-READ) and no ports.
+  SetRowResolutionRecords(rows, "route-digest", nullptr, m90, entries, {});
+  CHECK(rows[0].served_digest.empty());
+  CHECK(rows[0].served_set == nullptr);
+  CHECK(rows[0].mode_ports.empty());
 }
 
 }  // namespace palace
