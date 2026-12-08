@@ -707,7 +707,7 @@ index eae188a..2f0fced 100644
    private:
      Front(const Front&) = delete;
 diff --git a/src/sparse/fronts/FrontDense.cpp b/src/sparse/fronts/FrontDense.cpp
-index c9bc4b2..19154c3 100644
+index c9bc4b2..70dc93c 100644
 --- a/src/sparse/fronts/FrontDense.cpp
 +++ b/src/sparse/fronts/FrontDense.cpp
 @@ -39,8 +39,9 @@ namespace strumpack {
@@ -752,8 +752,8 @@ index c9bc4b2..19154c3 100644
 +  template<typename scalar_t,typename integer_t> long long
 +  FrontDense<scalar_t,integer_t>::node_factor_nonzeros() const {
 +    if (!Cholesky_) return F_t::node_factor_nonzeros();
-+    long long dsep = this->dim_sep(), dupd = this->dim_upd();
-+    return dsep * (dsep + dupd);
++    // the blocks as stored: L, F21 L^-H and no F12
++    return F11_.nonzeros() + F12_.nonzeros() + F21_.nonzeros();
 +  }
 +
 +  template<typename scalar_t,typename integer_t> void
@@ -913,7 +913,7 @@ index 65ffb69..2162902 100644
      using F_t::lchild_;
      using F_t::rchild_;
 diff --git a/src/sparse/fronts/FrontDenseMPI.cpp b/src/sparse/fronts/FrontDenseMPI.cpp
-index 63f0dd1..82b3f52 100644
+index 63f0dd1..c27d10a 100644
 --- a/src/sparse/fronts/FrontDenseMPI.cpp
 +++ b/src/sparse/fronts/FrontDenseMPI.cpp
 @@ -43,9 +43,11 @@ namespace strumpack {
@@ -934,10 +934,10 @@ index 63f0dd1..82b3f52 100644
  
    template<typename scalar_t,typename integer_t> long long
    FrontDenseMPI<scalar_t,integer_t>::node_factor_nonzeros() const {
-+    if (Cholesky_) {
-+      long long dsep = this->dim_sep(), dupd = this->dim_upd();
-+      return Comm().is_root() ? dsep * (dsep + dupd) : 0;
-+    }
++    if (Cholesky_)
++      // the blocks as stored here (L, F21 L^-H and no F12), added
++      // over the processes by the tree
++      return F11_.nonzeros() + F12_.nonzeros() + F21_.nonzeros();
  #if defined(STRUMPACK_USE_ZFP) || defined(STRUMPACK_USE_SZ3)
      if (compressed_)
        return (F11c_.compressed_size() + F12c_.compressed_size() +
@@ -1339,10 +1339,10 @@ index 7a781b3..8a04b4f 100644
      ${CMAKE_CURRENT_BINARY_DIR}/test_sparse_mpi
 diff --git a/test/test_SPD_mpi.cpp b/test/test_SPD_mpi.cpp
 new file mode 100644
-index 0000000..08b8156
+index 0000000..b9d1a1f
 --- /dev/null
 +++ b/test/test_SPD_mpi.cpp
-@@ -0,0 +1,195 @@
+@@ -0,0 +1,219 @@
 +/*
 + * STRUMPACK -- STRUctured Matrices PACKage, Copyright (c) 2014, The
 + * Regents of the University of California, through Lawrence Berkeley
@@ -1381,7 +1381,10 @@ index 0000000..08b8156
 + * eigenvalue: only the pivot block of the front of that unknown is
 + * not positive definite), and with the whole diagonal shifted down
 + * (many fronts, or all of them): those fronts are factored by LU, the
-+ * count says so, and the solution stays the one of LU.
++ * count says so, and the solution stays the one of LU. With two or
++ * more processes the distributed fronts at the top of the tree are
++ * among all of them. The factors' nonzeros show that a Cholesky front
++ * stores its factor once.
 + */
 +#include <iostream>
 +#include <vector>
@@ -1422,10 +1425,11 @@ index 0000000..08b8156
 +}
 +
 +// solve A x = b by Cholesky fronts or by LU, distributed (MPIDist) or
-+// sequential (on rank 0 only); x, b: the local rows of rank 0 or all
++// sequential (on rank 0 only); x, b: the local rows of rank 0 or all;
++// the counts of the fronts (n, nLU) and of the factors' nonzeros (nnz)
 +template<typename scalar_t,typename Solver> void
 +solve(Solver& s, bool chol, const scalar_t* b, scalar_t* x,
-+      size_t& n, size_t& nLU) {
++      size_t& n, size_t& nLU, long long& nnz) {
 +  s.options().set_verbose(false);
 +  s.options().set_matching(MatchingJob::NONE);
 +  s.options().set_Krylov_solver(KrylovSolver::DIRECT);
@@ -1440,13 +1444,31 @@ index 0000000..08b8156
 +    MPI_Abort(MPI_COMM_WORLD, 1);
 +  }
 +  s.Cholesky_fronts(n, nLU);
++  nnz = s.factor_nonzeros();
 +}
 +
++// the fronts expected to be factored by LU instead of Cholesky
++enum class FallBack { NONE, ONE, SOME, ALL };
++
++// A Cholesky front stores ds^2 + ds du factor nonzeros and an LU front
++// ds^2 + 2 ds du (ds, du: the sizes of its separator and of its update
++// block; the ds of the n fronts add up to N). So with no front by LU,
++// nnzLU - nnz is the sum of ds du (> 0) and 2 nnz - nnzLU the sum of
++// ds^2 (>= N^2 / n); with every front by LU, nnz = nnzLU.
 +int check(const string& name, double rel, double tol, size_t n,
-+          size_t nLU, size_t minLU, size_t maxLU) {
++          size_t nLU, FallBack fb, long long nnz, long long nnzLU,
++          long long N) {
 +  cout << "# " << name << ": fronts = " << n << ", factored by LU = "
-+       << nLU << ", relative difference to LU = " << rel << endl;
-+  if (rel > tol || n == 0 || nLU < minLU || nLU > maxLU) {
++       << nLU << ", relative difference to LU = " << rel
++       << ", factor nonzeros = " << nnz << " (LU " << nnzLU << ")"
++       << endl;
++  bool fronts = (fb == FallBack::NONE) ? nLU == 0 :
++    (fb == FallBack::ONE) ? nLU == 1 :
++    (fb == FallBack::SOME) ? nLU >= 1 && nLU < n : nLU == n;
++  bool nonzeros = (fb == FallBack::ALL) ? nnz == nnzLU :
++    nnz < nnzLU &&
++    (fb != FallBack::NONE || (2 * nnz - nnzLU) * (long long)n >= N * N);
++  if (rel > tol || n == 0 || !fronts || !nonzeros) {
 +    cout << name << ": TEST FAILED" << endl;
 +    return 1;
 +  }
@@ -1454,11 +1476,11 @@ index 0000000..08b8156
 +}
 +
 +// the Cholesky fronts against LU for one matrix, distributed and
-+// sequential: the solutions within tol, the number of fronts factored
-+// by LU in [minLU, maxLU]
++// sequential: the solutions within tol, the fronts factored by LU and
++// the factors' nonzeros as expected (check)
 +template<typename scalar_t,typename integer_t> int
 +test_SPD(int n, scalar_t cx, double shift, integer_t shift_row,
-+         size_t minLU, size_t maxLU, double tol) {
++         FallBack fb, double tol) {
 +  using real_t = typename RealType<scalar_t>::value_type;
 +  int rank, fails = 0;
 +  MPI_Comm_rank(MPI_COMM_WORLD, &rank);
@@ -1471,12 +1493,13 @@ index 0000000..08b8156
 +    auto lo = Adist.begin_row(), m = Adist.local_rows();
 +    vector<scalar_t> bl(b.begin()+lo, b.begin()+lo+m), xl(m), xlC(m);
 +    size_t n0, nLU0, n1, nLU1;
++    long long nnz0, nnz1;
 +    StrumpackSparseSolverMPIDist<scalar_t,integer_t> lu(MPI_COMM_WORLD),
 +      chol(MPI_COMM_WORLD);
 +    lu.set_matrix(Adist);
 +    chol.set_matrix(Adist);
-+    solve(lu, false, bl.data(), xl.data(), n0, nLU0);
-+    solve(chol, true, bl.data(), xlC.data(), n1, nLU1);
++    solve(lu, false, bl.data(), xl.data(), n0, nLU0, nnz0);
++    solve(chol, true, bl.data(), xlC.data(), n1, nLU1, nnz1);
 +    auto resLU = Adist.max_scaled_residual(xl.data(), bl.data()),
 +      resC = Adist.max_scaled_residual(xlC.data(), bl.data());
 +    if (!rank)
@@ -1487,23 +1510,24 @@ index 0000000..08b8156
 +    auto nrmd = norm2(xlC, MPIComm());
 +    if (n0 || nLU0) fails++;
 +    if (!rank)
-+      fails += check("distributed", nrmd / nrmLU, tol, n1, nLU1,
-+                     minLU, maxLU);
++      fails += check("distributed", nrmd / nrmLU, tol, n1, nLU1, fb,
++                     nnz1, nnz0, A.size());
 +  }
 +  if (!rank) {
 +    size_t n0, nLU0, n1, nLU1;
++    long long nnz0, nnz1;
 +    StrumpackSparseSolver<scalar_t,integer_t> lu(false), chol(false);
 +    lu.set_matrix(A);
 +    chol.set_matrix(A);
-+    solve(lu, false, b.data(), xLU.data(), n0, nLU0);
-+    solve(chol, true, b.data(), xC.data(), n1, nLU1);
++    solve(lu, false, b.data(), xLU.data(), n0, nLU0, nnz0);
++    solve(chol, true, b.data(), xC.data(), n1, nLU1, nnz1);
 +    cout << "# sequential: scaled residual LU "
 +         << A.max_scaled_residual(xLU.data(), b.data()) << ", Cholesky "
 +         << A.max_scaled_residual(xC.data(), b.data()) << endl;
 +    auto nrmLU = blas::nrm2(A.size(), xLU.data(), 1);
 +    blas::axpy(A.size(), scalar_t(-1.), xLU.data(), 1, xC.data(), 1);
 +    fails += check("sequential", blas::nrm2(A.size(), xC.data(), 1) / nrmLU,
-+                   tol, n1, nLU1, minLU, maxLU);
++                   tol, n1, nLU1, fb, nnz1, nnz0, A.size());
 +  }
 +  MPI_Bcast(&fails, 1, MPI_INT, 0, MPI_COMM_WORLD);
 +  return fails;
@@ -1514,10 +1538,10 @@ index 0000000..08b8156
 +  // the root) shifted to -6: one negative eigenvalue, one front by LU;
 +  // the whole diagonal shifted by -1: indefinite, several fronts by LU;
 +  // shifted by -12: negative definite, every front by LU
-+  return test_SPD<scalar_t,int>(n, cx, 0., -1, 0, 0, 1e-12) +
-+    test_SPD<scalar_t,int>(n, cx, 12., 0, 1, 1, 1e-11) +
-+    test_SPD<scalar_t,int>(n, cx, 1., -1, 1, n * n * n, 1e-10) +
-+    test_SPD<scalar_t,int>(n, cx, 12., -1, 1, n * n * n, 1e-10);
++  return test_SPD<scalar_t,int>(n, cx, 0., -1, FallBack::NONE, 1e-12) +
++    test_SPD<scalar_t,int>(n, cx, 12., 0, FallBack::ONE, 1e-11) +
++    test_SPD<scalar_t,int>(n, cx, 1., -1, FallBack::SOME, 1e-10) +
++    test_SPD<scalar_t,int>(n, cx, 12., -1, FallBack::ALL, 1e-10);
 +}
 +
 +int main(int argc, char* argv[]) {
