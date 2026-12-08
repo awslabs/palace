@@ -683,9 +683,6 @@ RouteIdentification(const config::ElectrostaticSolverData::ResponseCorrectionDat
                    request.translational_domain_correction !=
                        ResponseCorrection::TranslationalDomainCorrection::FIXED_FLUX),
               kVersion4MaxwellParkedModeStop);
-  MFEM_VERIFY(request.preflight_only || iodata.model.refinement.max_it == 0 ||
-                  version4->run == StoreRunKind::kElectrostatic,
-              kVersion4AdaptiveNotWiredStop);
   return route;
 }
 
