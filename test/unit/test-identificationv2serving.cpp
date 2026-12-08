@@ -20,6 +20,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
 #include "models/identificationv2serving.hpp"
+#include "models/identificationv2stations.hpp"
 
 namespace palace
 {
@@ -384,6 +385,38 @@ TEST_CASE("IdentificationV2 serving A METAL-RIGHT STATION: a served section land
     CHECK(fb.up == fa.up);
     const double knot[2] = {0.3, -0.2};
     CHECK(PlacedKnot(fa, knot, 1.0) == PlacedKnot(fb, knot, 1.0));
+  }
+}
+
+TEST_CASE("IdentificationV2 serving A RUN'S END BESIDE A NODE BY ROUNDING IS THE NODE: no "
+          "zero-length or residue piece, a plan tangent at every station (the chip run's "
+          "FrameOfStation stop)",
+          "[identificationv2][Serial]")
+{
+  // Chain 0 at coordinates of 100 (an ulp of 1.4e-14) with node 1 at kept arclength 10:
+  // run 4's end one ulp beside 10 put the node and an end point rounding onto it (a piece
+  // of length 0, its tangent 0 / 0 at a station on it).
+  for (const bool at_start : {false, true})
+  {
+    INFO("the end beside the node: " << (at_start ? "s_lo" : "s_hi"));
+    Planted p = PlantedRoute();
+    WiringRoot &w = *p.route.root;
+    w.chains[0] =
+        Chain({{100.0, 100.0, 0.0}, {110.0, 100.0, 0.0}, {110.0, 110.0, 0.0}}, false);
+    const double lo = at_start ? std::nextafter(10.0, 0.0) : 8.0,
+                 hi = at_start ? 12.0 : std::nextafter(10.0, 20.0);
+    p.route.handover.runs[4] = Run(1, 9, lo, hi, Answer(LookupReason::kServed, {3, 2}));
+    w.stations.stations.s_lo[6] = lo, w.stations.stations.s_hi[6] = hi;
+    const SectionStretch s = PlanServing(p.route).stretches[2].stretch;
+    CHECK(s.polyline == (at_start ? std::vector<double>{220, 200, 0, 220, 204, 0}
+                                  : std::vector<double>{216, 200, 0, 220, 200, 0}));
+    CHECK(s.xi1 == 4.0);
+    const auto arc = PolylineArclengths(s.polyline);
+    const auto breaks = StationBreakpoints(arc, s.xi0, s.xi1, {}, 1.0e-5 * w.R);
+    for (const Station &st : MakeStations(s.polyline, arc, breaks, 2))
+    {
+      CHECK_NOTHROW(FrameOfStation(st, s.metal_side, -1));
+    }
   }
 }
 
