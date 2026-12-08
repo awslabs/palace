@@ -127,7 +127,7 @@ runs:
         sudo apt-get install -y \
           clang-${LLVM_VERSION} llvm-${LLVM_VERSION} libclang-${LLVM_VERSION}-dev \
           lld-${LLVM_VERSION} lldb-${LLVM_VERSION} \
-          libomp5-${LLVM_VERSION} libomp-${LLVM_VERSION}-dev flang-${LLVM_VERSION} \
+          libomp-${LLVM_VERSION}-dev flang-${LLVM_VERSION} \
           libzstd-dev
         end_timer "Setup LLVM"
 
