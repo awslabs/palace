@@ -250,9 +250,10 @@ V2ParticipationRows(const SourceRawEnergies &raw, const std::map<int, std::strin
     const V2Row &v2 = part.rows.rows[e];
     row.version4_route = true;
     row.econs_partial = partial;
-    if (entries[e].boxed)
+    if (!v2.word.empty())  // a box outside its Type's unboxed entries (WR-R31)
     {
-      row.reason = "a boxed target entry: not evaluated under identification v2";
+      row.reason = "a boxed target entry outside its Type's unboxed entries: not evaluated "
+                   "under identification v2";
       continue;
     }
     row.p_corrected = v2.corrected / part.totals.consistent_total;
@@ -504,8 +505,18 @@ void WriteServedOwnersTable(const std::string &path, const ServedSolve &solve,
   table.insert("cell_stored", "stored cell energy (J)");
   table.insert(Column::Integer("pieces_without_d", "pieces without D"));
   table.insert(Column::Text("cell_word", "cell form"));
-  for (const auto &served : solve.records)
+  if (solve.box_thin.size() != solve.boxed_entries.size())
   {
+    throw std::logic_error("identification v2 serving: a box's column without its entry");
+  }
+  for (std::size_t j = 0; j < solve.boxed_entries.size(); j++)  // WR-R31 (addition)
+  {
+    table.insert(fmt::format("box_{}", solve.boxed_entries[j]),
+                 fmt::format("thin in box {} (J)", solve.boxed_entries[j]));
+  }
+  for (std::size_t k = 0; k < solve.records.size(); k++)
+  {
+    const ServedRecord &served = solve.records[k];
     const OwnerRecord &r = served.record;
     const auto f = static_cast<std::size_t>(r.field.field);
     if (f >= raw.size())
@@ -529,6 +540,10 @@ void WriteServedOwnersTable(const std::string &path, const ServedSolve &solve,
     table["cell_stored"] << r.cell_stored;
     table["pieces_without_d"] << static_cast<double>(r.pieces_without_d);
     table["cell_word"] << (served.cell_word.empty() ? std::string("-") : served.cell_word);
+    for (std::size_t j = 0; j < solve.boxed_entries.size(); j++)
+    {
+      table[fmt::format("box_{}", solve.boxed_entries[j])] << solve.box_thin[j].at(k);
+    }
   }
   file.WriteFullTableTrunc();
 }

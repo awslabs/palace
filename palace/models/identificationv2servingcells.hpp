@@ -157,8 +157,9 @@ using SurfaceDensity =
 // the cut its class at f, keyed by slot (e: the element's faces whole, into each UNBOXED
 // entry e holding it; n + e: a boxed entry's copies inside its box; a boxed entry's faces
 // whole are not keyed) and class: channel -1 the sample's weight (an area), channel 0 the
-// weight times density(e, f, be, x), and in an unboxed slot channel 1 + u the same term
-// where the class has a unit u (Unit; the per-entry rows', W4d). One area scale over the
+// weight times density(e, f, be, x), and in every slot channel 1 + u the same term where
+// the class has a unit u (Unit; the per-entry rows', W4d, and the boxed rows', WR-R31). One
+// area scale over the
 // run and one energy scale a part (MPI MAX); each reduced to the root (ReduceLedger; empty
 // elsewhere). A density that throws or is not finite, or a key that throws, on any rank is
 // told on every rank (std::runtime_error, the same text). `density_part` (none: nothing) is

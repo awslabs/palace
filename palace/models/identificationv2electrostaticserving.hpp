@@ -104,7 +104,8 @@ V2Coverage V2CoverageOf(const V2Totals &totals, std::size_t type,
 // outside the target entries NOT-TARGET as today; a target entry: version4_route set
 // (the information sentence; its resolution stays NOT-EVALUATED, so its summary reads
 // DO-NOT-USE: WR-R12 QB), econs_partial where the part has served pieces without D; a
-// boxed entry is not evaluated (p_corrected NaN, its reason says so); else p_corrected =
+// boxed entry that V2RowsOf did not evaluate (its word NOT-EVALUATED) is not evaluated
+// (p_corrected NaN, its reason says so); else, boxed or not (WR-R31), p_corrected =
 // U_e / E_cons and p_corrected_raw_total = U_e / E_raw (V2RowsOf's U_e, the part's totals
 // in J), q_corrected from p_corrected, its Type's coverage (V2CoverageOf) and, on an MA
 // entry with thin MA energy served beyond the bar, ma_library_unconverged.
@@ -146,7 +147,8 @@ ElectrostaticServing ServeElectrostaticRun(
 // THE PER-OWNER FILE (surface-response-owners.csv; WR-R2 Q1 (A): written as today's patch
 // file is, under PatchEnergy), on the root through the table writer: one row a served
 // record (owner, OwnerList row, run, cause, word, served and thin energies per Type in J,
-// the cell form's energies and word) of each source.
+// the cell form's energies and word and, one column a boxed target entry box_<index>, its
+// thin energy of the box's Type inside the box (WR-R31)) of each source.
 void WriteServedOwnersTable(const std::string &path, const ServedSolve &solve,
                             std::span<const SourceRawEnergies> raw);
 

@@ -513,6 +513,31 @@ TEST_CASE_METHOD(test::PerRankTempDir,
   CHECK(rows[1][Column("word")] == "NO-MODEL");
   CHECK(std::stod(rows[0][Column("served SA (J)")]) == 1.5);
   CHECK(std::stod(rows[1][Column("thin SA (J)")]) == 0.25);
+  CHECK(Column("thin in box 5 (J)") == h.size());  // no boxed entry: no box column
+  // WR-R31 (addition): one column a boxed entry, each record's thin energy inside its box.
+  solve.boxed_entries = {5, 8};
+  solve.box_thin = {{0.125, 0.0}, {0.0, 0.375}};
+  const auto boxed = temp_dir / "surface-response-owners-boxed.csv";
+  WriteServedOwnersTable(boxed.string(), solve, raw);
+  std::ifstream in_boxed(boxed);
+  std::getline(in_boxed, line);
+  const auto hb = Fields(line);
+  const auto ColumnB = [&](const std::string &name)
+  { return static_cast<std::size_t>(std::find(hb.begin(), hb.end(), name) - hb.begin()); };
+  REQUIRE((ColumnB("thin in box 5 (J)") < hb.size() &&
+           ColumnB("thin in box 8 (J)") < hb.size()));
+  rows.clear();
+  while (std::getline(in_boxed, line))
+  {
+    rows.push_back(Fields(line));
+  }
+  REQUIRE(rows.size() == 2);
+  CHECK((std::stod(rows[0][ColumnB("thin in box 5 (J)")]) == 0.125 &&
+         std::stod(rows[1][ColumnB("thin in box 5 (J)")]) == 0.0));
+  CHECK((std::stod(rows[0][ColumnB("thin in box 8 (J)")]) == 0.0 &&
+         std::stod(rows[1][ColumnB("thin in box 8 (J)")]) == 0.375));
+  solve.box_thin.pop_back();  // a column without its entry: refused
+  CHECK_THROWS_AS(WriteServedOwnersTable(boxed.string(), solve, raw), std::logic_error);
 }
 
 }  // namespace palace

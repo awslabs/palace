@@ -661,8 +661,8 @@ std::vector<owners::CellLedger> ServingCellLedgers(MPI_Comm comm, const SurfaceC
         const std::int32_t label = classify.Class(keyed[j].key, f);
         local.AddTerm(q.box, label, -1, q.weight);
         local.AddTerm(q.box, label, 0, term[j]);
-        const std::int64_t u = (q.box < n) ? classify.Unit(keyed[j].key, f) : -1;
-        if (u >= 0)  // the per-entry rows' unit (W4d)
+        const std::int64_t u = classify.Unit(keyed[j].key, f);
+        if (u >= 0)  // the per-entry rows' unit (W4d) and the boxed rows' (WR-R31)
         {
           local.AddTerm(q.box, label, static_cast<std::int32_t>(1 + u), term[j]);
         }
