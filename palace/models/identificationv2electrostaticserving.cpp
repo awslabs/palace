@@ -15,6 +15,7 @@
 #include "fem/gridfunction.hpp"
 #include "models/identificationv2.hpp"
 #include "models/identificationv2library.hpp"
+#include "models/identificationv2resolution.hpp"
 #include "models/identificationv2walk.hpp"
 #include "models/identificationv2wiring.hpp"
 #include "models/laplaceoperator.hpp"
@@ -424,11 +425,15 @@ ServeElectrostaticRun(const IoData &iodata, const ResponseCorrection &request,
                                 request.coverage.max_uncovered_share};
   const std::string words =
       "Identification v2: p corrected is over the energy-consistent total E_cons and the "
-      "column 'p corrected over the raw total' over E_raw; every row of the new route "
-      "reads DO-NOT-USE until its resolution census exists";
+      "column 'p corrected over the raw total' over E_raw; a row reads RESOLVED-INTERIM "
+      "(CHECK) only when settled under adaptive rounds (the settled test, interim)";
+  const std::string route_digest = RouteDigest(route);  // the settled test's (idv2-census)
+  out.metadata["Resolution"] = ResolutionMetadata(route_digest);
   for (std::size_t k = 0; k < raw.size(); k++)
   {
     const ServedPartResult &part = out.solve.parts.at(k);
+    const std::string served_digest =
+        ServedSetDigest(out.solve, static_cast<std::int32_t>(k));
     std::set<std::int64_t> drive;
     for (const auto &r : out.solve.records)
     {
@@ -459,6 +464,7 @@ ServeElectrostaticRun(const IoData &iodata, const ResponseCorrection &request,
     }
     for (auto &row : V2ParticipationRows(raw[k], types, regions, run.entries, part, bars))
     {
+      row.route_digest = route_digest, row.served_digest = served_digest;
       out.rows.push_back(std::move(row));
     }
     out.metadata["Sources"].push_back(
