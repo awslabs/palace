@@ -17,6 +17,7 @@
 #include "models/identificationv2library.hpp"
 #include "models/identificationv2resolution.hpp"
 #include "models/identificationv2walk.hpp"
+#include "models/identificationv2wallscensus.hpp"
 #include "models/identificationv2wiring.hpp"
 #include "models/laplaceoperator.hpp"
 #include "models/materialoperator.hpp"
@@ -462,9 +463,11 @@ ServeElectrostaticRun(const IoData &iodata, const ResponseCorrection &request,
         Mpi::Print(comm, "{}\n", V2CoverageLine(raw[k].source, T, part.totals, part.ma));
       }
     }
+    const auto m90 = WallsM90(out.solve.records, out.solve.walls, std::int32_t(k));
     for (auto &row : V2ParticipationRows(raw[k], types, regions, run.entries, part, bars))
     {
       row.route_digest = route_digest, row.served_digest = served_digest;
+      row.m90 = RowWallsM90(row.interface, run.entries, m90);  // the walls' h / R
       out.rows.push_back(std::move(row));
     }
     out.metadata["Sources"].push_back(
