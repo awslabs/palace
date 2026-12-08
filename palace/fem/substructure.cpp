@@ -327,7 +327,12 @@ SignatureMap MatchSignatureBasis(const std::vector<double> &current,
 
   // One-to-one matches, signed for H(curl), among the saved DOFs whose key |w . s|
   // (unchanged by a flip) is within |w| tol of the current one, as for any signature within
-  // tol of it: a fixed generic w makes the candidates few.
+  // tol of it: a fixed generic w makes the candidates few. A Nédélec signature must also
+  // agree with the saved one to a relative 1e-8: the signatures of small elements are small
+  // against tol, so that a DOF could otherwise match one at a nearby point with a similar
+  // tangent (a second-order face DOF whose basis differs between the meshes, which only the
+  // blocks below match).
+  constexpr double rel = 1.0e-8;
   std::vector<double> w(width);
   double wn = 0.0;
   for (int q = 0; q < width; q++)
@@ -345,11 +350,15 @@ SignatureMap MatchSignatureBasis(const std::vector<double> &current,
     }
     return std::abs(k);
   };
-  std::vector<double> ks(n);
+  std::vector<double> ks(n), sn2(n, 0.0);
   std::vector<int> order(n);
   for (int s = 0; s < n; s++)
   {
     ks[s] = key(row(saved, s));
+    for (int q = 0; q < width; q++)
+    {
+      sn2[s] += row(saved, s)[q] * row(saved, s)[q];
+    }
     order[s] = s;
   }
   std::sort(order.begin(), order.end(), [&](int x, int y) { return ks[x] < ks[y]; });
@@ -377,7 +386,8 @@ SignatureMap MatchSignatureBasis(const std::vector<double> &current,
       {
         dm = dp;  // H1 DOFs are not flipped
       }
-      if (!used[*it] && std::min(dp, dm) <= bd)
+      if (!used[*it] && std::min(dp, dm) <= bd &&
+          (!nedelec || std::min(dp, dm) <= rel * rel * sn2[*it]))
       {
         best = *it;
         bd = std::min(dp, dm);
