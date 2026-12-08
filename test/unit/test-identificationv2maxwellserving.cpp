@@ -712,4 +712,102 @@ TEST_CASE_METHOD(palace::test::PerRankTempDir,
   }
 }
 
+TEST_CASE("IdentificationV2 Maxwell serving MXT-13 THE MAP'S ROWS ONLY: the contacts a "
+          "placement's map did not read are not read (ruling WM-R35; WR-R50)",
+          "[identificationv2][Serial]")
+{
+  // MX2's one-group placement and field E = -grad V (V varies over the group's contacts),
+  // read through the serving's walk twice: as it is, and with every group-0 SHEET contact
+  // but the two of lowest id put in the placement's unread_contacts (the lookup's map did
+  // not read them). Masked: at both fields and parts the gauge's root (the lowest-id one,
+  // phi 0) and V_0 = the mean of phi over the two kept contacts (to 1e-15 of its size), the
+  // group's spread that of the two alone; plain: the pooled mean over them all differs.
+  MPI_Comm comm = MPI_COMM_WORLD;
+  HeldEntries all;
+  const ServedPlacement base =
+      MaxwellServed(0, kOneGroupBuild, all, {1.0, 0.0, 0.0, 1.0}, {0.0, 0.0});
+  const StoredBuild &build = all.builds.at(kOneGroupBuild);
+  std::vector<int> group0;
+  for (std::size_t v = 0; v < build.stored.group.size(); v++)
+  {
+    (build.sheet.at(v) == 1 && build.stored.group[v] == 0) ? group0.push_back(int(v))
+                                                           : void();
+  }
+  REQUIRE(group0.size() >= 4);
+  auto serial = MaxwellBox(6);
+  mfem::ParMesh mesh(comm, serial);
+  mfem::H1_FECollection h1(4, 3);
+  mfem::ParFiniteElementSpace scalar(&mesh, &h1);
+  mfem::ParGridFunction V(&scalar);
+  mfem::FunctionCoefficient potential(BoxPotential);
+  V.ProjectCoefficient(potential);
+  mfem::ND_FECollection nd(4, 3);
+  mfem::ParFiniteElementSpace vector(&mesh, &nd);
+  mfem::ParGridFunction E(&vector), E2(&vector);
+  mfem::VectorFunctionCoefficient field(3, BoxField);
+  E.ProjectCoefficient(field);
+  E2 = E;
+  E2 *= 2.0;
+  const MaxwellFieldParts parts[2] = {{&E, nullptr}, {&E, &E2}};
+  const auto settings = MaxwellSettings();
+  const MaxwellFeet feet;  // this wall holds no R2.3 segment
+  const std::vector<const mfem::ParGridFunction *> scalars = {&V};
+  const auto index = ReadStoreIndex(MaxwellStore(), MaxwellOptions());
+  const auto read = [&](std::vector<int> unread)
+  {
+    std::vector<ServedPlacement> block;
+    if (Mpi::Root(comm))
+    {
+      block = {base};
+      block[0].candidates.at(0).placement.unread_contacts = std::move(unread);
+    }
+    WalkMesh walk(mesh);
+    MaxwellHeldWalls walls;
+    std::vector<MaxwellPlacementRead> reads(block.size());
+    const ChunkConsumer consumer = [&](const WalkedChunk &chunk)
+    {
+      if (chunk.last)
+      {
+        return;
+      }
+      auto r =
+          ReadMaxwellChunk(walk, chunk.placements, chunk.located, chunk.walked, chunk.held,
+                           walls, parts, settings.walk.tau, feet, settings.t_um);
+      for (std::size_t p = 0; p < r.size(); p++)
+      {
+        reads[chunk.members[p]] = std::move(r[p]);
+      }
+    };
+    HeldEntries held;
+    ServeStoredModels(mesh, block, held, MaxwellStore(), index, MaxwellOptions(), scalars,
+                      std::vector<double>{1.0}, settings, consumer);
+    return reads;
+  };
+  const auto plain = read({});
+  const auto masked = read(std::vector<int>(group0.begin() + 2, group0.end()));
+  if (!Mpi::Root(comm))
+  {
+    return;
+  }
+  REQUIRE((plain.size() == 1 && masked.size() == 1));
+  REQUIRE((plain[0].refusal.empty() && masked[0].refusal.empty()));
+  REQUIRE((plain[0].fields.size() == 2 && masked[0].fields.size() == 2));
+  const auto v0 = static_cast<std::size_t>(group0[0]),
+             v1 = static_cast<std::size_t>(group0[1]);
+  for (std::size_t f = 0; f < 2; f++)
+  {
+    for (int p = 0; p < 2; p++)
+    {
+      CAPTURE(f, p);
+      const auto &m = masked[0].fields[f].read, &a = plain[0].fields[f].read;
+      CHECK(m.phi[p].at(v0) == 0.0);
+      const double mean = 0.5 * (m.phi[p].at(v0) + m.phi[p].at(v1));
+      CHECK(std::abs(m.V[p].at(0) - mean) <= 1.0e-15 * std::max(1.0, std::abs(mean)));
+      CHECK(((f == 0 && p == 1) || std::abs(a.V[p].at(0) - m.V[p].at(0)) > 1.0e-9));
+    }
+    const auto &m = masked[0].fields[f].read, &a = plain[0].fields[f].read;
+    CHECK(m.spread.at(0) < a.spread.at(0));
+  }
+}
+
 }  // namespace palace::identv2

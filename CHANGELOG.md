@@ -883,6 +883,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     paths' mean; paths that differ by more than 2 % of the wall's scale (complex modulus)
     refuse the run with the cause FOOT; a group without an interval wider than 2 t stays
     NO-READABLE-RUN. The per-run table gains the foot's difference, group, point and paths.
+    THE MAP'S ROWS ONLY ON THE MAXWELL ROUTE (ruling WM-R35; the wiring's WR-R50 joined): a
+    3D placement's contact rows that the lookup's map did not read are masked out of its
+    Maxwell gauge, group potentials, spread and contact runs; palace.json's Reading gains
+    ContactUnreadRows3D and ContactUnreadPlacements3D. Value-changing where a placement
+    holds such rows.
   - IDENTIFICATION v2, THE WIRING, the stored models' energies (lane idv2-wire, W3a;
     `identificationv2servingenergies.hpp`): on a rank's block of served owners, each
     owner's first candidate in rank whose archive passes is taken, its frame checked against

@@ -621,7 +621,9 @@ std::vector<MaxwellSectionScale> FinishMaxwellSections(
   // THE CONTACT RUNS' COUNTS (WM-R12, WM-R13; over ranks, in double): the sections' runs
   // and the 3D reads' owners CONDUCTORS by their contact runs and those served holding a
   // CONTACT-SLIVER; the largest departure that passed, the smallest refused.
-  std::vector<double> counts(4 * fields, 0.0), range(2 * fields, 0.0);
+  std::vector<double> counts(4 * fields + 2, 0.0), range(2 * fields, 0.0);
+  counts[4 * fields] = three_d ? three_d->unread_rows : 0.0;  // WR-R50 (WM-R35)
+  counts[4 * fields + 1] = three_d ? three_d->unread_placements : 0.0;
   for (std::size_t f = 0; f < fields; f++)
   {
     const auto &o = out[f];
@@ -642,6 +644,7 @@ std::vector<MaxwellSectionScale> FinishMaxwellSections(
     auto &o = out[f];
     o.contact_runs = counts[4 * f], o.sliver_runs = counts[4 * f + 1];
     o.contact_3d = counts[4 * f + 2], o.sliver_3d = counts[4 * f + 3];
+    o.unread_rows_3d = counts[4 * fields], o.unread_placements_3d = counts[4 * fields + 1];
     o.largest_passing = range[2 * f], o.smallest_refused = -range[2 * f + 1];
   }
   // THE COUNT OF WM-R6 (information): the 3D reads CONDUCTORS by their own A_max whose

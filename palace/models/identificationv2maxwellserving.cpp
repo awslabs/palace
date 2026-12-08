@@ -70,7 +70,10 @@ MaxwellPlacementRead ReadPlacement(const StoredBuild &build,
                                    const MaxwellFootRead &foot)
 {
   MaxwellPlacementRead out;
-  out.sliver = std::any_of(held_wall.runs.begin(), held_wall.runs.end(),
+  // The runs as read (WR-R50): their unread knots out of each run's reading.
+  const std::vector<ContactRun> read_runs =
+      RunsReadAt(held_wall.runs, placement.unread_contacts);
+  out.sliver = std::any_of(read_runs.begin(), read_runs.end(),
                            [](const ContactRun &r) { return !r.readable; });
   const MaxwellWall &held = held_wall.wall;
   if (!held.accepted)
@@ -111,13 +114,17 @@ MaxwellPlacementRead ReadPlacement(const StoredBuild &build,
     return out;
   }
   // THE MASKED LOAD (ruling WM-R5 Q2): a foot that is no anchor masked (its contact no
-  // anchor, its segment not read); the anchoring feet's integrals, field after field.
+  // anchor, its segment not read), and (WM-R35; WR-R50) every contact row the lookup's map
+  // did not read; the anchoring feet's integrals, field after field.
+  const std::vector<std::uint8_t> unread =
+      ContactReadMask(held_wall.runs, build.stored.group.size(), placement.unread_contacts);
+  const bool masking = !placement.unread_contacts.empty();
   MaxwellWall masked;
   std::vector<int> kept;
   std::vector<double> s[2];
   for (std::size_t j = 0; j < ns; j++)
   {
-    if (!foot.off[j])
+    if (!foot.off[j] && !unread[held.segment_vertex[j]])
     {
       kept.push_back(held.segment_vertex[j]);
     }
@@ -126,19 +133,19 @@ MaxwellPlacementRead ReadPlacement(const StoredBuild &build,
   {
     for (std::size_t j = 0; j < ns; j++)
     {
-      for (int p = 0; p < 2 && !foot.off[j]; p++)
+      for (int p = 0; p < 2 && !foot.off[j] && !unread[held.segment_vertex[j]]; p++)
       {
         s[p].push_back(foot.s[p][f * ns + j]);
       }
     }
   }
-  if (kept.size() < ns)
+  if (kept.size() < ns || masking)
   {
-    // The guard's mask on the FAR-FACE vertices beside the held wall's CONTACT-SLIVER mask.
-    std::vector<std::uint8_t> mask = SliverMask(held_wall.runs, build.stored.group.size());
+    // The guard's mask on the FAR-FACE vertices beside the slivers and the unread rows.
+    std::vector<std::uint8_t> mask = unread;
     for (std::size_t j = 0; j < ns; j++)
     {
-      mask[held.segment_vertex[j]] = foot.off[j];
+      mask[held.segment_vertex[j]] = foot.off[j] || unread[held.segment_vertex[j]];
     }
     masked = PrepareMaxwellWall(build.stored, build.sheet, held_wall.planes, kMaxwellAnchor,
                                 mask);
@@ -152,7 +159,7 @@ MaxwellPlacementRead ReadPlacement(const StoredBuild &build,
       throw std::logic_error("a masked wall's R2.3 segments are not the anchoring feet");
     }
   }
-  const MaxwellWall &wall = (kept.size() < ns) ? masked : held;
+  const MaxwellWall &wall = (kept.size() < ns || masking) ? masked : held;
   const std::size_t nk = kept.size();
   const std::size_t ne = wall.edge_owner.size(), w = 2 * nf;
   for (std::size_t f = 0; f < nf; f++)
@@ -213,7 +220,7 @@ MaxwellPlacementRead ReadPlacement(const StoredBuild &build,
       scale = std::max(scale, std::hypot(mf.read.phi[0][v] - mf.read.V[0].at(0),
                                          mf.read.phi[1][v] - mf.read.V[1].at(0)));
     }
-    mf.contact = ContactRunDeparture(held_wall.runs, mf.read.phi, mf.read.V, scale);
+    mf.contact = ContactRunDeparture(read_runs, mf.read.phi, mf.read.V, scale);
     std::vector<double> b[2];
     MedianLoad(build.stored, wall, mf.read, loads, b);
     for (int p = 0; p < 2; p++)
@@ -478,10 +485,13 @@ ChunkConsumer MaxwellChunkConsumer(MaxwellServingState &state)
       const std::size_t F = state.fields.size();
       state.contact_count.assign(F, {0.0, 0.0});
       state.contact.assign(F, {0.0, std::numeric_limits<double>::infinity()});
+      state.unread_rows = 0.0, state.unread_placements = 0.0;
       for (std::size_t i = 0; i < serving.size(); i++)
       {
         auto &s = serving[i];
         const auto &r = state.reads[i];
+        state.unread_rows += static_cast<double>(s.unread_contacts);  // WR-R50's count
+        state.unread_placements += (s.unread_contacts > 0) ? 1.0 : 0.0;
         if (s.by != ServedBy::kStoredModel || r.fields.empty())
         {
           continue;

@@ -148,7 +148,9 @@ inline constexpr double kMaxwellReadingBar = 0.02;
 // last call. `t_um` the matching tolerance (the readable pieces' 2 t, WM-R13; set by
 // ServeMaxwellEnergies); after the last call, per field on this rank: `contact_count` the
 // owners CONDUCTORS by the contact check and those served whose wall holds a CONTACT-SLIVER
-// (in double), `contact` the largest departure that passed and the smallest refused.
+// (in double), `contact` the largest departure that passed and the smallest refused, and
+// over the block's placements `unread_rows` the contact rows the lookup's map did not read
+// and `unread_placements` the placements holding one (WM-R35; WR-R50; in double).
 struct MaxwellServingState
 {
   WalkMesh &walk;
@@ -160,6 +162,7 @@ struct MaxwellServingState
   std::vector<double> amax;
   double t_um = 0.0;
   std::vector<std::array<double, 2>> contact_count, contact;
+  double unread_rows = 0.0, unread_placements = 0.0;
 };
 
 // The consumer (collective on every call). On a chunk: ReadMaxwellChunk on its members;

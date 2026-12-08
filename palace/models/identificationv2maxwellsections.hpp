@@ -168,7 +168,9 @@ SectionIntegrand MaxwellSectionIntegrand(MaxwellSectionState &state);
 // CONTACT RUNS' COUNTS over ranks (formed in double): the section runs and the 3D owners
 // (their read in `three_d`) CONDUCTORS by the contact check, those served holding a
 // CONTACT-SLIVER, and over both kinds the largest contact departure that passed and the
-// smallest refused (none: infinity). `rows` (null: none): per run decided and field its
+// smallest refused (none: infinity); the 3D placements' contact rows the lookup's map did
+// not read and the placements holding one (WM-R35; WR-R50; the same at every field). `rows`
+// (null: none): per run decided and field its
 // MaxwellRunCheck, appended where the run is decided (rulings WM-R23 (A), WM-R24; an
 // application with a word: that word, its numbers NaN).
 struct MaxwellSectionScale
@@ -176,6 +178,7 @@ struct MaxwellSectionScale
   double sections = 0.0, scale = 0.0, stricter = 0.0;
   double contact_runs = 0.0, sliver_runs = 0.0, contact_3d = 0.0, sliver_3d = 0.0;
   double largest_passing = 0.0, smallest_refused = std::numeric_limits<double>::infinity();
+  double unread_rows_3d = 0.0, unread_placements_3d = 0.0;
 };
 std::vector<MaxwellSectionScale> FinishMaxwellSections(
     const MaxwellSectionState &state, std::vector<StretchApplication> &apps,
