@@ -288,6 +288,22 @@ one for that dependency as well. You can check that Spack finds it with
 spack info local.mfem | head -n 4
 ```
 
+#### Dependency Versions
+
+The Spack CI jobs build the dependency versions of the superbuild, in
+`cmake/ExternalGitTags.cmake`, without requiring them in the recipe: they come
+from the `spack-packages` commit that CI pins, and from the patches in
+`spack_repo/patches`, which add the versions that `spack-packages` lacks. After
+they concretize, the jobs check that every dependency has the version of the
+superbuild (`scripts/check-spack-versions` lists the differences that it
+allows), so a change of the pin or of a tag of the superbuild has to update the
+other side as well. To check an environment locally:
+
+```sh
+spack -e . concretize -f --test root
+scripts/check-spack-versions spack.lock
+```
+
 ## Iterating on Package Changes
 
 With your local repository configured, you can now iterate on *Palace*'s

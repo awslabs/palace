@@ -22,35 +22,14 @@ set(LIBXSMM_OPTIONS
   "VERBOSE=1"
 )
 
-# Homebrew Clang takes its macOS SDK from a per-target config file (e.g.
-# arm64-apple-macosx26.cfg). LIBXSMM adds -target arm64-apple-macos, which
-# matches none, so system headers are not found (seen with Homebrew LLVM 19.1.7
-# and 22.1.8, CMake 4.0.3). Pass the SDK as a compiler flag so system headers
-# remain available without requiring callers to export SDKROOT.
-if(CMAKE_SYSTEM_NAME MATCHES "Darwin")
-  set(LIBXSMM_OSX_SYSROOT "${CMAKE_OSX_SYSROOT}")
-  if(NOT IS_ABSOLUTE "${LIBXSMM_OSX_SYSROOT}")
-    set(LIBXSMM_OSX_SDK "${LIBXSMM_OSX_SYSROOT}")
-    if(NOT LIBXSMM_OSX_SDK)
-      set(LIBXSMM_OSX_SDK macosx)
-    endif()
-    execute_process(
-      COMMAND xcrun --sdk "${LIBXSMM_OSX_SDK}" --show-sdk-path
-      OUTPUT_VARIABLE LIBXSMM_OSX_SYSROOT
-      OUTPUT_STRIP_TRAILING_WHITESPACE
-      RESULT_VARIABLE LIBXSMM_XCRUN_RESULT
-    )
-    if(NOT LIBXSMM_XCRUN_RESULT EQUAL 0 OR NOT IS_ABSOLUTE "${LIBXSMM_OSX_SYSROOT}")
-      message(FATAL_ERROR
-        "Unable to determine the macOS SDK path for LIBXSMM using SDK "
-        "'${LIBXSMM_OSX_SDK}'"
-      )
-    endif()
-  endif()
-  list(APPEND LIBXSMM_OPTIONS
-    "RPM_OPT_FLAGS=-isysroot ${LIBXSMM_OSX_SYSROOT}"
-  )
-endif()
+# macOS SDK from xcrun (https://github.com/libxsmm/libxsmm/pull/1116, in the next release)
+include(PatchHelpers)
+set(LIBXSMM_PATCH_FILES)
+download_patch(LIBXSMM_PATCH_FILES "${CMAKE_BINARY_DIR}/extern/libxsmm-patches"
+  libxsmm_pr1116.diff
+  "https://github.com/libxsmm/libxsmm/commit/94fc7c10209f20c043d08b53d3df9f9345c78339.diff?full_index=1"
+  18cdac5e852c070dffee5edeb8480cee6549f36efef61c17f2a5aee3acbc4f54
+)
 
 # Always build LIBXSMM as a shared library
 list(APPEND LIBXSMM_OPTIONS
@@ -107,6 +86,10 @@ ExternalProject_Add(libxsmm
   PREFIX            ${CMAKE_BINARY_DIR}/extern/libxsmm-cmake
   BUILD_IN_SOURCE   TRUE
   UPDATE_COMMAND    ""
+  PATCH_COMMAND
+    git reset --hard &&
+    git clean -fd &&
+    git apply "${LIBXSMM_PATCH_FILES}"
   CONFIGURE_COMMAND ""
   BUILD_COMMAND     ${PALACE_MAKE_COMMAND} ${LIBXSMM_OPTIONS}
   INSTALL_COMMAND

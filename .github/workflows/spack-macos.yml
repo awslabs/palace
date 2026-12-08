@@ -22,13 +22,15 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  SPACK_PACKAGES_COMMIT: 41fb89176c50aa111aec1038f43c26e80d5bf083
+  SPACK_PACKAGES_COMMIT: 83a7913e7f6e0f46b403dca3f1bba7598d3d188e
   GITHUB_USER: ${{ github.actor }}
   GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
 jobs:
   # Filter to allow skipping the test if no relevant changes occurred.
   filter:
+    # Forks cannot read the GHCR buildcache, so they skip this workflow.
+    if: github.repository == 'awslabs/palace'
     runs-on: ubuntu-latest
     outputs:
       test: ${{ steps.filter.outputs.test }}
@@ -40,12 +42,14 @@ jobs:
           filters: |
             test:
               - 'palace/**'
+              - 'CMakeLists.txt'
               - 'cmake/**'
               - 'extern/**'
               - 'examples/**'
               - 'test/unit/**'
               - 'test/data/**'
               - 'spack_repo/**'
+              - 'scripts/check-spack-versions'
               - 'docs/src/developer/spack/**'
               - '.github/workflows/spack-macos.yml'
 
@@ -130,6 +134,9 @@ jobs:
           PALACE_REF="${PALACE_REF//\//-}"
           spack -e . develop --path="$(pwd)" local.palace@git."${PALACE_REF}"=develop
           spack -e . concretize -f --test root
+
+      - name: Check dependency versions
+        run: ./scripts/check-spack-versions spack.lock
 
       - name: Build Dependencies
         run: |

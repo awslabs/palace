@@ -1,0 +1,71 @@
+{
+  "Problem": {
+    "Type": "BoundaryMode",
+    "Verbose": 2,
+    "Output": "postpro/tilted"
+  },
+  "Model": {
+    "Mesh": "mesh/guide.mesh",
+    "L0": 1.0
+  },
+  "Domains": {
+    "Materials": [
+      {
+        "Attributes": [
+          1
+        ],
+        "Permeability": [
+          2.0,
+          1.5,
+          1.0
+        ],
+        "MaterialAxes": [
+          [
+            0.8660254037844387,
+            0.0,
+            -0.49999999999999994
+          ],
+          [
+            0.0,
+            1.0,
+            0.0
+          ],
+          [
+            0.49999999999999994,
+            0.0,
+            0.8660254037844387
+          ]
+        ]
+      }
+    ]
+  },
+  "Boundaries": {
+    "PEC": {
+      "Attributes": [
+        2,
+        3,
+        4,
+        5
+      ]
+    }
+  },
+  "Solver": {
+    "Order": 3,
+    "Device": "CPU",
+    "BoundaryMode": {
+      "Attributes": [
+        1
+      ],
+      "Freq": 0.5,
+      "N": 1,
+      "Target": 1.27,
+      "Tol": 1e-10
+    },
+    "Linear": {
+      "Type": "Default",
+      "KSPType": "GMRES",
+      "Tol": 1e-10,
+      "MaxIts": 200
+    }
+  }
+}

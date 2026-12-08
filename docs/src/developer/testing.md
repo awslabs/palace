@@ -154,6 +154,17 @@ this, CTest handles MPI processes correctly, and ensures that only one GPU test
 is being run at a time. If you compiled *Palace*, the total number of
 processes that could end up used in this example is `8 * OMP_NUM_THREADS`.
 
+By default, Open MPI 5 binds the processes of each `mpiexec` to CPU cores,
+always starting from the first ones. CTest starts each MPI test with its own
+`mpiexec`, so with `ctest -j` concurrent tests share the same few cores, run
+very slowly, and can time out. Disable the binding first, as CI does:
+
+```bash
+export OMPI_MCA_hwloc_base_binding_policy=none
+export PRTE_MCA_hwloc_default_binding_policy=none
+ctest -j8 --output-on-failure
+```
+
 To run specific tests categories, you can use regex matching, for example
 
 ```bash
@@ -260,9 +271,9 @@ to group cases into separate sweeps.
     These cases are tagged `[Regression][Long]` and registered as
     `long-*` ctest entries (label `long`); the long-tests CI workflow
     runs them via `ctest -L "^long$"` when the `trigger-long-tests`
-    PR label is applied. In an installed test tree, the `long` label also
-    covers the unit tests on the debug device (`debug-np1-*` and
-    `debug-np2-*`).
+    PR label is applied. In an installed test tree, the `debug` label
+    selects the unit tests on the debug device (`debug-np1-*` and
+    `debug-np2-*`), and the `long` label covers them too.
 
 Category tags are orthogonal to execution-style tags: a regression case is
 still `[Serial][Parallel][GPU][Regression]` because the same case is valid
@@ -503,15 +514,17 @@ data rather than reading from the source-tree `examples/` directory.
     Intel), MPI implementations (Open MPI, MPICH, Intel MPI), math libraries
     (OpenBLAS, ARMPL, MKL), and link/integer options across x86, ARM, macOS, and
     GPU runners. Each configuration runs the full unit test suite (serial +
-    parallel) and all default regression tests.
+    parallel) and all default regression tests. The `build-test-arm64-gcc`
+    job of `spack.yml`, a required check, also runs the unit tests on MFEM's
+    debug device (`--device debug`, on 1 and 2 processes), which fails on a
+    host access to data whose valid copy is on the device: `operator[]` and
+    `operator()` do not synchronize, so on a GPU such an access reads stale
+    data. Use `HostRead`, `HostWrite`, or `HostReadWrite` in tests too.
  3. Long tests (`long-tests.yml`): Expensive test cases (e.g.,
-    `transmon/transmon_amr`) that are too slow to run on every push, on a
-    Graviton4 (`arm64-8g`) runner. They also
-    run the unit tests on MFEM's debug device (`--device debug`, on 1 and 2
-    processes), which fails on a host access to data whose valid copy is on
-    the device: `operator[]` and `operator()` do not synchronize, so on a GPU
-    such an access reads stale data. Use `HostRead`, `HostWrite`, or
-    `HostReadWrite` in tests too.
+    `transmon/transmon_amr`, and the driven and eigenmode simulations of the
+    17-transmon processor in `qpu17/`) that are too slow to run on every
+    push, on a Graviton4 (`arm64-8g`) runner. They also run the unit tests on
+    the debug device.
 
 The `long-tests` check is required for merging, but long test execution is
 opt-in. The check passes when long testing is deferred. To request an
@@ -568,7 +581,8 @@ Each case reserves `PALACE_TESTS_NUMPROC * PALACE_TESTS_OMP_THREADS` CTest
 slots (`PROCESSORS`) and the harness pins `OMP_NUM_THREADS` to the configured
 value, so a runtime `OMP_NUM_THREADS` cannot desync the slot accounting. CI
 passes both values explicitly; `ctest -j N` then only bounds how many cases
-run concurrently.
+run concurrently. With Open MPI, disable its default core binding first, see
+[Running tests with CTest](#Running-tests-with-CTest).
 
 ```bash
 # CI-style: let CTest schedule the regression cases
@@ -577,7 +591,7 @@ ctest -L "^regression$" -j "$(nproc)" --output-on-failure
 # Just the cpw eigen cases
 ctest -L "^regression$" -R cpw_.*_eigen -j "$(nproc)" --output-on-failure
 
-# Long regression cases (transmon eigenmodes)
+# Long regression cases (transmon eigenmodes, driven and eigenmode 17-transmon processor)
 ctest -L "^long$" -j "$(nproc)" --output-on-failure
 ```
 
@@ -609,9 +623,24 @@ to match, so the accounting comes from a single source.
 #### Overrides
 
 Regression input fixtures and references are normal test data under
-`PALACE_TEST_DATA_DIR/regression` and are read-only. The only directory override
-is `--regression-run-dir`, which changes where live outputs are staged; by
-default this is `std::filesystem::temp_directory_path() / "palace-regression"`.
+`PALACE_TEST_DATA_DIR/regression` and are read-only. Each case stages its inputs
+and outputs in a subdirectory of a run root, such as `cpw/lumped_eigen`. By
+default, each run of `palace-unit-tests` gets a new run root
+`std::filesystem::temp_directory_path() / "palace-regression-XXXXXX"`, so
+concurrent runs never share a stage. Its path is printed when it is created. The
+stage of a passing case is removed when the case ends, so a run root is kept
+only when a case fails, aborts or times out, and then holds only the stages of
+such cases. The only directory override is `--regression-run-dir`, which sets a
+fixed run root, where each case wipes its stage when it starts and keeps it
+afterwards.
+
+To free the space of kept run roots, and of the fixed `palace-regression`
+directory that earlier versions used, remove them while no tests are running
+(the pattern also matches the run roots of running tests):
+
+```bash
+rm -rf "${TMPDIR:-/tmp}"/palace-regression "${TMPDIR:-/tmp}"/palace-regression-*
+```
 
 Per-case solver knobs:
 

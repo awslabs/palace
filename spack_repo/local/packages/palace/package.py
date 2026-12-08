@@ -20,6 +20,7 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
     maintainers("hughcars", "sbozzolo", "simlap")
 
     version("develop", branch="main")
+    version("0.20.0", tag="v0.20.0", commit="517fb78665f824d9603a1efd0a5f2f494685f924")
     version("0.19.0", tag="v0.19.0", commit="ca9a6a2d1e64a410229c3d7538507e5eae975cc6")
     version("0.18.1", tag="v0.18.1", commit="0dc74cdf8c36c58b69b21c4a06e816048ec0b83f")
     version("0.18.0", tag="v0.18.0", commit="b92aef83ecfe6d360c4b3d83e2122986297f6778")
@@ -201,15 +202,17 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
     # https://github.com/pghysels/STRUMPACK/pull/171, which lower the memory of the
     # distributed solver, of the source changes of the STRUMPACK commits 3f30760d and
     # 668cd1b8 by the STRUMPACK maintainer, which fix the pivoting of the distributed BLR
-    # fronts (to be removed with the next STRUMPACK release), and of the source changes of
+    # fronts (to be removed with the next STRUMPACK release), of the source changes of
     # https://github.com/pghysels/STRUMPACK/pull/174, which add the option to store the
-    # permutation of the distributed solver once per node, and of
+    # permutation of the distributed solver once per node, of the source changes of
+    # https://github.com/pghysels/STRUMPACK/pull/173, which add the option to invert the
+    # triangular factors of the distributed fronts (selective inversion), and of
     # https://github.com/pghysels/STRUMPACK/pull/167 for the Schur complements of
     # substructuring. Kept off the `with` blocks so the Palace variants are not folded
     # into the patch condition.
     depends_on(
         "strumpack@8.1.0",
-        when="@develop+strumpack",
+        when="@0.20:+strumpack",
         patches=[
             patch(
                 "https://github.com/pghysels/STRUMPACK/commit/"
@@ -256,6 +259,13 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
                 "10662658723d4d16f672c9d9f50540dc8dd732c9/extern/patch/STRUMPACK/"
                 "strumpack_pr174.diff",
                 sha256="9637614a092f57a708ca773a28f8271f8845662e03af5af45376c8ced3b95735",
+                when="@8.1.0",
+            ),
+            patch(
+                "https://raw.githubusercontent.com/awslabs/palace/"
+                "0b00898094ba6aea3f4f4f55da5e428c6bd40eb5/extern/patch/STRUMPACK/"
+                "strumpack_pr173.diff",
+                sha256="b1c059fd008af16e53f036bdcc9ea14b3d33b79b3a05ad06f12175b46b2e6d06",
                 when="@8.1.0",
             ),
             patch(
@@ -346,7 +356,7 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
     # the `with` blocks so the Palace variants are not folded into the patch conditions.
     depends_on(
         "hypre",
-        when="@develop",
+        when="@0.20:",
         patches=[
             patch(
                 "https://github.com/hypre-space/hypre/commit/"
@@ -374,6 +384,21 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
                 "hypre_ams_coarse_agglomeration.diff",
                 sha256="e72059250253adc29275a936a0ab322b9d8f231aa72a486c8c74755dfb2f152c",
                 when="@3.2.0:3.2.1",
+            ),
+        ],
+    )
+
+    # macOS SDK from xcrun (https://github.com/libxsmm/libxsmm/pull/1116), off the `with`
+    # blocks so the Palace variants are not folded into the patch condition
+    depends_on(
+        "libxsmm",
+        when="@develop+libxsmm",
+        patches=[
+            patch(
+                "https://github.com/libxsmm/libxsmm/commit/"
+                "94fc7c10209f20c043d08b53d3df9f9345c78339.diff?full_index=1",
+                sha256="18cdac5e852c070dffee5edeb8480cee6549f36efef61c17f2a5aee3acbc4f54",
+                when="@2.1.0",
             ),
         ],
     )
@@ -500,9 +525,11 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
             ),
         ],
     )
+    # The marking of tetrahedra for conforming refinement, first: the patches below apply
+    # after it. Palace 0.19 and 0.20 use the interface of mfem/mfem#3847.
     depends_on(
-        "mfem+mpi+metis+lapack@4.10:",
-        when="@0.19:",
+        "mfem@4.10:",
+        when="@0.19:0.20",
         patches=[
             # https://github.com/mfem/mfem/pull/3847
             patch(
@@ -511,12 +538,33 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
                 "50ead1a9a785e3273b2a72ff59ac8ed8a496b498.diff",
                 sha256="e9be1a0d4b2642ed1b72f31c36065cf0aacbe342b6594d5d943782c73a6177f4",
             ),
+        ],
+    )
+    depends_on(
+        "mfem@4.10:",
+        when="@develop",
+        patches=[
+            # https://github.com/mfem/mfem/pull/5761 (consistent marking of tetrahedra, the
+            # same for any partition)
+            patch(
+                "https://raw.githubusercontent.com/awslabs/palace/"
+                "a305d530e112dedcec28d6d6b89cecefc801b61c/extern/patch/mfem/"
+                "mfem_pr5761.diff",
+                sha256="b84c5b1f7dd6ca47d5635c45233428c81dfa0f56f8eff9bd198f77e226e61348",
+            ),
+        ],
+    )
+    depends_on(
+        "mfem+mpi+metis+lapack@4.10:",
+        when="@0.19:",
+        patches=[
             # https://github.com/mfem/mfem/pull/5353
             patch(
                 "https://raw.githubusercontent.com/awslabs/palace/"
                 "b22f654ab36fe01f1f3176349c60626efed1a6a2/extern/patch/mfem/"
                 "mfem_pr5353.diff",
                 sha256="c35f584090f97c84c12fc80e6d5c068512911d192132e18f5aa4254f507c5e4f",
+                when="@4.10.0",
             ),
             # https://github.com/mfem/mfem/pull/5711 (rebased onto the PR 5353
             # snapshot above, applied after it)
@@ -525,7 +573,20 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
                 "3316062b3655bed6aba8e856e066c20ac213f98c/extern/patch/mfem/"
                 "mfem_pr5711.diff",
                 sha256="4613a04c1cad8953b640c415ad093f4206390bc9bc49ad5d7042ec3bb8f6b470",
-                when="@4.10:",
+                when="@4.10.0",
+            ),
+            # https://github.com/mfem/mfem/pull/5353 as it is today, only for MFEM after
+            # 4.10.0: the pull request from the commit of MFEM master that is merged into
+            # it. It stands for the two patches above, since MFEM master has
+            # mfem/mfem#5711 and the pull request applies the DofTransformation in its
+            # delta assembly the same way (remove once the pull request is merged
+            # upstream and Lookahead flags it)
+            patch(
+                "https://github.com/mfem/mfem/compare/"
+                "dfa8f4edb44553e1bbfab196b559d64292c1dac6..."
+                "bac7e2205bb7a3fb706a90d46ebcd36ff165c485.diff",
+                sha256="926fca4634d9bd78fdcc0967722d31c71764f9018d8c356e0413b35bc4b3722a",
+                when="@4.10.1:",
             ),
             # https://github.com/mfem/mfem/pull/5494 (from the PR range)
             patch(
@@ -565,6 +626,24 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
                 sha256="ea248283d410f4d0cb98fff988aa34cd9d75bd57998f8d01cbbd4377139f3ea3",
                 when="@4.10:",
             ),
+            # https://github.com/mfem/mfem/pull/5698, two later commits of the same pull
+            # request, only for MFEM after 4.10.0, where the point matrices of the
+            # refinement transformations are DenseMatrixStack: the second commit declares
+            # them so in NCMesh::GetRootTransforms. The first one renames the parameter of
+            # that function, and the second is written against the new name (remove both
+            # once the pull request is merged upstream and Lookahead flags them)
+            patch(
+                "https://github.com/mfem/mfem/commit/"
+                "96e6cce0aa2fa8c9603251137b8fe3c5895e9a7e.diff?full_index=1",
+                sha256="e75a210ce208f288e042414c792dbb7a9fcda0309f538204885cbfc4fd95c9b5",
+                when="@4.10.1:",
+            ),
+            patch(
+                "https://github.com/mfem/mfem/commit/"
+                "f452170f0782e90d24cfb655eabc10c28f639c05.diff?full_index=1",
+                sha256="ff02a291c5c099c3d55e4d0167338f9d76143291f5e0c842f8971f40550a6336",
+                when="@4.10.1:",
+            ),
             # https://github.com/mfem/mfem/pull/5610
             patch(
                 "https://github.com/mfem/mfem/commit/"
@@ -580,13 +659,12 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
                 sha256="6a0a99ae986bb725987f4e6da1d03477c829f47d93984eb8d2c00c3cccaefd43",
                 when="@4.10:",
             ),
-            # https://github.com/mfem/mfem/pull/5717 (narrow to @4.10.0 once
-            # merged upstream and Lookahead flags it)
+            # https://github.com/mfem/mfem/pull/5717
             patch(
                 "https://github.com/mfem/mfem/commit/"
                 "d7d1f7f944d81f6f30a62a59ad70bf10f6ca1810.diff?full_index=1",
                 sha256="343b7d3b1762dd1edcbeacf9c80088b9993ec2a5e19fe578ef2e47a76b8cec14",
-                when="@4.10:",
+                when="@4.10.0",
             ),
             # https://github.com/mfem/mfem/pull/5721 (narrow to @4.10.0 once
             # merged upstream and Lookahead flags it)
@@ -630,13 +708,45 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
             ),
             # https://github.com/mfem/mfem/pull/5780: without GPU support in hypre,
             # HypreParVector wraps the host data of hypre as MemoryType::HOST, so that the
-            # debug device does not protect its pages (narrow to @4.10.0 once merged
-            # upstream and Lookahead flags it)
+            # debug device does not protect its pages
             patch(
                 "https://raw.githubusercontent.com/awslabs/palace/"
                 "48f86fa81ed110995e8bf6eda738650673077b2c/extern/patch/mfem/"
                 "mfem_pr5780.diff",
                 sha256="07c7214581cb5c11a4999e7bc473a67a16ae6a400c7220e1b2d743600fdee6f4",
+                when="@4.10.0",
+            ),
+            # https://github.com/mfem/mfem/pull/5436: a process without elements reads
+            # the nodes of its part of a mesh
+            patch(
+                "https://raw.githubusercontent.com/awslabs/palace/"
+                "cf89d7a4a3b7a34010ef70afccc33c6f6a784224/extern/patch/mfem/"
+                "mfem_pr5436.diff",
+                sha256="5affda3dcb7f749ea6e3f19633f00ec65b469635dc1e421d2517ef0a7c05e081",
+                when="@4.10.0",
+            ),
+            # https://github.com/mfem/mfem/pull/5791: ParMesh::PrintInfo reduces defined
+            # element sizes from a process without elements
+            patch(
+                "https://github.com/mfem/mfem/pull/5791.diff?full_index=1",
+                sha256="16843fe49626ded2f85e4f883a65128c2ad218ce56e41c6974f6a9d5828e5850",
+                when="@4.10.0",
+            ),
+        ],
+    )
+    # Palace develop: MFEM patches applied after the ones above.
+    depends_on(
+        "mfem",
+        when="@develop",
+        patches=[
+            # https://github.com/mfem/mfem/pull/5754 (narrow to @4.10.0 once merged upstream and
+            # Lookahead flags it): a conforming parallel space builds its prolongation again on
+            # all processes when it is updated
+            patch(
+                "https://raw.githubusercontent.com/awslabs/palace/"
+                "7cd9da1d2e2c77e4e272f668504f5e2f90de756a/extern/patch/mfem/"
+                "mfem_pr5754.diff",
+                sha256="8a5cfeaf4fa4d7f9e9fe656413096beb8bad0d6ac46558c3484a368e1695577a",
                 when="@4.10:",
             ),
         ],

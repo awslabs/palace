@@ -1099,8 +1099,8 @@ WriteRegionMesh(const std::string &path, const std::string &interface_path,
     mesh::DimensionalizeMesh(sub, length_scale);
     sub.Mesh::Print(out);
     text = out.str();
-    std::istringstream in(text);
-    collar = RegionCollar(mfem::Mesh(in, 1, 0, false), region_attributes);
+    std::istringstream read_back(text);
+    collar = RegionCollar(mfem::Mesh(read_back, 1, 0, false), region_attributes);
   }
   WriteRootOutputFile(path, comm, [&](std::ostream &out) { out << text; });
   return written;

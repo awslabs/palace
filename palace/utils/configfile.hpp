@@ -425,8 +425,36 @@ public:
   double omega_upper = 0.0;
 };
 
-using PermittivityTermData = std::variant<DrudeData, DebyeData, LorentzData,
-                                          PermittivityPoleData, DjordjevicSarkarData>;
+struct MattisBardeenData
+{
+public:
+  // Superconductor in the dirty limit: χ(s) = σ(ω)/(ε₀s), with σ(ω) = σₙ r(ħω/Δ, kB T/Δ)
+  // of Mattis and Bardeen. Normal-state conductivity σₙ/ε₀, gap Δ/ħ, and temperature
+  // kB T/ħ, as angular rates.
+  double sigma_n = 0.0;
+  double omega_gap = 0.0;
+  double omega_T = 0.0;
+};
+
+struct TabulatedConductivityData
+{
+public:
+  // Conductor with tabulated σ(ω) = σ₁ - iσ₂: χ(s) = σ(ω)/(ε₀s). Strictly increasing
+  // angular frequencies ω, and σ₁/ε₀ and σ₂/ε₀ as angular rates.
+  std::vector<double> omega = {}, sigma1 = {}, sigma2 = {};
+};
+
+using PermittivityTermData =
+    std::variant<DrudeData, DebyeData, LorentzData, PermittivityPoleData,
+                 DjordjevicSarkarData, MattisBardeenData, TabulatedConductivityData>;
+
+// The object form of a frequency-dependent relative permittivity, ε(s) = ε∞ + Σₖ χₖ(s).
+struct PermittivityModelData
+{
+public:
+  double eps_inf = 1.0;
+  std::vector<PermittivityTermData> terms = {};
+};
 
 struct MaterialData
 {
@@ -518,6 +546,26 @@ public:
   CurrentDipoleData(const json &source);
 };
 
+struct PlaneWaveData
+{
+public:
+  // Volume attributes of the total-field region, inside the Huygens surface. The plane wave
+  // is injected on the boundary of this region, which must be surrounded by vacuum.
+  std::vector<int> attributes = {};
+
+  // Propagation direction and polarization of the electric field (normalized; the
+  // polarization is made orthogonal to the propagation direction).
+  std::array<double, 3> direction{{0.0, 0.0, 0.0}};
+  std::array<double, 3> polarization{{0.0, 0.0, 0.0}};
+
+  // Electric field amplitude [V/m] and phase reference point (zero phase at this point).
+  double amplitude = 1.0;
+  std::array<double, 3> origin{{0.0, 0.0, 0.0}};
+
+  PlaneWaveData() = default;
+  PlaneWaveData(const json &source);
+};
+
 struct DomainData
 {
 public:
@@ -527,6 +575,7 @@ public:
   // Domain objects.
   std::vector<MaterialData> materials = {};
   std::map<int, CurrentDipoleData> current_dipole = {};
+  std::map<int, PlaneWaveData> plane_wave = {};
   DomainPostData postpro = {};
 
   // Optional PML regions, in blocks with their own stretch (with disjoint attributes).
@@ -594,6 +643,10 @@ struct ConductivityData
 public:
   // Electrical conductivity of the conductor [S/m].
   double sigma = 0.0;
+
+  // Optional relative permittivity of the conductor, for the displacement and polarization
+  // currents in its surface impedance (a number is ε∞ without terms).
+  std::optional<PermittivityModelData> permittivity;
 
   // Conductor relative permeability.
   double mu_r = 1.0;
@@ -733,6 +786,20 @@ public:
   // in the output. Excited ports must always be included; the parser will reject
   // configurations where an excited port has IncludeInSynthesis = false.
   bool include_in_synthesis = true;
+
+  // Whether this port receives a screened quasistatic anchor solve, (K₀ + ν²M) x = b_p with
+  // K₀ the static (DC) system stiffness, whose solution is added to the PROM basis during
+  // adaptive driven circuit synthesis. Anchor vectors provide the junction-anchored
+  // (unit-current) field configuration used by downstream bare-basis netlist extraction,
+  // without requiring a pseudo-inverse of the exported inverse-inductance matrix. Default
+  // false (opt-in, preserving existing behavior); requires an active port with a nonzero
+  // inductance, which may be negative (the linearized inductance of a Josephson junction
+  // biased at a phase beyond π/2, for example), included in synthesis. Of the k ports with
+  // an inductance under an excitation index, k - 1 need an anchor (the samples of the index
+  // span the quasistatic response to their combined drive), and so does a port with an
+  // inductance which is not excited. The responses of the two arms of a SQUID differ by its
+  // loop mode, which the basis then has too.
+  bool synthesis_anchor = false;
 
   // For each lumped port index, each element contains a list of attributes making up a
   // single element of a potentially multielement lumped port.
@@ -1152,6 +1219,22 @@ public:
   DomainOrthogonalizationWeight adaptive_circuit_synthesis_domain_orthog =
       DomainOrthogonalizationWeight::ENERGY;
 
+  // Write the PROM basis Eₖ, its curl, and the reduced solution coefficients yₖ(ω) at every
+  // output frequency, so the fields can be reconstructed offline as E(ω) = Σₖ yₖ(ω) Eₖ and
+  // B(ω) = (i / ω) Σₖ yₖ(ω) ∇×Eₖ.
+  bool adaptive_save_basis = false;
+
+  // Screening frequencies ν of the anchor solves during circuit synthesis [GHz]
+  // (nondimensionalized on input like the sweep frequencies), in ascending order. Each
+  // anchor system (K₀ + ν²M) x = b_p is symmetric, and positive definite for any ν > 0 when
+  // no port inductance is negative, so that the solve cannot resonate with band or
+  // near-degenerate basis modes. The lowest frequency should sit well below the sweep band,
+  // so that its anchor is the quasistatic (inductive-limit) response of the port; each
+  // other frequency adds the screened response of the port at that imaginary frequency, of
+  // the lossless DC-limit model, to the basis. A 0 (default) is replaced on input by one
+  // tenth of the lowest sweep frequency.
+  std::vector<double> adaptive_circuit_synthesis_anchor_freq = {0.0};
+
   DrivenSolverData() = default;
   DrivenSolverData(const json &driven);
 };
@@ -1184,6 +1267,10 @@ public:
   // Compute and set a starting vector for the eigenvalue solver.
   bool init_v0 = true;
   bool init_v0_const = false;
+
+  // Minimum quality factor of the eigenmodes searched for in problems with damping (SLEPc
+  // only, values <= 0.5 disable the restriction).
+  double min_q = 0.54;
 
   // Orthogonalize basis vectors using a mass matrix inner product, instead of generating
   // using a standard ℓ² (Euclidean) norm.
@@ -1427,6 +1514,11 @@ public:
   int strumpack_lossy_precision = 16;
   int strumpack_butterfly_l = 1;
 
+  // Selective inversion of the distributed fronts of the STRUMPACK coarse solvers: faster
+  // solves with a factorization, slower factorizations. Not a configuration key: set from
+  // the problem type in IoData::CheckConfiguration.
+  bool strumpack_selective_inversion = false;
+
   // Option to enable 3D process grid for SuperLU_DIST solver.
   bool superlu_3d = false;
 
@@ -1472,8 +1564,9 @@ public:
   bool estimator_mg = false;
 
   // Enable different variants of Gram-Schmidt orthogonalization for GMRES/FGMRES iterative
-  // solvers and SLEPc eigenvalue solver.
-  Orthogonalization gs_orthog = Orthogonalization::MGS;
+  // solvers and SLEPc eigenvalue solver. DEFAULT is MGS for SLEPc and device-dependent for
+  // GMRES/FGMRES (see GmresSolver::SetOrthogonalization).
+  Orthogonalization gs_orthog = Orthogonalization::DEFAULT;
 
   LinearSolverData() = default;
   LinearSolverData(const json &linear);
@@ -1585,6 +1678,7 @@ void Nondimensionalize(const Units &units, MaterialData &data);
 void Nondimensionalize(const Units &units, PMLData &data);
 void Nondimensionalize(const Units &units, ProbeData &data);
 void Nondimensionalize(const Units &units, CurrentDipoleData &data);
+void Nondimensionalize(const Units &units, PlaneWaveData &data);
 void Nondimensionalize(const Units &units, ConductivityData &data);
 void Nondimensionalize(const Units &units, ImpedanceData &data);
 void Nondimensionalize(const Units &units, SuperconductorData &data);

@@ -177,13 +177,7 @@ eigenvalues ``\omega`` is solved:
 ```
 
 where the matrix ``\bm{K}`` represents the discretized curl-curl operator, ``\bm{M}`` the
-mass term, and ``\bm{C}`` the port impedance boundary conditions. The damped frequency
-``\omega_d`` and quality factor ``Q`` are postprocessed from each of the resulting
-eigenvalues as
-
-```math
-\omega_d = \text{Re}\{\omega\} \,, \qquad Q = \frac{|\omega|}{2|\text{Im}\{\omega\}|} \,.
-```
+mass term, and ``\bm{C}`` the port impedance boundary conditions.
 
 When wave port, surface conductivity, or second-order absorbing boundary conditions are used,
 a nonlinear eigenvalue problem is solved:
@@ -193,6 +187,45 @@ a nonlinear eigenvalue problem is solved:
 ```
 
 where the matrix ``\bm{A}_2`` represents the nonlinear frequency-dependent boundary conditions.
+
+The damped frequency ``\omega_d`` and quality factor ``Q`` are postprocessed from each of the
+resulting eigenpairs ``(\omega, \bm{x})``. For an exact eigenpair, the energy balance of the
+eigenvector vanishes,
+
+```math
+\bm{x}^H(\bm{K}+i\omega\bm{C}-\omega^2\bm{M}+\bm{A}_2(\omega))\bm{x} = 0 \,,
+```
+
+where the real part balances the magnetic and electric energies of the mode, and the
+imaginary part the power it dissipates against the decay of its stored energy. The
+frequency is that of the eigenvalue, and the decay rate ``\gamma`` is the root of the
+imaginary part of the energy balance at that frequency:
+
+```math
+\omega_d = \text{Re}\{\omega\} \,, \qquad
+\text{Im}\left\{\bm{x}^H(\bm{K}+i\omega_{EB}\bm{C}-\omega_{EB}^2\bm{M}+\bm{A}_2(\omega_{EB}))\bm{x}\right\} = 0 \,, \quad
+\omega_{EB} = \omega_d + i\gamma \,, \qquad
+Q = \frac{|\omega_{EB}|}{2|\gamma|} \,.
+```
+
+`eig.csv` reports ``\omega_{EB}`` (`Re{f}` and `Im{f}`, divided by ``2\pi``) and ``Q``. An
+error of the eigenvalue solve, for example from the inexact linear solves of the spectral
+transformation, perturbs the eigenvalue ``\omega`` by an absolute error which is shared by
+its real and imaginary parts: for a weakly damped mode, the relative error of the quality
+factor ``|\omega|/(2|\text{Im}\{\omega\}|)`` of the eigenvalue is up to ``2Q`` times its
+relative error. The decay rate ``\gamma`` depends on the eigenvector through the quadratic
+forms of the operators, and an error of the eigenvector perturbs it to first order, without
+this amplification. The frequency is not taken from the energy balance: its real part
+involves the magnetic energy, which amplifies the error of the eigenvector at the scale of
+the mesh, an error which the shift-and-invert eigenvalue solve suppresses in the eigenvalue.
+*Palace* warns when the eigenvalue of a requested mode differs from ``\omega_{EB}`` by more
+than ten times the tolerance of the eigenvalue solve, relative to ``|\omega_{EB}|``: the
+real part of the eigenvalue is then not converged to the tolerance either. The eigenvalue is
+kept, with a warning, when the energy balance cannot be used: when its imaginary part has no
+real root, when the iteration with the frequency-dependent terms does not converge or they
+cannot be evaluated (a wave port mode solve which does not converge), and when its real part
+does not vanish at ``\omega_{EB}``, so that the eigenvector does not solve the problem at
+the frequency of its eigenvalue, as for a spurious gradient field.
 
 The eigenmodes are normalized such that they have unit norm and their mean phase is a positive real number.
 
@@ -392,6 +425,24 @@ ports. When the port cross-section is lossy, for example with
 the port boundary, the propagation constant ``k_{n,m}`` is complex, and its imaginary
 part (the attenuation of the port mode) is kept in the boundary condition and in the incident field,
 so that the port is matched to its own mode.
+
+For an anisotropic permeability, the in-plane magnetic field of a mode, ``\bm{H}_t``, comes
+from the in-plane part of the curl of its electric field,
+``(\nabla\times\bm{E})_t = -\hat{\bm{n}}\times(\nabla_t E_n + ik_n\bm{E}_t)``, which is
+``\nabla_t E_n + ik_n\bm{E}_t`` rotated by 90 degrees about the port normal ``\hat{\bm{n}}``.
+The in-plane terms of the eigenvalue problem and ``\mu_r^{-1}`` in the coefficient ``\gamma``
+are therefore ``[\hat{\bm{n}}\times]^T\mu_r^{-1}[\hat{\bm{n}}\times]``, the inverse
+permeability rotated in the same way: for ``\mu_r = \text{diag}(\mu_x, \mu_y, \mu_z)`` and the
+normal ``\hat{\bm{z}}``, the field ``E_y`` has the inverse permeability ``1/\mu_x`` of its
+magnetic field ``H_x``. The same holds for the 2D eigenvalue problem of a
+[boundary mode simulation](guide/problem.md#Mode-analysis-problems). This assumes that the
+normal is a principal axis of ``\mu_r``. Otherwise, the terms which couple the normal and
+in-plane parts of the magnetic field are odd in ``k_n`` and are left out, the in-plane terms
+use the inverse of the in-plane block of ``\mu_r``, and the normal ones the normal component
+of ``\mu_r^{-1}``. The propagation constant of the modes with the electric field along a
+principal axis in the plane is then exact, but not their field, which lacks a phase across
+the cross-section, nor the impedances and wave port S-parameters computed from it, and
+*Palace* warns about such materials.
 
 The modes of a lossy cross-section are orthogonal under the unconjugated (reciprocity) pairing
 ``\int_\Gamma (\bm{E}_m\times\bm{H}_k)\cdot\bm{n}\,dS``, and not under the power pairing
@@ -602,9 +653,9 @@ orthogonalized real and imaginary components, ``\mathrm{Re}(\bm{x}^*)`` and
 ``\mathrm{Im}(\bm{x}^*)``, as separate real basis vectors. The Gram-Schmidt
 orthogonalization variant is controlled by
 [`config["Solver"]["Driven"]["AdaptiveGSOrthogonalization"]`](config/reference.md#config-solver-driven),
-though most users should not need to change it. `"MGS"` is applied as `"CGS2"`, classical
-Gram-Schmidt with reorthogonalization, which is as stable with three reductions per vector
-(one per pass and one for the norm) instead of one per basis vector.
+though most users should not need to change it. `"MGS"` and `"Default"` are applied as
+`"CGS2"`, classical Gram-Schmidt with reorthogonalization, which is as stable with two
+reductions per vector, one per pass, instead of one per basis vector.
 
 An HDM solution is only as accurate as its linear solve:
 [`config["Solver"]["Linear"]["Tol"]`](config/reference.md#config-solver-linear) bounds a
@@ -810,6 +861,46 @@ the part of a [Floquet wave vector](#Floquet-periodic-boundary-conditions) tange
 boundary exceeds ``\sqrt{2}k``, for which *Palace* prints a warning. The first-order
 condition is passive.
 
+In the two-dimensional eigenvalue problem of a wave port or a boundary mode simulation, the
+absorbing boundary conditions apply on the edges of the cross-section, which are
+boundaries of the 3D model parallel to the direction of propagation, for the field
+``\bm{E} = (\bm{E}_t + E_n\hat{\bm{n}})e^{-ik_n x_n}``. On an edge with the unit tangent
+``\bm{\tau}`` in the plane of the cross-section, the component of the curl of the field
+normal to the boundary is ``(\partial_\tau E_n + ik_n E_\tau)e^{-ik_n x_n}``, and the
+second-order term of the weak form of the 3D problem, the integral over the boundary of
+``\beta`` times the product of these components of the curls of the field and of the test
+function, becomes
+
+```math
+\beta\int_{\partial\Omega}(\partial_\tau E_n + ik_n E_\tau)(\partial_\tau v_n - ik_n v_\tau)\,dl
+```
+
+per unit length, for the test function ``\bm{v} = (\bm{v}_t + v_n\hat{\bm{n}})e^{ik_n x_n}``.
+Its ``k_n^2`` term adds to the matrix of the eigenvalue ``k_n^2``, which then depends on
+frequency. The propagation constant is part of the tangential wavenumber on the edges, so
+the second-order condition is not passive on the edges where the effective index
+``\text{Re}\{k_n\}/k_0`` of a mode exceeds ``\sqrt{2}`` times the refractive index of the
+material: for example, on edges in vacuum, for the quasi-TEM mode of a coplanar waveguide on
+a substrate with a relative permittivity above 3. *Palace* warns about the modes which have
+field on such edges, whose loss is then underestimated, or which gain energy along the guide,
+with ``\text{Im}\{k_n\} > 0``.
+
+Where a wave port meets a second-order absorbing boundary, the integration by parts of the
+second-order term over the absorbing faces beyond the port, which the port boundary
+condition stands for, leaves a term along the edge ``e`` of the port on the absorbing
+boundary. With the outward normals ``\hat{\bm{n}}_p`` of the port and ``\hat{\bm{n}}_a`` of
+the absorbing boundary, and ``\bm{t} = \hat{\bm{n}}_p\times\hat{\bm{n}}_a``, the normal
+component of the curl of the outgoing port mode on the absorbing boundary is
+``\bm{t}\cdot(\nabla_t E_n + ik_n\bm{E}_t)``, and the full modal ``\hat{\bm{n}}\times\bm{H}``
+of the port boundary condition (in the modal correction, the excitation and the
+S-parameters) has the added term
+
+```math
+\frac{\beta}{-i\omega}\int_e \bm{t}\cdot(\nabla_t E_n + ik_n\bm{E}_t)\,(\bm{v}\cdot\bm{t})\,dl
+```
+
+so that a port is matched to its mode also next to a second-order absorbing boundary.
+
 Additionally, while metals with finite conductivity can be modeled using an impedance
 boundary condition with constant impedance ``Z_s``, a more accurate model taking into
 account the frequency dependence of the skin depth is
@@ -828,7 +919,11 @@ Z_s = \frac{1}{\delta\sigma}\left(\frac{\sinh{\nu}+\sin{\nu}}{\cosh{\nu}-\cos{\n
 ```
 
 where ``\nu = h/\delta`` and ``h`` is the layer thickness. This model correctly produces the
-DC limit when ``h\ll\delta``.
+DC limit when ``h\ll\delta``. Both are ``Z_s = i\omega\mu/k`` and ``Z_s\coth(kh/2)`` with
+``k^2 = i\omega\mu\sigma``, ``k = (1+i)/\delta``, which hold for a complex conductivity as
+well: *Palace* evaluates them with
+``k^2 = i\omega\mu(\sigma + i\omega\epsilon_0\epsilon(\omega))`` when the conductor has a
+permittivity. For a London superconductor, ``Z_s = i\omega\mu\lambda_L\coth(h/2\lambda_L)``.
 
 ## Energy-participation ratios
 
@@ -894,10 +989,11 @@ current ``I_{mj} = \overline{V}_{mj}/R_j``:
 where ``\bm{E}_{m,t}`` is the tangential electric field of mode ``m`` on element ``e`` of
 the port and ``R_{s,e}`` is the sheet resistance of that element.
 
-When the active resistive ports are the only loss,
-``\sum_j |\kappa_{mj}| = 2\,\text{Im}\{\omega_m\}``, so ``\sum_j 1/Q_{mj}`` is
-``|\omega_m|/\text{Re}\{\omega_m\}`` times the ``1/Q`` of the eigenvalue above, and close
-to it only when ``Q \gg 1``.
+When the active resistive ports are the only loss, the energy balance of the eigenvector
+gives ``\sum_j |\kappa_{mj}| = 2\,\text{Im}\{\omega_m\}`` to round-off (see
+[Eigenmode calculations](#Eigenmode-calculations)), so ``\sum_j 1/Q_{mj}`` is
+``|\omega_m|/\text{Re}\{\omega_m\}`` times the ``1/Q`` of `eig.csv`, and close to it only
+when ``Q \gg 1``.
 
 ## Bulk and interface dielectric loss
 
