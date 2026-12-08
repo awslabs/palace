@@ -6,11 +6,13 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <iterator>
 #include <limits>
 #include <optional>
 #include <utility>
 #include <variant>
 #include <mfem.hpp>
+#include "utils/conductivitymodel.hpp"
 
 namespace palace::permittivity
 {
@@ -23,6 +25,25 @@ struct Overloaded : Ts...
 {
   using Ts::operator()...;
 };
+
+// χ(s) = σ(ω)/s of a conductor term at s = iω, with σ continued to a complex ω from Re ω
+// to first order, σ(Re ω) + i Im ω σ'(Re ω) (see the header), and σ(-ω*) = σ(ω)* of a real
+// response for Re ω < 0.
+template <typename T>
+std::complex<double> ConductorSusceptibility(const T &t, std::complex<double> s)
+{
+  const std::complex<double> omega(s.imag(), -s.real());
+  MFEM_VERIFY(omega.real() != 0.0, "MattisBardeen and TabulatedConductivity permittivity "
+                                   "terms are not defined at zero frequency!");
+  const double w = std::abs(omega.real());
+  std::complex<double> sigma = conductivity::Conductivity(t, w);
+  if (omega.imag() != 0.0)
+  {
+    sigma += std::complex<double>(0.0, omega.imag()) *
+             conductivity::ConductivityDerivative(t, w);
+  }
+  return ((omega.real() > 0.0) ? sigma : std::conj(sigma)) / s;
+}
 
 std::complex<double> TermSusceptibility(const config::PermittivityTermData &term,
                                         std::complex<double> s)
@@ -48,16 +69,21 @@ std::complex<double> TermSusceptibility(const config::PermittivityTermData &term
             return chi;
           },
           [s](const config::DjordjevicSarkarData &t) -> std::complex<double>
-          { return t.strength * std::log((s + t.omega_upper) / (s + t.omega_lower)); }},
+          { return t.strength * std::log((s + t.omega_upper) / (s + t.omega_lower)); },
+          [s](const config::MattisBardeenData &t) -> std::complex<double>
+          { return ConductorSusceptibility(t, s); },
+          [s](const config::TabulatedConductivityData &t) -> std::complex<double>
+          { return ConductorSusceptibility(t, s); }},
       term);
 }
 
 // Time-averaged stored energy of a typed or Djordjevic-Sarkar term as a susceptibility
 // (see the header): a relaxation b₀/(s + a₀) stores a₀b₀/(ω² + a₀²) = Re χ, and an
 // oscillator b₀/(s² + a₁s + a₀) stores (b₀ω² + a₀b₀)/((a₀ − ω²)² + a₁²ω²), the averages
-// of W with ⟨x ẋ⟩ = 0. A PoleResidue term specifies no stored energy (HasStoredEnergy),
-// except an exact zero pole, which has zero additional stored energy by convention (see
-// the header).
+// of W with ⟨x ẋ⟩ = 0. A conductor term stores the kinetic energy of its carriers,
+// −Re χ = σ₂/ω, as a Drude term. A PoleResidue term specifies no stored energy
+// (HasStoredEnergy), except an exact zero pole, which has zero additional stored energy by
+// convention (see the header).
 double TermStoredEnergy(const config::PermittivityTermData &term, double omega)
 {
   const double w2 = omega * omega;
@@ -84,7 +110,11 @@ double TermStoredEnergy(const config::PermittivityTermData &term, double omega)
                    return 0.5 * t.strength *
                           std::log((w2 + t.omega_upper * t.omega_upper) /
                                    (w2 + t.omega_lower * t.omega_lower));
-                 }},
+                 },
+                 [omega](const config::MattisBardeenData &t)
+                 { return -conductivity::Conductivity(t, omega).imag() / omega; },
+                 [omega](const config::TabulatedConductivityData &t)
+                 { return -conductivity::Conductivity(t, omega).imag() / omega; }},
       term);
 }
 
@@ -139,6 +169,13 @@ void TermRates(const config::PermittivityTermData &term, std::vector<double> &ra
                         {
                           rates.push_back(t.omega_lower);
                           rates.push_back(t.omega_upper);
+                        },
+                        [&](const config::MattisBardeenData &t)
+                        { rates.push_back(t.omega_gap); },
+                        [&](const config::TabulatedConductivityData &t)
+                        {
+                          rates.push_back(t.omega.front());
+                          rates.push_back(t.omega.back());
                         }},
              term);
 }
@@ -229,24 +266,80 @@ PoleTerms(const std::vector<config::PermittivityTermData> &terms)
                           },
                           [&](const config::PermittivityPoleData &t)
                           { AppendPole(t.pole, t.residue, poles); },
-                          [](const config::DjordjevicSarkarData &) {}},
+                          [](const config::DjordjevicSarkarData &) {},
+                          [](const config::MattisBardeenData &) {},
+                          [](const config::TabulatedConductivityData &) {}},
                term);
   }
   return poles;
 }
 
-std::vector<config::DjordjevicSarkarData>
-DjordjevicSarkarTerms(const std::vector<config::PermittivityTermData> &terms)
+std::vector<config::PermittivityTermData>
+NonRationalTerms(const std::vector<config::PermittivityTermData> &terms)
 {
-  std::vector<config::DjordjevicSarkarData> ds;
-  for (const auto &term : terms)
+  std::vector<config::PermittivityTermData> nonrational;
+  std::ranges::copy_if(terms, std::back_inserter(nonrational),
+                       [](const auto &term)
+                       {
+                         return std::holds_alternative<config::DjordjevicSarkarData>(
+                                    term) ||
+                                IsConductorTerm(term);
+                       });
+  return nonrational;
+}
+
+bool IsConductorTerm(const config::PermittivityTermData &term)
+{
+  return std::holds_alternative<config::MattisBardeenData>(term) ||
+         std::holds_alternative<config::TabulatedConductivityData>(term);
+}
+
+std::vector<config::PermittivityTermData>
+ConductorTerms(const config::DomainData &domains, const config::BoundaryData &boundaries)
+{
+  std::vector<config::PermittivityTermData> conductor_terms;
+  auto Add = [&conductor_terms](const std::vector<config::PermittivityTermData> &terms)
   {
-    if (const auto *t = std::get_if<config::DjordjevicSarkarData>(&term))
+    std::copy_if(terms.begin(), terms.end(), std::back_inserter(conductor_terms),
+                 IsConductorTerm);
+  };
+  for (const auto &material : domains.materials)
+  {
+    Add(material.permittivity_terms);
+  }
+  for (const auto &data : boundaries.conductivity)
+  {
+    if (data.permittivity)
     {
-      ds.push_back(*t);
+      Add(data.permittivity->terms);
     }
   }
-  return ds;
+  return conductor_terms;
+}
+
+ConductorTermAccuracy
+GetConductorTermAccuracy(const std::vector<config::PermittivityTermData> &terms,
+                         std::complex<double> omega)
+{
+  constexpr double q_min = 10.0;
+  const double w = std::abs(omega.real());
+  auto accuracy = ConductorTermAccuracy::ACCURATE;
+  for (const auto &term : terms)
+  {
+    const auto *table = std::get_if<config::TabulatedConductivityData>(&term);
+    if (table && (w < table->omega.front() * (1.0 - 1.0e-9) ||
+                  w > table->omega.back() * (1.0 + 1.0e-9)))
+    {
+      return ConductorTermAccuracy::OUTSIDE_TABLE;
+    }
+    const auto *mb = std::get_if<config::MattisBardeenData>(&term);
+    if (omega.imag() != 0.0 && IsConductorTerm(term) &&
+        (2.0 * q_min * std::abs(omega.imag()) > w || (mb && w > 2.0 * mb->omega_gap)))
+    {
+      accuracy = ConductorTermAccuracy::INACCURATE_CONTINUATION;
+    }
+  }
+  return accuracy;
 }
 
 std::complex<double> Susceptibility(const std::vector<config::PermittivityTermData> &terms,
@@ -280,7 +373,9 @@ double StaticSusceptibility(const std::vector<config::PermittivityTermData> &ter
                      return (t.pole.imag() > 0.0) ? 2.0 * c.real() : c.real();
                    },
                    [](const config::DjordjevicSarkarData &t)
-                   { return t.strength * std::log(t.omega_upper / t.omega_lower); }},
+                   { return t.strength * std::log(t.omega_upper / t.omega_lower); },
+                   [](const config::MattisBardeenData &) { return inf; },
+                   [](const config::TabulatedConductivityData &) { return inf; }},
         term);
   }
   return chi;
@@ -384,6 +479,33 @@ void CheckTerms(double eps_inf, const std::vector<config::PermittivityTermData> 
                               t.omega_lower > 0.0 && t.omega_upper > t.omega_lower,
                           "DjordjevicSarkar frequencies must satisfy UpperFrequency > "
                           "LowerFrequency > 0!");
+            },
+            [](const config::MattisBardeenData &t)
+            {
+              MFEM_VERIFY(std::isfinite(t.sigma_n) && std::isfinite(t.omega_gap) &&
+                              std::isfinite(t.omega_T) && t.sigma_n > 0.0 &&
+                              t.omega_gap > 0.0 && t.omega_T >= 0.0,
+                          "MattisBardeen NormalConductivity and Gap must be positive and "
+                          "Temperature nonnegative!");
+            },
+            [](const config::TabulatedConductivityData &t)
+            {
+              const std::size_t n = t.omega.size();
+              MFEM_VERIFY(n >= 2 && t.sigma1.size() == n && t.sigma2.size() == n,
+                          "TabulatedConductivity Frequency, Sigma1, and Sigma2 must have "
+                          "the same size, at least 2!");
+              for (std::size_t i = 0; i < n; i++)
+              {
+                MFEM_VERIFY(std::isfinite(t.omega[i]) && t.omega[i] > 0.0 &&
+                                (i == 0 || t.omega[i] > t.omega[i - 1]),
+                            "TabulatedConductivity Frequency must be positive and "
+                            "strictly increasing!");
+                // The monotone interpolant of a nonnegative σ₁ is nonnegative: passive.
+                MFEM_VERIFY(std::isfinite(t.sigma1[i]) && std::isfinite(t.sigma2[i]) &&
+                                t.sigma1[i] >= 0.0,
+                            "TabulatedConductivity Sigma1 must be nonnegative: a negative "
+                            "real conductivity has gain!");
+              }
             }},
         term);
   }

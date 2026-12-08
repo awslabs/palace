@@ -44,21 +44,23 @@ enum class ProblemType : char;
 // it has a damping term, each Add* method to which it contributes a term, and if a term
 // depends on frequency, the list of frequency-dependent terms (sigma_terms and the
 // ExtraSystemBdrMassTerm methods, from which the summed ExtraSystemBdrMass methods and
-// their preconditioner forms are built). Outside this class, SpaceOperator names each
-// type for its 3D boundary checks (CheckBoundaryProperties), and
-// config::BoundaryData::GetCrossSectionEdgeAttributes for the boundary edges of 2D
+// their preconditioner forms are built) and, if the term has a nonzero static limit,
+// AddStaticExtraSystemBdrMassCoefficients. Outside this class, SpaceOperator and
+// BoundaryModeOperator name each type for their boundary checks (CheckBoundaryProperties),
+// and config::BoundaryData::GetCrossSectionEdgeAttributes for the boundary edges of 2D
 // cross-sections.
 //
 // Next to a frequency-dependent material k, an absorbing boundary depends on frequency
 // through the scale r_k(ω) of its material (FarfieldBoundaryOperator::GetDispersiveScale).
 // Its first-order term is one of the frequency-dependent boundary mass terms, and its
 // second-order terms are added with those of the other absorbing boundaries
-// (AddExtraSystemBdrCoefficients). The real and imaginary parts of their scales have no
-// sign where r_k is not real (a lossy material, or a Drude medium below its plasma
-// frequency), so the real preconditioner of the 3D solve and both preconditioners of a 2D
-// mode solve take the magnitudes of these terms, and the coarse level of the complex
-// preconditioner of the 3D solve, where a real-valued coarse solve flips the sign of the
-// second-order curl-curl term, the magnitude of that term
+// (AddExtraSystemBdrCoefficients), and in a 2D mode solve are second-order absorbing
+// boundary terms of their own (the SecondOrderFarfieldTerm methods). The real and imaginary
+// parts of their scales have no sign where r_k is not real (a lossy material, or a Drude
+// medium below its plasma frequency), so the real preconditioner of the 3D solve and both
+// preconditioners of a 2D mode solve take the magnitudes of these terms, and the coarse
+// level of the complex preconditioner of the 3D solve, where a real-valued coarse solve
+// flips the sign of the second-order curl-curl term, the magnitude of that term
 // (AddFlippedPreconditionerBdrCoefficients); otherwise, the complex preconditioner of the
 // 3D solve has the terms of the system.
 //
@@ -161,6 +163,24 @@ public:
       MaterialPropertyCoefficient &frbi, MaterialPropertyCoefficient *fpbr,
       MaterialPropertyCoefficient *fpbi);
 
+  // Add the static limits (ω → 0) of the frequency-dependent boundary mass terms to the
+  // boundary coefficient of a vector field (the tangential trace), for the static system
+  // stiffness K + A2(0) of the quasistatic anchor solves of circuit synthesis. Only a
+  // rational impedance boundary whose Robin coefficient has a nonzero static limit
+  // contributes (SurfaceRationalImpedanceOperator::GetStaticRobinCoefficient, for example
+  // an inductive sheet, Zs ~ s·L): the scales of finite conductivity boundaries and of the
+  // absorbing boundaries next to a frequency-dependent material vanish as ω → 0, and the
+  // second-order absorbing terms, whose pole at ω = 0 has no static limit, are left out.
+  // No term is evaluated at ω = 0. For the screening s² = nu2 of the anchor solves, the
+  // capacitive term nu2 q₂ of the polynomial part q₀ + q₁ s + q₂ s² of the Robin
+  // coefficient of each rational impedance boundary is added too, as circuit synthesis puts
+  // q₂ in the capacitance matrix (a parallel LC sheet, g(s) = 1/L + C s², is then the
+  // Impedance sheet with the same L and C), and so are the finite conductivity terms at
+  // s = ν, where they are real and positive: a good conductor, whose term vanishes at DC,
+  // is nearly PEC at the screening frequency.
+  void AddStaticExtraSystemBdrMassCoefficients(MaterialPropertyCoefficient &fb,
+                                               double nu2 = 0.0) const;
+
   // The frequency-dependent terms of a real-valued preconditioner of the 3D solve at ω,
   // in one coefficient each: the boundary curl-curl (dfb), boundary mass (fb), and rotated
   // boundary mass (frb) terms of AddExtraSystemBdrCoefficients, without the mixed boundary
@@ -207,6 +227,24 @@ public:
                                                    double coeff = 1.0) const;
   std::complex<double> GetExtraSystemBdrMassTermScale(int i,
                                                       std::complex<double> omega) const;
+
+  // The second-order absorbing boundary terms of a 2D mode solve one at a time, for
+  // the index 0 <= i < GetNumSecondOrderFarfieldTerms() (none without second-order
+  // absorbing boundaries): one for the absorbing boundaries next to no
+  // frequency-dependent material, then one for those next to each frequency-dependent
+  // material k (in the order of FarfieldBoundaryOperator::GetDispersiveMaterial). A
+  // term is the curl-curl coefficient of the absorbing boundary condition, μ⁻¹c₀,
+  // times coeff (see the CurlCurlBdrCoefficients methods of FarfieldBoundaryOperator),
+  // scaled by β(ω) = 1/(2iω), or 1/(2iω r_k(ω)) next to material k
+  // (FarfieldBoundaryOperator::GetDispersiveScale), at the (possibly complex)
+  // frequency ω: the coefficient β μ⁻¹c₀ of the boundary curl-curl term of the 3D
+  // solve (AddExtraSystemBdrCoefficients), without Floquet terms. A term can have no
+  // boundary elements on the mesh.
+  int GetNumSecondOrderFarfieldTerms() const;
+  void AddSecondOrderFarfieldTermCoefficients(int i, MaterialPropertyCoefficient &fb,
+                                              double coeff = 1.0) const;
+  std::complex<double> GetSecondOrderFarfieldTermScale(int i,
+                                                       std::complex<double> omega) const;
 
   // The label of term i in output files and log lines (surfsigma_<group>,
   // rationalz_<boundary>, and farfield_permittivity_<k>), and the name of its boundary in

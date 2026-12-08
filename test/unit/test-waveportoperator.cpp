@@ -13,10 +13,12 @@
 #include <utility>
 #include <vector>
 #include <Eigen/Dense>
+#include <fmt/format.h>
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include "fem/integrator.hpp"
 #include "fem/mesh.hpp"
 #include "fixtures.hpp"
 #include "linalg/operator.hpp"
@@ -24,6 +26,7 @@
 #include "models/postoperator.hpp"
 #include "models/spaceoperator.hpp"
 #include "models/waveportoperator.hpp"
+#include "test-helpers.hpp"
 #include "utils/communication.hpp"
 #include "utils/constants.hpp"
 #include "utils/filesystem.hpp"
@@ -898,6 +901,410 @@ TEST_CASE("WavePortOperator London slab", "[waveportoperator][Serial][Parallel]"
       CAPTURE(h, target, pec_back, idx, n_exact, n_eff, data.kn0.imag() / omega);
       CHECK(std::abs(data.kn0.imag()) < 1.0e-6 * std::abs(data.kn0.real()));
       CHECK_THAT(n_eff, WithinRel(n_exact, 1.0e-7));
+    }
+  }
+}
+
+TEST_CASE("WavePortOperator absorbing boundaries on the port edges",
+          "[waveportoperator][Serial][Parallel]")
+{
+  // The ports z = 0 and z = L of a box between PEC plates at y = 0 and y = H, with
+  // absorbing sides at x = 0 and x = W, have the cross-section of
+  // test::ExactAbsorbingParallelPlateKn, whose fundamental mode (m = 0) is the port mode,
+  // with the absorbing boundary condition of the 3D solve, of first or second order, on
+  // the edges of the ports. The two conditions give modes 1e-2 apart. With the
+  // second-order condition, the m = 1 mode with Eₓ = 0, whose field along the guide, Eₙ,
+  // varies along the absorbing edges, has the terms which couple Eₙ and Eₜ on them: next
+  // to the m = 1 mode with Hₓ = 0, it is the second mode from the target n_eff = 0.76, and
+  // the other modes are far from both. (The regression case
+  // rectangular_guide_driven_absorbing_edges checks the port boundary condition with the
+  // term of the second-order condition along these edges.)
+  MPI_Comm comm = Mpi::World();
+  constexpr double W = 1.0, H = 0.5, L = 0.5, freq_ghz = 0.5;
+  const auto order_and_m = GENERATE(std::pair{1, 0}, std::pair{2, 0}, std::pair{2, 1});
+  const int abc_order = order_and_m.first, m = order_and_m.second;
+  auto Port = [m](int attr, bool excitation)
+  {
+    json port = {{"Index", attr == 1 ? 1 : 2}, {"Attributes", {attr}}};
+    if (excitation)
+    {
+      port["Excitation"] = true;
+    }
+    if (m > 0)
+    {
+      port["Mode"] = 2;
+      port["Target"] = 0.76;
+    }
+    return port;
+  };
+  // MakeCartesian3D boundary attributes: z = 0 is 1, y = 0 is 2, x = W is 3, y = H is 4,
+  // x = 0 is 5, and z = L is 6.
+  json setup = {
+      {"Problem", {{"Type", "Driven"}, {"Output", ""}}},
+      {"Model", {{"Mesh", "box.mesh"}, {"L0", 1.0}}},
+      {"Domains", {{"Materials", json::array({{{"Attributes", {1}}}})}}},
+      {"Boundaries",
+       {{"PEC", {{"Attributes", {2, 4}}}},
+        {"Absorbing", {{"Attributes", {3, 5}}, {"Order", abc_order}}},
+        {"WavePort", json::array({Port(1, true), Port(6, false)})}}},
+      {"Solver",
+       {{"Order", 2},
+        {"Driven",
+         {{"Samples", json::array({{{"Type", "Point"}, {"Freq", {freq_ghz}}}})}}}}}};
+  IoData iodata(setup, /*print=*/false);
+  auto smesh = std::make_unique<mfem::Mesh>(
+      mfem::Mesh::MakeCartesian3D(8, 4, 1, mfem::Element::HEXAHEDRON, W, H, L));
+  iodata.model.Lc = mesh::ComputeReferenceLength(smesh, comm);
+  iodata.NondimensionalizeInputs(smesh);
+  std::vector<std::unique_ptr<Mesh>> mesh;
+  mesh.push_back(std::make_unique<Mesh>(std::make_unique<mfem::ParMesh>(comm, *smesh)));
+  auto space_op = std::make_unique<SpaceOperator>(iodata, mesh);
+  auto &wp_op = space_op->GetWavePortOp();
+  REQUIRE(wp_op.Size() == 2);
+  const double omega =
+      2.0 * std::numbers::pi *
+      iodata.units.Nondimensionalize<Units::ValueType::FREQUENCY>(freq_ghz);
+  wp_op.PrepareFrequency(omega);
+  const double k0 = 2.0 * std::numbers::pi * freq_ghz * 1.0e9 / electromagnetics::c0_;
+  const auto n_exact = test::ExactAbsorbingParallelPlateKn(W, H, k0, m, abc_order) / k0;
+  const auto n_other = test::ExactAbsorbingParallelPlateKn(W, H, k0, m, 3 - abc_order) / k0;
+  CHECK(std::abs(n_other - n_exact) > 1.0e-2 * std::abs(n_exact));
+  for (const auto &[idx, data] : wp_op)
+  {
+    const std::complex<double> n_eff = data.kn0 / omega;
+    CAPTURE(abc_order, m, idx, n_eff, n_exact, n_other);
+    CHECK(std::abs(n_eff - n_exact) < (m == 0 ? 1.0e-5 : 1.0e-3) * std::abs(n_exact));
+  }
+}
+
+TEST_CASE("WavePortOperator WavePortPEC on second-order absorbing edges",
+          "[waveportoperator][Serial][Parallel]")
+{
+  // The box of "WavePortOperator absorbing boundaries on the port edges", with second-order
+  // absorbing sides which are also "WavePortPEC": PEC for the port mode solves, so the
+  // ports have the TE10 mode of a PEC rectangle, with kₙ² = k₀² - (π/W)², and the
+  // absorbing sides have no second-order terms on their edges, nor the port boundary
+  // condition along them.
+  MPI_Comm comm = Mpi::World();
+  constexpr double W = 1.0, H = 0.5, L = 0.5, freq_ghz = 0.5;
+  const bool waveport_pec = GENERATE(false, true);
+  json setup = {
+      {"Problem", {{"Type", "Driven"}, {"Output", ""}}},
+      {"Model", {{"Mesh", "box.mesh"}, {"L0", 1.0}}},
+      {"Domains", {{"Materials", json::array({{{"Attributes", {1}}}})}}},
+      {"Boundaries",
+       {{"PEC", {{"Attributes", {2, 4}}}},
+        {"Absorbing", {{"Attributes", {3, 5}}, {"Order", 2}}},
+        {"WavePort", json::array({{{"Index", 1}, {"Attributes", {1}}, {"Excitation", true}},
+                                  {{"Index", 2}, {"Attributes", {6}}}})}}},
+      {"Solver",
+       {{"Order", 2},
+        {"Driven",
+         {{"Samples", json::array({{{"Type", "Point"}, {"Freq", {freq_ghz}}}})}}}}}};
+  if (waveport_pec)
+  {
+    setup["Boundaries"]["WavePortPEC"] = {{"Attributes", {3, 5}}};
+  }
+  IoData iodata(setup, /*print=*/false);
+  auto smesh = std::make_unique<mfem::Mesh>(
+      mfem::Mesh::MakeCartesian3D(8, 4, 1, mfem::Element::HEXAHEDRON, W, H, L));
+  iodata.model.Lc = mesh::ComputeReferenceLength(smesh, comm);
+  iodata.NondimensionalizeInputs(smesh);
+  std::vector<std::unique_ptr<Mesh>> mesh;
+  mesh.push_back(std::make_unique<Mesh>(std::make_unique<mfem::ParMesh>(comm, *smesh)));
+  SpaceOperator space_op(iodata, mesh);
+  auto &wp_op = space_op.GetWavePortOp();
+  REQUIRE(wp_op.Size() == 2);
+  const double omega =
+      2.0 * std::numbers::pi *
+      iodata.units.Nondimensionalize<Units::ValueType::FREQUENCY>(freq_ghz);
+  wp_op.PrepareFrequency(omega);
+  const double k0 = 2.0 * std::numbers::pi * freq_ghz * 1.0e9 / electromagnetics::c0_;
+  const double n_pec = std::sqrt(1.0 - std::pow(std::numbers::pi / (W * k0), 2));
+  for (const auto &[idx, data] : wp_op)
+  {
+    const std::complex<double> n_eff = data.kn0 / omega;
+    CAPTURE(waveport_pec, idx, n_eff, n_pec);
+    CHECK(data.second_order_farfield_edges == !waveport_pec);
+    if (waveport_pec)
+    {
+      CHECK(data.farfield_edges.empty());
+      CHECK(std::abs(n_eff - n_pec) < 1.0e-4 * n_pec);
+    }
+    else
+    {
+      CHECK(std::abs(n_eff - n_pec) > 1.0e-2 * n_pec);
+    }
+  }
+}
+
+TEST_CASE("WavePortOperator edge term of second-order absorbing boundaries",
+          "[waveportoperator][Serial][Parallel]")
+{
+  // The ports of the box of "WavePortOperator absorbing boundaries on the port edges", with
+  // second-order absorbing sides, have the term of the second-order condition along their
+  // edges on them in the full n×H form of the mode (here 0.18 of its face term), and so in
+  // the modal correction W: the complex-frequency path of eigenmode simulations and circuit
+  // synthesis (EvaluateComplex), at a real frequency, gives the W of driven simulations
+  // (GetModalCorrectionOperator).
+  MPI_Comm comm = Mpi::World();
+  constexpr double W = 1.0, H = 0.5, L = 0.5, freq_ghz = 0.5;
+  json setup = {
+      {"Problem", {{"Type", "Driven"}, {"Output", ""}}},
+      {"Model", {{"Mesh", "box.mesh"}, {"L0", 1.0}}},
+      {"Domains", {{"Materials", json::array({{{"Attributes", {1}}}})}}},
+      {"Boundaries",
+       {{"PEC", {{"Attributes", {2, 4}}}},
+        {"Absorbing", {{"Attributes", {3, 5}}, {"Order", 2}}},
+        {"WavePort", json::array({{{"Index", 1}, {"Attributes", {1}}, {"Excitation", true}},
+                                  {{"Index", 2}, {"Attributes", {6}}}})}}},
+      {"Solver",
+       {{"Order", 2},
+        {"Driven",
+         {{"Samples", json::array({{{"Type", "Point"}, {"Freq", {freq_ghz}}}})}}}}}};
+  IoData iodata(setup, /*print=*/false);
+  auto smesh = std::make_unique<mfem::Mesh>(
+      mfem::Mesh::MakeCartesian3D(8, 4, 1, mfem::Element::HEXAHEDRON, W, H, L));
+  iodata.model.Lc = mesh::ComputeReferenceLength(smesh, comm);
+  iodata.NondimensionalizeInputs(smesh);
+  std::vector<std::unique_ptr<Mesh>> mesh;
+  mesh.push_back(std::make_unique<Mesh>(std::make_unique<mfem::ParMesh>(comm, *smesh)));
+  SpaceOperator space_op(iodata, mesh);
+  auto &wp_op = space_op.GetWavePortOp();
+  auto &nd_fespace = space_op.GetNDSpace();
+  const auto &dbc_tdof_list = space_op.GetNDDbcTDofLists().back();
+  const double omega =
+      2.0 * std::numbers::pi *
+      iodata.units.Nondimensionalize<Units::ValueType::FREQUENCY>(freq_ghz);
+  wp_op.SetSynthesisEigTol(1.0e-11, 1.0e-12);
+
+  const int n = nd_fespace.GetTrueVSize();
+  ComplexVector x(n), y_real(n), y_complex(n);
+  x.UseDevice(true);
+  for (auto *y : {&y_real, &y_complex})
+  {
+    y->UseDevice(true);
+    *y = 0.0;
+  }
+  x.Real().Randomize(1);
+  x.Imag().Randomize(2);
+  linalg::SetSubVector(x, dbc_tdof_list, 0.0);
+
+  auto W_real = wp_op.GetModalCorrectionOperator(omega, nd_fespace, dbc_tdof_list);
+  REQUIRE(W_real);
+  W_real->Mult(x, y_real);
+  const auto contribution = wp_op.EvaluateComplex(omega, true, nd_fespace, dbc_tdof_list);
+  REQUIRE(contribution.available);
+  REQUIRE(contribution.W);
+  contribution.W->Mult(x, y_complex);
+
+  // The edge term and the face term of the full n×H form of the mode of each port.
+  for (const auto &[idx, data] : wp_op)
+  {
+    auto cr = data.GetModeExcitationCoefficientReal(true);
+    auto ci = data.GetModeExcitationCoefficientImag(true);
+    REQUIRE(data.GetModeEdgeIntegrator(false, 1.0));
+    double norm[2] = {0.0, 0.0};
+    mfem::Array<int> marker(data.GetAttrMarker());
+    for (int k = 0; k < 2; k++)
+    {
+      mfem::LinearForm lr(&nd_fespace.Get()), li(&nd_fespace.Get());
+      if (k == 0)
+      {
+        lr.AddBoundaryIntegrator(new VectorFEBoundaryLFIntegrator(*cr), marker);
+        li.AddBoundaryIntegrator(new VectorFEBoundaryLFIntegrator(*ci), marker);
+      }
+      else
+      {
+        lr.AddBoundaryIntegrator(data.GetModeEdgeIntegrator(false, 1.0).release(), marker);
+        li.AddBoundaryIntegrator(data.GetModeEdgeIntegrator(true, 1.0).release(), marker);
+      }
+      ComplexVector v(n);
+      v.UseDevice(true);
+      for (auto [lf, t] : {std::pair{&lr, &v.Real()}, std::pair{&li, &v.Imag()}})
+      {
+        lf->UseFastAssembly(false);
+        lf->Assemble();
+        nd_fespace.GetProlongationMatrix()->MultTranspose(*lf, *t);
+      }
+      norm[k] = linalg::Norml2(comm, v);
+    }
+    CAPTURE(idx, norm[0], norm[1]);
+    CHECK(norm[1] > 0.1 * norm[0]);
+    CHECK(norm[1] < 0.3 * norm[0]);
+  }
+
+  auto RelDiff = [&](const ComplexVector &a, const ComplexVector &b)
+  {
+    ComplexVector d(a);
+    linalg::AXPY(std::complex<double>(-1.0, 0.0), b, d);
+    return linalg::Norml2(comm, d) / linalg::Norml2(comm, b);
+  };
+  CAPTURE(RelDiff(y_complex, y_real));
+  CHECK(RelDiff(y_complex, y_real) < 1.0e-6);
+}
+
+TEST_CASE("WavePortOperator mode which gains energy on second-order absorbing edges",
+          "[waveportoperator][Serial][Parallel]")
+{
+  // The ports z = 0 and z = L of a box with the cross-section of "ModeEigenSolver slow
+  // modes on second-order absorbing edges", a slab of permittivity 11.45 and thickness d on
+  // a PMC plane y = 0 under the absorbing boundary y = H, between PEC sides: with the
+  // second-order absorbing boundary condition, the port mode, the TE0 mode of the slab,
+  // gains energy along the port, and each port warns about it.
+  MPI_Comm comm = Mpi::World();
+  constexpr double W = 1.0e-3, H = 5.0e-3, L = 2.0e-3, d = 3.0e-3, freq_ghz = 7.0;
+  const int abc_order = GENERATE(1, 2);
+  // MakeCartesian3D boundary attributes: z = 0 is 1, y = 0 is 2, x = W is 3, y = H is 4,
+  // x = 0 is 5, and z = L is 6.
+  json setup = {
+      {"Problem", {{"Type", "Driven"}, {"Output", ""}}},
+      {"Model", {{"Mesh", "box.mesh"}, {"L0", 1.0}}},
+      {"Domains",
+       {{"Materials", json::array({{{"Attributes", {1}}, {"Permittivity", 11.45}},
+                                   {{"Attributes", {2}}}})}}},
+      {"Boundaries",
+       {{"PEC", {{"Attributes", {3, 5}}}},
+        {"Absorbing", {{"Attributes", {4}}, {"Order", abc_order}}},
+        {"WavePort", json::array({{{"Index", 1}, {"Attributes", {1}}, {"Excitation", true}},
+                                  {{"Index", 2}, {"Attributes", {6}}}})}}},
+      {"Solver",
+       {{"Order", 2},
+        {"Driven",
+         {{"Samples", json::array({{{"Type", "Point"}, {"Freq", {freq_ghz}}}})}}}}}};
+  IoData iodata(setup, /*print=*/false);
+  auto smesh = std::make_unique<mfem::Mesh>(
+      mfem::Mesh::MakeCartesian3D(1, 10, 2, mfem::Element::HEXAHEDRON, W, H, L));
+  mfem::Vector center(3);
+  for (int e = 0; e < smesh->GetNE(); e++)
+  {
+    smesh->GetElementCenter(e, center);
+    smesh->SetAttribute(e, (center(1) < d) ? 1 : 2);
+  }
+  smesh->SetAttributes();
+  iodata.model.Lc = mesh::ComputeReferenceLength(smesh, comm);
+  iodata.NondimensionalizeInputs(smesh);
+  std::vector<std::unique_ptr<Mesh>> mesh;
+  mesh.push_back(std::make_unique<Mesh>(std::make_unique<mfem::ParMesh>(comm, *smesh)));
+  SpaceOperator space_op(iodata, mesh);
+  auto &wp_op = space_op.GetWavePortOp();
+  REQUIRE(wp_op.Size() == 2);
+  const double omega =
+      2.0 * std::numbers::pi *
+      iodata.units.Nondimensionalize<Units::ValueType::FREQUENCY>(freq_ghz);
+  const auto out = test::CaptureStdout([&] { wp_op.PrepareFrequency(omega); });
+  for (const auto &[idx, data] : wp_op)
+  {
+    const std::complex<double> n_eff = data.kn0 / omega;
+    CAPTURE(abc_order, idx, n_eff);
+    CHECK(n_eff.real() > std::sqrt(2.0));
+    CHECK((n_eff.imag() > 0.0) == (abc_order > 1));
+  }
+  if (Mpi::Root(comm))
+  {
+    CAPTURE(abc_order);
+    CHECK((out.find("with field on second-order absorbing edges which are not passive") !=
+           std::string::npos) == (abc_order > 1));
+  }
+}
+
+TEST_CASE("WavePortOperator anisotropic permeability",
+          "[waveportoperator][Serial][Parallel]")
+{
+  // The port z = 0 of a PEC box W x H x L with μ = diag(μx, μy, μz) has the modes of
+  // "ModeEigenSolver anisotropic permeability": the mode with E along y, varying along x,
+  // has kₙ² = μx (k₀² - (π/W)²/μz), that with E along x, varying along y, kₙ² = μy (k₀² -
+  // (π/H)²/μz), and with the uniaxial μ = diag(μₜ, μₜ, μz), the TM11 mode has kₙ² = μₜ k₀²
+  // - (π/W)² - (π/H)², independent of μz. For μ with the principal values (2, 1.5, 1)
+  // rotated by 30 degrees about y, tilted from the port normal, the mode with E along y has
+  // kₙ² = μxx (k₀² - (μ⁻¹)zz (π/W)²). The in-plane magnetic field of the mode, of its n×H
+  // and of the port boundary condition, has the inverse permeability rotated by 90 degrees
+  // as well: for the first mode, with the voltage V = E₀ H across the guide at x = W/2,
+  // Z_PV = 2 (H/W) Z₀ k₀ μx / kₙ.
+  MPI_Comm comm = Mpi::World();
+  constexpr double W = 1.0, H = 0.4, L = 0.25, freq_ghz = 0.5;
+  const double k0 = 2.0 * std::numbers::pi * freq_ghz * 1.0e9 / electromagnetics::c0_;
+  const double c = std::cos(std::numbers::pi / 6.0), s = std::sin(std::numbers::pi / 6.0);
+  struct Mode
+  {
+    std::array<double, 3> mu;
+    std::array<std::array<double, 3>, 3> axes;
+    double kn2;
+    bool te10;
+  };
+  const std::array<std::array<double, 3>, 3> identity = {
+      {{1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}}};
+  const double mu_xx = 2.0 * c * c + s * s, muinv_zz = 0.5 * s * s + c * c;
+  const Mode modes[] = {{{2.0, 3.0, 1.0},
+                         identity,
+                         2.0 * (k0 * k0 - std::pow(std::numbers::pi / W, 2)),
+                         true},
+                        {{2.0, 3.0, 1.0},
+                         identity,
+                         3.0 * (k0 * k0 - std::pow(std::numbers::pi / H, 2)),
+                         false},
+                        {{1.5, 1.5, 1.0},
+                         identity,
+                         1.5 * k0 * k0 - std::pow(std::numbers::pi / W, 2) -
+                             std::pow(std::numbers::pi / H, 2),
+                         false},
+                        {{2.0, 1.5, 1.0},
+                         {{{c, 0.0, -s}, {0.0, 1.0, 0.0}, {s, 0.0, c}}},
+                         mu_xx * (k0 * k0 - muinv_zz * std::pow(std::numbers::pi / W, 2)),
+                         false}};
+  for (const auto &mode : modes)
+  {
+    const double kn_exact = std::sqrt(mode.kn2);
+    // MakeCartesian3D boundary attributes: z = 0 is 1, and the other faces 2 to 6.
+    json port = {{"Index", 1},          {"Attributes", {1}},
+                 {"Excitation", true},  {"Target", kn_exact / k0},
+                 {"EigenTol", 1.0e-10}, {"KSPTol", 1.0e-10}};
+    if (mode.te10)
+    {
+      port["VoltagePath"] = json::array({{0.5 * W, 0.0, 0.0}, {0.5 * W, H, 0.0}});
+    }
+    json setup = {
+        {"Problem", {{"Type", "Driven"}, {"Output", ""}}},
+        {"Model", {{"Mesh", "box.mesh"}, {"L0", 1.0}}},
+        {"Domains",
+         {{"Materials", json::array({{{"Attributes", {1}},
+                                      {"Permeability", mode.mu},
+                                      {"MaterialAxes", mode.axes}}})}}},
+        {"Boundaries",
+         {{"PEC", {{"Attributes", {2, 3, 4, 5, 6}}}}, {"WavePort", json::array({port})}}},
+        {"Solver",
+         {{"Order", 2},
+          {"Driven",
+           {{"Samples", json::array({{{"Type", "Point"}, {"Freq", {freq_ghz}}}})}}}}}};
+    IoData iodata(setup, /*print=*/false);
+    auto smesh = std::make_unique<mfem::Mesh>(
+        mfem::Mesh::MakeCartesian3D(30, 12, 1, mfem::Element::HEXAHEDRON, W, H, L));
+    iodata.model.Lc = mesh::ComputeReferenceLength(smesh, comm);
+    iodata.NondimensionalizeInputs(smesh);
+    std::vector<std::unique_ptr<Mesh>> mesh;
+    mesh.push_back(std::make_unique<Mesh>(std::make_unique<mfem::ParMesh>(comm, *smesh)));
+    SpaceOperator space_op(iodata, mesh);
+
+    auto &wp_op = space_op.GetWavePortOp();
+    REQUIRE(wp_op.Size() == 1);
+    const double omega =
+        2.0 * std::numbers::pi *
+        iodata.units.Nondimensionalize<Units::ValueType::FREQUENCY>(freq_ghz);
+    wp_op.PrepareFrequency(omega);
+    for (const auto &[idx, data] : wp_op)
+    {
+      const std::complex<double> n_eff = data.kn0 / omega;
+      CAPTURE(mode.mu, n_eff, kn_exact / k0);
+      CHECK(std::abs(n_eff - kn_exact / k0) < 1.0e-5 * kn_exact / k0);
+      if (mode.te10)
+      {
+        const double Z_PV =
+            data.GetCharacteristicImpedance().real() * electromagnetics::Z0_;
+        const double Z_PV_exact =
+            2.0 * (H / W) * electromagnetics::Z0_ * k0 * mode.mu[0] / kn_exact;
+        CAPTURE(Z_PV, Z_PV_exact);
+        CHECK_THAT(Z_PV, WithinRel(Z_PV_exact, 1.0e-4));
+      }
     }
   }
 }

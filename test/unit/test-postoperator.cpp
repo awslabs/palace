@@ -7,6 +7,7 @@
 #include <fstream>
 #include <iterator>
 #include <numbers>
+#include <sstream>
 #include <string>
 #include <vector>
 #include <fmt/format.h>
@@ -1064,6 +1065,155 @@ TEST_CASE_METHOD(test::SharedTempDir, "Field export",
       CHECK_FALSE(fs::exists(extra_field));
     }
   }
+}
+
+TEST_CASE_METHOD(test::SharedTempDir, "Error indicator output without elements",
+                 "[postoperator][Serial][Parallel]")
+{
+  // A mesh of a single element, on the first process: the others have no elements and no
+  // local error indicators.
+  IoData iodata = IoData(Units(1.0, 1.0));
+  iodata.domains.materials.emplace_back().attributes = {1};
+  iodata.boundaries.pec.attributes = {1};
+  iodata.problem.type = ProblemType::ELECTROSTATIC;
+  iodata.problem.output = temp_dir.string();
+  iodata.problem.output_formats.gridfunction = true;
+  iodata.solver.electrostatic.n_post = 1;
+  iodata.CheckConfiguration();
+
+  auto comm = Mpi::World();
+  auto serial_mesh = std::make_unique<mfem::Mesh>(
+      mfem::Mesh::MakeCartesian3D(1, 1, 1, mfem::Element::HEXAHEDRON));
+  iodata.model.Lc = mesh::ComputeReferenceLength(serial_mesh, comm);
+  iodata.NondimensionalizeInputs(serial_mesh);
+  int partitioning[] = {0};
+  std::vector<std::unique_ptr<Mesh>> mesh;
+  mesh.push_back(std::make_unique<Mesh>(
+      std::make_unique<mfem::ParMesh>(comm, *serial_mesh, partitioning)));
+  REQUIRE(mesh.back()->GetNE() == (Mpi::Root(comm) ? 1 : 0));
+  LaplaceOperator laplace_op(iodata, mesh);
+  PostOperator<ProblemType::ELECTROSTATIC> post_op(iodata, laplace_op);
+
+  Vector eta(mesh.back()->GetNE());
+  eta = 2.0;
+  post_op.MeasureFinalize(ErrorIndicator(std::move(eta)));
+  Mpi::Barrier(comm);
+
+  // The summary statistics of the indicator are those of its single element.
+  if (Mpi::Root(comm))
+  {
+    std::ifstream csv(fs::path(iodata.problem.output) / "error-indicators.csv");
+    std::string header, values;
+    REQUIRE(std::getline(csv, header));
+    REQUIRE(std::getline(csv, values));
+    std::istringstream row(values);
+    std::string value;
+    int num_values = 0;
+    while (std::getline(row, value, ','))
+    {
+      CHECK_THAT(std::stod(value), WithinRel(2.0, 1.0e-12));
+      num_values++;
+    }
+    CHECK(num_values == 4);
+  }
+  const auto pad_digits = post_op.GetPadDigitsDefault();
+  for (int i = 0; i < Mpi::Size(comm); i++)
+  {
+    CHECK(fs::is_regular_file(fs::path(iodata.problem.output) / "gridfunction" /
+                              "electrostatic" /
+                              fmt::format("indicator.gf.{:0{}d}", i, pad_digits)));
+  }
+}
+
+TEST_CASE_METHOD(test::SharedTempDir, "Field output leaves the mesh coordinates unchanged",
+                 "[postoperator][gridfunction][paraview][Serial][Parallel]")
+{
+  // Writing fields scales the mesh to the units of its input and back. Its coordinates must
+  // come back bit for bit, not scaled back by 1 / L: the marking of a conformal mesh for
+  // refinement (at a rebalance, for example) compares edge lengths exactly, so a change by
+  // round-off would change the adapted mesh.
+  Units units(0.496, 1.453);
+  IoData iodata = IoData(units);
+  iodata.domains.materials.emplace_back().attributes = {1};
+  iodata.boundaries.pec.attributes = {1};
+  iodata.problem.type = ProblemType::ELECTROSTATIC;
+  iodata.problem.output_formats.paraview = true;
+  iodata.problem.output_formats.gridfunction = true;
+  iodata.problem.output = temp_dir.string();
+  iodata.solver.electrostatic.n_post = 1;
+  iodata.CheckConfiguration();
+
+  constexpr int resolution = 3;
+  constexpr double length = 12.2;
+  auto serial_mesh = std::make_unique<mfem::Mesh>(
+      mfem::Mesh::MakeCartesian3D(resolution, resolution, resolution,
+                                  mfem::Element::TETRAHEDRON, length, length, length));
+  for (int i = 0; i < serial_mesh->GetNV(); i++)
+  {
+    // Generic coordinates, which scaling back would not all give back.
+    double *x = serial_mesh->GetVertex(i);
+    const double s = 0.1 * std::sin(1.7 * x[0] + 2.3 * x[1] + 0.9 * x[2] + i);
+    x[0] += s;
+    x[1] += 2.0 * s;
+    x[2] += 3.0 * s;
+  }
+  auto comm = Mpi::World();
+  if (Mpi::Size(comm) > serial_mesh->GetNE())
+  {
+    SKIP("Mesh has fewer elements than processes");
+  }
+  iodata.model.Lc = mesh::ComputeReferenceLength(serial_mesh, comm);
+  iodata.NondimensionalizeInputs(serial_mesh);
+  const auto mesh_Lc0 = iodata.units.GetMeshLengthRelativeScale();
+
+  // Scaling back by 1 / L would not give back every coordinate.
+  {
+    mfem::Mesh copy(*serial_mesh);
+    mesh::DimensionalizeMesh(copy, mesh_Lc0);
+    mesh::NondimensionalizeMesh(copy, mesh_Lc0);
+    int changed = 0;
+    for (int i = 0; i < copy.GetNV(); i++)
+    {
+      changed +=
+          !std::equal(copy.GetVertex(i), copy.GetVertex(i) + 3, serial_mesh->GetVertex(i));
+    }
+    REQUIRE(changed > 0);
+  }
+
+  std::vector<std::unique_ptr<Mesh>> mesh;
+  mesh.push_back(
+      std::make_unique<Mesh>(std::make_unique<mfem::ParMesh>(comm, *serial_mesh)));
+  auto &pmesh = mesh.front()->Get();
+  REQUIRE(dynamic_cast<const mfem::ParGridFunction *>(pmesh.GetNodes()));
+
+  // What the output scales: the vertices, the nodes, and the face-neighbor nodes. With
+  // nodes, MFEM exchanges only the face-neighbor nodes: face_nbr_vertices is allocated but
+  // never set, so its values are uninitialized (NaN on some platforms) and are left out.
+  auto Coordinates = [&pmesh]()
+  {
+    std::vector<double> x;
+    for (int i = 0; i < pmesh.GetNV(); i++)
+    {
+      x.insert(x.end(), pmesh.GetVertex(i), pmesh.GetVertex(i) + 3);
+    }
+    const auto &nodes = static_cast<const mfem::ParGridFunction &>(*pmesh.GetNodes());
+    x.insert(x.end(), nodes.HostRead(), nodes.HostRead() + nodes.Size());
+    const auto &nbr_nodes = nodes.FaceNbrData();
+    x.insert(x.end(), nbr_nodes.HostRead(), nbr_nodes.HostRead() + nbr_nodes.Size());
+    return x;
+  };
+
+  LaplaceOperator laplace_op(iodata, mesh);
+  PostOperator<ProblemType::ELECTROSTATIC> post_op(iodata, laplace_op);
+  const auto &Grad = laplace_op.GetGradMatrix();
+  Vector V(Grad.Width()), E(Grad.Height());
+  V = 0.0;
+  E = 0.0;
+  const auto x0 = Coordinates();
+  post_op.MeasureAndPrintAll(0, V, E, 0);
+  CHECK(Coordinates() == x0);
+  post_op.MeasureFinalize(ErrorIndicator());
+  CHECK(Coordinates() == x0);
 }
 
 TEST_CASE("Dimensional field output", "[postoperator][Serial][Parallel]")

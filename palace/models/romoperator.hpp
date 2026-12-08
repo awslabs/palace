@@ -4,6 +4,7 @@
 #ifndef PALACE_MODELS_ROM_OPERATOR_HPP
 #define PALACE_MODELS_ROM_OPERATOR_HPP
 
+#include <array>
 #include <complex>
 #include <cstddef>
 #include <limits>
@@ -22,6 +23,7 @@
 #include "linalg/vector.hpp"
 #include "models/surfaceterms.hpp"
 #include "utils/communication.hpp"
+#include "utils/configfile.hpp"
 #include "utils/filesystem.hpp"
 #include "utils/units.hpp"
 
@@ -284,6 +286,8 @@ protected:
   std::vector<double> sweep_omega_samples;
   double sweep_omega_min = 0.0;
   double sweep_omega_max = 0.0;
+  // The conductor terms of the model, for the errors of the eigenvalue estimates.
+  std::vector<config::PermittivityTermData> conductor_terms;
   // Synthesis-side fit configuration derived from AdaptiveTol. The AAA order and SVD rank
   // cutoff are internal guards so users only configure the adaptive sweep tolerance.
   double waveport_synthesis_tol = 0.0;
@@ -332,6 +336,29 @@ protected:
 
   // Return Vᵀv of the TE or TM mode of order k at the current frequency.
   Eigen::VectorXcd GetFloquetModeProjection(std::size_t k, bool is_te) const;
+
+  // Incident plane waves (total-field/scattered-field): the excitation is
+  // b(ω) = Σ_X c_X(ω) D_X g(ω) for X = K, C, M with c_X = 1, iω, -ω², where
+  // D_X = P_O X P_T - P_T X P_O couples the dofs of the closure of the total-field region
+  // (P_T) and the others (P_O), and g(ω) is the incident field (see PlaneWaveOperator). The
+  // frequency-dependent terms of A(ω) must not couple them. Only the dofs of the layer of
+  // elements around the region enter, so Vᵀ D_X g = U_Xᵀ g is evaluated from the rows of
+  // U_X = D_Xᵀ V of the local layer true dofs, extended as the basis grows, and the
+  // incident field interpolated on the layer only. These depend only on the total-field
+  // region, so the plane waves with the same one share them.
+  struct PlaneWaveTerm
+  {
+    std::vector<int> excitations;       // Plane waves (excitation indices) of the term
+    const Vector *tf_marker;            // True-dof marker of P_T (not owned)
+    mfem::Array<int> tdofs, elements;   // Local layer true dofs and elements
+    std::array<Eigen::MatrixXcd, 3> U;  // Rows of U_X on tdofs, for X = K, C, M
+  };
+  std::vector<PlaneWaveTerm> plane_wave_terms;
+
+  // y = D_Xᵀ x = P_T Xᵀ P_O x - P_O Xᵀ P_T x, or D_X x with transpose false.
+  void ApplyPlaneWaveCoupling(const ComplexOperator &X, const Vector &tf_marker,
+                              const ComplexVector &x, ComplexVector &y,
+                              bool transpose) const;
 
   // PROM matrix Ar at the frequency of the last SolvePROM, and the reduced solutions of all
   // excitations, one column per excitation.
@@ -485,6 +512,20 @@ protected:
   // removal and this table for frequency-domain S-parameter normalization.
   void PrintPortReferenceData(const Units &units, const fs::path &post_dir,
                               const NormalizedMatrices &matrices) const;
+
+  // Rows of the reference admittance of wave port `port_idx` in its load, on the total
+  // labels of which the first `num_basis` are those of the basis vectors: its terminal
+  // waveport_<index>_re, then its auxiliary states, whose labels start with
+  // waveport_<index>_.
+  static std::vector<long> WavePortLoadRows(const std::vector<std::string> &labels,
+                                            std::size_t num_basis, int port_idx);
+
+  // Reference admittance of a wave port from its load Y(s) = L⁻¹/s + R⁻¹ + s·C: the
+  // admittance at the terminal rows[0] with the other basis vectors held at zero, after the
+  // elimination of the auxiliary states rows[1:].
+  static std::complex<double>
+  WavePortReferenceAdmittance(const NormalizedMatrices::PortLoad &load,
+                              const std::vector<long> &rows, std::complex<double> s);
 
   // Sample kₙ,ₚ(ω) on the sweep band, fit a quadratic, run AAA on the residual when
   // augmenting, and pack the result. The dense-grid residual is captured for both
@@ -676,6 +717,45 @@ public:
   // orthogonalisation tolerance).
   void AddWavePortModesForSynthesis(double omega_ref);
 
+  // Solve the screened quasistatic system (K₀ + ν²M) x = b_p for each anchor-flagged
+  // lumped port p, with the drive b_p = W v_p of the port node (the inner-product weight
+  // applied to the basis vector v_p of the port, whose projection onto the basis is e_p),
+  // and add the solution to the PROM basis (labels "anchor_<idx>"). K₀ is the static
+  // system stiffness, K plus the DC limit of the frequency-dependent terms
+  // (SpaceOperator::GetExtraSystemMatrix(QuasistaticLimit, ...)): the Robin term of an
+  // inductive rational surface impedance, with the capacitive terms of the rational surface
+  // impedances and the surface conductivity terms at the screening frequency s = ν, while
+  // the frequency-dependent permittivity terms vanish at DC like the damping matrix, and
+  // the wave-port terms and the second-order farfield pole at ω = 0 are omitted. When no
+  // port inductance is negative, the positive screening term makes the system symmetric
+  // positive definite, so the solve cannot resonate with band or near-degenerate basis
+  // modes; a negative port inductance makes it indefinite, and singular when ν² = −ω_m² for
+  // a mode of the linearized model with ω_m² < 0. With ν well below the sweep band the
+  // solution is the quasistatic (inductive-limit) response of the port. Must be called
+  // after AddLumpedPortModesForSynthesis and before the offline sampling loop, so the
+  // leading port-mode block and the RHS1r projection bookkeeping stay consistent.
+  //
+  // On the rows and columns of the basis, the exported column satisfies the screened
+  // identity (Re L⁻¹ + ν² Re C) v = s e_p when the anchor system projects onto these rows
+  // and columns of Re L⁻¹ + ν² Re C (not exactly with surface conductivity, which the
+  // synthesized matrices have as a fit over the sweep band), and the unscreened L-column
+  // identity Re L⁻¹ v = s e_p up to O((ν/ω)²). The static response of the port in the
+  // reduced model is accurate to O(ν⁴) all the same: the Galerkin error of its quadratic
+  // form is the square of the O(ν²) field error.
+  //
+  // With several screening frequencies, in ascending order, the lowest gives the
+  // quasistatic anchor above ("anchor_<idx>") and each other frequency ν_k adds the
+  // screened response x(ν_k) of every anchored port as its own basis vector
+  // ("anchor_<idx>_nu<k>", k = 1, 2, ...).
+  void AddLumpedPortAnchorModesForSynthesis(const std::vector<double> &nu);
+
+  // Number of lumped ports with an anchor solve ("SynthesisAnchor").
+  std::size_t NumSynthesisAnchorPorts() const;
+  void AddLumpedPortAnchorModesForSynthesis(double nu)
+  {
+    AddLumpedPortAnchorModesForSynthesis(std::vector<double>{nu});
+  }
+
   // Add field configuration to the reduced-order basis and update the PROM. Requires a name
   // "node_label". This will be printed in the header of the csv files when printing PROM
   // matrices. It is needed to distinguish port and solution field configuration as well as
@@ -727,9 +807,10 @@ public:
   // sweep has more frequencies than the fit samples.
   void PrepareOnlinePhase();
 
-  // Assemble and solve the PROM at the specified frequency, for every excitation. The
-  // reduced solutions are available from GetReducedSolution(excitation_idx).
-  void SolvePROM(double omega);
+  // Assemble and solve the PROM at the specified frequency, for every excitation, or only
+  // for the given one (the solutions of the others are then zero). The reduced solutions
+  // are available from GetReducedSolution(excitation_idx).
+  void SolvePROM(double omega, std::optional<int> only_excitation = std::nullopt);
 
   // Expand the reduced solution of an excitation into the high-dimensional space.
   void ExpandPROMSolution(int excitation_idx, ComplexVector &u) const;
@@ -765,8 +846,8 @@ public:
     // operator at the complex eigenfrequency.
     double error_abs = -1.0;   // ‖(K + iωC − ω²M + A2(ω)) u‖₂ / ‖u‖₂
     double error_bkwd = -1.0;  // error_abs / (‖K‖₂ + |ω|‖C‖₂ + |ω|²‖M‖₂)
-    // False when a wave port mode did not converge at ω: the errors are then NaN, not
-    // evaluated.
+    // False when the errors are not evaluated, NaN: a wave port mode did not converge at
+    // ω, or the conductor terms are not accurate there.
     bool errors_available = true;
   };
   static std::vector<EigenvalueEstimate>
