@@ -626,7 +626,9 @@ JoinParticipationLevel(std::vector<SurfaceParticipationRow> &rows,
       }
       return signatures;
     };
-    mode_joins = MatchParticipationModes(Signatures(*previous), Signatures(rows));
+    const auto before = Signatures(*previous), now = Signatures(rows);
+    mode_joins = MatchParticipationModes(before, now);
+    identv2::FollowUnmatchedModes(mode_joins, before, now, rows);  // the new route (CN-R32)
   }
   const std::string not_target(CoverageStatusName(CoverageStatus::NOT_TARGET));
   std::map<std::tuple<int, int, std::string>, const SurfaceParticipationRow *> type_rows;
