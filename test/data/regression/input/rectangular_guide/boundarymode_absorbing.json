@@ -1,0 +1,54 @@
+{
+  "Problem": {
+    "Type": "BoundaryMode",
+    "Verbose": 2,
+    "Output": "postpro/absorbing"
+  },
+  "Model": {
+    "Mesh": "mesh/guide.mesh",
+    "L0": 1.0
+  },
+  "Domains": {
+    "Materials": [
+      {
+        "Attributes": [
+          1
+        ]
+      }
+    ]
+  },
+  "Boundaries": {
+    "PEC": {
+      "Attributes": [
+        2,
+        4
+      ]
+    },
+    "Absorbing": {
+      "Attributes": [
+        3,
+        5
+      ],
+      "Order": 2
+    }
+  },
+  "Solver": {
+    "Order": 3,
+    "Device": "CPU",
+    "BoundaryMode": {
+      "Attributes": [
+        1
+      ],
+      "Freq": 0.5,
+      "N": 1,
+      "Target": 0.97,
+      "Tol": 1e-10
+    },
+    "Linear": {
+      "Type": "Default",
+      "KSPType": "GMRES",
+      "Tol": 1e-10,
+      "MaxIts": 200
+    }
+  }
+}

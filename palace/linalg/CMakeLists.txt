@@ -21,6 +21,7 @@ target_sources(${LIB_TARGET_NAME}
   ${CMAKE_CURRENT_SOURCE_DIR}/directschur.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/distrelaxation.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/divfree.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/energybalance.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/errorestimator.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/floquetcorrection.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/gmg.cpp

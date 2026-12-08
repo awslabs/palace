@@ -81,9 +81,11 @@ std::unordered_map<int, int> CheckMesh(const mfem::Mesh &, const config::Boundar
 int AddInterfaceBdrElements(IoData &, std::unique_ptr<mfem::Mesh> &,
                             std::unordered_map<int, int> &, MPI_Comm comm);
 
-// Generate element-based mesh partitioning, using either a provided file or METIS.
+// Generate element-based mesh partitioning, using either a provided file or METIS. An
+// invalid file sets the error, if given (and returns nullptr), and otherwise aborts.
 std::unique_ptr<int[]> GetMeshPartitioning(const mfem::Mesh &, int,
-                                           const std::string & = "", bool = true);
+                                           const std::string & = "", bool = true,
+                                           std::string * = nullptr);
 
 // Given a serial mesh on the root processor and element partitioning, create a parallel
 // mesh over the given communicator. The serial mesh is destroyed when no longer needed.
@@ -508,11 +510,22 @@ std::unique_ptr<mfem::ParMesh> Partition(IoData &iodata, std::unique_ptr<mfem::M
     }
   }
 
-  // Generate partitioning from the serial mesh on loading ranks.
+  // Generate partitioning from the serial mesh on loading ranks. An invalid partitioning
+  // file fails on all processes, since the others wait for their part of the mesh.
   std::unique_ptr<int[]> partitioning;
+  std::string part_error;
   if (smesh)
   {
-    partitioning = GetMeshPartitioning(*smesh, Mpi::Size(comm), iodata.model.partitioning);
+    partitioning = GetMeshPartitioning(*smesh, Mpi::Size(comm), iodata.model.partitioning,
+                                       true, &part_error);
+  }
+  if (!iodata.model.partitioning.empty())
+  {
+    bool valid = part_error.empty();
+    Mpi::GlobalAnd(1, &valid, comm);
+    MFEM_VERIFY(valid, "Invalid mesh partitioning file \""
+                           << iodata.model.partitioning << "\""
+                           << (part_error.empty() ? "" : " (" + part_error + ")") << "!");
   }
 
   if (!pmesh && use_mesh_partitioner)
@@ -995,6 +1008,70 @@ void DimensionalizeMesh(mfem::Mesh &mesh, double L)
 void NondimensionalizeMesh(mfem::Mesh &mesh, double L)
 {
   ScaleMesh(mesh, 1.0 / L);
+}
+
+ScopedDimensionalizeMesh::ScopedDimensionalizeMesh(mfem::Mesh &mesh, double L) : mesh(&mesh)
+{
+  // Copy everything that ScaleMesh scales, to put it back exactly.
+  vertices.SetSize(mesh.GetNV());
+  for (int i = 0; i < mesh.GetNV(); i++)
+  {
+    vertices[i].SetCoords(mesh.SpaceDimension(), mesh.GetVertex(i));
+  }
+  if (auto *pmesh = dynamic_cast<mfem::ParMesh *>(&mesh))
+  {
+    pmesh->face_nbr_vertices.Copy(face_nbr_vertices);
+  }
+  if (const auto *coordinates = GetNCMeshCoordinates(mesh))
+  {
+    coordinates->Copy(nc_coordinates);
+  }
+  if (mesh.GetNodes())
+  {
+    nodes = *mesh.GetNodes();
+    if (auto *pnodes = dynamic_cast<mfem::ParGridFunction *>(mesh.GetNodes()))
+    {
+      face_nbr_nodes = pnodes->FaceNbrData();
+    }
+  }
+  ScaleMesh(mesh, L);
+}
+
+void ScopedDimensionalizeMesh::Restore()
+{
+  if (!mesh)
+  {
+    return;
+  }
+  MFEM_VERIFY(vertices.Size() == mesh->GetNV(),
+              "The mesh changed while ScopedDimensionalizeMesh scaled it!");
+  for (int i = 0; i < mesh->GetNV(); i++)
+  {
+    std::copy_n(vertices[i](), mesh->SpaceDimension(), mesh->GetVertex(i));
+  }
+  if (auto *pmesh = dynamic_cast<mfem::ParMesh *>(mesh))
+  {
+    MFEM_VERIFY(face_nbr_vertices.Size() == pmesh->face_nbr_vertices.Size(),
+                "The mesh changed while ScopedDimensionalizeMesh scaled it!");
+    face_nbr_vertices.Copy(pmesh->face_nbr_vertices);
+  }
+  if (auto *coordinates = GetNCMeshCoordinates(*mesh))
+  {
+    MFEM_VERIFY(nc_coordinates.Size() == coordinates->Size(),
+                "The mesh changed while ScopedDimensionalizeMesh scaled it!");
+    nc_coordinates.Copy(*coordinates);
+  }
+  if (mesh->GetNodes())
+  {
+    MFEM_VERIFY(nodes.Size() == mesh->GetNodes()->Size(),
+                "The mesh changed while ScopedDimensionalizeMesh scaled it!");
+    *mesh->GetNodes() = nodes;
+    if (auto *pnodes = dynamic_cast<mfem::ParGridFunction *>(mesh->GetNodes()))
+    {
+      pnodes->FaceNbrData() = face_nbr_nodes;
+    }
+  }
+  mesh = nullptr;
 }
 
 void Nondimensionalize(const Units &units, mfem::Mesh &mesh)
@@ -2956,6 +3033,15 @@ void CompleteMeshEntityCounts(mfem::ParMesh &mesh, MeshEntityCounts &counts)
   }
 }
 
+double GetImbalanceRatio(const mfem::ParMesh &mesh)
+{
+  int min_elem, max_elem;
+  min_elem = max_elem = mesh.GetNE();
+  Mpi::GlobalMin(1, &min_elem, mesh.GetComm());
+  Mpi::GlobalMax(1, &max_elem, mesh.GetComm());
+  return (max_elem > 1) ? double(max_elem) / min_elem : 1.0;
+}
+
 double RebalanceMesh(const IoData &iodata, std::unique_ptr<mfem::ParMesh> &mesh,
                      MeshEntityCounts *out_counts)
 {
@@ -2965,22 +3051,8 @@ double RebalanceMesh(const IoData &iodata, std::unique_ptr<mfem::ParMesh> &mesh,
   // If there is more than one processor, may perform rebalancing: a nonconforming mesh
   // before it is saved, with whole refinement-tree roots, so that the save need not move
   // them.
-  double ratio = 1.0;
+  const double ratio = GetImbalanceRatio(*mesh);
   const double tol = iodata.model.refinement.maximum_imbalance;
-  if (Mpi::Size(comm) > 1)
-  {
-    int min_elem, max_elem;
-    min_elem = max_elem = mesh->GetNE();
-    Mpi::GlobalMin(1, &min_elem, comm);
-    Mpi::GlobalMax(1, &max_elem, comm);
-    ratio = double(max_elem) / min_elem;
-    if constexpr (false)
-    {
-      Mpi::Print("Rebalancing: max/min elements per processor = {:d}/{:d} (ratio = {:.3e}, "
-                 "tol = {:.3e})\n",
-                 max_elem, min_elem, ratio, tol);
-    }
-  }
   if (ratio > tol && mesh->Nonconforming())
   {
     RebalanceRootAligned(*mesh, tol);
@@ -5077,7 +5149,8 @@ private:
     // after the marked elements are refined. Marking will then discover only the longest
     // edges, which are those within the boundary to be cracked.
     mfem::Array<mfem::real_t> lengths;
-    GetEdgeLengths2(v_to_v, lengths);
+    mfem::Array<std::array<mfem::real_t, 6>> keys;
+    GetEdgeLengths2(v_to_v, lengths, keys);
     const auto min_length = 0.01 * lengths.Min();
     for (int i = 0; i < v_to_v.NumberOfRows(); i++)
     {
@@ -5093,16 +5166,15 @@ private:
       }
     }
 
-    // Finish marking (see mfem::Mesh::MarkTetMeshForRefinement).
-    mfem::Array<int> indices(NumOfEdges);
-    std::iota(indices.begin(), indices.end(), 0);
+    // Finish marking (see mfem::Mesh::MarkTetMeshForRefinement): edges of equal length are
+    // ordered by their keys (vector, then smaller vertex).
     for (int i = 0; i < NumOfElements; i++)
     {
       if (elements[i]->GetType() == mfem::Element::TETRAHEDRON)
       {
         MFEM_ASSERT(dynamic_cast<mfem::Tetrahedron *>(elements[i]),
                     "Unexpected non-Tetrahedron element type!");
-        static_cast<mfem::Tetrahedron *>(elements[i])->MarkEdge(v_to_v, lengths, indices);
+        static_cast<mfem::Tetrahedron *>(elements[i])->MarkEdge(v_to_v, lengths, keys);
       }
     }
     for (int i = 0; i < NumOfBdrElements; i++)
@@ -5111,7 +5183,7 @@ private:
       {
         MFEM_ASSERT(dynamic_cast<mfem::Triangle *>(boundary[i]),
                     "Unexpected non-Triangle element type!");
-        static_cast<mfem::Triangle *>(boundary[i])->MarkEdge(v_to_v, lengths, indices);
+        static_cast<mfem::Triangle *>(boundary[i])->MarkEdge(v_to_v, lengths, keys);
       }
     }
   }
@@ -5951,10 +6023,9 @@ int AddInterfaceBdrElements(IoData &iodata, std::unique_ptr<mfem::Mesh> &orig_me
 }
 
 std::unique_ptr<int[]> GetMeshPartitioning(const mfem::Mesh &mesh, int size,
-                                           const std::string &part_file, bool print)
+                                           const std::string &part_file, bool print,
+                                           std::string *error)
 {
-  MFEM_VERIFY(size <= mesh.GetNE(), "Mesh partitioning must have parts <= mesh elements ("
-                                        << size << " vs. " << mesh.GetNE() << ")!");
   if (part_file.length() == 0)
   {
     const int part_method = 1;
@@ -5976,25 +6047,38 @@ std::unique_ptr<int[]> GetMeshPartitioning(const mfem::Mesh &mesh, int size,
   //     ...
   //   <part[NE-1]>
   //
-  int ne, np;
+  auto Invalid = [&](const std::string &why)
+  {
+    MFEM_VERIFY(error,
+                "Invalid mesh partitioning file \"" << part_file << "\" (" << why << ")!");
+    *error = why;
+    return std::unique_ptr<int[]>();
+  };
   std::ifstream part_ifs(part_file);
+  if (!part_ifs.is_open())
+  {
+    return Invalid("cannot be opened");
+  }
+  int ne = -1, np = -1;
   part_ifs.ignore(std::numeric_limits<std::streamsize>::max(), ' ');
   part_ifs >> ne;
   if (ne != mesh.GetNE())
   {
-    MFEM_ABORT("Invalid partitioning file (number of elements)!");
+    return Invalid(fmt::format("{:d} elements, not {:d}", ne, mesh.GetNE()));
   }
   part_ifs.ignore(std::numeric_limits<std::streamsize>::max(), ' ');
   part_ifs >> np;
   if (np != size)
   {
-    MFEM_ABORT("Invalid partitioning file (number of processors)!");
+    return Invalid(fmt::format("{:d} processors, not {:d}", np, size));
   }
   auto partitioning = std::make_unique<int[]>(mesh.GetNE());
-  int i = 0;
-  while (i < mesh.GetNE())
+  for (int i = 0; i < mesh.GetNE(); i++)
   {
-    part_ifs >> partitioning[i++];
+    if (!(part_ifs >> partitioning[i]) || partitioning[i] < 0 || partitioning[i] >= size)
+    {
+      return Invalid(fmt::format("element {:d} has no part in [0, {:d})", i, size));
+    }
   }
   if (print)
   {
