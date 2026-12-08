@@ -201,6 +201,15 @@ V2Coverage V2CoverageOf(const V2Totals &totals, std::size_t type,
       totals.by_cause.at(static_cast<std::size_t>(ServedBy::kRaw)).at(type) / within;
   return {CoverageStatusOfShares(0.0, 0.0, share, 0.0, thresholds), share};
 }
+V2Coverage V2BoxCoverageOf(const V2Row &row, const CoverageThresholds &thresholds)
+{
+  if (!(row.box_near > 0.0))
+  {
+    return {CoverageStatus::NO_ENERGY, std::numeric_limits<double>::quiet_NaN()};
+  }
+  const double share = row.box_raw / row.box_near;
+  return {CoverageStatusOfShares(0.0, 0.0, share, 0.0, thresholds), share};
+}
 
 std::vector<SurfaceParticipationRow>
 V2ParticipationRows(const SourceRawEnergies &raw, const std::map<int, std::string> &types,
@@ -252,15 +261,11 @@ V2ParticipationRows(const SourceRawEnergies &raw, const std::map<int, std::strin
     const V2Row &v2 = part.rows.rows[e];
     row.version4_route = true;
     row.econs_partial = partial;
-    if (entries[e].boxed)
-    {
-      row.reason = "a boxed target entry: not evaluated under identification v2";
-      continue;
-    }
     row.p_corrected = v2.corrected / part.totals.consistent_total;
     row.p_corrected_raw_total = v2.corrected / part.totals.raw_total;
     row.q_corrected = Quality(row.p_corrected, energy.loss_tangent);
-    const V2Coverage coverage = V2CoverageOf(part.totals, v2.type, thresholds);
+    const V2Coverage coverage = v2.boxed ? V2BoxCoverageOf(v2, thresholds)  // WR-R37
+                                         : V2CoverageOf(part.totals, v2.type, thresholds);
     row.coverage = std::string(CoverageStatusName(coverage.status));
     row.uncovered_share = coverage.raw_share;
     row.ma_library_unconverged =
@@ -370,6 +375,23 @@ nlohmann::json SourceMetadata(int source, const ServedPartResult &part, std::int
     type["L5"] = part.check.l5_read[T] ? nlohmann::json(part.check.l5_residual[T])
                                        : nlohmann::json(nullptr);
     type["RowsResidual"] = part.rows.residual[T];
+  }
+  for (const V2Row &r : part.rows.rows)  // the boxed rows and their lines (WR-R31, WR-R37)
+  {
+    if (r.boxed)
+    {
+      s["BoxedRows"].push_back({{"Entry", r.entry},
+                                {"Raw", r.raw},
+                                {"Corrected", r.corrected},
+                                {"WholeCorrection", r.box_whole},
+                                {"LineResidual", r.box_residual},
+                                {"LineBar", r.box_bar},
+                                {"SplitUnits", r.split_units},
+                                {"SplitEnergy", r.split_energy},
+                                {"CrossingServed", r.crossing_served},
+                                {"NearEdge", r.box_near},
+                                {"RawNearEdge", r.box_raw}});
+    }
   }
   s["MA"] = {{"Beyond", part.ma.beyond},
              {"Ungraded", part.ma.ungraded},
@@ -513,8 +535,18 @@ void WriteServedOwnersTable(const std::string &path, const ServedSolve &solve,
   table.insert("cell_stored", "stored cell energy (J)");
   table.insert(Column::Integer("pieces_without_d", "pieces without D"));
   table.insert(Column::Text("cell_word", "cell form"));
-  for (const auto &served : solve.records)
+  if (solve.box_thin.size() != solve.boxed_entries.size())
   {
+    throw std::logic_error("identification v2 serving: a box's column without its entry");
+  }
+  for (std::size_t j = 0; j < solve.boxed_entries.size(); j++)  // WR-R31 (addition)
+  {
+    table.insert(fmt::format("box_{}", solve.boxed_entries[j]),
+                 fmt::format("thin in box {} (J)", solve.boxed_entries[j]));
+  }
+  for (std::size_t k = 0; k < solve.records.size(); k++)
+  {
+    const ServedRecord &served = solve.records[k];
     const OwnerRecord &r = served.record;
     const auto f = static_cast<std::size_t>(r.field.field);
     if (f >= raw.size())
@@ -538,6 +570,10 @@ void WriteServedOwnersTable(const std::string &path, const ServedSolve &solve,
     table["cell_stored"] << r.cell_stored;
     table["pieces_without_d"] << static_cast<double>(r.pieces_without_d);
     table["cell_word"] << (served.cell_word.empty() ? std::string("-") : served.cell_word);
+    for (std::size_t j = 0; j < solve.boxed_entries.size(); j++)
+    {
+      table[fmt::format("box_{}", solve.boxed_entries[j])] << solve.box_thin[j].at(k);
+    }
   }
   file.WriteFullTableTrunc();
 }
