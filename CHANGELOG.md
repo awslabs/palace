@@ -215,6 +215,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     preconditioner could diverge and give spurious eigenmodes, for example on prism layers
     refined with `config["Model"]["Refinement"]["Boxes"]`.
     [PR 1352](https://github.com/awslabs/palace/pull/1352).
+  - Fixed `"BoundaryMode"` simulations aborting with "Error indicator size does not match
+    the number of local mesh elements!" when none of the requested modes is propagating,
+    for example below cutoff (a regression of PR 1048, not in version 0.20.0).
+    [PR 1355](https://github.com/awslabs/palace/pull/1355).
 
 #### Documentation
 

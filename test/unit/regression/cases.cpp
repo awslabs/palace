@@ -3263,6 +3263,29 @@ TEST_CASE("rectangular_guide_boundarymode_waveportpec",
                                   "waveportpec", opts);
 }
 
+// The cross-section of the rectangular_guide_boundarymode cases, PEC all around and filled
+// with vacuum, at 0.1 GHz, below the cutoff c₀ / 2W ≈ 0.15 GHz of TE10:
+// kₙ = −i √((π/W)² − k²), the root which decays along the guide. The error of a mode is
+// estimated only when it is propagating, so that the solve computes no error indicator and
+// writes no error-indicators.csv. The target is the automatic one, not n_eff = 1, where the
+// shift cancels the vacuum mass term of the transverse block: SuperLU_DIST does not factor
+// the system with its curl-curl block accurately, and finds a spurious mode.
+TEST_CASE("rectangular_guide_boundarymode_cutoff", "[Serial][Parallel][GPU][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.rtol = 1.0e-6;
+  opts.atol = 1.0e-16;
+  opts.excluded_columns = eigen_excluded;
+  opts.paraview_fields = false;
+  opts.custom_checks["mode-kn.csv"] = TestBoundaryModeKn(
+      0.1,
+      {[](double k) -> std::complex<double>
+       { return {0.0, -std::sqrt(std::pow(std::numbers::pi, 2) - k * k)}; }},
+      1.0e-6);
+  palace::test::RunRegressionCase("rectangular_guide", "boundarymode_cutoff.json", "cutoff",
+                                  opts);
+}
+
 // TM01 (E_n != 0) swept just above cutoff (~2.9 GHz): small k_n stresses the
 // modal-correction conditioning while the port propagates, so Sum_i |S_i1|^2 = 1 must hold
 // across the sweep.
