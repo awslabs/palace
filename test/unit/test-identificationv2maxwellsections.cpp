@@ -16,6 +16,7 @@
 #include <numeric>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 #include <mfem.hpp>
 #include <catch2/catch_message.hpp>
@@ -245,7 +246,7 @@ SectionRun Run(mfem::ParMesh &mesh, std::vector<SectionStretch> stretches,
     {
       continue;
     }
-    const int s_z = (s.substrate_side == 1) ? 1 : -1;  // the build's substrate side is 1
+    const int s_z = SectionStationSz(s.substrate_side);  // the walk's one definition (D8)
     const auto frame = FrameOfStation(run.stations[i].stations[0], s.metal_side, s_z);
     for (const double x : {-kHalfWidth, kHalfWidth})
     {
@@ -276,7 +277,7 @@ SectionRun Run(mfem::ParMesh &mesh, std::vector<SectionStretch> stretches,
 double NormalCrossUp(const SectionStretch &s, const Station &station)
 {
   const auto frame =
-      FrameOfStation(station, s.metal_side, (s.substrate_side == 1) ? 1 : -1);
+      FrameOfStation(station, s.metal_side, SectionStationSz(s.substrate_side));
   return frame.normal[1] * frame.up[2] - frame.normal[2] * frame.up[1];
 }
 
@@ -413,7 +414,8 @@ TEST_CASE("IdentificationV2 Maxwell sections: MXS-2 each station its own potenti
   // sums = SUM_j w_j (1 + beta x_j)^2 E_j(W) within 1e-12 (E_j(W): the same station under
   // W) and the sections' A_max = max_j (1 + beta x_j) |W_1 - W_0| (|W_1 - W_0| = 1.5)
   // within 1e-12. A RUN-MEAN POTENTIAL (each station's V_ref, the run's mean V_1 - V_ref)
-  // moves the sums by more than 1 % (the amount printed with IDENTV2_MX_REPORT).
+  // moves the sums by more than 0.1 % (0.37 % at the walk's frame since D8, 1e9 x the
+  // closed form's bar; the amount printed with IDENTV2_MX_REPORT).
   HeldEntries held;
   held.builds.emplace("sec", SectionBuild(kHalfWidth, 6, 6, kFilm));
   const auto &b = held.builds.at("sec");
@@ -474,7 +476,7 @@ TEST_CASE("IdentificationV2 Maxwell sections: MXS-2 each station its own potenti
   Mpi::GlobalMax(1, &amax, MPI_COMM_WORLD);
   Mpi::GlobalMin(1, &mean_route, MPI_COMM_WORLD);
   CHECK(worst <= 1.0e-12);
-  CHECK(mean_route > 1.0e-2);
+  CHECK(mean_route > 1.0e-3);
   Report("mxs2-closed-form", worst);
   Report("mxs2-run-mean-potential-smallest-shift", mean_route);
   auto apps = mv.apps;
@@ -561,4 +563,84 @@ TEST_CASE("IdentificationV2 Maxwell sections: MXS-3 the reading, its scale and t
       CHECK_FALSE(app.sums[0][0].empty());
     }
   }
+}
+
+TEST_CASE("IdentificationV2 Maxwell sections: MXS-4 the frame at all four pairs of sides",
+          "[identificationv2][Serial][Parallel]")
+{
+  // The wiring lane's D8 (rulings WR-R22, WM-R10): a stored section is canonical (its own
+  // substrate at y < 0, its film's contacts at y in [0, film] above it); at a member
+  // station the frame's up points AWAY from the member's own substrate, whatever the
+  // entry's side. THE PHYSICS, written here and not by the product's rule: V = z, p = 1, on
+  // the four pairs (entry substrate side +1 / -1 x member substrate side +1 / -1; the
+  // member's substrate along +z for side +1): each contact knot's departure phi - V_k is
+  // its placed height less its group's mean, -(member side) (y - y_k) (y_k its group's mean
+  // canonical y): the film grows away from the member's substrate. The old rule (s_z = +1
+  // where the member's side is the entry's) gives 2 on the entry-(+1) pairs.
+  HeldEntries held;
+  for (const int entry : {1, -1})
+  {
+    StoredBuild b = SectionBuild(kHalfWidth, 6, 6, kFilm);
+    const std::string name = (entry == 1) ? "sec" : "sec-";
+    b.row.name = name;
+    b.entry["substrate_side"] = entry;
+    held.builds.emplace(name, std::move(b));
+  }
+  std::vector<SectionStretch> stretches;
+  for (const int entry : {1, -1})
+  {
+    for (const int member : {1, -1})
+    {
+      const auto owner = static_cast<std::int64_t>(6 * stretches.size());
+      stretches.push_back(Stretch(owner, 0.0, 0.0, 1, member));
+      stretches.back().build = (entry == 1) ? "sec" : "sec-";
+    }
+  }
+  const int p = 1;
+  auto serial = Box();
+  mfem::ParMesh mesh(MPI_COMM_WORLD, serial);
+  const TestFields f(mesh, p, [](const mfem::Vector &x) { return x(2); });
+  const auto mx = Run(mesh, stretches, held, f, p, true);
+  const auto &wall = held.builds.at("sec").stored;
+  std::vector<double> y;  // the contact knots' canonical y less their group's mean
+  std::array<double, 2> sum = {0.0, 0.0}, count = {0.0, 0.0};
+  for (std::size_t k = 0; k < wall.group.size(); k++)
+  {
+    if (wall.group[k] >= 0)
+    {
+      const auto g = static_cast<std::size_t>(wall.group[k]);
+      y.push_back(wall.X[2 * k + 1]);
+      sum[g] += wall.X[2 * k + 1], count[g] += 1.0;
+    }
+  }
+  for (std::size_t k = 0, c = 0; k < wall.group.size(); k++)
+  {
+    if (wall.group[k] >= 0)
+    {
+      const auto g = static_cast<std::size_t>(wall.group[k]);
+      y[c++] -= sum[g] / count[g];
+    }
+  }
+  REQUIRE(y.size() == 4u);
+  double worst = 0.0, read = 0.0;
+  for (std::size_t ai = 0; ai < mx.apps.size(); ai++)
+  {
+    const auto &s = mx.stretches[mx.apps[ai].stretch];
+    const auto &st = mx.stations[mx.apps[ai].stretch].stations;
+    for (std::size_t j = 0; j < st.size(); j++)
+    {
+      const auto &dep = mx.state.reads.at(ai).at(j).at(0).departure[0];
+      REQUIRE(dep.size() == y.size());
+      for (std::size_t c = 0; c < y.size(); c++)
+      {
+        worst = std::max(worst, std::abs(dep[c] + s.substrate_side * y[c]) / (0.5 * kFilm));
+      }
+      read += 1.0;
+    }
+  }
+  Mpi::GlobalSum(1, &read, MPI_COMM_WORLD);
+  Mpi::GlobalMax(1, &worst, MPI_COMM_WORLD);
+  Report("MXS-4 the largest departure error over film / 2", worst);
+  CHECK(read == 4.0 * 10.0 * (2 * p + 3));
+  CHECK(worst <= 1.0e-12);
 }
