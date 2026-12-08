@@ -298,6 +298,7 @@ MaxwellServedSolve ServeMaxwellSolvedRun(mfem::ParMesh &mesh, const ServingRoute
   }
   StopOnAnyRank(comm, local_error);
   out.solve.records = std::move(whole.records);
+  out.solve.walls = mx.walls->Readings(out.solve.records);  // the walls census (E-13)
   // THE PER-RUN ROWS (WM-R23 (A)), after V2TotalsOf has formed the records' thin energies.
   out.run_checks = MaxwellRunChecksOnRoot(
       comm, mx.run_checks, route.handover, root ? &route.root->stations.stations : nullptr,

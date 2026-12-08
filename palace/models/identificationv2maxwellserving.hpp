@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <memory>
 #include <span>
 #include <string>
 #include <vector>
@@ -17,6 +18,7 @@
 #include "models/identificationv2maxwellsections.hpp"
 #include "models/identificationv2servingenergies.hpp"
 #include "models/identificationv2walk.hpp"
+#include "models/identificationv2wallscensus.hpp"
 
 namespace palace::identv2
 {
@@ -187,6 +189,7 @@ struct MaxwellServedEnergies
   ServedEnergies served;
   std::vector<MaxwellSectionScale> scales;
   std::vector<MaxwellRunCheck> run_checks;
+  std::shared_ptr<WallsCensus> walls;  // the passes' walls census (lane idv2-census, E-13)
 };
 MaxwellServedEnergies ServeMaxwellEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
                                            const ServingPlan &plan,
