@@ -1,0 +1,1540 @@
+diff --git a/CHANGELOG b/CHANGELOG
+index f35aa2f..1c9544d 100644
+--- a/CHANGELOG
++++ b/CHANGELOG
+@@ -1,3 +1,14 @@
++Unreleased
++==========
++- Cholesky factorization of the dense fronts on the CPU, sequential
++  (also in the OpenMP task tree) and distributed (ScaLAPACK), for
++  symmetric or Hermitian positive definite matrices, with
++  SPOptions::enable_symmetric() and enable_positive_definite(): the
++  fronts store L of F11 = L L^H once (no F12, no pivots), about half
++  the flops of LU. No equilibration on this path. A front whose pivot
++  block is not positive definite is factored by LU, and
++  SparseSolverBase::Cholesky_fronts() counts them.
++
+ Version 8.1.0 Released Oct 2026
+ ===============================
+ Mostly bug fixes.
+diff --git a/src/SparseSolverBase.cpp b/src/SparseSolverBase.cpp
+index 55a66b9..c3cb3cf 100644
+--- a/src/SparseSolverBase.cpp
++++ b/src/SparseSolverBase.cpp
+@@ -334,7 +334,9 @@ namespace strumpack {
+     }
+ 
+     // TODO(Jie): disable equilibration for sym temperately
+-    if (!is_symmetric(opts_)){
++    // A Cholesky factorization needs the matrix to stay symmetric,
++    // which the row or column scaling of the equilibration breaks.
++    if (!is_symmetric(opts_) && !is_Cholesky(opts_)) {
+       equil_ = matrix()->equilibration();
+       matrix()->equilibrate(equil_);
+     }
+@@ -681,11 +683,26 @@ namespace strumpack {
+       }
+     }
+     if (rank_out_) tree()->print_rank_statistics(*rank_out_);
++    if (is_Cholesky(opts_)) {
++      std::size_t n, nLU;
++      tree()->Cholesky_fronts(n, nLU);
++      if (nLU && is_root_)
++        std::cerr << "WARNING: " << nLU << " of the " << n
++                  << " fronts factored by Cholesky were not positive"
++                  << " definite and were factored by LU" << std::endl;
++    }
+     // if (err_code == ReturnCode::SUCCESS)
+     factored_ = true;
+     return err_code;
+   }
+ 
++  template<typename scalar_t,typename integer_t> void
++  SparseSolverBase<scalar_t,integer_t>::Cholesky_fronts
++  (std::size_t& n, std::size_t& nLU) const {
++    n = nLU = 0;
++    if (factored_) tree()->Cholesky_fronts(n, nLU);
++  }
++
+ 
+   template<typename scalar_t,typename integer_t> ReturnCode
+   SparseSolverBase<scalar_t,integer_t>::solve
+diff --git a/src/SparseSolverBase.hpp b/src/SparseSolverBase.hpp
+index 44e3b3a..3f4b3be 100644
+--- a/src/SparseSolverBase.hpp
++++ b/src/SparseSolverBase.hpp
+@@ -369,6 +369,21 @@ namespace strumpack {
+ 
+     ReturnCode subnormals(std::size_t& ns, std::size_t& nz);
+ 
++    /**
++     * For the last numerical factorization with the dense fronts
++     * factored by Cholesky (see SPOptions::enable_positive_definite):
++     * n is the number of these fronts and nLU the number of them whose
++     * pivot block was not positive definite, and which were factored
++     * by LU instead. Both are 0 if this path is not used or before a
++     * factorization. This is collective, and gives the same numbers
++     * on all processes.
++     *
++     * \param n number of fronts factored by Cholesky or, failing
++     * that, by LU
++     * \param nLU number of those factored by LU
++     */
++    void Cholesky_fronts(std::size_t& n, std::size_t& nLU) const;
++
+     ReturnCode pivot_growth(scalar_t& pg);
+ 
+     /**
+diff --git a/src/StrumpackOptions.hpp b/src/StrumpackOptions.hpp
+index 21f8f41..92b5d1e 100644
+--- a/src/StrumpackOptions.hpp
++++ b/src/StrumpackOptions.hpp
+@@ -760,12 +760,25 @@ namespace strumpack {
+ //      void disable_positive_definite() { use_positive_definite_ = false; }
+       /**
+       * Enable symmetric solver.
++      *
++      * Together with enable_positive_definite(), for a symmetric
++      * (Hermitian) positive definite matrix, the dense fronts on the
++      * CPU factor their pivot block F11 = L L^H by Cholesky, store L
++      * once and solve with L and L^H; a front whose pivot block is
++      * not positive definite is factored by LU, and
++      * SparseSolverBase::Cholesky_fronts counts them. This needs no
++      * compression and no matching (MatchingJob::NONE): with either
++      * all fronts use LU. The matrix is not equilibrated (a row or
++      * column scaling would make it unsymmetric). Set both before
++      * reorder(), which makes the fronts. Within a front, potrf and
++      * herk are single LAPACK and BLAS calls: unlike LU, they make no
++      * OpenMP tasks. GPU builds use their own GPU fronts instead.
+       */
+       void enable_symmetric() { use_symmetric_ = true; }
+ 
+ 
+       /**
+-      * Enable positive_definite solver.
++      * Enable positive_definite solver (see enable_symmetric()).
+       */
+       void enable_positive_definite() { use_positive_definite_ = true; }
+ 
+@@ -834,7 +847,8 @@ namespace strumpack {
+      * see set_selective_inversion_max_cond(). For inverted fronts,
+      * the subnormal and zero counts of the factors (subnormals())
+      * count the entries of the inverses. Sequential fronts are not
+-     * changed. The option is ignored with SLATE.
++     * changed, nor are the fronts factored by Cholesky (see
++     * enable_symmetric()). The option is ignored with SLATE.
+      *
+      * \see disable_selective_inversion()
+      */
+diff --git a/src/dense/BLASLAPACKWrapper.cpp b/src/dense/BLASLAPACKWrapper.cpp
+index 7820bec..35bd899 100644
+--- a/src/dense/BLASLAPACKWrapper.cpp
++++ b/src/dense/BLASLAPACKWrapper.cpp
+@@ -210,6 +210,21 @@ namespace strumpack {
+          const std::complex<double>* b, strumpack_blas_int* ldb, std::complex<double>* beta,
+          std::complex<double>* c, strumpack_blas_int* ldc);
+ 
++      void STRUMPACK_FC_GLOBAL(ssyrk,SSYRK)
++        (char* ul, char* t, strumpack_blas_int* n, strumpack_blas_int* k, float* alpha,
++         const float* a, strumpack_blas_int* lda, float* beta, float* c, strumpack_blas_int* ldc);
++      void STRUMPACK_FC_GLOBAL(dsyrk,DSYRK)
++        (char* ul, char* t, strumpack_blas_int* n, strumpack_blas_int* k, double* alpha,
++         const double* a, strumpack_blas_int* lda, double* beta, double* c, strumpack_blas_int* ldc);
++      void STRUMPACK_FC_GLOBAL(cherk,CHERK)
++        (char* ul, char* t, strumpack_blas_int* n, strumpack_blas_int* k, float* alpha,
++         const std::complex<float>* a, strumpack_blas_int* lda, float* beta,
++         std::complex<float>* c, strumpack_blas_int* ldc);
++      void STRUMPACK_FC_GLOBAL(zherk,ZHERK)
++        (char* ul, char* t, strumpack_blas_int* n, strumpack_blas_int* k, double* alpha,
++         const std::complex<double>* a, strumpack_blas_int* lda, double* beta,
++         std::complex<double>* c, strumpack_blas_int* ldc);
++
+       void STRUMPACK_FC_GLOBAL(strsm,STRSM)
+         (char* s, char* ul, char* t, char* d, strumpack_blas_int* m, strumpack_blas_int* n,
+          float* alpha, const float* a, strumpack_blas_int* lda, float* b, strumpack_blas_int* ldb);
+@@ -622,6 +637,41 @@ namespace strumpack {
+       STRUMPACK_BYTES(2*8*gemm_moves(m,n,k));
+     }
+ 
++    void herk(char ul, char t, int n, int k, float alpha,
++              const float* a, int lda, float beta, float* c, int ldc) {
++      strumpack_blas_int n_ = n, k_ = k, lda_ = lda, ldc_ = ldc;
++      STRUMPACK_FC_GLOBAL(ssyrk,SSYRK)
++        (&ul, &t, &n_, &k_, &alpha, a, &lda_, &beta, c, &ldc_);
++      STRUMPACK_FLOPS(herk_flops(n,k,alpha,beta));
++      STRUMPACK_BYTES(4*herk_moves(n,k));
++    }
++    void herk(char ul, char t, int n, int k, double alpha,
++              const double* a, int lda, double beta, double* c, int ldc) {
++      strumpack_blas_int n_ = n, k_ = k, lda_ = lda, ldc_ = ldc;
++      STRUMPACK_FC_GLOBAL(dsyrk,DSYRK)
++        (&ul, &t, &n_, &k_, &alpha, a, &lda_, &beta, c, &ldc_);
++      STRUMPACK_FLOPS(herk_flops(n,k,alpha,beta));
++      STRUMPACK_BYTES(8*herk_moves(n,k));
++    }
++    void herk(char ul, char t, int n, int k, float alpha,
++              const std::complex<float>* a, int lda, float beta,
++              std::complex<float>* c, int ldc) {
++      strumpack_blas_int n_ = n, k_ = k, lda_ = lda, ldc_ = ldc;
++      STRUMPACK_FC_GLOBAL(cherk,CHERK)
++        (&ul, &t, &n_, &k_, &alpha, a, &lda_, &beta, c, &ldc_);
++      STRUMPACK_FLOPS(4*herk_flops(n,k,alpha,beta));
++      STRUMPACK_BYTES(2*4*herk_moves(n,k));
++    }
++    void herk(char ul, char t, int n, int k, double alpha,
++              const std::complex<double>* a, int lda, double beta,
++              std::complex<double>* c, int ldc) {
++      strumpack_blas_int n_ = n, k_ = k, lda_ = lda, ldc_ = ldc;
++      STRUMPACK_FC_GLOBAL(zherk,ZHERK)
++        (&ul, &t, &n_, &k_, &alpha, a, &lda_, &beta, c, &ldc_);
++      STRUMPACK_FLOPS(4*herk_flops(n,k,alpha,beta));
++      STRUMPACK_BYTES(2*8*herk_moves(n,k));
++    }
++
+     void gemv(char t, int m, int n, float alpha, const float *a, int lda,
+               const float *x, int incx, float beta, float *y, int incy) {
+       strumpack_blas_int m_ = m, n_ = n, lda_ = lda, incx_ = incx, incy_ = incy;
+diff --git a/src/dense/BLASLAPACKWrapper.hpp b/src/dense/BLASLAPACKWrapper.hpp
+index f3b35c9..5fb9afa 100644
+--- a/src/dense/BLASLAPACKWrapper.hpp
++++ b/src/dense/BLASLAPACKWrapper.hpp
+@@ -241,6 +241,31 @@ namespace strumpack {
+               std::complex<double> beta,
+               std::complex<double>* c, int ldc);
+ 
++    /*
++     * Hermitian rank-k update of the triangle ul of c: c = alpha a a^H
++     * + beta c (t = 'N') or c = alpha a^H a + beta c (t = 'C'), with
++     * real alpha and beta. For real types this is xSYRK, for complex
++     * types xHERK.
++     */
++    template<typename real_t> inline
++    long long herk_flops(long long n, long long k, real_t alpha, real_t beta) {
++      return ((alpha != real_t(0.)) * 2 * k +
++              (beta != real_t(0.) && beta != real_t(1.))) * n * (n + 1) / 2;
++    }
++    inline long long herk_moves(long long n, long long k) {
++      return n * n + n * k;
++    }
++    void herk(char ul, char t, int n, int k, float alpha,
++              const float* a, int lda, float beta, float* c, int ldc);
++    void herk(char ul, char t, int n, int k, double alpha,
++              const double* a, int lda, double beta, double* c, int ldc);
++    void herk(char ul, char t, int n, int k, float alpha,
++              const std::complex<float>* a, int lda, float beta,
++              std::complex<float>* c, int ldc);
++    void herk(char ul, char t, int n, int k, double alpha,
++              const std::complex<double>* a, int lda, double beta,
++              std::complex<double>* c, int ldc);
++
+     template<typename scalar> inline
+     long long gemv_flops(long long m, long long n, scalar alpha, scalar beta) {
+       return (alpha != scalar(0.)) * m * (n * 2 - 1) +
+diff --git a/src/dense/DenseMatrix.cpp b/src/dense/DenseMatrix.cpp
+index 69e91bd..ed52be7 100644
+--- a/src/dense/DenseMatrix.cpp
++++ b/src/dense/DenseMatrix.cpp
+@@ -284,6 +284,18 @@ namespace strumpack {
+       ('C', rows(), cols(), data(), ld(), X.data(), X.ld());
+   }
+ 
++  template<typename scalar_t> void
++  DenseMatrix<scalar_t>::fill_hermitian(UpLo ul) {
++    assert(rows() == cols());
++    assert(ul == UpLo::L || ul == UpLo::U);
++    const bool lower = (ul == UpLo::L);
++    for (std::size_t c=0; c<cols(); c++)
++      for (std::size_t r=0; r<c; r++) {
++        if (lower) operator()(r, c) = blas::my_conj(operator()(c, r));
++        else operator()(c, r) = blas::my_conj(operator()(r, c));
++      }
++  }
++
+   template<typename scalar_t> void
+   DenseMatrix<scalar_t>::laswp(const std::vector<int>& P, bool fwd) {
+     if (cols() != 0 && rows() != 0)
+@@ -1014,6 +1026,19 @@ namespace strumpack {
+          b.data(), b.ld(), beta, c, ldc);
+   }
+ 
++  template<typename scalar_t> void
++  herk(UpLo ul, Trans ta, typename RealType<scalar_t>::value_type alpha,
++       const DenseMatrix<scalar_t>& a,
++       typename RealType<scalar_t>::value_type beta,
++       DenseMatrix<scalar_t>& c) {
++    assert(c.rows() == c.cols());
++    assert(ta == Trans::N || ta == Trans::C);
++    assert(c.rows() == ((ta == Trans::N) ? a.rows() : a.cols()));
++    blas::herk(char(ul), char(ta), c.rows(),
++               (ta == Trans::N) ? a.cols() : a.rows(), alpha,
++               a.data(), a.ld(), beta, c.data(), c.ld());
++  }
++
+   /**
+    * TRMM performs one of the matrix-matrix operations
+    *
+@@ -1331,6 +1356,21 @@ namespace strumpack {
+        const DenseMatrix<std::complex<double>>& b, std::complex<double> beta,
+        std::complex<double>* c, int ldc, int depth);
+ 
++  template void
++  herk(UpLo ul, Trans ta, float alpha, const DenseMatrix<float>& a,
++       float beta, DenseMatrix<float>& c);
++  template void
++  herk(UpLo ul, Trans ta, double alpha, const DenseMatrix<double>& a,
++       double beta, DenseMatrix<double>& c);
++  template void
++  herk(UpLo ul, Trans ta, float alpha,
++       const DenseMatrix<std::complex<float>>& a, float beta,
++       DenseMatrix<std::complex<float>>& c);
++  template void
++  herk(UpLo ul, Trans ta, double alpha,
++       const DenseMatrix<std::complex<double>>& a, double beta,
++       DenseMatrix<std::complex<double>>& c);
++
+   template void
+   trmm(Side s, UpLo ul, Trans ta, Diag d, float alpha,
+        const DenseMatrix<float>& a, DenseMatrix<float>& b,
+diff --git a/src/dense/DenseMatrix.hpp b/src/dense/DenseMatrix.hpp
+index 639b53e..d4cf8db 100644
+--- a/src/dense/DenseMatrix.hpp
++++ b/src/dense/DenseMatrix.hpp
+@@ -435,6 +435,15 @@ namespace strumpack {
+      */
+     void conj_transpose(DenseMatrix<scalar_t>& X) const;
+ 
++    /**
++     * Overwrite the strictly upper (ul == UpLo::L) or the strictly
++     * lower (ul == UpLo::U) triangle of this square matrix with the
++     * conjugate transpose of the triangle ul, which is not changed,
++     * so that the matrix becomes Hermitian (symmetric for a real
++     * type) if its diagonal is real.
++     */
++    void fill_hermitian(UpLo ul);
++
+     /**
+      * Apply the LAPACK routine xLASWP to the matrix. xLASWP performs
+      * a series of row interchanges on the matrix.  One row
+@@ -1357,6 +1366,23 @@ namespace strumpack {
+        const DenseMatrix<scalar_t>& b, scalar_t beta,
+        scalar_t* c, int ldc, int depth=0);
+ 
++  /**
++   * HERK, defined for DenseMatrix objects: the triangle ul of the
++   * square matrix c is overwritten by
++   *
++   *    c := alpha*op( a )*op( a )**H + beta*c,
++   *
++   * with op( a ) = a (ta == Trans::N) or a**H (ta == Trans::C), and
++   * alpha and beta real. The other triangle of c is not referenced.
++   * This is xSYRK for the real types and xHERK for the complex ones,
++   * one BLAS call (there is no OpenMP task version).
++   */
++  template<typename scalar_t> void
++  herk(UpLo ul, Trans ta, typename RealType<scalar_t>::value_type alpha,
++       const DenseMatrix<scalar_t>& a,
++       typename RealType<scalar_t>::value_type beta,
++       DenseMatrix<scalar_t>& c);
++
+   /**
+    * TRMM performs one of the matrix-matrix operations
+    *
+diff --git a/src/dense/DistributedMatrix.cpp b/src/dense/DistributedMatrix.cpp
+index 7213c09..14b2b88 100644
+--- a/src/dense/DistributedMatrix.cpp
++++ b/src/dense/DistributedMatrix.cpp
+@@ -572,6 +572,28 @@ namespace strumpack {
+     return tmp;
+   }
+ 
++  template<typename scalar_t> void
++  DistributedMatrix<scalar_t>::fill_hermitian(UpLo ul) {
++    assert(rows() == cols());
++    assert(ul == UpLo::L || ul == UpLo::U);
++    // the transposed copy has the layout of this matrix, so local
++    // entries correspond
++    assert(I() == 1 && J() == 1);
++    if (!active()) return;
++    DistributedMatrix<scalar_t> Ah(grid(), cols(), rows(), MB(), NB());
++    scalapack::ptranc
++      (cols(), rows(), scalar_t(1.), data(), I(), J(), desc(),
++       scalar_t(0.), Ah.data(), Ah.I(), Ah.J(), Ah.desc());
++    const bool lower = (ul == UpLo::L);
++    for (int c=0; c<lcols(); c++) {
++      const auto gc = coll2g(c);
++      for (int r=0; r<lrows(); r++) {
++        const auto gr = rowl2g(r);
++        if (lower ? (gr < gc) : (gr > gc)) operator()(r, c) = Ah(r, c);
++      }
++    }
++  }
++
+   template<typename scalar_t> void
+   DistributedMatrix<scalar_t>::mult(Trans op,
+                                     const DistributedMatrix<scalar_t>& X,
+@@ -1246,6 +1268,23 @@ namespace strumpack {
+     STRUMPACK_FLOPS(gemm_flops(ta, tb, alpha, A, B, beta));
+   }
+ 
++  template<typename scalar_t> void herk
++  (UpLo ul, Trans ta, typename RealType<scalar_t>::value_type alpha,
++   const DistributedMatrix<scalar_t>& A,
++   typename RealType<scalar_t>::value_type beta,
++   DistributedMatrix<scalar_t>& C) {
++    if (!A.active()) return;
++    assert(C.rows()==C.cols());
++    assert(ta==Trans::N || ta==Trans::C);
++    assert(C.rows()==((ta==Trans::N) ? A.rows() : A.cols()));
++    assert(A.ctxt()==C.ctxt());
++    scalapack::pherk
++      (char(ul), char(ta), C.rows(), (ta==Trans::N) ? A.cols() : A.rows(),
++       alpha, A.data(), A.I(), A.J(), A.desc(),
++       beta, C.data(), C.I(), C.J(), C.desc());
++    STRUMPACK_FLOPS(herk_flops(ta, alpha, A, beta));
++  }
++
+   template<typename scalar_t> void trsm
+   (Side s, UpLo u, Trans ta, Diag d, scalar_t alpha,
+    const DistributedMatrix<scalar_t>& A, DistributedMatrix<scalar_t>& B) {
+@@ -1489,6 +1528,21 @@ namespace strumpack {
+    const DistributedMatrix<std::complex<double>>& B,
+    std::complex<double> beta, DistributedMatrix<std::complex<double>>& C);
+ 
++  template void herk
++  (UpLo ul, Trans ta, float alpha, const DistributedMatrix<float>& A,
++   float beta, DistributedMatrix<float>& C);
++  template void herk
++  (UpLo ul, Trans ta, double alpha, const DistributedMatrix<double>& A,
++   double beta, DistributedMatrix<double>& C);
++  template void herk
++  (UpLo ul, Trans ta, float alpha,
++   const DistributedMatrix<std::complex<float>>& A, float beta,
++   DistributedMatrix<std::complex<float>>& C);
++  template void herk
++  (UpLo ul, Trans ta, double alpha,
++   const DistributedMatrix<std::complex<double>>& A, double beta,
++   DistributedMatrix<std::complex<double>>& C);
++
+   template void trsm
+   (Side s, UpLo u, Trans ta, Diag d, float alpha,
+    const DistributedMatrix<float>& A, DistributedMatrix<float>& B);
+diff --git a/src/dense/DistributedMatrix.hpp b/src/dense/DistributedMatrix.hpp
+index 43e449a..23728ee 100644
+--- a/src/dense/DistributedMatrix.hpp
++++ b/src/dense/DistributedMatrix.hpp
+@@ -642,6 +642,15 @@ namespace strumpack {
+     virtual void hconcat(const DistributedMatrix<scalar_t>& b);
+     DistributedMatrix<scalar_t> transpose() const;
+ 
++    /**
++     * Overwrite the strictly upper (ul == UpLo::L) or the strictly
++     * lower (ul == UpLo::U) triangle of this square matrix with the
++     * conjugate transpose of the triangle ul, which is not changed.
++     * This uses a transposed copy of the whole matrix (PxTRANC), held
++     * only during the call. Collective on the grid.
++     */
++    void fill_hermitian(UpLo ul);
++
+     void mult(Trans op, const DistributedMatrix<scalar_t>& X,
+               DistributedMatrix<scalar_t>& Y) const;
+ 
+@@ -899,6 +908,18 @@ namespace strumpack {
+       a.npactives();
+   }
+ 
++  template<typename scalar_t> long long int
++  herk_flops(Trans ta, typename RealType<scalar_t>::value_type alpha,
++             const DistributedMatrix<scalar_t>& a,
++             typename RealType<scalar_t>::value_type beta) {
++    if (!a.active()) return 0;
++    return (is_complex<scalar_t>() ? 4:1) *
++      blas::herk_flops
++      ((ta==Trans::N) ? a.rows() : a.cols(),
++       (ta==Trans::N) ? a.cols() : a.rows(), alpha, beta) /
++      a.npactives();
++  }
++
+   template<typename scalar_t> long long int
+   gemv_flops(Trans ta, const DistributedMatrix<scalar_t>& a,
+              scalar_t alpha, scalar_t beta) {
+@@ -940,6 +961,14 @@ namespace strumpack {
+    const DistributedMatrix<scalar_t>& B, scalar_t beta,
+    DistributedMatrix<scalar_t>& C);
+ 
++  // The triangle ul of C := alpha op(A) op(A)^H + beta C, op(A) = A
++  // (ta == Trans::N) or A^H (ta == Trans::C): PxSYRK / PxHERK
++  template<typename scalar_t> void herk
++  (UpLo ul, Trans ta, typename RealType<scalar_t>::value_type alpha,
++   const DistributedMatrix<scalar_t>& A,
++   typename RealType<scalar_t>::value_type beta,
++   DistributedMatrix<scalar_t>& C);
++
+   template<typename scalar_t> void trsm
+   (Side s, UpLo u, Trans ta, Diag d, scalar_t alpha,
+    const DistributedMatrix<scalar_t>& A, DistributedMatrix<scalar_t>& B);
+diff --git a/src/dense/ScaLAPACKWrapper.cpp b/src/dense/ScaLAPACKWrapper.cpp
+index e5268db..e389eb7 100644
+--- a/src/dense/ScaLAPACKWrapper.cpp
++++ b/src/dense/ScaLAPACKWrapper.cpp
+@@ -312,6 +312,30 @@ namespace strumpack {
+       void STRUMPACK_FC_GLOBAL(pztrtri,PZTRTRI)
+         (char *, char *, int *, std::complex<double> *, int *, int *, const int *, int *);
+ 
++      void STRUMPACK_FC_GLOBAL(pspotrf,PSPOTRF)
++        (char *, int *, float *, int *, int *, const int *, int *);
++      void STRUMPACK_FC_GLOBAL(pdpotrf,PDPOTRF)
++        (char *, int *, double *, int *, int *, const int *, int *);
++      void STRUMPACK_FC_GLOBAL(pcpotrf,PCPOTRF)
++        (char *, int *, std::complex<float> *, int *, int *, const int *, int *);
++      void STRUMPACK_FC_GLOBAL(pzpotrf,PZPOTRF)
++        (char *, int *, std::complex<double> *, int *, int *, const int *, int *);
++
++      void STRUMPACK_FC_GLOBAL(pssyrk,PSSYRK)
++        (char *, char *, int *, int *, float *, const float *, int *, int *,
++         const int *, float *, float *, int *, int *, const int *);
++      void STRUMPACK_FC_GLOBAL(pdsyrk,PDSYRK)
++        (char *, char *, int *, int *, double *, const double *, int *, int *,
++         const int *, double *, double *, int *, int *, const int *);
++      void STRUMPACK_FC_GLOBAL(pcherk,PCHERK)
++        (char *, char *, int *, int *, float *, const std::complex<float> *,
++         int *, int *, const int *, float *, std::complex<float> *, int *, int *,
++         const int *);
++      void STRUMPACK_FC_GLOBAL(pzherk,PZHERK)
++        (char *, char *, int *, int *, double *, const std::complex<double> *,
++         int *, int *, const int *, double *, std::complex<double> *, int *, int *,
++         const int *);
++
+       void STRUMPACK_FC_GLOBAL(pstrsv,PSTRSV)
+         (char *, char *, char *, int *,
+          const float *, int *, int *, const int *,
+@@ -1059,6 +1083,60 @@ namespace strumpack {
+       return info;
+     }
+ 
++    int ppotrf(char uplo, int n, float* a, int ia, int ja, const int *desca) {
++      int info;
++      STRUMPACK_FC_GLOBAL(pspotrf,PSPOTRF)(&uplo, &n, a, &ia, &ja, desca, &info);
++      return info;
++    }
++    int ppotrf(char uplo, int n, double* a, int ia, int ja, const int *desca) {
++      int info;
++      STRUMPACK_FC_GLOBAL(pdpotrf,PDPOTRF)(&uplo, &n, a, &ia, &ja, desca, &info);
++      return info;
++    }
++    int ppotrf(char uplo, int n, std::complex<float>* a, int ia, int ja,
++               const int *desca) {
++      int info;
++      STRUMPACK_FC_GLOBAL(pcpotrf,PCPOTRF)(&uplo, &n, a, &ia, &ja, desca, &info);
++      return info;
++    }
++    int ppotrf(char uplo, int n, std::complex<double>* a, int ia, int ja,
++               const int *desca) {
++      int info;
++      STRUMPACK_FC_GLOBAL(pzpotrf,PZPOTRF)(&uplo, &n, a, &ia, &ja, desca, &info);
++      return info;
++    }
++
++    void pherk(char uplo, char trans, int n, int k, float alpha,
++               const float* a, int ia, int ja, const int *desca, float beta,
++               float* c, int ic, int jc, const int *descc) {
++      STRUMPACK_FC_GLOBAL(pssyrk,PSSYRK)
++        (&uplo, &trans, &n, &k, &alpha, a, &ia, &ja, desca,
++         &beta, c, &ic, &jc, descc);
++    }
++    void pherk(char uplo, char trans, int n, int k, double alpha,
++               const double* a, int ia, int ja, const int *desca, double beta,
++               double* c, int ic, int jc, const int *descc) {
++      STRUMPACK_FC_GLOBAL(pdsyrk,PDSYRK)
++        (&uplo, &trans, &n, &k, &alpha, a, &ia, &ja, desca,
++         &beta, c, &ic, &jc, descc);
++    }
++    void pherk(char uplo, char trans, int n, int k, float alpha,
++               const std::complex<float>* a, int ia, int ja, const int *desca,
++               float beta, std::complex<float>* c, int ic, int jc,
++               const int *descc) {
++      STRUMPACK_FC_GLOBAL(pcherk,PCHERK)
++        (&uplo, &trans, &n, &k, &alpha, a, &ia, &ja, desca,
++         &beta, c, &ic, &jc, descc);
++    }
++    void pherk(char uplo, char trans, int n, int k, double alpha,
++               const std::complex<double>* a, int ia, int ja, const int *desca,
++               double beta, std::complex<double>* c, int ic, int jc,
++               const int *descc) {
++      STRUMPACK_FC_GLOBAL(pzherk,PZHERK)
++        (&uplo, &trans, &n, &k, &alpha, a, &ia, &ja, desca,
++         &beta, c, &ic, &jc, descc);
++    }
++
+     void ptrsv
+     (char uplo, char trans, char diag, int m,
+      const float* a, int ia, int ja, const int *desca,
+diff --git a/src/dense/ScaLAPACKWrapper.hpp b/src/dense/ScaLAPACKWrapper.hpp
+index 661c85f..63d1b79 100644
+--- a/src/dense/ScaLAPACKWrapper.hpp
++++ b/src/dense/ScaLAPACKWrapper.hpp
+@@ -299,6 +299,29 @@ namespace strumpack {
+     int ptrtri(char uplo, char diag, int n, std::complex<double>* a, int ia, int ja,
+                const int *desca);
+ 
++    int ppotrf(char uplo, int n, float* a, int ia, int ja, const int *desca);
++    int ppotrf(char uplo, int n, double* a, int ia, int ja, const int *desca);
++    int ppotrf(char uplo, int n, std::complex<float>* a, int ia, int ja,
++               const int *desca);
++    int ppotrf(char uplo, int n, std::complex<double>* a, int ia, int ja,
++               const int *desca);
++
++    // PxSYRK for the real types, PxHERK for the complex ones
++    void pherk(char uplo, char trans, int n, int k, float alpha,
++               const float* a, int ia, int ja, const int *desca, float beta,
++               float* c, int ic, int jc, const int *descc);
++    void pherk(char uplo, char trans, int n, int k, double alpha,
++               const double* a, int ia, int ja, const int *desca, double beta,
++               double* c, int ic, int jc, const int *descc);
++    void pherk(char uplo, char trans, int n, int k, float alpha,
++               const std::complex<float>* a, int ia, int ja, const int *desca,
++               float beta, std::complex<float>* c, int ic, int jc,
++               const int *descc);
++    void pherk(char uplo, char trans, int n, int k, double alpha,
++               const std::complex<double>* a, int ia, int ja, const int *desca,
++               double beta, std::complex<double>* c, int ic, int jc,
++               const int *descc);
++
+     void ptrsv(char uplo, char trans, char diag, int m,
+                const float* a, int ia, int ja, const int *desca,
+                float* b, int ib, int jb, const int *descb, int incb);
+diff --git a/src/sparse/EliminationTree.cpp b/src/sparse/EliminationTree.cpp
+index f5e12cf..6e287da 100644
+--- a/src/sparse/EliminationTree.cpp
++++ b/src/sparse/EliminationTree.cpp
+@@ -204,6 +204,13 @@ namespace strumpack {
+     return root_->subnormals(ns, nz);
+   }
+ 
++  template<typename scalar_t,typename integer_t> void
++  EliminationTree<scalar_t,integer_t>::Cholesky_fronts
++  (std::size_t& n, std::size_t& nLU) const {
++    n = nLU = 0;
++    root_->Cholesky_fronts(n, nLU);
++  }
++
+   template<typename scalar_t,typename integer_t> ReturnCode
+   EliminationTree<scalar_t,integer_t>::pivot_growth
+   (scalar_t& pgL, scalar_t& pgU) const {
+diff --git a/src/sparse/EliminationTree.hpp b/src/sparse/EliminationTree.hpp
+index 5925da8..10e38a4 100644
+--- a/src/sparse/EliminationTree.hpp
++++ b/src/sparse/EliminationTree.hpp
+@@ -80,6 +80,7 @@ namespace strumpack {
+                                   std::size_t& nz) const;
+     virtual ReturnCode pivot_growth(scalar_t& pgL,
+                                     scalar_t& pgU) const;
++    virtual void Cholesky_fronts(std::size_t& n, std::size_t& nLU) const;
+ 
+     void print_rank_statistics(std::ostream &out) const;
+ 
+diff --git a/src/sparse/EliminationTreeMPI.cpp b/src/sparse/EliminationTreeMPI.cpp
+index 57118b0..e08620a 100644
+--- a/src/sparse/EliminationTreeMPI.cpp
++++ b/src/sparse/EliminationTreeMPI.cpp
+@@ -97,6 +97,14 @@ namespace strumpack {
+     return info;
+   }
+ 
++  template<typename scalar_t,typename integer_t> void
++  EliminationTreeMPI<scalar_t,integer_t>::Cholesky_fronts
++  (std::size_t& n, std::size_t& nLU) const {
++    EliminationTree<scalar_t,integer_t>::Cholesky_fronts(n, nLU);
++    n = comm_.all_reduce(n, MPI_SUM);
++    nLU = comm_.all_reduce(nLU, MPI_SUM);
++  }
++
+   template<typename scalar_t,typename integer_t> ReturnCode
+   EliminationTreeMPI<scalar_t,integer_t>::pivot_growth
+   (scalar_t& pgL, scalar_t& pgU) const {
+diff --git a/src/sparse/EliminationTreeMPI.hpp b/src/sparse/EliminationTreeMPI.hpp
+index 857be29..b590625 100644
+--- a/src/sparse/EliminationTreeMPI.hpp
++++ b/src/sparse/EliminationTreeMPI.hpp
+@@ -68,6 +68,7 @@ namespace strumpack {
+                           std::size_t& nz) const override;
+     ReturnCode pivot_growth(scalar_t& pgL,
+                             scalar_t& pgU) const override;
++    void Cholesky_fronts(std::size_t& n, std::size_t& nLU) const override;
+ 
+   protected:
+     const MPIComm& comm_;
+diff --git a/src/sparse/fronts/Front.cpp b/src/sparse/fronts/Front.cpp
+index 9cd3c25..ef1eb31 100644
+--- a/src/sparse/fronts/Front.cpp
++++ b/src/sparse/fronts/Front.cpp
+@@ -416,6 +416,14 @@ namespace strumpack {
+     return node_subnormals(ns, nz);
+   }
+ 
++  template<typename scalar_t,typename integer_t> void
++  Front<scalar_t,integer_t>::Cholesky_fronts(std::size_t& n,
++                                             std::size_t& nLU) const {
++    if (lchild_) lchild_->Cholesky_fronts(n, nLU);
++    if (rchild_) rchild_->Cholesky_fronts(n, nLU);
++    node_Cholesky_fronts(n, nLU);
++  }
++
+   template<typename scalar_t,typename integer_t> ReturnCode
+   Front<scalar_t,integer_t>::pivot_growth(scalar_t& pgL,
+                                           scalar_t& pgU) const {
+diff --git a/src/sparse/fronts/Front.hpp b/src/sparse/fronts/Front.hpp
+index eae188a..2f0fced 100644
+--- a/src/sparse/fronts/Front.hpp
++++ b/src/sparse/fronts/Front.hpp
+@@ -149,6 +149,10 @@ namespace strumpack {
+                        integer_t& pos) const;
+     ReturnCode subnormals(std::size_t& ns, std::size_t& nz) const;
+     ReturnCode pivot_growth(scalar_t& pgL, scalar_t& pgU) const;
++    // the fronts of this subtree made to factor their pivot block by
++    // Cholesky (n) and those of them factored by LU instead, as their
++    // pivot block was not positive definite (nLU), added to n and nLU
++    void Cholesky_fronts(std::size_t& n, std::size_t& nLU) const;
+ 
+ 
+     virtual std::size_t get_device_F22_worksize() {
+@@ -475,6 +479,8 @@ namespace strumpack {
+                                          scalar_t& pgU) const {
+       return ReturnCode::INACCURATE_INERTIA;
+     }
++    virtual void node_Cholesky_fronts(std::size_t& n,
++                                      std::size_t& nLU) const {}
+ 
+   private:
+     Front(const Front&) = delete;
+diff --git a/src/sparse/fronts/FrontDense.cpp b/src/sparse/fronts/FrontDense.cpp
+index c9bc4b2..19154c3 100644
+--- a/src/sparse/fronts/FrontDense.cpp
++++ b/src/sparse/fronts/FrontDense.cpp
+@@ -39,8 +39,9 @@ namespace strumpack {
+   template<typename scalar_t,typename integer_t>
+   FrontDense<scalar_t,integer_t>::FrontDense
+   (integer_t sep, integer_t sep_begin, integer_t sep_end,
+-   std::vector<integer_t>& upd)
+-    : F_t(nullptr, nullptr, sep, sep_begin, sep_end, upd) {}
++   std::vector<integer_t>& upd, bool positive_definite)
++    : F_t(nullptr, nullptr, sep, sep_begin, sep_end, upd),
++      positive_definite_(positive_definite) {}
+ 
+   template<typename scalar_t,typename integer_t> void
+   FrontDense<scalar_t,integer_t>::release_work_memory
+@@ -77,6 +78,11 @@ namespace strumpack {
+   template<typename scalar_t,typename integer_t> ReturnCode
+   FrontDense<scalar_t,integer_t>::node_inertia
+   (integer_t& neg, integer_t& zero, integer_t& pos) const {
++    // all pivots of a Cholesky factorization are positive
++    if (Cholesky_) {
++      pos += this->dim_sep();
++      return ReturnCode::SUCCESS;
++    }
+     return matrix_inertia(F11_, neg, zero, pos);
+   }
+ 
+@@ -98,12 +104,33 @@ namespace strumpack {
+   template<typename scalar_t,typename integer_t> ReturnCode
+   FrontDense<scalar_t,integer_t>::node_pivot_growth
+   (scalar_t& pgL, scalar_t& pgU) const {
+-    for (std::size_t i=0; i<F11_.rows(); i++)
+-      pgU = std::max(std::abs(pgU), std::abs(F11_(i, i)));
++    for (std::size_t i=0; i<F11_.rows(); i++) {
++      // the pivots of a Cholesky factor are the squares of its diagonal
++      const auto Fii = std::abs(F11_(i, i));
++      pgU = std::max(std::abs(pgU), Cholesky_ ? Fii * Fii : Fii);
++    }
+     pgL = std::max(std::abs(pgL), std::abs(scalar_t(1.)));
+     return ReturnCode::SUCCESS;
+   }
+ 
++  template<typename scalar_t,typename integer_t> long long
++  FrontDense<scalar_t,integer_t>::node_factor_nonzeros() const {
++    if (!Cholesky_) return F_t::node_factor_nonzeros();
++    long long dsep = this->dim_sep(), dupd = this->dim_upd();
++    return dsep * (dsep + dupd);
++  }
++
++  template<typename scalar_t,typename integer_t> void
++  FrontDense<scalar_t,integer_t>::node_Cholesky_fronts
++  (std::size_t& n, std::size_t& nLU) const {
++    // F11_ is empty in a front this process did not factor (in a
++    // distributed tree it also stores the siblings of its fronts)
++    if (!positive_definite_ || !this->dim_sep() || F11_.rows() == 0)
++      return;
++    n++;
++    if (!Cholesky_) nLU++;
++  }
++
+   template<typename scalar_t,typename integer_t> void
+   FrontDense<scalar_t,integer_t>::extend_add_to_dense
+   (DenseM_t& paF11, DenseM_t& paF12, DenseM_t& paF21, DenseM_t& paF22,
+@@ -258,6 +285,9 @@ namespace strumpack {
+   (const SpMat_t& A, const Opts_t& opts,
+    int etree_level, int task_depth) {
+     ReturnCode err_code = ReturnCode::SUCCESS;
++    Cholesky_ = positive_definite_ && dim_sep() &&
++      factor_Cholesky(task_depth);
++    if (Cholesky_) return err_code;
+     if (dim_sep()) {
+       if (F11_.LU(piv_, task_depth))
+         err_code = ReturnCode::ZERO_PIVOT;
+@@ -285,19 +315,57 @@ namespace strumpack {
+     return err_code;
+   }
+ 
++  template<typename scalar_t,typename integer_t> bool
++  FrontDense<scalar_t,integer_t>::factor_Cholesky(int task_depth) {
++    using real_t = typename RealType<scalar_t>::value_type;
++    const int dsep = dim_sep(), dupd = dim_upd();
++    // potrf reads and writes only the lower triangle of F11, its
++    // diagonal included, up to the pivot that is not positive. The
++    // front is assembled in full, so if F11 is not positive definite,
++    // its kept diagonal and its upper triangle restore it, and the
++    // front is factored by LU. potrf and herk are single LAPACK and
++    // BLAS calls: unlike the LU factorization, they make no OpenMP
++    // tasks within a front.
++    std::vector<scalar_t> F11_diag(dsep);
++    for (int i=0; i<dsep; i++) F11_diag[i] = F11_(i, i);
++    if (blas::potrf('L', dsep, F11_.data(), F11_.ld())) {
++      for (int i=0; i<dsep; i++) F11_(i, i) = F11_diag[i];
++      F11_.fill_hermitian(UpLo::U);
++      return false;
++    }
++    if (dsep > 1)
++      blas::laset('U', dsep-1, dsep-1, scalar_t(0.), scalar_t(0.),
++                  F11_.ptr(0, 1), F11_.ld());
++    F12_ = DenseM_t();
++    long long flops = blas::potrf_flops(dsep);
++    if (dupd) {
++      trsm(Side::R, UpLo::L, Trans::C, Diag::N, scalar_t(1.),
++           F11_, F21_, task_depth);
++      herk(UpLo::L, Trans::N, real_t(-1.), F21_, real_t(1.), F22_);
++      // the parent reads the whole update block
++      F22_.fill_hermitian(UpLo::L);
++      flops += blas::herk_flops(dupd, dsep, real_t(-1.), real_t(1.)) +
++        blas::trsm_flops(dupd, dsep, scalar_t(1.), 'R');
++    }
++    STRUMPACK_FULL_RANK_FLOPS((is_complex<scalar_t>() ? 4 : 1) * flops);
++    return true;
++  }
++
+   template<typename scalar_t,typename integer_t> void
+   FrontDense<scalar_t,integer_t>::fwd_solve_phase2
+   (DenseM_t& b, DenseM_t& bupd, int etree_level, int task_depth) const {
+     if (dim_sep()) {
+       DenseMW_t bloc(dim_sep(), b.cols(), b, this->sep_begin_, 0);
+-      bloc.laswp(piv_, true);
++      if (!Cholesky_) bloc.laswp(piv_, true);
++      // L of the LU factorization has a unit diagonal
++      const auto diag = Cholesky_ ? Diag::N : Diag::U;
+       if (b.cols() == 1) {
+-        trsv(UpLo::L, Trans::N, Diag::U, F11_, bloc, task_depth);
++        trsv(UpLo::L, Trans::N, diag, F11_, bloc, task_depth);
+         if (dim_upd())
+           gemv(Trans::N, scalar_t(-1.), F21_, bloc,
+                scalar_t(1.), bupd, task_depth);
+       } else {
+-        trsm(Side::L, UpLo::L, Trans::N, Diag::U,
++        trsm(Side::L, UpLo::L, Trans::N, diag,
+              scalar_t(1.), F11_, bloc, task_depth);
+         if (dim_upd())
+           gemm(Trans::N, Trans::N, scalar_t(-1.), F21_, bloc,
+@@ -311,16 +379,21 @@ namespace strumpack {
+   (DenseM_t& y, DenseM_t& yupd, int etree_level, int task_depth) const {
+     if (dim_sep()) {
+       DenseMW_t yloc(dim_sep(), y.cols(), y, this->sep_begin_, 0);
++      // LU: y -= F12 yupd, y := U^-1 y; Cholesky: y -= (F21 L^-H)^H
++      // yupd, y := L^-H y
++      const auto& F12 = Cholesky_ ? F21_ : F12_;
++      const auto ul = Cholesky_ ? UpLo::L : UpLo::U;
++      const auto t = Cholesky_ ? Trans::C : Trans::N;
+       if (y.cols() == 1) {
+         if (dim_upd())
+-          gemv(Trans::N, scalar_t(-1.), F12_, yupd,
++          gemv(t, scalar_t(-1.), F12, yupd,
+                scalar_t(1.), yloc, task_depth);
+-        trsv(UpLo::U, Trans::N, Diag::N, F11_, yloc, task_depth);
++        trsv(ul, t, Diag::N, F11_, yloc, task_depth);
+       } else {
+         if (dim_upd())
+-          gemm(Trans::N, Trans::N, scalar_t(-1.), F12_, yupd,
++          gemm(t, Trans::N, scalar_t(-1.), F12, yupd,
+                scalar_t(1.), yloc, task_depth);
+-        trsm(Side::L, UpLo::U, Trans::N, Diag::N, scalar_t(1.),
++        trsm(Side::L, ul, t, Diag::N, scalar_t(1.),
+              F11_, yloc, task_depth);
+       }
+     }
+diff --git a/src/sparse/fronts/FrontDense.hpp b/src/sparse/fronts/FrontDense.hpp
+index 65ffb69..2162902 100644
+--- a/src/sparse/fronts/FrontDense.hpp
++++ b/src/sparse/fronts/FrontDense.hpp
+@@ -55,7 +55,7 @@ namespace strumpack {
+ 
+   public:
+     FrontDense(integer_t sep, integer_t sep_begin, integer_t sep_end,
+-               std::vector<integer_t>& upd);
++               std::vector<integer_t>& upd, bool positive_definite=false);
+ 
+     void release_work_memory(VectorPool<scalar_t>& workspace) override;
+ 
+@@ -134,6 +134,12 @@ namespace strumpack {
+     DenseMW_t F22_;
+     std::vector<scalar_t,NoInit<scalar_t>> CBstorage_;
+     std::vector<int> piv_; // regular int because it is passed to BLAS
++    // factor the pivot block F11 by Cholesky if it is positive
++    // definite, else by LU (see is_Cholesky in FrontFactory.hpp)
++    bool positive_definite_ = false;
++    // F11_ holds L of F11 = L L^H (its strict upper triangle is zero),
++    // F21_ holds F21 L^-H, F12_ is empty and piv_ is not used
++    bool Cholesky_ = false;
+ 
+     FrontDense(const FrontDense&) = delete;
+     FrontDense& operator=(FrontDense const&) = delete;
+@@ -143,6 +149,8 @@ namespace strumpack {
+                              int etree_level, int task_depth);
+     ReturnCode factor_phase2(const SpMat_t& A, const Opts_t& opts,
+                              int etree_level, int task_depth);
++    // false (and F11 as assembled) if F11 is not positive definite
++    bool factor_Cholesky(int task_depth);
+ 
+     virtual void
+     fwd_solve_phase2(DenseM_t& b, DenseM_t& bupd, int etree_level,
+@@ -162,6 +170,9 @@ namespace strumpack {
+                                        std::size_t& nz) const override;
+     virtual ReturnCode node_pivot_growth(scalar_t& pgL,
+                                          scalar_t& pgU) const override;
++    long long node_factor_nonzeros() const override;
++    void node_Cholesky_fronts(std::size_t& n, std::size_t& nLU)
++      const override;
+ 
+     using F_t::lchild_;
+     using F_t::rchild_;
+diff --git a/src/sparse/fronts/FrontDenseMPI.cpp b/src/sparse/fronts/FrontDenseMPI.cpp
+index 63f0dd1..82b3f52 100644
+--- a/src/sparse/fronts/FrontDenseMPI.cpp
++++ b/src/sparse/fronts/FrontDenseMPI.cpp
+@@ -43,9 +43,11 @@ namespace strumpack {
+   template<typename scalar_t,typename integer_t>
+   FrontDenseMPI<scalar_t,integer_t>::FrontDenseMPI
+   (integer_t sep, integer_t sep_begin, integer_t sep_end,
+-   std::vector<integer_t>& upd, const MPIComm& comm, int P)
++   std::vector<integer_t>& upd, const MPIComm& comm, int P,
++   bool positive_definite)
+     : FrontMPI<scalar_t,integer_t>
+-    (sep, sep_begin, sep_end, upd, comm, P) {
++    (sep, sep_begin, sep_end, upd, comm, P),
++      positive_definite_(positive_definite) {
+   }
+ 
+   template<typename scalar_t,typename integer_t> void
+@@ -94,6 +96,10 @@ namespace strumpack {
+ 
+   template<typename scalar_t,typename integer_t> long long
+   FrontDenseMPI<scalar_t,integer_t>::node_factor_nonzeros() const {
++    if (Cholesky_) {
++      long long dsep = this->dim_sep(), dupd = this->dim_upd();
++      return Comm().is_root() ? dsep * (dsep + dupd) : 0;
++    }
+ #if defined(STRUMPACK_USE_ZFP) || defined(STRUMPACK_USE_SZ3)
+     if (compressed_)
+       return (F11c_.compressed_size() + F12c_.compressed_size() +
+@@ -103,6 +109,18 @@ namespace strumpack {
+       return FMPI_t::node_factor_nonzeros();
+   }
+ 
++  template<typename scalar_t,typename integer_t> void
++  FrontDenseMPI<scalar_t,integer_t>::node_Cholesky_fronts
++  (std::size_t& n, std::size_t& nLU) const {
++    // once a front, on the root of its processes (a process also
++    // stores the siblings of its fronts)
++    if (!positive_definite_ || !this->dim_sep() ||
++        Comm().is_null() || !Comm().is_root())
++      return;
++    n++;
++    if (!Cholesky_) nLU++;
++  }
++
+   template<typename scalar_t,typename integer_t> void
+   FrontDenseMPI<scalar_t,integer_t>::extend_add() {
+     if (!lchild_ && !rchild_) return;
+@@ -217,6 +235,49 @@ namespace strumpack {
+     return (is_complex<scalar_t>() ? 4 : 1) * 2 * (long long)n * n * n / 3 /
+       F11_.npactives();
+   }
++
++  template<typename scalar_t,typename integer_t> bool
++  FrontDenseMPI<scalar_t,integer_t>::factor_Cholesky(long long& flops) {
++    using real_t = typename RealType<scalar_t>::value_type;
++    const int dsep = this->dim_sep(), dupd = this->dim_upd();
++    // PxPOTRF reads and writes only the lower triangle of F11, its
++    // diagonal included, up to the pivot that is not positive, and its
++    // info is the same on all processes of the grid. The front is
++    // assembled in full, so if F11 is not positive definite, its kept
++    // diagonal and its upper triangle restore it, and the front is
++    // factored by LU.
++    auto local_diag = [&](int i) {
++      return F11_.rowg2p_fixed(i) == F11_.prow() &&
++        F11_.colg2p_fixed(i) == F11_.pcol();
++    };
++    std::vector<scalar_t> F11_diag(dsep);
++    for (int i=0; i<dsep; i++)
++      if (local_diag(i)) F11_diag[i] = F11_.global_fixed(i, i);
++    if (scalapack::ppotrf
++        ('L', dsep, F11_.data(), F11_.I(), F11_.J(), F11_.desc())) {
++      for (int i=0; i<dsep; i++)
++        if (local_diag(i)) F11_.global_fixed(i, i) = F11_diag[i];
++      F11_.fill_hermitian(UpLo::U);
++      return false;
++    }
++    for (int c=0; c<F11_.lcols(); c++) {
++      const int gc = F11_.coll2g(c);
++      for (int r=0; r<F11_.lrows(); r++)
++        if (F11_.rowl2g(r) < gc) F11_(r, c) = scalar_t(0.);
++    }
++    F12_ = DistM_t();
++    flops += (is_complex<scalar_t>() ? 4 : 1) * blas::potrf_flops(dsep) /
++      F11_.npactives();
++    if (dupd) {
++      trsm(Side::R, UpLo::L, Trans::C, Diag::N, scalar_t(1.), F11_, F21_);
++      herk(UpLo::L, Trans::N, real_t(-1.), F21_, real_t(1.), F22_);
++      // the parent reads the whole update block
++      F22_.fill_hermitian(UpLo::L);
++      flops += trsm_flops(Side::R, scalar_t(1.), F11_, F21_) +
++        herk_flops(Trans::N, real_t(-1.), F21_, real_t(1.));
++    }
++    return true;
++  }
+ #endif
+ 
+   template<typename scalar_t,typename integer_t> ReturnCode
+@@ -227,61 +288,69 @@ namespace strumpack {
+     trsm_cache_[0].reset();
+     trsm_cache_[1].reset();
+     inverted_ = false;
++    Cholesky_ = false;
+     if (!this->dim_sep() || !grid()->active())
+       return err_code;
+     TaskTimer pf("FrontDenseMPI_factor");
+     pf.start();
++    long long flops = 0;
++#if !defined(STRUMPACK_USE_SLATE_SCALAPACK)
++    double si_cond = 0.;
++    // F11 by Cholesky if positive definite, else by LU
++    Cholesky_ = positive_definite_ && factor_Cholesky(flops);
++#endif
++    if (!Cholesky_) {
+ #if defined(STRUMPACK_USE_SLATE_SCALAPACK)
+-    if (opts.use_gpu()) {
+-      slate_opts_.insert({slate::Option::Target, slate::Target::Devices});
+-      slate_opts_.insert({slate::Option::MethodLU, slate::MethodLU::CALU});
+-    }
+-    auto slateF11 = slate_matrix(F11_);
+-    // TODO get return value
+-    if (!this->dim_upd())
+-      slate::getrf(slateF11, slate_piv_, slate_opts_);
++      if (opts.use_gpu()) {
++        slate_opts_.insert({slate::Option::Target, slate::Target::Devices});
++        slate_opts_.insert({slate::Option::MethodLU, slate::MethodLU::CALU});
++      }
++      auto slateF11 = slate_matrix(F11_);
++      // TODO get return value
++      if (!this->dim_upd())
++        slate::getrf(slateF11, slate_piv_, slate_opts_);
+ #else
+-    if (F11_.LU(piv))
+-      err_code = ReturnCode::ZERO_PIVOT;
++      if (F11_.LU(piv))
++        err_code = ReturnCode::ZERO_PIVOT;
+ #endif
+-    if (opts.replace_tiny_pivots()) {
+-      auto thresh = opts.pivot_threshold();
+-      int prow = F11_.prow(), pcol = F11_.pcol();
+-      for (int i=0; i<F11_.rows(); i++) {
+-        int pr = F11_.rowg2p_fixed(i);
+-        if (pr != prow) continue;
+-        int pc = F11_.colg2p_fixed(i);
+-        if (pc != pcol) continue;
+-        auto& Fii = F11_.global_fixed(i,i);
+-        if (std::abs(Fii) < thresh)
+-          Fii = (std::real(Fii) < 0) ? -thresh : thresh;
++      if (opts.replace_tiny_pivots()) {
++        auto thresh = opts.pivot_threshold();
++        int prow = F11_.prow(), pcol = F11_.pcol();
++        for (int i=0; i<F11_.rows(); i++) {
++          int pr = F11_.rowg2p_fixed(i);
++          if (pr != prow) continue;
++          int pc = F11_.colg2p_fixed(i);
++          if (pc != pcol) continue;
++          auto& Fii = F11_.global_fixed(i,i);
++          if (std::abs(Fii) < thresh)
++            Fii = (std::real(Fii) < 0) ? -thresh : thresh;
++        }
+       }
+-    }
+-    long long flops = LU_flops(F11_);
+-    if (this->dim_upd()) {
++      flops = LU_flops(F11_);
++      if (this->dim_upd()) {
+ #if defined(STRUMPACK_USE_SLATE_SCALAPACK)
+-      auto slateF12 = slate_matrix(F12_);
+-      auto slateF21 = slate_matrix(F21_);
+-      auto slateF22 = slate_matrix(F22_);
+-      /// slate::getrs(slateF11, slate_piv_, slateF12, slate_opts_);
+-      slate::gesv(slateF11, slate_piv_, slateF12, slate_opts_);
+-      slate::gemm(scalar_t(-1.), slateF21, slateF12,
+-                  scalar_t(1.), slateF22, slate_opts_);
++        auto slateF12 = slate_matrix(F12_);
++        auto slateF21 = slate_matrix(F21_);
++        auto slateF22 = slate_matrix(F22_);
++        /// slate::getrs(slateF11, slate_piv_, slateF12, slate_opts_);
++        slate::gesv(slateF11, slate_piv_, slateF12, slate_opts_);
++        slate::gemm(scalar_t(-1.), slateF21, slateF12,
++                    scalar_t(1.), slateF22, slate_opts_);
+ #else
+-      F12_.laswp(piv, true);
+-      trsm(Side::L, UpLo::L, Trans::N, Diag::U, scalar_t(1.), F11_, F12_);
+-      trsm(Side::R, UpLo::U, Trans::N, Diag::N, scalar_t(1.), F11_, F21_);
+-      gemm(Trans::N, Trans::N, scalar_t(-1.), F21_, F12_, scalar_t(1.), F22_);
++        F12_.laswp(piv, true);
++        trsm(Side::L, UpLo::L, Trans::N, Diag::U, scalar_t(1.), F11_, F12_);
++        trsm(Side::R, UpLo::U, Trans::N, Diag::N, scalar_t(1.), F11_, F21_);
++        gemm(Trans::N, Trans::N, scalar_t(-1.), F21_, F12_, scalar_t(1.), F22_);
+ #endif
+-      flops += gemm_flops(Trans::N, Trans::N, scalar_t(-1.), F21_, F12_, scalar_t(1.)) +
+-        trsm_flops(Side::L, scalar_t(1.), F11_, F12_) +
+-        trsm_flops(Side::R, scalar_t(1.), F11_, F21_);
+-    }
++        flops += gemm_flops(Trans::N, Trans::N, scalar_t(-1.), F21_, F12_, scalar_t(1.)) +
++          trsm_flops(Side::L, scalar_t(1.), F11_, F12_) +
++          trsm_flops(Side::R, scalar_t(1.), F11_, F21_);
++      }
+ #if !defined(STRUMPACK_USE_SLATE_SCALAPACK)
+-    double si_cond = 0.;
+-    if (opts.selective_inversion() && err_code == ReturnCode::SUCCESS)
+-      flops += invert_factors(opts, si_cond);
++      if (opts.selective_inversion() && err_code == ReturnCode::SUCCESS)
++        flops += invert_factors(opts, si_cond);
+ #endif
++    }
+     if (Comm().is_root() && opts.verbose()) {
+       auto time = pf.elapsed();
+       std::cout << "# DenseMPI factorization complete, "
+@@ -300,7 +369,9 @@ namespace strumpack {
+       if (opts.selective_inversion())
+         std::cout << ", no selective inversion with SLATE";
+ #else
+-      if (opts.selective_inversion())
++      if (Cholesky_)
++        std::cout << ", Cholesky";
++      else if (opts.selective_inversion())
+         std::cout << ", inversion cond=" << si_cond
+                   << (inverted_ ? " (inverted)" : " (not inverted)");
+ #endif
+@@ -454,20 +525,26 @@ namespace strumpack {
+     }
+ #else
+     if (this->dim_sep()) {
+-      if (!laswp_plan_.ready()) laswp_plan_ = F11.laswp_plan(piv);
+-      b.laswp(laswp_plan_);
++      if (!Cholesky_) {
++        if (!laswp_plan_.ready()) laswp_plan_ = F11.laswp_plan(piv);
++        b.laswp(laswp_plan_);
++      }
++      // L of the LU factorization has a unit diagonal
++      const auto diag = Cholesky_ ? Diag::N : Diag::U;
+       if (inverted_) {
+         trmm(Side::L, UpLo::L, Trans::N, Diag::U, scalar_t(1.), F11, b);
+         if (this->dim_upd())
+           gemm(Trans::N, Trans::N, scalar_t(-1.), F21, b, scalar_t(1.), bupd);
+       } else if (b.cols() == 1) {
+-        trsv(UpLo::L, Trans::N, Diag::U, F11, b);
++        trsv(UpLo::L, Trans::N, diag, F11, b);
+         if (this->dim_upd())
+           gemv(Trans::N, scalar_t(-1.), F21, b, scalar_t(1.), bupd);
+       } else {
+-        if (!trsm_narrow(UpLo::L, Diag::U, F11, b,
++        // the narrow solves are written for the factors of LU
++        if (Cholesky_ ||
++            !trsm_narrow(UpLo::L, Diag::U, F11, b,
+                          &F11 == &F11_ ? &trsm_cache_[0] : nullptr))
+-          trsm(Side::L, UpLo::L, Trans::N, Diag::U, scalar_t(1.), F11, b);
++          trsm(Side::L, UpLo::L, Trans::N, diag, scalar_t(1.), F11, b);
+         if (this->dim_upd())
+           gemm(Trans::N, Trans::N, scalar_t(-1.), F21, b, scalar_t(1.), bupd);
+       }
+@@ -529,20 +606,27 @@ namespace strumpack {
+ #else
+     if (this->dim_sep()) {
+       TIMER_TIME(TaskType::SOLVE_UPPER, 0, t_s);
++      // LU: y -= F12 yupd, y := U^-1 y; Cholesky: y -= (F21 L^-H)^H
++      // yupd, y := L^-H y
++      const DistM_t& U12 = Cholesky_ ? F21 : F12;
++      const auto ul = Cholesky_ ? UpLo::L : UpLo::U;
++      const auto t = Cholesky_ ? Trans::C : Trans::N;
+       if (inverted_) {
+         if (this->dim_upd())
+           gemm(Trans::N, Trans::N, scalar_t(-1.), F12, yupd, scalar_t(1.), y);
+         trmm(Side::L, UpLo::U, Trans::N, Diag::N, scalar_t(1.), F11, y);
+       } else if (y.cols() == 1) {
+         if (this->dim_upd())
+-          gemv(Trans::N, scalar_t(-1.), F12, yupd, scalar_t(1.), y);
+-        trsv(UpLo::U, Trans::N, Diag::N, F11, y);
++          gemv(t, scalar_t(-1.), U12, yupd, scalar_t(1.), y);
++        trsv(ul, t, Diag::N, F11, y);
+       } else {
+         if (this->dim_upd())
+-          gemm(Trans::N, Trans::N, scalar_t(-1.), F12, yupd, scalar_t(1.), y);
+-        if (!trsm_narrow(UpLo::U, Diag::N, F11, y,
++          gemm(t, Trans::N, scalar_t(-1.), U12, yupd, scalar_t(1.), y);
++        // the narrow solves are written for the factors of LU
++        if (Cholesky_ ||
++            !trsm_narrow(UpLo::U, Diag::N, F11, y,
+                          &F11 == &F11_ ? &trsm_cache_[1] : nullptr))
+-          trsm(Side::L, UpLo::U, Trans::N, Diag::N, scalar_t(1.), F11, y);
++          trsm(Side::L, ul, t, Diag::N, scalar_t(1.), F11, y);
+       }
+     }
+ #endif
+@@ -679,6 +763,11 @@ namespace strumpack {
+   (integer_t& neg, integer_t& zero, integer_t& pos) const {
+     if (!this->dim_sep() || !grid()->active())
+       return ReturnCode::SUCCESS;
++    // all pivots of a Cholesky factorization are positive
++    if (Cholesky_) {
++      if (Comm().is_root()) pos += this->dim_sep();
++      return ReturnCode::SUCCESS;
++    }
+ #if defined(STRUMPACK_USE_ZFP) || defined(STRUMPACK_USE_SZ3)
+     if (compressed_) {
+       DistM_t F11(grid(), this->dim_sep(), this->dim_sep());
+diff --git a/src/sparse/fronts/FrontDenseMPI.hpp b/src/sparse/fronts/FrontDenseMPI.hpp
+index 68cc9a3..2ca9e7d 100644
+--- a/src/sparse/fronts/FrontDenseMPI.hpp
++++ b/src/sparse/fronts/FrontDenseMPI.hpp
+@@ -63,7 +63,8 @@ namespace strumpack {
+     FrontDenseMPI(integer_t sep,
+                   integer_t sep_begin, integer_t sep_end,
+                   std::vector<integer_t>& upd,
+-                  const MPIComm& comm, int P);
++                  const MPIComm& comm, int P,
++                  bool positive_definite=false);
+     FrontDenseMPI(const FDMPI_t&) = delete;
+     FrontDenseMPI& operator=(FDMPI_t const&) = delete;
+ 
+@@ -122,16 +123,28 @@ namespace strumpack {
+ 
+     long long node_factor_nonzeros() const override;
+ 
++    void node_Cholesky_fronts(std::size_t& n, std::size_t& nLU)
++      const override;
++
+     void delete_factors() override;
+ 
+   private:
+     DistM_t F11_, F12_, F21_, F22_;
+     std::vector<int> piv;
++    // factor the pivot block F11 by Cholesky if it is positive
++    // definite, else by LU (see is_Cholesky in FrontFactory.hpp)
++    bool positive_definite_ = false;
++    // F11_ holds L of F11 = L L^H (its strict upper triangle is zero),
++    // F21_ holds F21 L^-H, F12_ is empty and piv is not used; the
++    // same on all processes of the grid (PxPOTRF's info is global)
++    bool Cholesky_ = false;
+     // F11_ holds the inverses of L11 (strictly lower part) and U11
+     // instead of the factors (see SPOptions::enable_selective_inversion)
+     bool inverted_ = false;
+ #if !defined(STRUMPACK_USE_SLATE_SCALAPACK)
+     long long invert_factors(const SPOptions<scalar_t>& opts, double& cond);
++    // false (and F11 as assembled) if F11 is not positive definite
++    bool factor_Cholesky(long long& flops);
+ #endif
+ 
+     // row interchanges (piv) as one permutation, applied to the
+diff --git a/src/sparse/fronts/FrontFactory.cpp b/src/sparse/fronts/FrontFactory.cpp
+index 269e9ec..75cc1b3 100644
+--- a/src/sparse/fronts/FrontFactory.cpp
++++ b/src/sparse/fronts/FrontFactory.cpp
+@@ -164,7 +164,7 @@ namespace strumpack {
+     if (front) return front;
+     // fallback in case support for cublas/zfp/hodlr is missing
+     front = std::make_unique<FrontDense<scalar_t,integer_t>>
+-      (s, sbegin, send, upd);
++      (s, sbegin, send, upd, is_Cholesky(opts));
+     if (root) fc.dense++;
+     return front;
+   }
+@@ -287,7 +287,7 @@ namespace strumpack {
+     // (NONE, LOSSLESS, LOSSY or not compiled with HODLR)
+     if (!front) {
+       front = std::make_unique<FrontDenseMPI<scalar_t,integer_t>>
+-        (s, sbegin, send, upd, comm, P);
++        (s, sbegin, send, upd, comm, P, is_Cholesky(opts));
+       if (root) fc.dense++;
+     }
+     return front;
+diff --git a/src/sparse/fronts/FrontFactory.hpp b/src/sparse/fronts/FrontFactory.hpp
+index 14c55b5..b8eb8a8 100644
+--- a/src/sparse/fronts/FrontFactory.hpp
++++ b/src/sparse/fronts/FrontFactory.hpp
+@@ -81,6 +81,29 @@ namespace strumpack {
+         return false;
+     }
+ 
++  /**
++   * Whether the dense fronts on the CPU (FrontDense, FrontDenseMPI)
++   * factor their pivot block by Cholesky: for a matrix declared
++   * symmetric (Hermitian) and positive definite, without compression
++   * and without matching, which would make the matrix unsymmetric,
++   * as would the equilibration (SparseSolverBase::reorder skips it).
++   * The fronts are made with this choice when the elimination tree
++   * is set up, in reorder(). A front whose pivot block is not
++   * positive definite is factored by LU. Not in GPU builds, where the
++   * GPU fronts have their own symmetric positive definite path, nor
++   * with SLATE, whose distributed fronts are factored by LU.
++   */
++  template<typename scalar_t> bool is_Cholesky
++  (const SPOptions<scalar_t>& opts) {
++#if defined(STRUMPACK_USE_CUDA) || defined(STRUMPACK_USE_HIP) || defined(STRUMPACK_USE_SYCL) || defined(STRUMPACK_USE_SLATE_SCALAPACK)
++    return false;
++#else
++    return opts.use_symmetric() && opts.use_positive_definite() &&
++      opts.compression() == CompressionType::NONE &&
++      opts.matching() == MatchingJob::NONE;
++#endif
++  }
++
+   template<typename scalar_t> bool is_HSS
+   (int dsep, int dupd, const SPOptions<scalar_t>& opts) {
+     return opts.compression() == CompressionType::HSS &&
+diff --git a/test/CMakeLists.txt b/test/CMakeLists.txt
+index 7a781b3..8a04b4f 100644
+--- a/test/CMakeLists.txt
++++ b/test/CMakeLists.txt
+@@ -27,11 +27,13 @@ if(STRUMPACK_USE_MPI)
+   add_executable(test_sparse_mpi          test_sparse_mpi.cpp)
+   add_executable(test_structure_reuse_mpi test_structure_reuse_mpi.cpp)
+   add_executable(test_BLR_mpi             test_BLR_mpi.cpp)
++  add_executable(test_SPD_mpi             test_SPD_mpi.cpp)
+ 
+   target_link_libraries(test_HSS_mpi strumpack)
+   target_link_libraries(test_sparse_mpi strumpack)
+   target_link_libraries(test_structure_reuse_mpi strumpack)
+   target_link_libraries(test_BLR_mpi strumpack)
++  target_link_libraries(test_SPD_mpi strumpack)
+ 
+   execute_process(COMMAND ${MPIEXEC} --oversubscribe --version RESULT_VARIABLE oversubscribe_supported)
+   if(${oversubscribe_supported} EQUAL 0)
+@@ -41,6 +43,9 @@ if(STRUMPACK_USE_MPI)
+   add_test("user_test_HSS_mpi" ${MPIEXEC} ${MPIEXEC_NUMPROC_FLAG} 2
+     ${MPIEXEC_PREFLAGS} ${OVERSUBSCRIBEFLAG}
+     ${CMAKE_CURRENT_BINARY_DIR}/test_HSS_mpi T 100)
++  add_test("user_test_SPD_mpi" ${MPIEXEC} ${MPIEXEC_NUMPROC_FLAG} 2
++    ${MPIEXEC_PREFLAGS} ${OVERSUBSCRIBEFLAG}
++    ${CMAKE_CURRENT_BINARY_DIR}/test_SPD_mpi 16)
+   add_test("user_test_sparse_mpi" ${MPIEXEC} ${MPIEXEC_NUMPROC_FLAG} 2
+     ${MPIEXEC_PREFLAGS} ${OVERSUBSCRIBEFLAG}
+     ${CMAKE_CURRENT_BINARY_DIR}/test_sparse_mpi
+diff --git a/test/test_SPD_mpi.cpp b/test/test_SPD_mpi.cpp
+new file mode 100644
+index 0000000..08b8156
+--- /dev/null
++++ b/test/test_SPD_mpi.cpp
+@@ -0,0 +1,195 @@
++/*
++ * STRUMPACK -- STRUctured Matrices PACKage, Copyright (c) 2014, The
++ * Regents of the University of California, through Lawrence Berkeley
++ * National Laboratory (subject to receipt of any required approvals
++ * from the U.S. Dept. of Energy).  All rights reserved.
++ *
++ * If you have questions about your rights to use or distribute this
++ * software, please contact Berkeley Lab's Technology Transfer
++ * Department at TTD@lbl.gov.
++ *
++ * NOTICE. This software is owned by the U.S. Department of Energy. As
++ * such, the U.S. Government has been granted for itself and others
++ * acting on its behalf a paid-up, nonexclusive, irrevocable,
++ * worldwide license in the Software to reproduce, prepare derivative
++ * works, and perform publicly and display publicly.  Beginning five
++ * (5) years after the date permission to assert copyright is obtained
++ * from the U.S. Department of Energy, and subject to any subsequent
++ * five (5) year renewals, the U.S. Government is granted for itself
++ * and others acting on its behalf a paid-up, nonexclusive,
++ * irrevocable, worldwide license in the Software to reproduce,
++ * prepare derivative works, distribute copies to the public, perform
++ * publicly and display publicly, and to permit others to do so.
++ *
++ * Developers: Pieter Ghysels, Francois-Henry Rouet, Xiaoye S. Li,.
++ *             (Lawrence Berkeley National Lab, Computational Research
++ *             Division).
++ *
++ */
++/*
++ * Test of the Cholesky factorization of the dense fronts
++ * (SPOptions::enable_symmetric and enable_positive_definite), with
++ * the sequential and the distributed solver, against LU. The matrix
++ * is the 7-point Laplacian of an n^3 grid, made Hermitian with an
++ * imaginary coupling in the x direction for a complex scalar type.
++ * Then the same with one diagonal entry shifted down (one negative
++ * eigenvalue: only the pivot block of the front of that unknown is
++ * not positive definite), and with the whole diagonal shifted down
++ * (many fronts, or all of them): those fronts are factored by LU, the
++ * count says so, and the solution stays the one of LU.
++ */
++#include <iostream>
++#include <vector>
++#include <complex>
++using namespace std;
++
++#include "StrumpackSparseSolver.hpp"
++#include "StrumpackSparseSolverMPIDist.hpp"
++#include "sparse/CSRMatrix.hpp"
++#include "sparse/CSRMatrixMPI.hpp"
++#include "dense/DistributedVector.hpp"
++#include "misc/RandomWrapper.hpp"
++using namespace strumpack;
++
++template<typename scalar_t,typename integer_t> CSRMatrix<scalar_t,integer_t>
++Laplacian3d(int n, scalar_t cx, double shift, integer_t shift_row) {
++  integer_t N = n * n * n;
++  vector<integer_t> ptr(N+1), ind;
++  vector<scalar_t> val;
++  for (integer_t r=0; r<N; r++) {
++    int x = r % n, y = (r / n) % n, z = r / (n * n);
++    auto add = [&](integer_t c, scalar_t v) {
++      ind.push_back(c);
++      val.push_back(v);
++    };
++    if (z > 0) add(r - n * n, -1.);
++    if (y > 0) add(r - n, -1.);
++    if (x > 0) add(r - 1, -blas::my_conj(cx));
++    // shift_row < 0: the whole diagonal is shifted
++    bool shifted = (r == shift_row || shift_row < 0);
++    add(r, scalar_t(6. - (shifted ? shift : 0.)));
++    if (x < n-1) add(r + 1, -cx);
++    if (y < n-1) add(r + n, -1.);
++    if (z < n-1) add(r + n * n, -1.);
++    ptr[r+1] = ind.size();
++  }
++  return CSRMatrix<scalar_t,integer_t>(N, ptr.data(), ind.data(), val.data());
++}
++
++// solve A x = b by Cholesky fronts or by LU, distributed (MPIDist) or
++// sequential (on rank 0 only); x, b: the local rows of rank 0 or all
++template<typename scalar_t,typename Solver> void
++solve(Solver& s, bool chol, const scalar_t* b, scalar_t* x,
++      size_t& n, size_t& nLU) {
++  s.options().set_verbose(false);
++  s.options().set_matching(MatchingJob::NONE);
++  s.options().set_Krylov_solver(KrylovSolver::DIRECT);
++  if (chol) {
++    s.options().enable_symmetric();
++    s.options().enable_positive_definite();
++  }
++  if (s.reorder() != ReturnCode::SUCCESS ||
++      s.factor() != ReturnCode::SUCCESS ||
++      s.solve(b, x) != ReturnCode::SUCCESS) {
++    cout << "problem with the reordering, factorization or solve" << endl;
++    MPI_Abort(MPI_COMM_WORLD, 1);
++  }
++  s.Cholesky_fronts(n, nLU);
++}
++
++int check(const string& name, double rel, double tol, size_t n,
++          size_t nLU, size_t minLU, size_t maxLU) {
++  cout << "# " << name << ": fronts = " << n << ", factored by LU = "
++       << nLU << ", relative difference to LU = " << rel << endl;
++  if (rel > tol || n == 0 || nLU < minLU || nLU > maxLU) {
++    cout << name << ": TEST FAILED" << endl;
++    return 1;
++  }
++  return 0;
++}
++
++// the Cholesky fronts against LU for one matrix, distributed and
++// sequential: the solutions within tol, the number of fronts factored
++// by LU in [minLU, maxLU]
++template<typename scalar_t,typename integer_t> int
++test_SPD(int n, scalar_t cx, double shift, integer_t shift_row,
++         size_t minLU, size_t maxLU, double tol) {
++  using real_t = typename RealType<scalar_t>::value_type;
++  int rank, fails = 0;
++  MPI_Comm_rank(MPI_COMM_WORLD, &rank);
++  auto A = Laplacian3d<scalar_t,integer_t>(n, cx, shift, shift_row);
++  vector<scalar_t> b(A.size()), xLU(A.size()), xC(A.size());
++  auto rgen = random::make_default_random_generator<real_t>();
++  for (auto& bi : b) bi = rgen->get();
++  {
++    CSRMatrixMPI<scalar_t,integer_t> Adist(&A, MPI_COMM_WORLD, false);
++    auto lo = Adist.begin_row(), m = Adist.local_rows();
++    vector<scalar_t> bl(b.begin()+lo, b.begin()+lo+m), xl(m), xlC(m);
++    size_t n0, nLU0, n1, nLU1;
++    StrumpackSparseSolverMPIDist<scalar_t,integer_t> lu(MPI_COMM_WORLD),
++      chol(MPI_COMM_WORLD);
++    lu.set_matrix(Adist);
++    chol.set_matrix(Adist);
++    solve(lu, false, bl.data(), xl.data(), n0, nLU0);
++    solve(chol, true, bl.data(), xlC.data(), n1, nLU1);
++    auto resLU = Adist.max_scaled_residual(xl.data(), bl.data()),
++      resC = Adist.max_scaled_residual(xlC.data(), bl.data());
++    if (!rank)
++      cout << "# distributed: scaled residual LU " << resLU
++           << ", Cholesky " << resC << endl;
++    auto nrmLU = norm2(xl, MPIComm());
++    blas::axpy(m, scalar_t(-1.), xl.data(), 1, xlC.data(), 1);
++    auto nrmd = norm2(xlC, MPIComm());
++    if (n0 || nLU0) fails++;
++    if (!rank)
++      fails += check("distributed", nrmd / nrmLU, tol, n1, nLU1,
++                     minLU, maxLU);
++  }
++  if (!rank) {
++    size_t n0, nLU0, n1, nLU1;
++    StrumpackSparseSolver<scalar_t,integer_t> lu(false), chol(false);
++    lu.set_matrix(A);
++    chol.set_matrix(A);
++    solve(lu, false, b.data(), xLU.data(), n0, nLU0);
++    solve(chol, true, b.data(), xC.data(), n1, nLU1);
++    cout << "# sequential: scaled residual LU "
++         << A.max_scaled_residual(xLU.data(), b.data()) << ", Cholesky "
++         << A.max_scaled_residual(xC.data(), b.data()) << endl;
++    auto nrmLU = blas::nrm2(A.size(), xLU.data(), 1);
++    blas::axpy(A.size(), scalar_t(-1.), xLU.data(), 1, xC.data(), 1);
++    fails += check("sequential", blas::nrm2(A.size(), xC.data(), 1) / nrmLU,
++                   tol, n1, nLU1, minLU, maxLU);
++  }
++  MPI_Bcast(&fails, 1, MPI_INT, 0, MPI_COMM_WORLD);
++  return fails;
++}
++
++template<typename scalar_t> int test_all(int n, scalar_t cx) {
++  // SPD; one diagonal entry of a corner unknown (in a front far below
++  // the root) shifted to -6: one negative eigenvalue, one front by LU;
++  // the whole diagonal shifted by -1: indefinite, several fronts by LU;
++  // shifted by -12: negative definite, every front by LU
++  return test_SPD<scalar_t,int>(n, cx, 0., -1, 0, 0, 1e-12) +
++    test_SPD<scalar_t,int>(n, cx, 12., 0, 1, 1, 1e-11) +
++    test_SPD<scalar_t,int>(n, cx, 1., -1, 1, n * n * n, 1e-10) +
++    test_SPD<scalar_t,int>(n, cx, 12., -1, 1, n * n * n, 1e-10);
++}
++
++int main(int argc, char* argv[]) {
++  int thread_level, rank;
++  MPI_Init_thread(&argc, &argv, MPI_THREAD_MULTIPLE, &thread_level);
++  MPI_Comm_rank(MPI_COMM_WORLD, &rank);
++  int n = (argc > 1) ? stoi(argv[1]) : 16;
++  if (!rank)
++    cout << "# Cholesky fronts against LU on an " << n << "^3 grid"
++         << endl;
++  // a complex coupling of modulus 1 keeps the spectrum of the real
++  // Laplacian (a gauge transformation along x)
++  int ierr = test_all<double>(n, 1.) +
++    test_all<complex<double>>(n, polar(1., .3));
++  if (!rank)
++    cout << (ierr ? "TEST FAILED" : "TEST PASSED") << endl;
++  scalapack::Cblacs_exit(1);
++  MPI_Finalize();
++  return ierr;
++}
