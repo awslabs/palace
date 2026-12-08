@@ -979,7 +979,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     those of the serving after the solve and of each of its stages (the stored models, the
     fallback set, the section pass, the canonical gather, the covers, the surface cells
     cut, the cells' ledgers, the device cells' energies per part), each with the root's
-    high water. Switch-off outputs unchanged.
+    high water. The device cells' cut-cell rules are formed once a geometry (one tree for
+    all the owned slots of an element; kept and applied to every field part whose cells
+    are the same), their counts and seconds in their stage line (rulings WR-R33, WR-R34);
+    every value bit for bit as before. Switch-off outputs unchanged.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the

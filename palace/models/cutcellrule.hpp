@@ -5,7 +5,9 @@
 #define PALACE_MODELS_CUT_CELL_RULE_HPP
 
 #include <array>
+#include <cstdint>
 #include <functional>
+#include <utility>
 #include <vector>
 #include <mfem.hpp>
 
@@ -53,9 +55,21 @@ public:
   // The indicator at a physical point.
   bool Contains(const double *x) const;
 
+  // Contains' geometry, free of the owned slot: the nearest distance of a point and, when
+  // it is within radius, its foot slot (the smallest slot within tie_tolerance of it; else
+  // INT_MAX): Contains(x) = best <= radius and foot = Slot().
+  void Nearest(const double *x, double &best, int &foot) const;
+
   // A ball (center c, radius r) proved wholly in the cell (+1), wholly out (-1), or
   // undecided (0), by the 1-Lipschitz distances to the owned and the other slots.
   int Classify(const double *c, double r) const;
+
+  // Classify's minima at c for each of `slots` (the segments of slots[i] in owned[i], the
+  // others in other[i]) and its decision from one slot's minima: Classify(c, r) =
+  // Decide(owned, other, r) with this cell's own slot's minima.
+  void SlotMinima(const double *c, const std::vector<int> &slots,
+                  std::vector<double> &owned, std::vector<double> &other) const;
+  int Decide(double owned, double other, double r) const;
 
   // The same cell with only the segments within radius + 2 r of c: exact for the
   // indicator and the classification inside the ball (c, r).
@@ -88,6 +102,28 @@ int FieldRuleOrder(int field_order, const mfem::ElementTransformation &T);
 // Nothing is cached: the rule is a function of the element's geometry and the cell only.
 bool BuildElementRules(mfem::ElementTransformation &T, const CellIndicator &cell,
                        int rule_order, ElementRules &rules, Mode mode = Mode::PRUNED);
+
+// The work of the routine for several slots on this process (ruling WR-R33's stage line):
+// the elements with an owned slot, their (element, owned slot) pairs, the segments near
+// them (summed over the elements), the sub-element balls classified, the rule points
+// sampled (each once for all slots of its element) and kept (both levels), and the
+// seconds of the element loop.
+struct PartitionWork
+{
+  std::int64_t elements = 0, slot_elements = 0, near_segments = 0, balls = 0, points = 0,
+               rule_points = 0;
+  double seconds = 0.0;
+};
+
+// THE ROUTINE FOR SEVERAL OWNED SLOTS AT ONCE (PRUNED; ruling WR-R33): rules[i] and the
+// return's [i] = BuildElementRules(T, the cell of `cell`'s segments owning slots[i], ...)
+// BIT FOR BIT (`cell`'s own slot is not read), the geometry formed once for every slot: the
+// root ball's near segments, each sub-element ball's minima per slot (SlotMinima), each
+// sampled point's nearest distance and foot (Nearest); a sub-element is refined while a
+// slot leaves it undecided and carries the slots it is undecided for. Slots distinct.
+std::vector<bool> BuildSlotRules(mfem::ElementTransformation &T, const CellIndicator &cell,
+                                 const std::vector<int> &slots, int rule_order,
+                                 std::vector<ElementRules> &rules, PartitionWork &work);
 
 // A density f(x) -> values (nc) at a physical point.
 using Density = std::function<void(const mfem::Vector &x, mfem::Vector &values)>;
@@ -153,6 +189,38 @@ PartitionCellEnergies(const mfem::ParFiniteElementSpace &fespace, const CellInte
                       const Permittivity &epsilon, const std::vector<Segment> &segments,
                       double radius, double tie_tolerance, const std::vector<int> &slots,
                       bool axisymmetric = false);
+
+// THE CELLS' RULES OF ONE PARTITION, FORMED ONCE A GEOMETRY (ruling WR-R34): on this
+// process's elements of a space, each element near a wanted slot it owns with, per such
+// slot that meets it (increasing), its index in `slots` and its rules at levels 2 and 3
+// (BuildSlotRules at the space's rule order), in element order; the build's work.
+struct PartitionCellRules
+{
+  struct Element
+  {
+    int element;
+    std::vector<std::pair<std::size_t, ElementRules>> slots;
+  };
+  const mfem::ParMesh *mesh = nullptr;
+  std::size_t slots = 0;
+  bool axisymmetric = false;
+  std::vector<Element> elements;
+  PartitionWork work;
+};
+// THE TWO HALVES OF PartitionCellEnergies (ruling WR-R34): the rules of the cells (its
+// arguments' refusals), then for any field of the same space 1/2 INTEGRAL over each wanted
+// slot's cell of q, summed over the processes ([slot][level]): Apply(Build(..), q) =
+// PartitionCellEnergies(.., q, ..) BIT FOR BIT. Apply: collective; std::invalid_argument
+// for a space on another mesh than the rules'.
+PartitionCellRules BuildPartitionCellRules(const mfem::ParFiniteElementSpace &fespace,
+                                           const std::vector<Segment> &segments,
+                                           double radius, double tie_tolerance,
+                                           const std::vector<int> &slots,
+                                           bool axisymmetric = false);
+std::vector<std::array<double, 2>>
+ApplyPartitionCellRules(const PartitionCellRules &rules,
+                        const mfem::ParFiniteElementSpace &fespace, const CellIntegrand &q,
+                        const Permittivity &epsilon);
 
 }  // namespace palace::cutcell
 

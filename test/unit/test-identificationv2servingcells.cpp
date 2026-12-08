@@ -8,6 +8,7 @@
 #include <map>
 #include <numbers>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <tuple>
@@ -1263,6 +1264,82 @@ TEST_CASE("IdentificationV2 serving THE DEVICE CELLS' ENERGIES: the hand route's
                   std::invalid_argument);
   CHECK_THROWS_AS(DeviceCellEnergies(fespace, cutcell::PotentialDensity(phi), eps2, whole,
                                      3.0, 1, recs),
+                  std::runtime_error);
+  // THE PARTS ON ONE GEOMETRY (rulings WR-R33 (2), WR-R34): part 0's cells and their copy
+  // with every slot moved up by 100 (an order-kept relabelling) are one geometry; slots
+  // negated (the order reversed) or an end point moved by one ulp are not. The rules of
+  // part 0's cells formed once and applied to part 0 (phi) and to part 1 (psi, its own
+  // records on part 0's cells) set every record BIT FOR BIT as one call a part; a part's
+  // records not one a slot refused on every rank.
+  const DeviceCells c0 = DeviceCellsAt(pieces, classify, table, flags, 0);
+  DeviceCells up = c0, negated = c0, moved = c0, c1 = c0;
+  std::set<int> values;
+  for (std::size_t k = 0; k < c0.segments.size(); k++)
+  {
+    values.insert(c0.segments[k].slot);
+    up.segments[k].slot += 100, negated.segments[k].slot *= -1;
+  }
+  for (std::size_t i = 0; i < c0.slots.size(); i++)
+  {
+    up.slots[i] += 100, negated.slots[i] *= -1;
+  }
+  moved.segments[0].first[1] = std::nextafter(moved.segments[0].first[1], 10.0);
+  REQUIRE(values.size() > 1);
+  REQUIRE(!c0.slots.empty());
+  CHECK(SameCellGeometry(c0, up));
+  CHECK(SameCellGeometry(c0, c0));
+  CHECK(!SameCellGeometry(c0, negated));
+  CHECK(!SameCellGeometry(c0, moved));
+  std::vector<std::int64_t> part1;
+  for (std::size_t k = 0; k < all.size(); k++)
+  {
+    if (all[k].record.field.field == 1)
+    {
+      part1.push_back(static_cast<std::int64_t>(k));
+    }
+  }
+  REQUIRE(!part1.empty());
+  c1.record.clear();
+  for (std::size_t i = 0; i < c0.slots.size(); i++)
+  {
+    c1.record.push_back(part1[i % part1.size()]);
+  }
+  mfem::ParGridFunction psi(&fespace);
+  mfem::FunctionCoefficient tilt([](const mfem::Vector &p) { return p(1) - p(0) * p(2); });
+  psi.ProjectCoefficient(tilt);
+  const auto q0 = cutcell::PotentialDensity(phi), q1 = cutcell::PotentialDensity(psi);
+  std::vector<ServedRecord> apart = mine, together = mine;
+  DeviceCellEnergies(fespace, q0, eps2, c0, 3.0, 0, apart);
+  DeviceCellEnergies(fespace, q1, eps2, c1, 3.0, 1, apart);
+  const auto rules = DeviceCellRules(fespace, c0, 0);
+  DeviceCellEnergies(rules, fespace, q0, eps2, c0.record, 3.0, 0, together);
+  DeviceCellEnergies(rules, fespace, q1, eps2, c1.record, 3.0, 1, together);
+  // The rules of the relabelled copy serve part 0 as its own (the i-th slot to the i-th).
+  std::vector<ServedRecord> relabelled = mine;
+  DeviceCellEnergies(DeviceCellRules(fespace, up, 0), fespace, q0, eps2, c0.record, 3.0, 0,
+                     relabelled);
+  for (const std::int64_t k : c0.record)
+  {
+    const auto j = static_cast<std::size_t>(k);
+    CHECK((!root || relabelled[j].record.cell_device == apart[j].record.cell_device));
+    CHECK((!root || relabelled[j].record.cell_bar == apart[j].record.cell_bar));
+  }
+  REQUIRE(apart.size() == together.size());
+  std::size_t evaluated = 0;
+  for (std::size_t k = 0; k < apart.size(); k++)
+  {
+    INFO("record " << k);
+    CHECK(apart[k].record.cell_device == together[k].record.cell_device);
+    CHECK(apart[k].record.cell_bar == together[k].record.cell_bar);
+    CHECK(apart[k].record.cell_device_d == together[k].record.cell_device_d);
+    CHECK(apart[k].cell_device_evaluated == together[k].cell_device_evaluated);
+    evaluated += apart[k].cell_device_evaluated ? 1 : 0;
+  }
+  std::set<std::int64_t> touched(c0.record.begin(), c0.record.end());
+  touched.insert(c1.record.begin(), c1.record.end());
+  CHECK(evaluated == (root ? touched.size() : 0));
+  CHECK_THROWS_AS(DeviceCellEnergies(rules, fespace, q0, eps2, std::vector<std::int64_t>{},
+                                     3.0, 0, recs),
                   std::runtime_error);
 }
 
