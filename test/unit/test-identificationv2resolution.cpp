@@ -679,6 +679,39 @@ TEST_CASE("IdentificationV2 resolution: THE SERVED SET'S HELD RECORD (ruling CN-
 }
 
 TEST_CASE(
+    "IdentificationV2 resolution: THE HELD RECORD IN THE HAND-OVER'S UNITS: a root in "
+    "identification units (1 unit = 1e4 um, the stations' length_scale 1e4): q is "
+    "1e-6 R in the runs' unit and the lengths read in um",
+    "[identificationv2][Serial]")
+{
+  // RouteOf's level (R = 2 um, the runs in um) held by a root whose unit is 1e4 um: R and
+  // to_um in the root's unit, the runs in the station file's (x length_scale).
+  const auto Scaled = [](std::vector<std::array<double, 3>> runs)
+  {
+    auto route = RouteOf(std::move(runs));
+    route.root->R = 2.0e-4, route.root->to_um = 1.0e4;
+    route.root->stations.length_scale = 1.0e4;
+    return ServedSetRecordOf(route, SolveOf(route, ServedBy::kStoredModel, ""), 0,
+                             MPI_COMM_SELF);
+  };
+  const auto a = Scaled({{1, 0.0, 10.0}, {2, 5.0, 8.0}});
+  CHECK(std::abs(a->q_s - 2.0 * kServedSetEndToleranceR) <= 1e-12 * a->q_s);
+  CHECK(a->to_um == 1.0);
+  // An end moved by half of q R (1e-6 um): the same; by 10 q R: CHANGED by 2e-5 um of 13.
+  CHECK(CompareServedSets(*a, *Scaled({{1, 0.0, 10.0}, {2, 5.0, 8.0 + 1e-6}})).same);
+  const auto c = CompareServedSets(*a, *Scaled({{1, 0.0, 10.0}, {2, 5.0, 8.0 + 2e-5}}));
+  CHECK_FALSE(c.same);
+  CHECK(std::abs(c.entered_um - 2e-5) < 1e-12);
+  CHECK(std::abs(c.served_um - (13.0 + 2e-5)) < 1e-12);
+  // A length scale that is not positive and finite is a named stop.
+  auto route = RouteOf({{1, 0.0, 10.0}});
+  route.root->stations.length_scale = 0.0;
+  CHECK_THROWS_AS(ServedSetRecordOf(route, SolveOf(route, ServedBy::kStoredModel, ""), 0,
+                                    MPI_COMM_SELF),
+                  std::logic_error);
+}
+
+TEST_CASE(
     "IdentificationV2 resolution: THE HELD RECORDS OLDER THAN THE ANCHOR ARE RELEASED "
     "(ruling CN-R20): after level 5 (its anchor level 4) the records of levels 1 to 3 "
     "are gone from its rows and the rows read as with every record held",

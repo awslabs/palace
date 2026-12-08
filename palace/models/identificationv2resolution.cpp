@@ -344,8 +344,16 @@ std::shared_ptr<const ServedSetRecord> ServedSetRecordOf(const ServingRoute &rou
     throw std::logic_error("identification v2 resolution: the served set's record reads "
                            "the route's root (its R, its handed owners' tiers)");
   }
+  // The runs' ends are in the station file's unit: the root's (identification) unit times
+  // the handed stations' length_scale (identificationv2servingcells.cpp reads them so).
+  const double k = route.root->stations.length_scale;
+  if (!(k > 0.0) || !std::isfinite(k))
+  {
+    throw std::logic_error("identification v2 resolution: the handed stations' length "
+                           "scale is not positive and finite");
+  }
   auto r = std::make_shared<ServedSetRecord>();
-  r->q_s = kServedSetEndToleranceR * route.root->R, r->to_um = route.root->to_um;
+  r->q_s = kServedSetEndToleranceR * route.root->R * k, r->to_um = route.root->to_um / k;
   std::map<std::int64_t, int> tier;
   for (const auto &o : route.root->handed.owners)
   {
