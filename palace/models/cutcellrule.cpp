@@ -4,6 +4,7 @@
 #include "cutcellrule.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -1074,6 +1075,51 @@ std::vector<std::size_t> SegmentBins::Near(const double *c, double reach) const
   return found;
 }
 
+// A held element's rules for this build's element (ruling WR-R41 (2)): its rule order and
+// near segments are this element's (end points bit for bit, in their order) and their slots
+// pair one to one, order kept, wanted with wanted: each held (index, rules) then moves to
+// (the paired slot's index in `wanted`, rules), in its order; else false, nothing moved.
+bool KeepElementRules(PartitionCellRules::Element &held, int order,
+                      const std::vector<Segment> &near,
+                      const std::vector<Segment> &held_segments,
+                      const std::vector<int> &held_slots, const std::set<int> &held_wanted,
+                      const std::map<int, std::size_t> &wanted,
+                      std::vector<std::pair<std::size_t, ElementRules>> &slots)
+{
+  const auto same = [](double x, double y)
+  { return std::bit_cast<std::uint64_t>(x) == std::bit_cast<std::uint64_t>(y); };
+  if (held.order != order || held.near.size() != near.size())
+  {
+    return false;
+  }
+  std::map<int, int> to;  // a held slot -> this build's
+  for (std::size_t j = 0; j < near.size(); j++)
+  {
+    const Segment &a = held_segments[held.near[j]], &b = near[j];
+    bool equal = (held_wanted.count(a.slot) > 0) == (wanted.count(b.slot) > 0);
+    for (int d = 0; d < 3; d++)
+    {
+      equal = equal && same(a.first[d], b.first[d]) && same(a.direction[d], b.direction[d]);
+    }
+    if (!equal || to.emplace(a.slot, b.slot).first->second != b.slot)
+    {
+      return false;
+    }
+  }
+  for (auto it = to.begin(); it != to.end() && std::next(it) != to.end(); ++it)
+  {
+    if (!(it->second < std::next(it)->second))
+    {
+      return false;
+    }
+  }
+  for (auto &[k, rules] : held.slots)
+  {
+    slots.emplace_back(wanted.at(to.at(held_slots[k])), std::move(rules));
+  }
+  return true;
+}
+
 }  // namespace
 
 std::vector<std::array<double, 2>>
@@ -1087,15 +1133,27 @@ PartitionCellEnergies(const mfem::ParFiniteElementSpace &fespace, const CellInte
   return ApplyPartitionCellRules(rules, fespace, q, epsilon);
 }
 
-PartitionCellRules BuildPartitionCellRules(const mfem::ParFiniteElementSpace &fespace,
-                                           const std::vector<Segment> &segments,
-                                           double radius, double tie_tolerance,
-                                           const std::vector<int> &slots, bool axisymmetric)
+namespace
+{
+
+// BuildPartitionCellRules, an element's rules taken from `held` (when not null) where
+// KeepElementRules finds them this build's (ruling WR-R41 (2)).
+PartitionCellRules BuildRulesFrom(const mfem::ParFiniteElementSpace &fespace,
+                                  const std::vector<Segment> &segments, double radius,
+                                  double tie_tolerance, const std::vector<int> &slots,
+                                  bool axisymmetric, PartitionCellRules *held,
+                                  const std::vector<Segment> &held_segments,
+                                  const std::vector<int> &held_slots)
 {
   std::map<int, std::size_t> wanted;
   if (!(radius > 0.0) || !std::isfinite(radius))
   {
     throw std::invalid_argument("PartitionCellEnergies: a positive finite radius");
+  }
+  if (segments.size() > std::numeric_limits<std::uint32_t>::max())
+  {
+    throw std::invalid_argument(
+        "PartitionCellEnergies: more segments than the rules index");
   }
   for (std::size_t k = 0; k < slots.size(); k++)
   {
@@ -1162,6 +1220,18 @@ PartitionCellRules BuildPartitionCellRules(const mfem::ParFiniteElementSpace &fe
   const SegmentBins bins(segments, taken, dim, 2.0 * radius);
   PartitionCellRules out;
   out.mesh = &mesh, out.slots = slots.size(), out.axisymmetric = axisymmetric;
+  out.segments = segments.size(), out.radius = radius, out.tie_tolerance = tie_tolerance;
+  const auto bits = [](double x) { return std::bit_cast<std::uint64_t>(x); };
+  if (held != nullptr &&
+      (held->mesh != &mesh || held->axisymmetric != axisymmetric ||
+       bits(held->radius) != bits(radius) ||
+       bits(held->tie_tolerance) != bits(tie_tolerance) ||
+       held->segments != held_segments.size() || held->slots != held_slots.size()))
+  {
+    held = nullptr;  // nothing of it is this build's
+  }
+  const std::set<int> held_wanted(held_slots.begin(), held_slots.end());
+  std::size_t next = 0;  // the first held element not before the current one
   PartitionWork &local = out.work;
   std::vector<ElementRules> rules;
   std::vector<int> owned_slots;
@@ -1169,10 +1239,12 @@ PartitionCellRules BuildPartitionCellRules(const mfem::ParFiniteElementSpace &fe
   for (int e = 0; e < mesh.GetNE(); e++)
   {
     std::vector<Segment> near;
+    std::vector<std::uint32_t> index;
     std::set<int> owned;  // the wanted slots among them, increasing
     for (const std::size_t k : bins.Near(ball[e].data(), reach(ball[e][3])))
     {
       near.push_back(segments[k]);
+      index.push_back(static_cast<std::uint32_t>(k));
       if (wanted.count(segments[k].slot) > 0)
       {
         owned.insert(segments[k].slot);
@@ -1192,27 +1264,65 @@ PartitionCellRules BuildPartitionCellRules(const mfem::ParFiniteElementSpace &fe
     local.elements++;
     local.slot_elements += static_cast<std::int64_t>(owned_slots.size());
     local.near_segments += static_cast<std::int64_t>(near.size());
-    mesh.GetElementTransformation(e, &T);
-    const CellIndicator cell(std::move(near), radius, tie_tolerance, owned_slots[0], dim);
-    const auto built = BuildSlotRules(
-        T, cell, owned_slots, CallerRuleOrder(order, T, axisymmetric), rules, local);
-    PartitionCellRules::Element stored{e, {}};
-    for (std::size_t i = 0; i < owned_slots.size(); i++)
+    PartitionCellRules::Element stored{e, {}, order, std::move(index)};
+    while (held != nullptr && next < held->elements.size() &&
+           held->elements[next].element < e)
     {
-      if (built[i])
+      next++;
+    }
+    if (held != nullptr && next < held->elements.size() &&
+        held->elements[next].element == e &&
+        KeepElementRules(held->elements[next], order, near, held_segments, held_slots,
+                         held_wanted, wanted, stored.slots))
+    {
+      local.kept++;
+    }
+    else
+    {
+      mesh.GetElementTransformation(e, &T);
+      const CellIndicator cell(std::move(near), radius, tie_tolerance, owned_slots[0], dim);
+      const auto built = BuildSlotRules(
+          T, cell, owned_slots, CallerRuleOrder(order, T, axisymmetric), rules, local);
+      for (std::size_t i = 0; i < owned_slots.size(); i++)
       {
-        local.rule_points +=
-            rules[i].level[0].GetNPoints() + rules[i].level[1].GetNPoints();
-        stored.slots.emplace_back(wanted.at(owned_slots[i]), std::move(rules[i]));
+        if (built[i])
+        {
+          stored.slots.emplace_back(wanted.at(owned_slots[i]), std::move(rules[i]));
+        }
       }
     }
-    if (!stored.slots.empty())
+    for (const auto &[k, slot_rules] : stored.slots)
     {
-      out.elements.push_back(std::move(stored));
+      local.rule_points +=
+          slot_rules.level[0].GetNPoints() + slot_rules.level[1].GetNPoints();
     }
+    out.elements.push_back(std::move(stored));
   }
   local.seconds =
       std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+  return out;
+}
+
+}  // namespace
+
+PartitionCellRules BuildPartitionCellRules(const mfem::ParFiniteElementSpace &fespace,
+                                           const std::vector<Segment> &segments,
+                                           double radius, double tie_tolerance,
+                                           const std::vector<int> &slots, bool axisymmetric)
+{
+  return BuildRulesFrom(fespace, segments, radius, tie_tolerance, slots, axisymmetric,
+                        nullptr, {}, {});
+}
+
+PartitionCellRules RebuildPartitionCellRules(
+    const mfem::ParFiniteElementSpace &fespace, const std::vector<Segment> &segments,
+    double radius, double tie_tolerance, const std::vector<int> &slots,
+    PartitionCellRules &&held, const std::vector<Segment> &held_segments,
+    const std::vector<int> &held_slots, bool axisymmetric)
+{
+  PartitionCellRules out = BuildRulesFrom(fespace, segments, radius, tie_tolerance, slots,
+                                          axisymmetric, &held, held_segments, held_slots);
+  held = PartitionCellRules{};
   return out;
 }
 
@@ -1233,6 +1343,10 @@ ApplyPartitionCellRules(const PartitionCellRules &rules,
   mfem::Vector x(dim);
   for (const auto &element : rules.elements)
   {
+    if (element.slots.empty())
+    {
+      continue;  // near a wanted slot, met by none
+    }
     mesh.GetElementTransformation(element.element, &T);
     epsilon(mesh.GetAttribute(element.element), eps);
     for (const auto &[k, slot_rules] : element.slots)

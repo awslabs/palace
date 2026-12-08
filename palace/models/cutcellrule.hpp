@@ -106,12 +106,13 @@ bool BuildElementRules(mfem::ElementTransformation &T, const CellIndicator &cell
 // The work of the routine for several slots on this process (ruling WR-R33's stage line):
 // the elements with an owned slot, their (element, owned slot) pairs, the segments near
 // them (summed over the elements), the sub-element balls classified, the rule points
-// sampled (each once for all slots of its element) and kept (both levels), and the
-// seconds of the element loop.
+// sampled (each once for all slots of its element) and kept (both levels), the elements
+// whose rules a rebuild took from held rules (RebuildPartitionCellRules: nothing sampled
+// for them), and the seconds of the element loop.
 struct PartitionWork
 {
   std::int64_t elements = 0, slot_elements = 0, near_segments = 0, balls = 0, points = 0,
-               rule_points = 0;
+               rule_points = 0, kept = 0;
   double seconds = 0.0;
 };
 
@@ -191,19 +192,24 @@ PartitionCellEnergies(const mfem::ParFiniteElementSpace &fespace, const CellInte
                       bool axisymmetric = false);
 
 // THE CELLS' RULES OF ONE PARTITION, FORMED ONCE A GEOMETRY (ruling WR-R34): on this
-// process's elements of a space, each element near a wanted slot it owns with, per such
-// slot that meets it (increasing), its index in `slots` and its rules at levels 2 and 3
-// (BuildSlotRules at the space's rule order), in element order; the build's work.
+// process's elements of a space, each element near a wanted slot with, per such slot that
+// meets it (increasing; none may), its index in `slots` and its rules at levels 2 and 3
+// (BuildSlotRules at the space's rule order), in element order; the build's work. Each such
+// element also keeps its rule order and its near segments (indices in the build's segments,
+// in their order): a rebuild's test (RebuildPartitionCellRules, ruling WR-R41 (2)).
 struct PartitionCellRules
 {
   struct Element
   {
     int element;
     std::vector<std::pair<std::size_t, ElementRules>> slots;
+    int order = 0;
+    std::vector<std::uint32_t> near;
   };
   const mfem::ParMesh *mesh = nullptr;
-  std::size_t slots = 0;
+  std::size_t slots = 0, segments = 0;
   bool axisymmetric = false;
+  double radius = 0.0, tie_tolerance = 0.0;
   std::vector<Element> elements;
   PartitionWork work;
 };
@@ -217,6 +223,19 @@ PartitionCellRules BuildPartitionCellRules(const mfem::ParFiniteElementSpace &fe
                                            double radius, double tie_tolerance,
                                            const std::vector<int> &slots,
                                            bool axisymmetric = false);
+// THE RULES OF NEW CELLS FROM HELD RULES (ruling WR-R41 (2)): BuildPartitionCellRules of
+// the same arguments BIT FOR BIT (every element, slot index, point and weight), but an
+// element whose rule order and near segments are those `held` keeps at it (end points bit
+// for bit, in their order; held_segments: the segments `held` was built of), their slots
+// paired one to one by an order-kept relabelling that keeps which are wanted (held_slots:
+// `held`'s wanted), takes its rules from `held` instead of building them (the cut cell
+// reads a slot only by == and min). Nothing is taken when the mesh, the radius, the tie
+// tolerance, the axisymmetric flag or the segments' count differ. `held` is left empty.
+PartitionCellRules RebuildPartitionCellRules(
+    const mfem::ParFiniteElementSpace &fespace, const std::vector<Segment> &segments,
+    double radius, double tie_tolerance, const std::vector<int> &slots,
+    PartitionCellRules &&held, const std::vector<Segment> &held_segments,
+    const std::vector<int> &held_slots, bool axisymmetric = false);
 std::vector<std::array<double, 2>>
 ApplyPartitionCellRules(const PartitionCellRules &rules,
                         const mfem::ParFiniteElementSpace &fespace, const CellIntegrand &q,

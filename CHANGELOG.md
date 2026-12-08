@@ -997,6 +997,13 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     (a line; a stop above its bar); the box's coverage is its own raw share. The per-owner
     file gains one column a boxed entry (each record's thin energy inside the box).
     Unboxed runs and switch-off outputs unchanged.
+  - IDENTIFICATION v2, THE DEVICE CELLS' RULES KEPT ACROSS PARTS (lane idv2-wire, ruling
+    WR-R41): when the device cells of an electrostatic part differ from those of the part
+    whose rules are held, on the same space, each element whose near segments (bit for
+    bit, in their order) and owned slots (up to an order-kept relabelling) are the held
+    rules' keeps its rules and the others are built: the rules and every value bit for bit
+    those of a fresh build; the rules' stage line counts the elements kept; the rules are
+    freed after the last part. Switch-off outputs unchanged.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the
