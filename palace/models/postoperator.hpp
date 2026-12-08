@@ -1292,6 +1292,21 @@ public:
     return energies;
   }
 
+  // The |EPR| of the lumped ports at the current eigenmode (AddSurfaceParticipationRows'
+  // rule): the mode join's fingerprint beside its participations on the new route of
+  // identification v2 (lane idv2-census, ruling CN-R32, E-14).
+  template <ProblemType U = solver_t>
+  auto GetCachedModePorts() const
+      -> std::enable_if_t<U == ProblemType::EIGENMODE, std::map<int, double>>
+  {
+    std::map<int, double> ports;
+    for (const auto &[index, vi] : measurement_cache.lumped_port_vi)
+    {
+      ports[index] = std::abs(vi.inductive_energy_participation.value_or(0.0));
+    }
+    return ports;
+  }
+
   // Evaluate electrostatic domain and interface energies without producing ordinary
   // measurement output. This is used to assemble fabrication-corrected observables while
   // preserving the historical raw thin-metal CSV output.

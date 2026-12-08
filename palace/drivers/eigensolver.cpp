@@ -1733,6 +1733,7 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
           iodata.units.Dimensionalize<Units::ValueType::FREQUENCY>(omega.real()) /
               (2 * M_PI),
           0));
+      v2_raw.back().ports = post_op.GetCachedModePorts();  // the join's fingerprint
       v2_E.push_back(identv2::MaxwellPartsInVolts(
           E, space_op.GetNDSpace().Get(),
           iodata.units.Dimensionalize<Units::ValueType::VOLTAGE>(1.0)));
