@@ -1076,6 +1076,20 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     all the owned slots of an element; kept and applied to every field part whose cells
     are the same), their counts and seconds in their stage line (rulings WR-R33, WR-R34);
     every value bit for bit as before. Switch-off outputs unchanged.
+  - IDENTIFICATION v2, THE BOXED ROWS (lane idv2-wire, rulings WR-R31, WR-R37, WR-R38): a
+    boxed target entry of a full electrostatic run with a Version-4 library is evaluated by
+    the rule of the rows between entries, whether or not the run has unboxed entries: the
+    box's raw thin energy, less each served record's thin near-edge energy inside the box
+    (the box's own copies, the region of the raw row), plus each served unit's energy by
+    its share in the box, formed from ONE quadrature: the samples of the unit's Type's
+    whole (every target face of the Type once) that lie in the box over all of them, so a
+    share lies in [0, 1] (a guard stops otherwise); the box's copies are not used for the
+    share, their quadrature differing from the whole's where the box's planes cut an
+    element. A unit across the box's edge is crossing: counted, with the served energy it
+    carries; the box's and its complement's corrections sum to the Type's whole correction
+    (a line; a stop above its bar); the box's coverage is its own raw share. The per-owner
+    file gains one column a boxed entry (each record's thin energy inside the box).
+    Unboxed runs and switch-off outputs unchanged.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the

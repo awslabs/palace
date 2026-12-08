@@ -145,10 +145,11 @@ MaServed MaServedOf(std::size_t f, std::span<const ServedRecord> records,
     beyond.push_back(theta);
     for (std::size_t e = 0; e < entries.size(); e++)
     {
-      if (!entries[e].boxed && ServedTypeOf(entries[e].type) == kMa)
+      if (ServedTypeOf(entries[e].type) == kMa)  // a boxed entry's inside its box (WR-R31)
       {
-        beyond_entry[e].push_back(
-            ledger.Energy(static_cast<std::int32_t>(e), static_cast<std::int32_t>(k), 0));
+        const auto slot =
+            static_cast<std::int32_t>(entries[e].boxed ? entries.size() + e : e);
+        beyond_entry[e].push_back(ledger.Energy(slot, static_cast<std::int32_t>(k), 0));
       }
     }
   }
@@ -267,6 +268,33 @@ ServedSolve ServeSolvedRun(mfem::ParMesh &mesh, const ServingRoute &route,
       r.rows =
           V2RowsOf(f, ledgers[f], cells.entries, served.records, r.totals, raw_entry[f]);
       out.parts.push_back(std::move(r));
+      for (std::size_t b = 0, j = 0; b < cells.entries.size(); b++)  // WR-R31 (addition)
+      {
+        if (!cells.entries[b].boxed)
+        {
+          continue;
+        }
+        if (f == 0)
+        {
+          out.boxed_entries.push_back(cells.entries[b].index);
+          out.box_thin.emplace_back(served.records.size(), 0.0);
+        }
+        const auto slot = static_cast<std::int32_t>(cells.entries.size() + b);
+        for (const std::int32_t label : ledgers[f].Labels(slot))
+        {
+          const auto k = static_cast<std::size_t>(label);
+          if (label >= 0 && (k >= served.records.size() ||
+                             served.records[k].record.field.field != static_cast<int>(f)))
+          {
+            throw std::logic_error(fmt::format("a box's label {} is not a record", label));
+          }
+          if (label >= 0)
+          {
+            out.box_thin[j][k] = ledgers[f].Energy(slot, label, 0);
+          }
+        }
+        j++;
+      }
     }
   }
   catch (const std::exception &e)

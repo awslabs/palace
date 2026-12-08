@@ -74,9 +74,9 @@ struct SolvedRun
 
 // MA'S NUMBERS OF ONE PART (WR-R12 QA; J, over the SERVED records): beyond, the thin MA
 // energy theta_MA of the records whose build is beyond kMaLibraryConvergenceBar, and per
-// target entry its part; ungraded, that of the records whose build has no convergence
-// record; graded, that of those with one, and over them the theta_MA-weighted mean and the
-// largest b_conv (0: none).
+// target entry its part (a boxed entry's inside its box, WR-R31); ungraded, that of the
+// records whose build has no convergence record; graded, that of those with one, and over
+// them the theta_MA-weighted mean and the largest b_conv (0: none).
 struct MaServed
 {
   double beyond = 0.0, ungraded = 0.0, graded = 0.0, mean_b_conv = 0.0,
@@ -98,7 +98,8 @@ std::optional<MaRecord> MaRecordOf(const nlohmann::json &entry);
 // owner's own record its cover's taken candidate's build. std::logic_error: none found.
 const std::string &ServedBuildOf(const ServedRecord &record, const ServedEnergies &served);
 // MA'S NUMBERS OF PART f from the root's records after V2TotalsOf (record.thin[MA] is
-// theta_MA(k)) and the ledger of that part (theta_e(k) per unboxed MA entry e): `ma` by
+// theta_MA(k)) and the ledger of that part (theta_e(k) per MA entry e: slot e, a boxed
+// entry's slot n + e): `ma` by
 // build name (every served record's build present: std::logic_error otherwise).
 MaServed MaServedOf(std::size_t f, std::span<const ServedRecord> records,
                     const ServedEnergies &served,
@@ -129,6 +130,11 @@ struct ServedSolve
   PlanLedger plan;
   std::vector<ServedRecord> records;
   std::vector<ServedPartResult> parts;
+  // WR-R31 (addition): the boxed target entries' indices (entry order) and, per boxed
+  // entry, each record's thin energy of the box's Type inside its box at the record's part
+  // (J).
+  std::vector<int> boxed_entries;
+  std::vector<std::vector<double>> box_thin;
 };
 
 // THE RUN'S SERVING AFTER THE SOLVE (W6a; contract 1 S8-S11): the plan on the root

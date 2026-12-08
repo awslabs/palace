@@ -107,7 +107,17 @@ std::array<double, kServedTypes> RawByType(std::span<const owners::TargetEntry> 
                                            std::span<const double> raw_entry);
 
 // THE PER-ENTRY ROWS OF FIELD PART f (W4d; ruling WR-R9 Q12 (A) sharpened), on the root,
-// one a target entry in entry order. A boxed entry: word NOT-EVALUATED, its raw only. A
+// one a target entry in entry order. A boxed entry (WR-R31, WR-R37, WR-R38): U_b = raw_b -
+// theta_b(k) (the box's copies, slot n + e: the exact region of raw_b) + served_k(u)
+// s_k(u) + R_k s_k, every share s from ONE QUADRATURE: the TYPE'S WHOLE's own samples in
+// the box (BoxShareSlot) over the whole's (TypeWholeSlot), in [0, 1] by construction (a
+// guard stops otherwise): the copies' own quadrature differs from the whole's where the
+// box's planes cut an element, so a record's energy read from them can exceed its whole;
+// the records served that hold a region of the whole; a unit shared by the box and its
+// complement is CROSSING (split_units; its served energy in crossing_served); THE BOX'S
+// LINE in corrections (the box's and its complement's = SUM_k served_k - theta_W(k)); its
+// coverage's energies box_near, box_raw; nothing served in the box: U_b = raw_b bit for
+// bit. A
 // Type with ONE unboxed entry: its row's corrected IS the Type's total (bit for bit, no
 // flag). Several: U_e = the exact sum of U_e^raw, -theta_e(k) for each SERVED record k and
 // its served energy shared at the finest unit the foot gives: per unit u of k (its sub-slot
@@ -127,6 +137,11 @@ struct V2Row
   std::string word;
   double raw = 0.0, corrected = 0.0, split_energy = 0.0;
   std::int64_t split_units = 0;
+  double box_residual = 0.0, box_bar = 0.0;  // a boxed row's line (WR-R31)
+  double box_near = 0.0, box_raw = 0.0;      // its coverage's energies (WR-R37)
+  double box_whole = 0.0;                    // its line's SUM_k served_k - theta_W(k)
+  double crossing_served = 0.0;  // the served energy of its crossing units (WR-R38)
+  bool boxed = false;
 };
 struct V2Rows
 {
@@ -139,7 +154,8 @@ V2Rows V2RowsOf(std::size_t f, const owners::CellLedger &ledger,
                 std::span<const ServedRecord> records, const V2Totals &totals,
                 std::span<const double> raw_entry);
 // The rows' line of a part (the Types' residuals and bars; the split rows, their largest
-// share of a corrected energy; the entries NOT-EVALUATED), printed by the run on the root.
+// share of a corrected energy; the boxed rows evaluated and their largest line's residual
+// over its bar; the entries NOT-EVALUATED), printed by the run on the root.
 std::string V2RowsLine(const V2Rows &rows, std::size_t f);
 
 }  // namespace palace::identv2
