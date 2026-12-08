@@ -191,3 +191,52 @@ TEST_CASE("IdentificationV2 contact runs: CR-3 the section gauge and the spread 
   CHECK(ContactRunDeparture(runs, parts, Vp, 16.0) == 0.0);
   CHECK(kContactRunBar == 0.02);
 }
+
+TEST_CASE("IdentificationV2 contact runs: CR-4 the places a station's own cross-section "
+          "does not hold (ruling WR-R54)",
+          "[identificationv2][Serial]")
+{
+  // The stored section: own [-3, -1] and [0, 3], facing [-3, 3]: places own -a, own +a,
+  // facing -a and facing +a. An end reaches its side to half a pm (the SMP's 1-pm ends).
+  const SectionProblem stored = Problem(-1.0);
+  CHECK(IntervalReachesSide(stored, 0, 0, -1));
+  CHECK(!IntervalReachesSide(stored, 0, 0, 1));
+  CHECK(IntervalReachesSide(stored, 0, 1, 1));
+  CHECK((IntervalReachesSide(stored, 1, 0, -1) && IntervalReachesSide(stored, 1, 0, 1)));
+  SectionProblem near = stored;
+  near.x1[1][0] = 3.0 - 0.4e-6;
+  CHECK(IntervalReachesSide(near, 1, 0, 1));
+  near.x1[1][0] = 3.0 - 0.6e-6;
+  CHECK(!IntervalReachesSide(near, 1, 0, 1));
+  CHECK(ContactPlaceBit(0, -1) == 0);
+  CHECK(ContactPlaceBit(0, 1) == 1);
+  CHECK(ContactPlaceBit(1, -1) == 2);
+  CHECK(ContactPlaceBit(1, 1) == 3);
+  // A device holding every place: none not read. Its facing metal ending 0.03 inside x = -a
+  // (nearer the side than t R: the match compares no such end; the census's flips): that
+  // place alone not read; its own right metal ending inside +a too: that place as well.
+  CHECK(SectionUnreadPlaces(stored, stored) == 0);
+  SectionProblem device = stored;
+  device.x0[1][0] = -3.0 + 0.03;
+  CHECK(SectionUnreadPlaces(device, stored) == (1u << ContactPlaceBit(1, -1)));
+  device.x1[0][1] = 3.0 - 0.03;
+  CHECK(SectionUnreadPlaces(device, stored) ==
+        ((1u << ContactPlaceBit(1, -1)) | (1u << ContactPlaceBit(0, 1))));
+  // A device without a facing sheet holds neither facing place; a place the stored section
+  // does not hold is never named (the device's facing metal reads nothing of a bare one).
+  SectionProblem bare = stored;
+  bare.facing = false;
+  CHECK(SectionUnreadPlaces(bare, stored) ==
+        ((1u << ContactPlaceBit(1, -1)) | (1u << ContactPlaceBit(1, 1))));
+  CHECK(SectionUnreadPlaces(stored, bare) == 0);
+  // SectionContactRuns assigns a stored run by the same predicate: every run of the wall
+  // lies at a place the stored section holds.
+  std::vector<double> xy;
+  std::vector<int> group;
+  Wall(xy, group);
+  const std::vector<std::vector<int>> ids = {{0}, {1}};
+  for (const auto &run : SectionContactRuns(xy, group, stored, ids, 0.01))
+  {
+    CHECK(!run.reading.empty());
+  }
+}

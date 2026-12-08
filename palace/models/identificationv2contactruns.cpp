@@ -108,8 +108,7 @@ std::vector<ContactRun> SectionContactRuns(std::span<const double> xy,
     int found = 0;
     for (std::size_t i = 0; i < p.x0[sheet].size(); i++)
     {
-      const bool reaches = (side > 0) ? std::abs(p.x1[sheet][i] - p.a) <= kSmpEndUm
-                                      : std::abs(p.x0[sheet][i] + p.a) <= kSmpEndUm;
+      const bool reaches = IntervalReachesSide(p, sheet, i, side);
       if (reaches && std::find(ids.begin(), ids.end(), p.group[sheet][i]) != ids.end())
       {
         run.length = p.x1[sheet][i] - p.x0[sheet][i];
@@ -308,6 +307,46 @@ std::vector<ContactRun> RunsReadAt(std::span<const ContactRun> runs,
                   { return std::binary_search(unread.begin(), unread.end(), k); });
   }
   return out;
+}
+
+bool IntervalReachesSide(const SectionProblem &p, int sheet, std::size_t i, int side)
+{
+  const auto j = static_cast<std::size_t>(sheet);
+  return (side > 0) ? std::abs(p.x1[j].at(i) - p.a) <= kSmpEndUm
+                    : std::abs(p.x0[j].at(i) + p.a) <= kSmpEndUm;
+}
+
+int ContactPlaceBit(int sheet, int side)
+{
+  return 2 * sheet + ((side > 0) ? 1 : 0);
+}
+
+std::uint8_t SectionUnreadPlaces(const SectionProblem &device, const SectionProblem &stored)
+{
+  const auto holds = [](const SectionProblem &p, int j, int side)
+  {
+    const bool sheet = (j == 0) || p.facing;
+    for (std::size_t i = 0; sheet && i < p.x0[static_cast<std::size_t>(j)].size(); i++)
+    {
+      if (IntervalReachesSide(p, j, i, side))
+      {
+        return true;
+      }
+    }
+    return false;
+  };
+  std::uint8_t places = 0;
+  for (int j = 0; j < 2; j++)
+  {
+    for (const int side : {-1, 1})
+    {
+      if (holds(stored, j, side) && !holds(device, j, side))
+      {
+        places |= static_cast<std::uint8_t>(1u << ContactPlaceBit(j, side));
+      }
+    }
+  }
+  return places;
 }
 
 }  // namespace palace::identv2

@@ -114,6 +114,21 @@ std::vector<std::uint8_t> ContactReadMask(std::span<const ContactRun> runs, std:
 std::vector<ContactRun> RunsReadAt(std::span<const ContactRun> runs,
                                    std::span<const int> unread);
 
+// A SECTION'S CONTACT PLACES (ruling WR-R54): a section's contact run lies at a place,
+// sheet j (0 own, 1 facing) and side -1 (x = -a) or +1 (x = +a), where an interval of
+// sheet j reaches that side. IntervalReachesSide: interval i of sheet j reaches `side`
+// (its end there at the side to half a pm: an SMP's ends are rounded to 1 pm), the one
+// definition SectionContactRuns assigns a stored run by. ContactPlaceBit: the place's bit,
+// 2 j for side -1 and 2 j + 1 for side +1. SectionUnreadPlaces: the places of `stored`
+// that `device` (a station's own cross-section, matched within t) does not hold: where
+// no interval of the device's sheet j reaches that side its metal ends inside the wall
+// (nearer the side than t R, where the match compares no end), so a stored contact there
+// would be read off the device's metal; such a place is NOT READ.
+bool IntervalReachesSide(const SectionProblem &p, int sheet, std::size_t i, int side);
+int ContactPlaceBit(int sheet, int side);
+std::uint8_t SectionUnreadPlaces(const SectionProblem &device,
+                                 const SectionProblem &stored);
+
 }  // namespace palace::identv2
 
 #endif  // PALACE_MODELS_IDENTIFICATION_V2_CONTACT_RUNS_HPP

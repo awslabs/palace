@@ -1039,6 +1039,16 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     now not read and its run is raw by the existing word GROUPS, as a closed interval that
     narrow already was (59 of the rebuild's 22,545 stored sections hold such a group).
     Switch-off outputs unchanged.
+  - IDENTIFICATION v2, A SECTION'S CONTACT PLACES NOT READ, MADE WHERE THE GEOMETRY IS
+    MATCHED (lane idv2-wire, ruling WR-R54): the lookup records, per section candidate,
+    the contact places of the stored section (a sheet and a side of the wall where a
+    stored interval reaches that side) that the station's own device cross-section does
+    not hold: there the device's metal ends inside the wall, nearer the side than the
+    matching tolerance, where the match compares no end, so a stored contact read there
+    would read the gap field beside the metal's edge. The places are part of the answer
+    (a run splits where they change), the hand-over carries them and its dump lists each
+    by key (run_unread_places.npy: stretch, s_lo, s_hi, entry, sheet, side). Switch-off
+    outputs unchanged.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the

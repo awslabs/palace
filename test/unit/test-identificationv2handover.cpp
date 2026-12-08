@@ -26,6 +26,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
+#include "models/identificationv2contactruns.hpp"
 #include "models/identificationv2handover.hpp"
 #include "models/identificationv2split.hpp"
 #include "utils/communication.hpp"
@@ -903,4 +904,54 @@ TEST_CASE("IdentificationV2 handover: a station's stop on any rank reaches the r
   }
   CHECK_THAT(text, ContainsSubstring("flags"));
   CHECK_THROWS_WITH(StationsHandOver(lookup, planted.stations, std::move(spread)), text);
+}
+
+TEST_CASE("IdentificationV2 handover: a section's places not read are the answer's; a run "
+          "splits where they change, named by key in the dump (ruling WR-R54)",
+          "[identificationv2][handover][Serial]")
+{
+  // Every problem gains a ground interval [-a, -5] on the own sheet (the stored entry's
+  // too); station 1's ends 0.1 inside x = -a (a = 30, t R = 0.2: an end the match does not
+  // compare): served by the same entry, its place (own sheet, -a) not read. Its run [0, 2]
+  // splits into [0, 1] (every place read) and [1, 2]; the dump names the place by
+  // (stretch, s_lo, s_hi, entry, sheet, side); the packed form carries it.
+  PlantedRun planted;
+  const auto ground = [](SectionProblem &p)
+  {
+    p.x0[0].insert(p.x0[0].begin(), -p.a), p.x1[0].insert(p.x1[0].begin(), -5.0);
+    p.kind[0].insert(p.kind[0].begin(), kKindOther);
+    p.group[0].insert(p.group[0].begin(), 1);
+  };
+  ground(*planted.library.entries[1].section);
+  for (auto &st : planted.stations.problems)
+  {
+    ground(st.problem);
+  }
+  planted.stations.problems[1].problem.x0[0][0] = -29.9;
+  const auto h = planted.Run();
+  REQUIRE(h.runs.size() == 4);
+  const std::uint8_t own_left = 1u << ContactPlaceBit(0, -1);
+  CHECK((h.runs[1].stretch == 5 && h.runs[1].s_lo == 0.0 && h.runs[1].s_hi == 1.0));
+  CHECK((h.runs[2].stretch == 5 && h.runs[2].s_lo == 1.0 && h.runs[2].s_hi == 2.0));
+  for (const std::size_t r : {1, 2})
+  {
+    REQUIRE(h.runs[r].answer.reason == LookupReason::kServed);
+    REQUIRE(h.runs[r].answer.candidates.size() == 1);
+    CHECK(h.runs[r].answer.candidates[0].entry == 1);
+  }
+  CHECK(h.runs[1].answer.candidates[0].unread_places == 0);
+  CHECK(h.runs[2].answer.candidates[0].unread_places == own_left);
+  CHECK(h.runs[3].answer.reason == LookupReason::kNoModel);
+  const auto back = UnpackHandOver(PackHandOver(h));
+  CHECK(back.runs[2].answer.candidates[0].unread_places == own_left);
+  const auto places = npy::ParseNpy(HandOverDumpFiles(h).at("run_unread_places.npy"));
+  CHECK(places.shape == std::vector<std::size_t>{1, 6});
+  CHECK(npy::Float64Values(places) == std::vector<double>{5.0, 1.0, 2.0, 1.0, 0.0, -1.0});
+  // Every place held: one run [0, 2] as before, no row.
+  PlantedRun plain;
+  const auto h0 = plain.Run();
+  REQUIRE(h0.runs.size() == 3);
+  CHECK(h0.runs[1].answer.candidates[0].unread_places == 0);
+  CHECK(npy::ParseNpy(HandOverDumpFiles(h0).at("run_unread_places.npy")).shape ==
+        std::vector<std::size_t>{0, 6});
 }
