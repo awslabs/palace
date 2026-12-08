@@ -1166,6 +1166,63 @@ TEST_CASE("IdentificationV2 serving CONDUCTORS AT ITS BAR: a spread 1e-11 either
   }
 }
 
+TEST_CASE(
+    "IdentificationV2 serving THE MAP'S ROWS ONLY: the contacts a placement's map did "
+    "not read are not read (ruling WR-R50)",
+    "[identificationv2][Serial]")
+{
+  // The three-group model in a linear field (each group's spread > 0): its group 0's SHEET
+  // contacts but the first put in the placement's unread_contacts: group 0 then reads its
+  // first contact alone (spread 0), the other groups bit for bit as before, the placement
+  // counts the rows not read; with every group-0 contact unread the group reads none (NaN):
+  // CONDUCTORS at every part.
+  HeldEntries all;
+  const ServedPlacement base = Served(1, kThreeGroups, all, kTurn, {5.0, -3.0});
+  const auto index = ReadStoreIndex(EnergiesStore(), Options());
+  const StoredBuild &build = all.builds.at(kThreeGroups);
+  std::vector<int> group0;
+  for (std::size_t v = 0; v < build.stored.group.size(); v++)
+  {
+    (build.sheet.at(v) == 1 && build.stored.group[v] == 0) ? group0.push_back(int(v))
+                                                           : void();
+  }
+  REQUIRE(group0.size() >= 2);
+  auto whole_serial = DeviceBox(6);
+  mfem::ParMesh whole(MPI_COMM_SELF, whole_serial);
+  mfem::H1_FECollection fec(4, 3);
+  mfem::ParFiniteElementSpace fes(&whole, &fec);
+  mfem::FunctionCoefficient f([](const mfem::Vector &x)
+                              { return 0.37 + (x(0) + 0.5 * x(1)) / 30.0; });
+  mfem::ParGridFunction phi(&fes);
+  phi.ProjectCoefficient(f);
+  const std::vector<const mfem::ParGridFunction *> fields = {&phi};
+  const auto serve = [&](std::vector<int> unread)
+  {
+    std::vector<ServedPlacement> block = {base};
+    block[0].candidates.at(0).placement.unread_contacts = std::move(unread);
+    HeldEntries held;
+    return ServeStoredModels(whole, block, held, EnergiesStore(), index, Options(), fields,
+                             std::vector<double>{1.0}, Settings());
+  };
+  const auto plain = serve({});
+  const auto masked = serve(std::vector<int>(group0.begin() + 1, group0.end()));
+  REQUIRE(plain[0].by == ServedBy::kStoredModel);
+  REQUIRE(masked[0].by == ServedBy::kStoredModel);
+  const auto &g0 = plain[0].fields[0].groups, &g1 = masked[0].fields[0].groups;
+  CHECK(g0.spread[0] > 0.0);
+  CHECK(g1.spread[0] == 0.0);
+  for (std::size_t k = 1; k < g0.spread.size(); k++)
+  {
+    CHECK(g1.spread[k] == g0.spread[k]);
+    CHECK(g1.potential[k] == g0.potential[k]);
+  }
+  CHECK(plain[0].unread_contacts == 0);
+  CHECK(masked[0].unread_contacts == group0.size() - 1);
+  const auto none = serve(group0);
+  CHECK(none[0].fields[0].groups.conductors);
+  CHECK(std::isnan(none[0].fields[0].groups.potential[0]));
+}
+
 TEST_CASE("IdentificationV2 serving THE FOOT IN A COVER: mapped by the taken candidate's "
           "frame, IN inside the covered intervals, OWN-STRETCH outside (P7-R72)",
           "[identificationv2][Serial]")
