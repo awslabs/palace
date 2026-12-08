@@ -1444,6 +1444,18 @@ initial guess of its own Krylov solve, which tests it and iterates on when it is
 tolerance: the response matrices move at round-off only. The key requires STRUMPACK or
 MUMPS on one multigrid level with FGMRES (or GMRES preconditioned on the right)
 and an initial guess; a block of n excitations holds 2 n vectors of the system's size.
+Setting `Solver.Linear.STRUMPACKCholesky` to true makes STRUMPACK factor its dense fronts
+by Cholesky for the symmetric positive definite matrix of an electrostatic problem: the
+pivot block of a front F11 = L L^H, one triangular solve and a symmetric update, about half
+the operations of LU; L is stored once and the solves, of one right-hand side or of a
+block, use L and its transpose. STRUMPACK's matrix equilibration is skipped (it would make
+the matrix unsymmetric) and its selective inversion applies to LU fronts only. A front
+whose pivot block is not positive definite is factored by LU: the answer stays right and
+the log says how many fronts. Within a front the Cholesky factorization and the update are
+single LAPACK and BLAS calls (with OpenMP, no tasks within a front as for LU). The key
+requires `Type` STRUMPACK, no `STRUMPACKCompressionType` and a CPU build of STRUMPACK with
+Palace's patch (superbuild and Spack package); the other positive definite problems
+(magnetostatic, transient) are refused, a later step.
 For a coupled coupon containing two independent conductors, the final excitation combines
 a conforming conductor-state trace on `Attributes` with `TerminalAttributes` held at one
 volt. This adds the conductor-voltage basis field while all other essential boundaries
