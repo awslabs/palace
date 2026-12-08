@@ -6,10 +6,14 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <map>
 #include <span>
 #include <string>
 #include <vector>
 #include <mpi.h>
+#include "models/identificationv2contactruns.hpp"
 #include "models/identificationv2stations.hpp"
 
 namespace palace::identv2
@@ -50,52 +54,71 @@ SectionWallPotentials MaxwellWallPotentials(std::span<const WallSubSegment> subs
                                             std::vector<std::vector<PieceValues>> &wall);
 
 // ONE STATION'S READ AT ONE FIELD (ruling WM-R6: its own group potentials and gauge): per
-// part the group potentials V_k (the mean of phi at group k's contact knots), each contact
-// knot's departure phi - V_k (in knot order), each group's largest departure, the
-// misclosure; once both parts are read, the reading (the largest complex modulus of a
-// contact knot's departure) and the amplitude (the largest complex modulus of V_k - V_0).
+// part the group potentials V_k (WM-R12 (2): the mean over group k's readable contact runs
+// of each run's mean of phi, ReadableGroupPotentials), each contact knot's departure phi -
+// V_k (in knot order), each group's largest departure, the misclosure; once both parts are
+// read, the reading (the largest complex modulus of a contact knot's departure), the
+// amplitude (the largest complex modulus of V_k - V_0) and `contact` (WM-R12 (3):
+// ContactRunDeparture over the wall's largest modulus of phi - V_0, its pieces' values and
+// contact knots). `knot`, `wall`: part 0's contact knots' phi and its wall's phi - V_0 (the
+// pieces' values in order) until part 1 is read.
 struct MaxwellStationRead
 {
   std::array<std::vector<double>, 2> potential, departure, spread;
   std::array<double, 2> misclosure = {0.0, 0.0};
   bool anchored = true;
-  double reading = 0.0, amplitude = 0.0;
+  double reading = 0.0, amplitude = 0.0, contact = 0.0;
+  std::vector<double> knot, wall;
 };
 
 // THE STATE OF ONE MAXWELL SECTION PASS (one a pass): per application
 // (ApplySectionsAtStations's order), station and field its read, filled by the integrand's
 // station member; `defect` a station's that cannot be read (its text; the run then stops on
-// every rank in FinishMaxwellSections, before its first collective).
+// every rank in FinishMaxwellSections, before its first collective); `t_um` the matching
+// tolerance t (the readable contacts' 2 t, ServingSettings::t_um) and `runs` per served
+// build its wall's contact runs
+// (SectionContactRuns on its SMP, formed where a station of it is first read).
 struct MaxwellSectionState
 {
   std::vector<std::vector<std::vector<MaxwellStationRead>>> reads;
   std::string defect;
+  double t_um = 0.0;
+  std::map<std::string, std::vector<ContactRun>> runs;
 };
 
 // THE INTEGRAND OF A MAXWELL SECTION PASS (ruling WM-R4): `piece` g = E.(p1 - p0) at the
 // piece's parameters (a null part: 0); `station` MaxwellWallPotentials, then the station's
-// group potentials (V_k), its spreads (each group's largest departure of that part) and its
-// read into `state`; CONDUCTORS (the run at that field) where the wall is not anchored, a
-// group has no contact knot or a value is not finite. The fields are the parts in the
-// order 2 f + part (part 0 Re, 1 Im); ApplySectionsAtStations reads part 0 before part 1.
+// group potentials (V_k, WM-R12 (2)), its spreads (each group's largest departure of that
+// part) and its read into `state`; CONDUCTORS (the run at that field) where the wall is not
+// anchored, a group has no readable contact run or a value is not finite. The fields are
+// the parts in the order 2 f + part (part 0 Re, 1 Im); ApplySectionsAtStations reads part 0
+// before part 1.
 SectionIntegrand MaxwellSectionIntegrand(MaxwellSectionState &state);
 
 // THE SECTIONS' READING (contract 3.2, 3.3; ruling WM-R6; collective, after the pass): per
 // field the sections' own A_max = the largest station amplitude over the stations entering
 // the sums (not clipped, their sub-interval not left out), an exact max over ranks; THE
 // SCALE = max(it, the 3D pass's A_max: `three_d`, null for none). A run whose largest such
-// station reading exceeds kMaxwellReadingBar of the scale, or with one part CONDUCTORS
-// already, is CONDUCTORS at that field (both parts; their sums emptied); a scale of 0:
-// NO-READING (served). Per part each group's spread = its largest over those stations (the
-// run's departure). Per field returned: the sections' A_max, the scale, and THE COUNT
-// (WM-R6, information) of the 3D reads CONDUCTORS by their own A_max whose reading against
-// the scale is within the bar (a count over ranks, formed in double).
+// station reading exceeds kMaxwellReadingBar of the scale, whose largest station contact
+// departure exceeds kContactRunBar (WM-R12 (3)), or with one part CONDUCTORS already, is
+// CONDUCTORS at that field (both parts; their sums emptied); a scale of 0: NO-READING (the
+// contact check still acts). Per part each group's spread = its largest over those
+// stations (the run's departure). Per field returned: the sections' A_max, the scale, THE
+// COUNT (WM-R6, information) of the 3D reads CONDUCTORS by their own A_max whose reading
+// against the scale is within the bar (a count over ranks, formed in double), and THE
+// CONTACT RUNS' COUNTS over ranks (formed in double): the section runs and the 3D owners
+// (their read in `three_d`) CONDUCTORS by the contact check, those served holding a
+// CONTACT-SLIVER, and over both kinds the largest contact departure that passed and the
+// smallest refused (none: infinity).
 struct MaxwellSectionScale
 {
   double sections = 0.0, scale = 0.0, stricter = 0.0;
+  double contact_runs = 0.0, sliver_runs = 0.0, contact_3d = 0.0, sliver_3d = 0.0;
+  double largest_passing = 0.0, smallest_refused = std::numeric_limits<double>::infinity();
 };
 std::vector<MaxwellSectionScale> FinishMaxwellSections(
     const MaxwellSectionState &state, std::vector<StretchApplication> &apps,
+    const std::vector<SectionStretch> &stretches,
     const std::vector<StretchStations> &stations, const MaxwellServingState *three_d,
     std::size_t fields, MPI_Comm comm);
 

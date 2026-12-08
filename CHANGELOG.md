@@ -838,7 +838,17 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     face or an impedance face with Rs or Cs (`PORT-IN-CELL`, information: those owners stay
     served). A Maxwell field's 3D stored-model owners now carry their cell energy a^T D a (the
     energy-consistent total's stored side) and their energies a sub-slot (the rows' units),
-    as the electrostatic serving forms them.
+    as the electrostatic serving forms them. THE CONTACT RUNS (rulings WM-R12, WM-R13;
+    `identificationv2contactruns.hpp`, one definition for both routes): a stored model's
+    contact at its wall is read only where its length along the wall exceeds twice the
+    matching tolerance (a section's metal interval by its width, a 3D wall's piece of SHEET
+    contacts by its edges); a narrower one (CONTACT-SLIVER, counted) is not read. A
+    section's group potential under a Maxwell field is the mean over its readable runs of
+    each run's mean (before: the mean over all its contact knots, a sliver's among them); a
+    3D wall's sliver pieces leave its pools and anchor nothing. Per station and field the
+    readable runs of one group must share one potential: a run's mean departing from its
+    group's by more than 2 % (interim) of the wall's largest |phi - V_ref| makes the owner
+    CONDUCTORS at that field, in both Maxwell reads; each field's line counts them.
   - IDENTIFICATION v2, THE WIRING, the stored models' energies (lane idv2-wire, W3a;
     `identificationv2servingenergies.hpp`): on a rank's block of served owners, each
     owner's first candidate in rank whose archive passes is taken, its frame checked against

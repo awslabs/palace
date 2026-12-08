@@ -222,8 +222,9 @@ TEST_CASE("IdentificationV2 Maxwell serving A POTENTIAL READ AS A MAXWELL FIELD 
     {
       return;  // every rank at once: nothing is read after the last chunk here
     }
-    auto r = ReadMaxwellChunk(walk, chunk.placements, chunk.located, chunk.walked,
-                              chunk.held, walls, parts, settings.walk.tau, feet);
+    auto r =
+        ReadMaxwellChunk(walk, chunk.placements, chunk.located, chunk.walked, chunk.held,
+                         walls, parts, settings.walk.tau, feet, settings.t_um);
     for (std::size_t p = 0; p < r.size(); p++)
     {
       reads[chunk.members[p]] = std::move(r[p]);

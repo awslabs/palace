@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <limits>
 #include <memory>
 #include <stdexcept>
@@ -14,6 +15,7 @@
 #include "fem/gridfunction.hpp"
 #include "models/identificationv2.hpp"
 #include "models/identificationv2conductors.hpp"
+#include "models/identificationv2contactruns.hpp"
 #include "models/identificationv2electrostaticserving.hpp"
 #include "models/identificationv2field.hpp"
 #include "models/identificationv2library.hpp"
@@ -92,7 +94,15 @@ nlohmann::json FieldMetadata(const MaxwellFieldRaw &raw, const ServedPartResult 
   s["Reading"] = {{"SectionsAmax", scale.sections},
                   {"Scale", scale.scale},
                   {"ConductorsWithinBar", scale.stricter},
-                  {"Amax3D", amax}};
+                  {"Amax3D", amax},
+                  {"ContactConductorsSections", scale.contact_runs},
+                  {"ContactConductors3D", scale.contact_3d},
+                  {"ContactSliverSections", scale.sliver_runs},
+                  {"ContactSliver3D", scale.sliver_3d},
+                  {"ContactLargestPassing", scale.largest_passing},
+                  {"ContactSmallestRefused", std::isfinite(scale.smallest_refused)
+                                                 ? nlohmann::json(scale.smallest_refused)
+                                                 : nlohmann::json(nullptr)}};
   return s;
 }
 
@@ -360,6 +370,32 @@ MaxwellServing ServeMaxwellRun(
         "absorbing face in the cell, of {:.0f} port-face points; information)\n",
         F, scale.sections, scale.scale, scale.stricter, out.solve.amax.at(F),
         out.solve.port_in_cell.at(F), out.solve.port_points);
+    double conductors = 0.0;
+    for (const auto &r : out.solve.solve.records)
+    {
+      conductors += (r.record.field.field == static_cast<std::int32_t>(F) &&
+                     r.record.by == ServedBy::kSectionConductors)
+                        ? 1.0
+                        : 0.0;
+    }
+    const auto word = part.totals.raw_by_word.find(kConductorsWord);
+    const auto share = [&](std::size_t T)
+    {
+      return (word == part.totals.raw_by_word.end() || !(part.totals.near_edge[T] > 0.0))
+                 ? 0.0
+                 : word->second[T] / part.totals.near_edge[T];
+    };
+    Mpi::Print(
+        comm,
+        "Identification v2 Maxwell contact runs, field {} (WM-R12, WM-R13; the bar "
+        "{:.0f} % INTERIM): CONDUCTORS by their contact runs {:.0f} section runs and "
+        "{:.0f} 3D owners (CONDUCTORS in all {:.0f} records: N_T share SA {:.6f}, MS "
+        "{:.6f}, MA {:.6f}); served holding a CONTACT-SLIVER {:.0f} section runs and "
+        "{:.0f} 3D owners; the largest departure passed {:.6e}, the smallest refused "
+        "{:.6e}\n",
+        F, 100.0 * kContactRunBar, scale.contact_runs, scale.contact_3d, conductors,
+        share(0), share(1), share(2), scale.sliver_runs, scale.sliver_3d,
+        scale.largest_passing, scale.smallest_refused);
     for (auto &row : V2ParticipationRows(raw[F].energies, types, regions,
                                          inputs.run.entries, part, bars))
     {

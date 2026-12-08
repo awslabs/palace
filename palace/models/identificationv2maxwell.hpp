@@ -98,9 +98,11 @@ struct MaxwellWall
 // (its rows and responses are the electrostatic load's, PrepareStoredEntry); a wall that
 // fails them, a degenerate triangle or a flag that disagrees with the groups is refused
 // too. `anchor` = which contacts anchor (kMaxwellAnchor; the other setting for its tests).
-// `far_off` (empty, or one flag a vertex; commit MX2b, ruling WM-R5 Q2): a FAR-FACE vertex
-// flagged 1 is no anchor and has no R2.3 segment (the run found its foot off the device's
-// metal, or beyond the metal thickness from its plane); its group and every other check
+// `far_off` (empty, or one flag a vertex; commit MX2b, ruling WM-R5 Q2; WM-R13): a
+// contact flagged 1 is read as free by the anchors, the pools and the segments: a FAR-FACE
+// vertex is no anchor and has no R2.3 segment (the run found its foot off the device's
+// metal, or beyond the metal thickness from its plane), a SHEET vertex (of a CONTACT-SLIVER
+// piece) is out of its group's pool and anchors nothing; its group and every other check
 // are as without the flag. Another size is a contract violation (std::invalid_argument).
 MaxwellWall PrepareMaxwellWall(const StoredEntry &entry,
                                std::span<const std::uint8_t> sheet,

@@ -9,7 +9,9 @@
 #include <stdexcept>
 #include <string>
 #include <mfem.hpp>
+#include "models/identificationv2library.hpp"
 #include "models/identificationv2maxwellserving.hpp"
+#include "models/identificationv2problems.hpp"
 #include "utils/communication.hpp"
 
 namespace palace::identv2
@@ -125,37 +127,43 @@ SectionWallPotentials MaxwellWallPotentials(std::span<const WallSubSegment> subs
 namespace
 {
 
-// One station's read of one part (the integrand's station member): the group potentials,
-// the departures and spreads into `groups` and `rd`; CONDUCTORS where it cannot be served.
-void ReadStationPart(const SectionWallPotentials &w, std::span<const int> group,
-                     std::size_t part, GroupPotentials &groups, MaxwellStationRead &rd)
+// One station's read of one part (the integrand's station member): the group potentials
+// (WM-R12 (2): its readable contact runs), the departures and spreads into `groups` and
+// `rd`; CONDUCTORS where it cannot be served.
+void ReadStationPart(const SectionWallPotentials &w,
+                     const std::vector<std::vector<PieceValues>> &wall,
+                     std::span<const ContactRun> runs, std::size_t part,
+                     GroupPotentials &groups, MaxwellStationRead &rd)
 {
   const std::size_t G = groups.potential.size();
-  std::vector<double> count(G, 0.0);
   bool finite = w.anchored;
-  for (std::size_t i = 0; i < group.size(); i++)
-  {
-    if (group[i] >= 0)
-    {
-      groups.potential.at(static_cast<std::size_t>(group[i])) += w.knot[i];
-      count[static_cast<std::size_t>(group[i])] += 1.0;
-    }
-  }
+  groups.potential = ReadableGroupPotentials(runs, w.knot, static_cast<int>(G));
   for (std::size_t k = 0; k < G; k++)
   {
-    groups.potential[k] /= count[k];  // no contact knot: 0 / 0, not finite
-    finite = finite && std::isfinite(groups.potential[k]);
+    finite = finite && std::isfinite(groups.potential[k]);  // no readable run: NaN
   }
   auto &dep = rd.departure[part];
   dep.clear();
-  for (std::size_t i = 0; i < group.size(); i++)
+  for (const auto &run : runs)  // the readable runs' knots alone: a sliver is not read
   {
-    if (group[i] >= 0)
+    for (std::size_t c = 0; run.readable && c < run.knots.size(); c++)
     {
-      const std::size_t k = static_cast<std::size_t>(group[i]);
-      dep.push_back(w.knot[i] - groups.potential[k]);
+      const std::size_t k = static_cast<std::size_t>(run.group);
+      dep.push_back(w.knot[static_cast<std::size_t>(run.knots[c])] - groups.potential[k]);
       finite = finite && std::isfinite(dep.back());
       groups.spread[k] = std::max(groups.spread[k], std::abs(dep.back()));
+    }
+  }
+  // The wall's phi - V_0 at its pieces' parameters, in order (the contact check's scale).
+  std::vector<double> off;
+  for (std::size_t u = 0; finite && G > 0 && u < wall.size(); u++)
+  {
+    for (const auto &p : wall[u])
+    {
+      for (const double v : p.values)
+      {
+        off.push_back(v - groups.potential[0]);
+      }
     }
   }
   groups.conductors = !finite;
@@ -163,9 +171,14 @@ void ReadStationPart(const SectionWallPotentials &w, std::span<const int> group,
   rd.potential[part] = groups.potential;
   rd.spread[part] = groups.spread;
   rd.misclosure[part] = w.misclosure;
+  if (part == 0)
+  {
+    rd.knot = w.knot, rd.wall = std::move(off);
+  }
   if (part == 1 && finite)
   {
-    if (rd.departure[0].size() != dep.size() || rd.potential[0].size() != G)
+    if (rd.departure[0].size() != dep.size() || rd.potential[0].size() != G ||
+        (!rd.wall.empty() && rd.wall.size() != off.size()))
     {
       throw std::logic_error("a Maxwell station's parts read different walls");
     }
@@ -179,6 +192,21 @@ void ReadStationPart(const SectionWallPotentials &w, std::span<const int> group,
           std::max(rd.amplitude, std::hypot(rd.potential[0][k] - rd.potential[0][0],
                                             groups.potential[k] - groups.potential[0]));
     }
+    // THE CONTACT CHECK (WM-R12 (3)): the readable runs' means against V_k over the wall's
+    // largest modulus of phi - V_0.
+    double scale = 0.0;
+    for (std::size_t i = 0; i < rd.wall.size(); i++)
+    {
+      scale = std::max(scale, std::hypot(rd.wall[i], off[i]));
+    }
+    const std::vector<double> phi[2] = {rd.knot, w.knot},
+                              V[2] = {rd.potential[0], groups.potential};
+    rd.contact = ContactRunDeparture(runs, phi, V, scale);
+  }
+  if (part == 1)
+  {
+    rd.knot.clear(), rd.wall.clear();
+    rd.knot.shrink_to_fit(), rd.wall.shrink_to_fit();
   }
 }
 
@@ -220,8 +248,26 @@ SectionIntegrand MaxwellSectionIntegrand(MaxwellSectionState &state)
     groups.spread.assign(G, 0.0);
     try
     {
+      auto runs = state.runs.find(build.row.name);
+      if (runs == state.runs.end())
+      {
+        SectionProblem p;
+        if (const auto refused = ReadSmpSectionProblem(build.entry.at("smp"), p))
+        {
+          throw std::logic_error("CONTACT-RUN: the section " + build.row.name +
+                                 "'s SMP is refused: " + refused->check);
+        }
+        // The SMP's group ids of each wall group: the entry's rep_conductors (the schema).
+        const auto smp_groups =
+            build.entry.at("rep_conductors").get<std::vector<std::vector<int>>>();
+        runs = state.runs
+                   .emplace(build.row.name,
+                            SectionContactRuns(build.stored.X, build.stored.group, p,
+                                               smp_groups, state.t_um))
+                   .first;
+      }
       const auto w = MaxwellWallPotentials(subs, lengths, build.stored.group, wall);
-      ReadStationPart(w, build.stored.group, field % 2, groups, reads[app][j][field / 2]);
+      ReadStationPart(w, wall, runs->second, field % 2, groups, reads[app][j][field / 2]);
     }
     catch (const std::exception &e)
     {
@@ -235,10 +281,16 @@ SectionIntegrand MaxwellSectionIntegrand(MaxwellSectionState &state)
 std::vector<MaxwellSectionScale>
 FinishMaxwellSections(const MaxwellSectionState &state,
                       std::vector<StretchApplication> &apps,
+                      const std::vector<SectionStretch> &stretches,
                       const std::vector<StretchStations> &stations,
                       const MaxwellServingState *three_d, std::size_t fields, MPI_Comm comm)
 {
-  StopOnAnyRank(comm, state.defect);
+  std::string defect = state.defect;
+  for (const auto &app : apps)
+  {
+    defect += (app.stretch < stretches.size()) ? "" : "a section run of no stretch\n";
+  }
+  StopOnAnyRank(comm, defect);
   // Per applied run the stations entering its sums: not clipped, and no clipped station in
   // their sub-interval (ruling WR-R9).
   const auto entering = [&](std::size_t ai)
@@ -288,7 +340,7 @@ FinishMaxwellSections(const MaxwellSectionState &state,
     const auto in = entering(ai);
     for (std::size_t f = 0; f < fields; f++)
     {
-      double reading = 0.0;
+      double reading = 0.0, contact = 0.0;
       std::array<std::vector<double>, 2> spread;
       for (std::size_t part = 0; part < 2; part++)
       {
@@ -302,6 +354,7 @@ FinishMaxwellSections(const MaxwellSectionState &state,
         }
         const auto &rd = state.reads[ai][j][f];
         reading = std::max(reading, rd.reading);
+        contact = std::max(contact, rd.contact);
         for (std::size_t part = 0; part < 2; part++)
         {
           for (std::size_t k = 0; k < spread[part].size() && k < rd.spread[part].size();
@@ -311,9 +364,21 @@ FinishMaxwellSections(const MaxwellSectionState &state,
           }
         }
       }
+      const bool by_contact = contact > kContactRunBar;  // WM-R12 (3)
       const bool conductors =
-          app.groups[2 * f].conductors || app.groups[2 * f + 1].conductors ||
+          app.groups[2 * f].conductors || app.groups[2 * f + 1].conductors || by_contact ||
           (out[f].scale > 0.0 && reading / out[f].scale > kMaxwellReadingBar);
+      const auto runs = state.runs.find(stretches.at(app.stretch).build);
+      const bool sliver = runs != state.runs.end() &&
+                          std::any_of(runs->second.begin(), runs->second.end(),
+                                      [](const ContactRun &r) { return !r.readable; });
+      auto &o = out[f];
+      o.largest_passing =
+          by_contact ? o.largest_passing : std::max(o.largest_passing, contact);
+      o.smallest_refused =
+          by_contact ? std::min(o.smallest_refused, contact) : o.smallest_refused;
+      o.contact_runs += by_contact ? 1.0 : 0.0;
+      o.sliver_runs += (sliver && !conductors) ? 1.0 : 0.0;
       for (std::size_t part = 0; part < 2; part++)
       {
         auto &g = app.groups[2 * f + part];
@@ -325,6 +390,32 @@ FinishMaxwellSections(const MaxwellSectionState &state,
         }
       }
     }
+  }
+  // THE CONTACT RUNS' COUNTS (WM-R12, WM-R13; over ranks, in double): the sections' runs
+  // and the 3D reads' owners CONDUCTORS by their contact runs and those served holding a
+  // CONTACT-SLIVER; the largest departure that passed, the smallest refused.
+  std::vector<double> counts(4 * fields, 0.0), range(2 * fields, 0.0);
+  for (std::size_t f = 0; f < fields; f++)
+  {
+    const auto &o = out[f];
+    const bool three =
+        three_d && f < three_d->contact_count.size() && f < three_d->contact.size();
+    counts[4 * f] = o.contact_runs, counts[4 * f + 1] = o.sliver_runs;
+    counts[4 * f + 2] = three ? three_d->contact_count[f][0] : 0.0;
+    counts[4 * f + 3] = three ? three_d->contact_count[f][1] : 0.0;
+    range[2 * f] = std::max(o.largest_passing, three ? three_d->contact[f][0] : 0.0);
+    range[2 * f + 1] =
+        -std::min(o.smallest_refused,
+                  three ? three_d->contact[f][1] : std::numeric_limits<double>::infinity());
+  }
+  Mpi::GlobalSum(static_cast<int>(counts.size()), counts.data(), comm);
+  Mpi::GlobalMax(static_cast<int>(range.size()), range.data(), comm);
+  for (std::size_t f = 0; f < fields; f++)
+  {
+    auto &o = out[f];
+    o.contact_runs = counts[4 * f], o.sliver_runs = counts[4 * f + 1];
+    o.contact_3d = counts[4 * f + 2], o.sliver_3d = counts[4 * f + 3];
+    o.largest_passing = range[2 * f], o.smallest_refused = -range[2 * f + 1];
   }
   // THE COUNT OF WM-R6 (information): the 3D reads CONDUCTORS by their own A_max whose
   // reading against the scale is within the bar.

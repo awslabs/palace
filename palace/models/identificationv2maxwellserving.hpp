@@ -4,6 +4,8 @@
 #ifndef PALACE_MODELS_IDENTIFICATION_V2_MAXWELL_SERVING_HPP
 #define PALACE_MODELS_IDENTIFICATION_V2_MAXWELL_SERVING_HPP
 
+#include <array>
+#include <cstdint>
 #include <functional>
 #include <map>
 #include <span>
@@ -60,12 +62,15 @@ IntegrateSegmentPieces(mfem::ParMesh &mesh, std::span<const LinePiece> pieces,
 // A BUILD'S MAXWELL WALL, prepared once a run where a placement of it is first read: the
 // load (PrepareMaxwellWall: the stored sheet flags, the sheet planes of EntrySheetPlanes:
 // their refusal is the wall's, a STAMP word) and, on an accepted wall, its edges' readers
-// (EdgeReaders); `planes` kept for a placement's masked load (MX2b).
+// (EdgeReaders); `planes` kept for a placement's masked load (MX2b); `runs` its contact
+// runs (WallContactRuns at the matching tolerance: WM-R13), the CONTACT-SLIVER pieces read
+// as free in its load (out of the pool, no anchor).
 struct MaxwellHeldWall
 {
   MaxwellWall wall;
   std::vector<std::vector<EdgeReader>> readers;
   std::vector<double> planes;
+  std::vector<ContactRun> runs;
 };
 using MaxwellHeldWalls = std::map<std::string, MaxwellHeldWall>;
 
@@ -73,11 +78,14 @@ using MaxwellHeldWalls = std::map<std::string, MaxwellHeldWall>;
 // FinishMaxwellReads divides its spreads and ratio by the run's A_max) and per part the
 // applied record: groups = V of that part and the field's spreads, the amplitudes
 // (ProjectWallLoad on the median form's load of that part) and the energies over the owned
-// sub-slots (OwnedSlotEnergies; the parts' sum = MaxwellSlotEnergies).
+// sub-slots (OwnedSlotEnergies; the parts' sum = MaxwellSlotEnergies); `contact` the
+// contact check's departure (WM-R12 (3): ContactRunDeparture of the readable pieces against
+// V_k over the wall's largest modulus of phi - V_0).
 struct MaxwellPlacementField
 {
   MaxwellFieldRead read;
   PlacementField part[2];
+  double contact = 0.0;
 };
 
 // ONE PLACEMENT OF A CHUNK AFTER THE MAXWELL READ (on its owner): `refusal` the Maxwell
@@ -85,12 +93,14 @@ struct MaxwellPlacementField
 // load's NO-SHARED-GROUP); `untiled` its segments that its pieces do not tile (TileSegment)
 // plus its anchoring feet not tiled or not seeded (ReadMaxwellFeet): > 0 is DRIVE, nothing
 // read; else one record a field. THE FEET THAT ARE NO ANCHOR, counted (ruling WM-R5):
-// `feet_off_metal`, `feet_beyond_thickness`.
+// `feet_off_metal`, `feet_beyond_thickness`. `sliver`: its wall holds a CONTACT-SLIVER
+// piece (WM-R13).
 struct MaxwellPlacementRead
 {
   std::string refusal;
   std::size_t untiled = 0, feet_off_metal = 0, feet_beyond_thickness = 0;
   std::vector<MaxwellPlacementField> fields;
+  bool sliver = false;
 };
 
 // THE MAXWELL READ OF A WALKED CHUNK (contract 3.1 (1)-(3); collective): the visited cells'
@@ -107,14 +117,17 @@ struct MaxwellPlacementRead
 // ReadMaxwellFeet on the chunk's walls (`located` its placed vertices, `feet` the run's);
 // a placement with a foot that is no anchor is loaded again with those contacts masked
 // (PrepareMaxwellWall's far_off) and read on that wall with the anchoring feet's
-// integrals. `placements`, `located` and
+// integrals; every wall loaded with its CONTACT-SLIVER pieces read as free (WM-R13: its
+// contact runs at the matching tolerance `t_um`). `placements`, `located` and
 // `walked` as ServeChunk walked them (walked.offsets[p]: placement p's first triangle); a
 // placement with no triangle is skipped (empty record). A defect on any rank stops every
 // rank.
-std::vector<MaxwellPlacementRead> ReadMaxwellChunk(
-    WalkMesh &walk, const std::vector<Placement> &placements, const LocatedWalls &located,
-    const WalkedWalls &walked, const HeldEntries &held, MaxwellHeldWalls &walls,
-    std::span<const MaxwellFieldParts> fields, double tau, const MaxwellFeet &feet);
+std::vector<MaxwellPlacementRead>
+ReadMaxwellChunk(WalkMesh &walk, const std::vector<Placement> &placements,
+                 const LocatedWalls &located, const WalkedWalls &walked,
+                 const HeldEntries &held, MaxwellHeldWalls &walls,
+                 std::span<const MaxwellFieldParts> fields, double tau,
+                 const MaxwellFeet &feet, double t_um);
 
 // THE RUN'S A_max AND THE READINGS (contract 3.2; ruling P7M-R6, R19; collective, after the
 // last chunk): per field A_max = the largest entry amplitude A_e of the rank's reads, an
@@ -131,7 +144,10 @@ inline constexpr double kMaxwellReadingBar = 0.02;
 // WM-R3, P7M-R6): the state of ServeStoredModels' second consumer in a Maxwell run (no
 // scalar fields; the walk's record_visits on). `feet` the run's (MX2b; null: a chunk with a
 // placement to read is a defect). `reads` one a block record, `amax` per field after the
-// last call.
+// last call. `t_um` the matching tolerance (the readable pieces' 2 t, WM-R13; set by
+// ServeMaxwellEnergies); after the last call, per field on this rank: `contact_count` the
+// owners CONDUCTORS by the contact check and those served whose wall holds a CONTACT-SLIVER
+// (in double), `contact` the largest departure that passed and the smallest refused.
 struct MaxwellServingState
 {
   WalkMesh &walk;
@@ -141,6 +157,8 @@ struct MaxwellServingState
   MaxwellHeldWalls walls;
   std::vector<MaxwellPlacementRead> reads;
   std::vector<double> amax;
+  double t_um = 0.0;
+  std::vector<std::array<double, 2>> contact_count, contact;
 };
 
 // The consumer (collective on every call). On a chunk: ReadMaxwellChunk on its members;
@@ -150,7 +168,9 @@ struct MaxwellServingState
 // (drive += the segments); else its read is kept. After the last chunk: FinishMaxwellReads,
 // then each kept member's fields = two PlacementField a field (part f = 2 field + Re / Im),
 // both CONDUCTORS (no amplitudes, no energies) where the field's ratio exceeds
-// kMaxwellReadingBar. A DRIVE of the chunk's own (its rule points) stays as it is.
+// kMaxwellReadingBar or its contact departure kContactRunBar (WM-R12 (3), WM-R13; the
+// owners counted in `state` by cause). A DRIVE of the chunk's own (its rule points) stays
+// as it is.
 ChunkConsumer MaxwellChunkConsumer(MaxwellServingState &state);
 
 // THE SERVING OF A MAXWELL RUN (commit MX4b; contract 1 S8, 3.1-3.3; rulings WM-R3, WM-R6

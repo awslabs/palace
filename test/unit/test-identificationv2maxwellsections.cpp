@@ -18,6 +18,7 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include <fmt/format.h>
 #include <mfem.hpp>
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -60,15 +61,24 @@ std::array<double, 2> PerimeterPoint(double a, double s)
   return {-a, a - (s - 6.0 * a)};
 }
 
-StoredBuild SectionBuild(double a, int per_side, int K, double film = 0.1)
+// With `g` > 0 (ruling WM-R12) group 1 holds a second contact run on the right side at y in
+// [g - film, g]: the facing sheet's interval [x_facing, a] of the own film's group. The SMP
+// (the contact runs' intervals): group 0's [-a, -a / 2] and group 1's [0, a] on the own
+// sheet.
+StoredBuild SectionBuild(double a, int per_side, int K, double film = 0.1, double g = 0.0,
+                         double x_facing = 0.0)
 {
   std::set<double> perimeter;
   for (int k = 0; k < 4 * per_side; k++)
   {
     perimeter.insert(2.0 * a * k / per_side);
   }
-  const std::array<std::array<double, 3>, 2> contacts = {
-      {{3 * a, 3 * a + film, 1.0}, {7 * a - film, 7 * a, 0.0}}};
+  std::vector<std::array<double, 3>> contacts = {{3 * a, 3 * a + film, 1.0},
+                                                 {7 * a - film, 7 * a, 0.0}};
+  if (g > 0.0)
+  {
+    contacts.push_back({3 * a + g - film, 3 * a + g, 1.0});
+  }
   for (const auto &c : contacts)
   {
     perimeter.insert(c[0]);
@@ -79,7 +89,20 @@ StoredBuild SectionBuild(double a, int per_side, int K, double film = 0.1)
   b.row.family = "SECTION";
   b.row.state = "BUILT";
   b.has_arrays = true;
-  b.entry = {{"substrate_side", 1}};
+  b.entry = {{"substrate_side", 1},
+             {"rep_conductors", nlohmann::json::parse("[[0], [1]]")}};
+  b.entry["smp"] = {
+      {"R", 1.0},
+      {"a", a},
+      {"eps_sub", 11.45},
+      {"kappa", 0.0},
+      {"profile", {{"t", film}}},
+      {"layers", nlohmann::json::object()},
+      {"groups", {{{"id", 0}, {"kind", "GROUND"}}, {{"id", 1}, {"kind", "OWN"}}}},
+      {"own", {{-a, -0.5 * a, "GROUND", 0}, {0.0, a, "OWN", 1}}},
+      {"facing", (g > 0.0)
+                     ? nlohmann::json{{"g", g}, {"intervals", {{x_facing, a, "OWN", 1}}}}
+                     : nlohmann::json(nullptr)}};
   auto &s = b.stored;
   s.wall_dimension = 1;
   s.groups = 2;
@@ -233,9 +256,11 @@ struct SectionRun
   MaxwellSectionState state;
 };
 SectionRun Run(mfem::ParMesh &mesh, std::vector<SectionStretch> stretches,
-               const HeldEntries &held, const TestFields &f, int order, bool maxwell)
+               const HeldEntries &held, const TestFields &f, int order, bool maxwell,
+               double t_um = 0.0)
 {
   SectionRun run;
+  run.state.t_um = t_um;  // the readable contacts' 2 t (WM-R12 (1))
   const double R = 1.0, tau = kInFaceToleranceOverR * R;
   run.blocks = OwnerBlocks(StretchWork(stretches, R), Mpi::Size(mesh.GetComm()));
   run.stations = StationsOnMesh(mesh, stretches, run.blocks, order, 1.0, tau);
@@ -394,8 +419,8 @@ TEST_CASE("IdentificationV2 Maxwell sections: MXS-1 a potential and a loop",
   Report("mxs1-loop-potential", worst_loop);
   // The reading of the gradient (no departure at a contact): served, the sums unchanged.
   auto apps = mx.apps;
-  const auto scale =
-      FinishMaxwellSections(mx.state, apps, mx.stations, nullptr, 1, MPI_COMM_WORLD);
+  const auto scale = FinishMaxwellSections(mx.state, apps, mx.stretches, mx.stations,
+                                           nullptr, 1, MPI_COMM_WORLD);
   REQUIRE(scale.size() == 1u);
   CHECK(std::abs(scale[0].scale - 1.5) <= 1.0e-12 * 1.5);
   for (std::size_t ai = 0; ai < apps.size(); ai++)
@@ -480,8 +505,8 @@ TEST_CASE("IdentificationV2 Maxwell sections: MXS-2 each station its own potenti
   Report("mxs2-closed-form", worst);
   Report("mxs2-run-mean-potential-smallest-shift", mean_route);
   auto apps = mv.apps;
-  const auto scale =
-      FinishMaxwellSections(mv.state, apps, mv.stations, nullptr, 1, MPI_COMM_WORLD);
+  const auto scale = FinishMaxwellSections(mv.state, apps, mv.stretches, mv.stations,
+                                           nullptr, 1, MPI_COMM_WORLD);
   CHECK(std::abs(scale[0].sections - amax) <= 1.0e-12 * amax);
   CHECK(scale[0].scale == scale[0].sections);
   CHECK(scale[0].stricter == 0.0);
@@ -524,8 +549,8 @@ TEST_CASE("IdentificationV2 Maxwell sections: MXS-3 the reading, its scale and t
                        [delta](const mfem::Vector &x) { return W(x) + delta * x(2); });
     const auto mx = Run(mesh, stretches, held, f, p, true);
     auto apps = mx.apps;
-    const auto own =
-        FinishMaxwellSections(mx.state, apps, mx.stations, nullptr, 1, MPI_COMM_WORLD);
+    const auto own = FinishMaxwellSections(mx.state, apps, mx.stretches, mx.stations,
+                                           nullptr, 1, MPI_COMM_WORLD);
     CHECK(std::abs(own[0].scale - 1.5) <= 1.0e-12 * 1.5);
     const bool conductors = delta > 1.0;
     double worst = 0.0;
@@ -552,8 +577,8 @@ TEST_CASE("IdentificationV2 Maxwell sections: MXS-3 the reading, its scale and t
       three_d.reads = {planted(0.025), planted(0.5), planted(0.01)};
     }
     apps = mx.apps;
-    const auto with =
-        FinishMaxwellSections(mx.state, apps, mx.stations, &three_d, 1, MPI_COMM_WORLD);
+    const auto with = FinishMaxwellSections(mx.state, apps, mx.stretches, mx.stations,
+                                            &three_d, 1, MPI_COMM_WORLD);
     CHECK(with[0].sections == own[0].sections);
     CHECK(with[0].scale == std::max(own[0].sections, three_d.amax[0]));
     CHECK(with[0].stricter == (conductors ? 0.0 : 1.0));
@@ -643,4 +668,74 @@ TEST_CASE("IdentificationV2 Maxwell sections: MXS-4 the frame at all four pairs 
   Report("MXS-4 the largest departure error over film / 2", worst);
   CHECK(read == 4.0 * 10.0 * (2 * p + 3));
   CHECK(worst <= 1.0e-12);
+}
+
+TEST_CASE("IdentificationV2 Maxwell sections: MXS-5 the contact runs of one group",
+          "[identificationv2][Serial][Parallel]")
+{
+  // Rulings WM-R12, WM-R13: group 1 holds its own film's run (y in [0, film]) and a facing
+  // run (y in [g - film, g]) on the right side; V = z^2 (p = 2: exact), so that the two
+  // runs read different potentials at all four pairs of sides (entry x member substrate
+  // side). THE PHYSICS, written here: with the facing interval READABLE (width 2 > 2 t)
+  // group 1's potential is the mean of its runs' means, (0.005 + 2.105) / 2, each run
+  // departs by 1.05 and the wall's largest |phi - V_0| is 9 - 0.005: the run is CONDUCTORS
+  // (1.05 / 8.995 > 2 %); with a SLIVER (width 0.03 < 2 t = 0.04) the facing run is not
+  // read: group 1 reads its own run alone, nothing departs, the run is served and counted
+  // CONTACT-SLIVER.
+  const double g = 1.5, t = 0.02;
+  HeldEntries held;
+  for (const int entry : {1, -1})
+  {
+    for (const double x_facing : {1.0, kHalfWidth - 0.03})
+    {
+      StoredBuild b = SectionBuild(kHalfWidth, 6, 6, kFilm, g, x_facing);
+      b.row.name = fmt::format("sec{}{}", entry, (x_facing < 2.0) ? "-wide" : "-sliver");
+      b.entry["substrate_side"] = entry;
+      held.builds.emplace(b.row.name, std::move(b));
+    }
+  }
+  std::vector<SectionStretch> stretches;
+  for (const int entry : {1, -1})
+  {
+    for (const int member : {1, -1})
+    {
+      for (const char *kind : {"-wide", "-sliver"})
+      {
+        const auto owner = static_cast<std::int64_t>(6 * stretches.size());
+        stretches.push_back(Stretch(owner, 0.0, 0.0, 1, member));
+        stretches.back().build = fmt::format("sec{}{}", entry, kind);
+      }
+    }
+  }
+  const int p = 2;
+  auto serial = Box();
+  mfem::ParMesh mesh(MPI_COMM_WORLD, serial);
+  const TestFields f(mesh, p, [](const mfem::Vector &x) { return x(2) * x(2); });
+  auto mx = Run(mesh, stretches, held, f, p, true, t);
+  auto apps = mx.apps;
+  const auto scales = FinishMaxwellSections(mx.state, apps, mx.stretches, mx.stations,
+                                            nullptr, 1, MPI_COMM_WORLD);
+  REQUIRE(scales.size() == 1u);
+  double wide = 0.0, sliver = 0.0, wrong = 0.0;
+  for (std::size_t ai = 0; ai < apps.size(); ai++)
+  {
+    const bool is_wide = mx.stretches[apps[ai].stretch].build.ends_with("-wide");
+    (is_wide ? wide : sliver) += 1.0;
+    wrong += (apps[ai].groups.at(0).conductors != is_wide) ? 1.0 : 0.0;
+    for (const auto &station : mx.state.reads.at(ai))
+    {
+      const double expect = is_wide ? 1.05 / 8.995 : 0.0;
+      wrong += (std::abs(station.at(0).contact - expect) > 1.0e-12) ? 1.0 : 0.0;
+    }
+  }
+  Mpi::GlobalSum(1, &wide, MPI_COMM_WORLD);
+  Mpi::GlobalSum(1, &sliver, MPI_COMM_WORLD);
+  Mpi::GlobalSum(1, &wrong, MPI_COMM_WORLD);
+  CHECK(wide == 4.0);
+  CHECK(sliver == 4.0);
+  CHECK(wrong == 0.0);
+  CHECK(scales[0].contact_runs == 4.0);
+  CHECK(scales[0].sliver_runs == 4.0);
+  CHECK(scales[0].largest_passing <= 1.0e-12);
+  CHECK(std::abs(scales[0].smallest_refused - 1.05 / 8.995) <= 1.0e-12);
 }

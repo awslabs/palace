@@ -4,12 +4,15 @@
 #include "models/identificationv2maxwellserving.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <tuple>
 #include "models/identificationv2application.hpp"
 #include "models/identificationv2cellread.hpp"
+#include "models/identificationv2contactruns.hpp"
 #include "models/identificationv2field.hpp"
 #include "models/identificationv2maxwellfeet.hpp"
 #include "models/identificationv2stations.hpp"
@@ -22,9 +25,10 @@ namespace palace::identv2
 namespace
 {
 
-// The build's wall, prepared where a placement of it is first read.
+// The build's wall, prepared where a placement of it is first read: its contact runs at the
+// matching tolerance `t_um` (WM-R13), a CONTACT-SLIVER piece read as free in the load.
 const MaxwellHeldWall &HeldWall(const HeldEntries &held, const std::string &name,
-                                MaxwellHeldWalls &walls)
+                                MaxwellHeldWalls &walls, double t_um)
 {
   auto it = walls.find(name);
   if (it == walls.end())
@@ -41,7 +45,10 @@ const MaxwellHeldWall &HeldWall(const HeldEntries &held, const std::string &name
     }
     else
     {
-      w.wall = PrepareMaxwellWall(build.stored, build.sheet, w.planes);
+      w.runs = WallContactRuns(build.stored.X, build.stored.cells, build.stored.group,
+                               build.sheet, t_um);
+      w.wall = PrepareMaxwellWall(build.stored, build.sheet, w.planes, kMaxwellAnchor,
+                                  SliverMask(w.runs, build.stored.group.size()));
     }
     if (w.wall.accepted)
     {
@@ -63,6 +70,8 @@ MaxwellPlacementRead ReadPlacement(const StoredBuild &build,
                                    const MaxwellFootRead &foot)
 {
   MaxwellPlacementRead out;
+  out.sliver = std::any_of(held_wall.runs.begin(), held_wall.runs.end(),
+                           [](const ContactRun &r) { return !r.readable; });
   const MaxwellWall &held = held_wall.wall;
   if (!held.accepted)
   {
@@ -125,7 +134,8 @@ MaxwellPlacementRead ReadPlacement(const StoredBuild &build,
   }
   if (kept.size() < ns)
   {
-    std::vector<std::uint8_t> mask(build.stored.group.size(), 0);
+    // The guard's mask on the FAR-FACE vertices beside the held wall's CONTACT-SLIVER mask.
+    std::vector<std::uint8_t> mask = SliverMask(held_wall.runs, build.stored.group.size());
     for (std::size_t j = 0; j < ns; j++)
     {
       mask[held.segment_vertex[j]] = foot.off[j];
@@ -195,6 +205,15 @@ MaxwellPlacementRead ReadPlacement(const StoredBuild &build,
     mf.read = ReadMaxwellField(build.stored, wall, e[0], e[1],
                                std::span<const double>(s[0]).subspan(f * nk, nk),
                                std::span<const double>(s[1]).subspan(f * nk, nk), 1.0);
+    // THE CONTACT CHECK (WM-R12 (3), WM-R13): the readable pieces' means against V_k over
+    // the wall's largest modulus of phi - V_0.
+    double scale = 0.0;
+    for (std::size_t v = 0; v < mf.read.phi[0].size() && v < mf.read.phi[1].size(); v++)
+    {
+      scale = std::max(scale, std::hypot(mf.read.phi[0][v] - mf.read.V[0].at(0),
+                                         mf.read.phi[1][v] - mf.read.V[1].at(0)));
+    }
+    mf.contact = ContactRunDeparture(held_wall.runs, mf.read.phi, mf.read.V, scale);
     std::vector<double> b[2];
     MedianLoad(build.stored, wall, mf.read, loads, b);
     for (int p = 0; p < 2; p++)
@@ -321,10 +340,12 @@ std::vector<double> IntegrateLinePieces(WalkMesh &walk, std::span<const LinePiec
   return IntegrateSegmentPieces(walk.mesh, pieces, fields, segment_of);
 }
 
-std::vector<MaxwellPlacementRead> ReadMaxwellChunk(
-    WalkMesh &walk, const std::vector<Placement> &placements, const LocatedWalls &located,
-    const WalkedWalls &walked, const HeldEntries &held, MaxwellHeldWalls &walls,
-    std::span<const MaxwellFieldParts> fields, double tau, const MaxwellFeet &feet)
+std::vector<MaxwellPlacementRead>
+ReadMaxwellChunk(WalkMesh &walk, const std::vector<Placement> &placements,
+                 const LocatedWalls &located, const WalkedWalls &walked,
+                 const HeldEntries &held, MaxwellHeldWalls &walls,
+                 std::span<const MaxwellFieldParts> fields, double tau,
+                 const MaxwellFeet &feet, double t_um)
 {
   MPI_Comm comm = walk.mesh.GetComm();
   const std::size_t nf = fields.size();
@@ -352,7 +373,7 @@ std::vector<MaxwellPlacementRead> ReadMaxwellChunk(
     {
       if (walked.offsets.at(p) != walked.offsets.at(p + 1))
       {
-        wall_of[p] = &HeldWall(held, placements[p].build, walls).wall;
+        wall_of[p] = &HeldWall(held, placements[p].build, walls, t_um).wall;
       }
     }
   }
@@ -387,7 +408,7 @@ std::vector<MaxwellPlacementRead> ReadMaxwellChunk(
           std::lower_bound(owned.begin(), owned.end(), last, Below) - owned.begin());
       used += b - a;
       out[p] = ReadPlacement(
-          build, HeldWall(held, placements[p].build, walls), placements[p], first,
+          build, HeldWall(held, placements[p].build, walls, t_um), placements[p], first,
           std::span<const LinePiece>(owned).subspan(a, b - a),
           std::span<const double>(carried).subspan(2 * nf * a, 2 * nf * (b - a)), nf,
           foot[p]);
@@ -454,6 +475,9 @@ ChunkConsumer MaxwellChunkConsumer(MaxwellServingState &state)
     {
       state.amax =
           FinishMaxwellReads(state.reads, state.fields.size(), state.walk.mesh.GetComm());
+      const std::size_t F = state.fields.size();
+      state.contact_count.assign(F, {0.0, 0.0});
+      state.contact.assign(F, {0.0, std::numeric_limits<double>::infinity()});
       for (std::size_t i = 0; i < serving.size(); i++)
       {
         auto &s = serving[i];
@@ -463,12 +487,20 @@ ChunkConsumer MaxwellChunkConsumer(MaxwellServingState &state)
           continue;
         }
         s.fields.clear();
-        for (const auto &field : r.fields)
+        for (std::size_t f = 0; f < r.fields.size() && f < F; f++)
         {
+          const auto &field = r.fields[f];
+          const bool by_contact = field.contact > kContactRunBar;  // WM-R12 (3), WM-R13
+          const bool conductors = by_contact || field.read.ratio > kMaxwellReadingBar;
+          auto &c = state.contact[f];
+          c[0] = by_contact ? c[0] : std::max(c[0], field.contact);
+          c[1] = by_contact ? std::min(c[1], field.contact) : c[1];
+          state.contact_count[f][0] += by_contact ? 1.0 : 0.0;
+          state.contact_count[f][1] += (r.sliver && !conductors) ? 1.0 : 0.0;
           for (const auto &part : field.part)
           {
             PlacementField &pf = s.fields.emplace_back(part);
-            if (field.read.ratio > kMaxwellReadingBar)
+            if (conductors)
             {
               pf.groups.conductors = true;
               pf.amplitudes.clear(), pf.energies.clear(), pf.slot_energies.clear();
@@ -483,9 +515,9 @@ ChunkConsumer MaxwellChunkConsumer(MaxwellServingState &state)
     {
       throw std::logic_error("the Maxwell serving state has no feet (MaxwellFeet)");
     }
-    auto reads =
-        ReadMaxwellChunk(state.walk, chunk.placements, chunk.located, chunk.walked,
-                         chunk.held, state.walls, state.fields, state.tau, *state.feet);
+    auto reads = ReadMaxwellChunk(state.walk, chunk.placements, chunk.located, chunk.walked,
+                                  chunk.held, state.walls, state.fields, state.tau,
+                                  *state.feet, state.t_um);
     for (std::size_t p = 0; p < reads.size(); p++)
     {
       auto &s = serving.at(chunk.members[p]);
@@ -532,11 +564,14 @@ MaxwellServedEnergies ServeMaxwellEnergies(mfem::ParMesh &mesh, const ServingRou
     throw std::invalid_argument("ServeMaxwellEnergies: a Maxwell run of no field");
   }
   MaxwellSectionState sections;
+  sections.t_um = settings.models.t_um;  // the readable contacts' 2 t (WM-R12 (1))
+  state.t_um = settings.models.t_um;     // and the 3D walls' (WM-R13)
   MaxwellServedEnergies out;
   const SectionConsumer finish = [&](const SectionPass &pass)
   {
-    out.scales = FinishMaxwellSections(sections, pass.applications, pass.stations, &state,
-                                       state.fields.size(), mesh.GetComm());
+    out.scales =
+        FinishMaxwellSections(sections, pass.applications, pass.stretches, pass.stations,
+                              &state, state.fields.size(), mesh.GetComm());
   };
   out.served = ServeEnergies(mesh, route, plan, options, {}, {}, settings,
                              MaxwellChunkConsumer(state), parts.size(), finish, parts,

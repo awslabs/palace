@@ -1,0 +1,98 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+#ifndef PALACE_MODELS_IDENTIFICATION_V2_CONTACT_RUNS_HPP
+#define PALACE_MODELS_IDENTIFICATION_V2_CONTACT_RUNS_HPP
+
+#include <cstddef>
+#include <cstdint>
+#include <span>
+#include <vector>
+
+namespace palace::identv2
+{
+
+struct SectionProblem;
+
+//
+// THE CONTACT RUNS OF A STORED MODEL'S WALL (rulings WM-R12, WM-R13): which of a group's
+// contacts at the wall are read, the potential a section's group takes from them, and the
+// check that the readable runs of one group share one potential. One definition for both
+// routes (the electrostatic route calls these functions too) and both kinds of model. Not
+// part of Palace's interface.
+//
+
+// THE BAR OF A READABLE CONTACT (WM-R12 (1), WM-R13; the 2 t of ruling WR-R5): a contact of
+// a stored model at its wall is read only where its length along the wall is more than 2 t
+// (t the matching tolerance, um: ServingSettings::t_um): a section's metal interval by its
+// width, a 3D wall's piece by its length along the wall's edges. A feature below t is not
+// seen by the match (the tolerance's own premise), so it must not steer a reading either.
+bool ContactReadable(double length_um, double t_um);
+
+// THE CONTACT RUNS' BAR (WM-R12 (3); INTERIM until the measured distribution is read): a
+// readable run whose mean departs from its group's potential by more than this share of the
+// wall's largest |phi - V_ref| makes the owner CONDUCTORS at that field.
+inline constexpr double kContactRunBar = 0.02;
+
+// The word of a contact run that is not read (counted, the owner still served).
+inline constexpr const char *kContactSliverWord = "CONTACT-SLIVER";
+
+// One group's contact run at a wall: its group, its knots (vertex ids: a section's in the
+// closed wall's order, a 3D piece's ascending), its length along the wall (um) and whether
+// it is read (ContactReadable).
+struct ContactRun
+{
+  int group = -1;
+  std::vector<int> knots;
+  double length = 0.0;
+  bool readable = false;
+};
+
+// A SECTION WALL'S CONTACT RUNS (WM-R12 (1)): the maximal runs of consecutive knots of one
+// group >= 0 along the closed wall (`xy` 2 values a knot, um; `group` per knot), in the
+// order of their first knot. Each run lies on one side x = +a or x = -a of the wall (every
+// knot within 1e-6 um of it), on the sheet whose plane (own y = 0, facing y = g) is nearer
+// its knots' mean y, and is assigned to that sheet's ONE interval of its group that reaches
+// the side (x1 = a, or x0 = -a, to half a pm); its length is that interval's width. A wall
+// group's intervals are those of its SMP groups, `smp_groups` per wall group (the entry's
+// rep_conductors: a section's SMP group ids per group, the schema's row). std::logic_error
+// (CONTACT-RUN, a defect of the stored model) where a run lies on no side, its group has no
+// SMP groups or the run has no unique interval.
+std::vector<ContactRun> SectionContactRuns(std::span<const double> xy,
+                                           std::span<const int> group,
+                                           const SectionProblem &p,
+                                           std::span<const std::vector<int>> smp_groups,
+                                           double t_um);
+
+// A 3D WALL'S CONTACT RUNS (WM-R13): per group (ascending) the connected pieces of its
+// SHEET contacts (`sheet` 1 = kWallVertexSheet) along the wall's edges (a triangle's edge
+// whose two ends are SHEET contacts of the group joins them; `X` 3 values a vertex, um;
+// `cells` 3 vertex ids a triangle), in the order of their lowest vertex; a piece's length =
+// the sum of the lengths of its edges (each edge once).
+std::vector<ContactRun> WallContactRuns(std::span<const double> X,
+                                        std::span<const int> cells,
+                                        std::span<const int> group,
+                                        std::span<const std::uint8_t> sheet, double t_um);
+
+// THE SECTION GAUGE (WM-R12 (2)): per group (of `groups`) the mean over its readable runs
+// of each run's own mean of `phi` over its knots; NaN for a group with no readable run. A
+// 3D wall keeps its pooled mean over its readable pieces' contacts (WM-R13): a section's
+// contacts are whole intervals, a 3D wall's are triangulated pieces of unequal knot
+// density, for which the pooled mean was reviewed.
+std::vector<double> ReadableGroupPotentials(std::span<const ContactRun> runs,
+                                            std::span<const double> phi, int groups);
+
+// THE SPREAD CHECK (WM-R12 (3)): over the readable runs, the largest modulus over the parts
+// of (the run's mean of phi - its group's V), divided by `scale` (the wall's largest
+// modulus of phi - V_ref over the parts: the caller's); 0 where `scale` is not above 0 or
+// no run is readable. `phi` per part (one or two) per knot, `V` per part per group.
+double ContactRunDeparture(std::span<const ContactRun> runs,
+                           std::span<const std::vector<double>> phi,
+                           std::span<const std::vector<double>> V, double scale);
+
+// The knots of the runs not read (CONTACT-SLIVER), flagged 1 in a mask of `n`.
+std::vector<std::uint8_t> SliverMask(std::span<const ContactRun> runs, std::size_t n);
+
+}  // namespace palace::identv2
+
+#endif  // PALACE_MODELS_IDENTIFICATION_V2_CONTACT_RUNS_HPP

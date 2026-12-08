@@ -736,12 +736,13 @@ MaxwellWall PrepareMaxwellWall(const StoredEntry &entry,
                                 std::to_string(far_off.size()) + " flags for " +
                                 std::to_string(entry.group.size()) + " vertices");
   }
-  // THE GUARD'S MASK (WM-R5 Q2): the flags the anchors and the segments read, a masked
-  // FAR-FACE vertex read as free there (no anchor, no segment); the checks read `sheet`.
+  // THE GUARD'S MASK (WM-R5 Q2) AND THE CONTACT SLIVERS (WM-R13): the flags the anchors,
+  // the pools and the segments read, a masked contact (a FAR-FACE vertex of the guard, a
+  // SHEET vertex of a CONTACT-SLIVER piece) read as free there; the checks read `sheet`.
   std::vector<std::uint8_t> flags(sheet.begin(), sheet.end());
   for (std::size_t v = 0; v < far_off.size() && v < flags.size(); v++)
   {
-    flags[v] = (far_off[v] && flags[v] == kWallVertexFarFace) ? kWallVertexFree : flags[v];
+    flags[v] = (far_off[v] && flags[v] != kWallVertexFree) ? kWallVertexFree : flags[v];
   }
   std::string refusal = WallRefusal(entry, sheet, sheet_planes);
   const std::size_t n = entry.group.size(), nt = entry.cells.size() / 3;
