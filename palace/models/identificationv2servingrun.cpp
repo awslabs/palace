@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include <algorithm>
+#include <chrono>
 #include <cstring>
 #include <map>
 #include <set>
@@ -545,6 +546,9 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
   MPI_Comm comm = mesh.GetComm();
   const bool root = Mpi::Root(comm);
   const int P = Mpi::Size(comm), rank = Mpi::Rank(comm);
+  auto lap = std::chrono::steady_clock::now();  // the stage lines (WR-R25 (A))
+  const auto stage = [&](std::string_view what)
+  { PrintServingStage(comm, what, lap), lap = std::chrono::steady_clock::now(); };
   const std::size_t parts = (field_parts == 0) ? fields.size() : field_parts;
   std::string error;
   StoreIndex index;  // read once a rank
@@ -607,6 +611,7 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
     error = std::string(e.what()) + "\n";
   }
   StopOnAnyRank(comm, error);
+  stage("the stored models (each placement by its candidates' builds, over the ranks)");
   // THE FALLBACK SET on the root: per owner its cause and the parts it needs; the pass's
   // runs: the section homes', the NOT-BUILT owners', the fallback owners' held runs.
   const auto all_fallback = Mpi::GatherLarge(fallback, 0, comm);
@@ -636,6 +641,7 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
     }
   }
   pass = BroadcastStretches(pass, comm);
+  stage("the fallback set (on the root)");
   // THE SECTION PASS: the runs to their ranks, their stations, each run's build in rank
   // and its group points on its rank (none: GROUPS, the application's word).
   std::vector<SectionStretch> stretches;
@@ -733,6 +739,7 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
     error = std::string(e.what()) + "\n";
   }
   StopOnAnyRank(comm, error);
+  stage("the section pass (the runs over the ranks)");
   // THE CANONICAL GATHER; a fallback owner's runs at its fallback's parts only.
   ServedEnergies out;
   for (auto &g : GatherServedRecords(records, comm))
@@ -767,6 +774,7 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
   }
   std::sort(out.runs.begin(), out.runs.end(),
             [](const ServedRun &a, const ServedRun &b) { return a.run < b.run; });
+  stage("the canonical gather");
   // THE COVERS (W4): each stored-model owner's taken candidate and covered intervals.
   std::vector<ServedCover> covers;
   for (std::size_t i = 0; i < block.size(); i++)
@@ -804,6 +812,7 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
   std::stable_sort(out.covers.begin(), out.covers.end(),
                    [](const ServedCover &a, const ServedCover &b)
                    { return a.placement.owner < b.placement.owner; });
+  stage("the covers");
   return out;
 }
 
