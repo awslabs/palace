@@ -769,8 +769,16 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     driven run with adaptive rounds keeps its named stop. The settled test of the new route
     (`palace/models/identificationv2resolution.{hpp,cpp}`: the working definition D1w on
     both columns, the route and served-set digests, the walls guard, its constants named
-    once with their bases, all interim) is on no path yet: the new route's rows still read
-    NOT-EVALUATED. Switch-off outputs unchanged.
+    once with their bases, all interim) now gives the words of every row of the new route at
+    every level (`JoinParticipationLevel`): `RESOLVED-INTERIM` (summary `CHECK`) when both
+    columns moved by less than 1 percent per doubling of the unknowns since the latest level
+    with at least 1.2 times fewer unknowns under the same route and served set, with the
+    walls refined; else `MARGINAL` (`CHECK`) with its reason; a run on one mesh reads
+    `MARGINAL` with 'resolution not evaluated: one mesh; run adaptive rounds'; a boxed
+    entry or a box value stays `NOT-EVALUATED` (`DO-NOT-USE`). The walls census is not on a
+    path yet: every row reads `MOVING: WALLS-NOT-READ`. `palace.json` gains
+    `SurfaceResponse.V2Serving.Resolution` (the constants, their bases, the tag, the route
+    digest). Switch-off outputs unchanged.
   - IDENTIFICATION v2, PACKAGE P7, THE WIRING (lane idv2-wire, in progress; rulings WR-R1,
     WR-R2): with the switch on and a Version-4 library the seam now HOLDS what it hands on:
     the hand-over and its owners' rows on every rank, the index's build names, and on the

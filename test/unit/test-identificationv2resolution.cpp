@@ -5,11 +5,13 @@
 #include <fstream>
 #include <limits>
 #include <map>
+#include <stdexcept>
 #include <string>
 #include <vector>
 #include <catch2/catch_test_macros.hpp>
 #include "fixtures.hpp"
 #include "models/identificationv2resolution.hpp"
+#include "models/identificationv2servingsolve.hpp"
 #include "models/surfaceparticipationtable.hpp"
 #include "models/surfaceresponsecoverage.hpp"
 #include "utils/communication.hpp"
@@ -352,6 +354,162 @@ TEST_CASE_METHOD(
                                   BuiltInParticipationVerdictBars());
   plain.AddRow(row);
   CHECK_THROWS(plain.UseRawTotalColumn());
+}
+
+namespace
+{
+
+// A row of identification v2's route at one hand-made level (the serving's fields and the
+// table's iteration and unknowns, set by hand).
+SurfaceParticipationRow V2LevelRow(int interface, const char *type, int iteration,
+                                   long long unknowns, double p, double p_raw_total,
+                                   double m90, const char *route)
+{
+  SurfaceParticipationRow row;
+  row.problem = "Electrostatic";
+  row.point = 1;
+  row.interface = interface;
+  row.type = type;
+  row.iteration = iteration;
+  row.unknowns = unknowns;
+  row.version4_route = true;
+  row.coverage = std::string(CoverageStatusName(CoverageStatus::OK));
+  row.p_raw = row.p_corrected = p;
+  row.p_corrected_raw_total = p_raw_total;
+  row.m90 = m90;
+  row.route_digest = route;
+  row.served_digest = "served";
+  return row;
+}
+
+// A level through the table's own functions: its Type totals, then the join.
+std::vector<SurfaceParticipationRow>
+TableLevel(std::vector<SurfaceParticipationRow> rows,
+           const std::vector<SurfaceParticipationRow> *previous)
+{
+  rows = AddParticipationTypeTotals(rows);
+  JoinParticipationLevel(rows, previous, BuiltInParticipationVerdictBars(), 2);
+  return rows;
+}
+
+const SurfaceParticipationRow &RowOf(const std::vector<SurfaceParticipationRow> &rows,
+                                     const std::string &type, bool type_total)
+{
+  for (const auto &row : rows)
+  {
+    if (row.type == type && row.type_total == type_total)
+    {
+      return row;
+    }
+  }
+  throw std::logic_error("no such row");
+}
+
+}  // namespace
+
+TEST_CASE("IdentificationV2 resolution: THROUGH THE TABLE (JoinParticipationLevel): one "
+          "mesh, a settled level, a route that changes, walls not read and a boxed row, "
+          "each with its words and summary",
+          "[identificationv2][Serial]")
+{
+  const auto bars = BuiltInParticipationVerdictBars();
+  const char *boxed = "a boxed target entry: not evaluated under identification v2";
+  auto Rows =
+      [&](int it, long long n, double p, double p_raw, double m90, const char *route)
+  {
+    auto box = V2LevelRow(2, "MS", it, n, std::nan(""), std::nan(""), m90, route);
+    box.reason = boxed;
+    return std::vector<SurfaceParticipationRow>{
+        V2LevelRow(1, "SA", it, n, p, p_raw, m90, route), box};
+  };
+  // Level 1 (one mesh so far): MARGINAL, the one-mesh sentence, CHECK; the boxed row and
+  // its Type NOT-EVALUATED with the not-evaluated sentence, DO-NOT-USE.
+  const auto one = TableLevel(Rows(1, 1000, 0.010, 0.009, 2.0, "A"), nullptr);
+  for (const bool total : {true, false})
+  {
+    INFO(total);
+    const auto &sa = RowOf(one, "SA", total);
+    CHECK(sa.resolution == "MARGINAL");
+    CHECK(sa.convergence == "MOVING: FIRST-ITERATION");
+    CHECK(ParticipationInformation(sa) == kResolutionOneMeshSentence);
+    CHECK(ParticipationSummary(sa, bars) == kParticipationSummaryCheck);
+    const auto &ms = RowOf(one, "MS", total);
+    CHECK(ms.resolution == "NOT-EVALUATED");
+    CHECK_FALSE(ms.resolution_read);
+    CHECK(ParticipationInformation(ms).find(kParticipationV2ResolutionNotEvaluated) !=
+          std::string::npos);
+    CHECK(ParticipationSummary(ms, bars) == kParticipationSummaryDoNotUse);
+  }
+  // Level 2: twice the unknowns, both columns moved 0.5 % (a doubling), walls 2.0 -> 1.5:
+  // SETTLED, RESOLVED-INTERIM, CHECK, no sentence; the history carries level 1's record.
+  const auto two = TableLevel(Rows(2, 2000, 0.01005, 0.009045, 1.5, "A"), &one);
+  const auto &sa2 = RowOf(two, "SA", true);
+  REQUIRE(sa2.history.size() == 1);
+  CHECK(sa2.history[0].iteration == 1);
+  CHECK(sa2.history[0].route_digest == "A");
+  CHECK(sa2.history[0].p_corrected_raw_total == 0.009);
+  CHECK(sa2.resolution == "RESOLVED-INTERIM");
+  CHECK(sa2.convergence == "SETTLED-INTERIM");
+  CHECK(std::abs(sa2.per_doubling - 0.5) < 1e-9);
+  CHECK(ParticipationInformation(sa2).empty());
+  CHECK(ParticipationSummary(sa2, bars) == kParticipationSummaryCheck);
+  CHECK(RowOf(two, "SA", false).resolution == "RESOLVED-INTERIM");
+  CHECK(ParticipationSummary(RowOf(two, "MS", true), bars) ==
+        kParticipationSummaryDoNotUse);
+  // Level 3: another route: OWNERS-CHANGED, its reason in the information cell.
+  const auto three = TableLevel(Rows(3, 4000, 0.01005, 0.009045, 1.0, "B"), &two);
+  const auto &sa3 = RowOf(three, "SA", false);
+  CHECK(sa3.resolution == "MARGINAL");
+  CHECK(sa3.convergence == "MOVING: OWNERS-CHANGED");
+  CHECK(ParticipationInformation(sa3) ==
+        "OWNERS-CHANGED: the identification changed between iterations 2 and 3");
+  // Level 2 with its walls not read: WALLS-NOT-READ, MARGINAL.
+  const auto blind = TableLevel(Rows(2, 2000, 0.01005, 0.009045, std::nan(""), "A"), &one);
+  CHECK(RowOf(blind, "SA", true).convergence == "MOVING: WALLS-NOT-READ");
+  CHECK(RowOf(blind, "SA", true).resolution == "MARGINAL");
+}
+
+TEST_CASE("IdentificationV2 resolution: THE DIGESTS: the served set's is free of the "
+          "records' order and reads one field; the route's reads the owners' rows; the "
+          "metadata names the constants and the tag",
+          "[identificationv2][Serial]")
+{
+  auto Record = [](std::int32_t field, std::int64_t owner, ServedBy by, const char *word)
+  {
+    ServedRecord served;
+    served.record.field.field = field;
+    served.record.owner = owner;
+    served.record.row = owner + 10;
+    served.record.by = by;
+    served.record.word = word;
+    served.run = owner == 3 ? 0 : -1;
+    return served;
+  };
+  ServedSolve a, b;
+  a.records = {Record(0, 1, ServedBy::kStoredModel, ""),
+               Record(0, 3, ServedBy::kSectionOwner, ""),
+               Record(1, 1, ServedBy::kStoredModel, "")};
+  b.records = {a.records[2], a.records[1], a.records[0]};
+  CHECK(ServedSetDigest(a, 0) == ServedSetDigest(b, 0));
+  CHECK(ServedSetDigest(a, 0).size() == 64);
+  CHECK(ServedSetDigest(a, 0) != ServedSetDigest(a, 1));
+  b.records[2].record.by = ServedBy::kSectionNotBuilt;  // owner 1 at field 0 NOT-BUILT
+  CHECK(ServedSetDigest(a, 0) != ServedSetDigest(b, 0));
+  CHECK(ServedSetDigest(a, 1) == ServedSetDigest(b, 1));
+  ServingRoute one, two;
+  one.owner_row = {4, 7};
+  two.owner_row = {4, 7};
+  CHECK(RouteDigest(one) == RouteDigest(two));
+  two.owner_row = {4, 8};
+  CHECK(RouteDigest(one) != RouteDigest(two));
+  const auto json = ResolutionMetadata(RouteDigest(one));
+  CHECK(json.at("Tag") == "INTERIM");
+  CHECK(json.at("RouteDigest") == RouteDigest(one));
+  CHECK(json.at("MaxChangePerDoublingPercent").at("Value") == 1.0);
+  CHECK(json.at("MinUnknownsRatio").at("Value") == 1.2);
+  CHECK(json.at("MaxWallsRatio").at("Value") == 0.95);
+  CHECK(json.at("WallsQuantile").at("Value") == 0.90);
+  CHECK(json.at("MinUnknownsRatio").at("Basis") == "rule");
 }
 
 }  // namespace palace
