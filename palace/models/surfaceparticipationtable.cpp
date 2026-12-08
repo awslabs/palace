@@ -1059,6 +1059,16 @@ SurfaceParticipationTable::SurfaceParticipationTable(std::string path, std::stri
 
 void SurfaceParticipationTable::UseRawTotalColumn()
 {
+  // A later level of the same run holds the column, in its place after p_corrected (lane
+  // idv2-census, K1; ruling CN-R10); a table with rows but not the column stops below.
+  auto &table = file.table;
+  for (std::size_t i = 1; i < table.n_cols(); i++)
+  {
+    if (table[i].name == "p_corrected_raw_total" && table[i - 1].name == "p_corrected")
+    {
+      return;
+    }
+  }
   MFEM_VERIFY(!started && current.empty(),
               "The surface-participation table takes its column over the raw total before "
               "its first row!");
