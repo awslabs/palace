@@ -306,13 +306,18 @@ public:
   }
 
   // Returns lists of all boundary condition true dofs, PEC included, for the auxiliary
-  // H1 space hierarchy. These are all boundaries with terms in the stiffness, damping, mass
-  // or frequency-dependent matrices, used for nullspace corrections: these terms vanish on
-  // the gradients of potentials which are zero on them.
+  // H1 space hierarchy. These are all boundaries with terms in the stiffness, damping or
+  // frequency-dependent matrices, used for nullspace corrections: these terms vanish on the
+  // gradients of potentials which are zero on them. The boundary terms of the mass matrix
+  // are those of GetMassBdrCoefficient.
   const std::vector<mfem::Array<int>> &GetAuxBdrTDofLists() const
   {
     return aux_bdr_tdof_lists;
   }
+
+  // The coefficient of the boundary terms of the mass matrix: the capacitances of lumped
+  // ports and impedance boundaries.
+  MaterialPropertyCoefficient GetMassBdrCoefficient();
 
   // Return material operator for postprocessing.
   const MaterialOperator &GetMaterialOp() const { return mat_op; }

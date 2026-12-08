@@ -1179,6 +1179,9 @@ TEST_CASE_METHOD(test::SharedTempDir,
     upper["LossTan"] = 0.002;
     if (losses == "SLP")
     {
+#if !defined(PALACE_WITH_SLEPC)
+      SKIP("SLP requires the SLEPc eigensolver");
+#endif
       // A finite conductivity on the top wall makes the problem nonlinear.
       boundaries = {{"PEC", {{"Attributes", {1, 2, 3, 4, 5}}}},
                     {"Conductivity", {{{"Attributes", {6}}, {"Conductivity", 5.8e7}}}}};

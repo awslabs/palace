@@ -93,8 +93,8 @@ public:
 
 template <typename VecType>
 DivFreeSolver<VecType>::DivFreeSolver(
-    const MaterialOperator &mat_op, FiniteElementSpace &nd_fespace,
-    FiniteElementSpaceHierarchy &h1_fespaces,
+    const MaterialOperator &mat_op, const MaterialPropertyCoefficient &fb,
+    FiniteElementSpace &nd_fespace, FiniteElementSpaceHierarchy &h1_fespaces,
     const std::vector<mfem::Array<int>> &h1_bdr_tdof_lists, const OperType &mass,
     double tol, int max_it, int print)
   : Mass(&mass)
@@ -133,14 +133,20 @@ DivFreeSolver<VecType>::DivFreeSolver(
     }
   }
 
-  // Create the operator on the potentials for the real part of the permittivity, for the
-  // multigrid preconditioner. The divergence is that of the mass matrix of the problem.
+  // Create the operator on the potentials for the real part of the mass matrix, also for
+  // the multigrid preconditioner: the permittivity, and the boundary capacitances, whose
+  // terms on the gradients are those of the surface gradients. The divergence is that of
+  // the mass matrix of the problem.
   MaterialPropertyCoefficient epsilon_func(mat_op.GetAttributeToMaterial(),
                                            mat_op.GetPermittivityReal());
   {
     constexpr bool skip_zeros = false;
     BilinearForm m(h1_fespaces.GetFinestFESpace());
     m.AddDomainIntegrator<DiffusionIntegrator>(epsilon_func);
+    if (!fb.empty())
+    {
+      m.AddBoundaryIntegrator<DiffusionIntegrator>(fb);
+    }
     // m.AssembleQuadratureData();
     auto m_vec = m.Assemble(h1_fespaces, skip_zeros);
     auto M_mg =
@@ -164,10 +170,11 @@ DivFreeSolver<VecType>::DivFreeSolver(
   // With a loss tangent, the eigenvectors of an eigenvalue problem satisfy Gᵀ M x = 0 with
   // the complex permittivity of its mass matrix: the other terms of the problem vanish on
   // the gradients of the potentials, which are zero on the boundaries where these terms
-  // are (see SpaceOperator::GetAuxBdrTDofLists), except a conductivity, with which the
-  // projection is not used. The projection with respect to the real part would remove an
-  // irrotational part of the eigenvectors where the loss tangent varies. The imaginary part
-  // Gᵀ Mi G is applied with the mass matrix, rather than assembled.
+  // are (see SpaceOperator::GetAuxBdrTDofLists). The projection is not used with the
+  // terms of a conductivity, a London depth, a PML, a Floquet wave vector or a
+  // frequency-dependent permittivity. The projection with respect to the real part would
+  // remove an irrotational part of the eigenvectors where the loss tangent varies. The
+  // imaginary part Gᵀ Mi G is applied with the mass matrix, rather than assembled.
   if constexpr (std::is_same_v<VecType, ComplexVector>)
   {
     if (Mass->Imag())
@@ -204,7 +211,11 @@ DivFreeSolver<VecType>::DivFreeSolver(
   MPI_Comm comm = h1_fespaces.GetFinestFESpace().GetComm();
   if (A)
   {
-    solver = std::make_unique<GmresSolver<OperType>>(comm, print);
+    // The Krylov basis stays allocated with the solver: a restart bounds it.
+    auto gmres = std::make_unique<GmresSolver<OperType>>(comm, print);
+    gmres->SetOrthogonalization(Orthogonalization::DEFAULT);
+    gmres->SetRestartDim(50);
+    solver = std::move(gmres);
   }
   else
   {

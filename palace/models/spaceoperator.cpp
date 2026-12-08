@@ -563,14 +563,11 @@ void SpaceOperator::CheckBoundaryProperties()
       mesh::AttrToMarker(bdr_attr_max, surf_sigma_op.GetAttrList());
   const auto surf_z_Rs_marker = mesh::AttrToMarker(bdr_attr_max, surf_z_op.GetRsAttrList());
   const auto surf_z_Ls_marker = mesh::AttrToMarker(bdr_attr_max, surf_z_op.GetLsAttrList());
-  const auto surf_z_Cs_marker = mesh::AttrToMarker(bdr_attr_max, surf_z_op.GetCsAttrList());
   const auto surf_rz_marker = mesh::AttrToMarker(bdr_attr_max, surf_rz_op.GetAttrList());
   const auto lumped_port_Rs_marker =
       mesh::AttrToMarker(bdr_attr_max, lumped_port_op.GetRsAttrList());
   const auto lumped_port_Ls_marker =
       mesh::AttrToMarker(bdr_attr_max, lumped_port_op.GetLsAttrList());
-  const auto lumped_port_Cs_marker =
-      mesh::AttrToMarker(bdr_attr_max, lumped_port_op.GetCsAttrList());
   const auto wave_port_marker =
       mesh::AttrToMarker(bdr_attr_max, wave_port_op.GetAttrList());
   const auto floquet_port_marker =
@@ -578,13 +575,10 @@ void SpaceOperator::CheckBoundaryProperties()
   mfem::Array<int> aux_bdr_marker(dbc_marker.Size());
   for (int i = 0; i < dbc_marker.Size(); i++)
   {
-    // The capacitance of a boundary is a term of the mass matrix which the divergence-free
-    // projection, with the permittivity, does not have.
-    aux_bdr_marker[i] =
-        (dbc_marker[i] || farfield_marker[i] || surf_sigma_marker[i] ||
-         surf_z_Rs_marker[i] || surf_rz_marker[i] || surf_z_Ls_marker[i] ||
-         surf_z_Cs_marker[i] || lumped_port_Rs_marker[i] || lumped_port_Ls_marker[i] ||
-         lumped_port_Cs_marker[i] || wave_port_marker[i] || floquet_port_marker[i]);
+    aux_bdr_marker[i] = (dbc_marker[i] || farfield_marker[i] || surf_sigma_marker[i] ||
+                         surf_z_Rs_marker[i] || surf_rz_marker[i] || surf_z_Ls_marker[i] ||
+                         lumped_port_Rs_marker[i] || lumped_port_Ls_marker[i] ||
+                         wave_port_marker[i] || floquet_port_marker[i]);
     if (aux_bdr_marker[i])
     {
       aux_bdr_attr.Append(i + 1);
@@ -2805,6 +2799,13 @@ void SpaceOperator::AddRealMassBdrCoefficients(double coeff,
   // Robin BC contributions due to surface impedance and lumped ports (capacitance).
   surface_terms.AddMassBdrCoefficients(coeff, fb);
   lumped_port_op.AddMassBdrCoefficients(coeff, fb);
+}
+
+MaterialPropertyCoefficient SpaceOperator::GetMassBdrCoefficient()
+{
+  MaterialPropertyCoefficient fb(mat_op.MaxCeedBdrAttribute());
+  AddRealMassBdrCoefficients(1.0, fb);
+  return fb;
 }
 
 void SpaceOperator::AddImagMassCoefficients(double coeff, MaterialPropertyCoefficient &f)

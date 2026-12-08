@@ -24,13 +24,18 @@ namespace palace
 class FiniteElementSpaceHierarchy;
 class FiniteElementSpace;
 class MaterialOperator;
+class MaterialPropertyCoefficient;
 
 //
 // This solver implements a projection onto a divergence-free space satisfying Gᵀ M x = 0,
 // where G represents the discrete gradient matrix with columns spanning the nullspace of
 // the curl-curl operator, and M the mass matrix of the problem, with the imaginary part of
 // a loss tangent for complex vectors, for the potentials which are not zero on the given
-// boundary true dofs.
+// boundary true dofs. The divergence Gᵀ M x and the imaginary part of Gᵀ M G are applied
+// with M, and the real part of Gᵀ M G is assembled from the permittivity of the material
+// operator and the boundary coefficient fb: the result is a projection only if these are
+// the real part of M on these potentials, as for SpaceOperator::GetMassMatrix and
+// SpaceOperator::GetMassBdrCoefficient.
 //
 template <typename VecType>
 class DivFreeSolver
@@ -62,8 +67,8 @@ private:
   mutable VecType psi, rhs, My;
 
 public:
-  DivFreeSolver(const MaterialOperator &mat_op, FiniteElementSpace &nd_fespace,
-                FiniteElementSpaceHierarchy &h1_fespaces,
+  DivFreeSolver(const MaterialOperator &mat_op, const MaterialPropertyCoefficient &fb,
+                FiniteElementSpace &nd_fespace, FiniteElementSpaceHierarchy &h1_fespaces,
                 const std::vector<mfem::Array<int>> &h1_bdr_tdof_lists,
                 const OperType &mass, double tol, int max_it, int print);
 

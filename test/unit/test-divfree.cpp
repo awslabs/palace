@@ -25,8 +25,8 @@ TEST_CASE("Divergence-free projection with a complex permittivity",
   // elsewhere. The eigenvectors satisfy Gᵀ M x = 0 with the mass matrix M of the eigenvalue
   // problem, whose permittivity is complex, ε (1 - i tan δ), and which has the capacitance
   // of the wall. The projection makes a vector divergence-free with respect to it, for the
-  // potentials which are not zero on a boundary condition, and only changes it by a
-  // gradient.
+  // potentials which are not zero on a boundary condition (those of the capacitive wall
+  // included), and only changes it by a gradient.
   MPI_Comm comm = Mpi::World();
   auto serial_mesh = mfem::Mesh::MakeCartesian3D(2, 2, 2, mfem::Element::HEXAHEDRON);
   for (int e = 0; e < serial_mesh.GetNE(); e++)
@@ -67,9 +67,9 @@ TEST_CASE("Divergence-free projection with a complex permittivity",
   auto M = space_op.GetMassMatrix<ComplexOperator>(Operator::DIAG_ZERO);
   REQUIRE(M);
   REQUIRE(M->Imag());
-  DivFreeSolver<ComplexVector> divfree(space_op.GetMaterialOp(), space_op.GetNDSpace(),
-                                       space_op.GetH1Spaces(),
-                                       space_op.GetAuxBdrTDofLists(), *M, 1.0e-14, 1000, 0);
+  DivFreeSolver<ComplexVector> divfree(
+      space_op.GetMaterialOp(), space_op.GetMassBdrCoefficient(), space_op.GetNDSpace(),
+      space_op.GetH1Spaces(), space_op.GetAuxBdrTDofLists(), *M, 1.0e-14, 1000, 0);
 
   const int size = space_op.GetNDSpace().GetTrueVSize();
   ComplexVector x(size), y(size), My(size);
