@@ -1104,6 +1104,40 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     (a line; a stop above its bar); the box's coverage is its own raw share. The per-owner
     file gains one column a boxed entry (each record's thin energy inside the box).
     Unboxed runs and switch-off outputs unchanged.
+  - IDENTIFICATION v2, THE DEVICE CELLS' RULES KEPT ACROSS PARTS (lane idv2-wire, ruling
+    WR-R41): when the device cells of an electrostatic part differ from those of the part
+    whose rules are held, on the same space, each element whose near segments (bit for
+    bit, in their order) and owned slots (up to an order-kept relabelling) are the held
+    rules' keeps its rules and the others are built: the rules and every value bit for bit
+    those of a fresh build; the rules' stage line counts the elements kept; the rules are
+    freed after the last part. Switch-off outputs unchanged.
+  - IDENTIFICATION v2, THE STORE READ OVER THE RANKS (lane idv2-wire, ruling WR-R41): a
+    full electrostatic run with a Version-4 library reads its entries' files over the
+    ranks (each rank a block of the index's served builds: entry.json's bytes and whether
+    entry.npz exists) and the root reads the library from those bytes, with every check as
+    before; a block a rank could not read is read by the root. Its stage line gives the
+    files' seconds and the blocks received. Every value and output bit for bit as before;
+    switch-off outputs unchanged.
+  - IDENTIFICATION v2, THE 3D LOOKUP'S CONTACTS OVER THE RANKS AND THE MEMORY BY STAGE (lane
+    idv2-wire, ruling WR-R41): the candidates' SHEET contacts of the 3D entries the lookup
+    offers are read over the ranks (each rank a block, parsed from the entry.json bytes the
+    store read holds) and taken by the root's lookup once each; a build a rank could not
+    read is read by the root. The 3D lookup's stage line splits its seconds (the contacts
+    read over the ranks, the owners' Find3D, the contacts read on the root with their
+    archives' bytes, the WEDGE nodes); every serving stage line and the 3D lookup's give
+    the memory over the ranks (current and high water: the largest rank and the sum).
+    Every value and output bit for bit as before; switch-off outputs unchanged.
+  - IDENTIFICATION v2, A POINT READ ON THE METAL IS A POINT THE MAP READ (lane idv2-wire,
+    ruling WR-R50; VALUE-CHANGING on the new route): the lookup's group map records, per
+    3D candidate, the SHEET contact rows it did not read (off the device's metal, or nearer
+    its edge than the matching tolerance and the overetch depth) and the hand-over carries
+    them; the serving's group potentials (the gauge and the spread check, P7-R7) and the
+    contact pieces read none of them. Such rows read the gap field near the metal's edge,
+    which grows as a finer mesh or a higher order resolves it, so a served owner could turn
+    CONDUCTORS from one adaptive level to the next; they no longer bias the group's mean.
+    The rows not read are counted in palace.json (ContactUnreadRows3D and
+    ContactUnreadPlacements3D beside the contact counts) and listed per candidate in the
+    hand-over's dump. No bar changes. Switch-off outputs unchanged.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the

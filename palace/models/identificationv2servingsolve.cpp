@@ -346,7 +346,12 @@ ServedSolve ServeSolvedRun(mfem::ParMesh &mesh, const ServingRoute &route,
     Mpi::GlobalAnd(1, &same, comm);
     if (!same)
     {
-      rules = DeviceCellRules(fespace, at, f);
+      // Other cells on the held rules' space: an element whose near segments and owned
+      // slots are the held rules' keeps its rules (WR-R41 (2)); else a fresh build.
+      const bool held =
+          rules.has_value() && &fespace == parts[rules_part].potential->ParFESpace();
+      rules = held ? DeviceCellRules(fespace, at, f, std::move(*rules), first)
+                   : DeviceCellRules(fespace, at, f);
       rules_part = f, builds++;
     }
     DeviceCellEnergies(*rules, fespace, cutcell::PotentialDensity(*parts[f].potential),
@@ -359,6 +364,7 @@ ServedSolve ServeSolvedRun(mfem::ParMesh &mesh, const ServingRoute &route,
   PrintServingStage(
       comm, fmt::format("the device cells: {} fields on {} rules", parts.size(), builds),
       cells_started);
+  rules.reset(), first = DeviceCells{};  // the rules' memory freed before E_cons
   // E_cons and MA's numbers on the root (each served build's entry read once, JSON only).
   try
   {

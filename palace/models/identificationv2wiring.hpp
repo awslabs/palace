@@ -12,6 +12,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 #include <nlohmann/json.hpp>
 #include "models/identificationv2handover.hpp"
@@ -259,6 +260,36 @@ struct WiredLookup
 WiredLookup WireLookup(MPI_Comm comm, const ResponseCorrection &request,
                        const Version4Run &v4, const WiringRoot *root,
                        const std::filesystem::path &dir);
+
+// THE STORE READ'S FILES OVER THE RANKS (lane idv2-wire, ruling WR-R41 (3); WireLookup's
+// first step): the root's build names (`root`, read on the root alone) on every rank; rank
+// r reads block r of them (ReadEntryFiles) and sends it to the root, which keeps them by
+// name; a block a rank could not read is left out (ReadLibrary then reads its files on the
+// root). Collective: the root's map (empty elsewhere); `blocks` the blocks the root kept.
+std::map<std::string, EntryFiles> SpreadEntryFiles(MPI_Comm comm,
+                                                   const std::filesystem::path &store,
+                                                   const std::vector<std::string> &root,
+                                                   int &blocks);
+
+// THE CANDIDATES' SHEET CONTACTS OVER THE RANKS (ruling WR-R41 (3); WireLookup's 3D
+// lookup): the root's builds (`root`: each one's name and entry.json's bytes, on the root
+// alone) sent in blocks in their order, one a rank; rank r reads each one's contacts as
+// ReadSheetContacts reads an unrefused build (its entry the parse of those bytes) and sends
+// them to the root; a build whose read threw is left out (the lookup's ContactsFunction
+// then reads it on the root: the same answer or exception). Collective: the root's map by
+// name (empty elsewhere); `blocks` the blocks the root kept.
+std::map<std::string, SheetContacts>
+SpreadSheetContacts(MPI_Comm comm, const std::filesystem::path &store,
+                    const std::vector<std::pair<std::string, std::string>> &root,
+                    int &blocks);
+
+// THE BUILDS OFFERED TO THE CONTACTS' SPREAD (ruling WR-R41 (3)): the 3D entries `lookup`
+// offers (Entries3D) whose builds are not refused and whose entry.json bytes `files` holds,
+// each with those bytes, in the library's order. A refused build is never offered: its
+// contacts are its refusal, which the root's own read gives.
+std::vector<std::pair<std::string, std::string>>
+OfferedContactBuilds(const Library &library, const LibraryLookup &lookup,
+                     const std::map<std::string, EntryFiles> &files);
 
 // The root's owner rows on every rank, their count first (collective; bit for bit).
 std::vector<std::int64_t> BroadcastOwnerRows(MPI_Comm comm, std::vector<std::int64_t> rows);

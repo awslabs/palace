@@ -151,6 +151,10 @@ struct Library
   std::int64_t raised = 0;
 };
 Library ReadLibrary(const std::filesystem::path &store, const StoreReadOptions &options);
+// The same with the json-only read's files already read (ruling WR-R41 (3); by build name:
+// SpreadEntryFiles): a build among them reads no file of its own, the others are read.
+Library ReadLibrary(const std::filesystem::path &store, const StoreReadOptions &options,
+                    const std::map<std::string, EntryFiles> &files);
 
 // The inner form's readers (above): a 3D entry.json's representative problem, and a
 // section's SMP as keys/pairs.py section_from_smp reads it (no image row: no SMP holds one,
