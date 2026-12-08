@@ -3,7 +3,7 @@
 
 # Template to build a fully configured Palace with Spack.
 # 
-# - Compiler: GCC 16.2, built by Spack
+# - Compiler: GCC 16, built by Spack
 # - Math library: OpenBlas
 # - MPI Implementation: OpenMPI (with AWS EFA)
 
@@ -67,7 +67,7 @@ spack:
   - palace_base:
     - >-
       palace@develop+libxsmm+superlu-dist+mumps+sundials+strumpack+slepc+arpack+int64~parmetis
-      %%gcc@16.2 ^openblas ^openmpi schedulers=none fabrics=ofi
+      %%gcc@16 ^openblas ^openmpi schedulers=none fabrics=ofi
   - cuda_constraints:
     # Palace and its CUDA-capable dependencies receive the same multi-valued
     # architecture constraint. This is the single source of truth for the CUDA
@@ -96,7 +96,7 @@ spack:
     specs:
       # If you change this, you might need to change PalaceDockerfile so
       # that we remove the compiler from the container
-      - gcc@16.2
+      - gcc@16
     override:
       concretizer:
         # Do not force the target to be specific, let it generic, so that
