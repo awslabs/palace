@@ -768,11 +768,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     after the solve) and prints its table, coverage line and ledgers; an eigenmode or
     driven run with adaptive rounds keeps its named stop. The settled test of the new route
     (`palace/models/identificationv2resolution.{hpp,cpp}`: the working definition D1w on
-    both columns, the route and served-set digests, the walls guard, its constants named
+    both columns, the served set's held record, the walls guard, its constants named
     once with their bases, all interim) now gives the words of every row of the new route at
     every level (`JoinParticipationLevel`): `RESOLVED-INTERIM` (summary `CHECK`) when both
     columns moved by less than 1 percent per doubling of the unknowns since the latest level
-    with at least 1.2 times fewer unknowns under the same route and served set, with the
+    with at least 1.2 times fewer unknowns holding the same served set, with the
     walls refined; else `MARGINAL` (`CHECK`) with its reason; a run on one mesh reads
     `MARGINAL` with 'resolution not evaluated: one mesh; run adaptive rounds'; a boxed
     entry or a box value stays `NOT-EVALUATED` (`DO-NOT-USE`). THE WALLS CENSUS (ruling
@@ -781,7 +781,13 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     knots; h the largest longest edge of the leaves holding a point, the lower median a
     piece, over R; a stage line gives its seconds); a row's m90_wall is the served-energy
     weighted 90 % quantile of its source's records of its Type, `NaN` (`WALLS-NOT-READ`)
-    where a record with energy has none. `palace.json` gains
+    where a record with energy has none. THE SERVED SET'S HELD RECORD (rulings CN-R19,
+    CN-R20): a level's served set is its owner records (id, row, tier, cause, word) and per
+    stretch the union of its served runs' intervals (no run partition, run index or model
+    answer), held in the table's history (one a level and field part, released once older
+    than the row's anchor); two levels hold the same set when every interval end agrees
+    within 1e-6 R; an `OWNERS-CHANGED` row names the section length that entered and left;
+    the route's digest is `palace.json`'s record only, no condition. `palace.json` gains
     `SurfaceResponse.V2Serving.Resolution` (the constants, their bases, the tag, the route
     digest). Switch-off outputs unchanged.
   - IDENTIFICATION v2, PACKAGE P7, THE WIRING (lane idv2-wire, in progress; rulings WR-R1,

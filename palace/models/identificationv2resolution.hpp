@@ -162,9 +162,6 @@ std::string RouteDigest(const ServingRoute &route);
 std::shared_ptr<const ServedSetRecord> ServedSetRecordOf(const ServingRoute &route,
                                                          const ServedSolve &solve,
                                                          std::int32_t field, MPI_Comm comm);
-// THE SERVED-SET DIGEST of field `field` (addendum B1): sha256 hex over the sorted (owner,
-// OwnerList row, station run, cause, word) of every served record of that field.
-std::string ServedSetDigest(const ServedSolve &solve, std::int32_t field);
 // palace.json SurfaceResponse.V2Serving.Resolution of a level (addendum B7): the test's
 // constants, each with its basis, the tag INTERIM and the level's route digest (the level's
 // iteration and unknowns are its own file's: iteration<k>/, Problem.DegreesOfFreedom).

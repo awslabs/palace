@@ -160,16 +160,26 @@ void ReadRowResolution(SurfaceParticipationRow &row, bool first_level)
   std::vector<ResolutionLevel> history;
   for (const auto &e : row.history)
   {
-    history.push_back(
-        {e.iteration, e.unknowns, {e.p, e.p_corrected_raw_total}, e.m90, e.served_digest});
+    history.push_back({e.iteration,
+                       e.unknowns,
+                       {e.p, e.p_corrected_raw_total},
+                       e.m90,
+                       e.served_digest,
+                       e.served_set});
   }
   const ResolutionReading reading =
       ReadResolution({row.iteration,
                       static_cast<double>(row.unknowns),
                       {row.p_corrected, row.p_corrected_raw_total},
                       row.m90,
-                      row.served_digest},
+                      row.served_digest,
+                      row.served_set},
                      history, row.problem, first_level);
+  // The anchor only moves forward: a record older than it is never read again (CN-R20).
+  for (int j = 0; j < reading.anchor; j++)
+  {
+    row.history[j].served_set.reset();
+  }
   row.per_doubling = reading.PrintedPerDoubling();
   row.convergence = reading.convergence;
   if (target)
@@ -185,26 +195,6 @@ std::string RouteDigest(const ServingRoute &route)
   std::string bytes = PackHandOver(route.handover);
   bytes.append(reinterpret_cast<const char *>(route.owner_row.data()),
                route.owner_row.size() * sizeof(std::int64_t));
-  return StationSha256Hex(bytes);
-}
-
-std::string ServedSetDigest(const ServedSolve &solve, std::int32_t field)
-{
-  std::vector<std::tuple<std::int64_t, std::int64_t, std::int64_t, int, std::string>> set;
-  for (const auto &served : solve.records)
-  {
-    const OwnerRecord &r = served.record;
-    if (r.field.field == field)
-    {
-      set.emplace_back(r.owner, r.row, served.run, static_cast<int>(r.by), r.word);
-    }
-  }
-  std::sort(set.begin(), set.end());
-  std::string bytes;
-  for (const auto &[owner, row, run, by, word] : set)
-  {
-    bytes += fmt::format("{:d} {:d} {:d} {:d} {}\n", owner, row, run, by, word);
-  }
   return StationSha256Hex(bytes);
 }
 

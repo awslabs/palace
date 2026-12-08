@@ -472,10 +472,11 @@ TEST_CASE("IdentificationV2 resolution: THROUGH THE TABLE (JoinParticipationLeve
   CHECK(RowOf(blind, "SA", true).resolution == "MARGINAL");
 }
 
-TEST_CASE("IdentificationV2 resolution: THE DIGESTS: the served set's is free of the "
-          "records' order and reads one field; the route's reads the owners' rows; the "
-          "metadata names the constants and the tag",
-          "[identificationv2][Serial]")
+TEST_CASE(
+    "IdentificationV2 resolution: THE DIGESTS: the served set's is free of the "
+    "records' order and reads one field; the route's reads the owners' rows (palace.json's "
+    "record only); the metadata names the constants and the tag",
+    "[identificationv2][Serial]")
 {
   auto Record = [](std::int32_t field, std::int64_t owner, ServedBy by, const char *word)
   {
@@ -493,12 +494,18 @@ TEST_CASE("IdentificationV2 resolution: THE DIGESTS: the served set's is free of
                Record(0, 3, ServedBy::kSectionOwner, ""),
                Record(1, 1, ServedBy::kStoredModel, "")};
   b.records = {a.records[2], a.records[1], a.records[0]};
-  CHECK(ServedSetDigest(a, 0) == ServedSetDigest(b, 0));
-  CHECK(ServedSetDigest(a, 0).size() == 64);
-  CHECK(ServedSetDigest(a, 0) != ServedSetDigest(a, 1));
+  ServingRoute route;  // run 0 of owner 3's record; no handed owner (tier 0)
+  route.root = std::make_unique<WiringRoot>();
+  route.root->R = 1.0, route.root->to_um = 1.0;
+  route.handover.runs.emplace_back();
+  const auto Digest = [&](const ServedSolve &solve, std::int32_t field)
+  { return ServedSetRecordOf(route, solve, field, MPI_COMM_SELF)->digest; };
+  CHECK(Digest(a, 0) == Digest(b, 0));
+  CHECK(Digest(a, 0).size() == 64);
+  CHECK(Digest(a, 0) != Digest(a, 1));
   b.records[2].record.by = ServedBy::kSectionNotBuilt;  // owner 1 at field 0 NOT-BUILT
-  CHECK(ServedSetDigest(a, 0) != ServedSetDigest(b, 0));
-  CHECK(ServedSetDigest(a, 1) == ServedSetDigest(b, 1));
+  CHECK(Digest(a, 0) != Digest(b, 0));
+  CHECK(Digest(a, 1) == Digest(b, 1));
   ServingRoute one, two;
   one.owner_row = {4, 7};
   two.owner_row = {4, 7};
@@ -603,6 +610,60 @@ TEST_CASE("IdentificationV2 resolution: THE SERVED SET'S HELD RECORD (ruling CN-
   CHECK(reading.information.find("between iterations 1 and 2 (owner records the same; "
                                  "section length entered 2e-05 um") != std::string::npos);
   CHECK(reading.information.find("left 0 um (0 %) of 13 um served)") != std::string::npos);
+}
+
+TEST_CASE(
+    "IdentificationV2 resolution: THE HELD RECORDS OLDER THAN THE ANCHOR ARE RELEASED "
+    "(ruling CN-R20): after level 5 (its anchor level 4) the records of levels 1 to 3 "
+    "are gone from its rows and the rows read as with every record held",
+    "[identificationv2][Serial]")
+{
+  const std::vector<long long> n = {1000, 1100, 1300, 2000, 4000};
+  const auto P = [](int k, double p) { return p * (1.0 + 1e-4 * k); };
+  std::vector<std::shared_ptr<const ServedSetRecord>> records;
+  std::vector<std::vector<SurfaceParticipationRow>> levels;
+  for (int k = 1; k <= 5; k++)
+  {
+    const auto route = RouteOf({{1, 0.0, 10.0}, {2, 5.0, 8.0}});
+    records.push_back(ServedSetRecordOf(route, SolveOf(route, ServedBy::kStoredModel, ""),
+                                        0, MPI_COMM_SELF));
+    auto row = V2LevelRow(1, "SA", k, n[k - 1], P(k, 0.01), P(k, 0.009), 4.5 - 0.5 * k,
+                          records.back()->digest.c_str());
+    row.served_set = records.back();
+    auto next = TableLevel({row}, levels.empty() ? nullptr : &levels.back());
+    levels.push_back(std::move(next));
+  }
+  for (const bool total : {false, true})
+  {
+    INFO(total);
+    const auto &sa5 = RowOf(levels.back(), "SA", total);
+    REQUIRE(sa5.history.size() == 4);
+    for (int j = 0; j < 3; j++)
+    {
+      CHECK_FALSE(sa5.history[j].served_set);
+      CHECK(sa5.history[j].served_digest == records[j]->digest);  // the digest stays
+    }
+    CHECK(sa5.history[3].served_set == records[3]);
+  }
+  std::vector<ResolutionLevel> held;
+  for (int k = 1; k <= 4; k++)
+  {
+    held.push_back({k,
+                    double(n[k - 1]),
+                    {P(k, 0.01), P(k, 0.009)},
+                    4.5 - 0.5 * k,
+                    records[k - 1]->digest,
+                    records[k - 1]});
+  }
+  const auto reading = ReadResolution(
+      {5, 4000.0, {P(5, 0.01), P(5, 0.009)}, 2.0, records[4]->digest, records[4]}, held,
+      "Electrostatic", false);
+  CHECK(reading.anchor == 3);
+  const auto &sa5 = RowOf(levels.back(), "SA", false);
+  CHECK(sa5.convergence == reading.convergence);
+  CHECK(sa5.resolution == reading.resolution);
+  CHECK(sa5.resolution_information == reading.information);
+  CHECK(sa5.per_doubling == reading.PrintedPerDoubling());
 }
 
 }  // namespace palace
