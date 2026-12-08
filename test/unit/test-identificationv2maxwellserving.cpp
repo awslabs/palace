@@ -410,12 +410,12 @@ TEST_CASE("IdentificationV2 Maxwell serving A MAXWELL RUN THROUGH THE SERVING'S 
   // (1e-12), field 0's imaginary part 0, the same cause and word at both fields (the
   // reading's ratio is field-free); the placements walked with their visits recorded (no
   // DRIVE: set by the function); the section home's run read through the parts and the
-  // integrand (else the section pass refuses the call; its own A_max is 0 in this fixture:
-  // the sections' known answers are MXS-1 to MXS-3); the scale per field >= the 3D pass's
-  // A_max > 0; field 1's scale, sections' A_max and A_max sqrt(5) x field 0's. This V does
-  // not hold a conductor at one potential: the reading leaves no owner or run served (a
-  // word on each; the energies of a served owner against the electrostatic route: MXT-3
-  // above, and the full runs of MX5).
+  // integrand (else the section pass refuses the call; the sections' known answers are
+  // MXS-1 to MXS-3 and MXS-9); the scale per field >= the 3D pass's A_max > 0; field 1's
+  // scale, sections' A_max and A_max sqrt(5) x field 0's. This V does not hold a conductor
+  // at one potential: the reading leaves no 3D owner served (a word on each; the section
+  // home's run is served, its own group read at its foot, WM-R33; the energies of a served
+  // owner against the electrostatic route: MXT-3 above, and the full runs of MX5).
   MPI_Comm comm = MPI_COMM_WORLD;
   const bool root = Mpi::Root(comm);
   HeldEntries all;
@@ -508,7 +508,11 @@ TEST_CASE("IdentificationV2 Maxwell serving A MAXWELL RUN THROUGH THE SERVING'S 
     CHECK((a0->record.by == b0->record.by && a0->record.word == b0->record.word));
     CHECK((a1->record.word == a0->record.word && b1->record.word == b0->record.word));
     CHECK(a0->record.by != ServedBy::kSectionDrive);
-    CHECK((!RecordServed(a0->record) && !a0->record.word.empty()));
+    // The 3D owners refused by a word; the section home's run served (WM-R33): its own
+    // group's interval [0, 5] stops short of the wall and is read at its foot.
+    const bool home = owner < 0;
+    CHECK((home ? (RecordServed(a0->record) && a0->record.word.empty())
+                : (!RecordServed(a0->record) && !a0->record.word.empty())));
   }
 }
 
@@ -655,8 +659,8 @@ TEST_CASE_METHOD(palace::test::PerRankTempDir,
   // on every rank, MaxwellRunChecksOnRoot, WriteMaxwellRunChecks: THE FILE IS BYTE-EQUAL
   // (each row formed on the rank that decides its run, gathered, sorted); one row a field,
   // the run's key from the hand-over, its entry by the index row's key and family, the same
-  // cause at both fields and not served (MX4b: this V holds no conductor at one potential;
-  // the sections' own scale is 0: the reading NaN), the thin energies its whole-field
+  // cause at both fields, served (WM-R33: its own group's interval stops short of the wall
+  // and is read at its foot), the thin energies its whole-field
   // record's (the numbers of a read run over the ranks: MXS-6); the
   // member = the stored SMP itself: every piece on one member group, no tie (the split
   // station of another stretch not read). A plan without the run: a defect, on every rank.
@@ -695,7 +699,7 @@ TEST_CASE_METHOD(palace::test::PerRankTempDir,
     CHECK((x.field == f && x.run == 0 && x.claim == 0 && x.stretch == 7));
     CHECK((x.s_lo == 0.0 && x.s_hi == 20.0));
     CHECK((x.list == "SECTION" && x.key == world.row.key && x.build == world.row.name));
-    CHECK((x.cause != "-" && x.cause == rows[0].cause));
+    CHECK((x.cause == "-" && x.cause == rows[0].cause));  // served at its foot (WM-R33)
     CHECK(((std::isnan(x.reading) && std::isnan(rows[0].reading)) ||
            std::abs(x.reading - rows[0].reading) <= 1.0e-12 * rows[0].reading));
     CHECK(x.groups.find("none") == std::string::npos);

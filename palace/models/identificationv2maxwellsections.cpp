@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <numeric>
 #include <stdexcept>
 #include <string>
 #include <mfem.hpp>
@@ -41,16 +42,20 @@ double PieceIntegral(const PieceValues &p, double a, double b)
 SectionWallPotentials MaxwellWallPotentials(std::span<const WallSubSegment> subs,
                                             std::span<const double> lengths,
                                             std::span<const int> group,
-                                            std::vector<std::vector<PieceValues>> &wall)
+                                            std::vector<std::vector<PieceValues>> &wall,
+                                            std::span<const WallPoint> points)
 {
   const std::size_t U = subs.size(), n = group.size();
-  if (lengths.size() != U || wall.size() != U)
+  if (lengths.size() != U || wall.size() != U ||
+      std::any_of(points.begin(), points.end(),
+                  [U](const WallPoint &x) { return x.sub >= U; }))
   {
     throw std::invalid_argument("MaxwellWallPotentials: one length and one piece list a "
-                                "sub-segment");
+                                "sub-segment, and points on them");
   }
   SectionWallPotentials out;
   out.knot.assign(n, std::numeric_limits<double>::quiet_NaN());
+  out.point.assign(points.size(), std::numeric_limits<double>::quiet_NaN());
   std::size_t start = U;
   for (std::size_t u = 0; u < U && start == U; u++)
   {
@@ -81,31 +86,35 @@ SectionWallPotentials MaxwellWallPotentials(std::span<const WallSubSegment> subs
   out.misclosure = phi;
   const auto spread = [&](std::size_t u, double t)
   { return out.misclosure * (arc[u] + t * lengths[u]) / L; };
-  // The contact knots (a sub-segment's last knot is the next one's first): phi from the
-  // piece holding the knot, else the value after the pieces before it (a gap adds nothing).
+  // The contact knots (a sub-segment's last knot is the next one's first) and the points:
+  // phi from the piece holding it, else the value after the pieces before it (a gap adds
+  // nothing).
+  const auto phi_at = [&](std::size_t u, double t)
+  {
+    double v = at_start[u];
+    for (std::size_t q = 0; q < wall[u].size() && t >= wall[u][q].t0; q++)
+    {
+      const auto &p = wall[u][q];
+      v = before[u][q] - PieceIntegral(p, p.t0, std::min(t, p.t1));
+      if (t <= p.t1)
+      {
+        break;
+      }
+    }
+    return v - spread(u, t);
+  };
   for (std::size_t u = 0; u < U; u++)
   {
     const auto &sub = subs[u];
     for (std::size_t l = 0; l < sub.segments; l++)
     {
       const std::size_t i = (sub.first + l) % n;
-      if (group[i] < 0)
-      {
-        continue;
-      }
-      const double t = sub.t[l];
-      double v = at_start[u];
-      for (std::size_t q = 0; q < wall[u].size() && t >= wall[u][q].t0; q++)
-      {
-        const auto &p = wall[u][q];
-        v = before[u][q] - PieceIntegral(p, p.t0, std::min(t, p.t1));
-        if (t <= p.t1)
-        {
-          break;
-        }
-      }
-      out.knot[i] = v - spread(u, t);
+      out.knot[i] = (group[i] < 0) ? out.knot[i] : phi_at(u, sub.t[l]);
     }
+  }
+  for (std::size_t e = 0; e < points.size(); e++)
+  {
+    out.point[e] = phi_at(points[e].sub, points[e].t);
   }
   // The pieces' values made phi at their parameters.
   for (std::size_t u = 0; u < U; u++)
@@ -125,25 +134,94 @@ SectionWallPotentials MaxwellWallPotentials(std::span<const WallSubSegment> subs
   return out;
 }
 
+std::vector<SectionFoot> SectionFeet(const SectionProblem &p,
+                                     std::span<const std::vector<int>> smp_groups,
+                                     std::span<const ContactRun> runs,
+                                     std::span<const double> xy, std::span<const int> group,
+                                     double t_um)
+{
+  std::vector<SectionFoot> feet;
+  const auto subs = WallSubSegments(xy, group);
+  for (std::size_t k = 0; k < smp_groups.size(); k++)
+  {
+    const auto &ids = smp_groups[k];
+    double widest = 0.0;  // the point's guarantee: an interval wider than 2 t
+    for (int j = 0; j < 2; j++)
+    {
+      for (std::size_t i = 0; (j == 0 || p.facing) && i < p.x0[j].size(); i++)
+      {
+        const bool of = std::find(ids.begin(), ids.end(), p.group[j].at(i)) != ids.end();
+        widest = of ? std::max(widest, p.x1[j][i] - p.x0[j][i]) : widest;
+      }
+    }
+    const auto point = SectionGroupFramePoints(p, smp_groups.subspan(k, 1), t_um);
+    if (std::any_of(runs.begin(), runs.end(), [k](const ContactRun &r)
+                    { return r.readable && r.group == static_cast<int>(k); }) ||
+        !(widest > 2.0 * t_um) || !point)
+    {
+      continue;
+    }
+    SectionFoot foot;
+    foot.group = static_cast<int>(k), foot.point = point->front();
+    const double y = foot.point[1], g = p.facing ? p.g : 1.0;  // toward the other sheet
+    foot.side = (y == 0.0) ? (g > 0.0 ? 1.0 : -1.0) : (g > 0.0 ? -1.0 : 1.0);
+    for (const double x : {p.a, -p.a})  // the first sub-segment holding (x, y)
+    {
+      for (std::size_t u = 0; u < subs.size(); u++)
+      {
+        const std::size_t i0 = subs[u].first,
+                          i1 = (subs[u].first + subs[u].segments) % group.size();
+        const double dx = xy[2 * i1] - xy[2 * i0], dy = xy[2 * i1 + 1] - xy[2 * i0 + 1],
+                     L = std::hypot(dx, dy), rx = x - xy[2 * i0], ry = y - xy[2 * i0 + 1];
+        const double t = (rx * dx + ry * dy) / (L * L), e = kSectionFootOnWallUm / L;
+        if (std::abs(rx * dy - ry * dx) / L <= kSectionFootOnWallUm && t >= -e &&
+            t <= 1.0 + e)
+        {
+          foot.starts.push_back({x, y}), foot.at.push_back({u, std::clamp(t, 0.0, 1.0)});
+          break;
+        }
+      }
+    }
+    if (!foot.starts.empty())
+    {
+      feet.push_back(std::move(foot));
+    }
+  }
+  return feet;
+}
+
 namespace
 {
 
 // One station's read of one part (the integrand's station member): the group potentials
 // (WM-R12 (2): its readable contact runs), the departures and spreads into `groups` and
-// `rd`; CONDUCTORS where it cannot be served.
+// `rd`; CONDUCTORS where it cannot be served. `feet` the build's (SectionFeet) and `paths`
+// this part's values of their paths (WM-R33).
 void ReadStationPart(const SectionWallPotentials &w,
                      const std::vector<std::vector<PieceValues>> &wall,
                      std::span<const ContactRun> runs, std::size_t part,
-                     GroupPotentials &groups, MaxwellStationRead &rd)
+                     GroupPotentials &groups, MaxwellStationRead &rd,
+                     std::span<const SectionFoot> feet,
+                     const std::vector<std::vector<double>> &paths)
 {
   const std::size_t G = groups.potential.size();
   bool finite = w.anchored;
   groups.potential = ReadableGroupPotentials(runs, w.knot, static_cast<int>(G));
+  std::vector<char> footed(G, 0);
+  for (std::size_t f = 0; f < feet.size() && f < paths.size(); f++)  // V_k: their mean
+  {
+    const auto k = static_cast<std::size_t>(feet[f].group);
+    const double sum = std::accumulate(paths[f].begin(), paths[f].end(), 0.0);
+    groups.potential.at(k) = sum / static_cast<double>(paths[f].size());
+    footed[k] = 1;
+  }
+  rd.paths[part] = paths;
   std::uint8_t defect = w.anchored ? 0 : kReadNotAnchored;
   for (std::size_t k = 0; k < G; k++)
   {
-    const bool read = std::any_of(runs.begin(), runs.end(), [k](const ContactRun &r)
-                                  { return r.readable && r.group == static_cast<int>(k); });
+    const bool read =
+        footed[k] || std::any_of(runs.begin(), runs.end(), [k](const ContactRun &r)
+                                 { return r.readable && r.group == static_cast<int>(k); });
     defect = (defect == 0 && !read) ? kReadNoReadableRun : defect;
     finite = finite && std::isfinite(groups.potential[k]);  // no readable run: NaN
   }
@@ -217,6 +295,18 @@ void ReadStationPart(const SectionWallPotentials &w,
                               V[2] = {rd.potential[0], groups.potential};
     rd.contact = ContactRunDeparture(runs, phi, V, scale);
     rd.contact_scale = scale;
+    // THE FEET'S TWO PATHS (WM-R33): their difference is the field's loop across the cell
+    // on the sheet's plane.
+    for (std::size_t f = 0; scale > 0.0 && f < paths.size(); f++)
+    {
+      const auto &re = rd.paths[0].at(f), &im = paths[f];
+      if (re.size() == 2 && im.size() == 2)
+      {
+        const double d = std::hypot(re[0] - re[1], im[0] - im[1]) / scale;
+        rd.foot_at = (d >= rd.foot) ? static_cast<std::int32_t>(f) : rd.foot_at;
+        rd.foot = std::max(rd.foot, d);
+      }
+    }
   }
   if (part == 1)
   {
@@ -234,6 +324,30 @@ MaxwellRunCheck RunCheckOf(const StretchApplication &app,
   x.field = static_cast<std::int32_t>(f), x.run = s.owner, x.build = s.build;
   x.polyline = s.polyline, x.xi0 = s.xi0, x.xi1 = s.xi1;
   return x;
+}
+
+// A served build's contact runs and feet into `state`, formed once (where a station of it
+// is first placed or read); nothing kept where they throw.
+void FormSectionReads(MaxwellSectionState &state, const StoredBuild &build)
+{
+  if (state.runs.count(build.row.name) > 0)
+  {
+    return;
+  }
+  SectionProblem p;
+  if (const auto refused = ReadSmpSectionProblem(build.entry.at("smp"), p))
+  {
+    throw std::logic_error("CONTACT-RUN: the section " + build.row.name +
+                           "'s SMP is refused: " + refused->check);
+  }
+  // The SMP's group ids of each wall group: the entry's rep_conductors (the schema).
+  const auto smp_groups =
+      build.entry.at("rep_conductors").get<std::vector<std::vector<int>>>();
+  auto runs =
+      SectionContactRuns(build.stored.X, build.stored.group, p, smp_groups, state.t_um);
+  state.feet[build.row.name] =
+      SectionFeet(p, smp_groups, runs, build.stored.X, build.stored.group, state.t_um);
+  state.runs.emplace(build.row.name, std::move(runs));
 }
 
 }  // namespace
@@ -274,33 +388,68 @@ SectionIntegrand MaxwellSectionIntegrand(MaxwellSectionState &state)
     groups.spread.assign(G, 0.0);
     try
     {
-      auto runs = state.runs.find(build.row.name);
-      if (runs == state.runs.end())
+      FormSectionReads(state, build);
+      const auto &runs = state.runs.at(build.row.name);
+      const auto &feet = state.feet.at(build.row.name);
+      std::vector<WallPoint> at;
+      for (const auto &foot : feet)
       {
-        SectionProblem p;
-        if (const auto refused = ReadSmpSectionProblem(build.entry.at("smp"), p))
-        {
-          throw std::logic_error("CONTACT-RUN: the section " + build.row.name +
-                                 "'s SMP is refused: " + refused->check);
-        }
-        // The SMP's group ids of each wall group: the entry's rep_conductors (the schema).
-        const auto smp_groups =
-            build.entry.at("rep_conductors").get<std::vector<std::vector<int>>>();
-        runs = state.runs
-                   .emplace(build.row.name,
-                            SectionContactRuns(build.stored.X, build.stored.group, p,
-                                               smp_groups, state.t_um))
-                   .first;
+        at.insert(at.end(), foot.at.begin(), foot.at.end());
       }
-      const auto w = MaxwellWallPotentials(subs, lengths, build.stored.group, wall);
-      ReadStationPart(w, wall, runs->second, field % 2, groups, reads[app][j][field / 2]);
+      if (state.pieces.size() != at.size())
+      {
+        throw std::logic_error("FOOT: the walk told " +
+                               std::to_string(state.pieces.size()) +
+                               " segments of the section " + build.row.name + "'s " +
+                               std::to_string(at.size()) + " foot paths");
+      }
+      const auto w = MaxwellWallPotentials(subs, lengths, build.stored.group, wall, at);
+      std::vector<std::vector<double>> paths(feet.size());
+      for (std::size_t f = 0, e = 0; f < feet.size(); f++)  // phi(start) - the integral
+      {
+        for (std::size_t s = 0; s < feet[f].at.size(); s++, e++)
+        {
+          paths[f].push_back(w.point[e]);
+          for (const auto &piece : state.pieces[e])
+          {
+            paths[f].back() -= PieceIntegral(piece, piece.t0, piece.t1);
+          }
+        }
+      }
+      state.pieces.clear();
+      ReadStationPart(w, wall, runs, field % 2, groups, reads[app][j][field / 2], feet,
+                      paths);
     }
     catch (const std::exception &e)
     {
       state.defect += std::string(e.what()) + "\n";
+      state.pieces.clear();
       groups.conductors = true;
     }
   };
+  out.feet = [&state](std::size_t, std::size_t, const StoredBuild &build)
+  {
+    std::vector<std::array<double, 6>> segments;
+    try
+    {
+      FormSectionReads(state, build);
+    }
+    catch (const std::exception &)
+    {
+      return segments;  // the station's read throws the same and tells it
+    }
+    for (const auto &foot : state.feet.at(build.row.name))
+    {
+      for (const auto &s : foot.starts)
+      {
+        segments.push_back({s[0], s[1], foot.point[0], foot.point[1], 0.0, foot.side});
+      }
+    }
+    return segments;
+  };
+  out.foot = [&state](std::size_t, std::size_t, std::size_t,
+                      std::vector<std::vector<PieceValues>> &&pieces)
+  { state.pieces = std::move(pieces); };
   return out;
 }
 
@@ -374,7 +523,8 @@ std::vector<MaxwellSectionScale> FinishMaxwellSections(
     const auto in = entering(ai);
     for (std::size_t f = 0; f < fields; f++)
     {
-      double reading = 0.0, contact = 0.0, misclosure = 0.0;
+      double reading = 0.0, contact = 0.0, misclosure = 0.0, foot = 0.0;
+      const MaxwellStationRead *footed = nullptr;  // the station of the largest foot's
       double wall_scale = MaxwellRunCheck::kNaN;
       std::array<std::vector<double>, 2> spread;
       for (std::size_t part = 0; part < 2; part++)
@@ -393,6 +543,10 @@ std::vector<MaxwellSectionScale> FinishMaxwellSections(
         {
           contact = rd.contact, wall_scale = rd.contact_scale;
         }
+        if (rd.foot_at >= 0 && rd.foot >= foot)
+        {
+          foot = rd.foot, footed = &rd;
+        }
         misclosure = std::max(misclosure, std::hypot(rd.misclosure[0], rd.misclosure[1]));
         for (std::size_t part = 0; part < 2; part++)
         {
@@ -404,16 +558,19 @@ std::vector<MaxwellSectionScale> FinishMaxwellSections(
         }
       }
       const bool by_contact = contact > kContactRunBar;  // WM-R12 (3)
+      const bool by_foot = foot > kContactRunBar;        // WM-R33: the same interim bar
       const bool conductors =
           app.groups[2 * f].conductors || app.groups[2 * f + 1].conductors || by_contact ||
-          (out[f].scale > 0.0 && reading / out[f].scale > kMaxwellReadingBar);
+          by_foot || (out[f].scale > 0.0 && reading / out[f].scale > kMaxwellReadingBar);
       if (rows)  // THE PER-RUN ROW (WM-R23 (A)): the cause in the order of the bars
       {
         auto x = RunCheckOf(app, stretches, f);
         const bool defect =
             app.groups[2 * f].conductors || app.groups[2 * f + 1].conductors;
-        x.cause =
-            defect ? "DEFECT" : (by_contact ? "CONTACT" : (conductors ? "READING" : "-"));
+        x.cause = defect       ? "DEFECT"
+                  : by_contact ? "CONTACT"
+                  : by_foot    ? "FOOT"
+                               : (conductors ? "READING" : "-");
         for (std::size_t j = 0; defect && x.defect == "-" && j < state.reads[ai].size();
              j++)
         {
@@ -427,6 +584,15 @@ std::vector<MaxwellSectionScale> FinishMaxwellSections(
         const double scale = (out[f].scale > 0.0) ? out[f].scale : MaxwellRunCheck::kNaN;
         x.reading = reading / scale, x.contact = contact, x.wall_scale = wall_scale;
         x.misclosure = misclosure, x.misclosure_rel = misclosure / scale;
+        const auto feet = state.feet.find(stretches.at(app.stretch).build);
+        if (footed && feet != state.feet.end())  // WM-R33: the largest difference's foot
+        {
+          const auto fa = static_cast<std::size_t>(footed->foot_at);
+          const auto &re = footed->paths[0][fa], &im = footed->paths[1][fa];
+          x.foot = foot, x.foot_group = feet->second[fa].group;
+          x.foot_point = feet->second[fa].point;
+          x.foot_paths = {re[0], im[0], re[1], im[1]};
+        }
         rows->push_back(std::move(x));
       }
       const auto runs = state.runs.find(stretches.at(app.stretch).build);

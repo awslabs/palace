@@ -254,7 +254,7 @@ SectionStretch Stretch(std::int64_t owner, double y, double z, int metal, int su
 // One section pass on `mesh` (um; R = 1 um): the owner blocks, the stations, each stretch's
 // group points at its first station's placed contacts (group 0 at (-a, film / 2), group 1
 // at (a, film / 2): the electrostatic pass's probes), then the electrostatic pass on V or
-// (`maxwell`) the Maxwell pass on the parts {E, null} with the integrand.
+// (`maxwell`) the Maxwell pass on the parts {E, im} (im null: none) with the integrand.
 struct SectionRun
 {
   std::vector<int> blocks;
@@ -266,7 +266,8 @@ struct SectionRun
 SectionRun Run(mfem::ParMesh &mesh, std::vector<SectionStretch> stretches,
                const HeldEntries &held, const TestFields &f, int order, bool maxwell,
                double t_um = 0.0,
-               const std::function<void(SectionIntegrand &)> &extend = {})
+               const std::function<void(SectionIntegrand &)> &extend = {},
+               const mfem::ParGridFunction *im = nullptr)
 {
   SectionRun run;
   run.state.t_um = t_um;  // the readable contacts' 2 t (WM-R12 (1))
@@ -288,12 +289,19 @@ SectionRun Run(mfem::ParMesh &mesh, std::vector<SectionStretch> stretches,
       const auto p = PlacedKnot(frame, xy, 1.0);
       s.group_points.push_back({p[0], p[1], p[2]});
     }
+    const auto held_build = held.builds.find(s.build);  // MXS-9's island: unread probes
+    while (held_build != held.builds.end() &&
+           s.group_points.size() <
+               static_cast<std::size_t>(held_build->second.stored.groups))
+    {
+      s.group_points.push_back(s.group_points.back());
+    }
   }
   run.stretches = stretches;
   const StationWalkSettings walk = {tau, kDeltaOutOverR * R, 1.0};
   if (maxwell)
   {
-    const std::array<const mfem::ParGridFunction *, 2> parts = {&f.E, nullptr};
+    const std::array<const mfem::ParGridFunction *, 2> parts = {&f.E, im};
     auto integrand = MaxwellSectionIntegrand(run.state);
     if (extend)
     {
@@ -332,6 +340,59 @@ void Report(const char *what, double value)
 double W(const mfem::Vector &x)
 {
   return 0.5 + 0.25 * x(1) + (x(1) * x(1) - 9.0) * (0.125 + 0.0625 * x(2));
+}
+
+// MXS-9's sections (ruling WM-R33): SectionBuild with a facing sheet at g (group 1's
+// interval [x_facing, a]) and, with `island`, a third group's interval on the facing sheet
+// (kind OTHER, no wall contact; its lift 1/4 on the wall's free knots); with `own_x1` < a,
+// group 1's own interval cut to [0, own_x1] and its own contact knots freed (its one wall
+// contact the facing one: a sliver where a - x_facing is not above 2 t).
+StoredBuild FootBuild(double g, double x_facing, std::array<double, 2> island,
+                      double own_x1 = kHalfWidth)
+{
+  auto b = SectionBuild(kHalfWidth, 6, 6, kFilm, g, x_facing, 1);
+  auto &s = b.stored;
+  auto &smp = b.entry["smp"];
+  const std::size_t n = s.group.size();
+  if (own_x1 < kHalfWidth)
+  {
+    smp["own"][1][1] = own_x1;
+    for (std::size_t i = 0; i < n; i++)
+    {
+      s.group[i] = (s.group[i] == 1 && s.X[2 * i + 1] < 0.5 * g) ? -1 : s.group[i];
+    }
+  }
+  if (island[1] > island[0])
+  {
+    b.entry["rep_conductors"] = nlohmann::json::parse("[[0], [1], [2]]");
+    smp["groups"].push_back({{"id", 2}, {"kind", "OTHER"}});
+    auto &intervals = smp["facing"]["intervals"];
+    intervals.insert(intervals.begin(),
+                     nlohmann::json::array({island[0], island[1], "OTHER", 2}));
+    s.groups = 3;
+    for (std::size_t i = 0; i < n; i++)
+    {
+      s.rows.push_back(s.group[i] < 0 ? 0.25 : 0.0);
+    }
+    s.row_kind.push_back(StoredRowKind::kLift);
+    s.row_group.push_back(2);
+    const std::size_t R = s.row_kind.size();
+    for (auto &r : s.responses)  // SectionBuild's form over the R rows
+    {
+      const double scale = r.Q[0] / 2.25;
+      r.Q.assign(R * R, 0.0);
+      for (std::size_t i = 0; i < R; i++)
+      {
+        for (std::size_t j = 0; j < R; j++)
+        {
+          r.Q[i * R + j] = scale * ((i == j ? 2.0 + i : 0.0) +
+                                    0.25 / (1.0 + std::abs(double(i) - double(j))));
+        }
+      }
+    }
+  }
+  b.prepared = PrepareStoredEntry(s);
+  return b;
 }
 
 }  // namespace
@@ -1153,4 +1214,220 @@ TEST_CASE("IdentificationV2 Maxwell sections: MXS-8 the walk's extra segments (W
   CHECK(tiled > 0.0);
   CHECK(worst <= 1.0e-12);
   Report("MXS-8 worst foot integral", worst);
+}
+
+TEST_CASE("IdentificationV2 Maxwell sections: MXS-9 the section foot (WM-R33)",
+          "[identificationv2][Serial][Parallel]")
+{
+  // A facing sheet at g = 0.75 (group 1's [1, a]), t = 0.05 um, MXS-1's V (p = 3) and its
+  // stretches. (1) AN ISLAND IN A KNOWN POTENTIAL: group 2's [-2, -0.5] on the facing
+  // sheet, no wall contact: its foot at the electrostatic route's point (-1.25, g) by two
+  // paths from (+-a, g); at every station V_2 - V_0 = V(P) - V(-a, 0) within 1e-12 and the
+  // paths agree to 1e-12; every run served. (2) A LOOP: MXS-1's rotation c = 1/16 added:
+  // the two paths differ by 2 a c g (its flux between them) within 1e-12, every run
+  // CONDUCTORS by FOOT, its row holding the group, the point and the paths; (2b) within the
+  // bar (c = 1/1024): served at the paths' mean; (2c) the loop in Im alone: FOOT by the
+  // complex modulus. (3) NO INTERVAL WIDER THAN 2 t (closed, or half-open at the wall):
+  // group 2's [-1, -0.95] or [-a, -a + 0.05]: no foot, every run DEFECT by NO-READABLE-RUN.
+  // (4) THE SLIVER SECTION: group 1's own [0, 2], its one wall contact the facing sliver [a
+  // - 0.04, a] (not read): its foot at (1, 0) along the own sheet; served, V_1 - V_0 = V(P)
+  // - V(-a, 0).
+  const std::vector<SectionStretch> stretches = {Stretch(0, 0.0, 0.0, 1, 1),
+                                                 Stretch(6, 0.0, 0.0, -1, -1)};
+  const int p = 3;
+  const double a = kHalfWidth, g = 0.75, t = 0.05, c = 0.0625;
+  const Field V = [](const mfem::Vector &x)
+  { return W(x) + 0.03125 * (x(1) * x(1) - 9.0) * x(0); };
+  const VectorField loop = [c](const mfem::Vector &x, mfem::Vector &e)
+  {
+    e.SetSize(3);
+    e(0) = 0.0;
+    e(1) = -c * x(2);
+    e(2) = c * x(1);
+  };
+  auto serial = Box();
+  mfem::ParMesh mesh(MPI_COMM_WORLD, serial);
+  const TestFields plain(mesh, p, V), looped(mesh, p, V, loop);
+  struct Read
+  {
+    SectionRun run;
+    std::vector<MaxwellRunCheck> rows;
+  };
+  const auto read = [&](const StoredBuild &b, const TestFields &f,
+                        const mfem::ParGridFunction *im = nullptr)
+  {
+    HeldEntries held;
+    held.builds.emplace("sec", b);
+    REQUIRE(held.builds.at("sec").prepared.accepted);
+    Read r{Run(mesh, stretches, held, f, p, true, t, {}, im), {}};
+    FinishMaxwellSections(r.run.state, r.run.apps, r.run.stretches, r.run.stations, nullptr,
+                          1, MPI_COMM_WORLD, &r.rows);
+    return r;
+  };
+  // Per station of this rank at part `part`: the worst |(V_k - V_0) - (V(P) - V(-a, 0))|
+  // and the worst ||path 1 - path 2| - want| of the foot `f` (P, k its own).
+  const auto check = [&](const Read &r, std::size_t f, int k, double want, double &drop,
+                         double &paths, std::size_t part = 0)
+  {
+    if (r.run.apps.empty())  // no run on this rank: no feet formed
+    {
+      return;
+    }
+    const auto &feet = r.run.state.feet.at("sec");
+    REQUIRE(f < feet.size());
+    CHECK(feet[f].group == k);
+    for (std::size_t ai = 0; ai < r.run.apps.size(); ai++)
+    {
+      const auto &s = r.run.stretches[r.run.apps[ai].stretch];
+      const auto &st = r.run.stations[r.run.apps[ai].stretch].stations;
+      for (std::size_t j = 0; j < st.size() && j < r.run.state.reads[ai].size(); j++)
+      {
+        const auto frame =
+            FrameOfStation(st[j], s.metal_side, SectionStationSz(s.substrate_side));
+        const double Q[2] = {-a, 0.0};
+        auto x0 = PlacedKnot(frame, feet[f].point.data(), 1.0),
+             x1 = PlacedKnot(frame, Q, 1.0);
+        const mfem::Vector P0(x0.data(), 3), P1(x1.data(), 3);
+        const auto &rd = r.run.state.reads[ai][j][0];
+        drop = std::max(drop, std::abs(rd.potential[part][k] - rd.potential[part][0] -
+                                       (V(P0) - V(P1))));
+        const auto &v = rd.paths[part].at(f);
+        REQUIRE(v.size() == 2);
+        paths = std::max(paths, std::abs(std::abs(v[0] - v[1]) - want));
+      }
+    }
+  };
+  const auto causes = [](const Read &r, const std::string &cause)
+  {
+    double n = 0.0, all = static_cast<double>(r.rows.size());
+    for (const auto &x : r.rows)
+    {
+      n += (x.cause == cause) ? 1.0 : 0.0;
+    }
+    Mpi::GlobalSum(1, &n, MPI_COMM_WORLD);
+    Mpi::GlobalSum(1, &all, MPI_COMM_WORLD);
+    return std::array<double, 2>{n, all};
+  };
+  // (1) The island in a known potential.
+  const auto island = FootBuild(g, 1.0, {-2.0, -0.5});
+  {
+    const auto r = read(island, plain);
+    if (!r.run.apps.empty())
+    {
+      const auto &feet = r.run.state.feet.at("sec");
+      REQUIRE(feet.size() == 1);
+      CHECK(feet[0].point == std::array<double, 2>{-1.25, g});
+      CHECK(feet[0].starts == std::vector<std::array<double, 2>>{{a, g}, {-a, g}});
+      CHECK(feet[0].side == -1.0);
+    }
+    double drop = 0.0, paths = 0.0;
+    check(r, 0, 2, 0.0, drop, paths);
+    Mpi::GlobalMax(1, &drop, MPI_COMM_WORLD);
+    Mpi::GlobalMax(1, &paths, MPI_COMM_WORLD);
+    CHECK(drop <= 1.0e-12);
+    CHECK(paths <= 1.0e-12);
+    const auto served = causes(r, "-");
+    CHECK(served[1] == 2.0);
+    CHECK(served[0] == served[1]);
+    Report("MXS-9 island: worst V_2 - V_0 against V(P) - V(-a, 0)", drop);
+  }
+  // (2) The loop.
+  {
+    const auto r = read(island, looped);
+    double drop = 0.0, paths = 0.0;
+    check(r, 0, 2, 2.0 * a * c * g, drop, paths);
+    Mpi::GlobalMax(1, &paths, MPI_COMM_WORLD);
+    CHECK(paths <= 1.0e-12);
+    const auto foot = causes(r, "FOOT");
+    CHECK(foot[1] == 2.0);
+    CHECK(foot[0] == foot[1]);
+    for (const auto &x : r.rows)
+    {
+      CHECK(x.foot > kContactRunBar);
+      CHECK(x.foot_group == 2);
+      CHECK(x.foot_point == std::array<double, 2>{-1.25, g});
+      CHECK(std::abs(std::abs(x.foot_paths[0] - x.foot_paths[2]) - 2.0 * a * c * g) <=
+            1.0e-12);
+      CHECK(x.foot_paths[1] == 0.0);
+      CHECK(x.foot_paths[3] == 0.0);
+    }
+    for (const auto &app : r.run.apps)
+    {
+      CHECK(app.groups[0].conductors);
+      CHECK(app.groups[1].conductors);
+    }
+    Report("MXS-9 loop: worst |path 1 - path 2| against 2 a c g", paths);
+  }
+  // (2b) A loop within the bar: c = 1/1024: served, V_2 the paths' mean: V(P) - V(-a, 0) +
+  // c g x_P up to its sign. (2c) THE COMPLEX MODULUS: Re the potential alone, Im with the
+  // loop of (2): CONDUCTORS by FOOT, the Re paths equal and the Im ones 2 a c g apart in
+  // the row.
+  {
+    const double cs = 1.0 / 1024.0;
+    const TestFields slight(mesh, p, V,
+                            [cs](const mfem::Vector &x, mfem::Vector &e)
+                            {
+                              e.SetSize(3);
+                              e(0) = 0.0, e(1) = -cs * x(2), e(2) = cs * x(1);
+                            });
+    const auto r = read(island, slight);
+    double drop = 0.0, paths = 0.0;
+    check(r, 0, 2, 2.0 * a * cs * g, drop, paths);
+    Mpi::GlobalMax(1, &drop, MPI_COMM_WORLD);
+    Mpi::GlobalMax(1, &paths, MPI_COMM_WORLD);
+    CHECK(std::abs(drop - cs * g * 1.25) <= 1.0e-12);
+    CHECK(paths <= 1.0e-12);
+    const auto served = causes(r, "-");
+    CHECK(served[0] == served[1]);
+    const auto c2 = read(island, plain, &looped.E);
+    const auto foot = causes(c2, "FOOT");
+    CHECK(foot[1] == 2.0);
+    CHECK(foot[0] == foot[1]);
+    for (const auto &x : c2.rows)
+    {
+      CHECK(std::abs(x.foot_paths[0] - x.foot_paths[2]) <= 1.0e-12);
+      CHECK(std::abs(std::abs(x.foot_paths[1] - x.foot_paths[3]) - 2.0 * a * c * g) <=
+            1.0e-12);
+    }
+  }
+  // (3) No interval wider than 2 t (closed; and half-open at the wall, where the
+  // electrostatic route's point would lie 2 t inside its closed end: off the piece).
+  for (const auto &iv :
+       {std::array<double, 2>{-1.0, -0.95}, std::array<double, 2>{-a, -a + 0.05}})
+  {
+    const auto r = read(FootBuild(g, 1.0, iv), plain);
+    CHECK((r.run.apps.empty() || r.run.state.feet.at("sec").empty()));
+    const auto defect = causes(r, "DEFECT");
+    CHECK(defect[1] == 2.0);
+    CHECK(defect[0] == defect[1]);
+    for (const auto &x : r.rows)
+    {
+      CHECK(x.defect == "NO-READABLE-RUN");
+      CHECK(x.foot_group == -1);
+    }
+  }
+  // (4) The sliver section.
+  {
+    const auto r = read(FootBuild(g, a - 0.04, {0.0, 0.0}, 2.0), plain);
+    if (!r.run.apps.empty())
+    {
+      const auto &feet = r.run.state.feet.at("sec");
+      REQUIRE(feet.size() == 1);
+      CHECK(feet[0].point == std::array<double, 2>{1.0, 0.0});
+      CHECK(feet[0].starts == std::vector<std::array<double, 2>>{{a, 0.0}, {-a, 0.0}});
+      CHECK(feet[0].side == 1.0);
+      const auto &runs = r.run.state.runs.at("sec");
+      CHECK(std::none_of(runs.begin(), runs.end(),
+                         [](const ContactRun &x) { return x.group == 1 && x.readable; }));
+    }
+    double drop = 0.0, paths = 0.0;
+    check(r, 0, 1, 0.0, drop, paths);
+    Mpi::GlobalMax(1, &drop, MPI_COMM_WORLD);
+    Mpi::GlobalMax(1, &paths, MPI_COMM_WORLD);
+    CHECK(drop <= 1.0e-12);
+    CHECK(paths <= 1.0e-12);
+    const auto served = causes(r, "-");
+    CHECK(served[0] == served[1]);
+    Report("MXS-9 sliver: worst V_1 - V_0 against V(P) - V(-a, 0)", drop);
+  }
 }

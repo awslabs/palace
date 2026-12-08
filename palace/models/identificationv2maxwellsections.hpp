@@ -44,18 +44,50 @@ inline constexpr std::uint8_t kReadNotAnchored = 1, kReadNoReadableRun = 2,
 // each piece's interpolant of g (Gauss, exact to the interpolant's degree p), an uncovered
 // gap adding nothing; the misclosure M = phi at the end (the loop remainder of the field,
 // V); every value then less M s / L (s its arc length from the start, L the wall's). On
-// return the pieces hold phi at their parameters and `knot` phi at every contact knot (NaN
-// at a free one). No contact at a sub-segment's first knot: not anchored, nothing changed.
+// return the pieces hold phi at their parameters, `knot` phi at every contact knot (NaN
+// at a free one) and `point` phi at each of `points` (ruling WM-R33: a point of the wall by
+// its sub-segment and its parameter t there, by the knots' rule). No contact at a
+// sub-segment's first knot: not anchored, nothing changed, `point` NaN.
+struct WallPoint
+{
+  std::size_t sub = 0;
+  double t = 0.0;
+};
 struct SectionWallPotentials
 {
   bool anchored = false;
   double misclosure = 0.0;
-  std::vector<double> knot;
+  std::vector<double> knot, point;
 };
 SectionWallPotentials MaxwellWallPotentials(std::span<const WallSubSegment> subs,
                                             std::span<const double> lengths,
                                             std::span<const int> group,
-                                            std::vector<std::vector<PieceValues>> &wall);
+                                            std::vector<std::vector<PieceValues>> &wall,
+                                            std::span<const WallPoint> points = {});
+
+// THE FEET OF A STORED SECTION (ruling WM-R33; WM-R27): per wall group with no readable
+// contact run (`runs`: SectionContactRuns; `smp_groups` the entry's rep_conductors), in
+// ascending group order, its foot: `point`, the electrostatic route's point of it on the
+// device's metal (SectionGroupFramePoints, called for that group alone), where its widest
+// interval is wider than 2 t; `starts`, the wall's points on that sheet's plane at x = +a,
+// then x = -a, that the wall holds, with `at` their places (WallSubSegments(xy, group)'s
+// sub-segment holding it within kSectionFootOnWallUm, its parameter by projection); `side`
+// the segments' side n_y (toward the other sheet). A group with no point or no start has
+// no foot (it stays NO-READABLE-RUN). Lengths um, the SMP's canonical frame.
+inline constexpr double kSectionFootOnWallUm = 1.0e-6;
+struct SectionFoot
+{
+  int group = -1;
+  std::array<double, 2> point{};
+  std::vector<std::array<double, 2>> starts;
+  std::vector<WallPoint> at;
+  double side = 1.0;
+};
+std::vector<SectionFoot> SectionFeet(const SectionProblem &p,
+                                     std::span<const std::vector<int>> smp_groups,
+                                     std::span<const ContactRun> runs,
+                                     std::span<const double> xy, std::span<const int> group,
+                                     double t_um);
 
 // ONE STATION'S READ AT ONE FIELD (ruling WM-R6: its own group potentials and gauge): per
 // part the group potentials V_k (WM-R12 (2): the mean over group k's readable contact runs
@@ -71,7 +103,12 @@ SectionWallPotentials MaxwellWallPotentials(std::span<const WallSubSegment> subs
 // pieces' values in order) until part 1 is read. `contact_scale`: that wall's largest
 // modulus of phi - V_0 (V), the contact check's scale (WM-R23 (A): the per-run rows).
 // `defect` (WM-R25 Q2): the first of a part read CONDUCTORS, kReadNotAnchored, then
-// kReadNoReadableRun (a group without a readable contact run), else kReadNotFinite.
+// kReadNoReadableRun (a group with neither a readable contact run nor a foot), else
+// kReadNotFinite. THE FEET (WM-R33): `paths` per part each foot's path values
+// (SectionFeet's order, each in its starts' order); its group's V_k is their mean; once
+// both parts are read, `foot` the largest |(Re, Im)| of a foot's two paths' difference over
+// `contact_scale` (0: no foot with two paths, or a scale of 0) and `foot_at` that foot (-1:
+// none).
 struct MaxwellStationRead
 {
   std::array<std::vector<double>, 2> potential, departure, on_plane, spread;
@@ -80,30 +117,40 @@ struct MaxwellStationRead
   double reading = 0.0, amplitude = 0.0, contact = 0.0, contact_scale = 0.0;
   std::uint8_t defect = 0;
   std::vector<double> knot, wall;
+  std::array<std::vector<std::vector<double>>, 2> paths;
+  double foot = 0.0;
+  std::int32_t foot_at = -1;
 };
 
 // THE STATE OF ONE MAXWELL SECTION PASS (one a pass): per application
 // (ApplySectionsAtStations's order), station and field its read, filled by the integrand's
 // station member; `defect` a station's that cannot be read (its text; the run then stops on
 // every rank in FinishMaxwellSections, before its first collective); `t_um` the matching
-// tolerance t (the readable contacts' 2 t, ServingSettings::t_um) and `runs` per served
-// build its wall's contact runs
-// (SectionContactRuns on its SMP, formed where a station of it is first read).
+// tolerance t (the readable contacts' 2 t, ServingSettings::t_um); `runs` and `feet` per
+// served build its wall's contact runs (SectionContactRuns on its SMP) and its feet
+// (SectionFeet, WM-R33), formed where a station of it is first placed or read; `pieces`
+// the feet's pieces of the station and field the walk tells (the integrand's foot member),
+// read by its station member.
 struct MaxwellSectionState
 {
   std::vector<std::vector<std::vector<MaxwellStationRead>>> reads;
   std::string defect;
   double t_um = 0.0;
   std::map<std::string, std::vector<ContactRun>> runs;
+  std::map<std::string, std::vector<SectionFoot>> feet;
+  std::vector<std::vector<PieceValues>> pieces;
 };
 
 // THE INTEGRAND OF A MAXWELL SECTION PASS (ruling WM-R4): `piece` g = E.(p1 - p0) at the
-// piece's parameters (a null part: 0); `station` MaxwellWallPotentials, then the station's
-// group potentials (V_k, WM-R12 (2)), its spreads (each group's largest departure of that
-// part) and its read into `state`; CONDUCTORS (the run at that field) where the wall is not
-// anchored, a group has no readable contact run or a value is not finite. The fields are
-// the parts in the order 2 f + part (part 0 Re, 1 Im); ApplySectionsAtStations reads part 0
-// before part 1.
+// piece's parameters (a null part: 0); `feet` (WM-R33) a station's feet's segments, per
+// foot and start the start -> the point on the side (0, side); `foot` keeps their pieces;
+// `station` MaxwellWallPotentials (phi at the feet's starts too), then the station's group
+// potentials (V_k, WM-R12 (2); a foot's group: the mean over its paths of phi at the start
+// less the integral of the path's pieces' interpolants of g, a gap adding nothing), its
+// spreads (each group's largest departure of that part) and its read into `state`;
+// CONDUCTORS (the run at that field) where the wall is not anchored, a group has neither a
+// readable contact run nor a foot or a value is not finite. The fields are the parts in the
+// order 2 f + part (part 0 Re, 1 Im); ApplySectionsAtStations reads part 0 before part 1.
 SectionIntegrand MaxwellSectionIntegrand(MaxwellSectionState &state);
 
 // THE SECTIONS' READING (contract 3.2, 3.3; ruling WM-R6; collective, after the pass): per
@@ -111,7 +158,8 @@ SectionIntegrand MaxwellSectionIntegrand(MaxwellSectionState &state);
 // the sums (not clipped, their sub-interval not left out), an exact max over ranks; THE
 // SCALE = max(it, the 3D pass's A_max: `three_d`, null for none). A run whose largest such
 // station reading exceeds kMaxwellReadingBar of the scale, whose largest station contact
-// departure exceeds kContactRunBar (WM-R12 (3)), or with one part CONDUCTORS already, is
+// departure exceeds kContactRunBar (WM-R12 (3)) or foot difference exceeds it (WM-R33), or
+// with one part CONDUCTORS already, is
 // CONDUCTORS at that field (both parts; their sums emptied); a scale of 0: NO-READING (the
 // contact check still acts). Per part each group's spread = its largest over those
 // stations (the run's departure). Per field returned: the sections' A_max, the scale, THE

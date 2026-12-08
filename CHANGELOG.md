@@ -876,6 +876,13 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     section integrand may give per station extra segments (a wall knot to a foot) that the
     same walk walks and never loads, their pieces told before the station's read; without
     them the walk is bit-equal.
+    THE SECTION FOOT (ruling WM-R33; value-changing where a section group has no readable
+    contact run): such a group is read at the electrostatic route's point of it on the
+    device's metal (SectionGroupFramePoints, called) by the field's line integral along its
+    sheet's plane from the wall's on-plane points at x = +a and -a: its potential the two
+    paths' mean; paths that differ by more than 2 % of the wall's scale (complex modulus)
+    refuse the run with the cause FOOT; a group without an interval wider than 2 t stays
+    NO-READABLE-RUN. The per-run table gains the foot's difference, group, point and paths.
   - IDENTIFICATION v2, THE WIRING, the stored models' energies (lane idv2-wire, W3a;
     `identificationv2servingenergies.hpp`): on a rank's block of served owners, each
     owner's first candidate in rank whose archive passes is taken, its frame checked against
