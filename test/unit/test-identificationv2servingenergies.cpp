@@ -640,26 +640,37 @@ TEST_CASE("IdentificationV2 serving SECTION GROUP POINTS by the widest interval,
 {
   const double t = Settings().t_um, a = 10.0;
   using Points = std::vector<std::array<double, 2>>;
+  using Ids = std::vector<std::vector<int>>;  // per wall group its SMP group ids
   // 2.1 t closed: its midpoint; a half-open interval 2 t inside its closed end.
-  auto got = SectionGroupFramePoints(Planted({{-a, -0.5, 1}, {0.0, 2.1 * t, 0}}, {}), 2, t);
+  auto got = SectionGroupFramePoints(Planted({{-a, -0.5, 1}, {0.0, 2.1 * t, 0}}, {}),
+                                     Ids{{0}, {1}}, t);
   REQUIRE(got.has_value());
   CHECK(*got == Points{{0.5 * (0.0 + 2.1 * t), 0.0}, {-0.5 - 2.0 * t, 0.0}});
-  got = SectionGroupFramePoints(Planted({{0.0, 2.0, 0}, {4.0, a, 1}}, {}), 2, t);
+  got =
+      SectionGroupFramePoints(Planted({{0.0, 2.0, 0}, {4.0, a, 1}}, {}), Ids{{0}, {1}}, t);
   REQUIRE(got.has_value());
   CHECK((*got)[1] == std::array<double, 2>{4.0 + 2.0 * t, 0.0});
   // 1.9 t closed: no guaranteed point (GROUPS).
-  CHECK(!SectionGroupFramePoints(Planted({{0.0, 1.9 * t, 0}}, {}), 1, t).has_value());
+  CHECK(
+      !SectionGroupFramePoints(Planted({{0.0, 1.9 * t, 0}}, {}), Ids{{0}}, t).has_value());
   // The widest wins; a tie keeps the own sheet; the facing sheet's point at y = g.
   got = SectionGroupFramePoints(Planted({{-a, -6.0, 1}, {0.0, 3.0, 0}, {4.0, 9.0, 1}},
                                         {{-9.0, -4.0, 1}, {-2.0, 6.0, 2}}),
-                                3, t);
+                                Ids{{0}, {1}, {2}}, t);
   REQUIRE(got.has_value());
   CHECK(*got == Points{{1.5, 0.0}, {6.5, 0.0}, {2.0, 8.0}});
+  // THE WALL'S GROUPS BY rep_conductors (WR-R30): numbered otherwise than the SMP's, each
+  // wall group is read on its own SMP groups' intervals; a wall group of two SMP groups on
+  // the widest of either.
+  const SectionProblem two = Planted({{0.0, 3.0, 0}, {4.0, 9.0, 1}}, {});
+  CHECK(SectionGroupFramePoints(two, Ids{{1}, {0}}, t) == Points{{6.5, 0.0}, {1.5, 0.0}});
+  CHECK(SectionGroupFramePoints(two, Ids{{0, 1}}, t) == Points{{6.5, 0.0}});
+  CHECK(!SectionGroupFramePoints(two, Ids{{0}, {}}, t).has_value());
   // Open at both ends: its midpoint; a group with no interval: GROUPS.
-  got = SectionGroupFramePoints(Planted({{-a, a, 0}}, {}), 1, t);
+  got = SectionGroupFramePoints(Planted({{-a, a, 0}}, {}), Ids{{0}}, t);
   REQUIRE(got.has_value());
   CHECK(*got == Points{{0.0, 0.0}});
-  CHECK(!SectionGroupFramePoints(Planted({{-a, a, 0}}, {}), 2, t).has_value());
+  CHECK(!SectionGroupFramePoints(Planted({{-a, a, 0}}, {}), Ids{{0}, {1}}, t).has_value());
   // Placed at the stations of a run from a stored section's SMP: each station's frame.
   const auto index = ReadStoreIndex(EnergiesStore(), Options());
   const auto row =
@@ -669,18 +680,24 @@ TEST_CASE("IdentificationV2 serving SECTION GROUP POINTS by the widest interval,
   HeldEntries held;
   HoldEntries(held, EnergiesStore(), index, {row->name}, Options());
   // THE FOUR PAIRS of WR-R22 (the entry's side x the member's sheet side), a facing
-  // interval planted so that group 0's point is the facing sheet's (y = g). The physics,
-  // written here and not by the product's rule: the canonical own substrate (y < 0) lies on
-  // the member's substrate side of its sheet, so the facing sheet's point lies in the gap
-  // (z - 0.5 of the other sign), whatever side the entry was built on.
+  // interval of SMP group 0 planted so that its wall group's point (wall group kf by the
+  // entry's rep_conductors, WR-R30: 1 in this product-made section, [[1], [0]]) is the
+  // facing sheet's (y = g). The physics, written here and not by the product's rule: the
+  // canonical own substrate (y < 0) lies on the member's substrate side of its sheet, so
+  // the facing sheet's point lies in the gap (z - 0.5 of the other sign), whatever side the
+  // entry was built on.
   StoredBuild b = held.builds.at(row->name);
   b.entry["smp"]["facing"]["intervals"] =
       nlohmann::json::parse(R"([[-3.0, 3.0, "OTHER", 0]])");
   SectionProblem p;
   REQUIRE(!ReadSmpSectionProblem(b.entry.at("smp"), p).has_value());
-  const auto frame_points = SectionGroupFramePoints(p, b.stored.groups, t);
+  const Ids rep = b.entry.at("rep_conductors").get<Ids>();
+  const auto kf = static_cast<std::size_t>(
+      std::find(rep.begin(), rep.end(), std::vector<int>{0}) - rep.begin());
+  CHECK(kf == 1);
+  const auto frame_points = SectionGroupFramePoints(p, rep, t);
   REQUIRE(frame_points.has_value());
-  REQUIRE((*frame_points)[0][1] == p.g);
+  REQUIRE((*frame_points)[kf][1] == p.g);
   REQUIRE(p.g > 0.0);
   std::vector<Station> stations(2);
   stations[0].point = {1.0, 2.0, 0.5}, stations[0].tangent = {1.0, 0.0, 0.0};
@@ -709,9 +726,15 @@ TEST_CASE("IdentificationV2 serving SECTION GROUP POINTS by the widest interval,
           CHECK(x[2] == 0.5 - sheet_side * (*frame_points)[k][1]);
         }
       }
-      CHECK((points[0][2] - 0.5) * sheet_side < 0.0);  // the facing point: in the gap
+      CHECK((points[kf][2] - 0.5) * sheet_side < 0.0);  // the facing point: in the gap
     }
   }
+  // A rep_conductors of another size than the response's groups, or unreadable: refused
+  // (std::runtime_error: the section pass's GROUPS, raw and counted).
+  b.entry["rep_conductors"] = Ids(static_cast<std::size_t>(b.stored.groups) + 1, {0});
+  CHECK_THROWS_AS(SectionGroupPoints(b, stations, -1, 1, t), std::runtime_error);
+  b.entry["rep_conductors"] = "none";
+  CHECK_THROWS_AS(SectionGroupPoints(b, stations, -1, 1, t), std::runtime_error);
 }
 
 TEST_CASE("IdentificationV2 serving RECORDS AND THE CANONICAL GATHER: one a field part, "

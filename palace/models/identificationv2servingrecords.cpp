@@ -29,11 +29,13 @@ constexpr double kSmpEdgeUm = 5.0e-7;
 }  // namespace
 
 std::optional<std::vector<std::array<double, 2>>>
-SectionGroupFramePoints(const SectionProblem &p, int groups, double t_um)
+SectionGroupFramePoints(const SectionProblem &p,
+                        std::span<const std::vector<int>> smp_groups, double t_um)
 {
-  std::vector<std::array<double, 2>> points(static_cast<std::size_t>(std::max(groups, 0)));
-  for (int k = 0; k < groups; k++)
+  std::vector<std::array<double, 2>> points(smp_groups.size());
+  for (std::size_t k = 0; k < smp_groups.size(); k++)
   {
+    const std::vector<int> &ids = smp_groups[k];  // wall group k's SMP group ids
     int sheet = -1;
     std::size_t at = 0;
     double widest = -1.0;
@@ -42,7 +44,7 @@ SectionGroupFramePoints(const SectionProblem &p, int groups, double t_um)
       for (std::size_t i = 0; (j == 0 || p.facing) && i < p.x0[j].size(); i++)
       {
         const double w = p.x1[j][i] - p.x0[j][i];
-        if (p.group[j].at(i) == k && w > widest)
+        if (std::find(ids.begin(), ids.end(), p.group[j].at(i)) != ids.end() && w > widest)
         {
           widest = w, sheet = j, at = i;
         }
@@ -64,7 +66,7 @@ SectionGroupFramePoints(const SectionProblem &p, int groups, double t_um)
     {
       return std::nullopt;  // no guaranteed point on the device's metal: GROUPS
     }
-    points[static_cast<std::size_t>(k)] = {x, (sheet == 0) ? 0.0 : p.g};
+    points[k] = {x, (sheet == 0) ? 0.0 : p.g};
   }
   return points;
 }
@@ -80,7 +82,25 @@ std::vector<std::vector<double>> SectionGroupPoints(const StoredBuild &section,
     throw std::runtime_error(fmt::format("the served section {}'s SMP is refused: {} ({})",
                                          section.row.name, refused->check, refused->what));
   }
-  const auto frame_points = SectionGroupFramePoints(p, section.stored.groups, t_um);
+  // Wall group k's SMP group ids: the entry's rep_conductors (the schema's row; a section's
+  // SMP groups need not be numbered as its wall's). Unreadable or of another size: refused.
+  std::vector<std::vector<int>> smp_groups;
+  try
+  {
+    smp_groups = section.entry.at("rep_conductors").get<std::vector<std::vector<int>>>();
+  }
+  catch (const nlohmann::json::exception &)
+  {
+    smp_groups.clear();
+  }
+  if (smp_groups.size() != static_cast<std::size_t>(std::max(section.stored.groups, 0)))
+  {
+    throw std::runtime_error(fmt::format("the served section {}'s rep_conductors hold {} "
+                                         "groups, its response {}",
+                                         section.row.name, smp_groups.size(),
+                                         section.stored.groups));
+  }
+  const auto frame_points = SectionGroupFramePoints(p, smp_groups, t_um);
   if (!frame_points)
   {
     return {};
