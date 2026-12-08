@@ -9,6 +9,7 @@
 #include <span>
 #include <vector>
 #include <mpi.h>
+#include "models/identificationv2maxwellruncheck.hpp"
 #include "models/identificationv2maxwellsections.hpp"
 #include "models/identificationv2servingdevice.hpp"
 #include "models/identificationv2servingsolve.hpp"
@@ -54,7 +55,8 @@ struct MaxwellSolvedField
 // and the 3D pass's A_max; the feet that are no anchor over the run (WM-R5, counts over
 // ranks formed in double). port_in_cell (QM9 (A), information): per field the served
 // records whose cell holds a point of `port_points` (PortInCellCounts); port_points their
-// number over ranks.
+// number over ranks. run_checks (on the root; WM-R23 (A)): the section runs' rows
+// (MaxwellRunChecksOnRoot), one a run and whole field.
 struct MaxwellServedSolve
 {
   ServedSolve solve;
@@ -63,6 +65,7 @@ struct MaxwellServedSolve
   double feet_off_metal = 0.0, feet_beyond_thickness = 0.0;
   std::vector<double> port_in_cell;
   double port_points = 0.0;
+  std::vector<MaxwellRunCheck> run_checks;
 };
 
 // THE RUN'S SERVING AFTER THE SOLVE OF A MAXWELL RUN (MX5a): the plan on the root

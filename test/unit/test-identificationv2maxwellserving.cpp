@@ -4,16 +4,22 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <fstream>
+#include <iterator>
 #include <string>
 #include <vector>
 #include <mfem.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include "fixtures.hpp"
 #include "models/identificationv2application.hpp"
 #include "models/identificationv2cellread.hpp"
+#include "models/identificationv2electrostaticserving.hpp"
 #include "models/identificationv2field.hpp"
 #include "models/identificationv2library.hpp"
 #include "models/identificationv2maxwellfeet.hpp"
+#include "models/identificationv2maxwellruncheck.hpp"
 #include "models/identificationv2maxwellserving.hpp"
+#include "models/identificationv2maxwelltotals.hpp"
 #include "models/identificationv2servingenergies.hpp"
 #include "models/identificationv2servingtotals.hpp"
 #include "models/identificationv2walkmeshtables.hpp"
@@ -503,6 +509,202 @@ TEST_CASE("IdentificationV2 Maxwell serving A MAXWELL RUN THROUGH THE SERVING'S 
     CHECK((a1->record.word == a0->record.word && b1->record.word == b0->record.word));
     CHECK(a0->record.by != ServedBy::kSectionDrive);
     CHECK((!RecordServed(a0->record) && !a0->record.word.empty()));
+  }
+}
+
+TEST_CASE("IdentificationV2 Maxwell serving MXT-12 THE TIE RULE of the per-run rows "
+          "(MaxwellRunGroups)",
+          "[identificationv2][Serial]")
+{
+  // Ruling WM-R23 (A): per piece the member groups overlapping it on its sheet by more than
+  // 2 t (t = 0.02: 0.04) at any station; tied where one stored group's pieces overlap two
+  // member groups at ONE station. Would fail: an overlap of 0.01 counted, the facing sheet
+  // read as the own one, a tie formed across two stations.
+  const std::vector<MaxwellRunPiece> pieces = {{0, 0, kKindGround, -3.0, -1.5},
+                                               {1, 0, kKindOwn, 0.0, 3.0},
+                                               {1, 1, kKindOwn, 1.0, 3.0}};
+  SectionProblem a, split, sliver, facing;
+  a.x0 = {std::vector<double>{-3.0, 0.0}, std::vector<double>{}};
+  a.x1 = {std::vector<double>{-1.5, 3.0}, std::vector<double>{}};
+  a.group = {std::vector<std::int32_t>{0, 1}, std::vector<std::int32_t>{}};
+  split = a, sliver = a, facing = a;
+  split.x0[0] = {-3.0, 0.0, 1.5}, split.x1[0] = {-1.5, 1.5, 3.0},
+  split.group[0] = {0, 1, 2};
+  sliver.x0[0] = {-3.0, 0.0, 2.99}, sliver.x1[0] = {-1.5, 2.99, 3.5};
+  sliver.group[0] = {0, 1, 2};
+  facing.x0[1] = {1.0}, facing.x1[1] = {3.0}, facing.group[1] = {4};
+  bool tied = true;
+  const SectionProblem *one[1] = {&a};
+  CHECK(
+      MaxwellRunGroups(pieces, one, 0.02, tied) ==
+      "g0 own GROUND [-3 -1.5] -> m0; g1 own OWN [0 3] -> m1; g1 facing OWN [1 3] -> none");
+  CHECK_FALSE(tied);
+  const SectionProblem *two[1] = {&split};
+  CHECK(MaxwellRunGroups(pieces, two, 0.02, tied) ==
+        "g0 own GROUND [-3 -1.5] -> m0; g1 own OWN [0 3] -> m1+m2; g1 facing OWN [1 3] -> "
+        "none");
+  CHECK(tied);
+  const SectionProblem *thin[1] = {&sliver};
+  CHECK(MaxwellRunGroups(pieces, thin, 0.02, tied).find("[0 3] -> m1;") !=
+        std::string::npos);
+  CHECK_FALSE(tied);
+  SectionProblem facing_only = facing;  // a station whose own sheet holds nothing
+  facing_only.x0[0].clear(), facing_only.x1[0].clear(), facing_only.group[0].clear();
+  const SectionProblem *across[2] = {&a, &facing_only};  // m1 at one, m4 at the other
+  CHECK(MaxwellRunGroups(pieces, across, 0.02, tied) ==
+        "g0 own GROUND [-3 -1.5] -> m0; g1 own OWN [0 3] -> m1; g1 facing OWN [1 3] -> m4");
+  CHECK_FALSE(tied);
+  const SectionProblem *both[1] = {&facing};  // m1 on the own sheet, m4 on the facing one
+  MaxwellRunGroups(pieces, both, 0.02, tied);
+  CHECK(tied);
+  CHECK(MaxwellRunGroups({}, one, 0.02, tied) == "-");
+  CHECK_FALSE(tied);
+}
+
+namespace
+{
+
+// MX4b's section home run served over `comm`: as run 0 of a one-run hand-over (claim kind
+// 0, stretch 7), its SectionStretch's owner the run's index as PlanServing sets it.
+struct RunCheckServing
+{
+  std::vector<MaxwellRunCheck> local;
+  ServedEnergies whole;
+  ServingPlan plan;
+  HandOver handover;
+  LookupStations stations;
+  StoreIndexRow row;
+};
+RunCheckServing ServeRunChecks(MPI_Comm comm)
+{
+  RunCheckServing out;
+  const auto index = ReadStoreIndex(MaxwellStore(), MaxwellOptions());
+  const auto row = std::find_if(index.rows.begin(), index.rows.end(), [](const auto &r)
+                                { return r.family == "SECTION" && r.state == "BUILT"; });
+  REQUIRE(row != index.rows.end());
+  out.row = *row;
+  HeldEntries all;
+  HoldEntries(all, MaxwellStore(), index, {row->name}, MaxwellOptions());
+  ServedStretch home;
+  home.owner = -1, home.run = 0, home.by = ServedBy::kSectionOwner,
+  home.builds = {row->name};
+  home.stretch.owner = 0, home.stretch.polyline = {-10.0, 12.0, 0.0, 10.0, 12.0, 0.0};
+  home.stretch.xi0 = 0.0, home.stretch.xi1 = 20.0;
+  home.stretch.substrate_side =
+      all.builds.at(row->name).entry.at("substrate_side").get<int>();
+  out.plan.stretches = {home};
+  ServingRoute route;
+  route.store = MaxwellStore();
+  StationRun key;
+  key.claim_kind = 0, key.stretch = 7, key.s_lo = 0.0, key.s_hi = 20.0;
+  route.handover.runs = {key};
+  out.handover = route.handover;
+  ServingRunSettings settings = {MaxwellSettings(), 4, 1.9};
+  auto serial = MaxwellBox(6);
+  mfem::ParMesh mesh(comm, serial);
+  mfem::ND_FECollection nd(4, 3);
+  mfem::ParFiniteElementSpace vector(&mesh, &nd);
+  mfem::ParGridFunction E(&vector), E2(&vector);
+  mfem::VectorFunctionCoefficient field(3, BoxField);
+  E.ProjectCoefficient(field);
+  E2 = E;
+  E2 *= 2.0;
+  const MaxwellFieldParts parts[2] = {{&E, nullptr}, {&E, &E2}};
+  WalkMesh walk(mesh);
+  const MaxwellFeet feet;
+  MaxwellServingState state = {walk, parts, MaxwellSettings().walk.tau, &feet, {}, {}, {}};
+  const ServingPlan mine = Mpi::Root(comm) ? out.plan : ServingPlan();
+  auto mx = ServeMaxwellEnergies(mesh, route, mine, MaxwellOptions(), settings, state);
+  out.local = std::move(mx.run_checks);
+  out.whole = MaxwellFieldServing(comm, mx.served, 2);
+  // A station of the run (the stored SMP itself) and one of another stretch whose own
+  // intervals are split in halves between two groups each (were it read: tied).
+  SectionProblem smp;
+  REQUIRE_FALSE(ReadSmpSectionProblem(all.builds.at(row->name).entry.at("smp"), smp));
+  SectionProblem split = smp;
+  split.x0[0].clear(), split.x1[0].clear(), split.group[0].clear();
+  for (std::size_t i = 0; i < smp.x0[0].size(); i++)
+  {
+    const double mid = 0.5 * (smp.x0[0][i] + smp.x1[0][i]);
+    split.x0[0].insert(split.x0[0].end(), {smp.x0[0][i], mid});
+    split.x1[0].insert(split.x1[0].end(), {mid, smp.x1[0][i]});
+    const auto g = static_cast<std::int32_t>(100 + 2 * i);
+    split.group[0].insert(split.group[0].end(), {g, g + 1});
+  }
+  out.stations.claim_kind = {0, 0}, out.stations.stretch = {7, 8};
+  out.stations.s_lo = {5.0, 5.0}, out.stations.s_hi = {6.0, 6.0};
+  out.stations.problems.resize(2);
+  out.stations.problems[0].problem = smp, out.stations.problems[1].problem = split;
+  return out;
+}
+
+std::string FileBytes(const fs::path &p)
+{
+  std::ifstream in(p, std::ios::binary);
+  return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+}
+
+}  // namespace
+
+TEST_CASE_METHOD(palace::test::PerRankTempDir,
+                 "IdentificationV2 Maxwell serving MXT-12 THE PER-RUN TABLE over the ranks "
+                 "and over one rank, by key (MXT-12 (c))",
+                 "[identificationv2][Serial][Parallel]")
+{
+  // Rulings WM-R23 (A), WM-R24: ServeRunChecks over the run's ranks and over MPI_COMM_SELF
+  // on every rank, MaxwellRunChecksOnRoot, WriteMaxwellRunChecks: THE FILE IS BYTE-EQUAL
+  // (each row formed on the rank that decides its run, gathered, sorted); one row a field,
+  // the run's key from the hand-over, its entry by the index row's key and family, the same
+  // cause at both fields and not served (MX4b: this V holds no conductor at one potential;
+  // the sections' own scale is 0: the reading NaN), the thin energies its whole-field
+  // record's (the numbers of a read run over the ranks: MXS-6); the
+  // member = the stored SMP itself: every piece on one member group, no tie (the split
+  // station of another stretch not read). A plan without the run: a defect, on every rank.
+  std::vector<SourceRawEnergies> sources(2);
+  sources[0].source = 0, sources[1].source = 1;
+  const auto table = [&](MPI_Comm comm, const fs::path &csv)
+  {
+    const auto x = ServeRunChecks(comm);
+    const bool root = Mpi::Root(comm);
+    auto rows =
+        MaxwellRunChecksOnRoot(comm, x.local, x.handover, root ? &x.stations : nullptr,
+                               x.plan.stretches, x.whole.records, MaxwellSettings().t_um);
+    if (root)
+    {
+      WriteMaxwellRunChecks(csv.string(), rows, sources);
+    }
+    return std::make_pair(std::move(rows), x);
+  };
+  const auto [rows, world] = table(MPI_COMM_WORLD, temp_dir / "world.csv");
+  table(MPI_COMM_SELF, temp_dir / "self.csv");
+  const std::vector<ServedStretch> none;
+  CHECK_THROWS_AS(MaxwellRunChecksOnRoot(MPI_COMM_WORLD, world.local, world.handover,
+                                         &world.stations, none, world.whole.records, 0.02),
+                  std::runtime_error);
+  if (!Mpi::Root(MPI_COMM_WORLD))
+  {
+    CHECK(rows.empty());
+    return;
+  }
+  CHECK(FileBytes(temp_dir / "world.csv") == FileBytes(temp_dir / "self.csv"));
+  REQUIRE(rows.size() == 2u);
+  for (std::int32_t f = 0; f < 2; f++)
+  {
+    const auto &x = rows[static_cast<std::size_t>(f)];
+    CAPTURE(f, x.cause, x.groups);
+    CHECK((x.field == f && x.run == 0 && x.claim == 0 && x.stretch == 7));
+    CHECK((x.s_lo == 0.0 && x.s_hi == 20.0));
+    CHECK((x.list == "SECTION" && x.key == world.row.key && x.build == world.row.name));
+    CHECK((x.cause != "-" && x.cause == rows[0].cause));
+    CHECK(((std::isnan(x.reading) && std::isnan(rows[0].reading)) ||
+           std::abs(x.reading - rows[0].reading) <= 1.0e-12 * rows[0].reading));
+    CHECK(x.groups.find("none") == std::string::npos);
+    CHECK(x.tied == "no");
+    const auto rec = std::find_if(world.whole.records.begin(), world.whole.records.end(),
+                                  [&](const ServedRecord &r)
+                                  { return r.run == 0 && r.record.field.field == f; });
+    REQUIRE(rec != world.whole.records.end());
+    CHECK(x.thin == rec->record.thin);
   }
 }
 

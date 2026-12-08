@@ -571,7 +571,17 @@ MaxwellServedEnergies ServeMaxwellEnergies(mfem::ParMesh &mesh, const ServingRou
   {
     out.scales =
         FinishMaxwellSections(sections, pass.applications, pass.stretches, pass.stations,
-                              &state, state.fields.size(), mesh.GetComm());
+                              &state, state.fields.size(), mesh.GetComm(), &out.run_checks);
+    std::string error;
+    try
+    {
+      MaxwellRunEntries(out.run_checks, pass.held);
+    }
+    catch (const std::exception &e)
+    {
+      error = std::string(e.what()) + "\n";
+    }
+    StopOnAnyRank(mesh.GetComm(), error);
   };
   out.served = ServeEnergies(mesh, route, plan, options, {}, {}, settings,
                              MaxwellChunkConsumer(state), parts.size(), finish, parts,

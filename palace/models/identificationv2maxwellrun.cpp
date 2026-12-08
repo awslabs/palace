@@ -457,6 +457,11 @@ void AddMaxwellBatch(MaxwellRunRecord &record, const MaxwellServing &served,
     r.record.field.field += base;
     record.owners.records.push_back(std::move(r));
   }
+  for (MaxwellRunCheck c : served.solve.run_checks)
+  {
+    c.field += base;
+    record.run_checks.push_back(std::move(c));
+  }
   for (const auto &field : raw)
   {
     record.sources.push_back(field.energies);

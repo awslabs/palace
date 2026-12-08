@@ -11,7 +11,10 @@
 #include <cstddef>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <functional>
+#include <iterator>
 #include <limits>
 #include <numeric>
 #include <set>
@@ -22,7 +25,9 @@
 #include <mfem.hpp>
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include "fixtures.hpp"
 #include "models/identificationv2application.hpp"
+#include "models/identificationv2electrostaticserving.hpp"
 #include "models/identificationv2field.hpp"
 #include "models/identificationv2maxwellsections.hpp"
 #include "models/identificationv2maxwellserving.hpp"
@@ -729,4 +734,188 @@ TEST_CASE("IdentificationV2 Maxwell sections: MXS-5 the contact runs of one grou
   CHECK(scales[0].sliver_runs == 4.0);
   CHECK(scales[0].largest_passing <= 1.0e-12);
   CHECK(std::abs(scales[0].smallest_refused - 0.125) <= 1.0e-12);
+}
+
+TEST_CASE_METHOD(palace::test::PerRankTempDir,
+                 "IdentificationV2 Maxwell sections: MXS-6 the per-run rows where each run "
+                 "is decided (MXT-12 (a))",
+                 "[identificationv2][Serial][Parallel]")
+{
+  // Rulings WM-R23 (A), WM-R24: FinishMaxwellSections's rows, one a run read (and a run of
+  // a word) and field, formed on the run's rank. THE CAUSE IN THE ORDER OF THE BARS:
+  // MXS-5's wide runs CONTACT (departure 0.125 over the wall's scale 9; one run's second
+  // station planted at 0.5 over a scale of 123: its row reads that station's scale), its
+  // slivers served '-' (departure 0); a run whose station pass set CONDUCTORS planted
+  // before the finish: DEFECT whatever its numbers; MXS-3's delta = 2: READING (0.2 / 1.5),
+  // delta = 1/4 served (0.25 x 0.1 / 1.5), a potential: no misclosure (1e-12 of the scale);
+  // a stretch whose build is not held: the application's own word, its numbers NaN. The
+  // decisions are the same with and without the rows. Each row names its run (the stretch's
+  // owner), build and stretch. Would fail: the order CONTACT before DEFECT, the wall's
+  // scale of another station, the reading not over the scale.
+  const double g = 1.5, t = 0.02;
+  HeldEntries held;
+  for (const double x_facing : {1.0, kHalfWidth - 0.03})
+  {
+    StoredBuild b = SectionBuild(kHalfWidth, 6, 6, kFilm, g, x_facing);
+    b.row.name = (x_facing < 2.0) ? "sec-wide" : "sec-sliver";
+    held.builds.emplace(b.row.name, std::move(b));
+  }
+  std::vector<SectionStretch> stretches;
+  for (const char *kind : {"sec-wide", "sec-sliver", "sec-wide"})
+  {
+    stretches.push_back(
+        Stretch(static_cast<std::int64_t>(6 * stretches.size()), 0.0, 0.0, 1, 1));
+    stretches.back().build = kind;
+  }
+  auto serial = Box();
+  mfem::ParMesh mesh(MPI_COMM_WORLD, serial);
+  {
+    const TestFields f(mesh, 2, [](const mfem::Vector &x) { return x(2) * x(2); });
+    auto mx = Run(mesh, stretches, held, f, 2, true, t);
+    for (std::size_t ai = 0; ai < mx.apps.size(); ai++)  // PLANTED: stretch 0's 2nd station
+    {
+      if (mx.apps[ai].stretch == 0 && mx.state.reads.at(ai).size() > 2)
+      {
+        mx.state.reads[ai][1][0].contact = 0.5,
+        mx.state.reads[ai][1][0].contact_scale = 123.0;
+      }
+    }
+    auto apps = mx.apps, plain = mx.apps;
+    for (auto &app : apps)  // the third stretch's run: CONDUCTORS by its station pass
+    {
+      app.groups.at(0).conductors = app.groups.at(0).conductors || app.stretch == 2;
+    }
+    for (auto &app : plain)
+    {
+      app.groups.at(0).conductors = app.groups.at(0).conductors || app.stretch == 2;
+    }
+    std::vector<MaxwellRunCheck> rows;
+    FinishMaxwellSections(mx.state, apps, mx.stretches, mx.stations, nullptr, 1,
+                          MPI_COMM_WORLD, &rows);
+    FinishMaxwellSections(mx.state, plain, mx.stretches, mx.stations, nullptr, 1,
+                          MPI_COMM_WORLD);
+    double count = static_cast<double>(rows.size()), wrong = 0.0;
+    for (std::size_t ai = 0; ai < apps.size(); ai++)
+    {
+      wrong +=
+          (apps[ai].groups[0].conductors != plain[ai].groups[0].conductors) ? 1.0 : 0.0;
+    }
+    REQUIRE(rows.size() == apps.size());
+    for (std::size_t i = 0; i < rows.size(); i++)
+    {
+      const auto &x = rows[i];
+      const auto &s = mx.stretches.at(apps[i].stretch);
+      CAPTURE(x.run, x.cause, x.contact, x.wall_scale);
+      const std::size_t k = apps[i].stretch;
+      const char *cause = (k == 2) ? "DEFECT" : (k == 0) ? "CONTACT" : "-";
+      wrong +=
+          (x.cause != cause || x.field != 0 || x.run != s.owner || x.build != s.build ||
+           x.polyline != s.polyline || x.xi0 != s.xi0 || x.xi1 != s.xi1)
+              ? 1.0
+              : 0.0;
+      const double contact = (k == 1) ? 0.0 : (k == 0) ? 0.5 : 0.125;
+      const double wall = (k == 0) ? 123.0 : 9.0;  // the planted station's own scale
+      wrong += (std::abs(x.contact - contact) > 1.0e-12 ||
+                std::abs(x.wall_scale - wall) > 1.0e-12 * wall || !std::isfinite(x.reading))
+                   ? 1.0
+                   : 0.0;
+    }
+    Mpi::GlobalSum(1, &count, MPI_COMM_WORLD);
+    Mpi::GlobalSum(1, &wrong, MPI_COMM_WORLD);
+    CHECK(count == 3.0);
+    CHECK(wrong == 0.0);
+  }
+  HeldEntries one;
+  one.builds.emplace("sec", SectionBuild(kHalfWidth, 6, 6, kFilm));
+  std::vector<SectionStretch> three = {Stretch(0, 0.0, 0.0, 1, 1),
+                                       Stretch(6, 0.0, 0.0, -1, -1),
+                                       Stretch(12, 0.0, 0.0, 1, 1)};
+  three[2].build = "not-held";
+  for (const double delta : {2.0, 0.25})
+  {
+    CAPTURE(delta);
+    const TestFields f(mesh, 3,
+                       [delta](const mfem::Vector &x) { return W(x) + delta * x(2); });
+    const auto mx = Run(mesh, three, one, f, 3, true);
+    auto apps = mx.apps;
+    std::vector<MaxwellRunCheck> rows;
+    const auto scale = FinishMaxwellSections(mx.state, apps, mx.stretches, mx.stations,
+                                             nullptr, 1, MPI_COMM_WORLD, &rows);
+    REQUIRE(rows.size() == apps.size());
+    double wrong = 0.0, words = 0.0;
+    for (const auto &x : rows)
+    {
+      CAPTURE(x.run, x.cause, x.reading, x.misclosure_rel);
+      const auto app = std::find_if(apps.begin(), apps.end(), [&](const auto &a)
+                                    { return mx.stretches[a.stretch].owner == x.run; });
+      REQUIRE(app != apps.end());
+      if (!app->fallback.empty())  // the run of a word: not read
+      {
+        words += 1.0;
+        wrong += (x.cause != app->fallback || !std::isnan(x.reading) ||
+                  !std::isnan(x.contact) || !std::isnan(x.misclosure))
+                     ? 1.0
+                     : 0.0;
+        continue;
+      }
+      const double reading = 0.1 * delta / 1.5;
+      wrong += (x.cause != (delta > 1.0 ? "READING" : "-") ||
+                std::abs(x.reading - reading) > 1.0e-12 * reading ||
+                std::abs(scale[0].scale - 1.5) > 1.0e-12 * 1.5 ||
+                !(x.misclosure_rel <= 1.0e-12) || !(x.contact <= kContactRunBar))
+                   ? 1.0
+                   : 0.0;
+    }
+    Mpi::GlobalSum(1, &wrong, MPI_COMM_WORLD);
+    Mpi::GlobalSum(1, &words, MPI_COMM_WORLD);
+    CHECK(words == 1.0);
+    CHECK(wrong == 0.0);
+  }
+  // OVER THE RANKS AND OVER ONE RANK (MXT-12 (c)): MXS-5's three runs (over the ranks'
+  // owner blocks, their walls walked over the partition) through MaxwellRunEntries and
+  // MaxwellRunChecksOnRoot (each run its own key; no station problem, no record): the file
+  // from the run's ranks is byte-equal to the one formed on MPI_COMM_SELF.
+  std::vector<SourceRawEnergies> sources(1);
+  const auto file = [&](MPI_Comm comm, const std::filesystem::path &csv)
+  {
+    auto box = Box();
+    mfem::ParMesh m(comm, box);
+    const TestFields f(m, 2, [](const mfem::Vector &x) { return x(2) * x(2); });
+    auto mx = Run(m, stretches, held, f, 2, true, t);
+    std::vector<MaxwellRunCheck> rows;
+    FinishMaxwellSections(mx.state, mx.apps, mx.stretches, mx.stations, nullptr, 1, comm,
+                          &rows);
+    MaxwellRunEntries(rows, held);
+    HandOver h;
+    std::vector<ServedStretch> plan;
+    for (const auto &s : stretches)
+    {
+      h.runs.resize(static_cast<std::size_t>(s.owner) + 1);
+      h.runs.back().stretch = static_cast<std::int32_t>(s.owner);
+      h.runs.back().s_hi = 20.0;
+      plan.emplace_back().run = s.owner;
+      plan.back().stretch = s;
+    }
+    const auto all = MaxwellRunChecksOnRoot(comm, rows, h, nullptr, plan, {}, t);
+    if (Mpi::Root(comm))
+    {
+      WriteMaxwellRunChecks(csv.string(), all, sources);
+    }
+    return all.size();
+  };
+  const std::size_t world = file(MPI_COMM_WORLD, temp_dir / "world.csv");
+  file(MPI_COMM_SELF, temp_dir / "self.csv");
+  if (Mpi::Root(MPI_COMM_WORLD))
+  {
+    const auto bytes = [](const std::filesystem::path &p)
+    {
+      std::ifstream in(p, std::ios::binary);
+      return std::string(std::istreambuf_iterator<char>(in),
+                         std::istreambuf_iterator<char>());
+    };
+    CHECK(world == 3u);
+    const std::string a = bytes(temp_dir / "world.csv");
+    CHECK(a == bytes(temp_dir / "self.csv"));
+    CHECK(a.find("CONTACT") != std::string::npos);
+  }
 }

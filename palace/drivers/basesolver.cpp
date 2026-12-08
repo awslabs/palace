@@ -1319,6 +1319,12 @@ void BaseSolver::SaveMaxwellServingRecord(const identv2::MaxwellRunRecord &recor
     identv2::WriteServedOwnersTable((post_dir / "surface-response-owners.csv").string(),
                                     record.owners, record.sources);
   }
+  if (root && iodata.solver.surface_response_correction &&
+      iodata.solver.surface_response_correction->developer)  // WM-R23 (A)
+  {
+    identv2::WriteMaxwellRunChecks((post_dir / identv2::kMaxwellRunChecksFile).string(),
+                                   record.run_checks, record.sources);
+  }
 }
 
 std::shared_ptr<const identv2::ServingRoute>

@@ -10,6 +10,7 @@
 #include <string>
 #include <mfem.hpp>
 #include "models/identificationv2library.hpp"
+#include "models/identificationv2maxwellruncheck.hpp"
 #include "models/identificationv2maxwellserving.hpp"
 #include "models/identificationv2problems.hpp"
 #include "utils/communication.hpp"
@@ -202,12 +203,24 @@ void ReadStationPart(const SectionWallPotentials &w,
     const std::vector<double> phi[2] = {rd.knot, w.knot},
                               V[2] = {rd.potential[0], groups.potential};
     rd.contact = ContactRunDeparture(runs, phi, V, scale);
+    rd.contact_scale = scale;
   }
   if (part == 1)
   {
     rd.knot.clear(), rd.wall.clear();
     rd.knot.shrink_to_fit(), rd.wall.shrink_to_fit();
   }
+}
+
+// A run's row at whole field f (WM-R23 (A)): its run, build and stretch as applied.
+MaxwellRunCheck RunCheckOf(const StretchApplication &app,
+                           const std::vector<SectionStretch> &stretches, std::size_t f)
+{
+  const auto &s = stretches.at(app.stretch);
+  MaxwellRunCheck x;
+  x.field = static_cast<std::int32_t>(f), x.run = s.owner, x.build = s.build;
+  x.polyline = s.polyline, x.xi0 = s.xi0, x.xi1 = s.xi1;
+  return x;
 }
 
 }  // namespace
@@ -278,12 +291,11 @@ SectionIntegrand MaxwellSectionIntegrand(MaxwellSectionState &state)
   return out;
 }
 
-std::vector<MaxwellSectionScale>
-FinishMaxwellSections(const MaxwellSectionState &state,
-                      std::vector<StretchApplication> &apps,
-                      const std::vector<SectionStretch> &stretches,
-                      const std::vector<StretchStations> &stations,
-                      const MaxwellServingState *three_d, std::size_t fields, MPI_Comm comm)
+std::vector<MaxwellSectionScale> FinishMaxwellSections(
+    const MaxwellSectionState &state, std::vector<StretchApplication> &apps,
+    const std::vector<SectionStretch> &stretches,
+    const std::vector<StretchStations> &stations, const MaxwellServingState *three_d,
+    std::size_t fields, MPI_Comm comm, std::vector<MaxwellRunCheck> *rows)
 {
   std::string defect = state.defect;
   for (const auto &app : apps)
@@ -330,6 +342,15 @@ FinishMaxwellSections(const MaxwellSectionState &state,
     out[f].scale =
         std::max(amax[f], (three_d && f < three_d->amax.size()) ? three_d->amax[f] : 0.0);
   }
+  for (std::size_t ai = 0; rows && ai < apps.size(); ai++)  // the runs not read
+  {
+    const bool word = !apps[ai].fallback.empty();
+    for (std::size_t f = 0; (word || ai >= A) && f < fields; f++)
+    {
+      rows->push_back(RunCheckOf(apps[ai], stretches, f));
+      rows->back().cause = word ? apps[ai].fallback : "-";
+    }
+  }
   for (std::size_t ai = 0; ai < A; ai++)
   {
     auto &app = apps[ai];
@@ -340,7 +361,8 @@ FinishMaxwellSections(const MaxwellSectionState &state,
     const auto in = entering(ai);
     for (std::size_t f = 0; f < fields; f++)
     {
-      double reading = 0.0, contact = 0.0;
+      double reading = 0.0, contact = 0.0, misclosure = 0.0;
+      double wall_scale = MaxwellRunCheck::kNaN;
       std::array<std::vector<double>, 2> spread;
       for (std::size_t part = 0; part < 2; part++)
       {
@@ -354,7 +376,11 @@ FinishMaxwellSections(const MaxwellSectionState &state,
         }
         const auto &rd = state.reads[ai][j][f];
         reading = std::max(reading, rd.reading);
-        contact = std::max(contact, rd.contact);
+        if (rd.contact >= contact)  // the station of the largest (NaN: not read)
+        {
+          contact = rd.contact, wall_scale = rd.contact_scale;
+        }
+        misclosure = std::max(misclosure, std::hypot(rd.misclosure[0], rd.misclosure[1]));
         for (std::size_t part = 0; part < 2; part++)
         {
           for (std::size_t k = 0; k < spread[part].size() && k < rd.spread[part].size();
@@ -368,6 +394,18 @@ FinishMaxwellSections(const MaxwellSectionState &state,
       const bool conductors =
           app.groups[2 * f].conductors || app.groups[2 * f + 1].conductors || by_contact ||
           (out[f].scale > 0.0 && reading / out[f].scale > kMaxwellReadingBar);
+      if (rows)  // THE PER-RUN ROW (WM-R23 (A)): the cause in the order of the bars
+      {
+        auto x = RunCheckOf(app, stretches, f);
+        const bool defect =
+            app.groups[2 * f].conductors || app.groups[2 * f + 1].conductors;
+        x.cause =
+            defect ? "DEFECT" : (by_contact ? "CONTACT" : (conductors ? "READING" : "-"));
+        const double scale = (out[f].scale > 0.0) ? out[f].scale : MaxwellRunCheck::kNaN;
+        x.reading = reading / scale, x.contact = contact, x.wall_scale = wall_scale;
+        x.misclosure = misclosure, x.misclosure_rel = misclosure / scale;
+        rows->push_back(std::move(x));
+      }
       const auto runs = state.runs.find(stretches.at(app.stretch).build);
       const bool sliver = runs != state.runs.end() &&
                           std::any_of(runs->second.begin(), runs->second.end(),

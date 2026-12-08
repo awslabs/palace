@@ -20,6 +20,7 @@ namespace palace::identv2
 {
 
 struct MaxwellServingState;
+struct MaxwellRunCheck;
 
 //
 // THE SECTIONS SERVED TO A MAXWELL FIELD (lane idv2-wire-mx, commit MX3; contract 3.3;
@@ -61,13 +62,14 @@ SectionWallPotentials MaxwellWallPotentials(std::span<const WallSubSegment> subs
 // amplitude (the largest complex modulus of V_k - V_0) and `contact` (WM-R12 (3):
 // ContactRunDeparture over the wall's largest modulus of phi - V_0, its pieces' values and
 // contact knots). `knot`, `wall`: part 0's contact knots' phi and its wall's phi - V_0 (the
-// pieces' values in order) until part 1 is read.
+// pieces' values in order) until part 1 is read. `contact_scale`: that wall's largest
+// modulus of phi - V_0 (V), the contact check's scale (WM-R23 (A): the per-run rows).
 struct MaxwellStationRead
 {
   std::array<std::vector<double>, 2> potential, departure, spread;
   std::array<double, 2> misclosure = {0.0, 0.0};
   bool anchored = true;
-  double reading = 0.0, amplitude = 0.0, contact = 0.0;
+  double reading = 0.0, amplitude = 0.0, contact = 0.0, contact_scale = 0.0;
   std::vector<double> knot, wall;
 };
 
@@ -109,7 +111,9 @@ SectionIntegrand MaxwellSectionIntegrand(MaxwellSectionState &state);
 // CONTACT RUNS' COUNTS over ranks (formed in double): the section runs and the 3D owners
 // (their read in `three_d`) CONDUCTORS by the contact check, those served holding a
 // CONTACT-SLIVER, and over both kinds the largest contact departure that passed and the
-// smallest refused (none: infinity).
+// smallest refused (none: infinity). `rows` (null: none): per run decided and field its
+// MaxwellRunCheck, appended where the run is decided (rulings WM-R23 (A), WM-R24; an
+// application with a word: that word, its numbers NaN).
 struct MaxwellSectionScale
 {
   double sections = 0.0, scale = 0.0, stricter = 0.0;
@@ -120,7 +124,7 @@ std::vector<MaxwellSectionScale> FinishMaxwellSections(
     const MaxwellSectionState &state, std::vector<StretchApplication> &apps,
     const std::vector<SectionStretch> &stretches,
     const std::vector<StretchStations> &stations, const MaxwellServingState *three_d,
-    std::size_t fields, MPI_Comm comm);
+    std::size_t fields, MPI_Comm comm, std::vector<MaxwellRunCheck> *rows = nullptr);
 
 }  // namespace palace::identv2
 

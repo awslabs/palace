@@ -13,6 +13,7 @@
 #include <vector>
 #include <mfem.hpp>
 #include "models/identificationv2maxwelllines.hpp"
+#include "models/identificationv2maxwellruncheck.hpp"
 #include "models/identificationv2maxwellsections.hpp"
 #include "models/identificationv2servingenergies.hpp"
 #include "models/identificationv2walk.hpp"
@@ -179,11 +180,13 @@ ChunkConsumer MaxwellChunkConsumer(MaxwellServingState &state);
 // the 3D pass through MaxwellChunkConsumer(state), then the section pass on the same parts
 // with MaxwellSectionIntegrand, its post-hook FinishMaxwellSections against the 3D pass's
 // A_max (state.amax). `scales`: per field the sections' (WM-R6: the run prints the scale
-// and the count). Collective.
+// and the count). `run_checks`: this rank's per-run rows (FinishMaxwellSections's, with
+// their entries: MaxwellRunEntries; WM-R23 (A)). Collective.
 struct MaxwellServedEnergies
 {
   ServedEnergies served;
   std::vector<MaxwellSectionScale> scales;
+  std::vector<MaxwellRunCheck> run_checks;
 };
 MaxwellServedEnergies ServeMaxwellEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
                                            const ServingPlan &plan,

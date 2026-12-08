@@ -78,6 +78,7 @@ target_sources(${LIB_TARGET_NAME}
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2electrostaticserving.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2maxwellrun.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2contactruns.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2maxwellruncheck.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/laplaceoperator.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/lumpedportoperator.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/materialoperator.cpp

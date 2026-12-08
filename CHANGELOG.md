@@ -855,6 +855,13 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     route's WR-R34): a Maxwell run's device cells' cut-cell rules are formed once and
     applied to every mode or driven sample whose cells are the same, every value bit for
     bit as before; a stage line counts the fields and the rules formed.
+    THE PER-RUN TABLE (rulings WM-R23, WM-R24; Developer, the new route only): a Maxwell
+    run writes `postpro/surface-response-maxwell-runs.csv`, one row a section run and
+    field: the run and its key (claim kind, stretch, s_lo, s_hi), the entry by its index
+    key and list, the cause as decided (DEFECT, CONTACT, READING, served or the run's word),
+    the reading, the contact departure, the wall's scale, the misclosure, the stored
+    groups' pieces against the device's conductors at the run's stations (TIED) and the
+    thin energies. Information only: no value changes.
   - IDENTIFICATION v2, THE WIRING, the stored models' energies (lane idv2-wire, W3a;
     `identificationv2servingenergies.hpp`): on a rank's block of served owners, each
     owner's first candidate in rank whose archive passes is taken, its frame checked against

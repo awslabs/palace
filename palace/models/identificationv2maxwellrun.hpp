@@ -148,6 +148,7 @@ struct MaxwellRunRecord
   nlohmann::json metadata;
   ServedSolve owners;
   std::vector<SourceRawEnergies> sources;
+  std::vector<MaxwellRunCheck> run_checks;  // every batch's, its fields numbered on
 };
 void AddMaxwellBatch(MaxwellRunRecord &record, const MaxwellServing &served,
                      std::span<const MaxwellFieldRaw> raw);

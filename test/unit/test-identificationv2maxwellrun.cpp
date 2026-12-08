@@ -4,6 +4,7 @@
 #include <cmath>
 #include <filesystem>
 #include <memory>
+#include <span>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -239,4 +240,38 @@ TEST_CASE(
     { return rank == size - 1 ? 5 : 0; };
     CHECK_THROWS_AS(PortInCellCounts(comm, 1, 1, 5, bad), std::runtime_error);
   }
+}
+
+TEST_CASE("IdentificationV2 Maxwell run THE BATCHES NUMBERED ON (AddMaxwellBatch)",
+          "[identificationv2][Serial]")
+{
+  // QM5 (A): a driven run's fields one batch each. The second batch's records and per-run
+  // rows (WM-R23 (A)) carry its whole fields after the first batch's, its raw energies'
+  // sources appended in order. Would fail: a row's field not numbered on (every driven
+  // sample's rows read as the first excitation's).
+  MaxwellRunRecord record;
+  for (int b = 0; b < 2; b++)
+  {
+    MaxwellServing served;
+    served.solve.solve.parts.resize(1);
+    served.solve.solve.records.resize(1);
+    served.solve.run_checks.resize(2);
+    served.solve.run_checks[0].run = 7, served.solve.run_checks[1].run = 9;
+    served.metadata["Fields"] = nlohmann::json::array({nlohmann::json::object()});
+    served.metadata["Words"] = nlohmann::json::object();
+    served.metadata["MaLibraryConvergenceBar"] = 0.01;
+    MaxwellFieldRaw raw;
+    raw.energies.source = 10 + b;
+    AddMaxwellBatch(record, served, std::span<const MaxwellFieldRaw>(&raw, 1));
+  }
+  REQUIRE(record.run_checks.size() == 4u);
+  REQUIRE(record.owners.records.size() == 2u);
+  REQUIRE(record.sources.size() == 2u);
+  for (std::size_t i = 0; i < 4; i++)
+  {
+    CHECK(record.run_checks[i].field == static_cast<std::int32_t>(i / 2));
+    CHECK(record.run_checks[i].run == ((i % 2 == 0) ? 7 : 9));
+  }
+  CHECK(record.owners.records[1].record.field.field == 1);
+  CHECK((record.sources[0].source == 10 && record.sources[1].source == 11));
 }
