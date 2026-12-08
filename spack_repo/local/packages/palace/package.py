@@ -144,10 +144,10 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
         msg="GCC does not support AddressSanitizer on macOS (Apple Silicon). Use Clang instead.",
     )
     conflicts(
-        "%gcc@15.1:15.2",
+        "%gcc@15:15.2,16.0",
         when="target=x86_64:",
-        msg="GCC 15.1 and 15.2 miscompile complex arithmetic for x86 targets with FMA "
-        "(https://gcc.gnu.org/PR124802). Use GCC 14, or 15.3 or later.",
+        msg="GCC 15.0 to 15.2 and the GCC 16.0 snapshots miscompile complex arithmetic for x86 "
+        "targets with FMA (https://gcc.gnu.org/PR124802). Use GCC 14, 15.3, or 16.1 or later.",
     )
     requires(
         "%c=llvm@15:21",

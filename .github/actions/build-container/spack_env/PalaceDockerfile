@@ -50,8 +50,8 @@ RUN mkdir -p /opt/spack-environment && \
       fi; \
     done
 
-# Select the CPU or CUDA root spec only after the shared compiler, package
-# repository, and patch layers have been prepared.
+# Select the CPU or CUDA root spec only after the shared package repository and
+# patch layers have been prepared.
 ARG PALACE_CUDA
 ENV PALACE_CUDA=$PALACE_CUDA
 

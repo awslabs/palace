@@ -109,10 +109,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 #### Bug Fixes
 
   - Fixed wrong results of the x86 containers, for example of adaptive driven sweeps with a
-    frequency-dependent PML: the containers are built with GCC 15.3, which Spack builds,
+    frequency-dependent PML: the containers are built with GCC 16.2, which Spack builds,
     instead of GCC 15.2, which miscompiles complex arithmetic for x86 targets with FMA
     ([GCC PR 124802](https://gcc.gnu.org/PR124802)), and the Spack package conflicts with
-    GCC 15.1 and 15.2 on x86.
+    GCC 15.0 to 15.2 and the GCC 16.0 snapshots on x86.
     [PR 1349](https://github.com/awslabs/palace/pull/1349).
   - Fixed the eigenvectors of eigenmode simulations with loss tangents which vary between
     materials or directions, or with a lumped port or impedance boundary which has only a
