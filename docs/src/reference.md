@@ -1437,6 +1437,13 @@ Setting `Solver.Electrostatic.AggregateResponseMatrix` sums the physical-edge en
 for each interface and matching radius before writing, using one synthetic edge index in
 the output. This preserves both the core- and full-patch interface response operators
 while substantially reducing output size for three-dimensional coupon libraries.
+Setting `Solver.Electrostatic.BlockSolveSize` to n > 0 solves the right-hand sides of n
+basis excitations at a time by one application of the sparse direct solver, after the
+first excitation, whose solve factors the matrix. Each excitation's block solution is the
+initial guess of its own Krylov solve, which tests it and iterates on when it is above the
+tolerance: the response matrices move at round-off only. The key requires STRUMPACK or
+MUMPS on one multigrid level with FGMRES (or GMRES preconditioned on the right)
+and an initial guess; a block of n excitations holds 2 n vectors of the system's size.
 For a coupled coupon containing two independent conductors, the final excitation combines
 a conforming conductor-state trace on `Attributes` with `TerminalAttributes` held at one
 volt. This adds the conductor-voltage basis field while all other essential boundaries

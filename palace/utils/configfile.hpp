@@ -2566,6 +2566,10 @@ public:
 
   // Whether to sum response-matrix entries over physical edges before writing them.
   bool aggregate_response_matrix = false;
+  // Right-hand sides a call of the sparse direct solver after the first source
+  // (Solver.Electrostatic.BlockSolveSize; 0, the default, solves each source alone):
+  // drivers/electrostaticblocksolve.hpp.
+  int block_solve_size = 0;
 
   // The cut-cell matrix of the energy-consistent total (Solver.Electrostatic.CellMatrix,
   // absent by default): the cells of the owned slots, from the Signature rows of an

@@ -151,6 +151,13 @@ void MfemWrapperSolver<Operator>::Mult(const Vector &x, Vector &y) const
 }
 
 template <>
+void MfemWrapperSolver<Operator>::MultArray(const mfem::Array<const Vector *> &X,
+                                            mfem::Array<Vector *> &Y) const
+{
+  pc->ArrayMult(X, Y);
+}
+
+template <>
 void MfemWrapperSolver<ComplexOperator>::Mult(const ComplexVector &x,
                                               ComplexVector &y) const
 {

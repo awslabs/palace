@@ -19,6 +19,18 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### Interface Changes
 
+  - THE BLOCK SOLVE OF THE ELECTROSTATIC SOURCES (ruling AC-R1, AC-R2): a new key
+    `"Solver"`/`"Electrostatic"`/`"BlockSolveSize"` (absent or 0 by default: without it no
+    new code runs and every output is unchanged). With n > 0, the first source is solved as
+    before; then the right-hand sides of n sources at a time are solved by one application
+    of the sparse direct solver (`drivers/electrostaticblocksolve.hpp`), and each source's
+    block solution is the initial guess of its own Krylov solve: FGMRES tests it with one
+    operator application (0 iterations when it holds) and iterates on when it does not, so
+    every source keeps its own solve, count and printed lines; the log gains one line a
+    block. Values move at round-off. Requires STRUMPACK or MUMPS (SuperLU is refused: MFEM's
+    solver keeps the number of right-hand sides of its first solve), `"MGMaxLevels"` 1, `"KSPType"` FGMRES (or GMRES with `"PCSide"` Right) and `"InitialGuess"` true;
+    refused with a `"ResponseArchive"` mode and with a `"ResponseCorrection"`.
+    SchemaVer 8-5-0
   - THE TENTH SYNC WITH PALACE MAIN (438d6e65f3, the merge of #1308; decision 2544): upstream's
     plane-wave excitations (#1212), eigenmode Im{f} and Q from the energy balance (#1320), the
     MinQ search limit and the eigen AMR tolerances (#1205), MFEM's conformal tet marking
@@ -2391,6 +2403,15 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     [PR 1298](https://github.com/awslabs/palace/pull/1298).
 
 #### Performance Improvements
+
+  - THE BATCHED INTERFACE EVALUATION of the interface response matrices (ruling AC-R2 Q4;
+    always on): the N coefficients of the pass share, at each sample, the neighbour
+    transformations and the normal made by the first one
+    (`InterfaceDielectricCoefficient::SetGeometrySource`; any other coefficient makes its
+    own), and each field's dofs on an element are gathered and transformed once for the
+    element's samples (`ElementVectorShapeCache`). Every amplitude is formed by the same
+    operations in the same order from the same inputs: the tables are equal bit for bit to
+    the former build's; the unit tests compare both forms by memcmp on a mesh of the tree.
 
   - THE BATCHED INTERFACE GRAM after the source loop (the interface response matrices of
     the N sources; lane leg-speed, ruling LP-R7): the vector shapes of an element at a

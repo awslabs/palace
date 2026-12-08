@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "urn:palace:schema:8-4-0",
+  "$id": "urn:palace:schema:8-5-0",
   "title": "Configuration File Schema",
   "description": "Palace configuration file schema for 3D electromagnetic simulations.",
   "type": "object",
@@ -3941,6 +3941,12 @@
           "type": "boolean",
           "description": "Sum `surface-response-matrix.csv` entries over physical edges before writing. The output retains one synthetic edge per interface and matching radius, reducing coupon output size while preserving the interface-aggregated core- and full-patch response operators.",
           "default": false
+        },
+        "BlockSolveSize": {
+          "type": "integer",
+          "description": "Number of sources whose right-hand sides are solved together by one application of the sparse direct solver (0, the default, solves each source alone). The first source is solved alone (its solve factors the matrix); each later source's block solution is the initial guess of its own Krylov solve, which tests it and iterates on when it is above `Tol`, so every source keeps its own iteration count and printed lines. Requires `Solver.Linear.Type` `\"STRUMPACK\"` or `\"MUMPS\"` (MFEM's SuperLU solver keeps the number of right-hand sides of its first solve), `\"MGMaxLevels\": 1`, `\"KSPType\": \"FGMRES\"` (or `\"GMRES\"` with `\"PCSide\": \"Right\"`) and `\"InitialGuess\": true`; refused with a `ResponseArchive` mode and with a `ResponseCorrection`. A block of n sources holds 2 n vectors of the size of the system while it is used.",
+          "minimum": 0,
+          "default": 0
         },
         "CellMatrix": {
           "type": "object",
