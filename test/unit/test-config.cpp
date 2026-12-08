@@ -24,7 +24,9 @@
 #include "embedded_schema.hpp"
 #include "fem/substructuremodel.hpp"
 #include "linalg/ksp.hpp"
+#include "utils/conductivitymodel.hpp"
 #include "utils/configfile.hpp"
+#include "utils/constants.hpp"
 #include "utils/enum_string.hpp"
 #include "utils/iodata.hpp"
 #include "utils/jsonschema.hpp"
@@ -138,9 +140,11 @@ std::vector<std::string> SchemaCoverageGaps(const std::string &pointer,
       arms.push_back(resolve_ref(arm));
     }
   }
-  else
+  // Arms of only required constraints (one of two keys) validate the object, not split it.
+  if (std::ranges::none_of(arms,
+                           [](const json &arm) { return arm.contains("properties"); }))
   {
-    arms.push_back(resolved);
+    arms = {resolved};
   }
   REQUIRE(!arms.empty());
 
@@ -491,6 +495,69 @@ TEST_CASE("Config Domain Postprocessing", "[config][Serial]")
                       Catch::Matchers::ContainsSubstring(
                           "Domain postprocessing attribute 4 has no corresponding entry in "
                           "config[\"Domains\"][\"Materials\"]!"));
+  }
+}
+
+TEST_CASE("Config Plane Wave", "[config][Serial]")
+{
+  json domains = {{"Materials", {{{"Attributes", {1, 2, 3}}}}},
+                  {"PlaneWave",
+                   {{{"Index", 2},
+                     {"Attributes", {3, 1}},
+                     {"Direction", "+Z"},
+                     {"Polarization", {1.0, 0.0, 0.5}}},
+                    {{"Index", 1},
+                     {"Attributes", {2}},
+                     {"Direction", {0.0, -1.0, 0.0}},
+                     {"Polarization", "-X"},
+                     {"Amplitude", 2.5},
+                     {"Origin", {0.1, 0.2, 0.3}}}}}};
+
+  SECTION("Plane waves are parsed by index")
+  {
+    config::DomainData data(domains);
+    REQUIRE(data.plane_wave.size() == 2);
+    const auto &pw1 = data.plane_wave.at(1);
+    CHECK(pw1.attributes == std::vector<int>{2});
+    CHECK(pw1.direction == std::array<double, 3>{0.0, -1.0, 0.0});
+    CHECK(pw1.polarization == std::array<double, 3>{-1.0, 0.0, 0.0});
+    CHECK(pw1.amplitude == 2.5);
+    CHECK(pw1.origin == std::array<double, 3>{0.1, 0.2, 0.3});
+
+    // Attributes are sorted; the amplitude and the origin have defaults. The polarization
+    // is made orthogonal to the direction by the operator, not by the parser.
+    const auto &pw2 = data.plane_wave.at(2);
+    CHECK(pw2.attributes == std::vector<int>{1, 3});
+    CHECK(pw2.direction == std::array<double, 3>{0.0, 0.0, 1.0});
+    CHECK(pw2.polarization == std::array<double, 3>{1.0, 0.0, 0.5});
+    CHECK(pw2.amplitude == 1.0);
+    CHECK(pw2.origin == std::array<double, 3>{0.0, 0.0, 0.0});
+  }
+
+  SECTION("Required fields and unique indices")
+  {
+    for (const auto *key : {"Attributes", "Direction", "Polarization", "Index"})
+    {
+      json missing = domains;
+      missing["PlaneWave"][0].erase(key);
+      CHECK_THROWS(config::DomainData(missing));
+    }
+    json repeated = domains;
+    repeated["PlaneWave"][1]["Index"] = 2;
+    CHECK_THROWS_WITH(config::DomainData(repeated),
+                      Catch::Matchers::ContainsSubstring("Repeated \"Index\""));
+  }
+
+  SECTION("Amplitude must be positive and finite")
+  {
+    for (double amplitude : {0.0, -1.0, std::numeric_limits<double>::infinity(),
+                             std::numeric_limits<double>::quiet_NaN()})
+    {
+      json bad = domains;
+      bad["PlaneWave"][1]["Amplitude"] = amplitude;
+      CHECK_THROWS_WITH(config::DomainData(bad),
+                        Catch::Matchers::ContainsSubstring("\"Amplitude\""));
+    }
   }
 }
 
@@ -1506,6 +1573,25 @@ TEST_CASE("Config Driven Solver", "[config][Serial]")
     CHECK_NOTHROW(config::DrivenSolverData(synthesis_single));
   }
 
+  SECTION("Adaptive basis output")
+  {
+    json adaptive = {
+        {"MinFreq", 1.0}, {"MaxFreq", 2.0}, {"FreqStep", 0.5}, {"AdaptiveTol", 1e-3}};
+    config::DrivenSolverData off(adaptive);
+    CHECK_FALSE(off.adaptive_save_basis);
+
+    json on = adaptive;
+    on["AdaptiveSaveBasis"] = true;
+    config::DrivenSolverData data(on);
+    CHECK(data.adaptive_save_basis);
+
+    // The output needs an adaptive sweep.
+    json uniform = on;
+    uniform.erase("AdaptiveTol");
+    CHECK_THROWS_WITH(config::DrivenSolverData(uniform),
+                      ContainsSubstring("requires an adaptive frequency sweep"));
+  }
+
   SECTION("Circuit synthesis requires two distinct samples")
   {
     auto Check = [](ProblemType type, const json &driven)
@@ -1680,6 +1766,36 @@ TEST_CASE("Config preconditioner matrix symmetry", "[config][Serial]")
   CHECK(Symmetry(json{{"PCMatShifted", true}}, true) == MatrixSymmetry::UNSYMMETRIC);
 }
 
+TEST_CASE("Config adaptive basis output with a Floquet wave vector", "[config][Serial]")
+{
+  // The written curl of the basis gives B without the k × E term of a Floquet wave vector.
+  auto Load = [](bool floquet)
+  {
+    json boundaries = json::object();
+    if (floquet)
+    {
+      boundaries["Periodic"] = {
+          {"FloquetWaveVector", {0.0, 1.0, 0.0}},
+          {"BoundaryPairs", {{{"DonorAttributes", {1}}, {"ReceiverAttributes", {2}}}}}};
+    }
+    json config = {{"Problem", {{"Type", "Driven"}, {"Output", "test_output"}}},
+                   {"Model", {{"Mesh", "test.msh"}}},
+                   {"Domains", {{"Materials", {{{"Attributes", {1}}}}}}},
+                   {"Boundaries", boundaries},
+                   {"Solver",
+                    {{"Driven",
+                      {{"MinFreq", 1.0},
+                       {"MaxFreq", 3.0},
+                       {"FreqStep", 0.5},
+                       {"AdaptiveTol", 1e-3},
+                       {"AdaptiveSaveBasis", true}}}}}};
+    IoData iodata(config, false);
+  };
+  CHECK_NOTHROW(Load(false));
+  CHECK_THROWS_WITH(Load(true),
+                    Catch::Matchers::ContainsSubstring("nonzero Floquet wave vector"));
+}
+
 TEST_CASE("Config PML complex frequency shift", "[config][Serial]")
 {
   // For a static PML, the complex frequency shift is equivalent to a different real stretch
@@ -1801,6 +1917,12 @@ TEST_CASE("Config Eigenmode saved modes", "[config][Serial]")
   CHECK(config::EigenSolverData(json{{"Target", 1.0}, {"N", 3}, {"Save", 2}}).n_post == 2);
   CHECK(config::EigenSolverData(json{{"Target", 1.0}, {"N", 2}, {"Save", 3}}).n_post == 2);
   CHECK(config::EigenSolverData(json{{"Target", 1.0}, {"N", 2}, {"Save", -1}}).n_post == 0);
+}
+
+TEST_CASE("Config Eigenmode minimum quality factor", "[config][Serial]")
+{
+  CHECK(config::EigenSolverData(json{{"Target", 1.0}}).min_q == 0.54);
+  CHECK(config::EigenSolverData(json{{"Target", 1.0}, {"MinQ", 0.0}}).min_q == 0.0);
 }
 
 TEST_CASE("Config Eigenmode iteration limits", "[config][Serial]")
@@ -2192,7 +2314,60 @@ TEST_CASE("Config material permittivity models", "[config][Serial]")
     CHECK(poles[3].residue.imag() == Catch::Approx(-0.5 * 0.8 * w0 * w0 / wd));
     CHECK(poles[4].pole == std::complex<double>{-2.0e12, 5.0e12});
     CHECK(poles[4].residue == std::complex<double>{1.2e12, -0.4e12});
-    CHECK(permittivity::DjordjevicSarkarTerms(data.permittivity_terms).size() == 1);
+    CHECK(permittivity::NonRationalTerms(data.permittivity_terms).size() == 1);
+  }
+
+  SECTION("Conductor terms are angular rates")
+  {
+    const json gap = {{"Type", "MattisBardeen"},
+                      {"NormalConductivity", 1.605e7},
+                      {"Temperature", 4.2},
+                      {"Gap", 1.343e-3}};
+    json bcs = gap;
+    bcs.erase("Gap");
+    bcs["CriticalTemperature"] = 9.2;
+    const json table = {{"Type", "TabulatedConductivity"},
+                        {"Frequency", {1.0, 2.0}},
+                        {"Sigma1", {1.0e3, 2.0e3}},
+                        {"Sigma2", {1.0e5, 5.0e4}}};
+    auto Material = [](const json &terms)
+    {
+      return config::MaterialData(
+          {{"Attributes", {1}},
+           {"Permittivity", {{"HighFrequencyLimit", 1.0}, {"Terms", terms}}}});
+    };
+    const auto data = Material(json::array({gap, bcs, table}));
+    REQUIRE(data.permittivity_terms.size() == 3);
+    constexpr double ev = electromagnetics::e_ / electromagnetics::hbar_;
+    constexpr double kelvin = electromagnetics::kB_ / electromagnetics::hbar_;
+    const auto &mb = std::get<config::MattisBardeenData>(data.permittivity_terms[0]);
+    CHECK(mb.sigma_n == Catch::Approx(1.605e7 / electromagnetics::epsilon0_));
+    CHECK(mb.omega_gap == Catch::Approx(1.343e-3 * ev));
+    CHECK(mb.omega_T == Catch::Approx(4.2 * kelvin));
+    const auto &mb_bcs = std::get<config::MattisBardeenData>(data.permittivity_terms[1]);
+    CHECK(mb_bcs.omega_gap == Catch::Approx(conductivity::BCS_GAP_RATIO * 9.2 * kelvin *
+                                            conductivity::BCSGapRatio(4.2 / 9.2)));
+    const auto &tab =
+        std::get<config::TabulatedConductivityData>(data.permittivity_terms[2]);
+    constexpr double scale = 2.0 * std::numbers::pi * 1.0e9;
+    CHECK(tab.omega == std::vector<double>{scale, 2.0 * scale});
+    CHECK(tab.sigma1[1] == Catch::Approx(2.0e3 / electromagnetics::epsilon0_));
+    CHECK(tab.sigma2[0] == Catch::Approx(1.0e5 / electromagnetics::epsilon0_));
+    CHECK(permittivity::NonRationalTerms(data.permittivity_terms).size() == 3);
+
+    // One of Gap and CriticalTemperature, above the temperature.
+    json both = gap;
+    both["CriticalTemperature"] = 9.2;
+    CHECK_THROWS_WITH(Material(json::array({both})),
+                      Catch::Matchers::ContainsSubstring("one of"));
+    json neither = gap;
+    neither.erase("Gap");
+    CHECK_THROWS_WITH(Material(json::array({neither})),
+                      Catch::Matchers::ContainsSubstring("one of"));
+    json hot = bcs;
+    hot["Temperature"] = 10.0;
+    CHECK_THROWS_WITH(Material(json::array({hot})),
+                      Catch::Matchers::ContainsSubstring("below the CriticalTemperature"));
   }
 
   SECTION("Overdamped Lorentz stays one oscillator with two real poles")
@@ -2283,6 +2458,49 @@ TEST_CASE("Config material permittivity models", "[config][Serial]")
   }
 }
 
+TEST_CASE("Config conductivity boundary permittivity", "[config][Serial]")
+{
+  // The conductor of a finite conductivity boundary can have a permittivity, a number or
+  // the object form of a frequency-dependent permittivity, in place of or added to its
+  // conductivity.
+  const json mb = {{"Type", "MattisBardeen"},
+                   {"NormalConductivity", 1.605e7},
+                   {"Temperature", 4.2},
+                   {"Gap", 1.343e-3}};
+  const config::ConductivityData film(
+      {{"Attributes", {1}},
+       {"Permittivity", {{"HighFrequencyLimit", 1.0}, {"Terms", json::array({mb})}}},
+       {"Thickness", 0.2}});
+  CHECK(film.sigma == 0.0);
+  REQUIRE(film.permittivity);
+  CHECK(film.permittivity->eps_inf == 1.0);
+  REQUIRE(film.permittivity->terms.size() == 1);
+  CHECK(std::holds_alternative<config::MattisBardeenData>(film.permittivity->terms[0]));
+  const config::ConductivityData metal(
+      {{"Attributes", {1}}, {"Conductivity", 5.8e7}, {"Permittivity", 2.0}});
+  CHECK(metal.sigma == 5.8e7);
+  REQUIRE(metal.permittivity);
+  CHECK(metal.permittivity->eps_inf == 2.0);
+  CHECK(metal.permittivity->terms.empty());
+  CHECK_FALSE(config::ConductivityData({{"Attributes", {1}}, {"Conductivity", 5.8e7}})
+                  .permittivity);
+  CHECK_THROWS_WITH(
+      config::ConductivityData({{"Attributes", {1}}, {"Thickness", 0.2}}),
+      Catch::Matchers::ContainsSubstring("requires \"Conductivity\" or \"Permittivity\""));
+
+  // A superconducting film in an eigenmode simulation.
+  json config = {{"Problem", {{"Type", "Eigenmode"}, {"Output", "test_output"}}},
+                 {"Model", {{"Mesh", "test.msh"}}},
+                 {"Domains", {{"Materials", {{{"Attributes", {1}}}}}}},
+                 {"Boundaries",
+                  {{"Conductivity",
+                    {{{"Attributes", {1}},
+                      {"Permittivity",
+                       {{"HighFrequencyLimit", 1.0}, {"Terms", json::array({mb})}}}}}}}},
+                 {"Solver", {{"Eigenmode", {{"Target", 1.0}}}}}};
+  CHECK_NOTHROW(IoData(config, false));
+}
+
 TEST_CASE("Config frequency-dependent permittivity support gates", "[config][Serial]")
 {
   auto MakeConfig = []
@@ -2341,6 +2559,46 @@ TEST_CASE("Config frequency-dependent permittivity support gates", "[config][Ser
       config["Problem"]["Type"] = type;
       CHECK_NOTHROW(IoData(config, false));
     }
+  }
+  SECTION("Conductor term tables contain the frequencies of the simulation")
+  {
+    auto config = MakeConfig();
+    config["Domains"]["Materials"][0]["Permittivity"] = {
+        {"HighFrequencyLimit", 1.0},
+        {"Terms",
+         {{{"Type", "TabulatedConductivity"},
+           {"Frequency", {0.5, 2.0}},
+           {"Sigma1", {1.0e3, 1.0e3}},
+           {"Sigma2", {1.0e5, 2.5e4}}}}}};
+    CHECK_NOTHROW(IoData(config, false));
+    auto mode = config;
+    mode["Problem"]["Type"] = "BoundaryMode";
+    mode["Solver"]["BoundaryMode"] = {{"Freq", 1.5}};
+    CHECK_NOTHROW(IoData(mode, false));
+    mode["Solver"]["BoundaryMode"]["Freq"] = 2.5;
+    CHECK_THROWS_WITH(IoData(mode, false),
+                      Catch::Matchers::ContainsSubstring(
+                          "Freq = 2.5 GHz lies outside a TabulatedConductivity"));
+    auto eigen = config;
+    eigen["Problem"]["Type"] = "Eigenmode";
+    eigen["Solver"]["Eigenmode"] = {{"Target", 1.0}, {"TargetUpper", 2.0}};
+    CHECK_NOTHROW(IoData(eigen, false));
+    eigen["Solver"]["Eigenmode"]["TargetUpper"] = 2.5;
+    CHECK_THROWS_WITH(IoData(eigen, false),
+                      Catch::Matchers::ContainsSubstring(
+                          "TargetUpper = 2.5 GHz lies outside a TabulatedConductivity"));
+    eigen["Solver"]["Eigenmode"].erase("TargetUpper");  // 3 Target
+    CHECK_THROWS_WITH(IoData(eigen, false),
+                      Catch::Matchers::ContainsSubstring(
+                          "TargetUpper = 3 GHz (3 × Target by default) lies outside a "
+                          "TabulatedConductivity"));
+    auto outside = config;
+    outside["Solver"]["Driven"]["Samples"] = {
+        {{"MinFreq", 1.0}, {"MaxFreq", 3.0}, {"FreqStep", 1.0}}};
+    CHECK_THROWS_WITH(
+        IoData(outside, false),
+        Catch::Matchers::ContainsSubstring(
+            "The frequency sample 3 GHz lies outside a TabulatedConductivity"));
   }
   SECTION("Only problems which use the permittivity warn about its defects")
   {
@@ -2698,10 +2956,10 @@ TEST_CASE("ConcretizeDefaults", "[config][Serial]")
 
     CHECK(j_linear["Tol"].get<double>() == Catch::Approx(1.0e-6));
     CHECK(j_linear["MaxIts"].get<int>() == 100);
-    CHECK(j_linear["GSOrthogonalization"].get<std::string>() == "MGS");
-    // PCSide and ColumnOrdering default to the DEFAULT enum value (not a compile-time
-    // alias); the concretized name records that the user accepted Palace's internal
-    // default rather than naming a specific backend option.
+    // PCSide, ColumnOrdering, and GSOrthogonalization default to the DEFAULT enum value
+    // (not a compile-time alias); the concretized name records that the user accepted
+    // Palace's internal default rather than naming a specific backend option.
+    CHECK(j_linear["GSOrthogonalization"].get<std::string>() == "Default");
     CHECK(j_linear["PCSide"].get<std::string>() == "Default");
     CHECK(j_linear["ColumnOrdering"].get<std::string>() == "Default");
   }
@@ -3097,9 +3355,10 @@ TEST_CASE("ConcretizeDefaults", "[config][Serial]")
     INFO("Boundaries.Absorbing missing keys: " << json(abs_gaps).dump());
     CHECK(abs_gaps.empty());
 
-    auto cond_gaps =
-        SchemaCoverageGaps("/properties/Boundaries/properties/Conductivity/items",
-                           config["Boundaries"]["Conductivity"][0]);
+    // Permittivity is opt-in: it adds the displacement and polarization currents.
+    auto cond_gaps = SchemaCoverageGaps(
+        "/properties/Boundaries/properties/Conductivity/items",
+        config["Boundaries"]["Conductivity"][0], /*skip=*/{"Permittivity"});
     INFO("Boundaries.Conductivity[] missing keys: " << json(cond_gaps).dump());
     CHECK(cond_gaps.empty());
 

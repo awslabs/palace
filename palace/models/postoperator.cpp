@@ -18,9 +18,11 @@
 #include <tuple>
 #include <vector>
 #include "drivers/boundarymodesolver.hpp"
+#include "fem/bilinearform.hpp"
 #include "fem/coefficient.hpp"
 #include "fem/errorindicator.hpp"
 #include "fem/face_sampling_plan.hpp"
+#include "fem/integrator.hpp"
 #include "fem/interpolator.hpp"
 #include "linalg/operator.hpp"
 #include "linalg/orthog.hpp"
@@ -133,9 +135,11 @@ PostOperator<solver_t>::PostOperator(const config::ProblemData &problem,
           }
           else if constexpr (solver_t == ProblemType::BOUNDARYMODE)
           {
-            // Mode analysis: E on ND space, B (Hz) on L2 curl space.
+            // Mode analysis: in-plane fields on the ND space, out-of-plane E on the H1
+            // space and B on the L2 curl space.
             return DomainPostOperator(domains.postpro, fem_op_.GetMaterialOp(),
-                                      fem_op_.GetNDSpace(), fem_op_.GetCurlSpace());
+                                      fem_op_.GetNDSpace(), fem_op_.GetH1Space(),
+                                      fem_op_.GetCurlSpace());
           }
           else
           {
@@ -183,6 +187,14 @@ PostOperator<solver_t>::PostOperator(const config::ProblemData &problem,
   {
     En = std::make_unique<GridFunction>(fem_op->GetH1Space(), true);
     Bt_inplane = std::make_unique<GridFunction>(fem_op->GetNDSpace(), true);
+    zxBt = std::make_unique<GridFunction>(fem_op->GetNDSpace(), true);
+    // Not the cached interpolator of the ND space (GetDiscreteInterpolator): with
+    // multigrid, it is that of the auxiliary H1 space hierarchy of the Hiptmair smoother
+    // (ModeEigenSolver), and asking for it with another H1 space would reset it.
+    DiscreteLinearOperator grad(fem_op->GetH1Space(), fem_op->GetNDSpace());
+    grad.AddDomainInterpolator<GradientInterpolator>();
+    Grad = std::make_unique<ParOperator>(grad.PartialAssemble(), fem_op->GetH1Space(),
+                                         fem_op->GetNDSpace(), true);
   }
 
   // Add wave port boundary mode postprocessing, if available.
@@ -197,6 +209,33 @@ PostOperator<solver_t>::PostOperator(const config::ProblemData &problem,
       auto ret = port_E0.emplace(idx, WavePortFieldData());
       ret.first->second.E0r = data.GetModeFieldCoefficientReal(scaling);
       ret.first->second.E0i = data.GetModeFieldCoefficientImag(scaling);
+    }
+  }
+
+  // With plane wave excitations, the fields of all the outputs are the total field, and the
+  // scattered field is kept for the far field (and its visualization). The radar cross
+  // section also needs the far field in the backscattering direction -k̂ of each plane
+  // wave.
+  if constexpr (solver_t == ProblemType::DRIVEN)
+  {
+    const auto &plane_wave_op = fem_op->GetPlaneWaveOp();
+    if (!plane_wave_op.Empty())
+    {
+      Es = std::make_unique<GridFunction>(fem_op->GetNDSpace(), true);
+      Bs = std::make_unique<GridFunction>(fem_op_.GetCurlSpace(), true);
+    }
+    if (!plane_wave_op.Empty() && surf_post_op.farfield.attr_list.Size() > 0)
+    {
+      for (const auto &[idx, src] : plane_wave_op)
+      {
+        const double theta = std::acos(std::clamp(-src.direction(2), -1.0, 1.0));
+        double phi = std::atan2(-src.direction(1), -src.direction(0));
+        if (phi < 0.0)
+        {
+          phi += 2.0 * std::numbers::pi;
+        }
+        farfield_back.emplace(idx, std::make_pair(theta, phi));
+      }
     }
   }
 
@@ -1060,6 +1099,14 @@ void PostOperator<solver_t>::InitializeParaviewDataCollection(
       }
     }
   }
+  // Scattered fields of plane wave excitations (domain only).
+  if (Es)
+  {
+    RegisterDomainBaseEvalField("Es_real", E_domain_eval, Es->Real());
+    RegisterDomainBaseEvalField("Es_imag", E_domain_eval, Es->Imag());
+    RegisterDomainBaseEvalField("Bs_real", B_domain_eval, Bs->Real());
+    RegisterDomainBaseEvalField("Bs_imag", B_domain_eval, Bs->Imag());
+  }
   // In-plane B field for mode analysis (2D vector on ND space).
   if (Bt_inplane)
   {
@@ -1328,10 +1375,15 @@ void PostOperator<solver_t>::WriteParaviewFields(double time, int step)
   // Given the electric field and magnetic flux density, write the fields to disk for
   // visualization. Write the mesh coordinates in the same units as originally input.
   mfem::ParMesh &mesh = E ? *E->ParFESpace()->GetParMesh() : *B->ParFESpace()->GetParMesh();
-  mesh::DimensionalizeMesh(mesh, mesh_Lc0);
-  ScaleGridFunctions(mesh_Lc0,
-                     {E.get(), B.get(), V.get(), A.get(), En.get(), Bt_inplane.get()});
+  mesh::ScopedDimensionalizeMesh dimensional_mesh(mesh, mesh_Lc0);
+  ScaleGridFunctions(mesh_Lc0, {E.get(), B.get(), V.get(), A.get(), En.get(),
+                                Bt_inplane.get(), Es.get(), Bs.get()});
   DimensionalizeGridFunctions(units, E, B, V, A);
+  if (Es)
+  {
+    units.DimensionalizeInPlace<Units::ValueType::FIELD_E>(*Es);
+    units.DimensionalizeInPlace<Units::ValueType::FIELD_B>(*Bs);
+  }
   if (En)
   {
     units.DimensionalizeInPlace<Units::ValueType::FIELD_E>(*En);
@@ -1365,10 +1417,15 @@ void PostOperator<solver_t>::WriteParaviewFields(double time, int step)
   paraview_bdr->SetTime(paraview_time);
   paraview->Save();
   paraview_bdr->Save();
-  mesh::NondimensionalizeMesh(mesh, mesh_Lc0);
-  ScaleGridFunctions(1.0 / mesh_Lc0,
-                     {E.get(), B.get(), V.get(), A.get(), En.get(), Bt_inplane.get()});
+  dimensional_mesh.Restore();
+  ScaleGridFunctions(1.0 / mesh_Lc0, {E.get(), B.get(), V.get(), A.get(), En.get(),
+                                      Bt_inplane.get(), Es.get(), Bs.get()});
   NondimensionalizeGridFunctions(units, E, B, V, A);
+  if (Es)
+  {
+    units.NondimensionalizeInPlace<Units::ValueType::FIELD_E>(*Es);
+    units.NondimensionalizeInPlace<Units::ValueType::FIELD_B>(*Bs);
+  }
   if (En)
   {
     units.NondimensionalizeInPlace<Units::ValueType::FIELD_E>(*En);
@@ -1393,7 +1450,7 @@ void PostOperator<solver_t>::WriteParaviewFieldsFinal(const ErrorIndicator *indi
   // there isn't a need to ever access the element neighbors. We set the time to some
   // non-used value to make the step identifiable within the data collection.
   mfem::ParMesh &mesh = E ? *E->ParFESpace()->GetParMesh() : *B->ParFESpace()->GetParMesh();
-  mesh::DimensionalizeMesh(mesh, mesh_Lc0);
+  mesh::ScopedDimensionalizeMesh dimensional_mesh(mesh, mesh_Lc0);
   paraview->SetCycle(paraview_max_cycle + 1);
   if (paraview->GetTime() < 1.0)
   {
@@ -1448,7 +1505,7 @@ void PostOperator<solver_t>::WriteParaviewFieldsFinal(const ErrorIndicator *indi
   {
     paraview->RegisterVCoeffField(name, gf);
   }
-  mesh::NondimensionalizeMesh(mesh, mesh_Lc0);
+  dimensional_mesh.Restore();
   Mpi::Barrier(fem_op->GetComm());
 }
 
@@ -1472,10 +1529,15 @@ void PostOperator<solver_t>::WriteMFEMGridFunctions(double time, int step,
   // Given the electric field and magnetic flux density, write the fields to disk for
   // visualization. Write the mesh coordinates in the same units as originally input.
   mfem::ParMesh &mesh = E ? *E->ParFESpace()->GetParMesh() : *B->ParFESpace()->GetParMesh();
-  mesh::DimensionalizeMesh(mesh, mesh_Lc0);
-  ScaleGridFunctions(mesh_Lc0,
-                     {E.get(), B.get(), V.get(), A.get(), En.get(), Bt_inplane.get()});
+  mesh::ScopedDimensionalizeMesh dimensional_mesh(mesh, mesh_Lc0);
+  ScaleGridFunctions(mesh_Lc0, {E.get(), B.get(), V.get(), A.get(), En.get(),
+                                Bt_inplane.get(), Es.get(), Bs.get()});
   DimensionalizeGridFunctions(units, E, B, V, A);
+  if (Es)
+  {
+    units.DimensionalizeInPlace<Units::ValueType::FIELD_E>(*Es);
+    units.DimensionalizeInPlace<Units::ValueType::FIELD_B>(*Bs);
+  }
   if (En)
   {
     units.DimensionalizeInPlace<Units::ValueType::FIELD_E>(*En);
@@ -1522,6 +1584,14 @@ void PostOperator<solver_t>::WriteMFEMGridFunctions(double time, int step,
         write_grid_function(E->Real(), "E");
       }
     }
+  }
+
+  if (Es)
+  {
+    write_grid_function(Es->Real(), "Es_real");
+    write_grid_function(Es->Imag(), "Es_imag");
+    write_grid_function(Bs->Real(), "Bs_real");
+    write_grid_function(Bs->Imag(), "Bs_imag");
   }
 
   if (En)
@@ -1635,10 +1705,15 @@ void PostOperator<solver_t>::WriteMFEMGridFunctions(double time, int step,
     write_grid_function(*Sn_gf, "Sn");
   }
 
-  mesh::NondimensionalizeMesh(mesh, mesh_Lc0);
-  ScaleGridFunctions(1.0 / mesh_Lc0,
-                     {E.get(), B.get(), V.get(), A.get(), En.get(), Bt_inplane.get()});
+  dimensional_mesh.Restore();
+  ScaleGridFunctions(1.0 / mesh_Lc0, {E.get(), B.get(), V.get(), A.get(), En.get(),
+                                      Bt_inplane.get(), Es.get(), Bs.get()});
   NondimensionalizeGridFunctions(units, E, B, V, A);
+  if (Es)
+  {
+    units.NondimensionalizeInPlace<Units::ValueType::FIELD_E>(*Es);
+    units.NondimensionalizeInPlace<Units::ValueType::FIELD_B>(*Bs);
+  }
   if (En)
   {
     units.NondimensionalizeInPlace<Units::ValueType::FIELD_E>(*En);
@@ -1648,6 +1723,134 @@ void PostOperator<solver_t>::WriteMFEMGridFunctions(double time, int step,
     units.NondimensionalizeInPlace<Units::ValueType::FIELD_B>(*Bt_inplane);
   }
   AbortOnOutputFileErrors(fem_op->GetComm(), error);
+}
+
+template <ProblemType solver_t>
+void PostOperator<solver_t>::WriteBasisGridFunctions(const std::vector<Vector> &basis)
+  requires(solver_t == ProblemType::DRIVEN)
+{
+  BlockTimer bt(Timer::POSTPRO_GRIDFUNCTION);
+  const fs::path output_dir = fs::path(gridfunction_output_dir) / "basis";
+  EnsureDirectory(output_dir, fem_op->GetComm());
+
+  // Write in the units of the regular grid function output: the mesh in the input length
+  // unit and the fields in SI units, so the reduced coefficients are dimensionless. The
+  // curl is in V/m², the field E in V/m divided by the length in m.
+  GridFunction Ek(fem_op->GetNDSpace()), curl_Ek(fem_op->GetCurlSpace());
+  const auto &curl = fem_op->GetCurlMatrix();
+  Vector curl_k(curl.Height());
+  curl_k.UseDevice(true);
+  mfem::ParMesh &mesh = *Ek.ParFESpace()->GetParMesh();
+  const auto mesh_Lc0 = units.GetMeshLengthRelativeScale();
+  const int local_rank = mesh.GetMyRank();
+
+  std::string error;
+  auto write_grid_function =
+      [&](const mfem::ParGridFunction &gridfunc, const std::string &name, std::size_t k)
+  {
+    // Full precision: the fields are linear combinations of these vectors, in which terms
+    // can cancel (e.g. the small field at an undriven port, or the curls at low frequency).
+    WriteRankOutputFile(
+        output_dir / fmt::format("{}_{:0{}d}.gf.{:0{}d}", name, k + 1, pad_digits_default,
+                                 local_rank, pad_digits_default),
+        [&](std::ostream &os)
+        {
+          os.precision(std::numeric_limits<double>::max_digits10);
+          gridfunc.Save(os);
+        },
+        error);
+  };
+  for (std::size_t k = 0; k < basis.size(); k++)
+  {
+    Ek.Real().SetFromTrueDofs(basis[k]);
+    ScaleGridFunction(mesh_Lc0, Ek);
+    units.DimensionalizeInPlace<Units::ValueType::FIELD_E>(Ek);
+    write_grid_function(Ek.Real(), "E", k);
+
+    curl.Mult(basis[k], curl_k);
+    curl_Ek.Real().SetFromTrueDofs(curl_k);
+    ScaleGridFunction(mesh_Lc0, curl_Ek);
+    units.DimensionalizeInPlace<Units::ValueType::FIELD_E>(curl_Ek);
+    curl_Ek.Real() *= 1.0 / units.Dimensionalize<Units::ValueType::LENGTH>(1.0);
+    write_grid_function(curl_Ek.Real(), "curlE", k);
+  }
+
+  // The mesh files of this run, which the grid functions of each process go with, written
+  // as for WriteMFEMGridFunctionsFinal.
+  mesh::ScopedDimensionalizeMesh dimensional_mesh(mesh, mesh_Lc0);
+  WriteRankOutputFile(
+      output_dir / fmt::format("mesh.{:0{}d}", local_rank, pad_digits_default),
+      [&](std::ostream &os)
+      {
+        os.precision(16);
+        mesh.Print(os);
+      },
+      error);
+
+  dimensional_mesh.Restore();
+  AbortOnOutputFileErrors(fem_op->GetComm(), error);
+  Mpi::Print(" Wrote {:d} PROM basis vectors and their curls to {}\n", basis.size(),
+             output_dir.string());
+}
+
+template <ProblemType solver_t>
+void PostOperator<solver_t>::RecordBasisCoefficients(int excitation_idx, std::size_t step,
+                                                     std::size_t num_steps,
+                                                     const Eigen::VectorXcd &y)
+  requires(solver_t == ProblemType::DRIVEN)
+{
+  if (Mpi::Root(fem_op->GetComm()))
+  {
+    auto &ys = basis_coefficients[excitation_idx];
+    ys.resize(num_steps);
+    ys.at(step) = y;
+  }
+}
+
+template <ProblemType solver_t>
+void PostOperator<solver_t>::WriteBasisCoefficients(const std::vector<double> &omega) const
+  requires(solver_t == ProblemType::DRIVEN)
+{
+  if (!Mpi::Root(fem_op->GetComm()))
+  {
+    return;
+  }
+  BlockTimer bt(Timer::POSTPRO);
+  TableWithCSVFile out(post_dir / "rom-basis-coefficients.csv");
+  // Full precision: the field is a linear combination of the basis vectors, in which terms
+  // can cancel.
+  out.table.col_options.float_precision = 16;
+  out.table.insert("f", "f (GHz)");
+  for (const auto &[excitation_idx, ys] : basis_coefficients)
+  {
+    MFEM_VERIFY(ys.size() == omega.size(),
+                "Missing reduced solution coefficients for excitation " << excitation_idx
+                                                                        << "!");
+    for (Eigen::Index k = 0; k < (ys.empty() ? 0 : ys.front().size()); k++)
+    {
+      const auto key = fmt::format("y[{:d}][{:d}]", k + 1, excitation_idx);
+      out.table.insert(fmt::format("re_{}", key), fmt::format("Re{{{}}}", key),
+                       excitation_idx);
+      out.table.insert(fmt::format("im_{}", key), fmt::format("Im{{{}}}", key),
+                       excitation_idx);
+    }
+  }
+  const double unit_GHz =
+      units.Dimensionalize<Units::ValueType::FREQUENCY>(1.0) / (2.0 * std::numbers::pi);
+  for (std::size_t i = 0; i < omega.size(); i++)
+  {
+    out.table["f"] << omega[i] * unit_GHz;
+    for (const auto &[excitation_idx, ys] : basis_coefficients)
+    {
+      for (Eigen::Index k = 0; k < ys[i].size(); k++)
+      {
+        const auto key = fmt::format("y[{:d}][{:d}]", k + 1, excitation_idx);
+        out.table[fmt::format("re_{}", key)] << ys[i](k).real();
+        out.table[fmt::format("im_{}", key)] << ys[i](k).imag();
+      }
+    }
+  }
+  out.WriteFullTableTrunc();
 }
 
 template <ProblemType solver_t>
@@ -1663,7 +1866,7 @@ void PostOperator<solver_t>::WriteMFEMGridFunctionsFinal(const ErrorIndicator *i
   // once, outside of any excitation subfolders, since all the excitations of a driven
   // simulation share the mesh, and the error indicator combines them.
   mfem::ParMesh &mesh = E ? *E->ParFESpace()->GetParMesh() : *B->ParFESpace()->GetParMesh();
-  mesh::DimensionalizeMesh(mesh, mesh_Lc0);
+  mesh::ScopedDimensionalizeMesh dimensional_mesh(mesh, mesh_Lc0);
 
   // Create output directory if it doesn't exist (node-local filesystem aware).
   EnsureDirectory(fs::path(gridfunction_output_dir), fem_op->GetComm());
@@ -1711,7 +1914,7 @@ void PostOperator<solver_t>::WriteMFEMGridFunctionsFinal(const ErrorIndicator *i
       },
       error);
 
-  mesh::NondimensionalizeMesh(mesh, mesh_Lc0);
+  dimensional_mesh.Restore();
   AbortOnOutputFileErrors(fem_op->GetComm(), error);
 }
 
@@ -1736,10 +1939,11 @@ void PostOperator<solver_t>::MeasureDomainFieldEnergy() const
     // every process), the energies with it, and the participations in the total, are
     // left empty. A given total (substructuring, whose materials are constant) is both.
     const double omega = measurement_cache.freq.real();
+    // Mode analysis adds the out-of-plane E.
     const auto [energy, material] =
         total_field_energy ? DomainPostOperator::ElectricFieldEnergies{*total_field_energy,
                                                                        *total_field_energy}
-                           : dom_post_op.GetElectricFieldEnergies(field, omega);
+                           : dom_post_op.GetElectricFieldEnergies(field, omega, En.get());
     measurement_cache.domain_E_field_energy_all = energy;
     measurement_cache.domain_E_field_energy_material = material;
 
@@ -1749,7 +1953,8 @@ void PostOperator<solver_t>::MeasureDomainFieldEnergy() const
           Measurement::DomainData{idx, std::nullopt, std::nullopt});
       if (dom_post_op.HasStoredDomainElectricFieldEnergy(idx))
       {
-        d.energy = dom_post_op.GetDomainElectricFieldEnergy(idx, field, omega);
+        d.energy = dom_post_op.GetDomainElectricFieldEnergy(
+            idx, field, omega, DomainPostOperator::ElectricEnergy::STORED, En.get());
         if (energy)
         {
           d.participation_ratio = ParticipationRatio(*d.energy, *energy);
@@ -1773,16 +1978,17 @@ void PostOperator<solver_t>::MeasureDomainFieldEnergy() const
     // A broken magnetostatic solution has no grid function, but its L-vector.
     auto &field = A ? *A : *B;
     const bool use_l = (a_l.Size() > 0);
+    // Mode analysis adds the in-plane B.
     auto energy = total_field_energy ? *total_field_energy
                   : use_l ? dom_post_op.GetMagneticFieldEnergy(a_l, field.GetComm())
-                          : dom_post_op.GetMagneticFieldEnergy(field);
+                          : dom_post_op.GetMagneticFieldEnergy(field, zxBt.get());
     measurement_cache.domain_H_field_energy_all = energy;
 
     for (const auto &[idx, data] : dom_post_op.M_i)
     {
       auto energy_i =
           use_l ? dom_post_op.GetDomainMagneticFieldEnergy(idx, a_l, field.GetComm())
-                : dom_post_op.GetDomainMagneticFieldEnergy(idx, field);
+                : dom_post_op.GetDomainMagneticFieldEnergy(idx, field, zxBt.get());
       measurement_cache.domain_H_field_energy_i.emplace_back(
           Measurement::DomainData{idx, energy_i, ParticipationRatio(energy_i, energy)});
     }
@@ -1952,11 +2158,12 @@ void PostOperator<solver_t>::MeasureLumpedPortsEig() const
       // from which the mode coupling quality factor is computed as:
       //                         Q_mj = Re{ω_m} / |κ_mj|.
       // P_mj = 1/2 ∫ |E_t|² / R_s dS is the boundary term of the damping matrix, so for
-      // active ports with R_j > 0, ∑_j |κ_mj| = 2 Im{ω_m} when the ports are the only
-      // loss. The voltage estimate 1/2 R_j |I_mj|² = |V_mj|² / (2 R_j) is smaller when the
-      // port field does not match the uniform or coaxial port mode, and zero when the mode
-      // voltage cancels. Inactive ports are not in the damping matrix and report the loss
-      // which the port termination would add.
+      // active ports with R_j > 0, ∑_j |κ_mj| = 2 Im{ω_m} to round-off when the ports are
+      // the only loss, with Im{ω_m} from the energy balance of the eigenvector. The voltage
+      // estimate 1/2 R_j |I_mj|² = |V_mj|² / (2 R_j) is smaller when the port field does
+      // not match the uniform or coaxial port mode, and zero when the mode voltage cancels.
+      // Inactive ports are not in the damping matrix and report the loss which the port
+      // termination would add.
       if (std::abs(data.R) > 0.0)
       {
         std::complex<double> I_mj = vi.I_RLC[0];
@@ -2021,6 +2228,15 @@ void PostOperator<solver_t>::MeasureFloquetPorts() const
     if (fem_op->GetFloquetPortOp().Empty())
     {
       return;
+    }
+    // Floquet port S-parameters are normalized to the incident Floquet mode of a port, so
+    // they are not computed for the excitations with a plane wave.
+    for (const auto &[idx, src] : fem_op->GetPlaneWaveOp())
+    {
+      if (idx == measurement_cache.ex_idx)
+      {
+        return;
+      }
     }
     // Determine if the excitation uses circular polarization (for output basis).
     bool circular_output = false;
@@ -2209,10 +2425,38 @@ void PostOperator<solver_t>::MeasureFarField() const
   if constexpr (solver_t == ProblemType::DRIVEN || solver_t == ProblemType::EIGENMODE)
   {
     measurement_cache.farfield.thetaphis = surf_post_op.farfield.thetaphis;
+    if (farfield_back.empty())
+    {
+      // NOTE: measurement_cache.freq is omega (it has a factor of 2pi).
+      measurement_cache.farfield.E_field =
+          surf_post_op.GetFarFieldrE(measurement_cache.farfield.thetaphis, Es ? *Es : *E,
+                                     Es ? *Bs : *B, measurement_cache.freq);
+      return;
+    }
 
-    // NOTE: measurement_cache.freq is omega (it has a factor of 2pi).
-    measurement_cache.farfield.E_field = surf_post_op.GetFarFieldrE(
-        measurement_cache.farfield.thetaphis, *E, *B, measurement_cache.freq);
+    // Evaluate the backscattering directions of all plane waves together with the
+    // far-field directions, so that the set of directions (and the assembled far-field
+    // functional) does not change with the excitation.
+    const std::size_t n = surf_post_op.farfield.size();
+    auto thetaphis = surf_post_op.farfield.thetaphis;
+    for (const auto &[idx, thetaphi] : farfield_back)
+    {
+      thetaphis.push_back(thetaphi);
+    }
+    auto rE = surf_post_op.GetFarFieldrE(thetaphis, *Es, *Bs, measurement_cache.freq);
+    std::size_t i = n;
+    for (const auto &[idx, thetaphi] : farfield_back)
+    {
+      if (idx == measurement_cache.ex_idx)
+      {
+        measurement_cache.farfield.E0 = fem_op->GetPlaneWaveOp().GetSource(idx).amplitude;
+        measurement_cache.farfield.thetaphi_back = thetaphi;
+        measurement_cache.farfield.E_back = rE[i];
+      }
+      i++;
+    }
+    rE.resize(n);
+    measurement_cache.farfield.E_field = std::move(rE);
   }
 }
 
@@ -2298,15 +2542,29 @@ void PostOperator<solver_t>::MeasureProbes() const
 using fmt::format;
 
 template <ProblemType solver_t>
-std::optional<double> PostOperator<solver_t>::MeasureAndPrintAll(int ex_idx, int step,
-                                                                 const ComplexVector &e,
-                                                                 const ComplexVector &b,
-                                                                 std::complex<double> omega)
+std::optional<double> PostOperator<solver_t>::MeasureAndPrintAll(
+    int ex_idx, int step, const ComplexVector &e, const ComplexVector &b,
+    std::complex<double> omega, const ComplexVector *e_s, const ComplexVector *b_s)
   requires(solver_t == ProblemType::DRIVEN)
 {
   BlockTimer bt0(Timer::POSTPRO);
   SetEGridFunction(e);
   SetBGridFunction(b);
+  MFEM_VERIFY(!e_s == !b_s, "The scattered E and B fields must be given together!");
+  MFEM_VERIFY(!e_s || Es, "Scattered fields are only given with plane wave excitations!");
+  if (Es)
+  {
+    // Without a plane wave on this excitation, the scattered field is the total field.
+    const ComplexVector &es = e_s ? *e_s : e, &bs = b_s ? *b_s : b;
+    Es->Real().SetFromTrueDofs(es.Real());
+    Es->Imag().SetFromTrueDofs(es.Imag());
+    Bs->Real().SetFromTrueDofs(bs.Real());
+    Bs->Imag().SetFromTrueDofs(bs.Imag());
+    Es->Real().ExchangeFaceNbrData();
+    Es->Imag().ExchangeFaceNbrData();
+    Bs->Real().ExchangeFaceNbrData();
+    Bs->Imag().ExchangeFaceNbrData();
+  }
 
   measurement_cache = {};
   measurement_cache.freq = omega;
@@ -2347,11 +2605,13 @@ void PostOperator<solver_t>::ConfigureReducedPostprocessing(const RomOperator &r
   reduced_postprocessing_tol =
       std::max(0.1 * tol, 1.0e7 * std::numeric_limits<double>::epsilon());
   // The reduced magnetic form contains curl(E) only, while a Floquet wave vector adds a
-  // frequency-dependent k × E correction to the full magnetic flux density.
+  // frequency-dependent k × E correction to the full magnetic flux density. The outputs of
+  // plane waves are those of the total field, which is not in the span of the basis.
   if (fem_op->GetMaterialOp().HasWaveVector() || !fem_op->GetFloquetPortOp().Empty() ||
-      fem_op->GetSurfaceCurrentOp().Size() > 0 || !surf_post_op.flux_surfs.empty() ||
-      !surf_post_op.eps_surfs.empty() || surf_post_op.farfield.size() > 0 ||
-      !interp_op.GetProbes().empty() || !fem_op->GetPortExcitations().HasSParameters())
+      !fem_op->GetPlaneWaveOp().Empty() || fem_op->GetSurfaceCurrentOp().Size() > 0 ||
+      !surf_post_op.flux_surfs.empty() || !surf_post_op.eps_surfs.empty() ||
+      surf_post_op.farfield.size() > 0 || !interp_op.GetProbes().empty() ||
+      !fem_op->GetPortExcitations().HasSParameters())
   {
     return;
   }
@@ -2875,8 +3135,9 @@ void PostOperator<solver_t>::MeasureFinalize(const ErrorIndicator &indicator)
   BlockTimer bt0(Timer::POSTPRO);
   post_op_csv.FinalizeCSVData();
   // Pass nullptr for the indicator if it is empty (no AMR), so the write functions
-  // skip the indicator grid function but still save the mesh and rank partition.
-  const ErrorIndicator *ind_ptr = (indicator.Local().Size() > 0) ? &indicator : nullptr;
+  // skip the indicator grid function but still save the mesh and rank partition. A process
+  // without elements has no local indicators, and must make the same calls as the others.
+  const ErrorIndicator *ind_ptr = (indicator.NumSamples() > 0) ? &indicator : nullptr;
   if (ind_ptr)
   {
     auto indicator_stats = indicator.GetSummaryStatistics(fem_op->GetComm());
@@ -2938,14 +3199,19 @@ std::optional<double> PostOperator<solver_t>::MeasureAndPrintAll(
     const int nd_sz = nd_fs.GetTrueVSize();
     const int l2_sz = l2_fs.GetTrueVSize();
     ComplexVector b(l2_sz);
+    b.UseDevice(true);
 
     // Get Et true DOFs.
     Vector etr(nd_sz), eti(nd_sz);
+    etr.UseDevice(true);
+    eti.UseDevice(true);
     E->Real().GetTrueDofs(etr);
     E->Imag().GetTrueDofs(eti);
 
     // Apply curl: curl(Et_r) and curl(Et_i).
     Vector curl_etr(l2_sz), curl_eti(l2_sz);
+    curl_etr.UseDevice(true);
+    curl_eti.UseDevice(true);
     Curl.Mult(etr, curl_etr);
     Curl.Mult(eti, curl_eti);
 
@@ -2970,6 +3236,19 @@ std::optional<double> PostOperator<solver_t>::MeasureAndPrintAll(
     Bt_inplane->Imag().ProjectCoefficient(bt_imag_coeff);
     Bt_inplane->Real().ExchangeFaceNbrData();
     Bt_inplane->Imag().ExchangeFaceNbrData();
+  }
+  // z_hat x Bt from the true dofs of Et and En, exact in the ND space.
+  {
+    ComplexVector w(et.Size()), grad_en(et.Size());
+    w.UseDevice(true);
+    grad_en.UseDevice(true);
+    Grad->Mult(en.Real(), grad_en.Real());
+    Grad->Mult(en.Imag(), grad_en.Imag());
+    w = et;
+    w *= kn / omega;
+    w.AXPY(std::complex<double>(0.0, -1.0 / omega), grad_en);
+    zxBt->Real().SetFromTrueDofs(w.Real());
+    zxBt->Imag().SetFromTrueDofs(w.Imag());
   }
 
   measurement_cache = {};

@@ -10,9 +10,11 @@
 #include <numbers>
 #include <Eigen/Dense>
 #include <fmt/core.h>
+#include <fmt/ranges.h>
 #include <mfem.hpp>
 #include "drivers/fluxerrorestimator.hpp"
 #include "fem/errorindicator.hpp"
+#include "fem/fespace.hpp"
 #include "fem/mesh.hpp"
 #include "linalg/errorestimator.hpp"
 #include "linalg/floquetcorrection.hpp"
@@ -22,6 +24,7 @@
 #include "linalg/vector.hpp"
 #include "models/floquetportoperator.hpp"
 #include "models/lumpedportoperator.hpp"
+#include "models/planewaveoperator.hpp"
 #include "models/portexcitations.hpp"
 #include "models/postoperator.hpp"
 #include "models/romoperator.hpp"
@@ -57,6 +60,10 @@ DrivenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
                  "Reverting to uniform sweep!\n",
                  iodata.solver.driven.prom_indices.size());
     adaptive = false;
+    if (iodata.solver.driven.adaptive_save_basis)
+    {
+      Mpi::Warning("\"AdaptiveSaveBasis\" has no effect with the uniform sweep!\n");
+    }
   }
   SaveMetadata(space_op.GetNDSpaces());
   Mpi::Print("\nComputing {}frequency response for:\n{}", adaptive ? "adaptive fast " : "",
@@ -77,6 +84,17 @@ DrivenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
   // Main frequency sweep loop.
   return {adaptive ? SweepAdaptive(space_op) : SweepUniform(space_op),
           space_op.GlobalTrueVSize()};
+}
+
+bool DrivenSolver::AddMarkedElements(Mesh &mesh, mfem::Array<int> &marked_elements) const
+{
+  if (iodata.domains.plane_wave.empty())
+  {
+    return false;
+  }
+  PlaneWaveOperator plane_wave_op(iodata.domains.plane_wave, iodata.units, mesh.Get(),
+                                  false);
+  return plane_wave_op.AddLayerToMarkedElements(mesh, marked_elements);
 }
 
 ErrorIndicator DrivenSolver::SweepUniform(SpaceOperator &space_op) const
@@ -121,6 +139,40 @@ ErrorIndicator DrivenSolver::SweepUniform(SpaceOperator &space_op) const
     floquet_corr = std::make_unique<FloquetCorrSolver<ComplexVector>>(
         space_op.GetMaterialOp(), space_op.GetNDSpace(), space_op.GetRTSpace(),
         iodata.solver.linear.tol, iodata.solver.linear.max_it, 0);
+  }
+
+  // Compute B = -1/(iω) ∇ x E on the true dofs.
+  auto CurlE = [&](const ComplexVector &E, ComplexVector &B, double omega)
+  {
+    Curl.Mult(E.Real(), B.Real());
+    Curl.Mult(E.Imag(), B.Imag());
+    B *= -1.0 / (1i * omega);
+    if (space_op.GetMaterialOp().HasWaveVector())
+    {
+      // Calculate B field correction for Floquet BCs: B += k_F(ω)/ω × E.
+      // With k₀ = k_F_ref/ω_ref stored, k_F(ω)/ω = k_F_ref/ω_ref = k₀, so scale = 1.
+      floquet_corr->AddMult(
+          E, B, space_op.GetMaterialOp().HasFloquetFrequencyScaling() ? 1.0 : 1.0 / omega);
+    }
+  };
+
+  // With a plane wave, the solution is the total field on its total-field region and the
+  // scattered field elsewhere. The outputs take the total field everywhere, and the far
+  // field and the error estimates outside of the total-field region the scattered field.
+  const auto &plane_wave_op = space_op.GetPlaneWaveOp();
+  ComplexVector E_t, B_t, E_s, B_s;
+  if (!plane_wave_op.Empty())
+  {
+    for (auto *v : {&E_t, &E_s})
+    {
+      v->SetSize(Curl.Width());
+      v->UseDevice(true);
+    }
+    for (auto *v : {&B_t, &B_s})
+    {
+      v->SetSize(Curl.Height());
+      v->UseDevice(true);
+    }
   }
 
   // Main excitation and frequency loop.
@@ -204,6 +256,7 @@ ErrorIndicator DrivenSolver::SweepUniform(SpaceOperator &space_op) const
 
       // Solve linear system.
       space_op.GetExcitationVector(excitation_idx, omega, RHS);
+      space_op.AddPlaneWaveExcitationVector(excitation_idx, omega, *A, RHS);
       if (E_prev.Size() > 1)
       {
         BlockTimer bt(Timer::KSP_INITIAL_GUESS);
@@ -237,24 +290,25 @@ ErrorIndicator DrivenSolver::SweepUniform(SpaceOperator &space_op) const
                  linalg::Norml2(space_op.GetComm(), E),
                  linalg::Norml2(space_op.GetComm(), RHS));
 
-      // Compute B = -1/(iω) ∇ x E on the true dofs.
-      Curl.Mult(E.Real(), B.Real());
-      Curl.Mult(E.Imag(), B.Imag());
-      B *= -1.0 / (1i * omega);
-      if (space_op.GetMaterialOp().HasWaveVector())
-      {
-        // Calculate B field correction for Floquet BCs: B += k_F(ω)/ω × E.
-        // With k₀ = k_F_ref/ω_ref stored, k_F(ω)/ω = k_F_ref/ω_ref = k₀, so scale = 1.
-        floquet_corr->AddMult(
-            E, B,
-            space_op.GetMaterialOp().HasFloquetFrequencyScaling() ? 1.0 : 1.0 / omega);
-      }
-
       if (omega_i == omega_start)
       {
         // Switch ParaView subfolders once per excitation, after the first solve.
         post_op.InitializeParaviewDataCollection(excitation_idx);
       }
+      if (plane_wave_op.GetTotalAndScatteredField(excitation_idx, omega,
+                                                  space_op.GetNDSpace(), E, E_t, E_s))
+      {
+        CurlE(E_t, B_t, omega);
+        CurlE(E_s, B_s, omega);
+        post_op.MeasureAndPrintAll(excitation_idx, int(omega_i), E_t, B_t, omega, &E_s,
+                                   &B_s);
+        Mpi::Print(" Updating solution error estimates\n");
+        estimator.AddErrorIndicator(E_t, B_t, E_s, B_s,
+                                    plane_wave_op.GetSource(excitation_idx).attr_marker,
+                                    omega, indicator);
+        continue;
+      }
+      CurlE(E, B, omega);
       auto total_domain_energy =
           post_op.MeasureAndPrintAll(excitation_idx, int(omega_i), E, B, omega);
 
@@ -314,6 +368,38 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
         iodata.solver.linear.tol, iodata.solver.linear.max_it, 0);
   }
 
+  // Compute B = -1/(iω) ∇ x E on the true dofs.
+  auto CurlE = [&](const ComplexVector &E, ComplexVector &B, double omega)
+  {
+    Curl.Mult(E.Real(), B.Real());
+    Curl.Mult(E.Imag(), B.Imag());
+    B *= -1.0 / (1i * omega);
+    if (space_op.GetMaterialOp().HasWaveVector())
+    {
+      // Calculate B field correction for Floquet BCs: B += k_F(ω)/ω × E.
+      // With k₀ = k_F_ref/ω_ref stored, k_F(ω)/ω = k_F_ref/ω_ref = k₀, so scale = 1.
+      floquet_corr->AddMult(
+          E, B, space_op.GetMaterialOp().HasFloquetFrequencyScaling() ? 1.0 : 1.0 / omega);
+    }
+  };
+
+  // Total and scattered fields of the plane wave excitations, as for the uniform sweep.
+  const auto &plane_wave_op = space_op.GetPlaneWaveOp();
+  ComplexVector E_t, B_t, E_s, B_s;
+  if (!plane_wave_op.Empty())
+  {
+    for (auto *v : {&E_t, &E_s})
+    {
+      v->SetSize(Curl.Width());
+      v->UseDevice(true);
+    }
+    for (auto *v : {&B_t, &B_s})
+    {
+      v->SetSize(Curl.Height());
+      v->UseDevice(true);
+    }
+  }
+
   // Configure the PROM operator which performs the parameter space sampling and basis
   // construction during the offline phase as well as the PROM solution during the online
   // phase.
@@ -330,7 +416,11 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
       max_size_per_excitation, port_excitations.Size(),
       iodata.solver.driven.adaptive_circuit_synthesis);
 
-  // Add ports to PROM if we do synthesis.
+  // Add ports to PROM if we do synthesis, followed by the anchor solves for any ports opted
+  // in via "SynthesisAnchor" (default screening frequency ν is 1/10 of the lowest sweep
+  // sample, well below the band so the anchors capture the inductive-limit response). They
+  // are added before the offline sampling loop so the RHS1r projection bookkeeping stays
+  // consistent.
   if (iodata.solver.driven.adaptive_circuit_synthesis)
   {
     prom_op.AddLumpedPortModesForSynthesis();
@@ -340,6 +430,25 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
       // The choice rescales the basis vector but does not change correctness.
       const double omega_ref = 0.5 * (omega_sample.front() + omega_sample.back());
       prom_op.AddWavePortModesForSynthesis(omega_ref);
+    }
+    if (prom_op.NumSynthesisAnchorPorts() > 0)
+    {
+      // Screening frequencies in ascending order.
+      const auto &nu = iodata.solver.driven.adaptive_circuit_synthesis_anchor_freq;
+      std::vector<double> nu_GHz;
+      for (auto nu_k : nu)
+      {
+        nu_GHz.push_back(nu_k * unit_GHz);
+      }
+      Mpi::Print(" Anchor screening frequenc{}: ν/2π = {:.3e} GHz\n",
+                 (nu.size() > 1) ? "ies" : "y", fmt::join(nu_GHz, ", "));
+      if (nu.front() >= omega_sample.front())
+      {
+        Mpi::Warning("The lowest anchor screening frequency ({:.3e} GHz) is not below the "
+                     "sweep band, so its anchors are not quasistatic!\n",
+                     nu_GHz.front());
+      }
+      prom_op.AddLumpedPortAnchorModesForSynthesis(nu);
     }
   }
 
@@ -372,18 +481,20 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
     prom_op.UpdateMRI(excitation_idx, omega, update.c);
 
     // Compute B = -1/(iω) ∇ x E on the true dofs, and set the internal GridFunctions in
-    // PostOperator for energy postprocessing and error estimation.
+    // PostOperator for energy postprocessing and error estimation. With a plane wave, the
+    // error indicator is that of the total and scattered fields (see SweepUniform).
     BlockTimer bt0(Timer::POSTPRO);
-    Curl.Mult(E.Real(), B.Real());
-    Curl.Mult(E.Imag(), B.Imag());
-    B *= -1.0 / (1i * omega);
-    if (space_op.GetMaterialOp().HasWaveVector())
+    if (plane_wave_op.GetTotalAndScatteredField(excitation_idx, omega,
+                                                space_op.GetNDSpace(), E, E_t, E_s))
     {
-      // Calculate B field correction for Floquet BCs: B += k_F(ω)/ω × E.
-      // With k₀ = k_F_ref/ω_ref stored, k_F(ω)/ω = k₀, so scale = 1.
-      floquet_corr->AddMult(
-          E, B, space_op.GetMaterialOp().HasFloquetFrequencyScaling() ? 1.0 : 1.0 / omega);
+      CurlE(E_t, B_t, omega);
+      CurlE(E_s, B_s, omega);
+      estimator.AddErrorIndicator(E_t, B_t, E_s, B_s,
+                                  plane_wave_op.GetSource(excitation_idx).attr_marker,
+                                  omega, indicator);
+      return update.error;
     }
+    CurlE(E, B, omega);
 
     // Measure domain energies for the error indicator only. Don't exchange face_nbr_data,
     // unless printing paraview fields.
@@ -407,7 +518,7 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
   Eh.UseDevice(true);
   auto CertifyPROM = [&](int excitation_idx, double omega)
   {
-    prom_op.SolvePROM(omega);
+    prom_op.SolvePROM(omega, excitation_idx);
     prom_op.ExpandPROMSolution(excitation_idx, Eh);
     if (linalg::Norml2(space_op.GetComm(), Eh) == 0.0)
     {
@@ -575,6 +686,15 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
   prom_op.PrepareOnlinePhase();
   post_op.ConfigureReducedPostprocessing(prom_op, iodata.solver.driven.adaptive_tol);
 
+  // Optionally write the PROM basis and its curl; the online sweep below records the
+  // reduced solution coefficients, so the fields E(ω) = Σₖ yₖ(ω) Eₖ and
+  // B(ω) = (i / ω) Σₖ yₖ(ω) ∇×Eₖ can be rebuilt offline at every output frequency.
+  const bool save_basis = iodata.solver.driven.adaptive_save_basis;
+  if (save_basis)
+  {
+    post_op.WriteBasisGridFunctions(prom_op.GetBasis());
+  }
+
   // Main fast frequency sweep loop (online phase).
   Mpi::Print("\nBeginning fast frequency sweep online phase\n");
   space_op.GetWavePortOp().SetSuppressOutput(false);  // Disable output suppression
@@ -591,6 +711,10 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
     // Reduced postprocessing evaluates the outputs from the reduced solution, mostly
     // without expanding it.
     const Eigen::VectorXcd y = prom_op.GetReducedSolution(excitation_idx);
+    if (save_basis)
+    {
+      post_op.RecordBasisCoefficients(excitation_idx, omega_i, omega_sample.size(), y);
+    }
     const bool reduced = post_op.HasReducedPostprocessing() &&
                          !post_op.WillWriteFields(static_cast<int>(omega_i));
     const bool expand = !reduced || post_op.ReducedPostprocessingNeedsField(excitation_idx);
@@ -617,17 +741,17 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
     BlockTimer bt0(Timer::POSTPRO);
     Mpi::Print(" Sol. ||E|| = {:.6e}\n", linalg::Norml2(space_op.GetComm(), E));
 
-    // Compute B = -1/(iω) ∇ x E on the true dofs.
-    Curl.Mult(E.Real(), B.Real());
-    Curl.Mult(E.Imag(), B.Imag());
-    B *= -1.0 / (1i * omega);
-    if (space_op.GetMaterialOp().HasWaveVector())
+    // Compute B = -1/(iω) ∇ x E on the true dofs, with the total and scattered fields of a
+    // plane wave.
+    if (plane_wave_op.GetTotalAndScatteredField(excitation_idx, omega,
+                                                space_op.GetNDSpace(), E, E_t, E_s))
     {
-      // Calculate B field correction for Floquet BCs: B += k_F(ω)/ω × E.
-      // With k₀ = k_F_ref/ω_ref stored, k_F(ω)/ω = k_F_ref/ω_ref = k₀, so scale = 1.
-      floquet_corr->AddMult(
-          E, B, space_op.GetMaterialOp().HasFloquetFrequencyScaling() ? 1.0 : 1.0 / omega);
+      CurlE(E_t, B_t, omega);
+      CurlE(E_s, B_s, omega);
+      post_op.MeasureAndPrintAll(excitation_idx, int(omega_i), E_t, B_t, omega, &E_s, &B_s);
+      return;
     }
+    CurlE(E, B, omega);
     post_op.MeasureAndPrintAll(excitation_idx, int(omega_i), E, B, omega);
   };
 
@@ -655,7 +779,7 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
       }
       for (std::size_t omega_i = 0; omega_i < omega_sample.size(); omega_i++)
       {
-        prom_op.SolvePROM(omega_sample[omega_i]);
+        prom_op.SolvePROM(omega_sample[omega_i], excitation_idx);
         postprocess_online_point(excitation_idx, omega_i);
       }
     }
@@ -665,6 +789,10 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
   {
     BlockTimer bt0(Timer::POSTPRO);
     SaveMetadata(prom_op.GetLinearSolver());
+    if (save_basis)
+    {
+      post_op.WriteBasisCoefficients(omega_sample);
+    }
   }
   space_op.GetWavePortOp().PrintReducedModelStats();
   post_op.MeasureFinalize(indicator);
