@@ -100,10 +100,10 @@ runs:
           CUDA_ARGS=""
         fi
 
-        # GCC 15.3, which Spack builds, compiles the gcc toolchain and the Fortran of the llvm one,
-        # rather than the GCC of the runner, which depends on its OS: GCC 15.1 and 15.2 miscompile
-        # complex arithmetic for x86 targets with FMA (https://gcc.gnu.org/PR124802).
-        GCC_SPEC="gcc@15.3"
+        # GCC 16.2, which Spack builds, compiles the gcc toolchain and the Fortran of the llvm one,
+        # rather than the GCC of the runner, which depends on its OS (GCC 15.2 of Ubuntu 26.04 has
+        # https://gcc.gnu.org/PR124802).
+        GCC_SPEC="gcc@16.2"
         if [[ "${{ inputs.toolchain }}" == "intel-oneapi" ]]; then
           MATH_LIBS="${{ inputs.math-libs || 'intel-oneapi-mkl' }}"
           MPI_IMPL="intel-oneapi-mpi"
@@ -120,9 +120,9 @@ runs:
         fi
         PALACE_SPEC="local.palace@develop+libxsmm+superlu-dist+mumps+sundials+strumpack+slepc+arpack${{ inputs.variant }} ${CUDA_ARGS}"
         if [[ "${{ inputs.toolchain }}" == "gcc" ]]; then
-          # Palace asks for GCC 15.3, and its dependencies follow. A requirement of gcc@15.3 for
-          # C and C++ would apply to the compilers of GCC 15.3 itself.
-          PALACE_SPEC="${PALACE_SPEC} %${GCC_SPEC}"
+          # Palace asks for this GCC and propagates it to its dependencies (%%). A requirement of
+          # it for C and C++ would apply to the compilers of this GCC itself.
+          PALACE_SPEC="${PALACE_SPEC} %%${GCC_SPEC}"
         fi
 
         cat << EOF > spack.yaml
@@ -250,6 +250,7 @@ runs:
         # GCC has an environment of its own, with the same store: Spack offers the compilers of its
         # store to the environment of Palace. A group of that environment, as in the containers,
         # would leave Palace out of the default group, the only one that --test root applies to.
+        # TODO: Use a group once --test root of Spack applies to the roots of the other groups.
         # The toolchain builds GCC, since its requirements apply to the compilers of GCC too.
         if [[ "${{ inputs.toolchain }}" != "intel-oneapi" ]]; then
           mkdir -p compilers
