@@ -956,3 +956,134 @@ TEST_CASE(
   CHECK(a.candidates[0].reading_no_box);
   CHECK(a.candidates[0].reading.i_m == 0);
 }
+
+namespace
+{
+
+// THE INDEX'S SYNTHETIC STORE (WR-R25 (B)): sections of a neighbour's gap end at -gap (a
+// ground interval from -a; none at gap >= a) and an own strip end at width (clipped at a),
+// in two buckets (plain; facing at g = 6 with a facing ground from facing_end). Drawn
+// numbers at the store's 1-pm grid (Pm); planted ones as given. An invalid R makes a
+// problem its own checks refuse (Within2D's input refusal for every station of its bucket).
+double Pm(double x)
+{
+  return std::round(x * 1e6) / 1e6;
+}
+
+SectionProblem Strip(double gap, double width, bool facing = false, double facing_end = 0.0)
+{
+  auto s = Section(0.0);
+  s.x1[0] = {std::min(width, s.a)};
+  if (gap < s.a)
+  {
+    s.x0[0] = {-s.a, 0.0}, s.x1[0] = {-gap, s.x1[0][0]};
+    s.kind[0] = {kKindGround, kKindOwn}, s.group[0] = {1, 0};
+  }
+  if (facing)
+  {
+    s.disc = "[\"planted facing section\"]";
+    s.facing = true, s.g = 6.0;
+    s.x0[1] = {facing_end}, s.x1[1] = {s.a}, s.kind[1] = {kKindGround}, s.group[1] = {2};
+  }
+  return s;
+}
+
+struct Lcg  // a fixed sequence: the store is the same on every machine
+{
+  std::uint64_t x = 88172645463325252ull;
+  double operator()(double lo, double hi)
+  {
+    x = x * 6364136223846793005ull + 1442695040888963407ull;
+    return lo + (hi - lo) * static_cast<double>(x >> 11) * 0x1.0p-53;
+  }
+};
+
+}  // namespace
+
+TEST_CASE("IdentificationV2 lookup: the index inside a section bucket tests a superset of "
+          "the representatives within t and of the input refusals, near ties at t's edge "
+          "among them (WR-R25 (B))",
+          "[identificationv2][lookup][Serial]")
+{
+  const double a = 30.0, tR = kMatchingToleranceR * 10.0;  // t R = 0.2 um
+  Lcg draw;
+  Library library;
+  std::vector<SectionProblem> made;
+  for (int i = 0; i < 20000; i++)
+  {
+    const bool facing = i % 4 == 3, none = i % 50 == 0, clipped = i % 7 == 0;
+    auto s = Strip(none ? a : Pm(draw(0.5, 29.9)), clipped ? a : Pm(draw(0.5, 29.9)),
+                   facing, Pm(draw(-29.9, 29.9)));
+    s.R = (i % 997 == 5) ? -1.0 : s.R;  // its own checks refuse it
+    made.push_back(s);
+  }
+  // Mode (ii)'s band: representatives with no end within but one at |x| near a - 2 t R.
+  for (const double d : {-1e-6, -4e-15, 0.0, 4e-15, 1e-6})
+  {
+    made.push_back(Strip(a - 2.0 * tR + d, a));
+    made.push_back(Strip(a - 2.0 * tR + 0.15 + d, a));  // within t of a shallow end
+  }
+  for (std::size_t i = 0; i < made.size(); i++)
+  {
+    library.entries.push_back(
+        EntrySection("x" + std::to_string(i), static_cast<std::int64_t>(i) + 1, made[i]));
+  }
+  // The stations: drawn; near ties (a facing representative's facing end moved by t R
+  // and by t R plus or minus 1e-12, 4e-15 um: its sheet-0 widths kept, as the narrow
+  // clause would refuse a width moved by t R); mode (ii) stations (no end at depth but
+  // the served edge: one shallow ground end, or none).
+  std::vector<SectionProblem> stations;
+  for (int k = 0; k < 100; k++)
+  {
+    stations.push_back(
+        Strip(Pm(draw(0.5, 29.9)), Pm(draw(0.5, 29.9)), k % 4 == 3, Pm(draw(-29.9, 29.9))));
+  }
+  const auto tie_of = [](int k) { return static_cast<std::size_t>(4 * (79 * k + 4) + 3); };
+  for (int k = 0; k < 60; k++)  // a facing representative, its facing end moved alone
+  {
+    const auto &e = made[tie_of(k)];  // facing: i % 4 == 3 (none of i % 997 == 5)
+    const double d = std::array<double, 6>{0.0, 1e-12, -1e-12, 4e-15, -4e-15, 0.0}[k % 6];
+    const double gap = e.x1[0].size() == 2 ? -e.x1[0][0] : a, width = e.x1[0].back();
+    const double sign = (e.x0[1][0] > 0.0) ? -1.0 : 1.0;  // inside (-a, a)
+    stations.push_back(Strip(gap, width, true, e.x0[1][0] + sign * (tR + d)));
+  }
+  stations.push_back(Strip(a - tR + 0.05, a));  // a shallow ground end at 29.85
+  stations.push_back(Strip(a, a));              // no neighbour, the strip clipped
+  LibraryLookup lookup(library, {}, [](const LibraryEntry &) { return SheetContacts{}; });
+  std::int64_t tested = 0, within = 0, edge_in = 0, edge_out = 0;
+  for (std::size_t k = 0; k < stations.size(); k++)
+  {
+    const auto &st = stations[k];
+    REQUIRE(CheckSectionProblem(st).empty());
+    const auto candidates = lookup.SectionCandidates(st);
+    tested += static_cast<std::int64_t>(candidates.size());
+    std::vector<std::size_t> needed;  // the plain scan's within t and input refusals
+    for (std::size_t i = 0; i < made.size(); i++)
+    {
+      if (BucketKey2D(made[i]) != BucketKey2D(st))
+      {
+        continue;
+      }
+      const auto d = Within2D(st, made[i], kMatchingToleranceR);
+      if (d.within || d.cause == static_cast<std::uint8_t>(Cause2D::kInput))
+      {
+        needed.push_back(i);
+        within += d.within ? 1 : 0;
+      }
+      if (k >= 100 && k < 160 && i == tie_of(static_cast<int>(k) - 100))
+      {
+        (d.within ? edge_in : edge_out)++;
+      }
+    }
+    CAPTURE(k);
+    CHECK(
+        std::includes(candidates.begin(), candidates.end(), needed.begin(), needed.end()));
+  }
+  CHECK(within > 0);
+  CHECK(edge_in > 0);  // the near ties fall both ways at t's edge
+  CHECK(edge_out > 0);
+  // The index's reach: tens of representatives tested a station, not the bucket.
+  CHECK(tested < 400 * static_cast<std::int64_t>(stations.size()));
+  WARN("index: " << tested << " tested over " << stations.size() << " stations; " << within
+                 << " within t; near ties " << edge_in << " in, " << edge_out << " out");
+}

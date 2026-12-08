@@ -964,6 +964,16 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     count; a rank's failure is a named stop told on every rank. The wiring prints a line of
     stage times (the store read; the section lookup with its stations, representatives,
     buckets and pairs tested; the 3D lookup and the runs). Switch-off outputs unchanged.
+  - IDENTIFICATION v2, THE INDEX INSIDE A SECTION BUCKET (lane idv2-wire, ruling WR-R25
+    (B)): a station is tested by `Within2D` only against the representatives of its bucket
+    that the index's windows find (`LibraryLookup::SectionCandidates`), by two necessary
+    conditions of the end clause (`SectionEnds`): an end of the station at depth has an
+    end of the representative of its side and label within t R (the two ends nearest the
+    edge, intersected); a station with no end at depth but its served edge is met only by
+    representatives whose ends at depth lie at |x| > a - 2 t R. Representatives whose
+    problem fails its own checks are always tested. The same representatives are found
+    within t and refused in the same order as by the plain scan, so every answer is
+    unchanged. Switch-off outputs unchanged.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the
