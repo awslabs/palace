@@ -5,6 +5,7 @@
 #include <stdexcept>
 #include <string>
 #include <tuple>
+#include <utility>
 #include <vector>
 #include <catch2/catch_test_macros.hpp>
 #include "models/identificationv2resolution.hpp"
@@ -140,6 +141,93 @@ TEST_CASE("IdentificationV2 resolution of a Maxwell run: A SERVED SET NOT READ (
       CHECK(row.resolution_information.find(',') == std::string::npos);  // a table cell
     }
   }
+}
+
+namespace
+{
+
+// A mode's fingerprint by hand (the table's form): its SA and MS raw participations on the
+// interfaces 1 and 2 and its lumped ports' |EPR|.
+ParticipationModeSignature Signature(int point, double frequency, double sa, double ms,
+                                     std::map<int, double> ports = {})
+{
+  ParticipationModeSignature s;
+  s.point = point, s.frequency = frequency;
+  s.participation = {{1, sa}, {2, ms}};
+  s.ports = std::move(ports);
+  return s;
+}
+
+}  // namespace
+
+TEST_CASE(
+    "IdentificationV2 resolution of a Maxwell run: THE FOLLOW STEP (FollowUnmatchedModes, "
+    "ruling CN-R32 Q2 (B)): a crossing of two distinct modes refused by the rule is "
+    "followed on the new route only; an ambiguous mode stays refused; the ports tell "
+    "two modes of equal participations apart",
+    "[identificationv2][Serial]")
+{
+  std::vector<SurfaceParticipationRow> v2(1), old(1);
+  v2[0].version4_route = true;
+  // Two distinct modes cross: the nearest previous mode is the other one.
+  const std::vector<ParticipationModeSignature> before = {Signature(1, 5.00, 0.8, 0.2),
+                                                          Signature(2, 5.10, 0.2, 0.8)},
+                                                after = {Signature(1, 5.02, 0.2, 0.8),
+                                                         Signature(2, 5.12, 0.8, 0.2)};
+  const auto rule = MatchParticipationModes(before, after);
+  CHECK(!rule.at(1).joined);
+  CHECK(!rule.at(2).joined);
+  auto followed = rule;
+  FollowUnmatchedModes(followed, before, after, v2);
+  for (const auto &[point, nearest] : {std::pair{1, 2}, std::pair{2, 1}})
+  {
+    INFO("mode " << point);
+    CHECK(followed.at(point).joined);
+    CHECK(followed.at(point).nearest == nearest);
+    CHECK(followed.at(point).failed.empty());
+    CHECK(followed.at(point).overlap >= kParticipationModeMinOverlap);
+  }
+  auto kept = rule;  // the old route's table: its rule alone
+  FollowUnmatchedModes(kept, before, after, old);
+  for (int point : {1, 2})
+  {
+    CHECK(!kept.at(point).joined);
+    CHECK(kept.at(point).nearest == rule.at(point).nearest);
+    CHECK(kept.at(point).failed == rule.at(point).failed);
+  }
+  // Two same-field modes closer than the ambiguity window: refused by the rule, and the
+  // follow step does not take a mode whose fingerprint passes with two previous modes.
+  const std::vector<ParticipationModeSignature> near = {Signature(1, 5.000, 0.8, 0.2),
+                                                        Signature(2, 5.001, 0.79, 0.21)},
+                                                near2 = {Signature(1, 5.0004, 0.8, 0.2),
+                                                         Signature(2, 5.0015, 0.79, 0.21)};
+  auto ambiguous = MatchParticipationModes(near, near2);
+  CHECK(ambiguous.at(1).failed == "not unique");
+  FollowUnmatchedModes(ambiguous, near, near2, v2);
+  CHECK(!ambiguous.at(1).joined);
+  // Equal participations, different ports (E-14): the ports alone tell the crossing apart.
+  const std::map<int, double> qubit = {{7, 0.9}}, resonator = {{7, 0.01}};
+  const std::vector<ParticipationModeSignature> ported = {Signature(1, 5.00, 0.5, 0.5,
+                                                                    qubit),
+                                                          Signature(2, 5.10, 0.5, 0.5,
+                                                                    resonator)},
+                                                ported2 = {
+                                                    Signature(1, 5.02, 0.5, 0.5, resonator),
+                                                    Signature(2, 5.12, 0.5, 0.5, qubit)};
+  auto by_ports = MatchParticipationModes(ported, ported2);
+  FollowUnmatchedModes(by_ports, ported, ported2, v2);
+  CHECK(by_ports.at(1).joined);
+  CHECK(by_ports.at(1).nearest == 2);
+  CHECK(by_ports.at(2).nearest == 1);
+  // Without the ports the two are one field and the rule itself joins each to the other
+  // mode: THE STATED LIMIT (CN-R32), read as a jump unless the two values agree.
+  const std::vector<ParticipationModeSignature> bare = {Signature(1, 5.00, 0.5, 0.5),
+                                                        Signature(2, 5.10, 0.5, 0.5)},
+                                                bare2 = {Signature(1, 5.02, 0.5, 0.5),
+                                                         Signature(2, 5.12, 0.5, 0.5)};
+  const auto wrong = MatchParticipationModes(bare, bare2);
+  CHECK(wrong.at(1).joined);
+  CHECK(wrong.at(1).nearest == 1);  // the frequency's nearest, whichever mode it is
 }
 
 }  // namespace palace

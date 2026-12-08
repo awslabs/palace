@@ -224,6 +224,62 @@ void ReadRowResolution(SurfaceParticipationRow &row, bool first_level)
   row.resolution_read = true;
 }
 
+void FollowUnmatchedModes(std::map<int, ParticipationModeJoin> &joins,
+                          const std::vector<ParticipationModeSignature> &previous,
+                          const std::vector<ParticipationModeSignature> &current,
+                          const std::vector<SurfaceParticipationRow> &rows)
+{
+  if (std::none_of(rows.begin(), rows.end(),
+                   [](const SurfaceParticipationRow &r) { return r.version4_route; }))
+  {
+    return;  // the old route's table: its rule alone
+  }
+  // The table's own overlap of two fingerprints: its join of the one pair.
+  auto Overlap =
+      [](const ParticipationModeSignature &p, const ParticipationModeSignature &c)
+  { return MatchParticipationModes({p}, {c}).begin()->second.overlap; };
+  std::set<int> taken;  // the previous modes the rule joined
+  for (const auto &entry : joins)
+  {
+    if (entry.second.joined)
+    {
+      taken.insert(entry.second.nearest);
+    }
+  }
+  auto Passes =
+      [&](const ParticipationModeSignature &p, const ParticipationModeSignature &c)
+  { return Overlap(p, c) >= kParticipationModeMinOverlap; };
+  // Every follow is decided against the rule's joins alone, then applied.
+  std::vector<std::pair<std::size_t, std::size_t>> follow;  // (current, previous)
+  for (std::size_t m = 0; m < current.size(); m++)
+  {
+    std::size_t passing = 0, j = previous.size();
+    for (std::size_t k = 0; k < previous.size(); k++)
+    {
+      if (Passes(previous[k], current[m]))
+      {
+        passing++, j = k;
+      }
+    }
+    const auto join = joins.find(current[m].point);
+    if (join == joins.end() || join->second.joined || passing != 1 ||
+        taken.count(previous[j].point) > 0 ||
+        std::count_if(current.begin(), current.end(),
+                      [&](const auto &c) { return Passes(previous[j], c); }) != 1)
+    {
+      continue;
+    }
+    follow.emplace_back(m, j);
+  }
+  for (const auto &[m, j] : follow)
+  {
+    auto &join = joins.at(current[m].point);
+    join.nearest = previous[j].point, join.nearest_frequency = previous[j].frequency;
+    join.overlap = Overlap(previous[j], current[m]);
+    join.joined = true, join.failed.clear();
+  }
+}
+
 std::string RouteDigest(const ServingRoute &route)
 {
   std::string bytes = PackHandOver(route.handover);

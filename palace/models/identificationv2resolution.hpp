@@ -182,6 +182,20 @@ ResolutionReading ReadResolution(const ResolutionLevel &level,
 // a reason: NOT-EVALUATED. Any other row: unchanged.
 void ReadRowResolution(SurfaceParticipationRow &row, bool first_level);
 
+// THE FOLLOW STEP OF AN EIGENMODE JOIN ON THE NEW ROUTE (ruling CN-R32 Q2 (B); addendum 2
+// s.2), after MatchParticipationModes, on a table holding a row of the new route
+// (version4_route; any other table's joins are left as they are): a current mode the rule
+// left unjoined joins the previous mode j that no mode joined when its fingerprint passes
+// (the table's own overlap at least kParticipationModeMinOverlap) with j alone among the
+// previous modes and j's passes with it alone among the current modes; else it stays
+// refused. A join the rule made is never changed; no constant of its own. It follows a
+// crossing of two distinct modes; two same-field modes that cross within half a gap can be
+// joined wrongly by the rule itself (a stated limit, CN-R32).
+void FollowUnmatchedModes(std::map<int, ParticipationModeJoin> &joins,
+                          const std::vector<ParticipationModeSignature> &previous,
+                          const std::vector<ParticipationModeSignature> &current,
+                          const std::vector<SurfaceParticipationRow> &rows);
+
 struct ServingRoute;
 struct ServedSolve;
 // THE ROUTE DIGEST of a level (addendum A4): sha256 hex of the packed hand-over
