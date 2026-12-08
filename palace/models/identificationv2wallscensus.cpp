@@ -38,7 +38,7 @@ ChunkConsumer WallsCensus::Placements()
     const auto &w = chunk.located;
     for (std::size_t p = 0; !chunk.last && p + 1 < w.offsets.size(); p++)
     {
-      keys.emplace_back(0, chunk.placements.at(p).owner);
+      keys.emplace_back(0, chunk.placements.at(p).owner);  // its OwnerList row
       auto &x = points.emplace_back();
       for (std::size_t v = w.offsets[p]; v < w.offsets[p + 1]; v++)
       {
@@ -114,7 +114,7 @@ std::vector<double> WallsCensus::Readings(const std::vector<ServedRecord> &recor
   {
     const auto it =
         by_key.find((r.run >= 0) ? std::pair<int, std::int64_t>{1, r.run}
-                                 : std::pair<int, std::int64_t>{0, r.record.owner});
+                                 : std::pair<int, std::int64_t>{0, r.record.row});
     out.push_back((it != by_key.end()) ? it->second
                                        : std::numeric_limits<double>::quiet_NaN());
   }

@@ -25,14 +25,15 @@ using namespace identv2;
 namespace
 {
 
-// A served record of field `field`: its owner, its run (-1: a placement's) and its served
-// energies by Type (SA, MS, MA).
-ServedRecord Record(std::int64_t owner, std::int64_t run,
+// A served record of field `field`: its OwnerList row, its run (-1: a placement's) and its
+// served energies by Type (SA, MS, MA); its hand-over owner index is another number (a
+// placement's record is read by its row, a run's by its run).
+ServedRecord Record(std::int64_t row, std::int64_t run,
                     std::array<double, kServedTypes> served, std::int32_t field = 0)
 {
   ServedRecord r;
-  r.record.owner = owner, r.run = run, r.record.field.field = field;
-  r.record.served = served;
+  r.record.owner = row + 1000, r.record.row = row, r.run = run;
+  r.record.field.field = field, r.record.served = served;
   return r;
 }
 
@@ -104,8 +105,8 @@ TEST_CASE("IdentificationV2 walls census: THE HOOKS AND THE READINGS on a graded
   if (rank == 0)
   {
     located.offsets = {0, 3, 5, 5};
-    located.points = {0.5, 0.5, 0.5, 5.0,  0.5, 0.5, 6.0, 0.3, 0.6,  // owner 10
-                      2.5, 0.5, 0.5, 20.0, 0.5, 0.5};                // owner 11: 1 of 2
+    located.points = {0.5, 0.5, 0.5, 5.0,  0.5, 0.5, 6.0, 0.3, 0.6,  // row 10
+                      2.5, 0.5, 0.5, 20.0, 0.5, 0.5};                // row 11: 1 of 2
     placements.resize(3);
     placements[0].owner = 10, placements[1].owner = 11, placements[2].owner = 12;
   }
@@ -149,9 +150,9 @@ TEST_CASE("IdentificationV2 walls census: THE HOOKS AND THE READINGS on a graded
   REQUIRE(h.size() == records.size());
   if (rank == 0)
   {
-    // Owner 10: sqrt(3), sqrt(18), sqrt(18): the lower median sqrt(18). Owner 11: its one
-    // point in a leaf. Owner 12: no point. Run 4: 3 x sqrt(3), 3 x sqrt(6): sqrt(3) (the
-    // lower median). Run 5 not applied; owner 99 no piece.
+    // Row 10: sqrt(3), sqrt(18), sqrt(18): the lower median sqrt(18). Row 11: its one
+    // point in a leaf. Row 12: no point. Run 4: 3 x sqrt(3), 3 x sqrt(6): sqrt(3) (the
+    // lower median). Run 5 not applied; row 99 no piece.
     CHECK(h[0] == Catch::Approx(std::sqrt(18.0) / 2.0).epsilon(1e-14));
     CHECK(h[1] == Catch::Approx(std::sqrt(6.0) / 2.0).epsilon(1e-14));
     CHECK(h[3] == Catch::Approx(std::sqrt(3.0) / 2.0).epsilon(1e-14));

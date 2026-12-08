@@ -26,7 +26,8 @@ namespace palace::identv2
 // LONGEST EDGE of the leaf holding a wall point; a point on a face shared by several leaves
 // takes the LARGEST (decision 1863; the same on any rank count): main's census rule,
 // LocateResolutionPatchKnots (no fallback search). R = the matching radius, in the mesh's
-// unit. A 3D placement's h / R (its record: run -1, by its owner) = the LOWER MEDIAN over
+// unit. A 3D placement's h / R (its record: run -1, by the record's OwnerList row, which is
+// the placement's owner field, MemberPlacement's) = the LOWER MEDIAN over
 // its placed wall vertices (those the walk placed: WalkedChunk.located.points); a section
 // run's (its records: by their run, which is its stretch's owner field, PlanServing's
 // unit of a section) = the lower median over the placed wall knots of every station of
@@ -51,7 +52,7 @@ public:
   std::vector<double> Readings(const std::vector<ServedRecord> &records) const;
 
   // The pieces recorded on this rank, in order: their kind (0 a placement, 1 a run) and
-  // key (its owner, its run), and their points (x y z each, the mesh's unit).
+  // key (its OwnerList row, its run), and their points (x y z each, the mesh's unit).
   const std::vector<std::pair<int, std::int64_t>> &Keys() const { return keys; }
   const std::vector<std::vector<std::array<double, 3>>> &Points() const { return points; }
 
