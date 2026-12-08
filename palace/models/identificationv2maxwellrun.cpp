@@ -374,7 +374,7 @@ MaxwellServing ServeMaxwellRun(
     for (const auto &r : out.solve.solve.records)
     {
       conductors += (r.record.field.field == static_cast<std::int32_t>(F) &&
-                     r.record.by == ServedBy::kSectionConductors)
+                     r.record.word == kConductorsWord)  // a section run's: by kRaw
                         ? 1.0
                         : 0.0;
     }

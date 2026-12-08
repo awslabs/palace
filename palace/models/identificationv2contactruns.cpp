@@ -123,6 +123,21 @@ std::vector<ContactRun> SectionContactRuns(std::span<const double> xy,
                          run.group, run.knots.front(), found));
     }
     run.readable = ContactReadable(run.length, t_um);
+    // WM-R14 Q2: read on its own sheet's plane alone (the device's metal), never over the
+    // stored film's thickness.
+    const double plane = (sheet == 1) ? p.g : 0.0;
+    for (const int k : run.knots)
+    {
+      if (std::abs(xy[2 * k + 1] - plane) <= kSideUm)
+      {
+        run.reading.push_back(k);
+      }
+    }
+    if (run.reading.empty())
+    {
+      Defect(fmt::format("the run of group {} at knot {} has no knot on its sheet's plane",
+                         run.group, run.knots.front()));
+    }
   }
   return out;
 }
@@ -194,6 +209,7 @@ std::vector<ContactRun> WallContactRuns(std::span<const double> X,
   for (auto &run : out)
   {
     run.readable = ContactReadable(run.length, t_um);
+    run.reading = run.knots;  // SHEET contacts lie on a sheet plane
   }
   std::stable_sort(out.begin(), out.end(), [](const ContactRun &x, const ContactRun &y)
                    { return x.group < y.group; });
@@ -206,12 +222,12 @@ std::vector<double> ReadableGroupPotentials(std::span<const ContactRun> runs,
   std::vector<double> sum(static_cast<std::size_t>(std::max(groups, 0)), 0.0), count(sum);
   for (const auto &run : runs)
   {
-    if (run.readable && run.group >= 0 && run.group < groups && !run.knots.empty())
+    if (run.readable && run.group >= 0 && run.group < groups && !run.reading.empty())
     {
       double mean = 0.0;
-      for (const int k : run.knots)
+      for (const int k : run.reading)
       {
-        mean += phi[k] / static_cast<double>(run.knots.size());
+        mean += phi[k] / static_cast<double>(run.reading.size());
       }
       sum[run.group] += mean;
       count[run.group] += 1.0;
@@ -236,7 +252,7 @@ double ContactRunDeparture(std::span<const ContactRun> runs,
   double largest = 0.0;
   for (const auto &run : runs)
   {
-    if (!run.readable || run.knots.empty())
+    if (!run.readable || run.reading.empty())
     {
       continue;
     }
@@ -245,10 +261,10 @@ double ContactRunDeparture(std::span<const ContactRun> runs,
     for (std::size_t part = 0; part < phi.size(); part++)
     {
       double mean = 0.0;
-      for (const int k : run.knots)
+      for (const int k : run.reading)
       {
         mean += phi[part].at(static_cast<std::size_t>(k)) /
-                static_cast<double>(run.knots.size());
+                static_cast<double>(run.reading.size());
       }
       square += (mean - V[part].at(g)) * (mean - V[part].at(g));
     }

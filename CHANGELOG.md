@@ -844,10 +844,12 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     matching tolerance (a section's metal interval by its width, a 3D wall's piece of SHEET
     contacts by its edges); a narrower one (CONTACT-SLIVER, counted) is not read. A
     section's group potential under a Maxwell field is the mean over its readable runs of
-    each run's mean (before: the mean over all its contact knots, a sliver's among them); a
-    3D wall's sliver pieces leave its pools and anchor nothing. Per station and field the
-    readable runs of one group must share one potential: a run's mean departing from its
-    group's by more than 2 % (interim) of the wall's largest |phi - V_ref| makes the owner
+    each run's reading at its knots on its own sheet plane, the device's metal, never over
+    the stored film's thickness (before: the mean over all its contact knots, a sliver's
+    among them); a 3D wall's sliver pieces leave its pools and anchor nothing. Per station
+    and field the readable runs of one group must share one potential: a run's reading
+    departing from its group's by more than 2 % (interim, a derived bar) of the wall's
+    largest |phi - V_ref| makes the owner
     CONDUCTORS at that field, in both Maxwell reads; each field's line counts them.
   - IDENTIFICATION v2, THE WIRING, the stored models' energies (lane idv2-wire, W3a;
     `identificationv2servingenergies.hpp`): on a rank's block of served owners, each

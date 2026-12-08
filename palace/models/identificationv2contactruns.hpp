@@ -29,23 +29,30 @@ struct SectionProblem;
 // seen by the match (the tolerance's own premise), so it must not steer a reading either.
 bool ContactReadable(double length_um, double t_um);
 
-// THE CONTACT RUNS' BAR (WM-R12 (3); INTERIM until the measured distribution is read): a
-// readable run whose mean departs from its group's potential by more than this share of the
-// wall's largest |phi - V_ref| makes the owner CONDUCTORS at that field.
+// THE CONTACT RUNS' BAR (WM-R12 (3), WM-R14; INTERIM): a readable run whose reading departs
+// from its group's potential by more than this share of the wall's largest |phi - V_ref|
+// makes the owner CONDUCTORS at that field. A DERIVED BAR, not a gap: a departure delta
+// moves the run's drive by about delta and its energy by about 2 delta, so 2 % keeps a
+// served run within about 4 %, under the accuracy gate's 5 % (the departures measured on
+// the window twin are continuous through 2 %; the runs beyond it held 0.0003 % of its
+// device energy).
 inline constexpr double kContactRunBar = 0.02;
 
 // The word of a contact run that is not read (counted, the owner still served).
 inline constexpr const char *kContactSliverWord = "CONTACT-SLIVER";
 
 // One group's contact run at a wall: its group, its knots (vertex ids: a section's in the
-// closed wall's order, a 3D piece's ascending), its length along the wall (um) and whether
-// it is read (ContactReadable).
+// closed wall's order, a 3D piece's ascending), its length along the wall (um), whether it
+// is read (ContactReadable) and `reading`, the knots it is read at (WM-R14 Q2: a section's
+// on its own sheet plane, the device's metal, never over the stored film's thickness; a 3D
+// piece's all, its SHEET contacts lying on a sheet plane).
 struct ContactRun
 {
   int group = -1;
   std::vector<int> knots;
   double length = 0.0;
   bool readable = false;
+  std::vector<int> reading;
 };
 
 // A SECTION WALL'S CONTACT RUNS (WM-R12 (1)): the maximal runs of consecutive knots of one
@@ -53,11 +60,12 @@ struct ContactRun
 // order of their first knot. Each run lies on one side x = +a or x = -a of the wall (every
 // knot within 1e-6 um of it), on the sheet whose plane (own y = 0, facing y = g) is nearer
 // its knots' mean y, and is assigned to that sheet's ONE interval of its group that reaches
-// the side (x1 = a, or x0 = -a, to half a pm); its length is that interval's width. A wall
+// the side (x1 = a, or x0 = -a, to half a pm); its length is that interval's width; it is
+// read at its knots within 1e-6 um of that sheet's plane (y = 0 or g). A wall
 // group's intervals are those of its SMP groups, `smp_groups` per wall group (the entry's
 // rep_conductors: a section's SMP group ids per group, the schema's row). std::logic_error
 // (CONTACT-RUN, a defect of the stored model) where a run lies on no side, its group has no
-// SMP groups or the run has no unique interval.
+// SMP groups, the run has no unique interval or no knot on its sheet's plane.
 std::vector<ContactRun> SectionContactRuns(std::span<const double> xy,
                                            std::span<const int> group,
                                            const SectionProblem &p,
@@ -74,8 +82,9 @@ std::vector<ContactRun> WallContactRuns(std::span<const double> X,
                                         std::span<const int> group,
                                         std::span<const std::uint8_t> sheet, double t_um);
 
-// THE SECTION GAUGE (WM-R12 (2)): per group (of `groups`) the mean over its readable runs
-// of each run's own mean of `phi` over its knots; NaN for a group with no readable run. A
+// THE SECTION GAUGE (WM-R12 (2), WM-R14 Q2): per group (of `groups`) the mean over its
+// readable runs of each run's own mean of `phi` over its reading knots; NaN for a group
+// with no readable run. A
 // 3D wall keeps its pooled mean over its readable pieces' contacts (WM-R13): a section's
 // contacts are whole intervals, a 3D wall's are triangulated pieces of unequal knot
 // density, for which the pooled mean was reviewed.
@@ -83,9 +92,10 @@ std::vector<double> ReadableGroupPotentials(std::span<const ContactRun> runs,
                                             std::span<const double> phi, int groups);
 
 // THE SPREAD CHECK (WM-R12 (3)): over the readable runs, the largest modulus over the parts
-// of (the run's mean of phi - its group's V), divided by `scale` (the wall's largest
-// modulus of phi - V_ref over the parts: the caller's); 0 where `scale` is not above 0 or
-// no run is readable. `phi` per part (one or two) per knot, `V` per part per group.
+// of (the run's mean of phi over its reading knots - its group's V), divided by `scale`
+// (the wall's largest modulus of phi - V_ref over the parts: the caller's); 0 where `scale`
+// is not above 0 or no run is readable. `phi` per part (one or two) per knot, `V` per part
+// per group.
 double ContactRunDeparture(std::span<const ContactRun> runs,
                            std::span<const std::vector<double>> phi,
                            std::span<const std::vector<double>> V, double scale);

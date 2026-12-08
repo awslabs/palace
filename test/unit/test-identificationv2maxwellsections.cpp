@@ -516,10 +516,11 @@ TEST_CASE("IdentificationV2 Maxwell sections: MXS-3 the reading, its scale and t
           "[identificationv2][Serial][Parallel]")
 {
   // V = W + delta z, p = 3: across each contact (its two knots at the heights 0 and the
-  // film's 0.1 um) the potential departs by 0.05 delta from the group's mean: each run's
-  // spread per group = 0.05 delta (part 0; 1e-12), part 1's 0; the reading 0.05 delta
-  // against the scale |V_1 - V_0| = 1.5. delta = 2 (6.7 % > 2 %): CONDUCTORS, both parts,
-  // the sums emptied; delta = 1/4 (0.83 %): served, the sums kept. THE SCALE (WM-R6 Q1
+  // film's 0.1 um) the potential departs by 0.1 delta from the group's reading at its knot
+  // on the sheet plane (WM-R14 Q2): each run's spread per group = 0.1 delta (part 0;
+  // 1e-12), part 1's 0; the reading 0.1 delta against the scale |V_1 - V_0| = 1.5. delta =
+  // 2 (13.3 % > 2 %): CONDUCTORS, both parts, the sums emptied; delta = 1/4 (1.67 %):
+  // served, the sums kept. THE SCALE (WM-R6 Q1
   // (B)): a 3D pass's A_max of 100 serves delta = 2. THE COUNT (WM-R6): with the 3D pass's
   // A_max 1 and three reads planted on the root at ratios 0.025 (CONDUCTORS by its own
   // A_max, within the bar against the scale 1.5), 0.5 (beyond it) and 0.01 (not
@@ -566,7 +567,7 @@ TEST_CASE("IdentificationV2 Maxwell sections: MXS-3 the reading, its scale and t
       for (std::size_t k = 0; k < 2; k++)
       {
         worst = std::max(worst,
-                         std::abs(app.groups[0].spread[k] - 0.05 * delta) / (0.05 * delta));
+                         std::abs(app.groups[0].spread[k] - 0.1 * delta) / (0.1 * delta));
         CHECK(app.groups[1].spread[k] == 0.0);
       }
     }
@@ -599,9 +600,10 @@ TEST_CASE("IdentificationV2 Maxwell sections: MXS-4 the frame at all four pairs 
   // entry's side. THE PHYSICS, written here and not by the product's rule: V = z, p = 1, on
   // the four pairs (entry substrate side +1 / -1 x member substrate side +1 / -1; the
   // member's substrate along +z for side +1): each contact knot's departure phi - V_k is
-  // its placed height less its group's mean, -(member side) (y - y_k) (y_k its group's mean
-  // canonical y): the film grows away from the member's substrate. The old rule (s_z = +1
-  // where the member's side is the entry's) gives 2 on the entry-(+1) pairs.
+  // its placed height less its group's reading, -(member side) (y - y_k) (y_k = 0: the
+  // run is read at its knot on its own sheet plane, WM-R14 Q2): the film grows away from
+  // the member's substrate. The old rule (s_z = +1 where the member's side is the entry's)
+  // gives 2 on the entry-(+1) pairs.
   HeldEntries held;
   for (const int entry : {1, -1})
   {
@@ -627,23 +629,12 @@ TEST_CASE("IdentificationV2 Maxwell sections: MXS-4 the frame at all four pairs 
   const TestFields f(mesh, p, [](const mfem::Vector &x) { return x(2); });
   const auto mx = Run(mesh, stretches, held, f, p, true);
   const auto &wall = held.builds.at("sec").stored;
-  std::vector<double> y;  // the contact knots' canonical y less their group's mean
-  std::array<double, 2> sum = {0.0, 0.0}, count = {0.0, 0.0};
+  std::vector<double> y;  // the contact knots' canonical y less their reading's (y = 0)
   for (std::size_t k = 0; k < wall.group.size(); k++)
   {
     if (wall.group[k] >= 0)
     {
-      const auto g = static_cast<std::size_t>(wall.group[k]);
       y.push_back(wall.X[2 * k + 1]);
-      sum[g] += wall.X[2 * k + 1], count[g] += 1.0;
-    }
-  }
-  for (std::size_t k = 0, c = 0; k < wall.group.size(); k++)
-  {
-    if (wall.group[k] >= 0)
-    {
-      const auto g = static_cast<std::size_t>(wall.group[k]);
-      y[c++] -= sum[g] / count[g];
     }
   }
   REQUIRE(y.size() == 4u);
@@ -677,11 +668,11 @@ TEST_CASE("IdentificationV2 Maxwell sections: MXS-5 the contact runs of one grou
   // run (y in [g - film, g]) on the right side; V = z^2 (p = 2: exact), so that the two
   // runs read different potentials at all four pairs of sides (entry x member substrate
   // side). THE PHYSICS, written here: with the facing interval READABLE (width 2 > 2 t)
-  // group 1's potential is the mean of its runs' means, (0.005 + 2.105) / 2, each run
-  // departs by 1.05 and the wall's largest |phi - V_0| is 9 - 0.005: the run is CONDUCTORS
-  // (1.05 / 8.995 > 2 %); with a SLIVER (width 0.03 < 2 t = 0.04) the facing run is not
-  // read: group 1 reads its own run alone, nothing departs, the run is served and counted
-  // CONTACT-SLIVER.
+  // group 1's potential is the mean of its runs' readings ON THEIR SHEET PLANES (WM-R14 Q2:
+  // y = 0 and g), (0 + 2.25) / 2, each run departs by 1.125 and the wall's largest |phi -
+  // V_0| is 9: the run is CONDUCTORS (0.125 > 2 %); with a SLIVER (width 0.03 < 2 t = 0.04)
+  // the facing run is not read: group 1 reads its own run alone, nothing departs, the run
+  // is served and counted CONTACT-SLIVER.
   const double g = 1.5, t = 0.02;
   HeldEntries held;
   for (const int entry : {1, -1})
@@ -724,7 +715,7 @@ TEST_CASE("IdentificationV2 Maxwell sections: MXS-5 the contact runs of one grou
     wrong += (apps[ai].groups.at(0).conductors != is_wide) ? 1.0 : 0.0;
     for (const auto &station : mx.state.reads.at(ai))
     {
-      const double expect = is_wide ? 1.05 / 8.995 : 0.0;
+      const double expect = is_wide ? 0.125 : 0.0;
       wrong += (std::abs(station.at(0).contact - expect) > 1.0e-12) ? 1.0 : 0.0;
     }
   }
@@ -737,5 +728,5 @@ TEST_CASE("IdentificationV2 Maxwell sections: MXS-5 the contact runs of one grou
   CHECK(scales[0].contact_runs == 4.0);
   CHECK(scales[0].sliver_runs == 4.0);
   CHECK(scales[0].largest_passing <= 1.0e-12);
-  CHECK(std::abs(scales[0].smallest_refused - 1.05 / 8.995) <= 1.0e-12);
+  CHECK(std::abs(scales[0].smallest_refused - 0.125) <= 1.0e-12);
 }

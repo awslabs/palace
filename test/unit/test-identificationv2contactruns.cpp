@@ -74,6 +74,16 @@ TEST_CASE("IdentificationV2 contact runs: CR-1 the readable bar and a section's 
   CHECK(runs[3].knots == std::vector<int>{10, 11});
   CHECK(std::abs(runs[3].length - 0.03) < 1.0e-12);
   CHECK(!runs[3].readable);
+  // Each read at its knot on its own sheet's plane (WM-R14 Q2): y = 0 or g = 1.5.
+  CHECK(runs[0].reading == std::vector<int>{2});
+  CHECK(runs[1].reading == std::vector<int>{5});
+  CHECK(runs[2].reading == std::vector<int>{8});
+  CHECK(runs[3].reading == std::vector<int>{11});
+  // A run with no knot on its sheet's plane (the own film's lifted off y = 0): a defect.
+  auto lifted = xy;
+  lifted[2 * 2 + 1] = 0.01;
+  CHECK_THROWS_AS(SectionContactRuns(lifted, group, Problem(-2.97), kSame, 0.038),
+                  std::logic_error);
   // The same at t 0: every run read.
   for (const auto &r : SectionContactRuns(xy, group, Problem(-2.97), kSame, 0.0))
   {
@@ -135,6 +145,7 @@ TEST_CASE("IdentificationV2 contact runs: CR-2 a 3D wall's pieces",
   CHECK(runs[2].group == 1);
   CHECK(runs[2].knots == std::vector<int>{3});
   CHECK(!runs[2].readable);
+  CHECK(runs[0].reading == runs[0].knots);  // a 3D piece is read at all its SHEET contacts
   // At 2 t = 1 um the piece of 1 um is no longer read (more than 2 t, not equal).
   CHECK(!WallContactRuns(X, cells, group, sheet, 0.5)[0].readable);
   // A FAR-FACE vertex is no SHEET contact: vertex 5 flagged so leaves no piece.
@@ -153,14 +164,19 @@ TEST_CASE("IdentificationV2 contact runs: CR-3 the section gauge and the spread 
   // Group 0: a run of two knots (phi 1, 3) and one of four (phi 10 each); its potential is
   // the MEAN OF THE RUNS' MEANS, (2 + 10) / 2 = 6 (the pooled mean would read 7.33); group
   // 1 a sliver alone: NaN; group 2 no run: NaN.
-  std::vector<ContactRun> runs = {
-      {0, {0, 1}, 1.0, true}, {0, {2, 3, 4, 5}, 1.0, true}, {1, {6}, 0.0, false}};
+  std::vector<ContactRun> runs = {{0, {0, 1}, 1.0, true, {0, 1}},
+                                  {0, {2, 3, 4, 5}, 1.0, true, {2, 3, 4, 5}},
+                                  {1, {6}, 0.0, false, {6}}};
   const std::vector<double> phi = {1, 3, 10, 10, 10, 10, 50};
   const auto V = ReadableGroupPotentials(runs, phi, 3);
   REQUIRE(V.size() == 3u);
   CHECK(V[0] == 6.0);
   CHECK(std::isnan(V[1]));
   CHECK(std::isnan(V[2]));
+  // Read at its reading knots alone (WM-R14 Q2): run 0 at knot 0 (phi 1): (1 + 10) / 2.
+  auto at_sheet = runs;
+  at_sheet[0].reading = {0};
+  CHECK(ReadableGroupPotentials(at_sheet, phi, 3)[0] == 5.5);
   // The check over two parts: run means (2, 10) and (0, 0) against V_0 = (6, 0): each run
   // departs by 4; over the scale 16: 0.25. The sliver's 50 is not read.
   const std::vector<std::vector<double>> parts = {phi, std::vector<double>(7, 0.0)};
