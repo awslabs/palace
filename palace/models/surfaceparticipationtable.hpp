@@ -88,8 +88,8 @@ inline constexpr const char *kParticipationMaLibraryUnconvergedFlag =
     "MA-LIBRARY-UNCONVERGED";
 inline constexpr const char *kParticipationEconsPartialFlag = "ECONS-PARTIAL";
 inline constexpr const char *kParticipationV2ResolutionNotEvaluated =
-    "resolution not evaluated under identification v2 (the census of the new route is "
-    "not built yet)";
+    "resolution not evaluated under identification v2 (the settled test does not read "
+    "this row: a boxed target entry or a box value)";
 
 // The summary word of a row (column `summary`; SUPERVISOR-RULINGS R5, lane v1wordscode).
 inline constexpr const char *kParticipationSummaryOk = "OK";
@@ -165,10 +165,12 @@ enum class ParticipationNotEvaluated : char
   CELL_NOT_REFINED
 };
 
-// One earlier level of a value: its unknowns, its value and its cell census m90.
+// One earlier level of a value: its unknowns, value, census m90 (v2: iteration, digests).
 struct ParticipationHistoryEntry
 {
-  double unknowns = 0.0, p = 0.0, m90 = 0.0;
+  double unknowns = 0.0, p = 0.0, m90 = 0.0, p_corrected_raw_total = 0.0;
+  int iteration = 0;
+  std::string route_digest, served_digest;
 };
 
 // The indicator of a value p with cell census m90 at a level of N unknowns, from its own
@@ -290,6 +292,9 @@ struct SurfaceParticipationRow
   // the three words above (their row flags and information).
   double p_corrected_raw_total = std::numeric_limits<double>::quiet_NaN();
   bool version4_route = false, ma_library_unconverged = false, econs_partial = false;
+  // Not columns: the digests, the settled test's sentence and whether it read the row.
+  std::string route_digest, served_digest, resolution_information;
+  bool resolution_read = false;
   // Not columns: the Maxwell gates of the row's fixed-trace estimate (flags and summary).
   ParticipationMaxwellGates gates;
   std::vector<ParticipationHistoryEntry> history;
