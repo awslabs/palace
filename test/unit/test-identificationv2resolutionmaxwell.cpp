@@ -205,6 +205,16 @@ TEST_CASE(
   CHECK(ambiguous.at(1).failed == "not unique");
   FollowUnmatchedModes(ambiguous, near, near2, v2);
   CHECK(!ambiguous.at(1).joined);
+  // A mode midway between two same-field previous modes that no mode joined: its
+  // fingerprint passes with both, so it stays refused (the rule refuses it at the half
+  // gap).
+  const std::vector<ParticipationModeSignature> pair = {Signature(1, 5.00, 0.8, 0.2),
+                                                        Signature(2, 5.50, 0.8, 0.2)},
+                                                mid = {Signature(1, 5.25, 0.8, 0.2)};
+  auto between = MatchParticipationModes(pair, mid);
+  CHECK(!between.at(1).joined);
+  FollowUnmatchedModes(between, pair, mid, v2);
+  CHECK(!between.at(1).joined);
   // Equal participations, different ports (E-14): the ports alone tell the crossing apart.
   const std::map<int, double> qubit = {{7, 0.9}}, resonator = {{7, 0.01}};
   const std::vector<ParticipationModeSignature> ported = {Signature(1, 5.00, 0.5, 0.5,
