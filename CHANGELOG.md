@@ -1004,6 +1004,13 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     rules' keeps its rules and the others are built: the rules and every value bit for bit
     those of a fresh build; the rules' stage line counts the elements kept; the rules are
     freed after the last part. Switch-off outputs unchanged.
+  - IDENTIFICATION v2, THE STORE READ OVER THE RANKS (lane idv2-wire, ruling WR-R41): a
+    full electrostatic run with a Version-4 library reads its entries' files over the
+    ranks (each rank a block of the index's served builds: entry.json's bytes and whether
+    entry.npz exists) and the root reads the library from those bytes, with every check as
+    before; a block a rank could not read is read by the root. Its stage line gives the
+    files' seconds and the blocks received. Every value and output bit for bit as before;
+    switch-off outputs unchanged.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the

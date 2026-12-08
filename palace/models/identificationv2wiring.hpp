@@ -260,6 +260,16 @@ WiredLookup WireLookup(MPI_Comm comm, const ResponseCorrection &request,
                        const Version4Run &v4, const WiringRoot *root,
                        const std::filesystem::path &dir);
 
+// THE STORE READ'S FILES OVER THE RANKS (lane idv2-wire, ruling WR-R41 (3); WireLookup's
+// first step): the root's build names (`root`, read on the root alone) on every rank; rank
+// r reads block r of them (ReadEntryFiles) and sends it to the root, which keeps them by
+// name; a block a rank could not read is left out (ReadLibrary then reads its files on the
+// root). Collective: the root's map (empty elsewhere); `blocks` the blocks the root kept.
+std::map<std::string, EntryFiles> SpreadEntryFiles(MPI_Comm comm,
+                                                   const std::filesystem::path &store,
+                                                   const std::vector<std::string> &root,
+                                                   int &blocks);
+
 // The root's owner rows on every rank, their count first (collective; bit for bit).
 std::vector<std::int64_t> BroadcastOwnerRows(MPI_Comm comm, std::vector<std::int64_t> rows);
 

@@ -596,6 +596,12 @@ std::optional<StoreRefusal> ReadSmpSectionProblem(const nlohmann::json &smp,
 
 Library ReadLibrary(const std::filesystem::path &store, const StoreReadOptions &options)
 {
+  return ReadLibrary(store, options, {});
+}
+
+Library ReadLibrary(const std::filesystem::path &store, const StoreReadOptions &options,
+                    const std::map<std::string, EntryFiles> &files)
+{
   Library library;
   library.index = ReadStoreIndex(store, options);
   if (library.index.refusal)
@@ -617,8 +623,10 @@ Library ReadLibrary(const std::filesystem::path &store, const StoreReadOptions &
       continue;
     }
     LibraryEntry entry;
+    const auto read = files.find(row.name);
     entry.build =
-        ReadStoredBuild(store, library.index, row, listed[row.name] > 1, json_only);
+        ReadStoredBuild(store, library.index, row, listed[row.name] > 1, json_only,
+                        (read == files.end()) ? nullptr : &read->second);
     entry.refusal = entry.build.refusal;
     const auto &e = entry.build.entry;
     const bool section = row.family == "SECTION";

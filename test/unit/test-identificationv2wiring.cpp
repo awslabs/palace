@@ -14,6 +14,7 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -21,6 +22,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
 #include "models/identificationv2.hpp"
+#include "models/identificationv2library.hpp"
 #include "models/identificationv2preflight.hpp"
 #include "models/identificationv2split.hpp"
 #include "models/identificationv2splitstage.hpp"
@@ -461,5 +463,78 @@ TEST_CASE("IdentificationV2 wiring THE VERSION-4 INDEX READ BY EVERY RANK: a ref
           std::string::npos);
     const bool other = what.find("another rank's read was refused") != std::string::npos;
     CHECK(other == !last);
+  }
+}
+
+TEST_CASE(
+    "IdentificationV2 wiring the store read's files over the ranks equal the root's own "
+    "read (ruling WR-R41 (3))",
+    "[identificationv2][Serial][Parallel]")
+{
+  // SpreadEntryFiles at every rank count against ReadEntryFiles name by name on the root
+  // (entry.json's bytes, entry.npz's existence), with a name no store holds; every block
+  // kept; then ReadLibrary given them against ReadLibrary of the store alone: the same
+  // entries (each build's entry.json as read, its refusal, its record's cause, its problem
+  // kind), the refusals by name and the K-RAISED count, on two version-1 stores of record
+  // and four version-2 ones (two of them refused by their index: a key listed twice, a
+  // duplicated fabrication: no entry on either side).
+  MPI_Comm comm = Mpi::World();
+  const fs::path data = fs::path(PALACE_TEST_DATA_DIR) / "identificationv2";
+  StoreReadOptions options;
+  options.json_only = true;
+  for (const fs::path &store :
+       {data / "p6" / "store", data / "p6" / "store-built", data / "p6v2" / "store-v2",
+        data / "p6v2" / "mc-none", data / "p6v2" / "mc-twice", data / "p6v2" / "mc-dupfab"})
+  {
+    CAPTURE(store.string());
+    std::vector<std::string> names;
+    if (Mpi::Root(comm))
+    {
+      for (const auto &row : ReadStoreIndex(store, options).rows)
+      {
+        names.push_back(row.name);
+      }
+      names.push_back("3d/no-such-build");
+    }
+    int blocks = 0;
+    const auto files = SpreadEntryFiles(comm, store, names, blocks);
+    if (!Mpi::Root(comm))
+    {
+      CHECK(files.empty());
+      continue;
+    }
+    CHECK(blocks == Mpi::Size(comm));
+    REQUIRE(files.size() == std::set<std::string>(names.begin(), names.end()).size());
+    for (const auto &name : names)
+    {
+      const EntryFiles own = ReadEntryFiles(store, name);
+      const EntryFiles &spread = files.at(name);
+      CHECK(spread.json == own.json);
+      CHECK(spread.npz == own.npz);
+      CHECK(spread.npz_unknown == own.npz_unknown);
+    }
+    CHECK(!files.at("3d/no-such-build").json);
+    const Library a = ReadLibrary(store, options), b = ReadLibrary(store, options, files);
+    CHECK(a.index.refusal.has_value() == b.index.refusal.has_value());
+    CHECK((a.index.refusal.has_value() || !a.entries.empty()));  // refused: no entry
+    REQUIRE(a.entries.size() == b.entries.size());
+    for (std::size_t i = 0; i < a.entries.size(); i++)
+    {
+      const auto &x = a.entries[i], &y = b.entries[i];
+      CAPTURE(x.build.row.name);
+      CHECK(x.build.row.name == y.build.row.name);
+      CHECK(x.build.entry.dump() == y.build.entry.dump());
+      CHECK(x.refusal.has_value() == y.refusal.has_value());
+      if (x.refusal && y.refusal)
+      {
+        CHECK(x.refusal->check == y.refusal->check);
+        CHECK(x.refusal->what == y.refusal->what);
+      }
+      CHECK(x.record_cause == y.record_cause);
+      CHECK(x.problem.has_value() == y.problem.has_value());
+      CHECK(x.section.has_value() == y.section.has_value());
+    }
+    CHECK(a.refused == b.refused);
+    CHECK(a.raised == b.raised);
   }
 }

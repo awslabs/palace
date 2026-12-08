@@ -5,9 +5,12 @@
 
 #include <algorithm>
 #include <chrono>
+#include <climits>
 #include <cmath>
+#include <cstring>
 #include <exception>
 #include <limits>
+#include <map>
 #include <optional>
 #include <stdexcept>
 #include <fmt/format.h>
@@ -752,18 +755,118 @@ Version4LoadCheck ReadVersion4LoadCheckOnEveryRank(
 namespace
 {
 
-// The store read once on the root for the lookup (json only), with the wiring's stops.
-Library ReadWiringLibrary(const ResponseCorrection &request, const Version4Run &v4)
+}  // namespace
+
+// The read is the file system's latency per file (lane idv2-wire, REPORT step 315).
+std::map<std::string, EntryFiles> SpreadEntryFiles(MPI_Comm comm,
+                                                   const std::filesystem::path &store,
+                                                   const std::vector<std::string> &root,
+                                                   int &blocks)
+{
+  constexpr int kTag = 7926;  // the store read's point-to-point messages
+  const std::vector<std::string> names = BroadcastNames(comm, root);
+  const int P = Mpi::Size(comm), me = Mpi::Rank(comm);
+  const auto lo = [&](int r)
+  { return static_cast<std::size_t>(static_cast<std::int64_t>(names.size()) * r / P); };
+  std::string out;  // per name: flags (json, npz, npz_unknown), the json's size, its bytes
+  try
+  {
+    for (auto k = lo(me); k < lo(me + 1); k++)
+    {
+      const EntryFiles f = ReadEntryFiles(store, names[k]);
+      const std::int64_t size = f.json ? static_cast<std::int64_t>(f.json->size()) : -1;
+      out.push_back(static_cast<char>(2 * f.npz + 4 * f.npz_unknown));
+      out.append(reinterpret_cast<const char *>(&size), sizeof(size));
+      out.append(f.json ? *f.json : std::string());
+    }
+  }
+  catch (...)
+  {
+    out.assign(1, '\xff');  // this block left to the root
+  }
+  std::map<std::string, EntryFiles> files;
+  const auto unpack = [&](const std::string &bytes, int r)
+  {
+    std::size_t at = 0;
+    if (bytes.size() == 1 && bytes[0] == '\xff')
+    {
+      return;  // the rank could not read its block
+    }
+    for (auto k = lo(r); k < lo(r + 1); k++)
+    {
+      std::int64_t size = 0;
+      if (at + 1 + sizeof(size) > bytes.size())
+      {
+        return;  // not this block's form: left to the root
+      }
+      EntryFiles f;
+      f.npz = (bytes[at] & 2) != 0, f.npz_unknown = (bytes[at] & 4) != 0;
+      std::memcpy(&size, bytes.data() + at + 1, sizeof(size));
+      at += 1 + sizeof(size);
+      if (size > static_cast<std::int64_t>(bytes.size() - at))
+      {
+        return;
+      }
+      if (size >= 0)
+      {
+        f.json = bytes.substr(at, static_cast<std::size_t>(size));
+        at += static_cast<std::size_t>(size);
+      }
+      files.emplace(names[k], std::move(f));
+    }
+    blocks++;
+  };
+  if (me != 0)
+  {
+    const auto n = static_cast<std::int64_t>(out.size());
+    MPI_Send(&n, 1, MPI_INT64_T, 0, kTag, comm);
+    for (std::int64_t at = 0; at < n; at += INT_MAX)
+    {
+      const auto k = static_cast<int>(std::min<std::int64_t>(INT_MAX, n - at));
+      MPI_Send(out.data() + at, k, MPI_CHAR, 0, kTag, comm);
+    }
+    return files;
+  }
+  unpack(out, 0);
+  for (int r = 1; r < P; r++)
+  {
+    std::int64_t n = 0;
+    MPI_Recv(&n, 1, MPI_INT64_T, r, kTag, comm, MPI_STATUS_IGNORE);
+    std::string bytes(static_cast<std::size_t>(n), '\0');
+    for (std::int64_t at = 0; at < n; at += INT_MAX)
+    {
+      const auto k = static_cast<int>(std::min<std::int64_t>(INT_MAX, n - at));
+      MPI_Recv(bytes.data() + at, k, MPI_CHAR, r, kTag, comm, MPI_STATUS_IGNORE);
+    }
+    unpack(bytes, r);
+  }
+  return files;
+}
+
+namespace
+{
+
+// The wiring's options of the store read (json only).
+StoreReadOptions WiringReadOptions(const ResponseCorrection &request, const Version4Run &v4)
 {
   StoreReadOptions options;
   options.developer = request.developer;
   options.json_only = true;
   options.run = v4.run;
+  return options;
+}
+
+// The store read once on the root for the lookup (json only; the entries' files read over
+// the ranks: SpreadEntryFiles), with the wiring's stops.
+Library ReadWiringLibrary(const ResponseCorrection &request, const Version4Run &v4,
+                          const std::map<std::string, EntryFiles> &files)
+{
+  const StoreReadOptions options = WiringReadOptions(request, v4);
   const std::string stop = "IDENTIFICATION v2 STOP in the wiring (package P6): ";
   Library library;
   try
   {
-    library = ReadLibrary(v4.store, options);
+    library = ReadLibrary(v4.store, options, files);
   }
   catch (const std::exception &e)
   {
@@ -798,11 +901,34 @@ WiredLookup WireLookup(MPI_Comm comm, const ResponseCorrection &request,
   std::optional<Library> library;
   std::optional<LibraryLookup> lookup;
   std::exception_ptr unread;
+  // The entries' files over the ranks first (WR-R41 (3)): the root's served rows' names (an
+  // index it cannot read: none; its own read below says why).
+  std::vector<std::string> rows;
+  if (on_root)
+  {
+    try
+    {
+      for (const auto &row : ReadStoreIndex(v4.store, WiringReadOptions(request, v4)).rows)
+      {
+        if (row.served)
+        {
+          rows.push_back(row.name);
+        }
+      }
+    }
+    catch (...)
+    {
+      rows.clear();
+    }
+  }
+  int blocks = 0;
+  const auto entry_files = SpreadEntryFiles(comm, v4.store, rows, blocks);
+  const auto files_read = std::chrono::steady_clock::now();
   try
   {
     if (on_root)
     {
-      library.emplace(ReadWiringLibrary(request, v4));
+      library.emplace(ReadWiringLibrary(request, v4, entry_files));
       for (const auto &entry : library->entries)
       {
         names.push_back(entry.build.row.name);
@@ -825,10 +951,13 @@ WiredLookup WireLookup(MPI_Comm comm, const ResponseCorrection &request,
     Mpi::Print(
         comm,
         "Identification v2 wiring, stage times: the store read {:.2f} s ({:d} entries; "
-        "{:d} section representatives in {:d} buckets); the section lookup of {:d} "
+        "{:d} section representatives in {:d} buckets; the entries' files read over the "
+        "ranks in {:.2f} s, {:d} of {:d} blocks received); the section lookup of {:d} "
         "stations over {:d} ranks begins\n",
         since(started), library->entries.size(), lookup->SectionEntries().size(),
-        lookup->SectionBuckets(), problems.size(), Mpi::Size(comm));
+        lookup->SectionBuckets(),
+        std::chrono::duration<double>(files_read - started).count(), blocks,
+        Mpi::Size(comm), problems.size(), Mpi::Size(comm));
   }
   const auto spread = std::chrono::steady_clock::now();
   StationAnswers answers;
