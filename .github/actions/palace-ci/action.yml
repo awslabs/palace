@@ -100,10 +100,10 @@ runs:
           CUDA_ARGS=""
         fi
 
-        # GCC 16.2, which Spack builds, compiles the gcc toolchain and the Fortran of the llvm one,
+        # GCC 16, which Spack builds, compiles the gcc toolchain and the Fortran of the llvm one,
         # rather than the GCC of the runner, which depends on its OS (GCC 15.2 of Ubuntu 26.04 has
         # https://gcc.gnu.org/PR124802).
-        GCC_SPEC="gcc@16.2"
+        GCC_SPEC="gcc@16"
         if [[ "${{ inputs.toolchain }}" == "intel-oneapi" ]]; then
           MATH_LIBS="${{ inputs.math-libs || 'intel-oneapi-mkl' }}"
           MPI_IMPL="intel-oneapi-mpi"
