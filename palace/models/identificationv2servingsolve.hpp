@@ -121,6 +121,8 @@ struct ServedSolve
   PlanLedger plan;
   std::vector<ServedRecord> records;
   std::vector<ServedPartResult> parts;
+  // Per record of `records`, its walls' h / R (WallsCensus; NaN: not read; on the root).
+  std::vector<double> walls;
 };
 
 // THE RUN'S SERVING AFTER THE SOLVE (W6a; contract 1 S8-S11): the plan on the root

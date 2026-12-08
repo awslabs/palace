@@ -11,6 +11,7 @@
 #include <fmt/format.h>
 #include <mfem.hpp>
 #include "models/identificationv2servingdevice.hpp"
+#include "models/identificationv2wallscensus.hpp"
 #include "models/identificationv2wiring.hpp"
 #include "utils/communication.hpp"
 
@@ -201,8 +202,11 @@ ServedSolve ServeSolvedRun(mfem::ParMesh &mesh, const ServingRoute &route,
     local_error = std::string("the serving plan: ") + e.what();
   }
   StopOnAnyRank(comm, local_error);
+  WallsCensus walls(mesh, run.settings.R_um, run.settings.models.length_scale);
   ServedEnergies served =
-      ServeEnergies(mesh, route, plan, run.options, fields, excitation, run.settings);
+      ServeEnergies(mesh, route, plan, run.options, fields, excitation, run.settings,
+                    walls.Placements(), 0, walls.Sections());
+  out.walls = walls.Readings(served.records);
   const SurfaceCells cells =
       CutSurfaceCells(comm, mesh, run.entries, run.density_degree, run.nm_per_unit,
                       root ? route.cells_input.get() : nullptr);
