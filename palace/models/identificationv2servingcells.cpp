@@ -4,9 +4,11 @@
 #include "models/identificationv2servingcells.hpp"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <limits>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -14,6 +16,7 @@
 #include <mfem.hpp>
 #include "models/identificationv2ownercellscut.hpp"
 #include "utils/communication.hpp"
+#include "utils/labels.hpp"
 
 namespace palace::identv2
 {
@@ -566,6 +569,43 @@ std::int64_t CellClassifier::Unit(const SampleKey &key, std::size_t f) const
   return run_record ? key.run_unit : -1;
 }
 
+std::int32_t TypeWholeSlot(std::size_t entries, int interface_type)
+{
+  if (interface_type < static_cast<int>(InterfaceDielectric::DEFAULT) ||
+      interface_type > static_cast<int>(InterfaceDielectric::SA))
+  {
+    throw std::logic_error(fmt::format("a target entry's type {} is none", interface_type));
+  }
+  return static_cast<std::int32_t>(2 * entries) + interface_type;
+}
+
+namespace
+{
+// THE ENTRY THAT STANDS FOR EACH TYPE'S WHOLE IN ONE ELEMENT (WR-R37): among the entries
+// whose faces whole hold samples of the element (slots below n), per type t the lowest
+// unboxed one, else the lowest boxed one; -1 none.
+std::array<std::int32_t, 4> WholeEntries(std::span<const owners::OwnedSample> samples,
+                                         std::span<const owners::TargetEntry> entries)
+{
+  std::array<std::int32_t, 4> out;
+  out.fill(-1);
+  const auto n = static_cast<std::int32_t>(entries.size());
+  for (const owners::OwnedSample &q : samples)
+  {
+    if (q.box < 0 || q.box >= n)
+    {
+      continue;
+    }
+    const owners::TargetEntry &e = entries[static_cast<std::size_t>(q.box)];
+    std::int32_t &w =
+        out[static_cast<std::size_t>(TypeWholeSlot(entries.size(), e.type) - 2 * n)];
+    const bool w_boxed = w >= 0 && entries[static_cast<std::size_t>(w)].boxed;
+    w = (w < 0 || (w_boxed && !e.boxed) || (w_boxed == e.boxed && q.box < w)) ? q.box : w;
+  }
+  return out;
+}
+}  // namespace
+
 std::vector<owners::CellLedger> ServingCellLedgers(MPI_Comm comm, const SurfaceCells &cells,
                                                    const CellClassifier &classify,
                                                    std::size_t parts,
@@ -582,6 +622,8 @@ std::vector<owners::CellLedger> ServingCellLedgers(MPI_Comm comm, const SurfaceC
     int be = -1;
     Point3 x{};
     SampleKey key;
+    std::int32_t type_whole = -1;  // its Type's whole slot where it stands for it (WR-R37)
+    bool own = true;               // booked in its own slot (a boxed entry's whole: not)
   };
   std::vector<Keyed> keyed;
   double largest_area = 0.0;
@@ -596,8 +638,16 @@ std::vector<owners::CellLedger> ServingCellLedgers(MPI_Comm comm, const SurfaceC
     for (std::size_t k = 0; k + 1 < res.sample_off.size(); k++)
     {
       const auto f0 = static_cast<std::size_t>(res.frame_off[k]);
-      for (auto i = static_cast<std::size_t>(res.sample_off[k]);
-           i < static_cast<std::size_t>(res.sample_off[k + 1]); i++)
+      const auto i0 = static_cast<std::size_t>(res.sample_off[k]),
+                 i1 = static_cast<std::size_t>(res.sample_off[k + 1]);
+      if (i1 < i0 || i1 > res.samples.size())
+      {
+        throw std::logic_error("the cut's sample offsets are not its samples'");
+      }
+      const auto whole = WholeEntries(
+          std::span<const owners::OwnedSample>(res.samples).subspan(i0, i1 - i0),
+          cells.entries);
+      for (auto i = i0; i < i1; i++)
       {
         const owners::OwnedSample &q = res.samples[i];
         if (q.box < 0 || q.box >= 2 * n)
@@ -605,13 +655,20 @@ std::vector<owners::CellLedger> ServingCellLedgers(MPI_Comm comm, const SurfaceC
           throw std::logic_error(fmt::format("a sample's slot {} is not one", q.box));
         }
         const std::int32_t e = (q.box < n) ? q.box : q.box - n;
-        if (q.box < n && cells.entries[static_cast<std::size_t>(e)].boxed)
+        const owners::TargetEntry &entry = cells.entries[static_cast<std::size_t>(e)];
+        const std::int32_t t = TypeWholeSlot(cells.entries.size(), entry.type);
+        // A boxed entry's faces whole: its box's copies serve it, its Type's whole may.
+        const bool own = q.box >= n || !entry.boxed;
+        const std::int32_t type_whole =
+            (q.box < n && whole[static_cast<std::size_t>(t - 2 * n)] == e) ? t : -1;
+        if (!own && type_whole < 0)
         {
-          continue;  // a boxed entry's faces whole: its box's copies serve it
+          continue;
         }
         const Point3 x =
             owners::FromFace(res.frames[f0 + static_cast<std::size_t>(q.triangle)], q.x);
-        keyed.push_back({i, e, cells.boundary_elements[k], x, classify.Key(q.owner, x)});
+        keyed.push_back({i, e, cells.boundary_elements[k], x, classify.Key(q.owner, x),
+                         type_whole, own});
         largest_area = std::max(largest_area, std::abs(q.weight));
       }
     }
@@ -659,12 +716,19 @@ std::vector<owners::CellLedger> ServingCellLedgers(MPI_Comm comm, const SurfaceC
       {
         const owners::OwnedSample &q = res.samples[keyed[j].sample];
         const std::int32_t label = classify.Class(keyed[j].key, f);
-        local.AddTerm(q.box, label, -1, q.weight);
-        local.AddTerm(q.box, label, 0, term[j]);
         const std::int64_t u = classify.Unit(keyed[j].key, f);
-        if (u >= 0)  // the per-entry rows' unit (W4d) and the boxed rows' (WR-R31)
+        for (const std::int32_t slot : {keyed[j].own ? q.box : -1, keyed[j].type_whole})
         {
-          local.AddTerm(q.box, label, static_cast<std::int32_t>(1 + u), term[j]);
+          if (slot < 0)
+          {
+            continue;
+          }
+          local.AddTerm(slot, label, -1, q.weight);
+          local.AddTerm(slot, label, 0, term[j]);
+          if (u >= 0)  // the per-entry rows' unit (W4d) and the boxed rows' (WR-R31)
+          {
+            local.AddTerm(slot, label, static_cast<std::int32_t>(1 + u), term[j]);
+          }
         }
       }
     }

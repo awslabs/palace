@@ -155,23 +155,28 @@ using SurfaceDensity =
 
 // THE CELL LEDGERS OF THE SERVING (W4b; contract 4 L3, L5), one a field part: per sample of
 // the cut its class at f, keyed by slot (e: the element's faces whole, into each UNBOXED
-// entry e holding it; n + e: a boxed entry's copies inside its box; a boxed entry's faces
-// whole are not keyed) and class: channel -1 the sample's weight (an area), channel 0 the
-// weight times density(e, f, be, x), and in every slot channel 1 + u the same term where
-// the class has a unit u (Unit; the per-entry rows', W4d, and the boxed rows', WR-R31). One
-// area scale over the
-// run and one energy scale a part (MPI MAX); each reduced to the root (ReduceLedger; empty
-// elsewhere). A density that throws or is not finite, or a key that throws, on any rank is
-// told on every rank (std::runtime_error, the same text). `density_part` (none: nothing) is
-// called on every rank before part f's first density, outside its terms: the caller's
-// collective work for that part (W6b: Palace's E of the part); its throw on any rank is
-// told on every rank as the density's. Collective.
+// entry e holding it; n + e: a boxed entry's copies inside its box; 2n + T, THE TYPE'S
+// WHOLE (WR-R37; TypeWholeSlot): every element of a target entry of Type T once, its faces
+// whole by the lowest unboxed entry of T holding it, else the lowest boxed one; a boxed
+// entry's faces whole are keyed only there) and class: channel -1 the sample's weight (an
+// area), channel 0 the weight times density(e, f, be, x), and in every slot channel 1 + u
+// the same term where the class has a unit u (Unit; the per-entry rows', W4d, and the boxed
+// rows', WR-R31). One area scale over the run and one energy scale a part (MPI MAX); each
+// reduced to the root (ReduceLedger; empty elsewhere). A density that throws or is not
+// finite, or a key that throws, on any rank is told on every rank (std::runtime_error, the
+// same text). `density_part` (none: nothing) is called on every rank before part f's first
+// density, outside its terms: the caller's collective work for that part (W6b: Palace's E
+// of the part); its throw on any rank is told on every rank as the density's. Collective.
 using DensityPart = std::function<void(std::size_t f)>;
 std::vector<owners::CellLedger> ServingCellLedgers(MPI_Comm comm, const SurfaceCells &cells,
                                                    const CellClassifier &classify,
                                                    std::size_t parts,
                                                    const SurfaceDensity &density,
                                                    const DensityPart &density_part = {});
+// The ledgers' slot of THE TYPE'S WHOLE (WR-R37): 2 n + t for n target entries and an
+// entry's type t (TargetEntry::type, InterfaceDielectric as an integer); std::logic_error
+// for a type that is not one.
+std::int32_t TypeWholeSlot(std::size_t entries, int interface_type);
 
 }  // namespace palace::identv2
 

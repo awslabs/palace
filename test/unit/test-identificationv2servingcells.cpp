@@ -377,7 +377,7 @@ TEST_CASE("IdentificationV2 serving THE SAMPLES' CLASSES AND ENERGIES: the hand 
   REQUIRE((l_world.size() == 2 && l_self.size() == 2));
   for (std::size_t f = 0; f < 2; f++)
   {
-    for (std::int32_t slot = 0; slot < 4; slot++)
+    for (std::int32_t slot = 0; slot < 5; slot++)  // 4: the Type's whole (WR-R37)
     {
       CAPTURE(f, slot);
       REQUIRE(l_world[f].Labels(slot) == l_self[f].Labels(slot));
@@ -398,6 +398,10 @@ TEST_CASE("IdentificationV2 serving THE SAMPLES' CLASSES AND ENERGIES: the hand 
   CHECK((l_self[0].Energy(3, 0, 1) > 0.0 && l_self[0].Energy(3, 0, 2) > 0.0));
   CHECK((l_self[0].Energy(3, 0, 1) == l_self[0].Energy(0, 0, 1) &&
          l_self[0].Energy(3, 0, 2) == l_self[0].Energy(0, 0, 2)));
+  // The Type's whole (slot 4, WR-R37) is entry 0's faces whole, bit for bit.
+  CHECK((l_self[0].Labels(4) == l_self[0].Labels(0) &&
+         l_self[0].Energy(4, 7, 0) == l_self[0].Energy(0, 7, 0) &&
+         l_self[1].Area(4, 8) == l_self[1].Area(0, 8)));
   const auto near = [](double a, double b) { return std::abs(a - b) <= 1e-12 * 30.0; };
   const double wedge = std::numbers::pi * 0.25 / 2.0;  // a half disc of radius R
   const auto &a0 = l_self[0];
@@ -799,35 +803,28 @@ TEST_CASE("IdentificationV2 serving THE PER-ENTRY ROWS: two unboxed entries of o
 
 TEST_CASE(
     "IdentificationV2 serving THE BOXED ROWS: whole pieces in a box, a unit across its "
-    "edge, a box with nothing served, a box outside its Type, the box's line",
+    "edge, a box with nothing served, boxes that tile the Type, every target boxed",
     "[identificationv2][Serial]")
 {
-  // WR-R31 on the hand route: entry 0 unboxed SA; entry 1 SA boxed by x in [1.5, 3) (the
-  // home's run r0 [0, 2] there on [1.5, 2), h 0's IN [2, 3] wholly); entry 2 SA boxed by x
-  // in [8, 10) (no served record there); the density (1 + f)(1 + x) in every slot; served
-  // as THE PER-ENTRY ROWS' case. Part 0 in box 1: k0 whole (-3.5 + 1.5 + 0.5); k7 -1.375,
-  // its unit [1, 2] 1.5 x 1.375 / 2.5 (split at x = 1.5) and its rest 0.25 x 1.375 / 4
-  // (split).
+  // WR-R31, WR-R37 on the hand route, every entry SA, the density (1 + f)(1 + x) in every
+  // slot, served as THE PER-ENTRY ROWS' case: entry 0 unboxed (the face whole); boxes by x:
+  // entry 1 [1.5, 3) (the home's run r0 [0, 2] there on [1.5, 2), h 0's IN [2, 3] wholly),
+  // entry 2 [8, 10) (no served record), entries 3 [-10, 1.5) and 4 [3, 20) (with entry 1
+  // they tile the face). Part 0 in box 1: k0 whole (-3.5 + 1.5 + 0.5); k7 -1.375, its unit
+  // [0, 1] nothing, its unit [1, 2] 1.5 x 1.375 / 2.5 (split at x = 1.5), its rest 0.25 x
+  // 1.375 / 4 (split). Then the same boxes without entry 0 (every target boxed).
   const auto in = CellsRoot();
-  auto entries = CellsEntries();
-  entries.push_back(entries[1]);
-  entries[2].index = 3, entries[2].box.lo[0] = 8.0, entries[2].box.hi[0] = 10.0;
-  for (auto &e : entries)
+  std::vector<TargetEntry> entries(5, CellsEntries()[1]);
+  const std::array<std::array<double, 2>, 5> span = {
+      {{0.0, 0.0}, {1.5, 3.0}, {8.0, 10.0}, {-10.0, 1.5}, {3.0, 20.0}}};
+  for (std::size_t e = 0; e < entries.size(); e++)
   {
-    e.type = static_cast<int>(InterfaceDielectric::SA);
+    entries[e].index = static_cast<int>(e) + 1;
+    entries[e].type = static_cast<int>(InterfaceDielectric::SA);
+    entries[e].box.lo[0] = span[e][0], entries[e].box.hi[0] = span[e][1];
   }
-  auto all = CellsElements();
-  SurfaceCells cells;
-  cells.geometry = BroadcastOwnerGeometry(MPI_COMM_SELF, &in, 1.0);
-  cells.entries = entries;
-  for (auto &t : all)
-  {
-    t.entries = {0, 1, 2};
-    cells.boundary_elements.push_back(t.boundary_element);
-  }
-  cells.result = RunOwnerCells(MPI_COMM_SELF, entries, all, cells.geometry,
-                               MfemPieceRules(2), {}, nullptr, &in);
-  const HandOver h = CellsHandOver();
+  entries[0].boxed = entries[0].box.axis_box = false;
+  const std::vector<TargetEntry> boxed(entries.begin() + 1, entries.end());
   ServedEnergies served = CellsServed();
   served.covers[0].spans = {{{0.0, 0.5}, {0.5, 1.0}}};
   served.covers[0].span_unit = {{0, 1}};
@@ -840,68 +837,96 @@ TEST_CASE(
   }
   served.records[0].units = {{1.5, 0.0, 0.0}, {0.5, 0.0, 0.0}};
   served.records[7].units = {{2.5, 0.0, 0.0}, {1.5, 0.0, 0.0}, {0.25, 0.0, 0.0}};
+  const HandOver h = CellsHandOver();
   const ServingPlan plan = CellsPlan();
   const CellClassTable t = CellClassTableOf(h, CellsStations(h), plan, served, 2);
   const std::vector<std::int64_t> owner_row = {1, 2, 3};
-  const CellClassifier classify(cells.geometry, t, h, owner_row, 1.0);
   const SurfaceDensity density = [](std::int32_t, std::size_t f, int, const Point3 &x)
   { return (1.0 + double(f)) * (1.0 + x[0]); };
-  const auto ledgers = ServingCellLedgers(MPI_COMM_SELF, cells, classify, 2, density);
-  const auto near = [](double a, double b) { return std::abs(a - b) <= 1e-12 * 500.0; };
-  // THE BOX SLOT'S UNIT CHANNELS (slot n + 1 = 4): r0's [0, 1] none, its [1, 2] on [1.5,
-  // 2); h 0's two sub-slots whole: the same samples as in slot 0, bit for bit.
-  CHECK((ledgers[0].Energy(4, 7, 1) == 0.0 && near(ledgers[0].Energy(4, 7, 2), 1.375)));
-  CHECK((ledgers[0].Energy(4, 0, 1) == ledgers[0].Energy(0, 0, 1) &&
-         ledgers[0].Energy(4, 0, 2) == ledgers[0].Energy(0, 0, 2)));
-  const std::array<std::vector<double>, 2> raw_entry = {
-      std::vector<double>{100.0, 50.0, 7.0}, std::vector<double>{200.0, 100.0, 9.0}};
+  const auto ledgers_of = [&](const std::vector<TargetEntry> &targets)
+  {
+    auto all = CellsElements();
+    SurfaceCells cells;
+    cells.geometry = BroadcastOwnerGeometry(MPI_COMM_SELF, &in, 1.0);
+    cells.entries = targets;
+    for (auto &el : all)
+    {
+      el.entries.clear();
+      for (std::size_t e = 0; e < targets.size(); e++)
+      {
+        el.entries.push_back(static_cast<std::int32_t>(e));
+      }
+      cells.boundary_elements.push_back(el.boundary_element);
+    }
+    cells.result = RunOwnerCells(MPI_COMM_SELF, targets, all, cells.geometry,
+                                 MfemPieceRules(2), {}, nullptr, &in);
+    const CellClassifier classify(cells.geometry, t, h, owner_row, 1.0);
+    return ServingCellLedgers(MPI_COMM_SELF, cells, classify, 2, density);
+  };
+  const auto ledgers = ledgers_of(entries), all_boxed = ledgers_of(boxed);
+  const auto near = [](double a, double b)
+  { return std::abs(a - b) <= 1e-10 * (1.0 + std::abs(b)); };
+  // THE TYPE'S WHOLE: entry 0's faces whole, bit for bit; every target boxed, entry 1's.
+  const int sa = static_cast<int>(InterfaceDielectric::SA);
+  const std::int32_t W = TypeWholeSlot(5, sa), Wb = TypeWholeSlot(4, sa);
+  CHECK((W == 13 && ledgers[0].Labels(W) == ledgers[0].Labels(0)));
+  CHECK(ledgers[0].Energy(W, 7, 2) == ledgers[0].Energy(0, 7, 2));
+  CHECK(near(all_boxed[0].Energy(Wb, 7, 0), ledgers[0].Energy(0, 7, 0)));
+  // Box 1's units (slot n + 1 = 6): r0's [0, 1] none, its [1, 2] on [1.5, 2); h 0's whole.
+  CHECK((ledgers[0].Energy(6, 7, 1) == 0.0 && near(ledgers[0].Energy(6, 7, 2), 1.375)));
+  CHECK((ledgers[0].Energy(6, 0, 1) == ledgers[0].Energy(0, 0, 1) &&
+         ledgers[0].Energy(6, 0, 2) == ledgers[0].Energy(0, 0, 2)));
   for (std::size_t f = 0; f < 2; f++)
   {
     CAPTURE(f);
     std::vector<ServedRecord> records = served.records;
-    const auto raw = RawByType(entries, raw_entry[f]);
-    const V2Totals v = V2TotalsOf(f, ledgers[f], entries, t, plan, records, raw);
-    const V2Rows rows = V2RowsOf(f, ledgers[f], entries, records, v, raw_entry[f]);
-    REQUIRE(rows.rows.size() == 3);
+    const double m = 1.0 + double(f);
+    const std::vector<double> raw_entry = {100 * m, 50 * m, 7 * m, 20 * m, 30 * m};
+    const V2Totals v =
+        V2TotalsOf(f, ledgers[f], entries, t, plan, records, RawByType(entries, raw_entry));
+    const V2Rows rows = V2RowsOf(f, ledgers[f], entries, records, v, raw_entry);
+    REQUIRE(rows.rows.size() == 5);
     const V2Row &a = rows.rows[0], &b = rows.rows[1], &c = rows.rows[2];
     CHECK((a.corrected == v.corrected[0] && !a.boxed));  // one unboxed entry: the total
-    CHECK((b.boxed && b.word.empty() && c.boxed && c.word.empty()));
-    CHECK((b.box_residual <= b.box_bar && c.box_residual <= c.box_bar && b.box_bar > 0.0));
-    // NOTHING SERVED IN [8, 10): its raw bit for bit, nothing split.
-    CHECK((c.corrected == raw_entry[f][2] && c.split_units == 0));
-    // Part 1 (no units): each served record by its own shares theta_b / theta_T.
-    std::vector<double> expect = {raw_entry[f][1]};
-    for (const std::int32_t label : ledgers[f].Labels(0))
+    for (std::size_t e = 1; e < 5; e++)
     {
-      const auto k = static_cast<std::size_t>(label);
-      if (label >= 0 && RecordServed(records[k].record))
-      {
-        const double th = ledgers[f].Energy(4, label, 0),
-                     tT = ledgers[f].Energy(0, label, 0);
-        expect.push_back(-th), expect.push_back(records[k].record.served[0] * th / tT);
-      }
+      CAPTURE(e);
+      const V2Row &r = rows.rows[e];
+      CHECK((r.boxed && r.word.empty() && r.box_residual <= r.box_bar && r.box_bar > 0.0));
     }
-    CHECK(near(b.corrected, f ? ExactSum(expect) : 50.0 - 1.5 - 0.4640625));
-    CHECK((f == 1 || b.split_units == 2));
-    CHECK((f == 1 || near(b.split_energy, 0.825 + 0.0859375)));
-    const std::string line = V2RowsLine(rows, f);
-    CHECK((line.find("boxed rows 2") != std::string::npos &&
+    // NOTHING SERVED IN [8, 10): its raw bit for bit, nothing split, all its energy raw.
+    CHECK((c.corrected == raw_entry[2] && c.split_units == 0 && c.box_raw == c.box_near));
+    // THE TILING BOXES add to the Type's total.
+    CHECK(near(b.corrected + rows.rows[3].corrected + rows.rows[4].corrected,
+               v.corrected[0]));
+    if (f == 0)
+    {
+      CHECK(near(b.corrected, 50.0 - 1.5 - 0.4640625));
+      CHECK((b.split_units == 2 && near(b.split_energy, 0.825 + 0.0859375)));
+    }
+    // EVERY TARGET BOXED (the twins' form): each box evaluated, the same rows, and the
+    // tiling boxes' corrections the unboxed correction.
+    std::vector<ServedRecord> records_b = served.records;
+    const std::vector<double> raw_b(raw_entry.begin() + 1, raw_entry.end());
+    const V2Totals vb =
+        V2TotalsOf(f, all_boxed[f], boxed, t, plan, records_b, RawByType(boxed, raw_b));
+    const V2Rows rb = V2RowsOf(f, all_boxed[f], boxed, records_b, vb, raw_b);
+    REQUIRE(rb.rows.size() == 4);
+    for (std::size_t j = 0; j < 4; j++)
+    {
+      CHECK((rb.rows[j].word.empty() &&
+             near(rb.rows[j].corrected, rows.rows[j + 1].corrected)));
+      CHECK(near(rb.rows[j].box_whole, v.corrected[0] - raw_entry[0]));  // the whole's
+    }
+    CHECK(near((rb.rows[0].corrected - raw_b[0]) + (rb.rows[2].corrected - raw_b[2]) +
+                   (rb.rows[3].corrected - raw_b[3]),
+               v.corrected[0] - raw_entry[0]));
+    const std::string line = V2RowsLine(rb, f);
+    CHECK((line.find("boxed rows 4") != std::string::npos &&
            line.find("NOT-EVALUATED 0") != std::string::npos));
-    // A BOX OUTSIDE ITS TYPE (attribute 7 none of entry 0's): NOT-EVALUATED, its raw only;
-    // within it (entry 0 on 1 and 7) the same row.
-    auto other = entries;
-    other[0].attributes = {1}, other[1].attributes = {7};
-    const V2Rows o = V2RowsOf(f, ledgers[f], other, records, v, raw_entry[f]);
-    CHECK((o.rows[1].word == "NOT-EVALUATED" && o.rows[1].corrected == 0.0 &&
-           o.rows[2].word.empty()));
-    CHECK(V2RowsLine(o, f).find("boxed rows 1") != std::string::npos);
-    other[0].attributes = {1, 7};
-    CHECK(V2RowsOf(f, ledgers[f], other, records, v, raw_entry[f]).rows[1].corrected ==
-          b.corrected);
-    // THE BOX'S LINE refuses a Type's total its box and complement do not sum to.
-    V2Totals off = v;
-    off.corrected[0] += 1.0;
-    CHECK_THROWS_AS(V2RowsOf(f, ledgers[f], entries, records, off, raw_entry[f]),
+    // THE BOX'S LINE refuses a served energy that is not a number.
+    records_b[f ? 8 : 7].record.served[0] = std::numeric_limits<double>::infinity();
+    CHECK_THROWS_AS(V2RowsOf(f, all_boxed[f], boxed, records_b, vb, raw_b),
                     std::logic_error);
   }
 }

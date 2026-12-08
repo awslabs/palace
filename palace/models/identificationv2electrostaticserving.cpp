@@ -199,6 +199,15 @@ V2Coverage V2CoverageOf(const V2Totals &totals, std::size_t type,
       totals.by_cause.at(static_cast<std::size_t>(ServedBy::kRaw)).at(type) / within;
   return {CoverageStatusOfShares(0.0, 0.0, share, 0.0, thresholds), share};
 }
+V2Coverage V2BoxCoverageOf(const V2Row &row, const CoverageThresholds &thresholds)
+{
+  if (!(row.box_near > 0.0))
+  {
+    return {CoverageStatus::NO_ENERGY, std::numeric_limits<double>::quiet_NaN()};
+  }
+  const double share = row.box_raw / row.box_near;
+  return {CoverageStatusOfShares(0.0, 0.0, share, 0.0, thresholds), share};
+}
 
 std::vector<SurfaceParticipationRow>
 V2ParticipationRows(const SourceRawEnergies &raw, const std::map<int, std::string> &types,
@@ -250,16 +259,11 @@ V2ParticipationRows(const SourceRawEnergies &raw, const std::map<int, std::strin
     const V2Row &v2 = part.rows.rows[e];
     row.version4_route = true;
     row.econs_partial = partial;
-    if (!v2.word.empty())  // a box outside its Type's unboxed entries (WR-R31)
-    {
-      row.reason = "a boxed target entry outside its Type's unboxed entries: not evaluated "
-                   "under identification v2";
-      continue;
-    }
     row.p_corrected = v2.corrected / part.totals.consistent_total;
     row.p_corrected_raw_total = v2.corrected / part.totals.raw_total;
     row.q_corrected = Quality(row.p_corrected, energy.loss_tangent);
-    const V2Coverage coverage = V2CoverageOf(part.totals, v2.type, thresholds);
+    const V2Coverage coverage = v2.boxed ? V2BoxCoverageOf(v2, thresholds)  // WR-R37
+                                         : V2CoverageOf(part.totals, v2.type, thresholds);
     row.coverage = std::string(CoverageStatusName(coverage.status));
     row.uncovered_share = coverage.raw_share;
     row.ma_library_unconverged =
@@ -369,6 +373,22 @@ nlohmann::json SourceMetadata(int source, const ServedPartResult &part, std::int
     type["L5"] = part.check.l5_read[T] ? nlohmann::json(part.check.l5_residual[T])
                                        : nlohmann::json(nullptr);
     type["RowsResidual"] = part.rows.residual[T];
+  }
+  for (const V2Row &r : part.rows.rows)  // the boxed rows and their lines (WR-R31, WR-R37)
+  {
+    if (r.boxed)
+    {
+      s["BoxedRows"].push_back({{"Entry", r.entry},
+                                {"Raw", r.raw},
+                                {"Corrected", r.corrected},
+                                {"WholeCorrection", r.box_whole},
+                                {"LineResidual", r.box_residual},
+                                {"LineBar", r.box_bar},
+                                {"SplitUnits", r.split_units},
+                                {"SplitEnergy", r.split_energy},
+                                {"NearEdge", r.box_near},
+                                {"RawNearEdge", r.box_raw}});
+    }
   }
   s["MA"] = {{"Beyond", part.ma.beyond},
              {"Ungraded", part.ma.ungraded},

@@ -59,11 +59,12 @@ ServedPartResult HandPart()
   part.totals.by_cause[static_cast<std::size_t>(ServedBy::kStoredModel)][kMA] = 1.0;
   part.totals.pieces_without_d["D-ABSENT"] = 2;
   for (const auto &[entry, type, corrected] :
-       {std::tuple{0, kSA, 0.5}, std::tuple{1, kMA, 0.25}, std::tuple{2, kSA, 0.0}})
+       {std::tuple{0, kSA, 0.5}, std::tuple{1, kMA, 0.25}, std::tuple{2, kSA, 0.75}})
   {
     V2Row &row = part.rows.rows.emplace_back();
     row.entry = entry, row.type = type, row.corrected = corrected;
-    row.word = entry == 2 ? "NOT-EVALUATED" : "";
+    row.boxed = entry == 2;  // WR-R31, WR-R37: its box's row and its box's own coverage
+    row.box_near = row.boxed ? 0.5 : 0.0, row.box_raw = row.boxed ? 0.1 : 0.0;
   }
   part.ma.beyond_entry = {0.0, 0.01, 0.0};
   return part;
@@ -111,6 +112,15 @@ TEST_CASE("IdentificationV2 serving THE COVERAGE STATUS FROM SHARES: today's cha
   totals.by_cause[static_cast<std::size_t>(ServedBy::kRaw)][kSA] = 2.0;
   CHECK(V2CoverageOf(totals, kSA, bars).status == CoverageStatus::PARTIAL);
   CHECK(V2CoverageOf(totals, kMA, bars).status == CoverageStatus::NO_ENERGY);
+  // A boxed row's coverage (WR-R37): its box's own raw share.
+  V2Row box;
+  CHECK((V2BoxCoverageOf(box, bars).status == CoverageStatus::NO_ENERGY &&
+         std::isnan(V2BoxCoverageOf(box, bars).raw_share)));
+  box.box_near = 2.0, box.box_raw = 0.06;
+  CHECK((V2BoxCoverageOf(box, bars).status == CoverageStatus::LOW &&
+         V2BoxCoverageOf(box, bars).raw_share == 0.03));
+  box.box_raw = 0.0;
+  CHECK(V2BoxCoverageOf(box, bars).status == CoverageStatus::OK);
 }
 
 TEST_CASE("IdentificationV2 serving THE ROWS OF A SOURCE on the new route: both totals, "
@@ -145,12 +155,14 @@ TEST_CASE("IdentificationV2 serving THE ROWS OF A SOURCE on the new route: both 
   CHECK(rows[1].p_corrected_raw_total == 0.25 / 10.0);
   CHECK(rows[1].coverage == "OK");
   CHECK(rows[1].ma_library_unconverged);
-  // SA 3 boxed: not evaluated; MS 4: no target entry.
+  // SA 3 boxed: evaluated by its box, its box's own coverage (raw 0.1 of 0.5); MS 4: no
+  // target entry.
   CHECK(rows[2].region);
-  CHECK(std::isnan(rows[2].p_corrected));
-  CHECK(std::isnan(rows[2].p_corrected_raw_total));
-  CHECK(rows[2].reason.find("boxed") != std::string::npos);
-  CHECK(rows[2].coverage == "NOT-MEASURED");
+  CHECK(rows[2].p_corrected == 0.75 / 8.0);
+  CHECK(rows[2].p_corrected_raw_total == 0.75 / 10.0);
+  CHECK(rows[2].reason.empty());
+  CHECK(rows[2].coverage == "PARTIAL");
+  CHECK(rows[2].uncovered_share == 0.1 / 0.5);
   CHECK(rows[3].coverage == "NOT-TARGET");
   CHECK_FALSE(rows[3].version4_route);
   CHECK(std::isnan(rows[3].p_corrected_raw_total));

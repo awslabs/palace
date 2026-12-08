@@ -7,7 +7,6 @@
 #include <cmath>
 #include <limits>
 #include <map>
-#include <set>
 #include <stdexcept>
 #include <utility>
 #include <fmt/format.h>
@@ -221,34 +220,23 @@ void BoxShareRecord(std::int32_t label, std::size_t T, const owners::CellLedger 
   ShareUnit(owners::ExactSum(rest), (theta_T != 0.0) ? theta : area,
             (theta_T != 0.0) ? theta_T : area_T, unplaced, terms, rows, abs_sum);
 }
-// A boxed entry is evaluated (WR-R31) where its Type has unboxed entries and its every
-// attribute is one of theirs (its faces' units then booked whole in the Type's slots).
-bool BoxWithinType(std::span<const owners::TargetEntry> entries, std::size_t b,
-                   std::span<const std::int32_t> slots)
-{
-  std::set<int> unboxed;
-  for (const std::int32_t s : slots)
-  {
-    const auto &a = entries[static_cast<std::size_t>(s)].attributes;
-    unboxed.insert(a.begin(), a.end());
-  }
-  return !slots.empty() &&
-         std::all_of(entries[b].attributes.begin(), entries[b].attributes.end(),
-                     [&](int a) { return unboxed.count(a) > 0; });
-}
-// THE ROW OF A BOXED ENTRY (WR-R31) in ledger slot `box`, its raw in row.raw: U_b and its
-// complement's U_c (raw_T - raw_b) over the Type's served records that hold a target region
-// (as U_T, D6); THE BOX'S LINE |U_b + U_c - U_T| against (terms + 2) 2^-52 SUM |terms|.
-void BoxRowOf(std::size_t f, std::int32_t box, std::size_t T,
-              std::span<const std::int32_t> slots, const owners::CellLedger &ledger,
-              std::span<const ServedRecord> records, const V2Totals &totals, V2Row &row)
+// THE ROW OF A BOXED ENTRY (WR-R31, WR-R37) in ledger slot `box`, its raw in row.raw, over
+// its Type's whole (slot `whole`): U_b = raw_b + its correction over the served records
+// that hold a region of the whole; THE BOX'S LINE in corrections: |(U_b - raw_b) + (U_c -
+// raw_c) - SUM_k (served_k - theta_whole(k))| against (terms + 2) 2^-52 SUM |terms|; its
+// coverage's energies: theta_b over its labels but OUTSIDE (box_near), of those not served
+// (box_raw).
+void BoxRowOf(std::size_t f, std::int32_t box, std::int32_t whole, std::size_t T,
+              const owners::CellLedger &ledger, std::span<const ServedRecord> records,
+              V2Row &row)
 {
   V2Row complement;
   const std::array<V2Row *, 2> rows = {&row, &complement};
-  std::vector<std::vector<double>> terms = {{row.raw}, {totals.raw[T], -row.raw}};
-  double abs_sum =
-      std::abs(totals.corrected[T]) + std::abs(totals.raw[T]) + 2.0 * std::abs(row.raw);
-  for (const std::int32_t label : LabelsOf(ledger, slots))
+  const std::array<std::int32_t, 1> slots = {whole};
+  std::vector<std::vector<double>> terms(2);
+  std::vector<double> total, near, raw;
+  double abs_sum = 0.0;
+  for (const std::int32_t label : LabelsOf(ledger, std::array<std::int32_t, 2>{whole, box}))
   {
     const auto k = static_cast<std::size_t>(label);
     if (label >= 0 && (k >= records.size() ||
@@ -256,26 +244,39 @@ void BoxRowOf(std::size_t f, std::int32_t box, std::size_t T,
     {
       TotalsDefect(fmt::format("the label {} is not a record at part {}", label, f));
     }
-    if (label >= 0 && RecordServed(records[k].record) &&
-        HoldsTargetRegion(ledger, slots, label))
+    if (label == owners::kPartOutside)
     {
-      BoxShareRecord(label, T, ledger, slots, box, records[k], terms, rows, abs_sum);
+      continue;
     }
+    near.push_back(ledger.Energy(box, label, 0));
+    if (!(label >= 0 && RecordServed(records[k].record) &&
+          HoldsTargetRegion(ledger, slots, label)))
+    {
+      raw.push_back(near.back());
+      continue;
+    }
+    total.push_back(-records[k].record.served[T]);
+    total.push_back(ledger.Energy(whole, label, 0));
+    abs_sum += std::abs(total[total.size() - 2]) + std::abs(total.back());
+    BoxShareRecord(label, T, ledger, slots, box, records[k], terms, rows, abs_sum);
   }
-  row.corrected = owners::ExactSum(terms[0]);
-  const std::vector<double> check = {row.corrected, owners::ExactSum(terms[1]),
-                                     -totals.corrected[T]};
+  std::vector<double> u = terms[0], check = total;
+  u.push_back(row.raw);
+  row.corrected = owners::ExactSum(u);
+  row.box_near = owners::ExactSum(near), row.box_raw = owners::ExactSum(raw);
+  row.box_whole = -owners::ExactSum(total);
+  check.insert(check.end(), terms[0].begin(), terms[0].end());
+  check.insert(check.end(), terms[1].begin(), terms[1].end());
   row.box_residual = std::abs(owners::ExactSum(check));
-  row.box_bar = static_cast<double>(terms[0].size() + terms[1].size() + 2) *
-                std::ldexp(1.0, -52) * abs_sum;
+  row.box_bar = static_cast<double>(check.size() + 2) * std::ldexp(1.0, -52) * abs_sum;
   if (!(row.box_residual <= row.box_bar))  // THE BOX'S LINE: a wrong box would print
   {
-    TotalsDefect(fmt::format("the box of entry {} and its complement sum to their Type's "
-                             "total within {:.3e}, above their bar {:.3e}",
-                             row.entry, row.box_residual, row.box_bar));
+    TotalsDefect(
+        fmt::format("the box of entry {} and its complement correct by {:.3e} more "
+                    "than their Type's whole, above their bar {:.3e}",
+                    row.entry, row.box_residual, row.box_bar));
   }
 }
-
 }  // namespace
 
 std::size_t ServedTypeOf(int interface_type)
@@ -595,8 +596,7 @@ V2Rows V2RowsOf(std::size_t f, const owners::CellLedger &ledger,
   {
     V2Row &row = out.rows.emplace_back();
     row.entry = static_cast<std::int32_t>(e), row.type = ServedTypeOf(entries[e].type);
-    row.raw = raw_entry[e], row.word = entries[e].boxed ? "NOT-EVALUATED" : "";
-    row.boxed = entries[e].boxed;
+    row.raw = raw_entry[e], row.boxed = entries[e].boxed;
   }
   for (std::size_t T = 0; T < kServedTypes; T++)
   {
@@ -652,14 +652,13 @@ V2Rows V2RowsOf(std::size_t f, const owners::CellLedger &ledger,
                                kServedTypeNames[T], out.residual[T], out.bar[T]));
     }
   }
-  for (std::size_t b = 0; b < entries.size(); b++)  // THE BOXED ROWS (WR-R31)
+  for (std::size_t b = 0; b < entries.size(); b++)  // THE BOXED ROWS (WR-R31, WR-R37)
   {
-    V2Row &row = out.rows[b];
-    if (entries[b].boxed && BoxWithinType(entries, b, slots[row.type]))
+    if (entries[b].boxed)
     {
-      row.word.clear();
-      BoxRowOf(f, static_cast<std::int32_t>(entries.size() + b), row.type, slots[row.type],
-               ledger, records, totals, row);
+      BoxRowOf(f, static_cast<std::int32_t>(entries.size() + b),
+               TypeWholeSlot(entries.size(), entries[b].type), out.rows[b].type, ledger,
+               records, out.rows[b]);
     }
   }
   return out;

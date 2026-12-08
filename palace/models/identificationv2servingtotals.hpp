@@ -107,13 +107,14 @@ std::array<double, kServedTypes> RawByType(std::span<const owners::TargetEntry> 
                                            std::span<const double> raw_entry);
 
 // THE PER-ENTRY ROWS OF FIELD PART f (W4d; ruling WR-R9 Q12 (A) sharpened), on the root,
-// one a target entry in entry order. A boxed entry (WR-R31): its row by the same rule on
-// its box's slot n + e, every share over the Type's unboxed sums (U_b = raw_b - theta_b(k)
-// + served_k(u) theta_b(k, u) / theta_T(k, u) + R_k theta_b(k) / theta_T(k)); a unit shared
-// by the box and its complement (the Type's unboxed surface less the box) is SPLIT; THE
-// BOX'S LINE |U_b + U_c - U_T| as the rows' line; nothing served in the box: U_b = raw_b
-// bit for bit; word NOT-EVALUATED and its raw only where its Type has no unboxed entry or
-// an attribute of the box is none of theirs. A
+// one a target entry in entry order. A boxed entry (WR-R31, WR-R37): its row by the same
+// rule on its box's slot n + e, every share over its TYPE'S WHOLE (TypeWholeSlot: U_b =
+// raw_b - theta_b(k) + served_k(u) theta_b(k, u) / theta_W(k, u) + R_k theta_b(k) /
+// theta_W(k), the records served that hold a region of the whole); a unit shared by the
+// box and its complement (the whole less the box) is SPLIT; THE BOX'S LINE in corrections
+// (the box's and its complement's = SUM_k served_k - theta_W(k)) as the rows' line; its
+// coverage's energies box_near and box_raw; nothing served in the box: U_b = raw_b bit for
+// bit. A
 // Type with ONE unboxed entry: its row's corrected IS the Type's total (bit for bit, no
 // flag). Several: U_e = the exact sum of U_e^raw, -theta_e(k) for each SERVED record k and
 // its served energy shared at the finest unit the foot gives: per unit u of k (its sub-slot
@@ -134,6 +135,8 @@ struct V2Row
   double raw = 0.0, corrected = 0.0, split_energy = 0.0;
   std::int64_t split_units = 0;
   double box_residual = 0.0, box_bar = 0.0;  // a boxed row's line (WR-R31)
+  double box_near = 0.0, box_raw = 0.0;      // its coverage's energies (WR-R37)
+  double box_whole = 0.0;                    // its line's SUM_k served_k - theta_W(k)
   bool boxed = false;
 };
 struct V2Rows
