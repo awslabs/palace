@@ -246,7 +246,7 @@ RebuiltStations(mfem::ParMesh &mesh, const std::vector<SectionStretch> &stretche
     }
     const auto &s = stretches[app.stretch];
     const auto &b = held.builds.at(s.build);
-    const int s_z = (s.substrate_side == b.entry.at("substrate_side").get<int>()) ? 1 : -1;
+    const int s_z = SectionStationSz(s.substrate_side);  // the walk's one definition (D8)
     const auto &xy = b.stored.X;
     const std::size_t n = xy.size() / 2;
     subs[a] = WallSubSegments(xy, b.stored.group);
