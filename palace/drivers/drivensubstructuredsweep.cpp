@@ -349,7 +349,12 @@ DrivenSubstructureModel::Record DrivenSubstructuredSweep::CondensedEnvironment(d
   {
     for (int j = 0; j < np; j++)
     {
-      c[static_cast<std::size_t>(e) * np + j] = port_l[j].TransposeDot(x[e]);
+      // The port's functional of the field, lᵀ x (not conjugated).
+      const auto &l = port_l[j];
+      c[static_cast<std::size_t>(e) * np + j] = {
+          linalg::LocalDot(l.Real(), x[e].Real()) - linalg::LocalDot(l.Imag(), x[e].Imag()),
+          linalg::LocalDot(l.Real(), x[e].Imag()) +
+              linalg::LocalDot(l.Imag(), x[e].Real())};
     }
   }
   Mpi::GlobalSum(static_cast<int>(c.size()), c.data(), comm);

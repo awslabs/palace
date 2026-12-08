@@ -9,8 +9,8 @@
 #
 #   ctest --test-dir <prefix>/share/palace/test -L "^regression$"
 #
-# The "long" label also runs the unit tests on MFEM's debug device, on 1 and 2 processes
-# (see the end of this file).
+# The "debug" label runs the unit tests on MFEM's debug device, on 1 and 2 processes, and
+# the "long" label runs them too (see the end of this file).
 #
 # It is fully generic -- nothing is baked at build time, so it never needs
 # regeneration. Everything is taken at `ctest` time:
@@ -80,17 +80,20 @@ function(_palace_register)
   # Discover on the processes the cases run on, as catch_discover_tests does: the binary
   # selects [Serial] cases on one process and [Parallel] ones on more. Discover via a file,
   # not OUTPUT_VARIABLE: ctest's script interpreter truncates large execute_process
-  # captures, but file output is complete.
-  set(_xml_file "${_palace_tmp}/palace-ctest-${arg_PREFIX}.xml")
+  # captures, but file output is complete. The random name keeps concurrent ctest runs from
+  # reading each other's files.
+  string(RANDOM LENGTH 16 _rand)
+  set(_xml_file "${_palace_tmp}/palace-ctest-${arg_PREFIX}-${_rand}.xml")
   execute_process(
     COMMAND "${_palace_mpiexec}" "-n" "${arg_NUMPROC}" "${_palace_bin}" "${arg_SPEC}"
       --list-tests --reporter xml
     OUTPUT_FILE "${_xml_file}"
     RESULT_VARIABLE _rc)
+  file(READ "${_xml_file}" _xml)
+  file(REMOVE "${_xml_file}")
   if(NOT _rc EQUAL 0)
     message(FATAL_ERROR "Failed to list '${arg_SPEC}' cases from ${_palace_bin} (${_rc})")
   endif()
-  file(READ "${_xml_file}" _xml)
   string(REGEX MATCHALL "<Name>[^<]*</Name>" _names "${_xml}")
   set(_seen "")
   foreach(_tag IN LISTS _names)
@@ -123,12 +126,13 @@ _palace_register(SPEC "[Regression]${_palace_tag_filter}~[Long]" LABEL regressio
 _palace_register(SPEC "[Long]${_palace_tag_filter}" LABEL long
   PREFIX long NUMPROC ${_palace_np} ARGS ${_palace_args})
 
-# Run the unit tests on MFEM's debug device with the long cases, always on the CPU
-# (PALACE_TEST_DEVICE does not apply). Without a GPU, the debug device fails on a host access
-# to data whose valid copy is on the device (operator[] and operator() do not synchronize),
-# which on a GPU would read stale data, and it runs libCEED on its CPU backend.
+# Run the unit tests on MFEM's debug device, always on the CPU (PALACE_TEST_DEVICE does not
+# apply): alone with the "debug" label, which a job of every pull request selects, and with
+# the long cases. Without a GPU, the debug device fails on a host access to data whose valid
+# copy is on the device (operator[] and operator() do not synchronize), which on a GPU would
+# read stale data, and it runs libCEED on its CPU backend.
 foreach(_palace_debug_np 1 2)
-  _palace_register(SPEC "~[Regression]~[Long]" LABEL long
+  _palace_register(SPEC "~[Regression]~[Long]" LABEL "long;debug"
     PREFIX debug-np${_palace_debug_np} NUMPROC ${_palace_debug_np}
     ARGS ${_palace_solver_args} --device debug --skip-benchmarks)
 endforeach()

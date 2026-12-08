@@ -9,10 +9,12 @@
 #include <vector>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include "utils/conductivitymodel.hpp"
 #include "utils/configfile.hpp"
 #include "utils/permittivitymodel.hpp"
 
 using namespace palace;
+using namespace std::complex_literals;
 using Catch::Matchers::WithinRel;
 
 namespace
@@ -158,9 +160,10 @@ TEST_CASE("Permittivity model pole form and susceptibility agree",
         chi += std::conj(term.residue) / (s - std::conj(term.pole));
       }
     }
-    for (const auto &term : permittivity::DjordjevicSarkarTerms(terms))
+    for (const auto &term : permittivity::NonRationalTerms(terms))
     {
-      chi += term.strength * std::log((s + term.omega_upper) / (s + term.omega_lower));
+      const auto &t = std::get<config::DjordjevicSarkarData>(term);
+      chi += t.strength * std::log((s + t.omega_upper) / (s + t.omega_lower));
     }
     CHECK(std::abs(chi - permittivity::Susceptibility(terms, s)) <=
           1.0e-12 * std::abs(chi));
@@ -170,6 +173,132 @@ TEST_CASE("Permittivity model pole form and susceptibility agree",
   CHECK_THAT(permittivity::StaticSusceptibility(bound),
              WithinRel(permittivity::Susceptibility(bound, 0.0).real(), 1.0e-12));
   CHECK(std::isinf(permittivity::StaticSusceptibility(terms)));
+}
+
+TEST_CASE("Permittivity model conductor terms", "[permittivitymodel][Serial]")
+{
+  // A conductor term is the current of its carriers, χ(iω) = σ(ω)/(iω): it dissipates σ₁/ω
+  // and stores the kinetic energy σ₂/ω = -Re χ of its carriers, as a Drude term.
+  const config::MattisBardeenData mb{5.0, 2.0, 0.05};
+  const config::TabulatedConductivityData table{
+      {0.5, 1.0, 2.0, 4.0}, {0.0, 0.1, 0.4, 0.4}, {8.0, 4.0, 2.0, 1.0}};
+  const std::vector<config::PermittivityTermData> terms = {mb, table};
+  for (double omega : {0.6, 1.5, 3.0})
+  {
+    const std::complex<double> s(0.0, omega);
+    const auto sigma =
+        conductivity::Conductivity(mb, omega) + conductivity::Conductivity(table, omega);
+    CHECK(std::abs(permittivity::Susceptibility(terms, s) - sigma / s) <=
+          1.0e-14 * std::abs(sigma / s));
+    CHECK_THAT(permittivity::DissipationSusceptibility(terms, omega),
+               WithinRel(sigma.real() / omega, 1.0e-12));
+    CHECK_THAT(permittivity::StoredEnergySusceptibility(terms, omega),
+               WithinRel(-sigma.imag() / omega, 1.0e-12));
+  }
+
+  // The conductivity σ₀/(1 + iωτ) of a Drude conductor as a table stores, at its nodes, the
+  // kinetic energy σ₀τ/(1 + ω²τ²) of the Drude term with ω_p² = σ₀/τ and γ = 1/τ.
+  {
+    constexpr double sigma0 = 3.0, tau = 2.0;
+    config::TabulatedConductivityData drude_table;
+    for (double omega : {0.1, 0.3, 1.0, 3.0})
+    {
+      const auto sigma = sigma0 / std::complex<double>(1.0, omega * tau);
+      drude_table.omega.push_back(omega);
+      drude_table.sigma1.push_back(sigma.real());
+      drude_table.sigma2.push_back(-sigma.imag());
+    }
+    const config::DrudeData drude{std::sqrt(sigma0 / tau), 1.0 / tau};
+    for (double omega : drude_table.omega)
+    {
+      CHECK_THAT(
+          permittivity::StoredEnergySusceptibility({drude_table}, omega),
+          WithinRel(permittivity::StoredEnergySusceptibility({drude}, omega), 1.0e-12));
+    }
+  }
+
+  // ωσ₂ = 4 in the table is a London superconductor, which stores the kinetic energy of a
+  // Drude term with ω_p² = 4 and no collisions.
+  const std::vector<config::PermittivityTermData> drude = {config::DrudeData{2.0, 1.0e-9}};
+  CHECK_THAT(permittivity::StoredEnergySusceptibility({table}, 1.5),
+             WithinRel(permittivity::StoredEnergySusceptibility(drude, 1.5), 1.0e-12));
+
+  // At a complex frequency, the first-order continuation from Re ω of the two-fluid
+  // conductivity σ₁ - 4i/ω, constant σ₁ and ωσ₂ in a table, approaches the exact
+  // χ(s) = σ₁/s + 4/s² to second order in Im ω / Re ω, and χ(s*) = χ(s)*.
+  {
+    const std::vector<config::PermittivityTermData> two_fluid = {
+        config::TabulatedConductivityData{{0.5, 4.0}, {0.3, 0.3}, {8.0, 1.0}}};
+    auto Error = [&](double q)
+    {
+      const std::complex<double> s = std::complex<double>(0.0, 1.5) * (1.0 + 0.5i / q);
+      const auto chi = 0.3 / s + 4.0 / (s * s);
+      return std::abs(permittivity::Susceptibility(two_fluid, s) - chi) / std::abs(chi);
+    };
+    CHECK(Error(100.0) < 1.0 / (100.0 * 100.0));
+    CHECK_THAT(Error(100.0) / Error(1000.0), WithinRel(100.0, 1.0e-2));
+    const std::complex<double> s(-0.02, 1.5);
+    CHECK(std::abs(permittivity::Susceptibility(two_fluid, std::conj(s)) -
+                   std::conj(permittivity::Susceptibility(two_fluid, s))) <=
+          1.0e-14 * std::abs(permittivity::Susceptibility(two_fluid, s)));
+  }
+
+  // Free carriers, without a pole-residue form.
+  CHECK(std::isinf(permittivity::StaticSusceptibility(terms)));
+  CHECK(permittivity::PoleTerms(terms).empty());
+  CHECK(permittivity::NonRationalTerms(terms).size() == 2);
+  CHECK(permittivity::IsConductorTerm(terms[0]));
+  CHECK(permittivity::IsConductorTerm(terms[1]));
+  CHECK_FALSE(permittivity::IsConductorTerm(drude[0]));
+  CHECK(permittivity::IsPassiveByConstruction(terms));
+
+  // Parameter checks.
+  CHECK_NOTHROW(permittivity::CheckTerms(1.0, terms));
+  CHECK_THROWS(permittivity::CheckTerms(1.0, {config::MattisBardeenData{5.0, 0.0, 0.05}}));
+  auto bad = table;
+  bad.sigma1[1] = -0.1;
+  CHECK_THROWS(permittivity::CheckTerms(1.0, {bad}));
+  bad = table;
+  bad.omega[2] = 0.9;
+  CHECK_THROWS(permittivity::CheckTerms(1.0, {bad}));
+  bad = table;
+  bad.sigma2.pop_back();
+  CHECK_THROWS(permittivity::CheckTerms(1.0, {bad}));
+}
+
+TEST_CASE("Permittivity model conductor term accuracy", "[permittivitymodel][Serial]")
+{
+  // The conductor terms of a material and of a conductivity boundary: a table over
+  // ω ∈ [0.5, 8], which holds σ constant outside, and a Mattis-Bardeen term with the gap
+  // 2Δ/ħ = 4, above which, as for a quality factor below 10, the first-order continuation
+  // of σ to complex ω is inaccurate.
+  config::DomainData domains;
+  domains.materials.resize(2);
+  domains.materials[0].permittivity_terms = {
+      config::DrudeData{2.0, 0.1},
+      config::TabulatedConductivityData{{0.5, 8.0}, {0.3, 0.3}, {8.0, 0.5}}};
+  config::BoundaryData boundaries;
+  boundaries.conductivity.resize(2);
+  boundaries.conductivity[0].permittivity = config::PermittivityModelData{};
+  boundaries.conductivity[0].permittivity->terms = {
+      config::MattisBardeenData{5.0, 2.0, 0.05}};
+  const auto terms = permittivity::ConductorTerms(domains, boundaries);
+  REQUIRE(terms.size() == 2);
+  CHECK(std::holds_alternative<config::TabulatedConductivityData>(terms[0]));
+  CHECK(std::holds_alternative<config::MattisBardeenData>(terms[1]));
+
+  using Accuracy = permittivity::ConductorTermAccuracy;
+  auto Get = [&terms](std::complex<double> omega)
+  { return permittivity::GetConductorTermAccuracy(terms, omega); };
+  CHECK(Get(1.5) == Accuracy::ACCURATE);
+  CHECK(Get({1.5, 0.05}) == Accuracy::ACCURATE);  // Q = 15
+  CHECK(Get({-1.5, 0.05}) == Accuracy::ACCURATE);
+  CHECK(Get({1.5, 0.1}) == Accuracy::INACCURATE_CONTINUATION);  // Q = 7.5
+  CHECK(Get(5.0) == Accuracy::ACCURATE);
+  CHECK(Get({5.0, 0.01}) == Accuracy::INACCURATE_CONTINUATION);
+  CHECK(Get({9.0, 0.01}) == Accuracy::OUTSIDE_TABLE);
+  CHECK(Get(0.4) == Accuracy::OUTSIDE_TABLE);
+  CHECK(permittivity::GetConductorTermAccuracy({}, {1.5, 1.0}) == Accuracy::ACCURATE);
 }
 
 TEST_CASE("Permittivity model defects", "[permittivitymodel][Serial]")
