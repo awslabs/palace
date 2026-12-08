@@ -4997,3 +4997,54 @@ TEST_CASE("Electrostatic BlockSolveSize refusals at load", "[config][Serial]")
       {"UnmatchedPolicy", "Error"}};
   Refused(correction, "is not supported with a \"ResponseCorrection\"");
 }
+
+#if defined(MFEM_USE_STRUMPACK)
+TEST_CASE("Linear STRUMPACKCholesky refusals at load",
+          "[config][strumpackcholesky][Serial]")
+{
+  // An electrostatic configuration with STRUMPACK and the key, and the configurations that
+  // change one setting of it.
+  json config = {
+      {"Problem", {{"Type", "Electrostatic"}}},
+      {"Model", {{"Mesh", "test.msh"}}},
+      {"Domains", {{"Materials", {{{"Attributes", {1}}}}}}},
+      {"Boundaries", json::object()},
+      {"Solver", {{"Linear", {{"Type", "STRUMPACK"}, {"STRUMPACKCholesky", true}}}}}};
+  auto Refused = [](const json &changed, const std::string &message)
+  {
+    CHECK_THROWS_WITH(
+        IoData(changed, false),
+        Catch::Matchers::ContainsSubstring("Linear \"STRUMPACKCholesky\" " + message));
+  };
+  CHECK(IoData(config, false).solver.linear.strumpack_cholesky);
+  auto mg = config;
+  mg["Solver"]["Linear"]["MGMaxLevels"] = 2;
+  CHECK_NOTHROW(IoData(mg, false));
+  auto absent = config;
+  absent["Solver"]["Linear"].erase("STRUMPACKCholesky");
+  CHECK_FALSE(IoData(absent, false).solver.linear.strumpack_cholesky);
+
+  for (const auto *type : {"STRUMPACK-MP", "BoomerAMG", "Default"})
+  {
+    INFO("Type " << type);
+    auto changed = config;
+    changed["Solver"]["Linear"]["Type"] = type;
+    Refused(changed, "requires the linear solver \"Type\" STRUMPACK");
+  }
+  for (const auto *problem : {"Magnetostatic", "Transient"})
+  {
+    INFO("Problem " << problem);
+    auto changed = config;
+    changed["Problem"]["Type"] = problem;
+    Refused(changed, "is only supported for electrostatic problems");
+  }
+  auto compressed = config;
+  compressed["Solver"]["Linear"]["STRUMPACKCompressionType"] = "BLR";
+  Refused(compressed, "is not supported with a \"STRUMPACKCompressionType\"");
+  auto floquet = config;
+  floquet["Boundaries"]["Periodic"] = {
+      {"FloquetWaveVector", {0.0, 1.0, 0.0}},
+      {"BoundaryPairs", {{{"DonorAttributes", {1}}, {"ReceiverAttributes", {2}}}}}};
+  Refused(floquet, "requires a symmetric positive definite preconditioner matrix");
+}
+#endif
