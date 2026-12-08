@@ -4,18 +4,21 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <map>
 #include <numbers>
 #include <optional>
 #include <stdexcept>
 #include <string>
 #include <tuple>
+#include <type_traits>
 #include <vector>
 #include <fmt/format.h>
 #include <mfem.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
 #include "models/identificationv2cellread.hpp"
+#include "models/identificationv2contactruns.hpp"
 #include "models/identificationv2servingcells.hpp"
 #include "models/identificationv2servingdevice.hpp"
 #include "models/identificationv2servingsolve.hpp"
@@ -1386,4 +1389,40 @@ TEST_CASE("IdentificationV2 serving A SERVED RECORD WITHOUT A TARGET REGION: can
   CHECK(rows.rows[0].corrected == 10.0 - 0.5 + 2.0 + 4.0);
   CHECK(rows.rows[1].corrected == 20.0 - 1.5 + 3.0);
   CHECK(rows.residual[0] <= rows.bar[0]);
+}
+
+TEST_CASE(
+    "IdentificationV2 serving THE CONTACT COUNTS: the section runs refused beyond the "
+    "bar, the slivers not refused, the largest passing and the smallest refused "
+    "(WR-R27, WR-R32)",
+    "[identificationv2][Serial]")
+{
+  const double nan = std::numeric_limits<double>::quiet_NaN(),
+               inf = std::numeric_limits<double>::infinity();
+  // Per run (part 0, part 1) its largest departure; a sliver flag.
+  const std::vector<std::tuple<double, double, bool>> planted = {
+      {0.005, nan, false},          // passing at 0; not read at 1
+      {kContactRunBar, 0.3, true},  // the bar itself passes (beyond it refuses); a sliver
+      {0.021, 0.019, true},         // refused at 0 (its sliver not counted there)
+      {inf, nan, false}};           // runs not formed: refused, no finite departure
+  std::vector<ServedRun> runs;
+  for (const auto &[d0, d1, sliver] : planted)
+  {
+    ServedRun &r = runs.emplace_back();
+    r.contact = {d0, d1}, r.sliver = sliver;
+  }
+  runs.emplace_back();  // a run of no section part (no departure at all)
+  ContactCounts c0, c1;
+  c0.placements = 2.0;  // the 3D share is kept as given
+  AddSectionContactCounts(runs, 0, c0);
+  AddSectionContactCounts(runs, 1, c1);
+  static_assert(std::is_same_v<decltype(c0.sections), double>);
+  CHECK((c0.sections == 2.0 && c0.sections_sliver == 1.0 && c0.placements == 2.0));
+  CHECK((c0.largest_passing == kContactRunBar && c0.smallest_refused == 0.021));
+  CHECK((c1.sections == 1.0 && c1.sections_sliver == 1.0));
+  CHECK((c1.largest_passing == 0.019 && c1.smallest_refused == 0.3));
+  ContactCounts none;
+  AddSectionContactCounts(std::vector<ServedRun>(2), 0, none);
+  CHECK((none.sections == 0.0 && std::isnan(none.largest_passing) &&
+         std::isnan(none.smallest_refused)));
 }

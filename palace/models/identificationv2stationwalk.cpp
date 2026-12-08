@@ -10,6 +10,7 @@
 #include <cmath>
 #include <limits>
 #include <map>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -17,6 +18,8 @@
 #include <utility>
 #include <vector>
 #include <mfem.hpp>
+#include "models/identificationv2contactruns.hpp"
+#include "models/identificationv2library.hpp"
 #include "models/identificationv2stations.hpp"
 #include "models/identificationv2walkmeshtables.hpp"
 #include "models/surfaceresponselocator.hpp"
@@ -427,6 +430,52 @@ void WalkSegments(SegmentWalker &walker, std::vector<std::vector<double>> to, MP
 namespace
 {
 
+// THE POTENTIAL AT A SECTION WALL'S CONTACT KNOTS (rulings WR-R27, WR-R32: the knots the
+// contact check reads): knot i, the first knot of segment l of sub-segment u, at t =
+// sub.t[l], from the piece of `wall[u]` that holds t (its interpolant); NaN at a free knot
+// (group < 0) and where no piece holds it (the wall uncovered there).
+std::vector<double> WallKnotPotentials(std::span<const WallSubSegment> subs,
+                                       std::span<const int> group,
+                                       const std::vector<std::vector<PieceValues>> &wall)
+{
+  const std::size_t n = group.size();
+  std::vector<double> knot(n, std::numeric_limits<double>::quiet_NaN());
+  for (std::size_t u = 0; u < subs.size() && u < wall.size(); u++)
+  {
+    for (std::size_t l = 0; l < subs[u].segments && l < subs[u].t.size(); l++)
+    {
+      const std::size_t i = (subs[u].first + l) % n;
+      const double t = subs[u].t[l];
+      for (std::size_t q = 0; group[i] >= 0 && q < wall[u].size(); q++)
+      {
+        const auto &p = wall[u][q];
+        if (t >= p.t0 && t <= p.t1)
+        {
+          knot[i] = InterpolatePiece(p.values, p.t0, p.t1, t);
+          break;
+        }
+      }
+    }
+  }
+  return knot;
+}
+
+// Every reading knot of a readable contact run holds a finite potential.
+bool ReadingKnotsFinite(std::span<const ContactRun> runs, std::span<const double> phi)
+{
+  for (const auto &r : runs)
+  {
+    for (std::size_t c = 0; r.readable && c < r.reading.size(); c++)
+    {
+      if (!std::isfinite(phi[static_cast<std::size_t>(r.reading[c])]))
+      {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
 // An item of the owner's: kind 0 a station's sub-segment (a = the station, b = the
 // sub-segment, length its length in um), kind 1 a group's probe (a = the group, b = its
 // reading point); `app` its stretch's application.
@@ -470,6 +519,32 @@ std::string StretchFallback(const SectionStretch &s, const HeldEntries &held)
 }
 
 }  // namespace
+
+double SectionContactDeparture(std::span<const ContactRun> runs,
+                               std::span<const WallSubSegment> subs,
+                               std::span<const int> group,
+                               const std::vector<std::vector<PieceValues>> &wall,
+                               double v_ref, std::size_t groups)
+{
+  const auto phi = WallKnotPotentials(subs, group, wall);
+  if (!ReadingKnotsFinite(runs, phi))
+  {
+    return std::numeric_limits<double>::infinity();
+  }
+  const auto V = ReadableGroupPotentials(runs, phi, static_cast<int>(groups));
+  double scale = 0.0;
+  for (const auto &pieces : wall)
+  {
+    for (const auto &p : pieces)
+    {
+      for (const double v : p.values)
+      {
+        scale = std::max(scale, std::abs(v - v_ref));
+      }
+    }
+  }
+  return ContactRunDeparture(runs, std::span(&phi, 1), std::span(&V, 1), scale);
+}
 
 std::vector<StretchApplication> ApplySectionsAtStations(
     mfem::ParMesh &mesh, const std::vector<SectionStretch> &stretches,
@@ -665,6 +740,30 @@ std::vector<StretchApplication> ApplySectionsAtStations(
     list[o.a].push_back(id);
   }
   const double clip_bar = settings.delta_out / ls;
+  // THE SECTIONS' CONTACT RUNS (WR-R27; the Maxwell route's unit), once a build: its SMP's
+  // intervals by the entry's rep_conductors; a build whose runs cannot be formed: none.
+  std::map<std::string, std::optional<std::vector<ContactRun>>> contact_runs;
+  const auto runs_of =
+      [&](const StoredBuild &b) -> const std::optional<std::vector<ContactRun>> &
+  {
+    auto [it, fresh] = contact_runs.try_emplace(b.row.name);
+    try
+    {
+      SectionProblem p;
+      if (fresh && !ReadSmpSectionProblem(b.entry.at("smp"), p))
+      {
+        const auto smp_groups =
+            b.entry.at("rep_conductors").get<std::vector<std::vector<int>>>();
+        it->second =
+            SectionContactRuns(b.stored.X, b.stored.group, p, smp_groups, settings.t_um);
+      }
+    }
+    catch (const std::exception &)
+    {
+      it->second.reset();  // CONTACT-RUN: a defect of the stored model (CONDUCTORS)
+    }
+    return it->second;
+  };
   for (std::size_t ai = 0; ai < apps.size(); ai++)
   {
     auto &app = apps[ai];
@@ -679,6 +778,14 @@ std::vector<StretchApplication> ApplySectionsAtStations(
     const auto &st = stations[app.stretch].stations;
     app.groups.resize(F);
     app.sums.resize(F);
+    // The electrostatic route's check reads the contact runs of the section's SMP; an entry
+    // without one has none to read (in a run it is GROUPS before the walk): not checked.
+    const auto *runs =
+        (integrand.station || !b.entry.contains("smp")) ? nullptr : &runs_of(b);
+    app.contact.assign(F, std::numeric_limits<double>::quiet_NaN());
+    app.sliver = runs != nullptr && runs->has_value() &&
+                 std::any_of((*runs)->begin(), (*runs)->end(),
+                             [](const ContactRun &r) { return !r.readable; });
     for (std::size_t fi = 0; fi < F; fi++)
     {
       // THE GROUP POTENTIALS BY POSITION (P7-R33): the value at each reading point from
@@ -740,6 +847,16 @@ std::vector<StretchApplication> ApplySectionsAtStations(
         }
         rec.uncovered = uncovered;
         rec.clipped = uncovered > clip_bar;
+        if (runs != nullptr && G > 0 && !rec.clipped && !g.conductors)
+        {
+          // THE CONTACT CHECK (WR-R27 (2)); runs not formed (CONTACT-RUN): refused.
+          const double d = runs->has_value()
+                               ? SectionContactDeparture(**runs, subs[ai], b.stored.group,
+                                                         wall, g.potential[0], G)
+                               : std::numeric_limits<double>::infinity();
+          app.contact[fi] = std::isnan(app.contact[fi]) ? d : std::max(app.contact[fi], d);
+          g.conductors = g.conductors || d > kContactRunBar;
+        }
         if (!use.conductors)
         {
           sf.amplitudes = ProjectWallLoad(b.stored, b.prepared, sf.load, use.potential);

@@ -10,6 +10,7 @@
 #include <utility>
 #include <fmt/format.h>
 #include <mfem.hpp>
+#include "models/identificationv2contactruns.hpp"
 #include "models/identificationv2servingdevice.hpp"
 #include "models/identificationv2wallscensus.hpp"
 #include "models/identificationv2wiring.hpp"
@@ -160,6 +161,27 @@ MaServed MaServedOf(std::size_t f, std::span<const ServedRecord> records,
   return out;
 }
 
+void AddSectionContactCounts(std::span<const ServedRun> runs, std::size_t f,
+                             ContactCounts &counts)
+{
+  for (const ServedRun &run : runs)
+  {
+    const double d = (f < run.contact.size()) ? run.contact[f]
+                                              : std::numeric_limits<double>::quiet_NaN();
+    const bool refused = d > kContactRunBar;  // NaN: not read, never refused
+    counts.sections += refused ? 1.0 : 0.0;
+    counts.sections_sliver += (run.sliver && !refused) ? 1.0 : 0.0;
+    if (refused && !(counts.smallest_refused <= d))
+    {
+      counts.smallest_refused = d;
+    }
+    if (!refused && std::isfinite(d) && !(counts.largest_passing >= d))
+    {
+      counts.largest_passing = d;
+    }
+  }
+}
+
 ServedSolve ServeSolvedRun(mfem::ParMesh &mesh, const ServingRoute &route,
                            std::span<const SolvedPart> parts, const SolvedRun &run)
 {
@@ -284,6 +306,9 @@ ServedSolve ServeSolvedRun(mfem::ParMesh &mesh, const ServingRoute &route,
     if (root)
     {
       out.parts[f].boundary_wedges = at.boundary_wedges;
+      out.parts[f].contacts =
+          (f < served.contacts.size()) ? served.contacts[f] : ContactCounts{};
+      AddSectionContactCounts(served.runs, f, out.parts[f].contacts);
     }
   }
   // E_cons and MA's numbers on the root (each served build's entry read once, JSON only).

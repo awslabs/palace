@@ -2531,12 +2531,17 @@ void ServeCandidates(std::vector<Placement> &block, HeldEntries &held,
 
 GroupPotentials ReadGroupPotentials(const StoredBuild &build,
                                     std::span<const double> vertex_values,
-                                    double excitation_potential)
+                                    double excitation_potential,
+                                    std::span<const std::uint8_t> masked)
 {
   const auto &group = build.stored.group;
   MFEM_VERIFY(build.has_arrays && vertex_values.size() == group.size() &&
                   build.sheet.size() == group.size(),
               "Group potentials need a read 3D build and one value per wall vertex!");
+  if (!masked.empty() && masked.size() != group.size())
+  {
+    throw std::invalid_argument("ReadGroupPotentials: one mask flag a wall vertex");
+  }
   const auto G = static_cast<std::size_t>(build.stored.groups);
   GroupPotentials read;
   read.potential.assign(G, 0.0);
@@ -2544,7 +2549,8 @@ GroupPotentials ReadGroupPotentials(const StoredBuild &build,
   std::vector<std::size_t> contacts(G, 0);
   const auto sheet_contact = [&](std::size_t v)
   {
-    return group[v] >= 0 && static_cast<std::size_t>(group[v]) < G && build.sheet[v] == 1;
+    return group[v] >= 0 && static_cast<std::size_t>(group[v]) < G && build.sheet[v] == 1 &&
+           (masked.empty() || masked[v] == 0);
   };
   for (std::size_t v = 0; v < group.size(); v++)
   {

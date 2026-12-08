@@ -377,6 +377,15 @@ nlohmann::json SourceMetadata(int source, const ServedPartResult &part, std::int
              {"MeanBConv", part.ma.mean_b_conv},
              {"LargestBConv", part.ma.largest_b_conv}};
   s["BoundaryWedges"] = part.boundary_wedges;
+  const ContactCounts &c = part.contacts;  // WR-R27, WR-R32: the Maxwell route's names
+  const auto finite_or_null = [](double x)
+  { return std::isfinite(x) ? nlohmann::json(x) : nlohmann::json(nullptr); };
+  s["Reading"] = {{"ContactConductorsSections", c.sections},
+                  {"ContactConductors3D", c.placements},
+                  {"ContactSliverSections", c.sections_sliver},
+                  {"ContactSliver3D", c.placements_sliver},
+                  {"ContactLargestPassing", finite_or_null(c.largest_passing)},
+                  {"ContactSmallestRefused", finite_or_null(c.smallest_refused)}};
   return s;
 }
 

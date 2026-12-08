@@ -14,6 +14,7 @@
 #include <string>
 #include <vector>
 
+#include "models/identificationv2contactruns.hpp"
 #include "models/identificationv2walk.hpp"
 
 namespace palace::identv2
@@ -220,10 +221,11 @@ std::vector<StretchStations> StationsOnMesh(mfem::ParMesh &mesh,
 // THE 1D WALK'S SETTINGS (the lane's contract 5; mesh units): tau = kInFaceToleranceOverR R
 // (the seeds' and the probes' offsets 2 tau), delta_out = kDeltaOutOverR R (the box reach
 // of the walk, and THE CLIP BAR: a station whose wall no piece covers over more than
-// delta_out is CLIPPED); length_scale: um to the mesh's unit.
+// delta_out is CLIPPED); length_scale: um to the mesh's unit; t_um the matching tolerance
+// (um; the contact runs' readable bar 2 t, ContactReadable: rulings WR-R27, WM-R12).
 struct StationWalkSettings
 {
-  double tau = 0.0, delta_out = 0.0, length_scale = 1.0;
+  double tau = 0.0, delta_out = 0.0, length_scale = 1.0, t_um = 0.0;
 };
 
 // ONE STATION AT ONE FIELD (design note 4.1, 7.4): the load b (one value a knot), the
@@ -260,7 +262,24 @@ struct StretchApplication
   std::vector<std::array<std::vector<TypeEnergy>, 2>> sums;
   std::array<std::size_t, 2> clipped = {0, 0};
   std::array<double, 2> clipped_weight = {0.0, 0.0};
+  // THE CONTACT CHECK (rulings WR-R27, WM-R12 (3)): per field the largest departure of a
+  // readable contact run over the stations (ContactRunDeparture; NaN: not read); beyond
+  // kContactRunBar the run is CONDUCTORS at that field. `sliver`: a contact run of the
+  // section is not readable (CONTACT-SLIVER, counted; the run still served).
+  std::vector<double> contact;
+  bool sliver = false;
 };
+// ONE STATION'S CONTACT CHECK (rulings WR-R27 (2), WR-R32; the Maxwell route's unit): the
+// potential at the wall's contact knots from `wall`'s pieces (the piece holding the knot's
+// parameter; NaN at a free knot), V = ReadableGroupPotentials over `groups`, and the
+// departure ContactRunDeparture of the readable `runs` against V over the wall's largest
+// |phi - v_ref| (v_ref: the route's gauge of group 0); +inf where a readable run's reading
+// knot is uncovered (no piece holds it).
+double SectionContactDeparture(std::span<const ContactRun> runs,
+                               std::span<const WallSubSegment> subs,
+                               std::span<const int> group,
+                               const std::vector<std::vector<PieceValues>> &wall,
+                               double v_ref, std::size_t groups);
 
 // THE SECTION INTEGRAND (rulings WM-R4, WM-R6): an optional replacement of what a piece
 // sends and of how its owner reads one station's wall; an empty member: today's arithmetic.

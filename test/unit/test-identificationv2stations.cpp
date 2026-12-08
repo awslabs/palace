@@ -545,7 +545,7 @@ struct StationRun
 };
 StationRun RunStations(mfem::ParMesh &mesh, const std::vector<SectionStretch> &stretches,
                        const HeldEntries &held, const Field &g, int order,
-                       double length_scale = 1.0)
+                       double length_scale = 1.0, double t_um = 0.0)
 {
   StationRun run;
   const double R = 1.0, tau = kInFaceToleranceOverR * R, ls = length_scale;
@@ -566,7 +566,7 @@ StationRun RunStations(mfem::ParMesh &mesh, const std::vector<SectionStretch> &s
   const std::array<double, 1> excitation = {1.0};
   run.apps =
       ApplySectionsAtStations(mesh, stretches, run.blocks, run.stations, held, fields,
-                              excitation, {tau * ls, kDeltaOutOverR * R * ls, ls});
+                              excitation, {tau * ls, kDeltaOutOverR * R * ls, ls, t_um});
   return run;
 }
 
@@ -1560,9 +1560,14 @@ TEST_CASE("IdentificationV2 stations: the per-piece form against the builder's p
     // whose substrate lies below its sheet: the stretch's substrate side -1.
     const std::vector<SectionStretch> stretches = {
         Stretch(0, name.get<std::string>(), line, 0.0, 20.0, 1, -1, groups)};
-    const auto run = RunStations(whole, stretches, held, Quadratic, 2);
+    // The builder's quadratic field is no electrostatic field on these conductors: the
+    // contact check (WR-R27) is not this case's subject: t so large that no contact run is
+    // readable (every run a sliver, none read).
+    const double t_none = 1.0e9;
+    const auto run = RunStations(whole, stretches, held, Quadratic, 2, 1.0, t_none);
     const auto &app = run.apps.at(0);
     REQUIRE(app.fallback.empty());
+    CHECK((app.sliver && app.contact[0] == 0.0));  // no readable run: no departure
     const auto &st = run.stations[0].stations;
     const std::size_t R = want.size() / st.size();
     REQUIRE(st.size() * R == want.size());
@@ -1586,9 +1591,63 @@ TEST_CASE("IdentificationV2 stations: the per-piece form against the builder's p
       CHECK(std::abs(app.groups[0].potential[k] - V[k]) <= 1.0e-13);
     }
     ForEachPartition(
-        [&](bool renumbered) { return Box(box, renumbered); }, [&](mfem::ParMesh &mesh)
-        { CompareRuns(RunStations(mesh, stretches, held, Quadratic, 2), run); });
+        [&](bool renumbered) { return Box(box, renumbered); },
+        [&](mfem::ParMesh &mesh)
+        {
+          CompareRuns(RunStations(mesh, stretches, held, Quadratic, 2, 1.0, t_none), run);
+        });
   }
   CHECK(worst <= 1.0e-12);
   Report("builder-projection-two-models", worst);
+}
+
+TEST_CASE(
+    "IdentificationV2 stations: THE CONTACT CHECK of one station, the readable runs of a "
+    "group against their mean (WR-R27, WR-R32)",
+    "[identificationv2][Serial]")
+{
+  // A closed wall of 6 knots, a sub-segment a knot (its knot at t = 0), one piece a
+  // sub-segment with a constant potential: group 0 on knots 0, 1 (run A) and 4 (run C),
+  // group 1 on knot 3 (run B); knots 2 and 5 free.
+  const std::vector<int> group = {0, 0, -1, 1, 0, -1};
+  std::vector<WallSubSegment> subs(6);
+  for (std::size_t u = 0; u < subs.size(); u++)
+  {
+    subs[u].first = u, subs[u].segments = 1, subs[u].t = {0.0};
+  }
+  const auto wall_of = [](const std::vector<double> &phi)
+  {
+    std::vector<std::vector<PieceValues>> wall(phi.size());
+    for (std::size_t u = 0; u < phi.size(); u++)
+    {
+      wall[u].push_back({0.0, 1.0, std::vector<double>(3, phi[u])});
+    }
+    return wall;
+  };
+  const auto run = [](int g, std::vector<int> knots, bool readable)
+  {
+    ContactRun r;
+    r.group = g, r.knots = knots, r.length = 1.0, r.readable = readable;
+    r.reading = readable ? knots : std::vector<int>{};
+    return r;
+  };
+  std::vector<ContactRun> runs = {run(0, {0, 1}, true), run(1, {3}, true),
+                                  run(0, {4}, true)};
+  // One potential a conductor: no departure.
+  CHECK(SectionContactDeparture(runs, subs, group, wall_of({1, 1, 0.5, 0, 1, 0.5}), 1.0,
+                                2) == 0.0);
+  // Run C at 0.9 V: each of group 0's runs 0.05 V off their mean 0.95 V, over the wall's
+  // largest |phi - 1| = 1 V: 0.05, beyond the 2 % bar.
+  const auto off = wall_of({1, 1, 0.5, 0, 0.9, 0.5});
+  const double d = SectionContactDeparture(runs, subs, group, off, 1.0, 2);
+  CHECK(std::abs(d - 0.05) < 1.0e-15);
+  CHECK(d > kContactRunBar);
+  // Run C a sliver (not readable): not read, no departure.
+  runs[2] = run(0, {4}, false);
+  CHECK(SectionContactDeparture(runs, subs, group, off, 1.0, 2) == 0.0);
+  // A reading knot no piece holds: +inf (refused).
+  runs[2] = run(0, {4}, true);
+  auto uncovered = off;
+  uncovered[4].clear();
+  CHECK(std::isinf(SectionContactDeparture(runs, subs, group, uncovered, 1.0, 2)));
 }
