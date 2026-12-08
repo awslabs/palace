@@ -35972,7 +35972,9 @@ void SurfaceResponseOperator::ConfigureMaxwellResponse(
     malloc_trim(0);
 #endif
     automatic_statistics = BuildAutomaticStatistics(fespace.GetComm(), local_statistics);
-    if (automatic_geometry)
+    // An identification v2 route caches no geometry here either (E-3's form for the
+    // Maxwell form; lane idv2-census, ruling CN-R33): every level re-makes its route.
+    if (automatic_geometry && !serving_route)
     {
       auto impl = std::make_shared<SurfaceResponseGeometry::Impl>();
       impl->config = std::move(*local_config);
