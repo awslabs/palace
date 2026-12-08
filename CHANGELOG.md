@@ -1031,6 +1031,14 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     The rows not read are counted in palace.json (ContactUnreadRows3D and
     ContactUnreadPlacements3D beside the contact counts) and listed per candidate in the
     hand-over's dump. No bar changes. Switch-off outputs unchanged.
+  - IDENTIFICATION v2, NO GROUP POINT BEYOND ITS PIECE (lane idv2-wire, ruling WR-R53;
+    VALUE-CHANGING on the new route): a section run's group whose widest interval is
+    half-open (its metal runs to the section's side) and not wider than twice the matching
+    tolerance has no point on the device's metal that the match guarantees: its point,
+    2 t inside the closed end, lay beyond the piece and the wall's side. Such a group is
+    now not read and its run is raw by the existing word GROUPS, as a closed interval that
+    narrow already was (59 of the rebuild's 22,545 stored sections hold such a group).
+    Switch-off outputs unchanged.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the

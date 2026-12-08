@@ -653,6 +653,19 @@ TEST_CASE("IdentificationV2 serving SECTION GROUP POINTS by the widest interval,
   // 1.9 t closed: no guaranteed point (GROUPS).
   CHECK(
       !SectionGroupFramePoints(Planted({{0.0, 1.9 * t, 0}}, {}), Ids{{0}}, t).has_value());
+  // A HALF-OPEN interval not wider than 2 t (WR-R53): no point either (2 t inside its
+  // closed end lies beyond the piece and the wall's side): GROUPS, at +a and at -a; 2.1 t
+  // half-open: its point 2 t inside its closed end.
+  CHECK(!SectionGroupFramePoints(Planted({{0.0, 2.0, 0}, {a - 1.9 * t, a, 1}}, {}),
+                                 Ids{{0}, {1}}, t)
+             .has_value());
+  CHECK(!SectionGroupFramePoints(Planted({{-a, -a + 1.9 * t, 1}, {0.0, 2.0, 0}}, {}),
+                                 Ids{{0}, {1}}, t)
+             .has_value());
+  got = SectionGroupFramePoints(Planted({{-a, -a + 2.1 * t, 1}, {0.0, 2.0, 0}}, {}),
+                                Ids{{0}, {1}}, t);
+  REQUIRE(got.has_value());
+  CHECK(*got == Points{{1.0, 0.0}, {(-a + 2.1 * t) - 2.0 * t, 0.0}});
   // The widest wins; a tie keeps the own sheet; the facing sheet's point at y = g.
   got = SectionGroupFramePoints(Planted({{-a, -6.0, 1}, {0.0, 3.0, 0}, {4.0, 9.0, 1}},
                                         {{-9.0, -4.0, 1}, {-2.0, 6.0, 2}}),

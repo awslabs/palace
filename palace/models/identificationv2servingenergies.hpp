@@ -172,8 +172,9 @@ ServeStoredModels(mfem::ParMesh &mesh, std::vector<ServedPlacement> &block,
 // g on the facing one: an interval closed at both ends its midpoint, std::nullopt (GROUPS)
 // when it is not wider than 2 t (no guaranteed point on the device's metal); a half-open
 // interval (x0 = -a or x1 = a to half a pm: its metal runs to the section's edge) 2 t
-// inside its one closed end; open at both ends its midpoint. A group with no interval:
-// std::nullopt. Lengths um.
+// inside its one closed end, std::nullopt too when it is not wider than 2 t (ruling
+// WR-R53: that point would lie beyond the piece); open at both ends its midpoint. A group
+// with no interval: std::nullopt. Lengths um.
 std::optional<std::vector<std::array<double, 2>>>
 SectionGroupFramePoints(const SectionProblem &p,
                         std::span<const std::vector<int>> smp_groups, double t_um);
