@@ -6105,7 +6105,11 @@ TEST_CASE("DrivenSubstructure condenses the environment exactly",
   // dielectric region and a conducting environment. A second frequency reuses the analyses.
   // Hex meshes with an impedance sheet, conforming and nonconforming (hanging nodes on Γ
   // and on the sheet from either side), and tet meshes with a non-planar interface (where
-  // second-order Nédélec face DOFs shared between ranks combine with signs).
+  // second-order Nédélec face DOFs shared between ranks combine with signs). Lossless, the
+  // environment has no port (the port moves to the region's face, in place of PEC),
+  // conductivity or absorbing boundary, and the sheet is a pure inductance: its operator is
+  // real, and so are the vectors bordering it, so that the substructures without expand
+  // condense it in real arithmetic.
   enum class MeshKind
   {
     HEX,
@@ -6161,6 +6165,19 @@ TEST_CASE("DrivenSubstructure condenses the environment exactly",
   if (tet)
   {
     config["Boundaries"].erase("Impedance");
+  }
+  const bool lossless = GENERATE(false, true);
+  CAPTURE(lossless);
+  if (lossless)
+  {
+    config["Domains"]["Materials"][1].erase("Conductivity");
+    config["Boundaries"].erase("PEC");
+    config["Boundaries"]["LumpedPort"][0]["Attributes"] = {1};
+    config["Boundaries"].erase("Absorbing");
+    if (!tet)
+    {
+      config["Boundaries"]["Impedance"] = {{{"Attributes", {4}}, {"Ls", 2.0}}};
+    }
   }
   IoData iodata(config, false);
   RegionDesign design;
@@ -6373,20 +6390,22 @@ TEST_CASE("DrivenSubstructure condenses the environment exactly",
   };
 
   // The vectors bordering the environment's system: the port excitation (an environment
-  // source), a random vector on both sides (whose entries off the environment are ignored)
-  // and a functional of the environment interior (as of a port voltage).
+  // source; lossless, a real random vector), a random vector on both sides (whose entries
+  // off the environment are ignored; lossless, real) and a functional of the environment
+  // interior (as of a port voltage).
   std::vector<ComplexVector> b(3, ComplexVector(nt));
   auto take = [&b](int k, ComplexVector &y) { y = b[k]; };
-  // A substructure that does not expand, whose factors MUMPS discards, one ordered by the
-  // nested dissection of its partition (for a parallel ordering), and one condensed over
-  // the tree of that nested dissection, with leaves of one process, which cannot expand.
-  std::unique_ptr<DrivenSubstructure> twin, ordered, hierarchical;
+  // A substructure that does not expand, whose factors MUMPS discards (real, lossless),
+  // and with MUMPS one ordered by the nested dissection of its partition (for a parallel
+  // ordering), and one condensed over the tree of that nested dissection, with leaves of
+  // one process, which cannot expand.
+  std::unique_ptr<DrivenSubstructure> ordered, hierarchical;
+  auto twin = std::make_unique<DrivenSubstructure>(space_op, std::vector<int>{1},
+                                                   std::vector<int>{2}, type,
+                                                   SymbolicFactorization::DEFAULT, false);
   using Catch::Matchers::ContainsSubstring;
   if (type == LinearSolver::MUMPS)
   {
-    twin = std::make_unique<DrivenSubstructure>(space_op, std::vector<int>{1},
-                                                std::vector<int>{2}, type,
-                                                SymbolicFactorization::DEFAULT, false);
     ordered = std::make_unique<DrivenSubstructure>(
         space_op, std::vector<int>{1}, std::vector<int>{2}, type,
         SymbolicFactorization::DEFAULT, true, true);
@@ -6436,9 +6455,21 @@ TEST_CASE("DrivenSubstructure condenses the environment exactly",
   {
     CAPTURE(omega);
     const auto A = dense_operator(omega);
-    space_op.GetExcitationVector(1, omega, b[0]);
+    if (lossless)
+    {
+      b[0].Real().Randomize(17 + Mpi::Rank(comm));
+      b[0].Imag() = 0.0;
+    }
+    else
+    {
+      space_op.GetExcitationVector(1, omega, b[0]);
+    }
     b[1].Real().Randomize(3 + Mpi::Rank(comm));
     b[1].Imag().Randomize(5 + Mpi::Rank(comm));
+    if (lossless)
+    {
+      b[1].Imag() = 0.0;
+    }
     b[2].Real().Randomize(13 + Mpi::Rank(comm));
     b[2].Imag() = 0.0;
     for (int i = 0; i < nt; i++)
@@ -6510,21 +6541,38 @@ TEST_CASE("DrivenSubstructure condenses the environment exactly",
       CHECK(d_pair <= exact_tol);
     }
 
-    // Without its factors, the twin condenses alike, and expands nothing; in another order,
-    // and over the tree of the nested dissection, the same to rounding.
-    if (twin)
+    // Without its factors, the twin condenses alike (lossless, in real arithmetic, to
+    // rounding), and expands nothing; in another order, and over the tree of the nested
+    // dissection, the same to rounding.
+    check_same(*twin, omega, share, red, pairings, lossless ? exact_tol : 1.0e-14);
+    CHECK(twin->RealEnvironment() == lossless);
+    CHECK(!ds.RealEnvironment());
+    if (ordered)
     {
-      check_same(*twin, omega, share, red, pairings, 1.0e-14);
       check_same(*ordered, omega, share, red, pairings, exact_tol);
       check_same(*hierarchical, omega, share, red, pairings, exact_tol);
-      ComplexVector E(nt);
-      E = 0.0;
-      for (auto *other : {twin.get(), hierarchical.get()})
+      CHECK(!ordered->RealEnvironment());
+      CHECK(hierarchical->RealEnvironment() == lossless);
+    }
+    ComplexVector E(nt);
+    E = 0.0;
+    for (auto *other : {twin.get(), hierarchical.get()})
+    {
+      if (other)
       {
         CHECK_THROWS_WITH(other->ExpandEnvironment(b[0], E),
                           ContainsSubstring("kept with expand"));
       }
     }
+  }
+
+  // A real environment's vectors are to stay real.
+  if (lossless)
+  {
+    b[1].Imag().Randomize(7 + Mpi::Rank(comm));
+    CHECK_THROWS_WITH(twin->Condense(1.0, 3, take),
+                      ContainsSubstring("an imaginary part at another frequency"));
+    b[1].Imag() = 0.0;
   }
 
   // The vectors keep their number, and their supports of the first frequency.

@@ -242,9 +242,15 @@ public:
   // DOFs) at ω: the vectors are taken one at a time, of which only the entries on their
   // supports are kept. The analysis of the first frequency is reused at the next ones, so
   // the vectors keep their supports: their nonzeros at the first frequency, and the DOFs of
-  // the environment's wave ports they touch. Offline only. Collective.
+  // the environment's wave ports they touch. Without expand, an environment whose operator
+  // and vectors are real at the first frequency (lossless, without ports) is condensed in
+  // real arithmetic, a quarter of the flops and half the memory, and is to stay real.
+  // Offline only. Collective.
   using VectorFunction = std::function<void(int, ComplexVector &)>;
   void Condense(double omega, int ny, const VectorFunction &vector);
+
+  // Whether the environment is condensed in real arithmetic (see Condense), once condensed.
+  bool RealEnvironment() const { return env.real; }
 
   // The condensations onto Γ (|Γ| x |y|) and the pairings (|y| x |y|) of the vectors of the
   // last condensation, column-major, on rank 0 (empty on the others), handed over.
@@ -345,9 +351,13 @@ private:
     // over.
     std::unique_ptr<SideSystem> system;
     bool extra = false;  // A2(ω) is present
-    // The local entries at the first frequency, until factored.
+    // Whether the system is real (see Setup), factored in real arithmetic, and its local
+    // entries at the first frequency, until factored: real (val_real), or complex.
+    bool real = false;
     std::vector<std::complex<double>> val;
+    std::vector<double> val_real;
     std::unique_ptr<SchurFactorization<std::complex<double>>> schur;
+    std::unique_ptr<SchurFactorization<double>> schur_real;
     // The rank-one modal terms g s sᵀ of the side's wave ports, bordering the system: an
     // extra unknown y per term after those of the system, on the last rank, with the
     // entries √(gσ) s against the term's DOFs (local true DOFs, in the system) and -σ on
@@ -402,12 +412,12 @@ private:
   void Factor(Side &side, double omega, int ny, const VectorFunction &vector);
 
   // The entries of a side at ω on its pattern, given its A2(ω), modal terms and bordering
-  // vectors.
+  // vectors: complex, or real (T = double) for a real side, which they are to keep.
+  template <typename T>
   void Fill(const Side &side, double omega,
             const std::vector<std::unique_ptr<mfem::HypreParMatrix>> &extra,
             const std::vector<std::pair<int, WavePortOperator::ModalCorrectionTerm>> &terms,
-            int ny, const VectorFunction &vector,
-            std::vector<std::complex<double>> &val) const;
+            int ny, const VectorFunction &vector, std::vector<T> &val) const;
 };
 
 // The lumped ports on the environment side (and its wave ports, as -index), with the

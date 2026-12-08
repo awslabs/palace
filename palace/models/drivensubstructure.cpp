@@ -241,6 +241,23 @@ std::array<std::complex<double>, 8> Coefficients(double omega)
   return {1.0, {0.0, 1.0}, {0.0, omega}, -omega, -w2, {0.0, -w2}, 1.0, {0.0, 1.0}};
 }
 
+// The parts of imaginary coefficients, Ki, Cr and Mi, which vanish for a real system.
+constexpr std::array<int, 3> kImaginaryParts = {1, 2, 5};
+
+// A coefficient in the arithmetic of the system: its real part for a real one.
+template <typename T>
+T Coefficient(std::complex<double> c)
+{
+  if constexpr (std::is_same_v<T, double>)
+  {
+    return c.real();
+  }
+  else
+  {
+    return c;
+  }
+}
+
 }  // namespace
 
 void DrivenSubstructure::Setup(Side &side, double omega, int ny,
@@ -353,6 +370,7 @@ void DrivenSubstructure::Setup(Side &side, double omega, int ny,
   std::vector<double> big(ny, 0.0), touch(static_cast<std::size_t>(ny) * nwp, 0.0);
   std::vector<std::vector<int>> nonzeros(ny);
   ComplexVector y;
+  double imag = 0.0;  // the largest imaginary part, of the vectors and then of the parts
   for (int k = 0; k < ny; k++)
   {
     vector(k, y);
@@ -363,6 +381,7 @@ void DrivenSubstructure::Setup(Side &side, double omega, int ny,
       {
         nonzeros[k].push_back(i);
         big[k] = std::max(big[k], std::abs(std::complex<double>(yr[i], yi[i])));
+        imag = std::max(imag, std::abs(yi[i]));
         for (int p = 0; p < nwp; p++)
         {
           touch[static_cast<std::size_t>(k) * nwp + p] += port_mark[p][i];
@@ -402,10 +421,33 @@ void DrivenSubstructure::Setup(Side &side, double omega, int ny,
       sys.rows.push_back(-1);
     }
   }
-  side.val.resize(sys.irn.size());
+  // The system is real at every frequency if its parts of imaginary coefficients vanish,
+  // with no imaginary part of A2(ω) and no modal terms, and its bordering vectors are real
+  // (a lossless environment without ports): it is then factored in real arithmetic. Not
+  // with expand, whose solves are of complex vectors.
   auto extra = ExtraParts(side, omega);
   side.extra = extra[0] || extra[1];
-  Fill(side, omega, extra, terms, ny, vector, side.val);
+  for (int p : kImaginaryParts)
+  {
+    for (double v : sys.parts[p])
+    {
+      imag = std::max(imag, std::abs(v));
+    }
+  }
+  Mpi::GlobalMax(1, &imag, comm);
+  side.real = !expand && imag == 0.0 && !extra[1] && terms.empty();
+  Mpi::Print(comm, " Condensation of the environment in {} arithmetic\n",
+             side.real ? "real" : "complex");
+  if (side.real)
+  {
+    side.val_real.resize(sys.irn.size());
+    Fill(side, omega, extra, terms, ny, vector, side.val_real);
+  }
+  else
+  {
+    side.val.resize(sys.irn.size());
+    Fill(side, omega, extra, terms, ny, vector, side.val);
+  }
 }
 
 std::array<std::unique_ptr<mfem::HypreParMatrix>, 2>
@@ -430,27 +472,38 @@ DrivenSubstructure::SideParts(const Side &side, int op) const
   return X;
 }
 
+template <typename T>
 void DrivenSubstructure::Fill(
     const Side &side, double omega,
     const std::vector<std::unique_ptr<mfem::HypreParMatrix>> &extra,
     const std::vector<std::pair<int, WavePortOperator::ModalCorrectionTerm>> &terms, int ny,
-    const VectorFunction &vector, std::vector<std::complex<double>> &val) const
+    const VectorFunction &vector, std::vector<T> &val) const
 {
+  // A real system takes its parts of real coefficients, its others vanishing (see Setup),
+  // and has no modal terms (so none at any frequency: see below).
+  constexpr bool real = std::is_same_v<T, double>;
   const auto coef = Coefficients(omega);
   const auto &parts = side.system->parts;
-  std::fill(val.begin(), val.end(), 0.0);
+  std::fill(val.begin(), val.end(), T(0.0));
   for (int p = 0; p < 6; p++)
   {
+    if (real && std::ranges::find(kImaginaryParts, p) != kImaginaryParts.end())
+    {
+      continue;
+    }
+    const T c = Coefficient<T>(coef[p]);
     for (std::size_t q = 0; q < parts[p].size(); q++)
     {
-      val[q] += coef[p] * parts[p][q];
+      val[q] += c * parts[p][q];
     }
   }
   for (int p = 0; p < 2; p++)
   {
     if (extra[p])
     {
-      side.system->AddPart(*extra[p], coef[6 + p], val);
+      MFEM_VERIFY(!real || p == 0, "The real system of the environment has an imaginary "
+                                   "part of A2 at another frequency!");
+      side.system->AddPart(*extra[p], Coefficient<T>(coef[6 + p]), val);
     }
   }
   MFEM_VERIFY(terms.size() == side.term_dofs.size(),
@@ -461,12 +514,15 @@ void DrivenSubstructure::Fill(
   {
     MFEM_VERIFY(terms[t].first == side.term_ports[t],
                 "The modal terms of the wave ports changed between frequencies!");
-    const std::complex<double> c = std::sqrt(terms[t].second.g * side.border);
-    const double *sr = terms[t].second.s->Real().HostRead(),
-                 *si = terms[t].second.s->Imag().HostRead();
-    for (int i : side.term_dofs[t])
+    if constexpr (!real)
     {
-      val[q++] = c * std::complex<double>(sr[i], si[i]);
+      const std::complex<double> c = std::sqrt(terms[t].second.g * side.border);
+      const double *sr = terms[t].second.s->Real().HostRead(),
+                   *si = terms[t].second.s->Imag().HostRead();
+      for (int i : side.term_dofs[t])
+      {
+        val[q++] = c * std::complex<double>(sr[i], si[i]);
+      }
     }
     if (last)
     {
@@ -480,7 +536,7 @@ void DrivenSubstructure::Fill(
               "The vectors bordering the system of the environment changed between "
               "frequencies!");
   const auto &sys = *side.system;
-  double outside = 0.0;
+  double outside = 0.0, imag = 0.0;
   ComplexVector y;
   for (int k = 0; k < ny; k++)
   {
@@ -488,7 +544,15 @@ void DrivenSubstructure::Fill(
     const double *yr = y.Real().HostRead(), *yi = y.Imag().HostRead();
     for (int i : side.border_dofs[k])
     {
-      val[q++] = side.border_scale[k] * std::complex<double>(yr[i], yi[i]);
+      if constexpr (real)
+      {
+        val[q++] = side.border_scale[k] * yr[i];
+        imag = std::max(imag, std::abs(yi[i]));
+      }
+      else
+      {
+        val[q++] = side.border_scale[k] * std::complex<double>(yr[i], yi[i]);
+      }
       outside -= (yr[i] != 0.0 || yi[i] != 0.0);
     }
     for (int i = 0; i < y.Size(); i++)
@@ -499,12 +563,18 @@ void DrivenSubstructure::Fill(
   Mpi::GlobalSum(1, &outside, space_op.GetComm());
   MFEM_VERIFY(outside == 0.0, "A vector bordering the system of the environment has "
                               "entries outside its support at the first frequency!");
+  if constexpr (real)
+  {
+    Mpi::GlobalMax(1, &imag, space_op.GetComm());
+    MFEM_VERIFY(imag == 0.0, "A vector bordering the real system of the environment has "
+                             "an imaginary part at another frequency!");
+  }
 }
 
 void DrivenSubstructure::Factor(Side &side, double omega, int ny,
                                 const VectorFunction &vector)
 {
-  if (!side.schur)
+  if (!side.schur && !side.schur_real)
   {
     // The Schur variables: Γ, in interface order, then the bordering unknowns, which follow
     // the system and the modal terms' unknowns.
@@ -547,6 +617,15 @@ void DrivenSubstructure::Factor(Side &side, double omega, int ny,
                  Mpi::Size(comm), leaves, separators, largest,
                  nd.size.empty() ? 0 : nd.size[0]);
 #if defined(MFEM_USE_MUMPS)
+      if (hierarchical && side.real)
+      {
+        side.schur_real = std::make_unique<HierarchicalSchurSolver>(
+            comm, n_sys + ny, n_loc,
+            HierarchicalSchurSolver::Coo{std::move(sys.irn), std::move(sys.jcn),
+                                         std::move(side.val_real)},
+            schur_vars, nd);
+        return;
+      }
       if (hierarchical)
       {
         side.schur = std::make_unique<ComplexHierarchicalSchurSolver>(
@@ -564,6 +643,14 @@ void DrivenSubstructure::Factor(Side &side, double omega, int ny,
     // clustering takes about 250 B per row of the whole matrix on every process in the
     // analysis, which on the QPU raised the peak memory of the processes by 40% on average,
     // with no faster factorization.
+    if (side.real)
+    {
+      side.schur_real = MakeSchurFactorization<double>(
+          type, ordering, comm, n_sys + ny, n_loc,
+          {std::move(sys.irn), std::move(sys.jcn), std::move(side.val_real)}, schur_vars,
+          sys.rows, false, true, schur_grid.get(), !expand, std::move(perm), 0.0);
+      return;
+    }
     side.schur = MakeSchurFactorization<std::complex<double>>(
         type, ordering, comm, n_sys + ny, n_loc,
         {std::move(sys.irn), std::move(sys.jcn), std::move(side.val)}, schur_vars, sys.rows,
@@ -575,6 +662,13 @@ void DrivenSubstructure::Factor(Side &side, double omega, int ny,
   auto extra = ExtraParts(side, omega);
   MFEM_VERIFY(side.extra == (extra[0] || extra[1]),
               "The frequency-dependent part of a substructure operator changed!");
+  if (side.real)
+  {
+    Fill(side, omega, extra, ModalTerms(side, omega), ny, vector,
+         side.schur_real->Values());
+    side.schur_real->Refactor();
+    return;
+  }
   Fill(side, omega, extra, ModalTerms(side, omega), ny, vector, side.schur->Values());
   side.schur->Refactor();
 }
@@ -587,7 +681,7 @@ MPI_Comm DrivenSubstructure::GetComm() const
 void DrivenSubstructure::Condense(double omega, int ny, const VectorFunction &vector)
 {
   MFEM_VERIFY(!online, "An online substructure has no environment to condense!");
-  if (!env.schur)
+  if (!env.schur && !env.schur_real)
   {
     // The pattern first, so that the assembled operators are released before the
     // factorization.
@@ -603,7 +697,17 @@ void DrivenSubstructure::Condense(double omega, int ny, const VectorFunction &ve
   Release(pair_y);
   Factor(env, omega, ny, vector);
   const int nG = iface.size;
-  const auto blocks = env.schur->ReleaseSchurBlocks(*schur_grid);
+  // A real Schur complement, in the complex form of the region's and the model's.
+  std::vector<std::complex<double>> blocks;
+  if (env.real)
+  {
+    const auto real_blocks = env.schur_real->ReleaseSchurBlocks(*schur_grid);
+    blocks.assign(real_blocks.begin(), real_blocks.end());
+  }
+  else
+  {
+    blocks = env.schur->ReleaseSchurBlocks(*schur_grid);
+  }
   S = ShareFromGrid(*schur_grid, blocks, nG);
   const auto cols = schur_grid->GatherColumnsToRoot(blocks, nG, ny);
   if (Mpi::Root(space_op.GetComm()))
