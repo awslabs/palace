@@ -668,7 +668,7 @@ RouteIdentification(const config::ElectrostaticSolverData::ResponseCorrectionDat
     {
       try
       {
-        Mpi::Print(comm, "{}", ServingPlanLine(PlanServing(*route).ledger));
+        Mpi::Print(comm, "{}", TimedServingPlanLine(*route));
       }
       catch (const std::exception &e)
       {

@@ -6,6 +6,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <iterator>
+#include <limits>
 #include <numeric>
 #include <optional>
 #include <set>
@@ -457,8 +459,122 @@ LibraryLookup::LibraryLookup(const Library &library, LookupOptions options,
                        std::tie(b.v0, b.entry, b.reading);
               });
   }
+  for (const auto &[key, bucket] : buckets2d_)
+  {
+    auto &index = index2d_[key];
+    for (std::size_t place = 0; place < bucket.size(); place++)
+    {
+      const auto &p = *library.entries[bucket[place]].section;
+      if (!CheckSectionProblem(p).empty())
+      {
+        index.unchecked.push_back(place);
+        continue;
+      }
+      double inner = std::numeric_limits<double>::infinity();
+      const auto ends = SectionEnds(p, kMatchingToleranceR);
+      for (int j = 0; j < 2; j++)
+      {
+        for (const auto &e : ends[static_cast<std::size_t>(j)])
+        {
+          index.ends[{j, e.side, e.label}].push_back({e.x, place});
+          inner = (j == 0 && e.depth && !e.served) ? std::min(inner, std::abs(e.x)) : inner;
+        }
+      }
+      index.inner.push_back({inner, place});
+    }
+    for (auto &[k, rows] : index.ends)
+    {
+      std::sort(rows.begin(), rows.end());
+    }
+    std::sort(index.inner.begin(), index.inner.end());
+  }
 }
 
+std::vector<std::size_t> LibraryLookup::SectionEntries() const
+{
+  std::vector<std::size_t> out;
+  for (const auto &[key, entries] : buckets2d_)
+  {
+    out.insert(out.end(), entries.begin(), entries.end());
+  }
+  std::sort(out.begin(), out.end());
+  return out;
+}
+
+std::vector<std::size_t> LibraryLookup::SectionPlaces(const SectionIndex &index,
+                                                      const SectionProblem &station) const
+{
+  // (i): the station's ends at depth (not its served edge) on sheet 0, else on its facing
+  // sheet, the two nearest the edge (each window a necessary condition: they intersect);
+  // (ii) where it has none. The windows widened by m past t R.
+  const auto ends = SectionEnds(station, kMatchingToleranceR);
+  std::vector<const SectionEnd *> picks;
+  int sheet = 0;
+  for (int j = 0; j < (station.facing ? 2 : 1) && picks.empty(); j++)
+  {
+    for (const auto &e : ends[static_cast<std::size_t>(j)])
+    {
+      if (e.depth && !e.served)
+      {
+        picks.push_back(&e), sheet = j;
+      }
+    }
+  }
+  std::sort(picks.begin(), picks.end(), [](const SectionEnd *u, const SectionEnd *v)
+            { return std::pair(std::abs(u->x), u->x) < std::pair(std::abs(v->x), v->x); });
+  picks.resize(std::min<std::size_t>(picks.size(), 2));
+  const double tR = kMatchingToleranceR * station.R, m = 1e-9 * (station.a + station.R);
+  const auto window =
+      [&](const std::vector<std::pair<double, std::size_t>> &v, double lo, double hi)
+  {
+    std::vector<std::size_t> found;
+    for (auto it = std::lower_bound(v.begin(), v.end(), std::pair(lo, std::size_t(0)));
+         it != v.end() && it->first <= hi; ++it)
+    {
+      found.push_back(it->second);
+    }
+    std::sort(found.begin(), found.end());
+    found.erase(std::unique(found.begin(), found.end()), found.end());
+    return found;
+  };
+  std::vector<std::size_t> places;
+  if (picks.empty())
+  {
+    places = window(index.inner, station.a - 2.0 * tR - m,
+                    std::numeric_limits<double>::infinity());
+  }
+  static const std::vector<std::pair<double, std::size_t>> none;
+  for (std::size_t k = 0; k < picks.size(); k++)
+  {
+    const auto *e = picks[k];
+    const auto rows = index.ends.find({sheet, e->side, e->label});
+    const auto found = window(rows == index.ends.end() ? none : rows->second, e->x - tR - m,
+                              e->x + tR + m);
+    std::vector<std::size_t> both;
+    std::set_intersection(places.begin(), places.end(), found.begin(), found.end(),
+                          std::back_inserter(both));
+    places = (k == 0) ? found : both;
+  }
+  std::vector<std::size_t> out;  // with the places every station tests
+  std::set_union(places.begin(), places.end(), index.unchecked.begin(),
+                 index.unchecked.end(), std::back_inserter(out));
+  return out;
+}
+
+std::vector<std::size_t>
+LibraryLookup::SectionCandidates(const SectionProblem &station) const
+{
+  std::vector<std::size_t> out;
+  const auto bucket = buckets2d_.find(BucketKey2D(station));
+  if (bucket != buckets2d_.end())
+  {
+    for (const auto place : SectionPlaces(index2d_.at(bucket->first), station))
+    {
+      out.push_back(bucket->second[place]);
+    }
+  }
+  return out;
+}
 std::int64_t LibraryLookup::FindBoxEntry(const std::string &parent,
                                          const nlohmann::json &problem,
                                          const nlohmann::json &declared) const
@@ -742,7 +858,8 @@ LookupAnswer LibraryLookup::Find3D(const LookupOwner3D &owner,
   return answer;
 }
 
-LookupAnswer LibraryLookup::FindStation(const LookupStation &station) const
+LookupAnswer LibraryLookup::FindStation(const LookupStation &station,
+                                        std::int64_t *pairs_tested) const
 {
   LookupAnswer answer;
   if (station.substrate_side != 1 && station.substrate_side != -1)
@@ -757,10 +874,13 @@ LookupAnswer LibraryLookup::FindStation(const LookupStation &station) const
                            std::to_string(station.station) + "'s problem: " + failed);
   }
   std::vector<std::size_t> within;
-  const auto bucket = buckets2d_.find(BucketKey2D(station.problem));
-  for (std::size_t k = 0; bucket != buckets2d_.end() && k < bucket->second.size(); k++)
+  const auto candidates = SectionCandidates(station.problem);
+  if (pairs_tested)
   {
-    const auto i = bucket->second[k];
+    *pairs_tested += static_cast<std::int64_t>(candidates.size());
+  }
+  for (const auto i : candidates)  // in bucket order: the plain scan's order
+  {
     const auto d =
         Within2D(station.problem, *library_.entries[i].section, kMatchingToleranceR);
     if (d.within)

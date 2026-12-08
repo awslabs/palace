@@ -180,6 +180,9 @@ std::string ServedFrameDiffers(const ServedCandidate &c, const StoredBuild &buil
 ServingPlan PlanServing(const ServingRoute &route);
 // The plan's line (L1, L4, L2), printed by the run on the root.
 std::string ServingPlanLine(const PlanLedger &ledger);
+// The plan made on the root and its line, then a line of its stage time (seconds; the
+// root's high water, GB): what a full run prints (WR-R25 (A)).
+std::string TimedServingPlanLine(const ServingRoute &route);
 
 }  // namespace palace::identv2
 

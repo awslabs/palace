@@ -1933,6 +1933,22 @@ std::string BucketKey2D(const SectionProblem &p)
   return s;
 }
 
+std::array<std::vector<SectionEnd>, 2> SectionEnds(const SectionProblem &p, double t_R,
+                                                   GroundRole role)
+{
+  std::array<std::vector<SectionEnd>, 2> out;
+  const auto ends = Ends2D(p, role);
+  for (std::size_t j = 0; j < 2; j++)
+  {
+    for (const End2D &e : ends[j])
+    {
+      out[j].push_back({e.x, e.side, e.label, DepthSign(e.x, p.a, t_R, p.R) >= 0,
+                        e.label == kKindServed});
+    }
+  }
+  return out;
+}
+
 std::string CheckStationSMP(const StationSMP &c)
 {
   const std::size_t n = c.K.size();

@@ -6,7 +6,9 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <exception>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 #include <fmt/format.h>
 #include "models/identificationv2.hpp"
@@ -747,6 +749,37 @@ Version4LoadCheck ReadVersion4LoadCheckOnEveryRank(
   return check;
 }
 
+namespace
+{
+
+// The store read once on the root for the lookup (json only), with the wiring's stops.
+Library ReadWiringLibrary(const ResponseCorrection &request, const Version4Run &v4)
+{
+  StoreReadOptions options;
+  options.developer = request.developer;
+  options.json_only = true;
+  options.run = v4.run;
+  const std::string stop = "IDENTIFICATION v2 STOP in the wiring (package P6): ";
+  Library library;
+  try
+  {
+    library = ReadLibrary(v4.store, options);
+  }
+  catch (const std::exception &e)
+  {
+    throw std::runtime_error(stop + "the store cannot be read: " + e.what());
+  }
+  if (library.index.refusal)
+  {
+    throw std::runtime_error(
+        stop + "the store's index is refused: " + library.index.refusal->check + " (" +
+        library.index.refusal->what + ")");
+  }
+  return library;
+}
+
+}  // namespace
+
 WiredLookup WireLookup(MPI_Comm comm, const ResponseCorrection &request,
                        const Version4Run &v4, const WiringRoot *root,
                        const std::filesystem::path &dir)
@@ -758,36 +791,71 @@ WiredLookup WireLookup(MPI_Comm comm, const ResponseCorrection &request,
   const HandedStations &stations = root ? root->stations : no_stations;
   WiredLookup out;
   std::vector<std::string> names;  // the index's build names, on the root
+  // The root reads the store and makes the lookup (a failure kept and thrown by the
+  // broadcast's work below: told to every rank); the stations answered over the ranks
+  // (WR-R25 (A)); the root's 3D owners and runs; the hand-over's broadcast.
+  const bool on_root = Mpi::Root(comm);
+  std::optional<Library> library;
+  std::optional<LibraryLookup> lookup;
+  std::exception_ptr unread;
+  try
+  {
+    if (on_root)
+    {
+      library.emplace(ReadWiringLibrary(request, v4));
+      for (const auto &entry : library->entries)
+      {
+        names.push_back(entry.build.row.name);
+      }
+      lookup.emplace(*library, LookupOptions{v4.run, {}}, [&](const LibraryEntry &e)
+                     { return ReadCandidateContacts(v4.store, e); });
+    }
+  }
+  catch (...)
+  {
+    unread = std::current_exception();
+  }
+  int read = (on_root && !unread) ? 1 : 0;
+  MPI_Bcast(&read, 1, MPI_INT, 0, comm);
+  const auto since = [](std::chrono::steady_clock::time_point t0)
+  { return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(); };
+  const auto &problems = stations.stations.problems;
+  if (on_root && read == 1)
+  {
+    Mpi::Print(
+        comm,
+        "Identification v2 wiring, stage times: the store read {:.2f} s ({:d} entries; "
+        "{:d} section representatives in {:d} buckets); the section lookup of {:d} "
+        "stations over {:d} ranks begins\n",
+        since(started), library->entries.size(), lookup->SectionEntries().size(),
+        lookup->SectionBuckets(), problems.size(), Mpi::Size(comm));
+  }
+  const auto spread = std::chrono::steady_clock::now();
+  StationAnswers answers;
+  double slowest = 0.0, seconds_3d = 0.0;
+  if (read == 1)
+  {
+    answers = SpreadStationAnswers(comm, on_root ? &*lookup : nullptr,
+                                   on_root ? &problems : nullptr, &slowest);
+  }
+  if (on_root && read == 1)
+  {
+    const double n = std::max<double>(1.0, static_cast<double>(problems.size()));
+    Mpi::Print(comm,
+               "Identification v2 wiring, stage times: the section lookup {:.2f} s (the "
+               "slowest rank {:.2f} s; {:d} pairs tested, {:.1f} a station)\n",
+               since(spread), slowest, answers.pairs_tested,
+               static_cast<double>(answers.pairs_tested) / n);
+  }
   out.handover = BroadcastHandOver(
       comm,
       [&]() -> HandOver
       {
-        StoreReadOptions options;
-        options.developer = request.developer;
-        options.json_only = true;
-        options.run = v4.run;
-        const std::string stop = "IDENTIFICATION v2 STOP in the wiring (package P6): ";
-        Library library;
-        try
+        if (unread)
         {
-          library = ReadLibrary(v4.store, options);
+          std::rethrow_exception(unread);
         }
-        catch (const std::exception &e)
-        {
-          throw std::runtime_error(stop + "the store cannot be read: " + e.what());
-        }
-        if (library.index.refusal)
-        {
-          throw std::runtime_error(
-              stop + "the store's index is refused: " + library.index.refusal->check +
-              " (" + library.index.refusal->what + ")");
-        }
-        for (const auto &entry : library.entries)
-        {
-          names.push_back(entry.build.row.name);
-        }
-        LibraryLookup lookup(library, LookupOptions{v4.run, {}}, [&](const LibraryEntry &e)
-                             { return ReadCandidateContacts(v4.store, e); });
+        const auto run = std::chrono::steady_clock::now();
         const PlaneMetalFunction metal =
             root ? SheetMetalFunction(root->handed, root->sheets, root->to_um, root->R)
                  : PlaneMetalFunction([](std::int64_t, int, const std::array<double, 2> &)
@@ -795,10 +863,16 @@ WiredLookup WireLookup(MPI_Comm comm, const ResponseCorrection &request,
         const std::span<const owners::KeptChain> chains =
             root ? std::span<const owners::KeptChain>(root->chains)
                  : std::span<const owners::KeptChain>();
-        return LookupRun(lookup, v4.run, handed.owners, handed.spans, metal,
-                         stations.stations, chains);
+        auto h = LookupRun(*lookup, v4.run, handed.owners, handed.spans, metal,
+                           stations.stations, chains, std::move(answers));
+        seconds_3d = since(run);
+        return h;
       },
       ReadHandOverPolicy(request, request.preflight_only));
+  Mpi::Print(comm,
+             "Identification v2 wiring, stage times: the 3D lookup of {:d} owners and the "
+             "runs {:.2f} s (on the root)\n",
+             handed.owners.size(), seconds_3d);
   const HandOver &h = out.handover;
   out.owner_row = BroadcastOwnerRows(comm, handed.owner_row);
   if (out.owner_row.size() != h.owners.size())

@@ -5,6 +5,7 @@
 #define PALACE_MODELS_IDENTIFICATION_V2_HANDOVER_HPP
 
 #include <cstdint>
+#include <exception>
 #include <functional>
 #include <map>
 #include <span>
@@ -129,6 +130,38 @@ HandOver LookupRun(LibraryLookup &lookup, StoreRunKind run,
                    const std::vector<LookupOwner3D> &owners, const OwnerSpans &spans,
                    const PlaneMetalFunction &metal, const LookupStations &stations,
                    std::span<const owners::KeptChain> chains);
+
+// THE STATIONS' ANSWERS (WR-R25 (A)): FindStation for each station in its order, an input
+// refusal caught as LookupRun catches it (P6-R55); any other exception ends the answers:
+// `stop` holds it and `stop_at` the first station not answered (-1: none). pairs_tested:
+// the representatives Within2D tested, summed. The LookupRun below takes them in place of
+// its own FindStation calls and throws `stop` after its 3D owners (the order of the stops
+// as above); the LookupRun above is it on AnswerStations(lookup, stations.problems).
+struct StationAnswers
+{
+  std::vector<LookupAnswer> answers;
+  std::int64_t stop_at = -1, pairs_tested = 0;
+  std::exception_ptr stop;
+};
+StationAnswers AnswerStations(const LibraryLookup &lookup,
+                              std::span<const LookupStation> stations);
+HandOver LookupRun(LibraryLookup &lookup, StoreRunKind run,
+                   const std::vector<LookupOwner3D> &owners, const OwnerSpans &spans,
+                   const PlaneMetalFunction &metal, const LookupStations &stations,
+                   std::span<const owners::KeptChain> chains, StationAnswers answers);
+
+// THE SECTION LOOKUP SPREAD OVER THE RANKS (WR-R25 (A)): the root's stations in contiguous
+// blocks in their order, one a rank; the library's section entries (SectionEntries: each
+// one's problem and the rows FindStation reads) broadcast once from the root; each rank
+// answers its block by AnswerStations and the root gathers the answers in station order.
+// On the root the result equals AnswerStations(*lookup, *stations) answer for answer (a
+// rank's stop: a std::runtime_error of its text); elsewhere it is empty. A lookup with
+// declared boxes is answered on the root alone (a station's smp is not sent). `lookup`
+// and `stations`: the root's (null elsewhere). `slowest`: the slowest rank's seconds (the
+// root's). Collective; every rank's failure reaches the root as a stop.
+StationAnswers SpreadStationAnswers(MPI_Comm comm, const LibraryLookup *lookup,
+                                    const std::vector<LookupStation> *stations,
+                                    double *slowest = nullptr);
 
 // The named stop the policies raise after the lookup (8.4; P6-R55), or empty: UNMATCHED
 // (UnmatchedPolicy ERROR and some owner or station RAW, naming the counts), GEOMETRY

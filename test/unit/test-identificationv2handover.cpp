@@ -8,6 +8,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -646,4 +647,211 @@ TEST_CASE("IdentificationV2 handover: on a store of the tool of record, BUILT an
   CHECK(expected["noshared"]["tool_word_maxwell"] == "REFUSED NO-SHARED-GROUP");
   CHECK(!ReadStoredBuild(store, library.index, entry_of("built").build.row, false, maxwell)
              .refusal);
+}
+
+namespace
+{
+
+// THE SPREAD'S PLANTED STORE (WR-R25 (A)): three 3D entries and a box's section first (in
+// no section bucket: the ranks' library is renumbered), then 400 sections in ONE bucket
+// (kappa 1e-3 (j % 100): a station within t of four entries or none; ranks a
+// permutation; WALL, NOT-BUILT with its cause, STAMP, K short and CLIPPED-BOX planted by
+// j, and by kappa classes where all four fail alike), one section of another bucket, and
+// 300 stations (kappa 1.5e-3 (s % 70); an
+// undecided side, a refused problem and the other bucket among them). `unflagged`: one more
+// entry 'late' (kappa 0.5, rank 401, no 'flags') that station 299 alone holds within t, so
+// FindStation throws out_of_range there, in the last rank's block (a stop that is not an
+// input refusal).
+struct SpreadStore
+{
+  Library library;
+  LookupStations stations;
+  explicit SpreadStore(bool unflagged = false)
+  {
+    library.index.matching_radius = 10.0;
+    library.entries = {Entry("rep0", false), Entry("rep1", false), Entry("rep2", false),
+                       Entry("box", true)};
+    library.entries.back().build.entry["box_of"] = json::object({{"parent", "s0000"}});
+    for (int j = 0; j < 400; j++)
+    {
+      char name[16];
+      std::snprintf(name, sizeof(name), "s%04d", j);
+      auto e = Entry(name, true);
+      e.section->kappa = 1e-3 * (j % 100);
+      e.build.row.rank = (37 * j) % 400 + 1;
+      const int k = j % 100;  // a class of every k % 10 in {3, 6, 9}: all four fail alike
+      const bool not_built = j % 17 == 0 || k % 10 == 3;
+      e.build.row.state = (j % 23 == 0) ? "WALL" : not_built ? "NOT-BUILT" : "BUILT";
+      if (not_built)
+      {
+        e.build.entry["not_built"] =
+            json::object({{"cause", std::string("cause ") + name}});
+      }
+      if (j % 13 == 0 || k % 10 == 6)
+      {
+        e.refusal = StoreRefusal{"R7", std::string("planted ") + name};
+      }
+      e.record.K =
+          static_cast<std::uint8_t>(kModeCount - ((j % 11 == 0 || k % 10 == 9) ? 1 : 0));
+      if (j % 7 == 0)
+      {
+        e.build.entry["flags"] = json::array({"CLIPPED-BOX"});
+      }
+      library.entries.push_back(std::move(e));
+    }
+    if (unflagged)
+    {
+      auto late = Entry("late", true);
+      late.section->kappa = 0.5, late.build.row.rank = 401;
+      late.build.entry.erase("flags");
+      library.entries.push_back(std::move(late));
+    }
+    library.entries.push_back(Entry("other", true));
+    library.entries.back().section->disc = "[\"another bucket\"]";
+    for (int s = 0; s < 300; s++)
+    {
+      LookupStation st;
+      st.station = 1000 + s;
+      st.problem = Section((unflagged && s == 299) ? 0.5 : 1.5e-3 * (s % 70));
+      st.problem.disc = (s % 37 == 5) ? "[\"another bucket\"]" : st.problem.disc;
+      st.problem.R = (s % 31 == 7) ? -1.0 : st.problem.R;  // CheckSectionProblem refuses
+      st.substrate_side = (s % 29 == 3) ? 0 : ((s % 2 == 0) ? 1 : -1);
+      st.sheet = "sheet " + std::to_string(s % 3);
+      st.length_pm = 100 + s;
+      stations.problems.push_back(st);
+      stations.claim_kind.push_back(0);
+      stations.stretch.push_back(s / 4);
+      stations.claim.push_back(s / 4);
+      stations.s_lo.push_back(s % 4);
+      stations.s_hi.push_back(s % 4 + 1);
+    }
+  }
+};
+
+// The hand-over of `stations` with no 3D owner, on the answers given (or its own).
+HandOver StationsHandOver(LibraryLookup &lookup, const LookupStations &stations,
+                          std::optional<StationAnswers> answers)
+{
+  OwnerSpans spans;
+  spans.span_off = {0}, spans.stretch_off = {0};
+  const PlaneMetalFunction metal = [](std::int64_t, int, const std::array<double, 2> &)
+  { return PlaneMetal{}; };
+  return answers ? LookupRun(lookup, StoreRunKind::kElectrostatic, {}, spans, metal,
+                             stations, {}, std::move(*answers))
+                 : LookupRun(lookup, StoreRunKind::kElectrostatic, {}, spans, metal,
+                             stations, {});
+}
+
+SheetContacts NoContacts(const LibraryEntry &)
+{
+  return {};
+}
+
+}  // namespace
+
+TEST_CASE("IdentificationV2 handover: the stations answered over the ranks give the "
+          "hand-over of the root's own answers to the byte (WR-R25 (A))",
+          "[identificationv2][handover][Serial][Parallel]")
+{
+  // The tree's store (p6v2/store-v2: each section's own problem a station on either side,
+  // its kappa moved by 0, 1e-3 and 1e-2) and the planted store of 400 sections in one
+  // bucket. At one rank the root answers alone; at 2 and 8 the blocks are spread.
+  namespace fs = std::filesystem;
+  MPI_Comm comm = Mpi::World();
+  const bool root = Mpi::Root(comm);
+  const auto store =
+      fs::path(PALACE_TEST_DATA_DIR) / "identificationv2" / "p6v2" / "store-v2";
+  const auto tree = ReadLibrary(store, StoreReadOptions{});
+  REQUIRE(!tree.index.refusal);
+  LookupStations tree_stations;
+  for (const auto &e : tree.entries)
+  {
+    for (int k = 0; e.section && k < 6; k++)
+    {
+      LookupStation st;
+      st.station = static_cast<std::int64_t>(tree_stations.problems.size());
+      st.problem = *e.section;
+      st.problem.kappa += std::array<double, 3>{0.0, 1e-3, 1e-2}[k % 3];
+      st.substrate_side = (k < 3) ? 1 : -1, st.sheet = "sheet A", st.length_pm = 10;
+      tree_stations.problems.push_back(st);
+      tree_stations.claim_kind.push_back(0), tree_stations.stretch.push_back(k);
+      tree_stations.claim.push_back(k), tree_stations.s_lo.push_back(0.0);
+      tree_stations.s_hi.push_back(1.0);
+    }
+  }
+  REQUIRE(tree_stations.problems.size() >= 12);
+  const SpreadStore planted;
+  const std::array<std::pair<const Library *, const LookupStations *>, 2> fixtures = {
+      std::pair{&tree, &tree_stations}, std::pair{&planted.library, &planted.stations}};
+  for (const auto &[library, stations] : fixtures)
+  {
+    LibraryLookup lookup(*library, {}, NoContacts);
+    double slowest = -1.0;
+    auto spread = SpreadStationAnswers(comm, root ? &lookup : nullptr,
+                                       root ? &stations->problems : nullptr, &slowest);
+    if (!root)
+    {
+      CHECK(spread.answers.empty());
+      continue;
+    }
+    const auto local = AnswerStations(lookup, stations->problems);
+    CHECK(!spread.stop);
+    CHECK(spread.stop_at == -1);
+    CHECK(spread.pairs_tested == local.pairs_tested);
+    CHECK(slowest >= 0.0);
+    const auto a = StationsHandOver(lookup, *stations, std::move(spread));
+    const auto b = StationsHandOver(lookup, *stations, std::nullopt);
+    CHECK(PackHandOver(a) == PackHandOver(b));
+    CHECK(Joined(HandOverDumpFiles(a)) == Joined(HandOverDumpFiles(b)));
+    if (library == &planted.library)
+    {
+      // The planted store reaches every word a station can read but the 3D ones.
+      std::map<std::string_view, int> words;
+      for (const auto &run : b.runs)
+      {
+        words[LookupReasonCode(run.answer.reason)]++;
+      }
+      for (const auto *word : {"SERVED", "NO-MODEL", "NOT-BUILT", "STAMP", "WALL",
+                               "K-SHORT", "SHEET-SIDE", "INPUT-REFUSED"})
+      {
+        CAPTURE(word);
+        CHECK(words[word] > 0);
+      }
+      CHECK(local.pairs_tested > 100 * 250);  // one bucket: about 400 tested a station
+    }
+  }
+}
+
+TEST_CASE("IdentificationV2 handover: a station's stop on any rank reaches the root with "
+          "its text and its place (WR-R25 (A))",
+          "[identificationv2][handover][Serial][Parallel]")
+{
+  MPI_Comm comm = Mpi::World();
+  const bool root = Mpi::Root(comm);
+  const SpreadStore planted(true);
+  LibraryLookup lookup(planted.library, {}, NoContacts);
+  auto spread = SpreadStationAnswers(comm, root ? &lookup : nullptr,
+                                     root ? &planted.stations.problems : nullptr);
+  if (!root)
+  {
+    CHECK(!spread.stop);
+    return;
+  }
+  const auto local = AnswerStations(lookup, planted.stations.problems);
+  REQUIRE(local.stop);
+  CHECK(local.stop_at == 299);
+  REQUIRE(spread.stop);
+  CHECK(spread.stop_at == local.stop_at);
+  CHECK(spread.answers.size() == 299);
+  std::string text;
+  try
+  {
+    std::rethrow_exception(local.stop);
+  }
+  catch (const std::exception &e)
+  {
+    text = e.what();
+  }
+  CHECK_THAT(text, ContainsSubstring("flags"));
+  CHECK_THROWS_WITH(StationsHandOver(lookup, planted.stations, std::move(spread)), text);
 }
