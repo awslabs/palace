@@ -147,6 +147,23 @@ public:
                                       const ComplexVector &e) const;
   static const char *SecondOrderFarfieldGainHint();
 
+  // Estimate of the relative error from roundoff of the propagation constant of a mode of
+  // the most recent Solve with the eigenvector e = [eₜ; ẽₙ] (of GetEigenvector, empty on
+  // processes without unknowns), MPI collective on the FE space communicator:
+  //   0.3 ε |e|ᵀ|C||e| / (|eₜᴴ Cₜₜ eₜ| + |ω|² |e|ᵀ|M||e|)
+  // for the constant terms C of the mode matrix, with the curl-curl term, its permittivity
+  // terms M, and the magnitudes |·| of the entries of these matrices and of e. The
+  // curl-curl term vanishes on gradients: on the transverse field of a quasi-TEM mode,
+  // nearly a gradient, its roundoff, of order ε |C||e| and largest on the smallest
+  // elements, competes with the terms of order kₙ² and ω²ε which set the mode. The errors
+  // of the effective index of the quasi-TEM modes of a London slab guide against its exact
+  // solution, and of superconducting microstrips and coplanar waveguides against higher
+  // frequencies, are 0.03 to 0.9 times this estimate, and their solves fail when it exceeds
+  // about 0.2. Above ROUNDOFF_ERROR_WARNING, the mode solvers warn with RoundoffErrorHint.
+  double EstimateRoundoffError(const ComplexVector &e) const;
+  static constexpr double ROUNDOFF_ERROR_WARNING = 1.0e-5;
+  static const char *RoundoffErrorHint();
+
   int GetNDTrueVSize() const { return nd_size; }
   int GetH1TrueVSize() const { return h1_size; }
 
@@ -228,6 +245,10 @@ private:
   // are assembled collectively on the FE space communicator before non-port ranks return
   // from Solve.
   std::unique_ptr<ComplexOperator> opA, opB_omega, direct_pc_op;
+
+  // Magnitudes of the entries of the constant and permittivity components of the mode
+  // matrix, for EstimateRoundoffError (constructed on first use).
+  mutable std::unique_ptr<mfem::HypreParMatrix> abs_constant, abs_permittivity;
 
   // Eigenvalue and linear solvers (null on processes without solver_comm).
   std::unique_ptr<EigenvalueSolver> eigen;

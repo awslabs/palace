@@ -420,3 +420,17 @@ the complex mode voltages are written to `mode-V.csv`.
 
 Domain energy postprocessing for energy participation ratios is also available, as described
 in [Domain postprocessing](postprocessing.md#Domain-postprocessing).
+
+The mode solve loses accuracy when the smallest elements of the cross-section are many
+orders of magnitude smaller than the wavelength, for example for thin superconducting strips
+meshed with elements of a few nanometers, at a few GHz. The propagation constant of a
+quasi-TEM mode, whose transverse field is nearly a gradient, is set by terms of order
+``k_n^2``, which are summed with the curl-curl term, of order ``1 / h^2`` on the smallest
+elements of size ``h``: roundoff limits the relative accuracy of ``k_n`` to about the
+machine precision divided by ``(k_n h)^2``, and the linear solves of the eigenvalue solve
+stop converging as ``(k_n h)^2`` approaches the machine precision. *Palace* warns when its
+estimate of this error exceeds ``10^{-5}`` for a postprocessed mode, as the mode solves of
+wave ports do, and the simulation fails when a linear solve of the eigenvalue solve does not
+converge. When the materials do not depend on frequency, the effective index, impedance,
+and per-unit-length inductance and capacitance of a quasi-TEM line do not either, and can be
+computed at a higher frequency. Otherwise, avoid elements much smaller than needed.

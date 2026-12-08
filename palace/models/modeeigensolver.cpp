@@ -526,6 +526,90 @@ const char *ModeEigenSolver::SecondOrderFarfieldGainHint()
          "field of such a mode.";
 }
 
+double ModeEigenSolver::EstimateRoundoffError(const ComplexVector &e) const
+{
+  // The real parts of the constant (with the curl-curl) and permittivity components, and
+  // copies with the magnitudes of their entries.
+  const mfem::HypreParMatrix *C = nullptr, *M = nullptr;
+  for (const auto &component : mode_op_model->GetComponents())
+  {
+    if (component.type == mode_assembly::CoefficientType::CONSTANT)
+    {
+      C = component.Ar.get();
+    }
+    else if (component.type == mode_assembly::CoefficientType::OMEGA_SQUARED)
+    {
+      M = component.Ar.get();
+    }
+  }
+  MFEM_VERIFY(C && M, "Missing constant or permittivity terms of the mode matrix!");
+  if (!abs_constant)
+  {
+    auto Abs = [](const mfem::HypreParMatrix &A)
+    {
+      auto B = std::make_unique<mfem::HypreParMatrix>(A);
+      B->HostReadWrite();
+      auto *hB = (hypre_ParCSRMatrix *)*B;
+      for (hypre_CSRMatrix *block :
+           {hypre_ParCSRMatrixDiag(hB), hypre_ParCSRMatrixOffd(hB)})
+      {
+        auto *data = hypre_CSRMatrixData(block);
+        for (HYPRE_Int k = 0; k < hypre_CSRMatrixNumNonzeros(block); k++)
+        {
+          data[k] = std::abs(data[k]);
+        }
+      }
+      B->HypreRead();
+      return B;
+    };
+    abs_constant = Abs(*C);
+    abs_permittivity = Abs(*M);
+  }
+
+  MPI_Comm comm = nd_fespace.GetComm();
+  const int n = e.Size();
+  MFEM_VERIFY(n == C->Height(), "Unexpected size of the boundary mode eigenvector!");
+  Vector u(n), v(n);
+  u.UseDevice(true);
+  v.UseDevice(true);
+  {
+    const auto *er = e.Real().HostRead(), *ei = e.Imag().HostRead();
+    auto *U = u.HostWrite();
+    for (int k = 0; k < n; k++)
+    {
+      U[k] = std::hypot(er[k], ei[k]);
+    }
+  }
+  abs_constant->Mult(u, v);
+  const double roundoff = linalg::Dot(comm, u, v);
+  abs_permittivity->Mult(u, v);
+  const double permittivity = std::norm(omega_cached) * linalg::Dot(comm, u, v);
+
+  // |eₜᴴ Cₜₜ eₜ| of the transverse field (curl-curl, London and surface inductance terms),
+  // with the real C.
+  ComplexVector et(n), Cet(n);
+  et.UseDevice(true);
+  Cet.UseDevice(true);
+  et = e;
+  linalg::SetSubVector(et, nd_size, n, 0.0);
+  C->Mult(et.Real(), Cet.Real());
+  C->Mult(et.Imag(), Cet.Imag());
+  const double constant = std::abs(linalg::Dot(comm, Cet, et));
+
+  const double denominator = constant + permittivity;
+  return (denominator > 0.0)
+             ? 0.3 * std::numeric_limits<double>::epsilon() * roundoff / denominator
+             : 0.0;
+}
+
+const char *ModeEigenSolver::RoundoffErrorHint()
+{
+  return "The mode solve loses precision when the smallest elements are many orders of "
+         "magnitude smaller than the wavelength. If the materials do not depend on "
+         "frequency, solve at a higher frequency, where the effective index and impedance "
+         "of a quasi-TEM line barely change, or avoid elements much smaller than needed.";
+}
+
 ModeEigenSolver::ComplexHypreParMatrix ModeEigenSolver::BuildSystemMatrixB(
     const mfem::HypreParMatrix *Bttr, const mfem::HypreParMatrix *Btti,
     const mfem::HypreParMatrix *Btnr, const mfem::HypreParMatrix *Btni,

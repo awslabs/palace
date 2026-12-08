@@ -405,6 +405,7 @@ void BoundaryModeSolver::Preprocess(IoData &iodata, std::unique_ptr<mfem::Mesh> 
 std::pair<ErrorIndicator, long long int>
 BoundaryModeSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
 {
+  solve_converged_ = true;
   const auto &bm = iodata.solver.boundary_mode;
   const int num_modes = bm.n;
   const double freq_GHz = bm.freq;
@@ -479,9 +480,10 @@ BoundaryModeSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
              (num_conv != 1) ? "s" : "", result.sigma);
 
   // The postprocessed modes with field on second-order absorbing edges which are not
-  // passive for them, numbered from 1 as in the postprocessed output.
+  // passive for them, and those whose propagation constant roundoff may perturb, numbered
+  // from 1 as in the postprocessed output.
   const int n_print = std::min(num_conv, num_modes);
-  std::vector<std::string> affected;
+  std::vector<std::string> affected, roundoff;
   for (int i = 0; i < num_conv; i++)
   {
     auto kn = eig.GetPropagationConstant(i);
@@ -499,6 +501,11 @@ BoundaryModeSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
       affected.push_back(fmt::format("{:d} (n_eff = {:.6e}{:+.6e}i)", i + 1,
                                      kn.real() / omega, kn.imag() / omega));
     }
+    if (const double error = eig.EstimateRoundoffError(e);
+        error > ModeEigenSolver::ROUNDOFF_ERROR_WARNING)
+    {
+      roundoff.push_back(fmt::format("{:d} (relative error about {:.0e})", i + 1, error));
+    }
   }
   if (!affected.empty())
   {
@@ -508,6 +515,31 @@ BoundaryModeSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
         (affected.size() > 1) ? "s" : "", fmt::join(affected, ", "),
         (affected.size() > 1) ? "have" : "has", (affected.size() > 1) ? "them" : "it",
         ModeEigenSolver::SecondOrderFarfieldGainHint());
+  }
+  if (!roundoff.empty())
+  {
+    Mpi::Warning("Roundoff limits the accuracy of the propagation constant{} of boundary "
+                 "mode{} {}. {}\n",
+                 (roundoff.size() > 1) ? "s" : "", (roundoff.size() > 1) ? "s" : "",
+                 fmt::join(roundoff, ", "), ModeEigenSolver::RoundoffErrorHint());
+  }
+
+  // The eigenpairs are not reliable if a linear solve of the eigenvalue solve did not
+  // converge: the solve fails, before postprocessing (and halts adaptive mesh refinement).
+  {
+    const auto *ksp = eig.GetLinearSolver();
+    int unconverged[2] = {ksp ? ksp->NumTotalMultUnconverged() : 0,
+                          ksp ? ksp->NumTotalMult() : 0};
+    Mpi::GlobalMax(2, unconverged, mesh.back()->GetComm());
+    if (unconverged[0] > 0)
+    {
+      Mpi::Warning("{:d} of the {:d} linear solves of the mode eigenvalue solve did not "
+                   "converge: the modes are not reliable, and are not postprocessed!\n",
+                   unconverged[0], unconverged[1]);
+      solve_converged_ = false;
+      return {indicator, mode_op.GetNDSpace().GlobalTrueVSize() +
+                             mode_op.GetH1Space().GlobalTrueVSize()};
+    }
   }
 
   // Postprocessing.

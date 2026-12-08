@@ -498,11 +498,14 @@ std::complex<double> ExactConductingSlabIndex(double h, double d,
 // depth lambda, whose back face y = h + d (attribute 2) is PEC or left free (PMC). The
 // sides x = 0, w (attribute 3) are PEC or free. With a film, the slab is replaced by the
 // conductivity boundary y = h (attribute 2).
+// With roundoff_error, also gives the estimate of the relative error of n_eff from roundoff
+// (ModeEigenSolver::EstimateRoundoffError).
 std::complex<double> SolveSlabMode(double w, double h, double d, double lambda,
                                    const config::MaterialData &slab, bool pec_back,
                                    bool pec_sides, double freq_ghz, double n_target,
                                    int order, int ny_gap = 8,
-                                   const config::ConductivityData *film = nullptr)
+                                   const config::ConductivityData *film = nullptr,
+                                   double *roundoff_error = nullptr)
 {
   MPI_Comm comm = Mpi::World();
   Units units(1.0e-6, 1.0e-6);
@@ -620,18 +623,25 @@ std::complex<double> SolveSlabMode(double w, double h, double d, double lambda,
   const double kn_target = omega * n_target;
   auto result = mode_solver.Solve(omega, -kn_target * kn_target);
   REQUIRE(result.num_converged >= 1);
+  if (roundoff_error)
+  {
+    ComplexVector e(nd_size + h1_fespace.GetTrueVSize());
+    e.UseDevice(true);
+    mode_solver.GetEigenvector(0, e);
+    *roundoff_error = mode_solver.EstimateRoundoffError(e);
+  }
   return mode_solver.GetPropagationConstant(0) / omega;
 }
 
 // SolveSlabMode for a London slab of penetration depth lambda (lossless).
 double SolveLondonSlabMode(double w, double h, double d, double lambda, bool pec_back,
                            bool pec_sides, double freq_ghz, double n_target, int order,
-                           int ny_gap = 8)
+                           int ny_gap = 8, double *roundoff_error = nullptr)
 {
   config::MaterialData london;
   london.lambda_L = lambda;
   const auto n_eff = SolveSlabMode(w, h, d, lambda, london, pec_back, pec_sides, freq_ghz,
-                                   n_target, order, ny_gap);
+                                   n_target, order, ny_gap, nullptr, roundoff_error);
   CHECK(std::abs(n_eff.imag()) < 1.0e-6 * std::abs(n_eff.real()));
   return n_eff.real();
 }
@@ -2134,6 +2144,31 @@ TEST_CASE("ModeEigenSolver London slab", "[boundarymodeoperator][Serial][Paralle
         SolveLondonSlabMode(50.0, h, d, lambda, false, true, freq_ghz, n_exact, 3, 32);
     CAPTURE(n_exact, n_pec, n_eff);
     CHECK_THAT(n_eff - n_pec, WithinRel(n_exact - n_pec, 1.0e-5));
+  }
+}
+
+TEST_CASE("ModeEigenSolver roundoff error of a London slab",
+          "[boundarymodeoperator][Serial][Parallel]")
+{
+  // TM0 mode of the London slab guide of "ModeEigenSolver London slab", a quasi-TEM mode,
+  // at lower frequencies: its propagation constant, of order k0, becomes small compared to
+  // the curl-curl term of the smallest elements, and roundoff, which grows as 1/k0²,
+  // dominates the error against the exact solution. The estimate follows it, and is only
+  // above the warning threshold at the lowest frequency.
+  constexpr double lambda = 0.1, h = 0.5, d = 0.1;
+  for (double freq_ghz : {50.0, 5.0, 0.5})
+  {
+    const double k0 =
+        2.0 * std::numbers::pi * freq_ghz * 1.0e9 / electromagnetics::c0_ * 1.0e-6;
+    const double n_exact = ExactLondonSlabIndex(h, d, lambda, k0, false);
+    double estimate = 0.0;
+    const double n_eff = SolveLondonSlabMode(1.0, h, d, lambda, false, false, freq_ghz,
+                                             n_exact, 3, 8, &estimate);
+    const double error = std::abs(n_eff - n_exact) / n_exact;
+    CAPTURE(freq_ghz, n_exact, n_eff, error, estimate);
+    CHECK(error < 3.0 * estimate);
+    CHECK(estimate < 30.0 * error);
+    CHECK((estimate > ModeEigenSolver::ROUNDOFF_ERROR_WARNING) == (freq_ghz < 1.0));
   }
 }
 
