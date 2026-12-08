@@ -5,9 +5,11 @@
 #define PALACE_MODELS_IDENTIFICATION_V2_RESOLUTION_HPP
 
 #include <array>
+#include <cstdint>
 #include <limits>
 #include <string>
 #include <vector>
+#include <nlohmann/json.hpp>
 #include "models/surfaceparticipationtable.hpp"
 
 namespace palace::identv2
@@ -95,6 +97,30 @@ ParticipationVerdictBars SettledTestBars();
 ResolutionReading ReadResolution(const ResolutionLevel &level,
                                  const std::vector<ResolutionLevel> &history,
                                  const std::string &problem, bool first_level);
+
+// THE TABLE'S READING OF A ROW (JoinParticipationLevel, at each level): on a row of
+// identification v2's route (version4_route) that is no box value and holds no reason not
+// to be evaluated (a boxed target entry), the test on the row's level (iteration, unknowns,
+// p_corrected, p_corrected_raw_total, m90 = m90_wall, the digests) against its join chain
+// (row.history); it writes per_doubling (PrintedPerDoubling), convergence, resolution (a
+// target row), resolution_information and resolution_read. Any other row: unchanged.
+void ReadRowResolution(SurfaceParticipationRow &row, bool first_level);
+
+struct ServingRoute;
+struct ServedSolve;
+// THE ROUTE DIGEST of a level (addendum A4): sha256 hex of the packed hand-over
+// (PackHandOver) followed by the owners' OwnerList rows (int64, as held); two levels with
+// equal digests number the same owners.
+std::string RouteDigest(const ServingRoute &route);
+// THE SERVED-SET DIGEST of field `field` (addendum B1): sha256 hex over the sorted (owner,
+// OwnerList row, station run, cause, word) of every served record of that field. A
+// placement's record carries every Type its entry stores: the digest is the field's, the
+// same for each of its Types.
+std::string ServedSetDigest(const ServedSolve &solve, std::int32_t field);
+// palace.json SurfaceResponse.V2Serving.Resolution of a level (addendum B7): the test's
+// constants, each with its basis, the tag INTERIM and the level's route digest (the level's
+// iteration and unknowns are its own file's: iteration<k>/, Problem.DegreesOfFreedom).
+nlohmann::json ResolutionMetadata(const std::string &route_digest);
 
 }  // namespace palace::identv2
 

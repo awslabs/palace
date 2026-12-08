@@ -5,7 +5,13 @@
 
 #include <algorithm>
 #include <cmath>
+#include <tuple>
 #include <fmt/format.h>
+#include "models/identificationv2handover.hpp"
+#include "models/identificationv2serving.hpp"
+#include "models/identificationv2servingsolve.hpp"
+#include "models/identificationv2sha256.hpp"
+#include "models/surfaceresponsecoverage.hpp"
 #include "models/surfaceresponseresolution.hpp"
 
 namespace palace::identv2
@@ -114,6 +120,94 @@ ResolutionReading ReadResolution(const ResolutionLevel &level,
                                  bars.WordSuffix(problem)
                            : std::string(ResolutionStatusName(ResolutionStatus::MARGINAL));
   return reading;
+}
+
+void ReadRowResolution(SurfaceParticipationRow &row, bool first_level)
+{
+  if (!row.version4_route)
+  {
+    return;
+  }
+  const bool target = row.coverage != CoverageStatusName(CoverageStatus::NOT_TARGET);
+  if (row.region || !row.reason.empty())
+  {
+    // Not read (a box value; a boxed target entry): NOT-EVALUATED, whatever its m90.
+    row.resolution =
+        target ? std::string(ResolutionStatusName(ResolutionStatus::NOT_EVALUATED))
+               : row.resolution;
+    return;
+  }
+  std::vector<ResolutionLevel> history;
+  for (const auto &e : row.history)
+  {
+    history.push_back({e.iteration,
+                       e.unknowns,
+                       {e.p, e.p_corrected_raw_total},
+                       e.m90,
+                       e.route_digest,
+                       e.served_digest});
+  }
+  const ResolutionReading reading =
+      ReadResolution({row.iteration,
+                      static_cast<double>(row.unknowns),
+                      {row.p_corrected, row.p_corrected_raw_total},
+                      row.m90,
+                      row.route_digest,
+                      row.served_digest},
+                     history, row.problem, first_level);
+  row.per_doubling = reading.PrintedPerDoubling();
+  row.convergence = reading.convergence;
+  if (target)
+  {
+    row.resolution = reading.resolution;
+  }
+  row.resolution_information = reading.information;
+  row.resolution_read = true;
+}
+
+std::string RouteDigest(const ServingRoute &route)
+{
+  std::string bytes = PackHandOver(route.handover);
+  bytes.append(reinterpret_cast<const char *>(route.owner_row.data()),
+               route.owner_row.size() * sizeof(std::int64_t));
+  return StationSha256Hex(bytes);
+}
+
+std::string ServedSetDigest(const ServedSolve &solve, std::int32_t field)
+{
+  std::vector<std::tuple<std::int64_t, std::int64_t, std::int64_t, int, std::string>> set;
+  for (const auto &served : solve.records)
+  {
+    const OwnerRecord &r = served.record;
+    if (r.field.field == field)
+    {
+      set.emplace_back(r.owner, r.row, served.run, static_cast<int>(r.by), r.word);
+    }
+  }
+  std::sort(set.begin(), set.end());
+  std::string bytes;
+  for (const auto &[owner, row, run, by, word] : set)
+  {
+    bytes += fmt::format("{:d} {:d} {:d} {:d} {}\n", owner, row, run, by, word);
+  }
+  return StationSha256Hex(bytes);
+}
+
+nlohmann::json ResolutionMetadata(const std::string &route_digest)
+{
+  const auto Constant = [](double value, const char *basis)
+  { return nlohmann::json{{"Value", value}, {"Basis", basis}}; };
+  nlohmann::json out;
+  out["Test"] = "settled under adaptive refinement (working definition D1w; both columns)";
+  out["Tag"] = "INTERIM";
+  out["MaxChangePerDoublingPercent"] =
+      Constant(kSettledMaxChangePerDoublingPercent,
+               "measured on six electrostatic adaptive ladders of the reference route");
+  out["MinUnknownsRatio"] = Constant(kSettledMinUnknownsRatio, "rule");
+  out["MaxWallsRatio"] = Constant(kSettledMaxWallsRatio, "rule");
+  out["WallsQuantile"] = Constant(kWallsQuantile, "rule");
+  out["RouteDigest"] = route_digest;
+  return out;
 }
 
 }  // namespace palace::identv2
