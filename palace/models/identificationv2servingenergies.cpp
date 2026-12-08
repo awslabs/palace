@@ -121,8 +121,12 @@ void ServeChunk(mfem::ParMesh &mesh, const std::vector<ServedPlacement> &block,
                                           build.stored.group, build.sheet, settings.t_um))
                  .first;
       }
-      const std::vector<ContactRun> &pieces = it->second;
-      const auto mask = SliverMask(pieces, build.stored.group.size());
+      const std::vector<ContactRun> &built = it->second;
+      // THE POINTS READ ON THE METAL (WR-R50): the rows the lookup's map read, no other.
+      const auto &unread = chunk[p].unread_contacts;
+      const auto mask = ContactReadMask(built, build.stored.group.size(), unread);
+      const std::vector<ContactRun> pieces = RunsReadAt(built, unread);
+      s.unread_contacts = unread.size();
       s.sliver = std::any_of(pieces.begin(), pieces.end(),
                              [](const ContactRun &r) { return !r.readable; });
       for (std::size_t f = 0; f < fields.size(); f++)

@@ -111,7 +111,7 @@ void PutPlacement(Writer &w, const Placement &p)
   }
   w.Put(p.origin), w.Put(p.frame), w.Put(p.z), w.Put(p.substrate_side);
   w.Put(p.owned_slots), w.Put(p.build), w.Put(p.reading), w.Put(p.fallback);
-  w.Put(p.passed_over);
+  w.Put(p.passed_over), w.Put(p.unread_contacts);
 }
 
 void GetPlacement(Reader &r, Placement &p)
@@ -124,7 +124,7 @@ void GetPlacement(Reader &r, Placement &p)
   }
   r.Get(p.origin), r.Get(p.frame), r.Get(p.z), r.Get(p.substrate_side);
   r.Get(p.owned_slots), r.Get(p.build), r.Get(p.reading), r.Get(p.fallback);
-  r.Get(p.passed_over);
+  r.Get(p.passed_over), r.Get(p.unread_contacts);
 }
 
 void PutStretch(Writer &w, const SectionStretch &s)
@@ -146,9 +146,11 @@ std::vector<ContactCounts> PlacementContactCounts(std::span<const PlacementServi
                                                   std::size_t parts, MPI_Comm comm)
 {
   const double inf = std::numeric_limits<double>::infinity();
-  std::vector<double> sums(2 * parts, 0.0), hi(parts, -inf), lo(parts, inf);
+  std::vector<double> sums(2 * parts + 2, 0.0), hi(parts, -inf), lo(parts, inf);
   for (const PlacementServing &s : served)
   {
+    sums.at(2 * parts) += static_cast<double>(s.unread_contacts);  // WR-R50
+    sums.at(2 * parts + 1) += (s.unread_contacts > 0) ? 1.0 : 0.0;
     for (std::size_t f = 0;
          s.by == ServedBy::kStoredModel && f < parts && f < s.fields.size(); f++)
     {
@@ -167,6 +169,7 @@ std::vector<ContactCounts> PlacementContactCounts(std::span<const PlacementServi
   for (std::size_t f = 0; f < parts; f++)
   {
     out[f].placements = sums[2 * f], out[f].placements_sliver = sums[2 * f + 1];
+    out[f].unread_rows = sums[2 * parts], out[f].unread_placements = sums[2 * parts + 1];
     out[f].largest_passing =
         (hi[f] > -inf) ? hi[f] : std::numeric_limits<double>::quiet_NaN();
     out[f].smallest_refused =

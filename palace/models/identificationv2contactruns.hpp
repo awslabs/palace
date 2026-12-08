@@ -103,6 +103,17 @@ double ContactRunDeparture(std::span<const ContactRun> runs,
 // The knots of the runs not read (CONTACT-SLIVER), flagged 1 in a mask of `n`.
 std::vector<std::uint8_t> SliverMask(std::span<const ContactRun> runs, std::size_t n);
 
+// THE POINTS READ ON THE METAL (ruling WR-R50: a point read on the metal is a point the
+// lookup's group map read): `unread`, the stored vertex ids the map did not read (off the
+// device's metal or nearer its edge than delta; ascending). ContactReadMask: SliverMask's
+// mask with every unread vertex flagged 1 too (std::out_of_range for an id not below `n`);
+// RunsReadAt: the runs with their unread knots taken out of `reading` (a run left with no
+// reading knot is not read by ContactRunDeparture).
+std::vector<std::uint8_t> ContactReadMask(std::span<const ContactRun> runs, std::size_t n,
+                                          std::span<const int> unread);
+std::vector<ContactRun> RunsReadAt(std::span<const ContactRun> runs,
+                                   std::span<const int> unread);
+
 }  // namespace palace::identv2
 
 #endif  // PALACE_MODELS_IDENTIFICATION_V2_CONTACT_RUNS_HPP

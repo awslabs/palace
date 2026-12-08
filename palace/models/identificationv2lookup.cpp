@@ -501,6 +501,21 @@ std::vector<std::size_t> LibraryLookup::SectionEntries() const
   return out;
 }
 
+std::vector<std::size_t> LibraryLookup::Entries3D() const
+{
+  std::vector<std::size_t> out;
+  for (const auto &[key, rows] : buckets3d_)
+  {
+    for (const auto &row : rows)
+    {
+      out.push_back(row.entry);
+    }
+  }
+  std::sort(out.begin(), out.end());
+  out.erase(std::unique(out.begin(), out.end()), out.end());
+  return out;
+}
+
 std::vector<std::size_t> LibraryLookup::SectionPlaces(const SectionIndex &index,
                                                       const SectionProblem &station) const
 {
@@ -636,6 +651,7 @@ bool LibraryLookup::MapGroups(LookupCandidate &c, const LookupOwner3D &owner,
   const double delta =
       kMatchingToleranceR * library_.index.matching_radius + entry.problem->profile[1];
   std::vector<std::set<std::int32_t>> under(groups);
+  c.unread_contacts.clear();
   for (const auto &row : contacts.rows)
   {
     if (row.group < 0 || static_cast<std::size_t>(row.group) >= groups)
@@ -648,6 +664,7 @@ bool LibraryLookup::MapGroups(LookupCandidate &c, const LookupOwner3D &owner,
     const auto hit = metal(owner.owner, plane, {x[0], x[1]});
     if (!(hit.edge_distance >= delta) || hit.conductor < 0)
     {
+      c.unread_contacts.push_back(row.vertex);  // never read by the serving (WR-R50)
       continue;
     }
     under[static_cast<std::size_t>(row.group)].insert(hit.conductor);

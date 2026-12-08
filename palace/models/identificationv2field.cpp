@@ -1813,12 +1813,29 @@ StoredBuild ReadStoredBuild(const fs::path &store, const StoreIndex &index,
                             const StoreIndexRow &row, bool listed_twice,
                             const StoreReadOptions &options)
 {
+  return ReadStoredBuild(store, index, row, listed_twice, options, nullptr);
+}
+
+EntryFiles ReadEntryFiles(const fs::path &store, const std::string &name)
+{
+  EntryFiles files;
+  files.json = FileBytes(store / name / "entry.json");
+  std::error_code error;
+  files.npz = fs::exists(store / name / "entry.npz", error);
+  files.npz_unknown = static_cast<bool>(error);
+  return files;
+}
+
+StoredBuild ReadStoredBuild(const fs::path &store, const StoreIndex &index,
+                            const StoreIndexRow &row, bool listed_twice,
+                            const StoreReadOptions &options, const EntryFiles *files)
+{
   StoredBuild build;
   build.row = row;
   try
   {
     const fs::path dir = store / row.name;
-    const auto text = FileBytes(dir / "entry.json");
+    const auto text = files ? files->json : FileBytes(dir / "entry.json");
     if (!text)
     {
       Refuse("LISTING", row.name + ": no entry.json");
@@ -1846,7 +1863,9 @@ StoredBuild ReadStoredBuild(const fs::path &store, const StoreIndex &index,
     CheckLevelsAndBox(e);
     CheckCellStamp(e);
     const bool archive = !e.at("npz_sha256").is_null();
-    if (!archive && (e.at("state") == "BUILT" || fs::exists(dir / "entry.npz")))
+    const auto npz = [&]()
+    { return (files && !files->npz_unknown) ? files->npz : fs::exists(dir / "entry.npz"); };
+    if (!archive && (e.at("state") == "BUILT" || npz()))
     {
       Refuse("FIELD-TYPE", "npz_sha256 null");
     }

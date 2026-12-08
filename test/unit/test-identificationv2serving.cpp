@@ -9,6 +9,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <functional>
 #include <map>
 #include <memory>
@@ -21,6 +22,7 @@
 #include <nlohmann/json.hpp>
 #include "models/identificationv2serving.hpp"
 #include "models/identificationv2stations.hpp"
+#include "utils/communication.hpp"
 
 namespace palace
 {
@@ -270,6 +272,10 @@ TEST_CASE("IdentificationV2 serving PLACEMENTS FROM THE HAND-OVER: each candidat
   LookupCandidate wrong = p.route.handover.owners[0].candidates[0];
   wrong.reading.i_m = 2;
   CHECK_THROWS_AS(MemberPlacement(owner, wrong, "e0"), std::logic_error);
+  // The rows its map did not read go with the member placement (ruling WR-R50).
+  LookupCandidate unread = p.route.handover.owners[0].candidates[0];
+  unread.unread_contacts = {3, 7, 11};
+  CHECK(MemberPlacement(owner, unread, "e0").unread_contacts == std::vector<int>{3, 7, 11});
 }
 
 TEST_CASE(
@@ -447,6 +453,30 @@ TEST_CASE("IdentificationV2 serving THE PLAN'S LEDGERS refuse what does not clos
   CHECK(ServingPlanLine(plan.ledger)
             .find("owners of tiers 2, 3, 5 0 = handed 0 + not "
                   "handed 0 (tier 4 CONTENT 0)") != std::string::npos);
+}
+
+TEST_CASE("IdentificationV2 serving the memory over the ranks (ruling WR-R41 (4))",
+          "[identificationv2][Serial][Parallel]")
+{
+  // ServingMemoryWords at every rank count (collective): its four numbers read back from
+  // its words: above zero; the largest rank's no more than the sum; the same numbers on
+  // every rank (the root's broadcast). The current is not compared with the high water: the
+  // kernel updates a process's maximum RSS after its current RSS (seen at 8 ranks).
+  MPI_Comm comm = Mpi::World();
+  const std::string words = ServingMemoryWords(comm);
+  CAPTURE(words);
+  std::array<double, 4> v = {0.0, 0.0, 0.0, 0.0};  // current max, sum; high water max, sum
+  REQUIRE(std::sscanf(words.c_str(),
+                      "over the ranks: current %lf GB at most, %lf GB in all; high water "
+                      "%lf GB at most, %lf GB in all",
+                      &v[0], &v[1], &v[2], &v[3]) == 4);
+  CHECK(v[0] > 0.0);
+  CHECK(v[0] <= v[1]);
+  CHECK(v[2] <= v[3]);
+  CHECK(v[2] > 0.0);
+  auto root = v;
+  Mpi::Broadcast(4, root.data(), 0, comm);
+  CHECK(root == v);
 }
 
 }  // namespace palace

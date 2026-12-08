@@ -197,6 +197,21 @@ StoredBuild ReadStoredBuild(const fs::path &store, const StoreIndex &index,
                             const StoreIndexRow &row, bool listed_twice,
                             const StoreReadOptions &options);
 
+// THE FILES OF A JSON-ONLY READ (ruling WR-R41 (3)): a listed build's entry.json bytes
+// (std::nullopt when it cannot be opened) and whether its entry.npz exists (npz_unknown:
+// the file system could not say), read by any process: the store read's cost is the file
+// system's latency per file. ReadStoredBuild given them reads neither (a stat left unknown
+// it makes itself): the same checks on the same bytes.
+struct EntryFiles
+{
+  std::optional<std::string> json;
+  bool npz = false, npz_unknown = false;
+};
+EntryFiles ReadEntryFiles(const fs::path &store, const std::string &name);
+StoredBuild ReadStoredBuild(const fs::path &store, const StoreIndex &index,
+                            const StoreIndexRow &row, bool listed_twice,
+                            const StoreReadOptions &options, const EntryFiles *files);
+
 // A CANDIDATE'S SHEET-CONTACT ROWS (ruling P6-R24 (c); P6 note 7.7, 14.2 (c)): what the
 // lookup places a candidate by. Per vertex of sheet flag 1, in vertex order, its index, x y
 // z in the build frame (um; the plane it lies on is its z against the frame's z0, read by
@@ -291,6 +306,9 @@ struct Placement
   std::array<std::int64_t, 2> reading = {0, 0};
   std::string fallback;
   std::vector<std::string> passed_over;  // per candidate passed over, in rank: its word
+  // The SHEET contacts of `build` the lookup's group map did not read (stored vertex ids,
+  // ascending; ruling WR-R50): never read by the serving.
+  std::vector<int> unread_contacts;
 };
 
 // The developer list {"Placements": [{"Owner", "Candidates": [{"Build", "Reading": [i_r,

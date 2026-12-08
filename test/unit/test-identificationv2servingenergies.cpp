@@ -810,7 +810,7 @@ bool SamePlacement(const Placement &a, const Placement &b)
               a.origin == b.origin && a.frame == b.frame && a.z == b.z &&
               a.substrate_side == b.substrate_side && a.owned_slots == b.owned_slots &&
               a.build == b.build && a.reading == b.reading && a.fallback == b.fallback &&
-              a.passed_over == b.passed_over;
+              a.passed_over == b.passed_over && a.unread_contacts == b.unread_contacts;
   for (std::size_t c = 0; same && c < a.candidates.size(); c++)
   {
     same = a.candidates[c].build == b.candidates[c].build &&
@@ -868,6 +868,7 @@ TEST_CASE("IdentificationV2 serving THE PLAN'S PIECES IN BYTES: every field kept
   auto &p = a.candidates[0].placement;  // every field a value of its own
   p.substrate_side = -1, p.owned_slots = {0, 2}, p.fallback = "W";
   p.passed_over = {"STAMP", "NOT-BUILT"}, p.candidates.push_back({"x/y", {2, 5}});
+  p.unread_contacts = {1, 4, 9};  // WR-R50
   a.candidates.push_back(b.candidates[0]);
   a.candidates[1].placed.s_z = -1, a.candidates[1].placed.z0 = 0.125;
   a.taken = 1, a.sub_slots = {1, 0}, a.uncovered = 0.25, a.excess = {0.5, 0.75};
@@ -1164,6 +1165,63 @@ TEST_CASE("IdentificationV2 serving CONDUCTORS AT ITS BAR: a spread 1e-11 either
       CHECK((!f[0].groups.conductors && f[1].groups.conductors));
     }
   }
+}
+
+TEST_CASE(
+    "IdentificationV2 serving THE MAP'S ROWS ONLY: the contacts a placement's map did "
+    "not read are not read (ruling WR-R50)",
+    "[identificationv2][Serial]")
+{
+  // The three-group model in a linear field (each group's spread > 0): its group 0's SHEET
+  // contacts but the first put in the placement's unread_contacts: group 0 then reads its
+  // first contact alone (spread 0), the other groups bit for bit as before, the placement
+  // counts the rows not read; with every group-0 contact unread the group reads none (NaN):
+  // CONDUCTORS at every part.
+  HeldEntries all;
+  const ServedPlacement base = Served(1, kThreeGroups, all, kTurn, {5.0, -3.0});
+  const auto index = ReadStoreIndex(EnergiesStore(), Options());
+  const StoredBuild &build = all.builds.at(kThreeGroups);
+  std::vector<int> group0;
+  for (std::size_t v = 0; v < build.stored.group.size(); v++)
+  {
+    (build.sheet.at(v) == 1 && build.stored.group[v] == 0) ? group0.push_back(int(v))
+                                                           : void();
+  }
+  REQUIRE(group0.size() >= 2);
+  auto whole_serial = DeviceBox(6);
+  mfem::ParMesh whole(MPI_COMM_SELF, whole_serial);
+  mfem::H1_FECollection fec(4, 3);
+  mfem::ParFiniteElementSpace fes(&whole, &fec);
+  mfem::FunctionCoefficient f([](const mfem::Vector &x)
+                              { return 0.37 + (x(0) + 0.5 * x(1)) / 30.0; });
+  mfem::ParGridFunction phi(&fes);
+  phi.ProjectCoefficient(f);
+  const std::vector<const mfem::ParGridFunction *> fields = {&phi};
+  const auto serve = [&](std::vector<int> unread)
+  {
+    std::vector<ServedPlacement> block = {base};
+    block[0].candidates.at(0).placement.unread_contacts = std::move(unread);
+    HeldEntries held;
+    return ServeStoredModels(whole, block, held, EnergiesStore(), index, Options(), fields,
+                             std::vector<double>{1.0}, Settings());
+  };
+  const auto plain = serve({});
+  const auto masked = serve(std::vector<int>(group0.begin() + 1, group0.end()));
+  REQUIRE(plain[0].by == ServedBy::kStoredModel);
+  REQUIRE(masked[0].by == ServedBy::kStoredModel);
+  const auto &g0 = plain[0].fields[0].groups, &g1 = masked[0].fields[0].groups;
+  CHECK(g0.spread[0] > 0.0);
+  CHECK(g1.spread[0] == 0.0);
+  for (std::size_t k = 1; k < g0.spread.size(); k++)
+  {
+    CHECK(g1.spread[k] == g0.spread[k]);
+    CHECK(g1.potential[k] == g0.potential[k]);
+  }
+  CHECK(plain[0].unread_contacts == 0);
+  CHECK(masked[0].unread_contacts == group0.size() - 1);
+  const auto none = serve(group0);
+  CHECK(none[0].fields[0].groups.conductors);
+  CHECK(std::isnan(none[0].fields[0].groups.potential[0]));
 }
 
 TEST_CASE("IdentificationV2 serving THE FOOT IN A COVER: mapped by the taken candidate's "

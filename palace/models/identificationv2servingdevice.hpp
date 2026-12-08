@@ -117,6 +117,15 @@ void DeviceCellEnergies(const mfem::ParFiniteElementSpace &fespace,
 cutcell::PartitionCellRules DeviceCellRules(const mfem::ParFiniteElementSpace &fespace,
                                             const DeviceCells &cells, std::size_t f,
                                             bool axisymmetric = false);
+// The same from the rules `held` of another part's cells held_cells on this space (ruling
+// WR-R41 (2)): RebuildPartitionCellRules (an element whose near segments and owned slots
+// are the held rules' keeps its rules): bit for bit DeviceCellRules(fespace, cells, f);
+// the stage line counts the elements kept. `held` is left empty. Collective.
+cutcell::PartitionCellRules DeviceCellRules(const mfem::ParFiniteElementSpace &fespace,
+                                            const DeviceCells &cells, std::size_t f,
+                                            cutcell::PartitionCellRules &&held,
+                                            const DeviceCells &held_cells,
+                                            bool axisymmetric = false);
 
 // THE DEVICE CELLS' ENERGIES OF FIELD PART f ON RULES FORMED (ruling WR-R34): record[i]
 // the record at f of the rules' i-th wanted slot; what DeviceCellEnergies sets, bit for

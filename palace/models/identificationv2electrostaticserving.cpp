@@ -407,7 +407,9 @@ nlohmann::json SourceMetadata(int source, const ServedPartResult &part, std::int
                   {"ContactSliverSections", c.sections_sliver},
                   {"ContactSliver3D", c.placements_sliver},
                   {"ContactLargestPassing", finite_or_null(c.largest_passing)},
-                  {"ContactSmallestRefused", finite_or_null(c.smallest_refused)}};
+                  {"ContactSmallestRefused", finite_or_null(c.smallest_refused)},
+                  {"ContactUnreadRows3D", c.unread_rows},
+                  {"ContactUnreadPlacements3D", c.unread_placements}};
   return s;
 }
 

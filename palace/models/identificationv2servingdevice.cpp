@@ -175,21 +175,21 @@ void CoverCuts(const owners::BroadcastGeometry &geometry, const CellClassTable &
 std::string DeviceCellRulesStage(MPI_Comm comm, std::size_t f,
                                  const cutcell::PartitionWork &work)
 {
-  long long n[6] = {work.elements, work.slot_elements, work.near_segments,
-                    work.balls,    work.points,        work.rule_points};
+  long long n[7] = {work.elements, work.slot_elements, work.near_segments, work.balls,
+                    work.points,   work.rule_points,   work.kept};
   long long largest = work.rule_points;
   double most = work.seconds, all = work.seconds;
-  Mpi::GlobalSum(6, n, comm);
+  Mpi::GlobalSum(7, n, comm);
   Mpi::GlobalMax(1, &largest, comm);
   Mpi::GlobalMax(1, &most, comm);
   Mpi::GlobalSum(1, &all, comm);
   const int size = Mpi::Size(comm);
   return fmt::format(
       "the device cells' rules, part {} (elements with owned slots {}, owned "
-      "slots {}, near segments {}, balls {}, points {}, rule points {}; the "
-      "largest rank's {} rule points {:.1f} MB; the build {:.2f} s at most, "
-      "{:.2f} s on average over {} ranks)",
-      f, n[0], n[1], n[2], n[3], n[4], n[5], largest,
+      "slots {}, near segments {}, balls {}, points {}, rule points {}; elements whose "
+      "rules were kept from the part before {}; the largest rank's {} rule points {:.1f} "
+      "MB; the build {:.2f} s at most, {:.2f} s on average over {} ranks)",
+      f, n[0], n[1], n[2], n[3], n[4], n[5], n[6], largest,
       1e-6 * double(largest) * double(sizeof(mfem::IntegrationPoint)), most, all / size,
       size);
 }
@@ -440,6 +440,21 @@ cutcell::PartitionCellRules DeviceCellRules(const mfem::ParFiniteElementSpace &f
   auto rules =
       cutcell::BuildPartitionCellRules(fespace, cells.segments, cells.radius,
                                        cells.tie_tolerance, cells.slots, axisymmetric);
+  MPI_Comm comm = fespace.GetComm();
+  PrintServingStage(comm, DeviceCellRulesStage(comm, f, rules.work), started);
+  return rules;
+}
+
+cutcell::PartitionCellRules DeviceCellRules(const mfem::ParFiniteElementSpace &fespace,
+                                            const DeviceCells &cells, std::size_t f,
+                                            cutcell::PartitionCellRules &&held,
+                                            const DeviceCells &held_cells,
+                                            bool axisymmetric)
+{
+  const auto started = std::chrono::steady_clock::now();  // its stage line (WR-R34 (2))
+  auto rules = cutcell::RebuildPartitionCellRules(
+      fespace, cells.segments, cells.radius, cells.tie_tolerance, cells.slots,
+      std::move(held), held_cells.segments, held_cells.slots, axisymmetric);
   MPI_Comm comm = fespace.GetComm();
   PrintServingStage(comm, DeviceCellRulesStage(comm, f, rules.work), started);
   return rules;
