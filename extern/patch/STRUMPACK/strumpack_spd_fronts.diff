@@ -1,0 +1,661 @@
+diff --git a/src/SparseSolverBase.cpp b/src/SparseSolverBase.cpp
+index 55a66b9e..5aa513e0 100644
+--- a/src/SparseSolverBase.cpp
++++ b/src/SparseSolverBase.cpp
+@@ -334,7 +334,8 @@ namespace strumpack {
+     }
+ 
+     // TODO(Jie): disable equilibration for sym temperately
+-    if (!is_symmetric(opts_)){
++    if (!is_symmetric(opts_) &&
++        !(opts_.use_symmetric() && opts_.use_positive_definite())) {
+       equil_ = matrix()->equilibration();
+       matrix()->equilibrate(equil_);
+     }
+diff --git a/src/dense/SPDKernels.hpp b/src/dense/SPDKernels.hpp
+new file mode 100644
+index 00000000..8258a3ed
+--- /dev/null
++++ b/src/dense/SPDKernels.hpp
+@@ -0,0 +1,147 @@
++/*
++ * STRUMPACK -- STRUctured Matrices PACKage. See the LICENSE file of the
++ * package. Kernels of the positive definite path of the dense fronts:
++ * the lower rank-k update C := C - A A^H (sequential and distributed)
++ * and the distributed Cholesky factorization. Private header of the library.
++ */
++#ifndef STRUMPACK_SPD_KERNELS_HPP
++#define STRUMPACK_SPD_KERNELS_HPP
++
++#include <complex>
++#include "StrumpackConfig.hpp"
++#include "StrumpackFortranCInterface.h"
++
++namespace strumpack {
++  namespace spd {
++
++    extern "C" {
++      void STRUMPACK_FC_GLOBAL(ssyrk,SSYRK)
++        (char*, char*, int*, int*, float*, const float*, int*,
++         float*, float*, int*);
++      void STRUMPACK_FC_GLOBAL(dsyrk,DSYRK)
++        (char*, char*, int*, int*, double*, const double*, int*,
++         double*, double*, int*);
++      void STRUMPACK_FC_GLOBAL(cherk,CHERK)
++        (char*, char*, int*, int*, float*, const std::complex<float>*,
++         int*, float*, std::complex<float>*, int*);
++      void STRUMPACK_FC_GLOBAL(zherk,ZHERK)
++        (char*, char*, int*, int*, double*, const std::complex<double>*,
++         int*, double*, std::complex<double>*, int*);
++#if defined(STRUMPACK_USE_MPI)
++      void STRUMPACK_FC_GLOBAL(pspotrf,PSPOTRF)
++        (char*, int*, float*, int*, int*, const int*, int*);
++      void STRUMPACK_FC_GLOBAL(pdpotrf,PDPOTRF)
++        (char*, int*, double*, int*, int*, const int*, int*);
++      void STRUMPACK_FC_GLOBAL(pcpotrf,PCPOTRF)
++        (char*, int*, std::complex<float>*, int*, int*, const int*, int*);
++      void STRUMPACK_FC_GLOBAL(pzpotrf,PZPOTRF)
++        (char*, int*, std::complex<double>*, int*, int*, const int*, int*);
++      void STRUMPACK_FC_GLOBAL(pssyrk,PSSYRK)
++        (char*, char*, int*, int*, float*, const float*, int*, int*,
++         const int*, float*, float*, int*, int*, const int*);
++      void STRUMPACK_FC_GLOBAL(pdsyrk,PDSYRK)
++        (char*, char*, int*, int*, double*, const double*, int*, int*,
++         const int*, double*, double*, int*, int*, const int*);
++      void STRUMPACK_FC_GLOBAL(pcherk,PCHERK)
++        (char*, char*, int*, int*, float*, const std::complex<float>*,
++         int*, int*, const int*, float*, std::complex<float>*, int*,
++         int*, const int*);
++      void STRUMPACK_FC_GLOBAL(pzherk,PZHERK)
++        (char*, char*, int*, int*, double*, const std::complex<double>*,
++         int*, int*, const int*, double*, std::complex<double>*, int*,
++         int*, const int*);
++#endif
++    }
++
++    // C := C - A A^H, lower triangle of the n x n matrix C, A is n x k
++    inline void syrk_lower(int n, int k, const float* a, int lda,
++                           float* c, int ldc) {
++      char ul = 'L', tr = 'N'; float al = -1., be = 1.;
++      STRUMPACK_FC_GLOBAL(ssyrk,SSYRK)
++        (&ul, &tr, &n, &k, &al, a, &lda, &be, c, &ldc);
++    }
++    inline void syrk_lower(int n, int k, const double* a, int lda,
++                           double* c, int ldc) {
++      char ul = 'L', tr = 'N'; double al = -1., be = 1.;
++      STRUMPACK_FC_GLOBAL(dsyrk,DSYRK)
++        (&ul, &tr, &n, &k, &al, a, &lda, &be, c, &ldc);
++    }
++    inline void syrk_lower(int n, int k, const std::complex<float>* a,
++                           int lda, std::complex<float>* c, int ldc) {
++      char ul = 'L', tr = 'N'; float al = -1., be = 1.;
++      STRUMPACK_FC_GLOBAL(cherk,CHERK)
++        (&ul, &tr, &n, &k, &al, a, &lda, &be, c, &ldc);
++    }
++    inline void syrk_lower(int n, int k, const std::complex<double>* a,
++                           int lda, std::complex<double>* c, int ldc) {
++      char ul = 'L', tr = 'N'; double al = -1., be = 1.;
++      STRUMPACK_FC_GLOBAL(zherk,ZHERK)
++        (&ul, &tr, &n, &k, &al, a, &lda, &be, c, &ldc);
++    }
++
++#if defined(STRUMPACK_USE_MPI)
++    // Cholesky factorization A = L L^H of the distributed n x n matrix
++    // A, lower triangle; returns the ScaLAPACK info code
++    inline int ppotrf_lower(int n, float* a, int ia, int ja,
++                            const int* desca) {
++      char ul = 'L'; int info;
++      STRUMPACK_FC_GLOBAL(pspotrf,PSPOTRF)(&ul, &n, a, &ia, &ja, desca, &info);
++      return info;
++    }
++    inline int ppotrf_lower(int n, double* a, int ia, int ja,
++                            const int* desca) {
++      char ul = 'L'; int info;
++      STRUMPACK_FC_GLOBAL(pdpotrf,PDPOTRF)(&ul, &n, a, &ia, &ja, desca, &info);
++      return info;
++    }
++    inline int ppotrf_lower(int n, std::complex<float>* a, int ia, int ja,
++                            const int* desca) {
++      char ul = 'L'; int info;
++      STRUMPACK_FC_GLOBAL(pcpotrf,PCPOTRF)(&ul, &n, a, &ia, &ja, desca, &info);
++      return info;
++    }
++    inline int ppotrf_lower(int n, std::complex<double>* a, int ia, int ja,
++                            const int* desca) {
++      char ul = 'L'; int info;
++      STRUMPACK_FC_GLOBAL(pzpotrf,PZPOTRF)(&ul, &n, a, &ia, &ja, desca, &info);
++      return info;
++    }
++
++    // C := C - A A^H, lower triangle of the distributed n x n matrix C,
++    // A is n x k
++    inline void psyrk_lower
++    (int n, int k, const float* a, int ia, int ja, const int* desca,
++     float* c, int ic, int jc, const int* descc) {
++      char ul = 'L', tr = 'N'; float al = -1., be = 1.;
++      STRUMPACK_FC_GLOBAL(pssyrk,PSSYRK)
++        (&ul, &tr, &n, &k, &al, a, &ia, &ja, desca, &be, c, &ic, &jc, descc);
++    }
++    inline void psyrk_lower
++    (int n, int k, const double* a, int ia, int ja, const int* desca,
++     double* c, int ic, int jc, const int* descc) {
++      char ul = 'L', tr = 'N'; double al = -1., be = 1.;
++      STRUMPACK_FC_GLOBAL(pdsyrk,PDSYRK)
++        (&ul, &tr, &n, &k, &al, a, &ia, &ja, desca, &be, c, &ic, &jc, descc);
++    }
++    inline void psyrk_lower
++    (int n, int k, const std::complex<float>* a, int ia, int ja,
++     const int* desca, std::complex<float>* c, int ic, int jc,
++     const int* descc) {
++      char ul = 'L', tr = 'N'; float al = -1., be = 1.;
++      STRUMPACK_FC_GLOBAL(pcherk,PCHERK)
++        (&ul, &tr, &n, &k, &al, a, &ia, &ja, desca, &be, c, &ic, &jc, descc);
++    }
++    inline void psyrk_lower
++    (int n, int k, const std::complex<double>* a, int ia, int ja,
++     const int* desca, std::complex<double>* c, int ic, int jc,
++     const int* descc) {
++      char ul = 'L', tr = 'N'; double al = -1., be = 1.;
++      STRUMPACK_FC_GLOBAL(pzherk,PZHERK)
++        (&ul, &tr, &n, &k, &al, a, &ia, &ja, desca, &be, c, &ic, &jc, descc);
++    }
++#endif
++
++  } // end namespace spd
++} // end namespace strumpack
++
++#endif // STRUMPACK_SPD_KERNELS_HPP
+diff --git a/src/misc/FactorProfile.hpp b/src/misc/FactorProfile.hpp
+new file mode 100644
+index 00000000..60bd80fd
+--- /dev/null
++++ b/src/misc/FactorProfile.hpp
+@@ -0,0 +1,74 @@
++/*
++ * STRUMPACK -- STRUctured Matrices PACKage. See the LICENSE file of the
++ * package. Per-process seconds of the numerical factorization by
++ * part, accumulated by the dense fronts and printed (mean and maximum
++ * over the processes) by the distributed elimination tree in verbose
++ * mode. Private header of the library.
++ */
++#ifndef STRUMPACK_FACTOR_PROFILE_HPP
++#define STRUMPACK_FACTOR_PROFILE_HPP
++
++#include <chrono>
++
++namespace strumpack {
++  namespace profile {
++
++    enum Part : int {
++      SEQ_TREE = 0, // sequential subtrees, all of it
++      SEQ_ASSEMBLY, //   front allocation, sparse entries, extend-add
++      SEQ_DIAG,     //   factorization of F11
++      SEQ_SOLVE,    //   triangular solves with F12 and F21
++      SEQ_SCHUR,    //   Schur complement update of F22
++      SEQ_EXTRA,    //   mirror of F22 and conversion (positive definite path)
++      DIST_BUILD,   // distributed fronts: allocation, entries, extend-add
++      DIST_XCHG,    //   of which the all-to-all exchange (and the waiting in it)
++      DIST_DIAG,    //   factorization of F11
++      DIST_SOLVE,   //   triangular solves
++      DIST_SCHUR,   //   Schur complement update
++      DIST_EXTRA,   //   mirror of F22 and conversion (positive definite path)
++      DIST_INVERT,  //   selective inversion
++      NPARTS
++    };
++
++    inline double* seconds() {
++      static double s[NPARTS] = {};
++      return s;
++    }
++
++    inline const char* name(int p) {
++      static const char* n[NPARTS] =
++        {"sequential subtrees", "  seq assembly+extend-add", "  seq F11",
++         "  seq triangular solves", "  seq Schur update",
++         "  seq mirror+convert", "dist assembly+extend-add",
++         "  dist extend-add exchange", "dist F11",
++         "dist triangular solves", "dist Schur update",
++         "dist mirror+convert", "dist inversion"};
++      return n[p];
++    }
++
++    inline void reset() {
++      for (int p=0; p<NPARTS; p++) seconds()[p] = 0.;
++    }
++
++    // adds the seconds of its lifetime to a part
++    class Scope {
++    public:
++      explicit Scope(Part p)
++        : p_(p), t0_(std::chrono::steady_clock::now()) {}
++      ~Scope() { stop(); }
++      void stop() {
++        if (done_) return;
++        done_ = true;
++        seconds()[p_] += std::chrono::duration<double>
++          (std::chrono::steady_clock::now() - t0_).count();
++      }
++    private:
++      Part p_;
++      std::chrono::steady_clock::time_point t0_;
++      bool done_ = false;
++    };
++
++  } // end namespace profile
++} // end namespace strumpack
++
++#endif // STRUMPACK_FACTOR_PROFILE_HPP
+diff --git a/src/sparse/EliminationTreeMPIDist.cpp b/src/sparse/EliminationTreeMPIDist.cpp
+index 2d4e9d74..a8dfc96f 100644
+--- a/src/sparse/EliminationTreeMPIDist.cpp
++++ b/src/sparse/EliminationTreeMPIDist.cpp
+@@ -38,6 +38,7 @@
+ #include "fronts/FrontFactory.hpp"
+ #include "fronts/Front.hpp"
+ #include "fronts/FrontMPI.hpp"
++#include "misc/FactorProfile.hpp"
+ 
+ namespace strumpack {
+ 
+@@ -261,7 +262,36 @@ namespace strumpack {
+   EliminationTreeMPIDist<scalar_t,integer_t>::multifrontal_factorization
+   (const CompressedSparseMatrix<scalar_t,integer_t>& A,
+    const Opts_t& opts) {
+-    return this->root_->multifrontal_factorization(Aprop_, opts);
++    profile::reset();
++    auto t0 = std::chrono::steady_clock::now();
++    auto err = this->root_->multifrontal_factorization(Aprop_, opts);
++    if (opts.verbose()) {
++      const double wall = std::chrono::duration<double>
++        (std::chrono::steady_clock::now() - t0).count();
++      const int np = profile::NPARTS;
++      std::vector<double> mx(profile::seconds(), profile::seconds() + np);
++      double in_parts = mx[profile::SEQ_TREE];
++      for (int p=profile::DIST_BUILD; p<np; p++)
++        if (p != profile::DIST_XCHG) in_parts += mx[p];
++      mx.push_back(wall - in_parts); // waiting, other communication
++      std::vector<double> sm(mx), mn(mx);
++      comm_.all_reduce(mx, MPI_MAX);
++      comm_.all_reduce(mn, MPI_MIN);
++      comm_.all_reduce(sm, MPI_SUM);
++      if (comm_.is_root()) {
++        std::cout << "#   - factorization seconds by part over " << P_
++                  << " processes (mean | min | max), wall " << wall
++                  << (opts.use_symmetric() && opts.use_positive_definite() ?
++                      ", Cholesky fronts" : ", LU fronts") << std::endl;
++        for (int p=0; p<=np; p++)
++          std::cout << "#       "
++                    << (p < np ? profile::name(p) :
++                        "outside the parts (waiting, other)")
++                    << " = " << sm[p] / P_ << " | " << mn[p] << " | "
++                    << mx[p] << std::endl;
++      }
++    }
++    return err;
+   }
+ 
+   template<typename scalar_t,typename integer_t> void
+diff --git a/src/sparse/fronts/FrontDense.cpp b/src/sparse/fronts/FrontDense.cpp
+index c9bc4b2f..ed42f08d 100644
+--- a/src/sparse/fronts/FrontDense.cpp
++++ b/src/sparse/fronts/FrontDense.cpp
+@@ -30,6 +30,7 @@
+ #include "FrontDense.hpp"
+ #if defined(STRUMPACK_USE_MPI)
+ #include "ExtendAdd.hpp"
++#include "dense/SPDKernels.hpp"
+ #include "FrontMPI.hpp"
+ #include "FrontBLRMPI.hpp"
+ #endif
+@@ -229,6 +230,7 @@ namespace strumpack {
+         er = rchild_->factor(A, opts, workspace, etree_level+1, task_depth);
+     }
+     ReturnCode err_code = (el == ReturnCode::SUCCESS) ? er : el;
++    profile::Scope prof_asm(profile::SEQ_ASSEMBLY);
+     // TODO can we allocate the memory in one go??
+     const auto dsep = dim_sep();
+     const auto dupd = dim_upd();
+@@ -258,9 +260,14 @@ namespace strumpack {
+   (const SpMat_t& A, const Opts_t& opts,
+    int etree_level, int task_depth) {
+     ReturnCode err_code = ReturnCode::SUCCESS;
+-    if (dim_sep()) {
++    if (dim_sep() && opts.use_symmetric() && opts.use_positive_definite()) {
++      if (factor_spd_as_lu(task_depth))
++        err_code = ReturnCode::ZERO_PIVOT;
++    } else if (dim_sep()) {
++      profile::Scope prof_diag(profile::SEQ_DIAG);
+       if (F11_.LU(piv_, task_depth))
+         err_code = ReturnCode::ZERO_PIVOT;
++      prof_diag.stop();
+       if (opts.replace_tiny_pivots()) {
+         auto thresh = opts.pivot_threshold();
+         for (std::size_t i=0; i<F11_.rows(); i++)
+@@ -268,11 +275,14 @@ namespace strumpack {
+             F11_(i,i) = (std::real(F11_(i,i)) < 0) ? -thresh : thresh;
+       }
+       if (dim_upd()) {
++        profile::Scope prof_solve(profile::SEQ_SOLVE);
+         F12_.laswp(piv_, true);
+         trsm(Side::L, UpLo::L, Trans::N, Diag::U,
+              scalar_t(1.), F11_, F12_, task_depth);
+         trsm(Side::R, UpLo::U, Trans::N, Diag::N,
+              scalar_t(1.), F11_, F21_, task_depth);
++        prof_solve.stop();
++        profile::Scope prof_schur(profile::SEQ_SCHUR);
+         gemm(Trans::N, Trans::N, scalar_t(-1.), F21_, F12_,
+              scalar_t(1.), F22_, task_depth);
+       }
+@@ -285,6 +295,55 @@ namespace strumpack {
+     return err_code;
+   }
+ 
++  template<typename scalar_t,typename integer_t> int
++  FrontDense<scalar_t,integer_t>::factor_spd_as_lu(int task_depth) {
++    using real_t = typename RealType<scalar_t>::value_type;
++    const int ds = dim_sep(), du = dim_upd();
++    profile::Scope prof_diag(profile::SEQ_DIAG);
++    int info = blas::potrf('L', ds, F11_.data(), F11_.ld());
++    prof_diag.stop();
++    if (info) return info;
++    if (du) {
++      profile::Scope prof_solve(profile::SEQ_SOLVE);
++      trsm(Side::R, UpLo::L, Trans::C, Diag::N,
++           scalar_t(1.), F11_, F21_, task_depth);
++      prof_solve.stop();
++      profile::Scope prof_schur(profile::SEQ_SCHUR);
++      spd::syrk_lower(du, ds, F21_.data(), F21_.ld(), F22_.data(), F22_.ld());
++      prof_schur.stop();
++    }
++    profile::Scope prof_extra(profile::SEQ_EXTRA);
++    // the upper triangle of F22 from the lower one
++    for (int c=1; c<du; c++)
++      for (int r=0; r<c; r++)
++        F22_(r,c) = blas::my_conj(F22_(c,r));
++    // LU layout: U = D L^H, unit lower L D^-1, F12 = D F21^H, F21 D^-1
++    std::vector<real_t> d(ds);
++    for (int i=0; i<ds; i++) d[i] = std::real(F11_(i,i));
++    for (int c=0; c<du; c++)
++      for (int r=0; r<ds; r++)
++        F12_(r,c) = d[r] * blas::my_conj(F21_(c,r));
++    for (int c=0; c<ds; c++) {
++      const real_t dinv = real_t(1.) / d[c];
++      for (int r=0; r<du; r++) F21_(r,c) *= dinv;
++    }
++    for (int c=0; c<ds; c++)
++      for (int r=0; r<c; r++)
++        F11_(r,c) = d[r] * blas::my_conj(F11_(c,r));
++    for (int c=0; c<ds; c++) {
++      const real_t dinv = real_t(1.) / d[c];
++      F11_(c,c) = d[c] * d[c];
++      for (int r=c+1; r<ds; r++) F11_(r,c) *= dinv;
++    }
++    piv_.resize(ds);
++    for (int i=0; i<ds; i++) piv_[i] = i + 1;
++    STRUMPACK_FLOPS
++      ((is_complex<scalar_t>() ? 4 : 1) *
++       (blas::potrf_flops(ds) + (long long)ds * ds * du +
++        (long long)ds * du * du));
++    return 0;
++  }
++
+   template<typename scalar_t,typename integer_t> void
+   FrontDense<scalar_t,integer_t>::fwd_solve_phase2
+   (DenseM_t& b, DenseM_t& bupd, int etree_level, int task_depth) const {
+diff --git a/src/sparse/fronts/FrontDense.hpp b/src/sparse/fronts/FrontDense.hpp
+index 65ffb692..fcc0a14c 100644
+--- a/src/sparse/fronts/FrontDense.hpp
++++ b/src/sparse/fronts/FrontDense.hpp
+@@ -36,6 +36,7 @@
+ #include <random>
+ 
+ #include "Front.hpp"
++#include "misc/FactorProfile.hpp"
+ #if defined(STRUMPACK_USE_MPI)
+ #include "FrontBLRMPI.hpp"
+ #endif
+@@ -94,6 +95,7 @@ namespace strumpack {
+     virtual ReturnCode
+     multifrontal_factorization(const SpMat_t& A, const Opts_t& opts,
+                                int etree_level=0, int task_depth=0) override {
++      profile::Scope prof_seq(profile::SEQ_TREE);
+       VectorPool<scalar_t> workspace;
+       return factor(A, opts, workspace, etree_level, task_depth);
+     }
+@@ -143,6 +145,10 @@ namespace strumpack {
+                              int etree_level, int task_depth);
+     ReturnCode factor_phase2(const SpMat_t& A, const Opts_t& opts,
+                              int etree_level, int task_depth);
++    // positive definite path: Cholesky of F11, F21 L^-H, lower update
++    // of F22, stored in the LU layout (unit lower L D^-1, upper D L^H,
++    // identity pivots) which the solve phase reads
++    int factor_spd_as_lu(int task_depth);
+ 
+     virtual void
+     fwd_solve_phase2(DenseM_t& b, DenseM_t& bupd, int etree_level,
+diff --git a/src/sparse/fronts/FrontDenseMPI.cpp b/src/sparse/fronts/FrontDenseMPI.cpp
+index 63f0dd1c..2c1d6e6d 100644
+--- a/src/sparse/fronts/FrontDenseMPI.cpp
++++ b/src/sparse/fronts/FrontDenseMPI.cpp
+@@ -36,6 +36,7 @@
+ #include "FrontBLRMPI.hpp"
+ #include "ExtendAdd.hpp"
+ #include "dense/DistTrsmNarrow.hpp"
++#include "dense/SPDKernels.hpp"
+ #include "BLR/BLRExtendAdd.hpp"
+ 
+ namespace strumpack {
+@@ -118,7 +119,10 @@ namespace strumpack {
+     }
+     std::vector<scalar_t,NoInit<scalar_t>> rbuf;
+     std::vector<scalar_t*> pbuf;
+-    Comm().all_to_all_v(sbuf, rbuf, pbuf);
++    {
++      profile::Scope prof_xchg(profile::DIST_XCHG);
++      Comm().all_to_all_v(sbuf, rbuf, pbuf);
++    }
+     for (auto& ch : {lchild_.get(), rchild_.get()}) {
+       if (!ch) continue;
+       ch->extend_add_copy_from_buffers
+@@ -219,6 +223,76 @@ namespace strumpack {
+   }
+ #endif
+ 
++#if !defined(STRUMPACK_USE_SLATE_SCALAPACK)
++  template<typename scalar_t,typename integer_t> int
++  FrontDenseMPI<scalar_t,integer_t>::factor_spd_as_lu(long long& flops) {
++    using real_t = typename RealType<scalar_t>::value_type;
++    const int ds = this->dim_sep(), du = this->dim_upd();
++    profile::Scope prof_diag(profile::DIST_DIAG);
++    int info = spd::ppotrf_lower
++      (ds, F11_.data(), F11_.I(), F11_.J(), F11_.desc());
++    prof_diag.stop();
++    if (info) return info;
++    if (du) {
++      profile::Scope prof_solve(profile::DIST_SOLVE);
++      trsm(Side::R, UpLo::L, Trans::C, Diag::N, scalar_t(1.), F11_, F21_);
++      prof_solve.stop();
++      profile::Scope prof_schur(profile::DIST_SCHUR);
++      spd::psyrk_lower
++        (du, ds, F21_.data(), F21_.I(), F21_.J(), F21_.desc(),
++         F22_.data(), F22_.I(), F22_.J(), F22_.desc());
++      prof_schur.stop();
++    }
++    profile::Scope prof_extra(profile::DIST_EXTRA);
++    // the diagonal of L on every process of the front
++    std::vector<real_t> d(ds, real_t(0.));
++    for (int i=0; i<ds; i++)
++      if (F11_.is_local_fixed(i, i))
++        d[i] = std::real(F11_.global_fixed(i, i));
++    grid()->Comm_active().all_reduce(d, MPI_SUM);
++    if (du) {
++      { // the upper triangle of F22 from the lower one
++        auto T = F22_.transpose();
++        for (int c=0; c<F22_.lcols(); c++) {
++          const int gc = F22_.coll2g_fixed(c);
++          for (int r=0; r<F22_.lrows(); r++) {
++            if (F22_.rowl2g_fixed(r) >= gc) break;
++            F22_(r,c) = T(r,c);
++          }
++        }
++      }
++      // LU layout: F12 = D F21^H, F21 D^-1
++      F12_ = F21_.transpose();
++      for (int c=0; c<F12_.lcols(); c++)
++        for (int r=0; r<F12_.lrows(); r++)
++          F12_(r,c) *= d[F12_.rowl2g_fixed(r)];
++      for (int c=0; c<F21_.lcols(); c++) {
++        const real_t dinv = real_t(1.) / d[F21_.coll2g_fixed(c)];
++        for (int r=0; r<F21_.lrows(); r++) F21_(r,c) *= dinv;
++      }
++    }
++    { // LU layout of F11: U = D L^H, unit lower L D^-1
++      auto T = F11_.transpose();
++      for (int c=0; c<F11_.lcols(); c++) {
++        const int gc = F11_.coll2g_fixed(c);
++        const real_t dinv = real_t(1.) / d[gc];
++        for (int r=0; r<F11_.lrows(); r++) {
++          const int gr = F11_.rowl2g_fixed(r);
++          if (gr < gc) F11_(r,c) = d[gr] * T(r,c);
++          else if (gr == gc) F11_(r,c) = d[gc] * d[gc];
++          else F11_(r,c) *= dinv;
++        }
++      }
++    }
++    piv.resize(F11_.lrows() + F11_.MB());
++    for (int r=0; r<F11_.lrows(); r++) piv[r] = F11_.rowl2g_fixed(r) + 1;
++    flops = (is_complex<scalar_t>() ? 4 : 1) *
++      ((long long)ds * ds * ds / 3 + (long long)ds * ds * du +
++       (long long)ds * du * du) / F11_.npactives();
++    return 0;
++  }
++#endif
++
+   template<typename scalar_t,typename integer_t> ReturnCode
+   FrontDenseMPI<scalar_t,integer_t>::partial_factorization
+   (const SPOptions<scalar_t>& opts) {
+@@ -231,6 +305,9 @@ namespace strumpack {
+       return err_code;
+     TaskTimer pf("FrontDenseMPI_factor");
+     pf.start();
++    double prof0[5];
++    for (int k=0; k<5; k++)
++      prof0[k] = profile::seconds()[profile::DIST_DIAG+k];
+ #if defined(STRUMPACK_USE_SLATE_SCALAPACK)
+     if (opts.use_gpu()) {
+       slate_opts_.insert({slate::Option::Target, slate::Target::Devices});
+@@ -241,8 +318,16 @@ namespace strumpack {
+     if (!this->dim_upd())
+       slate::getrf(slateF11, slate_piv_, slate_opts_);
+ #else
+-    if (F11_.LU(piv))
+-      err_code = ReturnCode::ZERO_PIVOT;
++    const bool spd = opts.use_symmetric() && opts.use_positive_definite();
++    long long spd_flops = 0;
++    if (spd) {
++      if (factor_spd_as_lu(spd_flops))
++        err_code = ReturnCode::ZERO_PIVOT;
++    } else {
++      profile::Scope prof_diag(profile::DIST_DIAG);
++      if (F11_.LU(piv))
++        err_code = ReturnCode::ZERO_PIVOT;
++    }
+ #endif
+     if (opts.replace_tiny_pivots()) {
+       auto thresh = opts.pivot_threshold();
+@@ -258,7 +343,12 @@ namespace strumpack {
+       }
+     }
+     long long flops = LU_flops(F11_);
++#if !defined(STRUMPACK_USE_SLATE_SCALAPACK)
++    if (spd) flops = spd_flops;
++    if (this->dim_upd() && !spd) {
++#else
+     if (this->dim_upd()) {
++#endif
+ #if defined(STRUMPACK_USE_SLATE_SCALAPACK)
+       auto slateF12 = slate_matrix(F12_);
+       auto slateF21 = slate_matrix(F21_);
+@@ -268,10 +358,14 @@ namespace strumpack {
+       slate::gemm(scalar_t(-1.), slateF21, slateF12,
+                   scalar_t(1.), slateF22, slate_opts_);
+ #else
++      profile::Scope prof_solve(profile::DIST_SOLVE);
+       F12_.laswp(piv, true);
+       trsm(Side::L, UpLo::L, Trans::N, Diag::U, scalar_t(1.), F11_, F12_);
+       trsm(Side::R, UpLo::U, Trans::N, Diag::N, scalar_t(1.), F11_, F21_);
++      prof_solve.stop();
++      profile::Scope prof_schur(profile::DIST_SCHUR);
+       gemm(Trans::N, Trans::N, scalar_t(-1.), F21_, F12_, scalar_t(1.), F22_);
++      prof_schur.stop();
+ #endif
+       flops += gemm_flops(Trans::N, Trans::N, scalar_t(-1.), F21_, F12_, scalar_t(1.)) +
+         trsm_flops(Side::L, scalar_t(1.), F11_, F12_) +
+@@ -279,8 +373,10 @@ namespace strumpack {
+     }
+ #if !defined(STRUMPACK_USE_SLATE_SCALAPACK)
+     double si_cond = 0.;
+-    if (opts.selective_inversion() && err_code == ReturnCode::SUCCESS)
++    if (opts.selective_inversion() && err_code == ReturnCode::SUCCESS) {
++      profile::Scope prof_inv(profile::DIST_INVERT);
+       flops += invert_factors(opts, si_cond);
++    }
+ #endif
+     if (Comm().is_root() && opts.verbose()) {
+       auto time = pf.elapsed();
+@@ -296,6 +392,9 @@ namespace strumpack {
+                 << (float(flops)*F11_.npactives() / time) / 1.e9 << " GFLOP/s, "
+                 << " ds=" << this->dim_sep()
+                 << ", du=" << this->dim_upd();
++#if !defined(STRUMPACK_USE_SLATE_SCALAPACK)
++      if (spd) std::cout << ", Cholesky";
++#endif
+ #if defined(STRUMPACK_USE_SLATE_SCALAPACK)
+       if (opts.selective_inversion())
+         std::cout << ", no selective inversion with SLATE";
+@@ -304,6 +403,10 @@ namespace strumpack {
+         std::cout << ", inversion cond=" << si_cond
+                   << (inverted_ ? " (inverted)" : " (not inverted)");
+ #endif
++      std::cout << ", parts F11/solves/Schur/extra/inversion =";
++      for (int k=0; k<5; k++)
++        std::cout << " "
++                  << profile::seconds()[profile::DIST_DIAG+k] - prof0[k];
+       std::cout << std::endl;
+     }
+     STRUMPACK_FULL_RANK_FLOPS(flops);
+@@ -338,7 +441,10 @@ namespace strumpack {
+         (A, opts, etree_level+1, task_depth);
+       if (er != ReturnCode::SUCCESS) err_code = er;
+     }
+-    build_front(A);
++    {
++      profile::Scope prof_build(profile::DIST_BUILD);
++      build_front(A);
++    }
+     if (etree_level == 0 && opts.write_root_front()) {
+       auto Fs = F11_.gather();
+       std::string fname = is_complex<scalar_t>() ?
+diff --git a/src/sparse/fronts/FrontDenseMPI.hpp b/src/sparse/fronts/FrontDenseMPI.hpp
+index 68cc9a3d..3d26e9f7 100644
+--- a/src/sparse/fronts/FrontDenseMPI.hpp
++++ b/src/sparse/fronts/FrontDenseMPI.hpp
+@@ -30,6 +30,7 @@
+ #define FRONTAL_MATRIX_DENSE_MPI_HPP
+ 
+ #include "FrontMPI.hpp"
++#include "misc/FactorProfile.hpp"
+ #if defined(STRUMPACK_USE_ZFP)
+ #include "FrontLossy.hpp"
+ #endif
+@@ -145,6 +146,10 @@ namespace strumpack {
+ 
+     void build_front(const SpMat_t& A);
+     ReturnCode partial_factorization(const SPOptions<scalar_t>& opts);
++    // positive definite path: Cholesky of F11, F21 L^-H, lower update
++    // of F22 (then mirrored), stored in the LU layout (unit lower
++    // L D^-1, upper D L^H, identity pivots) which the solve phase reads
++    int factor_spd_as_lu(long long& flops);
+ 
+     void fwd_solve_phase2(const DistM_t& F11, const DistM_t& F12,
+                           const DistM_t& F21,

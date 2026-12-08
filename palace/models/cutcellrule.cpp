@@ -4,11 +4,18 @@
 #include "cutcellrule.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <limits>
 #include <memory>
 #include <utility>
 #include "utils/communication.hpp"
+#include "utils/prototype.hpp"
+
+// Test only (config["Solver"]["Electrostatic"]["CellMatrixBLAS"]): BLAS matrix product.
+extern "C" void dgemm_(const char *, const char *, const int *, const int *, const int *,
+                       const double *, const double *, const int *, const double *,
+                       const int *, const double *, double *, const int *);
 
 namespace palace::cutcell
 {
@@ -617,14 +624,27 @@ CellMatrix AssembleCellMatrix(mfem::ParFiniteElementSpace &fespace,
   mfem::Array<int> vdofs;
   mfem::DenseMatrix values, dshape, scaled, K, KV, contribution(n), eps(dim);
   mfem::Vector column, x(dim), element(dim + 1);
+  const bool pt_timers = prototype::GetOptions().phase_timers;
+  const bool pt_fast = prototype::GetOptions().cell_matrix_blas;
+  double pt_t[5] = {0.0, 0.0, 0.0, 0.0, 0.0}, pt_n[3] = {0.0, 0.0, 0.0};
+  auto pt_now = []() { return std::chrono::steady_clock::now(); };
+  auto pt_sec = [](std::chrono::steady_clock::time_point a)
+  { return std::chrono::duration<double>(std::chrono::steady_clock::now() - a).count(); };
   for (int e = 0; e < mesh.GetNE(); e++)
   {
     const mfem::FiniteElement &fe = *fespace.GetFE(e);
     mesh.GetElementTransformation(e, &T);
-    if (!BuildElementRules(T, cell, CallerRuleOrder(fe.GetOrder(), T, axisymmetric), rules))
+    auto pt_0 = pt_now();
+    const bool pt_in =
+        BuildElementRules(T, cell, CallerRuleOrder(fe.GetOrder(), T, axisymmetric), rules);
+    pt_t[0] += pt_sec(pt_0);
+    pt_n[2] += 1.0;
+    if (!pt_in)
     {
       continue;
     }
+    pt_n[0] += 1.0;
+    pt_0 = pt_now();
     // The fields' values on the element's dofs (ndof x n).
     fespace.GetElementVDofs(e, vdofs);
     const int ndof = fe.GetDof();
@@ -637,9 +657,12 @@ CellMatrix AssembleCellMatrix(mfem::ParFiniteElementSpace &fespace,
     epsilon(mesh.GetAttribute(e), eps);
     dshape.SetSize(ndof, dim);
     scaled.SetSize(ndof, dim);
+    pt_t[1] += pt_sec(pt_0);
     for (int l = 0; l < 2; l++)
     {
       // K = sum over the rule's points of w |J| (grad N) eps (grad N)^T; M += 1/2 V^T K V.
+      pt_0 = pt_now();
+      pt_n[1] += rules.level[l].GetNPoints();
       K.SetSize(ndof);
       K = 0.0;
       element = 0.0;
@@ -662,18 +685,57 @@ CellMatrix AssembleCellMatrix(mfem::ParFiniteElementSpace &fespace,
           element(d + 1) += w * x(d);
         }
       }
+      pt_t[2] += pt_sec(pt_0);
+      pt_0 = pt_now();
       KV.SetSize(ndof, n);
-      mfem::Mult(K, values, KV);
-      mfem::MultAtB(values, KV, contribution);
+      if (pt_fast)
+      {
+        const char no = 'N', tr = 'T';
+        const double one = 1.0, zero = 0.0;
+        dgemm_(&no, &no, &ndof, &n, &ndof, &one, K.GetData(), &ndof, values.GetData(), &ndof,
+               &zero, KV.GetData(), &ndof);
+        dgemm_(&tr, &no, &n, &n, &ndof, &one, values.GetData(), &ndof, KV.GetData(), &ndof,
+               &zero, contribution.GetData(), &n);
+      }
+      else
+      {
+        mfem::Mult(K, values, KV);
+        mfem::MultAtB(values, KV, contribution);
+      }
+      pt_t[3] += pt_sec(pt_0);
+      pt_0 = pt_now();
       for (int k = 0; k < n * n; k++)
       {
         matrix[l][k].Add(0.5 * contribution.GetData()[k]);
       }
+      pt_t[4] += pt_sec(pt_0);
       for (int d = 0; d <= dim; d++)
       {
         moments[l][d].Add(element(d));
       }
     }
+  }
+  if (pt_timers)
+  {
+    double mx[5], sm[5], cmx[3], csm[3];
+    for (int k = 0; k < 5; k++)
+    {
+      mx[k] = sm[k] = pt_t[k];
+    }
+    for (int k = 0; k < 3; k++)
+    {
+      cmx[k] = csm[k] = pt_n[k];
+    }
+    Mpi::GlobalMax(5, mx, mesh.GetComm());
+    Mpi::GlobalSum(5, sm, mesh.GetComm());
+    Mpi::GlobalMax(3, cmx, mesh.GetComm());
+    Mpi::GlobalSum(3, csm, mesh.GetComm());
+    Mpi::Print(mesh.GetComm(),
+               " Cell matrix timers{}: s max over ranks (sum): rules {:.2f} ({:.2f}), gather {:.2f} "
+               "({:.2f}), K {:.2f} ({:.2f}), products {:.2f} ({:.2f}), sums {:.2f} ({:.2f}); "
+               "elements in the cell max {:.0f} sum {:.0f} of {:.0f}; rule points max {:.0f} sum {:.0f}\n",
+               pt_fast ? " (dgemm)" : "", mx[0], sm[0], mx[1], sm[1], mx[2], sm[2], mx[3], sm[3], mx[4],
+               sm[4], cmx[0], csm[0], csm[2], cmx[1], csm[1]);
   }
   for (int l = 0; l < 2; l++)
   {
