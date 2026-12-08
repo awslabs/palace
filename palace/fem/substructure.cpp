@@ -316,7 +316,8 @@ std::vector<char> MatchSignaturePoints(const std::vector<double> &candidates, in
     for (; it != order.end() && ps[*it][0] <= pc[g][0] + tol; ++it)
     {
       const auto &q = ps[*it];
-      if (std::hypot(pc[g][0] - q[0], pc[g][1] - q[1], pc[g][2] - q[2]) <= tol)
+      if (std::hypot(pc[g][0] - q[0], pc[g][1] - q[1], pc[g][2] - q[2]) <= tol &&
+          !(saved_matched && (*saved_matched)[*it]))
       {
         match[g] = 1;
         if (saved_matched)
@@ -391,7 +392,12 @@ SignatureMap MatchSignatureBasis(const std::vector<double> &current,
 
   // One-to-one matches, signed for H(curl), among the saved DOFs whose key |w . s|
   // (unchanged by a flip) is within |w| tol of the current one, as for any signature within
-  // tol of it: a fixed generic w makes the candidates few.
+  // tol of it: a fixed generic w makes the candidates few. A Nédélec signature must also
+  // agree with the saved one to a relative 1e-8: the signatures of small elements are small
+  // against tol, so that a DOF could otherwise match one at a nearby point with a similar
+  // tangent (a second-order face DOF whose basis differs between the meshes, which only the
+  // blocks below match).
+  constexpr double rel = 1.0e-8;
   std::vector<double> w(width);
   double wn = 0.0;
   for (int q = 0; q < width; q++)
@@ -409,11 +415,15 @@ SignatureMap MatchSignatureBasis(const std::vector<double> &current,
     }
     return std::abs(k);
   };
-  std::vector<double> ks(n);
+  std::vector<double> ks(n), sn2(n, 0.0);
   std::vector<int> order(n);
   for (int s = 0; s < n; s++)
   {
     ks[s] = key(row(saved, s));
+    for (int q = 0; q < width; q++)
+    {
+      sn2[s] += row(saved, s)[q] * row(saved, s)[q];
+    }
     order[s] = s;
   }
   std::sort(order.begin(), order.end(), [&](int x, int y) { return ks[x] < ks[y]; });
@@ -441,7 +451,8 @@ SignatureMap MatchSignatureBasis(const std::vector<double> &current,
       {
         dm = dp;  // H1 DOFs are not flipped
       }
-      if (!used[*it] && std::min(dp, dm) <= bd)
+      if (!used[*it] && std::min(dp, dm) <= bd &&
+          (!nedelec || std::min(dp, dm) <= rel * rel * sn2[*it]))
       {
         best = *it;
         bd = std::min(dp, dm);
@@ -764,11 +775,62 @@ public:
   }
 };
 
+// The nodes of a face of nc corners in Gmsh's order (its corners, then at order 2 the
+// midpoints of the edges from each corner, and a quadrilateral's center), oriented the
+// other way: from the same first corner, or for a segment from its other end.
+std::vector<int> ReversedFace(const std::vector<int> &ids, int nc)
+{
+  std::vector<int> r(ids);
+  if (nc == 2)
+  {
+    std::swap(r[0], r[1]);
+    return r;
+  }
+  for (int i = 1; i < nc; i++)
+  {
+    r[i] = ids[nc - i];
+  }
+  if (static_cast<int>(ids.size()) > nc)
+  {
+    for (int i = 0; i < nc; i++)
+    {
+      r[nc + i] = ids[nc + (nc - 1 - i) % nc];
+    }
+  }
+  return r;
+}
+
+// The nodes of a face of nc corners in Gmsh's order (see ReversedFace), from its least
+// corner on: a segment, whose ends give its orientation, as it is.
+std::vector<int> FaceFromLeastCorner(const std::vector<int> &ids, int nc)
+{
+  if (nc == 2)
+  {
+    return ids;
+  }
+  const int k =
+      static_cast<int>(std::min_element(ids.begin(), ids.begin() + nc) - ids.begin());
+  std::vector<int> r(ids);
+  for (int i = 0; i < nc; i++)
+  {
+    r[i] = ids[(k + i) % nc];
+    if (static_cast<int>(ids.size()) > nc)
+    {
+      r[nc + i] = ids[nc + (k + i) % nc];
+    }
+  }
+  return r;
+}
+
 // Print Γ, the faces of a serial mesh between an element of the region and one of the
 // environment (whose attribute may be shifted by shift), as a Gmsh 2.2 mesh of these faces
 // with the given attribute, at the mesh's geometric order (2 at most), in mesh length units
 // (coordinates times length_scale), for the model of the given ID. Its nodes are the mesh's
-// vertices and, at order 2, the midpoints of its edges and of the quadrilateral faces.
+// vertices and, at order 2, the midpoints of its edges and of the quadrilateral faces. The
+// file is Γ's, whatever the numbering and the partitioning of the mesh: the nodes are
+// numbered by their coordinates, each face is oriented with its normal out of the region
+// and starts from its least node (a segment from either end, as its orientation), and the
+// faces are ordered by their nodes.
 void PrintInterfaceMesh(std::ostream &out, mfem::Mesh &mesh,
                         const std::vector<int> &region_attributes,
                         const std::vector<int> &environment_attributes, int shift,
@@ -789,8 +851,9 @@ void PrintInterfaceMesh(std::ostream &out, mfem::Mesh &mesh,
   std::map<std::array<int, 2>, int> index;
   std::vector<std::array<double, 3>> nodes;
   std::vector<std::pair<int, std::vector<int>>> faces;
+  std::vector<int> corners;
   mfem::Array<int> fv, fe, fo;
-  mfem::Vector x;
+  mfem::Vector x, center;
   for (int f = 0; f < mesh.GetNumFaces(); f++)
   {
     int e1, e2;
@@ -848,8 +911,56 @@ void PrintInterfaceMesh(std::ostream &out, mfem::Mesh &mesh,
     const int type = (geom == mfem::Geometry::SEGMENT)    ? ((geom_order == 1) ? 1 : 8)
                      : (geom == mfem::Geometry::TRIANGLE) ? ((geom_order == 1) ? 2 : 9)
                                                           : ((geom_order == 1) ? 3 : 10);
-    faces.emplace_back(type, std::move(ids));
+    // The face's normal, by the right-hand rule on its corners, out of the region: toward
+    // the face from the center of its element of the region.
+    const int nc = fv.Size();
+    const auto &p0 = nodes[ids[0] - 1], &p1 = nodes[ids[1] - 1];
+    std::array<double, 3> normal{p1[1] - p0[1], p0[0] - p1[0], 0.0};
+    if (nc > 2)
+    {
+      const auto &p2 = nodes[ids[2] - 1];
+      const std::array<double, 3> u{p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]},
+          w{p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]};
+      normal = {u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2],
+                u[0] * w[1] - u[1] * w[0]};
+    }
+    mesh.GetElementCenter(in(region_attributes, a1) ? e1 : e2, center);
+    double side = 0.0;
+    for (int d = 0; d < 3; d++)
+    {
+      double c = 0.0;
+      for (int i = 0; i < nc; i++)
+      {
+        c += nodes[ids[i] - 1][d] / nc;
+      }
+      side += normal[d] * (c - ((d < center.Size()) ? length_scale * center(d) : 0.0));
+    }
+    faces.emplace_back(type, (side < 0.0) ? ReversedFace(ids, nc) : std::move(ids));
+    corners.push_back(nc);
   }
+  // Γ's numbering and order: the nodes by their coordinates, the faces by their nodes.
+  std::vector<int> ranked(nodes.size());
+  std::iota(ranked.begin(), ranked.end(), 0);
+  std::ranges::sort(ranked, [&](int a, int b) { return nodes[a] < nodes[b]; });
+  std::vector<int> number(nodes.size());
+  for (std::size_t i = 0; i < ranked.size(); i++)
+  {
+    number[ranked[i]] = static_cast<int>(i) + 1;
+  }
+  std::vector<std::pair<std::vector<int>, std::pair<int, std::vector<int>>>> sorted;
+  for (std::size_t f = 0; f < faces.size(); f++)
+  {
+    auto &[type, ids] = faces[f];
+    for (int &id : ids)
+    {
+      id = number[id - 1];
+    }
+    ids = FaceFromLeastCorner(ids, corners[f]);
+    std::vector<int> key(ids.begin(), ids.begin() + corners[f]);
+    std::ranges::sort(key);
+    sorted.push_back({std::move(key), {type, std::move(ids)}});
+  }
+  std::ranges::sort(sorted);
   out.precision(std::numeric_limits<double>::max_digits10);
   out << "$MeshFormat\n2.2 0 8\n$EndMeshFormat\n";
   out << "$PalaceInterface\nversion " << kInterfaceMeshVersion << "\nmodel " << model_id
@@ -858,15 +969,17 @@ void PrintInterfaceMesh(std::ostream &out, mfem::Mesh &mesh,
   out << "$PhysicalNames\n1\n"
       << mesh.Dimension() - 1 << " " << attribute << " \"interface\"\n$EndPhysicalNames\n";
   out << "$Nodes\n" << nodes.size() << "\n";
-  for (std::size_t n = 0; n < nodes.size(); n++)
+  for (std::size_t n = 0; n < ranked.size(); n++)
   {
-    out << n + 1 << " " << nodes[n][0] << " " << nodes[n][1] << " " << nodes[n][2] << "\n";
+    const auto &p = nodes[ranked[n]];
+    out << n + 1 << " " << p[0] << " " << p[1] << " " << p[2] << "\n";
   }
-  out << "$EndNodes\n$Elements\n" << faces.size() << "\n";
-  for (std::size_t f = 0; f < faces.size(); f++)
+  out << "$EndNodes\n$Elements\n" << sorted.size() << "\n";
+  for (std::size_t f = 0; f < sorted.size(); f++)
   {
-    out << f + 1 << " " << faces[f].first << " 2 " << attribute << " 1";
-    for (int n : faces[f].second)
+    const auto &[type, ids] = sorted[f].second;
+    out << f + 1 << " " << type << " 2 " << attribute << " 1";
+    for (int n : ids)
     {
       out << " " << n;
     }
