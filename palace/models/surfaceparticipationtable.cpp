@@ -661,7 +661,8 @@ JoinParticipationLevel(std::vector<SurfaceParticipationRow> &rows,
         row.history = match->history;
         row.history.push_back({static_cast<double>(match->unknowns), match->p_corrected,
                                match->m90, match->p_corrected_raw_total, match->iteration,
-                               match->route_digest, match->served_digest});
+                               match->route_digest, match->served_digest,
+                               match->served_set});
         if (std::isfinite(row.p_corrected) && std::isfinite(match->p_corrected) &&
             match->p_corrected != 0.0)
         {

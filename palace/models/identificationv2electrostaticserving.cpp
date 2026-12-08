@@ -442,8 +442,7 @@ ServeElectrostaticRun(const IoData &iodata, const ResponseCorrection &request,
   for (std::size_t k = 0; k < raw.size(); k++)
   {
     const ServedPartResult &part = out.solve.parts.at(k);
-    const std::string served_digest =
-        ServedSetDigest(out.solve, static_cast<std::int32_t>(k));
+    const auto served_set = ServedSetRecordOf(route, out.solve, std::int32_t(k), comm);
     std::set<std::int64_t> drive;
     for (const auto &r : out.solve.records)
     {
@@ -475,7 +474,8 @@ ServeElectrostaticRun(const IoData &iodata, const ResponseCorrection &request,
     const auto m90 = WallsM90(out.solve.records, out.solve.walls, std::int32_t(k));
     for (auto &row : V2ParticipationRows(raw[k], types, regions, run.entries, part, bars))
     {
-      row.route_digest = route_digest, row.served_digest = served_digest;
+      row.route_digest = route_digest, row.served_digest = served_set->digest;
+      row.served_set = served_set;
       row.m90 = RowWallsM90(row.interface, run.entries, m90);  // the walls' h / R
       out.rows.push_back(std::move(row));
     }
