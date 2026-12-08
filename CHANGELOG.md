@@ -872,6 +872,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     THE BOXED ROWS OF A MAXWELL RUN (ruling WM-R27; the electrostatic route's WR-R31, R37,
     R38 joined): a boxed target entry's row for every mode and driven field, its line and
     coverage in palace.json's BoxedRows per field, its column in the per-owner file.
+    THE WALK'S EXTRA SEGMENTS (ruling WM-R28; a named edit of the wiring's station walk): a
+    section integrand may give per station extra segments (a wall knot to a foot) that the
+    same walk walks and never loads, their pieces told before the station's read; without
+    them the walk is bit-equal.
   - IDENTIFICATION v2, THE WIRING, the stored models' energies (lane idv2-wire, W3a;
     `identificationv2servingenergies.hpp`): on a rank's block of served owners, each
     owner's first candidate in rank whose archive passes is taken, its frame checked against

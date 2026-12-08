@@ -265,7 +265,8 @@ struct SectionRun
 };
 SectionRun Run(mfem::ParMesh &mesh, std::vector<SectionStretch> stretches,
                const HeldEntries &held, const TestFields &f, int order, bool maxwell,
-               double t_um = 0.0)
+               double t_um = 0.0,
+               const std::function<void(SectionIntegrand &)> &extend = {})
 {
   SectionRun run;
   run.state.t_um = t_um;  // the readable contacts' 2 t (WM-R12 (1))
@@ -293,8 +294,13 @@ SectionRun Run(mfem::ParMesh &mesh, std::vector<SectionStretch> stretches,
   if (maxwell)
   {
     const std::array<const mfem::ParGridFunction *, 2> parts = {&f.E, nullptr};
+    auto integrand = MaxwellSectionIntegrand(run.state);
+    if (extend)
+    {
+      extend(integrand);  // MXS-8: the walk's extra segments (WM-R28)
+    }
     run.apps = ApplySectionsAtStations(mesh, run.stretches, run.blocks, run.stations, held,
-                                       parts, {}, walk, MaxwellSectionIntegrand(run.state));
+                                       parts, {}, walk, integrand);
   }
   else
   {
@@ -1030,4 +1036,121 @@ TEST_CASE("IdentificationV2 Maxwell sections: MXS-7 the reading on the sheet-pla
       CHECK(film / 1.5 > kMaxwellReadingBar);
     }
   }
+}
+
+TEST_CASE("IdentificationV2 Maxwell sections: MXS-8 the walk's extra segments (WM-R28)",
+          "[identificationv2][Serial][Parallel]")
+{
+  // MXS-1's V (p = 3), no loop, its two stretches. Per station TWO EXTRA SEGMENTS (section
+  // coordinates): the stored wall's first knot -> (0, film / 2) -> (a / 2, film), side +up.
+  // (1) THE WALK WITH `feet` GIVES EVERY STATION AND FIELD BIT FOR BIT WHAT IT GIVES
+  // WITHOUT (never loaded); `feet` asked once a station, `foot` told once a station and
+  // field; (2) each segment's pieces tile [0, 1] once; (3) the integral of their
+  // interpolants of g = E.(p1 - p0) is V(p0) - V(p1) within 1e-12 (V is O(1)); the null
+  // part's pieces 0.
+  HeldEntries held;
+  held.builds.emplace("sec", SectionBuild(kHalfWidth, 6, 6, kFilm));
+  REQUIRE(held.builds.at("sec").prepared.accepted);
+  const std::vector<SectionStretch> stretches = {Stretch(0, 0.0, 0.0, 1, 1),
+                                                 Stretch(6, 0.0, 0.0, -1, -1)};
+  const int p = 3;
+  const Field V = [](const mfem::Vector &x)
+  { return W(x) + 0.03125 * (x(1) * x(1) - 9.0) * x(0); };
+  auto serial = Box();
+  mfem::ParMesh mesh(MPI_COMM_WORLD, serial);
+  const TestFields f(mesh, p, V);
+  struct Got
+  {
+    std::size_t app, j, field;
+    std::vector<std::vector<PieceValues>> pieces;
+  };
+  std::vector<Got> got;
+  double asked = 0.0;
+  const auto segments = [](const StoredBuild &b)
+  {
+    return std::vector<std::array<double, 6>>{
+        {b.stored.X[0], b.stored.X[1], 0.0, 0.5 * kFilm, 0.0, 1.0},
+        {0.0, 0.5 * kFilm, 0.5 * kHalfWidth, kFilm, 0.0, 1.0}};
+  };
+  const auto extend = [&](SectionIntegrand &in)
+  {
+    in.feet = [&](std::size_t, std::size_t, const StoredBuild &b)
+    {
+      asked += 1.0;
+      return segments(b);
+    };
+    in.foot = [&](std::size_t app, std::size_t j, std::size_t field,
+                  std::vector<std::vector<PieceValues>> &&pieces)
+    { got.push_back({app, j, field, std::move(pieces)}); };
+  };
+  const auto same = [](const std::vector<double> &a, const std::vector<double> &b)
+  {
+    return a.size() == b.size() &&
+           std::equal(a.begin(), a.end(), b.begin(), [](double x, double y)
+                      { return x == y || (std::isnan(x) && std::isnan(y)); });
+  };
+  const auto plain = Run(mesh, stretches, held, f, p, true);
+  const auto with = Run(mesh, stretches, held, f, p, true, 0.0, extend);
+  REQUIRE(plain.apps.size() == with.apps.size());
+  double stations = 0.0, tiled = 0.0, worst = 0.0;
+  for (std::size_t ai = 0; ai < with.apps.size(); ai++)
+  {
+    const auto &a = plain.apps[ai], &b = with.apps[ai];
+    REQUIRE(a.stations.size() == b.stations.size());
+    REQUIRE(a.groups.size() == b.groups.size());
+    for (std::size_t fi = 0; fi < a.groups.size(); fi++)
+    {
+      CHECK(same(a.groups[fi].potential, b.groups[fi].potential));
+      CHECK(a.groups[fi].conductors == b.groups[fi].conductors);
+    }
+    for (std::size_t j = 0; j < a.stations.size(); j++, stations += 1.0)
+    {
+      for (std::size_t fi = 0; fi < a.stations[j].fields.size(); fi++)
+      {
+        CHECK(same(a.stations[j].fields[fi].load, b.stations[j].fields[fi].load));
+        CHECK(
+            same(a.stations[j].fields[fi].amplitudes, b.stations[j].fields[fi].amplitudes));
+      }
+    }
+  }
+  CHECK(asked == stations);
+  CHECK(static_cast<double>(got.size()) == 2.0 * stations);
+  const auto rule = GaussLegendre(p + 2);
+  for (const auto &g : got)
+  {
+    const auto &s = with.stretches[with.apps[g.app].stretch];
+    const auto frame = FrameOfStation(with.stations[with.apps[g.app].stretch].stations[g.j],
+                                      s.metal_side, SectionStationSz(s.substrate_side));
+    const auto seg = segments(held.builds.at("sec"));
+    REQUIRE(g.pieces.size() == seg.size());
+    for (std::size_t e = 0; e < seg.size(); e++)
+    {
+      const auto &pv = g.pieces[e];
+      REQUIRE(!pv.empty());
+      bool tile = pv.front().t0 == 0.0 && pv.back().t1 == 1.0;
+      double integral = 0.0;
+      for (std::size_t i = 0; i < pv.size(); i++)
+      {
+        tile = tile && (i == 0 || pv[i].t0 == pv[i - 1].t1);
+        const double h = pv[i].t1 - pv[i].t0;
+        for (std::size_t q = 0; q < rule.x.size(); q++)
+        {
+          const double u = pv[i].t0 + 0.5 * (rule.x[q] + 1.0) * h;
+          integral +=
+              0.5 * rule.w[q] * h * InterpolatePiece(pv[i].values, pv[i].t0, pv[i].t1, u);
+        }
+      }
+      CHECK(tile);
+      tiled += tile ? 1.0 : 0.0;
+      auto p0 = PlacedKnot(frame, &seg[e][0], 1.0), p1 = PlacedKnot(frame, &seg[e][2], 1.0);
+      const mfem::Vector x0(p0.data(), 3), x1(p1.data(), 3);
+      const double want = (g.field % 2 == 0) ? V(x0) - V(x1) : 0.0;
+      worst = std::max(worst, std::abs(integral - want));
+    }
+  }
+  Mpi::GlobalSum(1, &tiled, MPI_COMM_WORLD);
+  Mpi::GlobalMax(1, &worst, MPI_COMM_WORLD);
+  CHECK(tiled > 0.0);
+  CHECK(worst <= 1.0e-12);
+  Report("MXS-8 worst foot integral", worst);
 }

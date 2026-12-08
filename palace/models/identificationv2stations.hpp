@@ -290,7 +290,12 @@ double SectionContactDeparture(std::span<const ContactRun> runs,
 // pieces sorted by (t0, t1): their values made the potentials at their parameters, and
 // `groups` the station's group potentials (conductors: the run is CONDUCTORS at that
 // field). With `station` the probes are not walked and the application's groups hold zeros
-// (the reading: the caller's).
+// (the reading: the caller's). `feet` (ruling WM-R28; optional), on the owner: per
+// application and station, extra segments in the stored section's coordinates (x0, y0 ->
+// x1, y1; the side n_x, n_y that holds a segment lying in a face's plane), placed by the
+// station's frame and walked with its wall by the same walk, never loaded; before `station`
+// at each field, `foot` receives each extra segment's pieces (in the order given, sorted by
+// (t0, t1)). Without `feet` the walk is bit-equal.
 struct SectionIntegrand
 {
   std::function<void(const mfem::ParGridFunction *field, int cell,
@@ -303,6 +308,12 @@ struct SectionIntegrand
                      std::span<const double> lengths,
                      std::vector<std::vector<PieceValues>> &wall, GroupPotentials &groups)>
       station;
+  std::function<std::vector<std::array<double, 6>>(std::size_t app, std::size_t j,
+                                                   const StoredBuild &build)>
+      feet;
+  std::function<void(std::size_t app, std::size_t j, std::size_t field,
+                     std::vector<std::vector<PieceValues>> &&pieces)>
+      foot;
 };
 
 // THE SECTIONS AT THEIR STATIONS OF THIS RANK'S BLOCK (design note 7.3, 7.4, 19.6): per
