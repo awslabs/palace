@@ -1005,6 +1005,17 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     (every station of its run left out: raw as a whole by its run's word) holds no piece
     and is not counted under D-NOT-EVALUATED; the twins' all-clipped runs had made the
     rows read ECONS-PARTIAL with nothing missing. Switch-off outputs unchanged.
+  - IDENTIFICATION v2, A STORED SECTION SERVED MIRRORED ACROSS ITS SHEET (lane idv2-wire,
+    ruling WR-R22): a section is stored canonical (its own substrate at y < 0, the facing
+    sheet at y = +g); its frame's up at a member station is now the normal of the member's
+    own sheet away from the member's own substrate (`SectionStationSz`, one definition for
+    the station walk, the group points and the hand-over's section s_z), never decided by
+    the entry's side. Before, an entry built on a sheet with its substrate above (side +1)
+    was placed with its substrate in the device's gap: in main's station walk since the P7
+    package, where only the dumps ran (no product value was wrong); no case saw it because
+    every case's expected frame was written by the same rule. A served section station
+    whose frame would place its substrate off the member's side stops the serving
+    (SECTION-FRAME). Switch-off outputs unchanged.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the

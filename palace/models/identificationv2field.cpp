@@ -2479,6 +2479,15 @@ std::array<double, 3> PlacedNormal(const PlacedFrame &f, const double *n)
   return {n[0] * M[0] + n[1] * M[2], n[0] * M[1] + n[1] * M[3], f.s_z * n[2]};
 }
 
+int SectionStationSz(int member_substrate_side)
+{
+  if (member_substrate_side != 1 && member_substrate_side != -1)
+  {
+    throw std::invalid_argument("SectionStationSz: a substrate side of +1 or -1");
+  }
+  return -member_substrate_side;
+}
+
 void ServeCandidates(std::vector<Placement> &block, HeldEntries &held,
                      const fs::path &store, const StoreIndex &index,
                      const StoreReadOptions &options)
