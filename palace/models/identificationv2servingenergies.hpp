@@ -114,6 +114,9 @@ struct PlacementServing
   std::vector<std::vector<std::int64_t>> span_unit;
   std::string cell_word;
   bool sliver = false;  // a contact piece of its wall not readable (CONTACT-SLIVER, WR-R32)
+  // Its taken build's SHEET contacts the lookup's group map did not read (WR-R50): not
+  // read.
+  std::size_t unread_contacts = 0;
 };
 
 // THE TAKING OF ONE OWNER'S MODEL (contract 3.1; ruling P6-R24), not collective: its
@@ -282,6 +285,9 @@ struct ServedRun
 struct ContactCounts
 {
   double sections = 0.0, sections_sliver = 0.0, placements = 0.0, placements_sliver = 0.0;
+  // The 3D placements' SHEET contacts not read (the lookup's map did not read them: WR-R50)
+  // and the placements holding any: the same at every part.
+  double unread_rows = 0.0, unread_placements = 0.0;
   double largest_passing = std::numeric_limits<double>::quiet_NaN(),
          smallest_refused = std::numeric_limits<double>::quiet_NaN();
 };

@@ -490,6 +490,7 @@ void PutAnswer(Writer &w, const LookupAnswer &a)
     w.Put<std::int32_t>(f.s_z);
     w.Put(c.group_off), w.Put(c.group_conductors), w.Put(c.box_entry);
     w.Put<std::uint8_t>((c.reading_no_box ? 1 : 0) | (c.reading_differs ? 2 : 0));
+    w.Put(c.unread_contacts);  // WR-R50
   }
 }
 
@@ -522,6 +523,7 @@ LookupAnswer GetAnswer(Reader &r)
     c.box_entry = r.Values<std::int64_t>();
     const auto flags = r.Get<std::uint8_t>();
     c.reading_no_box = (flags & 1) != 0, c.reading_differs = (flags & 2) != 0;
+    c.unread_contacts = r.Values<std::int32_t>();  // WR-R50
   }
   return a;
 }
@@ -1082,14 +1084,16 @@ std::string Npy(const char *descr, std::vector<std::size_t> shape, const std::ve
 
 // The candidates of a list of answers as CSR: offsets, then (entry, i_r, i_m, s_z) rows,
 // each candidate's placement (M_p row-major, O_p, z_m, z0; um) and group map (its
-// offsets and conductors, CSR per candidate), and each answer's sub-causes (NOT-BUILT's
-// cause, STAMP's check: the cause and fallback cause's bytes, CSR).
+// offsets and conductors, CSR per candidate), its unread contact rows (stored vertex ids,
+// CSR per candidate: WR-R50), and each answer's sub-causes (NOT-BUILT's cause, STAMP's
+// check: the cause and fallback cause's bytes, CSR).
 void Candidates(std::map<std::string, std::string> &files, const std::string &prefix,
                 const std::vector<const LookupAnswer *> &answers)
 {
   std::vector<std::uint8_t> reason, fallback, cause;
-  std::vector<std::int64_t> off = {0}, cause_off = {0}, goff_off = {0}, goff, gc_off = {0};
-  std::vector<std::int32_t> rows, gc;
+  std::vector<std::int64_t> off = {0}, cause_off = {0}, goff_off = {0}, goff, gc_off = {0},
+                            uc_off = {0};
+  std::vector<std::int32_t> rows, gc, uc;
   std::vector<double> placed;
   for (const auto *a : answers)
   {
@@ -1111,6 +1115,8 @@ void Candidates(std::map<std::string, std::string> &files, const std::string &pr
       goff_off.push_back(static_cast<std::int64_t>(goff.size()));
       gc.insert(gc.end(), c.group_conductors.begin(), c.group_conductors.end());
       gc_off.push_back(static_cast<std::int64_t>(gc.size()));
+      uc.insert(uc.end(), c.unread_contacts.begin(), c.unread_contacts.end());
+      uc_off.push_back(static_cast<std::int64_t>(uc.size()));
     }
     off.push_back(static_cast<std::int64_t>(a->candidates.size()) + off.back());
   }
@@ -1123,6 +1129,8 @@ void Candidates(std::map<std::string, std::string> &files, const std::string &pr
   files[prefix + "_group_off.npy"] = Npy("<i8", {goff.size()}, goff);
   files[prefix + "_group_conductors_off.npy"] = Npy("<i8", {gc_off.size()}, gc_off);
   files[prefix + "_group_conductors.npy"] = Npy("<i4", {gc.size()}, gc);
+  files[prefix + "_unread_contacts_off.npy"] = Npy("<i8", {uc_off.size()}, uc_off);
+  files[prefix + "_unread_contacts.npy"] = Npy("<i4", {uc.size()}, uc);
   files[prefix + "_cause_off.npy"] = Npy("<i8", {cause_off.size()}, cause_off);
   files[prefix + "_cause.npy"] = Npy("|u1", {cause.size()}, cause);
 }

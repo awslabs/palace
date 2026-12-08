@@ -5,6 +5,7 @@
 // (design note 7.9, 8.1, 8.4, 12.6, 13.3; rulings P6-R17, R29, R55). Hand-made problems
 // and chains only (no chip data).
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -630,6 +631,54 @@ TEST_CASE("IdentificationV2 handover: on a store of the tool of record, BUILT an
   CHECK(h.owners[1].candidates[0].group_off == std::vector<std::int64_t>{0, 1, 2});
   CHECK(h.owners[1].candidates[0].group_conductors == std::vector<std::int32_t>{4, 5});
   CHECK(h.owners[0].candidates[0].reading_no_box);  // no K-record box read from a store yet
+  // THE ROWS THE MAP DID NOT READ (ruling WR-R50): none here (every row on the own sheet's
+  // metal, 5 um from an edge); then with one row of each candidate put within delta of an
+  // edge (a group of two rows or more: its map unchanged), each candidate's unread_contacts
+  // are exactly that row's vertex, the answers unchanged, and the hand-over's bytes carry
+  // them whole.
+  std::vector<std::array<double, 2>> near;
+  std::vector<std::int32_t> expect;
+  for (std::size_t o = 0; o < 2; o++)
+  {
+    const auto &c = h.owners[o].candidates[0];
+    CHECK(c.unread_contacts.empty());
+    const auto rows = ReadCandidateContacts(store, library.entries[c.entry]).rows;
+    for (const auto &row : rows)
+    {
+      const auto n = std::count_if(rows.begin(), rows.end(), [&](const SheetContactRow &q)
+                                   { return q.group == row.group; });
+      if (n >= 2 && std::abs(row.x[2] - c.placed.z0) <= 1.0e-6)
+      {
+        const auto x = PlacedPoint(c.placed, row.x.data());
+        near.push_back({x[0], x[1]}), expect.push_back(row.vertex);
+        break;
+      }
+    }
+  }
+  REQUIRE(near.size() == 2);
+  const PlaneMetalFunction edge =
+      [&](std::int64_t owner, int plane, const std::array<double, 2> &x)
+  {
+    auto hit = metal(owner, plane, x);
+    for (const auto &p : near)
+    {
+      hit.edge_distance = (std::abs(x[0] - p[0]) + std::abs(x[1] - p[1]) < 1.0e-9)
+                              ? 0.0
+                              : hit.edge_distance;
+    }
+    return hit;
+  };
+  const auto h2 =
+      LookupRun(lookup, StoreRunKind::kElectrostatic, owners, spans, edge, stations, {});
+  for (std::size_t o = 0; o < 2; o++)
+  {
+    REQUIRE(h2.owners[o].candidates.size() == 1);
+    const auto &c = h2.owners[o].candidates[0];
+    CHECK(c.unread_contacts == std::vector<std::int32_t>{expect[o]});
+    CHECK(c.group_conductors == h.owners[o].candidates[0].group_conductors);
+    CHECK(UnpackHandOver(PackHandOver(h2)).owners[o].candidates[0].unread_contacts ==
+          c.unread_contacts);
+  }
   REQUIRE(h.runs.size() == 1);
   CHECK(LookupReasonCode(h.runs[0].answer.reason) == "WALL");
   CHECK_THAT(h.summary, ContainsSubstring("3D owners 2 (served 2, tier 3 0, RAW 0); "

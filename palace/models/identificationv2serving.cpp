@@ -229,6 +229,7 @@ Placement MemberPlacement(const LookupOwner3D &owner, const LookupCandidate &c,
   p.z = owner.z, p.substrate_side = owner.substrate_side;
   p.build = build, p.reading = {c.reading.i_r, c.reading.i_m};
   p.candidates.push_back({build, p.reading});
+  p.unread_contacts.assign(c.unread_contacts.begin(), c.unread_contacts.end());  // WR-R50
   return p;
 }
 

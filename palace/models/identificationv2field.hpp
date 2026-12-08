@@ -302,6 +302,9 @@ struct Placement
   std::array<std::int64_t, 2> reading = {0, 0};
   std::string fallback;
   std::vector<std::string> passed_over;  // per candidate passed over, in rank: its word
+  // The SHEET contacts of `build` the lookup's group map did not read (stored vertex ids,
+  // ascending; ruling WR-R50): never read by the serving.
+  std::vector<int> unread_contacts;
 };
 
 // The developer list {"Placements": [{"Owner", "Candidates": [{"Build", "Reading": [i_r,

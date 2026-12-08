@@ -29,6 +29,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include "models/identificationv2contactruns.hpp"
 #include "models/identificationv2field.hpp"
 #include "utils/communication.hpp"
 #include "utils/npyarray.hpp"
@@ -649,6 +650,57 @@ TEST_CASE("IdentificationV2 mesh side: the group potentials by position",
   CHECK(ReadGroupPotentials(b, two, 1).conductors);  // unmasked: the planted two conductors
   CHECK_THROWS_AS(ReadGroupPotentials(b, two, 1, std::vector<std::uint8_t>(7, 0)),
                   std::invalid_argument);
+}
+
+TEST_CASE("IdentificationV2 mesh side: the points read on the metal are the map's (WR-R50)",
+          "[identificationv2][Serial]")
+{
+  // Group 0's SHEET contact 1 lies off the device's metal (the lookup's map did not read
+  // it: unread {1}); 0 and 2 read the conductor's 0.25 exactly. As the field near the edge
+  // is resolved the off-metal read departs further (0.005, 0.03, 0.3): unmasked the spread
+  // turns the group CONDUCTORS above 2 % (at 0.03 and 0.3); masked by the map's rows
+  // (ContactReadMask) it reads 0.25 with spread 0 at every resolution, never CONDUCTORS.
+  // Two device conductors under group 0 on read points (0 at 0, 1 at 2) stay refused. A
+  // group whose every contact is unread reads none: NaN, CONDUCTORS (the lookup refuses
+  // such a candidate GROUP-UNMAPPED first). RunsReadAt takes unread knots out of a run's
+  // reading; a run left with none is not read by ContactRunDeparture.
+  const auto b = TwoPlaneBuild();
+  const double far = 1.0e6;
+  const std::vector<int> unread = {1};
+  const auto mask = ContactReadMask(std::vector<ContactRun>{}, 8, unread);
+  CHECK(mask == std::vector<std::uint8_t>{0, 1, 0, 0, 0, 0, 0, 0});
+  for (const double d : {0.005, 0.03, 0.3})
+  {
+    CAPTURE(d);
+    const std::vector<double> v = {0.25, 0.25 - d, 0.25, far, 1, 1, 1, far};
+    CHECK(ReadGroupPotentials(b, v, 1).conductors == (d > 0.02));
+    const auto read = ReadGroupPotentials(b, v, 1, mask);
+    CHECK(read.potential == std::vector<double>{0.25, 1.0});
+    CHECK(read.spread == std::vector<double>{0.0, 0.0});
+    CHECK(!read.conductors);
+  }
+  CHECK(ReadGroupPotentials(b, std::vector<double>{0, 0.5, 1, far, 1, 1, 1, far}, 1, mask)
+            .conductors);
+  const auto all = ContactReadMask(std::vector<ContactRun>{}, 8, std::vector<int>{0, 1, 2});
+  const auto none = ReadGroupPotentials(
+      b, std::vector<double>{0.25, 0.25, 0.25, far, 1, 1, 1, far}, 1, all);
+  CHECK((none.conductors && std::isnan(none.potential[0]) && none.potential[1] == 1.0));
+  // With a sliver run: the union of both masks; an unread id beyond the wall: out_of_range.
+  const std::vector<ContactRun> runs = {{0, {0, 1, 2}, 1.0, true, {0, 1, 2}},
+                                        {1, {4}, 0.0, false, {4}}};
+  CHECK(ContactReadMask(runs, 8, unread) ==
+        std::vector<std::uint8_t>{0, 1, 0, 0, 1, 0, 0, 0});
+  CHECK_THROWS_AS(ContactReadMask(runs, 8, std::vector<int>{8}), std::out_of_range);
+  const auto read_at = RunsReadAt(runs, unread);
+  CHECK(read_at[0].reading == std::vector<int>{0, 2});
+  CHECK(read_at[0].knots == runs[0].knots);
+  CHECK(read_at[1].reading == runs[1].reading);
+  const std::vector<std::vector<double>> phi = {{0, 9, 0, 0, 0, 0, 0, 0}}, V = {{0.0, 0.0}};
+  CHECK(ContactRunDeparture(runs, phi, V, 1.0) == 3.0);  // the off-metal knot read: departs
+  CHECK(ContactRunDeparture(read_at, phi, V, 1.0) == 0.0);
+  const auto gone = RunsReadAt(runs, std::vector<int>{0, 1, 2});
+  CHECK(gone[0].reading.empty());
+  CHECK(ContactRunDeparture(gone, phi, V, 1.0) == 0.0);
 }
 
 TEST_CASE("IdentificationV2 mesh side: a group on the facing film reads the film (P7-R35)",

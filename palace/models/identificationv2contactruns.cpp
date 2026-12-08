@@ -287,4 +287,27 @@ std::vector<std::uint8_t> SliverMask(std::span<const ContactRun> runs, std::size
   return mask;
 }
 
+std::vector<std::uint8_t> ContactReadMask(std::span<const ContactRun> runs, std::size_t n,
+                                          std::span<const int> unread)
+{
+  std::vector<std::uint8_t> mask = SliverMask(runs, n);
+  for (const int v : unread)
+  {
+    mask.at(static_cast<std::size_t>(v)) = 1;
+  }
+  return mask;
+}
+
+std::vector<ContactRun> RunsReadAt(std::span<const ContactRun> runs,
+                                   std::span<const int> unread)
+{
+  std::vector<ContactRun> out(runs.begin(), runs.end());
+  for (auto &run : out)
+  {
+    std::erase_if(run.reading, [&](int k)
+                  { return std::binary_search(unread.begin(), unread.end(), k); });
+  }
+  return out;
+}
+
 }  // namespace palace::identv2
