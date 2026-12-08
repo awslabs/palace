@@ -639,6 +639,16 @@ TEST_CASE("IdentificationV2 mesh side: the group potentials by position",
   far_only.sheet = {2, 2, 2, 2, 1, 1, 1, 0};
   read = ReadGroupPotentials(far_only, std::vector<double>{0, 0, 0, 0, 1, 1, 1, 0}, 1);
   CHECK((read.conductors && std::isnan(read.potential[0])));
+  // THE SLIVER MASK (rulings WR-R27, WR-R32): a masked SHEET contact is not read (out of
+  // the mean and the spread); a mask of another size is refused.
+  const std::vector<double> two = {0, 1, 0, far, 1, 1, 1, far};
+  const std::vector<std::uint8_t> mask = {0, 1, 0, 0, 0, 0, 0, 0};
+  read = ReadGroupPotentials(b, two, 1, mask);
+  CHECK((read.potential == std::vector<double>{0.0, 1.0} && !read.conductors));
+  CHECK(read.spread == std::vector<double>{0.0, 0.0});
+  CHECK(ReadGroupPotentials(b, two, 1).conductors);  // unmasked: the planted two conductors
+  CHECK_THROWS_AS(ReadGroupPotentials(b, two, 1, std::vector<std::uint8_t>(7, 0)),
+                  std::invalid_argument);
 }
 
 TEST_CASE("IdentificationV2 mesh side: a group on the facing film reads the film (P7-R35)",

@@ -4,18 +4,22 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <map>
 #include <numbers>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <tuple>
+#include <type_traits>
 #include <vector>
 #include <fmt/format.h>
 #include <mfem.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
 #include "models/identificationv2cellread.hpp"
+#include "models/identificationv2contactruns.hpp"
 #include "models/identificationv2servingcells.hpp"
 #include "models/identificationv2servingdevice.hpp"
 #include "models/identificationv2servingsolve.hpp"
@@ -1261,6 +1265,82 @@ TEST_CASE("IdentificationV2 serving THE DEVICE CELLS' ENERGIES: the hand route's
   CHECK_THROWS_AS(DeviceCellEnergies(fespace, cutcell::PotentialDensity(phi), eps2, whole,
                                      3.0, 1, recs),
                   std::runtime_error);
+  // THE PARTS ON ONE GEOMETRY (rulings WR-R33 (2), WR-R34): part 0's cells and their copy
+  // with every slot moved up by 100 (an order-kept relabelling) are one geometry; slots
+  // negated (the order reversed) or an end point moved by one ulp are not. The rules of
+  // part 0's cells formed once and applied to part 0 (phi) and to part 1 (psi, its own
+  // records on part 0's cells) set every record BIT FOR BIT as one call a part; a part's
+  // records not one a slot refused on every rank.
+  const DeviceCells c0 = DeviceCellsAt(pieces, classify, table, flags, 0);
+  DeviceCells up = c0, negated = c0, moved = c0, c1 = c0;
+  std::set<int> values;
+  for (std::size_t k = 0; k < c0.segments.size(); k++)
+  {
+    values.insert(c0.segments[k].slot);
+    up.segments[k].slot += 100, negated.segments[k].slot *= -1;
+  }
+  for (std::size_t i = 0; i < c0.slots.size(); i++)
+  {
+    up.slots[i] += 100, negated.slots[i] *= -1;
+  }
+  moved.segments[0].first[1] = std::nextafter(moved.segments[0].first[1], 10.0);
+  REQUIRE(values.size() > 1);
+  REQUIRE(!c0.slots.empty());
+  CHECK(SameCellGeometry(c0, up));
+  CHECK(SameCellGeometry(c0, c0));
+  CHECK(!SameCellGeometry(c0, negated));
+  CHECK(!SameCellGeometry(c0, moved));
+  std::vector<std::int64_t> part1;
+  for (std::size_t k = 0; k < all.size(); k++)
+  {
+    if (all[k].record.field.field == 1)
+    {
+      part1.push_back(static_cast<std::int64_t>(k));
+    }
+  }
+  REQUIRE(!part1.empty());
+  c1.record.clear();
+  for (std::size_t i = 0; i < c0.slots.size(); i++)
+  {
+    c1.record.push_back(part1[i % part1.size()]);
+  }
+  mfem::ParGridFunction psi(&fespace);
+  mfem::FunctionCoefficient tilt([](const mfem::Vector &p) { return p(1) - p(0) * p(2); });
+  psi.ProjectCoefficient(tilt);
+  const auto q0 = cutcell::PotentialDensity(phi), q1 = cutcell::PotentialDensity(psi);
+  std::vector<ServedRecord> apart = mine, together = mine;
+  DeviceCellEnergies(fespace, q0, eps2, c0, 3.0, 0, apart);
+  DeviceCellEnergies(fespace, q1, eps2, c1, 3.0, 1, apart);
+  const auto rules = DeviceCellRules(fespace, c0, 0);
+  DeviceCellEnergies(rules, fespace, q0, eps2, c0.record, 3.0, 0, together);
+  DeviceCellEnergies(rules, fespace, q1, eps2, c1.record, 3.0, 1, together);
+  // The rules of the relabelled copy serve part 0 as its own (the i-th slot to the i-th).
+  std::vector<ServedRecord> relabelled = mine;
+  DeviceCellEnergies(DeviceCellRules(fespace, up, 0), fespace, q0, eps2, c0.record, 3.0, 0,
+                     relabelled);
+  for (const std::int64_t k : c0.record)
+  {
+    const auto j = static_cast<std::size_t>(k);
+    CHECK((!root || relabelled[j].record.cell_device == apart[j].record.cell_device));
+    CHECK((!root || relabelled[j].record.cell_bar == apart[j].record.cell_bar));
+  }
+  REQUIRE(apart.size() == together.size());
+  std::size_t evaluated = 0;
+  for (std::size_t k = 0; k < apart.size(); k++)
+  {
+    INFO("record " << k);
+    CHECK(apart[k].record.cell_device == together[k].record.cell_device);
+    CHECK(apart[k].record.cell_bar == together[k].record.cell_bar);
+    CHECK(apart[k].record.cell_device_d == together[k].record.cell_device_d);
+    CHECK(apart[k].cell_device_evaluated == together[k].cell_device_evaluated);
+    evaluated += apart[k].cell_device_evaluated ? 1 : 0;
+  }
+  std::set<std::int64_t> touched(c0.record.begin(), c0.record.end());
+  touched.insert(c1.record.begin(), c1.record.end());
+  CHECK(evaluated == (root ? touched.size() : 0));
+  CHECK_THROWS_AS(DeviceCellEnergies(rules, fespace, q0, eps2, std::vector<std::int64_t>{},
+                                     3.0, 0, recs),
+                  std::runtime_error);
 }
 
 TEST_CASE("IdentificationV2 serving MA'S NUMBERS: the bar at 2 percent and r_bar, the "
@@ -1386,4 +1466,40 @@ TEST_CASE("IdentificationV2 serving A SERVED RECORD WITHOUT A TARGET REGION: can
   CHECK(rows.rows[0].corrected == 10.0 - 0.5 + 2.0 + 4.0);
   CHECK(rows.rows[1].corrected == 20.0 - 1.5 + 3.0);
   CHECK(rows.residual[0] <= rows.bar[0]);
+}
+
+TEST_CASE(
+    "IdentificationV2 serving THE CONTACT COUNTS: the section runs refused beyond the "
+    "bar, the slivers not refused, the largest passing and the smallest refused "
+    "(WR-R27, WR-R32)",
+    "[identificationv2][Serial]")
+{
+  const double nan = std::numeric_limits<double>::quiet_NaN(),
+               inf = std::numeric_limits<double>::infinity();
+  // Per run (part 0, part 1) its largest departure; a sliver flag.
+  const std::vector<std::tuple<double, double, bool>> planted = {
+      {0.005, nan, false},          // passing at 0; not read at 1
+      {kContactRunBar, 0.3, true},  // the bar itself passes (beyond it refuses); a sliver
+      {0.021, 0.019, true},         // refused at 0 (its sliver not counted there)
+      {inf, nan, false}};           // runs not formed: refused, no finite departure
+  std::vector<ServedRun> runs;
+  for (const auto &[d0, d1, sliver] : planted)
+  {
+    ServedRun &r = runs.emplace_back();
+    r.contact = {d0, d1}, r.sliver = sliver;
+  }
+  runs.emplace_back();  // a run of no section part (no departure at all)
+  ContactCounts c0, c1;
+  c0.placements = 2.0;  // the 3D share is kept as given
+  AddSectionContactCounts(runs, 0, c0);
+  AddSectionContactCounts(runs, 1, c1);
+  static_assert(std::is_same_v<decltype(c0.sections), double>);
+  CHECK((c0.sections == 2.0 && c0.sections_sliver == 1.0 && c0.placements == 2.0));
+  CHECK((c0.largest_passing == kContactRunBar && c0.smallest_refused == 0.021));
+  CHECK((c1.sections == 1.0 && c1.sections_sliver == 1.0));
+  CHECK((c1.largest_passing == 0.019 && c1.smallest_refused == 0.3));
+  ContactCounts none;
+  AddSectionContactCounts(std::vector<ServedRun>(2), 0, none);
+  CHECK((none.sections == 0.0 && std::isnan(none.largest_passing) &&
+         std::isnan(none.smallest_refused)));
 }

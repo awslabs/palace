@@ -426,7 +426,9 @@ EvaluatePlacedVertices(const LocatedWalls &walls,
 // The entry is CONDUCTORS at this field (served by the fallback, never raw) when a spread
 // exceeds kGroupSpreadBar of the excitation's largest potential floored at
 // kGroupSpreadFloor (ruling P7-R7), or a group has no SHEET contact or a value that is not
-// finite (held by none).
+// finite (held by none). `masked` (empty, or one flag a vertex): a vertex flagged 1 is not
+// read (a CONTACT-SLIVER piece's, SliverMask: rulings WR-R27, WR-R32); another size is a
+// contract violation (std::invalid_argument).
 inline constexpr double kGroupSpreadBar = 0.02;
 inline constexpr double kGroupSpreadFloor = 1.0e-3;
 struct GroupPotentials
@@ -436,7 +438,8 @@ struct GroupPotentials
 };
 GroupPotentials ReadGroupPotentials(const StoredBuild &build,
                                     std::span<const double> vertex_values,
-                                    double excitation_potential);
+                                    double excitation_potential,
+                                    std::span<const std::uint8_t> masked = {});
 
 // The owners' dump records of every rank on the root, ordered by (owner, field); empty on
 // the other ranks. Collective.

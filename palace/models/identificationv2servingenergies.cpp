@@ -4,12 +4,16 @@
 #include "models/identificationv2servingenergies.hpp"
 
 #include <algorithm>
+#include <cmath>
+#include <limits>
+#include <map>
 #include <stdexcept>
 #include <string>
 #include <vector>
 #include <fmt/format.h>
 #include <mfem.hpp>
 #include "models/identificationv2application.hpp"
+#include "models/identificationv2contactruns.hpp"
 #include "utils/communication.hpp"
 
 namespace palace::identv2
@@ -85,6 +89,7 @@ void ServeChunk(mfem::ParMesh &mesh, const std::vector<ServedPlacement> &block,
   const auto values = EvaluatePlacedVertices(located, fields, comm);
   const double um2_per_unit2 = 1.0 / (settings.length_scale * settings.length_scale);
   std::string error;
+  std::map<std::string, std::vector<ContactRun>> pieces_of;  // per build (WR-R32)
   try
   {
     for (std::size_t p = 0; p < chunk.size(); p++)
@@ -105,14 +110,49 @@ void ServeChunk(mfem::ParMesh &mesh, const std::vector<ServedPlacement> &block,
       s.cell_word = CellStateWord(build.cell);
       const bool cell_read = build.cell.state == CellState::kRead;
       const std::size_t v0 = located.offsets.at(p), nv = located.offsets.at(p + 1) - v0;
+      // THE WALL'S CONTACT PIECES (WR-R32; the Maxwell route's unit), once a build: a
+      // sliver piece is masked out of the pooled mean (counted), the readable ones checked.
+      auto it = pieces_of.find(chunk[p].build);
+      if (it == pieces_of.end())
+      {
+        it = pieces_of
+                 .emplace(chunk[p].build,
+                          WallContactRuns(build.stored.X, build.stored.cells,
+                                          build.stored.group, build.sheet, settings.t_um))
+                 .first;
+      }
+      const std::vector<ContactRun> &pieces = it->second;
+      const auto mask = SliverMask(pieces, build.stored.group.size());
+      s.sliver = std::any_of(pieces.begin(), pieces.end(),
+                             [](const ContactRun &r) { return !r.readable; });
       for (std::size_t f = 0; f < fields.size(); f++)
       {
         PlacementField &pf = s.fields.emplace_back();
         pf.groups = ReadGroupPotentials(
-            build, std::span<const double>(values.at(f)).subspan(v0, nv), excitation[f]);
+            build, std::span<const double>(values.at(f)).subspan(v0, nv), excitation[f],
+            mask);
         if (pf.groups.conductors)
         {
           continue;  // CONDUCTORS at this part: the fallback's
+        }
+        // THE CONTACT CHECK (WR-R32): each readable piece's mean against its group's pooled
+        // mean V_k over the wall's largest |phi - V_0|; beyond the bar CONDUCTORS.
+        const auto at = std::span<const double>(values.at(f)).subspan(v0, nv);
+        const std::vector<double> phi(at.begin(), at.end());
+        const double v_ref = pf.groups.potential.empty()
+                                 ? std::numeric_limits<double>::quiet_NaN()
+                                 : pf.groups.potential[0];
+        double scale = 0.0;  // NaN values (and no group) leave it: then 0, not read
+        for (const double x : phi)
+        {
+          scale = std::max(scale, std::abs(x - v_ref));
+        }
+        pf.contact = ContactRunDeparture(pieces, std::span(&phi, 1),
+                                         std::span(&pf.groups.potential, 1), scale);
+        if (pf.contact > kContactRunBar)
+        {
+          pf.groups.conductors = true;
+          continue;
         }
         // THE LOAD IN THE STORED WALL'S MEASURE: the walk integrates over the placed
         // triangles, in the mesh's unit; the stored gauge and basis are in um^2 (Z^T M Z =

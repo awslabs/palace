@@ -4,6 +4,7 @@
 #include "models/identificationv2servingcells.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <limits>
 #include <stdexcept>
@@ -47,6 +48,7 @@ SurfaceCells CutSurfaceCells(MPI_Comm comm, const mfem::ParMesh &mesh,
                              double nm_per_unit,
                              const owners::OwnerCellsRootInput *root_input)
 {
+  const auto started = std::chrono::steady_clock::now();  // its stage line (WR-R25 (A))
   SurfaceCells out;
   out.entries = std::move(entries);
   std::string local_error;
@@ -93,6 +95,7 @@ SurfaceCells CutSurfaceCells(MPI_Comm comm, const mfem::ParMesh &mesh,
     throw std::runtime_error("IDENTIFICATION v2 STOP " + out.result.stop.stop + ": " +
                              out.result.stop.message);
   }
+  PrintServingStage(comm, "the surface cells cut", started);
   return out;
 }
 
@@ -569,6 +572,7 @@ std::vector<owners::CellLedger> ServingCellLedgers(MPI_Comm comm, const SurfaceC
                                                    const SurfaceDensity &density,
                                                    const DensityPart &density_part)
 {
+  const auto started = std::chrono::steady_clock::now();  // its stage line (WR-R25 (A))
   const owners::OwnerCellsResult &res = cells.result;
   const auto n = static_cast<std::int32_t>(cells.entries.size());
   struct Keyed
@@ -671,6 +675,7 @@ std::vector<owners::CellLedger> ServingCellLedgers(MPI_Comm comm, const SurfaceC
     StopOnAnyRank(comm, local_error);
     out.push_back(owners::ReduceLedger(comm, local));
   }
+  PrintServingStage(comm, "the cells' ledgers", started);
   return out;
 }
 

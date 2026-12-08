@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <optional>
 #include <span>
 #include <string>
@@ -81,6 +82,9 @@ struct PlacementField
   std::vector<TypeEnergy> energies;
   std::vector<std::vector<TypeEnergy>> slot_energies;
   double cell = 0.0;
+  // THE CONTACT CHECK (WR-R32): the readable pieces' largest departure (NaN: not read);
+  // beyond kContactRunBar the placement is CONDUCTORS at this part.
+  double contact = std::numeric_limits<double>::quiet_NaN();
 };
 
 // THE CELL FORM'S ENERGY OF A MEMBER (W5; page F8; EC (e1)): SUM over `owned_slots` of
@@ -109,6 +113,7 @@ struct PlacementServing
   std::vector<std::vector<std::array<double, 2>>> cover, spans;
   std::vector<std::vector<std::int64_t>> span_unit;
   std::string cell_word;
+  bool sliver = false;  // a contact piece of its wall not readable (CONTACT-SLIVER, WR-R32)
 };
 
 // THE TAKING OF ONE OWNER'S MODEL (contract 3.1; ruling P6-R24), not collective: its
@@ -158,15 +163,17 @@ ServeStoredModels(mfem::ParMesh &mesh, std::vector<ServedPlacement> &block,
                   const ChunkConsumer &consumer = {});
 
 // THE GROUP POINTS OF A SECTION RUN, in the section frame (ruling WR-R5; the contract's
-// erratum E1): per stored group k (of `groups`) its widest interval of `p` (ties: the own
-// sheet before the facing, then the smallest x0), its point at y 0 on the own sheet or y
+// erratum E1): per wall group k its widest interval of `p` among the SMP groups
+// `smp_groups[k]` (the entry's rep_conductors, ruling WR-R30; ties: the own sheet before
+// the facing, then the smallest x0), its point at y 0 on the own sheet or y
 // g on the facing one: an interval closed at both ends its midpoint, std::nullopt (GROUPS)
 // when it is not wider than 2 t (no guaranteed point on the device's metal); a half-open
 // interval (x0 = -a or x1 = a to half a pm: its metal runs to the section's edge) 2 t
 // inside its one closed end; open at both ends its midpoint. A group with no interval:
 // std::nullopt. Lengths um.
 std::optional<std::vector<std::array<double, 2>>>
-SectionGroupFramePoints(const SectionProblem &p, int groups, double t_um);
+SectionGroupFramePoints(const SectionProblem &p,
+                        std::span<const std::vector<int>> smp_groups, double t_um);
 
 // The same placed at each station of a run (FrameOfStation at `metal_side` and
 // SectionStationSz(substrate_side), the member's own sheet side alone, WR-R22; PlacedKnot
@@ -263,6 +270,20 @@ struct ServedRun
   std::vector<std::array<double, 2>> raw_intervals;
   double raw_length = 0.0;
   std::vector<double> ends;
+  // THE CONTACT CHECK (WR-R27): per field part its largest departure (NaN: not read) and
+  // whether a contact run of its section is a sliver (StretchApplication's).
+  std::vector<double> contact;
+  bool sliver = false;
+};
+// THE CONTACT CHECK'S COUNTS OF ONE PART (rulings WR-R27, WR-R32; palace.json's keys the
+// Maxwell route's): the section runs and the 3D placements refused by it (CONDUCTORS:
+// departure > kContactRunBar), those with a sliver (CONTACT-SLIVER) not refused, the
+// largest passing and the smallest refused departure (NaN: none). Counts in double.
+struct ContactCounts
+{
+  double sections = 0.0, sections_sliver = 0.0, placements = 0.0, placements_sliver = 0.0;
+  double largest_passing = std::numeric_limits<double>::quiet_NaN(),
+         smallest_refused = std::numeric_limits<double>::quiet_NaN();
 };
 // A RUN'S RAW SUB-INTERVALS from its application `app` at its stations `at` (ruling WR-R9):
 // those holding a clipped station, their breakpoints as shares of the length of the
@@ -328,6 +349,7 @@ struct ServedEnergies
   std::vector<ServedRecord> records;
   std::vector<ServedRun> runs;
   std::vector<ServedCover> covers;
+  std::vector<ContactCounts> contacts;  // per part: the 3D placements' share (every rank)
 };
 ServedEnergies
 ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route, const ServingPlan &plan,

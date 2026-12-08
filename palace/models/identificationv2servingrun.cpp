@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include <algorithm>
+#include <chrono>
+#include <cmath>
 #include <cstring>
+#include <limits>
 #include <map>
 #include <set>
 #include <stdexcept>
@@ -13,6 +16,7 @@
 #include <fmt/format.h>
 #include <mfem.hpp>
 #include "models/identificationv2application.hpp"
+#include "models/identificationv2contactruns.hpp"
 #include "models/identificationv2servingenergies.hpp"
 #include "utils/communication.hpp"
 
@@ -133,6 +137,42 @@ void GetStretch(Reader &r, SectionStretch &s)
 {
   r.Get(s.owner), r.Get(s.build), r.Get(s.polyline), r.Get(s.xi0), r.Get(s.xi1);
   r.Get(s.metal_side), r.Get(s.substrate_side), r.Get(s.group_points), r.Get(s.fallback);
+}
+
+// The 3D placements' share of every part's contact counts (WR-R32), over the ranks: sums;
+// the largest passing departure by max, the smallest refused by min (NaN: none).
+// Collective.
+std::vector<ContactCounts> PlacementContactCounts(std::span<const PlacementServing> served,
+                                                  std::size_t parts, MPI_Comm comm)
+{
+  const double inf = std::numeric_limits<double>::infinity();
+  std::vector<double> sums(2 * parts, 0.0), hi(parts, -inf), lo(parts, inf);
+  for (const PlacementServing &s : served)
+  {
+    for (std::size_t f = 0;
+         s.by == ServedBy::kStoredModel && f < parts && f < s.fields.size(); f++)
+    {
+      const double d = s.fields[f].contact;
+      const bool refused = d > kContactRunBar;  // NaN: not read, never refused
+      sums.at(2 * f) += refused ? 1.0 : 0.0;
+      sums.at(2 * f + 1) += (s.sliver && !refused) ? 1.0 : 0.0;
+      lo.at(f) = refused ? std::min(lo[f], d) : lo[f];
+      hi.at(f) = (!refused && std::isfinite(d)) ? std::max(hi[f], d) : hi[f];
+    }
+  }
+  Mpi::GlobalSum(static_cast<int>(sums.size()), sums.data(), comm);
+  Mpi::GlobalMax(static_cast<int>(parts), hi.data(), comm);
+  Mpi::GlobalMin(static_cast<int>(parts), lo.data(), comm);
+  std::vector<ContactCounts> out(parts);
+  for (std::size_t f = 0; f < parts; f++)
+  {
+    out[f].placements = sums[2 * f], out[f].placements_sliver = sums[2 * f + 1];
+    out[f].largest_passing =
+        (hi[f] > -inf) ? hi[f] : std::numeric_limits<double>::quiet_NaN();
+    out[f].smallest_refused =
+        (lo[f] < inf) ? lo[f] : std::numeric_limits<double>::quiet_NaN();
+  }
+  return out;
 }
 
 }  // namespace
@@ -545,6 +585,9 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
   MPI_Comm comm = mesh.GetComm();
   const bool root = Mpi::Root(comm);
   const int P = Mpi::Size(comm), rank = Mpi::Rank(comm);
+  auto lap = std::chrono::steady_clock::now();  // the stage lines (WR-R25 (A))
+  const auto stage = [&](std::string_view what)
+  { PrintServingStage(comm, what, lap), lap = std::chrono::steady_clock::now(); };
   const std::size_t parts = (field_parts == 0) ? fields.size() : field_parts;
   std::string error;
   StoreIndex index;  // read once a rank
@@ -607,6 +650,8 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
     error = std::string(e.what()) + "\n";
   }
   StopOnAnyRank(comm, error);
+  stage("the stored models (each placement by its candidates' builds, over the ranks)");
+  auto placement_contacts = PlacementContactCounts(served, parts, comm);
   // THE FALLBACK SET on the root: per owner its cause and the parts it needs; the pass's
   // runs: the section homes', the NOT-BUILT owners', the fallback owners' held runs.
   const auto all_fallback = Mpi::GatherLarge(fallback, 0, comm);
@@ -636,6 +681,7 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
     }
   }
   pass = BroadcastStretches(pass, comm);
+  stage("the fallback set (on the root)");
   // THE SECTION PASS: the runs to their ranks, their stations, each run's build in rank
   // and its group points on its rank (none: GROUPS, the application's word).
   std::vector<SectionStretch> stretches;
@@ -692,7 +738,7 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
   }
   StopOnAnyRank(comm, error);
   const StationWalkSettings walk = {kInFaceToleranceOverR * R * ls, kDeltaOutOverR * R * ls,
-                                    ls};
+                                    ls, settings.models.t_um};
   const bool own = !section_fields.empty();  // a Maxwell run's (WR-R10)
   auto apps = ApplySectionsAtStations(
       mesh, stretches, run_rank, stations, sections, own ? section_fields : fields,
@@ -726,6 +772,7 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
       runs.Put(raw.raw_length);
       SubIntervalEndsOf(app, stations.at(app.stretch), stretches[app.stretch], raw);
       runs.Put(raw.ends);
+      runs.Put(app.contact), runs.Put(static_cast<std::int64_t>(app.sliver ? 1 : 0));
     }
   }
   catch (const std::exception &e)
@@ -733,8 +780,10 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
     error = std::string(e.what()) + "\n";
   }
   StopOnAnyRank(comm, error);
+  stage("the section pass (the runs over the ranks)");
   // THE CANONICAL GATHER; a fallback owner's runs at its fallback's parts only.
   ServedEnergies out;
+  out.contacts = std::move(placement_contacts);
   for (auto &g : GatherServedRecords(records, comm))
   {
     const auto it = needs.find(g.record.owner);
@@ -764,9 +813,13 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
       r.Get(d0), r.Get(d1);
     }
     r.Get(run.raw_length), r.Get(run.ends);
+    std::int64_t sliver = 0;
+    r.Get(run.contact), r.Get(sliver);
+    run.sliver = sliver != 0;
   }
   std::sort(out.runs.begin(), out.runs.end(),
             [](const ServedRun &a, const ServedRun &b) { return a.run < b.run; });
+  stage("the canonical gather");
   // THE COVERS (W4): each stored-model owner's taken candidate and covered intervals.
   std::vector<ServedCover> covers;
   for (std::size_t i = 0; i < block.size(); i++)
@@ -804,6 +857,7 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
   std::stable_sort(out.covers.begin(), out.covers.end(),
                    [](const ServedCover &a, const ServedCover &b)
                    { return a.placement.owner < b.placement.owner; });
+  stage("the covers");
   return out;
 }
 

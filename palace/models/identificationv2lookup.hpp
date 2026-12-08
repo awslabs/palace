@@ -12,6 +12,7 @@
 #include <string>
 #include <string_view>
 #include <tuple>
+#include <utility>
 #include <vector>
 #include <nlohmann/json.hpp>
 #include "models/identificationv2field.hpp"
@@ -179,13 +180,23 @@ struct LookupOptions
 // once by `contacts` and kept (a std::runtime_error of `contacts` is the candidate's
 // archive refusal ZIP: the next candidate in rank, P6-R24). Throws LookupInputError naming
 // an owner's problem that fails its own checks (CheckProblem3D, CheckSectionProblem).
+// FindStation adds to `pairs_tested` (when given) the representatives it tested by
+// Within2D. SectionEntries: the entries the section buckets hold, ascending (what a rank
+// answering stations needs of the library: WR-R25 (A)). SectionCandidates: the entries
+// FindStation tests by Within2D for a station problem, in its bucket's order (WR-R25 (B):
+// the index's windows, a superset of those within t and of those refused as input).
 class LibraryLookup
 {
 public:
   LibraryLookup(const Library &library, LookupOptions options, ContactsFunction contacts);
   LookupAnswer Find3D(const LookupOwner3D &owner, const PlaneMetalFunction &metal);
-  LookupAnswer FindStation(const LookupStation &station) const;
+  LookupAnswer FindStation(const LookupStation &station,
+                           std::int64_t *pairs_tested = nullptr) const;
   const Library &library() const { return library_; }
+  const LookupOptions &options() const { return options_; }
+  std::vector<std::size_t> SectionEntries() const;
+  std::size_t SectionBuckets() const { return buckets2d_.size(); }
+  std::vector<std::size_t> SectionCandidates(const SectionProblem &station) const;
 
 private:
   struct Reading3DRow
@@ -199,6 +210,21 @@ private:
   ContactsFunction contacts_;
   std::map<std::string, std::vector<Reading3DRow>> buckets3d_;
   std::map<std::string, std::vector<std::size_t>> buckets2d_;
+  // THE INDEX INSIDE A SECTION BUCKET (WR-R25 (B); SectionEnds' two necessary conditions
+  // of Within2D at t): per bucket, per (sheet, side, label) every representative's end x
+  // with its place in the bucket, sorted; each representative's least |x| of an end at
+  // depth on sheet 0 but its served edge (+inf: none) with its place, sorted; the places
+  // whose problem fails its own checks (Within2D's input refusal for every station: always
+  // tested). FindStation tests the places a station's window finds, in bucket order.
+  struct SectionIndex
+  {
+    std::map<std::array<int, 3>, std::vector<std::pair<double, std::size_t>>> ends;
+    std::vector<std::pair<double, std::size_t>> inner;
+    std::vector<std::size_t> unchecked;
+  };
+  std::map<std::string, SectionIndex> index2d_;
+  std::vector<std::size_t> SectionPlaces(const SectionIndex &index,
+                                         const SectionProblem &station) const;
   std::map<std::string, std::vector<std::size_t>> box_entries_;  // by parent name
   std::vector<std::vector<Finder3D>> finders_;
   std::map<std::size_t, SheetContacts> contacts_read_;

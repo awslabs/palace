@@ -6,11 +6,14 @@
 
 #include <algorithm>
 #include <bit>
+#include <chrono>
 #include <cmath>
 #include <stdexcept>
 #include <type_traits>
 #include <utility>
 #include <fmt/format.h>
+#include "utils/communication.hpp"
+#include "utils/memoryreporting.hpp"
 
 namespace palace::identv2
 {
@@ -79,6 +82,19 @@ std::vector<double> ChainStretch(const owners::KeptChain &c, double s_lo, double
     {
       at.push_back(static_cast<double>(k) * L + c.xi[j]), node.push_back(&c.x[j]);
     }
+  }
+  // An end within 1e-12 L of a node's arclength IS that node (the run's s, the hand-over's,
+  // differs from the kept arclength by rounding): no zero-length or residue piece, whose
+  // tangent would be 0 / 0 or meaningless at a station (the chip run's FrameOfStation
+  // stop).
+  const auto snapped = [&](double s)
+  {
+    const auto j = std::lower_bound(at.begin(), at.end(), s - 1e-12 * L);
+    return (j != at.end() && std::abs(*j - s) <= 1e-12 * L) ? *j : s;
+  };
+  if (snapped(s_lo) < snapped(s_hi))
+  {
+    s_lo = snapped(s_lo), s_hi = snapped(s_hi);
   }
   std::vector<double> out;
   const auto put = [&](const Point3 &p)
@@ -520,6 +536,27 @@ std::string ServingPlanLine(const PlanLedger &g)
       n(ServedBy::kSectionNotBuilt, g.station_count),
       n(ServedBy::kStoredModel, g.station_count), g.held_runs,
       n(ServedBy::kRaw, g.station_count), words(g.raw_stations));
+}
+
+std::string TimedServingPlanLine(const ServingRoute &route)
+{
+  const auto started = std::chrono::steady_clock::now();
+  const auto line = ServingPlanLine(PlanServing(route).ledger);
+  const std::chrono::duration<double> seconds = std::chrono::steady_clock::now() - started;
+  return line +
+         fmt::format("Identification v2 serving, stage times: the serving plan "
+                     "(ledgers L1, L4, L2) {:.2f} s; the root's high water {:.3f} GB\n",
+                     seconds.count(), double(memory_reporting::GetPeakMemory()) / 1e9);
+}
+
+void PrintServingStage(MPI_Comm comm, std::string_view what,
+                       std::chrono::steady_clock::time_point started)
+{
+  const std::chrono::duration<double> seconds = std::chrono::steady_clock::now() - started;
+  Mpi::Print(comm,
+             "Identification v2 serving, stage times: {} {:.2f} s; the root's high water "
+             "{:.3f} GB\n",
+             what, seconds.count(), double(memory_reporting::GetPeakMemory()) / 1e9);
 }
 
 }  // namespace palace::identv2
