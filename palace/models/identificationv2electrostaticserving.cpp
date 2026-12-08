@@ -4,6 +4,7 @@
 #include "models/identificationv2electrostaticserving.hpp"
 
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <limits>
 #include <memory>
@@ -23,6 +24,7 @@
 #include "utils/constants.hpp"
 #include "utils/iodata.hpp"
 #include "utils/labels.hpp"
+#include "utils/memoryreporting.hpp"
 #include "utils/tablecsv.hpp"
 
 namespace palace::identv2
@@ -404,8 +406,16 @@ ServeElectrostaticRun(const IoData &iodata, const ResponseCorrection &request,
     parts.push_back(SolvedPartOf(raw[k], run.entries, phi));
   }
   ElectrostaticServing out;
+  const auto serving = std::chrono::steady_clock::now();
   out.solve = ServeSolvedRun(laplace_op.GetH1Space().GetParMesh(), route, parts, run);
   MPI_Comm comm = laplace_op.GetComm();
+  const std::chrono::duration<double> served = std::chrono::steady_clock::now() - serving;
+  Mpi::Print(
+      comm,
+      "Identification v2 serving, stage times: the serving after the solve (the plan, "
+      "the stored models, the sections, the cells' ledgers, the totals) {:.2f} s; the "
+      "root's high water {:.3f} GB\n",
+      served.count(), double(memory_reporting::GetPeakMemory()) / 1e9);
   if (!Mpi::Root(comm))
   {
     return out;

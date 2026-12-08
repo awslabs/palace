@@ -974,6 +974,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     problem fails its own checks are always tested. The same representatives are found
     within t and refused in the same order as by the plain scan, so every answer is
     unchanged. Switch-off outputs unchanged.
+  - IDENTIFICATION v2, STAGE TIMES OF THE SERVING (lane idv2-wire, ruling WR-R25 (A)): a
+    full electrostatic run with a Version-4 library prints the serving plan's seconds and
+    those of the serving after the solve, each with the root's high water. Switch-off
+    outputs unchanged.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the
