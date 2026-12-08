@@ -96,7 +96,7 @@ ResolutionReading ReadResolution(const ResolutionLevel &level,
       changed = c.same ? ""
                        : fmt::format("the served set changed between iterations {:d} and "
                                      "{:d} (owner records {}; section length entered "
-                                     "{:.6g} um ({:.3g} %), left {:.6g} um ({:.3g} %) of "
+                                     "{:.6g} um ({:.3g} %); left {:.6g} um ({:.3g} %) of "
                                      "{:.6g} um served)",
                                      anchor.iteration, level.iteration,
                                      c.owners_changed ? "changed" : "the same",

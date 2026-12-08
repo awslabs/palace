@@ -676,6 +676,9 @@ TEST_CASE("IdentificationV2 resolution: THE SERVED SET'S HELD RECORD (ruling CN-
   CHECK(reading.information.find("between iterations 1 and 2 (owner records the same; "
                                  "section length entered 2e-05 um") != std::string::npos);
   CHECK(reading.information.find("left 0 um (0 %) of 13 um served)") != std::string::npos);
+  // The table writes its cells unquoted: no information text of the test holds a comma.
+  CHECK(reading.information.find(',') == std::string::npos);
+  CHECK(std::string(kResolutionOneMeshSentence).find(',') == std::string::npos);
 }
 
 TEST_CASE(
