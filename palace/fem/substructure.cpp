@@ -316,7 +316,8 @@ std::vector<char> MatchSignaturePoints(const std::vector<double> &candidates, in
     for (; it != order.end() && ps[*it][0] <= pc[g][0] + tol; ++it)
     {
       const auto &q = ps[*it];
-      if (std::hypot(pc[g][0] - q[0], pc[g][1] - q[1], pc[g][2] - q[2]) <= tol)
+      if (std::hypot(pc[g][0] - q[0], pc[g][1] - q[1], pc[g][2] - q[2]) <= tol &&
+          !(saved_matched && (*saved_matched)[*it]))
       {
         match[g] = 1;
         if (saved_matched)

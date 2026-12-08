@@ -118,8 +118,9 @@ struct SignatureMap
 
 // Which of a set of DOFs (H1 or H(curl) signatures of the given width) lie at the point of
 // one of a saved set of DOFs (of saved_width, 13 with the side moments of split DOFs),
-// within the tolerance of MatchSignatureBasis, and in saved_matched (if given) which saved
-// DOFs one of them lies at.
+// within the tolerance of MatchSignatureBasis. With saved_matched, one to one: each saved
+// DOF is taken by one of them at most (at a point of several saved DOFs, as the two of a
+// second-order face, the next one takes the next), and saved_matched tells which are.
 std::vector<char> MatchSignaturePoints(const std::vector<double> &candidates, int width,
                                        const std::vector<double> &saved, int saved_width,
                                        std::vector<char> *saved_matched = nullptr);

@@ -572,6 +572,45 @@ TEST_CASE("An interface DOF without counterpart is told by its point",
              ContainsSubstring("at (7, 8, 9)"));
   CHECK_THAT(message({0.1, 0.2, 0.3, 0.5, -0.2, 0.0}),
              ContainsSubstring("(2 DOFs)") && !ContainsSubstring(" at ("));
+
+  // Nédélec DOFs: the two of a face, at its center in other bases on either side, and one
+  // which the current interface holds at another point. That point is told, not the face's,
+  // whose second saved DOF the first current one must not leave unmatched.
+  auto nedelec = [](const std::array<double, 3> &x, const std::array<double, 3> &t)
+  {
+    std::vector<double> s(12);
+    for (int b = 0; b < 3; b++)
+    {
+      s[b] = t[b];
+      for (int a = 0; a < 3; a++)
+      {
+        s[3 + 3 * a + b] = x[a] * t[b];
+      }
+    }
+    return s;
+  };
+  auto join = [](std::initializer_list<std::vector<double>> parts)
+  {
+    std::vector<double> v;
+    for (const auto &p : parts)
+    {
+      v.insert(v.end(), p.begin(), p.end());
+    }
+    return v;
+  };
+  const std::array<double, 3> face = {0.1, 0.2, 0.3}, there = {0.5, -0.2, 0.0},
+                              elsewhere = {0.5, -0.2, 0.1};
+  const auto saved_nd =
+      join({nedelec(face, {1.0e-3, 0.0, 0.0}), nedelec(face, {0.0, 1.0e-3, 0.0}),
+            nedelec(there, {0.0, 0.0, 1.0e-3})});
+  const auto current_nd =
+      join({nedelec(face, {1.0e-3, 1.0e-3, 0.0}), nedelec(face, {1.0e-3, -1.0e-3, 0.0}),
+            nedelec(elsewhere, {0.0, 0.0, 1.0e-3})});
+  MatchSignaturePoints(current_nd, 12, saved_nd, 12, &saved_matched);
+  CHECK(saved_matched == std::vector<char>{1, 1, 0});
+  CHECK_THAT(InterfaceDiffersMessage(current_nd, 12, saved_nd, 12, 10.0,
+                                     "postpro/environment.model"),
+             ContainsSubstring("at (5, -2, 0)"));
 }
 
 TEST_CASE("Saved DOFs are matched in large sets", "[substructure][Serial]")
