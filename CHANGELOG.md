@@ -86,7 +86,7 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     the mode eigenvalue solve does not converge. They and wave ports also warn, with an
     estimate of the relative error, when roundoff limits the accuracy of a quasi-TEM mode
     on elements much smaller than the wavelength, such as on thin superconducting strips at
-    a few GHz. [PR XXXX](https://github.com/awslabs/palace/pull/XXXX).
+    a few GHz. [PR 1357](https://github.com/awslabs/palace/pull/1357).
 
 #### Performance Improvements
 
