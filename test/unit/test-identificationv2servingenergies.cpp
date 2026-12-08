@@ -810,7 +810,7 @@ bool SamePlacement(const Placement &a, const Placement &b)
               a.origin == b.origin && a.frame == b.frame && a.z == b.z &&
               a.substrate_side == b.substrate_side && a.owned_slots == b.owned_slots &&
               a.build == b.build && a.reading == b.reading && a.fallback == b.fallback &&
-              a.passed_over == b.passed_over;
+              a.passed_over == b.passed_over && a.unread_contacts == b.unread_contacts;
   for (std::size_t c = 0; same && c < a.candidates.size(); c++)
   {
     same = a.candidates[c].build == b.candidates[c].build &&
@@ -868,6 +868,7 @@ TEST_CASE("IdentificationV2 serving THE PLAN'S PIECES IN BYTES: every field kept
   auto &p = a.candidates[0].placement;  // every field a value of its own
   p.substrate_side = -1, p.owned_slots = {0, 2}, p.fallback = "W";
   p.passed_over = {"STAMP", "NOT-BUILT"}, p.candidates.push_back({"x/y", {2, 5}});
+  p.unread_contacts = {1, 4, 9};  // WR-R50
   a.candidates.push_back(b.candidates[0]);
   a.candidates[1].placed.s_z = -1, a.candidates[1].placed.z0 = 0.125;
   a.taken = 1, a.sub_slots = {1, 0}, a.uncovered = 0.25, a.excess = {0.5, 0.75};

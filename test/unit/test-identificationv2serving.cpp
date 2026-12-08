@@ -272,6 +272,10 @@ TEST_CASE("IdentificationV2 serving PLACEMENTS FROM THE HAND-OVER: each candidat
   LookupCandidate wrong = p.route.handover.owners[0].candidates[0];
   wrong.reading.i_m = 2;
   CHECK_THROWS_AS(MemberPlacement(owner, wrong, "e0"), std::logic_error);
+  // The rows its map did not read go with the member placement (ruling WR-R50).
+  LookupCandidate unread = p.route.handover.owners[0].candidates[0];
+  unread.unread_contacts = {3, 7, 11};
+  CHECK(MemberPlacement(owner, unread, "e0").unread_contacts == std::vector<int>{3, 7, 11});
 }
 
 TEST_CASE(
