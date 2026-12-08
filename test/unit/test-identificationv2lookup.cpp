@@ -548,7 +548,7 @@ TEST_CASE("IdentificationV2 lookup: a station's scan in rank ends at its first W
   CHECK(a.fallback == LookupReason::kWall);  // P7 refusing s2: the scan reaches the WALL
   CHECK(a.clipped);
   REQUIRE(a.candidates.size() == 1);
-  CHECK(a.candidates[0].placed.s_z == 1);
+  CHECK(a.candidates[0].placed.s_z == -1);  // WR-R22: up away from the member's substrate
   std::tie(names, a) = answer_of({all[0], all[3], all[4]}, Station());
   CHECK(LookupReasonCode(a.reason) == "WALL");
   std::tie(names, a) = answer_of({all[1], all[3]}, Station());
@@ -563,7 +563,7 @@ TEST_CASE("IdentificationV2 lookup: a station's scan in rank ends at its first W
   auto other_side = Station();
   other_side.substrate_side = -1;
   std::tie(names, a) = answer_of({all[1]}, other_side);
-  CHECK(a.candidates.at(0).placed.s_z == -1);
+  CHECK(a.candidates.at(0).placed.s_z == 1);  // the entry's side (+1) decides nothing
   other_side.substrate_side = 0;
   std::tie(names, a) = answer_of({all[1]}, other_side);
   CHECK(LookupReasonCode(a.reason) == "SHEET-SIDE");

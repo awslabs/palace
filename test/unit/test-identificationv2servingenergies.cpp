@@ -668,32 +668,48 @@ TEST_CASE("IdentificationV2 serving SECTION GROUP POINTS by the widest interval,
   REQUIRE(row != index.rows.end());
   HeldEntries held;
   HoldEntries(held, EnergiesStore(), index, {row->name}, Options());
-  const StoredBuild &b = held.builds.at(row->name);
+  // THE FOUR PAIRS of WR-R22 (the entry's side x the member's sheet side), a facing
+  // interval planted so that group 0's point is the facing sheet's (y = g). The physics,
+  // written here and not by the product's rule: the canonical own substrate (y < 0) lies on
+  // the member's substrate side of its sheet, so the facing sheet's point lies in the gap
+  // (z - 0.5 of the other sign), whatever side the entry was built on.
+  StoredBuild b = held.builds.at(row->name);
+  b.entry["smp"]["facing"]["intervals"] =
+      nlohmann::json::parse(R"([[-3.0, 3.0, "OTHER", 0]])");
   SectionProblem p;
   REQUIRE(!ReadSmpSectionProblem(b.entry.at("smp"), p).has_value());
   const auto frame_points = SectionGroupFramePoints(p, b.stored.groups, t);
   REQUIRE(frame_points.has_value());
+  REQUIRE((*frame_points)[0][1] == p.g);
+  REQUIRE(p.g > 0.0);
   std::vector<Station> stations(2);
   stations[0].point = {1.0, 2.0, 0.5}, stations[0].tangent = {1.0, 0.0, 0.0};
   stations[1].point = {3.0, 2.5, 0.5}, stations[1].tangent = {0.6, 0.8, 0.0};
-  const int side = b.entry.at("substrate_side").get<int>();
-  for (const int sheet_side : {side, -side})
+  CHECK(SectionStationSz(1) == -1);
+  CHECK(SectionStationSz(-1) == 1);
+  CHECK_THROWS_AS(SectionStationSz(0), std::invalid_argument);
+  for (const int entry_side : {-1, 1})
   {
-    CAPTURE(sheet_side);
-    const auto points = SectionGroupPoints(b, stations, -1, sheet_side, t);
-    REQUIRE(points.size() == frame_points->size());
-    for (std::size_t k = 0; k < points.size(); k++)
+    b.entry["substrate_side"] = entry_side;
+    for (const int sheet_side : {-1, 1})
     {
-      REQUIRE(points[k].size() == 3 * stations.size());
-      for (std::size_t j = 0; j < stations.size(); j++)
+      CAPTURE(entry_side, sheet_side);
+      const auto points = SectionGroupPoints(b, stations, -1, sheet_side, t);
+      REQUIRE(points.size() == frame_points->size());
+      for (std::size_t k = 0; k < points.size(); k++)
       {
-        const auto frame = FrameOfStation(stations[j], -1, (sheet_side == side) ? 1 : -1);
-        const auto x = PlacedKnot(frame, (*frame_points)[k].data(), 1.0);
-        CHECK(
-            std::vector<double>(points[k].begin() + 3 * j, points[k].begin() + 3 * j + 3) ==
-            std::vector<double>(x.begin(), x.end()));
-        CHECK(x[2] == 0.5 + ((sheet_side == side) ? 1.0 : -1.0) * (*frame_points)[k][1]);
+        REQUIRE(points[k].size() == 3 * stations.size());
+        for (std::size_t j = 0; j < stations.size(); j++)
+        {
+          const auto frame = FrameOfStation(stations[j], -1, -sheet_side);
+          const auto x = PlacedKnot(frame, (*frame_points)[k].data(), 1.0);
+          CHECK(std::vector<double>(points[k].begin() + 3 * j,
+                                    points[k].begin() + 3 * j + 3) ==
+                std::vector<double>(x.begin(), x.end()));
+          CHECK(x[2] == 0.5 - sheet_side * (*frame_points)[k][1]);
+        }
       }
+      CHECK((points[0][2] - 0.5) * sheet_side < 0.0);  // the facing point: in the gap
     }
   }
 }
