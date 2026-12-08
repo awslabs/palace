@@ -5,13 +5,16 @@
 #define PALACE_MODELS_IDENTIFICATION_V2_SERVING_HPP
 
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <map>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
+#include <mpi.h>
 #include "models/identificationv2field.hpp"
 #include "models/identificationv2handover.hpp"
 #include "models/identificationv2ownercellsmesh.hpp"
@@ -183,6 +186,10 @@ std::string ServingPlanLine(const PlanLedger &ledger);
 // The plan made on the root and its line, then a line of its stage time (seconds; the
 // root's high water, GB): what a full run prints (WR-R25 (A)).
 std::string TimedServingPlanLine(const ServingRoute &route);
+// A serving stage's line (WR-R25 (A)): on the root, 'Identification v2 serving, stage
+// times: <what> X s; the root's high water X GB', X the seconds since `started`.
+void PrintServingStage(MPI_Comm comm, std::string_view what,
+                       std::chrono::steady_clock::time_point started);
 
 }  // namespace palace::identv2
 

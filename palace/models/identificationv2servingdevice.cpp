@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <limits>
 #include <map>
@@ -369,6 +370,7 @@ void DeviceCellEnergies(const mfem::ParFiniteElementSpace &fespace,
                         double to_joule, std::size_t f, std::vector<ServedRecord> &records,
                         bool axisymmetric)
 {
+  const auto started = std::chrono::steady_clock::now();  // its stage line (WR-R25 (A))
   if (!std::isfinite(to_joule) || !(to_joule > 0.0))
   {
     throw std::invalid_argument(
@@ -413,6 +415,8 @@ void DeviceCellEnergies(const mfem::ParFiniteElementSpace &fespace,
     r.record.cell_device_d = (r.cell_word == kCellReadWord) ? r.record.cell_device : 0.0;
     r.cell_device_evaluated = true;
   }
+  PrintServingStage(fespace.GetComm(),
+                    fmt::format("the device cells' energies, part {}", f), started);
 }
 
 }  // namespace palace::identv2

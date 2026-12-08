@@ -12,6 +12,7 @@
 #include <type_traits>
 #include <utility>
 #include <fmt/format.h>
+#include "utils/communication.hpp"
 #include "utils/memoryreporting.hpp"
 
 namespace palace::identv2
@@ -533,6 +534,16 @@ std::string TimedServingPlanLine(const ServingRoute &route)
          fmt::format("Identification v2 serving, stage times: the serving plan "
                      "(ledgers L1, L4, L2) {:.2f} s; the root's high water {:.3f} GB\n",
                      seconds.count(), double(memory_reporting::GetPeakMemory()) / 1e9);
+}
+
+void PrintServingStage(MPI_Comm comm, std::string_view what,
+                       std::chrono::steady_clock::time_point started)
+{
+  const std::chrono::duration<double> seconds = std::chrono::steady_clock::now() - started;
+  Mpi::Print(comm,
+             "Identification v2 serving, stage times: {} {:.2f} s; the root's high water "
+             "{:.3f} GB\n",
+             what, seconds.count(), double(memory_reporting::GetPeakMemory()) / 1e9);
 }
 
 }  // namespace palace::identv2
