@@ -247,8 +247,8 @@ TEST_CASE("IdentificationV2 Maxwell run THE BATCHES NUMBERED ON (AddMaxwellBatch
 {
   // QM5 (A): a driven run's fields one batch each. The second batch's records and per-run
   // rows (WM-R23 (A)) carry its whole fields after the first batch's, its raw energies'
-  // sources appended in order. Would fail: a row's field not numbered on (every driven
-  // sample's rows read as the first excitation's).
+  // sources appended in order, its boxes' columns with its records. Would fail: a row's
+  // field not numbered on (every driven sample's rows read as the first excitation's).
   MaxwellRunRecord record;
   for (int b = 0; b < 2; b++)
   {
@@ -257,6 +257,8 @@ TEST_CASE("IdentificationV2 Maxwell run THE BATCHES NUMBERED ON (AddMaxwellBatch
     served.solve.solve.records.resize(1);
     served.solve.run_checks.resize(2);
     served.solve.run_checks[0].run = 7, served.solve.run_checks[1].run = 9;
+    served.solve.solve.boxed_entries = {3};  // one boxed entry: its column a record
+    served.solve.solve.box_thin = {{0.5 + b}};
     served.metadata["Fields"] = nlohmann::json::array({nlohmann::json::object()});
     served.metadata["Words"] = nlohmann::json::object();
     served.metadata["MaLibraryConvergenceBar"] = 0.01;
@@ -274,4 +276,19 @@ TEST_CASE("IdentificationV2 Maxwell run THE BATCHES NUMBERED ON (AddMaxwellBatch
   }
   CHECK(record.owners.records[1].record.field.field == 1);
   CHECK((record.sources[0].source == 10 && record.sources[1].source == 11));
+  // The boxes' columns (ruling WM-R27): appended with their records; another batch's boxes
+  // refused.
+  REQUIRE(record.owners.boxed_entries == std::vector<int>{3});
+  CHECK(record.owners.box_thin == std::vector<std::vector<double>>{{0.5, 1.5}});
+  MaxwellServing other;
+  other.solve.solve.parts.resize(1);
+  other.solve.solve.records.resize(1);
+  other.solve.solve.boxed_entries = {4};
+  other.solve.solve.box_thin = {{2.5}};
+  other.metadata = {{"Fields", nlohmann::json::array({nlohmann::json::object()})},
+                    {"Words", nlohmann::json::object()},
+                    {"MaLibraryConvergenceBar", 0.01}};
+  MaxwellFieldRaw raw;
+  CHECK_THROWS_AS(AddMaxwellBatch(record, other, std::span<const MaxwellFieldRaw>(&raw, 1)),
+                  std::logic_error);
 }

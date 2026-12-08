@@ -85,6 +85,23 @@ nlohmann::json FieldMetadata(const MaxwellFieldRaw &raw, const ServedPartResult 
                                        : nlohmann::json(nullptr);
     type["RowsResidual"] = part.rows.residual[T];
   }
+  for (const V2Row &r : part.rows.rows)  // the boxed rows (WR-R31, WR-R37; ruling WM-R27)
+  {
+    if (r.boxed)
+    {
+      s["BoxedRows"].push_back({{"Entry", r.entry},
+                                {"Raw", r.raw},
+                                {"Corrected", r.corrected},
+                                {"WholeCorrection", r.box_whole},
+                                {"LineResidual", r.box_residual},
+                                {"LineBar", r.box_bar},
+                                {"SplitUnits", r.split_units},
+                                {"SplitEnergy", r.split_energy},
+                                {"CrossingServed", r.crossing_served},
+                                {"NearEdge", r.box_near},
+                                {"RawNearEdge", r.box_raw}});
+    }
+  }
   s["MA"] = {{"Beyond", part.ma.beyond},
              {"Ungraded", part.ma.ungraded},
              {"Graded", part.ma.graded},
@@ -448,6 +465,26 @@ void AddMaxwellBatch(MaxwellRunRecord &record, const MaxwellServing &served,
         served.solve.solve.parts.size(), raw.size()));
   }
   const auto base = static_cast<std::int32_t>(record.sources.size());
+  // The boxes' columns (WR-R31's addition): the same boxed entries in every batch, each
+  // record's box energy appended with its record.
+  const ServedSolve &batch = served.solve.solve;
+  if (record.owners.records.empty())
+  {
+    record.owners.boxed_entries = batch.boxed_entries;
+    record.owners.box_thin.assign(batch.boxed_entries.size(), {});
+  }
+  bool boxes = record.owners.boxed_entries == batch.boxed_entries &&
+               batch.box_thin.size() == batch.boxed_entries.size();
+  for (std::size_t j = 0; boxes && j < batch.box_thin.size(); j++)
+  {
+    boxes = batch.box_thin[j].size() == batch.records.size();
+    auto &column = record.owners.box_thin[j];
+    column.insert(column.end(), batch.box_thin[j].begin(), batch.box_thin[j].end());
+  }
+  if (!boxes)
+  {
+    throw std::logic_error("identification v2 serving: a batch of other boxes' columns");
+  }
   for (const auto &field : *fields)
   {
     record.metadata["Fields"].push_back(field);

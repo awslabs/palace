@@ -197,6 +197,35 @@ MaxwellServedSolve ServeMaxwellSolvedRun(mfem::ParMesh &mesh, const ServingRoute
           V2RowsOf(F, ledgers[F], cells.entries, whole.records, r.totals, raw_entry[F]);
       out.solve.parts.push_back(std::move(r));
     }
+    // THE BOXES' COLUMNS (WR-R31's addition, ServeSolvedRun's form; ruling WM-R27): per
+    // boxed target entry each record's thin energy of the box's Type inside its box (slot n
+    // + b).
+    for (std::size_t b = 0; root && b < cells.entries.size(); b++)
+    {
+      if (!cells.entries[b].boxed)
+      {
+        continue;
+      }
+      out.solve.boxed_entries.push_back(cells.entries[b].index);
+      auto &column = out.solve.box_thin.emplace_back(whole.records.size(), 0.0);
+      const auto slot = static_cast<std::int32_t>(cells.entries.size() + b);
+      for (std::size_t F = 0; F < n; F++)
+      {
+        for (const std::int32_t label : ledgers[F].Labels(slot))
+        {
+          const auto k = static_cast<std::size_t>(label);
+          if (label >= 0 && (k >= whole.records.size() ||
+                             whole.records[k].record.field.field != static_cast<int>(F)))
+          {
+            throw std::logic_error(fmt::format("a box's label {} is not a record", label));
+          }
+          if (label >= 0)
+          {
+            column[k] = ledgers[F].Energy(slot, label, 0);
+          }
+        }
+      }
+    }
   }
   catch (const std::exception &e)
   {

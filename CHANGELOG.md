@@ -869,6 +869,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     served wrongly); a departure between a group's runs or a loop remainder still refuses.
     The per-run table names a DEFECT's sub-cause (NOT-ANCHORED, NO-READABLE-RUN,
     NOT-FINITE).
+    THE BOXED ROWS OF A MAXWELL RUN (ruling WM-R27; the electrostatic route's WR-R31, R37,
+    R38 joined): a boxed target entry's row for every mode and driven field, its line and
+    coverage in palace.json's BoxedRows per field, its column in the per-owner file.
   - IDENTIFICATION v2, THE WIRING, the stored models' energies (lane idv2-wire, W3a;
     `identificationv2servingenergies.hpp`): on a rank's block of served owners, each
     owner's first candidate in rank whose archive passes is taken, its frame checked against
