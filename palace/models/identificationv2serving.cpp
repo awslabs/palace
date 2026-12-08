@@ -83,6 +83,19 @@ std::vector<double> ChainStretch(const owners::KeptChain &c, double s_lo, double
       at.push_back(static_cast<double>(k) * L + c.xi[j]), node.push_back(&c.x[j]);
     }
   }
+  // An end within 1e-12 L of a node's arclength IS that node (the run's s, the hand-over's,
+  // differs from the kept arclength by rounding): no zero-length or residue piece, whose
+  // tangent would be 0 / 0 or meaningless at a station (the chip run's FrameOfStation
+  // stop).
+  const auto snapped = [&](double s)
+  {
+    const auto j = std::lower_bound(at.begin(), at.end(), s - 1e-12 * L);
+    return (j != at.end() && std::abs(*j - s) <= 1e-12 * L) ? *j : s;
+  };
+  if (snapped(s_lo) < snapped(s_hi))
+  {
+    s_lo = snapped(s_lo), s_hi = snapped(s_hi);
+  }
   std::vector<double> out;
   const auto put = [&](const Point3 &p)
   { out.insert(out.end(), {p[0] * to_um, p[1] * to_um, p[2] * to_um}); };
