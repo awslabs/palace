@@ -1219,25 +1219,26 @@ TEST_CASE("IdentificationV2 Maxwell sections: MXS-8 the walk's extra segments (W
 TEST_CASE("IdentificationV2 Maxwell sections: MXS-9 the section foot (WM-R33)",
           "[identificationv2][Serial][Parallel]")
 {
-  // A facing sheet at g = 0.75 (group 1's [1, a]), t = 0.05 um, MXS-1's V (p = 3) and its
-  // stretches. (1) AN ISLAND IN A KNOWN POTENTIAL: group 2's [-2, -0.5] on the facing
-  // sheet, no wall contact: its foot at the electrostatic route's point (-1.25, g) by two
-  // paths from (+-a, g); at every station V_2 - V_0 = V(P) - V(-a, 0) within 1e-12 and the
-  // paths agree to 1e-12; every run served. (2) A LOOP: MXS-1's rotation c = 1/16 added:
-  // the two paths differ by 2 a c g (its flux between them) within 1e-12, every run
-  // CONDUCTORS by FOOT, its row holding the group, the point and the paths; (2b) within the
-  // bar (c = 1/1024): served at the paths' mean; (2c) the loop in Im alone: FOOT by the
-  // complex modulus. (3) NO INTERVAL WIDER THAN 2 t (closed, or half-open at the wall):
-  // group 2's [-1, -0.95] or [-a, -a + 0.05]: no foot, every run DEFECT by NO-READABLE-RUN.
-  // (4) THE SLIVER SECTION: group 1's own [0, 2], its one wall contact the facing sliver [a
+  // A facing sheet at g = 0.75 (group 1's [1, a]), t = 0.05 um, MXS-1's V plus z / 32 (p =
+  // 3; varying along the wall's sides, where the feet start) and its stretches. (1) AN
+  // ISLAND IN A KNOWN POTENTIAL: group 2's [-2, -0.5] on the facing sheet, no wall contact:
+  // its foot at the electrostatic route's point (-1.25, g) by two paths from (+-a, g); at
+  // every station V_2 - V_0 = V(P) - V(-a, 0) within 1e-12 and the paths agree to 1e-12;
+  // every run served. (2) A LOOP: MXS-1's rotation c = 1/16 added: the two paths differ by
+  // 2 a c g (its flux between them) within 1e-12, every run CONDUCTORS by FOOT, its row
+  // holding the group, the point and the paths; (2b) within the bar (c = 1/1024): served at
+  // the paths' mean; (2c) the loop in Im alone: FOOT by the complex modulus. (3) NO
+  // INTERVAL WIDER THAN 2 t (closed, or half-open at the wall): group 2's [-1, -0.95] or
+  // [-a, -a + 0.05]: no foot, every run DEFECT by NO-READABLE-RUN. (4) THE SLIVER SECTION:
+  // group 1's own [0, 2], its one wall contact the facing sliver [a
   // - 0.04, a] (not read): its foot at (1, 0) along the own sheet; served, V_1 - V_0 = V(P)
   // - V(-a, 0).
   const std::vector<SectionStretch> stretches = {Stretch(0, 0.0, 0.0, 1, 1),
                                                  Stretch(6, 0.0, 0.0, -1, -1)};
   const int p = 3;
   const double a = kHalfWidth, g = 0.75, t = 0.05, c = 0.0625;
-  const Field V = [](const mfem::Vector &x)
-  { return W(x) + 0.03125 * (x(1) * x(1) - 9.0) * x(0); };
+  const Field V = [](const mfem::Vector &x)  // + z / 32: varying along the sides x = +-a
+  { return W(x) + 0.03125 * (x(1) * x(1) - 9.0) * x(0) + 0.03125 * x(2); };
   const VectorField loop = [c](const mfem::Vector &x, mfem::Vector &e)
   {
     e.SetSize(3);
