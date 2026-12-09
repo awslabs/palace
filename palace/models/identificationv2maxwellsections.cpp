@@ -86,6 +86,17 @@ SectionWallPotentials MaxwellWallPotentials(std::span<const WallSubSegment> subs
     }
   }
   out.misclosure = phi;
+  // The length the pieces leave uncovered (um; a gap below the clip bar adds nothing to
+  // the integral: M1 MINOR-6 carries it into the run's row).
+  for (std::size_t u = 0; u < U; u++)
+  {
+    double covered = 0.0;
+    for (const auto &p : wall[u])
+    {
+      covered += p.t1 - p.t0;
+    }
+    out.uncovered += lengths[u] * std::max(0.0, 1.0 - covered);
+  }
   const auto spread = [&](std::size_t u, double t)
   { return out.misclosure * (arc[u] + t * lengths[u]) / L; };
   // The contact knots (a sub-segment's last knot is the next one's first) and the points:
@@ -265,6 +276,7 @@ void ReadStationPart(const SectionWallPotentials &w,
   rd.potential[part] = groups.potential;
   rd.spread[part] = groups.spread;
   rd.misclosure[part] = w.misclosure;
+  rd.uncovered = std::max(rd.uncovered, w.uncovered);
   if (part == 0)
   {
     rd.knot = w.knot, rd.wall = std::move(off);
@@ -575,6 +587,8 @@ std::vector<MaxwellSectionScale> FinishMaxwellSections(
     for (std::size_t f = 0; f < fields; f++)
     {
       double reading = 0.0, contact = 0.0, misclosure = 0.0, foot = 0.0;
+      double reading_own = 0.0, misclosure_own = 0.0,
+             uncovered = 0.0;                      // M1 MAJOR-2, MINOR-6
       const MaxwellStationRead *footed = nullptr;  // the station of the largest foot's
       double wall_scale = MaxwellRunCheck::kNaN;
       std::array<std::vector<double>, 2> spread;
@@ -599,6 +613,14 @@ std::vector<MaxwellSectionScale> FinishMaxwellSections(
           foot = rd.foot, footed = &rd;
         }
         misclosure = std::max(misclosure, std::hypot(rd.misclosure[0], rd.misclosure[1]));
+        if (rd.contact_scale > 0.0)  // over the station wall's OWN scale (information)
+        {
+          reading_own = std::max(reading_own, rd.reading / rd.contact_scale);
+          misclosure_own =
+              std::max(misclosure_own,
+                       std::hypot(rd.misclosure[0], rd.misclosure[1]) / rd.contact_scale);
+        }
+        uncovered = std::max(uncovered, rd.uncovered);
         for (std::size_t part = 0; part < 2; part++)
         {
           for (std::size_t k = 0; k < spread[part].size() && k < rd.spread[part].size();
@@ -635,6 +657,8 @@ std::vector<MaxwellSectionScale> FinishMaxwellSections(
         const double scale = (out[f].scale > 0.0) ? out[f].scale : MaxwellRunCheck::kNaN;
         x.reading = reading / scale, x.contact = contact, x.wall_scale = wall_scale;
         x.misclosure = misclosure, x.misclosure_rel = misclosure / scale;
+        x.reading_own = reading_own, x.misclosure_own = misclosure_own;
+        x.uncovered = uncovered;
         const auto feet = state.feet.find(key);
         if (footed && feet != state.feet.end())  // WM-R33: the largest difference's foot
         {

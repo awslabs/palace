@@ -70,6 +70,9 @@ struct MaxwellRunCheck
   std::string build, cause, defect = "-";
   double reading = kNaN, contact = kNaN, wall_scale = kNaN, misclosure = kNaN,
          misclosure_rel = kNaN;
+  // Over the station walls' OWN scale (M1 MAJOR-2, information): the largest reading and
+  // misclosure; the largest wall length left uncovered by pieces (um; M1 MINOR-6).
+  double reading_own = kNaN, misclosure_own = kNaN, uncovered = kNaN;
   std::vector<double> polyline;
   double xi0 = 0.0, xi1 = 0.0;
   double foot = kNaN;

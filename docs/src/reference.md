@@ -3581,7 +3581,15 @@ denominator `U = E_elec + E_cap`; the energy-consistent total `E_cons`), the led
 rows' and the coverage lines of each type, and the reading (the sections' largest
 conductor potential difference, the scale and the count of stored models read
 `CONDUCTORS` within the bar of it); once, the feet that anchor no wall and the words of the
-route. Each row of `surface-participation.csv` carries `p corrected` over `E_cons` and
+route. Per field the premise line is information, with no bar: `kR` (`k` from the field's
+frequency and the largest `sqrt(eps_r mu_r)` of the materials, `R` the library's) and,
+over the served owners, the largest loop residual of a stored model's read (the part of
+the wall's edge integrals that is not a gradient, over both parts), misclosure of a
+section run and reading (each conductor's departure from one potential), both over the
+owner's own wall scale, and imaginary share; `palace.json`'s `Reading` holds them (`kR`,
+`LargestLoopResidual3D`, `LargestMisclosureOwnSections`, `LargestReadingOwn`,
+`LargestImaginaryShare`), and each record of `surface-response-owners.csv` its own
+(`residual`, `departure`) with its `frequency` and `excitation`. Each row of `surface-participation.csv` carries `p corrected` over `E_cons` and
 `p corrected over the raw total` over `E_raw`, at the mode's index or the driven step, its
 frequency and its excitation; `palace.json` holds `SurfaceResponse.V2Serving` (one entry
 a field in `Fields`: `Source`, `Frequency` (GHz), `Excitation`, `RawTotal` and

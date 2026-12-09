@@ -654,7 +654,7 @@ TEST_CASE("IdentificationV2 Maxwell sections: MXS-3 the reading, its scale and t
       for (std::size_t k = 0; k < 2; k++)
       {
         worst = std::max(worst, std::abs(app.groups[0].spread[k]) / (0.1 * delta));
-        CHECK(app.groups[1].spread[k] == 0.0);
+        CHECK(app.groups[1].spread[k] == app.groups[0].spread[k]);  // one, phase-free
       }
     }
     CHECK(worst <= 1.0e-12);

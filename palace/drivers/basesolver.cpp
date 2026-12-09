@@ -1317,7 +1317,7 @@ void BaseSolver::SaveMaxwellServingRecord(const identv2::MaxwellRunRecord &recor
       iodata.solver.surface_response_correction->patch_energy)
   {
     identv2::WriteServedOwnersTable((post_dir / "surface-response-owners.csv").string(),
-                                    record.owners, record.sources);
+                                    record.owners, record.sources, record.source_points);
   }
   if (root && iodata.solver.surface_response_correction &&
       iodata.solver.surface_response_correction->developer)  // WM-R23 (A)

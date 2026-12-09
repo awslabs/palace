@@ -59,6 +59,7 @@ struct SectionWallPotentials
   bool anchored = false;
   double misclosure = 0.0;
   std::vector<double> knot, point;
+  double uncovered = 0.0;  // the wall's length its pieces leave uncovered (M1 MINOR-6)
 };
 SectionWallPotentials MaxwellWallPotentials(std::span<const WallSubSegment> subs,
                                             std::span<const double> lengths,
@@ -121,6 +122,7 @@ struct MaxwellStationRead
   std::array<std::vector<std::vector<double>>, 2> paths;
   double foot = 0.0;
   std::int32_t foot_at = -1;
+  double uncovered = 0.0;  // um: its wall's length left uncovered by pieces (MINOR-6)
 };
 
 // THE STATE OF ONE MAXWELL SECTION PASS (one a pass): per application

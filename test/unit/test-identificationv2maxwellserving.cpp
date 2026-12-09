@@ -811,4 +811,145 @@ TEST_CASE("IdentificationV2 Maxwell serving MXT-13 THE MAP'S ROWS ONLY: the cont
   }
 }
 
+namespace
+{
+// The fresh review's fields (review-m1/cases/rv-serving.cpp): a gradient weak near x0 plus
+// a rotation of strength beta about (x1, 0), or a plane wave E0 x e^{-i k z}; times the
+// unit phase e^{i theta}.
+struct PhaseField
+{
+  double grad = 0.0, beta = 0.0, k = 0.0, theta = 0.0;
+};
+void PhaseEval(const PhaseField &f, const mfem::Vector &x, mfem::Vector &re,
+               mfem::Vector &im)
+{
+  constexpr double x0 = -12.0, x1 = 12.0, eps = 0.02, s = 0.002, l2 = 64.0;
+  const double e = std::exp(-(x(0) - x0) * (x(0) - x0) / l2);
+  const double w = eps + (1.0 - eps) * e, dw = -(1.0 - eps) * 2.0 * (x(0) - x0) / l2 * e;
+  const double g = (0.3 * x(2) - 0.2 * x(0) + 0.1 * x(1)) / 30.0, E0 = s / 30.0;
+  const double gr[3] = {-s * (dw * g + w * (-0.2 / 30.0)), -s * w * (0.1 / 30.0),
+                        -s * w * (0.3 / 30.0)};
+  const double rot[3] = {-x(1), x(0) - x1, 0.0};
+  for (int i = 0; i < 3; i++)
+  {
+    const double a = f.grad * gr[i] + f.beta * rot[i] +
+                     ((i == 0 && f.k > 0.0) ? E0 * std::cos(f.k * x(2)) : 0.0);
+    const double b = (i == 0 && f.k > 0.0) ? -E0 * std::sin(f.k * x(2)) : 0.0;
+    re(i) = std::cos(f.theta) * a - std::sin(f.theta) * b;
+    im(i) = std::sin(f.theta) * a + std::cos(f.theta) * b;
+  }
+}
+}  // namespace
+
+// A UNIT PHASE CHANGES NO NUMBER OF A READ (M1 MINOR-2, MAJOR-2; M2 m11): three placements
+// (the reviewer's) read a gradient with a loop and a plane wave, each also times e^{0.7 i}
+// (and the first times e^{2.4 i}): the served energies, the loop residual r, the reading
+// over the wall's own scale, the Im share and the record's groups' spread (the same on both
+// parts) are equal to round-off.
+TEST_CASE("IdentificationV2 Maxwell serving A UNIT PHASE: energies, r, the own-scale "
+          "reading, the Im share and the spread unchanged",
+          "[identificationv2][Serial][Parallel]")
+{
+  MPI_Comm comm = MPI_COMM_WORLD;
+  const double k = 1.0e-2 / 1.9;
+  const std::vector<PhaseField> list = {
+      {1, 1e-7, 0, 0}, {1, 1e-7, 0, 0.7}, {1, 1e-7, 0, 2.4}, {0, 0, k, 0}, {0, 0, k, 0.7}};
+  HeldEntries held;
+  std::vector<ServedPlacement> block;
+  if (Mpi::Root(comm))
+  {
+    block = {MaxwellServed(0, kThreeGroupBuild, held, {1.0, 0.0, 0.0, 1.0}, {-12.0, 0.0}),
+             MaxwellServed(1, kThreeGroupBuild, held, {1.0, 0.0, 0.0, 1.0}, {12.0, 0.0}),
+             MaxwellServed(2, kOneGroupBuild, held, {1.0, 0.0, 0.0, 1.0}, {12.0, 9.0})};
+  }
+  auto serial = MaxwellBox(6);
+  mfem::ParMesh mesh(comm, serial);
+  mfem::ND_FECollection nd(2, 3);
+  mfem::ParFiniteElementSpace vector(&mesh, &nd);
+  std::vector<std::unique_ptr<mfem::ParGridFunction>> gf;
+  std::vector<MaxwellFieldParts> parts;
+  for (const auto &f : list)
+  {
+    for (int p = 0; p < 2; p++)
+    {
+      mfem::VectorFunctionCoefficient c(3,
+                                        [f, p](const mfem::Vector &x, mfem::Vector &v)
+                                        {
+                                          mfem::Vector re(3), im(3);
+                                          PhaseEval(f, x, re, im);
+                                          v = (p == 0) ? re : im;
+                                        });
+      gf.push_back(std::make_unique<mfem::ParGridFunction>(&vector));
+      gf.back()->ProjectCoefficient(c);
+    }
+    parts.push_back({gf[gf.size() - 2].get(), gf.back().get()});
+  }
+  mfem::H1_FECollection h1(1, 3);
+  mfem::ParFiniteElementSpace scalar(&mesh, &h1);
+  mfem::ParGridFunction V(&scalar);
+  V = 0.0;
+  WalkMesh walk(mesh);
+  MaxwellHeldWalls walls;
+  std::vector<MaxwellPlacementRead> reads(block.size());
+  const auto settings = MaxwellSettings();
+  const MaxwellFeet feet;
+  const ChunkConsumer consumer = [&](const WalkedChunk &chunk)
+  {
+    if (chunk.last)
+    {
+      return;
+    }
+    auto r =
+        ReadMaxwellChunk(walk, chunk.placements, chunk.located, chunk.walked, chunk.held,
+                         walls, parts, settings.walk.tau, feet, settings.t_um);
+    for (std::size_t p = 0; p < r.size(); p++)
+    {
+      reads[chunk.members[p]] = std::move(r[p]);
+    }
+  };
+  const std::vector<const mfem::ParGridFunction *> scalars = {&V};
+  const std::vector<double> excitation = {1.0};
+  const auto index = ReadStoreIndex(MaxwellStore(), MaxwellOptions());
+  ServeStoredModels(mesh, block, held, MaxwellStore(), index, MaxwellOptions(), scalars,
+                    excitation, settings, consumer);
+  FinishMaxwellReads(reads, list.size(), comm);
+  double wrong = 0.0, compared = 0.0;
+  const auto near = [](double a, double b)
+  { return std::abs(a - b) <= 1.0e-10 * std::max(std::abs(a), std::abs(b)) + 1.0e-300; };
+  for (const auto &r : reads)
+  {
+    if (r.fields.size() != list.size())
+    {
+      continue;  // a placement not read here (its owner's rank holds it)
+    }
+    for (const auto &[a, b] : std::vector<std::pair<int, int>>{{0, 1}, {0, 2}, {3, 4}})
+    {
+      const auto &x = r.fields[a], &y = r.fields[b];
+      const auto own = [](const MaxwellPlacementField &z)
+      { return z.own_scale > 0.0 ? z.read.reading / z.own_scale : 0.0; };
+      bool same = near(x.read.r, y.read.r) && near(own(x), own(y)) &&
+                  std::abs(x.read.imaginary_share - y.read.imaginary_share) <= 1.0e-10 &&
+                  x.part[0].groups.spread == x.part[1].groups.spread &&
+                  x.part[0].energies.size() == y.part[0].energies.size() &&
+                  x.group_departure.size() == y.group_departure.size();
+      for (std::size_t g = 0; same && g < x.group_departure.size(); g++)
+      {
+        same = near(x.group_departure[g], y.group_departure[g]) &&
+               near(x.part[0].groups.spread[g], y.part[0].groups.spread[g]);
+      }
+      for (std::size_t i = 0; same && i < x.part[0].energies.size(); i++)
+      {
+        same = near(x.part[0].energies[i].energy + x.part[1].energies[i].energy,
+                    y.part[0].energies[i].energy + y.part[1].energies[i].energy);
+      }
+      wrong += same ? 0.0 : 1.0;
+      compared += 1.0;
+    }
+  }
+  Mpi::GlobalSum(1, &wrong, comm);
+  Mpi::GlobalSum(1, &compared, comm);
+  CHECK(compared > 0.0);
+  CHECK(wrong == 0.0);
+}
+
 }  // namespace palace::identv2

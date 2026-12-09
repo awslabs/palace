@@ -903,7 +903,14 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     serving's density integral against Palace's raw interface energy) is checked on
     Palace's own energies against a round-off bar of 1e-9 (a named stop beyond it); the
     per-run table writes a comma of a text cell as ';' and a run with no record at a field
-    as NOT-USED.
+    as NOT-USED. THE QUASI-STATIC PREMISE SHOWN (information, no bar): each record carries
+    its residual (a stored model's read: its loop residual over both parts; a section run:
+    its misclosure over its walls' own scale) and departure (its reading over the owner's
+    own wall scale, both parts at once; the groups' spread is the complex modulus, free of
+    a mode's phase); per field the log's premise line and palace.json's Reading give kR
+    and the served owners' largest of each and the Im share; the per-owner file of a
+    Maxwell run lists frequency, excitation, residual and departure; the per-run table
+    lists reading_own, misclosure_own and the wall length its pieces leave uncovered.
   - IDENTIFICATION v2, THE WIRING, the stored models' energies (lane idv2-wire, W3a;
     `identificationv2servingenergies.hpp`): on a rank's block of served owners, each
     owner's first candidate in rank whose archive passes is taken, its frame checked against

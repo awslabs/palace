@@ -27,6 +27,7 @@
 #include "models/materialoperator.hpp"
 #include "models/surfacepostoperator.hpp"
 #include "utils/communication.hpp"
+#include "utils/constants.hpp"
 #include "utils/enum_string.hpp"
 #include "utils/iodata.hpp"
 
@@ -143,6 +144,13 @@ MaxwellRunInputs MaxwellRunInputsOf(const IoData &iodata, const ResponseCorrecti
       Version4Process(request, iodata.units.GetMeshLengthRelativeScale());
   const PassRadius radius = PassRadiusOf(iodata, process);
   run.settings.models.t_um = kMatchingToleranceR * radius.R_um;
+  // kR's index (M1 MAJOR-2; QM7 (A)): the largest sqrt(eps_r mu_r) of the mesh's
+  // materials, 1 / the smallest light speed (Palace's units: c0 = 1).
+  for (const int attr : mesh.attributes)
+  {
+    inputs.refractive_max =
+        std::max(inputs.refractive_max, 1.0 / mat_op.GetLightSpeedMin(attr));
+  }
   run.settings.models.length_scale = 1.0 / run.um_per_unit;
   run.settings.models.walk.tau = kInFaceToleranceOverR * radius.R;
   run.settings.models.walk.delta_out = kDeltaOutOverR * radius.R;
@@ -424,6 +432,23 @@ MaxwellServing ServeMaxwellRun(
                                                    static_cast<std::int64_t>(drive.size()),
                                                    scale, out.solve.amax.at(F)));
     out.metadata["Fields"].back()["PortInCell"] = out.solve.port_in_cell.at(F);
+    // THE PREMISE (M1 MAJOR-2 step 1; MINORS-OWED 213; QM7 (A)): information, no bar.
+    const MaxwellPremise &pm = out.solve.premise.at(F);
+    const double kR = 2.0 * M_PI * raw[F].frequency * 1.0e9 * inputs.refractive_max *
+                      inputs.run.settings.R_um * 1.0e-6 / electromagnetics::c0_;
+    Mpi::Print(comm,
+               "Identification v2 Maxwell premise, field {} (information, no bar): kR "
+               "{:.3e}; over its served owners the largest loop residual {:.3e} (3D), "
+               "misclosure over the wall's own scale {:.3e} (sections), reading over the "
+               "owner's own wall scale {:.3e}, Im share {:.3e} (3D)\n",
+               F, kR, pm.loop_residual, pm.misclosure_own, pm.reading_own,
+               pm.imaginary_share);
+    auto &reading = out.metadata["Fields"].back()["Reading"];
+    reading["kR"] = kR;
+    reading["LargestLoopResidual3D"] = pm.loop_residual;
+    reading["LargestMisclosureOwnSections"] = pm.misclosure_own;
+    reading["LargestReadingOwn"] = pm.reading_own;
+    reading["LargestImaginaryShare"] = pm.imaginary_share;
   }
   out.rows = MaxwellBatchRows(raw, out.solve.solve.parts, types, regions,
                               inputs.run.entries, bars);
@@ -529,6 +554,8 @@ void AddMaxwellBatch(MaxwellRunRecord &record, const MaxwellServing &served,
   for (const auto &field : raw)
   {
     record.sources.push_back(field.energies);
+    record.source_points.push_back(
+        {field.frequency, static_cast<double>(field.excitation)});
   }
   auto &m = record.metadata;
   m["Words"] = served.metadata.at("Words");

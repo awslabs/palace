@@ -83,13 +83,16 @@ using MaxwellHeldWalls = std::map<std::string, MaxwellHeldWall>;
 // contact check's departure (WM-R12 (3): ContactRunDeparture of the readable pieces against
 // V_k over the wall's largest modulus of phi - V_0); `group_departure` per group its
 // largest complex modulus |phi_c - V_k| over its sheet contacts (V; the groups' spread of
-// the served record, phase-free: M1 MINOR-2; FinishMaxwellReads takes it over A_max).
+// the served record, phase-free: M1 MINOR-2; FinishMaxwellReads takes it over A_max);
+// `own_scale` that wall's largest modulus of phi - V_0 (V; the owner's OWN wall scale, the
+// contact check's: M1 MAJOR-2 takes the reading over it, information).
 struct MaxwellPlacementField
 {
   MaxwellFieldRead read;
   PlacementField part[2];
   double contact = 0.0;
   std::vector<double> group_departure;
+  double own_scale = 0.0;
 };
 
 // ONE PLACEMENT OF A CHUNK AFTER THE MAXWELL READ (on its owner): `refusal` the Maxwell
@@ -105,6 +108,7 @@ struct MaxwellPlacementRead
   std::size_t untiled = 0, feet_off_metal = 0, feet_beyond_thickness = 0;
   std::vector<MaxwellPlacementField> fields;
   bool sliver = false;
+  std::int64_t owner = -1;  // its placement's owner (the consumer's; M1 MAJOR-2)
 };
 
 // THE MAXWELL READ OF A WALKED CHUNK (contract 3.1 (1)-(3); collective): the visited cells'
@@ -139,6 +143,15 @@ ReadMaxwellChunk(WalkMesh &walk, const std::vector<Placement> &placements,
 // has_reading false, the ratio and spreads 0). Returns A_max per field.
 std::vector<double> FinishMaxwellReads(std::vector<MaxwellPlacementRead> &reads,
                                        std::size_t fields, MPI_Comm comm);
+
+// THE 3D READS' PREMISE NUMBERS ON THE ROOT (M1 MAJOR-2 step 1, ruling WM-R57; MINORS-OWED
+// 213; information, no bar): per read placement of the rank (owner >= 0) and field, in
+// order, kOwnReadingWidth doubles: its owner, the field, the read's loop residual r (over
+// both parts, P7M 2.9), its reading over its OWN wall scale (0 where that scale is 0) and
+// its Im share; gathered on the root in rank order (empty elsewhere). Collective.
+inline constexpr std::size_t kOwnReadingWidth = 5;
+std::vector<double> MaxwellOwnReadingsOnRoot(std::span<const MaxwellPlacementRead> reads,
+                                             MPI_Comm comm);
 
 // THE MAXWELL READING'S BAR (contract 3.2; ruling P7M-R6): a placement whose reading at a
 // field exceeds 2 % of the run's A_max is CONDUCTORS at that field (both parts).

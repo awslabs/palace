@@ -439,3 +439,45 @@ TEST_CASE("IdentificationV2 Maxwell solve THE BOXES' COLUMNS: each record's box 
   ServedSolve wrong;
   CHECK_THROWS_AS(MaxwellBoxColumns(entries, ledgers, records, wrong), std::logic_error);
 }
+
+// THE PREMISE NUMBERS (M1 MAJOR-2 step 1, ruling WM-R57; MINORS-OWED 213): two whole
+// fields; owner 4's 3D record (served at field 0, CONDUCTORS at field 1), owner 9's section
+// run 2 (served at both); the 3D rows (owner, field, r, reading over its own scale, Im
+// share) and the runs' rows give each record its residual and departure, and each field the
+// largest over its SERVED records only (a CONDUCTORS record carries its numbers, not
+// counted); a row not whole, or a field out of range, throws.
+TEST_CASE("IdentificationV2 Maxwell solve THE PREMISE NUMBERS: each record's residual and "
+          "reading over its own wall scale, each field's served largest",
+          "[identificationv2][Serial]")
+{
+  std::vector<ServedRecord> records(4);
+  for (int F = 0; F < 2; F++)
+  {
+    auto &a = records[2 * F].record;
+    a.owner = 4, a.field.field = F, a.by = ServedBy::kStoredModel;
+    a.word = (F == 1) ? std::string(kConductorsWord) : std::string();
+    auto &b = records[2 * F + 1];
+    b.run = 2, b.record.owner = 9, b.record.field.field = F;
+    b.record.by = ServedBy::kSectionOwner;
+  }
+  const std::vector<double> own = {4, 0, 3.0e-3, 0.011, 0.25, 4, 1, 5.0e-3, 0.07, 0.5};
+  std::vector<MaxwellRunCheck> runs(2);
+  runs[0].run = 2, runs[0].field = 0, runs[0].misclosure_own = 2.0e-4;
+  runs[0].reading_own = 0.004;
+  runs[1].run = 2, runs[1].field = 1, runs[1].misclosure_own = 6.0e-4;
+  runs[1].reading_own = 0.03;
+  const auto p = MaxwellPremiseOf(own, runs, records, 2);
+  REQUIRE(p.size() == 2);
+  CHECK((records[0].record.residual == 3.0e-3 && records[0].record.departure == 0.011));
+  CHECK((records[2].record.residual == 5.0e-3 && records[2].record.departure == 0.07));
+  CHECK((records[1].record.residual == 2.0e-4 && records[1].record.departure == 0.004));
+  CHECK((records[3].record.residual == 6.0e-4 && records[3].record.departure == 0.03));
+  CHECK((p[0].loop_residual == 3.0e-3 && p[0].imaginary_share == 0.25));
+  CHECK((p[0].misclosure_own == 2.0e-4 && p[0].reading_own == 0.011));
+  CHECK((p[1].loop_residual == 0.0 && p[1].imaginary_share == 0.0));  // CONDUCTORS
+  CHECK((p[1].misclosure_own == 6.0e-4 && p[1].reading_own == 0.03));
+  const std::vector<double> torn = {4, 0, 3.0e-3, 0.011};
+  CHECK_THROWS_AS(MaxwellPremiseOf(torn, runs, records, 2), std::logic_error);
+  const std::vector<double> beyond = {4, 2, 3.0e-3, 0.011, 0.25};
+  CHECK_THROWS_AS(MaxwellPremiseOf(beyond, runs, records, 2), std::logic_error);
+}

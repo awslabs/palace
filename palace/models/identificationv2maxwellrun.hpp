@@ -75,6 +75,7 @@ struct MaxwellRunInputs
   SolvedRun run;
   MaxwellFeet feet;
   std::vector<Point3> port_points;  // PortFacePointsOf(PortFaceAttributesOf)
+  double refractive_max = 1.0;      // the materials' largest sqrt(eps_r mu_r) (kR's)
 };
 MaxwellRunInputs MaxwellRunInputsOf(const IoData &iodata, const ResponseCorrection &request,
                                     const MaterialOperator &mat_op,
@@ -156,6 +157,7 @@ struct MaxwellRunRecord
   nlohmann::json metadata;
   ServedSolve owners;
   std::vector<SourceRawEnergies> sources;
+  std::vector<std::array<double, 2>> source_points;  // per source: f (GHz), excitation
   std::vector<MaxwellRunCheck> run_checks;  // every batch's, its fields numbered on
 };
 void AddMaxwellBatch(MaxwellRunRecord &record, const MaxwellServing &served,

@@ -221,6 +221,7 @@ MaxwellPlacementRead ReadPlacement(const StoredBuild &build,
                                          mf.read.phi[1][v] - mf.read.V[1].at(0)));
     }
     mf.contact = ContactRunDeparture(read_runs, mf.read.phi, mf.read.V, scale);
+    mf.own_scale = scale;
     // The groups' phase-free spread (M1 MINOR-2): each group's largest |phi_c - V_k| over
     // the sheet contacts the core read (its reading is their largest).
     mf.group_departure.assign(mf.read.V[0].size(), 0.0);
@@ -493,6 +494,23 @@ std::vector<double> FinishMaxwellReads(std::vector<MaxwellPlacementRead> &reads,
   return amax;
 }
 
+std::vector<double> MaxwellOwnReadingsOnRoot(std::span<const MaxwellPlacementRead> reads,
+                                             MPI_Comm comm)
+{
+  std::vector<double> local;
+  for (const auto &r : reads)
+  {
+    for (std::size_t f = 0; r.owner >= 0 && f < r.fields.size(); f++)
+    {
+      const auto &x = r.fields[f];
+      const double own = (x.own_scale > 0.0) ? x.read.reading / x.own_scale : 0.0;
+      local.insert(local.end(), {static_cast<double>(r.owner), static_cast<double>(f),
+                                 x.read.r, own, x.read.imaginary_share});
+    }
+  }
+  return Mpi::GatherLarge(local, 0, comm);
+}
+
 ChunkConsumer MaxwellChunkConsumer(MaxwellServingState &state)
 {
   return [&state](const WalkedChunk &chunk)
@@ -553,6 +571,7 @@ ChunkConsumer MaxwellChunkConsumer(MaxwellServingState &state)
     {
       auto &s = serving.at(chunk.members[p]);
       auto &r = reads[p];
+      r.owner = chunk.placements.at(p).owner;
       if (s.by != ServedBy::kStoredModel)
       {
         continue;

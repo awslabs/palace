@@ -4,10 +4,12 @@
 #include "models/identificationv2maxwellsolve.hpp"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <map>
 #include <optional>
 #include <stdexcept>
@@ -278,6 +280,19 @@ MaxwellServedSolve ServeMaxwellSolvedRun(mfem::ParMesh &mesh, const ServingRoute
   out.run_checks = MaxwellRunChecksOnRoot(
       comm, mx.run_checks, route.handover, root ? &route.root->stations.stations : nullptr,
       plan.stretches, out.solve.records, run.settings.models.t_um);
+  // THE PREMISE NUMBERS (M1 MAJOR-2 step 1; information): into each whole record, and per
+  // field its served records' largest.
+  const std::vector<double> own = MaxwellOwnReadingsOnRoot(state.reads, comm);
+  try
+  {
+    out.premise = root ? MaxwellPremiseOf(own, out.run_checks, out.solve.records, n)
+                       : std::vector<MaxwellPremise>{};
+  }
+  catch (const std::exception &e)
+  {
+    local_error = std::string("the premise numbers: ") + e.what();
+  }
+  StopOnAnyRank(comm, local_error);
   return out;
 }
 
@@ -436,6 +451,78 @@ void MaxwellBoxColumns(std::span<const owners::TargetEntry> entries,
       }
     }
   }
+}
+
+namespace
+{
+
+// An index carried as a double (an owner or a field): exact and within [0, bound).
+std::int64_t IndexOf(double x, std::int64_t bound, const char *what)
+{
+  const auto i = static_cast<std::int64_t>(x);
+  if (!(x >= 0.0) || static_cast<double>(i) != x || i >= bound)
+  {
+    throw std::logic_error(
+        fmt::format("a premise row's {} {} is not an index below {}", what, x, bound));
+  }
+  return i;
+}
+
+}  // namespace
+
+std::vector<MaxwellPremise> MaxwellPremiseOf(std::span<const double> own,
+                                             std::span<const MaxwellRunCheck> runs,
+                                             std::span<ServedRecord> records,
+                                             std::size_t fields)
+{
+  if (own.size() % kOwnReadingWidth != 0)
+  {
+    throw std::logic_error("the 3D reads' premise rows are not whole");
+  }
+  const auto F_max = static_cast<std::int64_t>(fields);
+  std::map<std::pair<std::int64_t, std::int64_t>, std::array<double, 3>> of_owner;
+  for (std::size_t i = 0; i < own.size(); i += kOwnReadingWidth)
+  {
+    const auto o = IndexOf(own[i], std::numeric_limits<std::int32_t>::max(), "owner");
+    of_owner[{o, IndexOf(own[i + 1], F_max, "field")}] = {own[i + 2], own[i + 3],
+                                                          own[i + 4]};
+  }
+  std::map<std::pair<std::int64_t, std::int64_t>, const MaxwellRunCheck *> of_run;
+  for (const auto &x : runs)
+  {
+    of_run[{x.run, x.field}] = &x;
+  }
+  std::vector<MaxwellPremise> out(fields);
+  for (auto &served : records)
+  {
+    OwnerRecord &o = served.record;
+    const auto F = IndexOf(static_cast<double>(o.field.field), F_max, "record's field");
+    auto &p = out[static_cast<std::size_t>(F)];
+    const bool kept = o.word.empty() && o.by != ServedBy::kRaw;
+    if (served.run < 0)
+    {
+      const auto x = of_owner.find({o.owner, F});
+      if (x != of_owner.end())
+      {
+        o.residual = x->second[0], o.departure = x->second[1];
+        const bool three_d = kept && o.by == ServedBy::kStoredModel;
+        p.loop_residual = three_d ? std::max(p.loop_residual, o.residual) : p.loop_residual;
+        p.reading_own = three_d ? std::max(p.reading_own, o.departure) : p.reading_own;
+        p.imaginary_share =
+            three_d ? std::max(p.imaginary_share, x->second[2]) : p.imaginary_share;
+      }
+      continue;
+    }
+    const auto x = of_run.find({served.run, F});
+    if (x != of_run.end() && std::isfinite(x->second->misclosure_own) &&
+        std::isfinite(x->second->reading_own))
+    {
+      o.residual = x->second->misclosure_own, o.departure = x->second->reading_own;
+      p.misclosure_own = kept ? std::max(p.misclosure_own, o.residual) : p.misclosure_own;
+      p.reading_own = kept ? std::max(p.reading_own, o.departure) : p.reading_own;
+    }
+  }
+  return out;
 }
 
 }  // namespace palace::identv2

@@ -63,6 +63,17 @@ struct MaxwellSolvedField
 // records whose cell holds a point of `port_points` (PortInCellCounts); port_points their
 // number over ranks. run_checks (on the root; WM-R23 (A)): the section runs' rows
 // (MaxwellRunChecksOnRoot), one a run and whole field.
+// THE PREMISE NUMBERS OF A FIELD (M1 MAJOR-2 step 1, ruling WM-R57; MINORS-OWED 213;
+// information, no bar): over its SERVED records (an empty word, not raw), the largest loop
+// residual r of a 3D read (over both parts), misclosure of a section run over its station
+// walls' own scale, reading over the owner's OWN wall scale (both kinds) and Im share of a
+// 3D read.
+struct MaxwellPremise
+{
+  double loop_residual = 0.0, misclosure_own = 0.0, reading_own = 0.0;
+  double imaginary_share = 0.0;
+};
+
 struct MaxwellServedSolve
 {
   ServedSolve solve;
@@ -72,6 +83,7 @@ struct MaxwellServedSolve
   std::vector<double> port_in_cell;
   double port_points = 0.0;
   std::vector<MaxwellRunCheck> run_checks;
+  std::vector<MaxwellPremise> premise;  // on the root, one a whole field
 };
 
 // THE RUN'S SERVING AFTER THE SOLVE OF A MAXWELL RUN (MX5a): the plan on the root
@@ -140,6 +152,18 @@ std::string MaxwellL5Beyond(std::span<const ServedPartResult> parts);
 void MaxwellBoxColumns(std::span<const owners::TargetEntry> entries,
                        std::span<const owners::CellLedger> ledgers,
                        std::span<const ServedRecord> records, ServedSolve &solve);
+
+// THE PREMISE NUMBERS INTO THE RECORDS (M1 MAJOR-2 step 1; on the root): each whole
+// record's residual and departure over its owner's OWN wall scale: an owner's record (run
+// < 0) from `own` (MaxwellOwnReadingsOnRoot's rows: its loop residual r and reading over
+// its wall's scale), a section run's from its row in `runs` (misclosure_own,
+// reading_own; not finite: left 0); returned per whole field < `fields` its served
+// records' largest (MaxwellPremise). std::logic_error: `own` not whole rows, or a row's
+// owner or field not an integer in range.
+std::vector<MaxwellPremise> MaxwellPremiseOf(std::span<const double> own,
+                                             std::span<const MaxwellRunCheck> runs,
+                                             std::span<ServedRecord> records,
+                                             std::size_t fields);
 
 }  // namespace palace::identv2
 
