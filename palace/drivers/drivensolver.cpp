@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <iostream>
 #include <numbers>
+#include <optional>
 #include <Eigen/Dense>
 #include <fmt/core.h>
 #include <fmt/ranges.h>
@@ -170,6 +171,7 @@ ErrorIndicator DrivenSolver::SweepUniform(SpaceOperator &space_op) const
   // the raw run's); each post-processed field served alone after its outputs (QM5 (A)).
   const auto v2_route = TakeMaxwellServingRoute(response_correction);
   identv2::MaxwellRunRecord v2_record;
+  std::optional<identv2::MaxwellFieldBatch> v2_batch;  // at most 16 fields held (M2)
   if (v2_route)
   {
     post_op.ReleaseSurfaceResponseOperator();
@@ -483,19 +485,22 @@ ErrorIndicator DrivenSolver::SweepUniform(SpaceOperator &space_op) const
           post_op.MeasureAndPrintAll(excitation_idx, int(omega_i), E, B, omega);
       if (v2_route)
       {
-        // The new route's serving of this field alone (MX5b; QM5 (A)).
-        const auto parts = identv2::MaxwellPartsInVolts(
-            E, space_op.GetNDSpace().Get(),
-            iodata.units.Dimensionalize<Units::ValueType::VOLTAGE>(1.0));
-        const identv2::MaxwellSolvedField field{parts[0].get(), parts[1].get()};
-        const identv2::MaxwellFieldRaw raw = identv2::MaxwellFieldRawOf(
-            post_op.GetCachedMaxwellEnergies(), int(omega_i) + 1,
-            iodata.units.Dimensionalize<Units::ValueType::FREQUENCY>(omega) / (2 * M_PI),
-            int(excitation_idx));
-        identv2::ServeMaxwellBatch(
-            iodata, *iodata.solver.surface_response_correction, space_op.GetMaterialOp(),
-            post_op.GetSurfacePostOp(), space_op.GetNDSpace().GetParMesh(), *v2_route,
-            {&field, 1}, {&raw, 1}, *surface_participation, v2_record);
+        // The new route's held field of this step (MX5b; M2 MAJOR-2: at most 16 held).
+        if (!v2_batch)
+        {
+          v2_batch.emplace(iodata, *iodata.solver.surface_response_correction,
+                           space_op.GetMaterialOp(), post_op.GetSurfacePostOp(),
+                           space_op.GetNDSpace().GetParMesh(), *v2_route,
+                           *surface_participation, v2_record);
+        }
+        v2_batch->Add(identv2::MaxwellPartsInVolts(
+                          E, space_op.GetNDSpace().Get(),
+                          iodata.units.Dimensionalize<Units::ValueType::VOLTAGE>(1.0)),
+                      identv2::MaxwellFieldRawOf(
+                          post_op.GetCachedMaxwellEnergies(), int(omega_i) + 1,
+                          iodata.units.Dimensionalize<Units::ValueType::FREQUENCY>(omega) /
+                              (2 * M_PI),
+                          int(excitation_idx)));
       }
 
       // Calculate and record the error indicators.
@@ -517,6 +522,17 @@ ErrorIndicator DrivenSolver::SweepUniform(SpaceOperator &space_op) const
     {
       SaveMetadata(*ksp);
     }
+  }
+  if (v2_route)  // the held fields' last batch, or the word of none (M2 MAJOR-2, m7)
+  {
+    if (!v2_batch)
+    {
+      v2_batch.emplace(iodata, *iodata.solver.surface_response_correction,
+                       space_op.GetMaterialOp(), post_op.GetSurfacePostOp(),
+                       space_op.GetNDSpace().GetParMesh(), *v2_route,
+                       *surface_participation, v2_record);
+    }
+    v2_batch->Finish();
   }
   post_op.MeasureFinalize(indicator);
   if (v2_route)
@@ -559,6 +575,7 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
   // frequency's expanded field served alone after its outputs (QM5 (A)).
   const auto v2_route = TakeMaxwellServingRoute(response_correction);
   identv2::MaxwellRunRecord v2_record;
+  std::optional<identv2::MaxwellFieldBatch> v2_batch;  // at most 16 fields held (M2)
   if (v2_route)
   {
     post_op.ReleaseSurfaceResponseOperator();
@@ -1109,19 +1126,23 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
     post_op.MeasureAndPrintAll(excitation_idx, int(omega_i), E, B, omega);
     if (v2_route)
     {
-      // The new route's serving of this output frequency's field alone (MX5b; QM5 (A)).
-      const auto parts = identv2::MaxwellPartsInVolts(
-          E, space_op.GetNDSpace().Get(),
-          iodata.units.Dimensionalize<Units::ValueType::VOLTAGE>(1.0));
-      const identv2::MaxwellSolvedField field{parts[0].get(), parts[1].get()};
-      const identv2::MaxwellFieldRaw raw = identv2::MaxwellFieldRawOf(
-          post_op.GetCachedMaxwellEnergies(), int(omega_i) + 1,
-          iodata.units.Dimensionalize<Units::ValueType::FREQUENCY>(omega) / (2 * M_PI),
-          excitation_idx);
-      identv2::ServeMaxwellBatch(iodata, *iodata.solver.surface_response_correction,
-                                 space_op.GetMaterialOp(), post_op.GetSurfacePostOp(),
-                                 space_op.GetNDSpace().GetParMesh(), *v2_route, {&field, 1},
-                                 {&raw, 1}, *surface_participation, v2_record);
+      // The new route's held field at this output frequency (an expanded copy; MX5b; M2
+      // MAJOR-2: at most 16 held).
+      if (!v2_batch)
+      {
+        v2_batch.emplace(iodata, *iodata.solver.surface_response_correction,
+                         space_op.GetMaterialOp(), post_op.GetSurfacePostOp(),
+                         space_op.GetNDSpace().GetParMesh(), *v2_route,
+                         *surface_participation, v2_record);
+      }
+      v2_batch->Add(
+          identv2::MaxwellPartsInVolts(
+              E, space_op.GetNDSpace().Get(),
+              iodata.units.Dimensionalize<Units::ValueType::VOLTAGE>(1.0)),
+          identv2::MaxwellFieldRawOf(
+              post_op.GetCachedMaxwellEnergies(), int(omega_i) + 1,
+              iodata.units.Dimensionalize<Units::ValueType::FREQUENCY>(omega) / (2 * M_PI),
+              excitation_idx));
     }
   };
 
@@ -1173,6 +1194,17 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
     }
   }
   space_op.GetWavePortOp().PrintReducedModelStats();
+  if (v2_route)  // the held fields' last batch, or the word of none (M2 MAJOR-2, m7)
+  {
+    if (!v2_batch)
+    {
+      v2_batch.emplace(iodata, *iodata.solver.surface_response_correction,
+                       space_op.GetMaterialOp(), post_op.GetSurfacePostOp(),
+                       space_op.GetNDSpace().GetParMesh(), *v2_route,
+                       *surface_participation, v2_record);
+    }
+    v2_batch->Finish();
+  }
   post_op.MeasureFinalize(indicator);
   if (v2_route)
   {

@@ -194,6 +194,45 @@ void ServeMaxwellBatch(const IoData &iodata, const ResponseCorrection &request,
                        std::span<const MaxwellFieldRaw> raw,
                        SurfaceParticipationTable &table, MaxwellRunRecord &record);
 
+// THE HELD FIELDS OF A MAXWELL RUN (M2 MAJOR-2, m3; rulings WM-R58, WM-R60): an eigenmode
+// run's converged modes and a driven run's post-processed fields (a uniform sweep's solved
+// field a step; an adaptive sweep's field expanded at an output frequency, a copy) are held
+// in volts, at most kMaxwellFieldsPerBatch at once, and served as one batch
+// (ServeMaxwellBatch) when the cap is reached and at Finish: K fields cost ceil(K / 16)
+// batches. A MEMORY CAP, not physics: the held fields' bytes = 16 fields x 2 vectors x the
+// field's size (8 B a local dof), printed a batch. What belongs to the mesh (the walk, the
+// plan, the stored models' read, the section pass, P4's cut, the class table's geometry,
+// the device pieces) is still formed once a batch. Finish with no field ever added: the
+// word 'no field to serve' (no converged mode), no serving. Collective: every rank adds the
+// same fields in the same order.
+inline constexpr std::size_t kMaxwellFieldsPerBatch = 16;
+class MaxwellFieldBatch
+{
+public:
+  MaxwellFieldBatch(const IoData &iodata, const ResponseCorrection &request,
+                    const MaterialOperator &mat_op, const SurfacePostOperator &surf,
+                    mfem::ParMesh &mesh, const ServingRoute &route,
+                    SurfaceParticipationTable &table, MaxwellRunRecord &record);
+  void Add(std::array<std::unique_ptr<mfem::ParGridFunction>, 2> parts,
+           const MaxwellFieldRaw &raw);
+  void Finish();
+  std::size_t Served() const { return served; }
+
+private:
+  const IoData &iodata;
+  const ResponseCorrection &request;
+  const MaterialOperator &mat_op;
+  const SurfacePostOperator &surf;
+  mfem::ParMesh &mesh;
+  const ServingRoute &route;
+  SurfaceParticipationTable &table;
+  MaxwellRunRecord &record;
+  std::vector<std::array<std::unique_ptr<mfem::ParGridFunction>, 2>> held;
+  std::vector<MaxwellFieldRaw> raw_held;
+  std::size_t served = 0;
+  void Serve();
+};
+
 }  // namespace palace::identv2
 
 #endif  // PALACE_MODELS_IDENTIFICATION_V2_MAXWELL_RUN_HPP

@@ -30,6 +30,7 @@
 #include "utils/constants.hpp"
 #include "utils/enum_string.hpp"
 #include "utils/iodata.hpp"
+#include "utils/timer.hpp"
 
 namespace palace::identv2
 {
@@ -609,6 +610,63 @@ void ServeMaxwellBatch(const IoData &iodata, const ResponseCorrection &request,
     local_error = std::string("IDENTIFICATION v2 STOP in the Maxwell batch: ") + e.what();
   }
   StopOnAnyRank(mesh.GetComm(), local_error);
+}
+
+MaxwellFieldBatch::MaxwellFieldBatch(
+    const IoData &iodata, const ResponseCorrection &request, const MaterialOperator &mat_op,
+    const SurfacePostOperator &surf, mfem::ParMesh &mesh, const ServingRoute &route,
+    SurfaceParticipationTable &table, MaxwellRunRecord &record)
+  : iodata(iodata), request(request), mat_op(mat_op), surf(surf), mesh(mesh), route(route),
+    table(table), record(record)
+{
+}
+
+void MaxwellFieldBatch::Add(std::array<std::unique_ptr<mfem::ParGridFunction>, 2> parts,
+                            const MaxwellFieldRaw &raw)
+{
+  held.push_back(std::move(parts));
+  raw_held.push_back(raw);
+  if (held.size() >= kMaxwellFieldsPerBatch)
+  {
+    Serve();
+  }
+}
+
+void MaxwellFieldBatch::Serve()
+{
+  BlockTimer bt(Timer::POSTPRO_RESPONSE);
+  std::vector<MaxwellSolvedField> fields(held.size());
+  double bytes = 0.0;
+  for (std::size_t F = 0; F < held.size(); F++)
+  {
+    fields[F].re = held[F][0].get(), fields[F].im = held[F][1].get();
+    bytes += 8.0 * static_cast<double>(held[F][0]->Size() + held[F][1]->Size());
+  }
+  Mpi::GlobalSum(1, &bytes, mesh.GetComm());
+  Mpi::Print(
+      mesh.GetComm(),
+      "Identification v2 Maxwell batch: fields {} to {} ({} held of the cap {}: {:.0f} "
+      "bytes over the ranks)\n",
+      served, served + held.size() - 1, held.size(), kMaxwellFieldsPerBatch, bytes);
+  ServeMaxwellBatch(iodata, request, mat_op, surf, mesh, route, fields, raw_held, table,
+                    record);
+  served += held.size();
+  held.clear(), raw_held.clear();
+}
+
+void MaxwellFieldBatch::Finish()
+{
+  if (!held.empty())
+  {
+    Serve();
+  }
+  else if (served == 0)  // M2 m7: no converged mode (or no field): a word, no serving
+  {
+    const std::string word = "Identification v2: no field to serve (no converged mode or "
+                             "no post-processed field): nothing is corrected";
+    Mpi::Print(mesh.GetComm(), "{}\n", word);
+    record.metadata["Words"] = word;
+  }
 }
 
 }  // namespace palace::identv2

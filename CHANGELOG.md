@@ -911,6 +911,12 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     and the served owners' largest of each and the Im share; the per-owner file of a
     Maxwell run lists frequency, excitation, residual and departure; the per-run table
     lists reading_own, misclosure_own and the wall length its pieces leave uncovered.
+    MEMORY AND COST: a read's per-vertex potentials and a station's per-knot vectors are
+    emptied once read (the bytes the reads hold at the pass's end are printed); PORT-IN-CELL
+    is counted a field at a time; an eigenmode run's modes and a driven run's fields
+    (uniform or adaptive, every excitation) are served in batches of at most 16 held
+    fields (a memory cap; each batch prints its bytes), not one batch a driven field; a run
+    with no converged mode serves nothing and says so.
   - IDENTIFICATION v2, THE WIRING, the stored models' energies (lane idv2-wire, W3a;
     `identificationv2servingenergies.hpp`): on a rank's block of served owners, each
     owner's first candidate in rank whose archive passes is taken, its frame checked against

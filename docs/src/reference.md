@@ -3554,10 +3554,14 @@ its solve, its frequencies, the quality factors of its ports and their energy
 participations are unchanged, and none of the corrections above is applied. After the
 solve, the surface participations are corrected by post-processing alone, by the same
 route as an electrostatic run's: each near-edge owner is served by a stored model, by its
-section runs, or left raw and counted by a word. An eigenmode run serves every converged
-mode once, after its mode loop; a driven run serves each post-processed field alone (an
-adaptive sweep's field expanded at each output frequency; its reduced post-processing is
-not used on this route).
+section runs, or left raw and counted by a word. The fields are held in volts and served
+in batches of at most 16 (a memory cap, not physics: the held fields take 16 fields x 2
+vectors x the field's size; each batch prints its bytes): an eigenmode run's converged
+modes, a batch when 16 are held and the rest after its mode loop; a driven run's
+post-processed fields (a uniform sweep's solved field a step, an adaptive sweep's field
+expanded at each output frequency, of every excitation; its reduced post-processing is
+not used on this route); what belongs to the mesh is still formed once a batch. A run with
+no converged mode serves nothing and says so.
 
 The stored models are electrostatic. A Maxwell field drives them through its potential on
 the placed wall, read from the line integrals of `E` along the wall's edges, for its real
