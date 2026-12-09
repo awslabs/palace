@@ -378,7 +378,9 @@ inline void ComputeMRI(const Eigen::MatrixXcd &R, Eigen::VectorXcd &q)
 {
   // Compute the coefficients of the minimal rational interpolation (MRI):
   // u = [sum_i u_i q_i / (z - z_i)] / [sum_i q_i / (z - z_i)]. The coefficients are given
-  // by the right singular vector of R corresponding to the minimum singular value.
+  // by the right singular vector of R corresponding to the minimum singular value, skipping
+  // those below the orthogonalization tolerance relative to the largest one (R is then rank
+  // deficient, for example with a sample in the span of the previous ones), with a warning.
   const auto S = R.rows();
   MFEM_ASSERT(S > 0 && R.cols() == S, "Invalid dimension mismatch when computing MRI!");
   Eigen::JacobiSVD<Eigen::MatrixXcd, Eigen::ComputeFullV> svd;
@@ -387,14 +389,18 @@ inline void ComputeMRI(const Eigen::MatrixXcd &R, Eigen::VectorXcd &q)
   auto m = S - 1;
   while (m > 0 && sigma[m] < ORTHOG_TOL * sigma[0])
   {
-    Mpi::Warning("Minimal rational interpolation encountered a rank-deficient matrix: "
-                 "σ[{:d}] = {:.3e} (σ[0] = {:.3e}). This can indicate that the "
-                 "adaptive interpolation is near the accuracy limit of the HDM solves; "
-                 "if adaptive convergence is poor, try tightening "
+    m--;
+  }
+  if (const auto k = S - 1 - m; k > 0)
+  {
+    Mpi::Warning("Minimal rational interpolation encountered a rank-deficient matrix: {:d} "
+                 "of its {:d} singular values {} below {:.0e} σ[0], down to σ[{:d}] = "
+                 "{:.3e} (σ[0] = {:.3e}). This can indicate that the adaptive "
+                 "interpolation is near the accuracy limit of the HDM solves; if adaptive "
+                 "convergence is poor, try tightening "
                  "config[\"Solver\"][\"Linear\"][\"Tol\"] or using a looser "
                  "config[\"Solver\"][\"Driven\"][\"AdaptiveTol\"].\n",
-                 m, sigma[m], sigma[0]);
-    m--;
+                 k, S, (k == 1) ? "is" : "are", ORTHOG_TOL, S - 1, sigma[S - 1], sigma[0]);
   }
   q = svd.matrixV().col(m);
 }
