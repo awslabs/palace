@@ -86,9 +86,9 @@ runs:
           # The image of the GPU runners has several CUDA toolkits, in
           # /usr/local/cuda-<major>.<minor>, and a new release of the image can
           # drop the old ones: stop here, with what the image has, if the one
-          # below is gone. It is not the newest one of the image: hypre 3.2.1
-          # does not compile with the Thrust of CUDA 13.5.
-          CUDA_VERSION=13.4
+          # below is gone. The images for Ubuntu 24.04 and 26.04 both have
+          # CUDA 13.5.
+          CUDA_VERSION=13.5
           CUDA_PREFIX=/usr/local/cuda-${CUDA_VERSION}
           if [[ ! -x "${CUDA_PREFIX}/bin/nvcc" ]]; then
             echo "::error::No CUDA ${CUDA_VERSION} toolkit with nvcc in ${CUDA_PREFIX} on this runner." \
