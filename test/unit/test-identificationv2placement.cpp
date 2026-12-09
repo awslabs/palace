@@ -515,6 +515,47 @@ bool OwnerBlocksByInterval(const std::vector<std::int64_t> &work, int P,
   return ok;
 }
 
+TEST_CASE(
+    "IdentificationV2 serving: the blocks by entry hold each entry on the consecutive "
+    "ranks its work spans (ruling WR-R58)",
+    "[identificationv2][Serial]")
+{
+  // Rows 7, 2, 7, 2, 9, 2 of work 1: ordered items 1, 3, 5 (row 2), 0, 2 (row 7), 4 (row
+  // 9); OwnerBlocks of six ones at three ranks is 0 0 1 1 2 2.
+  const std::vector<std::int64_t> work = {1, 1, 1, 1, 1, 1}, first = {7, 2, 7, 2, 9, 2};
+  CHECK(EntryBlocks(work, first, 3) == std::vector<int>{1, 0, 2, 0, 2, 1});
+  // First rows already in order: OwnerBlocks's blocks, bit for bit.
+  const std::vector<std::int64_t> w2 = {3, 1, 4, 1, 5}, f2 = {0, 0, 1, 1, 2};
+  for (const int P : {1, 2, 4, 14})
+  {
+    CHECK(EntryBlocks(w2, f2, P) == OwnerBlocks(w2, P));
+  }
+  // THE BOUND (the stage line's count): items of random rows 0 .. E - 1 and work 0 .. 9;
+  // the (rank, row) pairs held are at most E + P - 1; owner blocks of the same items hold
+  // far more.
+  std::mt19937 gen(20261209);
+  const int E = 50, P = 16;
+  std::vector<std::int64_t> w(2000), f(2000);
+  for (std::size_t i = 0; i < w.size(); i++)
+  {
+    w[i] = static_cast<std::int64_t>(gen() % 10),
+    f[i] = static_cast<std::int64_t>(gen() % E);
+  }
+  const auto pairs = [&](const std::vector<int> &rank)
+  {
+    std::set<std::pair<int, std::int64_t>> held;
+    for (std::size_t i = 0; i < f.size(); i++)
+    {
+      held.emplace(rank[i], f[i]);
+    }
+    return static_cast<double>(held.size());
+  };
+  const double by_entry = pairs(EntryBlocks(w, f, P)), by_owner = pairs(OwnerBlocks(w, P));
+  CHECK(by_entry <= E + P - 1);
+  CHECK(by_owner > 4.0 * (E + P - 1));
+  CHECK_THROWS(EntryBlocks(w, std::vector<std::int64_t>(3, 0), P));
+}
+
 TEST_CASE("IdentificationV2 mesh side: the owner blocks are cut by work alone",
           "[identificationv2][Serial]")
 {

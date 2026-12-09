@@ -2357,6 +2357,54 @@ std::vector<int> OwnerBlocks(std::span<const std::int64_t> work, int ranks)
   return rank;
 }
 
+std::vector<int> EntryBlocks(std::span<const std::int64_t> work,
+                             std::span<const std::int64_t> first, int ranks)
+{
+  MFEM_VERIFY(work.size() == first.size(), "Entry blocks need one first row an item!");
+  std::vector<std::size_t> order(work.size());
+  std::iota(order.begin(), order.end(), std::size_t{0});
+  std::stable_sort(order.begin(), order.end(),
+                   [&](std::size_t a, std::size_t b) { return first[a] < first[b]; });
+  std::vector<std::int64_t> ordered(work.size());
+  for (std::size_t k = 0; k < order.size(); k++)
+  {
+    ordered[k] = work[order[k]];
+  }
+  const auto blocks = OwnerBlocks(ordered, ranks);
+  std::vector<int> rank(work.size(), 0);
+  for (std::size_t k = 0; k < order.size(); k++)
+  {
+    rank[order[k]] = blocks[k];
+  }
+  return rank;
+}
+
+std::vector<std::int64_t> FirstCandidateRows(const StoreIndex &index,
+                                             const std::vector<std::string> &names,
+                                             MPI_Comm comm)
+{
+  const bool root = Mpi::Root(comm);
+  auto n = static_cast<std::int64_t>(root ? names.size() : 0);
+  Mpi::Broadcast(1, &n, 0, comm);
+  std::vector<std::int64_t> rows(static_cast<std::size_t>(n), 0);
+  if (root)
+  {
+    std::map<std::string, std::int64_t> row_of;  // a name's first row
+    for (std::size_t r = 0; r < index.rows.size(); r++)
+    {
+      row_of.emplace(index.rows[r].name, static_cast<std::int64_t>(r));
+    }
+    const auto none = static_cast<std::int64_t>(index.rows.size());
+    for (std::size_t i = 0; i < names.size(); i++)
+    {
+      const auto it = row_of.find(names[i]);
+      rows[i] = (it != row_of.end()) ? it->second : none;
+    }
+  }
+  Mpi::Broadcast(static_cast<int>(n), rows.data(), 0, comm);
+  return rows;
+}
+
 namespace
 {
 
