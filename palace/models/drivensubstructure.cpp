@@ -246,6 +246,12 @@ std::array<std::complex<double>, 8> Coefficients(double omega)
 // unknowns of its complex terms alone.
 constexpr std::array<int, 3> kImaginaryParts = {1, 2, 5};
 
+// The most elements of the environment of a leaf of the hierarchical condensation by
+// default, in their unknowns (see Factor): the fastest leaves at third order held 29-45 M
+// rows (about 18 a tetrahedron) on the flip-chip test chips and the QPU, from 2 leaves on
+// the QPU to 8 on DS-CTX-005, and leaves of the same elements were fastest at second order.
+constexpr long long kLeafElements = 3000000;
+
 // The most unknowns of complex terms of a real system, unless Γ has more (their dense
 // elimination costs about as much as the factorization of S_E at that size), and at most
 // half its rows (beyond which a complex factorization costs no more).
@@ -757,6 +763,29 @@ void DrivenSubstructure::Factor(Side &side, double omega, int ny,
       const long peak0 = memory_reporting::GetPeakMemory();
       MPI_Barrier(comm);
       const double t0 = MPI_Wtime();
+      // The leaves' size: given, or by default for the hierarchical condensation the
+      // unknowns of kLeafElements elements of the environment, so that it follows the
+      // order, and for MUMPS's ordering kNestedDissectionLeafRows.
+      long long rows = leaf_rows;
+      if (rows == 0 && hierarchical)
+      {
+        const auto &mesh = *space_op.GetNDSpace().Get().GetParMesh();
+        double elements = 0.0;
+        for (int e = 0; e < mesh.GetNE(); e++)
+        {
+          elements +=
+              (std::ranges::find(env.attrs, mesh.GetAttribute(e)) != env.attrs.end());
+        }
+        Mpi::GlobalSum(1, &elements, comm);
+        rows = static_cast<long long>(static_cast<double>(kLeafElements) *
+                                      static_cast<double>(sys.n_glob) /
+                                      std::max(elements, 1.0)) +
+               1;
+      }
+      else if (rows == 0)
+      {
+        rows = kNestedDissectionLeafRows;
+      }
       // The rows of a mesh entity's unknowns ordered together in the leaves, a row of no
       // true DOF (a bordering unknown) alone.
       const auto entity = TrueDofEntities(space_op.GetNDSpace().Get());
@@ -768,7 +797,7 @@ void DrivenSubstructure::Factor(Side &side, double omega, int ny,
       }
       auto nd = NestedDissection(comm, n_loc, sys.irn, sys.jcn, sys.rows,
                                  *space_op.GetNDSpace().Get().Dof_TrueDof_Matrix(),
-                                 schur_vars, leaf_rows, groups);
+                                 schur_vars, rows, groups);
       MPI_Barrier(comm);
       const double seconds = MPI_Wtime() - t0;
       double grow[2];
@@ -783,13 +812,15 @@ void DrivenSubstructure::Factor(Side &side, double omega, int ny,
         (leaf ? leaves : separators) += nd.size[k];
         largest = leaf ? largest : std::max(largest, nd.size[k]);
       }
-      Mpi::Print(comm,
-                 " Nested dissection of the environment over {:d} processes in {:.1f} s "
-                 "(peak memory per rank +{} max, +{} avg): {:d} unknowns in the leaves, "
-                 "{:d} in the separators (largest {:d}, at the root {:d})\n",
-                 Mpi::Size(comm), seconds, memory_reporting::FormatBytes(grow[0]),
-                 memory_reporting::FormatBytes(grow[1] / Mpi::Size(comm)), leaves,
-                 separators, largest, nd.size.empty() ? 0 : nd.size[0]);
+      Mpi::Print(
+          comm,
+          " Nested dissection of the environment over {:d} processes, into leaves of "
+          "at most {:d} unknowns, in {:.1f} s (peak memory per rank +{} max, +{} "
+          "avg): {:d} unknowns in the leaves, {:d} in the separators (largest {:d}, at "
+          "the root {:d})\n",
+          Mpi::Size(comm), rows, seconds, memory_reporting::FormatBytes(grow[0]),
+          memory_reporting::FormatBytes(grow[1] / Mpi::Size(comm)), leaves, separators,
+          largest, nd.size.empty() ? 0 : nd.size[0]);
 #if defined(MFEM_USE_MUMPS)
       if (hierarchical && side.real)
       {
