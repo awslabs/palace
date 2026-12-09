@@ -1699,4 +1699,17 @@ TEST_CASE(
   AddSectionContactCounts(std::vector<ServedRun>(2), 0, none);
   CHECK((none.sections == 0.0 && std::isnan(none.largest_passing) &&
          std::isnan(none.smallest_refused)));
+  // THE PLACES NOT READ (WR-R54): each run's counts summed alike at every part, in double.
+  runs[1].unread_runs = 1.0, runs[1].unread_places = 2.0, runs[1].blind_groups = 1.0;
+  runs[3].unread_runs = 1.0, runs[3].unread_places = 1.0;
+  for (const std::size_t f : {0, 1})
+  {
+    ContactCounts c;
+    AddSectionContactCounts(runs, f, c);
+    static_assert(std::is_same_v<decltype(c.unread_section_runs), double>);
+    static_assert(std::is_same_v<decltype(c.blind_section_groups), double>);
+    CHECK((c.unread_section_runs == 2.0 && c.unread_section_places == 3.0 &&
+           c.blind_section_groups == 1.0));
+  }
+  CHECK((c0.unread_section_runs == 0.0 && none.blind_section_groups == 0.0));
 }

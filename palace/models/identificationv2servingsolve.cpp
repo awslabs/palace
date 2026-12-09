@@ -175,6 +175,9 @@ void AddSectionContactCounts(std::span<const ServedRun> runs, std::size_t f,
     const bool refused = d > kContactRunBar;  // NaN: not read, never refused
     counts.sections += refused ? 1.0 : 0.0;
     counts.sections_sliver += (run.sliver && !refused) ? 1.0 : 0.0;
+    counts.unread_section_runs += run.unread_runs;  // WR-R54
+    counts.unread_section_places += run.unread_places;
+    counts.blind_section_groups += run.blind_groups;
     if (refused && !(counts.smallest_refused <= d))
     {
       counts.smallest_refused = d;

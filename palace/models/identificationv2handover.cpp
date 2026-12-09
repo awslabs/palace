@@ -16,6 +16,7 @@
 #include <string>
 #include <tuple>
 #include <utility>
+#include "models/identificationv2contactruns.hpp"
 #include "models/identificationv2preflight.hpp"
 #include "models/identificationv2split.hpp"
 #include "models/surfaceresponseoperator.hpp"
@@ -52,7 +53,7 @@ bool Tier3(LookupReason reason)
 }
 
 // Two cells' answers equal for one run (12.6): the reason, causes, flag and the candidates
-// (entry, s_z, box entries) in rank.
+// (entry, s_z, box entries, the places not read: WR-R54) in rank.
 bool SameAnswer(const LookupAnswer &a, const LookupAnswer &b)
 {
   if (std::tie(a.reason, a.cause, a.fallback, a.fallback_cause, a.clipped) !=
@@ -64,7 +65,8 @@ bool SameAnswer(const LookupAnswer &a, const LookupAnswer &b)
   for (std::size_t k = 0; k < a.candidates.size(); k++)
   {
     const auto &x = a.candidates[k], &y = b.candidates[k];
-    if (x.entry != y.entry || x.placed.s_z != y.placed.s_z || x.box_entry != y.box_entry)
+    if (x.entry != y.entry || x.placed.s_z != y.placed.s_z || x.box_entry != y.box_entry ||
+        x.unread_places != y.unread_places)
     {
       return false;
     }
@@ -490,7 +492,8 @@ void PutAnswer(Writer &w, const LookupAnswer &a)
     w.Put<std::int32_t>(f.s_z);
     w.Put(c.group_off), w.Put(c.group_conductors), w.Put(c.box_entry);
     w.Put<std::uint8_t>((c.reading_no_box ? 1 : 0) | (c.reading_differs ? 2 : 0));
-    w.Put(c.unread_contacts);  // WR-R50
+    w.Put(c.unread_contacts);              // WR-R50
+    w.Put<std::uint8_t>(c.unread_places);  // WR-R54
   }
 }
 
@@ -524,6 +527,7 @@ LookupAnswer GetAnswer(Reader &r)
     const auto flags = r.Get<std::uint8_t>();
     c.reading_no_box = (flags & 1) != 0, c.reading_differs = (flags & 2) != 0;
     c.unread_contacts = r.Values<std::int32_t>();  // WR-R50
+    c.unread_places = r.Get<std::uint8_t>();       // WR-R54
   }
   return a;
 }
@@ -1153,17 +1157,32 @@ std::map<std::string, std::string> HandOverDumpFiles(const HandOver &h)
   files["owner_runs.npy"] = Npy("<i8", {h.owner_runs.size()}, h.owner_runs);
   std::vector<std::int32_t> stretch, chain;
   std::vector<std::uint8_t> claim_kind;
-  std::vector<double> s, at;
+  std::vector<double> s, at, places;
   for (const auto &run : h.runs)
   {
     runs.push_back(&run.answer);
     claim_kind.push_back(run.claim_kind);
     stretch.push_back(run.stretch), s.push_back(run.s_lo), s.push_back(run.s_hi);
+    for (const auto &c : run.answer.candidates)  // WR-R54: each place not read, by key
+    {
+      for (int k = 0; k < 4; k++)
+      {
+        const int j = k / 2, side = (k % 2 == 0) ? -1 : 1;
+        if ((c.unread_places >> ContactPlaceBit(j, side)) & 1)
+        {
+          places.insert(places.end(), {static_cast<double>(run.stretch), run.s_lo, run.s_hi,
+                                       static_cast<double>(c.entry), static_cast<double>(j),
+                                       static_cast<double>(side)});
+        }
+      }
+    }
   }
   Candidates(files, "run", runs);
   files["run_claim_kind.npy"] = Npy("|u1", {claim_kind.size()}, claim_kind);
   files["run_stretch.npy"] = Npy("<i4", {stretch.size()}, stretch);
   files["run_s.npy"] = Npy("<f8", {s.size() / 2, 2}, s);
+  // (stretch, s_lo, s_hi, candidate entry, sheet, side) a row (ContactPlaceBit's layout).
+  files["run_unread_places.npy"] = Npy("<f8", {places.size() / 6, 6}, places);
   for (const auto &node : h.wedge)
   {
     chain.push_back(node.chain), at.push_back(node.s);

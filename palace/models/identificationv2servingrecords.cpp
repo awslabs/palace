@@ -57,14 +57,16 @@ SectionGroupFramePoints(const SectionProblem &p,
     const double x0 = p.x0[sheet][at], x1 = p.x1[sheet][at];
     const bool open0 = std::abs(x0 + p.a) <= kSmpEdgeUm,
                open1 = std::abs(x1 - p.a) <= kSmpEdgeUm;
+    if (!(open0 && open1) && !(x1 - x0 > 2.0 * t_um))
+    {
+      // No guaranteed point on the device's metal: GROUPS. A half-open interval too (ruling
+      // WR-R53): its point 2 t inside the closed end would lie beyond the piece.
+      return std::nullopt;
+    }
     double x = 0.5 * (x0 + x1);
     if (open0 != open1)
     {
       x = open0 ? x1 - 2.0 * t_um : x0 + 2.0 * t_um;  // 2 t inside its one closed end
-    }
-    else if (!open0 && !(x1 - x0 > 2.0 * t_um))
-    {
-      return std::nullopt;  // no guaranteed point on the device's metal: GROUPS
     }
     points[k] = {x, (sheet == 0) ? 0.0 : p.g};
   }

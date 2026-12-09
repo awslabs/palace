@@ -13,6 +13,7 @@
 #include <set>
 #include <stdexcept>
 #include <utility>
+#include "models/identificationv2contactruns.hpp"
 #include "models/identificationv2split.hpp"
 
 namespace palace::identv2
@@ -956,6 +957,8 @@ LookupAnswer LibraryLookup::FindStation(const LookupStation &station,
     c.reading = {0, 0};
     const auto &e = entry.build.entry;
     c.placed.s_z = SectionStationSz(station.substrate_side);  // WR-R22: a section's
+    // WR-R54: the stored contact places the station's own cross-section does not hold.
+    c.unread_places = SectionUnreadPlaces(station.problem, *entry.section);
     for (const auto &declared : options_.boxes)
     {
       c.box_entry.push_back(FindBoxEntry(entry.build.row.name, station.smp, declared));
