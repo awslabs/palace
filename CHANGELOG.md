@@ -26,7 +26,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     solve and a symmetric update: about half the operations of LU) and stores L once (no
     `F12`, no pivots); its matrix equilibration, which would make the matrix unsymmetric, is
     skipped. A front whose pivot block is not positive definite is factored by LU (the
-    answer stays right) and the log says how many. A new STRUMPACK patch of the superbuild
+    answer stays right) and the log says how many. STRUMPACK may be built with or without
+    OpenMP (the patch gives its OpenMP triangular solve the transposed cases that the
+    Cholesky fronts use). A new STRUMPACK patch of the superbuild
     and the Spack package (`strumpack_cholesky_fronts.diff`). Refused at load unless
     `"Type"` is STRUMPACK, the problem is electrostatic, no `"STRUMPACKCompressionType"`
     is set and STRUMPACK is a CPU build with the patch. SchemaVer 8-6-0

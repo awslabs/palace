@@ -1452,7 +1452,12 @@ block, use L and its transpose. STRUMPACK's matrix equilibration is skipped (it 
 the matrix unsymmetric) and its selective inversion applies to LU fronts only. A front
 whose pivot block is not positive definite is factored by LU: the answer stays right and
 the log says how many fronts. Within a front the Cholesky factorization and the update are
-single LAPACK and BLAS calls (with OpenMP, no tasks within a front as for LU). The key
+single LAPACK and BLAS calls: with OpenMP, unlike LU, they make no tasks within a front
+(the tree of fronts is factored and solved in tasks as for LU). On the electrostatic runs
+measured (one and two nodes, up to 20 million unknowns, Orders 3 to 5) the numeric
+factorization took 0.44 to 0.60 of the time of LU, the whole run 0.49 to 0.93, and the peak
+memory of a node 0.85 to 0.91 of LU's; the solves take longer where LU inverts its
+distributed fronts (selective inversion). The key
 requires `Type` STRUMPACK, no `STRUMPACKCompressionType` and a CPU build of STRUMPACK with
 Palace's patch (superbuild and Spack package); the other positive definite problems
 (magnetostatic, transient) are refused, a later step.
