@@ -482,7 +482,7 @@ ServeElectrostaticRun(const IoData &iodata, const ResponseCorrection &request,
   const auto serving = std::chrono::steady_clock::now();
   out.solve = ServeSolvedRun(laplace_op.GetH1Space().GetParMesh(), route, parts, run);
   MPI_Comm comm = laplace_op.GetComm();
-  NoteSamplesAcceptedByImage(comm, out.metadata);  // E-21a (idv2-census): all ranks
+  NoteSamplesAcceptedByImage(comm, out.metadata);  // E-21a: all ranks
   const std::chrono::duration<double> served = std::chrono::steady_clock::now() - serving;
   Mpi::Print(
       comm,

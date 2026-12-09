@@ -17,7 +17,7 @@ namespace palace::identv2
 // within the plane bar of the sample (1e-10 x the element's scale + 64 ulps of the
 // sample), whatever flag the map returns (InterfaceDensityAt): the flag never decides
 // alone. A sample so accepted with a flag other than Inside is COUNTED here, on the rank
-// that holds it, in TWO NAMED COUNTS by the flag (ruling CN-R55; the wiring lane's WR-R74):
+// that holds it, in TWO NAMED COUNTS by the flag (rulings CN-R55, WR-R74):
 // Outside (the map converged; the reference point lies outside the reference triangle):
 // OUTSIDE THEIR ELEMENT BY DESIGN, the nodes of the cut cells' signed decomposition of a
 // circular segment, where the element's own polynomial is read extended (information);
