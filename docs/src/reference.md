@@ -1444,23 +1444,29 @@ initial guess of its own Krylov solve, which tests it and iterates on when it is
 tolerance: the response matrices move at round-off only. The key requires STRUMPACK or
 MUMPS on one multigrid level with FGMRES (or GMRES preconditioned on the right)
 and an initial guess; a block of n excitations holds 2 n vectors of the system's size.
-Setting `Solver.Linear.STRUMPACKCholesky` to true makes STRUMPACK factor its dense fronts
-by Cholesky for the symmetric positive definite matrix of an electrostatic problem: the
-pivot block of a front F11 = L L^H, one triangular solve and a symmetric update, about half
-the operations of LU; L is stored once and the solves, of one right-hand side or of a
-block, use L and its transpose. STRUMPACK's matrix equilibration is skipped (it would make
-the matrix unsymmetric) and its selective inversion applies to LU fronts only. A front
-whose pivot block is not positive definite is factored by LU: the answer stays right and
-the log says how many fronts. Within a front the Cholesky factorization and the update are
-single LAPACK and BLAS calls: with OpenMP, unlike LU, they make no tasks within a front
-(the tree of fronts is factored and solved in tasks as for LU). On the electrostatic runs
-measured (one and two nodes, up to 20 million unknowns, Orders 3 to 5) the numeric
-factorization took 0.44 to 0.60 of the time of LU, the whole run 0.49 to 0.93, and the peak
-memory of a node 0.85 to 0.91 of LU's; the solves take longer where LU inverts its
-distributed fronts (selective inversion). The key
-requires `Type` STRUMPACK, no `STRUMPACKCompressionType` and a CPU build of STRUMPACK with
-Palace's patch (superbuild and Spack package); the other positive definite problems
-(magnetostatic, transient) are refused, a later step.
+For the symmetric positive definite matrix of an electrostatic or transient problem,
+STRUMPACK factors its dense fronts by Cholesky: the pivot block of a front F11 = L L^H, one
+triangular solve and a symmetric update, about half the operations of LU; L is stored once
+and the solves, of one right-hand side or of a block, use L and its transpose. There is no
+key: the problem type decides, as for STRUMPACK's selective inversion, when no
+`STRUMPACKCompressionType` is set and STRUMPACK is a CPU build with Palace's patch
+(superbuild and Spack package); otherwise the fronts are factored by LU as before, also for
+the other problem types (the curl-curl matrix of a magnetostatic problem is only
+semi-definite, and the shifted preconditioner matrix of an eigenmode or driven problem
+gains nothing). STRUMPACK's matrix equilibration is skipped (it would make the matrix
+unsymmetric) and its selective inversion applies to LU fronts only. Within a front the
+Cholesky factorization of the pivot block and the update are single LAPACK and BLAS calls:
+with OpenMP, unlike LU, they make no tasks within a front (the tree of fronts and the
+triangular solves make tasks as for LU). A front whose pivot block is not positive definite
+is factored by LU: the answer stays right and the log says how many fronts (`STRUMPACK: M of
+the N fronts were not positive definite and were factored by LU instead of Cholesky`); with
+`Problem.Verbose` 2 or more it says when all N were factored by Cholesky. On the
+electrostatic runs measured (one and two nodes, up to 20 million unknowns, Orders 3 to 5)
+the numeric factorization took 0.44 to 0.60 of the time of LU, the whole run 0.49 to 0.93,
+and the peak memory of a node 0.85 to 0.91 of LU's; the solves take longer where LU inverts
+its distributed fronts (selective inversion). On the transient cases measured (Orders 5 and
+6, one factorization for 200 time steps, two and eight processes) the preconditioner took
+0.86 to 1.00 of its time with LU.
 For a coupled coupon containing two independent conductors, the final excitation combines
 a conforming conductor-state trace on `Attributes` with `TerminalAttributes` held at one
 volt. This adds the conductor-voltage basis field while all other essential boundaries
