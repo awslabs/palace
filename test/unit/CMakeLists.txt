@@ -6,7 +6,7 @@
 #
 
 # Add Catch2
-if(PALACE_BUILD_EXTERNAL_DEPS)
+if(PALACE_FETCH_CATCH2)
   Include(FetchContent)
   FetchContent_Declare(Catch2
     GIT_REPOSITORY https://github.com/catchorg/Catch2.git
@@ -188,11 +188,19 @@ set_property(
 )
 
 # Add paths for test data files. MFEM installs its data directory, with the meshes the tests
-# use, next to its lib directory.
-cmake_path(GET MFEM_LIBRARY_DIR PARENT_PATH MFEM_DATA_DIR)
-cmake_path(APPEND MFEM_DATA_DIR data)
+# use, in its install prefix, usually next to its lib directory.
+set(PALACE_MFEM_DATA_DIR "" CACHE PATH
+  "MFEM data directory for the unit tests (default: data/ next to the MFEM lib directory)"
+)
+set(MFEM_DATA_DIR "${PALACE_MFEM_DATA_DIR}")
+if(NOT MFEM_DATA_DIR)
+  cmake_path(GET MFEM_LIBRARY_DIR PARENT_PATH MFEM_DATA_DIR)
+  cmake_path(APPEND MFEM_DATA_DIR data)
+endif()
 if(NOT EXISTS "${MFEM_DATA_DIR}/star.mesh")
-  message(WARNING "MFEM data directory not found at ${MFEM_DATA_DIR}")
+  message(WARNING
+    "MFEM data directory not found at ${MFEM_DATA_DIR}, set PALACE_MFEM_DATA_DIR"
+  )
 endif()
 target_compile_definitions(
   unit-tests
@@ -207,7 +215,7 @@ target_compile_definitions(
 message(STATUS "Configured unit-tests target for unit tests using Catch2")
 
 # Install Catch2 libraries
-if(PALACE_BUILD_EXTERNAL_DEPS)
+if(PALACE_FETCH_CATCH2)
   install(
     TARGETS Catch2
     LIBRARY DESTINATION lib

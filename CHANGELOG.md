@@ -341,7 +341,8 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     [PR 1342](https://github.com/awslabs/palace/pull/1342).
   - `palace/` requires an MFEM built with CMake, links the libraries MFEM was built with
     through it, and uses OpenMP, CUDA, or HIP when MFEM does. The matching `PALACE_WITH_*`
-    and `*_DIR` options are gone. Spack builds `palace/` directly.
+    and `*_DIR` options are gone. Spack builds `palace/` directly, and the superbuild no
+    longer has `PALACE_BUILD_EXTERNAL_DEPS`.
     [PR 1113](https://github.com/awslabs/palace/pull/1113).
 
 ## [0.20.0] - 2026-11-23

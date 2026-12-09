@@ -119,12 +119,8 @@ if(PALACE_WITH_CUDA)
     "-DCMAKE_CUDA_FLAGS=${MFEM_CUDA_FLAGS}"
     "-DMFEM_USE_CUDSS=${PALACE_WITH_CUDSS}"
   )
-  if(PALACE_WITH_CUDSS AND NOT "${CUDSS_DIR}" STREQUAL "")
-    list(APPEND MFEM_OPTIONS
-      "-DCUDSS_DIR=${CUDSS_DIR}"
-    )
-  endif()
   if(PALACE_WITH_CUDSS)
+    list(APPEND MFEM_OPTIONS "-DCUDSS_DIR=${CUDSS_DIR}")
     # cuDSS loads its MPI calls from a small plugin that must be compiled against the same
     # MPI as Palace. Build it from the source NVIDIA ships with cuDSS rather than using the
     # bundled Open MPI binary.
