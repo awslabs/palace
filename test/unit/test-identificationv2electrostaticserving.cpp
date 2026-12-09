@@ -19,6 +19,8 @@
 #include "fem/mesh.hpp"
 #include "fixtures.hpp"
 #include "models/identificationv2electrostaticserving.hpp"
+#include "models/identificationv2ownercellscut.hpp"
+#include "models/identificationv2ownercellsmesh.hpp"
 #include "models/materialoperator.hpp"
 #include "models/surfacepostoperator.hpp"
 #include "utils/communication.hpp"
@@ -438,6 +440,164 @@ TEST_CASE(
     checked++;
   }
   CHECK(checked == 2);
+}
+
+namespace
+{
+
+// A density of the boundary element number k: a polynomial of degree 2 on the plane z =
+// 0.5, another on every element; positive on [0, 2]^2.
+double ElementPolynomialAt(int k, double x, double y)
+{
+  return 1.0 + 0.37 * k + (0.5 + 0.1 * k) * x - 0.3 * y + (0.2 + 0.05 * k) * x * y;
+}
+
+class ElementPolynomial : public mfem::Coefficient
+{
+public:
+  double Eval(mfem::ElementTransformation &T, const mfem::IntegrationPoint &ip) override
+  {
+    mfem::Vector x(3);
+    T.Transform(ip, x);
+    return ElementPolynomialAt(T.ElementNo, x(0), x(1));
+  }
+};
+
+}  // namespace
+
+TEST_CASE("IdentificationV2 serving THE SURFACE DENSITY'S SIGNED NODES: a circular segment "
+          "reads its own element's polynomial extended, not the holder's",
+          "[identificationv2][Serial]")
+{
+  // Ruling WR-R74. P4 integrates a circular segment as the sector about the arc's centre c
+  // minus the triangle (c, E, A) (AppendRegionSamples, design note 4.4). With c a metal
+  // vertex up to about R away, most nodes of both pieces lie OUTSIDE the element on its
+  // plane, where their common part cancels on the ELEMENT'S OWN density extended. Read on
+  // the element that holds a node, two different rules meet a discontinuous integrand:
+  // wrong, silently. Each top element carries its own polynomial here; a segment inside
+  // one element, its nodes reaching 1.01 reference units outside it (the largest reach on
+  // the served twins, E-21's reading), is read against the converged integral of that
+  // element's polynomial. THE FLOOR of the cancellation is the rounding of the sector and
+  // the triangle, not of the segment: |error| <= 64 eps x the gross sum of |w rho|.
+  // Measured here (reach 1.03, beta 0.061 rad): gross 725 x the segment, error 7.6e-13 of
+  // the segment (4.7 eps x gross); read on the holders, the segment is off by 4.3 x itself.
+  auto serial =
+      mfem::Mesh::MakeCartesian3D(4, 4, 1, mfem::Element::TETRAHEDRON, 2.0, 2.0, 0.5);
+  mfem::ParMesh pmesh(MPI_COMM_SELF, serial);
+  const double z = 0.5;
+  // A point's flag and reach outside element be in its reference units (max(-xi, -eta,
+  // xi + eta - 1)); the top element holding a point (-1: none).
+  const auto reference = [&](int be, double x, double y)
+  {
+    mfem::IsoparametricTransformation T;
+    pmesh.GetBdrElementTransformation(be, &T);
+    mfem::InverseElementTransformation inverse(&T);
+    inverse.SetSolverType(mfem::InverseElementTransformation::Newton);
+    inverse.SetInitialGuessType(mfem::InverseElementTransformation::Center);
+    double p[3] = {x, y, z};
+    mfem::Vector point(p, 3);
+    mfem::IntegrationPoint ip;
+    const int found = inverse.Transform(point, ip);
+    return std::make_pair(found, std::max({-ip.x, -ip.y, ip.x + ip.y - 1.0}));
+  };
+  const auto holder = [&](double x, double y)
+  {
+    for (int be = 0; be < pmesh.GetNBE(); be++)
+    {
+      mfem::Vector c(3);
+      auto *T = pmesh.GetBdrElementTransformation(be);
+      T->Transform(mfem::Geometries.GetCenter(T->GetGeometryType()), c);
+      if (std::abs(c(2) - z) < 1.0e-12 &&
+          reference(be, x, y).first == mfem::InverseElementTransformation::Inside)
+      {
+        return be;
+      }
+    }
+    return -1;
+  };
+  const int k = holder(1.85, 1.8);
+  REQUIRE(k >= 0);
+  // The chord through the element's centroid g across u = (1, 1) / sqrt 2, its half the
+  // inradius's half: the segment lies in the incircle; its centre c = g - L u.
+  mfem::Array<int> vs;
+  pmesh.GetBdrElementVertices(k, vs);
+  REQUIRE(vs.Size() == 3);
+  std::array<owners::Point2, 3> v{};
+  for (int i = 0; i < 3; i++)
+  {
+    v[i] = {pmesh.GetVertex(vs[i])[0], pmesh.GetVertex(vs[i])[1]};
+  }
+  const owners::Point2 g{(v[0][0] + v[1][0] + v[2][0]) / 3.0,
+                         (v[0][1] + v[1][1] + v[2][1]) / 3.0};
+  const double area = 0.5 * std::abs((v[1][0] - v[0][0]) * (v[2][1] - v[0][1]) -
+                                     (v[1][1] - v[0][1]) * (v[2][0] - v[0][0])),
+               perimeter = std::hypot(v[1][0] - v[0][0], v[1][1] - v[0][1]) +
+                           std::hypot(v[2][0] - v[1][0], v[2][1] - v[1][1]) +
+                           std::hypot(v[0][0] - v[2][0], v[0][1] - v[2][1]),
+               half = area / perimeter;
+  const owners::Point2 u{std::sqrt(0.5), std::sqrt(0.5)};
+  const auto rules = owners::MfemPieceRules(2);
+  std::vector<owners::Sample> samples;
+  owners::CircularSegment cs;
+  double reach = 0.0;
+  for (double L = 0.3; L < 1.6 && reach < 1.01; L += 0.02)
+  {
+    cs = {{g[0] - L * u[0], g[1] - L * u[1]}, u, std::hypot(L, half), std::atan2(half, L)};
+    samples.clear();
+    owners::AppendRegionSamples({{}, {cs}, {}}, 1.0, rules, samples);
+    reach = 0.0;
+    for (const auto &s : samples)
+    {
+      reach = std::max(reach, reference(k, s.x[0], s.x[1]).second);
+    }
+  }
+  REQUIRE(reach >= 1.01);
+  // The converged integral of element k's polynomial over the segment, in polar coordinates
+  // about c with r from the chord (L / cos psi) to w: every node inside the element.
+  const owners::Point2 t{-u[1], u[0]};
+  const double L = cs.w * std::cos(cs.beta);
+  const auto &along = mfem::IntRules.Get(mfem::Geometry::SEGMENT, 79);
+  const auto &across = mfem::IntRules.Get(mfem::Geometry::SEGMENT, 11);
+  double oracle = 0.0;
+  for (int i = 0; i < along.GetNPoints(); i++)
+  {
+    const double psi = cs.beta * (2.0 * along.IntPoint(i).x - 1.0), r0 = L / std::cos(psi);
+    const owners::Point2 e{std::cos(psi) * u[0] + std::sin(psi) * t[0],
+                           std::cos(psi) * u[1] + std::sin(psi) * t[1]};
+    for (int j = 0; j < across.GetNPoints(); j++)
+    {
+      const double r = r0 + (cs.w - r0) * across.IntPoint(j).x;
+      oracle += 2.0 * cs.beta * along.IntPoint(i).weight * (cs.w - r0) *
+                across.IntPoint(j).weight * r *
+                ElementPolynomialAt(k, cs.c[0] + r * e[0], cs.c[1] + r * e[1]);
+    }
+  }
+  // Today's reading (element k's polynomial at every node) and the withdrawn one (each node
+  // on the element that holds it).
+  ElementPolynomial density;
+  const double weight = electromagnetics::TimeAverageWeight(false);
+  double sum = 0.0, gross = 0.0, holders = 0.0;
+  int outside = 0, negative = 0;
+  for (const auto &s : samples)
+  {
+    const double read =
+        InterfaceDensityAt(density, pmesh, 1, k, {s.x[0], s.x[1], z}) / weight;
+    sum += s.weight * read;
+    gross += std::abs(s.weight * read);
+    const int h = holder(s.x[0], s.x[1]);
+    REQUIRE(h >= 0);
+    holders += s.weight * ElementPolynomialAt(h, s.x[0], s.x[1]);
+    outside += (h != k) ? 1 : 0;
+    negative += (s.weight < 0.0) ? 1 : 0;
+  }
+  INFO("reach " << reach << ", beta " << cs.beta << ", gross / segment " << gross / oracle
+                << ", error / segment " << (sum - oracle) / oracle << ", holders' error / "
+                << "segment " << (holders - oracle) / oracle);
+  CHECK(outside > 0);
+  CHECK(negative > 0);
+  CHECK(oracle > 0.0);
+  CHECK(std::abs(sum - oracle) <= 64.0 * std::numeric_limits<double>::epsilon() * gross);
+  CHECK(std::abs(holders - oracle) > 1.0e-3 * oracle);
 }
 
 TEST_CASE("IdentificationV2 serving THE COVERAGE LINE: served and raw shares of the "
