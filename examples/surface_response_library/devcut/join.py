@@ -51,6 +51,12 @@ class JoinError(RuntimeError):
     pass
 
 
+class CavityInvalid(JoinError):
+    """(lane builders-fix, BF-R1) the first way's (Delaunay's) cavity mesh fails the join's own checks (cavity_check:
+    none made, the boundary not kept, overlapping tetrahedra: Gmsh's Netgen pass can leave them): devcut.mesh.join makes
+    the model's every join by the front (P10BC-R185 (1), ONE WAY A MODEL: no stored ladder mixes two cavity meshers)."""
+
+
 def window_table(pset):
     """{physical name: (dim, attribute)} of the whole window (mesher-v4's attribute_table and physical_names)."""
     labels = sorted({q["Conductor"] for pl in pset["Planes"] for q in pl["Polygons"]} - {"ground"})
@@ -213,8 +219,9 @@ def wall_groups(X, tri, pset):
 
 def strip(X, groups_tris, zm, normal, new_xyz, base):
     """re-triangulate one wall strip: groups_tris = [lower triangles, upper triangles] (global ids); the boundary of each
-    side's part, without its edges on z_m, closes into one loop (the two sides' z_m end nodes coincide; mapped to the
-    lower's). Returns the triangles (global ids; new interior nodes appended to new_xyz from id base) and the node map."""
+    side's part, without its edges on z_m, closes into one loop a piece (the two sides' z_m end nodes coincide;
+    mapped to the lower's; a wall a bump crosses is in pieces: strip_pieces). Returns the triangles (global ids; new
+    interior nodes appended to new_xyz from id base) and the node map."""
     loop_edges, zmap = [], {}
     ends = []
     for T in groups_tris:
@@ -235,27 +242,55 @@ def strip(X, groups_tris, zm, normal, new_xyz, base):
         zmap = {int(a): int(ends[0][k]) for a, k in zip(ends[1], j)}
     E = np.concatenate(loop_edges)
     E = np.vectorize(lambda i: zmap.get(int(i), int(i)))(E) if zmap else E
-    loop = walk_loop(E)
-    return mesh_loop(X, loop, normal, new_xyz, base), zmap
+    return strip_pieces(X, E, normal, new_xyz, base), zmap
 
 
-def walk_loop(E):
-    """the node ids of the one simple closed loop the edges E (pairs) make, in walking order (else JoinError)."""
+def walk_loops(E):
+    """the node ids of each simple closed loop the edges E (pairs) make, in walking order: the first from E's first
+    node, each next from the first node of E not yet walked (a wall strip in pieces: a bump crossing the wall);
+    JoinError where a node is not on exactly two edges."""
     nbr = {}
     for a, b in E:
         nbr.setdefault(int(a), []).append(int(b)); nbr.setdefault(int(b), []).append(int(a))
     if any(len(v) != 2 for v in nbr.values()):
         raise JoinError("a wall strip's boundary is not one simple loop")
-    loop, prev = [int(E[0, 0])], None
-    while True:
-        nx = [v for v in nbr[loop[-1]] if v != prev]
-        prev = loop[-1]
-        if nx[0] == loop[0]:
-            break
-        loop.append(nx[0])
-    if len(loop) != len(nbr):
-        raise JoinError("a wall strip's boundary has %d loops" % (1 + (len(nbr) > len(loop))))
-    return loop
+    loops, seen = [], set()
+    for s in E[:, 0]:
+        if int(s) in seen:
+            continue
+        loop, prev = [int(s)], None
+        while True:
+            nx = [v for v in nbr[loop[-1]] if v != prev]
+            prev = loop[-1]
+            if nx[0] == loop[0]:
+                break
+            loop.append(nx[0])
+        loops.append(loop); seen.update(loop)
+    return loops
+
+
+def strip_pieces(X, E, normal, new_xyz, base):
+    """the wall strip bounded by the edges E, triangulated piece by piece: each loop of E (walk_loops) one planar piece
+    meshed by mesh_loop, in walking order. A loop inside another (a hole in a piece) is refused by name: the join's
+    planar mesher meshes a piece without holes."""
+    loops = walk_loops(E)
+    if len(loops) > 1:
+        n = np.asarray(normal, float)
+        uz = lambda lp: np.c_[X[lp] @ np.array([-n[1], n[0], 0.0]), X[lp, 2]]   # noqa: E731 (u along the wall, z)
+        P = [uz(lp) for lp in loops]
+        for i, j in ((i, j) for i in range(len(P)) for j in range(len(P)) if i != j):
+            if inside(P[i][0], P[j]):
+                raise JoinError("a wall strip's boundary has a loop inside another (%d loops)" % len(loops))
+    return np.concatenate([mesh_loop(X, lp, normal, new_xyz, base) for lp in loops])
+
+
+def inside(p, P):
+    """the point p (2) strictly inside the closed polygon P (n x 2) by the even-odd rule."""
+    a, b = P, np.roll(P, -1, axis=0)
+    up = (a[:, 1] > p[1]) != (b[:, 1] > p[1])
+    with np.errstate(divide="ignore", invalid="ignore"):
+        xc = a[:, 0] + (p[1] - a[:, 1]) * (b[:, 0] - a[:, 0]) / (b[:, 1] - a[:, 1])
+    return bool(np.sum(up & (xc > p[0])) % 2)
 
 
 def mesh_loop(X, loop, normal, new_xyz, base):
@@ -296,7 +331,8 @@ def mesh_loop(X, loop, normal, new_xyz, base):
 def half_strip(X, groups_tris, zm, normal, zmap, new_xyz, base):
     """P10BC-R93 (the wall bound on; R92 amended): one wall strip whose polyline on z_m carries the nodes of ONE side,
     the side with more z_m nodes on the facet (a tie: the lower), whose own half is kept as its plane mesh has it; the
-    other half is re-triangulated by mesh_loop between its own row and that polyline (ZMAP: an upper node within 1e-9 of
+    other half is re-triangulated by mesh_loop between its own row and that polyline, piece by piece (strip_pieces;
+    ZMAP: an upper node within 1e-9 of
     a lower one is the lower's). Every node of a half lies within its interval at z_m, so no strip edge is longer along
     z than the larger of the two; no edge joins the two sides' near-coincident columns. -> (triangles, the side kept)."""
     T = [np.vectorize(lambda i: zmap.get(int(i), int(i)))(t) if zmap and len(t) else t for t in groups_tris]
@@ -312,8 +348,8 @@ def half_strip(X, groups_tris, zm, normal, zmap, new_xyz, base):
         u, c = np.unique(np.sort(np.concatenate([t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]]]), axis=1), axis=0,
                          return_counts=True)
         B.append((u[c == 1], (np.abs(X[u[c == 1], 2] - zm) < Z_TOL).all(1)))
-    loop = walk_loop(np.concatenate([B[1 - k][0][~B[1 - k][1]], B[k][0][B[k][1]]]))   # its row + the kept polyline
-    return np.concatenate([K, mesh_loop(X, loop, normal, new_xyz, base)]), SIDES[k]
+    E = np.concatenate([B[1 - k][0][~B[1 - k][1]], B[k][0][B[k][1]]])   # its row + the kept polyline
+    return np.concatenate([K, strip_pieces(X, E, normal, new_xyz, base)]), SIDES[k]
 
 
 def closed_check(S, what):
@@ -398,6 +434,16 @@ def checked_cavity(nt, nc, en, X2, S, ids):
     return X3, CT
 
 
+def cavity_check(nt, nc, en, X2, S, ids, sgn, vin):
+    """the join's own checks of one cavity mesh, as join applies them to the mesh it keeps: checked_cavity (made, the
+    boundary S kept node for node and face for face), every tetrahedron of non-zero volume and their volumes summing to
+    the removed cavity's VIN within 1e-9 of it (an overlap adds its volume); SGN: the plane meshes' orientation."""
+    X3, CT = checked_cavity(nt, nc, en, X2, S, ids)
+    v = np.abs(sgn * tet_volume(X3, CT))
+    if not (v > 0).all() or abs(v.sum() - vin) > 1e-9 * vin:
+        raise JoinError("cavity tetrahedra: min volume %.3g; cavity %.12g vs %.12g um^3" % (v.min(), v.sum(), vin))
+
+
 def join(lower, upper, pset, out, aliases=(None, None), wall_z_interval_max_um=None, front_first=False, mark=None):
     """WALL_Z_INTERVAL_MAX_UM (P10BC-R92): given when the plane meshes were made under the wall bound: the cavity's wall
     strips by half_strip (none longer along z than the two intervals at z_m); None: by strip, as before (byte for byte).
@@ -459,11 +505,17 @@ def join(lower, upper, pset, out, aliases=(None, None), wall_z_interval_max_um=N
         closed_check(S, "the cavity's boundary")
         X2 = np.concatenate([X, np.array(new_xyz).reshape(-1, 3)])
         ids = np.unique(S)
+        sgn = np.sign(np.median(tet_volume(A["X"], A["tet"][:1000])))
+        vin = abs(tet_volume(X, cav)).sum()
         nt, nc, en = cavity_by_rule(gmsh, X2, S, ids, rec, front_first, mark)
+        if not rec.get("join_method"):   # Delaunay's mesh: not a mesh of the cavity -> the model's one way, the front
+            try:
+                cavity_check(nt, nc, en, X2, S, ids, sgn, vin)
+            except JoinError as e:
+                raise CavityInvalid(str(e)) from e
     finally:
         gmsh.finalize()
     X3, CT = checked_cavity(nt, nc, en, X2, S, ids)
-    sgn = np.sign(np.median(tet_volume(A["X"], A["tet"][:1000])))
     vc = tet_volume(X3, CT)
     CT[vc * sgn < 0] = CT[vc * sgn < 0][:, [1, 0, 2, 3]]
     tet = np.concatenate([A["tet"], sh(B["tet"]), CT])
@@ -471,7 +523,6 @@ def join(lower, upper, pset, out, aliases=(None, None), wall_z_interval_max_um=N
     tri = np.concatenate([A["tri"], sh(B["tri"]), fixed] + strips)
     trit = np.concatenate([A["trit"], B["trit"], np.array(fixedt, np.int64)] + stript)
     vol = sgn * tet_volume(X3, tet)
-    vin = abs(tet_volume(X, cav)).sum()
     if not (vol > 0).all() or abs(abs(vc).sum() - vin) > 1e-9 * vin:
         raise JoinError("joined tetrahedra: min volume %.3g; cavity %.12g vs %.12g um^3" % (vol.min(), abs(vc).sum(), vin))
     used = np.unique(np.concatenate([tet.ravel(), tri.ravel()]))

@@ -272,7 +272,8 @@ def build_at_depth(mdir, R, kind, profile, levels, keep_meshes, zkeep_r, refused
     region plan size max (None: no cap); CHECK_LEVEL (P10BC-R104 (3)): the check sample's third level (buildlist.THIRD_LEVEL),
     whose failure is recorded on its level (cap: CAP; not_built: its gates) and is no cause; returns and writes
     MODEL_DIR/build.json. P10BC-R185 (1), ONE WAY A MODEL, DECIDED HERE ALONE: where a join's first way dies by SIGSEGV in
-    the cavity's mesher twice (devcut.mesh.FrontDecided: the base, its retry, a level, its retry, the check sample's third
+    the cavity's mesher twice, or (BF-R1) makes a cavity mesh the join's checks refuse (devcut.mesh.FrontDecided: the
+    base, its retry, a level, its retry, the check sample's third
     level or the gap check leg), the window is cleared (every input and mesh of this build, as a new rung) and the model
     is built again, FRONT_DECIDED (that level's record, front_decided_by) given: a fresh worker, every join by the front."""
     t0 = time.time()
@@ -371,7 +372,8 @@ def build_at_depth(mdir, R, kind, profile, levels, keep_meshes, zkeep_r, refused
     front = [a["tag"] for a in tried if ((a.get("join") or {}).get("record") or {}).get("join_method") == "front"]
     if front:  # P10BC-R51: a cavity meshed by the advancing front where Delaunay refused its boundary recovery
         rec["joined_by_front"] = front   # (and P10BC-R185 (1): every join of a model whose first way crashed twice)
-    signals = dict(signal_joins(tried), **({front_decided["tag"]: 2} if front_decided else {}))
+    crashed = front_decided and "first_way_invalid" not in front_decided   # BF-R1: a mesh-decided front is no signal
+    signals = dict(signal_joins(tried), **({front_decided["tag"]: 2} if crashed else {}))
     if signals:  # P10BC-R181: the levels whose join's first way died by SIGSEGV: {tag: 1 (then clean) or 2 (the front)}
         rec["joined_after_signal"] = signals
     records.write_json(os.path.join(mdir, "build.json"), rec)

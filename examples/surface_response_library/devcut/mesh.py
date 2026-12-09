@@ -35,6 +35,7 @@ MESHER_FAULT_TYPE = re.compile(r"(?:^|; )(?:L\d+: )?(?:[A-Z][\w.]*(?:Error|Excep
 RESOURCE_TEXT = re.compile(r"out ?of ?memory|bad_alloc|cannot allocate memory|no space left on device|read-only file system|"
                            r"permission denied", re.IGNORECASE)
 JOIN_OWN_ERRORS = ("JoinError(", "Exception(")   # the join's record: repr of its checks' JoinError or Gmsh's Exception
+CAVITY_INVALID = "CavityInvalid("   # BF-R1: the record of a first way whose cavity mesh failed the join's checks
 # P10BC-R181: the one death of the join's child that, twice on the same inputs in two fresh processes, is the geometry's
 # (Gmsh 4.15.2's Netgen optimizer dies on some cavities' zero-volume slivers); R185: only where both deaths left the cavity
 # mark, and then the model's every join is by the front (FrontDecided)
@@ -43,12 +44,17 @@ JOIN_CRASH_RC = -signal.SIGSEGV
 
 class FrontDecided(Exception):
     """P10BC-R185 (1), ONE WAY A MODEL: the first way's join child of a level died by SIGSEGV twice, both inside the cavity's
-    volume mesh generation (both left the cavity mark): the model's EVERY level is to be joined by the front. Raised by
-    join to devcut.build.build_at_depth, the one place that decides (DECISION: the level's tag and its children's codes)."""
+    volume mesh generation (both left the cavity mark), or (BF-R1) its cavity mesh failed the join's own checks (INVALID:
+    the child's error, join.CavityInvalid): the model's EVERY level is to be joined by the front. Raised by join to
+    devcut.build.build_at_depth, the one place that decides (DECISION: the level's tag and its children's codes, and
+    first_way_invalid where the mesh decided)."""
 
-    def __init__(self, tag, rcs, marks):
-        super().__init__("the join of %s died by SIGSEGV in the cavity's mesher twice: every join by the front" % tag)
+    def __init__(self, tag, rcs, marks, invalid=None):
+        super().__init__("the join of %s %s: every join by the front" % (tag, "died by SIGSEGV in the cavity's mesher twice"
+                                                                         if invalid is None else "made no cavity mesh"))
         self.decision = {"tag": tag, "first_way_rc": list(rcs), "first_way_cavity_mark": list(marks)}
+        if invalid is not None:
+            self.decision["first_way_invalid"] = invalid
 
 
 class Worker:
@@ -223,6 +229,8 @@ def join(d, tag, gmsh, z_interval_max_um=None, front=False):
     with open(path) as f:
         rec = json.load(f)
     err = str(rec.get("error"))
+    if not front and rcs == [0] and not rec["ok"] and err.startswith(CAVITY_INVALID):   # BF-R1: ONE WAY A MODEL
+        raise FrontDecided(tag, rcs, marks, invalid=err[:300])
     if not rec["ok"] and (front or len(rcs) > 1 or not err.startswith(JOIN_OWN_ERRORS) or RESOURCE_TEXT.search(err)):
         rec["word"] = "JOIN-FAULT"   # the process's own exception (memory, a file, its code), or a refusal after a SIGSEGV
     rec.update(stamp)

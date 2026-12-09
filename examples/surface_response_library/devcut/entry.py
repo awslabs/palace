@@ -374,12 +374,9 @@ def segments(path, owned):
 
 
 def canon_m(M):
-    """C3 for the frame matrix: 0.0 within 2^-40 of 0, +-1.0 within 2^-40 of +-1."""
-    M = np.array(M, float)
-    M[np.abs(M) <= entrycheck.EPS_M] = 0.0
-    one = np.abs(np.abs(M) - 1.0) <= entrycheck.EPS_M
-    M[one] = np.sign(M[one])
-    return M + 0.0
+    """C3 for the frame matrix with H4 (entrycheck.canon_frame: 0.0 within 2^-40 of 0, +-1.0 within 2^-40 of +-1,
+    and the partners of a +-1 set to 0.0 where that alone breaks H4)."""
+    return entrycheck.canon_frame(M)
 
 
 def tree_sha(d):

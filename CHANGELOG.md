@@ -1507,6 +1507,26 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     FGMRES tip (the 3D legs' `KSPType`), which name the same recipe versions `p10b-recipe-11` / `-12`
     for different leg settings: only ONE of them is ever merged; the other's setting, if ever wanted
     later, is a new recipe move. No Palace code or output changes.
+  - THE TWO-PLANE JOIN FOR TWO GEOMETRIES THE REBUILD REFUSED (lane builders-fix, ruling BF-R1;
+    inside the recipe versions `p10b-recipe-11` / `-12`: no model that builds changes): (1) A WALL
+    STRIP IN PIECES: a bump that crosses a box wall leaves that wall's vacuum strip in two pieces;
+    the join now walks every loop of a strip (`devcut.join.walk_loops`; the first is the one loop of
+    before, node for node) and meshes each piece (`strip_pieces`); a loop inside another is refused
+    by name. (2) A CAVITY MESH THAT IS NOT THE CAVITY'S: where Gmsh's Delaunay (with its Netgen
+    pass) makes overlapping tetrahedra, loses a boundary face or makes none, the join's own checks
+    (`cavity_check`: the same as its final ones) refuse the first way as `CavityInvalid`, and the
+    device-cut builder joins the model's EVERY level by the advancing front (P10BC-R185 (1), ONE WAY
+    A MODEL; build.json `front_decided_by` with `first_way_invalid`); under the front a refusal
+    stays `JOIN-FAULT`. No bar, gate or recipe constant moves. No Palace code or output changes.
+  - THE FRAME'S CANONICAL FORM WITH H4 (MINORS-OWED 178; lane builders-fix): the entry writer refused a
+    frame within about 1.35e-6 rad of a quarter turn (C3 set its cosine or sine to exactly +-1 while
+    the partner stayed, and M M^T left the identity by more than 1e-12): 17 prepared frames and one
+    plan row of the rebuild. `devcut.entrycheck.canon_frame` is now the one form of the plan row's
+    frames (`keys.problem3d.frames_record`) and of the entry's frame (`devcut.entry.canon_m`): where
+    C3 alone breaks H4 for a turn, the partners of each +-1 are set to 0 (the signed permutation,
+    exact); every other frame is unchanged to the bit (the frames that pass today, among them 54
+    stored entries with a +-1 and a partner up to 9.7e-7). The writer's checks are unchanged. No
+    Palace code or output changes.
 
   - THE BUILD LIST'S 20th COLUMN `sample` (P10BC-R102, R104 (1)): one word a leg row of the device-cut
     builder's build list, read by the run harness (a model with a row not `-` keeps its full records
