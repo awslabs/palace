@@ -20,7 +20,7 @@
 #include "models/identificationv2servingenergies.hpp"
 #include "utils/communication.hpp"
 
-// THE SERVING'S DRIVER (lane idv2-wire, commit W3d; contract 1 S8, 3, 5): the plan's
+// THE SERVING'S DRIVER (commit W3d; contract 1 S8, 3, 5): the plan's
 // placements to their ranks, the stored models served, the fallback set, the section pass
 // and the canonical gather.
 
@@ -644,7 +644,17 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
         }
       }
     }
-    const StoreIndex block_rows = IndexRowsOfNames(index, route.store, names, comm);
+    StoreIndex block_rows;  // M2; its stop told on every rank (review A, MINOR-7)
+    std::string rows_error;
+    try
+    {
+      block_rows = IndexRowsOfNames(index, route.store, names, comm);
+    }
+    catch (const std::exception &e)
+    {
+      rows_error = std::string(e.what()) + "\n";
+    }
+    StopOnAnyRank(comm, rows_error);
     rows_3d = static_cast<double>(block_rows.rows.size());
     HeldEntries held;  // the stored 3D models, dropped after their pass
     served = ServeStoredModels(mesh, block, held, route.store, block_rows, options, fields,
@@ -750,11 +760,12 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
       names.insert(pass[i].builds.begin(), pass[i].builds.end());
     }
   }
-  const StoreIndex section_rows =  // M2: the index rows of those builds (collective)
-      IndexRowsOfNames(index, route.store, {names.begin(), names.end()}, comm);
-  auto rows_sections = static_cast<double>(section_rows.rows.size());
+  StoreIndex section_rows;  // M2: the index rows of those builds (collective)
+  double rows_sections = 0.0;
   try
   {
+    section_rows = IndexRowsOfNames(index, route.store, {names.begin(), names.end()}, comm);
+    rows_sections = static_cast<double>(section_rows.rows.size());
     HoldEntries(sections, route.store, section_rows, {names.begin(), names.end()}, options);
     for (std::size_t i = 0; i < pass.size(); i++)
     {

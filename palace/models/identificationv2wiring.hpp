@@ -25,6 +25,7 @@ namespace palace::identv2
 {
 
 struct LibraryProcess;
+struct Library;
 struct PreflightStageResult;
 struct SplitStageInput;
 struct SplitStageResult;
@@ -148,7 +149,7 @@ struct StationFacts
 // word is RAW by that word (ruling P6-R123: the owner is raw as a whole); so is a 3D
 // stretch's station whose stretch a row RAW by a side word holds (`side_stretch`,
 // HandedOwners::side_stretch; MINORS 150). Per handed
-// station (the order of `stations`) for the serving (lane idv2-wire): its P1 chain and the
+// station (the order of `stations`) for the serving: its P1 chain and the
 // reader twin's effective side (StationSmp::effective_side, P6-R87, P7-R70); length_scale:
 // the station file's (mesh units per identification unit).
 struct HandedStations
@@ -258,9 +259,9 @@ WiringRoot WiringRootOf(const EdgeClassification &classification, const ChainSet
 // kVersion4AdaptiveNotWiredStop) are the
 // caller's, after the serving plan (lane idv2-wire, W2). root: the root's WiringRoot
 // (nullptr elsewhere, or where the preflight formed nothing). builds: the index's build
-// names by entry index (what LookupCandidate::entry indexes), on every rank;
-// handover_bytes: the hand-over's packed size, the bytes each rank holds (lane idv2-wire,
-// contract 2).
+// names by entry index (what LookupCandidate::entry indexes), ON THE ROOT ALONE (empty
+// elsewhere: the root's serving plan alone reads them; ruling WR-R75, MAJOR-3);
+// handover_bytes: the hand-over's packed size, the bytes each rank holds (contract 2).
 struct WiredLookup
 {
   HandOver handover;
@@ -272,7 +273,14 @@ WiredLookup WireLookup(MPI_Comm comm, const ResponseCorrection &request,
                        const Version4Run &v4, const WiringRoot *root,
                        const std::filesystem::path &dir);
 
-// THE STORE READ'S FILES OVER THE RANKS (lane idv2-wire, ruling WR-R41 (3); WireLookup's
+// A ROW OF THE CHECKED INDEX REFUSED AT THE READ (ruling WR-R75, MAJOR-1): the library is
+// not what its index says (an entry's file missing or changed since the index was written):
+// WireLookup's store read stops by name on every rank, never a candidate that vanishes
+// from the lookup unseen. The stop's text (the count of refused rows and the first one's
+// build name, check and problem), empty where no row of `library` is refused.
+std::string RowsRefusedAtRead(const Library &library);
+
+// THE STORE READ'S FILES OVER THE RANKS (ruling WR-R41 (3); WireLookup's
 // first step): the root's build names (`root`, read on the root alone) on every rank; rank
 // r reads block r of them (ReadEntryFiles) and sends it to the root, which keeps them by
 // name; a block a rank could not read is left out (ReadLibrary then reads its files on the

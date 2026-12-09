@@ -32,7 +32,7 @@ namespace palace::identv2
 {
 
 //
-// THE ENERGIES OF THE SERVING (lane idv2-wire, commit W3; contract 3.1, 5): after the
+// THE ENERGIES OF THE SERVING (commit W3; contract 3.1, 5): after the
 // solve, all field parts in one batch, each rank serves the stored-model owners of its
 // block: the candidate taken, its frame checked, its sub-slots assigned, its wall located,
 // walked and projected in chunks, its groups read, its amplitudes and energies formed.

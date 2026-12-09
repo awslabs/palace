@@ -20,7 +20,7 @@ class ParFiniteElementSpace;
 namespace palace::identv2
 {
 
-// THE DEVICE PIECES (lane idv2-wire, W5b; contract 3.3; WR-R2 Q5 (A)): the device's own
+// THE DEVICE PIECES (W5b; contract 3.3; WR-R2 Q5 (A)): the device's own
 // claim-plane segments (P4's owner segments, mesh units: the set that partitions the
 // surfaces) cut where a sample's class may change along them: on its chain at every run's
 // s_lo, s_hi and raw sub-interval ends (mod L_c on a loop), and on a stored-model owner's

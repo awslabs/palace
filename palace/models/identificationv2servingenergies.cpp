@@ -22,7 +22,7 @@ namespace palace::identv2
 namespace
 {
 
-constexpr const char *kEnergiesSite = "the serving's energies (lane idv2-wire, W3)";
+constexpr const char *kEnergiesSite = "the serving";  // every caller's: each text its own
 
 }  // namespace
 

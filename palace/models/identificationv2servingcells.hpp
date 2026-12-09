@@ -24,7 +24,7 @@ class ParMesh;
 namespace palace::identv2
 {
 
-// THE CELLS ON THE SURFACE AFTER THE SOLVE (lane idv2-wire, W4b; contract 3.4; WR-R2 Q2):
+// THE CELLS ON THE SURFACE AFTER THE SOLVE (W4b; contract 3.4; WR-R2 Q2):
 // P4's cut run again from the held root input as the seam's own stage runs it
 // (OwnerCellsStage: stations none, the stored inputs empty) on the rank's local target
 // elements, and per element its boundary element. `entries`: OwnerCellsTargetsOf's; D:

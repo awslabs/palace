@@ -902,7 +902,7 @@ bool TakeContacts(const std::string &bytes, std::size_t &at,
 
 }  // namespace
 
-// The read is the file system's latency per file (lane idv2-wire, REPORT step 315).
+// The read is the file system's latency per file (REPORT step 315).
 std::map<std::string, EntryFiles> SpreadEntryFiles(MPI_Comm comm,
                                                    const std::filesystem::path &store,
                                                    const std::vector<std::string> &root,
@@ -1121,10 +1121,35 @@ Library ReadWiringLibrary(const ResponseCorrection &request, const Version4Run &
         stop + "the store's index is refused: " + library.index.refusal->check + " (" +
         library.index.refusal->what + ")");
   }
+  const std::string refused = RowsRefusedAtRead(library);
+  if (!refused.empty())
+  {
+    throw std::runtime_error(stop + refused);
+  }
   return library;
 }
 
 }  // namespace
+
+std::string RowsRefusedAtRead(const Library &library)
+{
+  const auto first =
+      std::find_if(library.entries.begin(), library.entries.end(),
+                   [](const LibraryEntry &e) { return e.refusal.has_value(); });
+  if (first == library.entries.end())
+  {
+    return {};
+  }
+  double rows = 0.0;
+  for (const auto &[check, n] : library.refused)
+  {
+    rows += static_cast<double>(n);
+  }
+  return fmt::format(
+      "{:.0f} rows of the checked index are refused at the read (the library "
+      "is not what its index says); the first: {} {} ({})",
+      rows, first->build.row.name, first->refusal->check, first->refusal->what);
+}
 
 WiredLookup WireLookup(MPI_Comm comm, const ResponseCorrection &request,
                        const Version4Run &v4, const WiringRoot *root,
@@ -1308,7 +1333,9 @@ WiredLookup WireLookup(MPI_Comm comm, const ResponseCorrection &request,
   {
     throw std::logic_error("the wiring: the owners' rows are not one a hand-over owner");
   }
-  out.builds = BroadcastNames(comm, names);
+  // The build names stay on the root (ruling WR-R75, MAJOR-3): the root's serving plan
+  // alone reads them.
+  out.builds = std::move(names);
   std::int64_t bytes =
       Mpi::Root(comm) ? static_cast<std::int64_t>(PackHandOver(h).size()) : 0;
   MPI_Bcast(&bytes, 1, MPI_INT64_T, 0, comm);

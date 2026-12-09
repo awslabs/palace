@@ -1223,6 +1223,17 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     an electrostatic run with a Version-4 library also serves the route's own corrected
     surface participations (p corrected = U_T / E_cons at fixed trace; DO-NOT-USE rows).
     Switch-off outputs unchanged.
+  - IDENTIFICATION v2, THE STORE READ STOPS ON A ROW REFUSED AT THE READ; THE BUILD NAMES ON
+    THE ROOT (lane idv2-wire, the fix round of the three reviews: rulings WR-R75, WR-R77):
+    a row of the checked index whose entry is refused when the wiring reads it (a file
+    missing or changed since the index was written) now stops the run by name on every rank
+    (the count of such rows and the first one's build, check and problem) instead of
+    vanishing from the lookup unseen; the index's build names are held on the root alone
+    (the serving plan, their one reader, runs there); a failure of the index rows a rank
+    holds is told on every rank before the next collective; one constant for half the SMP
+    quantum (5e-7 um, the value of both former names); the serving's stops and comments name
+    no lane. No value moves on a store whose entries are what its index says. Switch-off
+    outputs unchanged.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the

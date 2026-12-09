@@ -24,7 +24,7 @@
 namespace palace::identv2
 {
 
-// THE SERVING OF A VERSION-4 LIBRARY (lane idv2-wire, CONTRACT-WIRING.md; rulings WR-R1,
+// THE SERVING OF A VERSION-4 LIBRARY (CONTRACT-WIRING.md; rulings WR-R1,
 // WR-R2). These declarations are the interface the Maxwell form reads too (WR-R2 (b)):
 // they change only by a ruling.
 

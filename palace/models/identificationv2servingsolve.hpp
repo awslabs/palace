@@ -38,7 +38,7 @@ namespace palace::identv2
 // stays served and its MA rows carry the flag MA-LIBRARY-UNCONVERGED.
 inline constexpr double kMaLibraryConvergenceBar = 0.02;
 
-// THE SOLVED FIELDS OF A RUN AS THE SERVING READS THEM (lane idv2-wire, W6a), one a field
+// THE SOLVED FIELDS OF A RUN AS THE SERVING READS THEM (W6a), one a field
 // part (an electrostatic excitation: part 0 of field f): its potential IN VOLTS (the walk,
 // the stations and the device cells read it; a stored Q is J per V^2), Palace's field
 // energy and, per target entry in OwnerCellsTargetsOf's order, Palace's interface energy,

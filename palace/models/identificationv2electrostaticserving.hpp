@@ -31,7 +31,7 @@ class SurfacePostOperator;
 namespace palace::identv2
 {
 
-// THE RAW ENERGIES OF ONE SOURCE AS PALACE MEASURED THEM (Palace's units; lane idv2-wire,
+// THE RAW ENERGIES OF ONE SOURCE AS PALACE MEASURED THEM (Palace's units;
 // W6b): the field energy and, per postprocessing interface, its energy and loss tangent
 // (GetCachedElectrostaticEnergies after MeasureAndPrintAll), kept per source for the
 // serving after the source loop.

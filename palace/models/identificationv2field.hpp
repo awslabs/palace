@@ -342,7 +342,8 @@ std::vector<std::int64_t> FirstCandidateRows(const StoreIndex &index,
 // each of its names and of each parent its names' entry.json give in box_of (read on the
 // rank), in the index's order; the key refusals of those rows' keys. HoldEntries,
 // ServeCandidates and ServeStoredModels read a build of those names from it exactly as
-// from the whole index. Collective.
+// from the whole index. Collective; a failed read or parse is thrown after the collectives
+// (on the rank that met it: the caller tells it on every rank).
 StoreIndex IndexRowsOfNames(const StoreIndex &index, const fs::path &store,
                             const std::vector<std::string> &names, MPI_Comm comm);
 

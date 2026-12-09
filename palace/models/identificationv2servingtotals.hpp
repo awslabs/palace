@@ -16,7 +16,7 @@
 namespace palace::identv2
 {
 
-// THE TOTALS OF THE SERVING (lane idv2-wire, W4c; contract 3.5 and 4; rulings WR-R2 Q4,
+// THE TOTALS OF THE SERVING (W4c; contract 3.5 and 4; rulings WR-R2 Q4,
 // WR-R9). All of it on the root, from the serving's cell ledger of one field part
 // (ServingCellLedgers), P4's ledger of the same cut (SurfaceCells::result.ledger), the
 // class table, the plan and the root's records. Not collective: a throw is the root's alone

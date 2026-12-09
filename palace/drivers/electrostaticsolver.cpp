@@ -1154,7 +1154,7 @@ ElectrostaticSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
               "The response-archive mode Reduce (PALACE_RESPONSE_REDUCE_ONLY) reduces "
               "archived fields of a configuration without ResponseCorrection!");
   std::unique_ptr<SurfaceResponseOperator> response_correction;
-  // IDENTIFICATION v2's ROUTE (lane idv2-wire, W6b): the route the seam held, the per-owner
+  // IDENTIFICATION v2's ROUTE (W6b): the route the seam held, the per-owner
   // file's request (PatchEnergy) and each source's raw energies, served after the loop.
   std::shared_ptr<const identv2::ServingRoute> v2_route;
   bool v2_owner_file = false;
@@ -1244,7 +1244,7 @@ ElectrostaticSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
     }
     if (response_correction->GetServingRoute())
     {
-      // IDENTIFICATION v2's ROUTE (lane idv2-wire, W6b; ruling WR-R14 (1)): the raw form at
+      // IDENTIFICATION v2's ROUTE (W6b; ruling WR-R14 (1)): the raw form at
       // construction: the operator's record saved (its coverage partition has no cell: the
       // new route's coverage is SurfaceResponse.V2Serving), the solve without it,
       // the held route served once after the source loop.
@@ -2913,7 +2913,7 @@ ElectrostaticSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
     step++;
   }
 
-  // IDENTIFICATION v2's SERVING AFTER THE SOLVE (lane idv2-wire, W6b): every source at
+  // IDENTIFICATION v2's SERVING AFTER THE SOLVE (W6b): every source at
   // once; its rows into the table, palace.json's SurfaceResponse.V2Serving and,
   // under PatchEnergy, the per-owner file surface-response-owners.csv.
   if (v2_route)

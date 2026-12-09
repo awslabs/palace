@@ -38,6 +38,11 @@ bool ContactReadable(double length_um, double t_um);
 // device energy).
 inline constexpr double kContactRunBar = 0.02;
 
+// HALF THE SMP QUANTUM (um; review A MINOR-4, review B (v): one name): an SMP's interval
+// ends are rounded to 1 pm, so an end within half a pm of the section's side x = +-a is
+// the side itself (the contact places and the section's group points read it so).
+inline constexpr double kSmpHalfQuantumUm = 5.0e-7;
+
 // The word of a contact run that is not read (counted, the owner still served).
 inline constexpr const char *kContactSliverWord = "CONTACT-SLIVER";
 

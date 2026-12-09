@@ -24,7 +24,7 @@ namespace palace::identv2
 namespace
 {
 
-constexpr const char *kPlanSite = "the serving plan (lane idv2-wire, W2)";
+constexpr const char *kPlanSite = "the serving plan";
 // A point within this share of a length of another IS that point: a run's end at a node
 // (ChainStretch: within 1e-12 L of the node's arclength) and a stretch piece's end at the
 // next piece's start (JoinedStretch: within 1e-12 of the stretch's length).

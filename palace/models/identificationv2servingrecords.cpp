@@ -1,7 +1,7 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-// The serving's records and the sections' group points (lane idv2-wire, W3c; declared in
+// The serving's records and the sections' group points (W3c; declared in
 // identificationv2servingenergies.hpp).
 
 #include <algorithm>
@@ -12,21 +12,13 @@
 #include <tuple>
 #include <vector>
 #include <fmt/format.h>
+#include "models/identificationv2contactruns.hpp"
 #include "models/identificationv2library.hpp"
 #include "models/identificationv2servingenergies.hpp"
 #include "utils/communication.hpp"
 
 namespace palace::identv2
 {
-
-namespace
-{
-
-// Half a pm (um): an SMP's ends are rounded to 1 pm, so an interval end at the section's
-// edge (+-a) is the edge itself.
-constexpr double kSmpEdgeUm = 5.0e-7;
-
-}  // namespace
 
 std::optional<std::vector<std::array<double, 2>>>
 SectionGroupFramePoints(const SectionProblem &p,
@@ -55,8 +47,8 @@ SectionGroupFramePoints(const SectionProblem &p,
       return std::nullopt;  // no interval of the group: GROUPS
     }
     const double x0 = p.x0[sheet][at], x1 = p.x1[sheet][at];
-    const bool open0 = std::abs(x0 + p.a) <= kSmpEdgeUm,
-               open1 = std::abs(x1 - p.a) <= kSmpEdgeUm;
+    const bool open0 = std::abs(x0 + p.a) <= kSmpHalfQuantumUm,
+               open1 = std::abs(x1 - p.a) <= kSmpHalfQuantumUm;
     if (!(open0 && open1) && !(x1 - x0 > 2.0 * t_um))
     {
       // No guaranteed point on the device's metal: GROUPS. A half-open interval too (ruling

@@ -758,13 +758,15 @@ TEST_CASE_METHOD(
   CHECK(route->run == StoreRunKind::kElectrostatic);
   CHECK(route->owner_row.size() == route->handover.owners.size());
   CHECK(route->handover_bytes == PackHandOver(route->handover).size());
-  CHECK(!route->builds.empty());
+  // The build names on the root alone (ruling WR-R75, MAJOR-3): empty elsewhere.
+  const bool on_root = Mpi::Root(MPI_COMM_WORLD);
+  CHECK(route->builds.empty() == !on_root);
   std::size_t candidates = 0;
   for (const auto &answer : route->handover.owners)
   {
     for (const auto &c : answer.candidates)
     {
-      CHECK(c.entry < route->builds.size());
+      CHECK((!on_root || c.entry < route->builds.size()));
       candidates++;
     }
   }
