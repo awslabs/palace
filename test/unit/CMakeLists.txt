@@ -137,6 +137,7 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2servingcells.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2electrostaticserving.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2contactruns.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2elementimage.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-initialguess.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-interfaceownership.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-interfaceregion.cpp

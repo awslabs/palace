@@ -760,6 +760,25 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     orient a section); for OFF-PLANE and STATION-CHECK owners a station is served by a
     section only by the fallback rule of the order of serving, when the wiring lane rules
     it (rulings P6-R127, P7-R73).
+  - IDENTIFICATION v2, THE SERVING'S SAMPLE ON ITS ELEMENT: THE IMAGE DECIDES (lane
+    idv2-census, named edits E-21, E-21a, E-21b, E-21c; rulings CN-R48, CN-R50, CN-R51):
+    a sample of a target interface is a point of its boundary element when the image of
+    the reference point that MFEM's inverse map returns lies within the existing bar
+    (1e-10 x the element's scale + 64 ulps of the sample), whatever flag the map returns;
+    it no longer stops on the flag `Unknown` alone (an adaptive level's tiny boundary
+    triangle far from the origin: scale 1.5e-5, image 2e-16 off, Newton's reference
+    tolerance not reachable). Beyond the bar the named stop stands, on every rank. A
+    sample so accepted with a flag other than `Inside` is counted in TWO NAMED COUNTS by the
+    flag (ruling CN-R55): `Outside`, outside its element by design (the nodes of the cut
+    cells' signed decomposition of a circular segment, where the element's own polynomial
+    is read extended), and `Unknown`, with an unconverged inverse map accepted by the image
+    (rare; the one a gate watches): each serving of the new route (electrostatic and
+    Maxwell) prints both on one stage line, summed over the ranks, and writes `palace.json`
+    `SurfaceResponse.V2Serving.SamplesOutsideElementByDesign` and
+    `SurfaceResponse.V2Serving.SamplesUnconvergedAcceptedByImage` (a Maxwell run: the sums
+    over its batches, E-21c); the counts are reset at every serving.
+    Values unchanged where the flag was `Inside` or `Outside`; switch-off and old-route
+    outputs unchanged.
   - IDENTIFICATION v2, PACKAGE P7, THE WIRING (lane idv2-wire, in progress; rulings WR-R1,
     WR-R2): with the switch on and a Version-4 library the seam now HOLDS what it hands on:
     the hand-over and its owners' rows on every rank, the index's build names, and on the
