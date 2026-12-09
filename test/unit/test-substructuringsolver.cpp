@@ -6109,7 +6109,9 @@ TEST_CASE("DrivenSubstructure condenses the environment exactly",
   // environment has no port (the port moves to the region's face, in place of PEC),
   // conductivity or absorbing boundary, and the sheet is a pure inductance: its operator is
   // real, and so are the vectors bordering it, so that the substructures without expand
-  // condense it in real arithmetic.
+  // condense it in real arithmetic. With its port, lossless but for the port and the
+  // sheet's resistance, the unknowns of those complex terms join the Schur variables of its
+  // real condensation, the port's excitation being imaginary on them.
   enum class MeshKind
   {
     HEX,
@@ -6166,14 +6168,26 @@ TEST_CASE("DrivenSubstructure condenses the environment exactly",
   {
     config["Boundaries"].erase("Impedance");
   }
-  const bool lossless = GENERATE(false, true);
-  CAPTURE(lossless);
-  if (lossless)
+  enum class EnvironmentKind
+  {
+    LOSSY,
+    LOSSLESS,
+    PORT
+  };
+  const auto env_kind =
+      GENERATE(EnvironmentKind::LOSSY, EnvironmentKind::LOSSLESS, EnvironmentKind::PORT);
+  const bool lossy = (env_kind == EnvironmentKind::LOSSY),
+             lossless = (env_kind == EnvironmentKind::LOSSLESS);
+  CAPTURE(static_cast<int>(env_kind));
+  if (!lossy)
   {
     config["Domains"]["Materials"][1].erase("Conductivity");
+    config["Boundaries"].erase("Absorbing");
+  }
+  if (lossless)
+  {
     config["Boundaries"].erase("PEC");
     config["Boundaries"]["LumpedPort"][0]["Attributes"] = {1};
-    config["Boundaries"].erase("Absorbing");
     if (!tet)
     {
       config["Boundaries"]["Impedance"] = {{{"Attributes", {4}}, {"Ls", 2.0}}};
@@ -6466,7 +6480,7 @@ TEST_CASE("DrivenSubstructure condenses the environment exactly",
     }
     b[1].Real().Randomize(3 + Mpi::Rank(comm));
     b[1].Imag().Randomize(5 + Mpi::Rank(comm));
-    if (lossless)
+    if (!lossy)
     {
       b[1].Imag() = 0.0;
     }
@@ -6541,18 +6555,20 @@ TEST_CASE("DrivenSubstructure condenses the environment exactly",
       CHECK(d_pair <= exact_tol);
     }
 
-    // Without its factors, the twin condenses alike (lossless, in real arithmetic, to
+    // Without its factors, the twin condenses alike (not lossy, in real arithmetic, to
     // rounding), and expands nothing; in another order, and over the tree of the nested
     // dissection, the same to rounding.
-    check_same(*twin, omega, share, red, pairings, lossless ? exact_tol : 1.0e-14);
-    CHECK(twin->RealEnvironment() == lossless);
+    check_same(*twin, omega, share, red, pairings, lossy ? 1.0e-14 : exact_tol);
+    CHECK(twin->RealEnvironment() == !lossy);
+    CHECK((twin->ComplexTermUnknowns() > 0) == (env_kind == EnvironmentKind::PORT));
     CHECK(!ds.RealEnvironment());
     if (ordered)
     {
       check_same(*ordered, omega, share, red, pairings, exact_tol);
       check_same(*hierarchical, omega, share, red, pairings, exact_tol);
       CHECK(!ordered->RealEnvironment());
-      CHECK(hierarchical->RealEnvironment() == lossless);
+      CHECK(hierarchical->RealEnvironment() == !lossy);
+      CHECK(hierarchical->ComplexTermUnknowns() == twin->ComplexTermUnknowns());
     }
     ComplexVector E(nt);
     E = 0.0;
@@ -6566,12 +6582,12 @@ TEST_CASE("DrivenSubstructure condenses the environment exactly",
     }
   }
 
-  // A real environment's vectors are to stay real.
-  if (lossless)
+  // A real environment's vectors are to stay real off its Schur variables.
+  if (!lossy)
   {
     b[1].Imag().Randomize(7 + Mpi::Rank(comm));
     CHECK_THROWS_WITH(twin->Condense(1.0, 3, take),
-                      ContainsSubstring("an imaginary part at another frequency"));
+                      ContainsSubstring("off its Schur variables at another frequency"));
     b[1].Imag() = 0.0;
   }
 

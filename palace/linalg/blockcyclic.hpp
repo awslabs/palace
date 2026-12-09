@@ -105,6 +105,15 @@ private:
   int n, mb, nprow = 1, npcol = 1, myrow = -1, mycol = -1, mloc = 0, nloc = 0;
 };
 
+// An entry of a dense matrix on a BlockCyclicGrid (row a, column b), as sent to the process
+// that holds it.
+template <typename T>
+struct GridEntry
+{
+  int a, b;
+  T v;
+};
+
 // The BLACS context of the process grid of a BlockCyclicGrid while in scope (with
 // ScaLAPACK; without it, the grid is one process and there is none). Collective.
 class BlacsContext

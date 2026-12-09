@@ -129,14 +129,6 @@ int Failure(int info, MPI_Comm comm)
   return (codes[0] > 0) ? -codes[0] : codes[1];
 }
 
-// An entry of a dense matrix on a grid, sent to the process that holds it.
-template <typename T>
-struct GridEntry
-{
-  int a, b;
-  T v;
-};
-
 // The wall time, once the processes of comm have reached it.
 double Wall(MPI_Comm comm)
 {
@@ -479,6 +471,45 @@ int Find(const std::vector<HYPRE_BigInt> &rows, HYPRE_BigInt g)
 {
   auto it = std::lower_bound(rows.begin(), rows.end(), g);
   return (it != rows.end() && *it == g) ? static_cast<int>(it - rows.begin()) : -1;
+}
+
+// The trailing block from row and column offset of a matrix on a grid (F, the local part of
+// this process, of which the lower triangle is referenced), to the processes of a grid of
+// its size: its lower triangle, with the upper one by symmetry. Collective on comm.
+template <typename T>
+std::vector<T> ReleaseTrailing(MPI_Comm comm, const BlockCyclicGrid &from,
+                               const std::vector<T> &F, int offset,
+                               const BlockCyclicGrid &to)
+{
+  std::vector<std::vector<GridEntry<T>>> out(Mpi::Size(comm));
+  if (from.InGrid())
+  {
+    const int ld = from.LeadingDim();
+    for (int c = 0; c < from.LocalCols(); c++)
+    {
+      const int b = from.GlobalCol(c) - offset;
+      for (int r = 0; b >= 0 && r < from.LocalRows(); r++)
+      {
+        const int a = from.GlobalRow(r) - offset;
+        if (a >= b)
+        {
+          const T &v = F[static_cast<std::size_t>(r) + static_cast<std::size_t>(c) * ld];
+          out[to.Owner(a, b)].push_back({a, b, v});
+          if (a != b)
+          {
+            out[to.Owner(b, a)].push_back({b, a, v});
+          }
+        }
+      }
+    }
+  }
+  const auto in = Exchange(comm, std::move(out));
+  std::vector<T> local(to.LocalSize(), T(0.0));
+  for (const auto &e : in)
+  {
+    local[to.LocalIndex(e.a, e.b)] = e.v;
+  }
+  return local;
 }
 
 }  // namespace
@@ -1492,37 +1523,7 @@ std::vector<T> HierarchicalSchurSolverT<T>::ReleaseSchurBlocks(const BlockCyclic
   // The trailing block of the root's front, to the processes of the grid that hold it: its
   // lower triangle (see EliminateFront), with the upper one by symmetry.
   const Front &root = fronts.back();
-  const int nranks = Mpi::Size(comm);
-  std::vector<std::vector<GridEntry<T>>> out(nranks);
-  if (root.grid->InGrid())
-  {
-    const int ld = root.grid->LeadingDim();
-    for (int c = 0; c < root.grid->LocalCols(); c++)
-    {
-      const int b = root.grid->GlobalCol(c) - ns;
-      for (int r = 0; b >= 0 && r < root.grid->LocalRows(); r++)
-      {
-        const int a = root.grid->GlobalRow(r) - ns;
-        if (a >= b)
-        {
-          const T &v =
-              root.front[static_cast<std::size_t>(r) + static_cast<std::size_t>(c) * ld];
-          out[grid.Owner(a, b)].push_back({a, b, v});
-          if (a != b)
-          {
-            out[grid.Owner(b, a)].push_back({b, a, v});
-          }
-        }
-      }
-    }
-  }
-  const auto in = Exchange(comm, std::move(out));
-  std::vector<T> local(grid.LocalSize(), T(0.0));
-  for (const auto &e : in)
-  {
-    local[grid.LocalIndex(e.a, e.b)] = e.v;
-  }
-  return local;
+  return ReleaseTrailing(comm, *root.grid, root.front, ns, grid);
 }
 
 template <typename T>
@@ -1562,6 +1563,29 @@ void HierarchicalSchurSolverT<T>::Expand(const std::vector<T> &,
 
 template class HierarchicalSchurSolverT<double>;
 template class HierarchicalSchurSolverT<std::complex<double>>;
+
+std::vector<std::complex<double>>
+EliminateLeadingComplex(const BlockCyclicGrid &grid, std::vector<double> &&real,
+                        const std::vector<GridEntry<std::complex<double>>> &entries, int nv,
+                        const BlockCyclicGrid &target)
+{
+  MFEM_VERIFY(real.size() == grid.LocalSize() && target.Size() == grid.Size() - nv,
+              "EliminateLeadingComplex: wrong sizes of the matrix or of its grids!");
+  MPI_Comm comm = grid.GetComm();
+  std::vector<std::complex<double>> F(real.begin(), real.end());
+  std::vector<double>().swap(real);
+  std::vector<std::vector<GridEntry<std::complex<double>>>> out(Mpi::Size(comm));
+  for (const auto &e : entries)
+  {
+    out[grid.Owner(e.a, e.b)].push_back(e);
+  }
+  for (const auto &e : Exchange(comm, std::move(out)))
+  {
+    F[grid.LocalIndex(e.a, e.b)] += e.v;
+  }
+  EliminateFront(grid, F, nv, grid.Size() - nv);
+  return ReleaseTrailing(comm, grid, F, nv, target);
+}
 
 }  // namespace palace
 
