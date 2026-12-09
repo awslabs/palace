@@ -19,19 +19,23 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### Interface Changes
 
-  - THE CHOLESKY FRONTS OF STRUMPACK (rulings CF-R1, CF-R2): a new key
-    `"Solver"`/`"Linear"`/`"STRUMPACKCholesky"` (false by default: without it STRUMPACK is
-    given no new option and every output is unchanged). When true, STRUMPACK factors the
-    dense fronts of the electrostatic matrix by Cholesky (`F11 = L L^H`, one triangular
+  - THE CHOLESKY FRONTS OF STRUMPACK, CHOSEN BY THE PROBLEM TYPE (rulings CF-R1, CF-R2,
+    CF-R11): for the symmetric positive definite matrix of an electrostatic or transient
+    problem, STRUMPACK factors its dense fronts by Cholesky (`F11 = L L^H`, one triangular
     solve and a symmetric update: about half the operations of LU) and stores L once (no
     `F12`, no pivots); its matrix equilibration, which would make the matrix unsymmetric, is
-    skipped. A front whose pivot block is not positive definite is factored by LU (the
-    answer stays right) and the log says how many. STRUMPACK may be built with or without
-    OpenMP (the patch gives its OpenMP triangular solve the transposed cases that the
-    Cholesky fronts use). A new STRUMPACK patch of the superbuild
-    and the Spack package (`strumpack_cholesky_fronts.diff`). Refused at load unless
-    `"Type"` is STRUMPACK, the problem is electrostatic, no `"STRUMPACKCompressionType"`
-    is set and STRUMPACK is a CPU build with the patch. SchemaVer 8-6-0
+    skipped. There is no key: as for its selective inversion, the problem type decides, when
+    no `"STRUMPACKCompressionType"` is set and STRUMPACK is a CPU build with the patch. The
+    other problem types keep the LU fronts: the curl-curl matrix of a magnetostatic problem
+    is only semi-definite, and the shifted preconditioner matrix of an eigenmode or driven
+    problem gains nothing. A front whose pivot block is not positive definite is factored by
+    LU (the answer stays right) and the log says how many; with `"Verbose"` 2 or more it
+    also says when every front was factored by Cholesky. Electrostatic and transient results
+    with STRUMPACK move at round-off. STRUMPACK may be built with or without OpenMP (the
+    patch gives its OpenMP triangular solves the transposed cases that the Cholesky fronts
+    use, in tasks). A new STRUMPACK patch of the superbuild and the Spack package
+    (`strumpack_cholesky_fronts.diff`). The key `"Solver"`/`"Linear"`/`"STRUMPACKCholesky"`
+    of SchemaVer 8-6-0 is removed. SchemaVer 9-0-0
 
   - THE BLOCK SOLVE OF THE ELECTROSTATIC SOURCES (ruling AC-R1, AC-R2): a new key
     `"Solver"`/`"Electrostatic"`/`"BlockSolveSize"` (absent or 0 by default: without it no

@@ -396,14 +396,14 @@ TEST_CASE_METHOD(test::SharedTempDir,
 
 #if defined(MFEM_USE_STRUMPACK)
 TEST_CASE_METHOD(test::SharedTempDir,
-                 "ElectrostaticBlockSolve with STRUMPACK's Cholesky fronts equals LU",
+                 "ElectrostaticBlockSolve with STRUMPACK factors the fronts by Cholesky",
                  "[electrostaticblocksolve][strumpackcholesky][Serial][Parallel]")
 {
-  // The leg with the dense fronts factored by Cholesky (Solver.Linear.STRUMPACKCholesky)
-  // against the same leg factored by LU, one source at a time and in blocks: the same
-  // files, the tables within round-off, the same solves and iterations; the log of the
-  // Cholesky leg says once, after the factorization, that every front was factored by
-  // Cholesky (none by LU instead).
+  // The electrostatic matrix is symmetric positive definite, so STRUMPACK factors its
+  // dense fronts by Cholesky, one source at a time and in blocks: the log says once, after
+  // the factorization, that every front was (none was factored by LU instead). That the
+  // block solutions equal the solves one by one is the case above; that they equal LU's is
+  // in test-strumpackcholesky.cpp.
   WriteBlockSolveFixture(temp_dir);
   const std::regex cholesky_line(
       " STRUMPACK: the ([0-9]+) fronts were factored by Cholesky");
@@ -412,9 +412,7 @@ TEST_CASE_METHOD(test::SharedTempDir,
   {
     const auto stem = block_size ? std::to_string(*block_size) : std::string("absent");
     CAPTURE(stem);
-    const auto lu = RunLeg(temp_dir, "lu-" + stem, "STRUMPACK", block_size);
     auto config = BlockSolveConfig(temp_dir, "cholesky-" + stem, "STRUMPACK", block_size);
-    config["Solver"]["Linear"]["STRUMPACKCholesky"] = true;
     config["Problem"]["Verbose"] = 2;
     const auto output = test::CaptureStdout([&] { test::RunElectrostatic(config); });
     Mpi::Barrier(Mpi::World());
@@ -427,21 +425,6 @@ TEST_CASE_METHOD(test::SharedTempDir,
       const auto rest = match.suffix().str();
       CHECK_FALSE(std::regex_search(rest, cholesky_line));
     }
-    const auto cholesky = temp_dir / ("cholesky-" + stem);
-    const auto files = OutputFiles(lu);
-    REQUIRE(OutputFiles(cholesky) == files);
-    for (const auto &file : files)
-    {
-      if (file.extension() == ".csv")
-      {
-        CAPTURE(file);
-        CHECK(RelativeTableDifference(lu / file, cholesky / file) <= 1.0e-12);
-      }
-    }
-    const auto meta = Metadata(lu), cholesky_meta = Metadata(cholesky);
-    CHECK(cholesky_meta["LinearSolver"]["TotalSolves"] ==
-          meta["LinearSolver"]["TotalSolves"]);
-    CHECK(cholesky_meta["LinearSolver"]["TotalIts"] == meta["LinearSolver"]["TotalIts"]);
   }
 }
 #endif

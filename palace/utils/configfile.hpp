@@ -2825,9 +2825,9 @@ public:
   int strumpack_lossy_precision = 16;
   int strumpack_butterfly_l = 1;
 
-  // Cholesky factorization of the dense fronts of STRUMPACK for the symmetric positive
-  // definite matrices of electrostatic problems (a front that is not positive definite is
-  // factored by LU).
+  // Cholesky factorization of the dense fronts of STRUMPACK, for a symmetric positive
+  // definite matrix (a front that is not positive definite is factored by LU). Not a
+  // configuration key: set from the problem type in IoData::CheckConfiguration.
   bool strumpack_cholesky = false;
 
   // Selective inversion of the distributed fronts of the STRUMPACK coarse solvers: faster

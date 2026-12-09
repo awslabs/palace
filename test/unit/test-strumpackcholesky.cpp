@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <filesystem>
 #include <limits>
+#include <map>
 #include <memory>
 #include <numeric>
 #include <string>
@@ -58,7 +59,7 @@ std::vector<std::unique_ptr<Mesh>> MakeCholeskyMesh(MPI_Comm comm)
   return meshes;
 }
 
-json CholeskyConfig(const fs::path &dir, int order, bool cholesky, int mg_max_levels = 1)
+json CholeskyConfig(const fs::path &dir, int order, int mg_max_levels = 1)
 {
   return {
       {"Problem", {{"Type", "Electrostatic"}, {"Verbose", 0}, {"Output", dir.string()}}},
@@ -76,8 +77,7 @@ json CholeskyConfig(const fs::path &dir, int order, bool cholesky, int mg_max_le
           {"KSPType", "FGMRES"},
           {"Tol", 1.0e-12},
           {"MaxIts", 100},
-          {"MGMaxLevels", mg_max_levels},
-          {"STRUMPACKCholesky", cholesky}}}}}};
+          {"MGMaxLevels", mg_max_levels}}}}}};
 }
 
 // The STRUMPACK solver which a Krylov solver of the configuration wraps.
@@ -199,11 +199,11 @@ std::vector<int> NearestVertexTrueDof(const FiniteElementSpace &fespace,
   return (nearest.rank == local.rank) ? std::vector<int>{tdof} : std::vector<int>{};
 }
 
-// The configurations without and with the key, and the stiffness matrix of their
-// electrostatic problem (the operator keeps references to the configuration and meshes).
+// The configuration and the stiffness matrix of its electrostatic problem (the operator
+// keeps references to the configuration and meshes).
 struct CholeskyCase
 {
-  std::unique_ptr<IoData> iodata_lu, iodata_chol;
+  std::unique_ptr<IoData> iodata;
   std::vector<std::unique_ptr<Mesh>> meshes;
   std::unique_ptr<LaplaceOperator> laplace_op;
   std::unique_ptr<Operator> K;
@@ -212,14 +212,25 @@ struct CholeskyCase
 CholeskyCase MakeCholeskyCase(const fs::path &dir, int order, int mg_max_levels = 1)
 {
   CholeskyCase c;
-  c.iodata_lu =
-      std::make_unique<IoData>(CholeskyConfig(dir, order, false, mg_max_levels), false);
-  c.iodata_chol =
-      std::make_unique<IoData>(CholeskyConfig(dir, order, true, mg_max_levels), false);
+  c.iodata = std::make_unique<IoData>(CholeskyConfig(dir, order, mg_max_levels), false);
   c.meshes = MakeCholeskyMesh(Mpi::World());
-  c.laplace_op = std::make_unique<LaplaceOperator>(*c.iodata_lu, c.meshes);
+  c.laplace_op = std::make_unique<LaplaceOperator>(*c.iodata, c.meshes);
   c.K = c.laplace_op->GetStiffnessMatrix();
   return c;
+}
+
+// The Krylov solvers of the case: as an electrostatic problem chooses it (Cholesky, the
+// matrix is symmetric positive definite), and with the matrix taken as only symmetric
+// (LU).
+KspSolver MakeCholeskyKsp(const CholeskyCase &c)
+{
+  return KspSolver(*c.iodata, c.laplace_op->GetH1Spaces());
+}
+
+KspSolver MakeLUKsp(const CholeskyCase &c)
+{
+  return KspSolver(c.iodata->solver.linear, MatrixSymmetry::SYMMETRIC,
+                   c.iodata->problem.verbose, c.laplace_op->GetH1Spaces());
 }
 
 }  // namespace
@@ -227,15 +238,15 @@ CholeskyCase MakeCholeskyCase(const fs::path &dir, int order, int mg_max_levels 
 TEST_CASE_METHOD(test::SharedTempDir, "STRUMPACK Cholesky fronts solve as LU",
                  "[strumpackcholesky][Serial][Parallel]")
 {
-  // The electrostatic matrix at Orders 1 to 4, factored with and without the key, one
-  // right-hand side at a time and seven at once: the solutions agree to round-off, every
-  // front is factored by Cholesky. With two or more processes the fronts at the top of the
-  // elimination tree are distributed over them (STRUMPACK's proportional mapping).
+  // The electrostatic matrix at Orders 1 to 4, factored by Cholesky as the electrostatic
+  // problem chooses and by LU, one right-hand side at a time and seven at once: the
+  // solutions agree to round-off, every front is factored by Cholesky. With two or more
+  // processes the fronts at the top of the elimination tree are distributed over them
+  // (STRUMPACK's proportional mapping).
   const int order = GENERATE(1, 2, 3, 4);
   CAPTURE(order);
   const auto c = MakeCholeskyCase(temp_dir, order);
-  KspSolver ksp_lu(*c.iodata_lu, c.laplace_op->GetH1Spaces()),
-      ksp_chol(*c.iodata_chol, c.laplace_op->GetH1Spaces());
+  auto ksp_lu = MakeLUKsp(c), ksp_chol = MakeCholeskyKsp(c);
   ksp_lu.SetOperators(*c.K, *c.K);
   ksp_chol.SetOperators(*c.K, *c.K);
   const auto &lu = GetStrumpackSolver(ksp_lu), &chol = GetStrumpackSolver(ksp_chol);
@@ -263,10 +274,9 @@ TEST_CASE_METHOD(test::SharedTempDir, "STRUMPACK Cholesky fronts as the coarse s
                  "[strumpackcholesky][Serial][Parallel]")
 {
   // p-multigrid at Order 2, STRUMPACK the solver of its Order 1 level: FGMRES converges to
-  // the same solution with the key as without it.
+  // the same solution with the Cholesky fronts as with LU.
   const auto c = MakeCholeskyCase(temp_dir, 2, 2);
-  KspSolver ksp_lu(*c.iodata_lu, c.laplace_op->GetH1Spaces()),
-      ksp_chol(*c.iodata_chol, c.laplace_op->GetH1Spaces());
+  auto ksp_lu = MakeLUKsp(c), ksp_chol = MakeCholeskyKsp(c);
   ksp_lu.SetOperators(*c.K, *c.K);
   ksp_chol.SetOperators(*c.K, *c.K);
   const auto B = RightHandSides(c.K->Height(), 1);
@@ -390,7 +400,8 @@ TEST_CASE_METHOD(test::SharedTempDir, "STRUMPACK Cholesky fronts store the facto
 
 TEST_CASE("STRUMPACK Cholesky fronts only when asked", "[strumpackcholesky][Serial]")
 {
-  // Without the key STRUMPACK is given no symmetric or positive definite option.
+  // Unless the solver is asked for the Cholesky fronts, STRUMPACK is given no symmetric or
+  // positive definite option.
   struct Probe : public StrumpackSolver
   {
     using StrumpackSolver::StrumpackSolver;
@@ -406,6 +417,49 @@ TEST_CASE("STRUMPACK Cholesky fronts only when asked", "[strumpackcholesky][Seri
   CHECK(asked.Options().use_symmetric());
   CHECK(asked.Options().use_positive_definite());
   CHECK(StrumpackHasCholeskyFronts());
+}
+
+TEST_CASE("STRUMPACK Cholesky fronts chosen by the problem type",
+          "[strumpackcholesky][Serial]")
+{
+  // Not a configuration key: the dense fronts of STRUMPACK are factored by Cholesky for the
+  // symmetric positive definite matrices of electrostatic and transient problems, when they
+  // are not compressed. The other problem types keep the LU fronts: the curl-curl matrix of
+  // a magnetostatic problem is only semi-definite, and the shifted preconditioner matrix of
+  // an eigenmode or driven problem gains nothing.
+  auto Cholesky = [](const std::string &type, json linear)
+  {
+    linear["Type"] = "STRUMPACK";
+    json config = {{"Problem", {{"Type", type}, {"Output", "test_output"}}},
+                   {"Model", {{"Mesh", "test.msh"}}},
+                   {"Domains", {{"Materials", {{{"Attributes", {1}}}}}}},
+                   {"Boundaries", json::object()},
+                   {"Solver", {{"Linear", linear}}}};
+    // the sections which the schema requires of these problem types
+    const std::map<std::string, json> sections = {
+        {"Transient", {{"Excitation", "Sinusoidal"}, {"MaxTime", 1.0}, {"TimeStep", 0.1}}},
+        {"Eigenmode", {{"Target", 1.0}}},
+        {"Driven", {{"MinFreq", 1.0}, {"MaxFreq", 3.0}, {"FreqStep", 1.0}}},
+        {"BoundaryMode", {{"Freq", 1.0}}}};
+    if (const auto it = sections.find(type); it != sections.end())
+    {
+      config["Solver"][type] = it->second;
+    }
+    return IoData(config, false).solver.linear.strumpack_cholesky;
+  };
+  CHECK(Cholesky("Electrostatic", json::object()));
+  CHECK(Cholesky("Transient", json::object()));
+  for (const auto *type : {"Magnetostatic", "Eigenmode", "Driven", "BoundaryMode"})
+  {
+    CAPTURE(type);
+    CHECK_FALSE(Cholesky(type, json::object()));
+    CHECK_FALSE(Cholesky(type, {{"PCMatShifted", true}}));
+  }
+  for (const auto *compression : {"BLR", "HSS"})
+  {
+    CAPTURE(compression);
+    CHECK_FALSE(Cholesky("Electrostatic", {{"STRUMPACKCompressionType", compression}}));
+  }
 }
 
 }  // namespace palace
