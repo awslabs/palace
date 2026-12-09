@@ -431,6 +431,17 @@ MaxwellServing ServeMaxwellRun(
                               raw[F].ports);  // the settled test's (idv2-census)
       out.rows.push_back(std::move(row));
     }
+    std::string ports;  // the settled test's readings of the field (E-20, ruling CN-R38)
+    for (const auto &[index, epr] : raw[F].ports)
+    {
+      ports += fmt::format(" {:d} {:.9e}", index, epr);
+    }
+    Mpi::Print(
+        comm,
+        "Identification v2 resolution, field {}: the fingerprint's ports {}{}; walls "
+        "h/R m90 SA {:.9g} MS {:.9g} MA {:.9g}; the served set's digest {}\n",
+        F, raw[F].ports.size(), ports, m90[0], m90[1], m90[2],
+        served_set ? served_set->digest : std::string("none"));
     out.metadata["Fields"].push_back(FieldMetadata(raw[F], part,
                                                    static_cast<std::int64_t>(drive.size()),
                                                    scale, out.solve.amax.at(F)));
