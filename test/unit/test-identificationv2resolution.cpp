@@ -828,4 +828,276 @@ TEST_CASE(
   CHECK(sa5.per_doubling == reading.PrintedPerDoubling());
 }
 
+// THE REVIEW'S CASES RV3, RV4, RV6 AND RV7 (the fresh review of package 1, reviewer gen508:
+// lanes/idv2-census/review-battery1/test-review1-census.cpp, sha256
+// 6f85defaa7ba59f7259996c5088685d9084dcc2f56b2ac1f9913589e3b8a3d5d), copied with their
+// helpers (ruling CN-R39); RV3's repeated owner key now reads a logic error (MINOR 4) and
+// RV4's NOT-TARGET run now releases its records (MAJOR 1).
+namespace review1
+{
+ResolutionLevel L(int it, double n, double p0, double p1, double m90)
+{
+  ResolutionLevel l;
+  l.iteration = it, l.unknowns = n, l.p = {p0, p1}, l.m90_wall = m90, l.served_digest = "S";
+  return l;
+}
+// A held record built by hand (the members' own types): owners and section unions.
+std::shared_ptr<ServedSetRecord> Rec(double n_t)
+{
+  auto r = std::make_shared<ServedSetRecord>();
+  r->near_edge = {n_t, n_t, n_t}, r->q_s = 1e-6, r->to_um = 1.0, r->digest = "D";
+  return r;
+}
+struct O
+{
+  std::int64_t owner;
+  ServedBy by;
+  const char *word;
+  double served, thin;
+};
+struct S
+{
+  int stretch;
+  double lo, hi, served, thin;
+};
+// Through ServedSetRecordOf (MergeUnion, the weights): runs by their section home, owners.
+std::shared_ptr<const ServedSetRecord> SetOf(const std::vector<S> &runs,
+                                             const std::vector<O> &owners, double n_t)
+{
+  ServingRoute route;
+  route.root = std::make_unique<WiringRoot>();
+  route.root->R = 1.0, route.root->to_um = 1.0;
+  ServedSolve solve;
+  for (const auto &s : runs)
+  {
+    StationRun run;
+    run.stretch = s.stretch, run.s_lo = s.lo, run.s_hi = s.hi;
+    route.handover.runs.push_back(run);
+    ServedRecord r;
+    r.record.field.field = 0, r.record.by = ServedBy::kSectionOwner;
+    r.record.served = {s.served, s.served, s.served},
+    r.record.thin = {s.thin, s.thin, s.thin};
+    r.run = static_cast<std::int64_t>(route.handover.runs.size()) - 1;
+    solve.records.push_back(r);
+  }
+  for (const auto &o : owners)
+  {
+    ServedRecord r;
+    r.record.field.field = 0, r.record.owner = o.owner, r.record.row = o.owner;
+    r.record.by = o.by, r.record.word = o.word;
+    r.record.served = {o.served, o.served, o.served},
+    r.record.thin = {o.thin, o.thin, o.thin};
+    solve.records.push_back(r);
+  }
+  solve.parts.emplace_back();
+  solve.parts.back().totals.field.field = 0;
+  solve.parts.back().totals.near_edge = {n_t, n_t, n_t};
+  return ServedSetRecordOf(route, solve, 0, MPI_COMM_SELF);
+}
+SurfaceParticipationRow Row(int interface, const char *type, int it, long long n, double p,
+                            double m90, std::shared_ptr<const ServedSetRecord> s)
+{
+  SurfaceParticipationRow row;
+  row.problem = "Electrostatic", row.point = 1, row.interface = interface, row.type = type;
+  row.iteration = it, row.unknowns = n, row.version4_route = true;
+  row.coverage = std::string(CoverageStatusName(CoverageStatus::OK));
+  row.p_raw = row.p_corrected = row.p_corrected_raw_total = p;
+  row.m90 = m90, row.served_set = s, row.served_digest = s->digest;
+  return row;
+}
+// A NOT-TARGET row as ServeElectrostaticRun makes it: every row gets the field's record.
+SurfaceParticipationRow NotTargetRow(int it, long long n,
+                                     std::shared_ptr<const ServedSetRecord> s)
+{
+  SurfaceParticipationRow row;
+  row.problem = "Electrostatic", row.point = 1, row.interface = 2, row.type = "Default";
+  row.iteration = it, row.unknowns = n, row.p_raw = 1e-3;
+  SetParticipationNotTarget(row);
+  row.served_set = s, row.served_digest = s->digest;
+  return row;
+}
+// Five levels as the table holds them (only the previous level's rows kept).
+std::vector<bool> FiveLevels(bool with_not_target)
+{
+  const std::vector<long long> n = {1000, 1100, 1300, 2000, 4000};
+  std::vector<std::weak_ptr<const ServedSetRecord>> weak;
+  std::vector<SurfaceParticipationRow> previous;
+  for (int k = 1; k <= 5; k++)
+  {
+    std::shared_ptr<const ServedSetRecord> s = Rec(1.0);
+    weak.push_back(s);
+    std::vector<SurfaceParticipationRow> rows = {
+        Row(1, "SA", k, n[k - 1], 0.01, 4.5 - 0.5 * k, s)};
+    if (with_not_target)
+    {
+      rows.push_back(NotTargetRow(k, n[k - 1], s));
+    }
+    rows = AddParticipationTypeTotals(rows);
+    JoinParticipationLevel(rows, k > 1 ? &previous : nullptr,
+                           BuiltInParticipationVerdictBars(), 2);
+    previous = std::move(rows);
+  }
+  std::vector<bool> gone;  // read while the table holds its previous level
+  for (const auto &w : weak)
+    gone.push_back(w.expired());
+  return gone;
+}
+}  // namespace review1
+
+TEST_CASE("IdentificationV2 resolution: THE REVIEW'S RV3 (package 1): the served set's "
+          "comparison: unions, q, a cut, N_T the smaller level's, a repeated owner key, an "
+          "owner's word",
+          "[identificationv2][Serial]")
+{
+  using namespace review1;
+  const auto a = SetOf({{1, 0.0, 5.0, 1e-3, 1e-3}, {1, 5.0, 10.0, 1e-3, 1e-3}}, {}, 1.0);
+  const auto b = SetOf(
+      {{1, 0.0, 3.0, 1e-3, 1e-3}, {1, 3.0, 7.0, 1e-3, 1e-3}, {1, 7.0, 10.0, 1e-3, 1e-3}},
+      {}, 1.0);
+  CHECK(CompareServedSets(*a, *b).same);  // a re-partition of the same served length
+  CHECK(CompareServedSets(*a, *SetOf({{1, 0.0, 10.0 + 5e-7, 1e-3, 1e-3}}, {}, 1.0)).same);
+  const auto c =
+      CompareServedSets(*a, *SetOf({{1, 0.0, 10.0 + 2e-6, 1e-3, 1e-3}}, {}, 1.0));
+  CHECK_FALSE(c.same);
+  CHECK(std::abs(c.entered_um - 2e-6) < 1e-12);
+  const auto cut =
+      SetOf({{1, 0.0, 9.9, 1e-3, 1e-3}}, {}, 1.0);  // 0.1 left: above the bound
+  auto d = CompareServedSets(*a, *cut);
+  CHECK_FALSE(d.HeldFor(0));
+  CHECK(std::abs(d.weight[0] - 3e-3) < 1e-15);  // the key whole at both levels
+  CHECK(std::abs(d.left_um - 0.1) < 1e-12);
+  d = CompareServedSets(*a, *SetOf({{1, 0.0, 9.9, 1e-3, 1e-3}}, {}, 100.0));
+  CHECK_FALSE(d.HeldFor(0));  // N_T is the smaller of the two levels (1, not 100)
+  CHECK_FALSE(d.HeldFor(-1));
+  // A duplicate owner key at one level (a second record of owner 7, half of N_T).
+  const auto o1 = SetOf({}, {{7, ServedBy::kStoredModel, "", 1e-6, 1e-6}}, 1.0);
+  // A second record of owner 7 at one level: a logic error (MINOR 4), never a held change.
+  CHECK_THROWS_AS(SetOf({},
+                        {{7, ServedBy::kStoredModel, "", 1e-6, 1e-6},
+                         {7, ServedBy::kStoredModel, "", 0.5, 0.5}},
+                        1.0),
+                  std::logic_error);
+  // An owner that goes from served to CONDUCTORS: both keys counted.
+  const auto o3 =
+      SetOf({}, {{7, ServedBy::kSectionConductors, "CONDUCTORS", 0.0, 1e-6}}, 1.0);
+  const auto w = CompareServedSets(*o1, *o3);
+  CHECK(w.owners_changed);
+  CHECK(std::abs(w.weight[0] - 2e-6) < 1e-18);
+  CHECK(w.HeldFor(0));
+  // Through the test: held -> SERVED-SET-HELD and settled; not held -> OWNERS-CHANGED.
+  auto lv = [](int it, double n, double p, std::shared_ptr<const ServedSetRecord> s)
+  {
+    ResolutionLevel l = L(it, n, p, p, 4.0 / it);
+    l.served_set = s, l.served_digest = s->digest, l.type = 0;
+    return l;
+  };
+  const auto big =
+      SetOf({{1, 0.0, 5.0, 1e-3, 1e-3}, {1, 5.0, 10.0, 1e-3, 1e-3}}, {}, 100.0);
+  const auto big_cut = SetOf({{1, 0.0, 9.9, 1e-3, 1e-3}}, {}, 100.0);
+  auto rr = ReadResolution(lv(2, 2000, 1.001, big_cut), {lv(1, 1000, 1.0, big)},
+                           "Electrostatic", false);
+  CHECK(rr.information.rfind("SERVED-SET-HELD: ", 0) == 0);
+  CHECK(rr.settled);
+  rr = ReadResolution(lv(2, 2000, 1.001, cut), {lv(1, 1000, 1.0, a)}, "Electrostatic",
+                      false);
+  CHECK(rr.convergence == "MOVING: OWNERS-CHANGED");
+  CHECK(std::isnan(rr.PrintedPerDoubling()));
+  CHECK(rr.information.find(',') == std::string::npos);  // cells are unquoted
+  CHECK(rr.resolution == "MARGINAL");
+}
+
+TEST_CASE(
+    "IdentificationV2 resolution: THE REVIEW'S RV4 (package 1; ruling CN-R39, MAJOR 1): "
+    "the held records older than the anchor are released, with a NOT-TARGET row in "
+    "the field too, read while the table holds its previous level",
+    "[identificationv2][Serial]")
+{
+  using namespace review1;
+  for (const bool with_not_target : {false, true})
+  {
+    INFO((with_not_target ? "with a NOT-TARGET row" : "a target row only"));
+    const auto gone = FiveLevels(with_not_target);
+    CHECK(gone[0]);
+    CHECK(gone[1]);
+    CHECK(gone[2]);
+    CHECK_FALSE(gone[3]);  // the anchor is kept
+  }
+}
+
+TEST_CASE("IdentificationV2 resolution: THE REVIEW'S RV6 (package 1): the served set is "
+          "compared with the anchor's",
+          "[identificationv2][Serial]")
+{
+  using namespace review1;
+  const auto A = SetOf({{1, 0.0, 10.0, 1e-3, 1e-3}}, {}, 1.0),
+             B = SetOf({{1, 0.0, 9.0, 1e-3, 1e-3}}, {}, 1.0);
+  auto lv = [](int it, double n, std::shared_ptr<const ServedSetRecord> s)
+  {
+    ResolutionLevel l = L(it, n, 1.0, 1.0, 4.0 / it);
+    l.served_set = s, l.served_digest = s->digest, l.type = 0;
+    return l;
+  };
+  // 1300 is too close to 1400: level 1 (set A) anchors level 3 (set B), not level 2 (set
+  // B).
+  const auto r = ReadResolution(lv(3, 1400, B), {lv(1, 1000, A), lv(2, 1300, B)},
+                                "Electrostatic", false);
+  CHECK(r.anchor == 0);
+  CHECK(r.convergence == "MOVING: OWNERS-CHANGED");
+}
+
+TEST_CASE("IdentificationV2 resolution: THE REVIEW'S RV7 (package 1): the held share reads "
+          "the row's own Type",
+          "[identificationv2][Serial]")
+{
+  using namespace review1;
+  auto a = Rec(1.0), b = Rec(1.0);
+  const ServedSetRecord::OwnerKey k1{7, 7, 0, 0, ""}, k2{7, 7, 0, 5, "CONDUCTORS"};
+  a->owners = {k1}, b->owners = {k2};
+  a->owner_weight[k1] = {0.0, 0.0, 0.0},
+  b->owner_weight[k2] = {1e-6, 0.5, 0.0};  // MS heavy
+  ResolutionLevel j = L(1, 1000, 1.0, 1.0, 4.0), k = L(2, 2000, 1.0, 1.0, 2.0);
+  j.served_set = a, k.served_set = b, j.type = k.type = ServedSetTypeOf("MS");
+  CHECK(ReadResolution(k, {j}, "Electrostatic", false).convergence ==
+        "MOVING: OWNERS-CHANGED");
+  j.type = k.type = ServedSetTypeOf("SA");
+  CHECK(ReadResolution(k, {j}, "Electrostatic", false)
+            .information.rfind("SERVED-SET-HELD", 0) == 0);
+}
+TEST_CASE(
+    "IdentificationV2 resolution: A LEVEL OR AN ANCHOR WITHOUT UNKNOWNS reads NO-VALUE "
+    "(the review of package 1, MINOR 5), never SETTLED",
+    "[identificationv2][Serial]")
+{
+  using namespace review1;
+  const auto zero_anchor = ReadResolution(L(2, 1000, 1.0, 1.0, 2.0),
+                                          {L(1, 0, 1.0, 1.0, 4.0)}, "Electrostatic", false);
+  CHECK(zero_anchor.anchor == 0);
+  CHECK(zero_anchor.convergence == "MOVING: NO-VALUE");
+  CHECK_FALSE(zero_anchor.settled);
+  CHECK(std::isnan(zero_anchor.PrintedPerDoubling()));
+  const auto both_zero = ReadResolution(L(2, 0, 1.0, 1.0, 2.0), {L(1, 0, 1.0, 1.0, 4.0)},
+                                        "Electrostatic", false);
+  CHECK(both_zero.convergence == "MOVING: NO-VALUE");
+  CHECK(both_zero.resolution == "MARGINAL");
+}
+
+TEST_CASE(
+    "IdentificationV2 resolution: BOTH COLUMNS' MOVES are printed when they differ (the "
+    "review of package 1, MINOR 2); the larger is the row's per_doubling",
+    "[identificationv2][Serial]")
+{
+  SurfaceParticipationRow row;
+  row.problem = "Electrostatic", row.point = 1, row.interface = 1, row.type = "SA";
+  row.iteration = 2, row.unknowns = 2000, row.version4_route = true;
+  row.coverage = std::string(CoverageStatusName(CoverageStatus::OK));
+  row.p_corrected = 1.005, row.p_corrected_raw_total = 0.902, row.m90 = 1.0;
+  row.served_digest = "S";
+  row.history.push_back({1000.0, 1.0, 2.0, 0.9, 1, "route", "S", nullptr});
+  ReadRowResolution(row, false);
+  CHECK(row.resolution == "RESOLVED-INTERIM");
+  CHECK(row.resolution_information ==
+        "moves a doubling: 0.5 % over E_cons and 0.222 % over E_raw");
+  CHECK(std::abs(row.per_doubling - 0.5) < 1e-9);
+}
+
 }  // namespace palace
