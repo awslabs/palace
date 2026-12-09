@@ -20,7 +20,7 @@
 #if defined(PALACE_WITH_PARMETIS)
 #include <parmetis.h>
 #endif
-#if defined(PALACE_WITH_SUPERLU)
+#if defined(MFEM_USE_SUPERLU)
 #include <superlu_defs.h>
 #endif
 #if defined(MFEM_USE_MUMPS)
@@ -41,14 +41,14 @@
 #elif defined(MFEM_USE_HIP)
 #include <hip/hip_runtime.h>
 #endif
-#if defined(PALACE_WITH_UMPIRE)
+#if defined(MFEM_USE_UMPIRE)
 #include <camp/config.hpp>
 #include <umpire/config.hpp>
 #endif
-#if defined(PALACE_WITH_CUDSS)
+#if defined(MFEM_USE_CUDSS)
 #include <cudss.h>
 #endif
-#if defined(PALACE_WITH_ZLIB)
+#if defined(MFEM_USE_ZLIB)
 #include <zlib.h>
 #endif
 #if defined(PALACE_WITH_ZFP)
@@ -103,7 +103,7 @@ extern "C"
 namespace palace
 {
 
-#if defined(PALACE_WITH_GSLIB)
+#if defined(MFEM_USE_GSLIB)
 // Defined in utils/gslibversion.cpp, which isolates the GSLIB header
 int GetGslibReleaseVersion();
 #endif
@@ -183,7 +183,7 @@ std::vector<std::pair<std::string, std::string>> GetDependencyVersions()
   versions.emplace_back("ARPACK-NG", "unknown");
 #endif
 #endif
-#if defined(PALACE_WITH_SUPERLU)
+#if defined(MFEM_USE_SUPERLU)
   superlu_dist_GetVersionNumber(&major, &minor, &patch);
   versions.emplace_back("SuperLU_DIST", fmt::format("{}.{}.{}", major, minor, patch));
 #endif
@@ -221,14 +221,14 @@ std::vector<std::pair<std::string, std::string>> GetDependencyVersions()
   SUNDIALSGetVersion(sundials_version, sizeof(sundials_version));
   versions.emplace_back("SUNDIALS", sundials_version);
 #endif
-#if defined(PALACE_WITH_CUDSS)
+#if defined(MFEM_USE_CUDSS)
   major = minor = patch = 0;
   cudssGetProperty(MAJOR_VERSION, &major);
   cudssGetProperty(MINOR_VERSION, &minor);
   cudssGetProperty(PATCH_LEVEL, &patch);
   versions.emplace_back("cuDSS", fmt::format("{}.{}.{}", major, minor, patch));
 #endif
-#if defined(PALACE_WITH_GSLIB)
+#if defined(MFEM_USE_GSLIB)
   versions.emplace_back("GSLIB", DecodeVersion(GetGslibReleaseVersion(), 10000, 100));
 #endif
   versions.emplace_back("METIS", fmt::format("{}.{}.{}", METIS_VER_MAJOR, METIS_VER_MINOR,
@@ -253,7 +253,7 @@ std::vector<std::pair<std::string, std::string>> GetDependencyVersions()
     versions.emplace_back("HIP runtime", DecodeVersion(hip_version, 10000000, 100000));
   }
 #endif
-#if defined(PALACE_WITH_UMPIRE)
+#if defined(MFEM_USE_UMPIRE)
   // Umpire versions are dates (vYYYY.MM.P)
   versions.emplace_back("Umpire", fmt::format("{}.{:02}.{}", UMPIRE_VERSION_MAJOR,
                                               UMPIRE_VERSION_MINOR, UMPIRE_VERSION_PATCH));
@@ -266,7 +266,7 @@ std::vector<std::pair<std::string, std::string>> GetDependencyVersions()
 #if defined(PALACE_MAGMA_VERSION)
   versions.emplace_back("MAGMA", PALACE_MAGMA_VERSION);
 #endif
-#if defined(PALACE_WITH_ZLIB)
+#if defined(MFEM_USE_ZLIB)
   versions.emplace_back("zlib", zlibVersion());
 #endif
 
