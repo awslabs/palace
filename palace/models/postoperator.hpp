@@ -1294,7 +1294,7 @@ public:
 
   // The |EPR| of the lumped ports at the current eigenmode (AddSurfaceParticipationRows'
   // rule): the mode join's fingerprint beside its participations on the new route of
-  // identification v2 (lane idv2-census, ruling CN-R32, E-14).
+  // identification v2 (ruling CN-R32, E-14).
   template <ProblemType U = solver_t>
   auto GetCachedModePorts() const
       -> std::enable_if_t<U == ProblemType::EIGENMODE, std::map<int, double>>

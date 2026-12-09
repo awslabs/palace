@@ -454,7 +454,7 @@ ServeElectrostaticRun(const IoData &iodata, const ResponseCorrection &request,
   const auto serving = std::chrono::steady_clock::now();
   out.solve = ServeSolvedRun(laplace_op.GetH1Space().GetParMesh(), route, parts, run);
   MPI_Comm comm = laplace_op.GetComm();
-  NoteSamplesAcceptedByImage(comm, out.metadata);  // E-21a (idv2-census): all ranks
+  NoteSamplesAcceptedByImage(comm, out.metadata);  // E-21a: all ranks
   const std::chrono::duration<double> served = std::chrono::steady_clock::now() - serving;
   Mpi::Print(
       comm,
@@ -472,7 +472,7 @@ ServeElectrostaticRun(const IoData &iodata, const ResponseCorrection &request,
       "Identification v2: p corrected is over the energy-consistent total E_cons and the "
       "column 'p corrected over the raw total' over E_raw; a row reads RESOLVED-INTERIM "
       "(CHECK) only when settled under adaptive rounds (the settled test, interim)";
-  const std::string route_digest = RouteDigest(route);  // the settled test's (idv2-census)
+  const std::string route_digest = RouteDigest(route);  // the settled test's
   out.metadata["Resolution"] = ResolutionMetadata(route_digest);
   for (std::size_t k = 0; k < raw.size(); k++)
   {

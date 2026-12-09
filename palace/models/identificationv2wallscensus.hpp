@@ -25,7 +25,7 @@ namespace palace::identv2
 {
 
 //
-// THE WALLS CENSUS OF A LEVEL (lane idv2-census; contract addendum 1, A6; ruling CN-R11):
+// THE WALLS CENSUS OF A LEVEL (contract addendum 1, A6; ruling CN-R11):
 // one h / R a served record, for the settled test's guard on the walls (m90_wall). h = the
 // LONGEST EDGE of the leaf holding a wall point; a point on a face shared by several leaves
 // takes the LARGEST (decision 1863; the same on any rank count): main's census rule,

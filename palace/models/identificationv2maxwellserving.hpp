@@ -189,7 +189,7 @@ struct MaxwellServedEnergies
   ServedEnergies served;
   std::vector<MaxwellSectionScale> scales;
   std::vector<MaxwellRunCheck> run_checks;
-  std::shared_ptr<WallsCensus> walls;  // the passes' walls census (lane idv2-census, E-13)
+  std::shared_ptr<WallsCensus> walls;  // the passes' walls census (E-13)
 };
 MaxwellServedEnergies ServeMaxwellEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
                                            const ServingPlan &plan,

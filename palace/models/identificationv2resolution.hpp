@@ -20,7 +20,7 @@ namespace palace::identv2
 {
 
 //
-// THE SETTLED TEST OF IDENTIFICATION v2 (lane idv2-census; the USER's decision 2580, ruling
+// THE SETTLED TEST OF IDENTIFICATION v2 (the USER's decision 2580, ruling
 // CN-R5; contract addendum 1, B): under adaptive refinement a corrected value reads
 // RESOLVED when it is SETTLED, else MARGINAL. SETTLED (the working definition D1w): the
 // value moved by less than T % per doubling of the unknowns since the latest earlier level

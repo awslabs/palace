@@ -102,7 +102,7 @@ struct MaxwellFieldRaw
   SourceRawEnergies energies;
   double frequency = 0.0;
   int excitation = 0;
-  std::map<int, double> ports;  // an eigenmode's lumped ports' |EPR| (idv2-census, E-14)
+  std::map<int, double> ports;  // an eigenmode's lumped ports' |EPR| (E-14)
 };
 
 // THE MAXWELL RUN'S SERVING ON THE NEW ROUTE AFTER ITS FIELD LOOP (MX5b; contract 4, 5; the

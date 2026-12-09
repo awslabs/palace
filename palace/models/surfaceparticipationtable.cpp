@@ -689,7 +689,7 @@ JoinParticipationLevel(std::vector<SurfaceParticipationRow> &rows,
       row.resolution = ParticipationResolutionWord(row.m90, order, indicator.settled,
                                                    row.region, bars, row.problem);
     }
-    identv2::ReadRowResolution(row, previous == nullptr);  // v2 rows only (idv2-census)
+    identv2::ReadRowResolution(row, previous == nullptr);  // v2 rows only
     if (row.type_total)
     {
       type_rows[{row.point, row.excitation, row.type}] = &row;
@@ -1072,8 +1072,8 @@ SurfaceParticipationTable::SurfaceParticipationTable(std::string path, std::stri
 
 void SurfaceParticipationTable::UseRawTotalColumn()
 {
-  // A later level of the same run holds the column, in its place after p_corrected (lane
-  // idv2-census, K1; ruling CN-R10); a table with rows but not the column stops below.
+  // A later level of the same run holds the column, in its place after p_corrected (K1;
+  // ruling CN-R10); a table with rows but not the column stops below.
   auto &table = file.table;
   for (std::size_t i = 1; i < table.n_cols(); i++)
   {

@@ -38,8 +38,8 @@ struct ChainSet;
 // on and a Version-4 library, after the preflight (a2) the root forms the 3D owners the
 // lookup reads, the one lookup runs inside the broadcast of the hand-over, and the
 // hand-over's dump is written. NOTHING IS APPLIED HERE: a full run is served after its
-// solve (electrostatic: lane idv2-wire, W6b; eigenmode and driven: lane idv2-wire-mx),
-// with adaptive rounds too (each level re-makes its route: lane idv2-census); a parked
+// solve (electrostatic: W6b; eigenmode and driven: on whole fields),
+// with adaptive rounds too (each level re-makes its route); a parked
 // Maxwell mode stops by name; a PreflightOnly run serves no corrected feature.
 //
 
@@ -245,7 +245,7 @@ WiringRoot WiringRootOf(const EdgeClassification &classification, const ChainSet
 // hand-over as broadcast and its owners' OwnerList rows (the root's
 // HandedOwners::owner_row, broadcast; std::logic_error on every rank where their count is
 // not the hand-over's owners'); a full run's named stop (kVersion4MaxwellParkedModeStop) is
-// the caller's, after the serving plan (lane idv2-wire, W2). root: the root's WiringRoot
+// the caller's, after the serving plan (W2). root: the root's WiringRoot
 // (nullptr elsewhere, or where the preflight formed nothing). builds: the index's build
 // names by entry index (what LookupCandidate::entry indexes), on every rank;
 // handover_bytes: the hand-over's packed size, the bytes each rank holds (lane idv2-wire,
@@ -307,7 +307,7 @@ Version4LoadCheck ReadVersion4LoadCheckOnEveryRank(
 // Q1; lane idv2-wire, W6b, contract 6; lane idv2-wire-mx, MX5b, QM8), after the dump, on
 // every rank: an eigenmode or a driven run asking for a parked part of the correction (the
 // new route is post-processing only). Adaptive rounds go on for every run: each level makes
-// its route again (lane idv2-census, rulings CN-R8 Q1, CN-R32).
+// its route again (rulings CN-R8 Q1, CN-R32).
 inline constexpr std::string_view kVersion4MaxwellParkedModeStop =
     "IDENTIFICATION v2: a Version-4 library (the store of identification v2) on an "
     "eigenmode or driven run asking for a parked part of the correction (CorrectionMode "

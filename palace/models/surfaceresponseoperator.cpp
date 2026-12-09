@@ -34214,7 +34214,7 @@ SurfaceResponseOperator::SurfaceResponseOperator(
         }
       }
       // An identification v2 route (a Version-4 library) caches no geometry: every
-      // adaptive level re-makes its route on its own mesh (lane idv2-census, K1; ruling
+      // adaptive level re-makes its route on its own mesh (K1; ruling
       // CN-R8 Q1); a cached level would hold no route.
       if (automatic_geometry && !serving_route)
       {
@@ -35973,7 +35973,7 @@ void SurfaceResponseOperator::ConfigureMaxwellResponse(
 #endif
     automatic_statistics = BuildAutomaticStatistics(fespace.GetComm(), local_statistics);
     // An identification v2 route caches no geometry here either (E-3's form for the
-    // Maxwell form; lane idv2-census, ruling CN-R33): every level re-makes its route.
+    // Maxwell form; ruling CN-R33): every level re-makes its route.
     if (automatic_geometry && !serving_route)
     {
       auto impl = std::make_shared<SurfaceResponseGeometry::Impl>();

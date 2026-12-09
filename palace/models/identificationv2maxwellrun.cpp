@@ -335,7 +335,7 @@ MaxwellServing ServeMaxwellRun(
   out.solve = ServeMaxwellSolvedRun(mesh, route, solved, inputs.run, walk, inputs.feet,
                                     inputs.port_points);
   MPI_Comm comm = mesh.GetComm();
-  NoteSamplesAcceptedByImage(comm, out.metadata);  // E-21b (idv2-census): all ranks
+  NoteSamplesAcceptedByImage(comm, out.metadata);  // E-21b: all ranks
   if (!Mpi::Root(comm))
   {
     return out;
@@ -349,7 +349,7 @@ MaxwellServing ServeMaxwellRun(
       "constants measured on electrostatic runs); the surface participations "
       "alone are corrected: the frequencies, the quality factors of the ports and the "
       "ports' energy participations are the thin run's";
-  const std::string route_digest = RouteDigest(route);  // the settled test's (idv2-census)
+  const std::string route_digest = RouteDigest(route);  // the settled test's
   out.metadata["Resolution"] = ResolutionMetadata(route_digest);
   for (std::size_t F = 0; F < raw.size(); F++)
   {
@@ -430,7 +430,7 @@ MaxwellServing ServeMaxwellRun(
       row.frequency = raw[F].frequency;
       row.excitation = raw[F].excitation;
       SetRowResolutionRecords({&row, 1}, route_digest, served_set, m90, inputs.run.entries,
-                              raw[F].ports);  // the settled test's (idv2-census)
+                              raw[F].ports);  // the settled test's
       out.rows.push_back(std::move(row));
     }
     std::string ports;  // the settled test's readings of the field (E-20, ruling CN-R38)
@@ -529,7 +529,7 @@ void AddMaxwellBatch(MaxwellRunRecord &record, const MaxwellServing &served,
   }
   auto &m = record.metadata;
   m["Words"] = served.metadata.at("Words");
-  if (served.metadata.contains("Resolution"))  // the settled test's (idv2-census)
+  if (served.metadata.contains("Resolution"))  // the settled test's
   {
     m["Resolution"] = served.metadata.at("Resolution");
   }

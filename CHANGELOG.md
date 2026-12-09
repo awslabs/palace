@@ -809,7 +809,8 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     reads `NO-VALUE`; both columns' moves are printed when they differ;
     the route's digest is `palace.json`'s record only, no condition. `palace.json` gains
     `SurfaceResponse.V2Serving.Resolution` (the constants, their bases, the tag, the route
-    digest). Switch-off outputs unchanged.
+    digest). Switch-off outputs unchanged. The settled test's `Provenance` string and the new
+    route's code comments name no lane (ruling CN-R59).
   - IDENTIFICATION v2, THE RESOLUTION WORD OF EIGENMODE AND DRIVEN RUNS (lane idv2-census,
     step two; in progress; rulings CN-R31, CN-R32, CN-R37, CN-R38): A CHANGE OF THE MAXWELL
     OUTPUTS: since

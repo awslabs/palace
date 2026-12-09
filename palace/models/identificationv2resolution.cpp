@@ -49,7 +49,7 @@ ParticipationVerdictBars SettledTestBars()
   bars.interim = true;
   bars.source = "models/identificationv2resolution.hpp";
   bars.provenance =
-      "identification v2 settled test (lane idv2-census, ruling CN-R5): T "
+      "identification v2 settled test (ruling CN-R5): T "
       "measured on six electrostatic adaptive ladders of the reference route; "
       "G, F and q rules; interim until re-measured on the product's route";
   return bars;
