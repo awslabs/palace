@@ -230,7 +230,8 @@ struct StationWalkSettings
   double tau = 0.0, delta_out = 0.0, length_scale = 1.0, t_um = 0.0;
 };
 
-// ONE STATION AT ONE FIELD (design note 4.1, 7.4): the load b (one value a knot), the
+// ONE STATION AT ONE FIELD (design note 4.1, 7.4): the load b (one value a knot; emptied
+// once the K-vector is formed from it: Q3, ruling WR-R58), the
 // K-vector a = (alpha, beta) in the stored row order, the energies per interface type over
 // the owned slot 0 (J per 1-um slice). A STATION: CLIPPED when its uncovered wall length
 // (um) exceeds the clip bar (ruling BR-R1 (2a) = P10BC-R15: left out of the sums, counted;

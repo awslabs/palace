@@ -916,6 +916,7 @@ std::vector<StretchApplication> ApplySectionsAtStations(
         {
           sf.amplitudes = ProjectWallLoad(b.stored, b.prepared, sf.load, use.potential);
           sf.energies = OwnedSlotEnergies(b.stored, sf.amplitudes, std::vector<int>{0});
+          std::vector<double>().swap(sf.load);  // Q3 (WR-R58): no reader after this
         }
       }
       // THE STATION SUMS (design note 19.6): the sub-intervals in order, a sub-interval's

@@ -42,6 +42,21 @@ class CellIndicator
   std::vector<double> length_squared;
   double radius, tie_tolerance;
   int slot, dimension;
+  // B2 (ruling WR-R58): above kTreeFrom segments, a tree of boxes over them (a node's box
+  // holds its segments tree_order[begin, end) widened by tree_margin, a bound of the
+  // round-off; a leaf at most kTreeLeaf of them): Nearest descends it nearest box first and
+  // passes a box beyond its bound: the scan's best and foot, bit for bit (NearestByTree).
+  struct TreeNode
+  {
+    std::array<double, 3> lo, hi;
+    std::int32_t begin, end, left, right;
+  };
+  static constexpr std::size_t kTreeFrom = 64, kTreeLeaf = 8;
+  std::vector<TreeNode> tree;
+  std::vector<std::int32_t> tree_order;
+  double tree_margin = 0.0;
+  std::int32_t BuildTree(std::int32_t begin, std::int32_t end);
+  void NearestByTree(const double *x, double &best, int &foot) const;
 
 public:
   CellIndicator(std::vector<Segment> segments, double radius, double tie_tolerance,

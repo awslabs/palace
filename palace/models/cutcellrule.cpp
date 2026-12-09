@@ -11,6 +11,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <numeric>
 #include <set>
 #include <stdexcept>
 #include <utility>
@@ -40,6 +41,60 @@ CellIndicator::CellIndicator(std::vector<Segment> segments_, double radius_,
     }
     length_squared.push_back(l2);
   }
+  if (segments.size() > kTreeFrom)
+  {
+    double M = 0.0;  // the largest coordinate of an end: the round-off's scale
+    for (const auto &s : segments)
+    {
+      for (int d = 0; d < dimension; d++)
+      {
+        M = std::max({M, std::abs(s.first[d]), std::abs(s.first[d] + s.direction[d])});
+      }
+    }
+    tree_margin = 1.0e-12 * (1.0 + M);
+    tree_order.resize(segments.size());
+    std::iota(tree_order.begin(), tree_order.end(), 0);
+    BuildTree(0, static_cast<std::int32_t>(segments.size()));
+  }
+}
+
+std::int32_t CellIndicator::BuildTree(std::int32_t begin, std::int32_t end)
+{
+  const auto at = static_cast<std::int32_t>(tree.size());
+  TreeNode node = {{0.0, 0.0, 0.0}, {0.0, 0.0, 0.0}, begin, end, -1, -1};
+  for (int d = 0; d < dimension; d++)
+  {
+    node.lo[d] = std::numeric_limits<double>::infinity(), node.hi[d] = -node.lo[d];
+    for (auto q = begin; q < end; q++)
+    {
+      const auto &s = segments[static_cast<std::size_t>(tree_order[q])];
+      const double u = s.first[d], v = u + s.direction[d];
+      node.lo[d] = std::min({node.lo[d], u - tree_margin, v - tree_margin});
+      node.hi[d] = std::max({node.hi[d], u + tree_margin, v + tree_margin});
+    }
+  }
+  tree.push_back(node);
+  if (static_cast<std::size_t>(end - begin) > kTreeLeaf)
+  {
+    int axis = 0;  // the box's longest side, split at the median of the segments' midpoints
+    for (int d = 1; d < dimension; d++)
+    {
+      axis = (node.hi[d] - node.lo[d] > node.hi[axis] - node.lo[axis]) ? d : axis;
+    }
+    const auto key = [&](std::int32_t k)
+    {
+      const auto &s = segments[static_cast<std::size_t>(k)];
+      return std::make_pair(2.0 * s.first[axis] + s.direction[axis], k);
+    };
+    const auto mid = begin + (end - begin) / 2;
+    std::nth_element(tree_order.begin() + begin, tree_order.begin() + mid,
+                     tree_order.begin() + end,
+                     [&](std::int32_t a, std::int32_t b) { return key(a) < key(b); });
+    const auto left = BuildTree(begin, mid), right = BuildTree(mid, end);
+    tree[static_cast<std::size_t>(at)].left = left;
+    tree[static_cast<std::size_t>(at)].right = right;
+  }
+  return at;
 }
 
 double CellIndicator::Distance(const double *x, std::size_t k) const
@@ -74,6 +129,16 @@ bool CellIndicator::Contains(const double *x) const
 
 void CellIndicator::Nearest(const double *x, double &best, int &foot) const
 {
+  bool finite = true;
+  for (int d = 0; d < dimension; d++)
+  {
+    finite = finite && std::isfinite(x[d]);
+  }
+  if (!tree.empty() && finite)
+  {
+    NearestByTree(x, best, foot);
+    return;
+  }
   best = std::numeric_limits<double>::infinity();
   for (std::size_t k = 0; k < segments.size(); k++)
   {
@@ -91,6 +156,70 @@ void CellIndicator::Nearest(const double *x, double &best, int &foot) const
       foot = std::min(foot, segments[k].slot);
     }
   }
+}
+
+void CellIndicator::NearestByTree(const double *x, double &best, int &foot) const
+{
+  // A node is passed over where its box lies beyond bound + margin of x (the margin also
+  // covers x's share of the round-off): every distance of its segments is then above the
+  // bound; bound is the best so far, then best + tie_tolerance for the foot. A segment met
+  // changes the minima as in the scan: the scan's best and foot.
+  double margin = tree_margin;
+  for (int d = 0; d < dimension; d++)
+  {
+    margin += 1.0e-12 * std::abs(x[d]);
+  }
+  const auto apart = [&](std::int32_t n)
+  {
+    const auto &node = tree[static_cast<std::size_t>(n)];
+    double squared = 0.0;
+    for (int d = 0; d < dimension; d++)
+    {
+      const double gap = std::max({0.0, node.lo[d] - x[d], x[d] - node.hi[d]});
+      squared += gap * gap;
+    }
+    return std::sqrt(squared);
+  };
+  const auto visit = [&](const double &bound, const auto &each)
+  {
+    std::array<std::int32_t, 128> stack = {0};  // a median tree: its depth ~ log2 of N
+    int top = 1;
+    while (top > 0)
+    {
+      const std::int32_t n = stack[--top];
+      const auto &node = tree[static_cast<std::size_t>(n)];
+      if (apart(n) > bound + margin)
+      {
+        continue;
+      }
+      for (auto q = node.begin; node.left < 0 && q < node.end; q++)
+      {
+        each(static_cast<std::size_t>(tree_order[static_cast<std::size_t>(q)]));
+      }
+      if (node.left >= 0)  // the nearer child on top
+      {
+        const bool left_first = apart(node.left) <= apart(node.right);
+        stack[top++] = left_first ? node.right : node.left;
+        stack[top++] = left_first ? node.left : node.right;
+      }
+    }
+  };
+  best = std::numeric_limits<double>::infinity();
+  visit(best, [&](std::size_t k) { best = std::min(best, Distance(x, k)); });
+  foot = std::numeric_limits<int>::max();
+  if (!(best <= radius))
+  {
+    return;
+  }
+  const double bound = best + tie_tolerance;
+  visit(bound,
+        [&](std::size_t k)
+        {
+          if (Distance(x, k) <= best + tie_tolerance)
+          {
+            foot = std::min(foot, segments[k].slot);
+          }
+        });
 }
 
 int CellIndicator::Classify(const double *c, double r) const
