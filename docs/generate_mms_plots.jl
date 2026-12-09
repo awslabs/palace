@@ -107,9 +107,23 @@ function plot_reference!(ax, dofs, error, order, field, color)
 end
 
 function plot_affine_inset!(fig, col, affine, field)
-    yticks =
-        field == :potential ? ([1e-14, 1e-13], ["1e-14", "1e-13"]) :
-        ([1e-13, 1e-12], ["1e-13", "1e-12"])
+    points = [
+        (x, element, color, marker) for (x, element, color, marker) in
+        ((1, "hexahedron", HEX_COLOR, :rect), (2, "tetrahedron", TET_COLOR, :utriangle))
+    ]
+    # Exactness errors only have to stay below the test bound, so a refresh can move them.
+    # Clamp an exact zero, which a log axis cannot show, to the double-precision rounding
+    # level, and widen the default decades (1e-14 to 1e-13 for V, 1e-13 to 1e-12 for E)
+    # only when an error falls outside them, so that the marker is never clipped.
+    errors = map(points) do (_, element, _, _)
+        row = only(eachrow(filter(row -> row.element == element, affine)))
+        error = field == :potential ? row.potential_l2_error : row.electric_l2_error
+        return max(error, eps(Float64))
+    end
+    lo, hi = field == :potential ? (-14, -13) : (-13, -12)
+    lo = min(lo, floor(Int, log10(minimum(errors))))
+    hi = max(hi, ceil(Int, log10(maximum(errors))))
+    yticks = (exp10.(lo:hi), ["1e$d" for d = lo:hi])
     inset = Axis(
         fig[1, col];
         width=Relative(0.30),
@@ -134,19 +148,12 @@ function plot_affine_inset!(fig, col, affine, field)
         yscale=log10
     )
 
-    for (x, element, color, marker) in
-        ((1, "hexahedron", HEX_COLOR, :rect), (2, "tetrahedron", TET_COLOR, :utriangle))
-        row = only(eachrow(filter(row -> row.element == element, affine)))
-        error = field == :potential ? row.potential_l2_error : row.electric_l2_error
+    for ((x, _, color, marker), error) in zip(points, errors)
         scatter!(inset, [x], [error]; color, marker, markersize=11)
     end
 
     xlims!(inset, 0.5, 2.5)
-    if field == :potential
-        ylims!(inset, 1e-14, 1e-13)
-    else
-        ylims!(inset, 1e-13, 1e-12)
-    end
+    ylims!(inset, exp10(lo), exp10(hi))
     translate!(inset.blockscene, 0, 0, 100)
     return inset
 end
