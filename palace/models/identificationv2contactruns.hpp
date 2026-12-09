@@ -45,7 +45,9 @@ inline constexpr const char *kContactSliverWord = "CONTACT-SLIVER";
 // closed wall's order, a 3D piece's ascending), its length along the wall (um), whether it
 // is read (ContactReadable) and `reading`, the knots it is read at (WM-R14 Q2: a section's
 // on its own sheet plane, the device's metal, never over the stored film's thickness; a 3D
-// piece's all, its SHEET contacts lying on a sheet plane).
+// piece's all, its SHEET contacts lying on a sheet plane). A section's run also names its
+// place (ruling WR-R54): its sheet (0 own, 1 facing) and side (-1: x = -a, +1: x = +a); a
+// 3D piece's: sheet -1, side 0.
 struct ContactRun
 {
   int group = -1;
@@ -53,6 +55,7 @@ struct ContactRun
   double length = 0.0;
   bool readable = false;
   std::vector<int> reading;
+  int sheet = -1, side = 0;
 };
 
 // A SECTION WALL'S CONTACT RUNS (WM-R12 (1)): the maximal runs of consecutive knots of one
@@ -113,6 +116,21 @@ std::vector<std::uint8_t> ContactReadMask(std::span<const ContactRun> runs, std:
                                           std::span<const int> unread);
 std::vector<ContactRun> RunsReadAt(std::span<const ContactRun> runs,
                                    std::span<const int> unread);
+
+// A SECTION'S CONTACT PLACES (ruling WR-R54): a section's contact run lies at a place,
+// sheet j (0 own, 1 facing) and side -1 (x = -a) or +1 (x = +a), where an interval of
+// sheet j reaches that side. IntervalReachesSide: interval i of sheet j reaches `side`
+// (its end there at the side to half a pm: an SMP's ends are rounded to 1 pm), the one
+// definition SectionContactRuns assigns a stored run by. ContactPlaceBit: the place's bit,
+// 2 j for side -1 and 2 j + 1 for side +1. SectionUnreadPlaces: the places of `stored`
+// that `device` (a station's own cross-section, matched within t) does not hold: where
+// no interval of the device's sheet j reaches that side its metal ends inside the wall
+// (nearer the side than t R, where the match compares no end), so a stored contact there
+// would be read off the device's metal; such a place is NOT READ.
+bool IntervalReachesSide(const SectionProblem &p, int sheet, std::size_t i, int side);
+int ContactPlaceBit(int sheet, int side);
+std::uint8_t SectionUnreadPlaces(const SectionProblem &device,
+                                 const SectionProblem &stored);
 
 }  // namespace palace::identv2
 

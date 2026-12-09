@@ -172,8 +172,9 @@ ServeStoredModels(mfem::ParMesh &mesh, std::vector<ServedPlacement> &block,
 // g on the facing one: an interval closed at both ends its midpoint, std::nullopt (GROUPS)
 // when it is not wider than 2 t (no guaranteed point on the device's metal); a half-open
 // interval (x0 = -a or x1 = a to half a pm: its metal runs to the section's edge) 2 t
-// inside its one closed end; open at both ends its midpoint. A group with no interval:
-// std::nullopt. Lengths um.
+// inside its one closed end, std::nullopt too when it is not wider than 2 t (ruling
+// WR-R53: that point would lie beyond the piece); open at both ends its midpoint. A group
+// with no interval: std::nullopt. Lengths um.
 std::optional<std::vector<std::array<double, 2>>>
 SectionGroupFramePoints(const SectionProblem &p,
                         std::span<const std::vector<int>> smp_groups, double t_um);
@@ -277,6 +278,9 @@ struct ServedRun
   // whether a contact run of its section is a sliver (StretchApplication's).
   std::vector<double> contact;
   bool sliver = false;
+  // The places not read (WR-R54; StretchApplication's): its runs left out of the check,
+  // its places, its groups left with no readable run. Counts in double.
+  double unread_runs = 0.0, unread_places = 0.0, blind_groups = 0.0;
 };
 // THE CONTACT CHECK'S COUNTS OF ONE PART (rulings WR-R27, WR-R32; palace.json's keys the
 // Maxwell route's): the section runs and the 3D placements refused by it (CONDUCTORS:
@@ -288,6 +292,9 @@ struct ContactCounts
   // The 3D placements' SHEET contacts not read (the lookup's map did not read them: WR-R50)
   // and the placements holding any: the same at every part.
   double unread_rows = 0.0, unread_placements = 0.0;
+  // The section runs' contact runs and places the lookup did not read and their groups
+  // left with no place read (the check blind there: WR-R54): the same at every part.
+  double unread_section_runs = 0.0, unread_section_places = 0.0, blind_section_groups = 0.0;
   double largest_passing = std::numeric_limits<double>::quiet_NaN(),
          smallest_refused = std::numeric_limits<double>::quiet_NaN();
 };

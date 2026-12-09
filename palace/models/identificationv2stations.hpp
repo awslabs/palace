@@ -188,6 +188,8 @@ struct SectionStretch
   int metal_side = 1, substrate_side = 1;
   std::vector<std::vector<double>> group_points;
   std::string fallback;
+  // The served build's contact places the lookup did not read (WR-R54; ContactPlaceBit).
+  std::uint8_t unread_places = 0;
 };
 
 // {"Stretches": [{"Owner", "Build", "Polyline", "Span", "MetalSide", "SubstrateSide",
@@ -268,6 +270,10 @@ struct StretchApplication
   // section is not readable (CONTACT-SLIVER, counted; the run still served).
   std::vector<double> contact;
   bool sliver = false;
+  // THE PLACES NOT READ (ruling WR-R54): the section's contact runs at the places the
+  // lookup did not read (left out of the check), those places, and the groups that had a
+  // readable run and are left with none (the check blind there). Counts in double.
+  double unread_runs = 0.0, unread_places = 0.0, blind_groups = 0.0;
 };
 // ONE STATION'S CONTACT CHECK (rulings WR-R27 (2), WR-R32; the Maxwell route's unit): the
 // potential at the wall's contact knots from `wall`'s pieces (the piece holding the knot's

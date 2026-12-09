@@ -131,7 +131,10 @@ using ContactsFunction = std::function<SheetContacts(const LibraryEntry &entry)>
 // maps it by the placement handed (owed with P1's chains at a4). unread_contacts (ruling
 // WR-R50): the SHEET contact rows the group map did not read (off the device's metal or
 // nearer its edge than delta), their stored vertex ids ascending: the serving reads none
-// of them (a point read on the metal is a point the map read).
+// of them (a point read on the metal is a point the map read). unread_places (ruling
+// WR-R54; a section's): the stored section's contact places the station's own device
+// cross-section does not hold (SectionUnreadPlaces, bits by ContactPlaceBit): the serving
+// reads no contact run there; part of the answer (a run's cells share them).
 struct LookupCandidate
 {
   std::size_t entry = 0;
@@ -142,6 +145,7 @@ struct LookupCandidate
   std::vector<std::int64_t> box_entry;
   bool reading_no_box = false, reading_differs = false;
   std::vector<std::int32_t> unread_contacts;
+  std::uint8_t unread_places = 0;
 };
 
 // THE ANSWER for one owner or station (6.1 M4; 7.4): the candidates within t meeting M1's

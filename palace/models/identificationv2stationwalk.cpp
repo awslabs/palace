@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <limits>
 #include <map>
@@ -802,6 +803,34 @@ std::vector<StretchApplication> ApplySectionsAtStations(
     app.sliver = runs != nullptr && runs->has_value() &&
                  std::any_of((*runs)->begin(), (*runs)->end(),
                              [](const ContactRun &r) { return !r.readable; });
+    // THE PLACES NOT READ (ruling WR-R54): a run at a place the lookup did not read keeps
+    // no reading knot; a group with a readable run that keeps none is blind (counted).
+    std::vector<ContactRun> read_runs;
+    if (runs != nullptr && runs->has_value())
+    {
+      std::vector<int> unread;
+      std::set<int> had, kept;
+      for (const auto &r : **runs)
+      {
+        const bool off = r.sheet >= 0 &&
+                         ((s.unread_places >> ContactPlaceBit(r.sheet, r.side)) & 1) != 0;
+        unread.insert(unread.end(), off ? r.reading.begin() : r.reading.end(),
+                      r.reading.end());
+        app.unread_runs += (off && r.readable) ? 1.0 : 0.0;
+        if (r.readable)
+        {
+          had.insert(r.group);
+          if (!off)
+          {
+            kept.insert(r.group);  // a readable run left in the check
+          }
+        }
+      }
+      std::sort(unread.begin(), unread.end());
+      read_runs = RunsReadAt(**runs, unread);
+      app.unread_places = static_cast<double>(std::popcount(s.unread_places));
+      app.blind_groups = static_cast<double>(had.size() - kept.size());
+    }
     for (std::size_t fi = 0; fi < F; fi++)
     {
       // THE GROUP POTENTIALS BY POSITION (P7-R33): the value at each reading point from
@@ -875,10 +904,10 @@ std::vector<StretchApplication> ApplySectionsAtStations(
         if (runs != nullptr && G > 0 && !rec.clipped && !g.conductors)
         {
           // THE CONTACT CHECK (WR-R27 (2)); runs not formed (CONTACT-RUN): refused.
-          const double d = runs->has_value()
-                               ? SectionContactDeparture(**runs, subs[ai], b.stored.group,
-                                                         wall, g.potential[0], G)
-                               : std::numeric_limits<double>::infinity();
+          const double d = runs->has_value() ? SectionContactDeparture(read_runs, subs[ai],
+                                                                       b.stored.group, wall,
+                                                                       g.potential[0], G)
+                                             : std::numeric_limits<double>::infinity();
           app.contact[fi] = std::isnan(app.contact[fi]) ? d : std::max(app.contact[fi], d);
           g.conductors = g.conductors || d > kContactRunBar;
         }
