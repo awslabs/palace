@@ -453,25 +453,36 @@ void MinimalRationalInterpolation::AddSolutionSample(double omega,
   // Compute the coefficients for the minimal rational interpolation of the state u = V c
   // used as an error indicator. The complex-valued snapshot matrix U = [{u_i, (iω) u_i}] is
   // stored by its QR decomposition, computed from the coefficients since V is orthonormal.
+  MFEM_VERIFY(std::ranges::find(z, omega) == z.end(),
+              "Minimal rational interpolation sample at a support point (the same "
+              "frequency added twice)!");
   const auto S = static_cast<Eigen::Index>(z.size());
   const auto m = std::max(Q.rows(), 2 * c.size());
   Eigen::VectorXcd x = Eigen::VectorXcd::Zero(m);
   x(Eigen::seqN(0, c.size(), 2)) = c;
   x(Eigen::seqN(1, c.size(), 2)) = (1i * omega) * c;
+  const double x_norm = x.norm();
+  MFEM_VERIFY(std::isfinite(x_norm),
+              "Minimal rational interpolation sample is not finite!");
   Q.conservativeResizeLike(Eigen::MatrixXcd::Zero(m, S + 1));
   R.conservativeResizeLike(Eigen::MatrixXcd::Zero(S + 1, S + 1));
-  const double x_norm = x.norm();
   for (int pass = 0; pass < 2; pass++)  // CGS2
   {
     const Eigen::VectorXcd h = Q.leftCols(S).adjoint() * x;
     x -= Q.leftCols(S) * h;
     R.col(S).head(S) += h;
   }
-  R(S, S) = x.norm();
-  MFEM_VERIFY(R(S, S).real() > ORTHOG_TOL * x_norm,
-              "Minimal rational interpolation sample in the span of the previous ones (the "
-              "same frequency and solution added twice)!");
-  Q.col(S) = x / R(S, S).real();
+  // The snapshot at a new frequency can be in the span of the previous ones, to the
+  // orthogonalization tolerance: the snapshot matrix is then rank deficient, as for samples
+  // of a rational function with few poles, or samples dominated by the same few high-Q
+  // modes. The sample still adds a support point, which FindMaxError does not return again,
+  // but no direction: its column of Q and its diagonal entry of R stay zero, and ComputeMRI
+  // skips the zero singular value of R.
+  if (const double x_rem = x.norm(); x_rem > ORTHOG_TOL * x_norm)
+  {
+    R(S, S) = x_rem;
+    Q.col(S) = x / x_rem;
+  }
   ComputeMRI(R, q);
   z.push_back(omega);
 }

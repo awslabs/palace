@@ -108,6 +108,12 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### Bug Fixes
 
+  - Fixed adaptive frequency sweeps which aborted with "Minimal rational interpolation sample
+    in the span of the previous ones". Near high-Q resonances, where the samples are
+    dominated by the same few modes, the state of a new sample can be in the span of those
+    of the previous samples to round-off: such a sample is now a support point of the
+    interpolation which selects the samples, but adds no direction to it, as before 0.20.0.
+    [PR XXXX](https://github.com/awslabs/palace/pull/XXXX).
   - Fixed the eigenvectors of eigenmode simulations with loss tangents which vary between
     materials or directions, or with a lumped port or impedance boundary which has only a
     capacitance: the divergence-free projection of the eigenvalue solve removed part of
