@@ -30,14 +30,16 @@ class SpaceOperator;
 // region's system is factored for its Schur complement S_R onto Γ, on the grid of Γ (by
 // MUMPS) or on rank 0 and then scattered to it, and S_R + S_E by a dense factorization on
 // the grid (BlockCyclicFactorization: Cholesky's for a real system, which must be symmetric
-// positive definite, else LU). A solve condenses onto Γ, solves there and expands, which is
-// exact but for rounding.
+// positive definite, else LU) in the arithmetic TD of S_E: that of the system, or complex
+// for a real one (a lossless region against a lossy environment), which is then factored
+// as indefinite, and whose solves take their vectors' real and imaginary parts apart. A
+// solve condenses onto Γ, solves there and expands, which is exact but for rounding.
 //
-template <typename T>
+template <typename T, typename TD = T>
 class RegionSolver
 {
 public:
-  using VecType = typename SchurFactorization<T>::VecType;
+  using VecType = typename SchurFactorization<TD>::VecType;
 
   // The system from the lower-triangle COO entries of its n_loc local rows (of n_glob, in
   // rank order) and the local index of each in the vectors of the solves (rows), as
@@ -49,14 +51,14 @@ public:
                SymbolicFactorization ordering, HYPRE_BigInt n_glob, int n_loc,
                typename SchurFactorization<T>::Coo &&A,
                const std::vector<HYPRE_BigInt> &gamma, std::vector<int> rows,
-               const std::function<void(std::vector<T> &)> &add_interface,
+               const std::function<void(std::vector<TD> &)> &add_interface,
                bool refactor = false);
 
   // The entries of the next Refactor, in the order of the input (with refactor).
   std::vector<T> &Values() { return factorization->Values(); }
 
   // Factor the entries in Values(), and S_R + S_E with add_interface. Collective.
-  void Refactor(const std::function<void(std::vector<T> &)> &add_interface);
+  void Refactor(const std::function<void(std::vector<TD> &)> &add_interface);
 
   // Solves for a batch, with 0 on the entries of the vectors outside the rows of the
   // system. Y may alias X. Collective.
@@ -66,11 +68,11 @@ private:
   const BlockCyclicGrid &grid;
   std::unique_ptr<SchurFactorization<T>> factorization;
   // S_R + S_E on the grid, factored: in MUMPS's Schur buffer, or in dense.
-  std::vector<T> dense;
-  std::unique_ptr<BlockCyclicFactorization<T>> factors;
+  std::vector<TD> dense;
+  std::unique_ptr<BlockCyclicFactorization<TD>> factors;
 
   // Factor S_R + S_E, from the last factorization of the system and add_interface.
-  void FactorInterface(const std::function<void(std::vector<T> &)> &add_interface);
+  void FactorInterface(const std::function<void(std::vector<TD> &)> &add_interface);
 };
 
 //
@@ -95,6 +97,9 @@ public:
 
   void Mult(const ComplexVector &x, ComplexVector &y) const override;
 
+  // Whether the region's system is factored in real arithmetic, once set.
+  bool RealArithmetic() const { return region_real != nullptr; }
+
 private:
   SpaceOperator &space_op;
   EnvironmentOperator &env;
@@ -102,10 +107,12 @@ private:
   const SymbolicFactorization ordering;
 
   // The system: the true DOFs which are not eliminated (Dirichlet or pinned), whose solves
-  // keep the identity rows of the eliminated ones, and its solver.
+  // keep the identity rows of the eliminated ones, and its solver, in complex arithmetic
+  // or, if the system is real, in real arithmetic with S_R + S_E in complex.
   std::unique_ptr<SideSystem> side;
   std::vector<int> eliminated;
   std::unique_ptr<RegionSolver<std::complex<double>>> region;
+  std::unique_ptr<RegionSolver<double, std::complex<double>>> region_real;
 };
 
 // The linear solver of a driven sweep: that of the configuration or, for a substructured
