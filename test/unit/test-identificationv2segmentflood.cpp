@@ -392,29 +392,35 @@ TEST_CASE("IdentificationV2 segment flood: the station walk's pieces rebuilt bit
       for (std::size_t j = 0; j < run.apps[a].stations.size(); j++)
       {
         const auto &rec = run.apps[a].stations[j];
+        // Q3 (ruling WR-R58): a served station's load is emptied once its K-vector is
+        // formed from it: the rebuilt load's K-vector (ProjectWallLoad at the application's
+        // group potentials, as the walk) is compared bit for bit with the walk's in its
+        // place.
+        const auto &b = held.builds.at(stretches[run.apps[a].stretch].build);
+        const auto want = j < rebuilt[a].size()
+                              ? ProjectWallLoad(b.stored, b.prepared, rebuilt[a][j].load,
+                                                run.apps[a].groups.at(0).potential)
+                              : std::vector<double>{};
+        const auto &got = rec.fields.at(0).amplitudes;
+        const bool same = j < rebuilt[a].size() && rec.fields.at(0).load.empty() &&
+                          got == want && rec.uncovered == rebuilt[a][j].uncovered;
         // On a difference, the first four are printed with their largest one.
-        if (j < rebuilt[a].size() && counts[2] < 4.0 &&
-            !(rec.fields.at(0).load == rebuilt[a][j].load &&
-              rec.uncovered == rebuilt[a][j].uncovered))
+        if (j < rebuilt[a].size() && counts[2] < 4.0 && !same)
         {
           double d = 0.0, big = 0.0;
-          for (std::size_t k = 0; k < rec.fields[0].load.size(); k++)
+          for (std::size_t k = 0; k < got.size() && k < want.size(); k++)
           {
-            d = std::max(d, std::abs(rec.fields[0].load[k] - rebuilt[a][j].load.at(k)));
-            big = std::max(big, std::abs(rec.fields[0].load[k]));
+            d = std::max(d, std::abs(got[k] - want[k]));
+            big = std::max(big, std::abs(got[k]));
           }
           std::printf(
-              "DIAG a %zu stretch %zu j %zu: uncovered %.17g / %.17g, load %zu / %zu, "
+              "DIAG a %zu stretch %zu j %zu: uncovered %.17g / %.17g, K-vector %zu / %zu, "
               "max diff %.3e of %.3e\n",
-              a, run.apps[a].stretch, j, rec.uncovered, rebuilt[a][j].uncovered,
-              rec.fields[0].load.size(), rebuilt[a][j].load.size(), d, big);
+              a, run.apps[a].stretch, j, rec.uncovered, rebuilt[a][j].uncovered, got.size(),
+              want.size(), d, big);
         }
         counts[0] += 1.0;
-        counts[2] +=
-            (j < rebuilt[a].size() && rec.fields.at(0).load == rebuilt[a][j].load &&
-             rec.uncovered == rebuilt[a][j].uncovered)
-                ? 0.0
-                : 1.0;
+        counts[2] += same ? 0.0 : 1.0;
       }
     }
     Mpi::GlobalSum(4, counts, MPI_COMM_WORLD);
