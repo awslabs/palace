@@ -205,9 +205,8 @@ Additional build options are (with default values in brackets):
     `CUDSS_DIR`, which must point at a cuDSS archive installation rather than a pip/conda
     wheel: the MPI communication layer is built from the source it ships against the
     selected MPI)
-  - `PALACE_WITH_PARMETIS [OFF]` :  Build with ParMETIS for the `"ParMETIS"` column
-    ordering, which otherwise falls back to METIS, and to link sparse direct solver
-    libraries built with ParMETIS (static ones, for example)
+  - `PALACE_WITH_PARMETIS [OFF]` :  Build ParMETIS, and the sparse direct solvers with it,
+    for the `"ParMETIS"` column ordering, which otherwise falls back to METIS
   - `PALACE_WITH_SLEPC [ON]` :  Build with SLEPc eigenvalue solver
   - `PALACE_WITH_ARPACK [OFF]` :  Build with ARPACK eigenvalue solver
   - `PALACE_WITH_LIBXSMM [ON]` :  Build with LIBXSMM backend for libCEED
