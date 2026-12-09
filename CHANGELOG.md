@@ -126,7 +126,7 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     interpolation which selects the samples, but adds no direction to it, as before 0.20.0.
     The warning of a rank-deficient interpolation is now printed once per sample, not once
     per singular value below the tolerance.
-    [PR XXXX](https://github.com/awslabs/palace/pull/XXXX).
+    [PR 1360](https://github.com/awslabs/palace/pull/1360).
   - Fixed the eigenvectors of eigenmode simulations with loss tangents which vary between
     materials or directions, or with a lumped port or impedance boundary which has only a
     capacitance: the divergence-free projection of the eigenvalue solve removed part of
