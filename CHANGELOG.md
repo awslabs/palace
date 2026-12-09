@@ -851,10 +851,15 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     it no longer stops on the flag `Unknown` alone (an adaptive level's tiny boundary
     triangle far from the origin: scale 1.5e-5, image 2e-16 off, Newton's reference
     tolerance not reachable). Beyond the bar the named stop stands, on every rank. A
-    sample so accepted with a flag other than `Inside` is counted: each serving of the new
-    route (electrostatic and Maxwell) prints one stage line with the count summed over the
-    ranks and writes `palace.json` `SurfaceResponse.V2Serving.SamplesAcceptedByImage` (a
-    Maxwell run: the sum over its batches, E-21c); the count is reset at every serving.
+    sample so accepted with a flag other than `Inside` is counted in TWO NAMED COUNTS by the
+    flag (ruling CN-R55): `Outside`, outside its element by design (the nodes of the cut
+    cells' signed decomposition of a circular segment, where the element's own polynomial
+    is read extended), and `Unknown`, with an unconverged inverse map accepted by the image
+    (rare; the one a gate watches): each serving of the new route (electrostatic and
+    Maxwell) prints both on one stage line, summed over the ranks, and writes `palace.json`
+    `SurfaceResponse.V2Serving.SamplesOutsideElementByDesign` and
+    `SurfaceResponse.V2Serving.SamplesUnconvergedAcceptedByImage` (a Maxwell run: the sums
+    over its batches, E-21c); the counts are reset at every serving.
     Values unchanged where the flag was `Inside` or `Outside`; switch-off and old-route
     outputs unchanged.
   - IDENTIFICATION v2, PACKAGE P7, THE WIRING (lane idv2-wire, in progress; rulings WR-R1,

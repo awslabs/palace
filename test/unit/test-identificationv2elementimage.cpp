@@ -49,6 +49,12 @@ mfem::Mesh TiltedTinyCube(double h, const std::array<double, 3> &p0)
   return mesh;
 }
 
+// The two counts of this rank together (the case reads each kind where it knows it).
+std::int64_t CountedOnRank()
+{
+  return SamplesOutsideByDesignOnRank() + SamplesUnconvergedOnRank();
+}
+
 // MFEM's flag for x on boundary element be, with InterfaceDensityAt's own settings.
 int InverseFlag(mfem::ParMesh &mesh, int be, const Point3 &x)
 {
@@ -73,7 +79,7 @@ TEST_CASE("IdentificationV2 serving THE IMAGE DECIDES (E-21): a tiny element far
   const double weight = electromagnetics::TimeAverageWeight(false);
   nlohmann::json reset;
   NoteSamplesAcceptedByImage(MPI_COMM_SELF, reset);  // other cases' direct calls
-  REQUIRE(SamplesAcceptedByImageOnRank() == 0);
+  REQUIRE(CountedOnRank() == 0);
   std::int64_t expected = 0, unknown = 0, stops = 0;
   for (int be = 0; be < pmesh.GetNBE(); be++)
   {
@@ -97,17 +103,17 @@ TEST_CASE("IdentificationV2 serving THE IMAGE DECIDES (E-21): a tiny element far
     {
       Point3 x{c(0) + d * n[0] / norm, c(1) + d * n[1] / norm, c(2) + d * n[2] / norm};
       const int flag = InverseFlag(pmesh, be, x);
-      const std::int64_t before = SamplesAcceptedByImageOnRank();
+      const std::int64_t before = CountedOnRank();
       if (d > bar)
       {
         CHECK_THROWS_AS(InterfaceDensityAt(density, pmesh, 1, be, x), std::runtime_error);
-        CHECK(SamplesAcceptedByImageOnRank() == before);
+        CHECK(CountedOnRank() == before);
         stops++;
         continue;
       }
       CHECK(InterfaceDensityAt(density, pmesh, 1, be, x) == 2.0 * weight);
       const bool counted = (flag != mfem::InverseElementTransformation::Inside);
-      CHECK(SamplesAcceptedByImageOnRank() == before + (counted ? 1 : 0));
+      CHECK(CountedOnRank() == before + (counted ? 1 : 0));
       expected += counted ? 1 : 0;
       unknown += (flag == mfem::InverseElementTransformation::Unknown) ? 1 : 0;
     }
@@ -115,9 +121,14 @@ TEST_CASE("IdentificationV2 serving THE IMAGE DECIDES (E-21): a tiny element far
   CHECK(stops == pmesh.GetNBE());
   REQUIRE(unknown >= 1);  // the fixture meets MFEM's not-converged flag
   nlohmann::json metadata;
-  CHECK(NoteSamplesAcceptedByImage(MPI_COMM_SELF, metadata) == double(expected));
-  CHECK(metadata.at("SamplesAcceptedByImage").get<double>() == double(expected));
-  CHECK(SamplesAcceptedByImageOnRank() == 0);  // THE RESET
+  CHECK(SamplesUnconvergedOnRank() == unknown);  // the kind E-21 was made for
+  const auto sums = NoteSamplesAcceptedByImage(MPI_COMM_SELF, metadata);
+  CHECK(sums.unconverged == double(unknown));
+  CHECK(sums.outside_by_design == double(expected - unknown));
+  CHECK(metadata.at("SamplesUnconvergedAcceptedByImage").get<double>() == double(unknown));
+  CHECK(metadata.at("SamplesOutsideElementByDesign").get<double>() ==
+        double(expected - unknown));
+  CHECK(CountedOnRank() == 0);  // THE RESET
 }
 
 TEST_CASE(
@@ -144,17 +155,18 @@ TEST_CASE(
       T->Transform(p, y);
       const Point3 x{y(0), y(1), y(2)};
       const int flag = InverseFlag(pmesh, be, x);
-      const std::int64_t before = SamplesAcceptedByImageOnRank();
+      const std::int64_t before = CountedOnRank();
       CHECK(InterfaceDensityAt(density, pmesh, 1, be, x) == 2.0 * weight);
       const bool counted = (flag != mfem::InverseElementTransformation::Inside);
-      CHECK(SamplesAcceptedByImageOnRank() == before + (counted ? 1 : 0));
+      CHECK(CountedOnRank() == before + (counted ? 1 : 0));
       inside += (flag == mfem::InverseElementTransformation::Inside) ? 1 : 0;
       outside += (flag == mfem::InverseElementTransformation::Outside) ? 1 : 0;
     }
   }
-  CHECK(inside == pmesh.GetNBE());   // every centre
-  CHECK(outside == pmesh.GetNBE());  // every point beyond an edge
-  CHECK(SamplesAcceptedByImageOnRank() == outside);
+  CHECK(inside == pmesh.GetNBE());                   // every centre
+  CHECK(outside == pmesh.GetNBE());                  // every point beyond an edge
+  CHECK(SamplesOutsideByDesignOnRank() == outside);  // Outside: by design
+  CHECK(SamplesUnconvergedOnRank() == 0);
 }
 
 TEST_CASE(
@@ -172,18 +184,22 @@ TEST_CASE(
     served.metadata["MaLibraryConvergenceBar"] = 0.1;
     if (count)
     {
-      served.metadata["SamplesAcceptedByImage"] = *count;
+      served.metadata["SamplesUnconvergedAcceptedByImage"] = *count;
+      served.metadata["SamplesOutsideElementByDesign"] = 10.0 * count->get<double>();
     }
     return served;
   };
   MaxwellRunRecord record;
   const nlohmann::json two = 2.0, three = 3.0;
   AddMaxwellBatch(record, Batch(&two), {});
-  CHECK(record.metadata.at("SamplesAcceptedByImage").get<double>() == 2.0);
+  CHECK(record.metadata.at("SamplesUnconvergedAcceptedByImage").get<double>() == 2.0);
+  CHECK(record.metadata.at("SamplesOutsideElementByDesign").get<double>() == 10.0 * 2.0);
   AddMaxwellBatch(record, Batch(&three), {});
-  CHECK(record.metadata.at("SamplesAcceptedByImage").get<double>() == 5.0);
+  CHECK(record.metadata.at("SamplesUnconvergedAcceptedByImage").get<double>() == 5.0);
+  CHECK(record.metadata.at("SamplesOutsideElementByDesign").get<double>() == 10.0 * 5.0);
   CHECK_NOTHROW(AddMaxwellBatch(record, Batch(nullptr), {}));
-  CHECK(record.metadata.at("SamplesAcceptedByImage").get<double>() == 5.0);
+  CHECK(record.metadata.at("SamplesUnconvergedAcceptedByImage").get<double>() == 5.0);
+  CHECK(record.metadata.at("SamplesOutsideElementByDesign").get<double>() == 10.0 * 5.0);
   CHECK(record.metadata.at("Records").get<std::size_t>() == 0);
 }
 
@@ -197,15 +213,25 @@ TEST_CASE("IdentificationV2 serving THE IMAGE DECIDES: the count is summed over 
   const int rank = Mpi::Rank(comm), size = Mpi::Size(comm);
   for (int i = 0; i <= rank; i++)
   {
-    CountSampleAcceptedByImage();  // rank r counts r + 1
+    CountSampleAcceptedByImage(mfem::InverseElementTransformation::Unknown);  // r + 1
+    CountSampleAcceptedByImage(mfem::InverseElementTransformation::Outside);
+    CountSampleAcceptedByImage(mfem::InverseElementTransformation::Outside);  // 2 (r + 1)
   }
-  CHECK(SamplesAcceptedByImageOnRank() == rank + 1);
+  CHECK(SamplesUnconvergedOnRank() == rank + 1);
+  CHECK(SamplesOutsideByDesignOnRank() == 2 * (rank + 1));
+  CHECK_THROWS_AS(CountSampleAcceptedByImage(mfem::InverseElementTransformation::Inside),
+                  std::logic_error);  // Inside is counted in neither
   nlohmann::json metadata;
-  const double sum = NoteSamplesAcceptedByImage(comm, metadata);
-  CHECK(sum == 0.5 * size * (size + 1));
-  CHECK(metadata.at("SamplesAcceptedByImage").get<double>() == sum);
-  CHECK(SamplesAcceptedByImageOnRank() == 0);
-  CHECK(NoteSamplesAcceptedByImage(comm, metadata) == 0.0);  // nothing carried over
+  const auto sums = NoteSamplesAcceptedByImage(comm, metadata);
+  CHECK(sums.unconverged == 0.5 * size * (size + 1));
+  CHECK(sums.outside_by_design == 1.0 * size * (size + 1));
+  CHECK(metadata.at("SamplesUnconvergedAcceptedByImage").get<double>() == sums.unconverged);
+  CHECK(metadata.at("SamplesOutsideElementByDesign").get<double>() ==
+        sums.outside_by_design);
+  CHECK(CountedOnRank() == 0);
+  const auto again = NoteSamplesAcceptedByImage(comm, metadata);  // nothing carried over
+  CHECK(again.unconverged == 0.0);
+  CHECK(again.outside_by_design == 0.0);
 }
 
 }  // namespace palace

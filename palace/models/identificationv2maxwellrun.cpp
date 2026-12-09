@@ -535,9 +535,11 @@ void AddMaxwellBatch(MaxwellRunRecord &record, const MaxwellServing &served,
   }
   m["MaLibraryConvergenceBar"] = served.metadata.at("MaLibraryConvergenceBar");
   m["Records"] = m.value("Records", std::size_t(0)) + served.solve.solve.records.size();
-  m["SamplesAcceptedByImage"] =
-      m.value("SamplesAcceptedByImage", 0.0) +
-      served.metadata.value("SamplesAcceptedByImage", 0.0);  // E-21c
+  for (const char *key :
+       {"SamplesOutsideElementByDesign", "SamplesUnconvergedAcceptedByImage"})
+  {
+    m[key] = m.value(key, 0.0) + served.metadata.value(key, 0.0);  // E-21c (CN-R55)
+  }
   // The feet are the walls' (geometry alone): every batch reads the same counts.
   m["FeetOffMetal"] = served.solve.feet_off_metal;
   m["FeetBeyondThickness"] = served.solve.feet_beyond_thickness;

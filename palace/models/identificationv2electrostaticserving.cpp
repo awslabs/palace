@@ -70,7 +70,7 @@ double InterfaceDensityAt(mfem::Coefficient &coefficient, mfem::ParMesh &mesh,
       1.0e-10 * scale + 64.0 * std::numeric_limits<double>::epsilon() * point.Normlinf();
   if (off <= bar && found != mfem::InverseElementTransformation::Inside)
   {
-    CountSampleAcceptedByImage();
+    CountSampleAcceptedByImage(found);
   }
   if (!(off <= bar))
   {
