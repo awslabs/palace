@@ -44,8 +44,9 @@ double MaxwellWhole(double re, double im);
 // records: served, thin and units per Type, cell_device, cell_device_d, cell_bar and
 // cell_stored by MaxwellWhole of the two parts' (cell_bar: a bound of the whole's level
 // difference); owner, row, run, cause, word, cell word and pieces_without_d the field's
-// (the two parts' must agree); residual and departure the larger part's (information,
-// P7-R7). Each real part's record is followed by its imaginary part's (the canonical
+// (the two parts' must agree); residual and departure the larger part's, the parts carrying
+// the field's own phase-free numbers (information, P7-R7; WM-R58 m11). Each real part's
+// record is followed by its imaginary part's (the canonical
 // order: one owner's or run's parts in field order). std::logic_error: a record outside
 // the fields' parts or of a part other than 0, a real part without its imaginary part next,
 // two parts that disagree, more fields than a record's field index holds.

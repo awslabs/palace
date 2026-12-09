@@ -280,6 +280,19 @@ void ReadStationPart(const SectionWallPotentials &w,
     {
       rd.reading = std::max(rd.reading, std::hypot(rd.on_plane[0][c], on[c]));
     }
+    // The groups' phase-free spread (M1 MINOR-2), both parts': each group's largest
+    // |phi_c - V_k| on its readable runs' sheet-plane knots (the reading's terms).
+    std::vector<double> modulus(G, 0.0);
+    std::size_t c = 0;
+    for (const auto &run : runs)
+    {
+      for (std::size_t j = 0; run.readable && j < run.reading.size(); j++, c++)
+      {
+        auto &m = modulus.at(static_cast<std::size_t>(run.group));
+        m = std::max(m, std::hypot(rd.on_plane[0][c], on[c]));
+      }
+    }
+    rd.spread[0] = modulus, rd.spread[1] = std::move(modulus);
     for (std::size_t k = 1; k < G; k++)
     {
       rd.amplitude =

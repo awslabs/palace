@@ -356,7 +356,8 @@ TEST_CASE("IdentificationV2 Maxwell serving THE READING AT ITS BAR after the las
     {
       auto &mf = state.reads[i].fields.emplace_back();
       mf.read.entry_amplitude = 1.0, mf.read.reading = readings[i][f];
-      mf.read.spread = {0.5};
+      mf.read.spread = {0.7};      // the core's per-part range: not the record's (MINOR-2)
+      mf.group_departure = {0.5};  // the phase-free form: the record's
       for (int p = 0; p < 2; p++)
       {
         mf.part[p].amplitudes = {1.0 + p, 2.0 * f};

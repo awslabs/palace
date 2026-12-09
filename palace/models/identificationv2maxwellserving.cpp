@@ -221,6 +221,20 @@ MaxwellPlacementRead ReadPlacement(const StoredBuild &build,
                                          mf.read.phi[1][v] - mf.read.V[1].at(0)));
     }
     mf.contact = ContactRunDeparture(read_runs, mf.read.phi, mf.read.V, scale);
+    // The groups' phase-free spread (M1 MINOR-2): each group's largest |phi_c - V_k| over
+    // the sheet contacts the core read (its reading is their largest).
+    mf.group_departure.assign(mf.read.V[0].size(), 0.0);
+    for (std::size_t g = 0; g < mf.group_departure.size() && g < wall.sheet_contacts.size();
+         g++)
+    {
+      for (const int v : wall.sheet_contacts[g])
+      {
+        const auto i = static_cast<std::size_t>(v);
+        mf.group_departure[g] = std::max(mf.group_departure[g],
+                                         std::hypot(mf.read.phi[0][i] - mf.read.V[0][g],
+                                                    mf.read.phi[1][i] - mf.read.V[1][g]));
+      }
+    }
     std::vector<double> b[2];
     MedianLoad(build.stored, wall, mf.read, loads, b);
     for (int p = 0; p < 2; p++)
@@ -465,8 +479,15 @@ std::vector<double> FinishMaxwellReads(std::vector<MaxwellPlacementRead> &reads,
       {
         g = read.has_reading ? g / amax[f] : 0.0;
       }
-      r.fields[f].part[0].groups.spread = read.spread;
-      r.fields[f].part[1].groups.spread = read.spread;
+      // The record's groups' spread: the phase-free form over A_max (M1 MINOR-2); the
+      // core's per-part range stays in `read`.
+      std::vector<double> spread = r.fields[f].group_departure;
+      for (auto &g : spread)
+      {
+        g = read.has_reading ? g / amax[f] : 0.0;
+      }
+      r.fields[f].part[0].groups.spread = spread;
+      r.fields[f].part[1].groups.spread = spread;
     }
   }
   return amax;

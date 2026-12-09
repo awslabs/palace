@@ -81,12 +81,15 @@ using MaxwellHeldWalls = std::map<std::string, MaxwellHeldWall>;
 // (ProjectWallLoad on the median form's load of that part) and the energies over the owned
 // sub-slots (OwnedSlotEnergies; the parts' sum = MaxwellSlotEnergies); `contact` the
 // contact check's departure (WM-R12 (3): ContactRunDeparture of the readable pieces against
-// V_k over the wall's largest modulus of phi - V_0).
+// V_k over the wall's largest modulus of phi - V_0); `group_departure` per group its
+// largest complex modulus |phi_c - V_k| over its sheet contacts (V; the groups' spread of
+// the served record, phase-free: M1 MINOR-2; FinishMaxwellReads takes it over A_max).
 struct MaxwellPlacementField
 {
   MaxwellFieldRead read;
   PlacementField part[2];
   double contact = 0.0;
+  std::vector<double> group_departure;
 };
 
 // ONE PLACEMENT OF A CHUNK AFTER THE MAXWELL READ (on its owner): `refusal` the Maxwell
