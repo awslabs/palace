@@ -1,6 +1,7 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <fstream>
@@ -120,8 +121,14 @@ void CheckVertex(const mfem::Mesh &mesh, int v, const std::array<double, 3> &coo
 
 TEST_CASE("TetToHex", "[geodata][Serial]")
 {
-
+  // The DOF layout below assumes the vertex order (3, 2, 1, 0) of the tetrahedron of
+  // SingleTetMesh(): set it, as the marking for refinement may order its equal edges
+  // otherwise.
   mfem::Mesh single_tet(SingleTetMesh());
+  const int order_3210[4] = {3, 2, 1, 0};
+  single_tet.GetElement(0)->SetVertices(order_3210);
+  single_tet.FinalizeTopology();
+  single_tet.Finalize(false, false);
 
   SECTION("Linear")
   {
@@ -316,6 +323,109 @@ TEST_CASE("LocalEdgeSplit", "[geodata][Serial]")
   CHECK(mesh->CheckBdrElementOrientation(false) == 0);
 }
 
+TEST_CASE("ConformalRefinementAfterUniformRefinement", "[geodata][Serial][Parallel]")
+{
+  // Prisms over equilateral triangles, split into tetrahedra: many shared triangles have
+  // edges of equal length, so the marking of the tetrahedra after a uniform refinement (as
+  // before adaptive refinement) must break the ties between edges the same way on all
+  // processes. The mesh refined locally must then be conforming across the processes: the
+  // lowest-order Nédélec and Raviart-Thomas interpolants of a smooth field are continuous,
+  // and it must have as many elements as the same mesh refined in serial. Without a
+  // consistent marking the count differs from 2 processes on, the interpolants from 3.
+  mfem::Mesh wedges = mfem::Mesh::MakeCartesian3D(4, 4, 4, mfem::Element::WEDGE);
+  for (int v = 0; v < wedges.GetNV(); v++)
+  {
+    double *x = wedges.GetVertex(v);
+    x[0] -= 0.5 * x[1];
+    x[1] *= std::sqrt(0.75);
+  }
+  mfem::Mesh serial = mfem::Mesh::MakeSimplicial(wedges);
+  serial.Finalize(true);
+  mfem::Mesh serial_ref(serial);
+  mfem::ParMesh mesh(Mpi::World(), serial);
+  const auto RefineLeft = [](mfem::Mesh &m)
+  {
+    m.UniformRefinement();
+    m.Finalize(true);
+    mfem::Array<int> marked;
+    mfem::Vector c;
+    for (int e = 0; e < m.GetNE(); e++)
+    {
+      m.GetElementCenter(e, c);
+      if (c(0) < 0.5)
+      {
+        marked.Append(e);
+      }
+    }
+    m.GeneralRefinement(marked, 0);
+  };
+  RefineLeft(mesh);
+  RefineLeft(serial_ref);
+  CHECK(mesh.GetGlobalNE() == serial_ref.GetNE());
+  mfem::ND_FECollection nd(1, 3);
+  mfem::RT_FECollection rt(0, 3);
+  mfem::VectorFunctionCoefficient f(3,
+                                    [](const mfem::Vector &x, mfem::Vector &y)
+                                    {
+                                      y(0) = 1.0 + x(1);
+                                      y(1) = 2.0 + x(2);
+                                      y(2) = 3.0 + x(0);
+                                    });
+  for (mfem::FiniteElementCollection *fec :
+       {static_cast<mfem::FiniteElementCollection *>(&nd),
+        static_cast<mfem::FiniteElementCollection *>(&rt)})
+  {
+    mfem::ParFiniteElementSpace fespace(&mesh, fec);
+    mfem::ParGridFunction u(&fespace), v(&fespace);
+    u.ProjectCoefficient(f);
+    mfem::Vector t(fespace.GetTrueVSize());
+    u.GetTrueDofs(t);
+    v.SetFromTrueDofs(t);
+    v -= u;
+    double error = v.Normlinf();
+    Mpi::GlobalMax(1, &error, Mpi::World());
+    CAPTURE(fec->Name());
+    CHECK(error < 1.0e-12);
+  }
+}
+
+TEST_CASE("TetrahedronMarkingWithNearlyEqualEdges", "[geodata][Serial]")
+{
+  // A tetrahedron with a boundary triangle on each face, whose face 0-1-2 has edges of
+  // squared lengths 1, 1 + 0.6e-6 and 1 + 1.2e-6 (a relative tolerance of 1e-6 would take
+  // the first two and the last two as equal, but not the first and the last, and its result
+  // would depend on the order of the comparisons). The boundary triangles must be marked as
+  // the faces of the tetrahedron whatever the orders of their vertices, or the refinement
+  // aborts.
+  const double x = 0.5 - 0.3e-6, y = std::sqrt(1.0 + 0.6e-6 - x * x);
+  const double p[4][3] = {{0.0, 0.0, 0.0}, {1.0, 0.0, 0.0}, {x, y, 0.0}, {0.5, 0.3, 0.8}};
+  int tv[4] = {0, 1, 2, 3};
+  do
+  {
+    for (int rot = 0; rot < 3; rot++)
+    {
+      mfem::Mesh mesh(3, 4, 1, 4);
+      for (int v = 0; v < 4; v++)
+      {
+        mesh.AddVertex(p[v]);
+      }
+      mesh.AddTet(tv);
+      for (int f = 0; f < 4; f++)
+      {
+        const int *fv = mfem::Geometry::Constants<mfem::Geometry::TETRAHEDRON>::FaceVert[f];
+        const int bv[3] = {tv[fv[rot]], tv[fv[(rot + 1) % 3]], tv[fv[(rot + 2) % 3]]};
+        mesh.AddBdrTriangle(bv, 1 + f);
+      }
+      mesh.FinalizeTopology();
+      mesh.Finalize(true);
+      mfem::Array<int> marked(1);
+      marked[0] = 0;
+      mesh.GeneralRefinement(marked, 0);
+      CHECK(mesh.GetNE() == 8);
+    }
+  } while (std::next_permutation(tv, tv + 4));
+}
+
 TEST_CASE_METHOD(palace::test::SharedTempDir,
                  "Mesh loader removes boundary elements which are not faces of the mesh",
                  "[geodata][Serial]")
@@ -468,7 +578,8 @@ TEST_CASE("PeriodicGmsh", "[geodata][Serial]")
               .empty());
 }
 
-TEST_CASE("Interior boundary mesh cracking", "[geodata][Serial]")
+TEST_CASE_METHOD(palace::test::SharedTempDir, "Interior boundary mesh cracking",
+                 "[geodata][Serial]")
 {
   // Unit cube hexahedral mesh with interior boundary elements (attribute 7) on z = 0.5,
   // spanning the domain (exterior boundary attributes 1-6).
@@ -514,7 +625,7 @@ TEST_CASE("Interior boundary mesh cracking", "[geodata][Serial]")
   mesh.FinalizeTopology();
   mesh.Finalize();
   mesh.SetAttributes();
-  const auto mesh_path = fs::temp_directory_path() / "palace-test-interior-sheet.mesh";
+  const auto mesh_path = temp_dir / "interior-sheet.mesh";
   {
     std::ofstream fo(mesh_path);
     mesh.Print(fo);
@@ -646,9 +757,8 @@ TEST_CASE("Interior boundary mesh cracking", "[geodata][Serial]")
     m.Print(fo);
     return m.GetNV();
   };
-  const auto nc_path = fs::temp_directory_path() / "palace-test-interior-sheet-nc.mesh";
-  const auto nc_cut_path =
-      fs::temp_directory_path() / "palace-test-interior-sheet-nc-cracked.mesh";
+  const auto nc_path = temp_dir / "interior-sheet-nc.mesh";
+  const auto nc_cut_path = temp_dir / "interior-sheet-nc-cracked.mesh";
   WriteNonconformal(mfem::Mesh(mesh), nc_path);
   const int nv_nc_cut = WriteNonconformal(
       std::move(*LoadMesh(Impedance(true), none, mesh_path)), nc_cut_path);
@@ -662,9 +772,6 @@ TEST_CASE("Interior boundary mesh cracking", "[geodata][Serial]")
   CHECK(LoadMesh(Impedance(true), none, nc_cut_path)->GetNV() == nv_nc_cut);
   CHECK(LoadMesh({{"PMC", {{"Attributes", {7}}}}}, none, nc_cut_path)->GetNV() ==
         nv_nc_cut);
-  fs::remove(nc_path);
-  fs::remove(nc_cut_path);
-  fs::remove(mesh_path);
 }
 
 TEST_CASE("Default conductivity sheet warning", "[geodata][Serial]")
@@ -762,7 +869,8 @@ TEST_CASE("Default conductivity sheet warning", "[geodata][Serial]")
 // MFEM identifies a face by its three smallest vertex numbers. A cracked quadrilateral with
 // three vertices on the crack front (at a corner of the crack) merges with its twin and the
 // crack closes there, unless the front vertices are numbered last.
-TEST_CASE("CrackQuadrilateralCorners", "[geodata][Serial]")
+TEST_CASE_METHOD(palace::test::SharedTempDir, "CrackQuadrilateralCorners",
+                 "[geodata][Serial]")
 {
   // Hexahedral mesh with an interior boundary (attribute 7) made of the four quadrilaterals
   // of z = 0.5 around the center of the domain: each has three vertices on the crack front
@@ -811,7 +919,7 @@ TEST_CASE("CrackQuadrilateralCorners", "[geodata][Serial]")
   mesh.FinalizeTopology();
   mesh.Finalize();
   mesh.SetAttributes();
-  const auto mesh_path = fs::temp_directory_path() / "palace-test-crack-quad-corners.mesh";
+  const auto mesh_path = temp_dir / "crack-quad-corners.mesh";
   {
     std::ofstream fo(mesh_path);
     mesh.Print(fo);
@@ -847,7 +955,103 @@ TEST_CASE("CrackQuadrilateralCorners", "[geodata][Serial]")
   }
   CHECK(n_crack == 8);
   CHECK(n_merged == 0);
-  fs::remove(mesh_path);
+}
+
+TEST_CASE("Mesh with fewer elements than processes", "[geodata][Serial][Parallel]")
+{
+  // A mesh of a single hexahedron: on more processes, the others have no elements. The
+  // conformal mesh is distributed by parts, the nonconformal one for adaptation whole.
+  const bool nonconformal = GENERATE(false, true);
+  CAPTURE(nonconformal);
+  const auto mesh_path =
+      fs::path(PALACE_TEST_DATA_DIR) / "lumpedport_mesh" / "cube_mesh_1_1_1_hex.msh";
+  json config = {{"Problem", {{"Type", "Electrostatic"}, {"Verbose", 0}}},
+                 {"Model", {{"Mesh", mesh_path.string()}}},
+                 {"Domains", {{"Materials", {{{"Attributes", {1}}}}}}},
+                 {"Boundaries",
+                  {{"Ground", {{"Attributes", {100}}}},
+                   {"Terminal", {{{"Index", 1}, {"Attributes", {101}}}}}}}};
+  if (nonconformal)
+  {
+    config["Model"]["Refinement"] = {{"MaxIts", 1}, {"Nonconformal", true}};
+  }
+  IoData iodata(config, false);
+  MPI_Comm comm = Mpi::World();
+  auto mesh = mesh::ReadMesh(iodata, comm);
+  REQUIRE(mesh);
+  CHECK(mesh->Nonconforming() == nonconformal);
+  CHECK(mesh->GetGlobalNE() == 1);
+  CHECK(mesh->GetNE() == (Mpi::Root(comm) ? 1 : 0));
+  REQUIRE(mesh->GetNodes());
+  CHECK(mesh->SpaceDimension() == 3);
+
+  // At most one element on a process is as balanced as the mesh can be.
+  CHECK(mesh::GetImbalanceRatio(*mesh) == 1.0);
+
+  // Refined, its eight elements are on the first process: a process without elements makes
+  // the rebalancing of either mesh due.
+  mesh->UniformRefinement();
+  const double ratio = mesh::RebalanceMesh(iodata, mesh);
+  CHECK((ratio > iodata.model.refinement.maximum_imbalance) == (Mpi::Size(comm) > 1));
+  CHECK(mesh->Nonconforming() == nonconformal);
+  CHECK(mesh->GetGlobalNE() == 8);
+  int ne = mesh->GetNE();
+  Mpi::GlobalSum(1, &ne, comm);
+  CHECK(ne == 8);
+  REQUIRE(mesh->GetNodes());
+  CHECK_THAT(mesh::GetVolume(*mesh, mesh::AttrToMarker(1, std::vector<int>{1})),
+             WithinRel(1.0, 1.0e-12));
+}
+
+TEST_CASE("Nonconforming prism mesh spaces in parallel", "[geodata][Serial][Parallel]")
+{
+  // An edge inside a refined quadrilateral face of a prism mesh also belongs to prisms
+  // which touch the face only along this edge. With the refinement trees split between the
+  // processes (round robin over the leaves), these prisms are on another process than the
+  // refined prisms of the face, and the edge must still be constrained there (mfem#5817):
+  // otherwise the parallel space has more unknowns than the serial one.
+  auto smesh = mfem::Mesh::MakeCartesian3D(6, 6, 2, mfem::Element::WEDGE, 1.0, 1.0, 0.1);
+  smesh.EnsureNCMesh(true);
+  for (int l = 0; l < 2; l++)
+  {
+    // Refine the prisms touching a slab, without limiting the level difference.
+    mfem::Array<mfem::Refinement> refinements;
+    for (int e = 0; e < smesh.GetNE(); e++)
+    {
+      mfem::Array<int> v;
+      smesh.GetElementVertices(e, v);
+      if (std::any_of(v.begin(), v.end(),
+                      [&smesh](int i)
+                      {
+                        const double *x = smesh.GetVertex(i);
+                        return x[0] >= 0.3 && x[0] <= 0.35 && x[2] <= 0.05;
+                      }))
+      {
+        refinements.Append(mfem::Refinement(e));
+      }
+    }
+    smesh.GeneralRefinement(refinements, 1, 0);
+  }
+  std::vector<int> partitioning(smesh.GetNE());
+  for (int e = 0; e < smesh.GetNE(); e++)
+  {
+    partitioning[e] = e % Mpi::Size(Mpi::World());
+  }
+  mfem::ParMesh pmesh(Mpi::World(), smesh, partitioning.data());
+  for (int p = 1; p <= 3; p++)
+  {
+    CAPTURE(p);
+    mfem::H1_FECollection h1_fec(p + 1, 3);
+    mfem::ND_FECollection nd_fec(p, 3);
+    for (const mfem::FiniteElementCollection *fec :
+         std::array<const mfem::FiniteElementCollection *, 2>{&h1_fec, &nd_fec})
+    {
+      CAPTURE(fec->Name());
+      mfem::FiniteElementSpace fespace(&smesh, fec);
+      mfem::ParFiniteElementSpace pfespace(&pmesh, fec);
+      CHECK(pfespace.GlobalTrueVSize() == fespace.GetTrueVSize());
+    }
+  }
 }
 
 TEST_CASE("Default IOData", "[iodata][Serial]")

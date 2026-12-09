@@ -354,6 +354,22 @@ list(APPEND STRUMPACK_PATCH_FILES
 list(APPEND STRUMPACK_PATCH_FILES
   "${CMAKE_SOURCE_DIR}/extern/patch/STRUMPACK/strumpack_pr174.diff"
 )
+# Add an option, off by default, to replace the triangular factors of the fronts
+# distributed over several processes by their inverses after each factorization (selective
+# inversion), so that the solves use matrix products instead of distributed triangular
+# solves (https://github.com/pghysels/STRUMPACK/pull/173), without its test, which needs
+# test infrastructure added after STRUMPACK 8.1.0
+list(APPEND STRUMPACK_PATCH_FILES
+  "${CMAKE_SOURCE_DIR}/extern/patch/STRUMPACK/strumpack_pr173.diff"
+)
+# Gather and scatter matrices with 2^31 or more nonzeros on the root, for which the
+# reordering of the distributed solver crashed in MPI_Gatherv
+# (https://github.com/pghysels/STRUMPACK/pull/180)
+download_patch(STRUMPACK_PATCH_FILES "${CMAKE_BINARY_DIR}/extern/STRUMPACK-patches"
+  strumpack_pr180.diff
+  "https://github.com/pghysels/STRUMPACK/commit/c5698897e9a0c38599b8935787a4333fc21452d5.diff?full_index=1"
+  391a89c1b7b9bb8f974a8bb1cb81886f8ed64999be0f8b0e48197e7cc4f35c0a
+)
 
 include(ExternalProject)
 ExternalProject_Add(strumpack

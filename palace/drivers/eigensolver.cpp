@@ -7,6 +7,7 @@
 #include <array>
 #include <complex>
 #include <functional>
+#include <map>
 #include <numbers>
 #include <vector>
 #include <mfem.hpp>
@@ -16,6 +17,7 @@
 #include "fem/mesh.hpp"
 #include "linalg/arpack.hpp"
 #include "linalg/divfree.hpp"
+#include "linalg/energybalance.hpp"
 #include "linalg/errorestimator.hpp"
 #include "linalg/floquetcorrection.hpp"
 #include "linalg/ksp.hpp"
@@ -229,7 +231,7 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
     for (std::size_t m = 0; m < mat_op.NumFrequencyDependentPermittivityMaterials(); m++)
     {
       if (mat_op.HasFrequencyDependentPermittivitySupport(m) &&
-          mat_op.HasDjordjevicSarkarPermittivity(m))
+          mat_op.HasNonRationalPermittivity(m))
       {
         poles_only = false;
       }
@@ -510,8 +512,11 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
       }
       slepc->SetProblemType(slepc::SlepcEigenvalueSolver::ProblemType::GEN_NON_HERMITIAN);
     }
-    slepc->SetOrthogonalization(iodata.solver.linear.gs_orthog == Orthogonalization::MGS,
-                                iodata.solver.linear.gs_orthog == Orthogonalization::CGS2);
+    // DEFAULT is MGS for SLEPc, on every device.
+    const auto orthog = iodata.solver.linear.gs_orthog;
+    slepc->SetOrthogonalization(orthog == Orthogonalization::MGS ||
+                                    orthog == Orthogonalization::DEFAULT,
+                                orthog == Orthogonalization::CGS2);
     eigen = std::move(slepc);
 #endif
   }
@@ -575,13 +580,40 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
       eigen->SetOperators(*K, *M, scale);
     }
   }
-  eigen->SetNumModes(iodata.solver.eigenmode.n, iodata.solver.eigenmode.max_size);
+  const int max_size = subspace_growth.GetMaxSize(iodata.solver.eigenmode.n,
+                                                  iodata.solver.eigenmode.max_size,
+                                                  space_op.GetNDSpace().GlobalTrueVSize());
+  eigen->SetNumModes(iodata.solver.eigenmode.n, max_size);
   const double tol =
       hybrid_seed ? iodata.solver.eigenmode.linear_tol : iodata.solver.eigenmode.tol;
-  eigen->SetTol(tol);
+  // The seed solve of the hybrid eigensolver keeps its tolerance with the grown subspace:
+  // the refinement of its eigenpairs sets their error.
+  const double eps_tol =
+      hybrid_seed ? tol
+                  : SubspaceGrowth::GetTol(tol, max_size, iodata.solver.eigenmode.max_size);
+  if (max_size > iodata.solver.eigenmode.max_size)
+  {
+    Mpi::Print(
+        " Krylov subspace of {:d} vectors and tolerance {:.2e}: a previous solve took "
+        "more than {:d} cycles\n",
+        max_size, eps_tol, SubspaceGrowth::max_cycles);
+  }
+  eigen->SetTol(eps_tol);
   eigen->SetMaxIter(iodata.solver.eigenmode.max_it);
   Mpi::Print(" Scaling γ = {:.3e}, δ = {:.3e}\n", eigen->GetScalingGamma(),
              eigen->GetScalingDelta());
+
+  // For problems with damping, exclude the strongly damped and growing modes from the
+  // search, whose slow convergence can stall the others.
+  const bool q_region = type == EigenSolverBackend::SLEPC &&
+                        nonlinear_type != NonlinearEigenSolver::SLP && (C || has_A2) &&
+                        iodata.solver.eigenmode.min_q > 0.5;
+  if (q_region)
+  {
+    Mpi::Print(" Eigenvalue search excludes modes with |Q| < {:.3g}\n",
+               iodata.solver.eigenmode.min_q);
+    eigen->SetMinQualityFactor(iodata.solver.eigenmode.min_q);
+  }
 
   // If desired, use an M-inner product for orthogonalizing the eigenvalue subspace. The
   // constructed matrix just references the real SPD part of the mass matrix (no copy is
@@ -605,14 +637,15 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
       !space_op.GetMaterialOp().HasWaveVector() &&
       !space_op.GetMaterialOp().HasLondonDepth() &&
       !space_op.GetMaterialOp().HasFrequencyDependentPermittivity() &&
-      !space_op.GetMaterialOp().HasPML())
+      !space_op.GetMaterialOp().HasPML() && !space_op.GetMaterialOp().HasConductivity())
   {
     Mpi::Print(" Configuring divergence-free projection\n");
     constexpr int divfree_verbose = 0;
     divfree = std::make_unique<DivFreeSolver<ComplexVector>>(
-        space_op.GetMaterialOp(), space_op.GetNDSpace(), space_op.GetH1Spaces(),
-        space_op.GetAuxBdrTDofLists(), iodata.solver.linear.divfree_tol,
-        iodata.solver.linear.divfree_max_it, divfree_verbose);
+        space_op.GetMaterialOp(), space_op.GetMassBdrCoefficient(), space_op.GetNDSpace(),
+        space_op.GetH1Spaces(), space_op.GetAuxBdrTDofLists(), *M,
+        iodata.solver.linear.divfree_tol, iodata.solver.linear.divfree_max_it,
+        divfree_verbose);
     eigen->SetDivFreeProjector(*divfree);
   }
   else if (iodata.solver.linear.divfree_max_it > 0 &&
@@ -621,6 +654,19 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
     Mpi::Print(" Skipping divergence-free projection for frequency-dependent permittivity: "
                "the fixed ε∞ projector does not enforce ∇·(ε(ω)E) = 0 at material "
                "interfaces.\n");
+  }
+  else if (iodata.solver.linear.divfree_max_it > 0 &&
+           space_op.GetMaterialOp().HasConductivity() &&
+           !space_op.GetMaterialOp().HasWaveVector() &&
+           !space_op.GetMaterialOp().HasLondonDepth() && !space_op.GetMaterialOp().HasPML())
+  {
+    // With the conductivity, the eigenvectors satisfy ∇·((iωε + σ)E) = 0, and projecting
+    // the vectors of the eigenvalue solve with ∇·(εE) = 0 at the interfaces of conductive
+    // regions changes its modes: for example by a relative 8e-4 in the frequency and 5.5e-3
+    // in the Q of eig.csv for a cavity half filled with σ = 0.2 ωε.
+    Mpi::Print(" Skipping divergence-free projection for conductivity: the projector with "
+               "the permittivity does not enforce ∇·((iωε + σ)E) = 0 at the interfaces of "
+               "conductive regions.\n");
   }
 
   // If using Floquet BCs, a correction term (kp x E) needs to be added to the B field.
@@ -633,11 +679,8 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
   }
 
   // With adaptive mesh refinement, the SLEPc Krylov-Schur solver can start from the
-  // eigenvectors of the previous solve (warm start). Its more accurate first Krylov cycle
-  // can cost more than a warm start saves on solves of two cycles: the eigenvectors are
-  // kept only if the last solve without a warm start took three cycles or more, and only if
-  // the adaptation goes on.
-  constexpr int min_cold_its = 3;
+  // eigenvectors of the previous solve (warm start), if the adaptation goes on and
+  // WarmStartGate allows it.
   const auto &eigenmode = iodata.solver.eigenmode;
   const auto &refinement = iodata.model.refinement;
   const int adapt_it = num_solves++;
@@ -688,6 +731,7 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
       {
         eigen->SetInitialSpace(v);  // Copies the vector
       }
+      eigen->SetWarmStart(true);
 
       // A warm-started solve converges after few linear solves, and their error, kept in
       // the Krylov vectors through the restarts, is not seen by the error estimate of the
@@ -699,10 +743,13 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
     }
     else
     {
-      if (adapt_it > 0 && can_warm_start && last_cold_its < min_cold_its)
+      if (adapt_it > 0 && can_warm_start && !warm_start_gate.Next(q_region))
       {
-        Mpi::Print(" No warm start: the last solve without one took {:d} Krylov cycle{}\n",
-                   last_cold_its, (last_cold_its > 1) ? "s" : "");
+        const int its = warm_start_gate.GetLastColdIterations();
+        Mpi::Print(
+            " No warm start: the last solve without one took {:d} Krylov cycle{}{}\n", its,
+            (its > 1) ? "s" : "",
+            (q_region && its == 2) ? ", and a warm start after one took two or more" : "");
       }
       Mpi::Print(" Using {} starting vector\n",
                  eigenmode.init_v0_const ? "constant" : "random");
@@ -809,10 +856,8 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
   BlockTimer bt1(Timer::EPS);
   Mpi::Print("\n");
   int num_conv = eigen->Solve();
-  if (num_warm == 0)
-  {
-    last_cold_its = eigen->GetNumIterations();
-  }
+  warm_start_gate.Update(num_warm > 0, eigen->GetNumIterations());
+  subspace_growth.Update(q_region, eigen->GetNumIterations());
   {
     std::complex<double> lambda = (num_conv > 0) ? eigen->GetEigenvalue(0) : 0.0;
     Mpi::Print(" Found {:d} converged eigenvalue{}{}\n", num_conv,
@@ -883,13 +928,19 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
     eigen->SetBMat(*KM);
     eigen->RescaleEigenvectors(num_report);
   }
-  std::vector<std::complex<double>> eigenvalues(num_report);
+  std::vector<std::complex<double>> eigenvalues(num_report), omegas(num_report);
   std::vector<double> errors_bkwd(num_report), errors_abs(num_report);
+  // Modes whose eigenvalue differs from the energy balance by more than 10 times the
+  // tolerance, and modes for which the eigenvalue is kept, by reason.
+  const double tol_eb = 10.0 * iodata.solver.eigenmode.tol;
+  std::vector<int> modes_eb;
+  double max_error_eb = 0.0;
+  std::map<EnergyBalanceStatus, std::vector<int>> modes_kept;
 
   // Combine the converged eigenvectors to start the next adaptation iteration: only the
   // combinations follow the refinement and rebalancing of the mesh.
   const bool combine_eigenvectors =
-      can_warm_start && last_cold_its >= min_cold_its && adapt_it < refinement.max_it;
+      can_warm_start && warm_start_gate.Next(q_region) && adapt_it < refinement.max_it;
   ComplexVector v_comb, v_comb_lambda;
   int num_combined = 0;
   if (combine_eigenvectors)
@@ -915,15 +966,57 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
   }
   ComplexVector E(Curl.Width());
   E.UseDevice(true);
-  for (int i = 0; i < num_report; i++)
   {
-    eigenvalues[i] = eigen->GetEigenvalue(i);
-    errors_bkwd[i] = eigen->GetError(i, EigenvalueSolver::ErrorType::BACKWARD);
-    errors_abs[i] = eigen->GetError(i, EigenvalueSolver::ErrorType::ABSOLUTE);
-    if (stage_eigenvectors)
+    // The frequency reported for each mode keeps the real part of the eigenvalue and takes
+    // the imaginary part from the energy balance of the eigenvector, with the operators of
+    // the problem it solves (the frequency-dependent terms of a nonlinear problem
+    // included): see GetEnergyBalanceFrequency.
+    ComplexVector y(Curl.Width());
+    y.UseDevice(true);
+    // As funcA2_full, with no value where a wave port mode solve does not converge, instead
+    // of an error after the eigenvalue solve.
+    const ExtraSystemMatrixFunction funcA2_eb = [&space_op](std::complex<double> lambda)
+        -> std::optional<std::unique_ptr<ComplexOperator>>
     {
+      auto A2 = space_op.TryGetExtraSystemOperator(lambda / 1i, Operator::DIAG_ZERO);
+      if (!A2.available)
+      {
+        return std::nullopt;
+      }
+      return std::move(A2.A2);
+    };
+    for (int i = 0; i < num_report; i++)
+    {
+      eigenvalues[i] = eigen->GetEigenvalue(i);
+      errors_bkwd[i] = eigen->GetError(i, EigenvalueSolver::ErrorType::BACKWARD);
+      errors_abs[i] = eigen->GetError(i, EigenvalueSolver::ErrorType::ABSOLUTE);
       eigen->GetEigenvector(i, E);
-      E.Get(eigenvectors[i].data(), E.Size(), false);
+
+      // Linear EVP has eigenvalue μ = -λ² = ω², quadratic EVP solves for eigenvalue λ = iω.
+      const std::complex<double> omega =
+          (!has_C && !has_A2) ? std::sqrt(eigenvalues[i]) : eigenvalues[i] / 1i;
+      const auto eb = GetEnergyBalanceFrequency(space_op.GetComm(), E, omega, *K, C.get(),
+                                                *M, has_A2 ? &funcA2_eb : nullptr, y);
+      omegas[i] = eb.omega;
+      if (eb.status != EnergyBalanceStatus::CONVERGED)
+      {
+        modes_kept[eb.status].push_back(i + 1);
+      }
+      if (i < num_requested)
+      {
+        // Relative difference of the eigenvalue and the frequency of the mode, that of
+        // their imaginary parts (a NaN is listed, but not kept as the maximum).
+        const double error_eb = std::abs(omega - omegas[i]) / std::abs(omegas[i]);
+        if (!(error_eb <= tol_eb))
+        {
+          modes_eb.push_back(i + 1);
+          max_error_eb = std::max(max_error_eb, error_eb);
+        }
+      }
+      if (stage_eigenvectors)
+      {
+        E.Get(eigenvectors[i].data(), E.Size(), false);
+      }
     }
   }
 
@@ -952,6 +1045,44 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
                      m + 1);
       }
     }
+  }
+  // A mode may also converge outside the tables of the conductor terms, which hold the
+  // conductivity constant there, or where its first-order continuation to the complex
+  // frequency of the mode is inaccurate.
+  const auto conductor_terms =
+      permittivity::ConductorTerms(iodata.domains, iodata.boundaries);
+  std::vector<int> modes_table, modes_continuation;
+  for (int i = 0; i < num_report && !conductor_terms.empty(); i++)
+  {
+    switch (permittivity::GetConductorTermAccuracy(conductor_terms, eigenvalues[i] / 1i))
+    {
+      case permittivity::ConductorTermAccuracy::OUTSIDE_TABLE:
+        modes_table.push_back(i + 1);
+        break;
+      case permittivity::ConductorTermAccuracy::INACCURATE_CONTINUATION:
+        modes_continuation.push_back(i + 1);
+        break;
+      case permittivity::ConductorTermAccuracy::ACCURATE:
+        break;
+    }
+  }
+  if (!modes_table.empty())
+  {
+    const bool plural = modes_table.size() > 1;
+    Mpi::Warning("Eigenmode{} {} {} outside the frequencies of a TabulatedConductivity "
+                 "permittivity term, which holds its conductivity constant there, so that "
+                 "{} not accurate!\n",
+                 plural ? "s" : "", fmt::join(modes_table, ", "), plural ? "lie" : "lies",
+                 plural ? "they are" : "it is");
+  }
+  if (!modes_continuation.empty())
+  {
+    Mpi::Warning("The conductivity of the conductor permittivity terms is continued to the "
+                 "complex frequency of eigenmode{} {} from its real part to first order, "
+                 "which is not accurate at Q < 10 or above the gap frequency 2Δ/h of a "
+                 "MattisBardeen term!\n",
+                 (modes_continuation.size() > 1) ? "s" : "",
+                 fmt::join(modes_continuation, ", "));
   }
 
   if (stage_eigenvectors)
@@ -993,20 +1124,10 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
   std::vector<int> longitudinal;
   for (int i = 0; i < num_report; i++)
   {
-    // Get the eigenvalue and relative error.
-    std::complex<double> omega = eigenvalues[i];
+    // Get the frequency of the mode and the errors of the eigenpair.
+    std::complex<double> omega = omegas[i];
     double error_bkwd = errors_bkwd[i];
     double error_abs = errors_abs[i];
-    if (!has_C && !has_A2)
-    {
-      // Linear EVP has eigenvalue μ = -λ² = ω².
-      omega = std::sqrt(omega);
-    }
-    else
-    {
-      // Quadratic EVP solves for eigenvalue λ = iω.
-      omega /= 1i;
-    }
 
     // Compute B = -1/(iω) ∇ x E on the true dofs, and set the internal GridFunctions in
     // PostOperator for all postprocessing operations.
@@ -1059,6 +1180,61 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
         (longitudinal.size() > 1) ? "have" : "has", longitudinal_tol);
   }
   post_op.MeasureFinalize(indicator);
+  if (!modes_kept.empty())
+  {
+    std::string reasons;
+    for (const auto &[status, modes] : modes_kept)
+    {
+      const char *reason = "";
+      switch (status)
+      {
+        case EnergyBalanceStatus::NO_ROOT:
+          reason = "no decay rate balances the imaginary part of the energy balance at the "
+                   "frequency of the eigenvalue";
+          break;
+        case EnergyBalanceStatus::NOT_CONVERGED:
+          reason = "the energy balance did not converge with the frequency-dependent terms";
+          break;
+        case EnergyBalanceStatus::NOT_EVALUATED:
+          reason = "the frequency-dependent terms could not be evaluated near the "
+                   "eigenvalue (a wave port mode solve did not converge)";
+          break;
+        case EnergyBalanceStatus::UNBALANCED:
+          reason = "the eigenvector does not balance its magnetic and electric energies at "
+                   "the frequency of the eigenvalue, so that it does not solve the problem "
+                   "there (as for a spurious gradient field)";
+          break;
+        case EnergyBalanceStatus::CONVERGED:
+          break;
+      }
+      reasons += fmt::format("\n Mode{} {}: {}", (modes.size() > 1) ? "s" : "",
+                             fmt::join(modes, ", "), reason);
+    }
+    Mpi::Warning("Im{{f}} and Q of the following modes are those of the eigenvalue, not of "
+                 "the energy balance of the eigenvector:{}\n",
+                 reasons);
+  }
+  if (!modes_eb.empty())
+  {
+    // The absolute error of an eigenvalue is shared by its real and imaginary parts, while
+    // the energy balance of the eigenvector, which gives the imaginary part of the reported
+    // frequency, is not affected by the error of the eigenvalue.
+    const bool unrefined = hybrid_seed && !iodata.solver.eigenmode.refine_nonlinear;
+    const bool plural = modes_eb.size() > 1;
+    Mpi::Warning("The eigenvalue{} of mode{} {} differ{} from the energy balance of the "
+                 "eigenvector{} by {}a relative {:.2e}, more than 10 times "
+                 "config[\"Solver\"][\"Eigenmode\"][\"Tol\"]: {}!\n",
+                 plural ? "s" : "", plural ? "s" : "", fmt::join(modes_eb, ", "),
+                 plural ? "" : "s", plural ? "s" : "", plural ? "up to " : "", max_error_eb,
+                 unrefined
+                     ? "the eigenpairs of the nonlinear problem are not refined "
+                       "(config[\"Solver\"][\"Eigenmode\"][\"RefineNonlinear\"]), and the "
+                       "frequencies are not accurate"
+                     : "the eigenvalues are not converged to the tolerance. Im{f} and Q "
+                       "are those of the energy balance, while Re{f}, that of the "
+                       "eigenvalue, can be off by a similar amount, which a smaller "
+                       "config[\"Solver\"][\"Linear\"][\"Tol\"] reduces");
+  }
   if (num_combined > 0 && ContinueAdaptation(adapt_it, space_op.GlobalTrueVSize(),
                                              indicator.Norml2(space_op.GetComm())))
   {

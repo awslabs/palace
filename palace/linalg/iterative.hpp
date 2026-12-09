@@ -211,13 +211,33 @@ protected:
   bool record_res_history;
   mutable std::vector<RealType> res_history;
 
+  // With CGS2 (see Arnoldi), the Hessenberg matrix before the Givens rotations, the upper
+  // triangular U such that each V[j] before its reorthogonalization and normalization is
+  // Σₗ U[l, j] V[l] in the final basis, s[j] before the latest rotation, and the power of
+  // two by which V[j + 1] was divided.
+  mutable std::vector<ScalarType> Hraw, U;
+  mutable ScalarType s_prev = 0.0;
+  mutable RealType tau = 1.0;
+
+  // Whether all of U is kept, as FGMRES needs it for Z U⁻¹ (GMRES only uses column j).
+  bool full_u = false;
+
   // Allocate storage for solve.
   virtual void Initialize() const;
   virtual void Update(int j) const;
 
   // Norm of the correction x_j - x₀ = V_j y_j in the current Krylov cycle, with y_j solving
-  // the rotated least-squares system of iteration j. V_j is orthonormal, so this is ‖y_j‖.
+  // the rotated least-squares system of iteration j. V_j is orthonormal (with CGS2, V[j] is
+  // completed by Arnoldi(j)), so this is ‖y_j‖.
   RealType CorrectionNorm(int j) const;
+
+  // Orthogonalize V[j + 1] = M V[j] against V[0], ..., V[j] and normalize it, with the
+  // coefficients in column j of the Hessenberg matrix, then apply the Givens rotations to
+  // it and to s. With CGS2, classical Gram-Schmidt with delayed reorthogonalization (DCGS2,
+  // Świrydowicz et al., Numer. Linear Algebra Appl. 28 (2021), e2343) takes one global
+  // reduction per iteration instead of two: V[j] and column j - 1 are completed at
+  // iteration j, and V[j + 1] and column j after one pass give the residual norm.
+  void Arnoldi(int j) const;
 
 public:
   GmresSolver(MPI_Comm comm, int print)
@@ -230,8 +250,17 @@ public:
   // Set the dimension for restart.
   void SetRestartDim(int dim) { max_dim = dim; }
 
-  // Set the orthogonalization method.
-  void SetOrthogonalization(Orthogonalization orthog) { gs_orthog = orthog; }
+  // Set the orthogonalization method. DEFAULT means CGS2 on GPUs, applied with one global
+  // reduction and one host-device synchronization per iteration (see Arnoldi), and MGS
+  // otherwise: on CPUs, its reduction per basis vector usually costs less than the second
+  // pass over the basis of CGS2, except at large process counts.
+  void SetOrthogonalization(Orthogonalization orthog)
+  {
+    gs_orthog = (orthog != Orthogonalization::DEFAULT) ? orthog
+                : mfem::Device::Allows(mfem::Backend::CUDA_MASK | mfem::Backend::HIP_MASK)
+                    ? Orthogonalization::CGS2
+                    : Orthogonalization::MGS;
+  }
 
   // Set the side for preconditioning.
   virtual void SetPreconditionerSide(PreconditionerSide side) { pc_side = side; }
@@ -302,6 +331,8 @@ protected:
   using GmresSolver<OperType>::max_rel_correction;
   using GmresSolver<OperType>::record_res_history;
   using GmresSolver<OperType>::res_history;
+  using GmresSolver<OperType>::U;
+  using GmresSolver<OperType>::full_u;
 
   // Temporary workspace for solve.
   mutable std::vector<VecType> Z;
@@ -314,6 +345,7 @@ public:
   FgmresSolver(MPI_Comm comm, int print) : GmresSolver<OperType>(comm, print)
   {
     pc_side = PreconditionerSide::RIGHT;
+    full_u = true;
   }
 
   void SetPreconditionerSide(const PreconditionerSide side) override

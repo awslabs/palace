@@ -10,7 +10,7 @@ if(PALACE_BUILD_EXTERNAL_DEPS)
   Include(FetchContent)
   FetchContent_Declare(Catch2
     GIT_REPOSITORY https://github.com/catchorg/Catch2.git
-    GIT_TAG        v3.8.1
+    GIT_TAG        v3.16.0
   )
   FetchContent_MakeAvailable(Catch2)
 else()
@@ -35,14 +35,18 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/test-coefficient.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-communication.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-complexdirectsolver.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-conductivitymodel.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-config.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-constants.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-curlcurloperator.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-densematrix.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-device.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-divfree.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-domainpostoperator.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-domainsubmesh.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-eigenmode.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-eigenmodedriver.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-energybalance.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-errorestimator.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-floquetport.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-frequencydependentpostpro.cpp
@@ -65,6 +69,7 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/test-orthog.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-outputdir.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-permittivitymodel.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-planewaveoperator.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-pml.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-pml-extrude.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-postoperator.cpp
@@ -330,7 +335,8 @@ catch_discover_tests(unit-tests
 )
 
 # Long regression tests: full-mesh Palace solves that take 10+ minutes
-# even at modest rank counts (transmon eigenmodes). Tagged
+# even at modest rank counts (transmon eigenmodes, driven and eigenmode
+# simulations of a 17-transmon processor). Tagged
 # `[Regression][Long]` and registered as `long-*` ctest entries with
 # label `long`. Default `palace-unit-tests` and
 # `ctest -L "^regression$"` runs skip them; the long-tests CI workflow
