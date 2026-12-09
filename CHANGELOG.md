@@ -73,7 +73,7 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     ones, and the full impedance exactness check are now tagged `[Long]` and run in the
     long-tests workflow; the other exactness checks, and a hexahedral impedance check,
     stay in the default unit tests.
-    [PR XXXX](https://github.com/awslabs/palace/pull/XXXX).
+    [PR 1361](https://github.com/awslabs/palace/pull/1361).
 
 #### Interface Changes
 
@@ -291,7 +291,7 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
   - Added magnetostatic and driven sections, with convergence figures and data, to the
     numerical verification page, and generalized the MMS data and plot scripts
     (`docs/generate_mms_data.jl`, `docs/generate_mms_plots.jl`) to every MMS problem.
-    [PR XXXX](https://github.com/awslabs/palace/pull/XXXX).
+    [PR 1361](https://github.com/awslabs/palace/pull/1361).
 
 #### Build system
 
