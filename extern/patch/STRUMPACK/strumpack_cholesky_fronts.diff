@@ -1,8 +1,8 @@
 diff --git a/CHANGELOG b/CHANGELOG
-index f35aa2f..1c9544d 100644
+index f35aa2f..bc6d9f5 100644
 --- a/CHANGELOG
 +++ b/CHANGELOG
-@@ -1,3 +1,14 @@
+@@ -1,3 +1,17 @@
 +Unreleased
 +==========
 +- Cholesky factorization of the dense fronts on the CPU, sequential
@@ -13,6 +13,9 @@ index f35aa2f..1c9544d 100644
 +  the flops of LU. No equilibration on this path. A front whose pivot
 +  block is not positive definite is factored by LU, and
 +  SparseSolverBase::Cholesky_fronts() counts them.
++- trsv_omp_task, the OpenMP task form of trsv, also solves with the
++  transpose or the conjugate transpose of the triangle (it aborted),
++  as the backward solve of a Cholesky front does.
 +
  Version 8.1.0 Released Oct 2026
  ===============================
@@ -126,6 +129,35 @@ index 21f8f41..92b5d1e 100644
       *
       * \see disable_selective_inversion()
       */
+diff --git a/src/dense/BLASLAPACKOpenMPTask.cpp b/src/dense/BLASLAPACKOpenMPTask.cpp
+index 40eba6e..3abef94 100644
+--- a/src/dense/BLASLAPACKOpenMPTask.cpp
++++ b/src/dense/BLASLAPACKOpenMPTask.cpp
+@@ -235,6 +235,24 @@ namespace strumpack {
+           (ta, n/2, n-n/2, scalar(-1.), a+n/2*lda, lda, x+(n/2)*incx, incx,
+            scalar(1.), x, incx, depth);
+         trsv_omp_task(ul, ta, d, n/2, a, lda, x, incx, depth);
++      } else if ((ul=='L' || ul=='l') &&
++                 (ta=='T' || ta=='t' || ta=='C' || ta=='c')) {
++        // op(L) is upper triangular: the last block of x first
++        trsv_omp_task
++          (ul, ta, d, n-n/2, a+n/2+(n/2)*lda, lda, x+(n/2)*incx, incx, depth);
++        gemv_omp_task
++          (ta, n-n/2, n/2, scalar(-1.), a+n/2, lda, x+(n/2)*incx, incx,
++           scalar(1.), x, incx, depth);
++        trsv_omp_task(ul, ta, d, n/2, a, lda, x, incx, depth);
++      } else if ((ul=='U' || ul=='u') &&
++                 (ta=='T' || ta=='t' || ta=='C' || ta=='c')) {
++        // op(U) is lower triangular: the first block of x first
++        trsv_omp_task(ul, ta, d, n/2, a, lda, x, incx, depth);
++        gemv_omp_task
++          (ta, n/2, n-n/2, scalar(-1.), a+(n/2)*lda, lda, x, incx,
++           scalar(1.), x+(n/2)*incx, incx, depth);
++        trsv_omp_task
++          (ul, ta, d, n-n/2, a+n/2+(n/2)*lda, lda, x+(n/2)*incx, incx, depth);
+       } else {
+         std::cerr << "trsv_omp_task not implemented with this combination of"
+                   << " side, uplo and transpose" << std::endl;
 diff --git a/src/dense/BLASLAPACKWrapper.cpp b/src/dense/BLASLAPACKWrapper.cpp
 index 7820bec..35bd899 100644
 --- a/src/dense/BLASLAPACKWrapper.cpp
