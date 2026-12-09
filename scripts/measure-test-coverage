@@ -125,19 +125,28 @@ resolve_build_dir() {
     (cd "$dir" && pwd)
 }
 
-# BUILD_DIR is the superbuild root (where ctest runs from).
-# PALACE_BUILD_DIR is the inner Palace build (where coverage data lives).
-# UNIT_TEST_EXEC is derived from BUILD_DIR.
+# BUILD_DIR is the build root (where ctest runs from).
+# PALACE_BUILD_DIR is the Palace build (where coverage data lives).
+# UNIT_TEST_EXEC is derived from PALACE_BUILD_DIR.
 BUILD_DIR=""
 PALACE_BUILD_DIR=""
 UNIT_TEST_EXEC=""
 COVERAGE_FILES=()
 
+# Set BUILD_DIR, PALACE_BUILD_DIR, and UNIT_TEST_EXEC for a build root. The Palace build is
+# in palace-build for the superbuild and is the build root itself otherwise (e.g. Spack).
+set_build_dirs() {
+    BUILD_DIR="$(resolve_build_dir "$1")"
+    PALACE_BUILD_DIR="$BUILD_DIR"
+    if [[ -d "$BUILD_DIR/palace-build" ]]; then
+        PALACE_BUILD_DIR="$BUILD_DIR/palace-build"
+    fi
+    UNIT_TEST_EXEC="$PALACE_BUILD_DIR/test/unit/palace-unit-tests"
+}
+
 case "$COMMAND" in
     generate)
-        BUILD_DIR="$(resolve_build_dir "${1:-"$PALACE_ROOT/build"}")"
-        PALACE_BUILD_DIR="$BUILD_DIR/palace-build"
-        UNIT_TEST_EXEC="$PALACE_BUILD_DIR/test/unit/palace-unit-tests"
+        set_build_dirs "${1:-"$PALACE_ROOT/build"}"
         ;;
     merge)
         if [[ $# -eq 0 ]]; then
@@ -212,11 +221,11 @@ check_prerequisites() {
 clean_coverage() {
     log "Cleaning previous coverage data..."
 
-    # Clean from the superbuild root.
+    # Clean from the build root.
     cd "$BUILD_DIR"
     rm -f coverage*.info coverage*.profraw coverage*.profdata coverage_llvm.json
 
-    # Clean from the inner Palace build directory.
+    # Clean from the Palace build directory.
     if [[ -d "$PALACE_BUILD_DIR" ]]; then
         cd "$PALACE_BUILD_DIR"
         rm -rf coverage_merged coverage.* coverage
@@ -442,9 +451,7 @@ main() {
             # Check if argument is a directory (build dir)
             if [[ -d "$ARG" ]]; then
                 log "Detected build directory, running generate first..."
-                BUILD_DIR="$(resolve_build_dir "$ARG")"
-                PALACE_BUILD_DIR="$BUILD_DIR/palace-build"
-                UNIT_TEST_EXEC="$PALACE_BUILD_DIR/test/unit/palace-unit-tests"
+                set_build_dirs "$ARG"
 
                 run_generate
             else
