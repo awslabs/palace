@@ -481,8 +481,19 @@ TEST_CASE("IdentificationV2 Maxwell sections: MXS-2 each station its own potenti
       const auto &E_w = mw.apps[ai].stations[j].fields[0].energies;
       const auto &V_j = mv.state.reads[ai][j][0].potential[0];
       const std::vector<double> run_mean = {V_j[0], V_j[0] + alpha};
-      const auto a =
-          ProjectWallLoad(b.stored, b.prepared, app.stations[j].fields[0].load, run_mean);
+      // Q3 (ruling WR-R58): the station's load is emptied once its K-vector is formed: the
+      // run-mean K-vector by the projection's linearity in (load, potentials) jointly,
+      // K(b, V_mean) = K(b, V_j) + K(0, V_mean) - K(0, V_j), K(b, V_j) the walk's.
+      CHECK(app.stations[j].fields[0].load.empty());
+      const std::vector<double> zero(b.stored.group.size(), 0.0);
+      const auto k_mean = ProjectWallLoad(b.stored, b.prepared, zero, run_mean);
+      const auto k_own = ProjectWallLoad(b.stored, b.prepared, zero, V_j);
+      auto a = app.stations[j].fields[0].amplitudes;
+      REQUIRE(a.size() == k_mean.size());
+      for (std::size_t k = 0; k < a.size(); k++)
+      {
+        a[k] += k_mean[k] - k_own[k];
+      }
       const auto E_mean = OwnedSlotEnergies(b.stored, a, std::vector<int>{0});
       auto &c = closed[st[j].set];
       auto &m = mean[st[j].set];
