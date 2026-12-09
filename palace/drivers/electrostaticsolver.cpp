@@ -1285,7 +1285,10 @@ ElectrostaticSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
   // Preserve the historical thin-metal solve and outputs even when response correction is
   // enabled. The corrected solve uses the same assembled thin operator as its
   // preconditioner.
-  KspSolver ksp(iodata, laplace_op.GetH1Spaces());
+  // The solver is owned here so that it can be released when the loop over the sources has
+  // ended (below): with a sparse direct solver its preconditioner holds the factorization.
+  auto ksp_owner = std::make_unique<KspSolver>(iodata, laplace_op.GetH1Spaces());
+  KspSolver &ksp = *ksp_owner;
   if (!archive_reduce_only)
   {
     ksp.SetOperators(*K, *K);
@@ -2878,6 +2881,11 @@ ElectrostaticSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
     step++;
   }
 
+  // Nothing solves after the loop over the sources (the passes below read the sources'
+  // potentials only): release the Krylov solver and its preconditioner, the factorization
+  // of a sparse direct solver, before the fields of all the sources are held together.
+  ksp_owner.reset();
+
   // Postprocess the capacitance matrix only for equipotential terminal solutions.
   BlockTimer bt1(Timer::POSTPRO);
   SaveLinearSolverMetadata(laplace_op.GetComm(), raw_linear_solves, raw_linear_iterations);
@@ -4263,16 +4271,18 @@ void ElectrostaticSolver::PostprocessResponseMatrix(
   if (iodata.solver.electrostatic.aggregate_response_matrix)
   {
     Mpi::Print(" Using batched surface Gram-matrix assembly\n");
-    std::vector<Vector> E_basis(V.size());
-    for (std::size_t i = 0; i < V.size(); i++)
+    // A source's E field is made into one true vector, reused for every source, as that
+    // source's grid function is filled: the true vectors of all the sources are never
+    // held beside their grid functions.
+    auto MakeEField = [&](std::size_t i, Vector &e)
     {
-      E_basis[i].SetSize(Grad.Height());
-      E_basis[i] = 0.0;
-      Grad.AddMult(V[i], E_basis[i], -1.0);
-    }
+      e.SetSize(Grad.Height());
+      e = 0.0;
+      Grad.AddMult(V[i], e, -1.0);
+    };
     const bool interface_tables = post_op.FillsInterfaceTablesFromResponseMatrices();
     const auto matrices = post_op.GetInterfaceElectricFieldEnergyMatrices(
-        E_basis, D.empty() ? nullptr : &D, 0, nullptr, interface_tables);
+        V.size(), MakeEField, D.empty() ? nullptr : &D, 0, nullptr, interface_tables);
     if (interface_tables)
     {
       // The rows of surface-Q.csv and surface-Q-edge.csv the source loop left to this

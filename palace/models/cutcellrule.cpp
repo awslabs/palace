@@ -4,9 +4,13 @@
 #include "cutcellrule.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstdint>
+#include <cstring>
 #include <limits>
 #include <memory>
+#include <unordered_map>
 #include <utility>
 #include "utils/communication.hpp"
 
@@ -590,6 +594,85 @@ CellIndicator CellFromArrays(const std::vector<int> &slots,
   return {std::move(segments), radius, tie_tolerance, slot, dimension};
 }
 
+namespace
+{
+
+// A point of a reference element as a key: the element's geometry, order and number of
+// dofs, and the bits of the point's three coordinates.
+using PointKey = std::array<std::uint64_t, 6>;
+
+struct PointKeyHash
+{
+  std::size_t operator()(const PointKey &key) const noexcept
+  {
+    std::uint64_t h = 0x9e3779b97f4a7c15ull;
+    for (const auto word : key)
+    {
+      h ^= word + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
+    }
+    return static_cast<std::size_t>(h);
+  }
+};
+
+// What an element's basis gives at a reference point, remembered by the point: its reference
+// gradients (FiniteElement::CalcDShape) and, when asked, its shape functions (CalcShape).
+// The points of the cell rules repeat from element to element (the rule of a whole element;
+// the dyadic images of it on the sub-elements).
+class ReferenceValues
+{
+public:
+  struct Values
+  {
+    mfem::Vector shape;
+    mfem::DenseMatrix dshape;
+  };
+
+private:
+  std::unordered_map<PointKey, Values, PointKeyHash> table;
+  Values scratch;
+  bool with_shape;
+  // A bound on the table (about 0.1 GB at 35 dofs in 3D); beyond it nothing is remembered.
+  static constexpr std::size_t max_entries = 120000;
+
+  void Fill(const mfem::FiniteElement &fe, const mfem::IntegrationPoint &ip, Values &values)
+  {
+    values.dshape.SetSize(fe.GetDof(), fe.GetDim());
+    fe.CalcDShape(ip, values.dshape);
+    if (with_shape)
+    {
+      values.shape.SetSize(fe.GetDof());
+      fe.CalcShape(ip, values.shape);
+    }
+  }
+
+public:
+  explicit ReferenceValues(bool with_shape) : with_shape(with_shape) {}
+
+  const Values &Get(const mfem::FiniteElement &fe, const mfem::IntegrationPoint &ip)
+  {
+    PointKey key{static_cast<std::uint64_t>(fe.GetGeomType()),
+                 static_cast<std::uint64_t>(fe.GetOrder()),
+                 static_cast<std::uint64_t>(fe.GetDof()), 0, 0, 0};
+    std::memcpy(&key[3], &ip.x, sizeof(double));
+    std::memcpy(&key[4], &ip.y, sizeof(double));
+    std::memcpy(&key[5], &ip.z, sizeof(double));
+    if (auto it = table.find(key); it != table.end())
+    {
+      return it->second;
+    }
+    if (table.size() >= max_entries)
+    {
+      Fill(fe, ip, scratch);
+      return scratch;
+    }
+    Values &values = table[key];
+    Fill(fe, ip, values);
+    return values;
+  }
+};
+
+}  // namespace
+
 CellMatrix AssembleCellMatrix(mfem::ParFiniteElementSpace &fespace,
                               const std::vector<const mfem::Vector *> &fields,
                               const Permittivity &epsilon, const CellIndicator &cell,
@@ -617,6 +700,8 @@ CellMatrix AssembleCellMatrix(mfem::ParFiniteElementSpace &fespace,
   mfem::Array<int> vdofs;
   mfem::DenseMatrix values, dshape, scaled, K, KV, contribution(n), eps(dim);
   mfem::Vector column, x(dim), element(dim + 1);
+  ReferenceValues field_values(false), geometry_values(true);
+  mfem::DenseMatrix jacobian, inverse_jacobian;
   for (int e = 0; e < mesh.GetNE(); e++)
   {
     const mfem::FiniteElement &fe = *fespace.GetFE(e);
@@ -647,9 +732,20 @@ CellMatrix AssembleCellMatrix(mfem::ParFiniteElementSpace &fespace,
       {
         const auto &ip = rules.level[l].IntPoint(i);
         T.SetIntPoint(&ip);
-        fe.CalcPhysDShape(T, dshape);
-        T.Transform(ip, x);
-        double w = ip.weight * T.Weight();
+        // The element transformation's own steps at this point (IsoparametricTransformation's
+        // EvalJacobian, EvalInverseJ, Transform and EvalWeight), with its element's shape
+        // functions and reference gradients remembered by the point.
+        const auto &geometry = geometry_values.Get(*T.GetFE(), ip);
+        const mfem::DenseMatrix &point_mat = T.GetPointMat();
+        jacobian.SetSize(point_mat.Height(), geometry.dshape.Width());
+        mfem::Mult(point_mat, geometry.dshape, jacobian);
+        inverse_jacobian.SetSize(jacobian.Width(), jacobian.Height());
+        mfem::CalcInverse(jacobian, inverse_jacobian);
+        // CalcPhysDShape's two steps, the first one remembered by the point.
+        mfem::Mult(field_values.Get(fe, ip).dshape, inverse_jacobian, dshape);
+        x.SetSize(point_mat.Height());
+        point_mat.Mult(geometry.shape, x);
+        double w = ip.weight * jacobian.Weight();
         if (axisymmetric)
         {
           w *= RevolutionMeasure(x);

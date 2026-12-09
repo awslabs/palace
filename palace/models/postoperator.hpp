@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <complex>
+#include <functional>
 #include <initializer_list>
 #include <limits>
 #include <map>
@@ -1461,6 +1462,57 @@ public:
         d_grid.push_back(std::move(flux));
       }
     }
+    return surf_post_op.GetInterfaceElectricFieldEnergyMatrices(
+        e_ptr, d_ptr, quadrature_extra, quadrature_rules, edge_window_diagonals);
+  }
+
+  // As the form above for COUNT fields made one at a time: make_e(i, e) fills the true
+  // vector e, reused for every field, with field i just before its grid function is filled
+  // (the true vectors of all the fields are never held beside their grid functions).
+  template <ProblemType U = solver_t>
+  auto GetInterfaceElectricFieldEnergyMatrices(
+      std::size_t count, const std::function<void(std::size_t, Vector &)> &make_e,
+      const std::vector<Vector> *d = nullptr, int quadrature_extra = 0,
+      std::vector<SurfacePostOperator::InterfaceQuadratureRule> *quadrature_rules = nullptr,
+      bool edge_window_diagonals = false)
+      -> std::enable_if_t<
+          U == ProblemType::ELECTROSTATIC,
+          std::map<int, std::vector<SurfacePostOperator::InterfaceResponseMatrix>>>
+  {
+    MFEM_VERIFY(count > 0 && (!d || d->size() == count),
+                "Invalid batched electrostatic response fields!");
+    MFEM_VERIFY(!NeedsRecoveredElectricFlux() || d,
+                "Recovered electric flux is required for interface postprocessing!");
+    MFEM_VERIFY(!d || D_recovered,
+                "Recovered electric flux fields were supplied but not configured!");
+
+    std::vector<std::unique_ptr<GridFunction>> e_grid, d_grid;
+    std::vector<const GridFunction *> e_ptr, d_ptr;
+    e_grid.reserve(count);
+    e_ptr.reserve(count);
+    if (d)
+    {
+      d_grid.reserve(d->size());
+      d_ptr.reserve(d->size());
+    }
+    Vector e;
+    for (std::size_t i = 0; i < count; i++)
+    {
+      make_e(i, e);
+      auto field = std::make_unique<GridFunction>(*E->ParFESpace());
+      field->Real().SetFromTrueDofs(e);
+      field->Real().ExchangeFaceNbrData();
+      e_ptr.push_back(field.get());
+      e_grid.push_back(std::move(field));
+      if (d)
+      {
+        auto flux = MakeRecoveredFluxGridFunction(false);
+        SetRecoveredFluxGridFunction((*d)[i], flux->Real());
+        d_ptr.push_back(flux.get());
+        d_grid.push_back(std::move(flux));
+      }
+    }
+    e.Destroy();
     return surf_post_op.GetInterfaceElectricFieldEnergyMatrices(
         e_ptr, d_ptr, quadrature_extra, quadrature_rules, edge_window_diagonals);
   }
