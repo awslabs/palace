@@ -83,8 +83,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     `"Tol"` or exceeds `"MaxSize"`), so that a mesh refined with boxes can be reused.
     SchemaVer 6-7-1 [PR 1348](https://github.com/awslabs/palace/pull/1348).
   - The geometric multigrid preconditioners of eigenmode simulations now choose their
-    V-cycles on the first two linear solves, with symmetric and one-sided V-cycles: those
-    whose residual converges faster over the second half of the solve are kept. One-sided
+    V-cycles on the first two linear solves, with symmetric and one-sided V-cycles: the
+    one-sided ones are kept unless the second solve needs more smoothing work than the first
+    and its residual also converges slower late in the solve. One-sided
     V-cycles pre-smooth but do not post-smooth, at twice the default smoothing order of each
     multigrid level (twice `"MGSmoothOrder"` when it is set), apart from the auxiliary space
     correction of distributive relaxation, which follows the coarse-grid correction. They
