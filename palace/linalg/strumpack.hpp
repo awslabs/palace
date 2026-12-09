@@ -122,10 +122,12 @@ class StrumpackSolverBase : public StrumpackSolverType
 private:
   MPI_Comm comm;
 
-  // Cholesky factorization of the dense fronts (see StrumpackHasCholeskyFronts), and
-  // whether the fronts of a new factorization are yet to be counted after the next solve.
+  // Cholesky factorization of the dense fronts (see StrumpackHasCholeskyFronts), whether
+  // the fronts of a new factorization are yet to be counted after the next solve, and the
+  // print level, at which the count is also said when no front fell back to LU.
   bool cholesky;
   mutable bool count_cholesky_fronts = false;
+  int print;
 
   void CountCholeskyFronts() const;
 

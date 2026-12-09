@@ -10,6 +10,7 @@
 #include <limits>
 #include <memory>
 #include <optional>
+#include <regex>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -23,6 +24,7 @@
 #include "linalg/vector.hpp"
 #include "models/laplaceoperator.hpp"
 #include "surfaceresponse-fixtures.hpp"
+#include "test-helpers.hpp"
 #include "utils/communication.hpp"
 #include "utils/iodata.hpp"
 
@@ -399,8 +401,12 @@ TEST_CASE_METHOD(test::SharedTempDir,
 {
   // The leg with the dense fronts factored by Cholesky (Solver.Linear.STRUMPACKCholesky)
   // against the same leg factored by LU, one source at a time and in blocks: the same
-  // files, the tables within round-off, the same solves and iterations.
+  // files, the tables within round-off, the same solves and iterations; the log of the
+  // Cholesky leg says once, after the factorization, that every front was factored by
+  // Cholesky (none by LU instead).
   WriteBlockSolveFixture(temp_dir);
+  const std::regex cholesky_line(
+      " STRUMPACK: the ([0-9]+) fronts were factored by Cholesky");
   for (const auto block_size :
        {std::optional<int>(), std::optional<int>(2), std::optional<int>(n_sources)})
   {
@@ -409,8 +415,18 @@ TEST_CASE_METHOD(test::SharedTempDir,
     const auto lu = RunLeg(temp_dir, "lu-" + stem, "STRUMPACK", block_size);
     auto config = BlockSolveConfig(temp_dir, "cholesky-" + stem, "STRUMPACK", block_size);
     config["Solver"]["Linear"]["STRUMPACKCholesky"] = true;
-    test::RunElectrostatic(config);
+    config["Problem"]["Verbose"] = 2;
+    const auto output = test::CaptureStdout([&] { test::RunElectrostatic(config); });
     Mpi::Barrier(Mpi::World());
+    CHECK(output.find("not positive definite") == std::string::npos);
+    if (Mpi::Root(Mpi::World()))
+    {
+      std::smatch match;
+      REQUIRE(std::regex_search(output, match, cholesky_line));
+      CHECK(std::stoi(match[1].str()) > 0);
+      const auto rest = match.suffix().str();
+      CHECK_FALSE(std::regex_search(rest, cholesky_line));
+    }
     const auto cholesky = temp_dir / ("cholesky-" + stem);
     const auto files = OutputFiles(lu);
     REQUIRE(OutputFiles(cholesky) == files);
