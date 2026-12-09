@@ -182,13 +182,15 @@ electrostatic run there re-makes the route at every level (nothing of a level's 
 held) and prints the table, the coverage line and the ledgers at every level; each corrected
 row is read by the settled test (`identificationv2resolution.hpp`): RESOLVED-INTERIM when
 the value, over E_cons and over E_raw, moved by less than 1 % per doubling of the unknowns
-since the latest earlier level with at least 1.2 times fewer unknowns, with the same served
-set (its owner records and the union of its served runs' intervals, held in the table's
-history and compared with ends within 1e-6 R, a changed set still held when its changed
-records weigh at most 1e-4 of the Type's near-edge energy N_T, SERVED-SET-HELD: an upper
-bound of their served and thin energies, not of E_cons; records older than the anchor, and
-those of a row the test does not read, are released; the route's digest is a record in
-`palace.json` only) and the walls' elements refined (m90_wall,
+since the latest earlier level with at least 1.2 times fewer unknowns, the served set's
+term added (its owner records and the union of its served runs' intervals, held in the
+table's history and compared with ends within 1e-6 R; where it changed, the changed pieces'
+own records, |served| + |thin| of the Type, over the row's corrected energy a doubling:
+added to the move, OWNERS-CHANGED when the term or the sum is not below 1 %, else
+SERVED-SET-HELD; not a bound where a record's key and extent stay and its serving changes
+(that shows in the move) nor across a gap bridged within 1e-6 R; records older than the
+anchor, and those of a row the test does not read, are released; the route's digest is a
+record in `palace.json` only) and the walls' elements refined (m90_wall,
 `identificationv2wallscensus.hpp`, at most 0.95 times the anchor's); else MARGINAL with its
 reason; one fixed mesh reads MARGINAL with "resolution not evaluated: one mesh; run adaptive
 rounds". A boxed target row is read by the same test on its own values and its own history,

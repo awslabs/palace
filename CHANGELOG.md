@@ -791,11 +791,14 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     answer), held in the table's history (one a level and field part, released once older
     than the row's anchor, and at once by a row the test does not read: ruling CN-R39); two
     levels hold the same set when every interval end agrees
-    within 1e-6 R (in the hand-over's unit), or when what changed weighs at most 1e-4 of the
-    field part's near-edge energy of the row's Type (ruling CN-R27: an upper bound of the
-    changed records' served and thin energies of the Type, not of `E_cons`; each
-    changed key's records whole at both levels; the row reads `SERVED-SET-HELD` with the
-    change named); an `OWNERS-CHANGED` row names the section length that entered and left;
+    within 1e-6 R (in the hand-over's unit); where the set changed, its bound (ruling
+    CN-R42: the changed pieces' own records, `|served| + |thin|` of the row's Type: the owner
+    records entering or leaving whole and the runs of both levels overlapping a piece that
+    entered or left, longer than 1e-6 R) over the row's corrected energy, a doubling, is
+    added to the row's move against the same bar (no constant of its own): the term alone or
+    the sum not below it reads `OWNERS-CHANGED`, else the row may settle and reads
+    `SERVED-SET-HELD`, both terms printed; an `OWNERS-CHANGED` row names the section length
+    that entered and left and keeps its move;
     a repeated owner key in a record is a logic error; a level or an anchor without unknowns
     reads `NO-VALUE`; both columns' moves are printed when they differ;
     the route's digest is `palace.json`'s record only, no condition. `palace.json` gains
