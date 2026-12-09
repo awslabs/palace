@@ -433,3 +433,48 @@ TEST_CASE("IdentificationV2 Maxwell run THE ROWS OF A BATCH: each row its field'
                                    types, {}, entries, CoverageThresholds{0.02, 0.05}),
                   std::logic_error);
 }
+
+// THE REFUSALS AT LOAD (M2 m7, rulings WM-R58, WM-R60): an eigenmode or driven run holding
+// the route (a Version-4 index with the switch on) is refused by name at load for a parked
+// mode, adaptive rounds or FluxRecovery on a target; an electrostatic run, a Version-3
+// library or the switch off: no refusal.
+TEST_CASE("IdentificationV2 Maxwell run THE REFUSALS AT LOAD: the parked modes, adaptive "
+          "rounds and FluxRecovery on a target, by name",
+          "[identificationv2][Serial]")
+{
+  const auto dir = std::filesystem::temp_directory_path() / "idv2-mx-refusals";
+  std::filesystem::create_directories(dir);
+  const auto index = dir / "index.json";
+  std::ofstream(index) << "{\"Version\": 4}";
+  const auto v3 = dir / "library.json";
+  std::ofstream(v3) << "{\"Version\": 3}";
+  IoData iodata(Units(1.0e-6, 3.8e-6));
+  iodata.problem.type = ProblemType::EIGENMODE;
+  config::InterfaceDielectricData data;
+  data.type = InterfaceDielectric::MA;
+  iodata.boundaries.postpro.dielectric[3] = data;
+  ResponseCorrection request;
+  request.library = index.string();
+  request.identification_v2 = true, request.developer = true;
+  request.target_interfaces = {3};
+  CHECK(MaxwellRouteRefusalAtLoad(iodata, request).empty());
+  request.correction_mode = ResponseCorrection::CorrectionMode::BOTH;
+  CHECK(MaxwellRouteRefusalAtLoad(iodata, request).find("parked") != std::string::npos);
+  request.correction_mode = ResponseCorrection::CorrectionMode::POSTPROCESS_ONLY;
+  iodata.model.refinement.max_it = 2;
+  CHECK(MaxwellRouteRefusalAtLoad(iodata, request).find("MaxIts") != std::string::npos);
+  iodata.model.refinement.max_it = 0;
+  iodata.boundaries.postpro.dielectric[3].flux_recovery = true;
+  iodata.problem.type = ProblemType::DRIVEN;
+  const std::string flux = MaxwellRouteRefusalAtLoad(iodata, request);
+  CHECK((flux.find("FluxRecovery") != std::string::npos &&
+         flux.find("interface 3") != std::string::npos));
+  iodata.problem.type = ProblemType::ELECTROSTATIC;  // not a Maxwell run: none
+  CHECK(MaxwellRouteRefusalAtLoad(iodata, request).empty());
+  iodata.problem.type = ProblemType::EIGENMODE;
+  request.library = v3.string();  // the record's route: none
+  CHECK(MaxwellRouteRefusalAtLoad(iodata, request).empty());
+  request.library = index.string(), request.identification_v2 = false;  // the switch off
+  CHECK(MaxwellRouteRefusalAtLoad(iodata, request).empty());
+  std::filesystem::remove_all(dir);
+}

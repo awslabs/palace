@@ -130,6 +130,40 @@ nlohmann::json FieldMetadata(const MaxwellFieldRaw &raw, const ServedPartResult 
 
 }  // namespace
 
+std::string MaxwellRouteRefusalAtLoad(const IoData &iodata,
+                                      const ResponseCorrection &request)
+{
+  if ((iodata.problem.type != ProblemType::EIGENMODE &&
+       iodata.problem.type != ProblemType::DRIVEN) ||
+      RouteLibrary(request) != LibraryRoute::kVersion4)
+  {
+    return {};
+  }
+  if (request.IncludesSelfConsistent() ||
+      request.translational_domain_correction ==
+          ResponseCorrection::TranslationalDomainCorrection::FIXED_FLUX)
+  {
+    return std::string(kVersion4MaxwellParkedModeStop) + " (refused at load)";
+  }
+  if (iodata.model.refinement.max_it > 0)
+  {
+    return std::string(kVersion4AdaptiveNotWiredStop) + " (refused at load)";
+  }
+  for (const auto &entry : owners::OwnerCellsTargetsOf(iodata, request.target_interfaces))
+  {
+    const auto d = iodata.boundaries.postpro.dielectric.find(entry.index);
+    if (d != iodata.boundaries.postpro.dielectric.end() && d->second.flux_recovery)
+    {
+      return fmt::format(
+          "IDENTIFICATION v2: target interface {} asks for FluxRecovery; the "
+          "new route's surface density of a Maxwell field reads E alone "
+          "(refused at load). Remove FluxRecovery from the target.",
+          entry.index);
+    }
+  }
+  return {};
+}
+
 MaxwellRunInputs MaxwellRunInputsOf(const IoData &iodata, const ResponseCorrection &request,
                                     const MaterialOperator &mat_op,
                                     const SurfacePostOperator &surf, mfem::ParMesh &mesh,
