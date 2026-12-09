@@ -14,9 +14,6 @@ namespace palace
 {
 
 class ComplexOperator;
-class ComplexVector;
-template <typename VecType>
-class DivFreeSolver;
 class EigenvalueSolver;
 class ErrorIndicator;
 class Mesh;
@@ -133,9 +130,8 @@ private:
   // Compute and write the derivatives of the frequencies and quality factors of the modes
   // of angular frequencies omega.
   void PostprocessSensitivities(SpaceOperator &space_op, const EigenvalueSolver &eigen,
-                                const ComplexOperator &K, const ComplexOperator *C,
-                                const ComplexOperator &M, bool has_A2,
-                                const DivFreeSolver<ComplexVector> *divfree,
+                                const ComplexOperator *C, const ComplexOperator &M,
+                                bool has_A2,
                                 const std::vector<std::complex<double>> &omega) const;
 
   void UpdateAfterMeshChange(Mesh &mesh) const override;

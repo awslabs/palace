@@ -1003,6 +1003,57 @@ TEST_CASE("Mesh with fewer elements than processes", "[geodata][Serial][Parallel
              WithinRel(1.0, 1.0e-12));
 }
 
+TEST_CASE("Nonconforming prism mesh spaces in parallel", "[geodata][Serial][Parallel]")
+{
+  // An edge inside a refined quadrilateral face of a prism mesh also belongs to prisms
+  // which touch the face only along this edge. With the refinement trees split between the
+  // processes (round robin over the leaves), these prisms are on another process than the
+  // refined prisms of the face, and the edge must still be constrained there (mfem#5817):
+  // otherwise the parallel space has more unknowns than the serial one.
+  auto smesh = mfem::Mesh::MakeCartesian3D(6, 6, 2, mfem::Element::WEDGE, 1.0, 1.0, 0.1);
+  smesh.EnsureNCMesh(true);
+  for (int l = 0; l < 2; l++)
+  {
+    // Refine the prisms touching a slab, without limiting the level difference.
+    mfem::Array<mfem::Refinement> refinements;
+    for (int e = 0; e < smesh.GetNE(); e++)
+    {
+      mfem::Array<int> v;
+      smesh.GetElementVertices(e, v);
+      if (std::any_of(v.begin(), v.end(),
+                      [&smesh](int i)
+                      {
+                        const double *x = smesh.GetVertex(i);
+                        return x[0] >= 0.3 && x[0] <= 0.35 && x[2] <= 0.05;
+                      }))
+      {
+        refinements.Append(mfem::Refinement(e));
+      }
+    }
+    smesh.GeneralRefinement(refinements, 1, 0);
+  }
+  std::vector<int> partitioning(smesh.GetNE());
+  for (int e = 0; e < smesh.GetNE(); e++)
+  {
+    partitioning[e] = e % Mpi::Size(Mpi::World());
+  }
+  mfem::ParMesh pmesh(Mpi::World(), smesh, partitioning.data());
+  for (int p = 1; p <= 3; p++)
+  {
+    CAPTURE(p);
+    mfem::H1_FECollection h1_fec(p + 1, 3);
+    mfem::ND_FECollection nd_fec(p, 3);
+    for (const mfem::FiniteElementCollection *fec :
+         std::array<const mfem::FiniteElementCollection *, 2>{&h1_fec, &nd_fec})
+    {
+      CAPTURE(fec->Name());
+      mfem::FiniteElementSpace fespace(&smesh, fec);
+      mfem::ParFiniteElementSpace pfespace(&pmesh, fec);
+      CHECK(pfespace.GlobalTrueVSize() == fespace.GetTrueVSize());
+    }
+  }
+}
+
 TEST_CASE("Default IOData", "[iodata][Serial]")
 {
   config::MaterialData material;

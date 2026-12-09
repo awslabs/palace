@@ -45,6 +45,7 @@ jobs:
               - 'test/unit/**'
               - 'test/data/**'
               - 'spack_repo/**'
+              - 'scripts/check-spack-versions'
               - '.github/actions/**'
               - '.github/workflows/spack.yml'
 

@@ -258,7 +258,9 @@ TEST_CASE("Energy balance of eigenvectors", "[energybalance][Serial][Parallel]")
     CHECK(eb.num_it == 0);
     CHECK(eb.imbalance <= 1.0e-12);
     CHECK(eb.omega.real() == w.real());
-    CHECK_THAT(eb.omega.imag(), Catch::Matchers::WithinRel(w.imag(), 1.0e-7));
+    // To the round-off of the frequency: that of the eigenpair changes the imaginary part,
+    // a fraction 1/(2Q) of it, by a relative 2Q ε.
+    CHECK(std::abs(eb.omega.imag() - w.imag()) <= 1.0e-13 * std::abs(w));
 
     // Perturbed eigenvector x + ε r: a first-order error of the quality factor, although
     // the imaginary part is a fraction 1/(2Q) of the frequency.

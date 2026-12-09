@@ -130,10 +130,9 @@ port property:
     `"Inductance"` matrix, in F and H, with the indices of their `"Terminals"` or
     `"SurfaceCurrent"` boundaries.
   - Eigenmode simulations write the `"Frequency"`, in GHz, and the `"QualityFactor"` of each
-    of the `"Modes"` of `eig.csv`, with the energy balance of each eigenvector as there,
-    including the irrotational part of the losses that the divergence-free projection
-    leaves out. The quality factor of a mode without losses, and the derivatives of a
-    degenerate mode, are `null`.
+    of the `"Modes"` of `eig.csv`, with the energy balance of each eigenvector as there. The
+    quality factor of a mode without losses, and the derivatives of a degenerate mode, are
+    `null`.
 
 The derivatives with respect to a parameter are in the unit of the quantity per unit of
 the parameter, and those with respect to a property per relative change of it.
@@ -207,9 +206,6 @@ gmsh.finalize()
     surface current sources, eigenmode sensitivities not with wave ports, Floquet ports, a Floquet wave
     vector, PML regions or frequency-dependent permittivities, and magnetostatic ones not
     with flux loops, superconductors or shorted inactive ports.
-  - With domain conductivity, eigenmode sensitivities require the divergence-free
-    projection to be off (`config["Solver"]["Linear"]["DivFreeMaxIts"]` of 0), as it does
-    not account for it.
   - The derivatives of an eigenvalue are defined only if it is simple: for a degenerate
     mode, *Palace* warns and writes `null`.
   - In 2D, the capacitances and inductances depend on the characteristic length

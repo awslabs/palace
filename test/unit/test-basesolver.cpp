@@ -14,6 +14,7 @@
 #include <nlohmann/json.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include "drivers/basesolver.hpp"
+#include "fem/mesh.hpp"
 #include "fixtures.hpp"
 #include "test-helpers.hpp"
 #include "utils/communication.hpp"
@@ -66,6 +67,21 @@ public:
     Vector local(mesh.back()->GetNE());
     local = 0.0;
     return {ErrorIndicator(std::move(local)), mesh.back()->Get().GetGlobalNE()};
+  }
+};
+
+// BaseSolver whose solves estimate no error, as a "BoundaryMode" solve does when none of
+// the requested modes is propagating: each one returns an ErrorIndicator without samples.
+class NoErrorIndicatorSolver : public BaseSolver
+{
+public:
+  using BaseSolver::BaseSolver;
+  mutable int num_solves = 0;
+  std::pair<ErrorIndicator, long long int>
+  Solve(const std::vector<std::unique_ptr<Mesh>> &) const override
+  {
+    num_solves++;
+    return {ErrorIndicator(), 1000};
   }
 };
 
@@ -1349,5 +1365,52 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
               .at("Cells")
               .at(nonconforming ? "prism" : "tetrahedron")
               .get<int>() == ne);
+  }
+}
+
+// A solve which estimates no error returns an ErrorIndicator without samples, for example
+// a "BoundaryMode" solve in which none of the requested modes is propagating, as below
+// cutoff. The adaptation then ends after this solve, also when AMR iterations are requested
+// and with PML elements whose error indicators it would ignore: the error indicator norm is
+// zero.
+TEST_CASE_METHOD(palace::test::SharedTempDir,
+                 "SolveEstimateMarkRefine ends after a solve without error indicators",
+                 "[basesolver][Serial][Parallel]")
+{
+  MPI_Comm comm = MPI_COMM_WORLD;
+  const int max_it = GENERATE(0, 2);
+  const bool with_pml = GENERATE(false, true);
+
+  Units units(1.0, 1.0);
+  IoData iodata(units);
+  iodata.problem.type = ProblemType::BOUNDARYMODE;
+  iodata.problem.output = temp_dir.string();
+  iodata.model.refinement.max_it = max_it;
+
+  auto serial_mesh = mfem::Mesh::MakeCartesian2D(4, 4, mfem::Element::QUADRILATERAL);
+  if (with_pml)
+  {
+    // Every fourth element is in a PML region, which AMR does not refine (the default).
+    for (int i = 0; i < serial_mesh.GetNE(); i += 4)
+    {
+      serial_mesh.SetAttribute(i, 2);
+    }
+    serial_mesh.SetAttributes();
+    iodata.domains.pml.emplace_back().attributes = {2};
+  }
+  std::vector<std::unique_ptr<Mesh>> mesh;
+  mesh.push_back(
+      std::make_unique<Mesh>(std::make_unique<mfem::ParMesh>(comm, serial_mesh)));
+
+  NoErrorIndicatorSolver solver(iodata, Mpi::Root(comm));
+  CHECK_NOTHROW(solver.SolveEstimateMarkRefine(mesh));
+  CHECK(solver.num_solves == 1);
+  CHECK(mesh.size() == 1);
+  CHECK(mesh.back()->Get().GetGlobalNE() == 16);
+  if (Mpi::Root(comm))
+  {
+    // The solve is recorded as the final, first iteration.
+    const auto meta = nlohmann::json::parse(ReadFile(temp_dir / "palace.json"));
+    CHECK(meta.at("Problem").at("Iteration").get<int>() == 1);
   }
 }

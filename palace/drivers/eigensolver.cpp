@@ -676,14 +676,15 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
       !space_op.GetMaterialOp().HasWaveVector() &&
       !space_op.GetMaterialOp().HasLondonDepth() &&
       !space_op.GetMaterialOp().HasFrequencyDependentPermittivity() &&
-      !space_op.GetMaterialOp().HasPML())
+      !space_op.GetMaterialOp().HasPML() && !space_op.GetMaterialOp().HasConductivity())
   {
     Mpi::Print(" Configuring divergence-free projection\n");
     constexpr int divfree_verbose = 0;
     divfree = std::make_unique<DivFreeSolver<ComplexVector>>(
-        space_op.GetMaterialOp(), space_op.GetNDSpace(), space_op.GetH1Spaces(),
-        space_op.GetAuxBdrTDofLists(), iodata.solver.linear.divfree_tol,
-        iodata.solver.linear.divfree_max_it, divfree_verbose);
+        space_op.GetMaterialOp(), space_op.GetMassBdrCoefficient(), space_op.GetNDSpace(),
+        space_op.GetH1Spaces(), space_op.GetAuxBdrTDofLists(), *M,
+        iodata.solver.linear.divfree_tol, iodata.solver.linear.divfree_max_it,
+        divfree_verbose);
     eigen->SetDivFreeProjector(*divfree);
   }
   else if (iodata.solver.linear.divfree_max_it > 0 &&
@@ -692,6 +693,19 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
     Mpi::Print(" Skipping divergence-free projection for frequency-dependent permittivity: "
                "the fixed ε∞ projector does not enforce ∇·(ε(ω)E) = 0 at material "
                "interfaces.\n");
+  }
+  else if (iodata.solver.linear.divfree_max_it > 0 &&
+           space_op.GetMaterialOp().HasConductivity() &&
+           !space_op.GetMaterialOp().HasWaveVector() &&
+           !space_op.GetMaterialOp().HasLondonDepth() && !space_op.GetMaterialOp().HasPML())
+  {
+    // With the conductivity, the eigenvectors satisfy ∇·((iωε + σ)E) = 0, and projecting
+    // the vectors of the eigenvalue solve with ∇·(εE) = 0 at the interfaces of conductive
+    // regions changes its modes: for example by a relative 8e-4 in the frequency and 5.5e-3
+    // in the Q of eig.csv for a cavity half filled with σ = 0.2 ωε.
+    Mpi::Print(" Skipping divergence-free projection for conductivity: the projector with "
+               "the permittivity does not enforce ∇·((iωε + σ)E) = 0 at the interfaces of "
+               "conductive regions.\n");
   }
 
   // If using Floquet BCs, a correction term (kp x E) needs to be added to the B field.
@@ -1053,11 +1067,10 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
 
   // The sensitivities at the frequencies of the modes, as reported: their imaginary parts
   // are those of the energy balance, which keeps the quality factor of a weakly damped mode
-  // accurate (see PostprocessSensitivities for the divergence-free projection).
+  // accurate.
   if (!iodata.sensitivity.empty())
   {
-    PostprocessSensitivities(space_op, *eigen, *K, C.get(), *M, has_A2, divfree.get(),
-                             omegas);
+    PostprocessSensitivities(space_op, *eigen, C.get(), *M, has_A2, omegas);
   }
 
   // The target window is checked with the configuration; a mode may converge outside it.
@@ -1291,9 +1304,8 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
 }
 
 void EigenSolver::PostprocessSensitivities(
-    SpaceOperator &space_op, const EigenvalueSolver &eigen, const ComplexOperator &K,
-    const ComplexOperator *C, const ComplexOperator &M, bool has_A2,
-    const DivFreeSolver<ComplexVector> *divfree,
+    SpaceOperator &space_op, const EigenvalueSolver &eigen, const ComplexOperator *C,
+    const ComplexOperator &M, bool has_A2,
     const std::vector<std::complex<double>> &omega) const
 {
   // T(λ) = K + λ C + λ² M + A2(λ), with λ = iω, is complex symmetric, so its left
@@ -1437,7 +1449,6 @@ void EigenSolver::PostprocessSensitivities(
   std::vector<std::vector<std::complex<double>>> domega(
       names.size(), std::vector<std::complex<double>>(n_modes, 0.0));
   std::vector<bool> degenerate(n_modes, false);
-  auto omega_eb = omega;
 
   // f = Re{ω} / 2π and Q = |ω| / 2 |Im{ω}|, with dQ = ar Re{dω} + ai Im{dω}: {Q, ar, ai}.
   // The quality factor of a mode without losses is not defined.
@@ -1452,16 +1463,6 @@ void EigenSolver::PostprocessSensitivities(
     const double Q = 0.5 * std::abs(w) / std::abs(w.imag());
     return std::array{Q, Q * w.real() / std::norm(w),
                       Q * (w.imag() / std::norm(w) - 1.0 / w.imag())};
-  };
-  const ExtraSystemMatrixFunction funcA2 =
-      [&space_op](std::complex<double> l) -> std::optional<std::unique_ptr<ComplexOperator>>
-  {
-    auto extra = space_op.TryGetExtraSystemOperator(l / 1i, Operator::DIAG_ZERO);
-    if (!extra.available)
-    {
-      return std::nullopt;
-    }
-    return std::move(extra.A2);
   };
   for (int m = 0; m < n_modes; m++)
   {
@@ -1481,39 +1482,6 @@ void EigenSolver::PostprocessSensitivities(
     }
     const std::complex<double> lambda = 1i * omega[m], lambda2 = lambda * lambda;
     eigen.GetEigenvector(m, x);
-    if (divfree)
-    {
-      // The projection of the eigenvalue solve makes x divergence-free with respect to the
-      // permittivity, while the eigenvector satisfies Gᵀ (T(λ) - K) x = 0 with the losses:
-      // restore its irrotational part, to which the derivatives of the forms are sensitive.
-      std::vector<std::complex<double>> a = {1.0};
-      std::vector<const ComplexOperator *> ops = {&M};
-      if (C)
-      {
-        a.push_back(1.0 / lambda);
-        ops.push_back(C);
-      }
-      std::unique_ptr<ComplexOperator> A2;
-      if (has_A2)
-      {
-        A2 = space_op.GetExtraSystemMatrix(omega[m], Operator::DIAG_ZERO);
-        if (A2)
-        {
-          a.push_back(1.0 / lambda2);
-          ops.push_back(A2.get());
-        }
-      }
-      divfree->Mult(*BuildParSumOperator(a, ops), x);
-
-      // The reported frequency is from the energy balance of the projected eigenvector,
-      // which lacks this irrotational part: take that of x instead.
-      const auto eb = GetEnergyBalanceFrequency(comm, x, omega[m], K, C, M,
-                                                has_A2 ? &funcA2 : nullptr, y);
-      if (eb.status == EnergyBalanceStatus::CONVERGED)
-      {
-        omega_eb[m] = eb.omega;
-      }
-    }
     std::complex<double> d = 2.0 * lambda * TransposeProduct(comm, M, x, y);
     if (C)
     {
@@ -1555,7 +1523,7 @@ void EigenSolver::PostprocessSensitivities(
         dwi *= c.real();
         dwi.Add(c.imag(), gr);
         gradients->Add({{"Quantity", "Frequency"}, {"Mode", m + 1}}, dwr, GHz);
-        if (const auto q = QualityFactor(omega_eb[m]))
+        if (const auto q = QualityFactor(omega[m]))
         {
           dwr *= (*q)[1];
           dwr.Add((*q)[2], dwi);
@@ -1595,7 +1563,7 @@ void EigenSolver::PostprocessSensitivities(
   std::vector<std::array<double, 2>> aQ(n_modes, {0.0, 0.0});
   for (int m = 0; m < n_modes; m++)
   {
-    const auto w = omega_eb[m];
+    const auto w = omega[m];
     modes[m] = m + 1;
     f.push_back(w.real() * GHz);
     if (const auto q = QualityFactor(w))

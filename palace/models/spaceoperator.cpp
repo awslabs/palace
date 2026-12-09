@@ -3057,6 +3057,13 @@ void SpaceOperator::AddRealMassBdrCoefficients(double coeff,
   lumped_port_op.AddMassBdrCoefficients(coeff, fb);
 }
 
+MaterialPropertyCoefficient SpaceOperator::GetMassBdrCoefficient()
+{
+  MaterialPropertyCoefficient fb(mat_op.MaxCeedBdrAttribute());
+  AddRealMassBdrCoefficients(1.0, fb);
+  return fb;
+}
+
 void SpaceOperator::AddImagMassCoefficients(double coeff, MaterialPropertyCoefficient &f)
 {
   // Contribution for loss tangent: ε -> ε * (1 - i tan(δ)).

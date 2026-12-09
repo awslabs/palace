@@ -119,6 +119,23 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### Bug Fixes
 
+  - Fixed the eigenvectors of eigenmode simulations with loss tangents which vary between
+    materials or directions, or with a lumped port or impedance boundary which has only a
+    capacitance: the divergence-free projection of the eigenvalue solve removed part of
+    them. This changed the energies (by 16% for a domain of a test cavity with a capacitive
+    lumped port), the errors in `eig.csv` and its `Im{f}` and `Q` from the energy balance,
+    and kept `"NonlinearType": "SLP"` from converging; the eigenvalues were right.
+    [PR 1340](https://github.com/awslabs/palace/pull/1340).
+  - Fixed the eigenmodes of simulations with a conductivity in a material: the
+    divergence-free projection of the eigenvalue solve changed them, for example by a
+    relative 8e-4 in the frequency and 5.5e-3 in `Q` for a cavity half filled with
+    σ = 0.2 ωε, and it is now disabled with a conductivity, as `"DivFreeTol"` documents.
+    SchemaVer 6-7-2
+    [PR 1340](https://github.com/awslabs/palace/pull/1340).
+  - Added a STRUMPACK patch for
+    [pghysels/STRUMPACK#180](https://github.com/pghysels/STRUMPACK/pull/180): the
+    distributed STRUMPACK solver crashed in its reordering for matrices with 2³¹ or more
+    nonzeros. [PR 1356](https://github.com/awslabs/palace/pull/1356).
   - Fixed the S-parameters of Floquet ports in `port-floquet-S.csv` for the excitation of a
     wave port with a nonzero `"Offset"`, which lacked the de-embedding factor
     exp(i kₙ d) of the excited wave port: their phase was off by kₙ d, and for a lossy wave
@@ -203,6 +220,16 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
   - Fixed the surface impedance of finite conductivity boundaries with a thickness of more
     than about 700 skin depths, which was NaN and aborted the solve.
     [PR 1309](https://github.com/awslabs/palace/pull/1309).
+  - Added an MFEM patch for [mfem/mfem#5817](https://github.com/mfem/mfem/pull/5817): on
+    nonconforming meshes with prisms, some edges inside refined faces were not constrained
+    in parallel, so the number of unknowns depended on the partition, and the multigrid
+    preconditioner could diverge and give spurious eigenmodes, for example on prism layers
+    refined with `config["Model"]["Refinement"]["Boxes"]`.
+    [PR 1352](https://github.com/awslabs/palace/pull/1352).
+  - Fixed `"BoundaryMode"` simulations aborting with "Error indicator size does not match
+    the number of local mesh elements!" when none of the requested modes is propagating,
+    for example below cutoff (a regression of PR 1048, not in version 0.20.0).
+    [PR 1355](https://github.com/awslabs/palace/pull/1355).
 
 #### Documentation
 

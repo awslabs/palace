@@ -126,6 +126,12 @@ pass it. *Palace* warns which of the computed modes have a magnetic energy below
 ``10^{-8}`` of their electric field energy with ``\epsilon_\infty`` (with the permittivity
 of the constant materials), as these fields do, and keeps them in `eig.csv`.
 
+The divergence-free projection is also disabled when a material has a conductivity: the
+eigenvectors then satisfy ``\nabla\cdot((i\omega\epsilon+\sigma)\bm{E}) = 0``, and the
+projection with the permittivity alone at the interfaces of conductive regions would change
+the eigenvalues. Without it, the eigenvalue solve can take more linear solves when the
+computed modes are far from `Target`.
+
 Calculations related to
 [energy-participation ratio (EPR) quantization](https://www.nature.com/articles/s41534-021-00461-8)
 can be performed with *Palace* when the user specifies lumped ports corresponding to the

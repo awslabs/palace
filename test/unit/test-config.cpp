@@ -1682,11 +1682,10 @@ TEST_CASE("Config Sensitivity", "[config][Serial]")
     config["Solver"] = {{"Eigenmode", {{"N", 2}, {"Target", 1.0}}}};
     CHECK(!IoData(config, false).sensitivity.empty());
 
-    // The divergence-free projection does not account for the conductivity of domains.
+    // With a domain conductivity, the eigenvalue solve does without the divergence-free
+    // projection.
     auto conductor = config;
     conductor["Domains"]["Materials"][0]["Conductivity"] = 1.0;
-    CHECK_THROWS_WITH(IoData(conductor, false), ContainsSubstring("domain conductivity"));
-    conductor["Solver"]["Linear"] = {{"DivFreeMaxIts", 0}};
     CHECK_NOTHROW(IoData(conductor, false));
 
     auto pml = config;
