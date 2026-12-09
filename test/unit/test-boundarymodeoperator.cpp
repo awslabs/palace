@@ -20,6 +20,7 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
+#include "driver.hpp"
 #include "drivers/boundarymodesolver.hpp"
 
 #include "fem/fespace.hpp"
@@ -39,6 +40,9 @@
 #include "utils/filesystem.hpp"
 #include "utils/geodata.hpp"
 #include "utils/iodata.hpp"
+#include "utils/outputdir.hpp"
+#include "utils/tablecsv.hpp"
+#include "utils/timer.hpp"
 #include "utils/units.hpp"
 
 namespace palace
@@ -498,11 +502,14 @@ std::complex<double> ExactConductingSlabIndex(double h, double d,
 // depth lambda, whose back face y = h + d (attribute 2) is PEC or left free (PMC). The
 // sides x = 0, w (attribute 3) are PEC or free. With a film, the slab is replaced by the
 // conductivity boundary y = h (attribute 2).
+// With roundoff_error, also gives the estimate of the relative error of n_eff from roundoff
+// (ModeEigenSolver::EstimateRoundoffError).
 std::complex<double> SolveSlabMode(double w, double h, double d, double lambda,
                                    const config::MaterialData &slab, bool pec_back,
                                    bool pec_sides, double freq_ghz, double n_target,
                                    int order, int ny_gap = 8,
-                                   const config::ConductivityData *film = nullptr)
+                                   const config::ConductivityData *film = nullptr,
+                                   double *roundoff_error = nullptr)
 {
   MPI_Comm comm = Mpi::World();
   Units units(1.0e-6, 1.0e-6);
@@ -620,18 +627,25 @@ std::complex<double> SolveSlabMode(double w, double h, double d, double lambda,
   const double kn_target = omega * n_target;
   auto result = mode_solver.Solve(omega, -kn_target * kn_target);
   REQUIRE(result.num_converged >= 1);
+  if (roundoff_error)
+  {
+    ComplexVector e(nd_size + h1_fespace.GetTrueVSize());
+    e.UseDevice(true);
+    mode_solver.GetEigenvector(0, e);
+    *roundoff_error = mode_solver.EstimateRoundoffError(e);
+  }
   return mode_solver.GetPropagationConstant(0) / omega;
 }
 
 // SolveSlabMode for a London slab of penetration depth lambda (lossless).
 double SolveLondonSlabMode(double w, double h, double d, double lambda, bool pec_back,
                            bool pec_sides, double freq_ghz, double n_target, int order,
-                           int ny_gap = 8)
+                           int ny_gap = 8, double *roundoff_error = nullptr)
 {
   config::MaterialData london;
   london.lambda_L = lambda;
   const auto n_eff = SolveSlabMode(w, h, d, lambda, london, pec_back, pec_sides, freq_ghz,
-                                   n_target, order, ny_gap);
+                                   n_target, order, ny_gap, nullptr, roundoff_error);
   CHECK(std::abs(n_eff.imag()) < 1.0e-6 * std::abs(n_eff.real()));
   return n_eff.real();
 }
@@ -2137,6 +2151,31 @@ TEST_CASE("ModeEigenSolver London slab", "[boundarymodeoperator][Serial][Paralle
   }
 }
 
+TEST_CASE("ModeEigenSolver roundoff error of a London slab",
+          "[boundarymodeoperator][Serial][Parallel]")
+{
+  // TM0 mode of the London slab guide of "ModeEigenSolver London slab", a quasi-TEM mode,
+  // at lower frequencies: its propagation constant, of order k0, becomes small compared to
+  // the curl-curl term of the smallest elements, and roundoff, which grows as 1/k0²,
+  // dominates the error against the exact solution. The estimate follows it, and is only
+  // above the warning threshold at the lowest frequency.
+  constexpr double lambda = 0.1, h = 0.5, d = 0.1;
+  for (double freq_ghz : {50.0, 5.0, 0.5})
+  {
+    const double k0 =
+        2.0 * std::numbers::pi * freq_ghz * 1.0e9 / electromagnetics::c0_ * 1.0e-6;
+    const double n_exact = ExactLondonSlabIndex(h, d, lambda, k0, false);
+    double estimate = 0.0;
+    const double n_eff = SolveLondonSlabMode(1.0, h, d, lambda, false, false, freq_ghz,
+                                             n_exact, 3, 8, &estimate);
+    const double error = std::abs(n_eff - n_exact) / n_exact;
+    CAPTURE(freq_ghz, n_exact, n_eff, error, estimate);
+    CHECK(error < 3.0 * estimate);
+    CHECK(estimate < 30.0 * error);
+    CHECK((estimate > ModeEigenSolver::ROUNDOFF_ERROR_WARNING) == (freq_ghz < 1.0));
+  }
+}
+
 TEST_CASE("ModeEigenSolver Mattis-Bardeen slab and film",
           "[boundarymodeoperator][Serial][Parallel]")
 {
@@ -2663,6 +2702,106 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
     CAPTURE(tilted_attr);
     CHECK((out.find("has no principal axis along the normal of the cross-section") !=
            std::string::npos) == (tilted_attr == 1));
+  }
+}
+
+// A parallel-plate guide of 2 x 2 x 2 hexahedra, 1 wide (x), 0.4 high (y) and 1 long (z),
+// in units of L0: its cross-section z = 0 has PEC plates y = 0 and y = 0.4 (boundary
+// attributes 2 and 4 of mfem::Mesh::MakeCartesian3D) and PMC sides, and its quasi-TEM mode
+// is a TEM mode of n_eff = 1. A "BoundaryMode" simulation of its mode at 10 GHz with the
+// given linear solver, AMR iterations and output folder returns the standard output and
+// the message of the exception it throws, if any.
+std::pair<std::string, std::string> RunParallelPlateMode(const fs::path &output, double L0,
+                                                         const nlohmann::json &linear,
+                                                         int max_it = 0)
+{
+  MPI_Comm comm = Mpi::World();
+  const auto mesh_path = output.parent_path() / "parallel-plate.mesh";
+  if (Mpi::Root(comm))
+  {
+    auto mesh =
+        mfem::Mesh::MakeCartesian3D(2, 2, 2, mfem::Element::HEXAHEDRON, 1.0, 0.4, 1.0);
+    std::ofstream out(mesh_path);
+    mesh.Print(out);
+  }
+  Mpi::Barrier(comm);
+  const nlohmann::json vacuum = {{"Attributes", {1}}};
+  const nlohmann::json setup = {
+      {"Problem", {{"Type", "BoundaryMode"}, {"Output", output.string()}}},
+      {"Model",
+       {{"Mesh", mesh_path.string()}, {"L0", L0}, {"Refinement", {{"MaxIts", max_it}}}}},
+      {"Domains", {{"Materials", nlohmann::json::array({vacuum})}}},
+      {"Boundaries", {{"PEC", {{"Attributes", {2, 4}}}}}},
+      {"Solver",
+       {{"Order", 1},
+        {"BoundaryMode", {{"Attributes", {1}}, {"Freq", 10.0}}},
+        {"Linear", linear}}}};
+  IoData iodata(setup, /*print=*/false);
+  MakeOutputFolder(iodata, comm);
+  BlockTimer::Reset();
+  std::string error;
+  const auto out = test::CaptureStdout(
+      [&]
+      {
+        try
+        {
+          Run(iodata, comm, 1);
+        }
+        catch (const std::exception &e)
+        {
+          error = e.what();
+        }
+      });
+  return {out, error};
+}
+
+// With a linear solver tolerance below roundoff, which no linear solve of the eigenvalue
+// solve meets, the simulation fails without writing its modes, also with adaptive mesh
+// refinement, which then has no converged iteration to keep.
+TEST_CASE_METHOD(palace::test::SharedTempDir,
+                 "BoundaryMode fails when its linear solves do not converge",
+                 "[boundarymodeoperator][Serial][Parallel]")
+{
+  const int max_it = GENERATE(0, 1);
+  CAPTURE(max_it);
+  const auto output = temp_dir / "output";
+  const auto [out, error] =
+      RunParallelPlateMode(output, 1.0e-2, {{"Tol", 1.0e-30}, {"MaxIts", 1}}, max_it);
+  CHECK_THAT(error, ContainsSubstring("Initial solve did not converge"));
+  if (Mpi::Root(Mpi::World()))
+  {
+    CHECK_THAT(out, ContainsSubstring(
+                        "linear solves of the mode eigenvalue solve did not converge"));
+    for (const auto &entry : fs::directory_iterator(output))
+    {
+      CAPTURE(entry.path());
+      CHECK(entry.path().extension() != ".csv");
+    }
+  }
+}
+
+// The TEM mode of a guide 1 cm wide, and of a guide 10 nm wide with elements of a few
+// nanometers, where roundoff limits its accuracy at 10 GHz: the simulation then warns, and
+// still succeeds.
+TEST_CASE_METHOD(palace::test::SharedTempDir,
+                 "BoundaryMode warns when roundoff limits the accuracy of its mode",
+                 "[boundarymodeoperator][Serial][Parallel]")
+{
+  const double L0 = GENERATE(1.0e-2, 1.0e-8);
+  CAPTURE(L0);
+  const auto output = temp_dir / "output";
+  const auto [out, error] = RunParallelPlateMode(output, L0, nlohmann::json::object());
+  CHECK(error.empty());
+  if (Mpi::Root(Mpi::World()))
+  {
+    const bool warned = out.find("Roundoff limits the accuracy of the propagation constant "
+                                 "of boundary mode 1 (") != std::string::npos;
+    CHECK(warned == (L0 < 1.0e-6));
+    TableWithCSVFile mode_kn((output / "mode-kn.csv").string(),
+                             /*load_existing_file=*/true);
+    REQUIRE(mode_kn.table[3].header_text == "Re{n_eff}");
+    REQUIRE(mode_kn.table[3].data.size() == 1);
+    CHECK_THAT(mode_kn.table[3].data[0], WithinAbs(1.0, (L0 < 1.0e-6) ? 1.0e-3 : 1.0e-9));
   }
 }
 

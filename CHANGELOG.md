@@ -82,6 +82,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     also when no adaptation iteration runs (`"MaxIts": 0`, or the initial solve meets
     `"Tol"` or exceeds `"MaxSize"`), so that a mesh refined with boxes can be reused.
     SchemaVer 6-7-1 [PR 1348](https://github.com/awslabs/palace/pull/1348).
+  - `"BoundaryMode"` simulations now fail, without postprocessing, when a linear solve of
+    the mode eigenvalue solve does not converge. They and wave ports also warn, with an
+    estimate of the relative error, when roundoff limits the accuracy of a quasi-TEM mode
+    on elements much smaller than the wavelength, such as on thin superconducting strips at
+    a few GHz. [PR 1357](https://github.com/awslabs/palace/pull/1357).
 
 #### Performance Improvements
 

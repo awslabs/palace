@@ -85,6 +85,24 @@ public:
   }
 };
 
+// BaseSolver whose first solve estimates an error on every element, so that the mesh is
+// refined, and whose later solves fail, as a "BoundaryMode" solve does when a linear solve
+// of its eigenvalue solve does not converge.
+class FailAfterRefinementSolver : public BaseSolver
+{
+public:
+  using BaseSolver::BaseSolver;
+  mutable int num_solves = 0;
+  std::pair<ErrorIndicator, long long int>
+  Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const override
+  {
+    solve_converged_ = (num_solves++ == 0);
+    Vector local(mesh.back()->GetNE());
+    local = 1.0;
+    return {ErrorIndicator(std::move(local)), mesh.back()->Get().GetGlobalNE()};
+  }
+};
+
 // Reconstruct the exact conforming DOF count (`GetTrueVSize`) from the per-geometry
 // true entity counts. Agreement with `GetTrueVSize` verifies that constrained entities
 // are excluded and face geometries are classified correctly on nonconforming meshes.
@@ -1410,6 +1428,36 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
   if (Mpi::Root(comm))
   {
     // The solve is recorded as the final, first iteration.
+    const auto meta = nlohmann::json::parse(ReadFile(temp_dir / "palace.json"));
+    CHECK(meta.at("Problem").at("Iteration").get<int>() == 1);
+  }
+}
+
+// A solve which fails after a refinement halts the adaptation: the iteration before it is
+// the last converged one, and it is recorded as the final iteration.
+TEST_CASE_METHOD(palace::test::SharedTempDir,
+                 "SolveEstimateMarkRefine keeps the last converged iteration",
+                 "[basesolver][Serial][Parallel]")
+{
+  MPI_Comm comm = MPI_COMM_WORLD;
+  Units units(1.0, 1.0);
+  IoData iodata(units);
+  iodata.problem.type = ProblemType::BOUNDARYMODE;
+  iodata.problem.output = temp_dir.string();
+  iodata.model.refinement.max_it = 3;
+
+  auto serial_mesh = mfem::Mesh::MakeCartesian2D(4, 4, mfem::Element::QUADRILATERAL);
+  serial_mesh.EnsureNCMesh(true);
+  std::vector<std::unique_ptr<Mesh>> mesh;
+  mesh.push_back(
+      std::make_unique<Mesh>(std::make_unique<mfem::ParMesh>(comm, serial_mesh)));
+
+  FailAfterRefinementSolver solver(iodata, Mpi::Root(comm));
+  CHECK_NOTHROW(solver.SolveEstimateMarkRefine(mesh));
+  CHECK(solver.num_solves == 2);
+  CHECK(mesh.back()->Get().GetGlobalNE() > 16);
+  if (Mpi::Root(comm))
+  {
     const auto meta = nlohmann::json::parse(ReadFile(temp_dir / "palace.json"));
     CHECK(meta.at("Problem").at("Iteration").get<int>() == 1);
   }
