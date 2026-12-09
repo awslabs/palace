@@ -74,16 +74,17 @@ inline constexpr const char *kResolutionServedSetNotRead = "SERVED-SET-NOT-READ"
 // mesh edge.
 inline constexpr double kServedSetEndToleranceR = 1e-6;
 
-// THE HELD SHARE, DERIVED (ruling CN-R27; not measured, not interim): two levels whose
-// served sets differ still hold the same set for a row of Type T when the weight of what
-// changed is at most this share of the field part's near-edge energy N_T (the smaller of
-// the two levels'): the weight bounds the change of the Type's served and thin energies of
-// the changed records against N_T (at most 1e-4 of N_T, one percent of T's 1 %); it does
-// not bound the change of the consistent total E_cons, which also moves by the device's and
-// the stored cells' difference (the review of package 1, MINOR 3). The weight: per changed
-// (stretch, cause, word) key or owner record, SUM max(|served|, |thin|) of its records of
-// Type T, counted whole at both levels (an upper bound).
-inline constexpr double kServedSetHeldEnergyShare = 1e-4;
+// THE SERVED SET'S BOUND (ruling CN-R42 Q1 (A); derived, no constant): where two levels'
+// served sets differ, the change of a row's value is bounded by the changed pieces' own
+// records, J by Type: the owner records entering or leaving whole, and per changed section
+// key the runs (of both levels) overlapping a piece of its union that entered or left, the
+// pieces longer than q_s; a record weighs |served| + |thin| of the Type. Its term, 100 J /
+// |U| / log2(N / N_anchor) (U = p x E_cons, the row's corrected energy at the level), is
+// ADDED to the row's move a doubling against the same bar T (the word names the term that
+// kept a row). WHERE IT IS NOT A BOUND: (1) the records are signed: max(|served|, |thin|)
+// would not bound a record's served - thin (hence the sum form, which does); (2) a change
+// of serving that keeps a record's key and extent is in no changed piece: it shows in the
+// move only; (3) a gap bridged within q R (the unions' joining) has no record.
 inline constexpr const char *kResolutionServedSetHeld = "SERVED-SET-HELD";
 inline constexpr std::size_t kServedSetTypes =
     3;  // SA, MS, MA (the serving's kServedTypes)
@@ -93,17 +94,26 @@ using ServedSetWeight = std::array<double, kServedSetTypes>;
 // owner records without a station run by (owner id, OwnerList row, tier, cause, word), and
 // per (stretch, cause, word) the union of the served station runs' arclength intervals
 // [s_lo, s_hi] (the hand-over's units), ascending and disjoint; the run partition, the run
-// indices and the runs' model answers are left out. q_s = q R and to_um (um a unit) in the
-// hand-over's units; digest = sha256 hex of the record (the rows' served_digest).
+// indices and the runs' model answers are left out of its digest. Beside it, for the bound
+// (ruling CN-R42): each owner record's and each served run's weight by Type, |served| +
+// |thin| of its records, the runs as served (by key, unmerged), N_T and E_cons of the
+// part. q_s = q R and to_um (um a unit) in the hand-over's units; digest = sha256 hex of
+// the owners and the unions (the rows' served_digest).
+struct ServedSetRun
+{
+  std::array<double, 2> s{};  // [s_lo, s_hi]
+  ServedSetWeight weight{};
+};
 struct ServedSetRecord
 {
   using OwnerKey = std::tuple<std::int64_t, std::int64_t, int, int, std::string>;
   using SectionKey = std::tuple<std::int32_t, int, std::string>;
   std::vector<OwnerKey> owners;  // sorted
   std::map<SectionKey, std::vector<std::array<double, 2>>> sections;
-  std::map<OwnerKey, ServedSetWeight> owner_weight;      // ruling CN-R27: by Type
-  std::map<SectionKey, ServedSetWeight> section_weight;  // ruling CN-R27: by Type
-  ServedSetWeight near_edge{};                           // the field part's N_T by Type
+  std::map<OwnerKey, ServedSetWeight> owner_weight;
+  std::map<SectionKey, std::vector<ServedSetRun>> section_runs;
+  ServedSetWeight near_edge{};    // the field part's N_T by Type
+  double consistent_total = 0.0;  // the field part's E_cons
   double q_s = 0.0, to_um = 1.0;
   std::string digest;
   std::size_t Intervals() const;
@@ -113,14 +123,13 @@ struct ServedSetRecord
 // Two levels' served sets (the anchor's, then the level read's): the same when the owner
 // records are equal and every union holds as many intervals, each end within q_s; else
 // the served section length that entered (in the level's union, not the anchor's) and that
-// left, beside the level's whole served section length (um).
+// left, beside the level's whole served section length (um), and the bound (J by Type: the
+// changed pieces' own records at both levels, ruling CN-R42).
 struct ServedSetChange
 {
   bool same = true, owners_changed = false;
   double entered_um = 0.0, left_um = 0.0, served_um = 0.0;
-  ServedSetWeight weight{}, near_edge{};  // the changed keys' weight; the smaller N_T
-  // CN-R27: held for Type t (0 SA, 1 MS, 2 MA) when weight <= the held share of N_T.
-  bool HeldFor(int t) const;
+  ServedSetWeight bound{};
 };
 ServedSetChange CompareServedSets(const ServedSetRecord &anchor,
                                   const ServedSetRecord &level);
@@ -140,7 +149,7 @@ struct ResolutionLevel
   double m90_wall = std::numeric_limits<double>::quiet_NaN();
   std::string served_digest;
   std::shared_ptr<const ServedSetRecord> served_set;
-  int type = -1;  // the row's Type (0 SA, 1 MS, 2 MA; -1: none, no held share: CN-R27)
+  int type = -1;  // the row's Type (0 SA, 1 MS, 2 MA; -1: none: no bound, CN-R42)
   // An eigenmode row's mode frequency (GHz; ruling CN-R37); NaN: not read (any other row).
   double frequency = std::numeric_limits<double>::quiet_NaN();
 };
@@ -152,12 +161,16 @@ int ServedSetTypeOf(const std::string &type);
 // latest earlier level with growth >= G; -1: none), g by column (NaN: not read), SETTLED,
 // and the row's words: convergence (SETTLED- INTERIM, MOVING or MOVING: <why>), resolution
 // (RESOLVED-INTERIM or MARGINAL) and the information sentence (the one-mesh sentence, or
-// how the served set changed: the section length that entered and left; else empty).
+// how the served set changed: the section length that entered and left, the bound's term
+// beside the move; else empty).
 struct ResolutionReading
 {
   int anchor = -1;
   std::array<double, 2> per_doubling = {std::numeric_limits<double>::quiet_NaN(),
                                         std::numeric_limits<double>::quiet_NaN()};
+  // The served-set bound's term, % a doubling (ruling CN-R42): 0 when the set is the same;
+  // infinite for a non-zero bound on a zero value or a row of no Type.
+  double served_term = 0.0;
   bool settled = false;
   std::string convergence, resolution, information;
   // The g printed in the table's per_doubling column: the larger of the two (NaN when a
@@ -175,7 +188,11 @@ ParticipationVerdictBars SettledTestBars();
 // `first_level`: the run has no earlier level (an empty history then reads one mesh: the
 // sentence; else the row had no row at the previous level: MOVING: UNMATCHED). With an
 // anchor, an eigenmode row's frequency (finite at the level and the anchor) is read first:
-// 100 |f / f_j - 1| / log2(N / N_j) not below T reads MOVING: FREQUENCY (CN-R37).
+// 100 |f / f_j - 1| / log2(N / N_j) not below T reads MOVING: FREQUENCY (CN-R37). Then a
+// served set that changed (CompareServedSets) adds its bound's term (ruling CN-R42): the
+// term alone not below T reads MOVING: OWNERS-CHANGED; a move not below T, MOVING; the
+// move plus the term not below T in a column, MOVING: OWNERS-CHANGED; else the value may
+// settle, its information SERVED-SET-HELD with both terms.
 ResolutionReading ReadResolution(const ResolutionLevel &level,
                                  const std::vector<ResolutionLevel> &history,
                                  const std::string &problem, bool first_level);

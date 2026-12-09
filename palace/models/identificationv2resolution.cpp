@@ -78,6 +78,8 @@ ResolutionReading ReadResolution(const ResolutionLevel &level,
   // The anchor reads the unknowns only: the same in both columns.
   reading.anchor = indicators[0].anchor;
   std::string why;
+  std::string changed;  // how the served set changed (empty: the same, or not compared)
+  constexpr double T = kSettledMaxChangePerDoublingPercent;
   if (history.empty() && !first_level)
   {
     why = "MOVING: UNMATCHED";  // the row had no row at the previous level
@@ -89,12 +91,9 @@ ResolutionReading ReadResolution(const ResolutionLevel &level,
   else if (reading.anchor >= 0)
   {
     // The anchor holds the same served set (ruling CN-R19): by the held records where both
-    // are held, else by the digests; the route's digest is no condition. A changed set
-    // whose changed records weigh at most the held share of N_T still holds (CN-R27),
-    // named.
+    // are held, else by the digests; the route's digest is no condition. A changed set adds
+    // its bound's term to the move (ruling CN-R42), named.
     const ResolutionLevel &anchor = history[reading.anchor];
-    std::string changed;
-    bool held = false;  // changed and within the held share (ruling CN-R27)
     // An eigenmode row's own frequency by the same bar T (ruling CN-R37), read first: an
     // eigenfrequency converges at twice the rate of its field's energies, so a mode whose
     // frequency is not settled carries no settled value (and its history may be another
@@ -138,35 +137,36 @@ ResolutionReading ReadResolution(const ResolutionLevel &level,
       const auto share = [&](double um) { return 100.0 * um / c.served_um; };
       const int t = level.type;
       const bool typed = t >= 0 && t < static_cast<int>(kServedSetTypes);
-      const double w = typed ? c.weight[t] : std::numeric_limits<double>::quiet_NaN();
-      held = !c.same && c.HeldFor(t);
-      changed =
-          c.same ? ""
-                 : fmt::format("the served set changed between iterations {:d} and "
-                               "{:d} (owner records {}; section length entered "
-                               "{:.6g} um ({:.3g} %); left {:.6g} um ({:.3g} %) of "
-                               "{:.6g} um served; the changed records' weight {:.3g} "
-                               "of N_T: {} {:g})",
-                               anchor.iteration, level.iteration,
-                               c.owners_changed ? "changed" : "the same", c.entered_um,
-                               share(c.entered_um), c.left_um, share(c.left_um),
-                               c.served_um, (w > 0.0) ? w / c.near_edge[t] : w,
-                               held ? "held: at most" : "above", kServedSetHeldEnergyShare);
+      // The term (ruling CN-R42): 100 J / |U| / log2(N / N_anchor), U = p x E_cons at the
+      // level; 0 for a zero bound; infinite on a row of no Type or a zero value.
+      constexpr double kInf = std::numeric_limits<double>::infinity();
+      const double J = typed ? c.bound[t] : kInf;
+      const double U = std::abs(level.p[0] * level.served_set->consistent_total);
+      reading.served_term =
+          (c.same || J == 0.0) ? 0.0
+          : (U > 0.0)          ? 100.0 * J / U / std::log2(level.unknowns / anchor.unknowns)
+                               : kInf;
+      changed = c.same
+                    ? ""
+                    : fmt::format("the served set changed between iterations {:d} and "
+                                  "{:d} (owner records {}; section length entered "
+                                  "{:.6g} um ({:.3g} %); left {:.6g} um ({:.3g} %) of "
+                                  "{:.6g} um served; the changed pieces' own records "
+                                  "{:.3g} J)",
+                                  anchor.iteration, level.iteration,
+                                  c.owners_changed ? "changed" : "the same", c.entered_um,
+                                  share(c.entered_um), c.left_um, share(c.left_um),
+                                  c.served_um, typed ? J : std::nan(""));
     }
     else if (anchor.served_digest != level.served_digest)
     {
       changed = fmt::format("the served owners changed between iterations {:d} and {:d}",
                             anchor.iteration, level.iteration);
+      reading.served_term = std::numeric_limits<double>::infinity();  // no record: no bound
     }
-    if (held)
-    {
-      reading.information = fmt::format("{}: {}", kResolutionServedSetHeld, changed);
-    }
-    else if (!changed.empty())
+    if (!(reading.served_term < T))
     {
       why = fmt::format("MOVING: {}", kResolutionOwnersChanged);
-      reading.information = fmt::format("{}: {}", kResolutionOwnersChanged, changed);
-      reading.per_doubling.fill(std::numeric_limits<double>::quiet_NaN());
     }
   }
   // A reason of a column not read comes before a plain MOVING; the walls not read at either
@@ -183,6 +183,23 @@ ResolutionReading ReadResolution(const ResolutionLevel &level,
     }
   }
   reading.settled = why.empty() && indicators[0].settled && indicators[1].settled;
+  // The move plus the served set's term against T in each column (ruling CN-R42).
+  const std::string owners_changed = fmt::format("MOVING: {}", kResolutionOwnersChanged);
+  if (reading.settled && !changed.empty() &&
+      !(std::max(reading.per_doubling[0], reading.per_doubling[1]) + reading.served_term <
+        T))
+  {
+    reading.settled = false;
+    why = owners_changed;
+  }
+  if (!changed.empty())  // the word names the term that kept the row
+  {
+    reading.information = fmt::format(
+        "{}: {}; the move {:.3g} % plus the served set's term {:.3g} % a doubling against "
+        "T {:g} %",
+        why == owners_changed ? kResolutionOwnersChanged : kResolutionServedSetHeld,
+        changed, reading.PrintedPerDoubling(), reading.served_term, T);
+  }
   if (why.empty() && !reading.settled)
   {
     why = "MOVING";
@@ -365,22 +382,16 @@ std::size_t ServedSetRecord::Bytes() const
     n += sizeof(key) + std::get<2>(key).capacity() + 64 +  // a map node's links
          union_.capacity() * sizeof(union_[0]);
   }
-  // The weights (ruling CN-R27): a map node a key, its key copied.
+  // The weights (ruling CN-R42): a map node a key, its key copied; the runs as served.
   for (const auto &[key, w] : owner_weight)
   {
     n += sizeof(key) + std::get<4>(key).capacity() + 64 + sizeof(w);
   }
-  for (const auto &[key, w] : section_weight)
+  for (const auto &[key, runs] : section_runs)
   {
-    n += sizeof(key) + std::get<2>(key).capacity() + 64 + sizeof(w);
+    n += sizeof(key) + std::get<2>(key).capacity() + 64 + runs.capacity() * sizeof(runs[0]);
   }
   return n;
-}
-
-bool ServedSetChange::HeldFor(int t) const
-{
-  return t >= 0 && t < static_cast<int>(weight.size()) &&
-         weight[t] <= kServedSetHeldEnergyShare * near_edge[t];
 }
 
 int ServedSetTypeOf(const std::string &type)
@@ -415,6 +426,50 @@ double CommonLength(const Union &a, const Union &b)
   return n;
 }
 
+// The pieces of the ascending disjoint union a that b does not cover, each longer than q
+// (ruling CN-R42: a piece within q R has no record).
+Union Uncovered(const Union &a, const Union &b, double q)
+{
+  Union out;
+  std::size_t j = 0;
+  for (const auto &[lo, hi] : a)
+  {
+    double at = lo;
+    for (; j < b.size() && b[j][1] <= lo; j++)
+    {
+    }
+    for (std::size_t k = j; k < b.size() && b[k][0] < hi; k++)
+    {
+      if (b[k][0] - at > q)
+      {
+        out.push_back({at, b[k][0]});
+      }
+      at = std::max(at, b[k][1]);
+    }
+    if (hi - at > q)
+    {
+      out.push_back({at, hi});
+    }
+  }
+  return out;
+}
+
+// Adds to `bound` the weight of every run that overlaps a piece (ruling CN-R42).
+void AddOverlapping(ServedSetWeight &bound, const std::vector<ServedSetRun> &runs,
+                    const Union &pieces)
+{
+  for (const auto &run : runs)
+  {
+    const bool overlaps =
+        std::any_of(pieces.begin(), pieces.end(), [&run](const auto &x)
+                    { return std::min(run.s[1], x[1]) - std::max(run.s[0], x[0]) > 0.0; });
+    for (std::size_t t = 0; overlaps && t < bound.size(); t++)
+    {
+      bound[t] += run.weight[t];
+    }
+  }
+}
+
 }  // namespace
 
 ServedSetChange CompareServedSets(const ServedSetRecord &anchor,
@@ -422,24 +477,22 @@ ServedSetChange CompareServedSets(const ServedSetRecord &anchor,
 {
   ServedSetChange c;
   c.owners_changed = anchor.owners != level.owners;
-  // The weight of what changed (ruling CN-R27): each changed key's or owner record's whole
-  // weight at both levels; N_T the smaller of the two levels'.
-  const auto add = [&c](const ServedSetWeight *w)
+  // The bound (ruling CN-R42): the owner records entering or leaving, whole.
+  const auto add = [&c](const ServedSetWeight &w)
   {
-    for (std::size_t t = 0; w && t < w->size(); t++)
+    for (std::size_t t = 0; t < w.size(); t++)
     {
-      c.weight[t] += (*w)[t];
+      c.bound[t] += w[t];
     }
   };
-  for (std::size_t t = 0; t < c.near_edge.size(); t++)
-  {
-    c.near_edge[t] = std::min(anchor.near_edge[t], level.near_edge[t]);
-  }
   for (const auto &[x, y] : {std::pair{&anchor, &level}, std::pair{&level, &anchor}})
   {
     for (const auto &[key, w] : x->owner_weight)
     {
-      add(y->owner_weight.count(key) ? nullptr : &w);
+      if (!y->owner_weight.count(key))
+      {
+        add(w);
+      }
     }
   }
   const double q = std::max(anchor.q_s, level.q_s);
@@ -452,6 +505,7 @@ ServedSetChange CompareServedSets(const ServedSetRecord &anchor,
     }
   }
   const Union none;
+  const std::vector<ServedSetRun> no_runs;
   for (const auto &key : keys)
   {
     const auto ia = anchor.sections.find(key), ib = level.sections.find(key);
@@ -468,9 +522,12 @@ ServedSetChange CompareServedSets(const ServedSetRecord &anchor,
       c.entered_um += (LengthOf(b) - common) * level.to_um;
       c.left_um += (LengthOf(a) - common) * anchor.to_um;
       c.same = false;
-      const auto wa = anchor.section_weight.find(key), wb = level.section_weight.find(key);
-      add(wa == anchor.section_weight.end() ? nullptr : &wa->second);
-      add(wb == level.section_weight.end() ? nullptr : &wb->second);
+      // The runs of each level overlapping a piece that left or entered (CN-R42).
+      const auto ra = anchor.section_runs.find(key), rb = level.section_runs.find(key);
+      AddOverlapping(c.bound, ra == anchor.section_runs.end() ? no_runs : ra->second,
+                     Uncovered(a, b, q));
+      AddOverlapping(c.bound, rb == level.section_runs.end() ? no_runs : rb->second,
+                     Uncovered(b, a, q));
     }
   }
   c.same = c.same && !c.owners_changed;
@@ -548,12 +605,13 @@ std::shared_ptr<const ServedSetRecord> ServedSetRecordOf(const ServingRoute &rou
     {
       continue;
     }
-    // The record's weight by Type (ruling CN-R27): max(|served|, |thin|).
+    // The record's weight by Type (ruling CN-R42): |served| + |thin|, a bound of its
+    // signed served - thin.
     const auto add = [&o](ServedSetWeight &w)
     {
       for (std::size_t t = 0; t < w.size(); t++)
       {
-        w[t] += std::max(std::abs(o.served[t]), std::abs(o.thin[t]));
+        w[t] += std::abs(o.served[t]) + std::abs(o.thin[t]);
       }
     };
     const int by = static_cast<int>(o.by);
@@ -566,12 +624,17 @@ std::shared_ptr<const ServedSetRecord> ServedSetRecordOf(const ServingRoute &rou
     }
     const StationRun &run = route.handover.runs.at(static_cast<std::size_t>(served.run));
     r->sections[{run.stretch, by, o.word}].push_back({run.s_lo, run.s_hi});
-    add(r->section_weight[{run.stretch, by, o.word}]);
+    auto &runs = r->section_runs[{run.stretch, by, o.word}];
+    runs.push_back({{run.s_lo, run.s_hi}, {}});
+    add(runs.back().weight);
   }
   for (const auto &part : solve.parts)
   {
-    r->near_edge =
-        (part.totals.field.field == field) ? part.totals.near_edge : r->near_edge;
+    if (part.totals.field.field == field)
+    {
+      r->near_edge = part.totals.near_edge;
+      r->consistent_total = part.totals.consistent_total;
+    }
   }
   std::sort(r->owners.begin(), r->owners.end());
   // One record an owner key (the review of package 1, MINOR 4): a repeated key would be
@@ -608,12 +671,12 @@ nlohmann::json ResolutionMetadata(const std::string &route_digest)
   out["MaxWallsRatio"] = Constant(kSettledMaxWallsRatio, "rule");
   out["WallsQuantile"] = Constant(kWallsQuantile, "rule");
   out["ServedSetEndToleranceR"] = Constant(kServedSetEndToleranceR, "rule");
-  out["ServedSetHeldEnergyShare"] = Constant(
-      kServedSetHeldEnergyShare,
-      "derived: the changed records' served and thin energies of the Type at most that "
-      "share "
-      "of its near-edge energy N_T (one percent of the settle bar); not a bound of E_cons "
-      "(not interim)");
+  out["ServedSetBound"] =
+      "derived, no constant (ruling CN-R42): where the served set changed, the changed "
+      "pieces' own records (|served| + |thin| of the Type: the owner records entering or "
+      "leaving; the runs of both levels overlapping a piece that entered or left, longer "
+      "than ServedSetEndToleranceR) over the row's |U| a doubling, added to the move "
+      "against MaxChangePerDoublingPercent";
   out["RouteDigest"] = route_digest;
   return out;
 }

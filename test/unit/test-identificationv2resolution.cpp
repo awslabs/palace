@@ -255,8 +255,11 @@ TEST_CASE("IdentificationV2 resolution: A SERVED SET THAT CHANGES breaks the anc
   CHECK(reading.resolution == "MARGINAL");
   CHECK(reading.convergence == "MOVING: OWNERS-CHANGED");
   CHECK(reading.information ==
-        "OWNERS-CHANGED: the served owners changed between iterations 2 and 3");
-  CHECK(std::isnan(reading.PrintedPerDoubling()));
+        "OWNERS-CHANGED: the served owners changed between iterations 2 and 3; the move "
+        "0.05 % plus the served set's term inf % a doubling against T 1 %");
+  // The move is kept (ruling CN-R42); no record held: no bound, the term infinite.
+  CHECK(std::abs(reading.PrintedPerDoubling() - 100.0 * (1.0015 / 1.001 - 1.0)) < 1e-9);
+  CHECK(std::isinf(reading.served_term));
   // The same served set: read (a route digest is not held by the test at all).
   reading =
       ReadResolution(LevelOf(3, 4000.0, 1.0015, 2.0), history, "Electrostatic", false);
@@ -465,7 +468,8 @@ TEST_CASE("IdentificationV2 resolution: THROUGH THE TABLE (JoinParticipationLeve
   CHECK(sa3.resolution == "MARGINAL");
   CHECK(sa3.convergence == "MOVING: OWNERS-CHANGED");
   CHECK(ParticipationInformation(sa3) ==
-        "OWNERS-CHANGED: the served owners changed between iterations 2 and 3");
+        "OWNERS-CHANGED: the served owners changed between iterations 2 and 3; the move 0 "
+        "% plus the served set's term inf % a doubling against T 1 %");
   // Level 2 with its walls not read: WALLS-NOT-READ, MARGINAL.
   const auto blind = TableLevel(Rows(2, 2000, 0.01005, 0.009045, std::nan(""), "A"), &one);
   CHECK(RowOf(blind, "SA", true).convergence == "MOVING: WALLS-NOT-READ");
@@ -715,13 +719,15 @@ TEST_CASE(
 }
 
 TEST_CASE(
-    "IdentificationV2 resolution: THE HELD SHARE (ruling CN-R27): a served set that "
-    "changed by a weight of 2e-8 N_T is held and named; by 2e-4 N_T CHANGED; a change "
-    "in one Type's energy holds the other Types' rows; an owner record's change alike",
+    "IdentificationV2 resolution: THE SERVED SET'S BOUND (ruling CN-R42): a served set "
+    "that changed adds its changed pieces' own records over the row's |U| a doubling to "
+    "the move: a small term settles and is named; a term of T alone CHANGED; a change in "
+    "one Type's energy holds the other Types' rows; an owner record's change alike",
     "[identificationv2][Serial]")
 {
   // A level by hand: stretch 1 over [0, 10], stretch 2 over [5, hi] (its run's records
-  // weigh w by Type), owner 7 by `by` (weight 1e-9); stretch 1's run 1e-3; N_T = 1 by Type.
+  // weigh w by Type), owner 7 by `by` (1e-9); stretch 1's run 1e-3; thin = -served / 2 on
+  // SA (the sum form weighs 1.5 |served| there); E_cons = 1 J, N_T = 1 J by Type.
   const auto Level = [](double hi, ServedSetWeight w, ServedBy by = ServedBy::kStoredModel)
   {
     const auto route = RouteOf({{1, 0.0, 10.0}, {2, 5.0, hi}});
@@ -731,47 +737,56 @@ TEST_CASE(
       s.record.served = (s.run == 1)  ? w
                         : (s.run < 0) ? ServedSetWeight{1e-9, 1e-9, 1e-9}
                                       : ServedSetWeight{1e-3, 1e-3, 1e-3};
-      s.record.thin = {-0.5 * s.record.served[0], 0.0, 0.0};  // |served| is the larger
+      s.record.thin = {-0.5 * s.record.served[0], 0.0, 0.0};
     }
     solve.parts.emplace_back();
     solve.parts.back().totals.near_edge = {1.0, 1.0, 1.0};
+    solve.parts.back().totals.consistent_total = 1.0;
     return ServedSetRecordOf(route, solve, 0, MPI_COMM_SELF);
   };
   const double q10 = 20.0 * kServedSetEndToleranceR;  // 10 q R (R = 2)
+  // The move: 0.1 % a doubling (1.0 -> 1.001 over one doubling); U = 1.001 J.
   const auto Read = [](const auto &a, const auto &b, int type)
   {
     return ReadResolution({2, 2000.0, {1.001, 1.001}, 2.0, b->digest, b, type},
                           {{1, 1000.0, {1.0, 1.0}, 3.0, a->digest, a, type}},
                           "Electrostatic", false);
   };
-  // 1e-8 at both levels: 2e-8 of N_T: held, the value SETTLED, the change named.
+  // Stretch 2's entered piece (8, 8 + 10 q R) touches the level's run 1 alone: SA's bound
+  // 1.5e-8 J, its term 1.5e-6 / 1.001 %: SETTLED, named with both terms.
   const auto a = Level(8.0, {1e-8, 1e-8, 1e-8});
   auto reading = Read(a, Level(8.0 + q10, {1e-8, 1e-8, 1e-8}), 0);
   CHECK(reading.settled);
+  CHECK(std::abs(reading.served_term - 1.5e-6 / 1.001) < 1e-15);
   CHECK(reading.information.rfind("SERVED-SET-HELD: the served set changed between "
                                   "iterations 1 and 2",
                                   0) == 0);
-  CHECK(reading.information.find("weight 2e-08 of N_T: held: at most 0.0001)") !=
+  CHECK(reading.information.find("own records 1.5e-08 J); the move 0.1 % plus the served "
+                                 "set's term 1.5e-06 % a doubling against T 1 %") !=
         std::string::npos);
   CHECK(reading.information.find(',') == std::string::npos);
-  // 1e-4 at both levels: 2e-4 of N_T: CHANGED.
-  const auto b = Level(8.0, {1e-4, 1e-4, 1e-4});
-  reading = Read(b, Level(8.0 + q10, {1e-4, 1e-4, 1e-4}), 0);
+  // 1e-2 on the level's run: SA's term 1.5 % alone: CHANGED; the move kept, not NaN.
+  const auto b = Level(8.0, {1e-2, 1e-2, 1e-2});
+  reading = Read(b, Level(8.0 + q10, {1e-2, 1e-2, 1e-2}), 0);
   CHECK_FALSE(reading.settled);
   CHECK(reading.convergence == "MOVING: OWNERS-CHANGED");
-  CHECK(reading.information.find("weight 0.0002 of N_T: above 0.0001)") !=
-        std::string::npos);
+  CHECK(reading.information.rfind("OWNERS-CHANGED: ", 0) == 0);
+  CHECK(std::abs(reading.per_doubling[0] - 0.1) < 1e-9);
   // SA's energy only: SA's row CHANGED, MS's and MA's held; a row of no Type never held.
-  const auto c = Level(8.0, {1e-4, 1e-9, 0.0});
-  const auto d = Level(8.0 + q10, {1e-4, 1e-9, 0.0});
+  const auto c = Level(8.0, {1e-2, 1e-9, 0.0});
+  const auto d = Level(8.0 + q10, {1e-2, 1e-9, 0.0});
   CHECK(Read(c, d, 0).convergence == "MOVING: OWNERS-CHANGED");
   CHECK(Read(c, d, 1).settled);
-  CHECK(Read(c, d, 2).settled);
+  CHECK(Read(c, d, 2).settled);  // MA's bound 0: its term 0, the change still named
+  CHECK(Read(c, d, 2).information.rfind("SERVED-SET-HELD: ", 0) == 0);
   CHECK(Read(c, d, -1).convergence == "MOVING: OWNERS-CHANGED");
-  // Owner 7 by its DRIVE instead of its model (1e-9 at both levels): held.
+  CHECK(std::isinf(Read(c, d, -1).served_term));
+  // Owner 7 by its DRIVE instead of its model (1e-9 at both levels): held; both records
+  // whole in MS's bound (2e-9 J).
   reading = Read(a, Level(8.0, {1e-8, 1e-8, 1e-8}, ServedBy::kSectionDrive), 1);
   CHECK(reading.settled);
   CHECK(reading.information.find("owner records changed") != std::string::npos);
+  CHECK(std::abs(reading.served_term - 2e-7 / 1.001) < 1e-15);
 }
 
 TEST_CASE(
@@ -841,11 +856,13 @@ ResolutionLevel L(int it, double n, double p0, double p1, double m90)
   l.iteration = it, l.unknowns = n, l.p = {p0, p1}, l.m90_wall = m90, l.served_digest = "S";
   return l;
 }
-// A held record built by hand (the members' own types): owners and section unions.
-std::shared_ptr<ServedSetRecord> Rec(double n_t)
+// A held record built by hand (the members' own types): owners and section unions; the
+// part's N_T (by Type) and E_cons both `e` J.
+std::shared_ptr<ServedSetRecord> Rec(double e)
 {
   auto r = std::make_shared<ServedSetRecord>();
-  r->near_edge = {n_t, n_t, n_t}, r->q_s = 1e-6, r->to_um = 1.0, r->digest = "D";
+  r->near_edge = {e, e, e}, r->consistent_total = e;
+  r->q_s = 1e-6, r->to_um = 1.0, r->digest = "D";
   return r;
 }
 struct O
@@ -860,9 +877,10 @@ struct S
   int stretch;
   double lo, hi, served, thin;
 };
-// Through ServedSetRecordOf (MergeUnion, the weights): runs by their section home, owners.
+// Through ServedSetRecordOf (MergeUnion, the weights): runs by their section home, owners;
+// the part's N_T (by Type) and E_cons both `e` J.
 std::shared_ptr<const ServedSetRecord> SetOf(const std::vector<S> &runs,
-                                             const std::vector<O> &owners, double n_t)
+                                             const std::vector<O> &owners, double e)
 {
   ServingRoute route;
   route.root = std::make_unique<WiringRoot>();
@@ -891,7 +909,8 @@ std::shared_ptr<const ServedSetRecord> SetOf(const std::vector<S> &runs,
   }
   solve.parts.emplace_back();
   solve.parts.back().totals.field.field = 0;
-  solve.parts.back().totals.near_edge = {n_t, n_t, n_t};
+  solve.parts.back().totals.near_edge = {e, e, e};
+  solve.parts.back().totals.consistent_total = e;
   return ServedSetRecordOf(route, solve, 0, MPI_COMM_SELF);
 }
 SurfaceParticipationRow Row(int interface, const char *type, int it, long long n, double p,
@@ -945,8 +964,8 @@ std::vector<bool> FiveLevels(bool with_not_target)
 }  // namespace review1
 
 TEST_CASE("IdentificationV2 resolution: THE REVIEW'S RV3 (package 1): the served set's "
-          "comparison: unions, q, a cut, N_T the smaller level's, a repeated owner key, an "
-          "owner's word",
+          "comparison: unions, q, a cut, the bound by the touching runs (CN-R42), a "
+          "repeated owner key, an owner's word",
           "[identificationv2][Serial]")
 {
   using namespace review1;
@@ -960,15 +979,15 @@ TEST_CASE("IdentificationV2 resolution: THE REVIEW'S RV3 (package 1): the served
       CompareServedSets(*a, *SetOf({{1, 0.0, 10.0 + 2e-6, 1e-3, 1e-3}}, {}, 1.0));
   CHECK_FALSE(c.same);
   CHECK(std::abs(c.entered_um - 2e-6) < 1e-12);
-  const auto cut =
-      SetOf({{1, 0.0, 9.9, 1e-3, 1e-3}}, {}, 1.0);  // 0.1 left: above the bound
+  const auto cut = SetOf({{1, 0.0, 9.9, 1e-3, 1e-3}}, {}, 1.0);  // 0.1 left
   auto d = CompareServedSets(*a, *cut);
-  CHECK_FALSE(d.HeldFor(0));
-  CHECK(std::abs(d.weight[0] - 3e-3) < 1e-15);  // the key whole at both levels
+  // The bound: the anchor's run [5, 10] alone touches the piece (9.9, 10) that left
+  // (|served| + |thin| = 2e-3 J), not the key whole (CN-R42).
+  CHECK(std::abs(d.bound[0] - 2e-3) < 1e-15);
   CHECK(std::abs(d.left_um - 0.1) < 1e-12);
+  // The bound reads no N_T or E_cons (the term reads the level's E_cons).
   d = CompareServedSets(*a, *SetOf({{1, 0.0, 9.9, 1e-3, 1e-3}}, {}, 100.0));
-  CHECK_FALSE(d.HeldFor(0));  // N_T is the smaller of the two levels (1, not 100)
-  CHECK_FALSE(d.HeldFor(-1));
+  CHECK(std::abs(d.bound[0] - 2e-3) < 1e-15);
   // A duplicate owner key at one level (a second record of owner 7, half of N_T).
   const auto o1 = SetOf({}, {{7, ServedBy::kStoredModel, "", 1e-6, 1e-6}}, 1.0);
   // A second record of owner 7 at one level: a logic error (MINOR 4), never a held change.
@@ -982,9 +1001,9 @@ TEST_CASE("IdentificationV2 resolution: THE REVIEW'S RV3 (package 1): the served
       SetOf({}, {{7, ServedBy::kSectionConductors, "CONDUCTORS", 0.0, 1e-6}}, 1.0);
   const auto w = CompareServedSets(*o1, *o3);
   CHECK(w.owners_changed);
-  CHECK(std::abs(w.weight[0] - 2e-6) < 1e-18);
-  CHECK(w.HeldFor(0));
-  // Through the test: held -> SERVED-SET-HELD and settled; not held -> OWNERS-CHANGED.
+  CHECK(std::abs(w.bound[0] - 3e-6) < 1e-18);  // both records whole, the sum form
+  // Through the test: a small term -> SERVED-SET-HELD and settled; a term of T or more ->
+  // OWNERS-CHANGED, the move kept.
   auto lv = [](int it, double n, double p, std::shared_ptr<const ServedSetRecord> s)
   {
     ResolutionLevel l = L(it, n, p, p, 4.0 / it);
@@ -998,10 +1017,10 @@ TEST_CASE("IdentificationV2 resolution: THE REVIEW'S RV3 (package 1): the served
                            "Electrostatic", false);
   CHECK(rr.information.rfind("SERVED-SET-HELD: ", 0) == 0);
   CHECK(rr.settled);
-  rr = ReadResolution(lv(2, 2000, 1.001, cut), {lv(1, 1000, 1.0, a)}, "Electrostatic",
-                      false);
+  rr = ReadResolution(lv(2, 2000, 0.1001, cut), {lv(1, 1000, 0.1, a)}, "Electrostatic",
+                      false);  // the term 100 x 2e-3 / 0.1001: 2.0 % a doubling
   CHECK(rr.convergence == "MOVING: OWNERS-CHANGED");
-  CHECK(std::isnan(rr.PrintedPerDoubling()));
+  CHECK(std::abs(rr.PrintedPerDoubling() - 0.1) < 1e-9);
   CHECK(rr.information.find(',') == std::string::npos);  // cells are unquoted
   CHECK(rr.resolution == "MARGINAL");
 }
@@ -1029,8 +1048,9 @@ TEST_CASE("IdentificationV2 resolution: THE REVIEW'S RV6 (package 1): the served
           "[identificationv2][Serial]")
 {
   using namespace review1;
-  const auto A = SetOf({{1, 0.0, 10.0, 1e-3, 1e-3}}, {}, 1.0),
-             B = SetOf({{1, 0.0, 9.0, 1e-3, 1e-3}}, {}, 1.0);
+  // The run that left weighs 2e-2 J: the term 100 x 2e-2 / log2(1.4) = 4.1 % a doubling.
+  const auto A = SetOf({{1, 0.0, 10.0, 1e-2, 1e-2}}, {}, 1.0),
+             B = SetOf({{1, 0.0, 9.0, 1e-2, 1e-2}}, {}, 1.0);
   auto lv = [](int it, double n, std::shared_ptr<const ServedSetRecord> s)
   {
     ResolutionLevel l = L(it, n, 1.0, 1.0, 4.0 / it);
@@ -1045,8 +1065,8 @@ TEST_CASE("IdentificationV2 resolution: THE REVIEW'S RV6 (package 1): the served
   CHECK(r.convergence == "MOVING: OWNERS-CHANGED");
 }
 
-TEST_CASE("IdentificationV2 resolution: THE REVIEW'S RV7 (package 1): the held share reads "
-          "the row's own Type",
+TEST_CASE("IdentificationV2 resolution: THE REVIEW'S RV7 (package 1): the served set's "
+          "bound reads the row's own Type",
           "[identificationv2][Serial]")
 {
   using namespace review1;
@@ -1098,6 +1118,101 @@ TEST_CASE(
   CHECK(row.resolution_information ==
         "moves a doubling: 0.5 % over E_cons and 0.222 % over E_raw");
   CHECK(std::abs(row.per_doubling - 0.5) < 1e-9);
+}
+
+TEST_CASE(
+    "IdentificationV2 resolution: THE SERVED SET'S BOUND BY ITS PIECES (ruling CN-R42 "
+    "(iii)): a re-cut between two long runs is bounded by its piece's own record, "
+    "not the whole key; a whole owner record entering; records of opposite sign",
+    "[identificationv2][Serial]")
+{
+  using namespace review1;
+  // Between two long runs (0.1 J served and thin each), the middle run [4.9, 5.1] (1e-6 J
+  // served and thin) leaves at the level.
+  const auto A =
+      SetOf({{1, 0.0, 4.9, 0.1, 0.1}, {1, 4.9, 5.1, 1e-6, 1e-6}, {1, 5.1, 10.0, 0.1, 0.1}},
+            {}, 1.0);
+  const auto B = SetOf({{1, 0.0, 4.9, 0.1, 0.1}, {1, 5.1, 10.0, 0.1, 0.1}}, {}, 1.0);
+  const auto recut = CompareServedSets(*A, *B);
+  CHECK_FALSE(recut.same);
+  CHECK(std::abs(recut.left_um - 0.2) < 1e-12);
+  CHECK(recut.entered_um == 0.0);
+  // The piece (4.9, 5.1) that left overlaps the middle run alone (the long runs end at its
+  // ends): 2e-6 J, not the key whole (0.8 J at both levels).
+  CHECK(std::abs(recut.bound[0] - 2e-6) < 1e-18);
+  const auto lv = [](int it, double n, double p, std::shared_ptr<const ServedSetRecord> s)
+  {
+    ResolutionLevel l = L(it, n, p, p, 4.0 / it);
+    l.served_set = s, l.served_digest = s->digest, l.type = 0;
+    return l;
+  };
+  // The value the same over a doubling, E_cons 1 J: the term 2e-4 %: SETTLED, named.
+  const auto r =
+      ReadResolution(lv(2, 2000, 1.0, B), {lv(1, 1000, 1.0, A)}, "Electrostatic", false);
+  CHECK(r.settled);
+  CHECK(std::abs(r.served_term - 2e-4) < 1e-15);
+  CHECK(r.information.rfind("SERVED-SET-HELD: ", 0) == 0);
+  // A whole owner record entering (served 3e-3, thin -1e-3): |served| + |thin| = 4e-3 J.
+  const auto none = SetOf({}, {}, 1.0);
+  const auto entering = CompareServedSets(
+      *none, *SetOf({}, {{9, ServedBy::kStoredModel, "", 3e-3, -1e-3}}, 1.0));
+  CHECK(entering.owners_changed);
+  CHECK(std::abs(entering.bound[0] - 4e-3) < 1e-17);
+  // Records of opposite sign leave: (+1e-3, -1e-3) and (-5e-4, +5e-4): the max form (1e-3
+  // + 5e-4) would not bound their served - thin (2e-3 + 1e-3); the sum form does.
+  const auto leaving =
+      CompareServedSets(*SetOf({},
+                               {{9, ServedBy::kStoredModel, "", 1e-3, -1e-3},
+                                {10, ServedBy::kStoredModel, "", -5e-4, 5e-4}},
+                               1.0),
+                        *none);
+  CHECK(std::abs(leaving.bound[0] - 3e-3) < 1e-17);
+}
+
+TEST_CASE("IdentificationV2 resolution: THE MOVE PLUS THE TERM (ruling CN-R42 (iii)): a "
+          "move of 0.9 % and a term of 0.2 % a doubling do not settle; a move of T alone "
+          "reads MOVING with the set held; a zero value with a bound: an infinite term",
+          "[identificationv2][Serial]")
+{
+  using namespace review1;
+  const auto lv = [](int it, double n, double p, std::shared_ptr<const ServedSetRecord> s)
+  {
+    ResolutionLevel l = L(it, n, p, p, 4.0 / it);
+    l.served_set = s, l.served_digest = s->digest, l.type = 1;  // MS
+    return l;
+  };
+  // The anchor's run [9, 10] leaves (2.018e-3 J); E_cons 1 J at both levels.
+  const auto A = SetOf({{1, 0.0, 9.0, 0.1, 0.1}, {1, 9.0, 10.0, 1.009e-3, 1.009e-3}}, {},
+                       1.0),
+             B = SetOf({{1, 0.0, 9.0, 0.1, 0.1}}, {}, 1.0);
+  // 1.0 -> 1.009 over a doubling: the move 0.9 %; the term 100 x 2.018e-3 / 1.009 = 0.2 %.
+  auto r =
+      ReadResolution(lv(2, 2000, 1.009, B), {lv(1, 1000, 1.0, A)}, "Electrostatic", false);
+  CHECK(std::abs(r.per_doubling[0] - 0.9) < 1e-9);
+  CHECK(std::abs(r.served_term - 0.2) < 1e-12);
+  CHECK_FALSE(r.settled);
+  CHECK(r.convergence == "MOVING: OWNERS-CHANGED");
+  CHECK(r.resolution == "MARGINAL");
+  CHECK(r.information.rfind("OWNERS-CHANGED: ", 0) == 0);
+  CHECK(r.information.find("the move 0.9 % plus the served set's term 0.2 % a doubling "
+                           "against T 1 %") != std::string::npos);
+  // The same move with the same set: SETTLED.
+  CHECK(ReadResolution(lv(2, 2000, 1.009, A), {lv(1, 1000, 1.0, A)}, "Electrostatic", false)
+            .settled);
+  // A move of 2 % with the term 0.198 %: plain MOVING (the move kept it), the set held.
+  r = ReadResolution(lv(2, 2000, 1.02, B), {lv(1, 1000, 1.0, A)}, "Electrostatic", false);
+  CHECK(r.convergence == "MOVING");
+  CHECK(r.information.rfind("SERVED-SET-HELD: ", 0) == 0);
+  // A zero value at the level with a non-zero bound: no division, the term infinite.
+  r = ReadResolution(lv(2, 2000, 0.0, B), {lv(1, 1000, 1.0, A)}, "Electrostatic", false);
+  CHECK(std::isinf(r.served_term));
+  CHECK(r.convergence == "MOVING: OWNERS-CHANGED");
+  // A zero value with a zero bound (the changed records weigh nothing): the term 0.
+  const auto A0 = SetOf({{1, 0.0, 10.0, 0.0, 0.0}}, {}, 1.0),
+             B0 = SetOf({{1, 0.0, 9.0, 0.0, 0.0}}, {}, 1.0);
+  r = ReadResolution(lv(2, 2000, 0.0, B0), {lv(1, 1000, 1.0, A0)}, "Electrostatic", false);
+  CHECK(r.served_term == 0.0);
+  CHECK(r.convergence == "MOVING");  // the move: 100 % a doubling
 }
 
 }  // namespace palace
