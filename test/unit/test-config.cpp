@@ -5031,7 +5031,8 @@ TEST_CASE("Linear STRUMPACKCholesky refusals at load",
     changed["Solver"]["Linear"]["Type"] = type;
     Refused(changed, "requires the linear solver \"Type\" STRUMPACK");
   }
-  for (const auto *problem : {"Magnetostatic", "Transient"})
+  for (const auto *problem :
+       {"Eigenmode", "Driven", "Magnetostatic", "Transient", "BoundaryMode"})
   {
     INFO("Problem " << problem);
     auto changed = config;
