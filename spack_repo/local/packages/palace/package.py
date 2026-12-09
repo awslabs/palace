@@ -219,8 +219,8 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
     # https://github.com/pghysels/STRUMPACK/pull/177 and
     # https://github.com/pghysels/STRUMPACK/pull/178 for the selective inversion, which keep
     # the triangular factors of the fronts stored compressed, decide the inversion of the
-    # two triangular factors of a front separately, and do not invert a factor that a lower
-    # bound of its condition number rejects. Kept off the `with` blocks so the Palace
+    # two triangular factors of a front separately, and do not invert a factor U that a
+    # lower bound of its condition number rejects. Kept off the `with` blocks so the Palace
     # variants are not folded into the patch condition.
     depends_on(
         "strumpack@8.1.0",

@@ -373,11 +373,11 @@ download_patch(STRUMPACK_PATCH_FILES "${CMAKE_BINARY_DIR}/extern/STRUMPACK-patch
 # With selective inversion, keep the triangular factors of a distributed front which is
 # stored compressed, with ZFP (https://github.com/pghysels/STRUMPACK/pull/176), decide the
 # inversion of the two triangular factors of a front separately, each by its own condition
-# number, instead of inverting a front only if both are below the limit
+# number, instead of inverting a front only if both are at most the limit
 # (https://github.com/pghysels/STRUMPACK/pull/177, which needs PR 176), and do not invert
-# a factor U whose condition number has a lower bound above the limit, where it was
-# inverted to be rejected (https://github.com/pghysels/STRUMPACK/pull/178, which needs
-# PR 177), without their changes to the test of PR 173
+# a factor U whose condition number has a lower bound above the limit, which was inverted
+# and then rejected (https://github.com/pghysels/STRUMPACK/pull/178, which needs PR 177),
+# without their changes to the test of PR 173
 download_patch(STRUMPACK_PATCH_FILES "${CMAKE_BINARY_DIR}/extern/STRUMPACK-patches"
   strumpack_pr176.diff
   "https://raw.githubusercontent.com/awslabs/palace/cd74a14c07a0d30b15b6d1006fe60f557d4e9da6/extern/patch/STRUMPACK/strumpack_pr176.diff"
