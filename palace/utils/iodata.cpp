@@ -24,6 +24,7 @@
 #include <nlohmann/json.hpp>
 #include "fem/bilinearform.hpp"
 #include "fem/integrator.hpp"
+#include "linalg/strumpack.hpp"
 #include "models/portexcitations.hpp"
 #include "utils/communication.hpp"
 #include "utils/enum_string.hpp"
@@ -1273,6 +1274,29 @@ void IoData::CheckConfiguration()
     MFEM_VERIFY(!solver.electrostatic.response_correction,
                 "Electrostatic \"BlockSolveSize\" is not supported with a "
                 "\"ResponseCorrection\"!");
+  }
+  // Cholesky factorization of the dense fronts of STRUMPACK (linalg/strumpack.hpp).
+  if (solver.linear.strumpack_cholesky)
+  {
+    const auto &linear = solver.linear;
+    MFEM_VERIFY(
+        linear.type == LinearSolver::STRUMPACK,
+        "Linear \"STRUMPACKCholesky\" requires the linear solver \"Type\" STRUMPACK!");
+    MFEM_VERIFY(
+        problem.type == ProblemType::ELECTROSTATIC,
+        "Linear \"STRUMPACKCholesky\" is only supported for electrostatic problems!");
+    MFEM_VERIFY(linear.strumpack_compression_type == SparseCompression::NONE,
+                "Linear \"STRUMPACKCholesky\" is not supported with a "
+                "\"STRUMPACKCompressionType\" (it factors the dense fronts)!");
+    MFEM_VERIFY((boundaries.periodic.wave_vector == std::array<double, 3>{0.0, 0.0, 0.0}),
+                "Linear \"STRUMPACKCholesky\" requires a symmetric positive definite "
+                "preconditioner matrix (no Floquet wave vector)!");
+#if defined(MFEM_USE_STRUMPACK)
+    MFEM_VERIFY(StrumpackHasCholeskyFronts(),
+                "Linear \"STRUMPACKCholesky\" is not supported by this build's STRUMPACK "
+                "(it needs the Cholesky fronts of Palace's STRUMPACK patch and a CPU "
+                "build)!");
+#endif
   }
   // Magnetostatic superconducting domains, with a London depth.
   const bool london_domains =

@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "urn:palace:schema:8-5-0",
+  "$id": "urn:palace:schema:8-6-0",
   "title": "Configuration File Schema",
   "description": "Palace configuration file schema for 3D electromagnetic simulations.",
   "type": "object",
@@ -4896,6 +4896,12 @@
           "description": "Number of butterfly levels for STRUMPACK HODLR compression.",
           "minimum": 0,
           "default": 1,
+          "x-palace-advanced": true
+        },
+        "STRUMPACKCholesky": {
+          "type": "boolean",
+          "description": "Factor the dense fronts of STRUMPACK by Cholesky instead of LU, for the symmetric positive definite matrix of an electrostatic problem: about half the operations of the factorization and less factor memory. A front that is not positive definite is factored by LU, and the log says so. Requires `Type` STRUMPACK, an electrostatic problem, no `STRUMPACKCompressionType` and a STRUMPACK built for the CPU with Palace's patch.",
+          "default": false,
           "x-palace-advanced": true
         },
         "SuperLU3DCommunicator": {

@@ -19,6 +19,20 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### Interface Changes
 
+  - THE CHOLESKY FRONTS OF STRUMPACK (rulings CF-R1, CF-R2): a new key
+    `"Solver"`/`"Linear"`/`"STRUMPACKCholesky"` (false by default: without it STRUMPACK is
+    given no new option and every output is unchanged). When true, STRUMPACK factors the
+    dense fronts of the electrostatic matrix by Cholesky (`F11 = L L^H`, one triangular
+    solve and a symmetric update: about half the operations of LU) and stores L once (no
+    `F12`, no pivots); its matrix equilibration, which would make the matrix unsymmetric, is
+    skipped. A front whose pivot block is not positive definite is factored by LU (the
+    answer stays right) and the log says how many. STRUMPACK may be built with or without
+    OpenMP (the patch gives its OpenMP triangular solve the transposed cases that the
+    Cholesky fronts use). A new STRUMPACK patch of the superbuild
+    and the Spack package (`strumpack_cholesky_fronts.diff`). Refused at load unless
+    `"Type"` is STRUMPACK, the problem is electrostatic, no `"STRUMPACKCompressionType"`
+    is set and STRUMPACK is a CPU build with the patch. SchemaVer 8-6-0
+
   - THE BLOCK SOLVE OF THE ELECTROSTATIC SOURCES (ruling AC-R1, AC-R2): a new key
     `"Solver"`/`"Electrostatic"`/`"BlockSolveSize"` (absent or 0 by default: without it no
     new code runs and every output is unchanged). With n > 0, the first source is solved as
@@ -2744,6 +2758,8 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
   - Fixed the LIBXSMM build on macOS with `SDKROOT` set, with
     [libxsmm/libxsmm#1116](https://github.com/libxsmm/libxsmm/pull/1116).
     [PR 1249](https://github.com/awslabs/palace/pull/1249).
+  - The superbuild applies STRUMPACK's patches again, and rebuilds it, when the content
+    of a patch file changes; before, only a change of the list of patches did.
 
 ## [0.20.0] - 2026-11-23
 

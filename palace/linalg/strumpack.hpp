@@ -93,6 +93,26 @@ inline void EnableStrumpackSelectiveInversion(strumpack::SPOptions<ScalarType> &
   }
 }
 
+// Whether this build's STRUMPACK factors the dense fronts of a symmetric positive definite
+// matrix by Cholesky on the CPU (SPOptions::enable_symmetric and
+// enable_positive_definite): the fronts store the factor L once and solve with L and L^H,
+// and a front whose pivot block is not positive definite is factored by LU. This is a
+// patch in the STRUMPACK builds of Palace (superbuild and Spack package) which adds
+// SparseSolverBase::Cholesky_fronts; a GPU or SLATE build of STRUMPACK keeps its LU fronts
+// on the CPU.
+template <typename SolverType = strumpack::SparseSolverBase<double, int>>
+constexpr bool StrumpackHasCholeskyFronts()
+{
+#if defined(STRUMPACK_USE_CUDA) || defined(STRUMPACK_USE_HIP) || \
+    defined(STRUMPACK_USE_SYCL) || defined(STRUMPACK_USE_SLATE_SCALAPACK)
+  return false;
+#else
+  return requires(const SolverType &solver, std::size_t &n) {
+    solver.Cholesky_fronts(n, n);
+  };
+#endif
+}
+
 //
 // A wrapper for the STRUMPACK direct solver package.
 //
@@ -102,11 +122,19 @@ class StrumpackSolverBase : public StrumpackSolverType
 private:
   MPI_Comm comm;
 
+  // Cholesky factorization of the dense fronts (see StrumpackHasCholeskyFronts), and
+  // whether the fronts of a new factorization are yet to be counted after the next solve.
+  bool cholesky;
+  mutable bool count_cholesky_fronts = false;
+
+  void CountCholeskyFronts() const;
+
 public:
   StrumpackSolverBase(MPI_Comm comm, SymbolicFactorization reorder,
                       SparseCompression compression, double lr_tol, int butterfly_l,
                       int lossy_prec, bool reorder_reuse, int print,
-                      bool factor_size_mapping = true, bool selective_inversion = false);
+                      bool factor_size_mapping = true, bool selective_inversion = false,
+                      bool cholesky = false);
 
   StrumpackSolverBase(const IoData &iodata, MPI_Comm comm, int print)
     : StrumpackSolverBase(comm, iodata.solver.linear.sym_factorization,
@@ -119,6 +147,16 @@ public:
   }
 
   void SetOperator(const Operator &op) override;
+
+  void Mult(const Vector &x, Vector &y) const override;
+
+  void ArrayMult(const mfem::Array<const Vector *> &X,
+                 mfem::Array<Vector *> &Y) const override;
+
+  // The fronts of the last factorization made to factor by Cholesky (n) and those of them
+  // factored by LU, as they were not positive definite (n_lu); both 0 without the Cholesky
+  // fronts. Collective.
+  void GetCholeskyFronts(std::size_t &n, std::size_t &n_lu) const;
 
   void SetReorderReuse(bool reorder_reuse);
 };
