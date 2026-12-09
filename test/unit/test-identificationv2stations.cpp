@@ -970,7 +970,7 @@ TEST_CASE("IdentificationV2 stations: a section integrand's extra segments are w
   const auto reference = RunStations(whole, stretches, held, Quadratic, 2);
   SectionIntegrand extra;
   std::size_t told = 0, tiled = 0;
-  extra.feet = [](std::size_t, std::size_t, const StoredBuild &)
+  extra.feet = [](std::size_t, std::size_t, const StoredBuild &, std::uint8_t)
   { return std::vector<std::array<double, 6>>{{0.0, 0.0, 1.0, 0.0, 0.0, 1.0}}; };
   extra.foot = [&](std::size_t, std::size_t, std::size_t,
                    std::vector<std::vector<PieceValues>> &&pieces)

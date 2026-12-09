@@ -1170,9 +1170,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     Switch-off outputs unchanged.
   - IDENTIFICATION v2, THE WALK'S EXTRA SEGMENTS (lane idv2-wire; the Maxwell route's named
     edit of the station walk, ruling WM-R28, taken byte for byte): a section integrand may
-    give per station extra segments in the stored section's coordinates that the same walk
-    walks and never loads, their pieces told before the station's read; without them the
-    walk is bit-equal (the electrostatic route gives none). Switch-off outputs unchanged.
+    give per station extra segments in the stored section's coordinates (it is given the
+    stretch's places the lookup did not read, ruling WM-R37) that the same walk walks and
+    never loads, their pieces told before the station's read; without them the walk is
+    bit-equal (the electrostatic route gives none). Switch-off outputs unchanged.
   - IDENTIFICATION v2, THE IMAGE DECIDES IN THE LOCATORS AND THE EXTENDED REFERENCES (lane
     idv2-wire, ruling WR-R81; E-21's rule and bar): on a cell that is not a linear simplex,
     the new route's locators (the walk, the stations' and the walls' vertex location) find
