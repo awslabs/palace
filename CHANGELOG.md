@@ -2756,6 +2756,8 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
   - Fixed the LIBXSMM build on macOS with `SDKROOT` set, with
     [libxsmm/libxsmm#1116](https://github.com/libxsmm/libxsmm/pull/1116).
     [PR 1249](https://github.com/awslabs/palace/pull/1249).
+  - The superbuild applies STRUMPACK's patches again, and rebuilds it, when the content
+    of a patch file changes; before, only a change of the list of patches did.
 
 ## [0.20.0] - 2026-11-23
 

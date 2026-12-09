@@ -398,6 +398,9 @@ ExternalProject_Add(strumpack
   CONFIGURE_COMMAND ${CMAKE_COMMAND} <SOURCE_DIR> "${STRUMPACK_OPTIONS}"
   TEST_COMMAND      ""
 )
+# The patch step reruns when its command line, the list of patches, changes; rerun it also
+# when the content of a patch file changes
+ExternalProject_Add_StepDependencies(strumpack patch ${STRUMPACK_PATCH_FILES})
 
 # Save variables to cache
 set(_STRUMPACK_EXTRA_LIBRARIES)
