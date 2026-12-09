@@ -940,11 +940,9 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
         args = [
             self.define_from_variant("CMAKE_CXX_STANDARD", "cxxstd"),
             self.define_from_variant("BUILD_SHARED_LIBS", "shared"),
-            self.define_from_variant("PALACE_WITH_64BIT_INT", "int64"),
             self.define_from_variant("PALACE_WITH_ARPACK", "arpack"),
             self.define_from_variant("PALACE_WITH_CUDA", "cuda"),
             self.define_from_variant("PALACE_WITH_HIP", "rocm"),
-            self.define_from_variant("PALACE_WITH_LIBXSMM", "libxsmm"),
             self.define_from_variant("PALACE_WITH_PARMETIS", "parmetis"),
             self.define_from_variant("PALACE_WITH_OPENMP", "openmp"),
             self.define_from_variant("PALACE_WITH_SLEPC", "slepc"),
@@ -1015,9 +1013,15 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
                 args.append(self.define("PARMETIS_DIR", self.spec["parmetis"].prefix))
             args.append(self.define("HYPRE_DIR", self.spec["hypre"].prefix))
         elif self.spec.satisfies("@:0.15"):
-            args.append(self.define("PALACE_MFEM_USE_EXCEPTIONS", self.run_tests))
-            # Pass libraries down to the ExternalMFEM cmake file. Needed only
-            # before 0.16 because we compile MFEM with Spack afterwards.
+            # The superbuild builds MFEM and its dependencies before 0.16
+            args.extend(
+                [
+                    self.define_from_variant("PALACE_WITH_64BIT_INT", "int64"),
+                    self.define_from_variant("PALACE_WITH_LIBXSMM", "libxsmm"),
+                    self.define("PALACE_MFEM_USE_EXCEPTIONS", self.run_tests),
+                ]
+            )
+            # Pass libraries down to the ExternalMFEM cmake file
             hypre_packages = ["LAPACK", "BLAS"]
             if self.spec.satisfies("^hypre+umpire"):
                 hypre_packages.append("Umpire")
