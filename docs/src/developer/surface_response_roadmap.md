@@ -194,7 +194,10 @@ record in `palace.json` only) and the walls' elements refined (m90_wall,
 `identificationv2wallscensus.hpp`, at most 0.95 times the anchor's); else MARGINAL with its
 reason; one fixed mesh reads MARGINAL with "resolution not evaluated: one mesh; run adaptive
 rounds". A boxed target row is read by the same test on its own values and its own history,
-against the whole run's served set (the stricter reading); its m90_wall is its Type's over
+against the whole run's served set (the stricter reading: a stated limit, ruling CN-R43: its
+served-set term is the whole run's bound over the box's own value, so a re-cut far from a
+small box can keep it MARGINAL; the box's own share of the changed records is a later item);
+its m90_wall is its Type's over
 the whole device, not the box's own (its information cell says so). Both read CHECK in the
 summary word; the constants and their bases are in
 `palace.json` (`SurfaceResponse.V2Serving.Resolution`), INTERIM until re-measured on the

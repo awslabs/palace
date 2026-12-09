@@ -798,7 +798,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     added to the row's move against the same bar (no constant of its own): the term alone or
     the sum not below it reads `OWNERS-CHANGED`, else the row may settle and reads
     `SERVED-SET-HELD`, both terms printed; an `OWNERS-CHANGED` row names the section length
-    that entered and left and keeps its move;
+    that entered and left and keeps its move; a boxed row's term is the whole run's bound
+    over the box's own value (ruling CN-R43: a stated limit; it can only hold a box
+    `MARGINAL`): a re-cut far from a box can keep a small box from settling (one 4.6 um re-cut
+    elsewhere read 426 % a doubling on a box that holds little of a source's energy);
     a repeated owner key in a record is a logic error; a level or an anchor without unknowns
     reads `NO-VALUE`; both columns' moves are printed when they differ;
     the route's digest is `palace.json`'s record only, no condition. `palace.json` gains
