@@ -29,6 +29,13 @@ namespace analytic
 // tangentially on ∂Ω because φ = 0 there, and has zero curl, so ∇×E and ∇×(μ⁻¹∇×E) are
 // unchanged. It also gives E a gradient component, which the mass term sees but the
 // curl-curl term (and so the magnetostatic test) does not.
+//
+// The curl-curl callbacks below read kAnisotropicMuR directly, while the harness builds
+// the material from MmsCase::mu_r. The two agree for every case defined here, but a copy
+// of a case with a different mu_r would pair a new material with the old source: change
+// μ only together with the callbacks. (A copy with a different ω, as in the impedance
+// checks, is consistent: the curl-curl term does not depend on ω, and the harness forms
+// the mass term from MmsCase::omega and epsilon_r.)
 
 namespace
 {
@@ -254,6 +261,13 @@ TEST_CASE("Driven MMS analytic with an impedance face is exact for a polynomial 
   // The Neumann-face fields: their tangential trace on x = 1 is nonzero, so the impedance
   // term γ n×(n×E) acts on the manufactured field itself.
   CheckImpedanceExactness(analytic::NeumannPolynomialCase());
+}
+
+TEST_CASE("Driven MMS analytic with an impedance face is exact on hexahedra at a second "
+          "frequency",
+          "[driven][mms][analytic][Serial][Parallel]")
+{
+  CheckImpedanceHexExactness(analytic::NeumannPolynomialCase());
 }
 
 TEST_CASE("Driven MMS analytic with an impedance face converges at the optimal rate",

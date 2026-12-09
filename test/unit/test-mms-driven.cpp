@@ -547,8 +547,11 @@ constexpr double kRateTol = 0.3;
 constexpr double kBackendAgreementTol = 1.0e-10;
 
 // Polynomial exactness for any of the problems; the dataset name keeps their rows apart.
+// With tetrahedra = false only the cheap hexahedral case runs, and an empty dataset skips
+// the report, so that a default-suite subset of a [Long] check does not add duplicate
+// rows to the documentation data.
 void CheckExactness(const MmsCase &polynomial, Problem problem, const std::string &dataset,
-                    const SurfaceImpedance &impedance = {})
+                    const SurfaceImpedance &impedance = {}, bool tetrahedra = true)
 {
   // All four operators are nonsingular, so when E_mms lies in the Nédélec space,
   // E_h = E_mms up to the iterative solver tolerance (Galerkin orthogonality with a unique
@@ -570,11 +573,18 @@ void CheckExactness(const MmsCase &polynomial, Problem problem, const std::strin
       Element{"tetrahedron", mfem::Element::TETRAHEDRON, /*order=*/5, /*n=*/2}};
   for (const auto &[name, type, order, n] : elements)
   {
+    if (!tetrahedra && type == mfem::Element::TETRAHEDRON)
+    {
+      continue;
+    }
     DYNAMIC_SECTION(name)
     {
       const auto error = SolveCartesianMmsError(polynomial, problem, n, order,
                                                 /*linear_tol=*/1.0e-13, type, impedance);
-      ReportMmsData(dataset, "polynomial", name, order, "N", n, 1.0 / n, error);
+      if (!dataset.empty())
+      {
+        ReportMmsData(dataset, "polynomial", name, order, "N", n, 1.0 / n, error);
+      }
       CAPTURE(error.electric, error.curl);
       CHECK(error.electric < 1.0e-10);
       CHECK(error.curl < 1.0e-10);
@@ -729,6 +739,20 @@ void CheckImpedanceExactness(const MmsCase &polynomial)
                    "impedance-rlc-omega0.8-affine-polynomial",
                    SurfaceImpedance{kRs, kLs, kCs});
   }
+}
+
+void CheckImpedanceHexExactness(const MmsCase &polynomial)
+{
+  // The single impedance solve of the default unit tests, so that every build exercises
+  // the impedance face and the damping matrix (CheckImpedanceExactness is [Long]: its five
+  // order-5 tetrahedral solves dominate its cost). The combined face at ω = 0.8 is the
+  // most discriminating single case: it involves all three branches and C, and unlike
+  // ω = 1 it catches a branch assembled into the wrong matrix with a compensating sign
+  // (see CheckImpedanceExactness).
+  MmsCase shifted = polynomial;
+  shifted.omega = 0.8;
+  CheckExactness(shifted, Problem::CURL_CURL_MASS_IMPEDANCE, /*dataset=*/"",
+                 SurfaceImpedance{kRs, kLs, kCs}, /*tetrahedra=*/false);
 }
 
 void CheckImpedanceConvergence(const MmsCase &smooth)

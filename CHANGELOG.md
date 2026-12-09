@@ -70,7 +70,8 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     on hexahedra and tetrahedra with anisotropic permeability and permittivity, and
     polynomial exactness. Manufactured sources are derived analytically or, optionally,
     with Enzyme-AD. The analytic MMS convergence studies, including the electrostatic
-    ones, are now tagged `[Long]` and run in the long-tests workflow; the exactness checks
+    ones, and the full impedance exactness check are now tagged `[Long]` and run in the
+    long-tests workflow; the other exactness checks, and a hexahedral impedance check,
     stay in the default unit tests.
     [PR XXXX](https://github.com/awslabs/palace/pull/XXXX).
 

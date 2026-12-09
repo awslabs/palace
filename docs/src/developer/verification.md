@@ -52,12 +52,14 @@ and restrict the refresh to some of the problems with, for example,
 test and documentation builds, so this explicit command is required only when updating the
 committed verification snapshot.
 
-The analytic convergence studies are tagged `[Long]` (see [Testing](testing.md)), so CI
-runs them in the long-tests workflow, on `PALACE_TEST_NUMPROC` processes (the physical core
-count of the runner), rather than in the default unit-test sweep. The polynomial exactness
-checks, the electrostatic Neumann check, and the Enzyme-backed MMS tests (in
-Enzyme-enabled builds) stay in the default sweep. Run the analytic tests of one problem
-directly with
+The analytic convergence studies and the branch-by-branch impedance exactness check (whose
+order-5 tetrahedral solves dominate its cost) are tagged `[Long]` (see
+[Testing](testing.md)), so CI runs them in the long-tests workflow, on
+`PALACE_TEST_NUMPROC` processes (the physical core count of the runner), rather than in the
+default unit-test sweep. The other polynomial exactness checks, the electrostatic Neumann
+check, a hexahedral check of the combined impedance face at ``\omega=0.8``, and the
+Enzyme-backed MMS tests (in Enzyme-enabled builds) stay in the default sweep. Run the
+analytic tests of one problem directly with
 
 ```bash
 palace-unit-tests "[electrostatic][mms][analytic]" --skip-benchmarks
@@ -391,7 +393,12 @@ and mass projection) and
 problems), each of which lies in the order-2 hexahedral and the order-5 tetrahedral
 Nédélec space. The impedance problem is checked branch by branch (``R_s`` alone, with
 ``L_s``, with ``C_s``, and all three, plus all three at ``\omega=0.8``), so a wrong
-coefficient in one branch fails only that branch's check. Every check reproduces the field
+coefficient in one branch fails only that branch's check. The second frequency matters:
+*Palace* weights ``\boldsymbol{K}``, ``\boldsymbol{C}``, and ``\boldsymbol{M}`` by ``1``,
+``i\omega``, and ``-\omega^2``, which coincide in magnitude at ``\omega=1``, so only
+``\omega\neq1`` detects a branch assembled into the wrong matrix with a compensating sign.
+The combined face at ``\omega=0.8`` on hexahedra is also the cheap impedance check of the
+default unit tests. Every check reproduces the field
 to ``e_E<3\times10^{-14}`` and the curl to ``e_{\nabla\times E}<6\times10^{-13}``.
 
 ### Automated acceptance criteria

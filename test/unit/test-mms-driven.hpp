@@ -91,6 +91,10 @@ void CheckNeumannConvergence(const MmsCase &smooth);
 void CheckImpedanceExactness(const MmsCase &polynomial);
 void CheckImpedanceConvergence(const MmsCase &smooth);
 
+// The combined RLC face at ω = 0.8 on hexahedra only: a cheap subset of
+// CheckImpedanceExactness for the default unit tests. Reports no data.
+void CheckImpedanceHexExactness(const MmsCase &polynomial);
+
 // PEC problem (curl-curl + mass, every face PEC).
 void CheckPolynomialExactness(const MmsCase &polynomial);
 void CheckOptimalConvergence(const MmsCase &smooth);
