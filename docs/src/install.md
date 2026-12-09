@@ -266,6 +266,45 @@ set using the `OPENBLAS_DIR` or `OPENBLASROOT` environment variables, or added t
 It is recommended in most cases to use serial BLAS and LAPACK builds (not multithreaded),
 as the standard parallelization approach in *Palace* is to use pure MPI parallelism.
 
+### Build with existing dependencies
+
+To build *Palace* with dependencies that are already installed, as the Spack package does,
+configure the `palace/` directory of the repository instead of the top-level directory:
+
+```bash
+mkdir <BUILD_DIR> && cd <BUILD_DIR>
+cmake -DCMAKE_PREFIX_PATH="<PREFIXES>" -DCMAKE_INSTALL_PREFIX=<INSTALL_DIR> \
+      -DCMAKE_INSTALL_RPATH_USE_LINK_PATH=ON [OPTIONS] <SOURCE_DIR>/palace
+make -j install
+```
+
+Unlike the top-level build, this build installs to the CMake default prefix and sets no
+RPATH unless told otherwise. It finds:
+
+  - MFEM built with CMake, through its CMake package (`CMAKE_PREFIX_PATH` or `MFEM_DIR`).
+    *Palace* links HYPRE, METIS, the sparse direct solvers, SUNDIALS, GSLIB, and Umpire
+    through MFEM, and uses OpenMP, CUDA, or HIP when MFEM does. With MUMPS, the complex
+    double precision library `zmumps` must be in the same directory as the MUMPS libraries
+    of MFEM.
+  - libCEED, and PETSc and SLEPc when `PALACE_WITH_SLEPC=ON`, with `pkg-config`
+    (`PKG_CONFIG_PATH`, or `LIBCEED_DIR`, `PETSC_DIR`, and `SLEPC_DIR`).
+  - ARPACK-NG when `PALACE_WITH_ARPACK=ON`, and the ParMETIS header when
+    `PALACE_WITH_PARMETIS=ON`.
+  - MPI, BLAS, and LAPACK, with the CMake modules `FindMPI` and `FindLAPACK` (`BLA_VENDOR`
+    selects the library; the environment variables of [Math libraries](#Math-libraries)
+    are not read).
+  - nlohmann/json, pboettch/json-schema-validator, fmt, scnlib, and Eigen, through their
+    CMake packages.
+  - Catch2 3 for the unit tests. With `PALACE_FETCH_CATCH2=ON`, the build downloads Catch2
+    instead.
+
+The `PALACE_WITH_*` options other than `PALACE_WITH_SLEPC`, `PALACE_WITH_ARPACK`,
+`PALACE_WITH_PARMETIS`, and `PALACE_WITH_ENZYME` do not apply. `make palace-tests` builds
+and installs the unit tests. They need MFEM built with `MFEM_USE_EXCEPTIONS=ON`, read the
+*Palace* test data from the install prefix, and read meshes from the `data/` folder that
+MFEM installs when its `copy_data` target is built (set `PALACE_MFEM_DATA_DIR` if it is not
+next to the library directory of MFEM).
+
 ## Dependencies
 
 *Palace* leverages the [MFEM finite element discretization library](http://mfem.org). It
@@ -289,8 +328,7 @@ source code for these dependencies is downloaded during the build process:
     [ButterflyPACK](https://github.com/liuyangzhuan/ButterflyPACK) and
     [zfp](https://github.com/LLNL/zfp) support
   - [MUMPS](http://mumps.enseeiht.fr/) (optional, when `PALACE_WITH_MUMPS=ON`), with real
-    and complex double precision (an external MUMPS installation must also provide the
-    complex double precision library `zmumps`)
+    and complex double precision
   - [SLEPc](https://slepc.upv.es/) (optional, when `PALACE_WITH_SLEPC=ON`), including
     [PETSc](https://petsc.org/release/)
   - [ARPACK-NG](https://github.com/opencollab/arpack-ng) (optional, when

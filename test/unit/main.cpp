@@ -21,7 +21,7 @@
 // MFEM calls MPI_Abort instead, which ends the whole test run at the first such check.
 #if !defined(MFEM_USE_EXCEPTIONS)
 #error "Palace unit tests require MFEM built with MFEM_USE_EXCEPTIONS"
-#error "Configure with -DPALACE_MFEM_USE_EXCEPTIONS=ON, or use mfem+exceptions in Spack"
+#error "Use -DPALACE_MFEM_USE_EXCEPTIONS=ON in the superbuild, or mfem+exceptions in Spack"
 #endif
 
 using namespace palace;
