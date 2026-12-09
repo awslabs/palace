@@ -83,6 +83,9 @@ public:
   // overwrite: the next factorization writes the Schur complement in it again.
   std::vector<T> &SchurBlocks() { return schur; }
 
+  // The floating-point operations of the last factorization (MUMPS's RINFOG(3)).
+  double Flops() const { return id.rinfog[2]; }
+
   void SolveInternal(const std::vector<const VecType *> &X,
                      const std::vector<VecType *> &Y) override;
 

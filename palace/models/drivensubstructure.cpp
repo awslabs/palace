@@ -30,6 +30,7 @@
 #include "models/spaceoperator.hpp"
 #include "utils/communication.hpp"
 #include "utils/iodata.hpp"
+#include "utils/memoryreporting.hpp"
 
 namespace palace
 {
@@ -751,9 +752,20 @@ void DrivenSubstructure::Factor(Side &side, double omega, int ny,
     std::vector<int> perm;
     if (type == LinearSolver::MUMPS && (nested_dissection || hierarchical))
     {
+      // Its time and the growth of the peak memory of the processes, with the orderings of
+      // the leaves of several processes on their first processes.
+      const long peak0 = memory_reporting::GetPeakMemory();
+      MPI_Barrier(comm);
+      const double t0 = MPI_Wtime();
       auto nd = NestedDissection(comm, n_loc, sys.irn, sys.jcn, sys.rows,
                                  *space_op.GetNDSpace().Get().Dof_TrueDof_Matrix(),
                                  schur_vars, leaf_rows);
+      MPI_Barrier(comm);
+      const double seconds = MPI_Wtime() - t0;
+      double grow[2];
+      grow[0] = grow[1] = static_cast<double>(memory_reporting::GetPeakMemory() - peak0);
+      Mpi::GlobalMax(1, &grow[0], comm);
+      Mpi::GlobalSum(1, &grow[1], comm);
       long long leaves = 0, separators = 0, largest = 0;
       for (std::size_t k = 0; k < nd.size.size(); k++)
       {
@@ -763,11 +775,12 @@ void DrivenSubstructure::Factor(Side &side, double omega, int ny,
         largest = leaf ? largest : std::max(largest, nd.size[k]);
       }
       Mpi::Print(comm,
-                 " Nested dissection of the environment over {:d} processes: {:d} "
-                 "unknowns in the leaves, {:d} in the separators (largest {:d}, at the "
-                 "root {:d})\n",
-                 Mpi::Size(comm), leaves, separators, largest,
-                 nd.size.empty() ? 0 : nd.size[0]);
+                 " Nested dissection of the environment over {:d} processes in {:.1f} s "
+                 "(peak memory per rank +{} max, +{} avg): {:d} unknowns in the leaves, "
+                 "{:d} in the separators (largest {:d}, at the root {:d})\n",
+                 Mpi::Size(comm), seconds, memory_reporting::FormatBytes(grow[0]),
+                 memory_reporting::FormatBytes(grow[1] / Mpi::Size(comm)), leaves,
+                 separators, largest, nd.size.empty() ? 0 : nd.size[0]);
 #if defined(MFEM_USE_MUMPS)
       if (hierarchical && side.real)
       {

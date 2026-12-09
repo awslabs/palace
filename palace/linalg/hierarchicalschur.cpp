@@ -1257,6 +1257,7 @@ void HierarchicalSchurSolverT<T>::Factor(bool first)
                 MPI_DOUBLE, MPI_SUM, comm);
   MPI_Allreduce(MPI_IN_PLACE, level_fastest.data(), static_cast<int>(level_fastest.size()),
                 MPI_DOUBLE, MPI_MIN, comm);
+  const double leaf_own = t_own;
   MPI_Allreduce(MPI_IN_PLACE, &t_own, 1, MPI_DOUBLE, MPI_MIN, comm);
   double t_fronts = 0.0, flops = 0.0;
   std::string by_level;
@@ -1273,6 +1274,31 @@ void HierarchicalSchurSolverT<T>::Factor(bool first)
              "{:.2e} flops at {:.0f} Gflop/s), exchanges {:.1f} s\n",
              t - t_start + (first ? t_leaf : 0.0), t_leaf, t_own, t_fronts, by_level, flops,
              flops / std::max(t_fronts, 1.0e-9) / 1.0e9, t_exchange);
+
+  // Each leaf: its rows, its boundary, its processes, and the flops and the time (of its
+  // slowest process) of its factorization.
+  const int nl = static_cast<int>(leaf_np.size());
+  std::vector<double> stats(5 * static_cast<std::size_t>(nl), 0.0);
+  if (leaf)
+  {
+    double *s = stats.data() + 5 * static_cast<std::size_t>(work_leaf);
+    s[0] = static_cast<double>(leaf_rows[work_leaf]);
+    s[1] = static_cast<double>(work_boundary.size());
+    s[2] = leaf_np[work_leaf];
+    s[3] = leaf->Flops();
+    s[4] = leaf_own;
+  }
+  MPI_Allreduce(MPI_IN_PLACE, stats.data(), 5 * nl, MPI_DOUBLE, MPI_MAX, comm);
+  for (int k = 0; k < nl; k++)
+  {
+    const double *s = stats.data() + 5 * static_cast<std::size_t>(k);
+    Mpi::Print(comm,
+               "  Leaf {:d}: {:d} rows, {:d} on its boundary, on {:d} process{}: {:.2e} "
+               "flops in {:.1f} s ({:.0f} Gflop/s)\n",
+               k, static_cast<long long>(s[0]), static_cast<long long>(s[1]),
+               static_cast<int>(s[2]), (s[2] > 1.0) ? "es" : "", s[3], s[4],
+               s[3] / std::max(s[4], 1.0e-9) / 1.0e9);
+  }
 }
 
 template <typename T>
