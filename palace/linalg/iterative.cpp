@@ -698,6 +698,7 @@ void GmresSolver<OperType>::Mult(const VecType &b, VecType &x) const
   r.SetSize(A->Height());
   r.UseDevice(true);
   Initialize();
+  res_history.clear();
 
   // Monitor the correction to a nonzero initial guess, if requested: x - x₀ = V y with
   // orthonormal V for left or no preconditioning (first cycle only). With a correction
@@ -727,6 +728,10 @@ void GmresSolver<OperType>::Mult(const VecType &b, VecType &x) const
     {
       CheckDot(initial_res, "GMRES residual norm is not valid: initial_res = ");
       eps = std::max(rel_tol * initial_res, abs_tol);
+      if (record_res_history)
+      {
+        res_history.push_back(true_beta);
+      }
     }
     else if (beta > 0.0 && std::abs(beta - true_beta) > 0.1 * true_beta &&
              print_opts.warnings)
@@ -779,6 +784,10 @@ void GmresSolver<OperType>::Mult(const VecType &b, VecType &x) const
 
       beta = std::abs(s[j + 1]);
       CheckDot(beta, "GMRES residual norm is not valid: beta = ");
+      if (record_res_history)
+      {
+        res_history.push_back(beta);
+      }
       converged = (beta <= eps);
       if (monitor_correction && restart == 0)
       {
@@ -893,6 +902,7 @@ void FgmresSolver<OperType>::Mult(const VecType &b, VecType &x) const
   MFEM_ASSERT(A->Width() == x.Size() && A->Height() == b.Size(),
               "Size mismatch for FgmresSolver::Mult!");
   Initialize();
+  res_history.clear();
 
   // Begin iterations.
   converged = false;
@@ -913,6 +923,10 @@ void FgmresSolver<OperType>::Mult(const VecType &b, VecType &x) const
     {
       CheckDot(initial_res, "FGMRES residual norm is not valid: initial_res = ");
       eps = std::max(rel_tol * initial_res, abs_tol);
+      if (record_res_history)
+      {
+        res_history.push_back(true_beta);
+      }
     }
     else if (beta > 0.0 && std::abs(beta - true_beta) > 0.1 * true_beta &&
              print_opts.warnings)
@@ -965,6 +979,10 @@ void FgmresSolver<OperType>::Mult(const VecType &b, VecType &x) const
 
       beta = std::abs(s[j + 1]);
       CheckDot(beta, "FGMRES residual norm is not valid: beta = ");
+      if (record_res_history)
+      {
+        res_history.push_back(beta);
+      }
       converged = (beta <= eps);
       if (converged || j + 1 == max_dim || it + 1 == max_it)
       {

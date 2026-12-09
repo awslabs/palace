@@ -339,13 +339,14 @@ TEST_CASE("Geometric multigrid V-cycle switch", "[gmg][Serial][Parallel][GPU]")
   }
 }
 
-TEST_CASE("Geometric multigrid V-cycles chosen on the first solve",
+TEST_CASE("Geometric multigrid V-cycles chosen on the first two solves",
           "[gmg][Serial][Parallel]")
 {
-  // With "Auto", the first solve keeps the one-sided V-cycles if they need at most as many
-  // GMRES iterations as symmetric ones, otherwise the symmetric ones, with their solution,
-  // and the next solves use them. On the shifted Maxwell problem, symmetric V-cycles need
-  // fewer iterations with smoothing order 2, and one-sided ones with order 1.
+  // With "Auto", the first solve uses symmetric V-cycles, and the second one-sided ones
+  // with at most as many iterations, or else is repeated with symmetric ones. The next
+  // solves use the V-cycles whose residual converged faster over the second half of their
+  // solve. On the shifted Maxwell problem, these are the symmetric V-cycles with smoothing
+  // order 2, and the one-sided ones with order 1, which also need fewer iterations there.
   MPI_Comm comm = Mpi::World();
   for (int smooth_order : {1, 2})
   {
@@ -354,25 +355,26 @@ TEST_CASE("Geometric multigrid V-cycles chosen on the first solve",
     auto &nd_spaces = problem.space_op->GetNDSpaces();
     auto &h1_spaces = problem.space_op->GetH1Spaces();
     const int n = problem.A->Height();
-    ComplexVector x1(n), x2(n);
-    x1.UseDevice(true);
-    x2.UseDevice(true);
-    linalg::SetRandom(comm, x1, 1);
-    linalg::SetRandom(comm, x2, 2);
-    auto Solve = [&](InspectableKspSolver<ComplexOperator> &ksp, const ComplexVector &x,
+    std::vector<ComplexVector> x(3);
+    for (int k = 0; k < 3; k++)
+    {
+      x[k].SetSize(n);
+      x[k].UseDevice(true);
+      linalg::SetRandom(comm, x[k], k + 1);
+    }
+    auto Solve = [&](InspectableKspSolver<ComplexOperator> &ksp, const ComplexVector &b,
                      ComplexVector &u)
     {
       u.SetSize(n);
       u.UseDevice(true);
       u = 0.0;
       const int its = ksp.NumTotalMultIterations();
-      ksp.Mult(x, u);
+      ksp.Mult(b, u);
       CHECK(ksp.GetConverged());
       return ksp.NumTotalMultIterations() - its;
     };
 
     // The same solves with each V-cycle.
-    ComplexVector u_one_sided, u_symmetric, u, u2;
     problem.iodata.solver.linear.mg_cycle = MultigridCycle::ONE_SIDED;
     InspectableKspSolver<ComplexOperator> ksp_one_sided(problem.iodata, nd_spaces,
                                                         &h1_spaces);
@@ -385,41 +387,61 @@ TEST_CASE("Geometric multigrid V-cycles chosen on the first solve",
     {
       ksp_c->SetOperators(*problem.A, *problem.P);
     }
-    const int its_one_sided = Solve(ksp_one_sided, x1, u_one_sided);
-    const int its_symmetric = Solve(ksp_symmetric, x1, u_symmetric);
-    const bool one_sided = (its_one_sided <= its_symmetric);
-    CHECK(one_sided == (smooth_order == 1));
+    std::vector<ComplexVector> u_one_sided(3), u_symmetric(3);
+    std::vector<int> its_one_sided(3), its_symmetric(3);
+    for (int k = 0; k < 3; k++)
+    {
+      its_one_sided[k] = Solve(ksp_one_sided, x[k], u_one_sided[k]);
+      its_symmetric[k] = Solve(ksp_symmetric, x[k], u_symmetric[k]);
+    }
+    const bool one_sided = (smooth_order == 1);
+    for (int k = 0; k < 3; k++)
+    {
+      CHECK((its_one_sided[k] < its_symmetric[k]) == one_sided);
+    }
 
-    // The first solve tries both, the second uses the kept V-cycles.
-    CHECK(Solve(ksp, x1, u) == its_symmetric + (one_sided ? its_one_sided : its_symmetric));
-    CHECK(RelativeDifference(comm, u, one_sided ? u_one_sided : u_symmetric) <= 1.0e-12);
+    // The first solve is symmetric, the second one-sided or repeated, and the third uses
+    // the chosen V-cycles.
     const auto &gmg =
         dynamic_cast<GeometricMultigridSolver<ComplexOperator> &>(ksp.GetPreconditioner());
-    CHECK(gmg.IsOneSided() == one_sided);
-    CHECK(Solve(ksp, x2, u) == Solve(one_sided ? ksp_one_sided : ksp_symmetric, x2, u2));
-    CHECK(RelativeDifference(comm, u, u2) <= 1.0e-12);
+    const bool repeat = (its_one_sided[1] > its_symmetric[0]);
+    auto CheckSolves = [&](InspectableKspSolver<ComplexOperator> &ksp_c,
+                           const GeometricMultigridSolver<ComplexOperator> &gmg_c)
+    {
+      ComplexVector u;
+      CHECK(Solve(ksp_c, x[0], u) == its_symmetric[0]);
+      CHECK(RelativeDifference(comm, u, u_symmetric[0]) <= 1.0e-12);
+      CHECK_FALSE(gmg_c.IsOneSided());
+      CHECK(Solve(ksp_c, x[1], u) ==
+            (repeat ? its_symmetric[0] + its_symmetric[1] : its_one_sided[1]));
+      CHECK(RelativeDifference(comm, u, repeat ? u_symmetric[1] : u_one_sided[1]) <=
+            1.0e-12);
+      CHECK(gmg_c.IsOneSided() == one_sided);
+      CHECK(Solve(ksp_c, x[2], u) == (one_sided ? its_one_sided[2] : its_symmetric[2]));
+      CHECK(RelativeDifference(comm, u, one_sided ? u_one_sided[2] : u_symmetric[2]) <=
+            1.0e-12);
+    };
+    CheckSolves(ksp, gmg);
 
-    // A first solve stopped by the correction limit, which its caller repeats, does not
-    // choose the V-cycles: the next solve does.
+    // A first solve stopped by the correction limit, which its caller repeats, is not the
+    // first of the choice.
     InspectableKspSolver<ComplexOperator> ksp_limit(problem.iodata, nd_spaces, &h1_spaces);
     ksp_limit.SetOperators(*problem.A, *problem.P);
     const auto &gmg_limit = dynamic_cast<GeometricMultigridSolver<ComplexOperator> &>(
         ksp_limit.GetPreconditioner());
     ComplexVector u0(n);
     u0.UseDevice(true);
-    linalg::SetRandom(comm, u0, 3);
+    linalg::SetRandom(comm, u0, 4);
     ksp_limit.SetInitialGuess(true);
     ksp_limit.SetMaxRelativeCorrection(1.0e-12);
-    ksp_limit.Mult(x1, u0);
+    ksp_limit.Mult(x[0], u0);
     CHECK_FALSE(ksp_limit.GetConverged());
     CHECK(ksp_limit.GetCorrectionExceeded());
     CHECK_FALSE(gmg_limit.IsOneSided());
     ksp_limit.SetMaxRelativeCorrection(0.0);
     ksp_limit.SetInitialGuess(false);
-    CHECK(Solve(ksp_limit, x1, u) ==
-          its_symmetric + (one_sided ? its_one_sided : its_symmetric));
+    CheckSolves(ksp_limit, gmg_limit);
     CHECK_FALSE(ksp_limit.GetCorrectionExceeded());
-    CHECK(gmg_limit.IsOneSided() == one_sided);
   }
 }
 

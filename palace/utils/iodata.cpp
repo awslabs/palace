@@ -954,7 +954,7 @@ void IoData::CheckConfiguration()
               "Magnetostatic simulations with \"MGAuxiliarySmoother\" require a positive "
               "\"LondonPCShift\"!");
   // One-sided V-cycles make a nonsymmetric preconditioner, for GMRES and FGMRES only. By
-  // default, the first linear solve of eigenmode problems chooses between them and
+  // default, the first two linear solves of eigenmode problems choose between them and
   // symmetric V-cycles. Other problems keep symmetric V-cycles: one-sided ones can slow
   // down the strongly indefinite systems of driven problems and boundary mode solves.
   const bool gmres = (solver.linear.krylov_solver == KrylovSolver::GMRES ||

@@ -34,8 +34,8 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     instead of aborting without output.
     [PR 1048](https://github.com/awslabs/palace/pull/1048).
   - The geometric multigrid preconditioners of eigenmode simulations now choose their
-    V-cycles on the first linear solve: it is solved with symmetric V-cycles and again with
-    one-sided ones, which are kept if they need at most as many iterations. One-sided
+    V-cycles on the first two linear solves, with symmetric and one-sided V-cycles: those
+    whose residual converges faster over the second half of the solve are kept. One-sided
     V-cycles pre-smooth but do not post-smooth, at twice the default smoothing order of each
     multigrid level (twice `"MGSmoothOrder"` when it is set), apart from the auxiliary space
     correction of distributive relaxation, which follows the coarse-grid correction. They

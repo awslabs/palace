@@ -2590,9 +2590,9 @@ TEST_CASE("ConcretizeDefaults", "[config][Serial]")
 
   SECTION("Multigrid V-cycles resolve from the problem and the Krylov solver")
   {
-    // The first solve chooses the V-cycles by default for eigenmode problems with GMRES and
-    // FGMRES, also with an explicit smoothing order. One-sided V-cycles, or the choice, are
-    // an error with CG. The smoothing order is that of symmetric V-cycles.
+    // The first two solves choose the V-cycles by default for eigenmode problems with GMRES
+    // and FGMRES, also with an explicit smoothing order. One-sided V-cycles, or the choice,
+    // are an error with CG. The smoothing order is that of symmetric V-cycles.
     auto Resolve = [](const char *problem, json linear, int order = 2)
     {
       json solver = {{"Order", order}, {"Linear", std::move(linear)}};

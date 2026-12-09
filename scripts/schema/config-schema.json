@@ -2816,7 +2816,7 @@
         },
         {
           "const": "Auto",
-          "description": "Solve the first linear system with symmetric V-cycles and again with one-sided ones, which are kept for the next solves if they need at most as many iterations. Requires the GMRES or FGMRES Krylov solver."
+          "description": "Solve the first linear system with symmetric V-cycles, and the second with one-sided ones, with at most as many iterations (or else again with symmetric ones). The next solves use the V-cycles whose residual converged faster over the second half of their solve. Requires the GMRES or FGMRES Krylov solver."
         }
       ]
     },

@@ -206,6 +206,11 @@ protected:
   RealType max_rel_correction;
   mutable bool correction_exceeded;
 
+  // Whether to record the residual norms of the stopping test, before the first and after
+  // each iteration of a solve, and those of the previous solve.
+  bool record_res_history;
+  mutable std::vector<RealType> res_history;
+
   // Allocate storage for solve.
   virtual void Initialize() const;
   virtual void Update(int j) const;
@@ -218,7 +223,7 @@ public:
   GmresSolver(MPI_Comm comm, int print)
     : IterativeSolver<OperType>(comm, print), max_dim(-1),
       gs_orthog(Orthogonalization::MGS), pc_side(PreconditionerSide::LEFT),
-      max_rel_correction(0.0), correction_exceeded(false)
+      max_rel_correction(0.0), correction_exceeded(false), record_res_history(false)
   {
   }
 
@@ -241,6 +246,18 @@ public:
 
   // Whether the previous solve was stopped by the correction limit.
   bool GetCorrectionExceeded() const { return correction_exceeded; }
+
+  // Record the residual norms of the stopping test in the next solves (see
+  // GetResidualHistory).
+  void SetRecordResidualHistory(bool record)
+  {
+    record_res_history = record;
+    res_history.clear();
+  }
+
+  // The residual norms of the stopping test in the previous solve, if recorded: before the
+  // first iteration, and after each one.
+  const std::vector<RealType> &GetResidualHistory() const { return res_history; }
 
   void Mult(const VecType &b, VecType &x) const override;
 };
@@ -281,6 +298,8 @@ protected:
   using GmresSolver<OperType>::sn;
   using GmresSolver<OperType>::cs;
   using GmresSolver<OperType>::max_rel_correction;
+  using GmresSolver<OperType>::record_res_history;
+  using GmresSolver<OperType>::res_history;
 
   // Temporary workspace for solve.
   mutable std::vector<VecType> Z;

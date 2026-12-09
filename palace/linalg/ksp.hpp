@@ -65,10 +65,13 @@ protected:
   // Enable timer contribution for Timer::KSP_PRECONDITIONER.
   bool use_timer;
 
-  // Multigrid preconditioners (not owned) whose V-cycles the first solve chooses, and the
-  // print level for the choice.
+  // Multigrid preconditioners (not owned) whose V-cycles the first two solves choose, the
+  // print level for the choice, and the number of iterations and the late reduction factor
+  // of the residual of the first, symmetric, solve (no iterations before it).
   mutable std::vector<GeometricMultigridSolver<OperType> *> auto_cycle_gmg;
   int auto_cycle_print;
+  mutable int auto_cycle_its;
+  mutable double auto_cycle_factor;
 
   bool MultAutoCycle(const VecType &x, VecType &y, double &final_res,
                      double &initial_res) const;
@@ -100,8 +103,9 @@ public:
   void SetOperators(const OperType &op, const OperType &pc_op);
 
   // Choose between symmetric and one-sided V-cycles for these multigrid preconditioners on
-  // the next solve: the one-sided V-cycles are kept if they need at most as many
-  // iterations.
+  // the next two solves, with GMRES or FGMRES: the first uses symmetric V-cycles and the
+  // second one-sided ones, and the V-cycles whose residual converged faster over the
+  // second half of their solve are kept.
   void SetAutoMultigridCycle(std::vector<GeometricMultigridSolver<OperType> *> &&gmg,
                              int print);
 
