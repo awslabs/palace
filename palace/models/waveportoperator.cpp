@@ -1489,7 +1489,7 @@ void WavePortData::WarnRoundoff(std::complex<double> kn, double omega)
   const std::complex<double> n_eff = kn / omega;
   Mpi::Warning(
       "Roundoff limits the accuracy of the propagation constant of the mode of the "
-      "wave port with attributes {} (n_eff = {:.3e}{:+.3e}i, relative error about "
+      "wave port with attributes {} (n_eff = {:.3e}{:+.3e}i, relative error up to about "
       "{:.0e}). {}\n",
       fmt::join(attr_list, ", "), n_eff.real(), n_eff.imag(), error,
       ModeEigenSolver::RoundoffErrorHint());
