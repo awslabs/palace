@@ -248,11 +248,17 @@ continuous. Similarly, at a material interface:
 
 Forcing these quantities into a continuous H1 space would select, average, or smooth values
 across interfaces and would discard the distinction between the two element-side traces.
-The L2 domain fields instead preserve the element-local result. The separate boundary
-visualization has one tuple per geometric interface point: primary fields are the average of
-the two traces, energy density and Poynting output average the corresponding per-side
-quantities, and surface charge/current use their oriented jump definitions. Exterior
-boundaries use the single adjacent element trace.
+The L2 domain fields instead preserve the element-local result. By default, the separate
+boundary visualization has one tuple per geometric interface point: primary fields are the
+average of the two traces, energy density and Poynting output average the corresponding
+per-side quantities, and the surface charge and current are the totals of the two sides,
+``Q_s = \bm{D}_1 \cdot \bm{n}_1 + \bm{D}_2 \cdot \bm{n}_2`` and
+``\bm{J}_s = \bm{n}_1 \times \bm{H}_1 + \bm{n}_2 \times \bm{H}_2``, where
+``\bm{n}_k`` is the unit normal pointing into side ``k``. Exterior boundaries use the single
+adjacent element trace. With
+[`config["Problem"]["OutputFormats"]["InteriorBoundaries"]`](../config/reference.md#config-problem-outputformats)
+set to `"TwoSided"`, each side of an interior boundary is written separately instead (see
+below).
 
 Also, at the final step of the simulation the following element-wise quantities are written
 for visualization:
@@ -280,6 +286,30 @@ well as:
   - Wave port boundary mode electric field: `E0_<i>_real`, `E0_<i>_imag` for wave port `i`
     (V/m), the port mode normalized to 1 W of time-averaged power, which is the incident
     field of an excitation of the port
+
+On interior boundaries, the electric and magnetic fields are discontinuous, and their
+average (above) can differ from the fields on both sides. On a thin metal sheet, for
+example, the normal electric fields on the two faces of the sheet have nearly equal
+magnitudes and opposite signs, and their average nearly vanishes. With
+[`config["Problem"]["OutputFormats"]["InteriorBoundaries"]`](../config/reference.md#config-problem-outputformats)
+set to `"TwoSided"`, the boundary data collection has one cell for each side of an interior
+boundary element, as for a mesh cracked along it, with the fields, energy densities, and
+Poynting vector of that side, and the surface charge ``\bm{D} \cdot \bm{n}`` and surface
+current ``\bm{n} \times \bm{H}`` with the unit normal ``\bm{n}`` pointing into that side.
+The two cells of an interior boundary element coincide. Exterior boundary elements have a
+single cell, as by default. The collection then also includes:
+
+  - Domain attribute of the side of each cell: `DomainAttribute` (cell field)
+  - Unit normal pointing into the side of each cell: `Normal`
+
+For example, the fields on the substrate side of a metal sheet are those of the cells with
+the boundary attribute of the sheet (`attribute`) and the domain attribute of the substrate
+(`DomainAttribute`), which a ParaView `Threshold` filter on these two cell fields selects,
+and their normal electric field is `dot(E_real, Normal)` and `dot(E_imag, Normal)` in a
+ParaView `Calculator`. Where both sides of an interior boundary have the same domain
+attribute, as for an air bridge in vacuum, its two cells are told apart by `Normal`. The
+interior boundaries are written twice, which increases the size of the boundary data
+collection by up to a factor of two.
 
 ## Adaptive mesh refinement
 

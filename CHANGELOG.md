@@ -57,6 +57,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     and an optional `"Permittivity"` of the conductor on finite conductivity boundaries,
     which models superconducting films by their surface impedance. SchemaVer 6-7-0
     [PR 1309](https://github.com/awslabs/palace/pull/1309).
+  - Added `config["Problem"]["OutputFormats"]["InteriorBoundaries"]`. With `"TwoSided"`, the
+    ParaView boundary output writes each side of an interior boundary, such as a metal
+    sheet, as its own cell with the fields of that side instead of their average, tagged by
+    `DomainAttribute` and `Normal`. The default, `"Average"`, is unchanged. SchemaVer 6-8-0
+    [PR 1358](https://github.com/awslabs/palace/pull/1358).
 
 #### Interface Changes
 
