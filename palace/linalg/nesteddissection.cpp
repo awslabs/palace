@@ -113,13 +113,6 @@ int Ancestor(const RankTree &tree, int a, int b)
   return a;
 }
 
-// The separators that METIS computes at each bisection of a leaf's graph, of which it keeps
-// the best: its graph of groups of rows is about the square of the unknowns per mesh entity
-// smaller than that of the rows, so that a few cost little. With one, METIS's default, the
-// leaves of the D1 chip at third order took 0-6% more flops than with METIS's ordering of
-// their rows.
-constexpr idx_t kLeafSeparators = 3;
-
 }  // namespace
 
 NestedDissectionOrder
@@ -522,7 +515,6 @@ NestedDissection(MPI_Comm comm, int n_loc, const std::vector<int> &irn,
       std::vector<std::pair<idx_t, idx_t>>().swap(edges);  // (not held with METIS's copies)
       idx_t n = ng, options[METIS_NOPTIONS];
       METIS_SetDefaultOptions(options);
-      options[METIS_OPTION_NSEPS] = kLeafSeparators;
       MFEM_VERIFY(METIS_NodeND(&n, xadj.data(), adjncy.data(), size.data(), options,
                                perm.data(), iperm.data()) == METIS_OK,
                   "NestedDissection: METIS's nested dissection of a leaf failed!");
