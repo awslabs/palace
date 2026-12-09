@@ -180,6 +180,20 @@ class TestCavityCheck(unittest.TestCase):
         with self.assertRaisesRegex(join.JoinError, "no tetrahedron"):
             check(GT[:0])
 
+    def test_a_small_overlap_is_refused_by_the_one_volume_bar(self):
+        # the centre tetrahedron (a, b, c, d) fanned from a node p 1e-6 of its height above the face abc, the flat one
+        # (a, b, c, p) held twice: every face kept, the volume 27 + 1.67e-7 um^3 (6.2e-9 relative: above the bar, below 1e-5)
+        a, b, c, d = GT[CENTRE]
+        p = GX[[a, b, c]].mean(0) + 1e-6 * (GX[d] - GX[[a, b, c]].mean(0))
+        q = len(GX)
+        fan = np.array([[q, b, c, d], [a, q, c, d], [a, b, q, d], [a, b, c, q], [a, b, c, q]])
+        T = np.concatenate([np.delete(GT, CENTRE, axis=0), fan])
+        over = abs(join.tet_volume(np.vstack([GX, p]), fan[-1:])).sum() / 27.0
+        self.assertTrue(join.VOLUME_REL_BAR < over < 1e-5, over)
+        nt, nc = np.arange(1, q + 2), np.vstack([GX, p]).ravel()
+        with self.assertRaisesRegex(join.JoinError, r"cavity tetrahedra: .*cavity 27.0000001667 vs 27 um"):
+            join.cavity_check(nt, nc, [(T + 1).ravel()], GX, GS, np.unique(GS), 1.0, 27.0)
+
 
 CHILD = r'''
 import json, os, signal, sys
@@ -187,6 +201,7 @@ d, tag, act = sys.argv[1:4]
 if act == "segv":
     open(os.path.join(d, MARK % tag), "w").close(); os.kill(os.getpid(), signal.SIGSEGV)
 err = {"invalid": "CavityInvalid(\"gmsh changed the cavity's boundary (5 faces against 6; 0 new, 1 lost)\")",
+       "refused": "DelaunayRefused('Could not recover boundary mesh: error 2')",
        "join": "JoinError('tetrahedra cross z_m = 1')"}.get(act)
 json.dump({"ok": err is None, "error": err, "record": {"z_m": 2.4}}, open(os.path.join(d, "join-%s.json" % tag), "w"))
 if err is None:
@@ -214,14 +229,23 @@ class TestOneWayAModel(unittest.TestCase):
         self.assertIsInstance(e, mesh.FrontDecided)
         self.assertEqual((len(calls), e.decision["tag"], e.decision["first_way_rc"]), (1, "base", [0]))
         self.assertIn("changed the cavity's boundary", e.decision["first_way_invalid"])
-        self.assertIn("made no cavity mesh", str(e))
+        self.assertIn("made a cavity mesh the join's checks refuse", str(e))
 
     def test_two_sigsegv_decide_as_before_with_no_new_field(self):
         e, _ = run_join(["segv", "segv"])
         self.assertEqual(sorted(e.decision), ["first_way_cavity_mark", "first_way_rc", "tag"])
 
+    def test_delaunays_refusal_of_the_boundary_recovery_decides_the_models_front(self):
+        # BF-R5 (the review's MINOR-3): P10BC-R51's refusal no longer fronts that level alone
+        e, calls = run_join(["refused"])
+        self.assertIsInstance(e, mesh.FrontDecided)
+        self.assertEqual((len(calls), e.decision["first_way_rc"], "first_way_invalid" in e.decision), (1, [0], False))
+        self.assertIn("Could not recover boundary mesh", e.decision["first_way_delaunay_refusal"])
+        self.assertIn("Delaunay's refusal of its boundary recovery", str(e))
+
     def test_under_the_front_or_after_a_sigsegv_the_same_record_is_join_fault(self):
-        for acts, front in ((["invalid"], True), (["segv", "invalid"], False)):
+        for acts, front in ((["invalid"], True), (["segv", "invalid"], False), (["refused"], True),
+                            (["segv", "refused"], False)):
             rec, _ = run_join(acts, front)
             self.assertEqual((rec["ok"], rec["word"]), (False, "JOIN-FAULT"), acts)
 
@@ -303,6 +327,52 @@ class TestBuildRecordOfTheModelsFront(unittest.TestCase):
                          (["cr2", "cr2"], "CavityInvalid('cavity tetrahedra')"))
         self.assertNotIn("joined_after_signal", rec)
 
+    def test_a_front_decided_by_delaunays_refusal_is_recorded_by_name_and_no_signal(self):
+        words = "DelaunayRefused('Could not recover boundary mesh: error 2')"
+        rec, calls = self.build(mesh.FrontDecided("cr2", [0], [False], refused=words))
+        self.assertEqual((calls, rec["front_decided_by"]["first_way_delaunay_refusal"]), (["cr2", "cr2"], words))
+        self.assertNotIn("joined_after_signal", rec)
+        self.assertEqual(rec["joined_by_front"], ["cr2"])
+
     def test_a_signal_decided_front_is_recorded_as_before(self):
         rec, _ = self.build(mesh.FrontDecided("cr2", [-11, -11], [True, True]))
         self.assertEqual((rec["joined_after_signal"], "first_way_invalid" in rec["front_decided_by"]), ({"cr2": 2}, False))
+
+
+class TestRecheckOfAFrontDecidedHere(unittest.TestCase):
+    """devcut.records.recheck (BF-R5, the review's MINOR-4): a first way valid at the build that the recheck's join decides
+    against (FrontDecided: Netgen varies run to run) is no traceback: the level's joined mesh is listed as differ, the
+    words kept (front_decided), the plane meshes compared as before."""
+
+    def test_the_joined_mesh_differs_with_its_words(self):
+        import json
+
+        class Worker:
+            gmsh = {}
+
+            def job(self, d, tag, r, timeout, gap_stations=False, **kw):
+                with open(os.path.join(d, "mesh-%s.json" % tag), "w") as f:
+                    json.dump({"thick": {"per_plane": True, "ok": True}}, f)
+                with open(os.path.join(d, "thick-%s-plane-L1.msh2" % tag), "w") as f:
+                    f.write("plane L1\n")
+                return "DONE"
+
+            def stop(self):
+                pass
+        words = "CavityInvalid('cavity tetrahedra: min volume 1e-07')"
+        with tempfile.TemporaryDirectory() as d:
+            w0 = os.path.join(d, "mesh", "w0000")
+            os.makedirs(w0)
+            for name, text in (("thick-base-plane-L1.msh2", "plane L1\n"), ("thick-base.msh2", "joined at the build\n")):
+                with open(os.path.join(w0, name), "w") as f:
+                    f.write(text)
+            recorded = build.records.keep_as_sha256(w0, keep=True)   # the build's two meshes, the joined one left in place
+            with open(os.path.join(d, "build.json"), "w") as f:
+                json.dump({"base": {"attempts": [{"tag": "base", "recipe": [0.01, 0.25, 0.25, 0.5], "mesh_status": "DONE"}]},
+                           "levels": [], "meshes": recorded}, f)
+            with mock.patch.object(mesh, "Worker", return_value=Worker()), \
+                    mock.patch.object(mesh, "join", side_effect=mesh.FrontDecided("base", [0], [False], invalid=words)):
+                rec = build.records.recheck(d)
+        self.assertEqual((rec["equal"], rec["differ"], rec["missing"], rec["byte_equal"]),
+                         (["thick-base-plane-L1.msh2"], ["thick-base.msh2"], [], False))
+        self.assertIn(words, rec["front_decided"]["base"])

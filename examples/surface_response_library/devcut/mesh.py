@@ -36,6 +36,7 @@ RESOURCE_TEXT = re.compile(r"out ?of ?memory|bad_alloc|cannot allocate memory|no
                            r"permission denied", re.IGNORECASE)
 JOIN_OWN_ERRORS = ("JoinError(", "Exception(")   # the join's record: repr of its checks' JoinError or Gmsh's Exception
 CAVITY_INVALID = "CavityInvalid("   # BF-R1: the record of a first way whose cavity mesh failed the join's checks
+DELAUNAY_REFUSED = "DelaunayRefused("   # BF-R5 (MINOR-3): the record of a first way whose Delaunay refused its boundary
 # P10BC-R181: the one death of the join's child that, twice on the same inputs in two fresh processes, is the geometry's
 # (Gmsh 4.15.2's Netgen optimizer dies on some cavities' zero-volume slivers); R185: only where both deaths left the cavity
 # mark, and then the model's every join is by the front (FrontDecided)
@@ -45,25 +46,33 @@ JOIN_CRASH_RC = -signal.SIGSEGV
 class FrontDecided(Exception):
     """P10BC-R185 (1), ONE WAY A MODEL: the first way's join child of a level died by SIGSEGV twice, both inside the cavity's
     volume mesh generation (both left the cavity mark), or (BF-R1) its cavity mesh failed the join's own checks (INVALID:
-    the child's error, join.CavityInvalid): the model's EVERY level is to be joined by the front. Raised by join to
+    the child's error, join.CavityInvalid), or (BF-R5) its Delaunay refused the boundary recovery (REFUSED: the child's
+    error, join.DelaunayRefused): the model's EVERY level is to be joined by the front. Raised by join to
     devcut.build.build_at_depth, the one place that decides (DECISION: the level's tag and its children's codes, and
-    first_way_invalid where the mesh decided)."""
+    first_way_invalid or first_way_delaunay_refusal where the mesh decided)."""
 
-    def __init__(self, tag, rcs, marks, invalid=None):
-        super().__init__("the join of %s %s: every join by the front" % (tag, "died by SIGSEGV in the cavity's mesher twice"
-                                                                         if invalid is None else "made no cavity mesh"))
+    def __init__(self, tag, rcs, marks, invalid=None, refused=None):
+        super().__init__("the join of %s %s: every join by the front" % (
+            tag, "made a cavity mesh the join's checks refuse" if invalid is not None else
+            "met Delaunay's refusal of its boundary recovery" if refused is not None else
+            "died by SIGSEGV in the cavity's mesher twice"))
         self.decision = {"tag": tag, "first_way_rc": list(rcs), "first_way_cavity_mark": list(marks)}
         if invalid is not None:
             self.decision["first_way_invalid"] = invalid
+        if refused is not None:
+            self.decision["first_way_delaunay_refusal"] = refused
 
 
 class Worker:
-    def __init__(self, log, region_size_max_um=None, join_front=False):
+    def __init__(self, log, region_size_max_um=None, join_front=False, wall_end_extent_um=None):
         """REGION_SIZE_MAX_UM (P10BC-R100): the cap ladder's rung of the build this worker meshes (um): mesh.attempt and
         build.level give it to every job (the 15th token, the region's plan size max); None: no 15th token, today's line.
-        JOIN_FRONT (P10BC-R185 (1)): every join of the build this worker meshes is by the front (join's FRONT)."""
+        JOIN_FRONT (P10BC-R185 (1)): every join of the build this worker meshes is by the front (join's FRONT).
+        WALL_END_EXTENT_UM (BF-R11, R14): the wall-end bound of the build's retry (um), the 16th token of every thick job;
+        None: no 16th token, today's line."""
         self.log, self.p, self.gmsh = log, None, {}
         self.region_size_max_um, self.join_front = region_size_max_um, join_front
+        self.wall_end_extent_um = wall_end_extent_um
 
     def start(self):
         env = dict(os.environ, **SINGLE_THREAD)
@@ -95,7 +104,8 @@ class Worker:
         done.set()
 
     def job(self, d, tag, numbers, timeout, gap_stations=False, vertex_zones=False, capped_cell_width=False,
-            row_law="today", vertex_ladder_um=None, gap_field=None, z_interval_max_um=None, region_size_max_um=None):
+            row_law="today", vertex_ladder_um=None, gap_field=None, z_interval_max_um=None, region_size_max_um=None,
+            wall_end_extent_um=None):
         if self.p is None or self.p.poll() is not None:
             self.start()
         self.want, self.seen = "DONE %s %s" % (d, tag), False
@@ -117,6 +127,10 @@ class Worker:
             if z_interval_max_um is None:
                 raise ValueError("region_size_max_um needs z_interval_max_um (the 15th token follows the 14th)")
             vz += " %r" % float(region_size_max_um)
+        if wall_end_extent_um is not None:  # BF-R11, R14: the 16th, the retry's wall-end bound (um), after the 15th
+            if region_size_max_um is None:
+                raise ValueError("wall_end_extent_um needs region_size_max_um (the 16th token follows the 15th)")
+            vz += " %r" % float(wall_end_extent_um)
         self.p.stdin.write("%s %s %r %r %r %r %r %d%s\n" % ((d, tag) + tuple(numbers) + (recipe.VERTEX_COLUMN_Z_RATIO,
                                                                                  int(bool(gap_stations)), vz)))
         self.p.stdin.flush()
@@ -231,6 +245,8 @@ def join(d, tag, gmsh, z_interval_max_um=None, front=False):
     err = str(rec.get("error"))
     if not front and rcs == [0] and not rec["ok"] and err.startswith(CAVITY_INVALID):   # BF-R1: ONE WAY A MODEL
         raise FrontDecided(tag, rcs, marks, invalid=err[:300])
+    if not front and rcs == [0] and not rec["ok"] and err.startswith(DELAUNAY_REFUSED):   # BF-R5: the same
+        raise FrontDecided(tag, rcs, marks, refused=err[:300])
     if not rec["ok"] and (front or len(rcs) > 1 or not err.startswith(JOIN_OWN_ERRORS) or RESOURCE_TEXT.search(err)):
         rec["word"] = "JOIN-FAULT"   # the process's own exception (memory, a file, its code), or a refusal after a SIGSEGV
     rec.update(stamp)
@@ -254,12 +270,16 @@ def attempt(w, dev, d, tag, numbers, R, timeout=JOB_TIMEOUT_S, row_law="today", 
     kw.update(z_interval_max_um=recipe.WALL_DZ_MAX_R * R)   # P10BC-R85 (2): the wall bound in every thick mesh
     if w.region_size_max_um is not None:  # P10BC-R100: the cap ladder's rung of this build (um)
         kw.update(region_size_max_um=w.region_size_max_um)
+    if w.wall_end_extent_um is not None:  # BF-R11, R14: the retry's wall-end bound (um)
+        kw.update(wall_end_extent_um=w.wall_end_extent_um)
     st, m, rep = mesher_record(w, lambda: w.job(d, tag, numbers, timeout, gap_stations=b11, **kw), d, tag)
     rec = {"tag": tag, "recipe": list(numbers), "gap_stations": b11, "mesh_status": st,
            "mesh_wall_s": round(time.time() - t0, 2), "row_law": row_law, "vertex_ladder_um": ladder,
            "z_interval_max_um": kw["z_interval_max_um"]}
     if "region_size_max_um" in kw:
         rec["region_size_max_um"] = kw["region_size_max_um"]
+    if "wall_end_extent_um" in kw:
+        rec["wall_end_extent_um"] = kw["wall_end_extent_um"]
     if gap_field is not None:
         rec["gap_field"] = gap_field
     if vz:

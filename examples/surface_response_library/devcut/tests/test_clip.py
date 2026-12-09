@@ -260,7 +260,8 @@ class ReTagAfterAPassingGate(unittest.TestCase):
                                                                                                   "dimension": 2}}}).encode())
             put(os.path.join(t, "mesh-x.json"), json.dumps({"thick": {"ok": True}, "thin": {"ok": True}}).encode())
             put(os.path.join(t, "thin-x.msh2"), b"")   # the thin mesh the record names (unread: the gates stubbed; R169b)
-            w = types.SimpleNamespace(job=lambda *a, **k: "DONE", gmsh={}, region_size_max_um=None)
+            w = types.SimpleNamespace(job=lambda *a, **k: "DONE", gmsh={}, region_size_max_um=None,
+                                      wall_end_extent_um=None)
             dev = {"clip_json": np.array(json.dumps({"sides": X1}))} if clipped else {}
             g = {"pass": passing, "failed": [] if passing else ["G7"], "G8": {"thick_tets": 1}}
             with mock.patch.object(build.gates, "main", return_value=g):
