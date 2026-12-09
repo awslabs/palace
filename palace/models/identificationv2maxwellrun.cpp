@@ -347,8 +347,9 @@ MaxwellServing ServeMaxwellRun(
       "Identification v2: p corrected is over the energy-consistent total E_cons and the "
       "column 'p corrected over the raw total' over E_raw; every row of the new route "
       "reads DO-NOT-USE until its resolution census exists; the surface participations "
-      "alone are corrected: the frequencies, the quality factors of the ports and the "
-      "ports' energy participations are the thin run's";
+      "alone are corrected: the frequencies, the quality factors of the ports, the "
+      "ports' energy participations, surface-Q.csv's p and Q and a synthesized circuit's "
+      "interface matrices are the thin run's";
   for (std::size_t F = 0; F < raw.size(); F++)
   {
     const ServedPartResult &part = out.solve.solve.parts.at(F);

@@ -3572,7 +3572,9 @@ parts' energies are then
 combined with the time-average weight `1/2` of a complex peak phasor, as Palace's raw
 energies are, so that a mode or a driven solution is one field for the totals and the
 rows. The near-edge premise is quasi-static: the library radius `R` must be small against
-the wavelength, which the reading's 2 % bar checks field by field.
+the wavelength. The reading's 2 % bar does not check that: it checks that the wall's field
+is one pattern of conductor potentials (its edge integrals a gradient, each conductor at
+one potential, to within the bar), whatever its cause.
 
 Per field the log prints the totals line (the raw total `E_raw`, the participations'
 denominator `U = E_elec + E_cap`; the energy-consistent total `E_cons`), the ledgers', the
@@ -3582,8 +3584,17 @@ conductor potential difference, the scale and the count of stored models read
 route. Each row of `surface-participation.csv` carries `p corrected` over `E_cons` and
 `p corrected over the raw total` over `E_raw`, at the mode's index or the driven step, its
 frequency and its excitation; `palace.json` holds `SurfaceResponse.V2Serving` (one entry
-a field) and, with `"PatchEnergy": true`, `surface-response-owners.csv` lists the served
-records. Every row of this route reads `DO-NOT-USE` until its resolution census exists. A
+a field in `Fields`: `Source`, `Frequency` (GHz), `Excitation`, `RawTotal` and
+`ConsistentTotal` (J), `CoveredShare`, `PiecesWithoutD`, `DriveOwners`, per type `Types`
+(`Raw`, `Corrected`, `NearEdge`, `ByCause`, `RawByWord` in J; `L5` and `RowsResidual`
+relative), `BoxedRows`, `MA`, `BoundaryWedges`, `Reading` (`SectionsAmax`, `Scale` and
+`Amax3D` in V; counts; the contact departures over the wall's own scale) and `PortInCell`
+(a count); once, `Words`, `Records`, `MaLibraryConvergenceBar`, `FeetOffMetal`,
+`FeetBeyondThickness` and `PortFacePoints`) and, with `"PatchEnergy": true`,
+`surface-response-owners.csv` lists the served records. Palace's own outputs stay the thin
+run's: the frequencies and quality factors, the ports' participations, `surface-Q.csv`
+(its `p` and `Q` are raw) and, in a driven run, a synthesized circuit's interface
+matrices. Every row of this route reads `DO-NOT-USE` until its resolution census exists. A
 Maxwell run on a Version-4 library asking for a self-consistent correction
 (`CorrectionMode` `"SelfConsistent"` or `"Both"`) or a fixed-flux one stops by name, as
 does one with adaptive mesh refinement.

@@ -895,6 +895,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     foot by the rule above. palace.json's Reading gains ContactUnreadRunsSections,
     ContactUnreadPlacesSections and ContactBlindGroupsSections. Value-changing where a
     stretch holds such a place.
+    THE FIX ROUND OF THE TWO REVIEWS (rulings WM-R57 to WM-R60): the route's words name
+    surface-Q.csv's p and Q and a synthesized circuit's interface matrices as the thin
+    run's; the reference says what the reading's 2 % bar checks (one pattern of conductor
+    potentials on the wall, not R against the wavelength) and lists V2Serving's keys with
+    their units.
   - IDENTIFICATION v2, THE WIRING, the stored models' energies (lane idv2-wire, W3a;
     `identificationv2servingenergies.hpp`): on a rank's block of served owners, each
     owner's first candidate in rank whose archive passes is taken, its frame checked against
