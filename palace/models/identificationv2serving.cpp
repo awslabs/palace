@@ -14,6 +14,9 @@
 #include <fmt/format.h>
 #include "utils/communication.hpp"
 #include "utils/memoryreporting.hpp"
+#if defined(__GLIBC__)
+#include <malloc.h>
+#endif
 
 namespace palace::identv2
 {
@@ -614,6 +617,17 @@ void PrintServingStage(MPI_Comm comm, std::string_view what,
              "{:.3f} GB; {}\n",
              what, seconds.count(), double(memory_reporting::GetPeakMemory()) / 1e9,
              memory);
+}
+
+double GiveBackFreedMemory(MPI_Comm comm)
+{
+  auto given = static_cast<double>(memory_reporting::GetCurrentMemory());
+#if defined(__GLIBC__)
+  malloc_trim(0);
+#endif
+  given -= static_cast<double>(memory_reporting::GetCurrentMemory());
+  Mpi::GlobalSum(1, &given, comm);
+  return given;
 }
 
 }  // namespace palace::identv2

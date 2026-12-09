@@ -207,6 +207,10 @@ std::string ServingMemoryWords(MPI_Comm comm);
 // memory over the ranks>', X the seconds since `started`.
 void PrintServingStage(MPI_Comm comm, std::string_view what,
                        std::chrono::steady_clock::time_point started);
+// Q4 (ruling WR-R58): after a large free, the heap's free pages given back to the system
+// (glibc's malloc_trim; elsewhere nothing is done); returns the bytes so given back summed
+// over the ranks (each rank's current memory before less after). Collective.
+double GiveBackFreedMemory(MPI_Comm comm);
 
 }  // namespace palace::identv2
 

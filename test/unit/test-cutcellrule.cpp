@@ -11,6 +11,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <memory>
 #include <numbers>
 #include <random>
@@ -2187,6 +2188,78 @@ TEST_CASE("CutCellRule a rebuild from held rules equals the build",
       }
     }
   }
+}
+
+TEST_CASE("CutCellRule the nearest segment by the tree equals the scan of every segment",
+          "[CutCell][Serial]")
+{
+  // Ruling WR-R58's B2: above 64 segments Nearest descends a tree of boxes. Its best (to
+  // the bit) and foot equal the scan's (Distance over every segment; the foot the smallest
+  // slot within tie_tolerance of the best, INT_MAX beyond the radius) on random segments
+  // and point sites and on points inside, beside and far outside their box, on exact ties
+  // (a segment again with another slot) and near ties (that copy shifted by half the
+  // tolerance), in 2D and 3D, coordinates up to 1e3; a point with a NaN reads as the scan.
+  std::mt19937 gen(20261209);
+  std::uniform_real_distribution<double> u(-1.0, 1.0);
+  std::size_t compared = 0, differing = 0, tied = 0;
+  for (int trial = 0; trial < 60; trial++)
+  {
+    const int dim = 2 + trial % 2;
+    const std::size_t N = 65 + 37 * static_cast<std::size_t>(trial % 9);
+    const double scale = std::pow(10.0, trial % 4);
+    const double tol = (trial % 3 == 0) ? 0.0 : 1.0e-6 * scale, R = 0.3 * scale;
+    std::vector<Segment> segments;
+    while (segments.size() < N)
+    {
+      Segment s{static_cast<int>(gen() % 5), {0.0, 0.0, 0.0}, {0.0, 0.0, 0.0}};
+      const bool site = trial % 5 == 0 && segments.size() % 7 == 0;
+      for (int d = 0; d < dim; d++)
+      {
+        s.first[d] = scale * u(gen);
+        s.direction[d] = site ? 0.0 : 0.2 * scale * u(gen);
+      }
+      segments.push_back(s);
+      if (segments.size() % 4 == 0)
+      {
+        s.slot = (s.slot + 1) % 5;
+        s.first[0] += (segments.size() % 8 == 0) ? 0.5 * tol : 0.0;
+        segments.push_back(s);
+      }
+    }
+    const CellIndicator cell(segments, R, tol, 0, dim);
+    for (int p = 0; p < 400; p++)
+    {
+      double x[3] = {0.0, 0.0, 0.0};
+      const auto &on = segments[static_cast<std::size_t>(p) % segments.size()];
+      for (int d = 0; d < dim; d++)
+      {
+        x[d] = (p % 7 == 0) ? on.first[d] + 0.5 * on.direction[d]
+                            : ((p % 10 == 0) ? 5.0 : 1.2) * scale * u(gen);
+      }
+      x[0] = (p == 399) ? std::numeric_limits<double>::quiet_NaN() : x[0];
+      double best = 0.0, scan = std::numeric_limits<double>::infinity();
+      int foot = 0, scan_foot = std::numeric_limits<int>::max(), within = 0;
+      cell.Nearest(x, best, foot);
+      for (std::size_t k = 0; k < segments.size(); k++)
+      {
+        scan = std::min(scan, cell.Distance(x, k));
+      }
+      for (std::size_t k = 0; scan <= R && k < segments.size(); k++)
+      {
+        const bool near = cell.Distance(x, k) <= scan + tol;
+        scan_foot = near ? std::min(scan_foot, segments[k].slot) : scan_foot;
+        within += near ? 1 : 0;
+      }
+      const bool same =
+          (best == scan || (std::isinf(best) && std::isinf(scan))) && foot == scan_foot;
+      differing += same ? 0 : 1;
+      tied += (within > 1) ? 1 : 0;
+      compared++;
+    }
+  }
+  CHECK(differing == 0);
+  CHECK(compared == 60 * 400);
+  CHECK(tied > 1000);
 }
 
 }  // namespace palace
