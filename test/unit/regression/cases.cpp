@@ -64,13 +64,19 @@ struct SlabLayout
 // ports. Port 2 normalizes the transmitted wave to the power it carries, which in a lossy
 // exit medium of index n is proportional to Re n. The frequencies come from the CSV, and
 // must be those of the reference: they must print exactly in its nine significant digits,
-// or the oracle sees the rounding where the S-parameters are steep.
+// or the oracle sees the rounding where the S-parameters are steep. The reflected and
+// transmitted amplitudes are those of the given polarizations at ports 1 and 2, and the
+// other channels vanish: a linear polarization is kept, and a circular one keeps its
+// handedness in transmission and reverses it in reflection.
 palace::test::CustomCheck
 TestDielectricSlab(std::function<std::complex<double>(double)> epsilon_r, SlabLayout layout,
-                   double amplitude_tol = 1.0e-7)
+                   double amplitude_tol = 1.0e-7, std::string_view reflected = "TE",
+                   std::string_view transmitted = "TE")
 {
-  return [epsilon_r, layout, amplitude_tol](palace::Table &actual, palace::Table &reference,
-                                            const std::filesystem::path &)
+  const auto reflected_header = "|S[P1(0;0)" + std::string(reflected) + "][1]| (dB)";
+  const auto transmitted_header = "|S[P2(0;0)" + std::string(transmitted) + "][1]| (dB)";
+  return [epsilon_r, layout, amplitude_tol, reflected_header, transmitted_header](
+             palace::Table &actual, palace::Table &reference, const std::filesystem::path &)
   {
     REQUIRE(reference.n_rows() > 0);
     REQUIRE(actual.n_rows() == reference.n_rows());
@@ -104,9 +110,9 @@ TestDielectricSlab(std::function<std::complex<double>(double)> epsilon_r, SlabLa
         const double magnitude = std::pow(10.0, actual[column].data[row] / 20.0);
         const double phase = actual[column + 1].data[row] * std::numbers::pi / 180.0;
         const auto amplitude = std::polar(magnitude, phase);
-        const auto expected = header == "|S[P1(0;0)TE][1]| (dB)"   ? reflection
-                              : header == "|S[P2(0;0)TE][1]| (dB)" ? transmission
-                                                                   : std::complex<double>{};
+        const auto expected = header == reflected_header     ? reflection
+                              : header == transmitted_header ? transmission
+                                                             : std::complex<double>{};
         CHECK(std::abs(amplitude - expected) < amplitude_tol);
         outgoing_power += std::norm(amplitude);
       }
@@ -4100,6 +4106,48 @@ TEST_CASE("floquet_dielectric_slab_lossy", "[Serial][Parallel][Regression]")
       TestDielectricSlab([](double) { return std::complex<double>{4.0, -4.0 * 0.05}; },
                          {.front = 0.0375, .thickness = 0.005, .back = 0.0375}, 2.0e-8);
   palace::test::RunRegressionCase("dielectric_slab", "lossy.json", "lossy", opts);
+}
+
+// The lossless slab with a right-hand circular incident wave from port 1, whose outward
+// normal is -z: the reflected wave is left-handed and the transmitted one right-handed,
+// both with the TE amplitudes of the Fresnel solution.
+TEST_CASE("floquet_dielectric_slab_circular", "[Serial][Parallel][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.paraview_fields = false;
+  opts.unstored_files = {"domain-E.csv", "error-indicators.csv"};
+  opts.custom_checks["port-floquet-S.csv"] = TestDielectricSlab(
+      [](double) { return std::complex<double>{4.0, 0.0}; },
+      {.front = 0.0375, .thickness = 0.005, .back = 0.0375}, 2.0e-8, "LHC", "RHC");
+  palace::test::RunRegressionCase("dielectric_slab", "circular.json", "circular", opts);
+}
+
+// A left-hand circular wave at 45° incidence through vacuum between the ports of the slab
+// mesh leaves through port 2 with all its power in the LHC channel. TE and TM carry
+// different powers per unit tangential field at oblique incidence: equal tangential fields
+// would make the wave elliptical, with the fraction (1 - cos θ)² / (2 (1 + cos² θ)) of
+// its power in the RHC channel, -15.4 dB at 45°.
+TEST_CASE("floquet_vacuum_circular_oblique", "[Serial][Parallel][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.paraview_fields = false;
+  opts.unstored_files = {"domain-E.csv", "error-indicators.csv"};
+  opts.custom_checks["port-floquet-S.csv"] =
+      [](palace::Table &actual, palace::Table &, const std::filesystem::path &)
+  {
+    REQUIRE(actual.n_rows() == 1);
+    REQUIRE(actual.n_cols() == 9);
+    for (std::size_t c = 1; c + 1 < actual.n_cols(); c += 2)
+    {
+      const auto &header = actual[c].header_text;
+      INFO("Floquet channel: " << header);
+      const double magnitude = std::pow(10.0, actual[c].data[0] / 20.0);
+      const double expected = (header == "|S[P2(0;0)LHC][1]| (dB)") ? 1.0 : 0.0;
+      CHECK(std::abs(magnitude - expected) < 1.0e-8);
+    }
+  };
+  palace::test::RunRegressionCase("dielectric_slab", "circular_oblique.json",
+                                  "circular_oblique", opts);
 }
 
 // Adaptive sweep of a 5 mm slab with the Lorentz permittivity 2 + f0^2 / (f0^2 - f^2 +
