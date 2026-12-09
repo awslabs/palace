@@ -1168,6 +1168,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     MINORS 144): stated at the cell classifier and pinned by a case (the canonical key's
     direction and metal side flipped together leave every class and energy bit for bit).
     Switch-off outputs unchanged.
+  - IDENTIFICATION v2, THE WALK'S EXTRA SEGMENTS (lane idv2-wire; the Maxwell route's named
+    edit of the station walk, ruling WM-R28, taken byte for byte): a section integrand may
+    give per station extra segments in the stored section's coordinates that the same walk
+    walks and never loads, their pieces told before the station's read; without them the
+    walk is bit-equal (the electrostatic route gives none). Switch-off outputs unchanged.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the

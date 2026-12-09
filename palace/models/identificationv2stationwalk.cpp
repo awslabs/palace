@@ -479,7 +479,8 @@ bool ReadingKnotsFinite(std::span<const ContactRun> runs, std::span<const double
 
 // An item of the owner's: kind 0 a station's sub-segment (a = the station, b = the
 // sub-segment, length its length in um), kind 1 a group's probe (a = the group, b = its
-// reading point); `app` its stretch's application.
+// reading point), kind 2 a station's extra segment (SectionIntegrand::feet: a = the
+// station, b = its place in the list); `app` its stretch's application.
 struct OwnerItem
 {
   std::size_t app = 0;
@@ -622,6 +623,19 @@ std::vector<StretchApplication> ApplySectionsAtStations(
               PlacedKnot(frame, &xy[2 * sub.first], ls),
               PlacedKnot(frame, &xy[2 * last], ls), inward);
         }
+        const auto extra = integrand.feet ? integrand.feet(apps.size(), j, b)
+                                          : std::vector<std::array<double, 6>>{};
+        for (std::size_t e = 0; e < extra.size(); e++)
+        {
+          const auto &x = extra[e];
+          Point3 inward;
+          for (int c = 0; c < 3; c++)
+          {
+            inward[c] = x[4] * frame.normal[c] + x[5] * frame.up[c];
+          }
+          add({apps.size(), 2, j, e, std::hypot(x[2] - x[0], x[3] - x[1])},
+              PlacedKnot(frame, &x[0], ls), PlacedKnot(frame, &x[2], ls), inward);
+        }
       }
       for (std::size_t k = 0; k < s.group_points.size() && !integrand.station; k++)
       {
@@ -732,11 +746,13 @@ std::vector<StretchApplication> ApplySectionsAtStations(
   };
   // THE OWNER'S ASSEMBLY (design note 4.1, 7.4 (4), 19.6): per stretch its items' ids.
   std::vector<std::vector<std::vector<std::size_t>>> walls(apps.size()),
-      probes(apps.size());
+      probes(apps.size()), extras(apps.size());
   for (std::size_t id = 0; id < owned.size(); id++)
   {
     const auto &o = owned[id];
-    auto &list = (o.kind == 0) ? walls[o.app] : probes[o.app];
+    auto &list = (o.kind == 0)   ? walls[o.app]
+                 : (o.kind == 1) ? probes[o.app]
+                                 : extras[o.app];
     list.resize(std::max(list.size(), o.a + 1));
     list[o.a].push_back(id);
   }
@@ -862,6 +878,15 @@ std::vector<StretchApplication> ApplySectionsAtStations(
           lengths[u] = owned[walls[ai][j][u]].length;
         }
         GroupPotentials own;  // the station's own group potentials (WM-R6): the integrand's
+        if (integrand.foot)
+        {
+          std::vector<std::vector<PieceValues>> extra;
+          for (std::size_t e = 0; j < extras[ai].size() && e < extras[ai][j].size(); e++)
+          {
+            extra.push_back(values(extras[ai][j][e], fi));
+          }
+          integrand.foot(ai, j, fi, std::move(extra));
+        }
         if (integrand.station)
         {
           integrand.station(ai, j, fi, b, subs[ai], lengths, wall, own);

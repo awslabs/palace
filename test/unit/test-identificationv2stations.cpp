@@ -545,7 +545,8 @@ struct StationRun
 };
 StationRun RunStations(mfem::ParMesh &mesh, const std::vector<SectionStretch> &stretches,
                        const HeldEntries &held, const Field &g, int order,
-                       double length_scale = 1.0, double t_um = 0.0)
+                       double length_scale = 1.0, double t_um = 0.0,
+                       const SectionIntegrand &integrand = {})
 {
   StationRun run;
   const double R = 1.0, tau = kInFaceToleranceOverR * R, ls = length_scale;
@@ -564,9 +565,9 @@ StationRun RunStations(mfem::ParMesh &mesh, const std::vector<SectionStretch> &s
   u.ProjectCoefficient(c);
   const std::array<const mfem::ParGridFunction *, 1> fields = {&u};
   const std::array<double, 1> excitation = {1.0};
-  run.apps =
-      ApplySectionsAtStations(mesh, stretches, run.blocks, run.stations, held, fields,
-                              excitation, {tau * ls, kDeltaOutOverR * R * ls, ls, t_um});
+  run.apps = ApplySectionsAtStations(
+      mesh, stretches, run.blocks, run.stations, held, fields, excitation,
+      {tau * ls, kDeltaOutOverR * R * ls, ls, t_um}, integrand);
   return run;
 }
 
@@ -949,6 +950,47 @@ TEST_CASE("IdentificationV2 stations: T-QUAD, the box in mm against the box in u
                      CompareUnits(RunStations(mesh, stretches, held, Quadratic, 2, 1.0e-3),
                                   reference, 1.0e-13);
                    });
+}
+
+TEST_CASE("IdentificationV2 stations: a section integrand's extra segments are walked and "
+          "never loaded (the Maxwell route's walk edit, ruling WM-R28)",
+          "[identificationv2][Serial]")
+{
+  // The T-QUAD box and its first stretch (p = 2) with one extra segment a station (the
+  // stored section's (0, 0) -> (1, 0), held by the side (0, 1)): every application bit for
+  // bit as without it (CompareRuns), the foot told at every station and field once, and
+  // each segment's pieces in order and tiling [0, 1] (their ends shared to 1e-12).
+  HeldEntries held;
+  held.builds.emplace("sec", SectionBuild("sec", 3.0, 6, 6));
+  const std::vector<SectionStretch> stretches = {
+      Stretch(0, "sec", {0, 0, 0, 20, 0, 0}, 1.0, 19.0, 1, 1, {{10, -5, 0}, {10, 5, 0}})};
+  const BoxSpec box;
+  auto serial = Box(box, false);
+  mfem::ParMesh whole(MPI_COMM_SELF, serial);
+  const auto reference = RunStations(whole, stretches, held, Quadratic, 2);
+  SectionIntegrand extra;
+  std::size_t told = 0, tiled = 0;
+  extra.feet = [](std::size_t, std::size_t, const StoredBuild &)
+  { return std::vector<std::array<double, 6>>{{0.0, 0.0, 1.0, 0.0, 0.0, 1.0}}; };
+  extra.foot = [&](std::size_t, std::size_t, std::size_t,
+                   std::vector<std::vector<PieceValues>> &&pieces)
+  {
+    told++;
+    REQUIRE(pieces.size() == 1);
+    double t = 0.0;
+    bool ordered = !pieces[0].empty();
+    for (const auto &piece : pieces[0])
+    {
+      ordered = ordered && std::abs(piece.t0 - t) <= 1.0e-12 && piece.t1 > piece.t0;
+      t = piece.t1;
+    }
+    tiled += (ordered && std::abs(t - 1.0) <= 1.0e-12) ? 1 : 0;
+  };
+  const auto with = RunStations(whole, stretches, held, Quadratic, 2, 1.0, 0.0, extra);
+  CompareRuns(with, reference);
+  REQUIRE(!reference.apps.empty());
+  CHECK(told == reference.apps[0].stations.size());  // one field
+  CHECK(tiled == told);
 }
 
 TEST_CASE(
