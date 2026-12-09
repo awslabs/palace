@@ -4,9 +4,11 @@
 #include "identificationv2maxwellsections.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <limits>
 #include <numeric>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <mfem.hpp>
@@ -326,11 +328,15 @@ MaxwellRunCheck RunCheckOf(const StretchApplication &app,
   return x;
 }
 
-// A served build's contact runs and feet into `state`, formed once (where a station of it
-// is first placed or read); nothing kept where they throw.
-void FormSectionReads(MaxwellSectionState &state, const StoredBuild &build)
+// A served build's contact runs and feet into `state` for its stretch's places not read
+// (WR-R54; WM-R37: a run at such a place is not read: its knots would be read off the
+// device's metal), formed once a key (where a station of it is first placed or read);
+// nothing kept where they throw.
+void FormSectionReads(MaxwellSectionState &state, const StoredBuild &build,
+                      std::uint8_t places)
 {
-  if (state.runs.count(build.row.name) > 0)
+  const SectionReadKey key{build.row.name, places};
+  if (state.runs.count(key) > 0)
   {
     return;
   }
@@ -345,9 +351,28 @@ void FormSectionReads(MaxwellSectionState &state, const StoredBuild &build)
       build.entry.at("rep_conductors").get<std::vector<std::vector<int>>>();
   auto runs =
       SectionContactRuns(build.stored.X, build.stored.group, p, smp_groups, state.t_um);
-  state.feet[build.row.name] =
+  std::set<int> had, kept;  // the groups with a readable run before and after
+  double taken = 0.0;
+  std::erase_if(runs,
+                [&](const ContactRun &r)
+                {
+                  const bool off = r.readable && r.sheet >= 0 &&
+                                   ((places >> ContactPlaceBit(r.sheet, r.side)) & 1) != 0;
+                  if (r.readable)
+                  {
+                    had.insert(r.group);
+                  }
+                  if (r.readable && !off)
+                  {
+                    kept.insert(r.group);
+                  }
+                  taken += off ? 1.0 : 0.0;
+                  return off;  // a sliver stays: it is not read either way
+                });
+  state.masked[key] = {taken, static_cast<double>(had.size() - kept.size())};
+  state.feet[key] =
       SectionFeet(p, smp_groups, runs, build.stored.X, build.stored.group, state.t_um);
-  state.runs.emplace(build.row.name, std::move(runs));
+  state.runs.emplace(key, std::move(runs));
 }
 
 }  // namespace
@@ -388,9 +413,12 @@ SectionIntegrand MaxwellSectionIntegrand(MaxwellSectionState &state)
     groups.spread.assign(G, 0.0);
     try
     {
-      FormSectionReads(state, build);
-      const auto &runs = state.runs.at(build.row.name);
-      const auto &feet = state.feet.at(build.row.name);
+      const auto told = state.places.find(app);  // the feet member's (WR-R54)
+      const SectionReadKey key{build.row.name,
+                               (told != state.places.end()) ? told->second : 0};
+      FormSectionReads(state, build, key.second);
+      const auto &runs = state.runs.at(key);
+      const auto &feet = state.feet.at(key);
       std::vector<WallPoint> at;
       for (const auto &foot : feet)
       {
@@ -427,18 +455,20 @@ SectionIntegrand MaxwellSectionIntegrand(MaxwellSectionState &state)
       groups.conductors = true;
     }
   };
-  out.feet = [&state](std::size_t, std::size_t, const StoredBuild &build)
+  out.feet =
+      [&state](std::size_t app, std::size_t, const StoredBuild &build, std::uint8_t places)
   {
     std::vector<std::array<double, 6>> segments;
+    state.places[app] = places;  // the station member's key (WR-R54; WM-R37)
     try
     {
-      FormSectionReads(state, build);
+      FormSectionReads(state, build, places);
     }
     catch (const std::exception &)
     {
       return segments;  // the station's read throws the same and tells it
     }
-    for (const auto &foot : state.feet.at(build.row.name))
+    for (const auto &foot : state.feet.at({build.row.name, places}))
     {
       for (const auto &s : foot.starts)
       {
@@ -513,6 +543,7 @@ std::vector<MaxwellSectionScale> FinishMaxwellSections(
       rows->back().cause = word ? apps[ai].fallback : "-";
     }
   }
+  std::array<double, 3> masked{};  // WR-R54 (WM-R37): runs taken out, places, blind groups
   for (std::size_t ai = 0; ai < A; ai++)
   {
     auto &app = apps[ai];
@@ -521,6 +552,13 @@ std::vector<MaxwellSectionScale> FinishMaxwellSections(
       continue;
     }
     const auto in = entering(ai);
+    const auto &st = stretches.at(app.stretch);
+    const SectionReadKey key{st.build, st.unread_places};  // the station member's key
+    if (const auto m = state.masked.find(key); m != state.masked.end())
+    {
+      masked[0] += m->second[0], masked[2] += m->second[1];
+      masked[1] += static_cast<double>(std::popcount(st.unread_places));
+    }
     for (std::size_t f = 0; f < fields; f++)
     {
       double reading = 0.0, contact = 0.0, misclosure = 0.0, foot = 0.0;
@@ -584,7 +622,7 @@ std::vector<MaxwellSectionScale> FinishMaxwellSections(
         const double scale = (out[f].scale > 0.0) ? out[f].scale : MaxwellRunCheck::kNaN;
         x.reading = reading / scale, x.contact = contact, x.wall_scale = wall_scale;
         x.misclosure = misclosure, x.misclosure_rel = misclosure / scale;
-        const auto feet = state.feet.find(stretches.at(app.stretch).build);
+        const auto feet = state.feet.find(key);
         if (footed && feet != state.feet.end())  // WM-R33: the largest difference's foot
         {
           const auto fa = static_cast<std::size_t>(footed->foot_at);
@@ -595,7 +633,7 @@ std::vector<MaxwellSectionScale> FinishMaxwellSections(
         }
         rows->push_back(std::move(x));
       }
-      const auto runs = state.runs.find(stretches.at(app.stretch).build);
+      const auto runs = state.runs.find(key);
       const bool sliver = runs != state.runs.end() &&
                           std::any_of(runs->second.begin(), runs->second.end(),
                                       [](const ContactRun &r) { return !r.readable; });
@@ -621,9 +659,10 @@ std::vector<MaxwellSectionScale> FinishMaxwellSections(
   // THE CONTACT RUNS' COUNTS (WM-R12, WM-R13; over ranks, in double): the sections' runs
   // and the 3D reads' owners CONDUCTORS by their contact runs and those served holding a
   // CONTACT-SLIVER; the largest departure that passed, the smallest refused.
-  std::vector<double> counts(4 * fields + 2, 0.0), range(2 * fields, 0.0);
+  std::vector<double> counts(4 * fields + 5, 0.0), range(2 * fields, 0.0);
   counts[4 * fields] = three_d ? three_d->unread_rows : 0.0;  // WR-R50 (WM-R35)
   counts[4 * fields + 1] = three_d ? three_d->unread_placements : 0.0;
+  std::copy(masked.begin(), masked.end(), counts.begin() + 4 * fields + 2);  // WR-R54
   for (std::size_t f = 0; f < fields; f++)
   {
     const auto &o = out[f];
@@ -645,6 +684,9 @@ std::vector<MaxwellSectionScale> FinishMaxwellSections(
     o.contact_runs = counts[4 * f], o.sliver_runs = counts[4 * f + 1];
     o.contact_3d = counts[4 * f + 2], o.sliver_3d = counts[4 * f + 3];
     o.unread_rows_3d = counts[4 * fields], o.unread_placements_3d = counts[4 * fields + 1];
+    o.unread_runs_sections = counts[4 * fields + 2];
+    o.unread_places_sections = counts[4 * fields + 3];
+    o.blind_groups_sections = counts[4 * fields + 4];
     o.largest_passing = range[2 * f], o.smallest_refused = -range[2 * f + 1];
   }
   // THE COUNT OF WM-R6 (information): the 3D reads CONDUCTORS by their own A_max whose

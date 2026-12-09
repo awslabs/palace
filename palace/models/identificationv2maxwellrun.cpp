@@ -118,6 +118,9 @@ nlohmann::json FieldMetadata(const MaxwellFieldRaw &raw, const ServedPartResult 
                   {"ContactSliver3D", scale.sliver_3d},
                   {"ContactUnreadRows3D", scale.unread_rows_3d},
                   {"ContactUnreadPlacements3D", scale.unread_placements_3d},
+                  {"ContactUnreadRunsSections", scale.unread_runs_sections},
+                  {"ContactUnreadPlacesSections", scale.unread_places_sections},
+                  {"ContactBlindGroupsSections", scale.blind_groups_sections},
                   {"ContactLargestPassing", scale.largest_passing},
                   {"ContactSmallestRefused", std::isfinite(scale.smallest_refused)
                                                  ? nlohmann::json(scale.smallest_refused)

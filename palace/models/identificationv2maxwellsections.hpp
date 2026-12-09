@@ -11,6 +11,7 @@
 #include <map>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 #include <mpi.h>
 #include "models/identificationv2contactruns.hpp"
@@ -127,17 +128,23 @@ struct MaxwellStationRead
 // station member; `defect` a station's that cannot be read (its text; the run then stops on
 // every rank in FinishMaxwellSections, before its first collective); `t_um` the matching
 // tolerance t (the readable contacts' 2 t, ServingSettings::t_um); `runs` and `feet` per
-// served build its wall's contact runs (SectionContactRuns on its SMP) and its feet
-// (SectionFeet, WM-R33), formed where a station of it is first placed or read; `pieces`
-// the feet's pieces of the station and field the walk tells (the integrand's foot member),
-// read by its station member.
+// served build and its stretch's places not read (WR-R54; WM-R37) its wall's contact runs
+// (SectionContactRuns on its SMP) less those at a place not read, and its feet
+// (SectionFeet on those runs, WM-R33), formed where a station of it is first placed or
+// read; `places` per application its stretch's places not read (told by the feet member);
+// `masked` per key the readable runs taken out and the groups left with none (in double);
+// `pieces` the feet's pieces of the station and field the walk tells (the integrand's foot
+// member), read by its station member.
+using SectionReadKey = std::pair<std::string, std::uint8_t>;
 struct MaxwellSectionState
 {
   std::vector<std::vector<std::vector<MaxwellStationRead>>> reads;
   std::string defect;
   double t_um = 0.0;
-  std::map<std::string, std::vector<ContactRun>> runs;
-  std::map<std::string, std::vector<SectionFoot>> feet;
+  std::map<SectionReadKey, std::vector<ContactRun>> runs;
+  std::map<SectionReadKey, std::vector<SectionFoot>> feet;
+  std::map<std::size_t, std::uint8_t> places;
+  std::map<SectionReadKey, std::array<double, 2>> masked;
   std::vector<std::vector<PieceValues>> pieces;
 };
 
@@ -169,7 +176,10 @@ SectionIntegrand MaxwellSectionIntegrand(MaxwellSectionState &state);
 // (their read in `three_d`) CONDUCTORS by the contact check, those served holding a
 // CONTACT-SLIVER, and over both kinds the largest contact departure that passed and the
 // smallest refused (none: infinity); the 3D placements' contact rows the lookup's map did
-// not read and the placements holding one (WM-R35; WR-R50; the same at every field). `rows`
+// not read and the placements holding one (WM-R35; WR-R50; the same at every field); the
+// section runs' readable contact runs taken out at a place not read, those places and the
+// groups left with no readable run (WR-R54; WM-R37; over the applications, the same at
+// every field). `rows`
 // (null: none): per run decided and field its
 // MaxwellRunCheck, appended where the run is decided (rulings WM-R23 (A), WM-R24; an
 // application with a word: that word, its numbers NaN).
@@ -179,6 +189,8 @@ struct MaxwellSectionScale
   double contact_runs = 0.0, sliver_runs = 0.0, contact_3d = 0.0, sliver_3d = 0.0;
   double largest_passing = 0.0, smallest_refused = std::numeric_limits<double>::infinity();
   double unread_rows_3d = 0.0, unread_placements_3d = 0.0;
+  double unread_runs_sections = 0.0, unread_places_sections = 0.0;
+  double blind_groups_sections = 0.0;
 };
 std::vector<MaxwellSectionScale> FinishMaxwellSections(
     const MaxwellSectionState &state, std::vector<StretchApplication> &apps,

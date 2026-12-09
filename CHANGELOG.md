@@ -888,6 +888,13 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     Maxwell gauge, group potentials, spread and contact runs; palace.json's Reading gains
     ContactUnreadRows3D and ContactUnreadPlacements3D. Value-changing where a placement
     holds such rows.
+    THE SECTIONS' PLACES NOT READ ON THE MAXWELL ROUTE (ruling WM-R37; the wiring's WR-R53
+    and WR-R54 joined): a section run's readable contact run at a place of its stretch that
+    the lookup did not read is taken out before the Maxwell reading (group potentials,
+    departures, the contact check); a group left with no readable run takes the section
+    foot by the rule above. palace.json's Reading gains ContactUnreadRunsSections,
+    ContactUnreadPlacesSections and ContactBlindGroupsSections. Value-changing where a
+    stretch holds such a place.
   - IDENTIFICATION v2, THE WIRING, the stored models' energies (lane idv2-wire, W3a;
     `identificationv2servingenergies.hpp`): on a rank's block of served owners, each
     owner's first candidate in rank whose archive passes is taken, its frame checked against

@@ -301,7 +301,9 @@ double SectionContactDeparture(std::span<const ContactRun> runs,
 // x1, y1; the side n_x, n_y that holds a segment lying in a face's plane), placed by the
 // station's frame and walked with its wall by the same walk, never loaded; before `station`
 // at each field, `foot` receives each extra segment's pieces (in the order given, sorted by
-// (t0, t1)). Without `feet` the walk is bit-equal.
+// (t0, t1)). `feet` also takes the stretch's contact places the lookup did not read
+// (SectionStretch::unread_places, ruling WR-R54; WM-R37). Without `feet` the walk is
+// bit-equal.
 struct SectionIntegrand
 {
   std::function<void(const mfem::ParGridFunction *field, int cell,
@@ -314,8 +316,8 @@ struct SectionIntegrand
                      std::span<const double> lengths,
                      std::vector<std::vector<PieceValues>> &wall, GroupPotentials &groups)>
       station;
-  std::function<std::vector<std::array<double, 6>>(std::size_t app, std::size_t j,
-                                                   const StoredBuild &build)>
+  std::function<std::vector<std::array<double, 6>>(
+      std::size_t app, std::size_t j, const StoredBuild &build, std::uint8_t unread_places)>
       feet;
   std::function<void(std::size_t app, std::size_t j, std::size_t field,
                      std::vector<std::vector<PieceValues>> &&pieces)>

@@ -623,8 +623,9 @@ std::vector<StretchApplication> ApplySectionsAtStations(
               PlacedKnot(frame, &xy[2 * sub.first], ls),
               PlacedKnot(frame, &xy[2 * last], ls), inward);
         }
-        const auto extra = integrand.feet ? integrand.feet(apps.size(), j, b)
-                                          : std::vector<std::array<double, 6>>{};
+        const auto extra = integrand.feet
+                               ? integrand.feet(apps.size(), j, b, s.unread_places)
+                               : std::vector<std::array<double, 6>>{};
         for (std::size_t e = 0; e < extra.size(); e++)
         {
           const auto &x = extra[e];
