@@ -24,6 +24,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators_all.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include "fem/boundary_physical_trace.hpp"
 #include "fem/coefficient.hpp"
 #include "fem/gridfunction.hpp"
 #include "fem/integrator.hpp"
@@ -1336,16 +1337,47 @@ TEST_CASE_METHOD(test::SharedTempDir, "PostOperator two-sided boundary ParaView 
   // vector of that side, tagged by the attribute of the element on that side and the unit
   // normal into it. Exterior boundary elements are written once. Each process checks its
   // own piece, including the sides of interior boundary elements on a face shared with
-  // another process.
+  // another process, and the coarse sides of nonconforming interface faces.
   MPI_Comm comm = MPI_COMM_WORLD;
   const int dim = GENERATE(3, 2);
-  CAPTURE(dim);
+  const bool nonconforming = GENERATE(false, true);
+  CAPTURE(dim, nonconforming);
   constexpr int order = 2;
   constexpr double rtol = 5.0e-5;
   constexpr double atol = 5.0e-7;
 
   auto serial_mesh =
       (dim == 3) ? MakeSmallTetInterfaceSerialMesh() : MakeSmallTriInterfaceSerialMesh();
+  if (nonconforming)
+  {
+    // Refine an element below the interface and one above it, on interface faces which
+    // share no element, nonconformingly: the faces of the refined elements on the
+    // interface are then boundary elements whose other side is a coarse element.
+    serial_mesh->EnsureNCMesh(true);
+    std::vector<std::pair<int, int>> interface;  // Lower and upper element of each face
+    for (int i = 0; i < serial_mesh->GetNBE(); i++)
+    {
+      if (serial_mesh->GetBdrAttribute(i) == 7)
+      {
+        int f, o, e1, e2;
+        serial_mesh->GetBdrElementFace(i, &f, &o);
+        serial_mesh->GetFaceElements(f, &e1, &e2);
+        REQUIRE((e1 >= 0 && e2 >= 0));
+        interface.emplace_back((serial_mesh->GetAttribute(e1) == 1) ? e1 : e2,
+                               (serial_mesh->GetAttribute(e1) == 1) ? e2 : e1);
+      }
+    }
+    REQUIRE(interface.size() >= 2);
+    const int lower = interface.front().first, upper = interface.front().second;
+    const auto other =
+        std::find_if(interface.rbegin(), interface.rend(), [&](const auto &elems)
+                     { return elems.first != lower && elems.second != upper; });
+    REQUIRE(other != interface.rend());
+    mfem::Array<int> refs;
+    refs.Append(lower);
+    refs.Append(other->second);
+    serial_mesh->GeneralRefinement(refs, 1);
+  }
   IoData iodata(Units(1.0e-4, 2.5e-4));
   iodata.problem.type = ProblemType::EIGENMODE;
   iodata.problem.verbose = 0;
@@ -1386,6 +1418,8 @@ TEST_CASE_METHOD(test::SharedTempDir, "PostOperator two-sided boundary ParaView 
   mesh.push_back(std::make_unique<Mesh>(std::move(par_mesh)));
   auto &pmesh = mesh.front()->Get();
 
+  const long long local_unions_before = BoundaryPhysicalTraceCache::LocalUnionGroupCount();
+  const long long ghost_unions_before = BoundaryPhysicalTraceCache::GhostUnionGroupCount();
   SpaceOperator space_op(iodata, mesh);
   PostOperator<ProblemType::EIGENMODE> post_op(iodata, space_op);
   GridFunction E(space_op.GetNDSpace(), true), B(space_op.GetCurlSpace(), true);
@@ -1394,10 +1428,31 @@ TEST_CASE_METHOD(test::SharedTempDir, "PostOperator two-sided boundary ParaView 
   ComplexVector b_true(space_op.GetCurlSpace().GetTrueVSize());
   GetTrueDofs(E, e_true);
   GetTrueDofs(B, b_true);
+  // The written fields are those of the true dofs, which on a nonconforming mesh constrain
+  // the projected values on the fine side of a nonconforming face: compare with them.
+  for (auto [gf, x] : {std::pair{&E, &e_true}, std::pair{&B, &b_true}})
+  {
+    gf->Real().SetFromTrueDofs(x->Real());
+    gf->Imag().SetFromTrueDofs(x->Imag());
+    gf->Real().ExchangeFaceNbrData();
+    gf->Imag().ExchangeFaceNbrData();
+  }
   post_op.MeasureAndPrintAll(0, e_true, b_true, {1.0, 0.1}, 0.0, 0.0, 1);
   const auto boundary_vtu =
       ReadFile(fs::path(iodata.problem.output) / "paraview" / "eigenmode_boundary" /
                "Cycle000001" / fmt::format("proc{:06d}.vtu", Mpi::Rank(comm)));
+  if (nonconforming)
+  {
+    // The coarse sides of the interface faces of the refined elements are evaluated once
+    // for the fine faces which share them (coarse-face unions), on another process in
+    // parallel.
+    long long unions[2] = {
+        BoundaryPhysicalTraceCache::LocalUnionGroupCount() - local_unions_before,
+        BoundaryPhysicalTraceCache::GhostUnionGroupCount() - ghost_unions_before};
+    Mpi::GlobalSum(2, unions, comm);
+    CHECK(unions[0] + unions[1] > 0);
+    CHECK((partitioning.empty() || unions[1] > 0));
+  }
   RequirePointFieldUsesAppendedData(boundary_vtu, "Normal");
 
   // The cells: one for every boundary element and one more for every interior one, with
