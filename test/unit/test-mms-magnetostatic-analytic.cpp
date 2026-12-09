@@ -90,7 +90,7 @@ const MmsCase &TrigCase()
 using namespace palace::testing::mms::magnetostatic;
 
 TEST_CASE("Magnetostatic MMS analytic is exact for a polynomial in the FE space",
-          "[magnetostatic][mms][analytic][Serial][Parallel][Long]")
+          "[magnetostatic][mms][analytic][Serial][Parallel]")
 {
   CheckPolynomialExactness(analytic::PolynomialCase());
 }

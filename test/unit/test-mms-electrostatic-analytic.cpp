@@ -157,13 +157,13 @@ const MmsCase &CurvedCylinderTrigCase()
 using namespace palace::testing::mms::electrostatic;
 
 TEST_CASE("Electrostatic MMS analytic is exact for a polynomial in the FE space",
-          "[electrostatic][mms][analytic][Serial][Parallel][Long]")
+          "[electrostatic][mms][analytic][Serial][Parallel]")
 {
   CheckPolynomialExactness(analytic::PolynomialCase());
 }
 
 TEST_CASE("Electrostatic MMS analytic handles a Neumann boundary",
-          "[electrostatic][mms][analytic][Serial][Parallel][Long]")
+          "[electrostatic][mms][analytic][Serial][Parallel]")
 {
   CheckNeumannBoundary(analytic::PolynomialCase());
 }
