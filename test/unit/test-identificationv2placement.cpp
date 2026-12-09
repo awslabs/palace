@@ -650,6 +650,92 @@ TEST_CASE("IdentificationV2 mesh side: the entries a rank holds are read once",
   CHECK(PlacementWork(StoreDir(), unbuilt, placements, MPI_COMM_WORLD)[0] == 7712);
 }
 
+TEST_CASE("IdentificationV2 mesh side: a rank's index rows are the whole index's for its "
+          "names (M2)",
+          "[identificationv2][Serial][Parallel]")
+{
+  // The whole index on the root alone (the others pass an empty one, ruling WR-R58's M2);
+  // each rank asks for its own names (rank 1 none; a name twice; one not listed; the
+  // section key's three builds on every third rank): its rows are the whole index's rows
+  // of those names in the index's order, its header the index's fields without the two
+  // lists, its key refusals those of its rows' keys, and its builds read as from the whole.
+  StoreReadOptions options;
+  options.developer = true;
+  auto whole = ReadStoreIndex(StoreDir(), options);
+  REQUIRE((!whole.refusal && whole.key_refusals.empty()));
+  whole.key_refusals["no such key"] = {"RANK", "a key no row holds"};
+  const auto cut = std::find_if(whole.rows.begin(), whole.rows.end(),
+                                [](const StoreIndexRow &r) { return r.name == kCut; });
+  REQUIRE(cut != whole.rows.end());
+  whole.key_refusals[cut->key] = {"RANK", "the cut's key, planted"};
+  const int rank = Mpi::Rank(MPI_COMM_WORLD);
+  const bool root = Mpi::Root(MPI_COMM_WORLD);
+  std::vector<std::string> names;
+  if (rank != 1)
+  {
+    names = (rank % 2 == 0) ? std::vector<std::string>{kCut, kWindow, kCut, "3d/none"}
+                            : std::vector<std::string>{kS7};
+    for (const auto &row : whole.rows)
+    {
+      if (row.family == "SECTION" && rank % 3 == 0)
+      {
+        names.push_back(row.name);
+      }
+    }
+  }
+  const auto mine =
+      IndexRowsOfNames(root ? whole : StoreIndex{}, StoreDir(), names, MPI_COMM_WORLD);
+  std::vector<std::string> want, got;  // the rows' names, in the whole index's order
+  for (const auto &row : whole.rows)
+  {
+    if (std::count(names.begin(), names.end(), row.name) > 0)
+    {
+      want.push_back(row.name);
+    }
+  }
+  for (const auto &row : mine.rows)
+  {
+    got.push_back(row.name);
+  }
+  CHECK(got == want);
+  CHECK((!mine.refusal && mine.test == whole.test &&
+         mine.matching_radius == whole.matching_radius));
+  auto fields = whole.fields;
+  fields.erase("Entries3D"), fields.erase("Sections");
+  CHECK(mine.fields == fields);
+  const bool asks_cut = std::count(names.begin(), names.end(), kCut) > 0;
+  CHECK(mine.key_refusals.size() == (asks_cut ? 1U : 0U));
+  CHECK((!asks_cut || mine.key_refusals.at(cut->key).what == "the cut's key, planted"));
+  for (std::size_t r = 0; r < mine.rows.size(); r++)
+  {
+    const auto &w =
+        *std::find_if(whole.rows.begin(), whole.rows.end(),
+                      [&](const StoreIndexRow &x) { return x.name == mine.rows[r].name; });
+    CHECK(std::tie(w.family, w.key, w.kind, w.entry_json_sha256, w.state, w.served,
+                   w.rank) == std::tie(mine.rows[r].family, mine.rows[r].key,
+                                       mine.rows[r].kind, mine.rows[r].entry_json_sha256,
+                                       mine.rows[r].state, mine.rows[r].served,
+                                       mine.rows[r].rank));
+  }
+  HeldEntries a, b;
+  HoldEntries(a, StoreDir(), whole, names, options);
+  HoldEntries(b, StoreDir(), mine, names, options);
+  REQUIRE(a.builds.size() == b.builds.size());
+  for (const auto &[name, x] : a.builds)
+  {
+    const auto &y = b.builds.at(name);
+    CHECK((x.refusal.has_value() == y.refusal.has_value() && x.entry == y.entry &&
+           x.has_arrays == y.has_arrays && x.sheet == y.sheet));
+  }
+  // A refused index: its refusal on every rank and no row.
+  StoreIndex refused;
+  refused.refusal = StoreRefusal{"STAMP", "a planted refusal"};
+  const auto none =
+      IndexRowsOfNames(root ? refused : StoreIndex{}, StoreDir(), names, MPI_COMM_WORLD);
+  CHECK((none.rows.empty() && none.refusal && none.refusal->check == "STAMP" &&
+         none.refusal->what == "a planted refusal" && none.fields.is_null()));
+}
+
 TEST_CASE("IdentificationV2 mesh side: the group potentials by position",
           "[identificationv2][Serial]")
 {

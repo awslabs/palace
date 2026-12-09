@@ -1082,6 +1082,12 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     first (within 1e-12 of the stretch's length, the rule of a run's end at a node); pieces
     that do not meet stay apart; the rule's bound of twice the matching tolerance at an end
     is unchanged. Switch-off outputs unchanged.
+  - IDENTIFICATION v2, THE STORE INDEX HELD ON THE ROOT ALONE (lane idv2-wire, ruling
+    WR-R58): the serving read the whole Version-4 index on every rank; the root now reads
+    it, and each rank gets the index's header and the rows of the builds its block may
+    read (with each box entry's parent, by the box_of of its entry.json) and their keys'
+    refusals: every build reads as from the whole index (a case over the 165 planted
+    faults). The stage lines print the index rows held. Outputs unchanged.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the

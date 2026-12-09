@@ -336,6 +336,16 @@ std::vector<std::int64_t> FirstCandidateRows(const StoreIndex &index,
                                              const std::vector<std::string> &names,
                                              MPI_Comm comm);
 
+// M2 (ruling WR-R58): THE INDEX HELD ON THE ROOT ALONE. `index` is the whole index on the
+// root (the other ranks pass an empty one); each rank passes the builds it may read. Each
+// rank gets the index's refusal, Test, R and fields without the two lists; every row of
+// each of its names and of each parent its names' entry.json give in box_of (read on the
+// rank), in the index's order; the key refusals of those rows' keys. HoldEntries,
+// ServeCandidates and ServeStoredModels read a build of those names from it exactly as
+// from the whole index. Collective.
+StoreIndex IndexRowsOfNames(const StoreIndex &index, const fs::path &store,
+                            const std::vector<std::string> &names, MPI_Comm comm);
+
 // Each placement's work (gap of wording W4 of lane p7-4d): the stored triangle count (the
 // rows of T) of its first candidate whose index row is BUILT, read on the root from T's NPY
 // header and broadcast; 0 where none is, or its archive gives no T (it goes to the fallback
