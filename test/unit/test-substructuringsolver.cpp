@@ -7747,9 +7747,12 @@ TEST_CASE("NestedDissection orders a system by the partition of its unknowns",
   // rows at the end in their order, every coupling between rows of nodes of which one is
   // the other or an ancestor of it (the separation of the tree), and the rows of a node
   // after those of the nodes below it; with leaves of one process, of groups of them
-  // ordered jointly (at most a third of the rows), and of all of them (one leaf).
+  // ordered jointly (at most a third of the rows), and of all of them (one leaf). With the
+  // rows of each mesh entity's unknowns grouped, those of a group are consecutive in their
+  // leaf's order.
   const int leaf_part = GENERATE(0, 3, 1);  // leaves of no rows, a third of them, all
-  CAPTURE(leaf_part);
+  const bool grouped = GENERATE(false, true);
+  CAPTURE(leaf_part, grouped);
   auto pmesh = MakeSplitCube(4);
   mfem::ND_FECollection fec(2, 3);
   mfem::ParFiniteElementSpace fes(pmesh.get(), &fec);
@@ -7810,8 +7813,39 @@ TEST_CASE("NestedDissection orders a system by the partition of its unknowns",
     jcn.push_back(extra);
   }
   const long long leaf_rows = leaf_part ? extra / leaf_part : 0;
+  std::vector<long long> groups;
+  if (grouped)
+  {
+    const auto entity = TrueDofEntities(fes);
+    for (std::size_t i = 0; i < rows.size(); i++)
+    {
+      groups.push_back((rows[i] >= 0) ? entity[rows[i]] : -1 - static_cast<long long>(i));
+    }
+  }
   const auto nd = NestedDissection(comm, static_cast<int>(rows.size()), irn, jcn, rows,
-                                   *fes.Dof_TrueDof_Matrix(), last, leaf_rows);
+                                   *fes.Dof_TrueDof_Matrix(), last, leaf_rows, groups);
+  if (grouped)
+  {
+    // The groups' positions in their leaf, on the processes of their rows.
+    std::map<long long, std::vector<int>> at;
+    for (std::size_t i = 0; i < rows.size(); i++)
+    {
+      if (nd.leaf_pos[i] >= 0)
+      {
+        at[groups[i]].push_back(nd.leaf_pos[i]);
+      }
+    }
+    double count[2] = {0.0, 0.0};  // groups apart, groups of several rows
+    for (auto &[key, pos] : at)
+    {
+      std::ranges::sort(pos);
+      count[0] += (pos.back() - pos.front() + 1 != static_cast<int>(pos.size()));
+      count[1] += (pos.size() > 1);
+    }
+    Mpi::GlobalSum(2, count, comm);
+    CHECK(count[0] == 0.0);
+    CHECK(count[1] > 0.0);
+  }
   const bool one_leaf = (nranks == 1 || leaf_part == 1), single = (leaf_part == 0);
   const auto nodes = gather(nd.node, false), ei = gather(irn, false),
              ej = gather(jcn, false), leaf_pos = gather(nd.leaf_pos, false);
