@@ -38,11 +38,15 @@ namespace palace::identv2
 
 // The line the root prints at the seam with the switch on: the stages of identification v2
 // run as diagnostics (they print and dump), the identification of record runs unchanged,
-// and a named stop of version 2 ends the run.
+// an electrostatic run with a Version-4 library also serves the route's own corrected
+// participations (over E_cons at fixed trace; DO-NOT-USE until the route's resolution
+// word), and a named stop of version 2 ends the run.
 inline constexpr std::string_view kSwitchOnLine =
     "IDENTIFICATION v2: the developer switch \"IdentificationV2\" is on; its stages run as "
-    "diagnostics only, and the identification of record runs unchanged; a named stop of "
-    "version 2 ends the run.\n";
+    "diagnostics, and the identification of record runs unchanged; an electrostatic run "
+    "with a Version-4 library also serves the route's own corrected surface participations "
+    "(p corrected = U_T / E_cons at fixed trace; its rows DO-NOT-USE until the route's "
+    "resolution word); a named stop of version 2 ends the run.\n";
 
 // A named setting (design note 4.6): the matching radius of the library of record in um,
 // 1.9, used where no library gives one (tests of the stages without a library).

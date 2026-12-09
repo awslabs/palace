@@ -1185,6 +1185,18 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     and `palace.json` `SurfaceResponse.V2Serving.PointsUnconvergedAcceptedByImage`. The old
     route's locator is unchanged by construction (the option is the new route's alone); on
     linear tetrahedra nothing moves. Switch-off outputs unchanged.
+  - IDENTIFICATION v2, THE SERVING ROUTE DOCUMENTED (lane idv2-wire, W8): the reference gains
+    the section 'Identification v2: serving a Version-4 library (electrostatic)' (the
+    developer route and its DO-NOT-USE rows; the corrected participation over the
+    energy-consistent total at fixed trace; the sentence for designers, a terminal
+    configuration made by attribute must hold one potential a connected conductor; the
+    order of serving and its run-time fallbacks; the totals and their formulas; the
+    coverage line and the ledgers; the device cells; the per-record file's columns and
+    axes; the stage and memory lines; the samples and points accepted by their image) and
+    the guide a paragraph for designers. The switch-on line printed at the seam now says that
+    an electrostatic run with a Version-4 library also serves the route's own corrected
+    surface participations (p corrected = U_T / E_cons at fixed trace; DO-NOT-USE rows).
+    Switch-off outputs unchanged.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the

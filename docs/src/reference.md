@@ -1291,12 +1291,96 @@ near-edge region (the nearest owner of each point), each owner's area and quadra
 samples are made inside its pieces, and the sums are exact and the same at every process
 count. An element the cut cannot treat exactly (a curved or a degenerate one) is left raw
 and counted, never
-a stop. In this version the cells are a diagnostic written to the identification's dump
-directory; no value is served from them.
+a stop. Without a Version-4 library the cells are a diagnostic written to the
+identification's dump directory; with one, an electrostatic run serves from them (below).
 
 This path does not by itself qualify a library, establish convergence of the PDE
 field, or prove stability of the assembled domain correction. It is separate from
 the global-device mortar coupling.
+
+#### Identification v2: serving a Version-4 library (electrostatic)
+
+!!! warning "A developer route"
+    The route below runs with the developer switch `"IdentificationV2"` on and a Version-4
+    library (`process-library.json` with its `Entries3D` and `Sections` lists). It is
+    electrostatic in this version (the eigenmode and driven forms are their own route).
+    Every row it adds to `surface-participation.csv` reads `DO-NOT-USE` until the
+    resolution study of the route gives its word: that is the summary's own rule on this
+    route. On this route **a corrected participation is the corrected interface energy over
+    the energy-consistent total E_cons at fixed trace** (below), not over the solved total.
+
+**A terminal configuration made by attribute must hold one potential a connected
+conductor.** Where two prescribed potentials meet on one connected conductor (a terminal
+attribute and a ground attribute on pieces of one metal), the route's conductor check
+cannot pass there and the energy near it stays raw. The run says so and never stops: one
+line, `Identification v2 conductors: N carry two prescribed potentials (...)`, and
+`palace.json` `SurfaceResponse.V2Serving.TwoPotentialConductors` (`Count` and the
+`Conductors`, each with its attributes and potentials).
+
+**The order of serving.** Every near-edge owner of the identification is served by the
+first that applies: (1) a stored 3D model whose built representative lies within the
+tolerance t of the owner's own stretch; (2) a stored section within t, station by station
+along the stretch's runs; (3) for a 3D owner whose model is in the library as NOT-BUILT,
+its own stations by sections; else (4) RAW, its near-edge energy counted by its word
+(NO-MODEL, NOT-BUILT, SHEET-SIDE, OFF-PLANE, METAL-SIDE-UNDECIDED, ...). A nearest
+representative beyond t is never served. At run time a taken model may fall back to its
+own stations by sections: DRIVE (the placed model's wall cannot be read from the device's
+field: a vertex or rule point of it lies in no cell of the mesh), CONDUCTORS (a conductor group of the model reads two device conductors at
+one excitation), SLOTS (no sub-slot of the model is assigned on the owner's stretch, or
+one exceeds its end bound); without a section run of its own such an owner is raw by that
+word.
+
+**The totals, each formed once on the root a source.** `E_raw` is the solved
+electrostatic energy; `U_T^raw` the Type's interface energy over its unboxed target
+entries. The corrected interface energy is
+`U_T = U_T^raw - SUM theta_T(k) + SUM served_k[T]` over the served records k, where
+`theta_T(k)` is the device's own thin energy of Type T over the record's owner cells (the
+cut-cell routine on the solved field) and `served_k[T]` the stored model's or sections'
+energy of the same cells. The energy-consistent total is
+`E_cons = E_raw - SUM [E_dev(C) - a^T D a]` over the served pieces whose stored cell
+matrix D is read (`E_dev(C)` the device's energy of the piece's cells, `a^T D a` the
+stored one); the covered share is the device energy of those pieces over that of every
+served piece. A served record with D whose device cells were not evaluated adds nothing
+to `E_cons` and is counted under `D-NOT-EVALUATED` (the run then reads `ECONS-PARTIAL`).
+Both participations are printed: `p raw = U_T^raw / E_raw` and
+`p corrected = U_T / E_cons`.
+
+**The coverage line, a source and a Type.** `served X % (3D models, sections NOT-BUILT,
+run-time fallbacks DRIVE, SLOTS, CONDUCTORS, ...); raw Y % by word {...}; served + raw
+100.00 %`: the near-edge energy `N_T` accounted to 100 % by cause and word. The route's
+ledgers close or the run stops by name: the owners (handed = by cause + not handed by
+word), their owned length, the stations, the owner cells per target entry against the
+cut's own ledger, and the energy (served + raw by word = `N_T`).
+
+**The device cells.** The cut-cell rules of the owners' cells are built once for a mesh
+and its cells and reused by every field part (source) on that geometry; only the
+energies are formed per part.
+
+**The per-record file `surface-response-owners.csv`** (on the root, beside the patch
+file): one row a served or raw record of each source, keyed by `owner h (hand-over
+index)` (the identification's hand-over), `owner c (canonical index)` (the axis of the
+owner cells' arrays; -1 for a section home's run, keyed by its `run`), the `OwnerList
+row`, the `run`; `served by` and `word`; the stored entry that served it by `stored list`
+(`Entries3D` or `Sections`), `stored key` and `stored build` (`-`: not served); per Type
+`served` and `thin` (J); the cell form's energies and word; and per boxed target entry its
+`thin in box` and `served in box` (J), so that a boxed row reads by hand as its raw energy
+minus the records' thin energy in the box plus their served energy in it.
+
+**The stage and memory lines.** `Identification v2 serving, stage times: <stage> <s> s;
+the root's high water <GB>; over the ranks: current <GB> at most, <GB> in all; high water
+<GB> at most, <GB> in all`: a stage's wall time on the root, the root's process high-water
+mark, and the ranks' current and high-water resident memory, the largest rank and the sum.
+
+**Samples and points accepted by their image.** A sample of a target interface, and a
+point the route locates in a cell that is not a linear simplex, is a point of its element
+when the image of the reference point MFEM's inverse map returns lies within
+`1e-10 x the element's scale + 64 ulps of the point`, whatever the map's flag; beyond that
+bar the run stops by name on every rank. The counts: `SamplesOutsideElementByDesign` (the
+signed nodes of the cut cells' decomposition of a circular segment, where the element's
+own polynomial is read extended: by design, information), `SamplesUnconvergedAcceptedByImage`
+and `PointsUnconvergedAcceptedByImage` (an inverse map that did not converge, accepted by
+its image: rare; the counts a gate watches), each on a stage line and in `palace.json`
+`SurfaceResponse.V2Serving`.
 
 ### Quadrature-level interface regions
 
