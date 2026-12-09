@@ -1112,6 +1112,12 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     configuration made by attribute must hold one potential a connected conductor); the
     stored models' contact check refuses its owners as CONDUCTORS. Never a stop. Switch-off
     outputs unchanged.
+  - IDENTIFICATION v2, A NOT-BUILT OWNER WITHOUT A RUN OF ITS OWN IS RAW IN THE PLAN (lane
+    idv2-wire, ruling WR-R61 (ii)): a 3D owner whose model is NOT-BUILT and whose stations
+    were all left unhanded (NOT-SECTION) holds no run, so no section can serve it: the
+    serving plan's line and counts now book it raw by its word NOT-BUILT, not under
+    'sections NOT-BUILT'. Its cells read NOT-BUILT in the coverage line as before; no energy
+    moves. Switch-off outputs unchanged.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the

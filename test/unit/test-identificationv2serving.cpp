@@ -355,6 +355,36 @@ TEST_CASE(
                 "NO-OWNER 1, WALL 1)") != std::string::npos);
 }
 
+TEST_CASE("IdentificationV2 serving A NOT-BUILT OWNER WITHOUT A RUN OF ITS OWN is RAW by "
+          "its word in the plan's counts and line (ruling WR-R61 (ii))",
+          "[identificationv2][Serial]")
+{
+  // Its stations all NOT-SECTION (not handed), the owner holds no run: no section can serve
+  // it. The plan says it raw NOT-BUILT, never 'sections NOT-BUILT'; its cells read the
+  // owner's word NOT-BUILT in the coverage as before (CellClassifier::Class).
+  Planted p = PlantedRoute();
+  p.route.handover.owner_runs_off = {0, 1, 1, 2, 2}, p.route.handover.owner_runs = {4, 3};
+  const auto plan = PlanServing(p.route);
+  using B = ServedBy;
+  CHECK(plan.owner_by == std::vector<B>{B::kStoredModel, B::kRaw, B::kRaw, B::kRaw});
+  CHECK(plan.owner_word ==
+        std::vector<std::string>{"", "NOT-BUILT", "NO-MODEL", "SHEET-SIDE"});
+  const PlanLedger &g = plan.ledger;
+  const auto at = [](const auto &a, B b) { return a[static_cast<std::size_t>(b)]; };
+  CHECK(at(g.owners, B::kSectionNotBuilt) == 0);
+  CHECK(at(g.owners, B::kRaw) == 3);
+  CHECK(at(g.owner_pm, B::kSectionNotBuilt) == 0);
+  CHECK(at(g.owner_pm, B::kRaw) == 9000);
+  using Pair = std::array<std::int64_t, 2>;
+  CHECK(g.raw_owners == std::map<std::string, Pair>{{"NO-MODEL", {1, 3000}},
+                                                    {"NOT-BUILT", {1, 2000}},
+                                                    {"SHEET-SIDE", {1, 4000}}});
+  CHECK(ServingPlanLine(g).find(
+            "handed = stored model 1 + sections NOT-BUILT 0 + raw 3 (NO-MODEL 1, NOT-BUILT "
+            "1, SHEET-SIDE 1); owned length 10000 pm = stored model 1000 + sections "
+            "NOT-BUILT 0 + raw 9000") != std::string::npos);
+}
+
 TEST_CASE("IdentificationV2 serving A METAL-RIGHT STATION: a served section lands on the "
           "metal side as on the same chain walked metal-left (P7-R70)",
           "[identificationv2][Serial]")

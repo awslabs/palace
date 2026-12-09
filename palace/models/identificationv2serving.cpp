@@ -428,9 +428,10 @@ ServingPlan PlanServing(const ServingRoute &route)
       }
       plan.placements.push_back(std::move(sp));
     }
-    else if (a.reason == LookupReason::kNotBuilt)
+    else if (a.reason == LookupReason::kNotBuilt &&
+             h.owner_runs_off[o] < h.owner_runs_off[o + 1])
     {
-      by = ServedBy::kSectionNotBuilt;
+      by = ServedBy::kSectionNotBuilt;  // without a run of its own: RAW (WR-R61 (ii))
     }
     const auto b = static_cast<std::size_t>(by);
     const std::int64_t pm = owners[o].length_pm;
