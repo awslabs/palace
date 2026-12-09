@@ -15,6 +15,7 @@
 #include <vector>
 #include <mfem.hpp>
 #include "fem/substructure.hpp"
+#include "linalg/blockcyclic.hpp"
 #include "linalg/nesteddissection.hpp"
 #include "linalg/operator.hpp"
 #include "linalg/schursolver.hpp"
@@ -35,7 +36,6 @@ struct DomainData;
 
 }  // namespace config
 
-class BlockCyclicGrid;
 class PortExcitations;
 class SideSystem;
 class SpaceOperator;
@@ -243,14 +243,18 @@ public:
   // supports are kept. The analysis of the first frequency is reused at the next ones, so
   // the vectors keep their supports: their nonzeros at the first frequency, and the DOFs of
   // the environment's wave ports they touch. Without expand, an environment whose operator
-  // and vectors are real at the first frequency (lossless, without ports) is condensed in
-  // real arithmetic, a quarter of the flops and half the memory, and is to stay real.
-  // Offline only. Collective.
+  // and vectors are real at the first frequency but on a few unknowns (those of lumped
+  // ports, say), lossless elsewhere, is condensed in real arithmetic onto those unknowns, Γ
+  // and the bordering unknowns, a quarter of the flops and half the memory, and those
+  // unknowns are then eliminated densely in complex arithmetic: it is to stay so. Offline
+  // only. Collective.
   using VectorFunction = std::function<void(int, ComplexVector &)>;
   void Condense(double omega, int ny, const VectorFunction &vector);
 
-  // Whether the environment is condensed in real arithmetic (see Condense), once condensed.
+  // Whether the environment is condensed in real arithmetic, and the unknowns of its
+  // complex terms among the Schur variables (see Condense), once condensed.
   bool RealEnvironment() const { return env.real; }
+  int ComplexTermUnknowns() const { return static_cast<int>(env.complex_rows.size()); }
 
   // The condensations onto Γ (|Γ| x |y|) and the pairings (|y| x |y|) of the vectors of the
   // last condensation, column-major, on rank 0 (empty on the others), handed over.
@@ -358,6 +362,14 @@ private:
     std::vector<double> val_real;
     std::unique_ptr<SchurFactorization<std::complex<double>>> schur;
     std::unique_ptr<SchurFactorization<double>> schur_real;
+    // The complex terms of a real system (see Setup): the Schur unknowns of their rows off
+    // Γ, as system indices, sorted (replicated); its local entries of imaginary
+    // coefficients, by their index in the pattern, with their row and column among the
+    // Schur variables [those unknowns, Γ, the bordering unknowns]; and the imaginary
+    // entries of its bordering vectors there, at the last frequency.
+    std::vector<HYPRE_BigInt> complex_rows;
+    std::vector<std::array<int, 3>> imag_entries;
+    std::vector<GridEntry<std::complex<double>>> border_imag;
     // The rank-one modal terms g s sᵀ of the side's wave ports, bordering the system: an
     // extra unknown y per term after those of the system, on the last rank, with the
     // entries √(gσ) s against the term's DOFs (local true DOFs, in the system) and -σ on
@@ -381,6 +393,9 @@ private:
   // of all the processes, on which the environment is condensed (offline).
   std::vector<std::complex<double>> S, red_y, pair_y;
   std::unique_ptr<BlockCyclicGrid> schur_grid;
+  // The grid of the real Schur complement of an environment with complex terms, onto their
+  // unknowns, Γ and the bordering unknowns, before those unknowns' elimination.
+  std::unique_ptr<BlockCyclicGrid> env_grid;
 
   // The local true DOFs of the wave ports (each in the wave_ports of its side).
   std::map<int, std::vector<char>> wave_port_dofs;
@@ -412,12 +427,23 @@ private:
   void Factor(Side &side, double omega, int ny, const VectorFunction &vector);
 
   // The entries of a side at ω on its pattern, given its A2(ω), modal terms and bordering
-  // vectors: complex, or real (T = double) for a real side, which they are to keep.
+  // vectors: complex, or real (T = double) for a real side, which they are to keep but for
+  // its complex terms, with the imaginary entries of its bordering vectors then taken in
+  // border_imag.
   template <typename T>
   void Fill(const Side &side, double omega,
             const std::vector<std::unique_ptr<mfem::HypreParMatrix>> &extra,
             const std::vector<std::pair<int, WavePortOperator::ModalCorrectionTerm>> &terms,
-            int ny, const VectorFunction &vector, std::vector<T> &val) const;
+            int ny, const VectorFunction &vector, std::vector<T> &val,
+            std::vector<GridEntry<std::complex<double>>> *border_imag = nullptr) const;
+
+  // The row among the Schur variables of a real side (see Side) of a local true DOF on Γ or
+  // of its complex terms, -1 for another.
+  int SchurRow(const Side &side, int i) const;
+
+  // The entries of a real side's complex terms at ω, among its Schur variables (the lower
+  // triangle), its bordering vectors' imaginary entries taken.
+  std::vector<GridEntry<std::complex<double>>> ComplexTerms(Side &side, double omega) const;
 };
 
 // The lumped ports on the environment side (and its wave ports, as -index), with the

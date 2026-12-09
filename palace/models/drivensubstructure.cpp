@@ -241,8 +241,14 @@ std::array<std::complex<double>, 8> Coefficients(double omega)
   return {1.0, {0.0, 1.0}, {0.0, omega}, -omega, -w2, {0.0, -w2}, 1.0, {0.0, 1.0}};
 }
 
-// The parts of imaginary coefficients, Ki, Cr and Mi, which vanish for a real system.
+// The parts of imaginary coefficients, Ki, Cr and Mi, which a real system has on the
+// unknowns of its complex terms alone.
 constexpr std::array<int, 3> kImaginaryParts = {1, 2, 5};
+
+// The most unknowns of complex terms of a real system, unless Γ has more (their dense
+// elimination costs about as much as the factorization of S_E at that size), and at most
+// half its rows (beyond which a complex factorization costs no more).
+constexpr long long kComplexTermUnknowns = 4096;
 
 // A coefficient in the arithmetic of the system: its real part for a real one.
 template <typename T>
@@ -370,7 +376,7 @@ void DrivenSubstructure::Setup(Side &side, double omega, int ny,
   std::vector<double> big(ny, 0.0), touch(static_cast<std::size_t>(ny) * nwp, 0.0);
   std::vector<std::vector<int>> nonzeros(ny);
   ComplexVector y;
-  double imag = 0.0;  // the largest imaginary part, of the vectors and then of the parts
+  std::vector<HYPRE_BigInt> rows;  // the system rows off Γ of the complex terms (see below)
   for (int k = 0; k < ny; k++)
   {
     vector(k, y);
@@ -381,7 +387,10 @@ void DrivenSubstructure::Setup(Side &side, double omega, int ny,
       {
         nonzeros[k].push_back(i);
         big[k] = std::max(big[k], std::abs(std::complex<double>(yr[i], yi[i])));
-        imag = std::max(imag, std::abs(yi[i]));
+        if (yi[i] != 0.0 && iface.index[i] < 0)
+        {
+          rows.push_back(sys.Index(i));
+        }
         for (int p = 0; p < nwp; p++)
         {
           touch[static_cast<std::size_t>(k) * nwp + p] += port_mark[p][i];
@@ -421,27 +430,105 @@ void DrivenSubstructure::Setup(Side &side, double omega, int ny,
       sys.rows.push_back(-1);
     }
   }
-  // The system is real at every frequency if its parts of imaginary coefficients vanish,
-  // with no imaginary part of A2(ω) and no modal terms, and its bordering vectors are real
-  // (a lossless environment without ports): it is then factored in real arithmetic. Not
-  // with expand, whose solves are of complex vectors.
+  // The system is real at every frequency but for its complex terms, if A2(ω) has no
+  // imaginary part and no modal terms border it: the rows off Γ of its entries of imaginary
+  // coefficients (Ki, Cr and Mi, whose columns are rows of them, the parts being symmetric)
+  // and of the imaginary entries of its bordering vectors join the Schur variables, if few
+  // (as for a lossless environment but for its lumped ports), so that it is factored in
+  // real arithmetic, a quarter of the flops and half the memory, and they are eliminated
+  // densely in complex arithmetic (see Condense). Not with expand, whose solves are of
+  // complex vectors.
   auto extra = ExtraParts(side, omega);
   side.extra = extra[0] || extra[1];
-  for (int p : kImaginaryParts)
+  const auto gamma = sys.Indices(iface.tdofs);
+  std::vector<std::pair<HYPRE_BigInt, int>> gamma_pos(gamma.size());
+  for (std::size_t g = 0; g < gamma.size(); g++)
   {
-    for (double v : sys.parts[p])
+    gamma_pos[g] = {gamma[g], static_cast<int>(g)};
+  }
+  std::ranges::sort(gamma_pos);
+  auto on_gamma = [&gamma_pos](HYPRE_BigInt r)
+  {
+    const auto it = std::ranges::lower_bound(gamma_pos, std::make_pair(r, -1));
+    return (it != gamma_pos.end() && it->first == r) ? it->second : -1;
+  };
+  std::vector<std::size_t> imag_q;
+  for (std::size_t q = 0; q < sys.parts[0].size(); q++)
+  {
+    bool imag = false;
+    for (int p : kImaginaryParts)
     {
-      imag = std::max(imag, std::abs(v));
+      imag = imag || (!sys.parts[p].empty() && sys.parts[p][q] != 0.0);
+    }
+    if (imag)
+    {
+      imag_q.push_back(q);
+      for (const HYPRE_BigInt r :
+           {HYPRE_BigInt(sys.irn[q] - 1), HYPRE_BigInt(sys.jcn[q] - 1)})
+      {
+        if (on_gamma(r) < 0)
+        {
+          rows.push_back(r);
+        }
+      }
     }
   }
-  Mpi::GlobalMax(1, &imag, comm);
-  side.real = !expand && imag == 0.0 && !extra[1] && terms.empty();
-  Mpi::Print(comm, " Condensation of the environment in {} arithmetic\n",
-             side.real ? "real" : "complex");
+  std::ranges::sort(rows);
+  rows.erase(std::unique(rows.begin(), rows.end()), rows.end());
+  // Gathered if few on all the processes (a row of them being on few processes).
+  const long long most = std::max<long long>(iface.size, kComplexTermUnknowns);
+  long long count = static_cast<long long>(rows.size());
+  Mpi::GlobalSum(1, &count, comm);
+  side.real = !expand && !extra[1] && terms.empty() && count <= 8 * most;
+  if (side.real)
+  {
+    const int nranks = Mpi::Size(comm), m = static_cast<int>(rows.size());
+    std::vector<int> cnt(nranks), dsp(nranks, 0);
+    MPI_Allgather(&m, 1, MPI_INT, cnt.data(), 1, MPI_INT, comm);
+    std::partial_sum(cnt.begin(), cnt.end() - 1, dsp.begin() + 1);
+    std::vector<HYPRE_BigInt> all(static_cast<std::size_t>(dsp.back()) + cnt.back());
+    MPI_Allgatherv(rows.data(), m, HYPRE_MPI_BIG_INT, all.data(), cnt.data(), dsp.data(),
+                   HYPRE_MPI_BIG_INT, comm);
+    std::ranges::sort(all);
+    all.erase(std::unique(all.begin(), all.end()), all.end());
+    side.real = static_cast<long long>(all.size()) <= most &&
+                2 * static_cast<long long>(all.size()) <= sys.n_glob;
+    side.complex_rows = side.real ? std::move(all) : std::vector<HYPRE_BigInt>{};
+  }
+  // The rows among the Schur variables of the entries of imaginary coefficients.
+  const int np = static_cast<int>(side.complex_rows.size());
+  auto at = [&](HYPRE_BigInt r)
+  {
+    const int g = on_gamma(r);
+    return (g >= 0) ? np + g
+                    : static_cast<int>(std::ranges::lower_bound(side.complex_rows, r) -
+                                       side.complex_rows.begin());
+  };
+  if (side.real)
+  {
+    for (std::size_t q : imag_q)
+    {
+      side.imag_entries.push_back(
+          {static_cast<int>(q), at(sys.irn[q] - 1), at(sys.jcn[q] - 1)});
+    }
+  }
+  if (side.real && np > 0)
+  {
+    Mpi::Print(
+        comm,
+        " Condensation of the environment in real arithmetic, with the {:d} unknowns "
+        "of its complex terms among the Schur variables\n",
+        np);
+  }
+  else
+  {
+    Mpi::Print(comm, " Condensation of the environment in {} arithmetic\n",
+               side.real ? "real" : "complex");
+  }
   if (side.real)
   {
     side.val_real.resize(sys.irn.size());
-    Fill(side, omega, extra, terms, ny, vector, side.val_real);
+    Fill(side, omega, extra, terms, ny, vector, side.val_real, &side.border_imag);
   }
   else
   {
@@ -477,10 +564,12 @@ void DrivenSubstructure::Fill(
     const Side &side, double omega,
     const std::vector<std::unique_ptr<mfem::HypreParMatrix>> &extra,
     const std::vector<std::pair<int, WavePortOperator::ModalCorrectionTerm>> &terms, int ny,
-    const VectorFunction &vector, std::vector<T> &val) const
+    const VectorFunction &vector, std::vector<T> &val,
+    std::vector<GridEntry<std::complex<double>>> *border_imag) const
 {
-  // A real system takes its parts of real coefficients, its others vanishing (see Setup),
-  // and has no modal terms (so none at any frequency: see below).
+  // A real system takes its parts of real coefficients, those of imaginary coefficients
+  // being its complex terms (see Setup), and has no modal terms (so none at any frequency:
+  // see below).
   constexpr bool real = std::is_same_v<T, double>;
   const auto coef = Coefficients(omega);
   const auto &parts = side.system->parts;
@@ -535,8 +624,16 @@ void DrivenSubstructure::Fill(
   MFEM_VERIFY(static_cast<std::size_t>(ny) == side.border_dofs.size(),
               "The vectors bordering the system of the environment changed between "
               "frequencies!");
+  // A real system's take their real parts, their imaginary entries on its Schur variables
+  // (in its lower triangle, against the vectors' unknowns after them) taken in border_imag,
+  // and none elsewhere.
   const auto &sys = *side.system;
+  const int nb = static_cast<int>(side.complex_rows.size()) + iface.size;
   double outside = 0.0, imag = 0.0;
+  if (border_imag)
+  {
+    border_imag->clear();
+  }
   ComplexVector y;
   for (int k = 0; k < ny; k++)
   {
@@ -547,7 +644,15 @@ void DrivenSubstructure::Fill(
       if constexpr (real)
       {
         val[q++] = side.border_scale[k] * yr[i];
-        imag = std::max(imag, std::abs(yi[i]));
+        if (yi[i] != 0.0)
+        {
+          const int a = SchurRow(side, i);
+          imag += (a < 0);
+          if (a >= 0 && border_imag)
+          {
+            border_imag->push_back({nb + k, a, {0.0, side.border_scale[k] * yi[i]}});
+          }
+        }
       }
       else
       {
@@ -565,10 +670,47 @@ void DrivenSubstructure::Fill(
                               "entries outside its support at the first frequency!");
   if constexpr (real)
   {
-    Mpi::GlobalMax(1, &imag, space_op.GetComm());
+    Mpi::GlobalSum(1, &imag, space_op.GetComm());
     MFEM_VERIFY(imag == 0.0, "A vector bordering the real system of the environment has "
-                             "an imaginary part at another frequency!");
+                             "imaginary entries off its Schur variables at another "
+                             "frequency!");
   }
+}
+
+int DrivenSubstructure::SchurRow(const Side &side, int i) const
+{
+  const int np = static_cast<int>(side.complex_rows.size());
+  if (iface.index[i] >= 0)
+  {
+    return np + iface.index[i];
+  }
+  const HYPRE_BigInt r = side.system->Index(i);
+  const auto it = std::ranges::lower_bound(side.complex_rows, r);
+  return (r >= 0 && it != side.complex_rows.end() && *it == r)
+             ? static_cast<int>(it - side.complex_rows.begin())
+             : -1;
+}
+
+std::vector<GridEntry<std::complex<double>>>
+DrivenSubstructure::ComplexTerms(Side &side, double omega) const
+{
+  const auto coef = Coefficients(omega);
+  const auto &parts = side.system->parts;
+  std::vector<GridEntry<std::complex<double>>> entries;
+  entries.swap(side.border_imag);
+  for (const auto &[q, a, b] : side.imag_entries)
+  {
+    std::complex<double> v = 0.0;
+    for (int p : kImaginaryParts)
+    {
+      if (!parts[p].empty())
+      {
+        v += coef[p] * parts[p][q];
+      }
+    }
+    entries.push_back({std::max(a, b), std::min(a, b), v});
+  }
+  return entries;
 }
 
 void DrivenSubstructure::Factor(Side &side, double omega, int ny,
@@ -576,15 +718,25 @@ void DrivenSubstructure::Factor(Side &side, double omega, int ny,
 {
   if (!side.schur && !side.schur_real)
   {
-    // The Schur variables: Γ, in interface order, then the bordering unknowns, which follow
-    // the system and the modal terms' unknowns.
+    // The Schur variables: the unknowns of the complex terms of a real system, Γ, in
+    // interface order, then the bordering unknowns, which follow the system and the modal
+    // terms' unknowns; with complex terms, on their grid until those are eliminated.
     MPI_Comm comm = space_op.GetComm();
+    const int np = static_cast<int>(side.complex_rows.size());
     schur_grid = std::make_unique<BlockCyclicGrid>(comm, iface.size + ny, Mpi::Size(comm));
+    if (np > 0)
+    {
+      env_grid =
+          std::make_unique<BlockCyclicGrid>(comm, np + iface.size + ny, Mpi::Size(comm));
+    }
+    const auto *grid = (np > 0) ? env_grid.get() : schur_grid.get();
     auto &sys = *side.system;
     const HYPRE_BigInt n_sys =
         sys.n_glob + static_cast<HYPRE_BigInt>(side.term_dofs.size());
     const int n_loc = static_cast<int>(sys.rows.size());
-    auto schur_vars = sys.Indices(iface.tdofs);
+    std::vector<HYPRE_BigInt> schur_vars(side.complex_rows);
+    const auto gamma = sys.Indices(iface.tdofs);
+    schur_vars.insert(schur_vars.end(), gamma.begin(), gamma.end());
     for (int k = 0; k < ny; k++)
     {
       schur_vars.push_back(n_sys + k);
@@ -648,13 +800,13 @@ void DrivenSubstructure::Factor(Side &side, double omega, int ny,
       side.schur_real = MakeSchurFactorization<double>(
           type, ordering, comm, n_sys + ny, n_loc,
           {std::move(sys.irn), std::move(sys.jcn), std::move(side.val_real)}, schur_vars,
-          sys.rows, false, true, schur_grid.get(), !expand, std::move(perm), 0.0);
+          sys.rows, false, true, grid, !expand, std::move(perm), 0.0);
       return;
     }
     side.schur = MakeSchurFactorization<std::complex<double>>(
         type, ordering, comm, n_sys + ny, n_loc,
         {std::move(sys.irn), std::move(sys.jcn), std::move(side.val)}, schur_vars, sys.rows,
-        false, true, schur_grid.get(), !expand, std::move(perm), 0.0);
+        false, true, grid, !expand, std::move(perm), 0.0);
     return;
   }
 
@@ -664,8 +816,8 @@ void DrivenSubstructure::Factor(Side &side, double omega, int ny,
               "The frequency-dependent part of a substructure operator changed!");
   if (side.real)
   {
-    Fill(side, omega, extra, ModalTerms(side, omega), ny, vector,
-         side.schur_real->Values());
+    Fill(side, omega, extra, ModalTerms(side, omega), ny, vector, side.schur_real->Values(),
+         &side.border_imag);
     side.schur_real->Refactor();
     return;
   }
@@ -697,9 +849,16 @@ void DrivenSubstructure::Condense(double omega, int ny, const VectorFunction &ve
   Release(pair_y);
   Factor(env, omega, ny, vector);
   const int nG = iface.size;
-  // A real Schur complement, in the complex form of the region's and the model's.
+  // A real Schur complement, in the complex form of the region's and the model's: with
+  // complex terms, onto their unknowns too, which are then eliminated.
   std::vector<std::complex<double>> blocks;
-  if (env.real)
+  if (env.real && env_grid)
+  {
+    blocks = EliminateLeadingComplex(
+        *env_grid, env.schur_real->ReleaseSchurBlocks(*env_grid), ComplexTerms(env, omega),
+        ComplexTermUnknowns(), *schur_grid);
+  }
+  else if (env.real)
   {
     const auto real_blocks = env.schur_real->ReleaseSchurBlocks(*schur_grid);
     blocks.assign(real_blocks.begin(), real_blocks.end());
