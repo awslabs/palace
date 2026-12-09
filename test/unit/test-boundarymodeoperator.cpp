@@ -650,6 +650,25 @@ double SolveLondonSlabMode(double w, double h, double d, double lambda, bool pec
   return n_eff.real();
 }
 
+// ModeEigenSolver::EstimateRoundoffError for a mode whose transverse field is a uniform
+// field E_y in vacuum, on rectangles of width hx of the given order p (1 to 3), for the
+// free-space wave number k0. The basis functions which carry E_y are the products of the
+// Lagrange basis on the p + 1 Gauss-Lobatto points across x, and of the Lagrange basis on
+// the p Gauss points across y, whose mass matrix is diagonal. With the stiffness and mass
+// matrices S and M of the former on the unit interval, and the area A of the field, the
+// terms of the estimate are |e|ᵀ|C||e| = Σ|S| A / hx² (curl-curl) and |e|ᵀ|M||e| = Σ|M| A
+// (permittivity), and the curl-curl term of its denominator vanishes: the estimate is
+//   0.3 ε (Σ|S| / Σ|M|) / (k0 hx)²,
+// which is 1.2, 5.6 and 13.9 times ε / (k0 hx)² for p = 1, 2 and 3.
+double UniformFieldRoundoffEstimate(int order, double k0_hx)
+{
+  const double sqrt5 = std::sqrt(5.0);
+  const std::array<double, 3> sum_S = {4.0, 64.0 / 3.0, 34.0 + 10.0 * sqrt5};
+  const std::array<double, 3> sum_M = {1.0, 17.0 / 15.0, 1.0 + 2.0 * sqrt5 / 21.0};
+  return 0.3 * std::numeric_limits<double>::epsilon() * sum_S[order - 1] /
+         (sum_M[order - 1] * k0_hx * k0_hx);
+}
+
 // Effective index n_eff = kn / k0 (Im{n_eff} < 0) of the TM0 mode of a parallel plate line
 // with PEC planes at y = 0 and y = t + d, a conductor of conductivity sigma (and relative
 // permittivity 1) in 0 < y < t, and a dielectric of relative permittivity eps_d in t < y <
@@ -2151,28 +2170,106 @@ TEST_CASE("ModeEigenSolver London slab", "[boundarymodeoperator][Serial][Paralle
   }
 }
 
+TEST_CASE("ModeEigenSolver roundoff error of a TEM mode",
+          "[boundarymodeoperator][Serial][Parallel]")
+{
+  // TEM mode of a parallel-plate guide in vacuum, with PEC plates at y = 0 and y = h + d
+  // and free sides: the uniform field E_y, with n_eff = 1. The elements represent it
+  // exactly, so that the mode has no discretization error: its error is its roundoff
+  // error. Its estimate is that of UniformFieldRoundoffEstimate for the element width w/2,
+  // whatever the width and the frequency.
+  //
+  // To first order, the relative change of kₙ of this mode from relative perturbations η of
+  // the entries of the curl-curl matrix is at most (η/2) Σ|S| / (k0 hx)², which is reached
+  // when their effects all add up. For a rounding error of each entry, η = ε/2, the
+  // estimate is 1.2, 1.06 and 0.99 times this bound for p = 1, 2 and 3. The rounding errors
+  // of a solve do not all add up, and how much they cancel depends on the platform, so that
+  // the error has no lower bound. It should not be much above the estimate: 10 times the
+  // estimate would take perturbations of about 5 ε of the entries whose effects all add up.
+  constexpr double h = 0.5, d = 0.1;
+  const config::MaterialData vacuum;
+  const int order = GENERATE(1, 2, 3);
+  for (const auto &[w, freq_ghz] :
+       {std::pair{1.0, 50.0}, std::pair{1.0, 25.0}, std::pair{0.5, 50.0}})
+  {
+    const double k0 =
+        2.0 * std::numbers::pi * freq_ghz * 1.0e9 / electromagnetics::c0_ * 1.0e-6;
+    // Shift about n_eff = √1.1, that of BoundaryModeSolver without a target.
+    double estimate = 0.0;
+    const auto n_eff = SolveSlabMode(w, h, d, d, vacuum, true, false, freq_ghz,
+                                     std::sqrt(1.1), order, 8, nullptr, &estimate);
+    const double exact = UniformFieldRoundoffEstimate(order, 0.5 * k0 * w);
+    const double error = std::abs(n_eff - 1.0);
+    CAPTURE(order, w, freq_ghz, n_eff, error, estimate, exact);
+    // The roundoff of the eigenvector changes its estimate by less than 1e-5 of it here.
+    CHECK_THAT(estimate, WithinRel(exact, 1.0e-3));
+    CHECK(error < 10.0 * estimate);
+  }
+}
+
+TEST_CASE("ModeEigenSolver roundoff error of a mode below cutoff",
+          "[boundarymodeoperator][Serial][Parallel]")
+{
+  // The guide of "ModeEigenSolver roundoff error of a TEM mode" with PEC sides, a hollow
+  // guide of width w, whose first mode E_y = sin(πx/w) is below cutoff. With two
+  // first-order elements of width hx across x, the discrete mode is the hat function of the
+  // edges between them, with kₙ² = k0² - 3/hx². Its transverse field is not a gradient, so
+  // that its curl-curl term does not cancel: |e|ᵀ|C||e| = eᵀCe = A/hx² and |e|ᵀ|M||e| = A/3
+  // for the area A of the guide, and the estimate is 0.3 ε / (1 + (k0 hx)²/3), at 5 GHz as
+  // at 50 THz: perturbations of the entries of the mode matrix relative to their magnitude
+  // barely change this mode.
+  //
+  // The error of the mode is of the order of ε with STRUMPACK and MUMPS. With SuperLU_DIST,
+  // which pivots statically and is used without iterative refinement, it is 5e-8 at 5 GHz,
+  // half the estimate of the TEM mode of this mesh, which the estimate of this mode does
+  // not cover. With all of them, the error is below 10 times the estimate of the TEM mode.
+  constexpr double h = 0.5, d = 0.1, w = 1.0, hx = 0.5 * w;
+  const config::MaterialData vacuum;
+  for (double freq_ghz : {5.0, 5.0e4})
+  {
+    const double k0 =
+        2.0 * std::numbers::pi * freq_ghz * 1.0e9 / electromagnetics::c0_ * 1.0e-6;
+    double estimate = 0.0;
+    const auto n_eff = SolveSlabMode(w, h, d, d, vacuum, true, true, freq_ghz,
+                                     std::sqrt(1.1), 1, 8, nullptr, &estimate);
+    const std::complex<double> n_exact(0.0, -std::sqrt(3.0 / (k0 * hx * k0 * hx) - 1.0));
+    const double exact =
+        0.3 * std::numeric_limits<double>::epsilon() / (1.0 + k0 * hx * k0 * hx / 3.0);
+    const double error = std::abs(n_eff - n_exact) / std::abs(n_exact);
+    CAPTURE(freq_ghz, n_eff, n_exact, error, estimate, exact);
+    // The roundoff of the eigenvector changes its estimate by up to 1e-4 of it here.
+    CHECK_THAT(estimate, WithinRel(exact, 1.0e-2));
+    CHECK(error < 1.0e-12 + 10.0 * UniformFieldRoundoffEstimate(1, k0 * hx));
+  }
+}
+
 TEST_CASE("ModeEigenSolver roundoff error of a London slab",
           "[boundarymodeoperator][Serial][Parallel]")
 {
   // TM0 mode of the London slab guide of "ModeEigenSolver London slab", a quasi-TEM mode,
   // at lower frequencies: its propagation constant, of order k0, becomes small compared to
-  // the curl-curl term of the smallest elements, and roundoff, which grows as 1/k0²,
-  // dominates the error against the exact solution. The estimate follows it, and is only
-  // above the warning threshold at the lowest frequency.
-  constexpr double lambda = 0.1, h = 0.5, d = 0.1;
+  // the curl-curl term of the smallest elements, and roundoff dominates the error against
+  // the exact solution. The slab screens the field, so that the transverse field is the
+  // uniform field of the gap: the estimate is that of the TEM mode of the gap for k0
+  // (UniformFieldRoundoffEstimate), which grows as 1/k0². As for that mode
+  // ("ModeEigenSolver roundoff error of a TEM mode"), the error should not be much above
+  // the estimate, and has no lower bound.
+  constexpr double lambda = 0.1, h = 0.5, d = 0.1, w = 1.0;
+  constexpr int order = 3;
   for (double freq_ghz : {50.0, 5.0, 0.5})
   {
     const double k0 =
         2.0 * std::numbers::pi * freq_ghz * 1.0e9 / electromagnetics::c0_ * 1.0e-6;
     const double n_exact = ExactLondonSlabIndex(h, d, lambda, k0, false);
     double estimate = 0.0;
-    const double n_eff = SolveLondonSlabMode(1.0, h, d, lambda, false, false, freq_ghz,
-                                             n_exact, 3, 8, &estimate);
+    const double n_eff = SolveLondonSlabMode(w, h, d, lambda, false, false, freq_ghz,
+                                             n_exact, order, 8, &estimate);
+    const double exact = UniformFieldRoundoffEstimate(order, 0.5 * k0 * w);
     const double error = std::abs(n_eff - n_exact) / n_exact;
-    CAPTURE(freq_ghz, n_exact, n_eff, error, estimate);
-    CHECK(error < 3.0 * estimate);
-    CHECK(estimate < 30.0 * error);
-    CHECK((estimate > ModeEigenSolver::ROUNDOFF_ERROR_WARNING) == (freq_ghz < 1.0));
+    CAPTURE(freq_ghz, n_exact, n_eff, error, estimate, exact);
+    // The roundoff of the eigenvector changes its estimate by up to 1% of it here.
+    CHECK_THAT(estimate, WithinRel(exact, 0.1));
+    CHECK(error < 10.0 * estimate);
   }
 }
 
