@@ -921,11 +921,15 @@ std::string ParticipationLogBlock(const std::vector<SurfaceParticipationRow> &le
       bars.sha256.empty() ? "" : ", sha256 " + bars.sha256.substr(0, 16));
   for (const auto &[point, join] : joins)
   {
+    // A join the rule refused and the follow step made keeps the rule's reason (E-18).
+    const std::string followed =
+        join.failed.empty() ? std::string()
+                            : " (followed by fingerprint; the rule: " + join.failed + ")";
     out += join.joined
                ? fmt::format(" mode {:d} <- mode {:d} of iteration {:d}: {:.9g} -> {:.9g} "
-                             "GHz, overlap {:.6f}\n",
+                             "GHz, overlap {:.6f}{}\n",
                              point, join.nearest, iteration - 1, join.nearest_frequency,
-                             join.frequency, join.overlap)
+                             join.frequency, join.overlap, followed)
            : join.nearest < 0
                ? fmt::format(" mode {:d} UNMATCHED ({}): {:.9g} GHz\n", point, join.failed,
                              join.frequency)
