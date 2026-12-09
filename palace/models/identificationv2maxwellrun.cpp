@@ -17,6 +17,7 @@
 #include "models/identificationv2conductors.hpp"
 #include "models/identificationv2contactruns.hpp"
 #include "models/identificationv2electrostaticserving.hpp"
+#include "models/identificationv2elementimage.hpp"
 #include "models/identificationv2field.hpp"
 #include "models/identificationv2library.hpp"
 #include "models/identificationv2ownercellsmesh.hpp"
@@ -334,6 +335,7 @@ MaxwellServing ServeMaxwellRun(
   out.solve = ServeMaxwellSolvedRun(mesh, route, solved, inputs.run, walk, inputs.feet,
                                     inputs.port_points);
   MPI_Comm comm = mesh.GetComm();
+  NoteSamplesAcceptedByImage(comm, out.metadata);  // E-21b (idv2-census): all ranks
   if (!Mpi::Root(comm))
   {
     return out;
@@ -533,6 +535,9 @@ void AddMaxwellBatch(MaxwellRunRecord &record, const MaxwellServing &served,
   }
   m["MaLibraryConvergenceBar"] = served.metadata.at("MaLibraryConvergenceBar");
   m["Records"] = m.value("Records", std::size_t(0)) + served.solve.solve.records.size();
+  m["SamplesAcceptedByImage"] =
+      m.value("SamplesAcceptedByImage", 0.0) +
+      served.metadata.value("SamplesAcceptedByImage", 0.0);  // E-21c
   // The feet are the walls' (geometry alone): every batch reads the same counts.
   m["FeetOffMetal"] = served.solve.feet_off_metal;
   m["FeetBeyondThickness"] = served.solve.feet_beyond_thickness;

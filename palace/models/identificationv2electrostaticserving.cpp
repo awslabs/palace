@@ -14,6 +14,7 @@
 #include "fem/coefficient.hpp"
 #include "fem/gridfunction.hpp"
 #include "models/identificationv2.hpp"
+#include "models/identificationv2elementimage.hpp"
 #include "models/identificationv2library.hpp"
 #include "models/identificationv2resolution.hpp"
 #include "models/identificationv2walk.hpp"
@@ -62,10 +63,16 @@ double InterfaceDensityAt(mfem::Coefficient &coefficient, mfem::ParMesh &mesh,
   image -= point;
   const double off = image.Normlinf(), scale = std::sqrt(std::abs(T.Weight()));
   // The bar: 1e-10 of the element's scale, plus 64 ulps of the point (its coordinates'
-  // own rounding, which a tiny element far from the origin would not hold).
+  // own rounding, which a tiny element far from the origin would not hold). THE IMAGE
+  // DECIDES (E-21, ruling CN-R48): within the bar the sample is a point of its element
+  // whatever the map's flag; a flag other than Inside so accepted is only counted.
   const double bar =
       1.0e-10 * scale + 64.0 * std::numeric_limits<double>::epsilon() * point.Normlinf();
-  if (found == mfem::InverseElementTransformation::Unknown || !(off <= bar))
+  if (off <= bar && found != mfem::InverseElementTransformation::Inside)
+  {
+    CountSampleAcceptedByImage();
+  }
+  if (!(off <= bar))
   {
     throw std::runtime_error(fmt::format(
         "IDENTIFICATION v2 STOP in the serving: a sample of target interface {} is not a "
@@ -447,6 +454,7 @@ ServeElectrostaticRun(const IoData &iodata, const ResponseCorrection &request,
   const auto serving = std::chrono::steady_clock::now();
   out.solve = ServeSolvedRun(laplace_op.GetH1Space().GetParMesh(), route, parts, run);
   MPI_Comm comm = laplace_op.GetComm();
+  NoteSamplesAcceptedByImage(comm, out.metadata);  // E-21a (idv2-census): all ranks
   const std::chrono::duration<double> served = std::chrono::steady_clock::now() - serving;
   Mpi::Print(
       comm,

@@ -843,6 +843,20 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     served set's term added to the larger column's move per doubling, and today's
     conservative word for a row read after a level it was not read (a later item). Switch-off
     outputs unchanged.
+  - IDENTIFICATION v2, THE SERVING'S SAMPLE ON ITS ELEMENT: THE IMAGE DECIDES (lane
+    idv2-census, named edits E-21, E-21a, E-21b, E-21c; rulings CN-R48, CN-R50, CN-R51):
+    a sample of a target interface is a point of its boundary element when the image of
+    the reference point that MFEM's inverse map returns lies within the existing bar
+    (1e-10 x the element's scale + 64 ulps of the sample), whatever flag the map returns;
+    it no longer stops on the flag `Unknown` alone (an adaptive level's tiny boundary
+    triangle far from the origin: scale 1.5e-5, image 2e-16 off, Newton's reference
+    tolerance not reachable). Beyond the bar the named stop stands, on every rank. A
+    sample so accepted with a flag other than `Inside` is counted: each serving of the new
+    route (electrostatic and Maxwell) prints one stage line with the count summed over the
+    ranks and writes `palace.json` `SurfaceResponse.V2Serving.SamplesAcceptedByImage` (a
+    Maxwell run: the sum over its batches, E-21c); the count is reset at every serving.
+    Values unchanged where the flag was `Inside` or `Outside`; switch-off and old-route
+    outputs unchanged.
   - IDENTIFICATION v2, PACKAGE P7, THE WIRING (lane idv2-wire, in progress; rulings WR-R1,
     WR-R2): with the switch on and a Version-4 library the seam now HOLDS what it hands on:
     the hand-over and its owners' rows on every rank, the index's build names, and on the

@@ -78,6 +78,7 @@ target_sources(${LIB_TARGET_NAME}
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2electrostaticserving.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2resolution.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2wallscensus.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2elementimage.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2maxwellrun.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2contactruns.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2maxwellruncheck.cpp
