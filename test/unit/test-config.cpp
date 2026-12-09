@@ -180,10 +180,11 @@ TEST_CASE("Config Substructuring", "[config][Serial]")
     solver["Substructuring"]["SaveModel"] = false;
     CHECK_FALSE(config::SolverData(solver).substructuring->save_model);
     // The environment is condensed whole, unless hierarchically, over a tree whose groups
-    // of processes hold at most 5 million unknowns, unless told otherwise.
+    // of processes hold by default a number of unknowns that follows the order (0), unless
+    // told otherwise.
     CHECK(config::SolverData(solver).substructuring->condensation ==
           EnvironmentCondensation::MONOLITHIC);
-    CHECK(config::SolverData(solver).substructuring->leaf_size == 5000000);
+    CHECK(config::SolverData(solver).substructuring->leaf_size == 0);
     solver["Substructuring"]["Condensation"] = "Hierarchical";
     solver["Substructuring"]["LeafSize"] = 1000;
     CHECK(config::SolverData(solver).substructuring->condensation ==

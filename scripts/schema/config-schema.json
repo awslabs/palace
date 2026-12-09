@@ -3729,9 +3729,9 @@
         },
         "LeafSize": {
           "type": "integer",
-          "exclusiveMinimum": 0,
-          "description": "The largest number of unknowns of a group of processes in the nested dissection of the environment of a driven run, with \"Condensation\": \"Hierarchical\", or for MUMPS with a parallel [`/Solver/Linear/ColumnOrdering`](@ref config-solver-linear-columnordering): the bisection of the processes stops at a group of at most this many unknowns, or at a single process, which may hold more.",
-          "default": 5000000
+          "minimum": 0,
+          "description": "The largest number of unknowns of a group of processes in the nested dissection of the environment of a driven run, with \"Condensation\": \"Hierarchical\", or for MUMPS with a parallel [`/Solver/Linear/ColumnOrdering`](@ref config-solver-linear-columnordering): the bisection of the processes stops at a group of at most this many unknowns, or at a single process, which may hold more. 0 (the default) gives the hierarchical condensation leaves of the unknowns of at most about 3 million elements of the environment, so that their number follows the order, and MUMPS's ordering leaves of 5 million unknowns.",
+          "default": 0
         }
       }
     },
