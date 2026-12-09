@@ -317,7 +317,10 @@ NestedDissection(MPI_Comm comm, int n_loc, const std::vector<int> &irn,
   // distinct pairs of groups of their entries off the diagonal (a column's group from its
   // process), and takes back the rows' positions in the leaf, those of a group consecutive.
   const int leaf = tree.leaf[rank];
-  const bool grouped = !groups.empty();
+  // (Over the processes: one of no rows, which has no groups, takes part in the exchange.)
+  int any_groups = !groups.empty();
+  MPI_Allreduce(MPI_IN_PLACE, &any_groups, 1, MPI_INT, MPI_MAX, comm);
+  const bool grouped = (any_groups != 0);
   MFEM_VERIFY(!grouped || static_cast<int>(groups.size()) == n_loc,
               "NestedDissection: a group for each local row, or none!");
   auto group_of = [&](int i) { return grouped ? groups[i] : r0 + i; };

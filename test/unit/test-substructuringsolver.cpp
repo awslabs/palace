@@ -7937,6 +7937,60 @@ TEST_CASE("NestedDissection orders a system by the partition of its unknowns",
 
 #if defined(MFEM_USE_MUMPS)
 
+TEST_CASE("NestedDissection orders a system with a process of none of its rows",
+          "[substructure][Parallel]")
+{
+  // A second-order Nédélec system on the true DOFs of all the processes but the first (as
+  // an environment that a process of the region holds none of), its rows grouped by their
+  // mesh entities, in leaves of several processes: its order is a permutation, the rows of
+  // each leaf have positions in it, and the first process takes part though it holds none.
+  MPI_Comm comm = Mpi::World();
+  if (Mpi::Size(comm) < 2)
+  {
+    return;
+  }
+  auto pmesh = MakeSplitCube(4);
+  mfem::ND_FECollection fec(2, 3);
+  mfem::ParFiniteElementSpace fes(pmesh.get(), &fec);
+  mfem::ParBilinearForm a(&fes);
+  a.AddDomainIntegrator(new mfem::CurlCurlIntegrator);
+  a.AddDomainIntegrator(new mfem::VectorFEMassIntegrator);
+  a.Assemble();
+  a.Finalize();
+  std::unique_ptr<mfem::HypreParMatrix> A(a.ParallelAssemble());
+  const int nt = fes.GetTrueVSize();
+  std::vector<char> keep(nt, Mpi::Rank(comm) > 0);
+  SideSystem sys({A.get()}, keep);
+  const int n_loc = static_cast<int>(sys.rows.size());
+  REQUIRE((n_loc == 0) == Mpi::Root(comm));
+  const auto entity = TrueDofEntities(fes);
+  std::vector<long long> groups(n_loc);
+  for (int r = 0; r < n_loc; r++)
+  {
+    groups[r] = entity[sys.rows[r]];
+  }
+  const auto nd = NestedDissection(comm, n_loc, sys.irn, sys.jcn, sys.rows,
+                                   *fes.Dof_TrueDof_Matrix(), {}, sys.n_glob / 3, groups);
+  int in_leaf = 0;
+  for (int r = 0; r < n_loc; r++)
+  {
+    in_leaf += (nd.leaf_pos[r] >= 0);
+  }
+  Mpi::GlobalSum(1, &in_leaf, comm);
+  CHECK(in_leaf > 0);
+  if (Mpi::Root(comm))
+  {
+    REQUIRE(static_cast<HYPRE_BigInt>(nd.perm.size()) == sys.n_glob);
+    std::vector<int> seen(nd.perm.size(), 0);
+    for (int p : nd.perm)
+    {
+      REQUIRE((p >= 1 && p <= static_cast<int>(nd.perm.size())));
+      seen[p - 1]++;
+    }
+    CHECK(std::ranges::count(seen, 1) == static_cast<long>(seen.size()));
+  }
+}
+
 TEST_CASE("MumpsSchurSolver refactors with new values", "[substructure][Serial][Parallel]")
 {
   // A complex symmetric shifted Laplacian with Schur variables on a face of the cube,
