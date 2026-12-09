@@ -917,6 +917,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     (uniform or adaptive, every excitation) are served in batches of at most 16 held
     fields (a memory cap; each batch prints its bytes), not one batch a driven field; a run
     with no converged mode serves nothing and says so.
+    REFUSED AT LOAD (before the mesh) for an eigenmode or driven run holding the route: the
+    old route's keys given (Magnetic, ConductorConsistency, TraceCoupling,
+    MortarOversampling, SolveTol, AllowElectricOnlyFallback; by name, whatever their
+    value), a parked mode, adaptive rounds and FluxRecovery on a target interface.
   - IDENTIFICATION v2, THE WIRING, the stored models' energies (lane idv2-wire, W3a;
     `identificationv2servingenergies.hpp`): on a rank's block of served owners, each
     owner's first candidate in rank whose archive passes is taken, its frame checked against

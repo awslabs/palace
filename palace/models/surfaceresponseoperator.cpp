@@ -40,6 +40,7 @@
 #include "models/boundarymodeoperator.hpp"
 #include "models/cornertracebasis.hpp"
 #include "models/identificationv2.hpp"
+#include "models/identificationv2maxwellrun.hpp"
 #include "models/identificationv2wiring.hpp"
 #include "models/laplaceoperator.hpp"
 #include "models/materialoperator.hpp"
@@ -3283,6 +3284,21 @@ void CheckResponseLibraryAtLoad(const IoData &iodata, MPI_Comm comm, bool prefli
     level = report.stop ? 2 : report.Empty() && substrate_line.conditional.empty() ? 0 : 1;
     RecordLibraryMismatch(report, *request);
     record = LibraryMismatchJson(request->library_mismatch).dump();
+    // Identification v2's Maxwell route: its refusals at load, by name (named edit E-24;
+    // rulings WM-R58 m6, m7, WM-R60); a throw is a refusal, told on every rank below.
+    std::string refusal;
+    try
+    {
+      refusal = identv2::MaxwellRouteRefusalAtLoad(iodata, *request);
+    }
+    catch (const std::exception &e)
+    {
+      refusal = e.what();
+    }
+    if (!refusal.empty())
+    {
+      message += refusal + "\n", level = 2;
+    }
   }
   Mpi::Broadcast(1, &level, 0, comm);
   for (std::string *text : {&message, &record})

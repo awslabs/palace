@@ -478,3 +478,42 @@ TEST_CASE("IdentificationV2 Maxwell run THE REFUSALS AT LOAD: the parked modes, 
   CHECK(MaxwellRouteRefusalAtLoad(iodata, request).empty());
   std::filesystem::remove_all(dir);
 }
+
+// THE OLD ROUTE'S KEYS (named edit E-24; M2 m6, rulings WM-R58, WM-R60): the parser records
+// which of the six keys a block GIVES (presence, not value: "Magnetic" defaults to the
+// developer switch, so a default cannot be told from a given value), in its order; an
+// eigenmode or driven run holding the route is refused naming the first key and the route;
+// a block without them, or an electrostatic run: no refusal.
+TEST_CASE("IdentificationV2 Maxwell run THE OLD ROUTE'S KEYS: given ones recorded and "
+          "refused by name at load",
+          "[identificationv2][Serial]")
+{
+  using Block = config::ElectrostaticSolverData::ResponseCorrectionBlock;
+  nlohmann::json block = {
+      {"Library", "index.json"},  {"TargetInterfaces", {3}},       {"Developer", true},
+      {"IdentificationV2", true}, {"TraceCoupling", "Collocated"}, {"SolveTol", 1.0e-6}};
+  const config::ElectrostaticSolverData parsed(
+      nlohmann::json{{"ResponseCorrection", block}}, Block::MAXWELL);
+  REQUIRE(parsed.response_correction);
+  ResponseCorrection request = *parsed.response_correction;
+  CHECK(request.old_route_keys == std::vector<std::string>{"TraceCoupling", "SolveTol"});
+  block.erase("TraceCoupling"), block.erase("SolveTol");
+  const config::ElectrostaticSolverData plain(nlohmann::json{{"ResponseCorrection", block}},
+                                              Block::MAXWELL);
+  CHECK(plain.response_correction->old_route_keys.empty());
+  const auto dir = std::filesystem::temp_directory_path() / "idv2-mx-old-keys";
+  std::filesystem::create_directories(dir);
+  std::ofstream(dir / "index.json") << "{\"Version\": 4}";
+  request.library = (dir / "index.json").string();
+  IoData iodata(Units(1.0e-6, 3.8e-6));
+  iodata.problem.type = ProblemType::DRIVEN;
+  config::InterfaceDielectricData data;
+  data.type = InterfaceDielectric::MA;
+  iodata.boundaries.postpro.dielectric[3] = data;
+  const std::string text = MaxwellRouteRefusalAtLoad(iodata, request);
+  CHECK((text.find("\"TraceCoupling\"") != std::string::npos &&
+         text.find("identification v2's route") != std::string::npos));
+  iodata.problem.type = ProblemType::ELECTROSTATIC;
+  CHECK(MaxwellRouteRefusalAtLoad(iodata, request).empty());
+  std::filesystem::remove_all(dir);
+}

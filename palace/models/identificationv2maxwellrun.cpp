@@ -139,6 +139,14 @@ std::string MaxwellRouteRefusalAtLoad(const IoData &iodata,
   {
     return {};
   }
+  if (!request.old_route_keys.empty())  // M2 m6: by name, presence not value (E-24)
+  {
+    return fmt::format("IDENTIFICATION v2: response-correction \"{}\" is a key of the "
+                       "record's route and does nothing on identification v2's route of "
+                       "an eigenmode or driven run (a Version-4 library with "
+                       "\"IdentificationV2\": true): refused at load. Remove it.",
+                       request.old_route_keys.front());
+  }
   if (request.IncludesSelfConsistent() ||
       request.translational_domain_correction ==
           ResponseCorrection::TranslationalDomainCorrection::FIXED_FLUX)
