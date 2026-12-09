@@ -131,6 +131,16 @@ PortInCellCounts(MPI_Comm comm, std::size_t points, std::size_t fields, std::siz
 // none is. Called on Palace's own raw energies only (ServeMaxwellRun).
 std::string MaxwellL5Beyond(std::span<const ServedPartResult> parts);
 
+// THE BOXES' COLUMNS (WR-R31's addition, ServeSolvedRun's form; rulings WM-R27, WM-R58
+// m2): per boxed target entry b (in entries' order; its slot n + b) a column of
+// records.size() appended to solve.boxed_entries / box_thin: each record's thin energy of
+// the box's Type inside its box, read from its OWN field's ledger (ledgers[F] for the
+// records of field F); std::logic_error for a label of ledgers[F] that is not a record of
+// field F.
+void MaxwellBoxColumns(std::span<const owners::TargetEntry> entries,
+                       std::span<const owners::CellLedger> ledgers,
+                       std::span<const ServedRecord> records, ServedSolve &solve);
+
 }  // namespace palace::identv2
 
 #endif  // PALACE_MODELS_IDENTIFICATION_V2_MAXWELL_SOLVE_HPP

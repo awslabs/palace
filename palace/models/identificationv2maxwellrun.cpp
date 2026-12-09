@@ -420,18 +420,13 @@ MaxwellServing ServeMaxwellRun(
         F, 100.0 * kContactRunBar, scale.contact_runs, scale.contact_3d, conductors,
         share(0), share(1), share(2), scale.sliver_runs, scale.sliver_3d,
         scale.largest_passing, scale.smallest_refused);
-    for (auto &row : V2ParticipationRows(raw[F].energies, types, regions,
-                                         inputs.run.entries, part, bars))
-    {
-      row.frequency = raw[F].frequency;
-      row.excitation = raw[F].excitation;
-      out.rows.push_back(std::move(row));
-    }
     out.metadata["Fields"].push_back(FieldMetadata(raw[F], part,
                                                    static_cast<std::int64_t>(drive.size()),
                                                    scale, out.solve.amax.at(F)));
     out.metadata["Fields"].back()["PortInCell"] = out.solve.port_in_cell.at(F);
   }
+  out.rows = MaxwellBatchRows(raw, out.solve.solve.parts, types, regions,
+                              inputs.run.entries, bars);
   Mpi::Print(
       comm,
       "Identification v2 Maxwell feet: {:.0f} off the metal, {:.0f} beyond the metal "
@@ -445,6 +440,31 @@ MaxwellServing ServeMaxwellRun(
   out.metadata["FeetBeyondThickness"] = out.solve.feet_beyond_thickness;
   out.metadata["PortFacePoints"] = out.solve.port_points;
   return out;
+}
+
+std::vector<SurfaceParticipationRow> MaxwellBatchRows(
+    std::span<const MaxwellFieldRaw> raw, std::span<const ServedPartResult> parts,
+    const std::map<int, std::string> &types, const std::set<int> &regions,
+    std::span<const owners::TargetEntry> entries, const CoverageThresholds &bars)
+{
+  if (raw.size() != parts.size())
+  {
+    throw std::logic_error(
+        fmt::format("identification v2 serving: the rows of {} fields with {} part results",
+                    raw.size(), parts.size()));
+  }
+  std::vector<SurfaceParticipationRow> rows;
+  for (std::size_t F = 0; F < raw.size(); F++)
+  {
+    for (auto &row :
+         V2ParticipationRows(raw[F].energies, types, regions, entries, parts[F], bars))
+    {
+      row.frequency = raw[F].frequency;
+      row.excitation = raw[F].excitation;
+      rows.push_back(std::move(row));
+    }
+  }
+  return rows;
 }
 
 std::array<std::unique_ptr<mfem::ParGridFunction>, 2>

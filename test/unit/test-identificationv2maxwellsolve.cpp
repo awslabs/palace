@@ -408,3 +408,34 @@ TEST_CASE("IdentificationV2 Maxwell solve MXT-11 THE DEVICE CELLS' RULES ONCE A 
   CHECK_THROWS_AS(MaxwellDeviceCellEnergies(comm, half, cells_of, eps, 3.0, stopped),
                   std::invalid_argument);
 }
+
+// THE BOXES' COLUMNS (ruling WM-R58 m2): one boxed target entry (slot n + b = 3 of two
+// entries, b = 1); two whole fields, records 0 and 1 of field 0 and record 2 of field 1;
+// field 0's ledger holds records 0 and 1 in the box, field 1's record 2: each record's
+// column value comes from its OWN field's ledger (field 0's read for field 1, or one
+// ledger for every field, fails); a label of a ledger that is not a record of its field
+// throws.
+TEST_CASE("IdentificationV2 Maxwell solve THE BOXES' COLUMNS: each record's box energy "
+          "from its own field's ledger",
+          "[identificationv2][Serial]")
+{
+  std::vector<owners::TargetEntry> entries(2);
+  entries[0].index = 5, entries[1].index = 6, entries[1].boxed = true;
+  std::vector<ServedRecord> records(3);
+  records[0].record.field.field = 0, records[1].record.field.field = 0;
+  records[2].record.field.field = 1;
+  const int s = owners::ScaleExponent(8.0);
+  std::vector<owners::CellLedger> ledgers(2, owners::CellLedger(s, s));
+  ledgers[0].AddTerm(3, 0, 0, 1.5);
+  ledgers[0].AddTerm(3, 1, 0, 0.25);
+  ledgers[1].AddTerm(3, 2, 0, 2.5);
+  ledgers[1].AddTerm(2, 2, 0, 7.0);  // the whole's slot: not the box's
+  ServedSolve solve;
+  MaxwellBoxColumns(entries, ledgers, records, solve);
+  REQUIRE(solve.boxed_entries == std::vector<int>{6});
+  REQUIRE(solve.box_thin.size() == 1);
+  CHECK(solve.box_thin[0] == std::vector<double>{1.5, 0.25, 2.5});
+  ledgers[1].AddTerm(3, 1, 0, 1.0);  // field 1's ledger names a record of field 0
+  ServedSolve wrong;
+  CHECK_THROWS_AS(MaxwellBoxColumns(entries, ledgers, records, wrong), std::logic_error);
+}

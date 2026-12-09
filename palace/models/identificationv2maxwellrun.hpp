@@ -129,6 +129,14 @@ MaxwellServing ServeMaxwellRun(
     std::span<const MaxwellSolvedField> fields, std::span<const MaxwellFieldRaw> raw,
     const std::map<int, std::string> &types, const std::set<int> &regions);
 
+// THE ROWS OF A BATCH (ruling WM-R58 m2): per whole field F in order
+// V2ParticipationRows of raw[F]'s energies and parts[F], each row carrying field F's
+// frequency (GHz) and excitation. std::logic_error where raw and parts differ in size.
+std::vector<SurfaceParticipationRow> MaxwellBatchRows(
+    std::span<const MaxwellFieldRaw> raw, std::span<const ServedPartResult> parts,
+    const std::map<int, std::string> &types, const std::set<int> &regions,
+    std::span<const owners::TargetEntry> entries, const CoverageThresholds &bars);
+
 // A FIELD'S PARTS IN VOLTS (MaxwellSolvedField's form; the walls' potentials then in
 // volts): the real and imaginary parts of the true-dof field E (Palace's units) on `nd`,
 // times volt.

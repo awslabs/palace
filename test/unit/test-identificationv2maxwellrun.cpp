@@ -377,3 +377,46 @@ TEST_CASE("IdentificationV2 Maxwell run THE PER-RUN TABLE: a comma in a text cel
   CHECK(text.find("NOT-USED") != std::string::npos);
   std::filesystem::remove(path);
 }
+
+// THE ROWS OF A BATCH (ruling WM-R58 m2): two whole fields of one planted part (one SA
+// target entry) at their own frequency and excitation: each field's rows carry its own
+// (field 0's taken for both, or the order of the fields swapped, fails).
+constexpr std::size_t kRowsSA = 0;  // kServedTypeNames[0]
+
+TEST_CASE("IdentificationV2 Maxwell run THE ROWS OF A BATCH: each row its field's "
+          "frequency and excitation",
+          "[identificationv2][Serial]")
+{
+  std::vector<owners::TargetEntry> entries(1);
+  entries[0].index = 1, entries[0].type = static_cast<int>(InterfaceDielectric::SA);
+  ServedPartResult part;
+  part.totals.raw_total = 10.0, part.totals.consistent_total = 8.0;
+  part.totals.near_edge[kRowsSA] = 2.0;
+  part.totals.by_cause[static_cast<std::size_t>(ServedBy::kStoredModel)][kRowsSA] = 2.0;
+  V2Row &row = part.rows.rows.emplace_back();
+  row.entry = 0, row.type = kRowsSA, row.corrected = 0.5;
+  part.ma.beyond_entry = {0.0};
+  std::vector<MaxwellFieldRaw> raw(2);
+  const double f[2] = {4.5, 6.25};
+  const int exc[2] = {1, 2};
+  for (int F = 0; F < 2; F++)
+  {
+    raw[F].energies.source = F + 1, raw[F].energies.domain = 10.0;
+    raw[F].energies.interfaces = {{1, {0.4, 1.0e-3}}};
+    raw[F].frequency = f[F], raw[F].excitation = exc[F];
+  }
+  const std::vector<ServedPartResult> parts = {part, part};
+  const std::map<int, std::string> types = {{1, "SA"}};
+  const auto rows =
+      MaxwellBatchRows(raw, parts, types, {}, entries, CoverageThresholds{0.02, 0.05});
+  REQUIRE(rows.size() == 2);
+  for (int F = 0; F < 2; F++)
+  {
+    CAPTURE(F);
+    CHECK(rows[F].frequency == f[F]);
+    CHECK(rows[F].excitation == exc[F]);
+  }
+  CHECK_THROWS_AS(MaxwellBatchRows(raw, std::span<const ServedPartResult>(parts.data(), 1),
+                                   types, {}, entries, CoverageThresholds{0.02, 0.05}),
+                  std::logic_error);
+}
