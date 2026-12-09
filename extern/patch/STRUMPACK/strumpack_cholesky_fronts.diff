@@ -985,7 +985,7 @@ index 65ffb69..ad889b7 100644
      using F_t::lchild_;
      using F_t::rchild_;
 diff --git a/src/sparse/fronts/FrontDenseMPI.cpp b/src/sparse/fronts/FrontDenseMPI.cpp
-index 63f0dd1..615e143 100644
+index 63f0dd1..cdff487 100644
 --- a/src/sparse/fronts/FrontDenseMPI.cpp
 +++ b/src/sparse/fronts/FrontDenseMPI.cpp
 @@ -43,9 +43,11 @@ namespace strumpack {
@@ -1039,7 +1039,7 @@ index 63f0dd1..615e143 100644
    template<typename scalar_t,typename integer_t> void
    FrontDenseMPI<scalar_t,integer_t>::extend_add() {
      if (!lchild_ && !rchild_) return;
-@@ -217,6 +242,49 @@ namespace strumpack {
+@@ -217,20 +242,55 @@ namespace strumpack {
      return (is_complex<scalar_t>() ? 4 : 1) * 2 * (long long)n * n * n / 3 /
        F11_.npactives();
    }
@@ -1088,120 +1088,61 @@ index 63f0dd1..615e143 100644
 +  }
  #endif
  
-   template<typename scalar_t,typename integer_t> ReturnCode
-@@ -227,61 +295,69 @@ namespace strumpack {
-     trsm_cache_[0].reset();
-     trsm_cache_[1].reset();
-     inverted_ = false;
+-  template<typename scalar_t,typename integer_t> ReturnCode
+-  FrontDenseMPI<scalar_t,integer_t>::partial_factorization
+-  (const SPOptions<scalar_t>& opts) {
+-    ReturnCode err_code = ReturnCode::SUCCESS;
+-    laswp_plan_ = LaswpPlan(); // pivots change with every factorization
+-    trsm_cache_[0].reset();
+-    trsm_cache_[1].reset();
+-    inverted_ = false;
+-    if (!this->dim_sep() || !grid()->active())
+-      return err_code;
+-    TaskTimer pf("FrontDenseMPI_factor");
+-    pf.start();
++  template<typename scalar_t,typename integer_t> long long
++  FrontDenseMPI<scalar_t,integer_t>::factor_LU
++  (const SPOptions<scalar_t>& opts, ReturnCode& err_code,
++   double& si_cond) {
+ #if defined(STRUMPACK_USE_SLATE_SCALAPACK)
+     if (opts.use_gpu()) {
+       slate_opts_.insert({slate::Option::Target, slate::Target::Devices});
+@@ -278,10 +338,33 @@ namespace strumpack {
+         trsm_flops(Side::R, scalar_t(1.), F11_, F21_);
+     }
+ #if !defined(STRUMPACK_USE_SLATE_SCALAPACK)
+-    double si_cond = 0.;
+     if (opts.selective_inversion() && err_code == ReturnCode::SUCCESS)
+       flops += invert_factors(opts, si_cond);
+ #endif
++    return flops;
++  }
++
++  template<typename scalar_t,typename integer_t> ReturnCode
++  FrontDenseMPI<scalar_t,integer_t>::partial_factorization
++  (const SPOptions<scalar_t>& opts) {
++    ReturnCode err_code = ReturnCode::SUCCESS;
++    laswp_plan_ = LaswpPlan(); // pivots change with every factorization
++    trsm_cache_[0].reset();
++    trsm_cache_[1].reset();
++    inverted_ = false;
 +    cholesky_ = false;
-     if (!this->dim_sep() || !grid()->active())
-       return err_code;
-     TaskTimer pf("FrontDenseMPI_factor");
-     pf.start();
++    if (!this->dim_sep() || !grid()->active())
++      return err_code;
++    TaskTimer pf("FrontDenseMPI_factor");
++    pf.start();
 +    long long flops = 0;
-+#if !defined(STRUMPACK_USE_SLATE_SCALAPACK)
 +    double si_cond = 0.;
++#if !defined(STRUMPACK_USE_SLATE_SCALAPACK)
 +    // F11 by Cholesky if positive definite, else by LU
 +    cholesky_ = positive_definite_ && factor_Cholesky(flops);
 +#endif
-+    if (!cholesky_) {
- #if defined(STRUMPACK_USE_SLATE_SCALAPACK)
--    if (opts.use_gpu()) {
--      slate_opts_.insert({slate::Option::Target, slate::Target::Devices});
--      slate_opts_.insert({slate::Option::MethodLU, slate::MethodLU::CALU});
--    }
--    auto slateF11 = slate_matrix(F11_);
--    // TODO get return value
--    if (!this->dim_upd())
--      slate::getrf(slateF11, slate_piv_, slate_opts_);
-+      if (opts.use_gpu()) {
-+        slate_opts_.insert({slate::Option::Target, slate::Target::Devices});
-+        slate_opts_.insert({slate::Option::MethodLU, slate::MethodLU::CALU});
-+      }
-+      auto slateF11 = slate_matrix(F11_);
-+      // TODO get return value
-+      if (!this->dim_upd())
-+        slate::getrf(slateF11, slate_piv_, slate_opts_);
- #else
--    if (F11_.LU(piv))
--      err_code = ReturnCode::ZERO_PIVOT;
-+      if (F11_.LU(piv))
-+        err_code = ReturnCode::ZERO_PIVOT;
- #endif
--    if (opts.replace_tiny_pivots()) {
--      auto thresh = opts.pivot_threshold();
--      int prow = F11_.prow(), pcol = F11_.pcol();
--      for (int i=0; i<F11_.rows(); i++) {
--        int pr = F11_.rowg2p_fixed(i);
--        if (pr != prow) continue;
--        int pc = F11_.colg2p_fixed(i);
--        if (pc != pcol) continue;
--        auto& Fii = F11_.global_fixed(i,i);
--        if (std::abs(Fii) < thresh)
--          Fii = (std::real(Fii) < 0) ? -thresh : thresh;
-+      if (opts.replace_tiny_pivots()) {
-+        auto thresh = opts.pivot_threshold();
-+        int prow = F11_.prow(), pcol = F11_.pcol();
-+        for (int i=0; i<F11_.rows(); i++) {
-+          int pr = F11_.rowg2p_fixed(i);
-+          if (pr != prow) continue;
-+          int pc = F11_.colg2p_fixed(i);
-+          if (pc != pcol) continue;
-+          auto& Fii = F11_.global_fixed(i,i);
-+          if (std::abs(Fii) < thresh)
-+            Fii = (std::real(Fii) < 0) ? -thresh : thresh;
-+        }
-       }
--    }
--    long long flops = LU_flops(F11_);
--    if (this->dim_upd()) {
-+      flops = LU_flops(F11_);
-+      if (this->dim_upd()) {
- #if defined(STRUMPACK_USE_SLATE_SCALAPACK)
--      auto slateF12 = slate_matrix(F12_);
--      auto slateF21 = slate_matrix(F21_);
--      auto slateF22 = slate_matrix(F22_);
--      /// slate::getrs(slateF11, slate_piv_, slateF12, slate_opts_);
--      slate::gesv(slateF11, slate_piv_, slateF12, slate_opts_);
--      slate::gemm(scalar_t(-1.), slateF21, slateF12,
--                  scalar_t(1.), slateF22, slate_opts_);
-+        auto slateF12 = slate_matrix(F12_);
-+        auto slateF21 = slate_matrix(F21_);
-+        auto slateF22 = slate_matrix(F22_);
-+        /// slate::getrs(slateF11, slate_piv_, slateF12, slate_opts_);
-+        slate::gesv(slateF11, slate_piv_, slateF12, slate_opts_);
-+        slate::gemm(scalar_t(-1.), slateF21, slateF12,
-+                    scalar_t(1.), slateF22, slate_opts_);
- #else
--      F12_.laswp(piv, true);
--      trsm(Side::L, UpLo::L, Trans::N, Diag::U, scalar_t(1.), F11_, F12_);
--      trsm(Side::R, UpLo::U, Trans::N, Diag::N, scalar_t(1.), F11_, F21_);
--      gemm(Trans::N, Trans::N, scalar_t(-1.), F21_, F12_, scalar_t(1.), F22_);
-+        F12_.laswp(piv, true);
-+        trsm(Side::L, UpLo::L, Trans::N, Diag::U, scalar_t(1.), F11_, F12_);
-+        trsm(Side::R, UpLo::U, Trans::N, Diag::N, scalar_t(1.), F11_, F21_);
-+        gemm(Trans::N, Trans::N, scalar_t(-1.), F21_, F12_, scalar_t(1.), F22_);
- #endif
--      flops += gemm_flops(Trans::N, Trans::N, scalar_t(-1.), F21_, F12_, scalar_t(1.)) +
--        trsm_flops(Side::L, scalar_t(1.), F11_, F12_) +
--        trsm_flops(Side::R, scalar_t(1.), F11_, F21_);
--    }
-+        flops += gemm_flops(Trans::N, Trans::N, scalar_t(-1.), F21_, F12_, scalar_t(1.)) +
-+          trsm_flops(Side::L, scalar_t(1.), F11_, F12_) +
-+          trsm_flops(Side::R, scalar_t(1.), F11_, F21_);
-+      }
- #if !defined(STRUMPACK_USE_SLATE_SCALAPACK)
--    double si_cond = 0.;
--    if (opts.selective_inversion() && err_code == ReturnCode::SUCCESS)
--      flops += invert_factors(opts, si_cond);
-+      if (opts.selective_inversion() && err_code == ReturnCode::SUCCESS)
-+        flops += invert_factors(opts, si_cond);
- #endif
-+    }
++    if (!cholesky_)
++      flops = factor_LU(opts, err_code, si_cond);
      if (Comm().is_root() && opts.verbose()) {
        auto time = pf.elapsed();
        std::cout << "# DenseMPI factorization complete, "
-@@ -300,7 +376,9 @@ namespace strumpack {
+@@ -300,7 +383,9 @@ namespace strumpack {
        if (opts.selective_inversion())
          std::cout << ", no selective inversion with SLATE";
  #else
@@ -1212,7 +1153,7 @@ index 63f0dd1..615e143 100644
          std::cout << ", inversion cond=" << si_cond
                    << (inverted_ ? " (inverted)" : " (not inverted)");
  #endif
-@@ -454,20 +532,26 @@ namespace strumpack {
+@@ -454,20 +539,26 @@ namespace strumpack {
      }
  #else
      if (this->dim_sep()) {
@@ -1244,7 +1185,7 @@ index 63f0dd1..615e143 100644
          if (this->dim_upd())
            gemm(Trans::N, Trans::N, scalar_t(-1.), F21, b, scalar_t(1.), bupd);
        }
-@@ -529,20 +613,27 @@ namespace strumpack {
+@@ -529,20 +620,27 @@ namespace strumpack {
  #else
      if (this->dim_sep()) {
        TIMER_TIME(TaskType::SOLVE_UPPER, 0, t_s);
@@ -1277,7 +1218,7 @@ index 63f0dd1..615e143 100644
        }
      }
  #endif
-@@ -679,6 +770,11 @@ namespace strumpack {
+@@ -679,6 +777,11 @@ namespace strumpack {
    (integer_t& neg, integer_t& zero, integer_t& pos) const {
      if (!this->dim_sep() || !grid()->active())
        return ReturnCode::SUCCESS;
@@ -1289,7 +1230,7 @@ index 63f0dd1..615e143 100644
  #if defined(STRUMPACK_USE_ZFP) || defined(STRUMPACK_USE_SZ3)
      if (compressed_) {
        DistM_t F11(grid(), this->dim_sep(), this->dim_sep());
-@@ -720,6 +816,16 @@ namespace strumpack {
+@@ -720,6 +823,16 @@ namespace strumpack {
  #endif
      ns += F11_.subnormals() + F12_.subnormals() + F21_.subnormals();
      nz += F11_.zeros() + F12_.zeros() + F21_.zeros();
@@ -1307,7 +1248,7 @@ index 63f0dd1..615e143 100644
    }
  
 diff --git a/src/sparse/fronts/FrontDenseMPI.hpp b/src/sparse/fronts/FrontDenseMPI.hpp
-index 68cc9a3..37505c2 100644
+index 68cc9a3..8e37511 100644
 --- a/src/sparse/fronts/FrontDenseMPI.hpp
 +++ b/src/sparse/fronts/FrontDenseMPI.hpp
 @@ -63,7 +63,8 @@ namespace strumpack {
@@ -1320,7 +1261,7 @@ index 68cc9a3..37505c2 100644
      FrontDenseMPI(const FDMPI_t&) = delete;
      FrontDenseMPI& operator=(FDMPI_t const&) = delete;
  
-@@ -121,17 +122,30 @@ namespace strumpack {
+@@ -121,18 +122,35 @@ namespace strumpack {
      std::string type() const override { return "FrontDenseMPI"; }
  
      long long node_factor_nonzeros() const override;
@@ -1349,8 +1290,13 @@ index 68cc9a3..37505c2 100644
 +    // false (and F11 as assembled) if F11 is not positive definite
 +    bool factor_Cholesky(long long& flops);
  #endif
++    // F11 by LU (and its factors inverted with selective inversion),
++    // returns its flops
++    long long factor_LU(const SPOptions<scalar_t>& opts,
++                        ReturnCode& err_code, double& si_cond);
  
      // row interchanges (piv) as one permutation, applied to the
+     // right-hand side in the forward solve, built at the first solve
 diff --git a/src/sparse/fronts/FrontFactory.cpp b/src/sparse/fronts/FrontFactory.cpp
 index 269e9ec..75cc1b3 100644
 --- a/src/sparse/fronts/FrontFactory.cpp
