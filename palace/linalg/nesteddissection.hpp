@@ -52,12 +52,21 @@ struct NestedDissectionOrder
 // local true DOF of each local row (-1 for an extra unknown), the prolongation P of the
 // true DOFs (whose pattern tells the processes each true DOF belongs to), last, the global
 // (0-based) rows to order last, in their order (replicated), and leaf_rows: a leaf of
-// several processes holds at most leaf_rows rows (0: leaves of one process). Collective.
+// several processes holds at most leaf_rows rows (0: leaves of one process). With groups, a
+// key for each local row, the rows of a key are one vertex of their leaf's graph, weighted
+// by their number, and ordered consecutively: those of a mesh entity's unknowns, whose
+// couplings are the same (see TrueDofEntities), so that the graph shrinks with the order.
+// Collective.
 NestedDissectionOrder
 NestedDissection(MPI_Comm comm, int n_loc, const std::vector<int> &irn,
                  const std::vector<int> &jcn, const std::vector<int> &rows,
                  const mfem::HypreParMatrix &P, const std::vector<HYPRE_BigInt> &last,
-                 long long leaf_rows = 0);
+                 long long leaf_rows = 0, const std::vector<long long> &groups = {});
+
+// The mesh entity (edge, face or element) among whose interior unknowns each local true DOF
+// of a space is, as a key unique over the processes (a process holds every true DOF of an
+// entity whose true DOFs it holds any of), and for one of none, a key of its own.
+std::vector<long long> TrueDofEntities(const mfem::ParFiniteElementSpace &fes);
 
 }  // namespace palace
 

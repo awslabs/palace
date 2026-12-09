@@ -8,6 +8,7 @@
 #include <map>
 #include <memory>
 #include <numeric>
+#include <type_traits>
 #include <utility>
 #include <metis.h>
 #include "utils/communication.hpp"
@@ -118,7 +119,7 @@ NestedDissectionOrder
 NestedDissection(MPI_Comm comm, int n_loc, const std::vector<int> &irn,
                  const std::vector<int> &jcn, const std::vector<int> &rows,
                  const mfem::HypreParMatrix &P, const std::vector<HYPRE_BigInt> &last,
-                 long long leaf_rows)
+                 long long leaf_rows, const std::vector<long long> &groups)
 {
   const int rank = Mpi::Rank(comm), nranks = Mpi::Size(comm);
   MFEM_VERIFY(static_cast<int>(rows.size()) == n_loc,
@@ -309,28 +310,106 @@ NestedDissection(MPI_Comm comm, int n_loc, const std::vector<int> &irn,
 
   // The rows of a leaf, of the processes of its group, ordered jointly by METIS's nested
   // dissection of their graph on the group's first process (their couplings are with the
-  // leaf and the separators above it): each process gives it its leaf rows (ascending, and
-  // the processes in rank order, so that all of them are sorted) and their entries off the
-  // diagonal, and takes back the rows' positions in the leaf.
+  // leaf and the separators above it). Its vertices are the groups of rows given (those of
+  // a mesh entity's unknowns, of identical couplings: see TrueDofEntities), weighted by
+  // their sizes, or the rows: each process gives it its leaf rows (ascending, and the
+  // processes in rank order, so that all of them are sorted) with their groups, and the
+  // distinct pairs of groups of their entries off the diagonal (a column's group from its
+  // process), and takes back the rows' positions in the leaf, those of a group consecutive.
   const int leaf = tree.leaf[rank];
-  std::vector<int> leaf_index(n_loc, -1), my_rows, pairs;
+  const bool grouped = !groups.empty();
+  MFEM_VERIFY(!grouped || static_cast<int>(groups.size()) == n_loc,
+              "NestedDissection: a group for each local row, or none!");
+  auto group_of = [&](int i) { return grouped ? groups[i] : r0 + i; };
+  std::vector<int> leaf_index(n_loc, -1), my_rows;
+  std::vector<long long> my_groups;
   for (int i = 0; i < n_loc; i++)
   {
     if (order.node[i] == leaf)
     {
       leaf_index[i] = static_cast<int>(my_rows.size());
       my_rows.push_back(static_cast<int>(r0 + i));
+      my_groups.push_back(group_of(i));
     }
   }
-  for (std::size_t q = 0; q < irn.size(); q++)
+  auto leaf_entry = [&](std::size_t q)
   {
-    const long long i = irn[q] - 1, j = jcn[q] - 1;
-    if (i != j && i >= r0 && i < r0 + n_loc && leaf_index[i - r0] >= 0)
+    const long long i = irn[q] - 1;
+    return irn[q] != jcn[q] && i >= r0 && i < r0 + n_loc && leaf_index[i - r0] >= 0;
+  };
+  // The groups of the entries' columns off this process, from their processes.
+  std::vector<long long> far, far_group;
+  if (grouped)
+  {
+    for (std::size_t q = 0; q < irn.size(); q++)
     {
-      pairs.push_back(static_cast<int>(i));
-      pairs.push_back(static_cast<int>(j));
+      const long long j = jcn[q] - 1;
+      if (leaf_entry(q) && (j < r0 || j >= r0 + n_loc))
+      {
+        far.push_back(j);
+      }
+    }
+    std::ranges::sort(far);
+    far.erase(std::unique(far.begin(), far.end()), far.end());
+    std::vector<int> ask_cnt(nranks, 0), ask_dsp(nranks, 0), tell_cnt(nranks),
+        tell_dsp(nranks, 0);
+    for (long long j : far)
+    {
+      ask_cnt[owner(j)]++;
+    }
+    MPI_Alltoall(ask_cnt.data(), 1, MPI_INT, tell_cnt.data(), 1, MPI_INT, comm);
+    std::partial_sum(ask_cnt.begin(), ask_cnt.end() - 1, ask_dsp.begin() + 1);
+    std::partial_sum(tell_cnt.begin(), tell_cnt.end() - 1, tell_dsp.begin() + 1);
+    std::vector<long long> asked(static_cast<std::size_t>(tell_dsp.back()) +
+                                 tell_cnt.back());
+    MPI_Alltoallv(far.data(), ask_cnt.data(), ask_dsp.data(), MPI_LONG_LONG, asked.data(),
+                  tell_cnt.data(), tell_dsp.data(), MPI_LONG_LONG, comm);
+    for (auto &j : asked)
+    {
+      j = group_of(static_cast<int>(j - r0));
+    }
+    far_group.resize(far.size());
+    MPI_Alltoallv(asked.data(), tell_cnt.data(), tell_dsp.data(), MPI_LONG_LONG,
+                  far_group.data(), ask_cnt.data(), ask_dsp.data(), MPI_LONG_LONG, comm);
+  }
+  auto col_group = [&](long long j)
+  {
+    if (j >= r0 && j < r0 + n_loc)
+    {
+      return group_of(static_cast<int>(j - r0));
+    }
+    if (!grouped)
+    {
+      return j;
+    }
+    return far_group[std::ranges::lower_bound(far, j) - far.begin()];
+  };
+  std::vector<long long> pairs;
+  {
+    std::vector<std::pair<long long, long long>> p;
+    for (std::size_t q = 0; q < irn.size(); q++)
+    {
+      if (leaf_entry(q))
+      {
+        const long long a = group_of(static_cast<int>(irn[q] - 1 - r0)),
+                        b = col_group(jcn[q] - 1);
+        if (a != b)
+        {
+          p.emplace_back(std::min(a, b), std::max(a, b));
+        }
+      }
+    }
+    std::ranges::sort(p);
+    p.erase(std::unique(p.begin(), p.end()), p.end());
+    pairs.reserve(2 * p.size());
+    for (const auto &[a, b] : p)
+    {
+      pairs.push_back(a);
+      pairs.push_back(b);
     }
   }
+  std::vector<long long>().swap(far);
+  std::vector<long long>().swap(far_group);
   MPI_Comm group;
   MPI_Comm_split(comm, leaf, rank, &group);
   const int gsize = Mpi::Size(group);
@@ -339,16 +418,17 @@ NestedDissection(MPI_Comm comm, int n_loc, const std::vector<int> &irn,
   // and offsets there: each received at its offset, since those of a leaf's entries can
   // pass 2^31 (from about 25 M rows at third order), out of MPI_Gatherv's int
   // displacements.
-  auto gather = [&](const std::vector<int> &x, std::vector<long long> &xcnt,
-                    std::vector<long long> &xdsp)
+  auto gather = [&]<typename T>(const std::vector<T> &x, std::vector<long long> &xcnt,
+                                std::vector<long long> &xdsp)
   {
+    const auto type = std::is_same_v<T, int> ? MPI_INT : MPI_LONG_LONG;
     const long long m = static_cast<long long>(x.size());
     MFEM_VERIFY(m <= std::numeric_limits<int>::max(),
                 "NestedDissection: fewer than 2^31 entries of a leaf on a process!");
     xcnt.assign(gsize, 0);
     xdsp.assign(gsize, 0);
     MPI_Gather(&m, 1, MPI_LONG_LONG, xcnt.data(), 1, MPI_LONG_LONG, 0, group);
-    std::vector<int> y;
+    std::vector<T> y;
     if (groot)
     {
       std::partial_sum(xcnt.begin(), xcnt.end() - 1, xdsp.begin() + 1);
@@ -357,73 +437,98 @@ NestedDissection(MPI_Comm comm, int n_loc, const std::vector<int> &irn,
       std::vector<MPI_Request> req(gsize - 1);
       for (int p = 1; p < gsize; p++)
       {
-        MPI_Irecv(y.data() + xdsp[p], static_cast<int>(xcnt[p]), MPI_INT, p, 0, group,
+        MPI_Irecv(y.data() + xdsp[p], static_cast<int>(xcnt[p]), type, p, 0, group,
                   &req[p - 1]);
       }
       MPI_Waitall(gsize - 1, req.data(), MPI_STATUSES_IGNORE);
     }
     else
     {
-      MPI_Send(x.data(), static_cast<int>(m), MPI_INT, 0, 0, group);
+      MPI_Send(x.data(), static_cast<int>(m), type, 0, 0, group);
     }
     return y;
   };
   std::vector<long long> row_cnt, row_dsp, pair_cnt, pair_dsp;
-  const auto rows_all = gather(my_rows, row_cnt, row_dsp);
+  gather(my_rows, row_cnt, row_dsp);  // (the counts and offsets of the rows)
+  const auto groups_all = gather(my_groups, row_cnt, row_dsp);
   auto pairs_all = gather(pairs, pair_cnt, pair_dsp);
   pairs = {};
   std::vector<int> leaf_pos(std::max<std::size_t>(my_rows.size(), 1), 0), pos_all;
   if (groot)
   {
-    const idx_t nl_all = static_cast<idx_t>(row_dsp.back() + row_cnt.back());
-    const auto npairs = static_cast<std::size_t>(pair_dsp.back() + pair_cnt.back());
-    // The leaf indices of the entries' rows and columns (-1 for a column off the leaf).
-    const auto rows_end = rows_all.begin() + nl_all;
-    for (std::size_t q = 0; q < npairs; q++)
+    const long long nl_all = row_dsp.back() + row_cnt.back();
+    // The leaf's groups, sorted, with their sizes, and the group of each row.
+    std::vector<long long> keys(groups_all.begin(), groups_all.begin() + nl_all);
+    std::ranges::sort(keys);
+    keys.erase(std::unique(keys.begin(), keys.end()), keys.end());
+    const idx_t ng = static_cast<idx_t>(keys.size());
+    auto index = [&keys](long long k) -> idx_t
     {
-      const auto it = std::lower_bound(rows_all.begin(), rows_end, pairs_all[q]);
-      pairs_all[q] = (it != rows_end && *it == pairs_all[q])
-                         ? static_cast<int>(it - rows_all.begin())
-                         : -1;
+      const auto it = std::ranges::lower_bound(keys, k);
+      return (it != keys.end() && *it == k) ? static_cast<idx_t>(it - keys.begin()) : -1;
+    };
+    std::vector<idx_t> size(std::max<idx_t>(ng, 1), 0), row_group(nl_all);
+    for (long long r = 0; r < nl_all; r++)
+    {
+      row_group[r] = index(groups_all[r]);
+      size[row_group[r]]++;
     }
-    std::vector<idx_t> iperm(std::max<idx_t>(nl_all, 1), 0);
-    if (nl_all > 1)
+    // The pairs of the leaf's groups, distinct (each process's are; the groups of an entry
+    // may come from both its processes), as both entries of the graph.
+    std::vector<std::pair<idx_t, idx_t>> edges;
+    for (std::size_t q = 0; q + 1 < pairs_all.size(); q += 2)
     {
-      std::vector<idx_t> deg(nl_all + 1, 0);
-      long long nadj = 0;
-      for (std::size_t q = 0; q + 1 < npairs; q += 2)
+      const idx_t a = index(pairs_all[q]), b = index(pairs_all[q + 1]);
+      if (a >= 0 && b >= 0)
       {
-        if (pairs_all[q] >= 0 && pairs_all[q + 1] >= 0)
-        {
-          deg[pairs_all[q] + 1]++;
-          deg[pairs_all[q + 1] + 1]++;
-          nadj += 2;
-        }
+        edges.emplace_back(std::min(a, b), std::max(a, b));
       }
-      MFEM_VERIFY(
-          nadj <= std::numeric_limits<idx_t>::max(),
-          "NestedDissection: the graph of a leaf has more entries than METIS's "
-          "indices hold (build with 64-bit integers, or set a smaller \"LeafSize\")!");
-      std::partial_sum(deg.begin(), deg.end(), deg.begin());
-      std::vector<idx_t> adjncy(std::max<idx_t>(deg[nl_all], 1)),
-          fill(deg.begin(), deg.end() - 1), perm(nl_all);
-      for (std::size_t q = 0; q + 1 < npairs; q += 2)
+    }
+    pairs_all = {};
+    std::ranges::sort(edges);
+    edges.erase(std::unique(edges.begin(), edges.end()), edges.end());
+    MFEM_VERIFY(
+        2 * static_cast<long long>(edges.size()) <= std::numeric_limits<idx_t>::max(),
+        "NestedDissection: the graph of a leaf has more entries than METIS's indices hold "
+        "(build with 64-bit integers, or set a smaller \"LeafSize\")!");
+    std::vector<idx_t> perm(std::max<idx_t>(ng, 1)), iperm(std::max<idx_t>(ng, 1), 0);
+    std::iota(perm.begin(), perm.end(), 0);
+    if (ng > 1)
+    {
+      std::vector<idx_t> xadj(ng + 1, 0);
+      for (const auto &[a, b] : edges)
       {
-        const int a = pairs_all[q], b = pairs_all[q + 1];
-        if (a >= 0 && b >= 0)
-        {
-          adjncy[fill[a]++] = b;
-          adjncy[fill[b]++] = a;
-        }
+        xadj[a + 1]++;
+        xadj[b + 1]++;
       }
-      pairs_all = {};  // (not held with METIS's copies of the graph)
-      idx_t nl = nl_all, options[METIS_NOPTIONS];
+      std::partial_sum(xadj.begin(), xadj.end(), xadj.begin());
+      std::vector<idx_t> adjncy(std::max<idx_t>(xadj[ng], 1)),
+          fill(xadj.begin(), xadj.end() - 1);
+      for (const auto &[a, b] : edges)
+      {
+        adjncy[fill[a]++] = b;
+        adjncy[fill[b]++] = a;
+      }
+      std::vector<std::pair<idx_t, idx_t>>().swap(edges);  // (not held with METIS's copies)
+      idx_t n = ng, options[METIS_NOPTIONS];
       METIS_SetDefaultOptions(options);
-      MFEM_VERIFY(METIS_NodeND(&nl, deg.data(), adjncy.data(), nullptr, options,
+      MFEM_VERIFY(METIS_NodeND(&n, xadj.data(), adjncy.data(), size.data(), options,
                                perm.data(), iperm.data()) == METIS_OK,
                   "NestedDissection: METIS's nested dissection of a leaf failed!");
     }
-    pos_all.assign(iperm.begin(), iperm.end());
+    // The positions: the groups in METIS's order, a group's rows consecutive in their
+    // order.
+    std::vector<long long> first(std::max<idx_t>(ng, 1), 0);
+    for (idx_t p = 0, at = 0; p < ng; p++)
+    {
+      first[perm[p]] = at;
+      at += size[perm[p]];
+    }
+    pos_all.resize(nl_all);
+    for (long long r = 0; r < nl_all; r++)
+    {
+      pos_all[r] = static_cast<int>(first[row_group[r]]++);
+    }
   }
   // (The rows of a leaf, as all of them, number fewer than 2^31.)
   const std::vector<int> row_cnt32(row_cnt.begin(), row_cnt.end()),
@@ -518,6 +623,46 @@ NestedDissection(MPI_Comm comm, int n_loc, const std::vector<int> &irn,
     }
   }
   return order;
+}
+
+std::vector<long long> TrueDofEntities(const mfem::ParFiniteElementSpace &fes)
+{
+  const int nt = fes.GetTrueVSize();
+  const long long rank = Mpi::Rank(fes.GetComm());
+  std::vector<long long> key(nt, -1);
+  mfem::Array<int> dofs;
+  auto mark = [&](long long type, int e)
+  {
+    for (int d : dofs)
+    {
+      const int t = fes.GetLocalTDofNumber((d >= 0) ? d : -1 - d);
+      if (t >= 0)
+      {
+        key[t] = ((4 * rank + type) << 36) + e;
+      }
+    }
+  };
+  const auto &mesh = *fes.GetParMesh();
+  for (int e = 0; e < mesh.GetNEdges(); e++)
+  {
+    fes.GetEdgeInteriorDofs(e, dofs);
+    mark(0, e);
+  }
+  for (int f = 0; mesh.Dimension() == 3 && f < mesh.GetNFaces(); f++)
+  {
+    fes.GetFaceInteriorDofs(f, dofs);
+    mark(1, f);
+  }
+  for (int e = 0; e < mesh.GetNE(); e++)
+  {
+    fes.GetElementInteriorDofs(e, dofs);
+    mark(2, e);
+  }
+  for (int t = 0; t < nt; t++)
+  {
+    key[t] = (key[t] >= 0) ? key[t] : ((4 * rank + 3) << 36) + t;
+  }
+  return key;
 }
 
 }  // namespace palace
