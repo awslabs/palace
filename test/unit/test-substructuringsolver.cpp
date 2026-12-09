@@ -4510,14 +4510,28 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
   // SuperLU_DIST's on rank 0), and the default one. Also with second-order absorbing walls
   // crossing Γ instead of the PEC ones: their term keeps its sign in the region's
   // preconditioner matrix (it is flipped on the coarse level of a multigrid preconditioner,
-  // applied to a real-valued approximation).
-  const bool absorbing = GENERATE(false, true);
+  // applied to a real-valued approximation). Lossless, the region without its port (the
+  // box excited by a port in the environment instead) is real, and factored in real
+  // arithmetic, with S_R + S_E in complex.
+  const bool absorbing = GENERATE(false, true), lossless = GENERATE(false, true);
+  if (absorbing && lossless)
+  {
+    return;  // the absorbing walls cross into the region
+  }
   auto walls = [=](json &config)
   {
     if (absorbing)
     {
       config["Boundaries"].erase("PEC");
       config["Boundaries"]["Absorbing"] = {{"Attributes", {2, 3}}, {"Order", 2}};
+    }
+    if (lossless)
+    {
+      config["Boundaries"]["LumpedPort"] = {{{"Index", 2},
+                                             {"R", 50.0},
+                                             {"Attributes", {5}},
+                                             {"Direction", "+Y"},
+                                             {"Excitation", 2}}};
     }
   };
   RunDrivenBox(temp_dir, "Offline", walls);
@@ -4574,6 +4588,7 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
   {
     solver.SetOperator(dynamic_cast<const BaseMultigridOperator<ComplexOperator> &>(*P)
                            .GetFinestOperator());
+    CHECK(solver.RealArithmetic() == lossless);
     solver.Mult(x, y);
     A->Mult(y, r);
     linalg::AXPY(-1.0, x, r);
