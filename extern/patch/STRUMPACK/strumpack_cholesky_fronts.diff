@@ -1401,10 +1401,10 @@ index 7a781b3..8a04b4f 100644
      ${CMAKE_CURRENT_BINARY_DIR}/test_sparse_mpi
 diff --git a/test/test_SPD_mpi.cpp b/test/test_SPD_mpi.cpp
 new file mode 100644
-index 0000000..b9d1a1f
+index 0000000..8dd1ff2
 --- /dev/null
 +++ b/test/test_SPD_mpi.cpp
-@@ -0,0 +1,219 @@
+@@ -0,0 +1,289 @@
 +/*
 + * STRUMPACK -- STRUctured Matrices PACKage, Copyright (c) 2014, The
 + * Regents of the University of California, through Lawrence Berkeley
@@ -1446,7 +1446,11 @@ index 0000000..b9d1a1f
 + * count says so, and the solution stays the one of LU. With two or
 + * more processes the distributed fronts at the top of the tree are
 + * among all of them. The factors' nonzeros show that a Cholesky front
-+ * stores its factor once.
++ * stores its factor once. On the positive definite Laplacian the
++ * inertia and the pivot growth are those of LU. Last, one dense front
++ * whose pivot block is positive definite but for its last pivot: it
++ * is factored by LU, restored exactly, so the solution is the one of
++ * LU to the bit.
 + */
 +#include <iostream>
 +#include <vector>
@@ -1482,6 +1486,29 @@ index 0000000..b9d1a1f
 +    if (y < n-1) add(r + n, -1.);
 +    if (z < n-1) add(r + n * n, -1.);
 +    ptr[r+1] = ind.size();
++  }
++  return CSRMatrix<scalar_t,integer_t>(N, ptr.data(), ind.data(), val.data());
++}
++
++// The dense I - (s/N) p p^H with p_i = cx^i (|cx| = 1): eigenvalues 1
++// and 1 - s, and its leading principal blocks of order k positive
++// definite for k < N/s. With 1 < s < N/(N-1) only the last pivot of
++// its Cholesky factorization is not positive. The lower triangle is
++// the exact conjugate of the upper one.
++template<typename scalar_t,typename integer_t> CSRMatrix<scalar_t,integer_t>
++rank_one_update(integer_t N, scalar_t cx, double s) {
++  vector<scalar_t> p(N, scalar_t(1.));
++  for (integer_t i=1; i<N; i++) p[i] = p[i-1] * cx;
++  vector<integer_t> ptr(N+1), ind(N * N);
++  vector<scalar_t> val(N * N);
++  for (integer_t i=0; i<N; i++) {
++    ptr[i+1] = (i + 1) * N;
++    for (integer_t j=0; j<N; j++) ind[i*N+j] = j;
++    val[i*N+i] = 1. - s / N;
++    for (integer_t j=i+1; j<N; j++) {
++      val[i*N+j] = -scalar_t(s / N) * p[i] * blas::my_conj(p[j]);
++      val[j*N+i] = blas::my_conj(val[i*N+j]);
++    }
 +  }
 +  return CSRMatrix<scalar_t,integer_t>(N, ptr.data(), ind.data(), val.data());
 +}
@@ -1527,7 +1554,7 @@ index 0000000..b9d1a1f
 +  bool fronts = (fb == FallBack::NONE) ? nLU == 0 :
 +    (fb == FallBack::ONE) ? nLU == 1 :
 +    (fb == FallBack::SOME) ? nLU >= 1 && nLU < n : nLU == n;
-+  bool nonzeros = (fb == FallBack::ALL) ? nnz == nnzLU :
++  bool nonzeros = (nLU == n) ? nnz == nnzLU :
 +    nnz < nnzLU &&
 +    (fb != FallBack::NONE || (2 * nnz - nnzLU) * (long long)n >= N * N);
 +  if (rel > tol || n == 0 || !fronts || !nonzeros) {
@@ -1537,16 +1564,48 @@ index 0000000..b9d1a1f
 +  return 0;
 +}
 +
++// With no front by LU, every pivot is positive: the inertia is the one
++// of LU, (0, 0, N), and the largest pivot L_ii^2 is the largest |U_ii|
++// of LU (no row interchanges on this matrix), so the pivot growth of
++// the sequential solver is LU's. The inertia is collective.
++template<typename scalar_t,typename integer_t> int
++check_SPD(const string& name, SparseSolverBase<scalar_t,integer_t>& lu,
++          SparseSolverBase<scalar_t,integer_t>& chol, integer_t N,
++          bool pivot_growth) {
++  int rank;
++  MPI_Comm_rank(MPI_COMM_WORLD, &rank);
++  integer_t neg[2], zero[2], pos[2];
++  bool ok = lu.inertia(neg[0], zero[0], pos[0]) == ReturnCode::SUCCESS &&
++    chol.inertia(neg[1], zero[1], pos[1]) == ReturnCode::SUCCESS &&
++    neg[0] == 0 && zero[0] == 0 && pos[0] == N &&
++    neg[1] == 0 && zero[1] == 0 && pos[1] == N;
++  scalar_t pg[2] = {0., 0.};
++  if (pivot_growth)
++    ok = ok && lu.pivot_growth(pg[0]) == ReturnCode::SUCCESS &&
++      chol.pivot_growth(pg[1]) == ReturnCode::SUCCESS &&
++      abs(pg[1] - pg[0]) <= 1e-12 * abs(pg[0]);
++  if (!rank) {
++    cout << "# " << name << ": inertia (" << neg[1] << ", " << zero[1]
++         << ", " << pos[1] << "), LU (" << neg[0] << ", " << zero[0]
++         << ", " << pos[0] << ")";
++    if (pivot_growth)
++      cout << ", pivot growth " << abs(pg[1]) << " (LU " << abs(pg[0])
++           << ")";
++    cout << endl;
++    if (!ok) cout << name << ": TEST FAILED" << endl;
++  }
++  return ok ? 0 : 1;
++}
++
 +// the Cholesky fronts against LU for one matrix, distributed and
 +// sequential: the solutions within tol, the fronts factored by LU and
-+// the factors' nonzeros as expected (check)
++// the factors' nonzeros as expected (check), with no front by LU the
++// inertia and the pivot growth (check_SPD)
 +template<typename scalar_t,typename integer_t> int
-+test_SPD(int n, scalar_t cx, double shift, integer_t shift_row,
-+         FallBack fb, double tol) {
++test_SPD(const CSRMatrix<scalar_t,integer_t>& A, FallBack fb, double tol) {
 +  using real_t = typename RealType<scalar_t>::value_type;
 +  int rank, fails = 0;
 +  MPI_Comm_rank(MPI_COMM_WORLD, &rank);
-+  auto A = Laplacian3d<scalar_t,integer_t>(n, cx, shift, shift_row);
 +  vector<scalar_t> b(A.size()), xLU(A.size()), xC(A.size());
 +  auto rgen = random::make_default_random_generator<real_t>();
 +  for (auto& bi : b) bi = rgen->get();
@@ -1574,6 +1633,8 @@ index 0000000..b9d1a1f
 +    if (!rank)
 +      fails += check("distributed", nrmd / nrmLU, tol, n1, nLU1, fb,
 +                     nnz1, nnz0, A.size());
++    if (fb == FallBack::NONE)
++      fails += check_SPD("distributed", lu, chol, A.size(), false);
 +  }
 +  if (!rank) {
 +    size_t n0, nLU0, n1, nLU1;
@@ -1590,6 +1651,8 @@ index 0000000..b9d1a1f
 +    blas::axpy(A.size(), scalar_t(-1.), xLU.data(), 1, xC.data(), 1);
 +    fails += check("sequential", blas::nrm2(A.size(), xC.data(), 1) / nrmLU,
 +                   tol, n1, nLU1, fb, nnz1, nnz0, A.size());
++    if (fb == FallBack::NONE)
++      fails += check_SPD("sequential", lu, chol, A.size(), true);
 +  }
 +  MPI_Bcast(&fails, 1, MPI_INT, 0, MPI_COMM_WORLD);
 +  return fails;
@@ -1599,11 +1662,18 @@ index 0000000..b9d1a1f
 +  // SPD; one diagonal entry of a corner unknown (in a front far below
 +  // the root) shifted to -6: one negative eigenvalue, one front by LU;
 +  // the whole diagonal shifted by -1: indefinite, several fronts by LU;
-+  // shifted by -12: negative definite, every front by LU
-+  return test_SPD<scalar_t,int>(n, cx, 0., -1, FallBack::NONE, 1e-12) +
-+    test_SPD<scalar_t,int>(n, cx, 12., 0, FallBack::ONE, 1e-11) +
-+    test_SPD<scalar_t,int>(n, cx, 1., -1, FallBack::SOME, 1e-10) +
-+    test_SPD<scalar_t,int>(n, cx, 12., -1, FallBack::ALL, 1e-10);
++  // shifted by -12: negative definite, every front by LU; a dense front
++  // that fails at its last pivot: by LU, the solution LU's to the bit
++  auto L = [&](double shift, int row) {
++    return Laplacian3d<scalar_t,int>(n, cx, shift, row);
++  };
++  const int N = 200;
++  return test_SPD(L(0., -1), FallBack::NONE, 1e-12) +
++    test_SPD(L(12., 0), FallBack::ONE, 1e-11) +
++    test_SPD(L(1., -1), FallBack::SOME, 1e-10) +
++    test_SPD(L(12., -1), FallBack::ALL, 1e-10) +
++    test_SPD(rank_one_update<scalar_t,int>(N, cx, 1. + .5 / (N - 1)),
++             FallBack::ONE, 0.);
 +}
 +
 +int main(int argc, char* argv[]) {
