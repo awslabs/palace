@@ -78,13 +78,16 @@ inline constexpr double kServedSetEndToleranceR = 1e-6;
 // served sets differ, the change of a row's value is bounded by the changed pieces' own
 // records, J by Type: the owner records entering or leaving whole, and per changed section
 // key the runs (of both levels) overlapping a piece of its union that entered or left, the
-// pieces longer than q_s; a record weighs |served| + |thin| of the Type. Its term, 100 J /
-// |U| / log2(N / N_anchor) (U = p x E_cons, the row's corrected energy at the level), is
-// ADDED to the row's move a doubling against the same bar T (the word names the term that
-// kept a row). WHERE IT IS NOT A BOUND: (1) the records are signed: max(|served|, |thin|)
-// would not bound a record's served - thin (hence the sum form, which does); (2) a change
-// of serving that keeps a record's key and extent is in no changed piece: it shows in the
-// move only; (3) a gap bridged within q R (the unions' joining) has no record.
+// pieces longer than q_s; a record weighs |served| + |thin| of the Type (the records are
+// signed: the sum bounds a record's served - thin). Its term, 100 J / |U| / log2(N /
+// N_anchor) (U = p x E_cons, the row's corrected energy at the level), is ADDED to the
+// row's move a doubling against the same bar T (the word names the term that kept a row).
+// WHERE IT IS NOT A BOUND (the narrow re-check; ruling CN-R46): (1) a serving change that
+// keeps the owner keys and the unions (a new answer under its key; a re-partition of runs
+// inside an unchanged union) shows in the move only; (2) pieces within q R have no record;
+// (3) E_cons moves with the changed pieces' cell mismatch, which is not in J (the E_raw
+// column has no such move). A BOXED ROW (ruling CN-R43 (a)): its term is the whole run's
+// bound over the box's own value, so a change far from the box can only hold it MARGINAL.
 inline constexpr const char *kResolutionServedSetHeld = "SERVED-SET-HELD";
 inline constexpr std::size_t kServedSetTypes =
     3;  // SA, MS, MA (the serving's kServedTypes)

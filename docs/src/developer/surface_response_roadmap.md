@@ -187,8 +187,11 @@ term added (its owner records and the union of its served runs' intervals, held 
 table's history and compared with ends within 1e-6 R; where it changed, the changed pieces'
 own records, |served| + |thin| of the Type, over the row's corrected energy a doubling:
 added to the move, OWNERS-CHANGED when the term or the sum is not below 1 %, else
-SERVED-SET-HELD; not a bound where a record's key and extent stay and its serving changes
-(that shows in the move) nor across a gap bridged within 1e-6 R; records older than the
+SERVED-SET-HELD; NOT A BOUND (the narrow re-check, ruling CN-R46): (1) a serving change
+that keeps the owner keys and the unions (a new answer under its key; a re-partition of
+runs inside an unchanged union) shows in the move only; (2) pieces within 1e-6 R have no
+record; (3) E_cons moves with the changed pieces' cell mismatch, which is not in J (the
+E_raw column has no such move); a boxed row's limit is named below; records older than the
 anchor, and those of a row the test does not read, are released; the route's digest is a
 record in `palace.json` only) and the walls' elements refined (m90_wall,
 `identificationv2wallscensus.hpp`, at most 0.95 times the anchor's); else MARGINAL with its
