@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <limits>
 #include <stdexcept>
+#include <utility>
 #include <mfem.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
@@ -117,6 +118,43 @@ TEST_CASE("IdentificationV2 serving THE IMAGE DECIDES (E-21): a tiny element far
   CHECK(NoteSamplesAcceptedByImage(MPI_COMM_SELF, metadata) == double(expected));
   CHECK(metadata.at("SamplesAcceptedByImage").get<double>() == double(expected));
   CHECK(SamplesAcceptedByImageOnRank() == 0);  // THE RESET
+}
+
+TEST_CASE(
+    "IdentificationV2 serving THE IMAGE DECIDES (E-21): on an element of unit scale "
+    "the flag Inside is not counted, the flag Outside (a point of the plane beyond an "
+    "edge) is accepted and counted",
+    "[identificationv2][Serial]")
+{
+  auto serial = TiltedTinyCube(1.0, {0.0, 0.0, 0.0});
+  mfem::ParMesh pmesh(MPI_COMM_SELF, serial);
+  mfem::ConstantCoefficient density(2.0);
+  const double weight = electromagnetics::TimeAverageWeight(false);
+  nlohmann::json reset;
+  NoteSamplesAcceptedByImage(MPI_COMM_SELF, reset);  // other cases' direct calls
+  std::int64_t inside = 0, outside = 0;
+  for (int be = 0; be < pmesh.GetNBE(); be++)
+  {
+    auto *T = pmesh.GetBdrElementTransformation(be);
+    for (const auto &[r, s] : {std::pair{1.0 / 3.0, 1.0 / 3.0}, std::pair{1.2, 0.3}})
+    {
+      mfem::IntegrationPoint p;
+      p.Set2(r, s);
+      mfem::Vector y(3);
+      T->Transform(p, y);
+      const Point3 x{y(0), y(1), y(2)};
+      const int flag = InverseFlag(pmesh, be, x);
+      const std::int64_t before = SamplesAcceptedByImageOnRank();
+      CHECK(InterfaceDensityAt(density, pmesh, 1, be, x) == 2.0 * weight);
+      const bool counted = (flag != mfem::InverseElementTransformation::Inside);
+      CHECK(SamplesAcceptedByImageOnRank() == before + (counted ? 1 : 0));
+      inside += (flag == mfem::InverseElementTransformation::Inside) ? 1 : 0;
+      outside += (flag == mfem::InverseElementTransformation::Outside) ? 1 : 0;
+    }
+  }
+  CHECK(inside == pmesh.GetNBE());   // every centre
+  CHECK(outside == pmesh.GetNBE());  // every point beyond an edge
+  CHECK(SamplesAcceptedByImageOnRank() == outside);
 }
 
 TEST_CASE(
