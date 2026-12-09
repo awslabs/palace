@@ -124,6 +124,8 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     dominated by the same few modes, the state of a new sample can be in the span of those
     of the previous samples to round-off: such a sample is now a support point of the
     interpolation which selects the samples, but adds no direction to it, as before 0.20.0.
+    The warning of a rank-deficient interpolation is now printed once per sample, not once
+    per singular value below the tolerance.
     [PR XXXX](https://github.com/awslabs/palace/pull/XXXX).
   - Fixed the eigenvectors of eigenmode simulations with loss tangents which vary between
     materials or directions, or with a lumped port or impedance boundary which has only a
