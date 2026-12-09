@@ -447,8 +447,6 @@ BoundaryModeSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
       iodata.solver.linear.estimator_tol, iodata.solver.linear.estimator_max_it, 0,
       iodata.solver.linear.estimator_mg, iodata.boundaries.GetSheetAttributes());
 
-  PostOperator<ProblemType::BOUNDARYMODE> post_op(iodata, mode_op);
-
   ErrorIndicator indicator;
 
   // Determine kn_target.
@@ -525,7 +523,8 @@ BoundaryModeSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
   }
 
   // The eigenpairs are not reliable if a linear solve of the eigenvalue solve did not
-  // converge: the solve fails, before postprocessing (and halts adaptive mesh refinement).
+  // converge: the solve fails before the postprocessing writes any output (with adaptive
+  // mesh refinement, the output of the last converged iteration is kept).
   {
     const auto *ksp = eig.GetLinearSolver();
     int unconverged[2] = {ksp ? ksp->NumTotalMultUnconverged() : 0,
@@ -544,6 +543,7 @@ BoundaryModeSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
 
   // Postprocessing.
   BlockTimer bt2(Timer::POSTPRO);
+  PostOperator<ProblemType::BOUNDARYMODE> post_op(iodata, mode_op);
   if (const auto *ksp = eig.GetLinearSolver())
   {
     SaveMetadata(*ksp);

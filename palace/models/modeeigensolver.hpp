@@ -246,10 +246,6 @@ private:
   // from Solve.
   std::unique_ptr<ComplexOperator> opA, opB_omega, direct_pc_op;
 
-  // Magnitudes of the entries of the constant and permittivity components of the mode
-  // matrix, for EstimateRoundoffError (constructed on first use).
-  mutable std::unique_ptr<mfem::HypreParMatrix> abs_constant, abs_permittivity;
-
   // Eigenvalue and linear solvers (null on processes without solver_comm).
   std::unique_ptr<EigenvalueSolver> eigen;
   std::unique_ptr<ComplexKspSolver> ksp;
