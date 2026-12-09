@@ -913,7 +913,8 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     lists reading_own, misclosure_own and the wall length its pieces leave uncovered.
     MEMORY AND COST: a read's per-vertex potentials and a station's per-knot vectors are
     emptied once read (the bytes the reads hold at the pass's end are printed); PORT-IN-CELL
-    is counted a field at a time; an eigenmode run's modes and a driven run's fields
+    is counted and the cells' class table formed and sent a field at a time; an eigenmode
+    run's modes and a driven run's fields
     (uniform or adaptive, every excitation) are served in batches of at most 16 held
     fields (a memory cap; each batch prints its bytes), not one batch a driven field; a run
     with no converged mode serves nothing and says so.

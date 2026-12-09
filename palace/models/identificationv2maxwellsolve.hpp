@@ -90,8 +90,10 @@ struct MaxwellServedSolve
 // (PlanServing); ServeMaxwellEnergies over every field at once (parts 2 F + p: Re, Im;
 // the walk `walk` of `mesh`, run.settings.models.walk.tau, the run's `feet`); the whole
 // fields' serving (MaxwellFieldServing); P4's cut again (CutSurfaceCells from
-// route.cells_input); the class table on the root (CellClassTableOf at parts = fields),
-// broadcast; the cell ledgers (ServingCellLedgers, MaxwellFieldDensity of run.density
+// route.cells_input); the class table a whole field at a time on the root (CellClassTableOf
+// over that field's records, parts 1, the batch's record indices: FieldClassTable),
+// broadcast where that field is classed (its ledger; its device cells and PORT-IN-CELL:
+// M2 MAJOR-1); the cell ledgers (ServingCellLedgers, MaxwellFieldDensity of run.density
 // times joule: run.density at part 2 F + p is Palace's interface coefficient of the
 // entry's Type on that part in the peak form; run.density_part, when set, is called at
 // parts 2 F and 2 F + 1 before whole field F's first density); per whole field on the root

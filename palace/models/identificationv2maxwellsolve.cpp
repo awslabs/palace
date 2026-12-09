@@ -90,6 +90,36 @@ std::pair<double, double> FeetCounts(const MaxwellServingState &state, MPI_Comm 
   return {counts[0], counts[1]};
 }
 
+// THE CLASS TABLE OF WHOLE FIELD F ON THE ROOT (M2 MAJOR-1, ruling WM-R58):
+// CellClassTableOf over `one` (the batch's runs and covers) holding field F's records alone
+// at part 0, its record indices then mapped back to the batch's `records`.
+CellClassTable FieldClassTable(const ServingRoute &route, const ServingPlan &plan,
+                               const std::vector<ServedRecord> &records, std::size_t F,
+                               ServedEnergies &one)
+{
+  std::vector<std::int64_t> index;
+  one.records.clear();
+  for (std::size_t k = 0; k < records.size(); k++)
+  {
+    if (records[k].record.field.field == static_cast<std::int32_t>(F))
+    {
+      one.records.push_back(records[k]);
+      one.records.back().record.field.field = 0;
+      index.push_back(static_cast<std::int64_t>(k));
+    }
+  }
+  CellClassTable t = CellClassTableOf(route.handover, route.root->stations, plan, one, 1);
+  for (auto *v : {&t.owner_record, &t.run_record})
+  {
+    for (auto &k : *v)
+    {
+      k = (k >= 0) ? index.at(static_cast<std::size_t>(k)) : k;
+    }
+  }
+  one.records.clear();
+  return t;
+}
+
 }  // namespace
 
 MaxwellServedSolve ServeMaxwellSolvedRun(mfem::ParMesh &mesh, const ServingRoute &route,
@@ -161,20 +191,30 @@ MaxwellServedSolve ServeMaxwellSolvedRun(mfem::ParMesh &mesh, const ServingRoute
   const SurfaceCells cells =
       CutSurfaceCells(comm, mesh, run.entries, run.density_degree, run.nm_per_unit,
                       root ? route.cells_input.get() : nullptr);
-  CellClassTable table;
-  try
+  // THE CLASS TABLE A FIELD AT A TIME (M2 MAJOR-1, ruling WM-R58): CellClassTableOf over
+  // one whole field's records (parts 1, their indices mapped back to the batch's), on the
+  // root, broadcast where that field is classed: (owners + runs) x 1 field on every rank.
+  ServedEnergies one;  // on the root: the batch's runs and covers once, a field's records
+  if (root)
   {
-    table = root ? CellClassTableOf(route.handover, route.root->stations, plan, whole, n)
-                 : CellClassTable{};
+    one.runs = whole.runs, one.covers = whole.covers, one.contacts = whole.contacts;
   }
-  catch (const std::exception &e)
+  const auto table_of = [&](std::size_t F)
   {
-    local_error = std::string("the cells' class table: ") + e.what();
-  }
-  StopOnAnyRank(comm, local_error);
-  BroadcastCellClassTable(comm, table);
-  const CellClassifier classify(cells.geometry, table, route.handover, route.owner_row,
-                                to_um);
+    CellClassTable t;
+    std::string error;
+    try
+    {
+      t = root ? FieldClassTable(route, plan, whole.records, F, one) : CellClassTable{};
+    }
+    catch (const std::exception &e)
+    {
+      error = std::string("the cells' class table: ") + e.what();
+    }
+    StopOnAnyRank(comm, error);
+    BroadcastCellClassTable(comm, t);
+    return t;
+  };
   // The part density in Palace's units times joule; the whole field's by MaxwellWhole.
   const SurfaceDensity part = [&](std::int32_t e, std::size_t f, int be, const Point3 &x)
   { return joule * run.density(e, f, be, x); };
@@ -188,27 +228,51 @@ MaxwellServedSolve ServeMaxwellSolvedRun(mfem::ParMesh &mesh, const ServingRoute
       run.density_part(2 * F + 1);
     };
   }
-  const std::vector<owners::CellLedger> ledgers =
-      ServingCellLedgers(comm, cells, classify, n, MaxwellFieldDensity(part), whole_part);
-  // Per whole field on the root: the totals, the ledgers' identities, the per-entry rows.
+  // Per whole field: its table and classes, its ledger, and on the root its totals, the
+  // ledgers' identities and the per-entry rows.
+  const SurfaceDensity whole_density = MaxwellFieldDensity(part);
+  std::vector<owners::CellLedger> ledgers;
   std::vector<std::vector<double>> raw_entry(n);
-  try
+  for (std::size_t F = 0; F < n; F++)
   {
-    for (std::size_t F = 0; root && F < n; F++)
+    const CellClassTable table = table_of(F);
+    const CellClassifier classify(cells.geometry, table, route.handover, route.owner_row,
+                                  to_um);
+    const SurfaceDensity density = [&](std::int32_t e, std::size_t, int be, const Point3 &x)
+    { return whole_density(e, F, be, x); };
+    DensityPart field_part;
+    if (whole_part)
     {
-      for (const double x : fields[F].raw_entry)
+      field_part = [&](std::size_t) { whole_part(F); };
+    }
+    auto one_ledger = ServingCellLedgers(comm, cells, classify, 1, density, field_part);
+    ledgers.push_back(std::move(one_ledger.at(0)));
+    try
+    {
+      for (const double x : root ? fields[F].raw_entry : std::vector<double>{})
       {
         raw_entry[F].push_back(joule * x);
       }
-      const auto raw = RawByType(cells.entries, raw_entry[F]);
-      ServedPartResult r;
-      r.totals = V2TotalsOf(F, ledgers[F], cells.entries, table, plan, whole.records, raw);
-      r.check = CheckServingLedgers(ledgers[F], cells.result.ledger, cells.entries, raw);
-      r.rows =
-          V2RowsOf(F, ledgers[F], cells.entries, whole.records, r.totals, raw_entry[F]);
-      out.solve.parts.push_back(std::move(r));
+      if (root)
+      {
+        const auto raw = RawByType(cells.entries, raw_entry[F]);
+        ServedPartResult r;
+        r.totals =
+            V2TotalsOf(F, ledgers[F], cells.entries, table, plan, whole.records, raw);
+        r.check = CheckServingLedgers(ledgers[F], cells.result.ledger, cells.entries, raw);
+        r.rows =
+            V2RowsOf(F, ledgers[F], cells.entries, whole.records, r.totals, raw_entry[F]);
+        out.solve.parts.push_back(std::move(r));
+      }
     }
-    // THE BOXES' COLUMNS (WR-R31's addition; ruling WM-R27): MaxwellBoxColumns.
+    catch (const std::exception &e)
+    {
+      local_error = std::string("the totals: ") + e.what();
+    }
+    StopOnAnyRank(comm, local_error);
+  }
+  try  // THE BOXES' COLUMNS (WR-R31's addition; ruling WM-R27): MaxwellBoxColumns.
+  {
     if (root)
     {
       MaxwellBoxColumns(cells.entries, ledgers, whole.records, out.solve);
@@ -219,50 +283,76 @@ MaxwellServedSolve ServeMaxwellSolvedRun(mfem::ParMesh &mesh, const ServingRoute
     local_error = std::string("the totals: ") + e.what();
   }
   StopOnAnyRank(comm, local_error);
-  // The device cells: the pieces once, the rules once a geometry, the energies a field.
+  // The device cells: the pieces once, the rules once a geometry, the energies a field. The
+  // pieces' and the port faces' keys are geometry: formed with field 0's classes.
   DevicePieces pieces;
-  try
+  std::vector<SampleKey> port_keys;
   {
-    pieces = DevicePiecesOf(cells.geometry, table, route.handover, route.owner_row,
-                            classify, to_um);
+    const CellClassTable table0 = table_of(0);
+    const CellClassifier classify0(cells.geometry, table0, route.handover, route.owner_row,
+                                   to_um);
+    try
+    {
+      pieces = DevicePiecesOf(cells.geometry, table0, route.handover, route.owner_row,
+                              classify0, to_um);
+    }
+    catch (const std::exception &e)
+    {
+      local_error = std::string("the device pieces: ") + e.what();
+    }
+    StopOnAnyRank(comm, local_error);
+    try  // PORT-IN-CELL: a port face's point keyed once (P4's rule at a point)
+    {
+      const owners::SegmentGrid grid(cells.geometry.g.segments, cells.geometry.g.R);
+      for (const Point3 &x : port_points)
+      {
+        const owners::PointOwner po = owners::OwnerOfPoint(cells.geometry.g, grid, x);
+        port_keys.push_back(
+            classify0.Key(owners::SampleLabelOf(cells.geometry, po.owner), x));
+      }
+    }
+    catch (const std::exception &e)
+    {
+      local_error = std::string("the port faces' keys: ") + e.what();
+    }
+    StopOnAnyRank(comm, local_error);
   }
-  catch (const std::exception &e)
-  {
-    local_error = std::string("the device pieces: ") + e.what();
-  }
-  StopOnAnyRank(comm, local_error);
   const std::vector<std::uint8_t> record_served = RecordsServedOf(comm, whole.records);
+  // Per field: its table and classes again (one field's on every rank), its device cells
+  // and its PORT-IN-CELL count (a field at a time; the rules kept while the geometry is
+  // one).
+  out.port_in_cell.assign(n, 0.0);
   const MaxwellDeviceCellCounts device = MaxwellDeviceCellEnergies(
-      comm, fields, [&](std::size_t F)
-      { return DeviceCellsAt(pieces, classify, table, record_served, F); }, run.epsilon,
-      joule / (volt * volt), whole.records);
+      comm, fields,
+      [&](std::size_t F)
+      {
+        const CellClassTable table = table_of(F);
+        std::optional<CellClassifier> classify;
+        std::string error;  // told on every rank before the collectives below
+        try
+        {
+          classify.emplace(cells.geometry, table, route.handover, route.owner_row, to_um);
+        }
+        catch (const std::exception &e)
+        {
+          error = std::string("the cells' classes: ") + e.what();
+        }
+        StopOnAnyRank(comm, error);
+        out.port_in_cell[F] = PortInCellCounts(
+            comm, port_keys.size(), 1, record_served.size(),
+            [&](std::size_t p, std::size_t) -> std::int64_t
+            {
+              const std::int32_t k = classify->Class(port_keys[p], 0);
+              return (k >= 0 && record_served.at(static_cast<std::size_t>(k)) != 0) ? k
+                                                                                    : -1;
+            })[0];
+        return DeviceCellsAt(pieces, *classify, table, record_served, 0);
+      },
+      run.epsilon, joule / (volt * volt), whole.records);
   for (std::size_t F = 0; root && F < n; F++)
   {
     out.solve.parts[F].boundary_wedges = device.boundary_wedges[F];
   }
-  // PORT-IN-CELL: a port face's point keyed once (P4's rule at a point), classed a field.
-  std::vector<SampleKey> port_keys;
-  try
-  {
-    const owners::SegmentGrid grid(cells.geometry.g.segments, cells.geometry.g.R);
-    for (const Point3 &x : port_points)
-    {
-      const owners::PointOwner po = owners::OwnerOfPoint(cells.geometry.g, grid, x);
-      port_keys.push_back(classify.Key(owners::SampleLabelOf(cells.geometry, po.owner), x));
-    }
-  }
-  catch (const std::exception &e)
-  {
-    local_error = std::string("the port faces' keys: ") + e.what();
-  }
-  StopOnAnyRank(comm, local_error);
-  out.port_in_cell = PortInCellCounts(
-      comm, port_keys.size(), n, record_served.size(),
-      [&](std::size_t p, std::size_t F) -> std::int64_t
-      {
-        const std::int32_t k = classify.Class(port_keys[p], F);
-        return (k >= 0 && record_served.at(static_cast<std::size_t>(k)) != 0) ? k : -1;
-      });
   double port_count = static_cast<double>(port_points.size());
   Mpi::GlobalSum(1, &port_count, comm);
   out.port_points = port_count;

@@ -481,3 +481,74 @@ TEST_CASE("IdentificationV2 Maxwell solve THE PREMISE NUMBERS: each record's res
   const std::vector<double> beyond = {4, 2, 3.0e-3, 0.011, 0.25};
   CHECK_THROWS_AS(MaxwellPremiseOf(beyond, runs, records, 2), std::logic_error);
 }
+
+// A FIELD'S SERVING DOES NOT DEPEND ON ITS BATCH-MATES (rulings WM-R58 MAJOR-1, MAJOR-2;
+// the class table a field at a time, batches of at most 16): on the seam's route with the
+// tree's built store, MXT-10's two potentials written as Maxwell fields, field F of
+// pattern F mod 2, served in batches of 1, 3 and 9 fields: every field's totals, rows and
+// record count are those of its pattern served alone, bit for bit.
+TEST_CASE_METHOD(
+    palace::test::PerRankTempDir,
+    "IdentificationV2 Maxwell solve MXT-14 ONE FIELD AS IN ANY BATCH: 1, 3 and 9 "
+    "fields give each field its own totals",
+    "[identificationv2][Serial][Parallel]")
+{
+  const std::filesystem::path built = std::filesystem::path(PALACE_TEST_DATA_DIR) /
+                                      "identificationv2" / "p6" / "store-built";
+  const Version4Run mx_run{built, StoreRunKind::kMaxwell};
+  HeldSeam mx = SeamHeld("M1", temp_dir / "mx-batches", mx_run);
+  REQUIRE(mx.route != nullptr);
+  mfem::ND_FECollection nd(2, mx.mesh->Dimension());
+  mfem::ParFiniteElementSpace fes(mx.mesh.get(), &nd);
+  const SolvedRun run = RunOf(mx, 1.0, 1.0, true);
+  const auto serve = [&](std::size_t n)
+  {
+    std::vector<std::unique_ptr<mfem::ParGridFunction>> E;
+    std::vector<MaxwellSolvedField> fields;
+    for (std::size_t F = 0; F < n; F++)
+    {
+      auto &p = E.emplace_back(std::make_unique<mfem::ParGridFunction>(&fes));
+      mfem::Vector g(3);
+      g(0) = -0.25, g(1) = 0.125 * static_cast<double>(F % 2), g(2) = 0.0;
+      mfem::VectorConstantCoefficient c(g);
+      p->ProjectCoefficient(c);
+      const int pattern = static_cast<int>(F % 2);
+      fields.push_back(
+          {p.get(), p.get(), 10.0 + pattern, RawEntryOf(pattern, run.entries.size())});
+    }
+    WalkMesh walk(*mx.mesh);
+    return ServeMaxwellSolvedRun(*mx.mesh, *mx.route, fields, run, walk, MaxwellFeet{});
+  };
+  const auto alone = serve(2);  // the two patterns, as MXT-10 serves them
+  if (!Mpi::Root(MPI_COMM_WORLD))
+  {
+    serve(1), serve(3), serve(9);
+    return;
+  }
+  REQUIRE(alone.solve.parts.size() == 2u);
+  const auto records_of = [](const MaxwellServedSolve &s, std::size_t F)
+  {
+    std::size_t n = 0;
+    for (const auto &r : s.solve.records)
+    {
+      n += (r.record.field.field == static_cast<std::int32_t>(F)) ? 1 : 0;
+    }
+    return n;
+  };
+  for (const std::size_t n : {1, 3, 9})
+  {
+    const auto batch = serve(n);
+    REQUIRE(batch.solve.parts.size() == n);
+    for (std::size_t F = 0; F < n; F++)
+    {
+      CAPTURE(n, F);
+      const auto &a = alone.solve.parts[F % 2].totals, &b = batch.solve.parts[F].totals;
+      CHECK((a.raw_total == b.raw_total && a.consistent_total == b.consistent_total));
+      CHECK((a.raw == b.raw && a.corrected == b.corrected && a.near_edge == b.near_edge));
+      CHECK(alone.solve.parts[F % 2].rows.rows.size() ==
+            batch.solve.parts[F].rows.rows.size());
+      CHECK(records_of(alone, F % 2) == records_of(batch, F));
+      CHECK(alone.port_in_cell.at(F % 2) == batch.port_in_cell.at(F));
+    }
+  }
+}
