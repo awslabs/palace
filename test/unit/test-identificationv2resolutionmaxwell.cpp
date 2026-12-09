@@ -184,7 +184,8 @@ TEST_CASE(
     INFO("mode " << point);
     CHECK(followed.at(point).joined);
     CHECK(followed.at(point).nearest == nearest);
-    CHECK(followed.at(point).failed.empty());
+    CHECK(!followed.at(point).failed.empty());  // the rule's reason, kept (printed)
+    CHECK(followed.at(point).failed == rule.at(point).failed);
     CHECK(followed.at(point).overlap >= kParticipationModeMinOverlap);
   }
   auto kept = rule;  // the old route's table: its rule alone
@@ -267,10 +268,12 @@ TEST_CASE("IdentificationV2 resolution of a Maxwell run: THROUGH THE TABLE "
   for (const bool v2 : {true, false})
   {
     INFO((v2 ? "the new route" : "the old route"));
-    const std::vector<Field> before = {Field{1, 5.00, 0.8, 0.2, "A"},
-                                       Field{2, 5.10, 0.2, 0.8, "B"}},
-                             after = {Field{1, 5.02, 0.2002, 0.8008, "B"},
-                                      Field{2, 5.12, 0.8008, 0.2002, "A"}};
+    // A crossing within a small gap (5.000 / 5.004 GHz): each frequency moves by at most
+    // 0.1 % a doubling, so the followed rows may settle (CN-R37 reads the frequency).
+    const std::vector<Field> before = {Field{1, 5.000, 0.8, 0.2, "A"},
+                                       Field{2, 5.004, 0.2, 0.8, "B"}},
+                             after = {Field{1, 5.001, 0.2002, 0.8008, "B"},
+                                      Field{2, 5.005, 0.8008, 0.2002, "A"}};
     const auto first = Join(LevelRows("Eigenmode", 1, 1000, 2.0, before, v2), nullptr);
     const auto second = Join(LevelRows("Eigenmode", 2, 2000, 1.5, after, v2), &first);
     if (v2)
@@ -284,10 +287,10 @@ TEST_CASE("IdentificationV2 resolution of a Maxwell run: THROUGH THE TABLE "
       continue;
     }
     ParticipationModeSignature a, b, c, d;  // the old route's rule on the same fingerprints
-    a.point = 1, a.frequency = 5.00, a.participation = {{1, 0.8}, {2, 0.2}};
-    b.point = 2, b.frequency = 5.10, b.participation = {{1, 0.2}, {2, 0.8}};
-    c.point = 1, c.frequency = 5.02, c.participation = {{1, 0.2002}, {2, 0.8008}};
-    d.point = 2, d.frequency = 5.12, d.participation = {{1, 0.8008}, {2, 0.2002}};
+    a.point = 1, a.frequency = 5.000, a.participation = {{1, 0.8}, {2, 0.2}};
+    b.point = 2, b.frequency = 5.004, b.participation = {{1, 0.2}, {2, 0.8}};
+    c.point = 1, c.frequency = 5.001, c.participation = {{1, 0.2002}, {2, 0.8008}};
+    d.point = 2, d.frequency = 5.005, d.participation = {{1, 0.8008}, {2, 0.2002}};
     const auto rule = MatchParticipationModes({a, b}, {c, d});
     for (int point : {1, 2})
     {

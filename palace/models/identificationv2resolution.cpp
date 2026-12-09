@@ -95,7 +95,25 @@ ResolutionReading ReadResolution(const ResolutionLevel &level,
     const ResolutionLevel &anchor = history[reading.anchor];
     std::string changed;
     bool held = false;  // changed and within the held share (ruling CN-R27)
-    if (anchor.served_digest.empty() || level.served_digest.empty())
+    // An eigenmode row's own frequency by the same bar T (ruling CN-R37), read first: an
+    // eigenfrequency converges at twice the rate of its field's energies, so a mode whose
+    // frequency is not settled carries no settled value (and its history may be another
+    // mode's); no number is compared.
+    const double frequency_per_doubling =
+        100.0 * std::abs(level.frequency / anchor.frequency - 1.0) /
+        std::log2(level.unknowns / anchor.unknowns);
+    if (std::isfinite(level.frequency) && std::isfinite(anchor.frequency) &&
+        !(frequency_per_doubling < kSettledMaxChangePerDoublingPercent))
+    {
+      why = fmt::format("MOVING: {}", kResolutionFrequencyMoved);
+      reading.information = fmt::format(
+          "{}: the mode's frequency moved {:.3g} % a doubling since iteration {:d} ({:.9g} "
+          "-> {:.9g} GHz)",
+          kResolutionFrequencyMoved, frequency_per_doubling, anchor.iteration,
+          anchor.frequency, level.frequency);
+      reading.per_doubling.fill(std::numeric_limits<double>::quiet_NaN());
+    }
+    else if (anchor.served_digest.empty() || level.served_digest.empty())
     {
       // A served set not read (an empty digest) is never the same set: two empty digests
       // would compare equal (ruling CN-R32); no number is compared.
@@ -185,6 +203,9 @@ void ReadRowResolution(SurfaceParticipationRow &row, bool first_level)
                : row.resolution;
     return;
   }
+  // An eigenmode row's own frequency is read (ruling CN-R37); a driven row's is its key.
+  const bool eigenmode = row.problem == "Eigenmode";
+  constexpr double kNoFrequency = std::numeric_limits<double>::quiet_NaN();
   std::vector<ResolutionLevel> history;
   for (const auto &e : row.history)
   {
@@ -194,6 +215,7 @@ void ReadRowResolution(SurfaceParticipationRow &row, bool first_level)
                        e.m90,
                        e.served_digest,
                        e.served_set});
+    history.back().frequency = eigenmode ? e.frequency : kNoFrequency;
   }
   const ResolutionReading reading =
       ReadResolution({row.iteration,
@@ -202,7 +224,8 @@ void ReadRowResolution(SurfaceParticipationRow &row, bool first_level)
                       row.m90,
                       row.served_digest,
                       row.served_set,
-                      ServedSetTypeOf(row.type)},
+                      ServedSetTypeOf(row.type),
+                      eigenmode ? row.frequency : kNoFrequency},
                      history, row.problem, first_level);
   // The anchor only moves forward: a record older than it is never read again (CN-R20).
   for (int j = 0; j < reading.anchor; j++)
@@ -276,7 +299,7 @@ void FollowUnmatchedModes(std::map<int, ParticipationModeJoin> &joins,
     auto &join = joins.at(current[m].point);
     join.nearest = previous[j].point, join.nearest_frequency = previous[j].frequency;
     join.overlap = Overlap(previous[j], current[m]);
-    join.joined = true, join.failed.clear();
+    join.joined = true;  // `failed` keeps the rule's reason (printed beside the join)
   }
 }
 

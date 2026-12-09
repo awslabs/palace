@@ -60,8 +60,11 @@ inline constexpr const char *kResolutionBoxWallsNote =
 // holds another served set (OWNERS-CHANGED: ServedSetRecord), a level's walls were not
 // read (WALLS-NOT-READ: such a value never settles; ruling CN-R8 Q3), or the served set of
 // the level or of its anchor was not read (SERVED-SET-NOT-READ: an empty digest is never
-// the same set; ruling CN-R32).
+// the same set; ruling CN-R32), or an eigenmode row's own frequency moved by T or more a
+// doubling since the anchor (FREQUENCY: ruling CN-R37; read first: the history may be
+// another mode's).
 inline constexpr const char *kResolutionOwnersChanged = "OWNERS-CHANGED";
+inline constexpr const char *kResolutionFrequencyMoved = "FREQUENCY";
 inline constexpr const char *kResolutionWallsNotRead = "WALLS-NOT-READ";
 inline constexpr const char *kResolutionServedSetNotRead = "SERVED-SET-NOT-READ";
 
@@ -136,6 +139,8 @@ struct ResolutionLevel
   std::string served_digest;
   std::shared_ptr<const ServedSetRecord> served_set;
   int type = -1;  // the row's Type (0 SA, 1 MS, 2 MA; -1: none, no held share: CN-R27)
+  // An eigenmode row's mode frequency (GHz; ruling CN-R37); NaN: not read (any other row).
+  double frequency = std::numeric_limits<double>::quiet_NaN();
 };
 
 // A Type's index in the held record's weights: 0 SA, 1 MS, 2 MA, -1 any other name.
@@ -166,7 +171,9 @@ ParticipationVerdictBars SettledTestBars();
 // The test at `level` from its own earlier levels `history`, oldest first (the table's
 // join chain of the row), for a row of `problem` (the table's problem name).
 // `first_level`: the run has no earlier level (an empty history then reads one mesh: the
-// sentence; else the row had no row at the previous level: MOVING: UNMATCHED).
+// sentence; else the row had no row at the previous level: MOVING: UNMATCHED). With an
+// anchor, an eigenmode row's frequency (finite at the level and the anchor) is read first:
+// 100 |f / f_j - 1| / log2(N / N_j) not below T reads MOVING: FREQUENCY (CN-R37).
 ResolutionReading ReadResolution(const ResolutionLevel &level,
                                  const std::vector<ResolutionLevel> &history,
                                  const std::string &problem, bool first_level);
@@ -188,9 +195,13 @@ void ReadRowResolution(SurfaceParticipationRow &row, bool first_level);
 // left unjoined joins the previous mode j that no mode joined when its fingerprint passes
 // (the table's own overlap at least kParticipationModeMinOverlap) with j alone among the
 // previous modes and j's passes with it alone among the current modes; else it stays
-// refused. A join the rule made is never changed; no constant of its own. It follows a
-// crossing of two distinct modes; two same-field modes that cross within half a gap can be
-// joined wrongly by the rule itself (a stated limit, CN-R32).
+// refused. A join the rule made is never changed; no constant of its own; a followed join
+// keeps the rule's reason in `failed` (printed beside it). It follows a crossing of two
+// distinct modes. ITS LIMITS (the review of package 2): an entering and a leaving mode
+// whose fingerprints pass with each other alone are joined at ANY frequency, and the rule
+// joins one mode a level at any frequency; two same-field modes that cross within half a
+// gap can be joined wrongly by the rule itself (CN-R32). Such a join reads a jump unless
+// the frequency (CN-R37), both values and the served sets all agree.
 void FollowUnmatchedModes(std::map<int, ParticipationModeJoin> &joins,
                           const std::vector<ParticipationModeSignature> &previous,
                           const std::vector<ParticipationModeSignature> &current,
