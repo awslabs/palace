@@ -1097,14 +1097,20 @@ TEST_CASE("IdentificationV2 stations: a station clipped by the device's wall",
       CHECK(pa.stations[j].clipped == (i == 0));
       if (i == 1)
       {
+        // Q3 (ruling WR-R58): a served station's load is emptied once its K-vector is
+        // formed from it; the K-vector of the closed-form load is checked in its place.
         const auto want_load = ClosedFormLoad(sec, ps[j], 1, -1, Quadratic, NAN, 0.5);
-        const auto &got = pa.stations[j].fields.at(0).load;
-        REQUIRE(got.size() == want_load.size());
+        const auto &f = pa.stations[j].fields.at(0);
+        CHECK(f.load.empty());
+        const auto want_k =
+            ProjectWallLoad(sec.stored, sec.prepared, want_load, pa.groups.at(0).potential);
+        const auto &got = f.amplitudes;
+        REQUIRE(got.size() == want_k.size());
         double scale = 0.0, d = 0.0;
         for (std::size_t k = 0; k < got.size(); k++)
         {
-          scale = std::max(scale, std::abs(want_load[k]));
-          d = std::max(d, std::abs(got[k] - want_load[k]));
+          scale = std::max(scale, std::abs(want_k[k]));
+          d = std::max(d, std::abs(got[k] - want_k[k]));
         }
         load_off = std::max(load_off, d / scale);
       }

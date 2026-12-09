@@ -1093,6 +1093,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     and foot slot of a rule's sample are found by descending it, with a round-off margin:
     the same distance to the bit and the same foot as the scan of every segment (a case on
     random, tied and far points). Outputs unchanged.
+  - IDENTIFICATION v2, A SECTION STATION'S LOAD DROPPED ONCE ITS K-VECTOR IS FORMED (lane
+    idv2-wire, ruling WR-R58): the walk kept every station's load to the end of the
+    section pass; it has no reader after its K-vector and energies are formed, and is
+    emptied there. Outputs unchanged.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the
