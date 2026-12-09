@@ -60,11 +60,11 @@ inline void SetStrumpackFactorSizeMapping(strumpack::SPOptions<ScalarType> &opts
 // with the inverted factor can lose backward accuracy up to about that factor, and keeps
 // the triangular solve with a factor above the limit. The two factors of a front are
 // decided separately. Palace sets the limit to 1e8 instead of the STRUMPACK default of 1e3:
-// on the eigenmode problems this was measured on, 1e8 inverts every front where 1e3 keeps
-// the triangular solves in the largest ones, where most of the solve time is spent, and on
-// a nearly singular low-frequency driven problem the results were accurate to 2e-7 with
-// limits of 1e8 and 1e10 and wrong with 1e12. The fronts compressed as BLR, HSS or HODLR
-// matrices are other classes and are not changed. A front stored with ZFP is a dense
+// on the eigenmode problems this was measured on, 1e8 inverts both factors of every front
+// where 1e3 rejects a factor of the largest ones, where most of the solve time is spent,
+// and on a nearly singular low-frequency driven problem the results were accurate to 2e-7
+// with limits of 1e8 and 1e10 and wrong with 1e12. The fronts compressed as BLR, HSS or
+// HODLR matrices are other classes and are not changed. A front stored with ZFP is a dense
 // distributed front, which STRUMPACK compresses after its factorization: STRUMPACK does not
 // invert such a front, with lossless or lossy compression, and keeps its triangular solves.
 // With lossy ZFP compression Palace does not enable the option either (see below).
