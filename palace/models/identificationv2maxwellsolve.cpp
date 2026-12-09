@@ -144,6 +144,15 @@ MaxwellServedSolve ServeMaxwellSolvedRun(mfem::ParMesh &mesh, const ServingRoute
   MaxwellServingState state = {walk, parts, tau, &feet, {}, {}, {}};
   MaxwellServedEnergies mx =
       ServeMaxwellEnergies(mesh, route, plan, run.options, run.settings, state);
+  // THE READS' MEMORY LAW (M1 MAJOR-1, ruling WM-R57): the bytes the reads hold over the
+  // ranks at the pass's end, a field; the per-vertex and per-knot vectors emptied once
+  // read.
+  double read_bytes = mx.read_bytes;
+  Mpi::GlobalSum(1, &read_bytes, comm);
+  Mpi::Print(comm,
+             "Identification v2 Maxwell reads: {:.0f} bytes held over the ranks at the "
+             "pass's end, {:.0f} a field (no per-vertex or per-knot vector kept)\n",
+             read_bytes, read_bytes / static_cast<double>(fields.size()));
   out.scales = std::move(mx.scales);
   out.amax = state.amax;
   std::tie(out.feet_off_metal, out.feet_beyond_thickness) = FeetCounts(state, comm);
@@ -364,13 +373,15 @@ PortInCellCounts(MPI_Comm comm, std::size_t points, std::size_t fields, std::siz
   {
     return counts;
   }
-  std::vector<double> flag(fields * records, 0.0);  // field-major: F * records + k
-  std::string local_error;
-  try
+  // A field at a time (M2 MAJOR-1, ruling WM-R58): the rank's served records at its points,
+  // gathered on the root and counted there once each; no (fields x records) table.
+  for (std::size_t F = 0; F < fields; F++)
   {
-    for (std::size_t p = 0; p < points; p++)
+    std::vector<double> mine;  // record indices, exact in double (< 2^53)
+    std::string local_error;
+    try
     {
-      for (std::size_t F = 0; F < fields; F++)
+      for (std::size_t p = 0; p < points; p++)
       {
         const std::int64_t k = served_at(p, F);
         if (k < -1 || k >= static_cast<std::int64_t>(records))
@@ -378,26 +389,21 @@ PortInCellCounts(MPI_Comm comm, std::size_t points, std::size_t fields, std::siz
           throw std::logic_error(
               fmt::format("record {} of {} at point {}, field {}", k, records, p, F));
         }
-        if (k >= 0)
-        {
-          flag[F * records + static_cast<std::size_t>(k)] = 1.0;
-        }
+        mine.insert(mine.end(), k >= 0 ? 1 : 0, static_cast<double>(k));
       }
     }
-  }
-  catch (const std::exception &e)
-  {
-    local_error = std::string("PORT-IN-CELL: ") + e.what();
-  }
-  StopOnAnyRank(comm, local_error);
-  Mpi::GlobalMaxLarge(flag, comm);
-  for (std::size_t F = 0; F < fields; F++)
-  {
-    for (std::size_t k = 0; k < records; k++)
+    catch (const std::exception &e)
     {
-      counts[F] += flag[F * records + k];
+      local_error = std::string("PORT-IN-CELL: ") + e.what();
     }
+    StopOnAnyRank(comm, local_error);
+    std::sort(mine.begin(), mine.end());
+    mine.erase(std::unique(mine.begin(), mine.end()), mine.end());
+    auto all = Mpi::GatherLarge(mine, 0, comm);
+    std::sort(all.begin(), all.end());
+    counts[F] = static_cast<double>(std::unique(all.begin(), all.end()) - all.begin());
   }
+  Mpi::Broadcast(static_cast<int>(fields), counts.data(), 0, comm);
   return counts;
 }
 

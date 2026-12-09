@@ -206,6 +206,11 @@ struct MaxwellServedEnergies
   ServedEnergies served;
   std::vector<MaxwellSectionScale> scales;
   std::vector<MaxwellRunCheck> run_checks;
+  // THE READS' BYTES ON THIS RANK AT THE PASS'S END (M1 MAJOR-1, the stated law): the 3D
+  // reads' and the station reads' vectors (capacity x element size), the per-vertex and
+  // per-knot ones emptied once read: ~ fields x (placements x (5 G + 2 amplitudes + slots
+  // x Types) + stations x (4 G + feet)) doubles, G an entry's groups.
+  double read_bytes = 0.0;
 };
 MaxwellServedEnergies ServeMaxwellEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
                                            const ServingPlan &plan,

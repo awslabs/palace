@@ -928,6 +928,7 @@ TEST_CASE("IdentificationV2 Maxwell serving A UNIT PHASE: energies, r, the own-s
       const auto own = [](const MaxwellPlacementField &z)
       { return z.own_scale > 0.0 ? z.read.reading / z.own_scale : 0.0; };
       bool same = near(x.read.r, y.read.r) && near(own(x), own(y)) &&
+                  x.read.phi[0].empty() && x.read.phi[1].empty() &&  // M1 MAJOR-1
                   std::abs(x.read.imaginary_share - y.read.imaginary_share) <= 1.0e-10 &&
                   x.part[0].groups.spread == x.part[1].groups.spread &&
                   x.part[0].energies.size() == y.part[0].energies.size() &&

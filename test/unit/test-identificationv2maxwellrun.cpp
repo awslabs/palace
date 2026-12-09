@@ -244,6 +244,19 @@ TEST_CASE(
     const auto bad = [rank, size](std::size_t, std::size_t) -> std::int64_t
     { return rank == size - 1 ? 5 : 0; };
     CHECK_THROWS_AS(PortInCellCounts(comm, 1, 1, 5, bad), std::runtime_error);
+    // THE LAW (M2 MAJOR-1): 1, 3 and 9 fields of the first pattern (field F as field F mod
+    // 3) over 1e15 records: each field's count is its own, whatever the fields' number,
+    // and no (fields x records) table is formed (it would hold 9e15 doubles).
+    for (const std::size_t n : {1, 3, 9})
+    {
+      const auto cyclic = [&at](std::size_t p, std::size_t F) { return at(p, F % 3); };
+      std::vector<double> want(n);
+      for (std::size_t F = 0; F < n; F++)
+      {
+        want[F] = std::vector<double>{2.0, 0.0, 1.0}[F % 3];
+      }
+      CHECK(PortInCellCounts(comm, points, n, std::size_t(1e15), cyclic) == want);
+    }
   }
 }
 

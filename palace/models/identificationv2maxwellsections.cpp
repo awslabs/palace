@@ -238,15 +238,20 @@ void ReadStationPart(const SectionWallPotentials &w,
     defect = (defect == 0 && !read) ? kReadNoReadableRun : defect;
     finite = finite && std::isfinite(groups.potential[k]);  // no readable run: NaN
   }
-  auto &dep = rd.departure[part], &on = rd.on_plane[part];
-  dep.clear(), on.clear();
+  auto &dep = rd.departure[part];
+  auto &on = rd.on_plane[part];
+  on.clear();
+  dep = {0.0, 0.0}, rd.knots[part] = 0;
   for (const auto &run : runs)  // the readable runs alone: a sliver is not read
   {
     const std::size_t k = static_cast<std::size_t>(run.group);
     for (std::size_t c = 0; run.readable && c < run.knots.size(); c++)  // information
     {
-      dep.push_back(w.knot[static_cast<std::size_t>(run.knots[c])] - groups.potential[k]);
-      finite = finite && std::isfinite(dep.back());
+      const double d = w.knot[static_cast<std::size_t>(run.knots[c])] - groups.potential[k];
+      dep = (rd.knots[part]++ == 0)
+                ? std::array<double, 2>{d, d}
+                : std::array<double, 2>{std::min(dep[0], d), std::max(dep[1], d)};
+      finite = finite && std::isfinite(d);
     }
     // THE READING ON THE SHEET-PLANE KNOTS ONLY (WM-R25 Q1 (A)): at the run's knots on its
     // sheet's plane (WM-R14 Q2), never along the stored film's thickness, where the device
@@ -283,7 +288,7 @@ void ReadStationPart(const SectionWallPotentials &w,
   }
   if (part == 1 && finite)
   {
-    if (rd.departure[0].size() != dep.size() || rd.on_plane[0].size() != on.size() ||
+    if (rd.knots[0] != rd.knots[1] || rd.on_plane[0].size() != on.size() ||
         rd.potential[0].size() != G || (!rd.wall.empty() && rd.wall.size() != off.size()))
     {
       throw std::logic_error("a Maxwell station's parts read different walls");
@@ -339,6 +344,10 @@ void ReadStationPart(const SectionWallPotentials &w,
   {
     rd.knot.clear(), rd.wall.clear();
     rd.knot.shrink_to_fit(), rd.wall.shrink_to_fit();
+    for (auto &v : rd.on_plane)  // M1 MAJOR-1: the reading is formed; nothing reads them
+    {
+      std::vector<double>().swap(v);
+    }
   }
 }
 

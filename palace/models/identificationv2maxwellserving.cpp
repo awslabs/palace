@@ -238,6 +238,12 @@ MaxwellPlacementRead ReadPlacement(const StoredBuild &build,
     }
     std::vector<double> b[2];
     MedianLoad(build.stored, wall, mf.read, loads, b);
+    // THE READ'S PER-VERTEX POTENTIALS CLEARED (M1 MAJOR-1, ruling WM-R57): read by the
+    // contact check, the groups' departures and the load above, by nothing after.
+    for (auto &phi : mf.read.phi)
+    {
+      std::vector<double>().swap(phi);
+    }
     for (int p = 0; p < 2; p++)
     {
       PlacementField &pf = mf.part[p];
@@ -257,6 +263,58 @@ MaxwellPlacementRead ReadPlacement(const StoredBuild &build,
     }
   }
   return out;
+}
+
+template <class T>
+double BytesOf(const std::vector<T> &v)
+{
+  return static_cast<double>(v.capacity() * sizeof(T));
+}
+
+// The station reads' bytes on this rank (per application, station and field).
+double MaxwellStationBytes(const MaxwellSectionState &sections)
+{
+  double b = 0.0;
+  for (const auto &app : sections.reads)
+  {
+    for (const auto &station : app)
+    {
+      for (const auto &rd : station)
+      {
+        for (std::size_t p = 0; p < 2; p++)
+        {
+          b += BytesOf(rd.potential[p]) + BytesOf(rd.on_plane[p]) + BytesOf(rd.spread[p]);
+          for (const auto &v : rd.paths[p])
+          {
+            b += BytesOf(v);
+          }
+        }
+        b += BytesOf(rd.knot) + BytesOf(rd.wall);
+      }
+    }
+  }
+  return b;
+}
+
+// The reads' bytes on this rank (MaxwellServedEnergies::read_bytes).
+double MaxwellReadBytes(const std::vector<MaxwellPlacementRead> &reads,
+                        const MaxwellSectionState &sections)
+{
+  double b = 0.0;
+  for (const auto &r : reads)
+  {
+    for (const auto &f : r.fields)
+    {
+      b += BytesOf(f.read.phi[0]) + BytesOf(f.read.phi[1]) + BytesOf(f.read.V[0]) +
+           BytesOf(f.read.V[1]) + BytesOf(f.read.spread) + BytesOf(f.group_departure);
+      for (const auto &p : f.part)
+      {
+        b += BytesOf(p.groups.potential) + BytesOf(p.groups.spread) +
+             BytesOf(p.amplitudes) + BytesOf(p.energies) + BytesOf(p.slot_energies);
+      }
+    }
+  }
+  return b + MaxwellStationBytes(sections);
 }
 
 }  // namespace
@@ -636,6 +694,7 @@ MaxwellServedEnergies ServeMaxwellEnergies(mfem::ParMesh &mesh, const ServingRou
   out.served = ServeEnergies(mesh, route, plan, options, {}, {}, settings,
                              MaxwellChunkConsumer(state), parts.size(), finish, parts,
                              MaxwellSectionIntegrand(sections));
+  out.read_bytes = MaxwellReadBytes(state.reads, sections);  // M1 MAJOR-1's law
   return out;
 }
 

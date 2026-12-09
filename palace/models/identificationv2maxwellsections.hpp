@@ -93,10 +93,12 @@ std::vector<SectionFoot> SectionFeet(const SectionProblem &p,
 
 // ONE STATION'S READ AT ONE FIELD (ruling WM-R6: its own group potentials and gauge): per
 // part the group potentials V_k (WM-R12 (2): the mean over group k's readable contact runs
-// of each run's mean of phi, ReadableGroupPotentials), each readable run's departure phi -
-// V_k at every knot (`departure`, information) and at its knots on its sheet's plane
+// of each run's mean of phi, ReadableGroupPotentials), the smallest and largest of each
+// readable run's departure phi - V_k at every knot (`departure`: {min, max}, information;
+// `knots` their count) and the departures at its knots on its sheet's plane
 // (`on_plane`: WM-R25 Q1 (A): ContactRun::reading, never along the stored film's
-// thickness; in run order), each group's largest on-plane departure, the misclosure; once
+// thickness; in run order; EMPTIED once both parts are read: M1 MAJOR-1), each group's
+// largest on-plane departure, the misclosure; once
 // both parts are read, the reading (the largest complex modulus of the on-plane
 // departures), the
 // amplitude (the largest complex modulus of V_k - V_0) and `contact` (WM-R12 (3):
@@ -113,7 +115,9 @@ std::vector<SectionFoot> SectionFeet(const SectionProblem &p,
 // none).
 struct MaxwellStationRead
 {
-  std::array<std::vector<double>, 2> potential, departure, on_plane, spread;
+  std::array<std::vector<double>, 2> potential, on_plane, spread;
+  std::array<std::array<double, 2>, 2> departure = {{{0.0, 0.0}, {0.0, 0.0}}};
+  std::array<std::size_t, 2> knots = {0, 0};
   std::array<double, 2> misclosure = {0.0, 0.0};
   bool anchored = true;
   double reading = 0.0, amplitude = 0.0, contact = 0.0, contact_scale = 0.0;

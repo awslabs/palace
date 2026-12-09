@@ -131,9 +131,13 @@ MaxwellDeviceCellEnergies(MPI_Comm comm, std::span<const MaxwellSolvedField> fie
 // PORT-IN-CELL (QM9 (A); contract 3 table, 5; information, no action): per field F <
 // `fields` the number of distinct records k < `records` that served_at(p, F) names for a
 // point p < `points` of the rank's (-1: none; a served record whose cell holds the point)
-// on any rank, formed in double (the flags' exact max over ranks, summed); every field 0
+// on any rank, formed in double (distinct over ranks, counted on the root and sent to every
+// rank); every field 0
 // where no rank has a point. A record outside [0, records) or a throw of served_at on any
-// rank is told on every rank (std::runtime_error, the same text). Collective.
+// rank is told on every rank (std::runtime_error, the same text). Collective. THE LAW (M2
+// MAJOR-1, ruling WM-R58): a field at a time, each rank's distinct served records at its
+// points gathered on the root: 8 B x the rank's points on a rank, 8 B x all the points on
+// the root, for one field; nothing grows with the records or the fields' number.
 std::vector<double>
 PortInCellCounts(MPI_Comm comm, std::size_t points, std::size_t fields, std::size_t records,
                  const std::function<std::int64_t(std::size_t, std::size_t)> &served_at);

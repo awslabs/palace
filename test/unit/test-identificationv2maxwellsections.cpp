@@ -744,12 +744,20 @@ TEST_CASE("IdentificationV2 Maxwell sections: MXS-4 the frame at all four pairs 
     const auto &st = mx.stations[mx.apps[ai].stretch].stations;
     for (std::size_t j = 0; j < st.size(); j++)
     {
-      const auto &dep = mx.state.reads.at(ai).at(j).at(0).departure[0];
-      REQUIRE(dep.size() == y.size());
+      // The station keeps the smallest and largest knot departure (M1 MAJOR-1: not one a
+      // knot): those of -side y over the four contact knots.
+      const auto &rd = mx.state.reads.at(ai).at(j).at(0);
+      const auto &dep = rd.departure[0];
+      REQUIRE(rd.knots[0] == y.size());
+      CHECK((rd.on_plane[0].empty() && rd.on_plane[1].empty()));  // emptied once read
+      double lo = 0.0, hi = 0.0;
       for (std::size_t c = 0; c < y.size(); c++)
       {
-        worst = std::max(worst, std::abs(dep[c] + s.substrate_side * y[c]) / (0.5 * kFilm));
+        const double d = -s.substrate_side * y[c];
+        lo = (c == 0) ? d : std::min(lo, d), hi = (c == 0) ? d : std::max(hi, d);
       }
+      worst = std::max({worst, std::abs(dep[0] - lo) / (0.5 * kFilm),
+                        std::abs(dep[1] - hi) / (0.5 * kFilm)});
       read += 1.0;
     }
   }
