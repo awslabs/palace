@@ -757,9 +757,18 @@ void DrivenSubstructure::Factor(Side &side, double omega, int ny,
       const long peak0 = memory_reporting::GetPeakMemory();
       MPI_Barrier(comm);
       const double t0 = MPI_Wtime();
+      // The rows of a mesh entity's unknowns ordered together in the leaves, a row of no
+      // true DOF (a bordering unknown) alone.
+      const auto entity = TrueDofEntities(space_op.GetNDSpace().Get());
+      std::vector<long long> groups(n_loc);
+      for (int r = 0; r < n_loc; r++)
+      {
+        groups[r] =
+            (sys.rows[r] >= 0) ? entity[sys.rows[r]] : -1 - static_cast<long long>(r);
+      }
       auto nd = NestedDissection(comm, n_loc, sys.irn, sys.jcn, sys.rows,
                                  *space_op.GetNDSpace().Get().Dof_TrueDof_Matrix(),
-                                 schur_vars, leaf_rows);
+                                 schur_vars, leaf_rows, groups);
       MPI_Barrier(comm);
       const double seconds = MPI_Wtime() - t0;
       double grow[2];
