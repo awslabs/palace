@@ -1088,6 +1088,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     read (with each box entry's parent, by the box_of of its entry.json) and their keys'
     refusals: every build reads as from the whole index (a case over the 165 planted
     faults). The stage lines print the index rows held. Outputs unchanged.
+  - IDENTIFICATION v2, THE NEAREST SEGMENT OF A CUT CELL BY A TREE (lane idv2-wire, ruling
+    WR-R58): above 64 segments a cell keeps a tree of their boxes, and the nearest distance
+    and foot slot of a rule's sample are found by descending it, with a round-off margin:
+    the same distance to the bit and the same foot as the scan of every segment (a case on
+    random, tied and far points). Outputs unchanged.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the
