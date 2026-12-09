@@ -152,8 +152,9 @@ ElectrostaticServing ServeElectrostaticRun(
 // file is, under PatchEnergy), on the root through the table writer: one row a served
 // record (owner h, the hand-over's index, and owner c, the canonical index of the
 // OwnerCells axis, in two named columns (WR-R47 (2)); OwnerList row, run, cause, word,
-// served and thin energies per Type in J, the cell form's energies and word and, two
-// columns a boxed target entry, its thin energy of the box's Type inside the box
+// the stored entry that served it by list, key and build (StoredEntryName; '-': not
+// served), served and thin energies per Type in J, the cell form's energies and word and,
+// two columns a boxed target entry, its thin energy of the box's Type inside the box
 // (box_<index>, WR-R31) and its served energy given to the box (box_served_<index>,
 // WR-R42)) of each source.
 void WriteServedOwnersTable(const std::string &path, const ServedSolve &solve,

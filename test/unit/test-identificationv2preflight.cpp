@@ -1182,6 +1182,17 @@ TEST_CASE_METHOD(
       keyed += (c >= 0) ? 1 : 0;
     }
     INFO("records keyed by a canonical owner: " << keyed);  // the fixture's: none (raw)
+    // WR-R47 (2): the stored entry beside it: named exactly where the record is served, of
+    // the sections' list exactly where it is a run's.
+    REQUIRE(one.stored_entry.size() == one.records.size());
+    for (std::size_t k = 0; k < one.records.size(); k++)
+    {
+      const StoredEntryName &e = one.stored_entry[k];
+      const bool section = one.records[k].run >= 0;
+      CHECK(e.build.empty() == !RecordServed(one.records[k].record));
+      CHECK((e.build.empty() || e.list == (section ? "Sections" : "Entries3D")));
+      CHECK(e.key.empty() == e.build.empty());
+    }
     std::size_t served = 0;
     for (std::size_t f = 0; f < one.parts.size(); f++)
     {

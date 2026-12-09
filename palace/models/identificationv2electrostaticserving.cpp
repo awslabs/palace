@@ -562,6 +562,9 @@ void WriteServedOwnersTable(const std::string &path, const ServedSolve &solve,
   table.insert(Column::Integer("run", "run"));
   table.insert(Column::Text("by", "served by"));
   table.insert(Column::Text("word", "word"));
+  table.insert(Column::Text("entry_list", "stored list"));  // WR-R47 (2)
+  table.insert(Column::Text("entry_key", "stored key"));
+  table.insert(Column::Text("entry_build", "stored build"));
   for (const char *kind : {"served", "thin"})
   {
     for (std::size_t T = 0; T < kServedTypes; T++)
@@ -577,11 +580,12 @@ void WriteServedOwnersTable(const std::string &path, const ServedSolve &solve,
   table.insert(Column::Text("cell_word", "cell form"));
   if (solve.box_thin.size() != solve.boxed_entries.size() ||
       solve.box_served.size() != solve.boxed_entries.size() ||
-      solve.owner_c.size() != solve.records.size())
+      solve.owner_c.size() != solve.records.size() ||
+      solve.stored_entry.size() != solve.records.size())
   {
     throw std::logic_error(
         "identification v2 serving: a box's column without its entry, or a record without "
-        "its canonical owner");
+        "its canonical owner or its stored entry");
   }
   for (std::size_t j = 0; j < solve.boxed_entries.size(); j++)  // WR-R31 (addition)
   {
@@ -607,6 +611,13 @@ void WriteServedOwnersTable(const std::string &path, const ServedSolve &solve,
     table["run"] << static_cast<double>(served.run);
     table["by"] << std::string(kCauseNames.at(static_cast<std::size_t>(r.by)));
     table["word"] << (r.word.empty() ? std::string("-") : r.word);
+    const StoredEntryName &entry = solve.stored_entry[k];
+    for (const auto &[name, text] :
+         {std::pair{"entry_list", &entry.list}, std::pair{"entry_key", &entry.key},
+          std::pair{"entry_build", &entry.build}})
+    {
+      table[name] << (text->empty() ? std::string("-") : *text);
+    }
     for (std::size_t T = 0; T < kServedTypes; T++)
     {
       table[fmt::format("served_{}", kServedTypeNames[T])] << r.served[T];

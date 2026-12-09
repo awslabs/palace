@@ -664,6 +664,7 @@ TEST_CASE_METHOD(test::PerRankTempDir,
   std::vector<SourceRawEnergies> raw(2);
   raw[0].source = 11, raw[1].source = 12;
   solve.owner_c = {17, -1};  // WR-R47 (2): the canonical owner beside the hand-over's
+  solve.stored_entry = {{"Entries3D", "key-a", "3d/a"}, {}};
   const auto path = temp_dir / "surface-response-owners.csv";
   WriteServedOwnersTable(path.string(), solve, raw);
   std::ifstream in(path);
@@ -689,6 +690,11 @@ TEST_CASE_METHOD(test::PerRankTempDir,
   CHECK(std::stod(rows[0][Column("owner h (hand-over index)")]) == 4.0);
   CHECK(std::stod(rows[0][Column("owner c (canonical index)")]) == 17.0);
   CHECK(std::stod(rows[1][Column("owner c (canonical index)")]) == -1.0);
+  CHECK((rows[0][Column("stored list")] == "Entries3D" &&
+         rows[0][Column("stored key")] == "key-a" &&
+         rows[0][Column("stored build")] == "3d/a"));
+  CHECK((rows[1][Column("stored list")] == "-" && rows[1][Column("stored key")] == "-" &&
+         rows[1][Column("stored build")] == "-"));
   CHECK(Column("owner") == h.size());              // the one ambiguous name is gone
   CHECK(Column("thin in box 5 (J)") == h.size());  // no boxed entry: no box column
   // WR-R31 (addition): one column a boxed entry, each record's thin energy inside its box;
@@ -720,6 +726,9 @@ TEST_CASE_METHOD(test::PerRankTempDir,
   solve.owner_c.pop_back();  // a record without its canonical owner: refused
   CHECK_THROWS_AS(WriteServedOwnersTable(boxed.string(), solve, raw), std::logic_error);
   solve.owner_c.push_back(-1);
+  solve.stored_entry.pop_back();  // a record without its stored entry's columns: refused
+  CHECK_THROWS_AS(WriteServedOwnersTable(boxed.string(), solve, raw), std::logic_error);
+  solve.stored_entry.emplace_back();
   solve.box_thin.pop_back();  // a column without its entry: refused
   CHECK_THROWS_AS(WriteServedOwnersTable(boxed.string(), solve, raw), std::logic_error);
 }

@@ -1623,6 +1623,44 @@ TEST_CASE("IdentificationV2 serving MA'S NUMBERS: the bar at 2 percent and r_bar
   CHECK_THROWS_AS(MaServedOf(0, records, served, ma, ledger, entries), std::logic_error);
 }
 
+TEST_CASE(
+    "IdentificationV2 serving THE STORED ENTRY OF A RECORD: its build's list, key and "
+    "name from the index; a record not served none (ruling WR-R47 (2))",
+    "[identificationv2][Serial]")
+{
+  // A stored model's own record, a section run's, a raw record and a record with a word
+  // (not served); every key unlike its build's name, so that a name read as a key is seen.
+  const auto record =
+      [](std::int64_t owner, std::int64_t run, ServedBy by, const std::string &word)
+  {
+    ServedRecord k;
+    k.record.owner = owner, k.run = run, k.record.by = by, k.record.word = word;
+    return k;
+  };
+  const std::vector<ServedRecord> records = {
+      record(0, -1, ServedBy::kStoredModel, ""), record(-1, 3, ServedBy::kSectionOwner, ""),
+      record(1, -1, ServedBy::kRaw, "NO-MODEL"),
+      record(0, -1, ServedBy::kStoredModel, "CONDUCTORS")};
+  ServedEnergies served;
+  ServedCover &cover = served.covers.emplace_back();
+  cover.placement.owner = 0, cover.placement.taken = 0;
+  cover.placement.candidates.emplace_back().placement.build = "3d/a";
+  served.runs.emplace_back().run = 3;
+  served.runs[0].build = "sections/b";
+  StoreIndex index;
+  index.rows.push_back({"SECTION", "key-b", "", "sections/b", "", "BUILT", true, 7});
+  index.rows.push_back({"3D", "key-a", "corner", "3d/a", "", "BUILT", true, 2});
+  const std::vector<StoredEntryName> e = StoredEntriesOf(records, served, index);
+  REQUIRE(e.size() == records.size());
+  CHECK((e[0].list == "Entries3D" && e[0].key == "key-a" && e[0].build == "3d/a"));
+  CHECK((e[1].list == "Sections" && e[1].key == "key-b" && e[1].build == "sections/b"));
+  const auto none = [](const StoredEntryName &n)
+  { return n.list.empty() && n.key.empty() && n.build.empty(); };
+  CHECK((none(e[2]) && none(e[3])));
+  index.rows.pop_back();  // a served build the index does not list: refused
+  CHECK_THROWS_AS(StoredEntriesOf(records, served, index), std::logic_error);
+}
+
 TEST_CASE("IdentificationV2 serving A SERVED RECORD WITHOUT A TARGET REGION: cancelling "
           "signed copies enter neither U_T nor the rows; a net area alone does",
           "[identificationv2][Serial]")

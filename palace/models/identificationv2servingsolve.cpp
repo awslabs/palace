@@ -109,6 +109,34 @@ const std::string &ServedBuildOf(const ServedRecord &record, const ServedEnergie
                                      record.record.owner, record.run));
 }
 
+std::vector<StoredEntryName> StoredEntriesOf(std::span<const ServedRecord> records,
+                                             const ServedEnergies &served,
+                                             const StoreIndex &index)
+{
+  std::map<std::string, const StoreIndexRow *> row_of;  // by build name
+  for (const StoreIndexRow &r : index.rows)
+  {
+    row_of.emplace(r.name, &r);
+  }
+  std::vector<StoredEntryName> out(records.size());
+  for (std::size_t k = 0; k < records.size(); k++)
+  {
+    if (!RecordServed(records[k].record))
+    {
+      continue;
+    }
+    out[k].build = ServedBuildOf(records[k], served);
+    const auto it = row_of.find(out[k].build);
+    if (it == row_of.end())
+    {
+      throw std::logic_error("a served build is not in the store's index: " + out[k].build);
+    }
+    out[k].list = (it->second->family == "SECTION") ? "Sections" : "Entries3D";
+    out[k].key = it->second->key;
+  }
+  return out;
+}
+
 MaServed MaServedOf(std::size_t f, std::span<const ServedRecord> records,
                     const ServedEnergies &served,
                     const std::map<std::string, std::optional<MaRecord>> &ma,
@@ -405,6 +433,7 @@ ServedSolve ServeSolvedRun(mfem::ParMesh &mesh, const ServingRoute &route,
         }
         ma.emplace(name, MaRecordOf(build.entry));
       }
+      out.stored_entry = StoredEntriesOf(served.records, served, index);  // WR-R47 (2)
     }
     for (std::size_t f = 0; root && f < parts.size(); f++)
     {

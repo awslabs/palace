@@ -1126,6 +1126,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     given to that box, so that a boxed row reads by hand as its raw energy minus the
     records' thin energy in the box plus their served energy in it. Switch-off outputs
     unchanged.
+  - IDENTIFICATION v2, THE PER-OWNER FILE NAMES THE STORED ENTRY OF EACH RECORD (lane
+    idv2-wire, ruling WR-R47 (2)): `surface-response-owners.csv` gains the columns 'stored
+    list' (Entries3D or Sections), 'stored key' and 'stored build': the entry of the store
+    that served the record, from the index the run read ('-' where the record is not
+    served). No value moves. Switch-off outputs unchanged.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the

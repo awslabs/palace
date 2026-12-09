@@ -97,6 +97,18 @@ std::optional<MaRecord> MaRecordOf(const nlohmann::json &entry);
 // THE BUILD OF A SERVED RECORD: a run's (record.run >= 0) ServedRun::build; a stored-model
 // owner's own record its cover's taken candidate's build. std::logic_error: none found.
 const std::string &ServedBuildOf(const ServedRecord &record, const ServedEnergies &served);
+// THE STORED ENTRY THAT SERVED A RECORD (WR-R47 (2)): the index's list ("Entries3D" or
+// "Sections"), its row's key and the build's name; all empty where the record is not
+// served (RecordServed).
+struct StoredEntryName
+{
+  std::string list, key, build;
+};
+// Per record its StoredEntryName: ServedBuildOf, then that build's row of `index` by name
+// (on the root). A served build without a row of the index: std::logic_error.
+std::vector<StoredEntryName> StoredEntriesOf(std::span<const ServedRecord> records,
+                                             const ServedEnergies &served,
+                                             const StoreIndex &index);
 // MA'S NUMBERS OF PART f from the root's records after V2TotalsOf (record.thin[MA] is
 // theta_MA(k)) and the ledger of that part (theta_e(k) per MA entry e: slot e, a boxed
 // entry's slot n + e): `ma` by
@@ -140,6 +152,8 @@ struct ServedSolve
   // per boxed entry, each record's served energy given to the box (J; 0: none).
   std::vector<std::int64_t> owner_c;
   std::vector<std::vector<double>> box_served;
+  // WR-R47 (2): per record the stored entry that served it (StoredEntriesOf; on the root).
+  std::vector<StoredEntryName> stored_entry;
 };
 
 // THE RECORDS' CANONICAL OWNERS (WR-R47 (2)): per record the c with row[c] its OwnerList
