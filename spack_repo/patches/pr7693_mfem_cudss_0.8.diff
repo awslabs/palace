@@ -1,8 +1,8 @@
 diff --git a/repos/spack_repo/builtin/packages/mfem/package.py b/repos/spack_repo/builtin/packages/mfem/package.py
-index 10dd69af..72eac4ff 100644
+index 8fe95ec74e..fd68df661d 100644
 --- a/repos/spack_repo/builtin/packages/mfem/package.py
 +++ b/repos/spack_repo/builtin/packages/mfem/package.py
-@@ -553,8 +553,8 @@ class Mfem(Package, CudaPackage, ROCmPackage):
+@@ -571,8 +571,8 @@ class Mfem(Package, CMakePackage, CudaPackage, ROCmPackage):
              "amgx~mpi cuda_arch={0}".format(sm_), when="+amgx~mpi cuda_arch={0}".format(sm_)
          )
  
@@ -13,7 +13,7 @@ index 10dd69af..72eac4ff 100644
  
      depends_on("enzyme@0.0.176:", when="+enzyme")
      requires("%cxx=llvm", when="+enzyme~rocm")
-@@ -611,6 +611,13 @@ class Mfem(Package, CudaPackage, ROCmPackage):
+@@ -629,6 +629,13 @@ class Mfem(Package, CMakePackage, CudaPackage, ROCmPackage):
      # patch is applied on top of it to fix that.
      # PR: https://github.com/mfem/mfem/pull/5224
      patch("mfem-4.9.patch", when="@4.9.0")
@@ -25,5 +25,5 @@ index 10dd69af..72eac4ff 100644
 +        when="@4.10.0+cudss+mpi ^cudss@0.8:",
 +    )
  
-     phases = ["configure", "build", "install"]
- 
+     @property
+     def suitesparse_components(self):

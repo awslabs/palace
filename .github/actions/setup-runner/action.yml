@@ -11,7 +11,7 @@ inputs:
   spack-packages-commit:
     description: 'spack-packages commit used by the builtin Spack repository'
     required: false
-    default: '83a7913e7f6e0f46b403dca3f1bba7598d3d188e'
+    default: '168a3ca1eeebad33ffdf9cbd3d6eccffc10c411e'
   llvm-version:
     description: 'Version of LLVM to use (only major version supported, e.g. "19")'
     required: false
