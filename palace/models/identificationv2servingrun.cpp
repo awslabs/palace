@@ -651,6 +651,7 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
                                excitation, settings.models, consumer);
     held_3d = static_cast<double>(held.builds.size());
   }
+  const double given_3d = GiveBackFreedMemory(comm);  // Q4: the held models' pages
   Mpi::GlobalSum(1, &held_3d, comm);
   Mpi::GlobalSum(1, &rows_3d, comm);
   std::vector<ServedRecord> records;
@@ -687,8 +688,9 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
   stage(fmt::format(
       "the stored models (each placement by its candidates' builds, over the "
       "ranks; builds held {:.0f} summed over the ranks, {} distinct; index rows "
-      "held {:.0f} summed over the ranks, of {} on the root)",
-      held_3d, distinct.size(), rows_3d, index.rows.size()));
+      "held {:.0f} summed over the ranks, of {} on the root; {:.3f} GB given "
+      "back after them, summed over the ranks)",
+      held_3d, distinct.size(), rows_3d, index.rows.size(), given_3d / 1e9));
   auto placement_contacts = PlacementContactCounts(served, parts, comm);
   // THE FALLBACK SET on the root: per owner its cause and the parts it needs; the pass's
   // runs: the section homes', the NOT-BUILT owners', the fallback owners' held runs.
@@ -837,10 +839,14 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
     error = std::string(e.what()) + "\n";
   }
   StopOnAnyRank(comm, error);
+  sections = HeldEntries{};  // Q4: the held sections and the runs' applications dropped
+  apps = decltype(apps)();
+  const double given_sections = GiveBackFreedMemory(comm);
   stage(fmt::format(
       "the section pass (the runs over the ranks; sections held {:.0f} summed "
-      "over the ranks, {} distinct; index rows held {:.0f} summed over the ranks)",
-      held_sections, run_distinct.size(), rows_sections));
+      "over the ranks, {} distinct; index rows held {:.0f} summed over the ranks; "
+      "{:.3f} GB given back after them, summed over the ranks)",
+      held_sections, run_distinct.size(), rows_sections, given_sections / 1e9));
   // THE CANONICAL GATHER; a fallback owner's runs at its fallback's parts only.
   ServedEnergies out;
   out.contacts = std::move(placement_contacts);

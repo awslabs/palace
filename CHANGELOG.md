@@ -1097,6 +1097,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     idv2-wire, ruling WR-R58): the walk kept every station's load to the end of the
     section pass; it has no reader after its K-vector and energies are formed, and is
     emptied there. Outputs unchanged.
+  - IDENTIFICATION v2, THE FREED MEMORY GIVEN BACK (lane idv2-wire, ruling WR-R58): after
+    the stored models' held builds and after the section pass's held sections and runs
+    (now dropped once their records are formed), the heap's free pages are given back to
+    the system (glibc's malloc_trim); the stage lines print the bytes given back. Outputs
+    unchanged.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the
