@@ -987,6 +987,111 @@ TEST_CASE(
   }
 }
 
+TEST_CASE("IdentificationV2 serving A STORED MODEL'S UNITS IN A BOX: one sub-slot wholly "
+          "inside, one across the box's wall (ruling WR-R47 (2))",
+          "[identificationv2][Serial]")
+{
+  // THE BOXED ROWS' hand route at part 0 with one box [1.5, 2.75) of SA (entry 1; entry 0
+  // unboxed): h 0's stored model k0 serves its IN [2, 3] by two sub-slots (spans [0, 0.5]
+  // and [0.5, 1] of its stretch from x = 2: unit 1 on x in [2, 2.5] wholly inside, unit 2
+  // on [2.5, 3] across the wall at 2.75); the section home's run k7 as in that case. The
+  // density 1 + x on a strip of width 1: k0's thin in the box 0.75 x 3.375 = 2.53125.
+  const auto in = CellsRoot();
+  std::vector<TargetEntry> entries(2, CellsEntries()[1]);
+  for (std::size_t e = 0; e < entries.size(); e++)
+  {
+    entries[e].index = static_cast<int>(e) + 1;
+    entries[e].type = static_cast<int>(InterfaceDielectric::SA);
+  }
+  entries[1].box.lo[0] = 1.5, entries[1].box.hi[0] = 2.75;
+  entries[0].boxed = entries[0].box.axis_box = false;
+  ServedEnergies served = CellsServed();
+  served.covers[0].spans = {{{0.0, 0.5}, {0.5, 1.0}}};
+  served.covers[0].span_unit = {{0, 1}};
+  ServedRun &r0 = served.runs.emplace_back();
+  r0.run = 0, r0.owner = -1, r0.by = ServedBy::kSectionOwner, r0.ends = {0.0, 0.5, 1.0};
+  const std::array<double, 9> planted = {2.0, 0.0, 5.0, 0.0, 0.0, 3.0, 3.0, 4.25, 4.0};
+  for (std::size_t k = 0; k < planted.size(); k++)
+  {
+    served.records[k].record.served = {planted[k], 0.0, 0.0};
+  }
+  served.records[0].units = {{1.5, 0.0, 0.0}, {0.5, 0.0, 0.0}};
+  served.records[7].units = {{2.5, 0.0, 0.0}, {1.5, 0.0, 0.0}, {0.25, 0.0, 0.0}};
+  const HandOver h = CellsHandOver();
+  const ServingPlan plan = CellsPlan();
+  const CellClassTable t = CellClassTableOf(h, CellsStations(h), plan, served, 2);
+  const std::vector<std::int64_t> owner_row = {1, 2, 3};
+  const SurfaceDensity density = [](std::int32_t, std::size_t f, int, const Point3 &x)
+  { return (1.0 + double(f)) * (1.0 + x[0]); };
+  auto all = CellsElements();
+  SurfaceCells cells;
+  cells.geometry = BroadcastOwnerGeometry(MPI_COMM_SELF, &in, 1.0);
+  cells.entries = entries;
+  for (auto &el : all)
+  {
+    el.entries = {0, 1};
+    cells.boundary_elements.push_back(el.boundary_element);
+  }
+  cells.result = RunOwnerCells(MPI_COMM_SELF, entries, all, cells.geometry,
+                               MfemPieceRules(2), {}, nullptr, &in);
+  const CellClassifier classify(cells.geometry, t, h, owner_row, 1.0);
+  const auto ledgers = ServingCellLedgers(MPI_COMM_SELF, cells, classify, 2, density);
+  const auto near = [](double a, double b)
+  { return std::abs(a - b) <= 1e-10 * (1.0 + std::abs(b)); };
+  const int sa = static_cast<int>(InterfaceDielectric::SA);
+  const std::int32_t W = TypeWholeSlot(2, sa), S = BoxShareSlot(2, 1), B = 2 + 1;
+  // k0's unit 1 wholly inside (its share 1 bit for bit), its unit 2 across the wall.
+  CHECK(ledgers[0].Energy(S, 0, 1) == ledgers[0].Energy(W, 0, 1));
+  const double s02 = ledgers[0].Energy(S, 0, 2) / ledgers[0].Energy(W, 0, 2),
+               s2 = ledgers[0].Energy(S, 7, 2) / ledgers[0].Energy(W, 7, 2),
+               sr = ledgers[0].Energy(S, 7, 0) / ledgers[0].Energy(W, 7, 0);
+  CHECK((s02 > 0.0 && s02 < 1.0 && s2 > 0.0 && s2 < 1.0 && sr > 0.0 && sr < 1.0));
+  CHECK((near(ledgers[0].Energy(B, 0, 0), 2.53125) &&
+         near(ledgers[0].Energy(B, 7, 0), 1.375)));
+  std::vector<ServedRecord> records = served.records;
+  const std::vector<double> raw_entry = {100.0, 50.0};
+  const V2Totals v =
+      V2TotalsOf(0, ledgers[0], entries, t, plan, records, RawByType(entries, raw_entry));
+  const V2Rows rows = V2RowsOf(0, ledgers[0], entries, records, v, raw_entry);
+  REQUIRE(rows.rows.size() == 2);
+  const V2Row &b = rows.rows[1];
+  CHECK((b.boxed && b.word.empty() && b.split_units == 3 && b.crossing_served == 2.25));
+  double k0 = -1.0, k7 = -1.0;
+  for (const auto &[label, energy] : b.box_served)
+  {
+    k0 = (label == 0) ? energy : k0;
+    k7 = (label == 7) ? energy : k7;
+  }
+  CHECK((near(k0, 1.5 + 0.5 * s02) && near(k7, 1.5 * s2 + 0.25 * sr)));
+  CHECK(near(b.corrected, 50.0 - 2.53125 - 1.375 + k0 + k7));  // the row by hand
+  // MINORS 144: the serving never reads an owner's canonical key end apart: the end flipped
+  // (direction and metal side negated together, as a last-bit move of p_min flips them)
+  // leaves every class and energy of the serving's ledgers bit for bit (P4's cells kept).
+  for (auto &key : cells.geometry.g.keys)
+  {
+    for (int d = 0; d < 3; d++)
+    {
+      key.direction[d] = -key.direction[d], key.metal_side[d] = -key.metal_side[d];
+    }
+  }
+  const CellClassifier flipped(cells.geometry, t, h, owner_row, 1.0);
+  const auto ledgers_f = ServingCellLedgers(MPI_COMM_SELF, cells, flipped, 2, density);
+  for (std::size_t f = 0; f < 2; f++)
+  {
+    for (std::int32_t slot = 0; slot <= S; slot++)
+    {
+      REQUIRE(ledgers_f[f].Labels(slot) == ledgers[f].Labels(slot));
+      for (const std::int32_t label : ledgers[f].Labels(slot))
+      {
+        for (std::int32_t ch = 0; ch < 3; ch++)
+        {
+          CHECK(ledgers_f[f].Energy(slot, label, ch) == ledgers[f].Energy(slot, label, ch));
+        }
+      }
+    }
+  }
+}
+
 TEST_CASE("IdentificationV2 serving A RUN'S RAW SUB-INTERVALS: the clipped stations' "
           "sub-intervals on the run's span",
           "[identificationv2][Serial]")

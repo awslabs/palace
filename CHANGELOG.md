@@ -1131,6 +1131,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     list' (Entries3D or Sections), 'stored key' and 'stored build': the entry of the store
     that served the record, from the index the run read ('-' where the record is not
     served). No value moves. Switch-off outputs unchanged.
+  - IDENTIFICATION v2, THE SERVING NEVER READS AN OWNER'S KEY END APART (lane idv2-wire,
+    MINORS 144): stated at the cell classifier and pinned by a case (the canonical key's
+    direction and metal side flipped together leave every class and energy bit for bit).
+    Switch-off outputs unchanged.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the
