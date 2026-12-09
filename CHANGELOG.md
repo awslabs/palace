@@ -1131,6 +1131,12 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     list' (Entries3D or Sections), 'stored key' and 'stored build': the entry of the store
     that served the record, from the index the run read ('-' where the record is not
     served). No value moves. Switch-off outputs unchanged.
+  - IDENTIFICATION v2, A 3D STRETCH OF AN OWNER RAW BY A SIDE WORD IS RAW IN THE STATION
+    LEDGER (lane idv2-wire, MINORS 150): the stations of a 3D owner's stretch whose owner
+    row carries OFF-PLANE or METAL-SIDE-UNDECIDED are no longer handed to the lookup (they
+    were handed and left uncounted); they are counted raw by that word in the station
+    ledger, as a section home's are (ruling P6-R123). No station of the twins or the chips
+    is of this kind. Switch-off outputs unchanged.
   - IDENTIFICATION v2, THE SERVING NEVER READS AN OWNER'S KEY END APART (lane idv2-wire,
     MINORS 144): stated at the cell classifier and pinned by a case (the canonical key's
     direction and metal side flipped together leave every class and energy bit for bit).

@@ -97,6 +97,9 @@ struct HandedOwners
   std::array<std::int64_t, kNotHandedCount> not_handed{};
   std::int64_t rows = 0;  // the owner list's rows of tiers 2, 3 and 5
   std::int64_t formed = 0, trunc_cond = 0, own_count = 0, sheet_side = 0;
+  // Per claim-kind-1 stretch (a ClaimSet id) of a row RAW by a side word: that word (its T2
+  // held claims, its T3 / T5 provenance; MINORS 150): StationsHandedOf's input.
+  std::map<std::int32_t, NotHanded> side_stretch;
 };
 HandedOwners HandedOwnersOf(const SplitStageInput &split_input,
                             const SplitStageResult &split,
@@ -142,7 +145,9 @@ struct StationFacts
 // row), counted with its cells' length in R; open_face: the STATION-CHECK rows whose claim
 // is OPEN-FACE. A cell left out splits its stretch's run (LookupRun joins only cells whose
 // ends are equal). A T1 station whose home's owner row (SPLIT's home_row) carries a side
-// word is RAW by that word (ruling P6-R123: the owner is raw as a whole). Per handed
+// word is RAW by that word (ruling P6-R123: the owner is raw as a whole); so is a 3D
+// stretch's station whose stretch a row RAW by a side word holds (`side_stretch`,
+// HandedOwners::side_stretch; MINORS 150). Per handed
 // station (the order of `stations`) for the serving (lane idv2-wire): its P1 chain and the
 // reader twin's effective side (StationSmp::effective_side, P6-R87, P7-R70); length_scale:
 // the station file's (mesh units per identification unit).
@@ -161,7 +166,8 @@ HandedStations StationsHandedOf(const DeviceStageResult &device,
                                 const SplitStageInput &split_input,
                                 const SplitStageResult &split,
                                 const PreflightStageResult &preflight,
-                                const LibraryProcess &process, const StationFacts &facts);
+                                const LibraryProcess &process, const StationFacts &facts,
+                                const std::map<std::int32_t, NotHanded> &side_stretch);
 
 // THE STATION LEDGER (P6-R103 G5): the handed rows strictly increasing and below `rows`;
 // handed + not handed by word = `rows`. std::logic_error naming the first that fails.

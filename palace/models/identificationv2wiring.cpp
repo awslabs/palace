@@ -313,6 +313,16 @@ HandedOwners HandedOwnersOf(const SplitStageInput &split_input,
     if (const auto side = SideWordOf(list.flags.at(row)))
     {
       h.not_handed[static_cast<std::size_t>(*side)]++;
+      // Its claim-kind-1 stretches as a handed row's below: their stations RAW by the word.
+      const std::span<const std::int32_t> held =
+          (tier == split::kTierCornerMember)
+              ? std::span<const std::int32_t>(t2_claims[row])
+              : std::span<const std::int32_t>(list.prov.data() + list.prov_off[row],
+                                              list.prov.data() + list.prov_off[row + 1]);
+      for (const std::int32_t c : held)
+      {
+        h.side_stretch.emplace(c, *side);
+      }
       continue;
     }
     const bool cut_tier = tier != split::kTierRawTruncCond;
@@ -398,7 +408,8 @@ HandedStations StationsHandedOf(const DeviceStageResult &device,
                                 const SplitStageInput &split_input,
                                 const SplitStageResult &split,
                                 const PreflightStageResult &preflight,
-                                const LibraryProcess &process, const StationFacts &facts)
+                                const LibraryProcess &process, const StationFacts &facts,
+                                const std::map<std::int32_t, NotHanded> &side_stretch)
 {
   const auto started = std::chrono::steady_clock::now();
   HandedStations h;
@@ -456,6 +467,14 @@ HandedStations StationsHandedOf(const DeviceStageResult &device,
                       : std::nullopt)
     {
       raw(std::string(NotHandedWord(*side)), k);
+      continue;
+    }
+    // A 3D stretch's station whose stretch a row RAW by a side word holds: RAW by it.
+    const auto held = (S.claim_kind[k] == kClaimKind3D) ? side_stretch.find(S.stretch[k])
+                                                        : side_stretch.end();
+    if (held != side_stretch.end())
+    {
+      raw(std::string(NotHandedWord(held->second)), k);
       continue;
     }
     // A member: handed, its cell in mesh units as the station file writes it (x k).
@@ -709,7 +728,8 @@ WiringRoot WiringRootOf(const EdgeClassification &classification, const ChainSet
   w.chains = KeptChainsOf(device.kept, n_metal);
   w.handed = HandedOwnersOf(split_input, split, preflight, device.claims, w.chains);
   CheckLedger(w.handed, split.owners.list.tier);
-  w.stations = StationsHandedOf(device, split_input, split, preflight, process, facts);
+  w.stations = StationsHandedOf(device, split_input, split, preflight, process, facts,
+                                w.handed.side_stretch);
   CheckStationLedger(w.stations);
   w.sheets = std::move(preflight.sheets);
   w.to_um = split_input.to_um;

@@ -1014,6 +1014,15 @@ TEST_CASE(
     CHECK(std::accumulate(g.not_handed.begin(), g.not_handed.end(), std::int64_t{0}) == 3);
     CHECK(g.owners.empty());
     CHECK_NOTHROW(CheckLedger(g, sr.owners.list.tier));
+    // MINORS 150: a T3 row with the word gives its provenance's stretches to the stations,
+    // raw by it (a T2 row its held claims: none of an empty claim set here).
+    CHECK(g.side_stretch.empty());
+    SplitStageResult window = sr;
+    window.owners.list.tier[1] = split::kTierWindow;
+    window.owners.list.prov_off = {0, 0, 2, 2};
+    window.owners.list.prov = {7, 9};
+    const HandedOwners gw = HandedOwnersOf(sp, window, r, ClaimSet{}, {});
+    CHECK((gw.side_stretch == std::map<std::int32_t, NotHanded>{{7, word}, {9, word}}));
   }
   // A cut of no owner is counted if it names a member; a cut naming none is an internal
   // contradiction (told on every rank by the stage's stop).
