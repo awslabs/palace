@@ -179,6 +179,9 @@ struct ParticipationHistoryEntry
   int iteration = 0;
   std::string route_digest, served_digest;
   std::shared_ptr<const identv2::ServedSetRecord> served_set;
+  // The level's mode frequency (GHz), read by the settled test of an eigenmode row of
+  // identification v2 (ruling CN-R37); never printed.
+  double frequency = std::numeric_limits<double>::quiet_NaN();
 };
 
 // The indicator of a value p with cell census m90 at a level of N unknowns, from its own
