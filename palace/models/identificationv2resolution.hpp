@@ -77,10 +77,12 @@ inline constexpr double kServedSetEndToleranceR = 1e-6;
 // THE HELD SHARE, DERIVED (ruling CN-R27; not measured, not interim): two levels whose
 // served sets differ still hold the same set for a row of Type T when the weight of what
 // changed is at most this share of the field part's near-edge energy N_T (the smaller of
-// the two levels'): a change of that weight moves the row by at most 1e-4, one percent of
-// T's 1 %. The weight: per changed (stretch, cause, word) key or owner record, SUM
-// max(|served|, |thin|) of its records of Type T, counted whole at both levels (an upper
-// bound).
+// the two levels'): the weight bounds the change of the Type's served and thin energies of
+// the changed records against N_T (at most 1e-4 of N_T, one percent of T's 1 %); it does
+// not bound the change of the consistent total E_cons, which also moves by the device's and
+// the stored cells' difference (the review of package 1, MINOR 3). The weight: per changed
+// (stretch, cause, word) key or owner record, SUM max(|served|, |thin|) of its records of
+// Type T, counted whole at both levels (an upper bound).
 inline constexpr double kServedSetHeldEnergyShare = 1e-4;
 inline constexpr const char *kResolutionServedSetHeld = "SERVED-SET-HELD";
 inline constexpr std::size_t kServedSetTypes =

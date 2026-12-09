@@ -102,8 +102,17 @@ ResolutionReading ReadResolution(const ResolutionLevel &level,
     const double frequency_per_doubling =
         100.0 * std::abs(level.frequency / anchor.frequency - 1.0) /
         std::log2(level.unknowns / anchor.unknowns);
-    if (std::isfinite(level.frequency) && std::isfinite(anchor.frequency) &&
-        !(frequency_per_doubling < kSettledMaxChangePerDoublingPercent))
+    if (!(level.unknowns > 0.0) || !(anchor.unknowns > 0.0))
+    {
+      // A level or an anchor without unknowns has no measure (the review of package 1,
+      // MINOR 5): NO-VALUE, no number compared.
+      ParticipationIndicator none;
+      none.not_evaluated = W::NO_VALUE;
+      why = ParticipationConvergenceName(none, bars, problem);
+      reading.per_doubling.fill(std::numeric_limits<double>::quiet_NaN());
+    }
+    else if (std::isfinite(level.frequency) && std::isfinite(anchor.frequency) &&
+             !(frequency_per_doubling < kSettledMaxChangePerDoublingPercent))
     {
       why = fmt::format("MOVING: {}", kResolutionFrequencyMoved);
       reading.information = fmt::format(
@@ -189,8 +198,18 @@ ResolutionReading ReadResolution(const ResolutionLevel &level,
 
 void ReadRowResolution(SurfaceParticipationRow &row, bool first_level)
 {
+  // A row the test does not read releases its history's held records (the review of
+  // package 1, MAJOR 1): every row of a field holds the field's record (E-10c).
+  const auto release = [&row]()
+  {
+    for (auto &e : row.history)
+    {
+      e.served_set.reset();
+    }
+  };
   if (!row.version4_route)
   {
+    release();
     return;
   }
   const bool target = row.coverage != CoverageStatusName(CoverageStatus::NOT_TARGET);
@@ -201,6 +220,7 @@ void ReadRowResolution(SurfaceParticipationRow &row, bool first_level)
     row.resolution =
         target ? std::string(ResolutionStatusName(ResolutionStatus::NOT_EVALUATED))
                : row.resolution;
+    release();
     return;
   }
   // An eigenmode row's own frequency is read (ruling CN-R37); a driven row's is its key.
@@ -239,6 +259,18 @@ void ReadRowResolution(SurfaceParticipationRow &row, bool first_level)
     row.resolution = reading.resolution;
   }
   row.resolution_information = reading.information;
+  // Both columns' moves when their printed forms differ (the review of package 1, MINOR 2;
+  // CN-R8 Q2): the row's per_doubling is the larger.
+  const std::string g_cons = fmt::format("{:.3g}", reading.per_doubling[0]),
+                    g_raw = fmt::format("{:.3g}", reading.per_doubling[1]);
+  if (std::isfinite(reading.per_doubling[0]) && std::isfinite(reading.per_doubling[1]) &&
+      g_cons != g_raw)
+  {
+    row.resolution_information +=
+        (row.resolution_information.empty() ? "" : "; ") +
+        fmt::format("moves a doubling: {} % over E_cons and {} % over E_raw", g_cons,
+                    g_raw);
+  }
   if (row.region)  // its m90 is its Type's over the whole device (CN-R23)
   {
     row.resolution_information += (row.resolution_information.empty() ? "" : "; ") +
@@ -542,6 +574,13 @@ std::shared_ptr<const ServedSetRecord> ServedSetRecordOf(const ServingRoute &rou
         (part.totals.field.field == field) ? part.totals.near_edge : r->near_edge;
   }
   std::sort(r->owners.begin(), r->owners.end());
+  // One record an owner key (the review of package 1, MINOR 4): a repeated key would be
+  // weighed once by its map and compared as a multiset.
+  if (std::adjacent_find(r->owners.begin(), r->owners.end()) != r->owners.end())
+  {
+    throw std::logic_error("identification v2 resolution: the served set's record holds an "
+                           "owner key twice (one record an owner)");
+  }
   for (auto &[key, u] : r->sections)
   {
     MergeUnion(u, r->q_s);
@@ -571,8 +610,10 @@ nlohmann::json ResolutionMetadata(const std::string &route_digest)
   out["ServedSetEndToleranceR"] = Constant(kServedSetEndToleranceR, "rule");
   out["ServedSetHeldEnergyShare"] = Constant(
       kServedSetHeldEnergyShare,
-      "derived: a change of that weight moves a value by at most one percent of the "
-      "settle bar (not interim)");
+      "derived: the changed records' served and thin energies of the Type at most that "
+      "share "
+      "of its near-edge energy N_T (one percent of the settle bar); not a bound of E_cons "
+      "(not interim)");
   out["RouteDigest"] = route_digest;
   return out;
 }
