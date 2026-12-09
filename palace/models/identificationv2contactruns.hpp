@@ -29,13 +29,13 @@ struct SectionProblem;
 // seen by the match (the tolerance's own premise), so it must not steer a reading either.
 bool ContactReadable(double length_um, double t_um);
 
-// THE CONTACT RUNS' BAR (WM-R12 (3), WM-R14; INTERIM): a readable run whose reading departs
-// from its group's potential by more than this share of the wall's largest |phi - V_ref|
-// makes the owner CONDUCTORS at that field. A DERIVED BAR, not a gap: a departure delta
-// moves the run's drive by about delta and its energy by about 2 delta, so 2 % keeps a
-// served run within about 4 %, under the accuracy gate's 5 % (the departures measured on
-// the window twin are continuous through 2 %; the runs beyond it held 0.0003 % of its
-// device energy).
+// THE MAXWELL ROUTE'S CONTACT RUNS' BAR (WM-R12 (3), WM-R14; INTERIM; ruling WR-R83): a
+// readable run whose reading departs from its group's potential by more than this share of
+// the wall's largest |phi - V_ref| makes the owner CONDUCTORS at that field. There the
+// remainder is physical, not round-off (a conductor's potential is read, not prescribed): a
+// departure delta moves the run's drive by about delta and its energy by about 2 delta, so
+// 2 % keeps a served run within about 4 %, under the accuracy gate's 5 %. The electrostatic
+// route's bar is kRoundOffBar over the drive (identificationv2field.hpp).
 inline constexpr double kContactRunBar = 0.02;
 
 // HALF THE SMP QUANTUM (um; review A MINOR-4, review B (v): one name): an SMP's interval
@@ -101,7 +101,8 @@ std::vector<double> ReadableGroupPotentials(std::span<const ContactRun> runs,
 
 // THE SPREAD CHECK (WM-R12 (3)): over the readable runs, the largest modulus over the parts
 // of (the run's mean of phi over its reading knots - its group's V), divided by `scale`
-// (the wall's largest modulus of phi - V_ref over the parts: the caller's); 0 where `scale`
+// (the caller's: the drive on the electrostatic route, ruling WR-R83; the wall's largest
+// modulus of phi - V_ref over the parts on the Maxwell route); 0 where `scale`
 // is not above 0 or no run is readable. `phi` per part (one or two) per knot, `V` per part
 // per group.
 double ContactRunDeparture(std::span<const ContactRun> runs,

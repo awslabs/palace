@@ -1234,6 +1234,16 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     quantum (5e-7 um, the value of both former names); the serving's stops and comments name
     no lane. No value moves on a store whose entries are what its index says. Switch-off
     outputs unchanged.
+  - IDENTIFICATION v2, THE CONTACT RULE'S ONE ROUND-OFF BAR (lane idv2-wire, rulings WR-R77
+    (i), WR-R83): on the electrostatic route a group's spread and a contact run's departure
+    are both read over the drive (the excitation's largest |phi|) and refused (CONDUCTORS)
+    beyond one bar, the square root of the unit round-off (about 1.5e-8): every point read
+    lies on prescribed metal, so a reading departs from its conductor's potential only by
+    round-off, while a true mismatch is a difference of prescribed potentials. The former
+    2 % bars (of the wall's largest |phi - V_0|, and of the drive with a 1e-3 floor) leave
+    this route; the Maxwell route keeps its own. `palace.json` prints both checks' margins:
+    `SpreadLargestPassing` and `SpreadSmallestRefused` beside the departure's, which are now
+    over the drive. Switch-off outputs unchanged.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the

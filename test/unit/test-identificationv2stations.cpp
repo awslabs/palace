@@ -13,6 +13,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <functional>
+#include <limits>
 #include <numeric>
 #include <set>
 #include <string>
@@ -1684,12 +1685,26 @@ TEST_CASE(
   // One potential a conductor: no departure.
   CHECK(SectionContactDeparture(runs, subs, group, wall_of({1, 1, 0.5, 0, 1, 0.5}), 1.0,
                                 2) == 0.0);
-  // Run C at 0.9 V: each of group 0's runs 0.05 V off their mean 0.95 V, over the wall's
-  // largest |phi - 1| = 1 V: 0.05, beyond the 2 % bar.
+  // Run C at 0.9 V: each of group 0's runs 0.05 V off their mean 0.95 V, over the drive
+  // 1 V: 0.05, beyond the round-off bar (WR-R83); over a drive of 2 V: 0.025.
   const auto off = wall_of({1, 1, 0.5, 0, 0.9, 0.5});
   const double d = SectionContactDeparture(runs, subs, group, off, 1.0, 2);
   CHECK(std::abs(d - 0.05) < 1.0e-15);
-  CHECK(d > kContactRunBar);
+  CHECK(d > kRoundOffBar);
+  CHECK(std::abs(SectionContactDeparture(runs, subs, group, off, 2.0, 2) - 0.025) < 1e-15);
+  // A planted departure just under and just over the bar (run C at 1 - 2 x), and one at
+  // the operations' bound of about 4e6 units of round-off: the first and last pass.
+  const double eps = std::numeric_limits<double>::epsilon();
+  for (const auto &[x, passes] :
+       {std::pair{kRoundOffBar * (1.0 - 1.0e-6), true},
+        std::pair{kRoundOffBar * (1.0 + 1.0e-6), false}, std::pair{4.0e6 * eps, true}})
+  {
+    CAPTURE(x);
+    const double dx = SectionContactDeparture(
+        runs, subs, group, wall_of({1, 1, 0.5, 0, 1.0 - 2.0 * x, 0.5}), 1.0, 2);
+    CHECK(std::abs(dx / x - 1.0) < 1.0e-6);
+    CHECK((dx > kRoundOffBar) == !passes);
+  }
   // Run C a sliver (not readable): not read, no departure.
   runs[2] = run(0, {4}, false);
   CHECK(SectionContactDeparture(runs, subs, group, off, 1.0, 2) == 0.0);
@@ -1778,7 +1793,7 @@ TEST_CASE("IdentificationV2 stations: the places the lookup did not read leave t
       RunStations(whole, {stretch(0.0, 20.0, facing)}, held, facing_off, 2, 1.0, t);
   const auto blind =
       RunStations(whole, {stretch(0.0, 20.0, 15)}, held, facing_off, 2, 1.0, t);
-  CHECK(open.apps.at(0).contact.at(0) > kContactRunBar);
+  CHECK(open.apps.at(0).contact.at(0) > kRoundOffBar);
   CHECK(open.apps.at(0).groups.at(0).conductors);
   CHECK(masked.apps.at(0).contact.at(0) <= 1.0e-12);
   CHECK(!masked.apps.at(0).groups.at(0).conductors);

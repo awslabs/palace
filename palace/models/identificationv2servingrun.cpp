@@ -148,7 +148,8 @@ std::vector<ContactCounts> PlacementContactCounts(std::span<const PlacementServi
                                                   std::size_t parts, MPI_Comm comm)
 {
   const double inf = std::numeric_limits<double>::infinity();
-  std::vector<double> sums(2 * parts + 2, 0.0), hi(parts, -inf), lo(parts, inf);
+  // hi, lo: the departures' (part f) and the spreads' (part parts + f) margins (WR-R83).
+  std::vector<double> sums(2 * parts + 2, 0.0), hi(2 * parts, -inf), lo(2 * parts, inf);
   for (const PlacementServing &s : served)
   {
     sums.at(2 * parts) += static_cast<double>(s.unread_contacts);  // WR-R50
@@ -157,16 +158,20 @@ std::vector<ContactCounts> PlacementContactCounts(std::span<const PlacementServi
          s.by == ServedBy::kStoredModel && f < parts && f < s.fields.size(); f++)
     {
       const double d = s.fields[f].contact;
-      const bool refused = d > kContactRunBar;  // NaN: not read, never refused
+      const bool refused = d > kRoundOffBar;  // WR-R83; NaN: not read, never refused
       sums.at(2 * f) += refused ? 1.0 : 0.0;
       sums.at(2 * f + 1) += (s.sliver && !refused) ? 1.0 : 0.0;
       lo.at(f) = refused ? std::min(lo[f], d) : lo[f];
       hi.at(f) = (!refused && std::isfinite(d)) ? std::max(hi[f], d) : hi[f];
+      const double g = s.fields[f].groups.spread_over_drive;
+      const std::size_t gi = parts + f;
+      lo.at(gi) = (g > kRoundOffBar) ? std::min(lo[gi], g) : lo[gi];
+      hi.at(gi) = (g <= kRoundOffBar) ? std::max(hi[gi], g) : hi[gi];
     }
   }
   Mpi::GlobalSum(static_cast<int>(sums.size()), sums.data(), comm);
-  Mpi::GlobalMax(static_cast<int>(parts), hi.data(), comm);
-  Mpi::GlobalMin(static_cast<int>(parts), lo.data(), comm);
+  Mpi::GlobalMax(static_cast<int>(hi.size()), hi.data(), comm);
+  Mpi::GlobalMin(static_cast<int>(lo.size()), lo.data(), comm);
   std::vector<ContactCounts> out(parts);
   for (std::size_t f = 0; f < parts; f++)
   {
@@ -176,6 +181,10 @@ std::vector<ContactCounts> PlacementContactCounts(std::span<const PlacementServi
         (hi[f] > -inf) ? hi[f] : std::numeric_limits<double>::quiet_NaN();
     out[f].smallest_refused =
         (lo[f] < inf) ? lo[f] : std::numeric_limits<double>::quiet_NaN();
+    out[f].spread_largest_passing =
+        (hi[parts + f] > -inf) ? hi[parts + f] : std::numeric_limits<double>::quiet_NaN();
+    out[f].spread_smallest_refused =
+        (lo[parts + f] < inf) ? lo[parts + f] : std::numeric_limits<double>::quiet_NaN();
   }
   return out;
 }
@@ -841,7 +850,8 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
       runs.Put(raw.raw_length);
       SubIntervalEndsOf(app, stations.at(app.stretch), stretches[app.stretch], raw);
       runs.Put(raw.ends);
-      runs.Put(app.contact), runs.Put(static_cast<std::int64_t>(app.sliver ? 1 : 0));
+      runs.Put(app.contact), runs.Put(app.spread);  // WR-R83: the spread's margin
+      runs.Put(static_cast<std::int64_t>(app.sliver ? 1 : 0));
       runs.Put(app.unread_runs), runs.Put(app.unread_places), runs.Put(app.blind_groups);
     }
   }
@@ -893,7 +903,7 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
     }
     r.Get(run.raw_length), r.Get(run.ends);
     std::int64_t sliver = 0;
-    r.Get(run.contact), r.Get(sliver);
+    r.Get(run.contact), r.Get(run.spread), r.Get(sliver);
     r.Get(run.unread_runs), r.Get(run.unread_places), r.Get(run.blind_groups);  // WR-R54
     run.sliver = sliver != 0;
   }

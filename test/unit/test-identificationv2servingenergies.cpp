@@ -59,12 +59,18 @@ mfem::Mesh DeviceBox(int n)
   return mesh;
 }
 
-// Two potentials of degree 4 about V_ref = 0.37 V: part 0 varies by at most 9e-3 V over the
-// box (its groups' spread below the 2 % bar at 1 V), part 1 by about 1.7 V a um (CONDUCTORS
-// on every entry, the three-group entry's small contact sets too).
+// Two potentials of degree 4 about V_ref = 0.37 V: part 0 is 0.37 V on the sheet planes of
+// the placements (z = 0 and z = 1.5 um: every group's SHEET contacts read one potential, as
+// on prescribed metal, so the round-off bar of ruling WR-R83 passes them) and varies off
+// them; part 1 varies by about 1.7 V a um in plane (CONDUCTORS on every entry, the
+// three-group entry's small contact sets too).
 double Potential(const mfem::Vector &x, double c)
 {
   const double u = x(0) / 30.0, v = x(1) / 30.0, w = x(2) / 30.0;
+  if (c < 1.0)
+  {
+    return 0.37 + c * 400.0 * w * (w - 0.05) * (u * u - 0.5 * v + 0.3);
+  }
   return 0.37 +
          c * (u * u * v - 0.5 * v * w * w + 0.25 * u * u * u * u + 0.3 * w - 0.2 * u);
 }
@@ -1173,8 +1179,8 @@ TEST_CASE("IdentificationV2 serving THE DRIVER: the blocks to the ranks, the fal
   CHECK(PackServedCovers(got.covers) == PackServedCovers(reference.covers));
 }
 
-TEST_CASE("IdentificationV2 serving CONDUCTORS AT ITS BAR: a spread 1e-11 either side of "
-          "the bar reads the same word at every rank count (WR-R6 (2))",
+TEST_CASE("IdentificationV2 serving CONDUCTORS AT ITS BAR: a spread 1e-6 either side of "
+          "the round-off bar reads the same word at every rank count (WR-R6 (2), WR-R83)",
           "[identificationv2][Serial][Parallel]")
 {
   HeldEntries all;
@@ -1207,7 +1213,7 @@ TEST_CASE("IdentificationV2 serving CONDUCTORS AT ITS BAR: a spread 1e-11 either
   { return *std::max_element(f.groups.spread.begin(), f.groups.spread.end()); };
   auto whole_serial = DeviceBox(6), serial = DeviceBox(6);
   mfem::ParMesh whole(MPI_COMM_SELF, whole_serial), mesh(MPI_COMM_WORLD, serial);
-  const double bar = kGroupSpreadBar * std::max(excitation[0], kGroupSpreadFloor);
+  const double bar = kRoundOffBar * excitation[0];  // over the drive (WR-R83)
   const int np = Mpi::Size(MPI_COMM_WORLD), rank = Mpi::Rank(MPI_COMM_WORLD);
   for (std::size_t p = 0; p < placements.size(); p++)
   {
@@ -1216,7 +1222,7 @@ TEST_CASE("IdentificationV2 serving CONDUCTORS AT ITS BAR: a spread 1e-11 either
     REQUIRE(unit[0].by == ServedBy::kStoredModel);
     const double D = largest(unit[0].fields[0]);
     REQUIRE(D > 0.0);
-    const std::array<double, 2> s = {bar / D * (1.0 - 1.0e-11), bar / D * (1.0 + 1.0e-11)};
+    const std::array<double, 2> s = {bar / D * (1.0 - 1.0e-6), bar / D * (1.0 + 1.0e-6)};
     const auto one = serve(whole, {placements[p]}, s);
     std::vector<ServedPlacement> block;
     if (static_cast<int>(p) % np == rank)

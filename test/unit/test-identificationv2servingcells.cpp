@@ -1822,22 +1822,24 @@ TEST_CASE("IdentificationV2 serving A SERVED RECORD WITHOUT A TARGET REGION: can
 TEST_CASE(
     "IdentificationV2 serving THE CONTACT COUNTS: the section runs refused beyond the "
     "bar, the slivers not refused, the largest passing and the smallest refused "
-    "(WR-R27, WR-R32)",
+    "(WR-R27, WR-R32), both checks' margins over the drive (WR-R83)",
     "[identificationv2][Serial]")
 {
   const double nan = std::numeric_limits<double>::quiet_NaN(),
                inf = std::numeric_limits<double>::infinity();
-  // Per run (part 0, part 1) its largest departure; a sliver flag.
-  const std::vector<std::tuple<double, double, bool>> planted = {
-      {0.005, nan, false},          // passing at 0; not read at 1
-      {kContactRunBar, 0.3, true},  // the bar itself passes (beyond it refuses); a sliver
-      {0.021, 0.019, true},         // refused at 0 (its sliver not counted there)
-      {inf, nan, false}};           // runs not formed: refused, no finite departure
+  const double B = kRoundOffBar, over = kRoundOffBar * (1.0 + 1.0e-6),
+               bound = 4.0e6 * std::numeric_limits<double>::epsilon();
+  // Per run (part 0, part 1) its largest departure; a sliver flag; its largest spread.
+  const std::vector<std::tuple<double, double, bool, double, double>> planted = {
+      {1.0e-3 * B, nan, false, 0.0, nan},  // passing at 0; not read at 1
+      {B, 0.3, true, B, over},             // the bar itself passes (beyond it refuses)
+      {over, bound, true, bound, 0.0},     // refused at 0 (its sliver not counted there)
+      {inf, nan, false, inf, nan}};        // runs not formed: refused, no finite value
   std::vector<ServedRun> runs;
-  for (const auto &[d0, d1, sliver] : planted)
+  for (const auto &[d0, d1, sliver, g0, g1] : planted)
   {
     ServedRun &r = runs.emplace_back();
-    r.contact = {d0, d1}, r.sliver = sliver;
+    r.contact = {d0, d1}, r.sliver = sliver, r.spread = {g0, g1};
   }
   runs.emplace_back();  // a run of no section part (no departure at all)
   ContactCounts c0, c1;
@@ -1846,13 +1848,16 @@ TEST_CASE(
   AddSectionContactCounts(runs, 1, c1);
   static_assert(std::is_same_v<decltype(c0.sections), double>);
   CHECK((c0.sections == 2.0 && c0.sections_sliver == 1.0 && c0.placements == 2.0));
-  CHECK((c0.largest_passing == kContactRunBar && c0.smallest_refused == 0.021));
+  CHECK((c0.largest_passing == B && c0.smallest_refused == over));
   CHECK((c1.sections == 1.0 && c1.sections_sliver == 1.0));
-  CHECK((c1.largest_passing == 0.019 && c1.smallest_refused == 0.3));
+  CHECK((c1.largest_passing == bound && c1.smallest_refused == 0.3));
+  CHECK((c0.spread_largest_passing == B && c0.spread_smallest_refused == inf));
+  CHECK((c1.spread_largest_passing == 0.0 && c1.spread_smallest_refused == over));
   ContactCounts none;
   AddSectionContactCounts(std::vector<ServedRun>(2), 0, none);
   CHECK((none.sections == 0.0 && std::isnan(none.largest_passing) &&
-         std::isnan(none.smallest_refused)));
+         std::isnan(none.smallest_refused) && std::isnan(none.spread_largest_passing) &&
+         std::isnan(none.spread_smallest_refused)));
   // THE PLACES NOT READ (WR-R54): each run's counts summed alike at every part, in double.
   runs[1].unread_runs = 1.0, runs[1].unread_places = 2.0, runs[1].blind_groups = 1.0;
   runs[3].unread_runs = 1.0, runs[3].unread_places = 1.0;

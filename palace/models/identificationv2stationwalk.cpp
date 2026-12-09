@@ -526,7 +526,7 @@ double SectionContactDeparture(std::span<const ContactRun> runs,
                                std::span<const WallSubSegment> subs,
                                std::span<const int> group,
                                const std::vector<std::vector<PieceValues>> &wall,
-                               double v_ref, std::size_t groups)
+                               double drive, std::size_t groups)
 {
   const auto phi = WallKnotPotentials(subs, group, wall);
   if (!ReadingKnotsFinite(runs, phi))
@@ -534,18 +534,7 @@ double SectionContactDeparture(std::span<const ContactRun> runs,
     return std::numeric_limits<double>::infinity();
   }
   const auto V = ReadableGroupPotentials(runs, phi, static_cast<int>(groups));
-  double scale = 0.0;
-  for (const auto &pieces : wall)
-  {
-    for (const auto &p : pieces)
-    {
-      for (const double v : p.values)
-      {
-        scale = std::max(scale, std::abs(v - v_ref));
-      }
-    }
-  }
-  return ContactRunDeparture(runs, std::span(&phi, 1), std::span(&V, 1), scale);
+  return ContactRunDeparture(runs, std::span(&phi, 1), std::span(&V, 1), drive);
 }
 
 std::vector<StretchApplication> ApplySectionsAtStations(
@@ -801,6 +790,7 @@ std::vector<StretchApplication> ApplySectionsAtStations(
     const auto *runs =
         (integrand.station || !b.entry.contains("smp")) ? nullptr : &runs_of(b);
     app.contact.assign(F, std::numeric_limits<double>::quiet_NaN());
+    app.spread.assign(F, std::numeric_limits<double>::quiet_NaN());
     app.sliver = runs != nullptr && runs->has_value() &&
                  std::any_of((*runs)->begin(), (*runs)->end(),
                              [](const ContactRun &r) { return !r.readable; });
@@ -855,14 +845,17 @@ std::vector<StretchApplication> ApplySectionsAtStations(
         g.potential[k] = sum / static_cast<double>(probes[ai][k].size());
         g.spread[k] = std::isfinite(g.potential[k]) ? hi - lo : g.potential[k];
       }
-      const double bar =
-          integrand.station
-              ? 0.0
-              : kGroupSpreadBar * std::max(std::abs(excitation[fi]), kGroupSpreadFloor);
+      // The group spread over the drive (ruling WR-R83; the electrostatic route's alone).
+      const double drive = integrand.station ? 0.0 : std::abs(excitation[fi]);
       for (std::size_t k = 0; k < G && !integrand.station; k++)
       {
         g.conductors = g.conductors || !std::isfinite(g.potential[k]) ||
-                       !std::isfinite(g.spread[k]) || g.spread[k] > bar;
+                       !std::isfinite(g.spread[k]) || g.spread[k] > kRoundOffBar * drive;
+        if (std::isfinite(g.spread[k]))  // the printed margin: the largest over the drive
+        {
+          const double r = (g.spread[k] > 0.0) ? g.spread[k] / drive : 0.0;
+          app.spread[fi] = std::isnan(app.spread[fi]) ? r : std::max(app.spread[fi], r);
+        }
       }
       // Each station's load, K-vector and energies (the owned slot 0: page S, a section's).
       for (std::size_t j = 0; j < st.size(); j++)
@@ -905,12 +898,12 @@ std::vector<StretchApplication> ApplySectionsAtStations(
         if (runs != nullptr && G > 0 && !rec.clipped && !g.conductors)
         {
           // THE CONTACT CHECK (WR-R27 (2)); runs not formed (CONTACT-RUN): refused.
-          const double d = runs->has_value() ? SectionContactDeparture(read_runs, subs[ai],
-                                                                       b.stored.group, wall,
-                                                                       g.potential[0], G)
-                                             : std::numeric_limits<double>::infinity();
+          const double d = runs->has_value()
+                               ? SectionContactDeparture(read_runs, subs[ai],
+                                                         b.stored.group, wall, drive, G)
+                               : std::numeric_limits<double>::infinity();
           app.contact[fi] = std::isnan(app.contact[fi]) ? d : std::max(app.contact[fi], d);
-          g.conductors = g.conductors || d > kContactRunBar;
+          g.conductors = g.conductors || d > kRoundOffBar;  // WR-R83
         }
         if (!use.conductors)
         {

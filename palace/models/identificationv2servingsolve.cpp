@@ -200,7 +200,7 @@ void AddSectionContactCounts(std::span<const ServedRun> runs, std::size_t f,
   {
     const double d = (f < run.contact.size()) ? run.contact[f]
                                               : std::numeric_limits<double>::quiet_NaN();
-    const bool refused = d > kContactRunBar;  // NaN: not read, never refused
+    const bool refused = d > kRoundOffBar;  // WR-R83; NaN: not read, never refused
     counts.sections += refused ? 1.0 : 0.0;
     counts.sections_sliver += (run.sliver && !refused) ? 1.0 : 0.0;
     counts.unread_section_runs += run.unread_runs;  // WR-R54
@@ -213,6 +213,17 @@ void AddSectionContactCounts(std::span<const ServedRun> runs, std::size_t f,
     if (!refused && std::isfinite(d) && !(counts.largest_passing >= d))
     {
       counts.largest_passing = d;
+    }
+    // The spread check's margin (WR-R83): its largest passing and smallest refused.
+    const double g =
+        (f < run.spread.size()) ? run.spread[f] : std::numeric_limits<double>::quiet_NaN();
+    if (g > kRoundOffBar && !(counts.spread_smallest_refused <= g))
+    {
+      counts.spread_smallest_refused = g;
+    }
+    if (g <= kRoundOffBar && !(counts.spread_largest_passing >= g))
+    {
+      counts.spread_largest_passing = g;
     }
   }
 }

@@ -139,21 +139,14 @@ void ServeChunk(mfem::ParMesh &mesh, const std::vector<ServedPlacement> &block,
         {
           continue;  // CONDUCTORS at this part: the fallback's
         }
-        // THE CONTACT CHECK (WR-R32): each readable piece's mean against its group's pooled
-        // mean V_k over the wall's largest |phi - V_0|; beyond the bar CONDUCTORS.
+        // THE CONTACT CHECK (WR-R32, WR-R83): each readable piece's mean against its
+        // group's pooled mean V_k over the drive; beyond the round-off bar CONDUCTORS.
         const auto at = std::span<const double>(values.at(f)).subspan(v0, nv);
         const std::vector<double> phi(at.begin(), at.end());
-        const double v_ref = pf.groups.potential.empty()
-                                 ? std::numeric_limits<double>::quiet_NaN()
-                                 : pf.groups.potential[0];
-        double scale = 0.0;  // NaN values (and no group) leave it: then 0, not read
-        for (const double x : phi)
-        {
-          scale = std::max(scale, std::abs(x - v_ref));
-        }
         pf.contact = ContactRunDeparture(pieces, std::span(&phi, 1),
-                                         std::span(&pf.groups.potential, 1), scale);
-        if (pf.contact > kContactRunBar)
+                                         std::span(&pf.groups.potential, 1),
+                                         std::abs(excitation[f]));
+        if (pf.contact > kRoundOffBar)
         {
           pf.groups.conductors = true;
           continue;

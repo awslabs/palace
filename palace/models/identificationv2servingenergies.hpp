@@ -82,8 +82,8 @@ struct PlacementField
   std::vector<TypeEnergy> energies;
   std::vector<std::vector<TypeEnergy>> slot_energies;
   double cell = 0.0;
-  // THE CONTACT CHECK (WR-R32): the readable pieces' largest departure (NaN: not read);
-  // beyond kContactRunBar the placement is CONDUCTORS at this part.
+  // THE CONTACT CHECK (WR-R32, WR-R83): the readable pieces' largest departure over the
+  // drive (NaN: not read); beyond kRoundOffBar the placement is CONDUCTORS at this part.
   double contact = std::numeric_limits<double>::quiet_NaN();
 };
 
@@ -274,9 +274,10 @@ struct ServedRun
   std::vector<std::array<double, 2>> raw_intervals;
   double raw_length = 0.0;
   std::vector<double> ends;
-  // THE CONTACT CHECK (WR-R27): per field part its largest departure (NaN: not read) and
-  // whether a contact run of its section is a sliver (StretchApplication's).
-  std::vector<double> contact;
+  // THE CONTACT CHECK (WR-R27, WR-R83): per field part its largest departure and its
+  // largest group spread, each over the drive (NaN: not read), and whether a contact run of
+  // its section is a sliver (StretchApplication's).
+  std::vector<double> contact, spread;
   bool sliver = false;
   // The places not read (WR-R54; StretchApplication's): its runs left out of the check,
   // its places, its groups left with no readable run. Counts in double.
@@ -284,8 +285,10 @@ struct ServedRun
 };
 // THE CONTACT CHECK'S COUNTS OF ONE PART (rulings WR-R27, WR-R32; palace.json's keys the
 // Maxwell route's): the section runs and the 3D placements refused by it (CONDUCTORS:
-// departure > kContactRunBar), those with a sliver (CONTACT-SLIVER) not refused, the
-// largest passing and the smallest refused departure (NaN: none). Counts in double.
+// departure over the drive > kRoundOffBar, ruling WR-R83), those with a sliver
+// (CONTACT-SLIVER) not refused, the largest passing and the smallest refused departure and
+// the same of the group spread over the drive (the run's printed margin of both checks;
+// NaN: none). Counts in double.
 struct ContactCounts
 {
   double sections = 0.0, sections_sliver = 0.0, placements = 0.0, placements_sliver = 0.0;
@@ -297,6 +300,8 @@ struct ContactCounts
   double unread_section_runs = 0.0, unread_section_places = 0.0, blind_section_groups = 0.0;
   double largest_passing = std::numeric_limits<double>::quiet_NaN(),
          smallest_refused = std::numeric_limits<double>::quiet_NaN();
+  double spread_largest_passing = std::numeric_limits<double>::quiet_NaN(),
+         spread_smallest_refused = std::numeric_limits<double>::quiet_NaN();
 };
 // A RUN'S RAW SUB-INTERVALS from its application `app` at its stations `at` (ruling WR-R9):
 // those holding a clipped station, their breakpoints as shares of the length of the

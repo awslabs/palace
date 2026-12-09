@@ -2861,12 +2861,18 @@ GroupPotentials ReadGroupPotentials(const StoredBuild &build,
                            : std::numeric_limits<double>::quiet_NaN();
     }
   }
-  const double bar =
-      kGroupSpreadBar * std::max(std::abs(excitation_potential), kGroupSpreadFloor);
+  const double drive = std::abs(excitation_potential);
+  const double bar = kRoundOffBar * drive;  // WR-R83: over the drive, no floor
   for (std::size_t k = 0; k < G; k++)
   {
     read.conductors = read.conductors || !std::isfinite(read.potential[k]) ||
                       !std::isfinite(read.spread[k]) || read.spread[k] > bar;
+    if (std::isfinite(read.spread[k]))
+    {
+      const double r = (read.spread[k] > 0.0) ? read.spread[k] / drive : 0.0;
+      read.spread_over_drive =
+          std::isnan(read.spread_over_drive) ? r : std::max(read.spread_over_drive, r);
+    }
   }
   return read;
 }

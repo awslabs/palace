@@ -265,11 +265,13 @@ struct StretchApplication
   std::vector<std::array<std::vector<TypeEnergy>, 2>> sums;
   std::array<std::size_t, 2> clipped = {0, 0};
   std::array<double, 2> clipped_weight = {0.0, 0.0};
-  // THE CONTACT CHECK (rulings WR-R27, WM-R12 (3)): per field the largest departure of a
-  // readable contact run over the stations (ContactRunDeparture; NaN: not read); beyond
-  // kContactRunBar the run is CONDUCTORS at that field. `sliver`: a contact run of the
-  // section is not readable (CONTACT-SLIVER, counted; the run still served).
-  std::vector<double> contact;
+  // THE CONTACT CHECK (rulings WR-R27, WM-R12 (3), WR-R83): per field the largest departure
+  // of a readable contact run over the stations, over the drive (ContactRunDeparture; NaN:
+  // not read); beyond kRoundOffBar the run is CONDUCTORS at that field. `spread`: per field
+  // the largest group spread over the drive (NaN: none finite), the printed margin of the
+  // spread check. `sliver`: a contact run of the section is not readable (CONTACT-SLIVER,
+  // counted; the run still served).
+  std::vector<double> contact, spread;
   bool sliver = false;
   // THE PLACES NOT READ (ruling WR-R54): the section's contact runs at the places the
   // lookup did not read (left out of the check), those places, and the groups that had a
@@ -279,14 +281,14 @@ struct StretchApplication
 // ONE STATION'S CONTACT CHECK (rulings WR-R27 (2), WR-R32; the Maxwell route's unit): the
 // potential at the wall's contact knots from `wall`'s pieces (the piece holding the knot's
 // parameter; NaN at a free knot), V = ReadableGroupPotentials over `groups`, and the
-// departure ContactRunDeparture of the readable `runs` against V over the wall's largest
-// |phi - v_ref| (v_ref: the route's gauge of group 0); +inf where a readable run's reading
-// knot is uncovered (no piece holds it).
+// departure ContactRunDeparture of the readable `runs` against V over the drive `drive`
+// (the excitation's largest |phi|: ruling WR-R83); +inf where a readable run's reading knot
+// is uncovered (no piece holds it).
 double SectionContactDeparture(std::span<const ContactRun> runs,
                                std::span<const WallSubSegment> subs,
                                std::span<const int> group,
                                const std::vector<std::vector<PieceValues>> &wall,
-                               double v_ref, std::size_t groups);
+                               double drive, std::size_t groups);
 
 // THE SECTION INTEGRAND (rulings WM-R4, WM-R6): an optional replacement of what a piece
 // sends and of how its owner reads one station's wall; an empty member: today's arithmetic.

@@ -739,8 +739,9 @@ TEST_CASE("IdentificationV2 mesh side: a rank's index rows are the whole index's
 TEST_CASE("IdentificationV2 mesh side: the group potentials by position",
           "[identificationv2][Serial]")
 {
-  // Rulings P7-R33, P7-R7 on arrays: V_k the mean of k's SHEET reads, the spread their
-  // range, CONDUCTORS above 2 % of the excitation's largest potential floored at 1e-3.
+  // Rulings P7-R33 on arrays, WR-R83: V_k the mean of k's SHEET reads, the spread their
+  // range, CONDUCTORS above kRoundOffBar (the square root of the unit round-off) of the
+  // drive (the excitation's largest |phi|), no floor.
   const auto b = TwoPlaneBuild();
   const double far = 1.0e6;  // a FAR-FACE or free vertex's value is never read
   auto read =
@@ -750,15 +751,25 @@ TEST_CASE("IdentificationV2 mesh side: the group potentials by position",
   // A planted group on two conductors (0 and 1 V): spread 1, CONDUCTORS.
   read = ReadGroupPotentials(b, std::vector<double>{0, 1, 1, far, 1, 1, 1, far}, 1);
   CHECK((read.spread[0] == 1.0 && read.potential[0] == 2.0 / 3.0 && read.conductors));
-  // The bar: 0.019 passes and 0.021 fails at 1 V; at 1e-5 V the floor 1e-3 sets it (2e-5).
-  CHECK(!ReadGroupPotentials(b, std::vector<double>{0, 0.019, 0, far, 1, 1, 1, far}, 1)
-             .conductors);
-  CHECK(ReadGroupPotentials(b, std::vector<double>{0, 0.021, 0, far, 1, 1, 1, far}, 1)
-            .conductors);
-  CHECK(!ReadGroupPotentials(b, std::vector<double>{0, 1.9e-5, 0, far, 0, 0, 0, far}, 1e-5)
-             .conductors);
-  CHECK(ReadGroupPotentials(b, std::vector<double>{0, 2.1e-5, 0, far, 0, 0, 0, far}, -1e-5)
-            .conductors);
+  // The bar (WR-R83): a spread just under kRoundOffBar of the drive passes, just over it
+  // fails, at 1 V and at 1e-5 V (no floor: the bar scales with the drive); the operations'
+  // bound (about 4e6 units of round-off) passes; the margin read is the spread over D.
+  CHECK(kRoundOffBar == std::sqrt(std::numeric_limits<double>::epsilon()));
+  for (const double D : {1.0, 1.0e-5})
+  {
+    CAPTURE(D);
+    const auto spread_of = [&](double s)
+    { return ReadGroupPotentials(b, std::vector<double>{0, s, 0, far, 0, 0, 0, far}, -D); };
+    const auto under = spread_of(kRoundOffBar * D * (1.0 - 1.0e-6));
+    CHECK((!under.conductors && under.spread_over_drive < kRoundOffBar));
+    const auto over = spread_of(kRoundOffBar * D * (1.0 + 1.0e-6));
+    CHECK((over.conductors && over.spread_over_drive > kRoundOffBar));
+    const auto bound = spread_of(4.0e6 * std::numeric_limits<double>::epsilon() * D);
+    const double eps = std::numeric_limits<double>::epsilon();
+    CHECK((!bound.conductors &&
+           std::abs(bound.spread_over_drive / (4.0e6 * eps) - 1.0) < 1e-6));
+  }
+  CHECK(read.spread_over_drive == 1.0);  // the planted group on two conductors: D itself
   // A read held by none (NaN), a group with no SHEET contact: CONDUCTORS.
   const double nan = std::numeric_limits<double>::quiet_NaN();
   read = ReadGroupPotentials(b, std::vector<double>{0, nan, 0, far, 1, 1, 1, far}, 1);
@@ -785,12 +796,12 @@ TEST_CASE("IdentificationV2 mesh side: the points read on the metal are the map'
   // Group 0's SHEET contact 1 lies off the device's metal (the lookup's map did not read
   // it: unread {1}); 0 and 2 read the conductor's 0.25 exactly. As the field near the edge
   // is resolved the off-metal read departs further (0.005, 0.03, 0.3): unmasked the spread
-  // turns the group CONDUCTORS above 2 % (at 0.03 and 0.3); masked by the map's rows
-  // (ContactReadMask) it reads 0.25 with spread 0 at every resolution, never CONDUCTORS.
-  // Two device conductors under group 0 on read points (0 at 0, 1 at 2) stay refused. A
-  // group whose every contact is unread reads none: NaN, CONDUCTORS (the lookup refuses
-  // such a candidate GROUP-UNMAPPED first). RunsReadAt takes unread knots out of a run's
-  // reading; a run left with none is not read by ContactRunDeparture.
+  // turns the group CONDUCTORS beyond the round-off bar (WR-R83: at each); masked by the
+  // map's rows (ContactReadMask) it reads 0.25 with spread 0 at every resolution, never
+  // CONDUCTORS. Two device conductors under group 0 on read points (0 at 0, 1 at 2) stay
+  // refused. A group whose every contact is unread reads none: NaN, CONDUCTORS (the lookup
+  // refuses such a candidate GROUP-UNMAPPED first). RunsReadAt takes unread knots out of a
+  // run's reading; a run left with none is not read by ContactRunDeparture.
   const auto b = TwoPlaneBuild();
   const double far = 1.0e6;
   const std::vector<int> unread = {1};
@@ -800,7 +811,7 @@ TEST_CASE("IdentificationV2 mesh side: the points read on the metal are the map'
   {
     CAPTURE(d);
     const std::vector<double> v = {0.25, 0.25 - d, 0.25, far, 1, 1, 1, far};
-    CHECK(ReadGroupPotentials(b, v, 1).conductors == (d > 0.02));
+    CHECK(ReadGroupPotentials(b, v, 1).conductors == (d > kRoundOffBar));
     const auto read = ReadGroupPotentials(b, v, 1, mask);
     CHECK(read.potential == std::vector<double>{0.25, 1.0});
     CHECK(read.spread == std::vector<double>{0.0, 0.0});
