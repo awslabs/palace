@@ -1173,6 +1173,17 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     give per station extra segments in the stored section's coordinates that the same walk
     walks and never loads, their pieces told before the station's read; without them the
     walk is bit-equal (the electrostatic route gives none). Switch-off outputs unchanged.
+  - IDENTIFICATION v2, THE IMAGE DECIDES IN THE LOCATORS AND THE EXTENDED REFERENCES (lane
+    idv2-wire, ruling WR-R81; E-21's rule and bar): on a cell that is not a linear simplex,
+    the new route's locators (the walk, the stations' and the walls' vertex location) find
+    a point whose inverse map did not converge when the returned reference point lies inside
+    the cell by its geometry's check AND its image within 1e-10 x the cell's scale + 64 ulps
+    of the point (before: the flag alone dropped it); ExtendedReference on such a cell keeps
+    its reference point when its image is within that bar, else the serving stops by name
+    on every rank at its section pass. The points so accepted are counted: one stage line
+    and `palace.json` `SurfaceResponse.V2Serving.PointsUnconvergedAcceptedByImage`. The old
+    route's locator is unchanged by construction (the option is the new route's alone); on
+    linear tetrahedra nothing moves. Switch-off outputs unchanged.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the

@@ -490,6 +490,8 @@ ServeElectrostaticRun(const IoData &iodata, const ResponseCorrection &request,
       "the stored models, the sections, the cells' ledgers, the totals) {:.2f} s; the "
       "root's high water {:.3f} GB\n",
       served.count(), double(memory_reporting::GetPeakMemory()) / 1e9);
+  out.metadata["PointsUnconvergedAcceptedByImage"] =
+      NotePointsAcceptedByImage(comm);  // WR-R81: the walk's and the locators', all ranks
   if (!Mpi::Root(comm))
   {
     return out;

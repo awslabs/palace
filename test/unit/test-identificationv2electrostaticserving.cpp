@@ -21,8 +21,10 @@
 #include "models/identificationv2electrostaticserving.hpp"
 #include "models/identificationv2ownercellscut.hpp"
 #include "models/identificationv2ownercellsmesh.hpp"
+#include "models/identificationv2walk.hpp"
 #include "models/materialoperator.hpp"
 #include "models/surfacepostoperator.hpp"
+#include "models/surfaceresponselocator.hpp"
 #include "utils/communication.hpp"
 #include "utils/configfile.hpp"
 #include "utils/constants.hpp"
@@ -751,6 +753,130 @@ TEST_CASE("IdentificationV2 serving THE RECORDS' CANONICAL OWNERS: each record's
   CHECK(CanonicalOwnersOf(row, {}).empty());
   const std::vector<std::int32_t> twice = {5, 2, 5};
   CHECK_THROWS_AS(CanonicalOwnersOf(twice, records), std::logic_error);
+}
+
+namespace
+{
+
+// One hexahedron (a cell that is not a linear simplex) of side h, its nodes of Order 2,
+// turned about an axis that keeps no face aligned and moved to p0 (WR-R81's cases).
+mfem::Mesh CurvedHex(double h, const std::array<double, 3> &p0)
+{
+  auto mesh = mfem::Mesh::MakeCartesian3D(1, 1, 1, mfem::Element::HEXAHEDRON, h, h, h);
+  mesh.SetCurvature(2);
+  const double a = 0.7, c = std::cos(a), s = std::sin(a),
+               k[3] = {1.0 / std::sqrt(14.0), 2.0 / std::sqrt(14.0), 3.0 / std::sqrt(14.0)};
+  mfem::VectorFunctionCoefficient turn(
+      3,
+      [&](const mfem::Vector &y, mfem::Vector &x)
+      {
+        const double kx = k[0] * y(0) + k[1] * y(1) + k[2] * y(2);
+        const double cr[3] = {k[1] * y(2) - k[2] * y(1), k[2] * y(0) - k[0] * y(2),
+                              k[0] * y(1) - k[1] * y(0)};
+        for (int d = 0; d < 3; d++)  // Rodrigues' rotation about k by a
+        {
+          x(d) = p0[d] + c * y(d) + s * cr[d] + (1.0 - c) * kx * k[d];
+        }
+      });
+  mesh.Transform(turn);
+  return mesh;
+}
+
+}  // namespace
+
+TEST_CASE(
+    "IdentificationV2 serving THE IMAGE DECIDES IN THE LOCATOR: on curved cells the "
+    "new route's locator answers as the old one where the map converges or fails; both "
+    "conditions needed (ruling WR-R81)",
+    "[identificationv2][Serial]")
+{
+  // MFEM's volume map returns Unknown only where Newton fails (its physical tolerance is
+  // 1e-12 of the point: rounding meets it): a point it does not reach is refused by the bar
+  // too, so on a cell the option changes no answer of a converged or a failed map; the
+  // unconverged map accepted by its image is E-21's boundary-element case (named).
+  auto serial = CurvedHex(1.0, {0.0, 0.0, 0.0});
+  mfem::ParMesh mesh(MPI_COMM_SELF, serial);
+  auto &T = *mesh.GetElementTransformation(0);
+  mfem::IntegrationPoint centre, face, ip;
+  centre.Set3(0.3, 0.6, 0.45);          // inside: the flag Inside
+  face.Set3(1.0 + 1.0e-11, 0.6, 0.45);  // just beyond a face: the flag Outside
+  mfem::Vector x(3), at_face(3);
+  T.Transform(centre, x);
+  T.Transform(face, at_face);
+  std::int64_t accepted = 0;
+  ElementPointLocator old_route(mesh, 3), new_route(mesh, 3, &accepted);
+  std::vector<int> candidates;
+  for (const auto &v : {x, at_face})
+  {
+    const std::array<double, 3> point = {v(0), v(1), v(2)};
+    int a = -1, b = -1;
+    CHECK(old_route.Find(point, 1.0e-6, a, ip, candidates) ==
+          new_route.Find(point, 1.0e-6, b, ip, candidates));
+    CHECK(a == b);
+  }
+  // The bent unit cell x -> x + 0.3 x^2: x = -10 has no preimage (1 - 12 < 0): the map
+  // fails (Unknown) and its image is off: found by neither, nothing accepted.
+  auto bent_serial = mfem::Mesh::MakeCartesian3D(1, 1, 1, mfem::Element::HEXAHEDRON);
+  bent_serial.SetCurvature(2);
+  mfem::VectorFunctionCoefficient bend(3, [](const mfem::Vector &y, mfem::Vector &z)
+                                       { z = y, z(0) = y(0) + 0.3 * y(0) * y(0); });
+  bent_serial.Transform(bend);
+  mfem::ParMesh bent(MPI_COMM_SELF, bent_serial);
+  ElementPointLocator bent_old(bent, 3), bent_new(bent, 3, &accepted);
+  int a = -1, b = -1;
+  CHECK(!bent_old.Find({-10.0, 0.5, 0.5}, 20.0, a, ip, candidates));
+  CHECK(!bent_new.Find({-10.0, 0.5, 0.5}, 20.0, b, ip, candidates));
+  CHECK(!candidates.empty());  // its box was searched (the tolerance holds the point)
+  CHECK(accepted == 0);
+  // AcceptedByImage needs both: the reference inside by the geometry's check AND its image
+  // within the bar (an unconverged reference point may be anything).
+  const auto hex = mfem::Geometry::CUBE;
+  CHECK(ElementPointLocator::AcceptedByImage(hex, T, centre, x, 3));
+  mfem::Vector off(x);
+  off(0) += 1.0e-8;  // the reference inside, its image 1e2 x the bar (1e-10) off
+  CHECK(!ElementPointLocator::AcceptedByImage(hex, T, centre, off, 3));
+  mfem::IntegrationPoint beyond;
+  beyond.Set3(1.5, 0.5, 0.5);
+  mfem::Vector y(3);
+  T.Transform(beyond, y);
+  CHECK(ElementPointLocator::ImageWithinBar(T, beyond, y, 3));
+  CHECK(!ElementPointLocator::AcceptedByImage(hex, T, beyond, y, 3));  // outside the cell
+}
+
+TEST_CASE(
+    "IdentificationV2 serving THE IMAGE DECIDES IN THE EXTENDED REFERENCE: accepted and "
+    "not counted where its map converges on a curved cell, refused beyond the bar, the "
+    "refusal a stop "
+    "(ruling WR-R81)",
+    "[identificationv2][Serial]")
+{
+  NotePointsAcceptedByImage(MPI_COMM_SELF);  // other cases' counts
+  (void)TakeExtendedReferenceRefusal();
+  auto cell_serial = CurvedHex(1.0, {0.0, 0.0, 0.0});
+  mfem::ParMesh tiny(MPI_COMM_SELF, cell_serial);
+  mfem::IntegrationPoint centre;
+  centre.Set3(0.3, 0.6, 0.45);  // no node of the cell (a node is its own exact guess)
+  mfem::Vector x(3);
+  tiny.GetElementTransformation(0)->Transform(centre, x);
+  const auto ip = ExtendedReference(tiny, 0, {x(0), x(1), x(2)});
+  CHECK((std::abs(ip.x - 0.3) < 1.0e-12 && std::abs(ip.y - 0.6) < 1.0e-12));
+  CHECK(PointsAcceptedByImageOnRank() == 0);  // its map converged: accepted, not counted
+  CHECK(TakeExtendedReferenceRefusal().empty());
+  CHECK(NotePointsAcceptedByImage(MPI_COMM_SELF) == 0.0);
+  CHECK(PointsAcceptedByImageOnRank() == 0);  // reset
+  // A curved unit cell, x -> x + 0.3 x^2: the point x = -10 has no preimage (1 - 12 < 0):
+  // its image stays beyond the bar: refused, its text kept, the serving's stop on it.
+  auto curved_serial = mfem::Mesh::MakeCartesian3D(1, 1, 1, mfem::Element::HEXAHEDRON);
+  curved_serial.SetCurvature(2);
+  mfem::VectorFunctionCoefficient bend(3, [](const mfem::Vector &y, mfem::Vector &z)
+                                       { z = y, z(0) = y(0) + 0.3 * y(0) * y(0); });
+  curved_serial.Transform(bend);
+  mfem::ParMesh curved(MPI_COMM_SELF, curved_serial);
+  (void)ExtendedReference(curved, 0, {-10.0, 0.5, 0.5});
+  const std::string refusal = TakeExtendedReferenceRefusal();
+  CHECK(refusal.find("is not its preimage") != std::string::npos);
+  CHECK(TakeExtendedReferenceRefusal().empty());  // taken once
+  CHECK_THROWS_AS(StopOnAnyRank(MPI_COMM_SELF, refusal), std::runtime_error);
 }
 
 }  // namespace palace

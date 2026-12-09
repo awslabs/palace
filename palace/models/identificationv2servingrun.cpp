@@ -838,7 +838,9 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
   {
     error = std::string(e.what()) + "\n";
   }
-  StopOnAnyRank(comm, error);
+  // WR-R81: an extended reference refused on any rank (the 3D walks' and this pass's) stops
+  // here by name, on every rank, before a value of it is printed.
+  StopOnAnyRank(comm, error + TakeExtendedReferenceRefusal());
   sections = HeldEntries{};  // Q4: the held sections and the runs' applications dropped
   apps = decltype(apps)();
   const double given_sections = GiveBackFreedMemory(comm);
