@@ -343,7 +343,7 @@ TEST_CASE("Geometric multigrid V-cycles chosen on the first two solves",
           "[gmg][Serial][Parallel]")
 {
   // With "Auto", the first solve uses symmetric V-cycles, and the second one-sided ones
-  // with at most as many iterations, or else is repeated with symmetric ones. The next
+  // with at most as many iterations, or else is finished with symmetric ones. The next
   // solves use the V-cycles whose residual converged faster over the second half of their
   // solve. On the shifted Maxwell problem, these are the symmetric V-cycles with smoothing
   // order 2, and the one-sided ones with order 1, which also need fewer iterations there.
@@ -400,28 +400,54 @@ TEST_CASE("Geometric multigrid V-cycles chosen on the first two solves",
       CHECK((its_one_sided[k] < its_symmetric[k]) == one_sided);
     }
 
-    // The first solve is symmetric, the second one-sided or repeated, and the third uses
-    // the chosen V-cycles.
-    const auto &gmg =
-        dynamic_cast<GeometricMultigridSolver<ComplexOperator> &>(ksp.GetPreconditioner());
-    const bool repeat = (its_one_sided[1] > its_symmetric[0]);
+    // The first solve is symmetric, and the second one-sided, or else stopped at the
+    // iterations of the first and finished with symmetric V-cycles: from the one-sided
+    // iterate, or with an initial guess, again. The third uses the chosen V-cycles.
+    const bool finish = (its_one_sided[1] > its_symmetric[0]);
+    CHECK(finish == !one_sided);
     auto CheckSolves = [&](InspectableKspSolver<ComplexOperator> &ksp_c,
-                           const GeometricMultigridSolver<ComplexOperator> &gmg_c)
+                           const GeometricMultigridSolver<ComplexOperator> &gmg_c,
+                           bool initial_guess)
     {
-      ComplexVector u;
+      ComplexVector u, r(n);
+      r.UseDevice(true);
       CHECK(Solve(ksp_c, x[0], u) == its_symmetric[0]);
       CHECK(RelativeDifference(comm, u, u_symmetric[0]) <= 1.0e-12);
       CHECK_FALSE(gmg_c.IsOneSided());
-      CHECK(Solve(ksp_c, x[1], u) ==
-            (repeat ? its_symmetric[0] + its_symmetric[1] : its_one_sided[1]));
-      CHECK(RelativeDifference(comm, u, repeat ? u_symmetric[1] : u_one_sided[1]) <=
-            1.0e-12);
+      const int its = Solve(ksp_c, x[1], u);
+      if (!finish)
+      {
+        CHECK(its == its_one_sided[1]);
+        CHECK(RelativeDifference(comm, u, u_one_sided[1]) <= 1.0e-12);
+      }
+      else if (initial_guess)
+      {
+        CHECK(its == its_symmetric[0] + its_symmetric[1]);
+        CHECK(RelativeDifference(comm, u, u_symmetric[1]) <= 1.0e-12);
+      }
+      else
+      {
+        CHECK(its < its_symmetric[0] + its_symmetric[1]);
+        problem.A->Mult(u, r);
+        r -= x[1];
+        CHECK(linalg::Norml2(comm, r) <= 1.0e-8 * linalg::Norml2(comm, x[1]));
+        CHECK(RelativeDifference(comm, u, u_symmetric[1]) <= 1.0e-6);
+      }
       CHECK(gmg_c.IsOneSided() == one_sided);
       CHECK(Solve(ksp_c, x[2], u) == (one_sided ? its_one_sided[2] : its_symmetric[2]));
       CHECK(RelativeDifference(comm, u, one_sided ? u_one_sided[2] : u_symmetric[2]) <=
             1.0e-12);
     };
-    CheckSolves(ksp, gmg);
+    const auto &gmg =
+        dynamic_cast<GeometricMultigridSolver<ComplexOperator> &>(ksp.GetPreconditioner());
+    CheckSolves(ksp, gmg, false);
+    InspectableKspSolver<ComplexOperator> ksp_guess(problem.iodata, nd_spaces, &h1_spaces);
+    ksp_guess.SetOperators(*problem.A, *problem.P);
+    ksp_guess.SetInitialGuess(true);
+    CheckSolves(ksp_guess,
+                dynamic_cast<GeometricMultigridSolver<ComplexOperator> &>(
+                    ksp_guess.GetPreconditioner()),
+                true);
 
     // A first solve stopped by the correction limit, which its caller repeats, is not the
     // first of the choice.
@@ -440,7 +466,7 @@ TEST_CASE("Geometric multigrid V-cycles chosen on the first two solves",
     CHECK_FALSE(gmg_limit.IsOneSided());
     ksp_limit.SetMaxRelativeCorrection(0.0);
     ksp_limit.SetInitialGuess(false);
-    CheckSolves(ksp_limit, gmg_limit);
+    CheckSolves(ksp_limit, gmg_limit, false);
     CHECK_FALSE(ksp_limit.GetCorrectionExceeded());
   }
 }

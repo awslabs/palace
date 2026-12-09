@@ -20,6 +20,7 @@
 #include "linalg/strumpackcomplex.hpp"
 #include "linalg/superlu.hpp"
 #include "linalg/superlucomplex.hpp"
+#include "linalg/vector.hpp"
 #include "utils/communication.hpp"
 #include "utils/configfile.hpp"
 #include "utils/iodata.hpp"
@@ -641,7 +642,7 @@ bool BaseKspSolver<OperType>::MultAutoCycle(const VecType &x, VecType &y, double
 {
   // The first solve uses symmetric V-cycles, and the second one-sided ones, without
   // printing and with at most as many iterations as the first: one which does not converge
-  // within them is repeated with symmetric V-cycles. The V-cycles whose residual converged
+  // within them is finished with symmetric V-cycles. The V-cycles whose residual converged
   // faster over the second half of their solve are kept. Iteration counts can differ more
   // between right-hand sides than between the V-cycles, but this rate is set by the
   // slowest components of the error, which every right-hand side has.
@@ -693,12 +694,41 @@ bool BaseKspSolver<OperType>::MultAutoCycle(const VecType &x, VecType &y, double
     return converged;  // The next solve is the second
   }
   const double factor = LateReductionFactor(gmres.GetResidualHistory());
-  const bool one_sided = (factor < auto_cycle_factor), repeat = !converged;
-  if (repeat)
+  const bool one_sided = (factor < auto_cycle_factor), finish = !converged;
+  if (finish)
   {
+    // Finish with symmetric V-cycles from the one-sided iterate, to the stopping test of a
+    // symmetric solve, ‖B b - B A y‖ ≤ tol ‖B b‖ (‖b - A y‖ ≤ tol ‖b‖ with right
+    // preconditioning), or else, with an initial guess or a correction limit, which refer
+    // to the initial guess, repeat the solve.
     SetOneSided(false);
-    y = y0;
-    Solve(y);
+    if (!ksp->GetInitialGuess() && gmres.GetMaxRelativeCorrection() <= 0.0)
+    {
+      double b_norm;
+      if (gmres.GetPreconditionerSide() == PreconditionerSide::LEFT)
+      {
+        pc->Mult(x, y0);
+        b_norm = linalg::Norml2(ksp->GetComm(), y0);
+      }
+      else
+      {
+        b_norm = linalg::Norml2(ksp->GetComm(), x);
+      }
+      const double rel_tol = ksp->GetRelTol(), abs_tol = ksp->GetAbsTol();
+      ksp->SetRelTol(0.0);
+      ksp->SetAbsTol(std::max(rel_tol * b_norm, abs_tol));
+      ksp->SetInitialGuess(true);
+      Solve(y);
+      ksp->SetInitialGuess(false);
+      ksp->SetRelTol(rel_tol);
+      ksp->SetAbsTol(abs_tol);
+      initial_res = b_norm;
+    }
+    else
+    {
+      y = y0;
+      Solve(y);
+    }
   }
   SetOneSided(one_sided);
   if (auto_cycle_print > 0)
@@ -708,8 +738,8 @@ bool BaseKspSolver<OperType>::MultAutoCycle(const VecType &x, VecType &y, double
                "half of a solve: {:.3g} symmetric in the first solve, {:.3g} one-sided in "
                "the second, {} {:d} iterations{})\n",
                one_sided ? "one-sided" : "symmetric", auto_cycle_factor, factor,
-               repeat ? "stopped at" : "converged in", its,
-               repeat ? " and repeated with symmetric V-cycles" : "");
+               finish ? "stopped at" : "converged in", its,
+               finish ? " and finished with symmetric V-cycles" : "");
   }
   gmres.SetRecordResidualHistory(false);
   auto_cycle_gmg.clear();

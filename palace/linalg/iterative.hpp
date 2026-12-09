@@ -235,6 +235,7 @@ public:
 
   // Set the side for preconditioning.
   virtual void SetPreconditionerSide(PreconditionerSide side) { pc_side = side; }
+  PreconditionerSide GetPreconditionerSide() const { return pc_side; }
 
   // Stop the solve, unconverged, as soon as the norm of the correction to a nonzero initial
   // guess x₀ exceeds tol times the norm of the iterate: ‖x_j - x₀‖ > tol (‖x₀‖ + ‖x_j -
@@ -243,6 +244,7 @@ public:
   // FGMRES, or after a restart. With a limit, x₀ is not scaled (also by FGMRES), so that
   // the correction is to x₀ itself, as when certifying x₀.
   void SetMaxRelativeCorrection(double tol) { max_rel_correction = tol; }
+  double GetMaxRelativeCorrection() const { return max_rel_correction; }
 
   // Whether the previous solve was stopped by the correction limit.
   bool GetCorrectionExceeded() const { return correction_exceeded; }
