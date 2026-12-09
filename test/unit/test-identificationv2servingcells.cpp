@@ -919,6 +919,17 @@ TEST_CASE(
       CHECK(near(b.corrected, 50.0 - 3.5 - 1.375 + 2.0 + 1.5 * s2 + 0.25 * sr));
       CHECK((b.split_units == 2 && b.crossing_served == 1.75));
       CHECK(near(b.split_energy, 1.5 * s2 + 0.25 * sr));
+      // WR-R42: each served record's energy given to the box (k0 whole, k7 by its shares,
+      // the others none): the row by hand is raw - SUM theta_b(k) + SUM box_served_k.
+      double given = 0.0, k0 = -1.0, k7 = -1.0;
+      for (const auto &[label, energy] : b.box_served)
+      {
+        given += energy;
+        k0 = (label == 0) ? energy : k0;
+        k7 = (label == 7) ? energy : k7;
+      }
+      CHECK((near(k0, 2.0) && near(k7, 1.5 * s2 + 0.25 * sr)));
+      CHECK(near(b.corrected, 50.0 - 3.5 - 1.375 + given));
       CHECK(
           (b.corrected >= 50.0 - 3.5 - 1.375 + 2.0 && b.corrected <= 50.0 - 2.875 + 1.75));
     }

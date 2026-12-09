@@ -556,7 +556,8 @@ void WriteServedOwnersTable(const std::string &path, const ServedSolve &solve,
   TableWithCSVFile file(path);
   auto &table = file.table;
   table.insert(Column::Integer("source", "source"));
-  table.insert(Column::Integer("owner", "owner"));
+  table.insert(Column::Integer("owner_h", "owner h (hand-over index)"));  // WR-R47 (2)
+  table.insert(Column::Integer("owner_c", "owner c (canonical index)"));
   table.insert(Column::Integer("row", "OwnerList row"));
   table.insert(Column::Integer("run", "run"));
   table.insert(Column::Text("by", "served by"));
@@ -574,14 +575,20 @@ void WriteServedOwnersTable(const std::string &path, const ServedSolve &solve,
   table.insert("cell_stored", "stored cell energy (J)");
   table.insert(Column::Integer("pieces_without_d", "pieces without D"));
   table.insert(Column::Text("cell_word", "cell form"));
-  if (solve.box_thin.size() != solve.boxed_entries.size())
+  if (solve.box_thin.size() != solve.boxed_entries.size() ||
+      solve.box_served.size() != solve.boxed_entries.size() ||
+      solve.owner_c.size() != solve.records.size())
   {
-    throw std::logic_error("identification v2 serving: a box's column without its entry");
+    throw std::logic_error(
+        "identification v2 serving: a box's column without its entry, or a record without "
+        "its canonical owner");
   }
   for (std::size_t j = 0; j < solve.boxed_entries.size(); j++)  // WR-R31 (addition)
   {
     table.insert(fmt::format("box_{}", solve.boxed_entries[j]),
                  fmt::format("thin in box {} (J)", solve.boxed_entries[j]));
+    table.insert(fmt::format("box_served_{}", solve.boxed_entries[j]),  // WR-R42
+                 fmt::format("served in box {} (J)", solve.boxed_entries[j]));
   }
   for (std::size_t k = 0; k < solve.records.size(); k++)
   {
@@ -594,7 +601,8 @@ void WriteServedOwnersTable(const std::string &path, const ServedSolve &solve,
           "identification v2 serving: a record of part {} of {} sources", f, raw.size()));
     }
     table["source"] << static_cast<double>(raw[f].source);
-    table["owner"] << static_cast<double>(r.owner);
+    table["owner_h"] << static_cast<double>(r.owner);
+    table["owner_c"] << static_cast<double>(solve.owner_c[k]);
     table["row"] << static_cast<double>(r.row);
     table["run"] << static_cast<double>(served.run);
     table["by"] << std::string(kCauseNames.at(static_cast<std::size_t>(r.by)));
@@ -612,6 +620,8 @@ void WriteServedOwnersTable(const std::string &path, const ServedSolve &solve,
     for (std::size_t j = 0; j < solve.boxed_entries.size(); j++)
     {
       table[fmt::format("box_{}", solve.boxed_entries[j])] << solve.box_thin[j].at(k);
+      table[fmt::format("box_served_{}", solve.boxed_entries[j])]
+          << solve.box_served[j].at(k);
     }
   }
   file.WriteFullTableTrunc();

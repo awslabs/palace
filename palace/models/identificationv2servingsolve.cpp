@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <map>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -281,6 +282,7 @@ ServedSolve ServeSolvedRun(mfem::ParMesh &mesh, const ServingRoute &route,
         {
           out.boxed_entries.push_back(cells.entries[b].index);
           out.box_thin.emplace_back(served.records.size(), 0.0);
+          out.box_served.emplace_back(served.records.size(), 0.0);
         }
         const auto slot = static_cast<std::int32_t>(cells.entries.size() + b);
         for (const std::int32_t label : ledgers[f].Labels(slot))
@@ -295,6 +297,10 @@ ServedSolve ServeSolvedRun(mfem::ParMesh &mesh, const ServingRoute &route,
           {
             out.box_thin[j][k] = ledgers[f].Energy(slot, label, 0);
           }
+        }
+        for (const auto &[label, energy] : out.parts.back().rows.rows.at(b).box_served)
+        {
+          out.box_served[j].at(static_cast<std::size_t>(label)) = energy;  // WR-R42
         }
         j++;
       }
@@ -412,7 +418,36 @@ ServedSolve ServeSolvedRun(mfem::ParMesh &mesh, const ServingRoute &route,
     local_error = std::string("the consistent total and MA's numbers: ") + e.what();
   }
   StopOnAnyRank(comm, local_error);
+  try
+  {
+    out.owner_c = CanonicalOwnersOf(cells.geometry.row, served.records);  // WR-R47 (2)
+  }
+  catch (const std::exception &e)
+  {
+    local_error = std::string("the records' canonical owners: ") + e.what();
+  }
+  StopOnAnyRank(comm, local_error);
   out.records = std::move(served.records);
+  return out;
+}
+
+std::vector<std::int64_t> CanonicalOwnersOf(std::span<const std::int32_t> row,
+                                            std::span<const ServedRecord> records)
+{
+  std::map<std::int64_t, std::int64_t> c_of_row;
+  for (std::size_t c = 0; c < row.size(); c++)
+  {
+    if (!c_of_row.emplace(row[c], static_cast<std::int64_t>(c)).second)
+    {
+      throw std::logic_error(fmt::format("the OwnerList row {} of two owners", row[c]));
+    }
+  }
+  std::vector<std::int64_t> out;
+  for (const ServedRecord &sr : records)
+  {
+    const auto it = (sr.record.row >= 0) ? c_of_row.find(sr.record.row) : c_of_row.end();
+    out.push_back((it != c_of_row.end()) ? it->second : -1);
+  }
   return out;
 }
 

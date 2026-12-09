@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 #include "models/identificationv2servingcells.hpp"
 
@@ -141,6 +142,9 @@ struct V2Row
   double box_near = 0.0, box_raw = 0.0;      // its coverage's energies (WR-R37)
   double box_whole = 0.0;                    // its line's SUM_k served_k - theta_W(k)
   double crossing_served = 0.0;  // the served energy of its crossing units (WR-R38)
+  // A boxed row's served records (labels) and each one's served energy given to the box
+  // (the sum of its shares, J): U_b = raw_b + SUM_k (box_served_k - theta_b(k)) by hand.
+  std::vector<std::pair<std::int32_t, double>> box_served;
   bool boxed = false;
 };
 struct V2Rows

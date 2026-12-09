@@ -135,7 +135,19 @@ struct ServedSolve
   // (J).
   std::vector<int> boxed_entries;
   std::vector<std::vector<double>> box_thin;
+  // WR-R47 (2), WR-R42: per record its canonical owner c (the OwnerCells axis: geometry
+  // row[c] = its OwnerList row; -1: no row, a section home's run, keyed by its run) and,
+  // per boxed entry, each record's served energy given to the box (J; 0: none).
+  std::vector<std::int64_t> owner_c;
+  std::vector<std::vector<double>> box_served;
 };
+
+// THE RECORDS' CANONICAL OWNERS (WR-R47 (2)): per record the c with row[c] its OwnerList
+// row (row: the owner cells' geometry, one OwnerList row a canonical owner); -1 where it
+// has no row (a section home's run, keyed by its run) or a row the geometry does not hold.
+// A row held by two c: std::logic_error.
+std::vector<std::int64_t> CanonicalOwnersOf(std::span<const std::int32_t> row,
+                                            std::span<const ServedRecord> records);
 
 // THE RUN'S SERVING AFTER THE SOLVE (W6a; contract 1 S8-S11): the plan on the root
 // (PlanServing); ServeEnergies over every part at once; P4's cut again (CutSurfaceCells

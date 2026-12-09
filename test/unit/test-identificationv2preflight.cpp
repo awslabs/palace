@@ -1165,6 +1165,23 @@ TEST_CASE_METHOD(
     REQUIRE(one.parts.size() == (root ? 2u : 0u));
     REQUIRE(four.parts.size() == one.parts.size());
     REQUIRE(four.records.size() == one.records.size());
+    // WR-R47 (2): each record's canonical owner beside the hand-over's: one a record, -1
+    // exactly where the record has no OwnerList row (a section home's run), and the owner
+    // cells' own geometry maps it back to the record's row.
+    REQUIRE(one.owner_c.size() == one.records.size());
+    const double nm =
+        1000.0 * (seam.iodata.units.Dimensionalize<Units::ValueType::LENGTH>(1.0) * 1e6);
+    const auto geometry =
+        owners::BroadcastOwnerGeometry(MPI_COMM_WORLD, seam.route->cells_input.get(), nm);
+    std::size_t keyed = 0;
+    for (std::size_t k = 0; k < one.records.size(); k++)
+    {
+      const std::int64_t c = one.owner_c[k], row = one.records[k].record.row;
+      CHECK((row < 0) == (c < 0));
+      CHECK((c < 0 || geometry.row.at(static_cast<std::size_t>(c)) == row));
+      keyed += (c >= 0) ? 1 : 0;
+    }
+    INFO("records keyed by a canonical owner: " << keyed);  // the fixture's: none (raw)
     std::size_t served = 0;
     for (std::size_t f = 0; f < one.parts.size(); f++)
     {

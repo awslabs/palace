@@ -1118,6 +1118,14 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     serving plan's line and counts now book it raw by its word NOT-BUILT, not under
     'sections NOT-BUILT'. Its cells read NOT-BUILT in the coverage line as before; no energy
     moves. Switch-off outputs unchanged.
+  - IDENTIFICATION v2, THE PER-OWNER FILE NAMES ITS RECORDS BY KEY (lane idv2-wire, rulings
+    WR-R47 (2), WR-R42): `surface-response-owners.csv` replaces its column 'owner' by two
+    named columns, 'owner h (hand-over index)' and 'owner c (canonical index)' (the axis of
+    the owner cells' arrays; -1 for a section home's run, keyed by its run), and gains per
+    boxed target entry the column 'served in box <index> (J)': the record's served energy
+    given to that box, so that a boxed row reads by hand as its raw energy minus the
+    records' thin energy in the box plus their served energy in it. Switch-off outputs
+    unchanged.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the

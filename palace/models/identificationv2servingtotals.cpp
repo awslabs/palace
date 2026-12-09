@@ -269,7 +269,11 @@ void BoxRowOf(std::size_t f, std::int32_t box, std::int32_t share, std::int32_t 
     total.push_back(-records[k].record.served[T]);
     total.push_back(ledger.Energy(whole, label, 0));
     abs_sum += std::abs(total[total.size() - 2]) + std::abs(total.back());
+    const std::size_t first = terms[0].size() + 1;  // its shares: after its -theta_b(k)
     BoxShareRecord(label, T, ledger, whole, box, share, records[k], terms, rows, abs_sum);
+    row.box_served.emplace_back(
+        label, owners::ExactSum(std::vector<double>(
+                   terms[0].begin() + static_cast<std::ptrdiff_t>(first), terms[0].end())));
   }
   std::vector<double> u = terms[0], check = total;
   u.push_back(row.raw);

@@ -663,6 +663,7 @@ TEST_CASE_METHOD(test::PerRankTempDir,
   }
   std::vector<SourceRawEnergies> raw(2);
   raw[0].source = 11, raw[1].source = 12;
+  solve.owner_c = {17, -1};  // WR-R47 (2): the canonical owner beside the hand-over's
   const auto path = temp_dir / "surface-response-owners.csv";
   WriteServedOwnersTable(path.string(), solve, raw);
   std::ifstream in(path);
@@ -685,10 +686,16 @@ TEST_CASE_METHOD(test::PerRankTempDir,
   CHECK(rows[1][Column("word")] == "NO-MODEL");
   CHECK(std::stod(rows[0][Column("served SA (J)")]) == 1.5);
   CHECK(std::stod(rows[1][Column("thin SA (J)")]) == 0.25);
+  CHECK(std::stod(rows[0][Column("owner h (hand-over index)")]) == 4.0);
+  CHECK(std::stod(rows[0][Column("owner c (canonical index)")]) == 17.0);
+  CHECK(std::stod(rows[1][Column("owner c (canonical index)")]) == -1.0);
+  CHECK(Column("owner") == h.size());              // the one ambiguous name is gone
   CHECK(Column("thin in box 5 (J)") == h.size());  // no boxed entry: no box column
-  // WR-R31 (addition): one column a boxed entry, each record's thin energy inside its box.
+  // WR-R31 (addition): one column a boxed entry, each record's thin energy inside its box;
+  // WR-R42: beside it the record's served energy given to the box.
   solve.boxed_entries = {5, 8};
   solve.box_thin = {{0.125, 0.0}, {0.0, 0.375}};
+  solve.box_served = {{0.5, 0.0}, {0.0, 0.0}};
   const auto boxed = temp_dir / "surface-response-owners-boxed.csv";
   WriteServedOwnersTable(boxed.string(), solve, raw);
   std::ifstream in_boxed(boxed);
@@ -708,8 +715,33 @@ TEST_CASE_METHOD(test::PerRankTempDir,
          std::stod(rows[1][ColumnB("thin in box 5 (J)")]) == 0.0));
   CHECK((std::stod(rows[0][ColumnB("thin in box 8 (J)")]) == 0.0 &&
          std::stod(rows[1][ColumnB("thin in box 8 (J)")]) == 0.375));
+  CHECK((std::stod(rows[0][ColumnB("served in box 5 (J)")]) == 0.5 &&
+         std::stod(rows[1][ColumnB("served in box 8 (J)")]) == 0.0));
+  solve.owner_c.pop_back();  // a record without its canonical owner: refused
+  CHECK_THROWS_AS(WriteServedOwnersTable(boxed.string(), solve, raw), std::logic_error);
+  solve.owner_c.push_back(-1);
   solve.box_thin.pop_back();  // a column without its entry: refused
   CHECK_THROWS_AS(WriteServedOwnersTable(boxed.string(), solve, raw), std::logic_error);
+}
+
+TEST_CASE("IdentificationV2 serving THE RECORDS' CANONICAL OWNERS: each record's c by its "
+          "OwnerList row, never its hand-over index (ruling WR-R47 (2))",
+          "[identificationv2][Serial]")
+{
+  // The owner cells' geometry: row[c] for c = 0..3 (a permutation of OwnerList rows). The
+  // records: rows 2, -1 (a section home's run), 9, 5, 7 (not held), each with a hand-over
+  // index h unlike its c (the 12-08 joins took h for c).
+  const std::vector<std::int32_t> row = {5, 2, 9, 4};
+  std::vector<ServedRecord> records(5);
+  const std::array<std::int64_t, 5> rows = {2, -1, 9, 5, 7}, h = {0, -1, 3, 2, 1};
+  for (std::size_t k = 0; k < records.size(); k++)
+  {
+    records[k].record.row = rows[k], records[k].record.owner = h[k];
+  }
+  CHECK(CanonicalOwnersOf(row, records) == std::vector<std::int64_t>{1, -1, 2, 0, -1});
+  CHECK(CanonicalOwnersOf(row, {}).empty());
+  const std::vector<std::int32_t> twice = {5, 2, 5};
+  CHECK_THROWS_AS(CanonicalOwnersOf(twice, records), std::logic_error);
 }
 
 }  // namespace palace
