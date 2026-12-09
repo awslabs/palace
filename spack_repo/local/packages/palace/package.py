@@ -212,10 +212,16 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
     # https://github.com/pghysels/STRUMPACK/pull/174, which add the option to store the
     # permutation of the distributed solver once per node, and of the source changes of
     # https://github.com/pghysels/STRUMPACK/pull/173, which add the option to invert the
-    # triangular factors of the distributed fronts (selective inversion), and with
+    # triangular factors of the distributed fronts (selective inversion), with
     # https://github.com/pghysels/STRUMPACK/pull/180 for matrices with 2^31 or more
-    # nonzeros. Kept off the `with` blocks so the Palace variants are not folded into the
-    # patch condition.
+    # nonzeros, and with the copies of the source changes of
+    # https://github.com/pghysels/STRUMPACK/pull/176,
+    # https://github.com/pghysels/STRUMPACK/pull/177 and
+    # https://github.com/pghysels/STRUMPACK/pull/178 for the selective inversion, which keep
+    # the triangular factors of the fronts stored compressed, decide the inversion of the
+    # two triangular factors of a front separately, and do not invert a factor U that a
+    # lower bound of its condition number rejects. Kept off the `with` blocks so the Palace
+    # variants are not folded into the patch condition.
     depends_on(
         "strumpack@8.1.0",
         when="@0.20:+strumpack",
@@ -278,6 +284,27 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
                 "https://github.com/pghysels/STRUMPACK/commit/"
                 "c5698897e9a0c38599b8935787a4333fc21452d5.diff?full_index=1",
                 sha256="391a89c1b7b9bb8f974a8bb1cb81886f8ed64999be0f8b0e48197e7cc4f35c0a",
+                when="@8.1.0",
+            ),
+            patch(
+                "https://raw.githubusercontent.com/awslabs/palace/"
+                "cd74a14c07a0d30b15b6d1006fe60f557d4e9da6/extern/patch/STRUMPACK/"
+                "strumpack_pr176.diff",
+                sha256="03c374e4d4563605ae26f2b4d45c444ce57c600799535c40f4752b61917e2be2",
+                when="@8.1.0",
+            ),
+            patch(
+                "https://raw.githubusercontent.com/awslabs/palace/"
+                "cd74a14c07a0d30b15b6d1006fe60f557d4e9da6/extern/patch/STRUMPACK/"
+                "strumpack_pr177.diff",
+                sha256="b752eaf788b932e5773efef12259256c4b355abfa3190b567eb1b31933401c4b",
+                when="@8.1.0",
+            ),
+            patch(
+                "https://raw.githubusercontent.com/awslabs/palace/"
+                "cd74a14c07a0d30b15b6d1006fe60f557d4e9da6/extern/patch/STRUMPACK/"
+                "strumpack_pr178.diff",
+                sha256="1e521490c2875e6c64752da5705cc8452c2ec37456b1ee5e37f853b9dfa4a21c",
                 when="@8.1.0",
             ),
         ],

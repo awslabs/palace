@@ -100,6 +100,13 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### Performance Improvements
 
+  - Added STRUMPACK patches for
+    [pghysels/STRUMPACK#176](https://github.com/pghysels/STRUMPACK/pull/176),
+    [pghysels/STRUMPACK#177](https://github.com/pghysels/STRUMPACK/pull/177) and
+    [pghysels/STRUMPACK#178](https://github.com/pghysels/STRUMPACK/pull/178): selective
+    inversion is decided per triangular factor, skips fronts stored with ZFP, and does not
+    invert a factor U whose condition number has a lower bound above the limit.
+    [PR 1359](https://github.com/awslabs/palace/pull/1359).
   - Added a STRUMPACK patch for
     [pghysels/STRUMPACK#173](https://github.com/pghysels/STRUMPACK/pull/173), selective
     inversion: the solves with the fronts distributed over several processes use products
