@@ -50,8 +50,8 @@ GeometricMultigridSolver<OperType>::GeometricMultigridSolver(
     bool cheby_4th_kind, bool one_sided, const std::vector<int> &one_sided_orders)
   : Solver<OperType>(), pc_it(cycle_it), P(P.begin(), P.end()), A(P.size() + 1),
     dbc_tdof_lists(P.size()), B(P.size() + 1), X(P.size() + 1), Y(P.size() + 1),
-    R(P.size() + 1), use_timer(false), smooth_order(cheby_order), one_sided(one_sided),
-    one_sided_orders(one_sided_orders)
+    R(P.size() + 1), use_timer(false), level_sizes(P.size() + 1, 0.0),
+    smooth_order(cheby_order), one_sided(one_sided), one_sided_orders(one_sided_orders)
 {
   // Configure levels of geometric coarsening. Multigrid vectors will be configured at first
   // call to Mult. The multigrid operator size is set based on the finest space dimension.
@@ -119,6 +119,17 @@ void GeometricMultigridSolver<OperType>::SetOneSided(bool one_sided_cycle)
 }
 
 template <OperatorType OperType>
+double GeometricMultigridSolver<OperType>::GetSmoothingWork(bool one_sided_cycle) const
+{
+  double work = 0.0;
+  for (std::size_t l = 1; l < level_sizes.size(); l++)
+  {
+    work += (one_sided_cycle ? GetOneSidedOrder(l) : 2 * smooth_order) * level_sizes[l];
+  }
+  return work;
+}
+
+template <OperatorType OperType>
 GeometricMultigridSolver<OperType>::~GeometricMultigridSolver() = default;
 
 template <OperatorType OperType>
@@ -158,6 +169,8 @@ void GeometricMultigridSolver<OperType>::SetOperator(const OperType &op)
     {
       dbc_tdof_lists[l] = PtAP_l->GetEssentialTrueDofs();
     }
+    level_sizes[l] =
+        static_cast<double>(PtAP_l->TrialFiniteElementSpace().GlobalTrueVSize());
 
     // The smoothers do not update the masked true DOFs (for example, of strongly stretched
     // PML elements, see SpaceOperator::GetPreconditionerMatrix).

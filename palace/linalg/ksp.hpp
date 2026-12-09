@@ -104,8 +104,9 @@ public:
 
   // Choose between symmetric and one-sided V-cycles for these multigrid preconditioners on
   // the next two solves, with GMRES or FGMRES: the first uses symmetric V-cycles and the
-  // second one-sided ones, and the V-cycles whose residual converged faster over the
-  // second half of their solve are kept.
+  // second one-sided ones, limited to the smoothing work of the first. The one-sided
+  // V-cycles are kept unless the second solve is stopped at the limit and its residual
+  // converges slower, per unit of work, over the second half of the solve.
   void SetAutoMultigridCycle(std::vector<GeometricMultigridSolver<OperType> *> &&gmg,
                              int print);
 

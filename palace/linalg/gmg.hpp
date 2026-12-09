@@ -69,6 +69,9 @@ private:
   // Enable timer contribution for Timer::KSP_COARSE_SOLVE.
   bool use_timer;
 
+  // Global number of unknowns of each level, set by SetOperator (for GetSmoothingWork).
+  std::vector<double> level_sizes;
+
   // Polynomial order of the pre- and post-smoothers of symmetric V-cycles.
   const int smooth_order;
 
@@ -125,6 +128,13 @@ public:
   // Switch between one-sided and symmetric V-cycles.
   void SetOneSided(bool one_sided_cycle);
   bool IsOneSided() const { return one_sided; }
+
+  // Smoothing work of a symmetric or one-sided V-cycle: the polynomial order of the
+  // smoothers of each level (pre- and post-smoothers for symmetric V-cycles) times its
+  // number of unknowns, summed over the levels. With the smoothing order of each level (see
+  // GetOneSidedSmoothOrders), one-sided V-cycles do less work than symmetric ones when the
+  // finest level has an order above 2. Zero before SetOperator.
+  double GetSmoothingWork(bool one_sided_cycle) const;
 };
 
 }  // namespace palace
