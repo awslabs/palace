@@ -340,7 +340,7 @@ bool ServesAsSection(const HeldEntries &held, const std::string &name)
          b.row.state == "BUILT" && b.has_arrays && b.stored.wall_dimension == 1;
 }
 
-// The root's placements to their ranks (rank_of, OwnerBlocks's), each rank's in plan order.
+// The root's placements to their ranks (rank_of, EntryBlocks's), each rank's in plan order.
 std::vector<ServedPlacement> ScatterPlacements(const std::vector<ServedPlacement> &all,
                                                const std::vector<int> &rank_of,
                                                MPI_Comm comm)
@@ -609,21 +609,32 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
   auto listed = static_cast<std::int64_t>(root ? plan.placements.size() : 0);
   Mpi::Broadcast(1, &listed, 0, comm);
   std::vector<Placement> work_list(static_cast<std::size_t>(listed));
+  std::vector<std::string>
+      first;  // M1 (WR-R58): each placement's first candidate, the root's
+  std::set<std::string> distinct;  // every candidate's build, the root's
   for (std::size_t i = 0; root && i < work_list.size(); i++)
   {
     for (const auto &c : plan.placements[i].candidates)
     {
       work_list[i].candidates.push_back({c.placement.build, c.placement.reading});
+      distinct.insert(c.placement.build);
     }
+    first.push_back(work_list[i].candidates.empty() ? std::string()
+                                                    : work_list[i].candidates[0].build);
   }
-  const auto rank_of = OwnerBlocks(PlacementWork(route.store, index, work_list, comm), P);
+  const auto rank_of = EntryBlocks(PlacementWork(route.store, index, work_list, comm),
+                                   FirstCandidateRows(index, first, comm), P);
   auto block = ScatterPlacements(plan.placements, rank_of, comm);
   std::vector<PlacementServing> served;
+  double held_3d =
+      0.0;  // the builds held summed over the ranks (M1's bound, its stage line)
   {
     HeldEntries held;  // the stored 3D models, dropped after their pass
     served = ServeStoredModels(mesh, block, held, route.store, index, options, fields,
                                excitation, settings.models, consumer);
+    held_3d = static_cast<double>(held.builds.size());
   }
+  Mpi::GlobalSum(1, &held_3d, comm);
   std::vector<ServedRecord> records;
   std::vector<std::int64_t> fallback;  // (owner, part or -1: every part, its cause)
   try
@@ -655,7 +666,9 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
     error = std::string(e.what()) + "\n";
   }
   StopOnAnyRank(comm, error);
-  stage("the stored models (each placement by its candidates' builds, over the ranks)");
+  stage(fmt::format("the stored models (each placement by its candidates' builds, over the "
+                    "ranks; builds held {:.0f} summed over the ranks, {} distinct)",
+                    held_3d, distinct.size()));
   auto placement_contacts = PlacementContactCounts(served, parts, comm);
   // THE FALLBACK SET on the root: per owner its cause and the parts it needs; the pass's
   // runs: the section homes', the NOT-BUILT owners', the fallback owners' held runs.
@@ -695,7 +708,15 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
     stretches.push_back(s.stretch);
   }
   const double R = settings.R_um, ls = settings.models.length_scale;
-  const auto run_rank = OwnerBlocks(StretchWork(stretches, R), P);
+  std::vector<std::string> run_first;  // M1 (WR-R58): each run's first candidate
+  std::set<std::string> run_distinct;
+  for (const auto &s : pass)
+  {
+    run_first.push_back(s.builds.empty() ? std::string() : s.builds[0]);
+    run_distinct.insert(s.builds.begin(), s.builds.end());
+  }
+  const auto run_rank =
+      EntryBlocks(StretchWork(stretches, R), FirstCandidateRows(index, run_first, comm), P);
   const auto stations = StationsOnMesh(mesh, stretches, run_rank, settings.order, ls,
                                        kInFaceToleranceOverR * R);
   HeldEntries sections;
@@ -746,6 +767,8 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
     error = std::string(e.what()) + "\n";
   }
   StopOnAnyRank(comm, error);
+  auto held_sections = static_cast<double>(sections.builds.size());  // M1's count
+  Mpi::GlobalSum(1, &held_sections, comm);
   const StationWalkSettings walk = {kInFaceToleranceOverR * R * ls, kDeltaOutOverR * R * ls,
                                     ls, settings.models.t_um};
   const bool own = !section_fields.empty();  // a Maxwell run's (WR-R10)
@@ -790,7 +813,10 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
     error = std::string(e.what()) + "\n";
   }
   StopOnAnyRank(comm, error);
-  stage("the section pass (the runs over the ranks)");
+  stage(
+      fmt::format("the section pass (the runs over the ranks; sections held {:.0f} summed "
+                  "over the ranks, {} distinct)",
+                  held_sections, run_distinct.size()));
   // THE CANONICAL GATHER; a fallback owner's runs at its fallback's parts only.
   ServedEnergies out;
   out.contacts = std::move(placement_contacts);

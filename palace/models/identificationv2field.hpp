@@ -324,6 +324,22 @@ std::vector<Placement> ParsePlacementList(const nlohmann::json &list);
 // owner to rank 0). The blocks depend on the work and P alone.
 std::vector<int> OwnerBlocks(std::span<const std::int64_t> work, int ranks);
 
+// THE BLOCKS BY ENTRY (ruling WR-R58, M1): the items ordered by `first` (each item's first
+// candidate's row in the store index; equal rows in item order), then OwnerBlocks of their
+// work in that order. The items of one entry lie on the consecutive ranks their work spans,
+// so the builds held summed over the ranks are at most the distinct first candidates +
+// ranks - 1, plus the further candidates a rank reads: never (ranks) x (entries). The
+// blocks depend on the work, `first` and P alone.
+std::vector<int> EntryBlocks(std::span<const std::int64_t> work,
+                             std::span<const std::int64_t> first, int ranks);
+
+// Each item's first build name's row in `index` (rows.size() where the name is empty or
+// not listed), formed on the root (`names` there: the item's candidate builds in rank) and
+// broadcast. Collective.
+std::vector<std::int64_t> FirstCandidateRows(const StoreIndex &index,
+                                             const std::vector<std::string> &names,
+                                             MPI_Comm comm);
+
 // Each placement's work (gap of wording W4 of lane p7-4d): the stored triangle count (the
 // rows of T) of its first candidate whose index row is BUILT, read on the root from T's NPY
 // header and broadcast; 0 where none is, or its archive gives no T (it goes to the fallback

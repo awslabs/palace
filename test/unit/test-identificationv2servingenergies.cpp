@@ -611,6 +611,52 @@ TEST_CASE("IdentificationV2 serving THE PASS-OVER: each candidate by its own wor
   CHECK(out.passed_over == std::vector<std::string>{kNoSharedGroupWord});
 }
 
+TEST_CASE(
+    "IdentificationV2 serving THE STRETCH AS CHAINS: two pieces of one chain meeting "
+    "end to end take the stored sub-slot; pieces apart read SLOTS; one piece unchanged",
+    "[identificationv2][Serial]")
+{
+  // Ruling WR-R61: the cut hands a window's stretch one polyline a split piece; the stored
+  // sub-slot (one segment of 5.97 um) is one chain over both pieces.
+  HeldEntries held;
+  const auto served = Served(0, kOneGroup, held, kI, {0.0, 0.0});
+  const auto whole = served.candidates.front().stretch;
+  REQUIRE(whole.size() == 1);
+  REQUIRE(whole[0].size() == 6);
+  const std::vector<double> &w = whole[0];
+  const std::vector<double> m = {0.5 * (w[0] + w[3]), 0.5 * (w[1] + w[4]),
+                                 0.5 * (w[2] + w[5])};
+  const std::vector<double> a = {w[0], w[1], w[2], m[0], m[1], m[2]},
+                            b = {m[0], m[1], m[2], w[3], w[4], w[5]};
+  std::vector<double> apart = b;  // its start 0.1 % of the half on: the pieces do not meet
+  for (int k = 0; k < 3; k++)
+  {
+    apart[k] = m[k] + 1.0e-3 * (w[3 + k] - m[k]);
+  }
+  const auto index = ReadStoreIndex(EnergiesStore(), Options());
+  const auto take = [&](const std::vector<std::vector<double>> &stretch)
+  {
+    auto sp = served;
+    sp.candidates.front().stretch = stretch;
+    PlacementServing out;
+    TakeStoredModel(sp, held, EnergiesStore(), index, Options(), Settings().t_um, out);
+    return std::pair{out.by, sp.sub_slots};
+  };
+  // Each piece apart: the sub-slot runs half its length past the piece's end (SLOTS).
+  CHECK(take({a, b}).first == ServedBy::kSectionSlots);
+  const auto joined = JoinedStretch({a, b});
+  REQUIRE(joined.size() == 1);
+  CHECK(joined[0] ==
+        std::vector<double>{w[0], w[1], w[2], m[0], m[1], m[2], w[3], w[4], w[5]});
+  CHECK(take(joined).first == ServedBy::kStoredModel);
+  CHECK(take(joined).second == std::vector<int>{0});
+  CHECK(JoinedStretch({b, a}).size() == 1);  // in either order of the pieces
+  CHECK(JoinedStretch({a, apart}).size() == 2);
+  CHECK(take(JoinedStretch({a, apart})).first == ServedBy::kSectionSlots);
+  CHECK(JoinedStretch(whole) == whole);  // one piece: the same bytes
+  CHECK(take(JoinedStretch(whole)).first == ServedBy::kStoredModel);
+}
+
 namespace
 {
 
