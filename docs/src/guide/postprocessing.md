@@ -22,21 +22,6 @@ Models containing lumped or wave port boundaries or surface current excitations 
 automatically postprocess quantities related to those boundaries. This is described in
 [Ports and surface currents](#Ports-and-surface-currents).
 
-## Resolved configuration record
-
-At startup *Palace* writes a fully-resolved copy of the run configuration to the output
-directory specified by
-[`config["Problem"]["Output"]`](../config/reference.md#config-problem-output), named after
-the input file with a `_resolved.json` suffix (for example, `cavity.json` produces
-`cavity_resolved.json`). Every implicit default and `"Default"` sentinel is replaced with the
-concrete value *Palace* actually used, so the file is a complete, self-contained record of
-the run. It passes schema validation and can be supplied directly to *Palace* to reproduce
-the same simulation deterministically. A small number of options whose default is delegated
-to an external library (for example the sparse direct solver `"ColumnOrdering"` and the GMRES
-`"PCSide"`) remain `"Default"`, since *Palace* does not select a concrete value for them. The
-same resolved configuration can be printed without running a simulation by passing
-`--dry-run`.
-
 The participation ratios for bulk dielectrics and interface dielectric layers can be
 computed for simulations involving the electric field. For model boundaries, the integrated
 surface charge or magnetic flux can also be postprocessed. These features are described
@@ -52,6 +37,39 @@ on the 3D computational domain as well as 2D domain boundaries and material inte
 written to disk when requested using the relevant parameters under
 [`config["Solver"]`](../config/reference.md#config-solver). These fields are meant to be visualized with
 [ParaView](https://www.paraview.org/) or [GLVis](https://glvis.org/).
+
+## Resolved configuration record
+
+At startup *Palace* writes a fully-resolved copy of the run configuration to the output
+directory specified by
+[`config["Problem"]["Output"]`](../config/reference.md#config-problem-output), named after
+the input file with a `_resolved.json` suffix (for example, `cavity.json` produces
+`cavity_resolved.json`). Every implicit default and `"Default"` sentinel is replaced with the
+concrete value *Palace* actually used, so the file is a complete, self-contained record of
+the run. It passes schema validation and can be supplied directly to *Palace* to reproduce
+the same simulation deterministically. A small number of options whose default is delegated
+to an external library (for example the sparse direct solver `"ColumnOrdering"` and the GMRES
+`"PCSide"`) remain `"Default"`, since *Palace* does not select a concrete value for them. The
+same resolved configuration can be printed without running a simulation by passing
+`--dry-run`.
+
+## Preprocessed mesh
+
+When
+[`config["Model"]["ExportPrerefinedMesh"]`](../config/reference.md#config-model-exportprerefinedmesh)
+is enabled, *Palace* saves the mesh after preprocessing, before it adds interface boundary
+elements and cracks interior boundaries, to the output directory. The file is named after
+the input mesh with a `_preprocessed` suffix (for example, `cavity.msh` produces
+`cavity_preprocessed.meshgz`), and is compressed as an
+[adapted mesh](#Adaptive-mesh-refinement) is, or written uncompressed as `.mesh` without
+`zlib`. `SaveAdaptIterations` leaves it in the top-level output directory. Nothing is saved
+for a nonconforming mesh, or with `"AddInterfaceBoundaryElements": false` when no boundary
+is cracked.
+
+The saved mesh can be the mesh of another simulation with another output directory, for
+example to compare results with and without cracking. That simulation repeats the
+preprocessing which its configuration asks for, such as refinement boxes and spheres, serial
+uniform refinement, or the extrusion of PML regions.
 
 ## Ports and surface currents
 
