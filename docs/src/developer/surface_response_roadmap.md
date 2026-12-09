@@ -184,7 +184,10 @@ row is read by the settled test (`identificationv2resolution.hpp`): RESOLVED-INT
 the value, over E_cons and over E_raw, moved by less than 1 % per doubling of the unknowns
 since the latest earlier level with at least 1.2 times fewer unknowns, with the same served
 set (its owner records and the union of its served runs' intervals, held in the table's
-history and compared with ends within 1e-6 R; the route's digest is a record in
+history and compared with ends within 1e-6 R, a changed set still held when its changed
+records weigh at most 1e-4 of the Type's near-edge energy N_T, SERVED-SET-HELD: an upper
+bound of their served and thin energies, not of E_cons; records older than the anchor, and
+those of a row the test does not read, are released; the route's digest is a record in
 `palace.json` only) and the walls' elements refined (m90_wall,
 `identificationv2wallscensus.hpp`, at most 0.95 times the anchor's); else MARGINAL with its
 reason; one fixed mesh reads MARGINAL with "resolution not evaluated: one mesh; run adaptive

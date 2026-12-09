@@ -789,11 +789,15 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     CN-R20): a level's served set is its owner records (id, row, tier, cause, word) and per
     stretch the union of its served runs' intervals (no run partition, run index or model
     answer), held in the table's history (one a level and field part, released once older
-    than the row's anchor); two levels hold the same set when every interval end agrees
+    than the row's anchor, and at once by a row the test does not read: ruling CN-R39); two
+    levels hold the same set when every interval end agrees
     within 1e-6 R (in the hand-over's unit), or when what changed weighs at most 1e-4 of the
-    field part's near-edge energy of the row's Type (ruling CN-R27: an upper bound, each
+    field part's near-edge energy of the row's Type (ruling CN-R27: an upper bound of the
+    changed records' served and thin energies of the Type, not of `E_cons`; each
     changed key's records whole at both levels; the row reads `SERVED-SET-HELD` with the
     change named); an `OWNERS-CHANGED` row names the section length that entered and left;
+    a repeated owner key in a record is a logic error; a level or an anchor without unknowns
+    reads `NO-VALUE`; both columns' moves are printed when they differ;
     the route's digest is `palace.json`'s record only, no condition. `palace.json` gains
     `SurfaceResponse.V2Serving.Resolution` (the constants, their bases, the tag, the route
     digest). Switch-off outputs unchanged.
