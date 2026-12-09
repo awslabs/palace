@@ -316,11 +316,8 @@ TEST_CASE("StrumpackSolver proportional mapping", "[strumpack][Serial][Parallel]
 }
 
 // The solver enables the selective inversion of the distributed fronts when its
-// selective_inversion constructor argument is true (the default is false), except with
-// lossy ZFP compression, alone or with BLR and HODLR, where the fronts of a STRUMPACK
-// without pghysels/STRUMPACK#176 would store their compressed inverses (see
-// EnableStrumpackSelectiveInversion). Checked when STRUMPACK is built with the option; the
-// options do not depend on whether it is built with ZFP.
+// selective_inversion constructor argument is true (the default is false). Checked when
+// STRUMPACK is built with the option.
 TEST_CASE("StrumpackSolver selective inversion", "[strumpack][Serial][Parallel]")
 {
   struct Probe : public StrumpackSolver
@@ -329,36 +326,18 @@ TEST_CASE("StrumpackSolver selective inversion", "[strumpack][Serial][Parallel]"
     const auto &Options() const { return this->solver_->options(); }
   };
   MPI_Comm comm = Mpi::World();
-
-  // Compression type, lossy precision (0 is lossless), and whether the option is enabled.
-  struct Case
+  const Probe requested(comm, SymbolicFactorization::DEFAULT, SparseCompression::NONE, 0.0,
+                        0, 0, false, 0, true, true);
+  const Probe by_default(comm, SymbolicFactorization::DEFAULT, SparseCompression::NONE, 0.0,
+                         0, 0, false, 0);
+  [](const auto &opts, const auto &opts_default)
   {
-    SparseCompression type;
-    int lossy_prec;
-    bool enabled;
-  };
-  for (const auto &c : std::vector<Case>{{SparseCompression::NONE, 0, true},
-                                         {SparseCompression::BLR, 0, true},
-                                         {SparseCompression::ZFP, 0, true},
-                                         {SparseCompression::ZFP, 16, false},
-                                         {SparseCompression::ZFP_BLR_HODLR, 16, false}})
-  {
-    // Not a structured binding: Clang cannot capture one in a lambda with OpenMP.
-    INFO("compression " << static_cast<int>(c.type) << ", lossy precision "
-                        << c.lossy_prec);
-    const Probe requested(comm, SymbolicFactorization::DEFAULT, c.type, 1.0e-6, 1,
-                          c.lossy_prec, false, 0, true, true);
-    const Probe by_default(comm, SymbolicFactorization::DEFAULT, c.type, 1.0e-6, 1,
-                           c.lossy_prec, false, 0);
-    [&](const auto &opts, const auto &opts_default)
+    if constexpr (requires { opts.selective_inversion(); })
     {
-      if constexpr (requires { opts.selective_inversion(); })
-      {
-        CHECK(opts.selective_inversion() == c.enabled);
-        CHECK_FALSE(opts_default.selective_inversion());
-      }
-    }(requested.Options(), by_default.Options());
-  }
+      CHECK(opts.selective_inversion());
+      CHECK_FALSE(opts_default.selective_inversion());
+    }
+  }(requested.Options(), by_default.Options());
 }
 
 }  // namespace palace

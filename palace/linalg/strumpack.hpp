@@ -67,7 +67,6 @@ inline void SetStrumpackFactorSizeMapping(strumpack::SPOptions<ScalarType> &opts
 // HODLR matrices are other classes and are not changed. A front stored with ZFP is a dense
 // distributed front, which STRUMPACK compresses after its factorization: STRUMPACK does not
 // invert such a front, with lossless or lossy compression, and keeps its triangular solves.
-// With lossy ZFP compression Palace does not enable the option either (see below).
 // STRUMPACK ignores the option when built with SLATE. As for the shared permutation, this
 // does nothing with a STRUMPACK which lacks the option.
 // Only the coarse solvers ask for it (see ConfigurePreconditionerSolver): the mode
@@ -77,15 +76,6 @@ inline void SetStrumpackFactorSizeMapping(strumpack::SPOptions<ScalarType> &opts
 template <typename ScalarType>
 inline void EnableStrumpackSelectiveInversion(strumpack::SPOptions<ScalarType> &opts)
 {
-  // Not with lossy ZFP compression: a STRUMPACK which has the option but does not keep the
-  // triangular factors of the fronts stored compressed (the option came first, in
-  // pghysels/STRUMPACK#173, and this in pghysels/STRUMPACK#176) would store the compressed
-  // inverses, whose error grows with the condition number of the front.
-  if (opts.compression() == strumpack::CompressionType::LOSSY ||
-      opts.compression() == strumpack::CompressionType::ZFP_BLR_HODLR)
-  {
-    return;
-  }
   constexpr double max_cond = 1.0e8;
   if constexpr (requires {
                   opts.enable_selective_inversion();
