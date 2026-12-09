@@ -339,8 +339,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     circuit synthesis), and `qpu17_eigenmode`. Their mesh is gzip-compressed, so they are
     skipped when MFEM is built without zlib.
     [PR 1342](https://github.com/awslabs/palace/pull/1342).
-  - `palace/` requires an MFEM built with CMake and links the libraries MFEM was built with
-    through it. The matching `PALACE_WITH_*` and `*_DIR` options are gone.
+  - `palace/` requires an MFEM built with CMake, links the libraries MFEM was built with
+    through it, and uses OpenMP, CUDA, or HIP when MFEM does. The matching `PALACE_WITH_*`
+    and `*_DIR` options are gone. Spack builds `palace/` directly.
     [PR 1113](https://github.com/awslabs/palace/pull/1113).
 
 ## [0.20.0] - 2026-11-23
