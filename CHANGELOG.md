@@ -1244,6 +1244,14 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     this route; the Maxwell route keeps its own. `palace.json` prints both checks' margins:
     `SpreadLargestPassing` and `SpreadSmallestRefused` beside the departure's, which are now
     over the drive. Switch-off outputs unchanged.
+  - IDENTIFICATION v2, THE LOOKUP'S CASES OF THE FIX ROUND (lane idv2-wire, ruling WR-R75,
+    review A's minors 1, 3, 5 and 8): the section index against the plain scan of its
+    bucket on 4,351 drawn and adversarial representatives and 5,294 stations, and mode
+    (ii)'s bound a - 2t (`test-identificationv2lookupscan.cpp`); the spread over the ranks
+    compares the refused pairs of input-refused sections; the station walk's comparison
+    reads the amplitudes (a served station's load is emptied once they are formed). The
+    section lookup's stage line prints the section entries' bytes sent to every rank. No
+    value moves; switch-off outputs unchanged.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the

@@ -1275,9 +1275,10 @@ WiredLookup WireLookup(MPI_Comm comm, const ResponseCorrection &request,
     const double n = std::max<double>(1.0, static_cast<double>(problems.size()));
     Mpi::Print(comm,
                "Identification v2 wiring, stage times: the section lookup {:.2f} s (the "
-               "slowest rank {:.2f} s; {:d} pairs tested, {:.1f} a station)\n",
+               "slowest rank {:.2f} s; {:d} pairs tested, {:.1f} a station; the section "
+               "entries {:d} bytes to every rank)\n",
                since(spread), slowest, answers.pairs_tested,
-               static_cast<double>(answers.pairs_tested) / n);
+               static_cast<double>(answers.pairs_tested) / n, answers.library_bytes);
   }
   // The candidates' contacts over the ranks (WR-R41 (3)).
   std::vector<std::pair<std::string, std::string>> offered =

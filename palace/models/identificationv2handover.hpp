@@ -143,6 +143,8 @@ struct StationAnswers
 {
   std::vector<LookupAnswer> answers;
   std::int64_t stop_at = -1, pairs_tested = 0;
+  // The section entries' bytes the spread sent to every rank (0: answered on the root).
+  std::int64_t library_bytes = 0;
   std::exception_ptr stop;
 };
 StationAnswers AnswerStations(const LibraryLookup &lookup,

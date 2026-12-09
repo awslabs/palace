@@ -1070,6 +1070,7 @@ StationAnswers SpreadStationAnswers(MPI_Comm comm, const LibraryLookup *lookup,
   {
     *slowest = slow;
   }
+  out.library_bytes = static_cast<std::int64_t>(library.size());  // the same to every rank
   return out;
 }
 

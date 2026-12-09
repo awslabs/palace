@@ -645,8 +645,10 @@ double GroupPointValue(const Field &g, const std::vector<double> &points, std::s
 // word is the same bits (the reference on one process against a partition).
 void CompareRuns(const StationRun &run, const StationRun &reference)
 {
+  std::size_t amplitudes_compared = 0, served_apps = 0;
   for (const auto &app : run.apps)
   {
+    served_apps += app.fallback.empty();
     const auto &ref =
         *std::find_if(reference.apps.begin(), reference.apps.end(),
                       [&](const auto &r) { return r.stretch == app.stretch; });
@@ -665,7 +667,11 @@ void CompareRuns(const StationRun &run, const StationRun &reference)
                     a.fields.size() != r.fields.size());
       for (std::size_t f = 0; f < std::min(a.fields.size(), r.fields.size()); f++)
       {
+        // Q3 (WR-R58): a served station's load is emptied once its amplitudes are formed:
+        // the amplitudes are what is compared (the loads only as empty on both sides).
+        amplitudes_compared += !a.fields[f].amplitudes.empty();
         differing += (a.fields[f].load != r.fields[f].load ||
+                      (!a.fields[f].amplitudes.empty() && !a.fields[f].load.empty()) ||
                       a.fields[f].amplitudes != r.fields[f].amplitudes ||
                       a.fields[f].energies.size() != r.fields[f].energies.size());
         for (std::size_t t = 0;
@@ -690,6 +696,7 @@ void CompareRuns(const StationRun &run, const StationRun &reference)
       }
     }
   }
+  CHECK((served_apps == 0 || amplitudes_compared > 0));
 }
 
 }  // namespace

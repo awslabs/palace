@@ -747,6 +747,10 @@ struct SpreadStore
       {
         e.build.entry["flags"] = json::array({"CLIPPED-BOX"});
       }
+      if (j % 19 == 4)  // refused for its own input: a refused pair in every answer
+      {
+        e.section->R = -1.0;
+      }
       library.entries.push_back(std::move(e));
     }
     if (unflagged)
@@ -849,6 +853,16 @@ TEST_CASE("IdentificationV2 handover: the stations answered over the ranks give 
     CHECK(spread.stop_at == -1);
     CHECK(spread.pairs_tested == local.pairs_tested);
     CHECK(slowest >= 0.0);
+    // The refused pairs in the root's entry numbers (PlaceAnswer at more than one rank).
+    std::size_t refused_pairs = 0;
+    REQUIRE(spread.answers.size() == local.answers.size());
+    for (std::size_t i = 0; i < local.answers.size(); i++)
+    {
+      refused_pairs += local.answers[i].refused.size();
+      CHECK(spread.answers[i].refused == local.answers[i].refused);
+    }
+    CHECK((library != &planted.library || refused_pairs > 0));
+    CHECK((Mpi::Size(comm) == 1) == (spread.library_bytes == 0));  // the stage line's bytes
     const auto a = StationsHandOver(lookup, *stations, std::move(spread));
     const auto b = StationsHandOver(lookup, *stations, std::nullopt);
     CHECK(PackHandOver(a) == PackHandOver(b));
