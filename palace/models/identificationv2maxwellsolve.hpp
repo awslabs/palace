@@ -26,6 +26,12 @@ namespace palace::identv2
 class WalkMesh;
 struct MaxwellFeet;
 
+// L5'S BAR ON THE MAXWELL ROUTE (ruling WM-R58 m1): the serving's own integral of a Type's
+// density over every label against Palace's U_T^raw, relative; beyond it the serving stops
+// on every rank (a density not Palace's: a unit or a part read wrong moves L5 by O(1)).
+// The bar: the worst-case round-off of a sum of up to 4.5e6 positive terms in binary64
+// (n x 2^-53); measured at most 8.6e-16 on every run of the lane and its reviews.
+inline constexpr double kMaxwellL5Bar = 1.0e-9;
 //
 // THE SERVING OF A MAXWELL RUN AFTER THE SOLVE (lane idv2-wire-mx, commit MX5a; contract
 // 1 M3-M11, 3.1-3.6; rulings WM-R2, WM-R6, WM-R7): the electrostatic serving after the
@@ -119,6 +125,11 @@ MaxwellDeviceCellEnergies(MPI_Comm comm, std::span<const MaxwellSolvedField> fie
 std::vector<double>
 PortInCellCounts(MPI_Comm comm, std::size_t points, std::size_t fields, std::size_t records,
                  const std::function<std::int64_t(std::size_t, std::size_t)> &served_at);
+
+// L5 BEYOND ITS BAR (ruling WM-R58 m1): the first whole field (in order) and Type whose L5
+// is read and not within kMaxwellL5Bar (a NaN is beyond), as a named stop's text; "" where
+// none is. Called on Palace's own raw energies only (ServeMaxwellRun).
+std::string MaxwellL5Beyond(std::span<const ServedPartResult> parts);
 
 }  // namespace palace::identv2
 

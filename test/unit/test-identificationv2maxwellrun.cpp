@@ -3,11 +3,16 @@
 
 #include <cmath>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <limits>
 #include <memory>
 #include <span>
 #include <stdexcept>
+#include <string>
 #include <utility>
 #include <vector>
+#include <fmt/format.h>
 #include <mfem.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
@@ -291,4 +296,84 @@ TEST_CASE("IdentificationV2 Maxwell run THE BATCHES NUMBERED ON (AddMaxwellBatch
   MaxwellFieldRaw raw;
   CHECK_THROWS_AS(AddMaxwellBatch(record, other, std::span<const MaxwellFieldRaw>(&raw, 1)),
                   std::logic_error);
+}
+
+// THE PARTS IN VOLTS (ruling WM-R58 m1): each part of a true-dof field E (Palace's units)
+// times volt, the imaginary part as the real one: at volt 2 every true dof of both parts
+// reads twice E's (an Im left in Palace's units, or read as Re, fails).
+TEST_CASE("IdentificationV2 Maxwell run THE PARTS IN VOLTS: both parts of E times volt",
+          "[identificationv2][Serial][Parallel]")
+{
+  auto serial = mfem::Mesh::MakeCartesian3D(2, 2, 1, mfem::Element::TETRAHEDRON);
+  Mesh mesh(std::make_unique<mfem::ParMesh>(Mpi::World(), serial));
+  mfem::ND_FECollection nd(2, 3);
+  FiniteElementSpace nd_space(mesh, &nd);
+  const int n = nd_space.GetTrueVSize();
+  Vector re(n), im(n);
+  for (int i = 0; i < n; i++)
+  {
+    re(i) = 1.0 + 0.25 * i, im(i) = -3.0 + 0.5 * i;
+  }
+  const ComplexVector E(re, im);
+  const auto parts = MaxwellPartsInVolts(E, nd_space.Get(), 2.0);
+  REQUIRE((parts[0] && parts[1]));
+  double wrong = 0.0;
+  for (int p = 0; p < 2; p++)
+  {
+    mfem::Vector t(n);
+    parts[p]->GetTrueDofs(t);
+    for (int i = 0; i < n; i++)
+    {
+      wrong += (t(i) == 2.0 * (p == 0 ? re(i) : im(i))) ? 0.0 : 1.0;
+    }
+  }
+  Mpi::GlobalSum(1, &wrong, Mpi::World());
+  CHECK(wrong == 0.0);
+}
+
+// L5'S BAR (ruling WM-R58 m1): planted checks of two whole fields: within the bar or not
+// read: no text; field 1's MS beyond the bar, or NaN: a stop that names that field and
+// Type.
+TEST_CASE("IdentificationV2 Maxwell run L5 BEYOND ITS BAR: the first read field and Type "
+          "past kMaxwellL5Bar is named",
+          "[identificationv2][Serial]")
+{
+  std::vector<ServedPartResult> parts(2);
+  for (auto &p : parts)
+  {
+    p.check.l5_read.fill(true);
+    p.check.l5_residual.fill(0.5 * kMaxwellL5Bar);
+  }
+  CHECK(MaxwellL5Beyond(parts).empty());
+  parts[1].check.l5_residual[1] = 1.0;
+  parts[1].check.l5_read[1] = false;
+  CHECK(MaxwellL5Beyond(parts).empty());  // not read: information only
+  parts[1].check.l5_read[1] = true;
+  const std::string text = MaxwellL5Beyond(parts);
+  CHECK(text.find(fmt::format("L5 of {} at field 1", kServedTypeNames[1])) !=
+        std::string::npos);
+  parts[1].check.l5_residual[1] = std::numeric_limits<double>::quiet_NaN();
+  CHECK(!MaxwellL5Beyond(parts).empty());
+  parts[1].check.l5_residual[1] = kMaxwellL5Bar;  // at the bar: within
+  CHECK(MaxwellL5Beyond(parts).empty());
+}
+
+// THE PER-RUN TABLE'S TEXT CELLS (M1 MINOR-5): a cell holding a comma is written with ';'
+// (the table's text cells hold none), with no stop.
+TEST_CASE("IdentificationV2 Maxwell run THE PER-RUN TABLE: a comma in a text cell is "
+          "written ';'",
+          "[identificationv2][Serial]")
+{
+  const auto path = std::filesystem::temp_directory_path() / "idv2-mx-runs-comma.csv";
+  std::vector<MaxwellRunCheck> rows(1);
+  rows[0].groups = "g0:a,b";
+  rows[0].cause = "NOT-USED";
+  std::vector<SourceRawEnergies> sources(1);
+  REQUIRE_NOTHROW(WriteMaxwellRunChecks(path.string(), rows, sources));
+  std::ifstream in(path);
+  const std::string text((std::istreambuf_iterator<char>(in)), {});
+  CHECK(text.find("g0:a;b") != std::string::npos);
+  CHECK(text.find("g0:a,b") == std::string::npos);
+  CHECK(text.find("NOT-USED") != std::string::npos);
+  std::filesystem::remove(path);
 }

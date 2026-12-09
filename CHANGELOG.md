@@ -899,7 +899,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     surface-Q.csv's p and Q and a synthesized circuit's interface matrices as the thin
     run's; the reference says what the reading's 2 % bar checks (one pattern of conductor
     potentials on the wall, not R against the wavelength) and lists V2Serving's keys with
-    their units.
+    their units. A defect of the batch's record on the root is told on every rank; L5 (the
+    serving's density integral against Palace's raw interface energy) is checked on
+    Palace's own energies against a round-off bar of 1e-9 (a named stop beyond it); the
+    per-run table writes a comma of a text cell as ';' and a run with no record at a field
+    as NOT-USED.
   - IDENTIFICATION v2, THE WIRING, the stored models' energies (lane idv2-wire, W3a;
     `identificationv2servingenergies.hpp`): on a rank's block of served owners, each
     owner's first candidate in rank whose archive passes is taken, its frame checked against

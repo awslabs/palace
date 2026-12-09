@@ -989,6 +989,10 @@ TEST_CASE_METHOD(palace::test::PerRankTempDir,
       plan.back().stretch = s;
     }
     const auto all = MaxwellRunChecksOnRoot(comm, rows, h, nullptr, plan, {}, t);
+    for (const auto &x : all)
+    {
+      CHECK(x.cause != "-");  // no record at its field: NOT-USED (M1 MINOR-5)
+    }
     if (Mpi::Root(comm))
     {
       WriteMaxwellRunChecks(csv.string(), all, sources);

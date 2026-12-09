@@ -410,4 +410,23 @@ PortInCellCounts(MPI_Comm comm, std::size_t points, std::size_t fields, std::siz
   return counts;
 }
 
+std::string MaxwellL5Beyond(std::span<const ServedPartResult> parts)
+{
+  for (std::size_t F = 0; F < parts.size(); F++)
+  {
+    const ServingLedgerCheck &check = parts[F].check;
+    for (std::size_t T = 0; T < kServedTypes; T++)
+    {
+      if (check.l5_read[T] && !(check.l5_residual[T] <= kMaxwellL5Bar))
+      {
+        return fmt::format("IDENTIFICATION v2 STOP in the Maxwell serving: L5 of {} at "
+                           "field {} is {:.3e}, beyond its round-off bar {:.0e} (the "
+                           "serving's density is not Palace's)",
+                           kServedTypeNames[T], F, check.l5_residual[T], kMaxwellL5Bar);
+      }
+    }
+  }
+  return {};
+}
+
 }  // namespace palace::identv2

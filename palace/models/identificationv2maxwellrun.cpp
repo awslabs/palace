@@ -335,6 +335,9 @@ MaxwellServing ServeMaxwellRun(
   out.solve = ServeMaxwellSolvedRun(mesh, route, solved, inputs.run, walk, inputs.feet,
                                     inputs.port_points);
   MPI_Comm comm = mesh.GetComm();
+  // L5 on Palace's own raw energies (ruling WM-R58 m1): beyond its bar, a stop on every
+  // rank.
+  StopOnAnyRank(comm, Mpi::Root(comm) ? MaxwellL5Beyond(out.solve.solve.parts) : "");
   if (!Mpi::Root(comm))
   {
     return out;
@@ -540,14 +543,25 @@ void ServeMaxwellBatch(const IoData &iodata, const ResponseCorrection &request,
   const MaxwellServing served =
       ServeMaxwellRun(iodata, request, mat_op, surf, mesh, route, fields, raw, types,
                       surf.GetRegionInterfaces(indices));
-  if (Mpi::Root(mesh.GetComm()))
+  // The batch's rows and record on the root; a defect there is told on every rank before
+  // the run goes on (ruling WM-R58 m10).
+  std::string local_error;
+  try
   {
-    for (const auto &row : served.rows)
+    if (Mpi::Root(mesh.GetComm()))
     {
-      table.AddRow(row);
+      for (const auto &row : served.rows)
+      {
+        table.AddRow(row);
+      }
+      AddMaxwellBatch(record, served, raw);
     }
-    AddMaxwellBatch(record, served, raw);
   }
+  catch (const std::exception &e)
+  {
+    local_error = std::string("IDENTIFICATION v2 STOP in the Maxwell batch: ") + e.what();
+  }
+  StopOnAnyRank(mesh.GetComm(), local_error);
 }
 
 }  // namespace palace::identv2

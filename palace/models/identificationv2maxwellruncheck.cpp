@@ -308,6 +308,7 @@ MaxwellRunChecksOnRoot(MPI_Comm comm, const std::vector<MaxwellRunCheck> &rows,
       if (t == thin.end())
       {
         x.thin.fill(MaxwellRunCheck::kNaN);  // no record of the run at that field
+        x.cause = (x.cause.empty() || x.cause == "-") ? "NOT-USED" : x.cause;  // M1 MINOR-5
       }
       else
       {
@@ -375,12 +376,9 @@ void WriteMaxwellRunChecks(const std::string &path, std::span<const MaxwellRunCh
     for (auto &[name, cell] : text)
     {
       cell = cell.empty() ? std::string("-") : cell;  // an empty cell reads '-'
-      if (cell.find(',') != std::string::npos)
-      {
-        throw std::logic_error("identification v2 Maxwell run checks: a text cell holds a "
-                               "comma: " +
-                               cell);
-      }
+      // The table's text cells hold no comma (tablecsv.hpp): one is written ';' (M1
+      // MINOR-5: no stop on the root after the solve).
+      std::replace(cell.begin(), cell.end(), ',', ';');
       table[name] << cell;
     }
     table["source"] << static_cast<double>(raw[f].source);
