@@ -7,6 +7,7 @@
 #include <cmath>
 #include <limits>
 #include <numeric>
+#include <set>
 #include <stdexcept>
 #include <fmt/format.h>
 #include "utils/configfile.hpp"
@@ -548,6 +549,83 @@ DeviceMetal BuildDeviceMetal(const EdgeClassification &ec, const ChainSet &chain
         out.exterior_edge_pieces++;
         out.exterior_edge_length += std::hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
       }
+    }
+  }
+  return out;
+}
+
+std::vector<std::vector<int>> ConductorAttributesOf(const DeviceConductors &conductors,
+                                                    const EdgeClassification &ec)
+{
+  std::vector<std::set<int>> held(static_cast<std::size_t>(conductors.n_conductors));
+  const bool merged = !ec.merged_attribute_offsets.empty();
+  for (std::size_t t = 0; t < conductors.conductor_of_triangle.size(); t++)
+  {
+    const std::int32_t c = conductors.conductor_of_triangle[t];
+    if (c < 0)
+    {
+      continue;
+    }
+    auto &s = held.at(static_cast<std::size_t>(c));
+    s.insert(ec.triangle_attribute.at(t));
+    for (auto j = merged ? ec.merged_attribute_offsets.at(t) : 0,
+              end = merged ? ec.merged_attribute_offsets.at(t + 1) : 0;
+         j < end; j++)
+    {
+      s.insert(ec.merged_attributes.at(static_cast<std::size_t>(j)));
+    }
+  }
+  std::vector<std::vector<int>> out;
+  for (const auto &s : held)
+  {
+    out.emplace_back(s.begin(), s.end());
+  }
+  return out;
+}
+
+std::map<int, std::vector<std::string>>
+PrescribedPotentialWords(const config::BoundaryData &b)
+{
+  std::map<int, std::vector<std::string>> out;
+  const auto put = [&out](const std::vector<int> &attributes, const std::string &word)
+  {
+    for (const int a : attributes)
+    {
+      out[a].push_back(word);
+    }
+  };
+  put(b.pec.attributes, "PEC / Ground");
+  for (const auto &[index, terminal] : b.terminal)
+  {
+    put(terminal.attributes, fmt::format("Terminal {}", index));
+  }
+  for (const auto &[index, potential] : b.prescribed_potential)
+  {
+    put(potential.attributes, fmt::format("PrescribedPotential {}", index));
+    put(potential.terminal_attributes,
+        fmt::format("PrescribedPotential {} terminal", index));
+  }
+  return out;
+}
+
+std::vector<TwoPotentialConductor>
+TwoPotentialConductorsOf(const std::vector<std::vector<int>> &conductor_attributes,
+                         const std::map<int, std::vector<std::string>> &words)
+{
+  std::vector<TwoPotentialConductor> out;
+  for (std::size_t c = 0; c < conductor_attributes.size(); c++)
+  {
+    std::set<std::string> held;
+    for (const int a : conductor_attributes[c])
+    {
+      if (const auto it = words.find(a); it != words.end())
+      {
+        held.insert(it->second.begin(), it->second.end());
+      }
+    }
+    if (held.size() > 1)
+    {
+      out.push_back({static_cast<std::int32_t>(c), {held.begin(), held.end()}});
     }
   }
   return out;

@@ -229,6 +229,11 @@ struct WiringRoot
   std::vector<owners::KeptChain> chains;
   std::vector<PlanSheet> sheets;
   double to_um = 0.0, R = 0.0;
+  // WR-R66 (4): each device conductor's boundary attributes (ConductorAttributesOf) and its
+  // name (DeviceConductors::name in the classification's units; x to_um in um), for the
+  // conductors at two potentials.
+  std::vector<std::vector<int>> conductor_attributes;
+  std::vector<std::array<double, 3>> conductor_name;
 };
 WiringRoot WiringRootOf(const EdgeClassification &classification, const ChainSet &chains,
                         const DeviceStageResult &device, const SplitStageInput &split_input,

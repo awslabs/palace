@@ -14,6 +14,7 @@
 #include "fem/coefficient.hpp"
 #include "fem/gridfunction.hpp"
 #include "models/identificationv2.hpp"
+#include "models/identificationv2conductors.hpp"
 #include "models/identificationv2library.hpp"
 #include "models/identificationv2walk.hpp"
 #include "models/identificationv2wiring.hpp"
@@ -414,6 +415,35 @@ nlohmann::json SourceMetadata(int source, const ServedPartResult &part, std::int
   return s;
 }
 
+// WR-R66 (4): the device's conductors at two prescribed potentials, named (all in the json,
+// the first three in the line); never a stop.
+nlohmann::json TwoPotentialConductorsJson(const WiringRoot &w, const IoData &iodata,
+                                          std::string &line)
+{
+  nlohmann::json named = nlohmann::json::array();
+  for (const auto &c : TwoPotentialConductorsOf(
+           w.conductor_attributes, PrescribedPotentialWords(iodata.boundaries)))
+  {
+    const auto i = static_cast<std::size_t>(c.conductor);
+    const auto &x = w.conductor_name.at(i);
+    const std::array<double, 3> um{x[0] * w.to_um, x[1] * w.to_um, x[2] * w.to_um};
+    named.push_back({{"Conductor", c.conductor},
+                     {"NameUm", um},
+                     {"Potentials", c.potentials},
+                     {"Attributes", w.conductor_attributes[i]}});
+    std::string words;
+    for (const auto &p : c.potentials)
+    {
+      words += (words.empty() ? "" : ", ") + p;
+    }
+    line += (named.size() <= 3)
+                ? fmt::format("; conductor {} at ({:.6g}, {:.6g}, {:.6g}) um: {}",
+                              c.conductor, um[0], um[1], um[2], words)
+                : "";
+  }
+  return named;
+}
+
 }  // namespace
 
 ElectrostaticServing
@@ -504,6 +534,19 @@ ServeElectrostaticRun(const IoData &iodata, const ResponseCorrection &request,
   out.metadata["Words"] = words;
   out.metadata["Records"] = out.solve.records.size();
   out.metadata["MaLibraryConvergenceBar"] = kMaLibraryConvergenceBar;
+  if (route.root)
+  {
+    std::string first;
+    const auto named = TwoPotentialConductorsJson(*route.root, iodata, first);
+    Mpi::Print(
+        comm,
+        "Identification v2 conductors: {} carry two prescribed potentials (a terminal "
+        "configuration made by attribute must hold one potential a connected "
+        "conductor){}\n",
+        named.size(), first);
+    out.metadata["TwoPotentialConductors"] = {{"Count", named.size()},
+                                              {"Conductors", named}};
+  }
   return out;
 }
 

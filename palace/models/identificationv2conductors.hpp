@@ -16,6 +16,10 @@
 namespace palace
 {
 class IoData;
+namespace config
+{
+struct BoundaryData;
+}  // namespace config
 }  // namespace palace
 
 namespace palace::identv2
@@ -105,6 +109,30 @@ DeviceMetal BuildDeviceMetal(const EdgeClassification &classification,
                              const ChainSet &chains,
                              const std::map<int, BoundaryMaterial> &materials,
                              const std::array<double, 6> &box);
+
+// WR-R66 (4): the boundary attributes each device conductor holds (its kept triangles' and
+// their merged copies', increasing), by conductor id.
+std::vector<std::vector<int>>
+ConductorAttributesOf(const DeviceConductors &conductors,
+                      const EdgeClassification &classification);
+
+// The prescribed potentials of a boundary attribute by the configuration's words: "PEC /
+// Ground", "Terminal i", "PrescribedPotential i" and "PrescribedPotential i terminal"
+// (its 1-V terminal attributes).
+std::map<int, std::vector<std::string>>
+PrescribedPotentialWords(const config::BoundaryData &boundaries);
+
+// A CONDUCTOR AT TWO PRESCRIBED POTENTIALS (WR-R66 (4)): its attributes hold two or more
+// words. Named for the designer, never a stop: a terminal configuration made by attribute
+// must hold one potential a connected conductor.
+struct TwoPotentialConductor
+{
+  std::int32_t conductor = 0;
+  std::vector<std::string> potentials;  // the words, sorted
+};
+std::vector<TwoPotentialConductor>
+TwoPotentialConductorsOf(const std::vector<std::vector<int>> &conductor_attributes,
+                         const std::map<int, std::vector<std::string>> &words);
 
 }  // namespace palace::identv2
 

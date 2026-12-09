@@ -714,6 +714,8 @@ WiringRoot WiringRootOf(const EdgeClassification &classification, const ChainSet
   w.sheets = std::move(preflight.sheets);
   w.to_um = split_input.to_um;
   w.R = split_input.params.R;
+  w.conductor_attributes = ConductorAttributesOf(device.metal.conductors, classification);
+  w.conductor_name = device.metal.conductors.name;
   return w;
 }
 

@@ -1102,6 +1102,16 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     (now dropped once their records are formed), the heap's free pages are given back to
     the system (glibc's malloc_trim); the stage lines print the bytes given back. Outputs
     unchanged.
+  - IDENTIFICATION v2, A CONDUCTOR AT TWO PRESCRIBED POTENTIALS IS NAMED (lane idv2-wire,
+    ruling WR-R66 (4)): an electrostatic run on the new route prints one line naming the
+    device's connected conductors whose boundary attributes (their faces' and the merged
+    copies') are listed under two or more of PEC / Ground, a Terminal, a PrescribedPotential
+    or its terminal attributes, and palace.json counts and lists them
+    (SurfaceResponse.V2Serving.TwoPotentialConductors: the conductor, its name in um, its
+    words and attributes). Such a conductor is held at 1 V and 0 V at once (a terminal
+    configuration made by attribute must hold one potential a connected conductor); the
+    stored models' contact check refuses its owners as CONDUCTORS. Never a stop. Switch-off
+    outputs unchanged.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the
