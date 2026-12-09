@@ -37,9 +37,10 @@ struct ChainSet;
 // 14.3 (2); rulings P6-R101, P6-R102): THE WIRING OF THE LOOKUP INTO A RUN. With the switch
 // on and a Version-4 library, after the preflight (a2) the root forms the 3D owners the
 // lookup reads, the one lookup runs inside the broadcast of the hand-over, and the
-// hand-over's dump is written. NOTHING IS APPLIED HERE: a full electrostatic run is served
-// after its solve (lane idv2-wire, W6b), a Maxwell one or one with adaptive rounds stops by
-// name after the dump; a PreflightOnly run serves no corrected feature.
+// hand-over's dump is written. NOTHING IS APPLIED HERE: a full run is served after its
+// solve (electrostatic: lane idv2-wire, W6b; eigenmode and driven: lane idv2-wire-mx),
+// with adaptive rounds too (each level re-makes its route: lane idv2-census); a parked
+// Maxwell mode stops by name; a PreflightOnly run serves no corrected feature.
 //
 
 // THE PROCESS OF A VERSION-4 INDEX AS READ (P6-R98 (1), R101 Q1): R_um its MatchingRadius

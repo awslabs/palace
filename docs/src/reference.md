@@ -3583,10 +3583,15 @@ route. Each row of `surface-participation.csv` carries `p corrected` over `E_con
 `p corrected over the raw total` over `E_raw`, at the mode's index or the driven step, its
 frequency and its excitation; `palace.json` holds `SurfaceResponse.V2Serving` (one entry
 a field) and, with `"PatchEnergy": true`, `surface-response-owners.csv` lists the served
-records. Every row of this route reads `DO-NOT-USE` until its resolution census exists. A
-Maxwell run on a Version-4 library asking for a self-consistent correction
-(`CorrectionMode` `"SelfConsistent"` or `"Both"`) or a fixed-flux one stops by name, as
-does one with adaptive mesh refinement.
+records. At every adaptive level each row of this route is read by the settled test: it
+reads `RESOLVED-INTERIM` when both columns (and, for an eigenmode, the mode's frequency)
+moved by less than 1 % a doubling of the unknowns since the latest level with at least 1.2
+times fewer, with the same served set; else `MARGINAL` with its cause; a run on one mesh
+reads `MARGINAL` with `resolution not evaluated: one mesh; run adaptive rounds` (summary
+`CHECK`). A Maxwell run on a Version-4 library asking for a self-consistent correction
+(`CorrectionMode` `"SelfConsistent"` or `"Both"`) or a fixed-flux one stops by name;
+eigenmode and driven runs go on with adaptive mesh refinement (each level re-makes its
+route).
 
 ### Coverage of the response correction
 

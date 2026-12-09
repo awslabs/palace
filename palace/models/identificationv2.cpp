@@ -658,9 +658,9 @@ RouteIdentification(const config::ElectrostaticSolverData::ResponseCorrectionDat
              route->handover_bytes);
   // A FULL run: the serving plan on the root with its ledgers L1, L4, L2 (lane idv2-wire,
   // W2; a failing one is a named stop on every rank); an electrostatic run goes on with the
-  // route held for the serving after its solve (W6b), also with adaptive rounds: each level
-  // re-makes its route (lane idv2-census, K1); a Maxwell one stops by name, and one with
-  // adaptive rounds by its own name.
+  // route held for the serving after its solve (W6b), a Maxwell one (lane idv2-wire-mx) on
+  // whole fields; both also with adaptive rounds: each level re-makes its route (lane
+  // idv2-census, K1, E-11); a parked Maxwell mode stops by name below.
   if (!request.preflight_only)
   {
     std::string plan_stop;
