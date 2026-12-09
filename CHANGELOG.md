@@ -798,22 +798,34 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     `SurfaceResponse.V2Serving.Resolution` (the constants, their bases, the tag, the route
     digest). Switch-off outputs unchanged.
   - IDENTIFICATION v2, THE RESOLUTION WORD OF EIGENMODE AND DRIVEN RUNS (lane idv2-census,
-    step two; in progress; rulings CN-R31, CN-R32): A CHANGE OF THE MAXWELL OUTPUTS: since
+    step two; in progress; rulings CN-R31, CN-R32, CN-R37, CN-R38): A CHANGE OF THE MAXWELL
+    OUTPUTS: since
     the join of the Maxwell serving, an eigenmode or driven run of the new route on one mesh
     reads its rows `MARGINAL` with the sentence `resolution not evaluated: one mesh; run
     adaptive rounds`, summary `CHECK` (they read `NOT-EVALUATED`, `DO-NOT-USE`): decision
     2580's rule for every run of the new route on one mesh. A row of the new route whose
     served set was not read at its level or at its anchor (an empty digest) reads `MOVING:
     SERVED-SET-NOT-READ` and never settles. EIGENMODE AND DRIVEN RUNS OF THE NEW ROUTE UNDER
-    ADAPTIVE ROUNDS (the stop lifted in the step's last commit): the route is made again on
+    ADAPTIVE ROUNDS (the stop lifted in its own commit, E-11; the Maxwell form's geometry
+    cache lifted after it, E-16): the route is made again on
     every level's mesh; each field's rows carry the route's digest, the field's own held
     served-set record, its walls' `m90_wall` (the walls census runs in the Maxwell serving)
     and, for a mode, its lumped ports' |EPR| in the join's fingerprint; the settled test reads
     every row at every level against its own chain: a mode by the table's join, then, on the
     new route only, a mode the rule left unjoined joins the one previous mode no mode joined
     when its fingerprint passes with that one alone, both ways (a crossing of two distinct
-    modes is followed; anything ambiguous stays `MOVING: UNMATCHED`); a driven sample by its
-    point and frequency. The old route's joins are unchanged. Switch-off outputs unchanged.
+    modes is followed; a mode passing with two stays `MOVING: UNMATCHED`; LIMITS: an entering
+    and a leaving mode whose fingerprints pass with each other alone are joined at any
+    frequency, and the rule joins one mode a level at any frequency: such a join reads a jump
+    unless the frequency, both values and the served sets all agree); a driven sample by its
+    point and frequency. An eigenmode row of the new route settles only if its mode's
+    frequency also moved by less than the same 1 % a doubling since the anchor (read first,
+    else `MOVING: FREQUENCY`); on a window's eigenmode run at Order 1 (levels 2 -> 3) three
+    modes moved 4.78 / 3.34 / 2.96 % a doubling: their rows read `MOVING: FREQUENCY`, no word
+    changes (all `MARGINAL`). A followed join is printed as followed, with the rule's reason;
+    each field prints one line of its rows' readings (the fingerprint's ports, the walls' m90
+    by Type, the served set's digest). The old route's joins are unchanged. Switch-off
+    outputs unchanged.
   - IDENTIFICATION v2, PACKAGE P7, THE WIRING (lane idv2-wire, in progress; rulings WR-R1,
     WR-R2): with the switch on and a Version-4 library the seam now HOLDS what it hands on:
     the hand-over and its owners' rows on every rank, the index's build names, and on the

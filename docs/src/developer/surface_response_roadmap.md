@@ -196,7 +196,12 @@ summary word; the constants and their bases are in
 product's route. An eigenmode or driven run with adaptive rounds is read the same way, each
 field's rows against their own chain: a mode by the table's join (on the new route a mode the
 rule left unjoined joins the one previous mode whose fingerprint alone passes, both ways), a
-driven sample by its point and frequency; a row with no chain reads MOVING: UNMATCHED. A later
+driven sample by its point and frequency; a row with no chain reads MOVING: UNMATCHED. A mode
+settles only if its frequency also moved by less than the same bar since the anchor (read
+first: else MOVING: FREQUENCY). The follow step joins an entering and a leaving mode whose
+fingerprints pass with each other alone at any frequency, and the rule joins one mode a level
+at any frequency: such a join reads a jump unless the frequency, both values and the served
+sets all agree. A later
 stage's settings are constants read under the switch, never configuration keys.
 The test bridge `palace/utils/npyarray.hpp` reads and writes NumPy `.npy` / `.npz` files bit
 for bit, so that unit tests feed stored binary64 test arrays (the identification's reference
