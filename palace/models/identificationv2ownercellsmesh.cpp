@@ -582,6 +582,7 @@ std::int32_t SampleLabelOf(const BroadcastGeometry &geometry, std::int32_t owner
 {
   const std::uint8_t raw = (owner >= 0) ? geometry.raw[static_cast<std::size_t>(owner)] : 0;
   return (raw & split::kOwnerOpenFace)       ? kLabelRawOpenFace
+         : (raw & kRawSide)                  ? kLabelRawSide
          : (raw & split::kOwnerStationCheck) ? kLabelRawStationCheck
          : (raw & kRawPartition)             ? kLabelRawPartition
          : (raw & kRawKeyTie)                ? kLabelRawKeyTie
@@ -786,7 +787,8 @@ OwnerCellsResult RunOwnerCells(MPI_Comm comm, const std::vector<TargetEntry> &en
   {
     cn.raw_open_face += (r & split::kOwnerOpenFace) ? 1 : 0;
     cn.raw_station_check +=
-        ((r & split::kOwnerStationCheck) && !(r & split::kOwnerOpenFace)) ? 1 : 0;
+        ((r & split::kOwnerStationCheck) && !(r & (split::kOwnerOpenFace | kRawSide))) ? 1
+                                                                                       : 0;
     cn.raw_side += ((r & kRawSide) && !(r & split::kOwnerOpenFace)) ? 1 : 0;
   }
   // THE CROSSING OWNERS (6.4, 6.5): every rank's marks gathered to the root and joined.
@@ -837,6 +839,7 @@ OwnerCellsResult RunOwnerCells(MPI_Comm comm, const std::vector<TargetEntry> &en
     {
       const std::uint8_t r = geometry.raw[k];
       c.cause = (r & split::kOwnerOpenFace)       ? CrossingCause::kRawOpenFace
+                : (r & kRawSide)                  ? CrossingCause::kRawSide
                 : (r & split::kOwnerStationCheck) ? CrossingCause::kRawStationCheck
                 : (r & kRawPartition)             ? CrossingCause::kRawPartition
                                                   : CrossingCause::kRawKeyTie;
@@ -985,10 +988,10 @@ std::vector<double> Scaled(const std::vector<double> &v, double k)
 }
 
 // The ledger's labels of a slot that are not owners, in the dump's column order.
-constexpr std::array<std::int32_t, 9> kFaceColumns = {
+constexpr std::array<std::int32_t, 10> kFaceColumns = {
     kLabelFace,        kPartOutside, kPartUncertified,   kLabelRawStationCheck,
     kLabelRawOpenFace, kLabelCurved, kLabelRawPartition, kLabelRawKeyTie,
-    kLabelDegenerate};
+    kLabelDegenerate,  kLabelRawSide};
 
 }  // namespace
 
@@ -1166,11 +1169,13 @@ OwnerCellsDumpFiles(const BroadcastGeometry &geometry,
                        "RAW-OWNER-LIST-PARTITION",
                        "RAW-CANONICAL-KEY-TIE",
                        "DEGENERATE-TARGET-ELEMENT",
+                       "RAW-SIDE",
                        "owners"};
-  j["crossing_causes"] = {
-      "NO-STATION-DOMAIN", "BOX-ENTRY-UNREAD",         "RAW-STATION-CHECK",
-      "RAW-OPEN-FACE",     "STATIONS-CLASSED",         "BOX-ENTRY",
-      "RAW-UNDECLARED",    "RAW-OWNER-LIST-PARTITION", "RAW-CANONICAL-KEY-TIE"};
+  j["crossing_causes"] = {"NO-STATION-DOMAIN",     "BOX-ENTRY-UNREAD",
+                          "RAW-STATION-CHECK",     "RAW-OPEN-FACE",
+                          "STATIONS-CLASSED",      "BOX-ENTRY",
+                          "RAW-UNDECLARED",        "RAW-OWNER-LIST-PARTITION",
+                          "RAW-CANONICAL-KEY-TIE", "RAW-SIDE"};
   j["counts"] = {{"owners", cn.owners},
                  {"segments", cn.segments},
                  {"target_elements", cn.elements},
@@ -1188,7 +1193,7 @@ OwnerCellsDumpFiles(const BroadcastGeometry &geometry,
                  {"uncertified_leaves by the site premise", cn.uncertified_premise},
                  {"samples", cn.samples},
                  {"RAW-STATION-CHECK owners", cn.raw_station_check},
-                 {"RAW-STATION-CHECK owners by the split stage's side words", cn.raw_side},
+                 {"RAW-SIDE owners", cn.raw_side},
                  {"RAW-OPEN-FACE owners", cn.raw_open_face},
                  {"crossing", cn.crossing},
                  {"CHAIN-END-ULP", geometry.chain_end_ulp},
@@ -1237,7 +1242,7 @@ std::string OwnerCellsLine(const BroadcastGeometry &geometry,
              "CURVED-TARGET-ELEMENT, {:d} DEGENERATE-TARGET-ELEMENT, {:d} QUAD-BILINEAR); "
              "{:d} leaves, {:d} cut, {:d} "
              "uncertified (area net {:d} refusals / {:d} uncertified; site premise {:d} / "
-             "{:d}); raw owners {:d} RAW-STATION-CHECK (of which {:d} by the split stage's "
+             "{:d}); raw owners {:d} RAW-STATION-CHECK, {:d} RAW-SIDE (the split stage's "
              "side words OFF-PLANE and METAL-SIDE-UNDECIDED), {:d} RAW-OPEN-FACE; crossing "
              "owners "
              "{:d} NO-STATION-DOMAIN, {:d} BOX-ENTRY-UNREAD; the ledger's largest closure "

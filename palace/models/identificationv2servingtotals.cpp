@@ -35,10 +35,11 @@ constexpr const char *kCellNotEvaluatedWord = "D-NOT-EVALUATED";
 
 // The words of the labels below 0 (contract 4): P4's (OUTSIDE has none) and the serving's
 // classes (servingcells.hpp).
-constexpr std::array<std::pair<std::int32_t, const char *>, 15> kLabelWords = {
+constexpr std::array<std::pair<std::int32_t, const char *>, 16> kLabelWords = {
     {{owners::kPartOutside, ""},
      {owners::kPartUncertified, "UNCERTIFIED"},
      {owners::kLabelRawStationCheck, "RAW-STATION-CHECK"},
+     {owners::kLabelRawSide, "RAW-SIDE"},
      {owners::kLabelRawOpenFace, "RAW-OPEN-FACE"},
      {owners::kLabelRawPartition, "RAW-OWNER-LIST-PARTITION"},
      {owners::kLabelRawKeyTie, "RAW-CANONICAL-KEY-TIE"},
@@ -51,6 +52,24 @@ constexpr std::array<std::pair<std::int32_t, const char *>, 15> kLabelWords = {
      {kClassContent, "CONTENT"},
      {kClassNoFoot, "NO-FOOT"},
      {kClassStationClipped, "STATION-CLIPPED"}}};
+// No two labels of the table share a value (a new label of P4's or of the serving's takes
+// a free one: MINORS 147's first value was the serving's OWN-STRETCH).
+static_assert(
+    []
+    {
+      for (std::size_t i = 0; i < kLabelWords.size(); i++)
+      {
+        for (std::size_t j = i + 1; j < kLabelWords.size(); j++)
+        {
+          if (kLabelWords[i].first == kLabelWords[j].first)
+          {
+            return false;
+          }
+        }
+      }
+      return true;
+    }(),
+    "two labels of one value");
 
 // A label P4's samples carry and the serving keeps as it is (L3's labels compared one by
 // one): OUTSIDE, UNCERTIFIED and P4's raw causes; never the face, CURVED or DEGENERATE
@@ -59,7 +78,8 @@ bool KeptFromP4(std::int32_t c)
 {
   return c == owners::kPartOutside || c == owners::kPartUncertified ||
          c == owners::kLabelRawStationCheck || c == owners::kLabelRawOpenFace ||
-         c == owners::kLabelRawPartition || c == owners::kLabelRawKeyTie;
+         c == owners::kLabelRawPartition || c == owners::kLabelRawKeyTie ||
+         c == owners::kLabelRawSide;
 }
 
 // The unboxed target entries of each Type (their slots).

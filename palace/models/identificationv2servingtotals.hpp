@@ -31,12 +31,12 @@ std::size_t ServedTypeOf(int interface_type);
 bool RecordServed(const OwnerRecord &record);
 
 // A CLASS LABEL'S WORD (contract 4): the word its raw energy is counted by. P4's labels by
-// P4's words (UNCERTIFIED, RAW-STATION-CHECK, RAW-OPEN-FACE, CURVED-TARGET-ELEMENT,
-// RAW-OWNER-LIST-PARTITION, RAW-CANONICAL-KEY-TIE, DEGENERATE-TARGET-ELEMENT); WEDGE,
-// OWN-STRETCH, NO-RUN, NOT-HANDED, CONTENT, NO-FOOT, STATION-CLIPPED; an owner's label the
-// plan's word of that owner; a run's label the table's word of that run; a record's label
-// its own word (empty: served). OUTSIDE and the face label have no word; they and a label
-// that is none of these: std::logic_error.
+// P4's words (UNCERTIFIED, RAW-STATION-CHECK, RAW-SIDE, RAW-OPEN-FACE,
+// CURVED-TARGET-ELEMENT, RAW-OWNER-LIST-PARTITION, RAW-CANONICAL-KEY-TIE,
+// DEGENERATE-TARGET-ELEMENT); WEDGE, OWN-STRETCH, NO-RUN, NOT-HANDED, CONTENT, NO-FOOT,
+// STATION-CLIPPED; an owner's label the plan's word of that owner; a run's label the
+// table's word of that run; a record's label its own word (empty: served). OUTSIDE and the
+// face label have no word; they and a label that is none of these: std::logic_error.
 std::string CellClassWord(std::int32_t label, const CellClassTable &table,
                           const ServingPlan &plan, std::span<const ServedRecord> records);
 

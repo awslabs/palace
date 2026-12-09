@@ -1137,6 +1137,14 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     were handed and left uncounted); they are counted raw by that word in the station
     ledger, as a section home's are (ruling P6-R123). No station of the twins or the chips
     is of this kind. Switch-off outputs unchanged.
+  - IDENTIFICATION v2, RAW-SIDE IS A WORD OF THE OWNER CELLS' LEDGER (lane idv2-wire,
+    MINORS 147): the cells of an owner the split stage leaves raw by a side word (OFF-PLANE,
+    METAL-SIDE-UNDECIDED) are booked under their own label RAW-SIDE, not under
+    RAW-STATION-CHECK: the owner cells' line reads 'raw owners <n> RAW-STATION-CHECK, <m>
+    RAW-SIDE (...)', the dump's JSON counts 'RAW-SIDE owners' (the key 'RAW-STATION-CHECK
+    owners by the split stage's side words' is gone) and lists RAW-SIDE among its face
+    columns and crossing causes, `OwnerCells.face.npy` gains that column before the owners'
+    sum (11 columns), and the coverage line names the word. No energy moves.
   - IDENTIFICATION v2, THE SERVING NEVER READS AN OWNER'S KEY END APART (lane idv2-wire,
     MINORS 144): stated at the cell classifier and pinned by a case (the canonical key's
     direction and metal side flipped together leave every class and energy bit for bit).
