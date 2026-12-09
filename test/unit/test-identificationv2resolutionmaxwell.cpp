@@ -344,4 +344,145 @@ TEST_CASE(
   CHECK(RowAt(three, 2, 1).resolution == kMarginal);
 }
 
+// THE REVIEW'S CASES R2-1, R2-10 AND R2-11 (the fresh review of package 2, reviewer gen509:
+// lanes/idv2-census/review-battery2/cases/test-review2-modepairing.cpp, sha256
+// e2fa63105db50836398c46d643e8a5afabbf7d6014a6db4fe4bc61096bc7ffa8), copied with their
+// helpers; R2-1 and R2-11 changed from the review's probes to the ruled reading (CN-R37
+// (1)): the join stays, the row reads MOVING: FREQUENCY, never RESOLVED.
+namespace review2
+{
+// A mode: point, frequency, SA and MS (raw = corrected), served digest.
+struct Q
+{
+  int point;
+  double f, sa, ms;
+  std::string served = "S";
+};
+using Rows = std::vector<SurfaceParticipationRow>;
+Rows Make(int it, long long n, double m90, const std::vector<Q> &qs, bool v2 = true)
+{
+  Rows rows;
+  for (const auto &q : qs)
+  {
+    for (int i : {1, 2})
+    {
+      SurfaceParticipationRow r;
+      r.problem = "Eigenmode", r.point = q.point, r.frequency = q.f, r.interface = i;
+      r.type = (i == 1) ? "SA" : "MS", r.iteration = it, r.unknowns = n;
+      r.version4_route = v2,
+      r.coverage = std::string(CoverageStatusName(CoverageStatus::OK));
+      r.p_raw = r.p_corrected = (i == 1) ? q.sa : q.ms;
+      r.p_corrected_raw_total = 0.9 * r.p_raw, r.m90 = m90, r.route_digest = "route";
+      r.served_digest = q.served;
+      rows.push_back(r);
+    }
+  }
+  return rows;
+}
+struct Lv
+{
+  Rows rows;
+  std::map<int, ParticipationModeJoin> joins;
+};
+Lv Next(const Rows &rows, const Lv *prev)
+{
+  Lv l;
+  l.rows = AddParticipationTypeTotals(rows);
+  l.joins = JoinParticipationLevel(l.rows, prev ? &prev->rows : nullptr,
+                                   BuiltInParticipationVerdictBars(), 2);
+  return l;
+}
+const SurfaceParticipationRow &At(const Lv &l, int point, int i)
+{
+  for (const auto &r : l.rows)
+  {
+    if (!r.type_total && r.point == point && r.interface == i)
+    {
+      return r;
+    }
+  }
+  throw std::logic_error("no such row in the hand-made level");
+}
+bool Resolved(const SurfaceParticipationRow &r)
+{
+  return r.resolution.rfind("RESOLVED", 0) == 0;
+}
+const std::vector<Q> kAB = {{1, 5.0, 0.8, 0.2}, {2, 6.0, 0.2, 0.8}};
+const std::string kFrequencyMoving = "MOVING: " + std::string(kResolutionFrequencyMoved);
+}  // namespace review2
+
+TEST_CASE(
+    "IdentificationV2 resolution of a Maxwell run: THE REVIEW'S R2-1 (ruling CN-R37): a "
+    "mode that enters 3 GHz away is followed to one that left and reads MOVING: "
+    "FREQUENCY, never RESOLVED; the join printed as followed; the old route refuses it",
+    "[identificationv2][Serial]")
+{
+  using namespace review2;
+  for (const bool v2 : {true, false})
+  {
+    INFO((v2 ? "new route" : "old route"));
+    const auto one = Next(Make(1, 1000, 2.0, kAB, v2), nullptr);
+    const auto two =
+        Next(Make(2, 2000, 1.5, {{1, 5.01, 0.8008, 0.2002}, {2, 9.0, 0.2002, 0.8008}}, v2),
+             &one);
+    CHECK(two.joins.at(1).joined);
+    CHECK(two.joins.at(2).joined ==
+          v2);  // followed on the new route (option (b) not taken)
+    CHECK(!Resolved(At(two, 2, 1)));
+    CHECK(!Resolved(At(two, 2, 2)));
+    if (v2)
+    {
+      CHECK(At(two, 2, 1).convergence == kFrequencyMoving);
+      CHECK(At(two, 1, 1).resolution == kResolved);  // A: 5 -> 5.01 GHz, 0.2 % a doubling
+      const auto block = ParticipationLogBlock(
+          two.rows, 2, 2000, 1000, BuiltInParticipationVerdictBars(), 2, two.joins);
+      CHECK(block.find(" mode 2 <- mode 2 of iteration 1: 6 -> 9 GHz") !=
+            std::string::npos);
+      CHECK(block.find(
+                "(followed by fingerprint; the rule: gap not below half the spacing)") !=
+            std::string::npos);
+    }
+  }
+}
+
+TEST_CASE("IdentificationV2 resolution of a Maxwell run: THE REVIEW'S R2-10: two new modes "
+          "far from one that left both pass with it: both stay refused",
+          "[identificationv2][Serial]")
+{
+  using namespace review2;
+  const auto one = Next(Make(1, 1000, 2.0, kAB), nullptr);
+  const auto two = Next(
+      Make(2, 2000, 1.5,
+           {{1, 5.01, 0.8008, 0.2002}, {2, 7.0, 0.2002, 0.8008}, {3, 8.0, 0.22, 0.78}}),
+      &one);
+  CHECK(two.joins.at(1).joined);
+  for (int p : {2, 3})
+  {
+    INFO("mode " << p);
+    CHECK(!two.joins.at(p).joined);
+    CHECK(At(two, p, 1).convergence == "MOVING: UNMATCHED");
+  }
+}
+
+TEST_CASE(
+    "IdentificationV2 resolution of a Maxwell run: THE REVIEW'S R2-11 (ruling CN-R37): "
+    "one mode a level, joined 6 -> 9 GHz by the rule, reads MOVING: FREQUENCY, never "
+    "RESOLVED",
+    "[identificationv2][Serial]")
+{
+  using namespace review2;
+  const auto one = Next(Make(1, 1000, 2.0, {{1, 6.0, 0.2, 0.8}}), nullptr);
+  const auto two = Next(Make(2, 2000, 1.5, {{1, 9.0, 0.2002, 0.8008}}), &one);
+  CHECK(two.joins.at(1).joined);  // the rule's own: one mode a level has no gap test
+  CHECK(two.joins.at(1).failed.empty());
+  for (int i : {1, 2})
+  {
+    CHECK(At(two, 1, i).convergence == kFrequencyMoving);
+    CHECK(!Resolved(At(two, 1, i)));
+    CHECK(At(two, 1, i).resolution_information ==
+          "FREQUENCY: the mode's frequency moved 50 % a doubling since iteration 1 (6 -> 9 "
+          "GHz)");
+  }
+}
+
 }  // namespace palace
