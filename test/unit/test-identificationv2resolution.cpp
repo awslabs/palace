@@ -1215,4 +1215,89 @@ TEST_CASE("IdentificationV2 resolution: THE MOVE PLUS THE TERM (ruling CN-R42 (i
   CHECK(r.convergence == "MOVING");  // the move: 100 % a doubling
 }
 
+TEST_CASE(
+    "IdentificationV2 resolution: THE RE-CHECK'S SUM CASES (ruling CN-R46): the term is "
+    "added to the LARGER column's move, and divided per doubling",
+    "[identificationv2][Serial]")
+{
+  using namespace review1;
+  const auto lv =
+      [](int it, double n, double p0, double p1, std::shared_ptr<const ServedSetRecord> s)
+  {
+    ResolutionLevel l = L(it, n, p0, p1, 4.0 / it);
+    l.served_set = s, l.served_digest = s->digest, l.type = 1;  // MS
+    return l;
+  };
+  // (a) Over one doubling the columns move 0.9 and 0.5 %; the leaving run [9, 10] weighs
+  // 2.018e-3 J: the term 100 x 2.018e-3 / 1.009 = 0.2 %; 0.9 + 0.2 is not below T.
+  const auto A = SetOf({{1, 0.0, 9.0, 0.1, 0.1}, {1, 9.0, 10.0, 1.009e-3, 1.009e-3}}, {},
+                       1.0),
+             B = SetOf({{1, 0.0, 9.0, 0.1, 0.1}}, {}, 1.0);
+  auto r = ReadResolution(lv(2, 2000, 1.009, 1.005, B), {lv(1, 1000, 1.0, 1.0, A)},
+                          "Electrostatic", false);
+  CHECK(std::abs(r.per_doubling[0] - 0.9) < 1e-9);
+  CHECK(std::abs(r.per_doubling[1] - 0.5) < 1e-9);
+  CHECK(std::abs(r.served_term - 0.2) < 1e-12);
+  CHECK_FALSE(r.settled);
+  CHECK(r.convergence == "MOVING: OWNERS-CHANGED");
+  // (b) N 1000 -> 1500 (log2 1.5 = 0.585), p 1.0 -> 1.003 and a leaving run of J / U =
+  // 3e-3: the move 0.513 % plus the term 0.513 % a doubling is not below T (the term not
+  // divided per doubling, 0.3 %, would settle it).
+  const auto C =
+      SetOf({{1, 0.0, 9.0, 0.1, 0.1}, {1, 9.0, 10.0, 1.5045e-3, 1.5045e-3}}, {}, 1.0);
+  r = ReadResolution(lv(2, 1500, 1.003, 1.003, B), {lv(1, 1000, 1.0, 1.0, C)},
+                     "Electrostatic", false);
+  CHECK(std::abs(r.per_doubling[0] - 0.3 / std::log2(1.5)) < 1e-9);
+  CHECK(std::abs(r.served_term - r.per_doubling[0]) < 1e-9);
+  CHECK_FALSE(r.settled);
+  CHECK(r.convergence == "MOVING: OWNERS-CHANGED");
+}
+
+TEST_CASE(
+    "IdentificationV2 resolution: THE RE-CHECK'S RREL (ruling CN-R46): a row not read "
+    "at level 2 releases its whole history; read at level 3 against the anchor level 1 "
+    "it falls back to the digests: OWNERS-CHANGED, never RESOLVED (today's word)",
+    "[identificationv2][Serial]")
+{
+  // TODAY'S CONSERVATIVE WORD, stated: where the held record would read the set held and
+  // settle, the released row reads MOVING: OWNERS-CHANGED. Freeing only the entries before
+  // the anchor the unknowns give is a later item of the library code (MINORS-OWED row 208).
+  using namespace review1;
+  const std::vector<long long> n = {1000, 1300, 1400};
+  const auto Word = [&](bool reason_at_2)
+  {
+    std::vector<SurfaceParticipationRow> previous;
+    std::string word;
+    for (int k = 1; k <= 3; k++)
+    {
+      // Level 3's union ends 2e-6 (> q) later; the run weighs 2e-12 J (term ~ 4e-8 %).
+      const auto s = SetOf({{1, 0.0, k == 3 ? 10.0 + 2e-6 : 10.0, 1e-12, 1e-12}}, {}, 1.0);
+      std::vector<SurfaceParticipationRow> rows = {
+          Row(1, "SA", k, n[k - 1], 0.01, 4.5 - 0.5 * k, s)};
+      if (reason_at_2 && k == 2)
+      {
+        rows[0].reason = "a reason not to be evaluated (the re-check's)";
+      }
+      rows = AddParticipationTypeTotals(rows);
+      JoinParticipationLevel(rows, k > 1 ? &previous : nullptr,
+                             BuiltInParticipationVerdictBars(), 2);
+      for (const auto &r : rows)
+      {
+        if (r.type_total)
+        {
+          word = r.convergence + " | " + r.resolution_information.substr(0, 40);
+        }
+      }
+      previous = std::move(rows);
+    }
+    return word;
+  };
+  const std::string held = Word(false), released = Word(true);
+  INFO(held);
+  INFO(released);
+  CHECK(held.rfind("SETTLED", 0) == 0);
+  CHECK(held.find("SERVED-SET-HELD") != std::string::npos);
+  CHECK(released.rfind("MOVING: OWNERS-CHANGED", 0) == 0);
+}
+
 }  // namespace palace

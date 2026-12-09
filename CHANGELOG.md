@@ -838,7 +838,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     (computed from that run's frequencies), no word
     changes (all `MARGINAL`). A followed join is printed as followed, with the rule's reason;
     each field prints one line of its rows' readings (the fingerprint's ports, the walls' m90
-    by Type, the served set's digest). The old route's joins are unchanged. Switch-off
+    by Type, the served set's digest). The old route's joins are unchanged. Cases of the
+    narrow re-check (ruling CN-R46): the frequency read against the anchor at the bar, the
+    served set's term added to the larger column's move per doubling, and today's
+    conservative word for a row read after a level it was not read (a later item). Switch-off
     outputs unchanged.
   - IDENTIFICATION v2, PACKAGE P7, THE WIRING (lane idv2-wire, in progress; rulings WR-R1,
     WR-R2): with the switch on and a Version-4 library the seam now HOLDS what it hands on:

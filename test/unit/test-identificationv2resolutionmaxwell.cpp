@@ -485,4 +485,51 @@ TEST_CASE(
   }
 }
 
+namespace
+{
+
+TEST_CASE(
+    "IdentificationV2 resolution of a Maxwell run: THE RE-CHECK'S RF1 (ruling CN-R46): "
+    "a frequency drift just under the bar settles; just over reads MOVING: FREQUENCY "
+    "(one mode a level, values and served set unchanged)",
+    "[identificationv2][Serial]")
+{
+  for (const auto &[f2, word] :
+       {std::pair{5.0495, kResolved}, std::pair{5.0505, kMarginal}})
+  {
+    const Level l1 = Join(LevelRows("Eigenmode", 1, 1000, 4.0, {Field{1, 5.0}}), nullptr);
+    const Level l2 = Join(LevelRows("Eigenmode", 2, 2000, 3.0, {Field{1, f2}}), &l1);
+    for (int interface : {1, 2})
+    {
+      INFO("f2 " << f2 << " interface " << interface);
+      const auto &row = RowAt(l2, 1, interface);
+      CHECK(row.resolution == word);
+      CHECK((row.convergence == "MOVING: FREQUENCY") == (word == kMarginal));
+    }
+  }
+}
+
+TEST_CASE(
+    "IdentificationV2 resolution of a Maxwell run: THE RE-CHECK'S RF2 (ruling CN-R46): "
+    "a jump BEFORE the anchor is not read; a jump between the anchor and the level "
+    "reads MOVING: FREQUENCY",
+    "[identificationv2][Serial]")
+{
+  for (const auto &[n3, f3, word] :
+       {std::tuple{4000LL, 9.01, kResolved}, std::tuple{2200LL, 9.01, kMarginal}})
+  {
+    INFO("N3 " << n3);
+    const Level l1 = Join(LevelRows("Eigenmode", 1, 1000, 4.0, {Field{1, 6.0}}), nullptr);
+    const Level l2 = Join(LevelRows("Eigenmode", 2, 2000, 3.0, {Field{1, 9.0}}), &l1);
+    CHECK(RowAt(l2, 1, 1).convergence == "MOVING: FREQUENCY");  // the jump: 6 -> 9 GHz
+    const Level l3 = Join(LevelRows("Eigenmode", 3, n3, 2.0, {Field{1, f3}}), &l2);
+    const auto &row = RowAt(l3, 1, 1);
+    // The anchor is L2 at 4000 unknowns (9 -> 9.01 GHz), L1 at 2200 (6 -> 9.01 GHz).
+    CHECK(row.resolution == word);
+    CHECK((row.convergence == "MOVING: FREQUENCY") == (word == kMarginal));
+  }
+}
+
+}  // namespace
+
 }  // namespace palace
