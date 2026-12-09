@@ -772,7 +772,8 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     once with their bases, all interim) now gives the words of every row of the new route at
     every level (`JoinParticipationLevel`): `RESOLVED-INTERIM` (summary `CHECK`) when both
     columns moved by less than 1 percent per doubling of the unknowns since the latest level
-    with at least 1.2 times fewer unknowns holding the same served set, with the
+    with at least 1.2 times fewer unknowns holding the same served set, or a changed one
+    whose bound's term added to the move stays below 1 % (`SERVED-SET-HELD`), with the
     walls refined; else `MARGINAL` (`CHECK`) with its reason; a run on one mesh reads
     `MARGINAL` with 'resolution not evaluated: one mesh; run adaptive rounds'; a boxed
     target row (ruling CN-R23) is read by the same test on its own values and its own
@@ -833,7 +834,8 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     point and frequency. An eigenmode row of the new route settles only if its mode's
     frequency also moved by less than the same 1 % a doubling since the anchor (read first,
     else `MOVING: FREQUENCY`); on a window's eigenmode run at Order 1 (levels 2 -> 3) three
-    modes moved 4.78 / 3.34 / 2.96 % a doubling: their rows read `MOVING: FREQUENCY`, no word
+    modes moved 4.78 / 3.34 / 2.96 % a doubling: their rows would read `MOVING: FREQUENCY`
+    (computed from that run's frequencies), no word
     changes (all `MARGINAL`). A followed join is printed as followed, with the rule's reason;
     each field prints one line of its rows' readings (the fingerprint's ports, the walls' m90
     by Type, the served set's digest). The old route's joins are unchanged. Switch-off
