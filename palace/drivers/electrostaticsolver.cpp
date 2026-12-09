@@ -6,6 +6,7 @@
 #include <Eigen/Eigenvalues>
 #include <mfem.hpp>
 #include <nlohmann/json.hpp>
+#include "drivers/electrostaticblocksolve.hpp"
 #include "fem/errorindicator.hpp"
 #include "fem/integrator.hpp"
 #include "fem/mesh.hpp"
@@ -2182,6 +2183,8 @@ ElectrostaticSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
         });
   };
 
+  // The block solve of the sources (Solver.Electrostatic.BlockSolveSize; absent: none).
+  ElectrostaticBlockSolve block_solve(iodata, laplace_op, *K, ksp);
   // Main loop over terminal boundaries.
   Mpi::Print("\nComputing electrostatic fields for {:d} {}\n", n_step,
              (n_step > 1) ? "sources" : "source");
@@ -2198,7 +2201,7 @@ ElectrostaticSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
     // Form and solve the linear system for a prescribed nonzero voltage on the specified
     // terminal.
     Mpi::Print("\n");
-    laplace_op.GetExcitationVector(idx, *K, V[step], RHS);
+    block_solve.GetExcitationVector(idx, V[step], RHS);
     if (archive_recycle_initial_guess && previous_archive_solution.Size() == V[step].Size())
     {
       Vector essential_values;

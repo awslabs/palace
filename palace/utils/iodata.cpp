@@ -24,6 +24,7 @@
 #include <nlohmann/json.hpp>
 #include "fem/bilinearform.hpp"
 #include "fem/integrator.hpp"
+#include "linalg/strumpack.hpp"
 #include "models/portexcitations.hpp"
 #include "utils/communication.hpp"
 #include "utils/enum_string.hpp"
@@ -1239,6 +1240,64 @@ void IoData::CheckConfiguration()
   // or sources of the other problem types, against the few tens of solves of one frequency
   // and excitation of a driven problem.
   solver.linear.strumpack_selective_inversion = (problem.type != ProblemType::DRIVEN);
+  // The block solve of the electrostatic sources (drivers/electrostaticblocksolve.hpp)
+  // applies one exact factorization to several right-hand sides at once and hands each
+  // source's block solution to that source's Krylov solve as its initial guess.
+  if (problem.type == ProblemType::ELECTROSTATIC &&
+      solver.electrostatic.block_solve_size > 0)
+  {
+    const auto &linear = solver.linear;
+    MFEM_VERIFY(linear.type == LinearSolver::STRUMPACK ||
+                    linear.type == LinearSolver::MUMPS,
+                "Electrostatic \"BlockSolveSize\" requires the linear solver \"Type\" "
+                "STRUMPACK or MUMPS (a block is solved by one exact factorization; MFEM's "
+                "SuperLU solver keeps the number of right-hand sides of its first solve)!");
+    MFEM_VERIFY(linear.mg_max_levels == 1,
+                "Electrostatic \"BlockSolveSize\" requires \"MGMaxLevels\": 1 (a multigrid "
+                "preconditioner is not one factorization)!");
+    MFEM_VERIFY(
+        linear.krylov_solver == KrylovSolver::FGMRES ||
+            (linear.krylov_solver == KrylovSolver::GMRES &&
+             linear.pc_side == PreconditionerSide::RIGHT),
+        "Electrostatic \"BlockSolveSize\" requires \"KSPType\" FGMRES, or GMRES with "
+        "\"PCSide\" Right (the other Krylov solvers apply the factorization again "
+        "to the initial guess)!");
+    using ArchiveMode = config::ElectrostaticSolverData::ResponseArchiveData::Mode;
+    const auto &archive = solver.electrostatic.response_archive;
+    MFEM_VERIFY(
+        linear.initial_guess == 1,
+        "Electrostatic \"BlockSolveSize\" requires \"InitialGuess\" true (the block "
+        "solution is each source's initial guess)!");
+    MFEM_VERIFY(!archive || !archive->mode || *archive->mode == ArchiveMode::NONE,
+                "Electrostatic \"BlockSolveSize\" is not supported with a "
+                "\"ResponseArchive\" mode!");
+    MFEM_VERIFY(!solver.electrostatic.response_correction,
+                "Electrostatic \"BlockSolveSize\" is not supported with a "
+                "\"ResponseCorrection\"!");
+  }
+  // Cholesky factorization of the dense fronts of STRUMPACK (linalg/strumpack.hpp).
+  if (solver.linear.strumpack_cholesky)
+  {
+    const auto &linear = solver.linear;
+    MFEM_VERIFY(
+        linear.type == LinearSolver::STRUMPACK,
+        "Linear \"STRUMPACKCholesky\" requires the linear solver \"Type\" STRUMPACK!");
+    MFEM_VERIFY(
+        problem.type == ProblemType::ELECTROSTATIC,
+        "Linear \"STRUMPACKCholesky\" is only supported for electrostatic problems!");
+    MFEM_VERIFY(linear.strumpack_compression_type == SparseCompression::NONE,
+                "Linear \"STRUMPACKCholesky\" is not supported with a "
+                "\"STRUMPACKCompressionType\" (it factors the dense fronts)!");
+    MFEM_VERIFY((boundaries.periodic.wave_vector == std::array<double, 3>{0.0, 0.0, 0.0}),
+                "Linear \"STRUMPACKCholesky\" requires a symmetric positive definite "
+                "preconditioner matrix (no Floquet wave vector)!");
+#if defined(MFEM_USE_STRUMPACK)
+    MFEM_VERIFY(StrumpackHasCholeskyFronts(),
+                "Linear \"STRUMPACKCholesky\" is not supported by this build's STRUMPACK "
+                "(it needs the Cholesky fronts of Palace's STRUMPACK patch and a CPU "
+                "build)!");
+#endif
+  }
   // Magnetostatic superconducting domains, with a London depth.
   const bool london_domains =
       problem.type == ProblemType::MAGNETOSTATIC &&

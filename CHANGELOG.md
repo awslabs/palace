@@ -19,6 +19,32 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### Interface Changes
 
+  - THE CHOLESKY FRONTS OF STRUMPACK (rulings CF-R1, CF-R2): a new key
+    `"Solver"`/`"Linear"`/`"STRUMPACKCholesky"` (false by default: without it STRUMPACK is
+    given no new option and every output is unchanged). When true, STRUMPACK factors the
+    dense fronts of the electrostatic matrix by Cholesky (`F11 = L L^H`, one triangular
+    solve and a symmetric update: about half the operations of LU) and stores L once (no
+    `F12`, no pivots); its matrix equilibration, which would make the matrix unsymmetric, is
+    skipped. A front whose pivot block is not positive definite is factored by LU (the
+    answer stays right) and the log says how many. STRUMPACK may be built with or without
+    OpenMP (the patch gives its OpenMP triangular solve the transposed cases that the
+    Cholesky fronts use). A new STRUMPACK patch of the superbuild
+    and the Spack package (`strumpack_cholesky_fronts.diff`). Refused at load unless
+    `"Type"` is STRUMPACK, the problem is electrostatic, no `"STRUMPACKCompressionType"`
+    is set and STRUMPACK is a CPU build with the patch. SchemaVer 8-6-0
+
+  - THE BLOCK SOLVE OF THE ELECTROSTATIC SOURCES (ruling AC-R1, AC-R2): a new key
+    `"Solver"`/`"Electrostatic"`/`"BlockSolveSize"` (absent or 0 by default: without it no
+    new code runs and every output is unchanged). With n > 0, the first source is solved as
+    before; then the right-hand sides of n sources at a time are solved by one application
+    of the sparse direct solver (`drivers/electrostaticblocksolve.hpp`), and each source's
+    block solution is the initial guess of its own Krylov solve: FGMRES tests it with one
+    operator application (0 iterations when it holds) and iterates on when it does not, so
+    every source keeps its own solve, count and printed lines; the log gains one line a
+    block. Values move at round-off. Requires STRUMPACK or MUMPS (SuperLU is refused: MFEM's
+    solver keeps the number of right-hand sides of its first solve), `"MGMaxLevels"` 1, `"KSPType"` FGMRES (or GMRES with `"PCSide"` Right) and `"InitialGuess"` true;
+    refused with a `"ResponseArchive"` mode and with a `"ResponseCorrection"`.
+    SchemaVer 8-5-0
   - THE TENTH SYNC WITH PALACE MAIN (438d6e65f3, the merge of #1308; decision 2544): upstream's
     plane-wave excitations (#1212), eigenmode Im{f} and Q from the energy balance (#1320), the
     MinQ search limit and the eigen AMR tolerances (#1205), MFEM's conformal tet marking
@@ -1877,6 +1903,67 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     own inputs wherever raised, and 3 (`PREPARE FAULT`) for a KeyError, a ValueError, an OSError or a
     traces refusal of the builders' own basis once the model folder exists. No Palace code or output
     changes.
+  - THE TWO-PLANE JOIN'S SECOND WAY (P10BC-R181): on a few cavities (both planes' metal outlines
+    identical in plan, a bump clipped by the cut's box) Gmsh 4.15.2's Netgen optimizer dies by
+    SIGSEGV on zero-volume slivers of exactly coplanar nodes, every time, so such a model had no
+    entry. The device-cut builder now runs a join child that died by SIGSEGV once more in a fresh
+    process; a second SIGSEGV on the same inputs makes the join by its second way, the cavity by the
+    advancing front from the start (`devcut.join --cavity-front`), recorded as `join_way`
+    `front-after-signal` with the first way's return codes, and `joined_after_signal` in build.json.
+    Every other death, and any refusal after a SIGSEGV, stays the fault `JOIN-FAULT`; every mesh the
+    first way makes is unchanged, the recipe version too; a later Gmsh that meshes those cavities
+    never reaches the second way. No Palace code or output changes.
+  - THE BUILDERS' BATCH BEFORE THE REBUILD (P10BC-R183; ONE recipe move with the join's second way
+    above: `p10b-recipe-11`, a version-2 build `p10b-recipe-12`): a check sample's entry stores its
+    order record in the builders' own form (`check_sample.order_record`: S2.12's delta, r, b_conv and
+    h_move of Orders 3, 4, 5 at level r) and its third level's pair limits in records/convergence.json,
+    as information (the entry's convergence stays null; the NOT-MADE reason names where the order legs
+    are); the samples step passes a forced check sample whose extra legs cannot run (the third level
+    over the cell cap, an order leg or a count check no node count holds) to the next model of its
+    kind by rank, recorded in samples.json (`check_pass`); build.json carries the rule version the
+    builders ran with (`stamps.rule_version`); the entry records each leg's linear-solver iterations
+    and solves and a flag where they exceed the solves (records/build.json `linear_solver`). A model
+    prepared under `p10b-recipe-9` is refused (RECIPE) and prepared again. No Palace code or output
+    changes.
+  - THE 3D LEGS' KRYLOV WRAPPER (BS2-R3): every 3D leg of the device-cut builder now names KSPType
+    FGMRES (`devcut.recipe.KSP_TYPE_3D`, was CG) for both solvers, so that the exact factorisation
+    is applied once a source instead of three times, measured on three legs as -21.0, -23.4 and
+    -16.1 % of Palace's total time with every stored matrix within 3e-14 of its largest entry, in
+    the same recipe move as the builders' batch above (`p10b-recipe-11`, version 2 `p10b-recipe-12`;
+    sections unchanged). No Palace code change; the stored tables move at round-off only (<= 2.7e-14
+    of the largest entry).
+  - THE BATCH'S FIX ROUND (P10BC-R185; inside the batch's one recipe move), ONE JOIN WAY A MODEL:
+    where a level's join child dies by SIGSEGV twice inside the cavity's volume mesh generation (the
+    child's mark `join-TAG.cavity-mark` left by both deaths), the device-cut builder clears the
+    model's window and builds it again with EVERY join by the advancing front (the base, its retry,
+    the levels, the check sample's third level, the gap check leg): no stored ladder mixes two cavity
+    meshers; build.json `front_decided_by` names the level and its children's codes, each join has
+    `join_way` `front` (it replaces `front-after-signal` above). Two SIGSEGV of which one left no mark
+    are `JOIN-FAULT`, as any death or refusal of the front; before each join child the record and
+    joined mesh of an earlier child are removed. The batch exists as two tips, the CG tip and the
+    FGMRES tip (the 3D legs' `KSPType`), which name the same recipe versions `p10b-recipe-11` / `-12`
+    for different leg settings: only ONE of them is ever merged; the other's setting, if ever wanted
+    later, is a new recipe move. No Palace code or output changes.
+  - THE TWO-PLANE JOIN FOR TWO GEOMETRIES THE REBUILD REFUSED (lane builders-fix, ruling BF-R1;
+    inside the recipe versions `p10b-recipe-11` / `-12`: no model that builds changes): (1) A WALL
+    STRIP IN PIECES: a bump that crosses a box wall leaves that wall's vacuum strip in two pieces;
+    the join now walks every loop of a strip (`devcut.join.walk_loops`; the first is the one loop of
+    before, node for node) and meshes each piece (`strip_pieces`); a loop inside another is refused
+    by name. (2) A CAVITY MESH THAT IS NOT THE CAVITY'S: where Gmsh's Delaunay (with its Netgen
+    pass) makes overlapping tetrahedra, loses a boundary face or makes none, the join's own checks
+    (`cavity_check`: the same as its final ones) refuse the first way as `CavityInvalid`, and the
+    device-cut builder joins the model's EVERY level by the advancing front (P10BC-R185 (1), ONE WAY
+    A MODEL; build.json `front_decided_by` with `first_way_invalid`); under the front a refusal
+    stays `JOIN-FAULT`. No bar, gate or recipe constant moves. No Palace code or output changes.
+  - THE FRAME'S CANONICAL FORM WITH H4 (MINORS-OWED 178; lane builders-fix): the entry writer refused a
+    frame within about 1.35e-6 rad of a quarter turn (C3 set its cosine or sine to exactly +-1 while
+    the partner stayed, and M M^T left the identity by more than 1e-12): 17 prepared frames and one
+    plan row of the rebuild. `devcut.entrycheck.canon_frame` is now the one form of the plan row's
+    frames (`keys.problem3d.frames_record`) and of the entry's frame (`devcut.entry.canon_m`): where
+    C3 alone breaks H4 for a turn, the partners of each +-1 are set to 0 (the signed permutation,
+    exact); every other frame is unchanged to the bit (the frames that pass today, among them 54
+    stored entries with a +-1 and a partner up to 9.7e-7). The writer's checks are unchanged. No
+    Palace code or output changes.
 
   - THE BUILD LIST'S 20th COLUMN `sample` (P10BC-R102, R104 (1)): one word a leg row of the device-cut
     builder's build list, read by the run harness (a model with a row not `-` keeps its full records
@@ -2788,6 +2875,15 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### Performance Improvements
 
+  - THE BATCHED INTERFACE EVALUATION of the interface response matrices (ruling AC-R2 Q4;
+    always on): the N coefficients of the pass share, at each sample, the neighbour
+    transformations and the normal made by the first one
+    (`InterfaceDielectricCoefficient::SetGeometrySource`; any other coefficient makes its
+    own), and each field's dofs on an element are gathered and transformed once for the
+    element's samples (`ElementVectorShapeCache`). Every amplitude is formed by the same
+    operations in the same order from the same inputs: the tables are equal bit for bit to
+    the former build's; the unit tests compare both forms by memcmp on a mesh of the tree.
+
   - THE BATCHED INTERFACE GRAM after the source loop (the interface response matrices of
     the N sources; lane leg-speed, ruling LP-R7): the vector shapes of an element at a
     sample are computed once for the N sources' fields (a cache shared by their N
@@ -3119,6 +3215,8 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
   - Fixed the LIBXSMM build on macOS with `SDKROOT` set, with
     [libxsmm/libxsmm#1116](https://github.com/libxsmm/libxsmm/pull/1116).
     [PR 1249](https://github.com/awslabs/palace/pull/1249).
+  - The superbuild applies STRUMPACK's patches again, and rebuilds it, when the content
+    of a patch file changes; before, only a change of the list of patches did.
 
 ## [0.20.0] - 2026-11-23
 

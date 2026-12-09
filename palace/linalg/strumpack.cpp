@@ -7,6 +7,7 @@
 
 #include <complex>
 #include <type_traits>
+#include "utils/communication.hpp"
 
 namespace palace
 {
@@ -81,8 +82,8 @@ template <typename StrumpackSolverType>
 StrumpackSolverBase<StrumpackSolverType>::StrumpackSolverBase(
     MPI_Comm comm, SymbolicFactorization reorder, SparseCompression compression,
     double lr_tol, int butterfly_l, int lossy_prec, bool reorder_reuse, int print,
-    bool factor_size_mapping, bool selective_inversion)
-  : StrumpackSolverType(comm), comm(comm)
+    bool factor_size_mapping, bool selective_inversion, bool cholesky)
+  : StrumpackSolverType(comm), comm(comm), cholesky(cholesky)
 {
   // Configure the solver.
   this->SetPrintFactorStatistics(print > 1);
@@ -122,6 +123,15 @@ StrumpackSolverBase<StrumpackSolverType>::StrumpackSolverBase(
   // Configure compression.
   ConfigureStrumpackCompression(this->solver_->options(), compression, lr_tol, butterfly_l,
                                 lossy_prec);
+
+  // Cholesky factorization of the dense fronts, for a symmetric positive definite matrix
+  // (see StrumpackHasCholeskyFronts). The matching is off (above) and STRUMPACK skips its
+  // equilibration, which would make the matrix unsymmetric.
+  if (cholesky)
+  {
+    this->solver_->options().enable_symmetric();
+    this->solver_->options().enable_positive_definite();
+  }
 
   // Store the permutation once per node. The mixed precision solver computes the ordering
   // in its single precision solver, which has its own options.
@@ -206,6 +216,55 @@ void StrumpackSolverBase<StrumpackSolverType>::SetOperator(const Operator &op)
 #endif
   StrumpackSolverType::SetOperator(A);
   hypre_CSRMatrixDestroy(csr);
+  count_cholesky_fronts = cholesky;
+}
+
+template <typename StrumpackSolverType>
+void StrumpackSolverBase<StrumpackSolverType>::Mult(const Vector &x, Vector &y) const
+{
+  StrumpackSolverType::Mult(x, y);
+  CountCholeskyFronts();
+}
+
+template <typename StrumpackSolverType>
+void StrumpackSolverBase<StrumpackSolverType>::ArrayMult(
+    const mfem::Array<const Vector *> &X, mfem::Array<Vector *> &Y) const
+{
+  StrumpackSolverType::ArrayMult(X, Y);
+  CountCholeskyFronts();
+}
+
+template <typename StrumpackSolverType>
+void StrumpackSolverBase<StrumpackSolverType>::CountCholeskyFronts() const
+{
+  // After the first solve with a new operator, which factors it: say if a front was not
+  // positive definite (STRUMPACK factored it by LU instead: the solution is right).
+  if (!count_cholesky_fronts)
+  {
+    return;
+  }
+  count_cholesky_fronts = false;
+  std::size_t n, n_lu;
+  GetCholeskyFronts(n, n_lu);
+  if (n_lu > 0)
+  {
+    Mpi::Print(comm,
+               " STRUMPACK: {:d} of the {:d} fronts were not positive definite and were "
+               "factored by LU instead of Cholesky\n",
+               n_lu, n);
+  }
+}
+
+template <typename StrumpackSolverType>
+void StrumpackSolverBase<StrumpackSolverType>::GetCholeskyFronts(std::size_t &n,
+                                                                 std::size_t &n_lu) const
+{
+  n = n_lu = 0;
+  if constexpr (StrumpackHasCholeskyFronts<
+                    std::remove_pointer_t<decltype(this->solver_)>>())
+  {
+    this->solver_->Cholesky_fronts(n, n_lu);
+  }
 }
 
 template <typename StrumpackSolverType>

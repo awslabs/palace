@@ -46,7 +46,23 @@ KINDS = ("corner-single-vertex", "corner-compound", "corner-fillet", "window-pla
 CAUSES = ("MESH-GATE", "CONTENT", "CONDUCTORS", "CONVERGENCE", "CAP", "PROFILE", "LEG", "OWNERSHIP")  # X2 (SCH-R46)
 K_CAUSES = ("NONE", "JUNCTION-GAP", "OTHER-PLANE-METAL", "BOTH", "UNDECIDED")
 EPS_M = 2.0 ** -40
+H4_BAR = 1e-12   # H4: a frame's |M M^T - I| at most this
 CHECK_ROWS_MAX = 256   # F4's precondition (SCH-R47): both sequences have period 256
+
+
+def canon_frame(M):
+    """C3 WITH H4 for a frame's 2 x 2 matrix (MINORS-OWED 178; lane builders-fix, BF-R1): each entry 0.0 within
+    EPS_M of 0 and +-1.0 within EPS_M of +-1 (C3), as before; where that alone takes a turn (M orthogonal within
+    H4_BAR) off the identity by more than H4_BAR (a turn within about 1.35e-6 rad of a quarter turn: an entry set to
+    +-1 while its partner, up to that size, stayed), the entries beside each +-1 in its row and column are set to 0.0
+    as well: the signed permutation, orthogonal exactly. Every other frame is returned as before, bit for bit (one the
+    per-entry form leaves within H4; one that was never orthogonal, which the writer's H4 refuses as before)."""
+    m = np.array(M, float)
+    c = np.where(np.abs(m) <= EPS_M, 0.0, np.where(np.abs(np.abs(m) - 1.0) <= EPS_M, np.sign(m), m)) + 0.0
+    one, eye = np.abs(c) == 1.0, np.eye(len(c))
+    if np.abs(c @ c.T - eye).max() > H4_BAR and np.abs(m @ m.T - eye).max() <= H4_BAR and one.any():
+        c = np.where(one | ~(one.any(1, keepdims=True) | one.any(0, keepdims=True)), c, 0.0) + 0.0
+    return c
 
 
 class EntryRefused(Exception):
@@ -167,7 +183,7 @@ def k_box(p, where):
         raise EntryRefused("FIELD-TYPE", "%s: the K record's box %r %r %r" % (where, M, O, b))
     m, o = np.array(M), np.array(O)
     corners = [o + x * m[0] + y * m[1] for x in b[:2] for y in b[2:]]
-    if not (np.all(np.isfinite(corners)) and b[0] < b[1] and b[2] < b[3] and np.abs(m @ m.T - np.eye(2)).max() <= 1e-12
+    if not (np.all(np.isfinite(corners)) and b[0] < b[1] and b[2] < b[3] and np.abs(m @ m.T - np.eye(2)).max() <= H4_BAR
             and p["K_grow"] > 0.0):
         raise EntryRefused("K-BOX", "%s: frame_M %r frame_O %r K_box %r K_grow %r" % (where, M, O, b, p["K_grow"]))
 
@@ -188,7 +204,7 @@ def frame_form_ok(O, M):
     m, o = np.array(M, float), np.array(O, float)
     canon = np.where(np.abs(m) <= EPS_M, 0.0, np.where(np.abs(np.abs(m) - 1.0) <= EPS_M, np.sign(m), m)) + 0.0
     return bool(np.array_equal(canon.view(np.uint64), m.view(np.uint64)) and not np.any(np.signbit(o) & (o == 0)) and
-                np.abs(m @ m.T - np.eye(2)).max() <= 1e-12)
+                np.abs(m @ m.T - np.eye(2)).max() <= H4_BAR)
 
 
 def member_names(e):
@@ -329,7 +345,7 @@ def geometry(e, A, R, field):
     if not np.array_equal(canon.view(np.uint64), M.view(np.uint64)) or \
             any(np.any(np.signbit(c) & (c == 0)) for c in coords):
         raise EntryRefused("ZERO", "a stored coordinate or the frame is not canonical")
-    if np.abs(M @ M.T - np.eye(2)).max() > 1e-12 or f["mirror"] != bool(np.linalg.det(M) < 0):
+    if np.abs(M @ M.T - np.eye(2)).max() > H4_BAR or f["mirror"] != bool(np.linalg.det(M) < 0):
         raise EntryRefused("FRAME", str(f))
     g, T = A["group"], A["T"]
     if g.size and (g.min() < -1 or g.max() > G - 1) or T.size and (T.min() < 0 or T.max() >= len(A["X"])):

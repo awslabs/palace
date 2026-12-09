@@ -4,8 +4,10 @@
 #ifndef PALACE_FEM_COEFFICIENT_HPP
 #define PALACE_FEM_COEFFICIENT_HPP
 
+#include <algorithm>
 #include <cmath>
 #include <complex>
+#include <cstring>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -441,14 +443,38 @@ private:
   // (SetVectorShapeCache; not owned). nullptr: MFEM's evaluation.
   ElementVectorShapeCache *vector_shapes = nullptr;
 
+  // The coefficient of the first field of a batched pass (SetGeometrySource; not owned): at
+  // the sample it made last, this coefficient reads its neighbour transformations and
+  // normal instead of making them again (functions of the mesh, the boundary element and
+  // the point alone: the same values bit for bit). At another sample, or nullptr: its own.
+  const InterfaceDielectricCoefficient *geometry_source = nullptr;
+  bool source_geometry = false;  // Whether the current sample's geometry is the source's
+  // The sample of this coefficient's own last Initialize, read by the coefficients whose
+  // geometry source it is.
+  int sample_element = -1;
+  double sample_point[3] = {0.0, 0.0, 0.0}, sample_normal[3] = {0.0, 0.0, 0.0};
+  bool sample_has_normal = false;
+
+  bool MadeSample(int element, const double (&point)[3], bool with_normal) const
+  {
+    return !source_geometry && sample_element == element &&
+           std::memcmp(sample_point, point, sizeof(sample_point)) == 0 &&
+           (sample_has_normal || !with_normal);
+  }
+
+  const mfem::FaceElementTransformations &SampleFET() const
+  {
+    return source_geometry ? geometry_source->FET : FET;
+  }
   // The evaluation sides at the boundary element of T (see GetInterfaceDielectricSides).
   InterfaceDielectricSides GetSides(const mfem::ElementTransformation &T) const
   {
-    const bool sum_sides = FET.Elem2 && sum_sides_marker &&
+    const auto &fet = SampleFET();
+    const bool sum_sides = fet.Elem2 && sum_sides_marker &&
                            T.Attribute <= sum_sides_marker->Size() &&
                            (*sum_sides_marker)[T.Attribute - 1];
-    return GetInterfaceDielectricSides(Type, mat_op, FET.Elem1->Attribute,
-                                       FET.Elem2 ? FET.Elem2->Attribute : 0, sum_sides);
+    return GetInterfaceDielectricSides(Type, mat_op, fet.Elem1->Attribute,
+                                       fet.Elem2 ? fet.Elem2->Attribute : 0, sum_sides);
   }
 
   // Calls f(V, attr) for the real and then the imaginary part of the field at the
@@ -476,7 +502,8 @@ private:
     mfem::Vector V(V_data, dim), W(W_data, dim);
     auto GetSideValue = [this](const mfem::ParGridFunction &U, int side, mfem::Vector &V)
     {
-      auto &elem = (side == 1) ? *FET.Elem1 : *FET.Elem2;
+      const auto &fet = SampleFET();
+      auto &elem = (side == 1) ? *fet.Elem1 : *fet.Elem2;
       if (vector_shapes)
       {
         vector_shapes->GetVectorValue(U, elem, V);  // The same value bit for bit
@@ -525,10 +552,26 @@ private:
     // Get neighboring elements and the normal vector, oriented to point into element 1.
     MFEM_ASSERT(T.ElementType == mfem::ElementTransformation::BDR_ELEMENT,
                 "Unexpected element type in InterfaceDielectricCoefficient!");
+    const double point[3] = {ip.x, ip.y, ip.z};
+    source_geometry = geometry_source &&
+                      geometry_source->MadeSample(T.ElementNo, point, normal != nullptr);
+    if (source_geometry)
+    {
+      if (normal)
+      {
+        std::copy(geometry_source->sample_normal,
+                  geometry_source->sample_normal + normal->Size(), normal->begin());
+      }
+      return;
+    }
     bool ori = GetBdrElementNeighborTransformations(T.ElementNo, ip);
+    sample_element = T.ElementNo;
+    std::memcpy(sample_point, point, sizeof(sample_point));
+    sample_has_normal = (normal != nullptr);
     if (normal)
     {
       GetNormal(T, *normal, ori);
+      std::copy(normal->begin(), normal->end(), sample_normal);
     }
   }
 
@@ -562,6 +605,20 @@ public:
   // fields of one batched pass at the same samples (the values are equal bit for bit to
   // MFEM's; nullptr restores MFEM's evaluation).
   void SetVectorShapeCache(ElementVectorShapeCache *cache) { vector_shapes = cache; }
+
+  // Read the neighbour transformations and the normal of a sample from the coefficient of
+  // another field on the same mesh when it made that sample last (the batched pass
+  // evaluates its N coefficients at each sample in turn; the values are equal bit for bit;
+  // nullptr restores this coefficient's own).
+  void SetGeometrySource(const InterfaceDielectricCoefficient *source)
+  {
+    MFEM_VERIFY(!source ||
+                    (source != this && !source->geometry_source && &source->mesh == &mesh),
+                "A geometry source must be another coefficient on the same mesh with its "
+                "own geometry!");
+    geometry_source = source;
+    source_geometry = false;
+  }
 
   // Whether the energies of both sides are summed at a sample: a marked interior sheet face
   // whose two sides both qualify (vacuum for MA, non-vacuum for MS; any marked interior

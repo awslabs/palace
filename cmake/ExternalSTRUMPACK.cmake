@@ -362,6 +362,24 @@ list(APPEND STRUMPACK_PATCH_FILES
 list(APPEND STRUMPACK_PATCH_FILES
   "${CMAKE_SOURCE_DIR}/extern/patch/STRUMPACK/strumpack_pr173.diff"
 )
+# Factor the dense fronts on the CPU of a symmetric (Hermitian) positive definite matrix by
+# Cholesky, with the options enable_symmetric and enable_positive_definite of the GPU
+# fronts: the fronts store L of F11 = L L^H once, a front whose pivot block is not
+# positive definite is factored by LU, and SparseSolverBase::Cholesky_fronts counts them;
+# with its test (test/test_SPD_mpi.cpp). The Spack package applies the same file: the
+# configuration stops if the two copies differ
+set(STRUMPACK_CHOLESKY_PATCH
+  "${CMAKE_SOURCE_DIR}/extern/patch/STRUMPACK/strumpack_cholesky_fronts.diff"
+)
+file(SHA256 "${STRUMPACK_CHOLESKY_PATCH}" _CHOLESKY_PATCH_SHA256)
+file(SHA256 "${CMAKE_SOURCE_DIR}/spack_repo/local/packages/palace/strumpack_cholesky_fronts.diff"
+  _CHOLESKY_PATCH_SPACK_SHA256
+)
+if(NOT _CHOLESKY_PATCH_SHA256 STREQUAL _CHOLESKY_PATCH_SPACK_SHA256)
+  message(FATAL_ERROR "The STRUMPACK patch strumpack_cholesky_fronts.diff differs between "
+    "extern/patch/STRUMPACK and spack_repo/local/packages/palace")
+endif()
+list(APPEND STRUMPACK_PATCH_FILES "${STRUMPACK_CHOLESKY_PATCH}")
 
 include(ExternalProject)
 ExternalProject_Add(strumpack
@@ -380,6 +398,9 @@ ExternalProject_Add(strumpack
   CONFIGURE_COMMAND ${CMAKE_COMMAND} <SOURCE_DIR> "${STRUMPACK_OPTIONS}"
   TEST_COMMAND      ""
 )
+# The patch step reruns when its command line, the list of patches, changes; rerun it also
+# when the content of a patch file changes
+ExternalProject_Add_StepDependencies(strumpack patch ${STRUMPACK_PATCH_FILES})
 
 # Save variables to cache
 set(_STRUMPACK_EXTRA_LIBRARIES)

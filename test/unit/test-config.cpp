@@ -4911,3 +4911,141 @@ TEST_CASE("Linear solver Type cuDSS parses when built with cuDSS", "[config][Ser
   CHECK(iodata.solver.linear.type == LinearSolver::CUDSS);
 }
 #endif
+
+TEST_CASE("Electrostatic BlockSolveSize refusals at load", "[config][Serial]")
+{
+  // An electrostatic configuration whose linear solver takes the block solve, and the
+  // configurations that change one setting of it.
+  json config = {{"Problem", {{"Type", "Electrostatic"}}},
+                 {"Model", {{"Mesh", "test.msh"}}},
+                 {"Domains", {{"Materials", {{{"Attributes", {1}}}}}}},
+                 {"Boundaries", json::object()},
+                 {"Solver",
+                  {{"Electrostatic", {{"BlockSolveSize", 4}}},
+                   {"Linear", {{"KSPType", "FGMRES"}, {"MGMaxLevels", 1}}}}}};
+  auto With = [&config](const std::string &key, const json &value)
+  {
+    auto changed = config;
+    changed["Solver"]["Linear"][key] = value;
+    return changed;
+  };
+  auto Refused = [](const json &changed, const std::string &message)
+  {
+    CHECK_THROWS_WITH(
+        IoData(changed, false),
+        Catch::Matchers::ContainsSubstring("Electrostatic \"BlockSolveSize\" " + message));
+  };
+
+  // STRUMPACK and MUMPS are accepted, with FGMRES or GMRES preconditioned on the right; the
+  // key absent or 0 refuses nothing.
+  std::vector<std::string> direct;
+#if defined(MFEM_USE_STRUMPACK)
+  direct.push_back("STRUMPACK");
+#endif
+#if defined(MFEM_USE_MUMPS)
+  direct.push_back("MUMPS");
+#endif
+  for (const auto &type : direct)
+  {
+    INFO("Type " << type);
+    const IoData iodata(With("Type", type), false);
+    CHECK(iodata.solver.electrostatic.block_solve_size == 4);
+    auto gmres = With("Type", type);
+    gmres["Solver"]["Linear"]["KSPType"] = "GMRES";
+    gmres["Solver"]["Linear"]["PCSide"] = "Right";
+    CHECK_NOTHROW(IoData(gmres, false));
+  }
+  auto absent = With("Type", "BoomerAMG");
+  absent["Solver"]["Linear"]["KSPType"] = "CG";
+  absent["Solver"]["Electrostatic"].erase("BlockSolveSize");
+  CHECK(IoData(absent, false).solver.electrostatic.block_solve_size == 0);
+  absent["Solver"]["Electrostatic"]["BlockSolveSize"] = 0;
+  CHECK_NOTHROW(IoData(absent, false));
+  if (direct.empty())
+  {
+    return;
+  }
+
+  // One refusal a setting, by its message.
+  config["Solver"]["Linear"]["Type"] = direct.front();
+  Refused(With("Type", "BoomerAMG"), "requires the linear solver \"Type\"");
+  Refused(With("Type", "Default"), "requires the linear solver \"Type\"");
+#if defined(MFEM_USE_STRUMPACK)
+  Refused(With("Type", "STRUMPACK-MP"), "requires the linear solver \"Type\"");
+#endif
+#if defined(MFEM_USE_SUPERLU)
+  Refused(With("Type", "SuperLU"), "requires the linear solver \"Type\"");
+#endif
+  Refused(With("MGMaxLevels", 2), "requires \"MGMaxLevels\": 1");
+  for (const auto *ksp : {"CG", "GMRES", "Default", "MINRES", "BiCGSTAB"})
+  {
+    INFO("KSPType " << ksp);
+    Refused(With("KSPType", ksp), "requires \"KSPType\" FGMRES");
+  }
+  auto left = With("KSPType", "GMRES");
+  left["Solver"]["Linear"]["PCSide"] = "Left";
+  Refused(left, "requires \"KSPType\" FGMRES");
+  Refused(With("InitialGuess", false), "requires \"InitialGuess\" true");
+  auto archive = config;
+  archive["Solver"]["Electrostatic"]["ResponseArchive"] = {{"Mode", "Archive"},
+                                                           {"Directory", "archive"}};
+  Refused(archive, "is not supported with a \"ResponseArchive\" mode");
+  auto correction = config;
+  correction["Solver"]["Electrostatic"]["ResponseCorrection"] = {
+      {"Library", "fabrication-process.json"},
+      {"TargetInterfaces", {1}},
+      {"UnmatchedPolicy", "Error"}};
+  Refused(correction, "is not supported with a \"ResponseCorrection\"");
+}
+
+#if defined(MFEM_USE_STRUMPACK)
+TEST_CASE("Linear STRUMPACKCholesky refusals at load",
+          "[config][strumpackcholesky][Serial]")
+{
+  // An electrostatic configuration with STRUMPACK and the key, and the configurations that
+  // change one setting of it.
+  json config = {
+      {"Problem", {{"Type", "Electrostatic"}}},
+      {"Model", {{"Mesh", "test.msh"}}},
+      {"Domains", {{"Materials", {{{"Attributes", {1}}}}}}},
+      {"Boundaries", json::object()},
+      {"Solver", {{"Linear", {{"Type", "STRUMPACK"}, {"STRUMPACKCholesky", true}}}}}};
+  auto Refused = [](const json &changed, const std::string &message)
+  {
+    CHECK_THROWS_WITH(
+        IoData(changed, false),
+        Catch::Matchers::ContainsSubstring("Linear \"STRUMPACKCholesky\" " + message));
+  };
+  CHECK(IoData(config, false).solver.linear.strumpack_cholesky);
+  auto mg = config;
+  mg["Solver"]["Linear"]["MGMaxLevels"] = 2;
+  CHECK_NOTHROW(IoData(mg, false));
+  auto absent = config;
+  absent["Solver"]["Linear"].erase("STRUMPACKCholesky");
+  CHECK_FALSE(IoData(absent, false).solver.linear.strumpack_cholesky);
+
+  for (const auto *type : {"STRUMPACK-MP", "BoomerAMG", "Default"})
+  {
+    INFO("Type " << type);
+    auto changed = config;
+    changed["Solver"]["Linear"]["Type"] = type;
+    Refused(changed, "requires the linear solver \"Type\" STRUMPACK");
+  }
+  for (const auto *problem :
+       {"Eigenmode", "Driven", "Magnetostatic", "Transient", "BoundaryMode"})
+  {
+    INFO("Problem " << problem);
+    auto changed = config;
+    changed["Problem"]["Type"] = problem;
+    Refused(changed, "is only supported for electrostatic problems");
+  }
+  auto compressed = config;
+  compressed["Solver"]["Linear"]["STRUMPACKCompressionType"] = "BLR";
+  Refused(compressed, "is not supported with a \"STRUMPACKCompressionType\"");
+  auto floquet = config;
+  floquet["Boundaries"]["Periodic"] = {
+      {"FloquetWaveVector", {0.0, 1.0, 0.0}},
+      {"BoundaryPairs", {{{"DonorAttributes", {1}}, {"ReceiverAttributes", {2}}}}}};
+  Refused(floquet, "requires a symmetric positive definite preconditioner matrix");
+}
+#endif

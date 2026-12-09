@@ -69,7 +69,9 @@ class EntryWriter(unittest.TestCase):
         got = entry.read_records(os.path.join(self.target, "records"))
         self.assertIn("legs/0.01/thick-r/postpro/surface-response-matrix.csv", got)
         with open(os.path.join(self.target, "records", "convergence.json")) as f:
-            self.assertEqual(json.load(f)["state"], "NOT-MADE")       # P10BC-R38: no order legs in this build
+            c = json.load(f)                                           # P10BC-R38: no order legs in this build
+        self.assertEqual((c["state"], c["reason"]), ("NOT-MADE", "order legs on the check sample only: none in this build "
+                                                     "(P10BC-R38, R179)"))   # MINORS-OWED 159: the reason's text
         self.assertEqual(entry.write_entry(*self.args), ("REFUSED-EXISTS", name, "-"))   # M6: nothing stored is replaced
 
     def test_the_trace_tool_remakes_the_traces_from_the_stored_archive_byte_for_byte(self):
@@ -80,6 +82,29 @@ class EntryWriter(unittest.TestCase):
         self.assertEqual(list(a)[:3], ["check.csv", "check2.csv", "lift-001.csv"])
         with self.assertRaises(traces.RefusedInput):                # an existing OUTDIR is never written over
             traces.make_traces(os.path.join(self.target, "entry.npz"), os.path.join(self.tmp, "proved"))
+
+    def test_the_entry_keeps_the_build_records_rule_version(self):
+        """MINORS-OWED 156: the build record's stamps.rule_version (devcut.build's) is kept in records/build.json."""
+        mdir, _, self.q = se.write_model(self.tmp, ("base",))
+        b = entry.load(os.path.join(mdir, "build.json"))
+        se.dump(os.path.join(mdir, "build.json"), dict(b, stamps=dict(b["stamps"], rule_version=entry.RULE_VERSION)))
+        self.write()
+        p = os.path.join(self.target, "records", "build.json")
+        rec = json.load(open(p)) if os.path.isfile(p) else json.loads(gzip.open(p + ".gz").read())
+        self.assertEqual((rec["build"].get("stamps") or {}).get("rule_version"), entry.RULE_VERSION)
+        self.assertEqual(self.stored()[0]["stamps"]["rule_version"], entry.RULE_VERSION)
+
+    def test_the_entry_records_each_legs_iterations_and_solves_and_flags_more_iterations(self):
+        """P10BC-R183 (3), the FGMRES check's MINOR-3: records/build.json linear_solver {leg: legread.solver_counts}."""
+        mdir, _, self.q = se.write_model(self.tmp, ("base", "cr2"))
+        se.dump(os.path.join(self.tmp, "runs", "thick-r", "fetched", "postpro", "palace.json"),
+                {"LinearSolver": {"TotalIts": 324, "TotalSolves": 162}})       # a stand-in output: two iterations a solve
+        self.assertEqual(self.write(("base", "cr2"))[0], "STORED")             # information: nothing refused
+        p = os.path.join(self.target, "records", "build.json")
+        rec = json.load(open(p)) if os.path.isfile(p) else json.loads(gzip.open(p + ".gz").read())
+        self.assertEqual(rec["linear_solver"], {"run-thick-r": {"total_its": 324, "total_solves": 162, "its_above_solves": True},
+                                                "run-thick-r2": {"total_its": None, "total_solves": None,
+                                                                 "its_above_solves": None}})
 
     def test_two_levels_serve_the_theory_form_of_limit(self):
         from limit import exponents, forms, stamps
@@ -744,7 +769,10 @@ class ThirdLevelCheck(unittest.TestCase):
         got = entry.third_level_check(per, levels, P)
         E = {t: [np.diag(per[h]["Q"][(t, 0)]) + np.diag(per[h]["Q"][(t, 1)]) for h in levels] for t in ("SA", "MS", "MA")}
         want = lcheck.check_model("3D", E, exponents.exponents(P), two_term=exponents.two_term_rates(P))
-        self.assertEqual(got, entry.json_safe(want))
+        self.assertEqual({t: {k: v for k, v in r.items() if k != "pair_limits"} for t, r in got.items()}, entry.json_safe(want))
+        for t, a in exponents.exponents(P).items():       # P10BC-R183 (3): the two pair limits at the rate, their difference
+            l12, l24 = (float(np.sum(E[t][k + 1]) + (np.sum(E[t][k + 1]) - np.sum(E[t][k])) / (2.0 ** a - 1.0)) for k in (0, 1))
+            self.assertEqual(got[t]["pair_limits"], {"L_h_h2": l12, "L_h2_h4": l24, "difference": l24 / l12 - 1.0})
         self.assertEqual((got["MA"]["form"], got["MA"]["state"], got["MA"]["pass"]), ("TWO-TERM", "REPORTED", None))
         self.assertIsNone(entry.third_level_check(per, levels[:2], P))
         json.dumps(got)                                   # records/convergence.json: plain JSON

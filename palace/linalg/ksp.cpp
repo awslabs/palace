@@ -330,7 +330,8 @@ ConfigurePreconditionerSolver(const config::LinearSolverData &linear,
           linear, comm, linear.sym_factorization, linear.strumpack_compression_type,
           linear.strumpack_lr_tol, linear.strumpack_butterfly_l,
           linear.strumpack_lossy_precision, linear.reorder_reuse, print, true,
-          linear.strumpack_selective_inversion);
+          linear.strumpack_selective_inversion,
+          linear.strumpack_cholesky && pc_mat_sym == MatrixSymmetry::SPD);
 #endif
       break;
     case LinearSolver::STRUMPACK_MP:

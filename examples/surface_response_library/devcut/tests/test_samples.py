@@ -50,6 +50,11 @@ def plan_samples(path, solver="MUMPS"):
         "check_size": buildlist.CHECK_SAMPLE_SIZE, "check_seed": buildlist.CHECK_SAMPLE_SEED}}
 
 
+def fits():
+    """the forced samples' own builds (samples.check_fit) stood in: every extra leg fits (P10BC-R183 (3))."""
+    return mock.patch.object(samples, "check_fit", lambda *a: ({}, None))
+
+
 class Draw(unittest.TestCase):
     def models(self, n, kind_of, class_of=lambda k: False, label_of=lambda k: "chip1", gap_of=lambda k: 0.2):
         return [dict(rank=k, kind=kind_of(k), label=label_of(k), **{"class": class_of(k)}, gap_um=gap_of(k)) for k in range(n)]
@@ -82,7 +87,7 @@ class Draw(unittest.TestCase):
                                    {"cut": "OK", "class": k % 5 == 0, "gap_um": 0.2}) for k in range(80)}
             with tempfile.TemporaryDirectory() as t, mock.patch.object(samples.localdev, "Device", lambda p: p), \
                     mock.patch("devcut.build_library.read_problem", lambda p: {"page_kind": "window-plain"}), \
-                    mock.patch.object(samples, "cut_facts", lambda d, P, tmp, name: facts[name]):
+                    mock.patch.object(samples, "cut_facts", lambda d, P, tmp, name: facts[name]), fits():
                 D = plan_dir(os.path.join(t, "p"), ["window-plain"] * 80)
                 return [(m["rank"], m["check"], m["count"]) for m in samples.make(D, [(None, device(
                     os.path.join(t, "d.npz"), "a" * 64))])["models"]]
@@ -107,7 +112,7 @@ class File(unittest.TestCase):
         with mock.patch.object(samples.localdev, "Device", lambda p: p), \
                 mock.patch("devcut.build_library.read_problem", lambda p: {"page_kind": samples.entry.load(p)["kind"]}), \
                 mock.patch.object(samples, "cut_facts", lambda dev, P, tmp, name: {"cut": "OK", "class": facts[name][0],
-                                                                                   "gap_um": facts[name][1]}):
+                                                                                   "gap_um": facts[name][1]}), fits():
             return samples.make(self.D, [(None, self.dev)], solver)
 
     def test_written_once_from_the_plan_and_read_back_for_its_plan_and_solver_only(self):
@@ -172,7 +177,8 @@ class Pooled(unittest.TestCase):
         pool = os.path.join(self.D, samples.POOL_FILE)
         with mock.patch.object(samples.localdev, "Device", lambda p: p), \
                 mock.patch("devcut.build_library.read_problem", lambda p: {"page_kind": "corner-compound"}), \
-                mock.patch.object(samples, "cut_facts", lambda dev, P, tmp, name: {"cut": "OK", "class": False, "gap_um": None}):
+                mock.patch.object(samples, "cut_facts", lambda dev, P, tmp, name: {"cut": "OK", "class": False, "gap_um": None}), \
+                fits():
             samples.make(self.D, [("chip1", self.a), ("chip2", self.b)], "MUMPS")
         self.assertEqual(samples.load(self.D, "MUMPS")["plan"]["pool_sha256"], samples.sha256(pool))
         with open(pool) as f:

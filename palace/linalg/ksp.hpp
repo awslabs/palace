@@ -69,6 +69,10 @@ public:
   int NumTotalMult() const { return ksp_mult; }
   int NumTotalMultIterations() const { return ksp_mult_it; }
   int NumTotalMultUnconverged() const { return ksp_mult_unconverged; }
+
+  // The preconditioner, read only (a wrapped sparse direct solver may be applied to
+  // several right-hand sides in one call).
+  const Solver<OperType> *GetPreconditioner() const { return pc.get(); }
   double GetInitialResidual() const { return ksp->GetInitialRes(); }
   double GetFinalResidual() const { return ksp->GetFinalRes(); }
   double GetFinalRelativeResidual() const

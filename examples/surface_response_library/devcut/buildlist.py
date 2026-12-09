@@ -264,17 +264,25 @@ ORDER5_MEASURED_UNKNOWNS = {1: 9513466, 2: 24460933, 3: 31871244}
 ORDER_TIME_FACTOR = {3: 1.0, 4: 1.15, 5: 1.15}   # 4: a check sample's third level (P10BC-R117 MAJOR-1)
 
 
-def order_leg_estimate(solver, sources, n_unknowns, order, table):
-    """P10BC-R104 (3): (nodes, word, peak GB a node, minutes, limit minutes) of an element-order leg at ORDER (3 or 5), or of
-    a check sample's third level at Order 4 (P10BC-R117 MAJOR-1), on the node TABLE of its solver (Order 5:
-    ORDER5_BYTES_PER_UNKNOWN on at least ORDER5_MIN_NODES nodes, to ORDER5_MEASURED_UNKNOWNS): word TABLE, or (None,
-    SIZE, ...) where no node count of the table holds it: the leg is not made (no measurement leg for a check)."""
+def order_leg_nodes(n_unknowns, order, table):
+    """P10BC-R104 (3): the fewest nodes of TABLE that hold an element-order leg of N_UNKNOWNS at ORDER (3 or 5), or a check
+    sample's third level at Order 4 (Order 5: ORDER5_BYTES_PER_UNKNOWN on at least ORDER5_MIN_NODES nodes, to
+    ORDER5_MEASURED_UNKNOWNS); None: SIZE, no node count holds it (the one rule of order_leg_estimate and check_legs_unfit)."""
     t = dict(table, bytes_per_unknown=ORDER5_BYTES_PER_UNKNOWN) if order == 5 else table
     n = next((k for k, m in enumerate(t["bytes_per_unknown"], 1)
               if n_unknowns * m * t["share"][1] <= k * t["node_bytes"] * t["share"][0]), None)
     if n is not None and order == 5:   # MINOR-6: the fewest nodes at least ORDER5_MIN_NODES whose measured size holds it
         n = next((k for k in sorted(ORDER5_MEASURED_UNKNOWNS) if k >= max(n, ORDER5_MIN_NODES)
                   and n_unknowns <= ORDER5_MEASURED_UNKNOWNS[k]), None)
+    return n
+
+
+def order_leg_estimate(solver, sources, n_unknowns, order, table):
+    """P10BC-R104 (3): (nodes, word, peak GB a node, minutes, limit minutes) of an element-order leg at ORDER (3 or 5), or of
+    a check sample's third level at Order 4 (P10BC-R117 MAJOR-1), on the node TABLE of its solver (order_leg_nodes): word
+    TABLE, or (None, SIZE, ...) where no node count of the table holds it: the leg is not made (no measurement leg)."""
+    t = dict(table, bytes_per_unknown=ORDER5_BYTES_PER_UNKNOWN) if order == 5 else table
+    n = order_leg_nodes(n_unknowns, order, table)
     if n is None:
         return None, "SIZE", None, None, None
     minutes = leg_minutes(solver, sources, n_unknowns, n) * ORDER_TIME_FACTOR[order]
@@ -321,3 +329,26 @@ def check_sample(strata, size=CHECK_SAMPLE_SIZE, seed=CHECK_SAMPLE_SEED):
     for s in sorted(groups, key=lambda s: groups[s][0]):
         picked |= {groups[s][j] for j in rng.permutation(len(groups[s]))[:take[s]]}
     return picked, forced
+
+
+def check_legs_unfit(b, table, count=False):
+    """P10BC-R183 (3), MINORS-OWED 160: {leg: CAP | SIZE} of the extra legs of a check sample that the model of build record
+    B (its build with THIRD_LEVEL as the check level, devcut.build) cannot run, by the rules that decide them at its prepare:
+    the third level over the cell cap (devcut.build.level_state's CAP) or held by no node count of TABLE at configure's
+    Order (order_leg_nodes); each element-order leg on level r's mesh (the base's final tag) held by none (order_leg_nodes);
+    with COUNT (a model of the count sample) its count check leg fitting no one node (count_check_fits). Empty: every extra
+    leg fits. A build not built: ValueError NOT-BUILT (its cause; no leg of it runs)."""
+    from .configure import ORDER
+    if not b.get("built"):
+        raise ValueError("NOT-BUILT: %s" % b.get("cause"))
+    counts = {s["tag"]: s.get("thick_counts") for s in b.get("sizes") or []}
+    base = counts[b["base"]["final_tag"]]
+    out = {leg: "SIZE" for leg, p in sorted(ORDER_LEGS.items()) if order_leg_nodes(unknowns(base, p), p, table) is None}
+    L = next((x for x in b.get("levels") or [] if x["tag"] == THIRD_LEVEL), None)
+    if L is not None and L.get("cap"):
+        out[THIRD_LEVEL_LEG] = "CAP"
+    elif L is not None and L["gates"]["pass"] and order_leg_nodes(unknowns(counts[THIRD_LEVEL], ORDER), ORDER, table) is None:
+        out[THIRD_LEVEL_LEG] = "SIZE"
+    if count and not count_check_fits(unknowns(base, ORDER), table):
+        out[COUNT_CHECK_LEG] = "SIZE"
+    return out
