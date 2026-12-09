@@ -725,7 +725,8 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
             # https://github.com/mfem/mfem/pull/5791: ParMesh::PrintInfo reduces defined
             # element sizes from a process without elements
             patch(
-                "https://github.com/mfem/mfem/pull/5791.diff?full_index=1",
+                "https://github.com/mfem/mfem/commit/"
+                "74e2b71ebf798d0e64c9be3c0792eb3759dc58a4.diff?full_index=1",
                 sha256="16843fe49626ded2f85e4f883a65128c2ad218ce56e41c6974f6a9d5828e5850",
                 when="@4.10.0",
             ),
