@@ -82,7 +82,8 @@ inline constexpr std::size_t kServedTypes = 3;  // SA, MS, MA
 // by a stored 3D model its candidates in rank (ruling P6-R24: the serving takes the first
 // whose archive passes), each with the member's placement of that candidate alone
 // (MemberPlacement), the lookup's placed frame and the owner's own stretch mapped into the
-// build frame (MappedStretchOf at the build's z0; x y z a point, um). Where the entry is
+// build frame (MappedStretchOf at the build's z0; x y z a point, um; its pieces that meet
+// end to end joined: JoinedStretch). Where the entry is
 // held (W3): the candidate taken, its frame composed again and checked against the lookup's
 // (ServedFrameDiffers), its sub-slots by AssignSubSlots on its mapped stretch. Per station
 // run that serves its stretch, or is HELD for its stored-model owner's run-time fallback
@@ -94,6 +95,13 @@ struct ServedCandidate
   PlacedFrame placed;
   std::vector<std::vector<double>> stretch;
 };
+
+// THE OWNER'S STRETCH AS CHAINS (ruling WR-R61; the sub-slot rule's input): the cut hands a
+// window's stretch one polyline a split piece (CutOf), and two pieces of one chain that
+// meet end to end are ONE chain: a piece whose last point is another's first (within 1e-12
+// of the stretch's length: the rule of a run's end at a node) is joined to it, in the
+// pieces' order; pieces that do not meet stay apart. x y z a point.
+std::vector<std::vector<double>> JoinedStretch(std::vector<std::vector<double>> pieces);
 struct ServedPlacement
 {
   std::int64_t owner = -1;  // the hand-over's owner index (canonical order)

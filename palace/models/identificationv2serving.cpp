@@ -22,6 +22,10 @@ namespace
 {
 
 constexpr const char *kPlanSite = "the serving plan (lane idv2-wire, W2)";
+// A point within this share of a length of another IS that point: a run's end at a node
+// (ChainStretch: within 1e-12 L of the node's arclength) and a stretch piece's end at the
+// next piece's start (JoinedStretch: within 1e-12 of the stretch's length).
+constexpr double kSameNodeRelative = 1.0e-12;
 
 [[noreturn]] void PlanDefect(const std::string &what)
 {
@@ -35,7 +39,7 @@ bool SameBits(double a, double b)
 
 // One candidate's mapped own stretch in the build frame: the wiring's map in plan
 // (MappedStretchOf) at the build's z0 (the owner's sheet z_m maps to z0 by H2), x y z a
-// point.
+// point, its pieces that meet end to end joined into one chain (JoinedStretch).
 std::vector<std::vector<double>>
 MappedStretch3D(const PlacedFrame &placed,
                 const std::vector<std::vector<std::array<double, 2>>> &S_um)
@@ -49,7 +53,7 @@ MappedStretch3D(const PlacedFrame &placed,
       line.insert(line.end(), {p[0], p[1], placed.z0});
     }
   }
-  return out;
+  return JoinedStretch(std::move(out));
 }
 
 // The point of a kept chain at kept arclength s (identification units; a loop's s in [0,
@@ -83,14 +87,14 @@ std::vector<double> ChainStretch(const owners::KeptChain &c, double s_lo, double
       at.push_back(static_cast<double>(k) * L + c.xi[j]), node.push_back(&c.x[j]);
     }
   }
-  // An end within 1e-12 L of a node's arclength IS that node (the run's s, the hand-over's,
-  // differs from the kept arclength by rounding): no zero-length or residue piece, whose
-  // tangent would be 0 / 0 or meaningless at a station (the chip run's FrameOfStation
-  // stop).
+  // An end within kSameNodeRelative L of a node's arclength IS that node (the run's s, the
+  // hand-over's, differs from the kept arclength by rounding): no zero-length or residue
+  // piece, whose tangent would be 0 / 0 or meaningless at a station (the chip run's
+  // FrameOfStation stop).
   const auto snapped = [&](double s)
   {
-    const auto j = std::lower_bound(at.begin(), at.end(), s - 1e-12 * L);
-    return (j != at.end() && std::abs(*j - s) <= 1e-12 * L) ? *j : s;
+    const auto j = std::lower_bound(at.begin(), at.end(), s - kSameNodeRelative * L);
+    return (j != at.end() && std::abs(*j - s) <= kSameNodeRelative * L) ? *j : s;
   };
   if (snapped(s_lo) < snapped(s_hi))
   {
@@ -212,6 +216,45 @@ std::vector<RunFacts> RunsOfStations(const HandOver &h, const HandedStations &hs
 }
 
 }  // namespace
+
+std::vector<std::vector<double>> JoinedStretch(std::vector<std::vector<double>> pieces)
+{
+  double length = 0.0;
+  for (const auto &p : pieces)
+  {
+    for (std::size_t k = 3; k + 2 < p.size(); k += 3)
+    {
+      length += std::hypot(p[k] - p[k - 3], p[k + 1] - p[k - 2], p[k + 2] - p[k - 1]);
+    }
+  }
+  const double within = kSameNodeRelative * length;
+  const auto meets = [within](const std::vector<double> &a, const std::vector<double> &b)
+  {
+    return a.size() >= 3 && b.size() >= 3 &&
+           std::hypot(a[a.size() - 3] - b[0], a[a.size() - 2] - b[1],
+                      a[a.size() - 1] - b[2]) <= within;
+  };
+  for (bool joined = true; joined;)
+  {
+    joined = false;
+    for (std::size_t i = 0; i < pieces.size() && !joined; i++)
+    {
+      for (std::size_t j = 0; j < pieces.size() && !joined; j++)
+      {
+        if (i != j && meets(pieces[i], pieces[j]))
+        {
+          for (std::size_t k = 3; k < pieces[j].size(); k++)  // its first point is i's last
+          {
+            pieces[i].push_back(pieces[j][k]);
+          }
+          pieces.erase(pieces.begin() + static_cast<std::ptrdiff_t>(j));
+          joined = true;
+        }
+      }
+    }
+  }
+  return pieces;
+}
 
 Placement MemberPlacement(const LookupOwner3D &owner, const LookupCandidate &c,
                           const std::string &build)

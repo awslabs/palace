@@ -1072,6 +1072,16 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     each section 10 times). The two stage lines print the builds held summed over the
     ranks beside the distinct builds. Served numbers unchanged. Switch-off outputs
     unchanged.
+  - IDENTIFICATION v2, A WINDOW'S STRETCH IN TWO PIECES IS ONE CHAIN FOR ITS SUB-SLOTS
+    (lane idv2-wire, ruling WR-R61; VALUE-CHANGING on the new route): the cut hands a
+    window's stretch one polyline a split piece; where its claim spans two pieces of one
+    chain, the stored sub-slot (one chain over both) was assigned to each piece alone and
+    ran past that piece's end by the other's length, so the owner read SLOTS and went raw
+    (1,229 stored-model owners of a chip at its first excitation, 16 % of its near-edge SA
+    energy). The candidate's mapped stretch now joins a piece whose last point is another's
+    first (within 1e-12 of the stretch's length, the rule of a run's end at a node); pieces
+    that do not meet stay apart; the rule's bound of twice the matching tolerance at an end
+    is unchanged. Switch-off outputs unchanged.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the
