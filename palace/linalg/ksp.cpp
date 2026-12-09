@@ -20,7 +20,6 @@
 #include "linalg/strumpackcomplex.hpp"
 #include "linalg/superlu.hpp"
 #include "linalg/superlucomplex.hpp"
-#include "linalg/vector.hpp"
 #include "utils/communication.hpp"
 #include "utils/configfile.hpp"
 #include "utils/iodata.hpp"
@@ -719,32 +718,17 @@ bool BaseKspSolver<OperType>::MultAutoCycle(const VecType &x, VecType &y, double
   const bool finish = !converged, one_sided = (!finish || factor < auto_cycle_factor);
   if (finish)
   {
-    // Finish with symmetric V-cycles from the one-sided iterate, to the stopping test of a
-    // symmetric solve, ‖B b - B A y‖ ≤ tol ‖B b‖ (‖b - A y‖ ≤ tol ‖b‖ with right
-    // preconditioning), or else, with an initial guess or a correction limit, which refer
-    // to the initial guess, repeat the solve.
+    // Finish with symmetric V-cycles from the one-sided iterate, or else, with an initial
+    // guess or a correction limit, which refer to the initial guess, repeat the solve. With
+    // an initial guess, the stopping test of GMRES and FGMRES refers to the residual of a
+    // zero initial guess, ‖B b - B A y‖ ≤ tol ‖B b‖ (‖b - A y‖ ≤ tol ‖b‖ with right
+    // preconditioning), so it is that of a symmetric solve.
     SetOneSided(false);
     if (!ksp->GetInitialGuess() && gmres.GetMaxRelativeCorrection() <= 0.0)
     {
-      double b_norm;
-      if (gmres.GetPreconditionerSide() == PreconditionerSide::LEFT)
-      {
-        pc->Mult(x, y0);
-        b_norm = linalg::Norml2(ksp->GetComm(), y0);
-      }
-      else
-      {
-        b_norm = linalg::Norml2(ksp->GetComm(), x);
-      }
-      const double rel_tol = ksp->GetRelTol(), abs_tol = ksp->GetAbsTol();
-      ksp->SetRelTol(0.0);
-      ksp->SetAbsTol(std::max(rel_tol * b_norm, abs_tol));
       ksp->SetInitialGuess(true);
       Solve(y);
       ksp->SetInitialGuess(false);
-      ksp->SetRelTol(rel_tol);
-      ksp->SetAbsTol(abs_tol);
-      initial_res = b_norm;
     }
     else
     {
