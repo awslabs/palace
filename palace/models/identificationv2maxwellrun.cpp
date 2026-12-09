@@ -45,11 +45,9 @@ struct MaxwellPartDensity
   std::vector<std::unique_ptr<mfem::Coefficient>> coefficients;
 };
 
-// The causes' names (ServedBy's order): ServeElectrostaticRun's file-local table (W6b),
-// repeated for palace.json's keys.
-constexpr std::array<const char *, kServedByCount> kCauseNames = {
-    "3D models", "section owners", "NOT-BUILT", "DRIVE",
-    "SLOTS",     "CONDUCTORS",     "raw",       "UNANCHORED"};
+// The causes' names (ServedBy's order): the one table of the electrostatic route's header
+// (named edit E-22; ruling WM-R58 m9).
+constexpr const auto &kCauseNames = kServedByNames;
 
 // The Maxwell twin of ServeElectrostaticRun's file-local SourceMetadata (W6b; its keys),
 // with the field's point, frequency, excitation and reading.
