@@ -1062,6 +1062,16 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     place read, where the check is blind (ContactUnreadRunsSections,
     ContactUnreadPlacesSections, ContactBlindGroupsSections beside the contact counts).
     Switch-off outputs unchanged.
+  - IDENTIFICATION v2, THE STORED ENTRIES HELD BY ENTRY, NOT BY EVERY RANK THAT TRIES THEM
+    (lane idv2-wire, ruling WR-R58): the stored models' placements and the section runs go
+    to their ranks ordered by their first candidate's row in the store index, then in the
+    same work blocks as before, so the items of one entry lie on the consecutive ranks
+    their work spans. The builds held summed over the ranks are then at most the distinct
+    first candidates plus the ranks, plus the further candidates a rank reads, instead of
+    growing as ranks times entries (a chip at 192 ranks held each 3D model 14 times and
+    each section 10 times). The two stage lines print the builds held summed over the
+    ranks beside the distinct builds. Served numbers unchanged. Switch-off outputs
+    unchanged.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the

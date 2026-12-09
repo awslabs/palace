@@ -320,11 +320,12 @@ void SubIntervalEndsOf(const StretchApplication &app, const StretchStations &at,
                        const SectionStretch &s, ServedRun &out);
 
 // THE SERVING OF A RUN (contract 1 S8, 3; W3d), every field part at once ({f, 0}): the
-// root's plan placements to their ranks by their work (PlacementWork, OwnerBlocks), the
+// root's plan placements to their ranks by their first candidate and work (PlacementWork,
+// EntryBlocks), the
 // index read once a rank, the stored models served (ServeStoredModels; `consumer` its
 // second consumer); the fallback set on the root (DRIVE, SLOTS, NO-SHARED-GROUP: every
 // part; CONDUCTORS: its parts); THE SECTION PASS: the section homes', the NOT-BUILT owners'
-// and the fallback owners' runs to their ranks (StretchWork, OwnerBlocks), their stations
+// and the fallback owners' runs to their ranks (StretchWork, EntryBlocks), their stations
 // (StationsOnMesh), each run's build and group points (SectionGroupPoints), applied
 // (ApplySectionsAtStations): one record a run and part (served: the p + 1 station sums by
 // Type; its word or CONDUCTORS: raw, word kept; departure: its largest group spread, V).
