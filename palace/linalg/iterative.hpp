@@ -264,7 +264,6 @@ public:
 
   // Set the side for preconditioning.
   virtual void SetPreconditionerSide(PreconditionerSide side) { pc_side = side; }
-  PreconditionerSide GetPreconditionerSide() const { return pc_side; }
 
   // Stop the solve, unconverged, as soon as the norm of the correction to a nonzero initial
   // guess x₀ exceeds tol times the norm of the iterate: ‖x_j - x₀‖ > tol (‖x₀‖ + ‖x_j -
