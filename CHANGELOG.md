@@ -277,6 +277,7 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     [PR 1249](https://github.com/awslabs/palace/pull/1249).
   - Fixed the hypre build with CUDA 13.5, with
     [hypre-space/hypre#1650](https://github.com/hypre-space/hypre/pull/1650).
+    [PR 1362](https://github.com/awslabs/palace/pull/1362).
   - Added long regression cases on the 17-transmon processor of the DemoQPU17 example of
     DeviceLayout.jl: `qpu17_driven_uniform`, `qpu17_driven_synth` (adaptive sweep with
     circuit synthesis), and `qpu17_eigenmode`. Their mesh is gzip-compressed, so they are
