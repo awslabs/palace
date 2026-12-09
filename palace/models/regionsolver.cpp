@@ -24,7 +24,8 @@ RegionSolver<T, TD>::RegionSolver(
     const BlockCyclicGrid &grid, LinearSolver type, SymbolicFactorization ordering,
     HYPRE_BigInt n_glob, int n_loc, typename SchurFactorization<T>::Coo &&A,
     const std::vector<HYPRE_BigInt> &gamma, std::vector<int> rows,
-    const std::function<void(std::vector<TD> &)> &add_interface, bool refactor)
+    const std::function<void(std::vector<TD> &)> &add_interface, bool refactor,
+    double blr_tol)
   : grid(grid)
 {
   MFEM_VERIFY(static_cast<int>(gamma.size()) == grid.Size(),
@@ -32,9 +33,10 @@ RegionSolver<T, TD>::RegionSolver(
   const bool has_gamma = (grid.Size() > 0);
   // A real system with a real interface term is positive definite (static), and with a
   // complex one indefinite (driven).
-  factorization = MakeSchurFactorization<T>(
-      type, ordering, grid.GetComm(), n_glob, n_loc, std::move(A), gamma, std::move(rows),
-      std::is_same_v<TD, double>, refactor, has_gamma ? &grid : nullptr);
+  factorization =
+      MakeSchurFactorization<T>(type, ordering, grid.GetComm(), n_glob, n_loc, std::move(A),
+                                gamma, std::move(rows), std::is_same_v<TD, double>,
+                                refactor, has_gamma ? &grid : nullptr, false, {}, blr_tol);
   if (has_gamma)
   {
     FactorInterface(add_interface);
@@ -233,6 +235,9 @@ void DrivenRegionSolver::SetOperator(const ComplexOperator &op)
       std::make_unique<SideSystem>(std::vector<const mfem::HypreParMatrix *>{Ar, Ai}, keep);
   // A system with no imaginary part (a lossless region with reactive ports) is factored in
   // real arithmetic, a quarter of the flops and half the memory, and S_R + S_E in complex.
+  // At full rank: BLR at round-off kept 92.5% of the factor entries of D2's region at
+  // order 3, and its clustering costs every process memory in proportion to the whole
+  // matrix in the analysis, as the environment's did (see DrivenSubstructure::Factor).
   double imag = 0.0;
   for (double v : side->parts[1])
   {
@@ -248,7 +253,7 @@ void DrivenRegionSolver::SetOperator(const ComplexOperator &op)
         env.Grid(), type, ordering, side->n_glob, n_loc,
         SchurFactorization<double>::Coo{std::move(side->irn), std::move(side->jcn),
                                         std::move(val)},
-        gamma, side->rows, add, true);
+        gamma, side->rows, add, true, 0.0);
   }
   else
   {
@@ -258,7 +263,7 @@ void DrivenRegionSolver::SetOperator(const ComplexOperator &op)
         env.Grid(), type, ordering, side->n_glob, n_loc,
         SchurFactorization<std::complex<double>>::Coo{std::move(side->irn),
                                                       std::move(side->jcn), std::move(val)},
-        gamma, side->rows, add, true);
+        gamma, side->rows, add, true, 0.0);
   }
   Mpi::Print(comm,
              " Region solver: {}, in {} arithmetic, dense LU on a {:d} x {:d} process "
