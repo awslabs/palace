@@ -1797,7 +1797,7 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
                                  *surface_participation, v2_record)
           .Finish();
     }
-    SaveMaxwellServingRecord(v2_record);
+    SaveMaxwellServingRecord(v2_record, space_op.GetComm());
   }
   post_op.MeasureFinalize(indicator);
   if (mark_not_applied && mode_matching_pairs > 0 && Mpi::Root(space_op.GetComm()))

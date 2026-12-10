@@ -75,7 +75,8 @@ struct MaxwellRunInputs
   SolvedRun run;
   MaxwellFeet feet;
   std::vector<Point3> port_points;  // PortFacePointsOf(PortFaceAttributesOf)
-  double refractive_max = 1.0;      // the materials' largest sqrt(eps_r mu_r) (kR's)
+  double refractive_max = 1.0;      // the materials' largest sqrt(eps_r mu_r) (kR's): over
+                                    // each rank's own elements, one collective maximum
 };
 // THE MAXWELL ROUTE'S REFUSALS AT LOAD (M2 m6, m7; rulings WM-R58, WM-R60): "" unless
 // an eigenmode or driven run holds the new route (`route_held`: the library check's own
@@ -128,7 +129,8 @@ struct MaxwellFieldRaw
 // once the feet that are no anchor and the words; the rows
 // (V2ParticipationRows, each with the field's frequency and excitation) and palace.json's
 // block. `raw`: one a field in `fields`' order (std::logic_error otherwise). Collective;
-// the results on the root (empty elsewhere).
+// the results on the root (empty elsewhere); a stop of the root's part is told on every
+// rank (std::runtime_error, ruling WM-R66).
 struct MaxwellServing
 {
   MaxwellServedSolve solve;

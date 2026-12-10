@@ -625,6 +625,20 @@ ChunkConsumer MaxwellChunkConsumer(MaxwellServingState &state)
     auto reads = ReadMaxwellChunk(state.walk, chunk.placements, chunk.located, chunk.walked,
                                   chunk.held, state.walls, state.fields, state.tau,
                                   *state.feet, state.t_um);
+    // The chunk's shape (the wiring's: a member a placement, each a serving slot), checked
+    // on every rank alike before the reads are kept (ruling WM-R66: no stop of one rank).
+    bool defect =
+        reads.size() != chunk.placements.size() || chunk.members.size() != reads.size();
+    for (std::size_t p = 0; p < reads.size() && !defect; p++)
+    {
+      defect = chunk.members[p] >= serving.size();
+    }
+    Mpi::GlobalOr(1, &defect, state.walk.mesh.GetComm());
+    if (defect)
+    {
+      throw std::logic_error("IDENTIFICATION v2 STOP in the Maxwell read: a chunk's reads, "
+                             "members and serving slots are not one a placement");
+    }
     for (std::size_t p = 0; p < reads.size(); p++)
     {
       auto &s = serving.at(chunk.members[p]);

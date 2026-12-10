@@ -925,6 +925,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     old route's keys given (Magnetic, ConductorConsistency, TraceCoupling,
     MortarOversampling, SolveTol, AllowElectricOnlyFallback; by name, whatever their
     value), a parked mode, adaptive rounds and FluxRecovery on a target interface.
+    A RANK WITHOUT A DOMAIN ATTRIBUTE (ruling WM-R66): kR's refractive index is formed over
+    each rank's own elements and one collective maximum (it read the rank's own material
+    table by every attribute of the mesh, and a rank holding no element of one attribute
+    stopped with std::out_of_range at the first Maxwell batch); the root's lines, rows and
+    record files of a batch and the shape of a walked chunk now stop every rank by name.
   - IDENTIFICATION v2, THE WIRING, the stored models' energies (lane idv2-wire, W3a;
     `identificationv2servingenergies.hpp`): on a rank's block of served owners, each
     owner's first candidate in rank whose archive passes is taken, its frame checked against

@@ -1,12 +1,16 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <limits>
+#include <map>
 #include <memory>
+#include <set>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -15,12 +19,14 @@
 #include <fmt/format.h>
 #include <mfem.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <nlohmann/json.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include "fem/coefficient.hpp"
 #include "fem/fespace.hpp"
 #include "fem/gridfunction.hpp"
 #include "fem/integrator.hpp"
 #include "fem/mesh.hpp"
+#include "fixtures.hpp"
 #include "models/identificationv2.hpp"
 #include "models/identificationv2electrostaticserving.hpp"
 #include "models/identificationv2field.hpp"
@@ -32,6 +38,7 @@
 #include "models/surfacepostoperator.hpp"
 #include "utils/communication.hpp"
 #include "utils/configfile.hpp"
+#include "utils/constants.hpp"
 #include "utils/iodata.hpp"
 #include "utils/labels.hpp"
 #include "utils/units.hpp"
@@ -519,4 +526,176 @@ TEST_CASE("IdentificationV2 Maxwell run THE OLD ROUTE'S KEYS: given ones recorde
   iodata.problem.type = ProblemType::ELECTROSTATIC;
   CHECK(MaxwellRouteRefusalAtLoad(iodata, request, true).empty());
   std::filesystem::remove_all(dir);
+}
+
+namespace
+{
+
+// RULING WM-R66'S PARTITION of a metal fixture: every element of the substrate (attribute
+// 1) and every element touching one on rank 0, the others in chunks over the other ranks:
+// a rank other than 0 then holds no element (nor face neighbour) of attribute 1 and no
+// boundary element of the metal on the substrate.
+std::unique_ptr<mfem::ParMesh> SubstrateOnRankZero(MPI_Comm comm, mfem::Mesh &serial)
+{
+  const int size = Mpi::Size(comm);
+  std::set<int> substrate;
+  mfem::Array<int> v;
+  for (int e = 0; e < serial.GetNE(); e++)
+  {
+    if (serial.GetAttribute(e) == 1)
+    {
+      serial.GetElementVertices(e, v);
+      substrate.insert(v.begin(), v.end());
+    }
+  }
+  mfem::Array<int> part(serial.GetNE());
+  std::vector<int> away;
+  for (int e = 0; e < serial.GetNE(); e++)
+  {
+    serial.GetElementVertices(e, v);
+    part[e] = 0;
+    if (std::none_of(v.begin(), v.end(), [&](int i) { return substrate.count(i) > 0; }))
+    {
+      away.push_back(e);
+    }
+  }
+  for (std::size_t k = 0; k < away.size() && size > 1; k++)
+  {
+    part[away[k]] =
+        1 + static_cast<int>(k * static_cast<std::size_t>(size - 1) / away.size());
+  }
+  return std::make_unique<mfem::ParMesh>(comm, serial, part.GetData());
+}
+
+}  // namespace
+
+TEST_CASE_METHOD(
+    palace::test::PerRankTempDir,
+    "IdentificationV2 Maxwell run A RANK WITHOUT A DOMAIN ATTRIBUTE OR A SHEET: "
+    "the route's set-up and one served field where a rank holds no element of "
+    "the substrate and no boundary element of the metal; kR's index the 1-rank "
+    "value to the bit on every rank (ruling WM-R66)",
+    "[identificationv2][Serial][Parallel]")
+{
+  const auto dir = std::filesystem::path(PALACE_TEST_DATA_DIR) / "identificationv2";
+  const nlohmann::json config =
+      nlohmann::json::parse(std::ifstream(dir / "metal" / "M1" / "config.json"));
+  IoData iodata(Units(1.0e-6, 3.8e-6));
+  iodata.model.L0 = config["Model"]["L0"].get<double>();
+  std::vector<config::MaterialData> materials;
+  for (const auto &m : config["Domains"]["Materials"])
+  {
+    auto &d = materials.emplace_back();
+    d.attributes = m["Attributes"].get<std::vector<int>>();
+    d.epsilon_r.s.fill(m["Permittivity"].get<double>());
+  }
+  iodata.domains.materials = materials;
+  iodata.boundaries = config::BoundaryData(config["Boundaries"]);
+  iodata.model.mesh = (dir / "metal" / "M1" / "mesh.msh2").string();
+  iodata.problem.output = temp_dir.string();
+  iodata.solver.order = 2;
+  config::InterfaceDielectricData data;
+  data.attributes = iodata.boundaries.pec.attributes;
+  data.type = InterfaceDielectric::MA;
+  data.t = 0.2;
+  data.epsilon_r = 2.0;
+  config::BoundaryPostData post;  // Palace's operator's entry: no edge distances
+  post.dielectric.emplace(1, data);
+  data.edge_distances = {1.9};  // the identification's target
+  iodata.boundaries.postpro.dielectric.emplace(1, data);
+  const auto built = dir / "p6" / "store-built";
+  config::ElectrostaticSolverData::ResponseCorrectionData request;
+  request.library = (built / "process-library.json").string();
+  request.developer = true;
+  request.target_interfaces = {1};
+  mfem::Mesh serial(iodata.model.mesh);
+  Mesh mesh(SubstrateOnRankZero(Mpi::World(), serial));
+  mfem::ParMesh &pmesh = mesh.Get();
+  // The partition's premise: at 2 ranks and more, a rank without attribute 1 (its own
+  // elements and its face neighbours') and without a boundary element of the metal.
+  bool sheet = false;
+  for (int be = 0; be < pmesh.GetNBE(); be++)
+  {
+    const auto &pec = iodata.boundaries.pec.attributes;
+    sheet =
+        sheet || std::find(pec.begin(), pec.end(), pmesh.GetBdrAttribute(be)) != pec.end();
+  }
+  bool bare = !mesh.GetCeedAttributes().contains(1) && !sheet;
+  Mpi::GlobalOr(1, &bare, Mpi::World());
+  CHECK(bare == (Mpi::Size(Mpi::World()) > 1));
+  config::PeriodicBoundaryData periodic;
+  MaterialOperator mat_op(materials, periodic, ProblemType::DRIVEN, mesh);
+  mfem::H1_FECollection h1(2, 3);
+  mfem::ND_FECollection nd(2, 3);
+  FiniteElementSpace h1_space(mesh, &h1), nd_space(mesh, &nd);
+  fem::DefaultIntegrationOrder::p_trial = 2;
+  SurfacePostOperator surf(post, ProblemType::DRIVEN, mat_op, h1_space, nd_space);
+  // The route: the seam's pass at L_c = 3.8 um on the tree's built store (MXT-10's form).
+  config::ElectrostaticSolverData::ResponseCorrectionData seam;
+  seam.identification_v2 = true;
+  seam.preflight_only = true;
+  const Version4Run mx_run{built, StoreRunKind::kMaxwell};
+  const std::array<double, 5> profile = {0.2, 0.05, 90.0, 0.0, 0.0};
+  const auto route =
+      RouteIdentification(seam, iodata, pmesh, {1.9 / 3.8, 1.9, profile, "um"}, &mx_run);
+  REQUIRE(route);
+  // One field (a driven run's form): E complex, its real part linear (the INPUTS case's),
+  // its imaginary part a third of it; the parts in volts; Palace's raw energy of the entry.
+  GridFunction E(nd_space, true);
+  mfem::VectorFunctionCoefficient linear(3,
+                                         [](const mfem::Vector &x, mfem::Vector &e)
+                                         {
+                                           e.SetSize(3);
+                                           e(0) = 0.5 * x(1);
+                                           e(1) = 0.25 - x(0);
+                                           e(2) = 1.0 + x(0);
+                                         });
+  E.Real().ProjectCoefficient(linear);
+  E.Imag() = E.Real();
+  E.Imag() *= 1.0 / 3.0;
+  E.Real().ExchangeFaceNbrData();
+  E.Imag().ExchangeFaceNbrData();
+  const double volt = iodata.units.Dimensionalize<Units::ValueType::VOLTAGE>(1.0);
+  mfem::ParGridFunction re(&nd_space.Get()), im(&nd_space.Get());
+  re = E.Real();
+  re *= volt;
+  im = E.Imag();
+  im *= volt;
+  const std::vector<MaxwellSolvedField> fields = {{&re, &im}};
+  std::vector<MaxwellFieldRaw> raw(1);
+  raw[0].energies.source = 1;
+  raw[0].energies.interfaces[1] = {surf.GetInterfaceElectricFieldEnergy(1, E, 0.0), 0.0};
+  raw[0].energies.domain = 10.0 * raw[0].energies.interfaces[1].energy;
+  raw[0].frequency = 5.0;
+  raw[0].excitation = 1;
+  REQUIRE(raw[0].energies.interfaces[1].energy > 0.0);
+  const std::map<int, std::string> types = {{1, "MA"}};
+  // kR's index on every rank against the 1-rank table (the serial mesh on each rank alone).
+  Mesh alone(std::make_unique<mfem::ParMesh>(MPI_COMM_SELF, serial));
+  MaterialOperator alone_op(materials, periodic, ProblemType::DRIVEN, alone);
+  double one_rank = 1.0;
+  for (const double c0_min : alone_op.GetLightSpeedMin())
+  {
+    one_rank = std::max(one_rank, 1.0 / c0_min);
+  }
+  CHECK_THAT(one_rank, WithinRel(std::sqrt(11.45), 1.0e-12));
+  const MaxwellRunInputs inputs =
+      MaxwellRunInputsOf(iodata, request, mat_op, surf, pmesh, fields);
+  CHECK(inputs.refractive_max == one_rank);
+  const MaxwellServing served =
+      ServeMaxwellRun(iodata, request, mat_op, surf, pmesh, *route, fields, raw, types, {});
+  if (Mpi::Root(Mpi::World()))
+  {
+    REQUIRE(served.metadata["Fields"].size() == 1);
+    const double kR = 2.0 * M_PI * raw[0].frequency * 1.0e9 * one_rank *
+                      inputs.run.settings.R_um * 1.0e-6 / electromagnetics::c0_;
+    CHECK(served.metadata["Fields"][0]["Reading"]["kR"].get<double>() == kR);
+    CHECK(served.solve.solve.parts.size() == 1);
+    CHECK(!served.rows.empty());
+  }
+  else
+  {
+    CHECK(served.metadata.is_null());
+    CHECK(served.rows.empty());
+  }
 }

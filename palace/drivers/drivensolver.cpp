@@ -537,7 +537,7 @@ ErrorIndicator DrivenSolver::SweepUniform(SpaceOperator &space_op) const
   post_op.MeasureFinalize(indicator);
   if (v2_route)
   {
-    SaveMaxwellServingRecord(v2_record);
+    SaveMaxwellServingRecord(v2_record, space_op.GetComm());
   }
   if (corrected_ksp)
   {
@@ -1208,7 +1208,7 @@ ErrorIndicator DrivenSolver::SweepAdaptive(SpaceOperator &space_op) const
   post_op.MeasureFinalize(indicator);
   if (v2_route)
   {
-    SaveMaxwellServingRecord(v2_record);
+    SaveMaxwellServingRecord(v2_record, space_op.GetComm());
   }
   if (self_consistent_response)
   {

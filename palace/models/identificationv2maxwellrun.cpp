@@ -8,6 +8,7 @@
 #include <cmath>
 #include <limits>
 #include <memory>
+#include <set>
 #include <stdexcept>
 #include <vector>
 #include <fmt/format.h>
@@ -188,12 +189,21 @@ MaxwellRunInputs MaxwellRunInputsOf(const IoData &iodata, const ResponseCorrecti
   const PassRadius radius = PassRadiusOf(iodata, process);
   run.settings.models.t_um = kMatchingToleranceR * radius.R_um;
   // kR's index (M1 MAJOR-2; QM7 (A)): the largest sqrt(eps_r mu_r) of the mesh's
-  // materials, 1 / the smallest light speed (Palace's units: c0 = 1).
-  for (const int attr : mesh.attributes)
+  // materials, 1 / the smallest light speed (Palace's units: c0 = 1). The material
+  // table is the rank's own (AttrToMat throws for an attribute the rank holds no element
+  // of): each rank over the attributes of its own elements, then one collective maximum:
+  // the same on every rank, and over the 1-rank set (the mesh's attributes) to the bit.
+  std::set<int> held_attributes;
+  for (int e = 0; e < mesh.GetNE(); e++)
+  {
+    held_attributes.insert(mesh.GetAttribute(e));
+  }
+  for (const int attr : held_attributes)
   {
     inputs.refractive_max =
         std::max(inputs.refractive_max, 1.0 / mat_op.GetLightSpeedMin(attr));
   }
+  Mpi::GlobalMax(1, &inputs.refractive_max, mesh.GetComm());
   run.settings.models.length_scale = 1.0 / run.um_per_unit;
   run.settings.models.walk.tau = kInFaceToleranceOverR * radius.R;
   run.settings.models.walk.delta_out = kDeltaOutOverR * radius.R;
@@ -349,6 +359,19 @@ std::vector<Point3> PortFacePointsOf(const mfem::ParMesh &mesh,
   return out;
 }
 
+namespace
+{
+
+// ServeMaxwellRun's part on the root after the run's last collective: the lines of each
+// field, the batch's metadata and rows.
+void MaxwellServingOnRoot(const ResponseCorrection &request,
+                          std::span<const MaxwellFieldRaw> raw,
+                          const MaxwellRunInputs &inputs,
+                          const std::map<int, std::string> &types,
+                          const std::set<int> &regions, MPI_Comm comm, MaxwellServing &out);
+
+}  // namespace
+
 MaxwellServing ServeMaxwellRun(
     const IoData &iodata, const ResponseCorrection &request, const MaterialOperator &mat_op,
     const SurfacePostOperator &surf, mfem::ParMesh &mesh, const ServingRoute &route,
@@ -389,10 +412,32 @@ MaxwellServing ServeMaxwellRun(
   // L5 on Palace's own raw energies (ruling WM-R58 m1): beyond its bar, a stop on every
   // rank.
   StopOnAnyRank(comm, Mpi::Root(comm) ? MaxwellL5Beyond(out.solve.solve.parts) : "");
-  if (!Mpi::Root(comm))
+  // The root's part after the run's last collective: a stop there is told on every rank.
+  std::string root_error;
+  if (Mpi::Root(comm))
   {
-    return out;
+    try
+    {
+      MaxwellServingOnRoot(request, raw, inputs, types, regions, comm, out);
+    }
+    catch (const std::exception &e)
+    {
+      root_error = std::string("IDENTIFICATION v2 STOP in the Maxwell batch: ") + e.what();
+    }
   }
+  StopOnAnyRank(comm, root_error);
+  return out;
+}
+
+namespace
+{
+
+void MaxwellServingOnRoot(const ResponseCorrection &request,
+                          std::span<const MaxwellFieldRaw> raw,
+                          const MaxwellRunInputs &inputs,
+                          const std::map<int, std::string> &types,
+                          const std::set<int> &regions, MPI_Comm comm, MaxwellServing &out)
+{
   const CoverageThresholds bars{request.coverage.build_target,
                                 request.coverage.max_uncovered_share};
   const std::string words =
@@ -521,8 +566,9 @@ MaxwellServing ServeMaxwellRun(
   out.metadata["FeetOffMetal"] = out.solve.feet_off_metal;
   out.metadata["FeetBeyondThickness"] = out.solve.feet_beyond_thickness;
   out.metadata["PortFacePoints"] = out.solve.port_points;
-  return out;
 }
+
+}  // namespace
 
 std::vector<SurfaceParticipationRow> MaxwellBatchRows(
     std::span<const MaxwellFieldRaw> raw, std::span<const ServedPartResult> parts,
