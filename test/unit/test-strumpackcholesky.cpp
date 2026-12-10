@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstddef>
 #include <filesystem>
+#include <fstream>
 #include <limits>
 #include <map>
 #include <memory>
@@ -17,6 +18,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include "driver.hpp"
 #include "fem/fespace.hpp"
 #include "fem/mesh.hpp"
 #include "fixtures.hpp"
@@ -30,6 +32,9 @@
 #include "test-helpers.hpp"
 #include "utils/communication.hpp"
 #include "utils/iodata.hpp"
+#include "utils/omp.hpp"
+#include "utils/outputdir.hpp"
+#include "utils/timer.hpp"
 
 #if defined(MFEM_USE_STRUMPACK)
 
@@ -460,6 +465,52 @@ TEST_CASE("STRUMPACK Cholesky fronts chosen by the problem type",
     CAPTURE(compression);
     CHECK_FALSE(Cholesky("Electrostatic", {{"STRUMPACKCompressionType", compression}}));
   }
+}
+
+TEST_CASE_METHOD(test::SharedTempDir, "STRUMPACK Cholesky fronts in a transient run",
+                 "[strumpackcholesky][Serial][Parallel]")
+{
+  // The time operator gives STRUMPACK its matrix as symmetric positive definite (the mass
+  // term makes it definite), so a transient run factors the fronts by Cholesky: here three
+  // steps of the generalized-alpha integrator, one factorization, and the log says so once.
+  // A lumped port on the face z = 0 of the unit cube (MFEM's boundary attribute 1) drives
+  // it against the metal face z = 1 (attribute 6).
+  MPI_Comm comm = Mpi::World();
+  const auto mesh_file = temp_dir / "transient.mesh";
+  if (Mpi::Root(comm))
+  {
+    std::ofstream file(mesh_file);
+    mfem::Mesh::MakeCartesian3D(4, 4, 4, mfem::Element::TETRAHEDRON, 1.0, 1.0, 1.0)
+        .Print(file);
+  }
+  Mpi::Barrier(comm);
+  const json port = {{"Index", 1},
+                     {"Attributes", {1}},
+                     {"R", 50.0},
+                     {"Direction", "+X"},
+                     {"Excitation", true}};
+  const json transient = {{"Type", "GeneralizedAlpha"},
+                          {"Excitation", "Sinusoidal"},
+                          {"ExcitationFreq", 10.0},
+                          {"MaxTime", 0.03},
+                          {"TimeStep", 0.01}};
+  json config = {
+      {"Problem",
+       {{"Type", "Transient"},
+        {"Verbose", 2},
+        {"Output", (temp_dir / "transient").string()}}},
+      {"Model", {{"Mesh", mesh_file.string()}, {"L0", 1.0e-3}}},
+      {"Domains", {{"Materials", {{{"Attributes", {1}}, {"Permittivity", 2.0}}}}}},
+      {"Boundaries", {{"PEC", {{"Attributes", {6}}}}, {"LumpedPort", {port}}}},
+      {"Solver",
+       {{"Order", 1}, {"Transient", transient}, {"Linear", {{"Type", "STRUMPACK"}}}}}};
+  IoData iodata(config, false);
+  MakeOutputFolder(iodata, comm);
+  BlockTimer::Reset();
+  const auto output =
+      test::CaptureStdout([&] { Run(iodata, comm, utils::ConfigureOmp()); });
+  CHECK(output.find("not positive definite") == std::string::npos);
+  REQUIRE(test::StrumpackCholeskyFronts(output, comm) > 0);
 }
 
 }  // namespace palace
