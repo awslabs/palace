@@ -7,7 +7,7 @@
   },
   "Model":
   {
-    "Mesh": "mesh/dielectric_grating_tfsf.mesh",
+    "Mesh": "mesh/dielectric_grating_tfsf.msh",
     "L0": 1.0e-2
   },
   "Domains":
