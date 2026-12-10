@@ -686,28 +686,21 @@ namespace
 
 // Per application of the section pass, per field: 1 where its run is of that field's own
 // pass (the wiring's fallback set): a section home's or NOT-BUILT owner's run at every
-// field; a 3D owner's run at its CONDUCTORS fields where it has one, else at every field.
-std::vector<std::vector<char>> PassOfFields(const ServingRoute &route,
-                                            const ServingPlan &plan,
-                                            const SectionPass &pass,
-                                            const MaxwellServingState &state, std::size_t F)
+// field; a 3D owner's run (`row_of_run`: its OwnerList row) at its CONDUCTORS fields where
+// it has one, else at every field.
+std::vector<std::vector<char>>
+PassOfFields(const std::map<std::int64_t, std::int64_t> &row_of_run,
+             const SectionPass &pass, const MaxwellServingState &state, std::size_t F)
 {
-  std::map<std::int64_t, const ServedStretch *> of_run;
-  for (const auto &s : plan.stretches)
-  {
-    of_run.emplace(s.run, &s);
-  }
   std::vector<std::vector<char>> out;
   for (const auto &app : pass.applications)
   {
     auto &in = out.emplace_back(F, 1);
     const auto s = (app.stretch < pass.stretches.size())
-                       ? of_run.find(pass.stretches[app.stretch].owner)  // the run's index
-                       : of_run.end();
+                       ? row_of_run.find(pass.stretches[app.stretch].owner)  // the run
+                       : row_of_run.end();
     const auto &at = state.conductors_at;
-    const auto row = (s == of_run.end() || s->second->by != ServedBy::kStoredModel)
-                         ? std::int64_t(-1)
-                         : route.owner_row.at(static_cast<std::size_t>(s->second->owner));
+    const std::int64_t row = (s == row_of_run.end()) ? -1 : s->second;
     const auto lo =
         std::lower_bound(at.begin(), at.end(), std::make_pair(row, std::int64_t(0)));
     for (std::size_t f = 0; row >= 0 && lo != at.end() && lo->first == row && f < F; f++)
@@ -746,13 +739,44 @@ MaxwellServedEnergies ServeMaxwellEnergies(mfem::ParMesh &mesh, const ServingRou
   sections.t_um = settings.models.t_um;  // the readable contacts' 2 t (WM-R12 (1))
   state.t_um = settings.models.t_um;     // and the 3D walls' (WM-R13)
   MaxwellServedEnergies out;
+  // The 3D owners' runs and their OwnerList rows: the plan is the root's alone, so they
+  // are formed there and broadcast (every rank reads its own runs' passes from them).
+  std::vector<std::int64_t> pairs;
+  std::string pairs_error;
+  try
+  {
+    for (const auto &s : plan.stretches)
+    {
+      const auto row = (s.by == ServedBy::kStoredModel)
+                           ? route.owner_row.at(static_cast<std::size_t>(s.owner))
+                           : std::int64_t(-1);
+      pairs.insert(pairs.end(), {s.run, row});
+    }
+  }
+  catch (const std::exception &e)
+  {
+    pairs_error = std::string("the 3D owners' runs: ") + e.what() + "\n";
+  }
+  StopOnAnyRank(mesh.GetComm(), pairs_error);
+  auto n = static_cast<std::int64_t>(pairs.size());
+  Mpi::Broadcast(1, &n, 0, mesh.GetComm());
+  pairs.resize(static_cast<std::size_t>(n));
+  Mpi::BroadcastLarge(n, pairs.data(), 0, mesh.GetComm());
+  std::map<std::int64_t, std::int64_t> row_of_run;
+  for (std::size_t k = 0; k + 1 < pairs.size(); k += 2)
+  {
+    if (pairs[k + 1] >= 0)
+    {
+      row_of_run.emplace(pairs[k], pairs[k + 1]);
+    }
+  }
   const SectionConsumer finish = [&](const SectionPass &pass)
   {
     std::string error;
     std::vector<std::vector<char>> in_pass;  // MAJOR-2 of the re-check: a field alone
     try
     {
-      in_pass = PassOfFields(route, plan, pass, state, state.fields.size());
+      in_pass = PassOfFields(row_of_run, pass, state, state.fields.size());
     }
     catch (const std::exception &e)
     {
