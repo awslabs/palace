@@ -30,8 +30,12 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     is only semi-definite, and the shifted preconditioner matrix of an eigenmode or driven
     problem gains nothing. A front whose pivot block is not positive definite is factored by
     LU (the answer stays right) and the log says how many; with `"Verbose"` 2 or more it
-    also says when every front was factored by Cholesky. Electrostatic and transient results
-    with STRUMPACK move at round-off. STRUMPACK may be built with or without OpenMP (the
+    also says when every front was factored by Cholesky. Electrostatic results with
+    STRUMPACK, and transient results with the fixed-step integrators, move at round-off;
+    with the adaptive integrators (ARKODE, CVODE) the step control amplifies the round-off
+    change and transient results move within the integrator's tolerance (up to 3e-4 of a
+    table's largest entry, the step count by under one percent), as they already do between
+    one and two processes with LU. STRUMPACK may be built with or without OpenMP (the
     patch gives its OpenMP triangular solves the transposed cases that the Cholesky fronts
     use, in tasks). A new STRUMPACK patch of the superbuild and the Spack package
     (`strumpack_cholesky_fronts.diff`). The key `"Solver"`/`"Linear"`/`"STRUMPACKCholesky"`

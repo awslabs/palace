@@ -1466,7 +1466,14 @@ the numeric factorization took 0.44 to 0.60 of the time of LU, the whole run 0.4
 and the peak memory of a node 0.85 to 0.91 of LU's; the solves take longer where LU inverts
 its distributed fronts (selective inversion). On the transient cases measured (Orders 5 and
 6, one factorization for 200 time steps, two and eight processes) the preconditioner took
-0.86 to 1.00 of its time with LU.
+0.86 to 1.00 of its time with LU; at the size of the repository's transient examples there
+is no measurable gain, and the peak memory of a transient run was not measured.
+Electrostatic results, and transient results with the fixed-step integrators
+(`GeneralizedAlpha`, `RungeKutta`), change at round-off. With the adaptive integrators
+(`ARKODE`, `CVODE`) the step control amplifies any round-off change: transient results
+move within the integrator's tolerance (in the runs compared, up to 3e-4 of a table's
+largest entry, and the number of time steps by under one percent), as they already do
+between one and two processes with the LU fronts.
 For a coupled coupon containing two independent conductors, the final excitation combines
 a conforming conductor-state trace on `Attributes` with `TerminalAttributes` held at one
 volt. This adds the conductor-voltage basis field while all other essential boundaries
