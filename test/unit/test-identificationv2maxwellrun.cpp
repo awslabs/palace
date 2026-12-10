@@ -36,6 +36,8 @@
 #include "models/identificationv2wiring.hpp"
 #include "models/materialoperator.hpp"
 #include "models/surfacepostoperator.hpp"
+#include "models/surfaceresponseoperator.hpp"
+#include "test-helpers.hpp"
 #include "utils/communication.hpp"
 #include "utils/configfile.hpp"
 #include "utils/constants.hpp"
@@ -849,5 +851,69 @@ TEST_CASE_METHOD(
     CAPTURE(file);
     CHECK(!text("one-" + file).empty());
     CHECK(text("one-" + file) == text("sixteen-" + file));
+  }
+}
+
+// REFUSED AT LOAD, END TO END (MINOR-5 of the re-check; M2 m6, E-24): the library check at
+// load of a driven run that holds the route (the tree's built store, a Version-4 index,
+// the switch on) goes on without the old route's keys and stops every rank with them,
+// naming every key given in one message (MU8: the refusal printed, the stop dropped).
+TEST_CASE("IdentificationV2 Maxwell run REFUSED AT LOAD END TO END: the library check "
+          "stops a driven run holding the route and names every old-route key given",
+          "[identificationv2][Serial][Parallel]")
+{
+  const auto dir = std::filesystem::path(PALACE_TEST_DATA_DIR) / "identificationv2";
+  const nlohmann::json config =
+      nlohmann::json::parse(std::ifstream(dir / "metal" / "M1" / "config.json"));
+  IoData iodata(Units(1.0e-6, 3.8e-6));
+  iodata.problem.type = ProblemType::DRIVEN;
+  iodata.model.L0 = config["Model"]["L0"].get<double>();
+  for (const auto &m : config["Domains"]["Materials"])
+  {
+    auto &d = iodata.domains.materials.emplace_back();
+    d.attributes = m["Attributes"].get<std::vector<int>>();
+    d.epsilon_r.s.fill(m["Permittivity"].get<double>());
+  }
+  iodata.boundaries = config::BoundaryData(config["Boundaries"]);
+  config::InterfaceDielectricData data;
+  data.attributes = iodata.boundaries.pec.attributes;
+  data.type = InterfaceDielectric::MA;
+  data.t = 0.2;
+  data.epsilon_r = 2.0;
+  data.edge_distances = {1.9};
+  iodata.boundaries.postpro.dielectric.emplace(1, data);
+  config::ElectrostaticSolverData::ResponseCorrectionData request;
+  request.library = (dir / "p6" / "store-built" / "process-library.json").string();
+  request.developer = true;
+  request.identification_v2 = true;
+  request.target_interfaces = {1};
+  iodata.solver.surface_response_correction = request;
+  const auto at_load = [&](const std::vector<std::string> &keys)
+  {
+    iodata.solver.surface_response_correction->old_route_keys = keys;
+    std::string stop;
+    const std::string printed = test::CaptureStdout(
+        [&]
+        {
+          try
+          {
+            CheckResponseLibraryAtLoad(iodata, Mpi::World(), false);
+          }
+          catch (const std::exception &e)
+          {
+            stop = std::string("STOPPED: ") + e.what();
+          }
+        });
+    return std::make_pair(stop, printed);
+  };
+  const auto plain = at_load({});
+  CHECK(plain.first.empty());  // the check passes without the keys
+  const auto refused = at_load({"TraceCoupling", "SolveTol"});
+  CHECK(!refused.first.empty());  // every rank stops
+  if (Mpi::Root(Mpi::World()))
+  {
+    CAPTURE(refused.second);
+    CHECK(refused.second.find("\"TraceCoupling\", \"SolveTol\" are keys") !=
+          std::string::npos);
   }
 }
