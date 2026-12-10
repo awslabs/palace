@@ -139,18 +139,18 @@ oblique plane wave only at isolated frequencies; with
 [`config["Boundaries"]["Periodic"]["FloquetReferenceFrequency"]`](../config/reference.md#config-boundaries-periodic)
 it scales with the frequency, as the wave vector of the plane wave does, and must then
 match it exactly, so a frequency sweep at a fixed angle of incidence stays consistent.
-With Floquet ports, the plane wave must enter the domain through exactly one of them (the
-illuminated port, ``\hat{\bm{k}}\cdot\bm{n} < 0`` with ``\bm{n}`` its outward normal),
-and propagate along none of them. The Floquet port S-parameters (`port-floquet-S.csv`) of
-the excitation of a plane wave are its reflection and transmission coefficients in each
-diffraction order: the projections of the scattered field on the orders of the
-illuminated port, and those of the total field on the orders of the other ports, relative
-to the incident wave. The incident wave is the projection of the incident field on the
-illuminated port, normalized to unit power, with the phase of its larger TE or TM part
-(TE if they are equal), so that a TE or TM plane wave gives the same S-parameters as the
-Floquet port excitation with the same polarization, and ``\sum |S|^2 = 1`` for a lossless
-structure. They are not written when a plane wave is excited together with other
-sources.
+With Floquet ports, the Floquet port S-parameters (`port-floquet-S.csv`) of the excitation
+of a plane wave which enters the domain through exactly one of them (the illuminated port,
+``\hat{\bm{k}}\cdot\bm{n} < 0`` with ``\bm{n}`` its outward normal), and propagates
+along none of them, are its reflection and transmission coefficients in each diffraction
+order: the projections of the scattered field on the orders of the illuminated port, and
+those of the total field on the orders of the other ports, relative to the incident wave.
+The incident wave is the projection of the incident field on the illuminated port,
+normalized to unit power, with the phase of its larger TE or TM part (TE if they are
+equal), so that a TE or TM plane wave gives the same S-parameters as the Floquet port
+excitation with the same polarization, and ``\sum |S|^2 = 1`` for a lossless structure.
+They are not written when the plane wave enters the domain through none of the ports, for
+example through a PML, or when it is excited together with other sources.
 
 ## Accuracy
 
@@ -170,8 +170,10 @@ closure of ``T``, where ``M = 1``, and the scattered field elsewhere. *Palace* r
 the total field ``\mathbf{E} = \mathbf{x} + (1 - M)\,\mathbf{g}`` and the scattered
 field ``\mathbf{E}_s = \mathbf{x} - M\,\mathbf{g}`` everywhere, and the magnetic flux
 densities from them. All the outputs (fields, energies, ports, probes, surface fluxes) use
-the total field, as for any other excitation; in the ParaView and grid function outputs,
-the scattered fields are also written as `Es_real`, `Es_imag`, `Bs_real` and `Bs_imag`.
+the total field, as for any other excitation, except the Floquet port S-parameters of the
+illuminated port, which use the scattered field (see above); in the ParaView and grid
+function outputs, the scattered fields are also written as `Es_real`, `Es_imag`, `Bs_real`
+and `Bs_imag`.
 The error estimates take the total field in ``T``, where the mesh must resolve it, and the
 scattered field outside, where only the scattered field propagates, both normalized by the
 energy of the same fields; adaptive mesh refinement therefore does not refine the

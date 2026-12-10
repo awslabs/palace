@@ -8,6 +8,7 @@
 #include <complex>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <tuple>
 #include <vector>
@@ -318,9 +319,8 @@ public:
   mfem::Array<int> GetAttrList() const;
 
   // The index of the port through which a plane wave with the given propagation direction
-  // enters the domain: there must be exactly one, and the direction must not be tangential
-  // to any port.
-  int GetIlluminatedPort(const mfem::Vector &direction) const;
+  // enters the domain, if it enters through exactly one port and propagates along none.
+  std::optional<int> GetIlluminatedPort(const mfem::Vector &direction) const;
 };
 
 }  // namespace palace
