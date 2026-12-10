@@ -3776,7 +3776,7 @@
         },
         "MGSmoothOrder": {
           "type": "integer",
-          "description": "Polynomial smoothing order for geometric multigrid, of the pre- and post-smoothers of symmetric V-cycles. One-sided V-cycles ([`\"MGCycleType\"`](@ref config-solver-linear-mgcycletype)) smooth once per level, for about the same smoothing work per V-cycle: at twice this order on every level or, with the default, at twice the default of each level, `max(4 \u00d7 p_l, 8)` for its finite element order `p_l`. If omitted, Palace uses `max(2 \u00d7 solution order, 4)`.",
+          "description": "Polynomial smoothing order for geometric multigrid, of the pre- and post-smoothers of symmetric V-cycles. One-sided V-cycles ([`\"MGCycleType\"`](@ref config-solver-linear-mgcycletype)) smooth once per level, for about the same smoothing work per V-cycle: at twice this order scaled by the default order of the level relative to the finest level, `2 \u2308m max(2 \u00d7 p_l, 4) / max(2 \u00d7 p, 4)\u2309` for this order `m`, the finite element order `p_l` of the level and the solution order `p`, so at twice the default of each level, `max(4 \u00d7 p_l, 8)`, with the default. If omitted, Palace uses `max(2 \u00d7 solution order, 4)`.",
           "exclusiveMinimum": 0
         },
         "MGSmoothEigScaleMax": {

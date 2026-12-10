@@ -20,13 +20,16 @@ namespace palace
 std::vector<int> GetOneSidedSmoothOrders(const std::vector<int> &level_orders,
                                          int smooth_order)
 {
-  std::vector<int> orders(level_orders.size(), 2 * smooth_order);
-  if (!level_orders.empty() && smooth_order == std::max(2 * level_orders.back(), 4))
+  std::vector<int> orders(level_orders.size());
+  if (level_orders.empty())
   {
-    for (std::size_t l = 0; l < level_orders.size(); l++)
-    {
-      orders[l] = std::max(4 * level_orders[l], 8);
-    }
+    return orders;
+  }
+  const int finest = std::max(2 * level_orders.back(), 4);
+  for (std::size_t l = 0; l < level_orders.size(); l++)
+  {
+    const int level = std::max(2 * level_orders[l], 4);
+    orders[l] = 2 * ((smooth_order * level + finest - 1) / finest);
   }
   return orders;
 }

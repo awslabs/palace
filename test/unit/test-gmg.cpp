@@ -140,9 +140,13 @@ TEST_CASE("Geometric multigrid one-sided V-cycle smoothing orders", "[gmg][Seria
   CHECK(GetOneSidedSmoothOrders({1, 1, 2}, 4) == V{8, 8, 8});
   CHECK(GetOneSidedSmoothOrders({1, 1}, 4) == V{8, 8});
 
-  // With another smoothing order, twice it on every level.
-  CHECK(GetOneSidedSmoothOrders({1, 2, 4}, 6) == V{12, 12, 12});
-  CHECK(GetOneSidedSmoothOrders({1, 2, 4}, 16) == V{32, 32, 32});
+  // With another smoothing order, twice it scaled by the default order of each level
+  // relative to that of the finest level, rounded up.
+  CHECK(GetOneSidedSmoothOrders({1, 2, 4}, 6) == V{6, 6, 12});
+  CHECK(GetOneSidedSmoothOrders({1, 2, 4}, 12) == V{12, 12, 24});
+  CHECK(GetOneSidedSmoothOrders({1, 2, 4}, 16) == V{16, 16, 32});
+  CHECK(GetOneSidedSmoothOrders({1, 2, 3}, 5) == V{8, 8, 10});
+  CHECK(GetOneSidedSmoothOrders({1, 2, 3}, 3) == V{4, 4, 6});
 
   // From a space hierarchy: the levels of the electrostatic problem at order 3 have lower
   // orders below the finest one.

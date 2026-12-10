@@ -25,12 +25,12 @@ namespace palace
 class FiniteElementSpaceHierarchy;
 
 // The smoothing orders of the levels of one-sided V-cycles, from the finite element order
-// p_l of each level and the smoothing order of symmetric V-cycles, which is the same on
-// every level: twice the default order of each level, max(4 p_l, 8), when the order of
-// symmetric V-cycles is the default for the finest level, max(2 p, 4), and twice it
-// otherwise. Twice the order of the finest level on every level, at an order 16 on the
-// order 2 level of an order 4 hierarchy, amplifies the components below the shift of
-// eigenvalue problems more.
+// p_l of each level and the smoothing order m of symmetric V-cycles, which is the same on
+// every level: twice m scaled by the default order of the level relative to that of the
+// finest level p, 2 ⌈m max(2 p_l, 4) / max(2 p, 4)⌉, so twice the default order of each
+// level, max(4 p_l, 8), with the default m. Twice m on every level, an order 16 on the
+// order 2 level of an order 4 hierarchy with the default, amplifies the components below
+// the shift of eigenvalue problems more.
 std::vector<int> GetOneSidedSmoothOrders(const std::vector<int> &level_orders,
                                          int smooth_order);
 
