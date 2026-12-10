@@ -930,6 +930,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     table by every attribute of the mesh, and a rank holding no element of one attribute
     stopped with std::out_of_range at the first Maxwell batch); the root's lines, rows and
     record files of a batch and the shape of a walked chunk now stop every rank by name.
+    THE SECOND FIX ROUND (ruling WM-R67): the refusal at load names every old-route key
+    given; the reads' bytes line counts the inner vectors and says "at least"; each batch
+    prints L5's bar with the run's term count.
   - IDENTIFICATION v2, THE WIRING, the stored models' energies (lane idv2-wire, W3a;
     `identificationv2servingenergies.hpp`): on a rank's block of served owners, each
     owner's first candidate in rank whose archive passes is taken, its frame checked against

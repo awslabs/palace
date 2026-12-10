@@ -311,6 +311,10 @@ double MaxwellReadBytes(const std::vector<MaxwellPlacementRead> &reads,
       {
         b += BytesOf(p.groups.potential) + BytesOf(p.groups.spread) +
              BytesOf(p.amplitudes) + BytesOf(p.energies) + BytesOf(p.slot_energies);
+        for (const auto &slot : p.slot_energies)  // the inner vectors (MINOR-4)
+        {
+          b += BytesOf(slot);
+        }
       }
     }
   }

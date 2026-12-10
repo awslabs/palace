@@ -523,6 +523,12 @@ TEST_CASE("IdentificationV2 Maxwell run THE OLD ROUTE'S KEYS: given ones recorde
   const std::string text = MaxwellRouteRefusalAtLoad(iodata, request, true);
   CHECK((text.find("\"TraceCoupling\"") != std::string::npos &&
          text.find("identification v2's route") != std::string::npos));
+  // Every given key in one message (MINOR-3 of the re-check), in the order given.
+  CHECK(text.find("\"TraceCoupling\", \"SolveTol\" are keys") != std::string::npos);
+  ResponseCorrection single = request;
+  single.old_route_keys = {"SolveTol"};
+  CHECK(MaxwellRouteRefusalAtLoad(iodata, single, true).find("\"SolveTol\" is a key") !=
+        std::string::npos);
   iodata.problem.type = ProblemType::ELECTROSTATIC;
   CHECK(MaxwellRouteRefusalAtLoad(iodata, request, true).empty());
   std::filesystem::remove_all(dir);

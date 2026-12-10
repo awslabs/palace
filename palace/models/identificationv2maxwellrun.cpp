@@ -142,11 +142,14 @@ std::string MaxwellRouteRefusalAtLoad(const IoData &iodata,
   }
   if (!request.old_route_keys.empty())  // M2 m6: by name, presence not value (E-24)
   {
-    return fmt::format("IDENTIFICATION v2: response-correction \"{}\" is a key of the "
-                       "record's route and does nothing on identification v2's route of "
+    const bool one = request.old_route_keys.size() == 1;  // every given key (MINOR-3)
+    return fmt::format("IDENTIFICATION v2: response-correction \"{}\" {} of the "
+                       "record's route and {} nothing on identification v2's route of "
                        "an eigenmode or driven run (a Version-4 library with the switch "
-                       "of identification v2 on): refused at load. Remove it.",
-                       request.old_route_keys.front());
+                       "of identification v2 on): refused at load. Remove {}.",
+                       fmt::join(request.old_route_keys, "\", \""),
+                       one ? "is a key" : "are keys", one ? "does" : "do",
+                       one ? "it" : "them");
   }
   if (request.IncludesSelfConsistent() ||
       request.translational_domain_correction ==
@@ -204,6 +207,17 @@ MaxwellRunInputs MaxwellRunInputsOf(const IoData &iodata, const ResponseCorrecti
         std::max(inputs.refractive_max, 1.0 / mat_op.GetLightSpeedMin(attr));
   }
   Mpi::GlobalMax(1, &inputs.refractive_max, mesh.GetComm());
+  std::set<int> unboxed;  // L5's terms (MINOR-9): the unboxed entries' boundary elements
+  for (const auto &entry : run.entries)
+  {
+    unboxed.insert(entry.boxed ? entry.attributes.end() : entry.attributes.begin(),
+                   entry.attributes.end());
+  }
+  for (int be = 0; be < mesh.GetNBE(); be++)
+  {
+    inputs.l5_terms += unboxed.contains(mesh.GetBdrAttribute(be)) ? 1.0 : 0.0;
+  }
+  Mpi::GlobalSum(1, &inputs.l5_terms, mesh.GetComm());
   run.settings.models.length_scale = 1.0 / run.um_per_unit;
   run.settings.models.walk.tau = kInFaceToleranceOverR * radius.R;
   run.settings.models.walk.delta_out = kDeltaOutOverR * radius.R;
@@ -410,7 +424,12 @@ MaxwellServing ServeMaxwellRun(
                                     inputs.port_points);
   MPI_Comm comm = mesh.GetComm();
   // L5 on Palace's own raw energies (ruling WM-R58 m1): beyond its bar, a stop on every
-  // rank.
+  // rank. The bar's basis at this run's term count (MINOR-9; information, no value).
+  Mpi::Print(comm,
+             "Identification v2 Maxwell L5's bar {:.0e}: the round-off of two sums of n "
+             "terms, 2 n 2^-53 = {:.3e} at this run's n = {:.0f} (the target entries' "
+             "boundary elements; the bar's basis holds for n up to 4.5e6)\n",
+             kMaxwellL5Bar, 2.0 * inputs.l5_terms * std::ldexp(1.0, -53), inputs.l5_terms);
   StopOnAnyRank(comm, Mpi::Root(comm) ? MaxwellL5Beyond(out.solve.solve.parts) : "");
   // The root's part after the run's last collective: a stop there is told on every rank.
   std::string root_error;

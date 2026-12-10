@@ -77,6 +77,9 @@ struct MaxwellRunInputs
   std::vector<Point3> port_points;  // PortFacePointsOf(PortFaceAttributesOf)
   double refractive_max = 1.0;      // the materials' largest sqrt(eps_r mu_r) (kR's): over
                                     // each rank's own elements, one collective maximum
+  // L5's term count (MINOR-9): the boundary elements of the unboxed target entries over
+  // the ranks, in double; the bar's basis 2 n 2^-53 is printed with it.
+  double l5_terms = 0.0;
 };
 // THE MAXWELL ROUTE'S REFUSALS AT LOAD (M2 m6, m7; rulings WM-R58, WM-R60): "" unless
 // an eigenmode or driven run holds the new route (`route_held`: the library check's own

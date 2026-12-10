@@ -30,7 +30,9 @@ struct MaxwellFeet;
 // density over every label against Palace's U_T^raw, relative; beyond it the serving stops
 // on every rank (a density not Palace's: a unit or a part read wrong moves L5 by O(1)).
 // The bar: the worst-case round-off of a sum of up to 4.5e6 positive terms in binary64
-// (n x 2^-53); measured at most 8.6e-16 on every run of the lane and its reviews.
+// (n x 2^-53); measured at most 8.6e-16 on every run of the lane and its reviews. Each
+// batch prints the basis at the run's own n (MINOR-9: the target entries' boundary
+// elements over the ranks, 2 n 2^-53): a chip whose n passes 4.5e6 is outside it.
 inline constexpr double kMaxwellL5Bar = 1.0e-9;
 //
 // THE SERVING OF A MAXWELL RUN AFTER THE SOLVE (lane idv2-wire-mx, commit MX5a; contract

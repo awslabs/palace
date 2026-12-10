@@ -3589,8 +3589,8 @@ route. A NAMED LIMIT of the Maxwell route: a wall component that meets a conduct
 its far face is anchored through its foot on the nearer sheet plane, accepted where any
 device metal face lies within the foot's reach (`0.01 R`, 0.019 um at R = 1.9 um); that the
 face is the group's own conductor is not checked, so a foot within its reach of a second
-conductor is not detected (the smallest conductor gap on record, a junction's 0.12 um, is
-six times that reach). Per field the premise line is information, with no bar: `kR` (`k` from the field's
+conductor is not detected (the smallest gap between two conductors measured on two
+device windows, 0.12 um, is six times that reach; full chips not measured). Per field the premise line is information, with no bar: `kR` (`k` from the field's
 frequency and the largest `sqrt(eps_r mu_r)` of the materials, `R` the library's) and,
 over the served owners, the largest loop residual of a stored model's read (the part of
 the wall's edge integrals that is not a gradient, over both parts), misclosure of a

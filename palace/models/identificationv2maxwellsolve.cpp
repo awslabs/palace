@@ -176,12 +176,12 @@ MaxwellServedSolve ServeMaxwellSolvedRun(mfem::ParMesh &mesh, const ServingRoute
       ServeMaxwellEnergies(mesh, route, plan, run.options, run.settings, state);
   // THE READS' MEMORY LAW (M1 MAJOR-1, ruling WM-R57): the bytes the reads hold over the
   // ranks at the pass's end, a field; the per-vertex and per-knot vectors emptied once
-  // read.
+  // read. A lower bound (MINOR-4): the vectors' elements, not the records' own shells.
   double read_bytes = mx.read_bytes;
   Mpi::GlobalSum(1, &read_bytes, comm);
   Mpi::Print(comm,
-             "Identification v2 Maxwell reads: {:.0f} bytes held over the ranks at the "
-             "pass's end, {:.0f} a field (no per-vertex or per-knot vector kept)\n",
+             "Identification v2 Maxwell reads: at least {:.0f} bytes held over the ranks "
+             "at the pass's end, {:.0f} a field (no per-vertex or per-knot vector kept)\n",
              read_bytes, read_bytes / static_cast<double>(fields.size()));
   out.scales = std::move(mx.scales);
   out.amax = state.amax;
