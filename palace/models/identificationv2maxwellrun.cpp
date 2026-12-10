@@ -8,6 +8,7 @@
 #include <cmath>
 #include <limits>
 #include <memory>
+#include <numeric>
 #include <set>
 #include <stdexcept>
 #include <vector>
@@ -648,13 +649,22 @@ void AddMaxwellBatch(MaxwellRunRecord &record, const MaxwellServing &served,
     record.owners.boxed_entries = batch.boxed_entries;
     record.owners.box_thin.assign(batch.boxed_entries.size(), {});
   }
+  // ONE CANONICAL ORDER (MAJOR-2 of the re-check): the batch's records stable by field
+  // (within a field the gather's), so that no row depends on which fields share a batch.
+  const auto &held = batch.records;
+  std::vector<std::size_t> order(held.size());
+  std::iota(order.begin(), order.end(), std::size_t(0));
+  std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b)
+                   { return held[a].record.field.field < held[b].record.field.field; });
   bool boxes = record.owners.boxed_entries == batch.boxed_entries &&
                batch.box_thin.size() == batch.boxed_entries.size();
   for (std::size_t j = 0; boxes && j < batch.box_thin.size(); j++)
   {
-    boxes = batch.box_thin[j].size() == batch.records.size();
-    auto &column = record.owners.box_thin[j];
-    column.insert(column.end(), batch.box_thin[j].begin(), batch.box_thin[j].end());
+    boxes = batch.box_thin[j].size() == held.size();
+    for (std::size_t k = 0; boxes && k < order.size(); k++)
+    {
+      record.owners.box_thin[j].push_back(batch.box_thin[j][order[k]]);
+    }
   }
   if (!boxes)
   {
@@ -664,8 +674,9 @@ void AddMaxwellBatch(MaxwellRunRecord &record, const MaxwellServing &served,
   {
     record.metadata["Fields"].push_back(field);
   }
-  for (ServedRecord r : served.solve.solve.records)
+  for (const std::size_t k : order)
   {
+    ServedRecord r = held[k];
     r.record.field.field += base;
     record.owners.records.push_back(std::move(r));
   }
@@ -737,9 +748,9 @@ void ServeMaxwellBatch(const IoData &iodata, const ResponseCorrection &request,
 MaxwellFieldBatch::MaxwellFieldBatch(
     const IoData &iodata, const ResponseCorrection &request, const MaterialOperator &mat_op,
     const SurfacePostOperator &surf, mfem::ParMesh &mesh, const ServingRoute &route,
-    SurfaceParticipationTable &table, MaxwellRunRecord &record)
+    SurfaceParticipationTable &table, MaxwellRunRecord &record, std::size_t cap)
   : iodata(iodata), request(request), mat_op(mat_op), surf(surf), mesh(mesh), route(route),
-    table(table), record(record)
+    table(table), record(record), cap(std::max<std::size_t>(cap, 1))
 {
 }
 
@@ -748,7 +759,7 @@ void MaxwellFieldBatch::Add(std::array<std::unique_ptr<mfem::ParGridFunction>, 2
 {
   held.push_back(std::move(parts));
   raw_held.push_back(raw);
-  if (held.size() >= kMaxwellFieldsPerBatch)
+  if (held.size() >= cap)
   {
     Serve();
   }
@@ -769,7 +780,7 @@ void MaxwellFieldBatch::Serve()
       mesh.GetComm(),
       "Identification v2 Maxwell batch: fields {} to {} ({} held of the cap {}: {:.0f} "
       "bytes over the ranks)\n",
-      served, served + held.size() - 1, held.size(), kMaxwellFieldsPerBatch, bytes);
+      served, served + held.size() - 1, held.size(), cap, bytes);
   ServeMaxwellBatch(iodata, request, mat_op, surf, mesh, route, fields, raw_held, table,
                     record);
   served += held.size();

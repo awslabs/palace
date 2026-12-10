@@ -3613,7 +3613,10 @@ relative), `BoxedRows`, `MA`, `BoundaryWedges`, `Reading` (`SectionsAmax`, `Scal
 `Amax3D` in V; counts; the contact departures over the wall's own scale) and `PortInCell`
 (a count); once, `Words`, `Records`, `MaLibraryConvergenceBar`, `FeetOffMetal`,
 `FeetBeyondThickness` and `PortFacePoints`) and, with `"PatchEnergy": true`,
-`surface-response-owners.csv` lists the served records. Palace's own outputs stay the thin
+`surface-response-owners.csv` lists the served records. A field's outputs do not depend
+on its batch-mates: each field reads its own section runs only (an owner's runs at the
+fields where it falls back), and both per-record files list their rows by source, then
+owner and run. Palace's own outputs stay the thin
 run's: the frequencies and quality factors, the ports' participations, `surface-Q.csv`
 (its `p` and `Q` are raw) and, in a driven run, a synthesized circuit's interface
 matrices. Every row of this route reads `DO-NOT-USE` until its resolution census exists. A

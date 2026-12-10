@@ -10,6 +10,7 @@
 #include <map>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 #include <mfem.hpp>
 #include "models/identificationv2maxwelllines.hpp"
@@ -181,6 +182,10 @@ struct MaxwellServingState
   double t_um = 0.0;
   std::vector<std::array<double, 2>> contact_count, contact;
   double unread_rows = 0.0, unread_placements = 0.0;
+  // Every rank's 3D placements CONDUCTORS by (OwnerList row, field), sorted, on every rank
+  // after the last chunk (16 B a pair): their runs are of those fields' passes only
+  // (MAJOR-2 of the re-check).
+  std::vector<std::pair<std::int64_t, std::int64_t>> conductors_at;
 };
 
 // The consumer (collective on every call). On a chunk: ReadMaxwellChunk on its members;
@@ -191,8 +196,8 @@ struct MaxwellServingState
 // then each kept member's fields = two PlacementField a field (part f = 2 field + Re / Im),
 // both CONDUCTORS (no amplitudes, no energies) where the field's ratio exceeds
 // kMaxwellReadingBar or its contact departure kContactRunBar (WM-R12 (3), WM-R13; the
-// owners counted in `state` by cause). A DRIVE of the chunk's own (its rule points) stays
-// as it is.
+// owners counted in `state` by cause; their (OwnerList row, field) gathered on every rank
+// into `conductors_at`). A DRIVE of the chunk's own (its rule points) stays as it is.
 ChunkConsumer MaxwellChunkConsumer(MaxwellServingState &state);
 
 // THE SERVING OF A MAXWELL RUN (commit MX4b; contract 1 S8, 3.1-3.3; rulings WM-R3, WM-R6

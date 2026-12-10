@@ -714,3 +714,140 @@ TEST_CASE_METHOD(
     CHECK(served.rows.empty());
   }
 }
+
+// A BATCH BOUNDARY CHANGES NO OUTPUT (MAJOR-2 and MINOR-5 of the re-check; the batch's cap
+// the unit-level entry point): the tree's metal fixture on its built store, 17 fields of
+// three patterns (a linear field, a uniform E_z and a uniform E_x) through
+// MaxwellFieldBatch at the cap 1 (each field alone) and 16 (sixteen, then one): sixteen
+// served at the sixteenth field, and the per-owner file, the per-run file, the
+// participation table and palace.json's block byte for byte. The fixture's owners are
+// handed but none is served on this store (MXT-10's count: 0 records): the served form
+// of the identity is the lane's window run at the cap 1 and 16.
+TEST_CASE_METHOD(
+    palace::test::PerRankTempDir,
+    "IdentificationV2 Maxwell run A BATCH BOUNDARY CHANGES NO OUTPUT: 17 fields "
+    "at the cap 1 and 16, every file byte for byte",
+    "[identificationv2][Serial][Parallel]")
+{
+  const auto dir = std::filesystem::path(PALACE_TEST_DATA_DIR) / "identificationv2";
+  const nlohmann::json config =
+      nlohmann::json::parse(std::ifstream(dir / "metal" / "M1" / "config.json"));
+  IoData iodata(Units(1.0e-6, 3.8e-6));
+  iodata.model.L0 = config["Model"]["L0"].get<double>();
+  std::vector<config::MaterialData> materials;
+  for (const auto &m : config["Domains"]["Materials"])
+  {
+    auto &d = materials.emplace_back();
+    d.attributes = m["Attributes"].get<std::vector<int>>();
+    d.epsilon_r.s.fill(m["Permittivity"].get<double>());
+  }
+  iodata.domains.materials = materials;
+  iodata.boundaries = config::BoundaryData(config["Boundaries"]);
+  iodata.model.mesh = (dir / "metal" / "M1" / "mesh.msh2").string();
+  iodata.problem.output = temp_dir.string();
+  iodata.solver.order = 2;
+  config::InterfaceDielectricData data;
+  data.attributes = iodata.boundaries.pec.attributes;
+  data.type = InterfaceDielectric::MA;
+  data.t = 0.2;
+  data.epsilon_r = 2.0;
+  config::BoundaryPostData post;  // Palace's operator's entry: no edge distances
+  post.dielectric.emplace(1, data);
+  data.edge_distances = {1.9};  // the identification's target
+  iodata.boundaries.postpro.dielectric.emplace(1, data);
+  const auto built = dir / "p6" / "store-built";
+  config::ElectrostaticSolverData::ResponseCorrectionData request;
+  request.library = (built / "process-library.json").string();
+  request.developer = true;
+  request.target_interfaces = {1};
+  mfem::Mesh serial(iodata.model.mesh);
+  Mesh mesh(std::make_unique<mfem::ParMesh>(Mpi::World(), serial));
+  mfem::ParMesh &pmesh = mesh.Get();
+  config::PeriodicBoundaryData periodic;
+  MaterialOperator mat_op(materials, periodic, ProblemType::DRIVEN, mesh);
+  mfem::H1_FECollection h1(2, 3);
+  mfem::ND_FECollection nd(2, 3);
+  FiniteElementSpace h1_space(mesh, &h1), nd_space(mesh, &nd);
+  fem::DefaultIntegrationOrder::p_trial = 2;
+  SurfacePostOperator surf(post, ProblemType::DRIVEN, mat_op, h1_space, nd_space);
+  config::ElectrostaticSolverData::ResponseCorrectionData seam;
+  seam.identification_v2 = true;
+  seam.preflight_only = true;
+  const Version4Run mx_run{built, StoreRunKind::kMaxwell};
+  const std::array<double, 5> profile = {0.2, 0.05, 90.0, 0.0, 0.0};
+  const auto route =
+      RouteIdentification(seam, iodata, pmesh, {1.9 / 3.8, 1.9, profile, "um"}, &mx_run);
+  REQUIRE(route);
+  const double volt = iodata.units.Dimensionalize<Units::ValueType::VOLTAGE>(1.0);
+  const auto serve = [&](std::size_t cap, const std::string &tag)
+  {
+    SurfaceParticipationTable table((temp_dir / (tag + "-table.csv")).string(), "Driven", 2,
+                                    BuiltInParticipationVerdictBars(), true);
+    MaxwellRunRecord record;
+    MaxwellFieldBatch batch(iodata, request, mat_op, surf, pmesh, *route, table, record,
+                            cap);
+    for (std::size_t F = 0; F < 17; F++)
+    {
+      const int k = static_cast<int>(F % 3);
+      mfem::VectorFunctionCoefficient pattern(
+          3,
+          [k](const mfem::Vector &x, mfem::Vector &e)
+          {
+            e.SetSize(3);
+            e(0) = (k == 0) ? 0.5 * x(1) : (k == 2) ? 1.0 : 0.0;
+            e(1) = (k == 0) ? 0.25 - x(0) : 0.0;
+            e(2) = (k == 0) ? 1.0 + x(0) : (k == 1) ? 1.0 : 0.0;
+          });
+      GridFunction E(nd_space, true);
+      E.Real().ProjectCoefficient(pattern);
+      E.Imag() = E.Real();
+      E.Imag() *= 0.5;
+      E.Real().ExchangeFaceNbrData();
+      E.Imag().ExchangeFaceNbrData();
+      MaxwellFieldRaw raw;
+      raw.energies.source = static_cast<int>(F) + 1;
+      raw.energies.interfaces[1] = {surf.GetInterfaceElectricFieldEnergy(1, E, 0.0), 0.0};
+      raw.energies.domain = 10.0 * raw.energies.interfaces[1].energy;
+      raw.frequency = 5.0 + 0.25 * static_cast<double>(F);
+      raw.excitation = 1;
+      std::array<std::unique_ptr<mfem::ParGridFunction>, 2> parts;
+      for (int p = 0; p < 2; p++)
+      {
+        parts[p] = std::make_unique<mfem::ParGridFunction>(&nd_space.Get());
+        *parts[p] = (p == 0) ? E.Real() : E.Imag();
+        *parts[p] *= volt;
+      }
+      batch.Add(std::move(parts), raw);
+      CHECK((cap != 16 || F != 15 || batch.Served() == 16));  // the cap's >= (MU1)
+    }
+    batch.Finish();
+    CHECK(batch.Served() == 17);
+    if (Mpi::Root(Mpi::World()))
+    {
+      WriteServedOwnersTable((temp_dir / (tag + "-owners.csv")).string(), record.owners,
+                             record.sources, record.source_points);
+      WriteMaxwellRunChecks((temp_dir / (tag + "-runs.csv")).string(), record.run_checks,
+                            record.sources);
+      std::ofstream(temp_dir / (tag + "-meta.json")) << record.metadata.dump(1);
+    }
+    table.FinishLevel(1, 1000, true, Mpi::World());
+  };
+  serve(1, "one");
+  serve(16, "sixteen");
+  if (!Mpi::Root(Mpi::World()))
+  {
+    return;
+  }
+  const auto text = [&](const std::string &name)
+  {
+    std::ifstream in(temp_dir / name);
+    return std::string(std::istreambuf_iterator<char>(in),
+                       std::istreambuf_iterator<char>());
+  };
+  for (const std::string file : {"owners.csv", "runs.csv", "table.csv", "meta.json"})
+  {
+    CAPTURE(file);
+    CHECK(!text("one-" + file).empty());
+    CHECK(text("one-" + file) == text("sixteen-" + file));
+  }
+}

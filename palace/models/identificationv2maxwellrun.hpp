@@ -165,7 +165,8 @@ MaxwellPartsInVolts(const ComplexVector &E, mfem::ParFiniteElementSpace &nd, dou
 // block (every batch's Fields in the run's order; the words, the bar, the feet's counts and
 // the port-face points (the walls' and faces': every batch's) once; the records summed) and
 // the per-owner file's records
-// (each batch's whole fields numbered on in the run's order) and sources
+// (each batch's whole fields numbered on in the run's order; a batch's records stable by
+// field, the gather's order within one: no row depends on its batch-mates) and sources
 // (WriteServedOwnersTable's). AddMaxwellBatch, on the root only: `raw` the batch's, one a
 // whole field of `served` (std::logic_error otherwise).
 struct MaxwellRunRecord
@@ -220,7 +221,9 @@ void ServeMaxwellBatch(const IoData &iodata, const ResponseCorrection &request,
 // plan, the stored models' read, the section pass, P4's cut, the class table's geometry,
 // the device pieces) is still formed once a batch. Finish with no field ever added: the
 // word 'no field to serve' (no converged mode), no serving. Collective: every rank adds the
-// same fields in the same order.
+// same fields in the same order. `cap` (the product's callers: kMaxwellFieldsPerBatch; a
+// test's entry point, MAJOR-2 of the re-check: 1 serves each field alone): every output of
+// a run is the same at any cap.
 inline constexpr std::size_t kMaxwellFieldsPerBatch = 16;
 class MaxwellFieldBatch
 {
@@ -228,7 +231,8 @@ public:
   MaxwellFieldBatch(const IoData &iodata, const ResponseCorrection &request,
                     const MaterialOperator &mat_op, const SurfacePostOperator &surf,
                     mfem::ParMesh &mesh, const ServingRoute &route,
-                    SurfaceParticipationTable &table, MaxwellRunRecord &record);
+                    SurfaceParticipationTable &table, MaxwellRunRecord &record,
+                    std::size_t cap = kMaxwellFieldsPerBatch);
   void Add(std::array<std::unique_ptr<mfem::ParGridFunction>, 2> parts,
            const MaxwellFieldRaw &raw);
   void Finish();
@@ -246,6 +250,7 @@ private:
   std::vector<std::array<std::unique_ptr<mfem::ParGridFunction>, 2>> held;
   std::vector<MaxwellFieldRaw> raw_held;
   std::size_t served = 0;
+  std::size_t cap;
   void Serve();
 };
 

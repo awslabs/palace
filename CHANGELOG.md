@@ -936,7 +936,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     to its record by the OwnerList row on both sides (the reads carried the row, the
     records were looked up by the hand-over's index: another owner's numbers or none); a
     record without numbers is NaN in `surface-response-owners.csv`, and the served share
-    beyond the bar is over every served record.
+    beyond the bar is over every served record. A BATCH BOUNDARY CHANGES NO OUTPUT: each
+    field of a batch reads only its own section runs (an owner's runs at the fields where
+    it falls back: they entered every field's A_max, per-run rows and contact counts of
+    the batch), and the per-owner file lists a batch's records by source.
   - IDENTIFICATION v2, THE WIRING, the stored models' energies (lane idv2-wire, W3a;
     `identificationv2servingenergies.hpp`): on a rank's block of served owners, each
     owner's first candidate in rank whose archive passes is taken, its frame checked against

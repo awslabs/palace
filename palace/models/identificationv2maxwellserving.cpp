@@ -587,6 +587,7 @@ ChunkConsumer MaxwellChunkConsumer(MaxwellServingState &state)
       state.contact_count.assign(F, {0.0, 0.0});
       state.contact.assign(F, {0.0, std::numeric_limits<double>::infinity()});
       state.unread_rows = 0.0, state.unread_placements = 0.0;
+      std::vector<std::int64_t> conductors_at;  // (OwnerList row, field) pairs: MAJOR-2
       for (std::size_t i = 0; i < serving.size(); i++)
       {
         auto &s = serving[i];
@@ -608,6 +609,11 @@ ChunkConsumer MaxwellChunkConsumer(MaxwellServingState &state)
           c[1] = by_contact ? std::min(c[1], field.contact) : c[1];
           state.contact_count[f][0] += by_contact ? 1.0 : 0.0;
           state.contact_count[f][1] += (r.sliver && !conductors) ? 1.0 : 0.0;
+          if (conductors)
+          {
+            conductors_at.insert(conductors_at.end(),
+                                 {r.owner, static_cast<std::int64_t>(f)});
+          }
           for (const auto &part : field.part)
           {
             PlacementField &pf = s.fields.emplace_back(part);
@@ -620,6 +626,13 @@ ChunkConsumer MaxwellChunkConsumer(MaxwellServingState &state)
           }
         }
       }
+      const auto all = Mpi::AllgatherLarge(conductors_at, state.walk.mesh.GetComm());
+      state.conductors_at.clear();
+      for (std::size_t k = 0; k + 1 < all.size(); k += 2)
+      {
+        state.conductors_at.emplace_back(all[k], all[k + 1]);
+      }
+      std::sort(state.conductors_at.begin(), state.conductors_at.end());
       return;
     }
     if (!state.feet)
@@ -668,6 +681,46 @@ ChunkConsumer MaxwellChunkConsumer(MaxwellServingState &state)
   };
 }
 
+namespace
+{
+
+// Per application of the section pass, per field: 1 where its run is of that field's own
+// pass (the wiring's fallback set): a section home's or NOT-BUILT owner's run at every
+// field; a 3D owner's run at its CONDUCTORS fields where it has one, else at every field.
+std::vector<std::vector<char>> PassOfFields(const ServingRoute &route,
+                                            const ServingPlan &plan,
+                                            const SectionPass &pass,
+                                            const MaxwellServingState &state, std::size_t F)
+{
+  std::map<std::int64_t, const ServedStretch *> of_run;
+  for (const auto &s : plan.stretches)
+  {
+    of_run.emplace(s.run, &s);
+  }
+  std::vector<std::vector<char>> out;
+  for (const auto &app : pass.applications)
+  {
+    auto &in = out.emplace_back(F, 1);
+    const auto s = (app.stretch < pass.stretches.size())
+                       ? of_run.find(pass.stretches[app.stretch].owner)  // the run's index
+                       : of_run.end();
+    const auto &at = state.conductors_at;
+    const auto row = (s == of_run.end() || s->second->by != ServedBy::kStoredModel)
+                         ? std::int64_t(-1)
+                         : route.owner_row.at(static_cast<std::size_t>(s->second->owner));
+    const auto lo =
+        std::lower_bound(at.begin(), at.end(), std::make_pair(row, std::int64_t(0)));
+    for (std::size_t f = 0; row >= 0 && lo != at.end() && lo->first == row && f < F; f++)
+    {
+      in[f] =
+          std::binary_search(lo, at.end(), std::make_pair(row, std::int64_t(f))) ? 1 : 0;
+    }
+  }
+  return out;
+}
+
+}  // namespace
+
 MaxwellServedEnergies ServeMaxwellEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
                                            const ServingPlan &plan,
                                            const StoreReadOptions &options,
@@ -695,10 +748,20 @@ MaxwellServedEnergies ServeMaxwellEnergies(mfem::ParMesh &mesh, const ServingRou
   MaxwellServedEnergies out;
   const SectionConsumer finish = [&](const SectionPass &pass)
   {
-    out.scales =
-        FinishMaxwellSections(sections, pass.applications, pass.stretches, pass.stations,
-                              &state, state.fields.size(), mesh.GetComm(), &out.run_checks);
     std::string error;
+    std::vector<std::vector<char>> in_pass;  // MAJOR-2 of the re-check: a field alone
+    try
+    {
+      in_pass = PassOfFields(route, plan, pass, state, state.fields.size());
+    }
+    catch (const std::exception &e)
+    {
+      error = std::string("the section runs' passes: ") + e.what() + "\n";
+    }
+    StopOnAnyRank(mesh.GetComm(), error);
+    out.scales = FinishMaxwellSections(sections, pass.applications, pass.stretches,
+                                       pass.stations, &state, state.fields.size(),
+                                       mesh.GetComm(), &out.run_checks, in_pass);
     try
     {
       MaxwellRunEntries(out.run_checks, pass.held);

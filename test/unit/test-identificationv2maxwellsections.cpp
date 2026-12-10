@@ -597,6 +597,49 @@ TEST_CASE("IdentificationV2 Maxwell sections: MXS-2 each station its own potenti
   CHECK(std::abs(scale[0].sections - amax) <= 1.0e-12 * amax);
   CHECK(scale[0].scale == scale[0].sections);
   CHECK(scale[0].stricter == 0.0);
+  // A RUN'S MISCLOSURE OVER ITS STATIONS' OWN SCALES (MINOR-5 of the re-check): each
+  // station's over its own wall's scale, the run's the largest: two stations set by hand
+  // (|m| 5 over 10 and 1 over 1: 1.0; over the other's scale 0.5 or 5), the others none.
+  auto own = mv.state;
+  auto own_apps = mv.apps;
+  std::vector<MaxwellRunCheck> rows;
+  std::int64_t run = -1;
+  for (std::size_t ai = 0; ai < own_apps.size() && ai < own.reads.size(); ai++)
+  {
+    for (std::size_t j = 0; j < own.reads[ai].size(); j++)
+    {
+      auto &rd = own.reads[ai][j].at(0);
+      rd.contact_scale = (run < 0 && j < 2) ? ((j == 0) ? 10.0 : 1.0) : 0.0;
+      rd.misclosure =
+          (j == 0) ? std::array<double, 2>{3.0, 4.0} : std::array<double, 2>{0.6, 0.8};
+    }
+    run = (run < 0 && own.reads[ai].size() >= 2)
+              ? mv.stretches.at(own_apps[ai].stretch).owner
+              : run;
+  }
+  FinishMaxwellSections(own, own_apps, mv.stretches, mv.stations, nullptr, 1,
+                        MPI_COMM_WORLD, &rows);
+  int checked = 0;
+  for (const auto &row : rows)
+  {
+    CHECK((row.run != run || row.misclosure_own == 1.0));
+    checked += (row.run == run) ? 1 : 0;
+  }
+  Mpi::GlobalSum(1, &checked, MPI_COMM_WORLD);
+  CHECK(checked >= 1);
+  // A FIELD READS AS SERVED ALONE (MAJOR-2 of the re-check): a run outside the field's
+  // own pass enters neither its A_max nor its rows nor its counts.
+  auto out_apps = mv.apps;
+  const std::vector<std::vector<char>> none(out_apps.size(), std::vector<char>(1, 0));
+  std::vector<MaxwellRunCheck> out_rows;
+  const auto out_scale =
+      FinishMaxwellSections(mv.state, out_apps, mv.stretches, mv.stations, nullptr, 1,
+                            MPI_COMM_WORLD, &out_rows, none);
+  CHECK((out_scale[0].sections == 0.0 && out_rows.empty()));
+  CHECK((out_scale[0].contact_runs == 0.0 && out_scale[0].sliver_runs == 0.0));
+  const std::vector<std::vector<char>> torn(out_apps.size() + 1, std::vector<char>(1, 1));
+  CHECK_THROWS(FinishMaxwellSections(mv.state, out_apps, mv.stretches, mv.stations, nullptr,
+                                     1, MPI_COMM_WORLD, nullptr, torn));
 }
 
 TEST_CASE("IdentificationV2 Maxwell sections: MXS-3 the reading, its scale and the count",

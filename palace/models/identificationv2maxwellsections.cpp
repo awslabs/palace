@@ -521,14 +521,24 @@ std::vector<MaxwellSectionScale> FinishMaxwellSections(
     const MaxwellSectionState &state, std::vector<StretchApplication> &apps,
     const std::vector<SectionStretch> &stretches,
     const std::vector<StretchStations> &stations, const MaxwellServingState *three_d,
-    std::size_t fields, MPI_Comm comm, std::vector<MaxwellRunCheck> *rows)
+    std::size_t fields, MPI_Comm comm, std::vector<MaxwellRunCheck> *rows,
+    std::span<const std::vector<char>> in_pass)
 {
   std::string defect = state.defect;
   for (const auto &app : apps)
   {
     defect += (app.stretch < stretches.size()) ? "" : "a section run of no stretch\n";
   }
+  bool torn = !in_pass.empty() && in_pass.size() != apps.size();
+  for (std::size_t ai = 0; !torn && ai < in_pass.size(); ai++)
+  {
+    torn = in_pass[ai].size() != fields;
+  }
+  defect += torn ? "the section runs' passes are not one an application and field\n" : "";
   StopOnAnyRank(comm, defect);
+  // Whether application ai's run is of field f's own pass (MAJOR-2 of the re-check).
+  const auto of_pass = [&](std::size_t ai, std::size_t f)
+  { return in_pass.empty() || in_pass[ai][f] != 0; };
   // Per applied run the stations entering its sums: not clipped, and no clipped station in
   // their sub-interval (ruling WR-R9).
   const auto entering = [&](std::size_t ai)
@@ -556,7 +566,8 @@ std::vector<MaxwellSectionScale> FinishMaxwellSections(
     {
       for (std::size_t f = 0; in[j] && f < fields && f < state.reads[ai][j].size(); f++)
       {
-        amax[f] = std::max(amax[f], state.reads[ai][j][f].amplitude);
+        amax[f] =
+            of_pass(ai, f) ? std::max(amax[f], state.reads[ai][j][f].amplitude) : amax[f];
       }
     }
   }
@@ -573,11 +584,16 @@ std::vector<MaxwellSectionScale> FinishMaxwellSections(
     const bool word = !apps[ai].fallback.empty();
     for (std::size_t f = 0; (word || ai >= A) && f < fields; f++)
     {
+      if (!of_pass(ai, f))
+      {
+        continue;
+      }
       rows->push_back(RunCheckOf(apps[ai], stretches, f));
       rows->back().cause = word ? apps[ai].fallback : "-";
     }
   }
-  std::array<double, 3> masked{};  // WR-R54 (WM-R37): runs taken out, places, blind groups
+  // WR-R54 (WM-R37), per field over its pass: runs taken out, places, blind groups.
+  std::vector<std::array<double, 3>> masked(fields, std::array<double, 3>{});
   for (std::size_t ai = 0; ai < A; ai++)
   {
     auto &app = apps[ai];
@@ -590,11 +606,20 @@ std::vector<MaxwellSectionScale> FinishMaxwellSections(
     const SectionReadKey key{st.build, st.unread_places};  // the station member's key
     if (const auto m = state.masked.find(key); m != state.masked.end())
     {
-      masked[0] += m->second[0], masked[2] += m->second[1];
-      masked[1] += static_cast<double>(std::popcount(st.unread_places));
+      for (std::size_t f = 0; f < fields; f++)
+      {
+        auto &x = masked[f];
+        x[0] += of_pass(ai, f) ? m->second[0] : 0.0;
+        x[2] += of_pass(ai, f) ? m->second[1] : 0.0;
+        x[1] += of_pass(ai, f) ? static_cast<double>(std::popcount(st.unread_places)) : 0.0;
+      }
     }
     for (std::size_t f = 0; f < fields; f++)
     {
+      if (!of_pass(ai, f))  // not of this field's own pass: none of its numbers
+      {
+        continue;
+      }
       double reading = 0.0, contact = 0.0, misclosure = 0.0, foot = 0.0;
       double reading_own = 0.0, misclosure_own = 0.0,
              uncovered = 0.0;                      // M1 MAJOR-2, MINOR-6
@@ -705,18 +730,20 @@ std::vector<MaxwellSectionScale> FinishMaxwellSections(
   // THE CONTACT RUNS' COUNTS (WM-R12, WM-R13; over ranks, in double): the sections' runs
   // and the 3D reads' owners CONDUCTORS by their contact runs and those served holding a
   // CONTACT-SLIVER; the largest departure that passed, the smallest refused.
-  std::vector<double> counts(4 * fields + 5, 0.0), range(2 * fields, 0.0);
-  counts[4 * fields] = three_d ? three_d->unread_rows : 0.0;  // WR-R50 (WM-R35)
-  counts[4 * fields + 1] = three_d ? three_d->unread_placements : 0.0;
-  std::copy(masked.begin(), masked.end(), counts.begin() + 4 * fields + 2);  // WR-R54
+  // Per field f at 7 f: its section runs and 3D owners CONDUCTORS and holding a sliver,
+  // then its pass's masked runs, places and blind groups (WR-R54); then the 3D rows.
+  std::vector<double> counts(7 * fields + 2, 0.0), range(2 * fields, 0.0);
+  counts[7 * fields] = three_d ? three_d->unread_rows : 0.0;  // WR-R50 (WM-R35)
+  counts[7 * fields + 1] = three_d ? three_d->unread_placements : 0.0;
   for (std::size_t f = 0; f < fields; f++)
   {
     const auto &o = out[f];
     const bool three =
         three_d && f < three_d->contact_count.size() && f < three_d->contact.size();
-    counts[4 * f] = o.contact_runs, counts[4 * f + 1] = o.sliver_runs;
-    counts[4 * f + 2] = three ? three_d->contact_count[f][0] : 0.0;
-    counts[4 * f + 3] = three ? three_d->contact_count[f][1] : 0.0;
+    counts[7 * f] = o.contact_runs, counts[7 * f + 1] = o.sliver_runs;
+    counts[7 * f + 2] = three ? three_d->contact_count[f][0] : 0.0;
+    counts[7 * f + 3] = three ? three_d->contact_count[f][1] : 0.0;
+    std::copy(masked[f].begin(), masked[f].end(), counts.begin() + 7 * f + 4);
     range[2 * f] = std::max(o.largest_passing, three ? three_d->contact[f][0] : 0.0);
     range[2 * f + 1] =
         -std::min(o.smallest_refused,
@@ -727,12 +754,12 @@ std::vector<MaxwellSectionScale> FinishMaxwellSections(
   for (std::size_t f = 0; f < fields; f++)
   {
     auto &o = out[f];
-    o.contact_runs = counts[4 * f], o.sliver_runs = counts[4 * f + 1];
-    o.contact_3d = counts[4 * f + 2], o.sliver_3d = counts[4 * f + 3];
-    o.unread_rows_3d = counts[4 * fields], o.unread_placements_3d = counts[4 * fields + 1];
-    o.unread_runs_sections = counts[4 * fields + 2];
-    o.unread_places_sections = counts[4 * fields + 3];
-    o.blind_groups_sections = counts[4 * fields + 4];
+    o.contact_runs = counts[7 * f], o.sliver_runs = counts[7 * f + 1];
+    o.contact_3d = counts[7 * f + 2], o.sliver_3d = counts[7 * f + 3];
+    o.unread_rows_3d = counts[7 * fields], o.unread_placements_3d = counts[7 * fields + 1];
+    o.unread_runs_sections = counts[7 * f + 4];
+    o.unread_places_sections = counts[7 * f + 5];
+    o.blind_groups_sections = counts[7 * f + 6];
     o.largest_passing = range[2 * f], o.smallest_refused = -range[2 * f + 1];
   }
   // THE COUNT OF WM-R6 (information): the 3D reads CONDUCTORS by their own A_max whose

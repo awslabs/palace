@@ -184,11 +184,14 @@ SectionIntegrand MaxwellSectionIntegrand(MaxwellSectionState &state);
 // smallest refused (none: infinity); the 3D placements' contact rows the lookup's map did
 // not read and the placements holding one (WM-R35; WR-R50; the same at every field); the
 // section runs' readable contact runs taken out at a place not read, those places and the
-// groups left with no readable run (WR-R54; WM-R37; over the applications, the same at
-// every field). `rows`
+// groups left with no readable run (WR-R54; WM-R37; over the field's applications). `rows`
 // (null: none): per run decided and field its
 // MaxwellRunCheck, appended where the run is decided (rulings WM-R23 (A), WM-R24; an
-// application with a word: that word, its numbers NaN).
+// application with a word: that word, its numbers NaN). `in_pass` (empty: every
+// application at every field): per application, per field 1 where its run is of that
+// field's own pass (a CONDUCTORS owner's runs at its CONDUCTORS fields only, as its
+// records; MAJOR-2 of the re-check): an application outside it enters neither that
+// field's A_max, nor its rows, counts or CONDUCTORS, so a field reads as served alone.
 struct MaxwellSectionScale
 {
   double sections = 0.0, scale = 0.0, stricter = 0.0;
@@ -202,7 +205,8 @@ std::vector<MaxwellSectionScale> FinishMaxwellSections(
     const MaxwellSectionState &state, std::vector<StretchApplication> &apps,
     const std::vector<SectionStretch> &stretches,
     const std::vector<StretchStations> &stations, const MaxwellServingState *three_d,
-    std::size_t fields, MPI_Comm comm, std::vector<MaxwellRunCheck> *rows = nullptr);
+    std::size_t fields, MPI_Comm comm, std::vector<MaxwellRunCheck> *rows = nullptr,
+    std::span<const std::vector<char>> in_pass = {});
 
 }  // namespace palace::identv2
 
