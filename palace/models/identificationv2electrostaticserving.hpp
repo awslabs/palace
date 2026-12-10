@@ -4,6 +4,7 @@
 #ifndef PALACE_MODELS_IDENTIFICATION_V2_ELECTROSTATIC_SERVING_HPP
 #define PALACE_MODELS_IDENTIFICATION_V2_ELECTROSTATIC_SERVING_HPP
 
+#include <array>
 #include <map>
 #include <set>
 #include <span>
@@ -57,6 +58,12 @@ struct SourceRawEnergies
 // plus 64 ulps of x.
 double InterfaceDensityAt(mfem::Coefficient &coefficient, mfem::ParMesh &mesh,
                           int interface, int be, const Point3 &x);
+
+// The causes' names (ServedBy's order) on the coverage line, in palace.json and the
+// per-owner file, of either route (one table: lane idv2-wire-mx, named edit E-22).
+inline constexpr std::array<const char *, kServedByCount> kServedByNames = {
+    "3D models", "section owners", "NOT-BUILT",      "DRIVE", "SLOTS", "CONDUCTORS",
+    "raw",       "UNANCHORED",     "MODEL-MALFORMED"};
 
 // THE ELECTROSTATIC RUN'S INPUTS ON THE NEW ROUTE (W6b), the same on every rank: the
 // target entries (OwnerCellsTargetsOf of the request's target interfaces) and P4's density

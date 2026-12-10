@@ -284,10 +284,8 @@ V2ParticipationRows(const SourceRawEnergies &raw, const std::map<int, std::strin
 namespace
 {
 
-// The causes' names (ServedBy's order) on the coverage line and in palace.json.
-constexpr std::array<const char *, kServedByCount> kCauseNames = {
-    "3D models", "section owners", "NOT-BUILT",      "DRIVE", "SLOTS", "CONDUCTORS",
-    "raw",       "UNANCHORED",     "MODEL-MALFORMED"};
+// The causes' names (ServedBy's order): the header's one table (named edit E-22).
+constexpr const auto &kCauseNames = kServedByNames;
 
 double Of(const V2Totals &totals, ServedBy by, std::size_t type)
 {
