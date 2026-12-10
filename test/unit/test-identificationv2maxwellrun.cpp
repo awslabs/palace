@@ -531,11 +531,12 @@ TEST_CASE("IdentificationV2 Maxwell run THE OLD ROUTE'S KEYS: given ones recorde
 namespace
 {
 
-// RULING WM-R66'S PARTITION of a metal fixture: every element of the substrate (attribute
-// 1) and every element touching one on rank 0, the others in chunks over the other ranks:
-// a rank other than 0 then holds no element (nor face neighbour) of attribute 1 and no
-// boundary element of the metal on the substrate.
-std::unique_ptr<mfem::ParMesh> SubstrateOnRankZero(MPI_Comm comm, mfem::Mesh &serial)
+// RULING WM-R66'S PARTITION of a metal fixture: every element touching a vertex of the
+// substrate (attribute 1) or of the metal (boundary attributes `metal`) on rank 0, the
+// others in chunks over the other ranks: a rank other than 0 then holds no element (nor
+// face neighbour) of attribute 1 and no boundary element of the metal.
+std::unique_ptr<mfem::ParMesh> SubstrateOnRankZero(MPI_Comm comm, mfem::Mesh &serial,
+                                                   const std::vector<int> &metal)
 {
   const int size = Mpi::Size(comm);
   std::set<int> substrate;
@@ -545,6 +546,14 @@ std::unique_ptr<mfem::ParMesh> SubstrateOnRankZero(MPI_Comm comm, mfem::Mesh &se
     if (serial.GetAttribute(e) == 1)
     {
       serial.GetElementVertices(e, v);
+      substrate.insert(v.begin(), v.end());
+    }
+  }
+  for (int be = 0; be < serial.GetNBE(); be++)
+  {
+    if (std::find(metal.begin(), metal.end(), serial.GetBdrAttribute(be)) != metal.end())
+    {
+      serial.GetBdrElementVertices(be, v);
       substrate.insert(v.begin(), v.end());
     }
   }
@@ -609,7 +618,7 @@ TEST_CASE_METHOD(
   request.developer = true;
   request.target_interfaces = {1};
   mfem::Mesh serial(iodata.model.mesh);
-  Mesh mesh(SubstrateOnRankZero(Mpi::World(), serial));
+  Mesh mesh(SubstrateOnRankZero(Mpi::World(), serial, iodata.boundaries.pec.attributes));
   mfem::ParMesh &pmesh = mesh.Get();
   // The partition's premise: at 2 ranks and more, a rank without attribute 1 (its own
   // elements and its face neighbours') and without a boundary element of the metal.
