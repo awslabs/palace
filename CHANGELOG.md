@@ -264,6 +264,8 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     the number of local mesh elements!" when none of the requested modes is propagating,
     for example below cutoff (a regression of PR 1048, not in version 0.20.0).
     [PR 1355](https://github.com/awslabs/palace/pull/1355).
+  - Fixed the PML quadrature unit test hanging on 3 or more MPI processes.
+    [PR 1366](https://github.com/awslabs/palace/pull/1366).
 
 #### Documentation
 
