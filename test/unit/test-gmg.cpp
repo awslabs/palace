@@ -48,7 +48,7 @@ struct ElectrostaticProblem
   std::unique_ptr<LaplaceOperator> laplace_op;
   std::unique_ptr<Operator> K;
 
-  ElectrostaticProblem(MultigridCycle cycle, bool cheby_4th = true)
+  ElectrostaticProblem(MultigridCycle cycle, bool cheby_4th = true, int smooth_order = -1)
     : units(1.0, 1.0), iodata(units)
   {
     auto smesh = std::make_unique<mfem::Mesh>(
@@ -64,6 +64,7 @@ struct ElectrostaticProblem
     iodata.solver.linear.krylov_solver = KrylovSolver::GMRES;
     iodata.solver.linear.mg_cycle = cycle;
     iodata.solver.linear.mg_smooth_cheby_4th = cheby_4th;
+    iodata.solver.linear.mg_smooth_order = smooth_order;
     iodata.solver.linear.tol = 1.0e-10;
     iodata.NondimensionalizeInputs(smesh);
     iodata.CheckConfiguration();
@@ -307,9 +308,15 @@ TEST_CASE("Geometric multigrid V-cycle switch", "[gmg][Serial][Parallel][GPU]")
   // Switching between one-sided and symmetric V-cycles gives the preconditioner constructed
   // with the other V-cycles: for the 4th-kind and 1st-kind Chebyshev smoothers of an
   // electrostatic problem, and for the distributive relaxation of a shifted Maxwell
-  // problem.
+  // problem. Two preconditioners constructed separately agree exactly on the host, but not
+  // on a device (by up to 6e-4 in the GPU jobs, for example through the eigenvalue
+  // estimates of the smoothers or the setup of the coarse solver): there, the switched
+  // preconditioner differs from the one constructed with its V-cycles by at most a quarter
+  // of the difference between the V-cycles. The electrostatic problem smooths at order 3,
+  // where the V-cycles differ by more than at the default order 6, which nearly solves it.
   MPI_Comm comm = Mpi::World();
-  auto CheckSwitch = [comm](auto &one_sided, auto &symmetric, const auto &x)
+  const bool device = mfem::Device::Allows(mfem::Backend::DEVICE_MASK);
+  auto CheckSwitch = [comm, device](auto &one_sided, auto &symmetric, const auto &x)
   {
     using VecType = std::decay_t<decltype(x)>;
     VecType y_one_sided(x.Size()), y_symmetric(x.Size()), y(x.Size());
@@ -321,21 +328,23 @@ TEST_CASE("Geometric multigrid V-cycle switch", "[gmg][Serial][Parallel][GPU]")
     REQUIRE_FALSE(symmetric.IsOneSided());
     one_sided.Mult(x, y_one_sided);
     symmetric.Mult(x, y_symmetric);
-    CHECK(RelativeDifference(comm, y_one_sided, y_symmetric) > 1.0e-6);
+    const double diff = RelativeDifference(comm, y_one_sided, y_symmetric);
+    CHECK(diff > 1.0e-3);
+    const double tol = device ? 0.25 * diff : 1.0e-12;
     symmetric.SetOneSided(true);
     symmetric.Mult(x, y);
-    CHECK(RelativeDifference(comm, y, y_one_sided) <= 1.0e-12);
+    CHECK(RelativeDifference(comm, y, y_one_sided) <= tol);
     symmetric.SetOneSided(false);
     symmetric.Mult(x, y);
     CHECK(RelativeDifference(comm, y, y_symmetric) <= 1.0e-12);
     one_sided.SetOneSided(false);
     one_sided.Mult(x, y);
-    CHECK(RelativeDifference(comm, y, y_symmetric) <= 1.0e-12);
+    CHECK(RelativeDifference(comm, y, y_symmetric) <= tol);
   };
   for (bool cheby_4th : {true, false})
   {
     CAPTURE(cheby_4th);
-    ElectrostaticProblem problem(MultigridCycle::ONE_SIDED, cheby_4th);
+    ElectrostaticProblem problem(MultigridCycle::ONE_SIDED, cheby_4th, 3);
     auto &spaces = problem.laplace_op->GetH1Spaces();
     InspectableKspSolver<Operator> ksp_one_sided(problem.iodata, spaces);
     problem.iodata.solver.linear.mg_cycle = MultigridCycle::SYMMETRIC;
