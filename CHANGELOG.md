@@ -344,6 +344,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     and `*_DIR` options are gone. Spack builds `palace/` directly, and the superbuild no
     longer has `PALACE_BUILD_EXTERNAL_DEPS`.
     [PR 1113](https://github.com/awslabs/palace/pull/1113).
+  - Fixed the build of the unit tests of CUDA builds when a pkg-config file has a library
+    path in `Libs.private`, as the libCEED of the superbuild does.
+    [PR 1113](https://github.com/awslabs/palace/pull/1113).
 
 ## [0.20.0] - 2026-11-23
 

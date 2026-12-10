@@ -258,6 +258,21 @@ elseif(NOT PALACE_WITH_ARPACK)
   message(FATAL_ERROR "Build requires at least one of ARPACK or SLEPc dependencies")
 endif()
 
+# The pkg-config targets have the link flags other than -l and -L, such as -fopenmp or the
+# path of a library, as link options. Keep them out of the CUDA device link, whose host
+# compile step (-Xcompiler) fails on a library path. $<HOST_LINK:...> splits its content at
+# commas, so escape those of options such as -Wl,-rpath,<dir>.
+if(MFEM_USE_CUDA)
+  foreach(_target IN ITEMS ${LIBCEED_TARGET} ${PETSC_TARGET} ${SLEPC_TARGET})
+    get_target_property(_options ${_target} INTERFACE_LINK_OPTIONS)
+    if(_options)
+      list(TRANSFORM _options REPLACE "," "$<COMMA>")
+      list(TRANSFORM _options REPLACE "^(.+)$" "$<HOST_LINK:\\1>")
+      set_property(TARGET ${_target} PROPERTY INTERFACE_LINK_OPTIONS "${_options}")
+    endif()
+  endforeach()
+endif()
+
 # Find ARPACK
 if(PALACE_WITH_ARPACK)
   if(NOT "${ARPACK_DIR}" STREQUAL "")
