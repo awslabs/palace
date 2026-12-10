@@ -72,6 +72,10 @@ struct MaxwellPremise
 {
   double loop_residual = 0.0, misclosure_own = 0.0, reading_own = 0.0;
   double imaginary_share = 0.0;
+  // Ruling WM-R63 (information; no bar acts): per Type the served energy of the served
+  // records (J) and of those whose reading over their OWN wall scale passes
+  // kMaxwellReadingBar (the question kept open by name, MINORS 224).
+  std::array<double, kServedTypes> served{}, served_beyond{};
 };
 
 struct MaxwellServedSolve

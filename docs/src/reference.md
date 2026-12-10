@@ -3598,7 +3598,12 @@ section run and reading (each conductor's departure from one potential), both ov
 owner's own wall scale, and imaginary share; `palace.json`'s `Reading` holds them (`kR`,
 `LargestLoopResidual3D`, `LargestMisclosureOwnSections`, `LargestReadingOwn`,
 `LargestImaginaryShare`), and each record of `surface-response-owners.csv` its own
-(`residual`, `departure`) with its `frequency` and `excitation`. Each row of `surface-participation.csv` carries `p corrected` over `E_cons` and
+(`residual`, `departure`) with its `frequency` and `excitation`. `Reading` also holds
+`ServedShareReadingOwnBeyondBar` per type: the share of the served energy in owners whose
+reading over their own wall scale passes 2 %, served because the bar reads the run's
+largest difference (an open question: on a window twin's first mode 6 to 8 % of its served
+energy, an error of up to about 1 to 2 % of it if those walls' departures cost twice
+themselves; neither way shown). Each row of `surface-participation.csv` carries `p corrected` over `E_cons` and
 `p corrected over the raw total` over `E_raw`, at the mode's index or the driven step, its
 frequency and its excitation; `palace.json` holds `SurfaceResponse.V2Serving` (one entry
 a field in `Fields`: `Source`, `Frequency` (GHz), `Excitation`, `RawTotal` and

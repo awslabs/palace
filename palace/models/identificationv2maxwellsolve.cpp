@@ -589,6 +589,14 @@ std::vector<MaxwellPremise> MaxwellPremiseOf(std::span<const double> own,
     of_run[{x.run, x.field}] = &x;
   }
   std::vector<MaxwellPremise> out(fields);
+  const auto count = [](MaxwellPremise &p, const OwnerRecord &o)  // WM-R63: information
+  {
+    for (std::size_t T = 0; T < kServedTypes; T++)
+    {
+      p.served[T] += o.served[T];
+      p.served_beyond[T] += (o.departure > kMaxwellReadingBar) ? o.served[T] : 0.0;
+    }
+  };
   for (auto &served : records)
   {
     OwnerRecord &o = served.record;
@@ -606,6 +614,10 @@ std::vector<MaxwellPremise> MaxwellPremiseOf(std::span<const double> own,
         p.reading_own = three_d ? std::max(p.reading_own, o.departure) : p.reading_own;
         p.imaginary_share =
             three_d ? std::max(p.imaginary_share, x->second[2]) : p.imaginary_share;
+        if (three_d)
+        {
+          count(p, o);
+        }
       }
       continue;
     }
@@ -616,6 +628,10 @@ std::vector<MaxwellPremise> MaxwellPremiseOf(std::span<const double> own,
       o.residual = x->second->misclosure_own, o.departure = x->second->reading_own;
       p.misclosure_own = kept ? std::max(p.misclosure_own, o.residual) : p.misclosure_own;
       p.reading_own = kept ? std::max(p.reading_own, o.departure) : p.reading_own;
+      if (kept)
+      {
+        count(p, o);
+      }
     }
   }
   return out;

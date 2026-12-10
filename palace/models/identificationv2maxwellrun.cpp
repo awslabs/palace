@@ -492,6 +492,20 @@ MaxwellServing ServeMaxwellRun(
     reading["LargestMisclosureOwnSections"] = pm.misclosure_own;
     reading["LargestReadingOwn"] = pm.reading_own;
     reading["LargestImaginaryShare"] = pm.imaginary_share;
+    // Ruling WM-R63 (information; MINORS 224): the served energy's share, by Type, in
+    // owners whose reading over their own wall scale passes the reading's bar.
+    std::string shares;
+    for (std::size_t T = 0; T < kServedTypes; T++)
+    {
+      const double s = (pm.served[T] > 0.0) ? pm.served_beyond[T] / pm.served[T] : 0.0;
+      reading["ServedShareReadingOwnBeyondBar"][kServedTypeNames[T]] = s;
+      shares += fmt::format("{}{} {:.4f}", T ? ", " : "", kServedTypeNames[T], s);
+    }
+    Mpi::Print(comm,
+               "Identification v2 Maxwell premise, field {}: the served energy in owners "
+               "whose reading over their own wall scale passes {:.0f} % (served at the "
+               "run's scale; information, MINORS 224): {}\n",
+               F, 100.0 * kMaxwellReadingBar, shares);
   }
   out.rows = MaxwellBatchRows(raw, out.solve.solve.parts, types, regions,
                               inputs.run.entries, bars);

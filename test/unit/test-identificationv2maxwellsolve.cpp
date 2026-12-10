@@ -461,6 +461,8 @@ TEST_CASE("IdentificationV2 Maxwell solve THE PREMISE NUMBERS: each record's res
     b.record.by = ServedBy::kSectionOwner;
   }
   const std::vector<double> own = {4, 0, 3.0e-3, 0.011, 0.25, 4, 1, 5.0e-3, 0.07, 0.5};
+  records[0].record.served[0] = 1.0, records[1].record.served[0] = 2.0;  // WM-R63's share
+  records[2].record.served[0] = 8.0, records[3].record.served[0] = 4.0;
   std::vector<MaxwellRunCheck> runs(2);
   runs[0].run = 2, runs[0].field = 0, runs[0].misclosure_own = 2.0e-4;
   runs[0].reading_own = 0.004;
@@ -476,6 +478,11 @@ TEST_CASE("IdentificationV2 Maxwell solve THE PREMISE NUMBERS: each record's res
   CHECK((p[0].misclosure_own == 2.0e-4 && p[0].reading_own == 0.011));
   CHECK((p[1].loop_residual == 0.0 && p[1].imaginary_share == 0.0));  // CONDUCTORS
   CHECK((p[1].misclosure_own == 6.0e-4 && p[1].reading_own == 0.03));
+  // The served energy and its part beyond the bar over the own scale (WM-R63): field 0's
+  // records within it (0.011, 0.004); field 1's section run beyond (0.03), its CONDUCTORS
+  // record not served.
+  CHECK((p[0].served[0] == 3.0 && p[0].served_beyond[0] == 0.0));
+  CHECK((p[1].served[0] == 4.0 && p[1].served_beyond[0] == 4.0));
   const std::vector<double> torn = {4, 0, 3.0e-3, 0.011};
   CHECK_THROWS_AS(MaxwellPremiseOf(torn, runs, records, 2), std::logic_error);
   const std::vector<double> beyond = {4, 2, 3.0e-3, 0.011, 0.25};

@@ -910,7 +910,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     a mode's phase); per field the log's premise line and palace.json's Reading give kR
     and the served owners' largest of each and the Im share; the per-owner file of a
     Maxwell run lists frequency, excitation, residual and departure; the per-run table
-    lists reading_own, misclosure_own and the wall length its pieces leave uncovered.
+    lists reading_own, misclosure_own and the wall length its pieces leave uncovered;
+    per field palace.json's Reading.ServedShareReadingOwnBeyondBar gives, by Type, the
+    served energy's share in owners whose reading over their own wall scale passes 2 %
+    (served at the run's scale; information, an open question).
     MEMORY AND COST: a read's per-vertex potentials and a station's per-knot vectors are
     emptied once read (the bytes the reads hold at the pass's end are printed); PORT-IN-CELL
     is counted and the cells' class table formed and sent a field at a time; an eigenmode
