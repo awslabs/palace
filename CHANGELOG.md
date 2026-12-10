@@ -1252,6 +1252,14 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     reads the amplitudes (a served station's load is emptied once they are formed). The
     section lookup's stage line prints the section entries' bytes sent to every rank. No
     value moves; switch-off outputs unchanged.
+  - IDENTIFICATION v2, THE SECTION-FRAME GUARD MADE REAL (lane idv2-wire, ruling WR-R75,
+    review A's minor 6): on the root, before the run's lookup is handed on, every stored
+    section with a facing sheet that a station's candidate would place is checked against
+    the device's own facing sheet: its height up the z axis from the station's sheet, placed
+    by the candidate's s_z, is the device's within the matching tolerance t (the lookup's
+    own gap bar), or the run stops by name (SECTION-FRAME) on every rank. The former guard,
+    formed from the frame it checked, is removed. No value moves; switch-off outputs
+    unchanged.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the

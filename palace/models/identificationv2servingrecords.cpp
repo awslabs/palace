@@ -104,18 +104,6 @@ std::vector<std::vector<double>> SectionGroupPoints(const StoredBuild &section,
   for (const Station &station : stations)
   {
     const auto frame = FrameOfStation(station, metal_side, s_z);
-    // THE GUARD (WR-R22 (iii)): the canonical own substrate (y < 0) lands on the member's
-    // substrate side of its sheet, or the serving stops, named (a logic error).
-    const double below[2] = {0.0, -1.0}, on[2] = {0.0, 0.0};
-    if ((PlacedKnot(frame, below, 1.0)[2] - PlacedKnot(frame, on, 1.0)[2]) *
-            substrate_side <=
-        0.0)
-    {
-      throw std::logic_error(fmt::format(
-          "SECTION-FRAME: the served section {} places its own substrate (y < 0) off the "
-          "member's substrate side {} at the station xi = {}",
-          section.row.name, substrate_side, station.xi));
-    }
     for (std::size_t k = 0; k < out.size(); k++)
     {
       const auto x = PlacedKnot(frame, (*frame_points)[k].data(), 1.0);

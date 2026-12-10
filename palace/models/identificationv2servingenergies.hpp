@@ -184,8 +184,8 @@ SectionGroupFramePoints(const SectionProblem &p,
 // in um), from the served section entry's SMP: per group its points, one a station, in
 // station order (GroupPoints of ApplySectionsAtStations). Empty: GROUPS (that function's
 // own word for it). Throws std::runtime_error where the entry's SMP is refused by
-// ReadSmpSectionProblem, std::logic_error SECTION-FRAME where a station's frame would place
-// the section's own substrate off the member's substrate side (the guard, WR-R22 (iii)).
+// ReadSmpSectionProblem (the frame against the device's facing sheet: CheckSectionFrames,
+// at the wiring, WR-R22 (iii)).
 std::vector<std::vector<double>> SectionGroupPoints(const StoredBuild &section,
                                                     std::span<const Station> stations,
                                                     int metal_side, int substrate_side,

@@ -151,12 +151,16 @@ struct StationFacts
 // HandedOwners::side_stretch; MINORS 150). Per handed
 // station (the order of `stations`) for the serving: its P1 chain and the
 // reader twin's effective side (StationSmp::effective_side, P6-R87, P7-R70); length_scale:
-// the station file's (mesh units per identification unit).
+// the station file's (mesh units per identification unit). facing_up_um: the device's
+// facing sheet above the station's point along e_z, um (StationList::h_facing times the
+// sign of n_z . e_z, times length_scale; NaN: no facing sheet), read by CheckSectionFrames
+// alone.
 struct HandedStations
 {
   LookupStations stations;
   std::vector<std::int32_t> chain;
   std::vector<std::int8_t> effective_side;
+  std::vector<double> facing_up_um;
   double length_scale = 1.0;
   std::map<std::string, std::pair<std::int64_t, double>> not_handed;
   std::int64_t rows = 0, open_face = 0;
@@ -173,6 +177,17 @@ HandedStations StationsHandedOf(const DeviceStageResult &device,
 // THE STATION LEDGER (P6-R103 G5): the handed rows strictly increasing and below `rows`;
 // handed + not handed by word = `rows`. std::logic_error naming the first that fails.
 void CheckStationLedger(const HandedStations &handed);
+
+// THE SECTION-FRAME GUARD (WR-R22 (iii); review A MINOR-6), on the root before LookupRun:
+// for every answered handed station and every candidate of a stored section that has a
+// facing sheet, that sheet placed by the candidate's s_z (s_z g up from the own sheet) is
+// the device's facing sheet (facing_up_um) within t = kMatchingToleranceR R, the lookup's
+// own gap bar (Within2D's kGap) widened by 8 epsilon (this comparison's own roundings). A
+// mirrored frame places it at -g: a wrong number otherwise; no facing sheet at the device
+// (NaN) under a facing stored section fails too. std::logic_error SECTION-FRAME naming
+// the station and the entry (thrown inside BroadcastHandOver's work: told on every rank).
+void CheckSectionFrames(const Library &library, const HandedStations &handed,
+                        const StationAnswers &answers);
 
 // P1's kept chains as the hand-over reads them (the WEDGE nodes): per chain its kept
 // polyline's nodes, kept arclength (the seam's unit) and length, and each kept piece's
