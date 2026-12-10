@@ -21,6 +21,7 @@
 #include "fem/multigrid.hpp"
 #include "linalg/hypre.hpp"
 #include "linalg/rap.hpp"
+#include "models/tracepotentialrow.hpp"
 #include "models/tracetrianglesearch.hpp"
 #include "utils/communication.hpp"
 #include "utils/geodata.hpp"
@@ -112,13 +113,18 @@ public:
       {
         continue;
       }
-      std::replace(line.begin(), line.end(), ',', ' ');
-      std::istringstream row(line);
+      // A row of plain decimal numbers by std::from_chars, the same doubles as the
+      // stream's; any other row by the stream (ParsePlainTraceRow).
       std::vector<double> data;
-      double entry;
-      while (row >> entry)
+      if (!ParsePlainTraceRow(line.data(), line.data() + line.size(), data))
       {
-        data.push_back(entry);
+        std::replace(line.begin(), line.end(), ',', ' ');
+        std::istringstream row(line);
+        double entry;
+        while (row >> entry)
+        {
+          data.push_back(entry);
+        }
       }
       if (data.size() != 4 && data.size() != 5)
       {

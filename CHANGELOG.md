@@ -2469,7 +2469,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     before, every process opened and parsed the file of every source (on a library leg a
     file of a few MB for each of hundreds of sources: 6 to 35 % of the leg). The parse, its
     numbers and its messages are unchanged: a file that cannot be opened or parsed stops
-    every process with the message of before.
+    every process with the message of before. A row made only of plain decimal numbers is
+    converted by `std::from_chars` (`ParsePlainTraceRow`, about five times faster than the
+    stream), every other row by the stream as before: the same doubles to the bit.
 
   - THE BATCHED INTERFACE EVALUATION of the interface response matrices (ruling AC-R2 Q4;
     always on): the N coefficients of the pass share, at each sample, the neighbour
