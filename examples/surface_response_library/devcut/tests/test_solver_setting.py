@@ -1,7 +1,8 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 """P10BC-R106 (1), AM-R5: THE 3D LEGS' SOLVER SETTING (devcut.recipe.LINEAR_SOLVER_3D). The default writes every
-configuration as before, byte for byte but the KSPType (BS2-R3: devcut.recipe.KSP_TYPE_3D); STRUMPACK changes the Type and adds
+configuration as before, byte for byte but the KSPType (BS2-R3: devcut.recipe.KSP_TYPE_3D) and the BlockSolveSize (AC-R2:
+devcut.recipe.BLOCK_SOLVE_SIZE_3D); STRUMPACK changes the Type and adds
 the explicit PT-Scotch ordering, nothing else;
 the leg's record names its solver; the plan takes the second node table by it (a table file of another solver refused)."""
 import hashlib
@@ -30,12 +31,18 @@ def cfg(drive, n, cell=None):
 
 class SolverSetting(unittest.TestCase):
     def test_the_default_is_mumps_and_writes_the_configurations_as_before_but_the_ksp_type(self):
-        """BS2-R3: the KSPType FGMRES in its place (the block's second key); with CG put back, the bytes of before."""
+        """BS2-R3: the KSPType FGMRES in its place (the block's second key); AC-R2: the BlockSolveSize in its place (the
+        Electrostatic block's fourth key); MINORS-OWED 219: the Tol 1e-12 in its place (the block's third key); with CG
+        and 1e-10 put back and the size taken out, the bytes of before."""
         self.assertEqual(recipe.LINEAR_SOLVER_3D, "MUMPS")
         for drive, n, cell, sha in BEFORE:
             c = cfg(drive, n, cell)
             self.assertEqual(list(c["Solver"]["Linear"].items())[1], ("KSPType", "FGMRES"))
             c["Solver"]["Linear"]["KSPType"] = "CG"
+            self.assertEqual(list(c["Solver"]["Linear"].items())[2], ("Tol", 1e-12))
+            c["Solver"]["Linear"]["Tol"] = 1e-10
+            self.assertEqual(list(c["Solver"]["Electrostatic"].items())[3], ("BlockSolveSize", 54))
+            del c["Solver"]["Electrostatic"]["BlockSolveSize"]
             self.assertEqual(hashlib.sha256(json.dumps(c, indent=1).encode()).hexdigest(), sha)
 
     def test_strumpack_changes_the_type_and_adds_the_explicit_ptscotch_ordering_only(self):
@@ -84,9 +91,13 @@ class RecordAndTable(unittest.TestCase):
             with tempfile.TemporaryDirectory() as m:
                 rec = configured(m, solver, N17)
                 with open(os.path.join(m, "lib", "thick-r", "config.json")) as f:
-                    lin = json.load(f)["Solver"]["Linear"]
+                    sol = json.load(f)["Solver"]
+                lin = sol["Linear"]
             self.assertEqual((rec["legs"][0]["solver"], lin["Type"], lin.get("ColumnOrdering")),
                              (solver, solver, "PTScotch" if solver == "STRUMPACK" else None))
+            # AC2-R10 (m4): the record names the leg's tolerance and block size as its configuration writes them
+            self.assertEqual((rec["legs"][0]["tol"], rec["legs"][0]["block_solve_size"], lin["Tol"],
+                              sol["Electrostatic"]["BlockSolveSize"]), (recipe.LINEAR_TOL_3D, recipe.BLOCK_SOLVE_SIZE_3D) * 2)
 
     def test_the_plan_takes_the_node_table_of_the_legs_solver(self):
         got = {}
@@ -98,8 +109,8 @@ class RecordAndTable(unittest.TestCase):
                 got[solver, name] = (r["layout"], r["peak_gb"], r["unknowns"])
         self.assertEqual(got, {("MUMPS", "17M"): ("r8g.48xlarge:2:192", 620.5, 17000000),
                                ("MUMPS", "34M"): ("r8g.48xlarge:3:192", 1042.7, 34000000),
-                               ("STRUMPACK", "17M"): ("r8g.48xlarge:1:192", 1156.0, 17000000),
-                               ("STRUMPACK", "34M"): ("r8g.48xlarge:2:192", 1122.0, 34000000)})
+                               ("STRUMPACK", "17M"): ("r8g.48xlarge:1:192", 714.0, 17000000),
+                               ("STRUMPACK", "34M"): ("r8g.48xlarge:2:192", 824.5, 34000000)})
 
     def test_a_table_of_another_solver_is_refused_and_a_leg_recorded_before_the_setting_is_mumps(self):
         with tempfile.TemporaryDirectory() as m:
@@ -120,9 +131,14 @@ class RecordAndTable(unittest.TestCase):
             self.assertEqual(buildlist.model_rows(m, "p", "/p.json", "3d/k")[0]["layout"], "r8g.48xlarge:2:192")
 
     def test_the_strumpack_table_reaches_the_measured_sizes(self):
+        """decision 2595 (the third speed study's CLASS-TABLE.md): one node to 28.48 M, two to 49.3 M; three nodes (MUMPS's
+        92 kB: 39.0 M) are never chosen below two, so above 49.3 M a leg is a MEASUREMENT-LEG; the small classes 9.19 and
+        15.94 M (they hold on an image of this code or later: the solver released after the loop, the Cholesky fronts, the
+        block solve)."""
         largest = [max(n for n in range(k * 10**6, (k + 1) * 10**6, 1000) if buildlist.leg_nodes(
-            n, buildlist.NODE_TABLE_STRUMPACK)[0] == nodes) for k, nodes in ((17, 1), (36, 2), (38, 3))]
-        self.assertEqual([round(n / 1e6, 2) for n in largest], [17.59, 36.24, 39.0])
+            n, buildlist.NODE_TABLE_STRUMPACK)[0] == nodes) for k, nodes in ((28, 1), (49, 2))]
+        self.assertEqual([round(n / 1e6, 2) for n in largest], [28.48, 49.32])
+        self.assertEqual(buildlist.leg_nodes(49330000, buildlist.NODE_TABLE_STRUMPACK), (4, "MEASUREMENT-LEG"))
         for layout, (m, n) in buildlist.SMALL_CLASSES_STRUMPACK.items():   # 3/4 of the class's memory (the harness's types)
             gb = {"r8g.12xlarge:1:48": 398.4, "r8g.24xlarge:1:96": 796.9}[layout]
             self.assertAlmostEqual(n, 0.75 * gb * 1e9 / m, delta=0.05e6)

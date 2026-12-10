@@ -16,7 +16,7 @@ from devcut.tests.test_configure import DRIVE, DRIVE4
 from devcut.tests.test_solver_setting import N17, configured
 from sections2d import config2d
 
-BLOCK = {"Type": "MUMPS", "KSPType": "FGMRES", "Tol": 1e-10, "MaxIts": 1000, "EstimatorTol": 1.0, "EstimatorMaxIts": 5,
+BLOCK = {"Type": "MUMPS", "KSPType": "FGMRES", "Tol": 1e-12, "MaxIts": 1000, "EstimatorTol": 1.0, "EstimatorMaxIts": 5,
          "EstimatorMG": False, "MGMaxLevels": 1}
 BLOCKS = {"MUMPS": BLOCK, "STRUMPACK": dict(BLOCK, Type="STRUMPACK", ColumnOrdering="PTScotch")}
 # every kind of 3D leg a model can have (devcut.build_library.step_configure): (leg, the mesh tag it runs on)
