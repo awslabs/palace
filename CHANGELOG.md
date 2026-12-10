@@ -1288,6 +1288,12 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     energy on the rows line and in `palace.json`'s `BoxedRows` (`ClippedShares`,
     `ClippedServed`), never a stop; the box's line still closes. Switch-off outputs
     unchanged.
+  - IDENTIFICATION v2, THE MAXWELL LANE'S NAMED EDITS E-22 AND E-23 TAKEN (lane idv2-wire,
+    rulings WM-R60, WR-R87, WR-R88): the causes' names in one table of the header for either
+    route, holding the ninth, MODEL-MALFORMED; the per-owner file's writer with an optional
+    frequency and excitation a source (a Maxwell run's; an electrostatic run's file is
+    byte-equal), beside the collective writer of the electrostatic route. Switch-off
+    outputs unchanged.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the
