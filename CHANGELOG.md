@@ -331,6 +331,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     none of their unknowns, which can happen with `"Order": 1`
     ([#1317](https://github.com/awslabs/palace/issues/1317)).
     [PR 1382](https://github.com/awslabs/palace/pull/1382).
+  - Fixed CUDA builds aborting at startup when no GPU is visible, even with
+    `"Device": "CPU"`.
+    [PR 1113](https://github.com/awslabs/palace/pull/1113).
 
 #### Documentation
 
