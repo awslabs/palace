@@ -82,10 +82,9 @@ disabled.
 
 The analytic MMS tests of the electrostatic, magnetostatic, and driven
 operators are available in every test-enabled build. The convergence studies
-and the branch-by-branch impedance exactness check are tagged `[Long]`, so a
-bare `palace-unit-tests` run and the default `ctest` sweep skip them, while the
-cheap exactness checks (including a hexahedral impedance check) run by default;
-an explicit tag selector runs all of them:
+are tagged `[Long]`, so a bare `palace-unit-tests` run and the default `ctest`
+sweep skip them, while the cheap exactness checks run by default; an explicit
+tag selector runs all of them:
 
 ```bash
 bin/palace-unit-tests "[mms][analytic]" --skip-benchmarks

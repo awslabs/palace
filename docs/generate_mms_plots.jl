@@ -299,9 +299,9 @@ function hcurl_legend!(position)
     return
 end
 
-# Magnetostatic: flux density error B = curl A on hexahedra and tetrahedra (the potential
-# error of the singular problem is not plotted, since A is only determined up to a discrete
-# gradient), with an inset showing the polynomial exactness checks.
+# Magnetostatic: flux density error B = curl A on hexahedra and tetrahedra (the only error
+# reported, since A is only determined up to a discrete gradient), with an inset showing
+# the polynomial exactness checks.
 function plot_magnetostatic(data, outdir)
     smooth = filter(row -> row.dataset == "cartesian-smooth", data)
     affine = filter(row -> row.dataset == "affine-polynomial", data)

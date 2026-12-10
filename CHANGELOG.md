@@ -63,16 +63,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     `DomainAttribute` and `Normal`. The default, `"Average"`, is unchanged. SchemaVer 6-8-0
     [PR 1358](https://github.com/awslabs/palace/pull/1358).
   - Extended the Method of Manufactured Solutions (MMS) verification to the magnetostatic
-    and driven operators on Nédélec spaces, completing the five tests of Garcia-Doñoro et
-    al. (2016): the curl-curl term alone (magnetostatic), and the mass projection, the PEC
-    problem, a natural (PMC) face, and an impedance face with each of its R, L, and C
-    branches (driven). The tests confirm optimal `L2` convergence of the field and its curl
-    on hexahedra and tetrahedra with anisotropic permeability and permittivity, and
-    polynomial exactness. Manufactured sources are derived analytically or, optionally,
-    with Enzyme-AD. The analytic MMS convergence studies, including the electrostatic
-    ones, and the full impedance exactness check are now tagged `[Long]` and run in the
-    long-tests workflow; the other exactness checks, and a hexahedral impedance check,
-    stay in the default unit tests.
+    and driven operators, following the five tests of Garcia-Doñoro et al. (2016): optimal
+    convergence and polynomial exactness on hexahedra and tetrahedra with anisotropic
+    materials, for the mass and curl-curl terms and for PEC, PMC and impedance boundaries.
     [PR 1361](https://github.com/awslabs/palace/pull/1361).
 
 #### Interface Changes

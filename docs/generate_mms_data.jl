@@ -27,7 +27,7 @@ using DataFrames
 const DOCS_DIR = @__DIR__
 
 # Leading columns shared by every MMS_DATA record (see ReportMmsData in
-# test/unit/test-mms-common.hpp); each problem appends its own two error columns.
+# test/unit/test-mms-common.hpp); each problem appends its own error columns.
 const COMMON_COLUMNS = [
     "dataset",
     "solution",
@@ -54,11 +54,11 @@ const PROBLEMS = Dict(
         ],
         elements=["hexahedron", "curved-tetrahedron", "tetrahedron"]
     ),
-    # The potential error of the singular curl-curl problem is defined only up to a discrete
-    # gradient and is reported but not asserted; the flux density error is the verified one.
+    # The potential of the singular curl-curl problem is defined only up to a discrete
+    # gradient, so the flux density error is the only one reported.
     "magnetostatic" => (
         filter="[magnetostatic][mms][analytic]",
-        errors=["potential_l2_error", "flux_density_l2_error"],
+        errors=["flux_density_l2_error"],
         datasets=["cartesian-smooth" => 18, "affine-polynomial" => 2],
         elements=["hexahedron", "tetrahedron"]
     ),

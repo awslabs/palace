@@ -52,14 +52,12 @@ and restrict the refresh to some of the problems with, for example,
 test and documentation builds, so this explicit command is required only when updating the
 committed verification snapshot.
 
-The analytic convergence studies and the branch-by-branch impedance exactness check (whose
-order-5 tetrahedral solves dominate its cost) are tagged `[Long]` (see
-[Testing](testing.md)), so CI runs them in the long-tests workflow, on
-`PALACE_TEST_NUMPROC` processes (the physical core count of the runner), rather than in the
-default unit-test sweep. The other polynomial exactness checks, the electrostatic Neumann
-check, a hexahedral check of the combined impedance face at ``\omega=0.8``, and the
-Enzyme-backed MMS tests (in Enzyme-enabled builds) stay in the default sweep. Run the
-analytic tests of one problem directly with
+The analytic convergence studies are tagged `[Long]` (see [Testing](testing.md)), so CI
+runs them in the long-tests workflow, on `PALACE_TEST_NUMPROC` processes (the physical core
+count of the runner), rather than in the default unit-test sweep. The polynomial exactness
+checks, the electrostatic Neumann check, and the Enzyme-backed MMS tests (in
+Enzyme-enabled builds) stay in the default sweep. Run the analytic tests of one problem
+directly with
 
 ```bash
 palace-unit-tests "[electrostatic][mms][analytic]" --skip-benchmarks
@@ -193,8 +191,11 @@ right-hand side uses this weak-curl form rather than the strong form
 ``\int_\Omega \nabla\times(\boldsymbol{\mu}^{-1}\nabla\times\boldsymbol{A}_{\mathrm{mms}})\cdot\boldsymbol{\phi}\,d\Omega``
 because the operator is singular: its null space contains the discrete gradients, and the
 weak-curl right-hand side is orthogonal to them exactly, by the discrete exact sequence.
-For the same reason, ``\boldsymbol{A}_h`` is only determined up to a discrete gradient, and
-the verified quantity is the flux density error
+For the same reason, ``\boldsymbol{A}_h`` is only determined up to a discrete gradient,
+which the iterative solver picks: the potential error
+``\left\|\boldsymbol{A}_h-\boldsymbol{A}_{\mathrm{mms}}\right\|_{L^2}`` changes with the
+partition and the preconditioner, so it measures the solver rather than the discretization
+and is not reported. The verified quantity is the flux density error
 
 ```math
 e_B = \left\|\boldsymbol{B}_h-\boldsymbol{B}_{\mathrm{mms}}\right\|_{L^2},
@@ -202,27 +203,26 @@ e_B = \left\|\boldsymbol{B}_h-\boldsymbol{B}_{\mathrm{mms}}\right\|_{L^2},
 \boldsymbol{B}=\nabla\times\boldsymbol{A}.
 ```
 
-The potential error ``\left\|\boldsymbol{A}_h-\boldsymbol{A}_{\mathrm{mms}}\right\|_{L^2}`` is
-reported in the data but not asserted: nothing controls the gradient part of
-``\boldsymbol{A}_h``, and in the snapshot it stagnates on hexahedra and decreases only at
-first order on tetrahedra. The tests are in
-[`test-mms-magnetostatic-analytic.cpp`](https://github.com/awslabs/palace/blob/main/test/unit/test-mms-magnetostatic-analytic.cpp)
-with the shared harness in
+The tests and their harness are in
 [`test-mms-magnetostatic.cpp`](https://github.com/awslabs/palace/blob/main/test/unit/test-mms-magnetostatic.cpp).
+They run on the manufactured fields of the driven tests below
+([`test-mms-driven-analytic.cpp`](https://github.com/awslabs/palace/blob/main/test/unit/test-mms-driven-analytic.cpp)),
+read as vector potentials.
 
 ### Convergence on hexahedra and tetrahedra
 
-The smooth study uses the divergence-free potential
+The smooth study uses the potential
 
 ```math
 \boldsymbol{A}_{\mathrm{mms}} =
 \left(\sin\pi y\sin\pi z,\ \sin\pi z\sin\pi x,\ \sin\pi x\sin\pi y\right),
 ```
 
-whose tangential components vanish on every face of the unit cube, on hexahedral and
-tetrahedral meshes with ``N=4,8,16`` and ``p=1,2,3``. For smooth solutions on Nédélec spaces
-of order ``p``, ``e_B=\mathcal{O}(h^p)``, a slope of ``-p/3`` against the global number of
-Nédélec unknowns.
+(plus the gradient that the driven tests add to it, which does not change
+``\boldsymbol{B}``), whose tangential components vanish on every face of the unit cube, on
+hexahedral and tetrahedral meshes with ``N=4,8,16`` and ``p=1,2,3``. For smooth solutions
+on Nédélec spaces of order ``p``, ``e_B=\mathcal{O}(h^p)``, a slope of ``-p/3`` against the
+global number of Nédélec unknowns.
 
 ```@raw html
 <br/><p align="center">
@@ -257,8 +257,14 @@ The driven MMS tests verify the frequency-domain operator term by term (the pape
 \boldsymbol{A}(\omega)=\boldsymbol{K}+i\omega\boldsymbol{C}-\omega^2\boldsymbol{M},
 ```
 
-with the production stiffness, damping, and mass matrices, preconditioner, and complex
-GMRES solver; only the right-hand side is assembled by the test. The material is lossless
+with the production operators, preconditioner, and complex GMRES solver; only the
+right-hand side is assembled by the test. As in the driven solver, the system matrix is
+applied through the finest level of the multigrid preconditioner when that represents
+``\boldsymbol{A}(\omega)`` (the default with a sparse direct coarse solve), and is otherwise
+assembled from the stiffness, damping, and mass matrices (with the shifted AMS
+preconditioner, the default without a sparse direct solver). The tests use the default
+linear solver of the build, and one exactness check always uses AMS, so both paths are
+covered in every build. The material is lossless
 with ``\boldsymbol{\mu}_r=\mathrm{diag}(2,3,5)`` and ``\boldsymbol{\varepsilon}_r=\mathrm{diag}(4,2,3)``,
 which are distinct so that swapping or dropping either changes the result, and the
 nondimensional angular frequency is ``\omega=1``. The ``\omega^2`` lies below the first
@@ -397,9 +403,9 @@ coefficient in one branch fails only that branch's check. The second frequency m
 *Palace* weights ``\boldsymbol{K}``, ``\boldsymbol{C}``, and ``\boldsymbol{M}`` by ``1``,
 ``i\omega``, and ``-\omega^2``, which coincide in magnitude at ``\omega=1``, so only
 ``\omega\neq1`` detects a branch assembled into the wrong matrix with a compensating sign.
-The combined face at ``\omega=0.8`` on hexahedra is also the cheap impedance check of the
-default unit tests. Every check reproduces the field
-to ``e_E<3\times10^{-14}`` and the curl to ``e_{\nabla\times E}<6\times10^{-13}``.
+The hexahedral solve at ``\omega=0.8`` is the one that uses the shifted AMS preconditioner.
+Every check reproduces the field
+to ``e_E<10^{-13}`` and the curl to ``e_{\nabla\times E}<2\times10^{-12}``.
 
 ### Automated acceptance criteria
 
@@ -407,8 +413,9 @@ For every consecutive refinement pair on both element types, the tests require
 monotonically decreasing errors with rates within ``0.30`` of ``p``, for ``e_E`` in every
 problem and for ``e_{\nabla\times E}`` in every problem except the mass projection. The
 polynomial checks require ``e_E<10^{-10}`` and ``e_{\nabla\times E}<10^{-10}``. The tests also
-require that the assembled damping matrix is present exactly when the impedance face has a
-resistive branch, so the solved system cannot drift from the driven solver's.
+require, when the system is assembled from its matrices, that the damping matrix is present
+exactly when the impedance face has a resistive branch, so the solved system cannot drift
+from the driven solver's.
 
 ## References
 
