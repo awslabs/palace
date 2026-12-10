@@ -19,19 +19,27 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### Interface Changes
 
-  - THE CHOLESKY FRONTS OF STRUMPACK (rulings CF-R1, CF-R2): a new key
-    `"Solver"`/`"Linear"`/`"STRUMPACKCholesky"` (false by default: without it STRUMPACK is
-    given no new option and every output is unchanged). When true, STRUMPACK factors the
-    dense fronts of the electrostatic matrix by Cholesky (`F11 = L L^H`, one triangular
+  - THE CHOLESKY FRONTS OF STRUMPACK, CHOSEN BY THE PROBLEM TYPE (rulings CF-R1, CF-R2,
+    CF-R11): for the symmetric positive definite matrix of an electrostatic or transient
+    problem, STRUMPACK factors its dense fronts by Cholesky (`F11 = L L^H`, one triangular
     solve and a symmetric update: about half the operations of LU) and stores L once (no
     `F12`, no pivots); its matrix equilibration, which would make the matrix unsymmetric, is
-    skipped. A front whose pivot block is not positive definite is factored by LU (the
-    answer stays right) and the log says how many. STRUMPACK may be built with or without
-    OpenMP (the patch gives its OpenMP triangular solve the transposed cases that the
-    Cholesky fronts use). A new STRUMPACK patch of the superbuild
-    and the Spack package (`strumpack_cholesky_fronts.diff`). Refused at load unless
-    `"Type"` is STRUMPACK, the problem is electrostatic, no `"STRUMPACKCompressionType"`
-    is set and STRUMPACK is a CPU build with the patch. SchemaVer 8-6-0
+    skipped. There is no key: as for its selective inversion, the problem type decides, when
+    no `"STRUMPACKCompressionType"` is set and STRUMPACK is a CPU build with the patch. The
+    other problem types keep the LU fronts: the curl-curl matrix of a magnetostatic problem
+    is only semi-definite, and the shifted preconditioner matrix of an eigenmode or driven
+    problem gains nothing. A front whose pivot block is not positive definite is factored by
+    LU (the answer stays right) and the log says how many; with `"Verbose"` 2 or more it
+    also says when every front was factored by Cholesky. Electrostatic results with
+    STRUMPACK, and transient results with the fixed-step integrators, move at round-off;
+    with the adaptive integrators (ARKODE, CVODE) the step control amplifies the round-off
+    change and transient results move within the integrator's tolerance (up to 3e-4 of a
+    table's largest entry, the step count by under one percent), as they already do between
+    one and two processes with LU. STRUMPACK may be built with or without OpenMP (the
+    patch gives its OpenMP triangular solves the transposed cases that the Cholesky fronts
+    use, in tasks). A new STRUMPACK patch of the superbuild and the Spack package
+    (`strumpack_cholesky_fronts.diff`). The key `"Solver"`/`"Linear"`/`"STRUMPACKCholesky"`
+    of SchemaVer 8-6-0 is removed. SchemaVer 9-0-0
 
   - THE BLOCK SOLVE OF THE ELECTROSTATIC SOURCES (ruling AC-R1, AC-R2): a new key
     `"Solver"`/`"Electrostatic"`/`"BlockSolveSize"` (absent or 0 by default: without it no
@@ -2088,6 +2096,32 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     exact); every other frame is unchanged to the bit (the frames that pass today, among them 54
     stored entries with a +-1 and a partner up to 9.7e-7). The writer's checks are unchanged. No
     Palace code or output changes.
+  - THE WALL BOUND AT A SHALLOW WALL END (MINORS-OWED 162 (a); lane builders-fix, package 2; inside
+    the recipe versions `p10b-recipe-11` / `-12`: no model that builds changes): in the graded sweep
+    only the base line and the top line of a band column span the box, so an end column running
+    along the box wall (scale 1 / sin(theta)) put ONE far wall cell of h_K / sin(theta) on the wall:
+    at a metal edge leaving the wall at 7-19 degrees 1.0-5.3 R against the wall bound 1 R at every
+    rung of the cap ladder (NOT-BUILT `MESH-GATE WALL-EXTENT`). The builder now walks the cap ladder
+    whole as before and, ONLY where every rung is refused in plane, walks it again from its first rung
+    with the window mesher's new keyword `wall_end_extent_um` (the gate's bound; the mesh worker's
+    16th job token; ruling BF-R14: every model that builds today is meshed as today by construction),
+    which caps such an end column (structured_band.jl `cap_wall_end_extent!`) to the most rows whose
+    far cell and band cell lie within the bound along x and y, only where the far cell or the band's
+    top edge from it to the neighbouring column's top, read on the coordinates as the mesh file holds
+    them, exceeds the gate's own bar (bound x (1 + its margin 1e-6)); the build record names the retry
+    (`wall_cap.retry`), the band record the capped columns (absent otherwise). No bar, gate or recipe
+    constant moves. No Palace code or output changes.
+  - THE REVIEW OF THE TWO-PLANE JOIN AND THE FRAME FORM, FIVE FOLLOW-UPS (lane builders-fix, ruling
+    BF-R5; no model that builds changes): the join's relative volume bar is ONE named constant
+    (`devcut.join.VOLUME_REL_BAR`, 1e-9) for the first way's check and the final one, with a case of
+    an overlap between it and 1e-5; the frame's canonical form, where it acts, is the signed
+    permutation of each row's largest entry (also exact when C3 sets only one diagonal to +-1: every
+    stored frame unchanged to the bit); a first way whose Delaunay refuses the cavity's boundary
+    recovery (P10BC-R51) now decides the model's front like an invalid cavity mesh
+    (`join.DelaunayRefused`, build.json `front_decided_by.first_way_delaunay_refusal`: one way a
+    model; no stored model took that path); the recheck lists a level whose first way it decides
+    against as differ with its words; the words of such a front read 'made a cavity mesh the join's
+    checks refuse'. No Palace code or output changes.
 
   - THE BUILD LIST'S 20th COLUMN `sample` (P10BC-R102, R104 (1)): one word a leg row of the device-cut
     builder's build list, read by the run harness (a model with a row not `-` keeps its full records

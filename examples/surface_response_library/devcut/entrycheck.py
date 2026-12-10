@@ -54,14 +54,20 @@ def canon_frame(M):
     """C3 WITH H4 for a frame's 2 x 2 matrix (MINORS-OWED 178; lane builders-fix, BF-R1): each entry 0.0 within
     EPS_M of 0 and +-1.0 within EPS_M of +-1 (C3), as before; where that alone takes a turn (M orthogonal within
     H4_BAR) off the identity by more than H4_BAR (a turn within about 1.35e-6 rad of a quarter turn: an entry set to
-    +-1 while its partner, up to that size, stayed), the entries beside each +-1 in its row and column are set to 0.0
-    as well: the signed permutation, orthogonal exactly. Every other frame is returned as before, bit for bit (one the
-    per-entry form leaves within H4; one that was never orthogonal, which the writer's H4 refuses as before)."""
+    +-1 while its partner, up to that size, stayed; or one diagonal set to +-1 and the other just outside EPS_M), the
+    frame is the signed permutation of each row's largest entry (its sign there, 0.0 elsewhere) when those positions
+    form a permutation: orthogonal exactly (the review of package 1, MINOR-2); else C3's form (the writer refuses it).
+    Every other frame is returned as before, bit for bit (one the per-entry form leaves within H4; one that was never
+    orthogonal, which the writer's H4 refuses as before)."""
     m = np.array(M, float)
     c = np.where(np.abs(m) <= EPS_M, 0.0, np.where(np.abs(np.abs(m) - 1.0) <= EPS_M, np.sign(m), m)) + 0.0
     one, eye = np.abs(c) == 1.0, np.eye(len(c))
     if np.abs(c @ c.T - eye).max() > H4_BAR and np.abs(m @ m.T - eye).max() <= H4_BAR and one.any():
-        c = np.where(one | ~(one.any(1, keepdims=True) | one.any(0, keepdims=True)), c, 0.0) + 0.0
+        rows, big = np.arange(len(m)), np.abs(m).argmax(axis=1)
+        if len(set(big.tolist())) == len(big):
+            c = np.zeros_like(c)
+            c[rows, big] = np.sign(m[rows, big])
+            c = c + 0.0
     return c
 
 

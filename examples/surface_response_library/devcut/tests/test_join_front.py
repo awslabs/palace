@@ -1,8 +1,9 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""THE JOIN'S FRONT (ruling P10BC-R51; P10b-3 FIX-NOTE s.14): the cavity by Gmsh's Delaunay; where Delaunay refuses its
-boundary recovery, by the advancing front, once, named in the record; any other error, or the front's refusal too, is
-the JOIN error; the cavity's boundary checked whatever the method; the build record and a build set's count. Gmsh is a
+"""THE JOIN'S FRONT (ruling P10BC-R51 as BF-R5 rules it; P10b-3 FIX-NOTE s.14): the cavity by Gmsh's Delaunay; where
+Delaunay refuses its boundary recovery, join.DelaunayRefused (the model's every join by the front: devcut.mesh.join's
+FrontDecided; test_join_pieces); any other error is the JOIN error; the cavity's boundary checked whatever the method;
+the build record and a build set's count. Gmsh is a
 stand-in that meshes a unit cube's cavity (12 boundary triangles) in six tetrahedra, or refuses as told."""
 import itertools
 import os
@@ -76,17 +77,18 @@ class TestFront(unittest.TestCase):
         g, rec, (X3, CT) = cavity()
         self.assertEqual((g.algos, g.inits, rec, len(CT)), ([join.DELAUNAY], 0, {}, 6))
 
-    def test_the_front_once_where_delaunay_refuses_its_boundary_recovery(self):
-        g, rec, (X3, CT) = cavity(refuse=(join.DELAUNAY,))  # the front in a fresh session (one initialize)
-        self.assertEqual((g.algos, g.inits, rec["join_method"], rec["delaunay_refusal"], len(CT)),
-                         ([join.DELAUNAY, join.FRONT], 1, "front", REFUSAL, 6))
+    def test_delaunays_refusal_of_its_boundary_recovery_is_delaunay_refused(self):
+        # BF-R5 (the review of package 1, MINOR-3): no front in that level: the model's front decides (devcut.mesh.join)
+        g, rec = Gmsh(refuse=(join.DELAUNAY,)), {}
+        with self.assertRaisesRegex(join.DelaunayRefused, REFUSAL):
+            join.cavity_by_rule(g, X, S, np.unique(S), rec)
+        self.assertEqual((g.algos, g.inits, rec), ([join.DELAUNAY], 0, {}))
 
-    def test_a_refusal_of_the_front_too_or_another_error_is_the_join_error(self):
-        for refuse, message, algos in (((1, 4), REFUSAL, [1, 4]), ((1,), "Out of memory", [1])):
-            g = Gmsh(refuse, message)
-            with self.assertRaises(Exception):
-                join.cavity_by_rule(g, X, S, np.unique(S), {})
-            self.assertEqual(g.algos, algos, message)
+    def test_another_error_is_the_join_error(self):
+        g = Gmsh((1,), "Out of memory")
+        with self.assertRaises(Exception) as e:
+            join.cavity_by_rule(g, X, S, np.unique(S), {})
+        self.assertEqual((g.algos, isinstance(e.exception, join.DelaunayRefused)), ([1], False))
 
     def test_the_boundary_is_checked_whatever_the_method(self):
         g, rec = Gmsh(), {}
@@ -114,14 +116,17 @@ class TestSecondWayCavity(unittest.TestCase):
 class TestCavityMark(unittest.TestCase):
     def test_the_mark_exists_only_while_the_cavitys_volume_mesh_is_generated(self):
         """P10BC-R185 (2): join.mesh_cavity writes the cavity mark just before generate(3) and removes it right after, also
-        when generate(3) raises (Delaunay's refusal, then the front: two generations, the mark in each, none after)."""
+        when generate(3) raises (Delaunay's refusal: one generation, the mark in it, none after)."""
         for refuse, front_first in (((), False), ((join.DELAUNAY,), False), ((), True)):
             with self.subTest(refuse=refuse, front_first=front_first), tempfile.TemporaryDirectory() as d:
                 mark, seen, g = os.path.join(d, join.CAVITY_MARK % "base"), [], Gmsh(refuse)
                 real = g.generate
                 g.generate = lambda: seen.append(os.path.exists(mark)) or real()
-                join.cavity_by_rule(g, X, S, np.unique(S), {}, front_first, mark)
-                self.assertEqual((seen, os.listdir(d)), ([True] * (1 + len(refuse)), []))
+                try:
+                    join.cavity_by_rule(g, X, S, np.unique(S), {}, front_first, mark)
+                except join.DelaunayRefused:
+                    self.assertEqual(refuse, (join.DELAUNAY,))
+                self.assertEqual((seen, os.listdir(d)), ([True], []))
 
 
 class TestRecord(unittest.TestCase):

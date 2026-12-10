@@ -1,8 +1,8 @@
 diff --git a/CHANGELOG b/CHANGELOG
-index f35aa2f..bc6d9f5 100644
+index f35aa2f..1549df1 100644
 --- a/CHANGELOG
 +++ b/CHANGELOG
-@@ -1,3 +1,17 @@
+@@ -1,3 +1,21 @@
 +Unreleased
 +==========
 +- Cholesky factorization of the dense fronts on the CPU, sequential
@@ -16,6 +16,10 @@ index f35aa2f..bc6d9f5 100644
 +- trsv_omp_task, the OpenMP task form of trsv, also solves with the
 +  transpose or the conjugate transpose of the triangle (it aborted),
 +  as the backward solve of a Cholesky front does.
++- trsm_omp_task, the OpenMP task form of trsm, also makes tasks with
++  the transpose or the conjugate transpose of a lower triangle, from
++  the left and from the right (one trsm call before), as the
++  factorization and the backward solve of a Cholesky front use it.
 +
  Version 8.1.0 Released Oct 2026
  ===============================
@@ -131,7 +135,7 @@ index 21f8f41..92b5d1e 100644
       * \see disable_selective_inversion()
       */
 diff --git a/src/dense/BLASLAPACKOpenMPTask.cpp b/src/dense/BLASLAPACKOpenMPTask.cpp
-index 40eba6e..3abef94 100644
+index 40eba6e..3c5c58d 100644
 --- a/src/dense/BLASLAPACKOpenMPTask.cpp
 +++ b/src/dense/BLASLAPACKOpenMPTask.cpp
 @@ -235,6 +235,24 @@ namespace strumpack {
@@ -159,6 +163,60 @@ index 40eba6e..3abef94 100644
        } else {
          std::cerr << "trsv_omp_task not implemented with this combination of"
                    << " side, uplo and transpose" << std::endl;
+@@ -475,6 +493,53 @@ namespace strumpack {
+           trsm_omp_task
+             (s, ul, ta, d, m/2, n, scalar(1.), a, lda, b, ldb, depth);
+         }
++      } else if ((s=='L' || s=='l') && (ul=='L' || ul=='l') &&
++                 (ta=='T' || ta=='t' || ta=='C' || ta=='c')) {
++        // op(L) is upper triangular: the last block of rows of b first
++        if (n >= m) {
++#pragma omp task final(depth >= params::task_recursion_cutoff_level-1)  \
++  mergeable
++          trsm_omp_task
++            (s, ul, ta, d, m, n/2, alpha, a, lda, b, ldb, depth+1);
++#pragma omp task final(depth >= params::task_recursion_cutoff_level-1)  \
++  mergeable
++          trsm_omp_task
++            (s, ul, ta, d, m, n-n/2, alpha, a, lda,
++             b+n/2*ldb, ldb, depth+1);
++#pragma omp taskwait
++        } else {
++          trsm_omp_task
++            (s, ul, ta, d, m-m/2, n, alpha,
++             a+m/2+m/2*lda, lda, b+m/2, ldb, depth);
++          gemm_omp_task
++            (ta, 'N', m/2, n, m-m/2, scalar(-1.),
++             a+m/2, lda, b+m/2, ldb, alpha, b, ldb, depth);
++          trsm_omp_task
++            (s, ul, ta, d, m/2, n, scalar(1.), a, lda, b, ldb, depth);
++        }
++      } else if ((s=='R' || s=='r') && (ul=='L' || ul=='l') &&
++                 (ta=='T' || ta=='t' || ta=='C' || ta=='c')) {
++        // op(L) is upper triangular: the first block of columns of b first
++        if (m >= n) {
++#pragma omp task final(depth >= params::task_recursion_cutoff_level-1)  \
++  mergeable
++          trsm_omp_task
++            (s, ul, ta, d, m/2, n, alpha, a, lda, b, ldb, depth+1);
++#pragma omp task final(depth >= params::task_recursion_cutoff_level-1)  \
++  mergeable
++          trsm_omp_task
++            (s, ul, ta, d, m-m/2, n, alpha, a, lda, b+m/2, ldb, depth+1);
++#pragma omp taskwait
++        } else {
++          trsm_omp_task
++            (s, ul, ta, d, m, n/2, alpha, a, lda, b, ldb, depth);
++          gemm_omp_task
++            ('N', ta, m, n-n/2, n/2, scalar(-1.), b, ldb,
++             a+n/2, lda, alpha, b+n/2*ldb, ldb, depth);
++          trsm_omp_task
++            (s, ul, ta, d, m, n-n/2, scalar(1.),
++             a+n/2+n/2*lda, lda, b+n/2*ldb, ldb, depth);
++        }
+       } else {
+         // std::cerr << "trsm_omp_task not implemented with this combination of"
+         //           << " side, uplo and transpose" << std::endl;
 diff --git a/src/dense/BLASLAPACKWrapper.cpp b/src/dense/BLASLAPACKWrapper.cpp
 index 7820bec..35bd899 100644
 --- a/src/dense/BLASLAPACKWrapper.cpp
