@@ -340,7 +340,7 @@ CellClassifier::CellClassifier(const owners::BroadcastGeometry &geometry,
   : geometry(geometry), table(table), handover(handover),
     grid(geometry.g.segments, geometry.g.R), to_um(to_um)
 {
-  const std::size_t no = handover.owners.size(), nr = handover.runs.size();
+  const std::size_t no = handover.OwnerCount(), nr = handover.RunCount();
   const auto P = static_cast<std::size_t>(table.parts);
   if (owner_row.size() != no || table.owner_by.size() != no ||
       table.owner_record.size() != no * P || table.owner_record_by.size() != no * P ||
@@ -361,7 +361,7 @@ CellClassifier::CellClassifier(const owners::BroadcastGeometry &geometry,
   }
   for (std::size_t r = 0; r < nr; r++)
   {
-    if (handover.runs[r].claim_kind == 0 && table.run_chain[r] >= 0)
+    if (handover.RunClaimKind(r) == 0 && table.run_chain[r] >= 0)
     {
       home_runs[table.run_chain[r]].push_back(static_cast<std::int64_t>(r));
     }

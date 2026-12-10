@@ -25,6 +25,7 @@ namespace palace::identv2
 {
 
 struct LibraryProcess;
+class RootSpread;
 struct PreflightStageResult;
 struct SplitStageInput;
 struct SplitStageResult;
@@ -155,13 +156,20 @@ struct HandedStations
   std::map<std::string, std::pair<std::int64_t, double>> not_handed;
   std::int64_t rows = 0, open_face = 0;
   double seconds = 0.0;
-  std::string limit;  // StationServingLimit's line, or empty
+  std::string limit;               // StationServingLimit's line, or empty
+  std::int64_t spread_blocks = 0;  // the blocks its stations' SMPs went over the ranks in
 };
 HandedStations StationsHandedOf(const DeviceStageResult &device,
                                 const SplitStageInput &split_input,
                                 const SplitStageResult &split,
                                 const PreflightStageResult &preflight,
-                                const LibraryProcess &process, const StationFacts &facts);
+                                const LibraryProcess &process, const StationFacts &facts,
+                                const RootSpread *spread = nullptr);
+// The kernel of the spread's kind kStationSmps (identificationv2spread.hpp): one block of
+// stations (their own rows of the lists) to each one's cause, weight, effective side and
+// section problem, by StationSmpOf (pure). spread (above, given: the root's session):
+// the stations' SMPs are made by it over the ranks, each taken in the stations' order.
+std::string StationSmpsKernel(std::string_view block);
 
 // THE STATION LEDGER (P6-R103 G5): the handed rows strictly increasing and below `rows`;
 // handed + not handed by word = `rows`. std::logic_error naming the first that fails.
@@ -233,7 +241,8 @@ struct WiringRoot
 WiringRoot WiringRootOf(const EdgeClassification &classification, const ChainSet &chains,
                         const DeviceStageResult &device, const SplitStageInput &split_input,
                         const SplitStageResult &split, PreflightStageResult &&preflight,
-                        const LibraryProcess &process, const StationFacts &facts);
+                        const LibraryProcess &process, const StationFacts &facts,
+                        const RootSpread *spread = nullptr);
 
 // THE WIRING AT THE SEAM (collective; after the seam's earlier stop has been told on every
 // rank): the root reads the store once (ReadLibrary, JSON-only) and runs the lookup of the
@@ -248,14 +257,15 @@ WiringRoot WiringRootOf(const EdgeClassification &classification, const ChainSet
 // caller's, after the serving plan (lane idv2-wire, W2). root: the root's WiringRoot
 // (nullptr elsewhere, or where the preflight formed nothing). builds: the index's build
 // names by entry index (what LookupCandidate::entry indexes), on every rank;
-// handover_bytes: the hand-over's packed size, the bytes each rank holds (lane idv2-wire,
-// contract 2).
+// handover_bytes: the packed size of the hand-over THIS rank holds (the whole on the root,
+// its slim form elsewhere: SlimHandOver); handover_rank_bytes: the slim form's packed
+// size, what every rank other than the root holds (lane idv2-wire, contract 2).
 struct WiredLookup
 {
   HandOver handover;
   std::vector<std::int64_t> owner_row;
   std::vector<std::string> builds;
-  std::size_t handover_bytes = 0;
+  std::size_t handover_bytes = 0, handover_rank_bytes = 0;
 };
 WiredLookup WireLookup(MPI_Comm comm, const ResponseCorrection &request,
                        const Version4Run &v4, const WiringRoot *root,
