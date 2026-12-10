@@ -120,6 +120,12 @@ int FieldRuleOrder(int field_order, const mfem::ElementTransformation &T);
 bool BuildElementRules(mfem::ElementTransformation &T, const CellIndicator &cell,
                        int rule_order, ElementRules &rules, Mode mode = Mode::PRUNED);
 
+// BuildElementRules's first exit for an element (the same ball, the same tests; PRUNED):
+// -1 when its rules hold no point (its ball misses the cell's neighbourhood or lies wholly
+// outside the cell), 1 when it lies wholly inside (the element's own rule), 0 when it is
+// cut. CALLER 1's candidates are the elements that are not -1.
+int ElementCandidateClass(mfem::ElementTransformation &T, const CellIndicator &cell);
+
 // The work of the routine for several slots on this process (ruling WR-R33's stage line):
 // the elements with an owned slot, their (element, owned slot) pairs, the segments near
 // them (summed over the elements), the sub-element balls classified, the rule points
@@ -227,13 +233,24 @@ struct CellMatrix
   std::array<std::vector<double>, 2> moments;
   // The pass's work, summed over the processes (the stage line): the rule points whose
   // basis values were kept (ReferenceValueTable, both elements) and those evaluated past
-  // its cap.
-  std::int64_t points_kept = 0, points_past_cap = 0;
+  // its cap; the elements handed out, by how many givers to how many takers.
+  std::int64_t points_kept = 0, points_past_cap = 0, elements_handed_out = 0;
+  int givers = 0, takers = 0;
 };
+
+// CALLER 1's spread over the processes: a process whose candidates (the elements the cell
+// may meet) weigh more than kCellMatrixGiverFactor times the mean over the processes hands
+// them all out to processes below the mean and adds their returned entries in its own
+// element order (every value the same to the bit). Below 1.5 the busiest process gains less
+// than the hand-out costs it: its receives and additions are about a fifth of an element's
+// work on a library leg (162 sources); a process between the mean and 1.5 x keeps its own.
+inline constexpr double kCellMatrixGiverFactor = 1.5;
+
 CellMatrix AssembleCellMatrix(mfem::ParFiniteElementSpace &fespace,
                               const std::vector<const mfem::Vector *> &fields,
                               const Permittivity &epsilon, const CellIndicator &cell,
-                              bool axisymmetric = false);
+                              bool axisymmetric = false,
+                              double giver_factor = kCellMatrixGiverFactor);
 
 // CALLER 2, THE DEVICE SIDE: E_dev(C) = 1/2 INTEGRAL over each cell of eps |grad phi|^2 of
 // a solved potential at levels 2 and 3, summed over the processes ([cell][level]); the same

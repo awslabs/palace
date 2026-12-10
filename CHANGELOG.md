@@ -3095,6 +3095,16 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     about half its time; every value is unchanged to the bit. A stage line of the log says
     at how many points the values were kept.
 
+  - THE CELL MATRIX'S WORK SPREAD OVER THE WAITING PROCESSES (decision 2596): the elements a
+    cell meets sit on few processes while the others wait (88 to 95 % of them on a library
+    leg). A process whose candidates weigh more than 1.5 times the mean
+    (`kCellMatrixGiverFactor`) now hands them all out, in chunks of 64 elements and rounds of
+    at most 64 MiB a taker, to processes below the mean, which compute them by the same
+    routine; it adds the returned entries in its own element order, so every value is
+    unchanged to the bit. The routine returns the upper triangle as summed and the lower one
+    as its mirror (the stored table holds j >= i). A failure on one process stops every
+    process with its text. A stage line says how many elements were handed out.
+
   - THE BATCHED INTERFACE EVALUATION of the interface response matrices (ruling AC-R2 Q4;
     always on): the N coefficients of the pass share, at each sample, the neighbour
     transformations and the normal made by the first one
