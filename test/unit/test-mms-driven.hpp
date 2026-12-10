@@ -94,9 +94,13 @@ enum class Problem
 // The Neumann-face and impedance problems take the Neumann-face cases; the others take the
 // cases that vanish tangentially on every face. The impedance face combines a resistive,
 // an inductive, and a capacitive branch; its exactness check also runs the branches one at
-// a time, and the combined face at a second frequency.
+// a time.
 void CheckExactness(const MmsCase &polynomial, Problem problem);
 void CheckConvergence(const MmsCase &smooth, Problem problem);
+
+// Exactness of the impedance problem with the combined face at a second frequency,
+// ω = 0.8, with the Neumann-face polynomial case.
+void CheckImpedanceExactnessAtOmega08(const MmsCase &polynomial);
 
 // End-to-end comparison of two backends' data for the same problem.
 void CheckAgreement(const MmsCase &candidate, const MmsCase &reference, Problem problem);

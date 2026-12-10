@@ -274,12 +274,20 @@ TEST_CASE("Driven MMS analytic with a Neumann face converges at the optimal rate
 }
 
 // The impedance problem takes the Neumann-face cases, whose nonzero tangential trace on
-// x = 1 lets the γ term act on E_mms.
+// x = 1 lets the γ term act on E_mms. Its branch-by-branch exactness check is the slowest
+// of the exactness checks, so it is [Long]; the combined face at ω = 0.8 is the impedance
+// check of the default unit tests.
 TEST_CASE("Driven MMS analytic with an impedance face is exact for a polynomial in the FE "
           "space",
-          "[driven][mms][analytic][Serial][Parallel]")
+          "[driven][mms][analytic][Serial][Parallel][Long]")
 {
   CheckExactness(analytic::NeumannPolynomialCase(), Problem::CURL_CURL_MASS_IMPEDANCE);
+}
+
+TEST_CASE("Driven MMS analytic with an impedance face is exact at a second frequency",
+          "[driven][mms][analytic][Serial][Parallel]")
+{
+  CheckImpedanceExactnessAtOmega08(analytic::NeumannPolynomialCase());
 }
 
 TEST_CASE("Driven MMS analytic with an impedance face converges at the optimal rate",

@@ -531,6 +531,10 @@ SolveOptions DefaultOptions(Problem problem)
                                                         : SolveOptions{};
 }
 
+// The lowest exact orders of the polynomial fields (see CheckExactness).
+const std::vector<ExactnessMesh> kExactnessMeshes = {{kHexahedron, /*order=*/2, /*n=*/4},
+                                                     {kTetrahedron, /*order=*/5, /*n=*/2}};
+
 }  // namespace
 
 void CheckExactness(const MmsCase &polynomial, Problem problem)
@@ -544,8 +548,7 @@ void CheckExactness(const MmsCase &polynomial, Problem problem)
   // variable, in the matching Q_{1,2,2} × Q_{2,1,2} × Q_{2,2,1} ⊆ ND_2 pattern, and total
   // degree 4: order 2 suffices on hexahedra, while on tetrahedra ND_p contains the full
   // P_{p-1}, so order 5 is needed. A coarse n = 2 tetrahedral mesh keeps order 5 cheap.
-  const std::vector<ExactnessMesh> meshes = {{kHexahedron, /*order=*/2, /*n=*/4},
-                                             {kTetrahedron, /*order=*/5, /*n=*/2}};
+  const auto &meshes = kExactnessMeshes;
   if (problem != Problem::CURL_CURL_MASS_IMPEDANCE)
   {
     mms::CheckExactness(Solver(polynomial, problem),
@@ -558,7 +561,7 @@ void CheckExactness(const MmsCase &polynomial, Problem problem)
   // or M) shows up as a failure of that branch's section. Every pairing keeps R_s: L_s or
   // C_s alone would give a real γ and bring back the question of a cavity resonance near
   // ω². The branches are part of the report dataset name, so the rows of each pairing stay
-  // apart.
+  // apart. The combined face at a second frequency is CheckImpedanceExactnessAtOmega08.
   struct Branches
   {
     const char *name, *dataset;
@@ -576,29 +579,33 @@ void CheckExactness(const MmsCase &polynomial, Problem problem)
       mms::CheckExactness(Solver(polynomial, problem, {impedance}), dataset, meshes);
     }
   }
+}
 
-  // The same combined face at a second frequency. Palace's K, C, and M do not depend on ω;
-  // the solve weights them by 1, iω, and −ω². At ω = 1 these powers coincide in magnitude,
-  // so a branch assembled into the wrong matrix with a compensating sign (for example C_s
-  // in K with a minus sign: −C_s against −ω²C_s) would still pass. At ω = 0.8 it does not.
+void CheckImpedanceExactnessAtOmega08(const MmsCase &polynomial)
+{
+  // The combined face at a second frequency. Palace's K, C, and M do not depend on ω; the
+  // solve weights them by 1, iω, and −ω². At ω = 1 these powers coincide in magnitude, so
+  // a branch assembled into the wrong matrix with a compensating sign (for example C_s in
+  // K with a minus sign: −C_s against −ω²C_s) would still pass. At ω = 0.8 it does not.
   // R_s > 0 keeps the operator nonsingular at this ω as well.
   //
   // Its hexahedral solve is also the one that pins the shifted AMS preconditioner, so that
   // builds with a sparse direct solver cover that path of SolveManufactured too (see
   // SolveMmsError).
-  DYNAMIC_SECTION("impedance RLC, omega 0.8")
-  {
-    MmsCase shifted = polynomial;
-    shifted.omega = 0.8;
-    mms::CheckExactness(
-        [&shifted, problem](int n, int order, mfem::Element::Type type, double linear_tol)
-        {
-          const bool shifted_ams = (type == mfem::Element::HEXAHEDRON);
-          return SolveMmsError(shifted, problem, n, order, type, linear_tol,
-                               {kCombinedImpedance, shifted_ams});
-        },
-        "impedance-rlc-omega0.8-affine-polynomial", meshes);
-  }
+  //
+  // This is the impedance check of the default unit tests (the branch-by-branch check
+  // above is slower): it involves all three branches and the damping matrix, and both
+  // solver paths.
+  MmsCase shifted = polynomial;
+  shifted.omega = 0.8;
+  mms::CheckExactness(
+      [&shifted](int n, int order, mfem::Element::Type type, double linear_tol)
+      {
+        const bool shifted_ams = (type == mfem::Element::HEXAHEDRON);
+        return SolveMmsError(shifted, Problem::CURL_CURL_MASS_IMPEDANCE, n, order, type,
+                             linear_tol, {kCombinedImpedance, shifted_ams});
+      },
+      "impedance-rlc-omega0.8-affine-polynomial", kExactnessMeshes);
 }
 
 void CheckConvergence(const MmsCase &smooth, Problem problem)

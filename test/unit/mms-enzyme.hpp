@@ -17,7 +17,6 @@ ReturnType __enzyme_fwddiff(Args...);
 
 extern int enzyme_dup;
 extern int enzyme_dupnoneed;
-extern int enzyme_const;
 
 namespace palace::testing
 {
