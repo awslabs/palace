@@ -159,6 +159,11 @@ ElectrostaticServing ServeElectrostaticRun(
 // WR-R42)) of each source.
 void WriteServedOwnersTable(const std::string &path, const ServedSolve &solve,
                             std::span<const SourceRawEnergies> raw);
+// The same, collective (review C minor 4): the root writes it where `write`, and a failure
+// of the writer is told on every rank by name (StopOnRootText).
+void WriteServedOwnersFile(MPI_Comm comm, bool write, const std::string &path,
+                           const ServedSolve &solve,
+                           std::span<const SourceRawEnergies> raw);
 
 }  // namespace palace::identv2
 

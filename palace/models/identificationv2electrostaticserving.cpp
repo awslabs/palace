@@ -286,8 +286,8 @@ namespace
 
 // The causes' names (ServedBy's order) on the coverage line and in palace.json.
 constexpr std::array<const char *, kServedByCount> kCauseNames = {
-    "3D models", "section owners", "NOT-BUILT", "DRIVE",
-    "SLOTS",     "CONDUCTORS",     "raw",       "UNANCHORED"};
+    "3D models", "section owners", "NOT-BUILT",      "DRIVE", "SLOTS", "CONDUCTORS",
+    "raw",       "UNANCHORED",     "MODEL-MALFORMED"};
 
 double Of(const V2Totals &totals, ServedBy by, std::size_t type)
 {
@@ -319,16 +319,16 @@ std::string V2CoverageLine(int source, std::size_t type, const V2Totals &totals,
   line += fmt::format(
       "served {:.2f} % of the near-edge energy N_T {:.6e} J: 3D models {:.2f} %, sections "
       "{:.2f} % (section owners {:.2f} %, NOT-BUILT {:.2f} %, run-time fallbacks DRIVE "
-      "{:.2f} %, SLOTS {:.2f} %, CONDUCTORS {:.2f} %, UNANCHORED {:.2f} %); raw {:.2f} % "
-      "by "
-      "word {{",
+      "{:.2f} %, SLOTS {:.2f} %, CONDUCTORS {:.2f} %, UNANCHORED {:.2f} %, MODEL-MALFORMED "
+      "{:.2f} %); raw {:.2f} % by word {{",
       pc(served), N, pc(Of(totals, ServedBy::kStoredModel, type)), pc(sections),
       pc(Of(totals, ServedBy::kSectionOwner, type)),
       pc(Of(totals, ServedBy::kSectionNotBuilt, type)),
       pc(Of(totals, ServedBy::kSectionDrive, type)),
       pc(Of(totals, ServedBy::kSectionSlots, type)),
       pc(Of(totals, ServedBy::kSectionConductors, type)),
-      pc(Of(totals, ServedBy::kSectionUnanchored, type)), pc(raw));
+      pc(Of(totals, ServedBy::kSectionUnanchored, type)),
+      pc(Of(totals, ServedBy::kSectionMalformed, type)), pc(raw));
   bool first = true;
   for (const auto &[word, energy] : totals.raw_by_word)
   {
@@ -455,49 +455,17 @@ nlohmann::json TwoPotentialConductorsJson(const WiringRoot &w, const IoData &iod
 
 }  // namespace
 
-ElectrostaticServing
-ServeElectrostaticRun(const IoData &iodata, const ResponseCorrection &request,
-                      LaplaceOperator &laplace_op, const SurfacePostOperator &surf,
-                      const ServingRoute &route, std::span<const Vector> V,
-                      std::span<const SourceRawEnergies> raw,
-                      const std::map<int, std::string> &types, const std::set<int> &regions)
+namespace
 {
-  if (raw.size() != V.size())
-  {
-    throw std::logic_error(fmt::format(
-        "identification v2 serving: raw energies of {} sources for {} solved sources",
-        raw.size(), V.size()));
-  }
-  const SolvedRun run = ElectrostaticSolvedRun(iodata, request, laplace_op,
-                                               laplace_op.GetMaterialOp(), surf, V);
-  mfem::ParFiniteElementSpace &h1 = laplace_op.GetH1Space().Get();
-  std::vector<std::unique_ptr<mfem::ParGridFunction>> potentials;
-  std::vector<SolvedPart> parts;
-  for (std::size_t k = 0; k < V.size(); k++)
-  {
-    auto &phi = *potentials.emplace_back(std::make_unique<mfem::ParGridFunction>(&h1));
-    phi.SetFromTrueDofs(V[k]);
-    phi *= run.volt;  // the potential in volts (a stored Q is J per V^2)
-    parts.push_back(SolvedPartOf(raw[k], run.entries, phi));
-  }
-  ElectrostaticServing out;
-  const auto serving = std::chrono::steady_clock::now();
-  out.solve = ServeSolvedRun(laplace_op.GetH1Space().GetParMesh(), route, parts, run);
-  MPI_Comm comm = laplace_op.GetComm();
-  NoteSamplesAcceptedByImage(comm, out.metadata);  // E-21a: all ranks
-  const std::chrono::duration<double> served = std::chrono::steady_clock::now() - serving;
-  Mpi::Print(
-      comm,
-      "Identification v2 serving, stage times: the serving after the solve (the plan, "
-      "the stored models, the sections, the cells' ledgers, the totals) {:.2f} s; the "
-      "root's high water {:.3f} GB\n",
-      served.count(), double(memory_reporting::GetPeakMemory()) / 1e9);
-  out.metadata["PointsUnconvergedAcceptedByImage"] =
-      NotePointsAcceptedByImage(comm);  // WR-R81: the walk's and the locators', all ranks
-  if (!Mpi::Root(comm))
-  {
-    return out;
-  }
+
+// THE ROOT'S ROWS (review C minor 4): the lines, rows and palace.json words a served run
+// forms on the root alone after the serving's last collective (ServeElectrostaticRun tells
+// a failure here on every rank by name).
+void ServedRootRows(const IoData &iodata, const ResponseCorrection &request,
+                    const ServingRoute &route, std::span<const SourceRawEnergies> raw,
+                    const std::map<int, std::string> &types, const std::set<int> &regions,
+                    const SolvedRun &run, MPI_Comm comm, ElectrostaticServing &out)
+{
   const CoverageThresholds bars{request.coverage.build_target,
                                 request.coverage.max_uncovered_share};
   const std::string words =
@@ -559,6 +527,64 @@ ServeElectrostaticRun(const IoData &iodata, const ResponseCorrection &request,
     out.metadata["TwoPotentialConductors"] = {{"Count", named.size()},
                                               {"Conductors", named}};
   }
+}
+
+}  // namespace
+
+ElectrostaticServing
+ServeElectrostaticRun(const IoData &iodata, const ResponseCorrection &request,
+                      LaplaceOperator &laplace_op, const SurfacePostOperator &surf,
+                      const ServingRoute &route, std::span<const Vector> V,
+                      std::span<const SourceRawEnergies> raw,
+                      const std::map<int, std::string> &types, const std::set<int> &regions)
+{
+  if (raw.size() != V.size())
+  {
+    throw std::logic_error(fmt::format(
+        "identification v2 serving: raw energies of {} sources for {} solved sources",
+        raw.size(), V.size()));
+  }
+  const SolvedRun run = ElectrostaticSolvedRun(iodata, request, laplace_op,
+                                               laplace_op.GetMaterialOp(), surf, V);
+  mfem::ParFiniteElementSpace &h1 = laplace_op.GetH1Space().Get();
+  std::vector<std::unique_ptr<mfem::ParGridFunction>> potentials;
+  std::vector<SolvedPart> parts;
+  for (std::size_t k = 0; k < V.size(); k++)
+  {
+    auto &phi = *potentials.emplace_back(std::make_unique<mfem::ParGridFunction>(&h1));
+    phi.SetFromTrueDofs(V[k]);
+    phi *= run.volt;  // the potential in volts (a stored Q is J per V^2)
+    parts.push_back(SolvedPartOf(raw[k], run.entries, phi));
+  }
+  ElectrostaticServing out;
+  const auto serving = std::chrono::steady_clock::now();
+  out.solve = ServeSolvedRun(laplace_op.GetH1Space().GetParMesh(), route, parts, run);
+  MPI_Comm comm = laplace_op.GetComm();
+  NoteSamplesAcceptedByImage(comm, out.metadata);  // E-21a: all ranks
+  const std::chrono::duration<double> served = std::chrono::steady_clock::now() - serving;
+  Mpi::Print(
+      comm,
+      "Identification v2 serving, stage times: the serving after the solve (the plan, "
+      "the stored models, the sections, the cells' ledgers, the totals) {:.2f} s; the "
+      "root's high water {:.3f} GB\n",
+      served.count(), double(memory_reporting::GetPeakMemory()) / 1e9);
+  out.metadata["PointsUnconvergedAcceptedByImage"] =
+      NotePointsAcceptedByImage(comm);  // WR-R81: the walk's and the locators', all ranks
+  // The root's rows (review C minor 4): a failure there is told on every rank by name,
+  // never an end of the job by std::terminate on the root alone.
+  std::string stop;
+  if (Mpi::Root(comm))
+  {
+    try
+    {
+      ServedRootRows(iodata, request, route, raw, types, regions, run, comm, out);
+    }
+    catch (const std::exception &e)
+    {
+      stop = std::string("identification v2 serving, the root's rows: ") + e.what();
+    }
+  }
+  StopOnRootText(comm, stop);
   return out;
 }
 
@@ -648,6 +674,24 @@ void WriteServedOwnersTable(const std::string &path, const ServedSolve &solve,
     }
   }
   file.WriteFullTableTrunc();
+}
+
+void WriteServedOwnersFile(MPI_Comm comm, bool write, const std::string &path,
+                           const ServedSolve &solve, std::span<const SourceRawEnergies> raw)
+{
+  std::string stop;
+  if (write && Mpi::Root(comm))
+  {
+    try
+    {
+      WriteServedOwnersTable(path, solve, raw);
+    }
+    catch (const std::exception &e)
+    {
+      stop = std::string("identification v2 serving, the per-owner file: ") + e.what();
+    }
+  }
+  StopOnRootText(comm, stop);
 }
 
 }  // namespace palace::identv2

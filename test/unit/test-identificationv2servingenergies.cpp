@@ -1433,4 +1433,46 @@ TEST_CASE("IdentificationV2 serving THE CELL FORM'S STORED SIDE: a^T D a over th
                   std::logic_error);
 }
 
+TEST_CASE(
+    "IdentificationV2 serving MODEL-MALFORMED: a taken model whose wall's sheet flags "
+    "are not one a vertex, or that stores no response of a Type, refuses its "
+    "placement to the owner's own runs, never a stop (WR-R86)",
+    "[identificationv2][Serial]")
+{
+  HeldEntries held;
+  auto one = Served(0, kOneGroup, held, kI, {0.0, 0.0});
+  const auto index = ReadStoreIndex(EnergiesStore(), Options());
+  PlacementServing out;
+  TakeStoredModel(one, held, EnergiesStore(), index, Options(), Settings().t_um, out);
+  REQUIRE(out.by == ServedBy::kStoredModel);  // as built: sound
+  StoredBuild &build = held.builds.at(kOneGroup);
+  const auto sheet = build.sheet;
+  REQUIRE(!sheet.empty());
+  build.sheet.pop_back();  // what WallContactRuns would refuse by a throw
+  TakeStoredModel(one, held, EnergiesStore(), index, Options(), Settings().t_um, out);
+  CHECK(one.taken == 0);
+  CHECK(out.by == ServedBy::kSectionMalformed);
+  CHECK(out.word == kModelMalformedWord);
+  build.sheet = sheet;
+  TakeStoredModel(one, held, EnergiesStore(), index, Options(), Settings().t_um, out);
+  CHECK(out.by == ServedBy::kStoredModel);
+  // A Type of record with no stored response (RecordsOfPlacement's throw before).
+  const auto responses = build.stored.responses;
+  std::erase_if(build.stored.responses,
+                [](const StoredResponse &r) { return r.type == kServedTypeNames[2]; });
+  REQUIRE(build.stored.responses.size() < responses.size());
+  TakeStoredModel(one, held, EnergiesStore(), index, Options(), Settings().t_um, out);
+  CHECK(out.by == ServedBy::kSectionMalformed);
+  CHECK(out.word == kModelMalformedWord);
+  const auto records = RecordsOfPlacement(one, out, 7, 2);
+  REQUIRE(records.size() == 2);
+  for (const auto &r : records)
+  {
+    CHECK(r.record.by == ServedBy::kSectionMalformed);
+    CHECK(r.record.word == kModelMalformedWord);
+    CHECK(r.pieces == 0);  // no stored model's numbers
+  }
+  build.stored.responses = responses;
+}
+
 }  // namespace palace::identv2

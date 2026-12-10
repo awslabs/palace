@@ -2935,11 +2935,9 @@ ElectrostaticSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
       surface_participation->AddRow(row);
     }
     SaveSurfaceResponseMetadata("V2Serving", served.metadata);
-    if (root && v2_owner_file)
-    {
-      identv2::WriteServedOwnersTable((post_dir / "surface-response-owners.csv").string(),
-                                      served.solve, v2_raw);
-    }
+    identv2::WriteServedOwnersFile(laplace_op.GetComm(), root && v2_owner_file,
+                                   (post_dir / "surface-response-owners.csv").string(),
+                                   served.solve, v2_raw);  // collective
   }
 
   // Postprocess the capacitance matrix only for equipotential terminal solutions.

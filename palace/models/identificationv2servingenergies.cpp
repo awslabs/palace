@@ -186,6 +186,28 @@ void ServeChunk(mfem::ParMesh &mesh, const std::vector<ServedPlacement> &block,
   }
 }
 
+// What makes a taken model one the product cannot use (WR-R77 m6, WR-R86), read before its
+// placement is walked (empty: none): its wall's sheet flags not one a vertex (what
+// WallContactRuns reads beyond the load's STRUCTURE check), or a Type of record of which it
+// stores no response (what RecordsOfPlacement reads).
+std::string ModelMalformed(const StoredBuild &build)
+{
+  if (build.sheet.size() != build.stored.group.size())
+  {
+    return "its wall's sheet flags are not one a vertex";
+  }
+  for (const char *type : kServedTypeNames)
+  {
+    const auto &r = build.stored.responses;
+    if (std::none_of(r.begin(), r.end(),
+                     [&](const StoredResponse &x) { return x.type == type; }))
+    {
+      return fmt::format("it stores no {} response", type);
+    }
+  }
+  return {};
+}
+
 }  // namespace
 
 void TakeStoredModel(ServedPlacement &sp, HeldEntries &held, const fs::path &store,
@@ -256,6 +278,10 @@ void TakeStoredModel(ServedPlacement &sp, HeldEntries &held, const fs::path &sto
   if (sp.sub_slots.empty() || sp.excess[0] > bound || sp.excess[1] > bound)
   {
     out.by = ServedBy::kSectionSlots, out.word = kSubSlotRefusalReason;
+  }
+  else if (!ModelMalformed(build).empty())  // never a stop where a fallback will do
+  {
+    out.by = ServedBy::kSectionMalformed, out.word = kModelMalformedWord;
   }
 }
 

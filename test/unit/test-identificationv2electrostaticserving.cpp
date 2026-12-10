@@ -639,8 +639,15 @@ TEST_CASE("IdentificationV2 serving THE COVERAGE LINE: served and raw shares of 
       "Identification v2 coverage SA, source 3: served 97.00 % of the near-edge energy "
       "N_T 4.000000e+00 J: 3D models 90.00 %, sections 7.00 % (section owners 3.00 %, "
       "NOT-BUILT 2.00 %, run-time fallbacks DRIVE 1.00 %, SLOTS 0.50 %, CONDUCTORS 0.25 %, "
-      "UNANCHORED 0.25 %); raw 3.00 % by word {NO-MODEL 2.00 %, WEDGE 1.00 %}; served + "
-      "raw 100.00 %");
+      "UNANCHORED 0.25 %, MODEL-MALFORMED 0.00 %); raw 3.00 % by word {NO-MODEL 2.00 %, "
+      "WEDGE 1.00 %}; served + raw 100.00 %");
+  // WR-R86: MODEL-MALFORMED is a run-time fallback of its own, a section cause.
+  by(ServedBy::kStoredModel)[kSA] = 3.2, by(ServedBy::kSectionMalformed)[kSA] = 0.4;
+  const std::string malformed = V2CoverageLine(3, kSA, t, MaServed{});
+  CAPTURE(malformed);
+  CHECK(malformed.find("3D models 80.00 %, sections 17.00 %") != std::string::npos);
+  CHECK(malformed.find("MODEL-MALFORMED 10.00 %); raw 3.00 %") != std::string::npos);
+  by(ServedBy::kStoredModel)[kSA] = 3.6, by(ServedBy::kSectionMalformed)[kSA] = 0.0;
   // MA: of N_MA, what was served beyond the library bar and without a record.
   t.near_edge[kMA] = 2.0;
   by(ServedBy::kStoredModel)[kMA] = 1.0;
@@ -742,6 +749,19 @@ TEST_CASE_METHOD(test::PerRankTempDir,
   solve.stored_entry.emplace_back();
   solve.box_thin.pop_back();  // a column without its entry: refused
   CHECK_THROWS_AS(WriteServedOwnersTable(boxed.string(), solve, raw), std::logic_error);
+  // Review C minor 4: the collective form tells the writer's failure by name on every
+  // rank (StopOnRootText), and asks nothing of a run that writes no file.
+  bool named = false;
+  try
+  {
+    WriteServedOwnersFile(MPI_COMM_WORLD, true, boxed.string(), solve, raw);
+  }
+  catch (const std::exception &e)
+  {
+    named = std::string(e.what()).find("the per-owner file: ") != std::string::npos;
+  }
+  CHECK(named);
+  CHECK_NOTHROW(WriteServedOwnersFile(MPI_COMM_WORLD, false, boxed.string(), solve, raw));
 }
 
 TEST_CASE("IdentificationV2 serving THE RECORDS' CANONICAL OWNERS: each record's c by its "

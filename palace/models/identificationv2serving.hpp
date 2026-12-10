@@ -58,10 +58,12 @@ enum class ServedBy : std::uint8_t
   kSectionSlots = 4,       // ... SLOTS
   kSectionConductors = 5,  // ... CONDUCTORS (at that field part only)
   kRaw = 6,                // raw: its thin energy kept, counted by its word
-  kSectionUnanchored = 7   // a 3D owner no candidate of which anchors a Maxwell field
+  kSectionUnanchored = 7,  // a 3D owner no candidate of which anchors a Maxwell field
                            // (NO-SHARED-GROUP, P7-R31; WR-R4): its own station runs
+  kSectionMalformed = 8    // a 3D owner whose taken model the product cannot use
+                           // (MODEL-MALFORMED, WR-R86): its own station runs
 };
-inline constexpr std::size_t kServedByCount = 8;
+inline constexpr std::size_t kServedByCount = 9;
 
 // One field part: an electrostatic excitation's potential (part 0); a Maxwell field's real
 // (0) or imaginary (1) part of one mode or frequency, or the whole field (kFieldPartWhole:

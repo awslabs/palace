@@ -1271,6 +1271,15 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     review C's minor 1): every row of the version-4 route reads DO-NOT-USE by its own
     clause until the route's resolution census exists, not by the absence of that census's
     input. No word moves; switch-off outputs unchanged.
+  - IDENTIFICATION v2, MODEL-MALFORMED AND THE ROOT'S STOPS (lane idv2-wire, rulings
+    WR-R77 m6 and m7, WR-R78 m4, WR-R86): a taken stored model the product cannot use (its
+    wall's sheet flags not one a vertex, or no stored response of a Type) refuses its
+    placement to the owner's own station runs under the new run-time fallback
+    MODEL-MALFORMED (on the coverage line, in `palace.json`'s `ByCause` and the per-owner
+    file), never a stop: the library holds a model the product cannot use, a builders
+    defect. The rows and the per-owner file formed on the root after the serving's last
+    collective tell a failure on every rank by name. The section pass's stage line prints
+    its bytes held on every rank. Switch-off outputs unchanged.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the

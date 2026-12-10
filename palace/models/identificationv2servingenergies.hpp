@@ -50,6 +50,10 @@ inline constexpr std::int64_t kServingTriangleBudget = 1000000;
 // application.hpp's kSubSlotRefusalReason (SLOTS).
 inline constexpr const char *kDriveWord = "DRIVE";
 inline constexpr const char *kConductorsWord = "CONDUCTORS";
+// A taken stored model the product cannot use (WR-R77 m6, WR-R86): its wall's sheet flags
+// not one a vertex, or a Type with no stored response in its owned sub-slots: the placement
+// refused to the owner's own station runs, never a stop (a builders defect).
+inline constexpr const char *kModelMalformedWord = "MODEL-MALFORMED";
 inline constexpr const char *kNoSharedGroupWord =
     "NO-SHARED-GROUP";  // the reader's (P7-R31)
 // The Types' names in their order of record (the stored responses' and kServedTypes's).

@@ -385,16 +385,19 @@ std::vector<ServedPlacement> ScatterPlacements(const std::vector<ServedPlacement
   return UnpackServedPlacements(std::string_view(mine.data(), mine.size()));
 }
 
-// The root's list on every rank.
+// The root's list on every rank; `bytes`: its packed size, each rank's share of the pass
+// (WR-R86: every rank holds the whole pass, since StationsOnMesh's vertex-side search reads
+// every run's polyline on every rank).
 std::vector<ServedStretch> BroadcastStretches(const std::vector<ServedStretch> &list,
-                                              MPI_Comm comm)
+                                              MPI_Comm comm, std::int64_t &bytes)
 {
-  std::string bytes = Mpi::Root(comm) ? PackServedStretches(list) : std::string();
-  auto n = static_cast<std::int64_t>(bytes.size());
+  std::string packed = Mpi::Root(comm) ? PackServedStretches(list) : std::string();
+  auto n = static_cast<std::int64_t>(packed.size());
   Mpi::Broadcast(1, &n, 0, comm);
-  bytes.resize(static_cast<std::size_t>(n));
-  Mpi::BroadcastLarge(n, bytes.data(), 0, comm);
-  return UnpackServedStretches(bytes);
+  packed.resize(static_cast<std::size_t>(n));
+  Mpi::BroadcastLarge(n, packed.data(), 0, comm);
+  bytes = n;
+  return UnpackServedStretches(packed);
 }
 
 // A run's served energies per sub-interval of `at` at part f (the per-entry rows' units,
@@ -705,7 +708,7 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
       const auto r = RecordsOfPlacement(block[i], s, route.owner_row.at(o), parts);
       records.insert(records.end(), r.begin(), r.end());
       if (s.by == ServedBy::kSectionDrive || s.by == ServedBy::kSectionSlots ||
-          s.by == ServedBy::kSectionUnanchored)
+          s.by == ServedBy::kSectionUnanchored || s.by == ServedBy::kSectionMalformed)
       {
         fallback.insert(fallback.end(), {o, -1, static_cast<std::int64_t>(s.by)});
       }
@@ -760,8 +763,11 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
       }
     }
   }
-  pass = BroadcastStretches(pass, comm);
-  stage("the fallback set (on the root)");
+  std::int64_t pass_bytes = 0;
+  pass = BroadcastStretches(pass, comm, pass_bytes);
+  stage(fmt::format("the fallback set (on the root; the section pass {:d} bytes on every "
+                    "rank: the stations' vertex-side search reads every run's polyline)",
+                    pass_bytes));
   // THE SECTION PASS: the runs to their ranks, their stations, each run's build in rank
   // and its group points on its rank (none: GROUPS, the application's word).
   std::vector<SectionStretch> stretches;
