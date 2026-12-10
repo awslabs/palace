@@ -30,7 +30,8 @@ RECORD = {
     "wall_cap_ladder": {"k": [1, 2, 3], "c_k": "2^(-k/2)", "basis": "SEARCH"},   # P10BC-R100
     "count_check": {"K": 320, "cause": "COUNT-CHECK", "words": "information, no bar"},   # P10BC-R87
     "ksp_type_3d": "FGMRES",   # BS2-R3
-    "block_solve_size_3d": 54}   # AC-R2
+    "block_solve_size_3d": 54,   # AC-R2
+    "linear_tol_3d": 1e-12}   # MINORS-OWED 219
 WINDOW = {"B10_NEIGHBOUR": 10.0, "B10_RAMP": 0.05, "B10_STEP": 0.01, "B10_TURN_TOL": 30.0, "B2_STEP": 0.1, "B2_STEPS": 19,
           "B8_CELL": 0.5, "B8_DIVISOR": 4.0, "B8_GAP": 1.0, "B8_MARGIN": 0.25, "CORNER_DEG": 30.0, "CORNER_FACTOR": 5.0,
           "DIE_AREA_TOL": 1e-06, "DIE_SLICE_UM": 0.5, "DIE_SLOPE_UM": 0.001, "DIE_SNAP_UM": 2e-06, "FILM": 0.1,
@@ -62,7 +63,7 @@ class RecipePin(unittest.TestCase):
         """the vertex zone's size at 25 R (the number decision 2511 found unpinned), a level's divisor, a recipe's r."""
         for name, value in (("VZONE_SIZE_R", 25.0), ("LEVELS", {"cr2": 2.0, "cr4": 5.0}),
                             ("RECIPES", dict(recipe.RECIPES, base=(0.02, 0.25, 0.25, 0.5))), ("KSP_TYPE_3D", "CG"),
-                            ("BLOCK_SOLVE_SIZE_3D", 16)):
+                            ("BLOCK_SOLVE_SIZE_3D", 16), ("LINEAR_TOL_3D", 1e-10)):
             with mock.patch.object(recipe, name, value):
                 self.assertNotEqual(recipe.constants(), RECORD, name)
 

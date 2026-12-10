@@ -60,6 +60,16 @@ KSP_TYPE_3D = "FGMRES"
 # version does not move (no stored number moves beyond the floor). AN IMAGE WITHOUT THE KEY REFUSES SUCH A LEG AT LOAD (the
 # schema): the key needs an image of main with it.
 BLOCK_SOLVE_SIZE_3D = 54
+# MINORS-OWED 219 (decision 2595): THE 3D LEGS' LINEAR-SOLVER TOLERANCE, Solver.Linear.Tol of every 3D leg (the same legs as
+# KSP_TYPE_3D; the sections keep their own 1e-12). At 1e-10 the entry writer's check rows (R9, bar 1e-9 of the check energy)
+# compare two solves of one state at the legs' own accuracy: they refused 1 of 2,075 models (the factorisation of that
+# leg's earlier form left 1.9e-11 after one application and FGMRES accepted it). Measured on the build image (the third
+# speed study): Tol 1e-12 costs nothing where one application reaches it (S, W and that model's leg in the
+# current form: every stored table EQUAL TO THE BYTE to Tol 1e-10, the same iterations and seconds; the check 3.5 orders
+# inside its bar); elsewhere it buys one more application of the source. The recipe version does not move: a stored number
+# moves only on a leg where one application leaves a residual above 1e-12, and there by the 1e-10 solve's error (within
+# 1e-9 of the table's largest entry: 5.0e-10 measured on the leg that tripped); entries of both forms sit in one library.
+LINEAR_TOL_3D = 1e-12
 # S2.8's five profile parameters of the library of record: MetalThickness, OveretchDepth (um), SidewallAngle (deg),
 # TopRoundingRadius, BottomRoundingRadius (um)
 PROFILE_NAMES = ("MetalThickness", "OveretchDepth", "SidewallAngle", "TopRoundingRadius", "BottomRoundingRadius")
@@ -228,7 +238,7 @@ def constants():
             "wall_cap_ladder": None if WALL_CAP_LADDER_K is None else {"k": list(WALL_CAP_LADDER_K), "c_k": "2^(-k/2)",
                                                                        "basis": "SEARCH"},
             "count_check": {"K": COUNT_CHECK_K, "cause": COUNT_CHECK_CAUSE, "words": COUNT_CHECK_WORDS},
-            "ksp_type_3d": KSP_TYPE_3D, "block_solve_size_3d": BLOCK_SOLVE_SIZE_3D}
+            "ksp_type_3d": KSP_TYPE_3D, "block_solve_size_3d": BLOCK_SOLVE_SIZE_3D, "linear_tol_3d": LINEAR_TOL_3D}
 
 
 def gap_boxes(local_sizes, r, divisor=1.0):

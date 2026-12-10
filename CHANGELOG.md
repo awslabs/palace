@@ -1494,6 +1494,14 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     a leg on top of FGMRES, with the stored numbers within 3.8e-14 of their largest entry and 9 to
     15 % more memory. The recipe version does not move; the build record names the size
     (`block_solve_size_3d`); an image without the key refuses such a leg at load. Sections unchanged.
+  - THE 3D LEGS' LINEAR-SOLVER TOLERANCE 1e-12 (MINORS-OWED 219, decision 2595): every 3D leg of
+    the device-cut builder now names `Solver.Linear.Tol` 1e-12, was 1e-10
+    (`devcut.recipe.LINEAR_TOL_3D`), so that the entry writer's check rows (bar 1e-9 of the check
+    energy), which compare two solves of one state, have a margin over the legs' own accuracy. It
+    costs nothing where one application of the factorisation reaches 1e-12 (measured: every stored
+    table equal to the byte, the same iterations). The recipe version does not move: a stored number
+    moves only on a leg where one application leaves more, by the former solve's error (within 1e-9
+    of the table's largest entry). The build record names it (`linear_tol_3d`). Sections unchanged.
   - THE 3D LEGS' KRYLOV WRAPPER (BS2-R3): every 3D leg of the device-cut builder now names KSPType
     FGMRES (`devcut.recipe.KSP_TYPE_3D`, was CG) for both solvers, so that the exact factorisation
     is applied once a source instead of three times, measured on three legs as -21.0, -23.4 and

@@ -189,7 +189,8 @@ configuration. This directory holds the Python package `devcut/`:
     factorisation converges in one application, applied once a source instead of three times
     (measured on three legs: Palace's total time -21.0, -23.4 and -16.1 %, every stored matrix
     within 3e-14 of its largest entry). Where it would not converge in one, FGMRES iterates to `Tol`
-    1e-10 on the l2 residual (recurrence estimate) relative to ||b||_2, CG on the B-norm; with an
+    (`recipe.LINEAR_TOL_3D`, below; 1e-10 when this was measured) on the l2 residual (recurrence
+    estimate) relative to ||b||_2, CG on the B-norm; with an
     inexact preconditioner both give the same accuracy order on a desktop test (STRUMPACK-MP 7.0e-10
     vs 5.8e-10, BoomerAMG 3.8e-9 vs 4.0e-9); a leg iterating many times holds 16 B an unknown an
     iteration (records/build.json `linear_solver` flags it). It moves with the builders' batch in
@@ -202,6 +203,13 @@ configuration. This directory holds the Python package `devcut/`:
     their largest entry, 9 to 15 % more memory). The recipe version does not move; `constants()`
     records `block_solve_size_3d`. An image without the key refuses such a leg at load (the schema):
     the key needs an image of main that has it. Sections have no such key.
+    THE TOLERANCE (MINORS-OWED 219): `recipe.LINEAR_TOL_3D` = 1e-12 (was 1e-10) as `Solver.Linear.Tol`
+    of every 3D leg (the same legs), so that the entry writer's check rows (bar 1e-9), which compare
+    two solves of one state, have a margin over the legs' accuracy: free where one application of
+    the factorisation reaches it (measured: every stored table equal to the byte, the same
+    iterations); elsewhere one more application. The recipe version does not move (a stored number
+    moves only where one application leaves more: within 1e-9 of the table's largest entry);
+    `constants()` records `linear_tol_3d`. Sections keep their own 1e-12.
   - `build_library.py` (P10b-2): THE COMMAND, one step a call (below).
 
 THE JULIA ENVIRONMENT (once, in a fresh clone or extract, before any build or test that meshes):

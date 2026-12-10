@@ -32,12 +32,15 @@ def cfg(drive, n, cell=None):
 class SolverSetting(unittest.TestCase):
     def test_the_default_is_mumps_and_writes_the_configurations_as_before_but_the_ksp_type(self):
         """BS2-R3: the KSPType FGMRES in its place (the block's second key); AC-R2: the BlockSolveSize in its place (the
-        Electrostatic block's fourth key); with CG put back and the size taken out, the bytes of before."""
+        Electrostatic block's fourth key); MINORS-OWED 219: the Tol 1e-12 in its place (the block's third key); with CG
+        and 1e-10 put back and the size taken out, the bytes of before."""
         self.assertEqual(recipe.LINEAR_SOLVER_3D, "MUMPS")
         for drive, n, cell, sha in BEFORE:
             c = cfg(drive, n, cell)
             self.assertEqual(list(c["Solver"]["Linear"].items())[1], ("KSPType", "FGMRES"))
             c["Solver"]["Linear"]["KSPType"] = "CG"
+            self.assertEqual(list(c["Solver"]["Linear"].items())[2], ("Tol", 1e-12))
+            c["Solver"]["Linear"]["Tol"] = 1e-10
             self.assertEqual(list(c["Solver"]["Electrostatic"].items())[3], ("BlockSolveSize", 54))
             del c["Solver"]["Electrostatic"]["BlockSolveSize"]
             self.assertEqual(hashlib.sha256(json.dumps(c, indent=1).encode()).hexdigest(), sha)

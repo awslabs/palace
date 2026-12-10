@@ -81,7 +81,7 @@ class TestLegConfig(unittest.TestCase):
                          (4, "MUMPS", 1))
         # P10BC-R76 (decision 2521): EstimatorTol 1.0; P10BC-R80 (3): EstimatorMG false; the estimator's iterations as they were
         self.assertEqual({k: c["Solver"]["Linear"][k] for k in ("EstimatorTol", "EstimatorMaxIts", "EstimatorMG", "Tol")},
-                         {"EstimatorTol": 1.0, "EstimatorMaxIts": 5, "EstimatorMG": False, "Tol": 1e-10})
+                         {"EstimatorTol": 1.0, "EstimatorMaxIts": 5, "EstimatorMG": False, "Tol": 1e-12})
     def test_sch_r49_each_check_holds_at_1_v_exactly_the_lift_groups_c_weighs_1(self):
         """three lifts (j = 0, 1, 2): CHECK weighs (1, 1, 0), CHECK2 (1, 0, 1): their TerminalAttributes are the union of
         those groups' attributes; every lift row holds its own group; the reference group is never held. A leg_config
