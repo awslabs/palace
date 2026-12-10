@@ -1280,6 +1280,13 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     defect. The rows and the per-owner file formed on the root after the serving's last
     collective tell a failure on every rank by name. The section pass's stage line prints
     its bytes held on every rank. Switch-off outputs unchanged.
+  - IDENTIFICATION v2, A BOX'S SHARE NEVER STOPS A RUN (lane idv2-wire, ruling WR-R78,
+    review C's major 1): the owner cells' samples are signed, so a served unit's share of a
+    box can fall outside [0, 1] where the box's plane splits a leaf from its negated
+    samples; such a share is booked clipped to the nearer end and counted with its served
+    energy on the rows line and in `palace.json`'s `BoxedRows` (`ClippedShares`,
+    `ClippedServed`), never a stop; the box's line still closes. Switch-off outputs
+    unchanged.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the

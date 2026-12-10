@@ -195,9 +195,12 @@ void ShareRecord(std::int32_t label, std::size_t T, const owners::CellLedger &le
 // THE BOX'S PART OF ONE SERVED RECORD (WR-R31, WR-R37, WR-R38): ShareRecord over two rows,
 // the box and its complement in the Type's whole (slot `whole`): -theta from the box's
 // copies (slot `box`: the region replaced), every share from ONE QUADRATURE: its numerator
-// the whole's own samples in the box (slot `share`), its denominator the whole's; a share
-// not in [0, 1] stops by name (a guard: it cannot be by construction). A unit shared by
-// both rows is CROSSING: its served energy adds to the box row's crossing_served.
+// the whole's own samples in the box (slot `share`), its denominator the whole's. P4's
+// samples are signed, so a share can fall outside [0, 1] where the box's plane splits a
+// leaf from its negated samples (review C MAJOR-1): never a stop: booked clipped to the
+// nearer end (all to one row), counted with its served energy (clipped_shares,
+// clipped_served). A unit shared by both rows is CROSSING: its served energy adds to the
+// box row's crossing_served.
 void BoxShareRecord(std::int32_t label, std::size_t T, const owners::CellLedger &ledger,
                     std::int32_t whole, std::int32_t box, std::int32_t share,
                     const ServedRecord &sr, std::vector<std::vector<double>> &terms,
@@ -215,13 +218,16 @@ void BoxShareRecord(std::int32_t label, std::size_t T, const owners::CellLedger 
   const auto shared =
       [&](double amount, const std::array<double, 2> &w, double total, bool flag)
   {
-    if (!(w[0] / total >= 0.0 && w[0] / total <= 1.0))
+    const double s = w[0] / total;
+    std::array<double, 2> kept = w;
+    if (!(s >= 0.0 && s <= 1.0))
     {
-      TotalsDefect(fmt::format("a box's share of the record {} is {:.17g}, not in [0, 1]",
-                               label, w[0] / total));
+      kept =
+          (s > 1.0) ? std::array<double, 2>{total, 0.0} : std::array<double, 2>{0.0, total};
+      rows[0]->clipped_shares++, rows[0]->clipped_served += amount;
     }
-    ShareUnit(amount, w, total, flag, terms, rows, abs_sum);
-    rows[0]->crossing_served += (flag && w[0] != 0.0 && w[1] != 0.0) ? amount : 0.0;
+    ShareUnit(amount, kept, total, flag, terms, rows, abs_sum);
+    rows[0]->crossing_served += (flag && kept[0] != 0.0 && kept[1] != 0.0) ? amount : 0.0;
   };
   const auto [theta, theta_W] = pair(box, 0);
   const auto [energy, energy_W] = pair(share, 0);
@@ -715,8 +721,8 @@ std::string V2RowsLine(const V2Rows &rows, std::size_t f)
                                      rows.residual[T], rows.bar[T]);
     line += (T + 1 < kServedTypes) ? "," : ";";
   }
-  std::int64_t split = 0, boxed = 0, evaluated = 0, crossing = 0;
-  double largest = 0.0, worst = 0.0, carried = 0.0;
+  std::int64_t split = 0, boxed = 0, evaluated = 0, crossing = 0, clipped = 0;
+  double largest = 0.0, worst = 0.0, carried = 0.0, clipped_served = 0.0;
   for (const V2Row &r : rows.rows)
   {
     boxed += r.word.empty() ? 0 : 1;
@@ -724,6 +730,7 @@ std::string V2RowsLine(const V2Rows &rows, std::size_t f)
     worst =
         (r.boxed && r.box_bar > 0.0) ? std::max(worst, r.box_residual / r.box_bar) : worst;
     crossing += r.boxed ? r.split_units : 0, carried += r.boxed ? r.crossing_served : 0.0;
+    clipped += r.clipped_shares, clipped_served += r.clipped_served;
     split += (r.split_units > 0) ? 1 : 0;
     largest = (r.split_units > 0 && r.corrected != 0.0)
                   ? std::max(largest, std::abs(r.split_energy / r.corrected))
@@ -732,8 +739,10 @@ std::string V2RowsLine(const V2Rows &rows, std::size_t f)
   return line +
          fmt::format(" rows with split units {} (largest share {:.3e}); boxed rows "
                      "{} (box + complement within {:.3e} of the bar; crossing units {} "
-                     "carrying {:.3e} J); NOT-EVALUATED {}",
-                     split, largest, evaluated, worst, crossing, carried, boxed);
+                     "carrying {:.3e} J; shares clipped to [0, 1] {} carrying {:.3e} J); "
+                     "NOT-EVALUATED {}",
+                     split, largest, evaluated, worst, crossing, carried, clipped,
+                     clipped_served, boxed);
 }
 
 }  // namespace palace::identv2

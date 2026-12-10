@@ -960,7 +960,8 @@ TEST_CASE(
   }
   // THE SHARE'S GUARD (WR-R38) on a ledger by hand: one boxed SA entry (copies slot 1, its
   // Type's whole slot 5, its share slot 6), one served record without units (1 J): its
-  // share 0.25 gives 3 - 0.5 + 0.25; a share above its whole (2 of 1) stops by name.
+  // share 0.25 gives 3 - 0.5 + 0.25; a share above its whole (2 of 1: P4's signed samples)
+  // is booked clipped to the box and counted, never a stop (review C MAJOR-1): 3 - 0.5 + 1.
   std::vector<TargetEntry> one(1, entries[1]);
   std::vector<ServedRecord> rec(1);
   rec[0].record.field.field = 0, rec[0].record.by = ServedBy::kStoredModel;
@@ -982,7 +983,11 @@ TEST_CASE(
     }
     else
     {
-      CHECK_THROWS_AS(V2RowsOf(0, hand, one, rec, V2Totals{}, raw_one), std::logic_error);
+      V2Rows r;
+      REQUIRE_NOTHROW(r = V2RowsOf(0, hand, one, rec, V2Totals{}, raw_one));
+      CHECK((r.rows.at(0).corrected == 3.5 && r.rows[0].split_units == 0 &&
+             r.rows[0].crossing_served == 0.0));
+      CHECK((r.rows[0].clipped_shares == 1 && r.rows[0].clipped_served == 1.0));
     }
   }
 }
@@ -1064,6 +1069,24 @@ TEST_CASE("IdentificationV2 serving A STORED MODEL'S UNITS IN A BOX: one sub-slo
   }
   CHECK((near(k0, 1.5 + 0.5 * s02) && near(k7, 1.5 * s2 + 0.25 * sr)));
   CHECK(near(b.corrected, 50.0 - 2.53125 - 1.375 + k0 + k7));  // the row by hand
+  CHECK((b.clipped_shares == 0 && b.clipped_served == 0.0));
+  // Review C MAJOR-1: P4's samples are signed; a share outside [0, 1] (here k0's unit 2
+  // planted with more of its energy in the box than in the whole) is booked clipped to the
+  // box and counted with its served energy 0.5, never a stop; the box's line still closes.
+  auto signed_ledger = ledgers[0];
+  signed_ledger.AddTerm(S, 0, 2, 2.0 * ledgers[0].Energy(W, 0, 2));
+  REQUIRE(signed_ledger.Energy(S, 0, 2) > signed_ledger.Energy(W, 0, 2));
+  V2Rows clipped;
+  REQUIRE_NOTHROW(clipped = V2RowsOf(0, signed_ledger, entries, records, v, raw_entry));
+  const V2Row &c = clipped.rows.at(1);
+  CHECK((c.clipped_shares == 1 && c.clipped_served == 0.5));
+  CHECK(c.box_residual <= c.box_bar);
+  for (const auto &[label, energy] : c.box_served)
+  {
+    CHECK((label != 0 || near(energy, 1.5 + 0.5)));  // unit 2 all to the box
+  }
+  CHECK(V2RowsLine(clipped, 0).find("shares clipped to [0, 1] 1 carrying 5.000e-01 J") !=
+        std::string::npos);
   // MINORS 144: the serving never reads an owner's canonical key end apart: the end flipped
   // (direction and metal side negated together, as a last-bit move of p_min flips them)
   // leaves every class and energy of the serving's ledgers bit for bit (P4's cells kept).
