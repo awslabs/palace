@@ -6,11 +6,13 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <functional>
 #include <limits>
 #include <numeric>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -959,10 +961,49 @@ bool ResponseExchangeSummaryEnabled(MPI_Comm comm);
 // answers and selection rules are unchanged. Collective (C10): the ROOT's value on every
 // rank, so that every rank walks the same rounds. No job of record sets it.
 int LocatorExchangeBlockQueries(MPI_Comm comm);
+// THE GROWING ROUNDS OF THE CANDIDATE EXCHANGE (DistributedPointLocator::Locate): the
+// bytes of queries (coordinates and answers) a rank may receive in a round grown beyond
+// the block above, and the largest block of local points a round.
+inline constexpr long long int kLocatorReceiveBarBytes = 64LL * 1024 * 1024;
+inline constexpr std::size_t kLocatorBlockMost = std::size_t(1) << 18;
 // Decision 1469 (1) (i): the census's RSS read around the FIRST all-pairs exchange of the
 // point locator (the per-peer MPI state); defined with ResponseMemoryCensus in
 // surfaceresponseoperator.cpp.
 void PrintResponseMemoryCensusOfRss(MPI_Comm comm, const std::string &instant);
+
+// THE CANDIDATE GRID OVER THE RANKS' ROUTING BOXES (DistributedPointLocator's exchange): a
+// uniform grid over the union of all ranks' boxes, each widened by `tolerance`; a cell
+// holds, increasing, the ranks one of whose widened boxes meets it. Candidates(point): the
+// ranks of the point's cell: a SUPERSET, in increasing rank, of the ranks one of whose
+// boxes contains the point within any tolerance <= `tolerance` (ElementBox::Contains);
+// none for a point outside the grid; EVERY rank for a point with a NaN coordinate or when
+// a box has a NaN bound (ElementBox::Contains rejects no NaN). It only FINDS candidates:
+// the caller's exact test decides, so the ranks it keeps and their order are those of a
+// scan of all ranks. `routing`: per rank `boxes` boxes of six values (min x, y, z, max x,
+// y, z; an unused box: min > max); the first `dimension` coordinates are read.
+class RoutingBoxGrid
+{
+public:
+  RoutingBoxGrid(const std::vector<double> &routing, int ranks, int boxes, int dimension,
+                 double tolerance);
+  double Tolerance() const { return tolerance; }
+  // The candidates of `point` as [first, last) of an int list the grid holds.
+  std::pair<const int *, const int *> Candidates(const std::array<double, 3> &point) const;
+  // Every rank, increasing (the scan of all ranks as the same kind of range).
+  std::pair<const int *, const int *> AllRanks() const
+  {
+    return {all_ranks.data(), all_ranks.data() + all_ranks.size()};
+  }
+
+private:
+  int CellOf(double x, int d) const;
+  int dimension;
+  double tolerance;
+  bool scan_all = false;
+  std::array<double, 3> lo{}, hi{}, inv{};
+  std::array<int, 3> n{1, 1, 1};
+  std::vector<int> offsets, cell_ranks, all_ranks;
+};
 
 // Point location in the distributed device mesh without a global search structure
 // (decision 346 (b)): FindPointsGSLIB's Setup builds a uniform global hash of the mesh
@@ -1004,8 +1045,11 @@ private:
   int size;
   // Round 3 M1: the local points a rank sends per exchange round.
   int block_queries;
+  long long int receive_bar_bytes;  // the growing rounds' bar (kLocatorReceiveBarBytes)
   ElementPointLocator local;
   std::vector<double> global_routing;
+  // The ranks a point's cell may meet (RoutingBoxGrid): RankContains decides among them.
+  std::optional<RoutingBoxGrid> routing_grid;
   double box_tolerance;
   // The margin by which a rank-local FindPointsGSLIB search may find a point outside the
   // rank's routing boxes: gslib expands every element bounding box by the relative slop
@@ -1134,20 +1178,49 @@ private:
     std::vector<int> query_indices;  // the slice's point of each packed query
     std::vector<double> answers;     // answer_size values per packed query
     long long int received = 0;      // the queries this rank answered
+    // With a receive bar (Locate's growing rounds): the most queries any rank received
+    // (or would have), and whether the round was DECLINED on every rank before any
+    // coordinate moved because that number is beyond the bar.
+    long long int most_received = 0;
+    bool declined = false;
   };
+  // LOG-ONLY COUNTERS of this locator's candidate exchanges (a prototype's stage parts; no
+  // result reads them): this rank's seconds in the candidate scans (count and pack), in
+  // the three all-to-all calls (its wait for the other ranks inside) and in answering the
+  // queries it received; the exchange rounds; the queries it sent and received.
+  struct ExchangeStats
+  {
+    double scan = 0.0, calls = 0.0, answers = 0.0;
+    long long rounds = 0, sent = 0, received = 0;
+  };
+  mutable ExchangeStats stats;
+
   template <typename Answer>
   CandidateExchange Exchange(const std::array<double, 3> *points, std::size_t point_count,
-                             double tolerance, int answer_size, Answer &&answer) const
+                             double tolerance, int answer_size, Answer &&answer,
+                             long long int receive_bar = -1) const
   {
     CandidateExchange exchange;
     exchange.send_counts.assign(size, 0);
+    const auto since = [](std::chrono::steady_clock::time_point t)
+    { return std::chrono::duration<double>(std::chrono::steady_clock::now() - t).count(); };
+    auto lap = std::chrono::steady_clock::now();
+    // The ranks tested a point: its cell's (a superset of those whose boxes contain it at
+    // this tolerance, increasing), else every rank: the ranks kept and their order are a
+    // scan of all ranks'.
+    const auto candidates = [&](const std::array<double, 3> &x)
+    {
+      return (tolerance <= routing_grid->Tolerance()) ? routing_grid->Candidates(x)
+                                                      : routing_grid->AllRanks();
+    };
     for (std::size_t point = 0; point < point_count; point++)
     {
-      for (int candidate_rank = 0; candidate_rank < size; candidate_rank++)
+      const auto [first, last] = candidates(points[point]);
+      for (const int *c = first; c != last; ++c)
       {
-        if (RankContains(candidate_rank, points[point], tolerance))
+        if (RankContains(*c, points[point], tolerance))
         {
-          exchange.send_counts[candidate_rank]++;
+          exchange.send_counts[*c]++;
         }
       }
     }
@@ -1157,7 +1230,24 @@ private:
     {
       PrintResponseMemoryCensusOfRss(comm, "before the first point-locator Alltoall");
     }
+    stats.scan += since(lap), lap = std::chrono::steady_clock::now();
     Mpi::Alltoall(1, exchange.send_counts.data(), receive_counts.data(), comm);
+    stats.calls += since(lap), lap = std::chrono::steady_clock::now();
+    if (receive_bar >= 0)  // the counted receive: one number on every rank
+    {
+      long long int most = 0;
+      for (const int count : receive_counts)
+      {
+        most += count;
+      }
+      Mpi::GlobalMax(1, &most, comm);
+      exchange.most_received = most;
+      if (receive_bar > 0 && most > receive_bar)
+      {
+        exchange.declined = true;  // on every rank: nothing was sent
+        return exchange;
+      }
+    }
     const int plan_scale = std::max(dimension, answer_size);
     VerifyIntCommunicationPlan(exchange.send_counts, plan_scale, "point-locator send");
     VerifyIntCommunicationPlan(receive_counts, plan_scale, "point-locator receive");
@@ -1171,8 +1261,10 @@ private:
     std::vector<int> cursor(exchange.send_offsets);
     for (std::size_t point = 0; point < point_count; point++)
     {
-      for (int candidate_rank = 0; candidate_rank < size; candidate_rank++)
+      const auto [first, last] = candidates(points[point]);
+      for (const int *c = first; c != last; ++c)
       {
+        const int candidate_rank = *c;
         if (!RankContains(candidate_rank, points[point], tolerance))
         {
           continue;
@@ -1194,13 +1286,16 @@ private:
     const auto receive_coordinate_offsets =
         ScaleCommunicationPlan(receive_offsets, dimension);
     std::vector<double> receive_coordinates(dimension * receive_total);
+    stats.scan += since(lap), lap = std::chrono::steady_clock::now();
     Mpi::Alltoallv(send_coordinates.data(), send_coordinate_counts.data(),
                    send_coordinate_offsets.data(), receive_coordinates.data(),
                    receive_coordinate_counts.data(), receive_coordinate_offsets.data(),
                    comm);
 
+    stats.calls += since(lap), lap = std::chrono::steady_clock::now();
     std::vector<double> receive_answers(answer_size * receive_total);
     answer(receive_coordinates, receive_total, receive_answers);
+    stats.answers += since(lap), lap = std::chrono::steady_clock::now();
 
     const auto send_answer_counts =
         ScaleCommunicationPlan(exchange.send_counts, answer_size);
@@ -1213,6 +1308,8 @@ private:
     Mpi::Alltoallv(receive_answers.data(), receive_answer_counts.data(),
                    receive_answer_offsets.data(), exchange.answers.data(),
                    send_answer_counts.data(), send_answer_offsets.data(), comm);
+    stats.calls += since(lap);
+    stats.rounds++, stats.sent += send_total, stats.received += receive_total;
     if (census)
     {
       PrintResponseMemoryCensusOfRss(comm, "after the first point-locator Alltoallv");
@@ -1221,11 +1318,15 @@ private:
   }
 
 public:
-  DistributedPointLocator(mfem::ParMesh &mesh_, int dimension_, int block_queries_ = 0)
+  // This locator's log-only exchange counters so far (ExchangeStats).
+  const ExchangeStats &Stats() const { return stats; }
+
+  DistributedPointLocator(mfem::ParMesh &mesh_, int dimension_, int block_queries_ = 0,
+                          long long int receive_bar_bytes_ = kLocatorReceiveBarBytes)
     : mesh(mesh_), dimension(dimension_), comm(mesh.GetComm()), size(Mpi::Size(comm)),
       block_queries(block_queries_ > 0 ? block_queries_
                                        : LocatorExchangeBlockQueries(mesh_.GetComm())),
-      local(mesh, dimension)
+      receive_bar_bytes(receive_bar_bytes_), local(mesh, dimension)
   {
     std::array<double, routing_box_count * routing_box_values> local_routing;
     for (int box = 0; box < routing_box_count; box++)
@@ -1257,6 +1358,10 @@ public:
 
     fallback_margin = 0.01 * local.MaxElementExtent() + 1.0e-4;
     Mpi::GlobalMax(1, &fallback_margin, comm);
+    // The candidate grid over every rank's routing boxes, at the larger of the two
+    // exchanges' tolerances (the candidate one and the fallback one).
+    routing_grid.emplace(global_routing, size, routing_box_count, dimension,
+                         box_tolerance + fallback_margin);
   }
 
   // Locates the local list of points (byNODES: every x, then every y, then every z). With
@@ -1336,17 +1441,35 @@ public:
     // Round 3 M1 (decision 1501): the local points in rounds of at most block_queries (the
     // round count collective); every query of a point travels in its round, so the
     // selection below sees the same answers in the same candidate-rank order.
-    const long long int rounds = LocatorExchangeRounds(points.size(), block_queries, comm);
-    long long int received = 0;
-    for (long long int round = 0; round < rounds; round++)
+    // THE ROUNDS GROW UNDER A COUNTED RECEIVE BAR (the same contract; fewer all-to-all
+    // calls): the block starts at block_queries and doubles after a round in which no rank
+    // received more than half of the bar (receive_bar_bytes over a query's coordinates and
+    // answer); a grown round whose COUNT shows a receive beyond the bar is declined on
+    // every rank before any coordinate moves, and the block is halved (never below
+    // block_queries: decision 1501's own law). One number on every rank decides each step.
+    const long long int bar_queries =
+        std::max<long long int>(1, receive_bar_bytes / (8LL * (dimension + answer_size)));
+    long long int rounds = 0, received = 0;
+    std::size_t round_begin = 0, block = static_cast<std::size_t>(block_queries);
+    while (true)
     {
-      const std::size_t round_begin =
-          std::min(points.size(), static_cast<std::size_t>(round) *
-                                      static_cast<std::size_t>(block_queries));
-      const std::size_t round_end =
-          std::min(points.size(), round_begin + static_cast<std::size_t>(block_queries));
-      const auto exchange = Exchange(points.data() + round_begin, round_end - round_begin,
-                                     box_tolerance, answer_size, candidate_answer);
+      long long int left = static_cast<long long int>(points.size() - round_begin);
+      Mpi::GlobalMax(1, &left, comm);
+      if (left == 0)
+      {
+        break;
+      }
+      const std::size_t round_end = std::min(points.size(), round_begin + block);
+      const bool grown = block > static_cast<std::size_t>(block_queries);
+      const auto exchange =
+          Exchange(points.data() + round_begin, round_end - round_begin, box_tolerance,
+                   answer_size, candidate_answer, grown ? bar_queries : 0);
+      if (exchange.declined)
+      {
+        block = std::max(static_cast<std::size_t>(block_queries), block / 2);
+        continue;
+      }
+      rounds++;
       result.candidate_queries += static_cast<long long int>(exchange.query_indices.size());
       received += exchange.received;
       for (int candidate_rank = 0; candidate_rank < size; candidate_rank++)
@@ -1385,6 +1508,11 @@ public:
             result.owner_values[point] = answer[1 + dimension];
           }
         }
+      }
+      round_begin = round_end;
+      if (exchange.most_received <= bar_queries / 2 && block < kLocatorBlockMost)
+      {
+        block *= 2;
       }
     }
     if (ResponseExchangeSummaryEnabled(comm))

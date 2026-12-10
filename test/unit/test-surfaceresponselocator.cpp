@@ -10,8 +10,10 @@
 // element decides), just beyond the face x = 1 (the rank-local gslib fallback), far
 // outside; segment intersections, exact and in-face.
 
+#include <algorithm>
 #include <array>
 #include <bit>
+#include <cmath>
 #include <cstdint>
 #include <functional>
 #include <iterator>
@@ -304,6 +306,58 @@ TEST_CASE("SurfaceResponseLocator: the moved DistributedPointLocator gives main'
   }
 }
 
+TEST_CASE("SurfaceResponseLocator: the candidate exchange's growing rounds give the same "
+          "answers at every block and under a bar that declines every grown round",
+          "[Locator][Serial][Parallel]")
+{
+  MPI_Comm comm = Mpi::World();
+  const int rank = Mpi::Rank(comm), size = Mpi::Size(comm);
+  auto mesh = MakeFixtureMesh(comm);
+  const mfem::Vector xyz = FixtureQueries();
+  const std::function<double(int)> element_value = [rank](int element)
+  { return 0.25 * element + 1000.0 * rank; };
+  DistributedPointLocator reference(*mesh, 3);
+  const auto expected = reference.Locate(xyz, &element_value);
+  const auto expected_plain = reference.Locate(xyz, nullptr, false);
+  // (block, bar in bytes): a point a round growing 1, 2, 4, ...; two points a round under a
+  // bar of one query (a grown round that any rank answers twice is declined and halved);
+  // the default block under that bar; a bar nothing reaches.
+  const std::pair<int, long long int> forms[] = {
+      {1, kLocatorReceiveBarBytes}, {2, 1}, {1, 1}, {0, 1}, {3, 1LL << 40}};
+  for (const auto &[block, bar] : forms)
+  {
+    DistributedPointLocator locator(*mesh, 3, block, bar);
+    const auto got = locator.Locate(xyz, &element_value);
+    const auto plain = locator.Locate(xyz, nullptr, false);
+    CAPTURE(size, rank, block, bar);
+    CHECK(got.owners == expected.owners);
+    CHECK(got.elements == expected.elements);
+    CHECK(plain.owners == expected_plain.owners);
+    CHECK(plain.elements == expected_plain.elements);
+    bool same = got.references.size() == expected.references.size() &&
+                got.owner_values.size() == expected.owner_values.size() &&
+                plain.references.size() == expected_plain.references.size();
+    for (std::size_t i = 0; same && i < got.references.size(); i++)
+    {
+      same = BitEqual(got.references[i], expected.references[i]) &&
+             BitEqual(plain.references[i], expected_plain.references[i]);
+    }
+    for (std::size_t i = 0; same && i < got.owner_values.size(); i++)
+    {
+      same = BitEqual(got.owner_values[i], expected.owner_values[i]);
+    }
+    CHECK(same);
+    long long int queries[2] = {got.candidate_queries, expected.candidate_queries};
+    Mpi::GlobalSum(2, queries, comm);
+    CHECK(queries[0] == queries[1]);  // every query of a point travelled once
+    if (block == 1 && bar > 1 && kFixturePoints.size() >= 8)
+    {
+      // 1, 2, 4, ... points a round: fewer rounds than points (two Locate calls).
+      CHECK(locator.Stats().rounds < 2 * static_cast<long long>(kFixturePoints.size()));
+    }
+  }
+}
+
 TEST_CASE("SurfaceResponseLocator: the moved ElementPointLocator gives main's answers",
           "[Locator][Serial]")
 {
@@ -375,4 +429,122 @@ TEST_CASE("SurfaceResponseLocator: the moved ElementPointLocator gives main's an
     }
   }
   CHECK(row == std::size(kMainSegmentIntervals));
+}
+
+// THE CANDIDATE GRID OVER THE ROUTING BOXES: the ranks its cell lists, tested by the exact
+// box test, are the ranks a scan of all ranks keeps, in the same (increasing) order: for
+// boxes small and large, unused (min > max), flat, with infinite bounds; for points inside,
+// on the widened bounds, outside; at the grid's tolerance and below; in two and three
+// dimensions. A NaN point or a NaN bound gives every rank (the box test rejects no NaN).
+TEST_CASE(
+    "SurfaceResponseLocator: the routing boxes' candidate grid keeps a full scan's ranks",
+    "[Locator][Serial][Parallel]")
+{
+  const int ranks = 37, boxes = 8;
+  const double tolerance = 1.0e-3;
+  std::uint64_t state = 0x9E3779B97F4A7C15ull;
+  const auto next = [&state]()
+  {
+    state ^= state << 13, state ^= state >> 7, state ^= state << 17;
+    return static_cast<double>(state >> 11) / 9007199254740992.0;  // [0, 1)
+  };
+  std::vector<double> routing(6 * static_cast<std::size_t>(ranks) * boxes);
+  for (int r = 0; r < ranks; r++)
+  {
+    for (int b = 0; b < boxes; b++)
+    {
+      double *v = routing.data() + 6 * (static_cast<std::size_t>(r) * boxes + b);
+      const double size = (b == 0 && r % 9 == 0) ? 6.0 : (b % 3 == 2 ? 0.0 : 0.05 + next());
+      for (int d = 0; d < 3; d++)
+      {
+        v[d] = -4.0 + 8.0 * next();
+        v[3 + d] = v[d] + size * next();
+      }
+      if (b >= 5 && r % 2 == 0)  // unused
+      {
+        std::fill(v, v + 3, mfem::infinity()), std::fill(v + 3, v + 6, -mfem::infinity());
+      }
+    }
+  }
+  routing[6 * 3 * boxes + 0] = -mfem::infinity();  // rank 3, box 0: unbounded below in x
+  const auto scan = [&](const std::vector<double> &boxes_of, const std::array<double, 3> &x,
+                        int dimension, double tol)
+  {
+    std::vector<int> kept;
+    for (int r = 0; r < ranks; r++)
+    {
+      bool in = false;
+      for (int b = 0; b < boxes && !in; b++)
+      {
+        ElementBox box;
+        const double *v = boxes_of.data() + 6 * (static_cast<std::size_t>(r) * boxes + b);
+        std::copy(v, v + 3, box.min.begin()), std::copy(v + 3, v + 6, box.max.begin());
+        in = box.Contains(x, dimension, tol);
+      }
+      if (in)
+      {
+        kept.push_back(r);
+      }
+    }
+    return kept;
+  };
+  std::size_t tested = 0, fewer = 0, nonempty = 0;
+  for (const int dimension : {3, 2})
+  {
+    const RoutingBoxGrid grid(routing, ranks, boxes, dimension, tolerance);
+    std::vector<std::array<double, 3>> points;
+    for (int k = 0; k < 4000; k++)
+    {
+      points.push_back({-5.0 + 10.0 * next(), -5.0 + 10.0 * next(), -5.0 + 10.0 * next()});
+    }
+    for (std::size_t i = 0; i + 5 < routing.size(); i += 6)  // on the widened bounds
+    {
+      for (const double shift : {0.0, tolerance, 0.5 * tolerance, 1.5 * tolerance})
+      {
+        points.push_back(
+            {routing[i] - shift, routing[i + 1] - shift, routing[i + 2] - shift});
+        points.push_back(
+            {routing[i + 3] + shift, routing[i + 4] + shift, routing[i + 5] + shift});
+      }
+    }
+    for (const auto &x : points)
+    {
+      const auto [first, last] = grid.Candidates(x);
+      REQUIRE(std::adjacent_find(first, last, [](int a, int b) { return a >= b; }) == last);
+      for (const double tol : {tolerance, 0.5 * tolerance, 0.0})
+      {
+        std::vector<int> kept;
+        for (const int *c = first; c != last; ++c)
+        {
+          ElementBox box;
+          bool in = false;
+          for (int b = 0; b < boxes && !in; b++)
+          {
+            const double *v =
+                routing.data() + 6 * (static_cast<std::size_t>(*c) * boxes + b);
+            std::copy(v, v + 3, box.min.begin()), std::copy(v + 3, v + 6, box.max.begin());
+            in = box.Contains(x, dimension, tol);
+          }
+          if (in)
+          {
+            kept.push_back(*c);
+          }
+        }
+        const auto full = scan(routing, x, dimension, tol);
+        REQUIRE(kept == full);
+        tested++, nonempty += full.empty() ? 0 : 1;
+      }
+      fewer += (last - first < ranks) ? 1 : 0;
+    }
+    const std::array<double, 3> nan_point = {0.0, std::nan(""), 0.0};
+    const auto all = grid.Candidates(nan_point);
+    CHECK((all.second - all.first == ranks && all.first == grid.AllRanks().first));
+    CHECK(grid.Tolerance() == tolerance);
+  }
+  CHECK((tested > 20000 && nonempty > 2000 && fewer > 4000));
+  std::vector<double> with_nan = routing;
+  with_nan[6 * 11 * boxes + 4] = std::nan("");
+  const RoutingBoxGrid grid(with_nan, ranks, boxes, 3, tolerance);
+  const auto all = grid.Candidates({0.1, 0.2, 0.3});
+  CHECK(all.second - all.first == ranks);
 }

@@ -6,10 +6,13 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <map>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <vector>
 #include <fmt/format.h>
 #include <mfem.hpp>
 #include "models/identificationv2contactruns.hpp"
@@ -106,6 +109,145 @@ const std::string &ServedBuildOf(const ServedRecord &record, const ServedEnergie
   }
   throw std::logic_error(fmt::format("a served record (owner {}, run {}) has no build",
                                      record.record.owner, record.run));
+}
+
+const std::map<std::string, std::optional<MaRecord>> &
+ServedMaRecords(MPI_Comm comm, const ServingRoute &route, const StoreReadOptions &options,
+                const ServedEnergies &served)
+{
+  // The run's kept records by store (a prototype's holder: the product form keeps them
+  // with the held route).
+  static std::map<std::string, std::map<std::string, std::optional<MaRecord>>> kept_of;
+  auto &kept = kept_of[route.store.string()];
+  const auto started = std::chrono::steady_clock::now();
+  const bool root = Mpi::Root(comm);
+  const auto P = static_cast<std::size_t>(Mpi::Size(comm));
+  const auto rank = static_cast<std::size_t>(Mpi::Rank(comm));
+  const std::string site = "the consistent total and MA's numbers: ";
+  std::vector<std::string> names;  // the served builds not yet kept, in the order met
+  std::string local_error, bytes;
+  try
+  {
+    std::set<std::string> seen;
+    for (std::size_t k = 0; root && k < served.records.size(); k++)
+    {
+      const ServedRecord &record = served.records[k];
+      const std::string &name =
+          RecordServed(record.record) ? ServedBuildOf(record, served) : std::string();
+      if (!name.empty() && kept.count(name) == 0 && seen.insert(name).second)
+      {
+        names.push_back(name);
+        bytes += name, bytes += '\n';
+      }
+    }
+  }
+  catch (const std::exception &e)
+  {
+    local_error = site + e.what();
+  }
+  StopOnAnyRank(comm, local_error);
+  auto n = static_cast<std::int64_t>(bytes.size());
+  Mpi::Broadcast(1, &n, 0, comm);
+  bytes.resize(static_cast<std::size_t>(n));
+  Mpi::BroadcastLarge(n, bytes.data(), 0, comm);
+  for (std::size_t at = 0; !root && at < bytes.size();)
+  {
+    const std::size_t end = bytes.find('\n', at);
+    names.push_back(bytes.substr(at, end - at));
+    at = end + 1;
+  }
+  // Each rank reads the builds dealt to it (the i-th to rank i mod P): per build its
+  // index in the list, whether it has a record, b_conv, r, r_bar. The index stays on the
+  // root alone (the serving's law): a rank gets the rows of its own builds
+  // (IndexRowsOfNames).
+  std::vector<double> mine;
+  StoreReadOptions json = options;
+  json.json_only = true;
+  StoreIndex index;  // the whole index, read on the root alone
+  try
+  {
+    if (root && !names.empty())
+    {
+      index = ReadStoreIndex(route.store, json);
+    }
+  }
+  catch (const std::exception &e)
+  {
+    local_error = site + e.what();
+  }
+  StopOnAnyRank(comm, local_error);
+  std::vector<std::string> dealt;
+  for (std::size_t i = rank; i < names.size(); i += P)
+  {
+    dealt.push_back(names[i]);
+  }
+  StoreIndex rows;
+  if (!names.empty())  // collective: every rank holds the same list
+  {
+    rows = IndexRowsOfNames(index, route.store, dealt, comm);
+  }
+  try
+  {
+    std::map<std::string, const StoreIndexRow *> row_of;  // a name's first row
+    for (const StoreIndexRow &row : rows.rows)
+    {
+      row_of.emplace(row.name, &row);
+    }
+    for (std::size_t i = rank; i < names.size(); i += P)
+    {
+      const auto row = row_of.find(names[i]);
+      if (rows.refusal || row == row_of.end())
+      {
+        throw std::logic_error("a served build is not in the store's index: " + names[i]);
+      }
+      const StoredBuild build =
+          ReadStoredBuild(route.store, rows, *row->second, false, json);
+      if (build.refusal)
+      {
+        throw std::logic_error("a served build's entry is refused at its second read: " +
+                               names[i]);
+      }
+      const std::optional<MaRecord> m = MaRecordOf(build.entry);
+      mine.insert(mine.end(), {static_cast<double>(i), m ? 1.0 : 0.0, m ? m->b_conv : 0.0,
+                               m ? m->r : 0.0, m ? m->r_bar : 0.0});
+    }
+  }
+  catch (const std::exception &e)
+  {
+    local_error = site + e.what();
+  }
+  StopOnAnyRank(comm, local_error);
+  const std::vector<double> all = Mpi::GatherLarge(mine, 0, comm);
+  // The root keeps each answer by its build's name; an answer that names no build of the
+  // list, or a build left without an answer, is told on every rank.
+  std::size_t read = 0;
+  for (std::size_t k = 0; root && local_error.empty() && k + 4 < all.size(); k += 5)
+  {
+    const double at = all[k];
+    if (!(at >= 0.0) || !(at < static_cast<double>(names.size())))
+    {
+      local_error = site + "an MA record's answer names no build of the list";
+      break;
+    }
+    kept.emplace(names[static_cast<std::size_t>(at)],
+                 (all[k + 1] != 0.0)
+                     ? std::optional<MaRecord>(MaRecord{all[k + 2], all[k + 3], all[k + 4]})
+                     : std::nullopt);
+    read++;
+  }
+  if (root && local_error.empty() && read != names.size())
+  {
+    local_error =
+        site + fmt::format("{} of {} served builds' records were read", read, names.size());
+  }
+  StopOnAnyRank(comm, local_error);
+  PrintServingStage(
+      comm,
+      fmt::format("MA's records of the served builds ({} read over the ranks, "
+                  "{} kept for the run)",
+                  names.size(), kept.size()),
+      started);
+  return kept;
 }
 
 MaServed MaServedOf(std::size_t f, std::span<const ServedRecord> records,
@@ -369,37 +511,10 @@ ServedSolve ServeSolvedRun(mfem::ParMesh &mesh, const ServingRoute &route,
       cells_started);
   rules.reset(), first = DeviceCells{};  // the rules' memory freed before E_cons
   // E_cons and MA's numbers on the root (each served build's entry read once, JSON only).
+  // MA's records of the served builds: read over the ranks, kept for the run.
+  const auto &ma = ServedMaRecords(comm, route, run.options, served);
   try
   {
-    std::map<std::string, std::optional<MaRecord>> ma;
-    if (root)
-    {
-      StoreReadOptions json = run.options;
-      json.json_only = true;
-      const StoreIndex index = ReadStoreIndex(route.store, json);
-      for (const ServedRecord &k : served.records)
-      {
-        const std::string &name = RecordServed(k.record) ? ServedBuildOf(k, served) : "";
-        if (name.empty() || ma.count(name) > 0)
-        {
-          continue;
-        }
-        const auto row =
-            std::find_if(index.rows.begin(), index.rows.end(),
-                         [&](const StoreIndexRow &r) { return r.name == name; });
-        if (index.refusal || row == index.rows.end())
-        {
-          throw std::logic_error("a served build is not in the store's index: " + name);
-        }
-        const StoredBuild build = ReadStoredBuild(route.store, index, *row, false, json);
-        if (build.refusal)
-        {
-          throw std::logic_error("a served build's entry is refused at its second read: " +
-                                 name);
-        }
-        ma.emplace(name, MaRecordOf(build.entry));
-      }
-    }
     for (std::size_t f = 0; root && f < parts.size(); f++)
     {
       ConsistentTotalOf(f, served.records, joule * parts[f].raw_total, out.parts[f].totals);

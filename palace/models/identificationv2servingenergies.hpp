@@ -5,6 +5,7 @@
 #define PALACE_MODELS_IDENTIFICATION_V2_SERVING_ENERGIES_HPP
 
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -45,6 +46,41 @@ namespace palace::identv2
 // (a larger placement is a chunk of its own); every rank makes as many walk calls as the
 // rank with the most chunks (empty blocks elsewhere).
 inline constexpr std::int64_t kServingTriangleBudget = 1000000;
+
+// THE CHUNK'S BYTES (a memory law, not physics; no value depends on a chunk's size): what
+// a rank's chunk holds in flight grows with its stored triangles AND with the field parts
+// of the batch, so the budget in triangles follows from a budget in BYTES: a rank's chunk
+// may take kChunkShare of a node's resident memory (the node with the least) over the
+// ranks of a node (the node with the most); a stored triangle costs `once` bytes whatever
+// the parts and `a_part` bytes a field part:
+// - kChunkBytesProjected (a scalar field's walls: the located wall, the visits, the
+//   seven-point values): 768 B and 176 B a part;
+// - kChunkBytesLines (a Maxwell field's walls): about 14 line pieces a stored triangle
+//   (counted: printed for every run as the stage line's counts; 13.86 on the second
+//   chip): a piece's 48 B on its cell's rank, its 56 B record sent and got, its 48 B on
+//   the owner, the visit: 2,048 B; a part: a piece's value once on its cell's rank and
+//   once on its owner while the gather runs (GatherLinePiecesInPlace): 2 x 8 B x 14 =
+//   224 B.
+// The budget: floor(rank_bytes / (once + a_part x parts)) triangles, never above `most`
+// (the settings' triangle budget), at least 1 (a placement larger than it is a chunk of
+// its own).
+inline constexpr double kChunkShare = 0.05;
+struct ChunkBytes
+{
+  double once, a_part;
+};
+inline constexpr ChunkBytes kChunkBytesProjected = {768.0, 176.0};
+inline constexpr ChunkBytes kChunkBytesLines = {2048.0, 224.0};
+std::int64_t ChunkTriangleBudget(std::int64_t most, std::size_t parts,
+                                 const ChunkBytes &bytes, double rank_bytes);
+
+// THE MEAN PLACEMENT'S STORED TRIANGLES (for the batch's byte law, MaxwellBatchFields):
+// the root forms the serving plan, reads the store's index and each placement's work
+// (PlacementWork: the stored triangles of its first built candidate); the mean over the
+// placements with any, broadcast; 0 when there is none or when the plan, the index or a
+// header cannot be read (never a stop here: the serving tells its own). Collective.
+double MeanPlacementTriangles(const ServingRoute &route, const StoreReadOptions &options,
+                              MPI_Comm comm);
 
 // The run-time words of the fallback (contract 4, 5; design note 8.4, 19.9, 21), beside
 // application.hpp's kSubSlotRefusalReason (SLOTS).
@@ -234,6 +270,45 @@ std::vector<ServedRecord> GatherServedRecords(const std::vector<ServedRecord> &r
 // A defect raised on some ranks (an exception's text), told on every rank before the next
 // collective: every rank throws std::runtime_error with the texts gathered on the root.
 void StopOnAnyRank(MPI_Comm comm, const std::string &local_error);
+
+// A STAGE'S PARTS BY RANK (the stage lines' addition): seconds a rank adds under a name
+// while a stage runs (ServingPartAdd; ServingPartTimer adds the time it lived), told once
+// in the stage's line as '<name> X s on the slowest rank, Y s on the mean rank; ...' in the
+// order the root first added them (ServingPartsWords: collective; a rank answers the
+// root's names, 0 for one it never added; the list is emptied). A part inside a
+// collective call counts the rank's wait for the others with its own work.
+void ServingPartAdd(std::string_view name, double seconds);
+std::string ServingPartsWords(MPI_Comm comm);
+class ServingPartTimer
+{
+  std::string_view name;
+  std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now();
+
+public:
+  explicit ServingPartTimer(std::string_view name_) : name(name_) {}
+  ServingPartTimer(const ServingPartTimer &) = delete;
+  ServingPartTimer &operator=(const ServingPartTimer &) = delete;
+  ~ServingPartTimer()
+  {
+    ServingPartAdd(
+        name,
+        std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count());
+  }
+};
+// A STAGE LINE BETWEEN THE STAGES THAT PRINT THEIR OWN (the batch form's places without
+// one): PrintServingStage's line of the root's seconds since `lap`, read after the
+// collective that tells the ranks' parts (so the slowest rank's end is inside them), with
+// the parts the ranks added since the last line ('<what> (its parts: ...)'); `lap` becomes
+// now. Collective; log only. A caller sets `lap` to now after a stage that prints its own
+// lines.
+void PrintServingStageWithParts(MPI_Comm comm, std::string_view what,
+                                std::chrono::steady_clock::time_point &lap);
+// THE POINT LOCATOR'S LOG-ONLY COUNTERS AS PARTS of the running stage (a caller passes
+// DistributedPointLocator::Stats()'s numbers after its Locate calls): the candidate scans,
+// the all-to-all calls, the answers (seconds); the exchange rounds, the queries sent and
+// received (counts).
+void ServingLocatorParts(double scan, double calls, double answers, double rounds,
+                         double sent, double received);
 
 // THE PLAN'S PIECES IN BYTES (the driver's blocks to the ranks, W3d): every field of each,
 // in order (no padding byte); Unpack throws std::runtime_error on bytes that are not one

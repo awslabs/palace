@@ -349,9 +349,10 @@ StatementStageInput StatementInputOf(const EdgeClassification &classification,
   return stage;
 }
 
-StatementStageResult ClassifyStatementInput(StatementStageInput stage)
+StatementStageResult ClassifyStatementInput(StatementStageInput stage,
+                                            const RootSpread *spread)
 {
-  std::vector<ChainReading> readings = Classify(stage.input);
+  std::vector<ChainReading> readings = Classify(stage.input, nullptr, spread);
   for (std::size_t j = 0; j < stage.read.size(); j++)
   {
     stage.result.chains[stage.read[j]].reading = std::move(readings[j]);

@@ -102,32 +102,25 @@ SurfaceCells CutSurfaceCells(MPI_Comm comm, const mfem::ParMesh &mesh,
   return out;
 }
 
-CellClassTable CellClassTableOf(const HandOver &handover, const HandedStations &stations,
-                                const ServingPlan &plan, const ServedEnergies &served,
-                                std::size_t parts)
+namespace
 {
-  const std::size_t no = handover.owners.size(), nr = handover.runs.size(), P = parts;
-  if (plan.owner_by.size() != no)
-  {
-    TableDefect(fmt::format("the plan's {} owners are not the hand-over's {}",
-                            plan.owner_by.size(), no));
-  }
-  // The labels' ranges (counts formed in double, tested against the label's type).
-  if (static_cast<double>(no) > static_cast<double>(kClassOwnersMax) ||
-      static_cast<double>(nr) > static_cast<double>(kClassRunsMax) ||
-      static_cast<double>(served.records.size()) >
-          static_cast<double>(std::numeric_limits<std::int32_t>::max()))
-  {
-    TableDefect("more owners, runs or records than the classes' labels hold");
-  }
-  CellClassTable t;
-  t.parts = static_cast<std::int64_t>(P);
+
+// THE RECORD COLUMNS (the table's part that reads the records; one body for a whole table
+// and for a field set on a kept table): each owner's and run's record a part.
+void RecordColumns(const ServedEnergies &served, std::size_t no, std::size_t nr,
+                   std::size_t P, std::int32_t field, CellClassTable &t)
+{
   t.owner_record.assign(no * P, -1);
   t.run_record.assign(nr * P, -1);
   for (std::size_t k = 0; k < served.records.size(); k++)
   {
     const ServedRecord &s = served.records[k];
-    const FieldPart &fp = s.record.field;
+    if (field >= 0 && s.record.field.field != field)
+    {
+      continue;  // another field's record: not read
+    }
+    // One field read in place: its part is 0, as in a list of its records alone.
+    const FieldPart fp = (field >= 0) ? FieldPart{0, s.record.field.part} : s.record.field;
     // Its part: 0 (one field part) or a Maxwell field's whole (ruling WM-R7 Q2).
     if (fp.field < 0 || static_cast<std::size_t>(fp.field) >= P ||
         (fp.part != 0 && fp.part != kFieldPartWhole))
@@ -152,6 +145,71 @@ CellClassTable CellClassTableOf(const HandOver &handover, const HandedStations &
     }
     at = static_cast<std::int64_t>(k);
   }
+}
+
+// Each owner's cause a part: its record's, else the plan's (after the covers: a stored
+// model's record needs its cover).
+void OwnerRecordBy(const ServingPlan &plan, const ServedEnergies &served, std::size_t no,
+                   std::size_t P, CellClassTable &t)
+{
+  t.owner_record_by.clear();
+  for (std::size_t o = 0; o < no; o++)
+  {
+    for (std::size_t f = 0; f < P; f++)
+    {
+      const std::int64_t k = t.owner_record[o * P + f];
+      const ServedBy by = (k >= 0) ? served.records[static_cast<std::size_t>(k)].record.by
+                                   : plan.owner_by[o];
+      if (by == ServedBy::kStoredModel && (k < 0 || t.owner_cover[o] < 0))
+      {
+        TableDefect(fmt::format("owner {} served by its stored model at part {} without "
+                                "its record or its cover",
+                                o, f));
+      }
+      t.owner_record_by.push_back(static_cast<std::uint8_t>(by));
+    }
+  }
+}
+
+// Whether each run's record a part is served.
+void RunServed(const ServedEnergies &served, std::size_t nr, std::size_t P,
+               CellClassTable &t)
+{
+  t.run_served.assign(nr * P, 0);
+  for (std::size_t r = 0; r < nr; r++)
+  {
+    for (std::size_t f = 0; f < P; f++)
+    {
+      const std::int64_t k = t.run_record[r * P + f];
+      const OwnerRecord *o = (k >= 0) ? &served.records[std::size_t(k)].record : nullptr;
+      t.run_served[r * P + f] = (o && o->word.empty() && o->by != ServedBy::kRaw) ? 1 : 0;
+    }
+  }
+}
+
+// CellClassTableOf's body; `field` >= 0: that field's records alone, each read as part 0
+// (CellClassTableOfField).
+CellClassTable ClassTableOf(const HandOver &handover, const HandedStations &stations,
+                            const ServingPlan &plan, const ServedEnergies &served,
+                            std::size_t parts, std::int32_t field)
+{
+  const std::size_t no = handover.owners.size(), nr = handover.runs.size(), P = parts;
+  if (plan.owner_by.size() != no)
+  {
+    TableDefect(fmt::format("the plan's {} owners are not the hand-over's {}",
+                            plan.owner_by.size(), no));
+  }
+  // The labels' ranges (counts formed in double, tested against the label's type).
+  if (static_cast<double>(no) > static_cast<double>(kClassOwnersMax) ||
+      static_cast<double>(nr) > static_cast<double>(kClassRunsMax) ||
+      static_cast<double>(served.records.size()) >
+          static_cast<double>(std::numeric_limits<std::int32_t>::max()))
+  {
+    TableDefect("more owners, runs or records than the classes' labels hold");
+  }
+  CellClassTable t;
+  t.parts = static_cast<std::int64_t>(P);
+  RecordColumns(served, no, nr, P, field, t);
   t.owner_cover.assign(no, -1);
   for (std::size_t i = 0; i < served.covers.size(); i++)
   {
@@ -167,20 +225,8 @@ CellClassTable CellClassTableOf(const HandOver &handover, const HandedStations &
   for (std::size_t o = 0; o < no; o++)
   {
     t.owner_by.push_back(static_cast<std::uint8_t>(plan.owner_by[o]));
-    for (std::size_t f = 0; f < P; f++)
-    {
-      const std::int64_t k = t.owner_record[o * P + f];
-      const ServedBy by = (k >= 0) ? served.records[static_cast<std::size_t>(k)].record.by
-                                   : plan.owner_by[o];
-      if (by == ServedBy::kStoredModel && (k < 0 || t.owner_cover[o] < 0))
-      {
-        TableDefect(fmt::format("owner {} served by its stored model at part {} without "
-                                "its record or its cover",
-                                o, f));
-      }
-      t.owner_record_by.push_back(static_cast<std::uint8_t>(by));
-    }
   }
+  OwnerRecordBy(plan, served, no, P, t);
   // Per run its chain (that of the handed stations whose cells it holds) and its stretch's
   // last run (the largest s_hi of its (claim kind, stretch)).
   std::map<std::pair<std::uint8_t, std::int32_t>, std::vector<std::size_t>> runs_of;
@@ -233,18 +279,12 @@ CellClassTable CellClassTableOf(const HandOver &handover, const HandedStations &
       holders.at(static_cast<std::size_t>(r)).push_back(static_cast<std::int64_t>(o));
     }
   }
-  t.run_served.assign(nr * P, 0);
   for (std::size_t r = 0; r < nr; r++)
   {
     t.run_word.push_back(
         RunCauseOf(handover.runs[r], holders[r], plan.owner_by, plan.owner_word).word);
-    for (std::size_t f = 0; f < P; f++)
-    {
-      const std::int64_t k = t.run_record[r * P + f];
-      const OwnerRecord *o = (k >= 0) ? &served.records[std::size_t(k)].record : nullptr;
-      t.run_served[r * P + f] = (o && o->word.empty() && o->by != ServedBy::kRaw) ? 1 : 0;
-    }
   }
+  RunServed(served, nr, P, t);
   // Per run its raw sub-intervals (WR-R9; ServedRun's shares of its stretch times its span,
   // the last end the span itself; at most one served run a run).
   std::vector<const ServedRun *> raw_of(nr, nullptr);
@@ -295,6 +335,43 @@ CellClassTable CellClassTableOf(const HandOver &handover, const HandedStations &
   return t;
 }
 
+}  // namespace
+
+CellClassTable CellClassTableOf(const HandOver &handover, const HandedStations &stations,
+                                const ServingPlan &plan, const ServedEnergies &served,
+                                std::size_t parts)
+{
+  return ClassTableOf(handover, stations, plan, served, parts, -1);
+}
+
+CellClassTable CellClassTableOfField(const HandOver &handover,
+                                     const HandedStations &stations,
+                                     const ServingPlan &plan, const ServedEnergies &served,
+                                     std::int32_t field)
+{
+  if (field < 0)
+  {
+    throw std::invalid_argument("CellClassTableOfField: a negative field");
+  }
+  return ClassTableOf(handover, stations, plan, served, 1, field);
+}
+
+void CellClassTableSetField(const HandOver &handover, const ServingPlan &plan,
+                            const ServedEnergies &served, std::int32_t field,
+                            CellClassTable &t)
+{
+  const std::size_t no = handover.owners.size(), nr = handover.runs.size();
+  if (field < 0 || t.parts != 1 || plan.owner_by.size() != no || t.owner_by.size() != no ||
+      t.owner_cover.size() != no || t.run_chain.size() != nr || t.run_word.size() != nr)
+  {
+    throw std::invalid_argument("CellClassTableSetField: a negative field, or not a table "
+                                "of one part over this hand-over and plan");
+  }
+  RecordColumns(served, no, nr, 1, field, t);
+  OwnerRecordBy(plan, served, no, 1, t);
+  RunServed(served, nr, 1, t);
+}
+
 void BroadcastCellClassTable(MPI_Comm comm, CellClassTable &table)
 {
   Mpi::Broadcast(1, &table.parts, 0, comm);
@@ -340,7 +417,7 @@ CellClassifier::CellClassifier(const owners::BroadcastGeometry &geometry,
   : geometry(geometry), table(table), handover(handover),
     grid(geometry.g.segments, geometry.g.R), to_um(to_um)
 {
-  const std::size_t no = handover.owners.size(), nr = handover.runs.size();
+  const std::size_t no = handover.OwnerCount(), nr = handover.RunCount();
   const auto P = static_cast<std::size_t>(table.parts);
   if (owner_row.size() != no || table.owner_by.size() != no ||
       table.owner_record.size() != no * P || table.owner_record_by.size() != no * P ||
@@ -361,7 +438,7 @@ CellClassifier::CellClassifier(const owners::BroadcastGeometry &geometry,
   }
   for (std::size_t r = 0; r < nr; r++)
   {
-    if (handover.runs[r].claim_kind == 0 && table.run_chain[r] >= 0)
+    if (handover.RunClaimKind(r) == 0 && table.run_chain[r] >= 0)
     {
       home_runs[table.run_chain[r]].push_back(static_cast<std::int64_t>(r));
     }
@@ -635,26 +712,24 @@ std::array<std::int32_t, 4> WholeEntries(std::span<const owners::OwnedSample> sa
 }
 }  // namespace
 
-std::vector<owners::CellLedger> ServingCellLedgers(MPI_Comm comm, const SurfaceCells &cells,
-                                                   const CellClassifier &classify,
-                                                   std::size_t parts,
-                                                   const SurfaceDensity &density,
-                                                   const DensityPart &density_part)
+std::vector<owners::CellLedger>
+ServingCellLedgers(MPI_Comm comm, const SurfaceCells &cells, const CellClassifier &classify,
+                   std::size_t parts, const SurfaceDensity &density,
+                   const DensityPart &density_part, LedgerKeys *kept)
 {
   const auto started = std::chrono::steady_clock::now();  // its stage line (WR-R25 (A))
   const owners::OwnerCellsResult &res = cells.result;
   const auto n = static_cast<std::int32_t>(cells.entries.size());
-  struct Keyed
+  using Keyed = LedgerKeyedSample;
+  // The keys: the caller's kept ones (formed by an earlier call: nothing is keyed again),
+  // else formed here (and left in `kept` for the next call).
+  LedgerKeys own_keys;
+  LedgerKeys &keys = kept ? *kept : own_keys;
+  if (!keys.formed)
   {
-    std::size_t sample = 0;
-    std::int32_t entry = 0;
-    int be = -1;
-    Point3 x{};
-    SampleKey key;
-    std::int32_t type_whole = -1;  // its Type's whole slot where it stands for it (WR-R37)
-    bool own = true;               // booked in its own slot (a boxed entry's whole: not)
-  };
-  std::vector<Keyed> keyed;
+    keys = LedgerKeys{};
+  }
+  std::vector<Keyed> &keyed = keys.keyed;
   std::vector<BoxTest> tests(cells.entries.size());  // the boxed entries' boxes (WR-R38)
   for (std::size_t b = 0; b < cells.entries.size(); b++)
   {
@@ -666,8 +741,8 @@ std::vector<owners::CellLedger> ServingCellLedgers(MPI_Comm comm, const SurfaceC
       tests[b].cells.push_back(owners::CellPlanes(box, c));
     }
   }
-  std::vector<std::pair<std::size_t, std::int32_t>> box_shares;  // (keyed, its share slot)
-  double largest_area = 0.0;
+  auto &box_shares = keys.box_shares;       // (keyed, its share slot)
+  double largest_area = keys.largest_area;  // this rank's: 0 before the keys are formed
   std::string local_error;
   try  // each sample's key once, whatever the part
   {
@@ -676,7 +751,7 @@ std::vector<owners::CellLedger> ServingCellLedgers(MPI_Comm comm, const SurfaceC
     {
       throw std::logic_error("the cut's elements are not the boundary elements'");
     }
-    for (std::size_t k = 0; k + 1 < res.sample_off.size(); k++)
+    for (std::size_t k = 0; !keys.formed && k + 1 < res.sample_off.size(); k++)
     {
       const auto f0 = static_cast<std::size_t>(res.frame_off[k]);
       const auto i0 = static_cast<std::size_t>(res.sample_off[k]),
@@ -739,6 +814,11 @@ std::vector<owners::CellLedger> ServingCellLedgers(MPI_Comm comm, const SurfaceC
     local_error = err.what();
   }
   StopOnAnyRank(comm, local_error);
+  keys.largest_area = largest_area, keys.formed = true;  // every rank keyed without a stop
+  ServingPartAdd(
+      "the samples keyed",
+      std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count());
+  const auto terms_started = std::chrono::steady_clock::now();
   Mpi::GlobalMax(1, &largest_area, comm);
   const int e_area = owners::ScaleExponent(largest_area);  // one value on every rank
   std::vector<owners::CellLedger> out;
@@ -802,7 +882,13 @@ std::vector<owners::CellLedger> ServingCellLedgers(MPI_Comm comm, const SurfaceC
     StopOnAnyRank(comm, local_error);
     out.push_back(owners::ReduceLedger(comm, local));
   }
-  PrintServingStage(comm, "the cells' ledgers", started);
+  ServingPartAdd(
+      "the densities and the booking",
+      std::chrono::duration<double>(std::chrono::steady_clock::now() - terms_started)
+          .count());
+  PrintServingStage(
+      comm, fmt::format("the cells' ledgers (its parts: {})", ServingPartsWords(comm)),
+      started);
   return out;
 }
 

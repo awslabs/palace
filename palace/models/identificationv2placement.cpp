@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <limits>
 #include <optional>
@@ -18,6 +19,7 @@
 #include <vector>
 #include <mfem.hpp>
 #include "models/identificationv2field.hpp"
+#include "models/identificationv2servingenergies.hpp"
 #include "models/identificationv2walk.hpp"
 #include "models/surfaceresponselocator.hpp"
 #include "utils/communication.hpp"
@@ -320,8 +322,19 @@ LocatedWalls LocatePlacedWalls(mfem::ParMesh &mesh, const std::vector<Placement>
       xyz(static_cast<int>(d * n + v)) = walls.points[3 * v + d];
     }
   }
+  // Its parts by rank (log only): the locator; the second pass; the vertices' counts.
+  const auto since = [](std::chrono::steady_clock::time_point t)
+  { return std::chrono::duration<double>(std::chrono::steady_clock::now() - t).count(); };
+  auto part_started = std::chrono::steady_clock::now();
   DistributedPointLocator locator(mesh, 3);
   const auto found = locator.Locate(xyz, nullptr, false);
+  {
+    const auto &st = locator.Stats();  // log only
+    ServingLocatorParts(st.scan, st.calls, st.answers, static_cast<double>(st.rounds),
+                        static_cast<double>(st.sent), static_cast<double>(st.received));
+  }
+  ServingPartAdd("of the walls located: the locator", since(part_started));
+  ServingPartAdd("the walls' vertices located (count)", static_cast<double>(n));
   const int size = Mpi::Size(mesh.GetComm());
   std::vector<std::size_t> unresolved;
   for (std::size_t v = 0; v < n; v++)
@@ -337,7 +350,11 @@ LocatedWalls LocatePlacedWalls(mfem::ParMesh &mesh, const std::vector<Placement>
       unresolved.push_back(v);
     }
   }
+  part_started = std::chrono::steady_clock::now();
   SecondPass(mesh, walls, unresolved, delta_out);
+  ServingPartAdd("of the walls located: the second pass", since(part_started));
+  ServingPartAdd("the walls' vertices no cell held at the first pass (count)",
+                 static_cast<double>(unresolved.size()));
   for (std::size_t p = 0; p < block.size(); p++)
   {
     walls.drive.push_back(static_cast<std::size_t>(
