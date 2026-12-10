@@ -1539,4 +1539,46 @@ TEST_CASE(
   build.stored.responses = responses;
 }
 
+TEST_CASE("IdentificationV2 serving MODEL-MALFORMED IN A BLOCK: a held model the product "
+          "cannot use is served by the block to the owner's own runs at every part, like "
+          "DRIVE, SLOTS and NO-SHARED-GROUP and unlike CONDUCTORS (WR-R86; re-check m2)",
+          "[identificationv2][Serial]")
+{
+  // The fallback set's rule, ServeEnergies' one cause-specific line, value by value.
+  const std::array<bool, kServedByCount> own_runs = {false, false, false, true, true,
+                                                     false, false, true,  true};
+  for (std::size_t b = 0; b < kServedByCount; b++)
+  {
+    CAPTURE(b);
+    CHECK(OwnRunsAtEveryPart(static_cast<ServedBy>(b)) == own_runs[b]);
+  }
+  CHECK(OwnRunsAtEveryPart(ServedBy::kSectionMalformed));
+  // The load refuses both malformed forms (MEMBER-MISSING; the sheet's shape), so a held
+  // build is broken here, as the product would hold it, and the block served.
+  HeldEntries held;
+  std::vector<ServedPlacement> block = {Served(0, kOneGroup, held, kI, {0.0, 0.0}),
+                                        Served(1, kThreeGroups, held, kTurn, {5.0, -3.0})};
+  const auto index = ReadStoreIndex(EnergiesStore(), Options());
+  held.builds.at(kOneGroup).sheet.pop_back();
+  auto serial = DeviceBox(6);
+  mfem::ParMesh mesh(MPI_COMM_SELF, serial);
+  DeviceFields fields(mesh);
+  const std::vector<double> excitation = {1.0, 1.0};
+  const auto served = ServeStoredModels(mesh, block, held, EnergiesStore(), index,
+                                        Options(), fields.pointers, excitation, Settings());
+  REQUIRE(served.size() == 2);
+  CHECK(served[0].by == ServedBy::kSectionMalformed);
+  CHECK(served[0].word == kModelMalformedWord);
+  CHECK(served[0].fields.empty());                // nothing of the stored model read
+  CHECK(served[1].by == ServedBy::kStoredModel);  // its neighbour served as before
+  const auto records = RecordsOfPlacement(block[0], served[0], 100, excitation.size());
+  REQUIRE(records.size() == excitation.size());
+  for (const auto &r : records)
+  {
+    CHECK(r.record.by == ServedBy::kSectionMalformed);
+    CHECK(r.record.word == kModelMalformedWord);
+    CHECK(r.pieces == 0);
+  }
+}
+
 }  // namespace palace::identv2

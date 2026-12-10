@@ -64,6 +64,17 @@ enum class ServedBy : std::uint8_t
                            // (MODEL-MALFORMED, WR-R86): its own station runs
 };
 inline constexpr std::size_t kServedByCount = 9;
+static_assert(static_cast<std::size_t>(ServedBy::kSectionMalformed) + 1 == kServedByCount,
+              "kServedByCount is the number of ServedBy values: the last one plus one");
+
+// THE RUN-TIME FALLBACKS THAT SEND A 3D OWNER TO ITS OWN STATION RUNS AT EVERY FIELD PART
+// (contract 5; WR-R4, WR-R86): DRIVE, SLOTS, NO-SHARED-GROUP and MODEL-MALFORMED
+// (CONDUCTORS is one part's; NOT-BUILT is the plan's).
+constexpr bool OwnRunsAtEveryPart(ServedBy by)
+{
+  return by == ServedBy::kSectionDrive || by == ServedBy::kSectionSlots ||
+         by == ServedBy::kSectionUnanchored || by == ServedBy::kSectionMalformed;
+}
 
 // One field part: an electrostatic excitation's potential (part 0); a Maxwell field's real
 // (0) or imaginary (1) part of one mode or frequency, or the whole field (kFieldPartWhole:

@@ -707,8 +707,7 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
       const std::int64_t o = block[i].owner;
       const auto r = RecordsOfPlacement(block[i], s, route.owner_row.at(o), parts);
       records.insert(records.end(), r.begin(), r.end());
-      if (s.by == ServedBy::kSectionDrive || s.by == ServedBy::kSectionSlots ||
-          s.by == ServedBy::kSectionUnanchored || s.by == ServedBy::kSectionMalformed)
+      if (OwnRunsAtEveryPart(s.by))
       {
         fallback.insert(fallback.end(), {o, -1, static_cast<std::int64_t>(s.by)});
       }

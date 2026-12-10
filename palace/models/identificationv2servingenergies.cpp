@@ -141,6 +141,8 @@ void ServeChunk(mfem::ParMesh &mesh, const std::vector<ServedPlacement> &block,
         }
         // THE CONTACT CHECK (WR-R32, WR-R83): each readable piece's mean against its
         // group's pooled mean V_k over the drive; beyond the round-off bar CONDUCTORS.
+        // IMPLIED by the spread check above under the one bar (a piece's points are among
+        // the points the spread reads): it cannot refuse alone; kept for its counts.
         const auto at = std::span<const double>(values.at(f)).subspan(v0, nv);
         const std::vector<double> phi(at.begin(), at.end());
         pf.contact = ContactRunDeparture(pieces, std::span(&phi, 1),
@@ -279,9 +281,15 @@ void TakeStoredModel(ServedPlacement &sp, HeldEntries &held, const fs::path &sto
   {
     out.by = ServedBy::kSectionSlots, out.word = kSubSlotRefusalReason;
   }
-  else if (!ModelMalformed(build).empty())  // never a stop where a fallback will do
+  else if (const auto malformed = ModelMalformed(build); !malformed.empty())
   {
+    // Never a stop where a fallback will do; the reason is told (a builders' defect: the
+    // load refuses both forms, so this is a guard).
     out.by = ServedBy::kSectionMalformed, out.word = kModelMalformedWord;
+    Mpi::Warning(MPI_COMM_SELF,
+                 "identification v2: owner {}: its taken model {} is {} ({}): the owner "
+                 "goes to its own station runs",
+                 c.placement.owner, c.placement.build, kModelMalformedWord, malformed);
   }
 }
 
