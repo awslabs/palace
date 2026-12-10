@@ -12,6 +12,7 @@
 #include <string>
 #include <string_view>
 #include <tuple>
+#include <utility>
 #include <vector>
 #include <nlohmann/json.hpp>
 #include "models/identificationv2field.hpp"
@@ -121,13 +122,19 @@ using ContactsFunction = std::function<SheetContacts(const LibraryEntry &entry)>
 
 // One candidate handed (7.4, 7.9): the entry (its index in Library::entries), the reading
 // pair taken (M6) and the placement it composes (ComposePlacedFrame: M_p, O_p, z_m, z0 and
-// s_z; a station: s_z alone), the group map (3D: group g's device conductors are
-// group_conductors[group_off[g] .. group_off[g + 1]), the set under its unambiguous
-// contacts, 7.7), per declared box the entry built for it (-1: none; 7.10), and the
-// findings READING-NO-BOX (no box on either side: the first matched pair) and
-// READING-DIFFERS (the plan record holds another pair; the run's is kept). The served
-// stretch mapped into the entry's build frame (7.8) is not held here: the wiring maps it by
-// the placement handed (owed with P1's chains at a4).
+// s_z; a station: s_z alone, SectionStationSz of its side, WR-R22), the group map (3D:
+// group g's device conductors are group_conductors[group_off[g] .. group_off[g + 1]), the
+// set under its unambiguous contacts, 7.7), per declared box the entry built for it (-1:
+// none; 7.10), and the findings READING-NO-BOX (no box on either side: the first matched
+// pair) and READING-DIFFERS (the plan record holds another pair; the run's is kept). The
+// served stretch mapped into the entry's build frame (7.8) is not held here: the wiring
+// maps it by the placement handed (owed with P1's chains at a4). unread_contacts (ruling
+// WR-R50): the SHEET contact rows the group map did not read (off the device's metal or
+// nearer its edge than delta), their stored vertex ids ascending: the serving reads none
+// of them (a point read on the metal is a point the map read). unread_places (ruling
+// WR-R54; a section's): the stored section's contact places the station's own device
+// cross-section does not hold (SectionUnreadPlaces, bits by ContactPlaceBit): the serving
+// reads no contact run there; part of the answer (a run's cells share them).
 struct LookupCandidate
 {
   std::size_t entry = 0;
@@ -137,6 +144,8 @@ struct LookupCandidate
   std::vector<std::int32_t> group_conductors;
   std::vector<std::int64_t> box_entry;
   bool reading_no_box = false, reading_differs = false;
+  std::vector<std::int32_t> unread_contacts;
+  std::uint8_t unread_places = 0;
 };
 
 // THE ANSWER for one owner or station (6.1 M4; 7.4): the candidates within t meeting M1's
@@ -179,13 +188,26 @@ struct LookupOptions
 // once by `contacts` and kept (a std::runtime_error of `contacts` is the candidate's
 // archive refusal ZIP: the next candidate in rank, P6-R24). Throws LookupInputError naming
 // an owner's problem that fails its own checks (CheckProblem3D, CheckSectionProblem).
+// FindStation adds to `pairs_tested` (when given) the representatives it tested by
+// Within2D. SectionEntries: the entries the section buckets hold, ascending (what a rank
+// answering stations needs of the library: WR-R25 (A)). SectionCandidates: the entries
+// FindStation tests by Within2D for a station problem, in its bucket's order (WR-R25 (B):
+// the index's windows, a superset of those within t and of those refused as input).
 class LibraryLookup
 {
 public:
   LibraryLookup(const Library &library, LookupOptions options, ContactsFunction contacts);
   LookupAnswer Find3D(const LookupOwner3D &owner, const PlaneMetalFunction &metal);
-  LookupAnswer FindStation(const LookupStation &station) const;
+  LookupAnswer FindStation(const LookupStation &station,
+                           std::int64_t *pairs_tested = nullptr) const;
   const Library &library() const { return library_; }
+  const LookupOptions &options() const { return options_; }
+  std::vector<std::size_t> SectionEntries() const;
+  // The 3D entries M offers (in buckets3d_), ascending: those whose contacts Find3D can
+  // read (ruling WR-R41 (3): the wiring reads them over the ranks).
+  std::vector<std::size_t> Entries3D() const;
+  std::size_t SectionBuckets() const { return buckets2d_.size(); }
+  std::vector<std::size_t> SectionCandidates(const SectionProblem &station) const;
 
 private:
   struct Reading3DRow
@@ -199,6 +221,21 @@ private:
   ContactsFunction contacts_;
   std::map<std::string, std::vector<Reading3DRow>> buckets3d_;
   std::map<std::string, std::vector<std::size_t>> buckets2d_;
+  // THE INDEX INSIDE A SECTION BUCKET (WR-R25 (B); SectionEnds' two necessary conditions
+  // of Within2D at t): per bucket, per (sheet, side, label) every representative's end x
+  // with its place in the bucket, sorted; each representative's least |x| of an end at
+  // depth on sheet 0 but its served edge (+inf: none) with its place, sorted; the places
+  // whose problem fails its own checks (Within2D's input refusal for every station: always
+  // tested). FindStation tests the places a station's window finds, in bucket order.
+  struct SectionIndex
+  {
+    std::map<std::array<int, 3>, std::vector<std::pair<double, std::size_t>>> ends;
+    std::vector<std::pair<double, std::size_t>> inner;
+    std::vector<std::size_t> unchecked;
+  };
+  std::map<std::string, SectionIndex> index2d_;
+  std::vector<std::size_t> SectionPlaces(const SectionIndex &index,
+                                         const SectionProblem &station) const;
   std::map<std::string, std::vector<std::size_t>> box_entries_;  // by parent name
   std::vector<std::vector<Finder3D>> finders_;
   std::map<std::size_t, SheetContacts> contacts_read_;

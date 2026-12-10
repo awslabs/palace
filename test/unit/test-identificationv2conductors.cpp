@@ -496,3 +496,59 @@ TEST_CASE_METHOD(test::PerRankTempDir,
          << ", conductors " << parallel.size() - 4);
   }
 }
+
+TEST_CASE("IdentificationV2 conductors: a conductor at two prescribed potentials is named, "
+          "by every attribute its triangles and their merged copies hold (WR-R66 (4))",
+          "[identificationv2][Serial]")
+{
+  // Seven kept triangles of four conductors: 0 a terminal pad with one piece of a ground
+  // attribute (the first chip's 27 mixed conductors); 1 Terminal 2 on two attributes and an
+  // attribute no potential lists (an Ls sheet's, 15); 2 a ground triangle whose MERGED copy
+  // carries Terminal 1; 3 the pads of two terminals. Triangle 5 is not metal.
+  DeviceConductors dc;
+  dc.n_conductors = 4;
+  dc.conductor_of_triangle = {0, 0, 1, 1, 2, kConductorNone, 3, 1};
+  EdgeClassification ec;
+  ec.triangle_attribute = {11, 1, 12, 13, 1, 99, 14, 15};
+  ec.merged_attribute_offsets = {0, 0, 0, 0, 0, 1, 1, 2, 2};
+  ec.merged_attributes = {11, 12};
+  const auto held = ConductorAttributesOf(dc, ec);
+  REQUIRE(held.size() == 4);
+  CHECK(held[0] == std::vector<int>{1, 11});
+  CHECK(held[1] == std::vector<int>{12, 13, 15});
+  CHECK(held[2] == std::vector<int>{1, 11});
+  CHECK(held[3] == std::vector<int>{12, 14});
+  config::BoundaryData b;
+  b.pec.attributes = {1};
+  b.terminal[1].attributes = {11};
+  b.terminal[2].attributes = {12, 13};
+  b.terminal[3].attributes = {14};
+  const auto two = TwoPotentialConductorsOf(held, PrescribedPotentialWords(b));
+  REQUIRE(two.size() == 3);
+  CHECK(two[0].conductor == 0);
+  CHECK(two[0].potentials == std::vector<std::string>{"PEC / Ground", "Terminal 1"});
+  CHECK(two[1].conductor == 2);
+  CHECK(two[1].potentials == std::vector<std::string>{"PEC / Ground", "Terminal 1"});
+  CHECK(two[2].conductor == 3);
+  CHECK(two[2].potentials == std::vector<std::string>{"Terminal 2", "Terminal 3"});
+  // An attribute listed under two words is two potentials by itself; a prescribed
+  // potential's 1-V terminal attributes are a word of their own.
+  b.terminal[4].attributes = {13};
+  b.prescribed_potential[1].attributes = {99};
+  b.prescribed_potential[1].terminal_attributes = {15};
+  const auto words = PrescribedPotentialWords(b);
+  CHECK(words.at(13) == std::vector<std::string>{"Terminal 2", "Terminal 4"});
+  CHECK(words.at(15) == std::vector<std::string>{"PrescribedPotential 1 terminal"});
+  const auto more = TwoPotentialConductorsOf(held, words);
+  REQUIRE(more.size() == 4);
+  CHECK(more[1].potentials == std::vector<std::string>{"PrescribedPotential 1 terminal",
+                                                       "Terminal 2", "Terminal 4"});
+  // The corrected input's form (every conductor one potential): nothing named.
+  const std::vector<std::vector<int>> corrected = {{1, 137}, {12, 13}, {1}, {14, 136}};
+  config::BoundaryData c;
+  c.pec.attributes = {1, 137};
+  c.terminal[2].attributes = {12, 13};
+  c.terminal[3].attributes = {14, 136};
+  CHECK(TwoPotentialConductorsOf(corrected, PrescribedPotentialWords(c)).empty());
+  CHECK(TwoPotentialConductorsOf({}, PrescribedPotentialWords(c)).empty());
+}

@@ -540,7 +540,7 @@ AddParticipationTypeTotals(const std::vector<SurfaceParticipationRow> &rows)
       SurfaceParticipationRow sum = row;
       sum.interface = 0;
       sum.type_total = true;
-      sum.p_raw = sum.p_corrected = 0.0;
+      sum.p_raw = sum.p_corrected = sum.p_corrected_raw_total = 0.0;
       sum.q_raw = sum.q_corrected = 0.0;  // the sums of 1 / Q until the end
       sum.reason.clear();
       list.push_back(std::move(sum));
@@ -548,6 +548,10 @@ AddParticipationTypeTotals(const std::vector<SurfaceParticipationRow> &rows)
     }
     total->p_raw += row.p_raw;
     total->p_corrected += row.p_corrected;
+    total->p_corrected_raw_total += row.p_corrected_raw_total;
+    total->ma_library_unconverged =
+        total->ma_library_unconverged || row.ma_library_unconverged;
+    total->econs_partial = total->econs_partial || row.econs_partial;
     total->q_raw += 1.0 / row.q_raw;
     total->q_corrected += 1.0 / row.q_corrected;
     total->reason = total->reason.empty() ? row.reason : total->reason;
@@ -774,6 +778,14 @@ std::string ParticipationFlags(const SurfaceParticipationRow &row)
   {
     parts.push_back(kParticipationLibraryMismatchFlag);
   }
+  if (row.ma_library_unconverged)
+  {
+    parts.push_back(kParticipationMaLibraryUnconvergedFlag);
+  }
+  if (row.econs_partial)
+  {
+    parts.push_back(kParticipationEconsPartialFlag);
+  }
   return JoinParticipationWords(parts);
 }
 
@@ -784,6 +796,10 @@ std::string ParticipationInformation(const SurfaceParticipationRow &row)
     return std::string();
   }
   std::vector<std::string> parts;
+  if (row.version4_route)
+  {
+    parts.push_back(kParticipationV2ResolutionNotEvaluated);
+  }
   if (row.sheet_served)
   {
     parts.push_back(kParticipationSheetServedFlag);
@@ -817,7 +833,9 @@ std::string ParticipationSummary(const SurfaceParticipationRow &row,
   }
   const bool under_resolved =
       row.resolution.rfind(ResolutionStatusName(ResolutionStatus::UNDER_RESOLVED), 0) == 0;
-  if (row.sheet_not_served ||
+  // A row of the version-4 route reads DO-NOT-USE by its own rule until its census
+  // (review C minor 1): not by the absence of its resolution's input.
+  if (row.version4_route || row.sheet_not_served ||
       row.coverage == CoverageStatusName(CoverageStatus::TARGET_NOT_SERVED) ||
       under_resolved ||
       row.resolution == ResolutionStatusName(ResolutionStatus::NOT_EVALUATED) ||
@@ -992,7 +1010,8 @@ std::string ParticipationLogBlock(const std::vector<SurfaceParticipationRow> &le
 
 SurfaceParticipationTable::SurfaceParticipationTable(std::string path, std::string problem_,
                                                      int order_,
-                                                     ParticipationVerdictBars bars_)
+                                                     ParticipationVerdictBars bars_,
+                                                     bool raw_total_column)
   : problem(std::move(problem_)), order(order_), bars(std::move(bars_)),
     file(std::move(path))
 {
@@ -1008,6 +1027,10 @@ SurfaceParticipationTable::SurfaceParticipationTable(std::string path, std::stri
   table.insert(Column::Text("scope", "scope"));
   table.insert("p_raw", "p raw");
   table.insert("p_corrected", "p corrected (fixed-trace)");
+  if (raw_total_column)
+  {
+    table.insert("p_corrected_raw_total", "p corrected over the raw total");
+  }
   table.insert(Column::Text("summary", "summary"));
   table.insert("ratio", "corrected / raw");
   table.insert("q_raw", "Q raw");
@@ -1034,6 +1057,15 @@ SurfaceParticipationTable::SurfaceParticipationTable(std::string path, std::stri
   table.insert(Column::Text("flags", "flags"));
   table.insert(Column::Text("information", "information"));
   table.insert(Column::Text("reason", "reason"));
+}
+
+void SurfaceParticipationTable::UseRawTotalColumn()
+{
+  MFEM_VERIFY(!started && current.empty(),
+              "The surface-participation table takes its column over the raw total before "
+              "its first row!");
+  const std::string path(file.get_csv_filepath());
+  *this = SurfaceParticipationTable(path, problem, order, bars, true);
 }
 
 void SurfaceParticipationTable::FinishLevel(int iteration, long long int unknowns,
@@ -1124,6 +1156,10 @@ void SurfaceParticipationTable::AppendRows(const std::vector<SurfaceParticipatio
                                                  : "interface");
     table["p_raw"] << row.p_raw;
     table["p_corrected"] << row.p_corrected;
+    if (table.has("p_corrected_raw_total"))
+    {
+      table["p_corrected_raw_total"] << row.p_corrected_raw_total;
+    }
     table["summary"] << row.summary;
     table["ratio"] << row.p_corrected / row.p_raw;
     table["q_raw"] << row.q_raw;

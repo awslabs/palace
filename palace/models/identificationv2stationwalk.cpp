@@ -7,9 +7,11 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <limits>
 #include <map>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -17,6 +19,8 @@
 #include <utility>
 #include <vector>
 #include <mfem.hpp>
+#include "models/identificationv2contactruns.hpp"
+#include "models/identificationv2library.hpp"
 #include "models/identificationv2stations.hpp"
 #include "models/identificationv2walkmeshtables.hpp"
 #include "models/surfaceresponselocator.hpp"
@@ -427,9 +431,56 @@ void WalkSegments(SegmentWalker &walker, std::vector<std::vector<double>> to, MP
 namespace
 {
 
+// THE POTENTIAL AT A SECTION WALL'S CONTACT KNOTS (rulings WR-R27, WR-R32: the knots the
+// contact check reads): knot i, the first knot of segment l of sub-segment u, at t =
+// sub.t[l], from the piece of `wall[u]` that holds t (its interpolant); NaN at a free knot
+// (group < 0) and where no piece holds it (the wall uncovered there).
+std::vector<double> WallKnotPotentials(std::span<const WallSubSegment> subs,
+                                       std::span<const int> group,
+                                       const std::vector<std::vector<PieceValues>> &wall)
+{
+  const std::size_t n = group.size();
+  std::vector<double> knot(n, std::numeric_limits<double>::quiet_NaN());
+  for (std::size_t u = 0; u < subs.size() && u < wall.size(); u++)
+  {
+    for (std::size_t l = 0; l < subs[u].segments && l < subs[u].t.size(); l++)
+    {
+      const std::size_t i = (subs[u].first + l) % n;
+      const double t = subs[u].t[l];
+      for (std::size_t q = 0; group[i] >= 0 && q < wall[u].size(); q++)
+      {
+        const auto &p = wall[u][q];
+        if (t >= p.t0 && t <= p.t1)
+        {
+          knot[i] = InterpolatePiece(p.values, p.t0, p.t1, t);
+          break;
+        }
+      }
+    }
+  }
+  return knot;
+}
+
+// Every reading knot of a readable contact run holds a finite potential.
+bool ReadingKnotsFinite(std::span<const ContactRun> runs, std::span<const double> phi)
+{
+  for (const auto &r : runs)
+  {
+    for (std::size_t c = 0; r.readable && c < r.reading.size(); c++)
+    {
+      if (!std::isfinite(phi[static_cast<std::size_t>(r.reading[c])]))
+      {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
 // An item of the owner's: kind 0 a station's sub-segment (a = the station, b = the
 // sub-segment, length its length in um), kind 1 a group's probe (a = the group, b = its
-// reading point); `app` its stretch's application.
+// reading point), kind 2 a station's extra segment (SectionIntegrand::feet: a = the
+// station, b = its place in the list); `app` its stretch's application.
 struct OwnerItem
 {
   std::size_t app = 0;
@@ -471,17 +522,34 @@ std::string StretchFallback(const SectionStretch &s, const HeldEntries &held)
 
 }  // namespace
 
+double SectionContactDeparture(std::span<const ContactRun> runs,
+                               std::span<const WallSubSegment> subs,
+                               std::span<const int> group,
+                               const std::vector<std::vector<PieceValues>> &wall,
+                               double drive, std::size_t groups)
+{
+  const auto phi = WallKnotPotentials(subs, group, wall);
+  if (!ReadingKnotsFinite(runs, phi))
+  {
+    return std::numeric_limits<double>::infinity();
+  }
+  const auto V = ReadableGroupPotentials(runs, phi, static_cast<int>(groups));
+  return ContactRunDeparture(runs, std::span(&phi, 1), std::span(&V, 1), drive);
+}
+
 std::vector<StretchApplication> ApplySectionsAtStations(
     mfem::ParMesh &mesh, const std::vector<SectionStretch> &stretches,
     std::span<const int> rank_of, const std::vector<StretchStations> &stations,
     const HeldEntries &held, std::span<const mfem::ParGridFunction *const> fields,
-    std::span<const double> excitation, const StationWalkSettings &settings)
+    std::span<const double> excitation, const StationWalkSettings &settings,
+    const SectionIntegrand &integrand)
 {
   MPI_Comm comm = mesh.GetComm();
   const int size = Mpi::Size(comm), rank = Mpi::Rank(comm);
   const std::size_t F = fields.size();
-  MFEM_VERIFY(F >= 1 && excitation.size() == F && rank_of.size() == stretches.size() &&
-                  stations.size() == stretches.size(),
+  MFEM_VERIFY(F >= 1 && fields[0] &&
+                  (excitation.size() == F || (integrand.station && excitation.empty())) &&
+                  rank_of.size() == stretches.size() && stations.size() == stretches.size(),
               "The sections at their stations need a field, its excitation and a rank and "
               "stations a stretch!");
   const int order = fields[0]->ParFESpace()->GetMaxElementOrder(), m = order + 1;
@@ -521,7 +589,7 @@ std::vector<StretchApplication> ApplySectionsAtStations(
     {
       const auto &b = held.builds.at(s.build);
       const int s_z =
-          (s.substrate_side == b.entry.at("substrate_side").get<int>()) ? 1 : -1;
+          SectionStationSz(s.substrate_side);  // WR-R22: the member's side alone
       const auto &xy = b.stored.X;
       const std::size_t n = xy.size() / 2;
       subs.back() = WallSubSegments(xy, b.stored.group);
@@ -544,8 +612,24 @@ std::vector<StretchApplication> ApplySectionsAtStations(
               PlacedKnot(frame, &xy[2 * sub.first], ls),
               PlacedKnot(frame, &xy[2 * last], ls), inward);
         }
+        const auto extra =
+            integrand.feet  // the station's own places (WR-R75)
+                ? integrand.feet(apps.size(), j, b,
+                                 UnreadPlacesAt(s, stations[i].stations[j].xi))
+                : std::vector<std::array<double, 6>>{};
+        for (std::size_t e = 0; e < extra.size(); e++)
+        {
+          const auto &x = extra[e];
+          Point3 inward;
+          for (int c = 0; c < 3; c++)
+          {
+            inward[c] = x[4] * frame.normal[c] + x[5] * frame.up[c];
+          }
+          add({apps.size(), 2, j, e, std::hypot(x[2] - x[0], x[3] - x[1])},
+              PlacedKnot(frame, &x[0], ls), PlacedKnot(frame, &x[2], ls), inward);
+        }
       }
-      for (std::size_t k = 0; k < s.group_points.size(); k++)
+      for (std::size_t k = 0; k < s.group_points.size() && !integrand.station; k++)
       {
         for (std::size_t q = 0; q < s.group_points[k].size() / 3; q++)
         {
@@ -575,7 +659,7 @@ std::vector<StretchApplication> ApplySectionsAtStations(
         xyz(static_cast<int>(d * n + i)) = seeds[3 * i + d];
       }
     }
-    DistributedPointLocator locator(mesh, 3);
+    DistributedPointLocator locator(mesh, 3, 0, &PointsAcceptedByImageOnRank());  // WR-R81
     const auto found = locator.Locate(xyz, nullptr, false);
     for (std::size_t i = 0; i < n; i++)
     {
@@ -611,9 +695,16 @@ std::vector<StretchApplication> ApplySectionsAtStations(
       }
       for (std::size_t fi = 0; fi < F; fi++)
       {
-        for (const auto &p : ip)
+        const auto before = r.size();
+        r.resize(before + ip.size());
+        if (integrand.piece)
         {
-          r.push_back(fields[fi]->GetValue(cell, p));
+          integrand.piece(fields[fi], cell, ip, item.p0, item.p1,
+                          std::span<double>(r).subspan(before));
+        }
+        for (std::size_t q = 0; q < ip.size() && !integrand.piece; q++)
+        {
+          r[before + q] = fields[fi]->GetValue(cell, ip[q]);
         }
       }
     }
@@ -647,15 +738,41 @@ std::vector<StretchApplication> ApplySectionsAtStations(
   };
   // THE OWNER'S ASSEMBLY (design note 4.1, 7.4 (4), 19.6): per stretch its items' ids.
   std::vector<std::vector<std::vector<std::size_t>>> walls(apps.size()),
-      probes(apps.size());
+      probes(apps.size()), extras(apps.size());
   for (std::size_t id = 0; id < owned.size(); id++)
   {
     const auto &o = owned[id];
-    auto &list = (o.kind == 0) ? walls[o.app] : probes[o.app];
+    auto &list = (o.kind == 0)   ? walls[o.app]
+                 : (o.kind == 1) ? probes[o.app]
+                                 : extras[o.app];
     list.resize(std::max(list.size(), o.a + 1));
     list[o.a].push_back(id);
   }
   const double clip_bar = settings.delta_out / ls;
+  // THE SECTIONS' CONTACT RUNS (WR-R27; the Maxwell route's unit), once a build: its SMP's
+  // intervals by the entry's rep_conductors; a build whose runs cannot be formed: none.
+  std::map<std::string, std::optional<std::vector<ContactRun>>> contact_runs;
+  const auto runs_of =
+      [&](const StoredBuild &b) -> const std::optional<std::vector<ContactRun>> &
+  {
+    auto [it, fresh] = contact_runs.try_emplace(b.row.name);
+    try
+    {
+      SectionProblem p;
+      if (fresh && !ReadSmpSectionProblem(b.entry.at("smp"), p))
+      {
+        const auto smp_groups =
+            b.entry.at("rep_conductors").get<std::vector<std::vector<int>>>();
+        it->second =
+            SectionContactRuns(b.stored.X, b.stored.group, p, smp_groups, settings.t_um);
+      }
+    }
+    catch (const std::exception &)
+    {
+      it->second.reset();  // CONTACT-RUN: a defect of the stored model (CONDUCTORS)
+    }
+    return it->second;
+  };
   for (std::size_t ai = 0; ai < apps.size(); ai++)
   {
     auto &app = apps[ai];
@@ -670,6 +787,51 @@ std::vector<StretchApplication> ApplySectionsAtStations(
     const auto &st = stations[app.stretch].stations;
     app.groups.resize(F);
     app.sums.resize(F);
+    // The electrostatic route's check reads the contact runs of the section's SMP; an entry
+    // without one has none to read (in a run it is GROUPS before the walk): not checked.
+    const auto *runs =
+        (integrand.station || !b.entry.contains("smp")) ? nullptr : &runs_of(b);
+    app.contact.assign(F, std::numeric_limits<double>::quiet_NaN());
+    app.spread.assign(F, std::numeric_limits<double>::quiet_NaN());
+    app.sliver = runs != nullptr && runs->has_value() &&
+                 std::any_of((*runs)->begin(), (*runs)->end(),
+                             [](const ContactRun &r) { return !r.readable; });
+    // THE PLACES NOT READ (rulings WR-R54, WR-R75): by piece of the stretch, a run at a
+    // place the lookup did not read keeps no reading knot; a group with a readable run that
+    // keeps none is blind; the counts are summed over the pieces (a piece: what a split run
+    // was).
+    std::map<std::uint8_t, std::vector<ContactRun>> read_runs;  // by a station's places
+    const std::vector<std::uint8_t> pieces =
+        s.unread_places.empty() ? std::vector<std::uint8_t>{0} : s.unread_places;
+    for (const std::uint8_t places : pieces)
+    {
+      if (runs == nullptr || !runs->has_value())
+      {
+        break;
+      }
+      std::vector<int> unread;
+      std::set<int> had, kept;
+      for (const auto &r : **runs)
+      {
+        const bool off =
+            r.sheet >= 0 && ((places >> ContactPlaceBit(r.sheet, r.side)) & 1) != 0;
+        unread.insert(unread.end(), off ? r.reading.begin() : r.reading.end(),
+                      r.reading.end());
+        app.unread_runs += (off && r.readable) ? 1.0 : 0.0;
+        if (r.readable)
+        {
+          had.insert(r.group);
+          if (!off)
+          {
+            kept.insert(r.group);  // a readable run left in the check
+          }
+        }
+      }
+      std::sort(unread.begin(), unread.end());
+      read_runs.try_emplace(places, RunsReadAt(**runs, unread));
+      app.unread_places += static_cast<double>(std::popcount(places));
+      app.blind_groups += static_cast<double>(had.size() - kept.size());
+    }
     for (std::size_t fi = 0; fi < F; fi++)
     {
       // THE GROUP POTENTIALS BY POSITION (P7-R33): the value at each reading point from
@@ -677,7 +839,7 @@ std::vector<StretchApplication> ApplySectionsAtStations(
       auto &g = app.groups[fi];
       g.potential.assign(G, 0.0);
       g.spread.assign(G, 0.0);
-      for (std::size_t k = 0; k < G; k++)
+      for (std::size_t k = 0; k < G && !integrand.station; k++)
       {
         double sum = 0.0, lo = std::numeric_limits<double>::infinity(), hi = -lo;
         for (const std::size_t id : probes[ai][k])
@@ -693,12 +855,17 @@ std::vector<StretchApplication> ApplySectionsAtStations(
         g.potential[k] = sum / static_cast<double>(probes[ai][k].size());
         g.spread[k] = std::isfinite(g.potential[k]) ? hi - lo : g.potential[k];
       }
-      const double bar =
-          kGroupSpreadBar * std::max(std::abs(excitation[fi]), kGroupSpreadFloor);
-      for (std::size_t k = 0; k < G; k++)
+      // The group spread over the drive (ruling WR-R83; the electrostatic route's alone).
+      const double drive = integrand.station ? 0.0 : std::abs(excitation[fi]);
+      for (std::size_t k = 0; k < G && !integrand.station; k++)
       {
         g.conductors = g.conductors || !std::isfinite(g.potential[k]) ||
-                       !std::isfinite(g.spread[k]) || g.spread[k] > bar;
+                       !std::isfinite(g.spread[k]) || g.spread[k] > kRoundOffBar * drive;
+        if (std::isfinite(g.spread[k]))  // the printed margin: the largest over the drive
+        {
+          const double r = (g.spread[k] > 0.0) ? g.spread[k] / drive : 0.0;
+          app.spread[fi] = std::isnan(app.spread[fi]) ? r : std::max(app.spread[fi], r);
+        }
       }
       // Each station's load, K-vector and energies (the owned slot 0: page S, a section's).
       for (std::size_t j = 0; j < st.size(); j++)
@@ -707,30 +874,72 @@ std::vector<StretchApplication> ApplySectionsAtStations(
         rec.fields.resize(F);
         auto &sf = rec.fields[fi];
         sf.load.assign(n, 0.0);
+        std::vector<std::vector<PieceValues>> wall(subs[ai].size());
+        std::vector<double> lengths(subs[ai].size());
+        for (std::size_t u = 0; u < subs[ai].size(); u++)
+        {
+          wall[u] = values(walls[ai][j][u], fi);
+          lengths[u] = owned[walls[ai][j][u]].length;
+        }
+        GroupPotentials own;  // the station's own group potentials (WM-R6): the integrand's
+        if (integrand.foot)
+        {
+          std::vector<std::vector<PieceValues>> extra;
+          for (std::size_t e = 0; j < extras[ai].size() && e < extras[ai][j].size(); e++)
+          {
+            extra.push_back(values(extras[ai][j][e], fi));
+          }
+          integrand.foot(ai, j, fi, std::move(extra));
+        }
+        if (integrand.station)
+        {
+          integrand.station(ai, j, fi, b, subs[ai], lengths, wall, own);
+          g.conductors = g.conductors || own.conductors;
+        }
+        const GroupPotentials &use = integrand.station ? own : g;
         double uncovered = 0.0;
         for (std::size_t u = 0; u < subs[ai].size(); u++)
         {
-          const std::size_t id = walls[ai][j][u];
-          const auto pv = values(id, fi);
-          AddSubSegmentLoad(subs[ai][u], n, owned[id].length, pv, order, sf.load);
-          uncovered += UncoveredFraction(pv) * owned[id].length;
+          AddSubSegmentLoad(subs[ai][u], n, lengths[u], wall[u], order, sf.load);
+          uncovered += UncoveredFraction(wall[u]) * lengths[u];
         }
         rec.uncovered = uncovered;
         rec.clipped = uncovered > clip_bar;
-        if (!g.conductors)
+        if (runs != nullptr && G > 0 && !rec.clipped && !g.conductors)
         {
-          sf.amplitudes = ProjectWallLoad(b.stored, b.prepared, sf.load, g.potential);
+          // THE CONTACT CHECK (WR-R27 (2)); runs not formed (CONTACT-RUN): refused; the
+          // runs read at the station's own places (WR-R75).
+          const double d =
+              runs->has_value()
+                  ? SectionContactDeparture(read_runs.at(UnreadPlacesAt(s, st[j].xi)),
+                                            subs[ai], b.stored.group, wall, drive, G)
+                  : std::numeric_limits<double>::infinity();
+          app.contact[fi] = std::isnan(app.contact[fi]) ? d : std::max(app.contact[fi], d);
+          g.conductors = g.conductors || d > kRoundOffBar;  // WR-R83
+        }
+        if (!use.conductors)
+        {
+          sf.amplitudes = ProjectWallLoad(b.stored, b.prepared, sf.load, use.potential);
           sf.energies = OwnedSlotEnergies(b.stored, sf.amplitudes, std::vector<int>{0});
+          std::vector<double>().swap(sf.load);  // Q3 (WR-R58): no reader after this
         }
       }
       // THE STATION SUMS (design note 19.6): the sub-intervals in order, a sub-interval's
-      // stations in Gauss order, each set apart; the clipped stations left out.
+      // stations in Gauss order, each set apart; the clipped stations left out, and with
+      // them every station of their sub-interval in both sets (ruling WR-R9: such a
+      // sub-interval is raw as a whole, STATION-CLIPPED).
+      std::vector<char> left_out;
+      for (std::size_t j = 0; j < st.size(); j++)
+      {
+        left_out.resize(std::max(left_out.size(), st[j].interval + 1), 0);
+        left_out[st[j].interval] |= app.stations[j].clipped ? 1 : 0;
+      }
       for (int set = 0; set < 2 && !g.conductors; set++)
       {
         auto &sum = app.sums[fi][set];
         for (std::size_t j = 0; j < st.size(); j++)
         {
-          if (st[j].set != set || app.stations[j].clipped)
+          if (st[j].set != set || left_out[st[j].interval] != 0)
           {
             continue;
           }

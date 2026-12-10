@@ -11,16 +11,21 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
+#include "fixtures.hpp"
 #include "models/identificationv2.hpp"
+#include "models/identificationv2field.hpp"
+#include "models/identificationv2library.hpp"
 #include "models/identificationv2preflight.hpp"
 #include "models/identificationv2split.hpp"
 #include "models/identificationv2splitstage.hpp"
@@ -462,4 +467,348 @@ TEST_CASE("IdentificationV2 wiring THE VERSION-4 INDEX READ BY EVERY RANK: a ref
     const bool other = what.find("another rank's read was refused") != std::string::npos;
     CHECK(other == !last);
   }
+}
+
+TEST_CASE(
+    "IdentificationV2 wiring the store read's files over the ranks equal the root's own "
+    "read (ruling WR-R41 (3))",
+    "[identificationv2][Serial][Parallel]")
+{
+  // SpreadEntryFiles at every rank count against ReadEntryFiles name by name on the root
+  // (entry.json's bytes, entry.npz's existence), with a name no store holds; every block
+  // kept; then ReadLibrary given them against ReadLibrary of the store alone: the same
+  // entries (each build's entry.json as read, its refusal, its record's cause, its problem
+  // kind), the refusals by name and the K-RAISED count, on two version-1 stores of record
+  // and four version-2 ones (two of them refused by their index: a key listed twice, a
+  // duplicated fabrication: no entry on either side).
+  MPI_Comm comm = Mpi::World();
+  const fs::path data = fs::path(PALACE_TEST_DATA_DIR) / "identificationv2";
+  StoreReadOptions options;
+  options.json_only = true;
+  for (const fs::path &store :
+       {data / "p6" / "store", data / "p6" / "store-built", data / "p6v2" / "store-v2",
+        data / "p6v2" / "mc-none", data / "p6v2" / "mc-twice", data / "p6v2" / "mc-dupfab"})
+  {
+    CAPTURE(store.string());
+    std::vector<std::string> names;
+    if (Mpi::Root(comm))
+    {
+      for (const auto &row : ReadStoreIndex(store, options).rows)
+      {
+        names.push_back(row.name);
+      }
+      names.push_back("3d/no-such-build");
+    }
+    int blocks = 0;
+    const auto files = SpreadEntryFiles(comm, store, names, blocks);
+    if (!Mpi::Root(comm))
+    {
+      CHECK(files.empty());
+      continue;
+    }
+    CHECK(blocks == Mpi::Size(comm));
+    REQUIRE(files.size() == std::set<std::string>(names.begin(), names.end()).size());
+    for (const auto &name : names)
+    {
+      const EntryFiles own = ReadEntryFiles(store, name);
+      const EntryFiles &spread = files.at(name);
+      CHECK(spread.json == own.json);
+      CHECK(spread.npz == own.npz);
+      CHECK(spread.npz_unknown == own.npz_unknown);
+    }
+    CHECK(!files.at("3d/no-such-build").json);
+    const Library a = ReadLibrary(store, options), b = ReadLibrary(store, options, files);
+    CHECK(a.index.refusal.has_value() == b.index.refusal.has_value());
+    CHECK((a.index.refusal.has_value() || !a.entries.empty()));  // refused: no entry
+    REQUIRE(a.entries.size() == b.entries.size());
+    for (std::size_t i = 0; i < a.entries.size(); i++)
+    {
+      const auto &x = a.entries[i], &y = b.entries[i];
+      CAPTURE(x.build.row.name);
+      CHECK(x.build.row.name == y.build.row.name);
+      CHECK(x.build.entry.dump() == y.build.entry.dump());
+      CHECK(x.refusal.has_value() == y.refusal.has_value());
+      if (x.refusal && y.refusal)
+      {
+        CHECK(x.refusal->check == y.refusal->check);
+        CHECK(x.refusal->what == y.refusal->what);
+      }
+      CHECK(x.record_cause == y.record_cause);
+      CHECK(x.problem.has_value() == y.problem.has_value());
+      CHECK(x.section.has_value() == y.section.has_value());
+    }
+    CHECK(a.refused == b.refused);
+    CHECK(a.raised == b.raised);
+  }
+}
+
+TEST_CASE(
+    "IdentificationV2 wiring the candidates' contacts over the ranks equal the root's own "
+    "read (ruling WR-R41 (3))",
+    "[identificationv2][Serial][Parallel]")
+{
+  // SpreadSheetContacts at every rank count against ReadCandidateContacts on the root, on
+  // the four stores of the tree with 3D archives: every unrefused build with entry.json's
+  // bytes as ReadEntryFiles reads them (the 3D ones: their rows bit for bit; the sections:
+  // read and refused, FIELD-TYPE, with the root's words); a 3D build's bytes under a name
+  // no store holds: read and refused as the root's own read; a build given bytes that
+  // are not JSON: left to the root (not in the map); a store with no 3D build's bytes: the
+  // spread's size alone. Every block kept. Then the lookup's offered 3D entries
+  // (Entries3D): ascending, each one's problem read, ranked; and the wiring's offer of them
+  // (OfferedContactBuilds): their bytes, never a refused build.
+  MPI_Comm comm = Mpi::World();
+  const fs::path data = fs::path(PALACE_TEST_DATA_DIR) / "identificationv2";
+  StoreReadOptions options;
+  options.json_only = true;
+  std::size_t rows_compared = 0, offered_total = 0, planted_total = 0;
+  for (const fs::path &store : {data / "p6" / "store-built", data / "p6v2" / "store-v2",
+                                data / "p7" / "store-product", data / "p7" / "store"})
+  {
+    CAPTURE(store.string());
+    std::optional<Library> library;
+    std::vector<std::pair<std::string, std::string>> offered;
+    std::string bytes_3d;
+    if (Mpi::Root(comm))
+    {
+      library.emplace(ReadLibrary(store, options));
+      for (const auto &entry : library->entries)
+      {
+        const auto json = ReadEntryFiles(store, entry.build.row.name).json;
+        bytes_3d = (json && entry.build.row.family == "3D") ? *json : bytes_3d;
+        if (!entry.build.refusal && json)
+        {
+          offered.emplace_back(entry.build.row.name, *json);
+        }
+      }
+      if (!bytes_3d.empty())  // a store whose index is refused reads no build
+      {
+        offered.emplace_back("3d/no-such-build", bytes_3d);
+        offered.emplace_back(offered.front().first + "-not-json", "{not json");
+      }
+    }
+    int blocks = 0;
+    const auto spread = SpreadSheetContacts(comm, store, offered, blocks);
+    if (!Mpi::Root(comm))
+    {
+      CHECK(spread.empty());
+      continue;
+    }
+    CHECK(blocks == Mpi::Size(comm));
+    CAPTURE(offered.size());
+    if (bytes_3d.empty())
+    {
+      CHECK(spread.size() == offered.size());
+      continue;
+    }
+    CHECK(!spread.count(offered.front().first + "-not-json"));
+    CHECK(spread.size() == offered.size() - 1);
+    for (const auto &entry : library->entries)
+    {
+      CAPTURE(entry.build.row.name);
+      const auto at = spread.find(entry.build.row.name);
+      if (at == spread.end())
+      {
+        CHECK(entry.build.refusal.has_value());
+        continue;
+      }
+      const SheetContacts own = ReadCandidateContacts(store, entry);
+      const SheetContacts &got = at->second;
+      REQUIRE(own.refusal.has_value() == got.refusal.has_value());
+      if (own.refusal)
+      {
+        CHECK(own.refusal->check == got.refusal->check);
+        CHECK(own.refusal->what == got.refusal->what);
+      }
+      CHECK((entry.build.row.family == "3D" ||
+             (own.refusal && own.refusal->check == "FIELD-TYPE")));
+      REQUIRE(own.rows.size() == got.rows.size());
+      for (std::size_t k = 0; k < own.rows.size(); k++, rows_compared++)
+      {
+        CHECK(own.rows[k].vertex == got.rows[k].vertex);
+        CHECK(own.rows[k].group == got.rows[k].group);
+        CHECK(std::memcmp(own.rows[k].x.data(), got.rows[k].x.data(),
+                          sizeof(own.rows[k].x)) == 0);
+      }
+    }
+    StoredBuild missing;
+    missing.row.name = "3d/no-such-build", missing.entry = nlohmann::json::parse(bytes_3d);
+    const SheetContacts none = ReadSheetContacts(store, missing);
+    REQUIRE(none.refusal);
+    REQUIRE(spread.at("3d/no-such-build").refusal);
+    CHECK(spread.at("3d/no-such-build").refusal->check == none.refusal->check);
+    CHECK(spread.at("3d/no-such-build").refusal->what == none.refusal->what);
+    const LibraryLookup lookup(*library, {}, [](const LibraryEntry &) -> SheetContacts
+                               { throw std::logic_error("no contact read here"); });
+    const auto offered3d = lookup.Entries3D();
+    CHECK(std::is_sorted(offered3d.begin(), offered3d.end()));
+    CHECK(std::adjacent_find(offered3d.begin(), offered3d.end()) == offered3d.end());
+    for (const std::size_t i : offered3d)
+    {
+      CHECK(library->entries[i].problem.has_value());
+      CHECK(library->entries[i].build.row.rank.has_value());
+    }
+    // The wiring's offer (OfferedContactBuilds): every pair holds its build's entry.json
+    // bytes; then on a copy of the library with every offered build refused but the first
+    // (JSON-SHA, planted), the offer is the first one's alone: a refused build is never
+    // offered.
+    std::map<std::string, EntryFiles> files;
+    for (const auto &entry : library->entries)
+    {
+      files.emplace(entry.build.row.name, ReadEntryFiles(store, entry.build.row.name));
+    }
+    const auto offer = OfferedContactBuilds(*library, lookup, files);
+    for (const auto &[name, bytes] : offer)
+    {
+      CHECK(bytes == *files.at(name).json);
+    }
+    Library refused = *library;
+    std::set<std::string> planted;
+    for (std::size_t j = 0; j < offer.size(); j++)
+    {
+      for (auto &entry : refused.entries)
+      {
+        if (j > 0 && entry.build.row.name == offer[j].first)
+        {
+          entry.build.refusal = StoreRefusal{"JSON-SHA", "planted"};
+          planted.insert(offer[j].first);
+        }
+      }
+    }
+    const LibraryLookup refused_lookup(refused, {},
+                                       [](const LibraryEntry &) -> SheetContacts
+                                       { throw std::logic_error("no contact read here"); });
+    const auto kept = OfferedContactBuilds(refused, refused_lookup, files);
+    CHECK(kept.size() == offer.size() - planted.size());
+    for (const auto &[name, bytes] : kept)
+    {
+      CHECK(!planted.count(name));
+    }
+    offered_total += offer.size(), planted_total += planted.size();
+  }
+  CHECK((!Mpi::Root(comm) || rows_compared > 0));
+  CHECK((!Mpi::Root(comm) || (offered_total >= 2 && planted_total >= 1)));
+}
+
+TEST_CASE_METHOD(
+    test::PerRankTempDir,
+    "IdentificationV2 wiring A ROW OF THE CHECKED INDEX REFUSED AT THE READ: an "
+    "entry file removed or changed after the index stops the store read by name "
+    "(ruling WR-R75, MAJOR-1)",
+    "[identificationv2][Serial]")
+{
+  const fs::path built =
+      fs::path(PALACE_TEST_DATA_DIR) / "identificationv2" / "p6" / "store-built";
+  const Library intact = ReadLibrary(built, StoreReadOptions{});
+  REQUIRE(!intact.index.refusal);
+  REQUIRE(intact.entries.size() == 3);
+  CHECK(intact.refused.empty());
+  CHECK(RowsRefusedAtRead(intact).empty());
+  // A copy of the tree's built store: the one build of a 3D key loses its entry.json, the
+  // section's entry.json gains a byte (its sha256 no longer the index's).
+  const fs::path store = temp_dir / "store";
+  fs::copy(built, store, fs::copy_options::recursive);
+  const fs::path removed =
+      store / "3d" / "1599c8964f6933528691b7d290515cb43b3ea97e386b94f0ac563e7fa95e6199" /
+      "p6b-test-1" / "7cddf6691501a692" / "NONE" / "b0001" / "entry.json";
+  REQUIRE(fs::remove(removed));
+  const fs::path changed =
+      store / "sections" /
+      "8670efba800da5f527035148e25eeb897893108d10bdb7ee1486de00ca57647d" / "p6b-test-1" /
+      "7cddf6691501a692" / "NONE" / "b0001" / "entry.json";
+  std::ofstream(changed, std::ios::app) << " ";
+  const Library read = ReadLibrary(store, StoreReadOptions{});
+  REQUIRE(!read.index.refusal);
+  REQUIRE(read.entries.size() == 3);
+  std::vector<std::string> refused;
+  for (const auto &entry : read.entries)
+  {
+    if (entry.refusal)
+    {
+      refused.push_back(entry.build.row.name + " " + entry.refusal->check);
+    }
+  }
+  REQUIRE(refused.size() == 2);
+  CHECK(std::any_of(refused.begin(), refused.end(), [](const std::string &r)
+                    { return r.find(" JSON-SHA") != std::string::npos; }));
+  const std::string stop = RowsRefusedAtRead(read);
+  INFO(stop);
+  CHECK(stop.rfind("2 rows of the checked index are refused at the read (the library is "
+                   "not what its index says); the first: " +
+                       refused.front(),
+                   0) == 0);
+}
+
+TEST_CASE(
+    "IdentificationV2 wiring THE SECTION-FRAME GUARD: a stored facing sheet placed by "
+    "the candidate's s_z is the device's within t; a mirrored s_z, a sheet beyond t or "
+    "none at the device stops by name (review A MINOR-6)",
+    "[identificationv2][Serial]")
+{
+  // One section entry with a facing sheet at g = 3 um (R = 1.9 um: t = 0.038 um), one
+  // without. The device's facing sheet lies across the vacuum: above the own sheet where
+  // the member's substrate is below (side -1), below it where the substrate is above (+1).
+  // The heights are exact binary fractions (a planted height carries no rounding).
+  Library library;
+  library.entries.resize(2);
+  library.entries[0].build.row.name = "facing";
+  library.entries[0].section.emplace();
+  library.entries[0].section->R = 1.9, library.entries[0].section->facing = true;
+  library.entries[0].section->g = 3.0;
+  library.entries[1].build.row.name = "open";
+  library.entries[1].section.emplace();
+  library.entries[1].section->R = 1.9;
+  REQUIRE(kMatchingToleranceR * 1.9 > 9.0 / 256.0);
+  REQUIRE(kMatchingToleranceR * 1.9 < 5.0 / 128.0);
+  const double none = std::numeric_limits<double>::quiet_NaN();
+  const auto stop = [&](int side, double up, int mirror, std::size_t entry) -> std::string
+  {
+    HandedStations handed;
+    LookupStation station;
+    station.station = 7, station.substrate_side = side, station.problem.R = 1.9;
+    handed.stations.problems.push_back(station);
+    handed.facing_up_um.push_back(up);
+    StationAnswers answers;
+    answers.answers.resize(1);
+    LookupCandidate c;
+    c.entry = entry, c.placed.s_z = mirror * SectionStationSz(side);
+    answers.answers[0].candidates.push_back(c);
+    try
+    {
+      CheckSectionFrames(library, handed, answers);
+    }
+    catch (const std::logic_error &e)
+    {
+      return e.what();
+    }
+    return "";
+  };
+  for (const int side : {-1, 1})
+  {
+    const double across = -side * 3.0, out = -side;  // out: away from the substrate
+    CAPTURE(side);
+    // Served: the device's sheet at g, inside t on either side; no stored facing sheet.
+    CHECK(stop(side, across, 1, 0).empty());
+    CHECK(stop(side, across + out * 9.0 / 256.0, 1, 0).empty());
+    CHECK(stop(side, across - out * 9.0 / 256.0, 1, 0).empty());
+    CHECK(stop(side, none, 1, 1).empty());
+    CHECK(stop(side, across, -1, 1).empty());
+    // Stopped: the frame mirrored (the facing sheet placed in the substrate); the device's
+    // sheet beyond t on either side; no device sheet under a facing stored section.
+    CHECK(stop(side, across, -1, 0).rfind("SECTION-FRAME: the stored section facing ", 0) ==
+          0);
+    CHECK(!stop(side, across + out * 5.0 / 128.0, 1, 0).empty());
+    CHECK(!stop(side, across - out * 5.0 / 128.0, 1, 0).empty());
+    CHECK(!stop(side, none, 1, 0).empty());
+  }
+  // The columns: one facing height a handed station, no more answers than stations.
+  HandedStations two;
+  two.stations.problems.resize(2);
+  two.facing_up_um.resize(1);
+  CHECK_THROWS_AS(CheckSectionFrames(library, two, StationAnswers{}), std::logic_error);
+  two.facing_up_um.resize(2);
+  StationAnswers three;
+  three.answers.resize(3);
+  CHECK_THROWS_AS(CheckSectionFrames(library, two, three), std::logic_error);
+  three.answers.resize(2);
+  CHECK_NOTHROW(CheckSectionFrames(library, two, three));
 }

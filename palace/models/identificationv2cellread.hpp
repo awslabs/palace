@@ -88,7 +88,9 @@ StoredCell TakeCellArrays(const nlohmann::json &e,
 void JudgeStoredCell(const nlohmann::json &e, std::span<const double> c0,
                      std::span<const double> c1, StoredCell &cell);
 
-// "D-READ", "D-ABSENT", "D-REFUSED <cause>"; "" when not judged.
+// "D-READ", "D-ABSENT", "D-REFUSED <cause>"; "" when not judged. kCellReadWord: D-READ's
+// one spelling (the serving's records compare it).
+inline constexpr const char *kCellReadWord = "D-READ";
 std::string CellStateWord(const StoredCell &cell);
 
 // Every build READ in words of its cell state, as the tool's cell_states (a developer and

@@ -115,12 +115,14 @@ int DensityDegree(const IoData &iodata);
 // entry list) and its form: FLAT (P4-R42 (1): every node of the mesh's Nodes within delta,
 // per coordinate, of the affine, for a quadrilateral bilinear, image of its reference node
 // through the corners), CURVED (not so), and for a flat quadrilateral whether it is a
-// parallelogram (|v0 - v1 + v2 - v3| <= delta per coordinate; else QUAD-BILINEAR).
+// parallelogram (|v0 - v1 + v2 - v3| <= delta per coordinate; else QUAD-BILINEAR); its
+// index among the mesh's boundary elements (the wiring's density reads it, W4b).
 struct TargetElement
 {
   std::vector<Point3> corners;
   std::vector<std::int32_t> entries;
   bool flat = true, bilinear = false;
+  int boundary_element = -1;
 };
 std::vector<TargetElement> LocalTargetElements(const mfem::ParMesh &mesh,
                                                const std::vector<TargetEntry> &entries,
@@ -133,7 +135,8 @@ std::vector<TargetElement> LocalTargetElements(const mfem::ParMesh &mesh,
 // round-off.
 inline constexpr std::int32_t kLabelRawStationCheck = -4, kLabelRawOpenFace = -5,
                               kLabelCurved = -6, kLabelFace = -7, kLabelRawPartition = -8,
-                              kLabelRawKeyTie = -9, kLabelDegenerate = -10;
+                              kLabelRawKeyTie = -9, kLabelDegenerate = -10,
+                              kLabelRawSide = -17;  // -11..-16: the serving's classes
 
 // A BOXED ENTRY'S CROSSING OWNER (6.4, 6.5; P4-R41 (1)): an owner whose copies lie both
 // inside and outside the box, and the cause it is counted by: NO-STATION-DOMAIN (T1, no D),
@@ -150,7 +153,8 @@ enum class CrossingCause : std::uint8_t
   kBoxEntry = 5,
   kRawUndeclared = 6,
   kRawPartition = 7,
-  kRawKeyTie = 8
+  kRawKeyTie = 8,
+  kRawSide = 9
 };
 struct CrossingOwner
 {
@@ -175,7 +179,7 @@ struct OwnerCellsCounts
                uncertified_premise = 0;
   std::int64_t uncertified_leaves = 0, samples = 0, raw_station_check = 0,
                raw_open_face = 0, raw_side = 0;
-  std::array<std::int64_t, 9> crossing{};
+  std::array<std::int64_t, 10> crossing{};
 };
 
 // THE OWNER GEOMETRY ON EVERY RANK (design note 8.1, 8.4 (1)): the root's ONE computation
@@ -186,8 +190,9 @@ struct OwnerCellsCounts
 // raw: P5's flags bits 3-4 and, P4-R43 (3), bit 5 OWNER-LIST-PARTITION (a span on a chain
 // failing the load check alone) and bit 6 CANONICAL-KEY-TIE; their counts on the root.
 // P5's side words (flags bits 5-6, OFF-PLANE and METAL-SIDE-UNDECIDED; P5-R41, R42): raw
-// as a whole, read as bit 3 with bit 7 beside it (kRawSide): booked RAW-STATION-CHECK, of
-// which the line and the JSON count them apart.
+// as a whole, read as bit 3 with bit 7 beside it (kRawSide): booked RAW-SIDE, a word of
+// the ledger of its own (kLabelRawSide; MINORS 147), counted apart on the line and in the
+// JSON.
 inline constexpr std::uint8_t kRawPartition = 32, kRawKeyTie = 64, kRawSide = 128;
 struct BroadcastGeometry
 {
@@ -204,6 +209,11 @@ struct BroadcastGeometry
 };
 BroadcastGeometry BroadcastOwnerGeometry(MPI_Comm comm, const OwnerCellsRootInput *root,
                                          double nm_per_unit);
+
+// A SAMPLE'S LABEL OF OWNER c (P4-R42 (2)): a raw owner's cause (OPEN-FACE where bit 4 is
+// set, else STATION-CHECK, PARTITION, KEY-TIE), else c (a label below 0 unchanged): the
+// cut's one rule, and the wiring's device pieces' (W5b).
+std::int32_t SampleLabelOf(const BroadcastGeometry &geometry, std::int32_t owner);
 
 // THE STAGE ON EVERY RANK (design note 8.6; 7.3's OwnedSamples and CellIntegrals' areas):
 // per local target element (FLAT ones) the certified subdivision and its samples (the

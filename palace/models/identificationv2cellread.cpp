@@ -325,7 +325,7 @@ std::string CellStateWord(const StoredCell &cell)
   switch (cell.state)
   {
     case CellState::kRead:
-      return "D-READ";
+      return kCellReadWord;
     case CellState::kAbsent:
       return "D-ABSENT";
     case CellState::kRefused:

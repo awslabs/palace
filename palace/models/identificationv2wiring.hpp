@@ -12,6 +12,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 #include <nlohmann/json.hpp>
 #include "models/identificationv2handover.hpp"
@@ -24,6 +25,7 @@ namespace palace::identv2
 {
 
 struct LibraryProcess;
+struct Library;
 struct PreflightStageResult;
 struct SplitStageInput;
 struct SplitStageResult;
@@ -36,8 +38,9 @@ struct ChainSet;
 // 14.3 (2); rulings P6-R101, P6-R102): THE WIRING OF THE LOOKUP INTO A RUN. With the switch
 // on and a Version-4 library, after the preflight (a2) the root forms the 3D owners the
 // lookup reads, the one lookup runs inside the broadcast of the hand-over, and the
-// hand-over's dump is written. NOTHING IS APPLIED: a full run stops by name after the
-// dump (kVersion4NotAppliedStop); a PreflightOnly run serves no corrected feature.
+// hand-over's dump is written. NOTHING IS APPLIED HERE: a full electrostatic run is served
+// after its solve (lane idv2-wire, W6b), a Maxwell one or one with adaptive rounds stops by
+// name after the dump; a PreflightOnly run serves no corrected feature.
 //
 
 // THE PROCESS OF A VERSION-4 INDEX AS READ (P6-R98 (1), R101 Q1): R_um its MatchingRadius
@@ -95,6 +98,9 @@ struct HandedOwners
   std::array<std::int64_t, kNotHandedCount> not_handed{};
   std::int64_t rows = 0;  // the owner list's rows of tiers 2, 3 and 5
   std::int64_t formed = 0, trunc_cond = 0, own_count = 0, sheet_side = 0;
+  // Per claim-kind-1 stretch (a ClaimSet id) of a row RAW by a side word: that word (its T2
+  // held claims, its T3 / T5 provenance; MINORS 150): StationsHandedOf's input.
+  std::map<std::int32_t, NotHanded> side_stretch;
 };
 HandedOwners HandedOwnersOf(const SplitStageInput &split_input,
                             const SplitStageResult &split,
@@ -140,10 +146,22 @@ struct StationFacts
 // row), counted with its cells' length in R; open_face: the STATION-CHECK rows whose claim
 // is OPEN-FACE. A cell left out splits its stretch's run (LookupRun joins only cells whose
 // ends are equal). A T1 station whose home's owner row (SPLIT's home_row) carries a side
-// word is RAW by that word (ruling P6-R123: the owner is raw as a whole).
+// word is RAW by that word (ruling P6-R123: the owner is raw as a whole); so is a 3D
+// stretch's station whose stretch a row RAW by a side word holds (`side_stretch`,
+// HandedOwners::side_stretch; MINORS 150). Per handed
+// station (the order of `stations`) for the serving: its P1 chain and the
+// reader twin's effective side (StationSmp::effective_side, P6-R87, P7-R70); length_scale:
+// the station file's (mesh units per identification unit). facing_up_um: the device's
+// facing sheet above the station's point along e_z, um (StationList::h_facing times the
+// sign of n_z . e_z, times length_scale; NaN: no facing sheet), read by CheckSectionFrames
+// alone.
 struct HandedStations
 {
   LookupStations stations;
+  std::vector<std::int32_t> chain;
+  std::vector<std::int8_t> effective_side;
+  std::vector<double> facing_up_um;
+  double length_scale = 1.0;
   std::map<std::string, std::pair<std::int64_t, double>> not_handed;
   std::int64_t rows = 0, open_face = 0;
   double seconds = 0.0;
@@ -153,11 +171,23 @@ HandedStations StationsHandedOf(const DeviceStageResult &device,
                                 const SplitStageInput &split_input,
                                 const SplitStageResult &split,
                                 const PreflightStageResult &preflight,
-                                const LibraryProcess &process, const StationFacts &facts);
+                                const LibraryProcess &process, const StationFacts &facts,
+                                const std::map<std::int32_t, NotHanded> &side_stretch);
 
 // THE STATION LEDGER (P6-R103 G5): the handed rows strictly increasing and below `rows`;
 // handed + not handed by word = `rows`. std::logic_error naming the first that fails.
 void CheckStationLedger(const HandedStations &handed);
+
+// THE SECTION-FRAME GUARD (WR-R22 (iii); review A MINOR-6), on the root before LookupRun:
+// for every answered handed station and every candidate of a stored section that has a
+// facing sheet, that sheet placed by the candidate's s_z (s_z g up from the own sheet) is
+// the device's facing sheet (facing_up_um) within t = kMatchingToleranceR R, the lookup's
+// own gap bar (Within2D's kGap) widened by 8 epsilon (this comparison's own roundings). A
+// mirrored frame places it at -g: a wrong number otherwise; no facing sheet at the device
+// (NaN) under a facing stored section fails too. std::logic_error SECTION-FRAME naming
+// the station and the entry (thrown inside BroadcastHandOver's work: told on every rank).
+void CheckSectionFrames(const Library &library, const HandedStations &handed,
+                        const StationAnswers &answers);
 
 // P1's kept chains as the hand-over reads them (the WEDGE nodes): per chain its kept
 // polyline's nodes, kept arclength (the seam's unit) and length, and each kept piece's
@@ -179,7 +209,11 @@ PlaneMetalFunction SheetMetalFunction(const HandedOwners &handed,
 // exactly; O_p one subtraction). Three arrays: mapped_stretch_cand_off (int64, per
 // candidate into the polylines, CSR), mapped_stretch_poly_off (int64, per polyline into the
 // points, CSR) and mapped_stretch_xy (float64 [n, 2], um). Nothing in a4 decides by it
-// (P7's slots will).
+// (P7's slots will). MappedStretchOf: one candidate's map of S_um (the polylines in their
+// order), the one definition the dump and the serving plan call.
+std::vector<std::vector<std::array<double, 2>>>
+MappedStretchOf(const PlacedFrame &placed,
+                const std::vector<std::vector<std::array<double, 2>>> &S_um);
 std::map<std::string, std::string> MappedStretchFiles(const HandOver &handover,
                                                       const HandedOwners &handed);
 
@@ -217,6 +251,11 @@ struct WiringRoot
   std::vector<owners::KeptChain> chains;
   std::vector<PlanSheet> sheets;
   double to_um = 0.0, R = 0.0;
+  // WR-R66 (4): each device conductor's boundary attributes (ConductorAttributesOf) and its
+  // name (DeviceConductors::name in the classification's units; x to_um in um), for the
+  // conductors at two potentials.
+  std::vector<std::vector<int>> conductor_attributes;
+  std::vector<std::array<double, 3>> conductor_name;
 };
 WiringRoot WiringRootOf(const EdgeClassification &classification, const ChainSet &chains,
                         const DeviceStageResult &device, const SplitStageInput &split_input,
@@ -228,20 +267,63 @@ WiringRoot WiringRootOf(const EdgeClassification &classification, const ChainSet
 // handed owners inside BroadcastHandOver (a stop of the policies or an exception of the
 // root's work reaches every rank as one named stop); the hand-over's dump
 // (HandOverDumpFiles and WiringDumpFiles) into dir / "handover" by the root; the wiring's
-// line. A full run then stops by name on every rank (kVersion4NotAppliedStop); a
-// PreflightOnly run returns what is handed on, on every rank alike (review MINOR-7): the
+// line. It returns what is handed on, on every rank alike (review MINOR-7): the
 // hand-over as broadcast and its owners' OwnerList rows (the root's
 // HandedOwners::owner_row, broadcast; std::logic_error on every rank where their count is
-// not the hand-over's owners'). root: the root's WiringRoot (nullptr elsewhere, or where
-// the preflight formed nothing).
+// not the hand-over's owners'); a full run's named stops (kVersion4MaxwellNotWiredStop,
+// kVersion4AdaptiveNotWiredStop) are the
+// caller's, after the serving plan (lane idv2-wire, W2). root: the root's WiringRoot
+// (nullptr elsewhere, or where the preflight formed nothing). builds: the index's build
+// names by entry index (what LookupCandidate::entry indexes), ON THE ROOT ALONE (empty
+// elsewhere: the root's serving plan alone reads them; ruling WR-R75, MAJOR-3);
+// handover_bytes: the hand-over's packed size, the bytes each rank holds (contract 2).
 struct WiredLookup
 {
   HandOver handover;
   std::vector<std::int64_t> owner_row;
+  std::vector<std::string> builds;
+  std::size_t handover_bytes = 0;
 };
 WiredLookup WireLookup(MPI_Comm comm, const ResponseCorrection &request,
                        const Version4Run &v4, const WiringRoot *root,
                        const std::filesystem::path &dir);
+
+// A ROW OF THE CHECKED INDEX REFUSED AT THE READ (ruling WR-R75, MAJOR-1): the library is
+// not what its index says (an entry's file missing or changed since the index was written):
+// WireLookup's store read stops by name on every rank, never a candidate that vanishes
+// from the lookup unseen. The stop's text (the count of refused rows and the first one's
+// build name, check and problem), empty where no row of `library` is refused.
+std::string RowsRefusedAtRead(const Library &library);
+
+// THE STORE READ'S FILES OVER THE RANKS (ruling WR-R41 (3); WireLookup's
+// first step): the root's build names (`root`, read on the root alone) on every rank; rank
+// r reads block r of them (ReadEntryFiles) and sends it to the root, which keeps them by
+// name; a block a rank could not read is left out (ReadLibrary then reads its files on the
+// root). Collective: the root's map (empty elsewhere); `blocks` the blocks the root kept.
+std::map<std::string, EntryFiles> SpreadEntryFiles(MPI_Comm comm,
+                                                   const std::filesystem::path &store,
+                                                   const std::vector<std::string> &root,
+                                                   int &blocks);
+
+// THE CANDIDATES' SHEET CONTACTS OVER THE RANKS (ruling WR-R41 (3); WireLookup's 3D
+// lookup): the root's builds (`root`: each one's name and entry.json's bytes, on the root
+// alone) sent in blocks in their order, one a rank; rank r reads each one's contacts as
+// ReadSheetContacts reads an unrefused build (its entry the parse of those bytes) and sends
+// them to the root; a build whose read threw is left out (the lookup's ContactsFunction
+// then reads it on the root: the same answer or exception). Collective: the root's map by
+// name (empty elsewhere); `blocks` the blocks the root kept.
+std::map<std::string, SheetContacts>
+SpreadSheetContacts(MPI_Comm comm, const std::filesystem::path &store,
+                    const std::vector<std::pair<std::string, std::string>> &root,
+                    int &blocks);
+
+// THE BUILDS OFFERED TO THE CONTACTS' SPREAD (ruling WR-R41 (3)): the 3D entries `lookup`
+// offers (Entries3D) whose builds are not refused and whose entry.json bytes `files` holds,
+// each with those bytes, in the library's order. A refused build is never offered: its
+// contacts are its refusal, which the root's own read gives.
+std::vector<std::pair<std::string, std::string>>
+OfferedContactBuilds(const Library &library, const LibraryLookup &lookup,
+                     const std::map<std::string, EntryFiles> &files);
 
 // The root's owner rows on every rank, their count first (collective; bit for bit).
 std::vector<std::int64_t> BroadcastOwnerRows(MPI_Comm comm, std::vector<std::int64_t> rows);
@@ -255,22 +337,30 @@ Version4LoadCheck ReadVersion4LoadCheckOnEveryRank(
     const config::ElectrostaticSolverData::ResponseCorrectionData &request,
     double length_scale, MPI_Comm comm);
 
-// THE STOP OF A FULL RUN ON A VERSION-4 LIBRARY (P6-R101 Q1): after the dump, on every
-// rank.
-inline constexpr std::string_view kVersion4NotAppliedStop =
+// THE STOPS OF A FULL RUN ON A VERSION-4 LIBRARY that the wiring does not serve yet
+// (P6-R101 Q1; lane idv2-wire, W6b, contract 6), after the dump, on every rank: an
+// eigenmode or a driven run (the Maxwell form, lane p7-8) and an electrostatic run with
+// adaptive rounds (lane p7-7: a later round would read a cached configuration without the
+// route).
+inline constexpr std::string_view kVersion4MaxwellNotWiredStop =
     "IDENTIFICATION v2: a Version-4 library (the store of identification v2): its owners "
-    "were looked up and the hand-over dumped, but the application of its stored models is "
-    "not wired into a run yet (package P7 wires it; this stop leaves with that wiring); a "
-    "named stop of version 2 ends the run. A PreflightOnly run reads the same library and "
-    "ends normally.";
+    "were looked up and the hand-over dumped, but the Maxwell form of version 2 (eigenmode "
+    "and driven runs) is not wired yet; a named stop of version 2 ends the run. An "
+    "electrostatic run serves the same library; a PreflightOnly run reads it and ends "
+    "normally.";
+inline constexpr std::string_view kVersion4AdaptiveNotWiredStop =
+    "IDENTIFICATION v2: a Version-4 library with adaptive rounds (Model.Refinement.MaxIts "
+    "above 0): the new route serves the first mesh only and its later rounds are not wired "
+    "yet; a named stop of version 2 ends the run. Run without adaptive rounds (MaxIts 0).";
 
 // THE ONE WHOLE-RUN RECORD OF A PreflightOnly RUN ON A VERSION-4 LIBRARY (P6-R107 F1): the
 // census refusal its preflight notes, of the class a Version-3 library of no model notes
 // ("the process library has no model"): the census is not evaluated and the run ends with
 // the exit status that one has under either GeometryFailurePolicy.
 inline constexpr std::string_view kVersion4NotAppliedCensus =
-    "identification v2 looked up the owners in the Version-4 library; the application of "
-    "its stored models is not wired (package P7)";
+    "identification v2 looked up the owners in the Version-4 library; a PreflightOnly run "
+    "applies none of its stored models (a full electrostatic run serves them after the "
+    "solve)";
 
 }  // namespace palace::identv2
 

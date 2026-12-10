@@ -4,9 +4,16 @@
 #include "cutcellrule.hpp"
 
 #include <algorithm>
+#include <bit>
+#include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <limits>
+#include <map>
 #include <memory>
+#include <numeric>
+#include <set>
+#include <stdexcept>
 #include <utility>
 #include "utils/communication.hpp"
 
@@ -34,6 +41,60 @@ CellIndicator::CellIndicator(std::vector<Segment> segments_, double radius_,
     }
     length_squared.push_back(l2);
   }
+  if (segments.size() > kTreeFrom)
+  {
+    double M = 0.0;  // the largest coordinate of an end: the round-off's scale
+    for (const auto &s : segments)
+    {
+      for (int d = 0; d < dimension; d++)
+      {
+        M = std::max({M, std::abs(s.first[d]), std::abs(s.first[d] + s.direction[d])});
+      }
+    }
+    tree_margin = 1.0e-12 * (1.0 + M);
+    tree_order.resize(segments.size());
+    std::iota(tree_order.begin(), tree_order.end(), 0);
+    BuildTree(0, static_cast<std::int32_t>(segments.size()));
+  }
+}
+
+std::int32_t CellIndicator::BuildTree(std::int32_t begin, std::int32_t end)
+{
+  const auto at = static_cast<std::int32_t>(tree.size());
+  TreeNode node = {{0.0, 0.0, 0.0}, {0.0, 0.0, 0.0}, begin, end, -1, -1};
+  for (int d = 0; d < dimension; d++)
+  {
+    node.lo[d] = std::numeric_limits<double>::infinity(), node.hi[d] = -node.lo[d];
+    for (auto q = begin; q < end; q++)
+    {
+      const auto &s = segments[static_cast<std::size_t>(tree_order[q])];
+      const double u = s.first[d], v = u + s.direction[d];
+      node.lo[d] = std::min({node.lo[d], u - tree_margin, v - tree_margin});
+      node.hi[d] = std::max({node.hi[d], u + tree_margin, v + tree_margin});
+    }
+  }
+  tree.push_back(node);
+  if (static_cast<std::size_t>(end - begin) > kTreeLeaf)
+  {
+    int axis = 0;  // the box's longest side, split at the median of the segments' midpoints
+    for (int d = 1; d < dimension; d++)
+    {
+      axis = (node.hi[d] - node.lo[d] > node.hi[axis] - node.lo[axis]) ? d : axis;
+    }
+    const auto key = [&](std::int32_t k)
+    {
+      const auto &s = segments[static_cast<std::size_t>(k)];
+      return std::make_pair(2.0 * s.first[axis] + s.direction[axis], k);
+    };
+    const auto mid = begin + (end - begin) / 2;
+    std::nth_element(tree_order.begin() + begin, tree_order.begin() + mid,
+                     tree_order.begin() + end,
+                     [&](std::int32_t a, std::int32_t b) { return key(a) < key(b); });
+    const auto left = BuildTree(begin, mid), right = BuildTree(mid, end);
+    tree[static_cast<std::size_t>(at)].left = left;
+    tree[static_cast<std::size_t>(at)].right = right;
+  }
+  return at;
 }
 
 double CellIndicator::Distance(const double *x, std::size_t k) const
@@ -60,16 +121,34 @@ double CellIndicator::Distance(const double *x, std::size_t k) const
 
 bool CellIndicator::Contains(const double *x) const
 {
-  double best = std::numeric_limits<double>::infinity();
+  double best = 0.0;
+  int foot = 0;
+  Nearest(x, best, foot);
+  return best <= radius && foot == slot;
+}
+
+void CellIndicator::Nearest(const double *x, double &best, int &foot) const
+{
+  bool finite = true;
+  for (int d = 0; d < dimension; d++)
+  {
+    finite = finite && std::isfinite(x[d]);
+  }
+  if (!tree.empty() && finite)
+  {
+    NearestByTree(x, best, foot);
+    return;
+  }
+  best = std::numeric_limits<double>::infinity();
   for (std::size_t k = 0; k < segments.size(); k++)
   {
     best = std::min(best, Distance(x, k));
   }
+  foot = std::numeric_limits<int>::max();
   if (!(best <= radius))
   {
-    return false;
+    return;
   }
-  int foot = std::numeric_limits<int>::max();
   for (std::size_t k = 0; k < segments.size(); k++)
   {
     if (Distance(x, k) <= best + tie_tolerance)
@@ -77,7 +156,70 @@ bool CellIndicator::Contains(const double *x) const
       foot = std::min(foot, segments[k].slot);
     }
   }
-  return foot == slot;
+}
+
+void CellIndicator::NearestByTree(const double *x, double &best, int &foot) const
+{
+  // A node is passed over where its box lies beyond bound + margin of x (the margin also
+  // covers x's share of the round-off): every distance of its segments is then above the
+  // bound; bound is the best so far, then best + tie_tolerance for the foot. A segment met
+  // changes the minima as in the scan: the scan's best and foot.
+  double margin = tree_margin;
+  for (int d = 0; d < dimension; d++)
+  {
+    margin += 1.0e-12 * std::abs(x[d]);
+  }
+  const auto apart = [&](std::int32_t n)
+  {
+    const auto &node = tree[static_cast<std::size_t>(n)];
+    double squared = 0.0;
+    for (int d = 0; d < dimension; d++)
+    {
+      const double gap = std::max({0.0, node.lo[d] - x[d], x[d] - node.hi[d]});
+      squared += gap * gap;
+    }
+    return std::sqrt(squared);
+  };
+  const auto visit = [&](const double &bound, const auto &each)
+  {
+    std::array<std::int32_t, 128> stack = {0};  // a median tree: its depth ~ log2 of N
+    int top = 1;
+    while (top > 0)
+    {
+      const std::int32_t n = stack[--top];
+      const auto &node = tree[static_cast<std::size_t>(n)];
+      if (apart(n) > bound + margin)
+      {
+        continue;
+      }
+      for (auto q = node.begin; node.left < 0 && q < node.end; q++)
+      {
+        each(static_cast<std::size_t>(tree_order[static_cast<std::size_t>(q)]));
+      }
+      if (node.left >= 0)  // the nearer child on top
+      {
+        const bool left_first = apart(node.left) <= apart(node.right);
+        stack[top++] = left_first ? node.right : node.left;
+        stack[top++] = left_first ? node.left : node.right;
+      }
+    }
+  };
+  best = std::numeric_limits<double>::infinity();
+  visit(best, [&](std::size_t k) { best = std::min(best, Distance(x, k)); });
+  foot = std::numeric_limits<int>::max();
+  if (!(best <= radius))
+  {
+    return;
+  }
+  const double bound = best + tie_tolerance;
+  visit(bound,
+        [&](std::size_t k)
+        {
+          if (Distance(x, k) <= best + tie_tolerance)
+          {
+            foot = std::min(foot, segments[k].slot);
+          }
+        });
 }
 
 int CellIndicator::Classify(const double *c, double r) const
@@ -90,6 +232,27 @@ int CellIndicator::Classify(const double *c, double r) const
     double &nearest = (segments[k].slot == slot) ? owned : other;
     nearest = std::min(nearest, d);
   }
+  return Decide(owned, other, r);
+}
+
+void CellIndicator::SlotMinima(const double *c, const std::vector<int> &slots,
+                               std::vector<double> &owned, std::vector<double> &other) const
+{
+  owned.assign(slots.size(), std::numeric_limits<double>::infinity());
+  other.assign(slots.size(), std::numeric_limits<double>::infinity());
+  for (std::size_t k = 0; k < segments.size(); k++)
+  {
+    const double d = Distance(c, k);
+    for (std::size_t i = 0; i < slots.size(); i++)
+    {
+      double &nearest = (segments[k].slot == slots[i]) ? owned[i] : other[i];
+      nearest = std::min(nearest, d);
+    }
+  }
+}
+
+int CellIndicator::Decide(double owned, double other, double r) const
+{
   if (owned + r <= radius && owned + r + tie_tolerance < other - r)
   {
     return 1;
@@ -390,6 +553,21 @@ void Refine(const SubElement &s, ElementMap &map, std::vector<SubElement> &child
 // The order-q rule mapped onto a sub-element of reference measure scale x the parent's,
 // its points in the parent's reference coordinates; with a cell, only the points where the
 // indicator is 1 (the sampled rule), without one every point (a sub-element wholly inside).
+// The parent's reference coordinates of a sub-element's rule point (its barycentric map).
+Point RulePoint(const SubElement &s, const mfem::IntegrationPoint &ip, int dim)
+{
+  const double lambda[3] = {ip.x, ip.y, ip.z};
+  Point xi = s[0];
+  for (int v = 1; v <= dim; v++)
+  {
+    for (int d = 0; d < dim; d++)
+    {
+      xi[d] += lambda[v - 1] * (s[v][d] - s[0][d]);
+    }
+  }
+  return xi;
+}
+
 void AddRule(const SubElement &s, const mfem::IntegrationRule &ir, double scale,
              ElementMap &map, const CellIndicator *cell, mfem::IntegrationRule &rule)
 {
@@ -397,15 +575,7 @@ void AddRule(const SubElement &s, const mfem::IntegrationRule &ir, double scale,
   for (int i = 0; i < ir.GetNPoints(); i++)
   {
     const auto &ip = ir.IntPoint(i);
-    const double lambda[3] = {ip.x, ip.y, ip.z};
-    Point xi = s[0];
-    for (int v = 1; v <= dim; v++)
-    {
-      for (int d = 0; d < dim; d++)
-      {
-        xi[d] += lambda[v - 1] * (s[v][d] - s[0][d]);
-      }
-    }
+    const Point xi = RulePoint(s, ip, dim);
     if (cell)
     {
       double x[3] = {};
@@ -418,6 +588,44 @@ void AddRule(const SubElement &s, const mfem::IntegrationRule &ir, double scale,
     mfem::IntegrationPoint point;
     point.Set(xi[0], xi[1], xi[2], ip.weight * scale);
     rule.Append(point);
+  }
+}
+
+// AddRule's sampled form for the undecided slots `open` of one sub-element at once (ruling
+// WR-R33): each point's nearest distance and foot slot formed once (Nearest); the point
+// enters, at each level l with k = kLevels[l], the rule of the one open slot that is its
+// foot within the radius: what AddRule with that slot's cell adds there, point for point.
+void AddSampledRules(const SubElement &s, const mfem::IntegrationRule &ir, double scale,
+                     int k, ElementMap &map, const CellIndicator &near,
+                     const std::vector<int> &slots, const std::vector<std::size_t> &open,
+                     std::vector<ElementRules> &rules, PartitionWork &work)
+{
+  const int dim = map.Dimension();
+  for (int i = 0; i < ir.GetNPoints(); i++)
+  {
+    const auto &ip = ir.IntPoint(i);
+    const Point xi = RulePoint(s, ip, dim);
+    double x[3] = {}, best = 0.0;
+    int foot = 0;
+    map.Map(xi, x);
+    near.Nearest(x, best, foot);
+    work.points++;
+    for (const std::size_t j : open)
+    {
+      if (!(best <= near.Radius() && foot == slots[j]))
+      {
+        continue;
+      }
+      mfem::IntegrationPoint point;
+      point.Set(xi[0], xi[1], xi[2], ip.weight * scale);
+      for (int l = 0; l < 2; l++)
+      {
+        if (k == kLevels[l])
+        {
+          rules[j].level[l].Append(point);
+        }
+      }
+    }
   }
 }
 
@@ -472,6 +680,30 @@ void VerifyAxisymmetric(const mfem::Mesh &mesh, bool axisymmetric)
               "The cut cell's axisymmetric (r, z) measure needs a two-dimensional mesh!");
 }
 
+// CALLER 2's integral on one element at one level (one definition for both of its forms):
+// 1/2 SUM over the rule's points of w |J| q, with the revolution measure in an axisymmetric
+// run.
+double ElementCellEnergy(mfem::ElementTransformation &T, const mfem::IntegrationRule &rule,
+                         const mfem::DenseMatrix &eps, bool axisymmetric, mfem::Vector &x,
+                         const CellIntegrand &q)
+{
+  double element = 0.0;
+  for (int i = 0; i < rule.GetNPoints(); i++)
+  {
+    const auto &ip = rule.IntPoint(i);
+    T.SetIntPoint(&ip);
+    const double value = q(T, eps);
+    if (axisymmetric)
+    {
+      T.Transform(ip, x);
+      element += 0.5 * ip.weight * T.Weight() * RevolutionMeasure(x) * value;
+      continue;
+    }
+    element += 0.5 * ip.weight * T.Weight() * value;
+  }
+  return element;
+}
+
 }  // namespace
 
 bool BuildElementRules(mfem::ElementTransformation &T, const CellIndicator &cell,
@@ -524,6 +756,100 @@ bool BuildElementRules(mfem::ElementTransformation &T, const CellIndicator &cell
     std::swap(live, next);
   }
   return rules.level[0].GetNPoints() > 0 || rules.level[1].GetNPoints() > 0;
+}
+
+std::vector<bool> BuildSlotRules(mfem::ElementTransformation &T, const CellIndicator &cell,
+                                 const std::vector<int> &slots, int rule_order,
+                                 std::vector<ElementRules> &rules, PartitionWork &work)
+{
+  rules.resize(slots.size());
+  for (auto &slot_rules : rules)
+  {
+    for (auto &rule : slot_rules.level)
+    {
+      rule.SetSize(0);
+    }
+  }
+  std::vector<bool> built(slots.size(), false);
+  ElementMap map(T);
+  const int dim = map.Dimension();
+  MFEM_VERIFY(cell.Dimension() == dim, "The cut cell's dimension is not the mesh's!");
+  const mfem::IntegrationRule &ir = mfem::IntRules.Get(T.GetGeometryType(), rule_order);
+  SubElement root = {};
+  for (int v = 1; v <= dim; v++)
+  {
+    root[v][v - 1] = 1.0;
+  }
+  double c[3] = {}, r = 0.0;
+  map.Ball(root, c, r);
+  const CellIndicator near = cell.Near(c, r);
+  if (near.Empty())
+  {
+    return built;
+  }
+  // BuildElementRules' levels for every slot at once: a live sub-element with its open
+  // slots (undecided at every coarser level), met in the order of each slot's own pass.
+  std::vector<std::pair<SubElement, std::vector<std::size_t>>> live(1), next;
+  live[0].first = root;
+  for (std::size_t i = 0; i < slots.size(); i++)
+  {
+    live[0].second.push_back(i);
+  }
+  std::vector<int> open_slots;
+  std::vector<double> owned, other;
+  std::vector<SubElement> children;
+  for (int k = 0; k <= kLevels[1]; k++)
+  {
+    const double scale = std::ldexp(1.0, -k * dim);
+    next.clear();
+    for (const auto &[s, open] : live)
+    {
+      double cs[3] = {}, rs = 0.0;
+      map.Ball(s, cs, rs);
+      open_slots.clear();
+      for (const std::size_t i : open)
+      {
+        open_slots.push_back(slots[i]);
+      }
+      near.SlotMinima(cs, open_slots, owned, other);
+      work.balls++;
+      std::vector<std::size_t> undecided;
+      for (std::size_t j = 0; j < open.size(); j++)
+      {
+        const int inside = near.Decide(owned[j], other[j], rs);
+        for (int l = 0; l < 2 && inside > 0; l++)
+        {
+          if (k <= kLevels[l])
+          {
+            AddRule(s, ir, scale, map, nullptr, rules[open[j]].level[l]);
+          }
+        }
+        if (inside == 0)
+        {
+          undecided.push_back(open[j]);
+        }
+      }
+      if (!undecided.empty() && (k == kLevels[0] || k == kLevels[1]))
+      {
+        AddSampledRules(s, ir, scale, k, map, near, slots, undecided, rules, work);
+      }
+      if (!undecided.empty() && k < kLevels[1])
+      {
+        children.clear();
+        Refine(s, map, children);
+        for (const auto &child : children)
+        {
+          next.emplace_back(child, undecided);
+        }
+      }
+    }
+    std::swap(live, next);
+  }
+  for (std::size_t i = 0; i < slots.size(); i++)
+  {
+    built[i] = rules[i].level[0].GetNPoints() > 0 || rules[i].level[1].GetNPoints() > 0;
+  }
+  return built;
 }
 
 std::array<std::vector<double>, 2> IntegrateDensity(mfem::Mesh &mesh,
@@ -691,6 +1017,18 @@ CellMatrix AssembleCellMatrix(mfem::ParFiniteElementSpace &fespace,
   return result;
 }
 
+CellIntegrand PotentialDensity(const mfem::ParGridFunction &phi)
+{
+  const int dim = phi.ParFESpace()->GetParMesh()->SpaceDimension();
+  return [&phi, grad = mfem::Vector(dim), flux = mfem::Vector(dim)](
+             mfem::ElementTransformation &T, const mfem::DenseMatrix &eps) mutable
+  {
+    phi.GetGradient(T, grad);
+    eps.Mult(grad, flux);
+    return grad * flux;
+  };
+}
+
 std::vector<std::array<double, 2>> CellEnergies(const mfem::ParGridFunction &phi,
                                                 const Permittivity &epsilon,
                                                 const std::vector<CellIndicator> &cells,
@@ -704,7 +1042,8 @@ std::vector<std::array<double, 2>> CellEnergies(const mfem::ParGridFunction &phi
   mfem::IsoparametricTransformation T;
   ElementRules rules;
   mfem::DenseMatrix eps(dim);
-  mfem::Vector grad(dim), flux(dim), x(dim);
+  mfem::Vector x(dim);
+  const CellIntegrand q = PotentialDensity(phi);
   for (int e = 0; e < mesh.GetNE(); e++)
   {
     const int order = fespace.GetFE(e)->GetOrder();
@@ -723,24 +1062,7 @@ std::vector<std::array<double, 2>> CellEnergies(const mfem::ParGridFunction &phi
       }
       for (int l = 0; l < 2; l++)
       {
-        double element = 0.0;
-        for (int i = 0; i < rules.level[l].GetNPoints(); i++)
-        {
-          const auto &ip = rules.level[l].IntPoint(i);
-          T.SetIntPoint(&ip);
-          phi.GetGradient(T, grad);
-          eps.Mult(grad, flux);
-          if (axisymmetric)
-          {
-            T.Transform(ip, x);
-            element += 0.5 * ip.weight * T.Weight() * RevolutionMeasure(x) * (grad * flux);
-          }
-          else
-          {
-            element += 0.5 * ip.weight * T.Weight() * (grad * flux);
-          }
-        }
-        totals[k][l].Add(element);
+        totals[k][l].Add(ElementCellEnergy(T, rules.level[l], eps, axisymmetric, x, q));
       }
     }
   }
@@ -750,6 +1072,427 @@ std::vector<std::array<double, 2>> CellEnergies(const mfem::ParGridFunction &phi
     energies[k] = {totals[k][0].Value(), totals[k][1].Value()};
   }
   Mpi::GlobalSum(static_cast<int>(2 * cells.size()), energies.data()->data(),
+                 mesh.GetComm());
+  return energies;
+}
+
+namespace
+{
+
+// The relative and the coordinate-scaled margins on the partition's reach: the segments a
+// ball's reach finds include every one CellIndicator::Near keeps (its distance's round-off
+// is far below either).
+constexpr double kReachMargin = 1e-9, kCoordinateMargin = 1e-12;
+
+// THE SEGMENTS' CANDIDATE GRID (the partition's caller): a uniform grid of cell h; a
+// segment is registered in the cell of each of its points sampled at most h / 2 apart (its
+// ends among them). It only FINDS candidates: Near(c, reach) reads the cells within reach +
+// h of c in each coordinate and keeps the segments whose box grown by reach holds c,
+// increasing.
+class SegmentBins
+{
+  using Key = std::array<std::int64_t, 3>;
+  double h;
+  int dim;
+  std::vector<std::array<double, 6>> box;
+  std::vector<std::pair<Key, std::size_t>> cells;
+
+  Key KeyOf(const double *x) const
+  {
+    Key key{};
+    for (int d = 0; d < dim; d++)
+    {
+      key[d] = static_cast<std::int64_t>(std::floor(x[d] / h));
+    }
+    return key;
+  }
+
+public:
+  SegmentBins(const std::vector<Segment> &segments, const std::vector<std::size_t> &taken,
+              int dim_, double h_);
+  std::vector<std::size_t> Near(const double *c, double reach) const;
+};
+
+SegmentBins::SegmentBins(const std::vector<Segment> &segments,
+                         const std::vector<std::size_t> &taken, int dim_, double h_)
+  : h(h_), dim(dim_), box(segments.size())
+{
+  for (const std::size_t k : taken)
+  {
+    const Segment &s = segments[k];
+    double length = 0.0;
+    for (int d = 0; d < dim; d++)
+    {
+      const double u = s.first[d], v = u + s.direction[d];
+      box[k][d] = std::min(u, v), box[k][3 + d] = std::max(u, v);
+      length += s.direction[d] * s.direction[d];
+    }
+    const auto n = static_cast<std::int64_t>(std::ceil(2.0 * std::sqrt(length) / h));
+    for (std::int64_t i = 0; i <= n; i++)
+    {
+      const double t = (n > 0) ? static_cast<double>(i) / static_cast<double>(n) : 0.0;
+      double x[3] = {};
+      for (int d = 0; d < dim; d++)
+      {
+        x[d] = s.first[d] + t * s.direction[d];
+      }
+      cells.emplace_back(KeyOf(x), k);
+    }
+  }
+  std::sort(cells.begin(), cells.end());
+  cells.erase(std::unique(cells.begin(), cells.end()), cells.end());
+}
+
+std::vector<std::size_t> SegmentBins::Near(const double *c, double reach) const
+{
+  Key lo{}, hi{};
+  double count = 1.0;
+  for (int d = 0; d < dim; d++)
+  {
+    lo[d] = static_cast<std::int64_t>(std::floor((c[d] - reach - h) / h));
+    hi[d] = static_cast<std::int64_t>(std::floor((c[d] + reach + h) / h));
+    count *= static_cast<double>(hi[d] - lo[d] + 1);
+  }
+  std::vector<std::size_t> found;
+  if (count > static_cast<double>(cells.size()))  // a ball wider than the grid holds
+  {
+    for (const auto &[key, k] : cells)
+    {
+      bool inside = true;
+      for (int d = 0; d < dim; d++)
+      {
+        inside = inside && key[d] >= lo[d] && key[d] <= hi[d];
+      }
+      if (inside)
+      {
+        found.push_back(k);
+      }
+    }
+  }
+  else  // every cell of the box by one index over the dimensions (2D and 3D alike)
+  {
+    const auto total = static_cast<std::int64_t>(count);
+    for (std::int64_t i = 0; i < total; i++)
+    {
+      Key key{};
+      std::int64_t rest = i;
+      for (int d = 0; d < dim; d++)
+      {
+        const std::int64_t n = hi[d] - lo[d] + 1;
+        key[d] = lo[d] + rest % n, rest /= n;
+      }
+      auto it =
+          std::lower_bound(cells.begin(), cells.end(), std::make_pair(key, std::size_t{0}));
+      for (; it != cells.end() && it->first == key; ++it)
+      {
+        found.push_back(it->second);
+      }
+    }
+  }
+  std::sort(found.begin(), found.end());
+  found.erase(std::unique(found.begin(), found.end()), found.end());
+  std::erase_if(found,
+                [&](std::size_t k)
+                {
+                  bool out = false;
+                  for (int d = 0; d < dim; d++)
+                  {
+                    out = out || c[d] < box[k][d] - reach || c[d] > box[k][3 + d] + reach;
+                  }
+                  return out;
+                });
+  return found;
+}
+
+// A held element's rules for this build's element (ruling WR-R41 (2)): its rule order and
+// near segments are this element's (end points bit for bit, in their order) and their slots
+// pair one to one, order kept, wanted with wanted: each held (index, rules) then moves to
+// (the paired slot's index in `wanted`, rules), in its order; else false, nothing moved.
+bool KeepElementRules(PartitionCellRules::Element &held, int order,
+                      const std::vector<Segment> &near,
+                      const std::vector<Segment> &held_segments,
+                      const std::vector<int> &held_slots, const std::set<int> &held_wanted,
+                      const std::map<int, std::size_t> &wanted,
+                      std::vector<std::pair<std::size_t, ElementRules>> &slots)
+{
+  const auto same = [](double x, double y)
+  { return std::bit_cast<std::uint64_t>(x) == std::bit_cast<std::uint64_t>(y); };
+  if (held.order != order || held.near.size() != near.size())
+  {
+    return false;
+  }
+  std::map<int, int> to;  // a held slot -> this build's
+  for (std::size_t j = 0; j < near.size(); j++)
+  {
+    const Segment &a = held_segments[held.near[j]], &b = near[j];
+    bool equal = (held_wanted.count(a.slot) > 0) == (wanted.count(b.slot) > 0);
+    for (int d = 0; d < 3; d++)
+    {
+      equal = equal && same(a.first[d], b.first[d]) && same(a.direction[d], b.direction[d]);
+    }
+    if (!equal || to.emplace(a.slot, b.slot).first->second != b.slot)
+    {
+      return false;
+    }
+  }
+  for (auto it = to.begin(); it != to.end() && std::next(it) != to.end(); ++it)
+  {
+    if (!(it->second < std::next(it)->second))
+    {
+      return false;
+    }
+  }
+  for (auto &[k, rules] : held.slots)
+  {
+    slots.emplace_back(wanted.at(to.at(held_slots[k])), std::move(rules));
+  }
+  return true;
+}
+
+}  // namespace
+
+std::vector<std::array<double, 2>>
+PartitionCellEnergies(const mfem::ParFiniteElementSpace &fespace, const CellIntegrand &q,
+                      const Permittivity &epsilon, const std::vector<Segment> &segments,
+                      double radius, double tie_tolerance, const std::vector<int> &slots,
+                      bool axisymmetric)
+{
+  const PartitionCellRules rules = BuildPartitionCellRules(
+      fespace, segments, radius, tie_tolerance, slots, axisymmetric);
+  return ApplyPartitionCellRules(rules, fespace, q, epsilon);
+}
+
+namespace
+{
+
+// BuildPartitionCellRules, an element's rules taken from `held` (when not null) where
+// KeepElementRules finds them this build's (ruling WR-R41 (2)).
+PartitionCellRules BuildRulesFrom(const mfem::ParFiniteElementSpace &fespace,
+                                  const std::vector<Segment> &segments, double radius,
+                                  double tie_tolerance, const std::vector<int> &slots,
+                                  bool axisymmetric, PartitionCellRules *held,
+                                  const std::vector<Segment> &held_segments,
+                                  const std::vector<int> &held_slots)
+{
+  std::map<int, std::size_t> wanted;
+  if (!(radius > 0.0) || !std::isfinite(radius))
+  {
+    throw std::invalid_argument("PartitionCellEnergies: a positive finite radius");
+  }
+  if (segments.size() > std::numeric_limits<std::uint32_t>::max())
+  {
+    throw std::invalid_argument(
+        "PartitionCellEnergies: more segments than the rules index");
+  }
+  for (std::size_t k = 0; k < slots.size(); k++)
+  {
+    if (!wanted.emplace(slots[k], k).second)
+    {
+      throw std::invalid_argument("PartitionCellEnergies: a slot wanted twice");
+    }
+  }
+  auto &mesh = *fespace.GetParMesh();
+  VerifyAxisymmetric(mesh, axisymmetric);
+  const int dim = mesh.SpaceDimension();
+  // Each local element's ball (the routine's own: the whole element's), their box and the
+  // coordinates' scale: the grid holds only the segments within reach of that box.
+  std::vector<std::array<double, 4>> ball(mesh.GetNE());
+  mfem::IsoparametricTransformation T;
+  std::array<double, 3> lo, hi;
+  lo.fill(std::numeric_limits<double>::infinity()), hi.fill(-lo[0]);
+  double r_max = 0.0, scale = 1.0;
+  for (int e = 0; e < mesh.GetNE(); e++)
+  {
+    mesh.GetElementTransformation(e, &T);
+    ElementMap map(T);
+    SubElement root = {};
+    for (int v = 1; v <= map.Dimension(); v++)
+    {
+      root[v][v - 1] = 1.0;
+    }
+    map.Ball(root, ball[e].data(), ball[e][3]);
+    r_max = std::max(r_max, ball[e][3]);
+    for (int d = 0; d < dim; d++)
+    {
+      lo[d] = std::min(lo[d], ball[e][d]), hi[d] = std::max(hi[d], ball[e][d]);
+      scale = std::max(scale, std::abs(ball[e][d]));
+    }
+  }
+  for (const auto &s : segments)
+  {
+    for (int d = 0; d < dim; d++)
+    {
+      scale =
+          std::max({scale, std::abs(s.first[d]), std::abs(s.first[d] + s.direction[d])});
+    }
+  }
+  const auto reach = [&](double r)
+  {
+    return (radius + 2.0 * r + tie_tolerance) * (1.0 + kReachMargin) +
+           kCoordinateMargin * scale;
+  };
+  std::vector<std::size_t> taken;  // the segments within reach of the elements' box
+  for (std::size_t k = 0; k < segments.size(); k++)
+  {
+    bool out = false;
+    for (int d = 0; d < dim; d++)
+    {
+      const double u = segments[k].first[d], v = u + segments[k].direction[d];
+      out = out || std::max(u, v) < lo[d] - reach(r_max) ||
+            std::min(u, v) > hi[d] + reach(r_max);
+    }
+    if (!out)
+    {
+      taken.push_back(k);
+    }
+  }
+  const SegmentBins bins(segments, taken, dim, 2.0 * radius);
+  PartitionCellRules out;
+  out.mesh = &mesh, out.slots = slots.size(), out.axisymmetric = axisymmetric;
+  out.segments = segments.size(), out.radius = radius, out.tie_tolerance = tie_tolerance;
+  const auto bits = [](double x) { return std::bit_cast<std::uint64_t>(x); };
+  if (held != nullptr &&
+      (held->mesh != &mesh || held->axisymmetric != axisymmetric ||
+       bits(held->radius) != bits(radius) ||
+       bits(held->tie_tolerance) != bits(tie_tolerance) ||
+       held->segments != held_segments.size() || held->slots != held_slots.size()))
+  {
+    held = nullptr;  // nothing of it is this build's
+  }
+  const std::set<int> held_wanted(held_slots.begin(), held_slots.end());
+  std::size_t next = 0;  // the first held element not before the current one
+  PartitionWork &local = out.work;
+  std::vector<ElementRules> rules;
+  std::vector<int> owned_slots;
+  const auto started = std::chrono::steady_clock::now();
+  for (int e = 0; e < mesh.GetNE(); e++)
+  {
+    std::vector<Segment> near;
+    std::vector<std::uint32_t> index;
+    std::set<int> owned;  // the wanted slots among them, increasing
+    for (const std::size_t k : bins.Near(ball[e].data(), reach(ball[e][3])))
+    {
+      near.push_back(segments[k]);
+      index.push_back(static_cast<std::uint32_t>(k));
+      if (wanted.count(segments[k].slot) > 0)
+      {
+        owned.insert(segments[k].slot);
+      }
+    }
+    // A vector-valued element's field (ND_p: degree p) has the degree of an H1_(p+1)
+    // potential's gradient: its order + 1 integrates eps |E|^2 (degree 2p) exactly on an
+    // affine element (ruling WM-R7 Q1); a scalar (H1) element's order is the potential's.
+    const mfem::FiniteElement &fe = *fespace.GetFE(e);
+    const int order =
+        fe.GetOrder() + (fe.GetRangeType() == mfem::FiniteElement::VECTOR ? 1 : 0);
+    if (owned.empty())
+    {
+      continue;
+    }
+    owned_slots.assign(owned.begin(), owned.end());
+    local.elements++;
+    local.slot_elements += static_cast<std::int64_t>(owned_slots.size());
+    local.near_segments += static_cast<std::int64_t>(near.size());
+    PartitionCellRules::Element stored{e, {}, order, std::move(index)};
+    while (held != nullptr && next < held->elements.size() &&
+           held->elements[next].element < e)
+    {
+      next++;
+    }
+    if (held != nullptr && next < held->elements.size() &&
+        held->elements[next].element == e &&
+        KeepElementRules(held->elements[next], order, near, held_segments, held_slots,
+                         held_wanted, wanted, stored.slots))
+    {
+      local.kept++;
+    }
+    else
+    {
+      mesh.GetElementTransformation(e, &T);
+      const CellIndicator cell(std::move(near), radius, tie_tolerance, owned_slots[0], dim);
+      const auto built = BuildSlotRules(
+          T, cell, owned_slots, CallerRuleOrder(order, T, axisymmetric), rules, local);
+      for (std::size_t i = 0; i < owned_slots.size(); i++)
+      {
+        if (built[i])
+        {
+          stored.slots.emplace_back(wanted.at(owned_slots[i]), std::move(rules[i]));
+        }
+      }
+    }
+    for (const auto &[k, slot_rules] : stored.slots)
+    {
+      local.rule_points +=
+          slot_rules.level[0].GetNPoints() + slot_rules.level[1].GetNPoints();
+    }
+    out.elements.push_back(std::move(stored));
+  }
+  local.seconds =
+      std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+  return out;
+}
+
+}  // namespace
+
+PartitionCellRules BuildPartitionCellRules(const mfem::ParFiniteElementSpace &fespace,
+                                           const std::vector<Segment> &segments,
+                                           double radius, double tie_tolerance,
+                                           const std::vector<int> &slots, bool axisymmetric)
+{
+  return BuildRulesFrom(fespace, segments, radius, tie_tolerance, slots, axisymmetric,
+                        nullptr, {}, {});
+}
+
+PartitionCellRules RebuildPartitionCellRules(
+    const mfem::ParFiniteElementSpace &fespace, const std::vector<Segment> &segments,
+    double radius, double tie_tolerance, const std::vector<int> &slots,
+    PartitionCellRules &&held, const std::vector<Segment> &held_segments,
+    const std::vector<int> &held_slots, bool axisymmetric)
+{
+  PartitionCellRules out = BuildRulesFrom(fespace, segments, radius, tie_tolerance, slots,
+                                          axisymmetric, &held, held_segments, held_slots);
+  held = PartitionCellRules{};
+  return out;
+}
+
+std::vector<std::array<double, 2>>
+ApplyPartitionCellRules(const PartitionCellRules &rules,
+                        const mfem::ParFiniteElementSpace &fespace, const CellIntegrand &q,
+                        const Permittivity &epsilon)
+{
+  auto &mesh = *fespace.GetParMesh();
+  if (rules.mesh != &mesh)
+  {
+    throw std::invalid_argument("ApplyPartitionCellRules: a space on another mesh");
+  }
+  const int dim = mesh.SpaceDimension();
+  std::vector<std::array<CompensatedSum, 2>> totals(rules.slots);
+  mfem::IsoparametricTransformation T;
+  mfem::DenseMatrix eps(dim);
+  mfem::Vector x(dim);
+  for (const auto &element : rules.elements)
+  {
+    if (element.slots.empty())
+    {
+      continue;  // near a wanted slot, met by none
+    }
+    mesh.GetElementTransformation(element.element, &T);
+    epsilon(mesh.GetAttribute(element.element), eps);
+    for (const auto &[k, slot_rules] : element.slots)
+    {
+      for (int l = 0; l < 2; l++)
+      {
+        totals[k][l].Add(
+            ElementCellEnergy(T, slot_rules.level[l], eps, rules.axisymmetric, x, q));
+      }
+    }
+  }
+  std::vector<std::array<double, 2>> energies(rules.slots);
+  for (std::size_t k = 0; k < rules.slots; k++)
+  {
+    energies[k] = {totals[k][0].Value(), totals[k][1].Value()};
+  }
+  Mpi::GlobalSum(static_cast<int>(2 * rules.slots), energies.data()->data(),
                  mesh.GetComm());
   return energies;
 }

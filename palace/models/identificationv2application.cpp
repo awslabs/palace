@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdio>
+#include <limits>
 #include <stdexcept>
 #include <utility>
 
@@ -528,10 +529,12 @@ SubSlotAssignment AssignSubSlots(const StoredEntry &entry,
     if (spans[k].first > to)
     {
       covered += to - from;
+      assignment.covered.push_back({from, to});
       from = spans[k].first;
     }
     to = std::max(to, spans[k].second);
   }
+  assignment.covered.push_back({from, to});
   assignment.uncovered = std::max(0.0, length - (covered + (to - from)));
   // The chain: the pieces in their order along the stretch, each run in its sense; EXCESS =
   // the chain's length before the stretch's first point and after its last.
@@ -541,6 +544,7 @@ SubSlotAssignment AssignSubSlots(const StoredEntry &entry,
   for (const auto &piece : pieces)
   {
     assignment.slots.push_back(piece.sub_slot->slot);
+    assignment.spans.push_back({piece.from, piece.to});
     const auto &line = piece.sub_slot->polyline;
     for (std::size_t k = 0, points = line.size() / 3; k < points; k++)
     {
@@ -557,6 +561,71 @@ SubSlotAssignment AssignSubSlots(const StoredEntry &entry,
                            assignment.excess[0] > kSubSlotEndBound * t ||
                            assignment.excess[1] > kSubSlotEndBound * t;
   return assignment;
+}
+
+namespace
+{
+
+// p's place on a stretch (CoveredOnStretch's and SpanOnStretch's one rule): its nearest
+// polyline (the first of equal distance; none: stretch.size()) and its arclength there.
+std::pair<std::size_t, double>
+PlaceOnStretch(const std::vector<std::vector<double>> &stretch, const double *p)
+{
+  std::size_t line = stretch.size();
+  Nearest best{std::numeric_limits<double>::infinity(), 0.0};
+  for (std::size_t k = 0; k < stretch.size(); k++)
+  {
+    if (stretch[k].size() < 3)
+    {
+      continue;
+    }
+    const auto n = NearestOnPolyline(stretch[k], p);
+    if (n.distance < best.distance)
+    {
+      best = n, line = k;
+    }
+  }
+  return {line, best.along};
+}
+
+}  // namespace
+
+bool CoveredOnStretch(const std::vector<std::vector<double>> &stretch,
+                      const std::vector<std::vector<std::array<double, 2>>> &covered,
+                      const double *p)
+{
+  if (stretch.size() != covered.size())
+  {
+    throw std::invalid_argument("CoveredOnStretch: one covered list a polyline");
+  }
+  const auto [line, along] = PlaceOnStretch(stretch, p);
+  for (std::size_t k = 0; line < covered.size() && k < covered[line].size(); k++)
+  {
+    if (covered[line][k][0] <= along && along <= covered[line][k][1])
+    {
+      return true;
+    }
+  }
+  return false;
+}
+
+std::array<std::int64_t, 2>
+SpanOnStretch(const std::vector<std::vector<double>> &stretch,
+              const std::vector<std::vector<std::array<double, 2>>> &spans, const double *p)
+{
+  if (stretch.size() != spans.size())
+  {
+    throw std::invalid_argument("SpanOnStretch: one list of spans a polyline");
+  }
+  const auto [line, along] = PlaceOnStretch(stretch, p);
+  for (std::size_t k = 0; line < spans.size() && k < spans[line].size(); k++)
+  {
+    if (spans[line][k][0] <= along && along <= spans[line][k][1])
+    {
+      return {static_cast<std::int64_t>(line), static_cast<std::int64_t>(k)};
+    }
+  }
+  return {static_cast<std::int64_t>(line), -1};
 }
 
 }  // namespace palace::identv2

@@ -8,6 +8,7 @@
 // (ii) load, potentials, amplitudes and energies beside route6's nodal values).
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -16,6 +17,7 @@
 #include <limits>
 #include <map>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <vector>
 #include <catch2/catch_message.hpp>
@@ -832,6 +834,27 @@ TEST_CASE("IdentificationV2 application: a member's cover chained by geometry (G
   CHECK(shuffled.slots == std::vector<int>{3, 5, 7});
   CHECK_FALSE(shuffled.to_fallback);
   CHECK(std::max({shuffled.uncovered, shuffled.excess[0], shuffled.excess[1]}) <= 1.0e-12);
+  // W4d: each assigned sub-slot's span, aligned with `slots`; a point's sub-slot is the
+  // first closed span holding its place (the shared end 3: sub-slot 3's), none in a gap
+  // (where CoveredOnStretch is false too).
+  REQUIRE(shuffled.spans.size() == 3);
+  for (std::size_t i = 0; i < 3; i++)
+  {
+    CHECK(std::abs(shuffled.spans[i][0] - 3.0 * double(i)) <= 1.0e-12);
+    CHECK(std::abs(shuffled.spans[i][1] - 3.0 * double(i + 1)) <= 1.0e-12);
+  }
+  const std::vector<std::vector<double>> line = {stretch};
+  const std::vector<std::vector<std::array<double, 2>>> spans = {shuffled.spans},
+                                                        gapped = {{shuffled.spans[0],
+                                                                   shuffled.spans[2]}};
+  const double p0[3] = {1.0, 0.4, 0.0}, p1[3] = {3.0, -0.2, 0.0}, p2[3] = {7.5, 0.0, 0.0},
+               p3[3] = {4.5, 0.1, 0.0};
+  CHECK(SpanOnStretch(line, spans, p0) == std::array<std::int64_t, 2>{0, 0});
+  CHECK(SpanOnStretch(line, spans, p1) == std::array<std::int64_t, 2>{0, 0});
+  CHECK(SpanOnStretch(line, spans, p2) == std::array<std::int64_t, 2>{0, 2});
+  CHECK(SpanOnStretch(line, gapped, p3) == std::array<std::int64_t, 2>{0, -1});
+  CHECK_FALSE(CoveredOnStretch(line, {{{0.0, 3.0}, {6.0, 9.0}}}, p3));
+  CHECK_THROWS_AS(SpanOnStretch(line, {}, p0), std::invalid_argument);
   // An interior gap between two sub-slots: 1.5 t uncovered is printed and kept; 3 t SLOTS.
   for (const double gap : {1.5, 3.0})
   {
@@ -963,4 +986,56 @@ TEST_CASE("IdentificationV2 application battery on the end-to-end records (T17-b
       "energy through the core / its room %.2e\n",
       entries, cells, refused, worst_route, worst_relproj, worst_check, worst_a,
       worst_room);
+}
+
+TEST_CASE(
+    "IdentificationV2 application: THE COVERED INTERVALS of a member's sub-slots and a "
+    "point's place on its stretch (P7-R72)",
+    "[identificationv2][Serial]")
+{
+  // A straight stretch (um) from (-1, 0, 0) to (14, 0, 0); sub-slots 0 (0-4), 3 (4.5-6.5)
+  // and 2 (6-8) along it: their spans 1-5, 5.5-7.5 and 7-9 merge to [1, 5] and [5.5, 9];
+  // UNCOVERED 15 - 7.5. The union is what a foot is read against: IN inside it (closed
+  // ends), OWN-STRETCH in the gap and beyond the last span.
+  auto test = LoadEntry(DataDir() / kEntryFiles[0]);
+  auto &entry = test.entry;
+  entry.sub_slots = {{0, {0.0, 0.0, 0.0, 4.0, 0.0, 0.0}},
+                     {3, {4.5, 0.0, 0.0, 6.5, 0.0, 0.0}},
+                     {2, {6.0, 0.0, 0.0, 8.0, 0.0, 0.0}}};
+  const double t = 0.02 * 1.9;
+  const std::vector<double> line = {-1.0, 0.0, 0.0, 14.0, 0.0, 0.0};
+  const auto a = AssignSubSlots(entry, line, t);
+  CHECK(a.slots == std::vector<int>{0, 3, 2});
+  REQUIRE(a.covered.size() == 2);
+  const auto near = [](double x, double y) { return std::abs(x - y) <= 1.0e-12; };
+  CHECK((near(a.covered[0][0], 1.0) && near(a.covered[0][1], 5.0)));
+  CHECK((near(a.covered[1][0], 5.5) && near(a.covered[1][1], 9.0)));
+  CHECK(near(a.uncovered, 7.5));
+  // No sub-slot within t: nothing covered, the whole stretch uncovered.
+  const auto far =
+      AssignSubSlots(entry, std::vector<double>{0.0, 5.0, 0.0, 3.0, 5.0, 0.0}, t);
+  CHECK(far.covered.empty());
+  CHECK(far.to_fallback);
+  // A point's place: its nearest polyline and arclength there.
+  const std::vector<std::vector<double>> one = {line};
+  const std::vector<std::vector<std::array<double, 2>>> cover = {a.covered};
+  const auto In = [&](double x, double y)
+  {
+    const double p[3] = {x, y, 0.0};
+    return CoveredOnStretch(one, cover, p);
+  };
+  CHECK(In(2.0, 0.01));
+  CHECK(In(0.0, 0.0));        // along 1: the interval's closed end
+  CHECK(In(4.0, -0.3));       // along 5
+  CHECK_FALSE(In(4.2, 0.0));  // along 5.2: the gap
+  CHECK(In(4.5, 0.0));        // along 5.5
+  CHECK_FALSE(In(13.0, 0.0));
+  CHECK_FALSE(In(-1.0, 0.0));  // along 0: before the first span
+  // Two polylines: the nearer one's cover is read (the second covers nothing).
+  const std::vector<std::vector<double>> two = {line, {0.0, 5.0, 0.0, 3.0, 5.0, 0.0}};
+  const std::vector<std::vector<std::array<double, 2>>> covers = {a.covered, {}};
+  const double upper[3] = {1.0, 4.9, 0.0}, lower[3] = {1.0, 0.2, 0.0};
+  CHECK_FALSE(CoveredOnStretch(two, covers, upper));
+  CHECK(CoveredOnStretch(two, covers, lower));
+  CHECK_THROWS_AS(CoveredOnStretch(two, cover, lower), std::invalid_argument);
 }

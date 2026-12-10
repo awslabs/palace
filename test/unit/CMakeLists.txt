@@ -117,6 +117,7 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2problems.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2library.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2lookup.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2lookupscan.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2handover.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2keys.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2stationsmp.cpp
@@ -133,6 +134,12 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2ownercellsmesh.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2expansions.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2cellread.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2serving.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2servingenergies.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2servingcells.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2electrostaticserving.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2contactruns.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2elementimage.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-initialguess.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-interfaceownership.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-interfaceregion.cpp

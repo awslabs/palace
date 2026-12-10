@@ -476,6 +476,17 @@ its interfaces) or `region` (a box value): their verdicts are of that value; an 
 row shows one interface's share and carries its `Type`'s verdicts. The values are the
 fixed-trace corrected participations (`p corrected (fixed-trace)`).
 
+With the developer switch `"IdentificationV2"` on and a Version-4 library, an
+electrostatic run adds the rows of the new identification's route (the reference's
+section "Identification v2: serving a Version-4 library"): their corrected participation
+is the corrected interface energy over the energy-consistent total `E_cons` at fixed
+trace, the run prints both totals (`E_raw` and `E_cons`) and a coverage line a source and
+a `Type` (served and raw by word, adding to 100 %), and their summary word is `DO-NOT-USE`
+until that route's resolution study gives its word. **A terminal configuration made by
+attribute must hold one potential a connected conductor**: where a terminal and the
+ground (or two terminals) meet on one connected piece of metal, the energy near it stays
+raw and the run names the conductor.
+
 The convergence indicator is the change per doubling of the unknowns, read against the
 latest earlier level with at least 20 % fewer unknowns and only when the mesh at that
 value's own edges was refined since then (otherwise `MOVING: CELL-NOT-REFINED`: on a large

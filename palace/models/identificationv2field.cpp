@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <exception>
 #include <fstream>
 #include <iterator>
 #include <limits>
@@ -1806,12 +1807,29 @@ StoredBuild ReadStoredBuild(const fs::path &store, const StoreIndex &index,
                             const StoreIndexRow &row, bool listed_twice,
                             const StoreReadOptions &options)
 {
+  return ReadStoredBuild(store, index, row, listed_twice, options, nullptr);
+}
+
+EntryFiles ReadEntryFiles(const fs::path &store, const std::string &name)
+{
+  EntryFiles files;
+  files.json = FileBytes(store / name / "entry.json");
+  std::error_code error;
+  files.npz = fs::exists(store / name / "entry.npz", error);
+  files.npz_unknown = static_cast<bool>(error);
+  return files;
+}
+
+StoredBuild ReadStoredBuild(const fs::path &store, const StoreIndex &index,
+                            const StoreIndexRow &row, bool listed_twice,
+                            const StoreReadOptions &options, const EntryFiles *files)
+{
   StoredBuild build;
   build.row = row;
   try
   {
     const fs::path dir = store / row.name;
-    const auto text = FileBytes(dir / "entry.json");
+    const auto text = files ? files->json : FileBytes(dir / "entry.json");
     if (!text)
     {
       Refuse("LISTING", row.name + ": no entry.json");
@@ -1839,7 +1857,9 @@ StoredBuild ReadStoredBuild(const fs::path &store, const StoreIndex &index,
     CheckLevelsAndBox(e);
     CheckCellStamp(e);
     const bool archive = !e.at("npz_sha256").is_null();
-    if (!archive && (e.at("state") == "BUILT" || fs::exists(dir / "entry.npz")))
+    const auto npz = [&]()
+    { return (files && !files->npz_unknown) ? files->npz : fs::exists(dir / "entry.npz"); };
+    if (!archive && (e.at("state") == "BUILT" || npz()))
     {
       Refuse("FIELD-TYPE", "npz_sha256 null");
     }
@@ -2331,8 +2351,106 @@ std::vector<int> OwnerBlocks(std::span<const std::int64_t> work, int ranks)
   return rank;
 }
 
+std::vector<int> EntryBlocks(std::span<const std::int64_t> work,
+                             std::span<const std::int64_t> first, int ranks)
+{
+  MFEM_VERIFY(work.size() == first.size(), "Entry blocks need one first row an item!");
+  std::vector<std::size_t> order(work.size());
+  std::iota(order.begin(), order.end(), std::size_t{0});
+  std::stable_sort(order.begin(), order.end(),
+                   [&](std::size_t a, std::size_t b) { return first[a] < first[b]; });
+  std::vector<std::int64_t> ordered(work.size());
+  for (std::size_t k = 0; k < order.size(); k++)
+  {
+    ordered[k] = work[order[k]];
+  }
+  const auto blocks = OwnerBlocks(ordered, ranks);
+  std::vector<int> rank(work.size(), 0);
+  for (std::size_t k = 0; k < order.size(); k++)
+  {
+    rank[order[k]] = blocks[k];
+  }
+  return rank;
+}
+
+std::vector<std::int64_t> FirstCandidateRows(const StoreIndex &index,
+                                             const std::vector<std::string> &names,
+                                             MPI_Comm comm)
+{
+  const bool root = Mpi::Root(comm);
+  auto n = static_cast<std::int64_t>(root ? names.size() : 0);
+  Mpi::Broadcast(1, &n, 0, comm);
+  std::vector<std::int64_t> rows(static_cast<std::size_t>(n), 0);
+  if (root)
+  {
+    std::map<std::string, std::int64_t> row_of;  // a name's first row
+    for (std::size_t r = 0; r < index.rows.size(); r++)
+    {
+      row_of.emplace(index.rows[r].name, static_cast<std::int64_t>(r));
+    }
+    const auto none = static_cast<std::int64_t>(index.rows.size());
+    for (std::size_t i = 0; i < names.size(); i++)
+    {
+      const auto it = row_of.find(names[i]);
+      rows[i] = (it != row_of.end()) ? it->second : none;
+    }
+  }
+  Mpi::Broadcast(static_cast<int>(n), rows.data(), 0, comm);
+  return rows;
+}
+
 namespace
 {
+
+// M2's bytes (IndexRowsOfNames): an integer as its 8 bytes; a text as its size, then it.
+void PutInt(std::vector<char> &out, std::int64_t v)
+{
+  const auto *p = reinterpret_cast<const char *>(&v);
+  out.insert(out.end(), p, p + sizeof(v));
+}
+void PutText(std::vector<char> &out, std::string_view s)
+{
+  PutInt(out, static_cast<std::int64_t>(s.size()));
+  out.insert(out.end(), s.begin(), s.end());
+}
+std::int64_t GetInt(const std::vector<char> &in, std::size_t &at)
+{
+  MFEM_VERIFY(sizeof(std::int64_t) <= in.size() - at, "The index's rows end early!");
+  std::int64_t v = 0;
+  std::memcpy(&v, in.data() + at, sizeof(v));
+  at += sizeof(v);
+  return v;
+}
+std::string GetText(const std::vector<char> &in, std::size_t &at)
+{
+  const auto n = static_cast<std::size_t>(GetInt(in, at));
+  MFEM_VERIFY(n <= in.size() - at, "The index's rows end early!");
+  std::string s(in.data() + at, n);
+  at += n;
+  return s;
+}
+// The parent a build's entry.json names in box_of, read as CheckBoxAndRank reads it (none
+// where the file is not read or parsed, or box_of names no text: no row is looked up then).
+std::optional<std::string> BoxParentOf(const fs::path &store, const std::string &name)
+{
+  try
+  {
+    const auto text = FileBytes(store / name / "entry.json");
+    const json e = text ? ParseJson(*text, name + "/entry.json") : json();
+    const json &b = (e.is_object() && e.contains("box_of")) ? e.at("box_of") : json();
+    if (b.is_object() && b.contains("parent") && b.at("parent").is_string())
+    {
+      return b.at("parent").get<std::string>();
+    }
+  }
+  catch (const RefusedError &)  // not parsed (R1): refused at its read
+  {
+  }
+  catch (const std::exception &)
+  {
+  }
+  return std::nullopt;
+}
 
 // The rows of T of a stored archive from T's NPY header alone (npy::ReadNpzMemberHeader:
 // the end record, the central directory, T's local and NPY headers; review MINOR-7), 0
@@ -2350,7 +2468,169 @@ std::int64_t StoredTriangles(const fs::path &npz)
   return 0;
 }
 
+// The index's header for every rank: its refusal, Test, R, its fields without the lists.
+std::vector<char> IndexHeaderBytes(const StoreIndex &index)
+{
+  std::vector<char> out;
+  PutInt(out, index.refusal ? 1 : 0);
+  PutText(out, index.refusal ? index.refusal->check : "");
+  PutText(out, index.refusal ? index.refusal->what : "");
+  PutInt(out, index.test ? 1 : 0);
+  std::int64_t R = 0;
+  std::memcpy(&R, &index.matching_radius, sizeof(R));
+  PutInt(out, R);
+  json fields = index.fields.is_object() ? json::object() : index.fields;
+  for (auto item = index.fields.begin(); fields.is_object() && item != index.fields.end();
+       ++item)
+  {
+    if (item.key() != "Entries3D" && item.key() != "Sections")
+    {
+      fields[item.key()] = item.value();
+    }
+  }
+  PutText(out, fields.dump());
+  return out;
+}
+
+// The rows a rank asked for (`asked`: its names and its names' parents, as texts), in the
+// index's order, then the key refusals of their keys; `rows_of`: each name's rows.
+void PutRowsAsked(const StoreIndex &index,
+                  const std::map<std::string, std::vector<std::size_t>> &rows_of,
+                  const std::vector<char> &asked, std::size_t at, std::size_t end,
+                  std::vector<char> &out)
+{
+  std::set<std::size_t> rows;
+  while (at < end)
+  {
+    const auto it = rows_of.find(GetText(asked, at));
+    if (it != rows_of.end())
+    {
+      rows.insert(it->second.begin(), it->second.end());
+    }
+  }
+  std::set<std::string> keys;
+  PutInt(out, static_cast<std::int64_t>(rows.size()));
+  for (const auto r : rows)
+  {
+    const auto &row = index.rows[r];
+    for (const auto *text :
+         {&row.family, &row.key, &row.kind, &row.name, &row.entry_json_sha256, &row.state})
+    {
+      PutText(out, *text);
+    }
+    PutInt(out, row.served ? 1 : 0);
+    PutInt(out, row.rank ? 1 : 0);
+    PutInt(out, row.rank.value_or(0));
+    keys.insert(row.key);
+  }
+  std::erase_if(keys,
+                [&](const std::string &k) { return !index.key_refusals.contains(k); });
+  PutInt(out, static_cast<std::int64_t>(keys.size()));
+  for (const auto &key : keys)
+  {
+    const auto &refusal = index.key_refusals.at(key);
+    for (const auto *text : {&key, &refusal.check, &refusal.what})
+    {
+      PutText(out, *text);
+    }
+  }
+}
+
+// A rank's index of the header and its rows (IndexHeaderBytes, PutRowsAsked).
+StoreIndex IndexOfBytes(const std::vector<char> &header, const std::vector<char> &rows)
+{
+  StoreIndex index;
+  std::size_t at = 0;
+  const bool refused = GetInt(header, at) != 0;
+  StoreRefusal refusal{GetText(header, at)};
+  refusal.what = GetText(header, at);
+  index.refusal = refused ? std::optional(refusal) : std::nullopt;
+  index.test = GetInt(header, at) != 0;
+  const std::int64_t R = GetInt(header, at);
+  std::memcpy(&index.matching_radius, &R, sizeof(R));
+  index.fields = json::parse(GetText(header, at));
+  at = 0;
+  for (auto n = GetInt(rows, at); n > 0; n--)
+  {
+    auto &row = index.rows.emplace_back();
+    for (auto *text :
+         {&row.family, &row.key, &row.kind, &row.name, &row.entry_json_sha256, &row.state})
+    {
+      *text = GetText(rows, at);
+    }
+    row.served = GetInt(rows, at) != 0;
+    const bool ranked = GetInt(rows, at) != 0;
+    const std::int64_t rank = GetInt(rows, at);
+    row.rank = ranked ? std::optional(rank) : std::nullopt;
+  }
+  for (auto n = GetInt(rows, at); n > 0; n--)
+  {
+    const std::string key = GetText(rows, at);
+    StoreRefusal refusal{GetText(rows, at)};
+    refusal.what = GetText(rows, at);
+    index.key_refusals.emplace(key, std::move(refusal));
+  }
+  MFEM_VERIFY(at == rows.size(), "The index's rows hold more than they list!");
+  return index;
+}
+
 }  // namespace
+
+StoreIndex IndexRowsOfNames(const StoreIndex &index, const fs::path &store,
+                            const std::vector<std::string> &names, MPI_Comm comm)
+{
+  std::vector<char> asked;  // the rank's names, each with its entry's box_of parent
+  for (const auto &name : names)
+  {
+    PutText(asked, name);
+    if (const auto parent = BoxParentOf(store, name))  // never throws
+    {
+      PutText(asked, *parent);
+    }
+  }
+  // A failure of the root's rows or of a rank's parse is thrown after the collectives below
+  // (review A, MINOR-7): every rank takes part in them, the caller tells the stop on every
+  // rank.
+  std::exception_ptr failed;
+  Mpi::LargeGatherPlan plan;
+  const auto all = Mpi::GatherLarge(asked, 0, comm, &plan);
+  std::vector<char> header, rows;
+  std::vector<std::int64_t> counts(plan.counts.size(), 0);
+  if (Mpi::Root(comm))
+  {
+    try
+    {
+      header = IndexHeaderBytes(index);
+      std::map<std::string, std::vector<std::size_t>> rows_of;  // each name's rows
+      for (std::size_t r = 0; r < index.rows.size(); r++)
+      {
+        rows_of[index.rows[r].name].push_back(r);
+      }
+      for (std::size_t q = 0; q < counts.size(); q++)
+      {
+        const auto start = rows.size(), at = static_cast<std::size_t>(plan.offsets[q]);
+        PutRowsAsked(index, rows_of, all, at, at + static_cast<std::size_t>(plan.counts[q]),
+                     rows);
+        counts[q] = static_cast<std::int64_t>(rows.size() - start);
+      }
+    }
+    catch (...)
+    {
+      failed = std::current_exception();
+      header.clear(), rows.clear(), std::fill(counts.begin(), counts.end(), 0);
+    }
+  }
+  auto bytes = static_cast<std::int64_t>(header.size());
+  Mpi::Broadcast(1, &bytes, 0, comm);
+  header.resize(static_cast<std::size_t>(bytes));
+  Mpi::Broadcast(static_cast<int>(bytes), header.data(), 0, comm);
+  auto scattered = Mpi::ScattervLarge(rows, counts, 0, comm);
+  if (failed)
+  {
+    std::rethrow_exception(failed);
+  }
+  return IndexOfBytes(header, scattered);
+}
 
 std::vector<std::int64_t> PlacementWork(const fs::path &store, const StoreIndex &index,
                                         const std::vector<Placement> &placements,
@@ -2472,6 +2752,15 @@ std::array<double, 3> PlacedNormal(const PlacedFrame &f, const double *n)
   return {n[0] * M[0] + n[1] * M[2], n[0] * M[1] + n[1] * M[3], f.s_z * n[2]};
 }
 
+int SectionStationSz(int member_substrate_side)
+{
+  if (member_substrate_side != 1 && member_substrate_side != -1)
+  {
+    throw std::invalid_argument("SectionStationSz: a substrate side of +1 or -1");
+  }
+  return -member_substrate_side;
+}
+
 void ServeCandidates(std::vector<Placement> &block, HeldEntries &held,
                      const fs::path &store, const StoreIndex &index,
                      const StoreReadOptions &options)
@@ -2522,12 +2811,17 @@ void ServeCandidates(std::vector<Placement> &block, HeldEntries &held,
 
 GroupPotentials ReadGroupPotentials(const StoredBuild &build,
                                     std::span<const double> vertex_values,
-                                    double excitation_potential)
+                                    double excitation_potential,
+                                    std::span<const std::uint8_t> masked)
 {
   const auto &group = build.stored.group;
   MFEM_VERIFY(build.has_arrays && vertex_values.size() == group.size() &&
                   build.sheet.size() == group.size(),
               "Group potentials need a read 3D build and one value per wall vertex!");
+  if (!masked.empty() && masked.size() != group.size())
+  {
+    throw std::invalid_argument("ReadGroupPotentials: one mask flag a wall vertex");
+  }
   const auto G = static_cast<std::size_t>(build.stored.groups);
   GroupPotentials read;
   read.potential.assign(G, 0.0);
@@ -2535,7 +2829,8 @@ GroupPotentials ReadGroupPotentials(const StoredBuild &build,
   std::vector<std::size_t> contacts(G, 0);
   const auto sheet_contact = [&](std::size_t v)
   {
-    return group[v] >= 0 && static_cast<std::size_t>(group[v]) < G && build.sheet[v] == 1;
+    return group[v] >= 0 && static_cast<std::size_t>(group[v]) < G && build.sheet[v] == 1 &&
+           (masked.empty() || masked[v] == 0);
   };
   for (std::size_t v = 0; v < group.size(); v++)
   {
@@ -2566,12 +2861,18 @@ GroupPotentials ReadGroupPotentials(const StoredBuild &build,
                            : std::numeric_limits<double>::quiet_NaN();
     }
   }
-  const double bar =
-      kGroupSpreadBar * std::max(std::abs(excitation_potential), kGroupSpreadFloor);
+  const double drive = std::abs(excitation_potential);
+  const double bar = kRoundOffBar * drive;  // WR-R83: over the drive, no floor
   for (std::size_t k = 0; k < G; k++)
   {
     read.conductors = read.conductors || !std::isfinite(read.potential[k]) ||
                       !std::isfinite(read.spread[k]) || read.spread[k] > bar;
+    if (std::isfinite(read.spread[k]))
+    {
+      const double r = (read.spread[k] > 0.0) ? read.spread[k] / drive : 0.0;
+      read.spread_over_drive =
+          std::isnan(read.spread_over_drive) ? r : std::max(read.spread_over_drive, r);
+    }
   }
   return read;
 }

@@ -294,6 +294,18 @@ struct PointOwner
 PointOwner OwnerOfPoint(const OwnerGeometry &geometry, const SegmentGrid &grid,
                         const Point3 &x);
 
+// THE FOOT ON A GIVEN OWNER (the wiring's cells, W4): a sample's owner is the cut's and is
+// never decided again; its foot by OwnerOfPoint's rule (C34) among the candidates
+// OwnerOfPoint keeps (within delta of the nearest, the dominated dropped): the nearest of
+// `owner`'s, two within delta the lexicographically smaller. found false: none of its kept.
+struct OwnerFoot
+{
+  bool found = false;
+  Foot foot;
+};
+OwnerFoot FootOnOwner(const OwnerGeometry &geometry, const SegmentGrid &grid,
+                      const Point3 &x, std::int32_t owner);
+
 // The columns of P3b's lists that a foot's cell reads (design note 6.7 (0)): of LIST
 // StationList chain, s_lo, s_hi (indexed by station id); of LIST SubStretches chain,
 // ev_node0, ev_node1 (the chain's kept-node index of a KEPT-NODE event, else -1), station0,
@@ -309,6 +321,10 @@ struct SubStretchColumns
   std::span<const std::int64_t> station0;
 };
 inline constexpr std::int64_t kFootCellWedge = -1, kFootCellNone = -2;
+
+// A WEDGE FOOT (design note 3.6 (3); P4-R23): a chain end, or a kept node that turns
+// convexly (its exact turn sign positive). FootCell's first rule; the wiring's too (W4b).
+bool WedgeFoot(const Foot &foot);
 
 // mod as the non-negative remainder of a by L > 0, in [0, L) (design note 3.6 (3); not C's
 // fmod): a value that rounds to L is the largest double below L.

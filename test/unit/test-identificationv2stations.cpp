@@ -13,6 +13,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <functional>
+#include <limits>
 #include <numeric>
 #include <set>
 #include <string>
@@ -545,7 +546,8 @@ struct StationRun
 };
 StationRun RunStations(mfem::ParMesh &mesh, const std::vector<SectionStretch> &stretches,
                        const HeldEntries &held, const Field &g, int order,
-                       double length_scale = 1.0)
+                       double length_scale = 1.0, double t_um = 0.0,
+                       const SectionIntegrand &integrand = {})
 {
   StationRun run;
   const double R = 1.0, tau = kInFaceToleranceOverR * R, ls = length_scale;
@@ -564,9 +566,9 @@ StationRun RunStations(mfem::ParMesh &mesh, const std::vector<SectionStretch> &s
   u.ProjectCoefficient(c);
   const std::array<const mfem::ParGridFunction *, 1> fields = {&u};
   const std::array<double, 1> excitation = {1.0};
-  run.apps =
-      ApplySectionsAtStations(mesh, stretches, run.blocks, run.stations, held, fields,
-                              excitation, {tau * ls, kDeltaOutOverR * R * ls, ls});
+  run.apps = ApplySectionsAtStations(
+      mesh, stretches, run.blocks, run.stations, held, fields, excitation,
+      {tau * ls, kDeltaOutOverR * R * ls, ls, t_um}, integrand);
   return run;
 }
 
@@ -643,8 +645,10 @@ double GroupPointValue(const Field &g, const std::vector<double> &points, std::s
 // word is the same bits (the reference on one process against a partition).
 void CompareRuns(const StationRun &run, const StationRun &reference)
 {
+  std::size_t amplitudes_compared = 0, served_apps = 0;
   for (const auto &app : run.apps)
   {
+    served_apps += app.fallback.empty();
     const auto &ref =
         *std::find_if(reference.apps.begin(), reference.apps.end(),
                       [&](const auto &r) { return r.stretch == app.stretch; });
@@ -663,7 +667,11 @@ void CompareRuns(const StationRun &run, const StationRun &reference)
                     a.fields.size() != r.fields.size());
       for (std::size_t f = 0; f < std::min(a.fields.size(), r.fields.size()); f++)
       {
+        // Q3 (WR-R58): a served station's load is emptied once its amplitudes are formed:
+        // the amplitudes are what is compared (the loads only as empty on both sides).
+        amplitudes_compared += !a.fields[f].amplitudes.empty();
         differing += (a.fields[f].load != r.fields[f].load ||
+                      (!a.fields[f].amplitudes.empty() && !a.fields[f].load.empty()) ||
                       a.fields[f].amplitudes != r.fields[f].amplitudes ||
                       a.fields[f].energies.size() != r.fields[f].energies.size());
         for (std::size_t t = 0;
@@ -688,6 +696,7 @@ void CompareRuns(const StationRun &run, const StationRun &reference)
       }
     }
   }
+  CHECK((served_apps == 0 || amplitudes_compared > 0));
 }
 
 }  // namespace
@@ -744,7 +753,9 @@ double CheckClosedForm(const StationRun &run, const std::vector<SectionStretch> 
     REQUIRE(app.fallback.empty());
     const auto &s = stretches[app.stretch];
     const auto &b = held.builds.at(s.build);
-    const int s_z = (s.substrate_side == 1) ? 1 : -1;
+    // The physics (WR-R22), not the product's rule: a section is stored canonical, its own
+    // substrate at y < 0 lands on the member's substrate side, whatever the entry's side.
+    const int s_z = -s.substrate_side;
     std::vector<double> V;
     for (const auto &pts : s.group_points)
     {
@@ -800,7 +811,8 @@ TEST_CASE("IdentificationV2 stations: T-QUAD, a station's K-vector against its c
   // A polynomial potential of degree p (2, 4) written exactly into H1 of order p on the box
   // [0, 20] x [-8, 8]^2 um (cells of 2 um); three stretches: along x on the mesh's edge
   // line (mesh nodes every 2 um), along x off every node line with the metal on its right
-  // and a mirrored substrate side (s_z = -1), along y on a node line; a synthetic section
+  // and the member's substrate below (s_z = +1; the others' above: s_z = -1, WR-R22),
+  // along y on a node line; a synthetic section
   // of half-width 3 um, K = 6. Every station's K-vector equals the closed form (the wall's
   // loads integrated directly) within 1e-13; the sums too; the same bits in every
   // partition.
@@ -835,6 +847,16 @@ TEST_CASE("IdentificationV2 stations: T-QUAD, a station's K-vector against its c
     const double worst = CheckClosedForm(reference, stretches, held, g);
     CHECK(worst <= 1.0e-13);
     Report(p == 2 ? "known-closed-form-p2" : "known-closed-form-p4", worst);
+    // THE FOUR PAIRS (WR-R22): the same stretches (member sides +1 and -1) against entries
+    // built on the other side (-1): the same placement and closed form (the entry's side
+    // decides nothing); with +1 above, the pairs a frame by the entry's side mirrored.
+    HeldEntries other = held;
+    for (auto &[name, b] : other.builds)
+    {
+      b.entry["substrate_side"] = -1;
+    }
+    CHECK(CheckClosedForm(RunStations(whole, stretches, other, g, p), stretches, other,
+                          g) <= 1.0e-13);
     ForEachPartition([&](bool renumbered) { return Box(box, renumbered); },
                      [&](mfem::ParMesh &mesh)
                      { CompareRuns(RunStations(mesh, stretches, held, g, p), reference); });
@@ -938,6 +960,47 @@ TEST_CASE("IdentificationV2 stations: T-QUAD, the box in mm against the box in u
                    });
 }
 
+TEST_CASE("IdentificationV2 stations: a section integrand's extra segments are walked and "
+          "never loaded (the Maxwell route's walk edit, ruling WM-R28)",
+          "[identificationv2][Serial]")
+{
+  // The T-QUAD box and its first stretch (p = 2) with one extra segment a station (the
+  // stored section's (0, 0) -> (1, 0), held by the side (0, 1)): every application bit for
+  // bit as without it (CompareRuns), the foot told at every station and field once, and
+  // each segment's pieces in order and tiling [0, 1] (their ends shared to 1e-12).
+  HeldEntries held;
+  held.builds.emplace("sec", SectionBuild("sec", 3.0, 6, 6));
+  const std::vector<SectionStretch> stretches = {
+      Stretch(0, "sec", {0, 0, 0, 20, 0, 0}, 1.0, 19.0, 1, 1, {{10, -5, 0}, {10, 5, 0}})};
+  const BoxSpec box;
+  auto serial = Box(box, false);
+  mfem::ParMesh whole(MPI_COMM_SELF, serial);
+  const auto reference = RunStations(whole, stretches, held, Quadratic, 2);
+  SectionIntegrand extra;
+  std::size_t told = 0, tiled = 0;
+  extra.feet = [](std::size_t, std::size_t, const StoredBuild &, std::uint8_t)
+  { return std::vector<std::array<double, 6>>{{0.0, 0.0, 1.0, 0.0, 0.0, 1.0}}; };
+  extra.foot = [&](std::size_t, std::size_t, std::size_t,
+                   std::vector<std::vector<PieceValues>> &&pieces)
+  {
+    told++;
+    REQUIRE(pieces.size() == 1);
+    double t = 0.0;
+    bool ordered = !pieces[0].empty();
+    for (const auto &piece : pieces[0])
+    {
+      ordered = ordered && std::abs(piece.t0 - t) <= 1.0e-12 && piece.t1 > piece.t0;
+      t = piece.t1;
+    }
+    tiled += (ordered && std::abs(t - 1.0) <= 1.0e-12) ? 1 : 0;
+  };
+  const auto with = RunStations(whole, stretches, held, Quadratic, 2, 1.0, 0.0, extra);
+  CompareRuns(with, reference);
+  REQUIRE(!reference.apps.empty());
+  CHECK(told == reference.apps[0].stations.size());  // one field
+  CHECK(tiled == told);
+}
+
 TEST_CASE(
     "IdentificationV2 stations: T-QUAD, a field with a kink at a cell face in the wall",
     "[identificationv2][Serial][Parallel]")
@@ -964,8 +1027,8 @@ TEST_CASE(
   // The closed form that ignores the kink differs (the test sees the split).
   const auto &b = held.builds.at("kink");
   const auto &st = reference.stations[0].stations[0];
-  const auto split = ClosedFormLoad(b, st, 1, 1, g, 2.0),
-             whole_load = ClosedFormLoad(b, st, 1, 1, g);
+  const auto split = ClosedFormLoad(b, st, 1, -1, g, 2.0),
+             whole_load = ClosedFormLoad(b, st, 1, -1, g);
   double moved = 0.0;
   for (std::size_t k = 0; k < split.size(); k++)
   {
@@ -1020,21 +1083,34 @@ TEST_CASE("IdentificationV2 stations: a station clipped by the device's wall",
   CHECK(clipped < st.size());
   CHECK(app.clipped[0] + app.clipped[1] == clipped);
   CHECK(app.clipped_weight == weight);
-  // The sums hold the stations not clipped, and only those (in their order).
+  // The sums hold the stations of the sub-intervals holding no clipped station, and only
+  // those (in their order): a clipped station's siblings of both sets are left out with it
+  // (ruling WR-R9), and some are.
+  std::vector<char> raw_interval(st.back().interval + 1, 0);
+  for (std::size_t j = 0; j < st.size(); j++)
+  {
+    raw_interval[st[j].interval] |= app.stations[j].clipped ? 1 : 0;
+  }
+  std::size_t siblings = 0;
   for (int set = 0; set < 2; set++)
   {
     double u = 0.0;
+    std::size_t summed = 0;
     for (std::size_t j = 0; j < st.size(); j++)
     {
-      if (st[j].set == set && !app.stations[j].clipped)
+      siblings += (set == 0 && raw_interval[st[j].interval] && !app.stations[j].clipped);
+      if (st[j].set == set && !raw_interval[st[j].interval])
       {
         u += st[j].weight * app.stations[j].fields[0].energies[0].energy;
+        summed++;
       }
     }
-    REQUIRE(app.sums[0][set].size() == 3);
-    CHECK(app.sums[0][set][0].energy == u);
+    REQUIRE(app.sums[0][set].size() == (summed > 0 ? 3u : 0u));
+    CHECK((summed == 0 || app.sums[0][set][0].energy == u));
   }
+  CHECK(siblings > 0);
   Report("clip-stations", static_cast<double>(clipped));
+  Report("clip-sub-intervals", static_cast<double>(raw_interval.size()));
   Report("clip-uncovered-error-um", worst);
   ForEachPartition(
       [&](bool renumbered) { return Box(box, renumbered); }, [&](mfem::ParMesh &mesh)
@@ -1071,14 +1147,20 @@ TEST_CASE("IdentificationV2 stations: a station clipped by the device's wall",
       CHECK(pa.stations[j].clipped == (i == 0));
       if (i == 1)
       {
-        const auto want_load = ClosedFormLoad(sec, ps[j], 1, 1, Quadratic, NAN, 0.5);
-        const auto &got = pa.stations[j].fields.at(0).load;
-        REQUIRE(got.size() == want_load.size());
+        // Q3 (ruling WR-R58): a served station's load is emptied once its K-vector is
+        // formed from it; the K-vector of the closed-form load is checked in its place.
+        const auto want_load = ClosedFormLoad(sec, ps[j], 1, -1, Quadratic, NAN, 0.5);
+        const auto &f = pa.stations[j].fields.at(0);
+        CHECK(f.load.empty());
+        const auto want_k =
+            ProjectWallLoad(sec.stored, sec.prepared, want_load, pa.groups.at(0).potential);
+        const auto &got = f.amplitudes;
+        REQUIRE(got.size() == want_k.size());
         double scale = 0.0, d = 0.0;
         for (std::size_t k = 0; k < got.size(); k++)
         {
-          scale = std::max(scale, std::abs(want_load[k]));
-          d = std::max(d, std::abs(got[k] - want_load[k]));
+          scale = std::max(scale, std::abs(want_k[k]));
+          d = std::max(d, std::abs(got[k] - want_k[k]));
         }
         load_off = std::max(load_off, d / scale);
       }
@@ -1153,7 +1235,7 @@ TEST_CASE("IdentificationV2 stations: a curved stretch against the limit of stra
       V.push_back(GroupPointValue(Quadratic, pts, 0));
     }
     const auto a =
-        ProjectWallLoad(b.stored, b.prepared, ClosedFormLoad(b, st, 1, 1, Quadratic), V);
+        ProjectWallLoad(b.stored, b.prepared, ClosedFormLoad(b, st, 1, -1, Quadratic), V);
     limit += 0.25 * M_PI * rule.w[q] * 20.0 *
              OwnedSlotEnergies(b.stored, a, std::vector<int>{0})[0].energy;
   }
@@ -1321,7 +1403,7 @@ TEST_CASE(
       st.point = {1.0 + 0.5 * k + 0.25 * (rule.x[q] + 1.0), 0.0, 0.0};
       st.tangent = {1.0, 0.0, 0.0};
       const auto a =
-          ProjectWallLoad(b.stored, b.prepared, ClosedFormLoad(b, st, 1, 1, g), V);
+          ProjectWallLoad(b.stored, b.prepared, ClosedFormLoad(b, st, 1, -1, g), V);
       exact +=
           0.25 * rule.w[q] * OwnedSlotEnergies(b.stored, a, std::vector<int>{0})[0].energy;
     }
@@ -1529,11 +1611,19 @@ TEST_CASE("IdentificationV2 stations: the per-piece form against the builder's p
       const auto x = p.get<std::vector<double>>();
       line.insert(line.end(), x.begin(), x.end());
     }
+    // The builder's projection was placed with up = +e_z (make_sections.py: s_z by the
+    // entry's side +1, the rule before WR-R22); by WR-R22 that is the placement at a member
+    // whose substrate lies below its sheet: the stretch's substrate side -1.
     const std::vector<SectionStretch> stretches = {
-        Stretch(0, name.get<std::string>(), line, 0.0, 20.0, 1, 1, groups)};
-    const auto run = RunStations(whole, stretches, held, Quadratic, 2);
+        Stretch(0, name.get<std::string>(), line, 0.0, 20.0, 1, -1, groups)};
+    // The builder's quadratic field is no electrostatic field on these conductors: the
+    // contact check (WR-R27) is not this case's subject: t so large that no contact run is
+    // readable (every run a sliver, none read).
+    const double t_none = 1.0e9;
+    const auto run = RunStations(whole, stretches, held, Quadratic, 2, 1.0, t_none);
     const auto &app = run.apps.at(0);
     REQUIRE(app.fallback.empty());
+    CHECK((app.sliver && app.contact[0] == 0.0));  // no readable run: no departure
     const auto &st = run.stations[0].stations;
     const std::size_t R = want.size() / st.size();
     REQUIRE(st.size() * R == want.size());
@@ -1557,9 +1647,225 @@ TEST_CASE("IdentificationV2 stations: the per-piece form against the builder's p
       CHECK(std::abs(app.groups[0].potential[k] - V[k]) <= 1.0e-13);
     }
     ForEachPartition(
-        [&](bool renumbered) { return Box(box, renumbered); }, [&](mfem::ParMesh &mesh)
-        { CompareRuns(RunStations(mesh, stretches, held, Quadratic, 2), run); });
+        [&](bool renumbered) { return Box(box, renumbered); },
+        [&](mfem::ParMesh &mesh)
+        {
+          CompareRuns(RunStations(mesh, stretches, held, Quadratic, 2, 1.0, t_none), run);
+        });
   }
   CHECK(worst <= 1.0e-12);
   Report("builder-projection-two-models", worst);
+}
+
+TEST_CASE(
+    "IdentificationV2 stations: THE CONTACT CHECK of one station, the readable runs of a "
+    "group against their mean (WR-R27, WR-R32)",
+    "[identificationv2][Serial]")
+{
+  // A closed wall of 6 knots, a sub-segment a knot (its knot at t = 0), one piece a
+  // sub-segment with a constant potential: group 0 on knots 0, 1 (run A) and 4 (run C),
+  // group 1 on knot 3 (run B); knots 2 and 5 free.
+  const std::vector<int> group = {0, 0, -1, 1, 0, -1};
+  std::vector<WallSubSegment> subs(6);
+  for (std::size_t u = 0; u < subs.size(); u++)
+  {
+    subs[u].first = u, subs[u].segments = 1, subs[u].t = {0.0};
+  }
+  const auto wall_of = [](const std::vector<double> &phi)
+  {
+    std::vector<std::vector<PieceValues>> wall(phi.size());
+    for (std::size_t u = 0; u < phi.size(); u++)
+    {
+      wall[u].push_back({0.0, 1.0, std::vector<double>(3, phi[u])});
+    }
+    return wall;
+  };
+  const auto run = [](int g, std::vector<int> knots, bool readable)
+  {
+    ContactRun r;
+    r.group = g, r.knots = knots, r.length = 1.0, r.readable = readable;
+    r.reading = readable ? knots : std::vector<int>{};
+    return r;
+  };
+  std::vector<ContactRun> runs = {run(0, {0, 1}, true), run(1, {3}, true),
+                                  run(0, {4}, true)};
+  // One potential a conductor: no departure.
+  CHECK(SectionContactDeparture(runs, subs, group, wall_of({1, 1, 0.5, 0, 1, 0.5}), 1.0,
+                                2) == 0.0);
+  // Run C at 0.9 V: each of group 0's runs 0.05 V off their mean 0.95 V, over the drive
+  // 1 V: 0.05, beyond the round-off bar (WR-R83); over a drive of 2 V: 0.025.
+  const auto off = wall_of({1, 1, 0.5, 0, 0.9, 0.5});
+  const double d = SectionContactDeparture(runs, subs, group, off, 1.0, 2);
+  CHECK(std::abs(d - 0.05) < 1.0e-15);
+  CHECK(d > kRoundOffBar);
+  CHECK(std::abs(SectionContactDeparture(runs, subs, group, off, 2.0, 2) - 0.025) < 1e-15);
+  // A planted departure just under and just over the bar (run C at 1 - 2 x), and one at
+  // the operations' bound of about 4e6 units of round-off: the first and last pass.
+  const double eps = std::numeric_limits<double>::epsilon();
+  for (const auto &[x, passes] :
+       {std::pair{kRoundOffBar * (1.0 - 1.0e-6), true},
+        std::pair{kRoundOffBar * (1.0 + 1.0e-6), false}, std::pair{4.0e6 * eps, true}})
+  {
+    CAPTURE(x);
+    const double dx = SectionContactDeparture(
+        runs, subs, group, wall_of({1, 1, 0.5, 0, 1.0 - 2.0 * x, 0.5}), 1.0, 2);
+    CHECK(std::abs(dx / x - 1.0) < 1.0e-6);
+    CHECK((dx > kRoundOffBar) == !passes);
+  }
+  // Run C a sliver (not readable): not read, no departure.
+  runs[2] = run(0, {4}, false);
+  CHECK(SectionContactDeparture(runs, subs, group, off, 1.0, 2) == 0.0);
+  // A reading knot no piece holds: +inf (refused).
+  runs[2] = run(0, {4}, true);
+  auto uncovered = off;
+  uncovered[4].clear();
+  CHECK(std::isinf(SectionContactDeparture(runs, subs, group, uncovered, 1.0, 2)));
+}
+
+TEST_CASE("IdentificationV2 stations: the places the lookup did not read leave the contact "
+          "check, and a run split by them serves the same sums (ruling WR-R54)",
+          "[identificationv2][Serial]")
+{
+  // The SYNTHETIC flip section of p7s (own: ground [-a, -2], OWN [0, 2.6], ground [4, a];
+  // facing at g = 4.8: ground [-a, a]): group 0's four contact runs lie at the four places.
+  // The stretch y = 0.3, z = 0.1 along x in [0, 20]; t = 0.038 (every run readable).
+  const fs::path dir = fs::path(PALACE_TEST_DATA_DIR) / "identificationv2" / "p7s";
+  json record;
+  {
+    std::ifstream in(dir / "builder-projection.json");
+    in >> record;
+  }
+  StoreReadOptions options;
+  const auto index = ReadStoreIndex(dir / "store", options);
+  REQUIRE(!index.refusal);
+  const std::string flip = record.at("builds").at("flip").get<std::string>();
+  HeldEntries held;
+  HoldEntries(held, dir / "store", index, {flip}, options);
+  const BoxSpec box;
+  auto serial = Box(box, false);
+  mfem::ParMesh whole(MPI_COMM_SELF, serial);
+  std::vector<double> line;
+  for (const auto &p : record.at("polyline"))
+  {
+    const auto x = p.get<std::vector<double>>();
+    line.insert(line.end(), x.begin(), x.end());
+  }
+  const std::vector<std::vector<double>> groups = {
+      record.at("group_points")[0].get<std::vector<double>>(),
+      record.at("group_points")[1].get<std::vector<double>>()};
+  const auto stretch = [&](double xi0, double xi1, std::uint8_t places)
+  {
+    auto s = Stretch(0, flip, line, xi0, xi1, 1, -1, groups);
+    s.places_xi = {0.0}, s.unread_places = {places};
+    return s;
+  };
+  const std::uint8_t facing =
+      (1u << ContactPlaceBit(1, -1)) | (1u << ContactPlaceBit(1, 1));
+  const double t = 0.038;
+  // A field 0 at both sides (|y - 0.3| = 5.7) on both sheets: every contact reads group 0's
+  // one potential; the facing places masked on the second part only.
+  const Field even = [](const mfem::Vector &x)
+  { return 0.25 * ((x(1) - 0.3) * (x(1) - 0.3) - 5.7 * 5.7) + 0.5 * x(0) / 20.0; };
+  const auto one = RunStations(whole, {stretch(0.0, 20.0, 0)}, held, even, 2, 1.0, t);
+  const auto two = RunStations(whole, {stretch(0.0, 9.3, 0), stretch(9.3, 20.0, facing)},
+                               held, even, 2, 1.0, t);
+  REQUIRE((one.apps.size() == 1 && two.apps.size() == 2));
+  for (const auto *run : {&one, &two})
+  {
+    for (const auto &app : run->apps)
+    {
+      REQUIRE(app.fallback.empty());
+      CHECK(!app.groups.at(0).conductors);  // served: the same word on both forms
+      CHECK(app.contact.at(0) <= 1.0e-12);
+    }
+  }
+  CHECK((one.apps[0].unread_runs == 0.0 && one.apps[0].unread_places == 0.0));
+  CHECK((two.apps[0].unread_runs == 0.0 && two.apps[0].unread_places == 0.0));
+  CHECK((two.apps[1].unread_runs == 2.0 && two.apps[1].unread_places == 2.0 &&
+         two.apps[1].blind_groups == 0.0));
+  for (std::size_t type = 0; type < 3; type++)
+  {
+    const double u1 = TypeSum(one, type), u2 = TypeSum(two, type);
+    CHECK(u1 != 0.0);
+    CHECK(std::abs(u2 - u1) <= 1.0e-12 * std::abs(u1));
+  }
+  // A field that departs at the facing sheet only ((z - 0.1)^2): unmasked the facing runs
+  // depart from the own ones (CONDUCTORS); with the facing places not read, the own runs
+  // alone are checked (they agree): served. Every place masked: group 0 is blind.
+  const Field facing_off = [&](const mfem::Vector &x)
+  { return even(x) + 0.1 * (x(2) - 0.1) * (x(2) - 0.1); };
+  const auto open =
+      RunStations(whole, {stretch(0.0, 20.0, 0)}, held, facing_off, 2, 1.0, t);
+  const auto masked =
+      RunStations(whole, {stretch(0.0, 20.0, facing)}, held, facing_off, 2, 1.0, t);
+  const auto blind =
+      RunStations(whole, {stretch(0.0, 20.0, 15)}, held, facing_off, 2, 1.0, t);
+  CHECK(open.apps.at(0).contact.at(0) > kRoundOffBar);
+  CHECK(open.apps.at(0).groups.at(0).conductors);
+  CHECK(masked.apps.at(0).contact.at(0) <= 1.0e-12);
+  CHECK(!masked.apps.at(0).groups.at(0).conductors);
+  CHECK((blind.apps.at(0).unread_runs == 4.0 && blind.apps.at(0).unread_places == 4.0 &&
+         blind.apps.at(0).blind_groups == 1.0));
+  CHECK(blind.apps.at(0).contact.at(0) == 0.0);
+  // THE RUN KEPT WHOLE (WR-R75): one stretch [0, 20] of two pieces of places, split at 9.3:
+  // each station reads its own piece's places. The facing places masked on both pieces:
+  // served; on one piece alone (either): the other piece's stations read the departing
+  // facing runs: CONDUCTORS. Under the even field the pieces move no energy of the whole
+  // stretch and their counts are summed.
+  const auto pieced = [&](std::uint8_t first, std::uint8_t second)
+  {
+    auto s = stretch(0.0, 20.0, first);
+    s.places_xi = {0.0, 9.3}, s.unread_places = {first, second};
+    return s;
+  };
+  const auto both =
+      RunStations(whole, {pieced(facing, facing)}, held, facing_off, 2, 1.0, t);
+  const auto later = RunStations(whole, {pieced(0, facing)}, held, facing_off, 2, 1.0, t);
+  const auto first = RunStations(whole, {pieced(facing, 0)}, held, facing_off, 2, 1.0, t);
+  CHECK(!both.apps.at(0).groups.at(0).conductors);
+  CHECK(later.apps.at(0).groups.at(0).conductors);
+  CHECK(first.apps.at(0).groups.at(0).conductors);
+  const auto whole_even = RunStations(whole, {pieced(0, facing)}, held, even, 2, 1.0, t);
+  CHECK(!whole_even.apps.at(0).groups.at(0).conductors);
+  CHECK((whole_even.apps.at(0).unread_runs == 2.0 &&
+         whole_even.apps.at(0).unread_places == 2.0));
+  for (std::size_t type = 0; type < 3; type++)
+  {
+    CHECK(TypeSum(whole_even, type) == TypeSum(one, type));
+  }
+  // THE GROUP SPREAD AT ITS BAR (WR-R83; re-check m7): group 0 read at two points where the
+  // even field agrees (y - 0.3 = -/+3.3), the field raised by x across them (x (y - 0.3) /
+  // 6.6): its spread at each station is x over the drive 1 V and the contact runs'
+  // departure 0.86 x: just under kRoundOffBar served, just over it CONDUCTORS by the spread
+  // alone (the contact check then not read).
+  const std::vector<std::vector<double>> two_points = {{10.0, -3.0, 0.1, 10.0, 3.6, 0.1},
+                                                       groups[1]};
+  auto spread_stretch = Stretch(0, flip, line, 0.0, 20.0, 1, -1, two_points);
+  spread_stretch.places_xi = {0.0}, spread_stretch.unread_places = {0};
+  for (const auto &[x, passes] : {std::pair{kRoundOffBar * (1.0 - 1.0e-4), true},
+                                  std::pair{kRoundOffBar * (1.0 + 1.0e-4), false}})
+  {
+    CAPTURE(x);
+    const double raise = x;
+    const Field planted = [&even, raise](const mfem::Vector &p)
+    { return even(p) + raise * (p(1) - 0.3) / 6.6; };
+    const auto run = RunStations(whole, {spread_stretch}, held, planted, 2, 1.0, t);
+    REQUIRE(run.apps.size() == 1);
+    const auto &app = run.apps[0];
+    CHECK(std::abs(app.spread.at(0) / x - 1.0) < 1.0e-5);
+    CHECK(app.groups.at(0).conductors == !passes);
+    if (passes)
+    {
+      CHECK(app.contact.at(0) < kRoundOffBar);
+    }
+  }
+  // The piece of a station: the last starting at or before it; 0 without pieces; a size
+  // mismatch is a defect.
+  const auto s2 = pieced(1, 2);
+  CHECK((UnreadPlacesAt(s2, -1.0e-15) == 1 && UnreadPlacesAt(s2, 9.29) == 1));
+  CHECK((UnreadPlacesAt(s2, 9.3) == 2 && UnreadPlacesAt(s2, 20.0) == 2));
+  CHECK(UnreadPlacesAt(Stretch(0, flip, line, 0.0, 20.0, 1, -1, groups), 3.0) == 0);
+  auto bad = s2;
+  bad.unread_places.pop_back();
+  CHECK_THROWS_AS(UnreadPlacesAt(bad, 3.0), std::logic_error);
 }

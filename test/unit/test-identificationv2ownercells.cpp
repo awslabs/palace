@@ -373,6 +373,41 @@ TEST_CASE("IdentificationV2 P4 T-FOOT: U1 and U2 on an L corner (3.6 (5); M22, M
         -1);
 }
 
+TEST_CASE("IdentificationV2 P4 T-FOOT: the foot on a given owner (the wiring's cells, C34)",
+          "[identificationv2][Serial]")
+{
+  // The L corner of U1 / U2 with its owner changing at v (A [0, 2], B [2, 4]); R = 1. The
+  // foot on the owner OwnerOfPoint decides is OwnerOfPoint's own; on the other owner it is
+  // that owner's nearest kept foot, or none where its candidates lie beyond delta.
+  const std::vector<KeptChain> L = {
+      PlanChain({{-2.0, 0.0}, {0.0, 0.0}, {0.0, 2.0}}, false)};
+  const Built two = Build(L,
+                          {Owner(Tier::kCornerMember, 1, {{0, 0.0, 2.0}}),
+                           Owner(Tier::kWindow, 2, {{0, 2.0, 4.0}})},
+                          2.0);
+  const SegmentGrid grid(two.g.segments, 1.0);
+  const std::int32_t A = (two.Id(0) == 1) ? 0 : 1, B = 1 - A;
+  for (const Point3 &x : std::vector<Point3>{
+           {-1.0, 0.3, 0.0}, {0.5, -0.5, 0.0}, {-0.5, 0.5, 0.0}, {0.3, 1.2, 0.0}})
+  {
+    const PointOwner p = OwnerOfPoint(two.g, grid, x);
+    const OwnerFoot f = FootOnOwner(two.g, grid, x, p.owner);
+    REQUIRE(f.found);
+    CHECK((f.foot.x == p.foot.x && f.foot.s == p.foot.s && f.foot.kind == p.foot.kind));
+    CHECK(f.foot.kept_node == p.foot.kept_node);
+  }
+  // U2 (-0.5, 0.5): two normal feet at 0.5; OwnerOfPoint decides B (the + side), foot
+  // (0, 0.5); on A the foot is A's own, (-0.5, 0) at s = 1.5.
+  const OwnerFoot a = FootOnOwner(two.g, grid, {-0.5, 0.5, 0.0}, A);
+  REQUIRE(a.found);
+  CHECK((a.foot.x == Point3{-0.5, 0.0, 0.0} && a.foot.s == 1.5));
+  CHECK(FootOnOwner(two.g, grid, {-0.5, 0.5, 0.0}, B).foot.s == 2.5);
+  // (-1, 0.3): A's foot at 0.3; B's segment at 1.0 is beyond delta of it: none.
+  CHECK(FootOnOwner(two.g, grid, {-1.0, 0.3, 0.0}, A).foot.s == 1.0);
+  CHECK_FALSE(FootOnOwner(two.g, grid, {-1.0, 0.3, 0.0}, B).found);
+  CHECK_FALSE(FootOnOwner(two.g, grid, {-1.0, 0.3, 0.0}, 7).found);
+}
+
 TEST_CASE("IdentificationV2 P4 T-FOOT: a junction of three chain ends is WEDGE (3.3)",
           "[identificationv2][Serial]")
 {

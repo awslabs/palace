@@ -273,6 +273,21 @@ ProjectPlacedWalls(const WalkedWalls &walked, const std::vector<Placement> &bloc
 mfem::IntegrationPoint ExtendedReference(mfem::ParMesh &mesh, int element,
                                          const std::array<double, 3> &point);
 
+// THE IMAGE DECIDES ON A NON-AFFINE CELL (ruling WR-R81; E-21's rule and bar,
+// ElementPointLocator::ImageWithinBar): ExtendedReference accepts the reference point
+// MFEM's map returns when its image lies within the bar, whatever the flag (a flag Unknown
+// so accepted counted); beyond it the point is REFUSED: the refusal's text kept on its
+// rank, and the serving stops by name on every rank at its section pass's check
+// (ServeEnergies) before a value of it is printed. This rank's points of an unconverged
+// inverse map accepted by their image (here and through the locators' option image_decides
+// of the new route's callers) since the last NotePointsAcceptedByImage, and its first
+// refusal (TakeExtendedReferenceRefusal returns and clears it; empty: none).
+std::int64_t &PointsAcceptedByImageOnRank();
+std::string TakeExtendedReferenceRefusal();
+// Collective: the count summed in double over comm, printed on one stage line and returned;
+// each rank's count reset to zero.
+double NotePointsAcceptedByImage(MPI_Comm comm);
+
 }  // namespace palace::identv2
 
 #endif  // PALACE_MODELS_IDENTIFICATION_V2_WALK_HPP

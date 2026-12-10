@@ -794,6 +794,576 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     orient a section); for OFF-PLANE and STATION-CHECK owners a station is served by a
     section only by the fallback rule of the order of serving, when the wiring lane rules
     it (rulings P6-R127, P7-R73).
+  - IDENTIFICATION v2, THE SERVING'S SAMPLE ON ITS ELEMENT: THE IMAGE DECIDES (lane
+    idv2-census, named edits E-21, E-21a, E-21b, E-21c; rulings CN-R48, CN-R50, CN-R51):
+    a sample of a target interface is a point of its boundary element when the image of
+    the reference point that MFEM's inverse map returns lies within the existing bar
+    (1e-10 x the element's scale + 64 ulps of the sample), whatever flag the map returns;
+    it no longer stops on the flag `Unknown` alone (an adaptive level's tiny boundary
+    triangle far from the origin: scale 1.5e-5, image 2e-16 off, Newton's reference
+    tolerance not reachable). Beyond the bar the named stop stands, on every rank. A
+    sample so accepted with a flag other than `Inside` is counted in TWO NAMED COUNTS by the
+    flag (ruling CN-R55): `Outside`, outside its element by design (the nodes of the cut
+    cells' signed decomposition of a circular segment, where the element's own polynomial
+    is read extended), and `Unknown`, with an unconverged inverse map accepted by the image
+    (rare; the one a gate watches): each serving of the new route (electrostatic and
+    Maxwell) prints both on one stage line, summed over the ranks, and writes `palace.json`
+    `SurfaceResponse.V2Serving.SamplesOutsideElementByDesign` and
+    `SurfaceResponse.V2Serving.SamplesUnconvergedAcceptedByImage` (a Maxwell run: the sums
+    over its batches, E-21c); the counts are reset at every serving.
+    Values unchanged where the flag was `Inside` or `Outside`; switch-off and old-route
+    outputs unchanged.
+  - IDENTIFICATION v2, PACKAGE P7, THE WIRING (lane idv2-wire, in progress; rulings WR-R1,
+    WR-R2): with the switch on and a Version-4 library the seam now HOLDS what it hands on:
+    the hand-over and its owners' rows on every rank, the index's build names, and on the
+    root the wiring's root and the owner cells' input, for the serving after the solve; the
+    log names the hand-over's bytes a rank. Its interface (the serving plan, the per-owner
+    record, the totals of a field part) is declared in `identificationv2serving.hpp`. Nothing
+    is applied yet: a full run still stops by name after the dumps; every output of a run is
+    unchanged.
+  - IDENTIFICATION v2, THE WIRING, the serving plan (lane idv2-wire, W2): a full run with a
+    Version-4 library makes the serving plan on the root before its named stop: each handed
+    owner by the order of serving (a stored 3D model; its own station runs where its model
+    was planned and not built; else raw by the lookup's word), each served candidate's member
+    placement and mapped own stretch, each station run's stretch with the reader's effective
+    side (ruling P7-R70), and the plan's ledgers of owners, length and stations, printed as
+    one line; a ledger that does not close stops the run by name on every rank. PreflightOnly
+    runs and every output file are unchanged.
+  - IDENTIFICATION v2, THE WIRING, the stored models' energies (lane idv2-wire, W3a;
+    `identificationv2servingenergies.hpp`): on a rank's block of served owners, each
+    owner's first candidate in rank whose archive passes is taken, its frame checked against
+    the lookup's, its sub-slots assigned on its mapped own stretch; the placed walls are
+    located, walked and projected in chunks of at most 1,000,000 stored triangles, all field
+    parts at once; the run-time words DRIVE, SLOTS and CONDUCTORS send an owner to its
+    fallback. A walked chunk is handed to a second consumer (the Maxwell form's), a field
+    part may be a Maxwell field's whole field, and a Maxwell run's owner none of whose
+    candidates anchors the field (NO-SHARED-GROUP) goes to its own station runs, counted
+    apart. No run reaches it yet; every output file is unchanged.
+  - IDENTIFICATION v2, THE WIRING, the records and the sections' group points (lane
+    idv2-wire, W3c; ruling WR-R5): one record a served owner and field part, its energies by
+    Type in the order of record (a Type the served model does not store stops the run by
+    name), gathered on the root in the canonical order (the owners, then the section homes'
+    runs) whatever the ranks; a served section reads each stored group's potential at the
+    midpoint of the group's widest metal interval of the entry's own section problem, placed
+    at every station of the run, and reads GROUPS (raw, counted) where no point lies surely
+    on the device's metal. No run reaches it yet; every output file is unchanged.
+  - IDENTIFICATION v2, THE WIRING, the serving's driver (lane idv2-wire, W3d; ruling WR-R6):
+    after the solve the root's placements go to their ranks by their stored work, each rank
+    reads the library's index once and serves its block; the owners sent to their own
+    sections by DRIVE, SLOTS, NO-SHARED-GROUP or CONDUCTORS (at that field part only) are
+    collected on the root, and a second pass serves the section homes' runs, the runs of the
+    owners whose model is not built and those owners' runs, each by the first of its
+    sections that is built and accepted; every record is gathered in the canonical order.
+    A word that decides raw or served reads the same at every rank count. No run reaches it
+    yet; every output file is unchanged.
+  - IDENTIFICATION v2, THE WIRING, the covers (lane idv2-wire, W4a; ruling P7-R72): the
+    sub-slots' assignment also returns the union of their spans along the owner's stretch
+    (the intervals its uncovered length already reads), the serving keeps it per polyline
+    and gathers on the root, per owner served by its stored model, the taken candidate and
+    its covered intervals; a point's foot on its owner (the owner given) by the owner
+    cells' own foot rule; a foot mapped into the build frame is IN where a covered interval
+    holds it, else the owner's OWN-STRETCH. No run reaches it yet; every output file is
+    unchanged.
+  - IDENTIFICATION v2, THE WIRING, the samples' classes and energies (lane idv2-wire, W4b):
+    the owner cells are cut again after the solve from the held input, as the seam's own
+    stage cuts them; a class table made on the root from the plan and the served records
+    and broadcast; each sample's class at each field part from its foot on its owner: IN
+    (a stored model's cell) or OWN-STRETCH, the run holding the foot (a section home's or
+    the owner's own), WEDGE, or raw by its word; per field part one exact ledger of the
+    classes' areas and of the weights times a density the caller gives. No run reaches it
+    yet; every output file is unchanged.
+  - IDENTIFICATION v2, THE WIRING, the second consumer's hooks (lane idv2-wire; ruling
+    WR-R7): the walked chunk's consumer is called after the chunk's own records are set and
+    once more after the last chunk, with the held entries and the block's records, which it
+    may change before the fallback set is formed; the serving takes the number of field
+    parts where its scalar fields are empty; the section pass hands its runs, stations, held
+    sections and applications to a second consumer before their records are formed. The
+    electrostatic serving is unchanged; every output file is unchanged.
+  - IDENTIFICATION v2, THE WIRING, the totals (lane idv2-wire, W4c; rulings WR-R2, WR-R9):
+    a section's sub-interval that holds a clipped station is left out of its run's sums as
+    a whole, in both station sets, and the surface cells whose foot lies in it keep their
+    thin energy, counted STATION-CLIPPED; a run's cause and word have one definition for
+    the plan and the totals; per field part and Type, over the unboxed target entries, the
+    corrected interface energy by the replacement form (the raw one with nothing served,
+    bit for bit), the near-edge energy by cause and by word, each record's thin energy, and
+    the cell ledgers' identities (the classes' areas against the owner cells' per entry;
+    the energies against the raw one, not read where an element carries no samples). No
+    run reaches it yet; every output file is unchanged.
+  - IDENTIFICATION v2, THE WIRING, the per-entry rows (lane idv2-wire, W4d; ruling WR-R9):
+    a served model's energy is kept per sub-slot and a section run's per sub-interval, each
+    surface sample is given its unit, and per field part every target entry gets its row:
+    with one unboxed entry of a Type the Type's total; with several the served energy
+    shared by the thin energy of each unit (a record without units by its own), the rows
+    that took a share of a unit lying in two entries counted with that share, the rows'
+    sum checked against the total; a boxed entry NOT-EVALUATED. No run reaches it yet;
+    every output file is unchanged.
+  - IDENTIFICATION v2, THE WIRING, the energy-consistent total's stored side and its sum
+    (lane idv2-wire, W5a; rulings WR-R2 Q6, WR-R4 (4), decision 2572): the cut-cell rule's
+    device caller for the cells of one partition (one segment set, the wanted slots, the
+    integrand a parameter; each element built only for the slots a grid finds near it, the
+    value of the one-cell form bit for bit); the served records' cell form energy a^T D a
+    over the assigned sub-slots or a run's stations where the build's cell form is read,
+    else its pieces counted by the cell state's word; E_cons = E_raw - SUM over the served
+    pieces with D of [E_dev - a^T D a] as one exact sum and the covered share. The cell
+    read's unit leaves the exact list (its decisions are tolerance tests). No run reaches
+    it yet; every output file is unchanged.
+  - IDENTIFICATION v2, THE WIRING, the device cells and their energies (lane idv2-wire,
+    W5b; contract 3.3, ruling WR-R2 Q5 (A)): the device's own claim-plane segments (the
+    owner cells' set that partitions the surfaces) cut where a sample's class may change
+    (the runs' ends and raw sub-intervals, a stored model's cover ends), each piece classed
+    at its midpoint as the surfaces' samples are; per field part the served records' slots,
+    a wedge node's point site where its own class differs from a neighbour's (its wedge
+    region keeps the node's class; one at an owner boundary counted); the cut-cell rule's
+    energies of those cells on the served records (the value, its bar, the part with D).
+    A raw owner's relabelling is one definition for the cut and the cells. No run reaches
+    it yet; every output file is unchanged. The section pass of the serving takes its own
+    fields and the station walk's section integrand (ruling WR-R10; the walk's integrand
+    taken from the Maxwell lane as it is): today's arithmetic by default. Also taken from
+    that lane (ruling WR-R11): the cut-cell rule integrates a vector-valued element's field
+    at its order + 1, and the class table accepts a whole field's records.
+  - IDENTIFICATION v2, THE WIRING, the run's serving after the solve (lane idv2-wire, W6a;
+    contract 1 S8-S11): one driver from the route the seam holds and the solved fields
+    (potentials in volts; Palace's energies and the interface density with its joule) to,
+    per excitation, the totals, the per-entry rows, the ledgers' identities, the device
+    cells' energies and the energy-consistent total, and MA's numbers of what was served
+    (ruling WR-R12: a served build's stored MA tail bound against a named 2 percent bar and
+    its r_bar; the share beyond it, the share with no record, the mean and largest bound).
+    No run reaches it yet; every output file is unchanged.
+  - IDENTIFICATION v2, THE WIRING, the electrostatic run's inputs and rows (lane idv2-wire,
+    W6b-1; rulings WR-R2 Q1, WR-R12): the coverage status of a cell from its shares is one
+    function (today's cells call it unchanged); the participation table holds the new
+    route's fields (the column 'p corrected over the raw total', on that route's table only;
+    the flags MA-LIBRARY-UNCONVERGED and ECONS-PARTIAL; the sentence that the route's
+    resolution is not evaluated yet); the run's inputs from Palace's solve (the surface
+    density is Palace's interface coefficient at E = -Grad V, formed once a part on every
+    rank) and the rows of a source. No run reaches it yet; every output file is unchanged.
+  - IDENTIFICATION v2, THE WIRING, the electrostatic run on the new route (lane idv2-wire,
+    W6b-2; contract 6; rulings WR-R12, WR-R14): with the switch on and a Version-4 library
+    a full electrostatic run without adaptive rounds no longer stops after the lookup: the
+    operator takes the raw form at construction, the run solves, and after the source loop
+    the held route is served once over every source; surface-participation.csv gets the
+    rows (p corrected over the energy-consistent total, the new column over the raw total,
+    the coverage word from the near-edge energy and its raw part, every row DO-NOT-USE
+    until the new route's resolution census exists), the run prints per source the totals,
+    the ledgers' and the rows' lines and per Type the coverage line, palace.json gets
+    SurfaceResponse.V2Serving, and PatchEnergy writes surface-response-owners.csv.
+    An eigenmode or driven full run and one with adaptive rounds stop by name after the
+    lookup; a PreflightOnly run's census record is reworded. Switch-off outputs unchanged.
+  - IDENTIFICATION v2, THE WIRING, a section run raw as a whole (lane idv2-wire, the
+    end-to-end case; ruling WR-R9): a served section run whose every sub-interval holds a
+    clipped station no longer stops the run as if its section stored no response of a Type:
+    its served energies are 0 a Type and its whole length is raw, counted by STATION-CLIPPED.
+    A section storing no response of a served Type still stops. Switch-off outputs unchanged.
+  - IDENTIFICATION v2, THE WIRING, the surface density at a sample outside its element
+    (lane idv2-wire, the end-to-end case): the owner cells' signed parts have samples
+    outside their boundary element, on its plane; the new route's density now reads the
+    element's own field there (the decomposition is exact for it) instead of stopping the
+    run; a sample off the element's plane, or a map that does not converge, still stops.
+    Switch-off outputs unchanged.
+  - IDENTIFICATION v2, THE WIRING, the stored 3D models' wall load in the stored wall's
+    measure (lane idv2-wire, the end-to-end case): the walk integrates the device's
+    potential over the placed wall in the mesh's length unit, the stored gauge and wall
+    basis are in um; the load is now scaled to um^2 before its projection. Before, a run
+    whose mesh unit is not 1 um (every Palace run: the mesh is nondimensional) served
+    amplitudes too small by the square of the length scale and energies by its fourth
+    power. Switch-off outputs unchanged.
+  - IDENTIFICATION v2, THE WIRING, the runs' arclengths in the owner cells' unit (lane
+    idv2-wire, the end-to-end case): the hand-over writes a run's [s_lo, s_hi) in the
+    station file's length unit, the owner cells' feet are in the identification's; the
+    cells' class table now holds each run in the owner cells' unit, and the classifier and
+    the device cells read it. Before, on a mesh whose file unit is not the identification's,
+    a few runs at the chains' starts took every sample and device cell: the other served
+    runs added their served energy without subtracting their thin energy. Switch-off
+    outputs unchanged.
+  - IDENTIFICATION v2, THE WIRING, the surface density's plane bar (lane idv2-wire, the
+    end-to-end case): a sample is a point of its element's plane within 1e-10 of the
+    element's scale plus 64 ulps of its coordinates; the bar without the ulps stopped a run
+    on a sliver far from the origin of a nondimensional mesh. Switch-off outputs unchanged.
+  - IDENTIFICATION v2, THE WIRING, a served record without a target region (lane
+    idv2-wire, the end-to-end case): one predicate for the totals U_T and the per-entry
+    rows: a served record whose net thin energy and net area over a Type's unboxed entries
+    are both exactly 0 (signed copies of one region cancelling) enters neither; before, the
+    rows stopped on it while U_T silently gained its served energy. Switch-off outputs
+    unchanged.
+  - IDENTIFICATION v2, THE WIRING, the energy-consistent total's guard (lane idv2-wire,
+    ruling WR-R17 (3)): a served record read with its cell form (D-READ) whose device cells
+    were not evaluated adds nothing to E_cons and is counted under D-NOT-EVALUATED (the
+    total then reads ECONS-PARTIAL); before, its stored cell energy was added against a
+    device energy of 0 that had not been formed. Switch-off outputs unchanged.
+  - IDENTIFICATION v2, THE WIRING, the guard counts pieces only (lane idv2-wire, the
+    end-to-end case): a D-READ record with neither a device cell nor a stored cell energy
+    (every station of its run left out: raw as a whole by its run's word) holds no piece
+    and is not counted under D-NOT-EVALUATED; the twins' all-clipped runs had made the
+    rows read ECONS-PARTIAL with nothing missing. Switch-off outputs unchanged.
+  - IDENTIFICATION v2, A STORED SECTION SERVED MIRRORED ACROSS ITS SHEET (lane idv2-wire,
+    ruling WR-R22): a section is stored canonical (its own substrate at y < 0, the facing
+    sheet at y = +g); its frame's up at a member station is now the normal of the member's
+    own sheet away from the member's own substrate (`SectionStationSz`, one definition for
+    the station walk, the group points and the hand-over's section s_z), never decided by
+    the entry's side. Before, an entry built on a sheet with its substrate above (side +1)
+    was placed with its substrate in the device's gap: in main's station walk since the P7
+    package, where only the dumps ran (no product value was wrong); no case saw it because
+    every case's expected frame was written by the same rule. A served section station
+    whose frame would place its substrate off the member's side stops the serving
+    (SECTION-FRAME). Switch-off outputs unchanged.
+  - IDENTIFICATION v2, THE SECTION LOOKUP SPREAD OVER THE RANKS (lane idv2-wire, ruling
+    WR-R25 (A)): the stations' answers (`FindStation`) were made on the root alone, every
+    station against every stored section of its bucket: a chip's 2.3 M stations against
+    14,392 sections did not end within 90 minutes. `SpreadStationAnswers` broadcasts the
+    lookup's section entries once from the root (each one's problem and the rows
+    `FindStation` reads), answers the stations in contiguous blocks in their order, one a
+    rank, and gathers the answers on the root, where the runs, the 3D lookup and the
+    hand-over are formed as before: the hand-over is the same to the byte at any process
+    count; a rank's failure is a named stop told on every rank. The wiring prints a line of
+    stage times (the store read; the section lookup with its stations, representatives,
+    buckets and pairs tested; the 3D lookup and the runs). Switch-off outputs unchanged.
+  - IDENTIFICATION v2, THE INDEX INSIDE A SECTION BUCKET (lane idv2-wire, ruling WR-R25
+    (B)): a station is tested by `Within2D` only against the representatives of its bucket
+    that the index's windows find (`LibraryLookup::SectionCandidates`), by two necessary
+    conditions of the end clause (`SectionEnds`): an end of the station at depth has an
+    end of the representative of its side and label within t R (the two ends nearest the
+    edge, intersected); a station with no end at depth but its served edge is met only by
+    representatives whose ends at depth lie at |x| > a - 2 t R. Representatives whose
+    problem fails its own checks are always tested. The same representatives are found
+    within t and refused in the same order as by the plain scan, so every answer is
+    unchanged. Switch-off outputs unchanged.
+  - IDENTIFICATION v2, STAGE TIMES OF THE SERVING (lane idv2-wire, ruling WR-R25 (A)): a
+    full electrostatic run with a Version-4 library prints the serving plan's seconds and
+    those of the serving after the solve and of each of its stages (the stored models, the
+    fallback set, the section pass, the canonical gather, the covers, the surface cells
+    cut, the cells' ledgers, the device cells' energies per part), each with the root's
+    high water. The device cells' cut-cell rules are formed once a geometry (one tree for
+    all the owned slots of an element; kept and applied to every field part whose cells
+    are the same), their counts and seconds in their stage line (rulings WR-R33, WR-R34);
+    every value bit for bit as before. Switch-off outputs unchanged.
+  - IDENTIFICATION v2, THE BOXED ROWS (lane idv2-wire, rulings WR-R31, WR-R37, WR-R38): a
+    boxed target entry of a full electrostatic run with a Version-4 library is evaluated by
+    the rule of the rows between entries, whether or not the run has unboxed entries: the
+    box's raw thin energy, less each served record's thin near-edge energy inside the box
+    (the box's own copies, the region of the raw row), plus each served unit's energy by
+    its share in the box, formed from ONE quadrature: the samples of the unit's Type's
+    whole (every target face of the Type once) that lie in the box over all of them, so a
+    share lies in [0, 1] (a guard stops otherwise); the box's copies are not used for the
+    share, their quadrature differing from the whole's where the box's planes cut an
+    element. A unit across the box's edge is crossing: counted, with the served energy it
+    carries; the box's and its complement's corrections sum to the Type's whole correction
+    (a line; a stop above its bar); the box's coverage is its own raw share. The per-owner
+    file gains one column a boxed entry (each record's thin energy inside the box).
+    Unboxed runs and switch-off outputs unchanged.
+  - IDENTIFICATION v2, THE DEVICE CELLS' RULES KEPT ACROSS PARTS (lane idv2-wire, ruling
+    WR-R41): when the device cells of an electrostatic part differ from those of the part
+    whose rules are held, on the same space, each element whose near segments (bit for
+    bit, in their order) and owned slots (up to an order-kept relabelling) are the held
+    rules' keeps its rules and the others are built: the rules and every value bit for bit
+    those of a fresh build; the rules' stage line counts the elements kept; the rules are
+    freed after the last part. Switch-off outputs unchanged.
+  - IDENTIFICATION v2, THE STORE READ OVER THE RANKS (lane idv2-wire, ruling WR-R41): a
+    full electrostatic run with a Version-4 library reads its entries' files over the
+    ranks (each rank a block of the index's served builds: entry.json's bytes and whether
+    entry.npz exists) and the root reads the library from those bytes, with every check as
+    before; a block a rank could not read is read by the root. Its stage line gives the
+    files' seconds and the blocks received. Every value and output bit for bit as before;
+    switch-off outputs unchanged.
+  - IDENTIFICATION v2, THE 3D LOOKUP'S CONTACTS OVER THE RANKS AND THE MEMORY BY STAGE (lane
+    idv2-wire, ruling WR-R41): the candidates' SHEET contacts of the 3D entries the lookup
+    offers are read over the ranks (each rank a block, parsed from the entry.json bytes the
+    store read holds) and taken by the root's lookup once each; a build a rank could not
+    read is read by the root. The 3D lookup's stage line splits its seconds (the contacts
+    read over the ranks, the owners' Find3D, the contacts read on the root with their
+    archives' bytes, the WEDGE nodes); every serving stage line and the 3D lookup's give
+    the memory over the ranks (current and high water: the largest rank and the sum).
+    Every value and output bit for bit as before; switch-off outputs unchanged.
+  - IDENTIFICATION v2, A POINT READ ON THE METAL IS A POINT THE MAP READ (lane idv2-wire,
+    ruling WR-R50; VALUE-CHANGING on the new route): the lookup's group map records, per
+    3D candidate, the SHEET contact rows it did not read (off the device's metal, or nearer
+    its edge than the matching tolerance and the overetch depth) and the hand-over carries
+    them; the serving's group potentials (the gauge and the spread check, P7-R7) and the
+    contact pieces read none of them. Such rows read the gap field near the metal's edge,
+    which grows as a finer mesh or a higher order resolves it, so a served owner could turn
+    CONDUCTORS from one adaptive level to the next; they no longer bias the group's mean.
+    The rows not read are counted in palace.json (ContactUnreadRows3D and
+    ContactUnreadPlacements3D beside the contact counts) and listed per candidate in the
+    hand-over's dump. No bar changes. Switch-off outputs unchanged.
+  - IDENTIFICATION v2, NO GROUP POINT BEYOND ITS PIECE (lane idv2-wire, ruling WR-R53;
+    VALUE-CHANGING on the new route): a section run's group whose widest interval is
+    half-open (its metal runs to the section's side) and not wider than twice the matching
+    tolerance has no point on the device's metal that the match guarantees: its point,
+    2 t inside the closed end, lay beyond the piece and the wall's side. Such a group is
+    now not read and its run is raw by the existing word GROUPS, as a closed interval that
+    narrow already was (59 of the rebuild's 22,545 stored sections hold such a group).
+    Switch-off outputs unchanged.
+  - IDENTIFICATION v2, A SECTION'S CONTACT PLACES NOT READ, MADE WHERE THE GEOMETRY IS
+    MATCHED (lane idv2-wire, ruling WR-R54): the lookup records, per section candidate,
+    the contact places of the stored section (a sheet and a side of the wall where a
+    stored interval reaches that side) that the station's own device cross-section does
+    not hold: there the device's metal ends inside the wall, nearer the side than the
+    matching tolerance, where the match compares no end, so a stored contact read there
+    would read the gap field beside the metal's edge. The places are part of the answer
+    (a run splits where they change), the hand-over carries them and its dump lists each
+    by key (run_unread_places.npy: stretch, s_lo, s_hi, entry, sheet, side). Switch-off
+    outputs unchanged.
+  - IDENTIFICATION v2, THE SECTION RUNS READ NO CONTACT AT A PLACE NOT READ (lane
+    idv2-wire, ruling WR-R54; VALUE-CHANGING on the new route): the serving hands the
+    served build's places not read to the sections at their stations, and the contact
+    check of a section run (the departure of a group's runs from their mean, WR-R27)
+    leaves out every contact run at such a place; the group's potential is still read at
+    its group point, and no bar changes. On the census lane's level meshes 5 and 6 of the
+    pocket twin every section run's departure above a quarter of the bar came from one
+    such contact, read off the device's metal beside its edge; it grew as the mesh was
+    refined, so runs turned raw CONDUCTORS from one level to the next. palace.json counts
+    the contact runs and the places left out and the (run, group) pairs left with no
+    place read, where the check is blind (ContactUnreadRunsSections,
+    ContactUnreadPlacesSections, ContactBlindGroupsSections beside the contact counts).
+    Switch-off outputs unchanged.
+  - IDENTIFICATION v2, THE STORED ENTRIES HELD BY ENTRY, NOT BY EVERY RANK THAT TRIES THEM
+    (lane idv2-wire, ruling WR-R58): the stored models' placements and the section runs go
+    to their ranks ordered by their first candidate's row in the store index, then in the
+    same work blocks as before, so the items of one entry lie on the consecutive ranks
+    their work spans. The builds held summed over the ranks are then at most the distinct
+    first candidates plus the ranks, plus the further candidates a rank reads, instead of
+    growing as ranks times entries (a chip at 192 ranks held each 3D model 14 times and
+    each section 10 times). The two stage lines print the builds held summed over the
+    ranks beside the distinct builds. Served numbers unchanged. Switch-off outputs
+    unchanged.
+  - IDENTIFICATION v2, A WINDOW'S STRETCH IN TWO PIECES IS ONE CHAIN FOR ITS SUB-SLOTS
+    (lane idv2-wire, ruling WR-R61; VALUE-CHANGING on the new route): the cut hands a
+    window's stretch one polyline a split piece; where its claim spans two pieces of one
+    chain, the stored sub-slot (one chain over both) was assigned to each piece alone and
+    ran past that piece's end by the other's length, so the owner read SLOTS and went raw
+    (1,229 stored-model owners of a chip at its first excitation, 16 % of its near-edge SA
+    energy). The candidate's mapped stretch now joins a piece whose last point is another's
+    first (within 1e-12 of the stretch's length, the rule of a run's end at a node); pieces
+    that do not meet stay apart; the rule's bound of twice the matching tolerance at an end
+    is unchanged. Switch-off outputs unchanged.
+  - IDENTIFICATION v2, THE STORE INDEX HELD ON THE ROOT ALONE (lane idv2-wire, ruling
+    WR-R58): the serving read the whole Version-4 index on every rank; the root now reads
+    it, and each rank gets the index's header and the rows of the builds its block may
+    read (with each box entry's parent, by the box_of of its entry.json) and their keys'
+    refusals: every build reads as from the whole index (a case over the 165 planted
+    faults). The stage lines print the index rows held. Outputs unchanged.
+  - IDENTIFICATION v2, THE NEAREST SEGMENT OF A CUT CELL BY A TREE (lane idv2-wire, ruling
+    WR-R58): above 64 segments a cell keeps a tree of their boxes, and the nearest distance
+    and foot slot of a rule's sample are found by descending it, with a round-off margin:
+    the same distance to the bit and the same foot as the scan of every segment (a case on
+    random, tied and far points). Outputs unchanged.
+  - IDENTIFICATION v2, A SECTION STATION'S LOAD DROPPED ONCE ITS K-VECTOR IS FORMED (lane
+    idv2-wire, ruling WR-R58): the walk kept every station's load to the end of the
+    section pass; it has no reader after its K-vector and energies are formed, and is
+    emptied there. Outputs unchanged.
+  - IDENTIFICATION v2, THE FREED MEMORY GIVEN BACK (lane idv2-wire, ruling WR-R58): after
+    the stored models' held builds and after the section pass's held sections and runs
+    (now dropped once their records are formed), the heap's free pages are given back to
+    the system (glibc's malloc_trim); the stage lines print the bytes given back. Outputs
+    unchanged.
+  - IDENTIFICATION v2, A CONDUCTOR AT TWO PRESCRIBED POTENTIALS IS NAMED (lane idv2-wire,
+    ruling WR-R66 (4)): an electrostatic run on the new route prints one line naming the
+    device's connected conductors whose boundary attributes (their faces' and the merged
+    copies') are listed under two or more of PEC / Ground, a Terminal, a PrescribedPotential
+    or its terminal attributes, and palace.json counts and lists them
+    (SurfaceResponse.V2Serving.TwoPotentialConductors: the conductor, its name in um, its
+    words and attributes). Such a conductor is held at 1 V and 0 V at once (a terminal
+    configuration made by attribute must hold one potential a connected conductor); the
+    stored models' contact check refuses its owners as CONDUCTORS. Never a stop. Switch-off
+    outputs unchanged.
+  - IDENTIFICATION v2, A NOT-BUILT OWNER WITHOUT A RUN OF ITS OWN IS RAW IN THE PLAN (lane
+    idv2-wire, ruling WR-R61 (ii)): a 3D owner whose model is NOT-BUILT and whose stations
+    were all left unhanded (NOT-SECTION) holds no run, so no section can serve it: the
+    serving plan's line and counts now book it raw by its word NOT-BUILT, not under
+    'sections NOT-BUILT'. Its cells read NOT-BUILT in the coverage line as before; no energy
+    moves. Switch-off outputs unchanged.
+  - IDENTIFICATION v2, THE PER-OWNER FILE NAMES ITS RECORDS BY KEY (lane idv2-wire, rulings
+    WR-R47 (2), WR-R42): `surface-response-owners.csv` replaces its column 'owner' by two
+    named columns, 'owner h (hand-over index)' and 'owner c (canonical index)' (the axis of
+    the owner cells' arrays; -1 for a section home's run, keyed by its run), and gains per
+    boxed target entry the column 'served in box <index> (J)': the record's served energy
+    given to that box, so that a boxed row reads by hand as its raw energy minus the
+    records' thin energy in the box plus their served energy in it. Switch-off outputs
+    unchanged.
+  - IDENTIFICATION v2, THE PER-OWNER FILE NAMES THE STORED ENTRY OF EACH RECORD (lane
+    idv2-wire, ruling WR-R47 (2)): `surface-response-owners.csv` gains the columns 'stored
+    list' (Entries3D or Sections), 'stored key' and 'stored build': the entry of the store
+    that served the record, from the index the run read ('-' where the record is not
+    served). No value moves. Switch-off outputs unchanged.
+  - IDENTIFICATION v2, A 3D STRETCH OF AN OWNER RAW BY A SIDE WORD IS RAW IN THE STATION
+    LEDGER (lane idv2-wire, MINORS 150): the stations of a 3D owner's stretch whose owner
+    row carries OFF-PLANE or METAL-SIDE-UNDECIDED are no longer handed to the lookup (they
+    were handed and left uncounted); they are counted raw by that word in the station
+    ledger, as a section home's are (ruling P6-R123). No station of the twins or the chips
+    is of this kind. Switch-off outputs unchanged.
+  - IDENTIFICATION v2, RAW-SIDE IS A WORD OF THE OWNER CELLS' LEDGER (lane idv2-wire,
+    MINORS 147): the cells of an owner the split stage leaves raw by a side word (OFF-PLANE,
+    METAL-SIDE-UNDECIDED) are booked under their own label RAW-SIDE, not under
+    RAW-STATION-CHECK: the owner cells' line reads 'raw owners <n> RAW-STATION-CHECK, <m>
+    RAW-SIDE (...)', the dump's JSON counts 'RAW-SIDE owners' (the key 'RAW-STATION-CHECK
+    owners by the split stage's side words' is gone) and lists RAW-SIDE among its face
+    columns and crossing causes, `OwnerCells.face.npy` gains that column before the owners'
+    sum (11 columns), and the coverage line names the word. No energy moves.
+  - IDENTIFICATION v2, THE SERVING NEVER READS AN OWNER'S KEY END APART (lane idv2-wire,
+    MINORS 144): stated at the cell classifier and pinned by a case (the canonical key's
+    direction and metal side flipped together leave every class and energy bit for bit).
+    Switch-off outputs unchanged.
+  - IDENTIFICATION v2, THE WALK'S EXTRA SEGMENTS (lane idv2-wire; the Maxwell route's named
+    edit of the station walk, ruling WM-R28, taken byte for byte): a section integrand may
+    give per station extra segments in the stored section's coordinates (it is given the
+    stretch's places the lookup did not read, ruling WM-R37) that the same walk walks and
+    never loads, their pieces told before the station's read; without them the walk is
+    bit-equal (the electrostatic route gives none). Switch-off outputs unchanged.
+  - IDENTIFICATION v2, THE IMAGE DECIDES IN THE LOCATORS AND THE EXTENDED REFERENCES (lane
+    idv2-wire, ruling WR-R81; E-21's rule and bar): on a cell that is not a linear simplex,
+    the new route's locators (the walk, the stations' and the walls' vertex location) find
+    a point whose inverse map did not converge when the returned reference point lies inside
+    the cell by its geometry's check AND its image within 1e-10 x the cell's scale + 64 ulps
+    of the point (before: the flag alone dropped it); ExtendedReference on such a cell keeps
+    its reference point when its image is within that bar, else the serving stops by name
+    on every rank at its section pass. The points so accepted are counted: one stage line
+    and `palace.json` `SurfaceResponse.V2Serving.PointsUnconvergedAcceptedByImage`. The old
+    route's locator is unchanged by construction (the option is the new route's alone); on
+    linear tetrahedra nothing moves. Switch-off outputs unchanged.
+  - IDENTIFICATION v2, THE SERVING ROUTE DOCUMENTED (lane idv2-wire, W8): the reference gains
+    the section 'Identification v2: serving a Version-4 library (electrostatic)' (the
+    developer route and its DO-NOT-USE rows; the corrected participation over the
+    energy-consistent total at fixed trace; the sentence for designers, a terminal
+    configuration made by attribute must hold one potential a connected conductor; the
+    order of serving and its run-time fallbacks; the totals and their formulas; the
+    coverage line and the ledgers; the device cells; the per-record file's columns and
+    axes; the stage and memory lines; the samples and points accepted by their image) and
+    the guide a paragraph for designers. The switch-on line printed at the seam now says that
+    an electrostatic run with a Version-4 library also serves the route's own corrected
+    surface participations (p corrected = U_T / E_cons at fixed trace; DO-NOT-USE rows).
+    Switch-off outputs unchanged.
+  - IDENTIFICATION v2, THE STORE READ STOPS ON A ROW REFUSED AT THE READ; THE BUILD NAMES ON
+    THE ROOT (lane idv2-wire, the fix round of the three reviews: rulings WR-R75, WR-R77):
+    a row of the checked index whose entry is refused when the wiring reads it (a file
+    missing or changed since the index was written) now stops the run by name on every rank
+    (the count of such rows and the first one's build, check and problem) instead of
+    vanishing from the lookup unseen; the index's build names are held on the root alone
+    (the serving plan, their one reader, runs there); a failure of the index rows a rank
+    holds is told on every rank before the next collective; one constant for half the SMP
+    quantum (5e-7 um, the value of both former names); the serving's stops and comments name
+    no lane. No value moves on a store whose entries are what its index says. Switch-off
+    outputs unchanged.
+  - IDENTIFICATION v2, THE CONTACT RULE'S ONE ROUND-OFF BAR (lane idv2-wire, rulings WR-R77
+    (i), WR-R83): on the electrostatic route a group's spread and a contact run's departure
+    are both read over the drive (the excitation's largest |phi|) and refused (CONDUCTORS)
+    beyond one bar, the square root of the unit round-off (about 1.5e-8): every point read
+    lies on prescribed metal, so a reading departs from its conductor's potential only by
+    round-off, while a true mismatch is a difference of prescribed potentials. The former
+    2 % bars (of the wall's largest |phi - V_0|, and of the drive with a 1e-3 floor) leave
+    this route; the Maxwell route keeps its own. `palace.json` prints both checks' margins:
+    `SpreadLargestPassing` and `SpreadSmallestRefused` beside the departure's, which are now
+    over the drive. Switch-off outputs unchanged.
+  - IDENTIFICATION v2, THE LOOKUP'S CASES OF THE FIX ROUND (lane idv2-wire, ruling WR-R75,
+    review A's minors 1, 3, 5 and 8): the section index against the plain scan of its
+    bucket on 4,351 drawn and adversarial representatives and 5,294 stations, and mode
+    (ii)'s bound a - 2t (`test-identificationv2lookupscan.cpp`); the spread over the ranks
+    compares the refused pairs of input-refused sections; the station walk's comparison
+    reads the amplitudes (a served station's load is emptied once they are formed). The
+    section lookup's stage line prints the section entries' bytes sent to every rank. No
+    value moves; switch-off outputs unchanged.
+  - IDENTIFICATION v2, THE SECTION-FRAME GUARD MADE REAL (lane idv2-wire, ruling WR-R75,
+    review A's minor 6): on the root, before the run's lookup is handed on, every stored
+    section with a facing sheet that a station's candidate would place is checked against
+    the device's own facing sheet: its height up the z axis from the station's sheet, placed
+    by the candidate's s_z, is the device's within the matching tolerance t (the lookup's
+    own gap bar), or the run stops by name (SECTION-FRAME) on every rank. The former guard,
+    formed from the frame it checked, is removed. No value moves; switch-off outputs
+    unchanged.
+  - IDENTIFICATION v2, THE SERVING'S PIECES AND PLACEMENTS (lane idv2-wire, ruling WR-R77
+    (iii), (iv) and m7): two pieces of an owner's stretch are one chain where one's last
+    point equals the other's first exactly (the cut hands both the same point; no length
+    tolerance); a served record carries its piece count (a placement's sub-slots, a run's
+    one where a sub-interval of it is kept), and the served pieces whose device cells were
+    not evaluated are counted by it, never read off a stored energy that is zero; the
+    placements reach their ranks in one bucketing pass. Switch-off outputs unchanged.
+  - IDENTIFICATION v2, DO-NOT-USE BY THE ROUTE'S OWN RULE (lane idv2-wire, ruling WR-R78,
+    review C's minor 1): every row of the version-4 route reads DO-NOT-USE by its own
+    clause until the route's resolution census exists, not by the absence of that census's
+    input. No word moves; switch-off outputs unchanged.
+  - IDENTIFICATION v2, MODEL-MALFORMED AND THE ROOT'S STOPS (lane idv2-wire, rulings
+    WR-R77 m6 and m7, WR-R78 m4, WR-R86): a taken stored model the product cannot use (its
+    wall's sheet flags not one a vertex, or no stored response of a Type) refuses its
+    placement to the owner's own station runs under the new run-time fallback
+    MODEL-MALFORMED (on the coverage line, in `palace.json`'s `ByCause` and the per-owner
+    file), never a stop: the library holds a model the product cannot use, a builders
+    defect. The rows and the per-owner file formed on the root after the serving's last
+    collective tell a failure on every rank by name. The section pass's stage line prints
+    its bytes held on every rank. A compile-time check keeps every cause named. Switch-off
+    outputs unchanged.
+  - IDENTIFICATION v2, A BOX'S SHARE NEVER STOPS A RUN (lane idv2-wire, ruling WR-R78,
+    review C's major 1): the owner cells' samples are signed, so a served unit's share of a
+    box can fall outside [0, 1] where the box's plane splits a leaf from its negated
+    samples; such a share is booked clipped to the nearer end and counted with its served
+    energy on the rows line and in `palace.json`'s `BoxedRows` (`ClippedShares`,
+    `ClippedServed`), never a stop; the box's line still closes. Switch-off outputs
+    unchanged.
+  - IDENTIFICATION v2, THE MAXWELL LANE'S NAMED EDITS E-22 AND E-23 TAKEN (lane idv2-wire,
+    rulings WM-R60, WR-R87, WR-R88): the causes' names in one table of the header for either
+    route, holding the ninth, MODEL-MALFORMED; the per-owner file's writer with an optional
+    frequency and excitation a source (a Maxwell run's; an electrostatic run's file is
+    byte-equal), beside the collective writer of the electrostatic route. Switch-off
+    outputs unchanged.
+  - IDENTIFICATION v2, A SECTION RUN KEPT WHOLE WHERE ONLY ITS PLACES NOT READ CHANGE (lane
+    idv2-wire, ruling WR-R75, review A's major 2): the hand-over no longer splits a run of
+    equal answers where the contact places the lookup did not read change (a split moved
+    served numbers through the per-run sliver and sub-interval rules); the run carries its
+    pieces of places (`StationRun::places_s`, `places`), mapped from the cells' arclength to
+    the stretch's (`SectionStretch::places_xi`), and each station of the walk reads its own
+    piece's places (`UnreadPlacesAt`); the counts of places, runs and blind groups are
+    summed over the pieces; the dump's `run_unread_places.npy` names each piece's span.
+    Switch-off outputs unchanged.
+  - IDENTIFICATION v2, A SECTION GROUP READ AT EVERY INTERVAL (lane idv2-wire, ruling
+    WR-R77, review B's major 1): a served section's group was read at its widest interval
+    alone, so a device holding another conductor at one of the group's other intervals
+    (a partition the match cannot tell) was served unseen; `SectionGroupFramePoints` now
+    gives a point at every interval of the group with a guaranteed point on the device's
+    metal (the rules of a point unchanged), placed at every station, and the group's spread
+    over them is its check (CONDUCTORS where they differ). Switch-off outputs unchanged.
+  - IDENTIFICATION v2, A RECORD'S THIN ON AN ALL-BOXED TYPE (lane idv2-wire, ruling WR-R78,
+    review C's minor 2): a Type whose every target entry is boxed formed no thin energy of
+    its records, so the per-record file's thin columns and palace.json's MA block read 0;
+    such a record's thin is now its Type's whole's energy of it (`ThinFromWhole`), and that
+    Type's U_T still reads "no entry". Served and corrected values unchanged. Switch-off
+    outputs unchanged.
+  - IDENTIFICATION v2, THE PER-OWNER FILE SAYS WHICH TYPES A RECORD HOLDS (lane idv2-wire,
+    ruling WR-R77, review B's minor 4): a served record with target area but exactly 0 thin
+    energy (a region at 0 field) entered U_T unseen; surface-response-owners.csv now has
+    `holds_SA`, `holds_MS`, `holds_MA` (1 or 0: the totals' one predicate,
+    `HoldsTargetRegion`, over the Type's unboxed entries, else its whole); and review B's
+    minor 5: palace.json's counts of the section runs' places not read carry their energy
+    beside them, `ContactUnreadServedShareSections` (per Type, the served energy of the
+    runs holding any over that of every served record, `UnreadRunsServedShare`). Values
+    unchanged. Switch-off outputs unchanged.
+  - IDENTIFICATION v2, THE BOXED ROWS: ONE PASS A TYPE AND THE TWO QUADRATURES' GAP (lane
+    idv2-wire, ruling WR-R78, review C's minors 3 and 5): the boxed rows of a Type are
+    formed in one pass over the labels of its whole and boxes (`BoxRowsOf`; before: every
+    label of the whole walked once a box); each boxed row now says how far its two
+    quadratures apart are: `QuadratureGap` in `palace.json`'s `BoxedRows` (J: the served
+    energy the row gives the box by the whole's own samples, its share, less the same with
+    every share from the box's copies instead, `CopiesBoxServed`), and the rows line prints
+    the largest over a box's value. Values unchanged. Switch-off outputs unchanged. With
+    review C's minor 6, four cases for its four surviving mutants: a rebuild of the cells'
+    rules where a near segment keeps its first point with another direction, and under
+    another tie tolerance; two Types on one boxed face (each box's share its own Type's
+    whole alone); two parts with one segment list and another wanted list.
+  - IDENTIFICATION v2, THE SERVING ROUTE'S DOCS AFTER THE FIX ROUND (lane idv2-wire, W8's
+    second half; rulings WR-R75, WR-R77, WR-R78, WR-R86, WR-R89, WR-R90): the reference's
+    section on serving a Version-4 library gains the contact check's one round-off bar and
+    its margins, a section group read at every interval, the named limit of a stored model
+    with a facing sheet (it serves only where the device's facing distance equals the
+    stored one to round-off), the places not read and their served share, the two stops of
+    the library (a row refused at the read, SECTION-FRAME), MODEL-MALFORMED and what a
+    designer does, GROUP-UNMAPPED for a designer, the exact joins and the piece count, the
+    boxed rows' clipped shares and their two quadratures' gap, and the per-record file's
+    holds columns. No code changes.
+  - IDENTIFICATION v2, THE NARROW RE-CHECK'S MINORS (lane idv2-wire, ruling WR-R95): a
+    MODEL-MALFORMED model is told with its reason on the rank that takes it; the run-time
+    fallbacks that send a 3D owner to its own station runs are one named rule
+    (`OwnRunsAtEveryPart`) with its case; a compile-time check ties the causes' count to
+    their last value; cases for a section group's spread at the round-off bar and for a
+    row refused at the store read at its call site; the reference says what the unread
+    places' share bounds (no summary word reads it) and that the 3D contact check is
+    implied by the spread check, and words the bar as 2^-26. No value moves; switch-off
+    outputs unchanged.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the

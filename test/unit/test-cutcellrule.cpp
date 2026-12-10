@@ -11,6 +11,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <memory>
 #include <numbers>
 #include <random>
@@ -1839,6 +1840,432 @@ TEST_CASE("CutCellRule axisymmetric callers equal at every rank count",
                     Catch::Matchers::ContainsSubstring("needs a two-dimensional mesh"));
   CHECK_THROWS_WITH(cutcell::CellEnergies(phi, FixturePermittivity, {FixtureCell(3)}, true),
                     Catch::Matchers::ContainsSubstring("needs a two-dimensional mesh"));
+}
+
+namespace
+{
+
+// The segments of one partition on the fixture meshes: lines along x across the domain cut
+// into unit pieces, their slots cycling over five, and in 2D a point site; R 0.3 (the
+// grid's cell 0.6: a 2D ball's box reads fewer cells than the grid holds, the grid's own
+// path; a 3D one reads more, the path over every cell).
+std::vector<Segment> PartitionSegments(int dim)
+{
+  std::vector<Segment> segments;
+  const int lines = (dim == 3) ? 6 : 8, length = (dim == 3) ? 5 : 4;
+  for (int i = 0; i < lines; i++)
+  {
+    const double y = 0.25 + ((dim == 3) ? 1.0 : 0.5) * i;
+    const double z = (dim == 3) ? 1.0 + 0.5 * (i % 3) : 0.0;
+    for (int k = 0; k < length; k++)
+    {
+      segments.push_back({(i + k) % 5, {static_cast<double>(k), y, z}, {1.0, 0.0, 0.0}});
+    }
+  }
+  if (dim == 2)
+  {
+    segments.push_back({3, {1.7, 1.1, 0.0}, {0.0, 0.0, 0.0}});
+  }
+  return segments;
+}
+
+}  // namespace
+
+TEST_CASE("CutCellRule the cells of one partition equal the cells one at a time",
+          "[CutCell][Serial][Parallel]")
+{
+  // PartitionCellEnergies (the wiring's device side, W5) against CellEnergies on
+  // CellIndicator(every segment, R, tol, slot) slot by slot: BIT FOR BIT at both levels,
+  // in 2D and 3D, on the plain and the curved fixture mesh, for the wanted slots out of
+  // order and one no segment holds (its energies 0), at every rank count; another integrand
+  // (q = 2) gives the cell's volume as caller 1 does (1e-13); a slot wanted twice and a
+  // radius that is not positive refused.
+  MPI_Comm comm = Mpi::World();
+  const double R = 0.3, tol = 1e-12;
+  const std::vector<int> slots = {3, 0, 7, 4};
+  for (const int dim : {2, 3})
+  {
+    for (const int nodes : {0, 2})
+    {
+      auto serial = FixtureMesh(dim, nodes);
+      mfem::ParMesh mesh(comm, serial);
+      mfem::H1_FECollection fec(2, dim);
+      mfem::ParFiniteElementSpace fespace(&mesh, &fec);
+      mfem::ParGridFunction phi(&fespace);
+      mfem::FunctionCoefficient f(
+          [dim](const mfem::Vector &x)
+          { return std::sin(x(0)) * x(1) + ((dim == 3) ? x(2) * x(2) * x(0) : x(0)); });
+      phi.ProjectCoefficient(f);
+      const auto segments = PartitionSegments(dim);
+      const auto all =
+          cutcell::PartitionCellEnergies(fespace, cutcell::PotentialDensity(phi),
+                                         FixturePermittivity, segments, R, tol, slots);
+      std::vector<CellIndicator> cells;
+      for (const int slot : slots)
+      {
+        cells.emplace_back(segments, R, tol, slot, dim);
+      }
+      const auto one = cutcell::CellEnergies(phi, FixturePermittivity, cells);
+      REQUIRE(all.size() == slots.size());
+      for (std::size_t k = 0; k < slots.size(); k++)
+      {
+        INFO("dim " << dim << " nodes " << nodes << " slot " << slots[k]);
+        CHECK(all[k][0] == one[k][0]);
+        CHECK(all[k][1] == one[k][1]);
+        CHECK(((slots[k] == 7) ? (all[k][1] == 0.0) : (all[k][1] > 0.0)));
+      }
+      // Another integrand (WR-R4 (4)): q = 2 integrates each cell's volume, caller 1's.
+      const auto volume = cutcell::PartitionCellEnergies(
+          fespace, [](mfem::ElementTransformation &, const mfem::DenseMatrix &)
+          { return 2.0; }, FixturePermittivity, segments, R, tol, {0});
+      const auto M = cutcell::AssembleCellMatrix(fespace, {&phi}, FixturePermittivity,
+                                                 CellIndicator(segments, R, tol, 0, dim));
+      for (int l = 0; l < 2; l++)
+      {
+        CHECK(std::abs(volume[0][l] / M.moments[l][0] - 1.0) <= 1e-13);
+      }
+      const auto q = cutcell::PotentialDensity(phi);
+      CHECK_THROWS_AS(cutcell::PartitionCellEnergies(fespace, q, FixturePermittivity,
+                                                     segments, R, tol, {0, 3, 0}),
+                      std::invalid_argument);
+      CHECK_THROWS_AS(cutcell::PartitionCellEnergies(fespace, q, FixturePermittivity,
+                                                     segments, 0.0, tol, slots),
+                      std::invalid_argument);
+    }
+  }
+}
+
+TEST_CASE("CutCellRule the slots of one element at once equal the slots one at a time",
+          "[CutCell][Serial]")
+{
+  // BuildSlotRules (ruling WR-R33) against BuildElementRules slot by slot on every element
+  // of the plain and the curved fixture mesh in 2D and 3D: the same return and the same
+  // points and weights BIT FOR BIT at both levels, for the partition's segments (slots
+  // cycling over five: ties at the pieces' joints; a point site in 2D) and a slot no
+  // segment holds; the work counted (balls and points once for all slots).
+  const double R = 0.3, tol = 1e-12;
+  const std::vector<int> slots = {0, 1, 2, 3, 4, 7};
+  for (const int dim : {2, 3})
+  {
+    for (const int nodes : {0, 2})
+    {
+      auto mesh = FixtureMesh(dim, nodes);
+      const auto segments = PartitionSegments(dim);
+      const CellIndicator cell(segments, R, tol, 7, dim);
+      mfem::IsoparametricTransformation T;
+      std::vector<cutcell::ElementRules> together;
+      cutcell::PartitionWork work;
+      std::size_t points = 0, met = 0, different = 0;
+      for (int e = 0; e < mesh.GetNE(); e++)
+      {
+        mesh.GetElementTransformation(e, &T);
+        const int order = cutcell::FieldRuleOrder(2, T);
+        const auto built = cutcell::BuildSlotRules(T, cell, slots, order, together, work);
+        REQUIRE(built.size() == slots.size());
+        for (std::size_t i = 0; i < slots.size(); i++)
+        {
+          mesh.GetElementTransformation(e, &T);
+          cutcell::ElementRules alone;
+          const bool one = cutcell::BuildElementRules(
+              T, CellIndicator(segments, R, tol, slots[i], dim), order, alone);
+          different += (built[i] != one) ? 1 : 0;
+          met += one ? 1 : 0;
+          for (int l = 0; l < 2; l++)
+          {
+            REQUIRE(together[i].level[l].GetNPoints() == alone.level[l].GetNPoints());
+            for (int p = 0; p < alone.level[l].GetNPoints(); p++)
+            {
+              const auto &a = together[i].level[l].IntPoint(p);
+              const auto &b = alone.level[l].IntPoint(p);
+              different +=
+                  (a.x == b.x && a.y == b.y && a.z == b.z && a.weight == b.weight) ? 0 : 1;
+              points++;
+            }
+          }
+        }
+      }
+      INFO("dim " << dim << " nodes " << nodes << " points " << points);
+      CHECK(different == 0);
+      CHECK(met > 0);
+      CHECK(points > 0);
+      CHECK(work.balls > 0);
+      CHECK(work.points > 0);
+    }
+  }
+}
+
+TEST_CASE("CutCellRule the rules formed once applied to several fields equal each call",
+          "[CutCell][Serial][Parallel]")
+{
+  // BuildPartitionCellRules once and ApplyPartitionCellRules to the integrands {phi's
+  // density, psi's density, 2} (ruling WR-R34) against PartitionCellEnergies per integrand:
+  // BIT FOR BIT at both levels, in 2D and 3D, on the plain and the curved fixture mesh, at
+  // every rank count; a space on another mesh refused; the work: the elements with an
+  // owned slot at most its slot-elements, balls, points and kept rule points counted.
+  MPI_Comm comm = Mpi::World();
+  const double R = 0.3, tol = 1e-12;
+  const std::vector<int> slots = {3, 0, 7, 4};
+  for (const int dim : {2, 3})
+  {
+    for (const int nodes : {0, 2})
+    {
+      auto serial = FixtureMesh(dim, nodes);
+      mfem::ParMesh mesh(comm, serial);
+      mfem::H1_FECollection fec(2, dim);
+      mfem::ParFiniteElementSpace fespace(&mesh, &fec);
+      mfem::ParGridFunction phi(&fespace), psi(&fespace);
+      mfem::FunctionCoefficient f([](const mfem::Vector &x)
+                                  { return std::sin(x(0)) * x(1) + x(0); });
+      mfem::FunctionCoefficient g([](const mfem::Vector &x)
+                                  { return std::cos(x(1)) + x(0) * x(0); });
+      phi.ProjectCoefficient(f);
+      psi.ProjectCoefficient(g);
+      const auto segments = PartitionSegments(dim);
+      const std::vector<cutcell::CellIntegrand> q = {
+          cutcell::PotentialDensity(phi), cutcell::PotentialDensity(psi),
+          [](mfem::ElementTransformation &, const mfem::DenseMatrix &) { return 2.0; }};
+      const auto rules =
+          cutcell::BuildPartitionCellRules(fespace, segments, R, tol, slots, false);
+      const cutcell::PartitionWork &work = rules.work;
+      for (std::size_t i = 0; i < q.size(); i++)
+      {
+        const auto applied =
+            cutcell::ApplyPartitionCellRules(rules, fespace, q[i], FixturePermittivity);
+        const auto one = cutcell::PartitionCellEnergies(fespace, q[i], FixturePermittivity,
+                                                        segments, R, tol, slots);
+        REQUIRE(applied.size() == slots.size());
+        for (std::size_t k = 0; k < slots.size(); k++)
+        {
+          INFO("dim " << dim << " nodes " << nodes << " integrand " << i << " slot "
+                      << slots[k]);
+          CHECK(applied[k][0] == one[k][0]);
+          CHECK(applied[k][1] == one[k][1]);
+        }
+      }
+      mfem::ParMesh other(comm, serial);
+      mfem::ParFiniteElementSpace elsewhere(&other, &fec);
+      CHECK_THROWS_AS(
+          cutcell::ApplyPartitionCellRules(rules, elsewhere, q[2], FixturePermittivity),
+          std::invalid_argument);
+      CHECK(work.elements <= work.slot_elements);
+      CHECK(work.seconds >= 0.0);
+      long long counted[4] = {work.elements, work.balls, work.points, work.rule_points};
+      Mpi::GlobalSum(4, counted, comm);
+      CHECK(counted[0] > 0);
+      CHECK(counted[1] >= counted[0]);
+      CHECK(counted[2] > 0);
+      CHECK(counted[3] > 0);
+    }
+  }
+}
+
+TEST_CASE("CutCellRule a rebuild from held rules equals the build",
+          "[CutCell][Serial][Parallel]")
+{
+  // RebuildPartitionCellRules (ruling WR-R41 (2)) of new cells from the rules of held ones
+  // against BuildPartitionCellRules of the new cells: every element, slot index, point and
+  // weight BIT FOR BIT and the energies applied, in 2D and 3D, on the plain and the curved
+  // fixture mesh, at every rank count, for (0) the slots relabelled with their order kept:
+  // every element kept; (1) one line's slots changed and one piece moved; (2) the labels of
+  // two slots swapped (a piece of each lies on one line: their tie goes to the smaller);
+  // (3) a wanted slot no longer wanted: some kept, some built; (4) another radius: none
+  // kept; (5) the slots relabelled, order kept, but one piece of slot 3 given a slot of its
+  // own (one held slot paired with two); (6) a near segment keeping its first point with
+  // another direction: some built (review C m6, its M3); (7) another tie tolerance: none
+  // kept (its M4). The held rules are left empty.
+  MPI_Comm comm = Mpi::World();
+  const double R = 0.3, tol = 1e-12;
+  const std::vector<int> slots = {3, 0, 7, 4};
+  const auto same_rules =
+      [](const cutcell::PartitionCellRules &a, const cutcell::PartitionCellRules &b)
+  {
+    bool same = a.elements.size() == b.elements.size();
+    for (std::size_t i = 0; same && i < a.elements.size(); i++)
+    {
+      const auto &x = a.elements[i], &y = b.elements[i];
+      same = x.element == y.element && x.order == y.order && x.near == y.near &&
+             x.slots.size() == y.slots.size();
+      for (std::size_t s = 0; same && s < x.slots.size(); s++)
+      {
+        same = x.slots[s].first == y.slots[s].first;
+        for (int l = 0; same && l < 2; l++)
+        {
+          const auto &p = x.slots[s].second.level[l], &q = y.slots[s].second.level[l];
+          same = p.GetNPoints() == q.GetNPoints();
+          for (int j = 0; same && j < p.GetNPoints(); j++)
+          {
+            const auto &u = p.IntPoint(j), &v = q.IntPoint(j);
+            same = u.x == v.x && u.y == v.y && u.z == v.z && u.weight == v.weight;
+          }
+        }
+      }
+    }
+    return same;
+  };
+  for (const int dim : {2, 3})
+  {
+    for (const int nodes : {0, 2})
+    {
+      auto serial = FixtureMesh(dim, nodes);
+      mfem::ParMesh mesh(comm, serial);
+      mfem::H1_FECollection fec(2, dim);
+      mfem::ParFiniteElementSpace fespace(&mesh, &fec);
+      mfem::ParGridFunction phi(&fespace);
+      mfem::FunctionCoefficient f([](const mfem::Vector &x)
+                                  { return std::sin(x(0)) * x(1) + x(0); });
+      phi.ProjectCoefficient(f);
+      const auto q = cutcell::PotentialDensity(phi);
+      auto segments = PartitionSegments(dim);
+      segments.push_back({4, segments[0].first, segments[0].direction});  // 0 and 4 tie
+      const int length = (dim == 3) ? 5 : 4;
+      std::vector<std::vector<Segment>> changed(8, segments);
+      std::vector<std::vector<int>> wanted(8, slots);
+      std::vector<double> radius(8, R), tie(8, tol);
+      for (auto &s : changed[0])
+      {
+        s.slot = 3 * s.slot + 11;
+      }
+      wanted[0] = {20, 11, 32, 23};
+      for (int k = 0; k < length; k++)
+      {
+        changed[1][k].slot = (changed[1][k].slot + 1) % 5;
+      }
+      changed[1][length + 1].first[0] += 0.125;
+      for (auto &s : changed[2])
+      {
+        s.slot = (s.slot == 0) ? 4 : (s.slot == 4) ? 0 : s.slot;
+      }
+      wanted[2] = {3, 4, 7, 0};
+      wanted[3] = {3, 7, 4};
+      radius[4] = 1.25 * R;
+      for (auto &s : changed[5])
+      {
+        s.slot *= 10;
+      }
+      changed[5][3].slot = 35;  // line 0's piece 3 (slot 3) apart from the other 3s
+      wanted[5] = {30, 0, 70, 40, 35};
+      auto &turned = changed[6][length + 1].direction;
+      turned = {-turned[1], turned[0], turned[2]};
+      tie[7] = 2.0 * tol;
+      for (int c = 0; c < 8; c++)
+      {
+        INFO("dim " << dim << " nodes " << nodes << " case " << c);
+        auto held = cutcell::BuildPartitionCellRules(fespace, segments, R, tol, slots);
+        const auto fresh = cutcell::BuildPartitionCellRules(fespace, changed[c], radius[c],
+                                                            tie[c], wanted[c]);
+        const auto again =
+            cutcell::RebuildPartitionCellRules(fespace, changed[c], radius[c], tie[c],
+                                               wanted[c], std::move(held), segments, slots);
+        CHECK(held.elements.empty());
+        CHECK(same_rules(fresh, again));
+        const auto a =
+            cutcell::ApplyPartitionCellRules(fresh, fespace, q, FixturePermittivity);
+        const auto b =
+            cutcell::ApplyPartitionCellRules(again, fespace, q, FixturePermittivity);
+        REQUIRE(a.size() == wanted[c].size());
+        REQUIRE(b.size() == a.size());
+        for (std::size_t k = 0; k < a.size(); k++)
+        {
+          CHECK(a[k][0] == b[k][0]);
+          CHECK(a[k][1] == b[k][1]);
+        }
+        long long n[5] = {again.work.elements, again.work.kept, fresh.work.kept,
+                          again.work.rule_points - fresh.work.rule_points,
+                          again.work.near_segments - fresh.work.near_segments};
+        Mpi::GlobalSum(5, n, comm);
+        CHECK(n[0] > 0);
+        if (c == 0)
+        {
+          CHECK(n[1] == n[0]);  // every element kept
+        }
+        else if (c == 4 || c == 7)
+        {
+          CHECK(n[1] == 0);  // another radius, another tie tolerance: none
+        }
+        else
+        {
+          CHECK(n[1] < n[0]);  // some built
+          CHECK((c == 2 || c == 6 ||
+                 n[1] > 0));  // (2): on a curved 3D mesh every element sees both
+        }
+        CHECK(n[2] == 0);
+        CHECK(n[3] == 0);
+        CHECK(n[4] == 0);
+      }
+    }
+  }
+}
+
+TEST_CASE("CutCellRule the nearest segment by the tree equals the scan of every segment",
+          "[CutCell][Serial]")
+{
+  // Ruling WR-R58's B2: above 64 segments Nearest descends a tree of boxes. Its best (to
+  // the bit) and foot equal the scan's (Distance over every segment; the foot the smallest
+  // slot within tie_tolerance of the best, INT_MAX beyond the radius) on random segments
+  // and point sites and on points inside, beside and far outside their box, on exact ties
+  // (a segment again with another slot) and near ties (that copy shifted by half the
+  // tolerance), in 2D and 3D, coordinates up to 1e3; a point with a NaN reads as the scan.
+  std::mt19937 gen(20261209);
+  std::uniform_real_distribution<double> u(-1.0, 1.0);
+  std::size_t compared = 0, differing = 0, tied = 0;
+  for (int trial = 0; trial < 60; trial++)
+  {
+    const int dim = 2 + trial % 2;
+    const std::size_t N = 65 + 37 * static_cast<std::size_t>(trial % 9);
+    const double scale = std::pow(10.0, trial % 4);
+    const double tol = (trial % 3 == 0) ? 0.0 : 1.0e-6 * scale, R = 0.3 * scale;
+    std::vector<Segment> segments;
+    while (segments.size() < N)
+    {
+      Segment s{static_cast<int>(gen() % 5), {0.0, 0.0, 0.0}, {0.0, 0.0, 0.0}};
+      const bool site = trial % 5 == 0 && segments.size() % 7 == 0;
+      for (int d = 0; d < dim; d++)
+      {
+        s.first[d] = scale * u(gen);
+        s.direction[d] = site ? 0.0 : 0.2 * scale * u(gen);
+      }
+      segments.push_back(s);
+      if (segments.size() % 4 == 0)
+      {
+        s.slot = (s.slot + 1) % 5;
+        s.first[0] += (segments.size() % 8 == 0) ? 0.5 * tol : 0.0;
+        segments.push_back(s);
+      }
+    }
+    const CellIndicator cell(segments, R, tol, 0, dim);
+    for (int p = 0; p < 400; p++)
+    {
+      double x[3] = {0.0, 0.0, 0.0};
+      const auto &on = segments[static_cast<std::size_t>(p) % segments.size()];
+      for (int d = 0; d < dim; d++)
+      {
+        x[d] = (p % 7 == 0) ? on.first[d] + 0.5 * on.direction[d]
+                            : ((p % 10 == 0) ? 5.0 : 1.2) * scale * u(gen);
+      }
+      x[0] = (p == 399) ? std::numeric_limits<double>::quiet_NaN() : x[0];
+      double best = 0.0, scan = std::numeric_limits<double>::infinity();
+      int foot = 0, scan_foot = std::numeric_limits<int>::max(), within = 0;
+      cell.Nearest(x, best, foot);
+      for (std::size_t k = 0; k < segments.size(); k++)
+      {
+        scan = std::min(scan, cell.Distance(x, k));
+      }
+      for (std::size_t k = 0; scan <= R && k < segments.size(); k++)
+      {
+        const bool near = cell.Distance(x, k) <= scan + tol;
+        scan_foot = near ? std::min(scan_foot, segments[k].slot) : scan_foot;
+        within += near ? 1 : 0;
+      }
+      const bool same =
+          (best == scan || (std::isinf(best) && std::isinf(scan))) && foot == scan_foot;
+      differing += same ? 0 : 1;
+      tied += (within > 1) ? 1 : 0;
+      compared++;
+    }
+  }
+  CHECK(differing == 0);
+  CHECK(compared == 60 * 400);
+  CHECK(tied > 1000);
 }
 
 }  // namespace palace

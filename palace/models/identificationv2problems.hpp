@@ -308,6 +308,24 @@ Decision Within2D(const SectionProblem &A, const SectionProblem &B, double t_R,
 // sorted, the images' parities sorted. No rounded number.
 std::string BucketKey2D(const SectionProblem &p);
 
+// THE ENDS AS Within2D's END CLAUSE READS THEM (WR-R25 (B): the index inside a section
+// bucket): per sheet j every interval end in (-a, a), its x, side (+1: metal on x > end)
+// and label (the kind under the role; the served edge's own label), whether it lies at
+// depth a - |x| >= t R (exact) and whether it is the served edge. TWO NECESSARY CONDITIONS
+// of Within2D(A, B, t_R, role): (i) every end of A at depth on sheet 0 (and on sheet 1
+// when facing) has an end of B on that sheet of its side and label within t R; (ii) when A
+// has no end at depth on sheet 0 but its served edge, every end of B at depth on sheet 0
+// but its served edge lies at |x| > a - 2 t R (it meets an end of A within t R, and those
+// lie at |x| > a - t R).
+struct SectionEnd
+{
+  double x = 0.0;
+  int side = 0, label = 0;
+  bool depth = false, served = false;
+};
+std::array<std::vector<SectionEnd>, 2> SectionEnds(const SectionProblem &p, double t_R,
+                                                   GroundRole role = GroundRole::kMerged);
+
 // P6's StationSMP columns of P3b's station file (11.1), one row per station in P3b's order,
 // written once by package P6's a2: the SMP's canonical JSON bytes (CSR: smp_off int64[n +
 // 1], smp uint8), K uint8 (80 | 160) and K_cause uint8 (a KCause: NONE iff K = 80).

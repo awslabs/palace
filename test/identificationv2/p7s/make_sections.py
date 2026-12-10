@@ -84,6 +84,8 @@ def projection(store, name):
     a = e["smp"]["a"]
     kn = {"s": z["s"], "perimeter": 8 * a, "xy": z["xy"], "group": z["group"]}
     G = len(e["groups"])
+    # up = +e_z (s_z by the entry's side +1, the rule before ruling WR-R22): by WR-R22 the
+    # placement at a member whose substrate lies below its sheet; the C++ case says so.
     s_z = 1 if e["substrate_side"] == 1 else -1
     V = {k: float(potential(np.array(GROUP_POINTS[k]))) for k in range(G)}
     lift = {k: z["L"][k - 1] for k in range(1, G)}

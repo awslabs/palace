@@ -1,0 +1,359 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+#include "models/identificationv2servingenergies.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <map>
+#include <stdexcept>
+#include <string>
+#include <vector>
+#include <fmt/format.h>
+#include <mfem.hpp>
+#include "models/identificationv2application.hpp"
+#include "models/identificationv2contactruns.hpp"
+#include "utils/communication.hpp"
+
+namespace palace::identv2
+{
+
+namespace
+{
+
+constexpr const char *kEnergiesSite = "the serving";  // every caller's: each text its own
+
+}  // namespace
+
+// A defect raised on some ranks (an exception's text), told on every rank before the next
+// collective: every rank throws with the texts gathered on the root (elsewhere the site).
+void StopOnAnyRank(MPI_Comm comm, const std::string &local_error)
+{
+  bool failed = !local_error.empty();
+  Mpi::GlobalOr(1, &failed, comm);
+  if (!failed)
+  {
+    return;
+  }
+  const std::vector<char> mine(local_error.begin(), local_error.end());
+  const auto all = Mpi::GatherLarge(mine, 0, comm);
+  throw std::runtime_error(std::string("IDENTIFICATION v2 STOP in ") + kEnergiesSite +
+                           ": " + std::string(all.begin(), all.end()));
+}
+
+double OwnedCellEnergy(const StoredCell &cell, std::span<const double> a,
+                       std::span<const int> owned_slots)
+{
+  if (cell.state != CellState::kRead)
+  {
+    throw std::logic_error("the cell form's energy of a cell that is not D-READ");
+  }
+  double energy = 0.0;
+  for (const int slot : owned_slots)
+  {
+    if (slot < 0 || static_cast<std::size_t>(slot) >= cell.sub_slots.size())
+    {
+      throw std::logic_error(fmt::format("the cell form holds no sub-slot {}", slot));
+    }
+    energy += ResponseEnergy(cell.sub_slots[static_cast<std::size_t>(slot)].D, a);
+  }
+  return energy;
+}
+
+namespace
+{
+
+// One chunk of a rank's applied placements (`members`, indices into `block`; empty on a
+// rank with fewer chunks): located, walked and projected at every field part; per
+// placement DRIVE, else per part its groups, amplitudes and energies. Collective.
+void ServeChunk(mfem::ParMesh &mesh, const std::vector<ServedPlacement> &block,
+                const std::vector<std::size_t> &members, const HeldEntries &held,
+                std::span<const mfem::ParGridFunction *const> fields,
+                std::span<const double> excitation, const ServingSettings &settings,
+                const ChunkConsumer &consumer, std::vector<PlacementServing> &out)
+{
+  MPI_Comm comm = mesh.GetComm();
+  std::vector<Placement> chunk;
+  for (const std::size_t i : members)
+  {
+    Placement p =
+        block[i].candidates.at(static_cast<std::size_t>(block[i].taken)).placement;
+    p.owned_slots = block[i].sub_slots;
+    chunk.push_back(std::move(p));
+  }
+  const auto located =
+      LocatePlacedWalls(mesh, chunk, held, settings.length_scale, settings.walk.delta_out);
+  const auto walked = WalkPlacedWalls(mesh, chunk, held, located, settings.walk);
+  const auto loads = ProjectPlacedWalls(walked, chunk, held, fields, comm);
+  const auto values = EvaluatePlacedVertices(located, fields, comm);
+  const double um2_per_unit2 = 1.0 / (settings.length_scale * settings.length_scale);
+  std::string error;
+  std::map<std::string, std::vector<ContactRun>> pieces_of;  // per build (WR-R32)
+  try
+  {
+    for (std::size_t p = 0; p < chunk.size(); p++)
+    {
+      PlacementServing &s = out[members[p]];
+      if (located.unplaced.at(p))
+      {
+        throw std::logic_error(fmt::format("owner {}: its taken model {} is not placed",
+                                           chunk[p].owner, chunk[p].build));
+      }
+      s.drive = located.drive.at(p) + walked.drive.at(p);
+      if (s.drive > 0)
+      {
+        s.by = ServedBy::kSectionDrive, s.word = kDriveWord;
+        continue;
+      }
+      const StoredBuild &build = held.builds.at(chunk[p].build);
+      s.cell_word = CellStateWord(build.cell);
+      const bool cell_read = build.cell.state == CellState::kRead;
+      const std::size_t v0 = located.offsets.at(p), nv = located.offsets.at(p + 1) - v0;
+      // THE WALL'S CONTACT PIECES (WR-R32; the Maxwell route's unit), once a build: a
+      // sliver piece is masked out of the pooled mean (counted), the readable ones checked.
+      auto it = pieces_of.find(chunk[p].build);
+      if (it == pieces_of.end())
+      {
+        it = pieces_of
+                 .emplace(chunk[p].build,
+                          WallContactRuns(build.stored.X, build.stored.cells,
+                                          build.stored.group, build.sheet, settings.t_um))
+                 .first;
+      }
+      const std::vector<ContactRun> &built = it->second;
+      // THE POINTS READ ON THE METAL (WR-R50): the rows the lookup's map read, no other.
+      const auto &unread = chunk[p].unread_contacts;
+      const auto mask = ContactReadMask(built, build.stored.group.size(), unread);
+      const std::vector<ContactRun> pieces = RunsReadAt(built, unread);
+      s.unread_contacts = unread.size();
+      s.sliver = std::any_of(pieces.begin(), pieces.end(),
+                             [](const ContactRun &r) { return !r.readable; });
+      for (std::size_t f = 0; f < fields.size(); f++)
+      {
+        PlacementField &pf = s.fields.emplace_back();
+        pf.groups = ReadGroupPotentials(
+            build, std::span<const double>(values.at(f)).subspan(v0, nv), excitation[f],
+            mask);
+        if (pf.groups.conductors)
+        {
+          continue;  // CONDUCTORS at this part: the fallback's
+        }
+        // THE CONTACT CHECK (WR-R32, WR-R83): each readable piece's mean against its
+        // group's pooled mean V_k over the drive; beyond the round-off bar CONDUCTORS.
+        // IMPLIED by the spread check above under the one bar (a piece's points are among
+        // the points the spread reads): it cannot refuse alone; kept for its counts.
+        const auto at = std::span<const double>(values.at(f)).subspan(v0, nv);
+        const std::vector<double> phi(at.begin(), at.end());
+        pf.contact = ContactRunDeparture(pieces, std::span(&phi, 1),
+                                         std::span(&pf.groups.potential, 1),
+                                         std::abs(excitation[f]));
+        if (pf.contact > kRoundOffBar)
+        {
+          pf.groups.conductors = true;
+          continue;
+        }
+        // THE LOAD IN THE STORED WALL'S MEASURE: the walk integrates over the placed
+        // triangles, in the mesh's unit; the stored gauge and basis are in um^2 (Z^T M Z =
+        // I): the load scaled by (um per mesh unit)^2 before the projection.
+        std::vector<double> b(loads.at(p).at(f));
+        for (double &x : b)
+        {
+          x *= um2_per_unit2;
+        }
+        pf.amplitudes =
+            ProjectWallLoad(build.stored, build.prepared, b, pf.groups.potential);
+        pf.energies = OwnedSlotEnergies(build.stored, pf.amplitudes, chunk[p].owned_slots);
+        for (const int slot : chunk[p].owned_slots)  // the per-entry rows' units (W4d)
+        {
+          pf.slot_energies.push_back(
+              OwnedSlotEnergies(build.stored, pf.amplitudes, std::vector<int>{slot}));
+        }
+        if (cell_read)  // the energy-consistent total's stored side (W5)
+        {
+          pf.cell = OwnedCellEnergy(build.cell, pf.amplitudes, chunk[p].owned_slots);
+        }
+      }
+    }
+  }
+  catch (const std::exception &e)
+  {
+    error = std::string(e.what()) + "\n";
+  }
+  StopOnAnyRank(comm, error);
+  if (consumer)  // after the chunk's own records (WR-R7): nothing of the consumer's is
+                 // overwritten
+  {
+    consumer(WalkedChunk{members, chunk, located, walked, held, out, false});
+  }
+}
+
+// What makes a taken model one the product cannot use (WR-R77 m6, WR-R86), read before its
+// placement is walked (empty: none): its wall's sheet flags not one a vertex (what
+// WallContactRuns reads beyond the load's STRUCTURE check), or a Type of record of which it
+// stores no response (what RecordsOfPlacement reads).
+std::string ModelMalformed(const StoredBuild &build)
+{
+  if (build.sheet.size() != build.stored.group.size())
+  {
+    return "its wall's sheet flags are not one a vertex";
+  }
+  for (const char *type : kServedTypeNames)
+  {
+    const auto &r = build.stored.responses;
+    if (std::none_of(r.begin(), r.end(),
+                     [&](const StoredResponse &x) { return x.type == type; }))
+    {
+      return fmt::format("it stores no {} response", type);
+    }
+  }
+  return {};
+}
+
+}  // namespace
+
+void TakeStoredModel(ServedPlacement &sp, HeldEntries &held, const fs::path &store,
+                     const StoreIndex &index, const StoreReadOptions &options, double t_um,
+                     PlacementServing &out)
+{
+  out = PlacementServing{};
+  sp.taken = -1, sp.sub_slots.clear(), sp.uncovered = 0.0, sp.excess = {0.0, 0.0};
+  bool built = false, not_built = false;  // among the candidates' index rows
+  for (std::size_t k = 0; k < sp.candidates.size() && sp.taken < 0; k++)
+  {
+    std::vector<Placement> one = {sp.candidates[k].placement};
+    ServeCandidates(one, held, store, index, options);
+    const auto row =
+        std::find_if(index.rows.begin(), index.rows.end(), [&](const StoreIndexRow &r)
+                     { return r.name == one[0].candidates.at(0).build; });
+    built = built || (row != index.rows.end() && row->state == "BUILT");
+    not_built = not_built || (row != index.rows.end() && row->state == "NOT-BUILT");
+    if (!one[0].build.empty())
+    {
+      sp.taken = static_cast<int>(k);
+    }
+    out.passed_over.insert(out.passed_over.end(), one[0].passed_over.begin(),
+                           one[0].passed_over.end());
+  }
+  if (sp.taken < 0)
+  {
+    const auto &w = out.passed_over;  // a Maxwell run's unanchored walls: its own runs
+    if (std::find(w.begin(), w.end(), kNoSharedGroupWord) != w.end())
+    {
+      out.by = ServedBy::kSectionUnanchored, out.word = kNoSharedGroupWord;
+      return;
+    }
+    out.by = ServedBy::kRaw, out.word = (!built && not_built) ? "NOT-BUILT" : "STAMP";
+    return;
+  }
+  const ServedCandidate &c = sp.candidates[static_cast<std::size_t>(sp.taken)];
+  const StoredBuild &build = held.builds.at(c.placement.build);
+  if (const auto differs = ServedFrameDiffers(c, build); !differs.empty())
+  {
+    throw std::logic_error(fmt::format("owner {}: the frame composed again differs from "
+                                       "the lookup's: {}",
+                                       c.placement.owner, differs));
+  }
+  for (const auto &polyline : c.stretch)
+  {
+    const auto a = AssignSubSlots(build.stored, polyline, t_um);
+    out.cover.push_back(a.covered);
+    out.spans.push_back(a.spans);
+    for (const int slot : a.slots)
+    {
+      if (std::find(sp.sub_slots.begin(), sp.sub_slots.end(), slot) == sp.sub_slots.end())
+      {
+        sp.sub_slots.push_back(slot);
+      }
+    }
+    auto &unit = out.span_unit.emplace_back();
+    for (const int slot : a.slots)
+    {
+      const auto at = std::find(sp.sub_slots.begin(), sp.sub_slots.end(), slot);
+      unit.push_back(static_cast<std::int64_t>(at - sp.sub_slots.begin()));
+    }
+    sp.uncovered += a.uncovered;
+    sp.excess[0] = std::max(sp.excess[0], a.excess[0]);
+    sp.excess[1] = std::max(sp.excess[1], a.excess[1]);
+  }
+  const double bound = kSubSlotEndBound * t_um;
+  if (sp.sub_slots.empty() || sp.excess[0] > bound || sp.excess[1] > bound)
+  {
+    out.by = ServedBy::kSectionSlots, out.word = kSubSlotRefusalReason;
+  }
+  else if (const auto malformed = ModelMalformed(build); !malformed.empty())
+  {
+    // Never a stop where a fallback will do; the reason is told (a builders' defect: the
+    // load refuses both forms, so this is a guard).
+    out.by = ServedBy::kSectionMalformed, out.word = kModelMalformedWord;
+    Mpi::Warning(MPI_COMM_SELF,
+                 "identification v2: owner {}: its taken model {} is {} ({}): the owner "
+                 "goes to its own station runs",
+                 c.placement.owner, c.placement.build, kModelMalformedWord, malformed);
+  }
+}
+
+std::vector<PlacementServing>
+ServeStoredModels(mfem::ParMesh &mesh, std::vector<ServedPlacement> &block,
+                  HeldEntries &held, const fs::path &store, const StoreIndex &index,
+                  const StoreReadOptions &options,
+                  std::span<const mfem::ParGridFunction *const> fields,
+                  std::span<const double> excitation, const ServingSettings &settings,
+                  const ChunkConsumer &consumer)
+{
+  MPI_Comm comm = mesh.GetComm();
+  std::vector<PlacementServing> out(block.size());
+  std::string error;
+  try
+  {
+    if (excitation.size() != fields.size())
+    {
+      throw std::logic_error("one excitation potential a field part is needed");
+    }
+    for (std::size_t i = 0; i < block.size(); i++)
+    {
+      TakeStoredModel(block[i], held, store, index, options, settings.t_um, out[i]);
+    }
+  }
+  catch (const std::exception &e)
+  {
+    error = std::string(e.what()) + "\n";
+  }
+  StopOnAnyRank(comm, error);
+  // The applied placements in consecutive chunks of the triangle budget.
+  std::vector<std::vector<std::size_t>> chunks;
+  std::int64_t in_chunk = 0;
+  for (std::size_t i = 0; i < block.size(); i++)
+  {
+    if (out[i].by != ServedBy::kStoredModel)
+    {
+      continue;
+    }
+    const auto &c = block[i].candidates[static_cast<std::size_t>(block[i].taken)];
+    const auto n = static_cast<std::int64_t>(
+        held.builds.at(c.placement.build).stored.cells.size() / 3);
+    if (chunks.empty() || (in_chunk > 0 && in_chunk + n > settings.triangle_budget))
+    {
+      chunks.emplace_back(), in_chunk = 0;
+    }
+    chunks.back().push_back(i), in_chunk += n;
+  }
+  int calls = static_cast<int>(chunks.size());
+  Mpi::GlobalMax(1, &calls, comm);
+  const std::vector<std::size_t> none;
+  for (int k = 0; k < calls; k++)
+  {
+    const auto &members = (static_cast<std::size_t>(k) < chunks.size()) ? chunks[k] : none;
+    ServeChunk(mesh, block, members, held, fields, excitation, settings, consumer, out);
+  }
+  if (consumer)  // THE LAST CALL (WR-R7): every rank, the whole block's records
+  {
+    const std::vector<Placement> no_placements;
+    const LocatedWalls no_located;
+    const WalkedWalls no_walked;
+    consumer(WalkedChunk{none, no_placements, no_located, no_walked, held, out, true});
+  }
+  return out;
+}
+
+}  // namespace palace::identv2

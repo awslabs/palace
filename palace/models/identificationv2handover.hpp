@@ -5,6 +5,7 @@
 #define PALACE_MODELS_IDENTIFICATION_V2_HANDOVER_HPP
 
 #include <cstdint>
+#include <exception>
 #include <functional>
 #include <map>
 #include <span>
@@ -82,13 +83,20 @@ struct OwnerSpans
 };
 
 // One RUN of a stretch (12.6): the maximal run of its consecutive cells of equal answer,
-// keyed by (claim kind, stretch).
+// keyed by (claim kind, stretch). THE PLACES NOT READ BY STATION (ruling WR-R75, review A's
+// major 2): cells whose answers differ in those places alone stay in one run (a split
+// would move served numbers); per piece of equal places its start `places_s` (mesh units;
+// the first = s_lo, increasing; a piece ends at the next's start or at s_hi) and its
+// candidates' places `places` (pieces x candidates, rank order). The answer's candidates
+// carry the union of the pieces' places.
 struct StationRun
 {
   std::uint8_t claim_kind = 0;
   std::int32_t stretch = -1;
   double s_lo = 0.0, s_hi = 0.0;
   LookupAnswer answer;
+  std::vector<double> places_s;
+  std::vector<std::uint8_t> places;
 };
 
 // A WEDGE NODE of a tier-3 owner (8.1; P6-R17, R29, R64): a convexly turning kept node (the
@@ -130,6 +138,43 @@ HandOver LookupRun(LibraryLookup &lookup, StoreRunKind run,
                    const PlaneMetalFunction &metal, const LookupStations &stations,
                    std::span<const owners::KeptChain> chains);
 
+// THE STATIONS' ANSWERS (WR-R25 (A)): FindStation for each station in its order, an input
+// refusal caught as LookupRun catches it (P6-R55); any other exception ends the answers:
+// `stop` holds it and `stop_at` the first station not answered (-1: none). pairs_tested:
+// the representatives Within2D tested, summed. The LookupRun below takes them in place of
+// its own FindStation calls and throws `stop` after its 3D owners (the order of the stops
+// as above); the LookupRun above is it on AnswerStations(lookup, stations.problems).
+// find3d_seconds (given): the seconds of the owners' Find3D calls, their candidates'
+// contact reads among them, added to it (the wiring's stage line: WR-R41 (3)).
+struct StationAnswers
+{
+  std::vector<LookupAnswer> answers;
+  std::int64_t stop_at = -1, pairs_tested = 0;
+  // The section entries' bytes the spread sent to every rank (0: answered on the root).
+  std::int64_t library_bytes = 0;
+  std::exception_ptr stop;
+};
+StationAnswers AnswerStations(const LibraryLookup &lookup,
+                              std::span<const LookupStation> stations);
+HandOver LookupRun(LibraryLookup &lookup, StoreRunKind run,
+                   const std::vector<LookupOwner3D> &owners, const OwnerSpans &spans,
+                   const PlaneMetalFunction &metal, const LookupStations &stations,
+                   std::span<const owners::KeptChain> chains, StationAnswers answers,
+                   double *find3d_seconds = nullptr);
+
+// THE SECTION LOOKUP SPREAD OVER THE RANKS (WR-R25 (A)): the root's stations in contiguous
+// blocks in their order, one a rank; the library's section entries (SectionEntries: each
+// one's problem and the rows FindStation reads) broadcast once from the root; each rank
+// answers its block by AnswerStations and the root gathers the answers in station order.
+// On the root the result equals AnswerStations(*lookup, *stations) answer for answer (a
+// rank's stop: a std::runtime_error of its text); elsewhere it is empty. A lookup with
+// declared boxes is answered on the root alone (a station's smp is not sent). `lookup`
+// and `stations`: the root's (null elsewhere). `slowest`: the slowest rank's seconds (the
+// root's). Collective; every rank's failure reaches the root as a stop.
+StationAnswers SpreadStationAnswers(MPI_Comm comm, const LibraryLookup *lookup,
+                                    const std::vector<LookupStation> *stations,
+                                    double *slowest = nullptr);
+
 // The named stop the policies raise after the lookup (8.4; P6-R55), or empty: UNMATCHED
 // (UnmatchedPolicy ERROR and some owner or station RAW, naming the counts), GEOMETRY
 // (GeometryFailurePolicy FAIL_CLOSED and some input record, naming them).
@@ -138,6 +183,12 @@ std::string HandOverStop(const HandOver &handover, const HandOverPolicy &policy)
 // The packed form (7.9): one byte string, little-endian, every field in a fixed order.
 std::string PackHandOver(const HandOver &handover);
 HandOver UnpackHandOver(std::string_view bytes);
+
+// A run's pieces of places not read (WR-R54, R75): its starts and its pieces x candidates;
+// a run made without pieces is one piece of its answer's places. Throws std::logic_error
+// where the places are not pieces x candidates.
+std::pair<std::vector<double>, std::vector<std::uint8_t>>
+RunPlacePieces(const StationRun &run);
 
 // THE BROADCAST (7.9; the hang lesson): the root runs `work` and HandOverStop; the bytes,
 // or the stop (the policies', or the text of an exception `work` threw), go to every rank

@@ -7,12 +7,14 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <optional>
 #include <span>
 #include <string>
 #include <vector>
 
+#include "models/identificationv2contactruns.hpp"
 #include "models/identificationv2walk.hpp"
 
 namespace palace::identv2
@@ -186,7 +188,16 @@ struct SectionStretch
   int metal_side = 1, substrate_side = 1;
   std::vector<std::vector<double>> group_points;
   std::string fallback;
+  // The served build's contact places the lookup did not read (WR-R54; ContactPlaceBit) BY
+  // PIECE of the stretch (WR-R75: the run kept whole): piece k from places_xi[k] (um along
+  // the polyline; increasing, the first 0) to the next's or xi1; empty: every place read.
+  std::vector<double> places_xi;
+  std::vector<std::uint8_t> unread_places;
 };
+
+// The places not read at arclength xi (um) of the stretch: the last piece starting at or
+// before xi (a station at a piece's start reads that piece); 0 without pieces.
+std::uint8_t UnreadPlacesAt(const SectionStretch &s, double xi);
 
 // {"Stretches": [{"Owner", "Build", "Polyline", "Span", "MetalSide", "SubstrateSide",
 // "GroupPoints"}]}: every field required, typed and finite, no other field, owners strictly
@@ -219,13 +230,15 @@ std::vector<StretchStations> StationsOnMesh(mfem::ParMesh &mesh,
 // THE 1D WALK'S SETTINGS (the lane's contract 5; mesh units): tau = kInFaceToleranceOverR R
 // (the seeds' and the probes' offsets 2 tau), delta_out = kDeltaOutOverR R (the box reach
 // of the walk, and THE CLIP BAR: a station whose wall no piece covers over more than
-// delta_out is CLIPPED); length_scale: um to the mesh's unit.
+// delta_out is CLIPPED); length_scale: um to the mesh's unit; t_um the matching tolerance
+// (um; the contact runs' readable bar 2 t, ContactReadable: rulings WR-R27, WM-R12).
 struct StationWalkSettings
 {
-  double tau = 0.0, delta_out = 0.0, length_scale = 1.0;
+  double tau = 0.0, delta_out = 0.0, length_scale = 1.0, t_um = 0.0;
 };
 
-// ONE STATION AT ONE FIELD (design note 4.1, 7.4): the load b (one value a knot), the
+// ONE STATION AT ONE FIELD (design note 4.1, 7.4): the load b (one value a knot; emptied
+// once the K-vector is formed from it: Q3, ruling WR-R58), the
 // K-vector a = (alpha, beta) in the stored row order, the energies per interface type over
 // the owned slot 0 (J per 1-um slice). A STATION: CLIPPED when its uncovered wall length
 // (um) exceeds the clip bar (ruling BR-R1 (2a) = P10BC-R15: left out of the sums, counted;
@@ -259,6 +272,67 @@ struct StretchApplication
   std::vector<std::array<std::vector<TypeEnergy>, 2>> sums;
   std::array<std::size_t, 2> clipped = {0, 0};
   std::array<double, 2> clipped_weight = {0.0, 0.0};
+  // THE CONTACT CHECK (rulings WR-R27, WM-R12 (3), WR-R83): per field the largest departure
+  // of a readable contact run over the stations, over the drive (ContactRunDeparture; NaN:
+  // not read); beyond kRoundOffBar the run is CONDUCTORS at that field. `spread`: per field
+  // the largest group spread over the drive (NaN: none finite), the printed margin of the
+  // spread check. `sliver`: a contact run of the section is not readable (CONTACT-SLIVER,
+  // counted; the run still served).
+  std::vector<double> contact, spread;
+  bool sliver = false;
+  // THE PLACES NOT READ (ruling WR-R54): the section's contact runs at the places the
+  // lookup did not read (left out of the check), those places, and the groups that had a
+  // readable run and are left with none (the check blind there). Counts in double, summed
+  // over the stretch's pieces of places (WR-R75).
+  double unread_runs = 0.0, unread_places = 0.0, blind_groups = 0.0;
+};
+// ONE STATION'S CONTACT CHECK (rulings WR-R27 (2), WR-R32; the Maxwell route's unit): the
+// potential at the wall's contact knots from `wall`'s pieces (the piece holding the knot's
+// parameter; NaN at a free knot), V = ReadableGroupPotentials over `groups`, and the
+// departure ContactRunDeparture of the readable `runs` against V over the drive `drive`
+// (the excitation's largest |phi|: ruling WR-R83); +inf where a readable run's reading knot
+// is uncovered (no piece holds it).
+double SectionContactDeparture(std::span<const ContactRun> runs,
+                               std::span<const WallSubSegment> subs,
+                               std::span<const int> group,
+                               const std::vector<std::vector<PieceValues>> &wall,
+                               double drive, std::size_t groups);
+
+// THE SECTION INTEGRAND (rulings WM-R4, WM-R6): an optional replacement of what a piece
+// sends and of how its owner reads one station's wall; an empty member: today's arithmetic.
+// `piece`, on the piece's cell's rank: the p + 1 values of `field` (may be null) the piece
+// sends, written into `values` (one a parameter; `ip` their reference points in `cell`; the
+// item p0 -> p1, mesh units). `station`, on the owner: one station's wall (application
+// `app`, station `j`) at field `field`, per sub-segment in order (`lengths` theirs, um) its
+// pieces sorted by (t0, t1): their values made the potentials at their parameters, and
+// `groups` the station's group potentials (conductors: the run is CONDUCTORS at that
+// field). With `station` the probes are not walked and the application's groups hold zeros
+// (the reading: the caller's). `feet` (ruling WM-R28; optional), on the owner: per
+// application and station, extra segments in the stored section's coordinates (x0, y0 ->
+// x1, y1; the side n_x, n_y that holds a segment lying in a face's plane), placed by the
+// station's frame and walked with its wall by the same walk, never loaded; before `station`
+// at each field, `foot` receives each extra segment's pieces (in the order given, sorted by
+// (t0, t1)). `feet` also takes the station's contact places the lookup did not read
+// (UnreadPlacesAt, rulings WR-R54, WR-R75; WM-R37). Without `feet` the walk is
+// bit-equal.
+struct SectionIntegrand
+{
+  std::function<void(const mfem::ParGridFunction *field, int cell,
+                     std::span<const mfem::IntegrationPoint> ip,
+                     const std::array<double, 3> &p0, const std::array<double, 3> &p1,
+                     std::span<double> values)>
+      piece;
+  std::function<void(std::size_t app, std::size_t j, std::size_t field,
+                     const StoredBuild &build, std::span<const WallSubSegment> subs,
+                     std::span<const double> lengths,
+                     std::vector<std::vector<PieceValues>> &wall, GroupPotentials &groups)>
+      station;
+  std::function<std::vector<std::array<double, 6>>(
+      std::size_t app, std::size_t j, const StoredBuild &build, std::uint8_t unread_places)>
+      feet;
+  std::function<void(std::size_t app, std::size_t j, std::size_t field,
+                     std::vector<std::vector<PieceValues>> &&pieces)>
+      foot;
 };
 
 // THE SECTIONS AT THEIR STATIONS OF THIS RANK'S BLOCK (design note 7.3, 7.4, 19.6): per
@@ -271,12 +345,14 @@ struct StretchApplication
 // (ExtendedReference from the nodes); one record a piece to the owner, which sorts an
 // item's pieces by (t0, t1) and assembles b in the fixed order: BIT-EQUAL at every rank
 // count and partition given the same field. `excitation`: per field its largest potential
-// (the group spread's bar). Scalar fields. Collective.
+// (the group spread's bar). Scalar fields; with `integrand` any fields it reads
+// (`excitation` then unread: it may be empty). Collective.
 std::vector<StretchApplication> ApplySectionsAtStations(
     mfem::ParMesh &mesh, const std::vector<SectionStretch> &stretches,
     std::span<const int> rank_of, const std::vector<StretchStations> &stations,
     const HeldEntries &held, std::span<const mfem::ParGridFunction *const> fields,
-    std::span<const double> excitation, const StationWalkSettings &settings);
+    std::span<const double> excitation, const StationWalkSettings &settings,
+    const SectionIntegrand &integrand = {});
 
 // THE BINARY64 DEVELOPER DUMP OF THE SECTIONS (design note 14, T18-a; ruling P7-R13; the 3D
 // form's OwnerDumpFiles, followed): one OwnerDumpRecord a served station and field (owner,

@@ -1369,6 +1369,83 @@ TEST_CASE_METHOD(palace::test::PerRankTempDir,
 
 TEST_CASE_METHOD(
     palace::test::PerRankTempDir,
+    "IdentificationV2 store: a rank's index rows read each planted build as the "
+    "whole index does (M2)",
+    "[identificationv2][Serial]")
+{
+  // Every planted store of the battery above, each build held alone (a rank whose block
+  // holds that one name) by the rows IndexRowsOfNames gives for it (ruling WR-R58's M2: a
+  // box entry's parent rows by the box_of its entry.json names) and by the whole index:
+  // the same refusal by check and text, the same entry, arrays and row; the header and the
+  // key refusals of its rows' keys the whole index's.
+  StoreReadOptions options;
+  options.developer = true;
+  options.check_npz_sha256 = true;
+  std::vector<Plant> plants;
+  for (auto part : {EntryJsonPlants(), ArchivePlants(), ArrayPlants(), BasisPlants(),
+                    ResponseAndStampPlants(), ListingAndIndexPlants(), RecordPlants(),
+                    KRecordPlants(), NotBuiltPlants(), MemberPlants(), BoxPlants(),
+                    LocalHeaderPlants(), WideIntegerPlants()})
+  {
+    plants.insert(plants.end(), part.begin(), part.end());
+  }
+  std::size_t held = 0, with_parent = 0;
+  std::set<std::string> checks;
+  for (std::size_t k = 0; k < plants.size(); k++)
+  {
+    const auto &plant = plants[k];
+    CAPTURE(plant.what);
+    auto p = CopyBuild(temp_dir / ("m2case" + std::to_string(k)), plant.role);
+    plant.plant(p);
+    WritePlanted(p);
+    const auto whole = ReadStoreIndex(p.store, options);
+    std::vector<std::string> names = {"3d/none", p.row.at("name").get<std::string>()};
+    for (const auto &row : whole.rows)
+    {
+      names.push_back(row.name);
+    }
+    for (const auto &name : names)
+    {
+      CAPTURE(name);
+      const auto mine = IndexRowsOfNames(whole, p.store, {name}, MPI_COMM_WORLD);
+      CHECK((mine.refusal.has_value() == whole.refusal.has_value() &&
+             mine.test == whole.test && mine.matching_radius == whole.matching_radius));
+      HeldEntries a, b;
+      HoldEntries(a, p.store, whole, {name}, options);
+      HoldEntries(b, p.store, mine, {name}, options);
+      const auto &x = a.builds.at(name), &y = b.builds.at(name);
+      REQUIRE(x.refusal.has_value() == y.refusal.has_value());
+      if (x.refusal)
+      {
+        CHECK((x.refusal->check == y.refusal->check && x.refusal->what == y.refusal->what));
+        checks.insert(x.refusal->check);
+      }
+      CHECK((x.entry == y.entry && x.has_arrays == y.has_arrays && x.sheet == y.sheet &&
+             x.junction_gap == y.junction_gap));
+      CHECK(std::tie(x.row.family, x.row.key, x.row.kind, x.row.name, x.row.state,
+                     x.row.served, x.row.rank) ==
+            std::tie(y.row.family, y.row.key, y.row.kind, y.row.name, y.row.state,
+                     y.row.served, y.row.rank));
+      for (const auto &row : mine.rows)
+      {
+        const auto w = whole.key_refusals.find(row.key);
+        const auto m = mine.key_refusals.find(row.key);
+        REQUIRE((w == whole.key_refusals.end()) == (m == mine.key_refusals.end()));
+        CHECK((w == whole.key_refusals.end() ||
+               (w->second.check == m->second.check && w->second.what == m->second.what)));
+        with_parent += (row.name != name) ? 1 : 0;
+      }
+      held++;
+    }
+    fs::remove_all(p.store.parent_path());
+  }
+  CHECK(held > 2 * plants.size());
+  CHECK(with_parent > 0);  // the box entries' parent rows came by their entry.json
+  CHECK((checks.contains("BOX") && checks.contains("RANK") && checks.contains("LISTING")));
+}
+
+TEST_CASE_METHOD(
+    palace::test::PerRankTempDir,
     "IdentificationV2 store: an entry of the rule version 10a is refused STAMP "
     "(RV-R1)",
     "[identificationv2][Serial]")

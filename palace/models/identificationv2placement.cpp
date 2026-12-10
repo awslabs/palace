@@ -15,7 +15,9 @@
 #include <optional>
 #include <set>
 #include <span>
+#include <string>
 #include <vector>
+#include <fmt/format.h>
 #include <mfem.hpp>
 #include "models/identificationv2field.hpp"
 #include "models/identificationv2walk.hpp"
@@ -52,10 +54,45 @@ void NearestMin(void *in, void *inout, int *len, MPI_Datatype *)
 
 }  // namespace
 
+namespace
+{
+
+// This rank's points accepted by their image and the extended references' refusals (their
+// count and the first one's text), WR-R81: read and reset as identificationv2walk.hpp says.
+std::int64_t points_accepted_by_image = 0, extended_refusals = 0;
+std::string extended_refusal;
+
+}  // namespace
+
+std::string TakeExtendedReferenceRefusal()
+{
+  std::string out =
+      (extended_refusals > 0)
+          ? fmt::format("{} ({} on this rank)", extended_refusal, extended_refusals)
+          : std::string();
+  extended_refusals = 0, extended_refusal.clear();
+  return out;
+}
+
+double NotePointsAcceptedByImage(MPI_Comm comm)
+{
+  double sum = static_cast<double>(points_accepted_by_image);
+  points_accepted_by_image = 0;  // THE RESET, before the sum
+  Mpi::GlobalSum(1, &sum, comm);
+  Mpi::Print(comm,
+             "Identification v2 serving, points located with an unconverged inverse map, "
+             "accepted by their image: {:.0f} (the extended references and the locators of "
+             "the walk and the placements; summed over the ranks)\n",
+             sum);
+  return sum;
+}
+
 // The reference coordinates of `point` in `element`, the cell's map extended beyond it: a
 // straight-sided tetrahedron by its affine map (its vertices in the element's order), else
-// MFEM's Newton iteration without the projection onto the reference cell. (Declared in
-// identificationv2walk.hpp: the ruled form's walk evaluates its rule points by it.)
+// MFEM's Newton iteration without the projection onto the reference cell, its image checked
+// against E-21's bar (identificationv2walk.hpp: kept, counted or refused; ruling WR-R81).
+// (Declared in identificationv2walk.hpp: the ruled form's walk evaluates its rule points by
+// it.)
 mfem::IntegrationPoint ExtendedReference(mfem::ParMesh &mesh, int element,
                                          const std::array<double, 3> &point)
 {
@@ -99,8 +136,30 @@ mfem::IntegrationPoint ExtendedReference(mfem::ParMesh &mesh, int element,
   inverse.SetSolverType(mfem::InverseElementTransformation::Newton);
   inverse.SetInitialGuessType(mfem::InverseElementTransformation::Center);
   mfem::Vector x(const_cast<double *>(point.data()), 3);
-  inverse.Transform(x, ip);
+  const int found = inverse.Transform(x, ip);
+  if (!ElementPointLocator::ImageWithinBar(T, ip, x, 3))  // WR-R81: the image decides
+  {
+    extended_refusals++;
+    extended_refusal =
+        (extended_refusals > 1)
+            ? extended_refusal
+            : fmt::format("the extended reference of a point of element {} "
+                          "is not its preimage (its map {})",
+                          element,
+                          (found == mfem::InverseElementTransformation::Unknown)
+                              ? "did not converge"
+                              : "converged");
+  }
+  else if (found == mfem::InverseElementTransformation::Unknown)
+  {
+    points_accepted_by_image++;
+  }
   return ip;
+}
+
+std::int64_t &PointsAcceptedByImageOnRank()
+{
+  return points_accepted_by_image;
 }
 
 namespace
@@ -320,7 +379,7 @@ LocatedWalls LocatePlacedWalls(mfem::ParMesh &mesh, const std::vector<Placement>
       xyz(static_cast<int>(d * n + v)) = walls.points[3 * v + d];
     }
   }
-  DistributedPointLocator locator(mesh, 3);
+  DistributedPointLocator locator(mesh, 3, 0, &PointsAcceptedByImageOnRank());  // WR-R81
   const auto found = locator.Locate(xyz, nullptr, false);
   const int size = Mpi::Size(mesh.GetComm());
   std::vector<std::size_t> unresolved;

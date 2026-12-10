@@ -10,6 +10,7 @@
 #include <iterator>
 #include <limits>
 #include <map>
+#include <memory>
 #include <numeric>
 #include <optional>
 #include <stdexcept>
@@ -27,10 +28,16 @@
 #include "models/identificationv2devicestage.hpp"
 #include "models/identificationv2geometry.hpp"
 #include "models/identificationv2keys.hpp"
+#include "models/identificationv2library.hpp"
+#include "models/identificationv2ownercellsmesh.hpp"
 #include "models/identificationv2preflight.hpp"
+#include "models/identificationv2serving.hpp"
+#include "models/identificationv2servingsolve.hpp"
+#include "models/identificationv2servingtotals.hpp"
 #include "models/identificationv2split.hpp"
 #include "models/identificationv2splitstage.hpp"
 #include "models/identificationv2statement.hpp"
+#include "models/identificationv2walk.hpp"
 #include "models/identificationv2wiring.hpp"
 #include "utils/communication.hpp"
 #include "utils/configfile.hpp"
@@ -555,14 +562,35 @@ std::filesystem::path OnePassOf(const std::filesystem::path &output)
 // One seam pass on fixture `name` at the reference length Lc_um (L0 = 1 um; the fixture's
 // coordinates, in units of 3.8 um, scaled to units of Lc), the library's process stated
 // as the index states it (R = 1.9 / Lc as the reader derives it; R_um 1.9 as read).
+void SeamPassReturning(const std::string &name, double Lc_um,
+                       const std::filesystem::path &out,
+                       const std::optional<std::array<double, 5>> &profile,
+                       bool preflight_only, const Version4Run *version4,
+                       std::shared_ptr<const ServingRoute> *route);
 void SeamPass(const std::string &name, double Lc_um, const std::filesystem::path &out,
               const std::optional<std::array<double, 5>> &profile, bool preflight_only,
               const Version4Run *version4 = nullptr)
 {
+  SeamPassReturning(name, Lc_um, out, profile, preflight_only, version4, nullptr);
+}
+// The same pass, keeping the route the seam returns (lane idv2-wire, W1), its mesh and its
+// IoData (W6a: the serving after the solve runs on the seam's own mesh).
+struct HeldSeam
+{
+  IoData iodata;
+  std::unique_ptr<mfem::ParMesh> mesh;
+  std::shared_ptr<const ServingRoute> route;
+};
+HeldSeam SeamHeld(const std::string &name, double Lc_um, const std::filesystem::path &out,
+                  const std::optional<std::array<double, 5>> &profile, bool preflight_only,
+                  const Version4Run *version4, int max_it = 0)
+{
   config::ElectrostaticSolverData::ResponseCorrectionData request;
   request.identification_v2 = true;
   request.preflight_only = preflight_only;
-  IoData iodata = FixtureIoData(name);
+  HeldSeam held{FixtureIoData(name), nullptr, nullptr};
+  IoData &iodata = held.iodata;
+  iodata.model.refinement.max_it = max_it;
   iodata.units = Units(1.0e-6, Lc_um * 1.0e-6);
   iodata.model.mesh = (FixtureDir(name) / "mesh.msh2").string();
   iodata.problem.output = out.string();
@@ -575,8 +603,22 @@ void SeamPass(const std::string &name, double Lc_um, const std::filesystem::path
     v[1] *= scale;
     v[2] *= scale;
   }
-  mfem::ParMesh mesh(MPI_COMM_WORLD, serial);
-  RouteIdentification(request, iodata, mesh, {1.9 / Lc_um, 1.9, profile, "um"}, version4);
+  held.mesh = std::make_unique<mfem::ParMesh>(MPI_COMM_WORLD, serial);
+  held.route = RouteIdentification(request, iodata, *held.mesh,
+                                   {1.9 / Lc_um, 1.9, profile, "um"}, version4);
+  return held;
+}
+void SeamPassReturning(const std::string &name, double Lc_um,
+                       const std::filesystem::path &out,
+                       const std::optional<std::array<double, 5>> &profile,
+                       bool preflight_only, const Version4Run *version4,
+                       std::shared_ptr<const ServingRoute> *route)
+{
+  auto held = SeamHeld(name, Lc_um, out, profile, preflight_only, version4).route;
+  if (route != nullptr)
+  {
+    *route = std::move(held);
+  }
 }
 
 }  // namespace
@@ -648,24 +690,36 @@ TEST_CASE_METHOD(
 TEST_CASE_METHOD(
     palace::test::PerRankTempDir,
     "IdentificationV2 wiring AT THE SEAM on the tree's built store: the hand-over's dump "
-    "with its owner rows; a full run stops by name on every rank after it (P6-R101 Q1)",
+    "with its owner rows; a full electrostatic run goes on with the route, a Maxwell one "
+    "or one with adaptive rounds stops by name on every rank after it (lane idv2-wire, "
+    "W6b)",
     "[identificationv2][Serial][Parallel]")
 {
   const std::array<double, 5> profile = {0.2, 0.05, 90.0, 0.0, 0.0};
   const Version4Run v4{std::filesystem::path(PALACE_TEST_DATA_DIR) / "identificationv2" /
                            "p6" / "store-built",
                        StoreRunKind::kElectrostatic};
+  const Version4Run maxwell{v4.store, StoreRunKind::kMaxwell};
   SeamPass("M1", 3.8, temp_dir / "only", profile, true, &v4);
-  std::string stop;
-  try
+  std::shared_ptr<const ServingRoute> route;
+  SeamPassReturning("M1", 3.8, temp_dir / "full", profile, false, &v4, &route);
+  CHECK(route != nullptr);
+  for (const auto &[out, run, max_it, words] :
+       {std::tuple{"maxwell", &maxwell, 0, kVersion4MaxwellNotWiredStop},
+        std::tuple{"rounds", &v4, 1, kVersion4AdaptiveNotWiredStop}})
   {
-    SeamPass("M1", 3.8, temp_dir / "full", profile, false, &v4);
+    INFO(out);
+    std::string stop;
+    try
+    {
+      SeamHeld("M1", 3.8, temp_dir / out, profile, false, run, max_it);
+    }
+    catch (const std::exception &e)
+    {
+      stop = e.what();
+    }
+    CHECK(stop.find(std::string(words)) != std::string::npos);
   }
-  catch (const std::exception &e)
-  {
-    stop = e.what();
-  }
-  CHECK(stop.find(std::string(kVersion4NotAppliedStop)) != std::string::npos);
   if (!Mpi::Root(MPI_COMM_WORLD))
   {
     return;
@@ -682,6 +736,72 @@ TEST_CASE_METHOD(
   // The two runs looked the same owners up: the same answers' bytes.
   CHECK(BytesIn(OnePassOf(temp_dir / "only") / "handover" / "owner_tier.npy") ==
         BytesIn(OnePassOf(temp_dir / "full") / "handover" / "owner_tier.npy"));
+}
+
+TEST_CASE_METHOD(
+    palace::test::PerRankTempDir,
+    "IdentificationV2 serving THE HELD ROUTE on the tree's built store: a PreflightOnly "
+    "pass "
+    "returns the hand-over as dumped, its owner rows, the index's build names and its "
+    "size; "
+    "the root holds the wiring's root and P4's input (lane idv2-wire, WR-R2 Q2)",
+    "[identificationv2][Serial][Parallel]")
+{
+  const std::array<double, 5> profile = {0.2, 0.05, 90.0, 0.0, 0.0};
+  const Version4Run v4{std::filesystem::path(PALACE_TEST_DATA_DIR) / "identificationv2" /
+                           "p6" / "store-built",
+                       StoreRunKind::kElectrostatic};
+  std::shared_ptr<const ServingRoute> route;
+  SeamPassReturning("M1", 3.8, temp_dir / "held", profile, true, &v4, &route);
+  REQUIRE(route != nullptr);
+  CHECK(route->store == v4.store);
+  CHECK(route->run == StoreRunKind::kElectrostatic);
+  CHECK(route->owner_row.size() == route->handover.owners.size());
+  CHECK(route->handover_bytes == PackHandOver(route->handover).size());
+  // The build names on the root alone (ruling WR-R75, MAJOR-3): empty elsewhere.
+  const bool on_root = Mpi::Root(MPI_COMM_WORLD);
+  CHECK(route->builds.empty() == !on_root);
+  std::size_t candidates = 0;
+  for (const auto &answer : route->handover.owners)
+  {
+    for (const auto &c : answer.candidates)
+    {
+      CHECK((!on_root || c.entry < route->builds.size()));
+      candidates++;
+    }
+  }
+  // Every rank holds the same hand-over: its packed bytes are equal everywhere.
+  const std::string packed = PackHandOver(route->handover);
+  std::string root_packed = Mpi::Root(MPI_COMM_WORLD) ? packed : std::string();
+  int n = static_cast<int>(root_packed.size());
+  Mpi::Broadcast(1, &n, 0, MPI_COMM_WORLD);
+  root_packed.resize(static_cast<std::size_t>(n));
+  Mpi::Broadcast(n, root_packed.data(), 0, MPI_COMM_WORLD);
+  CHECK(packed == root_packed);
+  const bool root = Mpi::Root(MPI_COMM_WORLD);
+  CHECK((route->cells_input != nullptr) == root);
+  // Without a Version-4 library nothing is held (the record route's pass).
+  std::shared_ptr<const ServingRoute> none;
+  SeamPassReturning("M1", 3.8, temp_dir / "v3", profile, true, nullptr, &none);
+  CHECK(none == nullptr);
+  if (!root)
+  {
+    CHECK(route->root == nullptr);
+    return;
+  }
+  REQUIRE(route->root != nullptr);
+  CHECK(route->root->handed.owner_row == route->owner_row);
+  // The held hand-over is the one dumped: every file of the dump, byte for byte.
+  const auto dump = OnePassOf(temp_dir / "held") / "handover";
+  auto files = HandOverDumpFiles(route->handover);
+  files.merge(WiringDumpFiles(route->handover, route->root->handed));
+  CHECK(files.size() > 2);
+  for (const auto &[name, bytes] : files)
+  {
+    INFO(name);
+    CHECK(BytesIn(dump / name) == bytes);
+  }
+  INFO("candidates handed: " << candidates);
 }
 
 TEST_CASE_METHOD(
@@ -716,6 +836,20 @@ TEST_CASE_METHOD(
       store / "no-such-store", std::array<double, 5>{0.2, 0.05, 90.0, 0.0, 0.0}, "late");
   CHECK(!late.empty());
   CHECK(late.find("package P6") != std::string::npos);
+  // A ROW REFUSED AT THE READ (WR-R75; re-check m8): a copy of the built store whose one
+  // 3D build lost its entry.json after its index was written: the seam's store read stops
+  // by name on every rank at its call site (not only RowsRefusedAtRead's text).
+  const auto copied = temp_dir / "store-copied";
+  std::filesystem::copy(store / "store-built", copied,
+                        std::filesystem::copy_options::recursive);
+  REQUIRE(std::filesystem::remove(
+      copied / "3d" / "1599c8964f6933528691b7d290515cb43b3ea97e386b94f0ac563e7fa95e6199" /
+      "p6b-test-1" / "7cddf6691501a692" / "NONE" / "b0001" / "entry.json"));
+  const std::string refused =
+      stop_of(copied, std::array<double, 5>{0.2, 0.05, 90.0, 0.0, 0.0}, "refused");
+  INFO(refused);
+  CHECK(refused.find("IDENTIFICATION v2 STOP in the wiring (package P6): 1 rows of the "
+                     "checked index are refused at the read") != std::string::npos);
 }
 
 TEST_CASE_METHOD(
@@ -896,6 +1030,15 @@ TEST_CASE(
     CHECK(std::accumulate(g.not_handed.begin(), g.not_handed.end(), std::int64_t{0}) == 3);
     CHECK(g.owners.empty());
     CHECK_NOTHROW(CheckLedger(g, sr.owners.list.tier));
+    // MINORS 150: a T3 row with the word gives its provenance's stretches to the stations,
+    // raw by it (a T2 row its held claims: none of an empty claim set here).
+    CHECK(g.side_stretch.empty());
+    SplitStageResult window = sr;
+    window.owners.list.tier[1] = split::kTierWindow;
+    window.owners.list.prov_off = {0, 0, 2, 2};
+    window.owners.list.prov = {7, 9};
+    const HandedOwners gw = HandedOwnersOf(sp, window, r, ClaimSet{}, {});
+    CHECK((gw.side_stretch == std::map<std::int32_t, NotHanded>{{7, word}, {9, word}}));
   }
   // A cut of no owner is counted if it names a member; a cut naming none is an internal
   // contradiction (told on every rank by the stage's stop).
@@ -956,4 +1099,196 @@ TEST_CASE(
       {row(1, true, {{0, 0.0, 0.0}, {1, 0.0, 2.0}}), row(2, false, {{1, 2.0, 0.0}})});
   INFO(two.message);
   CHECK(two.ok);
+}
+
+namespace
+{
+
+// The serving after the solve (lane idv2-wire, W6a) on a held seam: a potential of order 2
+// (volts, times `volt`), a density and raw energies in Palace's units, eps 2.
+ServedSolve ServeHeldSeam(HeldSeam &seam, double volt, double joule)
+{
+  mfem::ParMesh &mesh = *seam.mesh;
+  mfem::H1_FECollection fec(2, mesh.Dimension());
+  mfem::ParFiniteElementSpace fes(&mesh, &fec);
+  std::vector<std::unique_ptr<mfem::ParGridFunction>> phi;
+  SolvedRun run;
+  // M1 holds no interface of its own: an MA and an SA entry on its metal (P4's cut keys its
+  // samples by entry, the seam's own run having none).
+  for (const auto type : {InterfaceDielectric::MA, InterfaceDielectric::SA})
+  {
+    owners::TargetEntry &e = run.entries.emplace_back();
+    e.index = static_cast<int>(run.entries.size()), e.type = static_cast<int>(type);
+    e.attributes = seam.iodata.boundaries.pec.attributes;
+    std::sort(e.attributes.begin(), e.attributes.end());
+  }
+  run.density_degree = owners::DensityDegree(seam.iodata);
+  run.um_per_unit = seam.iodata.units.Dimensionalize<Units::ValueType::LENGTH>(1.0) * 1e6;
+  run.nm_per_unit = 1000.0 * run.um_per_unit;
+  run.density = [](std::int32_t e, std::size_t f, int, const Point3 &x)
+  { return 1.0 + 0.25 * static_cast<double>(f) + 0.125 * e + 0.0625 * x[0]; };
+  run.epsilon = [](int, mfem::DenseMatrix &eps)
+  {
+    eps.SetSize(3);
+    eps = 0.0;
+    eps(0, 0) = eps(1, 1) = eps(2, 2) = 2.0;
+  };
+  run.volt = volt, run.joule = joule;
+  const double R_um = 1.9, R = R_um / run.um_per_unit;
+  run.settings.models.t_um = kMatchingToleranceR * R_um;
+  run.settings.models.length_scale = 1.0 / run.um_per_unit;
+  run.settings.models.walk.tau = kInFaceToleranceOverR * R;
+  run.settings.models.walk.delta_out = kDeltaOutOverR * R;
+  run.settings.order = 2, run.settings.R_um = R_um;
+  std::vector<SolvedPart> parts;
+  for (int f = 0; f < 2; f++)
+  {
+    auto &p = phi.emplace_back(std::make_unique<mfem::ParGridFunction>(&fes));
+    mfem::FunctionCoefficient c([f, volt](const mfem::Vector &x)
+                                { return volt * (0.5 + 0.25 * x(0) - 0.125 * f * x(1)); });
+    p->ProjectCoefficient(c);
+    parts.push_back({p.get(), 10.0 + f, std::vector<double>(run.entries.size(), 0.0)});
+    for (std::size_t e = 0; e < run.entries.size(); e++)
+    {
+      parts.back().raw_entry[e] = 2.0 + static_cast<double>(e) + 0.5 * f;
+    }
+  }
+  return ServeSolvedRun(mesh, *seam.route, parts, run);
+}
+
+}  // namespace
+
+TEST_CASE_METHOD(
+    palace::test::PerRankTempDir,
+    "IdentificationV2 serving THE RUN AFTER THE SOLVE on the tree's built store and on an "
+    "empty index: every stage on the seam's route, nothing served raw bit for bit, the "
+    "units by powers of two (lane idv2-wire, W6a)",
+    "[identificationv2][Serial][Parallel]")
+{
+  const std::array<double, 5> profile = {0.2, 0.05, 90.0, 0.0, 0.0};
+  const std::filesystem::path built = std::filesystem::path(PALACE_TEST_DATA_DIR) /
+                                      "identificationv2" / "p6" / "store-built";
+  // THE EMPTY INDEX (the designer's first run): the built store's index without a row.
+  const auto empty = temp_dir / "store-empty";
+  std::filesystem::create_directories(empty);
+  {
+    nlohmann::json index =
+        nlohmann::json::parse(std::ifstream(built / "process-library.json"));
+    index["Entries3D"] = nlohmann::json::array(),
+    index["Sections"] = nlohmann::json::array();
+    std::ofstream(empty / "process-library.json") << index.dump(2);
+  }
+  const bool root = Mpi::Root(MPI_COMM_WORLD);
+  for (const auto &store : {built, empty})
+  {
+    INFO(store.filename().string());
+    const Version4Run v4{store, StoreRunKind::kElectrostatic};
+    HeldSeam seam = SeamHeld("M1", 3.8, temp_dir / store.filename(), profile, true, &v4);
+    REQUIRE(seam.route != nullptr);
+    const ServedSolve one = ServeHeldSeam(seam, 1.0, 1.0);
+    const ServedSolve four = ServeHeldSeam(seam, 2.0, 4.0);
+    REQUIRE(one.parts.size() == (root ? 2u : 0u));
+    REQUIRE(four.parts.size() == one.parts.size());
+    REQUIRE(four.records.size() == one.records.size());
+    // WR-R47 (2): each record's canonical owner beside the hand-over's: one a record, -1
+    // exactly where the record has no OwnerList row (a section home's run), and the owner
+    // cells' own geometry maps it back to the record's row.
+    REQUIRE(one.owner_c.size() == one.records.size());
+    const double nm =
+        1000.0 * (seam.iodata.units.Dimensionalize<Units::ValueType::LENGTH>(1.0) * 1e6);
+    const auto geometry =
+        owners::BroadcastOwnerGeometry(MPI_COMM_WORLD, seam.route->cells_input.get(), nm);
+    std::size_t keyed = 0;
+    for (std::size_t k = 0; k < one.records.size(); k++)
+    {
+      const std::int64_t c = one.owner_c[k], row = one.records[k].record.row;
+      CHECK((row < 0) == (c < 0));
+      CHECK((c < 0 || geometry.row.at(static_cast<std::size_t>(c)) == row));
+      keyed += (c >= 0) ? 1 : 0;
+    }
+    INFO("records keyed by a canonical owner: " << keyed);  // the fixture's: none (raw)
+    // WR-R47 (2): the stored entry beside it: named exactly where the record is served, of
+    // the sections' list exactly where it is a run's.
+    REQUIRE(one.stored_entry.size() == one.records.size());
+    for (std::size_t k = 0; k < one.records.size(); k++)
+    {
+      const StoredEntryName &e = one.stored_entry[k];
+      const bool section = one.records[k].run >= 0;
+      CHECK(e.build.empty() == !RecordServed(one.records[k].record));
+      CHECK((e.build.empty() || e.list == (section ? "Sections" : "Entries3D")));
+      CHECK(e.key.empty() == e.build.empty());
+    }
+    std::size_t served = 0;
+    for (std::size_t f = 0; f < one.parts.size(); f++)
+    {
+      INFO("part " << f);
+      const V2Totals &a = one.parts[f].totals, &b = four.parts[f].totals;
+      // THE UNITS: a potential twice as large in volts and a joule four times: every
+      // energy four times, bit for bit (powers of two are exact); every share the same.
+      CHECK(a.raw_total == 10.0 + f);
+      CHECK(b.raw_total == 4.0 * a.raw_total);
+      CHECK(b.consistent_total == 4.0 * a.consistent_total);
+      CHECK(b.covered_share == a.covered_share);
+      // No served piece has D on either store (version-1 entries; no entry): E_cons =
+      // E_raw.
+      CHECK(a.consistent_total == a.raw_total);
+      for (std::size_t T = 0; T < kServedTypes; T++)
+      {
+        CHECK(b.raw[T] == 4.0 * a.raw[T]);
+        CHECK(b.corrected[T] == 4.0 * a.corrected[T]);
+        CHECK(b.near_edge[T] == 4.0 * a.near_edge[T]);
+        // THE REPLACEMENT FORM, read from the records: U_T = U_T^raw - theta + served.
+        double U = a.raw[T], scale = std::abs(a.raw[T]);
+        for (const ServedRecord &k : one.records)
+        {
+          if (k.record.field.field == static_cast<std::int32_t>(f) &&
+              RecordServed(k.record))
+          {
+            U += k.record.served[T] - k.record.thin[T];
+            scale += std::abs(k.record.served[T]) + std::abs(k.record.thin[T]);
+            served += (T == 0);
+          }
+        }
+        CHECK(std::abs(U - a.corrected[T]) <= 1e-14 * scale);
+        // THE COVERAGE: served + raw by cause = the near-edge energy; the raw by word.
+        double by = 0.0, words = 0.0;
+        for (const auto &c : a.by_cause)
+        {
+          by += c[T];
+        }
+        for (const auto &[word, w] : a.raw_by_word)
+        {
+          words += w[T];
+        }
+        CHECK(std::abs(by - a.near_edge[T]) <= 1e-14 * std::abs(a.near_edge[T]));
+        CHECK(std::abs(words - a.by_cause[static_cast<std::size_t>(ServedBy::kRaw)][T]) <=
+              1e-14 * std::abs(a.near_edge[T]));
+        if (store == empty)  // THE FIRST RUN: nothing served, the raw total bit for bit
+        {
+          CHECK(a.corrected[T] == a.raw[T]);
+          CHECK(a.by_cause[static_cast<std::size_t>(ServedBy::kRaw)][T] == a.near_edge[T]);
+        }
+        CHECK((T == 1) == (a.near_edge[T] == 0.0));  // the cut reached both entries' faces
+      }
+      CHECK(four.parts[f].ma.graded == 4.0 * one.parts[f].ma.graded);
+      CHECK(one.parts[f].ma.beyond == 0.0);  // no entry of either store has a record
+      for (std::size_t e = 0; e < one.parts[f].check.l3_residual.size(); e++)
+      {
+        CHECK(one.parts[f].check.l3_residual[e] <= one.parts[f].check.l3_bar[e]);
+      }
+      for (std::size_t r = 0; r < one.parts[f].rows.rows.size(); r++)
+      {
+        CHECK(four.parts[f].rows.rows[r].corrected ==
+              4.0 * one.parts[f].rows.rows[r].corrected);
+      }
+    }
+    CHECK((store != empty || served == 0));
+    Mpi::Print(MPI_COMM_WORLD,
+               "W6a {}: {} owners and {} runs handed; {} records, {} served at the two "
+               "parts; N_SA {:.6e} J, raw by word {}\n",
+               store.filename().string(), seam.route->handover.owners.size(),
+               seam.route->handover.runs.size(), one.records.size(), served,
+               one.parts.empty() ? 0.0 : one.parts[0].totals.near_edge[0],
+               one.parts.empty() ? 0 : one.parts[0].totals.raw_by_word.size());
+  }
 }

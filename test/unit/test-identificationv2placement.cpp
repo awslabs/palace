@@ -29,6 +29,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include "models/identificationv2contactruns.hpp"
 #include "models/identificationv2field.hpp"
 #include "utils/communication.hpp"
 #include "utils/npyarray.hpp"
@@ -514,6 +515,47 @@ bool OwnerBlocksByInterval(const std::vector<std::int64_t> &work, int P,
   return ok;
 }
 
+TEST_CASE(
+    "IdentificationV2 serving: the blocks by entry hold each entry on the consecutive "
+    "ranks its work spans (ruling WR-R58)",
+    "[identificationv2][Serial]")
+{
+  // Rows 7, 2, 7, 2, 9, 2 of work 1: ordered items 1, 3, 5 (row 2), 0, 2 (row 7), 4 (row
+  // 9); OwnerBlocks of six ones at three ranks is 0 0 1 1 2 2.
+  const std::vector<std::int64_t> work = {1, 1, 1, 1, 1, 1}, first = {7, 2, 7, 2, 9, 2};
+  CHECK(EntryBlocks(work, first, 3) == std::vector<int>{1, 0, 2, 0, 2, 1});
+  // First rows already in order: OwnerBlocks's blocks, bit for bit.
+  const std::vector<std::int64_t> w2 = {3, 1, 4, 1, 5}, f2 = {0, 0, 1, 1, 2};
+  for (const int P : {1, 2, 4, 14})
+  {
+    CHECK(EntryBlocks(w2, f2, P) == OwnerBlocks(w2, P));
+  }
+  // THE BOUND (the stage line's count): items of random rows 0 .. E - 1 and work 0 .. 9;
+  // the (rank, row) pairs held are at most E + P - 1; owner blocks of the same items hold
+  // far more.
+  std::mt19937 gen(20261209);
+  const int E = 50, P = 16;
+  std::vector<std::int64_t> w(2000), f(2000);
+  for (std::size_t i = 0; i < w.size(); i++)
+  {
+    w[i] = static_cast<std::int64_t>(gen() % 10),
+    f[i] = static_cast<std::int64_t>(gen() % E);
+  }
+  const auto pairs = [&](const std::vector<int> &rank)
+  {
+    std::set<std::pair<int, std::int64_t>> held;
+    for (std::size_t i = 0; i < f.size(); i++)
+    {
+      held.emplace(rank[i], f[i]);
+    }
+    return static_cast<double>(held.size());
+  };
+  const double by_entry = pairs(EntryBlocks(w, f, P)), by_owner = pairs(OwnerBlocks(w, P));
+  CHECK(by_entry <= E + P - 1);
+  CHECK(by_owner > 4.0 * (E + P - 1));
+  CHECK_THROWS(EntryBlocks(w, std::vector<std::int64_t>(3, 0), P));
+}
+
 TEST_CASE("IdentificationV2 mesh side: the owner blocks are cut by work alone",
           "[identificationv2][Serial]")
 {
@@ -608,11 +650,98 @@ TEST_CASE("IdentificationV2 mesh side: the entries a rank holds are read once",
   CHECK(PlacementWork(StoreDir(), unbuilt, placements, MPI_COMM_WORLD)[0] == 7712);
 }
 
+TEST_CASE("IdentificationV2 mesh side: a rank's index rows are the whole index's for its "
+          "names (M2)",
+          "[identificationv2][Serial][Parallel]")
+{
+  // The whole index on the root alone (the others pass an empty one, ruling WR-R58's M2);
+  // each rank asks for its own names (rank 1 none; a name twice; one not listed; the
+  // section key's three builds on every third rank): its rows are the whole index's rows
+  // of those names in the index's order, its header the index's fields without the two
+  // lists, its key refusals those of its rows' keys, and its builds read as from the whole.
+  StoreReadOptions options;
+  options.developer = true;
+  auto whole = ReadStoreIndex(StoreDir(), options);
+  REQUIRE((!whole.refusal && whole.key_refusals.empty()));
+  whole.key_refusals["no such key"] = {"RANK", "a key no row holds"};
+  const auto cut = std::find_if(whole.rows.begin(), whole.rows.end(),
+                                [](const StoreIndexRow &r) { return r.name == kCut; });
+  REQUIRE(cut != whole.rows.end());
+  whole.key_refusals[cut->key] = {"RANK", "the cut's key, planted"};
+  const int rank = Mpi::Rank(MPI_COMM_WORLD);
+  const bool root = Mpi::Root(MPI_COMM_WORLD);
+  std::vector<std::string> names;
+  if (rank != 1)
+  {
+    names = (rank % 2 == 0) ? std::vector<std::string>{kCut, kWindow, kCut, "3d/none"}
+                            : std::vector<std::string>{kS7};
+    for (const auto &row : whole.rows)
+    {
+      if (row.family == "SECTION" && rank % 3 == 0)
+      {
+        names.push_back(row.name);
+      }
+    }
+  }
+  const auto mine =
+      IndexRowsOfNames(root ? whole : StoreIndex{}, StoreDir(), names, MPI_COMM_WORLD);
+  std::vector<std::string> want, got;  // the rows' names, in the whole index's order
+  for (const auto &row : whole.rows)
+  {
+    if (std::count(names.begin(), names.end(), row.name) > 0)
+    {
+      want.push_back(row.name);
+    }
+  }
+  for (const auto &row : mine.rows)
+  {
+    got.push_back(row.name);
+  }
+  CHECK(got == want);
+  CHECK((!mine.refusal && mine.test == whole.test &&
+         mine.matching_radius == whole.matching_radius));
+  auto fields = whole.fields;
+  fields.erase("Entries3D"), fields.erase("Sections");
+  CHECK(mine.fields == fields);
+  const bool asks_cut = std::count(names.begin(), names.end(), kCut) > 0;
+  CHECK(mine.key_refusals.size() == (asks_cut ? 1U : 0U));
+  CHECK((!asks_cut || mine.key_refusals.at(cut->key).what == "the cut's key, planted"));
+  for (std::size_t r = 0; r < mine.rows.size(); r++)
+  {
+    const auto &w =
+        *std::find_if(whole.rows.begin(), whole.rows.end(),
+                      [&](const StoreIndexRow &x) { return x.name == mine.rows[r].name; });
+    CHECK(std::tie(w.family, w.key, w.kind, w.entry_json_sha256, w.state, w.served,
+                   w.rank) == std::tie(mine.rows[r].family, mine.rows[r].key,
+                                       mine.rows[r].kind, mine.rows[r].entry_json_sha256,
+                                       mine.rows[r].state, mine.rows[r].served,
+                                       mine.rows[r].rank));
+  }
+  HeldEntries a, b;
+  HoldEntries(a, StoreDir(), whole, names, options);
+  HoldEntries(b, StoreDir(), mine, names, options);
+  REQUIRE(a.builds.size() == b.builds.size());
+  for (const auto &[name, x] : a.builds)
+  {
+    const auto &y = b.builds.at(name);
+    CHECK((x.refusal.has_value() == y.refusal.has_value() && x.entry == y.entry &&
+           x.has_arrays == y.has_arrays && x.sheet == y.sheet));
+  }
+  // A refused index: its refusal on every rank and no row.
+  StoreIndex refused;
+  refused.refusal = StoreRefusal{"STAMP", "a planted refusal"};
+  const auto none =
+      IndexRowsOfNames(root ? refused : StoreIndex{}, StoreDir(), names, MPI_COMM_WORLD);
+  CHECK((none.rows.empty() && none.refusal && none.refusal->check == "STAMP" &&
+         none.refusal->what == "a planted refusal" && none.fields.is_null()));
+}
+
 TEST_CASE("IdentificationV2 mesh side: the group potentials by position",
           "[identificationv2][Serial]")
 {
-  // Rulings P7-R33, P7-R7 on arrays: V_k the mean of k's SHEET reads, the spread their
-  // range, CONDUCTORS above 2 % of the excitation's largest potential floored at 1e-3.
+  // Rulings P7-R33 on arrays, WR-R83: V_k the mean of k's SHEET reads, the spread their
+  // range, CONDUCTORS above kRoundOffBar (the square root of the machine epsilon, 2^-26) of
+  // the drive (the excitation's largest |phi|), no floor.
   const auto b = TwoPlaneBuild();
   const double far = 1.0e6;  // a FAR-FACE or free vertex's value is never read
   auto read =
@@ -622,15 +751,25 @@ TEST_CASE("IdentificationV2 mesh side: the group potentials by position",
   // A planted group on two conductors (0 and 1 V): spread 1, CONDUCTORS.
   read = ReadGroupPotentials(b, std::vector<double>{0, 1, 1, far, 1, 1, 1, far}, 1);
   CHECK((read.spread[0] == 1.0 && read.potential[0] == 2.0 / 3.0 && read.conductors));
-  // The bar: 0.019 passes and 0.021 fails at 1 V; at 1e-5 V the floor 1e-3 sets it (2e-5).
-  CHECK(!ReadGroupPotentials(b, std::vector<double>{0, 0.019, 0, far, 1, 1, 1, far}, 1)
-             .conductors);
-  CHECK(ReadGroupPotentials(b, std::vector<double>{0, 0.021, 0, far, 1, 1, 1, far}, 1)
-            .conductors);
-  CHECK(!ReadGroupPotentials(b, std::vector<double>{0, 1.9e-5, 0, far, 0, 0, 0, far}, 1e-5)
-             .conductors);
-  CHECK(ReadGroupPotentials(b, std::vector<double>{0, 2.1e-5, 0, far, 0, 0, 0, far}, -1e-5)
-            .conductors);
+  // The bar (WR-R83): a spread just under kRoundOffBar of the drive passes, just over it
+  // fails, at 1 V and at 1e-5 V (no floor: the bar scales with the drive); the operations'
+  // bound (about 4e6 units of round-off) passes; the margin read is the spread over D.
+  CHECK(kRoundOffBar == std::sqrt(std::numeric_limits<double>::epsilon()));
+  for (const double D : {1.0, 1.0e-5})
+  {
+    CAPTURE(D);
+    const auto spread_of = [&](double s)
+    { return ReadGroupPotentials(b, std::vector<double>{0, s, 0, far, 0, 0, 0, far}, -D); };
+    const auto under = spread_of(kRoundOffBar * D * (1.0 - 1.0e-6));
+    CHECK((!under.conductors && under.spread_over_drive < kRoundOffBar));
+    const auto over = spread_of(kRoundOffBar * D * (1.0 + 1.0e-6));
+    CHECK((over.conductors && over.spread_over_drive > kRoundOffBar));
+    const auto bound = spread_of(4.0e6 * std::numeric_limits<double>::epsilon() * D);
+    const double eps = std::numeric_limits<double>::epsilon();
+    CHECK((!bound.conductors &&
+           std::abs(bound.spread_over_drive / (4.0e6 * eps) - 1.0) < 1e-6));
+  }
+  CHECK(read.spread_over_drive == 1.0);  // the planted group on two conductors: D itself
   // A read held by none (NaN), a group with no SHEET contact: CONDUCTORS.
   const double nan = std::numeric_limits<double>::quiet_NaN();
   read = ReadGroupPotentials(b, std::vector<double>{0, nan, 0, far, 1, 1, 1, far}, 1);
@@ -639,6 +778,67 @@ TEST_CASE("IdentificationV2 mesh side: the group potentials by position",
   far_only.sheet = {2, 2, 2, 2, 1, 1, 1, 0};
   read = ReadGroupPotentials(far_only, std::vector<double>{0, 0, 0, 0, 1, 1, 1, 0}, 1);
   CHECK((read.conductors && std::isnan(read.potential[0])));
+  // THE SLIVER MASK (rulings WR-R27, WR-R32): a masked SHEET contact is not read (out of
+  // the mean and the spread); a mask of another size is refused.
+  const std::vector<double> two = {0, 1, 0, far, 1, 1, 1, far};
+  const std::vector<std::uint8_t> mask = {0, 1, 0, 0, 0, 0, 0, 0};
+  read = ReadGroupPotentials(b, two, 1, mask);
+  CHECK((read.potential == std::vector<double>{0.0, 1.0} && !read.conductors));
+  CHECK(read.spread == std::vector<double>{0.0, 0.0});
+  CHECK(ReadGroupPotentials(b, two, 1).conductors);  // unmasked: the planted two conductors
+  CHECK_THROWS_AS(ReadGroupPotentials(b, two, 1, std::vector<std::uint8_t>(7, 0)),
+                  std::invalid_argument);
+}
+
+TEST_CASE("IdentificationV2 mesh side: the points read on the metal are the map's (WR-R50)",
+          "[identificationv2][Serial]")
+{
+  // Group 0's SHEET contact 1 lies off the device's metal (the lookup's map did not read
+  // it: unread {1}); 0 and 2 read the conductor's 0.25 exactly. As the field near the edge
+  // is resolved the off-metal read departs further (0.005, 0.03, 0.3): unmasked the spread
+  // turns the group CONDUCTORS beyond the round-off bar (WR-R83: at each); masked by the
+  // map's rows (ContactReadMask) it reads 0.25 with spread 0 at every resolution, never
+  // CONDUCTORS. Two device conductors under group 0 on read points (0 at 0, 1 at 2) stay
+  // refused. A group whose every contact is unread reads none: NaN, CONDUCTORS (the lookup
+  // refuses such a candidate GROUP-UNMAPPED first). RunsReadAt takes unread knots out of a
+  // run's reading; a run left with none is not read by ContactRunDeparture.
+  const auto b = TwoPlaneBuild();
+  const double far = 1.0e6;
+  const std::vector<int> unread = {1};
+  const auto mask = ContactReadMask(std::vector<ContactRun>{}, 8, unread);
+  CHECK(mask == std::vector<std::uint8_t>{0, 1, 0, 0, 0, 0, 0, 0});
+  for (const double d : {0.005, 0.03, 0.3})
+  {
+    CAPTURE(d);
+    const std::vector<double> v = {0.25, 0.25 - d, 0.25, far, 1, 1, 1, far};
+    CHECK(ReadGroupPotentials(b, v, 1).conductors == (d > kRoundOffBar));
+    const auto read = ReadGroupPotentials(b, v, 1, mask);
+    CHECK(read.potential == std::vector<double>{0.25, 1.0});
+    CHECK(read.spread == std::vector<double>{0.0, 0.0});
+    CHECK(!read.conductors);
+  }
+  CHECK(ReadGroupPotentials(b, std::vector<double>{0, 0.5, 1, far, 1, 1, 1, far}, 1, mask)
+            .conductors);
+  const auto all = ContactReadMask(std::vector<ContactRun>{}, 8, std::vector<int>{0, 1, 2});
+  const auto none = ReadGroupPotentials(
+      b, std::vector<double>{0.25, 0.25, 0.25, far, 1, 1, 1, far}, 1, all);
+  CHECK((none.conductors && std::isnan(none.potential[0]) && none.potential[1] == 1.0));
+  // With a sliver run: the union of both masks; an unread id beyond the wall: out_of_range.
+  const std::vector<ContactRun> runs = {{0, {0, 1, 2}, 1.0, true, {0, 1, 2}},
+                                        {1, {4}, 0.0, false, {4}}};
+  CHECK(ContactReadMask(runs, 8, unread) ==
+        std::vector<std::uint8_t>{0, 1, 0, 0, 1, 0, 0, 0});
+  CHECK_THROWS_AS(ContactReadMask(runs, 8, std::vector<int>{8}), std::out_of_range);
+  const auto read_at = RunsReadAt(runs, unread);
+  CHECK(read_at[0].reading == std::vector<int>{0, 2});
+  CHECK(read_at[0].knots == runs[0].knots);
+  CHECK(read_at[1].reading == runs[1].reading);
+  const std::vector<std::vector<double>> phi = {{0, 9, 0, 0, 0, 0, 0, 0}}, V = {{0.0, 0.0}};
+  CHECK(ContactRunDeparture(runs, phi, V, 1.0) == 3.0);  // the off-metal knot read: departs
+  CHECK(ContactRunDeparture(read_at, phi, V, 1.0) == 0.0);
+  const auto gone = RunsReadAt(runs, std::vector<int>{0, 1, 2});
+  CHECK(gone[0].reading.empty());
+  CHECK(ContactRunDeparture(gone, phi, V, 1.0) == 0.0);
 }
 
 TEST_CASE("IdentificationV2 mesh side: a group on the facing film reads the film (P7-R35)",

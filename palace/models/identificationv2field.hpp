@@ -5,7 +5,9 @@
 #define PALACE_MODELS_IDENTIFICATION_V2_FIELD_HPP
 
 #include <array>
+#include <cmath>
 #include <cstdint>
+#include <limits>
 #include <map>
 #include <optional>
 #include <span>
@@ -193,6 +195,21 @@ StoredBuild ReadStoredBuild(const fs::path &store, const StoreIndex &index,
                             const StoreIndexRow &row, bool listed_twice,
                             const StoreReadOptions &options);
 
+// THE FILES OF A JSON-ONLY READ (ruling WR-R41 (3)): a listed build's entry.json bytes
+// (std::nullopt when it cannot be opened) and whether its entry.npz exists (npz_unknown:
+// the file system could not say), read by any process: the store read's cost is the file
+// system's latency per file. ReadStoredBuild given them reads neither (a stat left unknown
+// it makes itself): the same checks on the same bytes.
+struct EntryFiles
+{
+  std::optional<std::string> json;
+  bool npz = false, npz_unknown = false;
+};
+EntryFiles ReadEntryFiles(const fs::path &store, const std::string &name);
+StoredBuild ReadStoredBuild(const fs::path &store, const StoreIndex &index,
+                            const StoreIndexRow &row, bool listed_twice,
+                            const StoreReadOptions &options, const EntryFiles *files);
+
 // A CANDIDATE'S SHEET-CONTACT ROWS (ruling P6-R24 (c); P6 note 7.7, 14.2 (c)): what the
 // lookup places a candidate by. Per vertex of sheet flag 1, in vertex order, its index, x y
 // z in the build frame (um; the plane it lies on is its z against the frame's z0, read by
@@ -287,6 +304,9 @@ struct Placement
   std::array<std::int64_t, 2> reading = {0, 0};
   std::string fallback;
   std::vector<std::string> passed_over;  // per candidate passed over, in rank: its word
+  // The SHEET contacts of `build` the lookup's group map did not read (stored vertex ids,
+  // ascending; ruling WR-R50): never read by the serving.
+  std::vector<int> unread_contacts;
 };
 
 // The developer list {"Placements": [{"Owner", "Candidates": [{"Build", "Reading": [i_r,
@@ -301,6 +321,33 @@ std::vector<Placement> ParsePlacementList(const nlohmann::json &list);
 // owner with w_o = W (no work after all the work) to the last rank, P - 1 (W = 0: every
 // owner to rank 0). The blocks depend on the work and P alone.
 std::vector<int> OwnerBlocks(std::span<const std::int64_t> work, int ranks);
+
+// THE BLOCKS BY ENTRY (ruling WR-R58, M1): the items ordered by `first` (each item's first
+// candidate's row in the store index; equal rows in item order), then OwnerBlocks of their
+// work in that order. The items of one entry lie on the consecutive ranks their work spans,
+// so the builds held summed over the ranks are at most the distinct first candidates +
+// ranks - 1, plus the further candidates a rank reads: never (ranks) x (entries). The
+// blocks depend on the work, `first` and P alone.
+std::vector<int> EntryBlocks(std::span<const std::int64_t> work,
+                             std::span<const std::int64_t> first, int ranks);
+
+// Each item's first build name's row in `index` (rows.size() where the name is empty or
+// not listed), formed on the root (`names` there: the item's candidate builds in rank) and
+// broadcast. Collective.
+std::vector<std::int64_t> FirstCandidateRows(const StoreIndex &index,
+                                             const std::vector<std::string> &names,
+                                             MPI_Comm comm);
+
+// M2 (ruling WR-R58): THE INDEX HELD ON THE ROOT ALONE. `index` is the whole index on the
+// root (the other ranks pass an empty one); each rank passes the builds it may read. Each
+// rank gets the index's refusal, Test, R and fields without the two lists; every row of
+// each of its names and of each parent its names' entry.json give in box_of (read on the
+// rank), in the index's order; the key refusals of those rows' keys. HoldEntries,
+// ServeCandidates and ServeStoredModels read a build of those names from it exactly as
+// from the whole index. Collective; a failed read or parse is thrown after the collectives
+// (on the rank that met it: the caller tells it on every rank).
+StoreIndex IndexRowsOfNames(const StoreIndex &index, const fs::path &store,
+                            const std::vector<std::string> &names, MPI_Comm comm);
 
 // Each placement's work (gap of wording W4 of lane p7-4d): the stored triangle count (the
 // rows of T) of its first candidate whose index row is BUILT, read on the root from T's NPY
@@ -348,6 +395,14 @@ std::optional<PlacedFrame> ComposePlacedFrame(const Placement &placement,
                                               const StoredBuild &build);
 std::array<double, 3> PlacedPoint(const PlacedFrame &f, const double *x);   // um
 std::array<double, 3> PlacedNormal(const PlacedFrame &f, const double *n);  // unit
+
+// A STORED SECTION's s_z at a member station (ruling WR-R22; sections only: a stored 3D
+// build keeps the rule above): a section is stored canonical (its own substrate at y < 0,
+// its own sheet at y = 0, the facing sheet at y = +g), so the frame's up (s_z e_z) is the
+// normal of the member's own sheet pointing away from the member's own substrate, into the
+// gap: s_z = -member_substrate_side (-1 or +1, the device's station record), never decided
+// by the entry's (its representative's) side. std::invalid_argument for another side.
+int SectionStationSz(int member_substrate_side);
 
 // THE PASS-OVER (page I3 and R's footer; ruling P7-R36): each placement of `block` is
 // served by its first candidate in rank whose index row is BUILT (a 3D build; in a product
@@ -412,19 +467,35 @@ EvaluatePlacedVertices(const LocatedWalls &walls,
 // (sheet flag 1; a FAR-FACE contact lies off the device's sheet and is never read), summed
 // in vertex order, and spread_k = the largest difference of two reads there (max - min).
 // The entry is CONDUCTORS at this field (served by the fallback, never raw) when a spread
-// exceeds kGroupSpreadBar of the excitation's largest potential floored at
-// kGroupSpreadFloor (ruling P7-R7), or a group has no SHEET contact or a value that is not
-// finite (held by none).
-inline constexpr double kGroupSpreadBar = 0.02;
-inline constexpr double kGroupSpreadFloor = 1.0e-3;
+// exceeds kRoundOffBar of the drive D = |excitation_potential| (ruling WR-R83), or a group
+// has no SHEET contact or a value that is not finite (held by none); spread_over_drive: the
+// largest finite spread over D (0 where every spread is 0; NaN where none is finite), the
+// run's printed margin. `masked` (empty, or one flag a vertex): a vertex flagged 1 is not
+// read (a CONTACT-SLIVER piece's, SliverMask: rulings WR-R27, WR-R32); another size is a
+// contract violation (std::invalid_argument).
+//
+// THE ROUND-OFF BAR OF THE ELECTROSTATIC ROUTE (rulings WR-R77 (i), WR-R83), one name for
+// both checks, the group spread here and a contact run's departure (the electrostatic
+// callers of ContactRunDeparture), each over the drive D (the excitation's largest |phi|):
+// on the electrostatic route every read point lies on prescribed metal, so a reading
+// departs from its conductor's potential only by round-off amplified by the operations (the
+// face's sum, the placed point's offset, the means: at most about 4e6 units under the
+// models' and meshes' caps), while a true mismatch is a difference of prescribed
+// potentials, D itself. The bar is the geometric mean of the two scales, the square root of
+// the machine epsilon (2^-52), 2^-26 (about 1.49e-8), and needs no cap of its own while
+// that amplification stays below 2^26 (6.7e7): the run prints its margin (both checks'
+// largest passing and smallest refused over D, palace.json).
+inline const double kRoundOffBar = std::sqrt(std::numeric_limits<double>::epsilon());
 struct GroupPotentials
 {
   std::vector<double> potential, spread;  // per group, group 0's (V_ref) first
   bool conductors = false;
+  double spread_over_drive = std::numeric_limits<double>::quiet_NaN();
 };
 GroupPotentials ReadGroupPotentials(const StoredBuild &build,
                                     std::span<const double> vertex_values,
-                                    double excitation_potential);
+                                    double excitation_potential,
+                                    std::span<const std::uint8_t> masked = {});
 
 // The owners' dump records of every rank on the root, ordered by (owner, field); empty on
 // the other ranks. Collective.

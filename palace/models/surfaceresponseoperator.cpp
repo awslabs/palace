@@ -15007,14 +15007,14 @@ std::string LawCausedMissingLine(const LawCausedMissing &missing, double coordin
       fmt::join(missing.device_attributes, ", "), library);
 }
 
-ResponseCorrectionData
-BuildAutomaticResponseData3D(const IoData &iodata, const mfem::ParMesh &mesh,
-                             const MaterialOperator &mat_op,
-                             const ResponseCorrectionData &request, bool maxwell,
-                             AutomaticResponseDiagnostics *diagnostics = nullptr,
-                             AutomaticResponseRequirements *requirements = nullptr,
-                             AutomaticResponseStatistics *statistics = nullptr,
-                             const FilmRuleResolution *candidate_film_rule = nullptr)
+ResponseCorrectionData BuildAutomaticResponseData3D(
+    const IoData &iodata, const mfem::ParMesh &mesh, const MaterialOperator &mat_op,
+    const ResponseCorrectionData &request, bool maxwell,
+    AutomaticResponseDiagnostics *diagnostics = nullptr,
+    AutomaticResponseRequirements *requirements = nullptr,
+    AutomaticResponseStatistics *statistics = nullptr,
+    const FilmRuleResolution *candidate_film_rule = nullptr,
+    std::shared_ptr<const identv2::ServingRoute> *serving = nullptr)
 {
   MFEM_VERIFY(mesh.Dimension() == 3 && mesh.SpaceDimension() == 3,
               "Automatic three-dimensional fabrication-process response matching "
@@ -15049,7 +15049,12 @@ BuildAutomaticResponseData3D(const IoData &iodata, const mfem::ParMesh &mesh,
     CheckSubstratePermittivity(v4_check.library, iodata, request, mesh, v4_targets);
     const identv2::LibraryProcess v4_process =
         identv2::Version4Process(request, coordinate_scale);
-    identv2::RouteIdentification(request, iodata, mesh, v4_process, &v4);
+    // The held route goes to the caller that serves after the solve .
+    auto route = identv2::RouteIdentification(request, iodata, mesh, v4_process, &v4);
+    if (serving != nullptr)
+    {
+      *serving = std::move(route);
+    }
     if (requirements)
     {
       // The stated limit of station serving rides on the one record (P6-R113 Q-U).
@@ -20041,10 +20046,11 @@ BuildAutomaticResponseData3D(const IoData &iodata, const mfem::ParMesh &mesh,
   return result;
 }
 
-ResponseCorrectionData BuildAutomaticResponseData(const IoData &iodata,
-                                                  const LaplaceOperator &laplace_op,
-                                                  const ResponseCorrectionData &request,
-                                                  AutomaticResponseStatistics *statistics)
+ResponseCorrectionData
+BuildAutomaticResponseData(const IoData &iodata, const LaplaceOperator &laplace_op,
+                           const ResponseCorrectionData &request,
+                           AutomaticResponseStatistics *statistics,
+                           std::shared_ptr<const identv2::ServingRoute> *serving = nullptr)
 {
   const auto &mesh = laplace_op.GetH1Space().GetParMesh();
   if (mesh.Dimension() == 2 && mesh.SpaceDimension() == 2)
@@ -20055,7 +20061,8 @@ ResponseCorrectionData BuildAutomaticResponseData(const IoData &iodata,
   if (mesh.Dimension() == 3 && mesh.SpaceDimension() == 3)
   {
     return BuildAutomaticResponseData3D(iodata, mesh, laplace_op.GetMaterialOp(), request,
-                                        false, nullptr, nullptr, statistics);
+                                        false, nullptr, nullptr, statistics, nullptr,
+                                        serving);
   }
   MFEM_ABORT("Automatic fabrication-process response matching requires a 2D or 3D "
              "electrostatic mesh!");
@@ -34175,8 +34182,8 @@ SurfaceResponseOperator::SurfaceResponseOperator(
       else
       {
         AutomaticResponseStatistics statistics;
-        automatic_config =
-            BuildAutomaticResponseData(iodata, laplace_op, *request, &statistics);
+        automatic_config = BuildAutomaticResponseData(iodata, laplace_op, *request,
+                                                      &statistics, &serving_route);
 #if defined(__GLIBC__)
         // Round 2a F-D (decision 1475 (1); glibc only; a memory hint, no result path): the
         // identification's freed transients go back to the system.
@@ -34265,6 +34272,13 @@ SurfaceResponseOperator::SurfaceResponseOperator(
   {
     raw_fallback = true;
     geometry_ledger.Enforce("electrostatic surface-response configuration");
+    return;
+  }
+  // IDENTIFICATION v2's ROUTE (W6b; ruling WR-R14 (1)): a Version-4
+  // library's full run holds the route and no configuration: the raw form at construction
+  // (the driver saves this record, runs the thin solve and serves the route after it).
+  if (serving_route)
+  {
     return;
   }
   MFEM_VERIFY(!config->models.empty() && !config->patches.empty(),

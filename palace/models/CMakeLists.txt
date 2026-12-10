@@ -60,6 +60,17 @@ target_sources(${LIB_TARGET_NAME}
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2stationsmp.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2preflight.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2wiring.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2serving.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2servingcells.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2servingdevice.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2servingenergies.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2servingrecords.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2servingrun.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2servingsolve.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2servingtotals.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2electrostaticserving.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2elementimage.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2contactruns.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/laplaceoperator.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/lumpedportoperator.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/materialoperator.cpp

@@ -508,6 +508,27 @@ SummarizeCoverageInterface(const SurfacePostOperator::InterfaceCoveragePartition
   return summary;
 }
 
+CoverageStatus CoverageStatusOfShares(double method_gap_signed_share,
+                                      double method_gap_share, double uncovered_share,
+                                      double pending_share,
+                                      const CoverageThresholds &thresholds)
+{
+  if (method_gap_signed_share < -kCoverageInconsistentShare)
+  {
+    // Ruling 1714 (B)(3): served + Missing above W beyond round-off: the partition and
+    // the corrected total disagree (U stays as computed).
+    return CoverageStatus::INCONSISTENT;
+  }
+  if (method_gap_share > thresholds.max_uncovered_share)
+  {
+    return CoverageStatus::NOT_ACHIEVABLE;
+  }
+  const double share = uncovered_share + pending_share;
+  return share <= thresholds.build_target          ? CoverageStatus::OK
+         : share <= thresholds.max_uncovered_share ? CoverageStatus::LOW
+                                                   : CoverageStatus::PARTIAL;
+}
+
 CoverageCell ComputeCoverageCell(const std::string &type,
                                  const std::vector<CoverageInterfaceSummary> &interfaces,
                                  const CoverageThresholds &thresholds,
@@ -561,23 +582,9 @@ CoverageCell ComputeCoverageCell(const std::string &type,
     cell.conductor_consistency_share = cell.conductor_consistency / cell.within;
     cell.pending_share = cell.pending / cell.within;
     cell.no_status_share = cell.no_status / cell.within;
-    if (cell.method_gap_signed_share < -kCoverageInconsistentShare)
-    {
-      // Ruling 1714 (B)(3): served + Missing above W beyond round-off: the partition and
-      // the corrected total disagree (U stays as computed).
-      cell.status = CoverageStatus::INCONSISTENT;
-    }
-    else if (cell.method_gap_share > thresholds.max_uncovered_share)
-    {
-      cell.status = CoverageStatus::NOT_ACHIEVABLE;
-    }
-    else
-    {
-      const double share = cell.uncovered_share + cell.pending_share;
-      cell.status = share <= thresholds.build_target          ? CoverageStatus::OK
-                    : share <= thresholds.max_uncovered_share ? CoverageStatus::LOW
-                                                              : CoverageStatus::PARTIAL;
-    }
+    cell.status =
+        CoverageStatusOfShares(cell.method_gap_signed_share, cell.method_gap_share,
+                               cell.uncovered_share, cell.pending_share, thresholds);
   }
   else
   {

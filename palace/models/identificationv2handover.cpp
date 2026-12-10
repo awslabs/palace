@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <chrono>
 #include <climits>
 #include <cstring>
 #include <map>
@@ -15,9 +16,11 @@
 #include <string>
 #include <tuple>
 #include <utility>
+#include "models/identificationv2contactruns.hpp"
 #include "models/identificationv2preflight.hpp"
 #include "models/identificationv2split.hpp"
 #include "models/surfaceresponseoperator.hpp"
+#include "utils/communication.hpp"
 #include "utils/npyarray.hpp"
 
 namespace palace::identv2
@@ -50,7 +53,8 @@ bool Tier3(LookupReason reason)
 }
 
 // Two cells' answers equal for one run (12.6): the reason, causes, flag and the candidates
-// (entry, s_z, box entries) in rank.
+// (entry, s_z, box entries) in rank; the places not read (WR-R54) are carried per station
+// by the run's pieces, never a split (WR-R75).
 bool SameAnswer(const LookupAnswer &a, const LookupAnswer &b)
 {
   if (std::tie(a.reason, a.cause, a.fallback, a.fallback_cause, a.clipped) !=
@@ -68,6 +72,17 @@ bool SameAnswer(const LookupAnswer &a, const LookupAnswer &b)
     }
   }
   return true;
+}
+
+// A cell's candidates' places not read (WR-R54), in rank.
+std::vector<std::uint8_t> PlacesOf(const LookupAnswer &a)
+{
+  std::vector<std::uint8_t> out;
+  for (const auto &c : a.candidates)
+  {
+    out.push_back(c.unread_places);
+  }
+  return out;
 }
 
 // The WEDGE nodes of owner o (8.1): the kept nodes of its span pieces (closed intervals of
@@ -201,10 +216,45 @@ std::string Summary(const HandOver &h, std::int64_t runs, std::int64_t uncounted
 
 }  // namespace
 
+StationAnswers AnswerStations(const LibraryLookup &lookup,
+                              std::span<const LookupStation> stations)
+{
+  StationAnswers out;
+  out.answers.reserve(stations.size());
+  for (const auto &st : stations)
+  {
+    try
+    {
+      out.answers.push_back(lookup.FindStation(st, &out.pairs_tested));
+    }
+    catch (const LookupInputError &e)
+    {
+      out.answers.push_back(InputRefused(e.what()));
+    }
+    catch (...)
+    {
+      out.stop_at = static_cast<std::int64_t>(out.answers.size());
+      out.stop = std::current_exception();
+      break;
+    }
+  }
+  return out;
+}
+
 HandOver LookupRun(LibraryLookup &lookup, StoreRunKind run,
                    const std::vector<LookupOwner3D> &owners, const OwnerSpans &spans,
                    const PlaneMetalFunction &metal, const LookupStations &stations,
                    std::span<const owners::KeptChain> chains)
+{
+  return LookupRun(lookup, run, owners, spans, metal, stations, chains,
+                   AnswerStations(lookup, stations.problems));
+}
+
+HandOver LookupRun(LibraryLookup &lookup, StoreRunKind run,
+                   const std::vector<LookupOwner3D> &owners, const OwnerSpans &spans,
+                   const PlaneMetalFunction &metal, const LookupStations &stations,
+                   std::span<const owners::KeptChain> chains, StationAnswers given,
+                   double *find3d_seconds)
 {
   HandOver h;
   h.run = run;
@@ -216,6 +266,7 @@ HandOver LookupRun(LibraryLookup &lookup, StoreRunKind run,
   h.wedge_off.assign(1, 0);
   for (std::size_t o = 0; o < owners.size(); o++)
   {
+    const auto started = std::chrono::steady_clock::now();
     try
     {
       found[o] = lookup.Find3D(owners[o], metal);
@@ -223,6 +274,11 @@ HandOver LookupRun(LibraryLookup &lookup, StoreRunKind run,
     catch (const LookupInputError &e)
     {
       found[o] = InputRefused(e.what());
+    }
+    if (find3d_seconds)
+    {
+      *find3d_seconds +=
+          std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
     }
     if (!Raw3D(found[o].reason))
     {
@@ -248,18 +304,18 @@ HandOver LookupRun(LibraryLookup &lookup, StoreRunKind run,
   // The stations, then per stretch the maximal runs of adjacent cells of equal answer.
   const std::size_t ns = stations.problems.size();
   std::int64_t uncounted = 0;
-  std::vector<LookupAnswer> answers(ns);
+  if (given.stop)
+  {
+    std::rethrow_exception(given.stop);  // after the 3D owners, where the loop met it
+  }
+  if (given.answers.size() != ns)
+  {
+    throw std::logic_error("the lookup: the stations' answers are not one a station");
+  }
+  std::vector<LookupAnswer> answers = std::move(given.answers);
   for (std::size_t s = 0; s < ns; s++)
   {
     const auto &st = stations.problems[s];
-    try
-    {
-      answers[s] = lookup.FindStation(st);
-    }
-    catch (const LookupInputError &e)
-    {
-      answers[s] = InputRefused(e.what());
-    }
     Record(h, answers[s], true, st.station);
     if (stations.claim_kind.at(s) == 0 || tier3.contains(stations.stretch.at(s)))
     {
@@ -282,16 +338,29 @@ HandOver LookupRun(LibraryLookup &lookup, StoreRunKind run,
   for (const auto s : order)
   {
     auto *last = h.runs.empty() ? nullptr : &h.runs.back();
+    const auto places = PlacesOf(answers[s]);
     if (last && last->claim_kind == stations.claim_kind[s] &&
         last->stretch == stations.stretch[s] && last->s_hi == stations.s_lo[s] &&
         SameAnswer(last->answer, answers[s]))
     {
       last->s_hi = stations.s_hi[s];
+      const std::size_t n = places.size();
+      if (!std::equal(places.begin(), places.end(), last->places.end() - n))
+      {
+        last->places_s.push_back(stations.s_lo[s]);  // a new piece of places (WR-R75)
+        last->places.insert(last->places.end(), places.begin(), places.end());
+      }
+      for (std::size_t k = 0; k < n; k++)  // the answer's: the union of the pieces'
+      {
+        last->answer.candidates[k].unread_places |= places[k];
+      }
     }
     else
     {
-      h.runs.push_back({stations.claim_kind[s], stations.stretch[s], stations.s_lo[s],
-                        stations.s_hi[s], answers[s]});
+      auto &run = h.runs.emplace_back();
+      run.claim_kind = stations.claim_kind[s], run.stretch = stations.stretch[s];
+      run.s_lo = stations.s_lo[s], run.s_hi = stations.s_hi[s], run.answer = answers[s];
+      run.places_s = {stations.s_lo[s]}, run.places = places;
     }
   }
   std::map<std::pair<std::uint8_t, std::int32_t>, std::vector<std::int64_t>> runs_of;
@@ -323,6 +392,20 @@ HandOver LookupRun(LibraryLookup &lookup, StoreRunKind run,
   }
   h.summary = Summary(h, runs_counted, uncounted);
   return h;
+}
+
+std::pair<std::vector<double>, std::vector<std::uint8_t>>
+RunPlacePieces(const StationRun &run)
+{
+  if (!run.places_s.empty())
+  {
+    if (run.places.size() != run.places_s.size() * run.answer.candidates.size())
+    {
+      throw std::logic_error("the hand-over: a run's places are not pieces x candidates");
+    }
+    return {run.places_s, run.places};
+  }
+  return {{run.s_lo}, PlacesOf(run.answer)};
 }
 
 std::string HandOverStop(const HandOver &h, const HandOverPolicy &policy)
@@ -447,6 +530,8 @@ void PutAnswer(Writer &w, const LookupAnswer &a)
     w.Put<std::int32_t>(f.s_z);
     w.Put(c.group_off), w.Put(c.group_conductors), w.Put(c.box_entry);
     w.Put<std::uint8_t>((c.reading_no_box ? 1 : 0) | (c.reading_differs ? 2 : 0));
+    w.Put(c.unread_contacts);              // WR-R50
+    w.Put<std::uint8_t>(c.unread_places);  // WR-R54
   }
 }
 
@@ -479,6 +564,8 @@ LookupAnswer GetAnswer(Reader &r)
     c.box_entry = r.Values<std::int64_t>();
     const auto flags = r.Get<std::uint8_t>();
     c.reading_no_box = (flags & 1) != 0, c.reading_differs = (flags & 2) != 0;
+    c.unread_contacts = r.Values<std::int32_t>();  // WR-R50
+    c.unread_places = r.Get<std::uint8_t>();       // WR-R54
   }
   return a;
 }
@@ -507,6 +594,7 @@ std::string PackHandOver(const HandOver &h)
     w.Put<std::uint8_t>(run.claim_kind), w.Put<std::int32_t>(run.stretch);
     w.Put<double>(run.s_lo), w.Put<double>(run.s_hi);
     PutAnswer(w, run.answer);
+    w.Put(run.places_s), w.Put(run.places);  // WR-R75
   }
   w.Put<std::uint64_t>(h.records.size());
   for (const auto &rec : h.records)
@@ -558,6 +646,7 @@ HandOver UnpackHandOver(std::string_view bytes)
     run.claim_kind = r.Get<std::uint8_t>(), run.stretch = r.Get<std::int32_t>();
     run.s_lo = r.Get<double>(), run.s_hi = r.Get<double>();
     run.answer = GetAnswer(r);
+    run.places_s = r.Values<double>(), run.places = r.Values<std::uint8_t>();  // WR-R75
   }
   h.records.resize(r.Get<std::uint64_t>());
   for (auto &rec : h.records)
@@ -635,6 +724,399 @@ HandOver BroadcastHandOver(MPI_Comm comm, const std::function<HandOver()> &work,
 namespace
 {
 
+// THE SPREAD'S PACKED FORMS (WR-R25 (A)), the Writer's form: a section problem, a station
+// (what FindStation reads with no declared box: the number, side, sheet, problem) and the
+// section entries (each one's place in the root's library; its row, refusal, K, the
+// entry's 'flags' and 'not_built' members (CBOR: the bytes kept), its problem).
+void PutSection(Writer &w, const SectionProblem &p)
+{
+  w.Put(p.disc);
+  w.Put<double>(p.R), w.Put<double>(p.a), w.Put<double>(p.g), w.Put<double>(p.kappa);
+  w.Put<std::uint8_t>(p.facing ? 1 : 0);
+  w.Put<std::int32_t>(p.own_group);
+  for (std::size_t j = 0; j < 2; j++)
+  {
+    w.Put(p.x0[j]), w.Put(p.x1[j]), w.Put(p.kind[j]), w.Put(p.group[j]);
+  }
+  w.Put(p.wall_sheet), w.Put(p.wall_x), w.Put(p.wall_depth), w.Put(p.wall_side);
+  w.Put(p.image_x), w.Put(p.image_h), w.Put(p.image_parity);
+}
+
+SectionProblem GetSection(Reader &r)
+{
+  SectionProblem p;
+  p.disc = r.Text();
+  p.R = r.Get<double>(), p.a = r.Get<double>(), p.g = r.Get<double>();
+  p.kappa = r.Get<double>();
+  p.facing = r.Get<std::uint8_t>() != 0;
+  p.own_group = r.Get<std::int32_t>();
+  for (std::size_t j = 0; j < 2; j++)
+  {
+    p.x0[j] = r.Values<double>(), p.x1[j] = r.Values<double>();
+    p.kind[j] = r.Values<std::uint8_t>(), p.group[j] = r.Values<std::int32_t>();
+  }
+  p.wall_sheet = r.Values<std::uint8_t>(), p.wall_x = r.Values<double>();
+  p.wall_depth = r.Values<double>(), p.wall_side = r.Values<std::int8_t>();
+  p.image_x = r.Values<double>(), p.image_h = r.Values<double>();
+  p.image_parity = r.Values<std::int8_t>();
+  return p;
+}
+
+void PutStation(Writer &w, const LookupStation &s)
+{
+  w.Put<std::int64_t>(s.station);
+  w.Put<std::int32_t>(s.substrate_side);
+  w.Put(s.sheet);
+  PutSection(w, s.problem);
+}
+
+LookupStation GetStation(Reader &r)
+{
+  LookupStation s;
+  s.station = r.Get<std::int64_t>();
+  s.substrate_side = r.Get<std::int32_t>();
+  s.sheet = r.Text();
+  s.problem = GetSection(r);
+  return s;
+}
+
+std::string PackSectionEntries(const LibraryLookup &lookup)
+{
+  Writer w;
+  w.Put<std::uint8_t>(static_cast<std::uint8_t>(lookup.options().run));
+  const auto entries = lookup.SectionEntries();
+  w.Put<std::uint64_t>(entries.size());
+  for (const auto i : entries)
+  {
+    const auto &e = lookup.library().entries[i];  // a bucket's: ranked, an object
+    const auto &row = e.build.row;
+    w.Put<std::uint64_t>(i);
+    w.Put(row.family), w.Put(row.name), w.Put(row.state);
+    w.Put<std::int64_t>(*row.rank);
+    auto thin = nlohmann::json::object();
+    for (const char *member : {"flags", "not_built"})
+    {
+      if (e.build.entry.contains(member))
+      {
+        thin[member] = e.build.entry.at(member);
+      }
+    }
+    w.Put(nlohmann::json::to_cbor(thin));
+    w.Put<std::uint8_t>(e.refusal ? 1 : 0);
+    w.Put(e.refusal ? e.refusal->check : std::string());
+    w.Put(e.refusal ? e.refusal->what : std::string());
+    w.Put<std::uint8_t>(e.record.K);
+    PutSection(w, *e.section);
+  }
+  return w.out;
+}
+
+// A rank's library: the section entries alone; `place`: each one's index on the root.
+struct SectionEntries
+{
+  StoreRunKind run = StoreRunKind::kElectrostatic;
+  Library library;
+  std::vector<std::uint64_t> place;
+};
+
+SectionEntries GetSectionEntries(std::string_view bytes)
+{
+  Reader r{bytes};
+  SectionEntries out;
+  out.run = static_cast<StoreRunKind>(r.Get<std::uint8_t>());
+  out.library.entries.resize(r.Get<std::uint64_t>());
+  for (auto &e : out.library.entries)
+  {
+    out.place.push_back(r.Get<std::uint64_t>());
+    auto &row = e.build.row;
+    row.family = r.Text(), row.name = r.Text(), row.state = r.Text();
+    row.rank = r.Get<std::int64_t>();
+    e.build.entry = nlohmann::json::from_cbor(r.Values<std::uint8_t>());
+    const bool refused = r.Get<std::uint8_t>() != 0;
+    auto check = r.Text();
+    auto what = r.Text();
+    if (refused)
+    {
+      e.refusal = StoreRefusal{std::move(check), std::move(what)};
+    }
+    e.record.K = r.Get<std::uint8_t>();
+    e.section = GetSection(r);
+  }
+  if (r.at != bytes.size())
+  {
+    r.Need(bytes.size() + 1);
+  }
+  return out;
+}
+
+// The rank's answers in the root's entry numbers (a candidate's entry, a refused pair's).
+void PlaceAnswer(LookupAnswer &a, const std::vector<std::uint64_t> &place)
+{
+  for (auto &c : a.candidates)
+  {
+    c.entry = place.at(c.entry);
+  }
+  for (auto &pair : a.refused)
+  {
+    pair[0] = static_cast<std::int64_t>(place.at(static_cast<std::size_t>(pair[0])));
+  }
+}
+
+constexpr int kSpreadTag = 7925;  // the spread's point-to-point messages
+
+void SendBytes(MPI_Comm comm, const std::string &bytes, int to)
+{
+  const auto n = static_cast<std::int64_t>(bytes.size());
+  MPI_Send(&n, 1, MPI_INT64_T, to, kSpreadTag, comm);
+  for (std::int64_t at = 0; at < n; at += INT_MAX)
+  {
+    const auto k = static_cast<int>(std::min<std::int64_t>(INT_MAX, n - at));
+    MPI_Send(bytes.data() + at, k, MPI_CHAR, to, kSpreadTag, comm);
+  }
+}
+
+std::string RecvBytes(MPI_Comm comm, int from)
+{
+  std::int64_t n = 0;
+  MPI_Recv(&n, 1, MPI_INT64_T, from, kSpreadTag, comm, MPI_STATUS_IGNORE);
+  std::string bytes(static_cast<std::size_t>(n), '\0');
+  for (std::int64_t at = 0; at < n; at += INT_MAX)
+  {
+    const auto k = static_cast<int>(std::min<std::int64_t>(INT_MAX, n - at));
+    MPI_Recv(bytes.data() + at, k, MPI_CHAR, from, kSpreadTag, comm, MPI_STATUS_IGNORE);
+  }
+  return bytes;
+}
+
+void BcastBytes(MPI_Comm comm, std::string &bytes)
+{
+  auto n = static_cast<std::int64_t>(bytes.size());
+  MPI_Bcast(&n, 1, MPI_INT64_T, 0, comm);
+  bytes.resize(static_cast<std::size_t>(n));
+  for (std::int64_t at = 0; at < n; at += INT_MAX)
+  {
+    const auto k = static_cast<int>(std::min<std::int64_t>(INT_MAX, n - at));
+    MPI_Bcast(bytes.data() + at, k, MPI_CHAR, 0, comm);
+  }
+}
+
+// The text BroadcastHandOver gives an exception (an unknown one: its words).
+std::string WhatOf(const std::exception_ptr &stop)
+{
+  try
+  {
+    std::rethrow_exception(stop);
+  }
+  catch (const std::exception &e)
+  {
+    return e.what();
+  }
+  catch (...)
+  {
+    return "an unknown exception";
+  }
+}
+
+// A rank's block: its library and stations unpacked and answered, the answers in the root's
+// entry numbers; a failure outside FindStation drops them, a stop at the block's start.
+StationAnswers AnswerBlock(const std::string &library, const std::string &block)
+{
+  StationAnswers out;
+  try
+  {
+    const auto entries = GetSectionEntries(library);
+    const ContactsFunction none = [](const LibraryEntry &) -> SheetContacts
+    { throw std::logic_error("the spread: a station reads no contact rows"); };
+    LibraryLookup lookup(entries.library, LookupOptions{entries.run, {}}, none);
+    Reader r{block};
+    std::vector<LookupStation> stations(r.Get<std::uint64_t>());
+    for (auto &s : stations)
+    {
+      s = GetStation(r);
+    }
+    out = AnswerStations(lookup, stations);
+    for (auto &a : out.answers)
+    {
+      PlaceAnswer(a, entries.place);
+    }
+  }
+  catch (...)
+  {
+    out.answers.clear(), out.stop_at = 0, out.stop = std::current_exception();
+  }
+  return out;
+}
+
+// The reply to the root: pairs tested, seconds, a stop's text, the answers.
+std::string PackReply(const StationAnswers &a, double seconds)
+{
+  Writer w;
+  w.Put<std::int64_t>(a.pairs_tested);
+  w.Put<double>(seconds);
+  w.Put<std::uint8_t>(a.stop ? 1 : 0);
+  w.Put(a.stop ? WhatOf(a.stop) : std::string());
+  w.Put<std::uint64_t>(a.answers.size());
+  for (const auto &answer : a.answers)
+  {
+    PutAnswer(w, answer);
+  }
+  return w.out;
+}
+
+// The root's merge of the reply of the block [lo, lo + n): its answers appended and its
+// stop kept while no stop came before it in station order (a later reply is read only for
+// its pairs and seconds). A reply short of its block without a stop is refused.
+void MergeReply(StationAnswers &out, const std::string &reply, std::int64_t lo,
+                std::int64_t n, double &slowest)
+{
+  Reader r{reply};
+  out.pairs_tested += r.Get<std::int64_t>();
+  slowest = std::max(slowest, r.Get<double>());
+  const bool stopped = r.Get<std::uint8_t>() != 0;
+  const auto text = r.Text();
+  const auto answered = static_cast<std::int64_t>(r.Get<std::uint64_t>());
+  if (out.stop)
+  {
+    return;
+  }
+  if (stopped ? answered > n : answered != n)
+  {
+    throw std::runtime_error(std::string(kLookupSite) + ": a rank's answers are short");
+  }
+  for (std::int64_t k = 0; k < answered; k++)
+  {
+    out.answers.push_back(GetAnswer(r));
+  }
+  if (stopped)
+  {
+    out.stop_at = lo + answered;
+    out.stop = std::make_exception_ptr(std::runtime_error(text));
+  }
+}
+
+}  // namespace
+
+StationAnswers SpreadStationAnswers(MPI_Comm comm, const LibraryLookup *lookup,
+                                    const std::vector<LookupStation> *stations,
+                                    double *slowest)
+{
+  const int P = Mpi::Size(comm);
+  const bool root = Mpi::Root(comm);
+  const auto started = std::chrono::steady_clock::now();
+  const auto since = [&]()
+  {
+    return std::chrono::duration<double>(std::chrono::steady_clock::now() - started)
+        .count();
+  };
+  // The head: 1 spread; 0 answered on the root alone (one rank, or declared boxes); 2 the
+  // root could not pack its section entries (a stop). Then the stations' count.
+  std::array<std::int64_t, 2> head = {0, 0};
+  std::string library, failed;
+  if (root)
+  {
+    head[1] = static_cast<std::int64_t>(stations->size());
+    try
+    {
+      library =
+          (P > 1 && lookup->options().boxes.empty()) ? PackSectionEntries(*lookup) : "";
+      head[0] = library.empty() ? 0 : 1;
+    }
+    catch (const std::exception &e)
+    {
+      failed = e.what(), head[0] = 2;
+    }
+  }
+  MPI_Bcast(head.data(), 2, MPI_INT64_T, 0, comm);
+  StationAnswers out;
+  if (head[0] != 1)
+  {
+    if (root && head[0] == 0)
+    {
+      out = AnswerStations(*lookup, *stations);
+    }
+    else if (root)
+    {
+      out.stop_at = 0, out.stop = std::make_exception_ptr(std::runtime_error(failed));
+    }
+    if (root && slowest)
+    {
+      *slowest = since();
+    }
+    return out;
+  }
+  BcastBytes(comm, library);
+  const auto lo = [&](int r) { return head[1] * r / P; };  // block r: [lo(r), lo(r + 1))
+  if (!root)
+  {
+    const auto block = RecvBytes(comm, 0);
+    std::string reply;
+    try
+    {
+      reply = PackReply(AnswerBlock(library, block), since());
+    }
+    catch (...)
+    {
+      StationAnswers stop;
+      stop.stop = std::make_exception_ptr(
+          std::runtime_error(std::string(kLookupSite) + ": a rank's reply was not packed"));
+      reply = PackReply(stop, since());
+    }
+    SendBytes(comm, reply, 0);
+    return out;
+  }
+  // The root: each block sent (a block it could not pack: sent empty, its stop kept).
+  std::vector<std::exception_ptr> unsent(static_cast<std::size_t>(P));
+  for (int r = 1; r < P; r++)
+  {
+    Writer w;
+    try
+    {
+      w.Put<std::uint64_t>(static_cast<std::uint64_t>(lo(r + 1) - lo(r)));
+      for (auto s = lo(r); s < lo(r + 1); s++)
+      {
+        PutStation(w, (*stations)[static_cast<std::size_t>(s)]);
+      }
+    }
+    catch (...)
+    {
+      w.out.clear(), unsent[static_cast<std::size_t>(r)] = std::current_exception();
+    }
+    SendBytes(comm, w.out, r);
+  }
+  out = AnswerStations(*lookup, std::span<const LookupStation>(
+                                    stations->data(), static_cast<std::size_t>(lo(1))));
+  double slow = since();
+  for (int r = 1; r < P; r++)
+  {
+    const auto reply = RecvBytes(comm, r);
+    try
+    {
+      if (!out.stop && unsent[static_cast<std::size_t>(r)])
+      {
+        out.stop_at = lo(r), out.stop = unsent[static_cast<std::size_t>(r)];
+      }
+      MergeReply(out, reply, lo(r), lo(r + 1) - lo(r), slow);
+    }
+    catch (...)
+    {
+      if (!out.stop)
+      {
+        out.stop_at = static_cast<std::int64_t>(out.answers.size());
+        out.stop = std::current_exception();
+      }
+    }
+  }
+  if (slowest)
+  {
+    *slowest = slow;
+  }
+  out.library_bytes = static_cast<std::int64_t>(library.size());  // the same to every rank
+  return out;
+}
+
+namespace
+{
+
 template <class T>
 std::string Npy(const char *descr, std::vector<std::size_t> shape, const std::vector<T> &v)
 {
@@ -647,14 +1129,16 @@ std::string Npy(const char *descr, std::vector<std::size_t> shape, const std::ve
 
 // The candidates of a list of answers as CSR: offsets, then (entry, i_r, i_m, s_z) rows,
 // each candidate's placement (M_p row-major, O_p, z_m, z0; um) and group map (its
-// offsets and conductors, CSR per candidate), and each answer's sub-causes (NOT-BUILT's
-// cause, STAMP's check: the cause and fallback cause's bytes, CSR).
+// offsets and conductors, CSR per candidate), its unread contact rows (stored vertex ids,
+// CSR per candidate: WR-R50), and each answer's sub-causes (NOT-BUILT's cause, STAMP's
+// check: the cause and fallback cause's bytes, CSR).
 void Candidates(std::map<std::string, std::string> &files, const std::string &prefix,
                 const std::vector<const LookupAnswer *> &answers)
 {
   std::vector<std::uint8_t> reason, fallback, cause;
-  std::vector<std::int64_t> off = {0}, cause_off = {0}, goff_off = {0}, goff, gc_off = {0};
-  std::vector<std::int32_t> rows, gc;
+  std::vector<std::int64_t> off = {0}, cause_off = {0}, goff_off = {0}, goff, gc_off = {0},
+                            uc_off = {0};
+  std::vector<std::int32_t> rows, gc, uc;
   std::vector<double> placed;
   for (const auto *a : answers)
   {
@@ -676,6 +1160,8 @@ void Candidates(std::map<std::string, std::string> &files, const std::string &pr
       goff_off.push_back(static_cast<std::int64_t>(goff.size()));
       gc.insert(gc.end(), c.group_conductors.begin(), c.group_conductors.end());
       gc_off.push_back(static_cast<std::int64_t>(gc.size()));
+      uc.insert(uc.end(), c.unread_contacts.begin(), c.unread_contacts.end());
+      uc_off.push_back(static_cast<std::int64_t>(uc.size()));
     }
     off.push_back(static_cast<std::int64_t>(a->candidates.size()) + off.back());
   }
@@ -688,6 +1174,8 @@ void Candidates(std::map<std::string, std::string> &files, const std::string &pr
   files[prefix + "_group_off.npy"] = Npy("<i8", {goff.size()}, goff);
   files[prefix + "_group_conductors_off.npy"] = Npy("<i8", {gc_off.size()}, gc_off);
   files[prefix + "_group_conductors.npy"] = Npy("<i4", {gc.size()}, gc);
+  files[prefix + "_unread_contacts_off.npy"] = Npy("<i8", {uc_off.size()}, uc_off);
+  files[prefix + "_unread_contacts.npy"] = Npy("<i4", {uc.size()}, uc);
   files[prefix + "_cause_off.npy"] = Npy("<i8", {cause_off.size()}, cause_off);
   files[prefix + "_cause.npy"] = Npy("|u1", {cause.size()}, cause);
 }
@@ -710,17 +1198,40 @@ std::map<std::string, std::string> HandOverDumpFiles(const HandOver &h)
   files["owner_runs.npy"] = Npy("<i8", {h.owner_runs.size()}, h.owner_runs);
   std::vector<std::int32_t> stretch, chain;
   std::vector<std::uint8_t> claim_kind;
-  std::vector<double> s, at;
+  std::vector<double> s, at, places;
   for (const auto &run : h.runs)
   {
     runs.push_back(&run.answer);
     claim_kind.push_back(run.claim_kind);
     stretch.push_back(run.stretch), s.push_back(run.s_lo), s.push_back(run.s_hi);
+    const auto [starts, bits] = RunPlacePieces(run);  // WR-R54, R75: by piece, by key
+    const std::size_t n = run.answer.candidates.size();
+    for (std::size_t p = 0; p < starts.size() && n > 0; p++)
+    {
+      const double hi = (p + 1 < starts.size()) ? starts[p + 1] : run.s_hi;
+      for (std::size_t i = 0; i < n; i++)
+      {
+        for (int k = 0; k < 4; k++)
+        {
+          const int j = k / 2, side = (k % 2 == 0) ? -1 : 1;
+          if ((bits[p * n + i] >> ContactPlaceBit(j, side)) & 1)
+          {
+            places.insert(places.end(),
+                          {static_cast<double>(run.stretch), starts[p], hi,
+                           static_cast<double>(run.answer.candidates[i].entry),
+                           static_cast<double>(j), static_cast<double>(side)});
+          }
+        }
+      }
+    }
   }
   Candidates(files, "run", runs);
   files["run_claim_kind.npy"] = Npy("|u1", {claim_kind.size()}, claim_kind);
   files["run_stretch.npy"] = Npy("<i4", {stretch.size()}, stretch);
   files["run_s.npy"] = Npy("<f8", {s.size() / 2, 2}, s);
+  // (stretch, the piece's s_lo and s_hi, candidate entry, sheet, side) a row (WR-R75;
+  // ContactPlaceBit's layout).
+  files["run_unread_places.npy"] = Npy("<f8", {places.size() / 6, 6}, places);
   for (const auto &node : h.wedge)
   {
     chain.push_back(node.chain), at.push_back(node.s);

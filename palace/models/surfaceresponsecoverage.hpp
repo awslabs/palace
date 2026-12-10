@@ -145,6 +145,17 @@ struct CoverageThresholds
   double max_uncovered_share = 0.05;
 };
 
+// THE COVERAGE STATUS OF A CELL WITH ENERGY FROM ITS SHARES OF W (one definition: the
+// cells of ComputeCoverageCell and the rows of identification v2's route,
+// ruling WR-R12 QC): INCONSISTENT where the signed method gap is below
+// -kCoverageInconsistentShare; NOT-ACHIEVABLE where the method gap's share exceeds
+// max_uncovered_share; else OK, LOW or PARTIAL by the uncovered + pending share against
+// build_target and max_uncovered_share. A cell without energy is NO-ENERGY (its caller's).
+CoverageStatus CoverageStatusOfShares(double method_gap_signed_share,
+                                      double method_gap_share, double uncovered_share,
+                                      double pending_share,
+                                      const CoverageThresholds &thresholds);
+
 // The validated range of the covered correction factor per Type and excitation class (a
 // sidecar file named in the config, SurfaceResponseCorrection.Coverage.ValidatedRegime;
 // read by ReadCoverageValidatedRegime). Empty = every cell NO-RANGE.

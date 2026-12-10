@@ -4,6 +4,7 @@
 #ifndef PALACE_MODELS_IDENTIFICATION_V2_APPLICATION_HPP
 #define PALACE_MODELS_IDENTIFICATION_V2_APPLICATION_HPP
 
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -145,7 +146,10 @@ std::vector<TypeEnergy> OwnedSlotEnergies(const StoredEntry &entry,
 // the stretch's sense). UNCOVERED = the stretch's length less the length of it that the
 // sub-slots' spans cover (an interior gap counts); EXCESS at each end = the chain's length
 // beyond the stretch's end. UNCOVERED or an EXCESS above kSubSlotEndBound x t, or no
-// sub-slot assigned: the member goes to the fallback, reason SLOTS.
+// sub-slot assigned: the member goes to the fallback, reason SLOTS. `covered`: the union of
+// the assigned sub-slots' spans along the stretch (closed intervals of arclength, merged,
+// increasing; the intervals UNCOVERED reads): a point of the stretch outside them is the
+// member's OWN-STRETCH (ruling P7-R72; the wiring's cells).
 inline constexpr double kSubSlotEndBound = 2.0;
 inline constexpr const char *kSubSlotRefusalReason = "SLOTS";
 struct SubSlotAssignment
@@ -154,9 +158,31 @@ struct SubSlotAssignment
   double uncovered = 0.0;
   double excess[2] = {0.0, 0.0};
   bool to_fallback = false;
+  std::vector<std::array<double, 2>> covered;
+  std::vector<std::array<double, 2>>
+      spans;  // per assigned sub-slot (as `slots`): [from, to]
 };
 SubSlotAssignment AssignSubSlots(const StoredEntry &entry,
                                  std::span<const double> member_stretch, double t);
+
+// THE PLACE OF A POINT ON A STRETCH (ruling P7-R72; the wiring's cells): the polyline of
+// `stretch` (x y z per point, as AssignSubSlots reads it) nearest to p (the first of equal
+// distance) and p's nearest point there (its arclength, as AssignSubSlots places the
+// sub-slots' ends): true (IN) when an interval of that polyline's `covered` (closed) holds
+// it, false (OWN-STRETCH) else. std::invalid_argument: the two lists' sizes differ.
+bool CoveredOnStretch(const std::vector<std::vector<double>> &stretch,
+                      const std::vector<std::vector<std::array<double, 2>>> &covered,
+                      const double *p);
+// THE SUB-SLOT OF A POINT ON A STRETCH (the wiring's per-entry rows; ruling WR-R9 Q12):
+// p placed as CoveredOnStretch places it; {its polyline, the index in spans[polyline]
+// (AssignSubSlots' `spans` of that polyline, in their order) of the first span (closed)
+// holding it}; the index -1 where none holds it (then CoveredOnStretch is false on the
+// covered intervals of the same assignments: they are the spans' union).
+// std::invalid_argument: the two lists' sizes differ.
+std::array<std::int64_t, 2>
+SpanOnStretch(const std::vector<std::vector<double>> &stretch,
+              const std::vector<std::vector<std::array<double, 2>>> &spans,
+              const double *p);
 
 }  // namespace palace::identv2
 
