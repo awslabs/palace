@@ -179,8 +179,16 @@ configuration. This directory holds the Python package `devcut/`:
     "MUMPS" (default; every configuration as before, byte for byte) or "STRUMPACK" (Type STRUMPACK
     with the explicit `ColumnOrdering` PTScotch, nothing else of the block changed: an image without
     that support stops at its first factorisation). Each leg's record in lib/legs.json names its
-    `solver`; the plan takes `NODE_TABLES[solver]` (STRUMPACK: 68 / 66 / 92 kB, one node to 17.59 M,
-    two to 36.2 M, three at MUMPS's 92 kB above: PROVISIONAL) and refuses a `--node-table` file of
+    `solver` (and its linear-solver `tol` and `block_solve_size`, as its configuration writes them);
+    the plan takes `NODE_TABLES[solver]` (STRUMPACK, decision 2595: 42.0 / 48.5 / 92 kB, one
+    node to 28.48 M, two to 49.3 M, above it a MEASUREMENT-LEG; the small classes 32.5 kB to 9.19 M on
+    48 ranks and 37.5 kB to 15.94 M on 96; measured on 28 legs of 12 models; was 68 / 66 kB, 17.59 /
+    36.2 M). THESE LIMITS HOLD FOR LEGS BUILT ON AN IMAGE OF THIS CODE OR LATER, which holds all three:
+    Palace's linear solver released after the electrostatic source loop, the Cholesky fronts of
+    STRUMPACK chosen by the problem type (decision 2598) and the block solve; on an older image the
+    spike after the solves sets the peak. A
+    leg that still exceeds its class is stopped by the run harness's memory watch and re-made once,
+    one class up (read live at real size). The plan refuses a `--node-table` file of
     another solver (a file without a `solver` word is MUMPS's: SOLVER-TABLE). Sections stay on MUMPS.
     The recipe version does not move with it: the entry's records keep each leg's resolved
     configuration (`records/legs/<level>/<leg>/postpro/palace_config_resolved.json`).
@@ -189,12 +197,27 @@ configuration. This directory holds the Python package `devcut/`:
     factorisation converges in one application, applied once a source instead of three times
     (measured on three legs: Palace's total time -21.0, -23.4 and -16.1 %, every stored matrix
     within 3e-14 of its largest entry). Where it would not converge in one, FGMRES iterates to `Tol`
-    1e-10 on the l2 residual (recurrence estimate) relative to ||b||_2, CG on the B-norm; with an
+    (`recipe.LINEAR_TOL_3D`, below; 1e-10 when this was measured) on the l2 residual (recurrence
+    estimate) relative to ||b||_2, CG on the B-norm; with an
     inexact preconditioner both give the same accuracy order on a desktop test (STRUMPACK-MP 7.0e-10
     vs 5.8e-10, BoomerAMG 3.8e-9 vs 4.0e-9); a leg iterating many times holds 16 B an unknown an
     iteration (records/build.json `linear_solver` flags it). It moves with the builders' batch in
     one recipe move (`p10b-recipe-11`, a version-2 build `p10b-recipe-12`; `constants()` records
     `ksp_type_3d`). Sections keep their CG block.
+    THE BLOCK SOLVE (AC-R2): `recipe.BLOCK_SOLVE_SIZE_3D` = 54 as `Solver.Electrostatic.BlockSolveSize`
+    of every 3D leg (the same legs): after the first source, 54 sources' right-hand sides a call of
+    the factorisation, each solution the initial guess of that source's own FGMRES solve (measured
+    at real size on five legs: a further 9 to 12 % of a leg, the stored numbers within 3.8e-14 of
+    their largest entry, 9 to 15 % more memory). The recipe version does not move; `constants()`
+    records `block_solve_size_3d`. An image without the key refuses such a leg at load (the schema):
+    the key needs an image of main that has it. Sections have no such key.
+    THE TOLERANCE (MINORS-OWED 219): `recipe.LINEAR_TOL_3D` = 1e-12 (was 1e-10) as `Solver.Linear.Tol`
+    of every 3D leg (the same legs), so that the entry writer's check rows (bar 1e-9), which compare
+    two solves of one state, have a margin over the legs' accuracy: free where one application of
+    the factorisation reaches it (measured: every stored table equal to the byte, the same
+    iterations); elsewhere one more application. The recipe version does not move (a stored number
+    moves only where one application leaves more: within 1e-9 of the table's largest entry);
+    `constants()` records `linear_tol_3d`. Sections keep their own 1e-12.
   - `build_library.py` (P10b-2): THE COMMAND, one step a call (below).
 
 THE JULIA ENVIRONMENT (once, in a fresh clone or extract, before any build or test that meshes):

@@ -1496,6 +1496,32 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     and solves and a flag where they exceed the solves (records/build.json `linear_solver`). A model
     prepared under `p10b-recipe-9` is refused (RECIPE) and prepared again. No Palace code or output
     changes.
+  - THE 3D LEGS' BLOCK SOLVE (AC-R2): every 3D leg of the device-cut builder now names
+    `Solver.Electrostatic.BlockSolveSize` 54 (`devcut.recipe.BLOCK_SOLVE_SIZE_3D`; the key of
+    `drivers/electrostaticblocksolve`): measured at real size on five legs as a further 9 to 12 % of
+    a leg on top of FGMRES, with the stored numbers within 3.8e-14 of their largest entry and 9 to
+    15 % more memory. The size is written into MUMPS legs too; its gain and memory were measured on
+    STRUMPACK legs only. The recipe version does not move; the build record names the size
+    (`block_solve_size_3d`); an image without the key refuses such a leg at load. Sections unchanged.
+  - THE 3D LEGS' LINEAR-SOLVER TOLERANCE 1e-12 (MINORS-OWED 219, decision 2595): every 3D leg of
+    the device-cut builder now names `Solver.Linear.Tol` 1e-12, was 1e-10
+    (`devcut.recipe.LINEAR_TOL_3D`), so that the entry writer's check rows (bar 1e-9 of the check
+    energy), which compare two solves of one state, have a margin over the legs' own accuracy. It
+    costs nothing where one application of the factorisation reaches 1e-12 (measured: every stored
+    table equal to the byte, the same iterations). The recipe version does not move: a stored number
+    moves only on a leg where one application leaves more, by the former solve's error (within 1e-9
+    of the table's largest entry). The build record names it (`linear_tol_3d`), and each leg's record
+    in `lib/legs.json` names its `tol` and `block_solve_size` beside its `solver`. Sections unchanged.
+  - THE BUILD LIST'S STRUMPACK CLASS LIMITS RE-MEASURED (decision 2595): `devcut.buildlist`
+    `NODE_TABLE_STRUMPACK` 42.0 / 48.5 kB an unknown on one / two nodes (to 28.48 / 49.3 M; was 68 / 66
+    kB, to 17.59 / 36.2 M; three nodes unchanged, so a leg above 49.3 M is a MEASUREMENT-LEG) and
+    `SMALL_CLASSES_STRUMPACK` 32.5 / 37.5 kB (48 / 96 ranks: to 9.19 / 15.94 M), measured on 28 legs of
+    12 models (the largest typical level at the top of a class x 1.10). THEY HOLD FOR LEGS BUILT ON AN
+    IMAGE OF THIS CODE OR LATER, which holds the linear solver released after the electrostatic source
+    loop, the Cholesky fronts of STRUMPACK chosen by the problem type (decision 2598) and the block
+    solve; a leg that still exceeds its class
+    is stopped by the run harness's memory watch and re-made once, one class up. The plan's minutes (the
+    leg law) are not re-fitted here.
   - THE 3D LEGS' KRYLOV WRAPPER (BS2-R3): every 3D leg of the device-cut builder now names KSPType
     FGMRES (`devcut.recipe.KSP_TYPE_3D`, was CG) for both solvers, so that the exact factorisation
     is applied once a source instead of three times, measured on three legs as -21.0, -23.4 and
@@ -2471,6 +2497,24 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     [PR 1298](https://github.com/awslabs/palace/pull/1298).
 
 #### Performance Improvements
+
+  - A PRESCRIBED POTENTIAL'S TRACE FILE IS READ ONCE (decision 2595): the root process
+    reads the file's bytes and broadcasts them, and every process parses the same bytes;
+    before, every process opened and parsed the file of every source (on a library leg a
+    file of a few MB for each of hundreds of sources: 6 to 35 % of the leg). The parse, its
+    numbers and its messages are unchanged: a file that cannot be opened or parsed stops
+    every process with the message of before. A row made only of plain decimal numbers is
+    converted by `std::from_chars` (`ParsePlainTraceRow`, about five times faster than the
+    stream), every other row by the stream as before: the same doubles to the bit.
+
+  - THE LINEAR SOLVER RELEASED AFTER THE ELECTROSTATIC SOURCE LOOP (decision 2595): the
+    Krylov solver and its preconditioner (a sparse direct solver's factorization) are
+    released once the loop over the sources has ended (nothing solves after it; the log
+    says the resident memory released), and the batched interface response pass
+    (`AggregateResponseMatrix`) makes each source's E field into one reused true vector just
+    before its grid function is filled instead of holding the E fields of all the sources
+    beside their grid functions. The node's memory peak of a library leg, a spike right
+    after the loop with the factorization still held, is gone. Every output is unchanged.
 
   - THE BATCHED INTERFACE EVALUATION of the interface response matrices (ruling AC-R2 Q4;
     always on): the N coefficients of the pass share, at each sample, the neighbour

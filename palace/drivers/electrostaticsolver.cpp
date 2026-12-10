@@ -24,6 +24,7 @@
 #include "utils/communication.hpp"
 #include "utils/enum_string.hpp"
 #include "utils/iodata.hpp"
+#include "utils/memoryreporting.hpp"
 #include "utils/outputdir.hpp"
 #include "utils/tablecsv.hpp"
 #include "utils/timer.hpp"
@@ -1285,7 +1286,11 @@ ElectrostaticSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
   // Preserve the historical thin-metal solve and outputs even when response correction is
   // enabled. The corrected solve uses the same assembled thin operator as its
   // preconditioner.
-  KspSolver ksp(iodata, laplace_op.GetH1Spaces());
+  // Owned so that it is released when the loop over the sources has ended (after
+  // SaveLinearSolverMetadata below): with a sparse direct solver it holds the
+  // factorization.
+  auto ksp_owner = std::make_unique<KspSolver>(iodata, laplace_op.GetH1Spaces());
+  KspSolver &ksp = *ksp_owner;
   if (!archive_reduce_only)
   {
     ksp.SetOperators(*K, *K);
@@ -2881,6 +2886,21 @@ ElectrostaticSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
   // Postprocess the capacitance matrix only for equipotential terminal solutions.
   BlockTimer bt1(Timer::POSTPRO);
   SaveLinearSolverMetadata(laplace_op.GetComm(), raw_linear_solves, raw_linear_iterations);
+  {
+    // THE SOLVER RELEASED: nothing after the loop over the sources solves or names ksp or
+    // block_solve (which refers to ksp), on any path of this function (a use below would be
+    // a use after free), so the release may as well stand right at the loop's end, above
+    // any pass after it. The Krylov solver and its preconditioner (a sparse direct solver's
+    // factorization) go before the passes below hold the fields of all the sources
+    // together. An adaptive run makes a new solver at its next Solve.
+    const long resident = memory_reporting::GetCurrentMemory();
+    ksp_owner.reset();
+    long released = resident - memory_reporting::GetCurrentMemory();
+    Mpi::GlobalSum(1, &released, laplace_op.GetComm());
+    Mpi::Print(" Linear solver released after the source loop: {} of resident memory "
+               "(summed over the processes)\n",
+               memory_reporting::FormatBytes(static_cast<double>(released)));
+  }
   if (iodata.boundaries.prescribed_potential.empty())
   {
     PostprocessTerminals(post_op, laplace_op.GetSources(), V);
@@ -4263,16 +4283,19 @@ void ElectrostaticSolver::PostprocessResponseMatrix(
   if (iodata.solver.electrostatic.aggregate_response_matrix)
   {
     Mpi::Print(" Using batched surface Gram-matrix assembly\n");
-    std::vector<Vector> E_basis(V.size());
-    for (std::size_t i = 0; i < V.size(); i++)
+    // Source i's E field, made into the pass's one scratch vector just before its grid
+    // function is filled: the E true vectors of all the sources are never held together.
+    const auto electric_field = [&Grad, &V](std::size_t i,
+                                            Vector &scratch) -> const Vector &
     {
-      E_basis[i].SetSize(Grad.Height());
-      E_basis[i] = 0.0;
-      Grad.AddMult(V[i], E_basis[i], -1.0);
-    }
+      scratch.SetSize(Grad.Height());
+      scratch = 0.0;
+      Grad.AddMult(V[i], scratch, -1.0);
+      return scratch;
+    };
     const bool interface_tables = post_op.FillsInterfaceTablesFromResponseMatrices();
     const auto matrices = post_op.GetInterfaceElectricFieldEnergyMatrices(
-        E_basis, D.empty() ? nullptr : &D, 0, nullptr, interface_tables);
+        V.size(), electric_field, D.empty() ? nullptr : &D, 0, nullptr, interface_tables);
     if (interface_tables)
     {
       // The rows of surface-Q.csv and surface-Q-edge.csv the source loop left to this

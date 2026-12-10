@@ -29,16 +29,24 @@ INSTANCE, RANKS = "r8g.48xlarge", 192   # the legs' node (the offline lanes' lay
 # plan passes the harness's table there.
 NODE_TABLE = {"bytes_per_unknown": [73000, 73000, 92000], "node_bytes": 1594700000000, "share": [3, 4],
               "measurement_nodes": 4}
-# P10BC-R106 (1), AM-R5 (4): THE SECOND TABLE, for legs on STRUMPACK with PT-Scotch (PROVISIONAL like the first): 68 kB an
-# unknown on one node (to 17.59 M), 66 kB on two (to 36.2 M), both measured (accel-mrs session 3, the largest rounded up);
-# above 36.2 M NOT MEASURED under STRUMPACK: three nodes at MUMPS's 92 kB (to 39.0 M) until a leg holds one. Chosen by the
-# legs' recorded solver (lib/legs.json 'solver'; a leg recorded before the setting is MUMPS's).
-NODE_TABLE_STRUMPACK = dict(NODE_TABLE, bytes_per_unknown=[68000, 66000, 92000])
+# P10BC-R106 (1), AM-R5 (4): THE SECOND TABLE, for legs on STRUMPACK with PT-Scotch. DECISION 2595 (the third speed study's
+# CLASS-TABLE.md: 28 legs of 12 models; the largest typical level at the top of each class x 1.10): 42.0 kB an unknown on
+# one node (to 28.48 M), 48.5 kB on two (to 49.3 M); was 68 / 66 kB (to 17.59 / 36.2 M). Three nodes at MUMPS's 92 kB (to
+# 39.0 M, so never chosen below two nodes' 49.3 M; NOT MEASURED in this form): a leg above 49.3 M is a MEASUREMENT-LEG.
+# THESE LIMITS HOLD FOR A LEG BUILT ON AN IMAGE OF THIS CODE OR LATER, which holds all three: Palace's linear solver
+# released after the electrostatic source loop (decision 2595), the Cholesky fronts of STRUMPACK chosen by the problem type
+# (decision 2598) and the block solve (recipe.BLOCK_SOLVE_SIZE_3D): on an older image the spike after the solves sets the
+# peak (a leg of 9.74 M on 48 ranks:
+# 0.93 of the node). A leg that still exceeds its class is stopped by the run harness's memory watch and re-made once, one
+# class up (read live at real size by the study). Chosen by the legs' recorded solver (lib/legs.json 'solver'; a leg
+# recorded before the setting is MUMPS's).
+NODE_TABLE_STRUMPACK = dict(NODE_TABLE, bytes_per_unknown=[42000, 48500, 92000])
 NODE_TABLES = {"MUMPS": NODE_TABLE, "STRUMPACK": NODE_TABLE_STRUMPACK}
-# AM-R5 (4): the two small classes under STRUMPACK (bytes an unknown, to the unknowns at 3/4 of the class's memory), the run
-# harness's to apply by its class plan (its second class table: tools round 18); this builder plans r8g.48xlarge nodes only
+# AM-R5 (4): the two small classes under STRUMPACK (bytes an unknown, to the unknowns at 3/4 of the class's memory; the same
+# basis and condition as above: 32.5 kB on 48 ranks to 9.19 M, 37.5 kB on 96 ranks to 15.94 M; was 42 / 54 kB, 7.1 / 11.1 M),
+# the run harness's to apply by its class plan (its second class table); this builder plans r8g.48xlarge nodes only
 # (the harness replaces the layout from column 18): recorded here as the setting's values, read by no step of this builder.
-SMALL_CLASSES_STRUMPACK = {"r8g.12xlarge:1:48": (42000, 7.1e6), "r8g.24xlarge:1:96": (54000, 11.1e6)}
+SMALL_CLASSES_STRUMPACK = {"r8g.12xlarge:1:48": (32500, 9.19e6), "r8g.24xlarge:1:96": (37500, 15.94e6)}
 # THE PLAN'S ESTIMATE OF A LEG'S WALL; THE ADMISSION OF THE RUN HARNESS COUNTS ITS LIMIT. THE LEG LAW (rebuild-price PRICE-TABLE
 # version 3.1, METHOD VERSION 3 V3.1; the legs of today's images IR and IM2): on one r8g.48xlarge at 192 ranks t = F + S q (s),
 # F = F0 + F1 N, q = q0 + q1 N (N the leg's unknowns in millions, S its sources), least squares a solver (MUMPS 11 legs, worst

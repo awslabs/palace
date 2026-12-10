@@ -33,10 +33,13 @@ def record(n_r, n_r4, cap=False, r4_pass=True, built=True):
 
 class LegsUnfit(unittest.TestCase):
     def test_rank_0s_sizes_end_its_third_level_order_5_and_count_check_size(self):
-        b = record(368750, 681250)            # level r: 23.6 M at Order 4, 46.1 M at Order 5; r / 4: 43.6 M (rehearsal 2)
+        b = record(368750, 800000)            # level r: 23.6 M at Order 4, 46.1 M at Order 5; r / 4: 51.2 M
         self.assertEqual(buildlist.check_legs_unfit(b, STRUMPACK, count=True),
                          {"thick-order5": "SIZE", buildlist.THIRD_LEVEL_LEG: "SIZE", buildlist.COUNT_CHECK_LEG: "SIZE"})
         self.assertEqual(buildlist.check_legs_unfit(b, STRUMPACK), {"thick-order5": "SIZE", buildlist.THIRD_LEVEL_LEG: "SIZE"})
+        # rehearsal 2's own third level, 43.6 M: two nodes hold it by STRUMPACK's table of decision 2595 (to 49.3 M)
+        self.assertEqual(buildlist.check_legs_unfit(record(368750, 681250), STRUMPACK, count=True),
+                         {"thick-order5": "SIZE", buildlist.COUNT_CHECK_LEG: "SIZE"})
 
     def test_a_model_whose_legs_fit_gives_nothing_and_the_cap_and_a_failed_level_are_read(self):
         self.assertEqual(buildlist.check_legs_unfit(record(100000, 400000), STRUMPACK, count=True), {})
@@ -145,7 +148,7 @@ class OwnBuild(unittest.TestCase):
     def test_the_first_build_decides_the_order_legs_and_the_second_adds_the_third_level(self):
         lv = tuple(samples.recipe.CORNER_LEVELS)
         first = dict(record(100000, 0), levels=[{"tag": "cr2", "gates": {"pass": True}}])   # no third level in it
-        got, calls = self.fit(first, record(100000, 681250))
+        got, calls = self.fit(first, record(100000, 800000))
         self.assertEqual(got, ({buildlist.THIRD_LEVEL_LEG: "SIZE"}, None))
         self.assertEqual(calls, [(lv, {"check_level": None}), (lv + (buildlist.THIRD_LEVEL,),
                                                                {"check_level": buildlist.THIRD_LEVEL})])

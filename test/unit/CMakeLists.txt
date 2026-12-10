@@ -212,6 +212,7 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/test-tracetrianglesearch.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-interfacegram.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-responsetables.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-tracepotentialfile.cpp
 )
 
 if(PALACE_WITH_ENZYME)
