@@ -3,6 +3,13 @@
 
 # Generate mesh (from the dielectric_grating example directory):
 #   julia -e 'include("mesh/mesh.jl"); generate_grating_mesh()'
+#
+# Generate the mesh of the dielectric_grating_planewave regression test, with a total-field
+# slab around the bar on a uniform grid (from its directory in test/data/regression/input,
+# where mesh/mesh.jl is a link to this file):
+#   julia -e 'include("mesh/mesh.jl"); generate_grating_mesh(
+#       filename="mesh/dielectric_grating_tfsf.msh", n_x=16, n_y=4, n_z=32, n_bar_z=2,
+#       tf_h=2.0)'
 
 using Gmsh: gmsh
 
@@ -31,13 +38,16 @@ multiple orders.
   - `n_y` - number of elements across the y period
   - `n_z` - number of elements across the z height (excluding bar)
   - `n_bar_z` - number of elements through the bar in z
+  - `tf_h` - height of a total-field slab around the bar in z [cm] for a plane wave
+    excitation, with its own volume attribute (none if zero)
   - `order` - polynomial order of the mesh elements
   - `verbose` - Gmsh verbosity level
   - `gui` - if true, open the Gmsh GUI after meshing
 
 # Attributes
 
-  - Volume 1: vacuum, Volume 2: dielectric bar
+  - Volume 1: vacuum, Volume 2: dielectric bar, Volume 3: vacuum of the total-field slab
+    (with `tf_h > 0`)
   - Boundary 1,2: x periodic pair
   - Boundary 3,4: y periodic pair
   - Boundary 5: port 1 (z = -L), Boundary 6: port 2 (z = +L)
@@ -56,6 +66,7 @@ function generate_grating_mesh(;
     n_y::Integer=12,
     n_z::Integer=14,
     n_bar_z::Integer=4,
+    tf_h::Real=0.0,
     order::Integer=1,
     verbose::Integer=5,
     gui::Bool=false
@@ -76,10 +87,15 @@ function generate_grating_mesh(;
 
     geo = gmsh.model.geo
 
-    # Block boundaries: 4 positions in each direction (3 strips each)
+    # Block boundaries: 4 positions in each direction (3 strips each), 6 in z (5 strips) with
+    # a total-field slab
     xs = [0.0, (a - bar_w) / 2.0, (a + bar_w) / 2.0, a]
     ys = [0.0, (b - bar_d) / 2.0, (b + bar_d) / 2.0, b]
-    zs = [-L, -bar_h / 2.0, bar_h / 2.0, L]
+    zs =
+        (tf_h > 0) ? [-L, -tf_h / 2.0, -bar_h / 2.0, bar_h / 2.0, tf_h / 2.0, L] :
+        [-L, -bar_h / 2.0, bar_h / 2.0, L]
+    nzp = length(zs)  # number of z planes
+    iz_bar = (tf_h > 0) ? 3 : 2
 
     # Element counts per segment
     nxs = [
@@ -93,30 +109,29 @@ function generate_grating_mesh(;
         max(1, round(Int, n_y * (ys[4] - ys[3]) / b))
     ]
     nzs = [
-        max(1, round(Int, n_z * (zs[2] - zs[1]) / (2 * L))),
-        max(1, n_bar_z),
-        max(1, round(Int, n_z * (zs[4] - zs[3]) / (2 * L)))
+        (iz == iz_bar) ? max(1, n_bar_z) :
+        max(1, round(Int, n_z * (zs[iz + 1] - zs[iz]) / (2 * L))) for iz = 1:(nzp - 1)
     ]
 
-    # --- Points: 4 × 4 × 4 = 64 ---
+    # --- Points: 4 × 4 × nzp ---
     pts = Dict{Tuple{Int, Int, Int}, Int}()
     for (iz, z) in enumerate(zs), (iy, y) in enumerate(ys), (ix, x) in enumerate(xs)
         pts[(ix, iy, iz)] = geo.addPoint(x, y, z)
     end
 
-    # --- Lines: 48 + 48 + 48 = 144 ---
+    # --- Lines ---
     lines_x = Dict{Tuple{Int, Int, Int}, Int}()
-    for iz = 1:4, iy = 1:4, ix = 1:3
+    for iz = 1:nzp, iy = 1:4, ix = 1:3
         lines_x[(ix, iy, iz)] = geo.addLine(pts[(ix, iy, iz)], pts[(ix + 1, iy, iz)])
     end
 
     lines_y = Dict{Tuple{Int, Int, Int}, Int}()
-    for iz = 1:4, iy = 1:3, ix = 1:4
+    for iz = 1:nzp, iy = 1:3, ix = 1:4
         lines_y[(ix, iy, iz)] = geo.addLine(pts[(ix, iy, iz)], pts[(ix, iy + 1, iz)])
     end
 
     lines_z = Dict{Tuple{Int, Int, Int}, Int}()
-    for iz = 1:3, iy = 1:4, ix = 1:4
+    for iz = 1:(nzp - 1), iy = 1:4, ix = 1:4
         lines_z[(ix, iy, iz)] = geo.addLine(pts[(ix, iy, iz)], pts[(ix, iy, iz + 1)])
     end
 
@@ -125,13 +140,13 @@ function generate_grating_mesh(;
         return geo.addPlaneSurface([cl])
     end
 
-    # --- 108 unique surfaces ---
+    # --- Unique surfaces ---
     # Surface normals (right-hand rule on curve loop):
     #   surfs_x: +x    surfs_y: -y    surfs_z: +z
 
-    # X-faces: 4 × 3 × 3 = 36
+    # X-faces: 4 × 3 × (nzp - 1)
     surfs_x = Dict{Tuple{Int, Int, Int}, Int}()
-    for ix = 1:4, iy = 1:3, iz = 1:3
+    for ix = 1:4, iy = 1:3, iz = 1:(nzp - 1)
         surfs_x[(ix, iy, iz)] = make_surface(
             lines_y[(ix, iy, iz)],
             lines_z[(ix, iy + 1, iz)],
@@ -140,9 +155,9 @@ function generate_grating_mesh(;
         )
     end
 
-    # Y-faces: 3 × 4 × 3 = 36
+    # Y-faces: 3 × 4 × (nzp - 1)
     surfs_y = Dict{Tuple{Int, Int, Int}, Int}()
-    for ix = 1:3, iy = 1:4, iz = 1:3
+    for ix = 1:3, iy = 1:4, iz = 1:(nzp - 1)
         surfs_y[(ix, iy, iz)] = make_surface(
             lines_x[(ix, iy, iz)],
             lines_z[(ix + 1, iy, iz)],
@@ -151,9 +166,9 @@ function generate_grating_mesh(;
         )
     end
 
-    # Z-faces: 3 × 3 × 4 = 36
+    # Z-faces: 3 × 3 × nzp
     surfs_z = Dict{Tuple{Int, Int, Int}, Int}()
-    for ix = 1:3, iy = 1:3, iz = 1:4
+    for ix = 1:3, iy = 1:3, iz = 1:nzp
         surfs_z[(ix, iy, iz)] = make_surface(
             lines_x[(ix, iy, iz)],
             lines_y[(ix + 1, iy, iz)],
@@ -162,7 +177,7 @@ function generate_grating_mesh(;
         )
     end
 
-    # --- 27 volumes from shared surfaces ---
+    # --- 9 (nzp - 1) volumes from shared surfaces ---
     # Outward normals for volume (ix, iy, iz):
     #   left  (x[ix]):    need -x → negate surfs_x (natural +x)
     #   right (x[ix+1]):  need +x → keep
@@ -171,7 +186,7 @@ function generate_grating_mesh(;
     #   bottom (z[iz]):   need -z → negate surfs_z (natural +z)
     #   top    (z[iz+1]): need +z → keep
     volumes = Dict{Tuple{Int, Int, Int}, Int}()
-    for ix = 1:3, iy = 1:3, iz = 1:3
+    for ix = 1:3, iy = 1:3, iz = 1:(nzp - 1)
         sl = geo.addSurfaceLoop([
             -surfs_x[(ix, iy, iz)],
             surfs_x[(ix + 1, iy, iz)],
@@ -186,34 +201,43 @@ function generate_grating_mesh(;
     geo.synchronize()
 
     # --- Physical groups ---
+    is_bar(ix, iy, iz) = (ix == 2 && iy == 2 && iz == iz_bar)
+    is_tf(iz) = (tf_h > 0 && 2 <= iz <= nzp - 2)
     vac_vols = [
         volumes[(ix, iy, iz)] for ix = 1:3 for iy = 1:3 for
-        iz = 1:3 if !(ix == 2 && iy == 2 && iz == 2)
+        iz = 1:(nzp - 1) if !is_bar(ix, iy, iz) && !is_tf(iz)
     ]
     gmsh.model.addPhysicalGroup(3, vac_vols, 1, "vacuum")
-    gmsh.model.addPhysicalGroup(3, [volumes[(2, 2, 2)]], 2, "dielectric_bar")
+    gmsh.model.addPhysicalGroup(3, [volumes[(2, 2, iz_bar)]], 2, "dielectric_bar")
+    if tf_h > 0
+        tf_vols = [
+            volumes[(ix, iy, iz)] for ix = 1:3 for iy = 1:3 for
+            iz = 1:(nzp - 1) if !is_bar(ix, iy, iz) && is_tf(iz)
+        ]
+        gmsh.model.addPhysicalGroup(3, tf_vols, 3, "total_field")
+    end
 
     gmsh.model.addPhysicalGroup(
         2,
-        [surfs_x[(1, iy, iz)] for iy = 1:3 for iz = 1:3],
+        [surfs_x[(1, iy, iz)] for iy = 1:3 for iz = 1:(nzp - 1)],
         1,
         "x_min"
     )
     gmsh.model.addPhysicalGroup(
         2,
-        [surfs_x[(4, iy, iz)] for iy = 1:3 for iz = 1:3],
+        [surfs_x[(4, iy, iz)] for iy = 1:3 for iz = 1:(nzp - 1)],
         2,
         "x_max"
     )
     gmsh.model.addPhysicalGroup(
         2,
-        [surfs_y[(ix, 1, iz)] for ix = 1:3 for iz = 1:3],
+        [surfs_y[(ix, 1, iz)] for ix = 1:3 for iz = 1:(nzp - 1)],
         3,
         "y_min"
     )
     gmsh.model.addPhysicalGroup(
         2,
-        [surfs_y[(ix, 4, iz)] for ix = 1:3 for iz = 1:3],
+        [surfs_y[(ix, 4, iz)] for ix = 1:3 for iz = 1:(nzp - 1)],
         4,
         "y_max"
     )
@@ -225,18 +249,18 @@ function generate_grating_mesh(;
     )
     gmsh.model.addPhysicalGroup(
         2,
-        [surfs_z[(ix, iy, 4)] for ix = 1:3 for iy = 1:3],
+        [surfs_z[(ix, iy, nzp)] for ix = 1:3 for iy = 1:3],
         6,
         "port2"
     )
 
     # --- Transfinite constraints ---
-    for iz = 1:4, iy = 1:4
+    for iz = 1:nzp, iy = 1:4
         for (ix, nx) in enumerate(nxs)
             gmsh.model.mesh.setTransfiniteCurve(lines_x[(ix, iy, iz)], nx + 1)
         end
     end
-    for iz = 1:4, ix = 1:4
+    for iz = 1:nzp, ix = 1:4
         for (iy, ny) in enumerate(nys)
             gmsh.model.mesh.setTransfiniteCurve(lines_y[(ix, iy, iz)], ny + 1)
         end
@@ -264,8 +288,8 @@ function generate_grating_mesh(;
     # Set up Gmsh periodic mesh matching (optional — enables running without explicit
     # Translation vectors in Palace config).
     # x-periodicity: x_max surfaces are periodic copies of x_min
-    xmin_surfs = [surfs_x[(1, iy, iz)] for iy = 1:3 for iz = 1:3]
-    xmax_surfs = [surfs_x[(4, iy, iz)] for iy = 1:3 for iz = 1:3]
+    xmin_surfs = [surfs_x[(1, iy, iz)] for iy = 1:3 for iz = 1:(nzp - 1)]
+    xmax_surfs = [surfs_x[(4, iy, iz)] for iy = 1:3 for iz = 1:(nzp - 1)]
     gmsh.model.mesh.setPeriodic(
         2,
         xmax_surfs,
@@ -273,8 +297,8 @@ function generate_grating_mesh(;
         [1, 0, 0, a, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
     )
     # y-periodicity: y_max surfaces are periodic copies of y_min
-    ymin_surfs = [surfs_y[(ix, 1, iz)] for ix = 1:3 for iz = 1:3]
-    ymax_surfs = [surfs_y[(ix, 4, iz)] for ix = 1:3 for iz = 1:3]
+    ymin_surfs = [surfs_y[(ix, 1, iz)] for ix = 1:3 for iz = 1:(nzp - 1)]
+    ymax_surfs = [surfs_y[(ix, 4, iz)] for ix = 1:3 for iz = 1:(nzp - 1)]
     gmsh.model.mesh.setPeriodic(
         2,
         ymax_surfs,
