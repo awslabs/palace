@@ -103,7 +103,7 @@ public:
   // Access the enumerated orders (for CSV column setup).
   const auto &GetOrders() const { return orders; }
   // Unit normal of the port pointing out of the domain.
-  const mfem::Vector &GetOutwardNormal() const { return outward_normal; }
+  const mfem::Vector &GetNormal() const { return port_normal; }
   // Propagation constant of the (0,0) TE mode, the Robin reference iγ₀/μ (complex in a
   // lossy port medium).
   std::complex<double> GetGamma0() const { return gamma0; }
@@ -206,9 +206,8 @@ private:
   // Bloch wave vector (BZ-wrapped, from MaterialOperator).
   mfem::Vector k_F;
 
-  // Port geometry. The normal of the TE/TM basis is that of the mesh, outward_normal is
-  // oriented out of the domain.
-  mfem::Vector port_normal, outward_normal;
+  // Port geometry, with the normal pointing out of the domain.
+  mfem::Vector port_normal;
   double port_area;
 
   // Material properties at the port.
