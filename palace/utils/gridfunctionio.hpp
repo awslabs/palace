@@ -21,8 +21,8 @@ namespace fieldio
 //
 // Reading of named scalar field data from standard mesh files into grid functions on a
 // solve mesh. MFEM's own mesh readers discard field data, so the named arrays are extracted
-// here (Gmsh v2.2 $NodeData node data, or VTK/VTU point data) and mapped to the solve mesh
-// by coordinate matching.
+// here (ASCII Gmsh v2.2 $NodeData node data, or ASCII VTU point data) and mapped to the
+// solve mesh by coordinate matching.
 //
 
 // Named scalar field as (coordinates, values) pairs.
@@ -40,12 +40,18 @@ struct FieldGridFunction
   std::unique_ptr<mfem::ParGridFunction> gf;
 };
 
-// Read a named scalar array from a Gmsh v2.2 (.msh) file or a VTK/VTU point-data file.
+// Read a named scalar array from a ASCII Gmsh v2.2 (.msh) file or a ASCII VTU point-data
+// file.
 FieldData ReadFieldFile(const std::string &filename, const std::string &name);
+
+// Match field points to mesh vertices in vertex order, with a one-to-one tolerance check.
+std::vector<double> MatchVertices(const mfem::Mesh &mesh, const FieldData &data,
+                                  const std::vector<int> &attributes = {});
 
 // Build a P1 (nodal) grid function on `mesh` from `data` by matching vertex coordinates.
 // Aborts if any local vertex has no matching point.
 FieldGridFunction BuildGridFunction(const Mesh &mesh, const FieldData &data);
+FieldGridFunction BuildGridFunction(const Mesh &mesh, const std::vector<double> &values);
 
 }  // namespace fieldio
 }  // namespace palace

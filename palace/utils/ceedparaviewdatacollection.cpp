@@ -6,7 +6,6 @@
 #include <algorithm>
 #include <limits>
 #include <memory>
-#include <regex>
 #include <set>
 #include <sstream>
 #include <type_traits>
@@ -14,6 +13,7 @@
 #include <vector>
 #include <mfem/mesh/vtk.hpp>
 #include "utils/communication.hpp"
+#include "utils/outputdir.hpp"
 
 namespace palace
 {
@@ -35,7 +35,6 @@ void WriteAll(std::ostream &os, const void *data, std::size_t bytes)
   {
     const std::size_t chunk = std::min(bytes, max_write);
     os.write(ptr, static_cast<std::streamsize>(chunk));
-    MFEM_VERIFY(os.good(), "Failed while writing contiguous ParaView point data payload!");
     ptr += chunk;
     bytes -= chunk;
   }
@@ -71,14 +70,264 @@ CeedParaViewDataCollection::PointFields(MeshEntityType location) const
 
 int CeedParaViewDataCollection::NumPointFieldEntities(MeshEntityType location) const
 {
-  return location == MeshEntityType::Domain ? mesh->GetNE() : mesh->GetNBE();
+  if (location == MeshEntityType::Domain)
+  {
+    return mesh->GetNE();
+  }
+  return bdr_output_cells_set ? static_cast<int>(bdr_output_cells.size()) : mesh->GetNBE();
 }
 
 mfem::Geometry::Type
 CeedParaViewDataCollection::PointFieldBaseGeometry(MeshEntityType location, int i) const
 {
-  return location == MeshEntityType::Domain ? mesh->GetElementBaseGeometry(i)
-                                            : mesh->GetBdrElementBaseGeometry(i);
+  if (location == MeshEntityType::Domain)
+  {
+    return mesh->GetElementBaseGeometry(i);
+  }
+  return mesh->GetBdrElementBaseGeometry(
+      bdr_output_cells_set ? bdr_output_cells[static_cast<std::size_t>(i)] : i);
+}
+
+void CeedParaViewDataCollection::SetBoundaryOutputCells(std::vector<int> bdr_elems,
+                                                        std::vector<int> domain_attrs)
+{
+  MFEM_VERIFY(bdr_elems.size() == domain_attrs.size(),
+              "Boundary output cells need one domain attribute each!");
+  for (const int i : bdr_elems)
+  {
+    MFEM_VERIFY(i >= 0 && i < mesh->GetNBE(),
+                "Boundary output cell refers to an invalid boundary element!");
+  }
+  bdr_output_cells = std::move(bdr_elems);
+  bdr_output_domain_attrs = std::move(domain_attrs);
+  bdr_output_cells_set = true;
+  cached_mesh_vtu.clear();
+  cached_point_headers_vtu.clear();
+}
+
+void CeedParaViewDataCollection::PrintBoundaryCellsVTU(std::ostream &os, int ref) const
+{
+  // This follows mfem::Mesh::PrintVTU for boundary elements, over the output cells.
+  const mfem::VTKFormat format = pv_data_format;
+  const int compression_level = GetCompressionLevel();
+  const char *fmt_str = (format == mfem::VTKFormat::ASCII) ? "ascii" : "binary";
+  const char *type_str = (format != mfem::VTKFormat::BINARY32) ? "Float64" : "Float32";
+  const int num_cells = static_cast<int>(bdr_output_cells.size());
+  auto Geometry = [this](int k)
+  { return mesh->GetBdrElementGeometry(bdr_output_cells[static_cast<std::size_t>(k)]); };
+  std::vector<char> buf;
+  auto Flush = [&]()
+  {
+    if (format != mfem::VTKFormat::ASCII)
+    {
+      mfem::WriteBase64WithSizeAndClear(os, buf, compression_level);
+    }
+  };
+  auto EndLine = [&]()
+  {
+    if (format == mfem::VTKFormat::ASCII)
+    {
+      os << '\n';
+    }
+  };
+
+  // Number of points and of (refined) cells.
+  int np = 0, nc_ref = 0;
+  for (int k = 0; k < num_cells; k++)
+  {
+    const auto geom = Geometry(k);
+    const int nv = mfem::Geometries.GetVertices(geom)->GetNPoints();
+    const auto *RefG = mfem::GlobGeometryRefiner.Refine(geom, ref, 1);
+    np += RefG->RefPts.GetNPoints();
+    nc_ref += RefG->RefGeoms.Size() / nv;
+  }
+  os << "<Piece NumberOfPoints=\"" << np << "\" NumberOfCells=\""
+     << (high_order_output ? num_cells : nc_ref) << "\">\n";
+
+  // Points.
+  os << "<Points>\n";
+  os << "<DataArray type=\"" << type_str << "\" NumberOfComponents=\"3\" format=\""
+     << fmt_str << "\">\n";
+  mfem::DenseMatrix pmat;
+  for (int k = 0; k < num_cells; k++)
+  {
+    const auto *RefG = mfem::GlobGeometryRefiner.Refine(Geometry(k), ref, 1);
+    mesh->GetBdrElementTransformation(bdr_output_cells[static_cast<std::size_t>(k)])
+        ->Transform(RefG->RefPts, pmat);
+    for (int j = 0; j < pmat.Width(); j++)
+    {
+      mfem::WriteBinaryOrASCII(os, buf, pmat(0, j), " ", format);
+      mfem::WriteBinaryOrASCII(os, buf, (pmat.Height() > 1) ? pmat(1, j) : 0.0, " ",
+                               format);
+      mfem::WriteBinaryOrASCII(os, buf, (pmat.Height() > 2) ? pmat(2, j) : 0.0, "", format);
+      EndLine();
+    }
+  }
+  Flush();
+  os << "</DataArray>" << std::endl;
+  os << "</Points>" << std::endl;
+
+  // Connectivity, offsets, and cell types.
+  os << "<Cells>" << std::endl;
+  os << "<DataArray type=\"Int32\" Name=\"connectivity\" format=\"" << fmt_str << "\">"
+     << std::endl;
+  std::vector<int> offsets;
+  np = 0;
+  if (high_order_output)
+  {
+    mfem::Array<int> local_connectivity;
+    for (int k = 0; k < num_cells; k++)
+    {
+      mfem::CreateVTKElementConnectivity(local_connectivity, Geometry(k), ref);
+      const int num_nodes = local_connectivity.Size();
+      for (int i = 0; i < num_nodes; i++)
+      {
+        mfem::WriteBinaryOrASCII(os, buf, np + local_connectivity[i], " ", format);
+      }
+      EndLine();
+      np += num_nodes;
+      offsets.push_back(np);
+    }
+  }
+  else
+  {
+    int coff = 0;
+    for (int k = 0; k < num_cells; k++)
+    {
+      const auto geom = Geometry(k);
+      const int nv = mfem::Geometries.GetVertices(geom)->GetNPoints();
+      const auto *RefG = mfem::GlobGeometryRefiner.Refine(geom, ref, 1);
+      const mfem::Array<int> &RG = RefG->RefGeoms;
+      const int *p = mfem::VTKGeometry::VertexPermutation[geom];
+      for (int j = 0; j < RG.Size();)
+      {
+        coff += nv;
+        offsets.push_back(coff);
+        for (int v = 0; v < nv; v++, j++)
+        {
+          mfem::WriteBinaryOrASCII(os, buf, np + RG[p ? (j - v + p[v]) : j], " ", format);
+        }
+        EndLine();
+      }
+      np += RefG->RefPts.GetNPoints();
+    }
+  }
+  Flush();
+  os << "</DataArray>" << std::endl;
+  os << "<DataArray type=\"Int32\" Name=\"offsets\" format=\"" << fmt_str << "\">"
+     << std::endl;
+  for (const int offset : offsets)
+  {
+    mfem::WriteBinaryOrASCII(os, buf, offset, "\n", format);
+  }
+  Flush();
+  os << "</DataArray>" << std::endl;
+  os << "<DataArray type=\"UInt8\" Name=\"types\" format=\"" << fmt_str << "\">"
+     << std::endl;
+  const int *vtk_geom_map =
+      high_order_output ? mfem::VTKGeometry::HighOrderMap : mfem::VTKGeometry::Map;
+  // Cell data are written once for each cell of the high-order output, and once for each
+  // refined cell otherwise.
+  auto ForEachOutputCell = [&](auto &&f)
+  {
+    for (int k = 0; k < num_cells; k++)
+    {
+      if (high_order_output)
+      {
+        f(k);
+        continue;
+      }
+      const auto geom = Geometry(k);
+      const int nv = mfem::Geometries.GetVertices(geom)->GetNPoints();
+      const auto *RefG = mfem::GlobGeometryRefiner.Refine(geom, ref, 1);
+      for (int j = 0; j < RefG->RefGeoms.Size(); j += nv)
+      {
+        f(k);
+      }
+    }
+  };
+  ForEachOutputCell(
+      [&](int k)
+      {
+        const auto vtk_cell_type = static_cast<std::uint8_t>(vtk_geom_map[Geometry(k)]);
+        mfem::WriteBinaryOrASCII(os, buf, vtk_cell_type, "\n", format);
+      });
+  Flush();
+  os << "</DataArray>" << std::endl;
+  os << "</Cells>" << std::endl;
+
+  // Boundary attribute and domain attribute of the side of each cell.
+  os << "<CellData Scalars=\"attribute\">" << std::endl;
+  os << "<DataArray type=\"Int32\" Name=\"attribute\" format=\"" << fmt_str << "\">"
+     << std::endl;
+  ForEachOutputCell(
+      [&](int k)
+      {
+        const int attr =
+            mesh->GetBdrAttribute(bdr_output_cells[static_cast<std::size_t>(k)]);
+        mfem::WriteBinaryOrASCII(os, buf, attr, "\n", format);
+      });
+  Flush();
+  os << "</DataArray>" << std::endl;
+  os << "<DataArray type=\"Int32\" Name=\"DomainAttribute\" format=\"" << fmt_str << "\">"
+     << std::endl;
+  ForEachOutputCell(
+      [&](int k)
+      {
+        const int attr = bdr_output_domain_attrs[static_cast<std::size_t>(k)];
+        mfem::WriteBinaryOrASCII(os, buf, attr, "\n", format);
+      });
+  Flush();
+  os << "</DataArray>" << std::endl;
+  os << "</CellData>" << std::endl;
+}
+
+void CeedParaViewDataCollection::SaveBoundaryCellsCoeffFieldVTU(
+    std::ostream &os, int ref, const std::string &name, mfem::Coefficient *coeff,
+    mfem::VectorCoefficient *vcoeff)
+{
+  // This follows mfem::ParaViewDataCollection::SaveCoeffFieldVTU and SaveVCoeffFieldVTU
+  // for boundary output, over the output cells.
+  const int vdim = vcoeff ? vcoeff->GetVDim() : 1;
+  os << "<DataArray type=\"" << GetDataTypeString() << "\" Name=\"" << name
+     << "\" NumberOfComponents=\"" << vdim << "\""
+     << " format=\"" << GetDataFormatString() << "\" >" << '\n';
+  std::vector<char> buf;
+  mfem::Vector val;
+  for (const int i : bdr_output_cells)
+  {
+    const auto *RefG =
+        mfem::GlobGeometryRefiner.Refine(mesh->GetBdrElementBaseGeometry(i), ref, 1);
+    mfem::ElementTransformation *T = mesh->GetBdrElementTransformation(i);
+    const mfem::IntegrationRule &ir = RefG->RefPts;
+    for (int j = 0; j < ir.GetNPoints(); j++)
+    {
+      const mfem::IntegrationPoint &ip = ir.IntPoint(j);
+      T->SetIntPoint(&ip);
+      if (vcoeff)
+      {
+        vcoeff->Eval(val, *T, ip);
+        for (int c = 0; c < val.Size(); c++)
+        {
+          mfem::WriteBinaryOrASCII(os, buf, val(c), " ", pv_data_format);
+        }
+        if (pv_data_format == mfem::VTKFormat::ASCII)
+        {
+          os << '\n';
+        }
+      }
+      else
+      {
+        const mfem::real_t value = coeff->Eval(*T, ip);
+        mfem::WriteBinaryOrASCII(os, buf, value, "\n", pv_data_format);
+      }
+    }
+  }
+  if (pv_data_format != mfem::VTKFormat::ASCII)
+  {
+    mfem::WriteBase64WithSizeAndClear(os, buf, GetCompressionLevel());
+  }
+  os << "</DataArray>" << std::endl;
 }
 
 const char *CeedParaViewDataCollection::PointFieldLocationName(MeshEntityType location)
@@ -589,8 +838,15 @@ void CeedParaViewDataCollection::SaveDataVTU(std::ostream &os, int ref)
     {
       std::ostringstream mesh_os;
       mesh_os.precision(os.precision());
-      mesh->PrintVTU(mesh_os, ref, pv_data_format, high_order_output, GetCompressionLevel(),
-                     bdr_output);
+      if (UseBoundaryOutputCells())
+      {
+        PrintBoundaryCellsVTU(mesh_os, ref);
+      }
+      else
+      {
+        mesh->PrintVTU(mesh_os, ref, pv_data_format, high_order_output,
+                       GetCompressionLevel(), bdr_output);
+      }
       cached_mesh_vtu = mesh_os.str();
       cached_mesh_vtu_ref = ref;
       cached_mesh_vtu_bdr_output = bdr_output;
@@ -630,11 +886,25 @@ void CeedParaViewDataCollection::SaveDataVTU(std::ostream &os, int ref)
   }
   for (const auto &kv : GetCoeffFieldMap())
   {
-    SaveCoeffFieldVTU(os, ref, kv.first, *kv.second);
+    if (UseBoundaryOutputCells())
+    {
+      SaveBoundaryCellsCoeffFieldVTU(os, ref, kv.first, kv.second, nullptr);
+    }
+    else
+    {
+      SaveCoeffFieldVTU(os, ref, kv.first, *kv.second);
+    }
   }
   for (const auto &kv : GetVCoeffFieldMap())
   {
-    SaveVCoeffFieldVTU(os, ref, kv.first, *kv.second);
+    if (UseBoundaryOutputCells())
+    {
+      SaveBoundaryCellsCoeffFieldVTU(os, ref, kv.first, nullptr, kv.second);
+    }
+    else
+    {
+      SaveVCoeffFieldVTU(os, ref, kv.first, *kv.second);
+    }
   }
   const bool appended_boundary_fields = UseAppendedPointFields(MeshEntityType::Boundary);
   const bool appended_domain_fields = UseAppendedPointFields(MeshEntityType::Domain);
@@ -769,189 +1039,110 @@ void CeedParaViewDataCollection::Save()
 {
   const std::string col_path = GenerateCollectionPath();
   {
+    // Collective: every process gets the same error code.
     const std::string path = col_path + "/" + GenerateVTUPath();
-    const int error_code = create_directory(path, mesh, myid);
-    if (error_code)
-    {
-      error = WRITE_ERROR;
-      MFEM_WARNING("Error creating directory: " << path);
-      return;
-    }
+    MFEM_VERIFY(!create_directory(path, mesh, myid), "Error creating directory: " << path);
   }
-
-  if (myid == 0 && !pvd_stream.is_open())
-  {
-    const std::string pvdname = col_path + "/" + GeneratePVDFileName();
-
-    bool write_header = true;
-    std::ifstream pvd_in;
-    if (restart_mode && (pvd_in.open(pvdname, std::ios::binary), pvd_in.good()))
-    {
-      std::fstream::pos_type pos_begin = pvd_in.tellg();
-      std::fstream::pos_type pos_end = pos_begin;
-
-      std::regex regexp("timestep=\"([^[:space:]]+)\".*file=\"Cycle(\\d+)");
-      std::smatch match;
-
-      std::string line;
-      while (getline(pvd_in, line))
-      {
-        if (regex_search(line, match, regexp))
-        {
-          MFEM_ASSERT(match.size() == 3, "Unable to parse DataSet");
-          const double tvalue = std::stod(match[1]);
-          if (tvalue >= GetTime())
-          {
-            break;
-          }
-          const int cvalue = std::stoi(match[2]);
-          MFEM_VERIFY(cvalue < GetCycle(), "Cycle " << GetCycle()
-                                                    << " is too small for restart mode: "
-                                                       "trying to overwrite existing "
-                                                       "data.");
-          pos_end = pvd_in.tellg();
-        }
-      }
-
-      const size_t count = pos_end - pos_begin;
-      if (count != 0)
-      {
-        write_header = false;
-        std::vector<char> buf(count);
-        pvd_in.clear();
-        pvd_in.seekg(pos_begin);
-        pvd_in.read(buf.data(), count);
-        pvd_in.close();
-        pvd_stream.open(pvdname, std::ios::out | std::ios::trunc | std::ios::binary);
-        pvd_stream.write(buf.data(), count);
-        pvd_stream.close();
-        pvd_stream.open(pvdname, std::ios::in | std::ios::out | std::ios::ate);
-      }
-    }
-    if (write_header)
-    {
-      pvd_stream.open(pvdname, std::ios::out | std::ios::trunc);
-      pvd_stream << "<?xml version=\"1.0\"?>\n";
-      pvd_stream << "<VTKFile type=\"Collection\" version=\"2.2\"";
-      pvd_stream << " byte_order=\"" << mfem::VTKByteOrder() << "\">\n";
-      pvd_stream << "<Collection>" << std::endl;
-    }
-  }
+  MFEM_VERIFY(!restart_mode, "ParaView restart mode is not supported!");
+  MFEM_VERIFY(q_field_map.NumFields() == 0,
+              "ParaView output of quadrature functions is not supported!");
 
   const std::string vtu_prefix = col_path + "/" + GenerateVTUPath() + "/";
-  {
-    const std::string os_str = vtu_prefix + GenerateVTUFileName("proc", myid);
-    std::ofstream os(os_str, std::ios::binary);
-    MFEM_VERIFY(os.is_open(), "Failed to open ofstream " << os_str);
-    os.precision(precision);
-    SaveDataVTU(os, levels_of_detail);
-  }
-
-  for (const auto &qfield : q_field_map)
-  {
-    MFEM_VERIFY(!bdr_output,
-                "QuadratureFunction output is not supported for ParaViewDataCollection "
-                "on domain boundary!");
-    const std::string &field_name = qfield.first;
-    const std::string os_str = vtu_prefix + GenerateVTUFileName(field_name, myid);
-    std::ofstream os(os_str);
-    MFEM_VERIFY(os.is_open(), "Failed to open ofstream " << os_str);
-    qfield.second->SaveVTU(os, pv_data_format, GetCompressionLevel(), field_name);
-  }
-
-  if (myid == 0)
-  {
-    {
-      const std::string os_str = vtu_prefix + GeneratePVTUFileName("data");
-      std::ofstream pvtu_out(os_str);
-      MFEM_VERIFY(pvtu_out.is_open(), "Failed to open ofstream " << os_str);
-      WritePVTUHeader(pvtu_out);
-
-      pvtu_out << "<PPointData>\n";
-      for (auto &field_it : field_map)
+  std::string write_error;
+  WriteRankOutputFile(
+      vtu_prefix + GenerateVTUFileName("proc", myid),
+      [&](std::ostream &os)
       {
-        const int vec_dim = field_it.second->VectorDim();
-        pvtu_out << "<PDataArray type=\"" << GetDataTypeString() << "\" Name=\""
-                 << field_it.first << "\" NumberOfComponents=\"" << vec_dim << "\" "
-                 << mfem::VTKComponentLabels(vec_dim) << " "
-                 << "format=\"" << GetDataFormatString() << "\" />\n";
-      }
-      for (const auto &field_it : GetCoeffFieldMap())
-      {
-        pvtu_out << "<PDataArray type=\"" << GetDataTypeString() << "\" Name=\""
-                 << field_it.first << "\" NumberOfComponents=\"1\" "
-                 << "format=\"" << GetDataFormatString() << "\" />\n";
-      }
-      for (const auto &field_it : GetVCoeffFieldMap())
-      {
-        const int vec_dim = field_it.second->GetVDim();
-        pvtu_out << "<PDataArray type=\"" << GetDataTypeString() << "\" Name=\""
-                 << field_it.first << "\" NumberOfComponents=\"" << vec_dim << "\" "
-                 << "format=\"" << GetDataFormatString() << "\" />\n";
-      }
-      for (const auto &field_it : boundary_point_fields)
-      {
-        pvtu_out << "<PDataArray type=\"" << GetDataTypeString() << "\" Name=\""
-                 << field_it.first << "\" NumberOfComponents=\"" << field_it.second.num_comp
-                 << "\" " << mfem::VTKComponentLabels(field_it.second.num_comp) << " "
-                 << "format=\"" << GetDataFormatString() << "\" />\n";
-      }
-      for (const auto &field_it : domain_point_fields)
-      {
-        pvtu_out << "<PDataArray type=\"" << GetDataTypeString() << "\" Name=\""
-                 << field_it.first << "\" NumberOfComponents=\"" << field_it.second.num_comp
-                 << "\" " << mfem::VTKComponentLabels(field_it.second.num_comp) << " "
-                 << "format=\"" << GetDataFormatString() << "\" />\n";
-      }
-      pvtu_out << "</PPointData>\n";
+        os.precision(precision);
+        SaveDataVTU(os, levels_of_detail);
+      },
+      write_error);
+  AbortOnOutputFileErrors(m_comm, write_error);
 
-      pvtu_out << "<PCellData>\n";
-      pvtu_out << "\t<PDataArray type=\"Int32\" Name=\"attribute\" "
-                  "NumberOfComponents=\"1\""
-               << " format=\"" << GetDataFormatString() << "\"/>\n";
-      for (const auto &field_it : domain_cell_fields)
+  WriteRootOutputFile(
+      vtu_prefix + GeneratePVTUFileName("data"), m_comm,
+      [&](std::ostream &pvtu_out)
       {
-        pvtu_out << "<PDataArray type=\"" << GetDataTypeString() << "\" Name=\""
-                 << field_it.first << "\" NumberOfComponents=\"" << field_it.second.num_comp
-                 << "\" " << mfem::VTKComponentLabels(field_it.second.num_comp) << " "
-                 << "format=\"" << GetDataFormatString() << "\" />\n";
-      }
-      pvtu_out << "</PCellData>\n";
+        WritePVTUHeader(pvtu_out);
 
-      WritePVTUFooter(pvtu_out, "proc");
-    }
+        pvtu_out << "<PPointData>\n";
+        for (auto &field_it : field_map)
+        {
+          const int vec_dim = field_it.second->VectorDim();
+          pvtu_out << "<PDataArray type=\"" << GetDataTypeString() << "\" Name=\""
+                   << field_it.first << "\" NumberOfComponents=\"" << vec_dim << "\" "
+                   << mfem::VTKComponentLabels(vec_dim) << " "
+                   << "format=\"" << GetDataFormatString() << "\" />\n";
+        }
+        for (const auto &field_it : GetCoeffFieldMap())
+        {
+          pvtu_out << "<PDataArray type=\"" << GetDataTypeString() << "\" Name=\""
+                   << field_it.first << "\" NumberOfComponents=\"1\" "
+                   << "format=\"" << GetDataFormatString() << "\" />\n";
+        }
+        for (const auto &field_it : GetVCoeffFieldMap())
+        {
+          const int vec_dim = field_it.second->GetVDim();
+          pvtu_out << "<PDataArray type=\"" << GetDataTypeString() << "\" Name=\""
+                   << field_it.first << "\" NumberOfComponents=\"" << vec_dim << "\" "
+                   << "format=\"" << GetDataFormatString() << "\" />\n";
+        }
+        for (const auto &field_it : boundary_point_fields)
+        {
+          pvtu_out << "<PDataArray type=\"" << GetDataTypeString() << "\" Name=\""
+                   << field_it.first << "\" NumberOfComponents=\""
+                   << field_it.second.num_comp << "\" "
+                   << mfem::VTKComponentLabels(field_it.second.num_comp) << " "
+                   << "format=\"" << GetDataFormatString() << "\" />\n";
+        }
+        for (const auto &field_it : domain_point_fields)
+        {
+          pvtu_out << "<PDataArray type=\"" << GetDataTypeString() << "\" Name=\""
+                   << field_it.first << "\" NumberOfComponents=\""
+                   << field_it.second.num_comp << "\" "
+                   << mfem::VTKComponentLabels(field_it.second.num_comp) << " "
+                   << "format=\"" << GetDataFormatString() << "\" />\n";
+        }
+        pvtu_out << "</PPointData>\n";
 
-    pvd_stream << "<DataSet timestep=\"" << GetTime() << "\" group=\"\" part=\"" << 0
-               << "\" file=\"" << GeneratePVTUPath() + "/" + GeneratePVTUFileName("data")
-               << "\" name=\"mesh\"/>\n";
+        pvtu_out << "<PCellData>\n";
+        pvtu_out << "\t<PDataArray type=\"Int32\" Name=\"attribute\" "
+                    "NumberOfComponents=\"1\""
+                 << " format=\"" << GetDataFormatString() << "\"/>\n";
+        if (UseBoundaryOutputCells())
+        {
+          pvtu_out << "\t<PDataArray type=\"Int32\" Name=\"DomainAttribute\" "
+                      "NumberOfComponents=\"1\""
+                   << " format=\"" << GetDataFormatString() << "\"/>\n";
+        }
+        for (const auto &field_it : domain_cell_fields)
+        {
+          pvtu_out << "<PDataArray type=\"" << GetDataTypeString() << "\" Name=\""
+                   << field_it.first << "\" NumberOfComponents=\""
+                   << field_it.second.num_comp << "\" "
+                   << mfem::VTKComponentLabels(field_it.second.num_comp) << " "
+                   << "format=\"" << GetDataFormatString() << "\" />\n";
+        }
+        pvtu_out << "</PCellData>\n";
 
-    for (auto &q_field : q_field_map)
-    {
-      const std::string &q_field_name = q_field.first;
-      const std::string q_fname =
-          GeneratePVTUPath() + "/" + GeneratePVTUFileName(q_field_name);
-      const std::string os_str = col_path + "/" + q_fname;
-      std::ofstream pvtu_out(os_str);
-      MFEM_VERIFY(pvtu_out.is_open(), "Failed to open ofstream " << os_str);
-      WritePVTUHeader(pvtu_out);
-      const int vec_dim = q_field.second->GetVDim();
-      pvtu_out << "<PPointData>\n";
-      pvtu_out << "<PDataArray type=\"" << GetDataTypeString() << "\" Name=\""
-               << q_field_name << "\" NumberOfComponents=\"" << vec_dim << "\" "
-               << mfem::VTKComponentLabels(vec_dim) << " "
-               << "format=\"" << GetDataFormatString() << "\" />\n";
-      pvtu_out << "</PPointData>\n";
-      WritePVTUFooter(pvtu_out, q_field_name);
+        WritePVTUFooter(pvtu_out, "proc");
+      });
 
-      pvd_stream << "<DataSet timestep=\"" << GetTime() << "\" group=\"\" part=\"" << 0
-                 << "\" file=\"" << q_fname << "\" name=\"" << q_field_name << "\"/>\n";
-    }
-    pvd_stream.flush();
-    const std::fstream::pos_type pos = pvd_stream.tellp();
-    pvd_stream << "</Collection>\n";
-    pvd_stream << "</VTKFile>" << std::endl;
-    pvd_stream.seekp(pos);
-  }
+  // The collection file lists the data sets of all saves, rewritten whole at each.
+  std::ostringstream dataset;
+  dataset << "<DataSet timestep=\"" << GetTime() << "\" group=\"\" part=\"" << 0
+          << "\" file=\"" << GeneratePVTUPath() + "/" + GeneratePVTUFileName("data")
+          << "\" name=\"mesh\"/>\n";
+  pvd_datasets += dataset.str();
+  WriteRootOutputFile(col_path + "/" + GeneratePVDFileName(), m_comm,
+                      [&](std::ostream &os)
+                      {
+                        os << "<?xml version=\"1.0\"?>\n";
+                        os << "<VTKFile type=\"Collection\" version=\"2.2\"";
+                        os << " byte_order=\"" << mfem::VTKByteOrder() << "\">\n";
+                        os << "<Collection>\n" << pvd_datasets << "</Collection>\n";
+                        os << "</VTKFile>\n";
+                      });
 }
 
 }  // namespace palace

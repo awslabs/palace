@@ -149,7 +149,9 @@ public:
 };
 
 // Preconditioned Generalized Minimum Residual Method (GMRES) for general nonsymmetric
-// linear systems.
+// linear systems. A nonzero initial guess is scaled to minimize the initial residual in the
+// norm of the stopping test, which is then never larger than that of a zero initial guess,
+// unless a correction limit is set (see SetMaxRelativeCorrection).
 template <OperatorType OperType>
 class GmresSolver : public IterativeSolver<OperType>
 {
@@ -192,25 +194,75 @@ protected:
   mutable std::vector<ScalarType> s, sn;
   mutable std::vector<RealType> cs;
 
+  // Stop as soon as the correction to a nonzero initial guess exceeds this fraction of the
+  // solution norm (no limit if zero), and whether the previous solve stopped for it.
+  RealType max_rel_correction;
+  mutable bool correction_exceeded;
+
+  // With CGS2 (see Arnoldi), the Hessenberg matrix before the Givens rotations, the upper
+  // triangular U such that each V[j] before its reorthogonalization and normalization is
+  // Σₗ U[l, j] V[l] in the final basis, s[j] before the latest rotation, and the power of
+  // two by which V[j + 1] was divided.
+  mutable std::vector<ScalarType> Hraw, U;
+  mutable ScalarType s_prev = 0.0;
+  mutable RealType tau = 1.0;
+
+  // Whether all of U is kept, as FGMRES needs it for Z U⁻¹ (GMRES only uses column j).
+  bool full_u = false;
+
   // Allocate storage for solve.
   virtual void Initialize() const;
   virtual void Update(int j) const;
 
+  // Norm of the correction x_j - x₀ = V_j y_j in the current Krylov cycle, with y_j solving
+  // the rotated least-squares system of iteration j. V_j is orthonormal (with CGS2, V[j] is
+  // completed by Arnoldi(j)), so this is ‖y_j‖.
+  RealType CorrectionNorm(int j) const;
+
+  // Orthogonalize V[j + 1] = M V[j] against V[0], ..., V[j] and normalize it, with the
+  // coefficients in column j of the Hessenberg matrix, then apply the Givens rotations to
+  // it and to s. With CGS2, classical Gram-Schmidt with delayed reorthogonalization (DCGS2,
+  // Świrydowicz et al., Numer. Linear Algebra Appl. 28 (2021), e2343) takes one global
+  // reduction per iteration instead of two: V[j] and column j - 1 are completed at
+  // iteration j, and V[j + 1] and column j after one pass give the residual norm.
+  void Arnoldi(int j) const;
+
 public:
   GmresSolver(MPI_Comm comm, int print)
     : IterativeSolver<OperType>(comm, print), max_dim(-1),
-      gs_orthog(Orthogonalization::MGS), pc_side(PreconditionerSide::LEFT)
+      gs_orthog(Orthogonalization::MGS), pc_side(PreconditionerSide::LEFT),
+      max_rel_correction(0.0), correction_exceeded(false)
   {
   }
 
   // Set the dimension for restart.
   void SetRestartDim(int dim) { max_dim = dim; }
 
-  // Set the orthogonalization method.
-  void SetOrthogonalization(Orthogonalization orthog) { gs_orthog = orthog; }
+  // Set the orthogonalization method. DEFAULT means CGS2 on GPUs, applied with one global
+  // reduction and one host-device synchronization per iteration (see Arnoldi), and MGS
+  // otherwise: on CPUs, its reduction per basis vector usually costs less than the second
+  // pass over the basis of CGS2, except at large process counts.
+  void SetOrthogonalization(Orthogonalization orthog)
+  {
+    gs_orthog = (orthog != Orthogonalization::DEFAULT) ? orthog
+                : mfem::Device::Allows(mfem::Backend::CUDA_MASK | mfem::Backend::HIP_MASK)
+                    ? Orthogonalization::CGS2
+                    : Orthogonalization::MGS;
+  }
 
   // Set the side for preconditioning.
   virtual void SetPreconditionerSide(PreconditionerSide side) { pc_side = side; }
+
+  // Stop the solve, unconverged, as soon as the norm of the correction to a nonzero initial
+  // guess x₀ exceeds tol times the norm of the iterate: ‖x_j - x₀‖ > tol (‖x₀‖ + ‖x_j -
+  // x₀‖) (no limit if tol = 0). The correction norm is exact and free for left (or no)
+  // preconditioning, where it is ‖y_j‖; it is not monitored with right preconditioning, by
+  // FGMRES, or after a restart. With a limit, x₀ is not scaled (also by FGMRES), so that
+  // the correction is to x₀ itself, as when certifying x₀.
+  void SetMaxRelativeCorrection(double tol) { max_rel_correction = tol; }
+
+  // Whether the previous solve was stopped by the correction limit.
+  bool GetCorrectionExceeded() const { return correction_exceeded; }
 
   void Mult(const VecType &b, VecType &x) const override;
 };
@@ -250,6 +302,9 @@ protected:
   using GmresSolver<OperType>::s;
   using GmresSolver<OperType>::sn;
   using GmresSolver<OperType>::cs;
+  using GmresSolver<OperType>::max_rel_correction;
+  using GmresSolver<OperType>::U;
+  using GmresSolver<OperType>::full_u;
 
   // Temporary workspace for solve.
   mutable std::vector<VecType> Z;
@@ -262,6 +317,7 @@ public:
   FgmresSolver(MPI_Comm comm, int print) : GmresSolver<OperType>(comm, print)
   {
     pc_side = PreconditionerSide::RIGHT;
+    full_u = true;
   }
 
   void SetPreconditionerSide(const PreconditionerSide side) override

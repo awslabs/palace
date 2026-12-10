@@ -26,6 +26,7 @@ permissions: {}
 
 jobs:
   cleanup:
+    if: github.repository == 'awslabs/palace'
     runs-on: ubuntu-latest
     # A half-finished sweep is harmless: deletes are idempotent and the next run
     # resumes. Overlapping sweeps would race on the same batch-delete-image
@@ -58,7 +59,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Configure AWS credentials (OIDC)
-        uses: aws-actions/configure-aws-credentials@e6de054238d6b7531b4efff3b6587d9aade6a06c # v6.2.3
+        uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         with:
           role-to-assume: ${{ secrets.PALACE_CONTAINER_PUBLISH_ROLE_ARN }}
           aws-region: us-west-2

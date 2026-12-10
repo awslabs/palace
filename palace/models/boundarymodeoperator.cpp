@@ -3,14 +3,15 @@
 
 #include "boundarymodeoperator.hpp"
 
+#include <algorithm>
+#include <vector>
 #include "fem/multigrid.hpp"
 #include "linalg/operator.hpp"
-#include "models/farfieldboundaryoperator.hpp"
 #include "models/modeoperatorassembly.hpp"
-#include "models/surfaceconductivityoperator.hpp"
-#include "models/surfaceimpedanceoperator.hpp"
-#include "models/surfacerationalimpedanceoperator.hpp"
+#include "models/surfaceterms.hpp"
 #include "utils/communication.hpp"
+#include "utils/constants.hpp"
+#include "utils/geodata.hpp"
 
 namespace palace
 {
@@ -31,17 +32,28 @@ BoundaryModeOperator::BoundaryModeOperator(const IoData &iodata_,
   // FE spaces.
   SetUpFESpaces(mesh);
 
-  // Boundary operators.
-  auto &pmesh = solve_mesh->Get();
-  surf_z_op = std::make_unique<SurfaceImpedanceOperator>(iodata, mat_op, pmesh);
-  farfield_op = std::make_unique<FarfieldBoundaryOperator>(iodata, mat_op, pmesh);
-  surf_sigma_op = std::make_unique<SurfaceConductivityOperator>(iodata, mat_op, pmesh);
-  surf_rz_op = std::make_unique<SurfaceRationalImpedanceOperator>(iodata, mat_op, pmesh);
+  // Boundary operators. "WavePortPEC" overrides the other boundary conditions of an
+  // attribute (see CheckBoundaryProperties): its essential condition removes their terms,
+  // so the absorbing boundaries leave it out, and with it the second-order terms of its
+  // edges (mode_assembly::ModeOperatorModel).
+  {
+    config::BoundaryData boundaries = iodata.boundaries;
+    std::erase_if(boundaries.farfield.attributes,
+                  [&](int attr)
+                  {
+                    const auto &auxpec = iodata.boundaries.auxpec.attributes;
+                    return std::ranges::find(auxpec, attr) != auxpec.end();
+                  });
+    surface_terms = std::make_unique<SurfaceTerms>(boundaries, iodata.problem.type,
+                                                   iodata.units, mat_op, solve_mesh->Get());
+  }
+  CheckBoundaryProperties();
 
   // Frequency-independent block matrices. Atn is the ND/H1 gradient coupling,
-  // Btn = -Atn^T, Btt is the ND mass.
+  // Btn = -Atn^T, Btt is the ND mass, all with the in-plane inverse permeability rotated
+  // by 90 degrees (mode_assembly::GetTransverseInvPermeability).
   std::tie(Atnr, Atni) =
-      mode_assembly::AssembleAtn(GetNDSpace(), GetH1Space(), mat_op, muinv_field);
+      mode_assembly::AssembleAtn(GetNDSpace(), GetH1Space(), mat_op, nullptr, muinv_field);
   Btnr.reset(Atnr->Transpose());
   *Btnr *= -1.0;
   if (Atni)
@@ -49,7 +61,8 @@ BoundaryModeOperator::BoundaryModeOperator(const IoData &iodata_,
     Btni.reset(Atni->Transpose());
     *Btni *= -1.0;
   }
-  auto [bttr_tmp, btti_tmp] = mode_assembly::AssembleBtt(GetNDSpace(), mat_op, muinv_field);
+  auto [bttr_tmp, btti_tmp] =
+      mode_assembly::AssembleBtt(GetNDSpace(), mat_op, nullptr, muinv_field);
   Bttr = std::move(bttr_tmp);
 
   Mpi::Print(" ND space: {:d} DOFs, H1 space: {:d} DOFs, total: {:d}\n",
@@ -73,14 +86,77 @@ BoundaryModeOperator::ComputePoyntingPower(double omega, std::complex<double> kn
     return 0.0;
   }
   auto comm = GetComm();
-  std::complex<double> P = 0.5 * std::conj(kn) / omega * linalg::Dot(comm, et, *Bttr, et);
+  // P = ½ ∫ (Eₜ × Hₜ*)·ẑ for E = (Eₜ + ẑEₙ) e^{-ikₙz}, whose transverse magnetic field is
+  // Hₜ = μ⁻¹ (kₙ ẑ×Eₜ + i ∇ₜEₙ×ẑ) / ω, so that, with (ẑ×a)·μ⁻¹(ẑ×b) = a·νb,
+  //   P = (1/2ω) ∫ (kₙ* Eₜ·νEₜ* + i Eₜ·ν∇ₜEₙ*)  (real μ)
+  // for the in-plane inverse permeability rotated by 90 degrees, ν, of Btt and Atn
+  // (mode_assembly::GetTransverseInvPermeability). With Atn = -(ν∇ₜφₙ, φₜ),
+  // etᴴ Atn en = -∫ Eₜ*·ν∇ₜEₙ, the conjugate of minus the second integral. Without the
+  // conjugate, the second term is only right when Eₙ is in quadrature with Eₜ, as for a
+  // lossless mode: for a lossy mode, it adds a spurious imaginary part to P, which inflates
+  // |P| and lowers Z_PV = Re{|V|² / 2P}. The ½ is the time-average weight of the peak
+  // phasors.
+  constexpr double weight = electromagnetics::TimeAverageWeight(true);
+  std::complex<double> P =
+      weight * std::conj(kn) / omega * linalg::Dot(comm, et, *Bttr, et);
   if (Atnr && en.Size() == GetH1TrueVSize())
   {
     ComplexWrapperOperator Atn(const_cast<mfem::HypreParMatrix *>(Atnr.get()),
                                const_cast<mfem::HypreParMatrix *>(Atni.get()));
-    P += std::complex<double>(0.0, 1.0) / (2.0 * omega) * linalg::Dot(comm, en, Atn, et);
+    P -= std::complex<double>(0.0, weight) / omega *
+         std::conj(linalg::Dot(comm, en, Atn, et));
   }
   return P;
+}
+
+void BoundaryModeOperator::CheckBoundaryProperties() const
+{
+  // No boundary attribute may be assigned more than one of the boundary conditions of the
+  // 2D mode solve (PEC, and the absorbing, finite conductivity, impedance and rational
+  // impedance boundaries of SurfaceTerms), as for the 3D operators
+  // (SpaceOperator::CheckBoundaryProperties): the terms of each would be added on the
+  // boundary. "WavePortPEC" may override the others, as in the mode solve of a wave port:
+  // their terms then only act on eliminated essential DOFs. An attribute repeated in one
+  // list is one boundary condition, as the operators of these boundaries take it.
+  const auto &pmesh = solve_mesh->Get();
+  const int bdr_attr_max = pmesh.bdr_attributes.Size() ? pmesh.bdr_attributes.Max() : 0;
+  const auto &boundaries = iodata.boundaries;
+  std::vector<int> count(bdr_attr_max, 0);
+  auto Add = [&](std::vector<int> attributes)
+  {
+    std::ranges::sort(attributes);
+    const auto [first, last] = std::ranges::unique(attributes);
+    attributes.erase(first, last);
+    for (auto attr : attributes)
+    {
+      if (attr > 0 && attr <= bdr_attr_max &&
+          std::ranges::find(boundaries.auxpec.attributes, attr) ==
+              boundaries.auxpec.attributes.end())
+      {
+        count[attr - 1]++;
+      }
+    }
+  };
+  Add(boundaries.pec.attributes);
+  Add(boundaries.farfield.attributes);
+  for (const auto &data : boundaries.conductivity)
+  {
+    Add(data.attributes);
+  }
+  for (const auto &data : boundaries.impedance)
+  {
+    Add(data.attributes);
+  }
+  for (const auto &data : boundaries.rational_impedance)
+  {
+    Add(data.attributes);
+  }
+  for (int i = 0; i < bdr_attr_max; i++)
+  {
+    MFEM_VERIFY(count[i] <= 1, "Boundary attribute "
+                                   << i + 1
+                                   << " should not be specified with multiple BC!");
+  }
 }
 
 void BoundaryModeOperator::SetUpFESpaces(const std::vector<std::unique_ptr<Mesh>> &mesh)

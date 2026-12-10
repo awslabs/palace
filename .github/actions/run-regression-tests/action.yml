@@ -33,6 +33,10 @@ inputs:
     description: 'Additional test cases to run after test-cases (space-separated list)'
     required: false
     default: ''
+  debug-device-unit-tests:
+    description: 'Also run the unit tests on the debug device of MFEM, on 1 and 2 processes'
+    required: false
+    default: 'false'
 
 runs:
   using: 'composite'
@@ -50,7 +54,7 @@ runs:
     # the previous step.
     - name: Download spack environment
       if: inputs.testing-on-build-runner != 'true'
-      uses: actions/download-artifact@v8
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
       with:
         name: spack-env-${{ runner.arch }}-${{ inputs.toolchain }}-${{ inputs.variant || 'default' }}-${{ inputs.math-libs || 'default' }}
 
@@ -75,7 +79,8 @@ runs:
         source /tmp/timing_functions.sh
         start_timer
 
-        eval $(spack -e . load --sh palace)
+        # Also load CMake for ctest: Palace only needs it to build
+        eval $(spack -e . load --sh palace cmake)
 
         # The installed package ships a relocatable, fully generic
         # CTestTestfile next to the test data (share/palace/test), so the
@@ -111,23 +116,33 @@ runs:
         fi
         export PALACE_TEST_NUMPROC=$NUM_PROC_TEST
 
+        # Disable OpenMPI 5.x default CPU binding, as for the unit tests: the long label also
+        # runs the unit tests on the debug device, on 1 and 2 processes, many at once, and
+        # binding would pile them onto the same cores. OpenMPI 5.x uses PRRTE, so set both the
+        # PRTE and legacy OMPI MCA variables.
+        export PRTE_MCA_hwloc_default_binding_policy=none
+        export OMPI_MCA_hwloc_base_binding_policy=none
+
         run_ctest() {
           ctest --test-dir "$TEST_DIR" --output-on-failure -j "$JOBS" "$@"
         }
 
+        # Each selection has a timeout per test, so that a hung case fails instead of
+        # holding the runner to the job limit: 15 min for the regression cases (the
+        # slowest takes under 4 min), 1 h for the long ones (under 30 min).
         # Map the action's `test-cases` input onto a ctest selection. "default"
         # is the always-on regression label; "long" the heavy [Long] cases;
         # anything else is a space-separated list of explicit case names.
         run_cases() {
           local raw="$1"
           if [[ -z "$raw" || "$raw" == "default" ]]; then
-            run_ctest -L "^regression$"
+            run_ctest --timeout 900 -L "^regression$"
           elif [[ "$raw" == "long" ]]; then
-            run_ctest -L "^long$"
+            run_ctest --timeout 3600 -L "^long$"
           else
             local regex
             regex="$(echo "$raw" | tr ' ' '|')"
-            run_ctest -R "^(regression|long)-(${regex})$"
+            run_ctest --timeout 3600 -R "^(regression|long)-(${regex})$"
           fi
         }
 
@@ -136,6 +151,12 @@ runs:
         ADDITIONAL="${{ inputs.additional-test-cases }}"
         if [[ -n "$ADDITIONAL" ]]; then
           run_cases "$ADDITIONAL"
+        fi
+
+        # The unit tests on MFEM's debug device (label "debug"): a host access to data whose
+        # valid copy is on the device fails there. The slowest case takes 8 min.
+        if [[ "${{ inputs.debug-device-unit-tests }}" == "true" ]]; then
+          run_ctest --timeout 1800 -L "^debug$"
         fi
 
         end_timer "Run Integration Tests"

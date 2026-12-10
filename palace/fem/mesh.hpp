@@ -4,10 +4,15 @@
 #ifndef PALACE_FEM_MESH_HPP
 #define PALACE_FEM_MESH_HPP
 
+#include <array>
+#include <cstdint>
+#include <map>
 #include <memory>
+#include <optional>
 #include <unordered_map>
 #include <vector>
 #include <mfem.hpp>
+#include "fem/brokenspace.hpp"
 #include "fem/libceed/ceed.hpp"
 
 namespace palace
@@ -15,6 +20,13 @@ namespace palace
 
 namespace ceed
 {
+
+// The element lists which may be used to assemble a libCEED sub-operator.
+enum class CeedElementSubset
+{
+  Full,
+  Active
+};
 
 //
 // Data structure for geometry information stored at quadrature points.
@@ -25,15 +37,34 @@ struct CeedGeomFactorData
   int dim, space_dim;
 
   // Domain or boundary indices from the mesh used to construct Ceed objects with these
-  // geometry factors.
-  std::vector<int> indices;
+  // geometry factors, in the original mesh order. active_indices contains positions in
+  // indices for the shared active-domain or active-boundary subset, in the same order
+  // (empty when no subset is configured, full-sized when every element is active).
+  std::vector<int> indices, active_indices;
 
   // Mesh geometry factor data: {attr, w * |J|, adj(J)^T / |J|}. Jacobian matrix is
-  // space_dim x dim, stored column-major by component.
+  // space_dim x dim, stored column-major by component. For 3D domain elements, this is
+  // followed by the physical coordinates x of the quadrature points for the geometry
+  // factor data restricted to elements of given attributes (see
+  // Mesh::GetCeedGeomFactorData). The vector uses the libCEED backend's strided layout
+  // (CEED_STRIDES_BACKEND) and is only accessed through the restrictions below.
   CeedVector geom_data;
 
-  // Element restriction for the geometry factor quadrature data.
+  // Element restrictions for all geometry factors and the shared subset. Both address the
+  // same geom_data vector. active_geom_data_restr is null when the subset is empty or
+  // contains every element, in which case the full strided restriction is used.
   CeedElemRestriction geom_data_restr;
+  CeedElemRestriction active_geom_data_restr = nullptr;
+
+  CeedElemRestriction GetGeomDataRestriction(CeedElementSubset subset) const
+  {
+    if (subset == CeedElementSubset::Active && active_indices.size() < indices.size())
+    {
+      MFEM_ASSERT(active_geom_data_restr, "Empty active subset for geometry factor data!");
+      return active_geom_data_restr;
+    }
+    return geom_data_restr;
+  }
 };
 
 }  // namespace ceed
@@ -59,6 +90,10 @@ private:
   std::unordered_map<int, std::unordered_map<int, int>> loc_bdr_attr;
   bool ceed_from_self = false;  // True after RebuildCeedAttributes()
 
+  // Process-local libCEED attributes in the two shared element sets: active domain elements
+  // (see SpaceOperator::SetUpCeedElementSets) and active boundary elements.
+  std::vector<int> active_attr, active_bdr_attr;
+
   // Mesh data structures for assembling libCEED operators on a (mixed) mesh:
   //   - Mesh element indices for threads and element geometry types.
   //   - Attributes for domain and boundary elements. The attributes are not the same as the
@@ -67,6 +102,36 @@ private:
   //   - Geometry factor quadrature point data (w |J| and adj(J)^T / |J|) for domain and
   //     boundary elements.
   mutable ceed::CeedObjectMap<ceed::CeedGeomFactorData> geom_data;
+
+  // Interior boundary sides for broken spaces (see fem/brokenspace.hpp), cached per sorted
+  // attribute list (error estimator, broken solution space) and valid for the mesh object
+  // and sequence they were computed for. On a mesh with hanging entities they are inherited
+  // from the sides of the root elements, computed once per list.
+  struct CrackSidesEntry
+  {
+    CrackSides sides;
+    const mfem::ParMesh *mesh = nullptr;
+    long sequence = -1;
+    RootCrackSides root_sides;
+    const mfem::ParMesh *root_mesh = nullptr;
+    bool root_valid = false;
+  };
+  mutable std::map<std::vector<int>, CrackSidesEntry> crack_sides;
+
+  // Geometry factor data of the domain elements with given (global) domain attributes,
+  // with the physical coordinates of the quadrature points for 3D elements. Built on demand
+  // for each Ceed context.
+  mutable std::map<
+      std::vector<int>,
+      std::unordered_map<Ceed,
+                         std::optional<ceed::GeometryObjectMap<ceed::CeedGeomFactorData>>>>
+      geom_data_attr;
+
+  // Element sizes of the PML blocks (by their attributes), which pml::Layer uses in place
+  // of measuring them on the mesh. Adaptive mesh refinement sets those of the initial mesh,
+  // which Update keeps, so that the automatic conductivity of the PML does not change with
+  // the refinement.
+  std::map<std::vector<int>, std::array<double, 6>> pml_element_size;
 
 public:
   template <typename... T>
@@ -97,6 +162,18 @@ public:
 
   const auto &GetCeedAttributes() const { return loc_attr; }
   const auto &GetCeedBdrAttributes() const { return loc_bdr_attr; }
+
+  // Element sizes of a PML block with the given (sorted) attributes, if set.
+  void SetPMLElementSize(const std::vector<int> &attributes,
+                         const std::array<double, 6> &element_size)
+  {
+    pml_element_size[attributes] = element_size;
+  }
+  const std::array<double, 6> *GetPMLElementSize(const std::vector<int> &attributes) const
+  {
+    const auto it = pml_element_size.find(attributes);
+    return (it != pml_element_size.end()) ? &it->second : nullptr;
+  }
 
   // Convert a list of global attributes to the corresponding process-local libCEED ones.
   template <typename T>
@@ -147,6 +224,17 @@ public:
     return GetCeedBdrAttributes(std::vector<int>{attr});
   }
 
+  // Return the interior boundary sides of the local elements for the interior boundaries
+  // formed by the given boundary attributes (see fem/brokenspace.hpp), computed on first
+  // use for each list of attributes. The reference stays valid for the lifetime of the
+  // mesh object, and its sides are updated in place. Collective.
+  const CrackSides &GetCrackSides(const std::vector<int> &attr_list) const;
+
+  // Set the interior boundary sides from those of the coarse mesh this mesh was refined
+  // from (its last operation), so the side labels of the two meshes agree, as the
+  // h-prolongation between broken spaces requires. Collective.
+  void InheritCrackSides(const std::vector<int> &attr_list, const Mesh &coarse_mesh) const;
+
   auto MaxCeedAttribute() const { return GetCeedAttributes().size(); }
   auto MaxCeedBdrAttribute() const
   {
@@ -160,6 +248,27 @@ public:
 
   const ceed::GeometryObjectMap<ceed::CeedGeomFactorData> &
   GetCeedGeomFactorData(Ceed ceed) const;
+
+  // Geometry factor data of the domain elements with the given (global, sorted) domain
+  // attributes only, for integrators restricted to these elements (see
+  // BilinearForm::AddDomainIntegratorOnAttributes). For 3D elements, it also stores the
+  // physical coordinates of the quadrature points, for QFunctions with spatially varying
+  // coefficients (such as the PML material tensors). The shared element subsets do not
+  // apply to this data (its active subset is empty).
+  const ceed::GeometryObjectMap<ceed::CeedGeomFactorData> &
+  GetCeedGeomFactorData(Ceed ceed, const std::vector<int> &attr_list) const;
+
+  // Configure the process-local libCEED attributes in the shared active-domain and
+  // active-boundary element sets. The sets must be configured before geometry data is
+  // requested; reconfiguring with the same sets afterwards is a no-op (mesh levels retained
+  // across adaptive refinement iterations are reconfigured by every new SpaceOperator).
+  void SetCeedActiveAttributes(std::vector<int> active_attr_,
+                               std::vector<int> active_bdr_attr_);
+
+  const std::vector<int> &GetCeedActiveAttributes(bool use_bdr) const
+  {
+    return use_bdr ? active_bdr_attr : active_attr;
+  }
 
   void ResetCeedObjects();
 

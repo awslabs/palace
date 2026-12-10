@@ -62,6 +62,9 @@ struct RegressionOptions
   // rom-Linv/Rinv/C pencil matrices): not stored in the reference tree, so they are dropped
   // from the file-presence check, not just the comparison.
   std::vector<std::string> unstored_files;
+  // Paths relative to postpro/ of unstored outputs which must still be written: the
+  // file-presence check without a reference, as excluded_files keeps it for stored ones.
+  std::vector<std::string> required_unstored_files;
   // Allow row-count mismatch (eigen / adaptive cases).
   bool skip_rowcount = false;
   // Compare at most this many leading rows. If unset for an Eigenmode case,
@@ -82,16 +85,23 @@ struct RegressionOptions
   std::unordered_map<std::string, CustomCheck> custom_checks;
 };
 
+// Column-wise diff of one CSV at the case tolerances. Exposed so a custom check can keep
+// the default reference comparison and add a reference-free assertion on top of it.
+void CompareCSVFiles(Table &actual, Table &reference, const RegressionOptions &opts);
+
 // End-to-end case runner. Calls palace::Run on every rank; rank 0
 // diffs the live postpro/<subdir>/ tree against the reference tree.
 void RunRegressionCase(std::string_view case_dir, std::string_view config_json,
                        std::string_view postpro_subdir, const RegressionOptions &opts = {});
 
 // Regression input fixtures and reference CSVs live under
-// PALACE_TEST_DATA_DIR/regression. The run-dir override controls only where the
-// live solve writes staged outputs; empty falls back to
-// std::filesystem::temp_directory_path() / "palace-regression" so the source
-// and installed test data trees stay read-only.
+// PALACE_TEST_DATA_DIR/regression, which stays read-only: each case stages its inputs and
+// outputs under the run root. The run-dir override sets a fixed run root, where each case
+// wipes its stage when it starts. Without it (empty), each run of the tests gets a new run
+// root std::filesystem::temp_directory_path() / "palace-regression-XXXXXX", whose path is
+// printed: the first call of GetRegressionRunDir creates it, so it must be called on all
+// ranks of MPI_COMM_WORLD. The stage of a passing case is removed when the case ends, and
+// the run root at the end of the run unless it holds the stage of a failing case.
 void SetRegressionRunDirOverride(std::string value);
 std::filesystem::path GetRegressionRunDir();
 

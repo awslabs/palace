@@ -62,7 +62,7 @@ set(EXTERN_HYPRE_GIT_BRANCH
   "Git branch for external HYPRE build"
 )
 set(EXTERN_HYPRE_GIT_TAG
-  "v3.2.0" CACHE STRING
+  "v3.2.1" CACHE STRING
   "Git tag for external HYPRE build"
 )
 
@@ -76,7 +76,7 @@ set(EXTERN_LIBCEED_GIT_BRANCH
   "Git branch for external libCEED build"
 )
 set(EXTERN_LIBCEED_GIT_TAG
-  "v1.0.0" CACHE STRING
+  "v1.0.1" CACHE STRING
   "Git tag for external libCEED build"
 )
 
@@ -146,7 +146,7 @@ set(EXTERN_MUMPS_GIT_BRANCH
   "Git branch for external MUMPS build"
 )
 set(EXTERN_MUMPS_GIT_TAG
-  "v5.9.1.2" CACHE STRING
+  "v5.9.2.0" CACHE STRING
   "Git tag for external MUMPS build"
 )
 
@@ -174,7 +174,7 @@ set(EXTERN_PETSC_GIT_BRANCH
   "Git branch for external PETSc build"
 )
 set(EXTERN_PETSC_GIT_TAG
-  "v3.26.0" CACHE STRING
+  "v3.26.2" CACHE STRING
   "Git tag for external PETSc build"
 )
 
@@ -202,7 +202,7 @@ set(EXTERN_SLEPC_GIT_BRANCH
   "Git branch for external SLEPc build"
 )
 set(EXTERN_SLEPC_GIT_TAG
-  "v3.26.0" CACHE STRING
+  "v3.26.1" CACHE STRING
   "Git tag for external SLEPc build"
 )
 
@@ -230,7 +230,7 @@ set(EXTERN_SUPERLU_GIT_BRANCH
   "Git branch for external SuperLU_DIST build"
 )
 set(EXTERN_SUPERLU_GIT_TAG
-  "v9.3.0" CACHE STRING
+  "v9.3.1" CACHE STRING
   "Git tag for external SuperLU_DIST build"
 )
 
@@ -256,11 +256,12 @@ set(EXTERN_JSON_URL
 
 # nlohmann/json-schema-validator
 set(EXTERN_JSON_SCHEMA_VALIDATOR_URL
-  "https://github.com/pboettch/json-schema-validator/archive/refs/tags/2.4.0.tar.gz" CACHE STRING
+  "https://github.com/pboettch/json-schema-validator/archive/refs/tags/2.4.1.tar.gz" CACHE STRING
   "URL for external nlohmann/json-schema-validator build"
 )
 
-# fmt
+# fmt: 12.2.0 and 12.2.1 do not compile with nvcc, as they lack fmtlib/fmt#4813 (the
+# operator~ of the fallback uint128 that nvcc uses), and Umpire requires 12.1.0
 set(EXTERN_FMT_URL
   "https://github.com/fmtlib/fmt/releases/download/12.1.0/fmt-12.1.0.zip" CACHE STRING
   "URL for external fmt build"
@@ -276,6 +277,20 @@ set(EXTERN_SCN_URL
 set(EXTERN_EIGEN_URL
   "https://gitlab.com/libeigen/eigen/-/archive/5.0.1/eigen-5.0.1.tar.gz" CACHE STRING
   "URL for external Eigen build"
+)
+
+# Enzyme
+set(EXTERN_ENZYME_URL
+  "https://github.com/EnzymeAD/Enzyme.git" CACHE STRING
+  "URL for external Enzyme build"
+)
+set(EXTERN_ENZYME_GIT_BRANCH
+  "main" CACHE STRING
+  "Git branch for external Enzyme build"
+)
+set(EXTERN_ENZYME_GIT_TAG
+  "v0.0.303" CACHE STRING
+  "Git tag for external Enzyme build"
 )
 
 # SUNDIALS
@@ -302,6 +317,6 @@ set(EXTERN_UMPIRE_GIT_BRANCH
   "Git branch for external UMPIRE build"
 )
 set(EXTERN_UMPIRE_GIT_TAG
-  "v2026.07.1" CACHE STRING
+  "v2026.07.2" CACHE STRING
   "Git tag for external UMPIRE build"
 )

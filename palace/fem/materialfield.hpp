@@ -4,6 +4,7 @@
 #ifndef PALACE_FEM_MATERIALFIELD_HPP
 #define PALACE_FEM_MATERIALFIELD_HPP
 
+#include <unordered_map>
 #include <vector>
 #include <mfem.hpp>
 #include "fem/libceed/ceed.hpp"
@@ -20,6 +21,7 @@ class Mesh;
 //
 struct CeedMaterialFieldData
 {
+  std::vector<int> indices;
   CeedVector data = nullptr;
   CeedElemRestriction data_restr = nullptr;
 };
@@ -34,15 +36,16 @@ struct CeedMaterialFieldData
 class MaterialField
 {
 public:
-  // Construct from a (real) scalar grid function on the solve mesh. `scaling` multiplies
-  // every sampled value (e.g. use 1.0 to supply the coefficient itself).
-  MaterialField(const mfem::ParGridFunction &gf, double scaling = 1.0);
+  // Construct from a real scalar grid function. For permeability, invert after sampling.
+  MaterialField(const mfem::ParGridFunction &gf, bool reciprocal = false,
+                const std::unordered_map<int, double> &reference = {});
+  bool UsesReference() const { return !reference.empty(); }
   ~MaterialField();
 
   MaterialField(const MaterialField &) = delete;
   MaterialField &operator=(const MaterialField &) = delete;
 
-  // Return (building on first use) the quadrature data for the given libCEED context and
+  // Return the cached quadrature data for the given libCEED context and
   // element geometry. `indices` must be the element ordering used by CeedGeomFactorData for
   // the same geometry. Callers should warm the cache before entering a parallel region
   // (see MaterialField::WarmCache).
@@ -57,13 +60,11 @@ public:
   // bound).
   double GetLocalMax() const { return local_max; }
 
-  // Minimum grid function coefficient over this process.
-  double GetLocalMin() const { return local_min; }
-
 private:
   const mfem::ParGridFunction *gf;
-  double scaling;
-  double local_max, local_min;
+  bool reciprocal;
+  std::unordered_map<int, double> reference;
+  double local_max;
   mutable ceed::CeedObjectMap<CeedMaterialFieldData> data;
 
   CeedMaterialFieldData BuildData(Ceed ceed, mfem::Geometry::Type geom,

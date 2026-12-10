@@ -4,6 +4,7 @@
 #include "basesolver.hpp"
 
 #include <array>
+#include <utility>
 #include <mfem.hpp>
 #include <nlohmann/json.hpp>
 #include "drivers/transientsolver.hpp"
@@ -12,6 +13,7 @@
 #include "fem/mesh.hpp"
 #include "linalg/ksp.hpp"
 #include "models/domainpostoperator.hpp"
+#include "models/materialoperator.hpp"
 #include "models/portexcitations.hpp"
 #include "models/postoperator.hpp"
 #include "models/surfacepostoperator.hpp"
@@ -29,7 +31,8 @@ namespace palace
 
 using json = nlohmann::json;
 
-void SaveIteration(MPI_Comm comm, const fs::path &output_dir, int step, int width)
+fs::path SaveIteration(MPI_Comm comm, const fs::path &output_dir, int step, int width,
+                       const fs::path &keep)
 {
   BlockTimer bt(Timer::IO);
   Mpi::Barrier(comm);  // Wait for all processes to write postprocessing files
@@ -89,11 +92,11 @@ void SaveIteration(MPI_Comm comm, const fs::path &output_dir, int step, int widt
               fs::copy(path, dest, fs::copy_options::overwrite_existing);
             }
           }
-          else if (fname.ends_with("_resolved.json"))
+          else if (fname.ends_with("_resolved.json") || path.filename() == keep.filename())
           {
-            // The resolved configuration is a global record of the run, not per-iteration
-            // output. Leave it in the top-level output folder rather than moving it into an
-            // iteration subfolder and symlinking back.
+            // The resolved configuration and the exported mesh are global records of the
+            // run, not per-iteration output. Leave them in the top-level output folder
+            // rather than moving them into an iteration subfolder and symlinking back.
             continue;
           }
           else
@@ -107,6 +110,7 @@ void SaveIteration(MPI_Comm comm, const fs::path &output_dir, int step, int widt
           }
         }
       });
+  return step_output;
 }
 
 namespace
@@ -125,19 +129,10 @@ json LoadMetadata(const fs::path &post_dir)
 
 void WriteMetadata(const fs::path &post_dir, const json &meta)
 {
-  // Write to a temporary file and atomically rename it into place so a concurrent reader
-  // (e.g. an external monitor polling palace.json mid-run) never observes a partial file.
-  std::string path = post_dir / "palace.json";
-  std::string tmp_path = post_dir / "palace.json.tmp";
-  {
-    std::ofstream fo(tmp_path);
-    if (!fo.is_open())
-    {
-      MFEM_ABORT("Unable to open metadata file \"" << tmp_path << "\"!");
-    }
-    fo << meta.dump(2) << '\n';
-  }
-  fs::rename(tmp_path, path);
+  // Replaced through a temporary file, so a concurrent reader (e.g. an external monitor
+  // polling palace.json mid-run) never observes a partial file.
+  WriteOutputFile(post_dir / "palace.json",
+                  [&](std::ostream &fo) { fo << meta.dump(2) << '\n'; });
 }
 
 // Map an MFEM geometry type to its lowercase JSON key used in the SavedAdaptedMesh block.
@@ -177,6 +172,65 @@ mfem::Array<int> MarkedElements(const Vector &e, double threshold)
   return ind;
 }
 
+// Adaptive mesh refinement keeps the PML of the initial mesh: the element sizes of the PML
+// blocks, from which their automatic conductivities are computed, are those of the initial
+// mesh in every iteration, also where the refinement splits PML elements (as conforming
+// refinement does to keep the mesh conforming, even with "AllowRefinement": false).
+void KeepPMLElementSize(const IoData &iodata, Mesh &mesh)
+{
+  if (iodata.domains.pml.empty() || (iodata.problem.type != ProblemType::DRIVEN &&
+                                     iodata.problem.type != ProblemType::EIGENMODE))
+  {
+    return;
+  }
+  const MaterialOperator mat_op(iodata, mesh);
+  for (const auto &layer : mat_op.GetPMLLayers())
+  {
+    mesh.SetPMLElementSize(layer.GetAttributes(), layer.GetStretch().element_size);
+  }
+}
+
+int MaskPMLRefinementIndicators(const IoData &iodata, const mfem::ParMesh &mesh, Vector &e)
+{
+  MFEM_VERIFY(e.Size() == mesh.GetNE(),
+              "Error indicator size does not match the number of local mesh elements!");
+  const int attr_max = mesh.attributes.Size() ? mesh.attributes.Max() : 0;
+  if (attr_max == 0)
+  {
+    return 0;
+  }
+
+  mfem::Array<int> marker(attr_max);
+  marker = 0;
+  for (const auto &pml : iodata.domains.pml)
+  {
+    if (pml.allow_refinement)
+    {
+      continue;
+    }
+    for (auto attr : pml.attributes)
+    {
+      if (attr > 0 && attr <= attr_max)
+      {
+        marker[attr - 1] = 1;
+      }
+    }
+  }
+
+  int masked = 0;
+  auto *E = e.HostReadWrite();
+  for (int i = 0; i < mesh.GetNE(); i++)
+  {
+    const int attr = mesh.GetAttribute(i);
+    if (attr > 0 && attr <= marker.Size() && marker[attr - 1])
+    {
+      E[i] = 0.0;
+      masked++;
+    }
+  }
+  return masked;
+}
+
 }  // namespace
 
 BaseSolver::BaseSolver(const IoData &iodata, bool root, int size, int num_thread,
@@ -213,6 +267,15 @@ void BaseSolver::Preprocess(IoData &iodata, std::unique_ptr<mfem::Mesh> &smesh,
   iodata.NondimensionalizeInputs(smesh);
 }
 
+bool BaseSolver::ContinueAdaptation(int it, long long int ntdof, double err) const
+{
+  // Stop when out of iterations, out of unknowns if a limit was set, or below the
+  // tolerance.
+  const auto &refinement = iodata.model.refinement;
+  return it < refinement.max_it &&
+         !(refinement.max_size > 0 && ntdof > refinement.max_size) && err >= refinement.tol;
+}
+
 void BaseSolver::SolveEstimateMarkRefine(std::vector<std::unique_ptr<Mesh>> &mesh) const
 {
   const auto &refinement = iodata.model.refinement;
@@ -232,34 +295,37 @@ void BaseSolver::SolveEstimateMarkRefine(std::vector<std::unique_ptr<Mesh>> &mes
     mesh.erase(mesh.begin(), mesh.end() - 1);
   }
   MPI_Comm comm = mesh.back()->GetComm();
+  if (use_amr)
+  {
+    KeepPMLElementSize(iodata, *mesh.back());
+  }
 
   // Perform initial solve and estimation.
   auto [indicators, ntdof] = Solve(mesh);
   MFEM_VERIFY(solve_converged_,
               "Initial solve did not converge; no converged result to fall back on!");
-  double err = indicators.Norml2(comm);
-
-  // Record the initial solve as iteration 1 (matching the "iteration01" archive
-  // subdirectory written for adaptive runs).
-  SaveAdaptationIteration(1);
-
-  // Collection of all tests that might exhaust resources.
-  auto ExhaustedResources = [&refinement](auto it, auto ntdof)
+  auto BuildRefinementIndicators = [&](const ErrorIndicator &current_indicators)
   {
-    bool ret = false;
-    // Run out of iterations.
-    ret |= (it >= refinement.max_it);
-    // Run out of DOFs if a limit was set.
-    ret |= (refinement.max_size > 0 && ntdof > refinement.max_size);
-    return ret;
+    // A solve which estimates no error, such as a boundary mode solve whose requested modes
+    // are not propagating, returns an empty indicator: there is nothing to mask, and its
+    // zero norm ends the adaptation.
+    Vector refinement_indicators(current_indicators.Local());
+    int masked =
+        (current_indicators.NumSamples() > 0)
+            ? MaskPMLRefinementIndicators(iodata, *mesh.back(), refinement_indicators)
+            : 0;
+    Mpi::GlobalSum(1, &masked, comm);
+    return std::pair{std::move(refinement_indicators), masked};
   };
+  auto [refinement_indicators, masked_pml_elements] = BuildRefinementIndicators(indicators);
+  double err = linalg::Norml2(comm, refinement_indicators);
 
   // True topological entity counts of the final adapted mesh.
   mesh::MeshEntityCounts mesh_counts;
 
   // Main AMR loop.
   int it = 0;
-  while (use_amr && !ExhaustedResources(it, ntdof) && err >= refinement.tol)
+  while (use_amr && ContinueAdaptation(it, ntdof, err))
   {
     // Print timing summary.
     Mpi::Print(comm, "\nCumulative timing statistics:\n");
@@ -282,33 +348,61 @@ void BaseSolver::SolveEstimateMarkRefine(std::vector<std::unique_ptr<Mesh>> &mes
                     ? ", max. size = " + std::to_string(refinement.max_size)
                     : ""));
 
-    // Optionally save off the previous solution.
+    // Optionally save off the previous solution, then record it as completed. The index is
+    // written only once the "iterationXX" archive is complete, so a reader of palace.json
+    // never sees an iteration whose output is still being moved.
     if (refinement.save_adapt_iterations)
     {
-      SaveIteration(comm, post_dir, it,
-                    1 + static_cast<int>(std::log10(refinement.max_it)));
+      const auto exported_mesh = iodata.model.export_prerefined_mesh
+                                     ? mesh::PreprocessedMeshPath(iodata)
+                                     : fs::path();
+      SaveAdaptationIteration(
+          it, SaveIteration(comm, post_dir, it,
+                            1 + static_cast<int>(std::log10(refinement.max_it)),
+                            exported_mesh));
+    }
+    else
+    {
+      SaveAdaptationIteration(it);
     }
 
     // Mark.
-    const auto marked_elements = [&comm, &refinement](const auto &indicators)
+    if (masked_pml_elements > 0)
     {
-      const auto [threshold, marked_error] = utils::ComputeDorflerThreshold(
-          comm, indicators.Local(), refinement.update_fraction);
-      const auto marked_elements = MarkedElements(indicators.Local(), threshold);
+      Mpi::Print(" {:d} PML element{} not marked for refinement\n", masked_pml_elements,
+                 masked_pml_elements == 1 ? "" : "s");
+    }
+    auto marked_elements = [&comm, &refinement](const Vector &indicators)
+    {
+      const auto [threshold, marked_error] =
+          utils::ComputeDorflerThreshold(comm, indicators, refinement.update_fraction);
+      const auto marked_elements = MarkedElements(indicators, threshold);
       const auto [glob_marked_elements, glob_elements] =
-          linalg::GlobalSize2(comm, marked_elements, indicators.Local());
+          linalg::GlobalSize2(comm, marked_elements, indicators);
       Mpi::Print(
           " Marked {:d}/{:d} elements for refinement ({:.2f}% of the error, θ = {:.2f})\n",
           glob_marked_elements, glob_elements, 100 * marked_error,
           refinement.update_fraction);
       return marked_elements;
-    }(indicators);
+    }(refinement_indicators);
 
     // Refine.
     {
       mfem::ParMesh &fine_mesh = *mesh.back();
+      if (fine_mesh.Nonconforming())
+      {
+        AddMarkedElements(*mesh.back(), marked_elements);
+      }
       const auto initial_elem_count = fine_mesh.GetGlobalNE();
       fine_mesh.GeneralRefinement(marked_elements, -1, refinement.max_nc_levels);
+      UpdateAfterMeshChange(*mesh.back());
+      for (mfem::Array<int> extra;
+           fine_mesh.Nonconforming() && AddMarkedElements(*mesh.back(), extra);
+           extra.SetSize(0))
+      {
+        fine_mesh.GeneralRefinement(extra, -1, refinement.max_nc_levels);
+        UpdateAfterMeshChange(*mesh.back());
+      }
       const auto final_elem_count = fine_mesh.GetGlobalNE();
       Mpi::Print(" {} mesh refinement added {:d} elements (initial = {:d}, final = {:d})\n",
                  fine_mesh.Nonconforming() ? "Nonconforming" : "Conforming",
@@ -321,16 +415,13 @@ void BaseSolver::SolveEstimateMarkRefine(std::vector<std::unique_ptr<Mesh>> &mes
       const auto ratio_pre = mesh::RebalanceMesh(iodata, *mesh.back(), &mesh_counts);
       if (ratio_pre > refinement.maximum_imbalance)
       {
-        int min_elem, max_elem;
-        min_elem = max_elem = mesh.back()->GetNE();
-        Mpi::GlobalMin(1, &min_elem, comm);
-        Mpi::GlobalMax(1, &max_elem, comm);
-        const auto ratio_post = double(max_elem) / min_elem;
+        const auto ratio_post = mesh::GetImbalanceRatio(*mesh.back());
         Mpi::Print(" Rebalanced mesh: Ratio {:.3f} exceeded max. allowed value {:.3f} "
                    "(new ratio = {:.3f})\n",
                    ratio_pre, refinement.maximum_imbalance, ratio_post);
       }
       mesh.back()->Update();
+      UpdateAfterMeshChange(*mesh.back());
     }
 
     // Record the adapted mesh's topology now, paired with the mesh file RebalanceMesh
@@ -365,12 +456,30 @@ void BaseSolver::SolveEstimateMarkRefine(std::vector<std::unique_ptr<Mesh>> &mes
       ntdof = prev_ntdof;
       break;
     }
-    err = indicators.Norml2(comm);
+    std::tie(refinement_indicators, masked_pml_elements) =
+        BuildRefinementIndicators(indicators);
+    err = linalg::Norml2(comm, refinement_indicators);
+  }
 
-    // Record that this AMR iteration has completed; the Solve above has already written all
-    // of its postprocessing output. The 1-based index (it + 1, since the initial solve is
-    // iteration 1) matches the "iterationXX" archive subdirectory and signals completion
-    // via palace.json without parsing the log.
+  // "SaveAdaptMesh" saves the mesh of the final solve. When no adaptation iteration saved
+  // it (no AMR, or the initial solve already met the tolerance or the maximum size), save
+  // it now, as an adapted mesh is: it differs from the input mesh when Palace refined it,
+  // for example with refinement boxes.
+  if (refinement.save_adapt_mesh && it == 0)
+  {
+    mesh::RebalanceMesh(iodata, *mesh.back(), &mesh_counts);
+    mesh::CompleteMeshEntityCounts(*mesh.back(), mesh_counts);
+    if (mesh_counts.valid)
+    {
+      SaveMetadata(mesh_counts);
+    }
+  }
+
+  // The last converged solve is never archived: its output stays in post_dir. A failed
+  // solve after refinement leaves iteration it as the last converged one, already recorded
+  // above.
+  if (solve_converged_)
+  {
     SaveAdaptationIteration(it + 1);
   }
 
@@ -403,12 +512,17 @@ void BaseSolver::SaveMetadata(const FiniteElementSpaceHierarchy &fespaces) const
   }
 }
 
-void BaseSolver::SaveAdaptationIteration(int iteration) const
+void BaseSolver::SaveAdaptationIteration(int iteration, const fs::path &archive_dir) const
 {
   if (root)
   {
     json meta = LoadMetadata(post_dir);
     meta["Problem"]["Iteration"] = iteration;
+    if (!archive_dir.empty())
+    {
+      // Update the archived copy before post_dir, which is the one readers poll.
+      WriteMetadata(archive_dir, meta);
+    }
     WriteMetadata(post_dir, meta);
   }
 }
@@ -470,7 +584,7 @@ void BaseSolver::SaveMetadata(const Timer &timer) const
     json meta = LoadMetadata(post_dir);
     for (int i = Timer::INIT; i < Timer::NUM_TIMINGS; i++)
     {
-      auto key = Timer::descriptions[i];
+      std::string key(Timer::descriptions[i]);
       std::erase_if(key, isspace);
       meta["ElapsedTime"]["Durations"][key] = timer.Data(static_cast<Timer::Index>(i));
       meta["ElapsedTime"]["Counts"][key] = timer.Counts(static_cast<Timer::Index>(i));

@@ -18,22 +18,24 @@ fix_attributes_format(json_str) = replace(replace(json_str, r"\"Attributes\":\s*
 # Print just one section of the entire JSON file and prepend the correct header
 print_section(json, section) = println("\"$section\":", fix_attributes_format(JSON.json(json[section], 4)))
 
-# Move mesh and json file to build directory, so that we don't pollute the example directory
+# Run the example in a temporary directory, so that its files pollute neither the example
+# directory nor the built site, which only gets the two files that the GLVis viewer loads
 spheres_basepath = joinpath(@__DIR__, "..", "..", "examples", "spheres")
 json_name = "spheres.json"
 mesh_name = "spheres.msh"
 json_basepath = joinpath(spheres_basepath, json_name)
 
-Base.cp(json_basepath, json_name, force = true)
-Base.mkpath("mesh")
-Base.cp(joinpath(spheres_basepath, "mesh", mesh_name), joinpath("mesh", mesh_name), force = true)
+rundir = mktempdir()
+Base.cp(json_basepath, joinpath(rundir, json_name), force = true)
+Base.mkpath(joinpath(rundir, "mesh"))
+Base.cp(joinpath(spheres_basepath, "mesh", mesh_name), joinpath(rundir, "mesh", mesh_name), force = true)
 
 json_text = strip_json_comments(read(json_basepath, String))
 spheres_json = JSON.parse(json_text, dicttype=OrderedDict)
 
 function logrun(cmd)
     try
-        run(cmd)
+        run(Cmd(cmd; dir = rundir))
     catch e
         println(e)
     end
@@ -351,7 +353,8 @@ For our electrostatic problem, we define:
   - Two `Terminal` surfaces (one for each sphere)
 
 `Terminals` are particularly important for `Electrostatic` simulations. *Palace*
-activates each terminal sequentially (applying a unit of potential and grounding
+activates each terminal sequentially (applying a
+[unit of potential](guide/problem.md#Electrostatic-problems), about 19.41 V, and grounding
 all the other ones) and solves Maxwell's equations. Each of these steps adds a
 new row to the output CSV files.
 
@@ -432,6 +435,12 @@ configuration option in the JSON file.
 
 ```@example json
 logrun(`palace -np 1 spheres.json`); # hide
+# The GLVis viewer at the end of this page loads these two files from the built site # hide
+glvis_dir = joinpath("postpro", "gridfunction", "electrostatic") # hide
+mkpath(glvis_dir) # hide
+for f in ("mesh.000000", "V_000001.gf.000000") # hide
+    cp(joinpath(rundir, glvis_dir, f), joinpath(glvis_dir, f); force=true) # hide
+end # hide
 nothing # hide
 ```
 
@@ -474,7 +483,8 @@ nothing # hide
 
 The first column `i` indicates the iteration and corresponds to the `Index`
 associated to each `Terminal`, whereas the `[1]` in column headers corresponds
-to the `Index` we specified in the `Probe` section.
+to the `Index` we specified in the `Probe` section. These fields are for the
+terminal voltage of about 19.41 V written to `terminal-V.csv`, not for 1 V.
 
 One of the key outputs of the `Electrostatics` problem type is the capacitance
 matrix, saved in `terminal-C.csv`:

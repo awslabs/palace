@@ -30,6 +30,12 @@ struct LinearSolverData;
 // LinearSolverData.
 MatrixSymmetry GetPreconditionerMatrixSymmetry(const IoData &iodata);
 
+// Whether the coarse-level solver of a complex-valued multigrid preconditioner is applied
+// to the real-valued Br + Bi of its complex-valued operator (see MfemWrapperSolver), rather
+// than to the complex-valued operator: AMS, BoomerAMG, and the sparse direct solvers
+// without ComplexCoarseSolve.
+bool UseRealCoarseApproximation(const config::LinearSolverData &linear);
+
 //
 // Linear solver class composing an iterative solver and preconditioner object.
 //
@@ -44,9 +50,9 @@ protected:
   std::unique_ptr<IterativeSolver<OperType>> ksp;
   std::unique_ptr<Solver<OperType>> pc;
 
-  // Counters for number of calls to Mult method for linear solves, and cumulative number
-  // of iterations.
-  mutable int ksp_mult, ksp_mult_it;
+  // Counters for number of calls to Mult method for linear solves, cumulative number of
+  // iterations, and number of solves which did not converge.
+  mutable int ksp_mult, ksp_mult_it, ksp_mult_unconverged;
 
   // Enable timer contribution for Timer::KSP_PRECONDITIONER.
   bool use_timer;
@@ -62,6 +68,7 @@ public:
 
   int NumTotalMult() const { return ksp_mult; }
   int NumTotalMultIterations() const { return ksp_mult_it; }
+  int NumTotalMultUnconverged() const { return ksp_mult_unconverged; }
 
   // Whether the most recent Mult converged to the requested tolerance.
   bool GetConverged() const { return ksp->GetConverged(); }
@@ -73,6 +80,17 @@ public:
   void SetAbsTol(double tol) { ksp->SetAbsTol(tol); }
 
   void SetOperators(const OperType &op, const OperType &pc_op);
+
+  // Whether the iterative solver uses the given solution vector as initial guess.
+  void SetInitialGuess(bool guess) { ksp->SetInitialGuess(guess); }
+
+  // Stop the solve as soon as the correction to a nonzero initial guess exceeds tol times
+  // the solution norm, when the Krylov solver can monitor it (GMRES with left or no
+  // preconditioning; see GmresSolver::SetMaxRelativeCorrection). No limit if tol = 0.
+  void SetMaxRelativeCorrection(double tol);
+
+  // Whether the most recent Mult was stopped by the correction limit.
+  bool GetCorrectionExceeded() const;
 
   void Mult(const VecType &x, VecType &y) const;
 };

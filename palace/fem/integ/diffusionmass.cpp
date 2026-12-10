@@ -18,8 +18,10 @@ void DiffusionMassIntegrator::Assemble(Ceed ceed, CeedElemRestriction trial_rest
                                        CeedBasis trial_basis, CeedBasis test_basis,
                                        CeedVector geom_data,
                                        CeedElemRestriction geom_data_restr,
-                                       const CeedMaterialFieldData *field_data, CeedOperator *op) const
+                                       const CeedMaterialFieldData *field_data,
+                                       CeedOperator *op) const
 {
+  MFEM_VERIFY(!field_data, "This integrator does not support material fields!");
   CeedQFunctionInfo info;
   info.assemble_q_data = assemble_q_data;
 

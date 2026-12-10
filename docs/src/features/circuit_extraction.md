@@ -69,9 +69,10 @@ of the driven solver as well as the following additional files:
     ``\mathrm{Im}~\widehat{\bm{C}}``, but these imaginary parts can also arise from the dispersion fit of
     a frequency-dependent boundary condition: as described in [Synthesizing Frequency-Dependent
     Boundary Conditions](#Synthesizing-Frequency-Dependent-Boundary-Conditions) below, the constant
-    term of the fit contributes to ``\mathrm{Im}~\widehat{\bm{L}}^{-1}`` and its quadratic term to
-    ``\mathrm{Im}~\widehat{\bm{C}}``. These terms may seem unfamiliar, since in "textbook" circuits
-    ``\widehat{\bm{L}}``, ``\widehat{\bm{R}}``, ``\widehat{\bm{C}}`` are real.
+    term of a real fit contributes to ``\mathrm{Im}~\widehat{\bm{L}}^{-1}`` and its quadratic term to
+    ``\mathrm{Im}~\widehat{\bm{C}}``, and a complex fit, for example of a lossy wave port mode,
+    also contributes to ``\mathrm{Im}~\widehat{\bm{R}}^{-1}``. These terms may seem unfamiliar, since
+    in "textbook" circuits ``\widehat{\bm{L}}``, ``\widehat{\bm{R}}``, ``\widehat{\bm{C}}`` are real.
   - `rom-orthogonalization-matrix-R.csv`. The Gram–Schmidt ``R`` factor of the synthesized circuit
     modes. This is very useful in advanced circuit postprocessing, but can be ignored by most users.
   - `rom-port-reference.csv`. The matched reference admittance $Y_{\mathrm{ref}}$ and impedance
@@ -79,25 +80,33 @@ of the driven solver as well as the following additional files:
     least one port is included. For a lumped port, $Y_{\mathrm{ref}} = 1/R_{\mathrm{ref}}$, where
     $R_{\mathrm{ref}}$ is the configured `R` when it is non-zero and $Z_0$ otherwise. The full RLC
     load remains in the synthesized matrices and `rom-portload-*` files. For a wave port,
-    $Y_{\mathrm{ref}}(\omega)$ is the terminal admittance of that port's synthesized load pencil,
-    i.e. the Schur complement of the port's `rom-portload-<label>-*` block onto its terminal node. It
-    therefore carries the fitted propagation constant $k_n(\omega)$ together with the modal correction
-    $\bm{W}$ and any auxiliary states, and may vary with frequency. It is the port's driving-point
-    admittance, not the incident/outgoing wave coupling: for a mode whose $\bm{n}\times\bm{H}$ shape
-    rotates with frequency (a hybrid / LSM wave port with $E_n\neq 0$) the terminal $Y_{\mathrm{ref}}$
-    alone does not reproduce the solver's S-parameters, and the frequency-dependent coupling maps
-    $\bm{G}(\omega)$, $\bm{H}(\omega)$ below are required. An inactive included wave port is reported at
-    polynomial order only (its rational auxiliary states cannot enter the unloaded total pencil), so its
-    $Y_{\mathrm{ref}}$ matches its exported `rom-portload-*` load exactly but drops any rational tail of
-    the $k_n(\omega)$ fit. The columns give frequency followed by the real and imaginary parts of
-    $Y_{\mathrm{ref}}$ and $Z_{\mathrm{ref}}$ for each circuit port label.
+    $Y_{\mathrm{ref}}(\omega)$ is the terminal admittance of that port's synthesized load pencil
+    with all other basis vectors held at zero: the Schur complement of the port's
+    `rom-portload-<label>-*` block onto its terminal node `waveport_<idx>_re` over the port's
+    auxiliary states only (the labels `waveport_<idx>_p...` and `waveport_<idx>_modal_...`), whose
+    block is diagonal. Another basis vector, even the imaginary part of the port's mode, would
+    constrain the Schur complement whatever its size in the field, and the load of a port whose fit
+    has poles is singular on the rows of the samples. $Y_{\mathrm{ref}}$ therefore carries the
+    fitted propagation constant $k_n(\omega)$ together with the modal correction $\bm{W}$ and any
+    auxiliary states, and may vary with frequency. At the center of the band, where the mode of the
+    port in the basis is computed, $|Y_{\mathrm{ref}}| = 1/Z_0$ to the accuracy of the fits. It is
+    the port's driving-point admittance, not the incident/outgoing wave coupling: for a mode whose
+    $\bm{n}\times\bm{H}$ shape rotates with frequency (a hybrid / LSM wave port with $E_n\neq 0$)
+    the terminal $Y_{\mathrm{ref}}$ alone does not reproduce the solver's S-parameters, and the
+    frequency-dependent coupling maps $\bm{G}(\omega)$, $\bm{H}(\omega)$ below are required. An
+    inactive included wave port is reported at polynomial order only (its rational auxiliary states
+    cannot enter the unloaded total pencil), so its $Y_{\mathrm{ref}}$ matches its exported
+    `rom-portload-*` load exactly but drops any rational tail of the $k_n(\omega)$ fit. The columns
+    give frequency followed by the real and imaginary parts of $Y_{\mathrm{ref}}$ and
+    $Z_{\mathrm{ref}}$ for each circuit port label.
   - `rom-coupled-G.csv`, `rom-coupled-H.csv`, `rom-coupled-S.csv`. The complete synthesized model of
     the included-port network is $\bm{Y}_{\mathrm{syn}}(\omega)\,\bm{y} = \bm{G}(\omega)\,\bm{a}$,
     $\bm{b} = \bm{H}(\omega)\,\bm{y} - \bm{a}$, where $\bm{a}$/$\bm{b}$ are the incident/outgoing wave
     amplitudes at the mesh boundary plane, $\bm{Y}_{\mathrm{syn}}$ is the exported L/R/C pencil, and
     $\bm{G}$/$\bm{H}$ are the frequency-dependent source/observation maps. A wave port's columns are
     its projected $\bm{n}\times\bm{H}$ vector (which rotates with frequency for a hybrid mode); a
-    lumped port's columns are a fixed selector on its terminal node. Aux rows are zero. `rom-coupled-G.csv`
+    lumped port's columns are its voltage functional on the basis vectors, almost all of it on its
+    terminal node. Aux rows are zero. `rom-coupled-G.csv`
     and `rom-coupled-H.csv` tabulate $\bm{G}$ and $\bm{H}$ over the sweep grid (columns keyed by node
     label and port). To reconstruct the S-parameters at a swept frequency $\omega$: (1) assemble
     $\bm{Y}_{\mathrm{syn}}(\omega) = \widehat{\bm{L}}^{-1}/s + \widehat{\bm{R}}^{-1} + s\,\widehat{\bm{C}}$
@@ -119,7 +128,50 @@ of the driven solver as well as the following additional files:
   - (When synthesized eigenvalue estimates are found): `rom-eigenvalues.csv`,
     `rom-eigenvectors-re.csv`, and `rom-eigenvectors-im.csv`. These contain estimates of the
     synthesized system's eigenfrequencies, quality factors, and HDM errors, together with the real
-    and imaginary parts of the corresponding eigenvectors in the synthesized node space.
+    and imaginary parts of the corresponding eigenvectors in the synthesized node space. An
+    HDM error is NaN, not evaluated, when a wave port mode does not converge at the complex
+    frequency of the estimate, or when the conductor terms of the model are not accurate
+    there: outside a `TabulatedConductivity` table, or, for the first-order continuation of
+    the conductivity to complex frequencies (see
+    [Frequency-dependent permittivity](../guide/model.md#Frequency-dependent-permittivity)),
+    at ``Q < 10`` or above the gap frequency ``2\Delta/h`` of a `MattisBardeen` term;
+    *Palace* warns which estimates these are.
+    A root with ``\mathrm{Im}~f < 0`` grows in time, which its quality factor, from
+    ``|\mathrm{Im}~f|``, does not show: the poles of the AAA fits of frequency-dependent
+    boundaries, for example of wave ports in lossy or frequency-dependent media, are not
+    constrained to the stable half-plane, so that the circuit can match the reduced-order model on
+    the band and not be stable, for example in a transient circuit simulation. *Palace* warns how
+    many estimates have ``\mathrm{Im}~f < 0``.
+  - (With interface dielectric postprocessing): `rom-interface-<idx>-C.csv`, one file per
+    [`config["Boundaries"]["Postprocessing"]["Dielectric"]`](../config/reference.md#config-boundaries-postprocessing-dielectric)
+    entry, where `<idx>` is its `"Index"`. It holds the interface capacitance matrix
+    ``\widehat{\bm{C}}_{\Gamma}``: the electric energy form of the interface (the numerator of
+    the participation ratio in `surface-Q.csv`) projected onto the reduced basis and normalized
+    like ``\widehat{\bm{C}}``, with the same node labels and order as `rom-C-re.csv` and zero
+    rows and columns for auxiliary states. It is real, symmetric, and positive semidefinite,
+    independent of frequency, free of port terminations (unlike ``\widehat{\bm{C}}``, which
+    includes the lumped port capacitances), linear in the interface `"Thickness"`, and
+    independent of the interface `"LossTan"`. For the synthesized node coordinates
+    ``\bm{y}`` of a field given by its peak phasor, such as a row of `rom-eigenvectors-*.csv`,
+    the time-averaged interface energy of the field is
+    ``U_{\Gamma} = \tfrac{1}{4}\bm{y}^{H}\widehat{\bm{C}}_{\Gamma}\bm{y}``, just as its
+    time-averaged electric energy is
+    ``U_{E} = \tfrac{1}{4}\bm{y}^{H}(\mathrm{Re}~\widehat{\bm{C}})\bm{y}``, so that its surface
+    participation ratio is ``p_{\Gamma} = U_{\Gamma}/U_{E}``. The loss of the interface enters
+    the circuit as ``\widehat{\bm{C}} - i\tan\delta_{\Gamma}\,\widehat{\bm{C}}_{\Gamma}``: as for
+    the loss tangent of a material, whose permittivity is ``\varepsilon(1 - i\tan\delta)``, it
+    is subtracted from ``\mathrm{Im}~\widehat{\bm{C}}``, which is negative semidefinite. The
+    denominator of `surface-Q.csv` includes the lumped port capacitances but not those of
+    `"Impedance"` boundaries, while ``U_{E}`` includes every capacitive boundary term. With a
+    frequency-dependent permittivity in the model, ``U_{E}`` is the energy of its
+    high-frequency permittivity ``\varepsilon_\infty``, without the polarization energy of the
+    material, which the auxiliary states carry, and with PML regions, ``U_{E}`` includes their
+    energy, which `surface-Q.csv` leaves out: in both cases, ``p_{\Gamma}`` differs from
+    `surface-Q.csv` for every interface (the loss of the circuit does not involve ``U_{E}``).
+    Like ``\widehat{\bm{C}}``, the matrix of an `"MS"` interface next to a frequency-dependent
+    substrate uses ``\varepsilon_\infty`` of the substrate, where `surface-Q.csv` uses
+    ``|\varepsilon(i\omega)|`` at the frequency of the field. *Palace* prints the
+    participations of each synthesized eigenvector with its eigenvalue estimate.
 
 There are several constraints and considerations for using this feature:
 
@@ -129,7 +181,15 @@ There are several constraints and considerations for using this feature:
     frequency dependence in the synthesized matrices, as described in [Synthesizing
     Frequency-Dependent Boundary Conditions](#Synthesizing-Frequency-Dependent-Boundary-Conditions)
     below. The fit accuracy is governed by `"AdaptiveTol"`; *Palace* prints the per-boundary fit
-    residual and warns if it cannot be met.
+    residual and warns if it cannot be met. The tolerance applies on the real frequency band of
+    the sweep: at complex frequencies off the band, for example next to a damped material
+    resonance, the synthesized circuit can differ from the reduced model by much more than
+    the tolerance, where the reduced model itself still agrees with the full model. Only the
+    rational volume-permittivity terms are realized exactly in the retained reduced
+    directions. Native `DjordjevicSarkar` terms, the conductor terms (`MattisBardeen`,
+    `TabulatedConductivity`), and material-dependent port and absorbing boundary responses
+    are fits; real-band fit control does not certify complex-plane or
+    resonance accuracy.
   - All `LumpedPort` attributes must be orthogonal to each other, since these are separated out as
     individual rows and columns in the circuit matrix. For *Palace*'s Nédélec meshes, this means
     that lumped ports cannot share parallel edges, since the degree of freedom on the edge
@@ -149,6 +209,14 @@ There are several constraints and considerations for using this feature:
     or `WavePort`; *Palace* reports an error otherwise.
   - `FloquetPort` boundaries are not yet supported with circuit synthesis. Their frequency-dependent
     Robin contribution is included in the adaptive sweep but not in the synthesized circuit pencil.
+  - A nonzero `"FloquetWaveVector"` in
+    [`config["Boundaries"]["Periodic"]`](../config/reference.md#config-boundaries-periodic) is not
+    supported with circuit synthesis either. Its Floquet terms make the system matrices Hermitian
+    rather than complex symmetric (the transpose of the problem for the wave vector ``\bm{k}`` is
+    the one for ``-\bm{k}``), so that the synthesized ``\widehat{\bm{L}}^{-1}``,
+    ``\widehat{\bm{R}}^{-1}``, and ``\widehat{\bm{C}}`` matrices would not be symmetric, as those of a
+    network of resistors, inductors, and capacitors are. Periodic boundaries without a phase shift
+    are supported.
   - All the guidance and caveats on using the adaptive solver discussed in [Adaptive Frequency Sweeps
     for Driven Simulations](adaptive_driven_solver.md) still apply.
 
@@ -254,7 +322,10 @@ appends HDM samples and orthogonalizes them against these port modes.
     fields, so each occupies a single column with the `_re` suffix. Wave ports follow as
     `waveport_<idx>_re` and, when the wave-port modal field has a non-zero imaginary part, an
     additional `waveport_<idx>_im` column — so a wave port may occupy two columns, unlike a lumped
-    port. Next come the synthesized interior nodes from the HDM samples (`sample_e*` below). Finally,
+    port. Next come the anchor solves of any lumped ports with `"SynthesisAnchor"`
+    (`anchor_<idx>_re`, then `anchor_<idx>_nu<k>_re` for further screening frequencies, see
+    [Quasistatic Anchor Solves](#Quasistatic-Anchor-Solves) below), then the synthesized
+    interior nodes from the HDM samples (`sample_e*` below). Finally,
     when a frequency-dependent boundary enters the [Augmented
     regime](#Synthesizing-Frequency-Dependent-Boundary-Conditions), the matrices grow by
     auxiliary-state rows and columns appended at the end, labeled `<prefix>_p<k>d<j>`, where
@@ -263,6 +334,127 @@ appends HDM samples and orthogonalizes them against these port modes.
     index, and `j` is the kept singular-direction index. These auxiliary states are internal
     realization nodes for the rational dispersion fit, not physical ports. The matrix dimension is
     therefore the number of basis nodes plus the number of auxiliary states.
+
+### Quasistatic Anchor Solves
+
+Setting `"SynthesisAnchor": true` on a lumped port with an inductance (a nonzero `"L"` or `"Ls"`,
+included in synthesis), such as a Josephson junction port, adds the quasistatic response of the
+device to a drive on that port to the ROM basis, right after the port modes. The anchor solve is
+the screened quasistatic system
+
+```math
+\left(\bm{K} + \nu^2\bm{M}\right)\bm{x} = \bm{b}_p ,
+```
+
+with a screening angular frequency $\nu$ well below the sweep band, where $\nu/2\pi$ is set by
+[`"AdaptiveCircuitSynthesisAnchorFreq"`](../config/reference.md#config-solver-driven) (by
+default one tenth of the lowest sweep frequency). This is the system of the lossless DC-limit
+model of the device at the imaginary frequency $s = \nu$: the damping terms, which vanish at DC,
+are left out, and frequency-dependent boundaries and materials enter $\bm{K}$ at their static
+limit. An inductive `"RationalImpedance"` keeps its DC term, and the capacitive $s^2$ term of the
+polynomial part of the Robin coefficient of a `"RationalImpedance"`, which ``\widehat{\bm{C}}``
+has, enters with $\nu^2\bm{M}$. A `"Conductivity"` term, which vanishes at DC, enters at
+$s = \nu$ instead, where it is real and positive and a good conductor nearly PEC.
+Frequency-dependent `"Permittivity"` terms vanish at DC, and the wave-port terms and the
+second-order `"Absorbing"` term, a pole at $\omega = 0$ with no static limit, are left out.
+Leaving out a wave port is its DC limit for a TEM or quasi-TEM mode, but not for other modes, whose
+term tends to the real $k_c\bm{M}_p$ below cutoff. As in ``\widehat{\bm{C}}``, a
+frequency-dependent material enters $\bm{M}$ with its high-frequency permittivity
+$\varepsilon_\infty$. When no port or boundary has a negative inductance, and the permittivities
+and capacitances are positive, the positive screening term makes the (real part of the) system
+positive definite, so the solve cannot resonate with modes of the device. The anchor adds
+one real column, `anchor_<idx>_re`, to the synthesized matrices and to
+`rom-orthogonalization-matrix-R.csv`.
+
+The drive $\bm{b}_p = \bm{W}\bm{v}_p$ is that of the port node: the weight matrix $\bm{W}$ of
+the inner product of the basis (see [Orthogonalization](#Orthogonalization) below) applied to the
+basis vector $\bm{v}_p$ of the port. As $\bm{W}$ does not couple the port and bulk degrees of
+freedom, this is the boundary load of the port mode as the basis represents it, which is the
+drive of the port when its basis vector represents the port mode exactly, as for a rectangular
+port between PEC terminals, such as a junction port. For a port whose mode the basis represents
+only approximately, such as a coaxial port or a port with PEC along its sides, the anchor is the
+response to a current into the port node of the synthesized circuit, which a netlist connects a
+junction to, rather than to the configured incident field of the port.
+
+A port with a negative inductance, such as the linearized inductance of a Josephson junction
+biased at a phase beyond $\pi/2$, can be anchored as well. Its anchor is still its quasistatic
+response, but with any negative port inductance in the model the system is indefinite, and it is
+singular when $\nu^2 = -\omega_m^2$ for a mode of the linearized model with $\omega_m^2 < 0$.
+
+The synthesized coordinates $\bm{v}$ of the anchor (its column of
+`rom-orthogonalization-matrix-R.csv`, with the port rows divided by their diagonal entries)
+satisfy
+
+```math
+\left(\mathrm{Re}\,\widehat{\bm{L}}^{-1} + \nu^2\,\mathrm{Re}\,\widehat{\bm{C}}\right)\bm{v}
+= s\,\bm{e}_p
+```
+
+on the rows and columns of the basis, without the auxiliary states, for a scalar $s$, since the
+basis is orthonormal in the inner product of $\bm{W}$, so that the drive projects onto the port
+row only, when the anchor system, projected onto the basis, is
+$\mathrm{Re}\,\widehat{\bm{L}}^{-1} + \nu^2\,\mathrm{Re}\,\widehat{\bm{C}}$ on these rows and
+columns. The anchor is then the field of a unit current into the port node in the inductive
+limit, up to the $O(\nu^2/\omega^2)$ screening term, which junction-anchored (bare-basis) netlist
+extraction can use directly instead of a pseudo-inverse of $\widehat{\bm{L}}^{-1}$. The static
+inductance of the port in the synthesized circuit is accurate to $O(\nu^4)$ all the same, since
+the Galerkin error of the static response is the square of the $O(\nu^2)$ error of the anchor
+field. Listing both $\nu/2$ and $\nu$ as screening frequencies (see below) also puts the
+Richardson extrapolation $[4\bm{x}(\nu/2) - \bm{x}(\nu)]/3$ of the anchor, which satisfies
+$\mathrm{Re}\,\widehat{\bm{L}}^{-1}\bm{v} = s\,\bm{e}_p$ to $O(\nu^4)$, in the span of the basis.
+
+An inductive `"RationalImpedance"` contributes its exact static term to
+$\widehat{\bm{L}}^{-1}$, but the polynomial part of the Robin coefficient of a series RL
+`"RationalImpedance"` is a static term in $\widehat{\bm{L}}^{-1}$ which its auxiliary states
+compensate at DC, so that the identity does not hold with it. With a `"Conductivity"` boundary,
+the identity holds only approximately: the anchor system has its term at $s = \nu$, while the
+synthesized matrices have a fit of this term over the sweep band, with its constant and quadratic
+parts in $\widehat{\bm{L}}^{-1}$ and $\widehat{\bm{C}}$, its linear part in
+$\widehat{\bm{R}}^{-1}$, and its poles, if any, in auxiliary states, which the identity leaves
+out.
+
+An anchor is needed only when the quasistatic response of the port is not already in the basis.
+The samples of each excitation index span, to a very good approximation, the quasistatic response
+to the combined drive of the ports under that index, even when the lowest sample is close to a
+mode, so that the basis has the quasistatic responses of the $k$ ports with an inductance under
+an index when $k - 1$ of them have an anchor: a port which is the only one with an inductance
+under its index needs none, and of two which share an index, one needs an anchor. A port with an
+inductance which is not excited gets its quasistatic response only from its anchor. *Palace*
+warns of the ports with an inductance and without an anchor which are not excited, or two or
+more of which share an excitation index. Without their anchors, the synthesized matrices
+underestimate the static inductance across these ports, by part of the inductance carried by the
+modes above the sweep band. For a SQUID modeled as two arm ports, the quasistatic responses of
+the two arms differ by the loop mode of the SQUID, in which a current circulates through the two
+junction capacitances and the inductance of the loop between the returns of the junctions, so
+that the anchors which give the basis the quasistatic responses of both arms also give it the
+loop mode.
+
+[`"AdaptiveCircuitSynthesisAnchorFreq"`](../config/reference.md#config-solver-driven) also takes
+a list of screening frequencies. The lowest, which should stay well below the sweep band, gives
+the quasistatic anchor `anchor_<idx>_re` above, and each other frequency $\nu_k$, in ascending
+order, adds the screened response $\bm{x}(\nu_k) = (\bm{K} + \nu_k^2\bm{M})^{-1}\bm{b}_p$ of
+the port as a further column, `anchor_<idx>_nu<k>_re` with $k = 1, 2, \ldots$: the response at
+$s = \nu_k$ of the lossless DC-limit model above, which is that of the device only when it has
+neither damping nor frequency-dependent terms other than `"Conductivity"` boundaries. When the
+synthesized matrices are the Galerkin projection of these symmetric systems, as for the identity
+above, the synthesized circuit reproduces the screened response of the port, on the rows and
+columns of the basis of
+$\mathrm{Re}\,\widehat{\bm{L}}^{-1} + \kappa^2\,\mathrm{Re}\,\widehat{\bm{C}}$,
+
+```math
+G_p(\kappa) = \bm{b}_p^T\left(\bm{K} + \kappa^2\bm{M}\right)^{-1}\bm{b}_p ,
+```
+
+proportional to the inductance across the port of that model at $s = \kappa$, exactly,
+with its derivative in $\kappa^2$, at each anchor frequency, and, when no port inductance is
+negative, as a lower bound at every $\kappa$. Anchor frequencies above the sweep band, where the
+samples do not resolve the response, therefore make it exact at those frequencies and, with
+nonnegative port inductances, tighter in between. This matters for quantities set by the modes
+above the band, such as the zero-point phase fluctuations of a Josephson junction port, which
+need a list of frequencies above the band, for example one per half decade from a few times to a
+few hundred times the highest sweep frequency.
+
+Anchor solves are not supported with PML regions, whose stretch has no static limit.
 
 ### Orthogonalization
 
@@ -292,7 +484,8 @@ Setting $\bm{E}_1 = \bm{e}_j$ fixes the port-mode normalization:
 *Palace* scales ``\bm{e}_j`` so that ``\int_{\Gamma_j} |\bm{e}_j|^2 \, dS = |Z_R| \sum_e W_e / L_e``,
 summed over the port's lumped elements with widths ``W_e`` and lengths ``L_e``. For a single
 rectangular element this corresponds to a port voltage ``V_j = \sqrt{|Z_R|}``, i.e. a mode carrying
-unit power referenced to ``Z_R``.
+unit raw power overlap (0.5 W time-averaged) referenced to ``Z_R``. The driven incident wave
+is ``\sqrt{2}`` times this mode.
 
 The [reference](../reference.md) discusses the relationship between physical surface impedance on a
 port ``Z_s`` and the circuit characteristic impedance ``Z``. For ports that are not purely resistive
@@ -315,13 +508,13 @@ First, the mode itself is not a prescribed analytic field. The wave-port modal f
 the solution of the two-dimensional cross-section eigenproblem on the port boundary, evaluated at a
 reference frequency taken as the center of the sweep band. This field is generally complex, so —
 unlike a lumped port — it contributes up to two columns to the basis (its real and imaginary parts,
-each retained only if it survives the orthogonalization tolerance).
+each retained only if it survives the orthogonalization tolerance). A mode with a uniform phase, such
+as a TEM mode, also in a lossy line, is rotated to be real and contributes a single column.
 
-Second, the unit-power normalization is imposed slightly differently. The cross-section eigensolve
-already normalizes ``\bm{w}_p`` to carry unit power (``|\bm{E}\times\bm{H}^*|`` integrated over the
-port), so the wave-port boundary enters the weight matrix with a flat weight at the same nominal
-reference impedance ``Z_R``. The end state is the same — each included port mode carries unit
-power referenced to ``Z_R`` — but for wave ports the normalization comes from the eigenproblem rather
+Second, the unit-overlap normalization is imposed slightly differently. The cross-section eigensolve
+already normalizes ``\bm{w}_p`` to unit raw power overlap (``|\int (\bm{E}\times\bm{H}^*)\cdot\bm{n}\,dS|=1``), so the wave-port boundary enters the weight matrix with a flat weight at the same nominal
+reference impedance ``Z_R``. The end state is the same — each included port mode has unit
+reference overlap, not a 1 W time-averaged physical excitation — but for wave ports the normalization comes from the eigenproblem rather
 than from a geometric factor.
 
 Note that this orthogonalization fixes the wave-port mode *shape* at the single reference frequency.
@@ -346,7 +539,10 @@ bulk modes this corresponds to an orthogonalization according to the inner produ
 \langle \bm{E}_1, \bm{E}_2 \rangle_\Omega = \int_\Omega dV \bm{E}_1 \varepsilon \bm{E}_2,
 ```
 
-which is the electric domain energy, up to a factor of 2. An appealing aspect of this inner product is
+which is the electric domain energy, up to a factor of 2. (For a frequency-dependent material
+the coefficient is its high-frequency permittivity ``\varepsilon_\infty``, so this is a norm
+which does not depend on frequency, not the stored electric energy of the field and the
+polarization.) An appealing aspect of this inner product is
 that it corresponds to a sensible physical quantity and converges to stable values with changing
 finite element order or mesh refinement. We refer to this orthogonalization rule as `"Energy"`.
 
@@ -365,13 +561,19 @@ dispersion differs per boundary type:
     (the reference admittance reported in `rom-port-reference.csv` additionally includes the low-rank
     modal correction $\bm{W}$; see above).
     The fitted scalar is ``k_n(\omega)``, obtained by re-solving the small cross-section eigenproblem
-    at a set of fit frequencies. For the synthesis (and the underlying driven sweep) only the real,
-    propagating part of ``k_n`` is used; the imaginary part (line attenuation) is dropped, so a
-    wave port contributes to ``\widehat{\bm{R}}^{-1}`` through the *dispersion* of ``k_n``, not
-    through attenuation.
-  - **Second-order absorbing (farfield) boundary.** Here ``f(\omega) = 0.5/\omega``, which is exactly
+    at a set of fit frequencies. It is real for a lossless port mode, so a lossless port line
+    contributes to ``\widehat{\bm{R}}^{-1}`` through the *dispersion* of ``k_n``. For a lossy port
+    mode, for example with `Conductivity` or `Impedance` boundaries on the port boundary or a
+    lossy dielectric, ``k_n`` is complex and its imaginary part, the attenuation of the mode, is
+    fit along with its real part (unless it is below the fit tolerance), so the synthesized port
+    load carries the attenuation of the port line like the driven solver.
+  - **Second-order absorbing (farfield) boundary.** For a constant adjacent material,
+    ``f(\omega) = 0.5/\omega``, which is exactly
     a single pole at ``\omega = 0`` with residue ``0.5``. This is injected analytically — no fit is
-    needed.
+    needed. The projected boundary form carries the negative sign of the second-order
+    coefficient. Next to a frequency-dependent material, the first- and second-order
+    scalars ``\omega r(\omega)`` and ``0.5/(\omega r(\omega))`` are fitted instead, with
+    ``r = \sqrt{\epsilon_\mathrm{wave}/\epsilon_\infty}``; this response is generally not rational.
   - **Surface conductivity.** The boundary term is ``(i\omega / Z(\omega))\,\bm{M}_b`` with the
     skin-depth surface impedance ``Z(\omega)`` (and an optional finite-thickness correction). The
     leading ``i`` is carried by the (purely imaginary) projected boundary mass, so the scalar that is
@@ -387,7 +589,7 @@ quadratic fit against `"AdaptiveTol"`:
 
 **Polynomial regime.** If $f(\omega) \approx \alpha_0 + \alpha_1\omega + \alpha_2\omega^2$ meets the
 tolerance, no rows or columns are added. With $\bm{M}_b^r = i\,\bm{M}_{\mathrm{proj}}$, real
-coefficients, as in the wave-port fit, map as
+coefficients, as in the fit of a lossless wave port, map as
 
 ```math
 \alpha_0 \;\to\; \mathrm{Im}~\widehat{\bm{L}}^{-1}, \qquad
@@ -395,8 +597,9 @@ coefficients, as in the wave-port fit, map as
 -\alpha_2 \;\to\; \mathrm{Im}~\widehat{\bm{C}} .
 ```
 
-Surface-conductivity and rational-impedance fits can have complex coefficients. In that case, their
-real and imaginary parts contribute to both components of the corresponding circuit matrices.
+Surface-conductivity and rational-impedance fits, and wave-port fits of a lossy port mode, can have
+complex coefficients. In that case, their real and imaginary parts contribute to both components of
+the corresponding circuit matrices.
 
 **Augmented regime.** When the generic quadratic residual exceeds `"AdaptiveTol"`, *Palace* fits the
 leftover residual with an AAA rational approximation [7],

@@ -24,7 +24,8 @@ void CurlCurlIntegrator::Assemble(Ceed ceed, CeedElemRestriction trial_restr,
                                   CeedElemRestriction test_restr, CeedBasis trial_basis,
                                   CeedBasis test_basis, CeedVector geom_data,
                                   CeedElemRestriction geom_data_restr,
-                                  const CeedMaterialFieldData *field_data, CeedOperator *op) const
+                                  const CeedMaterialFieldData *field_data,
+                                  CeedOperator *op) const
 {
   CeedQFunctionInfo info;
   info.assemble_q_data = assemble_q_data;

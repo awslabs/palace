@@ -12,6 +12,7 @@
 #include <string>
 #include <system_error>
 #include <utility>
+#include <vector>
 
 #include <mpi.h>
 #include <fmt/format.h>
@@ -19,8 +20,11 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <catch2/reporters/catch_reporter_event_listener.hpp>
+#include <catch2/reporters/catch_reporter_registrars.hpp>
 
 #include "driver.hpp"
+#include "fixtures.hpp"
 #include "utils/communication.hpp"
 #include "utils/iodata.hpp"
 #include "utils/omp.hpp"
@@ -39,6 +43,51 @@ namespace
 std::string g_regression_run_dir_override;
 std::string g_solver_override;
 std::string g_eigensolver_override;
+
+// Run root of this run without an override, created by the first case. Being unique,
+// concurrent runs of a case (ctest -j over several builds, several users) never wipe each
+// other's stages.
+std::filesystem::path g_regression_temp_run_dir;
+
+// Stages of the current test case under the temporary run root, and whether the run root
+// holds the stage of a failing case.
+std::vector<std::filesystem::path> g_case_stages;
+bool g_kept_stage = false;
+
+// Removes the stages of a passing case when it ends, so that a kept run root holds only
+// the stages of failing cases, and the temporary run root at the end of the run unless it
+// holds one. A fixed run root is always kept.
+class RegressionStageCleanup : public Catch::EventListenerBase
+{
+public:
+  using Catch::EventListenerBase::EventListenerBase;
+
+  void testCaseEnded(const Catch::TestCaseStats &stats) override
+  {
+    const bool passed = stats.totals.assertions.failed == 0;
+    if (passed && Mpi::Root(Mpi::World()))
+    {
+      for (const auto &stage : g_case_stages)
+      {
+        std::error_code ec;
+        std::filesystem::remove_all(stage, ec);
+      }
+    }
+    g_kept_stage = g_kept_stage || (!passed && !g_case_stages.empty());
+    g_case_stages.clear();
+  }
+
+  void testRunEnded(const Catch::TestRunStats &) override
+  {
+    if (!g_regression_temp_run_dir.empty() && !g_kept_stage && Mpi::Root(Mpi::World()))
+    {
+      std::error_code ec;
+      std::filesystem::remove_all(g_regression_temp_run_dir, ec);
+    }
+  }
+};
+
+CATCH_REGISTER_LISTENER(RegressionStageCleanup)
 
 // Recursively collect CSV and non-CSV metadata filenames relative to
 // `root`. Folders named in `skip_dirs` are recorded at their top level
@@ -64,7 +113,7 @@ FileListing ListRegressionFiles(const std::filesystem::path &root,
   {
     if (it->is_directory())
     {
-      out.dirs.insert(std::filesystem::relative(it->path(), root).generic_string());
+      out.dirs.insert(it->path().lexically_relative(root).generic_string());
       if (skip_dirs.contains(it->path().filename().string()))
       {
         it.disable_recursion_pending();
@@ -75,7 +124,8 @@ FileListing ListRegressionFiles(const std::filesystem::path &root,
     {
       continue;
     }
-    const auto rel = std::filesystem::relative(it->path(), root).generic_string();
+    // Lexically, so that a reference file which is a link to another one keeps its name.
+    const auto rel = it->path().lexically_relative(root).generic_string();
     if (it->path().extension() == ".csv")
     {
       out.csv_files.insert(rel);
@@ -263,9 +313,12 @@ bool SkipNumericComparison(const RegressionOptions &opts)
   return std::isinf(opts.rtol) && std::isinf(opts.atol);
 }
 
+}  // namespace
+
 // Column-wise diff using Catch2's WithinRel + WithinAbs matchers.
 //   |a - b| <= max(atol, rtol * max(|a|, |b|))
 // is the "either condition" form: WithinRel(ref, rtol) || WithinAbs(ref, atol).
+// Declared in the header so custom checks can run it before their own assertions.
 void CompareCSVFiles(Table &actual, Table &reference, const RegressionOptions &opts)
 {
   if (!ValidateCSVTables(actual, reference, opts) || SkipNumericComparison(opts))
@@ -311,6 +364,9 @@ void CompareCSVFiles(Table &actual, Table &reference, const RegressionOptions &o
     }
   }
 }
+
+namespace
+{
 
 // RAII: per-case staging directory. Symlinks the example inputs into
 // `stage_root / <example>/ <label>` and chdirs in so palace::Run writes
@@ -361,8 +417,8 @@ public:
   {
     std::error_code ec;
     std::filesystem::current_path(prev_, ec);  // never throw from dtor
-    // The stage is left on disk for post-mortem inspection; the next
-    // invocation of this case wipes and recreates it.
+    // The stage is left on disk for post-mortem inspection: see
+    // RegressionStageCleanup.
   }
   const std::filesystem::path &path() const { return stage_; }
   ScopedExampleStage(const ScopedExampleStage &) = delete;
@@ -421,11 +477,18 @@ void SetEigenSolverOverride(std::string value)
 
 std::filesystem::path GetRegressionRunDir()
 {
+  // Absolute, since each case changes into its stage.
   if (!g_regression_run_dir_override.empty())
   {
-    return g_regression_run_dir_override;
+    return std::filesystem::absolute(g_regression_run_dir_override);
   }
-  return std::filesystem::temp_directory_path() / "palace-regression";
+  if (g_regression_temp_run_dir.empty())
+  {
+    g_regression_temp_run_dir =
+        std::filesystem::absolute(MakeSharedTempDir("palace-regression-"));
+    Mpi::Print("Staging the regression cases in {}\n", g_regression_temp_run_dir.string());
+  }
+  return g_regression_temp_run_dir;
 }
 
 namespace
@@ -481,6 +544,10 @@ void RunRegressionCase(std::string_view case_dir, std::string_view config_json,
   }
 
   ScopedExampleStage stage(input_path, run_root, postpro_subdir, comm);
+  if (g_regression_run_dir_override.empty())
+  {
+    g_case_stages.push_back(stage.path());
+  }
   const std::filesystem::path postpro_path = stage.path() / "postpro" / postpro_subdir;
 
   const int max_refinement_iterations = GetMaxRefinementIterations(config);
@@ -507,7 +574,13 @@ void RunRegressionCase(std::string_view case_dir, std::string_view config_json,
     const FileListing want = ListRegressionFiles(ref_postpro, skip_dirs);
 
     // Drop intentionally-unstored outputs (large files no check consumes) from the live
-    // listing so their absence in the reference tree is not flagged as a missing file.
+    // listing so their absence in the reference tree is not flagged as a missing file,
+    // after checking that those which must be written are.
+    for (const auto &rel : effective_opts.required_unstored_files)
+    {
+      INFO("unstored CSV which must be written: " << rel);
+      CHECK(got.csv_files.contains(rel));
+    }
     for (auto it = got.csv_files.begin(); it != got.csv_files.end();)
     {
       const bool unstored =

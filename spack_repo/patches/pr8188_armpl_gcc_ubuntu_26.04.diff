@@ -1,0 +1,12 @@
+diff --git a/repos/spack_repo/builtin/packages/armpl_gcc/package.py b/repos/spack_repo/builtin/packages/armpl_gcc/package.py
+index 6d48620b09..c528f575a4 100644
+--- a/repos/spack_repo/builtin/packages/armpl_gcc/package.py
++++ b/repos/spack_repo/builtin/packages/armpl_gcc/package.py
+@@ -44,6 +44,7 @@ _os_pkg_map = {
+     "ubuntu20.04": "deb",
+     "ubuntu22.04": "deb",
+     "ubuntu24.04": "deb",
++    "ubuntu26.04": "deb",
+     "debian12": "deb",
+     "sles15": "rpm",
+     "centos7": "rpm",

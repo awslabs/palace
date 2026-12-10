@@ -16,6 +16,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 #include <mpi.h>
 #include "linalg/eps.hpp"
 #include "linalg/ksp.hpp"
@@ -41,10 +42,9 @@ void Initialize(int &argc, char **&argv, const char rc_file[], const char help[]
 void Initialize();
 void Finalize();
 
-// Compute and return the maximum singular value of the given operator, σₙ² = λₙ(Aᴴ A) .
-PetscReal GetMaxSingularValue(MPI_Comm comm, const ComplexOperator &A, bool herm = false,
-                              PetscReal tol = PETSC_DEFAULT,
-                              PetscInt max_it = PETSC_DEFAULT);
+// Configure the region of the eigenvalues λ = iω (scaled) searched for above the target
+// λ = i s, s > 0: Im{λ} >= s, and quality factors |Q| = |ω| / (2 |Im{ω}|) >= q_min > 0.5.
+void ConfigureQualityFactorRegion(RG rg, PetscReal s, double q_min);
 
 //
 // A wrapper for the SLEPc library for generalized linear eigenvalue problems or quadratic
@@ -120,6 +120,15 @@ protected:
   // Boolean to handle SetFromOptions calls.
   mutable bool cl_custom;
 
+  // Minimum quality factor of the search (see SetMinQualityFactor), and whether the region
+  // of the current solve restricts it.
+  double q_min;
+  bool q_region;
+
+  // Whether the next solve is warm-started, and whether the convergence test of the
+  // warm-started solves with the quality factor region is installed.
+  bool warm_start, first_restart_test;
+
   // Customize object with command line options set.
   virtual void Customize();
 
@@ -173,6 +182,10 @@ public:
   // Configure the basis vectors object associated with the eigenvalue solver.
   void SetOrthogonalization(bool mgs, bool cgs2);
 
+  void SetMinQualityFactor(double q) override { q_min = q; }
+
+  void SetWarmStart(bool warm) override { warm_start = warm; }
+
   // Get the corresponding eigenpair error.
   PetscReal GetError(int i, ErrorType type) const override;
 
@@ -207,6 +220,11 @@ protected:
   // Shell matrices for the generalized eigenvalue problem.
   Mat A0, A1;
 
+  // Linear solver tolerance of the first Krylov cycle and the one restored after it, and
+  // whether the monitor restoring it is installed and has yet to act in the current solve.
+  double first_cycle_tol, lin_tol;
+  bool first_cycle_monitor, first_cycle;
+
   void Customize() override;
 
 public:
@@ -233,7 +251,15 @@ public:
 
   void SetInitialSpace(const ComplexVector &v) override;
 
+  void SetFirstCycleLinearSolverTol(double tol) override { first_cycle_tol = tol; }
+
+  // Restore the linear solver tolerance after the first Krylov cycle (called by the
+  // eigensolver monitor after each restart).
+  void EndFirstCycle();
+
   int Solve() override;
+
+  int GetNumIterations() const override;
 
   std::complex<double> GetEigenvalue(int i) const override;
 
@@ -286,7 +312,10 @@ public:
 };
 
 // Quadratic eigenvalue problem solver: P(λ) x = (K + λ C + λ² M) x = 0 , solved via
-// linearization: L₀ y = λ L₁ y .
+// linearization: L₀ y = λ L₁ y . With rational terms (AddPoleTerms), the problem is
+//   T(λ) x = (P(λ) + Σₜ (Σⱼ cₜⱼ λ² / (λ - pₜⱼ)) Bₜ) x = 0 ,
+// and the linearization is still exact: each pole adds the auxiliary block
+// wₜⱼ = λ² x / (λ - pₜⱼ), which satisfies pₜⱼ wₜⱼ = λ (wₜⱼ - λ x) (see RationalTerms).
 class SlepcPEPLinearSolver : public SlepcEPSSolverBase
 {
 public:
@@ -301,9 +330,17 @@ public:
   // Workspace vectors for operator applications.
   mutable ComplexVector x2, y2;
 
+  // The rational terms of the eigenvalue problem, and workspace vectors for their
+  // auxiliary blocks (one for each pole).
+  RationalTerms rational;
+  mutable std::vector<ComplexVector> xa, ya;
+
 private:
   // Operator norms for scaling.
   mutable PetscReal normK, normC, normM;
+
+  void SetOperatorsImpl(const ComplexOperator &K, const ComplexOperator *C,
+                        const ComplexOperator &M, ScaleType type);
 
 protected:
   PetscReal GetResidualNorm(PetscScalar l, const ComplexVector &x,
@@ -314,13 +351,24 @@ protected:
 public:
   SlepcPEPLinearSolver(MPI_Comm comm, int print, const std::string &prefix = std::string());
 
-  using SlepcEigenvalueSolver::SetOperators;
+  // Without C, the problem is still solved through the linearization (for rational terms).
+  void SetOperators(const ComplexOperator &K, const ComplexOperator &M,
+                    ScaleType type) override;
   void SetOperators(const ComplexOperator &K, const ComplexOperator &C,
                     const ComplexOperator &M, ScaleType type) override;
+
+  void AddPoleTerms(const ComplexOperator &B,
+                    const std::vector<std::complex<double>> &poles,
+                    const std::vector<std::complex<double>> &coeffs) override;
 
   void SetBMat(const Operator &B) override;
 
   void SetInitialSpace(const ComplexVector &v) override;
+
+  void SetInitialSpaceBlocks(const ComplexVector &v,
+                             const ComplexVector &v_lambda) override;
+
+  int Solve() override;
 
   void GetEigenvector(int i, ComplexVector &x) const override;
 };
@@ -493,6 +541,12 @@ public:
   std::unique_ptr<ComplexOperator> opA2_jac, opA2p, opAJ, opJ;  // Jacobian T′(λ)
   std::unique_ptr<ComplexOperator> opA2_pc, opA_pc, opP_pc;     // Preconditioner
 
+  // Known poles of A2(λ): the Jacobian shell applies T′ + L(λ) T, the derivative of the
+  // pole-cleared d T (see nleps::PoleTerms). opA_jac is T at the Jacobian's λ.
+  nleps::PoleTerms poles;
+  std::unique_ptr<ComplexOperator> opA_jac;
+  std::complex<double> logd_J = 0.0;
+
   // Function to compute the A2 operator.
   std::optional<std::function<std::unique_ptr<ComplexOperator>(std::complex<double>)>>
       funcA2;
@@ -515,6 +569,10 @@ public:
 private:
   // Operator norms for scaling.
   mutable PetscReal normK, normC, normM;
+
+  // Shared by the SetOperators overloads, with C = nullptr when there is no damping.
+  void SetOperatorsImpl(const ComplexOperator &K, const ComplexOperator *C,
+                        const ComplexOperator &M, ScaleType type);
 
 protected:
   PetscReal GetResidualNorm(PetscScalar l, const ComplexVector &x,
@@ -540,6 +598,12 @@ public:
   void SetPreconditionerUpdate(std::function<std::unique_ptr<ComplexOperator>(
                                    std::complex<double>, std::complex<double>,
                                    std::complex<double>, std::complex<double>)>) override;
+
+  // Set the known poles of A2(λ).
+  void SetExtraSystemPoles(const std::vector<std::complex<double>> &p) override
+  {
+    poles.poles = p;
+  }
 };
 
 }  // namespace slepc

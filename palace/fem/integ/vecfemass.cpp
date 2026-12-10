@@ -19,7 +19,8 @@ void VectorFEMassIntegrator::Assemble(Ceed ceed, CeedElemRestriction trial_restr
                                       CeedElemRestriction test_restr, CeedBasis trial_basis,
                                       CeedBasis test_basis, CeedVector geom_data,
                                       CeedElemRestriction geom_data_restr,
-                                      const CeedMaterialFieldData *field_data, CeedOperator *op) const
+                                      const CeedMaterialFieldData *field_data,
+                                      CeedOperator *op) const
 {
   CeedQFunctionInfo info;
   info.assemble_q_data = assemble_q_data;
@@ -33,10 +34,9 @@ void VectorFEMassIntegrator::Assemble(Ceed ceed, CeedElemRestriction trial_restr
   MFEM_VERIFY(
       trial_num_comp == test_num_comp && trial_num_comp == 1,
       "VectorFEMassIntegrator requires test and trial spaces with a single component!");
-  MFEM_VERIFY(!field_data ||
-                  (space_dim == 2 && dim == 2 &&
-                   trial_map_type == mfem::FiniteElement::H_CURL &&
-                   test_map_type == mfem::FiniteElement::H_CURL),
+  MFEM_VERIFY(!field_data || (space_dim == 2 && dim == 2 &&
+                              trial_map_type == mfem::FiniteElement::H_CURL &&
+                              test_map_type == mfem::FiniteElement::H_CURL),
               "Spatially-varying material coefficients are only supported for the 2D "
               "H(curl) mass!");
   switch (10 * space_dim + dim)

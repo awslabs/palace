@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <initializer_list>
 #include <limits>
 #include <numeric>
 #include <mfem.hpp>
@@ -26,11 +27,8 @@
 #include "linalg/strumpack.hpp"
 #include "linalg/superlu.hpp"
 #include "models/boundarymodeoperator.hpp"
-#include "models/farfieldboundaryoperator.hpp"
 #include "models/materialoperator.hpp"
-#include "models/surfaceconductivityoperator.hpp"
-#include "models/surfaceimpedanceoperator.hpp"
-#include "models/surfacerationalimpedanceoperator.hpp"
+#include "models/surfaceterms.hpp"
 #include "utils/communication.hpp"
 #include "utils/configfile.hpp"
 #include "utils/iodata.hpp"
@@ -45,42 +43,47 @@ namespace
 
 constexpr bool skip_zeros = false;
 
-// True if the multigrid hierarchy uses coarser geometric (h-refinement) meshes. The
-// preconditioner then falls back to the constant material coefficients, since the field is
-// defined on the finest mesh only.
-bool HasGeometricLevels(const FiniteElementSpaceHierarchy &hierarchy)
+// Whether any of the coefficients has entries on any process.
+bool AnyNonEmpty(MPI_Comm comm,
+                 std::initializer_list<const MaterialPropertyCoefficient *> coeffs)
 {
-  for (std::size_t l = 1; l < hierarchy.GetNumLevels(); l++)
+  bool any = false;
+  for (const auto *coeff : coeffs)
   {
-    if (&hierarchy.GetFESpaceAtLevel(l).GetMesh() !=
-        &hierarchy.GetFESpaceAtLevel(l - 1).GetMesh())
-    {
-      return true;
-    }
+    any = any || !coeff->empty();
   }
-  return false;
+  Mpi::GlobalOr(1, &any, comm);
+  return any;
 }
+
+#if defined(MFEM_USE_MUMPS)
+// Block low-rank compression tolerance of MUMPS: as for the other problem types
+// (ConfigurePreconditionerSolver in ksp.cpp), MUMPS compresses its factorization only with
+// "STRUMPACKCompressionType": "BLR", and otherwise factors the matrix exactly.
+double GetMumpsBLRTol(const config::LinearSolverData &linear)
+{
+  return (linear.strumpack_compression_type == SparseCompression::BLR)
+             ? linear.strumpack_lr_tol
+             : 0.0;
+}
+#endif
 
 }  // namespace
 
 ModeEigenSolver::ModeEigenSolver(
-    const MaterialOperator &mat_op, const mfem::Vector *normal,
-    SurfaceImpedanceOperator &surf_z_op, FarfieldBoundaryOperator &farfield_op,
-    SurfaceConductivityOperator &surf_sigma_op,
-    SurfaceRationalImpedanceOperator &surf_rz_op, const FiniteElementSpace &nd_fespace,
-    const FiniteElementSpace &h1_fespace, const mfem::Array<int> &dbc_tdof_list,
-    int num_modes, int num_vec, double eig_tol, EigenvalueSolver::WhichType which_eig,
-    const config::LinearSolverData &linear, EigenSolverBackend eigen_backend, int verbose,
-    MPI_Comm solver_comm)
+    const MaterialOperator &mat_op, const mfem::Vector *normal, SurfaceTerms &surface_terms,
+    const FiniteElementSpace &nd_fespace, const FiniteElementSpace &h1_fespace,
+    const mfem::Array<int> &dbc_tdof_list, int num_modes, int num_vec, double eig_tol,
+    EigenvalueSolver::WhichType which_eig, const config::LinearSolverData &linear,
+    EigenSolverBackend eigen_backend, int verbose, MPI_Comm solver_comm)
   : num_modes(num_modes), num_vec(num_vec), eig_tol(eig_tol), which_eig(which_eig),
     linear(linear), eigen_backend(eigen_backend), verbose(verbose), mat_op(mat_op),
-    normal(normal), surf_z_op(surf_z_op), farfield_op(farfield_op),
-    surf_sigma_op(surf_sigma_op), surf_rz_op(surf_rz_op), nd_fespace(nd_fespace),
+    normal(normal), surface_terms(surface_terms), nd_fespace(nd_fespace),
     h1_fespace(h1_fespace), dbc_tdof_list(dbc_tdof_list)
 {
   // Assemble Atn, Btn = -Atn^T, Btt locally (no BMO available on this path).
   std::tie(owned_Atnr, owned_Atni) =
-      mode_assembly::AssembleAtn(nd_fespace, h1_fespace, mat_op);
+      mode_assembly::AssembleAtn(nd_fespace, h1_fespace, mat_op, normal);
   owned_Btnr.reset(owned_Atnr->Transpose());
   *owned_Btnr *= -1.0;
   if (owned_Atni)
@@ -88,7 +91,7 @@ ModeEigenSolver::ModeEigenSolver(
     owned_Btni.reset(owned_Atni->Transpose());
     *owned_Btni *= -1.0;
   }
-  auto [bttr_tmp, btti_tmp] = mode_assembly::AssembleBtt(nd_fespace, mat_op);
+  auto [bttr_tmp, btti_tmp] = mode_assembly::AssembleBtt(nd_fespace, mat_op, normal);
   owned_Bttr = std::move(bttr_tmp);
 
   Atnr = owned_Atnr.get();
@@ -97,8 +100,8 @@ ModeEigenSolver::ModeEigenSolver(
   Btni = owned_Btni.get();
   Bttr = owned_Bttr.get();
   mode_op_model = std::make_unique<mode_assembly::ModeOperatorModel>(
-      nd_fespace, h1_fespace, mat_op, normal, surf_z_op, farfield_op, surf_sigma_op,
-      surf_rz_op, *Bttr, Atnr, Atni, Btnr, dbc_tdof_list);
+      nd_fespace, h1_fespace, mat_op, normal, surface_terms, *Bttr, Atnr, Atni, Btnr,
+      dbc_tdof_list);
 
   Init(solver_comm);
 }
@@ -111,10 +114,9 @@ ModeEigenSolver::ModeEigenSolver(BoundaryModeOperator &bmo,
                                  EigenSolverBackend eigen_backend, int verbose)
   : num_modes(num_modes), num_vec(num_vec), eig_tol(eig_tol), which_eig(which_eig),
     linear(linear), eigen_backend(eigen_backend), verbose(verbose),
-    mat_op(bmo.GetMaterialOp()), normal(nullptr), surf_z_op(bmo.GetSurfZOp()),
-    farfield_op(bmo.GetFarfieldOp()), surf_sigma_op(bmo.GetSurfSigmaOp()),
-    surf_rz_op(bmo.GetSurfRZOp()), nd_fespace(bmo.GetNDSpace()),
-    h1_fespace(bmo.GetH1Space()), bmo(&bmo), dbc_tdof_list(dbc_tdof_list)
+    mat_op(bmo.GetMaterialOp()), normal(nullptr), surface_terms(bmo.GetSurfaceTerms()),
+    nd_fespace(bmo.GetNDSpace()), h1_fespace(bmo.GetH1Space()), bmo(&bmo),
+    dbc_tdof_list(dbc_tdof_list)
 {
   // Alias BMO-owned frequency-independent matrices; no local assembly.
   Atnr = bmo.GetAtnr();
@@ -123,9 +125,8 @@ ModeEigenSolver::ModeEigenSolver(BoundaryModeOperator &bmo,
   Btni = bmo.GetBtni();
   Bttr = bmo.GetBtt();
   mode_op_model = std::make_unique<mode_assembly::ModeOperatorModel>(
-      nd_fespace, h1_fespace, mat_op, nullptr, surf_z_op, farfield_op, surf_sigma_op,
-      surf_rz_op, *Bttr, Atnr, Atni, Btnr, dbc_tdof_list, bmo.GetPermittivityField(),
-      bmo.GetInvPermeabilityField());
+      nd_fespace, h1_fespace, mat_op, nullptr, surface_terms, *Bttr, Atnr, Atni, Btnr,
+      dbc_tdof_list, bmo.GetPermittivityField(), bmo.GetInvPermeabilityField());
 
   Init(nd_fespace.GetComm());
 }
@@ -146,6 +147,13 @@ void ModeEigenSolver::Init(MPI_Comm solver_comm)
       h1_fespace.Get().GetTrueDofOffsets(), &diag);
   auto [Br, Bi] = BuildSystemMatrixB(Bttr, nullptr, Btnr, Btni, Dnn.get());
   opB = std::make_unique<ComplexWrapperOperator>(std::move(Br), std::move(Bi));
+
+  // Initial space which satisfies the Dirichlet BCs.
+  v0.SetSize(nd_size + h1_size);
+  v0.UseDevice(true);
+  v0 = std::complex<double>(1.0, 0.0);
+  linalg::SetSubVector(v0, nd_size, nd_size + h1_size, 0.0);
+  linalg::SetSubVector(v0, dbc_tdof_list, 0.0);
 
   // Pick a communicator for the solvers: `solver_comm` if non-null (WavePort sub-
   // communicator), else the FE space comm. Ranks with no DOFs and no solver_comm
@@ -176,13 +184,19 @@ void ModeEigenSolver::AssembleFrequencyDependent(std::complex<double> omega, dou
   last_assembled_omega = omega;
   last_assembled_sigma = sigma;
   opA = mode_op_model->Assemble(omega, sigma);
+  if (mode_op_model->HasFrequencyDependentB())
+  {
+    const auto *B0 = dynamic_cast<const mfem::HypreParMatrix *>(opB->Real());
+    MFEM_VERIFY(B0, "Expected assembled real boundary mode matrix B!");
+    opB_omega = mode_op_model->AssembleB(*B0, omega);
+  }
 }
 
 ModeEigenSolver::SolveResult ModeEigenSolver::Solve(std::complex<double> omega,
-                                                    double sigma,
-                                                    const ComplexVector *initial_space)
+                                                    double sigma)
 {
   sigma_cached = sigma;
+  omega_cached = omega;
   reduced_model->ResetSolution();
 
   const bool real_frequency = (omega.imag() == 0.0);
@@ -203,13 +217,12 @@ ModeEigenSolver::SolveResult ModeEigenSolver::Solve(std::complex<double> omega,
     // not assemble the full finite-element operator.
     local_reduced_accepted = reduced_model->TrySolve(omega.real(), sigma);
   }
-  int reduced_rejected = (local_solver_rank && reduced_model->IsEnabled() &&
-                          !reduce_not_ready && !local_reduced_accepted)
-                             ? 1
-                             : 0;
+  const bool reduced_attempted = reduced_model->IsEnabled() && !reduce_not_ready;
+  int reduced_rejected =
+      (local_solver_rank && reduced_attempted && !local_reduced_accepted) ? 1 : 0;
   Mpi::GlobalMax(1, &reduced_rejected, nd_fespace.GetComm());
 
-  if (reduced_model->IsEnabled() && !reduce_not_ready && !reduced_rejected)
+  if (reduced_attempted && !reduced_rejected)
   {
     if (local_solver_rank)
     {
@@ -234,15 +247,27 @@ ModeEigenSolver::SolveResult ModeEigenSolver::Solve(std::complex<double> omega,
   // so assemble the complex-aware preconditioner on all ranks before non-port ranks
   // return. direct_pc_op only carries the assembled real matrix (2N x 2N in the
   // doubled-real case) into MfemWrapperSolver::SetOperator; its Mult is not meaningful.
+  //
+  // With complex_coarse_solve (and without pc_mat_real), the preconditioner is the exact
+  // complex-valued matrix. Otherwise, it is the real-valued approximation Ar + Ai, as for
+  // the coarse solve of MfemWrapperSolver, rather than Ar alone: the loss terms, which are
+  // imaginary at a real frequency, have the sign of the stiffness term of their block, so
+  // Ar + Ai keeps their magnitude. The conductivity term dominates the system matrix in a
+  // conductor meshed as a volume, where Ar is that of vacuum. The terms of second-order
+  // absorbing boundaries have the opposite sign: above their passivity limit at the shift,
+  // where they would cancel part of the stiffness, they take their magnitude
+  // (ModeOperatorModel::AddSecondOrderFarfieldRealPreconditioner).
   direct_pc_op.reset();
-  if (!block_pc_ptr && !linear.pc_mat_real)
+  direct_pc_block_form = false;
+  if (!block_pc_ptr)
   {
     const auto *Ar = dynamic_cast<const mfem::HypreParMatrix *>(opA->Real());
     const auto *Ai = dynamic_cast<const mfem::HypreParMatrix *>(opA->Imag());
     MFEM_VERIFY(!opA->Real() || Ar, "Expected assembled real boundary mode matrix!");
     MFEM_VERIFY(!opA->Imag() || Ai, "Expected assembled imaginary boundary mode matrix!");
     MFEM_VERIFY(Ar || Ai, "Empty boundary mode preconditioner matrix!");
-    if (linear.complex_coarse_solve && (normal || (Ar && Ai)))
+    const bool complex_pc = linear.complex_coarse_solve && !linear.pc_mat_real;
+    if (complex_pc && (normal || (Ar && Ai)))
     {
       // Wave-port solves must preserve the doubled dimension even when one matrix part is
       // absent: real and complex frequencies can otherwise alternate between N and 2N,
@@ -263,10 +288,12 @@ ModeEigenSolver::SolveResult ModeEigenSolver::Solve(std::complex<double> omega,
       block_coeffs(1, 1) = -1.0;
       std::unique_ptr<Operator> P(mfem::HypreParMatrixFromBlocks(blocks, &block_coeffs));
       direct_pc_op = std::make_unique<ComplexWrapperOperator>(std::move(P), nullptr);
+      direct_pc_block_form = true;
     }
-    else if (!linear.complex_coarse_solve && Ar && Ai)
+    else if (Ar && Ai)
     {
-      std::unique_ptr<Operator> P(mfem::Add(1.0, *Ar, 1.0, *Ai));
+      std::unique_ptr<mfem::HypreParMatrix> P(mfem::Add(1.0, *Ar, 1.0, *Ai));
+      mode_op_model->AddSecondOrderFarfieldRealPreconditioner(omega, sigma, P);
       direct_pc_op = std::make_unique<ComplexWrapperOperator>(std::move(P), nullptr);
     }
     else
@@ -287,20 +314,25 @@ ModeEigenSolver::SolveResult ModeEigenSolver::Solve(std::complex<double> omega,
   {
     // Multigrid path: assemble preconditioner operators at all levels and set on the
     // block-diagonal preconditioner. The outer Krylov solver gets the monolithic opA.
-    // The preconditioner is a real approximation built at Re(omega); the imaginary parts
-    // of the complex-ω operator are carried only by the monolithic opA above, so the
-    // matching system matrix still sees the full complex frequency.
+    // The preconditioner is built at the real frequency Re(omega), with the loss terms of
+    // the system matrix at that frequency (see AssembleAttPreconditioner); the further
+    // imaginary parts of the complex-ω operator are carried only by the monolithic opA
+    // above, so the matching system matrix still sees the full complex frequency.
     att_mg_op = AssembleAttPreconditioner(omega.real(), sigma);
     ann_mg_op = AssembleAnnPreconditioner(omega.real());
     block_pc_ptr->SetBlockOperators(*att_mg_op, *ann_mg_op);
 
     // Set the off-diagonal operator -sigma*Btn for block lower-triangular preconditioning.
-    // This captures the shift-and-invert coupling that dominates the off-diagonal.
+    // This captures the shift-and-invert coupling that dominates the off-diagonal. Btn has
+    // the terms of second-order absorbing boundaries, at the real frequency Re(omega).
     if (Btnr && std::abs(sigma) > 0.0)
     {
       auto sBtnr = std::make_unique<mfem::HypreParMatrix>(*Btnr);
       *sBtnr *= -sigma;
-      shifted_Btn_op = std::make_unique<ComplexWrapperOperator>(std::move(sBtnr), nullptr);
+      std::unique_ptr<mfem::HypreParMatrix> sBtni;
+      mode_op_model->AddSecondOrderFarfieldLowerBlock(omega.real(), sigma, sBtnr, sBtni);
+      shifted_Btn_op =
+          std::make_unique<ComplexWrapperOperator>(std::move(sBtnr), std::move(sBtni));
       block_pc_ptr->SetOffDiagonalOperator(shifted_Btn_op.get());
     }
     else
@@ -310,26 +342,27 @@ ModeEigenSolver::SolveResult ModeEigenSolver::Solve(std::complex<double> omega,
 
     ksp->SetOperators(*opA, *opA);  // opA passed twice; pc uses block_pc_ptr
   }
-  else if (linear.pc_mat_real)
-  {
-    ComplexWrapperOperator opP(opA->Real(), nullptr);
-    ksp->SetOperators(*opA, opP);
-  }
   else
   {
     MFEM_VERIFY(direct_pc_op, "Missing complex-aware boundary mode preconditioner!");
+    direct_pc->SetCallerBlockForm(direct_pc_block_form);
     ksp->SetOperators(*opA, *direct_pc_op);
   }
-  eigen->SetOperators(*opB, *opA, EigenvalueSolver::ScaleType::NONE);
+  eigen->SetOperators(opB_omega ? *opB_omega : *opB, *opA,
+                      EigenvalueSolver::ScaleType::NONE);
 
-  if (real_frequency && warm_start.Size() > 0)
-  {
-    eigen->SetInitialSpace(warm_start);
-  }
-  else if (initial_space)
-  {
-    eigen->SetInitialSpace(*initial_space);
-  }
+  // Every exact solve starts from the same vector, so that its result depends on the
+  // frequency and the shift only, not on the solves before it. Within a degenerate pair of
+  // modes (TE11 of a circular guide), the solver selects the projection of the start onto
+  // the pair, a polarization which depends on the frequency only: it is the same at every
+  // frequency in a homogeneous guide, and where the fields of the pair change with
+  // frequency, it turns continuously. The mode of the previous frequency is a poor start in
+  // a homogeneous guide: it is already a mode at the next frequency, with only roundoff
+  // along the other wanted modes, the second vector of its own pair among them, so roundoff
+  // decides which of them converge. From any single start, the second vector of an exactly
+  // degenerate pair still grows from roundoff only, so the index of a mode above such a
+  // pair is not reliable.
+  eigen->SetInitialSpace(v0);
 
   int num_conv = eigen->Solve();
   if (real_frequency)
@@ -350,7 +383,8 @@ ModeEigenSolver::SolveResult ModeEigenSolver::Solve(std::complex<double> omega,
   for (int i = 0; i < num_conv; i++)
   {
     distance[i] = mode_assembly::TargetDistance(
-        std::sqrt(-sigma - 1.0 / eigen->GetEigenvalue(i)), kn_target);
+        mode_assembly::PropagationConstant(-sigma - 1.0 / eigen->GetEigenvalue(i), omega),
+        kn_target);
   }
   mode_perm.resize(num_conv);
   std::iota(mode_perm.begin(), mode_perm.end(), 0);
@@ -359,11 +393,6 @@ ModeEigenSolver::SolveResult ModeEigenSolver::Solve(std::complex<double> omega,
 
   if (real_frequency && num_conv > 0)
   {
-    const int selected = std::min(num_modes - 1, num_conv - 1);
-    warm_start.SetSize(nd_size + h1_size);
-    warm_start.UseDevice(true);
-    eigen->GetEigenvector(mode_perm[selected], warm_start);
-    linalg::Normalize(solver_comm, warm_start);
     reduced_model->ObserveExactEigenvectors(num_conv, *eigen, mode_perm);
   }
   return {num_conv, sigma};
@@ -387,12 +416,25 @@ void ModeEigenSolver::ConfigureReducedModelTraining(std::size_t max_basis_size)
   reduced_model->ConfigureTraining(max_basis_size);
 }
 
-void ModeEigenSolver::EnableReducedModel(double adaptive_tol)
+void ModeEigenSolver::EnableReducedModel(double adaptive_tol, double basis_limit_factor)
 {
-  int has_basis = reduced_model->HasBasis() ? 1 : 0;
-  Mpi::GlobalMax(1, &has_basis, nd_fespace.GetComm());
-  reduced_model->Enable(has_basis != 0, adaptive_tol, opA.get(), last_assembled_omega,
-                        last_assembled_sigma);
+  // The basis is only stored on the processes with port unknowns. A reduced solve costs
+  // O(n³) for n basis vectors, in the dense eigenvalue problem, and an exact solve of the
+  // sparse cross-section problem with N unknowns roughly O(N^{3/2}), so the reduced model
+  // is only used with a basis of at most basis_limit_factor·√N vectors.
+  unsigned long long basis_size = reduced_model->GetBasisSize();
+  Mpi::GlobalMax(1, &basis_size, nd_fespace.GetComm());
+  std::size_t basis_limit = 0;
+  if (basis_limit_factor > 0.0)
+  {
+    const auto num_unknowns =
+        static_cast<double>(nd_fespace.GlobalTrueVSize() + h1_fespace.GlobalTrueVSize());
+    basis_limit =
+        std::max(static_cast<std::size_t>(basis_limit_factor * std::sqrt(num_unknowns)),
+                 std::size_t{1});
+  }
+  reduced_model->Enable(basis_size > 0, basis_size, basis_limit, adaptive_tol, opA.get(),
+                        last_assembled_omega, last_assembled_sigma);
 }
 
 std::complex<double> ModeEigenSolver::GetEigenvalue(int i) const
@@ -426,12 +468,142 @@ void ModeEigenSolver::GetEigenvector(int i, ComplexVector &x) const
 
 std::complex<double> ModeEigenSolver::GetPropagationConstant(int i) const
 {
-  return std::sqrt(-sigma_cached - 1.0 / GetEigenvalue(i));
+  return mode_assembly::PropagationConstant(-sigma_cached - 1.0 / GetEigenvalue(i),
+                                            omega_cached);
 }
 bool ModeEigenSolver::IsPropagating(std::complex<double> kn)
 {
   return std::abs(kn.imag()) < 0.1 * std::abs(kn.real()) && std::abs(kn.real()) > 0.0;
 }
+
+bool ModeEigenSolver::GainsEnergy(std::complex<double> kn) const
+{
+  // The components of second-order absorbing boundaries are those which make B depend on
+  // frequency, and only exist with boundary elements on some process.
+  return mode_op_model->HasFrequencyDependentB() &&
+         kn.imag() > 10.0 * eig_tol * std::abs(kn);
+}
+
+bool ModeEigenSolver::IsAffectedByNonPassiveFarfield(std::complex<double> kn,
+                                                     const ComplexVector &e) const
+{
+  if (GainsEnergy(kn))
+  {
+    return true;
+  }
+  if (!mode_op_model->IsAboveSecondOrderFarfieldPassivityLimit(omega_cached, kn))
+  {
+    return false;
+  }
+  MPI_Comm comm = nd_fespace.GetComm();
+  ComplexVector y(e.Size()), et(e.Size()), Bet(e.Size());
+  y.UseDevice(true);
+  et.UseDevice(true);
+  Bet.UseDevice(true);
+  y = 0.0;
+  mode_op_model->AddMultSecondOrderFarfieldTerms(omega_cached, kn, e, y);
+  et = e;
+  {
+    Vector etnr(et.Real(), nd_size, h1_size), etni(et.Imag(), nd_size, h1_size);
+    etnr = 0.0;
+    etni = 0.0;
+  }
+  opB->Mult(et, Bet);
+  const double share = std::abs(linalg::Dot(comm, y, e));
+  const double norm = std::norm(kn) * std::abs(linalg::Dot(comm, Bet, et));
+  return norm > 0.0 &&
+         share > std::max(0.01 * std::abs(kn.imag()) / std::abs(kn), 1.0e-12) * norm;
+}
+
+const char *ModeEigenSolver::SecondOrderFarfieldGainHint()
+{
+  return "The second-order absorbing boundary condition (\"Absorbing\" with \"Order\": 2) "
+         "is not passive on the edges of the cross-section where the effective index of a "
+         "mode exceeds √2 times the refractive index of the material: it then injects "
+         "energy into the mode, so that its loss is underestimated, or it gains energy "
+         "along the guide (Im{kn} > 0). The first-order absorbing boundary condition is "
+         "passive, and an absorbing boundary further from the guide carries less of the "
+         "field of such a mode.";
+}
+
+double ModeEigenSolver::EstimateRoundoffError(const ComplexVector &e) const
+{
+  // The real parts of the constant (with the curl-curl) and permittivity components.
+  const mfem::HypreParMatrix *C = nullptr, *M = nullptr;
+  for (const auto &component : mode_op_model->GetComponents())
+  {
+    if (component.type == mode_assembly::CoefficientType::CONSTANT)
+    {
+      C = component.Ar.get();
+    }
+    else if (component.type == mode_assembly::CoefficientType::OMEGA_SQUARED)
+    {
+      M = component.Ar.get();
+    }
+  }
+  MFEM_VERIFY(C && M, "Missing constant or permittivity terms of the mode matrix!");
+
+  MPI_Comm comm = nd_fespace.GetComm();
+  const int n = e.Size();
+  MFEM_VERIFY(n == C->Height(), "Unexpected size of the boundary mode eigenvector!");
+  Vector u(n), v(n);
+  u.UseDevice(true);
+  v.UseDevice(true);
+  {
+    const auto *er = e.Real().HostRead(), *ei = e.Imag().HostRead();
+    auto *U = u.HostWrite();
+    for (int k = 0; k < n; k++)
+    {
+      U[k] = std::hypot(er[k], ei[k]);
+    }
+  }
+  // uᵀ|A|u with a copy of A with the magnitudes of its entries, built for each call rather
+  // than kept: the solver of a wave port lives for the whole simulation.
+  auto AbsDot = [&](const mfem::HypreParMatrix &A)
+  {
+    mfem::HypreParMatrix B(A);
+    B.HostReadWrite();
+    auto *hB = (hypre_ParCSRMatrix *)B;
+    for (hypre_CSRMatrix *block : {hypre_ParCSRMatrixDiag(hB), hypre_ParCSRMatrixOffd(hB)})
+    {
+      auto *data = hypre_CSRMatrixData(block);
+      for (HYPRE_Int k = 0; k < hypre_CSRMatrixNumNonzeros(block); k++)
+      {
+        data[k] = std::abs(data[k]);
+      }
+    }
+    B.HypreRead();
+    B.Mult(u, v);
+    return linalg::Dot(comm, u, v);
+  };
+  const double roundoff = AbsDot(*C);
+  const double permittivity = std::norm(omega_cached) * AbsDot(*M);
+
+  // |eₜᴴ Cₜₜ eₜ| of the transverse field (curl-curl, London and surface inductance terms),
+  // with the real C.
+  ComplexVector et(n), Cet(n);
+  et.UseDevice(true);
+  Cet.UseDevice(true);
+  et = e;
+  linalg::SetSubVector(et, nd_size, n, 0.0);
+  C->Mult(et.Real(), Cet.Real());
+  C->Mult(et.Imag(), Cet.Imag());
+  const double constant = std::abs(linalg::Dot(comm, Cet, et));
+
+  const double denominator = constant + permittivity;
+  return (denominator > 0.0)
+             ? 0.3 * std::numeric_limits<double>::epsilon() * roundoff / denominator
+             : 0.0;
+}
+
+const char *ModeEigenSolver::RoundoffErrorHint()
+{
+  return "The mode solve loses precision when the smallest elements are many orders of "
+         "magnitude smaller than the wavelength. If the materials do not depend on "
+         "frequency, solve at a higher frequency, where the effective index and impedance "
+         "of a quasi-TEM line barely change, or avoid elements much smaller than needed.";
+}
+
 ModeEigenSolver::ComplexHypreParMatrix ModeEigenSolver::BuildSystemMatrixB(
     const mfem::HypreParMatrix *Bttr, const mfem::HypreParMatrix *Btti,
     const mfem::HypreParMatrix *Btnr, const mfem::HypreParMatrix *Btni,
@@ -477,6 +649,7 @@ void ModeEigenSolver::SetUpLinearSolver(MPI_Comm comm)
   gmres->SetRelTol(linear.tol);
   gmres->SetMaxIter(linear.max_it);
   gmres->SetRestartDim(linear.max_size);
+  gmres->SetOrthogonalization(linear.gs_orthog);
   gmres->EnableTimer();
 
   // Select sparse direct solver type. Multigrid (AMS, BoomerAMG) is not applicable for
@@ -485,16 +658,17 @@ void ModeEigenSolver::SetUpLinearSolver(MPI_Comm comm)
   if (pc_type == LinearSolver::DEFAULT || pc_type == LinearSolver::AMS ||
       pc_type == LinearSolver::BOOMER_AMG)
   {
-#if defined(MFEM_USE_SUPERLU)
-    pc_type = LinearSolver::SUPERLU;
-#elif defined(MFEM_USE_STRUMPACK)
+    // Same preference as for frequency domain problems (IoData::CheckConfiguration).
+#if defined(MFEM_USE_STRUMPACK)
     pc_type = LinearSolver::STRUMPACK;
+#elif defined(MFEM_USE_SUPERLU)
+    pc_type = LinearSolver::SUPERLU;
 #elif defined(MFEM_USE_MUMPS)
     pc_type = LinearSolver::MUMPS;
 #elif defined(MFEM_USE_CUDSS)
     pc_type = LinearSolver::CUDSS;
 #else
-    MFEM_ABORT("ModeEigenSolver requires building with SuperLU_DIST, STRUMPACK, "
+    MFEM_ABORT("ModeEigenSolver requires building with STRUMPACK, SuperLU_DIST, "
                "MUMPS, or cuDSS!");
 #endif
   }
@@ -546,10 +720,13 @@ void ModeEigenSolver::SetUpLinearSolver(MPI_Comm comm)
                  pc_type == LinearSolver::STRUMPACK_MP)
         {
 #if defined(MFEM_USE_STRUMPACK)
+          // Without the mapping of the elimination tree by factor size (not measured
+          // here): a mode solve factors a 2D matrix for few solves, so its cost is the
+          // factorization, which the STRUMPACK default mapping by operations balances.
           return std::make_unique<StrumpackSolver>(
               comm, linear.sym_factorization, linear.strumpack_compression_type,
               linear.strumpack_lr_tol, linear.strumpack_butterfly_l,
-              linear.strumpack_lossy_precision, reorder_reuse, verbose - 1);
+              linear.strumpack_lossy_precision, reorder_reuse, verbose - 1, false);
 #endif
         }
         else if (pc_type == LinearSolver::MUMPS)
@@ -557,7 +734,7 @@ void ModeEigenSolver::SetUpLinearSolver(MPI_Comm comm)
 #if defined(MFEM_USE_MUMPS)
           return std::make_unique<MumpsSolver>(
               comm, MatrixSymmetry::UNSYMMETRIC, linear.sym_factorization,
-              linear.strumpack_lr_tol, reorder_reuse, verbose - 1);
+              GetMumpsBLRTol(linear), reorder_reuse, verbose - 1);
 #endif
         }
         else if (pc_type == LinearSolver::CUDSS)
@@ -572,6 +749,7 @@ void ModeEigenSolver::SetUpLinearSolver(MPI_Comm comm)
         return {};
       }(),
       false, false, false, reorder_reuse);
+  direct_pc = pc.get();
   ksp = std::make_unique<ComplexKspSolver>(std::move(gmres), std::move(pc));
 }
 
@@ -611,7 +789,7 @@ void ModeEigenSolver::SetUpMultigridLinearSolver(MPI_Comm comm)
                 bmo->GetNDSpaceHierarchy().GetFESpaceAtLevel(0),
                 bmo->GetH1AuxSpaceHierarchy().GetFESpaceAtLevel(0), linear.ams_max_it,
                 linear.mg_smooth_it, linear.ams_vector_interp, linear.ams_singular_op,
-                linear.amg_agg_coarsen, print),
+                linear.amg_agg_coarsen, linear.ams_agglomeration_target, print),
             true, linear.complex_coarse_solve, linear.drop_small_entries,
             linear.reorder_reuse);
       case LinearSolver::BOOMER_AMG:
@@ -634,11 +812,13 @@ void ModeEigenSolver::SetUpMultigridLinearSolver(MPI_Comm comm)
       case LinearSolver::STRUMPACK:
       case LinearSolver::STRUMPACK_MP:
 #if defined(MFEM_USE_STRUMPACK)
+        // Without the mapping of the elimination tree by factor size, as in
+        // SetUpLinearSolver.
         return std::make_unique<MfemWrapperSolver<ComplexOperator>>(
             std::make_unique<StrumpackSolver>(
                 comm, linear.sym_factorization, linear.strumpack_compression_type,
                 linear.strumpack_lr_tol, linear.strumpack_butterfly_l,
-                linear.strumpack_lossy_precision, true, print),
+                linear.strumpack_lossy_precision, true, print, false),
             false, linear.complex_coarse_solve, linear.drop_small_entries,
             linear.reorder_reuse);
 #else
@@ -649,7 +829,7 @@ void ModeEigenSolver::SetUpMultigridLinearSolver(MPI_Comm comm)
 #if defined(MFEM_USE_MUMPS)
         return std::make_unique<MfemWrapperSolver<ComplexOperator>>(
             std::make_unique<MumpsSolver>(comm, MatrixSymmetry::UNSYMMETRIC,
-                                          linear.sym_factorization, linear.strumpack_lr_tol,
+                                          linear.sym_factorization, GetMumpsBLRTol(linear),
                                           true, print),
             false, linear.complex_coarse_solve, linear.drop_small_entries,
             linear.reorder_reuse);
@@ -708,6 +888,7 @@ void ModeEigenSolver::SetUpMultigridLinearSolver(MPI_Comm comm)
       {
         auto fgmres = std::make_unique<FgmresSolver<ComplexOperator>>(comm, verbose);
         fgmres->SetRestartDim(linear.max_size);
+        fgmres->SetOrthogonalization(linear.gs_orthog);
         krylov = std::move(fgmres);
       }
       break;
@@ -717,6 +898,7 @@ void ModeEigenSolver::SetUpMultigridLinearSolver(MPI_Comm comm)
       {
         auto gmres = std::make_unique<GmresSolver<ComplexOperator>>(comm, verbose);
         gmres->SetRestartDim(linear.max_size);
+        gmres->SetOrthogonalization(linear.gs_orthog);
         krylov = std::move(gmres);
       }
       break;
@@ -733,125 +915,219 @@ std::unique_ptr<ComplexMultigridOperator>
 ModeEigenSolver::AssembleAttPreconditioner(double omega, double sigma) const
 {
   MFEM_VERIFY(bmo, "AssembleAttPreconditioner requires BMO ctor (2D domain path)!");
-  const auto n_levels = bmo->GetNDSpaceHierarchy().GetNumLevels();
+  const auto &nd_spaces = bmo->GetNDSpaceHierarchy();
+  const auto &h1_aux_spaces = bmo->GetH1AuxSpaceHierarchy();
+  const auto n_levels = nd_spaces.GetNumLevels();
   auto B = std::make_unique<ComplexMultigridOperator>(n_levels);
 
   // Material coefficients (same at all levels — indexed by element attribute, not by p).
   // The 2D MaterialOperator exposes the scalar out-of-plane μ⁻¹ directly via
   // GetCurlCurlInvPermeability(); material rotation (if any) was baked into iodata before
   // the operator was built.
-  const MaterialField *eps_field = bmo->GetPermittivityField();
-  const MaterialField *muinv_field = bmo->GetInvPermeabilityField();
-  const bool has_fields = (eps_field != nullptr || muinv_field != nullptr) &&
-                          !HasGeometricLevels(bmo->GetNDSpaceHierarchy());
-  const auto &attr = mat_op.GetAttributeToMaterial();
+  const auto &attr_to_mat = mat_op.GetAttributeToMaterial();
+  MaterialPropertyCoefficient muinv_cc_func(attr_to_mat,
+                                            mat_op.GetCurlCurlInvPermeability());
 
-  // Preconditioner mass coefficient: -omega^2 eps - sigma/mu (+ London). When
-  // pc_mat_shifted is enabled (config), use absolute values to ensure well-conditioning
-  // near the shift target (where -omega^2 eps + kn^2/mu ≈ 0). This follows
-  // SpaceOperator's pc_mat_shifted pattern.
-  const bool shifted = linear.pc_mat_shifted;
+  // Preconditioner mass coefficient, from that of the system matrix at the real frequency
+  // ω: -ω² ε (1 - i tan(δ)) + iωσ - σ_shift ν (+ London), with the in-plane inverse
+  // permeability rotated by 90 degrees, ν, of Btt (mode_assembly::
+  // GetTransverseInvPermeability). When pc_mat_shifted is enabled
+  // (config), use absolute values of the real terms to ensure well-conditioning near the
+  // shift target (where -ω² ε + kₙ²/μ ≈ 0). This follows SpaceOperator's pc_mat_shifted
+  // pattern. As for frequency domain problems (SpaceOperator::AssemblePreconditioner), the
+  // loss terms, imaginary in the system matrix, form the imaginary part of the
+  // preconditioner, or with pc_mat_real, their magnitudes are added to its real part, with
+  // |ε| for the permittivity. The conductivity term dominates the system matrix in a
+  // conductor meshed as a volume, where a preconditioner without it would be that of
+  // vacuum.
+  const bool shifted = linear.pc_mat_shifted, real_pc = linear.pc_mat_real;
   const double mass_coeff = shifted ? std::abs(omega * omega) : (-omega * omega);
   const double shift_coeff = shifted ? std::abs(sigma) : (-sigma);
-
-  // Boundary coefficients for preconditioner (real part only, matching SpaceOperator).
-  int max_bdr_attr = mat_op.MaxCeedBdrAttribute();
-  MaterialPropertyCoefficient fbr(max_bdr_attr);
-  surf_z_op.AddStiffnessBdrCoefficients(1.0, fbr);
-  surf_z_op.AddMassBdrCoefficients(shifted ? std::abs(omega * omega) : (-omega * omega),
-                                   fbr);
-  farfield_op.AddDampingBdrCoefficients(omega, fbr);
-  surf_sigma_op.AddExtraSystemBdrCoefficients(omega, fbr, fbr);
-  surf_rz_op.AddExtraSystemBdrCoefficients(omega, fbr, fbr);
-
-  // Assemble ND operators at all levels from one BilinearForm. Unlike SpaceOperator's
-  // configured-coarse/active-fine split, these domain coefficients are always nonzero.
-  constexpr bool assemble_q_data = false;
-  // The integrators store pointers to the coefficients, which must outlive assembly.
-  std::vector<std::unique_ptr<MaterialPropertyCoefficient>> coeffs;
-  auto add_coeff = [&coeffs](MaterialPropertyCoefficient c)
+  const auto *eps = bmo->GetPermittivityField();
+  const auto *mu = bmo->GetInvPermeabilityField();
+  const auto &permittivity =
+      real_pc ? mat_op.GetPermittivityAbs() : mat_op.GetPermittivityReal();
+  const auto nu =
+      mode_assembly::GetTransverseInvPermeability(mat_op.GetInvPermeability(), normal);
+  auto eps_mass =
+      mode_assembly::MakeMaterialCoefficient(attr_to_mat, permittivity, mass_coeff, eps);
+  auto mu_mass = mode_assembly::MakeMaterialCoefficient(attr_to_mat, nu, shift_coeff, mu);
+  auto mu_curl = mode_assembly::MakeMaterialCoefficient(
+      attr_to_mat, mat_op.GetCurlCurlInvPermeability(), 1.0, mu);
+  MaterialPropertyCoefficient fr(mat_op.MaxCeedAttribute());
+  if (!eps)
   {
-    coeffs.push_back(std::make_unique<MaterialPropertyCoefficient>(std::move(c)));
-    return coeffs.back().get();
-  };
+    fr.AddCoefficient(attr_to_mat, permittivity, mass_coeff);
+  }
+  if (!mu)
   {
-    BilinearForm att(bmo->GetNDSpaceHierarchy().GetFinestFESpace());
-    BilinearForm att_aux(bmo->GetH1AuxSpaceHierarchy().GetFinestFESpace());
-    if (!has_fields)
+    fr.AddCoefficient(attr_to_mat, nu, shift_coeff);
+  }
+  if (mat_op.HasLondonDepth())
+  {
+    fr.AddCoefficient(attr_to_mat, mat_op.GetInvLondonDepth(), 1.0);
+  }
+  MaterialPropertyCoefficient fi(mat_op.MaxCeedAttribute());
+  if (mat_op.HasConductivity())
+  {
+    (real_pc ? fr : fi)
+        .AddCoefficient(attr_to_mat, mat_op.GetConductivity(),
+                        real_pc ? std::abs(omega) : omega);
+  }
+  MaterialPropertyCoefficient eps_imag(mat_op.MaxCeedAttribute());
+  if (!real_pc && mat_op.HasLossTangent())
+  {
+    (eps ? eps_imag : fi)
+        .AddCoefficient(attr_to_mat, mat_op.GetPermittivityImag(), -omega * omega);
+  }
+  // Frequency-dependent permittivity beyond ε∞: Re g is mass-like, shifted like the
+  // ε∞ mass; Im g is loss-like, treated as the other imaginary terms above.
+  for (std::size_t i = 0; i < mat_op.NumFrequencyDependentPermittivityMaterials(); i++)
+  {
+    if (mat_op.HasFrequencyDependentPermittivityA2(i) &&
+        mat_op.HasFrequencyDependentPermittivitySupport(i))
     {
-      const auto *muinv_cc_func = add_coeff(
-          MaterialPropertyCoefficient(attr, mat_op.GetCurlCurlInvPermeability()));
-      MaterialPropertyCoefficient eps_shifted_pc(attr, mat_op.GetPermittivityReal(),
-                                                 mass_coeff);
-      eps_shifted_pc.AddCoefficient(attr, mat_op.GetInvPermeability(), shift_coeff);
-      if (mat_op.HasLondonDepth())
+      const auto g = mat_op.EvaluateFrequencyDependentPermittivityA2(
+          i, std::complex<double>(0.0, omega));
+      const auto attrs =
+          mat_op.GetCeedAttributes(mat_op.GetFrequencyDependentPermittivityAttributes(i));
+      fr.AddMaterialProperty(attrs, shifted ? std::abs(g.real()) : g.real());
+      if (g.imag() != 0.0)
       {
-        eps_shifted_pc.AddCoefficient(attr, mat_op.GetInvLondonDepth(), 1.0);
+        (real_pc ? fr : fi).AddMaterialProperty(attrs, g.imag());
       }
-      const auto *eps_pc = add_coeff(std::move(eps_shifted_pc));
-      att.AddDomainIntegrator<CurlCurlMassIntegrator>(*muinv_cc_func, *eps_pc);
-      att_aux.AddDomainIntegrator<DiffusionIntegrator>(*eps_pc);
+    }
+  }
+
+  // Boundary coefficients, with the losses of the resistive surface impedance, absorbing,
+  // surface conductivity, and rational impedance boundaries in the same way (with the real
+  // and imaginary parts of the complex coefficients summed for pc_mat_real, like in
+  // SpaceOperator, and the magnitude of those of absorbing boundaries next to a
+  // frequency-dependent material, see SurfaceTerms).
+  const int max_bdr_attr = mat_op.MaxCeedBdrAttribute();
+  MaterialPropertyCoefficient fbr(max_bdr_attr), fbi(max_bdr_attr);
+  auto &fb_loss = real_pc ? fbr : fbi;
+  const double damp_coeff = real_pc ? std::abs(omega) : omega;
+  surface_terms.AddStiffnessBdrCoefficients(1.0, fbr);
+  surface_terms.AddMassBdrCoefficients(mass_coeff, fbr);
+  surface_terms.AddDampingBdrCoefficients(damp_coeff, fb_loss);
+  surface_terms.AddPreconditionerExtraSystemBdrMassCoefficients(omega, fbr, fb_loss);
+  // The boundary mass -σ β(ω) M of second-order absorbing boundaries (see
+  // mode_assembly::ModeOperatorModel), shifted like the domain term of Btt, with the terms
+  // of the system, except for the magnitude next to a frequency-dependent material or in a
+  // real-valued preconditioner, like the damping of the absorbing boundaries.
+  for (int i = 0; i < surface_terms.GetNumSecondOrderFarfieldTerms(); i++)
+  {
+    const auto coeff =
+        shift_coeff * surface_terms.GetSecondOrderFarfieldTermScale(i, omega);
+    if (real_pc || i > 0)
+    {
+      surface_terms.AddSecondOrderFarfieldTermCoefficients(i, fb_loss, std::abs(coeff));
     }
     else
     {
-      // Split the combined curl-curl + mass operator so each term can use its own field.
-      const auto *muinv_cc = add_coeff(mode_assembly::MakeMaterialCoefficient(
-          attr, mat_op.GetCurlCurlInvPermeability(), 1.0, muinv_field));
-      att.AddDomainIntegrator<CurlCurlIntegrator>(*muinv_cc).SetMaterialField(muinv_field);
-      const auto *eps_mass = add_coeff(mode_assembly::MakeMaterialCoefficient(
-          attr, mat_op.GetPermittivityReal(), mass_coeff, eps_field));
-      att.AddDomainIntegrator<VectorFEMassIntegrator>(*eps_mass).SetMaterialField(eps_field);
-      const auto *muinv_mass = add_coeff(mode_assembly::MakeMaterialCoefficient(
-          attr, mat_op.GetInvPermeability(), shift_coeff, muinv_field));
-      att.AddDomainIntegrator<VectorFEMassIntegrator>(*muinv_mass)
-          .SetMaterialField(muinv_field);
-      // The auxiliary H1 (Hiptmair) operator uses the same coefficient as a diffusion.
-      const auto *eps_diff = add_coeff(mode_assembly::MakeMaterialCoefficient(
-          attr, mat_op.GetPermittivityReal(), mass_coeff, eps_field));
-      att_aux.AddDomainIntegrator<DiffusionIntegrator>(*eps_diff).SetMaterialField(eps_field);
-      const auto *muinv_diff = add_coeff(mode_assembly::MakeMaterialCoefficient(
-          attr, mat_op.GetInvPermeability(), shift_coeff, muinv_field));
-      att_aux.AddDomainIntegrator<DiffusionIntegrator>(*muinv_diff)
-          .SetMaterialField(muinv_field);
-      if (mat_op.HasLondonDepth())
-      {
-        MaterialPropertyCoefficient london_t(attr.Size());
-        london_t.AddCoefficient(attr, mat_op.GetInvLondonDepth(), 1.0);
-        const auto *london = add_coeff(std::move(london_t));
-        att.AddDomainIntegrator<VectorFEMassIntegrator>(*london);
-        att_aux.AddDomainIntegrator<DiffusionIntegrator>(*london);
-      }
+      surface_terms.AddSecondOrderFarfieldTermCoefficients(i, fbr, coeff.real());
+      surface_terms.AddSecondOrderFarfieldTermCoefficients(i, fbi, coeff.imag());
     }
-    if (!fbr.empty())
-    {
-      att.AddBoundaryIntegrator<VectorFEMassIntegrator>(fbr);
-      att_aux.AddBoundaryIntegrator<DiffusionIntegrator>(fbr);
-    }
-    auto att_ops = att.Assemble(bmo->GetNDSpaceHierarchy(), skip_zeros);
-    auto att_aux_ops = att_aux.Assemble(bmo->GetH1AuxSpaceHierarchy(), skip_zeros);
+  }
+  const bool has_imag = AnyNonEmpty(solver_comm, {&eps_imag, &fi, &fbi});
 
-    for (std::size_t l = 0; l < n_levels; l++)
+  // Assemble ND operators at all levels, and the auxiliary H1 operators for Hiptmair
+  // smoothing from the same mass coefficients. Unlike SpaceOperator's configured-coarse/
+  // active-fine split, the real domain coefficients are always nonzero.
+  auto AssembleND = [&](const MaterialPropertyCoefficient *muinv,
+                        const MaterialPropertyCoefficient &f,
+                        const MaterialPropertyCoefficient &fb)
+  {
+    BilinearForm a(nd_spaces.GetFinestFESpace());
+    if (muinv && (eps || mu))
     {
-      const auto &nd_fespace_l = bmo->GetNDSpaceHierarchy().GetFESpaceAtLevel(l);
-      auto B_l = std::make_unique<ComplexParOperator>(std::move(att_ops[l]), nullptr,
-                                                      nd_fespace_l);
-      if (l < bmo->GetNDDbcTDofLists().size())
+      a.AddDomainIntegrator<CurlCurlIntegrator>(mu_curl).SetMaterialField(mu);
+      if (eps)
       {
-        B_l->SetEssentialTrueDofs(bmo->GetNDDbcTDofLists()[l],
-                                  Operator::DiagonalPolicy::DIAG_ONE);
+        a.AddDomainIntegrator<VectorFEMassIntegrator>(eps_mass).SetMaterialField(eps);
       }
-      B->AddOperator(std::move(B_l));
-
-      const auto &h1_aux_l = bmo->GetH1AuxSpaceHierarchy().GetFESpaceAtLevel(l);
-      auto B_aux_l = std::make_unique<ComplexParOperator>(std::move(att_aux_ops[l]),
-                                                          nullptr, h1_aux_l);
-      if (l < bmo->GetH1AuxDbcTDofLists().size())
+      if (mu)
       {
-        B_aux_l->SetEssentialTrueDofs(bmo->GetH1AuxDbcTDofLists()[l],
-                                      Operator::DiagonalPolicy::DIAG_ONE);
+        a.AddDomainIntegrator<VectorFEMassIntegrator>(mu_mass).SetMaterialField(mu);
       }
-      B->AddAuxiliaryOperator(std::move(B_aux_l));
+      if (!f.empty())
+      {
+        a.AddDomainIntegrator<VectorFEMassIntegrator>(f);
+      }
     }
+    else if (muinv)
+    {
+      a.AddDomainIntegrator<CurlCurlMassIntegrator>(*muinv, f);
+    }
+    else if (!f.empty())
+    {
+      a.AddDomainIntegrator<VectorFEMassIntegrator>(f);
+    }
+    if (!muinv && !eps_imag.empty())
+    {
+      a.AddDomainIntegrator<VectorFEMassIntegrator>(eps_imag).SetMaterialField(eps);
+    }
+    if (!fb.empty())
+    {
+      a.AddBoundaryIntegrator<VectorFEMassIntegrator>(fb);
+    }
+    return a.Assemble(nd_spaces, skip_zeros);
+  };
+  auto AssembleAux = [&](const MaterialPropertyCoefficient &f,
+                         const MaterialPropertyCoefficient &fb, bool real)
+  {
+    BilinearForm a(h1_aux_spaces.GetFinestFESpace());
+    if (real && eps)
+    {
+      a.AddDomainIntegrator<DiffusionIntegrator>(eps_mass).SetMaterialField(eps);
+    }
+    if (real && mu)
+    {
+      a.AddDomainIntegrator<DiffusionIntegrator>(mu_mass).SetMaterialField(mu);
+    }
+    if (!f.empty())
+    {
+      a.AddDomainIntegrator<DiffusionIntegrator>(f);
+    }
+    if (!real && !eps_imag.empty())
+    {
+      a.AddDomainIntegrator<DiffusionIntegrator>(eps_imag).SetMaterialField(eps);
+    }
+    if (!fb.empty())
+    {
+      a.AddBoundaryIntegrator<DiffusionIntegrator>(fb);
+    }
+    return a.Assemble(h1_aux_spaces, skip_zeros);
+  };
+  auto att_ops = AssembleND(&muinv_cc_func, fr, fbr);
+  auto att_aux_ops = AssembleAux(fr, fbr, true);
+  std::vector<std::unique_ptr<Operator>> att_i_ops(n_levels), att_aux_i_ops(n_levels);
+  if (has_imag)
+  {
+    att_i_ops = AssembleND(nullptr, fi, fbi);
+    att_aux_i_ops = AssembleAux(fi, fbi, false);
+  }
+  for (std::size_t l = 0; l < n_levels; l++)
+  {
+    auto B_l = std::make_unique<ComplexParOperator>(
+        std::move(att_ops[l]), std::move(att_i_ops[l]), nd_spaces.GetFESpaceAtLevel(l));
+    if (l < bmo->GetNDDbcTDofLists().size())
+    {
+      B_l->SetEssentialTrueDofs(bmo->GetNDDbcTDofLists()[l],
+                                Operator::DiagonalPolicy::DIAG_ONE);
+    }
+    B->AddOperator(std::move(B_l));
+
+    auto B_aux_l = std::make_unique<ComplexParOperator>(std::move(att_aux_ops[l]),
+                                                        std::move(att_aux_i_ops[l]),
+                                                        h1_aux_spaces.GetFESpaceAtLevel(l));
+    if (l < bmo->GetH1AuxDbcTDofLists().size())
+    {
+      B_aux_l->SetEssentialTrueDofs(bmo->GetH1AuxDbcTDofLists()[l],
+                                    Operator::DiagonalPolicy::DIAG_ONE);
+    }
+    B->AddAuxiliaryOperator(std::move(B_aux_l));
   }
 
   return B;
@@ -861,91 +1137,168 @@ std::unique_ptr<ComplexMultigridOperator>
 ModeEigenSolver::AssembleAnnPreconditioner(double omega) const
 {
   MFEM_VERIFY(bmo, "AssembleAnnPreconditioner requires BMO ctor (2D domain path)!");
-  const auto n_levels = bmo->GetH1SpaceHierarchy().GetNumLevels();
+  const auto &h1_spaces = bmo->GetH1SpaceHierarchy();
+  const auto n_levels = h1_spaces.GetNumLevels();
   auto B = std::make_unique<ComplexMultigridOperator>(n_levels);
 
-  // Material coefficients matching AssembleAnn (real part only). The negative diffusion
-  // sign from the IBP is preserved — this matches the actual operator. In-plane tensors
-  // (μ⁻¹, ε) and scalar out-of-plane components are already in the local frame.
-  const MaterialField *eps_field = bmo->GetPermittivityField();
-  const MaterialField *muinv_field = bmo->GetInvPermeabilityField();
-  const bool has_fields = (eps_field != nullptr || muinv_field != nullptr) &&
-                          !HasGeometricLevels(bmo->GetH1SpaceHierarchy());
-  const auto &attr = mat_op.GetAttributeToMaterial();
-
-  // Boundary coefficients (real part only).
-  int max_bdr_attr = mat_op.MaxCeedBdrAttribute();
-  MaterialPropertyCoefficient nn_fbr(max_bdr_attr);
-  surf_z_op.AddStiffnessBdrCoefficients(-1.0, nn_fbr);
-  surf_z_op.AddMassBdrCoefficients(omega * omega, nn_fbr);
+  // Material coefficients matching the system matrix at the real frequency ω, with the
+  // negative diffusion from the IBP and the mass coefficient ω² ε (1 - i tan(δ)) - iωσ
+  // (- London), whose loss terms are treated as for the ND block (see
+  // AssembleAttPreconditioner), and the diffusion with the in-plane inverse permeability
+  // rotated by 90 degrees, ν, of Ann (mode_assembly::GetTransverseInvPermeability).
+  // In-plane tensors (μ⁻¹, ε) and scalar out-of-plane components are already in the
+  // local frame.
+  const auto &attr_to_mat = mat_op.GetAttributeToMaterial();
+  const bool real_pc = linear.pc_mat_real;
+  const auto *eps = bmo->GetPermittivityField();
+  const auto *mu = bmo->GetInvPermeabilityField();
+  auto neg_muinv_func = mode_assembly::MakeMaterialCoefficient(
+      attr_to_mat,
+      mode_assembly::GetTransverseInvPermeability(mat_op.GetInvPermeability(), normal),
+      -1.0, mu);
+  const auto &permittivity =
+      real_pc ? mat_op.GetPermittivityAbsScalar() : mat_op.GetPermittivityScalar();
+  auto eps_mass =
+      mode_assembly::MakeMaterialCoefficient(attr_to_mat, permittivity, omega * omega, eps);
+  MaterialPropertyCoefficient fr(mat_op.MaxCeedAttribute());
+  if (!eps)
   {
-    MaterialPropertyCoefficient cond_r(max_bdr_attr);
-    surf_sigma_op.AddExtraSystemBdrCoefficients(omega, cond_r, cond_r);
-    surf_rz_op.AddExtraSystemBdrCoefficients(omega, cond_r, cond_r);
-    if (!cond_r.empty())
+    fr.AddCoefficient(attr_to_mat, permittivity, omega * omega);
+  }
+  if (mat_op.HasLondonDepth())
+  {
+    fr.AddCoefficient(attr_to_mat, mat_op.GetInvLondonDepthScalar(), -1.0);
+  }
+  MaterialPropertyCoefficient fi(mat_op.MaxCeedAttribute());
+  if (mat_op.HasConductivity())
+  {
+    (real_pc ? fr : fi)
+        .AddCoefficient(attr_to_mat, mat_op.GetConductivityScalar(),
+                        real_pc ? -std::abs(omega) : -omega);
+  }
+  MaterialPropertyCoefficient eps_imag(mat_op.MaxCeedAttribute());
+  if (!real_pc && mat_op.HasLossTangent())
+  {
+    (eps ? eps_imag : fi)
+        .AddCoefficient(attr_to_mat, mat_op.GetPermittivityImagScalar(), omega * omega);
+  }
+  // Frequency-dependent permittivity beyond ε∞: -g, with the opposite sign of the ND
+  // block in both real and imaginary slots.
+  for (std::size_t i = 0; i < mat_op.NumFrequencyDependentPermittivityMaterials(); i++)
+  {
+    if (mat_op.HasFrequencyDependentPermittivityA2(i) &&
+        mat_op.HasFrequencyDependentPermittivitySupport(i))
     {
-      cond_r *= -1.0;
-      nn_fbr.AddCoefficient(cond_r.GetAttributeToMaterial(),
-                            cond_r.GetMaterialProperties());
+      const auto g = mat_op.EvaluateFrequencyDependentPermittivityA2(
+          i, std::complex<double>(0.0, omega));
+      const auto attrs =
+          mat_op.GetCeedAttributes(mat_op.GetFrequencyDependentPermittivityAttributes(i));
+      fr.AddMaterialProperty(attrs, -g.real());
+      if (g.imag() != 0.0)
+      {
+        (real_pc ? fr : fi).AddMaterialProperty(attrs, -g.imag());
+      }
     }
   }
 
-  // Assemble H1 operators at all levels using hierarchy-aware assembly.
-  std::vector<std::unique_ptr<MaterialPropertyCoefficient>> coeffs;
-  auto add_coeff = [&coeffs](MaterialPropertyCoefficient c)
+  // Boundary coefficients, with the opposite sign of those of the ND block.
+  const int max_bdr_attr = mat_op.MaxCeedBdrAttribute();
+  MaterialPropertyCoefficient fbr(max_bdr_attr), fbi(max_bdr_attr);
+  auto &fb_loss = real_pc ? fbr : fbi;
+  const double damp_coeff = real_pc ? std::abs(omega) : omega;
+  surface_terms.AddStiffnessBdrCoefficients(-1.0, fbr);
+  surface_terms.AddMassBdrCoefficients(omega * omega, fbr);
+  surface_terms.AddScalarDampingBdrCoefficients(-damp_coeff, fb_loss);
   {
-    coeffs.push_back(std::make_unique<MaterialPropertyCoefficient>(std::move(c)));
-    return coeffs.back().get();
-  };
-  {
-    BilinearForm ann(bmo->GetH1SpaceHierarchy().GetFinestFESpace());
-    if (!has_fields)
+    MaterialPropertyCoefficient robin_r(max_bdr_attr), robin_i(max_bdr_attr);
+    auto &robin_loss = real_pc ? robin_r : robin_i;
+    surface_terms.AddScalarPreconditionerExtraSystemBdrMassCoefficients(omega, robin_r,
+                                                                        robin_loss);
+    for (auto [robin, fb] : {std::pair{&robin_r, &fbr}, std::pair{&robin_i, &fbi}})
     {
-      const auto *neg_muinv_func =
-          add_coeff(MaterialPropertyCoefficient(attr, mat_op.GetInvPermeability(), -1.0));
-      MaterialPropertyCoefficient poseps_h1_func(attr, mat_op.GetPermittivityScalar(),
-                                                 omega * omega);
-      if (mat_op.HasLondonDepth())
+      if (!robin->empty())
       {
-        poseps_h1_func.AddCoefficient(attr, mat_op.GetInvLondonDepthScalar(), -1.0);
+        *robin *= -1.0;
+        fb->AddCoefficient(robin->GetAttributeToMaterial(), robin->GetMaterialProperties());
       }
-      const auto *poseps = add_coeff(std::move(poseps_h1_func));
-      ann.AddDomainIntegrator<DiffusionMassIntegrator>(*neg_muinv_func, *poseps);
+    }
+  }
+  // The boundary diffusion -β(ω) D of second-order absorbing boundaries (see
+  // mode_assembly::ModeOperatorModel), as for the ND block, with the opposite sign.
+  MaterialPropertyCoefficient dfbr(max_bdr_attr), dfbi(max_bdr_attr);
+  auto &dfb_loss = real_pc ? dfbr : dfbi;
+  for (int i = 0; i < surface_terms.GetNumSecondOrderFarfieldTerms(); i++)
+  {
+    const auto beta = surface_terms.GetSecondOrderFarfieldTermScale(i, omega);
+    if (real_pc || i > 0)
+    {
+      surface_terms.AddSecondOrderFarfieldTermCoefficients(i, dfb_loss, -std::abs(beta));
     }
     else
     {
-      // Split the combined diffusion + mass operator so each term uses its own field.
-      const auto *neg_muinv = add_coeff(mode_assembly::MakeMaterialCoefficient(
-          attr, mat_op.GetInvPermeability(), -1.0, muinv_field));
-      ann.AddDomainIntegrator<DiffusionIntegrator>(*neg_muinv).SetMaterialField(muinv_field);
-      const auto *eps_mass = add_coeff(mode_assembly::MakeMaterialCoefficient(
-          attr, mat_op.GetPermittivityScalar(), omega * omega, eps_field));
-      ann.AddDomainIntegrator<MassIntegrator>(*eps_mass).SetMaterialField(eps_field);
-      if (mat_op.HasLondonDepth())
-      {
-        MaterialPropertyCoefficient london_n(attr.Size());
-        london_n.AddCoefficient(attr, mat_op.GetInvLondonDepthScalar(), -1.0);
-        ann.AddDomainIntegrator<MassIntegrator>(*add_coeff(std::move(london_n)));
-      }
+      surface_terms.AddSecondOrderFarfieldTermCoefficients(i, dfbr, -beta.real());
+      surface_terms.AddSecondOrderFarfieldTermCoefficients(i, dfbi, -beta.imag());
     }
-    if (!nn_fbr.empty())
-    {
-      ann.AddBoundaryIntegrator<MassIntegrator>(nn_fbr);
-    }
-    auto ann_ops = ann.Assemble(bmo->GetH1SpaceHierarchy(), skip_zeros);
+  }
+  const bool has_imag = AnyNonEmpty(solver_comm, {&eps_imag, &fi, &fbi, &dfbi});
 
-    for (std::size_t l = 0; l < n_levels; l++)
+  // Assemble H1 operators at all levels using hierarchy-aware assembly.
+  auto AssembleH1 = [&](const MaterialPropertyCoefficient *neg_muinv,
+                        const MaterialPropertyCoefficient &f,
+                        const MaterialPropertyCoefficient &fb,
+                        const MaterialPropertyCoefficient &dfb)
+  {
+    BilinearForm a(h1_spaces.GetFinestFESpace());
+    if (neg_muinv && (eps || mu))
     {
-      const auto &h1_fespace_l = bmo->GetH1SpaceHierarchy().GetFESpaceAtLevel(l);
-      auto B_l = std::make_unique<ComplexParOperator>(std::move(ann_ops[l]), nullptr,
-                                                      h1_fespace_l);
-      if (l < bmo->GetH1DbcTDofLists().size())
+      a.AddDomainIntegrator<DiffusionIntegrator>(*neg_muinv).SetMaterialField(mu);
+      if (eps)
       {
-        B_l->SetEssentialTrueDofs(bmo->GetH1DbcTDofLists()[l],
-                                  Operator::DiagonalPolicy::DIAG_ONE);
+        a.AddDomainIntegrator<MassIntegrator>(eps_mass).SetMaterialField(eps);
       }
-      B->AddOperator(std::move(B_l));
+      if (!f.empty())
+      {
+        a.AddDomainIntegrator<MassIntegrator>(f);
+      }
     }
+    else if (neg_muinv)
+    {
+      a.AddDomainIntegrator<DiffusionMassIntegrator>(*neg_muinv, f);
+    }
+    else if (!f.empty())
+    {
+      a.AddDomainIntegrator<MassIntegrator>(f);
+    }
+    if (!neg_muinv && !eps_imag.empty())
+    {
+      a.AddDomainIntegrator<MassIntegrator>(eps_imag).SetMaterialField(eps);
+    }
+    if (!fb.empty())
+    {
+      a.AddBoundaryIntegrator<MassIntegrator>(fb);
+    }
+    if (!dfb.empty())
+    {
+      a.AddBoundaryIntegrator<DiffusionIntegrator>(dfb);
+    }
+    return a.Assemble(h1_spaces, skip_zeros);
+  };
+  auto ann_ops = AssembleH1(&neg_muinv_func, fr, fbr, dfbr);
+  std::vector<std::unique_ptr<Operator>> ann_i_ops(n_levels);
+  if (has_imag)
+  {
+    ann_i_ops = AssembleH1(nullptr, fi, fbi, dfbi);
+  }
+  for (std::size_t l = 0; l < n_levels; l++)
+  {
+    auto B_l = std::make_unique<ComplexParOperator>(
+        std::move(ann_ops[l]), std::move(ann_i_ops[l]), h1_spaces.GetFESpaceAtLevel(l));
+    if (l < bmo->GetH1DbcTDofLists().size())
+    {
+      B_l->SetEssentialTrueDofs(bmo->GetH1DbcTDofLists()[l],
+                                Operator::DiagonalPolicy::DIAG_ONE);
+    }
+    B->AddOperator(std::move(B_l));
   }
 
   return B;

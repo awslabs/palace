@@ -29,7 +29,7 @@ concurrency:
 env:
   # Must match the sole buildcache writer configured in palace-ci/action.yml.
   SPACK_VERSION: releases/v1.2
-  SPACK_PACKAGES_COMMIT: ef05700808eb32fe932a76de9254a3c4a5f94f2c
+  SPACK_PACKAGES_COMMIT: 83a7913e7f6e0f46b403dca3f1bba7598d3d188e
   GITHUB_USER: ${{ github.actor }}
   GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -42,13 +42,14 @@ jobs:
     outputs:
       should_build: ${{ steps.decide.outputs.should_build }}
     steps:
-      - uses: actions/checkout@v6
-      - uses: dorny/paths-filter@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         id: filter
         with:
           filters: |
             test:
               - 'palace/**'
+              - 'CMakeLists.txt'
               - 'cmake/**'
               - 'docs/**'
               - 'extern/**'
@@ -71,16 +72,16 @@ jobs:
 
   build-docs:
     needs: filter
-    runs-on: palace_ubuntu-latest_16-core
+    runs-on: ${{ github.repository == 'awslabs/palace' && 'palace_ubuntu-latest_16-core' || 'ubuntu-26.04' }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: needs.filter.outputs.should_build == 'true'
         with:
           ref: ${{ inputs.deploy_tag || github.ref }}
 
       - name: Setup Spack
         if: needs.filter.outputs.should_build == 'true'
-        uses: spack/setup-spack@v3
+        uses: spack/setup-spack@16b756799ede8b28951287f89bcd3fdb32ec1ca3 # v3.0.0
         with:
           # Pin to the Spack 1.2 release series (matching the self-hosted
           # runners) instead of the moving `develop` branch. spack@1.2 pairs
@@ -108,9 +109,6 @@ jobs:
               fi
             fi
           done
-  
-          # Workaround for https://github.com/spack/spack/issues/51505
-          ln -s "$(spack location --repo builtin)"/packages/mfem "$PALACE_DIR"/spack_repo/local/packages/
   
       - name: Setup Environment
         if: needs.filter.outputs.should_build == 'true'
@@ -147,6 +145,10 @@ jobs:
                   id_variable: GITHUB_USER
                   secret_variable: GITHUB_TOKEN
           EOF
+          # Forks cannot read or write the GHCR buildcache.
+          if [[ "${GITHUB_REPOSITORY}" != 'awslabs/palace' ]]; then
+            spack -e . mirror remove local-buildcache
+          fi
 
       - name: Configure External Packages
         if: needs.filter.outputs.should_build == 'true'
@@ -155,6 +157,8 @@ jobs:
           #   - python : often distributed python isn't feature complete / not all dependencies get detected
           #   - OpenSSL / OpenSSH : since they are in /usr, spack struggles. It's common to rebuild these
           #   - ncurses / bzip2 / xz / curl : caused build issues. We pull these from GHCR cache after first build
+          #   - zlib : the external at /usr has no libz.so in /usr/lib{,64}, so Spack searches all of /usr
+          #     and also finds the Android NDK copies on the runner; MFEM then links the NDK libc
           spack -e . external find --all \
             --exclude openssl \
             --exclude openssh \
@@ -162,6 +166,7 @@ jobs:
             --exclude ncurses \
             --exclude bzip2 \
             --exclude xz \
+            --exclude zlib \
             --exclude curl
 
       - name: Configure Compilers for Spack
@@ -205,13 +210,24 @@ jobs:
         # If you want to use the branch-local source instead (should we always do this?)
         # spack -e . develop --path=$(pwd) palace@git."${{ github.head_ref || github.ref_name }}"=develop
 
-      - uses: julia-actions/setup-julia@v2
+      - uses: julia-actions/setup-julia@da908477b5db94c10ffce8cfea9f2b3b9d5db687 # v3.0.3
+        id: setup-julia
         if: needs.filter.outputs.should_build == 'true'
         with:
           version: '1'
 
-      - uses: julia-actions/cache@v3
+      # Restore the Julia depot on every run but save it only from main, and only
+      # when the resolved packages (docs/Manifest.toml) changed. A cache saved from a
+      # pull request is visible only to that pull request, and at several hundred
+      # MB each they used up the repository's 10 GB cache.
+      - name: Restore Julia depot
+        id: julia-cache
         if: needs.filter.outputs.should_build == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.julia
+          key: julia-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-julia.outputs.julia-version }}
+          restore-keys: julia-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-julia.outputs.julia-version }}-
 
       - name: Build and deploy
         if: needs.filter.outputs.should_build == 'true'
@@ -231,6 +247,15 @@ jobs:
           julia --project=docs -e 'using Pkg; Pkg.instantiate()'
           julia --project=docs --color=yes docs/make.jl
 
+      - name: Save Julia depot
+        if: >-
+          needs.filter.outputs.should_build == 'true' && github.ref == 'refs/heads/main' &&
+          !startsWith(steps.julia-cache.outputs.cache-matched-key, format('{0}-{1}-', steps.julia-cache.outputs.cache-primary-key, hashFiles('docs/Manifest.toml')))
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.julia
+          key: ${{ steps.julia-cache.outputs.cache-primary-key }}-${{ hashFiles('docs/Manifest.toml') }}-${{ github.run_id }}
+
       - name: Verify stable docs deployment
         if: >-
           needs.filter.outputs.should_build == 'true' &&
@@ -247,7 +272,7 @@ jobs:
             exit 1
           fi
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: needs.filter.outputs.should_build == 'true'
         with:
           name: docs
@@ -258,6 +283,7 @@ jobs:
       # NOTE: This might fail as external fork PRs can't push to GHCR.
       - name: Push to GHCR cache
         if: |
+          github.repository == 'awslabs/palace' &&
           needs.filter.outputs.should_build == 'true' &&
           !cancelled() &&
           (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)

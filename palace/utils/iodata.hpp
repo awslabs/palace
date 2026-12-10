@@ -4,7 +4,10 @@
 #ifndef PALACE_UTILS_IODATA_HPP
 #define PALACE_UTILS_IODATA_HPP
 
+#include <array>
+#include <memory>
 #include <sstream>
+#include <vector>
 #include <nlohmann/json_fwd.hpp>
 #include "utils/configfile.hpp"
 #include "utils/units.hpp"
@@ -18,6 +21,13 @@ class ParMesh;
 
 namespace palace
 {
+
+namespace mesh
+{
+
+struct NCMeshFile;
+
+}  // namespace mesh
 
 std::stringstream PreprocessFile(const char *filename);
 
@@ -37,6 +47,13 @@ public:
   // Class that holds mesh scale and converts between SI quantities and normalized values.
   Units units;
 
+  // What mesh::Load keeps of a mesh file read in parallel, for mesh::Partition.
+  std::shared_ptr<mesh::NCMeshFile> nc_mesh_file;
+
+  // Boundary-mode permittivity and permeability in serial vertex order before
+  // partitioning, then in rank-local vertex order for the solve.
+  std::array<std::vector<double>, 2> boundary_mode_field_vertices;
+
 private:
   bool init;
 
@@ -45,6 +62,10 @@ public:
   // Exposed for testing; not intended for general use.
   void CheckConfiguration();
 
+  // Warn about frequencies where a material with PoleResidue permittivity terms has gain,
+  // and that PoleResidue terms specify no stored energy.
+  void WarnPermittivityModelDefects() const;
+
   explicit IoData(const Units &units);
 
   // Construct from a pre-parsed and validated JSON config object.
@@ -52,6 +73,13 @@ public:
 
   // Parse configuration file, validate, and construct IoData.
   IoData(const char *filename, bool print);
+
+  // Parse a configuration file, returning the JSON object. Does not use MPI.
+  static nlohmann::json Parse(const char *filename);
+
+  // Validate a parsed configuration file against the JSON schema, aborting on errors.
+  // Collective on the world communicator.
+  static void Validate(const nlohmann::json &config);
 
   // Parse and validate a configuration file, returning the JSON object.
   static nlohmann::json ParseAndValidate(const char *filename);

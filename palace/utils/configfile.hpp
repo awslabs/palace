@@ -4,11 +4,14 @@
 #ifndef PALACE_UTILS_CONFIG_FILE_HPP
 #define PALACE_UTILS_CONFIG_FILE_HPP
 
+#include <algorithm>
 #include <array>
+#include <complex>
 #include <map>
 #include <optional>
 #include <string>
 #include <unordered_set>
+#include <variant>
 #include <vector>
 #include <nlohmann/json_fwd.hpp>
 #include "labels.hpp"
@@ -52,6 +55,10 @@ public:
 
   // Enable MFEM GLVis grid function output format.
   bool gridfunction = false;
+
+  // Representation of interior boundary faces in the ParaView boundary output: the average
+  // of the traces of the two sides, or one copy of the face for each side.
+  InteriorBoundaryOutput interior_boundaries = InteriorBoundaryOutput::AVERAGE;
 };
 
 struct ProblemData
@@ -183,8 +190,12 @@ public:
   bool clean_unused_elements = true;
 
   // Split, or "crack", boundary elements lying on internal boundaries to decouple the
-  // elements on either side.
-  bool crack_bdr_elements = true;
+  // elements on either side. If unset, interior boundaries with boundary conditions which
+  // apply to each side separately (PMC and absorbing) are cracked, as well as impedance,
+  // rational impedance, and conductivity boundaries with "Crack" enabled. If true, all
+  // interior boundaries with boundary conditions except lumped ports are cracked (legacy
+  // behavior, deprecated). If false, no boundaries are cracked.
+  std::optional<bool> crack_bdr_elements = std::nullopt;
 
   // When required, refine elements neighboring a split or crack in order to enable the
   // decoupling.
@@ -236,6 +247,220 @@ public:
   }
 };
 
+// PML configuration (the "PML" object of config["Domains"]): the domain attributes of the
+// PML regions, whose materials define the background material properties, and the
+// coordinate stretch, the same in all PML regions. For an entry of
+// config["Boundaries"]["PML"] (extruded), the PML regions are extruded from boundaries of
+// the mesh instead (see mesh::ExtrudePML), and the extrusion replaces the entry with one
+// more block for each part of its surface.
+struct PMLData
+{
+public:
+  // Domain attributes of the PML regions. For an extruded PML, these are the attributes of
+  // the extruded elements, assigned by the extrusion.
+  std::vector<int> attributes = {};
+
+  // Extrusion of the PML regions from boundaries of the mesh, if its attributes are
+  // nonempty.
+  struct Extrusion
+  {
+    // Boundary attributes of the surface to extrude from, and the index of the entry in
+    // config["Boundaries"]["PML"].
+    std::vector<int> attributes = {};
+    int entry = 0;
+
+    // Thickness of the layer in mesh length units (nondimensionalized at load time), and
+    // number of layers of elements.
+    double thickness = 0.0;
+    int layers = 4;
+
+    // By default, the parts of the surface are its connected parts, and a flat part is
+    // extruded along its normal. For NORMAL, the parts are the flat patches (connected,
+    // coplanar faces), each extruded along its normal. RADIAL is the default, and a flat
+    // part is an error. Any other part is extruded away from the closest point of each
+    // surface point on the core, the axis-aligned box with the lower and upper corners
+    // center[0] and center[1] (a point, a segment, or a rectangle where they share
+    // coordinates), in mesh length units (nondimensionalized at load time). Unless
+    // configured (has_center), this is the centre of the bounding box of the part, moved
+    // onto the open sides of a box, set by the extrusion.
+    enum class Type
+    {
+      DEFAULT,
+      NORMAL,
+      RADIAL
+    } type = Type::DEFAULT;
+    bool has_center = false;
+    std::array<std::array<double, 3>, 2> center{};
+
+    // Boundary attribute of the outer (back) surface of the layer, PEC unless it has
+    // another boundary condition. By default (0), the extrusion assigns one larger than the
+    // largest boundary attribute of the mesh, of the configuration, and of the configured
+    // back attributes.
+    int back_attribute = 0;
+
+    // Domain attribute of the elements below the extruded elements of each attribute of
+    // the block, whose material they share. Set by the extrusion.
+    std::vector<int> base_attributes = {};
+
+    // Form of the depth into the layer, set by the extrusion (see
+    // fem/qfunctions/coeff/pml_qf.h): a flat surface extruded along its normal, on the
+    // plane n · x = h of plane = (n, h), or a surface extruded along the rays from the core
+    // at the distance r₀ (distance) from it, or a box extruded per component, whose layer
+    // is the Cartesian PML with the inner faces box (its lower and upper corners) on the
+    // sides with a face of the surface (box_sides, ordered {-x, +x, -y, +y, -z, +z}).
+    enum class Depth : int
+    {
+      NORMAL = 1,
+      DISTANCE = 2,
+      BOX = 3
+    } depth = Depth::NORMAL;
+    std::array<double, 4> plane{};
+    double distance = 0.0;
+    std::array<std::array<double, 3>, 2> box{};
+    std::array<bool, 6> box_sides{};
+  } extrusion;
+
+  bool IsExtruded() const { return !extrusion.attributes.empty(); }
+
+  // Active absorption directions, per face of the physical domain. Layout: [x_neg, x_pos,
+  // y_neg, y_pos, z_neg, z_pos].
+  std::array<bool, 6> directions{{false, false, false, false, false, false}};
+
+  // PML layer thickness per face, in mesh length units (nondimensionalized at load time).
+  // Same layout as directions.
+  std::array<double, 6> thickness{{0.0, 0.0, 0.0, 0.0, 0.0, 0.0}};
+
+  // True when neither Direction nor Thickness is specified: the layer geometry is then
+  // detected by comparing the bounding boxes of the physical (non-PML) region and of the
+  // whole mesh.
+  bool autodetect_geometry = true;
+
+  // Polynomial grading order n of the profiles (·)(r) = (·)_max rⁿ, with r ∈ [0, 1] the
+  // normalized depth into the layer. Must be ≥ 2.
+  int order = 3;
+
+  // Compute σ_max (for the axes without a configured value) per face from the size h of the
+  // PML elements normal to the face, as σ_max = C (n + 1) p / (n_r h) for the finite
+  // element order p (see pml::BuildStretch), unless a reflection target is specified.
+  bool sigma_auto = true;
+
+  // Peak conductivity σ_max per axis, in S/m (nondimensionalized at load time). The stretch
+  // factor along each axis is s = κ + σ / (ε₀ (2π α + iω)). Negative entries are computed
+  // per face from the element size (sigma_auto), or from reflection_target as σ_max =
+  // −(n + 1) ln(R) / (2 Z₀ n_r d), with d the face thickness and n_r the smallest
+  // refractive index of the materials of the PML regions.
+  std::array<double, 3> sigma_max{{-1.0, -1.0, -1.0}};
+
+  // Peak real coordinate scaling κ_max per axis (dimensionless, ≥ 1).
+  std::array<double, 3> kappa_max{{1.0, 1.0, 1.0}};
+
+  // Peak complex frequency shift α_max per axis for CFS-PML, as a frequency in GHz
+  // (nondimensionalized to the angular frequency 2π α_max at load time). Only for a
+  // frequency-dependent stretch.
+  std::array<double, 3> alpha_max{{0.0, 0.0, 0.0}};
+
+  // Target normal-incidence reflection coefficient for the computed σ_max, if specified
+  // (!sigma_auto).
+  double reflection_target = 1.0e-6;
+
+  // If true, the stretch factors are evaluated at the solve frequency: the real frequency
+  // of each driven solve, or the complex eigenfrequency of the eigenmode nonlinear solve
+  // (making the eigenvalue problem nonlinear). If false, they are evaluated at the
+  // reference frequency below, which keeps the system matrices frequency-independent.
+  bool frequency_dependent = false;
+
+  // Reference frequency f₀ in GHz for a static stretch (nondimensionalized to the angular
+  // frequency ω₀ = 2π f₀ at load time). Negative means use the solver default (the lowest
+  // driven frequency or the eigenmode target, so that the absorption, which grows with
+  // frequency, meets the target at all frequencies). Ignored when frequency_dependent.
+  double reference_frequency = -1.0;
+
+  // If false, adaptive mesh refinement is disabled inside of the PML regions (the error
+  // indicators of their elements are ignored for marking and the refinement tolerance).
+  bool allow_refinement = false;
+
+  PMLData() = default;
+  PMLData(const json &pml, bool extruded = false);
+};
+
+// Terms of a frequency-dependent relative permittivity ε(s) = ε∞ + Σₖ χₖ(s), s = iω.
+// Angular rates are in rad/s and times in s until inputs are nondimensionalized. The typed
+// terms are passive polarization models whose parameters are positive by construction;
+// PoleResidue is a general rational term, whose passivity is checked with a warning (see
+// utils/permittivitymodel.hpp).
+struct DrudeData
+{
+public:
+  // Free carriers: χ(s) = ω_p²/(s(s + γ)).
+  double omega_p = 0.0;
+  double gamma = 0.0;
+};
+
+struct DebyeData
+{
+public:
+  // Relaxation: χ(s) = Δε/(1 + sτ).
+  double delta = 0.0;
+  double tau = 0.0;
+};
+
+struct LorentzData
+{
+public:
+  // Bound oscillator: χ(s) = Δε ω₀²/(s² + γs + ω₀²).
+  double delta = 0.0;
+  double omega_0 = 0.0;
+  double gamma = 0.0;
+};
+
+struct PermittivityPoleData
+{
+public:
+  // General term r/(s - p), with its conjugate for an upper-half-plane pole.
+  std::complex<double> pole = 0.0;
+  std::complex<double> residue = 0.0;
+};
+
+struct DjordjevicSarkarData
+{
+public:
+  // Continuum of Debye relaxations: χ(s) = Strength log((s + ω_hi)/(s + ω_lo)).
+  double strength = 0.0;
+  double omega_lower = 0.0;
+  double omega_upper = 0.0;
+};
+
+struct MattisBardeenData
+{
+public:
+  // Superconductor in the dirty limit: χ(s) = σ(ω)/(ε₀s), with σ(ω) = σₙ r(ħω/Δ, kB T/Δ)
+  // of Mattis and Bardeen. Normal-state conductivity σₙ/ε₀, gap Δ/ħ, and temperature
+  // kB T/ħ, as angular rates.
+  double sigma_n = 0.0;
+  double omega_gap = 0.0;
+  double omega_T = 0.0;
+};
+
+struct TabulatedConductivityData
+{
+public:
+  // Conductor with tabulated σ(ω) = σ₁ - iσ₂: χ(s) = σ(ω)/(ε₀s). Strictly increasing
+  // angular frequencies ω, and σ₁/ε₀ and σ₂/ε₀ as angular rates.
+  std::vector<double> omega = {}, sigma1 = {}, sigma2 = {};
+};
+
+using PermittivityTermData =
+    std::variant<DrudeData, DebyeData, LorentzData, PermittivityPoleData,
+                 DjordjevicSarkarData, MattisBardeenData, TabulatedConductivityData>;
+
+// The object form of a frequency-dependent relative permittivity, ε(s) = ε∞ + Σₖ χₖ(s).
+struct PermittivityModelData
+{
+public:
+  double eps_inf = 1.0;
+  std::vector<PermittivityTermData> terms = {};
+};
+
 struct MaterialData
 {
 public:
@@ -253,6 +478,16 @@ public:
 
   // London penetration depth [m].
   double lambda_L = 0.0;
+
+  // Additive terms of a frequency-dependent relative permittivity, with ε∞ the scalar
+  // epsilon_r.
+  std::vector<PermittivityTermData> permittivity_terms = {};
+
+  bool HasFrequencyDependentPermittivity() const { return !permittivity_terms.empty(); }
+
+  // The scalar relative permittivity at zero frequency, ε∞ + χ(0), for a
+  // frequency-dependent permittivity. Infinite for a pole at zero (Drude).
+  double StaticPermittivity() const;
 
   // List of domain attributes for this material.
   std::vector<int> attributes = {};
@@ -311,6 +546,26 @@ public:
   CurrentDipoleData(const json &source);
 };
 
+struct PlaneWaveData
+{
+public:
+  // Volume attributes of the total-field region, inside the Huygens surface. The plane wave
+  // is injected on the boundary of this region, which must be surrounded by vacuum.
+  std::vector<int> attributes = {};
+
+  // Propagation direction and polarization of the electric field (normalized; the
+  // polarization is made orthogonal to the propagation direction).
+  std::array<double, 3> direction{{0.0, 0.0, 0.0}};
+  std::array<double, 3> polarization{{0.0, 0.0, 0.0}};
+
+  // Electric field amplitude [V/m] and phase reference point (zero phase at this point).
+  double amplitude = 1.0;
+  std::array<double, 3> origin{{0.0, 0.0, 0.0}};
+
+  PlaneWaveData() = default;
+  PlaneWaveData(const json &source);
+};
+
 struct DomainData
 {
 public:
@@ -320,7 +575,11 @@ public:
   // Domain objects.
   std::vector<MaterialData> materials = {};
   std::map<int, CurrentDipoleData> current_dipole = {};
+  std::map<int, PlaneWaveData> plane_wave = {};
   DomainPostData postpro = {};
+
+  // Optional PML regions, in blocks with their own stretch (with disjoint attributes).
+  std::vector<PMLData> pml = {};
 
   DomainData() = default;
   DomainData(const json &domains);
@@ -385,6 +644,10 @@ public:
   // Electrical conductivity of the conductor [S/m].
   double sigma = 0.0;
 
+  // Optional relative permittivity of the conductor, for the displacement and polarization
+  // currents in its surface impedance (a number is ε∞ without terms).
+  std::optional<PermittivityModelData> permittivity;
+
   // Conductor relative permeability.
   double mu_r = 1.0;
 
@@ -393,6 +656,18 @@ public:
 
   // Optional flag for an external boundary surface, relevant for the thickness correction.
   bool external = false;
+
+  // Crack the mesh along this boundary where it lies in the interior of the domain. If
+  // true, the two faces of the sheet are independent surfaces, each with its own current
+  // and no coupling through the sheet (a conductor much thicker than the skin depth), with
+  // the surface impedance of the conductor on each face. If false, the boundary is a thin
+  // sheet with a single tangential electric field on it and the admittance of both faces
+  // (a film thinner than the skin depth).
+  bool crack = false;
+
+  // Whether "Crack" is given in the configuration, to warn about the default sheet model
+  // of interior boundaries (see mesh::Load).
+  bool crack_given = false;
 
   // List of boundary attributes for this surface conductivity boundary condition.
   std::vector<int> attributes = {};
@@ -412,6 +687,14 @@ public:
   // List of boundary attributes for this impedance boundary condition.
   std::vector<int> attributes = {};
 
+  // Crack the mesh along this boundary where it lies in the interior of the domain. If
+  // true, the two faces of the sheet are independent surfaces, each with its own current
+  // and no coupling through the sheet (a conductor much thicker than the penetration
+  // depth), each with the given surface impedance. If false, the boundary is a thin sheet
+  // with a single tangential electric field on it (a film much thinner than the
+  // penetration depth).
+  bool crack = false;
+
   ImpedanceData() = default;
   ImpedanceData(const json &boundary);
 };
@@ -427,6 +710,14 @@ public:
 
   // List of boundary attributes for this rational impedance boundary condition.
   std::vector<int> attributes = {};
+
+  // Crack the mesh along this boundary where it lies in the interior of the domain. If
+  // true, the two faces of the sheet are independent surfaces, each with its own current
+  // and no coupling through the sheet (a conductor much thicker than the penetration
+  // depth), each with the given surface impedance. If false, the boundary is a thin sheet
+  // with a single tangential electric field on it (a film much thinner than the
+  // penetration depth).
+  bool crack = false;
 
   RationalImpedanceData() = default;
   RationalImpedanceData(const json &boundary);
@@ -450,6 +741,12 @@ public:
   // List of boundary attributes for this superconductor sheet.
   std::vector<int> attributes = {};
 
+  // Two-port (transfer-matrix) sheet: model the film as two coupled coincident faces so the
+  // tangential field can jump across it, capturing two-sided screening for d ≳ λ. When
+  // false the film is a single shared-A_t sheet. Requires (λ, d). The film is not cracked:
+  // the magnetostatic solution space is broken across it.
+  bool two_sided = false;
+
   SuperconductorData() = default;
   SuperconductorData(const json &boundary);
 };
@@ -472,6 +769,12 @@ public:
   // - 1-based index if excited; 0 if not excited.
   int excitation = 0;
 
+  // Complex weight a = A exp(i phi) on the unit-power incident wave of this port,
+  // A = "ExcitationAmplitude" (> 0), phi = "ExcitationPhase" in degrees. Dimensionless,
+  // frequency independent. Only valid for excited ports.
+  double excitation_amplitude = 1.0;
+  double excitation_phase = 0.0;  // [deg]
+
   // Flag for boundary damping term in driven and transient simulations.
   bool active = true;
 
@@ -483,6 +786,20 @@ public:
   // in the output. Excited ports must always be included; the parser will reject
   // configurations where an excited port has IncludeInSynthesis = false.
   bool include_in_synthesis = true;
+
+  // Whether this port receives a screened quasistatic anchor solve, (K₀ + ν²M) x = b_p with
+  // K₀ the static (DC) system stiffness, whose solution is added to the PROM basis during
+  // adaptive driven circuit synthesis. Anchor vectors provide the junction-anchored
+  // (unit-current) field configuration used by downstream bare-basis netlist extraction,
+  // without requiring a pseudo-inverse of the exported inverse-inductance matrix. Default
+  // false (opt-in, preserving existing behavior); requires an active port with a nonzero
+  // inductance, which may be negative (the linearized inductance of a Josephson junction
+  // biased at a phase beyond π/2, for example), included in synthesis. Of the k ports with
+  // an inductance under an excitation index, k - 1 need an anchor (the samples of the index
+  // span the quasistatic response to their combined drive), and so does a port with an
+  // inductance which is not excited. The responses of the two arms of a SQUID differ by its
+  // loop mode, which the basis then has too.
+  bool synthesis_anchor = false;
 
   // For each lumped port index, each element contains a list of attributes making up a
   // single element of a potentially multielement lumped port.
@@ -543,6 +860,10 @@ public:
   // Port offset for de-embedding [m].
   double d_offset = 0.0;
 
+  // Target effective index for the boundary mode eigenvalue solver. When zero, the target
+  // lies just above the bulk propagation constants of the port materials.
+  double target = 0.0;
+
   // Eigenvalue solver type for boundary mode calculation.
   EigenSolverBackend eigen_solver = EigenSolverBackend::DEFAULT;
 
@@ -589,10 +910,9 @@ public:
   // Optional coordinate path for voltage line integral on the port face.
   // When non-empty, enables GetVoltage(). List of points [x, y, z].
   std::vector<std::vector<double>> voltage_path = {};
-  int n_samples = 100;
 
   // Optional pair of parent-mesh boundary attributes [high, low] (signal terminal first,
-  // ground terminal second) used solely to fix the mode polarity (no GSLIB / no Z_PV).
+  // ground terminal second) used solely to fix the mode polarity (no Z_PV).
   // The mode is flipped if needed so that the modal E-field on the port face points from
   // the high-attribute (signal) terminal toward the low-attribute (ground) terminal,
   // matching the lumped-port `Direction` convention and the VoltagePath ordering. A
@@ -724,11 +1044,6 @@ public:
   std::vector<std::vector<double>> voltage_path = {};
   std::vector<std::vector<double>> current_path = {};
 
-  // Quadrature order for the coordinate-based line integral. Higher values give more
-  // integration points and better accuracy near field singularities at conductor edges.
-  // Default 100 gives ~50 Gauss-Legendre points, sufficient for typical geometries.
-  int n_samples = 100;
-
   ModeImpedanceData() = default;
   ModeImpedanceData(const json &imp);
 };
@@ -743,9 +1058,6 @@ public:
   // attributes). A list of points [x, y(, z)]. The voltage is integrated along the open
   // path V = integral of E . dl from first to last point.
   std::vector<std::vector<double>> voltage_path = {};
-
-  // Quadrature order for the coordinate-based line integral.
-  int n_samples = 100;
 
   ModeVoltageData() = default;
   ModeVoltageData(const json &volt);
@@ -803,6 +1115,12 @@ public:
   // Superconductor: models it as the λ→0 London limit (auto-registered SC sheet).
   double pec_lperp = 1.0e-4;
 
+  // Excitation index, as for ports: loops sharing a positive index are driven together
+  // (each at its own flux_amounts) in one magnetostatic solve, 0 holds the loop at zero
+  // fluxoid in every excitation. Defaults to the loop index, so each loop is its own
+  // excitation and the inductance matrix is extracted.
+  int excitation = 0;
+
   FluxLoopData() = default;
   FluxLoopData(const json &fluxloop);
 };
@@ -815,6 +1133,13 @@ public:
 
   // List of all boundary attributes affected by mesh cracking.
   std::unordered_set<int> cracked_attributes = {};
+
+  // Cracked boundary attributes whose surface impedance is split between the two faces of
+  // the crack (twice the impedance on each face). This is only the case with the deprecated
+  // config["Model"]["CrackInternalBoundaryElements"] = true, to keep the results of
+  // previous versions: otherwise, each face of a cracked boundary has the given surface
+  // impedance.
+  std::unordered_set<int> split_impedance_attributes = {};
 
   // Boundary objects.
   PecBoundaryData pec = {};
@@ -833,6 +1158,24 @@ public:
   PeriodicBoundaryData periodic = {};
   std::map<int, FluxLoopData> fluxloop = {};
   BoundaryPostData postpro = {};
+
+  // Return the boundary attributes of boundary conditions which model sheets carrying a
+  // surface current or charge (conductors, impedance and superconductor sheets, flux loop
+  // films, lumped ports, and surface current sources), across which the fields are
+  // discontinuous when interior. For these, the error estimator allows discontinuous
+  // recovered fluxes, and interface dielectric energies sum the contributions of both faces
+  // (when cracked, the faces are exterior boundaries anyway).
+  std::vector<int> GetSheetAttributes() const;
+
+  // Return the boundary attributes of boundary conditions whose faces, where they meet a 2D
+  // cross-section of the mesh (the face of a wave port, or the cross-section of a boundary
+  // mode problem), become boundary edges of the 2D mesh with their boundary condition (PEC,
+  // wave port PEC, impedance, conductivity, rational impedance, and absorbing boundaries).
+  std::vector<int> GetCrossSectionEdgeAttributes() const;
+
+  // Return the boundary attributes for which the mesh is cracked when interior, given the
+  // value of config::ModelData::crack_bdr_elements.
+  std::vector<int> GetMeshCrackAttributes(std::optional<bool> crack_bdr_elements) const;
 
   BoundaryData() = default;
   BoundaryData(const json &boundaries);
@@ -876,6 +1219,22 @@ public:
   DomainOrthogonalizationWeight adaptive_circuit_synthesis_domain_orthog =
       DomainOrthogonalizationWeight::ENERGY;
 
+  // Write the PROM basis Eₖ, its curl, and the reduced solution coefficients yₖ(ω) at every
+  // output frequency, so the fields can be reconstructed offline as E(ω) = Σₖ yₖ(ω) Eₖ and
+  // B(ω) = (i / ω) Σₖ yₖ(ω) ∇×Eₖ.
+  bool adaptive_save_basis = false;
+
+  // Screening frequencies ν of the anchor solves during circuit synthesis [GHz]
+  // (nondimensionalized on input like the sweep frequencies), in ascending order. Each
+  // anchor system (K₀ + ν²M) x = b_p is symmetric, and positive definite for any ν > 0 when
+  // no port inductance is negative, so that the solve cannot resonate with band or
+  // near-degenerate basis modes. The lowest frequency should sit well below the sweep band,
+  // so that its anchor is the quasistatic (inductive-limit) response of the port; each
+  // other frequency adds the screened response of the port at that imaginary frequency, of
+  // the lossless DC-limit model, to the basis. A 0 (default) is replaced on input by one
+  // tenth of the lowest sweep frequency.
+  std::vector<double> adaptive_circuit_synthesis_anchor_freq = {0.0};
+
   DrivenSolverData() = default;
   DrivenSolverData(const json &driven);
 };
@@ -908,6 +1267,10 @@ public:
   // Compute and set a starting vector for the eigenvalue solver.
   bool init_v0 = true;
   bool init_v0_const = false;
+
+  // Minimum quality factor of the eigenmodes searched for in problems with damping (SLEPc
+  // only, values <= 0.5 disable the restriction).
+  double min_q = 0.54;
 
   // Orthogonalize basis vectors using a mass matrix inner product, instead of generating
   // using a standard ℓ² (Euclidean) norm.
@@ -1014,13 +1377,20 @@ public:
 struct MaterialFieldData
 {
 public:
-  // Path to the field file (Gmsh .msh or VTK/VTU).
+  // Path to the field file (ASCII Gmsh 2.2 or ASCII VTU).
   std::string file = "";
 
   // Name of the scalar array to read from the file. When empty, the first array is used.
   std::string name = "";
 
+  // Domain attributes on which to replace the material property. Empty means all.
+  std::vector<int> attributes;
+
   [[nodiscard]] bool empty() const { return file.empty(); }
+  bool AppliesTo(int attr) const
+  {
+    return attributes.empty() || std::ranges::find(attributes, attr) != attributes.end();
+  }
 
   MaterialFieldData() = default;
   MaterialFieldData(const json &mf);
@@ -1141,6 +1511,18 @@ public:
   // solver.
   bool drop_small_entries = false;
 
+  // For problems with PML regions, solver for the subdomain correction on the true DOFs of
+  // the PML elements, applied at the finest level of the geometric multigrid
+  // preconditioner. The default is resolved in IoData (direct for frequency domain
+  // problems with PML regions and multigrid enabled).
+  PMLSubdomainSolver pml_subdomain_solver = PMLSubdomainSolver::DEFAULT;
+
+  // Threshold of the PML stretch magnitude max_a |s_a| of an element above which the
+  // geometric multigrid smoothers do not update its true DOFs (not shared with other
+  // elements), when the PML subdomain correction is used (≤ 0 to disable, all of the PML
+  // elements for a threshold in (0, 1]).
+  double pml_smoother_threshold = 2.0;
+
   // Reuse the sparsity pattern (reordering) for repeated factorizations.
   bool reorder_reuse = true;
 
@@ -1159,6 +1541,11 @@ public:
   int strumpack_lossy_precision = 16;
   int strumpack_butterfly_l = 1;
 
+  // Selective inversion of the distributed fronts of the STRUMPACK coarse solvers: faster
+  // solves with a factorization, slower factorizations. Not a configuration key: set from
+  // the problem type in IoData::CheckConfiguration.
+  bool strumpack_selective_inversion = false;
+
   // Option to enable 3D process grid for SuperLU_DIST solver.
   bool superlu_3d = false;
 
@@ -1170,10 +1557,10 @@ public:
   int ams_singular_op = -1;
 
   // Preconditioner-only gauge shift for the London magnetostatic operator: adds
-  // london_pc_shift · (1/µ) ∫|A|² to the preconditioner matrix only (operator, solution and
-  // extracted inductance unchanged) to lift the shifted-penalty operator's residual
-  // gradient null space so AMS is SPD-solvable in parallel. Ignored when no London sheet is
-  // present.
+  // london_pc_shift · (1/µ) ∫|A|² outside the London domains to the preconditioner matrix
+  // only (operator, solution and extracted inductance unchanged) to lift the residual
+  // gradient null space so AMS is SPD-solvable in parallel. Ignored without superconductor
+  // sheets, London domains, or the auxiliary smoother.
   double london_pc_shift = 1.0e-1;
 
   // Option to use aggressive coarsening for Hypre AMG solves (with BoomerAMG or AMS).
@@ -1182,6 +1569,10 @@ public:
 
   // Maximum number of iterations of the AMS solver.
   int ams_max_it = -1;
+
+  // Target number of rows per process for the agglomeration of the coarse levels of the
+  // auxiliary space AMG hierarchies of the AMS solver during the solve (0: disabled).
+  int ams_agglomeration_target = 2048;
 
   // Relative tolerance for solving linear systems in divergence-free projector.
   double divfree_tol = 1.0e-12;
@@ -1200,8 +1591,9 @@ public:
   bool estimator_mg = false;
 
   // Enable different variants of Gram-Schmidt orthogonalization for GMRES/FGMRES iterative
-  // solvers and SLEPc eigenvalue solver.
-  Orthogonalization gs_orthog = Orthogonalization::MGS;
+  // solvers and SLEPc eigenvalue solver. DEFAULT is MGS for SLEPc and device-dependent for
+  // GMRES/FGMRES (see GmresSolver::SetOrthogonalization).
+  Orthogonalization gs_orthog = Orthogonalization::DEFAULT;
 
   LinearSolverData() = default;
   LinearSolverData(const json &linear);
@@ -1242,8 +1634,8 @@ public:
   SolverData(const json &solver);
 };
 
-// Calculate the number of steps from [start, end) in increments of delta. Will only include
-// end if it is a multiple of delta beyond start.
+// Calculate the number of steps from [start, end) in increments of delta > 0, for end >=
+// start. Will only include end if it is a multiple of delta beyond start.
 int GetNumSteps(double start, double end, double delta);
 
 // Parse a string as a direction vector, returning the direction and coordinate system.
@@ -1269,8 +1661,10 @@ namespace palace::config
 // given struct using the provided Units.
 void Nondimensionalize(const Units &units, RefinementData &data);
 void Nondimensionalize(const Units &units, MaterialData &data);
+void Nondimensionalize(const Units &units, PMLData &data);
 void Nondimensionalize(const Units &units, ProbeData &data);
 void Nondimensionalize(const Units &units, CurrentDipoleData &data);
+void Nondimensionalize(const Units &units, PlaneWaveData &data);
 void Nondimensionalize(const Units &units, ConductivityData &data);
 void Nondimensionalize(const Units &units, ImpedanceData &data);
 void Nondimensionalize(const Units &units, SuperconductorData &data);

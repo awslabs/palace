@@ -19,7 +19,7 @@ namespace palace
 #define PALACE_ENUM_STRING_DEFINE(ENUM_TYPE, ...)                               \
   std::string ToString(ENUM_TYPE e)                                             \
   {                                                                             \
-    static const std::pair<ENUM_TYPE, const char *> m[] = __VA_ARGS__;          \
+    static constexpr std::pair<ENUM_TYPE, const char *> m[] = __VA_ARGS__;      \
     auto it = std::find_if(std::begin(m), std::end(m),                          \
                            [e](const std::pair<ENUM_TYPE, const char *> &p)     \
                            { return p.first == e; });                           \
@@ -29,7 +29,7 @@ namespace palace
   }                                                                             \
   void FromString(std::string_view s, ENUM_TYPE &e)                             \
   {                                                                             \
-    static const std::pair<ENUM_TYPE, const char *> m[] = __VA_ARGS__;          \
+    static constexpr std::pair<ENUM_TYPE, const char *> m[] = __VA_ARGS__;      \
     auto it = std::find_if(std::begin(m), std::end(m),                          \
                            [s](const std::pair<ENUM_TYPE, const char *> &p)     \
                            { return s == p.second; });                          \
@@ -112,6 +112,10 @@ PALACE_ENUM_STRING_DEFINE(MultigridCoarsening,
                           {{MultigridCoarsening::LINEAR, "Linear"},
                            {MultigridCoarsening::LOGARITHMIC, "Logarithmic"}})
 
+PALACE_ENUM_STRING_DEFINE(PMLSubdomainSolver, {{PMLSubdomainSolver::DEFAULT, "Default"},
+                                               {PMLSubdomainSolver::NONE, "None"},
+                                               {PMLSubdomainSolver::DIRECT, "Direct"}})
+
 PALACE_ENUM_STRING_DEFINE(PreconditionerSide, {{PreconditionerSide::DEFAULT, "Default"},
                                                {PreconditionerSide::RIGHT, "Right"},
                                                {PreconditionerSide::LEFT, "Left"}})
@@ -135,7 +139,8 @@ PALACE_ENUM_STRING_DEFINE(SparseCompression,
                            {SparseCompression::BLR_HODLR, "BLR-HODLR"},
                            {SparseCompression::ZFP_BLR_HODLR, "ZFP-BLR-HODLR"}})
 
-PALACE_ENUM_STRING_DEFINE(Orthogonalization, {{Orthogonalization::MGS, "MGS"},
+PALACE_ENUM_STRING_DEFINE(Orthogonalization, {{Orthogonalization::DEFAULT, "Default"},
+                                              {Orthogonalization::MGS, "MGS"},
                                               {Orthogonalization::CGS, "CGS"},
                                               {Orthogonalization::CGS2, "CGS2"}})
 
@@ -151,6 +156,10 @@ PALACE_ENUM_STRING_DEFINE(Device, {{Device::CPU, "CPU"},
 
 PALACE_ENUM_STRING_DEFINE(InactivePortMode, {{InactivePortMode::OPEN, "Open"},
                                              {InactivePortMode::SHORT, "Short"}})
+
+PALACE_ENUM_STRING_DEFINE(InteriorBoundaryOutput,
+                          {{InteriorBoundaryOutput::AVERAGE, "Average"},
+                           {InteriorBoundaryOutput::TWO_SIDED, "TwoSided"}})
 
 #undef PALACE_ENUM_STRING_DEFINE
 

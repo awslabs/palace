@@ -6,7 +6,11 @@
 #
 
 # Force build order
-set(STRUMPACK_DEPENDENCIES scalapack parmetis)
+if(PALACE_WITH_PARMETIS)
+  set(STRUMPACK_DEPENDENCIES scalapack parmetis)
+else()
+  set(STRUMPACK_DEPENDENCIES scalapack metis)
+endif()
 # if(PALACE_WITH_CUDA OR PALACE_WITH_HIP)
 #   list(APPEND STRUMPACK_DEPENDENCIES slate)
 # endif()
@@ -159,17 +163,21 @@ list(APPEND STRUMPACK_OPTIONS
   "-DCMAKE_Fortran_COMPILER=${CMAKE_Fortran_COMPILER}"
   "-DCMAKE_Fortran_FLAGS=${CMAKE_Fortran_FLAGS}"
   "-DSTRUMPACK_USE_MPI=ON"
-  "-DTPL_ENABLE_PARMETIS=ON"
+  "-DTPL_ENABLE_PARMETIS=${PALACE_WITH_PARMETIS}"
   "-DTPL_METIS_LIBRARIES=${METIS_LIBRARIES}"
   "-DTPL_METIS_INCLUDE_DIRS=${CMAKE_INSTALL_PREFIX}/include"
-  "-DTPL_PARMETIS_LIBRARIES=${PARMETIS_LIBRARIES}$<SEMICOLON>${METIS_LIBRARIES}"
-  "-DTPL_PARMETIS_INCLUDE_DIRS=${CMAKE_INSTALL_PREFIX}/include"
   "-DTPL_ENABLE_SCOTCH=OFF"
   "-DTPL_ENABLE_PTSCOTCH=OFF"
   "-DTPL_ENABLE_COMBBLAS=OFF"
   "-DTPL_ENABLE_PAPI=OFF"
   "-DTPL_SCALAPACK_LIBRARIES=${SCALAPACK_LIBRARIES}"
 )
+if(PALACE_WITH_PARMETIS)
+  list(APPEND STRUMPACK_OPTIONS
+    "-DTPL_PARMETIS_LIBRARIES=${PARMETIS_LIBRARIES}$<SEMICOLON>${METIS_LIBRARIES}"
+    "-DTPL_PARMETIS_INCLUDE_DIRS=${CMAKE_INSTALL_PREFIX}/include"
+  )
+endif()
 if(PALACE_WITH_STRUMPACK_BUTTERFLYPACK)
   list(APPEND STRUMPACK_OPTIONS
     "-DTPL_ENABLE_BPACK=ON"
@@ -270,6 +278,14 @@ list(APPEND STRUMPACK_OPTIONS
 #   )
 # endif()
 
+# PBLAS block size of the distributed fronts: 128 instead of the STRUMPACK default of 32
+# gives faster factorizations and solves. The value set here would also replace the block
+# size of 512 that STRUMPACK uses with SLATE, which is not built here. Needs the patch for
+# https://github.com/pghysels/STRUMPACK/pull/169 below
+list(APPEND STRUMPACK_OPTIONS
+  "-DSTRUMPACK_PBLAS_BLOCKSIZE=128"
+)
+
 string(REPLACE ";" "; " STRUMPACK_OPTIONS_PRINT "${STRUMPACK_OPTIONS}")
 message(STATUS "STRUMPACK_OPTIONS: ${STRUMPACK_OPTIONS_PRINT}")
 
@@ -277,6 +293,105 @@ message(STATUS "STRUMPACK_OPTIONS: ${STRUMPACK_OPTIONS_PRINT}")
 set(STRUMPACK_PATCH_FILES
   "${CMAKE_SOURCE_DIR}/extern/patch/STRUMPACK/patch_build.diff"
   "${CMAKE_SOURCE_DIR}/extern/patch/STRUMPACK/patch_gpu_init.diff"
+)
+
+# Lower the communication cost of the distributed solve phase
+# (https://github.com/pghysels/STRUMPACK/pull/163)
+include(PatchHelpers)
+download_patch(STRUMPACK_PATCH_FILES "${CMAKE_BINARY_DIR}/extern/STRUMPACK-patches"
+  strumpack_pr163.diff
+  "https://github.com/pghysels/STRUMPACK/commit/4b657da56db958f4e00d2396a8fbb568f5cb3c16.diff?full_index=1"
+  b9a4d57b05a1790c6858f570d7a2c7fb82b7b4b6d6feaa39a364b0d56fefe092
+)
+# Reset the caches of the solve phase when the separators are reordered, which happens
+# again with compression when the matrix values are updated
+# (https://github.com/pghysels/STRUMPACK/pull/164)
+download_patch(STRUMPACK_PATCH_FILES "${CMAKE_BINARY_DIR}/extern/STRUMPACK-patches"
+  strumpack_pr164.diff
+  "https://github.com/pghysels/STRUMPACK/commit/f94faa48ce857905ef68f2826d05d92218a66e26.diff?full_index=1"
+  9e5d099fcb55b2a5630ad2fa2ac961bdccabffe3304282183eb911395da2aa4b
+)
+# Lower-latency distributed triangular solves for a few right-hand sides
+# (https://github.com/pghysels/STRUMPACK/pull/165), without its test and CI changes, which
+# need test infrastructure added after STRUMPACK 8.1.0. These solves handle block sizes up
+# to 32, so they are not used with the block size set above. The patch is kept because the
+# patch for PR 169 below changes its sources
+download_patch(STRUMPACK_PATCH_FILES "${CMAKE_BINARY_DIR}/extern/STRUMPACK-patches"
+  strumpack_pr165.diff
+  "https://raw.githubusercontent.com/awslabs/palace/0bbc11478dd7faa1a5f89b4f52d34c1205273e1f/extern/patch/STRUMPACK/strumpack_pr165.diff"
+  b5032afa23be7511413e4532c85799e2f89d7ed1a379dde23537f8aa5a116294
+)
+# Allow setting the PBLAS block size with CMake, and use the triangular solves of PR 165
+# only for the block sizes they handle (https://github.com/pghysels/STRUMPACK/pull/169),
+# without its change to a test added after STRUMPACK 8.1.0
+list(APPEND STRUMPACK_PATCH_FILES
+  "${CMAKE_SOURCE_DIR}/extern/patch/STRUMPACK/strumpack_pr169.diff"
+)
+# Lower the memory of the distributed solver, whose row to front map and column scaling
+# were stored for the whole matrix on every process
+# (https://github.com/pghysels/STRUMPACK/pull/171), without its test, which needs test
+# infrastructure added after STRUMPACK 8.1.0
+list(APPEND STRUMPACK_PATCH_FILES
+  "${CMAKE_SOURCE_DIR}/extern/patch/STRUMPACK/strumpack_pr171.diff"
+)
+# Fix the pivoting of the distributed BLR fronts: the row interchanges of a diagonal tile
+# were not applied to the tiles of L on its left, which the solve expects, so that with BLR
+# compression on two or more processes the factorization of an indefinite matrix was
+# inaccurate whatever the compression tolerance. These are the changes to
+# src/BLR/BLRMatrix.cpp and src/BLR/BLRMatrixMPI.cpp of the STRUMPACK commits
+# https://github.com/pghysels/STRUMPACK/commit/3f30760de7fdff5d7dd5cf31333ba004460db249
+# and
+# https://github.com/pghysels/STRUMPACK/commit/668cd1b80e741b9ebff486905024e46853164afd
+# by the STRUMPACK maintainer, which came after STRUMPACK 8.1.0, without their tests, which
+# need test infrastructure added after 8.1.0. To be removed with the next STRUMPACK release
+list(APPEND STRUMPACK_PATCH_FILES
+  "${CMAKE_SOURCE_DIR}/extern/patch/STRUMPACK/strumpack_blr_pivoting.diff"
+)
+# Add an option, off by default, to store the fill-reducing permutation of the distributed
+# solver and its inverse once per node, in an MPI shared memory window, instead of on every
+# process (https://github.com/pghysels/STRUMPACK/pull/174), without its tests, which need
+# test infrastructure added after STRUMPACK 8.1.0
+list(APPEND STRUMPACK_PATCH_FILES
+  "${CMAKE_SOURCE_DIR}/extern/patch/STRUMPACK/strumpack_pr174.diff"
+)
+# Add an option, off by default, to replace the triangular factors of the fronts
+# distributed over several processes by their inverses after each factorization (selective
+# inversion), so that the solves use matrix products instead of distributed triangular
+# solves (https://github.com/pghysels/STRUMPACK/pull/173), without its test, which needs
+# test infrastructure added after STRUMPACK 8.1.0
+list(APPEND STRUMPACK_PATCH_FILES
+  "${CMAKE_SOURCE_DIR}/extern/patch/STRUMPACK/strumpack_pr173.diff"
+)
+# Gather and scatter matrices with 2^31 or more nonzeros on the root, for which the
+# reordering of the distributed solver crashed in MPI_Gatherv
+# (https://github.com/pghysels/STRUMPACK/pull/180)
+download_patch(STRUMPACK_PATCH_FILES "${CMAKE_BINARY_DIR}/extern/STRUMPACK-patches"
+  strumpack_pr180.diff
+  "https://github.com/pghysels/STRUMPACK/commit/c5698897e9a0c38599b8935787a4333fc21452d5.diff?full_index=1"
+  391a89c1b7b9bb8f974a8bb1cb81886f8ed64999be0f8b0e48197e7cc4f35c0a
+)
+# With selective inversion, keep the triangular factors of a distributed front which is
+# stored compressed, with ZFP (https://github.com/pghysels/STRUMPACK/pull/176), decide the
+# inversion of the two triangular factors of a front separately, each by its own condition
+# number, instead of inverting a front only if both are at most the limit
+# (https://github.com/pghysels/STRUMPACK/pull/177, which needs PR 176), and do not invert
+# a factor U whose condition number has a lower bound above the limit, which was inverted
+# and then rejected (https://github.com/pghysels/STRUMPACK/pull/178, which needs PR 177),
+# without their changes to the test of PR 173
+download_patch(STRUMPACK_PATCH_FILES "${CMAKE_BINARY_DIR}/extern/STRUMPACK-patches"
+  strumpack_pr176.diff
+  "https://raw.githubusercontent.com/awslabs/palace/cd74a14c07a0d30b15b6d1006fe60f557d4e9da6/extern/patch/STRUMPACK/strumpack_pr176.diff"
+  03c374e4d4563605ae26f2b4d45c444ce57c600799535c40f4752b61917e2be2
+)
+download_patch(STRUMPACK_PATCH_FILES "${CMAKE_BINARY_DIR}/extern/STRUMPACK-patches"
+  strumpack_pr177.diff
+  "https://raw.githubusercontent.com/awslabs/palace/cd74a14c07a0d30b15b6d1006fe60f557d4e9da6/extern/patch/STRUMPACK/strumpack_pr177.diff"
+  b752eaf788b932e5773efef12259256c4b355abfa3190b567eb1b31933401c4b
+)
+download_patch(STRUMPACK_PATCH_FILES "${CMAKE_BINARY_DIR}/extern/STRUMPACK-patches"
+  strumpack_pr178.diff
+  "https://raw.githubusercontent.com/awslabs/palace/cd74a14c07a0d30b15b6d1006fe60f557d4e9da6/extern/patch/STRUMPACK/strumpack_pr178.diff"
+  1e521490c2875e6c64752da5705cc8452c2ec37456b1ee5e37f853b9dfa4a21c
 )
 
 include(ExternalProject)
@@ -289,7 +404,10 @@ ExternalProject_Add(strumpack
   INSTALL_DIR       ${CMAKE_INSTALL_PREFIX}
   PREFIX            ${CMAKE_BINARY_DIR}/extern/STRUMPACK-cmake
   UPDATE_COMMAND    ""
-  PATCH_COMMAND     git apply "${STRUMPACK_PATCH_FILES}"
+  PATCH_COMMAND
+    git reset --hard &&
+    git clean -fd &&
+    git apply "${STRUMPACK_PATCH_FILES}"
   CONFIGURE_COMMAND ${CMAKE_COMMAND} <SOURCE_DIR> "${STRUMPACK_OPTIONS}"
   TEST_COMMAND      ""
 )

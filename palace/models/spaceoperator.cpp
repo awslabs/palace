@@ -3,24 +3,33 @@
 
 #include "spaceoperator.hpp"
 
+#include <algorithm>
+#include <array>
 #include <limits>
+#include <numbers>
+#include <optional>
 #include <set>
 #include <type_traits>
+#include <utility>
 #include "fem/bilinearform.hpp"
 #include "fem/coefficient.hpp"
 #include "fem/integrator.hpp"
+#include "fem/libceed/ceed.hpp"
 #include "fem/mesh.hpp"
 #include "fem/multigrid.hpp"
+#include "fem/qfunctions/coeff/coeff_qf.h"
 #include "linalg/hypre.hpp"
 #include "linalg/iterative.hpp"
 #include "linalg/jacobi.hpp"
 #include "linalg/ksp.hpp"
 #include "linalg/rap.hpp"
 #include "models/floquetportoperator.hpp"
+#include "models/pml.hpp"
 #include "utils/communication.hpp"
 #include "utils/geodata.hpp"
 #include "utils/iodata.hpp"
 #include "utils/prettyprint.hpp"
+#include "utils/units.hpp"
 
 namespace palace
 {
@@ -33,8 +42,10 @@ SpaceOperator::SpaceOperator(const config::SolverData &solver,
                              ProblemType problem_type, const Units &units,
                              const std::vector<std::unique_ptr<Mesh>> &mesh)
   : pc_mat_real(solver.linear.pc_mat_real), pc_mat_shifted(solver.linear.pc_mat_shifted),
-    print_hdr(true), print_prec_hdr(true),
-    dbc_attr(SetUpBoundaryProperties(boundaries.pec, *mesh.back())),
+    pc_coarse_real(UseRealCoarseApproximation(solver.linear)),
+    pml_subdomain(solver.linear.pml_subdomain_solver == PMLSubdomainSolver::DIRECT),
+    pml_smoother_threshold(solver.linear.pml_smoother_threshold), print_hdr(true),
+    print_prec_hdr(true), dbc_attr(SetUpBoundaryProperties(boundaries.pec, *mesh.back())),
     nd_fecs(fem::ConstructFECollections<mfem::ND_FECollection>(
         solver.order, mesh.back()->Dimension(), solver.linear.mg_max_levels,
         solver.linear.mg_coarsening, false)),
@@ -51,14 +62,11 @@ SpaceOperator::SpaceOperator(const config::SolverData &solver,
         solver.linear.mg_max_levels, mesh, h1_fecs, &dbc_attr, &h1_dbc_tdof_lists)),
     rt_fespaces(fem::ConstructFiniteElementSpaceHierarchy<mfem::RT_FECollection>(
         solver.linear.estimator_mg ? solver.linear.mg_max_levels : 1, mesh, rt_fecs)),
-    mat_op(domains.materials, boundaries.periodic, problem_type, *mesh.back()),
+    mat_op(domains.materials, boundaries.periodic, problem_type, *mesh.back(), domains.pml,
+           solver.order),
     current_dipole_op(domains.current_dipole, units, *mesh.back()),
-    farfield_op(boundaries.farfield, problem_type, mat_op, *mesh.back()),
-    surf_sigma_op(boundaries.conductivity, problem_type, units, mat_op, *mesh.back()),
-    surf_z_op(boundaries.impedance, boundaries.cracked_attributes, units, mat_op,
-              *mesh.back()),
-    surf_rz_op(boundaries.rational_impedance, boundaries.cracked_attributes, problem_type,
-               units, mat_op, *mesh.back()),
+    plane_wave_op(domains.plane_wave, units, *mesh.back()),
+    surface_terms(boundaries, problem_type, units, mat_op, *mesh.back()),
     lumped_port_op(boundaries.lumpedport, units, mat_op, *mesh.back()),
     wave_port_op(boundaries, domains, solver, problem_type, units, mat_op, GetNDSpace(),
                  GetH1Space()),
@@ -66,8 +74,33 @@ SpaceOperator::SpaceOperator(const config::SolverData &solver,
                     mat_op, GetNDSpace().Get()),
     surf_j_op(boundaries.current, *mesh.back()),
     port_excitation_helper(lumped_port_op, wave_port_op, floquet_port_op, surf_j_op,
-                           current_dipole_op)
+                           current_dipole_op, plane_wave_op)
 {
+  // The PML is only available in 3D. MaterialOperator treats PML regions as regular
+  // materials on 2D meshes (as is required for the wave port cross-section submeshes), and
+  // for other simulation types (with a warning).
+  MFEM_VERIFY(
+      (problem_type != ProblemType::DRIVEN && problem_type != ProblemType::EIGENMODE) ||
+          (mesh.back()->Dimension() == 3 && mesh.back()->SpaceDimension() == 3) ||
+          domains.pml.empty(),
+      "PML regions are only supported for 3D simulations!");
+
+  // Configure the two shared libCEED element sets before any geometry data is built.
+  SetUpCeedElementSets(mesh);
+  SetUpFrequencyDependentPermittivityMassOperators();
+
+  // The second-order absorbing boundary condition is not passive for large tangential
+  // Floquet wave vectors.
+  surface_terms.GetFarfieldOp().CheckFloquetPassivity(solver, problem_type, units,
+                                                      *mesh.back());
+
+  // The incident field of a plane wave is that of the background material around its
+  // total-field region.
+  plane_wave_op.SetUpBackground(mat_op, GetNDSpace());
+  plane_wave_op.CheckPeriodicity(boundaries.periodic, solver.driven.sample_f,
+                                 mesh.back()->Get());
+  plane_wave_op.CheckBoundaries(boundaries, GetNDSpace());
+
   // In 2D, curl maps H(curl) → L2 (scalar), so we need an L2 FE space for B = curl E.
   // Must use INTEGRAL map type so the discrete interpolator recognizes this as the curl
   // target space.
@@ -91,6 +124,118 @@ SpaceOperator::SpaceOperator(const config::SolverData &solver,
     Mpi::Print("\nConfiguring Dirichlet PEC BC at attributes:\n");
     utils::PrettyPrint(dbc_attr);
   }
+
+  // The PML integrators are only assembled on the elements of the PML regions, and evaluate
+  // the material tensors at the physical coordinates of their quadrature points.
+  if (mat_op.HasPML())
+  {
+    PrintPML(units);
+
+    // Boundary conditions on the boundaries of the PML regions are not transformed by the
+    // PML stretch. A port there would be computed without it (a wave port which crosses a
+    // PML region solves its mode on the unstretched cross-section), so ports must not touch
+    // the PML regions, as for config["Boundaries"]["PML"]. The other boundary conditions
+    // there use the background material properties of the PML regions, with a warning,
+    // except an absorbing boundary, which can terminate the layer: on its back, or across
+    // its ends on an open side of an extruded box, where the stretch is one at the
+    // interface with the physical region and the layer absorbs the field beyond it.
+    const auto pml_attributes = mat_op.GetPMLAttributes();
+    const std::set<int> pml_attr(pml_attributes.begin(), pml_attributes.end());
+    const mfem::ParMesh &pmesh = GetMesh();
+    int bdr_attr_max = pmesh.bdr_attributes.Size() ? pmesh.bdr_attributes.Max() : 0;
+    Mpi::GlobalMax(1, &bdr_attr_max, GetComm());
+    auto PMLBoundaryAttributes =
+        [&](const std::vector<mfem::Array<int>> &attr_lists, const std::set<int> &skip = {})
+    {
+      mfem::Array<int> bdr_marker(bdr_attr_max);
+      bdr_marker = 0;
+      for (const auto &attr_list : attr_lists)
+      {
+        for (auto attr : attr_list)
+        {
+          const auto it = mesh.back()->GetCeedBdrAttributes().find(attr);
+          if (attr > bdr_attr_max || skip.contains(attr) ||
+              it == mesh.back()->GetCeedBdrAttributes().end())
+          {
+            continue;
+          }
+          for (const auto &[nbr_attr, ceed_attr] : it->second)
+          {
+            if (pml_attr.contains(nbr_attr))
+            {
+              bdr_marker[attr - 1] = 1;
+            }
+          }
+        }
+      }
+      Mpi::GlobalMax(bdr_attr_max, bdr_marker.HostReadWrite(), GetComm());
+      std::vector<int> pml_bdr_attr;
+      for (int i = 0; i < bdr_attr_max; i++)
+      {
+        if (bdr_marker[i])
+        {
+          pml_bdr_attr.push_back(i + 1);
+        }
+      }
+      return pml_bdr_attr;
+    };
+    const auto port_attr =
+        PMLBoundaryAttributes({lumped_port_op.GetAttrList(), wave_port_op.GetAttrList(),
+                               floquet_port_op.GetAttrList()});
+    MFEM_VERIFY(port_attr.empty(),
+                "Ports on boundary attributes adjacent to PML regions are not supported, "
+                "since they are computed without the PML stretch ("
+                    << fmt::format("{}", fmt::join(port_attr, ", ")) << ")!");
+    const auto &farfield_attr = surface_terms.GetFarfieldOp().GetAttrList();
+    const auto pml_bdr_attr =
+        PMLBoundaryAttributes({surface_terms.GetAttrList(), surf_j_op.GetAttrList()},
+                              std::set<int>(farfield_attr.begin(), farfield_attr.end()));
+    if (!pml_bdr_attr.empty())
+    {
+      Mpi::Warning(GetComm(),
+                   "Boundary conditions on boundary attributes adjacent to PML regions "
+                   "use the background material properties of the PML regions and are "
+                   "not transformed by the PML stretch ({})!\n",
+                   fmt::join(pml_bdr_attr, ", "));
+    }
+  }
+}
+
+void SpaceOperator::PrintPML(const Units &units) const
+{
+  constexpr std::array<const char *, 6> face_name = {"-x", "+x", "-y", "+y", "-z", "+z"};
+  const double length_scale = units.GetMeshLengthRelativeScale();
+  for (const auto &layer : mat_op.GetPMLLayers())
+  {
+    const auto &p = layer.GetStretch();
+    Mpi::Print("\nConfiguring PML regions at attributes:\n");
+    utils::PrettyPrint(layer.GetAttributes());
+    if (p.frequency_dependent)
+    {
+      Mpi::Print(" Frequency-dependent stretch");
+    }
+    else
+    {
+      Mpi::Print(" Static stretch at f₀ = {:.3e} GHz",
+                 units.Dimensionalize<Units::ValueType::FREQUENCY>(
+                     p.reference_frequency / (2.0 * std::numbers::pi)));
+    }
+    Mpi::Print(", conductivity profile σ = σ_max r^{:d}\n", p.order);
+    const auto sigma = [&units](double s)
+    { return units.Dimensionalize<Units::ValueType::CONDUCTIVITY>(s); };
+    for (int f = 0; f < 6; f++)
+    {
+      if (p.geometry.thickness[f] <= 0.0)
+      {
+        continue;
+      }
+      Mpi::Print("  {}: thickness = {:.3e}, element size = {:.3e}, ",
+                 p.extruded ? "extruded" : face_name[f],
+                 p.geometry.thickness[f] * length_scale, p.element_size[f] * length_scale);
+      Mpi::Print("σ_max = {:.3e} S/m, theoretical reflection = {:.1e}\n",
+                 sigma(p.sigma_max[f]), pml::TheoreticalReflection(p, f));
+    }
+  }
 }
 
 SpaceOperator::SpaceOperator(const IoData &iodata,
@@ -100,6 +245,234 @@ SpaceOperator::SpaceOperator(const IoData &iodata,
 {
   // Validate excitations after wave port setup is complete.
   CheckExcitations(iodata.problem.type);
+}
+
+void SpaceOperator::SetUpCeedElementSets(const std::vector<std::unique_ptr<Mesh>> &mesh)
+{
+  // The active domain set is the lossy volume set, the union of the exact nonzero supports
+  // of the loss-type MaterialOperator coefficients, each extracted on its own (summing the
+  // tensors first could cancel entries of opposite sign and drop an attribute). This
+  // MaterialOperator has no imaginary permeability property; add it here if one is
+  // introduced.
+  MaterialPropertyCoefficient loss_epsilon(mat_op.GetAttributeToMaterial(),
+                                           mat_op.GetPermittivityImag());
+  MaterialPropertyCoefficient loss_conductivity(mat_op.GetAttributeToMaterial(),
+                                                mat_op.GetConductivity());
+  std::vector<int> active_attr;
+  loss_epsilon.AddNonzeroAttributes(active_attr);
+  loss_conductivity.AddNonzeroAttributes(active_attr);
+  // A frequency-dependent material is lossy too, and its unit mass, energy and flux forms
+  // are supported on its attributes only. Its exact zero poles are in the conductivity
+  // above, its other terms are not in any loss coefficient.
+  for (std::size_t m = 0; m < mat_op.NumFrequencyDependentPermittivityMaterials(); m++)
+  {
+    if (mat_op.HasFrequencyDependentPermittivityModel(m))
+    {
+      for (auto attr :
+           mat_op.GetCeedAttributes(mat_op.GetFrequencyDependentPermittivityAttributes(m)))
+      {
+        active_attr.push_back(attr);
+      }
+    }
+  }
+  std::sort(active_attr.begin(), active_attr.end());
+  active_attr.erase(std::unique(active_attr.begin(), active_attr.end()), active_attr.end());
+
+  // Without loss, the active domain set of a problem with PML regions is the elements
+  // outside of them: the bulk material terms vanish on the PML regions (see
+  // MaterialOperator::GetBulkAttributeToMaterial), whose terms are separate integrators on
+  // their own elements, so the matrix-free operators skip the PML elements for them.
+  int has_lossy = !active_attr.empty();
+  Mpi::GlobalMax(1, &has_lossy, mat_op.GetMesh().GetComm());
+  if (!has_lossy && mat_op.HasPML())
+  {
+    for (const auto &[attr, local_attr] : mat_op.GetMesh().GetCeedAttributes())
+    {
+      if (!mat_op.IsPMLCeedAttribute(local_attr))
+      {
+        active_attr.push_back(local_attr);
+      }
+    }
+    std::sort(active_attr.begin(), active_attr.end());
+  }
+
+  // All boundary bilinear-form coefficients are supported on this global attribute union.
+  std::vector<int> active_bdr_global;
+  auto AddAttributes = [&active_bdr_global](const mfem::Array<int> &attr)
+  { active_bdr_global.insert(active_bdr_global.end(), attr.begin(), attr.end()); };
+  AddAttributes(surface_terms.GetAttrList());
+  AddAttributes(lumped_port_op.GetAttrList());
+  AddAttributes(wave_port_op.GetAttrList());
+  AddAttributes(floquet_port_op.GetAttrList());
+  std::sort(active_bdr_global.begin(), active_bdr_global.end());
+  active_bdr_global.erase(std::unique(active_bdr_global.begin(), active_bdr_global.end()),
+                          active_bdr_global.end());
+
+  // Convert the fine-mesh process-local active set back to global attributes. Then map both
+  // global unions directly into the local numbering of every h-level mesh. The p-levels
+  // share the finest mesh and ordering.
+  std::vector<int> active_global;
+  for (const auto &[attr, local_attr] : mat_op.GetMesh().GetCeedAttributes())
+  {
+    if (std::binary_search(active_attr.begin(), active_attr.end(), local_attr))
+    {
+      active_global.push_back(attr);
+    }
+  }
+  for (const auto &mesh_l : mesh)
+  {
+    auto active_attr_l = mesh_l->GetCeedAttributes(active_global);
+    auto active_bdr_attr_l = mesh_l->GetCeedBdrAttributes(active_bdr_global);
+    mesh_l->SetCeedActiveAttributes(
+        std::vector<int>(active_attr_l.begin(), active_attr_l.end()),
+        std::vector<int>(active_bdr_attr_l.begin(), active_bdr_attr_l.end()));
+  }
+}
+
+void SpaceOperator::SetUpFrequencyDependentPermittivityMassOperators()
+{
+  frequency_dependent_permittivity_mass.resize(
+      mat_op.NumFrequencyDependentPermittivityMaterials());
+  for (std::size_t i = 0; i < frequency_dependent_permittivity_mass.size(); i++)
+  {
+    if (!mat_op.HasFrequencyDependentPermittivityA2(i) ||
+        !mat_op.HasFrequencyDependentPermittivitySupport(i))
+    {
+      continue;
+    }
+    MaterialPropertyCoefficient f(mat_op.MaxCeedAttribute());
+    f.AddMaterialProperty(
+        mat_op.GetCeedAttributes(mat_op.GetFrequencyDependentPermittivityAttributes(i)),
+        1.0);
+
+    // Every rank builds the same cache entry. Ranks without this support assemble an empty,
+    // dimensionally valid local operator, while the outer ParOperator supplies the common
+    // parallel restriction/prolongation. B_m is only ever applied (in the A2 sums, and
+    // borrowed by the eigenvalue, ROM and domain postprocessing operators), so a partially
+    // assembled B_m omits the elements outside the lossy element set, which contains the
+    // material, and a fully assembled one (order below PartialAssemblyOrder) stores no
+    // explicit zeros.
+    constexpr bool skip_zeros = true;
+    BilinearForm a(GetNDSpace());
+    a.SkipZeroCoefficientElements();
+    if (!f.empty())
+    {
+      a.AddDomainIntegrator<VectorFEMassIntegrator>(f);
+    }
+    auto b = a.Assemble(skip_zeros);
+    frequency_dependent_permittivity_mass[i] =
+        std::make_unique<ParOperator>(std::move(b), GetNDSpace());
+  }
+}
+
+std::unique_ptr<Operator> SpaceOperator::BuildFrequencyDependentPermittivityA2Operator(
+    std::unique_ptr<Operator> &&base, const std::vector<double> &coeff) const
+{
+  MFEM_VERIFY(coeff.size() == frequency_dependent_permittivity_mass.size(),
+              "Invalid dispersive material coefficient array!");
+  auto sum = std::make_unique<SumOperator>(GetNDSpace().GetVSize());
+  if (base)
+  {
+    sum->AddOperator(std::move(base));
+  }
+  for (std::size_t i = 0; i < coeff.size(); i++)
+  {
+    if (coeff[i] != 0.0 && frequency_dependent_permittivity_mass[i])
+    {
+      // B_m is owned by SpaceOperator and intentionally borrowed by each A2 sum.
+      sum->AddOperator(frequency_dependent_permittivity_mass[i]->LocalOperator(), coeff[i]);
+    }
+  }
+  return sum;
+}
+
+std::unique_ptr<ComplexOperator> SpaceOperator::GetFrequencyDependentPermittivityMassMatrix(
+    std::size_t material_idx, Operator::DiagonalPolicy diag_policy) const
+{
+  // The cache entry exists on every rank exactly when the material has a nonlinear term
+  // with global support (SetUpFrequencyDependentPermittivityMassOperators), so the null
+  // contract is rank-uniform.
+  const auto &B = frequency_dependent_permittivity_mass.at(material_idx);
+  if (!B)
+  {
+    return {};
+  }
+  auto B_op =
+      std::make_unique<ComplexParOperator>(nullptr, &B->LocalOperator(), GetNDSpace());
+  B_op->SetEssentialTrueDofs(nd_dbc_tdof_lists.back(), diag_policy);
+  return B_op;
+}
+
+void SpaceOperator::AddFrequencyDependentPermittivityA2Coefficient(
+    std::size_t material_idx, double coeff, MaterialPropertyCoefficient &f) const
+{
+  if (coeff != 0.0 && mat_op.HasFrequencyDependentPermittivitySupport(material_idx))
+  {
+    f.AddMaterialProperty(
+        mat_op.GetCeedAttributes(
+            mat_op.GetFrequencyDependentPermittivityAttributes(material_idx)),
+        coeff);
+  }
+}
+
+void SpaceOperator::GetFrequencyDependentPermittivityA2Coefficients(
+    std::complex<double> omega, std::vector<double> &real, std::vector<double> &imag,
+    bool include_poles) const
+{
+  real.resize(mat_op.NumFrequencyDependentPermittivityMaterials());
+  imag.resize(mat_op.NumFrequencyDependentPermittivityMaterials());
+  const std::complex<double> s = 1i * omega;
+  for (std::size_t i = 0; i < real.size(); i++)
+  {
+    // A material without mesh support contributes nothing and is not evaluated, since it
+    // may be singular at this frequency. Without the pole terms, only the non-rational
+    // terms remain.
+    const std::complex<double> value =
+        !mat_op.HasFrequencyDependentPermittivitySupport(i) ? 0.0
+        : include_poles ? mat_op.EvaluateFrequencyDependentPermittivityA2(i, s)
+                        : mat_op.EvaluateNonRationalPermittivityA2(i, s);
+    real[i] = value.real();
+    imag[i] = value.imag();
+  }
+}
+
+void SpaceOperator::AddFrequencyDependentPermittivityA2Coefficients(
+    std::complex<double> omega, MaterialPropertyCoefficient &fr,
+    MaterialPropertyCoefficient &fi) const
+{
+  const std::complex<double> s = 1i * omega;
+  for (std::size_t i = 0; i < mat_op.NumFrequencyDependentPermittivityMaterials(); i++)
+  {
+    // The real part is mass-like (s²χ), so it follows the same shift as the ε∞ mass; a
+    // strongly dispersive material (Re χ > ε∞) would otherwise make the shifted
+    // preconditioner indefinite. The imaginary part is loss-like and is left as is.
+    if (!mat_op.HasFrequencyDependentPermittivitySupport(i))
+    {
+      continue;
+    }
+    const std::complex<double> g = mat_op.EvaluateFrequencyDependentPermittivityA2(i, s);
+    AddFrequencyDependentPermittivityA2Coefficient(
+        i, pc_mat_shifted ? std::abs(g.real()) : g.real(), fr);
+    AddFrequencyDependentPermittivityA2Coefficient(i, g.imag(), fi);
+  }
+}
+
+void SpaceOperator::AddFrequencyDependentPermittivityA2Coefficients(
+    std::complex<double> omega, MaterialPropertyCoefficient &f) const
+{
+  const std::complex<double> s = 1i * omega;
+  for (std::size_t i = 0; i < mat_op.NumFrequencyDependentPermittivityMaterials(); i++)
+  {
+    // Real preconditioners accumulate the real and imaginary slots into the same form, as
+    // for other A2 terms, with the mass-like real part shifted like the ε∞ mass.
+    if (!mat_op.HasFrequencyDependentPermittivitySupport(i))
+    {
+      continue;
+    }
+    const std::complex<double> g = mat_op.EvaluateFrequencyDependentPermittivityA2(i, s);
+    AddFrequencyDependentPermittivityA2Coefficient(
+        i, (pc_mat_shifted ? std::abs(g.real()) : g.real()) + g.imag(), f);
+  }
 }
 
 void SpaceOperator::CheckExcitations(ProblemType problem_type) const
@@ -116,6 +489,8 @@ void SpaceOperator::CheckExcitations(ProblemType problem_type) const
   }
   else if (problem_type == ProblemType::TRANSIENT)
   {
+    MFEM_VERIFY(plane_wave_op.Empty(),
+                "Plane wave excitations are only supported for driven problems!");
     MFEM_VERIFY(
         port_excitation_helper.Size() == 1,
         "Transient problems currently only support a single excitation per simulation!");
@@ -177,6 +552,10 @@ void SpaceOperator::CheckBoundaryProperties()
   // Mark selected boundary attributes from the mesh as having some Dirichlet, Neumann, or
   // mixed BC applied.
   const mfem::ParMesh &mesh = GetMesh();
+  const auto &farfield_op = surface_terms.GetFarfieldOp();
+  const auto &surf_sigma_op = surface_terms.GetSurfaceConductivityOp();
+  const auto &surf_z_op = surface_terms.GetSurfaceImpedanceOp();
+  const auto &surf_rz_op = surface_terms.GetRationalImpedanceOp();
   int bdr_attr_max = mesh.bdr_attributes.Size() ? mesh.bdr_attributes.Max() : 0;
   const auto dbc_marker = mesh::AttrToMarker(bdr_attr_max, dbc_attr);
   const auto farfield_marker = mesh::AttrToMarker(bdr_attr_max, farfield_op.GetAttrList());
@@ -266,10 +645,73 @@ void PrintHeader(const mfem::ParFiniteElementSpace &h1_fespace,
   print_hdr = false;
 }
 
-const MaterialPropertyCoefficient *
-ActiveCoefficient(const MaterialPropertyCoefficient *coeff)
+// A PML integrator to add to a BilinearForm along with its QFunction context (see
+// fem/qfunctions/coeff/pml_qf.h). The libCEED operators copy the context when they are
+// built, so it only needs to outlive the call to BilinearForm::Assemble.
+enum class PMLIntegKind : char
 {
-  return (coeff && !coeff->IsExactlyZero()) ? coeff : nullptr;
+  CURL_CURL,         // c μ̃⁻¹ (curl u, curl v)
+  MASS,              // c ε̃ (u, v)
+  CURL_CURL_MASS,    // c_μ μ̃⁻¹ (curl u, curl v) + c_ε ε̃ (u, v)
+  FLOQUET_MASS,      // c [k ×]ᵀ μ̃⁻¹ [k ×] (u, v)
+  FLOQUET_CROSS,     // c ([k ×]ᵀ μ̃⁻¹ curl u, v) - c (μ̃⁻¹ [k ×] u, curl v)
+  DIFFUSION,         // c ε̃ (∇u, ∇v), auxiliary space
+  FLOQUET_DIFFUSION  // c [k ×]ᵀ μ̃⁻¹ [k ×] (∇u, ∇v), auxiliary space
+};
+struct PMLIntegrator
+{
+  std::vector<CeedIntScalar> ctx;
+  PMLIntegKind kind;
+  std::vector<int> attributes;  // Domain attributes of the PML regions
+};
+
+// The PML integrators store their quadrature data whatever the assemble_q_data of the other
+// integrators of the form, including in the system matrices and on devices (see
+// PMLIntegratorBase).
+void AddPMLIntegrators(BilinearForm &a, const std::vector<PMLIntegrator> *pml, bool aux)
+{
+  if (!pml)
+  {
+    return;
+  }
+  for (const auto &p : *pml)
+  {
+    const void *ctx = p.ctx.data();
+    const std::size_t bytes = p.ctx.size() * sizeof(CeedIntScalar);
+    MFEM_ASSERT(aux == (p.kind == PMLIntegKind::DIFFUSION ||
+                        p.kind == PMLIntegKind::FLOQUET_DIFFUSION),
+                "Invalid PML integrator for the " << (aux ? "auxiliary" : "primary")
+                                                  << " space operator!");
+    switch (p.kind)
+    {
+      case PMLIntegKind::CURL_CURL:
+        a.AddDomainIntegratorOnAttributes<CurlCurlPMLIntegrator>(p.attributes, ctx, bytes);
+        break;
+      case PMLIntegKind::MASS:
+        a.AddDomainIntegratorOnAttributes<VectorFEMassPMLIntegrator>(p.attributes, ctx,
+                                                                     bytes);
+        break;
+      case PMLIntegKind::CURL_CURL_MASS:
+        a.AddDomainIntegratorOnAttributes<CurlCurlMassPMLIntegrator>(p.attributes, ctx,
+                                                                     bytes);
+        break;
+      case PMLIntegKind::FLOQUET_MASS:
+        a.AddDomainIntegratorOnAttributes<FloquetMassPMLIntegrator>(p.attributes, ctx,
+                                                                    bytes);
+        break;
+      case PMLIntegKind::FLOQUET_CROSS:
+        a.AddDomainIntegratorOnAttributes<FloquetCrossPMLIntegrator>(p.attributes, ctx,
+                                                                     bytes);
+        break;
+      case PMLIntegKind::DIFFUSION:
+        a.AddDomainIntegratorOnAttributes<DiffusionPMLIntegrator>(p.attributes, ctx, bytes);
+        break;
+      case PMLIntegKind::FLOQUET_DIFFUSION:
+        a.AddDomainIntegratorOnAttributes<FloquetDiffusionPMLIntegrator>(p.attributes, ctx,
+                                                                         bytes);
+        break;
+    }
+  }
 }
 
 template <typename... CoeffType>
@@ -279,14 +721,15 @@ bool AreExactlyZero(const CoeffType &...coeff)
 }
 
 // Add every configured (non-empty) term, including terms whose current value is exactly
-// zero. This storage-based selection is used only for coarse preconditioner assembly below;
-// normal operator assembly uses AddIntegrators and filters exact zeros.
-void AddConfiguredIntegrators(BilinearForm &a, const MaterialPropertyCoefficient *df,
-                              const MaterialPropertyCoefficient *f,
-                              const MaterialPropertyCoefficient *dfb,
-                              const MaterialPropertyCoefficient *fb,
-                              const MaterialPropertyCoefficient *fp,
-                              bool assemble_q_data = false)
+// zero. This storage-based selection is used only for coarse preconditioner assembly, which
+// retains the configured sparse structure for symbolic reuse; normal operator assembly uses
+// AddIntegrators, which drops exactly-zero coefficients first.
+void AddConfiguredIntegrators(
+    BilinearForm &a, const MaterialPropertyCoefficient *df,
+    const MaterialPropertyCoefficient *f, const MaterialPropertyCoefficient *dfb,
+    const MaterialPropertyCoefficient *fb, const MaterialPropertyCoefficient *fp,
+    const MaterialPropertyCoefficient *frb, const MaterialPropertyCoefficient *fpb,
+    bool assemble_q_data = false, const std::vector<PMLIntegrator> *pml = nullptr)
 {
   const bool has_df = df && !df->empty();
   const bool has_f = f && !f->empty();
@@ -328,26 +771,54 @@ void AddConfiguredIntegrators(BilinearForm &a, const MaterialPropertyCoefficient
     a.AddDomainIntegrator<MixedVectorWeakCurlIntegrator>(*fp);
     a.AddDomainIntegrator<MixedVectorCurlIntegrator>(*fp, true);
   }
+
+  // Floquet terms of the second-order absorbing boundary condition.
+  if (frb && !frb->empty())
+  {
+    a.AddBoundaryIntegrator<RotatedVectorFEMassIntegrator>(*frb);
+  }
+  if (fpb && !fpb->empty())
+  {
+    a.AddBoundaryIntegrator<MixedVectorWeakCurlIntegrator>(*fpb);
+    a.AddBoundaryIntegrator<MixedVectorCurlIntegrator>(*fpb, true);
+  }
+  AddPMLIntegrators(a, pml, false);
   if (assemble_q_data)
   {
     a.AssembleQuadratureData();
   }
 }
 
+// Coefficients which are exactly zero on every attribute are dropped before the integrator
+// type is chosen, so that a combined integrator degrades to its nonzero block (a mass
+// integrator instead of a curl-curl + mass integrator with a zero curl-curl coefficient).
+// Element subsets then handle coefficients which vanish on only part of the mesh.
+const MaterialPropertyCoefficient *
+ActiveCoefficient(const MaterialPropertyCoefficient *coeff)
+{
+  return (coeff && !coeff->IsExactlyZero()) ? coeff : nullptr;
+}
+
 void AddIntegrators(BilinearForm &a, const MaterialPropertyCoefficient *df,
                     const MaterialPropertyCoefficient *f,
                     const MaterialPropertyCoefficient *dfb,
                     const MaterialPropertyCoefficient *fb,
-                    const MaterialPropertyCoefficient *fp, bool assemble_q_data = false)
+                    const MaterialPropertyCoefficient *fp,
+                    const MaterialPropertyCoefficient *frb,
+                    const MaterialPropertyCoefficient *fpb, bool assemble_q_data = false,
+                    const std::vector<PMLIntegrator> *pml = nullptr)
 {
   AddConfiguredIntegrators(a, ActiveCoefficient(df), ActiveCoefficient(f),
                            ActiveCoefficient(dfb), ActiveCoefficient(fb),
-                           ActiveCoefficient(fp), assemble_q_data);
+                           ActiveCoefficient(fp), ActiveCoefficient(frb),
+                           ActiveCoefficient(fpb), assemble_q_data, pml);
 }
 
 void AddConfiguredAuxIntegrators(BilinearForm &a, const MaterialPropertyCoefficient *f,
                                  const MaterialPropertyCoefficient *fb,
-                                 bool assemble_q_data = false)
+                                 const MaterialPropertyCoefficient *frb,
+                                 bool assemble_q_data = false,
+                                 const std::vector<PMLIntegrator> *pml = nullptr)
 {
   if (f && !f->empty())
   {
@@ -357,6 +828,11 @@ void AddConfiguredAuxIntegrators(BilinearForm &a, const MaterialPropertyCoeffici
   {
     a.AddBoundaryIntegrator<DiffusionIntegrator>(*fb);
   }
+  if (frb && !frb->empty())
+  {
+    a.AddBoundaryIntegrator<RotatedVectorFEMassIntegrator>(*frb);
+  }
+  AddPMLIntegrators(a, pml, true);
   if (assemble_q_data)
   {
     a.AssembleQuadratureData();
@@ -364,33 +840,59 @@ void AddConfiguredAuxIntegrators(BilinearForm &a, const MaterialPropertyCoeffici
 }
 
 void AddAuxIntegrators(BilinearForm &a, const MaterialPropertyCoefficient *f,
-                       const MaterialPropertyCoefficient *fb, bool assemble_q_data = false)
+                       const MaterialPropertyCoefficient *fb,
+                       const MaterialPropertyCoefficient *frb, bool assemble_q_data = false,
+                       const std::vector<PMLIntegrator> *pml = nullptr)
 {
   AddConfiguredAuxIntegrators(a, ActiveCoefficient(f), ActiveCoefficient(fb),
-                              assemble_q_data);
+                              ActiveCoefficient(frb), assemble_q_data, pml);
 }
 
-auto AssembleOperator(const FiniteElementSpace &fespace,
-                      const MaterialPropertyCoefficient *df,
-                      const MaterialPropertyCoefficient *f,
-                      const MaterialPropertyCoefficient *dfb,
-                      const MaterialPropertyCoefficient *fb,
-                      const MaterialPropertyCoefficient *fp, bool skip_zeros = false,
-                      bool assemble_q_data = false)
+auto AssembleOperator(
+    const FiniteElementSpace &fespace, const MaterialPropertyCoefficient *df,
+    const MaterialPropertyCoefficient *f, const MaterialPropertyCoefficient *dfb,
+    const MaterialPropertyCoefficient *fb, const MaterialPropertyCoefficient *fp,
+    const MaterialPropertyCoefficient *frb, const MaterialPropertyCoefficient *fpb,
+    bool skip_zeros = false, bool assemble_q_data = false,
+    const std::vector<PMLIntegrator> *pml = nullptr)
 {
   BilinearForm a(fespace);
-  AddIntegrators(a, df, f, dfb, fb, fp, assemble_q_data);
+  // System matrices are only ever applied matrix-free (their sums are assembled into
+  // SumOperator, which has no sparse representation), so elements where a coefficient is
+  // exactly zero can be left out of the partially assembled operator.
+  a.SkipZeroCoefficientElements();
+  AddIntegrators(a, df, f, dfb, fb, fp, frb, fpb, assemble_q_data, pml);
   return a.Assemble(skip_zeros);
 }
 
-auto AssembleOperators(const FiniteElementSpaceHierarchy &fespaces,
-                       const MaterialPropertyCoefficient *df,
-                       const MaterialPropertyCoefficient *f,
-                       const MaterialPropertyCoefficient *dfb,
-                       const MaterialPropertyCoefficient *fb,
-                       const MaterialPropertyCoefficient *fp, bool skip_zeros = false,
-                       bool assemble_q_data = false)
+auto AssembleOperators(
+    const FiniteElementSpaceHierarchy &fespaces, const MaterialPropertyCoefficient *df,
+    const MaterialPropertyCoefficient *f, const MaterialPropertyCoefficient *dfb,
+    const MaterialPropertyCoefficient *fb, const MaterialPropertyCoefficient *fp,
+    const MaterialPropertyCoefficient *frb, const MaterialPropertyCoefficient *fpb,
+    bool skip_zeros = false, bool assemble_q_data = false, bool flip_coarse_dfb = false,
+    const MaterialPropertyCoefficient *dfb_flip_add = nullptr,
+    const std::vector<PMLIntegrator> *pml = nullptr,
+    const std::vector<PMLIntegrator> *coarse_pml = nullptr)
 {
+  // Optionally flip the sign of dfb on the coarse level only (see AssemblePreconditioner),
+  // and add dfb_flip_add to the flipped copy. The PML integrators of the coarse level are
+  // pml, or coarse_pml if given.
+  std::optional<MaterialPropertyCoefficient> dfb_flip;
+  const MaterialPropertyCoefficient *dfb_coarse = dfb;
+  const bool flip_add = dfb_flip_add && !dfb_flip_add->empty();
+  if (flip_coarse_dfb && dfb && (!dfb->empty() || flip_add))
+  {
+    dfb_flip.emplace(*dfb);
+    *dfb_flip *= -1.0;
+    if (flip_add)
+    {
+      dfb_flip->AddCoefficient(dfb_flip_add->GetAttributeToMaterial(),
+                               dfb_flip_add->GetMaterialProperties());
+    }
+    dfb_coarse = &*dfb_flip;
+  }
+
   // Keep configured coefficient support on the coarse sparse level. This is required for
   // an exact-complex coarse solve: a nonlinear eigenvalue seed λ = iω has Im(λ²) = 0, but
   // the corresponding full-domain imaginary mass term becomes nonzero once Re(λ) != 0.
@@ -399,14 +901,19 @@ auto AssembleOperators(const FiniteElementSpaceHierarchy &fespaces,
   // independent of the chosen sparse-solver representation. Fine partial-assembly levels
   // have no symbolic structure to preserve, so exact-zero terms are omitted there.
   BilinearForm coarse(fespaces.GetFESpaceAtLevel(0));
-  AddConfiguredIntegrators(coarse, df, f, dfb, fb, fp);
+  AddConfiguredIntegrators(coarse, df, f, dfb_coarse, fb, fp, frb, fpb, false,
+                           coarse_pml ? coarse_pml : pml);
   std::vector<std::unique_ptr<Operator>> ops;
   ops.reserve(fespaces.GetNumLevels());
   ops.push_back(coarse.Assemble(skip_zeros));
   if (fespaces.GetNumLevels() > 1)
   {
     BilinearForm fine(fespaces.GetFinestFESpace());
-    AddIntegrators(fine, df, f, dfb, fb, fp, assemble_q_data);
+    // Levels above the coarsest are only applied matrix-free (their smoothers use the
+    // operator action and its diagonal), so elements where a coefficient is exactly zero
+    // can be left out.
+    fine.SkipZeroCoefficientElements();
+    AddIntegrators(fine, df, f, dfb, fb, fp, frb, fpb, assemble_q_data, pml);
     auto fine_ops = fine.Assemble(fespaces, skip_zeros, 1);
     for (auto &op : fine_ops)
     {
@@ -418,19 +925,22 @@ auto AssembleOperators(const FiniteElementSpaceHierarchy &fespaces,
 
 auto AssembleAuxOperators(const FiniteElementSpaceHierarchy &fespaces,
                           const MaterialPropertyCoefficient *f,
-                          const MaterialPropertyCoefficient *fb, bool skip_zeros = false,
-                          bool assemble_q_data = false)
+                          const MaterialPropertyCoefficient *fb,
+                          const MaterialPropertyCoefficient *frb, bool skip_zeros = false,
+                          bool assemble_q_data = false,
+                          const std::vector<PMLIntegrator> *pml = nullptr)
 {
   // Match the configured coarse-support policy of the primary hierarchy above.
   BilinearForm coarse(fespaces.GetFESpaceAtLevel(0));
-  AddConfiguredAuxIntegrators(coarse, f, fb);
+  AddConfiguredAuxIntegrators(coarse, f, fb, frb, false, pml);
   std::vector<std::unique_ptr<Operator>> ops;
   ops.reserve(fespaces.GetNumLevels());
   ops.push_back(coarse.Assemble(skip_zeros));
   if (fespaces.GetNumLevels() > 1)
   {
     BilinearForm fine(fespaces.GetFinestFESpace());
-    AddAuxIntegrators(fine, f, fb, assemble_q_data);
+    fine.SkipZeroCoefficientElements();
+    AddAuxIntegrators(fine, f, fb, frb, assemble_q_data, pml);
     auto fine_ops = fine.Assemble(fespaces, skip_zeros, 1);
     for (auto &op : fine_ops)
     {
@@ -440,15 +950,308 @@ auto AssembleAuxOperators(const FiniteElementSpaceHierarchy &fespaces,
   return ops;
 }
 
+// Operators with PML terms: a static stretch, at its fixed reference frequency, contributes
+// to K, C, and M, while a frequency-dependent stretch, at the solve frequency, contributes
+// to A2(ω).
+enum class PMLFilter : char
+{
+  STATIC,
+  FREQUENCY_DEPENDENT
+};
+
+// Append the PML integrator(s) for the complex terms c_muinv μ̃⁻¹ and/or c_eps ε̃ of the
+// given kind (the prefactor not used by the kind is ignored), for each PML block whose
+// stretch is selected by filter, with a frequency-dependent stretch evaluated at omega. The
+// real part is appended to re and the imaginary part to im. For a real-valued
+// approximation (null im), or with stretch_magnitude, the tensors use the magnitudes of the
+// stretch factors (see pml::TensorPart). Nothing is appended if the terms are identically
+// zero.
+void AppendPML(std::vector<PMLIntegrator> &re, std::vector<PMLIntegrator> *im,
+               const MaterialOperator &mat_op, PMLIntegKind kind,
+               std::complex<double> c_muinv, std::complex<double> c_eps, PMLFilter filter,
+               std::complex<double> omega = 0.0, bool stretch_magnitude = false)
+{
+  const bool floquet =
+      (kind == PMLIntegKind::FLOQUET_MASS || kind == PMLIntegKind::FLOQUET_CROSS ||
+       kind == PMLIntegKind::FLOQUET_DIFFUSION);
+  if (!mat_op.HasPML() || (floquet && !mat_op.HasWaveVector()))
+  {
+    return;
+  }
+  if (kind == PMLIntegKind::CURL_CURL_MASS && c_muinv == 0.0)
+  {
+    kind = PMLIntegKind::MASS;
+  }
+  else if (kind == PMLIntegKind::CURL_CURL_MASS && c_eps == 0.0)
+  {
+    kind = PMLIntegKind::CURL_CURL;
+  }
+  const bool eps_only = (kind == PMLIntegKind::MASS || kind == PMLIntegKind::DIFFUSION);
+  if ((eps_only ? c_eps : c_muinv) == 0.0)
+  {
+    return;
+  }
+
+  pml::ContextHeader header;
+  header.c_muinv = eps_only ? 0.0 : c_muinv;
+  header.c_eps = (eps_only || kind == PMLIntegKind::CURL_CURL_MASS) ? c_eps : 0.0;
+  header.omega = omega;
+  if (floquet)
+  {
+    const auto &kx = mat_op.GetWaveVectorCross();
+    MFEM_VERIFY(kx.Height() == 3 && kx.Width() == 3,
+                "Floquet PML terms require a 3D Floquet wave vector!");
+    std::copy_n(kx.Data(), 9, header.wave_vector_cross.begin());
+  }
+  for (const auto &layer : mat_op.GetPMLLayers())
+  {
+    if ((filter == PMLFilter::FREQUENCY_DEPENDENT) != layer.IsFrequencyDependent())
+    {
+      continue;
+    }
+    const bool magnitude = stretch_magnitude || !im;
+    for (auto [dst, part] :
+         {std::pair{&re, magnitude ? pml::TensorPart::STRETCH_MAGNITUDE_REAL
+                                   : pml::TensorPart::REAL},
+          std::pair{im, magnitude ? pml::TensorPart::STRETCH_MAGNITUDE_IMAG
+                                  : pml::TensorPart::IMAG}})
+    {
+      if (!dst)
+      {
+        continue;
+      }
+      header.part = part;
+      auto ctx = layer.PackContext(header);
+      if (!ctx.empty())
+      {
+        dst->push_back({std::move(ctx), kind, layer.GetAttributes()});
+      }
+    }
+  }
+}
+
+// Shifted variant of a mass term prefactor for preconditioning, see pc_mat_shifted.
+std::complex<double> ShiftedMassCoefficient(std::complex<double> a, bool shifted)
+{
+  return shifted ? std::complex<double>(std::abs(a.real()), a.imag()) : a;
+}
+
+// Coefficients of the PML contributions K_pml, C_pml, and M_pml to the stiffness, damping,
+// and mass matrices in the combination a0 K_pml + a1 C_pml + a2 M_pml. These mirror the
+// bulk terms: K_pml is the μ̃⁻¹ curl-curl term and, for a fixed Floquet wave vector, the
+// Floquet terms [k ×]ᵀ μ̃⁻¹ [k ×] + i ([k ×]ᵀ μ̃⁻¹ curl ·, ·) - i (μ̃⁻¹ [k ×] ·, curl ·),
+// C_pml is the Floquet cross term for a frequency-scaled wave vector k_F = ω k₀, and M_pml
+// is the ε̃ mass term and, for a frequency-scaled wave vector, -[k₀ ×]ᵀ μ̃⁻¹ [k₀ ×]. The
+// Floquet part of the mass term can have its own coefficient to match the bulk terms of the
+// preconditioner matrices (see pc_mat_shifted).
+struct PMLPencil
+{
+  std::complex<double> a0 = 0.0, a1 = 0.0, a2 = 0.0, a2_floquet = 0.0;
+};
+
+// Append the PML integrators for the pencil terms if the stretch is selected by filter,
+// with the stretch evaluated at omega (frequency-dependent stretch) or at its reference
+// frequency (static stretch). The auxiliary space terms are the gradient subspace
+// projections of the mass terms. For a real-valued approximation (null im), the tensors use
+// the magnitudes of the stretch factors and the Floquet cross terms are dropped. With
+// stretch_magnitude, the complex-valued terms use the magnitudes of the stretch factors
+// too.
+//
+// For a frequency-dependent stretch, A2(ω) = K_pml(ω) + iω C_pml(ω) - ω² M_pml(ω). The
+// stretch factors s(ω) = κ + σ / (α + iω) and therefore the PML tensors are analytic in ω,
+// so a single complex-ω evaluation covers both the real frequencies of driven simulations
+// and the complex eigenfrequencies of the eigenmode nonlinear solve (ω = -iλ), where it
+// yields the exact analytic continuation of A2.
+void AppendPMLPencil(std::vector<PMLIntegrator> &re, std::vector<PMLIntegrator> *im,
+                     std::vector<PMLIntegrator> *aux_re, std::vector<PMLIntegrator> *aux_im,
+                     const MaterialOperator &mat_op, PMLFilter filter,
+                     std::complex<double> omega, const PMLPencil &c,
+                     bool stretch_magnitude = false)
+{
+  AppendPML(re, im, mat_op, PMLIntegKind::CURL_CURL_MASS, c.a0, c.a2, filter, omega,
+            stretch_magnitude);
+  if (aux_re)
+  {
+    AppendPML(*aux_re, aux_im, mat_op, PMLIntegKind::DIFFUSION, 0.0, c.a2, filter, omega);
+  }
+  if (mat_op.HasWaveVector())
+  {
+    const bool scaled = mat_op.HasFloquetFrequencyScaling();
+    const auto c_mass = scaled ? -c.a2_floquet : c.a0, c_cross = scaled ? c.a1 : 1i * c.a0;
+    AppendPML(re, im, mat_op, PMLIntegKind::FLOQUET_MASS, c_mass, 0.0, filter, omega,
+              stretch_magnitude);
+    if (im)
+    {
+      AppendPML(re, im, mat_op, PMLIntegKind::FLOQUET_CROSS, c_cross, 0.0, filter, omega,
+                stretch_magnitude);
+    }
+    if (aux_re)
+    {
+      AppendPML(*aux_re, aux_im, mat_op, PMLIntegKind::FLOQUET_DIFFUSION, c_mass, 0.0,
+                filter, omega);
+    }
+  }
+}
+
+// Pencil coefficients of the frequency-dependent PML terms A2(ω), with the optionally
+// shifted mass term for preconditioning.
+PMLPencil ExtraSystemPMLPencil(std::complex<double> omega, bool shifted = false,
+                               bool shifted_floquet = false)
+{
+  return {1.0, 1i * omega, ShiftedMassCoefficient(-omega * omega, shifted),
+          ShiftedMassCoefficient(-omega * omega, shifted_floquet)};
+}
+
+// Assemble a complex-valued operator from PML integrators only (null if empty on all
+// processes).
+std::unique_ptr<ComplexOperator> AssemblePMLOperator(const FiniteElementSpace &fespace,
+                                                     const mfem::Array<int> &dbc_tdof_list,
+                                                     std::vector<PMLIntegrator> &pml_re,
+                                                     std::vector<PMLIntegrator> &pml_im,
+                                                     Operator::DiagonalPolicy diag_policy)
+{
+  int empty[2] = {pml_re.empty(), pml_im.empty()};
+  Mpi::GlobalMin(2, empty, fespace.GetComm());
+  if (empty[0] && empty[1])
+  {
+    return {};
+  }
+  constexpr bool skip_zeros = false;
+  std::unique_ptr<Operator> ar, ai;
+  if (!empty[0])
+  {
+    ar = AssembleOperator(fespace, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+                          nullptr, skip_zeros, false, &pml_re);
+  }
+  if (!empty[1])
+  {
+    ai = AssembleOperator(fespace, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+                          nullptr, skip_zeros, false, &pml_im);
+  }
+  auto A = std::make_unique<ComplexParOperator>(std::move(ar), std::move(ai), fespace);
+  A->SetEssentialTrueDofs(dbc_tdof_list, diag_policy);
+  return A;
+}
+
+// Add the frequency-dependent PML terms of A2(ω), with the stretch evaluated at ω, to the
+// real and imaginary parts ar and ai of the other terms of A2(ω) (null if there are none).
+void AddExtraSystemPMLOperators(const FiniteElementSpace &fespace,
+                                const MaterialOperator &mat_op, std::complex<double> omega,
+                                std::unique_ptr<Operator> &ar,
+                                std::unique_ptr<Operator> &ai)
+{
+  std::vector<PMLIntegrator> pml_re, pml_im;
+  AppendPMLPencil(pml_re, &pml_im, nullptr, nullptr, mat_op, PMLFilter::FREQUENCY_DEPENDENT,
+                  omega, ExtraSystemPMLPencil(omega));
+  int empty[2] = {pml_re.empty(), pml_im.empty()};
+  Mpi::GlobalMin(2, empty, fespace.GetComm());
+  auto AddPML = [&fespace](std::unique_ptr<Operator> &a, std::vector<PMLIntegrator> &pml)
+  {
+    constexpr bool skip_zeros = false;
+    auto a_pml = AssembleOperator(fespace, nullptr, nullptr, nullptr, nullptr, nullptr,
+                                  nullptr, nullptr, skip_zeros, false, &pml);
+    if (a)
+    {
+      a = std::make_unique<SumOperator>(std::move(a), std::move(a_pml));
+    }
+    else
+    {
+      a = std::move(a_pml);
+    }
+  };
+  if (!empty[0])
+  {
+    AddPML(ar, pml_re);
+  }
+  if (!empty[1])
+  {
+    AddPML(ai, pml_im);
+  }
+}
+
+// The PML terms are complex-valued (and only set up for frequency domain problems).
+template <OperatorType OperType>
+void CheckPMLOperatorType(const MaterialOperator &mat_op)
+{
+  if constexpr (!std::is_same_v<OperType, ComplexOperator>)
+  {
+    MFEM_VERIFY(!mat_op.HasPML(), "PML regions require complex-valued operators!");
+  }
+}
+
 }  // namespace
+
+void SpaceOperator::AssembleFrequencyDependentPermittivityA2Operators(
+    std::complex<double> omega, const MaterialPropertyCoefficient &dfbr,
+    const MaterialPropertyCoefficient &dfbi, const MaterialPropertyCoefficient &fbr,
+    const MaterialPropertyCoefficient &fbi, const MaterialPropertyCoefficient &frbr,
+    const MaterialPropertyCoefficient &frbi, const MaterialPropertyCoefficient &fpbr,
+    const MaterialPropertyCoefficient &fpbi, std::unique_ptr<Operator> &ar,
+    std::unique_ptr<Operator> &ai, bool include_poles)
+{
+  // Preserve the established boundary-only assembly path when no volume A2 model exists.
+  // In particular, exact-zero poles have already been folded into ordinary conductivity.
+  if (!mat_op.HasFrequencyDependentPermittivityA2())
+  {
+    int empty[2] = {AreExactlyZero(dfbr, fbr, frbr, fpbr),
+                    AreExactlyZero(dfbi, fbi, frbi, fpbi)};
+    Mpi::GlobalMin(2, empty, GetComm());
+    constexpr bool skip_zeros = false;
+    if (!empty[0])
+    {
+      ar = AssembleOperator(GetNDSpace(), nullptr, nullptr, &dfbr, &fbr, nullptr, &frbr,
+                            &fpbr, skip_zeros);
+    }
+    if (!empty[1])
+    {
+      ai = AssembleOperator(GetNDSpace(), nullptr, nullptr, &dfbi, &fbi, nullptr, &frbi,
+                            &fpbi, skip_zeros);
+    }
+    return;
+  }
+
+  // Always build both slots, including a zero wrapper when the contribution cancels at
+  // this frequency: nonlinear interpolation and PROM fallback selection require the same
+  // operator structure at every frequency.
+  std::vector<double> model_A2_real, model_A2_imag;
+  GetFrequencyDependentPermittivityA2Coefficients(omega, model_A2_real, model_A2_imag,
+                                                  include_poles);
+  constexpr bool skip_zeros = false;
+  std::unique_ptr<Operator> base_r, base_i;
+  if (!AreExactlyZero(dfbr, fbr, frbr, fpbr))
+  {
+    base_r = AssembleOperator(GetNDSpace(), nullptr, nullptr, &dfbr, &fbr, nullptr, &frbr,
+                              &fpbr, skip_zeros);
+  }
+  if (!AreExactlyZero(dfbi, fbi, frbi, fpbi))
+  {
+    base_i = AssembleOperator(GetNDSpace(), nullptr, nullptr, &dfbi, &fbi, nullptr, &frbi,
+                              &fpbi, skip_zeros);
+  }
+  ar = BuildFrequencyDependentPermittivityA2Operator(std::move(base_r), model_A2_real);
+  ai = BuildFrequencyDependentPermittivityA2Operator(std::move(base_i), model_A2_imag);
+}
+
+bool SpaceOperator::HasSymmetricStiffnessMatrix() const
+{
+  if (!mat_op.HasWaveVector())
+  {
+    return true;
+  }
+  const auto &farfield_op = surface_terms.GetFarfieldOp();
+  return mat_op.HasFloquetFrequencyScaling() &&
+         (farfield_op.GetAttrList().Size() == 0 || farfield_op.GetOrder() < 2);
+}
 
 template <OperatorType OperType>
 std::unique_ptr<OperType>
 SpaceOperator::GetStiffnessMatrix(Operator::DiagonalPolicy diag_policy)
 {
   PrintHeader(GetH1Space(), GetNDSpace(), GetRTSpace(), print_hdr);
+  CheckPMLOperatorType<OperType>(mat_op);
   MaterialPropertyCoefficient df(mat_op.MaxCeedAttribute()), f(mat_op.MaxCeedAttribute()),
-      fb(mat_op.MaxCeedBdrAttribute()), fc(mat_op.MaxCeedAttribute());
+      fb(mat_op.MaxCeedBdrAttribute()), fc(mat_op.MaxCeedAttribute()),
+      fpb(mat_op.MaxCeedBdrAttribute());
   AddStiffnessCoefficients(1.0, df, f);
   AddStiffnessBdrCoefficients(1.0, fb);
   if (!mat_op.HasFloquetFrequencyScaling())
@@ -456,7 +1259,18 @@ SpaceOperator::GetStiffnessMatrix(Operator::DiagonalPolicy diag_policy)
     AddRealPeriodicCoefficients(1.0, f);
     AddImagPeriodicCoefficients(1.0, fc);
   }
-  int empty[2] = {AreExactlyZero(df, f, fb), fc.IsExactlyZero()};
+  else
+  {
+    AddStiffnessPeriodicBdrCoefficients(1.0, fpb);
+  }
+
+  // Static PML stretch (a frequency-dependent stretch contributes to GetExtraSystemMatrix).
+  std::vector<PMLIntegrator> pml_re, pml_im;
+  AppendPMLPencil(pml_re, &pml_im, nullptr, nullptr, mat_op, PMLFilter::STATIC, 0.0,
+                  {.a0 = 1.0});
+
+  int empty[2] = {AreExactlyZero(df, f, fb, fpb) && pml_re.empty(),
+                  fc.IsExactlyZero() && pml_im.empty()};
   Mpi::GlobalMin(2, empty, GetComm());
   if (empty[0] && empty[1])
   {
@@ -466,12 +1280,14 @@ SpaceOperator::GetStiffnessMatrix(Operator::DiagonalPolicy diag_policy)
   std::unique_ptr<Operator> kr, ki;
   if (!empty[0])
   {
-    kr = AssembleOperator(GetNDSpace(), &df, &f, nullptr, &fb, nullptr, skip_zeros);
+    kr = AssembleOperator(GetNDSpace(), &df, &f, nullptr, &fb, nullptr, nullptr, &fpb,
+                          skip_zeros, false, &pml_re);
   }
   if (!empty[1])
   {
-    ki =
-        AssembleOperator(GetNDSpace(), nullptr, nullptr, nullptr, nullptr, &fc, skip_zeros);
+    // Imaginary branch: periodic imaginary coefficient (fc) plus PML imag μ̃⁻¹ curl-curl.
+    ki = AssembleOperator(GetNDSpace(), nullptr, nullptr, nullptr, nullptr, &fc, nullptr,
+                          nullptr, skip_zeros, false, &pml_im);
   }
   if constexpr (std::is_same_v<OperType, ComplexOperator>)
   {
@@ -494,32 +1310,51 @@ std::unique_ptr<OperType>
 SpaceOperator::GetDampingMatrix(Operator::DiagonalPolicy diag_policy)
 {
   PrintHeader(GetH1Space(), GetNDSpace(), GetRTSpace(), print_hdr);
+  CheckPMLOperatorType<OperType>(mat_op);
   MaterialPropertyCoefficient f(mat_op.MaxCeedAttribute()),
       fb(mat_op.MaxCeedBdrAttribute());
-  MaterialPropertyCoefficient fp(mat_op.MaxCeedAttribute());
+  MaterialPropertyCoefficient fp(mat_op.MaxCeedAttribute()),
+      frb(mat_op.MaxCeedBdrAttribute());
   AddDampingCoefficients(1.0, f);
   AddDampingBdrCoefficients(1.0, fb);
   if (mat_op.HasFloquetFrequencyScaling())
   {
     AddImagPeriodicCoefficients(1.0, fp);
+    AddDampingPeriodicBdrCoefficients(1.0, frb);
   }
-  int empty = AreExactlyZero(f, fb, fp);
-  Mpi::GlobalMin(1, &empty, GetComm());
-  if (empty)
+  // Static PML stretch.
+  std::vector<PMLIntegrator> pml_re, pml_im;
+  AppendPMLPencil(pml_re, &pml_im, nullptr, nullptr, mat_op, PMLFilter::STATIC, 0.0,
+                  {.a1 = 1.0});
+  int empty[2] = {AreExactlyZero(f, fb, fp, frb) && pml_re.empty(), pml_im.empty()};
+  Mpi::GlobalMin(2, empty, GetComm());
+  if (empty[0] && empty[1])
   {
     return {};
   }
   constexpr bool skip_zeros = false;
-  auto c = AssembleOperator(GetNDSpace(), nullptr, &f, nullptr, &fb, &fp, skip_zeros);
+  std::unique_ptr<Operator> cr, ci;
+  if (!empty[0])
+  {
+    cr = AssembleOperator(GetNDSpace(), nullptr, &f, nullptr, &fb, &fp, &frb, nullptr,
+                          skip_zeros, false, &pml_re);
+  }
+  if (!empty[1])
+  {
+    ci = AssembleOperator(GetNDSpace(), nullptr, nullptr, nullptr, nullptr, nullptr,
+                          nullptr, nullptr, skip_zeros, false, &pml_im);
+  }
   if constexpr (std::is_same_v<OperType, ComplexOperator>)
   {
-    auto C = std::make_unique<ComplexParOperator>(std::move(c), nullptr, GetNDSpace());
+    auto C =
+        std::make_unique<ComplexParOperator>(std::move(cr), std::move(ci), GetNDSpace());
     C->SetEssentialTrueDofs(nd_dbc_tdof_lists.back(), diag_policy);
     return C;
   }
   else
   {
-    auto C = std::make_unique<ParOperator>(std::move(c), GetNDSpace());
+    MFEM_VERIFY(!ci, "Unexpected imaginary part in GetDampingMatrix<Operator>!");
+    auto C = std::make_unique<ParOperator>(std::move(cr), GetNDSpace());
     C->SetEssentialTrueDofs(nd_dbc_tdof_lists.back(), diag_policy);
     return C;
   }
@@ -529,6 +1364,7 @@ template <OperatorType OperType>
 std::unique_ptr<OperType> SpaceOperator::GetMassMatrix(Operator::DiagonalPolicy diag_policy)
 {
   PrintHeader(GetH1Space(), GetNDSpace(), GetRTSpace(), print_hdr);
+  CheckPMLOperatorType<OperType>(mat_op);
   MaterialPropertyCoefficient fr(mat_op.MaxCeedAttribute()), fi(mat_op.MaxCeedAttribute()),
       fbr(mat_op.MaxCeedBdrAttribute()), fbi(mat_op.MaxCeedBdrAttribute());
   AddRealMassCoefficients(1.0, fr);
@@ -541,7 +1377,12 @@ std::unique_ptr<OperType> SpaceOperator::GetMassMatrix(Operator::DiagonalPolicy 
   {
     AddImagMassCoefficients(1.0, fi);
   }
-  int empty[2] = {AreExactlyZero(fr, fbr), AreExactlyZero(fi, fbi)};
+  // Static PML stretch.
+  std::vector<PMLIntegrator> pml_re, pml_im;
+  AppendPMLPencil(pml_re, &pml_im, nullptr, nullptr, mat_op, PMLFilter::STATIC, 0.0,
+                  {.a2 = 1.0, .a2_floquet = 1.0});
+  int empty[2] = {AreExactlyZero(fr, fbr) && pml_re.empty(),
+                  AreExactlyZero(fi, fbi) && pml_im.empty()};
   Mpi::GlobalMin(2, empty, GetComm());
   if (empty[0] && empty[1])
   {
@@ -551,11 +1392,13 @@ std::unique_ptr<OperType> SpaceOperator::GetMassMatrix(Operator::DiagonalPolicy 
   std::unique_ptr<Operator> mr, mi;
   if (!empty[0])
   {
-    mr = AssembleOperator(GetNDSpace(), nullptr, &fr, nullptr, &fbr, nullptr, skip_zeros);
+    mr = AssembleOperator(GetNDSpace(), nullptr, &fr, nullptr, &fbr, nullptr, nullptr,
+                          nullptr, skip_zeros, false, &pml_re);
   }
   if (!empty[1])
   {
-    mi = AssembleOperator(GetNDSpace(), nullptr, &fi, nullptr, &fbi, nullptr, skip_zeros);
+    mi = AssembleOperator(GetNDSpace(), nullptr, &fi, nullptr, &fbi, nullptr, nullptr,
+                          nullptr, skip_zeros, false, &pml_im);
   }
   if constexpr (std::is_same_v<OperType, ComplexOperator>)
   {
@@ -582,28 +1425,29 @@ SpaceOperator::GetExtraSystemMatrix(double omega, Operator::DiagonalPolicy diag_
 template <OperatorType OperType>
 std::unique_ptr<OperType>
 SpaceOperator::GetExtraSystemMatrix(double omega, Operator::DiagonalPolicy diag_policy,
-                                    bool include_wave_ports)
+                                    bool include_wave_ports, bool include_pml)
 {
   PrintHeader(GetH1Space(), GetNDSpace(), GetRTSpace(), print_hdr);
   MaterialPropertyCoefficient dfbr(mat_op.MaxCeedBdrAttribute()),
       dfbi(mat_op.MaxCeedBdrAttribute()), fbr(mat_op.MaxCeedBdrAttribute()),
-      fbi(mat_op.MaxCeedBdrAttribute());
-  AddExtraSystemBdrCoefficients(omega, dfbr, dfbi, fbr, fbi, include_wave_ports);
-  int empty[2] = {AreExactlyZero(dfbr, fbr), AreExactlyZero(dfbi, fbi)};
-  Mpi::GlobalMin(2, empty, GetComm());
-  if (empty[0] && empty[1])
+      fbi(mat_op.MaxCeedBdrAttribute()), frbr(mat_op.MaxCeedBdrAttribute()),
+      frbi(mat_op.MaxCeedBdrAttribute()), fpbr(mat_op.MaxCeedBdrAttribute()),
+      fpbi(mat_op.MaxCeedBdrAttribute());
+  AddExtraSystemBdrCoefficients(omega, dfbr, dfbi, fbr, fbi, frbr, frbi, &fpbr, &fpbi,
+                                include_wave_ports);
+  std::unique_ptr<Operator> ar, ai;
+  AssembleFrequencyDependentPermittivityA2Operators(omega, dfbr, dfbi, fbr, fbi, frbr, frbi,
+                                                    fpbr, fpbi, ar, ai);
+
+  // Frequency-dependent PML stretch, evaluated at ω.
+  CheckPMLOperatorType<OperType>(mat_op);
+  if (include_pml)
+  {
+    AddExtraSystemPMLOperators(GetNDSpace(), mat_op, omega, ar, ai);
+  }
+  if (!ar && !ai)
   {
     return {};
-  }
-  constexpr bool skip_zeros = false;
-  std::unique_ptr<Operator> ar, ai;
-  if (!empty[0])
-  {
-    ar = AssembleOperator(GetNDSpace(), nullptr, nullptr, &dfbr, &fbr, nullptr, skip_zeros);
-  }
-  if (!empty[1])
-  {
-    ai = AssembleOperator(GetNDSpace(), nullptr, nullptr, &dfbi, &fbi, nullptr, skip_zeros);
   }
   if constexpr (std::is_same_v<OperType, ComplexOperator>)
   {
@@ -623,19 +1467,100 @@ SpaceOperator::GetExtraSystemMatrix(double omega, Operator::DiagonalPolicy diag_
 
 std::unique_ptr<ComplexOperator>
 SpaceOperator::GetExtraSystemMatrix(std::complex<double> omega,
-                                    Operator::DiagonalPolicy diag_policy)
+                                    Operator::DiagonalPolicy diag_policy,
+                                    bool include_permittivity_poles, bool include_pml)
 {
-  // Complex-ω A2(λ) for the eigenmode nonlinear solve: identical assembly to the real-ω
-  // overload but the frequency-dependent boundary terms (2nd-order ABC, surface
-  // conductivity, rational impedance, numeric wave ports) are evaluated at the genuinely
-  // complex frequency (ω = -i·λ). Always returns a ComplexOperator since these terms
-  // carry a real-slot contribution at complex ω.
+  auto ports =
+      wave_port_op.EvaluateComplex(omega, false, GetNDSpace(), nd_dbc_tdof_lists.back());
+  MFEM_VERIFY(ports.available,
+              "Wave port " << ports.port_idx
+                           << " eigensolver did not converge at complex ω = " << omega
+                           << " (" << ports.num_converged << " of " << ports.requested
+                           << " modes)!");
+  return BuildExtraSystemMatrix(omega, ports.kn, diag_policy, include_permittivity_poles,
+                                include_pml);
+}
+
+std::unique_ptr<ComplexOperator> SpaceOperator::BuildExtraSystemMatrix(
+    std::complex<double> omega,
+    const std::vector<std::pair<int, std::complex<double>>> &port_kn,
+    Operator::DiagonalPolicy diag_policy, bool include_permittivity_poles, bool include_pml)
+{
+  // Complex-ω A2(λ) for the eigenmode nonlinear solve: nonzero-pole volume terms,
+  // frequency-dependent PML terms, and frequency-dependent boundary terms (2nd-order ABC,
+  // surface conductivity, rational impedance, numeric wave ports) are evaluated at the
+  // genuinely complex frequency (ω = -i·λ). Always returns a ComplexOperator since these
+  // terms carry a real-slot contribution at complex ω.
   PrintHeader(GetH1Space(), GetNDSpace(), GetRTSpace(), print_hdr);
   MaterialPropertyCoefficient dfbr(mat_op.MaxCeedBdrAttribute()),
       dfbi(mat_op.MaxCeedBdrAttribute()), fbr(mat_op.MaxCeedBdrAttribute()),
-      fbi(mat_op.MaxCeedBdrAttribute());
-  AddExtraSystemBdrCoefficients(omega, dfbr, dfbi, fbr, fbi);
-  int empty[2] = {AreExactlyZero(dfbr, fbr), AreExactlyZero(dfbi, fbi)};
+      fbi(mat_op.MaxCeedBdrAttribute()), frbr(mat_op.MaxCeedBdrAttribute()),
+      frbi(mat_op.MaxCeedBdrAttribute()), fpbr(mat_op.MaxCeedBdrAttribute()),
+      fpbi(mat_op.MaxCeedBdrAttribute());
+  AddExtraSystemBdrCoefficients(omega, port_kn, dfbr, dfbi, fbr, fbi, frbr, frbi, &fpbr,
+                                &fpbi);
+  std::unique_ptr<Operator> ar, ai;
+  AssembleFrequencyDependentPermittivityA2Operators(omega, dfbr, dfbi, fbr, fbi, frbr, frbi,
+                                                    fpbr, fpbi, ar, ai,
+                                                    include_permittivity_poles);
+  if (include_pml)
+  {
+    AddExtraSystemPMLOperators(GetNDSpace(), mat_op, omega, ar, ai);
+  }
+  if (!ar && !ai)
+  {
+    return {};
+  }
+  auto A = std::make_unique<ComplexParOperator>(std::move(ar), std::move(ai), GetNDSpace());
+  A->SetEssentialTrueDofs(nd_dbc_tdof_lists.back(), diag_policy);
+  return A;
+}
+
+std::array<std::unique_ptr<ComplexOperator>, 3>
+SpaceOperator::GetFrozenPMLMatrices(double omega, Operator::DiagonalPolicy diag_policy)
+{
+  PrintHeader(GetH1Space(), GetNDSpace(), GetRTSpace(), print_hdr);
+  std::array<std::unique_ptr<ComplexOperator>, 3> ops;
+  const std::array<PMLPencil, 3> terms = {
+      {{.a0 = 1.0}, {.a1 = 1.0}, {.a2 = 1.0, .a2_floquet = 1.0}}};
+  for (std::size_t k = 0; k < terms.size(); k++)
+  {
+    std::vector<PMLIntegrator> pml_re, pml_im;
+    AppendPMLPencil(pml_re, &pml_im, nullptr, nullptr, mat_op,
+                    PMLFilter::FREQUENCY_DEPENDENT, omega, terms[k]);
+    ops[k] = AssemblePMLOperator(GetNDSpace(), nd_dbc_tdof_lists.back(), pml_re, pml_im,
+                                 diag_policy);
+  }
+  return ops;
+}
+
+std::unique_ptr<ComplexOperator>
+SpaceOperator::GetExtraSystemPMLMatrix(std::complex<double> omega,
+                                       Operator::DiagonalPolicy diag_policy)
+{
+  PrintHeader(GetH1Space(), GetNDSpace(), GetRTSpace(), print_hdr);
+  std::vector<PMLIntegrator> pml_re, pml_im;
+  AppendPMLPencil(pml_re, &pml_im, nullptr, nullptr, mat_op, PMLFilter::FREQUENCY_DEPENDENT,
+                  omega, ExtraSystemPMLPencil(omega));
+  return AssemblePMLOperator(GetNDSpace(), nd_dbc_tdof_lists.back(), pml_re, pml_im,
+                             diag_policy);
+}
+
+std::unique_ptr<ComplexOperator>
+SpaceOperator::GetExtraSystemMatrix(QuasistaticLimit qs,
+                                    Operator::DiagonalPolicy diag_policy)
+{
+  // ω → 0 limit of A2(ω) for the screened quasistatic anchor solves, assembled as for the
+  // complex-ω overload; see the quasistatic AddExtraSystemBdrCoefficients overload.
+  PrintHeader(GetH1Space(), GetNDSpace(), GetRTSpace(), print_hdr);
+  MaterialPropertyCoefficient dfbr(mat_op.MaxCeedBdrAttribute()),
+      dfbi(mat_op.MaxCeedBdrAttribute()), fbr(mat_op.MaxCeedBdrAttribute()),
+      fbi(mat_op.MaxCeedBdrAttribute()), frbr(mat_op.MaxCeedBdrAttribute()),
+      frbi(mat_op.MaxCeedBdrAttribute()), fpbr(mat_op.MaxCeedBdrAttribute()),
+      fpbi(mat_op.MaxCeedBdrAttribute());
+  AddExtraSystemBdrCoefficients(qs, dfbr, dfbi, fbr, fbi, frbr, frbi, &fpbr, &fpbi);
+  int empty[2] = {AreExactlyZero(dfbr, fbr, frbr, fpbr),
+                  AreExactlyZero(dfbi, fbi, frbi, fpbi)};
   Mpi::GlobalMin(2, empty, GetComm());
   if (empty[0] && empty[1])
   {
@@ -645,11 +1570,13 @@ SpaceOperator::GetExtraSystemMatrix(std::complex<double> omega,
   std::unique_ptr<Operator> ar, ai;
   if (!empty[0])
   {
-    ar = AssembleOperator(GetNDSpace(), nullptr, nullptr, &dfbr, &fbr, nullptr, skip_zeros);
+    ar = AssembleOperator(GetNDSpace(), nullptr, nullptr, &dfbr, &fbr, nullptr, &frbr,
+                          &fpbr, skip_zeros);
   }
   if (!empty[1])
   {
-    ai = AssembleOperator(GetNDSpace(), nullptr, nullptr, &dfbi, &fbi, nullptr, skip_zeros);
+    ai = AssembleOperator(GetNDSpace(), nullptr, nullptr, &dfbi, &fbi, nullptr, &frbi,
+                          &fpbi, skip_zeros);
   }
   auto A = std::make_unique<ComplexParOperator>(std::move(ar), std::move(ai), GetNDSpace());
   A->SetEssentialTrueDofs(nd_dbc_tdof_lists.back(), diag_policy);
@@ -674,8 +1601,8 @@ SpaceOperator::GetWavePortBoundaryMassMatrix(int port_idx,
     return {};
   }
   constexpr bool skip_zeros = false;
-  auto m =
-      AssembleOperator(GetNDSpace(), nullptr, nullptr, nullptr, &fb, nullptr, skip_zeros);
+  auto m = AssembleOperator(GetNDSpace(), nullptr, nullptr, nullptr, &fb, nullptr, nullptr,
+                            nullptr, skip_zeros);
   if constexpr (std::is_same_v<OperType, ComplexOperator>)
   {
     auto M_op = std::make_unique<ComplexParOperator>(nullptr, std::move(m), GetNDSpace());
@@ -696,31 +1623,47 @@ SpaceOperator::GetFarfieldBoundaryCurlCurlMatrix(Operator::DiagonalPolicy diag_p
                                                  bool imag_slot)
 {
   // ω-independent boundary curl-curl matrix M_ff for the 2nd-order farfield ABC, with unit
-  // coefficient. By default stored on the REAL slot of the resulting ComplexParOperator so
-  // that downstream BuildParSumOperator can scale it by an arbitrary complex coefficient
-  // (the real-ω path uses i·(0.5/ω); the complex-λ path uses -0.5/λ). With imag_slot=true
-  // it is placed on the IMAGINARY slot, matching the wave-port boundary-mass convention
-  // (the i in i·f(ω)·M baked in) so circuit synthesis can fold it in uniformly. Returns
-  // null if the farfield ABC order < 2 or it contributes no DoFs on any rank (the check is
-  // collective, so the null contract is rank-uniform).
+  // scale: the term at frequency ω is β·B = i·(0.5/ω)·M_ff, for β = 1/(2iω) and the
+  // boundary curl-curl form B (see FarfieldBoundaryOperator::AddCurlCurlBdrCoefficients),
+  // so M_ff = -B includes the negative sign of β and the scalings below are positive. With
+  // a Floquet wave vector which does not depend on frequency, B is Hermitian and M_ff is
+  // complex. By default M_ff is stored as is (the curl-curl term on the REAL slot of the
+  // resulting ComplexParOperator) so that downstream BuildParSumOperator can scale it by an
+  // arbitrary complex coefficient (the real-ω path uses i·(0.5/ω); the complex-λ path uses
+  // -0.5/λ). With imag_slot=true i·M_ff is stored instead (the curl-curl term on the
+  // IMAGINARY slot), matching the wave-port boundary-mass convention (the i in i·f(ω)·M
+  // baked in) so circuit synthesis can fold it in uniformly. Returns null if the farfield
+  // ABC order < 2 or it contributes no DoFs on any rank (the check is collective, so the
+  // null contract is rank-uniform).
   PrintHeader(GetH1Space(), GetNDSpace(), GetRTSpace(), print_hdr);
-  MaterialPropertyCoefficient df(mat_op.MaxCeedBdrAttribute());
-  farfield_op.AddExtraSystemBoundaryCurlCurlBdrCoefficients(1.0, df);
-  int empty = df.IsExactlyZero();
-  Mpi::GlobalMin(1, &empty, GetComm());
-  if (empty)
+  MaterialPropertyCoefficient dfr(mat_op.MaxCeedBdrAttribute()),
+      dfi(mat_op.MaxCeedBdrAttribute()), frr(mat_op.MaxCeedBdrAttribute()),
+      fri(mat_op.MaxCeedBdrAttribute()), fpr(mat_op.MaxCeedBdrAttribute()),
+      fpi(mat_op.MaxCeedBdrAttribute());
+  surface_terms.GetFarfieldOp().AddCurlCurlBdrCoefficients(
+      imag_slot ? std::complex<double>(0.0, -1.0) : -1.0, dfr, dfi, frr, fri, &fpr, &fpi);
+  int empty[2] = {AreExactlyZero(dfr, frr, fpr), AreExactlyZero(dfi, fri, fpi)};
+  Mpi::GlobalMin(2, empty, GetComm());
+  if (empty[0] && empty[1])
   {
     return {};
   }
   constexpr bool skip_zeros = false;
-  auto m =
-      AssembleOperator(GetNDSpace(), nullptr, nullptr, &df, nullptr, nullptr, skip_zeros);
+  std::unique_ptr<Operator> mr, mi;
+  if (!empty[0])
+  {
+    mr = AssembleOperator(GetNDSpace(), nullptr, nullptr, &dfr, nullptr, nullptr, &frr,
+                          &fpr, skip_zeros);
+  }
+  if (!empty[1])
+  {
+    mi = AssembleOperator(GetNDSpace(), nullptr, nullptr, &dfi, nullptr, nullptr, &fri,
+                          &fpi, skip_zeros);
+  }
   if constexpr (std::is_same_v<OperType, ComplexOperator>)
   {
     auto M_op =
-        imag_slot
-            ? std::make_unique<ComplexParOperator>(nullptr, std::move(m), GetNDSpace())
-            : std::make_unique<ComplexParOperator>(std::move(m), nullptr, GetNDSpace());
+        std::make_unique<ComplexParOperator>(std::move(mr), std::move(mi), GetNDSpace());
     M_op->SetEssentialTrueDofs(nd_dbc_tdof_lists.back(), diag_policy);
     return M_op;
   }
@@ -729,7 +1672,9 @@ SpaceOperator::GetFarfieldBoundaryCurlCurlMatrix(Operator::DiagonalPolicy diag_p
     MFEM_VERIFY(!imag_slot,
                 "imag_slot is only meaningful for the ComplexOperator instantiation of "
                 "GetFarfieldBoundaryCurlCurlMatrix!");
-    auto M_op = std::make_unique<ParOperator>(std::move(m), GetNDSpace());
+    MFEM_VERIFY(
+        !mi, "Unexpected imaginary part in GetFarfieldBoundaryCurlCurlMatrix<Operator>!");
+    auto M_op = std::make_unique<ParOperator>(std::move(mr), GetNDSpace());
     M_op->SetEssentialTrueDofs(nd_dbc_tdof_lists.back(), diag_policy);
     return M_op;
   }
@@ -737,17 +1682,22 @@ SpaceOperator::GetFarfieldBoundaryCurlCurlMatrix(Operator::DiagonalPolicy diag_p
 
 template <OperatorType OperType>
 std::unique_ptr<OperType>
-SpaceOperator::GetSurfaceConductivityBoundaryMatrix(int group_idx,
-                                                    Operator::DiagonalPolicy diag_policy)
+SpaceOperator::GetExtraSystemBdrMassTermMatrix(int i, Operator::DiagonalPolicy diag_policy,
+                                               bool imag_slot)
 {
-  // ω-independent unit-coefficient boundary mass A_σ for surface-conductivity group
-  // group_idx, on the IMAGINARY slot (matching the wave-port convention). The full A2
-  // contribution at frequency ω is (i·ω/Z_g(ω))·A_σ; circuit synthesis factors out A_σ here
-  // and applies the scalar via a dispersion fit. Returns null if the group contributes no
-  // DoFs on any rank (the check is collective, so the null contract is rank-uniform).
+  // ω-independent boundary mass M_i of the frequency-dependent boundary mass term i of
+  // SurfaceTerms, with its unit coefficient (including crack scaling and the two surfaces
+  // of interior conducting sheets). By default stored on the REAL slot, so that its
+  // contribution to A2 at ω is GetExtraSystemBdrMassTermScale(i, ω)·M_i, and a caller can
+  // scale it by an arbitrary complex coefficient (the NLEPS HYBRID fit-or-freeze seed
+  // strategy). With imag_slot=true it is placed on the IMAGINARY slot, matching the
+  // wave-port boundary-mass convention (the i in i·f(ω)·M baked in, with f(ω) =
+  // scale(ω)/i), so the adaptive sweep and circuit synthesis treat it uniformly. Returns
+  // null if the term contributes no DoFs on any rank (the check is collective, so the null
+  // contract is rank-uniform).
   PrintHeader(GetH1Space(), GetNDSpace(), GetRTSpace(), print_hdr);
   MaterialPropertyCoefficient fb(mat_op.MaxCeedBdrAttribute());
-  surf_sigma_op.AddBoundaryMassBdrCoefficients(static_cast<std::size_t>(group_idx), fb);
+  surface_terms.AddExtraSystemBdrMassTermCoefficients(i, fb);
   int empty = fb.IsExactlyZero();
   Mpi::GlobalMin(1, &empty, GetComm());
   if (empty)
@@ -755,47 +1705,8 @@ SpaceOperator::GetSurfaceConductivityBoundaryMatrix(int group_idx,
     return {};
   }
   constexpr bool skip_zeros = false;
-  auto m =
-      AssembleOperator(GetNDSpace(), nullptr, nullptr, nullptr, &fb, nullptr, skip_zeros);
-  if constexpr (std::is_same_v<OperType, ComplexOperator>)
-  {
-    auto M_op = std::make_unique<ComplexParOperator>(nullptr, std::move(m), GetNDSpace());
-    M_op->SetEssentialTrueDofs(nd_dbc_tdof_lists.back(), diag_policy);
-    return M_op;
-  }
-  else
-  {
-    auto M_op = std::make_unique<ParOperator>(std::move(m), GetNDSpace());
-    M_op->SetEssentialTrueDofs(nd_dbc_tdof_lists.back(), diag_policy);
-    return M_op;
-  }
-}
-
-template <OperatorType OperType>
-std::unique_ptr<OperType> SpaceOperator::GetRationalImpedanceBoundaryMassMatrix(
-    int idx, Operator::DiagonalPolicy diag_policy, bool imag_slot)
-{
-  // λ-independent boundary mass matrix M_b for rational impedance boundary idx, with unit
-  // coefficient (including crack scaling). By default stored on the REAL slot so that
-  // downstream BuildParSumOperator can scale it by the arbitrary complex Robin coefficient
-  // g(λ) from GetRationalImpedanceOp().EvalRobinCoefficient(idx, λ) (the NLEPS HYBRID
-  // fit-or-freeze seed strategy). With imag_slot=true it is placed on the IMAGINARY slot,
-  // matching the wave-port boundary-mass convention (the i in i·f(ω)·M baked in, with
-  // f(ω) = g(iω)/i) so circuit synthesis can fold it in uniformly. Returns null if the
-  // boundary contributes no DoFs on any rank (the check is collective, so the null contract
-  // is rank-uniform).
-  PrintHeader(GetH1Space(), GetNDSpace(), GetRTSpace(), print_hdr);
-  MaterialPropertyCoefficient fb(mat_op.MaxCeedBdrAttribute());
-  surf_rz_op.AddUnitBdrCoefficients(idx, fb);
-  int empty = fb.IsExactlyZero();
-  Mpi::GlobalMin(1, &empty, GetComm());
-  if (empty)
-  {
-    return {};
-  }
-  constexpr bool skip_zeros = false;
-  auto m =
-      AssembleOperator(GetNDSpace(), nullptr, nullptr, nullptr, &fb, nullptr, skip_zeros);
+  auto m = AssembleOperator(GetNDSpace(), nullptr, nullptr, nullptr, &fb, nullptr, nullptr,
+                            nullptr, skip_zeros);
   if constexpr (std::is_same_v<OperType, ComplexOperator>)
   {
     auto M_op =
@@ -809,11 +1720,129 @@ std::unique_ptr<OperType> SpaceOperator::GetRationalImpedanceBoundaryMassMatrix(
   {
     MFEM_VERIFY(!imag_slot,
                 "imag_slot is only meaningful for the ComplexOperator instantiation of "
-                "GetRationalImpedanceBoundaryMassMatrix!");
+                "GetExtraSystemBdrMassTermMatrix!");
     auto M_op = std::make_unique<ParOperator>(std::move(m), GetNDSpace());
     M_op->SetEssentialTrueDofs(nd_dbc_tdof_lists.back(), diag_policy);
     return M_op;
   }
+}
+
+std::unique_ptr<ComplexOperator>
+SpaceOperator::GetFarfieldDispersiveCurlCurlMatrix(std::size_t k,
+                                                   Operator::DiagonalPolicy diag_policy)
+{
+  PrintHeader(GetH1Space(), GetNDSpace(), GetRTSpace(), print_hdr);
+  MaterialPropertyCoefficient dfr(mat_op.MaxCeedBdrAttribute()),
+      dfi(mat_op.MaxCeedBdrAttribute()), frr(mat_op.MaxCeedBdrAttribute()),
+      fri(mat_op.MaxCeedBdrAttribute()), fpr(mat_op.MaxCeedBdrAttribute()),
+      fpi(mat_op.MaxCeedBdrAttribute());
+  // i M_k with M_k = -(C + T + i(X - Xᵀ)), as for nondispersive M_ff.
+  surface_terms.GetFarfieldOp().AddDispersiveCurlCurlBdrCoefficients(
+      k, std::complex<double>(0.0, -1.0), dfr, dfi, frr, fri, &fpr, &fpi);
+  int empty[2] = {AreExactlyZero(dfr, frr, fpr), AreExactlyZero(dfi, fri, fpi)};
+  Mpi::GlobalMin(2, empty, GetComm());
+  if (empty[0] && empty[1])
+  {
+    return {};
+  }
+  constexpr bool skip_zeros = false;
+  std::unique_ptr<Operator> mr, mi;
+  if (!empty[0])
+  {
+    mr = AssembleOperator(GetNDSpace(), nullptr, nullptr, &dfr, nullptr, nullptr, &frr,
+                          &fpr, skip_zeros);
+  }
+  if (!empty[1])
+  {
+    mi = AssembleOperator(GetNDSpace(), nullptr, nullptr, &dfi, nullptr, nullptr, &fri,
+                          &fpi, skip_zeros);
+  }
+  auto M_op =
+      std::make_unique<ComplexParOperator>(std::move(mr), std::move(mi), GetNDSpace());
+  M_op->SetEssentialTrueDofs(nd_dbc_tdof_lists.back(), diag_policy);
+  return M_op;
+}
+
+std::unique_ptr<ComplexOperator> SpaceOperator::GetFarfieldDispersiveDampingFloquetMatrix(
+    std::size_t k, Operator::DiagonalPolicy diag_policy)
+{
+  PrintHeader(GetH1Space(), GetNDSpace(), GetRTSpace(), print_hdr);
+  MaterialPropertyCoefficient fr(mat_op.MaxCeedBdrAttribute());
+  surface_terms.GetFarfieldOp().AddDispersiveDampingFloquetBdrCoefficients(k, 1.0, fr);
+  int empty = fr.IsExactlyZero();
+  Mpi::GlobalMin(1, &empty, GetComm());
+  if (empty)
+  {
+    return {};
+  }
+  auto m = AssembleOperator(GetNDSpace(), nullptr, nullptr, nullptr, nullptr, nullptr, &fr,
+                            nullptr, false);
+  auto M = std::make_unique<ComplexParOperator>(nullptr, std::move(m), GetNDSpace());
+  M->SetEssentialTrueDofs(nd_dbc_tdof_lists.back(), diag_policy);
+  return M;
+}
+
+std::unique_ptr<ComplexOperator> SpaceOperator::GetFarfieldDispersiveStiffnessFloquetMatrix(
+    std::size_t k, Operator::DiagonalPolicy diag_policy)
+{
+  PrintHeader(GetH1Space(), GetNDSpace(), GetRTSpace(), print_hdr);
+  MaterialPropertyCoefficient fp(mat_op.MaxCeedBdrAttribute());
+  surface_terms.GetFarfieldOp().AddDispersiveStiffnessFloquetBdrCoefficients(k, 1.0, fp);
+  int empty = fp.IsExactlyZero();
+  Mpi::GlobalMin(1, &empty, GetComm());
+  if (empty)
+  {
+    return {};
+  }
+  auto m = AssembleOperator(GetNDSpace(), nullptr, nullptr, nullptr, nullptr, nullptr,
+                            nullptr, &fp, false);
+  auto M = std::make_unique<ComplexParOperator>(std::move(m), nullptr, GetNDSpace());
+  M->SetEssentialTrueDofs(nd_dbc_tdof_lists.back(), diag_policy);
+  return M;
+}
+
+std::vector<SpaceOperator::FarfieldPoleTerm>
+SpaceOperator::GetFarfieldPoleTerms(Operator::DiagonalPolicy diag_policy)
+{
+  // A2(ω) holds i·(0.5/ω)·M_ff (real slot) and i·(0.5/ω)/r_k(ω)·M_k, with M_k stored as
+  // i·M_k (imaginary slot), so with ω = -iλ the scalars are -0.5/λ and 0.5/(ω r_k(ω)).
+  std::vector<FarfieldPoleTerm> terms;
+  if (auto M_ff = GetFarfieldBoundaryCurlCurlMatrix<ComplexOperator>(diag_policy))
+  {
+    terms.push_back(
+        {std::move(M_ff), [](std::complex<double> lambda) { return -0.5 / lambda; }});
+  }
+  // The scalars refer to the farfield operator of this SpaceOperator, which outlives them.
+  const auto &farfield_op = surface_terms.GetFarfieldOp();
+  for (std::size_t k = 0; k < farfield_op.NumDispersiveMaterials(); k++)
+  {
+    if (auto M_k = GetFarfieldDispersiveCurlCurlMatrix(k, diag_policy))
+    {
+      terms.push_back({std::move(M_k), [&ff = farfield_op, k](std::complex<double> lambda)
+                       {
+                         const std::complex<double> omega =
+                             lambda / std::complex<double>(0.0, 1.0);
+                         return 0.5 / (omega * ff.GetDispersiveScale(k, omega));
+                       }});
+    }
+    // The frequency-scaled rotated trace and mixed curl also carry 1/r_k(ω).
+    // Share their matrix owners with ROM and retain the distinct ω powers in the seed.
+    for (bool rotated : {true, false})
+    {
+      auto M = rotated ? GetFarfieldDispersiveDampingFloquetMatrix(k, diag_policy)
+                       : GetFarfieldDispersiveStiffnessFloquetMatrix(k, diag_policy);
+      if (M)
+      {
+        terms.push_back({std::move(M),
+                         [&ff = farfield_op, k, rotated](std::complex<double> lambda)
+                         {
+                           const auto omega = lambda / std::complex<double>(0.0, 1.0);
+                           return (rotated ? omega : 1.0) / ff.GetDispersiveScale(k, omega);
+                         }});
+      }
+    }
+  }
+  return terms;
 }
 
 template <OperatorType OperType>
@@ -841,8 +1870,8 @@ SpaceOperator::GetFloquetRobinBoundaryMassMatrix(int port_idx,
     return {};
   }
   constexpr bool skip_zeros = false;
-  auto m =
-      AssembleOperator(GetNDSpace(), nullptr, nullptr, nullptr, &fb, nullptr, skip_zeros);
+  auto m = AssembleOperator(GetNDSpace(), nullptr, nullptr, nullptr, &fb, nullptr, nullptr,
+                            nullptr, skip_zeros);
   if constexpr (std::is_same_v<OperType, ComplexOperator>)
   {
     auto M_op = std::make_unique<ComplexParOperator>(nullptr, std::move(m), GetNDSpace());
@@ -912,12 +1941,38 @@ std::unique_ptr<ComplexOperator>
 SpaceOperator::GetExtraSystemOperator(std::complex<double> omega,
                                       Operator::DiagonalPolicy diag_policy)
 {
-  // Complex-ω counterpart: sparse local wave-port mass i·k_n(ω)·M plus the matrix-free
-  // modal correction W recomputed at ω (the complex-ω GetModalCorrectionOperator re-solves
-  // the port mode per ω), summed via an owning SumComplexOperator.
-  auto A2 = GetExtraSystemMatrix(omega, diag_policy);
-  auto W = wave_port_op.GetModalCorrectionOperator(omega, GetNDSpace(),
-                                                   nd_dbc_tdof_lists.back());
+  auto ports =
+      wave_port_op.EvaluateComplex(omega, true, GetNDSpace(), nd_dbc_tdof_lists.back());
+  MFEM_VERIFY(ports.available,
+              "Wave port " << ports.port_idx
+                           << " eigensolver did not converge at complex ω = " << omega
+                           << " (" << ports.num_converged << " of " << ports.requested
+                           << " modes)!");
+  return BuildExtraSystemOperator(omega, std::move(ports), diag_policy);
+}
+
+SpaceOperator::ExtraSystemOperatorResult
+SpaceOperator::TryGetExtraSystemOperator(std::complex<double> omega,
+                                         Operator::DiagonalPolicy diag_policy)
+{
+  auto ports =
+      wave_port_op.EvaluateComplex(omega, true, GetNDSpace(), nd_dbc_tdof_lists.back());
+  if (!ports.available)
+  {
+    return {false, ports.port_idx, ports.num_converged, ports.requested, nullptr};
+  }
+  return {true, -1, 0, 0, BuildExtraSystemOperator(omega, std::move(ports), diag_policy)};
+}
+
+std::unique_ptr<ComplexOperator>
+SpaceOperator::BuildExtraSystemOperator(std::complex<double> omega,
+                                        WavePortOperator::ComplexPortContribution &&ports,
+                                        Operator::DiagonalPolicy diag_policy)
+{
+  // The sparse local wave-port mass i·k_n(ω)·M and the matrix-free modal correction W from
+  // the same port modes, summed via an owning SumComplexOperator.
+  auto A2 = BuildExtraSystemMatrix(omega, ports.kn, diag_policy);
+  auto W = std::move(ports.W);
   if (!W)
   {
     return A2;
@@ -927,13 +1982,6 @@ SpaceOperator::GetExtraSystemOperator(std::complex<double> omega,
     return W;
   }
   return std::make_unique<SumComplexOperator>(std::move(A2), std::move(W));
-}
-
-std::vector<WavePortOperator::ModalCorrectionTerm>
-SpaceOperator::GetModalCorrectionTerms(double omega)
-{
-  return wave_port_op.GetModalCorrectionTerms(omega, GetNDSpace(),
-                                              nd_dbc_tdof_lists.back());
 }
 
 std::unique_ptr<ComplexVector> SpaceOperator::GetWavePortModeVector(int port_idx,
@@ -958,8 +2006,52 @@ SpaceOperator::SampleModalCorrectionVectors(int port_idx, std::complex<double> o
 
 std::unique_ptr<Operator> SpaceOperator::GetInnerProductMatrix(double a0, double a2,
                                                                const ComplexOperator *K,
-                                                               const ComplexOperator *M)
+                                                               const ComplexOperator *M,
+                                                               double omega)
 {
+  if (mat_op.HasPML())
+  {
+    // The real parts of the PML tensors are not positive definite (multiple stretched
+    // directions in the edge and corner regions of the layer), and the frequency-dependent
+    // PML terms are not in K or M. Instead, assemble the matrix with the PML tensors of the
+    // magnitudes of the stretch factors, as for the real-valued preconditioner
+    // approximation.
+    MFEM_VERIFY(a0 >= 0.0 && a2 >= 0.0,
+                "Invalid coefficients for the inner product matrix with PML!");
+    MaterialPropertyCoefficient df(mat_op.MaxCeedAttribute()), f(mat_op.MaxCeedAttribute()),
+        fb(mat_op.MaxCeedBdrAttribute());
+    const double c0 = (K) ? a0 : 0.0, c2 = (M) ? a2 : 0.0;
+    if (c0 > 0.0)
+    {
+      AddStiffnessCoefficients(c0, df, f);
+      AddStiffnessBdrCoefficients(c0, fb);
+      if (!mat_op.HasFloquetFrequencyScaling())
+      {
+        AddRealPeriodicCoefficients(c0, f);
+      }
+    }
+    if (c2 > 0.0)
+    {
+      AddRealMassCoefficients(c2, f);
+      AddRealMassBdrCoefficients(c2, fb);
+      if (mat_op.HasFloquetFrequencyScaling())
+      {
+        AddRealPeriodicCoefficients(-c2, f);
+      }
+    }
+    std::vector<PMLIntegrator> pml;
+    const PMLPencil c = {.a0 = c0, .a2 = c2, .a2_floquet = c2};
+    AppendPMLPencil(pml, nullptr, nullptr, nullptr, mat_op, PMLFilter::STATIC, 0.0, c);
+    if (omega > 0.0)
+    {
+      AppendPMLPencil(pml, nullptr, nullptr, nullptr, mat_op,
+                      PMLFilter::FREQUENCY_DEPENDENT, omega, c);
+    }
+    constexpr bool skip_zeros = false;
+    auto b = AssembleOperator(GetNDSpace(), &df, &f, nullptr, &fb, nullptr, nullptr,
+                              nullptr, skip_zeros, false, &pml);
+    return std::make_unique<ParOperator>(std::move(b), GetNDSpace());
+  }
   const auto *PtAP_K = (K) ? dynamic_cast<const ComplexParOperator *>(K) : nullptr;
   const auto *PtAP_M = (M) ? dynamic_cast<const ComplexParOperator *>(M) : nullptr;
   return BuildParSumOperator(
@@ -1085,7 +2177,8 @@ void SpaceOperator::AssemblePreconditioner(
     std::vector<std::unique_ptr<Operator>> &br_vec,
     std::vector<std::unique_ptr<Operator>> &br_aux_vec,
     std::vector<std::unique_ptr<Operator>> &bi_vec,
-    std::vector<std::unique_ptr<Operator>> &bi_aux_vec)
+    std::vector<std::unique_ptr<Operator>> &bi_aux_vec,
+    std::unique_ptr<ComplexOperator> *pml_block)
 {
   constexpr bool skip_zeros = false;
   // Cache geometry/material tensors for repeated CPU smoother applications. Only the
@@ -1096,7 +2189,9 @@ void SpaceOperator::AssemblePreconditioner(
       fi(mat_op.MaxCeedAttribute()), dfbr(mat_op.MaxCeedBdrAttribute()),
       dfbi(mat_op.MaxCeedBdrAttribute()), fbr(mat_op.MaxCeedBdrAttribute()),
       fbi(mat_op.MaxCeedBdrAttribute()), fpi(mat_op.MaxCeedAttribute()),
-      fpr(mat_op.MaxCeedAttribute());
+      fpr(mat_op.MaxCeedAttribute()), frbr(mat_op.MaxCeedBdrAttribute()),
+      frbi(mat_op.MaxCeedBdrAttribute()), fpbr(mat_op.MaxCeedBdrAttribute()),
+      fpbi(mat_op.MaxCeedBdrAttribute());
   AddStiffnessCoefficients(a0.real(), dfr, fr);
   AddStiffnessCoefficients(a0.imag(), dfi, fi);
   AddStiffnessBdrCoefficients(a0.real(), fbr);
@@ -1111,14 +2206,53 @@ void SpaceOperator::AssemblePreconditioner(
   AddRealMassBdrCoefficients(a2.imag(), fbi);
   AddImagMassCoefficients(a2.real(), fi);
   AddImagMassCoefficients(-a2.imag(), fr);
-  AddExtraSystemBdrCoefficients(a3, dfbr, dfbi, fbr, fbi);
+  AddFrequencyDependentPermittivityA2Coefficients(a3, fr, fi);
+  AddExtraSystemBdrCoefficients(a3, dfbr, dfbi, fbr, fbi, frbr, frbi, &fpbr, &fpbi);
+  // dfbr/dfbi hold only the second-order absorbing BC term a (μ⁻¹c ∇ₛ×E, ∇ₛ×F), with
+  // a = 1/(2iω) = -0.5 (Im ω + i Re ω) / |ω|²: both parts of a are nonpositive at a real ω
+  // and for decaying modes (Im ω ≥ 0). The coarse-level solver is applied to the
+  // real-valued Br + Bi unless ComplexCoarseSolve is set or it is Jacobi (see
+  // UseRealCoarseApproximation), and there this term would cancel part of the positive
+  // semidefinite curl-curl term of Br. So flip its sign on the coarse level, like
+  // PCMatShifted does for the mass term: it then adds 0.5 (Re ω + Im ω) / |ω|² ≥ 0 times a
+  // positive semidefinite form to Br + Bi, as the losses do. The other levels are applied
+  // as the complex-valued operator and keep the correct sign, as does the system matrix.
+  // Its Floquet terms keep their sign: the rotated boundary mass term is bounded by the
+  // first-order absorbing BC term when the tangential Floquet wave vector is below √2 times
+  // the wavenumber at the boundary, in particular for propagating waves (above, the
+  // boundary condition is not passive, see
+  // FarfieldBoundaryOperator::CheckFloquetPassivity), and the mixed boundary curl terms are
+  // antisymmetric.
+  //
+  // Next to a frequency-dependent material k, the term is a_k = 0.5/(iω r_k(ω)), which has
+  // no sign which the flip would fix (it is positive and real where Re ε < 0): on the
+  // flipped coarse copy only, it is replaced by its magnitude, as in the real
+  // preconditioner (SurfaceTerms::AddFlippedPreconditionerBdrCoefficients, which adds a_k
+  // and |a_k| to the flipped -a_k). The other levels keep a_k, as the system matrix does.
+  MaterialPropertyCoefficient dfbr_flip_add(mat_op.MaxCeedBdrAttribute()),
+      dfbi_flip_add(mat_op.MaxCeedBdrAttribute());
+  if constexpr (!std::is_same_v<A3Type, QuasistaticLimit>)
+  {
+    // The quasistatic limit has no second-order absorbing terms.
+    if (pc_coarse_real)
+    {
+      surface_terms.AddFlippedPreconditionerBdrCoefficients(a3, dfbr_flip_add,
+                                                            dfbi_flip_add);
+    }
+  }
   if (mat_op.HasFloquetFrequencyScaling())
   {
-    // k₀-based tensors: cross terms scale with a1, mass term with a2.
+    // k₀-based tensors: cross terms scale with a1, mass term with a2. For the second-order
+    // absorbing BC, the rotated boundary mass term scales with a1 and the mixed boundary
+    // curl terms with a0.
     AddImagPeriodicCoefficients(a1.imag(), fpi);
     AddImagPeriodicCoefficients(a1.real(), fpr);
     AddRealPeriodicCoefficients(-a2.real(), fr);
     AddRealPeriodicCoefficients(-a2.imag(), fi);
+    AddDampingPeriodicBdrCoefficients(a1.real(), frbr);
+    AddDampingPeriodicBdrCoefficients(a1.imag(), frbi);
+    AddStiffnessPeriodicBdrCoefficients(a0.real(), fpbr);
+    AddStiffnessPeriodicBdrCoefficients(a0.imag(), fpbi);
   }
   else
   {
@@ -1127,23 +2261,92 @@ void SpaceOperator::AssemblePreconditioner(
     AddImagPeriodicCoefficients(a0.real(), fpi);
     AddImagPeriodicCoefficients(-a0.imag(), fpr);
   }
+
+  // PML terms mirror the system matrix A = a0 K + a1 C + a2 M + A2(a3): a static stretch
+  // with the prefactors of the corresponding bulk terms above, or a frequency-dependent
+  // stretch evaluated at ω = a3. The auxiliary space terms are the
+  // gradient subspace projections of the mass terms. Note that large PML conductivities
+  // (σ / ω) can slow down the multigrid convergence: the imaginary parts of the PML tensors
+  // change sign between the directions normal and tangential to the layer, which degrades
+  // the effectiveness of the polynomial smoothers.
+  std::vector<PMLIntegrator> pml_re, pml_im, aux_pml_re, aux_pml_im;
+  AppendPMLPencil(pml_re, &pml_im, &aux_pml_re, &aux_pml_im, mat_op, PMLFilter::STATIC, 0.0,
+                  {a0, a1, ShiftedMassCoefficient(a2, pc_mat_shifted), a2});
+  if constexpr (std::is_same_v<A3Type, QuasistaticLimit>)
+  {
+    // The quasistatic limit has no PML stretch (see IoData::CheckConfiguration).
+    MFEM_VERIFY(!mat_op.HasPML(), "The quasistatic limit does not support PML regions!");
+  }
+  else
+  {
+    AppendPMLPencil(pml_re, &pml_im, &aux_pml_re, &aux_pml_im, mat_op,
+                    PMLFilter::FREQUENCY_DEPENDENT, a3,
+                    ExtraSystemPMLPencil(a3, pc_mat_shifted));
+  }
+
+  // A real-valued coarse solve factors the sum Ar + Ai of the real and imaginary parts of
+  // the coarse-level operator of a multigrid hierarchy (see ComplexCoarseSolve), which is a
+  // poor approximation of the PML terms: for a stretch factor s ≈ 1 - i σ / (ωε₀), the
+  // components Re{t} + Im{t} of the PML tensors of strongly absorbing layers are large and
+  // of either sign, so that the coarse-level operator is strongly indefinite and the
+  // multigrid preconditioner stalls. The coarse level instead uses the PML tensors with the
+  // magnitudes of the stretch factors, those of a real coordinate stretch, which reduce to
+  // the bulk material terms for a unit stretch. The finest level, which is the exact
+  // preconditioner matrix, keeps the PML terms.
+  std::optional<std::array<std::vector<PMLIntegrator>, 2>> coarse_pml;
+  if (pc_coarse_real && mat_op.HasPML() && GetNDSpaces().GetNumLevels() > 1)
+  {
+    auto &[coarse_re, coarse_im] = coarse_pml.emplace();
+    AppendPMLPencil(coarse_re, &coarse_im, nullptr, nullptr, mat_op, PMLFilter::STATIC, 0.0,
+                    {a0, a1, ShiftedMassCoefficient(a2, pc_mat_shifted), a2}, true);
+    if constexpr (!std::is_same_v<A3Type, QuasistaticLimit>)
+    {
+      AppendPMLPencil(coarse_re, &coarse_im, nullptr, nullptr, mat_op,
+                      PMLFilter::FREQUENCY_DEPENDENT, a3,
+                      ExtraSystemPMLPencil(a3, pc_mat_shifted), true);
+    }
+  }
+
   int empty[2] = {
-      (dfr.empty() && fr.empty() && dfbr.empty() && fbr.empty() && fpr.empty()),
-      (dfi.empty() && fi.empty() && dfbi.empty() && fbi.empty() && fpi.empty())};
+      (dfr.empty() && fr.empty() && dfbr.empty() && fbr.empty() && fpr.empty() &&
+       frbr.empty() && fpbr.empty() && dfbr_flip_add.empty() && pml_re.empty()),
+      (dfi.empty() && fi.empty() && dfbi.empty() && fbi.empty() && fpi.empty() &&
+       frbi.empty() && fpbi.empty() && dfbi_flip_add.empty() && pml_im.empty())};
   Mpi::GlobalMin(2, empty, GetComm());
   if (!empty[0])
   {
-    br_vec = AssembleOperators(GetNDSpaces(), &dfr, &fr, &dfbr, &fbr, &fpr, skip_zeros,
-                               assemble_q_data);
-    br_aux_vec =
-        AssembleAuxOperators(GetH1Spaces(), &fr, &fbr, skip_zeros, assemble_q_data);
+    br_vec = AssembleOperators(GetNDSpaces(), &dfr, &fr, &dfbr, &fbr, &fpr, &frbr, &fpbr,
+                               skip_zeros, assemble_q_data, pc_coarse_real, &dfbr_flip_add,
+                               &pml_re, coarse_pml ? &(*coarse_pml)[0] : nullptr);
+    br_aux_vec = AssembleAuxOperators(GetH1Spaces(), &fr, &fbr, &frbr, skip_zeros,
+                                      assemble_q_data, &aux_pml_re);
   }
   if (!empty[1])
   {
-    bi_vec = AssembleOperators(GetNDSpaces(), &dfi, &fi, &dfbi, &fbi, &fpi, skip_zeros,
-                               assemble_q_data);
-    bi_aux_vec =
-        AssembleAuxOperators(GetH1Spaces(), &fi, &fbi, skip_zeros, assemble_q_data);
+    bi_vec = AssembleOperators(GetNDSpaces(), &dfi, &fi, &dfbi, &fbi, &fpi, &frbi, &fpbi,
+                               skip_zeros, assemble_q_data, pc_coarse_real, &dfbi_flip_add,
+                               &pml_im, coarse_pml ? &(*coarse_pml)[1] : nullptr);
+    bi_aux_vec = AssembleAuxOperators(GetH1Spaces(), &fi, &fbi, &frbi, skip_zeros,
+                                      assemble_q_data, &aux_pml_im);
+  }
+  if (pml_block)
+  {
+    // The PML integrators are only assembled on the elements of the PML regions.
+    const auto &fespace = GetNDSpace();
+    std::unique_ptr<Operator> ar, ai;
+    if (!empty[0])
+    {
+      ar = AssembleOperator(fespace, nullptr, nullptr, &dfbr, &fbr, nullptr, &frbr, &fpbr,
+                            skip_zeros, false, &pml_re);
+    }
+    if (!empty[1])
+    {
+      ai = AssembleOperator(fespace, nullptr, nullptr, &dfbi, &fbi, nullptr, &frbi, &fpbi,
+                            skip_zeros, false, &pml_im);
+    }
+    auto A = std::make_unique<ComplexParOperator>(std::move(ar), std::move(ai), fespace);
+    A->SetEssentialTrueDofs(nd_dbc_tdof_lists.back(), Operator::DiagonalPolicy::DIAG_ONE);
+    *pml_block = std::move(A);
   }
 }
 
@@ -1156,30 +2359,53 @@ void SpaceOperator::AssemblePreconditioner(
   constexpr bool skip_zeros = false;
   const bool assemble_q_data = !mfem::Device::Allows(mfem::Backend::DEVICE_MASK);
   MaterialPropertyCoefficient dfr(mat_op.MaxCeedAttribute()), fr(mat_op.MaxCeedAttribute()),
-      dfbr(mat_op.MaxCeedBdrAttribute()), fbr(mat_op.MaxCeedBdrAttribute());
+      dfbr(mat_op.MaxCeedBdrAttribute()), fbr(mat_op.MaxCeedBdrAttribute()),
+      frbr(mat_op.MaxCeedBdrAttribute());
   AddStiffnessCoefficients(a0.real(), dfr, fr);
   AddStiffnessBdrCoefficients(a0.real(), fbr);
   AddDampingCoefficients(a1.imag(), fr);
   AddDampingBdrCoefficients(a1.imag(), fbr);
-  AddAbsMassCoefficients(pc_mat_shifted ? std::abs(a2.real()) : a2.real(), fr);
-  AddRealMassBdrCoefficients(pc_mat_shifted ? std::abs(a2.real()) : a2.real(), fbr);
-  AddExtraSystemBdrCoefficients(a3, dfbr, dfbr, fbr, fbr);
+  const double a2_pc = pc_mat_shifted ? std::abs(a2.real()) : a2.real();
+  AddAbsMassCoefficients(a2_pc, fr);
+  AddRealMassBdrCoefficients(a2_pc, fbr);
+  AddFrequencyDependentPermittivityA2Coefficients(a3, fr);
+  AddRealPreconditionerExtraSystemBdrCoefficients(a3, dfbr, fbr, frbr);
   if (mat_op.HasFloquetFrequencyScaling())
   {
     AddRealPeriodicCoefficients(-(pc_mat_shifted ? std::abs(a2.real()) : a2.real()), fr);
+    AddDampingPeriodicBdrCoefficients(a1.imag(), frbr);
   }
   else
   {
     AddRealPeriodicCoefficients(a0.real(), fr);
   }
-  int empty = (dfr.empty() && fr.empty() && dfbr.empty() && fbr.empty());
+
+  // Real-valued approximation of the PML terms: Re{c} T̂ with the tensors T̂ of the
+  // magnitudes of the stretch factors, which are positive definite like the bulk material
+  // properties, and the prefactors of the corresponding bulk terms above.
+  std::vector<PMLIntegrator> pml, aux_pml;
+  AppendPMLPencil(pml, nullptr, &aux_pml, nullptr, mat_op, PMLFilter::STATIC, 0.0,
+                  {a0.real(), 0.0, a2_pc, a2_pc});
+  if constexpr (std::is_same_v<A3Type, QuasistaticLimit>)
+  {
+    // The quasistatic limit has no PML stretch (see IoData::CheckConfiguration).
+    MFEM_VERIFY(!mat_op.HasPML(), "The quasistatic limit does not support PML regions!");
+  }
+  else
+  {
+    AppendPMLPencil(pml, nullptr, &aux_pml, nullptr, mat_op, PMLFilter::FREQUENCY_DEPENDENT,
+                    a3, ExtraSystemPMLPencil(a3, pc_mat_shifted, pc_mat_shifted));
+  }
+
+  int empty = (dfr.empty() && fr.empty() && dfbr.empty() && fbr.empty() && frbr.empty() &&
+               pml.empty());
   Mpi::GlobalMin(1, &empty, GetComm());
   if (!empty)
   {
-    br_vec = AssembleOperators(GetNDSpaces(), &dfr, &fr, &dfbr, &fbr, nullptr, skip_zeros,
-                               assemble_q_data);
-    br_aux_vec =
-        AssembleAuxOperators(GetH1Spaces(), &fr, &fbr, skip_zeros, assemble_q_data);
+    br_vec = AssembleOperators(GetNDSpaces(), &dfr, &fr, &dfbr, &fbr, nullptr, &frbr,
+                               nullptr, skip_zeros, assemble_q_data, false, nullptr, &pml);
+    br_aux_vec = AssembleAuxOperators(GetH1Spaces(), &fr, &fbr, &frbr, skip_zeros,
+                                      assemble_q_data, &aux_pml);
   }
 }
 
@@ -1191,32 +2417,152 @@ void SpaceOperator::AssemblePreconditioner(
   constexpr bool skip_zeros = false;
   const bool assemble_q_data = !mfem::Device::Allows(mfem::Backend::DEVICE_MASK);
   MaterialPropertyCoefficient dfr(mat_op.MaxCeedAttribute()), fr(mat_op.MaxCeedAttribute()),
-      dfbr(mat_op.MaxCeedBdrAttribute()), fbr(mat_op.MaxCeedBdrAttribute());
+      dfbr(mat_op.MaxCeedBdrAttribute()), fbr(mat_op.MaxCeedBdrAttribute()),
+      frbr(mat_op.MaxCeedBdrAttribute());
   AddStiffnessCoefficients(a0, dfr, fr);
   AddStiffnessBdrCoefficients(a0, fbr);
   AddDampingCoefficients(a1, fr);
   AddDampingBdrCoefficients(a1, fbr);
-  AddAbsMassCoefficients(pc_mat_shifted ? std::abs(a2) : a2, fr);
-  AddRealMassBdrCoefficients(pc_mat_shifted ? std::abs(a2) : a2, fbr);
-  AddExtraSystemBdrCoefficients(a3, dfbr, dfbr, fbr, fbr);
+  const double a2_pc = pc_mat_shifted ? std::abs(a2) : a2;
+  AddAbsMassCoefficients(a2_pc, fr);
+  AddRealMassBdrCoefficients(a2_pc, fbr);
+  AddFrequencyDependentPermittivityA2Coefficients(a3, fr);
+  AddRealPreconditionerExtraSystemBdrCoefficients(a3, dfbr, fbr, frbr);
   if (mat_op.HasFloquetFrequencyScaling())
   {
     AddRealPeriodicCoefficients(-(pc_mat_shifted ? std::abs(a2) : a2), fr);
+    AddDampingPeriodicBdrCoefficients(a1, frbr);
   }
   else
   {
     AddRealPeriodicCoefficients(a0, fr);
   }
-  int empty = (dfr.empty() && fr.empty() && dfbr.empty() && fbr.empty());
+
+  CheckPMLOperatorType<Operator>(mat_op);
+  int empty = (dfr.empty() && fr.empty() && dfbr.empty() && fbr.empty() && frbr.empty());
   Mpi::GlobalMin(1, &empty, GetComm());
   if (!empty)
   {
-    br_vec = AssembleOperators(GetNDSpaces(), &dfr, &fr, &dfbr, &fbr, nullptr, skip_zeros,
-                               assemble_q_data);
+    br_vec = AssembleOperators(GetNDSpaces(), &dfr, &fr, &dfbr, &fbr, nullptr, &frbr,
+                               nullptr, skip_zeros, assemble_q_data);
     br_aux_vec =
-        AssembleAuxOperators(GetH1Spaces(), &fr, &fbr, skip_zeros, assemble_q_data);
+        AssembleAuxOperators(GetH1Spaces(), &fr, &fbr, &frbr, skip_zeros, assemble_q_data);
   }
 }
+
+namespace
+{
+
+// Largest magnitude max_a |s_a| of the PML stretch factors at the vertices of each local
+// element of the mesh, or zero for the elements outside of the PML regions. A
+// frequency-dependent stretch is evaluated at omega. For an extruded PML, the stretch
+// factors are the principal ones along and across the direction of the extrusion (see
+// pml::EvaluateStretch), at the vertices of the curved elements.
+std::vector<double> GetPMLStretchMagnitudes(const Mesh &mesh,
+                                            const MaterialOperator &mat_op,
+                                            std::complex<double> omega)
+{
+  const auto &pmesh = mesh.Get();
+  std::vector<double> m(pmesh.GetNE(), 0.0);
+  mfem::Array<int> verts;
+  for (int e = 0; e < pmesh.GetNE(); e++)
+  {
+    const int attr = pmesh.GetAttribute(e);
+    for (const auto &layer : mat_op.GetPMLLayers())
+    {
+      const auto &attrs = layer.GetAttributes();
+      if (!std::binary_search(attrs.begin(), attrs.end(), attr))
+      {
+        continue;
+      }
+      m[e] = 1.0;
+      if (layer.GetStretch().extruded)
+      {
+        const mfem::IntegrationRule &ir =
+            *mfem::Geometries.GetVertices(pmesh.GetElementGeometry(e));
+        mfem::IsoparametricTransformation T;
+        pmesh.GetElementTransformation(e, &T);
+        mfem::Vector x(3);
+        for (int j = 0; j < ir.GetNPoints(); j++)
+        {
+          const mfem::IntegrationPoint &ip = ir.IntPoint(j);
+          T.SetIntPoint(&ip);
+          T.Transform(ip, x);
+          for (const auto &s :
+               pml::EvaluateStretch(layer.GetStretch(), {x(0), x(1), x(2)}, omega))
+          {
+            m[e] = std::max(m[e], std::abs(s));
+          }
+        }
+        break;
+      }
+      pmesh.GetElementVertices(e, verts);
+      for (const int v : verts)
+      {
+        const double *x = pmesh.GetVertex(v);
+        for (const auto &s :
+             pml::EvaluateStretch(layer.GetStretch(), {x[0], x[1], x[2]}, omega))
+        {
+          m[e] = std::max(m[e], std::abs(s));
+        }
+      }
+      break;
+    }
+  }
+  return m;
+}
+
+// Local true DOFs of the elements of the PML regions whose stretch magnitude (see
+// GetPMLStretchMagnitudes) exceeds the threshold (all of the PML elements for a threshold
+// of at most 1), which are not shared with other elements, sorted and unique. The rows and
+// columns of the system matrix for these DOFs only have contributions from these elements
+// and the boundary elements. The DOFs of the local elements are mapped to true DOFs on all
+// processes, since a true DOF of an element may be owned by a process which has no element
+// containing it (and, for nonconforming meshes, the DOFs of an element may be constrained
+// by true DOFs of other elements).
+std::vector<int> GetPMLTrueDofs(const FiniteElementSpace &fespace,
+                                const std::vector<double> &stretch_magnitude,
+                                double threshold)
+{
+  const auto &pfes = fespace.Get();
+  const auto &mesh = fespace.GetMesh();
+  MFEM_VERIFY(stretch_magnitude.size() == static_cast<std::size_t>(mesh.Get().GetNE()),
+              "Invalid PML stretch magnitudes for the mesh elements!");
+  auto MarkTrueDofs = [&](bool inside)
+  {
+    mfem::Array<int> ldof_marker(pfes.GetVSize()), marker(pfes.GetTrueVSize());
+    ldof_marker = 0;
+    mfem::Array<int> vdofs;
+    for (int e = 0; e < mesh.Get().GetNE(); e++)
+    {
+      const double m = stretch_magnitude[e];
+      if ((m > 0.0 && (threshold <= 1.0 || m > threshold)) != inside)
+      {
+        continue;
+      }
+      pfes.GetElementVDofs(e, vdofs);
+      for (const int vdof : vdofs)
+      {
+        ldof_marker[(vdof >= 0) ? vdof : -1 - vdof] = 1;
+      }
+    }
+    pfes.Dof_TrueDof_Matrix()->BooleanMultTranspose(1, ldof_marker.HostRead(), 0,
+                                                    marker.HostWrite());
+    return marker;
+  };
+  const auto in_marker = MarkTrueDofs(true), out_marker = MarkTrueDofs(false);
+  std::vector<int> tdofs;
+  for (int i = 0; i < in_marker.Size(); i++)
+  {
+    if (in_marker[i] && !out_marker[i])
+    {
+      tdofs.push_back(i);
+    }
+  }
+  return tdofs;
+}
+
+}  // namespace
 
 template <typename OperType, typename ScalarType, typename A3Type>
 std::unique_ptr<OperType> SpaceOperator::GetPreconditionerMatrix(ScalarType a0,
@@ -1227,25 +2573,33 @@ std::unique_ptr<OperType> SpaceOperator::GetPreconditionerMatrix(ScalarType a0,
   // data if the spaces correspond to the same mesh. When appropriate, we build the
   // preconditioner on all levels based on the actual complex-valued system matrix. The
   // coarse operator is always fully assembled.
-  if (print_prec_hdr)
-  {
-    Mpi::Print("\nAssembling multigrid hierarchy:\n");
-  }
+  //
+  // The driven solvers may apply the system operator through the finest level alone (see
+  // GetSystemOperator), without assembling K, C or M, so print the header here too.
+  PrintHeader(GetH1Space(), GetNDSpace(), GetRTSpace(), print_hdr);
   MFEM_VERIFY(GetH1Spaces().GetNumLevels() == GetNDSpaces().GetNumLevels(),
               "Multigrid hierarchy mismatch for auxiliary space preconditioning!");
 
   const auto n_levels = GetNDSpaces().GetNumLevels();
   std::vector<std::unique_ptr<Operator>> br_vec(n_levels), bi_vec(n_levels),
       br_aux_vec(n_levels), bi_aux_vec(n_levels);
+  std::unique_ptr<ComplexOperator> pml_block;
   if (std::is_same_v<OperType, ComplexOperator> && !pc_mat_real)
   {
-    AssemblePreconditioner(a0, a1, a2, a3, br_vec, br_aux_vec, bi_vec, bi_aux_vec);
+    AssemblePreconditioner(a0, a1, a2, a3, br_vec, br_aux_vec, bi_vec, bi_aux_vec,
+                           (pml_subdomain && mat_op.HasPML()) ? &pml_block : nullptr);
   }
   else
   {
     AssemblePreconditioner(a0, a1, a2, a3, br_vec, br_aux_vec);
   }
 
+  // Print after the assembly, which may first solve and print the wave port modes at a new
+  // frequency.
+  if (print_prec_hdr)
+  {
+    Mpi::Print("\nAssembling multigrid hierarchy:\n");
+  }
   auto B = std::make_unique<BaseMultigridOperator<OperType>>(n_levels);
   for (bool aux : {false, true})
   {
@@ -1290,22 +2644,120 @@ std::unique_ptr<OperType> SpaceOperator::GetPreconditionerMatrix(ScalarType a0,
     }
   }
 
+  if constexpr (std::is_same_v<OperType, ComplexOperator>)
+  {
+    if (pml_block)
+    {
+      // The PML regions are the subdomain of the subdomain correction of the multigrid
+      // preconditioner (see PMLSubdomainSolver), which the quasistatic limit does not have.
+      if constexpr (!std::is_same_v<A3Type, QuasistaticLimit>)
+      {
+        SelectPMLTrueDofs(a3);
+        B->SetSubdomain(std::vector<int>(pml_subdomain_tdofs), std::move(pml_block));
+        if (!pml_smoother_masks.empty())
+        {
+          B->SetSmootherMasks(std::vector<std::vector<int>>(pml_smoother_masks),
+                              std::vector<std::vector<int>>(pml_aux_smoother_masks));
+        }
+      }
+    }
+  }
+
   print_prec_hdr = false;
   return B;
+}
+
+std::unique_ptr<ComplexOperator> SpaceOperator::GetSystemOperator(double omega,
+                                                                  const ComplexOperator &P)
+{
+  if (pc_mat_real || pc_mat_shifted || GetNDSpaces().GetNumLevels() < 2)
+  {
+    return {};
+  }
+  const auto *mg = dynamic_cast<const ComplexMultigridOperator *>(&P);
+  MFEM_VERIFY(mg, "GetSystemOperator requires the preconditioner from "
+                  "GetPreconditionerMatrix!");
+
+  // The finest level has the same terms as K, C, M and the sparse part of
+  // GetExtraSystemOperator(ω). Add the matrix-free terms of GetExtraSystemOperator.
+  auto A = std::make_unique<SumComplexOperator>(mg->GetFinestOperator());
+  if (auto W = wave_port_op.GetModalCorrectionOperator(omega, GetNDSpace(),
+                                                       nd_dbc_tdof_lists.back()))
+  {
+    A->AddOperator(std::move(W));
+  }
+  if (auto F = floquet_port_op.GetExtraSystemOperator(omega))
+  {
+    A->AddOperator(std::move(F));
+  }
+  return A;
+}
+
+void SpaceOperator::SelectPMLTrueDofs(std::complex<double> omega)
+{
+  // The multigrid smoothers do not converge on the PML equations of strongly stretched
+  // elements: the Jacobi-scaled operator has eigenvalues near the imaginary axis and in the
+  // left half-plane, which the Chebyshev polynomials amplify. The DOFs of these elements
+  // are instead only updated by the coarse-level correction and the PML subdomain
+  // correction, whose subdomain (all of the PML elements) contains the smoother masks.
+  if (pml_dofs_selected)
+  {
+    return;
+  }
+  pml_dofs_selected = true;
+  const auto &nd_fespaces = GetNDSpaces();
+  const auto n_levels = nd_fespaces.GetNumLevels();
+  const auto &fespace = nd_fespaces.GetFinestFESpace();
+  const auto m = GetPMLStretchMagnitudes(fespace.GetMesh(), mat_op, omega);
+  pml_subdomain_tdofs = GetPMLTrueDofs(fespace, m, 0.0);
+  pml_smoother_masks.clear();
+  pml_aux_smoother_masks.clear();
+  if (pml_smoother_threshold > 0.0)
+  {
+    pml_smoother_masks.resize(n_levels);
+    pml_aux_smoother_masks.resize(n_levels);
+    for (std::size_t l = 1; l < n_levels; l++)
+    {
+      const auto &nd_fespace = nd_fespaces.GetFESpaceAtLevel(l);
+      const auto m_l = (&nd_fespace.GetMesh() == &fespace.GetMesh())
+                           ? m
+                           : GetPMLStretchMagnitudes(nd_fespace.GetMesh(), mat_op, omega);
+      pml_smoother_masks[l] = GetPMLTrueDofs(nd_fespace, m_l, pml_smoother_threshold);
+      pml_aux_smoother_masks[l] =
+          GetPMLTrueDofs(GetH1Spaces().GetFESpaceAtLevel(l), m_l, pml_smoother_threshold);
+    }
+  }
+  HYPRE_BigInt n[3] = {
+      static_cast<HYPRE_BigInt>(pml_subdomain_tdofs.size()),
+      pml_smoother_masks.empty()
+          ? 0
+          : static_cast<HYPRE_BigInt>(pml_smoother_masks.back().size()),
+      pml_aux_smoother_masks.empty()
+          ? 0
+          : static_cast<HYPRE_BigInt>(pml_aux_smoother_masks.back().size())};
+  Mpi::GlobalSum(3, n, GetComm());
+  if (pml_smoother_threshold > 0.0)
+  {
+    Mpi::Print(" PML elements with stretch magnitude max|s| > {:.2f}: {:d} + {:d} "
+               "(auxiliary) unknowns are not updated by the smoothers\n",
+               pml_smoother_threshold, n[1], n[2]);
+  }
 }
 
 void SpaceOperator::AddStiffnessCoefficients(double coeff, MaterialPropertyCoefficient &df,
                                              MaterialPropertyCoefficient &f)
 {
   // Contribution from material permeability. In 2D, curl is scalar so the curl-curl
-  // coefficient is scalar (1x1).
-  df.AddCoefficient(mat_op.GetAttributeToMaterial(), mat_op.GetCurlCurlInvPermeability(),
-                    coeff);
+  // coefficient is scalar (1x1). The bulk material coefficients exclude the PML attributes,
+  // whose contributions come from the PML integrators (see AppendPML).
+  df.AddCoefficient(mat_op.GetBulkAttributeToMaterial(),
+                    mat_op.GetCurlCurlInvPermeability(), coeff);
 
   // Contribution for London superconductors.
   if (mat_op.HasLondonDepth())
   {
-    f.AddCoefficient(mat_op.GetAttributeToMaterial(), mat_op.GetInvLondonDepth(), coeff);
+    f.AddCoefficient(mat_op.GetBulkAttributeToMaterial(), mat_op.GetInvLondonDepth(),
+                     coeff);
   }
 }
 
@@ -1313,7 +2765,7 @@ void SpaceOperator::AddStiffnessBdrCoefficients(double coeff,
                                                 MaterialPropertyCoefficient &fb)
 {
   // Robin BC contributions due to surface impedance and lumped ports (inductance).
-  surf_z_op.AddStiffnessBdrCoefficients(coeff, fb);
+  surface_terms.AddStiffnessBdrCoefficients(coeff, fb);
   lumped_port_op.AddStiffnessBdrCoefficients(coeff, fb);
 }
 
@@ -1322,7 +2774,7 @@ void SpaceOperator::AddDampingCoefficients(double coeff, MaterialPropertyCoeffic
   // Contribution for domain conductivity.
   if (mat_op.HasConductivity())
   {
-    f.AddCoefficient(mat_op.GetAttributeToMaterial(), mat_op.GetConductivity(), coeff);
+    f.AddCoefficient(mat_op.GetBulkAttributeToMaterial(), mat_op.GetConductivity(), coeff);
   }
 }
 
@@ -1330,22 +2782,30 @@ void SpaceOperator::AddDampingBdrCoefficients(double coeff, MaterialPropertyCoef
 {
   // Robin BC contributions due to surface impedance, lumped ports, and absorbing
   // boundaries (resistance).
-  farfield_op.AddDampingBdrCoefficients(coeff, fb);
-  surf_z_op.AddDampingBdrCoefficients(coeff, fb);
+  surface_terms.AddDampingBdrCoefficients(coeff, fb);
   lumped_port_op.AddDampingBdrCoefficients(coeff, fb);
 }
 
 void SpaceOperator::AddRealMassCoefficients(double coeff, MaterialPropertyCoefficient &f)
 {
-  f.AddCoefficient(mat_op.GetAttributeToMaterial(), mat_op.GetPermittivityReal(), coeff);
+  // The bulk material coefficients exclude the PML attributes (see AppendPML).
+  f.AddCoefficient(mat_op.GetBulkAttributeToMaterial(), mat_op.GetPermittivityReal(),
+                   coeff);
 }
 
 void SpaceOperator::AddRealMassBdrCoefficients(double coeff,
                                                MaterialPropertyCoefficient &fb)
 {
   // Robin BC contributions due to surface impedance and lumped ports (capacitance).
-  surf_z_op.AddMassBdrCoefficients(coeff, fb);
+  surface_terms.AddMassBdrCoefficients(coeff, fb);
   lumped_port_op.AddMassBdrCoefficients(coeff, fb);
+}
+
+MaterialPropertyCoefficient SpaceOperator::GetMassBdrCoefficient()
+{
+  MaterialPropertyCoefficient fb(mat_op.MaxCeedBdrAttribute());
+  AddRealMassBdrCoefficients(1.0, fb);
+  return fb;
 }
 
 void SpaceOperator::AddImagMassCoefficients(double coeff, MaterialPropertyCoefficient &f)
@@ -1353,26 +2813,28 @@ void SpaceOperator::AddImagMassCoefficients(double coeff, MaterialPropertyCoeffi
   // Contribution for loss tangent: ε -> ε * (1 - i tan(δ)).
   if (mat_op.HasLossTangent())
   {
-    f.AddCoefficient(mat_op.GetAttributeToMaterial(), mat_op.GetPermittivityImag(), coeff);
+    f.AddCoefficient(mat_op.GetBulkAttributeToMaterial(), mat_op.GetPermittivityImag(),
+                     coeff);
   }
 }
 
 void SpaceOperator::AddAbsMassCoefficients(double coeff, MaterialPropertyCoefficient &f)
 {
-  f.AddCoefficient(mat_op.GetAttributeToMaterial(), mat_op.GetPermittivityAbs(), coeff);
+  f.AddCoefficient(mat_op.GetBulkAttributeToMaterial(), mat_op.GetPermittivityAbs(), coeff);
 }
 
-void SpaceOperator::AddExtraSystemBdrCoefficients(double omega,
-                                                  MaterialPropertyCoefficient &dfbr,
-                                                  MaterialPropertyCoefficient &dfbi,
-                                                  MaterialPropertyCoefficient &fbr,
-                                                  MaterialPropertyCoefficient &fbi,
-                                                  bool include_wave_ports)
+void SpaceOperator::AddExtraSystemBdrCoefficients(
+    double omega, MaterialPropertyCoefficient &dfbr, MaterialPropertyCoefficient &dfbi,
+    MaterialPropertyCoefficient &fbr, MaterialPropertyCoefficient &fbi,
+    MaterialPropertyCoefficient &frbr, MaterialPropertyCoefficient &frbi,
+    MaterialPropertyCoefficient *fpbr, MaterialPropertyCoefficient *fpbi,
+    bool include_wave_ports)
 {
-  // Contribution for second-order farfield boundaries and finite conductivity boundaries.
-  farfield_op.AddExtraSystemBdrCoefficients(omega, dfbr, dfbi);
-  surf_sigma_op.AddExtraSystemBdrCoefficients(omega, fbr, fbi);
-  surf_rz_op.AddExtraSystemBdrCoefficients(omega, fbr, fbi);
+  // Contribution for second-order farfield boundaries, finite conductivity boundaries,
+  // rational impedance boundaries, and absorbing boundaries next to frequency-dependent
+  // materials.
+  surface_terms.AddExtraSystemBdrCoefficients(omega, dfbr, dfbi, fbr, fbi, frbr, frbi, fpbr,
+                                              fpbi);
 
   // Contribution for numeric wave ports. Skipped when the caller will apply the wave-port
   // contribution separately via per-port operators (see GetWavePortBoundaryMassMatrix).
@@ -1385,23 +2847,102 @@ void SpaceOperator::AddExtraSystemBdrCoefficients(double omega,
   floquet_port_op.AddExtraSystemBdrCoefficients(omega, fbr, fbi);
 }
 
-void SpaceOperator::AddExtraSystemBdrCoefficients(std::complex<double> omega,
-                                                  MaterialPropertyCoefficient &dfbr,
-                                                  MaterialPropertyCoefficient &dfbi,
-                                                  MaterialPropertyCoefficient &fbr,
-                                                  MaterialPropertyCoefficient &fbi)
+void SpaceOperator::AddExtraSystemBdrCoefficients(
+    std::complex<double> omega, MaterialPropertyCoefficient &dfbr,
+    MaterialPropertyCoefficient &dfbi, MaterialPropertyCoefficient &fbr,
+    MaterialPropertyCoefficient &fbi, MaterialPropertyCoefficient &frbr,
+    MaterialPropertyCoefficient &frbi, MaterialPropertyCoefficient *fpbr,
+    MaterialPropertyCoefficient *fpbi)
+{
+  surface_terms.AddExtraSystemBdrCoefficients(omega, dfbr, dfbi, fbr, fbi, frbr, frbi, fpbr,
+                                              fpbi);
+  wave_port_op.AddExtraSystemBdrCoefficients(omega, fbr, fbi);
+}
+
+void SpaceOperator::AddExtraSystemBdrCoefficients(
+    std::complex<double> omega,
+    const std::vector<std::pair<int, std::complex<double>>> &port_kn,
+    MaterialPropertyCoefficient &dfbr, MaterialPropertyCoefficient &dfbi,
+    MaterialPropertyCoefficient &fbr, MaterialPropertyCoefficient &fbi,
+    MaterialPropertyCoefficient &frbr, MaterialPropertyCoefficient &frbi,
+    MaterialPropertyCoefficient *fpbr, MaterialPropertyCoefficient *fpbi)
 {
   // Complex-ω overload for the eigenmode nonlinear solve and its matching preconditioner:
   // all frequency-dependent boundary terms (2nd-order farfield ABC, surface conductivity,
   // rational surface impedance, numeric wave ports) are evaluated at the genuinely complex
   // frequency (ω = -i·λ) so the assembled A2(λ) is the exact analytic continuation. For
-  // real ω the operators' complex overloads reduce to their double overloads, except the
-  // wave-port term, which additionally carries the line attenuation -Im(k_n)·M on the
-  // real slot (the real-ω overload intentionally stamps only Re(k_n)).
-  farfield_op.AddExtraSystemBdrCoefficients(omega, dfbr, dfbi);
-  surf_sigma_op.AddExtraSystemBdrCoefficients(omega, fbr, fbi);
-  surf_rz_op.AddExtraSystemBdrCoefficients(omega, fbr, fbi);
-  wave_port_op.AddExtraSystemBdrCoefficients(omega, fbr, fbi);
+  // real ω the complex overloads reduce to their double overloads.
+  surface_terms.AddExtraSystemBdrCoefficients(omega, dfbr, dfbi, fbr, fbi, frbr, frbi, fpbr,
+                                              fpbi);
+  wave_port_op.AddExtraSystemBdrCoefficients(port_kn, fbr, fbi);
+}
+
+void SpaceOperator::AddRealPreconditionerExtraSystemBdrCoefficients(
+    double omega, MaterialPropertyCoefficient &dfb, MaterialPropertyCoefficient &fb,
+    MaterialPropertyCoefficient &frb)
+{
+  surface_terms.AddRealPreconditionerExtraSystemBdrCoefficients(omega, dfb, fb, frb);
+  wave_port_op.AddExtraSystemBdrCoefficients(omega, fb, fb);
+  floquet_port_op.AddExtraSystemBdrCoefficients(omega, fb, fb);
+}
+
+void SpaceOperator::AddRealPreconditionerExtraSystemBdrCoefficients(
+    std::complex<double> omega, MaterialPropertyCoefficient &dfb,
+    MaterialPropertyCoefficient &fb, MaterialPropertyCoefficient &frb)
+{
+  surface_terms.AddRealPreconditionerExtraSystemBdrCoefficients(omega, dfb, fb, frb);
+  wave_port_op.AddExtraSystemBdrCoefficients(omega, fb, fb);
+}
+
+bool SpaceOperator::HasExtraSystemBdrTerms() const
+{
+  // See AddExtraSystemBdrCoefficients for a complex ω: the second-order absorbing
+  // boundaries, the frequency-dependent boundary mass terms of SurfaceTerms, and the wave
+  // ports.
+  const auto &farfield_op = surface_terms.GetFarfieldOp();
+  return (farfield_op.GetOrder() > 1 && farfield_op.GetAttrList().Size() > 0) ||
+         surface_terms.GetNumExtraSystemBdrMassTerms() > 0 || wave_port_op.Size() > 0;
+}
+
+void SpaceOperator::AddExtraSystemBdrCoefficients(
+    QuasistaticLimit qs, MaterialPropertyCoefficient &dfbr,
+    MaterialPropertyCoefficient &dfbi, MaterialPropertyCoefficient &fbr,
+    MaterialPropertyCoefficient &fbi, MaterialPropertyCoefficient &frbr,
+    MaterialPropertyCoefficient &frbi, MaterialPropertyCoefficient *fpbr,
+    MaterialPropertyCoefficient *fpbi)
+{
+  // The ω → 0 limit of the frequency-dependent boundary terms, defining the static system
+  // stiffness K + A2(0) of the quasistatic (inductive-limit) anchor solves. As for the
+  // damping matrix (whose iω·C term also vanishes), a boundary term contributes only if it
+  // stays finite and nonzero at DC, but for the finite conductivity terms, which vanish at
+  // DC and enter at the screening frequency s = ν, where they are real and positive and a
+  // good conductor is nearly PEC:
+  //  - Surface boundary terms: only an inductive rational surface impedance (Zs ~ s·L),
+  //    which carries DC current, keeps a Robin term, to which the capacitive (s²) term of
+  //    the polynomial part of the Robin coefficient of a rational surface impedance is
+  //    added at the screening frequency s = ν, as circuit synthesis puts it in the
+  //    capacitance matrix with the mass matrix; the second-order farfield pole at ω = 0,
+  //    which has no static limit (circuit synthesis realizes this pole by auxiliary states,
+  //    not in L⁻¹), is left out, so the farfield boundary takes the same natural condition
+  //    at DC as the first-order absorbing boundary (see
+  //    SurfaceTerms::AddStaticExtraSystemBdrMassCoefficients).
+  //  - Wave ports: no port mode is solved at ω = 0, and their terms are left out. This is
+  //    their DC limit for a TEM or quasi-TEM mode, whose terms vanish (k_n ∝ ω, and the
+  //    modal correction W ∝ ω), but not for other modes, whose stamped −Im(k_n)·M_p tends
+  //    to k_c·M_p below cutoff.
+  //  - Floquet ports and Floquet wave vectors are not supported with circuit synthesis, and
+  //    the Floquet terms of second-order farfield boundaries (frb, fpb) are omitted with
+  //    the farfield term.
+  surface_terms.AddStaticExtraSystemBdrMassCoefficients(fbr, qs.nu2);
+}
+
+void SpaceOperator::AddRealPreconditionerExtraSystemBdrCoefficients(
+    QuasistaticLimit qs, MaterialPropertyCoefficient &dfb, MaterialPropertyCoefficient &fb,
+    MaterialPropertyCoefficient &frb)
+{
+  // The static terms of the system (see the quasistatic AddExtraSystemBdrCoefficients) are
+  // real.
+  surface_terms.AddStaticExtraSystemBdrMassCoefficients(fb, qs.nu2);
 }
 
 void SpaceOperator::AddRealPeriodicCoefficients(double coeff,
@@ -1410,7 +2951,7 @@ void SpaceOperator::AddRealPeriodicCoefficients(double coeff,
   // Floquet periodicity contributions.
   if (mat_op.HasWaveVector())
   {
-    f.AddCoefficient(mat_op.GetAttributeToMaterial(), mat_op.GetFloquetMass(), coeff);
+    f.AddCoefficient(mat_op.GetBulkAttributeToMaterial(), mat_op.GetFloquetMass(), coeff);
   }
 }
 
@@ -1420,8 +2961,24 @@ void SpaceOperator::AddImagPeriodicCoefficients(double coeff,
   // Floquet periodicity contributions.
   if (mat_op.HasWaveVector())
   {
-    f.AddCoefficient(mat_op.GetAttributeToMaterial(), mat_op.GetFloquetCurl(), coeff);
+    f.AddCoefficient(mat_op.GetBulkAttributeToMaterial(), mat_op.GetFloquetCurl(), coeff);
   }
+}
+
+void SpaceOperator::AddDampingPeriodicBdrCoefficients(double coeff,
+                                                      MaterialPropertyCoefficient &frb)
+{
+  // Floquet periodicity contributions for second-order farfield boundaries, with a
+  // frequency dependent Floquet wave vector.
+  surface_terms.GetFarfieldOp().AddDampingFloquetBdrCoefficients(coeff, frb);
+}
+
+void SpaceOperator::AddStiffnessPeriodicBdrCoefficients(double coeff,
+                                                        MaterialPropertyCoefficient &fpb)
+{
+  // Floquet periodicity contributions for second-order farfield boundaries, with a
+  // frequency dependent Floquet wave vector.
+  surface_terms.GetFarfieldOp().AddStiffnessFloquetBdrCoefficients(coeff, fpb);
 }
 
 bool SpaceOperator::GetExcitationVector(int excitation_idx, Vector &RHS)
@@ -1430,7 +2987,8 @@ bool SpaceOperator::GetExcitationVector(int excitation_idx, Vector &RHS)
   RHS.SetSize(GetNDSpace().GetTrueVSize());
   RHS.UseDevice(true);
   RHS = 0.0;
-  bool nnz = AddExcitationVector1Internal(excitation_idx, RHS);
+  bool nnz =
+      AddExcitationVector1Internal(excitation_idx, RHS, nullptr, /*time_harmonic*/ false);
   linalg::SetSubVector(RHS, nd_dbc_tdof_lists.back(), 0.0);
   return nnz;
 }
@@ -1442,11 +3000,25 @@ bool SpaceOperator::GetExcitationVector(int excitation_idx, double omega,
   RHS.SetSize(GetNDSpace().GetTrueVSize());
   RHS.UseDevice(true);
   RHS = 0.0;
-  bool nnz1 = AddExcitationVector1Internal(excitation_idx, RHS.Real());
+  bool nnz1 = AddExcitationVector1Internal(excitation_idx, RHS.Real(), &RHS.Imag(),
+                                           /*time_harmonic*/ true);
   RHS *= 1i * omega;
   bool nnz2 = AddExcitationVector2Internal(excitation_idx, omega, RHS);
   linalg::SetSubVector(RHS, nd_dbc_tdof_lists.back(), 0.0);
   return nnz1 || nnz2;
+}
+
+bool SpaceOperator::AddPlaneWaveExcitationVector(int excitation_idx, double omega,
+                                                 const ComplexOperator &A,
+                                                 ComplexVector &RHS)
+{
+  int nnz = plane_wave_op.AddExcitationVector(excitation_idx, omega, A, GetNDSpace(), RHS);
+  Mpi::GlobalMax(1, &nnz, GetComm());
+  if (nnz)
+  {
+    linalg::SetSubVector(RHS, nd_dbc_tdof_lists.back(), 0.0);
+  }
+  return nnz;
 }
 
 void SpaceOperator::GetLumpedPortExcitationVectorPrimaryEt(int port_idx,
@@ -1538,17 +3110,35 @@ void SpaceOperator::GetWavePortFieldVectorPrimaryEt(int port_idx, double omega_r
 
   linalg::SetSubVector(Et_primary.Real(), GetNDDbcTDofLists().back(), 0.0);
   linalg::SetSubVector(Et_primary.Imag(), GetNDDbcTDofLists().back(), 0.0);
+
+  // The phase of the port mode is fixed by its S-parameter normalization (a real
+  // unconjugated reaction), which leaves a lossy mode of uniform phase, such as a TEM mode
+  // of a lossy line, with a small nonzero phase φ. Remove it, with eᵀe = |e|² e^{2iφ} for
+  // e = |e| e^{iφ}, so that such a mode adds a single real vector to the synthesis basis
+  // rather than two parallel ones (the basis only depends on the span of the mode field).
+  const double rr = linalg::Dot(GetComm(), Et_primary.Real(), Et_primary.Real());
+  const double ii = linalg::Dot(GetComm(), Et_primary.Imag(), Et_primary.Imag());
+  const double ri = linalg::Dot(GetComm(), Et_primary.Real(), Et_primary.Imag());
+  const std::complex<double> ee(rr - ii, 2.0 * ri);
+  if (std::abs(ee) > 0.0)
+  {
+    const std::complex<double> rot = std::polar(1.0, -0.5 * std::arg(ee));
+    ComplexVector::AXPBY(rot, Et_primary.Real(), Et_primary.Imag(), 0.0, Et_primary.Real(),
+                         Et_primary.Imag());
+  }
 }
 
 bool SpaceOperator::GetExcitationVector1(int excitation_idx, ComplexVector &RHS1)
 {
   // Assemble the frequency domain excitation term with linear frequency dependence
-  // (coefficient iω, see GetExcitationVector above, is accounted for later).
+  // (coefficient iω, see GetExcitationVector above, is accounted for later). RHS1 is
+  // complex when a lumped port has a complex excitation weight.
   RHS1.SetSize(GetNDSpace().GetTrueVSize());
   RHS1.UseDevice(true);
   RHS1 = 0.0;
-  bool nnz1 = AddExcitationVector1Internal(excitation_idx, RHS1.Real());
-  linalg::SetSubVector(RHS1.Real(), nd_dbc_tdof_lists.back(), 0.0);
+  bool nnz1 = AddExcitationVector1Internal(excitation_idx, RHS1.Real(), &RHS1.Imag(),
+                                           /*time_harmonic*/ true);
+  linalg::SetSubVector(RHS1, nd_dbc_tdof_lists.back(), 0.0);
   return nnz1;
 }
 
@@ -1563,48 +3153,78 @@ bool SpaceOperator::GetExcitationVector2(int excitation_idx, double omega,
   return nnz2;
 }
 
-bool SpaceOperator::AddExcitationVector1Internal(int excitation_idx, Vector &RHS1)
+bool SpaceOperator::AddExcitationVector1Internal(int excitation_idx, Vector &RHS1r,
+                                                 Vector *RHS1i, bool time_harmonic)
 {
   // Assemble the time domain excitation -g'(t) J or frequency domain excitation -iω J.
   // The g'(t) or iω factors are not accounted for here, they are accounted for in the time
-  // integration or frequency sweep later.
-  MFEM_VERIFY(RHS1.Size() == GetNDSpace().GetTrueVSize(),
+  // integration or frequency sweep later. The lumped port incident fields include the
+  // complex excitation weight of each port: the real part is added to RHS1r, and the
+  // imaginary part (nonzero only for a complex excitation weight) is added to RHS1i. The
+  // time domain excitation is real, so RHS1i is null in that case. Surface currents and
+  // current dipoles are real.
+  MFEM_VERIFY(RHS1r.Size() == GetNDSpace().GetTrueVSize(),
+              "Invalid T-vector size for AddExcitationVector1Internal!");
+  MFEM_VERIFY(RHS1i == nullptr || RHS1i->Size() == GetNDSpace().GetTrueVSize(),
               "Invalid T-vector size for AddExcitationVector1Internal!");
 
   // Boundary sources
-  SumVectorCoefficient fb(GetMesh().SpaceDimension());
-  lumped_port_op.AddExcitationBdrCoefficients(excitation_idx, fb);
+  SumVectorCoefficient fb(GetMesh().SpaceDimension()), fbi(GetMesh().SpaceDimension());
+  lumped_port_op.AddExcitationBdrCoefficients(excitation_idx, fb, fbi, time_harmonic);
   surf_j_op.AddExcitationBdrCoefficients(fb);  // No excitation_idx — currently in all
 
   // Domain sources (current dipoles) - use integrator-based approach
   bool has_current_dipoles = !current_dipole_op.Empty();
 
-  int empty[2] = {(fb.empty()), (!has_current_dipoles)};
-  Mpi::GlobalMin(2, empty, GetComm());
-  if (empty[0] && empty[1])
+  // The emptiness flags must agree on all ranks, since the assembly and the multiplication
+  // by the prolongation matrix below are collective.
+  int empty[3] = {(fb.empty()), (!has_current_dipoles), (fbi.empty())};
+  Mpi::GlobalMin(3, empty, GetComm());
+  if (empty[0] && empty[1] && empty[2])
   {
     return false;
   }
 
-  mfem::ParLinearForm rhs1(&GetNDSpace().Get());
+  // A complex excitation is not defined for a real (time domain) vector. This is checked
+  // for the configuration, so it should not be reached.
+  MFEM_VERIFY(empty[2] || RHS1i != nullptr,
+              "A complex excitation weight (ExcitationPhase not a multiple of 180 "
+              "degrees) is not supported for real (time domain) excitations!");
 
-  // Add boundary integrators
-  if (!empty[0])
+  if (!empty[0] || !empty[1])
   {
-    rhs1.AddBoundaryIntegrator(new VectorFEBoundaryLFIntegrator(fb));
+    mfem::ParLinearForm rhs1(&GetNDSpace().Get());
+
+    // Add boundary integrators
+    if (!empty[0])
+    {
+      rhs1.AddBoundaryIntegrator(new VectorFEBoundaryLFIntegrator(fb));
+    }
+
+    // Add domain integrators for current dipoles
+    if (!empty[1])
+    {
+      current_dipole_op.AddExcitationDomainIntegrators(rhs1);
+    }
+
+    rhs1.UseFastAssembly(false);
+    rhs1.UseDevice(false);
+    rhs1.Assemble();
+    rhs1.UseDevice(true);
+    GetNDSpace().GetProlongationMatrix()->AddMultTranspose(rhs1, RHS1r);
   }
 
-  // Add domain integrators for current dipoles
-  if (!empty[1])
+  // Imaginary part of the lumped port boundary sources.
+  if (!empty[2])
   {
-    current_dipole_op.AddExcitationDomainIntegrators(rhs1);
+    mfem::ParLinearForm rhs1i(&GetNDSpace().Get());
+    rhs1i.AddBoundaryIntegrator(new VectorFEBoundaryLFIntegrator(fbi));
+    rhs1i.UseFastAssembly(false);
+    rhs1i.UseDevice(false);
+    rhs1i.Assemble();
+    rhs1i.UseDevice(true);
+    GetNDSpace().GetProlongationMatrix()->AddMultTranspose(rhs1i, *RHS1i);
   }
-
-  rhs1.UseFastAssembly(false);
-  rhs1.UseDevice(false);
-  rhs1.Assemble();
-  rhs1.UseDevice(true);
-  GetNDSpace().GetProlongationMatrix()->AddMultTranspose(rhs1, RHS1);
   return true;
 }
 
@@ -1632,22 +3252,19 @@ bool SpaceOperator::AddExcitationVector2Internal(int excitation_idx, double omeg
   MFEM_VERIFY(marker.Size() > 0,
               "No excited wave port found for excitation index " << excitation_idx << "!");
   {
-    mfem::LinearForm rhs2(&GetNDSpace().Get());
-    rhs2.AddBoundaryIntegrator(new VectorFEBoundaryLFIntegrator(fbr), marker);
-    rhs2.UseFastAssembly(false);
-    rhs2.UseDevice(false);
-    rhs2.Assemble();
-    rhs2.UseDevice(true);
-    GetNDSpace().GetProlongationMatrix()->AddMultTranspose(rhs2, RHS2.Real());
-  }
-  {
-    mfem::LinearForm rhs2(&GetNDSpace().Get());
-    rhs2.AddBoundaryIntegrator(new VectorFEBoundaryLFIntegrator(fbi), marker);
-    rhs2.UseFastAssembly(false);
-    rhs2.UseDevice(false);
-    rhs2.Assemble();
-    rhs2.UseDevice(true);
-    GetNDSpace().GetProlongationMatrix()->AddMultTranspose(rhs2, RHS2.Imag());
+    mfem::LinearForm rhs2r(&GetNDSpace().Get()), rhs2i(&GetNDSpace().Get());
+    rhs2r.AddBoundaryIntegrator(new VectorFEBoundaryLFIntegrator(fbr), marker);
+    rhs2i.AddBoundaryIntegrator(new VectorFEBoundaryLFIntegrator(fbi), marker);
+    wave_port_op.AddExcitationEdgeIntegrators(excitation_idx, omega, rhs2r, rhs2i, marker);
+    for (auto [rhs2, v] :
+         {std::pair{&rhs2r, &RHS2.Real()}, std::pair{&rhs2i, &RHS2.Imag()}})
+    {
+      rhs2->UseFastAssembly(false);
+      rhs2->UseDevice(false);
+      rhs2->Assemble();
+      rhs2->UseDevice(true);
+      GetNDSpace().GetProlongationMatrix()->AddMultTranspose(*rhs2, *v);
+    }
   }
   return true;
 }
@@ -1660,11 +3277,11 @@ void SpaceOperator::GetConstantInitialVector(ComplexVector &v)
   linalg::SetSubVector(v.Real(), nd_dbc_tdof_lists.back(), 0.0);
 }
 
-void SpaceOperator::GetRandomInitialVector(ComplexVector &v)
+void SpaceOperator::GetRandomInitialVector(ComplexVector &v, int seed)
 {
   v.SetSize(GetNDSpace().GetTrueVSize());
   v.UseDevice(true);
-  linalg::SetRandom(GetNDSpace().GetComm(), v);
+  linalg::SetRandom(GetNDSpace().GetComm(), v, seed);
   linalg::SetSubVector(v, nd_dbc_tdof_lists.back(), 0.0);
 }
 
@@ -1688,9 +3305,9 @@ template std::unique_ptr<ComplexOperator>
 SpaceOperator::GetExtraSystemMatrix(double, Operator::DiagonalPolicy);
 
 template std::unique_ptr<Operator>
-SpaceOperator::GetExtraSystemMatrix(double, Operator::DiagonalPolicy, bool);
+SpaceOperator::GetExtraSystemMatrix(double, Operator::DiagonalPolicy, bool, bool);
 template std::unique_ptr<ComplexOperator>
-SpaceOperator::GetExtraSystemMatrix(double, Operator::DiagonalPolicy, bool);
+SpaceOperator::GetExtraSystemMatrix(double, Operator::DiagonalPolicy, bool, bool);
 
 template std::unique_ptr<Operator>
 SpaceOperator::GetWavePortBoundaryMassMatrix(int, Operator::DiagonalPolicy);
@@ -1703,14 +3320,9 @@ template std::unique_ptr<ComplexOperator>
 SpaceOperator::GetFarfieldBoundaryCurlCurlMatrix(Operator::DiagonalPolicy, bool);
 
 template std::unique_ptr<Operator>
-SpaceOperator::GetSurfaceConductivityBoundaryMatrix(int, Operator::DiagonalPolicy);
+SpaceOperator::GetExtraSystemBdrMassTermMatrix(int, Operator::DiagonalPolicy, bool);
 template std::unique_ptr<ComplexOperator>
-SpaceOperator::GetSurfaceConductivityBoundaryMatrix(int, Operator::DiagonalPolicy);
-
-template std::unique_ptr<Operator>
-SpaceOperator::GetRationalImpedanceBoundaryMassMatrix(int, Operator::DiagonalPolicy, bool);
-template std::unique_ptr<ComplexOperator>
-SpaceOperator::GetRationalImpedanceBoundaryMassMatrix(int, Operator::DiagonalPolicy, bool);
+SpaceOperator::GetExtraSystemBdrMassTermMatrix(int, Operator::DiagonalPolicy, bool);
 
 template std::unique_ptr<Operator>
 SpaceOperator::GetFloquetRobinBoundaryMassMatrix(int, Operator::DiagonalPolicy);
@@ -1739,5 +3351,10 @@ template std::unique_ptr<ComplexOperator>
                                                                  std::complex<double>,
                                                                  std::complex<double>,
                                                                  std::complex<double>);
+template std::unique_ptr<ComplexOperator>
+    SpaceOperator::GetPreconditionerMatrix<ComplexOperator, std::complex<double>,
+                                           SpaceOperator::QuasistaticLimit>(
+        std::complex<double>, std::complex<double>, std::complex<double>,
+        SpaceOperator::QuasistaticLimit);
 
 }  // namespace palace

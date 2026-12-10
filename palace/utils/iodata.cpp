@@ -3,23 +3,33 @@
 
 #include "iodata.hpp"
 
+#include <algorithm>
 #include <charconv>
+#include <cmath>
 #include <fstream>
 #include <iostream>
+#include <limits>
+#include <map>
 #include <numbers>
+#include <optional>
 #include <regex>
 #include <set>
 #include <sstream>
 #include <stack>
 #include <string>
 #include <string_view>
+#include <fmt/format.h>
+#include <fmt/ranges.h>
 #include <mfem.hpp>
 #include <nlohmann/json.hpp>
 #include "fem/bilinearform.hpp"
 #include "fem/integrator.hpp"
+#include "models/portexcitations.hpp"
 #include "utils/communication.hpp"
+#include "utils/enum_string.hpp"
 #include "utils/geodata.hpp"
 #include "utils/jsonschema.hpp"
+#include "utils/permittivitymodel.hpp"
 
 namespace palace
 {
@@ -173,7 +183,7 @@ IoData::IoData(const Units &units) : units(units), init(false)
   fem::DefaultIntegrationOrder::p_trial = -1;
 }
 
-json IoData::ParseAndValidate(const char *filename)
+json IoData::Parse(const char *filename)
 {
   // Open configuration file and preprocess: strip whitespace, comments, and expand integer
   // ranges.
@@ -218,19 +228,25 @@ json IoData::ParseAndValidate(const char *filename)
   {
     MFEM_ABORT("Error parsing configuration file!\n  " << e.what());
   }
+  return config;
+}
 
-  // Validate against JSON schema.
+void IoData::Validate(const json &config)
+{
+  std::string err = ValidateConfig(config);
+  if (!err.empty())
   {
-    std::string err = ValidateConfig(config);
-    if (!err.empty())
-    {
-      Mpi::Warning("{}", err);
-      std::cout << std::flush;  // Flush before abort to avoid clipping the error message
-      Mpi::Barrier();
-      MFEM_ABORT("Configuration file validation failed!");
-    }
+    Mpi::Warning("{}", err);
+    std::cout << std::flush;  // Flush before abort to avoid clipping the error message
+    Mpi::Barrier();
+    MFEM_ABORT("Configuration file validation failed!");
   }
+}
 
+json IoData::ParseAndValidate(const char *filename)
+{
+  json config = Parse(filename);
+  Validate(config);
   return config;
 }
 
@@ -258,6 +274,17 @@ IoData::IoData(const nlohmann::json &config, bool print) : units(1.0, 1.0), init
   MFEM_VERIFY(boundaries_it != config.end(),
               "\"Boundaries\" must be specified in the configuration file!");
   boundaries = config::BoundaryData(*boundaries_it);
+  if (auto pml_it = boundaries_it->find("PML"); pml_it != boundaries_it->end())
+  {
+    // The entries of the PML extruded from boundaries are the last PML blocks.
+    MFEM_VERIFY(pml_it->is_array(),
+                "config[\"Boundaries\"][\"PML\"] should specify an array of entries in the "
+                "configuration file!");
+    for (std::size_t i = 0; i < pml_it->size(); i++)
+    {
+      domains.pml.emplace_back((*pml_it)[i], true).extrusion.entry = static_cast<int>(i);
+    }
+  }
   if (auto err = config::Validate(boundaries))
   {
     MFEM_ABORT("Configuration file validation failed!\n  " << *err);
@@ -287,8 +314,161 @@ IoData::IoData(const char *filename, bool print) : IoData(ParseAndValidate(filen
 {
 }
 
+void IoData::WarnPermittivityModelDefects() const
+{
+  // Typed permittivity terms are passive by construction. A PoleResidue term may not be,
+  // which is allowed (a fit may only be meant for the requested frequencies), but warned.
+  // Two separate conditions are stated: gain of the whole response of the material, and
+  // that its PoleResidue terms specify no stored energy (which is not gain).
+  // Magnetostatics does not use the permittivity, so there is nothing to warn about.
+  // Electrostatics uses the static permittivity, with no stored energy of the harmonic
+  // polarization.
+  if (problem.type == ProblemType::MAGNETOSTATIC)
+  {
+    return;
+  }
+  std::optional<std::pair<double, double>> band;  // GHz
+  switch (problem.type)
+  {
+    case ProblemType::DRIVEN:
+      if (!solver.driven.sample_f.empty())
+      {
+        const auto [lo, hi] = std::minmax_element(solver.driven.sample_f.begin(),
+                                                  solver.driven.sample_f.end());
+        band = {*lo, *hi};
+      }
+      break;
+    case ProblemType::EIGENMODE:
+      band = {solver.eigenmode.target, solver.eigenmode.target_upper};
+      break;
+    case ProblemType::BOUNDARYMODE:
+      band = {solver.boundary_mode.freq, solver.boundary_mode.freq};
+      break;
+    case ProblemType::ELECTROSTATIC:
+      band = {0.0, 0.0};
+      break;
+    default:
+      break;
+  }
+  constexpr double angular_to_ghz = 1.0 / (2.0 * std::numbers::pi * 1.0e9);
+  auto describe = [&](const std::vector<permittivity::FrequencyInterval> &intervals)
+  {
+    std::string str;
+    bool overlap = false;
+    for (const auto &interval : intervals)
+    {
+      const double lo = interval.lower * angular_to_ghz,
+                   hi = interval.upper * angular_to_ghz;
+      str += str.empty() ? "" : ", ";
+      str += (lo == 0.0 && std::isinf(hi)) ? "at every frequency"
+             : (lo == 0.0)                 ? fmt::format("below {:.6g} GHz", hi)
+             : std::isinf(hi)              ? fmt::format("above {:.6g} GHz", lo)
+                                           : fmt::format("{:.6g} to {:.6g} GHz", lo, hi);
+      overlap = overlap || (band && lo <= band->second && hi >= band->first);
+    }
+    if (band)
+    {
+      str += overlap ? fmt::format(", overlapping the requested {:.6g} to {:.6g} GHz",
+                                   band->first, band->second)
+                     : fmt::format(", outside the requested {:.6g} to {:.6g} GHz",
+                                   band->first, band->second);
+    }
+    return str;
+  };
+  for (std::size_t i = 0; i < domains.materials.size(); i++)
+  {
+    const auto &material = domains.materials[i];
+    if (permittivity::IsPassiveByConstruction(material.permittivity_terms))
+    {
+      continue;
+    }
+    const auto defects =
+        permittivity::FindDefects(material.epsilon_r.s[0], material.permittivity_terms);
+    if (!defects.gain.empty())
+    {
+      Mpi::Warning("The frequency-dependent Permittivity of material {:d} (attributes {}) "
+                   "has gain, a negative dissipated power, {}!\nThe field solve uses the "
+                   "model as given; a fit may only be meant for some frequencies.\n",
+                   i + 1, material.attributes, describe(defects.gain));
+    }
+    if (problem.type == ProblemType::ELECTROSTATIC)
+    {
+      continue;
+    }
+    // A property of the configured model. The solver decides the omitted outputs for the
+    // materials on its mesh and lists them; this diagnosis can only state the condition.
+    if (!permittivity::HasStoredEnergy(material.permittivity_terms))
+    {
+      Mpi::Warning("The PoleResidue terms of the frequency-dependent Permittivity of "
+                   "material {:d} (attributes {}) specify its susceptibility but no "
+                   "stored-energy realization. If this material is on the mesh, Palace "
+                   "does not report the electric energy of the regions with it, nor the "
+                   "outputs normalized by it; the runtime warning lists the actual "
+                   "omissions. The field solve is unaffected. Use Drude, Debye, or Lorentz "
+                   "terms where the stored energy is needed.\n",
+                   i + 1, material.attributes);
+    }
+  }
+}
+
 void IoData::CheckConfiguration()
 {
+  // Mesh cracking of interior boundaries is no longer required for error estimation, and is
+  // selected per boundary with the "Crack" option of impedance, rational impedance, and
+  // conductivity boundaries.
+  if (model.crack_bdr_elements.has_value())
+  {
+    Mpi::Warning(
+        "config[\"Model\"][\"CrackInternalBoundaryElements\"] is deprecated and "
+        "will be removed in a future release! By default, the mesh is only cracked "
+        "along interior boundaries with PMC or absorbing boundary conditions, and "
+        "along impedance, rational impedance, and conductivity boundaries with "
+        "\"Crack\": true.\n");
+    // The global option overrides the per-boundary choice. The legacy behavior also cracks
+    // impedance, rational impedance, and conductivity boundaries with the default "Crack":
+    // false, while disabling mesh cracking contradicts the boundaries which request it.
+    if (*model.crack_bdr_elements)
+    {
+      auto NotCracked = [](const auto &data) { return !data.crack; };
+      if (std::any_of(boundaries.conductivity.begin(), boundaries.conductivity.end(),
+                      NotCracked) ||
+          std::any_of(boundaries.impedance.begin(), boundaries.impedance.end(),
+                      NotCracked) ||
+          std::any_of(boundaries.rational_impedance.begin(),
+                      boundaries.rational_impedance.end(), NotCracked))
+      {
+        Mpi::Warning(
+            "config[\"Model\"][\"CrackInternalBoundaryElements\"] = true overrides "
+            "\"Crack\": false of impedance, rational impedance, and conductivity "
+            "boundaries, which are then modeled as two independent surfaces (cracked)!\n");
+      }
+    }
+    else
+    {
+      std::set<int> crack_attrs;
+      auto Append = [&crack_attrs](const auto &boundary_data)
+      {
+        for (const auto &data : boundary_data)
+        {
+          if (data.crack)
+          {
+            crack_attrs.insert(data.attributes.begin(), data.attributes.end());
+          }
+        }
+      };
+      Append(boundaries.conductivity);
+      Append(boundaries.impedance);
+      Append(boundaries.rational_impedance);
+      MFEM_VERIFY(crack_attrs.empty(),
+                  "\"Crack\": true on the boundaries with attributes "
+                      << fmt::format("{}", fmt::join(crack_attrs, ", "))
+                      << " conflicts with "
+                         "config[\"Model\"][\"CrackInternalBoundaryElements\"] = false, "
+                         "which disables mesh cracking! Remove the deprecated option to "
+                         "crack these boundaries, or set \"Crack\": false.");
+    }
+  }
+
   // Mixed current/flux inductance extraction has one complete-matrix contract: every
   // parallel current element supplies its oriented aperture, and every current port remains
   // open during the flux excitations. Reject partial or silently overridden configurations
@@ -325,16 +505,148 @@ void IoData::CheckConfiguration()
     }
   }
 
+  const bool has_frequency_dependent_permittivity = std::any_of(
+      domains.materials.begin(), domains.materials.end(),
+      [](const auto &material) { return material.HasFrequencyDependentPermittivity(); });
+  if (has_frequency_dependent_permittivity)
+  {
+    // Static problems use the zero-frequency limit (MaterialOperator). Transient problems
+    // would need the time-domain response of a model defined in frequency.
+    MFEM_VERIFY(problem.type != ProblemType::TRANSIENT,
+                "Frequency-dependent material Permittivity is not supported for Transient "
+                "simulations!");
+    WarnPermittivityModelDefects();
+  }
+
+  // The tables of the conductor terms of the materials and of the conductivity boundaries
+  // contain the frequencies of the simulation: the samples, the frequency of a boundary
+  // mode, or the target range of an eigenmode simulation.
+  std::vector<std::pair<double, std::string>> freqs;  // GHz, and its description
+  if (problem.type == ProblemType::DRIVEN)
+  {
+    for (double f : solver.driven.sample_f)
+    {
+      freqs.emplace_back(f, fmt::format("The frequency sample {:.6g} GHz", f));
+    }
+  }
+  else if (problem.type == ProblemType::BOUNDARYMODE)
+  {
+    const double f = solver.boundary_mode.freq;
+    freqs.emplace_back(f, fmt::format("Freq = {:.6g} GHz", f));
+  }
+  else if (problem.type == ProblemType::EIGENMODE)
+  {
+    const double f = solver.eigenmode.target, f_upper = solver.eigenmode.target_upper;
+    freqs.emplace_back(f, fmt::format("Target = {:.6g} GHz", f));
+    freqs.emplace_back(f_upper,
+                       fmt::format("TargetUpper = {:.6g} GHz{}", f_upper,
+                                   (f_upper == 3 * f) ? " (3 × Target by default)" : ""));
+  }
+  const auto conductor_terms = permittivity::ConductorTerms(domains, boundaries);
+  for (const auto &[f, name] : freqs)
+  {
+    MFEM_VERIFY(permittivity::GetConductorTermAccuracy(
+                    conductor_terms, 2.0 * std::numbers::pi * 1.0e9 * f) !=
+                    permittivity::ConductorTermAccuracy::OUTSIDE_TABLE,
+                name << " lies outside a TabulatedConductivity permittivity term!");
+  }
+
+  // The anchor solves are part of adaptive driven circuit synthesis.
+  if (problem.type != ProblemType::DRIVEN || !solver.driven.adaptive_circuit_synthesis)
+  {
+    for (const auto &[idx, data] : boundaries.lumpedport)
+    {
+      if (data.synthesis_anchor)
+      {
+        Mpi::Warning("\"SynthesisAnchor\" of lumped port {:d} has no effect without "
+                     "adaptive driven circuit synthesis (\"AdaptiveCircuitSynthesis\")!\n",
+                     idx);
+      }
+    }
+  }
+  else
+  {
+    // The quasistatic anchor solves need the static limit of the model, which the stretch
+    // of a PML region does not have.
+    if (!domains.pml.empty())
+    {
+      for (const auto &[idx, data] : boundaries.lumpedport)
+      {
+        MFEM_VERIFY(!data.synthesis_anchor,
+                    fmt::format("\"SynthesisAnchor\" of lumped port {:d} is not supported "
+                                "with PML regions!",
+                                idx));
+      }
+    }
+
+    // The samples of an excitation index span the quasistatic response to the combined
+    // drive of its ports, and an anchor that of its port, so that the basis has the
+    // quasistatic responses of the k ports with an inductance under an excitation index
+    // when k - 1 of them have an anchor, and that of a port with an inductance which is not
+    // excited only when it has one.
+    std::map<int, std::vector<int>> unanchored;  // By excitation index, 0 when not excited
+    for (const auto &[idx, data] : boundaries.lumpedport)
+    {
+      if (data.active && data.include_in_synthesis && (data.L != 0.0 || data.Ls != 0.0) &&
+          !data.synthesis_anchor)
+      {
+        unanchored[data.excitation].push_back(idx);
+      }
+    }
+    for (const auto &[excitation, ports] : unanchored)
+    {
+      const bool plural = (ports.size() > 1);
+      if (excitation == 0)
+      {
+        Mpi::Warning("Lumped port{} {} {} an inductance and {} not excited, but no "
+                     "\"SynthesisAnchor\": the synthesized circuit may underestimate the "
+                     "static inductance across {}!\n",
+                     plural ? "s" : "", fmt::join(ports, ", "), plural ? "have" : "has",
+                     plural ? "are" : "is", plural ? "them" : "it");
+      }
+      else if (plural)
+      {
+        Mpi::Warning("Lumped ports {} have an inductance and share excitation index {:d}, "
+                     "but no \"SynthesisAnchor\", which all but one of them need: the "
+                     "synthesized circuit may underestimate the static inductance across "
+                     "them!\n",
+                     fmt::join(ports, ", "), excitation);
+      }
+    }
+  }
+
   // Check that the provided domain and boundary objects are all supported by the requested
   // problem type.
   if (problem.type == ProblemType::DRIVEN)
   {
+    // Surface current and current dipole sources are part of every excitation, so that
+    // they radiate in the scattered field of a plane wave.
+    if (!domains.plane_wave.empty() &&
+        (!boundaries.current.empty() || !domains.current_dipole.empty()))
+    {
+      Mpi::Warning(
+          "Surface current and current dipole sources are added to every "
+          "excitation, also to those with a plane wave: their radiation is part of "
+          "the scattered field, its far field and the radar cross section!\n");
+    }
     // Driven (frequency) solver itself has no unsupported domain or boundary objects.
     // Can't synthesize non-LRC circuit (same conditions as eigenmode solver)
     MFEM_VERIFY(!solver.driven.adaptive_circuit_synthesis ||
                     solver.driven.adaptive_tol > 0.0,
                 "Driven system with circuit synthesis (AdaptiveCircuitSynthesis) requires "
                 "adaptive frequency sweep (AdaptiveTol > 0.0)!\n");
+    // DrivenSolver reverts an adaptive sweep with too few samples to a uniform sweep, but
+    // circuit synthesis has no such fallback: PROM initialization and the error indicator
+    // need two distinct samples (sample_f is deduplicated when parsed).
+    MFEM_VERIFY(!solver.driven.adaptive_circuit_synthesis ||
+                    solver.driven.sample_f.size() >= 2,
+                "Driven system with circuit synthesis (AdaptiveCircuitSynthesis) requires "
+                "at least two distinct frequency samples!\n");
+    // A plane wave is not a port of the synthesized circuit, and its excitation is not
+    // linear in the frequency.
+    MFEM_VERIFY(!solver.driven.adaptive_circuit_synthesis || domains.plane_wave.empty(),
+                "Driven system with circuit synthesis (AdaptiveCircuitSynthesis) does not "
+                "support plane wave excitations (PlaneWave)!\n");
     MFEM_VERIFY(!solver.driven.adaptive_circuit_synthesis ||
                     !boundaries.lumpedport.empty() || !boundaries.waveport.empty(),
                 "Driven system with circuit synthesis (AdaptiveCircuitSynthesis) requires "
@@ -344,10 +656,31 @@ void IoData::CheckConfiguration()
                 "yet support Floquet port boundaries. The Floquet Robin dispersion is "
                 "handled in the online PROM sweep but has not been folded into the "
                 "synthesised circuit pencil.\n");
+    // The Floquet terms of a wave vector k make the system matrices Hermitian rather than
+    // complex symmetric (the transpose of the problem for k is the one for -k), so that the
+    // synthesized inverse inductance, inverse resistance, and capacitance matrices would
+    // not be symmetric. The wave vector is nonzero as for MaterialOperator::HasWaveVector.
+    const auto &k = boundaries.periodic.wave_vector;
+    MFEM_VERIFY(!solver.driven.adaptive_circuit_synthesis ||
+                    std::hypot(k[0], k[1], k[2]) <= std::numeric_limits<double>::epsilon(),
+                "Driven system with circuit synthesis (AdaptiveCircuitSynthesis) does not "
+                "support a nonzero Floquet wave vector (FloquetWaveVector): its terms make "
+                "the system matrices Hermitian rather than complex symmetric, so the "
+                "synthesized circuit matrices would not be symmetric.\n");
+    // With a Floquet wave vector, B has a k × E term besides the curl of E, which the
+    // written curl of the basis does not contain.
+    MFEM_VERIFY(
+        !solver.driven.adaptive_save_basis ||
+            std::hypot(k[0], k[1], k[2]) <= std::numeric_limits<double>::epsilon(),
+        "Driven system with the basis output (AdaptiveSaveBasis) does not support a "
+        "nonzero Floquet wave vector (FloquetWaveVector): the magnetic flux density "
+        "then has a k × E term which the written curl of the basis does not "
+        "contain.\n");
     // Second-order absorbing (farfield), surface-conductivity, and rational surface
     // impedance boundaries are supported in circuit synthesis: their frequency-dependent
     // contributions are folded into the synthesised pencil via the same auxiliary-state
-    // path as the wave ports (the 2nd-order ABC's 0.5/ω as an exact pole at ω=0; surface
+    // path as the wave ports (the 2nd-order ABC's 0.5/ω as an exact pole at ω=0, with the
+    // sign of β inside the boundary matrix; surface
     // conductivity's iω/Z(ω) and the rational impedance's Robin coefficient s·D(s)/N(s)
     // by a polynomial + AAA fit). See RomOperator::CalculateNormalizedPROMMatrices.
     // Wave ports are supported via an automatic polynomial fit of the modal dispersion,
@@ -449,6 +782,18 @@ void IoData::CheckConfiguration()
       Mpi::Warning(
           "Transient problem type does not support wave port boundary conditions!\n");
     }
+    for (const auto &[idx, data] : boundaries.lumpedport)
+    {
+      // The excitation weight is frequency independent, so it can only be represented in
+      // the time domain when it is real, that is, when the phase is a multiple of 180
+      // degrees.
+      MFEM_VERIFY(
+          ExcitationWeight(data.excitation_amplitude, data.excitation_phase).imag() == 0.0,
+          fmt::format("Transient simulations require a real excitation: "
+                      "\"ExcitationPhase\" must be a multiple of 180 degrees on lumped "
+                      "port index {:d}",
+                      idx));
+    }
     if (!boundaries.farfield.empty() && boundaries.farfield.order > 1)
     {
       Mpi::Warning("Transient problem type does not support absorbing boundary conditions "
@@ -459,6 +804,69 @@ void IoData::CheckConfiguration()
   {
     MFEM_VERIFY(solver.boundary_mode.n >= 1,
                 "BoundaryMode solver requires at least one mode (n >= 1)!");
+    const auto &bm = solver.boundary_mode;
+    const auto &eps = bm.permittivity_field;
+    const auto &mu = bm.permeability_field;
+    if (!eps.empty() || !mu.empty())
+    {
+      const auto &r = model.refinement;
+      MFEM_VERIFY(bm.attributes.empty(),
+                  "BoundaryMode material fields require a standalone 2D mesh!");
+      MFEM_VERIFY(r.max_it == 0 && r.uniform_ref_levels == 0 &&
+                      r.ser_uniform_ref_levels == 0 && r.GetBoxes().empty() &&
+                      r.GetSpheres().empty(),
+                  "BoundaryMode material fields do not support mesh refinement!");
+      MFEM_VERIFY(
+          boundaries.farfield.empty() && domains.pml.empty(),
+          "BoundaryMode material fields do not support absorbing boundaries or PML!");
+      MFEM_VERIFY(domains.postpro.energy.empty() && boundaries.postpro.dielectric.empty() &&
+                      boundaries.postpro.flux.empty(),
+                  "BoundaryMode material fields do not support energy, participation, or "
+                  "flux postprocessing!");
+      MFEM_VERIFY(mu.empty() ||
+                      std::ranges::none_of(boundaries.postpro.impedance,
+                                           [](const auto &item)
+                                           {
+                                             const auto &cfg = item.second;
+                                             return !cfg.current_path.empty() ||
+                                                    !cfg.current_attributes.empty();
+                                           }),
+                  "A permeability field does not support voltage-current impedance!");
+      for (const auto &field : {&eps, &mu})
+      {
+        for (int attr : field->attributes)
+        {
+          MFEM_VERIFY(
+              std::ranges::any_of(domains.materials,
+                                  [&](const auto &material)
+                                  {
+                                    return std::ranges::find(material.attributes, attr) !=
+                                           material.attributes.end();
+                                  }),
+              "Material field attribute " << attr << " has no configured material!");
+        }
+      }
+      for (const auto &mat : domains.materials)
+      {
+        const auto applies = [&](const auto &field)
+        {
+          return !field.empty() && std::ranges::any_of(mat.attributes, [&](int attr)
+                                                       { return field.AppliesTo(attr); });
+        };
+        const auto positive_scalar = [](const auto &property)
+        {
+          return property.s[0] > 0.0 && property.s[0] == property.s[1] &&
+                 property.s[0] == property.s[2];
+        };
+        MFEM_VERIFY(!applies(eps) || (positive_scalar(mat.epsilon_r) &&
+                                      !mat.HasFrequencyDependentPermittivity()),
+                    "A permittivity field requires a positive isotropic, nondispersive "
+                    "reference permittivity!");
+        MFEM_VERIFY(!applies(mu) || (positive_scalar(mat.mu_r) && mat.lambda_L == 0.0),
+                    "A permeability field requires positive isotropic reference "
+                    "permeability and no London depth!");
+      }
+    }
     if (!boundaries.lumpedport.empty())
     {
       Mpi::Warning("BoundaryMode problem type does not support lumped port boundary "
@@ -471,6 +879,20 @@ void IoData::CheckConfiguration()
     }
   }
 
+  // Plane waves are excitations of driven simulations (the eigenmode and transient solvers
+  // reject them when setting up the operators), which the other problem types ignore.
+  if (!domains.plane_wave.empty() && (problem.type == ProblemType::ELECTROSTATIC ||
+                                      problem.type == ProblemType::MAGNETOSTATIC ||
+                                      problem.type == ProblemType::BOUNDARYMODE))
+  {
+    Mpi::Warning("{} problem type does not support plane wave excitations "
+                 "(\"PlaneWave\")!\n",
+                 problem.type == ProblemType::ELECTROSTATIC
+                     ? "Electrostatic"
+                     : (problem.type == ProblemType::MAGNETOSTATIC ? "Magnetostatic"
+                                                                   : "BoundaryMode"));
+  }
+
   // Superconductor sheet boundaries (kinetic inductance) are only meaningful for the
   // magnetostatic total-inductance extraction.
   if (!boundaries.superconductor.empty() && problem.type != ProblemType::MAGNETOSTATIC)
@@ -478,6 +900,99 @@ void IoData::CheckConfiguration()
     Mpi::Warning(
         "Only the Magnetostatic problem type supports Superconductor sheet boundary "
         "conditions!\n");
+  }
+
+  // A two-sided superconductor film is modeled on a solution space broken across its faces,
+  // which must stay interior faces: the deprecated global option would crack the mesh along
+  // the film.
+  MFEM_VERIFY(
+      !model.crack_bdr_elements.value_or(false) ||
+          std::none_of(boundaries.superconductor.begin(), boundaries.superconductor.end(),
+                       [](const auto &data) { return data.two_sided; }),
+      "Superconductor boundary \"TwoSided\" cannot be used with "
+      "\"CrackInternalBoundaryElements\": true, which cracks the mesh along the film!");
+
+  // A PML region only absorbs in frequency domain simulations. In a transient simulation
+  // it would be a regular material, terminated by the outer boundary of the layer, which
+  // reflects (static simulations treat PML regions as regular materials, see
+  // MaterialOperator).
+  MFEM_VERIFY(problem.type != ProblemType::TRANSIENT ||
+                  std::ranges::all_of(domains.pml,
+                                      [](const auto &pml) { return pml.IsExtruded(); }),
+              "config[\"Domains\"][\"PML\"] is not supported for transient simulations!");
+
+  // The extruded PML of config["Boundaries"]["PML"] is built on the serial mesh, of prisms
+  // and hexahedra, which only nonconformal adaptive refinement refines. Its boundary
+  // becomes an interior boundary, between the physical region and the layer.
+  std::vector<int> extruded_attributes;
+  for (const auto &pml : domains.pml)
+  {
+    extruded_attributes.insert(extruded_attributes.end(), pml.extrusion.attributes.begin(),
+                               pml.extrusion.attributes.end());
+  }
+  std::ranges::sort(extruded_attributes);
+  const auto dup = std::ranges::adjacent_find(extruded_attributes);
+  MFEM_VERIFY(dup == extruded_attributes.end(),
+              "Boundary attribute " << ((dup != extruded_attributes.end()) ? *dup : 0)
+                                    << " is in more than one entry of "
+                                       "config[\"Boundaries\"][\"PML\"]!");
+  for (const auto &pml : domains.pml)
+  {
+    if (!pml.IsExtruded())
+    {
+      continue;
+    }
+    MFEM_VERIFY(problem.type == ProblemType::DRIVEN ||
+                    problem.type == ProblemType::EIGENMODE,
+                "config[\"Boundaries\"][\"PML\"] is only available for driven and "
+                "eigenmode simulations!");
+    MFEM_VERIFY(model.refinement.max_it == 0 || model.refinement.nonconformal,
+                "config[\"Boundaries\"][\"PML\"] extrudes prisms and hexahedra, which "
+                "require nonconformal adaptive mesh refinement!");
+    for (auto attr : pml.extrusion.attributes)
+    {
+      MFEM_VERIFY(!std::ranges::binary_search(boundaries.attributes, attr),
+                  "Boundary attribute "
+                      << attr
+                      << " of config[\"Boundaries\"][\"PML\"] cannot have "
+                         "another boundary condition!");
+    }
+  }
+
+  for (auto &pml : domains.pml)
+  {
+    if (pml.frequency_dependent || pml.reference_frequency > 0.0)
+    {
+      continue;
+    }
+    MFEM_VERIFY(pml.reference_frequency < 0.0,
+                "\"PML.ReferenceFrequency\" must be positive when specified. Omit it "
+                "to use the solver default.");
+
+    double reference_frequency = -1.0;
+    if (problem.type == ProblemType::DRIVEN)
+    {
+      MFEM_VERIFY(!solver.driven.sample_f.empty(),
+                  "Static PML default ReferenceFrequency requires at least one driven "
+                  "sample frequency!");
+      // The absorption of a static PML grows with frequency: use the lowest frequency so
+      // that the reflection target is met at all frequencies.
+      reference_frequency = *std::ranges::min_element(solver.driven.sample_f);
+    }
+    else if (problem.type == ProblemType::EIGENMODE)
+    {
+      reference_frequency = solver.eigenmode.target;
+    }
+    if (problem.type == ProblemType::DRIVEN || problem.type == ProblemType::EIGENMODE)
+    {
+      // PML regions are only supported for driven and eigenmode simulations, and treated
+      // as regular materials otherwise (see MaterialOperator).
+      MFEM_VERIFY(reference_frequency > 0.0,
+                  "Static PML requires a positive reference frequency. Set "
+                  "\"PML.ReferenceFrequency\", use positive driven sample frequencies, "
+                  "or set a positive Eigenmode target.");
+      pml.reference_frequency = reference_frequency;
+    }
   }
 
   // Resolve default values in configuration file.
@@ -495,10 +1010,10 @@ void IoData::CheckConfiguration()
     else
     {
       // Prefer sparse direct solver for frequency domain problems if available.
-#if defined(MFEM_USE_SUPERLU)
-      solver.linear.type = LinearSolver::SUPERLU;
-#elif defined(MFEM_USE_STRUMPACK)
+#if defined(MFEM_USE_STRUMPACK)
       solver.linear.type = LinearSolver::STRUMPACK;
+#elif defined(MFEM_USE_SUPERLU)
+      solver.linear.type = LinearSolver::SUPERLU;
 #elif defined(MFEM_USE_MUMPS)
       solver.linear.type = LinearSolver::MUMPS;
 #else
@@ -533,13 +1048,12 @@ void IoData::CheckConfiguration()
   }
   if (solver.linear.initial_guess < 0)
   {
-    if ((problem.type == ProblemType::DRIVEN && solver.driven.adaptive_tol <= 0.0) ||
-        problem.type == ProblemType::TRANSIENT ||
+    if (problem.type == ProblemType::DRIVEN || problem.type == ProblemType::TRANSIENT ||
         problem.type == ProblemType::ELECTROSTATIC ||
         problem.type == ProblemType::MAGNETOSTATIC)
     {
-      // Default true only driven simulations without adaptive frequency sweep, transient
-      // simulations, electrostatics, or magnetostatics.
+      // Default true for driven (adaptive frequency sweeps certify convergence from the
+      // PROM solution), transient, electrostatic, and magnetostatic simulations.
       solver.linear.initial_guess = 1;
     }
     else
@@ -559,6 +1073,35 @@ void IoData::CheckConfiguration()
       solver.linear.mg_max_levels = 100;
     }
   }
+  if (solver.linear.complex_coarse_solve &&
+      (problem.type == ProblemType::DRIVEN || problem.type == ProblemType::EIGENMODE ||
+       problem.type == ProblemType::BOUNDARYMODE) &&
+      (solver.linear.type == LinearSolver::AMS ||
+       solver.linear.type == LinearSolver::BOOMER_AMG) &&
+      !(problem.type == ProblemType::BOUNDARYMODE && solver.linear.mg_max_levels == 1))
+  {
+    // AMS and BoomerAMG are built for the real-valued matrix of the finite element space.
+    // With the equivalent real-valued system of twice the size of the complex-valued
+    // matrix, AMS aborts and BoomerAMG is not a preconditioner with which the solves
+    // converge, so they keep the real-valued approximation. A boundary mode problem
+    // without multigrid replaces them by a sparse direct solver, which supports the
+    // option, as the mode solver of wave ports does: the wave ports without their own
+    // "ComplexCoarseSolve" keep the inherited value (unless "PCMatReal" overrides it).
+    if (!solver.linear.pc_mat_real)
+    {
+      for (auto &[idx, port] : boundaries.waveport)
+      {
+        if (!port.complex_coarse_solve)
+        {
+          port.complex_coarse_solve = true;
+        }
+      }
+    }
+    Mpi::Warning("\"ComplexCoarseSolve\" is not supported with the {} linear solver and "
+                 "is disabled!\n",
+                 ToString(solver.linear.type));
+    solver.linear.complex_coarse_solve = false;
+  }
   if (solver.linear.pc_mat_shifted < 0)
   {
     if (problem.type == ProblemType::DRIVEN && solver.linear.type == LinearSolver::AMS)
@@ -576,13 +1119,35 @@ void IoData::CheckConfiguration()
       solver.linear.pc_mat_shifted = 0;
     }
   }
+  // Selective inversion in the STRUMPACK coarse solvers (not a configuration key). The
+  // inverses add to the time of each factorization and save time in each solve with it,
+  // which pays when a factorization serves many solves: the modes, time steps, terminals
+  // or sources of the other problem types, against the few tens of solves of one frequency
+  // and excitation of a driven problem.
+  solver.linear.strumpack_selective_inversion = (problem.type != ProblemType::DRIVEN);
+  // Magnetostatic superconducting domains, with a London depth.
+  const bool london_domains =
+      problem.type == ProblemType::MAGNETOSTATIC &&
+      std::any_of(domains.materials.begin(), domains.materials.end(),
+                  [](const auto &data) { return std::abs(data.lambda_L) > 0.0; });
   // The preconditioner matrix symmetry for sparse direct solvers is a derived runtime
   // property; it is computed at Ksp construction (see GetPreconditionerMatrixSymmetry)
   // rather than stored on LinearSolverData.
   if (solver.linear.mg_smooth_aux < 0)
   {
-    if (problem.type == ProblemType::ELECTROSTATIC ||
-        problem.type == ProblemType::MAGNETOSTATIC)
+    // A London sheet's or domain's shifted preconditioner lifts the gradients off the
+    // curl-curl kernel, so they need the distributive relaxation that the pure curl-curl
+    // problem does not.
+    const bool london_pc = problem.type == ProblemType::MAGNETOSTATIC &&
+                           solver.linear.london_pc_shift > 0.0 &&
+                           (!boundaries.superconductor.empty() ||
+                            !boundaries.fluxloop.empty() || london_domains);
+    if (london_pc)
+    {
+      solver.linear.mg_smooth_aux = 1;
+    }
+    else if (problem.type == ProblemType::ELECTROSTATIC ||
+             problem.type == ProblemType::MAGNETOSTATIC)
     {
       // Disable auxiliary space smoothing using distributive relaxation by default for
       // problems which don't need it.
@@ -593,6 +1158,12 @@ void IoData::CheckConfiguration()
       solver.linear.mg_smooth_aux = 1;
     }
   }
+  // The magnetostatic auxiliary operators come with the gauge shift (see
+  // CurlCurlOperator::GetPreconditionerMatrix).
+  MFEM_VERIFY(problem.type != ProblemType::MAGNETOSTATIC ||
+                  solver.linear.mg_smooth_aux <= 0 || solver.linear.london_pc_shift > 0.0,
+              "Magnetostatic simulations with \"MGAuxiliarySmoother\" require a positive "
+              "\"LondonPCShift\"!");
   if (solver.linear.mg_smooth_order < 0)
   {
     solver.linear.mg_smooth_order = std::max(2 * solver.order, 4);
@@ -626,12 +1197,12 @@ void IoData::CheckConfiguration()
   }
   if (solver.linear.ams_singular_op < 0)
   {
-    // A Superconductor sheet's (1/L_ksq) M_sheet penalty leaves a residual gradient null
-    // space, so K̃ is not the pure singular curl-curl operator; use full AMS (G-space
-    // corrections) rather than singular-AMS, which stalls in parallel.
+    // A Superconductor sheet's (1/L_ksq) M_sheet penalty, or a London domain's mass, leaves
+    // a residual gradient null space, so K̃ is not the pure singular curl-curl operator; use
+    // full AMS (G-space corrections) rather than singular-AMS, which stalls in parallel.
     const bool has_london_film = !boundaries.superconductor.empty();
     solver.linear.ams_singular_op =
-        (problem.type == ProblemType::MAGNETOSTATIC && !has_london_film);
+        (problem.type == ProblemType::MAGNETOSTATIC && !has_london_film && !london_domains);
   }
   if (solver.linear.amg_agg_coarsen < 0)
   {
@@ -672,6 +1243,46 @@ void IoData::CheckConfiguration()
   // EigenSolverBackend::DEFAULT and TimeSteppingScheme::DEFAULT are header-level
   // aliases for the concrete values, so default-constructed fields are already at
   // their resolved values and no runtime resolution is needed here.
+
+  // The PML subdomain correction is part of the geometric multigrid preconditioner, and
+  // uses a sparse direct solver. By default, it is used for frequency domain problems with
+  // PML regions, since the multigrid smoothers do not converge on the PML equations of
+  // strongly absorbing layers.
+  const bool has_pml =
+      (problem.type == ProblemType::DRIVEN || problem.type == ProblemType::EIGENMODE) &&
+      !domains.pml.empty();
+  if (solver.linear.pml_subdomain_solver == PMLSubdomainSolver::DEFAULT)
+  {
+#if defined(MFEM_USE_SUPERLU) || defined(MFEM_USE_STRUMPACK) || defined(MFEM_USE_MUMPS)
+    constexpr bool has_direct = true;
+#else
+    const bool has_direct = (solver.linear.type == LinearSolver::CUDSS);
+#endif
+    solver.linear.pml_subdomain_solver =
+        (has_direct && has_pml && solver.linear.mg_max_levels > 1)
+            ? PMLSubdomainSolver::DIRECT
+            : PMLSubdomainSolver::NONE;
+  }
+
+  // AMS relies on a real-valued approximation of the system matrix, which the PML terms of
+  // strongly absorbing layers make indefinite: the preconditioner then breaks down, and the
+  // Krylov solver can report convergence to a meaningless solution.
+  MFEM_VERIFY(!has_pml || solver.linear.type != LinearSolver::AMS,
+              "PML regions are not supported with the AMS linear solver! Use a sparse "
+              "direct solver (\"Type\": \"SuperLU\", \"STRUMPACK\", or \"MUMPS\"), "
+              "which requires building Palace with SuperLU_DIST, STRUMPACK, or MUMPS.");
+  if (solver.linear.pml_subdomain_solver != PMLSubdomainSolver::NONE &&
+      solver.linear.mg_max_levels == 1)
+  {
+    Mpi::Warning("config[\"Solver\"][\"Linear\"][\"PMLSubdomainSolver\"] is only used with "
+                 "geometric multigrid preconditioning (\"MGMaxLevels\" > 1)!\n");
+  }
+#if !defined(MFEM_USE_SUPERLU) && !defined(MFEM_USE_STRUMPACK) && !defined(MFEM_USE_MUMPS)
+  MFEM_VERIFY(solver.linear.pml_subdomain_solver != PMLSubdomainSolver::DIRECT ||
+                  solver.linear.type == LinearSolver::CUDSS,
+              "PML subdomain solver \"Direct\" requested but Palace was not built with a "
+              "sparse direct solver (SuperLU_DIST, STRUMPACK, or MUMPS)!");
+#endif
 
   // Validate build-availability of requested solver backends. Centralized here so
   // downstream code never encounters an unavailable backend at runtime.
@@ -718,6 +1329,14 @@ void IoData::CheckConfiguration()
   MFEM_VERIFY(solver.linear.type != LinearSolver::CUDSS,
               "Linear solver cuDSS requested but Palace was not built with cuDSS support!");
 #endif
+#if !defined(PALACE_WITH_PARMETIS)
+  if (solver.linear.sym_factorization == SymbolicFactorization::PARMETIS)
+  {
+    Mpi::Warning("ParMETIS column ordering requested but Palace was not built with "
+                 "ParMETIS support, using METIS instead!\n");
+    solver.linear.sym_factorization = SymbolicFactorization::METIS;
+  }
+#endif
 
   // Configure settings for quadrature rules and partial assembly.
   BilinearForm::pa_order_threshold = solver.pa_order_threshold;
@@ -749,6 +1368,10 @@ void IoData::NondimensionalizeInputs(std::unique_ptr<mfem::Mesh> &mesh)
   {
     config::Nondimensionalize(units, data);
   }
+  for (auto &data : domains.pml)
+  {
+    config::Nondimensionalize(units, data);
+  }
 
   // Probe location coordinates.
   for (auto &[idx, data] : domains.postpro.probe)
@@ -758,6 +1381,12 @@ void IoData::NondimensionalizeInputs(std::unique_ptr<mfem::Mesh> &mesh)
 
   // Current dipole location coordinates.
   for (auto &[idx, data] : domains.current_dipole)
+  {
+    config::Nondimensionalize(units, data);
+  }
+
+  // Plane wave phase reference points.
+  for (auto &[idx, data] : domains.plane_wave)
   {
     config::Nondimensionalize(units, data);
   }

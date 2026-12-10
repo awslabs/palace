@@ -3,8 +3,8 @@
 
 #include "iodata.hpp"
 
+#include <algorithm>
 #include <filesystem>
-#include <fstream>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -12,6 +12,7 @@
 #include <mfem.hpp>
 #include <nlohmann/json.hpp>
 #include "utils/enum_string.hpp"
+#include "utils/outputfile.hpp"
 
 namespace palace
 {
@@ -54,9 +55,11 @@ void ConcretizeProblem(const config::ProblemData &problem, json &j_problem)
   {
     j_problem["OutputFormats"] = json::object();
   }
-  ApplyEntries(j_problem["OutputFormats"],
-               {{"Paraview", problem.output_formats.paraview},
-                {"GridFunction", problem.output_formats.gridfunction}});
+  ApplyEntries(
+      j_problem["OutputFormats"],
+      {{"Paraview", problem.output_formats.paraview},
+       {"GridFunction", problem.output_formats.gridfunction},
+       {"InteriorBoundaries", ToString(problem.output_formats.interior_boundaries)}});
 }
 
 void ConcretizeLinear(const config::LinearSolverData &linear, json &j_linear)
@@ -82,6 +85,8 @@ void ConcretizeLinear(const config::LinearSolverData &linear, json &j_linear)
                 {"PCMatShifted", static_cast<bool>(linear.pc_mat_shifted)},
                 {"ComplexCoarseSolve", linear.complex_coarse_solve},
                 {"DropSmallEntries", linear.drop_small_entries},
+                {"PMLSubdomainSolver", ToString(linear.pml_subdomain_solver)},
+                {"PMLSmootherThreshold", linear.pml_smoother_threshold},
                 {"ReorderingReuse", linear.reorder_reuse},
                 {"PCSide", ToString(linear.pc_side)},
                 {"ColumnOrdering", ToString(linear.sym_factorization)},
@@ -95,12 +100,17 @@ void ConcretizeLinear(const config::LinearSolverData &linear, json &j_linear)
                 {"LondonPCShift", linear.london_pc_shift},
                 {"AMGAggressiveCoarsening", static_cast<bool>(linear.amg_agg_coarsen)},
                 {"AMSMaxIts", linear.ams_max_it},
+                {"AMSAgglomerationTarget", linear.ams_agglomeration_target},
                 {"DivFreeTol", linear.divfree_tol},
                 {"DivFreeMaxIts", linear.divfree_max_it},
                 {"EstimatorTol", linear.estimator_tol},
                 {"EstimatorMaxIts", linear.estimator_max_it},
                 {"EstimatorMG", linear.estimator_mg},
                 {"GSOrthogonalization", ToString(linear.gs_orthog)}});
+
+  // An explicit "ComplexCoarseSolve": true is disabled for the linear solver types which
+  // do not support it (see IoData::CheckConfiguration): write the value which is used.
+  j_linear["ComplexCoarseSolve"] = linear.complex_coarse_solve;
 }
 
 void ConcretizeEigenmode(const config::EigenSolverData &eigenmode, json &j_eigen)
@@ -116,6 +126,7 @@ void ConcretizeEigenmode(const config::EigenSolverData &eigenmode, json &j_eigen
                          {"Scaling", eigenmode.scale},
                          {"StartVector", eigenmode.init_v0},
                          {"StartVectorConstant", eigenmode.init_v0_const},
+                         {"MinQ", eigenmode.min_q},
                          {"MassOrthogonal", eigenmode.mass_orthog},
                          {"NonlinearType", ToString(eigenmode.nonlinear_type)},
                          {"RefineNonlinear", eigenmode.refine_nonlinear},
@@ -160,6 +171,14 @@ void ConcretizeDriven(const config::DrivenSolverData &driven, json &j_driven)
                           {"AdaptiveCircuitSynthesis", driven.adaptive_circuit_synthesis},
                           {"AdaptiveCircuitSynthesisDomainOrthogonalization",
                            ToString(driven.adaptive_circuit_synthesis_domain_orthog)}});
+  // The screening frequencies of the anchor solves which are used, also for a configured 0
+  // (one tenth of the lowest sweep frequency), with circuit synthesis.
+  if (driven.adaptive_circuit_synthesis)
+  {
+    const auto &anchor_freq = driven.adaptive_circuit_synthesis_anchor_freq;
+    j_driven["AdaptiveCircuitSynthesisAnchorFreq"] =
+        (anchor_freq.size() == 1) ? json(anchor_freq.front()) : json(anchor_freq);
+  }
 }
 
 void ConcretizeElectrostatic(const config::ElectrostaticSolverData &electrostatic,
@@ -204,12 +223,16 @@ void ConcretizeModel(const config::ModelData &model, json &j_model)
                          {"MakeHexahedral", model.make_hex},
                          {"ReorderElements", model.reorder_elements},
                          {"CleanUnusedElements", model.clean_unused_elements},
-                         {"CrackInternalBoundaryElements", model.crack_bdr_elements},
                          {"RefineCrackElements", model.refine_crack_elements},
                          {"CrackDisplacementFactor", model.crack_displ_factor},
                          {"AddInterfaceBoundaryElements", model.add_bdr_elements},
                          {"ExportPrerefinedMesh", model.export_prerefined_mesh},
                          {"ReorientTetMesh", model.reorient_tet_mesh}});
+  if (model.crack_bdr_elements.has_value())
+  {
+    // Deprecated: only emitted when specified (unset selects the default cracking).
+    Concretize(j_model, "CrackInternalBoundaryElements", *model.crack_bdr_elements);
+  }
   if (!model.partitioning.empty())
   {
     Concretize(j_model, "Partitioning", model.partitioning);
@@ -233,6 +256,52 @@ void ConcretizeModel(const config::ModelData &model, json &j_model)
                 {"SerialUniformLevels", ref.ser_uniform_ref_levels}});
 }
 
+void ConcretizePML(const config::PMLData &pml, json &j_pml)
+{
+  // The σ_max computed per face from the mesh (negative entries) is recorded as "Auto"
+  // (from the element size) or null (from the reflection target, which is only recorded if
+  // used) when it applies to all axes.
+  const bool computed_sigma_max =
+      std::ranges::all_of(pml.sigma_max, [](double s) { return s < 0.0; });
+  if (pml.IsExtruded())
+  {
+    // config["Boundaries"]["PML"], with scalar parameters for the direction of the rays.
+    ApplyEntries(j_pml, {{"Layers", pml.extrusion.layers},
+                         {"Order", pml.order},
+                         {"SigmaMax", !computed_sigma_max ? json(pml.sigma_max[0])
+                                      : pml.sigma_auto    ? json("Auto")
+                                                          : json(nullptr)},
+                         {"KappaMax", pml.kappa_max[0]},
+                         {"AlphaMax", pml.alpha_max[0]},
+                         {"FrequencyDependent", pml.frequency_dependent}});
+    // The core in the form it was given (a point or the corners of a box), or the default.
+    const auto &center = pml.extrusion.center;
+    if (pml.extrusion.has_center)
+    {
+      j_pml["Center"] = (center[0] == center[1]) ? json(center[0]) : json(center);
+    }
+  }
+  else
+  {
+    ApplyEntries(j_pml, {{"Order", pml.order},
+                         {"SigmaMax", !computed_sigma_max ? json(pml.sigma_max)
+                                      : pml.sigma_auto    ? json("Auto")
+                                                          : json(nullptr)},
+                         {"KappaMax", pml.kappa_max},
+                         {"AlphaMax", pml.alpha_max},
+                         {"FrequencyDependent", pml.frequency_dependent},
+                         {"AllowRefinement", pml.allow_refinement}});
+  }
+  if (!pml.sigma_auto)
+  {
+    Concretize(j_pml, "ReflectionTarget", pml.reflection_target);
+  }
+  if (!pml.frequency_dependent)
+  {
+    Concretize(j_pml, "ReferenceFrequency", pml.reference_frequency);
+  }
+}
+
 void ConcretizeDomains(const config::DomainData &domains, json &j_domains)
 {
   // Materials: positional match to the C++ vector. Emit the per-property baseline only
@@ -253,10 +322,38 @@ void ConcretizeDomains(const config::DomainData &domains, json &j_domains)
                                {"LondonDepth", m.lambda_L}});
     }
   }
+  // PML blocks: positional match to the C++ vector.
+  if (j_domains.contains("PML") && j_domains["PML"].is_array())
+  {
+    auto &j_pml = j_domains["PML"];
+    const std::size_t n = std::min(j_pml.size(), domains.pml.size());
+    for (std::size_t i = 0; i < n; ++i)
+    {
+      ConcretizePML(domains.pml[i], j_pml[i]);
+    }
+  }
 }
 
-void ConcretizeBoundaries(const config::BoundaryData &boundaries, json &j_boundaries)
+void ConcretizeBoundaries(const config::BoundaryData &boundaries,
+                          const config::DomainData &domains, json &j_boundaries)
 {
+  // Extruded PML: each entry matches the first block of its index (the configuration is
+  // resolved before the extrusion replaces each entry with the blocks of its parts).
+  if (j_boundaries.contains("PML") && j_boundaries["PML"].is_array())
+  {
+    auto &j_pml = j_boundaries["PML"];
+    for (std::size_t i = 0; i < j_pml.size(); i++)
+    {
+      const auto it = std::ranges::find_if(
+          domains.pml, [&](const auto &pml)
+          { return pml.IsExtruded() && pml.extrusion.entry == static_cast<int>(i); });
+      if (it != domains.pml.end())
+      {
+        ConcretizePML(*it, j_pml[i]);
+      }
+    }
+  }
+
   // Absorbing (farfield) boundary. Only touch it if the user declared it.
   if (j_boundaries.contains("Absorbing"))
   {
@@ -271,9 +368,10 @@ void ConcretizeBoundaries(const config::BoundaryData &boundaries, json &j_bounda
     for (std::size_t i = 0; i < n; ++i)
     {
       const auto &c = boundaries.conductivity[i];
-      ApplyEntries(
-          j_cond[i],
-          {{"Permeability", c.mu_r}, {"Thickness", c.h}, {"External", c.external}});
+      ApplyEntries(j_cond[i], {{"Permeability", c.mu_r},
+                               {"Thickness", c.h},
+                               {"External", c.external},
+                               {"Crack", c.crack}});
     }
   }
 
@@ -285,7 +383,33 @@ void ConcretizeBoundaries(const config::BoundaryData &boundaries, json &j_bounda
     for (std::size_t i = 0; i < n; ++i)
     {
       const auto &imp = boundaries.impedance[i];
-      ApplyEntries(j_imp[i], {{"Rs", imp.Rs}, {"Ls", imp.Ls}, {"Cs", imp.Cs}});
+      ApplyEntries(j_imp[i],
+                   {{"Rs", imp.Rs}, {"Ls", imp.Ls}, {"Cs", imp.Cs}, {"Crack", imp.crack}});
+    }
+  }
+
+  // RationalImpedance: JSON array of objects, C++ vector (positional).
+  if (j_boundaries.contains("RationalImpedance"))
+  {
+    auto &j_rz = j_boundaries["RationalImpedance"];
+    const std::size_t n = std::min(j_rz.size(), boundaries.rational_impedance.size());
+    for (std::size_t i = 0; i < n; ++i)
+    {
+      Concretize(j_rz[i], "Crack", boundaries.rational_impedance[i].crack);
+    }
+  }
+
+  // Superconductor: JSON array of objects, C++ vector (positional); CheckConfiguration
+  // appends the films of the flux loops after the declared entries. Of the alternative
+  // (PenetrationDepth, Thickness) and KineticInductance forms, only the one given is
+  // written: a 0.0 for the other would read as a value.
+  if (j_boundaries.contains("Superconductor"))
+  {
+    auto &j_sc = j_boundaries["Superconductor"];
+    const std::size_t n = std::min(j_sc.size(), boundaries.superconductor.size());
+    for (std::size_t i = 0; i < n; ++i)
+    {
+      Concretize(j_sc[i], "TwoSided", boundaries.superconductor[i].two_sided);
     }
   }
 
@@ -313,7 +437,36 @@ void ConcretizeBoundaries(const config::BoundaryData &boundaries, json &j_bounda
                             {"Cs", lp.Cs},
                             {"Excitation", lp.excitation},
                             {"Active", lp.active},
-                            {"IncludeInSynthesis", lp.include_in_synthesis}});
+                            {"IncludeInSynthesis", lp.include_in_synthesis},
+                            {"SynthesisAnchor", lp.synthesis_anchor}});
+
+      // The excitation weight is only valid, and so only emitted, for excited ports; the
+      // parser rejects these keys on a port without an excitation.
+      if (lp.excitation != 0)
+      {
+        ApplyEntries(j_port, {{"ExcitationAmplitude", lp.excitation_amplitude},
+                              {"ExcitationPhase", lp.excitation_phase}});
+      }
+    }
+  }
+
+  // FluxLoop: JSON array with Index, C++ map keyed by Index.
+  if (j_boundaries.contains("FluxLoop"))
+  {
+    for (auto &j_loop : j_boundaries["FluxLoop"])
+    {
+      auto idx_it = j_loop.find("Index");
+      if (idx_it == j_loop.end())
+      {
+        continue;
+      }
+      auto it = boundaries.fluxloop.find(idx_it->get<int>());
+      if (it == boundaries.fluxloop.end())
+      {
+        continue;
+      }
+      ApplyEntries(j_loop, {{"Excitation", it->second.excitation},
+                            {"PecPenetrationDepth", it->second.pec_lperp}});
     }
   }
 
@@ -343,8 +496,15 @@ void ConcretizeBoundaries(const config::BoundaryData &boundaries, json &j_bounda
                             {"KSPTol", wp.ksp_tol},
                             {"EigenTol", wp.eig_tol},
                             {"MaxSize", wp.max_size},
-                            {"Verbose", wp.verbose},
-                            {"NSamples", wp.n_samples}});
+                            {"Verbose", wp.verbose}});
+
+      // A wave port without its own "ComplexCoarseSolve" keeps the inherited true when
+      // it is disabled for the linear solver (see IoData::CheckConfiguration): write the
+      // value which is used.
+      if (wp.complex_coarse_solve)
+      {
+        j_port["ComplexCoarseSolve"] = *wp.complex_coarse_solve;
+      }
     }
   }
 
@@ -427,26 +587,6 @@ void ConcretizeBoundaries(const config::BoundaryData &boundaries, json &j_bounda
                    {
                      ApplyEntries(j_entry, {{"Type", ToString(it->second.type)},
                                             {"LossTan", it->second.tandelta}});
-                   }
-                 });
-
-    ApplyIndexed("Impedance",
-                 [&](int idx, json &j_entry)
-                 {
-                   auto it = pp.impedance.find(idx);
-                   if (it != pp.impedance.end())
-                   {
-                     Concretize(j_entry, "NSamples", it->second.n_samples);
-                   }
-                 });
-
-    ApplyIndexed("Voltage",
-                 [&](int idx, json &j_entry)
-                 {
-                   auto it = pp.voltage.find(idx);
-                   if (it != pp.voltage.end())
-                   {
-                     Concretize(j_entry, "NSamples", it->second.n_samples);
                    }
                  });
   }
@@ -543,7 +683,7 @@ json IoData::ConcretizeDefaults(const IoData &iodata, json config)
 
   if (config.contains("Boundaries"))
   {
-    ConcretizeBoundaries(iodata.boundaries, config["Boundaries"]);
+    ConcretizeBoundaries(iodata.boundaries, iodata.domains, config["Boundaries"]);
   }
 
   return config;
@@ -558,12 +698,8 @@ void IoData::WriteResolvedConfig(const json &raw_config,
   const std::filesystem::path input_path(input_config_path);
   const std::filesystem::path path =
       post_dir / (input_path.stem().string() + "_resolved.json");
-  std::ofstream fo(path);
-  MFEM_VERIFY(fo.is_open(), "Unable to open resolved config file \"" << path << "\"!");
-  fo << ConcretizeDefaults(*this, raw_config).dump(2) << '\n';
-  fo.close();
-  MFEM_VERIFY(std::filesystem::exists(path),
-              "Resolved config file was not created at \"" << path << "\"!");
+  const std::string resolved = ConcretizeDefaults(*this, raw_config).dump(2);
+  WriteOutputFile(path, [&](std::ostream &fo) { fo << resolved << '\n'; });
 }
 
 }  // namespace palace

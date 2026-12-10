@@ -30,7 +30,7 @@ inputs:
   spack-packages-commit:
     description: 'spack-packages commit used by the builtin Spack repository'
     required: false
-    default: 'ef05700808eb32fe932a76de9254a3c4a5f94f2c'
+    default: '83a7913e7f6e0f46b403dca3f1bba7598d3d188e'
   test-cases:
     description: 'Test cases: "default", "long", or space-separated list'
     required: false
@@ -39,6 +39,10 @@ inputs:
     description: 'Additional test cases to run after default tests (space-separated list)'
     required: false
     default: ''
+  debug-device-unit-tests:
+    description: 'Also run the unit tests on the debug device of MFEM, on 1 and 2 processes'
+    required: false
+    default: 'false'
 
 runs:
   using: 'composite'
@@ -78,19 +82,28 @@ runs:
         if [[ "${{ inputs.variant }}" == *"+cuda"* ]]; then
           CUDA_ARCH=$(nvidia-smi --query-gpu=compute_cap --format=csv,noheader | head -1 | tr -d '.')
           CUDA_ARGS="cuda_arch=${CUDA_ARCH}"
+
+          # The image of the GPU runners has several CUDA toolkits, in
+          # /usr/local/cuda-<major>.<minor>, and a new release of the image can
+          # drop the old ones: stop here, with what the image has, if the one
+          # below is gone. The images for Ubuntu 24.04 and 26.04 both have
+          # CUDA 13.5.
+          CUDA_VERSION=13.5
+          CUDA_PREFIX=/usr/local/cuda-${CUDA_VERSION}
+          if [[ ! -x "${CUDA_PREFIX}/bin/nvcc" ]]; then
+            echo "::error::No CUDA ${CUDA_VERSION} toolkit with nvcc in ${CUDA_PREFIX} on this runner." \
+                 "Found: $(ls -d /usr/local/cuda* 2>/dev/null | tr '\n' ' ')"
+            exit 1
+          fi
+          "${CUDA_PREFIX}/bin/nvcc" --version
         else
           CUDA_ARGS=""
         fi
 
-        # As of version 1.2.0-alpha, the spack concretizer hangs when using flang.
-        # Also https://github.com/libxsmm/libxsmm/issues/996
-        # TODO: Try again in the future to see if we can use it.
-        if [[ "${{ inputs.toolchain }}" == "llvm" ]]; then
-          FORTRAN_COMPILER="gcc"
-        else
-          FORTRAN_COMPILER="${{ inputs.toolchain }}"
-        fi
-
+        # GCC 16, which Spack builds, compiles the gcc toolchain and the Fortran of the llvm one,
+        # rather than the GCC of the runner, which depends on its OS (GCC 15.2 of Ubuntu 26.04 has
+        # https://gcc.gnu.org/PR124802).
+        GCC_SPEC="gcc@16"
         if [[ "${{ inputs.toolchain }}" == "intel-oneapi" ]]; then
           MATH_LIBS="${{ inputs.math-libs || 'intel-oneapi-mkl' }}"
           MPI_IMPL="intel-oneapi-mpi"
@@ -100,8 +113,17 @@ runs:
           MATH_LIBS="${{ inputs.math-libs || 'openblas' }}"
           MPI_IMPL="openmpi"
           C_CXX_COMPILER="${{ inputs.toolchain }}"
+          # As of version 1.2.0-alpha, the spack concretizer hangs when using flang.
+          # Also https://github.com/libxsmm/libxsmm/issues/996
+          # TODO: Try again in the future to see if we can use it.
+          FORTRAN_COMPILER="${GCC_SPEC}"
         fi
         PALACE_SPEC="local.palace@develop+libxsmm+superlu-dist+mumps+sundials+strumpack+slepc+arpack${{ inputs.variant }} ${CUDA_ARGS}"
+        if [[ "${{ inputs.toolchain }}" == "gcc" ]]; then
+          # Palace asks for this GCC and propagates it to its dependencies (%%). A requirement of
+          # it for C and C++ would apply to the compilers of this GCC itself.
+          PALACE_SPEC="${PALACE_SPEC} %%${GCC_SPEC}"
+        fi
 
         cat << EOF > spack.yaml
         spack:
@@ -168,6 +190,18 @@ runs:
         INTELEOF
         fi
 
+        # CMake checks for these packages that Fortran objects link into a C++ executable. The
+        # Clang of Ubuntu links position-independent executables, for which the GCC of Ubuntu
+        # compiles by default, unlike the GCC that Spack builds.
+        if [[ "${{ inputs.toolchain }}" == "llvm" ]]; then
+          cat << LLVMEOF >> spack.yaml
+            superlu-dist:
+              require: fflags=-fPIC
+            strumpack:
+              require: fflags=-fPIC
+        LLVMEOF
+        fi
+
         if [[ "${{ inputs.use-develop-deps }}" == "true" ]]; then
           cat << DEVEOF >> spack.yaml
             hypre:
@@ -187,8 +221,8 @@ runs:
             cuda:
               buildable: false
               externals:
-              - spec: cuda@12.9
-                prefix: /usr/local/cuda-12.9/
+              - spec: cuda@${CUDA_VERSION}
+                prefix: ${CUDA_PREFIX}/
             # When some packages are built with OpenMP in a non-OpenMP build,
             # FindSTRUMPACK in MFEM cannot compile the test program. Hopefully,
             # we can remove this when MFEM is not in the superbuild.
@@ -212,6 +246,41 @@ runs:
                 id_variable: GITHUB_USER
                 secret_variable: GITHUB_TOKEN
         EOF
+
+        # GCC has an environment of its own, with the same store: Spack offers the compilers of its
+        # store to the environment of Palace. A group of that environment, as in the containers,
+        # would leave Palace out of the default group, the only one that --test root applies to.
+        # TODO: Use a group once --test root of Spack applies to the roots of the other groups.
+        # The toolchain builds GCC, since its requirements apply to the compilers of GCC too.
+        if [[ "${{ inputs.toolchain }}" != "intel-oneapi" ]]; then
+          mkdir -p compilers
+          cat << EOF > compilers/spack.yaml
+        spack:
+          specs:
+            - ${GCC_SPEC}
+          view: false
+          config:
+            install_tree:
+              root: ${HOME}/opt/spack
+              padded_length: 256
+          concretizer:
+            reuse: false
+            unify: true
+          packages:
+            c:
+              require: [${C_CXX_COMPILER}]
+            cxx:
+              require: [${C_CXX_COMPILER}]
+          mirrors:
+            local-buildcache:
+              binary: true
+              url: oci://ghcr.io/awslabs/${PALACE_BUILD_CACHE_NAME}
+              signed: false
+              access_pair:
+                id_variable: GITHUB_USER
+                secret_variable: GITHUB_TOKEN
+        EOF
+        fi
 
     - name: Configure Compilers
       shell: bash
@@ -251,6 +320,45 @@ runs:
         spack -e . bootstrap now
         end_timer "Bootstrap"
 
+    # Spack looks in its source cache before downloading and checks the sha256,
+    # but every runner starts with an empty one. Keep the URL patches across runs
+    # so building a dependency from source does not need GitHub to serve them.
+    # Files are named by their sha256; patches have no extension, while source
+    # archives always do (.tar.gz, .zip, ...), so they are left out.
+    - name: Restore Spack patches
+      id: spack-patches
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          spack/var/spack/cache/_source-cache/archive/*/*
+          !spack/var/spack/cache/_source-cache/archive/*/*.*
+        # No entry has this exact key, so this restores the most recent one.
+        key: spack-patches
+        restore-keys: spack-patches-
+
+    # Install GCC before the environment of Palace is concretized, and push it.
+    - name: Build Compilers
+      if: inputs.toolchain != 'intel-oneapi'
+      shell: bash
+      run: |
+        source /tmp/timing_functions.sh
+        start_timer
+        spack -e compilers compiler find
+        spack -e compilers concretize
+        # Retry to ride out transient source-fetch failures, as for the dependencies.
+        for attempt in 1 2 3; do
+          if spack -e compilers install --only-concrete --no-check-signature --show-log-on-error -j $(nproc); then
+            break
+          elif [ "$attempt" -eq 3 ]; then
+            exit 1
+          fi
+          sleep $((120 * attempt))
+        done
+        if [[ "${PALACE_BUILD_CACHE_WRITE:-false}" == "true" ]]; then
+          spack -e compilers buildcache push --allow-missing --with-build-dependencies --unsigned local-buildcache || true
+        fi
+        end_timer "Build Compilers"
+
     - name: Concretize
       shell: bash
       env:
@@ -262,6 +370,13 @@ runs:
         spack -e . develop --path=$(pwd) local.palace@git."${PALACE_REF}"=develop
         spack -e . concretize -f --test root
         end_timer "Concretize"
+
+    # Palace develop builds the dependency versions of the superbuild. Lookahead builds newer
+    # ones on purpose: the develop versions of hypre and MFEM, or the tip of spack-packages.
+    - name: Check dependency versions
+      if: inputs.use-develop-deps != 'true' && inputs.spack-packages-commit != ''
+      shell: bash
+      run: ./scripts/check-spack-versions spack.lock
 
     - name: Build Dependencies
       shell: bash
@@ -291,9 +406,31 @@ runs:
             echo "Dependency installation failed after ${attempts} attempts."
             exit 1
           fi
-          echo "Dependency installation attempt ${attempt} failed; retrying."
+          # Back off, so that a download outage of a few minutes does not fail
+          # every attempt.
+          echo "Dependency installation attempt ${attempt} failed; retrying in $((120 * attempt)) s."
+          sleep $((120 * attempt))
         done
         end_timer "Build Dependencies"
+
+    # Save a new entry when this run downloaded patches that the restored entry
+    # did not have. The key starts with the hash of the patches to tell.
+    - name: Hash Spack patches
+      id: spack-patches-hash
+      if: ${{ !cancelled() }}
+      shell: bash
+      run: echo "hash=${{ hashFiles('spack/var/spack/cache/_source-cache/archive/*/*', '!spack/var/spack/cache/_source-cache/archive/*/*.*') }}" >> "$GITHUB_OUTPUT"
+
+    - name: Save Spack patches
+      if: >-
+        !cancelled() && steps.spack-patches-hash.outputs.hash != '' &&
+        !startsWith(steps.spack-patches.outputs.cache-matched-key, format('spack-patches-{0}-', steps.spack-patches-hash.outputs.hash))
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          spack/var/spack/cache/_source-cache/archive/*/*
+          !spack/var/spack/cache/_source-cache/archive/*/*.*
+        key: spack-patches-${{ steps.spack-patches-hash.outputs.hash }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
 
     - name: Print @develop commit hashes
       if: inputs.use-develop-deps == 'true'
@@ -320,7 +457,8 @@ runs:
       run: |
         source /tmp/timing_functions.sh
         start_timer
-        eval "$(spack -e . load --sh palace)"
+        # Also load CMake for ctest: Palace only needs it to build
+        eval "$(spack -e . load --sh palace cmake)"
 
         # Use nproc, but halve to account for hyperthreading.
         # NOTE: This CI action only runs on Linux runners (lscpu/nproc are Linux-specific).
@@ -341,17 +479,6 @@ runs:
 
         cd "$(spack -e . location -b palace)"
 
-        # Skip serial/mpi libCEED tests on CUDA builds due to umpire host memory
-        # allocation bug.
-        #
-        # TODO: Remove this when MFEM/Palace switches to using standard host
-        # allocation.
-        if [[ "${{ inputs.variant }}" == *"+cuda"* ]]; then
-          CTEST_EXCLUDE="--exclude-regex (serial|mpi)-.*libCEED"
-        else
-          CTEST_EXCLUDE=""
-        fi
-
         # Disable OpenMPI 5.x default CPU binding so MPI processes don't starve
         # OpenMP threads during parallel test execution. OpenMPI 5.x uses PRRTE,
         # so we set both the PRTE and legacy OMPI MCA variables for robustness.
@@ -362,7 +489,8 @@ runs:
         # [Regression] and [Long] cases (labels "regression" / "long")
         # run separately via ./.github/actions/run-regression-tests at
         # NUM_PROC_TEST; exclude them here so they don't run twice.
-        ctest -j $NUM_PROC_TEST --output-on-failure -LE "^(regression|long)$" $CTEST_EXCLUDE
+        # A hung test fails after 15 min instead of holding the runner to the job limit.
+        ctest -j $NUM_PROC_TEST --output-on-failure --timeout 900 -LE "^(regression|long)$"
 
         end_timer "Run Unit Tests"
 
@@ -370,7 +498,7 @@ runs:
     # pick up the very same environment and have consistent binaries (pulled
     # from the cache).
     - name: Upload spack environment
-      uses: actions/upload-artifact@v7
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       if: inputs.run-regression-tests != 'true'
       with:
         name: spack-env-${{ runner.arch }}-${{ inputs.toolchain }}-${{ inputs.variant || 'default' }}-${{ inputs.math-libs || 'default' }}
@@ -403,6 +531,7 @@ runs:
         variant: ${{ inputs.variant }}
         test-cases: ${{ inputs.test-cases }}
         additional-test-cases: ${{ inputs.additional-test-cases }}
+        debug-device-unit-tests: ${{ inputs.debug-device-unit-tests }}
 
     # We print timing if we don't run the regression tests, otherwise, it will
     # be regression test job that prints the file. (This is for the build-xxx

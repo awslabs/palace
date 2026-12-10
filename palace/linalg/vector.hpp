@@ -4,7 +4,9 @@
 #ifndef PALACE_LINALG_VECTOR_HPP
 #define PALACE_LINALG_VECTOR_HPP
 
+#include <array>
 #include <complex>
+#include <span>
 #include <vector>
 #include <mfem.hpp>
 #include "utils/communication.hpp"
@@ -91,10 +93,6 @@ public:
     return *this;
   }
 
-  // Set the vector from an array of blocks and coefficients, without resizing.
-  void SetBlocks(const std::vector<const ComplexVector *> &y,
-                 const std::vector<std::complex<double>> &s);
-
   // Scale all entries by s.
   ComplexVector &operator*=(std::complex<double> s);
 
@@ -106,11 +104,6 @@ public:
 
   // Set all entries to their reciprocal.
   void Reciprocal();
-
-  // Vector dot product (yᴴ x) or indefinite dot product (yᵀ x) for complex vectors.
-  std::complex<double> Dot(const ComplexVector &y) const;
-  std::complex<double> TransposeDot(const ComplexVector &y) const;
-  std::complex<double> operator*(const ComplexVector &y) const { return Dot(y); }
 
   // In-place addition (*this) += alpha * x.
   void AXPY(std::complex<double> alpha, const ComplexVector &x);
@@ -160,6 +153,8 @@ public:
 // - Inherits from mfem::Vector, so can be used anywhere Vector is expected.
 // - Memory is automatically managed (no new/delete needed).
 // - Faster than dynamic Vector for small sizes due to stack allocation.
+// - A fixed-size view of buff. Don't re-point, resize, swap or take ownership of its data
+//   (SetData, SetSize, MakeRef, Swap, MakeDataOwner, ...); the destructor asserts in debug.
 //
 // Example usage:
 //
@@ -183,11 +178,24 @@ private:
 public:
   StaticVector() : Vector() { SetDataAndSize(buff, N); }
 
+  // The implicit copy constructor would heap-allocate instead of using buff.
+  StaticVector(const StaticVector &other) : StaticVector() { Vector::operator=(other); }
+  StaticVector &operator=(const StaticVector &other)
+  {
+    Vector::operator=(other);
+    return *this;
+  }
+
   ~StaticVector()
   {
     MFEM_ASSERT(GetData() == buff,
                 "Buffer of StaticVector changed. This indicates a possible bug.");
-    MFEM_ASSERT(Size() == N, "Size of StaticVector changed. This indicates a possible bug.")
+    MFEM_ASSERT(Size() == N,
+                "Size of StaticVector changed. This indicates a possible bug.");
+    // MakeDataOwner on a Vector& would pass the checks above and make ~Vector delete[]
+    // the stack buffer.
+    MFEM_ASSERT(!OwnsData(),
+                "StaticVector cannot own its data. This indicates a possible bug.");
   }
 
   using Vector::operator=;  // Extend the implicitly defined assignment operators
@@ -242,6 +250,45 @@ void SetRandomSign(MPI_Comm comm, VecType &x, int seed = 0);
 // Calculate the local inner product yᴴ x or yᵀ x.
 double LocalDot(const Vector &x, const Vector &y);
 std::complex<double> LocalDot(const ComplexVector &x, const ComplexVector &y);
+
+// Return the sums over i in [begin, end) of the M terms f(i), on the host. Each sum is
+// split into several partial sums, which do not wait on each other's additions and are
+// added in a fixed order.
+template <int M, typename Function>
+inline std::array<double, M> HostSums(int begin, int end, Function &&f)
+{
+  constexpr int K = 8;
+  double s[M][K] = {};
+  auto Add = [&](int i, int k)
+  {
+    const std::array<double, M> t = f(i);
+    for (int m = 0; m < M; m++)
+    {
+      s[m][k] += t[m];
+    }
+  };
+  int i = begin;
+  for (; i + K <= end; i += K)
+  {
+    for (int k = 0; k < K; k++)
+    {
+      Add(i + k, k);
+    }
+  }
+  for (int k = 0; i < end; i++, k++)
+  {
+    Add(i, k);
+  }
+  std::array<double, M> sum = {};
+  for (int m = 0; m < M; m++)
+  {
+    for (int k = 0; k < K; k++)
+    {
+      sum[m] += s[m][k];
+    }
+  }
+  return sum;
+}
 
 // Calculate the parallel inner product yᴴ x or yᵀ x.
 template <typename VecType>
@@ -314,6 +361,30 @@ void AXPBY(ScalarType alpha, const VecType &x, ScalarType beta, VecType &y);
 template <typename VecType, typename ScalarType>
 void AXPBYPCZ(ScalarType alpha, const VecType &x, ScalarType beta, const VecType &y,
               ScalarType gamma, VecType &z);
+
+// Additions y += alpha * x and then x = z + beta * x, in one pass over the vectors (the
+// updates of the solution and the search direction in the conjugate gradient method).
+template <typename VecType, typename ScalarType>
+void AXPYAndAYPX(ScalarType alpha, VecType &x, VecType &y, ScalarType beta,
+                 const VecType &z);
+
+// Linear combinations Y[k] = s[k] (Y[k] + Σⱼ C[k + K j] X[j]) of the real vectors X, for
+// K = 1, 2 or 4 real vectors Y, without Y[k] on the right if !add and with s[k] = 1 if s is
+// null, in one pass over all vectors. An X[j] may also be one of the Y, for its value
+// before the update. Zero coefficients skip their terms.
+void LinearCombination(std::span<const Vector> X, const double *C,
+                       std::span<Vector *const> Y, const double *s, bool add);
+
+// Linear combination y = Σⱼ c[j] X[j] of the real vectors X with complex or real
+// coefficients c, or y += Σⱼ c[j] X[j] if add.
+void LinearCombination(std::span<const Vector> X, std::span<const std::complex<double>> c,
+                       ComplexVector &y, bool add = false);
+void LinearCombination(std::span<const Vector> X, std::span<const double> c, Vector &y,
+                       bool add = false);
+
+// Local inner products H[i + j m] = X[i] · Y[j] of the real vectors X (m of them) and
+// Y, without the global reduction. On the host every vector is read once.
+void LocalDots(std::span<const Vector> X, std::span<const Vector *const> Y, double *H);
 
 // Compute element-wise square root, optionally with scaling (multiplied before the square
 // root).

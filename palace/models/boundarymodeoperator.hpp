@@ -17,11 +17,8 @@
 namespace palace
 {
 
-class FarfieldBoundaryOperator;
 class MaterialField;
-class SurfaceConductivityOperator;
-class SurfaceRationalImpedanceOperator;
-class SurfaceImpedanceOperator;
+class SurfaceTerms;
 
 //
 // Top-level operator for 2D boundary mode analysis, analogous to SpaceOperator for 3D
@@ -71,15 +68,14 @@ public:
   const MaterialOperator &GetMaterialOp() const { return mat_op; }
   const MaterialField *GetPermittivityField() const { return eps_field; }
   const MaterialField *GetInvPermeabilityField() const { return muinv_field; }
-  SurfaceImpedanceOperator &GetSurfZOp() { return *surf_z_op; }
-  FarfieldBoundaryOperator &GetFarfieldOp() { return *farfield_op; }
-  SurfaceConductivityOperator &GetSurfSigmaOp() { return *surf_sigma_op; }
-  SurfaceRationalImpedanceOperator &GetSurfRZOp() { return *surf_rz_op; }
+  SurfaceTerms &GetSurfaceTerms() { return *surface_terms; }
 
-  // Frequency-independent block matrices, assembled in the constructor.
-  //   Atn = -(mu^{-1} grad_t u, v)           (ND / H1 gradient coupling)
+  // Frequency-independent block matrices, assembled in the constructor, with the in-plane
+  // inverse permeability rotated by 90 degrees, nu (see
+  // mode_assembly::GetTransverseInvPermeability).
+  //   Atn = -(nu grad_t u, v)                 (ND / H1 gradient coupling)
   //   Btn = -Atn^T                            (negative transpose coupling)
-  //   Btt = (mu^{-1} u, v)                    (ND mass, positive)
+  //   Btt = (nu u, v)                         (ND mass, positive)
   const mfem::HypreParMatrix *GetAtnr() const { return Atnr.get(); }
   const mfem::HypreParMatrix *GetAtni() const { return Atni.get(); }
   const mfem::HypreParMatrix *GetBtnr() const { return Btnr.get(); }
@@ -92,8 +88,8 @@ public:
   void ApplyVDBackTransform(ComplexVector &e0, std::complex<double> kn, ComplexVector &et,
                             ComplexVector &en) const;
 
-  // Poynting power P = (1/2) conj(kn)/omega · etᴴ Btt et + i/(2·omega) · etᴴ Atn En for
-  // physical (et, En). Used for mode power normalization and impedance postprocessing.
+  // Poynting power P = (1/2) conj(kn)/omega · etᴴ Btt et - i/(2·omega) · conj(etᴴ Atn En)
+  // for physical (et, En). Used for mode power normalization and impedance postprocessing.
   std::complex<double> ComputePoyntingPower(double omega, std::complex<double> kn,
                                             const ComplexVector &et,
                                             const ComplexVector &en) const;
@@ -133,10 +129,7 @@ private:
   // from mat_op + the solve mesh at construction time.
   const MaterialOperator &mat_op;
   const MaterialField *eps_field, *muinv_field;
-  std::unique_ptr<SurfaceImpedanceOperator> surf_z_op;
-  std::unique_ptr<FarfieldBoundaryOperator> farfield_op;
-  std::unique_ptr<SurfaceConductivityOperator> surf_sigma_op;
-  std::unique_ptr<SurfaceRationalImpedanceOperator> surf_rz_op;
+  std::unique_ptr<SurfaceTerms> surface_terms;
 
   // Frequency-independent block matrices.
   std::unique_ptr<mfem::HypreParMatrix> Atnr, Atni, Btnr, Btni, Bttr;
@@ -144,8 +137,9 @@ private:
   // DBC attributes.
   mfem::Array<int> dbc_bcs;
 
-  // Setup helper.
+  // Setup helpers.
   void SetUpFESpaces(const std::vector<std::unique_ptr<Mesh>> &mesh);
+  void CheckBoundaryProperties() const;
 };
 
 }  // namespace palace

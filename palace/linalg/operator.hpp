@@ -210,10 +210,11 @@ public:
   {
     if (ops.size() == 1)
     {
-      ops.front().first->Mult(x, y);
-      if (ops.front().second != ScalarType{1.0})
+      const auto &[op, c] = ops.front();
+      op->Mult(x, y);
+      if (c != ScalarType{1.0})
       {
-        y *= ops.front().second;
+        y *= c;
       }
       return;
     }
@@ -225,10 +226,11 @@ public:
   {
     if (ops.size() == 1)
     {
-      ops.front().first->MultTranspose(x, y);
-      if (ops.front().second != ScalarType{1.0})
+      const auto &[op, c] = ops.front();
+      op->MultTranspose(x, y);
+      if (c != ScalarType{1.0})
       {
-        y *= ops.front().second;
+        y *= c;
       }
       return;
     }
@@ -430,6 +432,16 @@ class BaseMultigridOperator : public OperType
 private:
   std::vector<std::unique_ptr<OperType>> ops, aux_ops;
 
+  // Optional subdomain of the finest level for a subdomain correction of the multigrid
+  // preconditioner (see GeometricMultigridSolver): its local true DOFs, and an operator
+  // whose rows and columns for these DOFs are those of the finest-level operator.
+  std::vector<int> subdomain_tdofs;
+  std::unique_ptr<OperType> subdomain_op;
+
+  // Local true DOFs of the primary and auxiliary spaces at each level which are not updated
+  // by the multigrid smoothers (empty if none).
+  std::vector<std::vector<int>> smoother_masks, aux_smoother_masks;
+
 public:
   BaseMultigridOperator(std::size_t l) : OperType(0)
   {
@@ -450,6 +462,31 @@ public:
   }
 
   bool HasAuxiliaryOperators() const { return !aux_ops.empty(); }
+
+  void SetSubdomain(std::vector<int> &&tdofs, std::unique_ptr<OperType> &&op)
+  {
+    subdomain_tdofs = std::move(tdofs);
+    subdomain_op = std::move(op);
+  }
+  const std::vector<int> &GetSubdomainTrueDofs() const { return subdomain_tdofs; }
+  const OperType *GetSubdomainOperator() const { return subdomain_op.get(); }
+
+  void SetSmootherMasks(std::vector<std::vector<int>> &&masks,
+                        std::vector<std::vector<int>> &&aux_masks)
+  {
+    smoother_masks = std::move(masks);
+    aux_smoother_masks = std::move(aux_masks);
+  }
+  const std::vector<int> &GetSmootherMask(std::size_t l) const
+  {
+    static const std::vector<int> empty;
+    return (l < smoother_masks.size()) ? smoother_masks[l] : empty;
+  }
+  const std::vector<int> &GetAuxiliarySmootherMask(std::size_t l) const
+  {
+    static const std::vector<int> empty;
+    return (l < aux_smoother_masks.size()) ? aux_smoother_masks[l] : empty;
+  }
   auto GetNumLevels() const { return ops.size(); }
   auto GetNumAuxiliaryLevels() const { return aux_ops.size(); }
 
@@ -517,12 +554,18 @@ std::complex<double> Dot(MPI_Comm comm, const ComplexVector &x, const Operator &
 std::complex<double> Dot(MPI_Comm comm, const ComplexVector &x, const ComplexOperator &A,
                          const ComplexVector &y);
 
-// Estimate operator 2-norm (spectral norm) using power iteration. Assumes the operator is
-// not symmetric or Hermitian unless specified.
-double SpectralNorm(MPI_Comm comm, const Operator &A, bool sym = false, double tol = 1.0e-4,
-                    int max_it = 1000);
+// Estimate the operator 2-norm (spectral norm) with the Lanczos method, applied to A if it
+// is symmetric or Hermitian (as specified, otherwise it is not assumed) and to Aᴴ A
+// otherwise. The iteration stops when the estimate changes by less than tol relative to
+// itself. If x0 is given, the iteration starts from it (with a small random component)
+// when it has the size of the operator, and x0 is set on return to the Ritz vector of the
+// estimate (the dominant eigenvector or right singular vector, summed with the one at the
+// other end of the spectrum of an indefinite operator whose two ends are comparable in
+// magnitude), so that the estimate for a nearby operator can start from it.
+double SpectralNorm(MPI_Comm comm, const Operator &A, bool sym = false,
+                    Vector *x0 = nullptr, double tol = 1.0e-4, int max_it = 1000);
 double SpectralNorm(MPI_Comm comm, const ComplexOperator &A, bool herm = false,
-                    double tol = 1.0e-4, int max_it = 1000);
+                    ComplexVector *x0 = nullptr, double tol = 1.0e-4, int max_it = 1000);
 
 }  // namespace linalg
 

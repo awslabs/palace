@@ -25,7 +25,8 @@ void MixedVectorGradientIntegrator::Assemble(Ceed ceed, CeedElemRestriction tria
                                              CeedBasis trial_basis, CeedBasis test_basis,
                                              CeedVector geom_data,
                                              CeedElemRestriction geom_data_restr,
-                                             const CeedMaterialFieldData *field_data, CeedOperator *op) const
+                                             const CeedMaterialFieldData *field_data,
+                                             CeedOperator *op) const
 {
   CeedQFunctionInfo info;
   info.assemble_q_data = assemble_q_data;
@@ -39,9 +40,8 @@ void MixedVectorGradientIntegrator::Assemble(Ceed ceed, CeedElemRestriction tria
   MFEM_VERIFY(trial_num_comp == test_num_comp && trial_num_comp == 1,
               "MixedVectorGradientIntegrator requires test and trial spaces with a single "
               "component!");
-  MFEM_VERIFY(!field_data ||
-                  (space_dim == 2 && dim == 2 &&
-                   test_map_type == mfem::FiniteElement::H_CURL),
+  MFEM_VERIFY(!field_data || (space_dim == 2 && dim == 2 &&
+                              test_map_type == mfem::FiniteElement::H_CURL),
               "Spatially-varying material coefficients are only supported for the 2D "
               "H(curl) mixed gradient!");
   switch (10 * space_dim + dim)
@@ -161,9 +161,10 @@ void MixedVectorGradientIntegrator::Assemble(Ceed ceed, CeedElemRestriction tria
 void MixedVectorWeakDivergenceIntegrator::Assemble(
     Ceed ceed, CeedElemRestriction trial_restr, CeedElemRestriction test_restr,
     CeedBasis trial_basis, CeedBasis test_basis, CeedVector geom_data,
-    CeedElemRestriction geom_data_restr,
-        const CeedMaterialFieldData *field_data, CeedOperator *op) const
+    CeedElemRestriction geom_data_restr, const CeedMaterialFieldData *field_data,
+    CeedOperator *op) const
 {
+  MFEM_VERIFY(!field_data, "This integrator does not support material fields!");
   CeedQFunctionInfo info;
   info.assemble_q_data = assemble_q_data;
 

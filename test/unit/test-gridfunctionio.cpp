@@ -6,8 +6,8 @@
 #include <string>
 #include <vector>
 #include <mfem.hpp>
-#include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
 #include "fem/mesh.hpp"
 #include "fixtures.hpp"
@@ -21,7 +21,10 @@ namespace palace
 namespace
 {
 
-double FieldFunction(double x, double y) { return 2.0 + 0.5 * x - 0.25 * y; }
+double FieldFunction(double x, double y)
+{
+  return 2.0 + 0.5 * x - 0.25 * y;
+}
 
 }  // namespace
 
@@ -44,7 +47,7 @@ TEST_CASE_METHOD(palace::test::SharedTempDir, "GridFunction field file reader",
       const double *x = mesh.Get().GetVertex(v);
       out << v + 1 << " " << x[0] << " " << x[1] << " 0.0\n";
     }
-    out << "$EndNodes\n$NodeData\n1\n\"eps\"\n1\n0\n2\n1 " << nv << "\n";
+    out << "$EndNodes\n$NodeData\n1\n\"eps\"\n1\n0\n3\n0\n1\n" << nv << "\n";
     for (int v = 0; v < nv; v++)
     {
       const double *x = mesh.Get().GetVertex(v);
@@ -93,6 +96,28 @@ TEST_CASE_METHOD(palace::test::SharedTempDir, "GridFunction field file reader",
   }
 }
 
+TEST_CASE_METHOD(palace::test::SharedTempDir,
+                 "Material field reader rejects unsupported data",
+                 "[gridfunctionio][Serial]")
+{
+  const auto file = (temp_dir / "bad.msh").string();
+  for (const std::string format : {"2.2 1 8", "4.1 0 8"})
+  {
+    {
+      std::ofstream out(file);
+      out << "$MeshFormat\n" << format << "\n$EndMeshFormat\n";
+    }
+    CHECK_THROWS(fieldio::ReadFieldFile(file, ""));
+  }
+  {
+    std::ofstream out(file);
+    out << "$MeshFormat\n2.2 0 8\n$EndMeshFormat\n"
+           "$Nodes\n1\n1 0 0 0\n$EndNodes\n"
+           "$NodeData\n1\n\"vector\"\n0\n3\n0\n3\n1\n1 1 2 3\n$EndNodeData\n";
+  }
+  CHECK_THROWS(fieldio::ReadFieldFile(file, ""));
+}
+
 TEST_CASE("MaterialFields config parsing", "[gridfunctionio][Serial]")
 {
   auto setup = nlohmann::json::parse(R"({
@@ -117,6 +142,12 @@ TEST_CASE("MaterialFields config parsing", "[gridfunctionio][Serial]")
   CHECK(iodata.solver.boundary_mode.permeability_field.name.empty());
   CHECK_FALSE(iodata.solver.boundary_mode.permittivity_field.empty());
   CHECK_FALSE(iodata.solver.boundary_mode.permeability_field.empty());
+  for (const std::string key : {"UniformLevels", "SerialUniformLevels", "MaxIts"})
+  {
+    auto refined = setup;
+    refined["Model"]["Refinement"][key] = 1;
+    CHECK_THROWS(IoData(refined, false));
+  }
 }
 
 }  // namespace palace

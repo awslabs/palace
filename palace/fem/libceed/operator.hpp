@@ -7,6 +7,7 @@
 #include <memory>
 #include <vector>
 #include "fem/libceed/ceed.hpp"
+#include "fem/mesh.hpp"
 #include "linalg/operator.hpp"
 #include "linalg/vector.hpp"
 
@@ -34,18 +35,42 @@ class Operator : public palace::Operator
 protected:
   std::vector<CeedOperator> op, op_t;
   std::vector<CeedVector> u, v;
+
+  // For each thread and sub-operator, the (global) domain attributes of the elements to
+  // which the sub-operator is restricted (empty for all elements, see
+  // BilinearForm::AddDomainIntegratorOnAttributes).
+  std::vector<std::vector<std::vector<int>>> sub_op_attr;
   Vector dof_multiplicity;
   mutable Vector temp;
 
+  // Whether the transposed sub-operators are assembled, for a nonsymmetric square
+  // operator (see BilinearForm::PartialAssemble).
+  bool has_transpose = true;
+
 public:
   Operator(int h, int w);
+  Operator(const Operator &) = delete;
+  Operator &operator=(const Operator &) = delete;
   ~Operator() override;
 
   CeedOperator operator[](std::size_t i) const { return op[i]; }
 
+  // The composite of the transposed sub-operators of thread i (empty without them).
+  CeedOperator Transpose(std::size_t i) const { return op_t[i]; }
+
+  // Leave out the transposed sub-operators: MultTranspose then aborts.
+  void SkipTranspose() { has_transpose = false; }
+  bool HasTranspose() const { return has_transpose; }
+
   auto Size() const { return op.size(); }
 
-  void AddSubOperator(CeedOperator sub_op, CeedOperator sub_op_t = nullptr);
+  void AddSubOperator(CeedOperator sub_op, CeedOperator sub_op_t = nullptr,
+                      const std::vector<int> &attr_list = {});
+
+  const auto &GetSubOperatorAttributes(std::size_t i, std::size_t k) const
+  {
+    return sub_op_attr[i][k];
+  }
 
   void Finalize();
 
@@ -82,19 +107,24 @@ public:
 
 // Wrap finalized, owned real/imaginary operators, packing compatible QData-assembled
 // volume terms on CPU. Other terms and unsupported operators keep their original action.
-// The inputs must remain structurally unchanged and unrescaled after ownership transfer,
-// including through retained aliases or raw CEED handles. Passive QData values remain
-// shared and may be updated. Borrowed operators should use ComplexWrapperOperator.
+// Compatible leaves assembled over an element subset of the given finite element space (the
+// one both operators were assembled from) are packed over that subset, with the elements
+// they leave out applied separately. The inputs must remain structurally unchanged and
+// unrescaled after ownership transfer, including through retained aliases or raw CEED
+// handles. Passive QData values remain shared and may be updated. Borrowed operators should
+// use ComplexWrapperOperator.
 std::unique_ptr<ComplexWrapperOperator>
 CreateComplexOperator(std::unique_ptr<palace::Operator> &&Ar,
-                      std::unique_ptr<palace::Operator> &&Ai);
+                      std::unique_ptr<palace::Operator> &&Ai,
+                      const FiniteElementSpace &fespace);
 
 // Assemble a ceed::Operator as a CSR matrix.
 std::unique_ptr<hypre::HypreCSRMatrix> CeedOperatorFullAssemble(const Operator &op,
                                                                 bool skip_zeros, bool set);
 
 // Construct a coarse-level ceed::Operator, reusing the quadrature data and quadrature
-// function from the fine-level operator. Only available for square, symmetric operators
+// function from the fine-level operator, and its transposed sub-operators if it is not a
+// SymmetricOperator. Only available for square operators
 // (same input and output spaces).
 std::unique_ptr<Operator> CeedOperatorCoarsen(const Operator &op_fine,
                                               const FiniteElementSpace &fespace_coarse);

@@ -26,6 +26,7 @@ Operator::Operator(int h, int w) : palace::Operator(h, w)
   op_t.resize(nt, nullptr);
   u.resize(nt, nullptr);
   v.resize(nt, nullptr);
+  sub_op_attr.resize(nt);
   PalacePragmaOmp(parallel if (op.size() > 1))
   {
     const int id = utils::GetThreadNum();
@@ -62,7 +63,8 @@ Operator::~Operator()
   }
 }
 
-void Operator::AddSubOperator(CeedOperator sub_op, CeedOperator sub_op_t)
+void Operator::AddSubOperator(CeedOperator sub_op, CeedOperator sub_op_t,
+                              const std::vector<int> &attr_list)
 {
   // This should be called from within a OpenMP parallel region.
   const int id = utils::GetThreadNum();
@@ -77,6 +79,7 @@ void Operator::AddSubOperator(CeedOperator sub_op, CeedOperator sub_op_t)
               "Dimensions mismatch for CeedOperator!");
   PalaceCeedCall(ceed, CeedOperatorCompositeAddSub(op[id], sub_op));
   PalaceCeedCall(ceed, CeedOperatorDestroy(&sub_op));
+  sub_op_attr[id].push_back(attr_list);
   if (sub_op_t)
   {
     Ceed ceed_t;
@@ -121,15 +124,10 @@ void Operator::DestroyAssemblyData() const
 void Operator::AssembleDiagonal(Vector &diag) const
 {
   Ceed ceed;
-  CeedMemType mem;
   MFEM_VERIFY(diag.Size() == height, "Invalid size for diagonal vector!");
   diag = 0.0;
   PalaceCeedCallBackend(CeedOperatorGetCeed(op[0], &ceed));
-  PalaceCeedCall(ceed, CeedGetPreferredMemType(ceed, &mem));
-  if (!mfem::Device::Allows(mfem::Backend::DEVICE_MASK) && mem == CEED_MEM_DEVICE)
-  {
-    mem = CEED_MEM_HOST;
-  }
+  const CeedMemType mem = GetUsableMemType(ceed);
   auto *diag_data = diag.ReadWrite(mem == CEED_MEM_DEVICE);
 
   PalacePragmaOmp(parallel if (op.size() > 1))
@@ -155,13 +153,8 @@ inline void CeedAddMult(const std::vector<CeedOperator> &op,
                         const Vector &x, Vector &y)
 {
   Ceed ceed;
-  CeedMemType mem;
   PalaceCeedCallBackend(CeedOperatorGetCeed(op[0], &ceed));
-  PalaceCeedCall(ceed, CeedGetPreferredMemType(ceed, &mem));
-  if (!mfem::Device::Allows(mfem::Backend::DEVICE_MASK) && mem == CEED_MEM_DEVICE)
-  {
-    mem = CEED_MEM_HOST;
-  }
+  const CeedMemType mem = GetUsableMemType(ceed);
   const auto *x_data = x.Read(mem == CEED_MEM_DEVICE);
   auto *y_data = y.ReadWrite(mem == CEED_MEM_DEVICE);
 
@@ -226,6 +219,8 @@ void Operator::AddMultTranspose(const Vector &x, Vector &y, const double a) cons
 {
   MFEM_VERIFY(a == 1.0,
               "ceed::Operator::AddMultTranspose only supports coefficient = 1.0!");
+  MFEM_VERIFY(has_transpose, "ceed::Operator::AddMultTranspose of an operator assembled "
+                             "without its transpose!");
   if (dof_multiplicity.Size() > 0)
   {
     temp.SetSize(height);
@@ -291,6 +286,7 @@ struct PackedLeaf
 {
   PackedField active, qdata;
   CeedInt elements = 0, nodes = 0, qpts = 0;
+  CeedEvalMode mode = CEED_EVAL_INTERP;
   bool curl = false;
 };
 
@@ -305,9 +301,10 @@ bool FieldMatches(Ceed ceed, CeedQFunctionField field, CeedInt size, CeedEvalMod
 
 std::unique_ptr<PackedLeaf> InspectPackedLeaf(Ceed ceed, CeedOperator op, int size)
 {
-  // Recognize QData-assembled, non-tensor 3D H(curl)/H(div) volume kernels. Names
-  // identify candidates; the field and restriction checks below establish the layout
-  // assumed by the packed kernels. Unsupported leaves remain in the original action.
+  // Recognize QData-assembled, non-tensor 3D H(curl)/H(div) volume kernels and H1
+  // diffusion kernels. Names identify candidates; the field and restriction checks below
+  // establish the layout assumed by the packed kernels. Unsupported leaves remain in the
+  // original action.
   bool composite;
   PalaceCeedCall(ceed, CeedOperatorIsComposite(op, &composite));
   if (composite)
@@ -356,11 +353,18 @@ std::unique_ptr<PackedLeaf> InspectPackedLeaf(Ceed ceed, CeedOperator op, int si
   {
     return {};
   }
+  // Vector spaces interpolate their three-component fields; H1 diffusion acts on
+  // gradients of a scalar field.
+  {
+    CeedFESpace space;
+    PalaceCeedCall(ceed, CeedBasisGetFESpace(basis, &space));
+    leaf->mode = (space == CEED_FE_SPACE_H1) ? CEED_EVAL_GRAD : CEED_EVAL_INTERP;
+  }
   // Validate all active field modes/sizes and the actual trial/test handles. Names
   // alone cannot distinguish mass from diffusion, mixed spaces, or boundary operators.
   for (CeedInt j = 0; j < no; j++)
   {
-    const auto mode = j == 0 ? CEED_EVAL_INTERP : CEED_EVAL_CURL;
+    const auto mode = j == 0 ? leaf->mode : CEED_EVAL_CURL;
     if (!FieldMatches(ceed, qinputs[j + 1], 3, mode) ||
         !FieldMatches(ceed, qoutputs[j], 3, mode))
     {
@@ -390,8 +394,8 @@ std::unique_ptr<PackedLeaf> InspectPackedLeaf(Ceed ceed, CeedOperator op, int si
   PalaceCeedCall(ceed, CeedBasisGetNumComponents(basis, &components));
   PalaceCeedCall(ceed, CeedBasisGetNumNodes(basis, &leaf->nodes));
   PalaceCeedCall(ceed, CeedBasisGetNumQuadraturePoints(basis, &leaf->qpts));
-  PalaceCeedCall(
-      ceed, CeedBasisGetNumQuadratureComponents(basis, CEED_EVAL_INTERP, &qcomponents));
+  PalaceCeedCall(ceed,
+                 CeedBasisGetNumQuadratureComponents(basis, leaf->mode, &qcomponents));
   PalaceCeedCall(ceed, CeedElemRestrictionGetType(restriction, &type));
   PalaceCeedCall(ceed, CeedElemRestrictionGetNumComponents(restriction, &rcomponents));
   PalaceCeedCall(ceed, CeedElemRestrictionGetNumElements(restriction, &leaf->elements));
@@ -399,7 +403,8 @@ std::unique_ptr<PackedLeaf> InspectPackedLeaf(Ceed ceed, CeedOperator op, int si
   PalaceCeedCall(ceed, CeedElemRestrictionGetLVectorSize(restriction, &length));
   PalaceCeedCall(ceed, CeedOperatorGetActiveVectorLengths(op, &in_length, &out_length));
   if (tensor || dim != 3 || components != 1 || qcomponents != 3 || rcomponents != 1 ||
-      (space != CEED_FE_SPACE_HCURL && space != CEED_FE_SPACE_HDIV) ||
+      (space != CEED_FE_SPACE_HCURL && space != CEED_FE_SPACE_HDIV &&
+       space != CEED_FE_SPACE_H1) ||
       (curl && space != CEED_FE_SPACE_HCURL) || block != 1 || leaf->elements <= 0 ||
       leaf->qpts <= 0 || length != size || in_length != size || out_length != size ||
       (type != CEED_RESTRICTION_STANDARD && type != CEED_RESTRICTION_ORIENTED &&
@@ -435,10 +440,9 @@ std::unique_ptr<PackedLeaf> InspectPackedLeaf(Ceed ceed, CeedOperator op, int si
 // The second component starts size entries after the first in the L-vector, giving
 // [Re(x) | Im(x)] with the same element offsets and orientations for both parts.
 // Copy those maps before restoring the borrowed arrays from the original restriction.
-void ClonePackedRestriction(Ceed ceed, const PackedLeaf &leaf, int size,
-                            CeedElemRestriction *packed)
+void ClonePackedRestriction(Ceed ceed, CeedElemRestriction original, CeedInt elements,
+                            CeedInt nodes, int size, CeedElemRestriction *packed)
 {
-  auto original = leaf.active.restriction.value;
   CeedRestrictionType type;
   const CeedInt *offsets;
   PalaceCeedCall(ceed, CeedElemRestrictionGetType(original, &type));
@@ -449,10 +453,9 @@ void ClonePackedRestriction(Ceed ceed, const PackedLeaf &leaf, int size,
     const CeedInt8 *orientations;
     PalaceCeedCall(ceed, CeedElemRestrictionGetCurlOrientations(original, CEED_MEM_HOST,
                                                                 &orientations));
-    PalaceCeedCall(ceed,
-                   CeedElemRestrictionCreateCurlOriented(
-                       ceed, leaf.elements, leaf.nodes, 2, size, length, CEED_MEM_HOST,
-                       CEED_COPY_VALUES, offsets, orientations, packed));
+    PalaceCeedCall(ceed, CeedElemRestrictionCreateCurlOriented(
+                             ceed, elements, nodes, 2, size, length, CEED_MEM_HOST,
+                             CEED_COPY_VALUES, offsets, orientations, packed));
     PalaceCeedCall(ceed,
                    CeedElemRestrictionRestoreCurlOrientations(original, &orientations));
   }
@@ -461,24 +464,24 @@ void ClonePackedRestriction(Ceed ceed, const PackedLeaf &leaf, int size,
     const bool *orientations;
     PalaceCeedCall(
         ceed, CeedElemRestrictionGetOrientations(original, CEED_MEM_HOST, &orientations));
-    PalaceCeedCall(ceed, CeedElemRestrictionCreateOriented(ceed, leaf.elements, leaf.nodes,
-                                                           2, size, length, CEED_MEM_HOST,
-                                                           CEED_COPY_VALUES, offsets,
-                                                           orientations, packed));
+    PalaceCeedCall(ceed, CeedElemRestrictionCreateOriented(
+                             ceed, elements, nodes, 2, size, length, CEED_MEM_HOST,
+                             CEED_COPY_VALUES, offsets, orientations, packed));
     PalaceCeedCall(ceed, CeedElemRestrictionRestoreOrientations(original, &orientations));
   }
   else
   {
-    PalaceCeedCall(ceed, CeedElemRestrictionCreate(ceed, leaf.elements, leaf.nodes, 2, size,
-                                                   length, CEED_MEM_HOST, CEED_COPY_VALUES,
-                                                   offsets, packed));
+    PalaceCeedCall(ceed, CeedElemRestrictionCreate(ceed, elements, nodes, 2, size, length,
+                                                   CEED_MEM_HOST, CEED_COPY_VALUES, offsets,
+                                                   packed));
   }
   PalaceCeedCall(ceed, CeedElemRestrictionRestoreOffsets(original, &offsets));
 }
 
-// Two copies of the vector basis interpolate the real/imaginary coefficient blocks
-// into [physical component][Re/Im][Q] order. This gives six Q-length blocks:
-// Re(u_x), Im(u_x), Re(u_y), Im(u_y), Re(u_z), Im(u_z).
+// Two copies of the basis interpolate the real/imaginary coefficient blocks of a vector
+// field, or take the gradients of those of an H1 field, into [physical component][Re/Im][Q]
+// order. This gives six Q-length blocks: Re(u_x), Im(u_x), Re(u_y), Im(u_y), Re(u_z),
+// Im(u_z).
 void ClonePackedBasis(Ceed ceed, const PackedLeaf &leaf, CeedBasis *packed)
 {
   auto original = leaf.active.basis.value;
@@ -496,6 +499,12 @@ void ClonePackedBasis(Ceed ceed, const PackedLeaf &leaf, CeedBasis *packed)
     PalaceCeedCall(ceed, CeedBasisCreateHcurl(ceed, topology, 2, leaf.nodes, leaf.qpts,
                                               interp, derivative, qref, weights, packed));
   }
+  else if (space == CEED_FE_SPACE_H1)
+  {
+    PalaceCeedCall(ceed, CeedBasisGetGrad(original, &derivative));
+    PalaceCeedCall(ceed, CeedBasisCreateH1(ceed, topology, 2, leaf.nodes, leaf.qpts, interp,
+                                           derivative, qref, weights, packed));
+  }
   else
   {
     PalaceCeedCall(ceed, CeedBasisGetDiv(original, &derivative));
@@ -504,18 +513,115 @@ void ClonePackedBasis(Ceed ceed, const PackedLeaf &leaf, CeedBasis *packed)
   }
 }
 
-void AddPackedPair(Ceed ceed, const PackedLeaf &real, const PackedLeaf &imag, int size,
-                   Operator &packed)
+// The active subset of a finite element space's element list, when the imaginary leaf of a
+// pair covers it and the real leaf covers the full list. The geometry data positions the
+// subset inside the full list in mesh order.
+struct PackedSubset
 {
-  ScopedRestriction restriction;
+  const CeedGeomFactorData *data = nullptr;
+  mfem::Geometry::Type geom = mfem::Geometry::INVALID;
+};
+
+// Identify the shared element subset covered by an imaginary leaf whose element restriction
+// differs from that of the real leaf it would pair with. The restriction handles cached by
+// the finite element space tie the two leaves to its full element list and to the subset of
+// that list, in the same mesh order and with the same orientation maps, so the recorded
+// positions address the real leaf's elements. Anything else stays unmatched.
+PackedSubset MatchPackedSubset(Ceed ceed, const FiniteElementSpace &fespace,
+                               const PackedLeaf &real, const PackedLeaf &imag)
+{
+  CeedElemTopology topology;
+  PalaceCeedCall(ceed, CeedBasisGetTopology(real.active.basis.value, &topology));
+  const auto geom = GetMfemTopology(topology);
+  const auto &geom_data_map = fespace.GetMesh().GetCeedGeomFactorData(ceed);
+  const auto it = geom_data_map.find(geom);
+  if (it == geom_data_map.end())
+  {
+    return {};
+  }
+  const auto &data = it->second;
+  if (data.indices.size() != static_cast<std::size_t>(real.elements) ||
+      data.active_indices.size() != static_cast<std::size_t>(imag.elements) ||
+      data.active_indices.empty() || data.active_indices.size() >= data.indices.size())
+  {
+    return {};
+  }
+  // The subset views of the real leaf's QData are derived from its strided layout.
+  bool strided;
+  PalaceCeedCall(ceed,
+                 CeedElemRestrictionIsStrided(real.qdata.restriction.value, &strided));
+  if (!strided)
+  {
+    return {};
+  }
+  if (real.active.restriction.value !=
+          fespace.GetCeedElemRestriction(ceed, geom, data, CeedElementSubset::Full) ||
+      imag.active.restriction.value !=
+          fespace.GetCeedElemRestriction(ceed, geom, data, CeedElementSubset::Active))
+  {
+    return {};
+  }
+  return {&data, geom};
+}
+
+// Read the QData of a subset of a leaf's elements without copying any of it. Each offset
+// addresses the first component at one quadrature point of a subset element in the leaf's
+// full QData vector; the component stride then selects the remaining components at that
+// point. The vector layout is the backend's, queried from the strided restriction (as
+// [nodes, components, elements] strides) rather than assumed, as for the shared geometry
+// factor vector in Mesh::GetCeedGeomFactorData.
+void CreateSubsetQDataRestriction(Ceed ceed, CeedElemRestriction full,
+                                  const std::vector<int> &positions,
+                                  CeedElemRestriction *subset)
+{
+  bool strided;
+  CeedInt num_qpts, num_comp, layout[3];
+  CeedSize length;
+  PalaceCeedCall(ceed, CeedElemRestrictionIsStrided(full, &strided));
+  MFEM_ASSERT(strided, "Packed QData subset views require a strided QData layout!");
+  PalaceCeedCall(ceed, CeedElemRestrictionGetElementSize(full, &num_qpts));
+  PalaceCeedCall(ceed, CeedElemRestrictionGetNumComponents(full, &num_comp));
+  PalaceCeedCall(ceed, CeedElemRestrictionGetLVectorSize(full, &length));
+  PalaceCeedCall(ceed, CeedElemRestrictionGetLLayout(full, layout));
+  std::vector<CeedInt> offsets(positions.size() * num_qpts);
+  for (std::size_t k = 0; k < positions.size(); k++)
+  {
+    const CeedInt elem_offset = positions[k] * layout[2];
+    for (CeedInt q = 0; q < num_qpts; q++)
+    {
+      offsets[k * num_qpts + q] = elem_offset + q * layout[0];
+    }
+  }
+  PalaceCeedCall(
+      ceed, CeedElemRestrictionCreate(ceed, static_cast<CeedInt>(positions.size()),
+                                      num_qpts, num_comp, layout[1], length, CEED_MEM_HOST,
+                                      CEED_COPY_VALUES, offsets.data(), subset));
+}
+
+void AddPackedPair(Ceed ceed, const PackedLeaf &real, const PackedLeaf &imag, int size,
+                   const PackedSubset &subset, Operator &packed)
+{
+  ScopedRestriction restriction, qdata;
   ScopedBasis basis;
   ScopedQFunction qf;
   ScopedOperator op;
-  ClonePackedRestriction(ceed, real, size, &restriction.value);
+  // The pair is applied over the imaginary leaf's elements: either the same element list as
+  // the real leaf, or the active subset of it. Both leaves share the basis, so the node
+  // count matches, and the cloned orientation maps coincide with the real leaf's on the
+  // subset elements because both restrictions derive from the same space's element list.
+  ClonePackedRestriction(ceed, imag.active.restriction.value, imag.elements, imag.nodes,
+                         size, &restriction.value);
   ClonePackedBasis(ceed, real, &basis.value);
-  // Both kernels implement complex mass. Only f_apply_complex_33 adds curl-curl,
-  // with a real tensor acting independently on Re(x) and Im(x). The pairing loop
-  // must therefore leave imaginary curl leaves in the remainder.
+  if (subset.data)
+  {
+    // The real coefficients of the subset elements, in place in the real leaf's QData.
+    CreateSubsetQDataRestriction(ceed, real.qdata.restriction.value,
+                                 subset.data->active_indices, &qdata.value);
+  }
+  // Both kernels apply a complex 3x3 tensor to the interpolated vector field (mass) or to
+  // the gradient of an H1 field (diffusion). Only f_apply_complex_33 adds curl-curl, with a
+  // real tensor acting independently on Re(x) and Im(x). The pairing loop must therefore
+  // leave imaginary curl leaves in the remainder.
   PalaceCeedCall(ceed, CeedQFunctionCreateInterior(
                            ceed, 1, real.curl ? f_apply_complex_33 : f_apply_complex_3,
                            real.curl ? PalaceQFunctionRelativePath(f_apply_complex_33_loc)
@@ -524,8 +630,8 @@ void AddPackedPair(Ceed ceed, const PackedLeaf &real, const PackedLeaf &imag, in
   PalaceCeedCall(ceed,
                  CeedQFunctionAddInput(qf.value, "qr", real.curl ? 18 : 9, CEED_EVAL_NONE));
   PalaceCeedCall(ceed, CeedQFunctionAddInput(qf.value, "qi", 9, CEED_EVAL_NONE));
-  PalaceCeedCall(ceed, CeedQFunctionAddInput(qf.value, "u", 6, CEED_EVAL_INTERP));
-  PalaceCeedCall(ceed, CeedQFunctionAddOutput(qf.value, "v", 6, CEED_EVAL_INTERP));
+  PalaceCeedCall(ceed, CeedQFunctionAddInput(qf.value, "u", 6, real.mode));
+  PalaceCeedCall(ceed, CeedQFunctionAddOutput(qf.value, "v", 6, real.mode));
   if (real.curl)
   {
     PalaceCeedCall(ceed, CeedQFunctionAddInput(qf.value, "curl_u", 6, CEED_EVAL_CURL));
@@ -533,8 +639,10 @@ void AddPackedPair(Ceed ceed, const PackedLeaf &real, const PackedLeaf &imag, in
   }
   PalaceCeedCall(ceed, CeedOperatorCreate(ceed, qf.value, CEED_QFUNCTION_NONE,
                                           CEED_QFUNCTION_NONE, &op.value));
-  PalaceCeedCall(ceed, CeedOperatorSetField(op.value, "qr", real.qdata.restriction.value,
-                                            CEED_BASIS_NONE, real.qdata.vector.value));
+  PalaceCeedCall(
+      ceed, CeedOperatorSetField(op.value, "qr",
+                                 qdata.value ? qdata.value : real.qdata.restriction.value,
+                                 CEED_BASIS_NONE, real.qdata.vector.value));
   PalaceCeedCall(ceed, CeedOperatorSetField(op.value, "qi", imag.qdata.restriction.value,
                                             CEED_BASIS_NONE, imag.qdata.vector.value));
   for (const auto *field : {"u", "v", "curl_u", "curl_v"})
@@ -547,6 +655,89 @@ void AddPackedPair(Ceed ceed, const PackedLeaf &real, const PackedLeaf &imag, in
   }
   PalaceCeedCall(ceed, CeedOperatorCheckReady(op.value));
   packed.AddSubOperator(std::exchange(op.value, nullptr));
+}
+
+// Pack a real leaf that has no partner in the imaginary part: it acts identically on
+// [Re(x) | Im(x)]. The leaf's QData vector is reused, either over all of its elements or
+// over a subset of them given by an element restriction and the matching QData positions.
+void AddPackedReal(Ceed ceed, const PackedLeaf &leaf, int size,
+                   CeedElemRestriction subset_restriction, CeedInt subset_elements,
+                   CeedElemRestriction subset_qdata, Operator &packed)
+{
+  ScopedRestriction restriction;
+  ScopedBasis basis;
+  ScopedQFunction qf;
+  ScopedOperator op;
+  ClonePackedRestriction(
+      ceed, subset_restriction ? subset_restriction : leaf.active.restriction.value,
+      subset_restriction ? subset_elements : leaf.elements, leaf.nodes, size,
+      &restriction.value);
+  ClonePackedBasis(ceed, leaf, &basis.value);
+  PalaceCeedCall(ceed, CeedQFunctionCreateInterior(
+                           ceed, 1, leaf.curl ? f_apply_real_33 : f_apply_real_3,
+                           leaf.curl ? PalaceQFunctionRelativePath(f_apply_real_33_loc)
+                                     : PalaceQFunctionRelativePath(f_apply_real_3_loc),
+                           &qf.value));
+  PalaceCeedCall(ceed,
+                 CeedQFunctionAddInput(qf.value, "q", leaf.curl ? 18 : 9, CEED_EVAL_NONE));
+  PalaceCeedCall(ceed, CeedQFunctionAddInput(qf.value, "u", 6, leaf.mode));
+  PalaceCeedCall(ceed, CeedQFunctionAddOutput(qf.value, "v", 6, leaf.mode));
+  if (leaf.curl)
+  {
+    PalaceCeedCall(ceed, CeedQFunctionAddInput(qf.value, "curl_u", 6, CEED_EVAL_CURL));
+    PalaceCeedCall(ceed, CeedQFunctionAddOutput(qf.value, "curl_v", 6, CEED_EVAL_CURL));
+  }
+  PalaceCeedCall(ceed, CeedOperatorCreate(ceed, qf.value, CEED_QFUNCTION_NONE,
+                                          CEED_QFUNCTION_NONE, &op.value));
+  PalaceCeedCall(
+      ceed, CeedOperatorSetField(op.value, "q",
+                                 subset_qdata ? subset_qdata : leaf.qdata.restriction.value,
+                                 CEED_BASIS_NONE, leaf.qdata.vector.value));
+  for (const auto *field : {"u", "v", "curl_u", "curl_v"})
+  {
+    if (leaf.curl || field[0] != 'c')
+    {
+      PalaceCeedCall(ceed, CeedOperatorSetField(op.value, field, restriction.value,
+                                                basis.value, CEED_VECTOR_ACTIVE));
+    }
+  }
+  PalaceCeedCall(ceed, CeedOperatorCheckReady(op.value));
+  packed.AddSubOperator(std::exchange(op.value, nullptr));
+}
+
+// Pack a real leaf's action over the elements outside the subset its pair was packed over,
+// so that the two together cover each of its elements exactly once. The leaf's bases and
+// QData vector are reused; only the element restrictions are those of the complement.
+void AddPackedComplement(Ceed ceed, const FiniteElementSpace &fespace,
+                         const PackedSubset &subset, const PackedLeaf &leaf, int size,
+                         Operator &packed)
+{
+  // Derive the complement only for this CPU packing path rather than storing it on every
+  // mesh and finite element space.
+  std::vector<int> positions, elements;
+  positions.reserve(subset.data->indices.size() - subset.data->active_indices.size());
+  elements.reserve(positions.capacity());
+  auto active = subset.data->active_indices.begin();
+  for (std::size_t i = 0; i < subset.data->indices.size(); i++)
+  {
+    if (active != subset.data->active_indices.end() && *active == static_cast<int>(i))
+    {
+      ++active;
+    }
+    else
+    {
+      positions.push_back(static_cast<int>(i));
+      elements.push_back(subset.data->indices[i]);
+    }
+  }
+  MFEM_ASSERT(!positions.empty(), "Empty packed-operator complement!");
+
+  ScopedRestriction restriction, qdata;
+  restriction.value =
+      FiniteElementSpace::BuildCeedElemRestriction(fespace, ceed, subset.geom, elements);
+  CreateSubsetQDataRestriction(ceed, leaf.qdata.restriction.value, positions, &qdata.value);
+  AddPackedReal(ceed, leaf, size, restriction.value, static_cast<CeedInt>(positions.size()),
+                qdata.value, packed);
 }
 
 // The base owns the finalized originals for diagonal, transpose, full assembly, and
@@ -621,9 +812,12 @@ public:
 // Apply compatible terms of (Ar + i Ai)x through shared two-component restriction
 // and basis work for the real and imaginary parts, avoiding separate wrapper
 // applications. The packed QFunctions preserve the original mass/curl algebra.
+// The finite element space the leaves were assembled from identifies its own element
+// restrictions, so that a pair over one of its element subsets can be recognized.
 std::unique_ptr<ComplexWrapperOperator>
 PackComplexOperator(std::unique_ptr<palace::Operator> &Ar,
-                    std::unique_ptr<palace::Operator> &Ai)
+                    std::unique_ptr<palace::Operator> &Ai,
+                    const FiniteElementSpace &fespace)
 {
   // Require one host CEED context and one OpenMP thread per MPI process;
   // utils::InParallel() checks for an active OpenMP region.
@@ -661,7 +855,8 @@ PackComplexOperator(std::unique_ptr<palace::Operator> &Ar,
   const int size = real->Width();
   // Pair only direct children of Palace's composites. Keep unmatched nested
   // composites intact in the remainder rather than flattening them, preserving
-  // their action and libCEED's composite size limits.
+  // their action and the composite sizes of the remainder (see the limit below for the
+  // packed composite).
   CeedInt count[2];
   CeedOperator *children[2];
   for (int part = 0; part < 2; part++)
@@ -684,6 +879,8 @@ PackComplexOperator(std::unique_ptr<palace::Operator> &Ar,
   // Requiring both identities ties each pair to the same quadrature, element ordering,
   // and orientation maps. Separately constructed equivalents remain unmatched.
   std::unique_ptr<Operator> packed;
+  std::vector<std::pair<std::size_t, PackedSubset>> complements;
+  std::size_t num_pairs = 0;
   for (std::size_t r = 0; r < fields[0].size(); r++)
   {
     if (!fields[0][r])
@@ -693,23 +890,72 @@ PackComplexOperator(std::unique_ptr<palace::Operator> &Ar,
     for (std::size_t i = 0; i < fields[1].size(); i++)
     {
       if (matched[1][i] || !fields[1][i] || fields[1][i]->curl ||
-          fields[0][r]->active.basis.value != fields[1][i]->active.basis.value ||
-          fields[0][r]->active.restriction.value != fields[1][i]->active.restriction.value)
+          fields[0][r]->active.basis.value != fields[1][i]->active.basis.value)
       {
         continue;
+      }
+      // The two leaves either cover the same elements, or the imaginary leaf covers the
+      // space's shared active subset of the real leaf's full element list. In the latter
+      // case the pair is applied over the subset and the real leaf's remaining elements
+      // are applied on their own below.
+      PackedSubset subset;
+      if (fields[0][r]->active.restriction.value != fields[1][i]->active.restriction.value)
+      {
+        subset = MatchPackedSubset(ceed, fespace, *fields[0][r], *fields[1][i]);
+        if (!subset.data)
+        {
+          continue;
+        }
       }
       if (!packed)
       {
         packed = std::make_unique<Operator>(2 * size, 2 * size);
       }
-      AddPackedPair(ceed, *fields[0][r], *fields[1][i], size, *packed);
+      AddPackedPair(ceed, *fields[0][r], *fields[1][i], size, subset, *packed);
+      num_pairs++;
+      if (subset.data)
+      {
+        complements.emplace_back(r, subset);
+      }
       matched[0][r] = matched[1][i] = true;
       break;
     }
   }
+  // Real leaves without a partner gain little when packed on their own (about 1.05 times
+  // faster, against about 2 times for a pair), while every packed leaf has its own backend
+  // buffers, including a copy of its QData. Pack them only along with at least one pair, so
+  // that operators without any, as those of lossless problems, keep their original action.
   if (!packed)
   {
     return {};  // This also handles ranks with no local volume terms.
+  }
+  std::vector<std::size_t> singles;
+  for (std::size_t j = 0; j < fields[0].size(); j++)
+  {
+    if (!matched[0][j] && fields[0][j])
+    {
+      singles.push_back(j);
+    }
+  }
+  // The packed composite can get more children than either part, up to all of the pairs,
+  // their complements and the real leaves without a partner, while libCEED composites take
+  // at most CEED_COMPOSITE_MAX.
+  if (num_pairs + complements.size() + singles.size() > CEED_COMPOSITE_MAX)
+  {
+    return {};
+  }
+  // A real leaf packed over a subset still owes the elements that subset leaves out, and
+  // real leaves without a partner act on both parts of x on their own. Imaginary leaves
+  // without a partner stay in the remainder: Palace's imaginary volume terms always pair
+  // with a real one.
+  for (const auto &[r, subset] : complements)
+  {
+    AddPackedComplement(ceed, fespace, subset, *fields[0][r], size, *packed);
+  }
+  for (auto j : singles)
+  {
+    AddPackedReal(ceed, *fields[0][j], size, nullptr, 0, nullptr, *packed);
+    matched[0][j] = true;
   }
   // Keep every unmatched child exactly once. In particular, differing real/imaginary
   // boundary terms must not disable fusion of compatible domain contributions.
@@ -757,9 +1003,10 @@ PackComplexOperator(std::unique_ptr<palace::Operator> &Ar,
 // A rejected packing attempt leaves ownership intact for the ordinary wrapper.
 std::unique_ptr<ComplexWrapperOperator>
 CreateComplexOperator(std::unique_ptr<palace::Operator> &&Ar,
-                      std::unique_ptr<palace::Operator> &&Ai)
+                      std::unique_ptr<palace::Operator> &&Ai,
+                      const FiniteElementSpace &fespace)
 {
-  auto packed = PackComplexOperator(Ar, Ai);
+  auto packed = PackComplexOperator(Ar, Ai, fespace);
   if (packed)
   {
     return packed;
@@ -1050,19 +1297,47 @@ std::unique_ptr<hypre::HypreCSRMatrix> CeedOperatorFullAssemble(const Operator &
 std::unique_ptr<Operator> CeedOperatorCoarsen(const Operator &op_fine,
                                               const FiniteElementSpace &fespace_coarse)
 {
-  auto SingleOperatorCoarsen =
-      [&fespace_coarse](Ceed ceed, CeedOperator op_fine, CeedOperator *op_coarse)
+  auto SingleOperatorCoarsen = [&fespace_coarse](Ceed ceed, CeedOperator op_fine,
+                                                 const std::vector<int> &attr_list,
+                                                 CeedOperator *op_coarse)
   {
     CeedBasis basis_fine;
     CeedElemTopology geom;
     PalaceCeedCall(ceed, CeedOperatorGetActiveBasis(op_fine, &basis_fine));
     PalaceCeedCall(ceed, CeedBasisGetTopology(basis_fine, &geom));
 
-    const auto &geom_data =
-        fespace_coarse.GetMesh().GetCeedGeomFactorData(ceed).at(GetMfemTopology(geom));
-    CeedElemRestriction restr_coarse = fespace_coarse.GetCeedElemRestriction(
-        ceed, GetMfemTopology(geom), geom_data.indices);
-    CeedBasis basis_coarse = fespace_coarse.GetCeedBasis(ceed, GetMfemTopology(geom));
+    // The coarse operator reuses the fine operator's quadrature data, so its finite element
+    // restriction must consume the identical element subset in the same mesh order.
+    // Sub-operators can be restricted to the elements of given attributes, or to the shared
+    // element subset.
+    const auto mfem_geom = GetMfemTopology(geom);
+    CeedElemRestriction restr_coarse;
+    if (!attr_list.empty())
+    {
+      const auto &geom_data =
+          fespace_coarse.GetMesh().GetCeedGeomFactorData(ceed, attr_list).at(mfem_geom);
+      restr_coarse =
+          fespace_coarse.GetCeedElemRestriction(ceed, mfem_geom, geom_data, attr_list);
+    }
+    else
+    {
+      const auto &geom_data =
+          fespace_coarse.GetMesh().GetCeedGeomFactorData(ceed).at(mfem_geom);
+      CeedElemRestriction restr_fine;
+      CeedInt num_elem;
+      PalaceCeedCall(ceed, CeedOperatorGetActiveElemRestriction(op_fine, &restr_fine));
+      PalaceCeedCall(ceed, CeedElemRestrictionGetNumElements(restr_fine, &num_elem));
+      CeedElementSubset subset = CeedElementSubset::Full;
+      if (num_elem != static_cast<CeedInt>(geom_data.indices.size()))
+      {
+        MFEM_VERIFY(num_elem == static_cast<CeedInt>(geom_data.active_indices.size()),
+                    "Fine operator uses an unknown element subset in CeedOperatorCoarsen!");
+        subset = CeedElementSubset::Active;
+      }
+      restr_coarse =
+          fespace_coarse.GetCeedElemRestriction(ceed, mfem_geom, geom_data, subset);
+    }
+    CeedBasis basis_coarse = fespace_coarse.GetCeedBasis(ceed, mfem_geom);
 
     PalaceCeedCall(ceed, CeedOperatorMultigridLevelCreate(op_fine, nullptr, restr_coarse,
                                                           basis_coarse, op_coarse, nullptr,
@@ -1070,9 +1345,18 @@ std::unique_ptr<Operator> CeedOperatorCoarsen(const Operator &op_fine,
     PalaceCeedCall(ceed, CeedOperatorAssemblyDataStrip(*op_coarse));
   };
 
-  // Initialize the coarse operator.
-  auto op_coarse = std::make_unique<SymmetricOperator>(fespace_coarse.GetVSize(),
-                                                       fespace_coarse.GetVSize());
+  // Initialize the coarse operator, symmetric as the fine one is (see
+  // BilinearForm::PartialAssemble).
+  const bool symmetric = (typeid(op_fine) == typeid(SymmetricOperator));
+  std::unique_ptr<Operator> op_coarse =
+      symmetric ? std::make_unique<SymmetricOperator>(fespace_coarse.GetVSize(),
+                                                      fespace_coarse.GetVSize())
+                : std::make_unique<Operator>(fespace_coarse.GetVSize(),
+                                             fespace_coarse.GetVSize());
+  if (!op_fine.HasTranspose())
+  {
+    op_coarse->SkipTranspose();
+  }
 
   // Assemble the coarse operator by coarsening each sub-operator (over threads, geometry
   // types, integrators) of the original fine operator.
@@ -1091,15 +1375,35 @@ std::unique_ptr<Operator> CeedOperatorCoarsen(const Operator &op_fine,
         ceed = ceed_parent;
       }
     }
-    CeedInt nsub_ops_fine;
-    CeedOperator *sub_ops_fine;
+    CeedInt nsub_ops_fine, nsub_ops_fine_t = 0;
+    CeedOperator *sub_ops_fine, *sub_ops_fine_t = nullptr;
     PalaceCeedCall(ceed, CeedOperatorCompositeGetNumSub(op_fine[id], &nsub_ops_fine));
     PalaceCeedCall(ceed, CeedOperatorCompositeGetSubList(op_fine[id], &sub_ops_fine));
+    if (!symmetric)
+    {
+      PalaceCeedCall(
+          ceed, CeedOperatorCompositeGetNumSub(op_fine.Transpose(id), &nsub_ops_fine_t));
+      PalaceCeedCall(
+          ceed, CeedOperatorCompositeGetSubList(op_fine.Transpose(id), &sub_ops_fine_t));
+      MFEM_VERIFY(nsub_ops_fine_t == 0 || nsub_ops_fine_t == nsub_ops_fine,
+                  "Unexpected transposed sub-operators in CeedOperatorCoarsen!");
+    }
     for (CeedInt k = 0; k < nsub_ops_fine; k++)
     {
-      CeedOperator sub_op_coarse;
-      SingleOperatorCoarsen(ceed, sub_ops_fine[k], &sub_op_coarse);
-      op_coarse->AddSubOperator(sub_op_coarse);  // Sub-operator owned by ceed::Operator
+      CeedOperator sub_op_coarse, sub_op_coarse_t = nullptr;
+      const auto &attr_list = op_fine.GetSubOperatorAttributes(id, k);
+      SingleOperatorCoarsen(ceed, sub_ops_fine[k], attr_list, &sub_op_coarse);
+      if (nsub_ops_fine_t > 0 && sub_ops_fine_t[k] == sub_ops_fine[k])
+      {
+        // A symmetric sub-operator shared as its own transpose.
+        PalaceCeedCall(ceed, CeedOperatorReferenceCopy(sub_op_coarse, &sub_op_coarse_t));
+      }
+      else if (nsub_ops_fine_t > 0)
+      {
+        SingleOperatorCoarsen(ceed, sub_ops_fine_t[k], attr_list, &sub_op_coarse_t);
+      }
+      // Sub-operators owned by ceed::Operator.
+      op_coarse->AddSubOperator(sub_op_coarse, sub_op_coarse_t, attr_list);
     }
   }
 

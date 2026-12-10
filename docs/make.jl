@@ -66,6 +66,22 @@ generate_schema_compatibility_table()
 include(joinpath(@__DIR__, "generate_coaxial_schematic.jl"))
 generate_coaxial_schematic()
 
+# Draw the Lorentz-filled cavity schematic used by examples/cylinder.md.
+include(joinpath(@__DIR__, "generate_cavity_schematic.jl"))
+generate_cavity_schematic()
+
+# Draw the dispersive microstrip schematic used by examples/microstrip.md.
+include(joinpath(@__DIR__, "generate_microstrip_schematic.jl"))
+generate_microstrip_schematic()
+
+# Draw the silicon carbide half-space schematic used by examples/dielectric_grating.md.
+include(joinpath(@__DIR__, "generate_sic_schematic.jl"))
+generate_sic_schematic()
+
+# Draw the diagrams of the extruded PML used by guide/boundaries.md.
+include(joinpath(@__DIR__, "generate_pml_diagrams.jl"))
+generate_pml_diagrams()
+
 git_ref = get_git_ref()
 @info "Building documentation with GitHub links pointing to: $git_ref"
 rewrite_github_links(joinpath(@__DIR__, "src"), git_ref)
@@ -99,6 +115,7 @@ makedocs(
         "Configuration File" => Any["config/config.md", "config/reference.md"],
         "Features" => Any[
             "features/farfield.md",
+            "features/planewave.md",
             "features/adaptive_driven_solver.md",
             "features/circuit_extraction.md"
         ],
@@ -107,11 +124,15 @@ makedocs(
             "examples/spheres.md",
             "examples/rings.md",
             "examples/antenna.md",
+            "examples/patch_antenna.md",
+            "examples/rcs_coated_sphere.md",
             "examples/transmon.md",
             "examples/cylinder.md",
             "examples/coaxial.md",
             "examples/cpw.md",
+            "examples/microstrip.md",
             "examples/cpw2d.md",
+            "examples/superconducting_line.md",
             "examples/dielectric_grating.md",
             "examples/circular_hole.md"
         ],
@@ -119,6 +140,7 @@ makedocs(
         "For Developers" => Any[
             "developer/notes.md",
             "developer/testing.md",
+            "developer/verification.md",
             "developer/spack.md",
             "developer/tutorial_add_new_unit_test.md",
             "developer/tutorial_gpu_profiling.md"
@@ -127,9 +149,20 @@ makedocs(
     ]
 )
 
-deploydocs(
-    repo="github.com/awslabs/palace.git",
-    devbranch="main",
-    push_preview=true,
-    forcepush=true
-)
+# Concurrent deployments race to push gh-pages, and the loser's --force-with-lease push is
+# rejected. Each deploydocs call clones gh-pages afresh, so retry.
+for attempt = 1:5
+    try
+        deploydocs(
+            repo="github.com/awslabs/palace.git",
+            devbranch="main",
+            push_preview=true,
+            forcepush=true
+        )
+        break
+    catch e
+        (e isa ProcessFailedException && attempt < 5) || rethrow()
+        @warn "Failed to push gh-pages (attempt $attempt), retrying" exception=e
+        sleep(10 * attempt)
+    end
+end

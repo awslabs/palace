@@ -20,17 +20,18 @@ concurrency:
 jobs:
   # Filter to allow skipping the test if no relevant changes occurred.
   filter:
-    runs-on: macos-15
+    runs-on: ubuntu-latest
     outputs:
       test: ${{ steps.filter.outputs.test }}
     steps:
-      - uses: actions/checkout@v6
-      - uses: dorny/paths-filter@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         id: filter
         with:
           filters: |
             test:
               - 'palace/**'
+              - 'CMakeLists.txt'
               - 'cmake/**'
               - 'extern/**'
               - 'examples/**'
@@ -126,9 +127,9 @@ jobs:
         #   with-eigensolver: slepc
         #   with-solver: strumpack
 
-    runs-on: macos-15-xlarge
+    runs-on: ${{ github.repository == 'awslabs/palace' && 'macos-15-xlarge' || 'macos-15' }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: needs.filter.outputs.test == 'true'
         with:
           submodules: 'recursive'
@@ -154,6 +155,9 @@ jobs:
           brew install libomp
           echo "CPATH=/opt/homebrew/opt/libomp/include:$CPATH" >> $GITHUB_ENV
           echo "LIBRARY_PATH=/opt/homebrew/opt/libomp/lib:$LIBRARY_PATH" >> $GITHUB_ENV
+          # Idle libomp workers otherwise sleep between parallel regions here, and
+          # the wake-ups make small regression cases 3-4x slower.
+          echo "OMP_WAIT_POLICY=active" >> $GITHUB_ENV
 
       - name: Install math libraries (ARMPL)
         if: needs.filter.outputs.test == 'true' && matrix.math-libs == 'armpl'
@@ -167,14 +171,17 @@ jobs:
           echo "DYLD_LIBRARY_PATH=/opt/arm/armpl_24.10_flang-new_clang_19/lib:${DYLD_LIBRARY_PATH:+${DYLD_LIBRARY_PATH}:}" >> $GITHUB_ENV
           hdiutil detach "/Volumes/armpl_24.10_flang-new_clang_19_installer" -quiet
 
-        # We have to upgrade CMake because the bundled one has a bug with
-        # FindMPI that prevents it from finding MPI when compiling with GNU
-        # compilers.
-      - name: Setup cmake
+      # Configure downloads dependency patches from GitHub, and skips any file
+      # already present with the expected hash. Restoring them from a cache keeps
+      # configure off the network. This restores the most recent entry.
+      - name: Restore dependency patches
+        id: patch-cache
         if: needs.filter.outputs.test == 'true'
-        uses: jwlawson/actions-setup-cmake@v2
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          cmake-version: '3.31.8'
+          path: palace-build/extern/*-patches
+          key: patches-${{ runner.os }}
+          restore-keys: patches-${{ runner.os }}-
 
       - name: Build Palace
         if: needs.filter.outputs.test == 'true'
@@ -183,6 +190,10 @@ jobs:
           NUM_PROC_BUILD_MAX: '32'
         run: |
           # Configure environment
+          # CMake 4 no longer passes the macOS SDK to the compiler, and Homebrew
+          # LLVM does not find the SDK's headers on its own.
+          export SDKROOT=$(xcrun --sdk macosx --show-sdk-path)
+          cmake --version
           if [[ "${{ matrix.compiler }}" == 'clang' ]]; then
             export CC=$(brew --prefix llvm@18)/bin/clang
             export CXX=$(brew --prefix llvm@18)/bin/clang++
@@ -224,7 +235,8 @@ jobs:
           if [[ "$TEST_CORES" -gt 8 ]]; then
             TEST_CORES=8
           fi
-          if [[ "${{ matrix.with-openmp }}" == 'openmp' ]]; then
+          # Unit [Parallel] cases run 2 ranks, so 2 threads each need 4 cores.
+          if [[ "${{ matrix.with-openmp }}" == 'openmp' && "$TEST_CORES" -ge 4 ]]; then
             TESTS_OMP_THREADS=2
           else
             TESTS_OMP_THREADS=1
@@ -233,7 +245,7 @@ jobs:
           if [[ "$REGRESSION_NUMPROC" -lt 1 ]]; then
             REGRESSION_NUMPROC=1
           fi
-          mkdir palace-build && cd palace-build
+          mkdir -p palace-build && cd palace-build
           cmake .. \
             -DCMAKE_INSTALL_PREFIX=$(pwd)/../palace-install \
             -DPALACE_TESTS_NUMPROC=2 \
@@ -250,9 +262,22 @@ jobs:
             -DPALACE_MFEM_USE_EXCEPTIONS=ON
           make -j$NUM_PROC_BUILD palace-tests
 
+      # Save a new entry when configure succeeded (palace-build/Makefile exists),
+      # even if the build failed, and downloaded patches that the restored entry
+      # did not have. The key starts with the hash of the patches to tell.
+      - name: Save dependency patches
+        if: |
+          !cancelled() && needs.filter.outputs.test == 'true' &&
+          hashFiles('palace-build/Makefile') != '' &&
+          !startsWith(steps.patch-cache.outputs.cache-matched-key, format('patches-{0}-{1}-', runner.os, hashFiles('palace-build/extern/*-patches/*')))
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: palace-build/extern/*-patches
+          key: patches-${{ runner.os }}-${{ hashFiles('palace-build/extern/*-patches/*') }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ strategy.job-index }}
+
       - name: Run unit tests
         if: needs.filter.outputs.test == 'true'
-        timeout-minutes: 5
+        timeout-minutes: ${{ github.repository == 'awslabs/palace' && 8 || 32 }}
         run: |
           # Configure environment
           export DYLD_LIBRARY_PATH="$(pwd)/palace-install/lib:$DYLD_LIBRARY_PATH"
@@ -261,17 +286,17 @@ jobs:
           # Skip [Regression] and [Long] cases here; they have their
           # own slower steps further down. CTest pins OMP_NUM_THREADS and
           # reserves PROCESSORS per case, so -j just bounds concurrency.
-          ctest -j "$(nproc 2> /dev/null || sysctl -n hw.ncpu)" --output-on-failure -LE "^(regression|long)$"
+          ctest -j "$(nproc 2> /dev/null || sysctl -n hw.ncpu)" --output-on-failure --timeout 900 -LE "^(regression|long)$"
 
       - name: Run regression tests
         if: needs.filter.outputs.test == 'true'
         # CTest owns per-case scheduling for the [Regression] cases (label
         # "regression"). The build-time rank/thread contract sets each case's
         # PROCESSORS property so -j can fan out safely.
-        timeout-minutes: 40
+        timeout-minutes: ${{ github.repository == 'awslabs/palace' && 40 || 160 }}
         run: |
           # Configure environment
           export PATH=$(pwd)/palace-install/bin:$PATH
 
           cd palace-build/palace-build/test/unit
-          ctest -j "$(nproc 2> /dev/null || sysctl -n hw.ncpu)" --output-on-failure -L "^regression$"
+          ctest -j "$(nproc 2> /dev/null || sysctl -n hw.ncpu)" --output-on-failure --timeout 900 -L "^regression$"

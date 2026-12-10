@@ -8,12 +8,12 @@
 #include <array>
 #include <limits>
 #include <map>
-#include <numbers>
 #include <numeric>
 #include <queue>
 #include <set>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -25,6 +25,7 @@
 #include "utils/diagnostic.hpp"
 #include "utils/filesystem.hpp"
 #include "utils/meshio.hpp"
+#include "utils/ncmeshio.hpp"
 #include "utils/omp.hpp"
 #include "utils/outputdir.hpp"
 #include "utils/prettyprint.hpp"
@@ -34,9 +35,6 @@
 namespace palace
 {
 
-using Vector3dMap = Eigen::Map<Eigen::Vector3d>;
-using CVector3dMap = Eigen::Map<const Eigen::Vector3d>;
-
 namespace
 {
 
@@ -44,12 +42,39 @@ namespace
 // lost!
 constexpr auto MSH_FLT_PRECISION = std::numeric_limits<double>::max_digits10;
 
+// Meshes saved to the output directory are gzip-compressed when MFEM is built with zlib,
+// and written uncompressed otherwise. MFEM detects gzip from the file's magic bytes on
+// read, so a saved mesh reads back as an input mesh regardless of its name.
+#if defined(MFEM_USE_ZLIB)
+constexpr bool COMPRESS_SAVED_MESH = true;
+#else
+constexpr bool COMPRESS_SAVED_MESH = false;
+#endif
+
+// The path of a mesh saved to the output directory: the input mesh name with the given
+// suffix, and the ".meshgz" extension when compressed, or ".mesh" otherwise.
+fs::path SavedMeshPath(const IoData &, std::string_view = {});
+
+// Write the mesh of the root process of the communicator to a file as a serial mesh: a
+// parallel mesh must have all of its elements on the root. Collective.
+void WriteSerialMesh(const fs::path &, MPI_Comm, const mfem::Mesh &);
+
 // Load the serial mesh from disk.
 std::unique_ptr<mfem::Mesh> LoadMesh(const std::string &, bool,
                                      const config::BoundaryData &);
 
+// Read a serial mesh from a stream like the mfem::Mesh stream constructor, but removing the
+// boundary elements which are not faces of any element of the mesh.
+std::unique_ptr<mfem::Mesh> ReadMeshStream(std::istream &, bool, bool, bool);
+
 // Clean the provided serial mesh by removing unused domain and boundary elements.
 void CleanMesh(std::unique_ptr<mfem::Mesh> &, const std::vector<int> &);
+
+// Add the elements extruded by mesh::ExtrudePML to the materials of the elements below
+// them, and the back of the layer to the PEC boundaries unless it has another boundary
+// condition. Optionally broadcasts the results of the extrusion from the root process
+// first.
+void ApplyPMLExtrusion(IoData &, MPI_Comm = MPI_COMM_NULL);
 
 // Create a new mesh by splitting all elements of the mesh into simplices or hexes
 // (using tet-to-hex). Optionally preserves curvature of the original mesh by interpolating
@@ -68,14 +93,17 @@ std::unordered_map<int, int> CheckMesh(const mfem::Mesh &, const config::Boundar
 int AddInterfaceBdrElements(IoData &, std::unique_ptr<mfem::Mesh> &,
                             std::unordered_map<int, int> &, MPI_Comm comm);
 
-// Generate element-based mesh partitioning, using either a provided file or METIS.
+// Generate element-based mesh partitioning, using either a provided file or METIS. An
+// invalid file sets the error, if given (and returns nullptr), and otherwise aborts.
 std::unique_ptr<int[]> GetMeshPartitioning(const mfem::Mesh &, int,
-                                           const std::string & = "", bool = true);
+                                           const std::string & = "", bool = true,
+                                           std::string * = nullptr);
 
 // Given a serial mesh on the root processor and element partitioning, create a parallel
 // mesh over the given communicator. The serial mesh is destroyed when no longer needed.
-std::unique_ptr<mfem::ParMesh> DistributeMesh(MPI_Comm, std::unique_ptr<mfem::Mesh> &,
-                                              const int *, const std::string & = "");
+std::unique_ptr<mfem::ParMesh>
+DistributeMesh(MPI_Comm, std::unique_ptr<mfem::Mesh> &, const int *,
+               const std::string & = "", std::array<std::vector<double>, 2> * = nullptr);
 
 // Rebalance a conformal mesh across processor ranks, using the MeshPartitioner. Gathers the
 // mesh onto the root rank before scattering the partitioned mesh.
@@ -119,9 +147,22 @@ bool UseAmr(const config::RefinementData &refinement)
   return false;
 }
 
+// True if a nonconforming mesh which Palace wrote in parallel is read in parallel (see
+// ReadNCMeshCoarse), as its coarse mesh which Partition refines: unless the preprocessing,
+// or the partition, would change the mesh otherwise than its coarse mesh.
+bool UseNCMeshFile(const IoData &iodata)
+{
+  const auto &model = iodata.model;
+  return !model.remove_curvature && !model.make_simplex && !model.make_hex &&
+         model.refinement.ser_uniform_ref_levels == 0 &&
+         model.refinement.GetBoxes().empty() && model.refinement.GetSpheres().empty() &&
+         iodata.boundaries.periodic.boundary_pairs.empty() && model.partitioning.empty() &&
+         iodata.problem.type != ProblemType::BOUNDARYMODE;
+}
+
 }  // namespace
 
-std::unique_ptr<mfem::Mesh> Load(IoData &iodata, MPI_Comm comm)
+std::unique_ptr<mfem::Mesh> Load(IoData &iodata, MPI_Comm comm, bool parallel_nc)
 {
   BlockTimer bt0(Timer::MESH_PREPROCESS);
 
@@ -135,8 +176,24 @@ std::unique_ptr<mfem::Mesh> Load(IoData &iodata, MPI_Comm comm)
   std::unique_ptr<mfem::Mesh> smesh;
   bool use_mesh_partitioner = !use_amr || !refinement.nonconformal;
   {
+    // The coarse mesh of a mesh read in parallel, on every process, without nodes until
+    // Partition refines it.
     BlockTimer bt(Timer::IO);
-    if (Mpi::Root(comm))
+    std::string coarse;
+    iodata.nc_mesh_file = ReadNCMeshCoarse(comm, iodata.model.mesh,
+                                           parallel_nc && UseNCMeshFile(iodata), coarse);
+    if (iodata.nc_mesh_file)
+    {
+      constexpr bool generate_edges = false, refine = false, fix_orientation = true;
+      std::istringstream fi(coarse);
+      smesh = ReadMeshStream(fi, generate_edges, refine, fix_orientation);
+      use_mesh_partitioner = false;
+    }
+  }
+  const bool nc_file = static_cast<bool>(iodata.nc_mesh_file);
+  {
+    BlockTimer bt(Timer::IO);
+    if (Mpi::Root(comm) && !nc_file)
     {
       smesh = LoadMesh(iodata.model.mesh, iodata.model.remove_curvature, iodata.boundaries);
       use_mesh_partitioner &= smesh->Conforming();
@@ -152,7 +209,7 @@ std::unique_ptr<mfem::Mesh> Load(IoData &iodata, MPI_Comm comm)
   }
   {
     BlockTimer bt1(Timer::IO);
-    if (!use_mesh_partitioner && Mpi::Root(node_comm) && !Mpi::Root(comm))
+    if (!use_mesh_partitioner && Mpi::Root(node_comm) && !Mpi::Root(comm) && !nc_file)
     {
       // Only one process per node reads the serial mesh when not using the partitioner.
       smesh = LoadMesh(iodata.model.mesh, iodata.model.remove_curvature, iodata.boundaries);
@@ -239,21 +296,109 @@ std::unique_ptr<mfem::Mesh> Load(IoData &iodata, MPI_Comm comm)
   // Box / sphere region refinement on the serial mesh, before partitioning. Done here
   // (rather than in parallel RefineMesh) so the user-facing 3D box / sphere geometry
   // stays in sync with the mesh the problem actually solves on — BoundaryMode's
-  // Preprocess may extract a 2D submesh from this refined 3D mesh.
+  // Preprocess may extract a 2D submesh from this refined 3D mesh. A nonconformal mesh
+  // cannot be cracked along interior boundaries: a nonconformal input mesh, for example
+  // from a previous adaptive simulation, must already be cracked along the interior
+  // boundaries which are to be cracked, and region refinement makes a mesh with
+  // hexahedra, prisms, or pyramids nonconformal. Both are an error when interior boundaries
+  // are to be cracked, since the cracking is part of the model.
+  const bool conforming = smesh->Conforming();
+  std::set<int> interior_crack_attrs;
+  if (iodata.model.crack_bdr_elements.value_or(true))
+  {
+    const auto crack_attrs =
+        iodata.boundaries.GetMeshCrackAttributes(iodata.model.crack_bdr_elements);
+    const int bdr_attr_max = smesh->bdr_attributes.Size() ? smesh->bdr_attributes.Max() : 0;
+    const auto crack_marker = mesh::AttrToMarker(bdr_attr_max, crack_attrs, true);
+    for (int be = 0; be < smesh->GetNBE(); be++)
+    {
+      const int attr = smesh->GetBdrAttribute(be);
+      int e1, e2;
+      smesh->GetFaceElements(smesh->GetBdrElementFaceIndex(be), &e1, &e2);
+      if (attr > 0 && attr <= bdr_attr_max && crack_marker[attr - 1] && e1 >= 0 && e2 >= 0)
+      {
+        interior_crack_attrs.insert(attr);
+      }
+    }
+  }
+  MFEM_VERIFY(interior_crack_attrs.empty() || conforming,
+              "The nonconformal mesh "
+                  << iodata.model.mesh
+                  << " is not cracked along the interior boundaries with "
+                     "attributes "
+                  << fmt::format("{}", fmt::join(interior_crack_attrs, ", "))
+                  << " (with \"Crack\": true, or with boundary conditions "
+                     "applying to each side separately), and cannot be "
+                     "cracked! Use a mesh which is cracked along them, for "
+                     "example from a previous adaptive simulation with the "
+                     "same boundary conditions.");
+
+  // Warn about interior conductivity boundaries which are uncracked sheets by default, on
+  // the conformal input mesh. Only the root rank holds the mesh of the whole run for sure
+  // and prints, there is no communication here.
+  if (Mpi::Root(comm) && conforming && !iodata.boundaries.conductivity.empty() &&
+      !iodata.model.crack_bdr_elements.has_value() &&
+      (iodata.problem.type == ProblemType::DRIVEN ||
+       iodata.problem.type == ProblemType::EIGENMODE ||
+       iodata.problem.type == ProblemType::BOUNDARYMODE))
+  {
+    const auto attrs =
+        GetDefaultConductivitySheetAttributes(*smesh, iodata.boundaries.conductivity);
+    if (!attrs.empty())
+    {
+      Mpi::Print(comm, "\n");
+      Mpi::Warning(
+          comm,
+          "Interior \"Conductivity\" boundaries without \"Crack\" are a single sheet "
+          "with the admittance of both conductor faces (\"Crack\": false, the default "
+          "since Palace 0.19.0)!\n"
+          "A conductor meshed as a dielectric volume enclosed by these boundaries, or "
+          "much thicker than the skin depth with current on one face, has a lower "
+          "loss than with the cracked mesh of previous versions. Set \"Crack\": true "
+          "to model independent conductor faces (previous results), or \"Crack\": "
+          "false to keep the sheet model and silence this warning.");
+      utils::PrettyPrint(attrs, "Boundary attribute list:", comm);
+      Mpi::Print(comm, "\n");
+    }
+  }
+
   RegionRefine(refinement, *smesh);
+  MFEM_VERIFY(
+      interior_crack_attrs.empty() || smesh->Conforming(),
+      "Refinement boxes and spheres make a mesh with hexahedra, prisms, or pyramids "
+      "nonconformal, which cannot be cracked along the interior boundaries with "
+      "attributes "
+          << fmt::format("{}", fmt::join(interior_crack_attrs, ", "))
+          << " (with \"Crack\": true, or with boundary conditions applying to "
+             "each side separately)! Remove the refinement regions, or use a "
+             "simplex mesh.");
+
+  // Extrude the PML regions from the refined surface of the mesh, so that they are not
+  // refined.
+  if (std::ranges::any_of(iodata.domains.pml,
+                          [](const auto &pml) { return pml.IsExtruded(); }))
+  {
+    ExtrudePML(smesh, iodata.domains, iodata.boundaries);
+    ApplyPMLExtrusion(iodata);
+  }
 
   // Exterior-boundary check and optional material-interface / crack boundary element
   // insertion. Only meaningful on an initial conformal mesh.
   if (smesh->Conforming())
   {
     auto face_to_be = CheckMesh(*smesh, iodata.boundaries);
-    if (iodata.model.crack_bdr_elements || iodata.model.add_bdr_elements)
+    if (iodata.model.crack_bdr_elements.value_or(true) || iodata.model.add_bdr_elements)
     {
       while (AddInterfaceBdrElements(iodata, smesh, face_to_be, comm) != 1)
       {
         // May require multiple calls due to early exit/retry approach.
       }
     }
+  }
+  else if (conforming)
+  {
+    Mpi::Warning("Refinement boxes and spheres make the mesh nonconformal, skipping mesh "
+                 "modification preprocessing steps!\n\n");
   }
   else
   {
@@ -263,6 +408,38 @@ std::unique_ptr<mfem::Mesh> Load(IoData &iodata, MPI_Comm comm)
   }
 
   return smesh;
+}
+
+std::vector<int> GetDefaultConductivitySheetAttributes(
+    const mfem::Mesh &mesh, const std::vector<config::ConductivityData> &conductivity)
+{
+  const int bdr_attr_max = mesh.bdr_attributes.Size() ? mesh.bdr_attributes.Max() : 0;
+  if (bdr_attr_max == 0)
+  {
+    return {};
+  }
+
+  // Unmark the attributes of which all boundary elements are interior, as for the interior
+  // sheets of SurfaceConductivityOperator.
+  mfem::Array<int> marker(bdr_attr_max);
+  marker = 1;
+  mesh.UnmarkInternalBoundaries(marker, true);
+  std::set<int> attrs;
+  for (const auto &data : conductivity)
+  {
+    if (data.crack_given)
+    {
+      continue;
+    }
+    for (const int attr : data.attributes)
+    {
+      if (attr > 0 && attr <= bdr_attr_max && !marker[attr - 1])
+      {
+        attrs.insert(attr);
+      }
+    }
+  }
+  return {attrs.begin(), attrs.end()};
 }
 
 std::unique_ptr<mfem::ParMesh> Partition(IoData &iodata, std::unique_ptr<mfem::Mesh> smesh,
@@ -290,7 +467,7 @@ std::unique_ptr<mfem::ParMesh> Partition(IoData &iodata, std::unique_ptr<mfem::M
   }
 
   // Broadcast cracked boundary attributes from root to all ranks.
-  if (iodata.model.crack_bdr_elements || iodata.model.add_bdr_elements)
+  if (iodata.model.crack_bdr_elements.value_or(true) || iodata.model.add_bdr_elements)
   {
     int size = iodata.boundaries.cracked_attributes.size();
     Mpi::Broadcast(1, &size, 0, comm);
@@ -311,20 +488,66 @@ std::unique_ptr<mfem::ParMesh> Partition(IoData &iodata, std::unique_ptr<mfem::M
       iodata.boundaries.cracked_attributes.insert(data.begin(), data.end());
     }
   }
+  if (iodata.model.crack_bdr_elements.value_or(false))
+  {
+    iodata.boundaries.split_impedance_attributes = iodata.boundaries.cracked_attributes;
+  }
+  ApplyPMLExtrusion(iodata, comm);
 
-  // Generate partitioning from the serial mesh on loading ranks.
+  // A mesh read in parallel, from its coarse mesh on every process, with nodes as for a
+  // mesh read whole (see LoadMesh); or, if the file does not match, the whole mesh, read as
+  // without the parallel read and nondimensionalized as the coarse mesh was.
+  std::unique_ptr<mfem::ParMesh> pmesh;
+  if (auto nc_file = std::move(iodata.nc_mesh_file))
+  {
+    pmesh = PartitionNCMeshFile(comm, *nc_file, std::move(smesh),
+                                iodata.units.GetMeshLengthRelativeScale(),
+                                refinement.maximum_imbalance);
+    nc_file.reset();
+    if (pmesh)
+    {
+      pmesh->EnsureNodes();
+    }
+    else
+    {
+      Mpi::Warning(comm,
+                   "The mesh \"{}\" cannot be read in parallel, so it is read whole!\n",
+                   iodata.model.mesh);
+      smesh = Load(iodata, comm, false);
+      if (smesh)
+      {
+        NondimensionalizeMesh(*smesh, iodata.units.GetMeshLengthRelativeScale());
+      }
+    }
+  }
+
+  // Generate partitioning from the serial mesh on loading ranks. An invalid partitioning
+  // file fails on all processes, since the others wait for their part of the mesh.
   std::unique_ptr<int[]> partitioning;
+  std::string part_error;
   if (smesh)
   {
-    partitioning = GetMeshPartitioning(*smesh, Mpi::Size(comm), iodata.model.partitioning);
+    partitioning = GetMeshPartitioning(*smesh, Mpi::Size(comm), iodata.model.partitioning,
+                                       true, &part_error);
+  }
+  if (!iodata.model.partitioning.empty())
+  {
+    bool valid = part_error.empty();
+    Mpi::GlobalAnd(1, &valid, comm);
+    MFEM_VERIFY(valid, "Invalid mesh partitioning file \""
+                           << iodata.model.partitioning << "\""
+                           << (part_error.empty() ? "" : " (" + part_error + ")") << "!");
   }
 
-  std::unique_ptr<mfem::ParMesh> pmesh;
-  if (use_mesh_partitioner)
+  if (!pmesh && use_mesh_partitioner)
   {
-    pmesh = DistributeMesh(comm, smesh, partitioning.get(), iodata.problem.output);
+    const auto &bm = iodata.solver.boundary_mode;
+    auto *fields = (bm.permittivity_field.empty() && bm.permeability_field.empty())
+                       ? nullptr
+                       : &iodata.boundary_mode_field_vertices;
+    pmesh = DistributeMesh(comm, smesh, partitioning.get(), iodata.problem.output, fields);
   }
-  else
+  else if (!pmesh)
   {
     // Send the preprocessed serial mesh and partitioning as a byte string. The
     // serialized mesh can exceed INT_MAX bytes for large meshes, so use a 64-bit
@@ -372,35 +595,6 @@ std::unique_ptr<mfem::ParMesh> Partition(IoData &iodata, std::unique_ptr<mfem::M
     MPI_Comm_free(&node_comm);
     pmesh = std::make_unique<mfem::ParMesh>(comm, *smesh, partitioning.get());
     smesh.reset();
-  }
-
-  // Debug: optionally write the partitioned and final meshes to tmp/ for inspection.
-  if constexpr (false)
-  {
-    auto tmp = fs::path(iodata.problem.output) / "tmp";
-    if (Mpi::Root(comm) && !fs::exists(tmp))
-    {
-      fs::create_directories(tmp);
-    }
-    int width = 1 + static_cast<int>(std::log10(Mpi::Size(comm) - 1));
-    std::unique_ptr<mfem::Mesh> gsmesh =
-        LoadMesh(iodata.model.mesh, iodata.model.remove_curvature, iodata.boundaries);
-    std::unique_ptr<int[]> gpartitioning = GetMeshPartitioning(*gsmesh, Mpi::Size(comm));
-    mfem::ParMesh gpmesh(comm, *gsmesh, gpartitioning.get(), 0);
-    {
-      std::string pfile =
-          mfem::MakeParFilename(tmp.string() + "part.", Mpi::Rank(comm), ".mesh", width);
-      std::ofstream fo(pfile);
-      fo.precision(MSH_FLT_PRECISION);
-      gpmesh.ParPrint(fo);
-    }
-    {
-      std::string pfile =
-          mfem::MakeParFilename(tmp.string() + "final.", Mpi::Rank(comm), ".mesh", width);
-      std::ofstream fo(pfile);
-      fo.precision(MSH_FLT_PRECISION);
-      pmesh->ParPrint(fo);
-    }
   }
 
   return pmesh;
@@ -808,6 +1002,7 @@ void ScaleMesh(mfem::Mesh &mesh, double L)
       std::transform(v, v + mesh.SpaceDimension(), v, [L](double val) { return val * L; });
     }
   }
+  ScaleNCMeshCoordinates(mesh, L);
   if (mesh.GetNodes())
   {
     *mesh.GetNodes() *= L;
@@ -828,6 +1023,70 @@ void DimensionalizeMesh(mfem::Mesh &mesh, double L)
 void NondimensionalizeMesh(mfem::Mesh &mesh, double L)
 {
   ScaleMesh(mesh, 1.0 / L);
+}
+
+ScopedDimensionalizeMesh::ScopedDimensionalizeMesh(mfem::Mesh &mesh, double L) : mesh(&mesh)
+{
+  // Copy everything that ScaleMesh scales, to put it back exactly.
+  vertices.SetSize(mesh.GetNV());
+  for (int i = 0; i < mesh.GetNV(); i++)
+  {
+    vertices[i].SetCoords(mesh.SpaceDimension(), mesh.GetVertex(i));
+  }
+  if (auto *pmesh = dynamic_cast<mfem::ParMesh *>(&mesh))
+  {
+    pmesh->face_nbr_vertices.Copy(face_nbr_vertices);
+  }
+  if (const auto *coordinates = GetNCMeshCoordinates(mesh))
+  {
+    coordinates->Copy(nc_coordinates);
+  }
+  if (mesh.GetNodes())
+  {
+    nodes = *mesh.GetNodes();
+    if (auto *pnodes = dynamic_cast<mfem::ParGridFunction *>(mesh.GetNodes()))
+    {
+      face_nbr_nodes = pnodes->FaceNbrData();
+    }
+  }
+  ScaleMesh(mesh, L);
+}
+
+void ScopedDimensionalizeMesh::Restore()
+{
+  if (!mesh)
+  {
+    return;
+  }
+  MFEM_VERIFY(vertices.Size() == mesh->GetNV(),
+              "The mesh changed while ScopedDimensionalizeMesh scaled it!");
+  for (int i = 0; i < mesh->GetNV(); i++)
+  {
+    std::copy_n(vertices[i](), mesh->SpaceDimension(), mesh->GetVertex(i));
+  }
+  if (auto *pmesh = dynamic_cast<mfem::ParMesh *>(mesh))
+  {
+    MFEM_VERIFY(face_nbr_vertices.Size() == pmesh->face_nbr_vertices.Size(),
+                "The mesh changed while ScopedDimensionalizeMesh scaled it!");
+    face_nbr_vertices.Copy(pmesh->face_nbr_vertices);
+  }
+  if (auto *coordinates = GetNCMeshCoordinates(*mesh))
+  {
+    MFEM_VERIFY(nc_coordinates.Size() == coordinates->Size(),
+                "The mesh changed while ScopedDimensionalizeMesh scaled it!");
+    nc_coordinates.Copy(*coordinates);
+  }
+  if (mesh->GetNodes())
+  {
+    MFEM_VERIFY(nodes.Size() == mesh->GetNodes()->Size(),
+                "The mesh changed while ScopedDimensionalizeMesh scaled it!");
+    *mesh->GetNodes() = nodes;
+    if (auto *pnodes = dynamic_cast<mfem::ParGridFunction *>(mesh->GetNodes()))
+    {
+      pnodes->FaceNbrData() = face_nbr_nodes;
+    }
+  }
+  mesh = nullptr;
 }
 
 void Nondimensionalize(const Units &units, mfem::Mesh &mesh)
@@ -1095,45 +1354,6 @@ void GetAxisAlignedBoundingBox(const mfem::ParMesh &mesh, const mfem::Array<int>
   Mpi::GlobalMax(dim, max.HostReadWrite(), mesh.GetComm());
 }
 
-double BoundingBox::Area() const
-{
-  const int dim = Dim();
-  if (dim == 3)
-  {
-    return 4.0 *
-           CVector3dMap(axes.GetColumn(0)).cross(CVector3dMap(axes.GetColumn(1))).norm();
-  }
-  // 2D: area of the parallelogram spanned by the two axis vectors (2D cross product).
-  const double *a0 = axes.GetColumn(0);
-  const double *a1 = axes.GetColumn(1);
-  return 4.0 * std::abs(a0[0] * a1[1] - a0[1] * a1[0]);
-}
-
-double BoundingBox::Volume() const
-{
-  if (Dim() < 3 || planar)
-  {
-    return 0.0;
-  }
-  return 2.0 * CVector3dMap(axes.GetColumn(2)).norm() * Area();
-}
-
-mfem::DenseMatrix BoundingBox::Normals() const
-{
-  const int dim = Dim();
-  mfem::DenseMatrix normals(axes);
-  for (int i = 0; i < dim; i++)
-  {
-    mfem::Vector col(normals.GetColumn(i), normals.Height());
-    double nrm = col.Norml2();
-    if (nrm > 0.0)
-    {
-      col /= nrm;
-    }
-  }
-  return normals;
-}
-
 mfem::Vector BoundingBox::Lengths() const
 {
   const int dim = Dim();
@@ -1150,31 +1370,6 @@ mfem::Vector BoundingBox::Lengths() const
     lengths(i) = 2.0 * std::sqrt(nrm);
   }
   return lengths;
-}
-
-mfem::Vector BoundingBox::Deviations(const mfem::Vector &direction) const
-{
-  const int dim = Dim();
-  const int h = axes.Height();
-  MFEM_VERIFY(direction.Size() == dim,
-              "Direction vector size must match bounding box dimension!");
-  double dir_norm = direction.Norml2();
-  mfem::Vector deviation_deg(dim);
-  for (int i = 0; i < dim; i++)
-  {
-    const double *col = axes.GetColumn(i);
-    double ax_norm = 0.0, dot = 0.0;
-    for (int j = 0; j < h; j++)
-    {
-      ax_norm += col[j] * col[j];
-      dot += direction(j) * col[j];
-    }
-    ax_norm = std::sqrt(ax_norm);
-    double cosine = (dir_norm > 0.0 && ax_norm > 0.0) ? dot / (dir_norm * ax_norm) : 0.0;
-    deviation_deg(i) =
-        std::acos(std::min(1.0, std::abs(cosine))) * (180.0 / std::numbers::pi);
-  }
-  return deviation_deg;
 }
 
 namespace
@@ -1207,16 +1402,6 @@ void TrimBoundingBox(BoundingBox &box, int sdim)
 
 }  // namespace
 
-BoundingBox GetBoundingBox(const mfem::ParMesh &mesh, const mfem::Array<int> &marker,
-                           bool bdr)
-{
-  std::vector<Eigen::Vector3d> vertices;
-  int dominant_rank = CollectPointCloudOnRoot(mesh, marker, bdr, vertices);
-  auto box = BoundingBoxFromPointCloud(mesh.GetComm(), vertices, dominant_rank);
-  TrimBoundingBox(box, mesh.SpaceDimension());
-  return box;
-}
-
 BoundingBox GetBoundingBall(const mfem::ParMesh &mesh, const mfem::Array<int> &marker,
                             bool bdr)
 {
@@ -1227,27 +1412,237 @@ BoundingBox GetBoundingBall(const mfem::ParMesh &mesh, const mfem::Array<int> &m
   return ball;
 }
 
-double GetProjectedLength(const mfem::ParMesh &mesh, const mfem::Array<int> &marker,
-                          bool bdr, const mfem::Vector &dir)
+namespace
 {
-  std::vector<Eigen::Vector3d> vertices;
-  int dominant_rank = CollectPointCloudOnRoot(mesh, marker, bdr, vertices);
-  double length;
-  if (dominant_rank == Mpi::Rank(mesh.GetComm()))
+
+// Call f(pointmat, RefG, geom) for each marked boundary element, with pointmat the points
+// of the element refined by RefG: its vertices, or on a curved mesh the points of 4 * order
+// subdivisions of each edge. The loop is serial, so that sums over the elements are
+// reproducible.
+template <typename Function>
+void ForEachMarkedBdrElement(const mfem::ParMesh &mesh, const mfem::Array<int> &marker,
+                             Function &&f)
+{
+  int ref = 1;
+  if (mesh.GetNodes())
   {
-    Eigen::Vector3d direction = Eigen::Vector3d::Zero();
-    for (int i = 0; i < dir.Size(); i++)
-    {
-      direction(i) = dir(i);
-    }
-    auto Dot = [&](const auto &x, const auto &y)
-    { return direction.dot(x) < direction.dot(y); };
-    auto p_min = std::ranges::min_element(vertices, Dot);
-    auto p_max = std::ranges::max_element(vertices, Dot);
-    length = (*p_max - *p_min).dot(direction.normalized());
+    mesh.GetNodes()->HostRead();
+    const int order = mesh.GetNodes()->FESpace()->GetMaxElementOrder();
+    ref = (order > 1) ? 4 * order : 1;
   }
-  Mpi::Broadcast(1, &length, dominant_rank, mesh.GetComm());
-  return length;
+  mfem::GeometryRefiner refiner;
+  mfem::IsoparametricTransformation T;
+  mfem::DenseMatrix pointmat;
+  for (int i = 0; i < mesh.GetNBE(); i++)
+  {
+    if (!marker[mesh.GetBdrAttribute(i) - 1])
+    {
+      continue;
+    }
+    mesh.GetBdrElementTransformation(i, &T);
+    const auto geom = T.GetGeometryType();
+    const mfem::RefinedGeometry &RefG = *refiner.Refine(geom, ref);
+    T.Transform(RefG.RefPts, pointmat);
+    f(pointmat, RefG, geom);
+  }
+}
+
+}  // namespace
+
+std::pair<double, double> GetProjectedInterval(const mfem::ParMesh &mesh,
+                                               const mfem::Array<int> &marker,
+                                               const mfem::Vector &dir)
+{
+  mfem::Vector unit_dir(dir);
+  unit_dir /= unit_dir.Norml2();
+  double x_min = mfem::infinity(), x_max = -mfem::infinity();
+  ForEachMarkedBdrElement(mesh, marker,
+                          [&](const mfem::DenseMatrix &pointmat, const auto &, auto)
+                          {
+                            for (int j = 0; j < pointmat.Width(); j++)
+                            {
+                              double x = 0.0;
+                              for (int d = 0; d < pointmat.Height(); d++)
+                              {
+                                x += pointmat(d, j) * unit_dir(d);
+                              }
+                              x_min = std::min(x_min, x);
+                              x_max = std::max(x_max, x);
+                            }
+                          });
+  Mpi::GlobalMin(1, &x_min, mesh.GetComm());
+  Mpi::GlobalMax(1, &x_max, mesh.GetComm());
+  MFEM_VERIFY(x_min <= x_max, "No marked boundary elements to project onto a direction!");
+  return {x_min, x_max};
+}
+
+double GetCrossSection(const mfem::ParMesh &mesh, const mfem::Array<int> &marker,
+                       const mfem::Vector &dir, double offset, mfem::Vector &centroid)
+{
+  // Cut each refined element, with quadrilaterals split into triangles, along the line (in
+  // 2D, at the point) joining the crossings of its edges. Points within round-off of the
+  // plane, relative to the coordinates of the element, are moved onto it, so that all
+  // elements sharing a point agree on its side.
+  const int sdim = mesh.SpaceDimension();
+  mfem::Vector unit_dir(dir);
+  unit_dir /= unit_dir.Norml2();
+  constexpr double snap_tol = 1.0e-12;
+  std::array<double, 4> sum = {};  // Measure, then its first moments
+  std::vector<double> s;
+  ForEachMarkedBdrElement(
+      mesh, marker,
+      [&](const mfem::DenseMatrix &pointmat, const mfem::RefinedGeometry &RefG,
+          mfem::Geometry::Type geom)
+      {
+        double scale = std::abs(offset);
+        s.resize(pointmat.Width());
+        for (int j = 0; j < pointmat.Width(); j++)
+        {
+          s[j] = -offset;
+          for (int d = 0; d < sdim; d++)
+          {
+            s[j] += pointmat(d, j) * unit_dir(d);
+            scale = std::max(scale, std::abs(pointmat(d, j)));
+          }
+        }
+        for (auto &s_j : s)
+        {
+          if (std::abs(s_j) <= snap_tol * scale)
+          {
+            s_j = 0.0;
+          }
+        }
+        auto Cut = [&](const int *v, int nv)
+        {
+          // Crossings of the edges of a segment (nv = 2) or triangle (nv = 3).
+          std::array<std::array<double, 3>, 2> x;
+          int n = 0;
+          for (int k = 0; k < ((nv == 2) ? 1 : nv); k++)
+          {
+            const int a = v[k], b = v[(k + 1) % nv];
+            if ((s[a] >= 0.0) != (s[b] >= 0.0))
+            {
+              const double t = s[a] / (s[a] - s[b]);
+              for (int d = 0; d < sdim; d++)
+              {
+                x[n][d] = pointmat(d, a) + t * (pointmat(d, b) - pointmat(d, a));
+              }
+              n++;
+            }
+          }
+          if (nv == 2 && n == 1)
+          {
+            sum[0] += 1.0;
+            for (int d = 0; d < sdim; d++)
+            {
+              sum[1 + d] += x[0][d];
+            }
+          }
+          else if (nv == 3 && n == 2)
+          {
+            double len = 0.0;
+            for (int d = 0; d < sdim; d++)
+            {
+              len += (x[1][d] - x[0][d]) * (x[1][d] - x[0][d]);
+            }
+            len = std::sqrt(len);
+            sum[0] += len;
+            for (int d = 0; d < sdim; d++)
+            {
+              sum[1 + d] += 0.5 * len * (x[0][d] + x[1][d]);
+            }
+          }
+        };
+        const int nv = mfem::Geometry::NumVerts[geom];
+        for (int k = 0; k < RefG.RefGeoms.Size(); k += nv)
+        {
+          const int *v = RefG.RefGeoms.GetData() + k;
+          if (nv == 4)
+          {
+            const std::array<int, 3> t1 = {v[0], v[1], v[2]}, t2 = {v[0], v[2], v[3]};
+            Cut(t1.data(), 3);
+            Cut(t2.data(), 3);
+          }
+          else
+          {
+            Cut(v, nv);
+          }
+        }
+      });
+  Mpi::GlobalSum(1 + sdim, sum.data(), mesh.GetComm());
+  centroid.SetSize(sdim);
+  for (int d = 0; d < sdim; d++)
+  {
+    centroid(d) = (sum[0] > 0.0) ? sum[1 + d] / sum[0] : 0.0;
+  }
+  return sum[0];
+}
+
+double GetSurfaceMoments(const mfem::ParMesh &mesh, const mfem::Array<int> &marker,
+                         mfem::Vector &centroid, mfem::DenseMatrix &covariance)
+{
+  // Integrate the area and first moments, then the second moments about the centroid, to
+  // avoid the cancellation of moments about a distant origin. The loops are serial, so that
+  // the sums are reproducible.
+  const int sdim = mesh.SpaceDimension();
+  mfem::IsoparametricTransformation T;
+  mfem::Vector x(sdim);
+  auto Integrate = [&](auto &&f)
+  {
+    for (int i = 0; i < mesh.GetNBE(); i++)
+    {
+      if (!marker[mesh.GetBdrAttribute(i) - 1])
+      {
+        continue;
+      }
+      mesh.GetBdrElementTransformation(i, &T);
+      const mfem::IntegrationRule &ir =
+          mfem::IntRules.Get(T.GetGeometryType(), 2 * T.Order() + T.OrderJ());
+      for (int j = 0; j < ir.GetNPoints(); j++)
+      {
+        const mfem::IntegrationPoint &ip = ir.IntPoint(j);
+        T.SetIntPoint(&ip);
+        T.Transform(ip, x);
+        f(ip.weight * T.Weight(), x);
+      }
+    }
+  };
+  std::vector<double> first(1 + sdim, 0.0);  // Area, then the first moments
+  Integrate(
+      [&](double w, const mfem::Vector &x)
+      {
+        first[0] += w;
+        for (int d = 0; d < sdim; d++)
+        {
+          first[1 + d] += w * x(d);
+        }
+      });
+  Mpi::GlobalSum(1 + sdim, first.data(), mesh.GetComm());
+  const double area = first[0];
+  centroid.SetSize(sdim);
+  for (int d = 0; d < sdim; d++)
+  {
+    centroid(d) = (area > 0.0) ? first[1 + d] / area : 0.0;
+  }
+  covariance.SetSize(sdim);
+  covariance = 0.0;
+  Integrate(
+      [&](double w, const mfem::Vector &x)
+      {
+        for (int d1 = 0; d1 < sdim; d1++)
+        {
+          for (int d2 = 0; d2 < sdim; d2++)
+          {
+            covariance(d1, d2) += w * (x(d1) - centroid(d1)) * (x(d2) - centroid(d2));
+          }
+        }
+      });
+  Mpi::GlobalSum(sdim * sdim, covariance.Data(), mesh.GetComm());
+  if (area > 0.0)
+  {
+    covariance *= 1.0 / area;
+  }
+  return area;
 }
 
 double GetDistanceFromPoint(const mfem::ParMesh &mesh, const mfem::Array<int> &marker,
@@ -1403,8 +1798,8 @@ namespace
 
 // Trait helpers dispatching between serial (mfem::SubMesh / mfem::Mesh) and parallel
 // (mfem::ParSubMesh / mfem::ParMesh) submesh primitives so a single templated body
-// serves both. The serial versions return MPI_COMM_SELF and identity vertex indices;
-// collectives over MPI_COMM_SELF degenerate to no-ops.
+// serves both. The serial versions return MPI_COMM_SELF; collectives over MPI_COMM_SELF
+// degenerate to no-ops.
 inline MPI_Comm GetSubMeshComm(const mfem::SubMesh &)
 {
   return MPI_COMM_SELF;
@@ -1412,55 +1807,6 @@ inline MPI_Comm GetSubMeshComm(const mfem::SubMesh &)
 inline MPI_Comm GetSubMeshComm(const mfem::ParSubMesh &s)
 {
   return s.GetComm();
-}
-
-inline void GetParentGlobalVertexIndices(const mfem::Mesh &parent,
-                                         mfem::Array<HYPRE_BigInt> &gi)
-{
-  gi.SetSize(parent.GetNV());
-  for (int i = 0; i < parent.GetNV(); i++)
-  {
-    gi[i] = i;
-  }
-}
-inline void GetParentGlobalVertexIndices(const mfem::ParMesh &parent,
-                                         mfem::Array<HYPRE_BigInt> &gi)
-{
-  // For an NC parmesh, parent.GetGlobalVertexIndices internally builds an order-1 H1
-  // ParFiniteElementSpace and calls GetGlobalTDofNumber on every vertex DoF. NC parmesh
-  // GetGlobalTDofNumber asserts that the ldof is a true DoF, which is not guaranteed for
-  // shared vertices. Use the NCMesh node-id table directly: node ids are rank-consistent.
-  // Include ghost-only vertex indices as well as [0, GetNV()), because a local slave edge
-  // can refer to a ghost-owned master whose MeshId endpoints are outside the local ParMesh
-  // vertex range.
-  if (parent.Nonconforming())
-  {
-    const auto &ncmesh = *parent.ncmesh;
-    int max_vertex = parent.GetNV() - 1;
-    for (int n = 0; n < ncmesh.GetNumNodes(); n++)
-    {
-      const auto &node = ncmesh.GetNode(n);
-      if (node.HasVertex())
-      {
-        max_vertex = std::max(max_vertex, node.vert_index);
-      }
-    }
-    gi.SetSize(max_vertex + 1);
-    gi = -1;
-    for (int n = 0; n < ncmesh.GetNumNodes(); n++)
-    {
-      const auto &node = ncmesh.GetNode(n);
-      // Nodes beyond the ghost layer still have vertex references but retain a negative
-      // vert_index (e.g. -4). Only numbered local and ghost vertices belong in this map.
-      if (node.HasVertex() && node.vert_index >= 0)
-      {
-        gi[node.vert_index] = n;
-      }
-    }
-    return;
-  }
-  gi.SetSize(parent.GetNV());
-  parent.GetGlobalVertexIndices(gi);
 }
 
 // Parent neighbor-transformation lookup. ParMesh delegates to the Palace helper that
@@ -1514,133 +1860,444 @@ void RemapSubMeshAttributes(SubMeshT &submesh)
   submesh.SetAttributes();
 }
 
+namespace
+{
+
+// The submesh boundary edges and parent boundary face edges matched below can be owned by
+// different processes, and on a nonconforming mesh one can contain the other rather than
+// equal it. Neither the ParMesh vertex or edge numbering, nor the NCMesh node ids, nor the
+// slave/master classification of edges (which only reflects the elements a process sees)
+// identify an edge consistently across processes after parallel refinement and
+// rebalancing, so edges are matched geometrically: an edge contains another if the
+// endpoints of the other lie on it. This is tested on the process which owns the
+// containing edge, where its exact (possibly curved) geometry is available, against the
+// endpoints of the edges of all processes. Each matching is done in both directions, once
+// with each set of edges gathered.
+
+// Tolerance of the containment test, relative to the edge lengths. The two sides of a
+// cracked internal boundary are only separated by CrackDisplacementFactor (by default
+// 1.0e-12) times the mesh size, so they match as one.
+constexpr double EDGE_REL_TOL = 1.0e-6;
+
+// The exact geometry of a mesh edge, for testing whether points lie on it.
+class EdgeCurve
+{
+private:
+  int sdim, order;
+  mutable mfem::IsoparametricTransformation T;
+  mutable mfem::IntegrationPoint ip;
+  // Points at the parameters k / (2 order), k = 0, ..., 2 order.
+  std::vector<double> samples;
+
+  void Eval(double t, double *x) const
+  {
+    ip.x = t;
+    mfem::Vector xv(x, sdim);
+    T.Transform(ip, xv);
+  }
+
+public:
+  std::array<double, 3> bb_min = {0.0, 0.0, 0.0}, bb_max = {0.0, 0.0, 0.0};
+  double length = 0.0;  // Distance between the endpoints
+
+  EdgeCurve(const mfem::Mesh &mesh, int edge) : sdim(mesh.SpaceDimension())
+  {
+    // Use the edge transformation rather than the vertex coordinates, which are not kept
+    // up to date with the nodes of a mesh with a nodal grid function.
+    mesh.GetEdgeTransformation(edge, &T);
+    order = std::max(T.GetFE()->GetOrder(), 1);
+    const int n = 2 * order + 1;
+    samples.resize(static_cast<std::size_t>(n) * sdim);
+    for (int k = 0; k < n; k++)
+    {
+      Eval(static_cast<double>(k) / (n - 1), samples.data() + k * sdim);
+    }
+    double l2 = 0.0;
+    for (int d = 0; d < sdim; d++)
+    {
+      const double c = samples[(n - 1) * sdim + d] - samples[d];
+      l2 += c * c;
+    }
+    length = std::sqrt(l2);
+    // The bounding box of the samples, enlarged to contain the curve between them.
+    const double margin = (order > 1 ? 0.25 : EDGE_REL_TOL) * length;
+    for (int d = 0; d < sdim; d++)
+    {
+      bb_min[d] = mfem::infinity();
+      bb_max[d] = -mfem::infinity();
+      for (int k = 0; k < n; k++)
+      {
+        bb_min[d] = std::min(bb_min[d], samples[k * sdim + d]);
+        bb_max[d] = std::max(bb_max[d], samples[k * sdim + d]);
+      }
+      bb_min[d] -= margin;
+      bb_max[d] += margin;
+    }
+  }
+
+  const double *Point(int k) const { return samples.data() + k * sdim; }
+  const double *Endpoint(int k) const { return Point(k == 0 ? 0 : 2 * order); }
+
+  // Distance from a point to the curve: closest sample, then Gauss-Newton on the edge
+  // parameter, which converges in one step for straight edges.
+  double Distance(const double *p) const
+  {
+    const int n = 2 * order + 1;
+    auto Dist2 = [this, p](const double *x)
+    {
+      double d2 = 0.0;
+      for (int d = 0; d < sdim; d++)
+      {
+        d2 += (x[d] - p[d]) * (x[d] - p[d]);
+      }
+      return d2;
+    };
+    int k0 = 0;
+    for (int k = 1; k < n; k++)
+    {
+      if (Dist2(Point(k)) < Dist2(Point(k0)))
+      {
+        k0 = k;
+      }
+    }
+    double t = static_cast<double>(k0) / (n - 1);
+    std::array<double, 3> x;
+    for (int it = 0; it < 20; it++)
+    {
+      Eval(t, x.data());
+      T.SetIntPoint(&ip);
+      const auto &J = T.Jacobian();
+      double g = 0.0, h = 0.0;
+      for (int d = 0; d < sdim; d++)
+      {
+        g += J(d, 0) * (x[d] - p[d]);
+        h += J(d, 0) * J(d, 0);
+      }
+      if (h <= 0.0)
+      {
+        break;
+      }
+      const double t_new = std::clamp(t - g / h, 0.0, 1.0);
+      const bool converged = std::abs(t_new - t) < 1.0e-14;
+      t = t_new;
+      if (converged)
+      {
+        break;
+      }
+    }
+    Eval(t, x.data());
+    return std::sqrt(Dist2(x.data()));
+  }
+
+  // Whether the edge with the given endpoints and length lies on this edge.
+  bool Contains(const double *p0, const double *p1, double other_length) const
+  {
+    const double tol = EDGE_REL_TOL * std::max(length, other_length);
+    return Distance(p0) <= tol && Distance(p1) <= tol;
+  }
+};
+
+// A set of edges given by their endpoints (two points of the space dimension each), with
+// a search for the edges whose bounding box overlaps a given box. The bounding boxes are
+// those of the endpoints, unless given (min and max corners of each edge in turn).
+class EdgeSearch
+{
+private:
+  int sdim, axis = 0;
+  std::vector<double> pts, bb_min, bb_max, length, sorted_min;
+  std::vector<int> order;
+  double max_extent = 0.0;
+
+public:
+  // Global bounding box of the endpoints, and a tolerance for box tests relative to its
+  // size.
+  std::vector<double> glob_min, glob_max;
+  double bb_tol = 0.0;
+
+  EdgeSearch(std::vector<double> &&points, int sdim, const std::vector<double> &boxes = {})
+    : sdim(sdim), pts(std::move(points)), glob_min(sdim, mfem::infinity()),
+      glob_max(sdim, -mfem::infinity())
+  {
+    const int n = Size();
+    MFEM_VERIFY(boxes.empty() || boxes.size() == static_cast<std::size_t>(n) * 2 * sdim,
+                "Invalid edge bounding boxes!");
+    bb_min.resize(static_cast<std::size_t>(n) * sdim);
+    bb_max.resize(static_cast<std::size_t>(n) * sdim);
+    length.resize(n);
+    for (int i = 0; i < n; i++)
+    {
+      const double *p = Endpoint(i, 0), *q = Endpoint(i, 1);
+      double l2 = 0.0;
+      for (int d = 0; d < sdim; d++)
+      {
+        bb_min[i * sdim + d] =
+            boxes.empty() ? std::min(p[d], q[d]) : boxes[2 * i * sdim + d];
+        bb_max[i * sdim + d] =
+            boxes.empty() ? std::max(p[d], q[d]) : boxes[(2 * i + 1) * sdim + d];
+        glob_min[d] = std::min(glob_min[d], bb_min[i * sdim + d]);
+        glob_max[d] = std::max(glob_max[d], bb_max[i * sdim + d]);
+        l2 += (q[d] - p[d]) * (q[d] - p[d]);
+      }
+      length[i] = std::sqrt(l2);
+    }
+    double extent = 0.0;
+    for (int d = 0; d < sdim && n > 0; d++)
+    {
+      if (glob_max[d] - glob_min[d] > extent)
+      {
+        extent = glob_max[d] - glob_min[d];
+        axis = d;
+      }
+    }
+    bb_tol = 1.0e-8 * extent;
+    order.resize(n);
+    std::iota(order.begin(), order.end(), 0);
+    std::sort(order.begin(), order.end(), [this](int a, int b)
+              { return bb_min[a * this->sdim + axis] < bb_min[b * this->sdim + axis]; });
+    sorted_min.resize(n);
+    for (int j = 0; j < n; j++)
+    {
+      sorted_min[j] = bb_min[order[j] * sdim + axis];
+      max_extent = std::max(max_extent, bb_max[order[j] * sdim + axis] - sorted_min[j]);
+    }
+  }
+
+  int Size() const { return static_cast<int>(pts.size()) / (2 * sdim); }
+  const double *Endpoint(int i, int k) const
+  {
+    return pts.data() + (static_cast<std::size_t>(i) * 2 + k) * sdim;
+  }
+  double Length(int i) const { return length[i]; }
+
+  // Whether a box overlaps the global bounding box.
+  bool Overlaps(const double *q_min, const double *q_max) const
+  {
+    for (int d = 0; d < sdim; d++)
+    {
+      if (q_max[d] < glob_min[d] - bb_tol || q_min[d] > glob_max[d] + bb_tol)
+      {
+        return false;
+      }
+    }
+    return Size() > 0;
+  }
+
+  // Call f(i) for the edges whose endpoints' bounding box overlaps the given box.
+  template <typename F>
+  void ForEachCandidate(const double *q_min, const double *q_max, F &&f) const
+  {
+    auto it = std::lower_bound(sorted_min.begin(), sorted_min.end(),
+                               q_min[axis] - max_extent - bb_tol);
+    for (auto j = static_cast<int>(it - sorted_min.begin());
+         j < Size() && sorted_min[j] <= q_max[axis] + bb_tol; j++)
+    {
+      const int i = order[j];
+      bool overlap = true;
+      for (int d = 0; d < sdim && overlap; d++)
+      {
+        overlap = bb_max[i * sdim + d] >= q_min[d] - bb_tol &&
+                  bb_min[i * sdim + d] <= q_max[d] + bb_tol;
+      }
+      if (overlap)
+      {
+        f(i);
+      }
+    }
+  }
+};
+
+// Gather the given values from all processes, returning them concatenated in order of rank
+// and the offsets of the values of each rank.
+template <typename T>
+std::vector<T> GatherAll(const std::vector<T> &local, MPI_Comm comm,
+                         std::vector<int> *offsets = nullptr)
+{
+  const int size = Mpi::Size(comm);
+  const int count = static_cast<int>(local.size());
+  std::vector<int> counts(size), displs(size);
+  Mpi::Allgather(1, &count, counts.data(), comm);
+  int total = 0;
+  for (int r = 0; r < size; r++)
+  {
+    displs[r] = total;
+    total += counts[r];
+  }
+  std::vector<T> all(total);
+  Mpi::Allgatherv(count, local.data(), all.data(), counts.data(), displs.data(), comm);
+  if (offsets)
+  {
+    offsets->assign(displs.begin(), displs.end());
+    offsets->push_back(total);
+  }
+  return all;
+}
+
+// The curve (in parent coordinates) of a submesh edge: the submesh coordinates may already
+// have been projected to 2D.
+template <class SubMeshT>
+EdgeCurve GetSubMeshEdgeCurve(const SubMeshT &submesh, int submesh_edge)
+{
+  const mfem::Array<int> &parent_edge_map = submesh.GetParentEdgeIDMap();
+  MFEM_VERIFY(submesh_edge >= 0 && submesh_edge < parent_edge_map.Size() &&
+                  parent_edge_map[submesh_edge] >= 0,
+              "Submesh edge has no parent edge!");
+  return EdgeCurve(*submesh.GetParent(), parent_edge_map[submesh_edge]);
+}
+
+void AppendEndpoints(const EdgeCurve &curve, int sdim, std::vector<double> &pts)
+{
+  for (int k = 0; k < 2; k++)
+  {
+    pts.insert(pts.end(), curve.Endpoint(k), curve.Endpoint(k) + sdim);
+  }
+}
+
+void AppendBoundingBox(const EdgeCurve &curve, int sdim, std::vector<double> &boxes)
+{
+  boxes.insert(boxes.end(), curve.bb_min.begin(), curve.bb_min.begin() + sdim);
+  boxes.insert(boxes.end(), curve.bb_max.begin(), curve.bb_max.begin() + sdim);
+}
+
+// Whether both endpoints of an edge lie in a box, within a tolerance.
+bool EndpointsInside(const EdgeCurve &curve, int sdim, const std::vector<double> &q_min,
+                     const std::vector<double> &q_max, double tol)
+{
+  for (int k = 0; k < 2; k++)
+  {
+    for (int d = 0; d < sdim; d++)
+    {
+      const double x = curve.Endpoint(k)[d];
+      if (x < q_min[d] - tol || x > q_max[d] + tol)
+      {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+// The local edges of the parent boundary faces with the given attributes, as (edge,
+// attribute) pairs with each pair listed once.
+template <typename AttrFilter>
+std::vector<std::pair<int, int>> GetParentBoundaryEdges(const mfem::Mesh &parent,
+                                                        AttrFilter &&keep)
+{
+  std::set<std::pair<int, int>> edge_attrs;
+  mfem::Array<int> edges, orientations;
+  for (int be = 0; be < parent.GetNBE(); be++)
+  {
+    const int attr = parent.GetBdrAttribute(be);
+    if (!keep(attr))
+    {
+      continue;
+    }
+    parent.GetBdrElementEdges(be, edges, orientations);
+    for (int edge : edges)
+    {
+      edge_attrs.insert({edge, attr});
+    }
+  }
+  return {edge_attrs.begin(), edge_attrs.end()};
+}
+
+}  // namespace
+
 template <class SubMeshT>
 void RemapSubMeshBdrAttributes(SubMeshT &submesh, const mfem::Array<int> &surface_attrs)
 {
   MFEM_VERIFY(submesh.GetFrom() == mfem::SubMesh::From::Boundary,
               "RemapSubMeshBdrAttributes requires a boundary submesh!");
 
+  // Give each submesh boundary (perimeter) edge the attribute of the parent boundary face
+  // it lies on, other than the selected surface itself. If several physical boundaries
+  // meet at the same edge, choose the smallest attribute deterministically; an edge with
+  // no adjacent non-surface parent boundary keeps MFEM's generated attribute (it can be an
+  // artificial NC submesh boundary). The edges are matched geometrically, see above.
   const auto &parent = *submesh.GetParent();
   MPI_Comm comm = GetSubMeshComm(submesh);
+  const int sdim = parent.SpaceDimension();
+  std::unordered_set<int> surface_attr_set(surface_attrs.begin(), surface_attrs.end());
 
-  std::unordered_set<int> surface_attr_set;
-  for (int attr : surface_attrs)
+  // Gather the endpoints and bounding boxes of the submesh boundary edges.
+  const int nbe = submesh.GetNBE();
+  std::vector<double> local_sub_pts, local_sub_boxes;
+  local_sub_pts.reserve(static_cast<std::size_t>(nbe) * 2 * sdim);
+  local_sub_boxes.reserve(static_cast<std::size_t>(nbe) * 2 * sdim);
+  for (int sbe = 0; sbe < nbe; sbe++)
   {
-    surface_attr_set.insert(attr);
+    const EdgeCurve sub = GetSubMeshEdgeCurve(submesh, submesh.GetBdrElementFaceIndex(sbe));
+    AppendEndpoints(sub, sdim, local_sub_pts);
+    AppendBoundingBox(sub, sdim, local_sub_boxes);
   }
-
-  // Rank-independent edge identifiers: ParMesh global vertex indices, or [0..NV) for
-  // serial. Edges at the intersection of two parent boundary faces may live on different
-  // ranks, so a stable identifier is needed before the Allgather.
-  mfem::Array<HYPRE_BigInt> pvert_gi;
-  GetParentGlobalVertexIndices(parent, pvert_gi);
-
-  // A nonconforming child edge and the coarse edge containing it have different endpoint
-  // pairs. MFEM already records that ancestry; canonicalize slave edges to the master
-  // MeshId before comparing attributes instead of recovering the relationship from
-  // coordinates. A master can be ghost-owned and therefore have no locally addressable
-  // ParMesh edge index, but its NCMesh MeshId still exposes the endpoint vertices.
-  mfem::Array<int> vertices;
-  auto EdgeKey = [&](int edge)
+  std::vector<int> sub_offsets;
+  const EdgeSearch sub_edges(GatherAll(local_sub_pts, comm, &sub_offsets), sdim,
+                             GatherAll(local_sub_boxes, comm));
+  const int nedges = sub_edges.Size();
+  if (nedges == 0)
   {
-    if (parent.Nonconforming())
-    {
-      const auto &edge_list = parent.ncmesh->GetEdgeList();
-      const auto id_and_type = edge_list.GetMeshIdAndType(edge);
-      if (id_and_type.type == mfem::NCMesh::NCList::MeshIdType::SLAVE)
-      {
-        const auto *slave = static_cast<const mfem::NCMesh::Slave *>(id_and_type.id);
-        MFEM_ASSERT(slave != nullptr && slave->master >= 0,
-                    "Invalid nonconforming slave-edge ancestry!");
-        const auto master = edge_list.GetMeshIdAndType(slave->master);
-        MFEM_ASSERT(master.id != nullptr,
-                    "Could not resolve nonconforming master-edge ancestry!");
-        int master_vertices[2];
-        parent.ncmesh->GetEdgeVertices(*master.id, master_vertices);
-        vertices.SetSize(2);
-        vertices[0] = master_vertices[0];
-        vertices[1] = master_vertices[1];
-      }
-      else
-      {
-        parent.GetEdgeVertices(edge, vertices);
-      }
-    }
-    else
-    {
-      parent.GetEdgeVertices(edge, vertices);
-    }
-    MFEM_ASSERT(vertices.Size() == 2 && vertices[0] >= 0 && vertices[0] < pvert_gi.Size() &&
-                    vertices[1] >= 0 && vertices[1] < pvert_gi.Size(),
-                "Invalid canonical edge vertices!");
-    const int gv0 = static_cast<int>(pvert_gi[vertices[0]]);
-    const int gv1 = static_cast<int>(pvert_gi[vertices[1]]);
-    MFEM_ASSERT(gv0 >= 0 && gv1 >= 0, "Invalid global canonical edge vertices!");
-    return std::make_pair(std::min(gv0, gv1), std::max(gv0, gv1));
-  };
+    return;
+  }
+  const int offset = sub_offsets[Mpi::Rank(comm)] / (2 * sdim);
+  std::vector<int> attr(nedges, std::numeric_limits<int>::max());
 
-  // Collect the physical parent-boundary attribute associated with each canonical edge.
-  // The selected mode surface also contributes records for its perimeter; an adjacent
-  // non-surface attribute takes precedence. If several physical boundaries meet at the
-  // same edge, choose the smallest attribute deterministically.
-  constexpr int edge_attr_record_size = 4;
-  std::vector<int> local_edge_attrs;
-  mfem::Array<int> edges, orientations;
-  for (int be = 0; be < parent.GetNBE(); be++)
+  // Submesh edges lying on local parent boundary face edges, and gather the endpoints of
+  // the parent boundary face edges lying on the surface for the converse.
+  std::vector<double> local_wall_pts;
+  std::vector<int> local_wall_attrs;
+  for (const auto &edge_attr :
+       GetParentBoundaryEdges(parent, [&](int a) { return !surface_attr_set.contains(a); }))
   {
-    const int attr = parent.GetBdrAttribute(be);
-    const bool is_surface = surface_attr_set.contains(attr);
-    parent.GetBdrElementEdges(be, edges, orientations);
-    for (int edge : edges)
+    // Not a structured binding, which OpenMP does not support capturing in the lambda.
+    const int be_attr = edge_attr.second;
+    const EdgeCurve wall(parent, edge_attr.first);
+    if (!sub_edges.Overlaps(wall.bb_min.data(), wall.bb_max.data()))
     {
-      const auto [gv0, gv1] = EdgeKey(edge);
-      local_edge_attrs.insert(local_edge_attrs.end(), {gv0, gv1, attr, is_surface ? 1 : 0});
+      continue;
+    }
+    sub_edges.ForEachCandidate(wall.bb_min.data(), wall.bb_max.data(),
+                               [&](int i)
+                               {
+                                 if (be_attr < attr[i] &&
+                                     wall.Contains(sub_edges.Endpoint(i, 0),
+                                                   sub_edges.Endpoint(i, 1),
+                                                   sub_edges.Length(i)))
+                                 {
+                                   attr[i] = be_attr;
+                                 }
+                               });
+    if (EndpointsInside(wall, sdim, sub_edges.glob_min, sub_edges.glob_max,
+                        sub_edges.bb_tol))
+    {
+      AppendEndpoints(wall, sdim, local_wall_pts);
+      local_wall_attrs.push_back(be_attr);
     }
   }
 
-  const int local_count = static_cast<int>(local_edge_attrs.size());
-  std::vector<int> recv_counts(Mpi::Size(comm));
-  Mpi::Allgather(1, &local_count, recv_counts.data(), comm);
-  std::vector<int> displs(Mpi::Size(comm));
-  int total = 0;
-  for (int i = 0; i < Mpi::Size(comm); i++)
+  // Parent boundary face edges lying on local submesh boundary edges.
+  const std::vector<int> wall_attrs = GatherAll(local_wall_attrs, comm);
+  const EdgeSearch walls(GatherAll(local_wall_pts, comm), sdim);
+  for (int sbe = 0; sbe < nbe && walls.Size() > 0; sbe++)
   {
-    displs[i] = total;
-    total += recv_counts[i];
+    const EdgeCurve sub = GetSubMeshEdgeCurve(submesh, submesh.GetBdrElementFaceIndex(sbe));
+    int &a = attr[offset + sbe];
+    walls.ForEachCandidate(
+        sub.bb_min.data(), sub.bb_max.data(),
+        [&](int i)
+        {
+          if (wall_attrs[i] < a &&
+              sub.Contains(walls.Endpoint(i, 0), walls.Endpoint(i, 1), walls.Length(i)))
+          {
+            a = wall_attrs[i];
+          }
+        });
   }
-  std::vector<int> all_edge_attrs(total);
-  Mpi::Allgatherv(local_count, local_edge_attrs.data(), all_edge_attrs.data(),
-                  recv_counts.data(), displs.data(), comm);
+  Mpi::GlobalMin(nedges, attr.data(), comm);
 
-  std::map<std::pair<int, int>, int> edge_to_attr;
-  for (int i = 0; i < total / edge_attr_record_size; i++)
+  for (int sbe = 0; sbe < nbe; sbe++)
   {
-    const int *record = all_edge_attrs.data() + edge_attr_record_size * i;
-    const auto key = std::make_pair(record[0], record[1]);
-    const int attr = record[2];
-    const bool is_surface = record[3] != 0;
-    auto [it, inserted] = edge_to_attr.try_emplace(key, attr);
-    if (!inserted && !is_surface)
+    if (attr[offset + sbe] != std::numeric_limits<int>::max())
     {
-      const bool current_is_surface = surface_attr_set.contains(it->second);
-      it->second = current_is_surface ? attr : std::min(it->second, attr);
-    }
-  }
-
-  // Map every submesh perimeter edge through the same NC ancestry. A surface-only match is
-  // left at MFEM's generated attribute: it can be an artificial NC submesh boundary with no
-  // adjacent physical parent boundary.
-  const mfem::Array<int> &parent_edge_map = submesh.GetParentEdgeIDMap();
-  for (int sbe = 0; sbe < submesh.GetNBE(); sbe++)
-  {
-    const int submesh_edge = submesh.GetBdrElementFaceIndex(sbe);
-    MFEM_ASSERT(submesh_edge >= 0 && submesh_edge < parent_edge_map.Size(),
-                "Submesh boundary element edge index out of range!");
-    const auto key = EdgeKey(parent_edge_map[submesh_edge]);
-    const auto it = edge_to_attr.find(key);
-    if (it != edge_to_attr.end() && !surface_attr_set.contains(it->second))
-    {
-      submesh.SetBdrAttribute(sbe, it->second);
+      submesh.SetBdrAttribute(sbe, attr[offset + sbe]);
     }
   }
 
@@ -1655,123 +2312,219 @@ void AddSubMeshInternalBoundaryElements(SubMeshT &submesh,
 {
   MFEM_VERIFY(submesh.GetFrom() == mfem::SubMesh::From::Boundary,
               "AddSubMeshInternalBoundaryElements requires a boundary submesh!");
-
   if (internal_bdr_attrs.empty())
   {
     return;
   }
 
+  // Add a submesh boundary element on each interior submesh edge lying on a parent
+  // boundary face with one of the given attributes (for example an uncracked PEC sheet
+  // crossing the surface), with the smallest such attribute. The edges are matched
+  // geometrically, see above. On a nonconforming submesh, boundary elements are only
+  // added on conforming and slave edges, not on master edges (whose essential degrees of
+  // freedom follow from their slaves). An edge shared by several processes is added by
+  // the lowest of them, so that it is only integrated over once.
   const auto &parent = *submesh.GetParent();
-
-  // Build a set of surface and internal boundary attributes for quick lookup.
-  std::unordered_set<int> surface_attr_set, internal_attr_set;
-  for (int i = 0; i < surface_attrs.Size(); i++)
-  {
-    surface_attr_set.insert(surface_attrs[i]);
-  }
+  MPI_Comm comm = GetSubMeshComm(submesh);
+  const int rank = Mpi::Rank(comm);
+  const int sdim = parent.SpaceDimension();
+  std::unordered_set<int> surface_attr_set(surface_attrs.begin(), surface_attrs.end());
+  std::unordered_set<int> internal_attr_set;
   for (int a : internal_bdr_attrs)
   {
-    internal_attr_set.insert(a);
+    if (!surface_attr_set.contains(a))
+    {
+      internal_attr_set.insert(a);
+    }
   }
 
-  // Build a map from parent edge index to the parent boundary face attribute that should
-  // generate an internal boundary element. We want edges that belong to a parent boundary
-  // face in internal_bdr_attrs AND also belong to a parent boundary face in surface_attrs
-  // (i.e., the edge lies at the intersection of the selected surface with an internal
-  // boundary face).
-  std::unordered_map<int, int> edge_to_internal_attr;
-  mfem::Array<int> edges, orientations;
-  for (int be = 0; be < parent.GetNBE(); be++)
+  // Candidate submesh edges: interior (not already boundary), non-master edges.
+  std::unordered_set<int> bdr_edges;
+  for (int sbe = 0; sbe < submesh.GetNBE(); sbe++)
   {
-    int attr = parent.GetBdrAttribute(be);
-    if (!internal_attr_set.contains(attr))
-    {
-      continue;  // Not an internal boundary attribute
-    }
-    parent.GetBdrElementEdges(be, edges, orientations);
-    for (int j = 0; j < edges.Size(); j++)
-    {
-      edge_to_internal_attr[edges[j]] = attr;
-    }
+    bdr_edges.insert(submesh.GetBdrElementFaceIndex(sbe));
   }
-
-  // Now find parent edges that also belong to the surface (the selected face region).
-  // These are the edges where the internal boundary intersects the surface.
-  std::unordered_set<int> surface_edges;
-  for (int be = 0; be < parent.GetNBE(); be++)
+  std::vector<int> cand_edges;
+  std::vector<double> glob_min(sdim, mfem::infinity()), glob_max(sdim, -mfem::infinity());
+  for (int e = 0; e < submesh.GetNEdges(); e++)
   {
-    int attr = parent.GetBdrAttribute(be);
-    if (!surface_attr_set.contains(attr))
+    const EdgeCurve curve = GetSubMeshEdgeCurve(submesh, e);
+    for (int d = 0; d < sdim; d++)
     {
-      continue;  // Not a surface face
+      glob_min[d] = std::min(glob_min[d], curve.bb_min[d]);
+      glob_max[d] = std::max(glob_max[d], curve.bb_max[d]);
     }
-    parent.GetBdrElementEdges(be, edges, orientations);
-    for (int j = 0; j < edges.Size(); j++)
+    if (bdr_edges.contains(e) ||
+        (submesh.Nonconforming() && submesh.GetFaceInformation(e).IsNonconformingCoarse()))
     {
-      surface_edges.insert(edges[j]);
+      continue;
     }
+    cand_edges.push_back(e);
   }
-
-  // Find the intersection: parent edges that are both in an internal boundary face AND
-  // in a surface face.
-  std::unordered_map<int, int> intersection_edges;
-  for (const auto &[edge, attr] : edge_to_internal_attr)
+  Mpi::GlobalMin(sdim, glob_min.data(), comm);
+  Mpi::GlobalMax(sdim, glob_max.data(), comm);
+  double extent = 0.0;
+  for (int d = 0; d < sdim; d++)
   {
-    if (surface_edges.contains(edge))
+    extent = std::max(extent, glob_max[d] - glob_min[d]);
+  }
+  const double bb_tol = 1.0e-8 * extent;
+
+  // Gather the endpoints of the internal boundary face edges lying on the surface.
+  const auto internal_edges =
+      GetParentBoundaryEdges(parent, [&](int a) { return internal_attr_set.contains(a); });
+  std::vector<double> local_wall_pts, local_wall_boxes;
+  std::vector<int> local_wall_attrs;
+  for (const auto &[edge, be_attr] : internal_edges)
+  {
+    const EdgeCurve wall(parent, edge);
+    if (EndpointsInside(wall, sdim, glob_min, glob_max, bb_tol))
     {
-      intersection_edges[edge] = attr;
+      AppendEndpoints(wall, sdim, local_wall_pts);
+      AppendBoundingBox(wall, sdim, local_wall_boxes);
+      local_wall_attrs.push_back(be_attr);
     }
   }
-
-  if (intersection_edges.empty())
+  const std::vector<int> wall_attrs = GatherAll(local_wall_attrs, comm);
+  const EdgeSearch walls(GatherAll(local_wall_pts, comm), sdim,
+                         GatherAll(local_wall_boxes, comm));
+  if (walls.Size() == 0)
   {
     return;
   }
 
-  // Build a set of parent edges that are already boundary elements of the submesh.
-  const mfem::Array<int> &parent_edge_map = submesh.GetParentEdgeIDMap();
-  std::unordered_set<int> existing_bdr_edges;
-  for (int sbe = 0; sbe < submesh.GetNBE(); sbe++)
+  // Internal boundary edges lying on local candidate edges, and gather the endpoints of the
+  // candidate edges near internal boundary edges (whose bounding boxes overlap) for the
+  // converse.
+  std::vector<int> match_attr(cand_edges.size(), std::numeric_limits<int>::max());
+  std::vector<double> local_near_pts;
+  std::vector<int> local_near;
+  std::vector<double> q_min(sdim), q_max(sdim);
+  for (std::size_t j = 0; j < cand_edges.size(); j++)
   {
-    int submesh_edge = submesh.GetBdrElementFaceIndex(sbe);
-    if (submesh_edge >= 0 && submesh_edge < parent_edge_map.Size())
+    const EdgeCurve cand = GetSubMeshEdgeCurve(submesh, cand_edges[j]);
+    bool near = false;
+    walls.ForEachCandidate(
+        cand.bb_min.data(), cand.bb_max.data(),
+        [&](int i)
+        {
+          near = true;
+          if (wall_attrs[i] < match_attr[j] &&
+              cand.Contains(walls.Endpoint(i, 0), walls.Endpoint(i, 1), walls.Length(i)))
+          {
+            match_attr[j] = wall_attrs[i];
+          }
+        });
+    if (near)
     {
-      existing_bdr_edges.insert(parent_edge_map[submesh_edge]);
+      AppendEndpoints(cand, sdim, local_near_pts);
+      local_near.push_back(static_cast<int>(j));
     }
   }
 
-  // Build reverse map: parent edge → submesh edge index.
-  std::unordered_map<int, int> parent_to_submesh_edge;
-  for (int se = 0; se < parent_edge_map.Size(); se++)
+  // Candidate edges lying on local internal boundary edges.
+  std::vector<int> near_offsets;
+  const EdgeSearch near_edges(GatherAll(local_near_pts, comm, &near_offsets), sdim);
+  std::vector<int> near_attr(near_edges.Size(), std::numeric_limits<int>::max());
+  for (const auto &edge_attr : internal_edges)
   {
-    parent_to_submesh_edge[parent_edge_map[se]] = se;
+    // Not a structured binding, which OpenMP does not support capturing in the lambda.
+    const int be_attr = edge_attr.second;
+    const EdgeCurve wall(parent, edge_attr.first);
+    if (!near_edges.Overlaps(wall.bb_min.data(), wall.bb_max.data()))
+    {
+      continue;
+    }
+    near_edges.ForEachCandidate(wall.bb_min.data(), wall.bb_max.data(),
+                                [&](int i)
+                                {
+                                  if (be_attr < near_attr[i] &&
+                                      wall.Contains(near_edges.Endpoint(i, 0),
+                                                    near_edges.Endpoint(i, 1),
+                                                    near_edges.Length(i)))
+                                  {
+                                    near_attr[i] = be_attr;
+                                  }
+                                });
+  }
+  Mpi::GlobalMin(static_cast<int>(near_attr.size()), near_attr.data(), comm);
+  const int near_offset = near_offsets[rank] / (2 * sdim);
+  for (std::size_t k = 0; k < local_near.size(); k++)
+  {
+    match_attr[local_near[k]] =
+        std::min(match_attr[local_near[k]], near_attr[near_offset + k]);
   }
 
-  // Collect new boundary elements and their edge (face) indices. We use
-  // AddBdrElements(elems, be_to_face) which atomically adds elements with their topology
-  // mapping, avoiding the need to call FinalizeTopology (which deadlocks on ParSubMesh).
+  // Each edge is added by the lowest process on which it matched.
+  std::vector<double> local_match_pts;
+  std::vector<int> local_matches;
+  for (std::size_t j = 0; j < cand_edges.size(); j++)
+  {
+    if (match_attr[j] != std::numeric_limits<int>::max())
+    {
+      local_matches.push_back(static_cast<int>(j));
+      AppendEndpoints(GetSubMeshEdgeCurve(submesh, cand_edges[j]), sdim, local_match_pts);
+    }
+  }
+  std::vector<int> match_offsets;
+  const EdgeSearch all_matches(GatherAll(local_match_pts, comm, &match_offsets), sdim);
+  std::vector<int> match_rank(all_matches.Size());
+  for (int r = 0; r < Mpi::Size(comm); r++)
+  {
+    for (int i = match_offsets[r] / (2 * sdim); i < match_offsets[r + 1] / (2 * sdim); i++)
+    {
+      match_rank[i] = r;
+    }
+  }
   mfem::Array<mfem::Element *> new_bdr_elems;
   mfem::Array<int> new_be_to_face;
-  for (const auto &[parent_edge, attr] : intersection_edges)
+  mfem::Array<int> edge_verts;
+  const int match_offset = match_offsets[rank] / (2 * sdim);
+  for (std::size_t k = 0; k < local_matches.size(); k++)
   {
-    if (existing_bdr_edges.contains(parent_edge))
+    const int j = local_matches[k];
+    const int self = match_offset + static_cast<int>(k);
+    const double *p0 = all_matches.Endpoint(self, 0), *p1 = all_matches.Endpoint(self, 1);
+    const double tol = EDGE_REL_TOL * all_matches.Length(self);
+    for (int d = 0; d < sdim; d++)
     {
-      continue;  // Already a boundary element
+      q_min[d] = std::min(p0[d], p1[d]);
+      q_max[d] = std::max(p0[d], p1[d]);
     }
-    auto it = parent_to_submesh_edge.find(parent_edge);
-    if (it == parent_to_submesh_edge.end())
+    bool owner = true;
+    all_matches.ForEachCandidate(
+        q_min.data(), q_max.data(),
+        [&](int i)
+        {
+          if (match_rank[i] >= rank || !owner)
+          {
+            return;
+          }
+          // The same edge, with its endpoints in either order.
+          auto Close = [&](const double *a, const double *b)
+          {
+            double d2 = 0.0;
+            for (int d = 0; d < sdim; d++)
+            {
+              d2 += (a[d] - b[d]) * (a[d] - b[d]);
+            }
+            return std::sqrt(d2) <= tol;
+          };
+          const double *q0 = all_matches.Endpoint(i, 0), *q1 = all_matches.Endpoint(i, 1);
+          owner = !((Close(p0, q0) && Close(p1, q1)) || (Close(p0, q1) && Close(p1, q0)));
+        });
+    if (!owner)
     {
-      continue;  // Edge not in this rank's submesh
+      continue;
     }
-    int submesh_edge = it->second;
-    mfem::Array<int> edge_verts;
-    submesh.GetEdgeVertices(submesh_edge, edge_verts);
-    MFEM_ASSERT(edge_verts.Size() == 2, "Expected 2 vertices per edge!");
-    new_bdr_elems.Append(new mfem::Segment(edge_verts[0], edge_verts[1], attr));
-    new_be_to_face.Append(submesh_edge);
+    submesh.GetEdgeVertices(cand_edges[j], edge_verts);
+    new_bdr_elems.Append(new mfem::Segment(edge_verts[0], edge_verts[1], match_attr[j]));
+    new_be_to_face.Append(cand_edges[j]);
   }
   if (new_bdr_elems.Size() > 0)
   {
+    // AddBdrElements adds the elements with their topology mapping, avoiding
+    // FinalizeTopology (which deadlocks on a ParSubMesh).
     submesh.AddBdrElements(new_bdr_elems, new_be_to_face);
   }
 }
@@ -2137,58 +2890,59 @@ template void AddSubMeshInternalBoundaryElements<mfem::SubMesh>(mfem::SubMesh &,
 template void AddSubMeshInternalBoundaryElements<mfem::ParSubMesh>(
     mfem::ParSubMesh &, const mfem::Array<int> &, const std::vector<int> &);
 
-double GetSurfaceArea(const mfem::ParMesh &mesh, const mfem::Array<int> &marker)
+namespace
 {
-  double area = 0.0;
-  PalacePragmaOmp(parallel reduction(+ : area))
+
+// Surface area (bdr == true) or volume of the mesh regions selected by marker.
+double GetMeasure(const mfem::ParMesh &mesh, const mfem::Array<int> &marker, bool bdr)
+{
+  double measure = 0.0;
+  PalacePragmaOmp(parallel reduction(+ : measure))
   {
     mfem::IsoparametricTransformation T;
+    const int ne = bdr ? mesh.GetNBE() : mesh.GetNE();
     PalacePragmaOmp(for schedule(static))
-    for (int i = 0; i < mesh.GetNBE(); i++)
+    for (int i = 0; i < ne; i++)
     {
-      if (!marker[mesh.GetBdrAttribute(i) - 1])
+      if (bdr)
       {
-        continue;
+        if (!marker[mesh.GetBdrAttribute(i) - 1])
+        {
+          continue;
+        }
+        mesh.GetBdrElementTransformation(i, &T);
       }
-      mesh.GetBdrElementTransformation(i, &T);
+      else
+      {
+        if (!marker[mesh.GetAttribute(i) - 1])
+        {
+          continue;
+        }
+        mesh.GetElementTransformation(i, &T);
+      }
       const mfem::IntegrationRule &ir = mfem::IntRules.Get(T.GetGeometryType(), T.OrderJ());
       for (int j = 0; j < ir.GetNPoints(); j++)
       {
         const mfem::IntegrationPoint &ip = ir.IntPoint(j);
         T.SetIntPoint(&ip);
-        area += ip.weight * T.Weight();
+        measure += ip.weight * T.Weight();
       }
     }
   }
-  Mpi::GlobalSum(1, &area, mesh.GetComm());
-  return area;
+  Mpi::GlobalSum(1, &measure, mesh.GetComm());
+  return measure;
+}
+
+}  // namespace
+
+double GetSurfaceArea(const mfem::ParMesh &mesh, const mfem::Array<int> &marker)
+{
+  return GetMeasure(mesh, marker, true);
 }
 
 double GetVolume(const mfem::ParMesh &mesh, const mfem::Array<int> &marker)
 {
-  double volume = 0.0;
-  PalacePragmaOmp(parallel reduction(+ : volume))
-  {
-    mfem::IsoparametricTransformation T;
-    PalacePragmaOmp(for schedule(static))
-    for (int i = 0; i < mesh.GetNE(); i++)
-    {
-      if (!marker[mesh.GetAttribute(i) - 1])
-      {
-        continue;
-      }
-      mesh.GetElementTransformation(i, &T);
-      const mfem::IntegrationRule &ir = mfem::IntRules.Get(T.GetGeometryType(), T.OrderJ());
-      for (int j = 0; j < ir.GetNPoints(); j++)
-      {
-        const mfem::IntegrationPoint &ip = ir.IntPoint(j);
-        T.SetIntPoint(&ip);
-        volume += ip.weight * T.Weight();
-      }
-    }
-  }
-  Mpi::GlobalSum(1, &volume, mesh.GetComm());
-  return volume;
+  return GetMeasure(mesh, marker, false);
 }
 
 std::unique_ptr<mfem::ParMesh> DistributeSerialMesh(MPI_Comm comm,
@@ -2294,100 +3048,116 @@ void CompleteMeshEntityCounts(mfem::ParMesh &mesh, MeshEntityCounts &counts)
   }
 }
 
+double GetImbalanceRatio(const mfem::ParMesh &mesh)
+{
+  int min_elem, max_elem;
+  min_elem = max_elem = mesh.GetNE();
+  Mpi::GlobalMin(1, &min_elem, mesh.GetComm());
+  Mpi::GlobalMax(1, &max_elem, mesh.GetComm());
+  return (max_elem > 1) ? double(max_elem) / min_elem : 1.0;
+}
+
 double RebalanceMesh(const IoData &iodata, std::unique_ptr<mfem::ParMesh> &mesh,
                      MeshEntityCounts *out_counts)
 {
   BlockTimer bt0(Timer::REBALANCE);
   MPI_Comm comm = mesh->GetComm();
+
+  // If there is more than one processor, may perform rebalancing: a nonconforming mesh
+  // before it is saved, with whole refinement-tree roots, so that the save need not move
+  // them.
+  const double ratio = GetImbalanceRatio(*mesh);
+  const double tol = iodata.model.refinement.maximum_imbalance;
+  if (ratio > tol && mesh->Nonconforming())
+  {
+    RebalanceRootAligned(*mesh, tol);
+  }
+
   if (iodata.model.refinement.save_adapt_mesh)
   {
-    // Create a separate serial mesh to write to disk. When MFEM is built with zlib the mesh
-    // is gzip-compressed and written with a ".meshgz" extension; MFEM detects gzip from the
-    // file's magic bytes on read, so a restart reopens it transparently regardless of the
-    // name. Without zlib it is written uncompressed as ".mesh".
-    auto sfile = fs::path(iodata.problem.output) / fs::path(iodata.model.mesh).stem();
-#if defined(MFEM_USE_ZLIB)
-    constexpr bool compress_mesh = true;
-    sfile += ".meshgz";
-#else
-    constexpr bool compress_mesh = false;
-    sfile += ".mesh";
-#endif
-
+    // Write the mesh to disk as one file, in parallel for a nonconforming mesh if possible.
+    const auto sfile = SavedMeshPath(iodata);
     auto PrintSerial = [&](mfem::Mesh &smesh)
     {
       // The gathered serial mesh holds all elements on the root rank, so the counts are
       // exact global topological counts. Compute before writing (the counts are
-      // scale-invariant, so dimensionalization inside the write is irrelevant).
+      // scale-invariant, so the dimensionalization is irrelevant).
       if (out_counts != nullptr && Mpi::Root(comm))
       {
         FillMeshEntityCounts(smesh, *out_counts);
       }
-      WriteRootOutputFile(
-          sfile, comm,
-          [&](std::ostream &stream)
-          {
-            stream << std::scientific;
-            stream.precision(MSH_FLT_PRECISION);
-            mesh::DimensionalizeMesh(smesh, iodata.units.GetMeshLengthRelativeScale());
-            smesh.Mesh::Print(
-                stream);  // Do not need to nondimensionalize the temporary mesh
-          },
-          compress_mesh);
+      // Do not need to nondimensionalize the temporary mesh.
+      mesh::DimensionalizeMesh(smesh, iodata.units.GetMeshLengthRelativeScale());
+      WriteSerialMesh(sfile, comm, smesh);
     };
 
-    if (mesh->Nonconforming())
+    std::string reason;
+    if (mesh->Nonconforming() &&
+        !PrintParallelNCMesh(*mesh, iodata.units.GetMeshLengthRelativeScale(),
+                             sfile.string(), COMPRESS_SAVED_MESH, out_counts, &reason))
     {
+      static bool warned = false;
+      if (!warned)
+      {
+        Mpi::Warning(comm,
+                     "The adapted mesh cannot be saved in parallel ({}), so it is gathered "
+                     "on the root, with time and memory proportional to its size!\n",
+                     reason);
+        warned = true;
+      }
       mfem::ParMesh smesh(*mesh);
       mfem::Array<int> serial_partition(mesh->GetNE());
       serial_partition = 0;
       smesh.Rebalance(serial_partition);
       PrintSerial(smesh);
     }
-    else
+    else if (!mesh->Nonconforming())
     {
       mfem::Mesh smesh = mesh->GetSerialMesh(0);
       PrintSerial(smesh);
     }
   }
 
-  // If there is more than one processor, may perform rebalancing.
-  if (Mpi::Size(comm) == 1)
+  if (ratio > tol && !mesh->Nonconforming())
   {
-    return 1.0;
-  }
-  int min_elem, max_elem;
-  min_elem = max_elem = mesh->GetNE();
-  Mpi::GlobalMin(1, &min_elem, comm);
-  Mpi::GlobalMax(1, &max_elem, comm);
-  const double ratio = double(max_elem) / min_elem;
-  const double tol = iodata.model.refinement.maximum_imbalance;
-  if constexpr (false)
-  {
-    Mpi::Print("Rebalancing: max/min elements per processor = {:d}/{:d} (ratio = {:.3e}, "
-               "tol = {:.3e})\n",
-               max_elem, min_elem, ratio, tol);
-  }
-  if (ratio > tol)
-  {
-    if (mesh->Nonconforming())
-    {
-      mesh->Rebalance();
-    }
-    else
-    {
-      // Without access to a refinement tree, partitioning must be done on the root
-      // processor and then redistributed.
-      RebalanceConformalMesh(mesh);
-    }
+    // Without access to a refinement tree, partitioning must be done on the root processor
+    // and then redistributed.
+    RebalanceConformalMesh(mesh);
   }
   return ratio;
+}
+
+fs::path PreprocessedMeshPath(const IoData &iodata)
+{
+  return SavedMeshPath(iodata, "_preprocessed");
 }
 
 }  // namespace mesh
 
 namespace
 {
+
+fs::path SavedMeshPath(const IoData &iodata, std::string_view suffix)
+{
+  auto path = fs::path(iodata.problem.output) / fs::path(iodata.model.mesh).stem();
+  path += suffix;
+  path += COMPRESS_SAVED_MESH ? ".meshgz" : ".mesh";
+  return path;
+}
+
+void WriteSerialMesh(const fs::path &path, MPI_Comm comm, const mfem::Mesh &mesh)
+{
+  BlockTimer bt(Timer::IO);
+  WriteRootOutputFile(
+      path, comm,
+      [&](std::ostream &stream)
+      {
+        stream << std::scientific;
+        stream.precision(MSH_FLT_PRECISION);
+        mesh.Mesh::Print(stream);
+      },
+      COMPRESS_SAVED_MESH);
+}
 
 std::unique_ptr<mfem::Mesh> LoadMesh(const std::string &mesh_file, bool remove_curvature,
                                      const config::BoundaryData &boundaries)
@@ -2418,7 +3188,7 @@ std::unique_ptr<mfem::Mesh> LoadMesh(const std::string &mesh_file, bool remove_c
       mesh::ConvertMeshNastran(mesh_file, fi, remove_curvature);
       // mesh::ConvertMeshNastran(mesh_file, fo, remove_curvature);
     }
-    mesh = std::make_unique<mfem::Mesh>(fi, generate_edges, refine, fix_orientation);
+    mesh = ReadMeshStream(fi, generate_edges, refine, fix_orientation);
   }
   else
   {
@@ -2431,7 +3201,7 @@ std::unique_ptr<mfem::Mesh> LoadMesh(const std::string &mesh_file, bool remove_c
     {
       MFEM_ABORT("Unable to open mesh file \"" << mesh_file << "\"!");
     }
-    mesh = std::make_unique<mfem::Mesh>(fi, generate_edges, refine, fix_orientation);
+    mesh = ReadMeshStream(fi, generate_edges, refine, fix_orientation);
   }
   if (remove_curvature)
   {
@@ -2497,6 +3267,120 @@ void TransferHighOrderNodes(const mfem::Mesh &orig_mesh, mfem::Mesh &new_mesh,
   }
 }
 
+// Replace the mesh by a new mesh with the domain and boundary elements which are not
+// deleted, where the maps give the index in the new mesh of each element, or -1 if deleted.
+void DeleteMeshElements(std::unique_ptr<mfem::Mesh> &orig_mesh,
+                        const std::vector<int> &elem_delete_map, int new_ne,
+                        const std::vector<int> &bdr_elem_delete_map, int new_nbe)
+{
+  MFEM_VERIFY(!orig_mesh->Nonconforming(),
+              "Mesh element cleaning is not supported for nonconforming meshes!");
+  auto new_mesh =
+      std::make_unique<mfem::Mesh>(orig_mesh->Dimension(), orig_mesh->GetNV(), new_ne,
+                                   new_nbe, orig_mesh->SpaceDimension());
+
+  // Copy vertices and non-deleted domain and boundary elements.
+  for (int v = 0; v < orig_mesh->GetNV(); v++)
+  {
+    new_mesh->AddVertex(orig_mesh->GetVertex(v));
+  }
+  for (int e = 0; e < orig_mesh->GetNE(); e++)
+  {
+    if (elem_delete_map[e] >= 0)
+    {
+      mfem::Element *el = orig_mesh->GetElement(e)->Duplicate(new_mesh.get());
+      new_mesh->AddElement(el);
+    }
+  }
+  for (int be = 0; be < orig_mesh->GetNBE(); be++)
+  {
+    if (bdr_elem_delete_map[be] >= 0)
+    {
+      mfem::Element *bdr_el = orig_mesh->GetBdrElement(be)->Duplicate(new_mesh.get());
+      new_mesh->AddBdrElement(bdr_el);
+    }
+  }
+
+  // Finalize the new mesh topology and replace the old mesh. If a curved mesh, set up the
+  // new mesh by projecting nodes onto the new mesh for the non-trimmed vdofs. No need to
+  // mark for refinement or fix orientations, since everything is copied from the previous
+  // mesh.
+  constexpr bool generate_bdr = false;
+  new_mesh->FinalizeTopology(generate_bdr);
+  new_mesh->RemoveUnusedVertices();  // Remove vertices from the deleted elements
+  if (orig_mesh->GetNodes())
+  {
+    TransferHighOrderNodes(*orig_mesh, *new_mesh, &elem_delete_map);
+  }
+  orig_mesh = std::move(new_mesh);
+}
+
+std::unique_ptr<mfem::Mesh> ReadMeshStream(std::istream &input, bool generate_edges,
+                                           bool refine, bool fix_orientation)
+{
+  // Read the mesh without finalizing it (see mfem::Mesh::Load), to first remove the
+  // boundary elements which are not a face (an edge in 2D) of any element of the mesh:
+  // finalizing the mesh, like most operations on it, accesses memory out of bounds for
+  // them. No domain element is attached to these boundary elements, which can come for
+  // example from a mesher tagging all of an outer boundary when part of it is also the
+  // boundary of a region which is not meshed, like a conductor modeled as a hole in the
+  // mesh. In 3D, mfem::Mesh::Loader itself aborts on such boundary elements (MFEM 4.10).
+  struct UnfinalizedMesh : public mfem::Mesh
+  {
+    UnfinalizedMesh(std::istream &input, bool generate_edges)
+    {
+      Loader(input, generate_edges);
+    }
+  };
+  auto mesh = std::make_unique<mfem::Mesh>(UnfinalizedMesh(input, generate_edges));
+
+  // The boundary elements of nonconforming and NURBS meshes are faces of the mesh by
+  // construction, and those of 1D meshes are vertices.
+  if (mesh->Conforming() && !mesh->NURBSext && mesh->Dimension() > 1)
+  {
+    std::vector<int> elem_delete_map(mesh->GetNE()),
+        bdr_elem_delete_map(mesh->GetNBE(), -1);
+    std::iota(elem_delete_map.begin(), elem_delete_map.end(), 0);
+    int new_nbe = 0;
+    std::set<int> bdr_warn_list;
+    std::vector<std::string> warn_vertices;
+    for (int be = 0; be < mesh->GetNBE(); be++)
+    {
+      if (mesh->GetBdrElementFaceIndex(be) >= 0)
+      {
+        bdr_elem_delete_map[be] = new_nbe++;
+        continue;
+      }
+      if (bdr_warn_list.empty())
+      {
+        mfem::Array<int> verts;
+        mesh->GetBdrElementVertices(be, verts);
+        for (auto v : verts)
+        {
+          const auto *coord = mesh->GetVertex(v);
+          warn_vertices.push_back(fmt::format(
+              "({:.6g})", fmt::join(coord, coord + mesh->SpaceDimension(), ", ")));
+        }
+      }
+      bdr_warn_list.insert(mesh->GetBdrAttribute(be));
+    }
+    if (new_nbe < mesh->GetNBE())
+    {
+      Mpi::Warning(
+          "Removed {:d} boundary elements which are not faces of any element of the "
+          "mesh, the first one with vertices {}!\nNo domain element is attached to "
+          "them, so the boundary conditions on them have no effect.\n",
+          mesh->GetNBE() - new_nbe, fmt::join(warn_vertices, ", "));
+      utils::PrettyPrint(bdr_warn_list, "Boundary attribute list:");
+      Mpi::Print("\n");
+      DeleteMeshElements(mesh, elem_delete_map, mesh->GetNE(), bdr_elem_delete_map,
+                         new_nbe);
+    }
+  }
+  mesh->Finalize(refine, fix_orientation);
+  return mesh;
+}
+
 void CleanMesh(std::unique_ptr<mfem::Mesh> &orig_mesh,
                const std::vector<int> &mat_attr_list)
 {
@@ -2551,46 +3435,7 @@ void CleanMesh(std::unique_ptr<mfem::Mesh> &orig_mesh,
   {
     return;
   }
-  MFEM_VERIFY(!orig_mesh->Nonconforming(),
-              "Mesh element cleaning is not supported for nonconforming meshes!");
-  auto new_mesh =
-      std::make_unique<mfem::Mesh>(orig_mesh->Dimension(), orig_mesh->GetNV(), new_ne,
-                                   new_nbe, orig_mesh->SpaceDimension());
-
-  // Copy vertices and non-deleted domain and boundary elements.
-  for (int v = 0; v < orig_mesh->GetNV(); v++)
-  {
-    new_mesh->AddVertex(orig_mesh->GetVertex(v));
-  }
-  for (int e = 0; e < orig_mesh->GetNE(); e++)
-  {
-    if (elem_delete_map[e] >= 0)
-    {
-      mfem::Element *el = orig_mesh->GetElement(e)->Duplicate(new_mesh.get());
-      new_mesh->AddElement(el);
-    }
-  }
-  for (int be = 0; be < orig_mesh->GetNBE(); be++)
-  {
-    if (bdr_elem_delete_map[be] >= 0)
-    {
-      mfem::Element *bdr_el = orig_mesh->GetBdrElement(be)->Duplicate(new_mesh.get());
-      new_mesh->AddBdrElement(bdr_el);
-    }
-  }
-
-  // Finalize the new mesh topology and replace the old mesh. If a curved mesh, set up the
-  // new mesh by projecting nodes onto the new mesh for the non-trimmed vdofs. No need to
-  // mark for refinement or fix orientations, since everything is copied from the previous
-  // mesh.
-  constexpr bool generate_bdr = false;
-  new_mesh->FinalizeTopology(generate_bdr);
-  new_mesh->RemoveUnusedVertices();  // Remove vertices from the deleted elements
-  if (orig_mesh->GetNodes())
-  {
-    TransferHighOrderNodes(*orig_mesh, *new_mesh, &elem_delete_map);
-  }
-  orig_mesh = std::move(new_mesh);
+  DeleteMeshElements(orig_mesh, elem_delete_map, new_ne, bdr_elem_delete_map, new_nbe);
 }
 
 void SplitMeshElements(std::unique_ptr<mfem::Mesh> &orig_mesh, bool make_simplex,
@@ -2652,10 +3497,1213 @@ void SplitMeshElements(std::unique_ptr<mfem::Mesh> &orig_mesh, bool make_simplex
   orig_mesh->FinalizeTopology();
 }
 
+void ApplyPMLExtrusion(IoData &iodata, MPI_Comm comm)
+{
+  // With comm, the extruded blocks of the root, one for each part of each entry of
+  // config["Boundaries"]["PML"], replace those of the other processes, which may still be
+  // the entries. The extruded blocks are the last ones.
+  auto &blocks = iodata.domains.pml;
+  if (comm != MPI_COMM_NULL)
+  {
+    std::map<int, config::PMLData> entries;
+    std::vector<config::PMLData> extruded;
+    for (const auto &pml : blocks)
+    {
+      if (pml.IsExtruded())
+      {
+        entries.try_emplace(pml.extrusion.entry, pml);
+        extruded.push_back(pml);
+      }
+    }
+    std::erase_if(blocks, [](const auto &pml) { return pml.IsExtruded(); });
+    const bool root = Mpi::Root(comm);
+    int num_blocks = static_cast<int>(extruded.size());
+    Mpi::Broadcast(1, &num_blocks, 0, comm);
+    if (!root)
+    {
+      extruded.clear();
+    }
+    for (int b = 0; b < num_blocks; b++)
+    {
+      int entry = root ? extruded[b].extrusion.entry : 0;
+      Mpi::Broadcast(1, &entry, 0, comm);
+      if (!root)
+      {
+        extruded.push_back(entries.at(entry));
+      }
+      auto &pml = extruded[b];
+      auto &ex = pml.extrusion;
+      int n = static_cast<int>(pml.attributes.size());
+      Mpi::Broadcast(1, &n, 0, comm);
+      pml.attributes.resize(n);
+      ex.base_attributes.resize(n);
+      Mpi::Broadcast(n, pml.attributes.data(), 0, comm);
+      Mpi::Broadcast(n, ex.base_attributes.data(), 0, comm);
+      Mpi::Broadcast(1, &ex.back_attribute, 0, comm);
+      Mpi::Broadcast(6, ex.center[0].data(), 0, comm);
+      int depth = static_cast<int>(ex.depth);
+      std::array<int, 6> sides;
+      std::ranges::copy(ex.box_sides, sides.begin());
+      Mpi::Broadcast(1, &depth, 0, comm);
+      Mpi::Broadcast(6, sides.data(), 0, comm);
+      ex.depth = static_cast<config::PMLData::Extrusion::Depth>(depth);
+      std::ranges::copy(sides, ex.box_sides.begin());
+      Mpi::Broadcast(1, &ex.distance, 0, comm);
+      Mpi::Broadcast(4, ex.plane.data(), 0, comm);
+      Mpi::Broadcast(6, ex.box[0].data(), 0, comm);
+    }
+    blocks.insert(blocks.end(), extruded.begin(), extruded.end());
+  }
+  for (auto &pml : blocks)
+  {
+    if (!pml.IsExtruded())
+    {
+      continue;
+    }
+    auto &ex = pml.extrusion;
+    for (std::size_t i = 0; i < pml.attributes.size(); i++)
+    {
+      auto &attributes = iodata.domains.attributes;
+      if (std::ranges::binary_search(attributes, pml.attributes[i]))
+      {
+        continue;  // Already added
+      }
+      auto it = std::ranges::find_if(
+          iodata.domains.materials, [&](const auto &material)
+          { return std::ranges::count(material.attributes, ex.base_attributes[i]) > 0; });
+      MFEM_VERIFY(it != iodata.domains.materials.end(), "No material for domain attribute "
+                                                            << ex.base_attributes[i]
+                                                            << " below the extruded PML!");
+      it->attributes.push_back(pml.attributes[i]);
+      attributes.insert(std::ranges::upper_bound(attributes, pml.attributes[i]),
+                        pml.attributes[i]);
+    }
+    auto &bdr_attributes = iodata.boundaries.attributes;
+    if (!std::ranges::binary_search(bdr_attributes, ex.back_attribute))
+    {
+      iodata.boundaries.pec.attributes.push_back(ex.back_attribute);
+      bdr_attributes.insert(std::ranges::upper_bound(bdr_attributes, ex.back_attribute),
+                            ex.back_attribute);
+    }
+  }
+}
+
+// Closest point of x on the core of an extruded PML, the axis-aligned box with the lower
+// and upper corners core[0] and core[1].
+std::array<double, 3> ClosestPointOnCore(const std::array<std::array<double, 3>, 2> &core,
+                                         const double *x)
+{
+  std::array<double, 3> p;
+  for (int c = 0; c < 3; c++)
+  {
+    p[c] = std::clamp(x[c], core[0][c], core[1][c]);
+  }
+  return p;
+}
+
+// Largest deviation of the distance of a surface from the core of its radial extrusion from
+// its mean, relative to the thickness of the layer, for the depth of the layer at a
+// constant distance from the core. On the antenna example (a sphere of radius 6 with a
+// layer of thickness 1 in 4 elements), a core 0.05 off the centre changes S11 by 2e-4 dB
+// and 0.007°, a tenth of the change from 4 to 8 layers, 0.1 by 4e-4 dB and 0.02°, and 0.3
+// by 0.013 dB and 0.5°.
+constexpr double PML_DISTANCE_TOL = 0.05;
+
+// Distance of x from the core of an extruded PML, and the unit direction r of the ray of x
+// from its closest point on the core (if r is given).
+double GetRay(const std::array<std::array<double, 3>, 2> &core, const double *x, double *r)
+{
+  const auto p = ClosestPointOnCore(core, x);
+  const double d = std::sqrt((x[0] - p[0]) * (x[0] - p[0]) + (x[1] - p[1]) * (x[1] - p[1]) +
+                             (x[2] - p[2]) * (x[2] - p[2]));
+  for (int c = 0; r && c < 3; c++)
+  {
+    r[c] = (d > 0.0) ? (x[c] - p[c]) / d : 0.0;
+  }
+  return d;
+}
+
+// Whether the point x with the unit normal n is on the plane (n_p, h), n_p · x = h, with
+// the same normal, and whether two planes are the same.
+bool SamePlane(const std::array<double, 4> &plane, const mfem::Vector &n,
+               const mfem::Vector &x, double tol)
+{
+  return plane[0] * n(0) + plane[1] * n(1) + plane[2] * n(2) > 1.0 - 1.0e-10 &&
+         std::abs(plane[0] * x(0) + plane[1] * x(1) + plane[2] * x(2) - plane[3]) <= tol;
+}
+
+bool SamePlane(const std::array<double, 4> &a, const std::array<double, 4> &b, double tol)
+{
+  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2] > 1.0 - 1.0e-10 &&
+         std::abs(a[3] - b[3]) <= tol;
+}
+
 }  // namespace
 
 namespace mesh
 {
+
+void ExtrudePML(std::unique_ptr<mfem::Mesh> &orig_mesh, config::DomainData &domains,
+                const config::BoundaryData &boundaries)
+{
+  // Each extruded block of pml is an entry of config["Boundaries"]["PML"], whose surface is
+  // split into parts, each of which becomes one block. Each geometry node of a face of a
+  // part moves along its direction d to the depths ξ_k = k t / N, k = 1, ..., N: each
+  // triangle becomes N prisms and each quadrilateral N hexahedra. Two parts do not touch. A
+  // flat part is extruded along its outward normal (an error for the radial extrusion), and
+  // any other part along the ray of each node from its closest point on the core. With the
+  // face vertices ordered so that their normal points out of the element below (as for the
+  // faces of MFEM meshes on the exterior boundary), the bottom face of each new element is
+  // its face 0, with its outward normal pointing along d (the reference coordinate z of the
+  // prism or hexahedron is the depth into its layer).
+  using Extrusion = config::PMLData::Extrusion;
+  const mfem::Mesh &mesh = *orig_mesh;
+  auto &pml = domains.pml;
+  MFEM_VERIFY(mesh.Dimension() == 3 && mesh.SpaceDimension() == 3,
+              "config[\"Boundaries\"][\"PML\"] requires a 3D mesh!");
+  MFEM_VERIFY(mesh.Conforming(),
+              "config[\"Boundaries\"][\"PML\"] requires a conforming mesh (the refinement "
+              "boxes and spheres make meshes with hexahedra, prisms, or pyramids "
+              "nonconforming)!");
+  const int nv = mesh.GetNV(), ne = mesh.GetNE(), nbe = mesh.GetNBE();
+
+  // Sample points of the faces: the uniform points of the geometry order, which include the
+  // vertices, with the outward unit normal at each.
+  const mfem::GridFunction *nodes = mesh.GetNodes();
+  const int order = nodes ? nodes->FESpace()->GetMaxElementOrder() : 1;
+  mfem::IsoparametricTransformation T;
+  mfem::Vector x(3), normal(3);
+  auto ForEachSample = [&](int f, auto &&func)
+  {
+    mesh.GetFaceTransformation(f, &T);
+    const auto &ir =
+        mfem::GlobGeometryRefiner.Refine(T.GetGeometryType(), std::max(order, 2))->RefPts;
+    for (int j = 0; j < ir.GetNPoints(); j++)
+    {
+      T.SetIntPoint(&ir.IntPoint(j));
+      T.Transform(ir.IntPoint(j), x);
+      mfem::CalcOrtho(T.Jacobian(), normal);
+      normal /= normal.Norml2();
+      func(x, normal);
+    }
+  };
+  mfem::Vector bbmin, bbmax;
+  orig_mesh->GetBoundingBox(bbmin, bbmax, 0);  // Of the corners of the elements
+  bbmax -= bbmin;
+  const double tol = 1.0e-10 * bbmax.Normlinf();
+
+  // Faces of the surface of each entry, on the exterior boundary, with their plane (n, h),
+  // n · x = h, or a zero normal for a curved face.
+  std::vector<int> entries;
+  for (std::size_t i = 0; i < pml.size(); i++)
+  {
+    if (pml[i].IsExtruded())
+    {
+      entries.push_back(static_cast<int>(i));
+    }
+  }
+  const int num_entries = static_cast<int>(entries.size());
+  auto Surface = [&](int k)
+  {
+    return fmt::format("the PML boundary with attributes {}",
+                       fmt::join(pml[entries[k]].extrusion.attributes, ", "));
+  };
+  std::vector<std::vector<int>> entry_faces(num_entries);
+  std::unordered_map<int, std::array<double, 4>> face_plane;
+  for (int be = 0; be < nbe; be++)
+  {
+    const int attr = mesh.GetBdrAttribute(be), f = mesh.GetBdrElementFaceIndex(be);
+    const auto it = std::ranges::find_if(
+        entries, [&](int i)
+        { return std::ranges::binary_search(pml[i].extrusion.attributes, attr); });
+    if (it == entries.end() || face_plane.contains(f))
+    {
+      continue;
+    }
+    const int k = static_cast<int>(it - entries.begin());
+    int e1, e2;
+    mesh.GetFaceElements(f, &e1, &e2);
+    MFEM_VERIFY(e2 < 0, "Boundary attribute " << attr << " of " << Surface(k)
+                                              << " is not on the exterior boundary of "
+                                                 "the mesh!");
+    // The offsets of the planes are relative to the corner bbmin of the bounding box of the
+    // mesh, so that comparing them does not depend on its distance from the origin (n · x
+    // multiplies the rounding of n by |x|).
+    std::array<double, 4> plane{};
+    bool flat = true;
+    mfem::Vector xs(3);
+    ForEachSample(f,
+                  [&](const mfem::Vector &x, const mfem::Vector &normal)
+                  {
+                    subtract(x, bbmin, xs);
+                    if (plane == std::array<double, 4>{})
+                    {
+                      plane = {normal(0), normal(1), normal(2), normal * xs};
+                    }
+                    flat = flat && SamePlane(plane, normal, xs, tol);
+                  });
+    face_plane[f] = flat ? plane : std::array<double, 4>{};
+    entry_faces[k].push_back(f);
+  }
+  auto IsFlat = [&](int f) { return face_plane.at(f) != std::array<double, 4>{}; };
+  auto Absolute = [&](std::array<double, 4> plane)
+  {
+    plane[3] += plane[0] * bbmin(0) + plane[1] * bbmin(1) + plane[2] * bbmin(2);
+    return plane;
+  };
+
+  // Parts: the faces of an entry connected through their edges, and only the coplanar ones
+  // for normal extrusion.
+  struct Part
+  {
+    int entry;
+    std::vector<int> faces;
+    std::array<double, 3> lo, hi, center;  // Of the bounding box
+    std::string name;
+    bool normal;
+    config::PMLData block;
+  };
+  std::vector<Part> parts;
+  mfem::Array<int> verts;
+  auto FaceEdges = [&](int f)
+  {
+    mesh.GetFaceVertices(f, verts);
+    std::vector<std::pair<int, int>> edges;
+    for (int j = 0; j < verts.Size(); j++)
+    {
+      edges.push_back(std::minmax(verts[j], verts[(j + 1) % verts.Size()]));
+    }
+    return edges;
+  };
+  for (int k = 0; k < num_entries; k++)
+  {
+    const auto &data = pml[entries[k]];
+    const auto type = data.extrusion.type;
+    const auto &faces = entry_faces[k];
+    MFEM_VERIFY(!faces.empty(), "No boundary elements found for " << Surface(k) << "!");
+    std::map<std::pair<int, int>, std::vector<int>> edge_faces;
+    for (std::size_t i = 0; i < faces.size(); i++)
+    {
+      for (const auto &e : FaceEdges(faces[i]))
+      {
+        edge_faces[e].push_back(static_cast<int>(i));
+      }
+      if (type == Extrusion::Type::NORMAL && !IsFlat(faces[i]))
+      {
+        mesh.GetFaceTransformation(faces[i], &T);
+        T.Transform(mfem::Geometries.GetCenter(T.GetGeometryType()), x);
+        MFEM_ABORT("The face of " << Surface(k) << " at (" << x(0) << ", " << x(1) << ", "
+                                  << x(2)
+                                  << ") is curved, which \"Extrusion\": \"Normal\" cannot "
+                                     "extrude! Use the radial extrusion for a curved "
+                                     "surface.");
+      }
+    }
+    std::vector<int> part(faces.size(), -1);
+    const int first_part = static_cast<int>(parts.size());
+    for (std::size_t i = 0; i < faces.size(); i++)
+    {
+      if (part[i] >= 0)
+      {
+        continue;
+      }
+      parts.emplace_back().entry = k;
+      std::vector<int> stack = {static_cast<int>(i)};
+      part[i] = static_cast<int>(parts.size()) - 1;
+      while (!stack.empty())
+      {
+        const int j = stack.back();
+        stack.pop_back();
+        for (const auto &e : FaceEdges(faces[j]))
+        {
+          for (const int l : edge_faces.at(e))
+          {
+            if (part[l] < 0 &&
+                (type != Extrusion::Type::NORMAL ||
+                 SamePlane(face_plane.at(faces[j]), face_plane.at(faces[l]), tol)))
+            {
+              part[l] = part[i];
+              stack.push_back(l);
+            }
+          }
+        }
+      }
+    }
+    // The faces of each part in the order of their boundary elements, which keeps the order
+    // of the extruded elements of a surface of one part.
+    for (std::size_t i = 0; i < faces.size(); i++)
+    {
+      parts[part[i]].faces.push_back(faces[i]);
+    }
+    for (int p = first_part; p < static_cast<int>(parts.size()); p++)
+    {
+      std::array<double, 3> lo, hi;
+      lo.fill(mfem::infinity());
+      hi.fill(-mfem::infinity());
+      for (const int f : parts[p].faces)
+      {
+        ForEachSample(f,
+                      [&](const mfem::Vector &x, const mfem::Vector &)
+                      {
+                        for (int c = 0; c < 3; c++)
+                        {
+                          lo[c] = std::min(lo[c], x(c));
+                          hi[c] = std::max(hi[c], x(c));
+                        }
+                      });
+      }
+      parts[p].lo = lo;
+      parts[p].hi = hi;
+      for (int c = 0; c < 3; c++)
+      {
+        parts[p].center[c] = 0.5 * (lo[c] + hi[c]);
+      }
+      const auto &c = parts[p].center;
+      parts[p].name = (parts.size() == static_cast<std::size_t>(first_part + 1))
+                          ? Surface(k)
+                          : fmt::format("the part around ({:.6g}, {:.6g}, {:.6g}) of {}",
+                                        c[0], c[1], c[2], Surface(k));
+    }
+  }
+
+  // Two parts must not share an edge: a closed surface is one part, with one layer around
+  // it, and the normal extrusion is for separate flat faces. Two layers which met along an
+  // edge would overlap at a re-entrant edge, or be separated by their sides.
+  std::map<std::pair<int, int>, int> edge_part;  // edge → part
+  for (std::size_t p = 0; p < parts.size(); p++)
+  {
+    for (const int f : parts[p].faces)
+    {
+      for (const auto &e : FaceEdges(f))
+      {
+        const auto [it, inserted] = edge_part.try_emplace(e, static_cast<int>(p));
+        if (inserted || it->second == static_cast<int>(p))
+        {
+          continue;
+        }
+        const auto &a = parts[it->second], &b = parts[p];
+        const bool normal =
+            pml[entries[a.entry]].extrusion.type == Extrusion::Type::NORMAL ||
+            pml[entries[b.entry]].extrusion.type == Extrusion::Type::NORMAL;
+        const double *x1 = mesh.GetVertex(e.first), *x2 = mesh.GetVertex(e.second);
+        MFEM_ABORT(
+            "The PML is extruded from "
+            << a.name << " and from " << b.name << ", which share the edge at "
+            << fmt::format("({:.6g}, {:.6g}, {:.6g})", 0.5 * (x1[0] + x2[0]),
+                           0.5 * (x1[1] + x2[1]), 0.5 * (x1[2] + x2[2]))
+            << "! Two extruded parts must not share an edge: "
+            << ((a.entry == b.entry)
+                    ? "\"Extrusion\": \"Normal\" is for separate flat faces, such as "
+                      "the two ends of a pipe, and without it a connected surface is "
+                      "extruded as one layer."
+                    : (normal ? "list their attributes in one entry without "
+                                "\"Extrusion\": \"Normal\", which is for separate flat "
+                                "faces, so that they are extruded as one layer."
+                              : "list their attributes in one entry, so that they are "
+                                "extruded as one layer.")));
+      }
+    }
+  }
+  // Nor meet at a vertex, so that each vertex of the surface moves along one direction.
+  std::unordered_map<int, int> vertex_part;  // vertex → part
+  for (std::size_t p = 0; p < parts.size(); p++)
+  {
+    for (const int f : parts[p].faces)
+    {
+      mesh.GetFaceVertices(f, verts);
+      for (const int v : verts)
+      {
+        const auto [it, inserted] = vertex_part.try_emplace(v, static_cast<int>(p));
+        const double *x0 = mesh.GetVertex(v);
+        MFEM_VERIFY(inserted || it->second == static_cast<int>(p),
+                    "The PML is extruded from "
+                        << parts[it->second].name << " and from " << parts[p].name
+                        << ", which meet at the vertex "
+                        << fmt::format("({:.6g}, {:.6g}, {:.6g})", x0[0], x0[1], x0[2])
+                        << "! Two extruded parts must not touch: extrude the PML from "
+                           "surfaces apart from each other, or from one surface around "
+                           "them, which is extruded as one layer.");
+      }
+    }
+  }
+
+  // The direction and the depth of each part. Normal extrusion moves the nodes of a flat
+  // part by the thickness along its normal, with the depth n · x - h. A box, whose faces
+  // are all flat, normal to the axes, and on the sides of its bounding box, moves each node
+  // x by t (x_i - p_i) / g_i along each axis i, for the closest point p of x on the core
+  // and the distance g_i along the axis from p_i to the side beyond x_i: the outside of its
+  // layer is the bounding box grown by t on its sides with a face (its PML sides), and the
+  // layer is the Cartesian PML with the bounding box as its inner faces. The core must lie
+  // on the other (open) sides, from which nothing moves, so that the layer ends flush with
+  // them; by default, it is the centre of the bounding box moved onto the open sides. Any
+  // other part moves along the rays d = (x - p) / |x - p| from the core, by default the
+  // centre of its bounding box, and must be at a constant distance r₀ from it within the
+  // tolerance, with the depth |x - p| - r₀. Every face must face its direction (rays from
+  // the closest points on a convex set never cross, so the layer is then valid for any
+  // thickness).
+  auto Direction = [&](const Part &p, const double *x, double *d)
+  {
+    const auto &ex = p.block.extrusion;
+    if (p.normal)
+    {
+      std::copy_n(ex.plane.begin(), 3, d);
+    }
+    else if (ex.depth == Extrusion::Depth::BOX)
+    {
+      const auto q = ClosestPointOnCore(ex.center, x);
+      for (int c = 0; c < 3; c++)
+      {
+        d[c] = (x[c] > q[c])   ? (x[c] - q[c]) / (ex.box[1][c] - q[c])
+               : (x[c] < q[c]) ? (x[c] - q[c]) / (q[c] - ex.box[0][c])
+                               : 0.0;
+      }
+    }
+    else
+    {
+      GetRay(ex.center, x, d);
+    }
+  };
+  std::vector<std::string> depth_text;
+  for (auto &p : parts)
+  {
+    p.block = pml[entries[p.entry]];
+    auto &ex = p.block.extrusion;
+    const auto &plane0 = face_plane.at(p.faces[0]);
+    const bool flat = std::ranges::all_of(
+        p.faces, [&](int f) { return SamePlane(plane0, face_plane.at(f), tol); });
+    MFEM_VERIFY(!flat || ex.type != Extrusion::Type::RADIAL,
+                "\"Extrusion\": \"Radial\" cannot extrude "
+                    << p.name
+                    << ", which is flat! A flat face is extruded along its normal: remove "
+                       "\"Extrusion\": \"Radial\".");
+    p.normal = (ex.type == Extrusion::Type::NORMAL) || flat;
+    if (p.normal)
+    {
+      ex.depth = Extrusion::Depth::NORMAL;
+      ex.plane = Absolute(plane0);
+      depth_text.push_back(fmt::format("along its normal ({:.6g}, {:.6g}, {:.6g})",
+                                       plane0[0], plane0[1], plane0[2]));
+      continue;
+    }
+    // A surface of flat and curved faces, such as a closed cylinder, fits no shape.
+    MFEM_VERIFY(
+        std::ranges::all_of(p.faces, IsFlat) || std::ranges::none_of(p.faces, IsFlat),
+        "The extruded PML does not fit "
+            << p.name
+            << ", which has flat and curved faces! Such a surface, for example a closed "
+               "cylinder, cannot be extruded: extrude the PML from its ends alone, from "
+               "its wall alone between other boundaries, or from a box or a sphere around "
+               "the object.");
+
+    // A box has its faces on its PML sides, and its core on its open sides.
+    auto Axis = [](const std::array<double, 4> &plane)
+    {
+      for (int a = 0; a < 3; a++)
+      {
+        if (std::abs(plane[a]) > 1.0 - 1.0e-10)
+        {
+          return a;
+        }
+      }
+      return -1;
+    };
+    const bool box = std::ranges::all_of(
+        p.faces, [&](int f) { return IsFlat(f) && Axis(face_plane.at(f)) >= 0; });
+    if (box)
+    {
+      ex.depth = Extrusion::Depth::BOX;
+      ex.box = {p.lo, p.hi};
+      ex.box_sides.fill(false);
+      for (const int f : p.faces)
+      {
+        const auto plane = Absolute(face_plane.at(f));
+        const int a = Axis(plane);
+        const bool upper = plane[a] > 0.0;
+        if (std::abs(plane[3] - (upper ? p.hi[a] : -p.lo[a])) > tol)
+        {
+          mesh.GetFaceTransformation(f, &T);
+          T.Transform(mfem::Geometries.GetCenter(T.GetGeometryType()), x);
+          MFEM_ABORT("The face of "
+                     << p.name << " at (" << x(0) << ", " << x(1) << ", " << x(2)
+                     << ") is not on the bounding box of the part, which is not a box (it "
+                        "is L-shaped or stepped)! A layer cannot be extruded around a "
+                        "re-entrant edge, where it would fold: extrude the PML from a box "
+                        "around the domain instead.");
+        }
+        ex.box_sides[2 * a + upper] = true;
+      }
+      if (!ex.has_center)
+      {
+        ex.center[0] = ex.center[1] = p.center;
+        for (int a = 0; a < 3; a++)
+        {
+          ex.center[0][a] = ex.box_sides[2 * a] ? ex.center[0][a] : p.lo[a];
+          ex.center[1][a] = ex.box_sides[2 * a + 1] ? ex.center[1][a] : p.hi[a];
+        }
+      }
+    }
+    else if (!ex.has_center)
+    {
+      ex.center[0] = ex.center[1] = p.center;
+    }
+    // The core is printed exactly, in the form of "Center".
+    const std::string core =
+        (ex.center[0] == ex.center[1])
+            ? fmt::format("point [{}, {}, {}]", ex.center[0][0], ex.center[0][1],
+                          ex.center[0][2])
+            : fmt::format("box [[{}, {}, {}], [{}, {}, {}]]", ex.center[0][0],
+                          ex.center[0][1], ex.center[0][2], ex.center[1][0],
+                          ex.center[1][1], ex.center[1][2]);
+    if (box)
+    {
+      // The core is on the open sides, and inside of the PML sides.
+      for (int f = 0; f < 6; f++)
+      {
+        const int a = f / 2;
+        const double gap = (f % 2) ? p.hi[a] - ex.center[1][a] : ex.center[0][a] - p.lo[a];
+        MFEM_VERIFY(ex.box_sides[f] ? gap > tol : std::abs(gap) <= tol,
+                    "The " << core << " of the extrusion from " << p.name
+                           << (ex.box_sides[f] ? " is not inside of its side "
+                                               : " is not on its open side ")
+                           << "{-x, +x, -y, +y, -z, +z}[" << f << "], at "
+                           << ((f % 2) ? p.hi[a] : p.lo[a])
+                           << "! The core of a box must lie on every side of its bounding "
+                              "box without a face of the surface, so that the layer ends "
+                              "flush with it, and inside of the others: set \"Center\" "
+                              "accordingly.");
+      }
+      depth_text.push_back(fmt::format("per component from the {}, a box with the PML "
+                                       "sides {{-x, +x, -y, +y, -z, +z}} {}",
+                                       core, ex.box_sides));
+    }
+    for (const int f : p.faces)
+    {
+      ForEachSample(f,
+                    [&](const mfem::Vector &x, const mfem::Vector &normal)
+                    {
+                      double d[3];
+                      Direction(p, x.GetData(), d);
+                      MFEM_VERIFY(
+                          normal(0) * d[0] + normal(1) * d[1] + normal(2) * d[2] > 0.0,
+                          "The face of "
+                              << p.name << " at (" << x(0) << ", " << x(1) << ", " << x(2)
+                              << ") does not face its closest point on the " << core
+                              << ", from which the extrusion starts! Every face must face "
+                                 "the core, or the layer would fold: set \"Center\".");
+                    });
+    }
+    if (box)
+    {
+      continue;
+    }
+    double sum = 0.0, lo = mfem::infinity(), hi = -mfem::infinity();
+    int count = 0;
+    for (const int f : p.faces)
+    {
+      ForEachSample(f,
+                    [&](const mfem::Vector &x, const mfem::Vector &)
+                    {
+                      const double dist = GetRay(ex.center, x.GetData(), nullptr);
+                      sum += dist;
+                      lo = std::min(lo, dist);
+                      hi = std::max(hi, dist);
+                      count++;
+                    });
+    }
+    ex.distance = sum / count;
+    const double deviation = std::max(hi - ex.distance, ex.distance - lo);
+    MFEM_VERIFY(
+        deviation <= PML_DISTANCE_TOL * ex.thickness,
+        "The extruded PML does not fit "
+            << p.name << ", whose distance from the " << core << " is " << lo << " to "
+            << hi << " (the deviation from the mean " << ex.distance << " is "
+            << 100.0 * deviation / ex.thickness << "% of the thickness, above "
+            << 100.0 * PML_DISTANCE_TOL
+            << "%)! The surface must be flat (extruded along its normal), at a constant "
+               "distance from the core (a sphere around its centre, or the wall of a "
+               "cylinder around its axis), or a box with its faces normal to the "
+               "coordinate axes. Set \"Center\" to the centre of a sphere or the axis of a "
+               "cylinder.");
+    ex.depth = Extrusion::Depth::DISTANCE;
+    depth_text.push_back(fmt::format("along the rays from the {}, at the distance {:.6g} "
+                                     "(within {:.2g}% of the thickness)",
+                                     core, ex.distance, 100.0 * deviation / ex.thickness));
+  }
+
+  // "Center" shapes only the parts which are not flat, and an entry must use it.
+  for (int k = 0; k < num_entries; k++)
+  {
+    MFEM_VERIFY(!pml[entries[k]].extrusion.has_center ||
+                    std::ranges::any_of(parts, [&](const Part &p)
+                                        { return p.entry == k && !p.normal; }),
+                "\"Center\" is not used by "
+                    << Surface(k)
+                    << ", whose parts are flat and extruded along their normals! Remove "
+                       "\"Center\", which only shapes the parts which are not flat.");
+  }
+
+  // Position of the vertex v of the face f.
+  auto FaceVertex = [&](int f, int v)
+  {
+    mesh.GetFaceVertices(f, verts);
+    mesh.GetFaceTransformation(f, &T);
+    const int j = static_cast<int>(std::ranges::find(verts, v) - verts.begin());
+    T.Transform(mfem::Geometries.GetVertices(T.GetGeometryType())->IntPoint(j), x);
+    return std::array<double, 3>{x(0), x(1), x(2)};
+  };
+
+  // In a box, an interface between two materials or a boundary with a boundary condition
+  // (such as a trace) across a face must stay flat in the layer: the nodes on it must not
+  // move across it, and where the trace of a boundary on the box ends, they must not move
+  // along the trace, or the boundary would widen in the layer. The error gives the core
+  // grown to span them, which keeps them flat.
+  std::map<std::pair<int, int>, std::vector<int>> bdr_edges;  // edge → attributes
+  const bool box =
+      std::ranges::any_of(parts, [](const auto &p)
+                          { return p.block.extrusion.depth == Extrusion::Depth::BOX; });
+  for (int be = 0; box && be < nbe; be++)
+  {
+    if (!face_plane.contains(mesh.GetBdrElementFaceIndex(be)) &&
+        std::ranges::binary_search(boundaries.attributes, mesh.GetBdrAttribute(be)))
+    {
+      mesh.GetBdrElementVertices(be, verts);
+      for (int j = 0; j < verts.Size(); j++)
+      {
+        bdr_edges[std::minmax(verts[j], verts[(j + 1) % verts.Size()])].push_back(
+            mesh.GetBdrAttribute(be));
+      }
+    }
+  }
+  for (const auto &p : parts)
+  {
+    if (p.block.extrusion.depth != Extrusion::Depth::BOX)
+    {
+      continue;
+    }
+    std::map<std::pair<int, int>, std::vector<int>> edge_faces;
+    for (const int f : p.faces)
+    {
+      for (const auto &e : FaceEdges(f))
+      {
+        edge_faces[e].push_back(f);
+      }
+    }
+    // The nodes at y on the face of normal n must not move along v, the normal of the
+    // interface (or the direction of the end of a trace) on the face.
+    auto core = p.block.extrusion.center;
+    std::string crossing;
+    auto Keep = [&](const std::array<double, 3> &y, const double *v, const double *n,
+                    const std::string &what)
+    {
+      double d[3];
+      Direction(p, y.data(), d);
+      const double v_norm = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+      if (std::abs(d[0] * v[0] + d[1] * v[1] + d[2] * v[2]) <= 1.0e-8 * v_norm)
+      {
+        return;
+      }
+      for (int c = 0; c < 3; c++)
+      {
+        if (std::abs(n[c]) < 0.5 && std::abs(v[c]) > 1.0e-8 * v_norm)
+        {
+          core[0][c] = std::min(core[0][c], y[c]);
+          core[1][c] = std::max(core[1][c], y[c]);
+        }
+      }
+      if (crossing.empty())
+      {
+        crossing = fmt::format("{} crosses {} at ({:.6g}, {:.6g}, {:.6g})", what, p.name,
+                               y[0], y[1], y[2]);
+      }
+    };
+    struct TraceEnd
+    {
+      int edges = 0;
+      std::array<double, 3> y, u, n;
+    };
+    std::map<std::pair<int, int>, TraceEnd> ends;  // (attribute, vertex) → trace end
+    for (const auto &[e, f] : edge_faces)
+    {
+      int e1, e2, e3, e4;
+      // Along an edge of the box, between two of its faces or a face and an open side,
+      // there is no face to cross, but a boundary along it continues there: its edges count
+      // for the ends of its trace.
+      const bool across =
+          f.size() == 2 && SamePlane(face_plane.at(f[0]), face_plane.at(f[1]), tol);
+      mesh.GetFaceElements(f[0], &e1, &e2);
+      mesh.GetFaceElements(f.back(), &e3, &e4);
+      const int a1 = mesh.GetAttribute(e1), a2 = mesh.GetAttribute(e3);
+      const auto it = bdr_edges.find(e);
+      if ((a1 == a2 || !across) && it == bdr_edges.end())
+      {
+        continue;
+      }
+      const auto x1 = FaceVertex(f[0], e.first), x2 = FaceVertex(f[0], e.second);
+      const auto &n = face_plane.at(f[0]);
+      // The normal m = (x2 - x1) × n of the interface, through the edge and normal to the
+      // face.
+      const double u[3] = {x2[0] - x1[0], x2[1] - x1[1], x2[2] - x1[2]};
+      double m[3] = {u[1] * n[2] - u[2] * n[1], u[2] * n[0] - u[0] * n[2],
+                     u[0] * n[1] - u[1] * n[0]};
+      const auto what =
+          (a1 != a2) ? fmt::format("The interface between the materials of the domain "
+                                   "attributes {} and {}",
+                                   a1, a2)
+                     : fmt::format("Boundary attribute {}", it->second[0]);
+      if (across)
+      {
+        for (const auto &y : {x1, x2})
+        {
+          Keep(y, m, n.data(), what);
+        }
+      }
+      for (const int attr : (it == bdr_edges.end()) ? std::vector<int>{} : it->second)
+      {
+        for (const auto &[v, y] : {std::pair{e.first, x1}, std::pair{e.second, x2}})
+        {
+          auto &end = ends[{attr, v}];
+          end.edges++;
+          end.y = y;
+          end.u = {u[0], u[1], u[2]};
+          end.n = {n[0], n[1], n[2]};
+        }
+      }
+    }
+    for (const auto &[key, end] : ends)
+    {
+      if (end.edges == 1)
+      {
+        Keep(end.y, end.u.data(), end.n.data(),
+             fmt::format("Boundary attribute {}", key.first));
+      }
+    }
+    MFEM_VERIFY(crossing.empty(),
+                crossing << ", where the extrusion would not keep it flat: make the core "
+                            "span it, as \"Center\": "
+                         << fmt::format("[[{}, {}, {}], [{}, {}, {}]]", core[0][0],
+                                        core[0][1], core[0][2], core[1][0], core[1][1],
+                                        core[1][2])
+                         << ", so that it stays flat through the PML.");
+  }
+
+  // Columns of vertices along the directions of the vertices of the parts, and the edges of
+  // each part with their number of faces in it.
+  struct Column
+  {
+    double x[3], d[3], h;
+    int layers;
+  };
+  std::unordered_map<int, int> column;  // vertex → first new vertex
+  std::vector<Column> column_base;
+  std::vector<std::map<std::pair<int, int>, int>> part_edges(parts.size());
+  int num_new_vertices = 0;
+  for (std::size_t p = 0; p < parts.size(); p++)
+  {
+    const int N = parts[p].block.extrusion.layers;
+    for (const int f : parts[p].faces)
+    {
+      mesh.GetFaceVertices(f, verts);
+      mesh.GetFaceTransformation(f, &T);
+      for (int j = 0; j < verts.Size(); j++)
+      {
+        if (column.try_emplace(verts[j], nv + num_new_vertices).second)
+        {
+          num_new_vertices += N;
+          T.Transform(mfem::Geometries.GetVertices(T.GetGeometryType())->IntPoint(j), x);
+          auto &c = column_base.emplace_back();
+          std::copy_n(x.GetData(), 3, c.x);
+          Direction(parts[p], x.GetData(), c.d);
+          c.layers = N;
+          c.h = parts[p].block.extrusion.thickness / N;
+        }
+        part_edges[p][std::minmax(verts[j], verts[(j + 1) % verts.Size()])]++;
+      }
+    }
+  }
+  auto LayerVertex = [&](int v, int k) { return (k == 0) ? v : column.at(v) + k - 1; };
+
+  // Ports and Floquet boundaries must not touch the surface, and periodic boundaries only
+  // parts extruded along their normal, the same direction on the two sides of the periodic
+  // boundary. The other boundaries through the edges of a part are extruded into
+  // quadrilaterals with their attribute, with the two boundary elements of a face of a
+  // periodic boundary (merged by mfem::Mesh::MakePeriodic) into two on the same face, so
+  // that the layer is periodic too.
+  std::vector<int> rejected, periodic;
+  for (const auto &[idx, data] : boundaries.lumpedport)
+  {
+    for (const auto &elem : data.elements)
+    {
+      rejected.insert(rejected.end(), elem.attributes.begin(), elem.attributes.end());
+    }
+  }
+  for (const auto &[idx, data] : boundaries.waveport)
+  {
+    rejected.insert(rejected.end(), data.attributes.begin(), data.attributes.end());
+  }
+  for (const auto &[idx, data] : boundaries.floquetport)
+  {
+    rejected.insert(rejected.end(), data.attributes.begin(), data.attributes.end());
+  }
+  for (const auto &data : boundaries.periodic.boundary_pairs)
+  {
+    periodic.insert(periodic.end(), data.donor_attributes.begin(),
+                    data.donor_attributes.end());
+    periodic.insert(periodic.end(), data.receiver_attributes.begin(),
+                    data.receiver_attributes.end());
+  }
+  std::ranges::sort(rejected);
+  std::ranges::sort(periodic);
+  std::map<std::pair<int, std::pair<int, int>>, std::vector<std::pair<int, int>>>
+      sides;  // (part, edge) → (attr, face)
+  int num_sides = 0;
+  auto AddSide = [&](int p, const std::pair<int, int> &edge, int attr, int face)
+  {
+    auto &side = sides[{p, edge}];
+    if (std::ranges::none_of(side, [&](const auto &s) { return s.first == attr; }))
+    {
+      MFEM_VERIFY(side.empty() || side[0].second == face,
+                  "Boundary attributes " << side[0].first << " and " << attr
+                                         << " share an edge of " << parts[p].name
+                                         << ", which cannot be extruded!");
+      side.emplace_back(attr, face);
+      num_sides += parts[p].block.extrusion.layers;
+    }
+  };
+  for (int be = 0; be < nbe; be++)
+  {
+    const int attr = mesh.GetBdrAttribute(be);
+    if (face_plane.contains(mesh.GetBdrElementFaceIndex(be)))
+    {
+      continue;
+    }
+    mesh.GetBdrElementVertices(be, verts);
+    std::set<int> touched;
+    for (const int v : verts)
+    {
+      const auto it = vertex_part.find(v);
+      if (it != vertex_part.end())
+      {
+        touched.insert(it->second);
+      }
+    }
+    for (const int p : touched)
+    {
+      MFEM_VERIFY(!std::ranges::binary_search(rejected, attr),
+                  "Boundary attribute " << attr << " of a port or Floquet boundary touches "
+                                        << parts[p].name << ", which is not supported!");
+      MFEM_VERIFY(
+          parts[p].normal || !std::ranges::binary_search(periodic, attr),
+          "Periodic boundary attribute "
+              << attr << " touches " << parts[p].name
+              << ", which is extruded along rays: the rays would flare the two sides of "
+                 "the periodic boundary differently! Only a flat part extruded along its "
+                 "normal may have periodic boundaries along its edges.");
+    }
+    // A layer extruded along rays which ends on the boundary must end flush with it: the
+    // nodes on the edge move along the boundary.
+    const int face = mesh.GetBdrElementFaceIndex(be);
+    mesh.GetBdrElementTransformation(be, &T);
+    const auto &corners = *mfem::Geometries.GetVertices(T.GetGeometryType());
+    for (int j = 0; j < verts.Size(); j++)
+    {
+      const auto it = edge_part.find(std::minmax(verts[j], verts[(j + 1) % verts.Size()]));
+      if (it != edge_part.end())
+      {
+        const int p = it->second;
+        AddSide(p, it->first, attr, face);
+        for (const int k : {j, (j + 1) % verts.Size()})
+        {
+          if (parts[p].normal || part_edges[p].at(it->first) != 1)
+          {
+            continue;
+          }
+          T.SetIntPoint(&corners.IntPoint(k));
+          T.Transform(corners.IntPoint(k), x);
+          mfem::CalcOrtho(T.Jacobian(), normal);
+          double d[3];
+          Direction(parts[p], x.GetData(), d);
+          MFEM_VERIFY(std::abs(d[0] * normal(0) + d[1] * normal(1) + d[2] * normal(2)) <=
+                          1.0e-8 * normal.Norml2(),
+                      "The layer extruded from "
+                          << parts[p].name << " does not end flush with the boundary "
+                          << "attribute " << attr << " at (" << x(0) << ", " << x(1) << ", "
+                          << x(2)
+                          << "): the core must lie on that boundary, as the centre of a "
+                             "half sphere on its ground plane, or on the open sides of a "
+                             "box (set \"Center\").");
+        }
+      }
+    }
+  }
+
+  // Attributes of the extruded elements, one per part and attribute of the elements below,
+  // and of the back of each layer: by default, one larger than the largest boundary
+  // attribute of the mesh, of the configuration, and of the configured back attributes.
+  // Both are above the attributes of the configuration, which need not be in the mesh, so
+  // that no entry for another attribute applies to the layer.
+  int attr_max = mesh.attributes.Max(), back_max = mesh.bdr_attributes.Max();
+  for (const int attr : domains.attributes)
+  {
+    attr_max = std::max(attr_max, attr);
+  }
+  for (const auto *attributes : {&boundaries.attributes, &boundaries.postpro.attributes})
+  {
+    for (const int attr : *attributes)
+    {
+      back_max = std::max(back_max, attr);
+    }
+  }
+  for (const int i : entries)
+  {
+    const int back = pml[i].extrusion.back_attribute;
+    MFEM_VERIFY(back == 0 || mesh.bdr_attributes.Find(back) < 0,
+                "\"BackAttribute\" " << back
+                                     << " is already a boundary attribute of the mesh!");
+    back_max = std::max(back_max, back);
+  }
+  std::vector<std::vector<int>> face_attr(parts.size());
+  for (std::size_t p = 0; p < parts.size(); p++)
+  {
+    auto &block = parts[p].block;
+    auto &ex = block.extrusion;
+    if (ex.back_attribute == 0)
+    {
+      ex.back_attribute = back_max + 1;
+    }
+    ex.base_attributes.clear();
+    for (const int f : parts[p].faces)
+    {
+      int e1, e2;
+      mesh.GetFaceElements(f, &e1, &e2);
+      ex.base_attributes.push_back(mesh.GetAttribute(e1));
+    }
+    std::ranges::sort(ex.base_attributes);
+    ex.base_attributes.erase(std::ranges::unique(ex.base_attributes).begin(),
+                             ex.base_attributes.end());
+    block.attributes.resize(ex.base_attributes.size());
+    std::iota(block.attributes.begin(), block.attributes.end(), attr_max + 1);
+    for (const int f : parts[p].faces)
+    {
+      int e1, e2;
+      mesh.GetFaceElements(f, &e1, &e2);
+      face_attr[p].push_back(
+          attr_max + 1 +
+          static_cast<int>(
+              std::ranges::lower_bound(ex.base_attributes, mesh.GetAttribute(e1)) -
+              ex.base_attributes.begin()));
+    }
+    attr_max += static_cast<int>(block.attributes.size());
+  }
+
+  // Build the new mesh: the original elements and boundary elements, followed by the
+  // extruded ones.
+  int num_new_elements = 0;
+  for (const auto &p : parts)
+  {
+    num_new_elements += static_cast<int>(p.faces.size()) * p.block.extrusion.layers;
+  }
+  auto new_mesh = std::make_unique<mfem::Mesh>(
+      3, nv + num_new_vertices, ne + num_new_elements,
+      nbe + static_cast<int>(face_plane.size()) + num_sides, 3);
+  for (int v = 0; v < nv; v++)
+  {
+    new_mesh->AddVertex(mesh.GetVertex(v));
+  }
+  for (const auto &c : column_base)
+  {
+    for (int k = 1; k <= c.layers; k++)
+    {
+      new_mesh->AddVertex(c.x[0] + k * c.h * c.d[0], c.x[1] + k * c.h * c.d[1],
+                          c.x[2] + k * c.h * c.d[2]);
+    }
+  }
+  for (int e = 0; e < ne; e++)
+  {
+    new_mesh->AddElement(mesh.GetElement(e)->Duplicate(new_mesh.get()));
+  }
+  struct NewElement
+  {
+    int part, face, layer;
+  };
+  std::vector<NewElement> new_elements;
+  for (std::size_t p = 0; p < parts.size(); p++)
+  {
+    for (std::size_t i = 0; i < parts[p].faces.size(); i++)
+    {
+      mesh.GetFaceVertices(parts[p].faces[i], verts);
+      const int m = verts.Size();
+      for (int k = 0; k < parts[p].block.extrusion.layers; k++)
+      {
+        int v[8];
+        for (int j = 0; j < m; j++)
+        {
+          v[j] = LayerVertex(verts[j], k);
+          v[m + j] = LayerVertex(verts[j], k + 1);
+        }
+        (m == 3) ? new_mesh->AddWedge(v, face_attr[p][i])
+                 : new_mesh->AddHex(v, face_attr[p][i]);
+        new_elements.push_back({static_cast<int>(p), parts[p].faces[i], k});
+      }
+    }
+  }
+  for (int be = 0; be < nbe; be++)
+  {
+    new_mesh->AddBdrElement(mesh.GetBdrElement(be)->Duplicate(new_mesh.get()));
+  }
+  for (std::size_t p = 0; p < parts.size(); p++)
+  {
+    const auto &ex = parts[p].block.extrusion;
+    for (const int f : parts[p].faces)
+    {
+      mesh.GetFaceVertices(f, verts);
+      int v[4];
+      for (int j = 0; j < verts.Size(); j++)
+      {
+        v[j] = LayerVertex(verts[j], ex.layers);
+      }
+      (verts.Size() == 3) ? new_mesh->AddBdrTriangle(v, ex.back_attribute)
+                          : new_mesh->AddBdrQuad(v, ex.back_attribute);
+    }
+  }
+  for (const auto &[key, side] : sides)
+  {
+    const auto &[p, edge] = key;
+    for (const auto &[attr, face] : side)
+    {
+      for (int k = 0; k < parts[p].block.extrusion.layers; k++)
+      {
+        new_mesh->AddBdrQuad(LayerVertex(edge.first, k), LayerVertex(edge.second, k),
+                             LayerVertex(edge.second, k + 1),
+                             LayerVertex(edge.first, k + 1), attr);
+      }
+    }
+  }
+  constexpr bool generate_bdr = false;
+  new_mesh->FinalizeTopology(generate_bdr);
+  new_mesh->CheckBdrElementOrientation(true);
+
+  // High-order nodes: the original elements keep theirs, and each node of an extruded
+  // element is the point of the face below at its reference coordinates (x, y), moved along
+  // its own direction to its depth.
+  if (nodes)
+  {
+    TransferHighOrderNodes(mesh, *new_mesh);
+    mfem::GridFunction &new_nodes = *new_mesh->GetNodes();
+    mfem::Array<int> vdofs;
+    mfem::Vector loc;
+    for (int e = ne; e < new_mesh->GetNE(); e++)
+    {
+      const auto &[p, f, k] = new_elements[e - ne];
+      const auto &ex = parts[p].block.extrusion;
+      const mfem::IntegrationRule &ir = new_nodes.FESpace()->GetFE(e)->GetNodes();
+      mesh.GetFaceTransformation(f, &T);
+      // For a box, the displacements of the vertices of the face, interpolated bilinearly:
+      // the displacement has kinks at the sides of the core, which would fold elements of
+      // higher order across them.
+      const bool box = (ex.depth == Extrusion::Depth::BOX);
+      double d_vertex[4][3];
+      if (box)
+      {
+        const auto &corners = *mfem::Geometries.GetVertices(T.GetGeometryType());
+        for (int j = 0; j < corners.GetNPoints(); j++)
+        {
+          T.Transform(corners.IntPoint(j), x);
+          Direction(parts[p], x.GetData(), d_vertex[j]);
+        }
+      }
+      new_nodes.FESpace()->GetElementVDofs(e, vdofs);
+      loc.SetSize(vdofs.Size());
+      for (int j = 0; j < ir.GetNPoints(); j++)
+      {
+        const mfem::IntegrationPoint &ip = ir.IntPoint(j);
+        mfem::IntegrationPoint ip_face;
+        ip_face.Set2(ip.x, ip.y);
+        T.Transform(ip_face, x);
+        double d[3];
+        if (box)
+        {
+          const bool triangle = (T.GetGeometryType() == mfem::Geometry::TRIANGLE);
+          const double w[4] = {triangle ? 1.0 - ip.x - ip.y : (1.0 - ip.x) * (1.0 - ip.y),
+                               triangle ? ip.x : ip.x * (1.0 - ip.y),
+                               triangle ? ip.y : ip.x * ip.y,
+                               triangle ? 0.0 : (1.0 - ip.x) * ip.y};
+          for (int c = 0; c < 3; c++)
+          {
+            d[c] = w[0] * d_vertex[0][c] + w[1] * d_vertex[1][c] + w[2] * d_vertex[2][c] +
+                   (triangle ? 0.0 : w[3] * d_vertex[3][c]);
+          }
+        }
+        else
+        {
+          Direction(parts[p], x.GetData(), d);
+        }
+        for (int c = 0; c < 3; c++)
+        {
+          x(c) += (k + ip.z) * ex.thickness / ex.layers * d[c];
+        }
+        for (int c = 0; c < 3; c++)
+        {
+          loc(j + c * ir.GetNPoints()) = x(c);
+        }
+      }
+      new_nodes.SetSubVector(vdofs, loc);
+    }
+  }
+
+  // Every extruded element must have a positive Jacobian.
+  for (int e = ne; e < new_mesh->GetNE(); e++)
+  {
+    new_mesh->GetElementTransformation(e, &T);
+    const auto geom = T.GetGeometryType();
+    for (const auto *ir :
+         {mfem::Geometries.GetVertices(geom), &mfem::IntRules.Get(geom, 2 * order + 1)})
+    {
+      for (int j = 0; j < ir->GetNPoints(); j++)
+      {
+        T.SetIntPoint(&ir->IntPoint(j));
+        if (T.Jacobian().Det() <= 0.0)
+        {
+          const auto &[p, f, k] = new_elements[e - ne];
+          T.Transform(ir->IntPoint(j), x);
+          MFEM_ABORT("The element of layer "
+                     << k + 1 << " extruded from " << parts[p].name
+                     << " has a non-positive Jacobian at (" << x(0) << ", " << x(1) << ", "
+                     << x(2) << "): the faces of the surface must face their direction ("
+                     << depth_text[p] << ")!");
+        }
+      }
+    }
+  }
+
+  // Each entry is replaced by the blocks of its parts.
+  std::vector<config::PMLData> blocks;
+  for (std::size_t i = 0, k = 0; i < pml.size(); i++)
+  {
+    if (!pml[i].IsExtruded())
+    {
+      blocks.push_back(std::move(pml[i]));
+      continue;
+    }
+    for (std::size_t p = 0; p < parts.size(); p++)
+    {
+      if (parts[p].entry != static_cast<int>(k))
+      {
+        continue;
+      }
+      const auto &ex = parts[p].block.extrusion;
+      const int N = ex.layers, nf = static_cast<int>(parts[p].faces.size());
+      Mpi::Print("Extruded {:d} layer{} of {:d} element{} from {} (thickness {:.3e}, {}), "
+                 "with attributes {} and back boundary attribute {:d}\n",
+                 N, (N > 1) ? "s" : "", nf, (nf > 1) ? "s" : "", parts[p].name,
+                 ex.thickness, depth_text[p], fmt::join(parts[p].block.attributes, ", "),
+                 ex.back_attribute);
+      blocks.push_back(std::move(parts[p].block));
+    }
+    k++;
+  }
+  pml = std::move(blocks);
+  orig_mesh = std::move(new_mesh);
+}
 
 // Conformally bisect a set of mesh edges by inserting a midpoint on each and splitting
 // every tetrahedron and boundary element incident on a split edge into two. Unlike
@@ -2762,8 +4810,9 @@ int LocalEdgeSplit(std::unique_ptr<mfem::Mesh> &orig_mesh,
     }
     return -1;
   };
-  static const int tet_edge_vert[6][2] = {{0, 1}, {1, 2}, {2, 0}, {0, 3}, {1, 3}, {2, 3}};
-  static const int tri_edge_vert[3][2] = {{0, 1}, {1, 2}, {2, 0}};
+  static constexpr int tet_edge_vert[6][2] = {{0, 1}, {1, 2}, {2, 0},
+                                              {0, 3}, {1, 3}, {2, 3}};
+  static constexpr int tri_edge_vert[3][2] = {{0, 1}, {1, 2}, {2, 0}};
 
   // Count split elements / boundary elements to size the new mesh.
   int n_split_elem = 0, n_split_bdr = 0;
@@ -2878,7 +4927,7 @@ int LocalEdgeSplit(std::unique_ptr<mfem::Mesh> &orig_mesh,
     const auto *child_FE = new_mesh->GetNodes()->FESpace()->GetTypicalFE();
 
     // Reference-space vertex locations of a tetrahedron.
-    static const double ref_vert[4][3] = {
+    static constexpr double ref_vert[4][3] = {
         {0.0, 0.0, 0.0}, {1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}};
 
     mfem::Array<int> orig_dofs, child_dofs;
@@ -3097,7 +5146,8 @@ private:
     // after the marked elements are refined. Marking will then discover only the longest
     // edges, which are those within the boundary to be cracked.
     mfem::Array<mfem::real_t> lengths;
-    GetEdgeLengths2(v_to_v, lengths);
+    mfem::Array<std::array<mfem::real_t, 6>> keys;
+    GetEdgeLengths2(v_to_v, lengths, keys);
     const auto min_length = 0.01 * lengths.Min();
     for (int i = 0; i < v_to_v.NumberOfRows(); i++)
     {
@@ -3113,16 +5163,15 @@ private:
       }
     }
 
-    // Finish marking (see mfem::Mesh::MarkTetMeshForRefinement).
-    mfem::Array<int> indices(NumOfEdges);
-    std::iota(indices.begin(), indices.end(), 0);
+    // Finish marking (see mfem::Mesh::MarkTetMeshForRefinement): edges of equal length are
+    // ordered by their keys (vector, then smaller vertex).
     for (int i = 0; i < NumOfElements; i++)
     {
       if (elements[i]->GetType() == mfem::Element::TETRAHEDRON)
       {
         MFEM_ASSERT(dynamic_cast<mfem::Tetrahedron *>(elements[i]),
                     "Unexpected non-Tetrahedron element type!");
-        static_cast<mfem::Tetrahedron *>(elements[i])->MarkEdge(v_to_v, lengths, indices);
+        static_cast<mfem::Tetrahedron *>(elements[i])->MarkEdge(v_to_v, lengths, keys);
       }
     }
     for (int i = 0; i < NumOfBdrElements; i++)
@@ -3131,7 +5180,7 @@ private:
       {
         MFEM_ASSERT(dynamic_cast<mfem::Triangle *>(boundary[i]),
                     "Unexpected non-Triangle element type!");
-        static_cast<mfem::Triangle *>(boundary[i])->MarkEdge(v_to_v, lengths, indices);
+        static_cast<mfem::Triangle *>(boundary[i])->MarkEdge(v_to_v, lengths, keys);
       }
     }
   }
@@ -3169,23 +5218,12 @@ struct UnorderedPairHasher
 int AddInterfaceBdrElements(IoData &iodata, std::unique_ptr<mfem::Mesh> &orig_mesh,
                             std::unordered_map<int, int> &face_to_be, MPI_Comm comm)
 {
-  // Exclude some internal boundary conditions for which cracking would give invalid
-  // results: lumpedports in particular.
-  const auto crack_boundary_attributes = [&iodata]()
-  {
-    auto cba = iodata.boundaries.attributes;
-    // Remove lumped port attributes.
-    for (const auto &[idx, data] : iodata.boundaries.lumpedport)
-    {
-      for (const auto &e : data.elements)
-      {
-        auto attr_in_elem = [&](auto x)
-        { return std::ranges::find(e.attributes, x) != e.attributes.end(); };
-        std::erase_if(cba, attr_in_elem);
-      }
-    }
-    return cba;
-  }();
+  // By default, interior boundaries with boundary conditions applying to each side
+  // separately are cracked, as well as impedance and conductivity sheets modeled as two
+  // independent surfaces ("Crack"). Lumped ports are never cracked, which would give
+  // invalid results.
+  const auto crack_boundary_attributes =
+      iodata.boundaries.GetMeshCrackAttributes(iodata.model.crack_bdr_elements);
 
   // Return if nothing to do. Otherwise, count vertices and boundary elements to add.
   if (crack_boundary_attributes.empty() && !iodata.model.add_bdr_elements)
@@ -3208,7 +5246,7 @@ int AddInterfaceBdrElements(IoData &iodata, std::unique_ptr<mfem::Mesh> &orig_me
   std::unordered_map<int, std::vector<std::pair<int, std::unordered_set<int>>>>
       crack_vert_duplicates;
   std::unique_ptr<mfem::Table> vert_to_elem;
-  if (!crack_boundary_attributes.empty() && iodata.model.crack_bdr_elements)
+  if (!crack_boundary_attributes.empty() && iodata.model.crack_bdr_elements.value_or(true))
   {
     auto crack_bdr_marker = mesh::AttrToMarker(
         orig_mesh->bdr_attributes.Size() ? orig_mesh->bdr_attributes.Max() : 0,
@@ -3543,14 +5581,11 @@ int AddInterfaceBdrElements(IoData &iodata, std::unique_ptr<mfem::Mesh> &orig_me
     }
   }
 
-  // Export mesh after pre-processing, before cracking boundary elements.
+  // Export the mesh before cracking, as SaveAdaptMesh saves an adapted mesh. Not every
+  // process holds the serial mesh here, so the root writes it alone.
   if (iodata.model.export_prerefined_mesh && Mpi::Root(comm))
   {
-    auto pos = iodata.model.mesh.find_last_of(".");
-    std::string meshfile = iodata.model.mesh.substr(0, pos) + "_preprocessed.mesh";
-    std::ofstream fo(meshfile);
-    fo.precision(MSH_FLT_PRECISION);
-    orig_mesh->Print(fo);
+    WriteSerialMesh(mesh::PreprocessedMeshPath(iodata), MPI_COMM_SELF, *orig_mesh);
   }
 
   // Create the new mesh. We can't just add the new vertices and boundary elements to the
@@ -3784,6 +5819,59 @@ int AddInterfaceBdrElements(IoData &iodata, std::unique_ptr<mfem::Mesh> &orig_me
     }
   }
 
+  // MFEM identifies a face by its three smallest vertex numbers, so the two faces of a
+  // cracked quadrilateral with three vertices on the crack front (at a corner of the crack)
+  // would merge. Numbering the crack front vertices last puts each face's own vertex among
+  // its three.
+  if (std::any_of(crack_bdr_elem.begin(), crack_bdr_elem.end(), [&orig_mesh](int be)
+                  { return orig_mesh->GetBdrElement(be)->GetNVertices() == 4; }))
+  {
+    const int nv = new_mesh->GetNV(), sdim = new_mesh->SpaceDimension();
+    std::vector<bool> front(nv, false);
+    for (const auto &[v, vert_components] : crack_vert_duplicates)
+    {
+      front[v] = vert_components.empty();
+    }
+    std::vector<int> perm(nv);
+    int next = 0;
+    for (bool last : {false, true})
+    {
+      for (int v = 0; v < nv; v++)
+      {
+        if (front[v] == last)
+        {
+          perm[v] = next++;
+        }
+      }
+    }
+    std::vector<double> x(static_cast<std::size_t>(nv) * sdim);
+    for (int v = 0; v < nv; v++)
+    {
+      std::copy(new_mesh->GetVertex(v), new_mesh->GetVertex(v) + sdim,
+                x.begin() + v * sdim);
+    }
+    for (int v = 0; v < nv; v++)
+    {
+      std::copy(x.begin() + v * sdim, x.begin() + (v + 1) * sdim,
+                new_mesh->GetVertex(perm[v]));
+    }
+    auto renumber = [&perm](mfem::Element &el)
+    {
+      for (int j = 0; j < el.GetNVertices(); j++)
+      {
+        el.GetVertices()[j] = perm[el.GetVertices()[j]];
+      }
+    };
+    for (int e = 0; e < new_mesh->GetNE(); e++)
+    {
+      renumber(*new_mesh->GetElement(e));
+    }
+    for (int be = 0; be < new_mesh->GetNBE(); be++)
+    {
+      renumber(*new_mesh->GetBdrElement(be));
+    }
+  }
+
   // Finalize the new mesh topology, and copy mesh curvature information if needed. This
   // copies the nodes over correctly accounting for the element topology changes (the number
   // of elements in the mesh has not changed, just their connectivity has).
@@ -3926,10 +6014,9 @@ int AddInterfaceBdrElements(IoData &iodata, std::unique_ptr<mfem::Mesh> &orig_me
 }
 
 std::unique_ptr<int[]> GetMeshPartitioning(const mfem::Mesh &mesh, int size,
-                                           const std::string &part_file, bool print)
+                                           const std::string &part_file, bool print,
+                                           std::string *error)
 {
-  MFEM_VERIFY(size <= mesh.GetNE(), "Mesh partitioning must have parts <= mesh elements ("
-                                        << size << " vs. " << mesh.GetNE() << ")!");
   if (part_file.length() == 0)
   {
     const int part_method = 1;
@@ -3951,25 +6038,38 @@ std::unique_ptr<int[]> GetMeshPartitioning(const mfem::Mesh &mesh, int size,
   //     ...
   //   <part[NE-1]>
   //
-  int ne, np;
+  auto Invalid = [&](const std::string &why)
+  {
+    MFEM_VERIFY(error,
+                "Invalid mesh partitioning file \"" << part_file << "\" (" << why << ")!");
+    *error = why;
+    return std::unique_ptr<int[]>();
+  };
   std::ifstream part_ifs(part_file);
+  if (!part_ifs.is_open())
+  {
+    return Invalid("cannot be opened");
+  }
+  int ne = -1, np = -1;
   part_ifs.ignore(std::numeric_limits<std::streamsize>::max(), ' ');
   part_ifs >> ne;
   if (ne != mesh.GetNE())
   {
-    MFEM_ABORT("Invalid partitioning file (number of elements)!");
+    return Invalid(fmt::format("{:d} elements, not {:d}", ne, mesh.GetNE()));
   }
   part_ifs.ignore(std::numeric_limits<std::streamsize>::max(), ' ');
   part_ifs >> np;
   if (np != size)
   {
-    MFEM_ABORT("Invalid partitioning file (number of processors)!");
+    return Invalid(fmt::format("{:d} processors, not {:d}", np, size));
   }
   auto partitioning = std::make_unique<int[]>(mesh.GetNE());
-  int i = 0;
-  while (i < mesh.GetNE())
+  for (int i = 0; i < mesh.GetNE(); i++)
   {
-    part_ifs >> partitioning[i++];
+    if (!(part_ifs >> partitioning[i]) || partitioning[i] < 0 || partitioning[i] >= size)
+    {
+      return Invalid(fmt::format("element {:d} has no part in [0, {:d})", i, size));
+    }
   }
   if (print)
   {
@@ -3979,10 +6079,9 @@ std::unique_ptr<int[]> GetMeshPartitioning(const mfem::Mesh &mesh, int size,
   return partitioning;
 }
 
-std::unique_ptr<mfem::ParMesh> DistributeMesh(MPI_Comm comm,
-                                              std::unique_ptr<mfem::Mesh> &smesh,
-                                              const int *partitioning,
-                                              const std::string &output_dir)
+std::unique_ptr<mfem::ParMesh>
+DistributeMesh(MPI_Comm comm, std::unique_ptr<mfem::Mesh> &smesh, const int *partitioning,
+               const std::string &output_dir, std::array<std::vector<double>, 2> *fields)
 {
   // Take a serial mesh and partitioning on the root process and construct the global
   // parallel mesh. For now, prefer the MPI-based version to the file IO one. When
@@ -3991,10 +6090,50 @@ std::unique_ptr<mfem::ParMesh> DistributeMesh(MPI_Comm comm,
   // same as mfem::Mesh! Each processor's component gets sent as a byte string.
   constexpr bool generate_edges = false, refine = true, fix_orientation = false;
   std::unique_ptr<mfem::ParMesh> pmesh;
+  auto ReadFields = [&](std::istream &in)
+  {
+    if (!fields)
+    {
+      return;
+    }
+    for (auto &field : *fields)
+    {
+      int size;
+      MFEM_VERIFY((in >> size) && size >= 0, "Invalid partitioned material field size!");
+      field.resize(size);
+      for (double &value : field)
+      {
+        MFEM_VERIFY(in >> value, "Invalid partitioned material field value!");
+      }
+    }
+    in >> std::ws;
+  };
   if (Mpi::Root(comm))
   {
     mfem::MeshPartitioner partitioner(*smesh, Mpi::Size(comm),
                                       const_cast<int *>(partitioning));
+    std::unique_ptr<mfem::H1_FECollection> fec;
+    std::unique_ptr<mfem::FiniteElementSpace> fes;
+    std::array<std::unique_ptr<mfem::GridFunction>, 2> grid;
+    mfem::Array<int> dofs;
+    if (fields)
+    {
+      fec = std::make_unique<mfem::H1_FECollection>(1, smesh->Dimension());
+      fes = std::make_unique<mfem::FiniteElementSpace>(smesh.get(), fec.get());
+      for (std::size_t k = 0; k < fields->size(); k++)
+      {
+        const auto &field = (*fields)[k];
+        if (!field.empty())
+        {
+          grid[k] = std::make_unique<mfem::GridFunction>(fes.get());
+          for (int v = 0; v < smesh->GetNV(); v++)
+          {
+            fes->GetVertexDofs(v, dofs);
+            (*grid[k])(dofs[0]) = field[v];
+          }
+        }
+      }
+    }
     std::vector<MPI_Request> send_requests(Mpi::Size(comm) - 1, MPI_REQUEST_NULL);
     std::vector<std::string> so;
     so.reserve(Mpi::Size(comm));
@@ -4006,6 +6145,24 @@ std::unique_ptr<mfem::ParMesh> DistributeMesh(MPI_Comm comm,
       // fo << std::fixed;
       fo << std::scientific;
       fo.precision(MSH_FLT_PRECISION);
+      if (fields)
+      {
+        auto local_fes = partitioner.ExtractFESpace(part, *fes);
+        for (const auto &gf : grid)
+        {
+          const int nv = gf ? part.num_vertices : 0;
+          fo << nv << '\n';
+          if (gf)
+          {
+            const auto local = partitioner.ExtractGridFunction(part, *gf, *local_fes);
+            for (int v = 0; v < nv; v++)
+            {
+              local_fes->GetVertexDofs(v, dofs);
+              fo << (*local)(dofs[0]) << '\n';
+            }
+          }
+        }
+      }
       part.Print(fo);
       so.push_back(fo.str());
       if (i > 0)
@@ -4016,8 +6173,14 @@ std::unique_ptr<mfem::ParMesh> DistributeMesh(MPI_Comm comm,
         MPI_Isend(so[i].data(), slen, MPI_CHAR, i, i, comm, &send_requests[i - 1]);
       }
     }
+    for (auto &gf : grid)
+    {
+      gf.reset();
+    }
+    fes.reset();
     smesh.reset();
     std::istringstream fi(so[0]);
+    ReadFields(fi);
     pmesh =
         std::make_unique<mfem::ParMesh>(comm, fi, refine, generate_edges, fix_orientation);
     MPI_Waitall(static_cast<int>(send_requests.size()), send_requests.data(),
@@ -4033,6 +6196,7 @@ std::unique_ptr<mfem::ParMesh> DistributeMesh(MPI_Comm comm,
     si.resize(rlen);
     MPI_Recv(si.data(), rlen, MPI_CHAR, 0, Mpi::Rank(comm), comm, MPI_STATUS_IGNORE);
     std::istringstream fi(si);
+    ReadFields(fi);
     pmesh =
         std::make_unique<mfem::ParMesh>(comm, fi, refine, generate_edges, fix_orientation);
   }

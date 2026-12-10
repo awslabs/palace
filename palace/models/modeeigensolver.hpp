@@ -12,6 +12,7 @@
 #include "linalg/eps.hpp"
 #include "linalg/ksp.hpp"
 #include "linalg/operator.hpp"
+#include "linalg/solver.hpp"
 #include "linalg/vector.hpp"
 #include "models/modeoperatorassembly.hpp"
 #include "models/waveportreducedmodel.hpp"
@@ -21,13 +22,10 @@ namespace palace
 {
 
 class BoundaryModeOperator;
-class FarfieldBoundaryOperator;
 class FiniteElementSpace;
 class FiniteElementSpaceHierarchy;
 class MaterialOperator;
-class SurfaceConductivityOperator;
-class SurfaceImpedanceOperator;
-class SurfaceRationalImpedanceOperator;
+class SurfaceTerms;
 
 template <OperatorType OperType>
 class BlockDiagonalPreconditioner;
@@ -48,9 +46,10 @@ struct LinearSolverData;
 // solved via shift-and-invert on sigma = -kn_target^2. Frequency-independent matrices
 // (Atn, Btn = -Atn^T, Btt) come either from a BoundaryModeOperator (2D domain path) or
 // local assembly (3D wave-port submesh path). Frequency-dependent Att/Ann blocks are
-// evaluated from the shared mode_assembly component bank. The solver builds the block
-// system, drives KSP + EPS, and returns eigenpairs; wave-port projection is delegated to
-// WavePortReducedModel.
+// evaluated from the shared mode_assembly component bank, as are the frequency-dependent
+// boundary terms of second-order absorbing boundaries in all four blocks, which make B
+// depend on frequency. The solver builds the block system, drives KSP + EPS, and returns
+// eigenpairs; wave-port projection is delegated to WavePortReducedModel.
 
 class ModeEigenSolver
 {
@@ -68,11 +67,7 @@ public:
   // port ranks; pass MPI_COMM_NULL to fall back to the FE space comm. For 3D wave port
   // submeshes `normal` is the outward surface normal.
   ModeEigenSolver(const MaterialOperator &mat_op, const mfem::Vector *normal,
-                  SurfaceImpedanceOperator &surf_z_op,
-                  FarfieldBoundaryOperator &farfield_op,
-                  SurfaceConductivityOperator &surf_sigma_op,
-                  SurfaceRationalImpedanceOperator &surf_rz_op,
-                  const FiniteElementSpace &nd_fespace,
+                  SurfaceTerms &surface_terms, const FiniteElementSpace &nd_fespace,
                   const FiniteElementSpace &h1_fespace,
                   const mfem::Array<int> &dbc_tdof_list, int num_modes, int num_vec,
                   double eig_tol, EigenvalueSolver::WhichType which_eig,
@@ -97,9 +92,10 @@ public:
   // and return num_converged = 0. omega may be complex (eigenmode nonlinear solve, where
   // the cross-section EVP is solved at the genuinely complex eigenvalue ω = -i·λ); the
   // shift sigma stays real (a pure algebraic centering). For real omega (imag = 0) the
-  // assembly and solve reduce bit-for-bit to the real-frequency form.
-  SolveResult Solve(std::complex<double> omega, double sigma,
-                    const ComplexVector *initial_space = nullptr);
+  // assembly and solve reduce bit-for-bit to the real-frequency form. Every exact solve
+  // starts from the same vector, so its result depends on omega and sigma only, not on the
+  // solves before it.
+  SolveResult Solve(std::complex<double> omega, double sigma);
 
   // Collect exact real-frequency eigenvectors for a per-port reduced model. Reduced
   // evaluation remains disabled until EnableReducedModel is called, so adaptive offline
@@ -109,7 +105,10 @@ public:
   // Enable guarded Rayleigh-Ritz evaluation for subsequent real-frequency solves. The
   // reduced tolerance is derived conservatively from the adaptive driven tolerance and
   // the configured eigensolver tolerance. Complex-frequency solves always remain exact.
-  void EnableReducedModel(double adaptive_tol);
+  // With basis_limit_factor > 0, the reduced model is only used with a basis of at most
+  // basis_limit_factor·√N vectors for N unknowns, which also caps its online enrichment:
+  // otherwise, all solves are exact.
+  void EnableReducedModel(double adaptive_tol, double basis_limit_factor = 0.0);
 
   const ReducedModelStats &GetReducedModelStats() const
   {
@@ -122,11 +121,48 @@ public:
   void GetEigenvector(int i, ComplexVector &x) const;
   double GetError(int i, EigenvalueSolver::ErrorType type) const;
 
-  // Propagation constant kn for mode i, recovered from the shift of the most recent Solve.
+  // Propagation constant kn for mode i, recovered from the shift of the most recent Solve,
+  // on the branch of mode_assembly::PropagationConstant (decaying below cutoff).
   std::complex<double> GetPropagationConstant(int i) const;
 
   // Heuristic classifier: |Im kn| < 0.1*|Re kn| and Re kn > 0.
   static bool IsPropagating(std::complex<double> kn);
+
+  // Whether a mode at a real frequency gains energy along the guide, Im{kn} > 0 beyond the
+  // tolerance of the eigenvalue solve, on a cross-section with edges on second-order
+  // absorbing boundaries: as in 3D, these are not passive for a mode whose effective index
+  // exceeds √2 times the refractive index of the material there.
+  bool GainsEnergy(std::complex<double> kn) const;
+
+  // Whether a mode of the most recent Solve, at a real frequency, with the propagation
+  // constant kn and the eigenvector e = [eₜ; ẽₙ] (of GetEigenvector), has field on edges of
+  // second-order absorbing boundaries which are not passive for it: when it gains energy
+  // (GainsEnergy), or when its effective index is above their passivity limit
+  // (mode_assembly::ModeOperatorModel::IsAboveSecondOrderFarfieldPassivityLimit) and the
+  // share |eᴴ T e| / (|kₙ|² |eₜᴴ Btt eₜ|) of their terms T in the mode, about their part
+  // of kₙ²/|kₙ|², exceeds 1% of its loss |Im{kₙ}|/|kₙ|: then its loss may be
+  // underestimated. MPI collective on the FE space communicator. The explanation for a
+  // warning about such a mode is SecondOrderFarfieldGainHint.
+  bool IsAffectedByNonPassiveFarfield(std::complex<double> kn,
+                                      const ComplexVector &e) const;
+  static const char *SecondOrderFarfieldGainHint();
+
+  // Estimate of the relative error from roundoff of the propagation constant of a mode of
+  // the most recent Solve with the eigenvector e = [eₜ; ẽₙ] (of GetEigenvector, empty on
+  // processes without unknowns), MPI collective on the FE space communicator:
+  //   0.3 ε |e|ᵀ|C||e| / (|eₜᴴ Cₜₜ eₜ| + |ω|² |e|ᵀ|M||e|)
+  // for the constant terms C of the mode matrix, with the curl-curl term, its permittivity
+  // terms M, and the magnitudes |·| of the entries of these matrices and of e. The
+  // curl-curl term vanishes on gradients: on the transverse field of a quasi-TEM mode,
+  // nearly a gradient, its roundoff, of order ε |C||e| and largest on the smallest
+  // elements, competes with the terms of order kₙ² and ω²ε which set the mode. The errors
+  // of the effective index of the quasi-TEM modes of a London slab guide against its exact
+  // solution, and of superconducting microstrips and coplanar waveguides against higher
+  // frequencies, are 0.03 to 0.9 times this estimate, and their solves fail when it exceeds
+  // about 0.2. Above ROUNDOFF_ERROR_WARNING, the mode solvers warn with RoundoffErrorHint.
+  double EstimateRoundoffError(const ComplexVector &e) const;
+  static constexpr double ROUNDOFF_ERROR_WARNING = 1.0e-5;
+  static const char *RoundoffErrorHint();
 
   int GetNDTrueVSize() const { return nd_size; }
   int GetH1TrueVSize() const { return h1_size; }
@@ -155,10 +191,7 @@ private:
   // Outward surface normal for the WavePort submesh path (null for BoundaryMode). Only the
   // operator model uses its value; the solver uses it to distinguish the two paths.
   const mfem::Vector *normal;
-  SurfaceImpedanceOperator &surf_z_op;
-  FarfieldBoundaryOperator &farfield_op;
-  SurfaceConductivityOperator &surf_sigma_op;
-  SurfaceRationalImpedanceOperator &surf_rz_op;
+  SurfaceTerms &surface_terms;
 
   // References to FE spaces (not owned). Finest level of bmo's hierarchies when set.
   const FiniteElementSpace &nd_fespace;
@@ -177,8 +210,15 @@ private:
   // Cached FE space sizes.
   int nd_size, h1_size;
 
-  // Parameters from the latest exact assembly (also used for one-time ROM validation).
+  // Initial space of every exact solve: ones on the unknowns of the tangential field which
+  // are not essential.
+  ComplexVector v0;
+
+  // Shift and frequency of the most recent Solve.
   double sigma_cached = 0.0;
+  std::complex<double> omega_cached = 0.0;
+
+  // Parameters from the latest exact assembly (also used for one-time ROM validation).
   std::complex<double> last_assembled_omega = 0.0;
   double last_assembled_sigma = 0.0;
 
@@ -195,16 +235,24 @@ private:
   std::unique_ptr<mfem::HypreParMatrix> owned_Btnr, owned_Btni;
   std::unique_ptr<mfem::HypreParMatrix> owned_Bttr;
 
+  // Frequency-independent block B operator B₀ = [Btt, 0; Btn, 0], which is B, except with
+  // second-order absorbing boundaries on the cross-section, which make B depend on
+  // frequency (see mode_assembly::ModeOperatorModel).
   std::unique_ptr<ComplexOperator> opB;
 
-  // Frequency-dependent block A operator and sparse-direct preconditioner operator
-  // (rebuilt each Solve). The latter is assembled collectively on the FE space
-  // communicator before non-port ranks return from Solve.
-  std::unique_ptr<ComplexOperator> opA, direct_pc_op;
+  // Frequency-dependent block A operator, the block B operator when it depends on frequency
+  // (null otherwise), and sparse-direct preconditioner operator (rebuilt each Solve). These
+  // are assembled collectively on the FE space communicator before non-port ranks return
+  // from Solve.
+  std::unique_ptr<ComplexOperator> opA, opB_omega, direct_pc_op;
 
   // Eigenvalue and linear solvers (null on processes without solver_comm).
   std::unique_ptr<EigenvalueSolver> eigen;
   std::unique_ptr<ComplexKspSolver> ksp;
+
+  // The sparse direct preconditioner of ksp without multigrid, which is given direct_pc_op.
+  MfemWrapperSolver<ComplexOperator> *direct_pc = nullptr;
+  bool direct_pc_block_form = false;
 
   // Communicator used by the eigensolver. For wave ports this is the sub-communicator of
   // ranks owning port unknowns, not the parent FE-space communicator.
@@ -213,16 +261,14 @@ private:
   // Wave-port-only projection/training state is isolated from the exact eigensolver.
   std::unique_ptr<WavePortReducedModel> reduced_model;
 
-  // Best portable single-vector initial space for subsequent exact solves.
-  ComplexVector warm_start;
-
   // Permutation that maps external mode index to eigensolver index, sorted by ascending
   // |kn - kn_target| (see mode_assembly::TargetDistance). This ensures consistent mode
   // ordering regardless of eigensolver backend.
   std::vector<int> mode_perm;
 
-  // Evaluate frequency-dependent Att and Ann from shared components, then build block A
-  // (MPI collective on the FE-space communicator). Omega may be complex.
+  // Evaluate frequency-dependent Att and Ann from shared components, then build block A,
+  // and block B when it depends on frequency (MPI collective on the FE-space
+  // communicator). Omega may be complex.
   void AssembleFrequencyDependent(std::complex<double> omega, double sigma);
 
   using ComplexHypreParMatrix = std::tuple<std::unique_ptr<mfem::HypreParMatrix>,

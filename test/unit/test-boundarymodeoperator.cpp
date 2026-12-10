@@ -5,17 +5,22 @@
 #include <array>
 #include <cmath>
 #include <complex>
+#include <fstream>
 #include <functional>
 #include <limits>
 #include <memory>
 #include <numbers>
+#include <string>
 #include <tuple>
+#include <utility>
 #include <vector>
 #include <mfem.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
+#include "driver.hpp"
 #include "drivers/boundarymodesolver.hpp"
 
 #include "fem/fespace.hpp"
@@ -24,24 +29,27 @@
 #include "fixtures.hpp"
 #include "linalg/vector.hpp"
 #include "models/boundarymodeoperator.hpp"
-#include "models/farfieldboundaryoperator.hpp"
 #include "models/materialoperator.hpp"
 #include "models/modeeigensolver.hpp"
 #include "models/modeoperatorassembly.hpp"
-#include "models/surfaceconductivityoperator.hpp"
-#include "models/surfaceimpedanceoperator.hpp"
-#include "models/surfacerationalimpedanceoperator.hpp"
+#include "models/surfaceterms.hpp"
 #include "models/waveportoperator.hpp"
+#include "test-helpers.hpp"
 #include "utils/communication.hpp"
+#include "utils/conductivitymodel.hpp"
 #include "utils/constants.hpp"
 #include "utils/filesystem.hpp"
 #include "utils/geodata.hpp"
 #include "utils/iodata.hpp"
+#include "utils/outputdir.hpp"
+#include "utils/tablecsv.hpp"
+#include "utils/timer.hpp"
 #include "utils/units.hpp"
 
 namespace palace
 {
 using namespace Catch::Matchers;
+using namespace std::complex_literals;
 
 namespace
 {
@@ -73,7 +81,8 @@ ModeResult SolveRectangularModes(double width, double height, double freq_ghz,
                                  int reduced_evaluations = 1,
                                  std::size_t reduced_training_capacity = 16,
                                  std::vector<double> reduced_training_factors = {0.9, 1.1},
-                                 double adaptive_tol = 1.0e-3, double eig_tol = 1.0e-8)
+                                 double adaptive_tol = 1.0e-3, double eig_tol = 1.0e-8,
+                                 double reduced_basis_limit_factor = 0.0)
 {
   MPI_Comm comm = Mpi::World();
   Units units(1.0, 1.0);
@@ -110,10 +119,7 @@ ModeResult SolveRectangularModes(double width, double height, double freq_ghz,
   FiniteElementSpace h1_fespace(palace_mesh, h1_fec.get());
   MaterialOperator mat_op(iodata, palace_mesh);
 
-  SurfaceImpedanceOperator surf_z_op(iodata, mat_op, palace_mesh.Get());
-  FarfieldBoundaryOperator farfield_op(iodata, mat_op, palace_mesh.Get());
-  SurfaceConductivityOperator surf_sigma_op(iodata, mat_op, palace_mesh.Get());
-  SurfaceRationalImpedanceOperator surf_rz_op(iodata, mat_op, palace_mesh.Get());
+  SurfaceTerms surface_terms(iodata, mat_op, palace_mesh.Get());
 
   mfem::Array<int> nd_dbc_tdof_list, h1_dbc_tdof_list;
   {
@@ -138,11 +144,10 @@ ModeResult SolveRectangularModes(double width, double height, double freq_ghz,
   // ModeEigenSolver requires a positive Krylov subspace size (num_vec). Mirror the
   // formula used by IoData::CheckConfiguration for eigenmode.max_size.
   const int num_vec = std::max(2 * num_modes, num_modes + 15);
-  ModeEigenSolver mode_solver(mat_op, nullptr, surf_z_op, farfield_op, surf_sigma_op,
-                              surf_rz_op, nd_fespace, h1_fespace, dbc_tdof_list, num_modes,
-                              num_vec, eig_tol, EigenvalueSolver::WhichType::LARGEST_REAL,
-                              iodata.solver.linear, iodata.solver.boundary_mode.type, 0,
-                              nd_fespace.GetComm());
+  ModeEigenSolver mode_solver(
+      mat_op, nullptr, surface_terms, nd_fespace, h1_fespace, dbc_tdof_list, num_modes,
+      num_vec, eig_tol, EigenvalueSolver::WhichType::LARGEST_REAL, iodata.solver.linear,
+      iodata.solver.boundary_mode.type, 0, nd_fespace.GetComm());
 
   auto target_at = [&](std::complex<double> w)
   { return w.real() * std::sqrt(1.1 * mat_op.GetMaxMuEpsilon()); };
@@ -160,7 +165,7 @@ ModeResult SolveRectangularModes(double width, double height, double freq_ghz,
     {
       solve_at(factor * omega);
     }
-    mode_solver.EnableReducedModel(adaptive_tol);
+    mode_solver.EnableReducedModel(adaptive_tol, reduced_basis_limit_factor);
   }
 
   auto result = solve_at(omega).first;
@@ -182,11 +187,14 @@ ModeResult SolveRectangularModes(double width, double height, double freq_ghz,
   {
     out.first_target_stats = mode_solver.GetReducedModelStats();
     out.first_target_basis_size = mode_solver.GetReducedBasisSize();
+    // The final evaluation may converge a different number of modes than the first one,
+    // for example a reduced solve after an exact fallback.
+    int final_converged = result.num_converged;
     for (int i = 1; i < reduced_evaluations; i++)
     {
-      solve_at(omega);
+      final_converged = solve_at(omega).first.num_converged;
     }
-    for (int i = 0; i < result.num_converged; i++)
+    for (int i = 0; i < final_converged; i++)
     {
       out.final_kn.push_back(mode_solver.GetPropagationConstant(i));
       out.final_reduced_backward_errors.push_back(
@@ -250,8 +258,8 @@ SolveRectangularModesMultigrid(int mg_max_levels,
   if (use_fields)
   {
     l2_fec = std::make_unique<mfem::L2_FECollection>(0, mesh.back()->Dimension());
-    l2_fes = std::make_unique<mfem::ParFiniteElementSpace>(&mesh.back()->Get(),
-                                                           l2_fec.get());
+    l2_fes =
+        std::make_unique<mfem::ParFiniteElementSpace>(&mesh.back()->Get(), l2_fec.get());
     eps_gf = std::make_unique<mfem::ParGridFunction>(l2_fes.get());
     mu_gf = std::make_unique<mfem::ParGridFunction>(l2_fes.get());
     mfem::Array<int> dofs;
@@ -324,8 +332,8 @@ std::complex<double> SolveParabolicSlabMode(int nx, int ny, int order, double W,
   iodata.solver.linear.max_it = 200;
   iodata.solver.linear.mg_max_levels = mg_max_levels;
 
-  auto serial_mesh = std::make_unique<mfem::Mesh>(mfem::Mesh::MakeCartesian2D(
-      nx, ny, mfem::Element::QUADRILATERAL, false, 2.0 * W, H));
+  auto serial_mesh = std::make_unique<mfem::Mesh>(
+      mfem::Mesh::MakeCartesian2D(nx, ny, mfem::Element::QUADRILATERAL, false, 2.0 * W, H));
   iodata.NondimensionalizeInputs(serial_mesh);
   iodata.solver.boundary_mode.freq =
       iodata.units.Dimensionalize<Units::ValueType::FREQUENCY>(omega / (2.0 * M_PI));
@@ -385,10 +393,7 @@ private:
   std::unique_ptr<mfem::H1_FECollection> h1_fec;
   std::unique_ptr<FiniteElementSpace> nd_fespace, h1_fespace;
   std::unique_ptr<MaterialOperator> mat_op;
-  std::unique_ptr<SurfaceImpedanceOperator> surf_z_op;
-  std::unique_ptr<FarfieldBoundaryOperator> farfield_op;
-  std::unique_ptr<SurfaceConductivityOperator> surf_sigma_op;
-  std::unique_ptr<SurfaceRationalImpedanceOperator> surf_rz_op;
+  std::unique_ptr<SurfaceTerms> surface_terms;
   std::unique_ptr<mfem::HypreParMatrix> Atnr, Atni, Btnr, Bttr;
   mfem::Array<int> dbc_tdof_list;
   std::unique_ptr<mode_assembly::ModeOperatorModel> model;
@@ -435,17 +440,13 @@ public:
     nd_fespace = std::make_unique<FiniteElementSpace>(*mesh, nd_fec.get());
     h1_fespace = std::make_unique<FiniteElementSpace>(*mesh, h1_fec.get());
     mat_op = std::make_unique<MaterialOperator>(iodata, *mesh);
-    surf_z_op = std::make_unique<SurfaceImpedanceOperator>(iodata, *mat_op, mesh->Get());
-    farfield_op = std::make_unique<FarfieldBoundaryOperator>(iodata, *mat_op, mesh->Get());
-    surf_sigma_op =
-        std::make_unique<SurfaceConductivityOperator>(iodata, *mat_op, mesh->Get());
-    surf_rz_op =
-        std::make_unique<SurfaceRationalImpedanceOperator>(iodata, *mat_op, mesh->Get());
+    surface_terms = std::make_unique<SurfaceTerms>(iodata, *mat_op, mesh->Get());
 
-    std::tie(Atnr, Atni) = mode_assembly::AssembleAtn(*nd_fespace, *h1_fespace, *mat_op);
+    std::tie(Atnr, Atni) =
+        mode_assembly::AssembleAtn(*nd_fespace, *h1_fespace, *mat_op, nullptr);
     Btnr.reset(Atnr->Transpose());
     *Btnr *= -1.0;
-    Bttr = std::get<0>(mode_assembly::AssembleBtt(*nd_fespace, *mat_op));
+    Bttr = std::get<0>(mode_assembly::AssembleBtt(*nd_fespace, *mat_op, nullptr));
 
     // Essential (PEC) true DOFs of the block system: ND, then H1 offset by the ND size.
     {
@@ -462,13 +463,15 @@ public:
       }
     }
     model = std::make_unique<mode_assembly::ModeOperatorModel>(
-        *nd_fespace, *h1_fespace, *mat_op, nullptr, *surf_z_op, *farfield_op,
-        *surf_sigma_op, *surf_rz_op, *Bttr, Atnr.get(), Atni.get(), Btnr.get(),
-        dbc_tdof_list);
+        *nd_fespace, *h1_fespace, *mat_op, nullptr, *surface_terms, *Bttr, Atnr.get(),
+        Atni.get(), Btnr.get(), dbc_tdof_list);
   }
 
   const auto &GetModel() const { return *model; }
+  const auto &GetMaterialOp() const { return *mat_op; }
   const auto &GetDbcTDofList() const { return dbc_tdof_list; }
+  const auto &GetUnits() const { return iodata.units; }
+  const auto &GetSurfaceTerms() const { return *surface_terms; }
 
   const mode_assembly::OperatorComponent &
   GetComponent(mode_assembly::CoefficientType type) const
@@ -481,15 +484,12 @@ public:
     return *it;
   }
 
-  // Pairing xᴴ A x of a component A with x = [Eₜ; Eₙ] for the in-plane field Eₜ = eₜ ŷ,
-  // tangential to the sides x = 0 and x = W, and a constant out-of-plane field Eₙ = eₙ.
-  // Returns the pairing with the real and the imaginary part of the component.
-  std::complex<double> Pairing(const mode_assembly::OperatorComponent &component, double et,
-                               double en) const
+  // The block vector x = [Eₜ; Eₙ] of the in-plane field Eₜ = eₜ ŷ, tangential to the sides
+  // x = 0 and x = W, and a constant out-of-plane field Eₙ = eₙ.
+  Vector Field(double et, double en) const
   {
-    MPI_Comm comm = Mpi::World();
     const int nd_size = nd_fespace->GetTrueVSize(), h1_size = h1_fespace->GetTrueVSize();
-    ComplexVector x(nd_size + h1_size), y(nd_size + h1_size);
+    Vector x(nd_size + h1_size);
     x = 0.0;
     {
       mfem::ParGridFunction E(&nd_fespace->Get());
@@ -500,14 +500,37 @@ public:
       E.ProjectCoefficient(coeff);
       Vector t(nd_size);
       E.GetTrueDofs(t);
-      x.Real().SetVector(t, 0);
+      x.SetVector(t, 0);
     }
+    auto *X = x.HostReadWrite();
     for (int i = nd_size; i < nd_size + h1_size; i++)
     {
-      x.Real()[i] = en;
+      X[i] = en;
     }
+    return x;
+  }
+
+  // Pairing xᴴ A x of a component A with the field x of Field. Returns the pairing with the
+  // real and the imaginary part of the component.
+  std::complex<double> Pairing(const mode_assembly::OperatorComponent &component, double et,
+                               double en) const
+  {
+    MPI_Comm comm = Mpi::World();
+    const auto field = Field(et, en);
+    ComplexVector x(field.Size()), y(field.Size());
+    x = 0.0;
+    x.Real() = field;
     component.op->Mult(x, y);
     return {linalg::Dot(comm, x.Real(), y.Real()), linalg::Dot(comm, x.Real(), y.Imag())};
+  }
+
+  // Pairing xᵀ A x of a real block matrix A with the field x of Field.
+  double Pairing(const mfem::HypreParMatrix &A, double et, double en) const
+  {
+    const auto x = Field(et, en);
+    Vector y(x.Size());
+    A.Mult(x, y);
+    return linalg::Dot(Mpi::World(), x, y);
   }
 };
 // Exact mode index of the TM0 mode of a parallel plate guide with a PEC plate at y = 0, a
@@ -537,14 +560,55 @@ double ExactLondonSlabIndex(double h, double d, double lambda, double k0, bool p
   return 0.5 * (lo + hi);
 }
 
+// Root of F(n) by secant iterations from n0.
+template <typename Function>
+std::complex<double> SecantRoot(const Function &F, std::complex<double> n0)
+{
+  std::complex<double> n1 = n0, n2 = n0 * (1.0 + 1.0e-6), F1 = F(n1), F2 = F(n2);
+  for (int it = 0; it < 100 && std::abs(n2 - n1) > 1.0e-15 * std::abs(n2); it++)
+  {
+    const auto n3 = n2 - F2 * (n2 - n1) / (F2 - F1);
+    n1 = n2;
+    F1 = F2;
+    n2 = n3;
+    F2 = F(n2);
+  }
+  return n2;
+}
+
+// Exact mode index as for ExactLondonSlabIndex, for a slab of nondimensional complex
+// conductivity sigma: eps = 1 - i sigma / k0 and q^2 = p^2 + i k0 sigma, which is the
+// London slab for sigma = -i / (k0 lambda^2).
+std::complex<double> ExactConductingSlabIndex(double h, double d,
+                                              std::complex<double> sigma, double k0,
+                                              bool pec_back, std::complex<double> n0)
+{
+  const std::complex<double> eps = 1.0 - 1i * sigma / k0;
+  return SecantRoot(
+      [&](std::complex<double> n)
+      {
+        const auto p = k0 * std::sqrt(n * n - 1.0);
+        const auto q = std::sqrt(p * p + 1i * k0 * sigma);
+        const auto g = pec_back ? std::tanh(q * d) : 1.0 / std::tanh(q * d);
+        return p * std::tanh(p * h) + q * g / eps;
+      },
+      n0);
+}
+
 // Propagation constant normalized by the free-space wavenumber (n_eff) of a mode of a 2D
 // cross-section of width w, in um: a PEC plate at y = 0 (attribute 1), a vacuum gap of
-// height h, and a London superconductor slab of thickness d with penetration depth lambda
-// above it, whose back face y = h + d (attribute 2) is PEC or left free (PMC). The sides x
-// = 0, w (attribute 3) are PEC or free.
-double SolveLondonSlabMode(double w, double h, double d, double lambda, bool pec_back,
-                           bool pec_sides, double freq_ghz, double n_target, int order,
-                           int ny_gap = 8)
+// height h, and a superconductor slab of thickness d above it, resolved for penetration
+// depth lambda, whose back face y = h + d (attribute 2) is PEC or left free (PMC). The
+// sides x = 0, w (attribute 3) are PEC or free. With a film, the slab is replaced by the
+// conductivity boundary y = h (attribute 2).
+// With roundoff_error, also gives the estimate of the relative error of n_eff from roundoff
+// (ModeEigenSolver::EstimateRoundoffError).
+std::complex<double> SolveSlabMode(double w, double h, double d, double lambda,
+                                   const config::MaterialData &slab, bool pec_back,
+                                   bool pec_sides, double freq_ghz, double n_target,
+                                   int order, int ny_gap = 8,
+                                   const config::ConductivityData *film = nullptr,
+                                   double *roundoff_error = nullptr)
 {
   MPI_Comm comm = Mpi::World();
   Units units(1.0e-6, 1.0e-6);
@@ -552,9 +616,16 @@ double SolveLondonSlabMode(double w, double h, double d, double lambda, bool pec
   iodata.model.Lc = 1.0;
   auto &vacuum = iodata.domains.materials.emplace_back();
   vacuum.attributes = {1};
-  auto &london = iodata.domains.materials.emplace_back();
-  london.attributes = {2};
-  london.lambda_L = lambda;
+  if (film)
+  {
+    iodata.boundaries.conductivity = {*film};
+    iodata.boundaries.conductivity.back().attributes = {2};
+  }
+  else
+  {
+    iodata.domains.materials.push_back(slab);
+    iodata.domains.materials.back().attributes = {2};
+  }
   iodata.boundaries.pec.attributes = {1};
   if (pec_back)
   {
@@ -574,7 +645,7 @@ double SolveLondonSlabMode(double w, double h, double d, double lambda, bool pec
   // Structured quadrilaterals: 2 across the width, ny_gap across the gap, and enough across
   // the slab to resolve the penetration depth.
   constexpr int nx = 2;
-  const int ny_slab = std::max(8, static_cast<int>(std::ceil(8.0 * d / lambda)));
+  const int ny_slab = film ? 0 : std::max(8, static_cast<int>(std::ceil(8.0 * d / lambda)));
   std::vector<double> y;
   for (int j = 0; j <= ny_gap; j++)
   {
@@ -625,10 +696,7 @@ double SolveLondonSlabMode(double w, double h, double d, double lambda, bool pec
   FiniteElementSpace nd_fespace(palace_mesh, nd_fec.get());
   FiniteElementSpace h1_fespace(palace_mesh, h1_fec.get());
   MaterialOperator mat_op(iodata, palace_mesh);
-  SurfaceImpedanceOperator surf_z_op(iodata, mat_op, palace_mesh.Get());
-  FarfieldBoundaryOperator farfield_op(iodata, mat_op, palace_mesh.Get());
-  SurfaceConductivityOperator surf_sigma_op(iodata, mat_op, palace_mesh.Get());
-  SurfaceRationalImpedanceOperator surf_rz_op(iodata, mat_op, palace_mesh.Get());
+  SurfaceTerms surface_terms(iodata, mat_op, palace_mesh.Get());
 
   mfem::Array<int> nd_dbc_tdof_list, h1_dbc_tdof_list;
   {
@@ -651,17 +719,263 @@ double SolveLondonSlabMode(double w, double h, double d, double lambda, bool pec
       iodata.units.Nondimensionalize<Units::ValueType::FREQUENCY>(freq_ghz);
   // Shift-and-invert about the target, as in BoundaryModeSolver with a target n_eff.
   const int num_vec = 16;
-  ModeEigenSolver mode_solver(mat_op, nullptr, surf_z_op, farfield_op, surf_sigma_op,
-                              surf_rz_op, nd_fespace, h1_fespace, dbc_tdof_list, 1, num_vec,
-                              1.0e-12, EigenvalueSolver::WhichType::LARGEST_MAGNITUDE,
-                              iodata.solver.linear, iodata.solver.boundary_mode.type, 0,
-                              nd_fespace.GetComm());
+  ModeEigenSolver mode_solver(
+      mat_op, nullptr, surface_terms, nd_fespace, h1_fespace, dbc_tdof_list, 1, num_vec,
+      1.0e-12, EigenvalueSolver::WhichType::LARGEST_MAGNITUDE, iodata.solver.linear,
+      iodata.solver.boundary_mode.type, 0, nd_fespace.GetComm());
   const double kn_target = omega * n_target;
   auto result = mode_solver.Solve(omega, -kn_target * kn_target);
   REQUIRE(result.num_converged >= 1);
-  const auto kn = mode_solver.GetPropagationConstant(0);
-  CHECK(std::abs(kn.imag()) < 1.0e-6 * std::abs(kn.real()));
-  return kn.real() / omega;
+  if (roundoff_error)
+  {
+    ComplexVector e(nd_size + h1_fespace.GetTrueVSize());
+    e.UseDevice(true);
+    mode_solver.GetEigenvector(0, e);
+    *roundoff_error = mode_solver.EstimateRoundoffError(e);
+  }
+  return mode_solver.GetPropagationConstant(0) / omega;
+}
+
+// SolveSlabMode for a London slab of penetration depth lambda (lossless).
+double SolveLondonSlabMode(double w, double h, double d, double lambda, bool pec_back,
+                           bool pec_sides, double freq_ghz, double n_target, int order,
+                           int ny_gap = 8, double *roundoff_error = nullptr)
+{
+  config::MaterialData london;
+  london.lambda_L = lambda;
+  const auto n_eff = SolveSlabMode(w, h, d, lambda, london, pec_back, pec_sides, freq_ghz,
+                                   n_target, order, ny_gap, nullptr, roundoff_error);
+  CHECK(std::abs(n_eff.imag()) < 1.0e-6 * std::abs(n_eff.real()));
+  return n_eff.real();
+}
+
+// Effective index n_eff = kn / k0 (Im{n_eff} < 0) of the TM0 mode of a parallel plate line
+// with PEC planes at y = 0 and y = t + d, a conductor of conductivity sigma (and relative
+// permittivity 1) in 0 < y < t, and a dielectric of relative permittivity eps_d in t < y <
+// t + d (lengths in um). With H_x = cos(kc y) in the conductor and cos(kd (t + d - y)) in
+// the dielectric, continuity of H_x and of (1/eps) dH_x/dy at y = t gives (kc/eps_c)
+// tan(kc t) + (kd/eps_d) tan(kd d) = 0, where kj^2 = k0^2 (eps_j - n_eff^2) and eps_c = 1 -
+// i sigma / (omega eps0). The left-hand side is even in kc and kd, so the branches of the
+// square roots do not matter.
+std::complex<double> ExactParallelPlateConductorIndex(double t, double d, double sigma,
+                                                      double eps_d, double freq_ghz)
+{
+  const double omega = 2.0 * std::numbers::pi * freq_ghz * 1.0e9;
+  const double k0 = omega / electromagnetics::c0_ * 1.0e-6;
+  const std::complex<double> eps_c(1.0, -sigma / (omega * electromagnetics::epsilon0_));
+  auto F = [&](std::complex<double> n)
+  {
+    const std::complex<double> kc = k0 * std::sqrt(eps_c - n * n);
+    const std::complex<double> kd = k0 * std::sqrt(eps_d - n * n);
+    return kc / eps_c * std::tan(kc * t) + kd / eps_d * std::tan(kd * d);
+  };
+  // Secant iteration from the mode of the line with a perfect conductor.
+  std::complex<double> n0 = std::sqrt(eps_d), n1 = n0 * std::complex<double>(1.0, -0.01);
+  std::complex<double> F0 = F(n0), F1 = F(n1);
+  for (int it = 0; it < 100 && std::abs(n1 - n0) > 1.0e-15 * std::abs(n1); it++)
+  {
+    const std::complex<double> n2 = n1 - F1 * (n1 - n0) / (F1 - F0);
+    n0 = n1;
+    F0 = F1;
+    n1 = n2;
+    F1 = F(n1);
+  }
+  return n1;
+}
+
+struct ParallelPlateModeResult
+{
+  std::complex<double> n_eff;
+  int num_solves, num_iterations;
+};
+
+// Effective index of the TM0 mode of a parallel plate line of width 2 um, with layers of
+// attribute 1 in 0 < y < t and 2 in t < y < t + d (configured by the caller, along with
+// the boundaries: bottom 1, right 2, top 3, left 4), solved through the 2D
+// BoundaryModeOperator path of the BoundaryMode driver, with a sparse direct or p-multigrid
+// (mg_max_levels > 1) preconditioner of the given type, and the numbers of linear solves
+// and iterations. The elements are 0.25 um.
+ParallelPlateModeResult
+SolveParallelPlateMode(double t, double d, double freq_ghz, double n_target,
+                       int mg_max_levels, bool pc_mat_real, bool complex_coarse_solve,
+                       const std::function<void(IoData &)> &configure)
+{
+  constexpr double width = 2.0, h = 0.25, tol = 1.0e-10;
+  constexpr int order = 2;
+  MPI_Comm comm = Mpi::World();
+  Units units(1.0e-6, 1.0e-6);
+  IoData iodata(units);
+  iodata.problem.type = ProblemType::BOUNDARYMODE;
+  iodata.model.Lc = 1.0;
+  configure(iodata);
+  iodata.solver.order = order;
+  iodata.solver.boundary_mode.freq = freq_ghz;
+  iodata.solver.boundary_mode.n = 1;
+  iodata.solver.boundary_mode.tol = tol;
+  iodata.solver.linear.tol = tol;
+  iodata.solver.linear.max_it = 200;
+  iodata.solver.linear.mg_max_levels = mg_max_levels;
+  iodata.solver.linear.pc_mat_real = pc_mat_real;
+  iodata.solver.linear.complex_coarse_solve = complex_coarse_solve;
+
+  auto serial_mesh = std::make_unique<mfem::Mesh>(mfem::Mesh::MakeCartesian2D(
+      static_cast<int>(std::round(width / h)), static_cast<int>(std::round((t + d) / h)),
+      mfem::Element::TRIANGLE, false, width, t + d));
+  for (int i = 0; i < serial_mesh->GetNE(); i++)
+  {
+    mfem::Vector center;
+    serial_mesh->GetElementCenter(i, center);
+    serial_mesh->SetAttribute(i, (center(1) < t) ? 1 : 2);
+  }
+  serial_mesh->SetAttributes();
+  iodata.NondimensionalizeInputs(serial_mesh);
+  std::vector<std::unique_ptr<Mesh>> mesh;
+  mesh.push_back(
+      std::make_unique<Mesh>(std::make_unique<mfem::ParMesh>(comm, *serial_mesh)));
+  iodata.CheckConfiguration();
+
+  MaterialOperator mat_op(iodata, *mesh.back());
+  BoundaryModeOperator mode_op(iodata, mesh, mat_op);
+  const int nd_size = mode_op.GetNDTrueVSize();
+  mfem::Array<int> dbc_tdof_list;
+  dbc_tdof_list.Append(mode_op.GetNDDbcTDofLists().back());
+  for (auto tdof : mode_op.GetH1DbcTDofLists().back())
+  {
+    dbc_tdof_list.Append(nd_size + tdof);
+  }
+  ModeEigenSolver mode_solver(mode_op, dbc_tdof_list, 1, 16, tol,
+                              EigenvalueSolver::WhichType::LARGEST_MAGNITUDE,
+                              iodata.solver.linear, iodata.solver.boundary_mode.type, 0);
+  const double omega =
+      2.0 * std::numbers::pi *
+      iodata.units.Nondimensionalize<Units::ValueType::FREQUENCY>(freq_ghz);
+  const double kn_target = omega * n_target;
+  auto result = mode_solver.Solve(omega, -kn_target * kn_target);
+  REQUIRE(result.num_converged >= 1);
+  const auto *ksp = mode_solver.GetLinearSolver();
+  REQUIRE(ksp);
+  return {mode_solver.GetPropagationConstant(0) / omega, ksp->NumTotalMult(),
+          ksp->NumTotalMultIterations()};
+}
+
+// The modes of a cross-section solved through the 2D BoundaryModeOperator path of the
+// BoundaryMode driver, with a sparse direct or p-multigrid (mg_max_levels > 1)
+// preconditioner: their propagation constants, whether each gains energy along the guide
+// (ModeEigenSolver::GainsEnergy) or has field on second-order absorbing edges which are
+// not passive for it (ModeEigenSolver::IsAffectedByNonPassiveFarfield), and the numbers of
+// linear solves and iterations.
+struct RectangleModes
+{
+  std::vector<std::complex<double>> kn;
+  std::vector<bool> gains_energy, non_passive;
+  int num_solves, num_iterations;
+};
+
+// The two modes nearest to the shift target kₙ = omega n_target of the cross-section of a
+// serial 2D mesh, with lengths in m, of a guide filled with one material of attribute 1
+// (vacuum, or as configured) at freq_ghz, with the boundary conditions configured, of the
+// given order.
+RectangleModes SolveCrossSectionModes(std::unique_ptr<mfem::Mesh> serial_mesh,
+                                      const std::function<void(IoData &)> &configure,
+                                      double freq_ghz, double n_target, int order,
+                                      int mg_max_levels, bool pc_mat_real)
+{
+  constexpr double tol = 1.0e-10;
+  constexpr int num_modes = 2;
+  MPI_Comm comm = Mpi::World();
+  IoData iodata(Units(1.0, 1.0));
+  iodata.problem.type = ProblemType::BOUNDARYMODE;
+  iodata.model.L0 = 1.0;
+  iodata.model.Lc = 1.0;
+  iodata.domains.materials.emplace_back().attributes = {1};
+  configure(iodata);
+  iodata.solver.order = order;
+  iodata.solver.boundary_mode.freq = freq_ghz;
+  iodata.solver.boundary_mode.n = num_modes;
+  iodata.solver.boundary_mode.tol = tol;
+  iodata.solver.linear.tol = tol;
+  iodata.solver.linear.max_it = 200;
+  iodata.solver.linear.mg_max_levels = mg_max_levels;
+  iodata.solver.linear.pc_mat_real = pc_mat_real;
+
+  iodata.NondimensionalizeInputs(serial_mesh);
+  std::vector<std::unique_ptr<Mesh>> mesh;
+  mesh.push_back(
+      std::make_unique<Mesh>(std::make_unique<mfem::ParMesh>(comm, *serial_mesh)));
+  iodata.CheckConfiguration();
+
+  MaterialOperator mat_op(iodata, *mesh.back());
+  BoundaryModeOperator mode_op(iodata, mesh, mat_op);
+  const int nd_size = mode_op.GetNDTrueVSize();
+  mfem::Array<int> dbc_tdof_list;
+  dbc_tdof_list.Append(mode_op.GetNDDbcTDofLists().back());
+  for (auto tdof : mode_op.GetH1DbcTDofLists().back())
+  {
+    dbc_tdof_list.Append(nd_size + tdof);
+  }
+  ModeEigenSolver mode_solver(mode_op, dbc_tdof_list, num_modes, 16, tol,
+                              EigenvalueSolver::WhichType::LARGEST_MAGNITUDE,
+                              iodata.solver.linear, iodata.solver.boundary_mode.type, 0);
+  const double omega =
+      2.0 * std::numbers::pi *
+      iodata.units.Nondimensionalize<Units::ValueType::FREQUENCY>(freq_ghz);
+  const double kn_target = omega * n_target;
+  auto result = mode_solver.Solve(omega, -kn_target * kn_target);
+  REQUIRE(result.num_converged >= num_modes);
+  RectangleModes modes;
+  for (int i = 0; i < num_modes; i++)
+  {
+    const auto kn = mode_solver.GetPropagationConstant(i);
+    ComplexVector e(nd_size + mode_op.GetH1TrueVSize());
+    e.UseDevice(true);
+    mode_solver.GetEigenvector(i, e);
+    modes.kn.push_back(kn);
+    modes.gains_energy.push_back(mode_solver.GainsEnergy(kn));
+    modes.non_passive.push_back(mode_solver.IsAffectedByNonPassiveFarfield(kn, e));
+  }
+  const auto *ksp = mode_solver.GetLinearSolver();
+  REQUIRE(ksp);
+  modes.num_solves = ksp->NumTotalMult();
+  modes.num_iterations = ksp->NumTotalMultIterations();
+  return modes;
+}
+
+// The modes of SolveCrossSectionModes for the cross-section 0 < x < W, 0 < y < H, W = 1 m
+// and H = 0.5 m, at 0.5 GHz (the free-space wavenumber k = omega, in 1/m), on a mesh of
+// n x n / 2 quadrilaterals. MakeCartesian2D boundary attributes: bottom = 1, right = 2,
+// top = 3, left = 4.
+constexpr double rectangle_freq_ghz = 0.5;
+RectangleModes
+SolveRectangleCrossSectionModes(const std::function<void(IoData &)> &configure,
+                                double n_target, int order, int n, int mg_max_levels,
+                                bool pc_mat_real)
+{
+  constexpr double W = 1.0, H = 0.5;
+  return SolveCrossSectionModes(std::make_unique<mfem::Mesh>(mfem::Mesh::MakeCartesian2D(
+                                    n, n / 2, mfem::Element::QUADRILATERAL, false, W, H)),
+                                configure, rectangle_freq_ghz, n_target, order,
+                                mg_max_levels, pc_mat_real);
+}
+
+// PEC plates at y = 0 and y = H and absorbing boundaries of the given order at x = 0 and
+// x = W (the cross-section of test::ExactAbsorbingParallelPlateKn).
+std::function<void(IoData &)> AbsorbingParallelPlate(int abc_order)
+{
+  return [abc_order](IoData &iodata)
+  {
+    iodata.boundaries.pec.attributes = {1, 3};
+    iodata.boundaries.farfield.attributes = {2, 4};
+    iodata.boundaries.farfield.order = abc_order;
+  };
+}
+
+// Whether a propagation constant is within the relative tolerance of the expected one.
+bool HasMode(const std::vector<std::complex<double>> &kn, std::complex<double> kn_expected,
+             double rtol)
+{
+  return std::ranges::any_of(
+      kn,
+      [&](auto k) { return std::abs(k - kn_expected) <= rtol * std::abs(kn_expected); });
 }
 
 }  // namespace
@@ -696,6 +1010,43 @@ TEST_CASE("ModeEigenSolver PEC", "[boundarymodeoperator][Serial]")
   CHECK_THAT(kn_real, WithinRel(0.02071, 0.05));
 }
 
+TEST_CASE("ModeEigenSolver dispersive material in an oblique cross-section frame",
+          "[boundarymodeoperator][Serial][Parallel]")
+{
+  // A port on an oblique plane rotates the materials into the frame of its cross-section
+  // (RotateMaterialDefinitions). A scalar dispersive substrate gives the same mode as in
+  // the axis-aligned frame, to the tolerance of the two eigenvalue solves (the default of
+  // SolveRectangularModes); an anisotropic one is still rejected.
+  constexpr double eig_tol = 1.0e-8;
+  auto configure = [](const std::array<mfem::Vector, 3> *frame, double eps_zz)
+  {
+    return [frame, eps_zz](IoData &iodata)
+    {
+      const double rate = electromagnetics::c0_ / iodata.model.L0;
+      auto &material = iodata.domains.materials[0];
+      material.epsilon_r.s = {4.0, 4.0, eps_zz};
+      material.permittivity_terms.push_back(config::DebyeData{0.5, 1.0 / rate});
+      if (frame)
+      {
+        RotateMaterialDefinitions(iodata.domains.materials, (*frame)[0], (*frame)[1],
+                                  (*frame)[2]);
+      }
+    };
+  };
+  const auto ref =
+      SolveRectangularModes(1000.0, 500.0, 500.0, 4.0, 2, 1, configure(nullptr, 4.0));
+  REQUIRE(ref.num_converged >= 1);
+  for (const auto &frame : test::ObliqueFrames(2))
+  {
+    const auto rotated =
+        SolveRectangularModes(1000.0, 500.0, 500.0, 4.0, 2, 1, configure(&frame, 4.0));
+    REQUIRE(rotated.num_converged >= 1);
+    CHECK(std::abs(rotated.kn[0] - ref.kn[0]) <= eig_tol * std::abs(ref.kn[0]));
+    CHECK_THROWS(
+        SolveRectangularModes(1000.0, 500.0, 500.0, 4.0, 2, 1, configure(&frame, 4.5)));
+  }
+}
+
 TEST_CASE("ModeEigenSolver guarded reduced real-frequency solve",
           "[boundarymodeoperator][Serial][Parallel]")
 {
@@ -707,8 +1058,15 @@ TEST_CASE("ModeEigenSolver guarded reduced real-frequency solve",
   CHECK(exact.reduced_stats.reduced_solves == 0);
   CHECK(exact.reduced_stats.exact_solves == 1);
 
+  // The mode shapes of the homogeneous waveguide do not depend on frequency, so the
+  // eigenvectors of the second training solve only differ from the basis by their errors,
+  // which are added to the basis if they exceed its orthogonalization tolerance. With the
+  // default eigenvalue tolerance, these errors are close to that tolerance, so whether they
+  // are added, which can make the first reduced solve fall back to an exact solve, depends
+  // on roundoff. Solve the eigenproblems accurately to keep the errors well below it.
   auto reduced = SolveRectangularModes(
-      1000.0, 500.0, 500.0, 4.0, 2, num_modes, [](IoData &) {}, true, 21);
+      1000.0, 500.0, 500.0, 4.0, 2, num_modes, [](IoData &) {}, true, 21, 16, {0.9, 1.1},
+      1.0e-3, 1.0e-12);
   REQUIRE(reduced.num_converged >= num_modes);
   REQUIRE(reduced.reduced_basis_size >= num_modes);
   CHECK(reduced.reduced_stats.reduced_solves == 21);
@@ -727,6 +1085,57 @@ TEST_CASE("ModeEigenSolver guarded reduced real-frequency solve",
   {
     CHECK_THAT(reduced.kn[i].real(), WithinRel(exact.kn[i].real(), 1.0e-6));
     CHECK_THAT(reduced.kn[i].imag(), WithinAbs(exact.kn[i].imag(), 1.0e-8));
+  }
+}
+
+// With a basis size limit, the reduced model is only used while its basis is within the
+// limit, which also caps its online enrichment, and otherwise all solves are exact without
+// enriching the basis. The decision only depends on the sizes of the basis and of the
+// problem, so it is the same on all processes and in all runs.
+TEST_CASE("ModeEigenSolver reduced model basis size limit",
+          "[boundarymodeoperator][Serial][Parallel]")
+{
+  constexpr int num_modes = 3, num_evaluations = 4;
+  auto exact =
+      SolveRectangularModes(1000.0, 500.0, 500.0, 4.0, 2, num_modes, [](IoData &) {});
+  REQUIRE(exact.num_converged >= num_modes);
+
+  // The basis of the two training solves is within the limit for wave ports, of 2√N vectors
+  // (55 vectors for the N = 761 unknowns of this cross-section). The eigenproblems are
+  // solved accurately, as for the guarded reduced solve above.
+  auto within = SolveRectangularModes(
+      1000.0, 500.0, 500.0, 4.0, 2, num_modes, [](IoData &) {}, true, num_evaluations, 16,
+      {0.9, 1.1}, 1.0e-3, 1.0e-12, 2.0);
+  REQUIRE(within.num_converged >= num_modes);
+  const auto &within_stats = within.reduced_stats;
+  CHECK_FALSE(within_stats.over_basis_limit);
+  CHECK(within_stats.basis_limit == 55);
+  CHECK(within_stats.basis_limit >= within_stats.offline_basis_rank);
+  CHECK(within_stats.online_basis_cap <= within_stats.basis_limit);
+  CHECK(within_stats.reduced_solves == num_evaluations);
+  CHECK(within_stats.exact_solves == 2);
+
+  // The same basis is above a limit of a single vector.
+  auto over = SolveRectangularModes(
+      1000.0, 500.0, 500.0, 4.0, 2, num_modes, [](IoData &) {}, true, num_evaluations, 16,
+      {0.9, 1.1}, 1.0e-3, 1.0e-12, 1.0e-3);
+  REQUIRE(over.num_converged >= num_modes);
+  const auto &over_stats = over.reduced_stats;
+  CHECK(over_stats.over_basis_limit);
+  CHECK(over_stats.basis_limit == 1);
+  CHECK(over_stats.reduced_solves == 0);
+  CHECK(over_stats.exact_solves == 2 + num_evaluations);
+  CHECK(over.reduced_basis_size == over_stats.offline_basis_rank);
+
+  for (const auto *result : {&within, &over})
+  {
+    REQUIRE(result->kn.size() >= num_modes);
+    REQUIRE(result->final_kn.size() >= num_modes);
+    for (int i = 0; i < num_modes; i++)
+    {
+      CHECK_THAT(result->kn[i].real(), WithinRel(exact.kn[i].real(), 1.0e-6));
+      CHECK_THAT(result->final_kn[i].real(), WithinRel(exact.kn[i].real(), 1.0e-6));
+    }
   }
 }
 
@@ -849,6 +1258,36 @@ TEST_CASE("ModeEigenSolver Conductivity adds loss", "[boundarymodeoperator][Seri
   CHECK_THAT(cond_reduced.kn[0].imag(), WithinAbs(cond_result.kn[0].imag(), 1.0e-8));
 }
 
+TEST_CASE("ModeEigenSolver reduced solve with second-order absorbing boundaries",
+          "[boundarymodeoperator][Serial][Parallel]")
+{
+  // The second-order absorbing boundary terms make B depend on frequency, and the reduced
+  // model projects its frequency-independent part and the components of the terms
+  // separately, as for A. The first reduced solve after training falls back to the exact
+  // solve, whose mode enriches the basis, so that the second one is accepted, with the mode
+  // of the exact solve.
+  auto configure_farfield = [](IoData &iodata)
+  {
+    iodata.boundaries.pec.attributes = {1, 3};
+    iodata.boundaries.farfield.attributes = {2, 4};
+    iodata.boundaries.farfield.order = 2;
+  };
+  auto exact = SolveRectangularModes(1000.0, 500.0, 500.0, 4.0, 2, 1, configure_farfield);
+  auto reduced =
+      SolveRectangularModes(1000.0, 500.0, 500.0, 4.0, 2, 1, configure_farfield, true, 2);
+  REQUIRE(exact.num_converged >= 1);
+  REQUIRE(reduced.final_kn.size() == 1);
+  CAPTURE(exact.kn[0], reduced.final_kn[0], reduced.reduced_stats.exact_solves,
+          reduced.reduced_stats.fallbacks, reduced.reduced_stats.worst_residual,
+          reduced.reduced_tol);
+  CHECK(exact.kn[0].imag() < -1.0e-6 * exact.kn[0].real());
+  CHECK(reduced.reduced_stats.fallbacks == 1);
+  CHECK(reduced.reduced_stats.reduced_solves == 1);
+  CHECK(reduced.final_reduced_backward_errors[0] <= reduced.reduced_tol);
+  CHECK_THAT(reduced.final_kn[0].real(), WithinRel(exact.kn[0].real(), 1.0e-6));
+  CHECK_THAT(reduced.final_kn[0].imag(), WithinRel(exact.kn[0].imag(), 1.0e-4));
+}
+
 TEST_CASE("ModeEigenSolver p-multigrid preconditioning", "[boundarymodeoperator][Serial]")
 {
   // The H1 block of the multigrid preconditioner is negative definite (the diffusion term
@@ -883,6 +1322,128 @@ TEST_CASE("ModeEigenSolver p-multigrid preconditioning", "[boundarymodeoperator]
           imp.attributes = {1, 2, 3, 4};
           imp.Ls = 1.0e-8;
         });
+  }
+}
+
+TEST_CASE_METHOD(palace::test::SharedTempDir,
+                 "BoundaryMode distributes Gmsh material fields",
+                 "[boundarymodeoperator][gridfunctionio][Serial][Parallel]")
+{
+  const auto comm = Mpi::World();
+  const auto msh = temp_dir / "section.msh";
+  const std::string variant = GENERATE("lossy", "TE", "TM");
+  CAPTURE(variant);
+  const bool lossy = variant == "lossy";
+  const double width = lossy ? 3.7 : 12.0, height = lossy ? 1.3 : 0.25;
+  constexpr double eps = 4.0, mu = 2.0;
+  if (Mpi::Root(comm))
+  {
+    auto mesh = mfem::Mesh::MakeCartesian2D(lossy ? 12 : 96, lossy ? 4 : 3,
+                                            mfem::Element::TRIANGLE, true, width, height);
+    std::ofstream out(msh);
+    out.precision(17);
+    out << "$MeshFormat\n2.2 0 8\n$EndMeshFormat\n$Nodes\n" << mesh.GetNV() << '\n';
+    for (int v = 0; v < mesh.GetNV(); v++)
+    {
+      const auto *x = mesh.GetVertex(v);
+      out << v + 1 << ' ' << x[0] << ' ' << x[1] << " 0\n";
+    }
+    out << "$EndNodes\n$Elements\n" << mesh.GetNBE() + mesh.GetNE() << '\n';
+    mfem::Array<int> vertices;
+    for (int e = 0; e < mesh.GetNBE(); e++)
+    {
+      mesh.GetBdrElementVertices(e, vertices);
+      const int attr =
+          mesh.GetVertex(vertices[0])[1] == mesh.GetVertex(vertices[1])[1] ? 3 : 2;
+      out << e + 1 << " 1 2 " << attr << ' ' << attr << ' ' << vertices[0] + 1 << ' '
+          << vertices[1] + 1 << '\n';
+    }
+    for (int e = 0; e < mesh.GetNE(); e++)
+    {
+      mesh.GetElementVertices(e, vertices);
+      out << mesh.GetNBE() + e + 1 << " 2 2 1 1 " << vertices[0] + 1 << ' '
+          << vertices[1] + 1 << ' ' << vertices[2] + 1 << '\n';
+    }
+    out << "$EndElements\n";
+    for (const std::string name : {"eps", "mu"})
+    {
+      out << "$NodeData\n1\n\"" << name << "\"\n1\n0\n3\n0\n1\n" << mesh.GetNV() << '\n';
+      for (int v = mesh.GetNV(); v > 0; v--)
+      {
+        const double x = mesh.GetVertex(v - 1)[0] - 6.0;
+        const double value = name == "eps"
+                                 ? eps - (lossy ? 0.0 : std::pow(x / 4.0, 2))
+                                 : (lossy ? mu : 1.0 + 0.5 * std::exp(-x * x / 4.0));
+        out << v << ' ' << value << '\n';
+      }
+      out << "$EndNodeData\n";
+    }
+  }
+  Mpi::Barrier(comm);
+  auto Solve = [&](bool use_fields)
+  {
+    using nlohmann::json;
+    const auto output = temp_dir / (use_fields ? "fields" : "constants");
+    if (Mpi::Root(comm))
+    {
+      fs::create_directory(output);
+    }
+    Mpi::Barrier(comm);
+    json material = {{"Attributes", {1}},
+                     {"Permittivity", use_fields ? 1.0 : eps},
+                     {"Permeability", use_fields ? 1.0 : mu},
+                     {"LossTan", lossy ? 1.0e-3 : 0.0}};
+    json mode = {{"Freq", lossy ? 50.0 : 299792.458}, {"Save", 0}, {"N", 1}};
+    if (lossy)
+    {
+      mode["Target"] = 2.8;
+    }
+    if (use_fields)
+    {
+      mode["MaterialFields"]["Permittivity"] = {{"File", msh.string()},
+                                                {"Attributes", {1}}};
+      mode["MaterialFields"]["Permeability"] = {{"File", msh.string()}, {"Name", "mu"}};
+    }
+    json setup = {{"Problem", {{"Type", "BoundaryMode"}, {"Output", output.string()}}},
+                  {"Model", {{"Mesh", msh.string()}, {"L0", lossy ? 0.01 : 1.0e-6}}},
+                  {"Domains", {{"Materials", json::array({material})}}},
+                  {"Boundaries", {{"PEC", {{"Attributes", {2, 3}}}}}},
+                  {"Solver", {{"Order", lossy ? 2 : 3}, {"BoundaryMode", mode}}}};
+    if (variant == "TM")
+    {
+      setup["Boundaries"]["PEC"]["Attributes"] = {2};
+      setup["Boundaries"]["PMC"]["Attributes"] = {3};
+    }
+    IoData iodata(setup, false);
+    Run(iodata, comm, 1);
+    std::complex<double> n_eff;
+    if (Mpi::Root(comm))
+    {
+      TableWithCSVFile modes((output / "mode-kn.csv").string(), true);
+      REQUIRE(modes.table[3].data.size() == 1);
+      n_eff = {modes.table[3].data[0], modes.table[4].data[0]};
+      CHECK(fs::exists(output / "domain-E.csv") == !use_fields);
+    }
+    return n_eff;
+  };
+  const auto constant = lossy ? Solve(false) : std::complex<double>{};
+  const auto field = Solve(true);
+  if (Mpi::Root(comm))
+  {
+    if (lossy)
+    {
+      CHECK_THAT(field.real(), WithinRel(constant.real(), 1.0e-8));
+      CHECK_THAT(field.imag(), WithinAbs(constant.imag(), 1.0e-10));
+    }
+    else
+    {
+      // A 1D finite-volume solve with the same piecewise-linear epsilon and mu, followed
+      // by Richardson extrapolation from 6144 and 12288 cells. TE uses inverse mu for
+      // diffusion and mass, and TM uses inverse epsilon.
+      const double expected = variant == "TE" ? 2.424076851951 : 2.424410028437;
+      CHECK_THAT(field.real(), WithinAbs(expected, 1.0e-7));
+      CHECK_THAT(field.imag(), WithinAbs(0.0, 1.0e-10));
+    }
   }
 }
 
@@ -928,9 +1489,7 @@ TEST_CASE("BoundaryModeOperator parabolic-index slab convergence",
 TEST_CASE("BoundaryModeOperator parabolic-index slab p-multigrid with fields",
           "[boundarymodeoperator][Serial]")
 {
-  // The p-multigrid preconditioner uses constant material coefficients (the field is
-  // applied only to the exact operator), so verify it still converges to the same mode with
-  // a spatially-varying permittivity.
+  // The direct and field-aware p-multigrid solves converge to the same mode.
   constexpr double W = 6.0, H = 1.0, x0 = 1.0, eps_c = 4.0, omega = 1.0;
   const double kn_exact = std::sqrt(omega * omega * eps_c - omega / x0);
   const auto direct = SolveParabolicSlabMode(16, 1, 2, W, H, x0, eps_c, omega, 1);
@@ -940,6 +1499,171 @@ TEST_CASE("BoundaryModeOperator parabolic-index slab p-multigrid with fields",
   CHECK_THAT(multigrid.real(), WithinRel(direct.real(), 1.0e-6));
   CHECK_THAT(multigrid.imag(), WithinAbs(direct.imag(), 1.0e-8));
   CHECK_THAT(direct.real(), WithinRel(kn_exact, 1.0e-2));
+}
+
+TEST_CASE("ModeEigenSolver preconditioners of lossy modes",
+          "[boundarymodeoperator][Serial][Parallel]")
+{
+  // The linear solves of the mode eigenproblem with each preconditioner: sparse direct (the
+  // exact complex matrix, or its real-valued approximation) or p-multigrid (complex or
+  // real-valued), for loss terms which dominate the system matrix where they apply. A
+  // preconditioner without them stagnates the Krylov solver, or with left preconditioning,
+  // can meet the tolerance with an inaccurate solution.
+  struct Preconditioner
+  {
+    int mg_max_levels;
+    bool pc_mat_real, complex_coarse_solve;
+  };
+  const Preconditioner preconditioners[] = {{1, false, true},  {1, false, false},
+                                            {1, true, false},  {2, false, true},
+                                            {2, false, false}, {2, true, false}};
+  // The shift target is that of the BoundaryMode driver, above the index of the dielectric:
+  // a target equal to it would cancel the mass term of the shifted system matrix for the
+  // in-plane field in the dielectric, which makes it singular or nearly so.
+  constexpr double t = 2.0, d = 3.0, freq_ghz = 10.0, eps_d = 3.9;
+  const double n_target = std::sqrt(1.1 * eps_d);
+  auto check = [&](const std::function<void(IoData &)> &configure,
+                   std::complex<double> n_ref, double atol)
+  {
+    for (const auto &pc : preconditioners)
+    {
+      const auto result =
+          SolveParallelPlateMode(t, d, freq_ghz, n_target, pc.mg_max_levels, pc.pc_mat_real,
+                                 pc.complex_coarse_solve, configure);
+      CAPTURE(pc.mg_max_levels, pc.pc_mat_real, pc.complex_coarse_solve, result.n_eff,
+              n_ref, result.num_solves, result.num_iterations);
+      REQUIRE(result.num_solves > 0);
+      // All solves converge, in at most a fourth of the maximum number of iterations on
+      // average (here at most 34 for multigrid and 6 for the sparse direct preconditioner).
+      CHECK(result.num_iterations <= 50 * result.num_solves);
+      CHECK(std::abs(result.n_eff - n_ref) <= atol);
+    }
+  };
+
+  SECTION("Volume conductor")
+  {
+    // Aluminum (sigma = 3.77e7 S/m, skin depth 0.82 um at 10 GHz) 2 um thick on a PEC plane
+    // and oxide 3 um thick up to a second PEC plane: the current along the line flows in
+    // the volume of the aluminum, where the conductivity term of the system matrix exceeds
+    // the permittivity term by sigma / (omega eps0) = 7e7, compared to the exact solution
+    // (the discretization error is 3e-5 of the imaginary part of the effective index).
+    constexpr double sigma = 3.77e7;
+    const auto n_exact = ExactParallelPlateConductorIndex(t, d, sigma, eps_d, freq_ghz);
+    check(
+        [&](IoData &iodata)
+        {
+          auto &conductor = iodata.domains.materials.emplace_back();
+          conductor.attributes = {1};
+          conductor.sigma.s = {sigma, sigma, sigma};
+          auto &oxide = iodata.domains.materials.emplace_back();
+          oxide.attributes = {2};
+          oxide.epsilon_r.s = {eps_d, eps_d, eps_d};
+          iodata.boundaries.pec.attributes = {1, 3};
+          iodata.boundaries.pmc.attributes = {2, 4};
+        },
+        n_exact, 2.0e-4 * std::abs(n_exact.imag()));
+  }
+
+  SECTION("Resistive sheet")
+  {
+    // Oxide between a PEC plane and a resistive sheet of 1 mOhm per square, whose damping
+    // term dominates the boundary terms of the system matrix, compared to the solution
+    // with the exact complex preconditioner.
+    auto configure = [&](IoData &iodata)
+    {
+      auto &oxide = iodata.domains.materials.emplace_back();
+      oxide.attributes = {1, 2};
+      oxide.epsilon_r.s = {eps_d, eps_d, eps_d};
+      iodata.boundaries.pec.attributes = {1};
+      iodata.boundaries.pmc.attributes = {2, 4};
+      auto &sheet = iodata.boundaries.impedance.emplace_back();
+      sheet.attributes = {3};
+      sheet.Rs = 1.0e-3;
+    };
+    const auto n_ref =
+        SolveParallelPlateMode(t, d, freq_ghz, n_target, 1, false, true, configure).n_eff;
+    CHECK(n_ref.imag() < -1.0e-4 * n_ref.real());
+    check(configure, n_ref, 1.0e-3 * std::abs(n_ref.imag()));
+  }
+}
+
+TEST_CASE("ModeEigenSolver multigrid preconditioners of impedance sheets",
+          "[boundarymodeoperator][Serial][Parallel]")
+{
+  // The p-multigrid preconditioners of the in-plane (ND) and out-of-plane (H1) blocks have
+  // the terms of the impedance boundaries of the system matrix. Here oxide between two
+  // sheets of 1 mOhm per square in parallel with 10 fH per square (impedance boundaries, or
+  // rational impedance boundaries of the same parallel RL admittance), whose terms dominate
+  // the boundary terms of the system matrix. A preconditioner without them stagnates the
+  // Krylov solver (in-plane block) or doubles its number of iterations (out-of-plane block;
+  // here about 17 per solve with the complex and 24 with the real-valued preconditioner).
+  // The same holds for finite conductivity boundaries of the same surface resistance. The
+  // solutions are compared to the solution with the exact complex sparse direct
+  // preconditioner.
+  constexpr double t = 2.0, d = 3.0, freq_ghz = 10.0, eps_d = 3.9, Rs = 1.0e-3,
+                   Ls = 1.0e-14;
+  const double n_target = std::sqrt(1.1 * eps_d);
+  auto check = [&](const std::function<void(IoData &)> &configure_sheets)
+  {
+    auto configure = [&](IoData &iodata)
+    {
+      auto &oxide = iodata.domains.materials.emplace_back();
+      oxide.attributes = {1, 2};
+      oxide.epsilon_r.s = {eps_d, eps_d, eps_d};
+      iodata.boundaries.pmc.attributes = {2, 4};
+      configure_sheets(iodata);
+    };
+    const auto ref =
+        SolveParallelPlateMode(t, d, freq_ghz, n_target, 1, false, true, configure);
+    for (bool pc_mat_real : {false, true})
+    {
+      const auto result = SolveParallelPlateMode(t, d, freq_ghz, n_target, 2, pc_mat_real,
+                                                 !pc_mat_real, configure);
+      CAPTURE(pc_mat_real, result.n_eff, ref.n_eff, result.num_solves,
+              result.num_iterations);
+      REQUIRE(result.num_solves > 0);
+      CHECK(result.num_iterations <= 35 * result.num_solves);
+      CHECK(std::abs(result.n_eff - ref.n_eff) <= 1.0e-6 * std::abs(ref.n_eff));
+    }
+  };
+
+  SECTION("Impedance")
+  {
+    check(
+        [&](IoData &iodata)
+        {
+          auto &sheets = iodata.boundaries.impedance.emplace_back();
+          sheets.attributes = {1, 3};
+          sheets.Rs = Rs;
+          sheets.Ls = Ls;
+        });
+  }
+
+  SECTION("Rational impedance")
+  {
+    // Zs(s) = s Ls Rs / (s Ls + Rs).
+    check(
+        [&](IoData &iodata)
+        {
+          auto &sheets = iodata.boundaries.rational_impedance.emplace_back();
+          sheets.attributes = {1, 3};
+          sheets.num = {Ls * Rs, 0.0};
+          sheets.den = {Ls, Rs};
+        });
+  }
+
+  SECTION("Surface conductivity")
+  {
+    // Finite conductivity boundaries of the same surface resistance, 1 mOhm per square at
+    // 10 GHz (sqrt(mu0 omega / (2 sigma)) for sigma = 4e10 S/m).
+    check(
+        [&](IoData &iodata)
+        {
+          auto &sheets = iodata.boundaries.conductivity.emplace_back();
+          sheets.attributes = {1, 3};
+          sheets.sigma = 4.0e10;
+        });
+  }
 }
 
 TEST_CASE("ModeOperatorModel farfield damping uses the neighboring material",
@@ -963,15 +1687,529 @@ TEST_CASE("ModeOperatorModel farfield damping uses the neighboring material",
   CHECK_THAT(pair_n.imag(), WithinRel(-expected, 1.0e-12));
 }
 
+TEST_CASE("ModeEigenSolver absorbing boundaries of first and second order",
+          "[boundarymodeoperator][Serial][Parallel]")
+{
+  // For m = 0 and m = 1, the modes Eₓ = 0 of test::ExactAbsorbingParallelPlateKn.
+  // For m = 0, Eₙ = 0, and for m = 1, Eₙ varies along the absorbing boundaries, so
+  // that the boundary terms of the second-order condition couple it to the in-plane
+  // field. For m = 1, the mode Hₓ = 0 of the second-order condition is that of the
+  // first-order condition. The two conditions give modes 1e-2 apart, and the
+  // discretization error of these modes is less than 1e-7.
+  const int abc_order = GENERATE(1, 2);
+  const double omega =
+      2.0 * std::numbers::pi *
+      Units(1.0, 1.0).Nondimensionalize<Units::ValueType::FREQUENCY>(rectangle_freq_ghz);
+  for (int m : {0, 1})
+  {
+    // The target is the real part of the exact mode.
+    const auto kn_exact =
+        test::ExactAbsorbingParallelPlateKn(1.0, 0.5, omega, m, abc_order);
+    const auto kn_other =
+        test::ExactAbsorbingParallelPlateKn(1.0, 0.5, omega, m, 3 - abc_order);
+    const auto modes = SolveRectangleCrossSectionModes(
+        AbsorbingParallelPlate(abc_order), kn_exact.real() / omega, 3, 16, 1, false);
+    CAPTURE(abc_order, m, omega, modes.kn, kn_exact, kn_other);
+    CHECK(HasMode(modes.kn, kn_exact, 1.0e-6));
+    CHECK(std::abs(kn_other - kn_exact) > 1.0e-2 * std::abs(kn_exact));
+    if (m > 0 && abc_order > 1)
+    {
+      CHECK(HasMode(modes.kn, kn_other, 1.0e-6));
+    }
+  }
+}
+
+TEST_CASE("ModeEigenSolver second-order absorbing boundaries at two frequencies",
+          "[boundarymodeoperator][Serial][Parallel]")
+{
+  // The matrix B(ω) of the eigenvalue kₙ², with the terms of second-order absorbing
+  // boundaries, follows the frequency of each solve: one solver gives the modes of
+  // test::ExactAbsorbingParallelPlateKn at 0.5 GHz and then at 0.6 GHz.
+  constexpr double W = 1.0, H = 0.5;
+  constexpr int num_modes = 2;
+  MPI_Comm comm = Mpi::World();
+  IoData iodata(Units(1.0, 1.0));
+  iodata.problem.type = ProblemType::BOUNDARYMODE;
+  iodata.model.L0 = 1.0;
+  iodata.model.Lc = 1.0;
+  iodata.domains.materials.emplace_back().attributes = {1};
+  AbsorbingParallelPlate(2)(iodata);
+  iodata.solver.order = 3;
+  iodata.solver.boundary_mode.freq = 0.5;
+  iodata.solver.boundary_mode.n = num_modes;
+  iodata.solver.boundary_mode.tol = 1.0e-10;
+  iodata.solver.linear.tol = 1.0e-10;
+  iodata.solver.linear.max_it = 200;
+  iodata.solver.linear.mg_max_levels = 1;
+  auto serial_mesh = std::make_unique<mfem::Mesh>(
+      mfem::Mesh::MakeCartesian2D(16, 8, mfem::Element::QUADRILATERAL, false, W, H));
+  iodata.NondimensionalizeInputs(serial_mesh);
+  std::vector<std::unique_ptr<Mesh>> mesh;
+  mesh.push_back(
+      std::make_unique<Mesh>(std::make_unique<mfem::ParMesh>(comm, *serial_mesh)));
+  iodata.CheckConfiguration();
+  MaterialOperator mat_op(iodata, *mesh.back());
+  BoundaryModeOperator mode_op(iodata, mesh, mat_op);
+  mfem::Array<int> dbc_tdof_list;
+  dbc_tdof_list.Append(mode_op.GetNDDbcTDofLists().back());
+  for (auto tdof : mode_op.GetH1DbcTDofLists().back())
+  {
+    dbc_tdof_list.Append(mode_op.GetNDTrueVSize() + tdof);
+  }
+  ModeEigenSolver mode_solver(mode_op, dbc_tdof_list, num_modes, 16, 1.0e-10,
+                              EigenvalueSolver::WhichType::LARGEST_MAGNITUDE,
+                              iodata.solver.linear, iodata.solver.boundary_mode.type, 0);
+  for (double freq_ghz : {0.5, 0.6})
+  {
+    const double omega =
+        2.0 * std::numbers::pi *
+        iodata.units.Nondimensionalize<Units::ValueType::FREQUENCY>(freq_ghz);
+    const auto kn_exact = test::ExactAbsorbingParallelPlateKn(W, H, omega, 0, 2);
+    const auto result = mode_solver.Solve(omega, -kn_exact.real() * kn_exact.real());
+    REQUIRE(result.num_converged >= num_modes);
+    std::vector<std::complex<double>> kn;
+    for (int i = 0; i < num_modes; i++)
+    {
+      kn.push_back(mode_solver.GetPropagationConstant(i));
+    }
+    CAPTURE(freq_ghz, kn, kn_exact);
+    CHECK(HasMode(kn, kn_exact, 1.0e-6));
+  }
+}
+
+TEST_CASE("ModeEigenSolver multigrid preconditioners of second-order absorbing boundaries",
+          "[boundarymodeoperator][Serial][Parallel]")
+{
+  // The p-multigrid preconditioners of the in-plane (ND) and out-of-plane (H1) blocks, and
+  // their coupling, have the terms of the second-order absorbing boundaries of the system
+  // matrix (or their magnitudes, for the real-valued preconditioner), for the modes of the
+  // previous test with m = 1 on a coarser mesh, compared to the solution with the sparse
+  // direct preconditioner (here 70 to 80 iterations per solve, and 60 to 70 with
+  // first-order absorbing boundaries). The modes agree to 1e-6, as in the p-multigrid test
+  // above: the eigenvalue solve gives the lossier mode only to about 1e-8 here, depending
+  // on the partition and the platform.
+  const double omega =
+      2.0 * std::numbers::pi *
+      Units(1.0, 1.0).Nondimensionalize<Units::ValueType::FREQUENCY>(rectangle_freq_ghz);
+  const double n_target =
+      test::ExactAbsorbingParallelPlateKn(1.0, 0.5, omega, 1, 2).real() / omega;
+  const auto ref =
+      SolveRectangleCrossSectionModes(AbsorbingParallelPlate(2), n_target, 2, 8, 1, false);
+  for (bool pc_mat_real : {false, true})
+  {
+    const auto modes = SolveRectangleCrossSectionModes(AbsorbingParallelPlate(2), n_target,
+                                                       2, 8, 2, pc_mat_real);
+    CAPTURE(pc_mat_real, modes.kn, ref.kn, modes.num_solves, modes.num_iterations);
+    REQUIRE(modes.num_solves > 0);
+    CHECK(modes.num_iterations <= 100 * modes.num_solves);
+    for (const auto &kn : ref.kn)
+    {
+      CHECK(HasMode(modes.kn, kn, 1.0e-6));
+    }
+  }
+}
+
+TEST_CASE("ModeEigenSolver slow modes on second-order absorbing edges",
+          "[boundarymodeoperator][Serial][Parallel]")
+{
+  // A slab of permittivity 11.45 and thickness d = 3 mm on a PMC plane (half of a symmetric
+  // slab), between PEC sides, under an absorbing boundary a gap g above it, at 7 GHz: its
+  // TE0 mode, with E along the slab and the effective index 2.71 of the open slab, above √2
+  // times the index of the vacuum at the boundary, loses energy along the guide with the
+  // first-order absorbing boundary condition. The second-order one, not passive there,
+  // injects energy into it: with g = 2 mm the mode gains energy (Im{kₙ} > 0), and with a
+  // loss tangent 0.3 of the slab it still loses energy, but less than it should. Both are
+  // flagged (ModeEigenSolver::IsAffectedByNonPassiveFarfield, for the warnings of the
+  // BoundaryMode driver and of wave ports), and only the first gains energy
+  // (ModeEigenSolver::GainsEnergy). With g = 20 mm, the field at the boundary is 1e-3 of
+  // that at g = 2 mm, and the lossy mode is not flagged.
+  constexpr double W = 1.0e-3, d = 3.0e-3, freq_ghz = 7.0, n_target = 2.7;
+  const double k0 =
+      2.0 * std::numbers::pi *
+      Units(1.0, 1.0).Nondimensionalize<Units::ValueType::FREQUENCY>(freq_ghz);
+  struct Case
+  {
+    double g, tandelta;
+    int abc_order;
+    bool gains, non_passive;
+  };
+  for (const auto &c :
+       {Case{2.0e-3, 0.0, 1, false, false}, Case{2.0e-3, 0.0, 2, true, true},
+        Case{2.0e-3, 0.3, 2, false, true}, Case{20.0e-3, 0.3, 2, false, false}})
+  {
+    const int ny = static_cast<int>(std::lround((d + c.g) / 0.5e-3));
+    auto serial_mesh = std::make_unique<mfem::Mesh>(mfem::Mesh::MakeCartesian2D(
+        2, ny, mfem::Element::QUADRILATERAL, false, W, d + c.g));
+    mfem::Vector center(2);
+    for (int e = 0; e < serial_mesh->GetNE(); e++)
+    {
+      serial_mesh->GetElementCenter(e, center);
+      serial_mesh->SetAttribute(e, (center(1) < d) ? 1 : 2);
+    }
+    serial_mesh->SetAttributes();
+    const auto modes = SolveCrossSectionModes(
+        std::move(serial_mesh),
+        [&](IoData &iodata)
+        {
+          iodata.domains.materials[0].epsilon_r.s = {11.45, 11.45, 11.45};
+          iodata.domains.materials[0].tandelta.s = {c.tandelta, c.tandelta, c.tandelta};
+          iodata.domains.materials.emplace_back().attributes = {2};
+          iodata.boundaries.pec.attributes = {2, 4};
+          iodata.boundaries.farfield.attributes = {3};
+          iodata.boundaries.farfield.order = c.abc_order;
+        },
+        freq_ghz, n_target, 3, 1, false);
+    const std::vector<int> gains(modes.gains_energy.begin(), modes.gains_energy.end());
+    const std::vector<int> non_passive(modes.non_passive.begin(), modes.non_passive.end());
+    CAPTURE(c.g, c.tandelta, c.abc_order, modes.kn, gains, non_passive);
+    const auto te0 =
+        std::ranges::max_element(modes.kn, {}, [](auto kn) { return kn.real(); });
+    const auto i = std::distance(modes.kn.begin(), te0);
+    REQUIRE(te0->real() > std::sqrt(2.0) * k0);
+    CHECK((te0->imag() > 0.0) == c.gains);
+    CHECK(gains[i] == c.gains);
+    CHECK(non_passive[i] == c.non_passive);
+  }
+}
+
+TEST_CASE("ModeEigenSolver anisotropic permeability",
+          "[boundarymodeoperator][Serial][Parallel]")
+{
+  // The in-plane terms of the mode eigenproblem come from the in-plane magnetic field, so
+  // they have the in-plane inverse permeability rotated by 90 degrees. In a PEC rectangle
+  // W x H with μ = diag(μx, μy, μz), the mode with E along y, varying along x, has kₙ² = μx
+  // (k₀² - (π/W)²/μz), and that with E along x, varying along y, kₙ² = μy (k₀² -
+  // (π/H)²/μz). With the uniaxial μ = diag(μₜ, μₜ, μz), the TM11 mode has kₙ² = μₜ k₀² -
+  // (π/W)² - (π/H)², independent of μz. Without the rotation, the modes of μ = diag(2, 3,
+  // 1) are those of diag(3, 2, 1), 22% and 18% away, and W/H = 2.5 keeps the other modes
+  // of the unrotated problem away from them. For μ with the principal values (2, 1.5, 1)
+  // rotated by 30 degrees about y, which couples x and z, the mode with E along y, a
+  // principal axis, has kₙ² = μxx (k₀² - (μ⁻¹)zz (π/W)²), with the inverse of the in-plane
+  // block of μ and the normal part of μ⁻¹. The guide and μ = diag(2, 3, 1) rotated together
+  // by 30 degrees in the plane, which couples x and y, have the modes of the unrotated
+  // guide. The p-multigrid preconditioner, with the rotated inverse permeability as well,
+  // gives the modes of the sparse direct one (here in at most 86 iterations per solve, and
+  // 123 without the rotation in the preconditioner).
+  constexpr double W = 1.0, H = 0.4;
+  const double k0 =
+      2.0 * std::numbers::pi *
+      Units(1.0, 1.0).Nondimensionalize<Units::ValueType::FREQUENCY>(rectangle_freq_ghz);
+  const double c = std::cos(std::numbers::pi / 6.0), s = std::sin(std::numbers::pi / 6.0);
+  struct Mode
+  {
+    std::array<double, 3> mu;
+    std::array<std::array<double, 3>, 3> axes;
+    double kn2;
+    bool rotated_guide = false;
+  };
+  const std::array<std::array<double, 3>, 3> identity = {
+      {{1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}}};
+  const double mu_xx = 2.0 * c * c + s * s, muinv_zz = 0.5 * s * s + c * c;
+  const Mode modes[] = {
+      {{2.0, 3.0, 1.0}, identity, 2.0 * (k0 * k0 - std::pow(std::numbers::pi / W, 2))},
+      {{2.0, 3.0, 1.0}, identity, 3.0 * (k0 * k0 - std::pow(std::numbers::pi / H, 2))},
+      {{1.5, 1.5, 1.0},
+       identity,
+       1.5 * k0 * k0 - std::pow(std::numbers::pi / W, 2) -
+           std::pow(std::numbers::pi / H, 2)},
+      {{2.0, 1.5, 1.0},
+       {{{c, 0.0, -s}, {0.0, 1.0, 0.0}, {s, 0.0, c}}},
+       mu_xx * (k0 * k0 - muinv_zz * std::pow(std::numbers::pi / W, 2))},
+      {{2.0, 3.0, 1.0},
+       {{{c, s, 0.0}, {-s, c, 0.0}, {0.0, 0.0, 1.0}}},
+       2.0 * (k0 * k0 - std::pow(std::numbers::pi / W, 2)),
+       true}};
+  auto Solve = [&](const Mode &mode, double n_target, int order, int nx, int mg_max_levels)
+  {
+    auto mesh = std::make_unique<mfem::Mesh>(
+        mfem::Mesh::MakeCartesian2D(nx, static_cast<int>(std::lround(nx * H / W)),
+                                    mfem::Element::QUADRILATERAL, false, W, H));
+    if (mode.rotated_guide)
+    {
+      // Rotate by 30 degrees, as the principal axes of μ.
+      mesh->Transform(+[](const mfem::Vector &x, mfem::Vector &y)
+                      {
+                        const double c = std::cos(std::numbers::pi / 6.0),
+                                     s = std::sin(std::numbers::pi / 6.0);
+                        y(0) = c * x(0) - s * x(1);
+                        y(1) = s * x(0) + c * x(1);
+                      });
+    }
+    return SolveCrossSectionModes(
+        std::move(mesh),
+        [&](IoData &iodata)
+        {
+          iodata.domains.materials[0].mu_r.s = mode.mu;
+          iodata.domains.materials[0].mu_r.v = mode.axes;
+          iodata.boundaries.pec.attributes = {1, 2, 3, 4};
+        },
+        rectangle_freq_ghz, n_target, order, mg_max_levels, false);
+  };
+  for (const auto &mode : modes)
+  {
+    const double kn_exact = std::sqrt(mode.kn2);
+    const auto direct = Solve(mode, kn_exact / k0, 3, 20, 1);
+    CAPTURE(mode.mu, mode.rotated_guide, kn_exact, direct.kn);
+    CHECK(HasMode(direct.kn, kn_exact, 1.0e-6));
+
+    const auto coarse = Solve(mode, kn_exact / k0, 2, 10, 1);
+    const auto multigrid = Solve(mode, kn_exact / k0, 2, 10, 2);
+    CAPTURE(coarse.kn, multigrid.kn, multigrid.num_solves, multigrid.num_iterations);
+    CHECK(multigrid.num_iterations <= 100 * multigrid.num_solves);
+    for (const auto &kn : coarse.kn)
+    {
+      CHECK(HasMode(multigrid.kn, kn, 1.0e-8));
+    }
+  }
+}
+
+TEST_CASE("ModeOperatorModel real preconditioner of second-order absorbing boundaries",
+          "[boundarymodeoperator][Serial][Parallel]")
+{
+  // The absorbing side x = W of RectangleModeModel runs along the substrate, of light speed
+  // 1/2, and the vacuum above it, of light speed 1. In the real-valued preconditioner
+  // Ar + Ai of A(ω, σ), the second-order terms keep their coefficient up to the passivity
+  // limit kₙ = √2 ω of the vacuum, and above it take the magnitude |β| instead: for the
+  // unit field ŷ tangential to the side, the edge mass -(0.5 0.25 + 0.75) H of the
+  // component -[M, 0; Gᵀ, 0] (see the second-order components test), whose coefficient
+  // σβ adds Im{σβ} times it to Ar + Ai, has σ|β| times it instead, positive as the ND
+  // stiffness.
+  using RMM = RectangleModeModel;
+  RMM rect(
+      [](IoData &iodata)
+      {
+        iodata.boundaries.farfield.attributes = {2};
+        iodata.boundaries.farfield.order = 2;
+      });
+  const double omega = 2.0 * std::numbers::pi *
+                       rect.GetUnits().Nondimensionalize<Units::ValueType::FREQUENCY>(1.0);
+  const std::complex<double> beta = 0.5 / (std::complex<double>(0.0, 1.0) * omega);
+  const double edge_mass = -(0.5 * 0.25 + 0.75) * RMM::H;
+  for (double n : {1.4, 1.5})
+  {
+    CAPTURE(n);
+    const double sigma = -n * n * omega * omega;
+    std::unique_ptr<mfem::HypreParMatrix> P;
+    rect.GetModel().AddSecondOrderFarfieldRealPreconditioner(omega, sigma, P);
+    if (n < std::sqrt(2.0))
+    {
+      CHECK(!P);
+      continue;
+    }
+    REQUIRE(P);
+    const double before = (sigma * beta).imag() * edge_mass;
+    const double after = sigma * std::abs(beta) * edge_mass;
+    CHECK(before < 0.0);
+    CHECK(after > 0.0);
+    CHECK_THAT(rect.Pairing(*P, 1.0, 0.0), WithinRel(after - before, 1.0e-12));
+  }
+}
+
+TEST_CASE("ModeOperatorModel impedance damping with an anisotropic absorbing boundary",
+          "[boundarymodeoperator][Serial][Parallel]")
+{
+  // The absorbing side y = 0 lies along the substrate, here of permittivity diag(4, 9, 1),
+  // so its in-plane inverse impedance diag(2, 3) has the first entry of the conductance 2
+  // of the impedance side x = W. The impedance side must keep its own coefficient 2 I: a
+  // unit field ŷ, tangential to it and normal to the absorbing side, gives 2 H in the
+  // in-plane block, and 3 H with the tensor of the absorbing side.
+  using RMM = RectangleModeModel;
+  RMM rect(
+      [](IoData &iodata)
+      {
+        iodata.domains.materials[0].epsilon_r.s = {4.0, 9.0, 1.0};
+        iodata.boundaries.farfield.attributes = {1};
+        auto &imp = iodata.boundaries.impedance.emplace_back();
+        imp.attributes = {2};
+        imp.Rs = 0.5 * electromagnetics::Z0_;
+      });
+  const auto &component = rect.GetComponent(mode_assembly::CoefficientType::OMEGA);
+  const auto pair_t = rect.Pairing(component, 1.0, 0.0);
+  CHECK(pair_t.real() == 0.0);
+  CHECK_THAT(pair_t.imag(), WithinRel(2.0 * RMM::H, 1.0e-12));
+}
+
+TEST_CASE("ModeOperatorModel surface capacitance of impedance boundaries",
+          "[boundarymodeoperator][Serial][Parallel]")
+{
+  // The surface capacitance Cs of an impedance boundary adds -ω² Cs times the boundary mass
+  // of the in-plane (ND, tangential trace) field component and +ω² Cs times that of the
+  // out-of-plane (H1) component, with the sign of the H1 block, so for a unit field
+  // tangential to the impedance side x = W, the quadratic component differs by ∓Cs H from
+  // that of the cross-section without it (the frequency scalar ω² is applied separately).
+  using RMM = RectangleModeModel;
+  const double Cs = 2.0e-6 * electromagnetics::epsilon0_;  // F/sq
+  RMM bare([](IoData &) {});
+  RMM capacitive(
+      [&](IoData &iodata)
+      {
+        auto &imp = iodata.boundaries.impedance.emplace_back();
+        imp.attributes = {2};
+        imp.Cs = Cs;
+      });
+  const double expected =
+      capacitive.GetUnits().Nondimensionalize<Units::ValueType::CAPACITANCE>(Cs) * RMM::H;
+  const auto &bare_component =
+      bare.GetComponent(mode_assembly::CoefficientType::OMEGA_SQUARED);
+  const auto &component =
+      capacitive.GetComponent(mode_assembly::CoefficientType::OMEGA_SQUARED);
+  const auto pair_t =
+      capacitive.Pairing(component, 1.0, 0.0) - bare.Pairing(bare_component, 1.0, 0.0);
+  const auto pair_n =
+      capacitive.Pairing(component, 0.0, 1.0) - bare.Pairing(bare_component, 0.0, 1.0);
+  CHECK_THAT(pair_t.real(), WithinRel(-expected, 1.0e-10));
+  CHECK(pair_t.imag() == 0.0);
+  CHECK_THAT(pair_n.real(), WithinRel(expected, 1.0e-10));
+  CHECK(pair_n.imag() == 0.0);
+}
+
+TEST_CASE("ModeOperatorModel dispersive permittivity matches its value at the frequency",
+          "[boundarymodeoperator][Serial][Parallel]")
+{
+  // At any one frequency, a dispersive substrate is the constant material with ε = ε∞ +
+  // χ(iω), the imaginary part entering as a loss tangent, so the two assemble the same mode
+  // operator, at real and at complex ω. Rates are entered in rad/s and nondimensionalized
+  // by t_c = L₀/c₀: Debye, complex pole pair, and Djordjevic-Sarkar terms.
+  auto make_dispersive = [](IoData &iodata)
+  {
+    const double rate = electromagnetics::c0_ / iodata.model.L0;
+    iodata.problem.type = ProblemType::DRIVEN;
+    auto &substrate = iodata.domains.materials[0];
+    substrate.epsilon_r.s = {4.0, 4.0, 4.0};
+    substrate.permittivity_terms.push_back(
+        config::PermittivityPoleData{{-1.0 * rate, 0.0}, {1.5 * rate, 0.0}});
+    substrate.permittivity_terms.push_back(
+        config::PermittivityPoleData{{-0.1 * rate, 2.5 * rate}, {0.3 * rate, -0.2 * rate}});
+    substrate.permittivity_terms.push_back(
+        config::DjordjevicSarkarData{0.2, 0.01 * rate, 100.0 * rate});
+  };
+  const RectangleModeModel dispersive(make_dispersive);
+  REQUIRE(dispersive.GetMaterialOp().HasFrequencyDependentPermittivityA2(0));
+
+  for (const std::complex<double> omega :
+       {std::complex<double>(2.0, 0.0), std::complex<double>(2.0, 0.1)})
+  {
+    CAPTURE(omega);
+    const std::complex<double> s = std::complex<double>(0.0, 1.0) * omega;
+    const std::complex<double> chi =
+        dispersive.GetMaterialOp().EvaluateFrequencyDependentPermittivityA2(0, s) / (s * s);
+    const double eps = 4.0 + chi.real(), tandelta = -chi.imag() / eps;
+    const RectangleModeModel constant(
+        [eps, tandelta](IoData &iodata)
+        {
+          iodata.problem.type = ProblemType::DRIVEN;
+          auto &substrate = iodata.domains.materials[0];
+          substrate.epsilon_r.s = {eps, eps, eps};
+          substrate.tandelta.s = {tandelta, tandelta, tandelta};
+        });
+
+    const double sigma = -2.0e-1;
+    const auto A = dispersive.GetModel().Assemble(omega, sigma);
+    const auto B = constant.GetModel().Assemble(omega, sigma);
+    ComplexVector x(A->Width()), y(A->Height()), z(A->Height());
+    x.UseDevice(true);
+    y.UseDevice(true);
+    z.UseDevice(true);
+    linalg::SetRandom(Mpi::World(), x);
+    A->Mult(x, y);
+    B->Mult(x, z);
+    const double norm = linalg::Norml2(Mpi::World(), z);
+    z -= y;
+    CHECK(linalg::Norml2(Mpi::World(), z) <= 1.0e-12 * norm);
+  }
+}
+
+TEST_CASE("ModeOperatorModel dispersive permittivity at absorbing port edges",
+          "[boundarymodeoperator][Serial][Parallel]")
+{
+  // Absorbing edges at x = 0 and x = W neighbor the substrate and vacuum. A lossless
+  // Lorentz substrate at real ω is the constant material ε(ω), whose absorbing condition
+  // uses √(ε(ω)/μ) (and, for the second-order condition, the light speed of ε(ω)), so the
+  // two assemble the same mode operator A, and the same B.
+  const int order = GENERATE(1, 2);
+  const double eps_inf = 4.0, w0 = 3.0, delta = 0.7;
+  const double omega = 2.0;
+  const double eps = eps_inf + delta * w0 * w0 / (w0 * w0 - omega * omega);
+  auto make = [&](bool dispersive)
+  {
+    return [=](IoData &iodata)
+    {
+      const double rate = electromagnetics::c0_ / iodata.model.L0;  // Rates in rad/s
+      iodata.problem.type = ProblemType::DRIVEN;
+      iodata.boundaries.farfield.attributes = {2, 4};
+      iodata.boundaries.farfield.order = order;
+      auto &substrate = iodata.domains.materials[0];
+      if (dispersive)
+      {
+        substrate.epsilon_r.s = {eps_inf, eps_inf, eps_inf};
+        substrate.permittivity_terms.push_back(config::LorentzData{delta, w0 * rate, 0.0});
+      }
+      else
+      {
+        substrate.epsilon_r.s = {eps, eps, eps};
+      }
+    };
+  };
+  const RectangleModeModel dispersive(make(true)), constant(make(false));
+  REQUIRE_THAT(dispersive.GetMaterialOp()
+                   .EvaluateFrequencyDependentPermittivity(0, {0.0, omega})
+                   .real(),
+               WithinRel(eps, 1.0e-12));
+  CHECK(dispersive.GetModel().HasFrequencyDependentB() == (order > 1));
+  const double sigma = -2.0e-1;
+  const auto A = dispersive.GetModel().Assemble(omega, sigma);
+  const auto B = constant.GetModel().Assemble(omega, sigma);
+  ComplexVector x(A->Width()), y(A->Height()), z(A->Height());
+  x.UseDevice(true);
+  y.UseDevice(true);
+  z.UseDevice(true);
+  linalg::SetRandom(Mpi::World(), x);
+  A->Mult(x, y);
+  B->Mult(x, z);
+  const double norm = linalg::Norml2(Mpi::World(), z);
+  z -= y;
+  CHECK(linalg::Norml2(Mpi::World(), z) <= 1.0e-12 * norm);
+
+  // The frequency-dependent part of B, the sum of the components scaled by their
+  // coefficients in B.
+  auto ApplyB = [&](const RectangleModeModel &rect, ComplexVector &bx)
+  {
+    ComplexVector t(bx.Size());
+    t.UseDevice(true);
+    bx = 0.0;
+    for (const auto &component : rect.GetModel().GetComponents())
+    {
+      const auto coeff = rect.GetModel().EvaluateBCoefficient(component, omega);
+      if (coeff != 0.0)
+      {
+        component.op->Mult(x, t);
+        bx.Add(coeff, t);
+      }
+    }
+  };
+  ApplyB(dispersive, y);
+  ApplyB(constant, z);
+  const double norm_b = linalg::Norml2(Mpi::World(), z);
+  CHECK((norm_b > 0.0) == (order > 1));
+  z -= y;
+  CHECK(linalg::Norml2(Mpi::World(), z) <= 1.0e-12 * norm_b);
+}
+
 TEST_CASE("ModeOperatorModel decouples essential DOFs in every component",
           "[boundarymodeoperator][Serial][Parallel]")
 {
   // Each component, and so the assembled matrix, must decouple the essential DOFs from the
   // rest of the system, with a unit diagonal from the constant component. This includes
   // the ND/H1 coupling blocks, which appear in a component without their transposed
-  // counterpart (Atn in the constant and -Btn in the shift component).
-  RectangleModeModel rect([](IoData &iodata)
-                          { iodata.boundaries.pec.attributes = {1, 4}; });
+  // counterpart (Atn in the constant and -Btn in the shift component, and those of the
+  // second-order absorbing boundary, on the side x = W, which ends on a PEC side).
+  RectangleModeModel rect(
+      [](IoData &iodata)
+      {
+        iodata.boundaries.pec.attributes = {1, 4};
+        iodata.boundaries.farfield.attributes = {2};
+        iodata.boundaries.farfield.order = 2;
+      });
   MPI_Comm comm = Mpi::World();
   const auto &dbc_tdof_list = rect.GetDbcTDofList();
   int num_dbc = dbc_tdof_list.Size();
@@ -1037,7 +2275,8 @@ TEST_CASE("ModeOperatorModel boundary components on processes without the bounda
   // Surface conductivity and rational impedance boundaries contribute a unit boundary mass
   // component each (the frequency dependence is applied separately), which is assembled
   // collectively also by processes without elements on the boundary (all but the last
-  // here).
+  // here). The conductivity term comes first, scaled by its surface admittance iω/Z(ω),
+  // then the rational impedance term, scaled by its Robin coefficient iω/Zs(iω).
   using RMM = RectangleModeModel;
   RMM rect(
       [](IoData &iodata)
@@ -1050,10 +2289,25 @@ TEST_CASE("ModeOperatorModel boundary components on processes without the bounda
         rz.num = {1.0e-12, 50.0};
         rz.den = {1.0};
       });
-  for (auto type : {mode_assembly::CoefficientType::SURFACE_CONDUCTIVITY,
-                    mode_assembly::CoefficientType::RATIONAL_IMPEDANCE})
+  const std::complex<double> omega = 1.0e-2;
+  const auto &terms = rect.GetSurfaceTerms();
+  const std::complex<double> scales[] = {
+      terms.GetSurfaceConductivityOp().EvaluateScalar(0, omega),
+      terms.GetRationalImpedanceOp().EvalRobinCoefficient(
+          0, std::complex<double>(0.0, 1.0) * omega)};
+  REQUIRE(std::abs(scales[0] - scales[1]) > 1.0e-3 * std::abs(scales[0]));
+  std::vector<int> indices;
+  for (const auto &component : rect.GetModel().GetComponents())
   {
-    const auto &component = rect.GetComponent(type);
+    if (component.type != mode_assembly::CoefficientType::SURFACE_TERM)
+    {
+      continue;
+    }
+    CAPTURE(component.index);
+    indices.push_back(component.index);
+    REQUIRE((component.index == 0 || component.index == 1));
+    CHECK(rect.GetModel().EvaluateCoefficient(component, omega, 0.0) ==
+          scales[component.index]);
     const auto pair_t = rect.Pairing(component, 1.0, 0.0);
     const auto pair_n = rect.Pairing(component, 0.0, 1.0);
     CHECK_THAT(pair_t.real(), WithinRel(RMM::H, 1.0e-12));
@@ -1061,6 +2315,60 @@ TEST_CASE("ModeOperatorModel boundary components on processes without the bounda
     CHECK_THAT(pair_n.real(), WithinRel(-RMM::H, 1.0e-12));
     CHECK(pair_n.imag() == 0.0);
   }
+  CHECK(indices == std::vector<int>{0, 1});
+}
+
+TEST_CASE("ModeOperatorModel second-order absorbing boundary components",
+          "[boundarymodeoperator][Serial][Parallel]")
+{
+  // The second-order absorbing boundary on the side x = W, which only the last process has
+  // elements on, adds the components -[0, G; 0, D] and -[M, 0; Gᵀ, 0], with coefficients β
+  // and σβ in A, and -β in B for the latter, where β = 1/(2iω). With the coefficient
+  // μ⁻¹c₀ = 1/2 along the substrate (y < H/4) and 1 above, a unit field ŷ, tangential to
+  // the side, gives -(H/8 + 3H/4) for M, and a constant out-of-plane field gives zero (no
+  // tangential derivative along the side).
+  using RMM = RectangleModeModel;
+  RMM rect(
+      [](IoData &iodata)
+      {
+        iodata.boundaries.farfield.attributes = {2};
+        iodata.boundaries.farfield.order = 2;
+      });
+  const std::complex<double> omega = 1.0e-2,
+                             beta = 0.5 / (std::complex<double>(0.0, 1.0) * omega);
+  constexpr double sigma = -2.0e-4;
+  CHECK(rect.GetModel().HasFrequencyDependentB());
+  int num_components = 0;
+  for (const auto &component : rect.GetModel().GetComponents())
+  {
+    const bool shift =
+        (component.type == mode_assembly::CoefficientType::SECOND_ORDER_FARFIELD_SHIFT);
+    if (!shift && component.type != mode_assembly::CoefficientType::SECOND_ORDER_FARFIELD)
+    {
+      CHECK(rect.GetModel().EvaluateBCoefficient(component, omega) == 0.0);
+      continue;
+    }
+    CAPTURE(shift);
+    num_components++;
+    CHECK(component.index == 0);
+    CHECK(rect.GetModel().EvaluateCoefficient(component, omega, sigma) ==
+          (shift ? sigma * beta : beta));
+    CHECK(rect.GetModel().EvaluateBCoefficient(component, omega) == (shift ? -beta : 0.0));
+    const auto pair_t = rect.Pairing(component, 1.0, 0.0);
+    const auto pair_n = rect.Pairing(component, 0.0, 1.0);
+    if (shift)
+    {
+      CHECK_THAT(pair_t.real(), WithinRel(-(0.5 * 0.25 + 0.75) * RMM::H, 1.0e-12));
+    }
+    else
+    {
+      CHECK_THAT(pair_t.real(), WithinAbs(0.0, 1.0e-12));
+    }
+    CHECK(pair_t.imag() == 0.0);
+    CHECK_THAT(pair_n.real(), WithinAbs(0.0, 1.0e-12));
+    CHECK(pair_n.imag() == 0.0);
+  }
+  CHECK(num_components == 2);
 }
 
 TEST_CASE("ModeEigenSolver London slab", "[boundarymodeoperator][Serial][Parallel]")
@@ -1115,6 +2423,83 @@ TEST_CASE("ModeEigenSolver London slab", "[boundarymodeoperator][Serial][Paralle
         SolveLondonSlabMode(50.0, h, d, lambda, false, true, freq_ghz, n_exact, 3, 32);
     CAPTURE(n_exact, n_pec, n_eff);
     CHECK_THAT(n_eff - n_pec, WithinRel(n_exact - n_pec, 1.0e-5));
+  }
+}
+
+TEST_CASE("ModeEigenSolver roundoff error of a London slab",
+          "[boundarymodeoperator][Serial][Parallel]")
+{
+  // TM0 mode of the London slab guide of "ModeEigenSolver London slab", a quasi-TEM mode,
+  // at lower frequencies: its propagation constant, of order k0, becomes small compared to
+  // the curl-curl term of the smallest elements, and roundoff, which grows as 1/k0²,
+  // dominates the error against the exact solution. The estimate follows it, and is only
+  // above the warning threshold at the lowest frequency.
+  constexpr double lambda = 0.1, h = 0.5, d = 0.1;
+  for (double freq_ghz : {50.0, 5.0, 0.5})
+  {
+    const double k0 =
+        2.0 * std::numbers::pi * freq_ghz * 1.0e9 / electromagnetics::c0_ * 1.0e-6;
+    const double n_exact = ExactLondonSlabIndex(h, d, lambda, k0, false);
+    double estimate = 0.0;
+    const double n_eff = SolveLondonSlabMode(1.0, h, d, lambda, false, false, freq_ghz,
+                                             n_exact, 3, 8, &estimate);
+    const double error = std::abs(n_eff - n_exact) / n_exact;
+    CAPTURE(freq_ghz, n_exact, n_eff, error, estimate);
+    CHECK(error < 3.0 * estimate);
+    CHECK(estimate < 30.0 * error);
+    CHECK((estimate > ModeEigenSolver::ROUNDOFF_ERROR_WARNING) == (freq_ghz < 1.0));
+  }
+}
+
+TEST_CASE("ModeEigenSolver Mattis-Bardeen slab and film",
+          "[boundarymodeoperator][Serial][Parallel]")
+{
+  // TM0 mode of the London slab guide with a Mattis-Bardeen Nb slab at 4.2 K, below and
+  // above its gap frequency (650 GHz), against the exact dispersion relation, and of the
+  // slab as a one-sided film ("External") of thickness d at y = h, with the surface
+  // impedance Z_s = (i k0/k) coth(k d), k^2 = i k0 sigma - k0^2: the exact index solves
+  // p tanh(p h) = -i k0 Z_s. The film differs from the slab by the tangential wave number,
+  // which the surface impedance neglects.
+  constexpr double h = 0.5, d = 0.2;
+  constexpr double ev_to_angular = electromagnetics::e_ / electromagnetics::hbar_;
+  constexpr double kelvin_to_angular = electromagnetics::kB_ / electromagnetics::hbar_;
+  const config::MattisBardeenData mb{1.605e7 / electromagnetics::epsilon0_,
+                                     ev_to_angular * 1.343e-3, kelvin_to_angular * 4.2};
+  config::MaterialData slab;
+  slab.permittivity_terms = {mb};
+  config::ConductivityData film;
+  film.permittivity = config::PermittivityModelData{1.0, {mb}};
+  film.h = d;
+  film.external = true;
+  for (double freq_ghz : {100.0, 600.0, 1000.0})
+  {
+    // Nondimensional σ for lengths in um, with c = 1.
+    const double omega = 2.0 * std::numbers::pi * freq_ghz * 1.0e9;
+    const double k0 = omega / electromagnetics::c0_ * 1.0e-6;
+    const auto sigma =
+        conductivity::Conductivity(mb, omega) / electromagnetics::c0_ * 1.0e-6;
+    const double lambda = 1.0 / std::sqrt(-k0 * sigma.imag());
+    const auto n_slab = ExactConductingSlabIndex(
+        h, d, sigma, k0, false, ExactLondonSlabIndex(h, d, lambda, k0, false));
+    const auto k = std::sqrt(1i * k0 * sigma - k0 * k0);
+    const auto Zs = 1i * k0 / (k * std::tanh(k * d));
+    const auto n_film = SecantRoot(
+        [&](std::complex<double> n)
+        {
+          const auto p = k0 * std::sqrt(n * n - 1.0);
+          return p * std::tanh(p * h) + 1i * k0 * Zs;
+        },
+        n_slab);
+    const auto n_eff_slab =
+        SolveSlabMode(1.0, h, d, lambda, slab, false, false, freq_ghz, n_slab.real(), 3);
+    const auto n_eff_film = SolveSlabMode(1.0, h, d, lambda, {}, false, false, freq_ghz,
+                                          n_film.real(), 3, 8, &film);
+    CAPTURE(freq_ghz, n_slab, n_eff_slab, n_film, n_eff_film);
+    CHECK_THAT(n_eff_slab.real(), WithinRel(n_slab.real(), 1.0e-8));
+    CHECK_THAT(n_eff_slab.imag(), WithinRel(n_slab.imag(), 1.0e-6));
+    CHECK_THAT(n_eff_film.real(), WithinRel(n_film.real(), 1.0e-8));
+    CHECK_THAT(n_eff_film.imag(), WithinRel(n_film.imag(), 1.0e-6));
+    CHECK_THAT(n_eff_film.real(), WithinRel(n_slab.real(), 1.0e-4));
   }
 }
 
@@ -1258,13 +2643,15 @@ TEST_CASE("BoundaryModeOperator interior PEC on a nonconforming mesh",
 
 // BoundaryMode cross-section extracted from a nonconforming 3D mesh: the wave port of
 // cpw_wave_2dmode on the uncracked mesh, with the elements next to the port refined on
-// one side of the traces (as an adapted mesh can be). The 2D mesh must keep its boundary
-// elements through partitioning and uniform refinement, and the DoFs on the PEC edges
-// (master edges included) must be essential, and no others.
+// one side of the traces (as an adapted mesh can be), with straight or curved elements.
+// The 2D mesh must keep its boundary elements through partitioning and uniform refinement,
+// the sides of the traces must be identified for error estimation, and the DoFs on the PEC
+// edges (master edges included) must be essential, and no others.
 TEST_CASE_METHOD(palace::test::SharedTempDir,
                  "BoundaryMode cross-section of a nonconforming 3D mesh",
                  "[boundarymodeoperator][Serial][Parallel]")
 {
+  const bool curved = GENERATE(false, true);
   MPI_Comm comm = Mpi::World();
   const auto cpw_dir = fs::path(PALACE_TEST_DATA_DIR) / "regression" / "input" / "cpw";
   auto buffer = PreprocessFile((cpw_dir / "cpw_wave_2dmode.json").string().c_str());
@@ -1295,6 +2682,27 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
       }
     }
     REQUIRE(z_trace < mfem::infinity());
+    if (curved)
+    {
+      // Curve the elements in the plane of the cross-section with a smooth displacement
+      // along y and z, which keeps the planes x = const and the exterior boundaries. Its
+      // direction varies, such that the Jacobian determinant of the elements is quadratic.
+      mfem::Vector min, max;
+      smesh->GetBoundingBox(min, max);
+      smesh->SetCurvature(2);
+      auto &nodes = *smesh->GetNodes();
+      const auto &fes = *nodes.FESpace();
+      for (int i = 0; i < fes.GetNDofs(); i++)
+      {
+        const int iy = fes.DofToVDof(i, 1), iz = fes.DofToVDof(i, 2);
+        const double sy = (nodes(iy) - min(1)) / (max(1) - min(1)),
+                     sz = (nodes(iz) - min(2)) / (max(2) - min(2));
+        const double sin_z = std::sin(std::numbers::pi * sz);
+        nodes(iy) += 0.02 * (max(1) - min(1)) * std::sin(std::numbers::pi * sy) * sin_z;
+        nodes(iz) +=
+            0.02 * (max(2) - min(2)) * std::sin(2.0 * std::numbers::pi * sy) * sin_z;
+      }
+    }
     const auto &attrs = iodata.solver.boundary_mode.attributes;
     smesh->EnsureNCMesh(true);
     mfem::Array<int> marked;
@@ -1367,6 +2775,9 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
   REQUIRE(pmesh.Nonconforming());
   REQUIRE(pmesh.GetGlobalNE() == 4 * ne);
   CHECK(CountPEC(pmesh, nullptr) == std::array<int, 2>{2 * nbe_pec[0], 2 * nbe_pec[1]});
+  bool any_crack = mesh.back()->GetCrackSides(iodata.boundaries.GetSheetAttributes()).Any();
+  Mpi::GlobalOr(1, &any_crack, comm);
+  CHECK(any_crack);
   MaterialOperator mat_op(iodata, *mesh.back());
   BoundaryModeOperator mode_op(iodata, mesh, mat_op);
 
@@ -1443,12 +2854,230 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
       Check(dofs, OnPEC(x), false);
     }
   };
-  CheckDbcTDofs(mode_op.GetNDSpace(), mode_op.GetNDDbcTDofLists().back());
-  CheckDbcTDofs(mode_op.GetH1Space(), mode_op.GetH1DbcTDofLists().back());
-  Mpi::GlobalSum(3, counts, comm);
-  CHECK(counts[0] > 0);
-  CHECK(counts[1] > 0);
-  CHECK(counts[2] > 0);
+  if (!curved)
+  {
+    // The PEC edges are straight segments.
+    CheckDbcTDofs(mode_op.GetNDSpace(), mode_op.GetNDDbcTDofLists().back());
+    CheckDbcTDofs(mode_op.GetH1Space(), mode_op.GetH1DbcTDofLists().back());
+    Mpi::GlobalSum(3, counts, comm);
+    CHECK(counts[0] > 0);
+    CHECK(counts[1] > 0);
+    CHECK(counts[2] > 0);
+  }
+}
+
+// BoundaryMode cross-section of a 3D mesh crossed by an impedance, conductivity, or
+// rational impedance sheet, or by a sheet which is PEC only for the 2D solve (WavePortPEC):
+// the uncracked metal trace of cpw_wave_2dmode crossing its wave port face. Where the sheet
+// meets the cross-section, the 2D mesh has boundary elements with the attribute of the
+// sheet, the same as for a PEC trace, on which the 2D solve applies the boundary condition
+// of the sheet.
+TEST_CASE_METHOD(palace::test::SharedTempDir,
+                 "BoundaryMode cross-section edges of impedance sheets",
+                 "[boundarymodeoperator][Serial][Parallel]")
+{
+  MPI_Comm comm = Mpi::World();
+  constexpr int trace_attr = 11;
+  const auto cpw_dir = fs::path(PALACE_TEST_DATA_DIR) / "regression" / "input" / "cpw";
+  const std::string config =
+      PreprocessFile((cpw_dir / "cpw_wave_2dmode.json").string().c_str()).str();
+
+  // Numbers of boundary elements of the 2D mesh with the attribute of the trace, and of
+  // those in its interior, with the given boundary condition on the trace.
+  auto CountTraceEdges = [&](const std::string &type, const nlohmann::json &trace_bc)
+  {
+    auto setup = nlohmann::json::parse(config);
+    setup["Model"]["Mesh"] = (cpw_dir / setup["Model"]["Mesh"].get<std::string>()).string();
+    setup["Model"]["CrackInternalBoundaryElements"] = false;
+    setup["Problem"]["Output"] = temp_dir.string();
+    auto &boundaries = setup["Boundaries"];
+    REQUIRE(boundaries["PEC"]["Attributes"] == nlohmann::json({8, 9, trace_attr}));
+    if (type != "PEC")
+    {
+      boundaries["PEC"]["Attributes"] = {8, 9};
+      nlohmann::json bc = trace_bc;
+      bc["Attributes"] = nlohmann::json::array({trace_attr});
+      // WavePortPEC is one boundary, the other types are arrays of boundaries.
+      boundaries[type] = (type == "WavePortPEC") ? bc : nlohmann::json::array({bc});
+    }
+    IoData iodata(setup, /*print=*/false);
+    auto smesh = mesh::Load(iodata, comm);
+    BoundaryModeSolver solver(iodata, Mpi::Root(comm), Mpi::Size(comm), 1, nullptr);
+    solver.Preprocess(iodata, smesh, comm);
+    auto pmesh = mesh::Partition(iodata, std::move(smesh), comm);
+    std::array<int, 2> n = {0, 0};
+    for (int be = 0; be < pmesh->GetNBE(); be++)
+    {
+      if (pmesh->GetBdrAttribute(be) == trace_attr)
+      {
+        n[0]++;
+        n[1] += pmesh->FaceIsInterior(pmesh->GetBdrElementFaceIndex(be));
+      }
+    }
+    Mpi::GlobalSum(2, n.data(), comm);
+    return n;
+  };
+  const auto pec = CountTraceEdges("PEC", {});
+  CHECK(pec[1] > 0);
+  const std::pair<std::string, nlohmann::json> sheets[] = {
+      {"Impedance", {{"Rs", 1.0e-3}, {"Ls", 1.0e-12}}},
+      {"Conductivity", {{"Conductivity", 5.0e7}}},
+      {"RationalImpedance", {{"Numerator", {1.0e-12, 1.0e-3}}, {"Denominator", {1.0}}}},
+      {"WavePortPEC", {}}};
+  for (const auto &[type, bc] : sheets)
+  {
+    CAPTURE(type);
+    CHECK(CountTraceEdges(type, bc) == pec);
+  }
+}
+
+// A box of two materials, z < L/2 and z > L/2, with the cross-section z = 0 of the first:
+// a permeability tilted from the normal of the cross-section warns where it is on the
+// cross-section, and not elsewhere in the 3D model, where the 2D solve does not see it.
+TEST_CASE_METHOD(palace::test::SharedTempDir,
+                 "BoundaryMode warns about a tilted permeability on the cross-section",
+                 "[boundarymodeoperator][Serial][Parallel]")
+{
+  MPI_Comm comm = Mpi::World();
+  const int tilted_attr = GENERATE(1, 2);
+  const auto mesh_path = temp_dir / "box.mesh";
+  if (Mpi::Root(comm))
+  {
+    auto box =
+        mfem::Mesh::MakeCartesian3D(2, 2, 2, mfem::Element::HEXAHEDRON, 1.0, 0.4, 1.0);
+    mfem::Vector c;
+    for (int e = 0; e < box.GetNE(); e++)
+    {
+      box.GetElementCenter(e, c);
+      box.SetAttribute(e, (c(2) < 0.5) ? 1 : 2);
+    }
+    box.SetAttributes();
+    std::ofstream out(mesh_path);
+    box.Print(out);
+  }
+  Mpi::Barrier(comm);
+  const double c = std::cos(std::numbers::pi / 6.0), s = std::sin(std::numbers::pi / 6.0);
+  const nlohmann::json tilted = {
+      {"Attributes", {tilted_attr}},
+      {"Permeability", {2.0, 1.5, 1.0}},
+      {"MaterialAxes", {{c, 0.0, -s}, {0.0, 1.0, 0.0}, {s, 0.0, c}}}};
+  const nlohmann::json other = {{"Attributes", {3 - tilted_attr}}};
+  const nlohmann::json setup = {
+      {"Problem", {{"Type", "BoundaryMode"}, {"Output", temp_dir.string()}}},
+      {"Model", {{"Mesh", mesh_path.string()}, {"L0", 1.0}}},
+      {"Domains", {{"Materials", nlohmann::json::array({tilted, other})}}},
+      {"Boundaries", {{"PEC", {{"Attributes", {2, 3, 4, 5}}}}}},
+      {"Solver", {{"BoundaryMode", {{"Attributes", {1}}, {"Freq", 0.5}}}}}};
+  IoData iodata(setup, /*print=*/false);
+  auto smesh = mesh::Load(iodata, comm);
+  BoundaryModeSolver solver(iodata, Mpi::Root(comm), Mpi::Size(comm), 1, nullptr);
+  const auto out = test::CaptureStdout([&] { solver.Preprocess(iodata, smesh, comm); });
+  if (Mpi::Root(comm))
+  {
+    CAPTURE(tilted_attr);
+    CHECK((out.find("has no principal axis along the normal of the cross-section") !=
+           std::string::npos) == (tilted_attr == 1));
+  }
+}
+
+// A parallel-plate guide of 2 x 2 x 2 hexahedra, 1 wide (x), 0.4 high (y) and 1 long (z),
+// in units of L0: its cross-section z = 0 has PEC plates y = 0 and y = 0.4 (boundary
+// attributes 2 and 4 of mfem::Mesh::MakeCartesian3D) and PMC sides, and its quasi-TEM mode
+// is a TEM mode of n_eff = 1. A "BoundaryMode" simulation of its mode at 10 GHz with the
+// given linear solver, AMR iterations and output folder returns the standard output and
+// the message of the exception it throws, if any.
+std::pair<std::string, std::string> RunParallelPlateMode(const fs::path &output, double L0,
+                                                         const nlohmann::json &linear,
+                                                         int max_it = 0)
+{
+  MPI_Comm comm = Mpi::World();
+  const auto mesh_path = output.parent_path() / "parallel-plate.mesh";
+  if (Mpi::Root(comm))
+  {
+    auto mesh =
+        mfem::Mesh::MakeCartesian3D(2, 2, 2, mfem::Element::HEXAHEDRON, 1.0, 0.4, 1.0);
+    std::ofstream out(mesh_path);
+    mesh.Print(out);
+  }
+  Mpi::Barrier(comm);
+  const nlohmann::json vacuum = {{"Attributes", {1}}};
+  const nlohmann::json setup = {
+      {"Problem", {{"Type", "BoundaryMode"}, {"Output", output.string()}}},
+      {"Model",
+       {{"Mesh", mesh_path.string()}, {"L0", L0}, {"Refinement", {{"MaxIts", max_it}}}}},
+      {"Domains", {{"Materials", nlohmann::json::array({vacuum})}}},
+      {"Boundaries", {{"PEC", {{"Attributes", {2, 4}}}}}},
+      {"Solver",
+       {{"Order", 1},
+        {"BoundaryMode", {{"Attributes", {1}}, {"Freq", 10.0}}},
+        {"Linear", linear}}}};
+  IoData iodata(setup, /*print=*/false);
+  MakeOutputFolder(iodata, comm);
+  BlockTimer::Reset();
+  std::string error;
+  const auto out = test::CaptureStdout(
+      [&]
+      {
+        try
+        {
+          Run(iodata, comm, 1);
+        }
+        catch (const std::exception &e)
+        {
+          error = e.what();
+        }
+      });
+  return {out, error};
+}
+
+// With a linear solver tolerance below roundoff, which no linear solve of the eigenvalue
+// solve meets, the simulation fails without writing its modes, also with adaptive mesh
+// refinement, which then has no converged iteration to keep.
+TEST_CASE_METHOD(palace::test::SharedTempDir,
+                 "BoundaryMode fails when its linear solves do not converge",
+                 "[boundarymodeoperator][Serial][Parallel]")
+{
+  const int max_it = GENERATE(0, 1);
+  CAPTURE(max_it);
+  const auto output = temp_dir / "output";
+  const auto [out, error] =
+      RunParallelPlateMode(output, 1.0e-2, {{"Tol", 1.0e-30}, {"MaxIts", 1}}, max_it);
+  CHECK_THAT(error, ContainsSubstring("Initial solve did not converge"));
+  if (Mpi::Root(Mpi::World()))
+  {
+    CHECK_THAT(out, ContainsSubstring(
+                        "linear solves of the mode eigenvalue solve did not converge"));
+    for (const auto &entry : fs::directory_iterator(output))
+    {
+      CAPTURE(entry.path());
+      CHECK(entry.path().extension() != ".csv");
+    }
+  }
+}
+
+// The TEM mode of a guide 1 cm wide, and of a guide 10 nm wide with elements of a few
+// nanometers, where roundoff limits its accuracy at 10 GHz: the simulation then warns, and
+// still succeeds.
+TEST_CASE_METHOD(palace::test::SharedTempDir,
+                 "BoundaryMode warns when roundoff limits the accuracy of its mode",
+                 "[boundarymodeoperator][Serial][Parallel]")
+{
+  const double L0 = GENERATE(1.0e-2, 1.0e-8);
+  CAPTURE(L0);
+  const auto output = temp_dir / "output";
+  const auto [out, error] = RunParallelPlateMode(output, L0, nlohmann::json::object());
+  CHECK(error.empty());
+  if (Mpi::Root(Mpi::World()))
+  {
+    const bool warned = out.find("Roundoff limits the accuracy of the propagation constant "
+                                 "of boundary mode 1 (") != std::string::npos;
+    CHECK(warned == (L0 < 1.0e-6));
+    TableWithCSVFile mode_kn((output / "mode-kn.csv").string(),
+                             /*load_existing_file=*/true);
+    REQUIRE(mode_kn.table[3].header_text == "Re{n_eff}");
+    REQUIRE(mode_kn.table[3].data.size() == 1);
+    CHECK_THAT(mode_kn.table[3].data[0], WithinAbs(1.0, (L0 < 1.0e-6) ? 1.0e-3 : 1.0e-9));
+  }
 }
 
 TEST_CASE("Mode target distance", "[boundarymodeoperator][Serial]")
@@ -1491,8 +3120,8 @@ TEST_CASE("Mode target distance", "[boundarymodeoperator][Serial]")
   CHECK(TargetDistance(std::complex<double>(0.0, 1.0e-3 * kt), kt) <
         TargetDistance(std::complex<double>(0.0, 10.0 * kt), kt));
 
-  // Invariant under conjugation: a near-cutoff mode may land on either side of the branch
-  // cut of the principal square root.
+  // Invariant under conjugation, so the same for the two roots ±iα of a lossless mode below
+  // cutoff.
   for (const auto kn : {kn_cpw, kn_evanescent, std::complex<double>(0.3, -0.7)})
   {
     CHECK(TargetDistance(std::conj(kn), kn_target) == TargetDistance(kn, kn_target));
@@ -1506,6 +3135,93 @@ TEST_CASE("Mode target distance", "[boundarymodeoperator][Serial]")
   CHECK(TargetDistance(std::complex<double>(nan, inf), kt) == inf);
   CHECK(TargetDistance(std::complex<double>(inf, 0.0), kt) == inf);
   CHECK(TargetDistance(kn_evanescent, kt) < inf);
+}
+
+TEST_CASE("Mode propagation constant branch", "[boundarymodeoperator][Serial]")
+{
+  using mode_assembly::PropagationConstant;
+
+  // Lossless modes, with the roundoff of the mode solve in Im{kn^2} of either sign: the
+  // root which propagates in the +n direction above cutoff, and kn = -i alpha, which decays
+  // in the +n direction, below cutoff.
+  for (const double roundoff : {-1.0e-14, 0.0, 1.0e-14})
+  {
+    CAPTURE(roundoff);
+    const auto kn_above = PropagationConstant({4.0, roundoff});
+    const auto kn_below = PropagationConstant({-4.0, roundoff});
+    CHECK(std::abs(kn_above - 2.0) <= 1.0e-14);
+    CHECK(std::abs(kn_below - std::complex<double>(0.0, -2.0)) <= 1.0e-14);
+    CHECK(kn_below.imag() < 0.0);
+  }
+
+  // At a complex frequency, the analytic continuation of the root at the real frequency
+  // Re{omega}: kn = n omega for a TEM mode, with kn^2 = n^2 omega^2, also for |Im{omega}| >
+  // Re{omega}, where Re{kn^2} < 0, and, for a mode with kn^2 = n^2 omega^2 - kc^2, the
+  // continuation of the root decaying below cutoff, or of the propagating one above.
+  const double n = 1.5, kc = 3.0;
+  for (const auto omega : {std::complex<double>(1.0, 0.1), std::complex<double>(1.0, 2.0),
+                           std::complex<double>(1.0, 10.0)})
+  {
+    CAPTURE(omega);
+    CHECK(std::abs(PropagationConstant(n * n * omega * omega, omega) - n * omega) <=
+          1.0e-14 * std::abs(n * omega));
+  }
+  for (const double omega_r : {1.0, 1.9, 2.1, 3.0})
+  {
+    CAPTURE(omega_r);
+    auto kn2 = [&](std::complex<double> omega) { return n * n * omega * omega - kc * kc; };
+    const auto kn_real = PropagationConstant(kn2(omega_r), omega_r);
+    CHECK(((omega_r < kc / n) ? kn_real.imag() < 0.0 : kn_real.real() > 0.0));
+    for (const double omega_i : {1.0e-3, 1.0e-1, 1.0})
+    {
+      CAPTURE(omega_i);
+      // Continuous along omega_r + i t, for t from 0 to omega_i.
+      std::complex<double> kn_prev = kn_real;
+      for (int k = 1; k <= 1000; k++)
+      {
+        const std::complex<double> omega(omega_r, omega_i * k / 1000.0);
+        const auto kn = PropagationConstant(kn2(omega), omega);
+        CHECK(std::abs(kn - kn_prev) <= 0.1 * std::abs(kn_prev));
+        kn_prev = kn;
+      }
+    }
+  }
+
+  // Passive lossy modes, with Im{kn^2} < 0, above, at, and below cutoff: the principal
+  // root, with Re{kn} >= 0 and Im{kn} <= 0, continuous through cutoff.
+  for (const auto kn2 :
+       {std::complex<double>(1.0, -0.5), std::complex<double>(1.0e-20, -0.5),
+        std::complex<double>(0.0, -0.5), std::complex<double>(-1.0e-20, -0.5),
+        std::complex<double>(-1.0, -0.5)})
+  {
+    CAPTURE(kn2);
+    const auto kn = PropagationConstant(kn2);
+    CHECK(std::abs(kn - std::sqrt(kn2)) <= 1.0e-14 * std::abs(kn));
+    CHECK(kn.real() >= 0.0);
+    CHECK(kn.imag() <= 0.0);
+    CHECK(std::abs(kn * kn - kn2) <= 1.0e-14 * std::abs(kn2));
+  }
+}
+
+TEST_CASE("ModeEigenSolver takes the decaying root below cutoff",
+          "[boundarymodeoperator][Serial][Parallel]")
+{
+  // Below the TE10 cutoff (75 GHz for this 1000 x 500 um guide with eps = 4) every mode of
+  // the lossless guide is evanescent, with kn^2 < 0 up to the roundoff of the mode solve,
+  // whose sign selected the root returned by the principal square root: kn = -i alpha,
+  // which decays in the +n direction, or the growing kn = +i alpha.
+  for (const double freq_ghz : {20.0, 35.0, 50.0, 65.0})
+  {
+    auto result =
+        SolveRectangularModes(1000.0, 500.0, freq_ghz, 4.0, 2, 3, [](IoData &) {});
+    REQUIRE(result.num_converged >= 3);
+    for (const auto &kn : result.kn)
+    {
+      CAPTURE(freq_ghz, kn);
+      CHECK(kn.imag() < 0.0);
+      CHECK(std::abs(kn.real()) <= 1.0e-6 * std::abs(kn));
+    }
+  }
 }
 
 TEST_CASE("ModeEigenSolver ranks evanescent modes below cutoff by attenuation",
@@ -1526,6 +3242,7 @@ TEST_CASE("ModeEigenSolver ranks evanescent modes below cutoff by attenuation",
   {
     CAPTURE(i, exact.kn[i]);
     REQUIRE(std::abs(exact.kn[i].real()) <= 1.0e-6 * std::abs(exact.kn[i].imag()));
+    CHECK(exact.kn[i].imag() < 0.0);
     if (i > 0)
     {
       CHECK(std::abs(exact.kn[i - 1].imag()) <=
@@ -1539,8 +3256,8 @@ TEST_CASE("ModeEigenSolver ranks evanescent modes below cutoff by attenuation",
                    electromagnetics::c0_ * 1.0e-6;
   CHECK_THAT(std::abs(exact.kn[0].imag()), WithinRel(std::sqrt(kc * kc - k * k), 1.0e-3));
 
-  // Train the reduced model below cutoff as well (0.9 and 1.1 times the frequency). Compare
-  // kn^2, which does not depend on the sign of i|kn| returned for an evanescent mode.
+  // Train the reduced model below cutoff as well (0.9 and 1.1 times the frequency). The
+  // reduced solve takes the same decaying root as the exact one.
   auto reduced = SolveRectangularModes(
       1000.0, 500.0, freq_ghz, epsilon_r, 2, num_modes, [](IoData &) {}, true);
   REQUIRE(reduced.reduced_stats.reduced_solves == 1);
@@ -1548,8 +3265,7 @@ TEST_CASE("ModeEigenSolver ranks evanescent modes below cutoff by attenuation",
   for (int i = 0; i < num_modes; i++)
   {
     CAPTURE(i, reduced.kn[i], exact.kn[i]);
-    CHECK(std::abs(reduced.kn[i] * reduced.kn[i] - exact.kn[i] * exact.kn[i]) <=
-          1.0e-6 * std::norm(exact.kn[i]));
+    CHECK(std::abs(reduced.kn[i] - exact.kn[i]) <= 1.0e-6 * std::abs(exact.kn[i]));
   }
 }
 
@@ -1601,6 +3317,180 @@ TEST_CASE("ModeEigenSolver ranks lossy modes by complex target distance",
     CAPTURE(i, reduced.kn[i], exact.kn[i]);
     CHECK(std::abs(reduced.kn[i] - exact.kn[i]) <= 1.0e-5 * std::abs(exact.kn[i]));
   }
+}
+
+// The Poynting power of a boundary mode is the time average of its peak phasors,
+// P = 1/2 ∫ (Eₜ x Hₜ⋆) ⋅ ẑ with Hₜ = μ⁻¹ kₙ ẑ x Eₜ / ω for Eₙ = 0: a uniform field Eₜ = e x̂
+// in vacuum on the unit square carries P = 1/2 (kₙ⋆ / ω) |e|² (nondimensional, μ = 1). The
+// boundary mode solver normalizes its modes to |P| = 1, so this weight makes them carry 1
+// W.
+TEST_CASE("Boundary mode Poynting power is the time average",
+          "[boundarymodeoperator][Serial][Parallel]")
+{
+  const auto comm = Mpi::World();
+  IoData iodata(Units(0.013, 0.43));
+  iodata.problem.type = ProblemType::BOUNDARYMODE;
+  iodata.solver.order = 1;
+  iodata.solver.boundary_mode.freq = 2.0;
+  iodata.solver.boundary_mode.n = 1;
+  iodata.domains.materials.emplace_back().attributes = {1};
+  iodata.CheckConfiguration();
+  auto serial = mfem::Mesh::MakeCartesian2D(2, 2, mfem::Element::QUADRILATERAL);
+  serial.EnsureNodes();
+  std::vector<std::unique_ptr<Mesh>> meshes;
+  meshes.push_back(std::make_unique<Mesh>(std::make_unique<mfem::ParMesh>(comm, serial)));
+  MaterialOperator mat_op(iodata, *meshes.back());
+  BoundaryModeOperator mode_op(iodata, meshes, mat_op);
+  constexpr double e = 0.7, omega = 2.0;
+  const std::complex<double> kn(1.5, -0.2);
+  mfem::Vector field(2);
+  field = 0.0;
+  field(0) = e;
+  mfem::VectorConstantCoefficient coeff(field);
+  GridFunction E(mode_op.GetNDSpace(), true);
+  E.Real().ProjectCoefficient(coeff);
+  E.Imag() = 0.0;
+  ComplexVector et(mode_op.GetNDTrueVSize()), en(mode_op.GetH1TrueVSize());
+  E.Real().GetTrueDofs(et.Real());
+  et.Imag() = 0.0;
+  en = 0.0;
+  const std::complex<double> P = mode_op.ComputePoyntingPower(omega, kn, et, en);
+  const std::complex<double> expected = 0.5 * std::conj(kn) / omega * e * e;
+  CHECK_THAT(P.real(), WithinRel(expected.real(), 1.0e-12));
+  CHECK_THAT(P.imag(), WithinRel(expected.imag(), 1.0e-12));
+}
+
+TEST_CASE("BoundaryModeOperator rejects multiple boundary conditions on an attribute",
+          "[boundarymodeoperator][Serial][Parallel]")
+{
+  // As in the 3D operators, no boundary attribute may have more than one of the boundary
+  // conditions of the 2D mode solve, whose terms would otherwise all be added on it.
+  // MakeCartesian2D boundary attributes: bottom = 1, right = 2, top = 3, left = 4.
+  auto Construct = [](const std::function<void(IoData &)> &configure_bcs)
+  {
+    MPI_Comm comm = Mpi::World();
+    IoData iodata(Units(1.0, 1.0));
+    iodata.problem.type = ProblemType::BOUNDARYMODE;
+    iodata.model.Lc = 1.0;
+    iodata.domains.materials.emplace_back().attributes = {1};
+    iodata.boundaries.pec.attributes = {1, 3};
+    configure_bcs(iodata);
+    iodata.solver.order = 1;
+    iodata.solver.boundary_mode.freq = 1.0;
+    iodata.solver.boundary_mode.n = 1;
+    iodata.CheckConfiguration();
+    auto serial = mfem::Mesh::MakeCartesian2D(2, 2, mfem::Element::QUADRILATERAL);
+    std::vector<std::unique_ptr<Mesh>> mesh;
+    mesh.push_back(std::make_unique<Mesh>(std::make_unique<mfem::ParMesh>(comm, serial)));
+    MaterialOperator mat_op(iodata, *mesh.back());
+    BoundaryModeOperator mode_op(iodata, mesh, mat_op);
+  };
+  auto Impedance = [](IoData &iodata, std::vector<int> attributes)
+  {
+    auto &data = iodata.boundaries.impedance.emplace_back();
+    data.attributes = std::move(attributes);
+    data.Rs = 50.0;
+  };
+  auto Conductivity = [](IoData &iodata, std::vector<int> attributes)
+  {
+    auto &data = iodata.boundaries.conductivity.emplace_back();
+    data.attributes = std::move(attributes);
+    data.sigma = 5.8e7;
+  };
+  auto RationalImpedance = [](IoData &iodata, std::vector<int> attributes)
+  {
+    auto &data = iodata.boundaries.rational_impedance.emplace_back();
+    data.attributes = std::move(attributes);
+    data.num = {1.0e-12, 50.0};
+    data.den = {1.0};
+  };
+  const auto multiple_bc = Catch::Matchers::ContainsSubstring(
+      "Boundary attribute 2 should not be specified with multiple BC!");
+
+  // One boundary condition on each attribute, the same PEC attribute given as "PEC" and
+  // "WavePortPEC", and "WavePortPEC" overriding another boundary condition, as in the mode
+  // solve of a wave port.
+  CHECK_NOTHROW(Construct(
+      [&](IoData &iodata)
+      {
+        iodata.boundaries.auxpec.attributes = {1};
+        Impedance(iodata, {2});
+        iodata.boundaries.farfield.attributes = {4};
+      }));
+  CHECK_NOTHROW(Construct(
+      [&](IoData &iodata)
+      {
+        iodata.boundaries.auxpec.attributes = {2, 4};
+        Impedance(iodata, {2});
+        Conductivity(iodata, {4});
+      }));
+  CHECK_NOTHROW(Construct(
+      [&](IoData &iodata)
+      {
+        Conductivity(iodata, {2});
+        RationalImpedance(iodata, {4});
+      }));
+
+  // The same attribute in two boundary conditions.
+  const std::vector<std::function<void(IoData &)>> configurations = {
+      [&](IoData &iodata)
+      {
+        Impedance(iodata, {2});
+        iodata.boundaries.farfield.attributes = {2};
+      },
+      [&](IoData &iodata)
+      {
+        iodata.boundaries.pec.attributes = {2};
+        Conductivity(iodata, {2, 4});
+      },
+      [&](IoData &iodata)
+      {
+        Conductivity(iodata, {2});
+        RationalImpedance(iodata, {2});
+      },
+      [&](IoData &iodata)
+      {
+        RationalImpedance(iodata, {2});
+        iodata.boundaries.farfield.attributes = {2, 4};
+      }};
+  for (const auto &configure_bcs : configurations)
+  {
+    CHECK_THROWS_WITH(Construct(configure_bcs), multiple_bc);
+  }
+}
+
+TEST_CASE("BoundaryMode WavePortPEC overrides other boundary conditions",
+          "[boundarymodeoperator][Serial][Parallel]")
+{
+  // "WavePortPEC" on the sides x = 0 and x = W of the rectangle of
+  // SolveRectangleCrossSectionModes, which are also impedance and conductivity boundaries,
+  // makes them PEC, as in the mode solve of a wave port: the TE10 mode is that of the PEC
+  // rectangle.
+  const double k0 =
+      2.0 * std::numbers::pi *
+      Units(1.0, 1.0).Nondimensionalize<Units::ValueType::FREQUENCY>(rectangle_freq_ghz);
+  const double kn_exact = std::sqrt(k0 * k0 - std::numbers::pi * std::numbers::pi);
+  const auto pec = SolveRectangleCrossSectionModes(
+      [](IoData &iodata) { iodata.boundaries.pec.attributes = {1, 2, 3, 4}; },
+      kn_exact / k0, 2, 8, 1, false);
+  const auto overridden = SolveRectangleCrossSectionModes(
+      [](IoData &iodata)
+      {
+        iodata.boundaries.pec.attributes = {1, 3};
+        iodata.boundaries.auxpec.attributes = {2, 4};
+        auto &impedance = iodata.boundaries.impedance.emplace_back();
+        impedance.attributes = {2};
+        impedance.Rs = 50.0;
+        auto &conductivity = iodata.boundaries.conductivity.emplace_back();
+        conductivity.attributes = {4};
+        conductivity.sigma = 5.8e7;
+      },
+      kn_exact / k0, 2, 8, 1, false);
+  CAPTURE(kn_exact, pec.kn, overridden.kn);
+  const auto te10 = std::ranges::find_if(pec.kn, [&](auto kn)
+                                         { return HasMode({kn}, kn_exact, 1.0e-4); });
+  REQUIRE(te10 != pec.kn.end());
+  CHECK(HasMode(overridden.kn, *te10, 1.0e-10));
 }
 
 }  // namespace palace

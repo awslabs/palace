@@ -171,10 +171,11 @@ private:
   bool two_sided;
   const mfem::Vector &x0;
   const mfem::Vector *ref_dir;  // Optional reference direction for normal orientation
-  // ELECTRIC flux with Im{ε} instead of Re{ε}, for assembling the complex D = ε E of a
-  // lossy dielectric from real-valued evaluations (see
-  // SurfacePostOperator::GetSurfaceFlux).
-  bool imag_permittivity;
+  // ELECTRIC flux permittivity table (layout of MaterialOperator::GetPermittivityReal(),
+  // not owned), in place of Re{ε}: Im{ε} for assembling the complex D = ε E of a lossy
+  // dielectric from real-valued evaluations, or a table at the frequency of the fields
+  // (see SurfacePostOperator::GetSurfaceFlux). nullptr for Re{ε} of mat_op.
+  const mfem::DenseTensor *epsilon;
 
   void GetLocalFlux(mfem::ElementTransformation &T, mfem::Vector &V) const;
 
@@ -190,12 +191,12 @@ public:
   BdrSurfaceFluxCoefficient(const mfem::ParGridFunction *E, const mfem::ParGridFunction *B,
                             const MaterialOperator &mat_op, bool two_sided,
                             const mfem::Vector &x0, double scaling = 1.0,
-                            bool imag_permittivity = false)
+                            const mfem::DenseTensor *epsilon = nullptr)
     : mfem::Coefficient(),
       BdrGridFunctionCoefficient(
           E ? *E->ParFESpace()->GetParMesh() : *B->ParFESpace()->GetParMesh(), scaling),
       E(E), B(B), mat_op(mat_op), two_sided(two_sided), x0(x0), ref_dir(nullptr),
-      imag_permittivity(imag_permittivity)
+      epsilon(epsilon)
   {
     MFEM_VERIFY((E || (Type != SurfaceFlux::ELECTRIC && Type != SurfaceFlux::POWER)) &&
                     (B || (Type != SurfaceFlux::MAGNETIC && Type != SurfaceFlux::POWER)),
@@ -212,7 +213,7 @@ public:
           E ? *E->ParFESpace()->GetParMesh() : *B->ParFESpace()->GetParMesh(), scaling),
       E(E), B(B), mat_op(mat_op), two_sided(two_sided), x0(reference_direction),
       ref_dir(mode == OrientationMode::DIRECTION_BASED ? &reference_direction : nullptr),
-      imag_permittivity(false)
+      epsilon(nullptr)
   {
     MFEM_VERIFY((E || (Type != SurfaceFlux::ELECTRIC && Type != SurfaceFlux::POWER)) &&
                     (B || (Type != SurfaceFlux::MAGNETIC && Type != SurfaceFlux::POWER)),
@@ -240,9 +241,9 @@ public:
       GetLocalFlux(*FET.Elem2, VL);
       if (two_sided)
       {
-        // Add result with opposite normal. This only happens when crack_bdr_elements =
-        // false (two_sided = true doesn't make sense for an internal boundary without an
-        // associated BC).
+        // Add result with opposite normal. This happens on interior boundaries which are
+        // not cracked, such as metal sheets (two_sided = true doesn't make sense for an
+        // interior boundary without an associated BC).
         VU -= VL;
       }
       else
@@ -297,9 +298,9 @@ inline void BdrSurfaceFluxCoefficient<SurfaceFlux::ELECTRIC>::GetLocalFlux(
   double W_data[3];
   mfem::Vector W(W_data, T.GetSpaceDim());
   E->GetVectorValue(T, T.GetIntPoint(), W);
-  if (imag_permittivity)
+  if (epsilon)
   {
-    mat_op.GetPermittivityImag(T.Attribute).Mult(W, V);
+    mat_op.GetMaterialEntry(*epsilon, T.Attribute).Mult(W, V);
   }
   else
   {
@@ -350,6 +351,50 @@ BdrSurfaceFluxCoefficient<SurfaceFlux::POWER>::GetLocalFlux(mfem::ElementTransfo
   V *= scaling;
 }
 
+// The sides of a boundary element at which an interface dielectric energy is evaluated,
+// from the attributes of its attached elements, attr1 of FET.Elem1 and attr2 of FET.Elem2
+// (0 when there is none): both sides for a generic interface, the vacuum sides for MA and
+// SA, and the other (substrate) sides for MS, where a frequency-dependent material is not
+// vacuum (MaterialOperator::IsVacuum). On a boundary which separates the fields on its two
+// sides (sum_sides, such as a thin metal sheet), the energies of two evaluated sides add,
+// except for SA, and otherwise the energy of their average field is evaluated. This is the
+// convention of InterfaceDielectricCoefficient, the interface energy functional
+// (SurfaceFunctional), and the interface energy matrices
+// (SurfacePostOperator::GetInterfaceElectricFieldEnergyMatrices).
+struct InterfaceDielectricSides
+{
+  // Evaluated sides, 1 for FET.Elem1 and 2 for FET.Elem2: first is 0 when neither side
+  // qualifies, and second is 0 for a single side.
+  int first = 0, second = 0;
+
+  // Whether the energies of the two sides are summed, rather than evaluating the energy of
+  // their average field.
+  bool sum = false;
+};
+
+inline InterfaceDielectricSides GetInterfaceDielectricSides(InterfaceDielectric type,
+                                                            const MaterialOperator &mat_op,
+                                                            int attr1, int attr2,
+                                                            bool sum_sides)
+{
+  InterfaceDielectricSides sides;
+  if (type == InterfaceDielectric::DEFAULT)
+  {
+    sides.first = 1;
+    sides.second = (attr2 > 0) ? 2 : 0;
+  }
+  else
+  {
+    const bool vacuum_side = (type != InterfaceDielectric::MS);
+    const bool use1 = (mat_op.IsVacuum(attr1) == vacuum_side);
+    const bool use2 = (attr2 > 0 && mat_op.IsVacuum(attr2) == vacuum_side);
+    sides.first = use1 ? 1 : (use2 ? 2 : 0);
+    sides.second = (use1 && use2) ? 2 : 0;
+  }
+  sides.sum = (sides.second > 0 && sum_sides && type != InterfaceDielectric::SA);
+  return sides;
+}
+
 // Computes a single-valued α Eᵀ E on boundaries from E given as a vector grid function.
 // Uses the neighbor element on a user specified side to compute a single-sided value for
 // potentially discontinuous solutions for an interior boundary element. The four cases
@@ -365,6 +410,84 @@ private:
   const GridFunction &E;
   const MaterialOperator &mat_op;
   const double t_i, epsilon_i;
+  // Substrate permittivity table for MS (layout of MaterialOperator::GetPermittivityReal(),
+  // not owned), in place of Re{ε}: |ε(iω)| for a frequency-dependent substrate at the
+  // frequency of the fields (see MetalSubstratePermittivity). nullptr for Re{ε}.
+  const mfem::DenseTensor *epsilon_s;
+
+  // Substrate permittivity of the element with the given attribute, for MS.
+  auto GetSubstratePermittivity(int attr) const
+  {
+    return epsilon_s ? mat_op.GetMaterialEntry(*epsilon_s, attr)
+                     : mat_op.GetPermittivityReal(attr);
+  }
+
+  // Boundary attributes of interior boundaries separating the fields on their two sides,
+  // for which the energies of both (qualifying) sides are summed instead of evaluating the
+  // energy of the average field (optional).
+  const mfem::Array<int> *sum_sides_marker = nullptr;
+
+  // The evaluation sides at the boundary element of T (see GetInterfaceDielectricSides).
+  InterfaceDielectricSides GetSides(const mfem::ElementTransformation &T) const
+  {
+    const bool sum_sides = FET.Elem2 && sum_sides_marker &&
+                           T.Attribute <= sum_sides_marker->Size() &&
+                           (*sum_sides_marker)[T.Attribute - 1];
+    return GetInterfaceDielectricSides(Type, mat_op, FET.Elem1->Attribute,
+                                       FET.Elem2 ? FET.Elem2->Attribute : 0, sum_sides);
+  }
+
+  // Calls f(V, attr) for the real and then the imaginary part of the field at the
+  // evaluation sides, with the attribute of the element it is evaluated on: for each of the
+  // two sides when their energies are summed, and otherwise once for the field of the first
+  // side, averaged with that of the second side if there is one (with the attribute of the
+  // first side).
+  template <typename F>
+  void ForEachSideValue(const InterfaceDielectricSides &sides, int dim, F &&f) const
+  {
+    if (!sides.first)
+    {
+      return;  // Neither side qualifies: no contribution
+    }
+    double V_data[3], W_data[3];
+    mfem::Vector V(V_data, dim), W(W_data, dim);
+    auto GetSideValue = [this](const mfem::ParGridFunction &U, int side, mfem::Vector &V)
+    {
+      auto &elem = (side == 1) ? *FET.Elem1 : *FET.Elem2;
+      U.GetVectorValue(elem, elem.GetIntPoint(), V);
+      return elem.Attribute;
+    };
+    if (sides.sum)
+    {
+      for (int side : {sides.first, sides.second})
+      {
+        int attr = GetSideValue(E.Real(), side, V);
+        f(V, attr);
+        if (E.HasImag())
+        {
+          attr = GetSideValue(E.Imag(), side, V);
+          f(V, attr);
+        }
+      }
+      return;
+    }
+    auto Average = [&](const mfem::ParGridFunction &U)
+    {
+      const int attr = GetSideValue(U, sides.first, V);
+      if (sides.second)
+      {
+        // Double-sided, not a true boundary. Just average the solution from both sides.
+        GetSideValue(U, sides.second, W);
+        add(0.5, V, W, V);
+      }
+      f(V, attr);
+    };
+    Average(E.Real());
+    if (E.HasImag())
+    {
+      Average(E.Imag());
+    }
+  }
 
   void Initialize(mfem::ElementTransformation &T, const mfem::IntegrationPoint &ip,
                   mfem::Vector *normal)
@@ -379,46 +502,14 @@ private:
     }
   }
 
-  int GetLocalVectorValue(const mfem::ParGridFunction &U, mfem::Vector &V,
-                          bool vacuum_side) const
-  {
-    constexpr double threshold = 1.0 - 1.0e-6;
-    const bool use_elem1 =
-        ((vacuum_side && mat_op.GetLightSpeedMax(FET.Elem1->Attribute) >= threshold) ||
-         (!vacuum_side && mat_op.GetLightSpeedMax(FET.Elem1->Attribute) < threshold));
-    const bool use_elem2 =
-        (FET.Elem2 &&
-         ((vacuum_side && mat_op.GetLightSpeedMax(FET.Elem2->Attribute) >= threshold) ||
-          (!vacuum_side && mat_op.GetLightSpeedMax(FET.Elem2->Attribute) < threshold)));
-    if (use_elem1)
-    {
-      U.GetVectorValue(*FET.Elem1, FET.Elem1->GetIntPoint(), V);
-      if (use_elem2)
-      {
-        // Double-sided, not a true boundary. Just average the solution from both sides.
-        double W_data[3];
-        mfem::Vector W(W_data, V.Size());
-        U.GetVectorValue(*FET.Elem2, FET.Elem2->GetIntPoint(), W);
-        add(0.5, V, W, V);
-      }
-      return FET.Elem1->Attribute;
-    }
-    else if (use_elem2)
-    {
-      U.GetVectorValue(*FET.Elem2, FET.Elem2->GetIntPoint(), V);
-      return FET.Elem2->Attribute;
-    }
-    else
-    {
-      return 0;
-    }
-  }
-
 public:
   InterfaceDielectricCoefficient(const GridFunction &E, const MaterialOperator &mat_op,
-                                 double t_i, double epsilon_i)
+                                 double t_i, double epsilon_i,
+                                 const mfem::Array<int> *sum_sides_marker = nullptr,
+                                 const mfem::DenseTensor *epsilon_s = nullptr)
     : mfem::Coefficient(), BdrGridFunctionCoefficient(*E.ParFESpace()->GetParMesh()), E(E),
-      mat_op(mat_op), t_i(t_i), epsilon_i(epsilon_i)
+      mat_op(mat_op), t_i(t_i), epsilon_i(epsilon_i), epsilon_s(epsilon_s),
+      sum_sides_marker(sum_sides_marker)
   {
   }
 
@@ -429,29 +520,10 @@ template <>
 inline double InterfaceDielectricCoefficient<InterfaceDielectric::DEFAULT>::Eval(
     mfem::ElementTransformation &T, const mfem::IntegrationPoint &ip)
 {
-  // Get single-sided solution. Don't use lightspeed detection for differentiating side.
-  auto GetLocalVectorValueDefault = [this](const mfem::ParGridFunction &U, mfem::Vector &V)
-  {
-    U.GetVectorValue(*FET.Elem1, FET.Elem1->GetIntPoint(), V);
-    if (FET.Elem2)
-    {
-      // Double-sided, not a true boundary. Just average the field solution from both sides.
-      double W_data[3];
-      mfem::Vector W(W_data, V.Size());
-      U.GetVectorValue(*FET.Elem2, FET.Elem2->GetIntPoint(), W);
-      add(0.5, V, W, V);
-    }
-  };
-  double V_data[3];
-  mfem::Vector V(V_data, T.GetSpaceDim());
   Initialize(T, ip, nullptr);
-  GetLocalVectorValueDefault(E.Real(), V);
-  double V2 = V * V;
-  if (E.HasImag())
-  {
-    GetLocalVectorValueDefault(E.Imag(), V);
-    V2 += V * V;
-  }
+  double V2 = 0.0;
+  ForEachSideValue(GetSides(T), T.GetSpaceDim(),
+                   [&V2](const mfem::Vector &V, int) { V2 += V * V; });
 
   // No specific interface, use full field evaluation: 0.5 * t * ε * |E|² .
   return 0.5 * t_i * epsilon_i * V2;
@@ -461,23 +533,17 @@ template <>
 inline double InterfaceDielectricCoefficient<InterfaceDielectric::MA>::Eval(
     mfem::ElementTransformation &T, const mfem::IntegrationPoint &ip)
 {
-  // Get single-sided solution on air (vacuum) side and neighboring element attribute.
-  double V_data[3], normal_data[3];
-  mfem::Vector V(V_data, T.GetSpaceDim()), normal(normal_data, T.GetSpaceDim());
+  // Solution on the air (vacuum) side.
+  double normal_data[3];
+  mfem::Vector normal(normal_data, T.GetSpaceDim());
   Initialize(T, ip, &normal);
-  int attr = GetLocalVectorValue(E.Real(), V, true);
-  if (attr <= 0)
-  {
-    return 0.0;
-  }
-  double Vn = V * normal;
-  double Vn2 = Vn * Vn;
-  if (E.HasImag())
-  {
-    GetLocalVectorValue(E.Imag(), V, true);
-    Vn = V * normal;
-    Vn2 += Vn * Vn;
-  }
+  double Vn2 = 0.0;
+  ForEachSideValue(GetSides(T), T.GetSpaceDim(),
+                   [&](const mfem::Vector &V, int)
+                   {
+                     const double Vn = V * normal;
+                     Vn2 += Vn * Vn;
+                   });
 
   // Metal-air interface: 0.5 * t / ε_MA * |E_n|² .
   return 0.5 * (t_i / epsilon_i) * Vn2;
@@ -487,26 +553,18 @@ template <>
 inline double InterfaceDielectricCoefficient<InterfaceDielectric::MS>::Eval(
     mfem::ElementTransformation &T, const mfem::IntegrationPoint &ip)
 {
-  // Get single-sided solution on substrate side and neighboring element attribute.
-  double V_data[3], W_data[3], normal_data[3];
-  mfem::Vector V(V_data, T.GetSpaceDim()), W(W_data, T.GetSpaceDim()),
-      normal(normal_data, T.GetSpaceDim());
+  // Solution on the substrate side, with the permittivity of its element.
+  double W_data[3], normal_data[3];
+  mfem::Vector W(W_data, T.GetSpaceDim()), normal(normal_data, T.GetSpaceDim());
   Initialize(T, ip, &normal);
-  int attr = GetLocalVectorValue(E.Real(), V, false);
-  if (attr <= 0)
-  {
-    return 0.0;
-  }
-  mat_op.GetPermittivityReal(attr).Mult(V, W);
-  double Vn = W * normal;
-  double Vn2 = Vn * Vn;
-  if (E.HasImag())
-  {
-    GetLocalVectorValue(E.Imag(), V, false);
-    mat_op.GetPermittivityReal(attr).Mult(V, W);
-    Vn = W * normal;
-    Vn2 += Vn * Vn;
-  }
+  double Vn2 = 0.0;
+  ForEachSideValue(GetSides(T), T.GetSpaceDim(),
+                   [&](const mfem::Vector &V, int attr)
+                   {
+                     GetSubstratePermittivity(attr).Mult(V, W);
+                     const double Vn = W * normal;
+                     Vn2 += Vn * Vn;
+                   });
 
   // Metal-substrate interface: 0.5 * t / ε_MS * |(ε_S E)_n|² .
   return 0.5 * (t_i / epsilon_i) * Vn2;
@@ -516,27 +574,19 @@ template <>
 inline double InterfaceDielectricCoefficient<InterfaceDielectric::SA>::Eval(
     mfem::ElementTransformation &T, const mfem::IntegrationPoint &ip)
 {
-  // Get single-sided solution on air side and neighboring element attribute.
-  double V_data[3], normal_data[3];
-  mfem::Vector V(V_data, T.GetSpaceDim()), normal(normal_data, T.GetSpaceDim());
+  // Solution on the air (vacuum) side.
+  double normal_data[3];
+  mfem::Vector normal(normal_data, T.GetSpaceDim());
   Initialize(T, ip, &normal);
-  int attr = GetLocalVectorValue(E.Real(), V, true);
-  if (attr <= 0)
-  {
-    return 0.0;
-  }
-  double Vn = V * normal;
-  V.Add(-Vn, normal);
-  double Vn2 = Vn * Vn;
-  double Vt2 = V * V;
-  if (E.HasImag())
-  {
-    GetLocalVectorValue(E.Imag(), V, true);
-    Vn = V * normal;
-    V.Add(-Vn, normal);
-    Vn2 += Vn * Vn;
-    Vt2 += V * V;
-  }
+  double Vn2 = 0.0, Vt2 = 0.0;
+  ForEachSideValue(GetSides(T), T.GetSpaceDim(),
+                   [&](mfem::Vector &V, int)
+                   {
+                     const double Vn = V * normal;
+                     V.Add(-Vn, normal);
+                     Vn2 += Vn * Vn;
+                     Vt2 += V * V;
+                   });
 
   // Substrate-air interface: 0.5 * t * (ε_SA * |E_t|² + 1 / ε_SA * |E_n|²) .
   return 0.5 * t_i * ((epsilon_i * Vt2) + (Vn2 / epsilon_i));
@@ -558,6 +608,9 @@ class EnergyDensityCoefficient : public mfem::Coefficient, public BdrGridFunctio
 private:
   const GridFunction &U;
   const MaterialOperator &mat_op;
+  // ELECTRIC: permittivity table of the stored energy (layout of
+  // MaterialOperator::GetPermittivityReal()), Re{ε} until SetStoredEnergyPermittivity.
+  mfem::DenseTensor epsilon;
   double GetLocalEnergyDensity(mfem::ElementTransformation &T) const;
 
 public:
@@ -567,6 +620,21 @@ public:
       BdrGridFunctionCoefficient(*U.ParFESpace()->GetParMesh(), scaling), U(U),
       mat_op(mat_op)
   {
+    if constexpr (Type == EnergyDensityType::ELECTRIC)
+    {
+      epsilon = mat_op.GetPermittivityReal();
+    }
+  }
+
+  // The electric energy density at the frequency of the fields uses the stored-energy
+  // permittivity of each material (MaterialOperator::EvaluateStoredEnergyPermittivity).
+  void SetStoredEnergyPermittivity(const mfem::DenseTensor &epsilon_w)
+    requires(Type == EnergyDensityType::ELECTRIC)
+  {
+    MFEM_VERIFY(epsilon_w.SizeI() == epsilon.SizeI() &&
+                    epsilon_w.SizeK() == epsilon.SizeK(),
+                "Invalid stored-energy permittivity table for the energy density!");
+    epsilon = epsilon_w;
   }
 
   double Eval(mfem::ElementTransformation &T, const mfem::IntegrationPoint &ip) override
@@ -601,15 +669,17 @@ inline double EnergyDensityCoefficient<EnergyDensityType::ELECTRIC>::GetLocalEne
     mfem::ElementTransformation &T) const
 {
   // Only the real part of the permittivity contributes to the energy (imaginary part
-  // cancels out in the inner product due to symmetry).
+  // cancels out in the inner product due to symmetry). A frequency-dependent material
+  // uses the stored energy of its model, which includes that of the polarization.
   double V_data[3];
   mfem::Vector V(V_data, T.GetSpaceDim());
+  const auto eps = mat_op.GetMaterialEntry(epsilon, T.Attribute);
   U.Real().GetVectorValue(T, T.GetIntPoint(), V);
-  double dot = mat_op.GetPermittivityReal(T.Attribute).InnerProduct(V, V);
+  double dot = eps.InnerProduct(V, V);
   if (U.HasImag())
   {
     U.Imag().GetVectorValue(T, T.GetIntPoint(), V);
-    dot += mat_op.GetPermittivityReal(T.Attribute).InnerProduct(V, V);
+    dot += eps.InnerProduct(V, V);
   }
   return 0.5 * dot * scaling;
 }
@@ -643,7 +713,8 @@ inline double EnergyDensityCoefficient<EnergyDensityType::MAGNETIC>::GetLocalEne
   return 0.5 * dot * scaling;
 }
 
-// Compute time-averaged Poynting vector Re{E x H⋆}, without the typical factor of 1/2. For
+// Compute the raw Poynting product Re{E x H⋆}; the owner supplies the time-average
+// weight and unit conversion through scaling. For
 // internal boundary elements, the solution is taken as the average.
 class PoyntingVectorCoefficient : public mfem::VectorCoefficient,
                                   public BdrGridFunctionCoefficient
@@ -1075,40 +1146,6 @@ public:
       V(0) = (kn_r * eti(1) + kn_i * etr(1) - grad_ezr(1)) * inv_omega;
       V(1) = (-kn_r * eti(0) - kn_i * etr(0) + grad_ezr(0)) * inv_omega;
     }
-  }
-};
-
-// Compute z-directed Poynting power density for a waveguide mode on a 2D cross-section:
-//   Sn = Re{Ex Hy* - Ey Hx*} where Ht = μ⁻¹ Bt.
-// No 1/2 factor, consistent with the 3D PoyntingVectorCoefficient convention.
-class ModeSnCoefficient : public mfem::Coefficient
-{
-  const mfem::ParGridFunction &et_r, &et_i;
-  const mfem::ParGridFunction &bt_r, &bt_i;
-  const MaterialOperator &mat_op;
-
-public:
-  ModeSnCoefficient(const mfem::ParGridFunction &et_r, const mfem::ParGridFunction &et_i,
-                    const mfem::ParGridFunction &bt_r, const mfem::ParGridFunction &bt_i,
-                    const MaterialOperator &mat_op)
-    : et_r(et_r), et_i(et_i), bt_r(bt_r), bt_i(bt_i), mat_op(mat_op)
-  {
-  }
-
-  double Eval(mfem::ElementTransformation &T, const mfem::IntegrationPoint &ip) override
-  {
-    mfem::Vector etr(2), eti(2), btr(2), bti(2);
-    et_r.GetVectorValue(T, ip, etr);
-    et_i.GetVectorValue(T, ip, eti);
-    bt_r.GetVectorValue(T, ip, btr);
-    bt_i.GetVectorValue(T, ip, bti);
-
-    double muinv = mat_op.GetInvPermeabilityZZ(T.Attribute);
-    double hx_r = muinv * btr(0), hx_i = muinv * bti(0);
-    double hy_r = muinv * btr(1), hy_i = muinv * bti(1);
-
-    // Re{Ex(-Hy*) + Ey(Hx*)} = -Ex_r Hy_r - Ex_i Hy_i + Ey_r Hx_r + Ey_i Hx_i
-    return -etr(0) * hy_r - eti(0) * hy_i + etr(1) * hx_r + eti(1) * hx_i;
   }
 };
 

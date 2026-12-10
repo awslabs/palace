@@ -3,10 +3,12 @@
 
 #include "vector.hpp"
 
+#include <algorithm>
 #include <cstdint>
+#include <limits>
 #include <random>
 #include <mfem/general/forall.hpp>
-#include "linalg/hypre.hpp"
+#include <mfem/general/reducers.hpp>
 #include "utils/omp.hpp"
 
 namespace palace
@@ -116,6 +118,8 @@ void ComplexVector::Set(const std::complex<double> *py, int size, bool on_dev)
   }
   else
   {
+    MFEM_VERIFY(use_dev, "ComplexVector::Set got a device pointer, but the vector is not "
+                         "set to use the device (UseDevice(true))!");
     MFEM_ABORT("ComplexVector::Set using a device pointer is not implemented when MFEM is "
                "not configured to use the device!");
   }
@@ -157,6 +161,8 @@ void ComplexVector::Get(std::complex<double> *py, int size, bool on_dev) const
   }
   else
   {
+    MFEM_VERIFY(use_dev, "ComplexVector::Get got a device pointer, but the vector is not "
+                         "set to use the device (UseDevice(true))!");
     MFEM_ABORT("ComplexVector::Get using a device pointer is not implemented when MFEM is "
                "not configured to use the device!");
   }
@@ -167,37 +173,6 @@ ComplexVector &ComplexVector::operator=(std::complex<double> s)
   Real() = s.real();
   Imag() = s.imag();
   return *this;
-}
-
-void ComplexVector::SetBlocks(const std::vector<const ComplexVector *> &y,
-                              const std::vector<std::complex<double>> &s)
-{
-  MFEM_ASSERT(s.empty() || y.size() == s.size(),
-              "Mismatch in dimension of vector blocks and scaling coefficients!");
-  auto *XR = Real().Write();
-  auto *XI = Imag().Write();
-  int offset = 0;
-  for (std::size_t b = 0; b < y.size(); b++)
-  {
-    MFEM_VERIFY(y[b] && ((b < y.size() - 1 && offset + y[b]->Size() < Size()) ||
-                         (b == y.size() - 1 && offset + y[b]->Size() == Size())),
-                "Mismatch between sum of block dimensions and parent vector dimension!");
-    const double sr = s.empty() ? 1.0 : s[b].real();
-    const double si = s.empty() ? 0.0 : s[b].imag();
-    const bool use_dev = UseDevice() || y[b]->UseDevice();
-    const int N = y[b]->Size();
-    const auto *YR = y[b]->Real().Read();
-    const auto *YI = y[b]->Imag().Read();
-    mfem::forall_switch(use_dev, N,
-                        [=] MFEM_HOST_DEVICE(int i)
-                        {
-                          XR[i] = sr * YR[i] - si * YI[i];
-                          XI[i] = si * YR[i] + sr * YI[i];
-                        });
-    XR += N;
-    XI += N;
-    offset += N;
-  }
 }
 
 ComplexVector &ComplexVector::operator*=(std::complex<double> s)
@@ -258,19 +233,6 @@ void ComplexVector::Reciprocal()
                         XR[i] *= s;
                         XI[i] *= -s;
                       });
-}
-
-std::complex<double> ComplexVector::Dot(const ComplexVector &y) const
-{
-  return {(Real() * y.Real()) + (Imag() * y.Imag()),
-          (this == &y) ? 0.0 : ((Imag() * y.Real()) - (Real() * y.Imag()))};
-}
-
-std::complex<double> ComplexVector::TransposeDot(const ComplexVector &y) const
-{
-  return {(Real() * y.Real()) - (Imag() * y.Imag()),
-          (this == &y) ? (2.0 * (Imag() * y.Real()))
-                       : ((Imag() * y.Real()) + (Real() * y.Imag()))};
 }
 
 void ComplexVector::AXPY(std::complex<double> alpha, const ComplexVector &x)
@@ -662,40 +624,140 @@ void SetRandomSign(MPI_Comm comm, ComplexVector &x, int seed)
                       });
 }
 
+namespace
+{
+
+// The sums of HostSums over [0, N). With several threads, each sums a contiguous block and
+// the blocks are added in order, so the result only depends on the number of threads.
+template <int M, typename Function>
+std::array<double, M> ThreadedHostSums(int N, Function &&f)
+{
+  const int nt = utils::GetMaxThreads();
+  if (nt == 1)
+  {
+    return HostSums<M>(0, N, f);
+  }
+  std::vector<std::array<double, M>> blocks(nt, std::array<double, M>{});
+  PalacePragmaOmp(parallel)
+  {
+    const std::int64_t t = utils::GetThreadNum(), T = utils::GetNumActiveThreads();
+    blocks[t] =
+        HostSums<M>(static_cast<int>(N * t / T), static_cast<int>(N * (t + 1) / T), f);
+  }
+  std::array<double, M> sum = {};
+  for (const auto &block : blocks)
+  {
+    for (int m = 0; m < M; m++)
+    {
+      sum[m] += block[m];
+    }
+  }
+  return sum;
+}
+
+// The reducer of K sums for mfem::reduce.
+template <int K>
+struct SumsReducer
+{
+  struct value_type
+  {
+    double v[K];
+  };
+  static MFEM_HOST_DEVICE void Join(value_type &a, const value_type &b)
+  {
+    for (int k = 0; k < K; k++)
+    {
+      a.v[k] += b.v[k];
+    }
+  }
+  static MFEM_HOST_DEVICE void SetInitialValue(value_type &a) { a = {}; }
+};
+
+// Whether the sums over vectors with the given UseDevice() run on the device (Read(true)),
+// including MFEM's debug device, so that the data are read where they were last written.
+bool UseDeviceSums(bool use_dev)
+{
+  return use_dev && mfem::Device::Allows(mfem::Backend::DEVICE_MASK);
+}
+
+// The K sums over i in [0, N) of the terms which f(i, s) adds to s[0], ..., s[K - 1]: one
+// reduction kernel and one copy to the host on the device (if dev), ThreadedHostSums on the
+// host.
+template <int K, typename Function>
+std::array<double, K> Sums(int N, bool dev, Function &&f)
+{
+  if (dev)
+  {
+    using Value = typename SumsReducer<K>::value_type;
+    static mfem::Array<Value> workspace;
+    Value sum = {};
+    mfem::reduce(
+        N, sum, [=] MFEM_HOST_DEVICE(int i, Value &r) { f(i, r.v); }, SumsReducer<K>{},
+        true, workspace);
+    return std::to_array(sum.v);
+  }
+  return ThreadedHostSums<K>(N,
+                             [&](int i)
+                             {
+                               // -0.0 + x == x, so the additions to it fold away.
+                               std::array<double, K> t;
+                               t.fill(-0.0);
+                               f(i, t.data());
+                               return t;
+                             });
+}
+
+}  // namespace
+
 double LocalDot(const Vector &x, const Vector &y)
 {
-  static hypre::HypreVector X, Y;
   MFEM_ASSERT(x.Size() == y.Size(), "Size mismatch for vector inner product!");
-  X.Update(x);
-  Y.Update(y);
-  return hypre_SeqVectorInnerProd(X, Y);
+  const bool dev = UseDeviceSums(x.UseDevice() || y.UseDevice());
+  const auto *X = x.Read(dev), *Y = y.Read(dev);
+  return Sums<1>(x.Size(), dev,
+                 [=] MFEM_HOST_DEVICE(int i, double *s) { s[0] += Y[i] * X[i]; })[0];
 }
 
 std::complex<double> LocalDot(const ComplexVector &x, const ComplexVector &y)
 {
+  // A single pass over the data instead of one per real inner product.
+  MFEM_ASSERT(x.Size() == y.Size(), "Size mismatch for vector inner product!");
+  const bool dev = UseDeviceSums(x.UseDevice() || y.UseDevice());
+  const auto *XR = x.Real().Read(dev), *XI = x.Imag().Read(dev);
   if (&x == &y)
   {
-    return {LocalDot(x.Real(), y.Real()) + LocalDot(x.Imag(), y.Imag()), 0.0};
+    return Sums<1>(x.Size(), dev, [=] MFEM_HOST_DEVICE(int i, double *s)
+                   { s[0] += XR[i] * XR[i] + XI[i] * XI[i]; })[0];
   }
-  else
-  {
-    return {LocalDot(x.Real(), y.Real()) + LocalDot(x.Imag(), y.Imag()),
-            LocalDot(x.Imag(), y.Real()) - LocalDot(x.Real(), y.Imag())};
-  }
+  const auto *YR = y.Real().Read(dev), *YI = y.Imag().Read(dev);
+  const auto sum = Sums<2>(x.Size(), dev,
+                           [=] MFEM_HOST_DEVICE(int i, double *s)
+                           {
+                             s[0] += YR[i] * XR[i] + YI[i] * XI[i];
+                             s[1] += YR[i] * XI[i] - YI[i] * XR[i];
+                           });
+  return {sum[0], sum[1]};
 }
 
-// We implement LocalSum using Hypre instead of using MFEM's Sum because it is
-// more efficient on GPUs. TODO: Verify this
 double LocalSum(const Vector &x)
 {
-  static hypre::HypreVector X;
-  X.Update(x);
-  return hypre_SeqVectorSumElts(X);
+  const bool dev = UseDeviceSums(x.UseDevice());
+  const auto *X = x.Read(dev);
+  return Sums<1>(x.Size(), dev,
+                 [=] MFEM_HOST_DEVICE(int i, double *s) { s[0] += X[i]; })[0];
 }
 
 std::complex<double> LocalSum(const ComplexVector &x)
 {
-  return {LocalSum(x.Real()), LocalSum(x.Imag())};
+  const bool dev = UseDeviceSums(x.UseDevice());
+  const auto *XR = x.Real().Read(dev), *XI = x.Imag().Read(dev);
+  const auto sum = Sums<2>(x.Size(), dev,
+                           [=] MFEM_HOST_DEVICE(int i, double *s)
+                           {
+                             s[0] += XR[i];
+                             s[1] += XI[i];
+                           });
+  return {sum[0], sum[1]};
 }
 
 template <>
@@ -769,6 +831,364 @@ void AXPBYPCZ(double alpha, const ComplexVector &x, double beta, const ComplexVe
               double gamma, ComplexVector &z)
 {
   z.AXPBYPCZ(alpha, x, beta, y, gamma);
+}
+
+template <>
+void AXPYAndAYPX(double alpha, Vector &x, Vector &y, double beta, const Vector &z)
+{
+  MFEM_ASSERT(y.Size() == x.Size() && z.Size() == x.Size(),
+              "Size mismatch for vector updates!");
+  const bool use_dev = x.UseDevice() || y.UseDevice() || z.UseDevice();
+  const int N = x.Size();
+  const auto *Z = z.Read(use_dev);
+  auto *X = x.ReadWrite(use_dev);
+  auto *Y = y.ReadWrite(use_dev);
+  mfem::forall_switch(use_dev, N,
+                      [=] MFEM_HOST_DEVICE(int i)
+                      {
+                        const auto t = X[i];
+                        Y[i] += alpha * t;
+                        X[i] = Z[i] + beta * t;
+                      });
+}
+
+template <>
+void AXPYAndAYPX(std::complex<double> alpha, ComplexVector &x, ComplexVector &y,
+                 std::complex<double> beta, const ComplexVector &z)
+{
+  MFEM_ASSERT(y.Size() == x.Size() && z.Size() == x.Size(),
+              "Size mismatch for vector updates!");
+  const bool use_dev = x.UseDevice() || y.UseDevice() || z.UseDevice();
+  const int N = x.Size();
+  const double ar = alpha.real(), ai = alpha.imag(), br = beta.real(), bi = beta.imag();
+  const auto *ZR = z.Real().Read(use_dev);
+  const auto *ZI = z.Imag().Read(use_dev);
+  auto *XR = x.Real().ReadWrite(use_dev);
+  auto *XI = x.Imag().ReadWrite(use_dev);
+  auto *YR = y.Real().ReadWrite(use_dev);
+  auto *YI = y.Imag().ReadWrite(use_dev);
+  mfem::forall_switch(use_dev, N,
+                      [=] MFEM_HOST_DEVICE(int i)
+                      {
+                        const auto tr = XR[i], ti = XI[i];
+                        YR[i] += ar * tr - ai * ti;
+                        YI[i] += ai * tr + ar * ti;
+                        XR[i] = ZR[i] + br * tr - bi * ti;
+                        XI[i] = ZI[i] + bi * tr + br * ti;
+                      });
+}
+
+namespace
+{
+
+template <int K>
+void LinearCombination(std::span<const Vector> X, const double *C,
+                       std::span<Vector *const> Y, const double *s, bool add)
+{
+  const int n = static_cast<int>(X.size()), N = Y[0]->Size();
+  const bool dev = mfem::Device::Allows(mfem::Backend::DEVICE_MASK);
+  // An X[j] may alias an output. Without add, read the X[j] first: after Write() of an
+  // output, Read() of the same memory would not copy its host data to the device. With add,
+  // read the outputs first: on MFEM's debug device, reading an alias protects its host
+  // memory, from which ReadWrite() of the output would then copy.
+  std::vector<const double *> XP(n);
+  double *YP[K], S[K];
+  auto outputs = [&]()
+  {
+    for (int k = 0; k < K; k++)
+    {
+      MFEM_VERIFY(Y[k]->Size() == N, "Size mismatch for linear combination!");
+      YP[k] = add ? Y[k]->ReadWrite(dev) : Y[k]->Write(dev);
+      S[k] = s ? s[k] : 1.0;
+    }
+  };
+  if (add)
+  {
+    outputs();
+  }
+  for (int j = 0; j < n; j++)
+  {
+    MFEM_VERIFY(X[j].Size() == N, "Size mismatch for linear combination!");
+    XP[j] = X[j].Read(dev);
+  }
+  if (!add)
+  {
+    outputs();
+  }
+  // Terms with only zero coefficients are skipped, so that their vectors may hold anything:
+  // under a floating-point model which assumes finite values, a zero coefficient alone does
+  // not keep a NaN out of the sum.
+  std::vector<int> terms;
+  terms.reserve(n);
+  for (int j = 0; j < n; j++)
+  {
+    if (std::any_of(C + K * j, C + K * (j + 1), [](double c) { return c != 0.0; }))
+    {
+      terms.push_back(j);
+    }
+  }
+  const int nz = static_cast<int>(terms.size());
+  if (dev)
+  {
+    // One pass over the outputs for each chunk of terms, each thread reading one entry of
+    // every X[j] of the chunk. The pointers and coefficients of a chunk are kernel
+    // arguments, so that nothing is copied to the device and the host does not wait for it.
+    // The terms which alias an output come first, so that they are read before any output
+    // is written.
+    //
+    // Warning: kernel arguments are limited to 4 KB with CUDA 12.0. The pointers and
+    // coefficients of a chunk take 3840 bytes, and with the other captures a launch takes
+    // about 3.9 KB with four outputs. Larger chunks, more outputs or more captures can
+    // exceed the limit.
+    constexpr int chunk = 3840 / (8 * (K + 1));
+    std::vector<int> order(terms);
+    const auto others =
+        std::stable_partition(order.begin(), order.end(), [&](int j)
+                              { return XP[j] && std::find(YP, YP + K, XP[j]) != YP + K; });
+    MFEM_VERIFY(others - order.begin() <= chunk,
+                "Too many terms of a linear combination alias an output!");
+    for (int j0 = 0; j0 == 0 || j0 < nz; j0 += chunk)
+    {
+      const double *XC[chunk] = {};
+      double CC[chunk][K] = {};
+      const int nc = std::min(chunk, nz - j0);
+      for (int j = 0; j < nc; j++)
+      {
+        XC[j] = XP[order[j0 + j]];
+        std::copy_n(C + K * order[j0 + j], K, CC[j]);
+      }
+      const bool acc = add || j0 > 0, last = j0 + chunk >= nz;
+      mfem::forall(N,
+                   [=] MFEM_HOST_DEVICE(int i)
+                   {
+                     double y[K];
+                     for (int k = 0; k < K; k++)
+                     {
+                       y[k] = acc ? YP[k][i] : 0.0;
+                     }
+                     for (int j = 0; j < nc; j++)
+                     {
+                       const double x = XC[j][i];
+                       for (int k = 0; k < K; k++)
+                       {
+                         if (CC[j][k] != 0.0)
+                         {
+                           y[k] += CC[j][k] * x;
+                         }
+                       }
+                     }
+                     for (int k = 0; k < K; k++)
+                     {
+                       YP[k][i] = last ? S[k] * y[k] : y[k];
+                     }
+                   });
+    }
+    return;
+  }
+
+  // On the host, add all terms to one block of the outputs at a time, kept in cache, so
+  // that each X[j] is read once and each output is written once. The blocks are smaller
+  // when needed to give every thread one.
+  constexpr int Bmax = 1024;
+  const int nt = utils::GetMaxThreads();
+  const int B = std::clamp((N + nt - 1) / nt, 64, Bmax);
+  PalacePragmaOmp(parallel for schedule(static) if (N > B))
+  for (int b = 0; b < N; b += B)
+  {
+    const int len = std::min(B, N - b);
+    double y[K][Bmax];
+    for (int k = 0; k < K; k++)
+    {
+      for (int i = 0; i < len; i++)
+      {
+        y[k][i] = add ? YP[k][b + i] : 0.0;
+      }
+    }
+    for (int j : terms)
+    {
+      const double *Xj = XP[j] + b;
+      for (int k = 0; k < K; k++)
+      {
+        if (const double c = C[k + K * j]; c != 0.0)
+        {
+          for (int i = 0; i < len; i++)
+          {
+            y[k][i] += c * Xj[i];
+          }
+        }
+      }
+    }
+    for (int k = 0; k < K; k++)
+    {
+      for (int i = 0; i < len; i++)
+      {
+        YP[k][b + i] = S[k] * y[k][i];
+      }
+    }
+  }
+}
+
+}  // namespace
+
+void LinearCombination(std::span<const Vector> X, const double *C,
+                       std::span<Vector *const> Y, const double *s, bool add)
+{
+  switch (Y.size())
+  {
+    case 1:
+      return LinearCombination<1>(X, C, Y, s, add);
+    case 2:
+      return LinearCombination<2>(X, C, Y, s, add);
+    case 4:
+      return LinearCombination<4>(X, C, Y, s, add);
+    default:
+      MFEM_ABORT("Unsupported number of outputs for linear combinations!");
+  }
+}
+
+void LinearCombination(std::span<const Vector> X, std::span<const std::complex<double>> c,
+                       ComplexVector &y, bool add)
+{
+  MFEM_VERIFY(c.size() == X.size(), "Size mismatch for linear combination coefficients!");
+  LinearCombination<2>(X, reinterpret_cast<const double *>(c.data()),
+                       std::array{&y.Real(), &y.Imag()}, nullptr, add);
+}
+
+void LinearCombination(std::span<const Vector> X, std::span<const double> c, Vector &y,
+                       bool add)
+{
+  MFEM_VERIFY(c.size() == X.size(), "Size mismatch for linear combination coefficients!");
+  LinearCombination<1>(X, c.data(), std::array{&y}, nullptr, add);
+}
+
+void LocalDots(std::span<const Vector> X, std::span<const Vector *const> Y, double *H)
+{
+  MFEM_VERIFY(static_cast<long long>(X.size()) * static_cast<long long>(Y.size()) <=
+                  std::numeric_limits<int>::max(),
+              "Too many local inner products!");
+  const int m = static_cast<int>(X.size()), k = static_cast<int>(Y.size()), mk = m * k;
+  if (mk == 0)
+  {
+    return;
+  }
+  const int N = X[0].Size();
+  const bool dev = mfem::Device::Allows(mfem::Backend::DEVICE_MASK);
+  std::vector<const double *> P(m + k);
+  for (int i = 0; i < m + k; i++)
+  {
+    const Vector &x = (i < m) ? X[i] : *Y[i - m];
+    MFEM_VERIFY(x.Size() == N, "Size mismatch for local inner products!");
+    P[i] = x.Read(dev);
+  }
+
+  // Partial sums over nb slices of the entries of each pair, then added in a fixed order,
+  // so the result does not depend on the number of threads. On the host a slice is a block
+  // of contiguous entries, with all pairs of a block next to each other and the Y index
+  // varying fastest, so that each X is read once from memory while a block of every Y stays
+  // in cache. On the device a slice is every nb-th entry, so that neighboring threads read
+  // neighboring entries, with enough slices to fill the device, and a thread computes the
+  // products of a slice of one X with all Y of a launch, so that each X is read once from
+  // memory. The vectors of a launch are kernel arguments (under 4 KB), so that nothing is
+  // copied to the device. The partial sums take at most max_partial doubles.
+  constexpr int B = 1024, max_partial = 1 << 22;
+  const int nb = std::max(
+      1, std::min({dev ? std::max(N, 1) : (N + B - 1) / B,
+                   dev ? 8192 : std::numeric_limits<int>::max(), max_partial / mk}));
+  Vector partial(nb * mk, mfem::Device::GetDeviceMemoryType());
+  partial.UseDevice(true);
+  auto *S = partial.Write();
+  if (dev)
+  {
+    Vector h(mk, mfem::Device::GetDeviceMemoryType());
+    h.UseDevice(true);
+    constexpr int nx = 240, ny = 16;
+    for (int i0 = 0; i0 < m; i0 += nx)
+    {
+      for (int j0 = 0; j0 < k; j0 += ny)
+      {
+        const int mc = std::min(nx, m - i0), kc = std::min(ny, k - j0);
+        const double *XC[nx] = {}, *YC[ny] = {};
+        std::copy_n(P.begin() + i0, mc, XC);
+        std::copy_n(P.begin() + m + j0, kc, YC);
+        mfem::forall(nb * mc,
+                     [=] MFEM_HOST_DEVICE(int t)
+                     {
+                       const int b = t % nb, i = t / nb;
+                       double s[ny] = {};
+                       for (int e = b; e < N; e += nb)
+                       {
+                         const double x = XC[i][e];
+                         for (int j = 0; j < ny; j++)
+                         {
+                           if (j < kc)
+                           {
+                             s[j] += x * YC[j][e];
+                           }
+                         }
+                       }
+                       for (int j = 0; j < ny; j++)
+                       {
+                         if (j < kc)
+                         {
+                           S[b * mk + (i0 + i) + (j0 + j) * m] = s[j];
+                         }
+                       }
+                     });
+      }
+    }
+    // One block of threads adds the partial sums of each pair: with one thread per pair,
+    // this would take most of the time for few pairs.
+    const auto *PS = partial.Read();
+    auto *D = h.Write();
+    constexpr int bs = 256;
+    mfem::forall_2D(mk, bs, 1,
+                    [=] MFEM_HOST_DEVICE(int p)
+                    {
+                      MFEM_SHARED double sm[bs];
+                      MFEM_FOREACH_THREAD(t, x, bs)
+                      {
+                        double sum = 0.0;
+                        for (int b = t; b < nb; b += bs)
+                        {
+                          sum += PS[p + b * mk];
+                        }
+                        sm[t] = sum;
+                      }
+                      for (int w = bs / 2; w > 0; w /= 2)
+                      {
+                        MFEM_SYNC_THREAD;
+                        MFEM_FOREACH_THREAD(t, x, w)
+                        {
+                          sm[t] += sm[t + w];
+                        }
+                      }
+                      MFEM_FOREACH_THREAD(t, x, 1)
+                      {
+                        D[p] = sm[0];
+                      }
+                    });
+    std::copy_n(h.HostRead(), mk, H);
+    return;
+  }
+
+  const int len = (N + nb - 1) / nb;  // Entries per slice
+  PalacePragmaOmp(parallel for schedule(static) if (N > B))
+  for (int t = 0; t < nb * mk; t++)
+  {
+    // The products of the entries of slice b.
+    const int b = t / mk, q = t % mk, i = q / k, j = q % k;
+    const double *x = P[i], *y = P[m + j];
+    S[b * mk + i + j * m] = HostSums<1>(b * len, std::min(N, (b + 1) * len),
+                                        [=](int e) { return std::array{x[e] * y[e]}; })[0];
+  }
+  std::fill_n(H, mk, 0.0);
+  for (int b = 0; b < nb; b++)
+  {
+    for (int p = 0; p < mk; p++)
+    {
+      H[p] += S[p + b * mk];
+    }
+  }
 }
 
 void Sqrt(Vector &x, double s)

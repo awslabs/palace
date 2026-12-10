@@ -26,7 +26,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 # Initialize the project
-project(palace LANGUAGES CXX VERSION 0.18.1)
+project(palace LANGUAGES CXX VERSION 0.20.0)
 
 # Define build settings and defaults
 set(PALACE_WITH_OPENMP OFF CACHE BOOL "Use OpenMP for shared-memory parallelism")
@@ -37,6 +37,7 @@ set(PALACE_WITH_SUPERLU ON CACHE BOOL "Build with SuperLU_DIST sparse direct sol
 set(PALACE_WITH_STRUMPACK OFF CACHE BOOL "Build with STRUMPACK sparse direct solver")
 set(PALACE_WITH_MUMPS OFF CACHE BOOL "Build with MUMPS sparse direct solver")
 set(PALACE_WITH_CUDSS OFF CACHE BOOL "Build with cuDSS sparse direct solver")
+set(PALACE_WITH_PARMETIS OFF CACHE BOOL "Build with ParMETIS column ordering for sparse direct solvers")
 set(PALACE_WITH_SLEPC ON CACHE BOOL "Build with SLEPc eigenvalue solver")
 set(PALACE_WITH_ARPACK OFF CACHE BOOL "Build with ARPACK eigenvalue solver")
 set(PALACE_WITH_SUNDIALS ON CACHE BOOL "Build with SUNDIALS time integrators")
@@ -47,6 +48,7 @@ set(ANALYZE_SOURCES_CPPCHECK OFF CACHE BOOL "Run static analysis checks using cp
 
 set(PALACE_BUILD_WITH_COVERAGE OFF CACHE BOOL "Compile Palace with coverage flags (source-based for LLVM; gcov for GCC)")
 set(PALACE_BUILD_WITH_SANITIZERS OFF CACHE BOOL "Compile Palace with sanitizers (AddressSanitizer + UndefinedBehaviorSanitizer)")
+set(PALACE_WITH_ENZYME OFF CACHE BOOL "Build Enzyme support for Palace unit tests")
 
 # Help find third-party dependencies
 set(MFEM_DIR "" CACHE STRING
@@ -80,7 +82,7 @@ set(METIS_DIR "" CACHE STRING
   "Path to METIS build or installation directory (not required if already on CMAKE_PREFIX_PATH)"
 )
 set(PARMETIS_DIR "" CACHE STRING
-  "Path to ParMETIS build or installation directory (not required if already on CMAKE_PREFIX_PATH)"
+  "Path to ParMETIS build or installation directory, used with PALACE_WITH_PARMETIS (not required if already on CMAKE_PREFIX_PATH)"
 )
 set(SUNDIALS_DIR "" CACHE STRING
   "Path to SUNDIALS build or installation directory (not required if already on CMAKE_PREFIX_PATH)"
@@ -93,6 +95,9 @@ set(SCALAPACK_DIR "" CACHE STRING
 )
 set(CUDSS_DIR "" CACHE STRING
   "Path to cuDSS installation directory (not required if already on CMAKE_PREFIX_PATH)"
+)
+set(ENZYME_DIR "" CACHE STRING
+  "Path to Enzyme build or installation directory (not required if already on CMAKE_PREFIX_PATH)"
 )
 
 # Enable Fortran if required
@@ -181,6 +186,10 @@ endif()
 # Add extra CMake modules
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_SOURCE_DIR}/cmake")
 
+# Warn about known bugs of the C++ compiler
+include(CheckCompilerFeatureSupport)
+check_gcc_pr124802(CXX)
+
 # Find MPI
 find_package(MPI REQUIRED)
 if(PALACE_WITH_ARPACK OR PALACE_WITH_STRUMPACK OR PALACE_WITH_MUMPS)
@@ -220,6 +229,34 @@ message(STATUS "Found scn: ${scn_VERSION} in ${scn_DIR}")
 # Find Eigen
 find_package(Eigen3 REQUIRED CONFIG)
 message(STATUS "Found Eigen: ${Eigen3_VERSION} in ${Eigen3_DIR}")
+
+# Find Enzyme for unit tests
+if(PALACE_WITH_ENZYME)
+  if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+    message(FATAL_ERROR
+      "PALACE_WITH_ENZYME requires upstream Clang built against the same LLVM as Enzyme "
+      "(got ${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION})"
+    )
+  endif()
+  find_package(Enzyme REQUIRED CONFIG HINTS "${ENZYME_DIR}")
+  set(ENZYME_LLVM_VERSION
+    "${Enzyme_LLVM_VERSION_MAJOR}.${Enzyme_LLVM_VERSION_MINOR}.${Enzyme_LLVM_VERSION_PATCH}"
+  )
+  if(NOT TARGET ClangEnzymeFlags OR
+     NOT TARGET ClangEnzyme-${Enzyme_LLVM_VERSION_MAJOR})
+    message(FATAL_ERROR
+      "The Enzyme package does not provide its Clang compiler plugin targets. "
+      "Rebuild Enzyme with the matching Clang development package."
+    )
+  endif()
+  if(NOT CMAKE_CXX_COMPILER_VERSION VERSION_EQUAL ENZYME_LLVM_VERSION)
+    message(FATAL_ERROR
+      "Enzyme requires matching Clang and LLVM versions: compiler is "
+      "${CMAKE_CXX_COMPILER_VERSION}, Enzyme uses LLVM ${ENZYME_LLVM_VERSION}"
+    )
+  endif()
+  message(STATUS "Found Enzyme for LLVM ${ENZYME_LLVM_VERSION} in ${Enzyme_DIR}")
+endif()
 
 # Find MFEM (recent MFEM targets link to target Threads::Threads, for some reason)
 find_package(Threads REQUIRED)
@@ -421,7 +458,6 @@ if(PALACE_BUILD_ID)
 endif()
 
 # Check C++ compiler support for constexpr std::sqrt and std::filesystem
-include(CheckCompilerFeatureSupport)
 if(NOT DEFINED STD_FS_LIBRARIES_CACHE)
   check_std_fs_support(STD_FS_SUPPORT STD_FS_LIBRARIES)
   if(NOT STD_FS_SUPPORT)
@@ -523,18 +559,20 @@ else()
   message(STATUS "Found METIS: ${METIS_VERSION}")
 endif()
 
-find_package(ParMETIS QUIET)
-if(NOT TARGET ParMETIS::ParMETIS)
-  find_library(PARMETIS_LIBRARY NAMES parmetis HINTS ${ParMETIS_ROOT}/lib REQUIRED)
-  find_path(PARMETIS_INCLUDE_DIR NAMES parmetis.h HINTS ${ParMETIS_ROOT}/include REQUIRED)
-  add_library(ParMETIS::ParMETIS UNKNOWN IMPORTED)
-  set_target_properties(ParMETIS::ParMETIS PROPERTIES
-    IMPORTED_LOCATION "${PARMETIS_LIBRARY}"
-    INTERFACE_INCLUDE_DIRECTORIES "${PARMETIS_INCLUDE_DIR}"
-    INTERFACE_LINK_LIBRARIES "METIS::METIS")
-  message(STATUS "Found ParMETIS: ${PARMETIS_LIBRARY}")
-else()
-  message(STATUS "Found ParMETIS: ${ParMETIS_VERSION}")
+if(PALACE_WITH_PARMETIS)
+  find_package(ParMETIS QUIET)
+  if(NOT TARGET ParMETIS::ParMETIS)
+    find_library(PARMETIS_LIBRARY NAMES parmetis HINTS ${ParMETIS_ROOT}/lib REQUIRED)
+    find_path(PARMETIS_INCLUDE_DIR NAMES parmetis.h HINTS ${ParMETIS_ROOT}/include REQUIRED)
+    add_library(ParMETIS::ParMETIS UNKNOWN IMPORTED)
+    set_target_properties(ParMETIS::ParMETIS PROPERTIES
+      IMPORTED_LOCATION "${PARMETIS_LIBRARY}"
+      INTERFACE_INCLUDE_DIRECTORIES "${PARMETIS_INCLUDE_DIR}"
+      INTERFACE_LINK_LIBRARIES "METIS::METIS")
+    message(STATUS "Found ParMETIS: ${PARMETIS_LIBRARY}")
+  else()
+    message(STATUS "Found ParMETIS: ${ParMETIS_VERSION}")
+  endif()
 endif()
 
 # Find ScaLAPACK early (needed for MUMPS/STRUMPACK CMake configs)
@@ -637,18 +675,29 @@ endif()
 
 # Link MUMPS
 if(PALACE_WITH_MUMPS)
+  # Palace requires the real and complex double precision MUMPS libraries (dmumps and
+  # zmumps).
   find_package(MUMPS QUIET)
   if(TARGET MUMPS::MUMPS)
+    # The MUMPS CMake package exports MUMPS::ZMUMPS and sets MUMPS_z_FOUND when it is built
+    # with complex double precision.
+    if(NOT TARGET MUMPS::ZMUMPS AND NOT MUMPS_z_FOUND)
+      message(FATAL_ERROR "Palace requires MUMPS with complex double precision (zmumps)")
+    endif()
     message(STATUS "Found MUMPS: ${MUMPS_VERSION}")
     target_link_libraries(${LIB_TARGET_NAME} PUBLIC MUMPS::MUMPS)
   else()
     find_library(DMUMPS_LIBRARY NAMES dmumps HINTS ${MUMPS_ROOT}/lib REQUIRED)
     find_library(MUMPS_COMMON_LIBRARY NAMES mumps_common HINTS ${MUMPS_ROOT}/lib REQUIRED)
     find_library(PORD_LIBRARY NAMES pord HINTS ${MUMPS_ROOT}/lib REQUIRED)
-    find_path(MUMPS_INCLUDE_DIR NAMES dmumps_c.h HINTS ${MUMPS_ROOT}/include REQUIRED)
-    message(STATUS "Found MUMPS: ${DMUMPS_LIBRARY}")
+    find_library(ZMUMPS_LIBRARY NAMES zmumps HINTS ${MUMPS_ROOT}/lib)
+    if(NOT ZMUMPS_LIBRARY)
+      message(FATAL_ERROR "Palace requires MUMPS with complex double precision (zmumps)")
+    endif()
+    find_path(MUMPS_INCLUDE_DIR NAMES zmumps_c.h HINTS ${MUMPS_ROOT}/include REQUIRED)
+    message(STATUS "Found MUMPS: ${ZMUMPS_LIBRARY};${DMUMPS_LIBRARY}")
     target_link_libraries(${LIB_TARGET_NAME} PUBLIC
-      ${DMUMPS_LIBRARY} ${MUMPS_COMMON_LIBRARY} ${PORD_LIBRARY}
+      ${ZMUMPS_LIBRARY} ${DMUMPS_LIBRARY} ${MUMPS_COMMON_LIBRARY} ${PORD_LIBRARY}
       SCALAPACK::SCALAPACK ${MPI_Fortran_LIBRARIES})
     target_include_directories(${LIB_TARGET_NAME} PUBLIC ${MUMPS_INCLUDE_DIR})
   endif()
@@ -664,7 +713,11 @@ if(PALACE_WITH_CUDSS)
 endif()
 
 # Link METIS and ParMETIS (must come after SuperLU_DIST, STRUMPACK, MUMPS for static linking)
-target_link_libraries(${LIB_TARGET_NAME} PUBLIC ParMETIS::ParMETIS METIS::METIS)
+if(PALACE_WITH_PARMETIS)
+  target_link_libraries(${LIB_TARGET_NAME} PUBLIC ParMETIS::ParMETIS)
+  target_compile_definitions(${LIB_TARGET_NAME} PUBLIC PALACE_WITH_PARMETIS)
+endif()
+target_link_libraries(${LIB_TARGET_NAME} PUBLIC METIS::METIS)
 
 # Link SUNDIALS
 if(PALACE_WITH_SUNDIALS)
@@ -715,11 +768,6 @@ target_link_libraries(
 if(PALACE_WITH_GSLIB)
   target_compile_definitions(${LIB_TARGET_NAME}
     PUBLIC PALACE_WITH_GSLIB
-  )
-endif()
-if(PALACE_WITH_GPU_AWARE_MPI)
-  target_compile_definitions(${LIB_TARGET_NAME}
-    PUBLIC PALACE_WITH_GPU_AWARE_MPI
   )
 endif()
 
