@@ -183,7 +183,9 @@ FloquetPortData::FloquetPortData(const config::FloquetPortData &data,
     }
   }
 
-  // Compute port normal and area using geodata utilities.
+  // Compute port normal and area using geodata utilities. The port is on the true boundary,
+  // whose elements MFEM orients outward (Mesh::Finalize), so the normal points out of the
+  // domain.
   {
     port_normal = mesh::GetSurfaceNormal(mesh, bdr_marker);
     port_area = mesh::GetSurfaceArea(mesh, bdr_marker);
@@ -194,7 +196,6 @@ FloquetPortData::FloquetPortData(const config::FloquetPortData &data,
   // have port boundary elements — use MPI reduction to broadcast the found attribute.
   {
     int port_vol_attr = -1;
-    double outward_sign = 0.0;
     for (int be = 0; be < mesh.GetNBE(); be++)
     {
       int battr = mesh.GetBdrAttribute(be);
@@ -210,19 +211,6 @@ FloquetPortData::FloquetPortData(const config::FloquetPortData &data,
       if (iel >= 0)
       {
         port_vol_attr = mesh.GetAttribute(iel);
-        // The normal points out of the domain when it points from the center of the
-        // adjacent element to that of the boundary element.
-        mfem::Vector x_el(mesh.SpaceDimension()), x_be(mesh.SpaceDimension());
-        mesh.GetElementCenter(iel, x_el);
-        mfem::Array<int> verts;
-        mesh.GetBdrElementVertices(be, verts);
-        x_be = 0.0;
-        for (int v : verts)
-        {
-          x_be.Add(1.0 / verts.Size(), mfem::Vector(mesh.GetVertex(v), x_be.Size()));
-        }
-        x_be -= x_el;
-        outward_sign = (x_be * port_normal > 0.0) ? 1.0 : -1.0;
         break;
       }
     }
@@ -247,9 +235,6 @@ FloquetPortData::FloquetPortData(const config::FloquetPortData &data,
     MPI_Bcast(&c_local, 1, MPI_DOUBLE, found_rank, comm);
     MPI_Bcast(&muinv_local, 1, MPI_DOUBLE, found_rank, comm);
     MPI_Bcast(&port_material, 1, MPI_INT, found_rank, comm);
-    MPI_Bcast(&outward_sign, 1, MPI_DOUBLE, found_rank, comm);
-    outward_normal = port_normal;
-    outward_normal *= outward_sign;
 
     MFEM_VERIFY(c_local > 0.0, "Invalid material speed of light at Floquet port!");
     mu_eps_port = mu_eps_port_inf = 1.0 / (c_local * c_local);
@@ -1101,7 +1086,7 @@ int FloquetPortOperator::GetIlluminatedPort(const mfem::Vector &direction) const
   int illuminated = 0, n_illuminated = 0;
   for (const auto &[idx, port] : ports)
   {
-    const double kn = direction * port.GetOutwardNormal();
+    const double kn = direction * port.GetNormal();
     MFEM_VERIFY(std::abs(kn) > 1.0e-6,
                 "A plane wave on a periodic cell with Floquet ports must not propagate "
                 "along Floquet port "
