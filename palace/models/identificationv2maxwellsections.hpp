@@ -69,13 +69,15 @@ SectionWallPotentials MaxwellWallPotentials(std::span<const WallSubSegment> subs
 
 // THE FEET OF A STORED SECTION (ruling WM-R33; WM-R27): per wall group with no readable
 // contact run (`runs`: SectionContactRuns; `smp_groups` the entry's rep_conductors), in
-// ascending group order, its foot: `point`, the electrostatic route's point of it on the
-// device's metal (SectionGroupFramePoints, called for that group alone), where its widest
-// interval is wider than 2 t; `starts`, the wall's points on that sheet's plane at x = +a,
-// then x = -a, that the wall holds, with `at` their places (WallSubSegments(xy, group)'s
-// sub-segment holding it within kSectionFootOnWallUm, its parameter by projection); `side`
-// the segments' side n_y (toward the other sheet). A group with no point or no start has
-// no foot (it stays NO-READABLE-RUN). Lengths um, the SMP's canonical frame.
+// ascending group order, its foot: `point`, the electrostatic route's point of its widest
+// interval (ties: own sheet, smallest x0) on the device's metal (SectionGroupFramePoints,
+// called for that group alone: the one of its points inside that interval; ruling WM-R72),
+// where that interval is wider than 2 t; `starts`, the wall's points on that sheet's plane
+// at x = +a, then x = -a, that the wall holds, with `at` their places (WallSubSegments(xy,
+// group)'s sub-segment holding it within kSectionFootOnWallUm, its parameter by
+// projection); `side` the segments' side n_y (toward the other sheet). A group with no
+// point or no start has no foot (it stays NO-READABLE-RUN). Lengths um, the SMP's
+// canonical frame.
 inline constexpr double kSectionFootOnWallUm = 1.0e-6;
 struct SectionFoot
 {
@@ -134,10 +136,11 @@ struct MaxwellStationRead
 // station member; `defect` a station's that cannot be read (its text; the run then stops on
 // every rank in FinishMaxwellSections, before its first collective); `t_um` the matching
 // tolerance t (the readable contacts' 2 t, ServingSettings::t_um); `runs` and `feet` per
-// served build and its stretch's places not read (WR-R54; WM-R37) its wall's contact runs
+// served build and a piece's places not read (WR-R54, R75; WM-R37) its wall's contact runs
 // (SectionContactRuns on its SMP) less those at a place not read, and its feet
 // (SectionFeet on those runs, WM-R33), formed where a station of it is first placed or
-// read; `places` per application its stretch's places not read (told by the feet member);
+// read; `places` per application and station its piece's places not read (told by the
+// feet member: the station's own, UnreadPlacesAt; WR-R75: a stretch kept whole);
 // `masked` per key the readable runs taken out and the groups left with none (in double);
 // `pieces` the feet's pieces of the station and field the walk tells (the integrand's foot
 // member), read by its station member.
@@ -149,7 +152,7 @@ struct MaxwellSectionState
   double t_um = 0.0;
   std::map<SectionReadKey, std::vector<ContactRun>> runs;
   std::map<SectionReadKey, std::vector<SectionFoot>> feet;
-  std::map<std::size_t, std::uint8_t> places;
+  std::map<std::pair<std::size_t, std::size_t>, std::uint8_t> places;
   std::map<SectionReadKey, std::array<double, 2>> masked;
   std::vector<std::vector<PieceValues>> pieces;
 };

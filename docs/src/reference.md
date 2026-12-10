@@ -1291,12 +1291,165 @@ near-edge region (the nearest owner of each point), each owner's area and quadra
 samples are made inside its pieces, and the sums are exact and the same at every process
 count. An element the cut cannot treat exactly (a curved or a degenerate one) is left raw
 and counted, never
-a stop. In this version the cells are a diagnostic written to the identification's dump
-directory; no value is served from them.
+a stop. Without a Version-4 library the cells are a diagnostic written to the
+identification's dump directory; with one, an electrostatic run serves from them (below).
 
 This path does not by itself qualify a library, establish convergence of the PDE
 field, or prove stability of the assembled domain correction. It is separate from
 the global-device mortar coupling.
+
+#### Identification v2: serving a Version-4 library (electrostatic)
+
+!!! warning "A developer route"
+    The route below runs with the developer switch `"IdentificationV2"` on and a Version-4
+    library (`process-library.json` with its `Entries3D` and `Sections` lists). It is
+    electrostatic in this version (the eigenmode and driven forms are their own route).
+    Every row it adds to `surface-participation.csv` reads `DO-NOT-USE` until the
+    resolution study of the route gives its word: that is the summary's own rule on this
+    route. On this route **a corrected participation is the corrected interface energy over
+    the energy-consistent total E_cons at fixed trace** (below), not over the solved total.
+
+**A terminal configuration made by attribute must hold one potential a connected
+conductor.** Where two prescribed potentials meet on one connected conductor (a terminal
+attribute and a ground attribute on pieces of one metal), the route's conductor check
+cannot pass there and the energy near it stays raw. The run says so and never stops: one
+line, `Identification v2 conductors: N carry two prescribed potentials (...)`, and
+`palace.json` `SurfaceResponse.V2Serving.TwoPotentialConductors` (`Count` and the
+`Conductors`, each with its attributes and potentials).
+
+**The order of serving.** Every near-edge owner of the identification is served by the
+first that applies: (1) a stored 3D model whose built representative lies within the
+tolerance t of the owner's own stretch; (2) a stored section within t, station by station
+along the stretch's runs; (3) for a 3D owner whose model is in the library as NOT-BUILT,
+its own stations by sections; else (4) RAW, its near-edge energy counted by its word
+(NO-MODEL, NOT-BUILT, SHEET-SIDE, OFF-PLANE, METAL-SIDE-UNDECIDED, ...). A nearest
+representative beyond t is never served. At run time a taken model may fall back to its
+own stations by sections: DRIVE (the placed model's wall cannot be read from the device's
+field: a vertex or rule point of it lies in no cell of the mesh), CONDUCTORS (a conductor group of the model reads two device conductors at
+one excitation), SLOTS (no sub-slot of the model is assigned on the owner's stretch, or
+one exceeds its end bound); without a section run of its own such an owner is raw by that
+word.
+
+**The contact check and its one bar.** A placed model's conductor groups and a section
+run's contacts are read on the device's own field at every excitation; every point read
+lies on prescribed metal, so it departs from its conductor's potential by round-off alone.
+The departure and a group's spread over its points are read over the drive (the
+excitation's largest |phi|) and refused beyond one bar, the square root of the machine
+epsilon, 2^-26 (about 1.49e-8): CONDUCTORS, counted, never a stop (a 3D owner goes to its
+own station runs, a section run stays raw). For a placed 3D model the contact check is
+implied by the spread check under this one bar (the points of its readable pieces are among
+the points the spread reads), so it cannot refuse alone. `palace.json` prints
+both margins (`ContactLargestPassing`, `ContactSmallestRefused`, `SpreadLargestPassing`,
+`SpreadSmallestRefused`). A section's group is read at every interval of the device's
+cross-section wider than 2 t that holds a guaranteed point. **A named limit:** a stored
+model with a facing sheet sits its facing contacts at its stored facing distance g, so it
+serves an owner only where the device's facing distance h equals g to round-off; the
+matching tolerance on the facing distance serves nothing today (on the preflights of the
+library's two chips and of two unseen designs every matched owner's h equals g to two ulps).
+
+**Places not read.** The contact places a stored section holds that the station's own
+cross-section does not are not read; `palace.json` counts their runs, places and the
+groups left with none read (`ContactUnreadRunsSections`, `ContactUnreadPlacesSections`,
+`ContactBlindGroupsSections`) and the served energy resting on them, per Type
+(`ContactUnreadServedShareSections`: the served energy of those runs over all served). A
+section run whose stations differ only in such places stays one run, its places per piece.
+
+**What the unread places' share means for a designer.** `ContactUnreadServedShareSections`
+is a count, not a caution about the value. A run with one place not read is counted whole,
+so the share bounds from above the served energy resting on places the conductor check did
+not read. The served value at such a run is still that of a section matched within t; what
+the unread places limit is the conductor check: `CONDUCTORS 0` holds for the places read.
+No summary word reads the share: every row of this route reads DO-NOT-USE by the route's own
+clause, and the share is no input of the word. It can be large with nothing wrong: on the
+electrostatic twins 81 to 99.8 percent, on a whole chip about a third (almost every served
+run has one stored contact beyond the device's own cross-section at some station). A
+designer reads it beside the conductor counts and the contact margins, never on its own.
+
+**Stops by name, and a builders' word.** Of the route's stops by name (each told on every
+rank, where a wrong number would otherwise be printed), two are the library's: an index row
+whose entry is refused when read (a file missing or changed since the index was written),
+and SECTION-FRAME (a stored section with a facing sheet whose facing height, placed, is not
+the device's within t). A taken
+model the product cannot use (its wall's sheet flags not one a vertex, or no stored
+response of a Type) is refused instead: MODEL-MALFORMED, a run-time fallback like DRIVE.
+It is counted on the coverage line, in `palace.json`'s `ByCause` and the per-record file; a
+designer who sees it reports it: it is a defect of the library's builders, not of his mesh.
+
+**GROUP-UNMAPPED, for a designer.** A 3D owner reads GROUP-UNMAPPED when the stored model
+within t has a conductor group none of whose contacts, placed on the device, lies on a
+device conductor at least t + OveretchDepth from its edge: the model cannot tell which
+device conductor that group is, so it is not used. The owner's cells and the stations of
+its own stretch are then RAW by that word (only NOT-BUILT falls back to the owner's own
+stations by sections). On the preflights of the library's two chips 12 and 155 owners read
+it, on two unseen designs 12 and 24; every one is a plain window. The run's records do not
+name the model that failed (no candidate is handed for such an owner), so whether a device
+conductor too narrow there or the model's build gives it is not shown by them.
+
+**The totals, each formed once on the root a source.** `E_raw` is the solved
+electrostatic energy; `U_T^raw` the Type's interface energy over its unboxed target
+entries. The corrected interface energy is
+`U_T = U_T^raw - SUM theta_T(k) + SUM served_k[T]` over the served records k, where
+`theta_T(k)` is the device's own thin energy of Type T over the record's owner cells (the
+cut-cell routine on the solved field) and `served_k[T]` the stored model's or sections'
+energy of the same cells. The energy-consistent total is
+`E_cons = E_raw - SUM [E_dev(C) - a^T D a]` over the served pieces whose stored cell
+matrix D is read (`E_dev(C)` the device's energy of the piece's cells, `a^T D a` the
+stored one); the covered share is the device energy of those pieces over that of every
+served piece. A served record with D whose device cells were not evaluated adds nothing
+to `E_cons` and is counted under `D-NOT-EVALUATED` (the run then reads `ECONS-PARTIAL`).
+Both participations are printed: `p raw = U_T^raw / E_raw` and
+`p corrected = U_T / E_cons`.
+
+**The coverage line, a source and a Type.** `served X % (3D models, sections NOT-BUILT,
+run-time fallbacks DRIVE, SLOTS, CONDUCTORS, ...); raw Y % by word {...}; served + raw
+100.00 %`: the near-edge energy `N_T` accounted to 100 % by cause and word. The route's
+ledgers close or the run stops by name: the owners (handed = by cause + not handed by
+word), their owned length, the stations, the owner cells per target entry against the
+cut's own ledger, and the energy (served + raw by word = `N_T`).
+
+**The device cells.** The cut-cell rules of the owners' cells are built once for a mesh
+and its cells and reused by every field part (source) on that geometry; only the
+energies are formed per part.
+
+**The per-record file `surface-response-owners.csv`** (on the root, beside the patch
+file): one row a served or raw record of each source, keyed by `owner h (hand-over
+index)` (the identification's hand-over), `owner c (canonical index)` (the axis of the
+owner cells' arrays; -1 for a section home's run, keyed by its `run`), the `OwnerList
+row`, the `run`; `served by` and `word`; the stored entry that served it by `stored list`
+(`Entries3D` or `Sections`), `stored key` and `stored build` (`-`: not served); per Type
+`served` and `thin` (J); the cell form's energies and word; and per boxed target entry its
+`thin in box` and `served in box` (J), so that a boxed row reads by hand as its raw energy
+minus the records' thin energy in the box plus their served energy in it. Per Type
+`holds target <Type>` (1 or 0) says whether the record holds a target region of the Type:
+a 1 beside a 0 thin energy is a region at zero field (it adds its served energy alone).
+Two pieces of an owner's stretch are one chain where one's last point equals the other's
+first exactly; a served record carries its piece count, and served pieces whose device
+cells were not evaluated are counted by it.
+
+**The boxed rows.** A boxed target entry's row takes from each served record the share of
+its served energy that the Type's whole's own samples put in the box. P4's samples are
+signed, so a share can leave [0, 1] where a box's plane splits a leaf from its negated
+samples: never a stop, the share is clipped to the nearer end and counted with its energy
+(the rows line; `BoxedRows` `ClippedShares`, `ClippedServed`). Each boxed row says how far
+its two quadratures are apart: `QuadratureGap` (J: the served energy given to the box by
+the whole's samples less that given by the box's copies), the rows line the largest over a
+box's value. A Type whose every entry is boxed has no U_T; its records' thin is its whole's.
+
+**The stage and memory lines.** `Identification v2 serving, stage times: <stage> <s> s;
+the root's high water <GB>; over the ranks: current <GB> at most, <GB> in all; high water
+<GB> at most, <GB> in all`: a stage's wall time on the root, the root's process high-water
+mark, and the ranks' current and high-water resident memory, the largest rank and the sum.
+
+**Samples and points accepted by their image.** A sample of a target interface, and a
+point the route locates in a cell that is not a linear simplex, is a point of its element
+when the image of the reference point MFEM's inverse map returns lies within
+`1e-10 x the element's scale + 64 ulps of the point`, whatever the map's flag; beyond that
+bar the run stops by name on every rank. The counts: `SamplesOutsideElementByDesign` (the
+signed nodes of the cut cells' decomposition of a circular segment, where the element's
+own polynomial is read extended: by design, information), `SamplesUnconvergedAcceptedByImage`
+and `PointsUnconvergedAcceptedByImage` (an inverse map that did not converge, accepted by
+its image: rare; the counts a gate watches), each on a stage line and in `palace.json`
+`SurfaceResponse.V2Serving`.
 
 ### Quadrature-level interface regions
 
@@ -1437,6 +1590,43 @@ Setting `Solver.Electrostatic.AggregateResponseMatrix` sums the physical-edge en
 for each interface and matching radius before writing, using one synthetic edge index in
 the output. This preserves both the core- and full-patch interface response operators
 while substantially reducing output size for three-dimensional coupon libraries.
+Setting `Solver.Electrostatic.BlockSolveSize` to n > 0 solves the right-hand sides of n
+basis excitations at a time by one application of the sparse direct solver, after the
+first excitation, whose solve factors the matrix. Each excitation's block solution is the
+initial guess of its own Krylov solve, which tests it and iterates on when it is above the
+tolerance: the response matrices move at round-off only. The key requires STRUMPACK or
+MUMPS on one multigrid level with FGMRES (or GMRES preconditioned on the right)
+and an initial guess; a block of n excitations holds 2 n vectors of the system's size.
+For the symmetric positive definite matrix of an electrostatic or transient problem,
+STRUMPACK factors its dense fronts by Cholesky: the pivot block of a front F11 = L L^H, one
+triangular solve and a symmetric update, about half the operations of LU; L is stored once
+and the solves, of one right-hand side or of a block, use L and its transpose. There is no
+key: the problem type decides, as for STRUMPACK's selective inversion, when no
+`STRUMPACKCompressionType` is set and STRUMPACK is a CPU build with Palace's patch
+(superbuild and Spack package); otherwise the fronts are factored by LU as before, also for
+the other problem types (the curl-curl matrix of a magnetostatic problem is only
+semi-definite, and the shifted preconditioner matrix of an eigenmode or driven problem
+gains nothing). STRUMPACK's matrix equilibration is skipped (it would make the matrix
+unsymmetric) and its selective inversion applies to LU fronts only. Within a front the
+Cholesky factorization of the pivot block and the update are single LAPACK and BLAS calls:
+with OpenMP, unlike LU, they make no tasks within a front (the tree of fronts and the
+triangular solves make tasks as for LU). A front whose pivot block is not positive definite
+is factored by LU: the answer stays right and the log says how many fronts (`STRUMPACK: M of
+the N fronts were not positive definite and were factored by LU instead of Cholesky`); with
+`Problem.Verbose` 2 or more it says when all N were factored by Cholesky. On the
+electrostatic runs measured (one and two nodes, up to 20 million unknowns, Orders 3 to 5)
+the numeric factorization took 0.44 to 0.60 of the time of LU, the whole run 0.49 to 0.93,
+and the peak memory of a node 0.85 to 0.91 of LU's; the solves take longer where LU inverts
+its distributed fronts (selective inversion). On the transient cases measured (Orders 5 and
+6, one factorization for 200 time steps, two and eight processes) the preconditioner took
+0.86 to 1.00 of its time with LU; at the size of the repository's transient examples there
+is no measurable gain, and the peak memory of a transient run was not measured.
+Electrostatic results, and transient results with the fixed-step integrators
+(`GeneralizedAlpha`, `RungeKutta`), change at round-off. With the adaptive integrators
+(`ARKODE`, `CVODE`) the step control amplifies any round-off change: transient results
+move within the integrator's tolerance (in the runs compared, up to 3e-4 of a table's
+largest entry, and the number of time steps by under one percent), as they already do
+between one and two processes with the LU fronts.
 For a coupled coupon containing two independent conductors, the final excitation combines
 a conforming conductor-state trace on `Attributes` with `TerminalAttributes` held at one
 volt. This adds the conductor-voltage basis field while all other essential boundaries

@@ -5,6 +5,7 @@
 #include <array>
 #include <cmath>
 #include <functional>
+#include <limits>
 #include <map>
 #include <memory>
 #include <string>
@@ -59,12 +60,18 @@ mfem::Mesh DeviceBox(int n)
   return mesh;
 }
 
-// Two potentials of degree 4 about V_ref = 0.37 V: part 0 varies by at most 9e-3 V over the
-// box (its groups' spread below the 2 % bar at 1 V), part 1 by about 1.7 V a um (CONDUCTORS
-// on every entry, the three-group entry's small contact sets too).
+// Two potentials of degree 4 about V_ref = 0.37 V: part 0 is 0.37 V on the sheet planes of
+// the placements (z = 0 and z = 1.5 um: every group's SHEET contacts read one potential, as
+// on prescribed metal, so the round-off bar of ruling WR-R83 passes them) and varies off
+// them; part 1 varies by about 1.7 V a um in plane (CONDUCTORS on every entry, the
+// three-group entry's small contact sets too).
 double Potential(const mfem::Vector &x, double c)
 {
   const double u = x(0) / 30.0, v = x(1) / 30.0, w = x(2) / 30.0;
+  if (c < 1.0)
+  {
+    return 0.37 + c * 400.0 * w * (w - 0.05) * (u * u - 0.5 * v + 0.3);
+  }
   return 0.37 +
          c * (u * u * v - 0.5 * v * w * w + 0.25 * u * u * u * u + 0.3 * w - 0.2 * u);
 }
@@ -652,6 +659,9 @@ TEST_CASE(
   CHECK(take(joined).second == std::vector<int>{0});
   CHECK(JoinedStretch({b, a}).size() == 1);  // in either order of the pieces
   CHECK(JoinedStretch({a, apart}).size() == 2);
+  auto one_ulp = b;  // WR-R77 (iii): exact equality; one ulp off is apart
+  one_ulp[0] = std::nextafter(m[0], std::numeric_limits<double>::infinity());
+  CHECK(JoinedStretch({a, one_ulp}).size() == 2);
   CHECK(take(JoinedStretch({a, apart})).first == ServedBy::kSectionSlots);
   CHECK(JoinedStretch(whole) == whole);  // one piece: the same bytes
   CHECK(take(JoinedStretch(whole)).first == ServedBy::kStoredModel);
@@ -680,22 +690,22 @@ SectionProblem Planted(const std::vector<std::array<double, 3>> &own,
 
 }  // namespace
 
-TEST_CASE("IdentificationV2 serving SECTION GROUP POINTS by the widest interval, 2 t "
-          "inside the device's metal (WR-R5)",
+TEST_CASE("IdentificationV2 serving SECTION GROUP POINTS at every interval read, 2 t "
+          "inside the device's metal (WR-R5, WR-R77)",
           "[identificationv2][Serial]")
 {
   const double t = Settings().t_um, a = 10.0;
-  using Points = std::vector<std::array<double, 2>>;
+  using Points = std::vector<std::vector<std::array<double, 2>>>;  // per group its points
   using Ids = std::vector<std::vector<int>>;  // per wall group its SMP group ids
   // 2.1 t closed: its midpoint; a half-open interval 2 t inside its closed end.
   auto got = SectionGroupFramePoints(Planted({{-a, -0.5, 1}, {0.0, 2.1 * t, 0}}, {}),
                                      Ids{{0}, {1}}, t);
   REQUIRE(got.has_value());
-  CHECK(*got == Points{{0.5 * (0.0 + 2.1 * t), 0.0}, {-0.5 - 2.0 * t, 0.0}});
+  CHECK(*got == Points{{{0.5 * (0.0 + 2.1 * t), 0.0}}, {{-0.5 - 2.0 * t, 0.0}}});
   got =
       SectionGroupFramePoints(Planted({{0.0, 2.0, 0}, {4.0, a, 1}}, {}), Ids{{0}, {1}}, t);
   REQUIRE(got.has_value());
-  CHECK((*got)[1] == std::array<double, 2>{4.0 + 2.0 * t, 0.0});
+  CHECK((*got)[1] == std::vector<std::array<double, 2>>{{4.0 + 2.0 * t, 0.0}});
   // 1.9 t closed: no guaranteed point (GROUPS).
   CHECK(
       !SectionGroupFramePoints(Planted({{0.0, 1.9 * t, 0}}, {}), Ids{{0}}, t).has_value());
@@ -711,24 +721,28 @@ TEST_CASE("IdentificationV2 serving SECTION GROUP POINTS by the widest interval,
   got = SectionGroupFramePoints(Planted({{-a, -a + 2.1 * t, 1}, {0.0, 2.0, 0}}, {}),
                                 Ids{{0}, {1}}, t);
   REQUIRE(got.has_value());
-  CHECK(*got == Points{{1.0, 0.0}, {(-a + 2.1 * t) - 2.0 * t, 0.0}});
-  // The widest wins; a tie keeps the own sheet; the facing sheet's point at y = g.
+  CHECK(*got == Points{{{1.0, 0.0}}, {{(-a + 2.1 * t) - 2.0 * t, 0.0}}});
+  // EVERY INTERVAL READ (WR-R77, review B's major 1): each sheet's in x0 order, the own
+  // sheet's first; the facing sheet's points at y = g.
   got = SectionGroupFramePoints(Planted({{-a, -6.0, 1}, {0.0, 3.0, 0}, {4.0, 9.0, 1}},
                                         {{-9.0, -4.0, 1}, {-2.0, 6.0, 2}}),
                                 Ids{{0}, {1}, {2}}, t);
   REQUIRE(got.has_value());
-  CHECK(*got == Points{{1.5, 0.0}, {6.5, 0.0}, {2.0, 8.0}});
+  CHECK(*got == Points{{{1.5, 0.0}},
+                       {{-6.0 - 2.0 * t, 0.0}, {6.5, 0.0}, {-6.5, 8.0}},
+                       {{2.0, 8.0}}});
   // THE WALL'S GROUPS BY rep_conductors (WR-R30): numbered otherwise than the SMP's, each
   // wall group is read on its own SMP groups' intervals; a wall group of two SMP groups on
-  // the widest of either.
+  // the intervals of both.
   const SectionProblem two = Planted({{0.0, 3.0, 0}, {4.0, 9.0, 1}}, {});
-  CHECK(SectionGroupFramePoints(two, Ids{{1}, {0}}, t) == Points{{6.5, 0.0}, {1.5, 0.0}});
-  CHECK(SectionGroupFramePoints(two, Ids{{0, 1}}, t) == Points{{6.5, 0.0}});
+  CHECK(SectionGroupFramePoints(two, Ids{{1}, {0}}, t) ==
+        Points{{{6.5, 0.0}}, {{1.5, 0.0}}});
+  CHECK(SectionGroupFramePoints(two, Ids{{0, 1}}, t) == Points{{{1.5, 0.0}, {6.5, 0.0}}});
   CHECK(!SectionGroupFramePoints(two, Ids{{0}, {}}, t).has_value());
   // Open at both ends: its midpoint; a group with no interval: GROUPS.
   got = SectionGroupFramePoints(Planted({{-a, a, 0}}, {}), Ids{{0}}, t);
   REQUIRE(got.has_value());
-  CHECK(*got == Points{{0.0, 0.0}});
+  CHECK(*got == Points{{{0.0, 0.0}}});
   CHECK(!SectionGroupFramePoints(Planted({{-a, a, 0}}, {}), Ids{{0}, {1}}, t).has_value());
   // Placed at the stations of a run from a stored section's SMP: each station's frame.
   const auto index = ReadStoreIndex(EnergiesStore(), Options());
@@ -756,7 +770,11 @@ TEST_CASE("IdentificationV2 serving SECTION GROUP POINTS by the widest interval,
   CHECK(kf == 1);
   const auto frame_points = SectionGroupFramePoints(p, rep, t);
   REQUIRE(frame_points.has_value());
-  REQUIRE((*frame_points)[kf][1] == p.g);
+  const auto &fk = (*frame_points)[kf];  // its facing point among its points
+  const auto qf = static_cast<std::size_t>(
+      std::find_if(fk.begin(), fk.end(), [&](const auto &q) { return q[1] == p.g; }) -
+      fk.begin());
+  REQUIRE(qf < fk.size());
   REQUIRE(p.g > 0.0);
   std::vector<Station> stations(2);
   stations[0].point = {1.0, 2.0, 0.5}, stations[0].tangent = {1.0, 0.0, 0.0};
@@ -774,18 +792,23 @@ TEST_CASE("IdentificationV2 serving SECTION GROUP POINTS by the widest interval,
       REQUIRE(points.size() == frame_points->size());
       for (std::size_t k = 0; k < points.size(); k++)
       {
-        REQUIRE(points[k].size() == 3 * stations.size());
+        const std::size_t Q = (*frame_points)[k].size();  // per station, in their order
+        REQUIRE(points[k].size() == 3 * Q * stations.size());
         for (std::size_t j = 0; j < stations.size(); j++)
         {
           const auto frame = FrameOfStation(stations[j], -1, -sheet_side);
-          const auto x = PlacedKnot(frame, (*frame_points)[k].data(), 1.0);
-          CHECK(std::vector<double>(points[k].begin() + 3 * j,
-                                    points[k].begin() + 3 * j + 3) ==
-                std::vector<double>(x.begin(), x.end()));
-          CHECK(x[2] == 0.5 - sheet_side * (*frame_points)[k][1]);
+          for (std::size_t q = 0; q < Q; q++)
+          {
+            const auto x = PlacedKnot(frame, (*frame_points)[k][q].data(), 1.0);
+            const auto at = points[k].begin() + 3 * (j * Q + q);
+            CHECK(std::vector<double>(at, at + 3) ==
+                  std::vector<double>(x.begin(), x.end()));
+            CHECK(x[2] == 0.5 - sheet_side * (*frame_points)[k][q][1]);
+          }
         }
       }
-      CHECK((points[kf][2] - 0.5) * sheet_side < 0.0);  // the facing point: in the gap
+      CHECK((points[kf][3 * qf + 2] - 0.5) * sheet_side <
+            0.0);  // the facing point: the gap
     }
   }
   // A rep_conductors of another size than the response's groups, or unreadable: refused
@@ -794,6 +817,52 @@ TEST_CASE("IdentificationV2 serving SECTION GROUP POINTS by the widest interval,
   CHECK_THROWS_AS(SectionGroupPoints(b, stations, -1, 1, t), std::runtime_error);
   b.entry["rep_conductors"] = "none";
   CHECK_THROWS_AS(SectionGroupPoints(b, stations, -1, 1, t), std::runtime_error);
+}
+
+TEST_CASE("IdentificationV2 serving SECTION GROUP POINTS read a group at each of its "
+          "intervals: a device partition the match cannot tell is read (WR-R77)",
+          "[identificationv2][Serial]")
+{
+  // Review B's case: own sheet only, L1 [-10, -7], L2 [-5, -3], L3 [-2, -1] (OTHER), own
+  // [0, 10]. Stored: L1 and L3 one conductor (group 1), L2 another (2); the device: L1 and
+  // L2 one (6), L3 another (7). The match accepts (the same counts, ends and occupancy);
+  // the group points read group 1 at L1 AND at L3: conductors 6 and 7 (their spread is the
+  // walk's CONDUCTORS), where the widest interval alone read 6.
+  const auto cut = [](std::int32_t own, const std::array<std::int32_t, 3> &g)
+  {
+    SectionProblem p;
+    p.disc = "case", p.R = 1.0, p.a = 10.0, p.facing = false, p.own_group = own;
+    const double x0[4] = {-10.0, -5.0, -2.0, 0.0}, x1[4] = {-7.0, -3.0, -1.0, 10.0};
+    for (std::size_t i = 0; i < 4; i++)
+    {
+      p.x0[0].push_back(x0[i]), p.x1[0].push_back(x1[i]);
+      p.kind[0].push_back(i == 3 ? kKindOwn : kKindOther);
+      p.group[0].push_back(i == 3 ? own : g[i]);
+    }
+    return p;
+  };
+  const auto stored = cut(0, {1, 2, 1}), device = cut(5, {6, 6, 7});
+  CHECK(Within2D(device, stored, 0.02, GroundRole::kMerged).within);
+  const double t = 0.02;
+  const auto points =
+      SectionGroupFramePoints(stored, std::vector<std::vector<int>>{{0}, {1}, {2}}, t);
+  REQUIRE(points.has_value());
+  std::vector<std::vector<std::int32_t>> seen;
+  for (const auto &group : *points)
+  {
+    auto &under = seen.emplace_back();
+    for (const auto &x : group)  // the device conductor under each point
+    {
+      for (std::size_t i = 0; i < device.x0[0].size(); i++)
+      {
+        if (device.x0[0][i] < x[0] && x[0] < device.x1[0][i])
+        {
+          under.push_back(device.group[0][i]);
+        }
+      }
+    }
+  }
+  CHECK(seen == std::vector<std::vector<std::int32_t>>{{5}, {6, 7}, {6}});
 }
 
 TEST_CASE("IdentificationV2 serving RECORDS AND THE CANONICAL GATHER: one a field part, "
@@ -902,7 +971,7 @@ bool SameStretch(const ServedStretch &a, const ServedStretch &b)
          x.xi0 == y.xi0 && x.xi1 == y.xi1 && x.metal_side == y.metal_side &&
          x.substrate_side == y.substrate_side && x.group_points == y.group_points &&
          x.fallback == y.fallback && a.unread_places == b.unread_places &&
-         x.unread_places == y.unread_places;  // WR-R54
+         x.places_xi == y.places_xi && x.unread_places == y.unread_places;  // WR-R54, R75
 }
 
 // A run of the driver's cases: its stretch 20 um along x at height y on the sheet z = 0.
@@ -952,7 +1021,9 @@ TEST_CASE("IdentificationV2 serving THE PLAN'S PIECES IN BYTES: every field kept
   s.builds.push_back("c"), s.stretch.build = "b", s.stretch.metal_side = -1;
   s.stretch.group_points = {{1.0, 2.0, 3.0}, {4.0, 5.0, 6.0, 7.0, 8.0, 9.0}};
   s.stretch.fallback = "GROUPS";
-  s.unread_places = {1, 12}, s.stretch.unread_places = 12;  // WR-R54: per build; the taken
+  // WR-R54, R75: per piece per build (two pieces x two builds); the taken build's by piece.
+  s.unread_places = {1, 12, 4, 8};
+  s.stretch.places_xi = {0.0, 7.5}, s.stretch.unread_places = {12, 8};
   const std::vector<ServedStretch> runs = {
       s, RunAlong(0, -1, ServedBy::kSectionOwner, "a", 0.0, 1)};
   const std::string run_bytes = PackServedStretches(runs);
@@ -988,9 +1059,12 @@ TEST_CASE("IdentificationV2 serving THE DRIVER: the blocks to the ranks, the fal
                     RunAlong(2, 0, ServedBy::kStoredModel, section, -5.0, side),
                     RunAlong(4, 9, ServedBy::kSectionNotBuilt, section, 10.0, side)};
   // WR-R54: the section home's run offers a 3D build first (no section: not taken); its
-  // stretch at the walk carries the TAKEN build's places not read (3), not the first's.
+  // stretch at the walk carries the TAKEN build's places not read (3, then 5 on its second
+  // piece: WR-R75), not the first's.
   plan.stretches[0].builds.insert(plan.stretches[0].builds.begin(), kOneGroup);
-  plan.stretches[0].unread_places = {12, 3};
+  plan.stretches[0].unread_places = {12, 3, 12, 5};
+  plan.stretches[0].stretch.places_xi = {0.0, 10.0};
+  plan.stretches[0].stretch.unread_places = {12, 12};
   ServingRoute route;
   route.store = EnergiesStore();
   for (std::int64_t o = 0; o < 10; o++)
@@ -1016,7 +1090,7 @@ TEST_CASE("IdentificationV2 serving THE DRIVER: the blocks to the ranks, the fal
           {
             if (st.build == section && st.polyline == plan.stretches[0].stretch.polyline)
             {
-              CHECK(st.unread_places == 3);
+              CHECK(st.unread_places == std::vector<std::uint8_t>{3, 5});
             }
           }
         });
@@ -1173,8 +1247,8 @@ TEST_CASE("IdentificationV2 serving THE DRIVER: the blocks to the ranks, the fal
   CHECK(PackServedCovers(got.covers) == PackServedCovers(reference.covers));
 }
 
-TEST_CASE("IdentificationV2 serving CONDUCTORS AT ITS BAR: a spread 1e-11 either side of "
-          "the bar reads the same word at every rank count (WR-R6 (2))",
+TEST_CASE("IdentificationV2 serving CONDUCTORS AT ITS BAR: a spread 1e-6 either side of "
+          "the round-off bar reads the same word at every rank count (WR-R6 (2), WR-R83)",
           "[identificationv2][Serial][Parallel]")
 {
   HeldEntries all;
@@ -1207,7 +1281,7 @@ TEST_CASE("IdentificationV2 serving CONDUCTORS AT ITS BAR: a spread 1e-11 either
   { return *std::max_element(f.groups.spread.begin(), f.groups.spread.end()); };
   auto whole_serial = DeviceBox(6), serial = DeviceBox(6);
   mfem::ParMesh whole(MPI_COMM_SELF, whole_serial), mesh(MPI_COMM_WORLD, serial);
-  const double bar = kGroupSpreadBar * std::max(excitation[0], kGroupSpreadFloor);
+  const double bar = kRoundOffBar * excitation[0];  // over the drive (WR-R83)
   const int np = Mpi::Size(MPI_COMM_WORLD), rank = Mpi::Rank(MPI_COMM_WORLD);
   for (std::size_t p = 0; p < placements.size(); p++)
   {
@@ -1216,7 +1290,7 @@ TEST_CASE("IdentificationV2 serving CONDUCTORS AT ITS BAR: a spread 1e-11 either
     REQUIRE(unit[0].by == ServedBy::kStoredModel);
     const double D = largest(unit[0].fields[0]);
     REQUIRE(D > 0.0);
-    const std::array<double, 2> s = {bar / D * (1.0 - 1.0e-11), bar / D * (1.0 + 1.0e-11)};
+    const std::array<double, 2> s = {bar / D * (1.0 - 1.0e-6), bar / D * (1.0 + 1.0e-6)};
     const auto one = serve(whole, {placements[p]}, s);
     std::vector<ServedPlacement> block;
     if (static_cast<int>(p) % np == rank)
@@ -1421,6 +1495,90 @@ TEST_CASE("IdentificationV2 serving THE CELL FORM'S STORED SIDE: a^T D a over th
   CHECK_THROWS_AS(OwnedCellEnergy(held.builds.at(kOneGroup).cell,
                                   out[0].fields[0].amplitudes, std::vector<int>{0}),
                   std::logic_error);
+}
+
+TEST_CASE(
+    "IdentificationV2 serving MODEL-MALFORMED: a taken model whose wall's sheet flags "
+    "are not one a vertex, or that stores no response of a Type, refuses its "
+    "placement to the owner's own runs, never a stop (WR-R86)",
+    "[identificationv2][Serial]")
+{
+  HeldEntries held;
+  auto one = Served(0, kOneGroup, held, kI, {0.0, 0.0});
+  const auto index = ReadStoreIndex(EnergiesStore(), Options());
+  PlacementServing out;
+  TakeStoredModel(one, held, EnergiesStore(), index, Options(), Settings().t_um, out);
+  REQUIRE(out.by == ServedBy::kStoredModel);  // as built: sound
+  StoredBuild &build = held.builds.at(kOneGroup);
+  const auto sheet = build.sheet;
+  REQUIRE(!sheet.empty());
+  build.sheet.pop_back();  // what WallContactRuns would refuse by a throw
+  TakeStoredModel(one, held, EnergiesStore(), index, Options(), Settings().t_um, out);
+  CHECK(one.taken == 0);
+  CHECK(out.by == ServedBy::kSectionMalformed);
+  CHECK(out.word == kModelMalformedWord);
+  build.sheet = sheet;
+  TakeStoredModel(one, held, EnergiesStore(), index, Options(), Settings().t_um, out);
+  CHECK(out.by == ServedBy::kStoredModel);
+  // A Type of record with no stored response (RecordsOfPlacement's throw before).
+  const auto responses = build.stored.responses;
+  std::erase_if(build.stored.responses,
+                [](const StoredResponse &r) { return r.type == kServedTypeNames[2]; });
+  REQUIRE(build.stored.responses.size() < responses.size());
+  TakeStoredModel(one, held, EnergiesStore(), index, Options(), Settings().t_um, out);
+  CHECK(out.by == ServedBy::kSectionMalformed);
+  CHECK(out.word == kModelMalformedWord);
+  const auto records = RecordsOfPlacement(one, out, 7, 2);
+  REQUIRE(records.size() == 2);
+  for (const auto &r : records)
+  {
+    CHECK(r.record.by == ServedBy::kSectionMalformed);
+    CHECK(r.record.word == kModelMalformedWord);
+    CHECK(r.pieces == 0);  // no stored model's numbers
+  }
+  build.stored.responses = responses;
+}
+
+TEST_CASE("IdentificationV2 serving MODEL-MALFORMED IN A BLOCK: a held model the product "
+          "cannot use is served by the block to the owner's own runs at every part, like "
+          "DRIVE, SLOTS and NO-SHARED-GROUP and unlike CONDUCTORS (WR-R86; re-check m2)",
+          "[identificationv2][Serial]")
+{
+  // The fallback set's rule, ServeEnergies' one cause-specific line, value by value.
+  const std::array<bool, kServedByCount> own_runs = {false, false, false, true, true,
+                                                     false, false, true,  true};
+  for (std::size_t b = 0; b < kServedByCount; b++)
+  {
+    CAPTURE(b);
+    CHECK(OwnRunsAtEveryPart(static_cast<ServedBy>(b)) == own_runs[b]);
+  }
+  CHECK(OwnRunsAtEveryPart(ServedBy::kSectionMalformed));
+  // The load refuses both malformed forms (MEMBER-MISSING; the sheet's shape), so a held
+  // build is broken here, as the product would hold it, and the block served.
+  HeldEntries held;
+  std::vector<ServedPlacement> block = {Served(0, kOneGroup, held, kI, {0.0, 0.0}),
+                                        Served(1, kThreeGroups, held, kTurn, {5.0, -3.0})};
+  const auto index = ReadStoreIndex(EnergiesStore(), Options());
+  held.builds.at(kOneGroup).sheet.pop_back();
+  auto serial = DeviceBox(6);
+  mfem::ParMesh mesh(MPI_COMM_SELF, serial);
+  DeviceFields fields(mesh);
+  const std::vector<double> excitation = {1.0, 1.0};
+  const auto served = ServeStoredModels(mesh, block, held, EnergiesStore(), index,
+                                        Options(), fields.pointers, excitation, Settings());
+  REQUIRE(served.size() == 2);
+  CHECK(served[0].by == ServedBy::kSectionMalformed);
+  CHECK(served[0].word == kModelMalformedWord);
+  CHECK(served[0].fields.empty());                // nothing of the stored model read
+  CHECK(served[1].by == ServedBy::kStoredModel);  // its neighbour served as before
+  const auto records = RecordsOfPlacement(block[0], served[0], 100, excitation.size());
+  REQUIRE(records.size() == excitation.size());
+  for (const auto &r : records)
+  {
+    CHECK(r.record.by == ServedBy::kSectionMalformed);
+    CHECK(r.record.word == kModelMalformedWord);
+    CHECK(r.pieces == 0);
+  }
 }
 
 }  // namespace palace::identv2

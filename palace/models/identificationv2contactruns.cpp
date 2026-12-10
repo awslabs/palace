@@ -25,10 +25,6 @@ namespace
 // contact's distance to its sheet plane, the same round-off scale of the stored knots).
 constexpr double kSideUm = 1.0e-6;
 
-// Half a pm (um): an SMP's ends are rounded to 1 pm, so an interval end at the section's
-// side (+-a) is the side itself (SectionGroupFramePoints' rule).
-constexpr double kSmpEndUm = 5.0e-7;
-
 [[noreturn]] void Defect(const std::string &what)
 {
   throw std::logic_error("CONTACT-RUN: " + what);
@@ -313,8 +309,8 @@ std::vector<ContactRun> RunsReadAt(std::span<const ContactRun> runs,
 bool IntervalReachesSide(const SectionProblem &p, int sheet, std::size_t i, int side)
 {
   const auto j = static_cast<std::size_t>(sheet);
-  return (side > 0) ? std::abs(p.x1[j].at(i) - p.a) <= kSmpEndUm
-                    : std::abs(p.x0[j].at(i) + p.a) <= kSmpEndUm;
+  return (side > 0) ? std::abs(p.x1[j].at(i) - p.a) <= kSmpHalfQuantumUm
+                    : std::abs(p.x0[j].at(i) + p.a) <= kSmpHalfQuantumUm;
 }
 
 int ContactPlaceBit(int sheet, int side)

@@ -81,7 +81,7 @@ class TestLegConfig(unittest.TestCase):
                          (4, "MUMPS", 1))
         # P10BC-R76 (decision 2521): EstimatorTol 1.0; P10BC-R80 (3): EstimatorMG false; the estimator's iterations as they were
         self.assertEqual({k: c["Solver"]["Linear"][k] for k in ("EstimatorTol", "EstimatorMaxIts", "EstimatorMG", "Tol")},
-                         {"EstimatorTol": 1.0, "EstimatorMaxIts": 5, "EstimatorMG": False, "Tol": 1e-10})
+                         {"EstimatorTol": 1.0, "EstimatorMaxIts": 5, "EstimatorMG": False, "Tol": 1e-12})
     def test_sch_r49_each_check_holds_at_1_v_exactly_the_lift_groups_c_weighs_1(self):
         """three lifts (j = 0, 1, 2): CHECK weighs (1, 1, 0), CHECK2 (1, 0, 1): their TerminalAttributes are the union of
         those groups' attributes; every lift row holds its own group; the reference group is never held. A leg_config
@@ -113,7 +113,8 @@ class TestCellKey(unittest.TestCase):   # page 7e's F8; the ecell CONTRACT s4; P
     def test_version_1_has_no_key_and_version_2_adds_only_the_key_on_the_legs_ownership_file(self):
         v1 = configure.leg_config(*self.ARGS)
         self.assertEqual(v1, configure.leg_config(*self.ARGS, cell=None))
-        self.assertEqual(sorted(v1["Solver"]["Electrostatic"]), ["AggregateResponseMatrix", "ResponseMatrix", "Save"])
+        self.assertEqual(sorted(v1["Solver"]["Electrostatic"]),
+                         ["AggregateResponseMatrix", "BlockSolveSize", "ResponseMatrix", "Save"])   # AC-R2: + the block solve
         v2 = configure.leg_config(*self.ARGS, cell=[0, 1])
         self.assertEqual(v2["Solver"]["Electrostatic"].pop("CellMatrix"),
                          {"OwnershipDataFile": "/o.csv", "OwnershipGroup": 1, "OwnedSlots": [0, 1]})

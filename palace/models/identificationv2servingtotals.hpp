@@ -9,13 +9,14 @@
 #include <cstdint>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 #include "models/identificationv2servingcells.hpp"
 
 namespace palace::identv2
 {
 
-// THE TOTALS OF THE SERVING (lane idv2-wire, W4c; contract 3.5 and 4; rulings WR-R2 Q4,
+// THE TOTALS OF THE SERVING (W4c; contract 3.5 and 4; rulings WR-R2 Q4,
 // WR-R9). All of it on the root, from the serving's cell ledger of one field part
 // (ServingCellLedgers), P4's ledger of the same cut (SurfaceCells::result.ledger), the
 // class table, the plan and the root's records. Not collective: a throw is the root's alone
@@ -30,12 +31,12 @@ std::size_t ServedTypeOf(int interface_type);
 bool RecordServed(const OwnerRecord &record);
 
 // A CLASS LABEL'S WORD (contract 4): the word its raw energy is counted by. P4's labels by
-// P4's words (UNCERTIFIED, RAW-STATION-CHECK, RAW-OPEN-FACE, CURVED-TARGET-ELEMENT,
-// RAW-OWNER-LIST-PARTITION, RAW-CANONICAL-KEY-TIE, DEGENERATE-TARGET-ELEMENT); WEDGE,
-// OWN-STRETCH, NO-RUN, NOT-HANDED, CONTENT, NO-FOOT, STATION-CLIPPED; an owner's label the
-// plan's word of that owner; a run's label the table's word of that run; a record's label
-// its own word (empty: served). OUTSIDE and the face label have no word; they and a label
-// that is none of these: std::logic_error.
+// P4's words (UNCERTIFIED, RAW-STATION-CHECK, RAW-SIDE, RAW-OPEN-FACE,
+// CURVED-TARGET-ELEMENT, RAW-OWNER-LIST-PARTITION, RAW-CANONICAL-KEY-TIE,
+// DEGENERATE-TARGET-ELEMENT); WEDGE, OWN-STRETCH, NO-RUN, NOT-HANDED, CONTENT, NO-FOOT,
+// STATION-CLIPPED; an owner's label the plan's word of that owner; a run's label the
+// table's word of that run; a record's label its own word (empty: served). OUTSIDE and the
+// face label have no word; they and a label that is none of these: std::logic_error.
 std::string CellClassWord(std::int32_t label, const CellClassTable &table,
                           const ServingPlan &plan, std::span<const ServedRecord> records);
 
@@ -49,8 +50,9 @@ std::string CellClassWord(std::int32_t label, const CellClassTable &table,
 // SUM theta_T over every label but OUTSIDE;
 // by_cause[by][T] the served records' theta_T by their cause, by_cause[kRaw][T] the rest of
 // N_T, which raw_by_word splits by CellClassWord. Each record at part f gets thin[T] =
-// theta_T(k). `raw`: U_T^raw per Type over the same entries (Palace's own interface
-// energy). A Type with no unboxed entry: all its numbers 0, no served value read.
+// theta_T(k) (a Type with no unboxed entry: its Type's whole's energy of k, review C m2;
+// nothing of it in the totals). `raw`: U_T^raw per Type over the same entries (Palace's own
+// interface energy). A Type with no unboxed entry: all its numbers 0, no served value read.
 // raw_total, consistent_total, covered_share and pieces_without_d are ConsistentTotalOf's:
 // left 0 here.
 V2Totals V2TotalsOf(std::size_t f, const owners::CellLedger &ledger,
@@ -141,6 +143,18 @@ struct V2Row
   double box_near = 0.0, box_raw = 0.0;      // its coverage's energies (WR-R37)
   double box_whole = 0.0;                    // its line's SUM_k served_k - theta_W(k)
   double crossing_served = 0.0;  // the served energy of its crossing units (WR-R38)
+  // Review C MAJOR-1 (WR-R78): the units whose box share fell outside [0, 1] (signed
+  // samples split by the box's plane), booked clipped to the nearer end, and their served
+  // energy: counted on the rows line and in palace.json, never a stop.
+  std::int64_t clipped_shares = 0;
+  double clipped_served = 0.0;
+  // A boxed row's served records (labels) and each one's served energy given to the box
+  // (the sum of its shares, J): U_b = raw_b + SUM_k (box_served_k - theta_b(k)) by hand.
+  std::vector<std::pair<std::int32_t, double>> box_served;
+  // THE TWO QUADRATURES OF ITS SHARE (review C m3; J): SUM_k (box_served_k - the same
+  // record's served energy given to the box with every share from the box's copies over
+  // the whole's instead, CopiesBoxServed): information beside the row, printed.
+  double box_quadrature_gap = 0.0;
   bool boxed = false;
 };
 struct V2Rows

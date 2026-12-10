@@ -336,6 +336,16 @@ class TestBuilderInputs(unittest.TestCase):
         self.assertAlmostEqual(back[0], x[0], places=12)
         self.assertAlmostEqual(back[1], x[1], places=12)
 
+    def test_a_reading_a_hair_off_a_half_turn_of_the_k_frame_is_on_the_page_form(self):
+        """MINORS-OWED 178 (lane builders-fix): the rebuild's plan row of rank 262: a reading turned by pi - 1.0977e-6 rad
+        against the K record's frame; C3 alone set the cosine to -1 and kept the sine (|M M^T - I| 1.2e-12 > 1e-12)."""
+        a, b = 0.7, 0.7 + math.pi - 1.0976909385550612e-06
+        P = SY.place(PS.plain3d(), 0, O=(10.0, -4.0), M=(math.cos(b), math.sin(b), -math.sin(b), math.cos(b)))
+        P["box"]["M"] = [math.cos(a), math.sin(a), -math.sin(a), math.cos(a)]
+        fr = P3.frames_record(P)[0]
+        self.assertEqual(fr["M"], [[-1.0, 0.0], [0.0, -1.0]])
+        self.assertTrue(EC.frame_form_ok(fr["O"], fr["M"]))
+
 
 class TestStore(unittest.TestCase):
     def test_built_seeds_in_rank_others_listed(self):

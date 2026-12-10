@@ -374,8 +374,8 @@ TEST_CASE("IdentificationV2 wiring THE STATIONS HANDED on the shared station fix
   WiringFixture w;
   FillWiringFixture(w, f, doc);
   REQUIRE(StationProcessOf(w.process).dump() == doc.at("process").dump());
-  const HandedStations h =
-      StationsHandedOf(w.device, w.split, w.split_result, w.preflight, w.process, w.facts);
+  const HandedStations h = StationsHandedOf(w.device, w.split, w.split_result, w.preflight,
+                                            w.process, w.facts, {});
   CHECK_NOTHROW(CheckStationLedger(h));
   CHECK(h.limit.empty());
   const auto &rows = doc.at("stations");
@@ -435,8 +435,8 @@ TEST_CASE("IdentificationV2 wiring THE STATIONS HANDED on the shared station fix
         std::tuple{w.process, mm, std::string(kMeshUnitWord)},
         std::tuple{no_substrate, mm, std::string(kMeshUnitWord)}})
   {
-    const HandedStations none =
-        StationsHandedOf(w.device, w.split, w.split_result, w.preflight, process, facts);
+    const HandedStations none = StationsHandedOf(w.device, w.split, w.split_result,
+                                                 w.preflight, process, facts, {});
     CHECK_NOTHROW(CheckStationLedger(none));
     CHECK(none.stations.problems.empty());
     REQUIRE(none.not_handed.size() == 1);
@@ -480,7 +480,7 @@ TEST_CASE("IdentificationV2 wiring A CELL LEFT OUT SPLITS ITS RUN: a WEIGHT-0 ce
     S.s_lo[z] = 1.001, S.s_hi[z] = 1.0010001;
     S.s_lo[b] = gap ? 1.0010001 : 1.001, S.s_hi[b] = gap ? 1.0030001 : 1.003;
     const HandedStations h = StationsHandedOf(w.device, w.split, w.split_result,
-                                              w.preflight, w.process, w.facts);
+                                              w.preflight, w.process, w.facts, {});
     REQUIRE(h.not_handed.at("WEIGHT-0").first == 3);  // row z is WEIGHT-0 still
     for (std::size_t i = 0; i < h.stations.problems.size(); i++)
     {
@@ -522,8 +522,8 @@ TEST_CASE(
   const SmpFixtureFiles f = ReadStationFiles(dir);
   WiringFixture w;
   FillWiringFixture(w, f, doc);
-  const HandedStations base =
-      StationsHandedOf(w.device, w.split, w.split_result, w.preflight, w.process, w.facts);
+  const HandedStations base = StationsHandedOf(w.device, w.split, w.split_result,
+                                               w.preflight, w.process, w.facts, {});
   REQUIRE(!base.stations.problems.empty());
   // The first handed station's home (its own stretch 100 + k) gets owner row 0.
   const std::int64_t k = base.stations.problems.front().station;
@@ -540,11 +540,60 @@ TEST_CASE(
     INFO("flags " << int(flags));
     w.split_result.owners.list.flags = {flags};
     const HandedStations h = StationsHandedOf(w.device, w.split, w.split_result,
-                                              w.preflight, w.process, w.facts);
+                                              w.preflight, w.process, w.facts, {});
     CHECK_NOTHROW(CheckStationLedger(h));
     CHECK(h.stations.problems.size() + 1 == base.stations.problems.size());
     CHECK(h.stations.problems.front().station != k);
     CHECK(h.not_handed.at(word).first == 1);
     CHECK(h.not_handed.size() == base.not_handed.size() + 1);
   }
+}
+
+TEST_CASE("IdentificationV2 wiring A 3D STRETCH HELD BY A ROW WITH A SIDE WORD: its "
+          "stations are not handed, counted by the word in the station ledger (MINORS 150)",
+          "[identificationv2][Serial]")
+{
+  const fs::path dir = fs::path(PALACE_TEST_DATA_DIR) / "identificationv2" / "stationsmp";
+  const nlohmann::json doc = nlohmann::json::parse(FileBytes(dir / "expected.json"));
+  const SmpFixtureFiles f = ReadStationFiles(dir);
+  WiringFixture w;
+  FillWiringFixture(w, f, doc);
+  // The fixture's handed stations are all T1: the first one is made a 3D stretch's station
+  // (StationSmpOf does not read the claim kind), its stretch read as a ClaimSet id.
+  const HandedStations t1 = StationsHandedOf(w.device, w.split, w.split_result, w.preflight,
+                                             w.process, w.facts, {});
+  REQUIRE(!t1.stations.problems.empty());
+  const auto k0 = static_cast<std::size_t>(t1.stations.problems.front().station);
+  w.device.stations.stations.claim_kind.at(k0) = kClaimKind3D;
+  const HandedStations base = StationsHandedOf(w.device, w.split, w.split_result,
+                                               w.preflight, w.process, w.facts, {});
+  const auto &L = base.stations;
+  REQUIRE(L.problems.size() == t1.stations.problems.size());
+  const auto first3d = std::find(L.claim_kind.begin(), L.claim_kind.end(), kClaimKind3D);
+  REQUIRE(first3d != L.claim_kind.end());
+  const std::int32_t stretch = L.stretch.at(
+      static_cast<std::size_t>(first3d - L.claim_kind.begin()));  // a ClaimSet id
+  std::size_t on_stretch = 0, t1_same_id = 0;
+  for (std::size_t i = 0; i < L.problems.size(); i++)
+  {
+    on_stretch += (L.claim_kind[i] == kClaimKind3D && L.stretch[i] == stretch) ? 1 : 0;
+    t1_same_id += (L.claim_kind[i] == kClaimKindT1 && L.stretch[i] == stretch) ? 1 : 0;
+  }
+  const std::map<std::int32_t, NotHanded> side = {
+      {stretch, NotHanded::kMetalSideUndecided}};
+  const HandedStations h = StationsHandedOf(w.device, w.split, w.split_result, w.preflight,
+                                            w.process, w.facts, side);
+  CHECK_NOTHROW(CheckStationLedger(h));
+  // Every station of that 3D stretch RAW by the word; a T1 home of the same id untouched.
+  CHECK(h.stations.problems.size() + on_stretch == L.problems.size());
+  CHECK(h.not_handed.at("METAL-SIDE-UNDECIDED").first ==
+        static_cast<std::int64_t>(on_stretch));
+  std::size_t t1_kept = 0;
+  for (std::size_t i = 0; i < h.stations.problems.size(); i++)
+  {
+    CHECK(!(h.stations.claim_kind[i] == kClaimKind3D && h.stations.stretch[i] == stretch));
+    t1_kept +=
+        (h.stations.claim_kind[i] == kClaimKindT1 && h.stations.stretch[i] == stretch);
+  }
+  CHECK(t1_kept == t1_same_id);
 }

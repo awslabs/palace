@@ -22,7 +22,7 @@ namespace palace::identv2
 namespace
 {
 
-constexpr const char *kEnergiesSite = "the serving's energies (lane idv2-wire, W3)";
+constexpr const char *kEnergiesSite = "the serving";  // every caller's: each text its own
 
 }  // namespace
 
@@ -139,21 +139,16 @@ void ServeChunk(mfem::ParMesh &mesh, const std::vector<ServedPlacement> &block,
         {
           continue;  // CONDUCTORS at this part: the fallback's
         }
-        // THE CONTACT CHECK (WR-R32): each readable piece's mean against its group's pooled
-        // mean V_k over the wall's largest |phi - V_0|; beyond the bar CONDUCTORS.
+        // THE CONTACT CHECK (WR-R32, WR-R83): each readable piece's mean against its
+        // group's pooled mean V_k over the drive; beyond the round-off bar CONDUCTORS.
+        // IMPLIED by the spread check above under the one bar (a piece's points are among
+        // the points the spread reads): it cannot refuse alone; kept for its counts.
         const auto at = std::span<const double>(values.at(f)).subspan(v0, nv);
         const std::vector<double> phi(at.begin(), at.end());
-        const double v_ref = pf.groups.potential.empty()
-                                 ? std::numeric_limits<double>::quiet_NaN()
-                                 : pf.groups.potential[0];
-        double scale = 0.0;  // NaN values (and no group) leave it: then 0, not read
-        for (const double x : phi)
-        {
-          scale = std::max(scale, std::abs(x - v_ref));
-        }
         pf.contact = ContactRunDeparture(pieces, std::span(&phi, 1),
-                                         std::span(&pf.groups.potential, 1), scale);
-        if (pf.contact > kContactRunBar)
+                                         std::span(&pf.groups.potential, 1),
+                                         std::abs(excitation[f]));
+        if (pf.contact > kRoundOffBar)
         {
           pf.groups.conductors = true;
           continue;
@@ -191,6 +186,28 @@ void ServeChunk(mfem::ParMesh &mesh, const std::vector<ServedPlacement> &block,
   {
     consumer(WalkedChunk{members, chunk, located, walked, held, out, false});
   }
+}
+
+// What makes a taken model one the product cannot use (WR-R77 m6, WR-R86), read before its
+// placement is walked (empty: none): its wall's sheet flags not one a vertex (what
+// WallContactRuns reads beyond the load's STRUCTURE check), or a Type of record of which it
+// stores no response (what RecordsOfPlacement reads).
+std::string ModelMalformed(const StoredBuild &build)
+{
+  if (build.sheet.size() != build.stored.group.size())
+  {
+    return "its wall's sheet flags are not one a vertex";
+  }
+  for (const char *type : kServedTypeNames)
+  {
+    const auto &r = build.stored.responses;
+    if (std::none_of(r.begin(), r.end(),
+                     [&](const StoredResponse &x) { return x.type == type; }))
+    {
+      return fmt::format("it stores no {} response", type);
+    }
+  }
+  return {};
 }
 
 }  // namespace
@@ -263,6 +280,16 @@ void TakeStoredModel(ServedPlacement &sp, HeldEntries &held, const fs::path &sto
   if (sp.sub_slots.empty() || sp.excess[0] > bound || sp.excess[1] > bound)
   {
     out.by = ServedBy::kSectionSlots, out.word = kSubSlotRefusalReason;
+  }
+  else if (const auto malformed = ModelMalformed(build); !malformed.empty())
+  {
+    // Never a stop where a fallback will do; the reason is told (a builders' defect: the
+    // load refuses both forms, so this is a guard).
+    out.by = ServedBy::kSectionMalformed, out.word = kModelMalformedWord;
+    Mpi::Warning(MPI_COMM_SELF,
+                 "identification v2: owner {}: its taken model {} is {} ({}): the owner "
+                 "goes to its own station runs",
+                 c.placement.owner, c.placement.build, kModelMalformedWord, malformed);
   }
 }
 

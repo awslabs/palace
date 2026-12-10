@@ -159,12 +159,19 @@ std::vector<SectionFoot> SectionFeet(const SectionProblem &p,
   {
     const auto &ids = smp_groups[k];
     double widest = 0.0;  // the point's guarantee: an interval wider than 2 t
+    int wj = -1;          // the widest's sheet and index (ties: own sheet, smallest x0)
+    std::size_t wi = 0;
     for (int j = 0; j < 2; j++)
     {
       for (std::size_t i = 0; (j == 0 || p.facing) && i < p.x0[j].size(); i++)
       {
         const bool of = std::find(ids.begin(), ids.end(), p.group[j].at(i)) != ids.end();
-        widest = of ? std::max(widest, p.x1[j][i] - p.x0[j][i]) : widest;
+        const double w = p.x1[j][i] - p.x0[j][i];
+        if (of &&
+            (wj < 0 || w > widest || (w == widest && j == wj && p.x0[j][i] < p.x0[wj][wi])))
+        {
+          widest = std::max(w, 0.0), wj = j, wi = i;
+        }
       }
     }
     const auto point = SectionGroupFramePoints(p, smp_groups.subspan(k, 1), t_um);
@@ -175,7 +182,17 @@ std::vector<SectionFoot> SectionFeet(const SectionProblem &p,
       continue;
     }
     SectionFoot foot;
-    foot.group = static_cast<int>(k), foot.point = point->front();
+    // WM-R72 (A): the point of the widest interval, from the wiring's list of a point at
+    // every interval read (B-M1): the one on the widest's sheet that lies inside it.
+    const double wy = (wj == 0) ? 0.0 : p.g;
+    const auto at = std::find_if(
+        point->front().begin(), point->front().end(), [&](const std::array<double, 2> &q)
+        { return q[1] == wy && q[0] >= p.x0[wj][wi] && q[0] <= p.x1[wj][wi]; });
+    if (at == point->front().end())
+    {
+      throw std::logic_error("FOOT: no point of a section group's widest interval");
+    }
+    foot.group = static_cast<int>(k), foot.point = *at;
     const double y = foot.point[1], g = p.facing ? p.g : 1.0;  // toward the other sheet
     foot.side = (y == 0.0) ? (g > 0.0 ? 1.0 : -1.0) : (g > 0.0 ? -1.0 : 1.0);
     for (const double x : {p.a, -p.a})  // the first sub-segment holding (x, y)
@@ -447,7 +464,7 @@ SectionIntegrand MaxwellSectionIntegrand(MaxwellSectionState &state)
     groups.spread.assign(G, 0.0);
     try
     {
-      const auto told = state.places.find(app);  // the feet member's (WR-R54)
+      const auto told = state.places.find({app, j});  // the feet member's (WR-R54, R75)
       const SectionReadKey key{build.row.name,
                                (told != state.places.end()) ? told->second : 0};
       FormSectionReads(state, build, key.second);
@@ -489,11 +506,11 @@ SectionIntegrand MaxwellSectionIntegrand(MaxwellSectionState &state)
       groups.conductors = true;
     }
   };
-  out.feet =
-      [&state](std::size_t app, std::size_t, const StoredBuild &build, std::uint8_t places)
+  out.feet = [&state](std::size_t app, std::size_t j, const StoredBuild &build,
+                      std::uint8_t places)
   {
     std::vector<std::array<double, 6>> segments;
-    state.places[app] = places;  // the station member's key (WR-R54; WM-R37)
+    state.places[{app, j}] = places;  // the station member's key (WR-R54, R75; WM-R37)
     try
     {
       FormSectionReads(state, build, places);
@@ -603,15 +620,24 @@ std::vector<MaxwellSectionScale> FinishMaxwellSections(
     }
     const auto in = entering(ai);
     const auto &st = stretches.at(app.stretch);
-    const SectionReadKey key{st.build, st.unread_places};  // the station member's key
-    if (const auto m = state.masked.find(key); m != state.masked.end())
+    const auto pieces =  // a piece a byte (WR-R75: what a split run was); none: one, 0
+        st.unread_places.empty() ? std::vector<std::uint8_t>{0} : st.unread_places;
+    const auto key_at = [&](std::size_t j)  // the station member's key of station j
     {
-      for (std::size_t f = 0; f < fields; f++)
+      const auto told = state.places.find({ai, j});
+      return SectionReadKey{st.build, (told != state.places.end()) ? told->second : 0};
+    };
+    // Summed over the stretch's pieces, each piece's numbers where a station read its
+    // places (its key formed).
+    for (const std::uint8_t places : pieces)
+    {
+      const auto m = state.masked.find(SectionReadKey{st.build, places});
+      for (std::size_t f = 0; m != state.masked.end() && f < fields; f++)
       {
         auto &x = masked[f];
         x[0] += of_pass(ai, f) ? m->second[0] : 0.0;
         x[2] += of_pass(ai, f) ? m->second[1] : 0.0;
-        x[1] += of_pass(ai, f) ? static_cast<double>(std::popcount(st.unread_places)) : 0.0;
+        x[1] += of_pass(ai, f) ? static_cast<double>(std::popcount(places)) : 0.0;
       }
     }
     for (std::size_t f = 0; f < fields; f++)
@@ -624,6 +650,7 @@ std::vector<MaxwellSectionScale> FinishMaxwellSections(
       double reading_own = 0.0, misclosure_own = 0.0,
              uncovered = 0.0;                      // M1 MAJOR-2, MINOR-6
       const MaxwellStationRead *footed = nullptr;  // the station of the largest foot's
+      std::size_t footed_j = 0;                    // and its index (its own key)
       double wall_scale = MaxwellRunCheck::kNaN;
       std::array<std::vector<double>, 2> spread;
       for (std::size_t part = 0; part < 2; part++)
@@ -644,7 +671,7 @@ std::vector<MaxwellSectionScale> FinishMaxwellSections(
         }
         if (rd.foot_at >= 0 && rd.foot >= foot)
         {
-          foot = rd.foot, footed = &rd;
+          foot = rd.foot, footed = &rd, footed_j = j;
         }
         misclosure = std::max(misclosure, std::hypot(rd.misclosure[0], rd.misclosure[1]));
         if (rd.contact_scale > 0.0)  // over the station wall's OWN scale (information)
@@ -693,7 +720,7 @@ std::vector<MaxwellSectionScale> FinishMaxwellSections(
         x.misclosure = misclosure, x.misclosure_rel = misclosure / scale;
         x.reading_own = reading_own, x.misclosure_own = misclosure_own;
         x.uncovered = uncovered;
-        const auto feet = state.feet.find(key);
+        const auto feet = state.feet.find(key_at(footed_j));
         if (footed && feet != state.feet.end())  // WM-R33: the largest difference's foot
         {
           const auto fa = static_cast<std::size_t>(footed->foot_at);
@@ -704,10 +731,14 @@ std::vector<MaxwellSectionScale> FinishMaxwellSections(
         }
         rows->push_back(std::move(x));
       }
-      const auto runs = state.runs.find(key);
-      const bool sliver = runs != state.runs.end() &&
-                          std::any_of(runs->second.begin(), runs->second.end(),
-                                      [](const ContactRun &r) { return !r.readable; });
+      bool sliver = false;  // a sliver stays in every piece's runs (not read either way)
+      for (const std::uint8_t places : pieces)
+      {
+        const auto runs = state.runs.find(SectionReadKey{st.build, places});
+        sliver = sliver || (runs != state.runs.end() &&
+                            std::any_of(runs->second.begin(), runs->second.end(),
+                                        [](const ContactRun &r) { return !r.readable; }));
+      }
       auto &o = out[f];
       o.largest_passing =
           by_contact ? o.largest_passing : std::max(o.largest_passing, contact);

@@ -76,3 +76,22 @@ def read_leg(leg_dir, rows, R_um, slots):
         out["Q"][key], out["QC"][key] = Q[2:, 2:].copy(), np.array([Q[0, 0], Q[1, 1]])
         out["QX"][key] = Q[:2, 2:].copy()
     return out
+
+
+PALACE_JSON = os.path.join("postpro", "palace.json")
+
+
+def solver_counts(leg_dir):
+    """THE FGMRES CHECK'S MINOR-3 (P10BC-R183 (3)): {total_its, total_solves, its_above_solves} of a solved leg from its own
+    output (postpro/palace.json LinearSolver: TotalIts, TotalSolves). The flag is set where the linear solver took more
+    iterations than solves (the exact factorisation converges in one a source; a leg iterating more holds more Krylov
+    memory): information, no refusal. A leg whose output holds no such numbers: both null, the flag null."""
+    p = os.path.join(leg_dir, PALACE_JSON)
+    ls = {}
+    if os.path.isfile(p):
+        with open(p) as f:
+            ls = json.load(f).get("LinearSolver") or {}
+    its, solves = ls.get("TotalIts"), ls.get("TotalSolves")
+    if not (type(its) is int and type(solves) is int):
+        return {"total_its": None, "total_solves": None, "its_above_solves": None}
+    return {"total_its": its, "total_solves": solves, "its_above_solves": its > solves}

@@ -1539,7 +1539,8 @@ TEST_CASE("IdentificationV2 Maxwell sections: MXS-10 the places the lookup did n
         const auto owner = static_cast<std::int64_t>(6 * stretches.size());
         stretches.push_back(Stretch(owner, 0.0, 0.0, 1, member));
         stretches.back().build = fmt::format("sec{}", entry);
-        stretches.back().unread_places = places;
+        stretches.back().places_xi = {0.0};  // one piece (WR-R75)
+        stretches.back().unread_places = {places};
       }
     }
     auto mx = Run(mesh, stretches, held, f, p, true, t);

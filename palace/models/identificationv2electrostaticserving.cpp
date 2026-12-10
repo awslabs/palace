@@ -14,6 +14,8 @@
 #include "fem/coefficient.hpp"
 #include "fem/gridfunction.hpp"
 #include "models/identificationv2.hpp"
+#include "models/identificationv2conductors.hpp"
+#include "models/identificationv2elementimage.hpp"
 #include "models/identificationv2library.hpp"
 #include "models/identificationv2walk.hpp"
 #include "models/identificationv2wiring.hpp"
@@ -60,10 +62,16 @@ double InterfaceDensityAt(mfem::Coefficient &coefficient, mfem::ParMesh &mesh,
   image -= point;
   const double off = image.Normlinf(), scale = std::sqrt(std::abs(T.Weight()));
   // The bar: 1e-10 of the element's scale, plus 64 ulps of the point (its coordinates'
-  // own rounding, which a tiny element far from the origin would not hold).
+  // own rounding, which a tiny element far from the origin would not hold). THE IMAGE
+  // DECIDES (E-21, ruling CN-R48): within the bar the sample is a point of its element
+  // whatever the map's flag; a flag other than Inside so accepted is only counted.
   const double bar =
       1.0e-10 * scale + 64.0 * std::numeric_limits<double>::epsilon() * point.Normlinf();
-  if (found == mfem::InverseElementTransformation::Unknown || !(off <= bar))
+  if (off <= bar && found != mfem::InverseElementTransformation::Inside)
+  {
+    CountSampleAcceptedByImage(found);
+  }
+  if (!(off <= bar))
   {
     throw std::runtime_error(fmt::format(
         "IDENTIFICATION v2 STOP in the serving: a sample of target interface {} is not a "
@@ -286,6 +294,21 @@ double Of(const V2Totals &totals, ServedBy by, std::size_t type)
 
 }  // namespace
 
+// Every cause of ServedBy named (an array of fewer initializers would hold a null name).
+static_assert(
+    []
+    {
+      for (const char *name : kCauseNames)
+      {
+        if (name == nullptr)
+        {
+          return false;
+        }
+      }
+      return true;
+    }(),
+    "a cause of ServedBy without its name");
+
 std::string V2CoverageLine(int source, std::size_t type, const V2Totals &totals,
                            const MaServed &ma)
 {
@@ -309,16 +332,16 @@ std::string V2CoverageLine(int source, std::size_t type, const V2Totals &totals,
   line += fmt::format(
       "served {:.2f} % of the near-edge energy N_T {:.6e} J: 3D models {:.2f} %, sections "
       "{:.2f} % (section owners {:.2f} %, NOT-BUILT {:.2f} %, run-time fallbacks DRIVE "
-      "{:.2f} %, SLOTS {:.2f} %, CONDUCTORS {:.2f} %, UNANCHORED {:.2f} %); raw {:.2f} % "
-      "by "
-      "word {{",
+      "{:.2f} %, SLOTS {:.2f} %, CONDUCTORS {:.2f} %, UNANCHORED {:.2f} %, MODEL-MALFORMED "
+      "{:.2f} %); raw {:.2f} % by word {{",
       pc(served), N, pc(Of(totals, ServedBy::kStoredModel, type)), pc(sections),
       pc(Of(totals, ServedBy::kSectionOwner, type)),
       pc(Of(totals, ServedBy::kSectionNotBuilt, type)),
       pc(Of(totals, ServedBy::kSectionDrive, type)),
       pc(Of(totals, ServedBy::kSectionSlots, type)),
       pc(Of(totals, ServedBy::kSectionConductors, type)),
-      pc(Of(totals, ServedBy::kSectionUnanchored, type)), pc(raw));
+      pc(Of(totals, ServedBy::kSectionUnanchored, type)),
+      pc(Of(totals, ServedBy::kSectionMalformed, type)), pc(raw));
   bool first = true;
   for (const auto &[word, energy] : totals.raw_by_word)
   {
@@ -385,6 +408,9 @@ nlohmann::json SourceMetadata(int source, const ServedPartResult &part, std::int
                                 {"SplitUnits", r.split_units},
                                 {"SplitEnergy", r.split_energy},
                                 {"CrossingServed", r.crossing_served},
+                                {"ClippedShares", r.clipped_shares},  // MAJOR-1 (C)
+                                {"ClippedServed", r.clipped_served},
+                                {"QuadratureGap", r.box_quadrature_gap},  // C m3
                                 {"NearEdge", r.box_near},
                                 {"RawNearEdge", r.box_raw}});
     }
@@ -404,56 +430,63 @@ nlohmann::json SourceMetadata(int source, const ServedPartResult &part, std::int
                   {"ContactSliver3D", c.placements_sliver},
                   {"ContactLargestPassing", finite_or_null(c.largest_passing)},
                   {"ContactSmallestRefused", finite_or_null(c.smallest_refused)},
+                  {"SpreadLargestPassing", finite_or_null(c.spread_largest_passing)},
+                  {"SpreadSmallestRefused", finite_or_null(c.spread_smallest_refused)},
                   {"ContactUnreadRows3D", c.unread_rows},
                   {"ContactUnreadPlacements3D", c.unread_placements},
                   {"ContactUnreadRunsSections", c.unread_section_runs},
                   {"ContactUnreadPlacesSections", c.unread_section_places},
                   {"ContactBlindGroupsSections", c.blind_section_groups}};
+  for (std::size_t T = 0; T < kServedTypes; T++)  // review B m5: beside the counts
+  {
+    s["Reading"]["ContactUnreadServedShareSections"][kServedTypeNames[T]] =
+        c.unread_served_share[T];
+  }
   return s;
+}
+
+// WR-R66 (4): the device's conductors at two prescribed potentials, named (all in the json,
+// the first three in the line); never a stop.
+nlohmann::json TwoPotentialConductorsJson(const WiringRoot &w, const IoData &iodata,
+                                          std::string &line)
+{
+  nlohmann::json named = nlohmann::json::array();
+  for (const auto &c : TwoPotentialConductorsOf(
+           w.conductor_attributes, PrescribedPotentialWords(iodata.boundaries)))
+  {
+    const auto i = static_cast<std::size_t>(c.conductor);
+    const auto &x = w.conductor_name.at(i);
+    const std::array<double, 3> um{x[0] * w.to_um, x[1] * w.to_um, x[2] * w.to_um};
+    named.push_back({{"Conductor", c.conductor},
+                     {"NameUm", um},
+                     {"Potentials", c.potentials},
+                     {"Attributes", w.conductor_attributes[i]}});
+    std::string words;
+    for (const auto &p : c.potentials)
+    {
+      words += (words.empty() ? "" : ", ") + p;
+    }
+    line += (named.size() <= 3)
+                ? fmt::format("; conductor {} at ({:.6g}, {:.6g}, {:.6g}) um: {}",
+                              c.conductor, um[0], um[1], um[2], words)
+                : "";
+  }
+  return named;
 }
 
 }  // namespace
 
-ElectrostaticServing
-ServeElectrostaticRun(const IoData &iodata, const ResponseCorrection &request,
-                      LaplaceOperator &laplace_op, const SurfacePostOperator &surf,
-                      const ServingRoute &route, std::span<const Vector> V,
-                      std::span<const SourceRawEnergies> raw,
-                      const std::map<int, std::string> &types, const std::set<int> &regions)
+namespace
 {
-  if (raw.size() != V.size())
-  {
-    throw std::logic_error(fmt::format(
-        "identification v2 serving: raw energies of {} sources for {} solved sources",
-        raw.size(), V.size()));
-  }
-  const SolvedRun run = ElectrostaticSolvedRun(iodata, request, laplace_op,
-                                               laplace_op.GetMaterialOp(), surf, V);
-  mfem::ParFiniteElementSpace &h1 = laplace_op.GetH1Space().Get();
-  std::vector<std::unique_ptr<mfem::ParGridFunction>> potentials;
-  std::vector<SolvedPart> parts;
-  for (std::size_t k = 0; k < V.size(); k++)
-  {
-    auto &phi = *potentials.emplace_back(std::make_unique<mfem::ParGridFunction>(&h1));
-    phi.SetFromTrueDofs(V[k]);
-    phi *= run.volt;  // the potential in volts (a stored Q is J per V^2)
-    parts.push_back(SolvedPartOf(raw[k], run.entries, phi));
-  }
-  ElectrostaticServing out;
-  const auto serving = std::chrono::steady_clock::now();
-  out.solve = ServeSolvedRun(laplace_op.GetH1Space().GetParMesh(), route, parts, run);
-  MPI_Comm comm = laplace_op.GetComm();
-  const std::chrono::duration<double> served = std::chrono::steady_clock::now() - serving;
-  Mpi::Print(
-      comm,
-      "Identification v2 serving, stage times: the serving after the solve (the plan, "
-      "the stored models, the sections, the cells' ledgers, the totals) {:.2f} s; the "
-      "root's high water {:.3f} GB\n",
-      served.count(), double(memory_reporting::GetPeakMemory()) / 1e9);
-  if (!Mpi::Root(comm))
-  {
-    return out;
-  }
+
+// THE ROOT'S ROWS (review C minor 4): the lines, rows and palace.json words a served run
+// forms on the root alone after the serving's last collective (ServeElectrostaticRun tells
+// a failure here on every rank by name).
+void ServedRootRows(const IoData &iodata, const ResponseCorrection &request,
+                    const ServingRoute &route, std::span<const SourceRawEnergies> raw,
+                    const std::map<int, std::string> &types, const std::set<int> &regions,
+                    const SolvedRun &run, MPI_Comm comm, ElectrostaticServing &out)
+{
   const CoverageThresholds bars{request.coverage.build_target,
                                 request.coverage.max_uncovered_share};
   const std::string words =
@@ -502,6 +535,77 @@ ServeElectrostaticRun(const IoData &iodata, const ResponseCorrection &request,
   out.metadata["Words"] = words;
   out.metadata["Records"] = out.solve.records.size();
   out.metadata["MaLibraryConvergenceBar"] = kMaLibraryConvergenceBar;
+  if (route.root)
+  {
+    std::string first;
+    const auto named = TwoPotentialConductorsJson(*route.root, iodata, first);
+    Mpi::Print(
+        comm,
+        "Identification v2 conductors: {} carry two prescribed potentials (a terminal "
+        "configuration made by attribute must hold one potential a connected "
+        "conductor){}\n",
+        named.size(), first);
+    out.metadata["TwoPotentialConductors"] = {{"Count", named.size()},
+                                              {"Conductors", named}};
+  }
+}
+
+}  // namespace
+
+ElectrostaticServing
+ServeElectrostaticRun(const IoData &iodata, const ResponseCorrection &request,
+                      LaplaceOperator &laplace_op, const SurfacePostOperator &surf,
+                      const ServingRoute &route, std::span<const Vector> V,
+                      std::span<const SourceRawEnergies> raw,
+                      const std::map<int, std::string> &types, const std::set<int> &regions)
+{
+  if (raw.size() != V.size())
+  {
+    throw std::logic_error(fmt::format(
+        "identification v2 serving: raw energies of {} sources for {} solved sources",
+        raw.size(), V.size()));
+  }
+  const SolvedRun run = ElectrostaticSolvedRun(iodata, request, laplace_op,
+                                               laplace_op.GetMaterialOp(), surf, V);
+  mfem::ParFiniteElementSpace &h1 = laplace_op.GetH1Space().Get();
+  std::vector<std::unique_ptr<mfem::ParGridFunction>> potentials;
+  std::vector<SolvedPart> parts;
+  for (std::size_t k = 0; k < V.size(); k++)
+  {
+    auto &phi = *potentials.emplace_back(std::make_unique<mfem::ParGridFunction>(&h1));
+    phi.SetFromTrueDofs(V[k]);
+    phi *= run.volt;  // the potential in volts (a stored Q is J per V^2)
+    parts.push_back(SolvedPartOf(raw[k], run.entries, phi));
+  }
+  ElectrostaticServing out;
+  const auto serving = std::chrono::steady_clock::now();
+  out.solve = ServeSolvedRun(laplace_op.GetH1Space().GetParMesh(), route, parts, run);
+  MPI_Comm comm = laplace_op.GetComm();
+  NoteSamplesAcceptedByImage(comm, out.metadata);  // E-21a: all ranks
+  const std::chrono::duration<double> served = std::chrono::steady_clock::now() - serving;
+  Mpi::Print(
+      comm,
+      "Identification v2 serving, stage times: the serving after the solve (the plan, "
+      "the stored models, the sections, the cells' ledgers, the totals) {:.2f} s; the "
+      "root's high water {:.3f} GB\n",
+      served.count(), double(memory_reporting::GetPeakMemory()) / 1e9);
+  out.metadata["PointsUnconvergedAcceptedByImage"] =
+      NotePointsAcceptedByImage(comm);  // WR-R81: the walk's and the locators', all ranks
+  // The root's rows (review C minor 4): a failure there is told on every rank by name,
+  // never an end of the job by std::terminate on the root alone.
+  std::string stop;
+  if (Mpi::Root(comm))
+  {
+    try
+    {
+      ServedRootRows(iodata, request, route, raw, types, regions, run, comm, out);
+    }
+    catch (const std::exception &e)
+    {
+      stop = std::string("identification v2 serving, the root's rows: ") + e.what();
+    }
+  }
+  StopOnRootText(comm, stop);
   return out;
 }
 
@@ -512,11 +616,15 @@ void WriteServedOwnersTable(const std::string &path, const ServedSolve &solve,
   TableWithCSVFile file(path);
   auto &table = file.table;
   table.insert(Column::Integer("source", "source"));
-  table.insert(Column::Integer("owner", "owner"));
+  table.insert(Column::Integer("owner_h", "owner h (hand-over index)"));  // WR-R47 (2)
+  table.insert(Column::Integer("owner_c", "owner c (canonical index)"));
   table.insert(Column::Integer("row", "OwnerList row"));
   table.insert(Column::Integer("run", "run"));
   table.insert(Column::Text("by", "served by"));
   table.insert(Column::Text("word", "word"));
+  table.insert(Column::Text("entry_list", "stored list"));  // WR-R47 (2)
+  table.insert(Column::Text("entry_key", "stored key"));
+  table.insert(Column::Text("entry_build", "stored build"));
   for (const char *kind : {"served", "thin"})
   {
     for (std::size_t T = 0; T < kServedTypes; T++)
@@ -524,6 +632,11 @@ void WriteServedOwnersTable(const std::string &path, const ServedSolve &solve,
       table.insert(fmt::format("{}_{}", kind, kServedTypeNames[T]),
                    fmt::format("{} {} (J)", kind, kServedTypeNames[T]));
     }
+  }
+  for (std::size_t T = 0; T < kServedTypes; T++)  // review B m4: its target region at T
+  {
+    table.insert(Column::Integer(fmt::format("holds_{}", kServedTypeNames[T]),
+                                 fmt::format("holds target {}", kServedTypeNames[T])));
   }
   if (!source_points.empty())  // a Maxwell run's (named edit E-23)
   {
@@ -541,14 +654,21 @@ void WriteServedOwnersTable(const std::string &path, const ServedSolve &solve,
   table.insert("cell_stored", "stored cell energy (J)");
   table.insert(Column::Integer("pieces_without_d", "pieces without D"));
   table.insert(Column::Text("cell_word", "cell form"));
-  if (solve.box_thin.size() != solve.boxed_entries.size())
+  if (solve.box_thin.size() != solve.boxed_entries.size() ||
+      solve.box_served.size() != solve.boxed_entries.size() ||
+      solve.owner_c.size() != solve.records.size() ||
+      solve.stored_entry.size() != solve.records.size())
   {
-    throw std::logic_error("identification v2 serving: a box's column without its entry");
+    throw std::logic_error(
+        "identification v2 serving: a box's column without its entry, or a record without "
+        "its canonical owner or its stored entry");
   }
   for (std::size_t j = 0; j < solve.boxed_entries.size(); j++)  // WR-R31 (addition)
   {
     table.insert(fmt::format("box_{}", solve.boxed_entries[j]),
                  fmt::format("thin in box {} (J)", solve.boxed_entries[j]));
+    table.insert(fmt::format("box_served_{}", solve.boxed_entries[j]),  // WR-R42
+                 fmt::format("served in box {} (J)", solve.boxed_entries[j]));
   }
   for (std::size_t k = 0; k < solve.records.size(); k++)
   {
@@ -561,15 +681,27 @@ void WriteServedOwnersTable(const std::string &path, const ServedSolve &solve,
           "identification v2 serving: a record of part {} of {} sources", f, raw.size()));
     }
     table["source"] << static_cast<double>(raw[f].source);
-    table["owner"] << static_cast<double>(r.owner);
+    table["owner_h"] << static_cast<double>(r.owner);
+    table["owner_c"] << static_cast<double>(solve.owner_c[k]);
     table["row"] << static_cast<double>(r.row);
     table["run"] << static_cast<double>(served.run);
     table["by"] << std::string(kCauseNames.at(static_cast<std::size_t>(r.by)));
     table["word"] << (r.word.empty() ? std::string("-") : r.word);
+    const StoredEntryName &entry = solve.stored_entry[k];
+    for (const auto &[name, text] :
+         {std::pair{"entry_list", &entry.list}, std::pair{"entry_key", &entry.key},
+          std::pair{"entry_build", &entry.build}})
+    {
+      table[name] << (text->empty() ? std::string("-") : *text);
+    }
     for (std::size_t T = 0; T < kServedTypes; T++)
     {
       table[fmt::format("served_{}", kServedTypeNames[T])] << r.served[T];
       table[fmt::format("thin_{}", kServedTypeNames[T])] << r.thin[T];
+    }
+    for (std::size_t T = 0; T < kServedTypes; T++)
+    {
+      table[fmt::format("holds_{}", kServedTypeNames[T])] << (served.holds[T] ? 1.0 : 0.0);
     }
     if (!source_points.empty())  // named edit E-23
     {
@@ -586,6 +718,8 @@ void WriteServedOwnersTable(const std::string &path, const ServedSolve &solve,
     for (std::size_t j = 0; j < solve.boxed_entries.size(); j++)
     {
       table[fmt::format("box_{}", solve.boxed_entries[j])] << solve.box_thin[j].at(k);
+      table[fmt::format("box_served_{}", solve.boxed_entries[j])]
+          << solve.box_served[j].at(k);
     }
   }
   file.WriteFullTableTrunc();
@@ -595,6 +729,24 @@ void WriteServedOwnersTable(const std::string &path, const ServedSolve &solve,
                             std::span<const SourceRawEnergies> raw)
 {
   WriteServedOwnersTable(path, solve, raw, {});  // named edit E-23: an electrostatic run's
+}
+
+void WriteServedOwnersFile(MPI_Comm comm, bool write, const std::string &path,
+                           const ServedSolve &solve, std::span<const SourceRawEnergies> raw)
+{
+  std::string stop;
+  if (write && Mpi::Root(comm))
+  {
+    try
+    {
+      WriteServedOwnersTable(path, solve, raw);
+    }
+    catch (const std::exception &e)
+    {
+      stop = std::string("identification v2 serving, the per-owner file: ") + e.what();
+    }
+  }
+  StopOnRootText(comm, stop);
 }
 
 }  // namespace palace::identv2

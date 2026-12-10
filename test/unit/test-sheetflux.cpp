@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
@@ -590,6 +591,38 @@ TEST_CASE_METHOD(
       estimator.RecoverFlux(e[i], d[i]);
     }
     auto batched = post_op.GetInterfaceElectricFieldEnergyMatrices(e, &d);
+    // The same pass with each field made into one scratch vector just before its grid
+    // function is filled (the electrostatic driver's form): the same matrices, bit for bit.
+    const auto one_at_a_time = post_op.GetInterfaceElectricFieldEnergyMatrices(
+        e.size(),
+        [&e](std::size_t i, Vector &scratch) -> const Vector &
+        {
+          scratch.SetSize(e[i].Size());
+          scratch = e[i];
+          return scratch;
+        },
+        &d);
+    REQUIRE(one_at_a_time.size() == batched.size());
+    for (const auto &[index, matrices] : batched)
+    {
+      const auto &others = one_at_a_time.at(index);
+      REQUIRE(others.size() == matrices.size());
+      for (std::size_t k = 0; k < matrices.size(); k++)
+      {
+        using Matrix = SurfacePostOperator::InterfaceResponseMatrix;
+        CHECK(others[k].distance == matrices[k].distance);
+        for (auto member :
+             {&Matrix::energy_total, &Matrix::energy_inside, &Matrix::energy_total_normal,
+              &Matrix::energy_inside_normal, &Matrix::energy_total_tangential,
+              &Matrix::energy_inside_tangential})
+        {
+          const mfem::DenseMatrix &a = matrices[k].*member, &b = others[k].*member;
+          CHECK((a.Height() == b.Height() && a.Width() == b.Width() &&
+                 std::memcmp(a.Data(), b.Data(), sizeof(double) * a.Height() * a.Width()) ==
+                     0));
+        }
+      }
+    }
     ResponseMatrices streamed;
     for (const auto &samples : post_op.CacheInterfaceResponseSamples())
     {

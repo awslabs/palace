@@ -32,7 +32,7 @@ class SurfacePostOperator;
 namespace palace::identv2
 {
 
-// THE RAW ENERGIES OF ONE SOURCE AS PALACE MEASURED THEM (Palace's units; lane idv2-wire,
+// THE RAW ENERGIES OF ONE SOURCE AS PALACE MEASURED THEM (Palace's units;
 // W6b): the field energy and, per postprocessing interface, its energy and loss tangent
 // (GetCachedElectrostaticEnergies after MeasureAndPrintAll), kept per source for the
 // serving after the source loop.
@@ -62,8 +62,8 @@ double InterfaceDensityAt(mfem::Coefficient &coefficient, mfem::ParMesh &mesh,
 // The causes' names (ServedBy's order) on the coverage line, in palace.json and the
 // per-owner file, of either route (one table: lane idv2-wire-mx, named edit E-22).
 inline constexpr std::array<const char *, kServedByCount> kServedByNames = {
-    "3D models", "section owners", "NOT-BUILT", "DRIVE",
-    "SLOTS",     "CONDUCTORS",     "raw",       "UNANCHORED"};
+    "3D models", "section owners", "NOT-BUILT",      "DRIVE", "SLOTS", "CONDUCTORS",
+    "raw",       "UNANCHORED",     "MODEL-MALFORMED"};
 
 // THE PER-OWNER FILE OF A MAXWELL RUN (lane idv2-wire-mx, named edit E-23; M2 m4):
 // WriteServedOwnersTable's file with, where `source_points` is not empty (one a source:
@@ -165,11 +165,23 @@ ElectrostaticServing ServeElectrostaticRun(
 
 // THE PER-OWNER FILE (surface-response-owners.csv; WR-R2 Q1 (A): written as today's patch
 // file is, under PatchEnergy), on the root through the table writer: one row a served
-// record (owner, OwnerList row, run, cause, word, served and thin energies per Type in J,
-// the cell form's energies and word and, one column a boxed target entry box_<index>, its
-// thin energy of the box's Type inside the box (WR-R31)) of each source.
+// record (owner h, the hand-over's index, and owner c, the canonical index of the
+// OwnerCells axis, in two named columns (WR-R47 (2)); OwnerList row, run, cause, word,
+// the stored entry that served it by list, key and build (StoredEntryName; '-': not
+// served), served and thin energies per Type in J, whether it holds a target region per
+// Type (holds_<Type> 1 or 0, ServedRecord::holds: a 0 thin with a 1 is a region at 0 field;
+// review B m4), the cell form's energies and word and,
+// two columns a boxed target entry, its thin energy of the box's Type inside the box
+// (box_<index>, WR-R31) and its served energy given to the box (box_served_<index>,
+// WR-R42)) of each source.
 void WriteServedOwnersTable(const std::string &path, const ServedSolve &solve,
                             std::span<const SourceRawEnergies> raw);
+// The electrostatic run's file (the three-argument WriteServedOwnersTable above),
+// collective (review C minor 4): the root writes it where `write`, and a failure of the
+// writer is told on every rank by name (StopOnRootText).
+void WriteServedOwnersFile(MPI_Comm comm, bool write, const std::string &path,
+                           const ServedSolve &solve,
+                           std::span<const SourceRawEnergies> raw);
 
 }  // namespace palace::identv2
 

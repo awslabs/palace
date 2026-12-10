@@ -19,6 +19,40 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### Interface Changes
 
+  - THE CHOLESKY FRONTS OF STRUMPACK, CHOSEN BY THE PROBLEM TYPE (rulings CF-R1, CF-R2,
+    CF-R11): for the symmetric positive definite matrix of an electrostatic or transient
+    problem, STRUMPACK factors its dense fronts by Cholesky (`F11 = L L^H`, one triangular
+    solve and a symmetric update: about half the operations of LU) and stores L once (no
+    `F12`, no pivots); its matrix equilibration, which would make the matrix unsymmetric, is
+    skipped. There is no key: as for its selective inversion, the problem type decides, when
+    no `"STRUMPACKCompressionType"` is set and STRUMPACK is a CPU build with the patch. The
+    other problem types keep the LU fronts: the curl-curl matrix of a magnetostatic problem
+    is only semi-definite, and the shifted preconditioner matrix of an eigenmode or driven
+    problem gains nothing. A front whose pivot block is not positive definite is factored by
+    LU (the answer stays right) and the log says how many; with `"Verbose"` 2 or more it
+    also says when every front was factored by Cholesky. Electrostatic results with
+    STRUMPACK, and transient results with the fixed-step integrators, move at round-off;
+    with the adaptive integrators (ARKODE, CVODE) the step control amplifies the round-off
+    change and transient results move within the integrator's tolerance (up to 3e-4 of a
+    table's largest entry, the step count by under one percent), as they already do between
+    one and two processes with LU. STRUMPACK may be built with or without OpenMP (the
+    patch gives its OpenMP triangular solves the transposed cases that the Cholesky fronts
+    use, in tasks). A new STRUMPACK patch of the superbuild and the Spack package
+    (`strumpack_cholesky_fronts.diff`). The key `"Solver"`/`"Linear"`/`"STRUMPACKCholesky"`
+    of SchemaVer 8-6-0 is removed. SchemaVer 9-0-0
+
+  - THE BLOCK SOLVE OF THE ELECTROSTATIC SOURCES (ruling AC-R1, AC-R2): a new key
+    `"Solver"`/`"Electrostatic"`/`"BlockSolveSize"` (absent or 0 by default: without it no
+    new code runs and every output is unchanged). With n > 0, the first source is solved as
+    before; then the right-hand sides of n sources at a time are solved by one application
+    of the sparse direct solver (`drivers/electrostaticblocksolve.hpp`), and each source's
+    block solution is the initial guess of its own Krylov solve: FGMRES tests it with one
+    operator application (0 iterations when it holds) and iterates on when it does not, so
+    every source keeps its own solve, count and printed lines; the log gains one line a
+    block. Values move at round-off. Requires STRUMPACK or MUMPS (SuperLU is refused: MFEM's
+    solver keeps the number of right-hand sides of its first solve), `"MGMaxLevels"` 1, `"KSPType"` FGMRES (or GMRES with `"PCSide"` Right) and `"InitialGuess"` true;
+    refused with a `"ResponseArchive"` mode and with a `"ResponseCorrection"`.
+    SchemaVer 8-5-0
   - THE TENTH SYNC WITH PALACE MAIN (438d6e65f3, the merge of #1308; decision 2544): upstream's
     plane-wave excitations (#1212), eigenmode Im{f} and Q from the energy balance (#1320), the
     MinQ search limit and the eigen AMR tolerances (#1205), MFEM's conformal tet marking
@@ -760,6 +794,25 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     orient a section); for OFF-PLANE and STATION-CHECK owners a station is served by a
     section only by the fallback rule of the order of serving, when the wiring lane rules
     it (rulings P6-R127, P7-R73).
+  - IDENTIFICATION v2, THE SERVING'S SAMPLE ON ITS ELEMENT: THE IMAGE DECIDES (lane
+    idv2-census, named edits E-21, E-21a, E-21b, E-21c; rulings CN-R48, CN-R50, CN-R51):
+    a sample of a target interface is a point of its boundary element when the image of
+    the reference point that MFEM's inverse map returns lies within the existing bar
+    (1e-10 x the element's scale + 64 ulps of the sample), whatever flag the map returns;
+    it no longer stops on the flag `Unknown` alone (an adaptive level's tiny boundary
+    triangle far from the origin: scale 1.5e-5, image 2e-16 off, Newton's reference
+    tolerance not reachable). Beyond the bar the named stop stands, on every rank. A
+    sample so accepted with a flag other than `Inside` is counted in TWO NAMED COUNTS by the
+    flag (ruling CN-R55): `Outside`, outside its element by design (the nodes of the cut
+    cells' signed decomposition of a circular segment, where the element's own polynomial
+    is read extended), and `Unknown`, with an unconverged inverse map accepted by the image
+    (rare; the one a gate watches): each serving of the new route (electrostatic and
+    Maxwell) prints both on one stage line, summed over the ranks, and writes `palace.json`
+    `SurfaceResponse.V2Serving.SamplesOutsideElementByDesign` and
+    `SurfaceResponse.V2Serving.SamplesUnconvergedAcceptedByImage` (a Maxwell run: the sums
+    over its batches, E-21c); the counts are reset at every serving.
+    Values unchanged where the flag was `Inside` or `Outside`; switch-off and old-route
+    outputs unchanged.
   - IDENTIFICATION v2, PACKAGE P7, THE WIRING (lane idv2-wire, in progress; rulings WR-R1,
     WR-R2): with the switch on and a Version-4 library the seam now HOLDS what it hands on:
     the hand-over and its owners' rows on every rank, the index's build names, and on the
@@ -1266,6 +1319,215 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     (now dropped once their records are formed), the heap's free pages are given back to
     the system (glibc's malloc_trim); the stage lines print the bytes given back. Outputs
     unchanged.
+  - IDENTIFICATION v2, A CONDUCTOR AT TWO PRESCRIBED POTENTIALS IS NAMED (lane idv2-wire,
+    ruling WR-R66 (4)): an electrostatic run on the new route prints one line naming the
+    device's connected conductors whose boundary attributes (their faces' and the merged
+    copies') are listed under two or more of PEC / Ground, a Terminal, a PrescribedPotential
+    or its terminal attributes, and palace.json counts and lists them
+    (SurfaceResponse.V2Serving.TwoPotentialConductors: the conductor, its name in um, its
+    words and attributes). Such a conductor is held at 1 V and 0 V at once (a terminal
+    configuration made by attribute must hold one potential a connected conductor); the
+    stored models' contact check refuses its owners as CONDUCTORS. Never a stop. Switch-off
+    outputs unchanged.
+  - IDENTIFICATION v2, A NOT-BUILT OWNER WITHOUT A RUN OF ITS OWN IS RAW IN THE PLAN (lane
+    idv2-wire, ruling WR-R61 (ii)): a 3D owner whose model is NOT-BUILT and whose stations
+    were all left unhanded (NOT-SECTION) holds no run, so no section can serve it: the
+    serving plan's line and counts now book it raw by its word NOT-BUILT, not under
+    'sections NOT-BUILT'. Its cells read NOT-BUILT in the coverage line as before; no energy
+    moves. Switch-off outputs unchanged.
+  - IDENTIFICATION v2, THE PER-OWNER FILE NAMES ITS RECORDS BY KEY (lane idv2-wire, rulings
+    WR-R47 (2), WR-R42): `surface-response-owners.csv` replaces its column 'owner' by two
+    named columns, 'owner h (hand-over index)' and 'owner c (canonical index)' (the axis of
+    the owner cells' arrays; -1 for a section home's run, keyed by its run), and gains per
+    boxed target entry the column 'served in box <index> (J)': the record's served energy
+    given to that box, so that a boxed row reads by hand as its raw energy minus the
+    records' thin energy in the box plus their served energy in it. Switch-off outputs
+    unchanged.
+  - IDENTIFICATION v2, THE PER-OWNER FILE NAMES THE STORED ENTRY OF EACH RECORD (lane
+    idv2-wire, ruling WR-R47 (2)): `surface-response-owners.csv` gains the columns 'stored
+    list' (Entries3D or Sections), 'stored key' and 'stored build': the entry of the store
+    that served the record, from the index the run read ('-' where the record is not
+    served). No value moves. Switch-off outputs unchanged.
+  - IDENTIFICATION v2, A 3D STRETCH OF AN OWNER RAW BY A SIDE WORD IS RAW IN THE STATION
+    LEDGER (lane idv2-wire, MINORS 150): the stations of a 3D owner's stretch whose owner
+    row carries OFF-PLANE or METAL-SIDE-UNDECIDED are no longer handed to the lookup (they
+    were handed and left uncounted); they are counted raw by that word in the station
+    ledger, as a section home's are (ruling P6-R123). No station of the twins or the chips
+    is of this kind. Switch-off outputs unchanged.
+  - IDENTIFICATION v2, RAW-SIDE IS A WORD OF THE OWNER CELLS' LEDGER (lane idv2-wire,
+    MINORS 147): the cells of an owner the split stage leaves raw by a side word (OFF-PLANE,
+    METAL-SIDE-UNDECIDED) are booked under their own label RAW-SIDE, not under
+    RAW-STATION-CHECK: the owner cells' line reads 'raw owners <n> RAW-STATION-CHECK, <m>
+    RAW-SIDE (...)', the dump's JSON counts 'RAW-SIDE owners' (the key 'RAW-STATION-CHECK
+    owners by the split stage's side words' is gone) and lists RAW-SIDE among its face
+    columns and crossing causes, `OwnerCells.face.npy` gains that column before the owners'
+    sum (11 columns), and the coverage line names the word. No energy moves.
+  - IDENTIFICATION v2, THE SERVING NEVER READS AN OWNER'S KEY END APART (lane idv2-wire,
+    MINORS 144): stated at the cell classifier and pinned by a case (the canonical key's
+    direction and metal side flipped together leave every class and energy bit for bit).
+    Switch-off outputs unchanged.
+  - IDENTIFICATION v2, THE WALK'S EXTRA SEGMENTS (lane idv2-wire; the Maxwell route's named
+    edit of the station walk, ruling WM-R28, taken byte for byte): a section integrand may
+    give per station extra segments in the stored section's coordinates (it is given the
+    stretch's places the lookup did not read, ruling WM-R37) that the same walk walks and
+    never loads, their pieces told before the station's read; without them the walk is
+    bit-equal (the electrostatic route gives none). Switch-off outputs unchanged.
+  - IDENTIFICATION v2, THE IMAGE DECIDES IN THE LOCATORS AND THE EXTENDED REFERENCES (lane
+    idv2-wire, ruling WR-R81; E-21's rule and bar): on a cell that is not a linear simplex,
+    the new route's locators (the walk, the stations' and the walls' vertex location) find
+    a point whose inverse map did not converge when the returned reference point lies inside
+    the cell by its geometry's check AND its image within 1e-10 x the cell's scale + 64 ulps
+    of the point (before: the flag alone dropped it); ExtendedReference on such a cell keeps
+    its reference point when its image is within that bar, else the serving stops by name
+    on every rank at its section pass. The points so accepted are counted: one stage line
+    and `palace.json` `SurfaceResponse.V2Serving.PointsUnconvergedAcceptedByImage`. The old
+    route's locator is unchanged by construction (the option is the new route's alone); on
+    linear tetrahedra nothing moves. Switch-off outputs unchanged.
+  - IDENTIFICATION v2, THE SERVING ROUTE DOCUMENTED (lane idv2-wire, W8): the reference gains
+    the section 'Identification v2: serving a Version-4 library (electrostatic)' (the
+    developer route and its DO-NOT-USE rows; the corrected participation over the
+    energy-consistent total at fixed trace; the sentence for designers, a terminal
+    configuration made by attribute must hold one potential a connected conductor; the
+    order of serving and its run-time fallbacks; the totals and their formulas; the
+    coverage line and the ledgers; the device cells; the per-record file's columns and
+    axes; the stage and memory lines; the samples and points accepted by their image) and
+    the guide a paragraph for designers. The switch-on line printed at the seam now says that
+    an electrostatic run with a Version-4 library also serves the route's own corrected
+    surface participations (p corrected = U_T / E_cons at fixed trace; DO-NOT-USE rows).
+    Switch-off outputs unchanged.
+  - IDENTIFICATION v2, THE STORE READ STOPS ON A ROW REFUSED AT THE READ; THE BUILD NAMES ON
+    THE ROOT (lane idv2-wire, the fix round of the three reviews: rulings WR-R75, WR-R77):
+    a row of the checked index whose entry is refused when the wiring reads it (a file
+    missing or changed since the index was written) now stops the run by name on every rank
+    (the count of such rows and the first one's build, check and problem) instead of
+    vanishing from the lookup unseen; the index's build names are held on the root alone
+    (the serving plan, their one reader, runs there); a failure of the index rows a rank
+    holds is told on every rank before the next collective; one constant for half the SMP
+    quantum (5e-7 um, the value of both former names); the serving's stops and comments name
+    no lane. No value moves on a store whose entries are what its index says. Switch-off
+    outputs unchanged.
+  - IDENTIFICATION v2, THE CONTACT RULE'S ONE ROUND-OFF BAR (lane idv2-wire, rulings WR-R77
+    (i), WR-R83): on the electrostatic route a group's spread and a contact run's departure
+    are both read over the drive (the excitation's largest |phi|) and refused (CONDUCTORS)
+    beyond one bar, the square root of the unit round-off (about 1.5e-8): every point read
+    lies on prescribed metal, so a reading departs from its conductor's potential only by
+    round-off, while a true mismatch is a difference of prescribed potentials. The former
+    2 % bars (of the wall's largest |phi - V_0|, and of the drive with a 1e-3 floor) leave
+    this route; the Maxwell route keeps its own. `palace.json` prints both checks' margins:
+    `SpreadLargestPassing` and `SpreadSmallestRefused` beside the departure's, which are now
+    over the drive. Switch-off outputs unchanged.
+  - IDENTIFICATION v2, THE LOOKUP'S CASES OF THE FIX ROUND (lane idv2-wire, ruling WR-R75,
+    review A's minors 1, 3, 5 and 8): the section index against the plain scan of its
+    bucket on 4,351 drawn and adversarial representatives and 5,294 stations, and mode
+    (ii)'s bound a - 2t (`test-identificationv2lookupscan.cpp`); the spread over the ranks
+    compares the refused pairs of input-refused sections; the station walk's comparison
+    reads the amplitudes (a served station's load is emptied once they are formed). The
+    section lookup's stage line prints the section entries' bytes sent to every rank. No
+    value moves; switch-off outputs unchanged.
+  - IDENTIFICATION v2, THE SECTION-FRAME GUARD MADE REAL (lane idv2-wire, ruling WR-R75,
+    review A's minor 6): on the root, before the run's lookup is handed on, every stored
+    section with a facing sheet that a station's candidate would place is checked against
+    the device's own facing sheet: its height up the z axis from the station's sheet, placed
+    by the candidate's s_z, is the device's within the matching tolerance t (the lookup's
+    own gap bar), or the run stops by name (SECTION-FRAME) on every rank. The former guard,
+    formed from the frame it checked, is removed. No value moves; switch-off outputs
+    unchanged.
+  - IDENTIFICATION v2, THE SERVING'S PIECES AND PLACEMENTS (lane idv2-wire, ruling WR-R77
+    (iii), (iv) and m7): two pieces of an owner's stretch are one chain where one's last
+    point equals the other's first exactly (the cut hands both the same point; no length
+    tolerance); a served record carries its piece count (a placement's sub-slots, a run's
+    one where a sub-interval of it is kept), and the served pieces whose device cells were
+    not evaluated are counted by it, never read off a stored energy that is zero; the
+    placements reach their ranks in one bucketing pass. Switch-off outputs unchanged.
+  - IDENTIFICATION v2, DO-NOT-USE BY THE ROUTE'S OWN RULE (lane idv2-wire, ruling WR-R78,
+    review C's minor 1): every row of the version-4 route reads DO-NOT-USE by its own
+    clause until the route's resolution census exists, not by the absence of that census's
+    input. No word moves; switch-off outputs unchanged.
+  - IDENTIFICATION v2, MODEL-MALFORMED AND THE ROOT'S STOPS (lane idv2-wire, rulings
+    WR-R77 m6 and m7, WR-R78 m4, WR-R86): a taken stored model the product cannot use (its
+    wall's sheet flags not one a vertex, or no stored response of a Type) refuses its
+    placement to the owner's own station runs under the new run-time fallback
+    MODEL-MALFORMED (on the coverage line, in `palace.json`'s `ByCause` and the per-owner
+    file), never a stop: the library holds a model the product cannot use, a builders
+    defect. The rows and the per-owner file formed on the root after the serving's last
+    collective tell a failure on every rank by name. The section pass's stage line prints
+    its bytes held on every rank. A compile-time check keeps every cause named. Switch-off
+    outputs unchanged.
+  - IDENTIFICATION v2, A BOX'S SHARE NEVER STOPS A RUN (lane idv2-wire, ruling WR-R78,
+    review C's major 1): the owner cells' samples are signed, so a served unit's share of a
+    box can fall outside [0, 1] where the box's plane splits a leaf from its negated
+    samples; such a share is booked clipped to the nearer end and counted with its served
+    energy on the rows line and in `palace.json`'s `BoxedRows` (`ClippedShares`,
+    `ClippedServed`), never a stop; the box's line still closes. Switch-off outputs
+    unchanged.
+  - IDENTIFICATION v2, THE MAXWELL LANE'S NAMED EDITS E-22 AND E-23 TAKEN (lane idv2-wire,
+    rulings WM-R60, WR-R87, WR-R88): the causes' names in one table of the header for either
+    route, holding the ninth, MODEL-MALFORMED; the per-owner file's writer with an optional
+    frequency and excitation a source (a Maxwell run's; an electrostatic run's file is
+    byte-equal), beside the collective writer of the electrostatic route. Switch-off
+    outputs unchanged.
+  - IDENTIFICATION v2, A SECTION RUN KEPT WHOLE WHERE ONLY ITS PLACES NOT READ CHANGE (lane
+    idv2-wire, ruling WR-R75, review A's major 2): the hand-over no longer splits a run of
+    equal answers where the contact places the lookup did not read change (a split moved
+    served numbers through the per-run sliver and sub-interval rules); the run carries its
+    pieces of places (`StationRun::places_s`, `places`), mapped from the cells' arclength to
+    the stretch's (`SectionStretch::places_xi`), and each station of the walk reads its own
+    piece's places (`UnreadPlacesAt`); the counts of places, runs and blind groups are
+    summed over the pieces; the dump's `run_unread_places.npy` names each piece's span.
+    Switch-off outputs unchanged.
+  - IDENTIFICATION v2, A SECTION GROUP READ AT EVERY INTERVAL (lane idv2-wire, ruling
+    WR-R77, review B's major 1): a served section's group was read at its widest interval
+    alone, so a device holding another conductor at one of the group's other intervals
+    (a partition the match cannot tell) was served unseen; `SectionGroupFramePoints` now
+    gives a point at every interval of the group with a guaranteed point on the device's
+    metal (the rules of a point unchanged), placed at every station, and the group's spread
+    over them is its check (CONDUCTORS where they differ). Switch-off outputs unchanged.
+  - IDENTIFICATION v2, A RECORD'S THIN ON AN ALL-BOXED TYPE (lane idv2-wire, ruling WR-R78,
+    review C's minor 2): a Type whose every target entry is boxed formed no thin energy of
+    its records, so the per-record file's thin columns and palace.json's MA block read 0;
+    such a record's thin is now its Type's whole's energy of it (`ThinFromWhole`), and that
+    Type's U_T still reads "no entry". Served and corrected values unchanged. Switch-off
+    outputs unchanged.
+  - IDENTIFICATION v2, THE PER-OWNER FILE SAYS WHICH TYPES A RECORD HOLDS (lane idv2-wire,
+    ruling WR-R77, review B's minor 4): a served record with target area but exactly 0 thin
+    energy (a region at 0 field) entered U_T unseen; surface-response-owners.csv now has
+    `holds_SA`, `holds_MS`, `holds_MA` (1 or 0: the totals' one predicate,
+    `HoldsTargetRegion`, over the Type's unboxed entries, else its whole); and review B's
+    minor 5: palace.json's counts of the section runs' places not read carry their energy
+    beside them, `ContactUnreadServedShareSections` (per Type, the served energy of the
+    runs holding any over that of every served record, `UnreadRunsServedShare`). Values
+    unchanged. Switch-off outputs unchanged.
+  - IDENTIFICATION v2, THE BOXED ROWS: ONE PASS A TYPE AND THE TWO QUADRATURES' GAP (lane
+    idv2-wire, ruling WR-R78, review C's minors 3 and 5): the boxed rows of a Type are
+    formed in one pass over the labels of its whole and boxes (`BoxRowsOf`; before: every
+    label of the whole walked once a box); each boxed row now says how far its two
+    quadratures apart are: `QuadratureGap` in `palace.json`'s `BoxedRows` (J: the served
+    energy the row gives the box by the whole's own samples, its share, less the same with
+    every share from the box's copies instead, `CopiesBoxServed`), and the rows line prints
+    the largest over a box's value. Values unchanged. Switch-off outputs unchanged. With
+    review C's minor 6, four cases for its four surviving mutants: a rebuild of the cells'
+    rules where a near segment keeps its first point with another direction, and under
+    another tie tolerance; two Types on one boxed face (each box's share its own Type's
+    whole alone); two parts with one segment list and another wanted list.
+  - IDENTIFICATION v2, THE SERVING ROUTE'S DOCS AFTER THE FIX ROUND (lane idv2-wire, W8's
+    second half; rulings WR-R75, WR-R77, WR-R78, WR-R86, WR-R89, WR-R90): the reference's
+    section on serving a Version-4 library gains the contact check's one round-off bar and
+    its margins, a section group read at every interval, the named limit of a stored model
+    with a facing sheet (it serves only where the device's facing distance equals the
+    stored one to round-off), the places not read and their served share, the two stops of
+    the library (a row refused at the read, SECTION-FRAME), MODEL-MALFORMED and what a
+    designer does, GROUP-UNMAPPED for a designer, the exact joins and the piece count, the
+    boxed rows' clipped shares and their two quadratures' gap, and the per-record file's
+    holds columns. No code changes.
+  - IDENTIFICATION v2, THE NARROW RE-CHECK'S MINORS (lane idv2-wire, ruling WR-R95): a
+    MODEL-MALFORMED model is told with its reason on the rank that takes it; the run-time
+    fallbacks that send a 3D owner to its own station runs are one named rule
+    (`OwnRunsAtEveryPart`) with its case; a compile-time check ties the causes' count to
+    their last value; cases for a section group's spread at the round-off bar and for a
+    row refused at the store read at its call site; the reference says what the unread
+    places' share bounds (no summary word reads it) and that the 3D contact check is
+    implied by the spread check, and words the bar as 2^-26. No value moves; switch-off
+    outputs unchanged.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the
@@ -1946,6 +2208,119 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     own inputs wherever raised, and 3 (`PREPARE FAULT`) for a KeyError, a ValueError, an OSError or a
     traces refusal of the builders' own basis once the model folder exists. No Palace code or output
     changes.
+  - THE TWO-PLANE JOIN'S SECOND WAY (P10BC-R181): on a few cavities (both planes' metal outlines
+    identical in plan, a bump clipped by the cut's box) Gmsh 4.15.2's Netgen optimizer dies by
+    SIGSEGV on zero-volume slivers of exactly coplanar nodes, every time, so such a model had no
+    entry. The device-cut builder now runs a join child that died by SIGSEGV once more in a fresh
+    process; a second SIGSEGV on the same inputs makes the join by its second way, the cavity by the
+    advancing front from the start (`devcut.join --cavity-front`), recorded as `join_way`
+    `front-after-signal` with the first way's return codes, and `joined_after_signal` in build.json.
+    Every other death, and any refusal after a SIGSEGV, stays the fault `JOIN-FAULT`; every mesh the
+    first way makes is unchanged, the recipe version too; a later Gmsh that meshes those cavities
+    never reaches the second way. No Palace code or output changes.
+  - THE BUILDERS' BATCH BEFORE THE REBUILD (P10BC-R183; ONE recipe move with the join's second way
+    above: `p10b-recipe-11`, a version-2 build `p10b-recipe-12`): a check sample's entry stores its
+    order record in the builders' own form (`check_sample.order_record`: S2.12's delta, r, b_conv and
+    h_move of Orders 3, 4, 5 at level r) and its third level's pair limits in records/convergence.json,
+    as information (the entry's convergence stays null; the NOT-MADE reason names where the order legs
+    are); the samples step passes a forced check sample whose extra legs cannot run (the third level
+    over the cell cap, an order leg or a count check no node count holds) to the next model of its
+    kind by rank, recorded in samples.json (`check_pass`); build.json carries the rule version the
+    builders ran with (`stamps.rule_version`); the entry records each leg's linear-solver iterations
+    and solves and a flag where they exceed the solves (records/build.json `linear_solver`). A model
+    prepared under `p10b-recipe-9` is refused (RECIPE) and prepared again. No Palace code or output
+    changes.
+  - THE 3D LEGS' BLOCK SOLVE (AC-R2): every 3D leg of the device-cut builder now names
+    `Solver.Electrostatic.BlockSolveSize` 54 (`devcut.recipe.BLOCK_SOLVE_SIZE_3D`; the key of
+    `drivers/electrostaticblocksolve`): measured at real size on five legs as a further 9 to 12 % of
+    a leg on top of FGMRES, with the stored numbers within 3.8e-14 of their largest entry and 9 to
+    15 % more memory. The size is written into MUMPS legs too; its gain and memory were measured on
+    STRUMPACK legs only. The recipe version does not move; the build record names the size
+    (`block_solve_size_3d`); an image without the key refuses such a leg at load. Sections unchanged.
+  - THE 3D LEGS' LINEAR-SOLVER TOLERANCE 1e-12 (MINORS-OWED 219, decision 2595): every 3D leg of
+    the device-cut builder now names `Solver.Linear.Tol` 1e-12, was 1e-10
+    (`devcut.recipe.LINEAR_TOL_3D`), so that the entry writer's check rows (bar 1e-9 of the check
+    energy), which compare two solves of one state, have a margin over the legs' own accuracy. It
+    costs nothing where one application of the factorisation reaches 1e-12 (measured: every stored
+    table equal to the byte, the same iterations). The recipe version does not move: a stored number
+    moves only on a leg where one application leaves more, by the former solve's error (within 1e-9
+    of the table's largest entry). The build record names it (`linear_tol_3d`), and each leg's record
+    in `lib/legs.json` names its `tol` and `block_solve_size` beside its `solver`. Sections unchanged.
+  - THE BUILD LIST'S STRUMPACK CLASS LIMITS RE-MEASURED (decision 2595): `devcut.buildlist`
+    `NODE_TABLE_STRUMPACK` 42.0 / 48.5 kB an unknown on one / two nodes (to 28.48 / 49.3 M; was 68 / 66
+    kB, to 17.59 / 36.2 M; three nodes unchanged, so a leg above 49.3 M is a MEASUREMENT-LEG) and
+    `SMALL_CLASSES_STRUMPACK` 32.5 / 37.5 kB (48 / 96 ranks: to 9.19 / 15.94 M), measured on 28 legs of
+    12 models (the largest typical level at the top of a class x 1.10). THEY HOLD FOR LEGS BUILT ON AN
+    IMAGE OF THIS CODE OR LATER, which holds the linear solver released after the electrostatic source
+    loop, the Cholesky fronts of STRUMPACK chosen by the problem type (decision 2598) and the block
+    solve; a leg that still exceeds its class
+    is stopped by the run harness's memory watch and re-made once, one class up. The plan's minutes (the
+    leg law) are not re-fitted here.
+  - THE 3D LEGS' KRYLOV WRAPPER (BS2-R3): every 3D leg of the device-cut builder now names KSPType
+    FGMRES (`devcut.recipe.KSP_TYPE_3D`, was CG) for both solvers, so that the exact factorisation
+    is applied once a source instead of three times, measured on three legs as -21.0, -23.4 and
+    -16.1 % of Palace's total time with every stored matrix within 3e-14 of its largest entry, in
+    the same recipe move as the builders' batch above (`p10b-recipe-11`, version 2 `p10b-recipe-12`;
+    sections unchanged). No Palace code change; the stored tables move at round-off only (<= 2.7e-14
+    of the largest entry).
+  - THE BATCH'S FIX ROUND (P10BC-R185; inside the batch's one recipe move), ONE JOIN WAY A MODEL:
+    where a level's join child dies by SIGSEGV twice inside the cavity's volume mesh generation (the
+    child's mark `join-TAG.cavity-mark` left by both deaths), the device-cut builder clears the
+    model's window and builds it again with EVERY join by the advancing front (the base, its retry,
+    the levels, the check sample's third level, the gap check leg): no stored ladder mixes two cavity
+    meshers; build.json `front_decided_by` names the level and its children's codes, each join has
+    `join_way` `front` (it replaces `front-after-signal` above). Two SIGSEGV of which one left no mark
+    are `JOIN-FAULT`, as any death or refusal of the front; before each join child the record and
+    joined mesh of an earlier child are removed. The batch exists as two tips, the CG tip and the
+    FGMRES tip (the 3D legs' `KSPType`), which name the same recipe versions `p10b-recipe-11` / `-12`
+    for different leg settings: only ONE of them is ever merged; the other's setting, if ever wanted
+    later, is a new recipe move. No Palace code or output changes.
+  - THE TWO-PLANE JOIN FOR TWO GEOMETRIES THE REBUILD REFUSED (lane builders-fix, ruling BF-R1;
+    inside the recipe versions `p10b-recipe-11` / `-12`: no model that builds changes): (1) A WALL
+    STRIP IN PIECES: a bump that crosses a box wall leaves that wall's vacuum strip in two pieces;
+    the join now walks every loop of a strip (`devcut.join.walk_loops`; the first is the one loop of
+    before, node for node) and meshes each piece (`strip_pieces`); a loop inside another is refused
+    by name. (2) A CAVITY MESH THAT IS NOT THE CAVITY'S: where Gmsh's Delaunay (with its Netgen
+    pass) makes overlapping tetrahedra, loses a boundary face or makes none, the join's own checks
+    (`cavity_check`: the same as its final ones) refuse the first way as `CavityInvalid`, and the
+    device-cut builder joins the model's EVERY level by the advancing front (P10BC-R185 (1), ONE WAY
+    A MODEL; build.json `front_decided_by` with `first_way_invalid`); under the front a refusal
+    stays `JOIN-FAULT`. No bar, gate or recipe constant moves. No Palace code or output changes.
+  - THE FRAME'S CANONICAL FORM WITH H4 (MINORS-OWED 178; lane builders-fix): the entry writer refused a
+    frame within about 1.35e-6 rad of a quarter turn (C3 set its cosine or sine to exactly +-1 while
+    the partner stayed, and M M^T left the identity by more than 1e-12): 17 prepared frames and one
+    plan row of the rebuild. `devcut.entrycheck.canon_frame` is now the one form of the plan row's
+    frames (`keys.problem3d.frames_record`) and of the entry's frame (`devcut.entry.canon_m`): where
+    C3 alone breaks H4 for a turn, the partners of each +-1 are set to 0 (the signed permutation,
+    exact); every other frame is unchanged to the bit (the frames that pass today, among them 54
+    stored entries with a +-1 and a partner up to 9.7e-7). The writer's checks are unchanged. No
+    Palace code or output changes.
+  - THE WALL BOUND AT A SHALLOW WALL END (MINORS-OWED 162 (a); lane builders-fix, package 2; inside
+    the recipe versions `p10b-recipe-11` / `-12`: no model that builds changes): in the graded sweep
+    only the base line and the top line of a band column span the box, so an end column running
+    along the box wall (scale 1 / sin(theta)) put ONE far wall cell of h_K / sin(theta) on the wall:
+    at a metal edge leaving the wall at 7-19 degrees 1.0-5.3 R against the wall bound 1 R at every
+    rung of the cap ladder (NOT-BUILT `MESH-GATE WALL-EXTENT`). The builder now walks the cap ladder
+    whole as before and, ONLY where every rung is refused in plane, walks it again from its first rung
+    with the window mesher's new keyword `wall_end_extent_um` (the gate's bound; the mesh worker's
+    16th job token; ruling BF-R14: every model that builds today is meshed as today by construction),
+    which caps such an end column (structured_band.jl `cap_wall_end_extent!`) to the most rows whose
+    far cell and band cell lie within the bound along x and y, only where the far cell or the band's
+    top edge from it to the neighbouring column's top, read on the coordinates as the mesh file holds
+    them, exceeds the gate's own bar (bound x (1 + its margin 1e-6)); the build record names the retry
+    (`wall_cap.retry`), the band record the capped columns (absent otherwise). No bar, gate or recipe
+    constant moves. No Palace code or output changes.
+  - THE REVIEW OF THE TWO-PLANE JOIN AND THE FRAME FORM, FIVE FOLLOW-UPS (lane builders-fix, ruling
+    BF-R5; no model that builds changes): the join's relative volume bar is ONE named constant
+    (`devcut.join.VOLUME_REL_BAR`, 1e-9) for the first way's check and the final one, with a case of
+    an overlap between it and 1e-5; the frame's canonical form, where it acts, is the signed
+    permutation of each row's largest entry (also exact when C3 sets only one diagonal to +-1: every
+    stored frame unchanged to the bit); a first way whose Delaunay refuses the cavity's boundary
+    recovery (P10BC-R51) now decides the model's front like an invalid cavity mesh
+    (`join.DelaunayRefused`, build.json `front_decided_by.first_way_delaunay_refusal`: one way a
+    model; no stored model took that path); the recheck lists a level whose first way it decides
+    against as differ with its words; the words of such a front read 'made a cavity mesh the join's
+    checks refuse'. No Palace code or output changes.
 
   - THE BUILD LIST'S 20th COLUMN `sample` (P10BC-R102, R104 (1)): one word a leg row of the device-cut
     builder's build list, read by the run harness (a model with a row not `-` keeps its full records
@@ -2857,6 +3232,33 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### Performance Improvements
 
+  - A PRESCRIBED POTENTIAL'S TRACE FILE IS READ ONCE (decision 2595): the root process
+    reads the file's bytes and broadcasts them, and every process parses the same bytes;
+    before, every process opened and parsed the file of every source (on a library leg a
+    file of a few MB for each of hundreds of sources: 6 to 35 % of the leg). The parse, its
+    numbers and its messages are unchanged: a file that cannot be opened or parsed stops
+    every process with the message of before. A row made only of plain decimal numbers is
+    converted by `std::from_chars` (`ParsePlainTraceRow`, about five times faster than the
+    stream), every other row by the stream as before: the same doubles to the bit.
+
+  - THE LINEAR SOLVER RELEASED AFTER THE ELECTROSTATIC SOURCE LOOP (decision 2595): the
+    Krylov solver and its preconditioner (a sparse direct solver's factorization) are
+    released once the loop over the sources has ended (nothing solves after it; the log
+    says the resident memory released), and the batched interface response pass
+    (`AggregateResponseMatrix`) makes each source's E field into one reused true vector just
+    before its grid function is filled instead of holding the E fields of all the sources
+    beside their grid functions. The node's memory peak of a library leg, a spike right
+    after the loop with the factorization still held, is gone. Every output is unchanged.
+
+  - THE BATCHED INTERFACE EVALUATION of the interface response matrices (ruling AC-R2 Q4;
+    always on): the N coefficients of the pass share, at each sample, the neighbour
+    transformations and the normal made by the first one
+    (`InterfaceDielectricCoefficient::SetGeometrySource`; any other coefficient makes its
+    own), and each field's dofs on an element are gathered and transformed once for the
+    element's samples (`ElementVectorShapeCache`). Every amplitude is formed by the same
+    operations in the same order from the same inputs: the tables are equal bit for bit to
+    the former build's; the unit tests compare both forms by memcmp on a mesh of the tree.
+
   - THE BATCHED INTERFACE GRAM after the source loop (the interface response matrices of
     the N sources; lane leg-speed, ruling LP-R7): the vector shapes of an element at a
     sample are computed once for the N sources' fields (a cache shared by their N
@@ -3188,6 +3590,8 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
   - Fixed the LIBXSMM build on macOS with `SDKROOT` set, with
     [libxsmm/libxsmm#1116](https://github.com/libxsmm/libxsmm/pull/1116).
     [PR 1249](https://github.com/awslabs/palace/pull/1249).
+  - The superbuild applies STRUMPACK's patches again, and rebuilds it, when the content
+    of a patch file changes; before, only a change of the list of patches did.
 
 ## [0.20.0] - 2026-11-23
 

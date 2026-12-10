@@ -38,7 +38,7 @@ namespace palace::identv2
 // stays served and its MA rows carry the flag MA-LIBRARY-UNCONVERGED.
 inline constexpr double kMaLibraryConvergenceBar = 0.02;
 
-// THE SOLVED FIELDS OF A RUN AS THE SERVING READS THEM (lane idv2-wire, W6a), one a field
+// THE SOLVED FIELDS OF A RUN AS THE SERVING READS THEM (W6a), one a field
 // part (an electrostatic excitation: part 0 of field f): its potential IN VOLTS (the walk,
 // the stations and the device cells read it; a stored Q is J per V^2), Palace's field
 // energy and, per target entry in OwnerCellsTargetsOf's order, Palace's interface energy,
@@ -97,6 +97,18 @@ std::optional<MaRecord> MaRecordOf(const nlohmann::json &entry);
 // THE BUILD OF A SERVED RECORD: a run's (record.run >= 0) ServedRun::build; a stored-model
 // owner's own record its cover's taken candidate's build. std::logic_error: none found.
 const std::string &ServedBuildOf(const ServedRecord &record, const ServedEnergies &served);
+// THE STORED ENTRY THAT SERVED A RECORD (WR-R47 (2)): the index's list ("Entries3D" or
+// "Sections"), its row's key and the build's name; all empty where the record is not
+// served (RecordServed).
+struct StoredEntryName
+{
+  std::string list, key, build;
+};
+// Per record its StoredEntryName: ServedBuildOf, then that build's row of `index` by name
+// (on the root). A served build without a row of the index: std::logic_error.
+std::vector<StoredEntryName> StoredEntriesOf(std::span<const ServedRecord> records,
+                                             const ServedEnergies &served,
+                                             const StoreIndex &index);
 // MA'S NUMBERS OF PART f from the root's records after V2TotalsOf (record.thin[MA] is
 // theta_MA(k)) and the ledger of that part (theta_e(k) per MA entry e: slot e, a boxed
 // entry's slot n + e): `ma` by
@@ -112,6 +124,12 @@ MaServed MaServedOf(std::size_t f, std::span<const ServedRecord> records,
 // (ServedRun::contact, ::sliver), added to `counts`.
 void AddSectionContactCounts(std::span<const ServedRun> runs, std::size_t f,
                              ContactCounts &counts);
+// THE SERVED SHARE OF THE RUNS WITH PLACES NOT READ at part f per Type (review B m5;
+// ContactCounts::unread_served_share): the served energy of the records of the runs with an
+// unread run, place or blind group, over that of every served record at f (0: none served).
+std::array<double, kServedTypes>
+UnreadRunsServedShare(std::span<const ServedRun> runs,
+                      std::span<const ServedRecord> records, std::size_t f);
 
 // THE SERVING OF ONE PART ON THE ROOT: its totals (V2TotalsOf, then ConsistentTotalOf), its
 // per-entry rows, the ledgers' identities (against P4's own ledger of the cut), the device
@@ -135,7 +153,21 @@ struct ServedSolve
   // (J).
   std::vector<int> boxed_entries;
   std::vector<std::vector<double>> box_thin;
+  // WR-R47 (2), WR-R42: per record its canonical owner c (the OwnerCells axis: geometry
+  // row[c] = its OwnerList row; -1: no row, a section home's run, keyed by its run) and,
+  // per boxed entry, each record's served energy given to the box (J; 0: none).
+  std::vector<std::int64_t> owner_c;
+  std::vector<std::vector<double>> box_served;
+  // WR-R47 (2): per record the stored entry that served it (StoredEntriesOf; on the root).
+  std::vector<StoredEntryName> stored_entry;
 };
+
+// THE RECORDS' CANONICAL OWNERS (WR-R47 (2)): per record the c with row[c] its OwnerList
+// row (row: the owner cells' geometry, one OwnerList row a canonical owner); -1 where it
+// has no row (a section home's run, keyed by its run) or a row the geometry does not hold.
+// A row held by two c: std::logic_error.
+std::vector<std::int64_t> CanonicalOwnersOf(std::span<const std::int32_t> row,
+                                            std::span<const ServedRecord> records);
 
 // THE RUN'S SERVING AFTER THE SOLVE (W6a; contract 1 S8-S11): the plan on the root
 // (PlanServing); ServeEnergies over every part at once; P4's cut again (CutSurfaceCells

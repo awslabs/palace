@@ -5,7 +5,9 @@
 #define PALACE_MODELS_IDENTIFICATION_V2_FIELD_HPP
 
 #include <array>
+#include <cmath>
 #include <cstdint>
+#include <limits>
 #include <map>
 #include <optional>
 #include <span>
@@ -346,7 +348,8 @@ std::vector<std::int64_t> FirstCandidateRows(const StoreIndex &index,
 // each of its names and of each parent its names' entry.json give in box_of (read on the
 // rank), in the index's order; the key refusals of those rows' keys. HoldEntries,
 // ServeCandidates and ServeStoredModels read a build of those names from it exactly as
-// from the whole index. Collective.
+// from the whole index. Collective; a failed read or parse is thrown after the collectives
+// (on the rank that met it: the caller tells it on every rank).
 StoreIndex IndexRowsOfNames(const StoreIndex &index, const fs::path &store,
                             const std::vector<std::string> &names, MPI_Comm comm);
 
@@ -468,17 +471,30 @@ EvaluatePlacedVertices(const LocatedWalls &walls,
 // (sheet flag 1; a FAR-FACE contact lies off the device's sheet and is never read), summed
 // in vertex order, and spread_k = the largest difference of two reads there (max - min).
 // The entry is CONDUCTORS at this field (served by the fallback, never raw) when a spread
-// exceeds kGroupSpreadBar of the excitation's largest potential floored at
-// kGroupSpreadFloor (ruling P7-R7), or a group has no SHEET contact or a value that is not
-// finite (held by none). `masked` (empty, or one flag a vertex): a vertex flagged 1 is not
+// exceeds kRoundOffBar of the drive D = |excitation_potential| (ruling WR-R83), or a group
+// has no SHEET contact or a value that is not finite (held by none); spread_over_drive: the
+// largest finite spread over D (0 where every spread is 0; NaN where none is finite), the
+// run's printed margin. `masked` (empty, or one flag a vertex): a vertex flagged 1 is not
 // read (a CONTACT-SLIVER piece's, SliverMask: rulings WR-R27, WR-R32); another size is a
 // contract violation (std::invalid_argument).
-inline constexpr double kGroupSpreadBar = 0.02;
-inline constexpr double kGroupSpreadFloor = 1.0e-3;
+//
+// THE ROUND-OFF BAR OF THE ELECTROSTATIC ROUTE (rulings WR-R77 (i), WR-R83), one name for
+// both checks, the group spread here and a contact run's departure (the electrostatic
+// callers of ContactRunDeparture), each over the drive D (the excitation's largest |phi|):
+// on the electrostatic route every read point lies on prescribed metal, so a reading
+// departs from its conductor's potential only by round-off amplified by the operations (the
+// face's sum, the placed point's offset, the means: at most about 4e6 units under the
+// models' and meshes' caps), while a true mismatch is a difference of prescribed
+// potentials, D itself. The bar is the geometric mean of the two scales, the square root of
+// the machine epsilon (2^-52), 2^-26 (about 1.49e-8), and needs no cap of its own while
+// that amplification stays below 2^26 (6.7e7): the run prints its margin (both checks'
+// largest passing and smallest refused over D, palace.json).
+inline const double kRoundOffBar = std::sqrt(std::numeric_limits<double>::epsilon());
 struct GroupPotentials
 {
   std::vector<double> potential, spread;  // per group, group 0's (V_ref) first
   bool conductors = false;
+  double spread_over_drive = std::numeric_limits<double>::quiet_NaN();
 };
 GroupPotentials ReadGroupPotentials(const StoredBuild &build,
                                     std::span<const double> vertex_values,

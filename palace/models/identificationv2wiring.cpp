@@ -313,6 +313,16 @@ HandedOwners HandedOwnersOf(const SplitStageInput &split_input,
     if (const auto side = SideWordOf(list.flags.at(row)))
     {
       h.not_handed[static_cast<std::size_t>(*side)]++;
+      // Its claim-kind-1 stretches as a handed row's below: their stations RAW by the word.
+      const std::span<const std::int32_t> held =
+          (tier == split::kTierCornerMember)
+              ? std::span<const std::int32_t>(t2_claims[row])
+              : std::span<const std::int32_t>(list.prov.data() + list.prov_off[row],
+                                              list.prov.data() + list.prov_off[row + 1]);
+      for (const std::int32_t c : held)
+      {
+        h.side_stretch.emplace(c, *side);
+      }
       continue;
     }
     const bool cut_tier = tier != split::kTierRawTruncCond;
@@ -398,7 +408,8 @@ HandedStations StationsHandedOf(const DeviceStageResult &device,
                                 const SplitStageInput &split_input,
                                 const SplitStageResult &split,
                                 const PreflightStageResult &preflight,
-                                const LibraryProcess &process, const StationFacts &facts)
+                                const LibraryProcess &process, const StationFacts &facts,
+                                const std::map<std::int32_t, NotHanded> &side_stretch)
 {
   const auto started = std::chrono::steady_clock::now();
   HandedStations h;
@@ -458,6 +469,14 @@ HandedStations StationsHandedOf(const DeviceStageResult &device,
       raw(std::string(NotHandedWord(*side)), k);
       continue;
     }
+    // A 3D stretch's station whose stretch a row RAW by a side word holds: RAW by it.
+    const auto held = (S.claim_kind[k] == kClaimKind3D) ? side_stretch.find(S.stretch[k])
+                                                        : side_stretch.end();
+    if (held != side_stretch.end())
+    {
+      raw(std::string(NotHandedWord(held->second)), k);
+      continue;
+    }
     // A member: handed, its cell in mesh units as the station file writes it (x k).
     LookupStations &L = h.stations;
     L.claim_kind.push_back(S.claim_kind[k]);
@@ -467,6 +486,8 @@ HandedStations StationsHandedOf(const DeviceStageResult &device,
     L.s_hi.push_back(S.s_hi[k] * facts.length_scale);
     h.chain.push_back(S.chain[k]);
     h.effective_side.push_back(static_cast<std::int8_t>(smp.effective_side));
+    h.facing_up_um.push_back(S.h_facing[k] * facts.length_scale *
+                             ((S.n_z[k][2] > 0.0) ? 1.0 : -1.0));
     LookupStation st;
     st.station = static_cast<std::int64_t>(k);
     st.problem = std::move(smp.problem);
@@ -510,6 +531,39 @@ void CheckStationLedger(const HandedStations &handed)
     throw std::logic_error(fmt::format("the station ledger: {:d} handed + {:d} not handed "
                                        "against {:d} rows of the StationList",
                                        n, raw, handed.rows));
+  }
+}
+
+void CheckSectionFrames(const Library &library, const HandedStations &handed,
+                        const StationAnswers &answers)
+{
+  const auto &L = handed.stations;
+  if (handed.facing_up_um.size() != L.problems.size() ||
+      answers.answers.size() > L.problems.size())
+  {
+    throw std::logic_error("SECTION-FRAME: the facing heights or answers are not one a "
+                           "handed station");
+  }
+  // Within2D holds |g - g'| <= t_R R exactly; this comparison's own roundings (the
+  // difference, t_R R, the widening) stay inside 8 epsilon of t.
+  const double widen = 1.0 + 8.0 * std::numeric_limits<double>::epsilon();
+  for (std::size_t i = 0; i < answers.answers.size(); i++)
+  {
+    const double up = handed.facing_up_um[i],
+                 t = kMatchingToleranceR * L.problems[i].problem.R;
+    for (const LookupCandidate &c : answers.answers[i].candidates)
+    {
+      const auto &section = library.entries.at(c.entry).section;
+      if (section && section->facing &&
+          !(std::abs(c.placed.s_z * section->g - up) <= t * widen))
+      {
+        throw std::logic_error(fmt::format(
+            "SECTION-FRAME: the stored section {} places its facing sheet at {:.17g} um "
+            "along e_z at station {:d}, the device's at {:.17g} um (t {:.17g} um)",
+            library.entries[c.entry].build.row.name, c.placed.s_z * section->g,
+            L.problems[i].station, up, t));
+      }
+    }
   }
 }
 
@@ -709,11 +763,14 @@ WiringRoot WiringRootOf(const EdgeClassification &classification, const ChainSet
   w.chains = KeptChainsOf(device.kept, n_metal);
   w.handed = HandedOwnersOf(split_input, split, preflight, device.claims, w.chains);
   CheckLedger(w.handed, split.owners.list.tier);
-  w.stations = StationsHandedOf(device, split_input, split, preflight, process, facts);
+  w.stations = StationsHandedOf(device, split_input, split, preflight, process, facts,
+                                w.handed.side_stretch);
   CheckStationLedger(w.stations);
   w.sheets = std::move(preflight.sheets);
   w.to_um = split_input.to_um;
   w.R = split_input.params.R;
+  w.conductor_attributes = ConductorAttributesOf(device.metal.conductors, classification);
+  w.conductor_name = device.metal.conductors.name;
   return w;
 }
 
@@ -880,7 +937,7 @@ bool TakeContacts(const std::string &bytes, std::size_t &at,
 
 }  // namespace
 
-// The read is the file system's latency per file (lane idv2-wire, REPORT step 315).
+// The read is the file system's latency per file (REPORT step 315).
 std::map<std::string, EntryFiles> SpreadEntryFiles(MPI_Comm comm,
                                                    const std::filesystem::path &store,
                                                    const std::vector<std::string> &root,
@@ -1099,10 +1156,35 @@ Library ReadWiringLibrary(const ResponseCorrection &request, const Version4Run &
         stop + "the store's index is refused: " + library.index.refusal->check + " (" +
         library.index.refusal->what + ")");
   }
+  const std::string refused = RowsRefusedAtRead(library);
+  if (!refused.empty())
+  {
+    throw std::runtime_error(stop + refused);
+  }
   return library;
 }
 
 }  // namespace
+
+std::string RowsRefusedAtRead(const Library &library)
+{
+  const auto first =
+      std::find_if(library.entries.begin(), library.entries.end(),
+                   [](const LibraryEntry &e) { return e.refusal.has_value(); });
+  if (first == library.entries.end())
+  {
+    return {};
+  }
+  double rows = 0.0;
+  for (const auto &[check, n] : library.refused)
+  {
+    rows += static_cast<double>(n);
+  }
+  return fmt::format(
+      "{:.0f} rows of the checked index are refused at the read (the library "
+      "is not what its index says); the first: {} {} ({})",
+      rows, first->build.row.name, first->refusal->check, first->refusal->what);
+}
 
 WiredLookup WireLookup(MPI_Comm comm, const ResponseCorrection &request,
                        const Version4Run &v4, const WiringRoot *root,
@@ -1228,9 +1310,10 @@ WiredLookup WireLookup(MPI_Comm comm, const ResponseCorrection &request,
     const double n = std::max<double>(1.0, static_cast<double>(problems.size()));
     Mpi::Print(comm,
                "Identification v2 wiring, stage times: the section lookup {:.2f} s (the "
-               "slowest rank {:.2f} s; {:d} pairs tested, {:.1f} a station)\n",
+               "slowest rank {:.2f} s; {:d} pairs tested, {:.1f} a station; the section "
+               "entries {:d} bytes to every rank)\n",
                since(spread), slowest, answers.pairs_tested,
-               static_cast<double>(answers.pairs_tested) / n);
+               static_cast<double>(answers.pairs_tested) / n, answers.library_bytes);
   }
   // The candidates' contacts over the ranks (WR-R41 (3)).
   std::vector<std::pair<std::string, std::string>> offered =
@@ -1263,6 +1346,7 @@ WiredLookup WireLookup(MPI_Comm comm, const ResponseCorrection &request,
         const std::span<const owners::KeptChain> chains =
             root ? std::span<const owners::KeptChain>(root->chains)
                  : std::span<const owners::KeptChain>();
+        CheckSectionFrames(*library, stations, answers);
         auto h = LookupRun(*lookup, v4.run, handed.owners, handed.spans, metal,
                            stations.stations, chains, std::move(answers), &find3d_seconds);
         seconds_3d = since(run);
@@ -1286,7 +1370,9 @@ WiredLookup WireLookup(MPI_Comm comm, const ResponseCorrection &request,
   {
     throw std::logic_error("the wiring: the owners' rows are not one a hand-over owner");
   }
-  out.builds = BroadcastNames(comm, names);
+  // The build names stay on the root (ruling WR-R75, MAJOR-3): the root's serving plan
+  // alone reads them.
+  out.builds = std::move(names);
   std::int64_t bytes =
       Mpi::Root(comm) ? static_cast<std::int64_t>(PackHandOver(h).size()) : 0;
   MPI_Bcast(&bytes, 1, MPI_INT64_T, 0, comm);

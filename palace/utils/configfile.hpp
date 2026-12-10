@@ -2572,6 +2572,10 @@ public:
 
   // Whether to sum response-matrix entries over physical edges before writing them.
   bool aggregate_response_matrix = false;
+  // Right-hand sides a call of the sparse direct solver after the first source
+  // (Solver.Electrostatic.BlockSolveSize; 0, the default, solves each source alone):
+  // drivers/electrostaticblocksolve.hpp.
+  int block_solve_size = 0;
 
   // The cut-cell matrix of the energy-consistent total (Solver.Electrostatic.CellMatrix,
   // absent by default): the cells of the owned slots, from the Signature rows of an
@@ -2826,6 +2830,11 @@ public:
   double strumpack_lr_tol = 1.0e-3;
   int strumpack_lossy_precision = 16;
   int strumpack_butterfly_l = 1;
+
+  // Cholesky factorization of the dense fronts of STRUMPACK, for a symmetric positive
+  // definite matrix (a front that is not positive definite is factored by LU). Not a
+  // configuration key: set from the problem type in IoData::CheckConfiguration.
+  bool strumpack_cholesky = false;
 
   // Selective inversion of the distributed fronts of the STRUMPACK coarse solvers: faster
   // solves with a factorization, slower factorizations. Not a configuration key: set from

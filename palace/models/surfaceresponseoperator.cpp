@@ -15067,7 +15067,7 @@ ResponseCorrectionData BuildAutomaticResponseData3D(
     CheckSubstratePermittivity(v4_check.library, iodata, request, mesh, v4_targets);
     const identv2::LibraryProcess v4_process =
         identv2::Version4Process(request, coordinate_scale);
-    // The held route goes to the caller that serves after the solve (lane idv2-wire).
+    // The held route goes to the caller that serves after the solve .
     auto route = identv2::RouteIdentification(request, iodata, mesh, v4_process, &v4);
     if (serving != nullptr)
     {
@@ -34292,7 +34292,7 @@ SurfaceResponseOperator::SurfaceResponseOperator(
     geometry_ledger.Enforce("electrostatic surface-response configuration");
     return;
   }
-  // IDENTIFICATION v2's ROUTE (lane idv2-wire, W6b; ruling WR-R14 (1)): a Version-4
+  // IDENTIFICATION v2's ROUTE (W6b; ruling WR-R14 (1)): a Version-4
   // library's full run holds the route and no configuration: the raw form at construction
   // (the driver saves this record, runs the thin solve and serves the route after it).
   if (serving_route)

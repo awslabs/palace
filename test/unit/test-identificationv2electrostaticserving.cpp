@@ -19,8 +19,12 @@
 #include "fem/mesh.hpp"
 #include "fixtures.hpp"
 #include "models/identificationv2electrostaticserving.hpp"
+#include "models/identificationv2ownercellscut.hpp"
+#include "models/identificationv2ownercellsmesh.hpp"
+#include "models/identificationv2walk.hpp"
 #include "models/materialoperator.hpp"
 #include "models/surfacepostoperator.hpp"
+#include "models/surfaceresponselocator.hpp"
 #include "utils/communication.hpp"
 #include "utils/configfile.hpp"
 #include "utils/constants.hpp"
@@ -177,6 +181,15 @@ TEST_CASE("IdentificationV2 serving THE ROWS OF A SOURCE on the new route: both 
     CHECK(ParticipationFlags(rows[k]).find(kParticipationEconsPartialFlag) !=
           std::string::npos);
   }
+  // Review C minor 1: DO-NOT-USE by the route's own rule, not by the absence of its
+  // resolution's input: a row the bars would read OK reads DO-NOT-USE on the route.
+  SurfaceParticipationRow ok = rows[0];
+  ok.resolution = "RESOLVED", ok.coverage = "OK", ok.region = false, ok.marked = false;
+  ok.sheet_not_served = false, ok.library_mismatch = false, ok.gates = {};
+  ok.version4_route = false;
+  CHECK(ParticipationSummary(ok, verdict) == kParticipationSummaryOk);
+  ok.version4_route = true;
+  CHECK(ParticipationSummary(ok, verdict) == kParticipationSummaryDoNotUse);
   CHECK(ParticipationFlags(rows[1]).find(kParticipationMaLibraryUnconvergedFlag) !=
         std::string::npos);
   CHECK(ParticipationFlags(rows[0]).find(kParticipationMaLibraryUnconvergedFlag) ==
@@ -440,6 +453,164 @@ TEST_CASE(
   CHECK(checked == 2);
 }
 
+namespace
+{
+
+// A density of the boundary element number k: a polynomial of degree 2 on the plane z =
+// 0.5, another on every element; positive on [0, 2]^2.
+double ElementPolynomialAt(int k, double x, double y)
+{
+  return 1.0 + 0.37 * k + (0.5 + 0.1 * k) * x - 0.3 * y + (0.2 + 0.05 * k) * x * y;
+}
+
+class ElementPolynomial : public mfem::Coefficient
+{
+public:
+  double Eval(mfem::ElementTransformation &T, const mfem::IntegrationPoint &ip) override
+  {
+    mfem::Vector x(3);
+    T.Transform(ip, x);
+    return ElementPolynomialAt(T.ElementNo, x(0), x(1));
+  }
+};
+
+}  // namespace
+
+TEST_CASE("IdentificationV2 serving THE SURFACE DENSITY'S SIGNED NODES: a circular segment "
+          "reads its own element's polynomial extended, not the holder's",
+          "[identificationv2][Serial]")
+{
+  // Ruling WR-R74. P4 integrates a circular segment as the sector about the arc's centre c
+  // minus the triangle (c, E, A) (AppendRegionSamples, design note 4.4). With c a metal
+  // vertex up to about R away, most nodes of both pieces lie OUTSIDE the element on its
+  // plane, where their common part cancels on the ELEMENT'S OWN density extended. Read on
+  // the element that holds a node, two different rules meet a discontinuous integrand:
+  // wrong, silently. Each top element carries its own polynomial here; a segment inside
+  // one element, its nodes reaching 1.01 reference units outside it (the largest reach on
+  // the served twins, E-21's reading), is read against the converged integral of that
+  // element's polynomial. THE FLOOR of the cancellation is the rounding of the sector and
+  // the triangle, not of the segment: |error| <= 64 eps x the gross sum of |w rho|.
+  // Measured here (reach 1.03, beta 0.061 rad): gross 725 x the segment, error 7.6e-13 of
+  // the segment (4.7 eps x gross); read on the holders, the segment is off by 4.3 x itself.
+  auto serial =
+      mfem::Mesh::MakeCartesian3D(4, 4, 1, mfem::Element::TETRAHEDRON, 2.0, 2.0, 0.5);
+  mfem::ParMesh pmesh(MPI_COMM_SELF, serial);
+  const double z = 0.5;
+  // A point's flag and reach outside element be in its reference units (max(-xi, -eta,
+  // xi + eta - 1)); the top element holding a point (-1: none).
+  const auto reference = [&](int be, double x, double y)
+  {
+    mfem::IsoparametricTransformation T;
+    pmesh.GetBdrElementTransformation(be, &T);
+    mfem::InverseElementTransformation inverse(&T);
+    inverse.SetSolverType(mfem::InverseElementTransformation::Newton);
+    inverse.SetInitialGuessType(mfem::InverseElementTransformation::Center);
+    double p[3] = {x, y, z};
+    mfem::Vector point(p, 3);
+    mfem::IntegrationPoint ip;
+    const int found = inverse.Transform(point, ip);
+    return std::make_pair(found, std::max({-ip.x, -ip.y, ip.x + ip.y - 1.0}));
+  };
+  const auto holder = [&](double x, double y)
+  {
+    for (int be = 0; be < pmesh.GetNBE(); be++)
+    {
+      mfem::Vector c(3);
+      auto *T = pmesh.GetBdrElementTransformation(be);
+      T->Transform(mfem::Geometries.GetCenter(T->GetGeometryType()), c);
+      if (std::abs(c(2) - z) < 1.0e-12 &&
+          reference(be, x, y).first == mfem::InverseElementTransformation::Inside)
+      {
+        return be;
+      }
+    }
+    return -1;
+  };
+  const int k = holder(1.85, 1.8);
+  REQUIRE(k >= 0);
+  // The chord through the element's centroid g across u = (1, 1) / sqrt 2, its half the
+  // inradius's half: the segment lies in the incircle; its centre c = g - L u.
+  mfem::Array<int> vs;
+  pmesh.GetBdrElementVertices(k, vs);
+  REQUIRE(vs.Size() == 3);
+  std::array<owners::Point2, 3> v{};
+  for (int i = 0; i < 3; i++)
+  {
+    v[i] = {pmesh.GetVertex(vs[i])[0], pmesh.GetVertex(vs[i])[1]};
+  }
+  const owners::Point2 g{(v[0][0] + v[1][0] + v[2][0]) / 3.0,
+                         (v[0][1] + v[1][1] + v[2][1]) / 3.0};
+  const double area = 0.5 * std::abs((v[1][0] - v[0][0]) * (v[2][1] - v[0][1]) -
+                                     (v[1][1] - v[0][1]) * (v[2][0] - v[0][0])),
+               perimeter = std::hypot(v[1][0] - v[0][0], v[1][1] - v[0][1]) +
+                           std::hypot(v[2][0] - v[1][0], v[2][1] - v[1][1]) +
+                           std::hypot(v[0][0] - v[2][0], v[0][1] - v[2][1]),
+               half = area / perimeter;
+  const owners::Point2 u{std::sqrt(0.5), std::sqrt(0.5)};
+  const auto rules = owners::MfemPieceRules(2);
+  std::vector<owners::Sample> samples;
+  owners::CircularSegment cs;
+  double reach = 0.0;
+  for (double L = 0.3; L < 1.6 && reach < 1.01; L += 0.02)
+  {
+    cs = {{g[0] - L * u[0], g[1] - L * u[1]}, u, std::hypot(L, half), std::atan2(half, L)};
+    samples.clear();
+    owners::AppendRegionSamples({{}, {cs}, {}}, 1.0, rules, samples);
+    reach = 0.0;
+    for (const auto &s : samples)
+    {
+      reach = std::max(reach, reference(k, s.x[0], s.x[1]).second);
+    }
+  }
+  REQUIRE(reach >= 1.01);
+  // The converged integral of element k's polynomial over the segment, in polar coordinates
+  // about c with r from the chord (L / cos psi) to w: every node inside the element.
+  const owners::Point2 t{-u[1], u[0]};
+  const double L = cs.w * std::cos(cs.beta);
+  const auto &along = mfem::IntRules.Get(mfem::Geometry::SEGMENT, 79);
+  const auto &across = mfem::IntRules.Get(mfem::Geometry::SEGMENT, 11);
+  double oracle = 0.0;
+  for (int i = 0; i < along.GetNPoints(); i++)
+  {
+    const double psi = cs.beta * (2.0 * along.IntPoint(i).x - 1.0), r0 = L / std::cos(psi);
+    const owners::Point2 e{std::cos(psi) * u[0] + std::sin(psi) * t[0],
+                           std::cos(psi) * u[1] + std::sin(psi) * t[1]};
+    for (int j = 0; j < across.GetNPoints(); j++)
+    {
+      const double r = r0 + (cs.w - r0) * across.IntPoint(j).x;
+      oracle += 2.0 * cs.beta * along.IntPoint(i).weight * (cs.w - r0) *
+                across.IntPoint(j).weight * r *
+                ElementPolynomialAt(k, cs.c[0] + r * e[0], cs.c[1] + r * e[1]);
+    }
+  }
+  // Today's reading (element k's polynomial at every node) and the withdrawn one (each node
+  // on the element that holds it).
+  ElementPolynomial density;
+  const double weight = electromagnetics::TimeAverageWeight(false);
+  double sum = 0.0, gross = 0.0, holders = 0.0;
+  int outside = 0, negative = 0;
+  for (const auto &s : samples)
+  {
+    const double read =
+        InterfaceDensityAt(density, pmesh, 1, k, {s.x[0], s.x[1], z}) / weight;
+    sum += s.weight * read;
+    gross += std::abs(s.weight * read);
+    const int h = holder(s.x[0], s.x[1]);
+    REQUIRE(h >= 0);
+    holders += s.weight * ElementPolynomialAt(h, s.x[0], s.x[1]);
+    outside += (h != k) ? 1 : 0;
+    negative += (s.weight < 0.0) ? 1 : 0;
+  }
+  INFO("reach " << reach << ", beta " << cs.beta << ", gross / segment " << gross / oracle
+                << ", error / segment " << (sum - oracle) / oracle << ", holders' error / "
+                << "segment " << (holders - oracle) / oracle);
+  CHECK(outside > 0);
+  CHECK(negative > 0);
+  CHECK(oracle > 0.0);
+  CHECK(std::abs(sum - oracle) <= 64.0 * std::numeric_limits<double>::epsilon() * gross);
+  CHECK(std::abs(holders - oracle) > 1.0e-3 * oracle);
+}
+
 TEST_CASE("IdentificationV2 serving THE COVERAGE LINE: served and raw shares of the "
           "near-edge energy by cause and word, the run-time fallbacks apart, MA's numbers",
           "[identificationv2][Serial]")
@@ -468,8 +639,15 @@ TEST_CASE("IdentificationV2 serving THE COVERAGE LINE: served and raw shares of 
       "Identification v2 coverage SA, source 3: served 97.00 % of the near-edge energy "
       "N_T 4.000000e+00 J: 3D models 90.00 %, sections 7.00 % (section owners 3.00 %, "
       "NOT-BUILT 2.00 %, run-time fallbacks DRIVE 1.00 %, SLOTS 0.50 %, CONDUCTORS 0.25 %, "
-      "UNANCHORED 0.25 %); raw 3.00 % by word {NO-MODEL 2.00 %, WEDGE 1.00 %}; served + "
-      "raw 100.00 %");
+      "UNANCHORED 0.25 %, MODEL-MALFORMED 0.00 %); raw 3.00 % by word {NO-MODEL 2.00 %, "
+      "WEDGE 1.00 %}; served + raw 100.00 %");
+  // WR-R86: MODEL-MALFORMED is a run-time fallback of its own, a section cause.
+  by(ServedBy::kStoredModel)[kSA] = 3.2, by(ServedBy::kSectionMalformed)[kSA] = 0.4;
+  const std::string malformed = V2CoverageLine(3, kSA, t, MaServed{});
+  CAPTURE(malformed);
+  CHECK(malformed.find("3D models 80.00 %, sections 17.00 %") != std::string::npos);
+  CHECK(malformed.find("MODEL-MALFORMED 10.00 %); raw 3.00 %") != std::string::npos);
+  by(ServedBy::kStoredModel)[kSA] = 3.6, by(ServedBy::kSectionMalformed)[kSA] = 0.0;
   // MA: of N_MA, what was served beyond the library bar and without a record.
   t.near_edge[kMA] = 2.0;
   by(ServedBy::kStoredModel)[kMA] = 1.0;
@@ -500,9 +678,12 @@ TEST_CASE_METHOD(test::PerRankTempDir,
     ServedRecord &r = solve.records.emplace_back();
     r.record.owner = 4, r.record.row = 9, r.record.field.field = field, r.record.by = by;
     r.record.word = word, r.record.served[kSA] = served, r.record.thin[kSA] = 0.25;
+    r.holds[kSA] = (field == 0);  // review B m4
   }
   std::vector<SourceRawEnergies> raw(2);
   raw[0].source = 11, raw[1].source = 12;
+  solve.owner_c = {17, -1};  // WR-R47 (2): the canonical owner beside the hand-over's
+  solve.stored_entry = {{"Entries3D", "key-a", "3d/a"}, {}};
   const auto path = temp_dir / "surface-response-owners.csv";
   WriteServedOwnersTable(path.string(), solve, raw);
   std::ifstream in(path);
@@ -525,10 +706,24 @@ TEST_CASE_METHOD(test::PerRankTempDir,
   CHECK(rows[1][Column("word")] == "NO-MODEL");
   CHECK(std::stod(rows[0][Column("served SA (J)")]) == 1.5);
   CHECK(std::stod(rows[1][Column("thin SA (J)")]) == 0.25);
+  CHECK((std::stod(rows[0][Column("holds target SA")]) == 1.0 &&
+         std::stod(rows[1][Column("holds target SA")]) == 0.0 &&
+         std::stod(rows[0][Column("holds target MA")]) == 0.0));
+  CHECK(std::stod(rows[0][Column("owner h (hand-over index)")]) == 4.0);
+  CHECK(std::stod(rows[0][Column("owner c (canonical index)")]) == 17.0);
+  CHECK(std::stod(rows[1][Column("owner c (canonical index)")]) == -1.0);
+  CHECK((rows[0][Column("stored list")] == "Entries3D" &&
+         rows[0][Column("stored key")] == "key-a" &&
+         rows[0][Column("stored build")] == "3d/a"));
+  CHECK((rows[1][Column("stored list")] == "-" && rows[1][Column("stored key")] == "-" &&
+         rows[1][Column("stored build")] == "-"));
+  CHECK(Column("owner") == h.size());              // the one ambiguous name is gone
   CHECK(Column("thin in box 5 (J)") == h.size());  // no boxed entry: no box column
-  // WR-R31 (addition): one column a boxed entry, each record's thin energy inside its box.
+  // WR-R31 (addition): one column a boxed entry, each record's thin energy inside its box;
+  // WR-R42: beside it the record's served energy given to the box.
   solve.boxed_entries = {5, 8};
   solve.box_thin = {{0.125, 0.0}, {0.0, 0.375}};
+  solve.box_served = {{0.5, 0.0}, {0.0, 0.0}};
   const auto boxed = temp_dir / "surface-response-owners-boxed.csv";
   WriteServedOwnersTable(boxed.string(), solve, raw);
   std::ifstream in_boxed(boxed);
@@ -548,8 +743,173 @@ TEST_CASE_METHOD(test::PerRankTempDir,
          std::stod(rows[1][ColumnB("thin in box 5 (J)")]) == 0.0));
   CHECK((std::stod(rows[0][ColumnB("thin in box 8 (J)")]) == 0.0 &&
          std::stod(rows[1][ColumnB("thin in box 8 (J)")]) == 0.375));
+  CHECK((std::stod(rows[0][ColumnB("served in box 5 (J)")]) == 0.5 &&
+         std::stod(rows[1][ColumnB("served in box 8 (J)")]) == 0.0));
+  solve.owner_c.pop_back();  // a record without its canonical owner: refused
+  CHECK_THROWS_AS(WriteServedOwnersTable(boxed.string(), solve, raw), std::logic_error);
+  solve.owner_c.push_back(-1);
+  solve.stored_entry.pop_back();  // a record without its stored entry's columns: refused
+  CHECK_THROWS_AS(WriteServedOwnersTable(boxed.string(), solve, raw), std::logic_error);
+  solve.stored_entry.emplace_back();
   solve.box_thin.pop_back();  // a column without its entry: refused
   CHECK_THROWS_AS(WriteServedOwnersTable(boxed.string(), solve, raw), std::logic_error);
+  // Review C minor 4: the collective form tells the writer's failure by name on every
+  // rank (StopOnRootText), and asks nothing of a run that writes no file.
+  bool named = false;
+  try
+  {
+    WriteServedOwnersFile(MPI_COMM_WORLD, true, boxed.string(), solve, raw);
+  }
+  catch (const std::exception &e)
+  {
+    named = std::string(e.what()).find("the per-owner file: ") != std::string::npos;
+  }
+  CHECK(named);
+  CHECK_NOTHROW(WriteServedOwnersFile(MPI_COMM_WORLD, false, boxed.string(), solve, raw));
+}
+
+TEST_CASE("IdentificationV2 serving THE RECORDS' CANONICAL OWNERS: each record's c by its "
+          "OwnerList row, never its hand-over index (ruling WR-R47 (2))",
+          "[identificationv2][Serial]")
+{
+  // The owner cells' geometry: row[c] for c = 0..3 (a permutation of OwnerList rows). The
+  // records: rows 2, -1 (a section home's run), 9, 5, 7 (not held), each with a hand-over
+  // index h unlike its c (the 12-08 joins took h for c).
+  const std::vector<std::int32_t> row = {5, 2, 9, 4};
+  std::vector<ServedRecord> records(5);
+  const std::array<std::int64_t, 5> rows = {2, -1, 9, 5, 7}, h = {0, -1, 3, 2, 1};
+  for (std::size_t k = 0; k < records.size(); k++)
+  {
+    records[k].record.row = rows[k], records[k].record.owner = h[k];
+  }
+  CHECK(CanonicalOwnersOf(row, records) == std::vector<std::int64_t>{1, -1, 2, 0, -1});
+  CHECK(CanonicalOwnersOf(row, {}).empty());
+  const std::vector<std::int32_t> twice = {5, 2, 5};
+  CHECK_THROWS_AS(CanonicalOwnersOf(twice, records), std::logic_error);
+}
+
+namespace
+{
+
+// One hexahedron (a cell that is not a linear simplex) of side h, its nodes of Order 2,
+// turned about an axis that keeps no face aligned and moved to p0 (WR-R81's cases).
+mfem::Mesh CurvedHex(double h, const std::array<double, 3> &p0)
+{
+  auto mesh = mfem::Mesh::MakeCartesian3D(1, 1, 1, mfem::Element::HEXAHEDRON, h, h, h);
+  mesh.SetCurvature(2);
+  const double a = 0.7, c = std::cos(a), s = std::sin(a),
+               k[3] = {1.0 / std::sqrt(14.0), 2.0 / std::sqrt(14.0), 3.0 / std::sqrt(14.0)};
+  mfem::VectorFunctionCoefficient turn(
+      3,
+      [&](const mfem::Vector &y, mfem::Vector &x)
+      {
+        const double kx = k[0] * y(0) + k[1] * y(1) + k[2] * y(2);
+        const double cr[3] = {k[1] * y(2) - k[2] * y(1), k[2] * y(0) - k[0] * y(2),
+                              k[0] * y(1) - k[1] * y(0)};
+        for (int d = 0; d < 3; d++)  // Rodrigues' rotation about k by a
+        {
+          x(d) = p0[d] + c * y(d) + s * cr[d] + (1.0 - c) * kx * k[d];
+        }
+      });
+  mesh.Transform(turn);
+  return mesh;
+}
+
+}  // namespace
+
+TEST_CASE(
+    "IdentificationV2 serving THE IMAGE DECIDES IN THE LOCATOR: on curved cells the "
+    "new route's locator answers as the old one where the map converges or fails; both "
+    "conditions needed (ruling WR-R81)",
+    "[identificationv2][Serial]")
+{
+  // MFEM's volume map returns Unknown only where Newton fails (its physical tolerance is
+  // 1e-12 of the point: rounding meets it): a point it does not reach is refused by the bar
+  // too, so on a cell the option changes no answer of a converged or a failed map; the
+  // unconverged map accepted by its image is E-21's boundary-element case (named).
+  auto serial = CurvedHex(1.0, {0.0, 0.0, 0.0});
+  mfem::ParMesh mesh(MPI_COMM_SELF, serial);
+  auto &T = *mesh.GetElementTransformation(0);
+  mfem::IntegrationPoint centre, face, ip;
+  centre.Set3(0.3, 0.6, 0.45);          // inside: the flag Inside
+  face.Set3(1.0 + 1.0e-11, 0.6, 0.45);  // just beyond a face: the flag Outside
+  mfem::Vector x(3), at_face(3);
+  T.Transform(centre, x);
+  T.Transform(face, at_face);
+  std::int64_t accepted = 0;
+  ElementPointLocator old_route(mesh, 3), new_route(mesh, 3, &accepted);
+  std::vector<int> candidates;
+  for (const auto &v : {x, at_face})
+  {
+    const std::array<double, 3> point = {v(0), v(1), v(2)};
+    int a = -1, b = -1;
+    CHECK(old_route.Find(point, 1.0e-6, a, ip, candidates) ==
+          new_route.Find(point, 1.0e-6, b, ip, candidates));
+    CHECK(a == b);
+  }
+  // The bent unit cell x -> x + 0.3 x^2: x = -10 has no preimage (1 - 12 < 0): the map
+  // fails (Unknown) and its image is off: found by neither, nothing accepted.
+  auto bent_serial = mfem::Mesh::MakeCartesian3D(1, 1, 1, mfem::Element::HEXAHEDRON);
+  bent_serial.SetCurvature(2);
+  mfem::VectorFunctionCoefficient bend(3, [](const mfem::Vector &y, mfem::Vector &z)
+                                       { z = y, z(0) = y(0) + 0.3 * y(0) * y(0); });
+  bent_serial.Transform(bend);
+  mfem::ParMesh bent(MPI_COMM_SELF, bent_serial);
+  ElementPointLocator bent_old(bent, 3), bent_new(bent, 3, &accepted);
+  int a = -1, b = -1;
+  CHECK(!bent_old.Find({-10.0, 0.5, 0.5}, 20.0, a, ip, candidates));
+  CHECK(!bent_new.Find({-10.0, 0.5, 0.5}, 20.0, b, ip, candidates));
+  CHECK(!candidates.empty());  // its box was searched (the tolerance holds the point)
+  CHECK(accepted == 0);
+  // AcceptedByImage needs both: the reference inside by the geometry's check AND its image
+  // within the bar (an unconverged reference point may be anything).
+  const auto hex = mfem::Geometry::CUBE;
+  CHECK(ElementPointLocator::AcceptedByImage(hex, T, centre, x, 3));
+  mfem::Vector off(x);
+  off(0) += 1.0e-8;  // the reference inside, its image 1e2 x the bar (1e-10) off
+  CHECK(!ElementPointLocator::AcceptedByImage(hex, T, centre, off, 3));
+  mfem::IntegrationPoint beyond;
+  beyond.Set3(1.5, 0.5, 0.5);
+  mfem::Vector y(3);
+  T.Transform(beyond, y);
+  CHECK(ElementPointLocator::ImageWithinBar(T, beyond, y, 3));
+  CHECK(!ElementPointLocator::AcceptedByImage(hex, T, beyond, y, 3));  // outside the cell
+}
+
+TEST_CASE(
+    "IdentificationV2 serving THE IMAGE DECIDES IN THE EXTENDED REFERENCE: accepted and "
+    "not counted where its map converges on a curved cell, refused beyond the bar, the "
+    "refusal a stop "
+    "(ruling WR-R81)",
+    "[identificationv2][Serial]")
+{
+  NotePointsAcceptedByImage(MPI_COMM_SELF);  // other cases' counts
+  (void)TakeExtendedReferenceRefusal();
+  auto cell_serial = CurvedHex(1.0, {0.0, 0.0, 0.0});
+  mfem::ParMesh tiny(MPI_COMM_SELF, cell_serial);
+  mfem::IntegrationPoint centre;
+  centre.Set3(0.3, 0.6, 0.45);  // no node of the cell (a node is its own exact guess)
+  mfem::Vector x(3);
+  tiny.GetElementTransformation(0)->Transform(centre, x);
+  const auto ip = ExtendedReference(tiny, 0, {x(0), x(1), x(2)});
+  CHECK((std::abs(ip.x - 0.3) < 1.0e-12 && std::abs(ip.y - 0.6) < 1.0e-12));
+  CHECK(PointsAcceptedByImageOnRank() == 0);  // its map converged: accepted, not counted
+  CHECK(TakeExtendedReferenceRefusal().empty());
+  CHECK(NotePointsAcceptedByImage(MPI_COMM_SELF) == 0.0);
+  CHECK(PointsAcceptedByImageOnRank() == 0);  // reset
+  // A curved unit cell, x -> x + 0.3 x^2: the point x = -10 has no preimage (1 - 12 < 0):
+  // its image stays beyond the bar: refused, its text kept, the serving's stop on it.
+  auto curved_serial = mfem::Mesh::MakeCartesian3D(1, 1, 1, mfem::Element::HEXAHEDRON);
+  curved_serial.SetCurvature(2);
+  mfem::VectorFunctionCoefficient bend(3, [](const mfem::Vector &y, mfem::Vector &z)
+                                       { z = y, z(0) = y(0) + 0.3 * y(0) * y(0); });
+  curved_serial.Transform(bend);
+  mfem::ParMesh curved(MPI_COMM_SELF, curved_serial);
+  (void)ExtendedReference(curved, 0, {-10.0, 0.5, 0.5});
+  const std::string refusal = TakeExtendedReferenceRefusal();
+  CHECK(refusal.find("is not its preimage") != std::string::npos);
+  CHECK(TakeExtendedReferenceRefusal().empty());  // taken once
+  CHECK_THROWS_AS(StopOnAnyRank(MPI_COMM_SELF, refusal), std::runtime_error);
 }
 
 }  // namespace palace

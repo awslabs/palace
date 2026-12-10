@@ -71,6 +71,7 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/test-eigensolver.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-eigenmode.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-eigenmodedriver.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-electrostaticblocksolve.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-energybalance.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-errorestimator.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-floquetport.cpp
@@ -116,6 +117,7 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2problems.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2library.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2lookup.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2lookupscan.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2handover.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2keys.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2stationsmp.cpp
@@ -145,6 +147,7 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2electrostaticserving.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2maxwellrun.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2contactruns.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2elementimage.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-initialguess.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-interfaceownership.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-interfaceregion.cpp
@@ -192,6 +195,7 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/test-spaceoperator.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-strattonchu.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-strumpack.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-strumpackcholesky.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-surfacecharge.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-surfacefunctional.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-postoperator-boundary-viz.cpp
@@ -223,6 +227,7 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/test-tracetrianglesearch.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-interfacegram.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-responsetables.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-tracepotentialfile.cpp
 )
 
 if(PALACE_WITH_ENZYME)

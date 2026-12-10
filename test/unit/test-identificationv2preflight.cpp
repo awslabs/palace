@@ -765,13 +765,15 @@ TEST_CASE_METHOD(
   CHECK(route->run == StoreRunKind::kElectrostatic);
   CHECK(route->owner_row.size() == route->handover.owners.size());
   CHECK(route->handover_bytes == PackHandOver(route->handover).size());
-  CHECK(!route->builds.empty());
+  // The build names on the root alone (ruling WR-R75, MAJOR-3): empty elsewhere.
+  const bool on_root = Mpi::Root(MPI_COMM_WORLD);
+  CHECK(route->builds.empty() == !on_root);
   std::size_t candidates = 0;
   for (const auto &answer : route->handover.owners)
   {
     for (const auto &c : answer.candidates)
     {
-      CHECK(c.entry < route->builds.size());
+      CHECK((!on_root || c.entry < route->builds.size()));
       candidates++;
     }
   }
@@ -841,6 +843,20 @@ TEST_CASE_METHOD(
       store / "no-such-store", std::array<double, 5>{0.2, 0.05, 90.0, 0.0, 0.0}, "late");
   CHECK(!late.empty());
   CHECK(late.find("package P6") != std::string::npos);
+  // A ROW REFUSED AT THE READ (WR-R75; re-check m8): a copy of the built store whose one
+  // 3D build lost its entry.json after its index was written: the seam's store read stops
+  // by name on every rank at its call site (not only RowsRefusedAtRead's text).
+  const auto copied = temp_dir / "store-copied";
+  std::filesystem::copy(store / "store-built", copied,
+                        std::filesystem::copy_options::recursive);
+  REQUIRE(std::filesystem::remove(
+      copied / "3d" / "1599c8964f6933528691b7d290515cb43b3ea97e386b94f0ac563e7fa95e6199" /
+      "p6b-test-1" / "7cddf6691501a692" / "NONE" / "b0001" / "entry.json"));
+  const std::string refused =
+      stop_of(copied, std::array<double, 5>{0.2, 0.05, 90.0, 0.0, 0.0}, "refused");
+  INFO(refused);
+  CHECK(refused.find("IDENTIFICATION v2 STOP in the wiring (package P6): 1 rows of the "
+                     "checked index are refused at the read") != std::string::npos);
 }
 
 TEST_CASE_METHOD(
@@ -1021,6 +1037,15 @@ TEST_CASE(
     CHECK(std::accumulate(g.not_handed.begin(), g.not_handed.end(), std::int64_t{0}) == 3);
     CHECK(g.owners.empty());
     CHECK_NOTHROW(CheckLedger(g, sr.owners.list.tier));
+    // MINORS 150: a T3 row with the word gives its provenance's stretches to the stations,
+    // raw by it (a T2 row its held claims: none of an empty claim set here).
+    CHECK(g.side_stretch.empty());
+    SplitStageResult window = sr;
+    window.owners.list.tier[1] = split::kTierWindow;
+    window.owners.list.prov_off = {0, 0, 2, 2};
+    window.owners.list.prov = {7, 9};
+    const HandedOwners gw = HandedOwnersOf(sp, window, r, ClaimSet{}, {});
+    CHECK((gw.side_stretch == std::map<std::int32_t, NotHanded>{{7, word}, {9, word}}));
   }
   // A cut of no owner is counted if it names a member; a cut naming none is an internal
   // contradiction (told on every rank by the stage's stop).
@@ -1172,6 +1197,34 @@ TEST_CASE_METHOD(
     REQUIRE(one.parts.size() == (root ? 2u : 0u));
     REQUIRE(four.parts.size() == one.parts.size());
     REQUIRE(four.records.size() == one.records.size());
+    // WR-R47 (2): each record's canonical owner beside the hand-over's: one a record, -1
+    // exactly where the record has no OwnerList row (a section home's run), and the owner
+    // cells' own geometry maps it back to the record's row.
+    REQUIRE(one.owner_c.size() == one.records.size());
+    const double nm =
+        1000.0 * (seam.iodata.units.Dimensionalize<Units::ValueType::LENGTH>(1.0) * 1e6);
+    const auto geometry =
+        owners::BroadcastOwnerGeometry(MPI_COMM_WORLD, seam.route->cells_input.get(), nm);
+    std::size_t keyed = 0;
+    for (std::size_t k = 0; k < one.records.size(); k++)
+    {
+      const std::int64_t c = one.owner_c[k], row = one.records[k].record.row;
+      CHECK((row < 0) == (c < 0));
+      CHECK((c < 0 || geometry.row.at(static_cast<std::size_t>(c)) == row));
+      keyed += (c >= 0) ? 1 : 0;
+    }
+    INFO("records keyed by a canonical owner: " << keyed);  // the fixture's: none (raw)
+    // WR-R47 (2): the stored entry beside it: named exactly where the record is served, of
+    // the sections' list exactly where it is a run's.
+    REQUIRE(one.stored_entry.size() == one.records.size());
+    for (std::size_t k = 0; k < one.records.size(); k++)
+    {
+      const StoredEntryName &e = one.stored_entry[k];
+      const bool section = one.records[k].run >= 0;
+      CHECK(e.build.empty() == !RecordServed(one.records[k].record));
+      CHECK((e.build.empty() || e.list == (section ? "Sections" : "Entries3D")));
+      CHECK(e.key.empty() == e.build.empty());
+    }
     std::size_t served = 0;
     for (std::size_t f = 0; f < one.parts.size(); f++)
     {

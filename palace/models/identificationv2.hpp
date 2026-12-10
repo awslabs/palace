@@ -38,11 +38,15 @@ namespace palace::identv2
 
 // The line the root prints at the seam with the switch on: the stages of identification v2
 // run as diagnostics (they print and dump), the identification of record runs unchanged,
-// and a named stop of version 2 ends the run.
+// an electrostatic run with a Version-4 library also serves the route's own corrected
+// participations (over E_cons at fixed trace; DO-NOT-USE until the route's resolution
+// word), and a named stop of version 2 ends the run.
 inline constexpr std::string_view kSwitchOnLine =
     "IDENTIFICATION v2: the developer switch \"IdentificationV2\" is on; its stages run as "
-    "diagnostics only, and the identification of record runs unchanged; a named stop of "
-    "version 2 ends the run.\n";
+    "diagnostics, and the identification of record runs unchanged; an electrostatic run "
+    "with a Version-4 library also serves the route's own corrected surface participations "
+    "(p corrected = U_T / E_cons at fixed trace; its rows DO-NOT-USE until the route's "
+    "resolution word); a named stop of version 2 ends the run.\n";
 
 // A named setting (design note 4.6): the matching radius of the library of record in um,
 // 1.9, used where no library gives one (tests of the stages without a library).
@@ -95,8 +99,8 @@ bool SwitchOn(const config::ElectrostaticSolverData::ResponseCorrectionData &req
 // `version4` (a Version-4 library: package P6's wiring, ruling P6-R101) the lookup of the
 // pass's 3D owners follows the preflight on every rank (WireLookup); a full run then stops
 // by name, nothing being applied. It returns THE HELD ROUTE of a Version-4 pass (the
-// hand-over on every rank; the wiring's root and P4's root input on the root: lane
-// idv2-wire, WR-R2 Q2) for the serving after the solve; null otherwise.
+// hand-over on every rank; the wiring's root and P4's root input on the root:
+// WR-R2 Q2) for the serving after the solve; null otherwise.
 struct Version4Run;
 struct ServingRoute;
 std::shared_ptr<const ServingRoute>
@@ -122,7 +126,7 @@ RouteLibrary(const config::ElectrostaticSolverData::ResponseCorrectionData &requ
 
 // The words of the Version-4 route where it ends on a two-dimensional mesh (P6-R25 Q19:
 // version 1 serves three-dimensional meshes; the three-dimensional route's full run is
-// served after its solve, lane idv2-wire W6b).
+// served after its solve, W6b).
 inline constexpr std::string_view kVersion4TwoDimensionalRefusal =
     "IDENTIFICATION v2: a Version-4 library (the store of identification v2) is refused on "
     "a two-dimensional mesh: identification v2 serves three-dimensional meshes only.";

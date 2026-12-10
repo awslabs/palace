@@ -3,7 +3,8 @@
 """P10BC-R98, R100: THE CAP LADDER. The one wall bound holds for both extents of every wall triangle; the region's plan size
 max of every thick mesh is c_k x the bound (c_k = 2^(-k/2), k = 1, 2, 3); a build walks to the next rung ONLY when the gate
 WALL-EXTENT's in-plane reading fails; every rung refused: NOT-BUILT by the mesh gate, cause WALL-EXTENT; the ladder nests
-inside the depth ladder; no ladder (None): no cap, today's job line.
+inside the depth ladder; no ladder (None): no cap, today's job line. BF-R11, R14: only where every rung is refused in
+plane, the ladder again from its first rung with the wall-end bound (the 16th token); every walk that builds today, as today.
     run: python3 -m unittest discover -s examples/surface_response_library/devcut/tests -t examples/surface_response_library"""
 import json
 import os
@@ -24,10 +25,22 @@ def wall(failed):
                             "longest_any_R": 1.6, "failed_extents": list(failed), "pass": not failed}}
 
 
-def walk(outcomes, ladder=recipe.WALL_CAP_LADDER_K, lose=False):
+def wall_only_gate(d, tag, dev, R):
+    """the real WALL-EXTENT on the real mesh (the synthetic device has no G6 inputs), as gates.main writes its record."""
+    from devcut import gates, msh2
+    with open(os.path.join(d, "thick-%s.json" % tag)) as f:
+        g = gates.wall_bound(msh2.read(os.path.join(d, "thick-%s.msh2" % tag)), json.load(f), R, recipe.WALL_DZ_MAX_R)
+    res = {"WALL-EXTENT": g, "failed": [] if g["pass"] else ["WALL-EXTENT"], "pass": g["pass"]}
+    with open(os.path.join(d, "gates-%s.json" % tag), "w") as f:
+        json.dump(res, f)
+    return res
+
+
+def walk(outcomes, ladder=recipe.WALL_CAP_LADDER_K, lose=False, ends=None):
     """build_model with the meshing planted: OUTCOMES[i] = (the base's gate failures, its WALL-EXTENT failed readings) of
-    the i-th build (the last repeats); LOSE: the gate record removed after it is written (a lost file); returns (the record,
-    the caps each build's worker was given, the rungs asked)."""
+    the i-th build (the last repeats); LOSE: the gate record removed after it is written (a lost file); ENDS: a list that
+    takes each build's worker's wall-end bound (BF-R14; None: none); returns (the record, the caps each build's worker was
+    given, the rungs asked)."""
     caps, asked = [], []
 
     def base(w, dev, d, R):
@@ -42,8 +55,10 @@ def walk(outcomes, ladder=recipe.WALL_CAP_LADDER_K, lose=False):
         return {"final": "FAIL" if fails else "PASS", "final_tag": None if fails else "base", "attempts": [a],
                 "junction_gap": {"class": False, "by_sentence": False}}
 
-    def worker(log, region_size_max_um=None):
+    def worker(log, region_size_max_um=None, wall_end_extent_um=None):
         caps.append(region_size_max_um)
+        if ends is not None:
+            ends.append(wall_end_extent_um)
         return mock.MagicMock(gmsh={})
 
     with tempfile.TemporaryDirectory() as d, mock.patch.object(build.gates, "DeviceIndex"), \
@@ -85,12 +100,43 @@ class CapLadder(unittest.TestCase):
             self.assertEqual(rec["cause"], "r:" + "+".join(fails))
 
     def test_every_rung_refused_is_not_built_by_the_mesh_gate(self):
-        rec, caps, _ = walk([(["WALL-EXTENT"], ["z", "axis_xy"])])
-        self.assertEqual((rec["built"], rec["cause"], len(caps), rec["wall_cap"]["k"]), (False, "WALL-EXTENT", 3, None))
-        self.assertEqual([r["k"] for r in rec["wall_cap"]["refused"]], [1, 2, 3])
+        rec, caps, _ = walk([(["WALL-EXTENT"], ["z", "axis_xy"])])   # BF-R14: the ladder twice, the second with the bound
+        self.assertEqual((rec["built"], rec["cause"], len(caps), rec["wall_cap"]["k"]), (False, "WALL-EXTENT", 6, None))
+        self.assertEqual([r["k"] for r in rec["wall_cap"]["refused"]], [1, 2, 3, 1, 2, 3])
+        bound = recipe.WALL_DZ_MAX_R * synth.R
+        self.assertEqual([r.get("wall_end_extent_um") for r in rec["wall_cap"]["refused"]], [None] * 3 + [bound] * 3)
         n = rec["number"]
         self.assertEqual((n["reason"], n["word"], n["cause"]), ("MESH-GATE", "WALL-EXTENT", "WALL-EXTENT"))
         self.assertIn("the 3 cap rungs refused in plane", n["cause_chain"])
+        self.assertIn("and again with the wall-end bound %g um" % bound, n["cause_chain"])
+
+    def test_a_model_main_builds_at_rung_2_after_a_rung_1_wall_refusal_is_untouched(self):
+        """BF-R14: the first walk is today's walk: rung 1 refused in plane, rung 2 builds: no worker is given the wall-end
+        bound, the record carries no retry, the refusal is listed as today's."""
+        ends = []
+        rec, caps, _ = walk([(["WALL-EXTENT"], ["axis_xy"]), ([], [])], ends=ends)
+        c1, c2 = recipe.wall_cap_um(1, synth.R), recipe.wall_cap_um(2, synth.R)
+        self.assertEqual((rec["built"], caps, ends, rec["wall_cap"]["k"]), (True, [c1, c2], [None, None], 2))
+        self.assertNotIn("retry", rec["wall_cap"])
+        self.assertEqual(rec["wall_cap"]["refused"], [{"k": 1, "region_size_max_um": c1,
+                                                       "meshes": [{"tag": "base", "axis_xy_R": 1.3}]}])
+
+    def test_every_rung_refused_in_plane_is_walked_again_from_rung_1_with_the_wall_end_bound(self):
+        ends, bound = [], recipe.WALL_DZ_MAX_R * synth.R
+        rec, caps, _ = walk([(["WALL-EXTENT"], ["axis_xy"])] * 3 + [([], [])], ends=ends)
+        c = [recipe.wall_cap_um(k, synth.R) for k in (1, 2, 3)]
+        self.assertEqual((rec["built"], caps, ends), (True, c + c[:1], [None] * 3 + [bound]))
+        self.assertEqual((rec["wall_cap"]["k"], rec["wall_cap"]["region_size_max_um"]), (1, c[0]))
+        self.assertEqual(rec["wall_cap"]["retry"], {"wall_end_extent_um": bound, "after": "every rung refused in plane"})
+        self.assertEqual([(r["k"], "wall_end_extent_um" in r) for r in rec["wall_cap"]["refused"]],
+                         [(1, False), (2, False), (3, False)])
+
+    def test_a_z_refusal_or_another_gate_in_the_first_walk_is_never_retried(self):
+        for fails, ext in ((["WALL-EXTENT"], ["z"]), (["G7"], [])):
+            ends = []
+            rec, caps, _ = walk([(["WALL-EXTENT"], ["axis_xy"])] * 2 + [(fails, ext)], ends=ends)
+            self.assertEqual((rec["built"], len(caps), ends, rec["wall_cap"]["k"]), (False, 3, [None] * 3, 3))
+            self.assertNotIn("retry", rec["wall_cap"])
 
     def test_the_depth_ladder_decides_first(self):
         rec, caps, asked = walk([(["NO-MESH"], "DEPTH"), ([], [])])
@@ -121,6 +167,14 @@ class JobLine(unittest.TestCase):
         with self.assertRaises(ValueError):
             line_of(region_size_max_um=1.3435)                       # the 15th follows the 14th
 
+    def test_the_16th_token_only_with_a_wall_end_bound_after_every_token_before_it(self):   # BF-R11, R14
+        line_of = test_row_law.line_of
+        self.assertEqual(line_of(z_interval_max_um=1.9, region_size_max_um=1.3435, wall_end_extent_um=1.9)[8:],
+                         ["0", "0", "today", "NaN", "NaN", "1.9", "1.3435", "1.9"])
+        self.assertEqual(len(line_of(z_interval_max_um=1.9, region_size_max_um=1.3435)), 15)   # none: today's line
+        with self.assertRaises(ValueError):
+            line_of(z_interval_max_um=1.9, wall_end_extent_um=1.9)   # the 16th follows the 15th
+
     def test_attempt_level_and_recheck_carry_the_workers_rung(self):
         w = test_row_law.KeywordWorker()
         w.region_size_max_um = 0.95
@@ -132,25 +186,27 @@ class JobLine(unittest.TestCase):
         w0 = test_row_law.KeywordWorker()
         a0 = build.mesh.attempt(w0, None, "/nonexistent", "base", recipe.RECIPES["base"], 1.9)
         self.assertEqual(("region_size_max_um" in a0, w0.calls[0][1].get("region_size_max_um", "absent")), (False, "absent"))
+        self.assertEqual(("wall_end_extent_um" in a0, w0.calls[0][1].get("wall_end_extent_um", "absent")), (False, "absent"))
+
+    def test_attempt_level_and_recheck_carry_the_workers_wall_end_bound(self):   # BF-R11, R14
+        w = test_row_law.KeywordWorker()
+        w.region_size_max_um, w.wall_end_extent_um = 0.95, 1.9
+        a = build.mesh.attempt(w, None, "/nonexistent", "base", recipe.RECIPES["base"], 1.9)
+        L = build.level(w, None, "/nonexistent", "cr2", (0.005, 0.25, 0.25, 0.5), "base", 1.9)
+        self.assertEqual((a["wall_end_extent_um"], L["wall_end_extent_um"]), (1.9, 1.9))
+        self.assertEqual([kw["wall_end_extent_um"] for _, kw in w.calls], [1.9, 1.9])
+        self.assertEqual(build.records.job_keywords(a), {"z_interval_max_um": 1.9, "region_size_max_um": 0.95,
+                                                          "wall_end_extent_um": 1.9})
 
 
 @unittest.skipUnless(mesher_env.READY, mesher_env.WHY)
 class CapLadderOnTheMesher(unittest.TestCase):   # P10BC-R100: the ladder walked on a synthetic model whose first rung fails
     def test_a_first_rung_failing_in_plane_walks_to_a_rung_that_builds(self):
-        from devcut import cut, gates, localdev, msh2
-
-        def wall_only(d, tag, dev, R):   # the real WALL-EXTENT on the real mesh (the synthetic device has no G6 inputs)
-            with open(os.path.join(d, "thick-%s.json" % tag)) as f:
-                g = gates.wall_bound(msh2.read(os.path.join(d, "thick-%s.msh2" % tag)), json.load(f), R,
-                                     recipe.WALL_DZ_MAX_R)
-            res = {"WALL-EXTENT": g, "failed": [] if g["pass"] else ["WALL-EXTENT"], "pass": g["pass"]}
-            with open(os.path.join(d, "gates-%s.json" % tag), "w") as f:
-                json.dump(res, f)
-            return res
+        from devcut import cut, gates, localdev
 
         # k = -40: a cap of 2^20 R, above the mesher's 30 um (today's mesh: its top face's in-plane extent 5.8 R fails);
         # k = 2 builds (0.68 R; the recipe's k = 1 reads 1.003 R on this model, too near the bound for a test's rung)
-        with tempfile.TemporaryDirectory() as d, mock.patch.object(gates, "main", side_effect=wall_only), \
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(gates, "main", side_effect=wall_only_gate), \
                 mock.patch.object(recipe, "DEPTH_LADDER_R", (3.0,)), mock.patch.object(recipe, "WALL_CAP_LADDER_K", (-40, 2)):
             cut.cut_problem(localdev.Device(synth.device()), synth.problem(), d, "cap")
             rec = build.build_model(d, synth.R, "PLAIN", list(recipe.PROFILE_OF_RECORD), ())
@@ -161,3 +217,20 @@ class CapLadderOnTheMesher(unittest.TestCase):   # P10BC-R100: the ladder walked
         w = c["extents"]["base"]
         self.assertTrue(w["axis_xy_R"] <= 1.0 and w["longest_z_R"] <= 1.0 and w["failed_extents"] == [], w)
         self.assertEqual(rec["base"]["attempts"][0]["region_size_max_um"], recipe.wall_cap_um(2, synth.R))
+
+    def test_every_rung_refused_is_retried_with_the_bound_on_the_mesher(self):
+        """BF-R11, R14: the one rung k = -40 refused in plane (the top face, not a wall end: the retry cannot cure it): the
+        same rung again with the wall-end bound, the 16th token parsed by the real worker (its own record names it)."""
+        from devcut import cut, localdev
+
+        bound = recipe.WALL_DZ_MAX_R * synth.R
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(build.gates, "main", side_effect=wall_only_gate), \
+                mock.patch.object(recipe, "DEPTH_LADDER_R", (3.0,)), mock.patch.object(recipe, "WALL_CAP_LADDER_K", (-40,)):
+            cut.cut_problem(localdev.Device(synth.device()), synth.problem(), d, "cap")
+            rec = build.build_model(d, synth.R, "PLAIN", list(recipe.PROFILE_OF_RECORD), ())
+        c = rec["wall_cap"]
+        self.assertEqual((rec["built"], rec["cause"], c["k"]), (False, "WALL-EXTENT", None))
+        self.assertEqual([(r["k"], r.get("wall_end_extent_um")) for r in c["refused"]], [(-40, None), (-40, bound)])
+        self.assertEqual(c["retry"], {"wall_end_extent_um": bound, "after": "every rung refused in plane"})
+        a = rec["base"]["attempts"][0]
+        self.assertEqual((a["wall_end_extent_um"], a["mesh"]["wall_end_extent_um"]), (bound, bound))

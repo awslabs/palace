@@ -13,6 +13,7 @@ import hashlib
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import threading
@@ -20,6 +21,7 @@ import time
 import traceback
 
 from . import capwidth, clip, gates, jgap, recipe, records, vzone
+from .join import CAVITY_MARK, FRONT_FLAG
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WINDOW_MESHER = os.path.normpath(os.path.join(HERE, "..", "..", "cpw3d_surface", "window_validation"))
@@ -33,14 +35,44 @@ MESHER_FAULT_TYPE = re.compile(r"(?:^|; )(?:L\d+: )?(?:[A-Z][\w.]*(?:Error|Excep
 RESOURCE_TEXT = re.compile(r"out ?of ?memory|bad_alloc|cannot allocate memory|no space left on device|read-only file system|"
                            r"permission denied", re.IGNORECASE)
 JOIN_OWN_ERRORS = ("JoinError(", "Exception(")   # the join's record: repr of its checks' JoinError or Gmsh's Exception
+CAVITY_INVALID = "CavityInvalid("   # BF-R1: the record of a first way whose cavity mesh failed the join's checks
+DELAUNAY_REFUSED = "DelaunayRefused("   # BF-R5 (MINOR-3): the record of a first way whose Delaunay refused its boundary
+# P10BC-R181: the one death of the join's child that, twice on the same inputs in two fresh processes, is the geometry's
+# (Gmsh 4.15.2's Netgen optimizer dies on some cavities' zero-volume slivers); R185: only where both deaths left the cavity
+# mark, and then the model's every join is by the front (FrontDecided)
+JOIN_CRASH_RC = -signal.SIGSEGV
+
+
+class FrontDecided(Exception):
+    """P10BC-R185 (1), ONE WAY A MODEL: the first way's join child of a level died by SIGSEGV twice, both inside the cavity's
+    volume mesh generation (both left the cavity mark), or (BF-R1) its cavity mesh failed the join's own checks (INVALID:
+    the child's error, join.CavityInvalid), or (BF-R5) its Delaunay refused the boundary recovery (REFUSED: the child's
+    error, join.DelaunayRefused): the model's EVERY level is to be joined by the front. Raised by join to
+    devcut.build.build_at_depth, the one place that decides (DECISION: the level's tag and its children's codes, and
+    first_way_invalid or first_way_delaunay_refusal where the mesh decided)."""
+
+    def __init__(self, tag, rcs, marks, invalid=None, refused=None):
+        super().__init__("the join of %s %s: every join by the front" % (
+            tag, "made a cavity mesh the join's checks refuse" if invalid is not None else
+            "met Delaunay's refusal of its boundary recovery" if refused is not None else
+            "died by SIGSEGV in the cavity's mesher twice"))
+        self.decision = {"tag": tag, "first_way_rc": list(rcs), "first_way_cavity_mark": list(marks)}
+        if invalid is not None:
+            self.decision["first_way_invalid"] = invalid
+        if refused is not None:
+            self.decision["first_way_delaunay_refusal"] = refused
 
 
 class Worker:
-    def __init__(self, log, region_size_max_um=None):
+    def __init__(self, log, region_size_max_um=None, join_front=False, wall_end_extent_um=None):
         """REGION_SIZE_MAX_UM (P10BC-R100): the cap ladder's rung of the build this worker meshes (um): mesh.attempt and
-        build.level give it to every job (the 15th token, the region's plan size max); None: no 15th token, today's line."""
+        build.level give it to every job (the 15th token, the region's plan size max); None: no 15th token, today's line.
+        JOIN_FRONT (P10BC-R185 (1)): every join of the build this worker meshes is by the front (join's FRONT).
+        WALL_END_EXTENT_UM (BF-R11, R14): the wall-end bound of the build's retry (um), the 16th token of every thick job;
+        None: no 16th token, today's line."""
         self.log, self.p, self.gmsh = log, None, {}
-        self.region_size_max_um = region_size_max_um
+        self.region_size_max_um, self.join_front = region_size_max_um, join_front
+        self.wall_end_extent_um = wall_end_extent_um
 
     def start(self):
         env = dict(os.environ, **SINGLE_THREAD)
@@ -72,7 +104,8 @@ class Worker:
         done.set()
 
     def job(self, d, tag, numbers, timeout, gap_stations=False, vertex_zones=False, capped_cell_width=False,
-            row_law="today", vertex_ladder_um=None, gap_field=None, z_interval_max_um=None, region_size_max_um=None):
+            row_law="today", vertex_ladder_um=None, gap_field=None, z_interval_max_um=None, region_size_max_um=None,
+            wall_end_extent_um=None):
         if self.p is None or self.p.poll() is not None:
             self.start()
         self.want, self.seen = "DONE %s %s" % (d, tag), False
@@ -94,6 +127,10 @@ class Worker:
             if z_interval_max_um is None:
                 raise ValueError("region_size_max_um needs z_interval_max_um (the 15th token follows the 14th)")
             vz += " %r" % float(region_size_max_um)
+        if wall_end_extent_um is not None:  # BF-R11, R14: the 16th, the retry's wall-end bound (um), after the 15th
+            if region_size_max_um is None:
+                raise ValueError("wall_end_extent_um needs region_size_max_um (the 16th token follows the 15th)")
+            vz += " %r" % float(wall_end_extent_um)
         self.p.stdin.write("%s %s %r %r %r %r %r %d%s\n" % ((d, tag) + tuple(numbers) + (recipe.VERTEX_COLUMN_Z_RATIO,
                                                                                  int(bool(gap_stations)), vz)))
         self.p.stdin.flush()
@@ -160,27 +197,59 @@ def mesher_record(w, job, d, tag):
     return ("MESH-UNREPEATED" if st == "DONE" and again != first else st), m, rep
 
 
-def join(d, tag, gmsh, z_interval_max_um=None):
+def join_child(d, tag, gmsh, bound, front_first=False):
+    """one join child in a FRESH process: python -B -m devcut.join in the package's directory, with the pinned Gmsh the
+    worker reported (its libraries alone on LD_LIBRARY_PATH), single-threaded; FRONT_FIRST: the second way's token.
+    P10BC-R185 (3): the record, the joined mesh and its manifest of an earlier child (or attempt) of TAG and the cavity
+    mark are removed first: what the parent reads after it is this child's alone."""
+    for f in ("join-%s.json", "thick-%s.msh2", "thick-%s.json", CAVITY_MARK):
+        if os.path.exists(os.path.join(d, f % tag)):
+            os.remove(os.path.join(d, f % tag))
+    env = dict(os.environ, LD_LIBRARY_PATH=gmsh["GMSH_LIBPATH"], **SINGLE_THREAD)
+    return subprocess.run([sys.executable, "-B", "-m", "devcut.join", gmsh["GMSH_LIB"], d, tag] + bound +
+                          ([FRONT_FLAG] if front_first else []), cwd=os.path.dirname(HERE), env=env, capture_output=True,
+                          text=True)
+
+
+def join(d, tag, gmsh, z_interval_max_um=None, front=False):
     """a two-plane cut: the per-plane thick meshes -> thick-TAG.msh2 (+ .json) by devcut.join in its own process, with the
     pinned Gmsh the worker reported; returns the record (or the JOIN error; the word JOIN-FAULT where the join's process
     failed: P10BC-R165 (2)). The process runs in the package's directory,
     so the model folder D is made absolute first (P10BC-R49: a relative folder failed). Z_INTERVAL_MAX_UM: the wall
-    bound the plane meshes were made with (P10BC-R92: the join then splits its wall strips on z_m; None: as before)."""
+    bound the plane meshes were made with (P10BC-R92: the join then splits its wall strips on z_m; None: as before).
+    P10BC-R181 AS R185 RULES IT: a child that dies by SIGSEGV is run once more in a fresh process (a crash once may be the
+    host); when BOTH deaths were SIGSEGV inside the cavity's volume mesh generation (both left join.CAVITY_MARK), the
+    geometry crashes the cavity's mesher: FrontDecided is raised (ONE WAY A MODEL: the model's every join by the front,
+    decided by devcut.build.build_at_depth). One SIGSEGV then a clean first way: the first way's mesh. Two SIGSEGV of which
+    one left no mark, any other end of the repeat, every other death: JOIN-FAULT (a join after a SIGSEGV is never a
+    stored JOIN). FRONT (R185 (1); the build's Worker.join_front): one fresh child, the cavity by the front from the start
+    (FRONT_FLAG); any end but its join is JOIN-FAULT. The record says so: join_way ('first' | 'front'), first_way_rc and
+    first_way_cavity_mark (each first-way child's return code and whether it left the mark)."""
     d = os.path.abspath(d)
-    env = dict(os.environ, LD_LIBRARY_PATH=gmsh["GMSH_LIBPATH"], **SINGLE_THREAD)
-    pkg = os.path.dirname(HERE)
     bound = [] if z_interval_max_um is None else [repr(float(z_interval_max_um))]
-    r = subprocess.run([sys.executable, "-B", "-m", "devcut.join", gmsh["GMSH_LIB"], d, tag] + bound, cwd=pkg, env=env,
-                       capture_output=True, text=True)
-    path = os.path.join(d, "join-%s.json" % tag)
+    path, mark, rcs, marks = os.path.join(d, "join-%s.json" % tag), os.path.join(d, CAVITY_MARK % tag), [], []
+    while not front and len(rcs) < 2 and (not rcs or rcs[-1] == JOIN_CRASH_RC):
+        r = join_child(d, tag, gmsh, bound)
+        rcs.append(r.returncode)
+        marks.append(r.returncode == JOIN_CRASH_RC and os.path.exists(mark))
+    if marks == [True, True]:
+        raise FrontDecided(tag, rcs, marks)
+    if front:
+        r = join_child(d, tag, gmsh, bound, front_first=True)
+    stamp = {"join_way": "front" if front else "first", "first_way_rc": rcs, "first_way_cavity_mark": marks}
     if r.returncode != 0 or not os.path.exists(path):   # P10BC-R165 (2): the join PROCESS failed: a fault, never JOIN
-        return {"ok": False, "word": "JOIN-FAULT", "error": ("join process rc %d: " % r.returncode + r.stderr)[-600:],
-                "record": {}}
+        return dict({"ok": False, "word": "JOIN-FAULT", "error": ("join process rc %d: " % r.returncode + r.stderr)[-600:],
+                     "record": {}}, **stamp)
     with open(path) as f:
         rec = json.load(f)
     err = str(rec.get("error"))
-    if not rec["ok"] and (not err.startswith(JOIN_OWN_ERRORS) or RESOURCE_TEXT.search(err)):
-        rec["word"] = "JOIN-FAULT"   # an exception of the join's process (memory, a file, its code), not of its checks
+    if not front and rcs == [0] and not rec["ok"] and err.startswith(CAVITY_INVALID):   # BF-R1: ONE WAY A MODEL
+        raise FrontDecided(tag, rcs, marks, invalid=err[:300])
+    if not front and rcs == [0] and not rec["ok"] and err.startswith(DELAUNAY_REFUSED):   # BF-R5: the same
+        raise FrontDecided(tag, rcs, marks, refused=err[:300])
+    if not rec["ok"] and (front or len(rcs) > 1 or not err.startswith(JOIN_OWN_ERRORS) or RESOURCE_TEXT.search(err)):
+        rec["word"] = "JOIN-FAULT"   # the process's own exception (memory, a file, its code), or a refusal after a SIGSEGV
+    rec.update(stamp)
     return rec
 
 
@@ -201,12 +270,16 @@ def attempt(w, dev, d, tag, numbers, R, timeout=JOB_TIMEOUT_S, row_law="today", 
     kw.update(z_interval_max_um=recipe.WALL_DZ_MAX_R * R)   # P10BC-R85 (2): the wall bound in every thick mesh
     if w.region_size_max_um is not None:  # P10BC-R100: the cap ladder's rung of this build (um)
         kw.update(region_size_max_um=w.region_size_max_um)
+    if w.wall_end_extent_um is not None:  # BF-R11, R14: the retry's wall-end bound (um)
+        kw.update(wall_end_extent_um=w.wall_end_extent_um)
     st, m, rep = mesher_record(w, lambda: w.job(d, tag, numbers, timeout, gap_stations=b11, **kw), d, tag)
     rec = {"tag": tag, "recipe": list(numbers), "gap_stations": b11, "mesh_status": st,
            "mesh_wall_s": round(time.time() - t0, 2), "row_law": row_law, "vertex_ladder_um": ladder,
            "z_interval_max_um": kw["z_interval_max_um"]}
     if "region_size_max_um" in kw:
         rec["region_size_max_um"] = kw["region_size_max_um"]
+    if "wall_end_extent_um" in kw:
+        rec["wall_end_extent_um"] = kw["wall_end_extent_um"]
     if gap_field is not None:
         rec["gap_field"] = gap_field
     if vz:
@@ -218,7 +291,7 @@ def attempt(w, dev, d, tag, numbers, R, timeout=JOB_TIMEOUT_S, row_law="today", 
     if st == "DONE":     # the mesher's own record (a DONE without it is WORKER-DIED: mesher_record)
         rec["mesh"] = m
         if rec["mesh"]["thick"].get("per_plane") and rec["mesh"]["thick"]["ok"]:
-            rec["join"] = join(d, tag, w.gmsh, kw["z_interval_max_um"])
+            rec["join"] = join(d, tag, w.gmsh, kw["z_interval_max_um"], front=w.join_front)   # R185 (1): the model's way
             rec["mesh"]["thick"]["ok"] = rec["join"]["ok"]
         for side in ("thick", "thin"):
             f = os.path.join(d, "%s-%s.msh2" % (side, tag))

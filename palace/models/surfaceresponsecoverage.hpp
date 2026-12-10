@@ -146,7 +146,7 @@ struct CoverageThresholds
 };
 
 // THE COVERAGE STATUS OF A CELL WITH ENERGY FROM ITS SHARES OF W (one definition: the
-// cells of ComputeCoverageCell and the rows of identification v2's route, lane idv2-wire
+// cells of ComputeCoverageCell and the rows of identification v2's route,
 // ruling WR-R12 QC): INCONSISTENT where the signed method gap is below
 // -kCoverageInconsistentShare; NOT-ACHIEVABLE where the method gap's share exceeds
 // max_uncovered_share; else OK, LOW or PARTIAL by the uncovered + pending share against

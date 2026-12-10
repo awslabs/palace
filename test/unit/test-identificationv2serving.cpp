@@ -355,6 +355,36 @@ TEST_CASE(
                 "NO-OWNER 1, WALL 1)") != std::string::npos);
 }
 
+TEST_CASE("IdentificationV2 serving A NOT-BUILT OWNER WITHOUT A RUN OF ITS OWN is RAW by "
+          "its word in the plan's counts and line (ruling WR-R61 (ii))",
+          "[identificationv2][Serial]")
+{
+  // Its stations all NOT-SECTION (not handed), the owner holds no run: no section can serve
+  // it. The plan says it raw NOT-BUILT, never 'sections NOT-BUILT'; its cells read the
+  // owner's word NOT-BUILT in the coverage as before (CellClassifier::Class).
+  Planted p = PlantedRoute();
+  p.route.handover.owner_runs_off = {0, 1, 1, 2, 2}, p.route.handover.owner_runs = {4, 3};
+  const auto plan = PlanServing(p.route);
+  using B = ServedBy;
+  CHECK(plan.owner_by == std::vector<B>{B::kStoredModel, B::kRaw, B::kRaw, B::kRaw});
+  CHECK(plan.owner_word ==
+        std::vector<std::string>{"", "NOT-BUILT", "NO-MODEL", "SHEET-SIDE"});
+  const PlanLedger &g = plan.ledger;
+  const auto at = [](const auto &a, B b) { return a[static_cast<std::size_t>(b)]; };
+  CHECK(at(g.owners, B::kSectionNotBuilt) == 0);
+  CHECK(at(g.owners, B::kRaw) == 3);
+  CHECK(at(g.owner_pm, B::kSectionNotBuilt) == 0);
+  CHECK(at(g.owner_pm, B::kRaw) == 9000);
+  using Pair = std::array<std::int64_t, 2>;
+  CHECK(g.raw_owners == std::map<std::string, Pair>{{"NO-MODEL", {1, 3000}},
+                                                    {"NOT-BUILT", {1, 2000}},
+                                                    {"SHEET-SIDE", {1, 4000}}});
+  CHECK(ServingPlanLine(g).find(
+            "handed = stored model 1 + sections NOT-BUILT 0 + raw 3 (NO-MODEL 1, NOT-BUILT "
+            "1, SHEET-SIDE 1); owned length 10000 pm = stored model 1000 + sections "
+            "NOT-BUILT 0 + raw 9000") != std::string::npos);
+}
+
 TEST_CASE("IdentificationV2 serving A METAL-RIGHT STATION: a served section lands on the "
           "metal side as on the same chain walked metal-left (P7-R70)",
           "[identificationv2][Serial]")
@@ -392,6 +422,29 @@ TEST_CASE("IdentificationV2 serving A METAL-RIGHT STATION: a served section land
     const double knot[2] = {0.3, -0.2};
     CHECK(PlacedKnot(fa, knot, 1.0) == PlacedKnot(fb, knot, 1.0));
   }
+}
+
+TEST_CASE("IdentificationV2 serving A RUN'S PIECES OF PLACES NOT READ: their starts mapped "
+          "from the cells' s to the stretch's xi, per piece per build (ruling WR-R75)",
+          "[identificationv2][Serial]")
+{
+  // Run 5 ([-2, 3] mesh units, 10 um on its chain) of one candidate, kept whole with two
+  // pieces of places: from s = -2 every place read, from s = 1 the code 6.
+  Planted p = PlantedRoute();
+  p.route.handover.runs[5].places_s = {-2.0, 1.0};
+  p.route.handover.runs[5].places = {0, 6};
+  const auto plan = PlanServing(p.route);
+  CHECK(plan.stretches[3].run == 5);
+  CHECK(plan.stretches[3].stretch.places_xi == std::vector<double>{0.0, 6.0});
+  CHECK(plan.stretches[3].stretch.unread_places == std::vector<std::uint8_t>{0, 6});
+  CHECK(plan.stretches[3].unread_places == std::vector<std::uint8_t>{0, 6});
+  // A run made without pieces: one piece of its answer's places.
+  const auto plain = PlanServing(PlantedRoute().route);
+  CHECK(plain.stretches[3].stretch.places_xi == std::vector<double>{0.0});
+  CHECK(plain.stretches[3].stretch.unread_places == std::vector<std::uint8_t>{0});
+  // Places that are not pieces x candidates: a defect, never a guess.
+  p.route.handover.runs[5].places = {0, 6, 1};
+  CHECK_THROWS_AS(PlanServing(p.route), std::logic_error);
 }
 
 TEST_CASE("IdentificationV2 serving A RUN'S END BESIDE A NODE BY ROUNDING IS THE NODE: no "

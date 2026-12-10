@@ -302,6 +302,7 @@ TEST_CASE_METHOD(
   const auto raw_owners = split["counts"]["raw_owners"].get<std::int64_t>();
   REQUIRE(raw_owners > 0);
   CHECK(m["counts"]["RAW-STATION-CHECK owners"].get<std::int64_t>() +
+            m["counts"]["RAW-SIDE owners"].get<std::int64_t>() +
             m["counts"]["RAW-OPEN-FACE owners"].get<std::int64_t>() ==
         raw_owners);
   const auto raw = NpyValues<std::uint8_t>(pass / "OwnerTable.raw.npy");
@@ -913,8 +914,8 @@ TEST_CASE("IdentificationV2 owner cells: the split stage's side words read as ra
 {
   // OwnerList.flags bits 5 OFF_PLANE (32) and 6 METAL_SIDE_UNDECIDED (64): P4's reader
   // takes each as raw as a whole (its raw bit 3, kRawSide beside it; bits 3-4 as before);
-  // the owners stay in the partition and their cells are booked RAW-STATION-CHECK, counted
-  // apart (raw_side) on the line and in the JSON.
+  // the owners stay in the partition and their cells are booked RAW-SIDE, the ledger's word
+  // of its own (MINORS 147), counted apart (raw_side) on the line and in the JSON.
   HandList h;
   h.Chain(false, {{0, 0, 0}, {1, 0, 0}, {2, 0, 0}, {3, 0, 0}}, {0.0, 1.0, 2.0, 3.0});
   h.Add(3, split::kOwnerOffPlane, {{0, 0.0, 1.0}});
@@ -940,7 +941,7 @@ TEST_CASE("IdentificationV2 owner cells: the split stage's side words read as ra
       RunOwnerCells(MPI_COMM_SELF, entries, elements, g_side, rules, {}, nullptr, &in_side);
   REQUIRE(raw.stop.ok);
   CHECK(raw.counts.owners == 2);
-  CHECK(raw.counts.raw_station_check == 2);
+  CHECK(raw.counts.raw_station_check == 0);
   CHECK(raw.counts.raw_side == 2);
   CHECK(clean.counts.raw_side == 0);
   const std::int32_t t1 = 0, t2 = 1;
@@ -949,7 +950,10 @@ TEST_CASE("IdentificationV2 owner cells: the split stage's side words read as ra
     CAPTURE(slot);
     CHECK(raw.ledger.Area(slot, t1) == 0.0);
     CHECK(raw.ledger.Area(slot, t2) == 0.0);
-    CHECK(std::abs(raw.ledger.Area(slot, kLabelRawStationCheck) -
-                   clean.ledger.Area(slot, t1) - clean.ledger.Area(slot, t2)) <= 1e-14);
+    CHECK(raw.ledger.Area(slot, kLabelRawStationCheck) == 0.0);
+    CHECK(std::abs(raw.ledger.Area(slot, kLabelRawSide) - clean.ledger.Area(slot, t1) -
+                   clean.ledger.Area(slot, t2)) <= 1e-14);
   }
+  CHECK(OwnerCellsLine(g_side, entries, raw)
+            .find("raw owners 0 RAW-STATION-CHECK, 2 RAW-SIDE (") != std::string::npos);
 }

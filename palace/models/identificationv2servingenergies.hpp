@@ -32,7 +32,7 @@ namespace palace::identv2
 {
 
 //
-// THE ENERGIES OF THE SERVING (lane idv2-wire, commit W3; contract 3.1, 5): after the
+// THE ENERGIES OF THE SERVING (commit W3; contract 3.1, 5): after the
 // solve, all field parts in one batch, each rank serves the stored-model owners of its
 // block: the candidate taken, its frame checked, its sub-slots assigned, its wall located,
 // walked and projected in chunks, its groups read, its amplitudes and energies formed.
@@ -50,6 +50,10 @@ inline constexpr std::int64_t kServingTriangleBudget = 1000000;
 // application.hpp's kSubSlotRefusalReason (SLOTS).
 inline constexpr const char *kDriveWord = "DRIVE";
 inline constexpr const char *kConductorsWord = "CONDUCTORS";
+// A taken stored model the product cannot use (WR-R77 m6, WR-R86): its wall's sheet flags
+// not one a vertex, or a Type with no stored response in its owned sub-slots: the placement
+// refused to the owner's own station runs, never a stop (a builders defect).
+inline constexpr const char *kModelMalformedWord = "MODEL-MALFORMED";
 inline constexpr const char *kNoSharedGroupWord =
     "NO-SHARED-GROUP";  // the reader's (P7-R31)
 // The Types' names in their order of record (the stored responses' and kServedTypes's).
@@ -82,8 +86,8 @@ struct PlacementField
   std::vector<TypeEnergy> energies;
   std::vector<std::vector<TypeEnergy>> slot_energies;
   double cell = 0.0;
-  // THE CONTACT CHECK (WR-R32): the readable pieces' largest departure (NaN: not read);
-  // beyond kContactRunBar the placement is CONDUCTORS at this part.
+  // THE CONTACT CHECK (WR-R32, WR-R83): the readable pieces' largest departure over the
+  // drive (NaN: not read); beyond kRoundOffBar the placement is CONDUCTORS at this part.
   double contact = std::numeric_limits<double>::quiet_NaN();
 };
 
@@ -165,27 +169,29 @@ ServeStoredModels(mfem::ParMesh &mesh, std::vector<ServedPlacement> &block,
                   std::span<const double> excitation, const ServingSettings &settings,
                   const ChunkConsumer &consumer = {});
 
-// THE GROUP POINTS OF A SECTION RUN, in the section frame (ruling WR-R5; the contract's
-// erratum E1): per wall group k its widest interval of `p` among the SMP groups
-// `smp_groups[k]` (the entry's rep_conductors, ruling WR-R30; ties: the own sheet before
-// the facing, then the smallest x0), its point at y 0 on the own sheet or y
-// g on the facing one: an interval closed at both ends its midpoint, std::nullopt (GROUPS)
-// when it is not wider than 2 t (no guaranteed point on the device's metal); a half-open
-// interval (x0 = -a or x1 = a to half a pm: its metal runs to the section's edge) 2 t
-// inside its one closed end, std::nullopt too when it is not wider than 2 t (ruling
-// WR-R53: that point would lie beyond the piece); open at both ends its midpoint. A group
-// with no interval: std::nullopt. Lengths um.
-std::optional<std::vector<std::array<double, 2>>>
+// THE GROUP POINTS OF A SECTION RUN, in the section frame (rulings WR-R5, WR-R77 (review
+// B's major 1); the contract's erratum E1): per wall group k a point at EVERY interval of
+// `p` among the SMP groups `smp_groups[k]` (the entry's rep_conductors, ruling WR-R30) that
+// holds a guaranteed point on the device's metal, the own sheet's first, each sheet's by
+// x0, at y 0 on the own sheet or y g on the facing one (their spread is the group's
+// check: CONDUCTORS where they differ): an interval closed at both ends its midpoint, not
+// read when it is not wider than 2 t; a half-open interval (x0 = -a or x1 = a to half a
+// pm: its metal runs to the section's edge) 2 t inside its one closed end, not read when
+// it is not wider than 2 t (ruling WR-R53: that point would lie beyond the piece); open at
+// both ends its midpoint. A group with no interval read: std::nullopt (GROUPS). Lengths
+// um.
+std::optional<std::vector<std::vector<std::array<double, 2>>>>
 SectionGroupFramePoints(const SectionProblem &p,
                         std::span<const std::vector<int>> smp_groups, double t_um);
 
 // The same placed at each station of a run (FrameOfStation at `metal_side` and
 // SectionStationSz(substrate_side), the member's own sheet side alone, WR-R22; PlacedKnot
-// in um), from the served section entry's SMP: per group its points, one a station, in
-// station order (GroupPoints of ApplySectionsAtStations). Empty: GROUPS (that function's
+// in um), from the served section entry's SMP: per group its points, per station its
+// group's frame points in their order, in station order (GroupPoints of
+// ApplySectionsAtStations). Empty: GROUPS (that function's
 // own word for it). Throws std::runtime_error where the entry's SMP is refused by
-// ReadSmpSectionProblem, std::logic_error SECTION-FRAME where a station's frame would place
-// the section's own substrate off the member's substrate side (the guard, WR-R22 (iii)).
+// ReadSmpSectionProblem (the frame against the device's facing sheet: CheckSectionFrames,
+// at the wiring, WR-R22 (iii)).
 std::vector<std::vector<double>> SectionGroupPoints(const StoredBuild &section,
                                                     std::span<const Station> stations,
                                                     int metal_side, int substrate_side,
@@ -213,6 +219,12 @@ struct ServedRecord
   // Its device cells' energy formed (DeviceCellEnergies: a slot of the record occurs); a
   // D-READ record without it stays out of E_cons (WR-R17 (3)).
   bool cell_device_evaluated = false;
+  // It holds a target region at Type T (HoldsTargetRegion over the Type's slots: unboxed,
+  // else its whole; set by V2TotalsOf on the root; review B m4): the per-owner file's.
+  std::array<bool, kServedTypes> holds{};
+  // Its pieces (WR-R77 (iv)): a placement's sub-slots; a run's one where a sub-interval of
+  // it is kept (RunHoldsPiece; 0: every one left out). Counted, never read off an energy.
+  std::int64_t pieces = 0;
 };
 
 // THE RECORDS OF ONE PLACEMENT, one a field part ({f, 0}, f < parts): its cause and word;
@@ -274,9 +286,10 @@ struct ServedRun
   std::vector<std::array<double, 2>> raw_intervals;
   double raw_length = 0.0;
   std::vector<double> ends;
-  // THE CONTACT CHECK (WR-R27): per field part its largest departure (NaN: not read) and
-  // whether a contact run of its section is a sliver (StretchApplication's).
-  std::vector<double> contact;
+  // THE CONTACT CHECK (WR-R27, WR-R83): per field part its largest departure and its
+  // largest group spread, each over the drive (NaN: not read), and whether a contact run of
+  // its section is a sliver (StretchApplication's).
+  std::vector<double> contact, spread;
   bool sliver = false;
   // The places not read (WR-R54; StretchApplication's): its runs left out of the check,
   // its places, its groups left with no readable run. Counts in double.
@@ -284,8 +297,10 @@ struct ServedRun
 };
 // THE CONTACT CHECK'S COUNTS OF ONE PART (rulings WR-R27, WR-R32; palace.json's keys the
 // Maxwell route's): the section runs and the 3D placements refused by it (CONDUCTORS:
-// departure > kContactRunBar), those with a sliver (CONTACT-SLIVER) not refused, the
-// largest passing and the smallest refused departure (NaN: none). Counts in double.
+// departure over the drive > kRoundOffBar, ruling WR-R83), those with a sliver
+// (CONTACT-SLIVER) not refused, the largest passing and the smallest refused departure and
+// the same of the group spread over the drive (the run's printed margin of both checks;
+// NaN: none). Counts in double.
 struct ContactCounts
 {
   double sections = 0.0, sections_sliver = 0.0, placements = 0.0, placements_sliver = 0.0;
@@ -295,8 +310,12 @@ struct ContactCounts
   // The section runs' contact runs and places the lookup did not read and their groups
   // left with no place read (the check blind there: WR-R54): the same at every part.
   double unread_section_runs = 0.0, unread_section_places = 0.0, blind_section_groups = 0.0;
+  // The served share of the runs holding any of them, per Type (UnreadRunsServedShare).
+  std::array<double, kServedTypes> unread_served_share{};
   double largest_passing = std::numeric_limits<double>::quiet_NaN(),
          smallest_refused = std::numeric_limits<double>::quiet_NaN();
+  double spread_largest_passing = std::numeric_limits<double>::quiet_NaN(),
+         spread_smallest_refused = std::numeric_limits<double>::quiet_NaN();
 };
 // A RUN'S RAW SUB-INTERVALS from its application `app` at its stations `at` (ruling WR-R9):
 // those holding a clipped station, their breakpoints as shares of the length of the

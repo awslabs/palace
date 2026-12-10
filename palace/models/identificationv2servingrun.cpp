@@ -20,7 +20,7 @@
 #include "models/identificationv2servingenergies.hpp"
 #include "utils/communication.hpp"
 
-// THE SERVING'S DRIVER (lane idv2-wire, commit W3d; contract 1 S8, 3, 5): the plan's
+// THE SERVING'S DRIVER (commit W3d; contract 1 S8, 3, 5): the plan's
 // placements to their ranks, the stored models served, the fallback set, the section pass
 // and the canonical gather.
 
@@ -131,14 +131,14 @@ void PutStretch(Writer &w, const SectionStretch &s)
 {
   w.Put(s.owner), w.Put(s.build), w.Put(s.polyline), w.Put(s.xi0), w.Put(s.xi1);
   w.Put(s.metal_side), w.Put(s.substrate_side), w.Put(s.group_points), w.Put(s.fallback);
-  w.Put(s.unread_places);  // WR-R54
+  w.Put(s.places_xi), w.Put(s.unread_places);  // WR-R54, R75
 }
 
 void GetStretch(Reader &r, SectionStretch &s)
 {
   r.Get(s.owner), r.Get(s.build), r.Get(s.polyline), r.Get(s.xi0), r.Get(s.xi1);
   r.Get(s.metal_side), r.Get(s.substrate_side), r.Get(s.group_points), r.Get(s.fallback);
-  r.Get(s.unread_places);  // WR-R54
+  r.Get(s.places_xi), r.Get(s.unread_places);  // WR-R54, R75
 }
 
 // The 3D placements' share of every part's contact counts (WR-R32), over the ranks: sums;
@@ -148,7 +148,8 @@ std::vector<ContactCounts> PlacementContactCounts(std::span<const PlacementServi
                                                   std::size_t parts, MPI_Comm comm)
 {
   const double inf = std::numeric_limits<double>::infinity();
-  std::vector<double> sums(2 * parts + 2, 0.0), hi(parts, -inf), lo(parts, inf);
+  // hi, lo: the departures' (part f) and the spreads' (part parts + f) margins (WR-R83).
+  std::vector<double> sums(2 * parts + 2, 0.0), hi(2 * parts, -inf), lo(2 * parts, inf);
   for (const PlacementServing &s : served)
   {
     sums.at(2 * parts) += static_cast<double>(s.unread_contacts);  // WR-R50
@@ -157,16 +158,20 @@ std::vector<ContactCounts> PlacementContactCounts(std::span<const PlacementServi
          s.by == ServedBy::kStoredModel && f < parts && f < s.fields.size(); f++)
     {
       const double d = s.fields[f].contact;
-      const bool refused = d > kContactRunBar;  // NaN: not read, never refused
+      const bool refused = d > kRoundOffBar;  // WR-R83; NaN: not read, never refused
       sums.at(2 * f) += refused ? 1.0 : 0.0;
       sums.at(2 * f + 1) += (s.sliver && !refused) ? 1.0 : 0.0;
       lo.at(f) = refused ? std::min(lo[f], d) : lo[f];
       hi.at(f) = (!refused && std::isfinite(d)) ? std::max(hi[f], d) : hi[f];
+      const double g = s.fields[f].groups.spread_over_drive;
+      const std::size_t gi = parts + f;
+      lo.at(gi) = (g > kRoundOffBar) ? std::min(lo[gi], g) : lo[gi];
+      hi.at(gi) = (g <= kRoundOffBar) ? std::max(hi[gi], g) : hi[gi];
     }
   }
   Mpi::GlobalSum(static_cast<int>(sums.size()), sums.data(), comm);
-  Mpi::GlobalMax(static_cast<int>(parts), hi.data(), comm);
-  Mpi::GlobalMin(static_cast<int>(parts), lo.data(), comm);
+  Mpi::GlobalMax(static_cast<int>(hi.size()), hi.data(), comm);
+  Mpi::GlobalMin(static_cast<int>(lo.size()), lo.data(), comm);
   std::vector<ContactCounts> out(parts);
   for (std::size_t f = 0; f < parts; f++)
   {
@@ -176,6 +181,10 @@ std::vector<ContactCounts> PlacementContactCounts(std::span<const PlacementServi
         (hi[f] > -inf) ? hi[f] : std::numeric_limits<double>::quiet_NaN();
     out[f].smallest_refused =
         (lo[f] < inf) ? lo[f] : std::numeric_limits<double>::quiet_NaN();
+    out[f].spread_largest_passing =
+        (hi[parts + f] > -inf) ? hi[parts + f] : std::numeric_limits<double>::quiet_NaN();
+    out[f].spread_smallest_refused =
+        (lo[parts + f] < inf) ? lo[parts + f] : std::numeric_limits<double>::quiet_NaN();
   }
   return out;
 }
@@ -350,15 +359,22 @@ std::vector<ServedPlacement> ScatterPlacements(const std::vector<ServedPlacement
   std::vector<std::int64_t> counts(static_cast<std::size_t>(P), 0);
   if (Mpi::Root(comm))
   {
+    // One bucketing pass (WR-R77 m7): each placement to its rank's list, in plan order; a
+    // rank_of outside [0, P) places it on no rank (as before).
+    std::vector<std::vector<std::size_t>> of_rank(static_cast<std::size_t>(P));
+    for (std::size_t i = 0; i < all.size(); i++)
+    {
+      if (rank_of[i] >= 0 && rank_of[i] < P)
+      {
+        of_rank[static_cast<std::size_t>(rank_of[i])].push_back(i);
+      }
+    }
     for (int r = 0; r < P; r++)
     {
       std::vector<ServedPlacement> block;
-      for (std::size_t i = 0; i < all.size(); i++)
+      for (const std::size_t i : of_rank[static_cast<std::size_t>(r)])
       {
-        if (rank_of[i] == r)
-        {
-          block.push_back(all[i]);
-        }
+        block.push_back(all[i]);
       }
       const std::string bytes = PackServedPlacements(block);
       data.insert(data.end(), bytes.begin(), bytes.end());
@@ -369,16 +385,19 @@ std::vector<ServedPlacement> ScatterPlacements(const std::vector<ServedPlacement
   return UnpackServedPlacements(std::string_view(mine.data(), mine.size()));
 }
 
-// The root's list on every rank.
+// The root's list on every rank; `bytes`: its packed size, each rank's share of the pass
+// (WR-R86: every rank holds the whole pass, since StationsOnMesh's vertex-side search reads
+// every run's polyline on every rank).
 std::vector<ServedStretch> BroadcastStretches(const std::vector<ServedStretch> &list,
-                                              MPI_Comm comm)
+                                              MPI_Comm comm, std::int64_t &bytes)
 {
-  std::string bytes = Mpi::Root(comm) ? PackServedStretches(list) : std::string();
-  auto n = static_cast<std::int64_t>(bytes.size());
+  std::string packed = Mpi::Root(comm) ? PackServedStretches(list) : std::string();
+  auto n = static_cast<std::int64_t>(packed.size());
   Mpi::Broadcast(1, &n, 0, comm);
-  bytes.resize(static_cast<std::size_t>(n));
-  Mpi::BroadcastLarge(n, bytes.data(), 0, comm);
-  return UnpackServedStretches(bytes);
+  packed.resize(static_cast<std::size_t>(n));
+  Mpi::BroadcastLarge(n, packed.data(), 0, comm);
+  bytes = n;
+  return UnpackServedStretches(packed);
 }
 
 // A run's served energies per sub-interval of `at` at part f (the per-entry rows' units,
@@ -452,6 +471,19 @@ double RunCellEnergy(const StretchApplication &app, const StretchStations &at,
   return energy;
 }
 
+// A run holds a piece where one of its sub-intervals is kept (WR-R77 (iv)): a sub-interval
+// holding a clipped station is left out (SubIntervalEnergies' and RunCellEnergy's rule).
+bool RunHoldsPiece(const StretchApplication &app, const StretchStations &at)
+{
+  const auto &st = at.stations;
+  std::vector<char> left_out(at.breakpoints.size() < 2 ? 0 : at.breakpoints.size() - 1, 0);
+  for (std::size_t j = 0; j < st.size() && j < app.stations.size(); j++)
+  {
+    left_out.at(st[j].interval) |= app.stations[j].clipped ? 1 : 0;
+  }
+  return std::find(left_out.begin(), left_out.end(), 0) != left_out.end();
+}
+
 // One record a part of an applied section run: its cause, or raw by its word (the
 // application's fallback) or by CONDUCTORS at that part; served: the p + 1 station sums by
 // Type; departure: its groups' largest spread there (V); the cell form's word and, where
@@ -486,6 +518,7 @@ std::vector<ServedRecord> RecordsOfRun(const ServedStretch &s,
     }
     o.served = RunServedSums(app, at, f, s.run);
     sr.units = SubIntervalEnergies(app, at, f);
+    sr.pieces = RunHoldsPiece(app, at) ? 1 : 0;
     sr.cell_word = (cell != nullptr) ? CellStateWord(*cell) : std::string();
     if (cell != nullptr && cell->state == CellState::kRead)
     {
@@ -644,7 +677,17 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
         }
       }
     }
-    const StoreIndex block_rows = IndexRowsOfNames(index, route.store, names, comm);
+    StoreIndex block_rows;  // M2; its stop told on every rank (review A, MINOR-7)
+    std::string rows_error;
+    try
+    {
+      block_rows = IndexRowsOfNames(index, route.store, names, comm);
+    }
+    catch (const std::exception &e)
+    {
+      rows_error = std::string(e.what()) + "\n";
+    }
+    StopOnAnyRank(comm, rows_error);
     rows_3d = static_cast<double>(block_rows.rows.size());
     HeldEntries held;  // the stored 3D models, dropped after their pass
     served = ServeStoredModels(mesh, block, held, route.store, block_rows, options, fields,
@@ -664,8 +707,7 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
       const std::int64_t o = block[i].owner;
       const auto r = RecordsOfPlacement(block[i], s, route.owner_row.at(o), parts);
       records.insert(records.end(), r.begin(), r.end());
-      if (s.by == ServedBy::kSectionDrive || s.by == ServedBy::kSectionSlots ||
-          s.by == ServedBy::kSectionUnanchored)
+      if (OwnRunsAtEveryPart(s.by))
       {
         fallback.insert(fallback.end(), {o, -1, static_cast<std::int64_t>(s.by)});
       }
@@ -720,8 +762,11 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
       }
     }
   }
-  pass = BroadcastStretches(pass, comm);
-  stage("the fallback set (on the root)");
+  std::int64_t pass_bytes = 0;
+  pass = BroadcastStretches(pass, comm, pass_bytes);
+  stage(fmt::format("the fallback set (on the root; the section pass {:d} bytes on every "
+                    "rank: the stations' vertex-side search reads every run's polyline)",
+                    pass_bytes));
   // THE SECTION PASS: the runs to their ranks, their stations, each run's build in rank
   // and its group points on its rank (none: GROUPS, the application's word).
   std::vector<SectionStretch> stretches;
@@ -750,11 +795,12 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
       names.insert(pass[i].builds.begin(), pass[i].builds.end());
     }
   }
-  const StoreIndex section_rows =  // M2: the index rows of those builds (collective)
-      IndexRowsOfNames(index, route.store, {names.begin(), names.end()}, comm);
-  auto rows_sections = static_cast<double>(section_rows.rows.size());
+  StoreIndex section_rows;  // M2: the index rows of those builds (collective)
+  double rows_sections = 0.0;
   try
   {
+    section_rows = IndexRowsOfNames(index, route.store, {names.begin(), names.end()}, comm);
+    rows_sections = static_cast<double>(section_rows.rows.size());
     HoldEntries(sections, route.store, section_rows, {names.begin(), names.end()}, options);
     for (std::size_t i = 0; i < pass.size(); i++)
     {
@@ -769,8 +815,15 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
       s.build = (taken != builds.end()) ? *taken : (builds.empty() ? "" : builds[0]);
       const auto at = static_cast<std::size_t>(
           ((taken != builds.end()) ? taken : builds.begin()) - builds.begin());
-      s.unread_places =  // WR-R54: the served build's places the lookup did not read
-          (at < pass[i].unread_places.size()) ? pass[i].unread_places[at] : 0;
+      s.unread_places.clear();  // WR-R54, R75: the served build's places, by piece
+      const std::size_t nb = std::max<std::size_t>(builds.size(), 1);
+      for (std::size_t p = 0; p < s.places_xi.size(); p++)
+      {
+        const std::size_t k = p * nb + at;
+        s.unread_places.push_back((k < pass[i].unread_places.size())
+                                      ? pass[i].unread_places[k]
+                                      : std::uint8_t{0});
+      }
       s.group_points.clear();
       if (taken != builds.end())
       {
@@ -830,7 +883,8 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
       runs.Put(raw.raw_length);
       SubIntervalEndsOf(app, stations.at(app.stretch), stretches[app.stretch], raw);
       runs.Put(raw.ends);
-      runs.Put(app.contact), runs.Put(static_cast<std::int64_t>(app.sliver ? 1 : 0));
+      runs.Put(app.contact), runs.Put(app.spread);  // WR-R83: the spread's margin
+      runs.Put(static_cast<std::int64_t>(app.sliver ? 1 : 0));
       runs.Put(app.unread_runs), runs.Put(app.unread_places), runs.Put(app.blind_groups);
     }
   }
@@ -838,7 +892,9 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
   {
     error = std::string(e.what()) + "\n";
   }
-  StopOnAnyRank(comm, error);
+  // WR-R81: an extended reference refused on any rank (the 3D walks' and this pass's) stops
+  // here by name, on every rank, before a value of it is printed.
+  StopOnAnyRank(comm, error + TakeExtendedReferenceRefusal());
   sections = HeldEntries{};  // Q4: the held sections and the runs' applications dropped
   apps = decltype(apps)();
   const double given_sections = GiveBackFreedMemory(comm);
@@ -880,7 +936,7 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
     }
     r.Get(run.raw_length), r.Get(run.ends);
     std::int64_t sliver = 0;
-    r.Get(run.contact), r.Get(sliver);
+    r.Get(run.contact), r.Get(run.spread), r.Get(sliver);
     r.Get(run.unread_runs), r.Get(run.unread_places), r.Get(run.blind_groups);  // WR-R54
     run.sliver = sliver != 0;
   }

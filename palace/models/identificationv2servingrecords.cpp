@@ -1,7 +1,7 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-// The serving's records and the sections' group points (lane idv2-wire, W3c; declared in
+// The serving's records and the sections' group points (W3c; declared in
 // identificationv2servingenergies.hpp).
 
 #include <algorithm>
@@ -12,6 +12,7 @@
 #include <tuple>
 #include <vector>
 #include <fmt/format.h>
+#include "models/identificationv2contactruns.hpp"
 #include "models/identificationv2library.hpp"
 #include "models/identificationv2servingenergies.hpp"
 #include "utils/communication.hpp"
@@ -19,56 +20,44 @@
 namespace palace::identv2
 {
 
-namespace
-{
-
-// Half a pm (um): an SMP's ends are rounded to 1 pm, so an interval end at the section's
-// edge (+-a) is the edge itself.
-constexpr double kSmpEdgeUm = 5.0e-7;
-
-}  // namespace
-
-std::optional<std::vector<std::array<double, 2>>>
+std::optional<std::vector<std::vector<std::array<double, 2>>>>
 SectionGroupFramePoints(const SectionProblem &p,
                         std::span<const std::vector<int>> smp_groups, double t_um)
 {
-  std::vector<std::array<double, 2>> points(smp_groups.size());
+  std::vector<std::vector<std::array<double, 2>>> points(smp_groups.size());
   for (std::size_t k = 0; k < smp_groups.size(); k++)
   {
     const std::vector<int> &ids = smp_groups[k];  // wall group k's SMP group ids
-    int sheet = -1;
-    std::size_t at = 0;
-    double widest = -1.0;
     for (int j = 0; j < 2; j++)  // the own sheet first; each sheet's intervals by x0
     {
       for (std::size_t i = 0; (j == 0 || p.facing) && i < p.x0[j].size(); i++)
       {
-        const double w = p.x1[j][i] - p.x0[j][i];
-        if (std::find(ids.begin(), ids.end(), p.group[j].at(i)) != ids.end() && w > widest)
+        if (std::find(ids.begin(), ids.end(), p.group[j].at(i)) == ids.end())
         {
-          widest = w, sheet = j, at = i;
+          continue;
         }
+        const double x0 = p.x0[j][i], x1 = p.x1[j][i];
+        const bool open0 = std::abs(x0 + p.a) <= kSmpHalfQuantumUm,
+                   open1 = std::abs(x1 - p.a) <= kSmpHalfQuantumUm;
+        if (!(open0 && open1) && !(x1 - x0 > 2.0 * t_um))
+        {
+          // No guaranteed point on the device's metal there: not read. A half-open interval
+          // too (ruling WR-R53): its point 2 t inside the closed end would lie beyond the
+          // piece.
+          continue;
+        }
+        double x = 0.5 * (x0 + x1);
+        if (open0 != open1)
+        {
+          x = open0 ? x1 - 2.0 * t_um : x0 + 2.0 * t_um;  // 2 t inside its one closed end
+        }
+        points[k].push_back({x, (j == 0) ? 0.0 : p.g});  // B-M1: every interval read
       }
     }
-    if (sheet < 0)
+    if (points[k].empty())
     {
-      return std::nullopt;  // no interval of the group: GROUPS
+      return std::nullopt;  // no interval of the group with a guaranteed point: GROUPS
     }
-    const double x0 = p.x0[sheet][at], x1 = p.x1[sheet][at];
-    const bool open0 = std::abs(x0 + p.a) <= kSmpEdgeUm,
-               open1 = std::abs(x1 - p.a) <= kSmpEdgeUm;
-    if (!(open0 && open1) && !(x1 - x0 > 2.0 * t_um))
-    {
-      // No guaranteed point on the device's metal: GROUPS. A half-open interval too (ruling
-      // WR-R53): its point 2 t inside the closed end would lie beyond the piece.
-      return std::nullopt;
-    }
-    double x = 0.5 * (x0 + x1);
-    if (open0 != open1)
-    {
-      x = open0 ? x1 - 2.0 * t_um : x0 + 2.0 * t_um;  // 2 t inside its one closed end
-    }
-    points[k] = {x, (sheet == 0) ? 0.0 : p.g};
   }
   return points;
 }
@@ -112,22 +101,13 @@ std::vector<std::vector<double>> SectionGroupPoints(const StoredBuild &section,
   for (const Station &station : stations)
   {
     const auto frame = FrameOfStation(station, metal_side, s_z);
-    // THE GUARD (WR-R22 (iii)): the canonical own substrate (y < 0) lands on the member's
-    // substrate side of its sheet, or the serving stops, named (a logic error).
-    const double below[2] = {0.0, -1.0}, on[2] = {0.0, 0.0};
-    if ((PlacedKnot(frame, below, 1.0)[2] - PlacedKnot(frame, on, 1.0)[2]) *
-            substrate_side <=
-        0.0)
-    {
-      throw std::logic_error(fmt::format(
-          "SECTION-FRAME: the served section {} places its own substrate (y < 0) off the "
-          "member's substrate side {} at the station xi = {}",
-          section.row.name, substrate_side, station.xi));
-    }
     for (std::size_t k = 0; k < out.size(); k++)
     {
-      const auto x = PlacedKnot(frame, (*frame_points)[k].data(), 1.0);
-      out[k].insert(out[k].end(), x.begin(), x.end());
+      for (const auto &q : (*frame_points)[k])  // every read interval of the group (B-M1)
+      {
+        const auto x = PlacedKnot(frame, q.data(), 1.0);
+        out[k].insert(out[k].end(), x.begin(), x.end());
+      }
     }
   }
   return out;
@@ -174,6 +154,7 @@ std::vector<ServedRecord> RecordsOfPlacement(const ServedPlacement &sp,
     o.cell_stored = pf.cell;
     o.pieces_without_d =
         (s.cell_word == kCellReadWord) ? 0 : static_cast<std::int64_t>(sp.sub_slots.size());
+    out.back().pieces = static_cast<std::int64_t>(sp.sub_slots.size());
     for (const auto &slot : pf.slot_energies)  // the per-entry rows' units (W4d)
     {
       auto &u = out.back().units.emplace_back();
@@ -225,7 +206,7 @@ void PutRecord(std::string &out, const ServedRecord &s)
   }
   Put(out, r.cell_device), Put(out, r.cell_device_d), Put(out, r.cell_bar);
   Put(out, r.cell_stored), Put(out, r.pieces_without_d), Put(out, r.residual);
-  Put(out, r.departure);
+  Put(out, r.departure), Put(out, s.pieces);
   Put(out, static_cast<std::uint64_t>(s.units.size()));
   for (const auto &u : s.units)
   {
@@ -259,7 +240,7 @@ ServedRecord GetRecord(const std::vector<char> &in, std::size_t &at)
   r.cell_device = Get<double>(in, at), r.cell_device_d = Get<double>(in, at);
   r.cell_bar = Get<double>(in, at), r.cell_stored = Get<double>(in, at);
   r.pieces_without_d = Get<std::int64_t>(in, at), r.residual = Get<double>(in, at);
-  r.departure = Get<double>(in, at);
+  r.departure = Get<double>(in, at), s.pieces = Get<std::int64_t>(in, at);
   const auto units = Get<std::uint64_t>(in, at);
   if ((in.size() - at) / (kServedTypes * sizeof(double)) < units)
   {

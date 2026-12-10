@@ -11,6 +11,7 @@
 #include <vector>
 #include <mfem.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 #include "fem/coefficient.hpp"
 #include "fem/fespace.hpp"
 #include "fem/gridfunction.hpp"
@@ -99,13 +100,16 @@ namespace
 
 // The batched amplitudes of the N sources at every sample of the given boundary attributes
 // (EvalEnergyField in the batched pass's order: the N coefficients at one sample, then the
-// next sample): N coefficients by MFEM's evaluation (the old form) against N coefficients
-// sharing one shape cache (the new form), compared bit for bit. The new form's amplitudes
-// and the samples' weights are kept in the pass's layout for the product's check.
+// next sample): N coefficients by MFEM's evaluation (the old form) against the pass's form
+// (N coefficients sharing one shape cache, with the fields' local data, and the first one's
+// geometry: SetGeometrySource), compared bit for bit. With reverse, each sample's
+// coefficients are evaluated last to first: the others then find the first one at the
+// previous sample and make their own geometry. The new form's amplitudes and the samples'
+// weights are kept in the pass's layout for the product's check.
 template <InterfaceDielectric Type>
 Tally CompareAmplitudes(CpwSources &cpw, const std::vector<int> &attributes, bool flux,
                         ElementVectorShapeCache &cache, std::vector<double> &weights,
-                        std::vector<double> &amplitudes)
+                        std::vector<double> &amplitudes, bool reverse = false)
 {
   std::vector<std::unique_ptr<InterfaceDielectricCoefficient<Type>>> plain, cached;
   for (std::size_t s = 0; s < cpw.E.size(); s++)
@@ -116,10 +120,15 @@ Tally CompareAmplitudes(CpwSources &cpw, const std::vector<int> &attributes, boo
     cached.push_back(std::make_unique<InterfaceDielectricCoefficient<Type>>(
         *cpw.E[s], cpw.materials, 0.2, 4.0, nullptr, D));
     cached.back()->SetVectorShapeCache(&cache);
+    if (s > 0)
+    {
+      cached.back()->SetGeometrySource(cached.front().get());
+    }
   }
   auto &mesh = cpw.mesh.Get();
   Tally tally;
-  mfem::Vector a, b;
+  mfem::Vector a;
+  std::vector<mfem::Vector> b(cpw.E.size());
   for (int be = 0; be < mesh.GetNBE(); be++)
   {
     if (std::find(attributes.begin(), attributes.end(), mesh.GetBdrAttribute(be)) ==
@@ -134,12 +143,16 @@ Tally CompareAmplitudes(CpwSources &cpw, const std::vector<int> &attributes, boo
       const auto &ip = ir.IntPoint(q);
       T->SetIntPoint(&ip);
       weights.push_back(ip.weight * T->Weight());
-      for (std::size_t s = 0; s < cpw.E.size(); s++)
+      for (std::size_t k = 0; k < cpw.E.size(); k++)
       {
+        const std::size_t s = reverse ? cpw.E.size() - 1 - k : k;
         plain[s]->EvalEnergyField(*T, ip, a);
-        cached[s]->EvalEnergyField(*T, ip, b);
-        tally.Add(a, b);
-        amplitudes.insert(amplitudes.end(), b.begin(), b.end());
+        cached[s]->EvalEnergyField(*T, ip, b[s]);
+        tally.Add(a, b[s]);
+      }
+      for (const auto &field : b)
+      {
+        amplitudes.insert(amplitudes.end(), field.begin(), field.end());
       }
     }
   }
@@ -204,25 +217,34 @@ TEST_CASE(
     "[InterfaceGram][Serial][Parallel]")
 {
   // Every Type on its faces, with and without a recovered flux in the RT space: each of the
-  // N = 5 amplitudes of every sample equal by memcmp, and the cache used (each shape of a
-  // sample computed once for the first source and reused by the four others).
+  // N = 5 amplitudes of every sample equal by memcmp, in the pass's order and with the
+  // first coefficient last, and the cache used (each shape of a sample computed once for
+  // the first source and reused by the four others; each field's local data on an element
+  // gathered once and reused at the element's other samples).
   constexpr int n = 5;
   CpwSources cpw(n);
   using Type = InterfaceDielectric;
   const std::vector<int> metal = {1, 2}, exposed = {3};
-  std::int64_t values = 0, equal = 0, computed = 0, reused = 0;
+  std::int64_t values = 0, equal = 0, computed = 0, reused = 0, gathered = 0,
+               gathered_reused = 0;
   auto Run = [&](auto tag, const std::vector<int> &attributes, bool flux)
   {
-    ElementVectorShapeCache cache;
-    std::vector<double> weights, amplitudes;
-    const auto tally = CompareAmplitudes<decltype(tag)::value>(cpw, attributes, flux, cache,
-                                                               weights, amplitudes);
-    values += tally.values;
-    equal += tally.equal;
-    computed += static_cast<std::int64_t>(cache.Computed());
-    reused += static_cast<std::int64_t>(cache.Reused());
-    CHECK(tally.equal == tally.values);
-    CHECK(cache.Reused() >= (n - 1) * cache.Computed());
+    for (const bool reverse : {false, true})
+    {
+      ElementVectorShapeCache cache;
+      std::vector<double> weights, amplitudes;
+      const auto tally = CompareAmplitudes<decltype(tag)::value>(
+          cpw, attributes, flux, cache, weights, amplitudes, reverse);
+      values += tally.values;
+      equal += tally.equal;
+      computed += static_cast<std::int64_t>(cache.Computed());
+      reused += static_cast<std::int64_t>(cache.Reused());
+      gathered += static_cast<std::int64_t>(cache.Gathered());
+      gathered_reused += static_cast<std::int64_t>(cache.GatheredReused());
+      CHECK(tally.equal == tally.values);
+      CHECK(cache.Reused() >= (n - 1) * cache.Computed());
+      CHECK(cache.GatheredReused() >= cache.Gathered());
+    }
   };
   for (const bool flux : {false, true})
   {
@@ -235,12 +257,62 @@ TEST_CASE(
   Mpi::GlobalSum(1, &equal, Mpi::World());
   Mpi::GlobalSum(1, &computed, Mpi::World());
   Mpi::GlobalSum(1, &reused, Mpi::World());
+  Mpi::GlobalSum(1, &gathered, Mpi::World());
+  Mpi::GlobalSum(1, &gathered_reused, Mpi::World());
   INFO("values " << values << ", equal " << equal << ", shapes computed " << computed
-                 << ", reused " << reused);
+                 << ", reused " << reused << ", local data gathered " << gathered
+                 << ", reused " << gathered_reused);
   CHECK(values > 0);
   CHECK(equal == values);
   CHECK(computed > 0);
   CHECK(reused >= (n - 1) * computed);
+  CHECK(gathered > 0);
+  CHECK(gathered_reused > gathered);
+}
+
+TEST_CASE(
+    "A coefficient reads the geometry of its source only at the sample the source made",
+    "[InterfaceGram][Serial][Parallel]")
+{
+  // At each sample the source makes its geometry WITHOUT a normal (IsSummedSample); the
+  // other coefficient needs one (MA): it makes its own, equal bit for bit to MFEM's form.
+  // A source must be another coefficient with its own geometry.
+  CpwSources cpw(2);
+  using Coefficient = InterfaceDielectricCoefficient<InterfaceDielectric::MA>;
+  Coefficient plain(*cpw.E[1], cpw.materials, 0.2, 4.0),
+      source(*cpw.E[0], cpw.materials, 0.2, 4.0), other(*cpw.E[1], cpw.materials, 0.2, 4.0),
+      third(*cpw.E[0], cpw.materials, 0.2, 4.0);
+  other.SetGeometrySource(&source);
+  CHECK_THROWS_WITH(source.SetGeometrySource(&source),
+                    Catch::Matchers::ContainsSubstring("A geometry source must be"));
+  CHECK_THROWS_WITH(third.SetGeometrySource(&other),
+                    Catch::Matchers::ContainsSubstring("A geometry source must be"));
+  auto &mesh = cpw.mesh.Get();
+  Tally tally;
+  mfem::Vector a, b;
+  for (int be = 0; be < mesh.GetNBE(); be++)
+  {
+    const int attr = mesh.GetBdrAttribute(be);
+    if (attr != 1 && attr != 2)
+    {
+      continue;
+    }
+    auto *T = mesh.GetBdrElementTransformation(be);
+    const auto &ir = mfem::IntRules.Get(mesh.GetBdrElementGeometry(be), 4);
+    for (int q = 0; q < ir.GetNPoints(); q++)
+    {
+      const auto &ip = ir.IntPoint(q);
+      T->SetIntPoint(&ip);
+      CHECK_FALSE(source.IsSummedSample(*T, ip));
+      plain.EvalEnergyField(*T, ip, a);
+      other.EvalEnergyField(*T, ip, b);
+      tally.Add(a, b);
+    }
+  }
+  Mpi::GlobalSum(1, &tally.values, Mpi::World());
+  Mpi::GlobalSum(1, &tally.equal, Mpi::World());
+  CHECK(tally.values > 0);
+  CHECK(tally.equal == tally.values);
 }
 
 TEST_CASE("Shape cache on local and face-neighbour elements equals MFEM's bit for bit",

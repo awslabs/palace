@@ -1215,7 +1215,7 @@ private:
   const LateExclusionPass *late_exclusion_pass = nullptr;
   std::vector<LateDomainBoundaryExclusion> late_exclusion_request;
 
-  // THE HELD ROUTE of identification v2 on a Version-4 library (lane idv2-wire; null
+  // THE HELD ROUTE of identification v2 on a Version-4 library (null
   // otherwise): what the serving after the solve reads.
   std::shared_ptr<const identv2::ServingRoute> serving_route;
 
@@ -1357,7 +1357,7 @@ private:
       bool setup_timing);
 
 public:
-  // The held route of identification v2 (lane idv2-wire): null unless a Version-4 library
+  // The held route of identification v2 : null unless a Version-4 library
   // was routed with the switch on; shared with the driver that serves after the solve
   // (W6b).
   const std::shared_ptr<const identv2::ServingRoute> &GetServingRoute() const

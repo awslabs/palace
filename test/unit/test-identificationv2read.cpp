@@ -352,12 +352,17 @@ TEST_CASE("IdentificationV2 statement read by the members' windows is the full l
         }
       }
     }
-    std::vector<double> qr(raw.rbegin(), raw.rend()), q3;
+    std::vector<double> qr(raw.rbegin(), raw.rend()), q3, qm{0.0, T};
     for (std::size_t i = 0; i < raw.size(); i += 3)
     {
       q3.push_back(raw[i]);
     }
-    for (const auto *qq : {&raw, &qr, &q3})
+    // A sparse list (MINORS 151): each member's window holds about one point, its middle.
+    for (const auto &cl : res.clusters)
+    {
+      qm.push_back(0.5 * (cl.a + cl.b));
+    }
+    for (const auto *qq : {&raw, &qr, &q3, &qm})
     {
       sets++;
       points += qq->size();
@@ -366,6 +371,6 @@ TEST_CASE("IdentificationV2 statement read by the members' windows is the full l
   }
   INFO(members << " members, " << points << " points");
   CHECK(members > 0);
-  CHECK(sets == 3 * in.size());
+  CHECK(sets == 4 * in.size());
   CHECK(same == sets);
 }

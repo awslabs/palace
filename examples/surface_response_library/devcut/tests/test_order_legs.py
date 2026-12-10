@@ -271,6 +271,47 @@ class TheRecord(unittest.TestCase):
                 self.assertAlmostEqual(v["owned"], f - 1.0, places=12)
                 self.assertTrue(all(abs(x - (f - 1.0 + 0.05 * (s != "0"))) < 1e-12 for s, x in v["per_slot"].items()))
                 self.assertGreater(len(v["per_slot"]), 1)
+    def test_the_order_record_in_the_builders_form_the_pair_limits_and_the_reasons(self):
+        """P10BC-R183 (3), MINORS-OWED 159: check_sample.order_record = S2.12's summed probe at level r with Order p at r / 2
+        as h_move's (information: convergence null); third_level_check[T].pair_limits; the NOT-MADE reason names the record."""
+        from devcut import legread
+        import numpy as np
+        all5 = {x: "DONE" for x in ("thick-r", "thick-r2", "thick-r4", "thick-order3", "thick-order5")}
+        w, c, e = self.write(all5)
+        o = c["check_sample"]["order_record"]
+        self.assertEqual((w, e["convergence"], c["state"], o["cause"], o["orders"], o["level_um"], o["pair_level_um"], o["words"]),
+                         ("STORED", None, "NOT-MADE", None, [3, 4, 5], 0.01, 0.005, "information, no bar"))
+        self.assertTrue(c["reason"].startswith("order legs on the check sample only: this sampled model's ran at level r"))
+        runs, names = os.path.join(os.path.dirname(self.s), "runs"), ["lift-001"] + ["mode-%03d" % j for j in range(se.K)]
+        lib = entry.load(os.path.join(self.s, "lib", "legs.json"))
+        d = {leg: os.path.join(runs, leg, "fetched") for leg in ("thick-order3", "thick-r", "thick-order5", "thick-r2")}
+        R = entry.drive_R([{"dir": d["thick-r"]}])
+        E = {leg: legread.read_leg(p, names, R, len(lib["slots"]))["Q"] for leg, p in d.items()}
+        for t in se.TYPES:
+            lo, p, hi, p2 = (sum(float(np.trace(E[leg][(t, s)])) for s in range(lib["owned_slots"]))
+                             for leg in ("thick-order3", "thick-r", "thick-order5", "thick-r2"))
+            v = o["types"][t]
+            self.assertAlmostEqual(v["delta"], abs(hi - p) / abs(hi), places=14)
+            self.assertAlmostEqual(v["r"], abs(hi - p) / abs(p - lo), places=12)
+            self.assertAlmostEqual(v["h_move"], abs(p2 - p) / abs(hi), places=14)
+            self.assertIsNone(v["b_conv"])                                  # r = 2 here: b_conv infinite, stored null
+            tl = c["third_level_check"][t]
+            pl, sm = tl["pair_limits"], tl["summed"]
+            self.assertEqual(pl["L_h_h2"], sm["L_theory"])                  # the check's own pair limit, bit for bit
+            if tl["state"] == "CHECKED":
+                self.assertEqual(pl["L_h2_h4"], sm["L_theory_fine"])
+            self.assertEqual(pl["difference"], pl["L_h2_h4"] / pl["L_h_h2"] - 1.0)
+        w, c, _ = self.write({"thick-r": "DONE", "thick-r2": "DONE", "thick-r4": "DONE", "thick-order5": "TIMEOUT"}, 2)
+        self.assertEqual((c["check_sample"]["order_record"]["cause"], c["check_sample"]["order_record"]["types"]),
+                         ("thick-order3 LEG:ABSENT; thick-order5 LEG:TIMEOUT", {}))
+        self.assertEqual(c["reason"], "order legs on the check sample only: this sampled model's were not read (thick-order3 "
+                         "LEG:ABSENT; thick-order5 LEG:TIMEOUT)")
+        self.assertEqual(run(["plan", "--model", self.p, "--problem", self.pp, "--prefix", "x", "--form", "THEORY",
+                              "--check-sample", self.sample])[0], 0)
+        c = self.write({"thick-r": "DONE", "thick-r2": "DONE"}, 3, self.p, self.pp)[1]   # a model not sampled
+        self.assertEqual((c["reason"], "order_record" in c["check_sample"]),
+                         ("order legs on the check sample only: none in this build (P10BC-R38, R179)", False))
+
     def test_a_leg_not_made_or_not_ended_and_a_model_not_sampled_are_named_and_the_entry_stored(self):
         e0 = self.write({"thick-r": "DONE", "thick-r2": "DONE"})[2]["npz_sha256"]
         w, c, e = self.write({"thick-r": "DONE", "thick-r2": "DONE", "thick-r4": "STOPPED", "thick-order5": "TIMEOUT"}, 2)
