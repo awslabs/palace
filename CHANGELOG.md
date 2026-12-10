@@ -992,7 +992,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     beyond the bar is over every served record. A BATCH BOUNDARY CHANGES NO OUTPUT: each
     field of a batch reads only its own section runs (an owner's runs at the fields where
     it falls back: they entered every field's A_max, per-run rows and contact counts of
-    the batch), and the per-owner file lists a batch's records by source.
+    the batch), and the per-owner file lists a batch's records by source. THE JOIN OF MAIN
+    (the wiring): a section run kept whole reads each station at its own piece's places
+    not read; a group without a readable contact run keeps its foot at its widest
+    interval's point; the per-owner file of a Maxwell run carries main's canonical owner,
+    stored entry and box columns (it stopped at its end without them).
   - IDENTIFICATION v2, THE WIRING, the stored models' energies (lane idv2-wire, W3a;
     `identificationv2servingenergies.hpp`): on a rank's block of served owners, each
     owner's first candidate in rank whose archive passes is taken, its frame checked against
