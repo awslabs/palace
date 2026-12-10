@@ -740,17 +740,20 @@ MaxwellServedEnergies ServeMaxwellEnergies(mfem::ParMesh &mesh, const ServingRou
   state.t_um = settings.models.t_um;     // and the 3D walls' (WM-R13)
   MaxwellServedEnergies out;
   // The 3D owners' runs and their OwnerList rows: the plan is the root's alone, so they
-  // are formed there and broadcast (every rank reads its own runs' passes from them).
+  // are formed there and broadcast (every rank reads its own runs' passes from them). Only
+  // the 3D owners' pairs are sent (a section owner's run has no row): 16 bytes a stretch
+  // served by a stored model, held on every rank for the pass (MINOR-D of the re-check).
   std::vector<std::int64_t> pairs;
   std::string pairs_error;
   try
   {
     for (const auto &s : plan.stretches)
     {
-      const auto row = (s.by == ServedBy::kStoredModel)
-                           ? route.owner_row.at(static_cast<std::size_t>(s.owner))
-                           : std::int64_t(-1);
-      pairs.insert(pairs.end(), {s.run, row});
+      if (s.by == ServedBy::kStoredModel)
+      {
+        pairs.insert(pairs.end(),
+                     {s.run, route.owner_row.at(static_cast<std::size_t>(s.owner))});
+      }
     }
   }
   catch (const std::exception &e)
