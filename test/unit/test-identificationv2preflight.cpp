@@ -836,6 +836,20 @@ TEST_CASE_METHOD(
       store / "no-such-store", std::array<double, 5>{0.2, 0.05, 90.0, 0.0, 0.0}, "late");
   CHECK(!late.empty());
   CHECK(late.find("package P6") != std::string::npos);
+  // A ROW REFUSED AT THE READ (WR-R75; re-check m8): a copy of the built store whose one
+  // 3D build lost its entry.json after its index was written: the seam's store read stops
+  // by name on every rank at its call site (not only RowsRefusedAtRead's text).
+  const auto copied = temp_dir / "store-copied";
+  std::filesystem::copy(store / "store-built", copied,
+                        std::filesystem::copy_options::recursive);
+  REQUIRE(std::filesystem::remove(
+      copied / "3d" / "1599c8964f6933528691b7d290515cb43b3ea97e386b94f0ac563e7fa95e6199" /
+      "p6b-test-1" / "7cddf6691501a692" / "NONE" / "b0001" / "entry.json"));
+  const std::string refused =
+      stop_of(copied, std::array<double, 5>{0.2, 0.05, 90.0, 0.0, 0.0}, "refused");
+  INFO(refused);
+  CHECK(refused.find("IDENTIFICATION v2 STOP in the wiring (package P6): 1 rows of the "
+                     "checked index are refused at the read") != std::string::npos);
 }
 
 TEST_CASE_METHOD(

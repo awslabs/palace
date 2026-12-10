@@ -1833,6 +1833,32 @@ TEST_CASE("IdentificationV2 stations: the places the lookup did not read leave t
   {
     CHECK(TypeSum(whole_even, type) == TypeSum(one, type));
   }
+  // THE GROUP SPREAD AT ITS BAR (WR-R83; re-check m7): group 0 read at two points where the
+  // even field agrees (y - 0.3 = -/+3.3), the field raised by x across them (x (y - 0.3) /
+  // 6.6): its spread at each station is x over the drive 1 V and the contact runs'
+  // departure 0.86 x: just under kRoundOffBar served, just over it CONDUCTORS by the spread
+  // alone (the contact check then not read).
+  const std::vector<std::vector<double>> two_points = {{10.0, -3.0, 0.1, 10.0, 3.6, 0.1},
+                                                       groups[1]};
+  auto spread_stretch = Stretch(0, flip, line, 0.0, 20.0, 1, -1, two_points);
+  spread_stretch.places_xi = {0.0}, spread_stretch.unread_places = {0};
+  for (const auto &[x, passes] : {std::pair{kRoundOffBar * (1.0 - 1.0e-4), true},
+                                  std::pair{kRoundOffBar * (1.0 + 1.0e-4), false}})
+  {
+    CAPTURE(x);
+    const double raise = x;
+    const Field planted = [&even, raise](const mfem::Vector &p)
+    { return even(p) + raise * (p(1) - 0.3) / 6.6; };
+    const auto run = RunStations(whole, {spread_stretch}, held, planted, 2, 1.0, t);
+    REQUIRE(run.apps.size() == 1);
+    const auto &app = run.apps[0];
+    CHECK(std::abs(app.spread.at(0) / x - 1.0) < 1.0e-5);
+    CHECK(app.groups.at(0).conductors == !passes);
+    if (passes)
+    {
+      CHECK(app.contact.at(0) < kRoundOffBar);
+    }
+  }
   // The piece of a station: the last starting at or before it; 0 without pieces; a size
   // mismatch is a defect.
   const auto s2 = pieced(1, 2);
