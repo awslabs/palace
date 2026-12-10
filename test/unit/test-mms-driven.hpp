@@ -4,7 +4,8 @@
 #ifndef PALACE_TEST_MMS_DRIVEN_HPP
 #define PALACE_TEST_MMS_DRIVEN_HPP
 
-// Shared declarations for the driven (frequency-domain) MMS test backends.
+// Shared declarations for the driven (frequency-domain) MMS test backends. The
+// magnetostatic MMS test runs on the same cases (see test-mms-magnetostatic.hpp).
 
 #include <array>
 #include <functional>
@@ -15,6 +16,9 @@ namespace palace::testing::mms::driven
 {
 
 using VectorFunction = std::function<void(const mfem::Vector &, mfem::Vector &)>;
+// ∇×(μ⁻¹∇×F) at a point, for the given diagonal μ_r.
+using CurlCurlFunction = std::function<void(const mfem::Vector &,
+                                            const std::array<double, 3> &, mfem::Vector &)>;
 
 // Distinct anisotropic diagonal μ_r and ε_r, so that swapping them, dropping either, or
 // applying one component to the wrong direction changes the right-hand side.
@@ -34,9 +38,8 @@ inline constexpr std::array<double, 3> kAnisotropicEpsilonR = {4.0, 2.0, 3.0};
 // (next: the lower (1, 1, 1) mode at ≈ 2.37, then ẑ sin πx sin πy at ≈ 2.74), so
 // ω²/ω₁² ≈ 0.76 and the error constant is amplified by roughly 1/(1 − 0.76) ≈ 4.
 // The system K − ω²M is nonetheless indefinite: K vanishes on the discrete gradients in
-// ND_p, where the operator is −ω²M. That gradient block is what the shifted AMS
-// preconditioner handles, so it is exercised at any ω > 0. Placing ω² above ω₁² would
-// only add a few negative curl modes, at the cost of a worse-conditioned solve.
+// ND_p, where the operator is −ω²M. Placing ω² above ω₁² would only add a few negative
+// curl modes, at the cost of a worse-conditioned solve.
 //
 // The Neumann-face problem makes x = 1 a PMC face. With PEC at x = 0 and PMC at x = 1 the
 // x wavenumber becomes (m + ½)π, so the x̂ sin πy sin πz mode above (tangential H on
@@ -49,15 +52,18 @@ inline constexpr std::array<double, 3> kAnisotropicEpsilonR = {4.0, 2.0, 3.0};
 // nonsingular at any real ω (it is also checked at ω = 0.8).
 inline constexpr double kOmega = 1.0;
 
-// A manufactured electric field with n×E = 0 on the PEC boundary (every face, except
-// x = 1 for the Neumann-face cases, which the impedance problem also uses), its curl ∇×E,
-// the curl-curl term ∇×(μ⁻¹∇×E) of the strong-form source (for this case's μ_r), and the
-// constant diagonal material properties and frequency of the driven solve.
+// A manufactured vector field F with n×F = 0 on the PEC boundary (every face, except
+// x = 1 for the Neumann-face cases, which the impedance problem also uses): the electric
+// field E of the driven problems, or the vector potential A of the magnetostatic one. With
+// it come its curl ∇×F, the curl-curl term ∇×(μ⁻¹∇×F) of the strong-form source, and the
+// constant diagonal material properties and frequency of the solve. The magnetostatic
+// problem uses only the field, its curl, and μ_r; the mass projection only the field, its
+// curl, and ε_r.
 struct MmsCase
 {
-  VectorFunction electric_field;
+  VectorFunction field;
   VectorFunction curl;
-  VectorFunction curl_curl;
+  CurlCurlFunction curl_curl;
   std::array<double, 3> mu_r;
   std::array<double, 3> epsilon_r;
   double omega;
@@ -76,34 +82,24 @@ const MmsCase &NeumannTrigCase();
 
 }  // namespace analytic
 
-// Mass projection (mass term only): only electric_field, curl, and epsilon_r are used.
-void CheckMassProjectionExactness(const MmsCase &polynomial);
-void CheckMassProjectionConvergence(const MmsCase &smooth);
+// Which of the paper's tests to run on the common setup.
+enum class Problem
+{
+  MASS_PROJECTION,           // M E = b, the ε-weighted L2 projection.
+  CURL_CURL_MASS,            // (K − ω²M) E = b, the driven operator, all faces PEC.
+  CURL_CURL_MASS_NEUMANN,    // As CURL_CURL_MASS, but the x = 1 face is natural (PMC).
+  CURL_CURL_MASS_IMPEDANCE,  // As CURL_CURL_MASS, but the x = 1 face is an impedance face.
+};
 
-// Neumann-face problem (curl-curl + mass, x = 1 face natural/PMC): the case's electric
-// field need only vanish tangentially on the other five faces.
-void CheckNeumannExactness(const MmsCase &polynomial);
-void CheckNeumannConvergence(const MmsCase &smooth);
+// The Neumann-face and impedance problems take the Neumann-face cases; the others take the
+// cases that vanish tangentially on every face. The impedance face combines a resistive,
+// an inductive, and a capacitive branch; its exactness check also runs the branches one at
+// a time, and the combined face at a second frequency.
+void CheckExactness(const MmsCase &polynomial, Problem problem);
+void CheckConvergence(const MmsCase &smooth, Problem problem);
 
-// Impedance problem (curl-curl + mass, x = 1 face an impedance boundary with resistive,
-// inductive, and capacitive branches): takes the Neumann-face cases. Exactness is checked
-// per branch (R, RL, RC) and combined (RLC); convergence for the combined face.
-void CheckImpedanceExactness(const MmsCase &polynomial);
-void CheckImpedanceConvergence(const MmsCase &smooth);
-
-// The combined RLC face at ω = 0.8 on hexahedra only: a cheap subset of
-// CheckImpedanceExactness for the default unit tests. Reports no data.
-void CheckImpedanceHexExactness(const MmsCase &polynomial);
-
-// PEC problem (curl-curl + mass, every face PEC).
-void CheckPolynomialExactness(const MmsCase &polynomial);
-void CheckOptimalConvergence(const MmsCase &smooth);
-void CheckBackendAgreement(const MmsCase &candidate, const MmsCase &reference);
-
-// End-to-end backend comparisons for the Neumann-face and impedance problems (combined
-// R_s, L_s, C_s face), with the Neumann-face cases.
-void CheckNeumannBackendAgreement(const MmsCase &candidate, const MmsCase &reference);
-void CheckImpedanceBackendAgreement(const MmsCase &candidate, const MmsCase &reference);
+// End-to-end comparison of two backends' data for the same problem.
+void CheckAgreement(const MmsCase &candidate, const MmsCase &reference, Problem problem);
 
 }  // namespace palace::testing::mms::driven
 

@@ -24,7 +24,8 @@ namespace palace::testing
 
 inline constexpr int kMmsDimension = 3;
 using MmsCoordinates = std::array<double, kMmsDimension>;
-using MmsHessian = std::array<MmsCoordinates, kMmsDimension>;
+// The Jacobian of a vector field, J[i][j] = ∂F_i/∂x_j. The Hessian of a scalar is the
+// Jacobian of its gradient, so it has this type too.
 using MmsJacobian = std::array<MmsCoordinates, kMmsDimension>;
 
 namespace internal
@@ -57,16 +58,12 @@ void EvaluateGradient(const MmsCoordinates &x, MmsCoordinates &gradient)
                           enzyme_dupnoneed, &value, &seed);
 }
 
-template <auto Potential>
-void EvaluateVectorPotential(const MmsCoordinates &x, MmsCoordinates &value)
-{
-  value = Potential(x);
-}
-
-// Jacobian J_ij = ∂F_i/∂x_j of a vector field by one forward-mode pass per coordinate
-// direction (J e_j is column j).
-template <auto Potential>
-MmsJacobian EvaluateJacobian(const MmsCoordinates &x)
+// Jacobian J_ij = ∂F_i/∂x_j of F(x, value) by one forward-mode pass per coordinate
+// direction (J e_j is column j). F may itself contain an Enzyme derivative, which makes
+// the pass forward-over-reverse (the Hessian of a scalar) or forward-over-forward (the
+// Jacobian of a curl).
+template <auto F>
+MmsJacobian ForwardJacobian(const MmsCoordinates &x)
 {
   MmsJacobian jacobian{};
   for (int j = 0; j < kMmsDimension; j++)
@@ -74,15 +71,21 @@ MmsJacobian EvaluateJacobian(const MmsCoordinates &x)
     MmsCoordinates direction{};
     direction[j] = 1.0;
     MmsCoordinates value{};
-    MmsCoordinates jacobian_column{};
-    __enzyme_fwddiff<void>(EvaluateVectorPotential<Potential>, enzyme_dup, &x, &direction,
-                           enzyme_dupnoneed, &value, &jacobian_column);
+    MmsCoordinates column{};
+    __enzyme_fwddiff<void>(F, enzyme_dup, &x, &direction, enzyme_dupnoneed, &value,
+                           &column);
     for (int i = 0; i < kMmsDimension; i++)
     {
-      jacobian[i][j] = jacobian_column[i];
+      jacobian[i][j] = column[i];
     }
   }
   return jacobian;
+}
+
+template <auto Field>
+void EvaluateField(const MmsCoordinates &x, MmsCoordinates &value)
+{
+  value = Field(x);
 }
 
 // ∇×F = (∂F_z/∂y − ∂F_y/∂z, ∂F_x/∂z − ∂F_z/∂x, ∂F_y/∂x − ∂F_x/∂y) from the Jacobian.
@@ -91,17 +94,17 @@ inline MmsCoordinates CurlFromJacobian(const MmsJacobian &J)
   return {J[2][1] - J[1][2], J[0][2] - J[2][0], J[1][0] - J[0][1]};
 }
 
-// H = μ⁻¹∇×F for a diagonal μ, written as a function of x alone (μ is a parameter) so
-// that a second forward-mode pass can differentiate it. The inner derivative is itself an
-// Enzyme forward-mode pass, so the outer pass is forward-over-forward.
-template <auto Potential>
-void EvaluateScaledCurl(const MmsCoordinates &x, const MmsCoordinates &mu,
-                        MmsCoordinates &scaled_curl)
+template <auto Field>
+void EvaluateCurl(const MmsCoordinates &x, MmsCoordinates &curl)
 {
-  const auto curl = CurlFromJacobian(EvaluateJacobian<Potential>(x));
+  curl = CurlFromJacobian(ForwardJacobian<&EvaluateField<Field>>(x));
+}
+
+inline void ToVector(const MmsCoordinates &value, mfem::Vector &vector)
+{
   for (int i = 0; i < kMmsDimension; i++)
   {
-    scaled_curl[i] = curl[i] / mu[i];
+    vector[i] = value[i];
   }
 }
 
@@ -132,25 +135,10 @@ public:
     return gradient;
   }
 
-  MmsHessian Hessian(const mfem::Vector &x) const
+  MmsJacobian Hessian(const mfem::Vector &x) const
   {
-    const auto coordinates = internal::ToCoordinates(x);
-    MmsHessian hessian{};
-    for (int j = 0; j < kMmsDimension; j++)
-    {
-      MmsCoordinates direction{};
-      direction[j] = 1.0;
-      MmsCoordinates gradient{};
-      MmsCoordinates hessian_column{};
-      __enzyme_fwddiff<void>(internal::EvaluateGradient<Potential>, enzyme_dup,
-                             &coordinates, &direction, enzyme_dupnoneed, &gradient,
-                             &hessian_column);
-      for (int i = 0; i < kMmsDimension; i++)
-      {
-        hessian[i][j] = hessian_column[i];
-      }
-    }
-    return hessian;
+    return internal::ForwardJacobian<&internal::EvaluateGradient<Potential>>(
+        internal::ToCoordinates(x));
   }
 
   void ElectricField(const mfem::Vector &x, mfem::Vector &electric) const
@@ -189,83 +177,49 @@ private:
 };
 
 // Test-only manufactured vector field F generated from a user-supplied expression: the
-// vector potential A of the magnetostatic test or the electric field E of the driven test.
-// The Jacobian J_ij = ∂F_i/∂x_j comes from one forward-mode pass per coordinate direction,
-// and ∇×F is read off its antisymmetric part. The strong-form curl-curl term ∇×(μ⁻¹∇×F)
-// differentiates H = μ⁻¹∇×F once more, as a whole, rather than assembling it from the 27
-// second derivatives ∂²F_i/∂x_j∂x_k: only EvaluateScaledCurl knows how μ enters, so a full
-// (for example rotated) permeability tensor would change that one function.
-template <auto Potential>
-class EnzymeMmsVector
+// electric field E of the driven tests, or the vector potential A of the magnetostatic
+// one. The Jacobian J_ij = ∂F_i/∂x_j comes from one forward-mode pass per coordinate
+// direction, and ∇×F is read off its antisymmetric part. The strong-form curl-curl term
+// ∇×(μ⁻¹∇×F) differentiates ∇×F once more, as a whole, rather than assembling it from the
+// 27 second derivatives ∂²F_i/∂x_j∂x_k.
+template <auto Field>
+struct EnzymeMmsVector
 {
   static_assert(
-      std::is_invocable_r_v<MmsCoordinates, decltype(Potential), const MmsCoordinates &>,
+      std::is_invocable_r_v<MmsCoordinates, decltype(Field), const MmsCoordinates &>,
       "The manufactured vector field must be MmsCoordinates(const MmsCoordinates &)");
 
-public:
-  explicit EnzymeMmsVector(const MmsCoordinates &mu) : mu(mu) {}
-
-  const MmsCoordinates &Permeability() const { return mu; }
-
-  void Value(const mfem::Vector &x, mfem::Vector &value) const
+  static void Value(const mfem::Vector &x, mfem::Vector &value)
   {
-    const auto field = Potential(internal::ToCoordinates(x));
-    for (int i = 0; i < kMmsDimension; i++)
-    {
-      value[i] = field[i];
-    }
-  }
-
-  MmsJacobian Jacobian(const mfem::Vector &x) const
-  {
-    return internal::EvaluateJacobian<Potential>(internal::ToCoordinates(x));
+    internal::ToVector(Field(internal::ToCoordinates(x)), value);
   }
 
   // ∇×F.
-  void Curl(const mfem::Vector &x, mfem::Vector &curl) const
+  static void Curl(const mfem::Vector &x, mfem::Vector &curl)
   {
-    const auto value = internal::CurlFromJacobian(Jacobian(x));
+    MmsCoordinates value{};
+    internal::EvaluateCurl<Field>(internal::ToCoordinates(x), value);
+    internal::ToVector(value, curl);
+  }
+
+  // ∇×(μ⁻¹∇×F) for a constant diagonal μ. With G the Jacobian of ∇×F (forward-over-forward)
+  // and H = μ⁻¹∇×F, a constant μ⁻¹ commutes with the derivative: ∂H_i/∂x_j = G_ij/μ_i.
+  // The curl of H is then read off as in CurlFromJacobian. (A full constant tensor would
+  // multiply G by μ⁻¹ from the left in the same way.)
+  static void CurlOfScaledCurl(const mfem::Vector &x, const MmsCoordinates &mu,
+                               mfem::Vector &curl_curl)
+  {
+    auto G = internal::ForwardJacobian<&internal::EvaluateCurl<Field>>(
+        internal::ToCoordinates(x));
     for (int i = 0; i < kMmsDimension; i++)
     {
-      curl[i] = value[i];
-    }
-  }
-
-  // The magnetostatic name for ∇×A.
-  void MagneticFluxDensity(const mfem::Vector &x, mfem::Vector &flux_density) const
-  {
-    Curl(x, flux_density);
-  }
-
-  // ∇×(μ⁻¹∇×F): the Jacobian of H = μ⁻¹∇×F by forward-over-forward differentiation (μ
-  // is passed as a constant, not differentiated), then its curl.
-  void CurlOfScaledCurl(const mfem::Vector &x, mfem::Vector &curl_curl) const
-  {
-    const auto coordinates = internal::ToCoordinates(x);
-    MmsJacobian scaled_curl_jacobian{};
-    for (int j = 0; j < kMmsDimension; j++)
-    {
-      MmsCoordinates direction{};
-      direction[j] = 1.0;
-      MmsCoordinates scaled_curl{};
-      MmsCoordinates column{};
-      __enzyme_fwddiff<void>(internal::EvaluateScaledCurl<Potential>, enzyme_dup,
-                             &coordinates, &direction, enzyme_const, &mu, enzyme_dupnoneed,
-                             &scaled_curl, &column);
-      for (int i = 0; i < kMmsDimension; i++)
+      for (int j = 0; j < kMmsDimension; j++)
       {
-        scaled_curl_jacobian[i][j] = column[i];
+        G[i][j] /= mu[i];
       }
     }
-    const auto value = internal::CurlFromJacobian(scaled_curl_jacobian);
-    for (int i = 0; i < kMmsDimension; i++)
-    {
-      curl_curl[i] = value[i];
-    }
+    internal::ToVector(internal::CurlFromJacobian(G), curl_curl);
   }
-
-private:
-  MmsCoordinates mu;
 };
 
 }  // namespace palace::testing

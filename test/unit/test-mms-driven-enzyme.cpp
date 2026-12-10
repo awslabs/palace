@@ -3,6 +3,7 @@
 
 #include "mms-enzyme.hpp"
 #include "test-mms-driven.hpp"
+#include "test-mms-magnetostatic.hpp"
 
 #include <array>
 #include <cmath>
@@ -37,12 +38,12 @@ void CheckPointwiseAgreement(const MmsCase &enzyme, const MmsCase &analytic,
     mfem::Vector enzyme_field(3), analytic_field(3);
     mfem::Vector enzyme_curl(3), analytic_curl(3);
     mfem::Vector enzyme_curl_curl(3), analytic_curl_curl(3);
-    enzyme.electric_field(x, enzyme_field);
-    analytic.electric_field(x, analytic_field);
+    enzyme.field(x, enzyme_field);
+    analytic.field(x, analytic_field);
     enzyme.curl(x, enzyme_curl);
     analytic.curl(x, analytic_curl);
-    enzyme.curl_curl(x, enzyme_curl_curl);
-    analytic.curl_curl(x, analytic_curl_curl);
+    enzyme.curl_curl(x, enzyme.mu_r, enzyme_curl_curl);
+    analytic.curl_curl(x, analytic.mu_r, analytic_curl_curl);
     for (int i = 0; i < 3; i++)
     {
       CHECK_THAT(enzyme_field[i], WithinAbs(analytic_field[i], 1.0e-14));
@@ -58,7 +59,8 @@ void CheckPointwiseAgreement(const MmsCase &enzyme, const MmsCase &analytic,
 // Enzyme backend: the manufactured fields and the cases generated from them, the
 // counterparts of analytic::PolynomialCase(), analytic::TrigCase(), and the Neumann-face
 // analytic::NeumannPolynomialCase() and analytic::NeumannTrigCase(). File-local, since
-// only this file (compiled only with Enzyme) uses them.
+// only this file (compiled only with Enzyme) uses them, for the driven tests and for the
+// magnetostatic one.
 namespace enzyme
 {
 namespace
@@ -101,47 +103,35 @@ MmsCoordinates NeumannTrigField(const MmsCoordinates &x)
   return {sy * sz + 0.5 * c * sy * sz, s * sz + s * cy * sz, s * sy + s * sy * cz};
 }
 
-const EnzymeMmsVector<PolynomialField> kPolynomialMms(kAnisotropicMuR);
-const EnzymeMmsVector<TrigField> kTrigMms(kAnisotropicMuR);
-const EnzymeMmsVector<NeumannPolynomialField> kNeumannPolynomialMms(kAnisotropicMuR);
-const EnzymeMmsVector<NeumannTrigField> kNeumannTrigMms(kAnisotropicMuR);
-
-template <typename EnzymeMms>
-MmsCase MakeCase(const EnzymeMms &mms)
+template <auto Field>
+MmsCase MakeCase()
 {
-  const auto *mms_ptr = &mms;
-  return {
-      [mms_ptr](const mfem::Vector &x, mfem::Vector &field) { mms_ptr->Value(x, field); },
-      [mms_ptr](const mfem::Vector &x, mfem::Vector &curl) { mms_ptr->Curl(x, curl); },
-      [mms_ptr](const mfem::Vector &x, mfem::Vector &curl_curl)
-      { mms_ptr->CurlOfScaledCurl(x, curl_curl); },
-      mms.Permeability(),
-      kAnisotropicEpsilonR,
-      kOmega,
-  };
+  using Mms = EnzymeMmsVector<Field>;
+  return {Mms::Value,           Mms::Curl, Mms::CurlOfScaledCurl, kAnisotropicMuR,
+          kAnisotropicEpsilonR, kOmega};
 }
 
 const MmsCase &PolynomialCase()
 {
-  static const MmsCase mms = MakeCase(kPolynomialMms);
+  static const MmsCase mms = MakeCase<PolynomialField>();
   return mms;
 }
 
 const MmsCase &TrigCase()
 {
-  static const MmsCase mms = MakeCase(kTrigMms);
+  static const MmsCase mms = MakeCase<TrigField>();
   return mms;
 }
 
 const MmsCase &NeumannPolynomialCase()
 {
-  static const MmsCase mms = MakeCase(kNeumannPolynomialMms);
+  static const MmsCase mms = MakeCase<NeumannPolynomialField>();
   return mms;
 }
 
 const MmsCase &NeumannTrigCase()
 {
-  static const MmsCase mms = MakeCase(kNeumannTrigMms);
+  static const MmsCase mms = MakeCase<NeumannTrigField>();
   return mms;
 }
 
@@ -149,6 +139,7 @@ const MmsCase &NeumannTrigCase()
 }  // namespace enzyme
 }  // namespace palace::testing::mms::driven
 
+using namespace palace::testing::mms;
 using namespace palace::testing::mms::driven;
 
 TEST_CASE("Driven MMS Enzyme quantities match the analytic cases",
@@ -162,8 +153,7 @@ TEST_CASE("Driven MMS Enzyme quantities match the analytic cases",
   CheckPointwiseAgreement(enzyme::TrigCase(), analytic::TrigCase(), points);
 
   // The Neumann-face fields (also used by the impedance problem), including a point on
-  // the face x = 1, where the curl supplies the surface data n×(μ⁻¹∇×E). The end-to-end
-  // solves of both problems follow below.
+  // the face x = 1, where the curl supplies the surface data n×(μ⁻¹∇×E).
   auto neumann_points = points;
   neumann_points.push_back({1.0, 0.27, 0.58});
   CheckPointwiseAgreement(enzyme::NeumannPolynomialCase(),
@@ -172,29 +162,30 @@ TEST_CASE("Driven MMS Enzyme quantities match the analytic cases",
                           neumann_points);
 }
 
+// End-to-end solves with Enzyme-generated and hand-derived data, whose errors must agree:
+// one for each way a derivative of the manufactured field enters a right-hand side. The
+// smooth fields keep the Enzyme derivatives from being exact, unlike a low-degree
+// polynomial. The impedance problem has none: its surface data adds only γ n×(n×E), which
+// uses field values, to the Neumann-face data.
 TEST_CASE("Driven MMS Enzyme reproduces the analytic errors",
           "[driven][mms][enzyme][Serial][Parallel]")
 {
-  // Run the full solve with Enzyme-generated and hand-derived data; errors must agree. The
-  // smooth field keeps the Enzyme derivatives from being exact, unlike a low-degree
-  // polynomial.
-  CheckBackendAgreement(enzyme::TrigCase(), analytic::TrigCase());
+  // The curl-curl term of the volume source.
+  CheckAgreement(enzyme::TrigCase(), analytic::TrigCase(), Problem::CURL_CURL_MASS);
 }
 
 TEST_CASE("Driven MMS Enzyme with a Neumann face reproduces the analytic errors",
           "[driven][mms][enzyme][Serial][Parallel]")
 {
-  // As above for the Neumann-face problem, which also takes the Enzyme curl into the
-  // surface data on the natural face.
-  CheckNeumannBackendAgreement(enzyme::NeumannTrigCase(), analytic::NeumannTrigCase());
+  // Also the curl in the surface data on the natural face.
+  CheckAgreement(enzyme::NeumannTrigCase(), analytic::NeumannTrigCase(),
+                 Problem::CURL_CURL_MASS_NEUMANN);
 }
 
-TEST_CASE("Driven MMS Enzyme with an impedance face reproduces the analytic errors",
-          "[driven][mms][enzyme][Serial][Parallel]")
+TEST_CASE("Magnetostatic MMS Enzyme reproduces the analytic errors",
+          "[magnetostatic][mms][enzyme][Serial][Parallel]")
 {
-  // As above for the impedance problem, one end-to-end solve per problem. It adds no
-  // derivative coverage beyond the Neumann-face solve: the Enzyme curl enters only the
-  // n×H part of the surface data, as there, and the γ terms use field values, which need
-  // no derivative.
-  CheckImpedanceBackendAgreement(enzyme::NeumannTrigCase(), analytic::NeumannTrigCase());
+  // The curl in the weak-curl right-hand side of the magnetostatic problem, which runs on
+  // the same cases (see test-mms-magnetostatic.hpp).
+  magnetostatic::CheckAgreement(enzyme::TrigCase(), analytic::TrigCase());
 }

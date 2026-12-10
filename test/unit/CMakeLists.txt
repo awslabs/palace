@@ -66,7 +66,6 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/test-mms-electrostatic.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-mms-electrostatic-analytic.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-mms-magnetostatic.cpp
-  ${CMAKE_CURRENT_SOURCE_DIR}/test-mms-magnetostatic-analytic.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-nleps.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-nondimensionalize.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-orthog.cpp
@@ -108,7 +107,6 @@ if(PALACE_WITH_ENZYME)
     ${CMAKE_CURRENT_SOURCE_DIR}/test-enzyme.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/test-mms-driven-enzyme.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/test-mms-electrostatic-enzyme.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/test-mms-magnetostatic-enzyme.cpp
   )
   target_link_libraries(enzyme-unit-tests
     PRIVATE Catch2::Catch2
