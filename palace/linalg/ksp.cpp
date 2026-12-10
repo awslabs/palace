@@ -688,6 +688,15 @@ bool BaseKspSolver<OperType>::MultAutoCycle(const VecType &x, VecType &y, double
     return converged;  // The next solve is the second
   }
   const bool one_sided = converged;
+  if (auto_cycle_print > 0)
+  {
+    Mpi::Print(ksp->GetComm(),
+               " Multigrid V-cycles: {} (the second solve {} within {:d} one-sided "
+               "iterations, the smoothing work of the {:d} symmetric iterations of the "
+               "first)\n",
+               one_sided ? "one-sided" : "symmetric",
+               one_sided ? "converged" : "did not converge", limit, auto_cycle_its);
+  }
   if (!one_sided)
   {
     // Finish with symmetric V-cycles from the one-sided iterate, or else, with an initial
@@ -707,15 +716,6 @@ bool BaseKspSolver<OperType>::MultAutoCycle(const VecType &x, VecType &y, double
       y = y0;
       Solve(y);
     }
-  }
-  if (auto_cycle_print > 0)
-  {
-    Mpi::Print(ksp->GetComm(),
-               " Multigrid V-cycles: {} (the second solve {} within {:d} one-sided "
-               "iterations, the smoothing work of the {:d} symmetric iterations of the "
-               "first)\n",
-               one_sided ? "one-sided" : "symmetric",
-               one_sided ? "converged" : "did not converge", limit, auto_cycle_its);
   }
   auto_cycle_gmg.clear();
   return converged;
