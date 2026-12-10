@@ -67,6 +67,7 @@ PALACE_JSON_SERIALIZE_ENUM(Orthogonalization)
 PALACE_JSON_SERIALIZE_ENUM(DomainOrthogonalizationWeight)
 PALACE_JSON_SERIALIZE_ENUM(Device)
 PALACE_JSON_SERIALIZE_ENUM(InactivePortMode)
+PALACE_JSON_SERIALIZE_ENUM(InteriorBoundaryOutput)
 }  // namespace palace
 
 namespace palace::config
@@ -253,6 +254,15 @@ ProblemData::ProblemData(const json &problem)
     output_formats.paraview = output_formats_it->value("Paraview", output_formats.paraview);
     output_formats.gridfunction =
         output_formats_it->value("GridFunction", output_formats.gridfunction);
+    output_formats.interior_boundaries =
+        output_formats_it->value("InteriorBoundaries", output_formats.interior_boundaries);
+    if (output_formats.interior_boundaries == InteriorBoundaryOutput::TWO_SIDED &&
+        !output_formats.paraview)
+    {
+      Mpi::Warning("config[\"Problem\"][\"OutputFormats\"][\"InteriorBoundaries\"] has no "
+                   "effect without ParaView output, as it only applies to the ParaView "
+                   "boundary data collection!\n");
+    }
   }
 }
 

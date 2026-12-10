@@ -1,35 +1,28 @@
 {% extends "container/Dockerfile" %}
 {% block build_stage %}
 ARG SPACK_PACKAGES_COMMIT
-# FIXME(awslabs/palace#731): workaround for a Spack spec-groups bug that
-# prevents the gcc compiler from being installed. Build-stage only, so the
-# runtime image is unaffected. Remove with the spack.yaml `compilers` group
-# fix.
-#
-# noble's default archive does not carry gcc-15 yet; pull it from the
-# ubuntu-toolchain-r/test PPA. The PPA is configured directly, with the
-# signing key pinned in .github/actions/build-container/apt-keys (the apt-keys
-# build context), instead of with add-apt-repository, which also needs the
-# Launchpad API. apt checks the signed index against that key, so plain HTTP,
-# which Launchpad serves more reliably than HTTPS, is safe.
-COPY --from=apt-keys ubuntu-toolchain-r-test.asc /etc/apt/keyrings/
-RUN printf '%s\n' \
-      'Types: deb' \
-      'URIs: http://ppa.launchpadcontent.net/ubuntu-toolchain-r/test/ubuntu' \
-      "Suites: $(. /etc/os-release && echo "$VERSION_CODENAME")" \
-      'Components: main' \
-      'Signed-By: /etc/apt/keyrings/ubuntu-toolchain-r-test.asc' \
-      > /etc/apt/sources.list.d/ubuntu-toolchain-r-test.sources && \
-    apt-get -yqq -o Acquire::Retries=5 update && \
-    apt-get -yqq -o Acquire::Retries=5 install --no-install-recommends gcc-15 g++-15 gfortran-15 && \
-    rm -rf /var/lib/apt/lists/*
-
 RUN spack repo update --commit "$SPACK_PACKAGES_COMMIT" builtin && \
     test "$(git -C "$(spack location --repo builtin)" rev-parse HEAD)" = \
       "$SPACK_PACKAGES_COMMIT"
 
 # Copy inputs needed to install dependencies before the Palace source tree.
 COPY spack_repo /opt/palace/spack_repo
+
+# Patch Spack itself, for example with the backport of spack/spack#53111, without
+# which `spack install --only dependencies` skips the gcc of the `compilers`
+# group of spack.yaml (awslabs/palace#731).
+RUN cd "$(spack location --spack-root)" && \
+    for patch in /opt/palace/spack_repo/patches/spack/*.diff; do \
+      if git apply --check "$patch" 2>/dev/null; then \
+        echo "Applying patch: $patch"; \
+        git apply "$patch"; \
+      elif git apply --reverse --check "$patch" 2>/dev/null; then \
+        echo "Patch already applied: $patch"; \
+      else \
+        echo "Patch does not apply cleanly: $patch" >&2; \
+        exit 1; \
+      fi; \
+    done
 
 # Add neoverse_v3 (Graviton5) to Spack v1.2's vendored archspec; see the
 # "Extend archspec" step in the build-container action.
@@ -57,8 +50,8 @@ RUN mkdir -p /opt/spack-environment && \
       fi; \
     done
 
-# Select the CPU or CUDA root spec only after the shared compiler, package
-# repository, and patch layers have been prepared.
+# Select the CPU or CUDA root spec only after the shared package repository and
+# patch layers have been prepared.
 ARG PALACE_CUDA
 ENV PALACE_CUDA=$PALACE_CUDA
 
@@ -67,10 +60,6 @@ ENV PALACE_CUDA=$PALACE_CUDA
 RUN mkdir -p {{ paths.environment }} && \
 set -o noclobber \
 {{ manifest }} > {{ paths.environment }}/spack.yaml
-
-# FIXME(awslabs/palace#731): remove with the apt step above.
-RUN cd {{ paths.environment }} && spack env activate . && \
-    spack compiler find
 
 # The target pin is only a preference, so an unknown target (e.g. a broken
 # archspec extension) silently falls back to an older one. Fail instead.

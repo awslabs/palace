@@ -54,6 +54,10 @@ public:
 
   // Enable MFEM GLVis grid function output format.
   bool gridfunction = false;
+
+  // Representation of interior boundary faces in the ParaView boundary output: the average
+  // of the traces of the two sides, or one copy of the face for each side.
+  InteriorBoundaryOutput interior_boundaries = InteriorBoundaryOutput::AVERAGE;
 };
 
 struct ProblemData

@@ -55,9 +55,11 @@ void ConcretizeProblem(const config::ProblemData &problem, json &j_problem)
   {
     j_problem["OutputFormats"] = json::object();
   }
-  ApplyEntries(j_problem["OutputFormats"],
-               {{"Paraview", problem.output_formats.paraview},
-                {"GridFunction", problem.output_formats.gridfunction}});
+  ApplyEntries(
+      j_problem["OutputFormats"],
+      {{"Paraview", problem.output_formats.paraview},
+       {"GridFunction", problem.output_formats.gridfunction},
+       {"InteriorBoundaries", ToString(problem.output_formats.interior_boundaries)}});
 }
 
 void ConcretizeLinear(const config::LinearSolverData &linear, json &j_linear)

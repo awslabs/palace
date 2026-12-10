@@ -1015,10 +1015,13 @@ void SurfaceFunctional::AssembleLocal(const Mesh &mesh,
   std::map<FaceConfigKey, FaceGroup> face_groups;
   int num_marked = 0;
   const bool buffer_kind = IsBufferKind(kind);
+  // Interior boundary elements of buffer kinds write both sides to the output slot of the
+  // boundary element, or, for the two-sided output layout of a sampling plan, side B to
+  // out_slot_b (see FaceSamplingPlan).
   auto AddBoundaryElement =
       [&](const ElemPlan &plan, int i, int attr, mfem::Geometry::Type bdr_geom, int nq,
           mfem::Geometry::Type vol_geom_a, mfem::Geometry::Type vol_geom_b, int out_slot,
-          const std::vector<mfem::IntegrationPoint> *cached_points_a,
+          int out_slot_b, const std::vector<mfem::IntegrationPoint> *cached_points_a,
           const std::vector<int> *cached_permutation_a,
           const std::vector<mfem::IntegrationPoint> *cached_points_b,
           const std::vector<int> *cached_permutation_b,
@@ -1039,7 +1042,7 @@ void SurfaceFunctional::AssembleLocal(const Mesh &mesh,
                         mfem::Geometry::Type geom_b,
                         const std::vector<mfem::IntegrationPoint> &pts_b,
                         const std::vector<long long> &point_key_b, double side_scale,
-                        double normal_scale)
+                        double normal_scale, int group_out_slot)
     {
       // INTERFACE_EPR is the only non-separable paired operation. Keep its two sides
       // in their common legacy q order. Every one-sided group (including the split
@@ -1195,7 +1198,7 @@ void SurfaceFunctional::AssembleLocal(const Mesh &mesh,
           it->second.vol_indices_b.push_back(elem_b);
         }
       }
-      it->second.out_slots.push_back(out_slot);
+      it->second.out_slots.push_back(group_out_slot);
       it->second.trace_sides.push_back(elem_a == plan.elem_b ? 1 : 0);
       it->second.canonical_to_original.push_back(routed_a.canonical_to_original);
       it->second.sampling_entries.push_back(sampling_entry);
@@ -1216,9 +1219,9 @@ void SurfaceFunctional::AssembleLocal(const Mesh &mesh,
       const double scale_a = flux_two_sided ? 1.0 : 0.5;
       const double scale_b = flux_two_sided ? -1.0 : 0.5;
       AddGroup(plan.elem_a, plan.ghost_a, vol_geom_a, plan.pts_a, plan.point_key_a, -1,
-               false, mfem::Geometry::INVALID, {}, {}, 1.0, scale_a);
+               false, mfem::Geometry::INVALID, {}, {}, 1.0, scale_a, out_slot);
       AddGroup(plan.elem_b, plan.ghost_b, vol_geom_b, plan.pts_b, plan.point_key_b, -1,
-               false, mfem::Geometry::INVALID, {}, {}, 1.0, scale_b);
+               false, mfem::Geometry::INVALID, {}, {}, 1.0, scale_b, out_slot);
     }
     else if (kind == KernelKind::FARFIELD && two_sided)
     {
@@ -1228,12 +1231,12 @@ void SurfaceFunctional::AssembleLocal(const Mesh &mesh,
       if (plan.trace_b)
       {
         AddGroup(plan.elem_b, plan.ghost_b, vol_geom_b, plan.pts_b, plan.point_key_b, -1,
-                 false, mfem::Geometry::INVALID, {}, {}, 1.0, -1.0);
+                 false, mfem::Geometry::INVALID, {}, {}, 1.0, -1.0, out_slot);
       }
       else
       {
         AddGroup(plan.elem_a, plan.ghost_a, vol_geom_a, plan.pts_a, plan.point_key_a, -1,
-                 false, mfem::Geometry::INVALID, {}, {}, 1.0, 1.0);
+                 false, mfem::Geometry::INVALID, {}, {}, 1.0, 1.0, out_slot);
       }
     }
     else if (buffer_kind && two_sided)
@@ -1242,21 +1245,23 @@ void SurfaceFunctional::AssembleLocal(const Mesh &mesh,
       // into one-sided operators and accumulate both in the original output slots.
       // Field, energy, and Poynting values average; charge/current are oriented jumps.
       // Physical trace producers retain exactly one side and do not apply the derived
-      // output's averaging/jump scale.
+      // output's averaging/jump scale, nor does the two-sided output layout, whose side-B
+      // slots are separate.
       const bool average_quantity =
           kind == KernelKind::BDR_FIELD_E || kind == KernelKind::BDR_FIELD_B ||
           kind == KernelKind::BDR_FIELD_H1 || kind == KernelKind::BDR_ENERGY_E ||
           kind == KernelKind::BDR_ENERGY_M || kind == KernelKind::BDR_POYNTING;
-      const double side_scale = trace_side >= 0 ? 1.0 : (average_quantity ? 0.5 : 1.0);
+      const bool separate_sides = trace_side >= 0 || out_slot_b != out_slot;
+      const double side_scale = (average_quantity && !separate_sides) ? 0.5 : 1.0;
       if (trace_side != 1)
       {
         AddGroup(plan.elem_a, plan.ghost_a, vol_geom_a, plan.pts_a, plan.point_key_a, -1,
-                 false, mfem::Geometry::INVALID, {}, {}, side_scale, 1.0);
+                 false, mfem::Geometry::INVALID, {}, {}, side_scale, 1.0, out_slot);
       }
       if (trace_side != 0)
       {
         AddGroup(plan.elem_b, plan.ghost_b, vol_geom_b, plan.pts_b, plan.point_key_b, -1,
-                 false, mfem::Geometry::INVALID, {}, {}, side_scale, -1.0);
+                 false, mfem::Geometry::INVALID, {}, {}, side_scale, -1.0, out_slot_b);
       }
     }
     else if (kind == KernelKind::INTERFACE_EPR && plan.sum_sides)
@@ -1265,9 +1270,9 @@ void SurfaceFunctional::AssembleLocal(const Mesh &mesh,
       // sheet): the energies of both sides add, as for a mesh cut along the boundary, which
       // makes the operation separable.
       AddGroup(plan.elem_a, plan.ghost_a, vol_geom_a, plan.pts_a, plan.point_key_a, -1,
-               false, mfem::Geometry::INVALID, {}, {}, 1.0, 1.0);
+               false, mfem::Geometry::INVALID, {}, {}, 1.0, 1.0, out_slot);
       AddGroup(plan.elem_b, plan.ghost_b, vol_geom_b, plan.pts_b, plan.point_key_b, -1,
-               false, mfem::Geometry::INVALID, {}, {}, 1.0, 1.0);
+               false, mfem::Geometry::INVALID, {}, {}, 1.0, 1.0, out_slot);
     }
     else
     {
@@ -1275,7 +1280,7 @@ void SurfaceFunctional::AssembleLocal(const Mesh &mesh,
       // are ordinary one-sided fixed mapped-rule operators.
       AddGroup(plan.elem_a, plan.ghost_a, vol_geom_a, plan.pts_a, plan.point_key_a,
                plan.elem_b, plan.ghost_b, vol_geom_b, plan.pts_b, plan.point_key_b, 1.0,
-               1.0);
+               1.0, out_slot);
     }
   };
 
@@ -1285,8 +1290,14 @@ void SurfaceFunctional::AssembleLocal(const Mesh &mesh,
         sampling_plan->Matches(mesh, bdr_attr_marker, viz_lod),
         "Boundary point-field evaluator received an incompatible face sampling plan!");
     FaceSamplingPlan::NoteReuse();
-    buffer_bases = sampling_plan->BufferBases();
-    buffer_size = sampling_plan->NumPoints() * buffer_num_comp;
+    // Physical trace producers fill the trace layout of the plan, and the visualization
+    // fields its output layout (the same unless two-sided).
+    const bool output_layout = (trace_side < 0);
+    buffer_bases =
+        output_layout ? sampling_plan->OutputBases() : sampling_plan->BufferBases();
+    buffer_size =
+        (output_layout ? sampling_plan->NumOutputPoints() : sampling_plan->NumPoints()) *
+        buffer_num_comp;
     num_marked = static_cast<int>(sampling_plan->Entries().size());
     for (const auto &entry : sampling_plan->Entries())
     {
@@ -1304,11 +1315,14 @@ void SurfaceFunctional::AssembleLocal(const Mesh &mesh,
       plan.point_key_a = entry.point_key_a;
       plan.point_key_b = entry.point_key_b;
       const int nq = static_cast<int>(entry.points_a.size());
-      const int out_slot = buffer_bases[entry.bdr_elem];
+      const int out_slot = sampling_plan->OutputBase(entry, 0);
+      const int out_slot_b = (output_layout && entry.output_base_b >= 0)
+                                 ? sampling_plan->OutputBase(entry, 1)
+                                 : out_slot;
       AddBoundaryElement(
           plan, entry.bdr_elem, entry.attr, entry.bdr_geom, nq, entry.vol_geom_a,
-          entry.vol_geom_b, out_slot, &entry.points_a, &entry.canonical_to_original_a,
-          entry.elem_b >= 0 ? &entry.points_b : nullptr,
+          entry.vol_geom_b, out_slot, out_slot_b, &entry.points_a,
+          &entry.canonical_to_original_a, entry.elem_b >= 0 ? &entry.points_b : nullptr,
           entry.elem_b >= 0 ? &entry.canonical_to_original_b : nullptr, &entry);
     }
   }
@@ -1499,7 +1513,7 @@ void SurfaceFunctional::AssembleLocal(const Mesh &mesh,
       }
 
       AddBoundaryElement(plan, i, attr, bdr_geom, nq, vol_geom_a, vol_geom_b, out_slot,
-                         nullptr, nullptr, nullptr, nullptr, nullptr);
+                         out_slot, nullptr, nullptr, nullptr, nullptr, nullptr);
     }
   }
 

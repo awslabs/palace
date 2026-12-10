@@ -54,9 +54,9 @@ protected:
   std::unique_ptr<IterativeSolver<OperType>> ksp;
   std::unique_ptr<Solver<OperType>> pc;
 
-  // Counters for number of calls to Mult method for linear solves, and cumulative number
-  // of iterations.
-  mutable int ksp_mult, ksp_mult_it;
+  // Counters for number of calls to Mult method for linear solves, cumulative number of
+  // iterations, and number of solves which did not converge.
+  mutable int ksp_mult, ksp_mult_it, ksp_mult_unconverged;
 
   // Whether the most recent Mult converged, and whether it was stopped by the correction
   // limit (see SetMaxRelativeCorrection).
@@ -89,6 +89,7 @@ public:
 
   int NumTotalMult() const { return ksp_mult; }
   int NumTotalMultIterations() const { return ksp_mult_it; }
+  int NumTotalMultUnconverged() const { return ksp_mult_unconverged; }
 
   // Whether the most recent Mult converged to the requested tolerance.
   bool GetConverged() const { return converged; }

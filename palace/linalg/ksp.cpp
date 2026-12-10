@@ -517,8 +517,9 @@ BaseKspSolver<OperType>::BaseKspSolver(const IoData &iodata,
 template <OperatorType OperType>
 BaseKspSolver<OperType>::BaseKspSolver(std::unique_ptr<IterativeSolver<OperType>> &&ksp,
                                        std::unique_ptr<Solver<OperType>> &&pc)
-  : ksp(std::move(ksp)), pc(std::move(pc)), ksp_mult(0), ksp_mult_it(0), converged(false),
-    correction_exceeded(false), use_timer(false), auto_cycle_print(0), auto_cycle_its(0)
+  : ksp(std::move(ksp)), pc(std::move(pc)), ksp_mult(0), ksp_mult_it(0),
+    ksp_mult_unconverged(0), converged(false), correction_exceeded(false), use_timer(false),
+    auto_cycle_print(0), auto_cycle_its(0)
 {
   if (this->pc)
   {
@@ -610,6 +611,7 @@ void BaseKspSolver<OperType>::Mult(const VecType &x, VecType &y) const
         ksp->GetComm(),
         "Linear solver did not converge, norm(Ax-b)/norm(b) = {:.3e} (norm(b) = {:.3e})!\n",
         final_res / initial_res, initial_res);
+    ksp_mult_unconverged++;
   }
   ksp_mult++;
 }

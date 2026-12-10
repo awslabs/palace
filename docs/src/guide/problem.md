@@ -249,8 +249,8 @@ Additionally, surface current excitation time histories are written to `surface-
 
 ## Electrostatic problems
 
-For electrostatic simulations,
-([`config["Problem"]["Type"]: "Electrostatic"`](../config/reference.md#config-problem),
+For electrostatic simulations
+([`config["Problem"]["Type"]: "Electrostatic"`](../config/reference.md#config-problem)),
 the user should specify a number of terminal boundaries
 ([`config["Boundaries"]["Terminal"]`](../config/reference.md#config-boundaries-terminal))
 as well as boundaries which are grounded
@@ -262,6 +262,15 @@ which are written to an ASCII file named `terminal-C.csv` and `terminal-Cinv.csv
 respectively, in the directory specified by
 [`config["Problem"]["Output"]`](../config/reference.md#config-problem). The mutual
 capacitance matrix is also computed and written to `terminal-Cm.csv` in the same directory.
+
+The unit voltage is not 1 V but one unit of voltage in the
+[non-dimensional unit system](../developer/notes.md#Non-dimensional-unit-system) of *Palace*,
+``V_{inc} = \sqrt{Z_0 \cdot 1\text{ W}} \approx 19.41\text{ V}``, where ``Z_0`` is the
+impedance of free space. It is written to `terminal-V.csv`. The capacitances do not depend
+on it, but the energies, fields, and fluxes computed for each terminal (`domain-E.csv`,
+`probe-E.csv`, `surface-F.csv`, and the visualization output) are those of this voltage. To
+scale them to 1 V, divide fields and fluxes by ``V_{inc}/(1\text{ V}) \approx 19.41`` and
+energies and energy densities by ``(V_{inc}/(1\text{ V}))^2 \approx 376.7``.
 
 ## Magnetostatic problems
 
@@ -277,6 +286,15 @@ which are expected to carry current should be labeled as perfectly conducting (P
 prescribes a zero magnetic flux, or
 [magnetic insulation](https://doc.comsol.com/5.5/doc/com.comsol.help.comsol/comsol_ref_acdc.17.74.html),
 boundary condition.
+
+Like the unit voltage of [electrostatic problems](#Electrostatic-problems), the unit current
+is not 1 A but one unit of current in the non-dimensional unit system,
+``I_{inc} = \sqrt{1\text{ W}/Z_0} \approx 51.5\text{ mA}``. It is written to
+`terminal-I.csv`. The inductances do not depend on it, but the energies, fields, and fluxes
+computed for each current source (`domain-E.csv`, `probe-B.csv`, `surface-F.csv`, and the
+visualization output) are those of this current. To scale them to 1 A, multiply fields and
+fluxes by ``(1\text{ A})/I_{inc} \approx 19.41`` and energies and energy densities by
+``((1\text{ A})/I_{inc})^2 \approx 376.7``.
 
 The treatment of the *inactive* current ports during each step of the sweep is controlled
 by [`config["Solver"]["Magnetostatic"]["InactivePorts"]`](../config/reference.md#config-solver-magnetostatic).
@@ -420,3 +438,19 @@ the complex mode voltages are written to `mode-V.csv`.
 
 Domain energy postprocessing for energy participation ratios is also available, as described
 in [Domain postprocessing](postprocessing.md#Domain-postprocessing).
+
+The mode solve loses accuracy when the smallest elements of the cross-section are many
+orders of magnitude smaller than the wavelength, for example for thin superconducting strips
+meshed with elements of a few nanometers, at a few GHz. The propagation constant of a
+quasi-TEM mode, whose transverse field is nearly a gradient, is set by terms of order
+``k_n^2``, which are summed with the curl-curl term, of order ``1 / h^2`` on the smallest
+elements of size ``h``: the relative error of ``k_n`` from roundoff is proportional to the
+machine precision divided by ``(k_n h)^2``, with a factor which grows with the order of the
+elements and with their aspect ratio. *Palace* estimates this error after the solve, and
+warns when it exceeds ``10^{-5}`` for a postprocessed mode, as wave ports do for their mode.
+The linear solves of the eigenvalue solve stop converging when the estimate reaches about
+``0.2``, and a `"BoundaryMode"` simulation fails when a linear solve of its eigenvalue solve
+does not converge. When the materials do not depend on frequency, the effective index,
+impedance, and per-unit-length inductance and capacitance of a quasi-TEM line barely change
+with frequency, and can be computed at a higher frequency. Otherwise, avoid elements much
+smaller than needed.
