@@ -179,8 +179,14 @@ configuration. This directory holds the Python package `devcut/`:
     "MUMPS" (default; every configuration as before, byte for byte) or "STRUMPACK" (Type STRUMPACK
     with the explicit `ColumnOrdering` PTScotch, nothing else of the block changed: an image without
     that support stops at its first factorisation). Each leg's record in lib/legs.json names its
-    `solver`; the plan takes `NODE_TABLES[solver]` (STRUMPACK: 68 / 66 / 92 kB, one node to 17.59 M,
-    two to 36.2 M, three at MUMPS's 92 kB above: PROVISIONAL) and refuses a `--node-table` file of
+    `solver`; the plan takes `NODE_TABLES[solver]` (STRUMPACK, decision 2595: 42.0 / 48.5 / 92 kB, one
+    node to 28.48 M, two to 49.3 M, above it a MEASUREMENT-LEG; the small classes 32.5 kB to 9.19 M on
+    48 ranks and 37.5 kB to 15.94 M on 96; measured on 28 legs of 12 models; was 68 / 66 kB, 17.59 /
+    36.2 M). THESE LIMITS HOLD ONLY FOR LEGS BUILT ON AN IMAGE THAT HOLDS Palace's linear solver
+    released after the electrostatic source loop, the Cholesky fronts of STRUMPACK chosen by the
+    problem type and the block solve: on an older image the spike after the solves sets the peak. A
+    leg that still exceeds its class is stopped by the run harness's memory watch and re-made once,
+    one class up (read live at real size). The plan refuses a `--node-table` file of
     another solver (a file without a `solver` word is MUMPS's: SOLVER-TABLE). Sections stay on MUMPS.
     The recipe version does not move with it: the entry's records keep each leg's resolved
     configuration (`records/legs/<level>/<leg>/postpro/palace_config_resolved.json`).

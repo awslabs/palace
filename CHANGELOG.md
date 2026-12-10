@@ -1502,6 +1502,15 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     table equal to the byte, the same iterations). The recipe version does not move: a stored number
     moves only on a leg where one application leaves more, by the former solve's error (within 1e-9
     of the table's largest entry). The build record names it (`linear_tol_3d`). Sections unchanged.
+  - THE BUILD LIST'S STRUMPACK CLASS LIMITS RE-MEASURED (decision 2595): `devcut.buildlist`
+    `NODE_TABLE_STRUMPACK` 42.0 / 48.5 kB an unknown on one / two nodes (to 28.48 / 49.3 M; was 68 / 66
+    kB, to 17.59 / 36.2 M; three nodes unchanged, so a leg above 49.3 M is a MEASUREMENT-LEG) and
+    `SMALL_CLASSES_STRUMPACK` 32.5 / 37.5 kB (48 / 96 ranks: to 9.19 / 15.94 M), measured on 28 legs of
+    12 models (the largest typical level at the top of a class x 1.10). THEY HOLD ONLY FOR LEGS BUILT ON
+    AN IMAGE THAT HOLDS the linear solver released after the electrostatic source loop, the Cholesky
+    fronts of STRUMPACK chosen by the problem type and the block solve; a leg that still exceeds its class
+    is stopped by the run harness's memory watch and re-made once, one class up. The plan's minutes (the
+    leg law) are not re-fitted here.
   - THE 3D LEGS' KRYLOV WRAPPER (BS2-R3): every 3D leg of the device-cut builder now names KSPType
     FGMRES (`devcut.recipe.KSP_TYPE_3D`, was CG) for both solvers, so that the exact factorisation
     is applied once a source instead of three times, measured on three legs as -21.0, -23.4 and

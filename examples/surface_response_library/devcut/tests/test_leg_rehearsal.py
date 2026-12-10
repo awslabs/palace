@@ -10,6 +10,7 @@ import math
 import os
 import sys
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 from devcut import buildlist  # noqa: E402
@@ -36,10 +37,16 @@ OUTSIDE_1_6 = {"rh1-c5166-thick-r": 1.662, "rh1-c5166-thick-countcheck": 1.667, 
                "rh1-a12693-thick-gapcheck": 1.660}
 
 
+# THE TABLE THE REHEARSAL'S LEGS WERE PLANNED AND RUN BY (STRUMPACK's before decision 2595, whose limits hold only for the
+# form built next): each leg is read on the class it ran on
+TABLE_OF_THE_REHEARSAL = dict(buildlist.NODE_TABLE, bytes_per_unknown=[68000, 66000, 92000])
+
+
 def on_class(leg):
     """(the node table's nodes, the estimate on the leg's class over its measured wall, the limit on the class in minutes)."""
     name, solver, ranks, nodes, wall, n, s, kind = leg
-    planned_nodes, est, limit = planned(solver, n, s, kind)
+    with mock.patch.dict(buildlist.NODE_TABLES, {"STRUMPACK": TABLE_OF_THE_REHEARSAL}):
+        planned_nodes, est, limit = planned(solver, n, s, kind)
     f = CLASS_FACTOR.get((solver, ranks), 1.0)
     return planned_nodes, est * f * 60.0 / wall, math.ceil(limit * f - 1e-9)
 

@@ -105,8 +105,8 @@ class RecordAndTable(unittest.TestCase):
                 got[solver, name] = (r["layout"], r["peak_gb"], r["unknowns"])
         self.assertEqual(got, {("MUMPS", "17M"): ("r8g.48xlarge:2:192", 620.5, 17000000),
                                ("MUMPS", "34M"): ("r8g.48xlarge:3:192", 1042.7, 34000000),
-                               ("STRUMPACK", "17M"): ("r8g.48xlarge:1:192", 1156.0, 17000000),
-                               ("STRUMPACK", "34M"): ("r8g.48xlarge:2:192", 1122.0, 34000000)})
+                               ("STRUMPACK", "17M"): ("r8g.48xlarge:1:192", 714.0, 17000000),
+                               ("STRUMPACK", "34M"): ("r8g.48xlarge:2:192", 824.5, 34000000)})
 
     def test_a_table_of_another_solver_is_refused_and_a_leg_recorded_before_the_setting_is_mumps(self):
         with tempfile.TemporaryDirectory() as m:
@@ -127,9 +127,13 @@ class RecordAndTable(unittest.TestCase):
             self.assertEqual(buildlist.model_rows(m, "p", "/p.json", "3d/k")[0]["layout"], "r8g.48xlarge:2:192")
 
     def test_the_strumpack_table_reaches_the_measured_sizes(self):
+        """decision 2595 (the third speed study's CLASS-TABLE.md): one node to 28.48 M, two to 49.3 M; three nodes (MUMPS's
+        92 kB: 39.0 M) are never chosen below two, so above 49.3 M a leg is a MEASUREMENT-LEG; the small classes 9.19 and
+        15.94 M (they hold only on an image with the solver released after the loop, the Cholesky fronts, the block solve)."""
         largest = [max(n for n in range(k * 10**6, (k + 1) * 10**6, 1000) if buildlist.leg_nodes(
-            n, buildlist.NODE_TABLE_STRUMPACK)[0] == nodes) for k, nodes in ((17, 1), (36, 2), (38, 3))]
-        self.assertEqual([round(n / 1e6, 2) for n in largest], [17.59, 36.24, 39.0])
+            n, buildlist.NODE_TABLE_STRUMPACK)[0] == nodes) for k, nodes in ((28, 1), (49, 2))]
+        self.assertEqual([round(n / 1e6, 2) for n in largest], [28.48, 49.32])
+        self.assertEqual(buildlist.leg_nodes(49330000, buildlist.NODE_TABLE_STRUMPACK), (4, "MEASUREMENT-LEG"))
         for layout, (m, n) in buildlist.SMALL_CLASSES_STRUMPACK.items():   # 3/4 of the class's memory (the harness's types)
             gb = {"r8g.12xlarge:1:48": 398.4, "r8g.24xlarge:1:96": 796.9}[layout]
             self.assertAlmostEqual(n, 0.75 * gb * 1e9 / m, delta=0.05e6)
