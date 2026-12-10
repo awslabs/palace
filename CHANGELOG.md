@@ -2473,6 +2473,15 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     converted by `std::from_chars` (`ParsePlainTraceRow`, about five times faster than the
     stream), every other row by the stream as before: the same doubles to the bit.
 
+  - THE LINEAR SOLVER RELEASED AFTER THE ELECTROSTATIC SOURCE LOOP (decision 2595): the
+    Krylov solver and its preconditioner (a sparse direct solver's factorization) are
+    released once the loop over the sources has ended (nothing solves after it; the log
+    says the resident memory released), and the batched interface response pass
+    (`AggregateResponseMatrix`) makes each source's E field into one reused true vector just
+    before its grid function is filled instead of holding the E fields of all the sources
+    beside their grid functions. The node's memory peak of a library leg, a spike right
+    after the loop with the factorization still held, is gone. Every output is unchanged.
+
   - THE BATCHED INTERFACE EVALUATION of the interface response matrices (ruling AC-R2 Q4;
     always on): the N coefficients of the pass share, at each sample, the neighbour
     transformations and the normal made by the first one
