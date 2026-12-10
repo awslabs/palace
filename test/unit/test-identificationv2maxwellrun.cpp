@@ -878,8 +878,8 @@ TEST_CASE("IdentificationV2 Maxwell run REFUSED AT LOAD END TO END: the library 
   config::InterfaceDielectricData data;
   data.attributes = iodata.boundaries.pec.attributes;
   data.type = InterfaceDielectric::MA;
-  data.t = 0.2;
-  data.epsilon_r = 2.0;
+  data.t = 0.0076 / 3.8;  // the store's MA layer (0.0076 um, eps 10): the rows pass
+  data.epsilon_r = 10.0;
   data.edge_distances = {1.9};
   iodata.boundaries.postpro.dielectric.emplace(1, data);
   config::ElectrostaticSolverData::ResponseCorrectionData request;
@@ -907,6 +907,7 @@ TEST_CASE("IdentificationV2 Maxwell run REFUSED AT LOAD END TO END: the library 
     return std::make_pair(stop, printed);
   };
   const auto plain = at_load({});
+  CAPTURE(plain.first, plain.second);
   CHECK(plain.first.empty());  // the check passes without the keys
   const auto refused = at_load({"TraceCoupling", "SolveTol"});
   CHECK(!refused.first.empty());  // every rank stops
