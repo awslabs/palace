@@ -539,6 +539,17 @@ BoundaryModeSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
         eps_max = std::max(eps_max, *std::ranges::max_element(material.epsilon_r.s));
         mu_max = std::max(mu_max, *std::ranges::max_element(material.mu_r.s));
       }
+      // A permeability field can overlap a dispersive permittivity, so include its
+      // value at the solve frequency in the same conservative bound.
+      for (std::size_t i = 0; i < mat_op.NumFrequencyDependentPermittivityMaterials(); i++)
+      {
+        if (mat_op.HasFrequencyDependentPermittivitySupport(i) &&
+            mat_op.HasFrequencyDependentPermittivityA2(i))
+        {
+          const auto eps = mat_op.EvaluateFrequencyDependentPermittivity(i, {0.0, omega});
+          eps_max = std::max(eps_max, eps.real());
+        }
+      }
       Mpi::GlobalMax(1, &eps_max, mode_op.GetComm());
       Mpi::GlobalMax(1, &mu_max, mode_op.GetComm());
       mu_eps_max = std::max(mu_eps_max, eps_max * mu_max);
