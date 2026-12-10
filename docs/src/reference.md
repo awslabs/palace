@@ -3788,9 +3788,9 @@ section run and reading (each conductor's departure from one potential), both ov
 owner's own wall scale, and imaginary share; `palace.json`'s `Reading` holds them (`kR`,
 `LargestLoopResidual3D`, `LargestMisclosureOwnSections`, `LargestReadingOwn`,
 `LargestImaginaryShare`), and each record of `surface-response-owners.csv` its own
-(`residual`, `departure`; NaN where the record has none: not read, its `word` or `by`
-says why, and the premise line counts the served ones) with its `frequency` and
-`excitation`. `Reading` also holds
+(`residual`, `departure`; NaN where the record has none: not read, or read on a wall
+without an own scale, its `word` or `by` says why, and the premise line counts the served
+ones) with its `frequency` and `excitation`. `Reading` also holds
 `ServedShareReadingOwnBeyondBar` per type: the share of the served energy in owners whose
 reading over their own wall scale passes 2 %, served because the bar reads the run's
 largest difference (an open question, read on the runs; neither way shown). Each row of `surface-participation.csv` carries `p corrected` over `E_cons` and
@@ -3805,9 +3805,10 @@ relative), `BoxedRows`, `MA`, `BoundaryWedges`, `Reading` (`SectionsAmax`, `Scal
 `FeetBeyondThickness` and `PortFacePoints`) and, with `"PatchEnergy": true`,
 `surface-response-owners.csv` lists the served records. A field's outputs do not depend
 on its batch-mates: each field reads its own section runs only (an owner's runs at the
-fields where it falls back), and both per-record files list their rows by source, then
-owner and run. Palace's own outputs stay the thin
-run's: the frequencies and quality factors, the ports' participations, `surface-Q.csv`
+fields where it falls back), and both per-record files list their rows by source: within
+a source the per-owner file lists the 3D owners' records by owner, then the section
+records (owner -1) by run, and the per-run file its rows by run. Palace's own outputs stay
+the thin run's: the frequencies and quality factors, the ports' participations, `surface-Q.csv`
 (its `p` and `Q` are raw) and, in a driven run, a synthesized circuit's interface
 matrices. Every row of this route reads `DO-NOT-USE` until its resolution census exists. A
 Maxwell run on a Version-4 library asking for a self-consistent correction
