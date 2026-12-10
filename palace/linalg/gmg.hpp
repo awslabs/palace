@@ -26,11 +26,11 @@ class FiniteElementSpaceHierarchy;
 
 // The smoothing orders of the levels of one-sided V-cycles, from the finite element order
 // p_l of each level and the smoothing order m of symmetric V-cycles, which is the same on
-// every level: twice m scaled by the default order of the level relative to that of the
-// finest level p, 2 ⌈m max(2 p_l, 4) / max(2 p, 4)⌉, so twice the default order of each
-// level, max(4 p_l, 8), with the default m. Twice m on every level, an order 16 on the
-// order 2 level of an order 4 hierarchy with the default, amplifies the components below
-// the shift of eigenvalue problems more.
+// every level: twice m, scaled by the default smoothing order of the level relative to
+// that of the finest level, of order p, 2 ⌈m max(2 p_l, 4) / max(2 p, 4)⌉. With the default
+// m, this is twice the default order of each level, max(4 p_l, 8). Twice m on every level,
+// an order 16 on the order 2 level of an order 4 hierarchy with the default, amplifies the
+// components below the shift of eigenvalue problems more.
 std::vector<int> GetOneSidedSmoothOrders(const std::vector<int> &level_orders,
                                          int smooth_order);
 
@@ -131,9 +131,11 @@ public:
 
   // Smoothing work of a symmetric or one-sided V-cycle: the polynomial order of the
   // smoothers of each level (pre- and post-smoothers for symmetric V-cycles) times its
-  // number of unknowns, summed over the levels. With the smoothing order of each level (see
-  // GetOneSidedSmoothOrders), one-sided V-cycles do less work than symmetric ones when the
-  // finest level has an order above 2. Zero before SetOperator.
+  // number of unknowns, summed over the levels above the coarsest one. The auxiliary space
+  // smoothing of distributive relaxation, which scales the same way, is not counted. With
+  // the smoothing order of each level (see GetOneSidedSmoothOrders), one-sided V-cycles do
+  // less work than symmetric ones when the finest level has an order above 2. Zero before
+  // SetOperator.
   double GetSmoothingWork(bool one_sided_cycle) const;
 };
 

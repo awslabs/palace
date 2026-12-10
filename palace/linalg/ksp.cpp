@@ -626,11 +626,10 @@ bool BaseKspSolver<OperType>::MultAutoCycle(const VecType &x, VecType &y, double
   // V-cycles, which are kept. With the smoothing order of each level (see
   // GetOneSidedSmoothOrders), a one-sided iteration does less smoothing work at orders 3
   // and above. The first system of an eigenvalue solve usually needs at least as many
-  // iterations as the second, so one-sided V-cycles which are slower by less than that
-  // still converge within the limit. Only solving the same system twice avoids that,
-  // because the late convergence rates of two right-hand sides differ by more than those
-  // of the V-cycles.
-  auto &gmres = dynamic_cast<GmresSolver<OperType> &>(*ksp);
+  // iterations as the second, so one-sided V-cycles which are slower than symmetric ones by
+  // less than the ratio of the two are still kept. Only a second solve of the same system
+  // avoids that: the late convergence rates of two solves can differ by more between their
+  // right-hand sides than between the V-cycles.
   auto SetOneSided = [this](bool one_sided)
   {
     for (auto *gmg : auto_cycle_gmg)
@@ -675,10 +674,19 @@ bool BaseKspSolver<OperType>::MultAutoCycle(const VecType &x, VecType &y, double
   const int max_it = ksp->GetMaxIter();
   const int limit = std::min(
       max_it, static_cast<int>(std::floor(auto_cycle_its * work_ratio * (1.0 + 1.0e-12))));
+
+  // A second solve which reaches the limit is finished from its one-sided iterate, or else,
+  // with an initial guess or a correction limit, which refer to the initial guess, repeated
+  // from the initial guess.
+  const auto &gmres = dynamic_cast<const GmresSolver<OperType> &>(*ksp);
+  const bool repeat = ksp->GetInitialGuess() || gmres.GetMaxRelativeCorrection() > 0.0;
   VecType y0;
-  y0.SetSize(y.Size());
-  y0.UseDevice(true);
-  y0 = y;
+  if (repeat)
+  {
+    y0.SetSize(y.Size());
+    y0.UseDevice(true);
+    y0 = y;
+  }
   ksp->SetMaxIter(limit);
   SetOneSided(true);
   const int its = Solve(y);
@@ -699,22 +707,21 @@ bool BaseKspSolver<OperType>::MultAutoCycle(const VecType &x, VecType &y, double
   }
   if (!one_sided)
   {
-    // Finish with symmetric V-cycles from the one-sided iterate, or else, with an initial
-    // guess or a correction limit, which refer to the initial guess, repeat the solve. With
-    // an initial guess, the stopping test of GMRES and FGMRES refers to the residual of a
-    // zero initial guess, ‖B b - B A y‖ ≤ tol ‖B b‖ (‖b - A y‖ ≤ tol ‖b‖ with right
-    // preconditioning), so it is that of a symmetric solve.
+    // With an initial guess, the stopping test of GMRES and FGMRES refers to the residual
+    // of a zero initial guess, ‖B b - B A y‖ ≤ tol ‖B b‖ (‖b - A y‖ ≤ tol ‖b‖ with right
+    // preconditioning), so a solve finished from the one-sided iterate has the stopping
+    // test of a symmetric solve.
     SetOneSided(false);
-    if (!ksp->GetInitialGuess() && gmres.GetMaxRelativeCorrection() <= 0.0)
+    if (repeat)
+    {
+      y = y0;
+      Solve(y);
+    }
+    else
     {
       ksp->SetInitialGuess(true);
       Solve(y);
       ksp->SetInitialGuess(false);
-    }
-    else
-    {
-      y = y0;
-      Solve(y);
     }
   }
   auto_cycle_gmg.clear();
