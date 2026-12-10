@@ -801,14 +801,17 @@ TEST_CASE("IdentificationV2 Maxwell serving MXT-13 THE MAP'S ROWS ONLY: the cont
     {
       CAPTURE(f, p);
       const auto &m = masked[0].fields[f].read, &a = plain[0].fields[f].read;
-      CHECK(m.phi[p].at(v0) == 0.0);
-      const double mean = 0.5 * (m.phi[p].at(v0) + m.phi[p].at(v1));
-      CHECK(std::abs(m.V[p].at(0) - mean) <= 1.0e-15 * std::max(1.0, std::abs(mean)));
+      // The per-vertex potentials are emptied once the load is formed (M1 MAJOR-1): the
+      // masked gauge is read from V (below) and the groups' departures.
+      CHECK((m.phi[p].empty() && a.phi[p].empty()));
       CHECK(((f == 0 && p == 1) || std::abs(a.V[p].at(0) - m.V[p].at(0)) > 1.0e-9));
     }
     const auto &m = masked[0].fields[f].read, &a = plain[0].fields[f].read;
     CHECK(m.spread.at(0) < a.spread.at(0));
+    CHECK(masked[0].fields[f].group_departure.at(0) <
+          plain[0].fields[f].group_departure.at(0));
   }
+  (void)v0, (void)v1;
 }
 
 namespace

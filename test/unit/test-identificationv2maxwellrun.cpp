@@ -452,6 +452,7 @@ TEST_CASE("IdentificationV2 Maxwell run THE REFUSALS AT LOAD: the parked modes, 
   iodata.problem.type = ProblemType::EIGENMODE;
   config::InterfaceDielectricData data;
   data.type = InterfaceDielectric::MA;
+  data.edge_distances = {1.0};  // a target of the correction (ConfiguredTargetInterfaces)
   iodata.boundaries.postpro.dielectric[3] = data;
   ResponseCorrection request;
   request.library = index.string();
@@ -509,6 +510,7 @@ TEST_CASE("IdentificationV2 Maxwell run THE OLD ROUTE'S KEYS: given ones recorde
   iodata.problem.type = ProblemType::DRIVEN;
   config::InterfaceDielectricData data;
   data.type = InterfaceDielectric::MA;
+  data.edge_distances = {1.0};  // a target of the correction (ConfiguredTargetInterfaces)
   iodata.boundaries.postpro.dielectric[3] = data;
   const std::string text = MaxwellRouteRefusalAtLoad(iodata, request);
   CHECK((text.find("\"TraceCoupling\"") != std::string::npos &&

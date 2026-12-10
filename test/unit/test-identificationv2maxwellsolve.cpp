@@ -500,7 +500,11 @@ TEST_CASE_METHOD(
   REQUIRE(mx.route != nullptr);
   mfem::ND_FECollection nd(2, mx.mesh->Dimension());
   mfem::ParFiniteElementSpace fes(mx.mesh.get(), &nd);
-  const SolvedRun run = RunOf(mx, 1.0, 1.0, true);
+  SolvedRun run = RunOf(mx, 1.0, 1.0, true);
+  // The fixture's density reads the field's index: here its pattern's (F mod 2), so that a
+  // field's density is its pattern's at any place in a batch.
+  run.density = [](std::int32_t e, std::size_t f, int, const Point3 &x)
+  { return 1.0 + 0.25 * static_cast<double>((f / 2) % 2) + 0.125 * e + 0.0625 * x[0]; };
   const auto serve = [&](std::size_t n)
   {
     std::vector<std::unique_ptr<mfem::ParGridFunction>> E;
