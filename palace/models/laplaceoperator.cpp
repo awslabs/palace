@@ -5,7 +5,9 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <cmath>
+#include <cstring>
 #include <fstream>
 #include <limits>
 #include <map>
@@ -32,6 +34,82 @@ namespace palace
 namespace
 {
 
+// The text of a file, read once on the root process and broadcast: no other process opens
+// the file. An empty optional on every process when the root could not open it.
+std::optional<std::string> ReadTextFileOnRoot(MPI_Comm comm, const std::string &path)
+{
+  std::string text;
+  long long size = -1;
+  if (Mpi::Root(comm))
+  {
+    std::ifstream input(path, std::ios::binary);
+    if (input)
+    {
+      text.assign(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
+      size = static_cast<long long>(text.size());
+    }
+  }
+  MPI_Bcast(&size, 1, MPI_LONG_LONG, 0, comm);
+  if (size < 0)
+  {
+    return std::nullopt;
+  }
+  MFEM_VERIFY(size <= std::numeric_limits<int>::max(),
+              "File \"" << path << "\" is too large to broadcast!");
+  text.resize(static_cast<std::size_t>(size));
+  if (size > 0)
+  {
+    MPI_Bcast(text.data(), static_cast<int>(size), MPI_CHAR, 0, comm);
+  }
+  return text;
+}
+
+// The numbers of a row made only of plain decimal numbers (digits, a sign, a point, an
+// exponent) separated by commas, blanks, tabs or carriage returns, appended to data: true.
+// Any other row: false, and the caller parses it by the stream. std::from_chars and the
+// stream's conversion both round correctly: the same double to the bit.
+bool ParsePlainRow(const char *first, const char *last, std::vector<double> &data)
+{
+  auto separator = [](char c) { return c == ',' || c == ' ' || c == '\t' || c == '\r'; };
+  for (const char *c = first; c < last; c++)
+  {
+    if (!separator(*c) && !(*c >= '0' && *c <= '9') && *c != '+' && *c != '-' && *c != '.' &&
+        *c != 'e' && *c != 'E')
+    {
+      return false;
+    }
+  }
+  while (first < last)
+  {
+    if (separator(*first))
+    {
+      first++;
+      continue;
+    }
+    const char *token_end = first;
+    while (token_end < last && !separator(*token_end))
+    {
+      token_end++;
+    }
+    // The stream takes a leading plus sign, std::from_chars does not.
+    const char *number = first;
+    if (*number == '+' && number + 1 < token_end &&
+        ((number[1] >= '0' && number[1] <= '9') || number[1] == '.'))
+    {
+      number++;
+    }
+    double value;
+    const auto result = std::from_chars(number, token_end, value);
+    if (result.ec != std::errc() || result.ptr != token_end)
+    {
+      return false;
+    }
+    data.push_back(value);
+    first = token_end;
+  }
+  return true;
+}
+
 class TracePotentialCoefficient : public mfem::Coefficient
 {
 private:
@@ -57,34 +135,52 @@ private:
   }
 
 public:
-  TracePotentialCoefficient(const std::string &path, int dimension_,
+  // The file's text is handed in (ReadTextFileOnRoot: read once, on the root process).
+  TracePotentialCoefficient(const std::string &text, const std::string &path, int dimension_,
                             double mesh_coordinate_scale, double voltage_scale)
     : dimension(dimension_)
   {
-    std::ifstream input(path);
-    MFEM_VERIFY(input,
-                "Unable to open prescribed potential trace file \"" << path << "\"!");
-
     std::string line;
     bool have_data = false;
     int columns = 0;
     int line_number = 0;
     std::map<int, std::vector<Sample>> triangle_samples;
-    while (std::getline(input, line))
+    std::vector<double> data;
+    const char *cursor = text.data();
+    const char *const text_end = cursor + text.size();
+    while (cursor < text_end)
     {
+      // A line as std::getline gives it: up to the next newline, or to the end of the text.
+      const char *const begin = cursor;
+      const char *eol = static_cast<const char *>(std::memchr(begin, '\n', text_end - begin));
+      if (!eol)
+      {
+        eol = text_end;
+      }
+      cursor = (eol < text_end) ? eol + 1 : text_end;
       line_number++;
-      auto first = line.find_first_not_of(" \t\r");
-      if (first == std::string::npos || line[first] == '#')
+      const char *first = begin;
+      while (first < eol && (*first == ' ' || *first == '\t' || *first == '\r'))
+      {
+        first++;
+      }
+      if (first == eol || *first == '#')
       {
         continue;
       }
-      std::replace(line.begin(), line.end(), ',', ' ');
-      std::istringstream row(line);
-      std::vector<double> data;
-      double entry;
-      while (row >> entry)
+      data.clear();
+      if (!ParsePlainRow(first, eol, data))
       {
-        data.push_back(entry);
+        // Not a row of plain decimal numbers (a header, for example): the stream's parse.
+        data.clear();
+        line.assign(begin, eol);
+        std::replace(line.begin(), line.end(), ',', ' ');
+        std::istringstream row(line);
+        double entry;
+        while (row >> entry)
+        {
+          data.push_back(entry);
+        }
       }
       if (data.size() != 4 && data.size() != 5)
       {
@@ -548,7 +644,10 @@ void LaplaceOperator::GetExcitationVector(int idx, const Operator &K, Vector &X,
   mfem::Array<int> source_marker = mesh::AttrToMarker(bdr_attr_max, source_attr_lists[idx]);
   if (auto it = source_data_files.find(idx); it != source_data_files.end())
   {
-    TracePotentialCoefficient trace(it->second, mesh.SpaceDimension(),
+    const auto trace_text = ReadTextFileOnRoot(GetComm(), it->second);
+    MFEM_VERIFY(trace_text, "Unable to open prescribed potential trace file \""
+                                << it->second << "\"!");
+    TracePotentialCoefficient trace(*trace_text, it->second, mesh.SpaceDimension(),
                                     mesh_coordinate_scale, voltage_scale);
     x.ProjectBdrCoefficient(trace, source_marker);  // Values only correct on master
     // ProjectBdrCoefficient writes shared boundary dofs as well as the interiors of the

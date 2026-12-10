@@ -133,6 +133,30 @@ StrumpackSolverBase<StrumpackSolverType>::StrumpackSolverBase(
     this->solver_->options().enable_positive_definite();
   }
 
+  // PROTOTYPE (lane build-speed3; never pushed): the mixed precision solver's single precision
+  // factorization reads the options of its own inner solver, which MFEM's setters do not
+  // reach; every application is the iterative refinement in double to 1e-12.
+  if constexpr (std::is_same_v<StrumpackSolverType, mfem::STRUMPACKMixedPrecisionSolver>)
+  {
+    auto &inner = this->solver_->solver().options();
+    inner.set_matching(strumpack::MatchingJob::NONE);
+    inner.set_reordering_method(this->solver_->options().reordering_method());
+    inner.set_verbose(print > 1);
+    if (factor_size_mapping)
+    {
+      SetStrumpackFactorSizeMapping(inner);
+    }
+    if (cholesky)
+    {
+      inner.enable_symmetric();
+      inner.enable_positive_definite();
+    }
+    this->SetKrylovSolver(strumpack::KrylovSolver::REFINE);
+    this->SetRelTol(1e-12);
+    this->SetAbsTol(0.0);
+    this->SetMaxIter(20);
+  }
+
   // Store the permutation once per node. The mixed precision solver computes the ordering
   // in its single precision solver, which has its own options.
   if constexpr (std::is_same_v<StrumpackSolverType, mfem::STRUMPACKMixedPrecisionSolver>)

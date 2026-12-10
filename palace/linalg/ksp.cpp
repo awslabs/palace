@@ -336,10 +336,13 @@ ConfigurePreconditionerSolver(const config::LinearSolverData &linear,
       break;
     case LinearSolver::STRUMPACK_MP:
 #if defined(MFEM_USE_STRUMPACK)
+      // PROTOTYPE (lane build-speed3; never pushed): the factor-size mapping and the Cholesky
+      // key are handed to the mixed precision solver as to the double one.
       pc = MakeWrapperSolver<OperType, StrumpackMixedPrecisionSolver>(
           linear, comm, linear.sym_factorization, linear.strumpack_compression_type,
           linear.strumpack_lr_tol, linear.strumpack_butterfly_l,
-          linear.strumpack_lossy_precision, linear.reorder_reuse, print);
+          linear.strumpack_lossy_precision, linear.reorder_reuse, print, true, false,
+          linear.strumpack_cholesky && pc_mat_sym == MatrixSymmetry::SPD);
 #endif
       break;
     case LinearSolver::MUMPS:

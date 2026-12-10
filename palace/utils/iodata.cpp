@@ -1248,6 +1248,7 @@ void IoData::CheckConfiguration()
   {
     const auto &linear = solver.linear;
     MFEM_VERIFY(linear.type == LinearSolver::STRUMPACK ||
+                    linear.type == LinearSolver::STRUMPACK_MP ||
                     linear.type == LinearSolver::MUMPS,
                 "Electrostatic \"BlockSolveSize\" requires the linear solver \"Type\" "
                 "STRUMPACK or MUMPS (a block is solved by one exact factorization; MFEM's "
@@ -1280,7 +1281,7 @@ void IoData::CheckConfiguration()
   {
     const auto &linear = solver.linear;
     MFEM_VERIFY(
-        linear.type == LinearSolver::STRUMPACK,
+        linear.type == LinearSolver::STRUMPACK || linear.type == LinearSolver::STRUMPACK_MP,
         "Linear \"STRUMPACKCholesky\" requires the linear solver \"Type\" STRUMPACK!");
     MFEM_VERIFY(
         problem.type == ProblemType::ELECTROSTATIC,

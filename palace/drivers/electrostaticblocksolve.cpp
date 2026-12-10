@@ -36,6 +36,8 @@ const MfemWrapperSolver<Operator> *GetWrappedDirectSolver(const KspSolver &ksp)
   bool direct = false;
 #if defined(MFEM_USE_STRUMPACK)
   direct = direct || dynamic_cast<const StrumpackSolver *>(&solver);
+  // PROTOTYPE (lane build-speed3; never pushed): the mixed precision solver too.
+  direct = direct || dynamic_cast<const StrumpackMixedPrecisionSolver *>(&solver);
 #endif
 #if defined(MFEM_USE_MUMPS)
   direct = direct || dynamic_cast<const MumpsSolver *>(&solver);
