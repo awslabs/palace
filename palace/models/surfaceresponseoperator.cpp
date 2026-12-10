@@ -3236,10 +3236,12 @@ void CheckResponseLibraryAtLoad(const IoData &iodata, MPI_Comm comm, bool prefli
   {
     LibraryCheckLibrary inputs;
     std::vector<LibraryCheckRow> version4_rows;  // identification v2's own rows
+    bool version4 = false;                       // the route held (E-24)
     try
     {
       if (identv2::RouteLibrary(*request) == identv2::LibraryRoute::kVersion4)
       {
+        version4 = true;
         auto check = identv2::ReadVersion4LoadCheck(
             *request, iodata.units.GetMeshLengthRelativeScale());
         inputs = std::move(check.library);
@@ -3289,7 +3291,7 @@ void CheckResponseLibraryAtLoad(const IoData &iodata, MPI_Comm comm, bool prefli
     std::string refusal;
     try
     {
-      refusal = identv2::MaxwellRouteRefusalAtLoad(iodata, *request);
+      refusal = identv2::MaxwellRouteRefusalAtLoad(iodata, *request, version4);
     }
     catch (const std::exception &e)
     {

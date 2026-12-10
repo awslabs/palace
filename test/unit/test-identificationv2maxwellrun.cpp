@@ -458,25 +458,26 @@ TEST_CASE("IdentificationV2 Maxwell run THE REFUSALS AT LOAD: the parked modes, 
   request.library = index.string();
   request.identification_v2 = true, request.developer = true;
   request.target_interfaces = {3};
-  CHECK(MaxwellRouteRefusalAtLoad(iodata, request).empty());
+  CHECK(MaxwellRouteRefusalAtLoad(iodata, request, true).empty());
   request.correction_mode = ResponseCorrection::CorrectionMode::BOTH;
-  CHECK(MaxwellRouteRefusalAtLoad(iodata, request).find("parked") != std::string::npos);
+  CHECK(MaxwellRouteRefusalAtLoad(iodata, request, true).find("parked") !=
+        std::string::npos);
   request.correction_mode = ResponseCorrection::CorrectionMode::POSTPROCESS_ONLY;
   iodata.model.refinement.max_it = 2;
-  CHECK(MaxwellRouteRefusalAtLoad(iodata, request).find("MaxIts") != std::string::npos);
+  CHECK(MaxwellRouteRefusalAtLoad(iodata, request, true).find("MaxIts") !=
+        std::string::npos);
   iodata.model.refinement.max_it = 0;
   iodata.boundaries.postpro.dielectric[3].flux_recovery = true;
   iodata.problem.type = ProblemType::DRIVEN;
-  const std::string flux = MaxwellRouteRefusalAtLoad(iodata, request);
+  const std::string flux = MaxwellRouteRefusalAtLoad(iodata, request, true);
   CHECK((flux.find("FluxRecovery") != std::string::npos &&
          flux.find("interface 3") != std::string::npos));
   iodata.problem.type = ProblemType::ELECTROSTATIC;  // not a Maxwell run: none
-  CHECK(MaxwellRouteRefusalAtLoad(iodata, request).empty());
+  CHECK(MaxwellRouteRefusalAtLoad(iodata, request, true).empty());
   iodata.problem.type = ProblemType::EIGENMODE;
-  request.library = v3.string();  // the record's route: none
-  CHECK(MaxwellRouteRefusalAtLoad(iodata, request).empty());
-  request.library = index.string(), request.identification_v2 = false;  // the switch off
-  CHECK(MaxwellRouteRefusalAtLoad(iodata, request).empty());
+  // The route not held (a Version-3 library or the switch off: the library check's seam
+  // says so): none.
+  CHECK(MaxwellRouteRefusalAtLoad(iodata, request, false).empty());
   std::filesystem::remove_all(dir);
 }
 
@@ -512,10 +513,10 @@ TEST_CASE("IdentificationV2 Maxwell run THE OLD ROUTE'S KEYS: given ones recorde
   data.type = InterfaceDielectric::MA;
   data.edge_distances = {1.0};  // a target of the correction (ConfiguredTargetInterfaces)
   iodata.boundaries.postpro.dielectric[3] = data;
-  const std::string text = MaxwellRouteRefusalAtLoad(iodata, request);
+  const std::string text = MaxwellRouteRefusalAtLoad(iodata, request, true);
   CHECK((text.find("\"TraceCoupling\"") != std::string::npos &&
          text.find("identification v2's route") != std::string::npos));
   iodata.problem.type = ProblemType::ELECTROSTATIC;
-  CHECK(MaxwellRouteRefusalAtLoad(iodata, request).empty());
+  CHECK(MaxwellRouteRefusalAtLoad(iodata, request, true).empty());
   std::filesystem::remove_all(dir);
 }

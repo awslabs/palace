@@ -131,11 +131,11 @@ nlohmann::json FieldMetadata(const MaxwellFieldRaw &raw, const ServedPartResult 
 }  // namespace
 
 std::string MaxwellRouteRefusalAtLoad(const IoData &iodata,
-                                      const ResponseCorrection &request)
+                                      const ResponseCorrection &request, bool route_held)
 {
   if ((iodata.problem.type != ProblemType::EIGENMODE &&
        iodata.problem.type != ProblemType::DRIVEN) ||
-      RouteLibrary(request) != LibraryRoute::kVersion4)
+      !route_held)
   {
     return {};
   }
@@ -143,8 +143,8 @@ std::string MaxwellRouteRefusalAtLoad(const IoData &iodata,
   {
     return fmt::format("IDENTIFICATION v2: response-correction \"{}\" is a key of the "
                        "record's route and does nothing on identification v2's route of "
-                       "an eigenmode or driven run (a Version-4 library with "
-                       "\"IdentificationV2\": true): refused at load. Remove it.",
+                       "an eigenmode or driven run (a Version-4 library with the switch "
+                       "of identification v2 on): refused at load. Remove it.",
                        request.old_route_keys.front());
   }
   if (request.IncludesSelfConsistent() ||

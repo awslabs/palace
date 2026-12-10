@@ -78,14 +78,15 @@ struct MaxwellRunInputs
   double refractive_max = 1.0;      // the materials' largest sqrt(eps_r mu_r) (kR's)
 };
 // THE MAXWELL ROUTE'S REFUSALS AT LOAD (M2 m6, m7; rulings WM-R58, WM-R60): "" unless
-// an eigenmode or driven run holds the new route (RouteLibrary: a Version-4 library with
-// the switch on); else the named refusal of the first that holds: CorrectionMode
+// an eigenmode or driven run holds the new route (`route_held`: the library check's own
+// reading of the library's seam, a Version-4 library with the switch on); else the named
+// refusal of the first that holds: the old route's keys given (by name), CorrectionMode
 // "SelfConsistent" or "Both" or TranslationalDomainCorrection "FixedFlux" (parked),
 // Model.Refinement.MaxIts above 0 (adaptive rounds not served), FluxRecovery on a target
 // interface (the route's density reads E alone). The library check at load stops the run
 // with it on every rank, before the mesh; the later stops stay as backstops.
 std::string MaxwellRouteRefusalAtLoad(const IoData &iodata,
-                                      const ResponseCorrection &request);
+                                      const ResponseCorrection &request, bool route_held);
 
 MaxwellRunInputs MaxwellRunInputsOf(const IoData &iodata, const ResponseCorrection &request,
                                     const MaterialOperator &mat_op,
