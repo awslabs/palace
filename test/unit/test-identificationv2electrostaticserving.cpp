@@ -181,6 +181,15 @@ TEST_CASE("IdentificationV2 serving THE ROWS OF A SOURCE on the new route: both 
     CHECK(ParticipationFlags(rows[k]).find(kParticipationEconsPartialFlag) !=
           std::string::npos);
   }
+  // Review C minor 1: DO-NOT-USE by the route's own rule, not by the absence of its
+  // resolution's input: a row the bars would read OK reads DO-NOT-USE on the route.
+  SurfaceParticipationRow ok = rows[0];
+  ok.resolution = "RESOLVED", ok.coverage = "OK", ok.region = false, ok.marked = false;
+  ok.sheet_not_served = false, ok.library_mismatch = false, ok.gates = {};
+  ok.version4_route = false;
+  CHECK(ParticipationSummary(ok, verdict) == kParticipationSummaryOk);
+  ok.version4_route = true;
+  CHECK(ParticipationSummary(ok, verdict) == kParticipationSummaryDoNotUse);
   CHECK(ParticipationFlags(rows[1]).find(kParticipationMaLibraryUnconvergedFlag) !=
         std::string::npos);
   CHECK(ParticipationFlags(rows[0]).find(kParticipationMaLibraryUnconvergedFlag) ==

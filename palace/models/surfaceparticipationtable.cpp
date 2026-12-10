@@ -833,7 +833,9 @@ std::string ParticipationSummary(const SurfaceParticipationRow &row,
   }
   const bool under_resolved =
       row.resolution.rfind(ResolutionStatusName(ResolutionStatus::UNDER_RESOLVED), 0) == 0;
-  if (row.sheet_not_served ||
+  // A row of the version-4 route reads DO-NOT-USE by its own rule until its census
+  // (review C minor 1): not by the absence of its resolution's input.
+  if (row.version4_route || row.sheet_not_served ||
       row.coverage == CoverageStatusName(CoverageStatus::TARGET_NOT_SERVED) ||
       under_resolved ||
       row.resolution == ResolutionStatusName(ResolutionStatus::NOT_EVALUATED) ||

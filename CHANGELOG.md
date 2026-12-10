@@ -1267,6 +1267,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     one where a sub-interval of it is kept), and the served pieces whose device cells were
     not evaluated are counted by it, never read off a stored energy that is zero; the
     placements reach their ranks in one bucketing pass. Switch-off outputs unchanged.
+  - IDENTIFICATION v2, DO-NOT-USE BY THE ROUTE'S OWN RULE (lane idv2-wire, ruling WR-R78,
+    review C's minor 1): every row of the version-4 route reads DO-NOT-USE by its own
+    clause until the route's resolution census exists, not by the absence of that census's
+    input. No word moves; switch-off outputs unchanged.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the
