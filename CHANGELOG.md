@@ -287,6 +287,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     the quasi-Newton refinement which failed in Debug builds. A quasi-Newton attempt now
     ends when its residual is not finite.
     [PR 1375](https://github.com/awslabs/palace/pull/1375).
+  - Fixed CUDA builds aborting at startup when no GPU is visible, even with
+    `"Device": "CPU"`.
+    [PR 1113](https://github.com/awslabs/palace/pull/1113).
 
 #### Documentation
 
