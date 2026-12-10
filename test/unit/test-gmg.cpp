@@ -466,14 +466,14 @@ TEST_CASE("Geometric multigrid V-cycles chosen on the first two solves",
         static_cast<int>(std::floor(its_symmetric[0] * gmg.GetSmoothingWork(false) /
                                     gmg.GetSmoothingWork(true) * (1.0 + 1.0e-12)));
     const bool one_sided = (its_one_sided[1] <= limit);
+    for (int k = 0; k < 3; k++)
+    {
+      CHECK((its_one_sided[k] < its_symmetric[k]) == one_sided);
+    }
     if (order == 2)
     {
       CHECK(limit == its_symmetric[0]);
       CHECK(one_sided == (smooth_order == 1));
-      for (int k = 0; k < 3; k++)
-      {
-        CHECK((its_one_sided[k] < its_symmetric[k]) == one_sided);
-      }
     }
     else
     {
@@ -483,7 +483,12 @@ TEST_CASE("Geometric multigrid V-cycles chosen on the first two solves",
 
     // The first solve is symmetric, and the second one-sided, or else stopped at the limit
     // and finished with symmetric V-cycles: from the one-sided iterate, or with an initial
-    // guess, again. The third uses the chosen V-cycles.
+    // guess, again. The third uses the chosen V-cycles. The iteration counts, which differ
+    // between the V-cycles, tell which ones a solve used. Its solution agrees with that of
+    // the same solve of a separately constructed solver only to the rounding of the
+    // construction, which the strongly indefinite system at order 3 amplifies to 4e-12 in
+    // some builds, while the solutions of the two V-cycles differ by about 5e-11.
+    constexpr double tol_u = 1.0e-9;
     auto CheckSolves = [&](InspectableKspSolver<ComplexOperator> &ksp_c,
                            const GeometricMultigridSolver<ComplexOperator> &gmg_c,
                            bool initial_guess)
@@ -491,18 +496,18 @@ TEST_CASE("Geometric multigrid V-cycles chosen on the first two solves",
       ComplexVector u, r(n);
       r.UseDevice(true);
       CHECK(Solve(ksp_c, x[0], u) == its_symmetric[0]);
-      CHECK(RelativeDifference(comm, u, u_symmetric[0]) <= 1.0e-12);
+      CHECK(RelativeDifference(comm, u, u_symmetric[0]) <= tol_u);
       CHECK_FALSE(gmg_c.IsOneSided());
       const int its = Solve(ksp_c, x[1], u);
       if (one_sided)
       {
         CHECK(its == its_one_sided[1]);
-        CHECK(RelativeDifference(comm, u, u_one_sided[1]) <= 1.0e-12);
+        CHECK(RelativeDifference(comm, u, u_one_sided[1]) <= tol_u);
       }
       else if (initial_guess)
       {
         CHECK(its == limit + its_symmetric[1]);
-        CHECK(RelativeDifference(comm, u, u_symmetric[1]) <= 1.0e-12);
+        CHECK(RelativeDifference(comm, u, u_symmetric[1]) <= tol_u);
       }
       else
       {
@@ -516,7 +521,7 @@ TEST_CASE("Geometric multigrid V-cycles chosen on the first two solves",
       CHECK(gmg_c.IsOneSided() == one_sided);
       CHECK(Solve(ksp_c, x[2], u) == (one_sided ? its_one_sided[2] : its_symmetric[2]));
       CHECK(RelativeDifference(comm, u, one_sided ? u_one_sided[2] : u_symmetric[2]) <=
-            1.0e-12);
+            tol_u);
     };
     CheckSolves(ksp, gmg, false);
     InspectableKspSolver<ComplexOperator> ksp_guess(problem.iodata, nd_spaces, &h1_spaces);
