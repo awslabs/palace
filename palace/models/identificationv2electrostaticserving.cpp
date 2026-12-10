@@ -296,6 +296,21 @@ double Of(const V2Totals &totals, ServedBy by, std::size_t type)
 
 }  // namespace
 
+// Every cause of ServedBy named (an array of fewer initializers would hold a null name).
+static_assert(
+    []
+    {
+      for (const char *name : kCauseNames)
+      {
+        if (name == nullptr)
+        {
+          return false;
+        }
+      }
+      return true;
+    }(),
+    "a cause of ServedBy without its name");
+
 std::string V2CoverageLine(int source, std::size_t type, const V2Totals &totals,
                            const MaServed &ma)
 {

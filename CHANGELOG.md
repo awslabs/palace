@@ -1279,7 +1279,8 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     file), never a stop: the library holds a model the product cannot use, a builders
     defect. The rows and the per-owner file formed on the root after the serving's last
     collective tell a failure on every rank by name. The section pass's stage line prints
-    its bytes held on every rank. Switch-off outputs unchanged.
+    its bytes held on every rank. A compile-time check keeps every cause named. Switch-off
+    outputs unchanged.
   - IDENTIFICATION v2, A BOX'S SHARE NEVER STOPS A RUN (lane idv2-wire, ruling WR-R78,
     review C's major 1): the owner cells' samples are signed, so a served unit's share of a
     box can fall outside [0, 1] where the box's plane splits a leaf from its negated
