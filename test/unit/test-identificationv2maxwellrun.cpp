@@ -939,3 +939,48 @@ TEST_CASE("IdentificationV2 Maxwell run REFUSED AT LOAD END TO END: the library 
           std::string::npos);
   }
 }
+
+TEST_CASE(
+    "IdentificationV2 Maxwell run A BATCH'S RECORDS BY FIELD (AddMaxwellBatch): every "
+    "column moved with its record",
+    "[identificationv2][Serial]")
+{
+  // MINOR-B of the second re-check (its scratch case, widened at the join): a batch of two
+  // fields whose records interleave (owner-major) is listed by field, its box columns (thin
+  // and served), canonical owners and stored entries moved with their records (the order
+  // 0, 2, 1, 3). Would fail: the sort reversed or dropped, a column left in the batch's
+  // order.
+  MaxwellRunRecord record;
+  MaxwellServing served;
+  auto &solve = served.solve.solve;
+  solve.parts.resize(2);
+  solve.records.resize(4);
+  for (int k = 0; k < 4; k++)
+  {
+    solve.records[k].record.field.field = k % 2;
+    solve.records[k].record.owner = k / 2;
+    solve.owner_c.push_back(10 + k);
+    solve.stored_entry.push_back({"Entries3D", fmt::format("k{}", k), "build"});
+  }
+  solve.boxed_entries = {3};
+  solve.box_thin = {{0.0, 1.0, 2.0, 3.0}};
+  solve.box_served = {{0.5, 1.5, 2.5, 3.5}};
+  served.metadata["Fields"] =
+      nlohmann::json::array({nlohmann::json::object(), nlohmann::json::object()});
+  served.metadata["Words"] = nlohmann::json::object();
+  served.metadata["MaLibraryConvergenceBar"] = 0.01;
+  std::vector<MaxwellFieldRaw> raw(2);
+  AddMaxwellBatch(record, served, raw);
+  REQUIRE(record.owners.records.size() == 4u);
+  const int order[4] = {0, 2, 1, 3};
+  for (int k = 0; k < 4; k++)
+  {
+    CAPTURE(k);
+    CHECK(record.owners.records[k].record.field.field == k / 2);
+    CHECK(record.owners.records[k].record.owner == k % 2);
+    CHECK(record.owners.owner_c.at(k) == 10 + order[k]);
+    CHECK(record.owners.stored_entry.at(k).key == fmt::format("k{}", order[k]));
+  }
+  CHECK(record.owners.box_thin == std::vector<std::vector<double>>{{0.0, 2.0, 1.0, 3.0}});
+  CHECK(record.owners.box_served == std::vector<std::vector<double>>{{0.5, 2.5, 1.5, 3.5}});
+}
