@@ -93,12 +93,8 @@ RUN if [ -n "$PALACE_TARGET" ]; then \
 # reduces the reusable Podman dependency layer and final image. It does not
 # reduce the Spack buildcache archives, which are pushed first.
 #
-# The pipeline calls the system's strip. The strip that is first in PATH comes
-# from the binutils that the `compilers` group brings into the view, and must
-# not be used: strip writes its result over the file in place, so that one
-# overwrites the libbfd it is running from, and the running strips crash. xargs
-# then returns without waiting for those that are left, and one that is killed
-# at the end of the step while it writes a file back leaves the file truncated.
+# The pipeline calls the system's strip: the view's strip, from the `compilers`
+# group's binutils, would overwrite the libbfd it is running from and crash.
 RUN --mount=type=secret,id=github_user \
     --mount=type=secret,id=github_token \
     set -e; \
