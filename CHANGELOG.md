@@ -1310,6 +1310,12 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     gives a point at every interval of the group with a guaranteed point on the device's
     metal (the rules of a point unchanged), placed at every station, and the group's spread
     over them is its check (CONDUCTORS where they differ). Switch-off outputs unchanged.
+  - IDENTIFICATION v2, A RECORD'S THIN ON AN ALL-BOXED TYPE (lane idv2-wire, ruling WR-R78,
+    review C's minor 2): a Type whose every target entry is boxed formed no thin energy of
+    its records, so the per-record file's thin columns and palace.json's MA block read 0;
+    such a record's thin is now its Type's whole's energy of it (`ThinFromWhole`), and that
+    Type's U_T still reads "no entry". Served and corrected values unchanged. Switch-off
+    outputs unchanged.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the

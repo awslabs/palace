@@ -939,6 +939,14 @@ TEST_CASE(
     const std::vector<double> raw_b(raw_entry.begin() + 1, raw_entry.end());
     const V2Totals vb =
         V2TotalsOf(f, all_boxed[f], boxed, t, plan, records_b, RawByType(boxed, raw_b));
+    // ITS RECORDS' THIN from the Type's whole (review C m2): the unboxed run's, none lost.
+    std::size_t thin_records = 0;
+    for (std::size_t k = 0; k < records_b.size(); k++)
+    {
+      CHECK(near(records_b[k].record.thin[0], records[k].record.thin[0]));
+      thin_records += (records_b[k].record.thin[0] != 0.0) ? 1 : 0;
+    }
+    CHECK(thin_records >= 2);
     const V2Rows rb = V2RowsOf(f, all_boxed[f], boxed, records_b, vb, raw_b);
     REQUIRE(rb.rows.size() == 4);
     for (std::size_t j = 0; j < 4; j++)

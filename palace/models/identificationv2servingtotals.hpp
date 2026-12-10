@@ -50,8 +50,9 @@ std::string CellClassWord(std::int32_t label, const CellClassTable &table,
 // SUM theta_T over every label but OUTSIDE;
 // by_cause[by][T] the served records' theta_T by their cause, by_cause[kRaw][T] the rest of
 // N_T, which raw_by_word splits by CellClassWord. Each record at part f gets thin[T] =
-// theta_T(k). `raw`: U_T^raw per Type over the same entries (Palace's own interface
-// energy). A Type with no unboxed entry: all its numbers 0, no served value read.
+// theta_T(k) (a Type with no unboxed entry: its Type's whole's energy of k, review C m2;
+// nothing of it in the totals). `raw`: U_T^raw per Type over the same entries (Palace's own
+// interface energy). A Type with no unboxed entry: all its numbers 0, no served value read.
 // raw_total, consistent_total, covered_share and pieces_without_d are ConsistentTotalOf's:
 // left 0 here.
 V2Totals V2TotalsOf(std::size_t f, const owners::CellLedger &ledger,

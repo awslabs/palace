@@ -380,6 +380,36 @@ std::string CellClassWord(std::int32_t label, const CellClassTable &table,
   TotalsDefect(fmt::format("the label {} has no word", label));
 }
 
+// A Type with no unboxed entry (an all-boxed run; review C m2): its records' thin from THE
+// TYPE'S WHOLE (TypeWholeSlot) for the per-record columns and MA's weights; its U_T stays
+// "no entry" (nothing of it enters the totals).
+void ThinFromWhole(std::size_t f, std::size_t T, const owners::CellLedger &ledger,
+                   std::span<const owners::TargetEntry> entries,
+                   std::vector<ServedRecord> &records)
+{
+  const auto it = std::find_if(entries.begin(), entries.end(),
+                               [&](const auto &e) { return ServedTypeOf(e.type) == T; });
+  if (it == entries.end())
+  {
+    return;
+  }
+  const std::int32_t whole = TypeWholeSlot(entries.size(), it->type);
+  for (const std::int32_t label : ledger.Labels(whole))
+  {
+    const auto k = static_cast<std::size_t>(label);
+    if (label < 0)
+    {
+      continue;
+    }
+    if (k >= records.size() ||
+        records[k].record.field.field != static_cast<std::int32_t>(f))
+    {
+      TotalsDefect(fmt::format("the label {} is not a record at part {}", label, f));
+    }
+    records[k].record.thin[T] = ledger.Energy(whole, label, 0);
+  }
+}
+
 V2Totals V2TotalsOf(std::size_t f, const owners::CellLedger &ledger,
                     std::span<const owners::TargetEntry> entries,
                     const CellClassTable &table, const ServingPlan &plan,
@@ -393,6 +423,7 @@ V2Totals V2TotalsOf(std::size_t f, const owners::CellLedger &ledger,
   {
     if (slots[T].empty())
     {
+      ThinFromWhole(f, T, ledger, entries, records);
       continue;
     }
     out.raw[T] = raw[T];
