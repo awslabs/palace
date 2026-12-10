@@ -612,9 +612,11 @@ std::vector<StretchApplication> ApplySectionsAtStations(
               PlacedKnot(frame, &xy[2 * sub.first], ls),
               PlacedKnot(frame, &xy[2 * last], ls), inward);
         }
-        const auto extra = integrand.feet
-                               ? integrand.feet(apps.size(), j, b, s.unread_places)
-                               : std::vector<std::array<double, 6>>{};
+        const auto extra =
+            integrand.feet  // the station's own places (WR-R75)
+                ? integrand.feet(apps.size(), j, b,
+                                 UnreadPlacesAt(s, stations[i].stations[j].xi))
+                : std::vector<std::array<double, 6>>{};
         for (std::size_t e = 0; e < extra.size(); e++)
         {
           const auto &x = extra[e];
@@ -794,17 +796,25 @@ std::vector<StretchApplication> ApplySectionsAtStations(
     app.sliver = runs != nullptr && runs->has_value() &&
                  std::any_of((*runs)->begin(), (*runs)->end(),
                              [](const ContactRun &r) { return !r.readable; });
-    // THE PLACES NOT READ (ruling WR-R54): a run at a place the lookup did not read keeps
-    // no reading knot; a group with a readable run that keeps none is blind (counted).
-    std::vector<ContactRun> read_runs;
-    if (runs != nullptr && runs->has_value())
+    // THE PLACES NOT READ (rulings WR-R54, WR-R75): by piece of the stretch, a run at a
+    // place the lookup did not read keeps no reading knot; a group with a readable run that
+    // keeps none is blind; the counts are summed over the pieces (a piece: what a split run
+    // was).
+    std::map<std::uint8_t, std::vector<ContactRun>> read_runs;  // by a station's places
+    const std::vector<std::uint8_t> pieces =
+        s.unread_places.empty() ? std::vector<std::uint8_t>{0} : s.unread_places;
+    for (const std::uint8_t places : pieces)
     {
+      if (runs == nullptr || !runs->has_value())
+      {
+        break;
+      }
       std::vector<int> unread;
       std::set<int> had, kept;
       for (const auto &r : **runs)
       {
-        const bool off = r.sheet >= 0 &&
-                         ((s.unread_places >> ContactPlaceBit(r.sheet, r.side)) & 1) != 0;
+        const bool off =
+            r.sheet >= 0 && ((places >> ContactPlaceBit(r.sheet, r.side)) & 1) != 0;
         unread.insert(unread.end(), off ? r.reading.begin() : r.reading.end(),
                       r.reading.end());
         app.unread_runs += (off && r.readable) ? 1.0 : 0.0;
@@ -818,9 +828,9 @@ std::vector<StretchApplication> ApplySectionsAtStations(
         }
       }
       std::sort(unread.begin(), unread.end());
-      read_runs = RunsReadAt(**runs, unread);
-      app.unread_places = static_cast<double>(std::popcount(s.unread_places));
-      app.blind_groups = static_cast<double>(had.size() - kept.size());
+      read_runs.try_emplace(places, RunsReadAt(**runs, unread));
+      app.unread_places += static_cast<double>(std::popcount(places));
+      app.blind_groups += static_cast<double>(had.size() - kept.size());
     }
     for (std::size_t fi = 0; fi < F; fi++)
     {
@@ -897,11 +907,13 @@ std::vector<StretchApplication> ApplySectionsAtStations(
         rec.clipped = uncovered > clip_bar;
         if (runs != nullptr && G > 0 && !rec.clipped && !g.conductors)
         {
-          // THE CONTACT CHECK (WR-R27 (2)); runs not formed (CONTACT-RUN): refused.
-          const double d = runs->has_value()
-                               ? SectionContactDeparture(read_runs, subs[ai],
-                                                         b.stored.group, wall, drive, G)
-                               : std::numeric_limits<double>::infinity();
+          // THE CONTACT CHECK (WR-R27 (2)); runs not formed (CONTACT-RUN): refused; the
+          // runs read at the station's own places (WR-R75).
+          const double d =
+              runs->has_value()
+                  ? SectionContactDeparture(read_runs.at(UnreadPlacesAt(s, st[j].xi)),
+                                            subs[ai], b.stored.group, wall, drive, G)
+                  : std::numeric_limits<double>::infinity();
           app.contact[fi] = std::isnan(app.contact[fi]) ? d : std::max(app.contact[fi], d);
           g.conductors = g.conductors || d > kRoundOffBar;  // WR-R83
         }

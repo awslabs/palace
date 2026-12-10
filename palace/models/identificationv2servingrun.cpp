@@ -131,14 +131,14 @@ void PutStretch(Writer &w, const SectionStretch &s)
 {
   w.Put(s.owner), w.Put(s.build), w.Put(s.polyline), w.Put(s.xi0), w.Put(s.xi1);
   w.Put(s.metal_side), w.Put(s.substrate_side), w.Put(s.group_points), w.Put(s.fallback);
-  w.Put(s.unread_places);  // WR-R54
+  w.Put(s.places_xi), w.Put(s.unread_places);  // WR-R54, R75
 }
 
 void GetStretch(Reader &r, SectionStretch &s)
 {
   r.Get(s.owner), r.Get(s.build), r.Get(s.polyline), r.Get(s.xi0), r.Get(s.xi1);
   r.Get(s.metal_side), r.Get(s.substrate_side), r.Get(s.group_points), r.Get(s.fallback);
-  r.Get(s.unread_places);  // WR-R54
+  r.Get(s.places_xi), r.Get(s.unread_places);  // WR-R54, R75
 }
 
 // The 3D placements' share of every part's contact counts (WR-R32), over the ranks: sums;
@@ -816,8 +816,15 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
       s.build = (taken != builds.end()) ? *taken : (builds.empty() ? "" : builds[0]);
       const auto at = static_cast<std::size_t>(
           ((taken != builds.end()) ? taken : builds.begin()) - builds.begin());
-      s.unread_places =  // WR-R54: the served build's places the lookup did not read
-          (at < pass[i].unread_places.size()) ? pass[i].unread_places[at] : 0;
+      s.unread_places.clear();  // WR-R54, R75: the served build's places, by piece
+      const std::size_t nb = std::max<std::size_t>(builds.size(), 1);
+      for (std::size_t p = 0; p < s.places_xi.size(); p++)
+      {
+        const std::size_t k = p * nb + at;
+        s.unread_places.push_back((k < pass[i].unread_places.size())
+                                      ? pass[i].unread_places[k]
+                                      : std::uint8_t{0});
+      }
       s.group_points.clear();
       if (taken != builds.end())
       {

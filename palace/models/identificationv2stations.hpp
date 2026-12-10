@@ -188,9 +188,16 @@ struct SectionStretch
   int metal_side = 1, substrate_side = 1;
   std::vector<std::vector<double>> group_points;
   std::string fallback;
-  // The served build's contact places the lookup did not read (WR-R54; ContactPlaceBit).
-  std::uint8_t unread_places = 0;
+  // The served build's contact places the lookup did not read (WR-R54; ContactPlaceBit) BY
+  // PIECE of the stretch (WR-R75: the run kept whole): piece k from places_xi[k] (um along
+  // the polyline; increasing, the first 0) to the next's or xi1; empty: every place read.
+  std::vector<double> places_xi;
+  std::vector<std::uint8_t> unread_places;
 };
+
+// The places not read at arclength xi (um) of the stretch: the last piece starting at or
+// before xi (a station at a piece's start reads that piece); 0 without pieces.
+std::uint8_t UnreadPlacesAt(const SectionStretch &s, double xi);
 
 // {"Stretches": [{"Owner", "Build", "Polyline", "Span", "MetalSide", "SubstrateSide",
 // "GroupPoints"}]}: every field required, typed and finite, no other field, owners strictly
@@ -275,7 +282,8 @@ struct StretchApplication
   bool sliver = false;
   // THE PLACES NOT READ (ruling WR-R54): the section's contact runs at the places the
   // lookup did not read (left out of the check), those places, and the groups that had a
-  // readable run and are left with none (the check blind there). Counts in double.
+  // readable run and are left with none (the check blind there). Counts in double, summed
+  // over the stretch's pieces of places (WR-R75).
   double unread_runs = 0.0, unread_places = 0.0, blind_groups = 0.0;
 };
 // ONE STATION'S CONTACT CHECK (rulings WR-R27 (2), WR-R32; the Maxwell route's unit): the
@@ -304,8 +312,8 @@ double SectionContactDeparture(std::span<const ContactRun> runs,
 // x1, y1; the side n_x, n_y that holds a segment lying in a face's plane), placed by the
 // station's frame and walked with its wall by the same walk, never loaded; before `station`
 // at each field, `foot` receives each extra segment's pieces (in the order given, sorted by
-// (t0, t1)). `feet` also takes the stretch's contact places the lookup did not read
-// (SectionStretch::unread_places, ruling WR-R54; WM-R37). Without `feet` the walk is
+// (t0, t1)). `feet` also takes the station's contact places the lookup did not read
+// (UnreadPlacesAt, rulings WR-R54, WR-R75; WM-R37). Without `feet` the walk is
 // bit-equal.
 struct SectionIntegrand
 {

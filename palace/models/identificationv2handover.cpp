@@ -53,7 +53,8 @@ bool Tier3(LookupReason reason)
 }
 
 // Two cells' answers equal for one run (12.6): the reason, causes, flag and the candidates
-// (entry, s_z, box entries, the places not read: WR-R54) in rank.
+// (entry, s_z, box entries) in rank; the places not read (WR-R54) are carried per station
+// by the run's pieces, never a split (WR-R75).
 bool SameAnswer(const LookupAnswer &a, const LookupAnswer &b)
 {
   if (std::tie(a.reason, a.cause, a.fallback, a.fallback_cause, a.clipped) !=
@@ -65,13 +66,23 @@ bool SameAnswer(const LookupAnswer &a, const LookupAnswer &b)
   for (std::size_t k = 0; k < a.candidates.size(); k++)
   {
     const auto &x = a.candidates[k], &y = b.candidates[k];
-    if (x.entry != y.entry || x.placed.s_z != y.placed.s_z || x.box_entry != y.box_entry ||
-        x.unread_places != y.unread_places)
+    if (x.entry != y.entry || x.placed.s_z != y.placed.s_z || x.box_entry != y.box_entry)
     {
       return false;
     }
   }
   return true;
+}
+
+// A cell's candidates' places not read (WR-R54), in rank.
+std::vector<std::uint8_t> PlacesOf(const LookupAnswer &a)
+{
+  std::vector<std::uint8_t> out;
+  for (const auto &c : a.candidates)
+  {
+    out.push_back(c.unread_places);
+  }
+  return out;
 }
 
 // The WEDGE nodes of owner o (8.1): the kept nodes of its span pieces (closed intervals of
@@ -327,16 +338,29 @@ HandOver LookupRun(LibraryLookup &lookup, StoreRunKind run,
   for (const auto s : order)
   {
     auto *last = h.runs.empty() ? nullptr : &h.runs.back();
+    const auto places = PlacesOf(answers[s]);
     if (last && last->claim_kind == stations.claim_kind[s] &&
         last->stretch == stations.stretch[s] && last->s_hi == stations.s_lo[s] &&
         SameAnswer(last->answer, answers[s]))
     {
       last->s_hi = stations.s_hi[s];
+      const std::size_t n = places.size();
+      if (!std::equal(places.begin(), places.end(), last->places.end() - n))
+      {
+        last->places_s.push_back(stations.s_lo[s]);  // a new piece of places (WR-R75)
+        last->places.insert(last->places.end(), places.begin(), places.end());
+      }
+      for (std::size_t k = 0; k < n; k++)  // the answer's: the union of the pieces'
+      {
+        last->answer.candidates[k].unread_places |= places[k];
+      }
     }
     else
     {
-      h.runs.push_back({stations.claim_kind[s], stations.stretch[s], stations.s_lo[s],
-                        stations.s_hi[s], answers[s]});
+      auto &run = h.runs.emplace_back();
+      run.claim_kind = stations.claim_kind[s], run.stretch = stations.stretch[s];
+      run.s_lo = stations.s_lo[s], run.s_hi = stations.s_hi[s], run.answer = answers[s];
+      run.places_s = {stations.s_lo[s]}, run.places = places;
     }
   }
   std::map<std::pair<std::uint8_t, std::int32_t>, std::vector<std::int64_t>> runs_of;
@@ -368,6 +392,20 @@ HandOver LookupRun(LibraryLookup &lookup, StoreRunKind run,
   }
   h.summary = Summary(h, runs_counted, uncounted);
   return h;
+}
+
+std::pair<std::vector<double>, std::vector<std::uint8_t>>
+RunPlacePieces(const StationRun &run)
+{
+  if (!run.places_s.empty())
+  {
+    if (run.places.size() != run.places_s.size() * run.answer.candidates.size())
+    {
+      throw std::logic_error("the hand-over: a run's places are not pieces x candidates");
+    }
+    return {run.places_s, run.places};
+  }
+  return {{run.s_lo}, PlacesOf(run.answer)};
 }
 
 std::string HandOverStop(const HandOver &h, const HandOverPolicy &policy)
@@ -556,6 +594,7 @@ std::string PackHandOver(const HandOver &h)
     w.Put<std::uint8_t>(run.claim_kind), w.Put<std::int32_t>(run.stretch);
     w.Put<double>(run.s_lo), w.Put<double>(run.s_hi);
     PutAnswer(w, run.answer);
+    w.Put(run.places_s), w.Put(run.places);  // WR-R75
   }
   w.Put<std::uint64_t>(h.records.size());
   for (const auto &rec : h.records)
@@ -607,6 +646,7 @@ HandOver UnpackHandOver(std::string_view bytes)
     run.claim_kind = r.Get<std::uint8_t>(), run.stretch = r.Get<std::int32_t>();
     run.s_lo = r.Get<double>(), run.s_hi = r.Get<double>();
     run.answer = GetAnswer(r);
+    run.places_s = r.Values<double>(), run.places = r.Values<std::uint8_t>();  // WR-R75
   }
   h.records.resize(r.Get<std::uint64_t>());
   for (auto &rec : h.records)
@@ -1164,16 +1204,23 @@ std::map<std::string, std::string> HandOverDumpFiles(const HandOver &h)
     runs.push_back(&run.answer);
     claim_kind.push_back(run.claim_kind);
     stretch.push_back(run.stretch), s.push_back(run.s_lo), s.push_back(run.s_hi);
-    for (const auto &c : run.answer.candidates)  // WR-R54: each place not read, by key
+    const auto [starts, bits] = RunPlacePieces(run);  // WR-R54, R75: by piece, by key
+    const std::size_t n = run.answer.candidates.size();
+    for (std::size_t p = 0; p < starts.size() && n > 0; p++)
     {
-      for (int k = 0; k < 4; k++)
+      const double hi = (p + 1 < starts.size()) ? starts[p + 1] : run.s_hi;
+      for (std::size_t i = 0; i < n; i++)
       {
-        const int j = k / 2, side = (k % 2 == 0) ? -1 : 1;
-        if ((c.unread_places >> ContactPlaceBit(j, side)) & 1)
+        for (int k = 0; k < 4; k++)
         {
-          places.insert(places.end(), {static_cast<double>(run.stretch), run.s_lo, run.s_hi,
-                                       static_cast<double>(c.entry), static_cast<double>(j),
-                                       static_cast<double>(side)});
+          const int j = k / 2, side = (k % 2 == 0) ? -1 : 1;
+          if ((bits[p * n + i] >> ContactPlaceBit(j, side)) & 1)
+          {
+            places.insert(places.end(),
+                          {static_cast<double>(run.stretch), starts[p], hi,
+                           static_cast<double>(run.answer.candidates[i].entry),
+                           static_cast<double>(j), static_cast<double>(side)});
+          }
         }
       }
     }
@@ -1182,7 +1229,8 @@ std::map<std::string, std::string> HandOverDumpFiles(const HandOver &h)
   files["run_claim_kind.npy"] = Npy("|u1", {claim_kind.size()}, claim_kind);
   files["run_stretch.npy"] = Npy("<i4", {stretch.size()}, stretch);
   files["run_s.npy"] = Npy("<f8", {s.size() / 2, 2}, s);
-  // (stretch, s_lo, s_hi, candidate entry, sheet, side) a row (ContactPlaceBit's layout).
+  // (stretch, the piece's s_lo and s_hi, candidate entry, sheet, side) a row (WR-R75;
+  // ContactPlaceBit's layout).
   files["run_unread_places.npy"] = Npy("<f8", {places.size() / 6, 6}, places);
   for (const auto &node : h.wedge)
   {

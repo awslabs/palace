@@ -1294,6 +1294,15 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     frequency and excitation a source (a Maxwell run's; an electrostatic run's file is
     byte-equal), beside the collective writer of the electrostatic route. Switch-off
     outputs unchanged.
+  - IDENTIFICATION v2, A SECTION RUN KEPT WHOLE WHERE ONLY ITS PLACES NOT READ CHANGE (lane
+    idv2-wire, ruling WR-R75, review A's major 2): the hand-over no longer splits a run of
+    equal answers where the contact places the lookup did not read change (a split moved
+    served numbers through the per-run sliver and sub-interval rules); the run carries its
+    pieces of places (`StationRun::places_s`, `places`), mapped from the cells' arclength to
+    the stretch's (`SectionStretch::places_xi`), and each station of the walk reads its own
+    piece's places (`UnreadPlacesAt`); the counts of places, runs and blind groups are
+    summed over the pieces; the dump's `run_unread_places.npy` names each piece's span.
+    Switch-off outputs unchanged.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the

@@ -83,13 +83,20 @@ struct OwnerSpans
 };
 
 // One RUN of a stretch (12.6): the maximal run of its consecutive cells of equal answer,
-// keyed by (claim kind, stretch).
+// keyed by (claim kind, stretch). THE PLACES NOT READ BY STATION (ruling WR-R75, review A's
+// major 2): cells whose answers differ in those places alone stay in one run (a split
+// would move served numbers); per piece of equal places its start `places_s` (mesh units;
+// the first = s_lo, increasing; a piece ends at the next's start or at s_hi) and its
+// candidates' places `places` (pieces x candidates, rank order). The answer's candidates
+// carry the union of the pieces' places.
 struct StationRun
 {
   std::uint8_t claim_kind = 0;
   std::int32_t stretch = -1;
   double s_lo = 0.0, s_hi = 0.0;
   LookupAnswer answer;
+  std::vector<double> places_s;
+  std::vector<std::uint8_t> places;
 };
 
 // A WEDGE NODE of a tier-3 owner (8.1; P6-R17, R29, R64): a convexly turning kept node (the
@@ -176,6 +183,12 @@ std::string HandOverStop(const HandOver &handover, const HandOverPolicy &policy)
 // The packed form (7.9): one byte string, little-endian, every field in a fixed order.
 std::string PackHandOver(const HandOver &handover);
 HandOver UnpackHandOver(std::string_view bytes);
+
+// A run's pieces of places not read (WR-R54, R75): its starts and its pieces x candidates;
+// a run made without pieces is one piece of its answer's places. Throws std::logic_error
+// where the places are not pieces x candidates.
+std::pair<std::vector<double>, std::vector<std::uint8_t>>
+RunPlacePieces(const StationRun &run);
 
 // THE BROADCAST (7.9; the hang lesson): the root runs `work` and HandOverStop; the bytes,
 // or the stop (the policies', or the text of an exception `work` threw), go to every rank

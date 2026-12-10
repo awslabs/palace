@@ -1756,7 +1756,7 @@ TEST_CASE("IdentificationV2 stations: the places the lookup did not read leave t
   const auto stretch = [&](double xi0, double xi1, std::uint8_t places)
   {
     auto s = Stretch(0, flip, line, xi0, xi1, 1, -1, groups);
-    s.unread_places = places;
+    s.places_xi = {0.0}, s.unread_places = {places};
     return s;
   };
   const std::uint8_t facing =
@@ -1807,4 +1807,39 @@ TEST_CASE("IdentificationV2 stations: the places the lookup did not read leave t
   CHECK((blind.apps.at(0).unread_runs == 4.0 && blind.apps.at(0).unread_places == 4.0 &&
          blind.apps.at(0).blind_groups == 1.0));
   CHECK(blind.apps.at(0).contact.at(0) == 0.0);
+  // THE RUN KEPT WHOLE (WR-R75): one stretch [0, 20] of two pieces of places, split at 9.3:
+  // each station reads its own piece's places. The facing places masked on both pieces:
+  // served; on one piece alone (either): the other piece's stations read the departing
+  // facing runs: CONDUCTORS. Under the even field the pieces move no energy of the whole
+  // stretch and their counts are summed.
+  const auto pieced = [&](std::uint8_t first, std::uint8_t second)
+  {
+    auto s = stretch(0.0, 20.0, first);
+    s.places_xi = {0.0, 9.3}, s.unread_places = {first, second};
+    return s;
+  };
+  const auto both =
+      RunStations(whole, {pieced(facing, facing)}, held, facing_off, 2, 1.0, t);
+  const auto later = RunStations(whole, {pieced(0, facing)}, held, facing_off, 2, 1.0, t);
+  const auto first = RunStations(whole, {pieced(facing, 0)}, held, facing_off, 2, 1.0, t);
+  CHECK(!both.apps.at(0).groups.at(0).conductors);
+  CHECK(later.apps.at(0).groups.at(0).conductors);
+  CHECK(first.apps.at(0).groups.at(0).conductors);
+  const auto whole_even = RunStations(whole, {pieced(0, facing)}, held, even, 2, 1.0, t);
+  CHECK(!whole_even.apps.at(0).groups.at(0).conductors);
+  CHECK((whole_even.apps.at(0).unread_runs == 2.0 &&
+         whole_even.apps.at(0).unread_places == 2.0));
+  for (std::size_t type = 0; type < 3; type++)
+  {
+    CHECK(TypeSum(whole_even, type) == TypeSum(one, type));
+  }
+  // The piece of a station: the last starting at or before it; 0 without pieces; a size
+  // mismatch is a defect.
+  const auto s2 = pieced(1, 2);
+  CHECK((UnreadPlacesAt(s2, -1.0e-15) == 1 && UnreadPlacesAt(s2, 9.29) == 1));
+  CHECK((UnreadPlacesAt(s2, 9.3) == 2 && UnreadPlacesAt(s2, 20.0) == 2));
+  CHECK(UnreadPlacesAt(Stretch(0, flip, line, 0.0, 20.0, 1, -1, groups), 3.0) == 0);
+  auto bad = s2;
+  bad.unread_places.pop_back();
+  CHECK_THROWS_AS(UnreadPlacesAt(bad, 3.0), std::logic_error);
 }

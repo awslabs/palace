@@ -424,6 +424,29 @@ TEST_CASE("IdentificationV2 serving A METAL-RIGHT STATION: a served section land
   }
 }
 
+TEST_CASE("IdentificationV2 serving A RUN'S PIECES OF PLACES NOT READ: their starts mapped "
+          "from the cells' s to the stretch's xi, per piece per build (ruling WR-R75)",
+          "[identificationv2][Serial]")
+{
+  // Run 5 ([-2, 3] mesh units, 10 um on its chain) of one candidate, kept whole with two
+  // pieces of places: from s = -2 every place read, from s = 1 the code 6.
+  Planted p = PlantedRoute();
+  p.route.handover.runs[5].places_s = {-2.0, 1.0};
+  p.route.handover.runs[5].places = {0, 6};
+  const auto plan = PlanServing(p.route);
+  CHECK(plan.stretches[3].run == 5);
+  CHECK(plan.stretches[3].stretch.places_xi == std::vector<double>{0.0, 6.0});
+  CHECK(plan.stretches[3].stretch.unread_places == std::vector<std::uint8_t>{0, 6});
+  CHECK(plan.stretches[3].unread_places == std::vector<std::uint8_t>{0, 6});
+  // A run made without pieces: one piece of its answer's places.
+  const auto plain = PlanServing(PlantedRoute().route);
+  CHECK(plain.stretches[3].stretch.places_xi == std::vector<double>{0.0});
+  CHECK(plain.stretches[3].stretch.unread_places == std::vector<std::uint8_t>{0});
+  // Places that are not pieces x candidates: a defect, never a guess.
+  p.route.handover.runs[5].places = {0, 6, 1};
+  CHECK_THROWS_AS(PlanServing(p.route), std::logic_error);
+}
+
 TEST_CASE("IdentificationV2 serving A RUN'S END BESIDE A NODE BY ROUNDING IS THE NODE: no "
           "zero-length or residue piece, a plan tangent at every station (the chip run's "
           "FrameOfStation stop)",

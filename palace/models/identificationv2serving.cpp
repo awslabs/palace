@@ -482,7 +482,6 @@ ServingPlan PlanServing(const ServingRoute &route)
             fmt::format("run {}: a candidate's entry {} is not the index's", r, c.entry));
       }
       st.builds.push_back(route.builds[c.entry]);
-      st.unread_places.push_back(c.unread_places);  // WR-R54
     }
     const auto chain = static_cast<std::size_t>(facts[r].chain);
     if (st.builds.empty() || chain >= w.chains.size())
@@ -498,6 +497,20 @@ ServingPlan PlanServing(const ServingRoute &route)
       s.xi1 += std::hypot(s.polyline[i] - s.polyline[i - 3],
                           s.polyline[i + 1] - s.polyline[i - 2],
                           s.polyline[i + 2] - s.polyline[i - 1]);
+    }
+    // WR-R54, R75: the run's pieces of places not read, their starts mapped from the cells'
+    // s to the stretch's xi (um; the first 0); per piece per build, the first build's on
+    // the stretch until the pass takes its build.
+    const auto [starts, bits] = RunPlacePieces(run);
+    for (const double at : starts)
+    {
+      s.places_xi.push_back(std::clamp((at - run.s_lo) / ls * w.to_um, 0.0, s.xi1));
+    }
+    s.places_xi.front() = 0.0;
+    st.unread_places = bits;
+    for (std::size_t p = 0; p < starts.size(); p++)
+    {
+      s.unread_places.push_back(bits[p * st.builds.size()]);
     }
     // P7-R70: the reader twin's effective side (the sheet side x the sign of n_z) gives the
     // metal side of P1's sense (n_z = +e_z: metal left); the placement's s_z reads the

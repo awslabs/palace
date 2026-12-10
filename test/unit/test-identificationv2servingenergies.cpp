@@ -912,7 +912,7 @@ bool SameStretch(const ServedStretch &a, const ServedStretch &b)
          x.xi0 == y.xi0 && x.xi1 == y.xi1 && x.metal_side == y.metal_side &&
          x.substrate_side == y.substrate_side && x.group_points == y.group_points &&
          x.fallback == y.fallback && a.unread_places == b.unread_places &&
-         x.unread_places == y.unread_places;  // WR-R54
+         x.places_xi == y.places_xi && x.unread_places == y.unread_places;  // WR-R54, R75
 }
 
 // A run of the driver's cases: its stretch 20 um along x at height y on the sheet z = 0.
@@ -962,7 +962,9 @@ TEST_CASE("IdentificationV2 serving THE PLAN'S PIECES IN BYTES: every field kept
   s.builds.push_back("c"), s.stretch.build = "b", s.stretch.metal_side = -1;
   s.stretch.group_points = {{1.0, 2.0, 3.0}, {4.0, 5.0, 6.0, 7.0, 8.0, 9.0}};
   s.stretch.fallback = "GROUPS";
-  s.unread_places = {1, 12}, s.stretch.unread_places = 12;  // WR-R54: per build; the taken
+  // WR-R54, R75: per piece per build (two pieces x two builds); the taken build's by piece.
+  s.unread_places = {1, 12, 4, 8};
+  s.stretch.places_xi = {0.0, 7.5}, s.stretch.unread_places = {12, 8};
   const std::vector<ServedStretch> runs = {
       s, RunAlong(0, -1, ServedBy::kSectionOwner, "a", 0.0, 1)};
   const std::string run_bytes = PackServedStretches(runs);
@@ -998,9 +1000,12 @@ TEST_CASE("IdentificationV2 serving THE DRIVER: the blocks to the ranks, the fal
                     RunAlong(2, 0, ServedBy::kStoredModel, section, -5.0, side),
                     RunAlong(4, 9, ServedBy::kSectionNotBuilt, section, 10.0, side)};
   // WR-R54: the section home's run offers a 3D build first (no section: not taken); its
-  // stretch at the walk carries the TAKEN build's places not read (3), not the first's.
+  // stretch at the walk carries the TAKEN build's places not read (3, then 5 on its second
+  // piece: WR-R75), not the first's.
   plan.stretches[0].builds.insert(plan.stretches[0].builds.begin(), kOneGroup);
-  plan.stretches[0].unread_places = {12, 3};
+  plan.stretches[0].unread_places = {12, 3, 12, 5};
+  plan.stretches[0].stretch.places_xi = {0.0, 10.0};
+  plan.stretches[0].stretch.unread_places = {12, 12};
   ServingRoute route;
   route.store = EnergiesStore();
   for (std::int64_t o = 0; o < 10; o++)
@@ -1026,7 +1031,7 @@ TEST_CASE("IdentificationV2 serving THE DRIVER: the blocks to the ranks, the fal
           {
             if (st.build == section && st.polyline == plan.stretches[0].stretch.polyline)
             {
-              CHECK(st.unread_places == 3);
+              CHECK(st.unread_places == std::vector<std::uint8_t>{3, 5});
             }
           }
         });

@@ -119,8 +119,8 @@ struct ServedStretch
   std::int64_t run = -1;    // its index in HandOver::runs
   ServedBy by = ServedBy::kSectionOwner;
   std::vector<std::string> builds;
-  // Per build (the order of `builds`): its contact places the lookup did not read
-  // (LookupCandidate::unread_places, WR-R54).
+  // Per piece of stretch.places_xi, per build (the order of `builds`): its contact places
+  // the lookup did not read (LookupCandidate::unread_places, WR-R54; by piece: WR-R75).
   std::vector<std::uint8_t> unread_places;
   SectionStretch stretch;
 };
