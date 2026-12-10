@@ -436,6 +436,11 @@ nlohmann::json SourceMetadata(int source, const ServedPartResult &part, std::int
                   {"ContactUnreadRunsSections", c.unread_section_runs},
                   {"ContactUnreadPlacesSections", c.unread_section_places},
                   {"ContactBlindGroupsSections", c.blind_section_groups}};
+  for (std::size_t T = 0; T < kServedTypes; T++)  // review B m5: beside the counts
+  {
+    s["Reading"]["ContactUnreadServedShareSections"][kServedTypeNames[T]] =
+        c.unread_served_share[T];
+  }
   return s;
 }
 
@@ -627,6 +632,11 @@ void WriteServedOwnersTable(const std::string &path, const ServedSolve &solve,
                    fmt::format("{} {} (J)", kind, kServedTypeNames[T]));
     }
   }
+  for (std::size_t T = 0; T < kServedTypes; T++)  // review B m4: its target region at T
+  {
+    table.insert(Column::Integer(fmt::format("holds_{}", kServedTypeNames[T]),
+                                 fmt::format("holds target {}", kServedTypeNames[T])));
+  }
   if (!source_points.empty())  // a Maxwell run's (named edit E-23)
   {
     if (source_points.size() != raw.size())
@@ -687,6 +697,10 @@ void WriteServedOwnersTable(const std::string &path, const ServedSolve &solve,
     {
       table[fmt::format("served_{}", kServedTypeNames[T])] << r.served[T];
       table[fmt::format("thin_{}", kServedTypeNames[T])] << r.thin[T];
+    }
+    for (std::size_t T = 0; T < kServedTypes; T++)
+    {
+      table[fmt::format("holds_{}", kServedTypeNames[T])] << (served.holds[T] ? 1.0 : 0.0);
     }
     if (!source_points.empty())  // named edit E-23
     {

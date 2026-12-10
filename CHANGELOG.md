@@ -1316,6 +1316,15 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     such a record's thin is now its Type's whole's energy of it (`ThinFromWhole`), and that
     Type's U_T still reads "no entry". Served and corrected values unchanged. Switch-off
     outputs unchanged.
+  - IDENTIFICATION v2, THE PER-OWNER FILE SAYS WHICH TYPES A RECORD HOLDS (lane idv2-wire,
+    ruling WR-R77, review B's minor 4): a served record with target area but exactly 0 thin
+    energy (a region at 0 field) entered U_T unseen; surface-response-owners.csv now has
+    `holds_SA`, `holds_MS`, `holds_MA` (1 or 0: the totals' one predicate,
+    `HoldsTargetRegion`, over the Type's unboxed entries, else its whole); and review B's
+    minor 5: palace.json's counts of the section runs' places not read carry their energy
+    beside them, `ContactUnreadServedShareSections` (per Type, the served energy of the
+    runs holding any over that of every served record, `UnreadRunsServedShare`). Values
+    unchanged. Switch-off outputs unchanged.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the

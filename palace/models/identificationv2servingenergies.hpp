@@ -219,6 +219,9 @@ struct ServedRecord
   // Its device cells' energy formed (DeviceCellEnergies: a slot of the record occurs); a
   // D-READ record without it stays out of E_cons (WR-R17 (3)).
   bool cell_device_evaluated = false;
+  // It holds a target region at Type T (HoldsTargetRegion over the Type's slots: unboxed,
+  // else its whole; set by V2TotalsOf on the root; review B m4): the per-owner file's.
+  std::array<bool, kServedTypes> holds{};
   // Its pieces (WR-R77 (iv)): a placement's sub-slots; a run's one where a sub-interval of
   // it is kept (RunHoldsPiece; 0: every one left out). Counted, never read off an energy.
   std::int64_t pieces = 0;
@@ -307,6 +310,8 @@ struct ContactCounts
   // The section runs' contact runs and places the lookup did not read and their groups
   // left with no place read (the check blind there: WR-R54): the same at every part.
   double unread_section_runs = 0.0, unread_section_places = 0.0, blind_section_groups = 0.0;
+  // The served share of the runs holding any of them, per Type (UnreadRunsServedShare).
+  std::array<double, kServedTypes> unread_served_share{};
   double largest_passing = std::numeric_limits<double>::quiet_NaN(),
          smallest_refused = std::numeric_limits<double>::quiet_NaN();
   double spread_largest_passing = std::numeric_limits<double>::quiet_NaN(),

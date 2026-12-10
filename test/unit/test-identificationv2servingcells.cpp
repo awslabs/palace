@@ -1848,6 +1848,9 @@ TEST_CASE("IdentificationV2 serving A SERVED RECORD WITHOUT A TARGET REGION: can
   CHECK(v.corrected[0] == 37.0);
   CHECK(v.near_edge[0] == 2.0);
   CHECK(records[1].record.thin[0] == 0.0);
+  // Its holds (review B m4): k1 none; k3 one at 0 thin energy (by its area); k0, k2 one.
+  CHECK((records[0].holds[0] && !records[1].holds[0] && records[2].holds[0] &&
+         records[3].holds[0] && records[3].record.thin[0] == 0.0));
   CHECK(v.by_cause[static_cast<std::size_t>(ServedBy::kSectionOwner)][0] == 1.5);
   // The rows: k0 and k3 all entry 0's (k3 by its area), k2 entry 1's; k1 none (before D6
   // the rows stopped on it while U_T gained its 7).
@@ -1911,4 +1914,21 @@ TEST_CASE(
            c.blind_section_groups == 1.0));
   }
   CHECK((c0.unread_section_runs == 0.0 && none.blind_section_groups == 0.0));
+  // THEIR SERVED SHARE per Type (review B m5): runs 1 and 3 hold places not read; a raw
+  // record, another part's and a run-less (3D) one are weighed as the rule says.
+  std::vector<ServedRecord> records(5);
+  const std::array<std::tuple<std::int64_t, int, ServedBy, std::array<double, 3>>, 5> rec =
+      {{{1, 0, ServedBy::kSectionOwner, {2.0, 0.0, 1.0}},
+        {0, 0, ServedBy::kSectionOwner, {6.0, 0.0, 3.0}},
+        {3, 1, ServedBy::kSectionOwner, {5.0, 0.0, 0.0}},
+        {-1, 0, ServedBy::kStoredModel, {2.0, 4.0, 0.0}},
+        {3, 0, ServedBy::kRaw, {100.0, 100.0, 100.0}}}};
+  for (std::size_t k = 0; k < records.size(); k++)
+  {
+    runs[k].run = static_cast<std::int64_t>(k);
+    std::tie(records[k].run, records[k].record.field.field, records[k].record.by,
+             records[k].record.served) = rec[k];
+  }
+  CHECK(UnreadRunsServedShare(runs, records, 0) == std::array<double, 3>{0.2, 0.0, 0.25});
+  CHECK(UnreadRunsServedShare(runs, records, 1) == std::array<double, 3>{1.0, 0.0, 0.0});
 }

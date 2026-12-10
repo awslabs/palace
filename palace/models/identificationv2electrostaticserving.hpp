@@ -168,7 +168,9 @@ ElectrostaticServing ServeElectrostaticRun(
 // record (owner h, the hand-over's index, and owner c, the canonical index of the
 // OwnerCells axis, in two named columns (WR-R47 (2)); OwnerList row, run, cause, word,
 // the stored entry that served it by list, key and build (StoredEntryName; '-': not
-// served), served and thin energies per Type in J, the cell form's energies and word and,
+// served), served and thin energies per Type in J, whether it holds a target region per
+// Type (holds_<Type> 1 or 0, ServedRecord::holds: a 0 thin with a 1 is a region at 0 field;
+// review B m4), the cell form's energies and word and,
 // two columns a boxed target entry, its thin energy of the box's Type inside the box
 // (box_<index>, WR-R31) and its served energy given to the box (box_served_<index>,
 // WR-R42)) of each source.

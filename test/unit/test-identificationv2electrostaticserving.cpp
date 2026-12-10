@@ -678,6 +678,7 @@ TEST_CASE_METHOD(test::PerRankTempDir,
     ServedRecord &r = solve.records.emplace_back();
     r.record.owner = 4, r.record.row = 9, r.record.field.field = field, r.record.by = by;
     r.record.word = word, r.record.served[kSA] = served, r.record.thin[kSA] = 0.25;
+    r.holds[kSA] = (field == 0);  // review B m4
   }
   std::vector<SourceRawEnergies> raw(2);
   raw[0].source = 11, raw[1].source = 12;
@@ -705,6 +706,9 @@ TEST_CASE_METHOD(test::PerRankTempDir,
   CHECK(rows[1][Column("word")] == "NO-MODEL");
   CHECK(std::stod(rows[0][Column("served SA (J)")]) == 1.5);
   CHECK(std::stod(rows[1][Column("thin SA (J)")]) == 0.25);
+  CHECK((std::stod(rows[0][Column("holds target SA")]) == 1.0 &&
+         std::stod(rows[1][Column("holds target SA")]) == 0.0 &&
+         std::stod(rows[0][Column("holds target MA")]) == 0.0));
   CHECK(std::stod(rows[0][Column("owner h (hand-over index)")]) == 4.0);
   CHECK(std::stod(rows[0][Column("owner c (canonical index)")]) == 17.0);
   CHECK(std::stod(rows[1][Column("owner c (canonical index)")]) == -1.0);

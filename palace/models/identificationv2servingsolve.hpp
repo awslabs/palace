@@ -124,6 +124,12 @@ MaServed MaServedOf(std::size_t f, std::span<const ServedRecord> records,
 // (ServedRun::contact, ::sliver), added to `counts`.
 void AddSectionContactCounts(std::span<const ServedRun> runs, std::size_t f,
                              ContactCounts &counts);
+// THE SERVED SHARE OF THE RUNS WITH PLACES NOT READ at part f per Type (review B m5;
+// ContactCounts::unread_served_share): the served energy of the records of the runs with an
+// unread run, place or blind group, over that of every served record at f (0: none served).
+std::array<double, kServedTypes>
+UnreadRunsServedShare(std::span<const ServedRun> runs,
+                      std::span<const ServedRecord> records, std::size_t f);
 
 // THE SERVING OF ONE PART ON THE ROOT: its totals (V2TotalsOf, then ConsistentTotalOf), its
 // per-entry rows, the ledgers' identities (against P4's own ledger of the cut), the device

@@ -8,6 +8,7 @@
 #include <cmath>
 #include <map>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -228,6 +229,43 @@ void AddSectionContactCounts(std::span<const ServedRun> runs, std::size_t f,
   }
 }
 
+std::array<double, kServedTypes>
+UnreadRunsServedShare(std::span<const ServedRun> runs,
+                      std::span<const ServedRecord> records, std::size_t f)
+{
+  std::set<std::int64_t> unread;
+  for (const ServedRun &run : runs)
+  {
+    if (run.unread_runs > 0.0 || run.unread_places > 0.0 || run.blind_groups > 0.0)
+    {
+      unread.insert(run.run);
+    }
+  }
+  std::array<std::vector<double>, kServedTypes> of_unread, all;
+  for (const ServedRecord &r : records)
+  {
+    if (r.record.field.field != static_cast<std::int32_t>(f) || !RecordServed(r.record))
+    {
+      continue;
+    }
+    for (std::size_t T = 0; T < kServedTypes; T++)
+    {
+      all[T].push_back(r.record.served[T]);
+      if (r.run >= 0 && unread.count(r.run) > 0)
+      {
+        of_unread[T].push_back(r.record.served[T]);
+      }
+    }
+  }
+  std::array<double, kServedTypes> out{};
+  for (std::size_t T = 0; T < kServedTypes; T++)
+  {
+    const double total = owners::ExactSum(all[T]);
+    out[T] = (total != 0.0) ? owners::ExactSum(of_unread[T]) / total : 0.0;
+  }
+  return out;
+}
+
 ServedSolve ServeSolvedRun(mfem::ParMesh &mesh, const ServingRoute &route,
                            std::span<const SolvedPart> parts, const SolvedRun &run)
 {
@@ -387,6 +425,8 @@ ServedSolve ServeSolvedRun(mfem::ParMesh &mesh, const ServingRoute &route,
       out.parts[f].contacts =
           (f < served.contacts.size()) ? served.contacts[f] : ContactCounts{};
       AddSectionContactCounts(served.runs, f, out.parts[f].contacts);
+      out.parts[f].contacts.unread_served_share =
+          UnreadRunsServedShare(served.runs, served.records, f);  // review B m5
     }
     const auto &fespace = *parts[f].potential->ParFESpace();
     bool same = rules.has_value() && SameCellGeometry(first, at) &&

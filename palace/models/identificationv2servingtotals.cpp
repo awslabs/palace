@@ -407,6 +407,8 @@ void ThinFromWhole(std::size_t f, std::size_t T, const owners::CellLedger &ledge
       TotalsDefect(fmt::format("the label {} is not a record at part {}", label, f));
     }
     records[k].record.thin[T] = ledger.Energy(whole, label, 0);
+    records[k].holds[T] =
+        HoldsTargetRegion(ledger, std::array<std::int32_t, 1>{whole}, label);
   }
 }
 
@@ -451,11 +453,13 @@ V2Totals V2TotalsOf(std::size_t f, const owners::CellLedger &ledger,
         {
           TotalsDefect(fmt::format("the label {} is not a record at part {}", label, f));
         }
-        OwnerRecord &o = records[static_cast<std::size_t>(label)].record;
+        ServedRecord &sr = records[static_cast<std::size_t>(label)];
+        OwnerRecord &o = sr.record;
         o.thin[T] = theta;
+        sr.holds[T] = HoldsTargetRegion(ledger, slots[T], label);
         if (RecordServed(o))  // THE REPLACEMENT FORM (WR-R2 Q4 (A))
         {
-          if (HoldsTargetRegion(ledger, slots[T], label))  // else none of it (D6)
+          if (sr.holds[T])  // else none of it (D6)
           {
             corrected.push_back(-theta), corrected.push_back(o.served[T]);
             by[static_cast<std::size_t>(o.by)].push_back(theta);
