@@ -83,7 +83,7 @@ StrumpackSolverBase<StrumpackSolverType>::StrumpackSolverBase(
     MPI_Comm comm, SymbolicFactorization reorder, SparseCompression compression,
     double lr_tol, int butterfly_l, int lossy_prec, bool reorder_reuse, int print,
     bool factor_size_mapping, bool selective_inversion, bool cholesky)
-  : StrumpackSolverType(comm), comm(comm), cholesky(cholesky)
+  : StrumpackSolverType(comm), comm(comm), cholesky(cholesky), print(print)
 {
   // Configure the solver.
   this->SetPrintFactorStatistics(print > 1);
@@ -238,7 +238,8 @@ template <typename StrumpackSolverType>
 void StrumpackSolverBase<StrumpackSolverType>::CountCholeskyFronts() const
 {
   // After the first solve with a new operator, which factors it: say if a front was not
-  // positive definite (STRUMPACK factored it by LU instead: the solution is right).
+  // positive definite (STRUMPACK factored it by LU instead: the solution is right), and at
+  // a higher print level that every front was factored by Cholesky.
   if (!count_cholesky_fronts)
   {
     return;
@@ -252,6 +253,10 @@ void StrumpackSolverBase<StrumpackSolverType>::CountCholeskyFronts() const
                " STRUMPACK: {:d} of the {:d} fronts were not positive definite and were "
                "factored by LU instead of Cholesky\n",
                n_lu, n);
+  }
+  else if (print > 0)
+  {
+    Mpi::Print(comm, " STRUMPACK: the {:d} fronts were factored by Cholesky\n", n);
   }
 }
 

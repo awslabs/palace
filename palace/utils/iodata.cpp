@@ -1240,6 +1240,19 @@ void IoData::CheckConfiguration()
   // or sources of the other problem types, against the few tens of solves of one frequency
   // and excitation of a driven problem.
   solver.linear.strumpack_selective_inversion = (problem.type != ProblemType::DRIVEN);
+  // The Cholesky fronts of STRUMPACK (not a configuration key; linalg/strumpack.hpp), for
+  // the symmetric positive definite matrices of electrostatic and transient problems, when
+  // the fronts are not compressed. Not for the curl-curl matrix of a magnetostatic problem,
+  // which is only semi-definite outside the London domains, nor for the shifted
+  // preconditioner matrix of an eigenmode or driven problem, the coarse solve of its
+  // multigrid, where they gain nothing.
+#if defined(MFEM_USE_STRUMPACK)
+  solver.linear.strumpack_cholesky =
+      (problem.type == ProblemType::ELECTROSTATIC ||
+       problem.type == ProblemType::TRANSIENT) &&
+      solver.linear.strumpack_compression_type == SparseCompression::NONE &&
+      StrumpackHasCholeskyFronts();
+#endif
   // The block solve of the electrostatic sources (drivers/electrostaticblocksolve.hpp)
   // applies one exact factorization to several right-hand sides at once and hands each
   // source's block solution to that source's Krylov solve as its initial guess.
@@ -1274,29 +1287,6 @@ void IoData::CheckConfiguration()
     MFEM_VERIFY(!solver.electrostatic.response_correction,
                 "Electrostatic \"BlockSolveSize\" is not supported with a "
                 "\"ResponseCorrection\"!");
-  }
-  // Cholesky factorization of the dense fronts of STRUMPACK (linalg/strumpack.hpp).
-  if (solver.linear.strumpack_cholesky)
-  {
-    const auto &linear = solver.linear;
-    MFEM_VERIFY(
-        linear.type == LinearSolver::STRUMPACK,
-        "Linear \"STRUMPACKCholesky\" requires the linear solver \"Type\" STRUMPACK!");
-    MFEM_VERIFY(
-        problem.type == ProblemType::ELECTROSTATIC,
-        "Linear \"STRUMPACKCholesky\" is only supported for electrostatic problems!");
-    MFEM_VERIFY(linear.strumpack_compression_type == SparseCompression::NONE,
-                "Linear \"STRUMPACKCholesky\" is not supported with a "
-                "\"STRUMPACKCompressionType\" (it factors the dense fronts)!");
-    MFEM_VERIFY((boundaries.periodic.wave_vector == std::array<double, 3>{0.0, 0.0, 0.0}),
-                "Linear \"STRUMPACKCholesky\" requires a symmetric positive definite "
-                "preconditioner matrix (no Floquet wave vector)!");
-#if defined(MFEM_USE_STRUMPACK)
-    MFEM_VERIFY(StrumpackHasCholeskyFronts(),
-                "Linear \"STRUMPACKCholesky\" is not supported by this build's STRUMPACK "
-                "(it needs the Cholesky fronts of Palace's STRUMPACK patch and a CPU "
-                "build)!");
-#endif
   }
   // Magnetostatic superconducting domains, with a London depth.
   const bool london_domains =
