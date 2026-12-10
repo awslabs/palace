@@ -3086,6 +3086,15 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     beside their grid functions. The node's memory peak of a library leg, a spike right
     after the loop with the factorization still held, is gone. Every output is unchanged.
 
+  - THE CELL MATRIX'S BASIS VALUES KEPT BY THE POINT (decision 2596): the cut-cell matrix of
+    a library leg (`"CellMatrix"`) evaluated the field's and the transformation's nodal bases
+    at every rule point (an LU solve of each, a point); the points repeat from element to
+    element, so their values are kept by the element and the bits of the point (at most
+    120,000 points a table; a point past the cap is evaluated as before) and the
+    transformation's Jacobian, weight and point follow by MFEM's own steps. The pass takes
+    about half its time; every value is unchanged to the bit. A stage line of the log says
+    at how many points the values were kept.
+
   - THE BATCHED INTERFACE EVALUATION of the interface response matrices (ruling AC-R2 Q4;
     always on): the N coefficients of the pass share, at each sample, the neighbour
     transformations and the normal made by the first one

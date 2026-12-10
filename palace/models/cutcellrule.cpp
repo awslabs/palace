@@ -916,6 +916,57 @@ CellIndicator CellFromArrays(const std::vector<int> &slots,
   return {std::move(segments), radius, tie_tolerance, slot, dimension};
 }
 
+std::size_t ReferenceValueTable::KeyHash::operator()(const Key &key) const noexcept
+{
+  // The element's address and the three coordinates' bits, mixed word by word.
+  std::uint64_t h = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(key.fe));
+  for (const auto word : key.x)
+  {
+    h ^= word + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
+  }
+  return static_cast<std::size_t>(h);
+}
+
+const ReferenceValueTable::Values &
+ReferenceValueTable::Get(const mfem::FiniteElement &fe, const mfem::IntegrationPoint &ip)
+{
+  const Key key{&fe,
+                {std::bit_cast<std::uint64_t>(ip.x), std::bit_cast<std::uint64_t>(ip.y),
+                 std::bit_cast<std::uint64_t>(ip.z)}};
+  if (const auto it = table.find(key); it != table.end())
+  {
+    return it->second;
+  }
+  Values &values = (table.size() < kMaxPoints) ? table[key] : scratch;
+  past_cap += (&values == &scratch) ? 1 : 0;
+  values.dshape.SetSize(fe.GetDof(), fe.GetDim());
+  fe.CalcDShape(ip, values.dshape);
+  if (with_shape)
+  {
+    values.shape.SetSize(fe.GetDof());
+    fe.CalcShape(ip, values.shape);
+  }
+  return values;
+}
+
+void ReferenceValueTable::Transform(const mfem::FiniteElement &fe,
+                                    const mfem::DenseMatrix &point_mat,
+                                    const mfem::IntegrationPoint &ip,
+                                    mfem::DenseMatrix &jacobian,
+                                    mfem::DenseMatrix &inverse_jacobian, double &weight,
+                                    mfem::Vector &x)
+{
+  // MFEM's steps (fem/eltrans.cpp) with the same functions on the same operands.
+  const Values &values = Get(fe, ip);
+  jacobian.SetSize(point_mat.Height(), values.dshape.Width());
+  mfem::Mult(point_mat, values.dshape, jacobian);
+  inverse_jacobian.SetSize(jacobian.Width(), jacobian.Height());
+  mfem::CalcInverse(jacobian, inverse_jacobian);
+  weight = jacobian.Weight();
+  x.SetSize(point_mat.Height());
+  point_mat.Mult(values.shape, x);
+}
+
 CellMatrix AssembleCellMatrix(mfem::ParFiniteElementSpace &fespace,
                               const std::vector<const mfem::Vector *> &fields,
                               const Permittivity &epsilon, const CellIndicator &cell,
@@ -942,7 +993,9 @@ CellMatrix AssembleCellMatrix(mfem::ParFiniteElementSpace &fespace,
   ElementRules rules;
   mfem::Array<int> vdofs;
   mfem::DenseMatrix values, dshape, scaled, K, KV, contribution(n), eps(dim);
+  mfem::DenseMatrix jacobian, inverse_jacobian;
   mfem::Vector column, x(dim), element(dim + 1);
+  ReferenceValueTable field_values(false), geometry_values(true);
   for (int e = 0; e < mesh.GetNE(); e++)
   {
     const mfem::FiniteElement &fe = *fespace.GetFE(e);
@@ -972,10 +1025,13 @@ CellMatrix AssembleCellMatrix(mfem::ParFiniteElementSpace &fespace,
       for (int i = 0; i < rules.level[l].GetNPoints(); i++)
       {
         const auto &ip = rules.level[l].IntPoint(i);
-        T.SetIntPoint(&ip);
-        fe.CalcPhysDShape(T, dshape);
-        T.Transform(ip, x);
-        double w = ip.weight * T.Weight();
+        // CalcPhysDShape, T.Transform and T.Weight by MFEM's own steps, the elements' basis
+        // values kept by the point: the same functions on the same bits.
+        double weight = 0.0;
+        geometry_values.Transform(*T.GetFE(), T.GetPointMat(), ip, jacobian,
+                                  inverse_jacobian, weight, x);
+        mfem::Mult(field_values.Get(fe, ip).dshape, inverse_jacobian, dshape);
+        double w = ip.weight * weight;
         if (axisymmetric)
         {
           w *= RevolutionMeasure(x);
@@ -1014,6 +1070,12 @@ CellMatrix AssembleCellMatrix(mfem::ParFiniteElementSpace &fespace,
     Mpi::GlobalSum(n * n, result.matrix[l].GetData(), mesh.GetComm());
     Mpi::GlobalSum(dim + 1, result.moments[l].data(), mesh.GetComm());
   }
+  std::int64_t work[2] = {
+      static_cast<std::int64_t>(field_values.Kept() + geometry_values.Kept()),
+      static_cast<std::int64_t>(field_values.PastCap() + geometry_values.PastCap())};
+  Mpi::GlobalSum(2, work, mesh.GetComm());
+  result.points_kept = work[0];
+  result.points_past_cap = work[1];
   return result;
 }
 

@@ -9,6 +9,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <limits>
@@ -1239,7 +1240,122 @@ TEST_CASE("CutCellRule cell matrix equal at every rank count",
   }
 }
 
+// The bits of n doubles equal.
+bool SameBits(const double *a, const double *b, int n)
+{
+  return std::memcmp(a, b, sizeof(double) * static_cast<std::size_t>(n)) == 0;
+}
+
+TEST_CASE("CutCellRule the kept basis values are MFEM's evaluations to the bit",
+          "[CutCell][Serial]")
+{
+  // ReferenceValueTable against FiniteElement::CalcDShape and CalcShape and against the
+  // element transformation's Jacobian, inverse, weight and Transform, bit for bit, at the
+  // points of the cut rules of the fixture's cell (each point read twice: evaluated, then
+  // kept), with and without curved Nodes, in 2D and 3D.
+  for (const int dim : {2, 3})
+  {
+    for (const int nodes : {0, 2})
+    {
+      auto mesh = FixtureMesh(dim, nodes);
+      const auto cell = FixtureCell(dim);
+      mfem::H1_FECollection fec(3, dim);
+      mfem::FiniteElementSpace fespace(&mesh, &fec);
+      cutcell::ReferenceValueTable field_values(false), geometry_values(true);
+      mfem::IsoparametricTransformation T;
+      cutcell::ElementRules rules;
+      mfem::DenseMatrix dshape, jacobian, inverse;
+      mfem::Vector x, y;
+      int points = 0, equal = 0;
+      for (int e = 0; e < mesh.GetNE(); e++)
+      {
+        mesh.GetElementTransformation(e, &T);
+        if (!cutcell::BuildElementRules(T, cell, 4, rules))
+        {
+          continue;
+        }
+        const auto &fe = *fespace.GetFE(e);
+        for (const auto &rule : rules.level)
+        {
+          for (int i = 0; i < rule.GetNPoints(); i++)
+          {
+            const auto &ip = rule.IntPoint(i);
+            T.SetIntPoint(&ip);
+            dshape.SetSize(fe.GetDof(), dim);
+            fe.CalcDShape(ip, dshape);
+            T.Transform(ip, y);
+            for (int pass = 0; pass < 2; pass++)
+            {
+              double weight = 0.0;
+              geometry_values.Transform(*T.GetFE(), T.GetPointMat(), ip, jacobian, inverse,
+                                        weight, x);
+              const auto &kept = field_values.Get(fe, ip).dshape;
+              const double expected = T.Weight();
+              points++;
+              equal +=
+                  (SameBits(kept.GetData(), dshape.GetData(), dshape.Height() * dim) &&
+                   SameBits(jacobian.GetData(), T.Jacobian().GetData(), dim * dim) &&
+                   SameBits(inverse.GetData(), T.InverseJacobian().GetData(), dim * dim) &&
+                   SameBits(&weight, &expected, 1) &&
+                   SameBits(x.GetData(), y.GetData(), dim))
+                      ? 1
+                      : 0;
+            }
+          }
+        }
+      }
+      INFO("dim " << dim << ", nodes " << nodes << ": " << equal << " of " << points);
+      CHECK(points > 1000);
+      CHECK(equal == points);
+      CHECK(field_values.PastCap() == 0);
+    }
+  }
+}
+
+TEST_CASE("CutCellRule the kept basis values past the table's cap", "[CutCell][Serial]")
+{
+  // kMaxPoints distinct points fill the table; a further point is evaluated at each call,
+  // counted, and gives CalcShape's and CalcDShape's bits as a kept point does; a kept point
+  // read again is not counted.
+  constexpr std::size_t cap = cutcell::ReferenceValueTable::kMaxPoints, extra = 50;
+  mfem::H1_TriangleElement fe(2);
+  cutcell::ReferenceValueTable table(true);
+  mfem::DenseMatrix dshape(fe.GetDof(), 2);
+  mfem::Vector shape(fe.GetDof());
+  const auto point = [](std::size_t k)
+  {
+    mfem::IntegrationPoint ip;
+    ip.Init(0);
+    ip.x = 0.25 * static_cast<double>(k) / static_cast<double>(cap + extra);
+    ip.y = 0.5 * ip.x + 0.125;
+    return ip;
+  };
+  int compared = 0, equal = 0;
+  for (std::size_t k = 0; k < cap + extra; k++)
+  {
+    const auto ip = point(k);
+    const auto &values = table.Get(fe, ip);
+    if (k % 997 == 0 || k >= cap)
+    {
+      fe.CalcDShape(ip, dshape);
+      fe.CalcShape(ip, shape);
+      compared++;
+      equal += (SameBits(values.dshape.GetData(), dshape.GetData(), 2 * fe.GetDof()) &&
+                SameBits(values.shape.GetData(), shape.GetData(), fe.GetDof()))
+                   ? 1
+                   : 0;
+    }
+  }
+  CHECK(table.Kept() == cap);
+  CHECK(table.PastCap() == extra);
+  table.Get(fe, point(7));
+  CHECK(table.PastCap() == extra);
+  CHECK(compared > static_cast<int>(extra));
+  CHECK(equal == compared);
+}
+
 TEST_CASE("CutCellRule pruned equals uniform on a curved mesh", "[CutCell][Serial]")
+
 {
   // ERRATA E6 (4): on a curved element the pruning radius must bound the curved
   // sub-element. With order-2 Nodes |J| has degree 3 and the rule's order is 2p - 2 + 3, so

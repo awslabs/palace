@@ -5,8 +5,10 @@
 #define PALACE_MODELS_CUT_CELL_RULE_HPP
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 #include <mfem.hpp>
@@ -159,6 +161,59 @@ CellIndicator CellFromArrays(const std::vector<int> &slots,
 // The permittivity of an element by its attribute (a dim x dim matrix).
 using Permittivity = std::function<void(int attribute, mfem::DenseMatrix &epsilon)>;
 
+// The basis values of an element at a reference point, kept by the element object and the
+// bits of the point's coordinates: the cut rules' points repeat from element to element (a
+// whole element's rule and its dyadic images on the sub-elements) and each evaluation of a
+// nodal basis is an LU solve. A kept value holds the bits of the one evaluation
+// (FiniteElement::CalcDShape, with CalcShape for a transformation's element): the objects
+// that reach the cell matrix are simplices' (ElementMap verifies it first), owned by their
+// collection for the whole pass, and their values depend on the point alone.
+class ReferenceValueTable
+{
+public:
+  struct Values
+  {
+    mfem::Vector shape;        // CalcShape (a table made with shapes only)
+    mfem::DenseMatrix dshape;  // CalcDShape
+  };
+
+  // The points kept at most: 120,000 points of the field's values take about 0.1 GB at 35
+  // dofs in 3D (Order 4); a point past it is evaluated at each call (the same bits),
+  // counted.
+  static constexpr std::size_t kMaxPoints = 120000;
+
+  explicit ReferenceValueTable(bool with_shape) : with_shape(with_shape) {}
+
+  // The values of fe at ip (valid until the next call evaluated past the cap).
+  const Values &Get(const mfem::FiniteElement &fe, const mfem::IntegrationPoint &ip);
+
+  // The element transformation's values at ip from the kept values of its element fe (a
+  // table made with shapes) and its point matrix P: IsoparametricTransformation's own steps
+  // EvalJacobian (J = P dN), EvalInverseJ, EvalWeight (|J|) and Transform (x = P N).
+  void Transform(const mfem::FiniteElement &fe, const mfem::DenseMatrix &point_mat,
+                 const mfem::IntegrationPoint &ip, mfem::DenseMatrix &jacobian,
+                 mfem::DenseMatrix &inverse_jacobian, double &weight, mfem::Vector &x);
+
+  std::size_t Kept() const { return table.size(); }
+  std::size_t PastCap() const { return past_cap; }
+
+private:
+  struct Key
+  {
+    const mfem::FiniteElement *fe;
+    std::array<std::uint64_t, 3> x;
+    bool operator==(const Key &other) const { return fe == other.fe && x == other.x; }
+  };
+  struct KeyHash
+  {
+    std::size_t operator()(const Key &key) const noexcept;
+  };
+  std::unordered_map<Key, Values, KeyHash> table;
+  Values scratch;
+  bool with_shape;
+  std::size_t past_cap = 0;
+};
+
 // CALLER 1, THE BUILDERS' LEGS: at levels 2 and 3, the cell matrix M_ij = 1/2 INTEGRAL over
 // the cell of eps grad phi_i . grad phi_j over the fields phi_i (local vectors of the H1
 // space, every source a leg holds), and the cell's volume and first moments [1, x, y, (z)]
@@ -170,6 +225,10 @@ struct CellMatrix
 {
   std::array<mfem::DenseMatrix, 2> matrix;
   std::array<std::vector<double>, 2> moments;
+  // The pass's work, summed over the processes (the stage line): the rule points whose
+  // basis values were kept (ReferenceValueTable, both elements) and those evaluated past
+  // its cap.
+  std::int64_t points_kept = 0, points_past_cap = 0;
 };
 CellMatrix AssembleCellMatrix(mfem::ParFiniteElementSpace &fespace,
                               const std::vector<const mfem::Vector *> &fields,
