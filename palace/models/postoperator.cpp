@@ -2250,10 +2250,14 @@ void PostOperator<solver_t>::MeasureFloquetPortsPlaneWave() const
     }
     const auto &port_in = floquet_port_op.GetPort(*illuminated);
 
-    GridFunction E_inc(*E);
-    E_inc.Real() -= Es->Real();
-    E_inc.Imag() -= Es->Imag();
-    const auto S_inc = port_in.GetAllSParameters(E_inc);
+    // The projections are linear in the field, so those of E_inc = E - E_s are the
+    // differences of those of E and E_s, without a copy of the field.
+    const auto S_s = port_in.GetAllSParameters(*Es);
+    auto S_inc = port_in.GetAllSParameters(*E);
+    for (auto &[key, S] : S_inc)
+    {
+      S -= S_s.at(key);
+    }
     double power = 0.0;
     std::complex<double> S_ref = 0.0;
     bool ref_te = false;
@@ -2276,7 +2280,7 @@ void PostOperator<solver_t>::MeasureFloquetPortsPlaneWave() const
     measurement_cache.floquet_circular_output = false;
     for (const auto &[idx, port] : floquet_port_op)
     {
-      auto S_all = port.GetAllSParameters((idx == *illuminated) ? *Es : *E);
+      auto S_all = (idx == *illuminated) ? S_s : port.GetAllSParameters(*E);
       for (auto &[key, S] : S_all)
       {
         S /= a_inc;
