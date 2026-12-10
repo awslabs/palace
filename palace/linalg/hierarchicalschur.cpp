@@ -254,6 +254,15 @@ void SolveDiagonal(const T *d, int ld, const T *e, int k, T *x, int ldx, int m)
   }
 }
 
+// The time a process takes in the stages of the elimination of a front (see
+// EliminateFront): the factorizations of the blocks of the separator, with the solves of
+// the rows below them; the updates of each panel's columns after each block; and the
+// updates of the rest of the front by each panel.
+struct FrontSeconds
+{
+  double blocks = 0.0, panels = 0.0, rest = 0.0;
+};
+
 // The dense elimination of the first nv rows and columns of a symmetric front [V, B] on a
 // grid (F, the local part of this process, of which the lower triangle is referenced):
 // F_VV = P L D L^T P^T, D block diagonal of 1 x 1 and 2 x 2 blocks, by blocks of the grid's
@@ -262,10 +271,11 @@ void SolveDiagonal(const T *d, int ld, const T *e, int k, T *x, int ldx, int m)
 // W = A21 P L^-T and L21 = W D^-1 for the rows below, which update the panel's columns
 // after it; each panel of kPanelBlocks blocks then updates the lower triangle of the rest
 // of the front at once. That leaves F_BB - F_BV F_VV^-1 F_VB, the Schur complement on B, in
-// the lower triangle of the trailing block. Returns the flops of the elimination.
-// Collective on the grid's communicator.
+// the lower triangle of the trailing block. Returns the flops of the elimination, with the
+// time of its stages on this process if asked for. Collective on the grid's communicator.
 template <typename T>
-double EliminateFront(const BlockCyclicGrid &grid, std::vector<T> &F, int nv, int nb)
+double EliminateFront(const BlockCyclicGrid &grid, std::vector<T> &F, int nv, int nb,
+                      FrontSeconds *seconds = nullptr)
 {
   constexpr bool real = std::is_same_v<T, double>;
   const int n = nv + nb, mb = grid.BlockSize(), pw = kPanelBlocks * mb,
@@ -339,6 +349,7 @@ double EliminateFront(const BlockCyclicGrid &grid, std::vector<T> &F, int nv, in
       for (int k0 = c0; k0 < c1; k0 += mb)
       {
         const int kb = std::min(mb, c1 - k0), k1 = k0 + kb, prow = (k0 / mb) % nprow;
+        double t = MPI_Wtime();
         if (mycol == (k0 / mb) % npcol)
         {
           // The block's factors, from its process to those of its column.
@@ -405,17 +416,28 @@ double EliminateFront(const BlockCyclicGrid &grid, std::vector<T> &F, int nv, in
           }
         }
         // The panel's columns after the block, for its next blocks.
+        const double t_block = MPI_Wtime();
         if (k1 < c1)
         {
           update(n - k1, c1 - k1, kb, k1, k0, k1, k0 - c0, k1, k1);
         }
+        if (seconds)
+        {
+          seconds->blocks += t_block - t;
+          seconds->panels += MPI_Wtime() - t_block;
+        }
       }
       // The lower triangle of the rest of the front, by column blocks from the diagonal
       // down.
+      const double t_rest = MPI_Wtime();
       const int w = UpdateWidth(n - c1, mb);
       for (int j0 = c1; j0 < n; j0 += w)
       {
         update(n - j0, std::min(w, n - j0), width, j0, c0, j0, 0, j0, j0);
+      }
+      if (seconds)
+      {
+        seconds->rest += MPI_Wtime() - t_rest;
       }
     }
   }
@@ -1164,6 +1186,7 @@ void HierarchicalSchurSolverT<T>::Factor(bool first)
   // triangle of its front (the elimination references no other; see EliminateFront); then
   // each front is added up and eliminated.
   std::vector<double> level_seconds, level_flops, level_fastest;
+  std::vector<std::array<double, 10>> level_slowest;
   for (std::size_t l = 0; l < fronts.size(); l++)
   {
     Front &fr = fronts[l];
@@ -1241,10 +1264,25 @@ void HierarchicalSchurSolverT<T>::Factor(bool first)
     }
     const double t_assembled = Wall(comm);
     t_exchange += t_assembled - t;
-    double flops = EliminateFront(*fr.grid, fr.front, fr.nv, fr.nb);
-    flops = (Mpi::Rank(fr.comm) == 0) ? flops : 0.0;  // once per front
+    FrontSeconds stages;
+    double flops = EliminateFront(*fr.grid, fr.front, fr.nv, fr.nb, &stages);
     const double own =
         fr.grid->InGrid() ? MPI_Wtime() - t_assembled : std::numeric_limits<double>::max();
+    // The front's sizes, processes, time and stages (each of its slowest process), for
+    // the slowest front of the depth.
+    std::array<double, 10> slowest = {static_cast<double>(fr.nv),
+                                      static_cast<double>(fr.nb),
+                                      static_cast<double>(Mpi::Size(fr.comm)),
+                                      static_cast<double>(fr.grid->NumProcessRows()),
+                                      static_cast<double>(fr.grid->NumProcessCols()),
+                                      flops,
+                                      fr.grid->InGrid() ? own : 0.0,
+                                      stages.blocks,
+                                      stages.panels,
+                                      stages.rest};
+    MPI_Allreduce(MPI_IN_PLACE, slowest.data() + 6, 4, MPI_DOUBLE, MPI_MAX, fr.comm);
+    level_slowest.push_back(slowest);
+    flops = (Mpi::Rank(fr.comm) == 0) ? flops : 0.0;  // once per front
     t = Wall(comm);
     level_seconds.push_back(t - t_assembled);
     level_flops.push_back(flops);
@@ -1274,6 +1312,28 @@ void HierarchicalSchurSolverT<T>::Factor(bool first)
              "{:.2e} flops at {:.0f} Gflop/s), exchanges {:.1f} s\n",
              t - t_start + (first ? t_leaf : 0.0), t_leaf, t_own, t_fronts, by_level, flops,
              flops / std::max(t_fronts, 1.0e-9) / 1.0e9, t_exchange);
+
+  // The slowest front of each level: its sizes, processes and grid, and the time of the
+  // stages of its elimination (see EliminateFront).
+  for (std::size_t l = 0; l < level_slowest.size(); l++)
+  {
+    auto &f = level_slowest[l];
+    struct
+    {
+      double seconds;
+      int rank;
+    } mine = {f[6], Mpi::Rank(comm)};
+    MPI_Allreduce(MPI_IN_PLACE, &mine, 1, MPI_DOUBLE_INT, MPI_MAXLOC, comm);
+    MPI_Bcast(f.data(), static_cast<int>(f.size()), MPI_DOUBLE, mine.rank, comm);
+    Mpi::Print(
+        comm,
+        "  Fronts, level {:d}: the slowest of {:d} + {:d} rows on {:d} processes ({:d} "
+        "x {:d}) in {:.1f} s ({:.0f} Gflop/s): blocks {:.1f} s, panels {:.1f} s, the "
+        "rest {:.1f} s\n",
+        l + 1, static_cast<long long>(f[0]), static_cast<long long>(f[1]),
+        static_cast<int>(f[2]), static_cast<int>(f[3]), static_cast<int>(f[4]), f[6],
+        f[5] / std::max(f[6], 1.0e-9) / 1.0e9, f[7], f[8], f[9]);
+  }
 
   // Each leaf: its rows, its boundary, its processes, and the flops and the time (of its
   // slowest process) of its factorization.
