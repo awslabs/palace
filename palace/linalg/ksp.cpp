@@ -518,8 +518,7 @@ template <OperatorType OperType>
 BaseKspSolver<OperType>::BaseKspSolver(std::unique_ptr<IterativeSolver<OperType>> &&ksp,
                                        std::unique_ptr<Solver<OperType>> &&pc)
   : ksp(std::move(ksp)), pc(std::move(pc)), ksp_mult(0), ksp_mult_it(0), converged(false),
-    correction_exceeded(false), use_timer(false), auto_cycle_print(0), auto_cycle_its(0),
-    auto_cycle_factor(1.0)
+    correction_exceeded(false), use_timer(false), auto_cycle_print(0), auto_cycle_its(0)
 {
   if (this->pc)
   {
@@ -561,13 +560,8 @@ void BaseKspSolver<OperType>::SetAutoMultigridCycle(
   }
   auto_cycle_print = print;
   auto_cycle_its = 0;
-  auto *gmres = dynamic_cast<GmresSolver<OperType> *>(ksp.get());
-  MFEM_VERIFY(gmres || auto_cycle_gmg.empty(),
+  MFEM_VERIFY(auto_cycle_gmg.empty() || dynamic_cast<GmresSolver<OperType> *>(ksp.get()),
               "The choice of multigrid V-cycles requires the GMRES or FGMRES solver!");
-  if (gmres)
-  {
-    gmres->SetRecordResidualHistory(!auto_cycle_gmg.empty());
-  }
 }
 
 template <OperatorType OperType>
@@ -620,38 +614,20 @@ void BaseKspSolver<OperType>::Mult(const VecType &x, VecType &y) const
   ksp_mult++;
 }
 
-namespace
-{
-
-// Average reduction factor of the residual per iteration over the second half of a solve,
-// from its residual norms before the first and after each iteration.
-template <typename T>
-double LateReductionFactor(const std::vector<T> &res)
-{
-  const int n = static_cast<int>(res.size()) - 1;
-  if (n < 1 || !(res[n / 2] > 0.0))
-  {
-    return 1.0;
-  }
-  return std::pow(res[n] / res[n / 2], 1.0 / (n - n / 2));
-}
-
-}  // namespace
-
 template <OperatorType OperType>
 bool BaseKspSolver<OperType>::MultAutoCycle(const VecType &x, VecType &y, double &final_res,
                                             double &initial_res) const
 {
-  // The first solve uses symmetric V-cycles, and the second one-sided ones, without
-  // printing and limited to the smoothing work of the first: one which does not converge
-  // within it is finished with symmetric V-cycles. The one-sided V-cycles are kept unless
-  // the second solve is stopped at the limit and its residual also converges slower, per
-  // unit of work, over the second half of the solve. EXPERIMENT (PR 1233 review): the
-  // limit and the rate are per unit of smoothing work instead of per iteration (one-sided
-  // V-cycles with the smoothing order of each level do less work per iteration), and a
-  // second solve which converges within the limit keeps the one-sided V-cycles: the
-  // late convergence rates of two different right-hand sides differ by more than those
-  // of the V-cycles on production models.
+  // The first solve uses symmetric V-cycles, and the second one-sided ones, limited to the
+  // smoothing work of the first. The one-sided V-cycles are kept if the second solve
+  // converges within the limit, and otherwise the solve is finished with symmetric
+  // V-cycles, which are kept. With the smoothing order of each level (see
+  // GetOneSidedSmoothOrders), a one-sided iteration does less smoothing work at orders 3
+  // and above. The first system of an eigenvalue solve usually needs at least as many
+  // iterations as the second, so one-sided V-cycles which are slower by less than that
+  // still converge within the limit. Only solving the same system twice avoids that,
+  // because the late convergence rates of two right-hand sides differ by more than those
+  // of the V-cycles.
   auto &gmres = dynamic_cast<GmresSolver<OperType> &>(*ksp);
   auto SetOneSided = [this](bool one_sided)
   {
@@ -679,16 +655,12 @@ bool BaseKspSolver<OperType>::MultAutoCycle(const VecType &x, VecType &y, double
     if (its > 0 && !correction_exceeded)
     {
       auto_cycle_its = its;
-      auto_cycle_factor = LateReductionFactor(gmres.GetResidualHistory());
     }
     return converged;
   }
-  VecType y0;
-  y0.SetSize(y.Size());
-  y0.UseDevice(true);
-  y0 = y;
-  // Smoothing work of an iteration with one-sided V-cycles relative to symmetric ones, and
-  // the one-sided iterations with the work of the symmetric iterations of the first solve.
+
+  // The one-sided iterations with the smoothing work of the symmetric iterations of the
+  // first solve.
   double work_symmetric = 0.0, work_one_sided = 0.0;
   for (auto *gmg : auto_cycle_gmg)
   {
@@ -696,27 +668,25 @@ bool BaseKspSolver<OperType>::MultAutoCycle(const VecType &x, VecType &y, double
     work_one_sided += gmg->GetSmoothingWork(true);
   }
   const double work_ratio = (work_symmetric > 0.0 && work_one_sided > 0.0)
-                                ? work_one_sided / work_symmetric
+                                ? work_symmetric / work_one_sided
                                 : 1.0;
   const int max_it = ksp->GetMaxIter();
-  const auto print = ksp->GetPrintLevel();
   const int limit = std::min(
-      max_it, static_cast<int>(std::floor(auto_cycle_its / work_ratio * (1.0 + 1.0e-12))));
+      max_it, static_cast<int>(std::floor(auto_cycle_its * work_ratio * (1.0 + 1.0e-12))));
+  VecType y0;
+  y0.SetSize(y.Size());
+  y0.UseDevice(true);
+  y0 = y;
   ksp->SetMaxIter(limit);
-  ksp->SetPrintLevel(mfem::IterativeSolver::PrintLevel().None());
   SetOneSided(true);
   const int its = Solve(y);
   ksp->SetMaxIter(max_it);
-  ksp->SetPrintLevel(print);
   if ((converged && its == 0) || correction_exceeded)
   {
     return converged;  // The next solve is the second
   }
-  // Late reduction factor of the one-sided solve per symmetric iteration of work.
-  const double factor =
-      std::pow(LateReductionFactor(gmres.GetResidualHistory()), 1.0 / work_ratio);
-  const bool finish = !converged, one_sided = (!finish || factor < auto_cycle_factor);
-  if (finish)
+  const bool one_sided = converged;
+  if (!one_sided)
   {
     // Finish with symmetric V-cycles from the one-sided iterate, or else, with an initial
     // guess or a correction limit, which refer to the initial guess, repeat the solve. With
@@ -736,20 +706,15 @@ bool BaseKspSolver<OperType>::MultAutoCycle(const VecType &x, VecType &y, double
       Solve(y);
     }
   }
-  SetOneSided(one_sided);
   if (auto_cycle_print > 0)
   {
-    Mpi::Print(
-        ksp->GetComm(),
-        " Multigrid V-cycles: {} (second solve {} {:d} one-sided iterations{}, limit "
-        "{:d} for the work of the {:d} symmetric iterations of the first solve; "
-        "residual reduction over the second half of a solve, per symmetric "
-        "iteration of work: {:.3g} symmetric, {:.3g} one-sided)\n",
-        one_sided ? "one-sided" : "symmetric", finish ? "stopped at" : "converged in", its,
-        finish ? " and finished with symmetric V-cycles" : "", limit, auto_cycle_its,
-        auto_cycle_factor, factor);
+    Mpi::Print(ksp->GetComm(),
+               " Multigrid V-cycles: {} (the second solve {} within {:d} one-sided "
+               "iterations, the smoothing work of the {:d} symmetric iterations of the "
+               "first)\n",
+               one_sided ? "one-sided" : "symmetric",
+               one_sided ? "converged" : "did not converge", limit, auto_cycle_its);
   }
-  gmres.SetRecordResidualHistory(false);
   auto_cycle_gmg.clear();
   return converged;
 }

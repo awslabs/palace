@@ -66,12 +66,11 @@ protected:
   bool use_timer;
 
   // Multigrid preconditioners (not owned) whose V-cycles the first two solves choose, the
-  // print level for the choice, and the number of iterations and the late reduction factor
-  // of the residual of the first, symmetric, solve (no iterations before it).
+  // print level for the choice, and the number of iterations of the first, symmetric, solve
+  // (no iterations before it).
   mutable std::vector<GeometricMultigridSolver<OperType> *> auto_cycle_gmg;
   int auto_cycle_print;
   mutable int auto_cycle_its;
-  mutable double auto_cycle_factor;
 
   bool MultAutoCycle(const VecType &x, VecType &y, double &final_res,
                      double &initial_res) const;
@@ -104,9 +103,8 @@ public:
 
   // Choose between symmetric and one-sided V-cycles for these multigrid preconditioners on
   // the next two solves, with GMRES or FGMRES: the first uses symmetric V-cycles and the
-  // second one-sided ones, limited to the smoothing work of the first. The one-sided
-  // V-cycles are kept unless the second solve is stopped at the limit and its residual
-  // converges slower, per unit of work, over the second half of the solve.
+  // second one-sided ones, which are kept if it converges within the smoothing work of the
+  // first.
   void SetAutoMultigridCycle(std::vector<GeometricMultigridSolver<OperType> *> &&gmg,
                              int print);
 

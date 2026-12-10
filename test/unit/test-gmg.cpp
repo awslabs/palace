@@ -4,6 +4,7 @@
 #include <cmath>
 #include <complex>
 #include <memory>
+#include <tuple>
 #include <type_traits>
 #include <vector>
 #include <mfem.hpp>
@@ -73,8 +74,9 @@ struct ElectrostaticProblem
   }
 };
 
-// The shifted operator K - σ M of an eigenmode problem in a PEC cube at order 2, so with
-// p-multigrid and distributive relaxation smoothing, below the first eigenvalue 2π².
+// The shifted operator K - σ M of an eigenmode problem in a PEC cube, at order 2 by
+// default, so with p-multigrid and distributive relaxation smoothing, and by default below
+// the first eigenvalue 2π².
 struct ShiftedMaxwellProblem
 {
   Units units;
@@ -83,7 +85,8 @@ struct ShiftedMaxwellProblem
   std::unique_ptr<SpaceOperator> space_op;
   std::unique_ptr<ComplexOperator> K, C, M, A, P;
 
-  ShiftedMaxwellProblem(MultigridCycle cycle, int smooth_order = -1, int smooth_it = 1)
+  ShiftedMaxwellProblem(MultigridCycle cycle, int smooth_order = -1, int smooth_it = 1,
+                        int order = 2, double target = 3.0)
     : units(1.0, 1.0), iodata(units)
   {
     using namespace std::complex_literals;
@@ -96,7 +99,7 @@ struct ShiftedMaxwellProblem
     {
       iodata.boundaries.pec.attributes.push_back(smesh->bdr_attributes[i]);
     }
-    iodata.solver.order = 2;
+    iodata.solver.order = order;
     iodata.solver.linear.krylov_solver = KrylovSolver::GMRES;
     iodata.solver.linear.mg_cycle = cycle;
     iodata.solver.linear.mg_smooth_order = smooth_order;
@@ -107,7 +110,6 @@ struct ShiftedMaxwellProblem
     mesh.push_back(
         std::make_unique<Mesh>(std::make_unique<mfem::ParMesh>(Mpi::World(), *smesh)));
     space_op = std::make_unique<SpaceOperator>(iodata, mesh);
-    constexpr double target = 3.0;
     K = space_op->GetStiffnessMatrix<ComplexOperator>(Operator::DIAG_ONE);
     C = space_op->GetDampingMatrix<ComplexOperator>(Operator::DIAG_ZERO);
     M = space_op->GetMassMatrix<ComplexOperator>(Operator::DIAG_ZERO);
@@ -161,6 +163,34 @@ TEST_CASE("Geometric multigrid one-sided V-cycle smoothing orders", "[gmg][Seria
   REQUIRE(level_orders.front() < 3);
   CHECK(GetOneSidedSmoothOrders(spaces, 6) == GetOneSidedSmoothOrders(level_orders, 6));
   CHECK(GetOneSidedSmoothOrders(spaces, 6).back() == 12);
+}
+
+TEST_CASE("Geometric multigrid smoothing work", "[gmg][Serial][Parallel]")
+{
+  // The smoothing work of a V-cycle is the smoothing order times the number of unknowns,
+  // summed over the levels above the coarsest one, with pre- and post-smoothing for
+  // symmetric V-cycles. At order 3, one-sided V-cycles smooth the order 2 level at order 8
+  // instead of 6 + 6, so they do less work.
+  ElectrostaticProblem problem(MultigridCycle::AUTO);
+  auto &spaces = problem.laplace_op->GetH1Spaces();
+  const int smooth_order = problem.iodata.solver.linear.mg_smooth_order;
+  REQUIRE(smooth_order == 6);
+  InspectableKspSolver<Operator> ksp(problem.iodata, spaces);
+  ksp.SetOperators(*problem.K, *problem.K);
+  const auto &gmg =
+      dynamic_cast<GeometricMultigridSolver<Operator> &>(ksp.GetPreconditioner());
+  const auto one_sided_orders = GetOneSidedSmoothOrders(spaces, smooth_order);
+  double work_symmetric = 0.0, work_one_sided = 0.0;
+  for (std::size_t l = 1; l < spaces.GetNumLevels(); l++)
+  {
+    const double n = static_cast<double>(spaces.GetFESpaceAtLevel(l).GlobalTrueVSize());
+    work_symmetric += 2 * smooth_order * n;
+    work_one_sided += one_sided_orders[l] * n;
+  }
+  REQUIRE(spaces.GetNumLevels() == 3);
+  CHECK(gmg.GetSmoothingWork(false) == work_symmetric);
+  CHECK(gmg.GetSmoothingWork(true) == work_one_sided);
+  CHECK(work_one_sided < work_symmetric);
 }
 
 TEST_CASE("Geometric multigrid one-sided V-cycles", "[gmg][Serial][Parallel][GPU]")
@@ -346,16 +376,20 @@ TEST_CASE("Geometric multigrid V-cycle switch", "[gmg][Serial][Parallel][GPU]")
 TEST_CASE("Geometric multigrid V-cycles chosen on the first two solves",
           "[gmg][Serial][Parallel]")
 {
-  // With "Auto", the first solve uses symmetric V-cycles, and the second one-sided ones
-  // with at most as many iterations, or else is finished with symmetric ones. The next
-  // solves use the V-cycles whose residual converged faster over the second half of their
-  // solve. On the shifted Maxwell problem, these are the symmetric V-cycles with smoothing
-  // order 2, and the one-sided ones with order 1, which also need fewer iterations there.
+  // With "Auto", the first solve uses symmetric V-cycles, and the second one-sided ones,
+  // limited to the smoothing work of the first, or else finished with symmetric ones. The
+  // next solves use the one-sided V-cycles if the second solve converged within the limit,
+  // and otherwise the symmetric ones. On the shifted Maxwell problem at order 2, where both
+  // V-cycles do the same work per iteration, the one-sided ones are kept with smoothing
+  // order 1 and the symmetric ones with order 2. At order 3, with a target far above the
+  // first eigenvalue, the limit exceeds the iterations of the first solve, and the second
+  // solve stops there.
   MPI_Comm comm = Mpi::World();
-  for (int smooth_order : {1, 2})
+  for (auto [order, smooth_order, target] :
+       {std::tuple{2, 1, 3.0}, std::tuple{2, 2, 3.0}, std::tuple{3, 3, 8.0}})
   {
-    CAPTURE(smooth_order);
-    ShiftedMaxwellProblem problem(MultigridCycle::AUTO, smooth_order);
+    CAPTURE(order, smooth_order, target);
+    ShiftedMaxwellProblem problem(MultigridCycle::AUTO, smooth_order, 1, order, target);
     auto &nd_spaces = problem.space_op->GetNDSpaces();
     auto &h1_spaces = problem.space_op->GetH1Spaces();
     const int n = problem.A->Height();
@@ -398,17 +432,33 @@ TEST_CASE("Geometric multigrid V-cycles chosen on the first two solves",
       its_one_sided[k] = Solve(ksp_one_sided, x[k], u_one_sided[k]);
       its_symmetric[k] = Solve(ksp_symmetric, x[k], u_symmetric[k]);
     }
-    const bool one_sided = (smooth_order == 1);
-    for (int k = 0; k < 3; k++)
+
+    // The limit of the second solve: the one-sided iterations with the smoothing work of
+    // the symmetric iterations of the first.
+    const auto &gmg =
+        dynamic_cast<GeometricMultigridSolver<ComplexOperator> &>(ksp.GetPreconditioner());
+    const int limit =
+        static_cast<int>(std::floor(its_symmetric[0] * gmg.GetSmoothingWork(false) /
+                                    gmg.GetSmoothingWork(true) * (1.0 + 1.0e-12)));
+    const bool one_sided = (its_one_sided[1] <= limit);
+    if (order == 2)
     {
-      CHECK((its_one_sided[k] < its_symmetric[k]) == one_sided);
+      CHECK(limit == its_symmetric[0]);
+      CHECK(one_sided == (smooth_order == 1));
+      for (int k = 0; k < 3; k++)
+      {
+        CHECK((its_one_sided[k] < its_symmetric[k]) == one_sided);
+      }
+    }
+    else
+    {
+      CHECK(limit > its_symmetric[0]);
+      CHECK_FALSE(one_sided);
     }
 
-    // The first solve is symmetric, and the second one-sided, or else stopped at the
-    // iterations of the first and finished with symmetric V-cycles: from the one-sided
-    // iterate, or with an initial guess, again. The third uses the chosen V-cycles.
-    const bool finish = (its_one_sided[1] > its_symmetric[0]);
-    CHECK(finish == !one_sided);
+    // The first solve is symmetric, and the second one-sided, or else stopped at the limit
+    // and finished with symmetric V-cycles: from the one-sided iterate, or with an initial
+    // guess, again. The third uses the chosen V-cycles.
     auto CheckSolves = [&](InspectableKspSolver<ComplexOperator> &ksp_c,
                            const GeometricMultigridSolver<ComplexOperator> &gmg_c,
                            bool initial_guess)
@@ -419,19 +469,20 @@ TEST_CASE("Geometric multigrid V-cycles chosen on the first two solves",
       CHECK(RelativeDifference(comm, u, u_symmetric[0]) <= 1.0e-12);
       CHECK_FALSE(gmg_c.IsOneSided());
       const int its = Solve(ksp_c, x[1], u);
-      if (!finish)
+      if (one_sided)
       {
         CHECK(its == its_one_sided[1]);
         CHECK(RelativeDifference(comm, u, u_one_sided[1]) <= 1.0e-12);
       }
       else if (initial_guess)
       {
-        CHECK(its == its_symmetric[0] + its_symmetric[1]);
+        CHECK(its == limit + its_symmetric[1]);
         CHECK(RelativeDifference(comm, u, u_symmetric[1]) <= 1.0e-12);
       }
       else
       {
-        CHECK(its < its_symmetric[0] + its_symmetric[1]);
+        CHECK(its > limit);
+        CHECK(its < limit + its_symmetric[1]);
         problem.A->Mult(u, r);
         r -= x[1];
         CHECK(linalg::Norml2(comm, r) <= 1.0e-8 * linalg::Norml2(comm, x[1]));
@@ -442,8 +493,6 @@ TEST_CASE("Geometric multigrid V-cycles chosen on the first two solves",
       CHECK(RelativeDifference(comm, u, one_sided ? u_one_sided[2] : u_symmetric[2]) <=
             1.0e-12);
     };
-    const auto &gmg =
-        dynamic_cast<GeometricMultigridSolver<ComplexOperator> &>(ksp.GetPreconditioner());
     CheckSolves(ksp, gmg, false);
     InspectableKspSolver<ComplexOperator> ksp_guess(problem.iodata, nd_spaces, &h1_spaces);
     ksp_guess.SetOperators(*problem.A, *problem.P);

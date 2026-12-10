@@ -85,10 +85,6 @@ public:
   // Get the maximum number of iterations.
   int GetMaxIter() const { return max_it; }
 
-  // Get and set the level of printing during solves.
-  const mfem::IterativeSolver::PrintLevel &GetPrintLevel() const { return print_opts; }
-  void SetPrintLevel(const mfem::IterativeSolver::PrintLevel &print) { print_opts = print; }
-
   // Set the operator for the solver.
   void SetOperator(const OperType &op) override
   {
@@ -206,11 +202,6 @@ protected:
   RealType max_rel_correction;
   mutable bool correction_exceeded;
 
-  // Whether to record the residual norms of the stopping test, before the first and after
-  // each iteration of a solve, and those of the previous solve.
-  bool record_res_history;
-  mutable std::vector<RealType> res_history;
-
   // With CGS2 (see Arnoldi), the Hessenberg matrix before the Givens rotations, the upper
   // triangular U such that each V[j] before its reorthogonalization and normalization is
   // Σₗ U[l, j] V[l] in the final basis, s[j] before the latest rotation, and the power of
@@ -243,7 +234,7 @@ public:
   GmresSolver(MPI_Comm comm, int print)
     : IterativeSolver<OperType>(comm, print), max_dim(-1),
       gs_orthog(Orthogonalization::MGS), pc_side(PreconditionerSide::LEFT),
-      max_rel_correction(0.0), correction_exceeded(false), record_res_history(false)
+      max_rel_correction(0.0), correction_exceeded(false)
   {
   }
 
@@ -276,18 +267,6 @@ public:
 
   // Whether the previous solve was stopped by the correction limit.
   bool GetCorrectionExceeded() const { return correction_exceeded; }
-
-  // Record the residual norms of the stopping test in the next solves (see
-  // GetResidualHistory).
-  void SetRecordResidualHistory(bool record)
-  {
-    record_res_history = record;
-    res_history.clear();
-  }
-
-  // The residual norms of the stopping test in the previous solve, if recorded: before the
-  // first iteration, and after each one.
-  const std::vector<RealType> &GetResidualHistory() const { return res_history; }
 
   void Mult(const VecType &b, VecType &x) const override;
 };
@@ -328,8 +307,6 @@ protected:
   using GmresSolver<OperType>::sn;
   using GmresSolver<OperType>::cs;
   using GmresSolver<OperType>::max_rel_correction;
-  using GmresSolver<OperType>::record_res_history;
-  using GmresSolver<OperType>::res_history;
   using GmresSolver<OperType>::U;
   using GmresSolver<OperType>::full_u;
 
