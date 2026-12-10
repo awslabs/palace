@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <chrono>
 #include <cmath>
 #include <limits>
 #include <map>
@@ -21,6 +22,7 @@
 #include <mfem.hpp>
 #include "models/identificationv2contactruns.hpp"
 #include "models/identificationv2library.hpp"
+#include "models/identificationv2servingenergies.hpp"
 #include "models/identificationv2stations.hpp"
 #include "models/identificationv2walkmeshtables.hpp"
 #include "models/surfaceresponselocator.hpp"
@@ -171,39 +173,76 @@ std::vector<std::int64_t> StretchWork(const std::vector<SectionStretch> &stretch
   return work;
 }
 
+namespace
+{
+
+// A mesh vertex in um as the stations' vertex pass reads it.
+std::array<double, 3> VertexUm(mfem::ParMesh &mesh, int v, double length_scale)
+{
+  const Point3 x = WalkVertex(mesh, v);
+  return {x[0] / length_scale, x[1] / length_scale, x[2] / length_scale};
+}
+
+}  // namespace
+
+std::array<double, 6> StretchVertexBox(std::span<const double> polyline, double tau)
+{
+  std::array<double, 6> b = {
+      std::numeric_limits<double>::infinity(),  std::numeric_limits<double>::infinity(),
+      std::numeric_limits<double>::infinity(),  -std::numeric_limits<double>::infinity(),
+      -std::numeric_limits<double>::infinity(), -std::numeric_limits<double>::infinity()};
+  for (std::size_t k = 0; k < polyline.size(); k++)
+  {
+    b[k % 3] = std::min(b[k % 3], polyline[k] - tau);
+    b[3 + k % 3] = std::max(b[3 + k % 3], polyline[k] + tau);
+  }
+  return b;
+}
+
+std::array<double, 6> MeshVertexBox(mfem::ParMesh &mesh, double length_scale)
+{
+  std::array<double, 6> b = {
+      std::numeric_limits<double>::infinity(),  std::numeric_limits<double>::infinity(),
+      std::numeric_limits<double>::infinity(),  -std::numeric_limits<double>::infinity(),
+      -std::numeric_limits<double>::infinity(), -std::numeric_limits<double>::infinity()};
+  for (int v = 0; v < mesh.GetNV(); v++)
+  {
+    const auto u = VertexUm(mesh, v, length_scale);
+    for (int c = 0; c < 3; c++)
+    {
+      b[c] = std::min(b[c], u[c]);
+      b[3 + c] = std::max(b[3 + c], u[c]);
+    }
+  }
+  return b;
+}
+
 std::vector<StretchStations> StationsOnMesh(mfem::ParMesh &mesh,
                                             const std::vector<SectionStretch> &stretches,
                                             std::span<const int> rank_of, int order,
-                                            double length_scale, double tau)
+                                            double length_scale, double tau,
+                                            std::span<const std::int64_t> global)
 {
   MPI_Comm comm = mesh.GetComm();
   const int size = Mpi::Size(comm), rank = Mpi::Rank(comm);
-  MFEM_VERIFY(rank_of.size() == stretches.size(), "One owner rank a stretch!");
+  MFEM_VERIFY(rank_of.size() == stretches.size() &&
+                  (global.empty() || global.size() == stretches.size()),
+              "One owner rank a stretch (and one index in the whole list)!");
   std::vector<std::vector<double>> arclengths;
   std::vector<std::array<double, 6>> box;
   for (const auto &s : stretches)
   {
     arclengths.push_back(PolylineArclengths(s.polyline));
-    std::array<double, 6> b = {
-        std::numeric_limits<double>::infinity(),  std::numeric_limits<double>::infinity(),
-        std::numeric_limits<double>::infinity(),  -std::numeric_limits<double>::infinity(),
-        -std::numeric_limits<double>::infinity(), -std::numeric_limits<double>::infinity()};
-    for (std::size_t k = 0; k < s.polyline.size(); k++)
-    {
-      b[k % 3] = std::min(b[k % 3], s.polyline[k] - tau);
-      b[3 + k % 3] = std::max(b[3 + k % 3], s.polyline[k] + tau);
-    }
-    box.push_back(b);
+    box.push_back(StretchVertexBox(s.polyline, tau));
   }
   // Each rank's own vertices from the nodes (ruling P7-R58), in um; a vertex on a stretch's
-  // polyline within its span (to tau) sends (stretch, xi) to the stretch's owner rank. The
-  // cost is a pass over the stretches a vertex (a developer list's; named in the lane).
+  // polyline within its span (to tau) sends (stretch, xi) to the stretch's owner rank: the
+  // stretch by its index in the whole list. The cost is a pass over the rank's stretches a
+  // vertex: its own and those its vertices can meet when the list is a rank's part.
   std::vector<std::vector<double>> to(size);
   for (int v = 0; v < mesh.GetNV(); v++)
   {
-    const Point3 x = WalkVertex(mesh, v);
-    const std::array<double, 3> u = {x[0] / length_scale, x[1] / length_scale,
-                                     x[2] / length_scale};
+    const std::array<double, 3> u = VertexUm(mesh, v, length_scale);
     for (std::size_t i = 0; i < stretches.size(); i++)
     {
       const auto &b = box[i];
@@ -215,18 +254,45 @@ std::vector<StretchStations> StationsOnMesh(mfem::ParMesh &mesh,
       const auto xi = ArclengthOnPolyline(stretches[i].polyline, arclengths[i], u, tau);
       if (xi && *xi >= stretches[i].xi0 - tau && *xi <= stretches[i].xi1 + tau)
       {
-        to[rank_of[i]].insert(to[rank_of[i]].end(), {static_cast<double>(i), *xi});
+        to[rank_of[i]].insert(
+            to[rank_of[i]].end(),
+            {static_cast<double>(global.empty() ? static_cast<std::int64_t>(i) : global[i]),
+             *xi});
       }
     }
   }
   const auto from = Exchange(std::move(to), comm);
   std::vector<std::vector<double>> nodes(stretches.size());
+  bool defect = false;  // a message for a stretch this rank does not hold
   for (const auto &r : from)
   {
     for (std::size_t k = 0; k + 1 < r.size(); k += 2)
     {
-      nodes[static_cast<std::size_t>(r[k])].push_back(r[k + 1]);
+      // The stretch a message names (its index in the whole list) as this rank's.
+      const auto g = static_cast<std::int64_t>(r[k]);
+      std::size_t i = stretches.size();
+      if (global.empty())
+      {
+        i = (g >= 0 && static_cast<std::size_t>(g) < i) ? static_cast<std::size_t>(g) : i;
+      }
+      else if (const auto it = std::lower_bound(global.begin(), global.end(), g);
+               it != global.end() && *it == g)
+      {
+        i = static_cast<std::size_t>(it - global.begin());
+      }
+      if (i == stretches.size())
+      {
+        defect = true;
+        continue;
+      }
+      nodes[i].push_back(r[k + 1]);
     }
+  }
+  Mpi::GlobalOr(1, &defect, comm);
+  if (defect)
+  {
+    throw std::logic_error("IDENTIFICATION v2 STOP in the stations on the mesh: a vertex's "
+                           "message names a stretch its owner rank does not hold");
   }
   std::vector<StretchStations> out(stretches.size());
   for (std::size_t i = 0; i < stretches.size(); i++)
@@ -565,6 +631,9 @@ std::vector<StretchApplication> ApplySectionsAtStations(
               "stations a stretch!");
   const int order = fields[0]->ParFESpace()->GetMaxElementOrder(), m = order + 1;
   const double tau = settings.tau, ls = settings.length_scale;
+  const auto since = [](std::chrono::steady_clock::time_point t)
+  { return std::chrono::duration<double>(std::chrono::steady_clock::now() - t).count(); };
+  auto part_started = std::chrono::steady_clock::now();
   // THE OWNER'S ITEMS (design note 7.3): each station's wall placed and cut into its
   // sub-segments; each group's reading points as probes 2 tau long along +e_z.
   std::vector<StretchApplication> apps;
@@ -683,6 +752,21 @@ std::vector<StretchApplication> ApplySectionsAtStations(
   }
   SegmentWalker walker(walk, settings.delta_out);
   WalkSegments(walker, std::move(to), comm);
+  ServingPartAdd("the stations' items and their walk", since(part_started));
+  {  // what a rank works on: its own runs' stations; the wall pieces its cells hold
+    double own_stations = 0.0, held_pieces = 0.0;
+    for (const auto &app : apps)
+    {
+      own_stations += static_cast<double>(app.stations.size());
+    }
+    for (const auto &item : walker.items)
+    {
+      held_pieces += static_cast<double>(item.pieces.size());
+    }
+    ServingPartAdd("the stations (count)", own_stations);
+    ServingPartAdd("the stations' wall pieces (count)", held_pieces);
+  }
+  part_started = std::chrono::steady_clock::now();
   // THE PER-PIECE VALUES (design note 7.4 (2)): each held piece evaluated by its cell's
   // rank at its p + 1 parameters, every field; one record a piece to the item's owner: id,
   // t0, t1, then the values field after field.
@@ -702,7 +786,14 @@ std::vector<StretchApplication> ApplySectionsAtStations(
                                         item.p0[1] + u * (item.p1[1] - item.p0[1]),
                                         item.p0[2] + u * (item.p1[2] - item.p0[2])}));
       }
-      for (std::size_t fi = 0; fi < F; fi++)
+      if (integrand.pieces)  // every field at once: the shapes once a point
+      {
+        const auto before = r.size();
+        r.resize(before + F * ip.size());
+        integrand.pieces(fields, cell, ip, item.p0, item.p1,
+                         std::span<double>(r).subspan(before));
+      }
+      for (std::size_t fi = 0; fi < F && !integrand.pieces; fi++)
       {
         const auto before = r.size();
         r.resize(before + ip.size());
@@ -718,7 +809,11 @@ std::vector<StretchApplication> ApplySectionsAtStations(
       }
     }
   }
+  ServingPartAdd("the pieces' values", since(part_started));
+  part_started = std::chrono::steady_clock::now();
   const auto from = Exchange(std::move(to), comm);
+  ServingPartAdd("the values' exchange", since(part_started));
+  const ServingPartTimer products("the stations' products");
   // Per owned item its pieces, sorted by (t0, t1, values): the order every partition gives.
   const std::size_t record = 3 + F * m;
   std::vector<std::vector<std::vector<double>>> pieces(owned.size());

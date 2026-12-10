@@ -234,6 +234,12 @@ private:
     std::vector<std::size_t> unchecked;
   };
   std::map<std::string, SectionIndex> index2d_;
+  // By entry index: 1 where a section entry's problem passed CheckSectionProblem when the
+  // index was made (the check is pure): FindStation, which checks the station itself,
+  // then asks Within2DChecked for the pair; elsewhere Within2D, with its own checks.
+  std::vector<std::uint8_t> section_checked_;
+  // The same for a 3D entry's problem and CheckProblem3D (Find3D checks the owner's).
+  std::vector<std::uint8_t> problem_checked_;
   std::vector<std::size_t> SectionPlaces(const SectionIndex &index,
                                          const SectionProblem &station) const;
   std::map<std::string, std::vector<std::size_t>> box_entries_;  // by parent name

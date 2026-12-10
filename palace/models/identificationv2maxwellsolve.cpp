@@ -43,40 +43,6 @@ double Positive(double x, const char *what)
   return x;
 }
 
-// THE MA RECORDS OF THE SERVED BUILDS (the root's; W6a's reading in ServeSolvedRun): each
-// served record's build's entry read once, JSON only (MaRecordOf), by build name.
-std::map<std::string, std::optional<MaRecord>> MaRecordsOf(const ServingRoute &route,
-                                                           const StoreReadOptions &options,
-                                                           const ServedEnergies &served)
-{
-  std::map<std::string, std::optional<MaRecord>> ma;
-  StoreReadOptions json = options;
-  json.json_only = true;
-  const StoreIndex index = ReadStoreIndex(route.store, json);
-  for (const ServedRecord &k : served.records)
-  {
-    const std::string &name = RecordServed(k.record) ? ServedBuildOf(k, served) : "";
-    if (name.empty() || ma.count(name) > 0)
-    {
-      continue;
-    }
-    const auto row = std::find_if(index.rows.begin(), index.rows.end(),
-                                  [&](const StoreIndexRow &r) { return r.name == name; });
-    if (index.refusal || row == index.rows.end())
-    {
-      throw std::logic_error("a served build is not in the store's index: " + name);
-    }
-    const StoredBuild build = ReadStoredBuild(route.store, index, *row, false, json);
-    if (build.refusal)
-    {
-      throw std::logic_error("a served build's entry is refused at its second read: " +
-                             name);
-    }
-    ma.emplace(name, MaRecordOf(build.entry));
-  }
-  return ma;
-}
-
 // The feet of the run's reads that are no anchor (WM-R5), summed over ranks in double.
 std::pair<double, double> FeetCounts(const MaxwellServingState &state, MPI_Comm comm)
 {
@@ -235,9 +201,15 @@ MaxwellServedSolve ServeMaxwellSolvedRun(mfem::ParMesh &mesh, const ServingRoute
   std::vector<std::vector<double>> raw_entry(n);
   for (std::size_t F = 0; F < n; F++)
   {
+    auto part_started = std::chrono::steady_clock::now();
+    const auto since = [](std::chrono::steady_clock::time_point t)
+    { return std::chrono::duration<double>(std::chrono::steady_clock::now() - t).count(); };
     const CellClassTable table = table_of(F);
+    ServingPartAdd("a field's class table (the root's, sent)", since(part_started));
+    part_started = std::chrono::steady_clock::now();
     const CellClassifier classify(cells.geometry, table, route.handover, route.owner_row,
                                   to_um);
+    ServingPartAdd("a field's classifier", since(part_started));
     const SurfaceDensity density = [&](std::int32_t e, std::size_t, int be, const Point3 &x)
     { return whole_density(e, F, be, x); };
     DensityPart field_part;
@@ -326,7 +298,15 @@ MaxwellServedSolve ServeMaxwellSolvedRun(mfem::ParMesh &mesh, const ServingRoute
       comm, fields,
       [&](std::size_t F)
       {
+        const auto since = [](std::chrono::steady_clock::time_point t)
+        {
+          return std::chrono::duration<double>(std::chrono::steady_clock::now() - t)
+              .count();
+        };
+        auto part_started = std::chrono::steady_clock::now();
         const CellClassTable table = table_of(F);
+        ServingPartAdd("a field's class table (the root's, sent)", since(part_started));
+        part_started = std::chrono::steady_clock::now();
         std::optional<CellClassifier> classify;
         std::string error;  // told on every rank before the collectives below
         try
@@ -338,6 +318,8 @@ MaxwellServedSolve ServeMaxwellSolvedRun(mfem::ParMesh &mesh, const ServingRoute
           error = std::string("the cells' classes: ") + e.what();
         }
         StopOnAnyRank(comm, error);
+        ServingPartAdd("a field's classifier", since(part_started));
+        const ServingPartTimer timer("a field's PORT-IN-CELL and device cells");
         out.port_in_cell[F] = PortInCellCounts(
             comm, port_keys.size(), 1, record_served.size(),
             [&](std::size_t p, std::size_t) -> std::int64_t
@@ -357,10 +339,9 @@ MaxwellServedSolve ServeMaxwellSolvedRun(mfem::ParMesh &mesh, const ServingRoute
   Mpi::GlobalSum(1, &port_count, comm);
   out.port_points = port_count;
   // E_cons (E_raw = the field's time-averaged electric energy) and MA's numbers.
+  const auto &ma = ServedMaRecords(comm, route, run.options, whole);
   try
   {
-    const auto ma = root ? MaRecordsOf(route, run.options, whole)
-                         : std::map<std::string, std::optional<MaRecord>>{};
     for (std::size_t F = 0; root && F < n; F++)
     {
       ConsistentTotalOf(F, whole.records, joule * fields[F].raw_total,
@@ -435,7 +416,13 @@ MaxwellDeviceCellEnergies(MPI_Comm comm, std::span<const MaxwellSolvedField> fie
     Mpi::GlobalAnd(1, &same, comm);
     if (!same)
     {
-      rules = DeviceCellRules(fespace, at, F);
+      // Other cells on the held rules' space: an element whose near segments and owned
+      // slots are the held rules' keeps its rules (the electrostatic route's form, WR-R41
+      // (2)); else a fresh build.
+      const bool held =
+          rules.has_value() && &fespace == fields[rules_field].re->ParFESpace();
+      rules = held ? DeviceCellRules(fespace, at, F, std::move(*rules), first)
+                   : DeviceCellRules(fespace, at, F);
       rules_field = F, out.rule_builds++;
     }
     DeviceCellEnergies(*rules, fespace, MaxwellCellIntegrand(*fields[F].re, *fields[F].im),
@@ -445,10 +432,12 @@ MaxwellDeviceCellEnergies(MPI_Comm comm, std::span<const MaxwellSolvedField> fie
       first = std::move(at);
     }
   }
-  PrintServingStage(comm,
-                    fmt::format("the device cells: {} fields on {} rules", fields.size(),
-                                out.rule_builds),
-                    started);
+  const std::string parts = ServingPartsWords(comm);
+  PrintServingStage(
+      comm,
+      fmt::format("the device cells: {} fields on {} rules; its other parts: {}",
+                  fields.size(), out.rule_builds, parts),
+      started);
   return out;
 }
 

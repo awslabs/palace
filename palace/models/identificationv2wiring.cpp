@@ -424,6 +424,7 @@ HandedStations StationsHandedOf(const DeviceStageResult &device,
   in.unit_m = facts.unit_m;
   in.R_header = facts.R_header;
   in.process = limited ? nlohmann::json() : StationProcessOf(process);
+  bool process_checked = false;  // of in.process, unchanged over the loop
   for (std::size_t k = 0; k < S.s.size(); k++)
   {
     if (limited)
@@ -435,7 +436,9 @@ HandedStations StationsHandedOf(const DeviceStageResult &device,
     const int side = (l >= 0 && static_cast<std::size_t>(l) < preflight.layer_side.size())
                          ? preflight.layer_side[l].side
                          : 0;
-    StationSmp smp = StationSmpOf(in, k, side);
+    // The SMP's text is read by nobody here (the cause, the problem, the weight and the
+    // side are); the run's one process block is checked at the first station reaching it.
+    StationSmp smp = StationSmpOf(in, k, side, false, &process_checked);
     if (!smp.cause.empty())
     {
       h.open_face += (smp.cause == "STATION-CHECK" &&
@@ -1228,9 +1231,11 @@ WiredLookup WireLookup(MPI_Comm comm, const ResponseCorrection &request,
     const double n = std::max<double>(1.0, static_cast<double>(problems.size()));
     Mpi::Print(comm,
                "Identification v2 wiring, stage times: the section lookup {:.2f} s (the "
-               "slowest rank {:.2f} s; {:d} pairs tested, {:.1f} a station)\n",
+               "slowest rank {:.2f} s; {:d} pairs for the stations one by one, {:.1f} a "
+               "station; the {:d} distinct problems answered once each, on {:d} ranks)\n",
                since(spread), slowest, answers.pairs_tested,
-               static_cast<double>(answers.pairs_tested) / n);
+               static_cast<double>(answers.pairs_tested) / n, answers.distinct,
+               answers.ranks);
   }
   // The candidates' contacts over the ranks (WR-R41 (3)).
   std::vector<std::pair<std::string, std::string>> offered =
@@ -1247,6 +1252,7 @@ WiredLookup WireLookup(MPI_Comm comm, const ResponseCorrection &request,
                     contacts_offered = offered.size();
   offered.clear();
   double find3d_seconds = 0.0;
+  std::array<std::size_t, 2> packed = {0, 0};
   out.handover = BroadcastHandOver(
       comm,
       [&]() -> HandOver
@@ -1268,7 +1274,7 @@ WiredLookup WireLookup(MPI_Comm comm, const ResponseCorrection &request,
         seconds_3d = since(run);
         return h;
       },
-      ReadHandOverPolicy(request, request.preflight_only));
+      ReadHandOverPolicy(request, request.preflight_only), &packed);
   const std::string memory = ServingMemoryWords(comm);  // collective (WR-R41 (4))
   Mpi::Print(comm,
              "Identification v2 wiring, stage times: the 3D lookup of {:d} owners and the "
@@ -1282,16 +1288,29 @@ WiredLookup WireLookup(MPI_Comm comm, const ResponseCorrection &request,
              memory);
   const HandOver &h = out.handover;
   out.owner_row = BroadcastOwnerRows(comm, handed.owner_row);
-  if (out.owner_row.size() != h.owners.size())
+  if (out.owner_row.size() != h.OwnerCount())
   {
     throw std::logic_error("the wiring: the owners' rows are not one a hand-over owner");
   }
   out.builds = BroadcastNames(comm, names);
-  std::int64_t bytes =
-      Mpi::Root(comm) ? static_cast<std::int64_t>(PackHandOver(h).size()) : 0;
-  MPI_Bcast(&bytes, 1, MPI_INT64_T, 0, comm);
-  out.handover_bytes = static_cast<std::size_t>(bytes);
-  auto files = HandOverDumpFiles(h);
+  out.handover_bytes = packed[0], out.handover_rank_bytes = packed[1];
+  // The dump's files are made where they are written: on the root (its hand-over is the
+  // whole); a failure there is told to every rank before the next collective.
+  std::map<std::string, std::string> files;
+  std::string dump_stop;
+  if (Mpi::Root(comm))
+  {
+    try
+    {
+      files = HandOverDumpFiles(h);
+    }
+    catch (const std::exception &e)
+    {
+      dump_stop =
+          std::string("IDENTIFICATION v2 STOP in the hand-over's dump: ") + e.what();
+    }
+  }
+  StopOnRootText(comm, dump_stop);
   EnsureDirectory(dir / "handover", comm);
   if (Mpi::Root(comm))
   {

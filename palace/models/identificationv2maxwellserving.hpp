@@ -52,6 +52,26 @@ std::vector<double> IntegrateLinePieces(WalkMesh &walk, std::span<const LinePiec
                                         std::span<const MaxwellFieldParts> fields,
                                         double tau);
 
+// THE SAME VALUES WITH THE WORK LEVELLED OVER THE RANKS (collective): the line integrals
+// sit where the walls are, not where the elements are. From every rank's piece count: the
+// target is the mean a rank; a rank holding more than `above` targets whose cells are
+// first-order Nedelec tetrahedra integrates the target itself and GIVES the rest, at most
+// 2^19 pieces a round dealt over its window of the ranks below the target, each piece as
+// its cell's inverse Jacobian and local dofs (once a packet) and its points; a helping
+// rank runs the arithmetic the cell's rank runs (one body of code, never inlined) on the
+// same numbers and sends the values back: every value has the bits IntegrateLinePieces
+// gives it. THE ORDER: every packet goes out first (the giving ranks' rounds), then every
+// rank integrates its own pieces and the packets it got, then the values go back a round
+// at a time: a helping rank works beside the giving rank, not after it. A piece in any
+// other cell stays with its rank. A throw of a rank's own work is raised after the
+// rounds (the caller tells it on every rank).
+inline constexpr double kLineLevelAbove = 1.25;
+std::vector<double> IntegrateLinePiecesLevelled(WalkMesh &walk,
+                                                std::span<const LinePiece> pieces,
+                                                std::span<const WalkVisit> visits,
+                                                std::span<const MaxwellFieldParts> fields,
+                                                double tau, double above = kLineLevelAbove);
+
 // The same for pieces of any segments (commit MX2b: R2.3's feet): piece i's segment is
 // segment_of(i) (its ends p0, p1 are read); IntegrateLinePieces is this with its visits'
 // segments. Not collective.

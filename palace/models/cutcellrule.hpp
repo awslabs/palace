@@ -66,6 +66,11 @@ public:
   int Slot() const { return slot; }
   int Dimension() const { return dimension; }
   bool Empty() const { return segments.empty(); }
+  // The segments' count, a segment's slot and the tie tolerance (the multi-slot routine's
+  // one-pass minima and its sub-elements' lists read them).
+  std::size_t Size() const { return segments.size(); }
+  int SegmentSlot(std::size_t k) const { return segments[k].slot; }
+  double TieTolerance() const { return tie_tolerance; }
 
   // The indicator at a physical point.
   bool Contains(const double *x) const;
@@ -134,9 +139,13 @@ struct PartitionWork
 // THE ROUTINE FOR SEVERAL OWNED SLOTS AT ONCE (PRUNED; ruling WR-R33): rules[i] and the
 // return's [i] = BuildElementRules(T, the cell of `cell`'s segments owning slots[i], ...)
 // BIT FOR BIT (`cell`'s own slot is not read), the geometry formed once for every slot: the
-// root ball's near segments, each sub-element ball's minima per slot (SlotMinima), each
-// sampled point's nearest distance and foot (Nearest); a sub-element is refined while a
-// slot leaves it undecided and carries the slots it is undecided for. Slots distinct.
+// root ball's near segments, each sub-element ball's minima per slot (SlotMinima's, in one
+// pass over the segments within reach of the ball: the minimum a slot group, then the best
+// and the second best over the groups), each sampled point's nearest distance and foot
+// (Nearest's, over the sub-element's segments within reach); a sub-element is refined
+// while a slot leaves it undecided and carries the slots it is undecided for and the
+// segments within radius + 2 r + tie_tolerance of its ball (a segment beyond that reach
+// decides nothing inside the ball). Slots distinct.
 std::vector<bool> BuildSlotRules(mfem::ElementTransformation &T, const CellIndicator &cell,
                                  const std::vector<int> &slots, int rule_order,
                                  std::vector<ElementRules> &rules, PartitionWork &work);

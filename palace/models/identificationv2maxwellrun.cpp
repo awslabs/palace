@@ -31,6 +31,7 @@
 #include "utils/constants.hpp"
 #include "utils/enum_string.hpp"
 #include "utils/iodata.hpp"
+#include "utils/memoryreporting.hpp"
 #include "utils/timer.hpp"
 
 namespace palace::identv2
@@ -723,12 +724,40 @@ MaxwellFieldBatch::MaxwellFieldBatch(
 {
 }
 
+std::size_t MaxwellBatchFields(double node_bytes, double field_bytes)
+{
+  if (!(node_bytes > 0.0) || !(field_bytes > 0.0))
+  {
+    return 1;  // nothing measured: one field a batch
+  }
+  const double n = std::floor(kMaxwellHeldShare * node_bytes / field_bytes);
+  return !(n >= 1.0) ? 1
+         : n >= static_cast<double>(kMaxwellFieldsPerBatchMost)
+             ? kMaxwellFieldsPerBatchMost
+             : static_cast<std::size_t>(n);
+}
+
 void MaxwellFieldBatch::Add(std::array<std::unique_ptr<mfem::ParGridFunction>, 2> parts,
                             const MaxwellFieldRaw &raw)
 {
+  if (cap == 0)  // the run's first field: the byte law's fields a batch, once
+  {
+    const long field = 8L * (static_cast<long>(parts[0]->Size()) + parts[1]->Size());
+    const auto node = memory_reporting::GetCurrentNodeMemoryStats(mesh.GetComm());
+    const auto most =
+        memory_reporting::ComputeNodeMemoryStats("a held field", field, mesh.GetComm());
+    cap = MaxwellBatchFields(static_cast<double>(node.min), static_cast<double>(most.max));
+    Mpi::Print(
+        mesh.GetComm(),
+        "Identification v2 Maxwell batch law: the held fields may take {:.1f} % of "
+        "a node's resident memory at the first field ({} bytes on the node with the "
+        "least); a field holds {} bytes on the node with the most: {} fields a batch "
+        "(at most {})\n",
+        100.0 * kMaxwellHeldShare, node.min, most.max, cap, kMaxwellFieldsPerBatchMost);
+  }
   held.push_back(std::move(parts));
   raw_held.push_back(raw);
-  if (held.size() >= kMaxwellFieldsPerBatch)
+  if (held.size() >= cap)
   {
     Serve();
   }
@@ -749,7 +778,7 @@ void MaxwellFieldBatch::Serve()
       mesh.GetComm(),
       "Identification v2 Maxwell batch: fields {} to {} ({} held of the cap {}: {:.0f} "
       "bytes over the ranks)\n",
-      served, served + held.size() - 1, held.size(), kMaxwellFieldsPerBatch, bytes);
+      served, served + held.size() - 1, held.size(), cap, bytes);
   ServeMaxwellBatch(iodata, request, mat_op, surf, mesh, route, fields, raw_held, table,
                     record);
   served += held.size();

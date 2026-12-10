@@ -22,6 +22,7 @@
 #include "models/identificationv2provider.hpp"
 #include "models/identificationv2serving.hpp"
 #include "models/identificationv2splitstage.hpp"
+#include "models/identificationv2spread.hpp"
 #include "models/identificationv2statement.hpp"
 #include "models/identificationv2wiring.hpp"
 #include "models/surfaceresponseidentification.hpp"
@@ -500,6 +501,10 @@ RouteIdentification(const config::ElectrostaticSolverData::ResponseCorrectionDat
   PreflightWrite preflight;                          // package P6's (commit a2)
   std::unique_ptr<WiringRoot> wiring;                // package P6's (commit a4)
   owners::OwnerCellsRootInput cells_input;           // package P4's, from P5's (root)
+  // The root's spread (identificationv2spread.hpp): while the root runs the stages below,
+  // the other ranks answer the blocks of independent items it packs for them, until its
+  // Finish.
+  RootSpread spread(comm);
   if (Mpi::Root(comm))
   {
     // P1's files (made before the fold) and P2's (kStatementDumpFileNames) in the one
@@ -517,7 +522,7 @@ RouteIdentification(const config::ElectrostaticSolverData::ResponseCorrectionDat
     if (table_stop.empty())
     {
       table_stop = DeviceStageOnRoot(iodata, stage, chains, statement, extent_um, *device,
-                                     files, station_files, lines);
+                                     files, station_files, lines, &spread);
     }
     // PACKAGE P5 (its design note 2.1, 14 commit 6): on the root after P3b's stage, from
     // P3's and P3b's results; its files and line beside theirs. Nothing is served by it.
@@ -577,6 +582,7 @@ RouteIdentification(const config::ElectrostaticSolverData::ResponseCorrectionDat
     stage.gathered = BoundaryTriangles();
     Mpi::Print(comm, "{}", lines);
   }
+  spread.Finish();
   // PACKAGE P4 (its design note 8.6, 11 commit 5; rulings P4-R41, R42): on every rank after
   // P5's stage when the root has no stop pending; its files and line beside the others'.
   // Nothing is served by it.
@@ -647,6 +653,7 @@ RouteIdentification(const config::ElectrostaticSolverData::ResponseCorrectionDat
   route->handover = std::move(wired.handover),
   route->owner_row = std::move(wired.owner_row);
   route->builds = std::move(wired.builds), route->handover_bytes = wired.handover_bytes;
+  const std::size_t rank_bytes = wired.handover_rank_bytes;
   route->root = std::move(wiring);
   if (Mpi::Root(comm))
   {
@@ -654,8 +661,9 @@ RouteIdentification(const config::ElectrostaticSolverData::ResponseCorrectionDat
         std::make_unique<owners::OwnerCellsRootInput>(std::move(cells_input));
   }
   Mpi::Print(comm,
-             "Identification v2 serving: the hand-over holds {:d} bytes on every rank\n",
-             route->handover_bytes);
+             "Identification v2 serving: the hand-over holds {:d} bytes on the root; every "
+             "other rank holds its index of {:d} bytes (no answer, no run, no record)\n",
+             route->handover_bytes, rank_bytes);
   // A FULL run: the serving plan on the root with its ledgers L1, L4, L2 (lane idv2-wire,
   // W2; a failing one is a named stop on every rank); an electrostatic run without adaptive
   // rounds goes on with the route held for the serving after its solve (W6b), a Maxwell one

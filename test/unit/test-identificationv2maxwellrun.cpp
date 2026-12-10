@@ -708,3 +708,27 @@ TEST_CASE_METHOD(
     CHECK(served.rows.empty());
   }
 }
+
+TEST_CASE("IdentificationV2 Maxwell run THE BATCH LAW: the held fields' share of a node's "
+          "memory gives the fields a batch, within one and its most",
+          "[identificationv2][Serial]")
+{
+  // MaxwellBatchFields: floor(kMaxwellHeldShare x node / field), at least 1, at most
+  // kMaxwellFieldsPerBatchMost; 1 when a number is missing (zero, negative, not a number).
+  const double GiB = 1073741824.0, MiB = 1048576.0;
+  CHECK(kMaxwellHeldShare == 0.05);
+  CHECK(MaxwellBatchFields(60.0 * GiB, 1.0 * GiB) == 3);
+  CHECK(MaxwellBatchFields(60.0 * GiB, 1.0 * GiB + 1.0) == 2);  // floor, never above
+  CHECK(MaxwellBatchFields(20.0 * GiB, 1.0 * GiB) == 1);
+  CHECK(MaxwellBatchFields(19.0 * GiB, 1.0 * GiB) == 1);  // below one: one field a batch
+  CHECK(MaxwellBatchFields(131.0 * GiB, 92.0 * MiB) == kMaxwellFieldsPerBatchMost);
+  CHECK(MaxwellBatchFields(1.0e300, 1.0e-300) == kMaxwellFieldsPerBatchMost);
+  REQUIRE(kMaxwellFieldsPerBatchMost == 4);
+  CHECK(MaxwellBatchFields(70.0 * MiB, MiB) == 3);  // 3.5: the floor
+  CHECK(MaxwellBatchFields(90.0 * MiB, MiB) == 4);  // 4.5: the most
+  for (const double bad : {0.0, -1.0, std::numeric_limits<double>::quiet_NaN()})
+  {
+    CHECK(MaxwellBatchFields(bad, MiB) == 1);
+    CHECK(MaxwellBatchFields(GiB, bad) == 1);
+  }
+}

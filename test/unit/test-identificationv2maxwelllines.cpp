@@ -6,7 +6,9 @@
 #include <cmath>
 #include <cstdint>
 #include <iterator>
+#include <limits>
 #include <stdexcept>
+#include <string>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -14,6 +16,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include "models/identificationv2maxwelllines.hpp"
 #include "models/identificationv2maxwellserving.hpp"
+#include "models/identificationv2servingenergies.hpp"
 #include "models/identificationv2walkmeshtables.hpp"
 #include "utils/communication.hpp"
 
@@ -610,6 +613,37 @@ TEST_CASE("IdentificationV2 Maxwell lines: the Gauss count is exact on a random 
     E.SetFromTrueDofs(tv);
     const MaxwellFieldParts parts[1] = {{&E, nullptr}};
     const auto values = IntegrateLinePieces(walk, local, visits, parts, kTau);
+    {
+      // THE LEVELLED FORM: a rank above the mean piece count gives its pieces beyond it
+      // to the ranks below (above = 0: always; the product's bar; never): every value has
+      // IntegrateLinePieces's bits, one part and two; at two ranks or more pieces are
+      // really given (the stage line's count).
+      const MaxwellFieldParts both[1] = {{&E, &E}};
+      const auto alone = IntegrateLinePieces(walk, local, visits, both, kTau);
+      (void)ServingPartsWords(MPI_COMM_WORLD);  // the counts from here
+      CHECK(IntegrateLinePiecesLevelled(walk, local, visits, both, kTau, 0.0) == alone);
+      const std::string words = ServingPartsWords(MPI_COMM_WORLD);
+      const std::string key = "the line pieces given to helping ranks (count) ";
+      const auto at = words.find(key);
+      CHECK(at != std::string::npos);
+      const auto given =
+          (at != std::string::npos) ? std::stod(words.substr(at + key.size())) : 0.0;
+      // Pieces are given exactly when a rank holds more than the mean (rounded up) and a
+      // rank less: the plan's rule (every cell here a first-order tetrahedron).
+      double total = static_cast<double>(local.size());
+      Mpi::GlobalSum(1, &total, MPI_COMM_WORLD);
+      const double target = std::ceil(total / Mpi::Size(MPI_COMM_WORLD));
+      double more = (static_cast<double>(local.size()) > target) ? 1.0 : 0.0,
+             less = (static_cast<double>(local.size()) < target) ? 1.0 : 0.0;
+      Mpi::GlobalMax(1, &more, MPI_COMM_WORLD);
+      Mpi::GlobalMax(1, &less, MPI_COMM_WORLD);
+      CHECK((given > 0.0) == (more > 0.0 && less > 0.0));
+      CHECK(IntegrateLinePiecesLevelled(walk, local, visits, both, kTau) == alone);
+      CHECK(IntegrateLinePiecesLevelled(walk, local, visits, parts, kTau, 0.0) == values);
+      CHECK(IntegrateLinePiecesLevelled(walk, local, visits, parts, kTau,
+                                        std::numeric_limits<double>::infinity()) == values);
+      (void)ServingPartsWords(MPI_COMM_WORLD);
+    }
     double worst = 0.0, fewer = 0.0, scale = 0.0;
     for (std::size_t k = 0; k < local.size(); k++)
     {

@@ -9,12 +9,14 @@
 #include <chrono>
 #include <climits>
 #include <cstring>
+#include <iterator>
 #include <map>
 #include <numeric>
 #include <set>
 #include <stdexcept>
 #include <string>
 #include <tuple>
+#include <unordered_map>
 #include <utility>
 #include "models/identificationv2contactruns.hpp"
 #include "models/identificationv2preflight.hpp"
@@ -210,22 +212,29 @@ StationAnswers AnswerStations(const LibraryLookup &lookup,
 {
   StationAnswers out;
   out.answers.reserve(stations.size());
+  out.pairs.reserve(stations.size()), out.refused.reserve(stations.size());
   for (const auto &st : stations)
   {
+    std::int64_t pairs = 0;  // this station's, counted by FindStation before any throw
     try
     {
-      out.answers.push_back(lookup.FindStation(st, &out.pairs_tested));
+      out.answers.push_back(lookup.FindStation(st, &pairs));
+      out.refused.push_back(0);
     }
     catch (const LookupInputError &e)
     {
       out.answers.push_back(InputRefused(e.what()));
+      out.refused.push_back(1);
     }
     catch (...)
     {
+      out.pairs_tested += pairs;
       out.stop_at = static_cast<std::int64_t>(out.answers.size());
       out.stop = std::current_exception();
       break;
     }
+    out.pairs.push_back(pairs);
+    out.pairs_tested += pairs;
   }
   return out;
 }
@@ -637,12 +646,66 @@ HandOver UnpackHandOver(std::string_view bytes)
   return h;
 }
 
+HandOver SlimHandOver(const HandOver &h)
+{
+  HandOver s;
+  s.index_only = true;
+  s.index_owners = h.OwnerCount(), s.index_runs = h.RunCount();
+  s.run_claim_kind.reserve(s.index_runs);
+  for (std::size_t r = 0; r < s.index_runs; r++)
+  {
+    s.run_claim_kind.push_back(h.RunClaimKind(r));
+  }
+  s.owner_runs_off = h.owner_runs_off, s.owner_runs = h.owner_runs;
+  s.wedge_off = h.wedge_off, s.wedge = h.wedge;
+  s.counts = h.counts, s.run = h.run;
+  s.pairs_refused = h.pairs_refused, s.pairs_serving = h.pairs_serving;
+  s.raised = h.raised, s.summary = h.summary;
+  return s;
+}
+
+namespace
+{
+
+// The index form packed: its two counts and the runs' claim kinds, then the hand-over's
+// own packed form of the rest (its owners, runs and records are empty there).
+std::string PackIndexHandOver(const HandOver &s)
+{
+  Writer w;
+  w.Put<std::uint64_t>(s.index_owners), w.Put<std::uint64_t>(s.index_runs);
+  w.Put(s.run_claim_kind);
+  w.out += PackHandOver(s);
+  return std::move(w.out);
+}
+
+HandOver UnpackIndexHandOver(std::string_view bytes)
+{
+  Reader r{bytes};
+  const auto owners = r.Get<std::uint64_t>(), runs = r.Get<std::uint64_t>();
+  auto kinds = r.Values<std::uint8_t>();
+  HandOver s = UnpackHandOver(bytes.substr(r.at));
+  if (kinds.size() != runs || !s.owners.empty() || !s.runs.empty())
+  {
+    throw std::runtime_error(std::string(kLookupSite) +
+                             ": a damaged index of the hand-over");
+  }
+  s.index_only = true, s.index_owners = owners, s.index_runs = runs;
+  s.run_claim_kind = std::move(kinds);
+  return s;
+}
+
+}  // namespace
+
 HandOver BroadcastHandOver(MPI_Comm comm, const std::function<HandOver()> &work,
-                           const HandOverPolicy &policy)
+                           const HandOverPolicy &policy, std::array<std::size_t, 2> *packed)
 {
   int rank = 0;
   MPI_Comm_rank(comm, &rank);
+  // bytes: on the root the whole hand-over packed, then what is broadcast (the slim
+  // form packed, or a stop's text); on the other ranks what they receive.
   std::string bytes;
+  HandOver whole;  // the root's
+  std::size_t whole_bytes = 0;
   std::array<std::int64_t, 2> head = {0, 0};  // 0 a hand-over, 1 a stop; the byte count
   if (rank == 0)
   {
@@ -665,6 +728,20 @@ HandOver BroadcastHandOver(MPI_Comm comm, const std::function<HandOver()> &work,
     {
       head[0] = 1, bytes = std::string(kLookupSite) + ": an unknown exception";
     }
+    if (head[0] == 0)
+    {
+      // The root's hand-over is what every rank held before: unpacked from its bytes.
+      try
+      {
+        whole_bytes = bytes.size();
+        whole = UnpackHandOver(bytes);
+        bytes = PackIndexHandOver(SlimHandOver(whole));
+      }
+      catch (const std::exception &e)
+      {
+        head[0] = 1, bytes = e.what();
+      }
+    }
     head[1] = static_cast<std::int64_t>(bytes.size());
   }
   MPI_Bcast(head.data(), 2, MPI_INT64_T, 0, comm);
@@ -678,7 +755,11 @@ HandOver BroadcastHandOver(MPI_Comm comm, const std::function<HandOver()> &work,
   {
     throw std::runtime_error(bytes);
   }
-  return UnpackHandOver(bytes);
+  if (packed)
+  {
+    *packed = {rank == 0 ? whole_bytes : bytes.size(), bytes.size()};
+  }
+  return rank == 0 ? std::move(whole) : UnpackIndexHandOver(bytes);
 }
 
 namespace
@@ -902,12 +983,30 @@ StationAnswers AnswerBlock(const std::string &library, const std::string &block)
   }
   catch (...)
   {
-    out.answers.clear(), out.stop_at = 0, out.stop = std::current_exception();
+    out.answers.clear(), out.pairs.clear(), out.refused.clear();
+    out.stop_at = 0, out.stop = std::current_exception();
   }
   return out;
 }
 
 // The reply to the root: pairs tested, seconds, a stop's text, the answers.
+// A station's group key: the bytes of what FindStation reads of it with no declared box
+// (its sheet side, its sheet's name, its whole problem) but its number.
+std::string StationKey(const LookupStation &s)
+{
+  Writer w;
+  PutStation(w, s);
+  return w.out.substr(sizeof(std::int64_t));
+}
+
+// The distinct problems a rank answers in the spread (the ranks that answer are as many
+// as these blocks need: the section entries go to them alone). A SIZE THAT TRADES SECONDS
+// FOR MEMORY: each rank that answers holds the store's section entries while it does (0.6
+// GiB on a chip of 22,545 representatives) and a distinct problem costs it about 1.5 ms
+// there: 8,192 a rank: 53 ranks for that chip's 426,778 distinct problems at any rank
+// count, about 15 s.
+constexpr std::int64_t kStationBlock = 8192;
+
 std::string PackReply(const StationAnswers &a, double seconds)
 {
   Writer w;
@@ -920,6 +1019,7 @@ std::string PackReply(const StationAnswers &a, double seconds)
   {
     PutAnswer(w, answer);
   }
+  w.Put(a.pairs), w.Put(a.refused);  // one an answer
   return w.out;
 }
 
@@ -943,10 +1043,23 @@ void MergeReply(StationAnswers &out, const std::string &reply, std::int64_t lo,
   {
     throw std::runtime_error(std::string(kLookupSite) + ": a rank's answers are short");
   }
+  std::vector<LookupAnswer> answers;
+  answers.reserve(static_cast<std::size_t>(answered));
   for (std::int64_t k = 0; k < answered; k++)
   {
-    out.answers.push_back(GetAnswer(r));
+    answers.push_back(GetAnswer(r));
   }
+  const auto pairs = r.Values<std::int64_t>();
+  const auto refused = r.Values<std::uint8_t>();
+  if (static_cast<std::int64_t>(pairs.size()) != answered ||
+      static_cast<std::int64_t>(refused.size()) != answered)
+  {
+    throw std::runtime_error(std::string(kLookupSite) + ": a rank's answers are short");
+  }
+  out.answers.insert(out.answers.end(), std::make_move_iterator(answers.begin()),
+                     std::make_move_iterator(answers.end()));
+  out.pairs.insert(out.pairs.end(), pairs.begin(), pairs.end());
+  out.refused.insert(out.refused.end(), refused.begin(), refused.end());
   if (stopped)
   {
     out.stop_at = lo + answered;
@@ -961,6 +1074,8 @@ StationAnswers SpreadStationAnswers(MPI_Comm comm, const LibraryLookup *lookup,
                                     double *slowest)
 {
   const int P = Mpi::Size(comm);
+  int me = 0;
+  MPI_Comm_rank(comm, &me);
   const bool root = Mpi::Root(comm);
   const auto started = std::chrono::steady_clock::now();
   const auto since = [&]()
@@ -968,31 +1083,105 @@ StationAnswers SpreadStationAnswers(MPI_Comm comm, const LibraryLookup *lookup,
     return std::chrono::duration<double>(std::chrono::steady_clock::now() - started)
         .count();
   };
-  // The head: 1 spread; 0 answered on the root alone (one rank, or declared boxes); 2 the
-  // root could not pack its section entries (a stop). Then the stations' count.
-  std::array<std::int64_t, 2> head = {0, 0};
+  // head: the mode (0 the root alone, 1 the spread, 2 the root failed), the distinct
+  // problems D, the ranks K that answer them (the root one of them).
+  std::array<std::int64_t, 3> head = {0, 0, 1};
   std::string library, failed;
+  // THE GROUPS (no declared box): stations of the same key hold the same problem on the
+  // same sheet side: one answer. group: by station; first: a group's first station.
+  bool grouped = false;
+  std::vector<std::int64_t> group, first;
+  std::vector<LookupStation> distinct;  // the groups' first stations, where grouped
   if (root)
   {
-    head[1] = static_cast<std::int64_t>(stations->size());
     try
     {
-      library =
-          (P > 1 && lookup->options().boxes.empty()) ? PackSectionEntries(*lookup) : "";
-      head[0] = library.empty() ? 0 : 1;
+      grouped = lookup->options().boxes.empty();
+      if (grouped)
+      {
+        std::unordered_map<std::string, std::int64_t> at;
+        group.reserve(stations->size());
+        for (std::size_t s = 0; s < stations->size(); s++)
+        {
+          const auto [it, fresh] = at.try_emplace(StationKey((*stations)[s]),
+                                                  static_cast<std::int64_t>(first.size()));
+          if (fresh)
+          {
+            first.push_back(static_cast<std::int64_t>(s));
+          }
+          group.push_back(it->second);
+        }
+        distinct.reserve(first.size());
+        for (const auto s : first)
+        {
+          distinct.push_back((*stations)[static_cast<std::size_t>(s)]);
+        }
+      }
+      const auto D = static_cast<std::int64_t>(grouped ? first.size() : stations->size());
+      // At least two ranks answer where there are two and two problems: the spread is
+      // the way of every run of several ranks, a small one among them.
+      const std::int64_t blocks = (D + kStationBlock - 1) / kStationBlock;
+      const std::int64_t K =
+          grouped
+              ? std::min<std::int64_t>(P, std::max<std::int64_t>(D >= 2 ? 2 : 1, blocks))
+              : 1;
+      library = (K > 1) ? PackSectionEntries(*lookup) : "";
+      head = {K > 1 ? 1 : 0, D, K};
     }
     catch (const std::exception &e)
     {
       failed = e.what(), head[0] = 2;
     }
   }
-  MPI_Bcast(head.data(), 2, MPI_INT64_T, 0, comm);
-  StationAnswers out;
+  MPI_Bcast(head.data(), 3, MPI_INT64_T, 0, comm);
+  const std::int64_t D = head[1], K = head[2];
+  // The answers of the distinct problems (of every station where not grouped), then each
+  // station's: its group's answer; an input refusal's words carry the station's number, so
+  // such a group is answered a station at a time, here.
+  const auto expand = [&](StationAnswers of) -> StationAnswers
+  {
+    if (!grouped)
+    {
+      of.distinct = D, of.ranks = K;
+      return of;
+    }
+    StationAnswers out;
+    out.distinct = D, out.ranks = K;
+    const auto answered = static_cast<std::int64_t>(of.answers.size());
+    out.answers.reserve(stations->size());
+    for (std::size_t s = 0; s < stations->size(); s++)
+    {
+      const std::int64_t g = group[s];
+      if (g >= answered)  // the first station of the first group not answered: the stop
+      {
+        out.stop_at = static_cast<std::int64_t>(s), out.stop = of.stop;
+        break;
+      }
+      if (of.refused[static_cast<std::size_t>(g)])
+      {
+        StationAnswers one =
+            AnswerStations(*lookup, std::span<const LookupStation>(&(*stations)[s], 1));
+        out.pairs_tested += one.pairs_tested;
+        if (one.stop)
+        {
+          out.stop_at = static_cast<std::int64_t>(s), out.stop = one.stop;
+          break;
+        }
+        out.answers.push_back(std::move(one.answers.front()));
+        continue;
+      }
+      out.answers.push_back(of.answers[static_cast<std::size_t>(g)]);
+      out.pairs_tested += of.pairs[static_cast<std::size_t>(g)];
+    }
+    return out;
+  };
   if (head[0] != 1)
   {
+    StationAnswers out;
     if (root && head[0] == 0)
     {
-      out = AnswerStations(*lookup, *stations);
+      out = expand(grouped ? AnswerStations(*lookup, distinct)
+                           : AnswerStations(*lookup, *stations));
     }
     else if (root)
     {
@@ -1004,8 +1193,23 @@ StationAnswers SpreadStationAnswers(MPI_Comm comm, const LibraryLookup *lookup,
     }
     return out;
   }
-  BcastBytes(comm, library);
-  const auto lo = [&](int r) { return head[1] * r / P; };  // block r: [lo(r), lo(r + 1))
+  // THE RANKS THAT ANSWER: K of them at an even stride (block i on rank i P / K; block 0
+  // on the root): the section entries go to them alone, in one broadcast among them.
+  const auto rank_of = [&](std::int64_t i) { return static_cast<int>(i * P / K); };
+  std::int64_t mine = -1;
+  for (std::int64_t i = 0; i < K && mine < 0; i++)
+  {
+    mine = (rank_of(i) == me) ? i : -1;
+  }
+  MPI_Comm answering = MPI_COMM_NULL;
+  MPI_Comm_split(comm, mine >= 0 ? 0 : MPI_UNDEFINED, me, &answering);
+  if (mine < 0)
+  {
+    return StationAnswers();
+  }
+  BcastBytes(answering, library);
+  MPI_Comm_free(&answering);
+  const auto lo = [&](std::int64_t i) { return D * i / K; };  // block i: [lo(i), lo(i + 1))
   if (!root)
   {
     const auto block = RecvBytes(comm, 0);
@@ -1022,50 +1226,51 @@ StationAnswers SpreadStationAnswers(MPI_Comm comm, const LibraryLookup *lookup,
       reply = PackReply(stop, since());
     }
     SendBytes(comm, reply, 0);
-    return out;
+    return StationAnswers();
   }
-  // The root: each block sent (a block it could not pack: sent empty, its stop kept).
-  std::vector<std::exception_ptr> unsent(static_cast<std::size_t>(P));
-  for (int r = 1; r < P; r++)
+  std::vector<std::exception_ptr> unsent(static_cast<std::size_t>(K));
+  for (std::int64_t i = 1; i < K; i++)
   {
     Writer w;
     try
     {
-      w.Put<std::uint64_t>(static_cast<std::uint64_t>(lo(r + 1) - lo(r)));
-      for (auto s = lo(r); s < lo(r + 1); s++)
+      w.Put<std::uint64_t>(static_cast<std::uint64_t>(lo(i + 1) - lo(i)));
+      for (auto s = lo(i); s < lo(i + 1); s++)
       {
-        PutStation(w, (*stations)[static_cast<std::size_t>(s)]);
+        PutStation(w, distinct[static_cast<std::size_t>(s)]);
       }
     }
     catch (...)
     {
-      w.out.clear(), unsent[static_cast<std::size_t>(r)] = std::current_exception();
+      w.out.clear(), unsent[static_cast<std::size_t>(i)] = std::current_exception();
     }
-    SendBytes(comm, w.out, r);
+    SendBytes(comm, w.out, rank_of(i));
   }
-  out = AnswerStations(*lookup, std::span<const LookupStation>(
-                                    stations->data(), static_cast<std::size_t>(lo(1))));
+  StationAnswers of = AnswerStations(
+      *lookup,
+      std::span<const LookupStation>(distinct.data(), static_cast<std::size_t>(lo(1))));
   double slow = since();
-  for (int r = 1; r < P; r++)
+  for (std::int64_t i = 1; i < K; i++)
   {
-    const auto reply = RecvBytes(comm, r);
+    const auto reply = RecvBytes(comm, rank_of(i));
     try
     {
-      if (!out.stop && unsent[static_cast<std::size_t>(r)])
+      if (!of.stop && unsent[static_cast<std::size_t>(i)])
       {
-        out.stop_at = lo(r), out.stop = unsent[static_cast<std::size_t>(r)];
+        of.stop_at = lo(i), of.stop = unsent[static_cast<std::size_t>(i)];
       }
-      MergeReply(out, reply, lo(r), lo(r + 1) - lo(r), slow);
+      MergeReply(of, reply, lo(i), lo(i + 1) - lo(i), slow);
     }
     catch (...)
     {
-      if (!out.stop)
+      if (!of.stop)
       {
-        out.stop_at = static_cast<std::int64_t>(out.answers.size());
-        out.stop = std::current_exception();
+        of.stop_at = static_cast<std::int64_t>(of.answers.size());
+        of.stop = std::current_exception();
       }
     }
   }
+  StationAnswers out = expand(std::move(of));
   if (slowest)
   {
     *slowest = slow;

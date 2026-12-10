@@ -248,14 +248,15 @@ WiringRoot WiringRootOf(const EdgeClassification &classification, const ChainSet
 // caller's, after the serving plan (lane idv2-wire, W2). root: the root's WiringRoot
 // (nullptr elsewhere, or where the preflight formed nothing). builds: the index's build
 // names by entry index (what LookupCandidate::entry indexes), on every rank;
-// handover_bytes: the hand-over's packed size, the bytes each rank holds (lane idv2-wire,
-// contract 2).
+// handover_bytes: the packed size of the hand-over THIS rank holds (the whole on the root,
+// its slim form elsewhere: SlimHandOver); handover_rank_bytes: the slim form's packed
+// size, what every rank other than the root holds (lane idv2-wire, contract 2).
 struct WiredLookup
 {
   HandOver handover;
   std::vector<std::int64_t> owner_row;
   std::vector<std::string> builds;
-  std::size_t handover_bytes = 0;
+  std::size_t handover_bytes = 0, handover_rank_bytes = 0;
 };
 WiredLookup WireLookup(MPI_Comm comm, const ResponseCorrection &request,
                        const Version4Run &v4, const WiringRoot *root,

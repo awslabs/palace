@@ -1744,3 +1744,102 @@ TEST_CASE("IdentificationV2 stations: the places the lookup did not read leave t
          blind.apps.at(0).blind_groups == 1.0));
   CHECK(blind.apps.at(0).contact.at(0) == 0.0);
 }
+
+TEST_CASE("IdentificationV2 stations: a rank's part of the run list gives the whole "
+          "list's stations",
+          "[identificationv2][Serial][Parallel]")
+{
+  // A RANK ITS OWN RUNS: each rank holds its own stretches and those whose box
+  // (StretchVertexBox) meets its mesh's vertex box (MeshVertexBox), the others' as their
+  // polyline and span alone, with each one's index in the whole list: the breakpoints and
+  // stations of a rank's own stretches are the whole list's, bit for bit, in every
+  // partition (a rank without a vertex among them: its part is its own stretches); some
+  // rank's part leaves a stretch out at two ranks or more (the 'wall' partition's halves).
+  const std::vector<SectionStretch> stretches = {
+      Stretch(0, "sec", {0, 0, 0, 20, 0, 0}, 1.0, 19.0, 1, 1, {}),
+      Stretch(1, "sec", {1, -7, -7, 5, -7, -7}, 0.0, 4.0, 1, 1, {}),
+      Stretch(2, "sec", {15, 7, 7, 19, 7, 7}, 0.5, 3.5, -1, -1, {}),
+      Stretch(3, "sec", {4, -5, 6, 4, 5, 6}, 0.0, 10.0, 1, 1, {}),
+      Stretch(4, "sec", {16, -6, -6, 16, 6, -6}, 1.0, 11.0, 1, -1, {}),
+      Stretch(5, "sec", {2, 1, 1, 18, 1, 1}, 0.5, 15.5, -1, -1, {}),
+      Stretch(6, "sec", {10, -8, 4, 10, 0, 4, 14, 0, 4}, 1.0, 11.0, 1, 1, {})};
+  const double R = 1.0, tau = kInFaceToleranceOverR * R;
+  const int order = 2;
+  double left_out = 0.0, owned = 0.0;
+  ForEachPartition(
+      [&](bool renumbered) { return Box(BoxSpec(), renumbered); },
+      [&](mfem::ParMesh &mesh)
+      {
+        MPI_Comm comm = mesh.GetComm();
+        const int rank = Mpi::Rank(comm);
+        const auto blocks = OwnerBlocks(StretchWork(stretches, R), Mpi::Size(comm));
+        const auto whole = StationsOnMesh(mesh, stretches, blocks, order, 1.0, tau);
+        const auto mine = MeshVertexBox(mesh, 1.0);
+        std::vector<SectionStretch> part;
+        std::vector<int> part_rank;
+        std::vector<std::int64_t> global;
+        for (std::size_t i = 0; i < stretches.size(); i++)
+        {
+          const auto b = StretchVertexBox(stretches[i].polyline, tau);
+          const bool meets = mine[3] >= b[0] && mine[4] >= b[1] && mine[5] >= b[2] &&
+                             mine[0] <= b[3] && mine[1] <= b[4] && mine[2] <= b[5];
+          if (blocks[i] != rank && !meets)
+          {
+            left_out += 1.0;
+            continue;
+          }
+          SectionStretch s;
+          s.polyline = stretches[i].polyline, s.xi0 = stretches[i].xi0;
+          s.xi1 = stretches[i].xi1;
+          part.push_back((blocks[i] == rank) ? stretches[i] : s);
+          part_rank.push_back(blocks[i]), global.push_back(static_cast<std::int64_t>(i));
+        }
+        const auto dealt = StationsOnMesh(mesh, part, part_rank, order, 1.0, tau, global);
+        REQUIRE(dealt.size() == part.size());
+        for (std::size_t k = 0; k < part.size(); k++)
+        {
+          const auto &a = dealt[k];
+          const auto &w = whole[static_cast<std::size_t>(global[k])];
+          CAPTURE(rank, k, global[k]);
+          CHECK(a.breakpoints == w.breakpoints);
+          REQUIRE(a.stations.size() == w.stations.size());
+          CHECK((part_rank[k] == rank) == !a.stations.empty());
+          owned += (part_rank[k] == rank) ? 1.0 : 0.0;
+          for (std::size_t j = 0; j < a.stations.size(); j++)
+          {
+            const auto &x = a.stations[j], &y = w.stations[j];
+            CHECK((x.set == y.set && x.interval == y.interval && x.gauss == y.gauss &&
+                   x.xi == y.xi && x.weight == y.weight && x.point == y.point &&
+                   x.tangent == y.tangent));
+          }
+        }
+        // A message for a stretch its owner does not hold stops every rank: every rank but
+        // the last holds the x lines through every node, all owned by the last, which
+        // holds none (two ranks or more; a rank before the last has a vertex).
+        const int last = Mpi::Size(comm) - 1;
+        double senders = (rank != last && mesh.GetNV() > 0) ? 1.0 : 0.0;
+        Mpi::GlobalSum(1, &senders, comm);
+        if (senders > 0.0)
+        {
+          std::vector<SectionStretch> lines;
+          std::vector<std::int64_t> ids;
+          for (int y = -8; y <= 8 && rank != last; y += 2)
+          {
+            for (int z = -8; z <= 8; z += 2)
+            {
+              ids.push_back(static_cast<std::int64_t>(lines.size()));
+              lines.push_back(Stretch(ids.back(), "sec",
+                                      {0, double(y), double(z), 20, double(y), double(z)},
+                                      0.0, 20.0, 1, 1, {}));
+            }
+          }
+          const std::vector<int> to_last(lines.size(), last);
+          CHECK_THROWS_AS(StationsOnMesh(mesh, lines, to_last, order, 1.0, tau, ids),
+                          std::logic_error);
+        }
+      });
+  Mpi::GlobalSum(1, &left_out, MPI_COMM_WORLD);
+  Mpi::GlobalSum(1, &owned, MPI_COMM_WORLD);
+  CHECK(owned == 10.0 * static_cast<double>(stretches.size()));  // ten partitions
+  CHECK((Mpi::Size(MPI_COMM_WORLD) == 1) == (left_out == 0.0));
+}

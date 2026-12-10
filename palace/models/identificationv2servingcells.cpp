@@ -340,7 +340,7 @@ CellClassifier::CellClassifier(const owners::BroadcastGeometry &geometry,
   : geometry(geometry), table(table), handover(handover),
     grid(geometry.g.segments, geometry.g.R), to_um(to_um)
 {
-  const std::size_t no = handover.owners.size(), nr = handover.runs.size();
+  const std::size_t no = handover.OwnerCount(), nr = handover.RunCount();
   const auto P = static_cast<std::size_t>(table.parts);
   if (owner_row.size() != no || table.owner_by.size() != no ||
       table.owner_record.size() != no * P || table.owner_record_by.size() != no * P ||
@@ -361,7 +361,7 @@ CellClassifier::CellClassifier(const owners::BroadcastGeometry &geometry,
   }
   for (std::size_t r = 0; r < nr; r++)
   {
-    if (handover.runs[r].claim_kind == 0 && table.run_chain[r] >= 0)
+    if (handover.RunClaimKind(r) == 0 && table.run_chain[r] >= 0)
     {
       home_runs[table.run_chain[r]].push_back(static_cast<std::int64_t>(r));
     }
@@ -739,6 +739,10 @@ std::vector<owners::CellLedger> ServingCellLedgers(MPI_Comm comm, const SurfaceC
     local_error = err.what();
   }
   StopOnAnyRank(comm, local_error);
+  ServingPartAdd(
+      "the samples keyed",
+      std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count());
+  const auto terms_started = std::chrono::steady_clock::now();
   Mpi::GlobalMax(1, &largest_area, comm);
   const int e_area = owners::ScaleExponent(largest_area);  // one value on every rank
   std::vector<owners::CellLedger> out;
@@ -802,7 +806,13 @@ std::vector<owners::CellLedger> ServingCellLedgers(MPI_Comm comm, const SurfaceC
     StopOnAnyRank(comm, local_error);
     out.push_back(owners::ReduceLedger(comm, local));
   }
-  PrintServingStage(comm, "the cells' ledgers", started);
+  ServingPartAdd(
+      "the densities and the booking",
+      std::chrono::duration<double>(std::chrono::steady_clock::now() - terms_started)
+          .count());
+  PrintServingStage(
+      comm, fmt::format("the cells' ledgers (its parts: {})", ServingPartsWords(comm)),
+      started);
   return out;
 }
 

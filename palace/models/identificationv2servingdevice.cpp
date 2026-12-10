@@ -71,7 +71,7 @@ std::vector<std::vector<double>> ChainCuts(const std::vector<owners::KeptChain> 
                                            const HandOver &handover)
 {
   std::vector<std::vector<double>> cuts(chains.size());
-  for (std::size_t r = 0; r < handover.runs.size(); r++)
+  for (std::size_t r = 0; r < handover.RunCount(); r++)
   {
     const std::int32_t c = table.run_chain[r];
     if (c < 0 || static_cast<std::size_t>(c) >= chains.size())
@@ -202,8 +202,8 @@ DevicePieces DevicePiecesOf(const owners::BroadcastGeometry &geometry,
                             const CellClassifier &classify, double to_um)
 {
   const owners::OwnerGeometry &g = geometry.g;
-  if (table.run_chain.size() != handover.runs.size() ||
-      table.run_raw_off.size() != handover.runs.size() + 1)
+  if (table.run_chain.size() != handover.RunCount() ||
+      table.run_raw_off.size() != handover.RunCount() + 1)
   {
     DeviceDefect("the class table is not the hand-over's");
   }

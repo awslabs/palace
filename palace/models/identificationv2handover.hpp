@@ -4,6 +4,7 @@
 #ifndef PALACE_MODELS_IDENTIFICATION_V2_HANDOVER_HPP
 #define PALACE_MODELS_IDENTIFICATION_V2_HANDOVER_HPP
 
+#include <array>
 #include <cstdint>
 #include <exception>
 #include <functional>
@@ -118,6 +119,24 @@ struct HandOver
   StoreRunKind run = StoreRunKind::kElectrostatic;
   std::int64_t pairs_refused = 0, pairs_serving = 0, raised = 0;
   std::string summary;
+
+  // What the readers that run on every rank ask of the hand-over (the cells' classifier,
+  // the device pieces): the owners' and the runs' counts and a run's claim kind. Their
+  // one way to these three: what a rank other than the root holds of the hand-over is
+  // then the hand-over's own business.
+  std::size_t OwnerCount() const { return index_only ? index_owners : owners.size(); }
+  std::size_t RunCount() const { return index_only ? index_runs : runs.size(); }
+  std::uint8_t RunClaimKind(std::size_t r) const
+  {
+    return index_only ? run_claim_kind[r] : runs[r].claim_kind;
+  }
+
+  // THE INDEX FORM (SlimHandOver: what a rank other than the root holds): the owners' and
+  // the runs' lists are empty there and these stand for them: the two counts and a claim
+  // kind a run. Unused (false, 0, empty) in the whole hand-over.
+  bool index_only = false;
+  std::size_t index_owners = 0, index_runs = 0;
+  std::vector<std::uint8_t> run_claim_kind;
 };
 
 // THE LOOKUP OF THE RUN, on the root (7.2, 7.9): every owner by Find3D and every station
@@ -139,11 +158,17 @@ HandOver LookupRun(LibraryLookup &lookup, StoreRunKind run,
 // as above); the LookupRun above is it on AnswerStations(lookup, stations.problems).
 // find3d_seconds (given): the seconds of the owners' Find3D calls, their candidates'
 // contact reads among them, added to it (the wiring's stage line: WR-R41 (3)).
+// pairs, refused (by answer): the pairs its FindStation tested, and 1 where the answer is
+// an input refusal's (its words carry the station's number). distinct, ranks (the spread's,
+// on the root): the distinct problems answered and the ranks that answered them.
 struct StationAnswers
 {
   std::vector<LookupAnswer> answers;
   std::int64_t stop_at = -1, pairs_tested = 0;
   std::exception_ptr stop;
+  std::vector<std::int64_t> pairs;
+  std::vector<std::uint8_t> refused;
+  std::int64_t distinct = 0, ranks = 0;
 };
 StationAnswers AnswerStations(const LibraryLookup &lookup,
                               std::span<const LookupStation> stations);
@@ -153,10 +178,16 @@ HandOver LookupRun(LibraryLookup &lookup, StoreRunKind run,
                    std::span<const owners::KeptChain> chains, StationAnswers answers,
                    double *find3d_seconds = nullptr);
 
-// THE SECTION LOOKUP SPREAD OVER THE RANKS (WR-R25 (A)): the root's stations in contiguous
-// blocks in their order, one a rank; the library's section entries (SectionEntries: each
-// one's problem and the rows FindStation reads) broadcast once from the root; each rank
-// answers its block by AnswerStations and the root gathers the answers in station order.
+// THE SECTION LOOKUP SPREAD OVER THE RANKS (WR-R25 (A)): the root groups its stations by
+// what FindStation reads of them (sheet side, sheet, problem: an answer is a function of
+// these) and has each DISTINCT problem answered once: in contiguous blocks of at most
+// 8,192 in the order of their first stations, a block a rank, on as many ranks as the
+// blocks need, taken at an even stride (block 0 on the root); the library's section
+// entries (SectionEntries: each one's problem and the rows FindStation reads) are
+// broadcast once among those ranks alone; each answers its block by AnswerStations and
+// the root gives every station its group's answer in station order (the stations of a
+// group whose answer is an input refusal are answered one by one on the root: its words
+// carry the station's number).
 // On the root the result equals AnswerStations(*lookup, *stations) answer for answer (a
 // rank's stop: a std::runtime_error of its text); elsewhere it is empty. A lookup with
 // declared boxes is answered on the root alone (a station's smp is not sent). `lookup`
@@ -175,12 +206,23 @@ std::string HandOverStop(const HandOver &handover, const HandOverPolicy &policy)
 std::string PackHandOver(const HandOver &handover);
 HandOver UnpackHandOver(std::string_view bytes);
 
-// THE BROADCAST (7.9; the hang lesson): the root runs `work` and HandOverStop; the bytes,
-// or the stop (the policies', or the text of an exception `work` threw), go to every rank
-// in one broadcast from the root; every rank returns the same hand-over or throws
-// std::runtime_error with the same text. Collective.
+// THE HAND-OVER OFF THE ROOT (the index form): what the readers on every rank ask of it
+// and nothing else: the owners' and the runs' counts and a claim kind a run (OwnerCount,
+// RunCount, RunClaimKind), owner_runs_off, owner_runs, the wedge nodes, the counts, the
+// run kind and the summary; NO owner's answer, NO run (its stretch, ends and answer) and
+// no input record: those are read on the root alone (the serving's plan, the cells'
+// class table, the run checks). About 10 bytes a run on a rank.
+HandOver SlimHandOver(const HandOver &handover);
+
+// THE BROADCAST (7.9; the hang lesson): the root runs `work` and HandOverStop; the root
+// returns the hand-over (unpacked from its packed bytes), every other rank its index form
+// (SlimHandOver, packed by the root: one broadcast); a stop (the policies', or the text
+// of an exception `work` threw) goes to every rank in that broadcast and every rank
+// throws std::runtime_error with the same text. packed: {this rank's packed bytes, the
+// packed bytes of the slim form the other ranks hold}. Collective.
 HandOver BroadcastHandOver(MPI_Comm comm, const std::function<HandOver()> &work,
-                           const HandOverPolicy &policy);
+                           const HandOverPolicy &policy,
+                           std::array<std::size_t, 2> *packed = nullptr);
 
 // THE DUMP's arrays (13.3; P0's npy form; written at the wiring through the checked
 // writer): file name -> .npy bytes. HandOverDumpFiles: the owners' tier (1, 3; 0 RAW),

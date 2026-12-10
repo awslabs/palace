@@ -419,6 +419,7 @@ LibraryLookup::LibraryLookup(const Library &library, LookupOptions options,
   : library_(library), options_(std::move(options)), contacts_(std::move(contacts))
 {
   finders_.resize(library.entries.size());
+  problem_checked_.assign(library.entries.size(), 0);
   for (std::size_t i = 0; i < library.entries.size(); i++)
   {
     const auto &entry = library.entries[i];
@@ -438,6 +439,14 @@ LibraryLookup::LibraryLookup(const Library &library, LookupOptions options,
     if (entry.problem)
     {
       const auto &p = *entry.problem;
+      try
+      {
+        problem_checked_[i] = CheckProblem3D(p).empty() ? 1 : 0;
+      }
+      catch (...)
+      {
+        problem_checked_[i] = 0;  // Within3D meets it at a pair, as before
+      }
       auto &rows = buckets3d_[BucketKey3D(p, kMatchingToleranceR)];
       for (std::size_t j = 0; j < p.readings.size(); j++)
       {
@@ -460,6 +469,7 @@ LibraryLookup::LibraryLookup(const Library &library, LookupOptions options,
                        std::tie(b.v0, b.entry, b.reading);
               });
   }
+  section_checked_.assign(library.entries.size(), 0);
   for (const auto &[key, bucket] : buckets2d_)
   {
     auto &index = index2d_[key];
@@ -471,6 +481,7 @@ LibraryLookup::LibraryLookup(const Library &library, LookupOptions options,
         index.unchecked.push_back(place);
         continue;
       }
+      section_checked_[bucket[place]] = 1;
       double inner = std::numeric_limits<double>::infinity();
       const auto ends = SectionEnds(p, kMatchingToleranceR);
       for (int j = 0; j < 2; j++)
@@ -730,8 +741,12 @@ LookupAnswer LibraryLookup::Find3D(const LookupOwner3D &owner,
       {
         continue;
       }
-      const auto d = Within3D(p, static_cast<int>(im), *library_.entries[it->entry].problem,
-                              it->reading, t);
+      // The owner's problem passed its check above; an entry's that passed its own is
+      // not checked again at every reading pair (the same decision: Within3DChecked).
+      const Problem3D &q = *library_.entries[it->entry].problem;
+      const auto d = problem_checked_[it->entry]
+                         ? Within3DChecked(p, static_cast<int>(im), q, it->reading, t)
+                         : Within3D(p, static_cast<int>(im), q, it->reading, t);
       if (d.within)
       {
         matched[it->entry].push_back({it->reading, static_cast<std::int32_t>(im)});
@@ -899,8 +914,12 @@ LookupAnswer LibraryLookup::FindStation(const LookupStation &station,
   }
   for (const auto i : candidates)  // in bucket order: the plain scan's order
   {
-    const auto d =
-        Within2D(station.problem, *library_.entries[i].section, kMatchingToleranceR);
+    // The station passed its check above; an entry that passed its own is not checked
+    // again at every pair (the same decision: Within2DChecked).
+    const SectionProblem &section = *library_.entries[i].section;
+    const auto d = section_checked_[i]
+                       ? Within2DChecked(station.problem, section, kMatchingToleranceR)
+                       : Within2D(station.problem, section, kMatchingToleranceR);
     if (d.within)
     {
       within.push_back(i);

@@ -210,15 +210,29 @@ void ServeMaxwellBatch(const IoData &iodata, const ResponseCorrection &request,
 // THE HELD FIELDS OF A MAXWELL RUN (M2 MAJOR-2, m3; rulings WM-R58, WM-R60): an eigenmode
 // run's converged modes and a driven run's post-processed fields (a uniform sweep's solved
 // field a step; an adaptive sweep's field expanded at an output frequency, a copy) are held
-// in volts, at most kMaxwellFieldsPerBatch at once, and served as one batch
-// (ServeMaxwellBatch) when the cap is reached and at Finish: K fields cost ceil(K / 16)
-// batches. A MEMORY CAP, not physics: the held fields' bytes = 16 fields x 2 vectors x the
-// field's size (8 B a local dof), printed a batch. What belongs to the mesh (the walk, the
-// plan, the stored models' read, the section pass, P4's cut, the class table's geometry,
-// the device pieces) is still formed once a batch. Finish with no field ever added: the
-// word 'no field to serve' (no converged mode), no serving. Collective: every rank adds the
-// same fields in the same order.
-inline constexpr std::size_t kMaxwellFieldsPerBatch = 16;
+// in volts and served as one batch (ServeMaxwellBatch) when the batch is full and at
+// Finish: K fields cost ceil(K / the batch's size) batches. THE BATCH'S SIZE IS A BYTE LAW
+// (a memory cap, not physics; no value depends on it), decided once, when the run's first
+// field is added (MaxwellBatchFields): the held fields may take kMaxwellHeldShare of a
+// node's resident memory at that moment (the solver's and the route's objects then alive;
+// the node with the least), a field costing its two vectors on the node with the most (8 B
+// a local dof a vector); at least one field, at most kMaxwellFieldsPerBatchMost: THE HELD
+// VECTORS ARE NOT A BATCH'S LARGEST BYTES A FIELD: the stored models' line pieces hold 8 B
+// a piece and field part on the cell's rank and on the owner (bounded a round by the
+// chunk's byte law, ChunkTriangleBudget, down to one placement a rank), and the section
+// pass sends a wall piece's values at p + 1 points a field part (not yet in blocks): the
+// ceiling stays at 4 fields until the pass is in blocks and the law counts both;
+// printed once with the number of fields a batch it gives, and the held bytes a batch.
+// What belongs to the mesh (the walk, the plan, the stored models' read, the section pass,
+// P4's cut, the class table's geometry, the device pieces) is formed once a batch: a
+// larger batch shares it among more fields. Finish with no field ever added: the word 'no
+// field to serve' (no converged mode), no serving. Collective: every rank adds the same
+// fields in the same order.
+inline constexpr double kMaxwellHeldShare = 0.05;
+inline constexpr std::size_t kMaxwellFieldsPerBatchMost = 4;
+// The law's number: floor(kMaxwellHeldShare x node_bytes / field_bytes) within [1,
+// kMaxwellFieldsPerBatchMost]; 1 when either is not a positive number (nothing measured).
+std::size_t MaxwellBatchFields(double node_bytes, double field_bytes);
 class MaxwellFieldBatch
 {
 public:
@@ -243,6 +257,7 @@ private:
   std::vector<std::array<std::unique_ptr<mfem::ParGridFunction>, 2>> held;
   std::vector<MaxwellFieldRaw> raw_held;
   std::size_t served = 0;
+  std::size_t cap = 0;  // the law's fields a batch; 0 until the run's first field
   void Serve();
 };
 

@@ -399,7 +399,8 @@ void RunDeviceRest(const DeviceStageInput &in, DeviceStageResult &out, DeviceFro
   // contents and flags the taper neighbours once, on its own claims (package S-B).
   const S2Params p{R, D, tau_id, std::sqrt(kGammaMaxSquared), r_o, tau, kADriveR * R};
   const S2Sources src = BuildS2Sources(out.build, out.images);
-  out.test = RunSectionTest(w, pieces, out.kept, n_metal, runs, src, out.build.items, p);
+  out.test = RunSectionTest(w, pieces, out.kept, n_metal, runs, src, out.build.items, p,
+                            in.spread);
   Lap(front, out, "section test");
   out.claims = ClaimSetOf(out.test);
   FillClaimReadings(out.claims, out.kept, in);
@@ -742,7 +743,7 @@ std::string DeviceStageOnRoot(const IoData &iodata, const EdgeStageResult &stage
                               DeviceStageResult &r,
                               std::map<std::string, std::string> &files,
                               std::map<std::string, std::string> &station_files,
-                              std::string &lines)
+                              std::string &lines, const RootSpread *spread)
 {
   return StageStopText(
       "the device stage (package P3b)",
@@ -753,9 +754,10 @@ std::string DeviceStageOnRoot(const IoData &iodata, const EdgeStageResult &stage
             stage.R * k,      kStationTR, kStationAR, MeshFileSha256(iodata.model.mesh),
             NpyDigest(files), 0,          k};
         facts.unit_m = iodata.units.Dimensionalize<Units::ValueType::LENGTH>(1.0) / k;
-        const DeviceStageInput in =
+        DeviceStageInput in =
             DeviceStageInputOf(iodata, stage.classification, chains, statement,
                                stage.gathered, extent_um, stage.R, stage.X);
+        in.spread = spread;
         RunDeviceStage(in, r);
         facts.n_conductors = r.metal.conductors.n_conductors;
         facts.check_findings = r.check.findings;

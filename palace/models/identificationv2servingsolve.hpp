@@ -97,6 +97,17 @@ std::optional<MaRecord> MaRecordOf(const nlohmann::json &entry);
 // THE BUILD OF A SERVED RECORD: a run's (record.run >= 0) ServedRun::build; a stored-model
 // owner's own record its cover's taken candidate's build. std::logic_error: none found.
 const std::string &ServedBuildOf(const ServedRecord &record, const ServedEnergies &served);
+// THE MA RECORDS OF THE SERVED BUILDS, READ OVER THE RANKS AND KEPT FOR THE RUN: the root's
+// distinct served builds (RecordServed; ServedBuildOf) that are not kept yet are dealt over
+// the ranks in the order they are met (the i-th to rank i mod P); each rank reads its
+// builds' entries, JSON only (ReadStoredBuild; MaRecordOf), and the root keeps every record
+// by build name for the run's later calls on the same store (a build's record is the
+// library's). Returns the kept records (the root's; empty elsewhere). A build that is not
+// in the index or is refused at this read, on any rank, is told on every rank. Its stage
+// line. Collective.
+const std::map<std::string, std::optional<MaRecord>> &
+ServedMaRecords(MPI_Comm comm, const ServingRoute &route, const StoreReadOptions &options,
+                const ServedEnergies &served);
 // MA'S NUMBERS OF PART f from the root's records after V2TotalsOf (record.thin[MA] is
 // theta_MA(k)) and the ledger of that part (theta_e(k) per MA entry e: slot e, a boxed
 // entry's slot n + e): `ma` by

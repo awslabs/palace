@@ -58,6 +58,7 @@ target_sources(${LIB_TARGET_NAME}
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2sha256.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2keys.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2stationsmp.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2spread.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2preflight.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2wiring.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2serving.cpp
