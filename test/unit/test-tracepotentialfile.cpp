@@ -45,8 +45,9 @@ mfem::Mesh MakeSerialTraceFileMesh()
   return mfem::Mesh::MakeCartesian3D(2, 2, 2, mfem::Element::TETRAHEDRON, 1.0, 1.0, 1.0);
 }
 
-// The mesh and the surface form of the trace V = 1 + x + 2 y (rows x,y,z,V,triangle),
-// written once by the root into the shared temporary directory.
+// The mesh and the surface form (rows x,y,z,V,triangle) of two traces, written once by the
+// root into the shared temporary directory: V = 1 + x + 2 y on the face z = 0 (trace.csv)
+// and V = 2 - x + y / 2 on the face z = 1 (trace-top.csv, MFEM's boundary attribute 6).
 void WriteTraceFileFixture(const fs::path &dir)
 {
   if (Mpi::Root(Mpi::World()))
@@ -56,30 +57,46 @@ void WriteTraceFileFixture(const fs::path &dir)
       std::ofstream output(dir / "trace-file.mesh");
       mesh.Print(output);
     }
-    std::ofstream trace(dir / "trace.csv");
-    trace << std::setprecision(17) << "x,y,z,V,triangle\n";
-    for (int be = 0, triangle = 0; be < mesh.GetNBE(); be++)
+    const auto write =
+        [&](const std::string &name, int attribute, double c, double cx, double cy)
     {
-      if (mesh.GetBdrAttribute(be) != 1)
+      std::ofstream trace(dir / name);
+      trace << std::setprecision(17) << "x,y,z,V,triangle\n";
+      for (int be = 0, triangle = 0; be < mesh.GetNBE(); be++)
       {
-        continue;
+        if (mesh.GetBdrAttribute(be) != attribute)
+        {
+          continue;
+        }
+        mfem::Array<int> vertices;
+        mesh.GetBdrElementVertices(be, vertices);
+        triangle++;
+        for (const int v : vertices)
+        {
+          const double *x = mesh.GetVertex(v);
+          trace << x[0] << "," << x[1] << "," << x[2] << "," << c + cx * x[0] + cy * x[1]
+                << "," << triangle << "\n";
+        }
       }
-      mfem::Array<int> vertices;
-      mesh.GetBdrElementVertices(be, vertices);
-      triangle++;
-      for (const int v : vertices)
-      {
-        const double *x = mesh.GetVertex(v);
-        trace << x[0] << "," << x[1] << "," << x[2] << "," << 1.0 + x[0] + 2.0 * x[1] << ","
-              << triangle << "\n";
-      }
-    }
+    };
+    write("trace.csv", 1, 1.0, 1.0, 2.0);
+    write("trace-top.csv", 6, 2.0, -1.0, 0.5);
   }
   Mpi::Barrier(Mpi::World());
 }
 
-json TraceFileConfig(const fs::path &dir, const fs::path &data_file)
+// The configuration of one source per (boundary attribute, trace file), indices from 1, on
+// the fixture's mesh with the given grounded attribute.
+json TraceFileConfig(const fs::path &dir,
+                     const std::vector<std::pair<int, fs::path>> &sources, int ground)
 {
+  json potentials = json::array();
+  for (std::size_t i = 0; i < sources.size(); i++)
+  {
+    potentials.push_back({{"Index", static_cast<int>(i) + 1},
+                          {"Attributes", {sources[i].first}},
+                          {"DataFile", sources[i].second.string()}});
+  }
   return {
       {"Problem",
        {{"Type", "Electrostatic"}, {"Verbose", 0}, {"Output", (dir / "unused").string()}}},
@@ -87,15 +104,17 @@ json TraceFileConfig(const fs::path &dir, const fs::path &data_file)
       {"Domains",
        {{"Materials", json::array({{{"Attributes", {1}}, {"Permittivity", 1.0}}})}}},
       {"Boundaries",
-       {{"Ground", {{"Attributes", {6}}}},
-        {"PrescribedPotential",
-         json::array(
-             {{{"Index", 1}, {"Attributes", {1}}, {"DataFile", data_file.string()}}})}}},
+       {{"Ground", {{"Attributes", {ground}}}}, {"PrescribedPotential", potentials}}},
       {"Solver", {{"Order", 2}}}};
 }
 
-// The lift X and the right-hand side RHS of the one source of the configuration.
-std::pair<Vector, Vector> SourceExcitation(const json &config)
+json TraceFileConfig(const fs::path &dir, const fs::path &data_file)
+{
+  return TraceFileConfig(dir, {{1, data_file}}, 6);
+}
+
+// The lift X and the right-hand side RHS of source idx of the configuration.
+std::pair<Vector, Vector> SourceExcitation(const json &config, int idx = 1)
 {
   const IoData iodata(config, false);
   mfem::Mesh serial = MakeSerialTraceFileMesh();
@@ -105,7 +124,7 @@ std::pair<Vector, Vector> SourceExcitation(const json &config)
   LaplaceOperator laplace_op(iodata, meshes);
   auto K = laplace_op.GetStiffnessMatrix();
   Vector X, RHS;
-  laplace_op.GetExcitationVector(1, *K, X, RHS);
+  laplace_op.GetExcitationVector(idx, *K, X, RHS);
   return {std::move(X), std::move(RHS)};
 }
 
@@ -169,6 +188,32 @@ TEST_CASE_METHOD(test::SharedTempDir,
   // The lift carries the trace: not a vector of zeros.
   double lift_norm = linalg::Norml2(Mpi::World(), X_ref);
   CHECK(lift_norm > 0.0);
+}
+
+// Every source's lift comes from its own trace file: the second of two sources (on the
+// faces z = 0 and z = 1, which share no boundary point; the ground x = 1 touches both) has
+// the excitation, bit for bit, of the same trace as the only source of a run.
+TEST_CASE_METHOD(test::SharedTempDir,
+                 "LaplaceOperator::GetExcitationVector reads each source's own trace file",
+                 "[laplaceoperator][Serial][Parallel]")
+{
+  WriteTraceFileFixture(temp_dir);
+  const auto bottom = temp_dir / "trace.csv", top = temp_dir / "trace-top.csv";
+  const auto two = TraceFileConfig(temp_dir, {{1, bottom}, {6, top}}, 3);
+  const auto [X_first, RHS_first] = SourceExcitation(two, 1);
+  const auto [X_second, RHS_second] = SourceExcitation(two, 2);
+  const auto [X_alone, RHS_alone] =
+      SourceExcitation(TraceFileConfig(temp_dir, {{6, top}}, 3));
+  const auto same = [](const Vector &a, const Vector &b)
+  {
+    bool equal = a.Size() == b.Size() &&
+                 std::equal(a.HostRead(), a.HostRead() + a.Size(), b.HostRead());
+    Mpi::GlobalAnd(1, &equal, Mpi::World());
+    return equal;
+  };
+  CHECK(same(X_second, X_alone));
+  CHECK(same(RHS_second, RHS_alone));
+  CHECK_FALSE(same(X_first, X_second));
 }
 
 // A trace file that cannot be used stops EVERY process, none left waiting in a collective,
