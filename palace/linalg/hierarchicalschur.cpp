@@ -29,19 +29,6 @@ extern "C"
   void dtrsm_(const char *, const char *, const char *, const char *, const int *,
               const int *, const double *, const double *, const int *, double *,
               const int *);
-#if defined(PALACE_WITH_SCALAPACK)
-  void descinit_(int *, const int *, const int *, const int *, const int *, const int *,
-                 const int *, const int *, const int *, int *);
-  void pzgemm_(const char *, const char *, const int *, const int *, const int *,
-               const std::complex<double> *, const std::complex<double> *, const int *,
-               const int *, const int *, const std::complex<double> *, const int *,
-               const int *, const int *, const std::complex<double> *,
-               std::complex<double> *, const int *, const int *, const int *);
-  void pdgemm_(const char *, const char *, const int *, const int *, const int *,
-               const double *, const double *, const int *, const int *, const int *,
-               const double *, const int *, const int *, const int *, const double *,
-               double *, const int *, const int *, const int *);
-#else
   void zgemm_(const char *, const char *, const int *, const int *, const int *,
               const std::complex<double> *, const std::complex<double> *, const int *,
               const std::complex<double> *, const int *, const std::complex<double> *,
@@ -49,7 +36,6 @@ extern "C"
   void dgemm_(const char *, const char *, const int *, const int *, const int *,
               const double *, const double *, const int *, const double *, const int *,
               const double *, double *, const int *);
-#endif
 }
 
 namespace palace
@@ -137,23 +123,19 @@ double Wall(MPI_Comm comm)
 }
 
 // The blocks of the grid's block size to a panel of the elimination of a front (see
-// EliminateFront): of 1,024 columns by default, whose updates of the rest of the front were
-// faster than those of 256 or 512 on the QPU's fronts.
+// EliminateFront), of 1,024 columns by default.
 constexpr int kPanelBlocks = 16;
 
-// The width of the column blocks of the update of the lower triangle of the rest of a front
-// of n rows (a multiple of the block size, about a sixteenth of the rest; see
-// EliminateFront).
-int UpdateWidth(int n, int mb)
-{
-  return std::max(mb, (n / 16 + mb - 1) / mb * mb);
-}
+// The columns of a process's part of the rest of a front that each product of its update
+// by a panel updates together, from the first row on or below their first column's
+// diagonal (see EliminateFront).
+constexpr int kRestColumns = 256;
 
 // The multiply-adds of the elimination of a front of a separator of nv rows and a boundary
 // of nb (see EliminateFront): for each panel of the separator, the factorization of each of
 // its blocks, the solve of the rows below with it and the update of the panel's columns
-// after it; then the update of the lower triangle of the rest of the front, by column
-// blocks.
+// after it on and below their diagonal; then the update of the lower triangle of the rest
+// of the front.
 long double FrontMadds(int nv, int nb, int mb)
 {
   const int n = nv + nb, pw = kPanelBlocks * mb;
@@ -164,13 +146,14 @@ long double FrontMadds(int nv, int nb, int mb)
     for (int k0 = c0; k0 < c1; k0 += mb)
     {
       const long double kb = std::min(mb, c1 - k0), rows = n - k0 - kb;
-      madds += kb * kb * kb / 6.0L + rows * kb * kb / 2.0L + rows * (c1 - k0 - kb) * kb;
+      madds += kb * kb * kb / 6.0L + rows * kb * kb / 2.0L;
+      for (int j0 = k0 + mb; j0 < c1; j0 += mb)
+      {
+        madds += static_cast<long double>(n - j0) * std::min(mb, c1 - j0) * kb;
+      }
     }
-    const int w = UpdateWidth(n - c1, mb);
-    for (int j0 = c1; j0 < n; j0 += w)
-    {
-      madds += static_cast<long double>(n - j0) * std::min(w, n - j0) * (c1 - c0);
-    }
+    const long double rest = n - c1;
+    madds += rest * (rest + 1.0L) / 2.0L * (c1 - c0);
   }
   return madds;
 }
@@ -255,24 +238,77 @@ void SolveDiagonal(const T *d, int ld, const T *e, int k, T *x, int ldx, int m)
 }
 
 // The time a process takes in the stages of the elimination of a front (see
-// EliminateFront): the factorizations of the blocks of the separator, with the solves of
-// the rows below them; the updates of each panel's columns after each block; and the
-// updates of the rest of the front by each panel.
+// EliminateFront): the factorizations of the separator's blocks, with the solves of the
+// rows below them; the exchanges of the blocks' factors along the process rows and of
+// their products along the process columns; and the updates with them of each panel's
+// columns after each block and of the rest of the front after each panel.
 struct FrontSeconds
 {
-  double blocks = 0.0, panels = 0.0, rest = 0.0;
+  double blocks = 0.0, exchanges = 0.0, panels = 0.0, rest = 0.0;
 };
+
+// C -= A B^T (tb = "T", B n x k) or C -= A B (tb = "N", B k x n), C m x n and A m x k, all
+// column-major.
+template <typename T>
+void Gemm(const char *tb, int m, int n, int k, const T *a, int lda, const T *b, int ldb,
+          T *c, int ldc)
+{
+  const T one(1.0), minus(-1.0);
+  if constexpr (std::is_same_v<T, double>)
+  {
+    dgemm_("N", tb, &m, &n, &k, &minus, a, &lda, b, &ldb, &one, c, &ldc);
+  }
+  else
+  {
+    zgemm_("N", tb, &m, &n, &k, &minus, a, &lda, b, &ldb, &one, c, &ldc);
+  }
+}
+
+// x <- x D for the m rows of an m x k block x, its entry (q, j) at x[q * row + j * col],
+// with D symmetric block diagonal as in SolveDiagonal, of diagonal d and subdiagonal e.
+template <typename T>
+void MultiplyDiagonal(const T *d, const T *e, int k, T *x, std::size_t row, std::size_t col,
+                      std::size_t m)
+{
+  for (int j = 0; j < k; j++)
+  {
+    T *x1 = x + j * col;
+    if (e[j] != T(0.0))
+    {
+      T *x2 = x1 + col;
+      for (std::size_t q = 0; q < m; q++)
+      {
+        const T y1 = x1[q * row] * d[j] + x2[q * row] * e[j];
+        x2[q * row] = x1[q * row] * e[j] + x2[q * row] * d[j + 1];
+        x1[q * row] = y1;
+      }
+      j++;
+    }
+    else
+    {
+      for (std::size_t q = 0; q < m; q++)
+      {
+        x1[q * row] *= d[j];
+      }
+    }
+  }
+}
 
 // The dense elimination of the first nv rows and columns of a symmetric front [V, B] on a
 // grid (F, the local part of this process, of which the lower triangle is referenced):
 // F_VV = P L D L^T P^T, D block diagonal of 1 x 1 and 2 x 2 blocks, by blocks of the grid's
 // block size, each pivoting within itself (LAPACK's ?sytrf_rk, by rook pivoting), so that
-// its interchanges and its solves stay on its process column. Each block's solve leaves
-// W = A21 P L^-T and L21 = W D^-1 for the rows below, which update the panel's columns
-// after it; each panel of kPanelBlocks blocks then updates the lower triangle of the rest
-// of the front at once. That leaves F_BB - F_BV F_VV^-1 F_VB, the Schur complement on B, in
-// the lower triangle of the trailing block. Returns the flops of the elimination, with the
-// time of its stages on this process if asked for. Collective on the grid's communicator.
+// its interchanges and its solves stay on its process column, and by panels of
+// kPanelBlocks blocks. Each block's process column solves the rows below the block with
+// its factors, which leaves L21 = A21 P L^-T D^-1 there, and sends L21 and D along each
+// process row, once, so that every process holds the panel's L21 on its rows. The panel's
+// columns after the block are updated by their process column, with L21 D on their rows
+// from the process row that holds them. Then, with L21 D on the rows of its columns,
+// gathered along its process column, each process updates its part of the lower triangle
+// of the rest of the front by its own products, as SUMMA does, each panel sent once. That
+// leaves F_BB - F_BV F_VV^-1 F_VB, the Schur complement on B, in the lower triangle of the
+// trailing block. Returns the flops of the elimination, with the time of its stages on
+// this process if asked for. Collective on the grid's communicator.
 template <typename T>
 double EliminateFront(const BlockCyclicGrid &grid, std::vector<T> &F, int nv, int nb,
                       FrontSeconds *seconds = nullptr)
@@ -282,90 +318,72 @@ double EliminateFront(const BlockCyclicGrid &grid, std::vector<T> &F, int nv, in
             ld = grid.LeadingDim();
   const int nprow = grid.NumProcessRows(), npcol = grid.NumProcessCols(),
             myrow = grid.MyRow(), mycol = grid.MyCol();
-  const T one(1.0), minus(-1.0);
+  const T one(1.0);
   int info = 0;
-  // The processes of each process column, by their process rows, which receive the factors
-  // of its blocks.
-  MPI_Comm column;
+  // The processes of this process's column, by their process rows, and of its row, by
+  // their process columns.
+  MPI_Comm column, row;
   MPI_Comm_split(grid.GetComm(), grid.InGrid() ? mycol : MPI_UNDEFINED, myrow, &column);
-#if defined(PALACE_WITH_SCALAPACK)
-  BlacsContext blacs(grid);
-  const int izero = 0, ctxt = blacs.Context();
-  std::array<int, 9> desc{}, wdesc{};
-  if (grid.InGrid())
+  MPI_Comm_split(grid.GetComm(), grid.InGrid() ? myrow : MPI_UNDEFINED, mycol, &row);
+  FrontSeconds stages;
+  if (nv > 0 && grid.InGrid())
   {
-    descinit_(desc.data(), &n, &n, &mb, &mb, &izero, &izero, &ctxt, &ld, &info);
-  }
-#endif
-  if (nv > 0 && grid.InGrid() && info == 0)
-  {
-    // The panel's W (the front's rows, the panel's columns, laid out as those of the
-    // front); a block's factors (L and D, D's subdiagonal) and its interchanges, with its
-    // status.
-    std::vector<T> W, factors(static_cast<std::size_t>(mb) * mb + mb),
-        work(static_cast<std::size_t>(mb) * 64);
-    std::vector<int> pivots(mb + 1);
+    MPI_Datatype type;
+    MPI_Type_contiguous(static_cast<int>(sizeof(T)), MPI_BYTE, &type);
+    MPI_Type_commit(&type);
+    const int mloc = grid.LocalRows(), nloc = grid.LocalCols();
+    // This process's rows and columns before a global row or column.
+    auto rows_before = [&](int g)
+    { return BlockCyclicGrid::LocalCount(g, mb, myrow, nprow); };
+    auto cols_before = [&](int g)
+    { return BlockCyclicGrid::LocalCount(g, mb, mycol, npcol); };
+    // A block's factors (L and D, D's subdiagonal after them) and its interchanges, with
+    // its status; the panel's L21 on this process's rows from the panel's first row (A, of
+    // ma rows from the local row r0) and D's diagonal and subdiagonal; a block's D and L21
+    // along a process row, and L21 D on the rows of a block of the panel's columns; and L21
+    // D on the rows of this process column's columns after the panel (B, a row of the
+    // panel's columns for each), from the processes of the column.
+    std::vector<T> factors(static_cast<std::size_t>(mb) * mb + mb),
+        work(static_cast<std::size_t>(mb) * 64), A, d(pw), e(pw), message, panel, mine,
+        gathered, B;
+    std::vector<int> pivots(mb + 1), counts(nprow), displs(nprow), next(nprow);
     const int lwork = static_cast<int>(work.size());
-    // C (rows and columns from ic, jc of the front) -= A W^T: A an m x k block of the front
-    // from (ia, ja) and W's k columns from jw, of its n columns from iw.
-    auto update = [&](int m, int nc, int k, int ia, int ja, int iw, int jw, int ic, int jc)
+    double t = MPI_Wtime();
+    auto stage = [&t](double &s)
     {
-#if defined(PALACE_WITH_SCALAPACK)
-      const int ia1 = ia + 1, ja1 = ja + 1, iw1 = iw + 1, jw1 = jw + 1, ic1 = ic + 1,
-                jc1 = jc + 1;
-      if constexpr (real)
-      {
-        pdgemm_("N", "T", &m, &nc, &k, &minus, F.data(), &ia1, &ja1, desc.data(), W.data(),
-                &iw1, &jw1, wdesc.data(), &one, F.data(), &ic1, &jc1, desc.data());
-      }
-      else
-      {
-        pzgemm_("N", "T", &m, &nc, &k, &minus, F.data(), &ia1, &ja1, desc.data(), W.data(),
-                &iw1, &jw1, wdesc.data(), &one, F.data(), &ic1, &jc1, desc.data());
-      }
-#else
-      const T *a = F.data() + ia + static_cast<std::size_t>(ld) * ja,
-              *w = W.data() + iw + static_cast<std::size_t>(ld) * jw;
-      T *c = F.data() + ic + static_cast<std::size_t>(ld) * jc;
-      if constexpr (real)
-      {
-        dgemm_("N", "T", &m, &nc, &k, &minus, a, &ld, w, &ld, &one, c, &ld);
-      }
-      else
-      {
-        zgemm_("N", "T", &m, &nc, &k, &minus, a, &ld, w, &ld, &one, c, &ld);
-      }
-#endif
+      const double now = MPI_Wtime();
+      s += now - t;
+      t = now;
     };
     for (int c0 = 0; c0 < nv; c0 += pw)
     {
-      const int c1 = std::min(c0 + pw, nv), pcol0 = (c0 / mb) % npcol, width = c1 - c0;
-      const int wcols =
-          BlockCyclicGrid::LocalCount(width, mb, (mycol - pcol0 + npcol) % npcol, npcol);
-      W.assign(static_cast<std::size_t>(ld) * std::max(wcols, 1), T(0.0));
-#if defined(PALACE_WITH_SCALAPACK)
-      descinit_(wdesc.data(), &n, &width, &mb, &mb, &izero, &pcol0, &ctxt, &ld, &info);
-#endif
+      const int c1 = std::min(c0 + pw, nv), width = c1 - c0, r0 = rows_before(c0),
+                ma = mloc - r0;
+      A.assign(static_cast<std::size_t>(ma) * width, T(0.0));
       for (int k0 = c0; k0 < c1; k0 += mb)
       {
-        const int kb = std::min(mb, c1 - k0), k1 = k0 + kb, prow = (k0 / mb) % nprow;
-        double t = MPI_Wtime();
-        if (mycol == (k0 / mb) % npcol)
+        const int kb = std::min(mb, c1 - k0), k1 = k0 + kb, prow = (k0 / mb) % nprow,
+                  pcol = (k0 / mb) % npcol, rk = rows_before(k1), rows = mloc - rk;
+        T *dk = d.data() + (k0 - c0), *ek = e.data() + (k0 - c0),
+          *ak = A.data() + (rk - r0) + static_cast<std::size_t>(ma) * (k0 - c0);
+        message.resize(2 * static_cast<std::size_t>(kb) +
+                       static_cast<std::size_t>(rows) * kb);
+        if (mycol == pcol)
         {
           // The block's factors, from its process to those of its column.
-          T *e = factors.data() + static_cast<std::size_t>(kb) * kb;
+          T *fe = factors.data() + static_cast<std::size_t>(kb) * kb;
           if (myrow == prow)
           {
             T *a11 = F.data() + grid.LocalIndex(k0, k0);
             int status = 0;
             if constexpr (real)
             {
-              dsytrf_rk_("L", &kb, a11, &ld, e, pivots.data(), work.data(), &lwork,
+              dsytrf_rk_("L", &kb, a11, &ld, fe, pivots.data(), work.data(), &lwork,
                          &status);
             }
             else
             {
-              zsytrf_rk_("L", &kb, a11, &ld, e, pivots.data(), work.data(), &lwork,
+              zsytrf_rk_("L", &kb, a11, &ld, fe, pivots.data(), work.data(), &lwork,
                          &status);
             }
             pivots[kb] = status;
@@ -379,14 +397,11 @@ double EliminateFront(const BlockCyclicGrid &grid, std::vector<T> &F, int nv, in
                     prow, column);
           MPI_Bcast(pivots.data(), kb + 1, MPI_INT, prow, column);
           info = (info == 0) ? pivots[kb] : info;
-          // This process's rows below the block: its interchanges, W = A21 P L^-T into the
-          // panel's W, and L21 = W D^-1 in place.
-          const int r1 = BlockCyclicGrid::LocalCount(k1, mb, myrow, nprow),
-                    rows = grid.LocalRows() - r1;
+          // This process's rows below the block: its interchanges, A21 P L^-T, then
+          // L21 = A21 P L^-T D^-1 in place, and with D for its process row.
           if (rows > 0)
           {
-            T *a21 =
-                F.data() + r1 + static_cast<std::size_t>(ld) * ((k0 / mb) / npcol) * mb;
+            T *a21 = F.data() + rk + static_cast<std::size_t>(ld) * cols_before(k0);
             for (int j = 0; j < kb; j++)
             {
               const int q = std::abs(pivots[j]) - 1;
@@ -405,45 +420,134 @@ double EliminateFront(const BlockCyclicGrid &grid, std::vector<T> &F, int nv, in
             {
               ztrsm_("R", "L", "T", "U", &rows, &kb, &one, factors.data(), &kb, a21, &ld);
             }
-            T *w = W.data() + r1 +
-                   static_cast<std::size_t>(ld) * (((k0 - c0) / mb) / npcol) * mb;
+            SolveDiagonal(factors.data(), kb, fe, kb, a21, ld, rows);
             for (int j = 0; j < kb; j++)
             {
               std::copy_n(a21 + static_cast<std::size_t>(j) * ld, rows,
-                          w + static_cast<std::size_t>(j) * ld);
+                          message.data() + 2 * kb + static_cast<std::size_t>(rows) * j);
             }
-            SolveDiagonal(factors.data(), kb, e, kb, a21, ld, rows);
+          }
+          for (int j = 0; j < kb; j++)
+          {
+            message[j] = factors[static_cast<std::size_t>(j) * kb + j];
+            message[kb + j] = fe[j];
           }
         }
-        // The panel's columns after the block, for its next blocks.
-        const double t_block = MPI_Wtime();
-        if (k1 < c1)
+        stage(stages.blocks);
+        // The block's D and L21 along this process row, into the panel's.
+        MPI_Bcast(message.data(), static_cast<int>(message.size()), type, pcol, row);
+        std::copy_n(message.data(), kb, dk);
+        std::copy_n(message.data() + kb, kb, ek);
+        for (int j = 0; j < kb; j++)
         {
-          update(n - k1, c1 - k1, kb, k1, k0, k1, k0 - c0, k1, k1);
+          std::copy_n(message.data() + 2 * kb + static_cast<std::size_t>(rows) * j, rows,
+                      ak + static_cast<std::size_t>(ma) * j);
         }
-        if (seconds)
+        stage(stages.exchanges);
+        // Each block of the panel's columns after the block, on and below its diagonal, by
+        // its process column, with L21 D on its rows from the process row that holds them.
+        for (int j0 = k1; j0 < c1; j0 += mb)
         {
-          seconds->blocks += t_block - t;
-          seconds->panels += MPI_Wtime() - t_block;
+          const int kj = std::min(mb, c1 - j0), pr = (j0 / mb) % nprow,
+                    rj = rows_before(j0);
+          if (mycol != (j0 / mb) % npcol)
+          {
+            continue;
+          }
+          panel.resize(static_cast<std::size_t>(kj) * kb);
+          if (myrow == pr)
+          {
+            for (int j = 0; j < kb; j++)
+            {
+              std::copy_n(ak + (rj - rk) + static_cast<std::size_t>(ma) * j, kj,
+                          panel.data() + static_cast<std::size_t>(kj) * j);
+            }
+            MultiplyDiagonal(dk, ek, kb, panel.data(), 1, kj, kj);
+          }
+          stage(stages.panels);
+          MPI_Bcast(panel.data(), kj * kb, type, pr, column);
+          stage(stages.exchanges);
+          if (mloc > rj)
+          {
+            Gemm("T", mloc - rj, kj, kb, ak + (rj - rk), ma, panel.data(), kj,
+                 F.data() + rj + static_cast<std::size_t>(ld) * cols_before(j0), ld);
+          }
+          stage(stages.panels);
         }
       }
-      // The lower triangle of the rest of the front, by column blocks from the diagonal
-      // down.
-      const double t_rest = MPI_Wtime();
-      const int w = UpdateWidth(n - c1, mb);
-      for (int j0 = c1; j0 < n; j0 += w)
+
+      // The rest of the front: L21 D on the rows of this process column's columns there,
+      // each block of them from the process row that holds it, then the lower triangle of
+      // this process's part, by groups of its columns.
+      const int cb = cols_before(c1), nc = nloc - cb;
+      mine.clear();
+      std::fill(counts.begin(), counts.end(), 0);
+      for (int g = c1; g < n;)
       {
-        update(n - j0, std::min(w, n - j0), width, j0, c0, j0, 0, j0, j0);
+        const int g1 = std::min((g / mb + 1) * mb, n), pr = (g / mb) % nprow;
+        if ((g / mb) % npcol == mycol)
+        {
+          counts[pr] += (g1 - g) * width;
+          if (pr == myrow)
+          {
+            const int l = rows_before(g) - r0;
+            for (int q = l; q < l + g1 - g; q++)
+            {
+              for (int j = 0; j < width; j++)
+              {
+                mine.push_back(
+                    A[static_cast<std::size_t>(q) + static_cast<std::size_t>(ma) * j]);
+              }
+            }
+          }
+        }
+        g = g1;
       }
-      if (seconds)
+      MultiplyDiagonal(d.data(), e.data(), width, mine.data(), width, 1,
+                       mine.size() / width);
+      for (int r = 0; r < nprow; r++)
       {
-        seconds->rest += MPI_Wtime() - t_rest;
+        displs[r] = (r > 0) ? displs[r - 1] + counts[r - 1] : 0;
       }
+      gathered.resize(static_cast<std::size_t>(displs.back()) + counts.back());
+      stage(stages.rest);
+      MPI_Allgatherv(mine.data(), counts[myrow], type, gathered.data(), counts.data(),
+                     displs.data(), type, column);
+      stage(stages.exchanges);
+      B.resize(static_cast<std::size_t>(nc) * width);
+      next = displs;
+      for (int l = cb; l < nloc; l++)
+      {
+        const int pr = (grid.GlobalCol(l) / mb) % nprow;
+        std::copy_n(gathered.data() + next[pr], width,
+                    B.data() + static_cast<std::size_t>(l - cb) * width);
+        next[pr] += width;
+      }
+      for (int l0 = cb; l0 < nloc; l0 += kRestColumns)
+      {
+        const int l1 = std::min(l0 + kRestColumns, nloc),
+                  rl = rows_before(grid.GlobalCol(l0));
+        if (mloc > rl)
+        {
+          Gemm("N", mloc - rl, l1 - l0, width, A.data() + (rl - r0), ma,
+               B.data() + static_cast<std::size_t>(l0 - cb) * width, width,
+               F.data() + rl + static_cast<std::size_t>(ld) * l0, ld);
+        }
+      }
+      stage(stages.rest);
+    }
+    MPI_Type_free(&type);
+  }
+  for (MPI_Comm *c : {&column, &row})
+  {
+    if (*c != MPI_COMM_NULL)
+    {
+      MPI_Comm_free(c);
     }
   }
-  if (column != MPI_COMM_NULL)
+  if (seconds)
   {
-    MPI_Comm_free(&column);
+    *seconds = stages;
   }
   info = Failure(info, grid.GetComm());
   MFEM_VERIFY(info == 0,
@@ -1186,7 +1290,7 @@ void HierarchicalSchurSolverT<T>::Factor(bool first)
   // triangle of its front (the elimination references no other; see EliminateFront); then
   // each front is added up and eliminated.
   std::vector<double> level_seconds, level_flops, level_fastest;
-  std::vector<std::array<double, 10>> level_slowest;
+  std::vector<std::array<double, 11>> level_slowest;
   for (std::size_t l = 0; l < fronts.size(); l++)
   {
     Front &fr = fronts[l];
@@ -1270,7 +1374,7 @@ void HierarchicalSchurSolverT<T>::Factor(bool first)
         fr.grid->InGrid() ? MPI_Wtime() - t_assembled : std::numeric_limits<double>::max();
     // The front's sizes, processes, time and stages (each of its slowest process), for
     // the slowest front of the depth.
-    std::array<double, 10> slowest = {static_cast<double>(fr.nv),
+    std::array<double, 11> slowest = {static_cast<double>(fr.nv),
                                       static_cast<double>(fr.nb),
                                       static_cast<double>(Mpi::Size(fr.comm)),
                                       static_cast<double>(fr.grid->NumProcessRows()),
@@ -1278,9 +1382,10 @@ void HierarchicalSchurSolverT<T>::Factor(bool first)
                                       flops,
                                       fr.grid->InGrid() ? own : 0.0,
                                       stages.blocks,
+                                      stages.exchanges,
                                       stages.panels,
                                       stages.rest};
-    MPI_Allreduce(MPI_IN_PLACE, slowest.data() + 6, 4, MPI_DOUBLE, MPI_MAX, fr.comm);
+    MPI_Allreduce(MPI_IN_PLACE, slowest.data() + 6, 5, MPI_DOUBLE, MPI_MAX, fr.comm);
     level_slowest.push_back(slowest);
     flops = (Mpi::Rank(fr.comm) == 0) ? flops : 0.0;  // once per front
     t = Wall(comm);
@@ -1328,11 +1433,11 @@ void HierarchicalSchurSolverT<T>::Factor(bool first)
     Mpi::Print(
         comm,
         "  Fronts, level {:d}: the slowest of {:d} + {:d} rows on {:d} processes ({:d} "
-        "x {:d}) in {:.1f} s ({:.0f} Gflop/s): blocks {:.1f} s, panels {:.1f} s, the "
-        "rest {:.1f} s\n",
+        "x {:d}) in {:.1f} s ({:.0f} Gflop/s): blocks {:.1f} s, exchanges {:.1f} s, "
+        "panels {:.1f} s, the rest {:.1f} s\n",
         l + 1, static_cast<long long>(f[0]), static_cast<long long>(f[1]),
         static_cast<int>(f[2]), static_cast<int>(f[3]), static_cast<int>(f[4]), f[6],
-        f[5] / std::max(f[6], 1.0e-9) / 1.0e9, f[7], f[8], f[9]);
+        f[5] / std::max(f[6], 1.0e-9) / 1.0e9, f[7], f[8], f[9], f[10]);
   }
 
   // Each leaf: its rows, its boundary, its processes, and the flops and the time (of its
@@ -1650,6 +1755,23 @@ void HierarchicalSchurSolverT<T>::Expand(const std::vector<T> &,
 template class HierarchicalSchurSolverT<double>;
 template class HierarchicalSchurSolverT<std::complex<double>>;
 
+template <typename T>
+std::vector<T> EliminateLeading(const BlockCyclicGrid &grid, std::vector<T> &&F, int nv,
+                                const BlockCyclicGrid &target)
+{
+  MFEM_VERIFY(F.size() == grid.LocalSize() && target.Size() == grid.Size() - nv,
+              "EliminateLeading: wrong sizes of the matrix or of its grids!");
+  EliminateFront(grid, F, nv, grid.Size() - nv);
+  return ReleaseTrailing(grid.GetComm(), grid, F, nv, target);
+}
+
+template std::vector<double> EliminateLeading(const BlockCyclicGrid &,
+                                              std::vector<double> &&, int,
+                                              const BlockCyclicGrid &);
+template std::vector<std::complex<double>>
+EliminateLeading(const BlockCyclicGrid &, std::vector<std::complex<double>> &&, int,
+                 const BlockCyclicGrid &);
+
 std::vector<std::complex<double>>
 EliminateLeadingComplex(const BlockCyclicGrid &grid, std::vector<double> &&real,
                         const std::vector<GridEntry<std::complex<double>>> &entries, int nv,
@@ -1669,8 +1791,7 @@ EliminateLeadingComplex(const BlockCyclicGrid &grid, std::vector<double> &&real,
   {
     F[grid.LocalIndex(e.a, e.b)] += e.v;
   }
-  EliminateFront(grid, F, nv, grid.Size() - nv);
-  return ReleaseTrailing(comm, grid, F, nv, target);
+  return EliminateLeading(grid, std::move(F), nv, target);
 }
 
 }  // namespace palace

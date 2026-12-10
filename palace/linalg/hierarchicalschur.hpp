@@ -242,11 +242,16 @@ private:
 using HierarchicalSchurSolver = HierarchicalSchurSolverT<double>;
 using ComplexHierarchicalSchurSolver = HierarchicalSchurSolverT<std::complex<double>>;
 
-// The Schur complement onto B of a complex symmetric matrix [V, B] of nv + nb rows on a
-// grid: a real matrix (the local part of this process, which it takes) plus entries (in
-// its lower triangle, from any process, added), eliminating V densely as a front of
-// HierarchicalSchurSolver; the local part of this process on a grid of B, with both
-// triangles. Collective on the grids' communicator.
+// The Schur complement onto B of a symmetric matrix [V, B] of nv + nb rows on a grid (the
+// local part of this process, which it takes, of which the lower triangle is referenced),
+// eliminating V densely as a front of HierarchicalSchurSolver: the local part of this
+// process on a grid of B, with both triangles. Collective on the grids' communicator.
+template <typename T>
+std::vector<T> EliminateLeading(const BlockCyclicGrid &grid, std::vector<T> &&F, int nv,
+                                const BlockCyclicGrid &target);
+
+// The same, of a complex symmetric matrix [V, B]: a real matrix (the local part of this
+// process, which it takes) plus entries (in its lower triangle, from any process, added).
 std::vector<std::complex<double>>
 EliminateLeadingComplex(const BlockCyclicGrid &grid, std::vector<double> &&real,
                         const std::vector<GridEntry<std::complex<double>>> &entries, int nv,
