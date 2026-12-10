@@ -310,13 +310,15 @@ TEST_CASE("Geometric multigrid V-cycle switch", "[gmg][Serial][Parallel][GPU]")
   // electrostatic problem, and for the distributive relaxation of a shifted Maxwell
   // problem. Two preconditioners constructed separately agree exactly on the host, but not
   // on a device (by up to 6e-4 in the GPU jobs, for example through the eigenvalue
-  // estimates of the smoothers or the setup of the coarse solver): there, the switched
-  // preconditioner differs from the one constructed with its V-cycles by at most a quarter
-  // of the difference between the V-cycles. The electrostatic problem smooths at order 3,
-  // where the V-cycles differ by more than at the default order 6, which nearly solves it.
+  // estimates of the smoothers or the setup of the coarse solver): there, two constructed
+  // with the same V-cycles, and the switched preconditioner and the one constructed with
+  // its V-cycles, differ by at most a quarter of the difference between the V-cycles. The
+  // electrostatic problem smooths at order 3, where the V-cycles differ by more than at the
+  // default order 6, which nearly solves it.
   MPI_Comm comm = Mpi::World();
   const bool device = mfem::Device::Allows(mfem::Backend::DEVICE_MASK);
-  auto CheckSwitch = [comm, device](auto &one_sided, auto &symmetric, const auto &x)
+  auto CheckSwitch =
+      [comm, device](auto &one_sided, auto &one_sided_2, auto &symmetric, const auto &x)
   {
     using VecType = std::decay_t<decltype(x)>;
     VecType y_one_sided(x.Size()), y_symmetric(x.Size()), y(x.Size());
@@ -325,12 +327,15 @@ TEST_CASE("Geometric multigrid V-cycle switch", "[gmg][Serial][Parallel][GPU]")
       v->UseDevice(true);
     }
     REQUIRE(one_sided.IsOneSided());
+    REQUIRE(one_sided_2.IsOneSided());
     REQUIRE_FALSE(symmetric.IsOneSided());
     one_sided.Mult(x, y_one_sided);
     symmetric.Mult(x, y_symmetric);
     const double diff = RelativeDifference(comm, y_one_sided, y_symmetric);
     CHECK(diff > 1.0e-3);
     const double tol = device ? 0.25 * diff : 1.0e-12;
+    one_sided_2.Mult(x, y);
+    CHECK(RelativeDifference(comm, y, y_one_sided) <= tol);
     symmetric.SetOneSided(true);
     symmetric.Mult(x, y);
     CHECK(RelativeDifference(comm, y, y_one_sided) <= tol);
@@ -347,15 +352,20 @@ TEST_CASE("Geometric multigrid V-cycle switch", "[gmg][Serial][Parallel][GPU]")
     ElectrostaticProblem problem(MultigridCycle::ONE_SIDED, cheby_4th, 3);
     auto &spaces = problem.laplace_op->GetH1Spaces();
     InspectableKspSolver<Operator> ksp_one_sided(problem.iodata, spaces);
+    InspectableKspSolver<Operator> ksp_one_sided_2(problem.iodata, spaces);
     problem.iodata.solver.linear.mg_cycle = MultigridCycle::SYMMETRIC;
     InspectableKspSolver<Operator> ksp_symmetric(problem.iodata, spaces);
-    ksp_one_sided.SetOperators(*problem.K, *problem.K);
-    ksp_symmetric.SetOperators(*problem.K, *problem.K);
+    for (auto *ksp_c : {&ksp_one_sided, &ksp_one_sided_2, &ksp_symmetric})
+    {
+      ksp_c->SetOperators(*problem.K, *problem.K);
+    }
     Vector x(problem.K->Height());
     x.UseDevice(true);
     linalg::SetRandom(comm, x, 1);
     CheckSwitch(dynamic_cast<GeometricMultigridSolver<Operator> &>(
                     ksp_one_sided.GetPreconditioner()),
+                dynamic_cast<GeometricMultigridSolver<Operator> &>(
+                    ksp_one_sided_2.GetPreconditioner()),
                 dynamic_cast<GeometricMultigridSolver<Operator> &>(
                     ksp_symmetric.GetPreconditioner()),
                 x);
@@ -366,16 +376,22 @@ TEST_CASE("Geometric multigrid V-cycle switch", "[gmg][Serial][Parallel][GPU]")
     auto &h1_spaces = problem.space_op->GetH1Spaces();
     InspectableKspSolver<ComplexOperator> ksp_one_sided(problem.iodata, nd_spaces,
                                                         &h1_spaces);
+    InspectableKspSolver<ComplexOperator> ksp_one_sided_2(problem.iodata, nd_spaces,
+                                                          &h1_spaces);
     problem.iodata.solver.linear.mg_cycle = MultigridCycle::SYMMETRIC;
     InspectableKspSolver<ComplexOperator> ksp_symmetric(problem.iodata, nd_spaces,
                                                         &h1_spaces);
-    ksp_one_sided.SetOperators(*problem.A, *problem.P);
-    ksp_symmetric.SetOperators(*problem.A, *problem.P);
+    for (auto *ksp_c : {&ksp_one_sided, &ksp_one_sided_2, &ksp_symmetric})
+    {
+      ksp_c->SetOperators(*problem.A, *problem.P);
+    }
     ComplexVector x(problem.A->Height());
     x.UseDevice(true);
     linalg::SetRandom(comm, x, 1);
     CheckSwitch(dynamic_cast<GeometricMultigridSolver<ComplexOperator> &>(
                     ksp_one_sided.GetPreconditioner()),
+                dynamic_cast<GeometricMultigridSolver<ComplexOperator> &>(
+                    ksp_one_sided_2.GetPreconditioner()),
                 dynamic_cast<GeometricMultigridSolver<ComplexOperator> &>(
                     ksp_symmetric.GetPreconditioner()),
                 x);
@@ -386,13 +402,13 @@ TEST_CASE("Geometric multigrid V-cycles chosen on the first two solves",
           "[gmg][Serial][Parallel]")
 {
   // With "Auto", the first solve uses symmetric V-cycles, and the second one-sided ones,
-  // limited to the smoothing work of the first, or else finished with symmetric ones. The
-  // next solves use the one-sided V-cycles if the second solve converged within the limit,
-  // and otherwise the symmetric ones. On the shifted Maxwell problem at order 2, where both
-  // V-cycles do the same work per iteration, the one-sided ones are kept with smoothing
-  // order 1 and the symmetric ones with order 2. At order 3, with a target far above the
-  // first eigenvalue, the limit exceeds the iterations of the first solve, and the second
-  // solve stops there.
+  // limited to the smoothing work of the first, and finished with symmetric ones if it
+  // reaches the limit. The next solves use the one-sided V-cycles if the second solve
+  // converged within the limit, and otherwise the symmetric ones. On the shifted Maxwell
+  // problem at order 2, where both V-cycles do the same work per iteration, the one-sided
+  // ones are kept with smoothing order 1 and the symmetric ones with order 2. At order 3,
+  // with a target far above the first eigenvalue, the limit exceeds the iterations of the
+  // first solve, and the second solve stops there.
   MPI_Comm comm = Mpi::World();
   for (auto [order, smooth_order, target] :
        {std::tuple{2, 1, 3.0}, std::tuple{2, 2, 3.0}, std::tuple{3, 3, 8.0}})
