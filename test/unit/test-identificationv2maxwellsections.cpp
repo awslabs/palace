@@ -30,8 +30,10 @@
 #include "models/identificationv2application.hpp"
 #include "models/identificationv2electrostaticserving.hpp"
 #include "models/identificationv2field.hpp"
+#include "models/identificationv2library.hpp"
 #include "models/identificationv2maxwellsections.hpp"
 #include "models/identificationv2maxwellserving.hpp"
+#include "models/identificationv2servingenergies.hpp"
 #include "models/identificationv2stations.hpp"
 #include "models/identificationv2walk.hpp"
 #include "models/identificationv2walkmeshtables.hpp"
@@ -1579,5 +1581,123 @@ TEST_CASE("IdentificationV2 Maxwell sections: MXS-10 the places the lookup did n
     CHECK(scales[0].unread_runs_sections == 4.0 * taken);
     CHECK(scales[0].unread_places_sections == 4.0 * std::popcount(places));
     CHECK(scales[0].blind_groups_sections == ((places == both) ? 4.0 : 0.0));
+  }
+}
+
+TEST_CASE(
+    "IdentificationV2 Maxwell sections: MXS-11 a run kept whole reads each station at "
+    "its own piece's places (WR-R75; the join)",
+    "[identificationv2][Serial][Parallel]")
+{
+  // MXS-10's builds (V = z^2, exact at p = 2; both entry sides, both member sides), each
+  // stretch kept whole over two pieces (WR-R75): from 0 um every place read, from 10 um the
+  // facing place not read. Each station is read at its own piece's key: before 10 um group
+  // 1 reads the mean of its two runs and departs by 0.125 of the wall's scale, from 10 um
+  // it reads its own run alone (0). The counts are the pieces' sum: one run taken out, one
+  // place, no blind group an application. A key a run (the last station's places) reads
+  // the stations before 10 um at the facing mask: 0 there.
+  const double g = 1.5, t = 0.02;
+  HeldEntries held;
+  for (const int entry : {1, -1})
+  {
+    StoredBuild b = SectionBuild(kHalfWidth, 6, 6, kFilm, g, 1.0);
+    b.row.name = fmt::format("sec{}", entry);
+    b.entry["substrate_side"] = entry;
+    held.builds.emplace(b.row.name, std::move(b));
+  }
+  const auto facing = static_cast<std::uint8_t>(1u << ContactPlaceBit(1, 1));
+  const int p = 2;
+  auto serial = Box();
+  mfem::ParMesh mesh(MPI_COMM_WORLD, serial);
+  const TestFields f(mesh, p, [](const mfem::Vector &x) { return x(2) * x(2); });
+  std::vector<SectionStretch> stretches;
+  for (const int entry : {1, -1})
+  {
+    for (const int member : {1, -1})
+    {
+      const auto owner = static_cast<std::int64_t>(6 * stretches.size());
+      stretches.push_back(Stretch(owner, 0.0, 0.0, 1, member));
+      stretches.back().build = fmt::format("sec{}", entry);
+      stretches.back().places_xi = {0.0, 10.0};
+      stretches.back().unread_places = {std::uint8_t{0}, facing};
+    }
+  }
+  auto mx = Run(mesh, stretches, held, f, p, true, t);
+  auto apps = mx.apps;
+  const auto scales = FinishMaxwellSections(mx.state, apps, mx.stretches, mx.stations,
+                                            nullptr, 1, MPI_COMM_WORLD);
+  REQUIRE(scales.size() == 1u);
+  double n = 0.0, before = 0.0, after = 0.0, wrong = 0.0;
+  for (std::size_t ai = 0; ai < apps.size(); ai++)
+  {
+    n += 1.0;
+    const auto &at = mx.stations.at(apps[ai].stretch).stations;
+    const auto &reads = mx.state.reads.at(ai);
+    for (std::size_t j = 0; j < reads.size() && j < at.size(); j++)
+    {
+      if (reads[j].empty())
+      {
+        continue;
+      }
+      const bool first = at[j].xi < 10.0;
+      const auto told = mx.state.places.find({ai, j});
+      wrong += (told == mx.state.places.end() || told->second != (first ? 0 : facing))
+                   ? 1.0
+                   : 0.0;
+      const double expect = first ? 0.125 : 0.0;
+      wrong += (std::abs(reads[j].at(0).contact - expect) > 1.0e-12) ? 1.0 : 0.0;
+      (first ? before : after) += 1.0;
+    }
+  }
+  for (double *x : {&n, &before, &after, &wrong})
+  {
+    Mpi::GlobalSum(1, x, MPI_COMM_WORLD);
+  }
+  CHECK(n == 4.0);
+  CHECK(before > 0.0);
+  CHECK(after > 0.0);
+  CHECK(wrong == 0.0);
+  CHECK(scales[0].unread_runs_sections == 4.0);
+  CHECK(scales[0].unread_places_sections == 4.0);
+  CHECK(scales[0].blind_groups_sections == 0.0);
+}
+
+TEST_CASE("IdentificationV2 Maxwell sections: MXS-12 a blind group's foot at its widest "
+          "interval (WM-R72; the join)",
+          "[identificationv2][Serial]")
+{
+  // MXS-9's island (group 2 on the facing sheet at g = 0.75, no wall contact; t = 0.05 um)
+  // with a second interval of group 2 before it. SectionGroupFramePoints gives a point at
+  // each (the wiring's B-M1); the foot keeps the widest interval's point as before the
+  // join: [-2.8, -2.4] then [-2.0, -0.5]: the second's midpoint (the first point would be
+  // the narrower's); equal widths [-2.9, -2.4] and [-1.5, -1.0]: the smaller x0's.
+  const double g = 0.75, t = 0.05;
+  struct Form
+  {
+    std::array<double, 2> first, second, want;
+  };
+  for (const Form &form : {Form{{-2.8, -2.4}, {-2.0, -0.5}, {-2.0, -0.5}},
+                           Form{{-2.9, -2.4}, {-1.5, -1.0}, {-2.9, -2.4}}})
+  {
+    auto b = FootBuild(g, 1.0, form.second);
+    auto &intervals = b.entry["smp"]["facing"]["intervals"];
+    intervals.insert(intervals.begin(),
+                     nlohmann::json::array({form.first[0], form.first[1], "OTHER", 2}));
+    SectionProblem prob;
+    REQUIRE_FALSE(ReadSmpSectionProblem(b.entry.at("smp"), prob).has_value());
+    const auto smp_groups =
+        b.entry.at("rep_conductors").get<std::vector<std::vector<int>>>();
+    const auto points =
+        SectionGroupFramePoints(prob, std::span(smp_groups).subspan(2, 1), t);
+    REQUIRE(points);
+    CHECK(points->front().size() == 2u);  // a point at each interval (B-M1)
+    const auto runs = SectionContactRuns(b.stored.X, b.stored.group, prob, smp_groups, t);
+    const auto feet = SectionFeet(prob, smp_groups, runs, b.stored.X, b.stored.group, t);
+    const auto foot = std::find_if(feet.begin(), feet.end(),
+                                   [](const SectionFoot &x) { return x.group == 2; });
+    REQUIRE(foot != feet.end());
+    INFO("first [" << form.first[0] << ", " << form.first[1] << "]");
+    CHECK(foot->point[0] == 0.5 * (form.want[0] + form.want[1]));
+    CHECK(foot->point[1] == g);
   }
 }
