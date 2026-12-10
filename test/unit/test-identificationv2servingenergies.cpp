@@ -5,6 +5,7 @@
 #include <array>
 #include <cmath>
 #include <functional>
+#include <limits>
 #include <map>
 #include <memory>
 #include <string>
@@ -658,6 +659,9 @@ TEST_CASE(
   CHECK(take(joined).second == std::vector<int>{0});
   CHECK(JoinedStretch({b, a}).size() == 1);  // in either order of the pieces
   CHECK(JoinedStretch({a, apart}).size() == 2);
+  auto one_ulp = b;  // WR-R77 (iii): exact equality; one ulp off is apart
+  one_ulp[0] = std::nextafter(m[0], std::numeric_limits<double>::infinity());
+  CHECK(JoinedStretch({a, one_ulp}).size() == 2);
   CHECK(take(JoinedStretch({a, apart})).first == ServedBy::kSectionSlots);
   CHECK(JoinedStretch(whole) == whole);  // one piece: the same bytes
   CHECK(take(JoinedStretch(whole)).first == ServedBy::kStoredModel);

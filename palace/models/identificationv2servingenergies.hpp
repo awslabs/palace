@@ -213,6 +213,9 @@ struct ServedRecord
   // Its device cells' energy formed (DeviceCellEnergies: a slot of the record occurs); a
   // D-READ record without it stays out of E_cons (WR-R17 (3)).
   bool cell_device_evaluated = false;
+  // Its pieces (WR-R77 (iv)): a placement's sub-slots; a run's one where a sub-interval of
+  // it is kept (RunHoldsPiece; 0: every one left out). Counted, never read off an energy.
+  std::int64_t pieces = 0;
 };
 
 // THE RECORDS OF ONE PLACEMENT, one a field part ({f, 0}, f < parts): its cause and word;

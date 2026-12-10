@@ -359,15 +359,22 @@ std::vector<ServedPlacement> ScatterPlacements(const std::vector<ServedPlacement
   std::vector<std::int64_t> counts(static_cast<std::size_t>(P), 0);
   if (Mpi::Root(comm))
   {
+    // One bucketing pass (WR-R77 m7): each placement to its rank's list, in plan order; a
+    // rank_of outside [0, P) places it on no rank (as before).
+    std::vector<std::vector<std::size_t>> of_rank(static_cast<std::size_t>(P));
+    for (std::size_t i = 0; i < all.size(); i++)
+    {
+      if (rank_of[i] >= 0 && rank_of[i] < P)
+      {
+        of_rank[static_cast<std::size_t>(rank_of[i])].push_back(i);
+      }
+    }
     for (int r = 0; r < P; r++)
     {
       std::vector<ServedPlacement> block;
-      for (std::size_t i = 0; i < all.size(); i++)
+      for (const std::size_t i : of_rank[static_cast<std::size_t>(r)])
       {
-        if (rank_of[i] == r)
-        {
-          block.push_back(all[i]);
-        }
+        block.push_back(all[i]);
       }
       const std::string bytes = PackServedPlacements(block);
       data.insert(data.end(), bytes.begin(), bytes.end());
@@ -461,6 +468,19 @@ double RunCellEnergy(const StretchApplication &app, const StretchStations &at,
   return energy;
 }
 
+// A run holds a piece where one of its sub-intervals is kept (WR-R77 (iv)): a sub-interval
+// holding a clipped station is left out (SubIntervalEnergies' and RunCellEnergy's rule).
+bool RunHoldsPiece(const StretchApplication &app, const StretchStations &at)
+{
+  const auto &st = at.stations;
+  std::vector<char> left_out(at.breakpoints.size() < 2 ? 0 : at.breakpoints.size() - 1, 0);
+  for (std::size_t j = 0; j < st.size() && j < app.stations.size(); j++)
+  {
+    left_out.at(st[j].interval) |= app.stations[j].clipped ? 1 : 0;
+  }
+  return std::find(left_out.begin(), left_out.end(), 0) != left_out.end();
+}
+
 // One record a part of an applied section run: its cause, or raw by its word (the
 // application's fallback) or by CONDUCTORS at that part; served: the p + 1 station sums by
 // Type; departure: its groups' largest spread there (V); the cell form's word and, where
@@ -495,6 +515,7 @@ std::vector<ServedRecord> RecordsOfRun(const ServedStretch &s,
     }
     o.served = RunServedSums(app, at, f, s.run);
     sr.units = SubIntervalEnergies(app, at, f);
+    sr.pieces = RunHoldsPiece(app, at) ? 1 : 0;
     sr.cell_word = (cell != nullptr) ? CellStateWord(*cell) : std::string();
     if (cell != nullptr && cell->state == CellState::kRead)
     {

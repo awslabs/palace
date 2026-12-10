@@ -1260,6 +1260,13 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     own gap bar), or the run stops by name (SECTION-FRAME) on every rank. The former guard,
     formed from the frame it checked, is removed. No value moves; switch-off outputs
     unchanged.
+  - IDENTIFICATION v2, THE SERVING'S PIECES AND PLACEMENTS (lane idv2-wire, ruling WR-R77
+    (iii), (iv) and m7): two pieces of an owner's stretch are one chain where one's last
+    point equals the other's first exactly (the cut hands both the same point; no length
+    tolerance); a served record carries its piece count (a placement's sub-slots, a run's
+    one where a sub-interval of it is kept), and the served pieces whose device cells were
+    not evaluated are counted by it, never read off a stored energy that is zero; the
+    placements reach their ranks in one bucketing pass. Switch-off outputs unchanged.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the

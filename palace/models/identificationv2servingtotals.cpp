@@ -480,9 +480,11 @@ void ConsistentTotalOf(std::size_t f, std::span<const ServedRecord> records, dou
     }
     if (!s.cell_device_evaluated)  // a zero never stands for an E_dev not formed
     {
-      if (o.cell_stored != 0.0)  // else no piece: every station left out, raw by its run
+      // WR-R77 (iv): by the record's piece count, never by its stored energy (a = 0 exactly
+      // holds a piece); none: every station of its run left out.
+      if (s.pieces > 0)
       {
-        totals.pieces_without_d[kCellNotEvaluatedWord] += 1;
+        totals.pieces_without_d[kCellNotEvaluatedWord] += s.pieces;
       }
       continue;
     }

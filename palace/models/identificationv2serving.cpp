@@ -26,8 +26,7 @@ namespace
 
 constexpr const char *kPlanSite = "the serving plan";
 // A point within this share of a length of another IS that point: a run's end at a node
-// (ChainStretch: within 1e-12 L of the node's arclength) and a stretch piece's end at the
-// next piece's start (JoinedStretch: within 1e-12 of the stretch's length).
+// (ChainStretch: within 1e-12 L of the node's arclength).
 constexpr double kSameNodeRelative = 1.0e-12;
 
 [[noreturn]] void PlanDefect(const std::string &what)
@@ -222,20 +221,12 @@ std::vector<RunFacts> RunsOfStations(const HandOver &h, const HandedStations &hs
 
 std::vector<std::vector<double>> JoinedStretch(std::vector<std::vector<double>> pieces)
 {
-  double length = 0.0;
-  for (const auto &p : pieces)
-  {
-    for (std::size_t k = 3; k + 2 < p.size(); k += 3)
-    {
-      length += std::hypot(p[k] - p[k - 3], p[k + 1] - p[k - 2], p[k + 2] - p[k - 1]);
-    }
-  }
-  const double within = kSameNodeRelative * length;
-  const auto meets = [within](const std::vector<double> &a, const std::vector<double> &b)
+  // Two pieces meet where one's last point IS the other's first (WR-R77 (iii)): the cut
+  // hands both pieces the same point, so the test is exact equality.
+  const auto meets = [](const std::vector<double> &a, const std::vector<double> &b)
   {
     return a.size() >= 3 && b.size() >= 3 &&
-           std::hypot(a[a.size() - 3] - b[0], a[a.size() - 2] - b[1],
-                      a[a.size() - 1] - b[2]) <= within;
+           std::equal(a.end() - 3, a.end(), b.begin(), b.begin() + 3);
   };
   for (bool joined = true; joined;)
   {

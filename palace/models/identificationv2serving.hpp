@@ -98,8 +98,8 @@ struct ServedCandidate
 
 // THE OWNER'S STRETCH AS CHAINS (ruling WR-R61; the sub-slot rule's input): the cut hands a
 // window's stretch one polyline a split piece (CutOf), and two pieces of one chain that
-// meet end to end are ONE chain: a piece whose last point is another's first (within 1e-12
-// of the stretch's length: the rule of a run's end at a node) is joined to it, in the
+// meet end to end are ONE chain: a piece whose last point is another's first (exactly
+// equal: the cut hands both pieces the same point; WR-R77 (iii)) is joined to it, in the
 // pieces' order; pieces that do not meet stay apart. x y z a point.
 std::vector<std::vector<double>> JoinedStretch(std::vector<std::vector<double>> pieces);
 struct ServedPlacement

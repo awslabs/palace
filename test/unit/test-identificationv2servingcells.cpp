@@ -1259,10 +1259,11 @@ TEST_CASE("IdentificationV2 serving THE ENERGY-CONSISTENT TOTAL: the served piec
     CHECK_THROWS_AS(ConsistentTotalOf(0, d, E_raw, x), std::logic_error);
   }
   // WR-R17 (3): a D-READ record whose device cells were not evaluated adds nothing (its
-  // stored 0.5 and its zero E_dev stay out) and is counted once under D-NOT-EVALUATED.
+  // stored 0.5 and its zero E_dev stay out) and is counted by its pieces under
+  // D-NOT-EVALUATED (WR-R77 (iv)).
   std::vector<ServedRecord> unformed = records;
   unformed.push_back(CellRecord(0, true, kCellReadWord, 0.0, 0.0, 0.5, 0));
-  unformed.back().cell_device_evaluated = false;
+  unformed.back().cell_device_evaluated = false, unformed.back().pieces = 1;
   V2Totals u;
   ConsistentTotalOf(0, unformed, E_raw, u);
   CHECK(u.consistent_total == t.consistent_total);
@@ -1277,6 +1278,14 @@ TEST_CASE("IdentificationV2 serving THE ENERGY-CONSISTENT TOTAL: the served piec
   ConsistentTotalOf(0, unformed, E_raw, v);
   CHECK(v.consistent_total == t.consistent_total);
   CHECK(v.pieces_without_d == u.pieces_without_d);
+  // WR-R77 (iv): a piece whose amplitudes are 0 exactly (a stored cell energy of 0) is
+  // counted by its pieces all the same: here a placement's two sub-slots.
+  unformed.push_back(CellRecord(0, true, kCellReadWord, 0.0, 0.0, 0.0, 0));
+  unformed.back().cell_device_evaluated = false, unformed.back().pieces = 2;
+  V2Totals zero;
+  ConsistentTotalOf(0, unformed, E_raw, zero);
+  CHECK(zero.consistent_total == t.consistent_total);
+  CHECK(zero.pieces_without_d.at("D-NOT-EVALUATED") == 3);
 }
 
 namespace

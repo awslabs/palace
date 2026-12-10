@@ -154,6 +154,7 @@ std::vector<ServedRecord> RecordsOfPlacement(const ServedPlacement &sp,
     o.cell_stored = pf.cell;
     o.pieces_without_d =
         (s.cell_word == kCellReadWord) ? 0 : static_cast<std::int64_t>(sp.sub_slots.size());
+    out.back().pieces = static_cast<std::int64_t>(sp.sub_slots.size());
     for (const auto &slot : pf.slot_energies)  // the per-entry rows' units (W4d)
     {
       auto &u = out.back().units.emplace_back();
@@ -205,7 +206,7 @@ void PutRecord(std::string &out, const ServedRecord &s)
   }
   Put(out, r.cell_device), Put(out, r.cell_device_d), Put(out, r.cell_bar);
   Put(out, r.cell_stored), Put(out, r.pieces_without_d), Put(out, r.residual);
-  Put(out, r.departure);
+  Put(out, r.departure), Put(out, s.pieces);
   Put(out, static_cast<std::uint64_t>(s.units.size()));
   for (const auto &u : s.units)
   {
@@ -239,7 +240,7 @@ ServedRecord GetRecord(const std::vector<char> &in, std::size_t &at)
   r.cell_device = Get<double>(in, at), r.cell_device_d = Get<double>(in, at);
   r.cell_bar = Get<double>(in, at), r.cell_stored = Get<double>(in, at);
   r.pieces_without_d = Get<std::int64_t>(in, at), r.residual = Get<double>(in, at);
-  r.departure = Get<double>(in, at);
+  r.departure = Get<double>(in, at), s.pieces = Get<std::int64_t>(in, at);
   const auto units = Get<std::uint64_t>(in, at);
   if ((in.size() - at) / (kServedTypes * sizeof(double)) < units)
   {
