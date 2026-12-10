@@ -1330,6 +1330,47 @@ one excitation), SLOTS (no sub-slot of the model is assigned on the owner's stre
 one exceeds its end bound); without a section run of its own such an owner is raw by that
 word.
 
+**The contact check and its one bar.** A placed model's conductor groups and a section
+run's contacts are read on the device's own field at every excitation; every point read
+lies on prescribed metal, so it departs from its conductor's potential by round-off alone.
+The departure and a group's spread over its points are read over the drive (the
+excitation's largest |phi|) and refused beyond one bar, the square root of the unit
+round-off (about 1.5e-8): CONDUCTORS, raw and counted, never a stop; `palace.json` prints
+both margins (`ContactLargestPassing`, `ContactSmallestRefused`, `SpreadLargestPassing`,
+`SpreadSmallestRefused`). A section's group is read at every interval of the device's
+cross-section wider than 2 t that holds a guaranteed point. **A named limit:** a stored
+model with a facing sheet sits its facing contacts at its stored facing distance g, so it
+serves an owner only where the device's facing distance h equals g to round-off; the
+matching tolerance on the facing distance serves nothing today (on the preflights of the
+library's two chips and of two unseen designs every matched owner's h equals g to two ulps).
+
+**Places not read.** The contact places a stored section holds that the station's own
+cross-section does not are not read; `palace.json` counts their runs, places and the
+groups left with none read (`ContactUnreadRunsSections`, `ContactUnreadPlacesSections`,
+`ContactBlindGroupsSections`) and the served energy resting on them, per Type
+(`ContactUnreadServedShareSections`: the served energy of those runs over all served). A
+section run whose stations differ only in such places stays one run, its places per piece.
+
+**Stops by name, and a builders' word.** Of the route's stops by name (each told on every
+rank, where a wrong number would otherwise be printed), two are the library's: an index row
+whose entry is refused when read (a file missing or changed since the index was written),
+and SECTION-FRAME (a stored section with a facing sheet whose facing height, placed, is not
+the device's within t). A taken
+model the product cannot use (its wall's sheet flags not one a vertex, or no stored
+response of a Type) is refused instead: MODEL-MALFORMED, a run-time fallback like DRIVE.
+It is counted on the coverage line, in `palace.json`'s `ByCause` and the per-record file; a
+designer who sees it reports it: it is a defect of the library's builders, not of his mesh.
+
+**GROUP-UNMAPPED, for a designer.** A 3D owner reads GROUP-UNMAPPED when the stored model
+within t has a conductor group none of whose contacts, placed on the device, lies on a
+device conductor at least t R + OveretchDepth from its edge: the model cannot tell which
+device conductor that group is, so it is not used. The owner's cells and the stations of
+its own stretch are then RAW by that word (only NOT-BUILT falls back to the owner's own
+stations by sections). On the preflights of the library's two chips 12 and 155 owners read
+it, on two unseen designs 12 and 24; every one is a plain window. The run's records do not
+name the model that failed (no candidate is handed for such an owner), so whether a device
+conductor too narrow there or the model's build gives it is not shown by them.
+
 **The totals, each formed once on the root a source.** `E_raw` is the solved
 electrostatic energy; `U_T^raw` the Type's interface energy over its unboxed target
 entries. The corrected interface energy is
@@ -1364,7 +1405,21 @@ row`, the `run`; `served by` and `word`; the stored entry that served it by `sto
 (`Entries3D` or `Sections`), `stored key` and `stored build` (`-`: not served); per Type
 `served` and `thin` (J); the cell form's energies and word; and per boxed target entry its
 `thin in box` and `served in box` (J), so that a boxed row reads by hand as its raw energy
-minus the records' thin energy in the box plus their served energy in it.
+minus the records' thin energy in the box plus their served energy in it. Per Type
+`holds target <Type>` (1 or 0) says whether the record holds a target region of the Type:
+a 1 beside a 0 thin energy is a region at zero field (it adds its served energy alone).
+Two pieces of an owner's stretch are one chain where one's last point equals the other's
+first exactly; a served record carries its piece count, and served pieces whose device
+cells were not evaluated are counted by it.
+
+**The boxed rows.** A boxed target entry's row takes from each served record the share of
+its served energy that the Type's whole's own samples put in the box. P4's samples are
+signed, so a share can leave [0, 1] where a box's plane splits a leaf from its negated
+samples: never a stop, the share is clipped to the nearer end and counted with its energy
+(the rows line; `BoxedRows` `ClippedShares`, `ClippedServed`). Each boxed row says how far
+its two quadratures are apart: `QuadratureGap` (J: the served energy given to the box by
+the whole's samples less that given by the box's copies), the rows line the largest over a
+box's value. A Type whose every entry is boxed has no U_T; its records' thin is its whole's.
 
 **The stage and memory lines.** `Identification v2 serving, stage times: <stage> <s> s;
 the root's high water <GB>; over the ranks: current <GB> at most, <GB> in all; high water

@@ -1337,6 +1337,16 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     rules where a near segment keeps its first point with another direction, and under
     another tie tolerance; two Types on one boxed face (each box's share its own Type's
     whole alone); two parts with one segment list and another wanted list.
+  - IDENTIFICATION v2, THE SERVING ROUTE'S DOCS AFTER THE FIX ROUND (lane idv2-wire, W8's
+    second half; rulings WR-R75, WR-R77, WR-R78, WR-R86, WR-R89, WR-R90): the reference's
+    section on serving a Version-4 library gains the contact check's one round-off bar and
+    its margins, a section group read at every interval, the named limit of a stored model
+    with a facing sheet (it serves only where the device's facing distance equals the
+    stored one to round-off), the places not read and their served share, the two stops of
+    the library (a row refused at the read, SECTION-FRAME), MODEL-MALFORMED and what a
+    designer does, GROUP-UNMAPPED for a designer, the exact joins and the piece count, the
+    boxed rows' clipped shares and their two quadratures' gap, and the per-record file's
+    holds columns. No code changes.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the
