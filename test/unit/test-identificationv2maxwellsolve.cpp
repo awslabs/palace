@@ -431,12 +431,21 @@ TEST_CASE("IdentificationV2 Maxwell solve THE BOXES' COLUMNS: each record's box 
   ledgers[1].AddTerm(3, 2, 0, 2.5);
   ledgers[1].AddTerm(2, 2, 0, 7.0);  // the whole's slot: not the box's
   ServedSolve solve;
+  solve.parts.resize(2);  // the rows' served energy given to the box (WR-R42): row b = 1
+  for (auto &part : solve.parts)
+  {
+    part.rows.rows.resize(2);
+  }
+  solve.parts[0].rows.rows[1].box_served = {{1, 0.125}};
+  solve.parts[1].rows.rows[1].box_served = {{2, 2.25}};
+  ServedSolve wrong = solve;
   MaxwellBoxColumns(entries, ledgers, records, solve);
   REQUIRE(solve.boxed_entries == std::vector<int>{6});
   REQUIRE(solve.box_thin.size() == 1);
   CHECK(solve.box_thin[0] == std::vector<double>{1.5, 0.25, 2.5});
+  REQUIRE(solve.box_served.size() == 1);
+  CHECK(solve.box_served[0] == std::vector<double>{0.0, 0.125, 2.25});
   ledgers[1].AddTerm(3, 1, 0, 1.0);  // field 1's ledger names a record of field 0
-  ServedSolve wrong;
   CHECK_THROWS_AS(MaxwellBoxColumns(entries, ledgers, records, wrong), std::logic_error);
 }
 

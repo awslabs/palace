@@ -162,7 +162,8 @@ std::string MaxwellL5Beyond(std::span<const ServedPartResult> parts);
 // records.size() appended to solve.boxed_entries / box_thin: each record's thin energy of
 // the box's Type inside its box, read from its OWN field's ledger (ledgers[F] for the
 // records of field F); std::logic_error for a label of ledgers[F] that is not a record of
-// field F.
+// field F; and to box_served (WR-R42): each record's served energy given to the box, from
+// solve.parts[F]'s row b (V2RowsOf's box_served), 0 where none.
 void MaxwellBoxColumns(std::span<const owners::TargetEntry> entries,
                        std::span<const owners::CellLedger> ledgers,
                        std::span<const ServedRecord> records, ServedSolve &solve);

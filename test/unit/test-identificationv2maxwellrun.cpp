@@ -286,6 +286,9 @@ TEST_CASE("IdentificationV2 Maxwell run THE BATCHES NUMBERED ON (AddMaxwellBatch
     served.solve.run_checks[0].run = 7, served.solve.run_checks[1].run = 9;
     served.solve.solve.boxed_entries = {3};  // one boxed entry: its column a record
     served.solve.solve.box_thin = {{0.5 + b}};
+    served.solve.solve.box_served = {{0.25 + b}};  // WR-R42, WR-R47 (2): with its record
+    served.solve.solve.owner_c = {40 + b};
+    served.solve.solve.stored_entry = {{"Entries3D", fmt::format("k{}", b), "build"}};
     served.metadata["Fields"] = nlohmann::json::array({nlohmann::json::object()});
     served.metadata["Words"] = nlohmann::json::object();
     served.metadata["MaLibraryConvergenceBar"] = 0.01;
@@ -307,17 +310,35 @@ TEST_CASE("IdentificationV2 Maxwell run THE BATCHES NUMBERED ON (AddMaxwellBatch
   // refused.
   REQUIRE(record.owners.boxed_entries == std::vector<int>{3});
   CHECK(record.owners.box_thin == std::vector<std::vector<double>>{{0.5, 1.5}});
+  CHECK(record.owners.box_served == std::vector<std::vector<double>>{{0.25, 1.25}});
+  CHECK(record.owners.owner_c == std::vector<std::int64_t>{40, 41});
+  REQUIRE(record.owners.stored_entry.size() == 2u);
+  CHECK(record.owners.stored_entry[1].key == "k1");
   MaxwellServing other;
   other.solve.solve.parts.resize(1);
   other.solve.solve.records.resize(1);
   other.solve.solve.boxed_entries = {4};
   other.solve.solve.box_thin = {{2.5}};
+  other.solve.solve.box_served = {{0.0}};
+  other.solve.solve.owner_c = {9};  // refused by its boxes alone
+  other.solve.solve.stored_entry.resize(1);
   other.metadata = {{"Fields", nlohmann::json::array({nlohmann::json::object()})},
                     {"Words", nlohmann::json::object()},
                     {"MaLibraryConvergenceBar", 0.01}};
   MaxwellFieldRaw raw;
   CHECK_THROWS_AS(AddMaxwellBatch(record, other, std::span<const MaxwellFieldRaw>(&raw, 1)),
                   std::logic_error);
+  // WM-R73 (S1, the join): a batch whose records lack their canonical owner and stored
+  // entry (main's per-owner columns) is refused here, before the per-owner file's writer.
+  MaxwellServing bare = other;
+  bare.solve.solve.boxed_entries = {3};
+  bare.solve.solve.owner_c.clear(), bare.solve.solve.stored_entry.clear();
+  CHECK_THROWS_AS(AddMaxwellBatch(record, bare, std::span<const MaxwellFieldRaw>(&raw, 1)),
+                  std::logic_error);
+  bare.solve.solve.owner_c = {7};
+  bare.solve.solve.stored_entry.resize(1);
+  AddMaxwellBatch(record, bare, std::span<const MaxwellFieldRaw>(&raw, 1));
+  CHECK(record.owners.owner_c.back() == 7);
 }
 
 // THE PARTS IN VOLTS (ruling WM-R58 m1): each part of a true-dof field E (Palace's units)

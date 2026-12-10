@@ -44,10 +44,12 @@ double Positive(double x, const char *what)
 }
 
 // THE MA RECORDS OF THE SERVED BUILDS (the root's; W6a's reading in ServeSolvedRun): each
-// served record's build's entry read once, JSON only (MaRecordOf), by build name.
-std::map<std::string, std::optional<MaRecord>> MaRecordsOf(const ServingRoute &route,
-                                                           const StoreReadOptions &options,
-                                                           const ServedEnergies &served)
+// served record's build's entry read once, JSON only (MaRecordOf), by build name; with
+// `stored`, per record the stored entry that served it (StoredEntriesOf on the same index:
+// the per-owner file's entry columns, WR-R47 (2)).
+std::map<std::string, std::optional<MaRecord>>
+MaRecordsOf(const ServingRoute &route, const StoreReadOptions &options,
+            const ServedEnergies &served, std::vector<StoredEntryName> *stored = nullptr)
 {
   std::map<std::string, std::optional<MaRecord>> ma;
   StoreReadOptions json = options;
@@ -73,6 +75,10 @@ std::map<std::string, std::optional<MaRecord>> MaRecordsOf(const ServingRoute &r
                              name);
     }
     ma.emplace(name, MaRecordOf(build.entry));
+  }
+  if (stored != nullptr)
+  {
+    *stored = StoredEntriesOf(served.records, served, index);
   }
   return ma;
 }
@@ -359,7 +365,7 @@ MaxwellServedSolve ServeMaxwellSolvedRun(mfem::ParMesh &mesh, const ServingRoute
   // E_cons (E_raw = the field's time-averaged electric energy) and MA's numbers.
   try
   {
-    const auto ma = root ? MaRecordsOf(route, run.options, whole)
+    const auto ma = root ? MaRecordsOf(route, run.options, whole, &out.solve.stored_entry)
                          : std::map<std::string, std::optional<MaRecord>>{};
     for (std::size_t F = 0; root && F < n; F++)
     {
@@ -375,6 +381,15 @@ MaxwellServedSolve ServeMaxwellSolvedRun(mfem::ParMesh &mesh, const ServingRoute
   }
   StopOnAnyRank(comm, local_error);
   out.solve.records = std::move(whole.records);
+  try  // the per-owner file's canonical owner a record (WR-R47 (2); ServeSolvedRun's form)
+  {
+    out.solve.owner_c = CanonicalOwnersOf(cells.geometry.row, out.solve.records);
+  }
+  catch (const std::exception &e)
+  {
+    local_error = std::string("the records' canonical owners: ") + e.what();
+  }
+  StopOnAnyRank(comm, local_error);
   // THE PER-RUN ROWS (WM-R23 (A)), after V2TotalsOf has formed the records' thin energies.
   out.run_checks = MaxwellRunChecksOnRoot(
       comm, mx.run_checks, route.handover, root ? &route.root->stations.stations : nullptr,
@@ -528,9 +543,14 @@ void MaxwellBoxColumns(std::span<const owners::TargetEntry> entries,
     }
     solve.boxed_entries.push_back(entries[b].index);
     auto &column = solve.box_thin.emplace_back(records.size(), 0.0);
+    auto &given = solve.box_served.emplace_back(records.size(), 0.0);  // WR-R42
     const auto slot = static_cast<std::int32_t>(entries.size() + b);
     for (std::size_t F = 0; F < ledgers.size(); F++)
     {
+      for (const auto &[label, energy] : solve.parts.at(F).rows.rows.at(b).box_served)
+      {
+        given.at(static_cast<std::size_t>(label)) = energy;  // its served energy to the box
+      }
       for (const std::int32_t label : ledgers[F].Labels(slot))
       {
         const auto k = static_cast<std::size_t>(label);

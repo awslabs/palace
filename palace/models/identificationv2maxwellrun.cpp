@@ -648,6 +648,7 @@ void AddMaxwellBatch(MaxwellRunRecord &record, const MaxwellServing &served,
   {
     record.owners.boxed_entries = batch.boxed_entries;
     record.owners.box_thin.assign(batch.boxed_entries.size(), {});
+    record.owners.box_served.assign(batch.boxed_entries.size(), {});
   }
   // ONE CANONICAL ORDER (MAJOR-2 of the re-check): the batch's records stable by field
   // (within a field the gather's), so that no row depends on which fields share a batch.
@@ -656,14 +657,23 @@ void AddMaxwellBatch(MaxwellRunRecord &record, const MaxwellServing &served,
   std::iota(order.begin(), order.end(), std::size_t(0));
   std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b)
                    { return held[a].record.field.field < held[b].record.field.field; });
+  if (batch.owner_c.size() != held.size() || batch.stored_entry.size() != held.size())
+  {
+    throw std::logic_error(
+        "identification v2 serving: a batch's record without its canonical "
+        "owner or its stored entry (WR-R47 (2))");
+  }
   bool boxes = record.owners.boxed_entries == batch.boxed_entries &&
-               batch.box_thin.size() == batch.boxed_entries.size();
+               batch.box_thin.size() == batch.boxed_entries.size() &&
+               batch.box_served.size() == batch.boxed_entries.size();
   for (std::size_t j = 0; boxes && j < batch.box_thin.size(); j++)
   {
-    boxes = batch.box_thin[j].size() == held.size();
+    boxes = batch.box_thin[j].size() == held.size() &&
+            batch.box_served[j].size() == held.size();
     for (std::size_t k = 0; boxes && k < order.size(); k++)
     {
       record.owners.box_thin[j].push_back(batch.box_thin[j][order[k]]);
+      record.owners.box_served[j].push_back(batch.box_served[j][order[k]]);
     }
   }
   if (!boxes)
@@ -679,6 +689,8 @@ void AddMaxwellBatch(MaxwellRunRecord &record, const MaxwellServing &served,
     ServedRecord r = held[k];
     r.record.field.field += base;
     record.owners.records.push_back(std::move(r));
+    record.owners.owner_c.push_back(batch.owner_c[k]);  // WR-R47 (2): its row's c
+    record.owners.stored_entry.push_back(batch.stored_entry[k]);
   }
   for (MaxwellRunCheck c : served.solve.run_checks)
   {
