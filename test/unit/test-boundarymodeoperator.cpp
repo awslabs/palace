@@ -2220,9 +2220,10 @@ TEST_CASE("ModeEigenSolver roundoff error of a mode below cutoff",
   // barely change this mode.
   //
   // The error of the mode is of the order of ε with STRUMPACK and MUMPS. With SuperLU_DIST,
-  // which pivots statically and is used without iterative refinement, it is 5e-8 at 5 GHz,
-  // half the estimate of the TEM mode of this mesh, which the estimate of this mode does
-  // not cover. With all of them, the error is below 10 times the estimate of the TEM mode.
+  // which pivots statically and is used without iterative refinement, it is up to 0.7 times
+  // the estimate of the TEM mode of this mesh at 5 GHz, depending on the partition, which
+  // the estimate of this mode does not cover. With all of them, the error is below 10 times
+  // the estimate of the TEM mode.
   constexpr double h = 0.5, d = 0.1, w = 1.0, hx = 0.5 * w;
   const config::MaterialData vacuum;
   for (double freq_ghz : {5.0, 5.0e4})

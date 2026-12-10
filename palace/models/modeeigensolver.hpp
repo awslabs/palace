@@ -172,8 +172,8 @@ public:
   // the mode. The estimate does not cover the errors of a linear solver which are not of
   // this kind: with SuperLU_DIST, which pivots statically and is used without iterative
   // refinement, the error of that mode is up to 0.7 times the estimate of the TEM mode of
-  // the same guide without the PEC sides. Above ROUNDOFF_ERROR_WARNING, the mode solvers
-  // warn with RoundoffErrorHint.
+  // the same guide without the PEC sides, depending on the partition. Above
+  // ROUNDOFF_ERROR_WARNING, the mode solvers warn with RoundoffErrorHint.
   double EstimateRoundoffError(const ComplexVector &e) const;
   static constexpr double ROUNDOFF_ERROR_WARNING = 1.0e-5;
   static const char *RoundoffErrorHint();
