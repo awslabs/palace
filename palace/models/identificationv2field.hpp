@@ -482,9 +482,9 @@ EvaluatePlacedVertices(const LocatedWalls &walls,
 // face's sum, the placed point's offset, the means: at most about 4e6 units under the
 // models' and meshes' caps), while a true mismatch is a difference of prescribed
 // potentials, D itself. The bar is the geometric mean of the two scales, the square root of
-// the unit round-off, and needs no cap of its own while that amplification stays
-// below 6.7e7: the run prints its margin (both checks' largest passing and smallest refused
-// over D, palace.json).
+// the machine epsilon (2^-52), 2^-26 (about 1.49e-8), and needs no cap of its own while
+// that amplification stays below 2^26 (6.7e7): the run prints its margin (both checks'
+// largest passing and smallest refused over D, palace.json).
 inline const double kRoundOffBar = std::sqrt(std::numeric_limits<double>::epsilon());
 struct GroupPotentials
 {

@@ -740,8 +740,8 @@ TEST_CASE("IdentificationV2 mesh side: the group potentials by position",
           "[identificationv2][Serial]")
 {
   // Rulings P7-R33 on arrays, WR-R83: V_k the mean of k's SHEET reads, the spread their
-  // range, CONDUCTORS above kRoundOffBar (the square root of the unit round-off) of the
-  // drive (the excitation's largest |phi|), no floor.
+  // range, CONDUCTORS above kRoundOffBar (the square root of the machine epsilon, 2^-26) of
+  // the drive (the excitation's largest |phi|), no floor.
   const auto b = TwoPlaneBuild();
   const double far = 1.0e6;  // a FAR-FACE or free vertex's value is never read
   auto read =

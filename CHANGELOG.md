@@ -1355,6 +1355,15 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     designer does, GROUP-UNMAPPED for a designer, the exact joins and the piece count, the
     boxed rows' clipped shares and their two quadratures' gap, and the per-record file's
     holds columns. No code changes.
+  - IDENTIFICATION v2, THE NARROW RE-CHECK'S MINORS (lane idv2-wire, ruling WR-R95): a
+    MODEL-MALFORMED model is told with its reason on the rank that takes it; the run-time
+    fallbacks that send a 3D owner to its own station runs are one named rule
+    (`OwnRunsAtEveryPart`) with its case; a compile-time check ties the causes' count to
+    their last value; cases for a section group's spread at the round-off bar and for a
+    row refused at the store read at its call site; the reference says what the unread
+    places' share bounds (no summary word reads it) and that the 3D contact check is
+    implied by the spread check, and words the bar as 2^-26. No value moves; switch-off
+    outputs unchanged.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the

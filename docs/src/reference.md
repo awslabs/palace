@@ -1334,8 +1334,11 @@ word.
 run's contacts are read on the device's own field at every excitation; every point read
 lies on prescribed metal, so it departs from its conductor's potential by round-off alone.
 The departure and a group's spread over its points are read over the drive (the
-excitation's largest |phi|) and refused beyond one bar, the square root of the unit
-round-off (about 1.5e-8): CONDUCTORS, raw and counted, never a stop; `palace.json` prints
+excitation's largest |phi|) and refused beyond one bar, the square root of the machine
+epsilon, 2^-26 (about 1.49e-8): CONDUCTORS, counted, never a stop (a 3D owner goes to its
+own station runs, a section run stays raw). For a placed 3D model the contact check is
+implied by the spread check under this one bar (the points of its readable pieces are among
+the points the spread reads), so it cannot refuse alone. `palace.json` prints
 both margins (`ContactLargestPassing`, `ContactSmallestRefused`, `SpreadLargestPassing`,
 `SpreadSmallestRefused`). A section's group is read at every interval of the device's
 cross-section wider than 2 t that holds a guaranteed point. **A named limit:** a stored
@@ -1351,6 +1354,17 @@ groups left with none read (`ContactUnreadRunsSections`, `ContactUnreadPlacesSec
 (`ContactUnreadServedShareSections`: the served energy of those runs over all served). A
 section run whose stations differ only in such places stays one run, its places per piece.
 
+**What the unread places' share means for a designer.** `ContactUnreadServedShareSections`
+is a count, not a caution about the value. A run with one place not read is counted whole,
+so the share bounds from above the served energy resting on places the conductor check did
+not read. The served value at such a run is still that of a section matched within t; what
+the unread places limit is the conductor check: `CONDUCTORS 0` holds for the places read.
+No summary word reads the share: every row of this route reads DO-NOT-USE by the route's own
+clause, and the share is no input of the word. It can be large with nothing wrong: on the
+electrostatic twins 81 to 99.8 percent, on a whole chip about a third (almost every served
+run has one stored contact beyond the device's own cross-section at some station). A
+designer reads it beside the conductor counts and the contact margins, never on its own.
+
 **Stops by name, and a builders' word.** Of the route's stops by name (each told on every
 rank, where a wrong number would otherwise be printed), two are the library's: an index row
 whose entry is refused when read (a file missing or changed since the index was written),
@@ -1363,7 +1377,7 @@ designer who sees it reports it: it is a defect of the library's builders, not o
 
 **GROUP-UNMAPPED, for a designer.** A 3D owner reads GROUP-UNMAPPED when the stored model
 within t has a conductor group none of whose contacts, placed on the device, lies on a
-device conductor at least t R + OveretchDepth from its edge: the model cannot tell which
+device conductor at least t + OveretchDepth from its edge: the model cannot tell which
 device conductor that group is, so it is not used. The owner's cells and the stations of
 its own stretch are then RAW by that word (only NOT-BUILT falls back to the owner's own
 stations by sections). On the preflights of the library's two chips 12 and 155 owners read

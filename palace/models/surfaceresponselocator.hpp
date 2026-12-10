@@ -488,9 +488,10 @@ public:
   // face's plane (FindSegmentIntersections).
   static constexpr double kLinearSimplexReferenceTolerance = 1.0e-9;
 
-  // E-21'S BAR (the identification v2 route's image rule, ruling WR-R81; its one source is
-  // InterfaceDensityAt's): the image of `reference` under T lies within 1e-10 x the
-  // element's scale (|det J|^(1 / dimension)) + 64 ulps of `physical`.
+  // E-21'S BAR (the identification v2 route's image rule, ruling WR-R81; the same bar is
+  // written a second time in InterfaceDensityAt, kept equal by hand): the image of
+  // `reference` under T lies within 1e-10 x the element's scale (|det J|^(1 / dimension))
+  // + 64 ulps of `physical`.
   static bool ImageWithinBar(mfem::ElementTransformation &T,
                              const mfem::IntegrationPoint &reference,
                              const mfem::Vector &physical, int dimension)
