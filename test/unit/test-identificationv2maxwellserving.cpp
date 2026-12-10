@@ -976,4 +976,58 @@ TEST_CASE("IdentificationV2 Maxwell serving A UNIT PHASE: energies, r, the own-s
   CHECK(wrong == 0.0);
 }
 
+TEST_CASE("IdentificationV2 Maxwell serving THE 3D OWNERS' RUNS ON EVERY RANK "
+          "(MaxwellRowsOfRuns) and EACH APPLICATION'S PASS A FIELD (PassOfFields)",
+          "[identificationv2][Serial][Parallel]")
+{
+  // MINOR-C and MINOR-D of the second re-check: the plan is the root's alone; every rank
+  // receives the 3D-served stretches' (run, OwnerList row) pairs only (runs 5 and 7; the
+  // section owner's run 6 has none); an owner beyond owner_row stops every rank. Then each
+  // application's pass a field: a 3D owner's run at its CONDUCTORS fields where it has one
+  // (row 41 at field 1), else at every field (row 40), a section run and an application of
+  // no stretch at every field. Would fail: the pairs formed on every rank's empty plan, a
+  // section run sent with row -1 and read, the mask inverted or read by owner, not by run.
+  MPI_Comm comm = MPI_COMM_WORLD;
+  ServingPlan plan;
+  ServingRoute route;
+  route.owner_row = {40, 41};
+  if (Mpi::Root(comm))
+  {
+    plan.stretches.resize(3);
+    plan.stretches[0].run = 5, plan.stretches[0].owner = 1;
+    plan.stretches[0].by = ServedBy::kStoredModel;
+    plan.stretches[1].run = 6, plan.stretches[1].by = ServedBy::kSectionOwner;
+    plan.stretches[2].run = 7, plan.stretches[2].owner = 0;
+    plan.stretches[2].by = ServedBy::kStoredModel;
+  }
+  const auto rows = MaxwellRowsOfRuns(plan, route, comm);
+  CHECK(rows == std::map<std::int64_t, std::int64_t>{{5, 41}, {7, 40}});
+  ServingPlan beyond = plan;
+  if (Mpi::Root(comm))
+  {
+    beyond.stretches[2].owner = 2;  // owner_row holds two owners
+  }
+  CHECK_THROWS(MaxwellRowsOfRuns(beyond, route, comm));
+  auto serial = MaxwellBox(2);
+  mfem::ParMesh mesh(comm, serial);
+  WalkMesh walk(mesh);
+  MaxwellServingState state = {walk, {}, 0.0, nullptr, {}, {}, {}};
+  state.conductors_at = {{41, 1}};
+  std::vector<SectionStretch> stretches(3);
+  stretches[0].owner = 5, stretches[1].owner = 6, stretches[2].owner = 7;  // their runs
+  std::vector<StretchStations> stations;
+  HeldEntries held;
+  std::vector<StretchApplication> applications(4);
+  applications[0].stretch = 0, applications[1].stretch = 1;
+  applications[2].stretch = 2, applications[3].stretch = 9;
+  const SectionPass pass{stretches, stations, held, applications};
+  const auto in = PassOfFields(rows, pass, state, 3);
+  REQUIRE(in.size() == 4u);
+  CHECK(in[0] == std::vector<char>{0, 1, 0});
+  for (std::size_t a = 1; a < 4; a++)
+  {
+    CHECK(in[a] == std::vector<char>{1, 1, 1});
+  }
+}
+
 }  // namespace palace::identv2

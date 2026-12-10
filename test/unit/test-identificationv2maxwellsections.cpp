@@ -1581,6 +1581,23 @@ TEST_CASE("IdentificationV2 Maxwell sections: MXS-10 the places the lookup did n
     CHECK(scales[0].unread_runs_sections == 4.0 * taken);
     CHECK(scales[0].unread_places_sections == 4.0 * std::popcount(places));
     CHECK(scales[0].blind_groups_sections == ((places == both) ? 4.0 : 0.0));
+    // MINOR-C of the second re-check: the masked counts of a field over its own pass only:
+    // with each rank's first application out of field 0's pass, its runs taken out, places
+    // and blind groups leave the counts.
+    auto out_apps = mx.apps;
+    std::vector<std::vector<char>> in_pass(out_apps.size(), std::vector<char>(1, 1));
+    double dropped = in_pass.empty() ? 0.0 : 1.0;
+    if (!in_pass.empty())
+    {
+      in_pass[0][0] = 0;
+    }
+    Mpi::GlobalSum(1, &dropped, MPI_COMM_WORLD);
+    const auto part = FinishMaxwellSections(mx.state, out_apps, mx.stretches, mx.stations,
+                                            nullptr, 1, MPI_COMM_WORLD, nullptr, in_pass);
+    REQUIRE(part.size() == 1u);
+    CHECK(part[0].unread_runs_sections == (4.0 - dropped) * taken);
+    CHECK(part[0].unread_places_sections == (4.0 - dropped) * std::popcount(places));
+    CHECK(part[0].blind_groups_sections == ((places == both) ? 4.0 - dropped : 0.0));
   }
 }
 

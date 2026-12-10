@@ -200,6 +200,24 @@ struct MaxwellServingState
 // into `conductors_at`). A DRIVE of the chunk's own (its rule points) stays as it is.
 ChunkConsumer MaxwellChunkConsumer(MaxwellServingState &state);
 
+// THE 3D OWNERS' RUNS AND THEIR OWNERLIST ROWS ON EVERY RANK (F4; MINOR-C and MINOR-D of
+// the second re-check; collective): per stretch of the root's `plan` served by a stored
+// model its run and route.owner_row of its owner, formed on the root and broadcast: 16
+// bytes such a stretch, held on every rank for the section pass; a stop of the root (an
+// owner beyond owner_row) told on every rank. Every rank reads its own runs' passes from
+// it.
+std::map<std::int64_t, std::int64_t>
+MaxwellRowsOfRuns(const ServingPlan &plan, const ServingRoute &route, MPI_Comm comm);
+
+// THE PASS OF EACH APPLICATION A FIELD (MAJOR-2 of the first re-check): per application of
+// `pass`, per field < F, 1 where its run is of that field's own pass (the wiring's fallback
+// set): a section home's or NOT-BUILT owner's run at every field; a 3D owner's run
+// (`row_of_run`: MaxwellRowsOfRuns) at its CONDUCTORS fields (state.conductors_at) where it
+// has one, else at every field.
+std::vector<std::vector<char>>
+PassOfFields(const std::map<std::int64_t, std::int64_t> &row_of_run,
+             const SectionPass &pass, const MaxwellServingState &state, std::size_t F);
+
 // THE SERVING OF A MAXWELL RUN (commit MX4b; contract 1 S8, 3.1-3.3; rulings WM-R3, WM-R6
 // Q2, WR-R10): ServeEnergies with no scalar field and two parts a field of state.fields
 // (part 2 F + p: Re, Im), the walk's record_visits on and its mirror band 0 (set here):
