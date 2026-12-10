@@ -62,6 +62,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     sheet, as its own cell with the fields of that side instead of their average, tagged by
     `DomainAttribute` and `Normal`. The default, `"Average"`, is unchanged. SchemaVer 6-8-0
     [PR 1358](https://github.com/awslabs/palace/pull/1358).
+  - Extended the Method of Manufactured Solutions (MMS) verification to the magnetostatic
+    and driven operators, following the five tests of Garcia-Doñoro et al. (2016): optimal
+    convergence and polynomial exactness on hexahedra and tetrahedra with anisotropic
+    materials, for the mass and curl-curl terms and for PEC, PMC and impedance boundaries.
+    [PR 1361](https://github.com/awslabs/palace/pull/1361).
 
 #### Interface Changes
 
@@ -276,6 +281,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     `"FluxAmounts"` of flux loops depends on the characteristic length, and that a 2D model
     is a slab whose depth is the characteristic length.
     [PR 1313](https://github.com/awslabs/palace/pull/1313).
+  - Added magnetostatic and driven sections, with convergence figures and data, to the
+    numerical verification page, and generalized the MMS data and plot scripts
+    (`docs/generate_mms_data.jl`, `docs/generate_mms_plots.jl`) to every MMS problem.
+    [PR 1361](https://github.com/awslabs/palace/pull/1361).
 
 #### Build system
 
