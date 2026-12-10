@@ -280,6 +280,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
   - Fixed two unit tests that failed on some numbers of MPI processes because they checked
     the values of each process: the boundary mode `Sn` test and the libCEED diagonal check.
     [PR 1369](https://github.com/awslabs/palace/pull/1369).
+  - Fixed CUDA builds aborting at startup when no GPU is visible, even with
+    `"Device": "CPU"`.
+    [PR 1113](https://github.com/awslabs/palace/pull/1113).
 
 #### Documentation
 
