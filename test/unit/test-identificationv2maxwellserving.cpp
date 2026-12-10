@@ -237,8 +237,24 @@ TEST_CASE("IdentificationV2 Maxwell serving A POTENTIAL READ AS A MAXWELL FIELD 
     }
   };
   const std::vector<const mfem::ParGridFunction *> scalars = {&V};
-  const std::vector<double> excitation = {1.0};
+  // The electrostatic route is given a drive of 1e6 V ONLY so that its round-off bar
+  // (kRoundOffBar = sqrt(eps) times the drive, WR-R83) admits this test field, whose
+  // contact potentials vary by design (its scale 0.002 V); the drive enters that route only
+  // through its bars (asserted below: the same served numbers at 2e6 V), and at 1.0 V it
+  // reads this field CONDUCTORS while the Maxwell read serves it: the two routes' bars
+  // differ by ruling (the electrostatic one round-off, the Maxwell one a physical
+  // remainder; WM-R73).
+  const std::vector<double> excitation = {1.0e6};
   const auto index = ReadStoreIndex(MaxwellStore(), MaxwellOptions());
+  const auto at_drive = [&](double drive)  // on copies: the call takes its block and held
+  {
+    auto block_copy = block;
+    auto held_copy = held;
+    return ServeStoredModels(mesh, block_copy, held_copy, MaxwellStore(), index,
+                             MaxwellOptions(), scalars, std::vector<double>{drive},
+                             settings, consumer);
+  };
+  const auto out2 = at_drive(2.0e6), out1 = at_drive(1.0);
   const auto out =
       ServeStoredModels(mesh, block, held, MaxwellStore(), index, MaxwellOptions(), scalars,
                         excitation, settings, consumer);
@@ -269,6 +285,10 @@ TEST_CASE("IdentificationV2 Maxwell serving A POTENTIAL READ AS A MAXWELL FIELD 
     REQUIRE(r.untiled == 0);
     REQUIRE(r.fields.size() == 2);
     const PlacementField &es = out[p].fields.at(0);
+    REQUIRE_FALSE(es.groups.conductors);
+    CHECK(out2.at(p).fields.at(0).amplitudes == es.amplitudes);  // bit for bit
+    CHECK(Energies(out2.at(p).fields.at(0).energies) == Energies(es.energies));
+    CHECK(out1.at(p).fields.at(0).groups.conductors);  // at 1.0 V: round-off, CONDUCTORS
     const std::string &name = block[p].candidates[0].placement.build;
     const StoredBuild &build = held.builds.at(name);
     const MaxwellHeldWall &hw = walls.at(name);
