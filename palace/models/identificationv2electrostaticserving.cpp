@@ -604,7 +604,8 @@ ServeElectrostaticRun(const IoData &iodata, const ResponseCorrection &request,
 }
 
 void WriteServedOwnersTable(const std::string &path, const ServedSolve &solve,
-                            std::span<const SourceRawEnergies> raw)
+                            std::span<const SourceRawEnergies> raw,
+                            std::span<const std::array<double, 2>> source_points)
 {
   TableWithCSVFile file(path);
   auto &table = file.table;
@@ -625,6 +626,17 @@ void WriteServedOwnersTable(const std::string &path, const ServedSolve &solve,
       table.insert(fmt::format("{}_{}", kind, kServedTypeNames[T]),
                    fmt::format("{} {} (J)", kind, kServedTypeNames[T]));
     }
+  }
+  if (!source_points.empty())  // a Maxwell run's (named edit E-23)
+  {
+    if (source_points.size() != raw.size())
+    {
+      throw std::logic_error("identification v2 serving: a source without its point");
+    }
+    table.insert("frequency", "frequency (GHz)");
+    table.insert(Column::Integer("excitation", "excitation"));
+    table.insert("residual", "residual");
+    table.insert("departure", "departure");
   }
   table.insert("cell_device", "device cells (J)");
   table.insert("cell_device_d", "device cells with D (J)");
@@ -676,6 +688,13 @@ void WriteServedOwnersTable(const std::string &path, const ServedSolve &solve,
       table[fmt::format("served_{}", kServedTypeNames[T])] << r.served[T];
       table[fmt::format("thin_{}", kServedTypeNames[T])] << r.thin[T];
     }
+    if (!source_points.empty())  // named edit E-23
+    {
+      table["frequency"] << source_points[f][0];
+      table["excitation"] << source_points[f][1];
+      table["residual"] << r.residual;
+      table["departure"] << r.departure;
+    }
     table["cell_device"] << r.cell_device;
     table["cell_device_d"] << r.cell_device_d;
     table["cell_stored"] << r.cell_stored;
@@ -689,6 +708,12 @@ void WriteServedOwnersTable(const std::string &path, const ServedSolve &solve,
     }
   }
   file.WriteFullTableTrunc();
+}
+
+void WriteServedOwnersTable(const std::string &path, const ServedSolve &solve,
+                            std::span<const SourceRawEnergies> raw)
+{
+  WriteServedOwnersTable(path, solve, raw, {});  // named edit E-23: an electrostatic run's
 }
 
 void WriteServedOwnersFile(MPI_Comm comm, bool write, const std::string &path,

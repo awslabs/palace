@@ -65,6 +65,14 @@ inline constexpr std::array<const char *, kServedByCount> kServedByNames = {
     "3D models", "section owners", "NOT-BUILT",      "DRIVE", "SLOTS", "CONDUCTORS",
     "raw",       "UNANCHORED",     "MODEL-MALFORMED"};
 
+// THE PER-OWNER FILE OF A MAXWELL RUN (lane idv2-wire-mx, named edit E-23; M2 m4):
+// WriteServedOwnersTable's file with, where `source_points` is not empty (one a source:
+// its frequency in GHz and its excitation), the columns frequency, excitation, residual
+// and departure (the record's, information) before cell_device; empty: the file unchanged.
+void WriteServedOwnersTable(const std::string &path, const ServedSolve &solve,
+                            std::span<const SourceRawEnergies> raw,
+                            std::span<const std::array<double, 2>> source_points);
+
 // THE ELECTROSTATIC RUN'S INPUTS ON THE NEW ROUTE (W6b), the same on every rank: the
 // target entries (OwnerCellsTargetsOf of the request's target interfaces) and P4's density
 // degree; um and nm of one Palace length unit; R by PassRadiusOf on the Version-4 process
