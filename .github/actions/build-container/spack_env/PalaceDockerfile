@@ -92,6 +92,13 @@ RUN if [ -n "$PALACE_TARGET" ]; then \
 # (`-n 32`) in up to one process per CPU (`-P "$(nproc)"`). Doing this here
 # reduces the reusable Podman dependency layer and final image. It does not
 # reduce the Spack buildcache archives, which are pushed first.
+#
+# The pipeline calls the system's strip. The strip that is first in PATH comes
+# from the binutils that the `compilers` group brings into the view, and must
+# not be used: strip writes its result over the file in place, so that one
+# overwrites the libbfd it is running from, and the running strips crash. xargs
+# then returns without waiting for those that are left, and one that is killed
+# at the end of the step while it writes a file back leaves the file truncated.
 RUN --mount=type=secret,id=github_user \
     --mount=type=secret,id=github_token \
     set -e; \
@@ -147,7 +154,7 @@ RUN --mount=type=secret,id=github_user \
       \( -perm /111 -o -name "*.so" -o -name "*.so.*" \) \
       -exec readlink -zf '{}' \; | \
       sort -zu | \
-      xargs -0 -r -n 32 -P "$(nproc)" strip 2>/dev/null || true; \
+      xargs -0 -r -n 32 -P "$(nproc)" /usr/bin/strip 2>/dev/null || true; \
     exit "$install_status"
 
 # Copy the Palace source tree
@@ -170,6 +177,7 @@ ARG PALACE_GIT_COMMIT_ID
 # headers except those libCEED and Palace need for runtime JIT, unused CUDA
 # toolkit components, debug symbols, and Spack metadata. `set -e` keeps failures
 # in required build steps from being hidden by best-effort cleanup commands.
+# As above, the system's strip removes the debug symbols.
 RUN set -e; \
     if [ ! -f /opt/palace/CMakeLists.txt ]; then \
       echo "ERROR: Palace source tree not found in /opt/palace."; \
@@ -236,7 +244,7 @@ RUN set -e; \
       \( -perm /111 -o -name "*.so" -o -name "*.so.*" -o -name "*.a" \) \
       -exec readlink -zf '{}' \; | \
       sort -zu | \
-      xargs -0 -r -n 32 -P "$(nproc)" strip 2>/dev/null || true; \
+      xargs -0 -r -n 32 -P "$(nproc)" /usr/bin/strip 2>/dev/null || true; \
     spack env activate --sh -d . > activate.sh && \
     find /opt/software -type d -name .spack -prune -exec rm -rf {} + && \
     find {{ paths.environment }} -mindepth 1 -maxdepth 1 \
