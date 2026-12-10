@@ -1535,6 +1535,32 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     exact); every other frame is unchanged to the bit (the frames that pass today, among them 54
     stored entries with a +-1 and a partner up to 9.7e-7). The writer's checks are unchanged. No
     Palace code or output changes.
+  - THE WALL BOUND AT A SHALLOW WALL END (MINORS-OWED 162 (a); lane builders-fix, package 2; inside
+    the recipe versions `p10b-recipe-11` / `-12`: no model that builds changes): in the graded sweep
+    only the base line and the top line of a band column span the box, so an end column running
+    along the box wall (scale 1 / sin(theta)) put ONE far wall cell of h_K / sin(theta) on the wall:
+    at a metal edge leaving the wall at 7-19 degrees 1.0-5.3 R against the wall bound 1 R at every
+    rung of the cap ladder (NOT-BUILT `MESH-GATE WALL-EXTENT`). The builder now walks the cap ladder
+    whole as before and, ONLY where every rung is refused in plane, walks it again from its first rung
+    with the window mesher's new keyword `wall_end_extent_um` (the gate's bound; the mesh worker's
+    16th job token; ruling BF-R14: every model that builds today is meshed as today by construction),
+    which caps such an end column (structured_band.jl `cap_wall_end_extent!`) to the most rows whose
+    far cell and band cell lie within the bound along x and y, only where the far cell or the band's
+    top edge from it to the neighbouring column's top, read on the coordinates as the mesh file holds
+    them, exceeds the gate's own bar (bound x (1 + its margin 1e-6)); the build record names the retry
+    (`wall_cap.retry`), the band record the capped columns (absent otherwise). No bar, gate or recipe
+    constant moves. No Palace code or output changes.
+  - THE REVIEW OF THE TWO-PLANE JOIN AND THE FRAME FORM, FIVE FOLLOW-UPS (lane builders-fix, ruling
+    BF-R5; no model that builds changes): the join's relative volume bar is ONE named constant
+    (`devcut.join.VOLUME_REL_BAR`, 1e-9) for the first way's check and the final one, with a case of
+    an overlap between it and 1e-5; the frame's canonical form, where it acts, is the signed
+    permutation of each row's largest entry (also exact when C3 sets only one diagonal to +-1: every
+    stored frame unchanged to the bit); a first way whose Delaunay refuses the cavity's boundary
+    recovery (P10BC-R51) now decides the model's front like an invalid cavity mesh
+    (`join.DelaunayRefused`, build.json `front_decided_by.first_way_delaunay_refusal`: one way a
+    model; no stored model took that path); the recheck lists a level whose first way it decides
+    against as differ with its words; the words of such a front read 'made a cavity mesh the join's
+    checks refuse'. No Palace code or output changes.
 
   - THE BUILD LIST'S 20th COLUMN `sample` (P10BC-R102, R104 (1)): one word a leg row of the device-cut
     builder's build list, read by the run harness (a model with a row not `-` keeps its full records

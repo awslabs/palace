@@ -114,6 +114,7 @@ class TestBuildRecord(unittest.TestCase):
 class FakeWorker:
     """records the B11 flag of every mesh job; the job ends TIMEOUT (nothing meshed, the gates not reached)."""
     region_size_max_um = None   # P10BC-R100: no cap rung (mesh.Worker's default)
+    wall_end_extent_um = None   # BF-R11, R14: no wall-end bound (mesh.Worker's default)
 
     def __init__(self):
         self.flags, self.gmsh = [], {}

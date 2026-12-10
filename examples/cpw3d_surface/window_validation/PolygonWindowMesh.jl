@@ -54,7 +54,11 @@
 #     THE WALL BOUND: `z_interval_max_um` (`z_levels`: every master z interval longer than it cut
 #     into equal parts; and P10BC-R91: in the graded sweep a region node on the box wall takes
 #     a z list whose intervals are within it, graded_sweep.jl `bounded_superset`, interior
-#     columns keep their ladder; NaN = off, byte for byte). P10BC-R100 THE CAP LADDER'S
+#     columns keep their ladder; NaN = off, byte for byte). THE WALL-END BOUND
+#     `wall_end_extent_um` (BF-R11, R14: the builder's retry after the mesh gate WALL-EXTENT
+#     refused every cap rung): in the graded sweep an end column along the wall whose far cell
+#     exceeds it beyond the gate's margin keeps fewer rows, structured_band.jl
+#     `cap_wall_end_extent!`; NaN = off, byte for byte. P10BC-R100 THE CAP LADDER'S
 #     `region_size_max_um`: the region's plan size max (Gmsh `Mesh.MeshSizeMax`, the region
 #     size field's largest size, the graded sweep's plan size) is min(REGION_MESH_SIZE_MAX_UM,
 #     it), so that the wall's in-plane extent meets the builder's bound; NaN = off, byte for byte.
@@ -1725,7 +1729,8 @@ function mesh_plan(
     gap_stations::Bool=false,
     collinear_roundoff::Bool=false,
     row_law::Symbol=:today,  # lane nested-levels: :today rows end at r (2^k - 1), :nested at r 2^(k-1)
-    region_size_max_um::Float64=REGION_MESH_SIZE_MAX_UM  # P10BC-R100: the region's plan size max
+    region_size_max_um::Float64=REGION_MESH_SIZE_MAX_UM,  # P10BC-R100: the region's plan size max
+    wall_end_extent_um::Float64=NaN  # MINORS-OWED 162 (a): cap_wall_end_extent!; NaN: off
 )
     band_cap in (:none, :partition, :curve) ||
         error("band_cap must be :none, :partition or :curve")
@@ -1904,7 +1909,8 @@ function mesh_plan(
                     region_size_max_um
                 );
                 collinear_roundoff=collinear_roundoff,
-                row_law=row_law
+                row_law=row_law,
+                wall_end_extent_um=wall_end_extent_um
             )
             append!(band_flags, trues(triangles))
             append!(band_flags, falses(length(raw_triangles) - length(band_flags)))
@@ -2001,6 +2007,15 @@ function mesh_plan(
                 )
             )
         )
+        # MINORS-OWED 162 (a): recorded only where an end column was capped (none in a mesh
+        # that the gate WALL-EXTENT passes)
+        if statistics.wall_end_extent_capped > 0
+            band_record["wall_end_extent"] = Dict{String, Any}(
+                "bound_um" => wall_end_extent_um,
+                "capped_columns" => statistics.wall_end_extent_capped,
+                "trigger_margin" => WALL_EXTENT_MARGIN
+            )
+        end
         verbose && println("Own band: ", band_record)
     else
         # One-sided boundary layers need every source curve to bound a single surface: copy each
@@ -2456,7 +2471,8 @@ function mesh_polygon_window(
     collinear_roundoff::Bool=false,  # P10b-3 BAND-ROUNDOFF (structured_band.jl)
     row_law::Symbol=:today,  # lane nested-levels: :today | :nested (rows end at r 2^(k-1))
     z_interval_max_um::Float64=NaN,  # P10BC-R85 (2): the wall bound of z_levels; NaN = off
-    region_size_max_um::Float64=NaN  # P10BC-R100: the cap ladder's region plan size max (um); NaN = off
+    region_size_max_um::Float64=NaN,  # P10BC-R100: the cap ladder's region plan size max (um); NaN = off
+    wall_end_extent_um::Float64=NaN  # BF-R11, R14: the wall-end bound of the graded sweep (um); NaN = off
 )
     output = abspath(output)
     row_law in (:today, :nested) || error("row_law must be :today or :nested")
@@ -2519,7 +2535,9 @@ function mesh_polygon_window(
             gap_stations=gap_stations,
             collinear_roundoff=collinear_roundoff,
             row_law=row_law,
-            region_size_max_um=size_max_um
+            region_size_max_um=size_max_um,
+            # an end column's far wall cell is the graded sweep's (cap_wall_end_extent!)
+            wall_end_extent_um=(sweep == :graded ? wall_end_extent_um : NaN)
         )
     finally
         gmsh.finalize()

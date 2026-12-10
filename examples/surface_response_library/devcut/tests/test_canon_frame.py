@@ -75,6 +75,19 @@ class TestCanonFrame(unittest.TestCase):
                     self.assertEqual(EC.canon_frame(M).view(np.uint64).tolist(), old.view(np.uint64).tolist(),
                                      (theta, M))
 
+    def test_a_frame_whose_diagonals_straddle_eps_m_is_a_signed_permutation(self):
+        # (review of package 1, MINOR-2) C3 sets one diagonal to +-1 (0.99 EPS_M off) and leaves the other (1.01 EPS_M
+        # off): the row's largest entries form a permutation, the frame is its signed permutation, exact
+        d1, d2 = 1.0 - 0.99 * EC.EPS_M, 1.0 - 1.01 * EC.EPS_M
+        x = math.sqrt(1.0 - d1 * d1)
+        for M in ([[d1, x], [-x, d2]], [[d1, x], [x, -d2]]):
+            self.assertLessEqual(h4(M), EC.H4_BAR)
+            self.assertGreater(h4(per_entry(M)), EC.H4_BAR)
+            new = EC.canon_frame(M)
+            self.assertEqual(new.tolist(), [[1.0, 0.0], [0.0, float(np.sign(M[1][1]))]])
+            self.assertEqual(h4(new), 0.0)
+            self.assertTrue(EC.frame_form_ok([0.0, 0.0], new.tolist()))
+
     def test_no_negative_zero_and_a_frame_that_was_never_orthogonal_stays_refused(self):
         self.assertEqual(EC.canon_frame([[-0.0, -1.0], [1.0, -0.0]]).view(np.uint64)[0, 0], 0)
         bad = [[1.0, 0.5], [0.0, 1.0]]   # no turn: returned as the per-entry form makes it; the writer's H4 refuses it

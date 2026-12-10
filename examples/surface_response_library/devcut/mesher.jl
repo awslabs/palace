@@ -13,7 +13,9 @@
 # base level, the keyword vertex_ladder_um; GAP = the 13th (below); ZMAX = the 14th, absent = NaN, only after
 # GAP (NaN = none): ruling P10BC-R85 (2)'s wall bound in um, the window mesher's keyword z_interval_max_um; CAP = the
 # 15th, absent = NaN, only after ZMAX: ruling P10BC-R100's cap ladder, the region's plan size max in um, the window
-# mesher's keyword region_size_max_um, the thick leg only). For each job:
+# mesher's keyword region_size_max_um, the thick leg only; WALL_END = the 16th, absent = NaN, only after CAP: rulings
+# BF-R11, R14's wall-end bound in um (the builder's retry), the window mesher's keyword wall_end_extent_um, the thick
+# leg only). For each job:
 #   thick: the repository's window mesher (cpw3d_surface/window_validation) with the thick
 #          options of record (graded sweep, alpha 1, beta 3, mirrored step-face z grading,
 #          vertex-column grading, rule F3's vertex-column z ratio from the job line). A
@@ -96,7 +98,7 @@ function gap_level_boxes(boxes, r, gdiv; fixed=false)  # FIXED: GDIV is 1 (the s
 end
 
 function thick(pth, r, t, out, vcz; snap=NaN, b11=false, roundoff=false, cw=false, law=:today, ladder=NaN,
-               gdiv=NaN, gfix=false, zmax=NaN, cap=NaN)
+               gdiv=NaN, gfix=false, zmax=NaN, cap=NaN, wall_end=NaN)
     return mesh_polygon_window(
         read_polygon_set(pth),
         r,
@@ -122,7 +124,8 @@ function thick(pth, r, t, out, vcz; snap=NaN, b11=false, roundoff=false, cw=fals
         capped_cell_width=cw,
         row_law=law,
         z_interval_max_um=zmax,
-        region_size_max_um=cap
+        region_size_max_um=cap,
+        wall_end_extent_um=wall_end
     )
 end
 
@@ -143,7 +146,7 @@ println("READY")
 flush(stdout)
 for line in eachline(stdin)
     parts = split(strip(line))
-    length(parts) in 8:15 || continue  # NL-R7: 11th the row law, 12th the vertex ladder's r; 13th the gap field; 14th zmax; 15th cap
+    length(parts) in 8:16 || continue  # NL-R7: 11th the row law, 12th the vertex ladder's r; 13th the gap field; 14th zmax; 15th cap; 16th wall end
     d, tag = parts[1], parts[2]
     r, t, lcf, lcfar, vcz = parse.(Float64, parts[3:7])
     b11 = parse(Int, parts[8]) == 1
@@ -154,7 +157,8 @@ for line in eachline(stdin)
     gfix = length(parts) >= 13 && parts[13] == "fixed"  # the 13th: the junction-gap class's gap field, absent = none
     gdiv = length(parts) >= 13 && !gfix ? parse(Float64, parts[13]) : NaN  # "NaN": none
     zmax = length(parts) >= 14 ? parse(Float64, parts[14]) : NaN  # the 14th: P10BC-R85 (2)'s wall bound (um)
-    cap = length(parts) == 15 ? parse(Float64, parts[15]) : NaN  # the 15th: P10BC-R100's region plan size max (um)
+    cap = length(parts) >= 15 ? parse(Float64, parts[15]) : NaN  # the 15th: P10BC-R100's region plan size max (um)
+    wall_end = length(parts) == 16 ? parse(Float64, parts[16]) : NaN  # the 16th: BF-R11, R14's wall-end bound (um)
     thickset = name -> joinpath(d, vz ? replace(name, r"\.json$" => ".vz.json") : name)
     rec = Dict{String, Any}(
         "radial_um" => r,
@@ -171,7 +175,8 @@ for line in eachline(stdin)
         "vertex_ladder_um" => isnan(ladder) ? nothing : ladder,
         "gap_field" => gfix ? "fixed" : isnan(gdiv) ? nothing : gdiv,
         (isnan(zmax) ? () : ("z_interval_max_um" => zmax,))...,
-        (isnan(cap) ? () : ("region_size_max_um" => cap,))...
+        (isnan(cap) ? () : ("region_size_max_um" => cap,))...,
+        (isnan(wall_end) ? () : ("wall_end_extent_um" => wall_end,))...
     )
     planes = [p for p in ("L1", "L2") if isfile(joinpath(d, "pset-plane-$(p).json"))]
     if length(planes) == 2
@@ -192,7 +197,8 @@ for line in eachline(stdin)
                     gdiv=gdiv,
                     gfix=gfix,
                     zmax=zmax,
-                    cap=cap
+                    cap=cap,
+                    wall_end=wall_end
                 )
             ) for p in planes
         )
@@ -228,7 +234,8 @@ for line in eachline(stdin)
                 gdiv=gdiv,
                 gfix=gfix,
                 zmax=zmax,
-                cap=cap
+                cap=cap,
+                wall_end=wall_end
             )
         )
     end

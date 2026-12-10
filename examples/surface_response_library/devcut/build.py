@@ -41,6 +41,8 @@ def level(w, dev, d, tag, numbers, from_tag, R, gap_stations=False, vertex_zones
     kw.update(z_interval_max_um=recipe.WALL_DZ_MAX_R * R)   # P10BC-R85 (2): the wall bound in every thick mesh
     if w.region_size_max_um is not None:  # P10BC-R100: the cap ladder's rung of this build (um)
         kw.update(region_size_max_um=w.region_size_max_um)
+    if w.wall_end_extent_um is not None:  # BF-R11, R14: the retry's wall-end bound (um)
+        kw.update(wall_end_extent_um=w.wall_end_extent_um)
     s, m, rep = mesh.mesher_record(w, lambda: w.job(d, tag, numbers, LEVEL_TIMEOUT_S, gap_stations=gap_stations, **kw),
                                    d, tag)
     rec = {"tag": tag, "from_tag": from_tag, "recipe": list(numbers), "gap_stations": bool(gap_stations),
@@ -48,6 +50,8 @@ def level(w, dev, d, tag, numbers, from_tag, R, gap_stations=False, vertex_zones
            "vertex_ladder_um": vertex_ladder_um, "z_interval_max_um": kw["z_interval_max_um"]}   # NL-R7: the law, the ladder
     if "region_size_max_um" in kw:
         rec["region_size_max_um"] = kw["region_size_max_um"]
+    if "wall_end_extent_um" in kw:
+        rec["wall_end_extent_um"] = kw["wall_end_extent_um"]
     if gap_field is not None:
         rec["gap_field"] = gap_field
     if vertex_zones:
@@ -264,15 +268,17 @@ def depth_refusal(rec):
 
 
 def build_at_depth(mdir, R, kind, profile, levels, keep_meshes, zkeep_r, refused, cap_um=None, check_level=None,
-                   front_decided=None):
+                   front_decided=None, wall_end_um=None):
     """the meshes of one cut model (MODEL_DIR/device.npz and row.json from devcut.cut) by the recipe at the depth ladder's rung
     ZKEEP_R (REFUSED: the rungs the graded sweep refused before it; devcut.build.build_model walks the ladder): the window
     builder's inputs at that rung, the base and the one retry, the levels asked and, for a cut of the junction-gap class, its gap
     check leg (NL-R13; its fixed gap in every mesh, NL-R12); CAP_UM (P10BC-R100): the cap ladder's rung, every thick mesh's
-    region plan size max (None: no cap); CHECK_LEVEL (P10BC-R104 (3)): the check sample's third level (buildlist.THIRD_LEVEL),
+    region plan size max (None: no cap); WALL_END_UM (BF-R11, R14): the cap retry's wall-end bound, every thick mesh's
+    wall_end_extent_um (None: none, today's job lines); CHECK_LEVEL (P10BC-R104 (3)): the check sample's third level (buildlist.THIRD_LEVEL),
     whose failure is recorded on its level (cap: CAP; not_built: its gates) and is no cause; returns and writes
     MODEL_DIR/build.json. P10BC-R185 (1), ONE WAY A MODEL, DECIDED HERE ALONE: where a join's first way dies by SIGSEGV in
-    the cavity's mesher twice, or (BF-R1) makes a cavity mesh the join's checks refuse (devcut.mesh.FrontDecided: the
+    the cavity's mesher twice, or (BF-R1) makes a cavity mesh the join's checks refuse, or (BF-R5) meets Delaunay's
+    refusal of its boundary recovery (devcut.mesh.FrontDecided: the
     base, its retry, a level, its retry, the check sample's third
     level or the gap check leg), the window is cleared (every input and mesh of this build, as a new rung) and the model
     is built again, FRONT_DECIDED (that level's record, front_decided_by) given: a fresh worker, every join by the front."""
@@ -315,6 +321,7 @@ def build_at_depth(mdir, R, kind, profile, levels, keep_meshes, zkeep_r, refused
     os.makedirs(d, exist_ok=True)
     dev = gates.DeviceIndex(os.path.join(mdir, "device.npz"))
     w = mesh.Worker(open(os.path.join(d, "worker.log"), "a", buffering=1), region_size_max_um=cap_um,
+                    **({"wall_end_extent_um": wall_end_um} if wall_end_um is not None else {}),   # BF-R11, R14
                     **({"join_front": True} if front_decided is not None else {}))   # none when off: today's call
 
     def by_the_front(e):   # P10BC-R185 (1): the model built again in a cleared window, every join by the front
@@ -323,7 +330,8 @@ def build_at_depth(mdir, R, kind, profile, levels, keep_meshes, zkeep_r, refused
         w.stop()
         decided = dict(e.decision, first_pass=first_pass_joins(d), first_pass_wall_s=round(time.time() - t0, 2))
         clear_window(d)
-        return build_at_depth(mdir, R, kind, profile, levels, keep_meshes, zkeep_r, refused, cap_um, check_level, decided)
+        return build_at_depth(mdir, R, kind, profile, levels, keep_meshes, zkeep_r, refused, cap_um, check_level, decided,
+                              wall_end_um)
     try:
         window_at(dev, mdir, d, R, zkeep_r)
         rec["base"] = {k: v for k, v in mesh.base_and_retry(w, dev, d, R).items() if k != "facts"}
@@ -372,7 +380,8 @@ def build_at_depth(mdir, R, kind, profile, levels, keep_meshes, zkeep_r, refused
     front = [a["tag"] for a in tried if ((a.get("join") or {}).get("record") or {}).get("join_method") == "front"]
     if front:  # P10BC-R51: a cavity meshed by the advancing front where Delaunay refused its boundary recovery
         rec["joined_by_front"] = front   # (and P10BC-R185 (1): every join of a model whose first way crashed twice)
-    crashed = front_decided and "first_way_invalid" not in front_decided   # BF-R1: a mesh-decided front is no signal
+    crashed = front_decided and not {"first_way_invalid", "first_way_delaunay_refusal"} & set(front_decided)   # BF-R1,
+    # BF-R5: a front decided by the mesh (an invalid cavity mesh, Delaunay's refusal) is no signal
     signals = dict(signal_joins(tried), **({front_decided["tag"]: 2} if crashed else {}))
     if signals:  # P10BC-R181: the levels whose join's first way died by SIGSEGV: {tag: 1 (then clean) or 2 (the front)}
         rec["joined_after_signal"] = signals
@@ -392,26 +401,36 @@ def build_at_caps(mdir, R, kind, profile, levels, keep_meshes, zkeep_r, refused,
     recipe.WALL_CAP_LADDER_K in turn (every thick mesh's region plan size max recipe.wall_cap_um(k, R)); the next rung ONLY when
     the build is not built and a mesh of it failed WALL-EXTENT by its in-plane reading; the sweep's depth refusal ends the walk
     (the depth ladder decides first). The record kept is the last rung's, with wall_cap {k, region_size_max_um, extents (the
-    three per mesh), refused}; every rung refused: NOT-BUILT by the mesh gate, cause WALL-EXTENT. No ladder: no cap."""
+    three per mesh), refused}; every rung refused: NOT-BUILT by the mesh gate, cause WALL-EXTENT. No ladder: no cap.
+    BF-R11, R14, THE WALL-END RETRY: the ladder is walked WHOLE as above first (every build this walk keeps is today's, by
+    construction); only where it ends refused in plane at every rung, it is walked again from its first rung with every
+    thick mesh's wall-end bound WALL_DZ_MAX_R x R (the gate's own bound), wall_cap.retry naming it; a rung of the second
+    walk refused in plane is listed in refused with its wall_end_extent_um."""
     if recipe.WALL_CAP_LADDER_K is None:
         return build_at_depth(mdir, R, kind, profile, levels, keep_meshes, zkeep_r, refused, check_level=check_level)
     caps_refused, d = [], os.path.join(mdir, "mesh", "w0000")
-    for i, k in enumerate(recipe.WALL_CAP_LADDER_K):
+    bound = recipe.WALL_DZ_MAX_R * R
+    for i, (wall_end, k) in enumerate((e, k) for e in (None, bound) for k in recipe.WALL_CAP_LADDER_K):
         if i and os.path.isdir(d):
             clear_window(d)                            # the next rung starts clean (no mesh of the rung before kept)
         cap = recipe.wall_cap_um(k, R)
-        rec = build_at_depth(mdir, R, kind, profile, levels, keep_meshes, zkeep_r, refused, cap, check_level)
+        rec = build_at_depth(mdir, R, kind, profile, levels, keep_meshes, zkeep_r, refused, cap, check_level,
+                             wall_end_um=wall_end)
         x = [] if depth_refusal(rec) is not None else in_plane_refusal(rec)
         rec["wall_cap"] = {"k": k, "region_size_max_um": cap, "refused": list(caps_refused),
                            "extents": {z["tag"]: z.get("wall") for z in rec.get("sizes", [])}}
+        if wall_end is not None:
+            rec["wall_cap"]["retry"] = {"wall_end_extent_um": wall_end, "after": "every rung refused in plane"}
         if rec.get("built") or not x:
             records.write_json(os.path.join(mdir, "build.json"), rec)
             return rec
-        caps_refused.append({"k": k, "region_size_max_um": cap, "meshes": x})
+        caps_refused.append(dict({"k": k, "region_size_max_um": cap, "meshes": x},
+                                 **({} if wall_end is None else {"wall_end_extent_um": wall_end})))
     rec["wall_cap"].update(k=None, refused=list(caps_refused))
     rec.update(built=False, cause="WALL-EXTENT", number={
         "reason": "MESH-GATE", "word": "WALL-EXTENT", "kind": kind, "cause": "WALL-EXTENT", "sizes": rec.get("sizes", []),
-        "cause_chain": "wall extent: the %d cap rungs refused in plane, the last %g um" % (len(caps_refused), cap)})
+        "cause_chain": "wall extent: the %d cap rungs refused in plane, the last %g um, and again with the wall-end bound %g um"
+        % (len(recipe.WALL_CAP_LADDER_K), cap, bound)})
     records.write_json(os.path.join(mdir, "build.json"), rec)
     return rec
 

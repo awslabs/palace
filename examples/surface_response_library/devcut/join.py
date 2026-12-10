@@ -34,6 +34,7 @@ from scipy.spatial import cKDTree
 from . import msh2
 
 Z_TOL = 1.0e-9          # a node is on z_m (or on a wall plane) within this (um); the levels are exact
+VOLUME_REL_BAR = 1.0e-9   # the cavity's tetrahedra sum to the removed cavity's volume within this, relative (an overlap adds)
 SIDES = ("lower", "upper")   # P10BC-R93: the side whose z_m nodes a strip's polyline carries (the record's words)
 VACUUM = 2
 # P10BC-R51: the cavity by Gmsh's Delaunay (Algorithm3D 1); where Delaunay refuses its boundary recovery (Gmsh's words
@@ -55,6 +56,12 @@ class CavityInvalid(JoinError):
     """(lane builders-fix, BF-R1) the first way's (Delaunay's) cavity mesh fails the join's own checks (cavity_check:
     none made, the boundary not kept, overlapping tetrahedra: Gmsh's Netgen pass can leave them): devcut.mesh.join makes
     the model's every join by the front (P10BC-R185 (1), ONE WAY A MODEL: no stored ladder mixes two cavity meshers)."""
+
+
+class DelaunayRefused(JoinError):
+    """(BF-R5, the review of package 1's MINOR-3) the first way's Delaunay refused the cavity's boundary recovery
+    (P10BC-R51's DELAUNAY_REFUSAL): as CavityInvalid, devcut.mesh.join makes the model's every join by the front (ONE WAY
+    A MODEL), where P10BC-R51 had joined that level alone by the front."""
 
 
 def window_table(pset):
@@ -390,11 +397,12 @@ def mesh_cavity(gmsh, X2, S, ids, algorithm, mark=None):
 
 
 def cavity_by_rule(gmsh, X2, S, ids, rec, front_first=False, mark=None):
-    """P10BC-R51: the cavity by Delaunay; where Delaunay refuses its boundary recovery (Gmsh's words DELAUNAY_REFUSAL),
-    by the advancing front, once, named in REC (join_method, delaunay_refusal); any other error, or a refusal of the
-    front too, propagates (the JOIN error). FRONT_FIRST (P10BC-R181, R185 (1)): the model's every join by the front, as
-    devcut.mesh.join runs it once a level's first way died by SIGSEGV in the cavity's mesher twice: the cavity by the
-    front from the start (join_method front). MARK: the cavity mark of each generation (mesh_cavity)."""
+    """P10BC-R51 AS BF-R5 RULES IT: the cavity by Delaunay; where Delaunay refuses its boundary recovery (Gmsh's words
+    DELAUNAY_REFUSAL), DelaunayRefused (the model's front decides: devcut.mesh.join); any other error propagates (the
+    JOIN error). FRONT_FIRST (P10BC-R181, R185 (1)): the model's every join by the front, as
+    devcut.mesh.join runs it once its first way was decided against (two SIGSEGV in the cavity's mesher, an invalid
+    cavity mesh, Delaunay's refusal): the cavity by the front from the start (join_method front); a refusal of the front
+    propagates. MARK: the cavity mark of each generation (mesh_cavity)."""
     if front_first:
         rec.update(join_method="front")
         return mesh_cavity(gmsh, X2, S, ids, FRONT, mark)
@@ -403,12 +411,7 @@ def cavity_by_rule(gmsh, X2, S, ids, rec, front_first=False, mark=None):
     except Exception as ex:
         if DELAUNAY_REFUSAL not in str(ex):
             raise
-        rec.update(join_method="front", delaunay_refusal=str(ex)[:300])
-        # in a FRESH Gmsh session: the pinned Gmsh's front, run in the session of the refusal, makes no tetrahedron
-        gmsh.finalize()
-        gmsh.initialize()
-        gmsh.option.setNumber("General.Verbosity", 1)
-        return mesh_cavity(gmsh, X2, S, ids, FRONT, mark)
+        raise DelaunayRefused(str(ex)[:300]) from ex
 
 
 def checked_cavity(nt, nc, en, X2, S, ids):
@@ -437,10 +440,10 @@ def checked_cavity(nt, nc, en, X2, S, ids):
 def cavity_check(nt, nc, en, X2, S, ids, sgn, vin):
     """the join's own checks of one cavity mesh, as join applies them to the mesh it keeps: checked_cavity (made, the
     boundary S kept node for node and face for face), every tetrahedron of non-zero volume and their volumes summing to
-    the removed cavity's VIN within 1e-9 of it (an overlap adds its volume); SGN: the plane meshes' orientation."""
+    the removed cavity's VIN within VOLUME_REL_BAR of it (an overlap adds its volume); SGN: the plane meshes' orientation."""
     X3, CT = checked_cavity(nt, nc, en, X2, S, ids)
     v = np.abs(sgn * tet_volume(X3, CT))
-    if not (v > 0).all() or abs(v.sum() - vin) > 1e-9 * vin:
+    if not (v > 0).all() or abs(v.sum() - vin) > VOLUME_REL_BAR * vin:
         raise JoinError("cavity tetrahedra: min volume %.3g; cavity %.12g vs %.12g um^3" % (v.min(), v.sum(), vin))
 
 
@@ -523,7 +526,7 @@ def join(lower, upper, pset, out, aliases=(None, None), wall_z_interval_max_um=N
     tri = np.concatenate([A["tri"], sh(B["tri"]), fixed] + strips)
     trit = np.concatenate([A["trit"], B["trit"], np.array(fixedt, np.int64)] + stript)
     vol = sgn * tet_volume(X3, tet)
-    if not (vol > 0).all() or abs(abs(vc).sum() - vin) > 1e-9 * vin:
+    if not (vol > 0).all() or abs(abs(vc).sum() - vin) > VOLUME_REL_BAR * vin:
         raise JoinError("joined tetrahedra: min volume %.3g; cavity %.12g vs %.12g um^3" % (vol.min(), abs(vc).sum(), vin))
     used = np.unique(np.concatenate([tet.ravel(), tri.ravel()]))
     re = np.full(len(X3), -1, np.int64); re[used] = np.arange(len(used))
