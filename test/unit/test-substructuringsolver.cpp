@@ -8244,6 +8244,91 @@ TEST_CASE("MumpsSchurSolver discards its factors for its Schur complement alone"
   }
 }
 
+namespace
+{
+
+// The Schur complement onto the trailing nb rows of a dense symmetric matrix of a separator
+// of two panels (the last of part of a block) and a boundary, on a grid of all the
+// processes, against Eigen's on one process. Indefinite, with pairs of small diagonal
+// entries coupled strongly, which take 2 x 2 pivots.
+template <typename T>
+void CheckEliminateLeading()
+{
+  MPI_Comm comm = Mpi::World();
+  constexpr int nv = 1100, nb = 1000, n = nv + nb;
+  auto entry = [](int i, int j)
+  {
+    const int a = std::max(i, j), b = std::min(i, j);
+    if (a == b)
+    {
+      return (a % 7 == 2 || a % 7 == 3) ? T(1.0e-3)
+                                        : T(((a % 2) ? -2.0 : 2.0) * std::sqrt(double(n)));
+    }
+    if (a == b + 1 && b % 7 == 2)
+    {
+      return T(50.0);
+    }
+    const double x = std::sin(0.37 * a + 1.71 * b + 0.13 * a * b / n);
+    if constexpr (std::is_same_v<T, double>)
+    {
+      return T(x);
+    }
+    else
+    {
+      return T(x, 0.5 * std::cos(0.91 * a - 0.27 * b));
+    }
+  };
+  BlockCyclicGrid grid(comm, n), target(comm, nb);
+  std::vector<T> F(grid.LocalSize());
+  if (grid.InGrid())
+  {
+    for (int c = 0; c < grid.LocalCols(); c++)
+    {
+      for (int l = 0; l < grid.LocalRows(); l++)
+      {
+        F[static_cast<std::size_t>(c) * grid.LeadingDim() + l] =
+            entry(grid.GlobalRow(l), grid.GlobalCol(c));
+      }
+    }
+  }
+  const auto S = target.GatherToRoot(EliminateLeading(grid, std::move(F), nv, target));
+  if (Mpi::Root(comm))
+  {
+    using Matrix = Eigen::Matrix<T, Eigen::Dynamic, Eigen::Dynamic>;
+    Matrix A(n, n);
+    for (int j = 0; j < n; j++)
+    {
+      for (int i = 0; i < n; i++)
+      {
+        A(i, j) = entry(i, j);
+      }
+    }
+    const Matrix ref =
+        A.bottomRightCorner(nb, nb) -
+        A.bottomLeftCorner(nb, nv) *
+            A.topLeftCorner(nv, nv).partialPivLu().solve(A.topRightCorner(nv, nb));
+    double err = 0.0, scale = 0.0;
+    for (int j = 0; j < nb; j++)
+    {
+      for (int i = 0; i < nb; i++)
+      {
+        err = std::max(err, std::abs(S[static_cast<std::size_t>(j) * nb + i] - ref(i, j)));
+        scale = std::max(scale, std::abs(ref(i, j)));
+      }
+    }
+    CHECK(err <= 1.0e-10 * scale);
+  }
+}
+
+}  // namespace
+
+TEST_CASE("EliminateLeading condenses a front on a grid as on one process",
+          "[substructure][Parallel]")
+{
+  CheckEliminateLeading<double>();
+  CheckEliminateLeading<std::complex<double>>();
+}
+
 TEST_CASE("HierarchicalSchurSolver condenses as MUMPS does on the same entries",
           "[substructure][Serial][Parallel]")
 {
