@@ -932,7 +932,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     record files of a batch and the shape of a walked chunk now stop every rank by name.
     THE SECOND FIX ROUND (ruling WM-R67): the refusal at load names every old-route key
     given; the reads' bytes line counts the inner vectors and says "at least"; each batch
-    prints L5's bar with the run's term count.
+    prints L5's bar with the run's term count. THE PREMISE NUMBERS OF A 3D OWNER are joined
+    to its record by the OwnerList row on both sides (the reads carried the row, the
+    records were looked up by the hand-over's index: another owner's numbers or none); a
+    record without numbers is NaN in `surface-response-owners.csv`, and the served share
+    beyond the bar is over every served record.
   - IDENTIFICATION v2, THE WIRING, the stored models' energies (lane idv2-wire, W3a;
     `identificationv2servingenergies.hpp`): on a rank's block of served owners, each
     owner's first candidate in rank whose archive passes is taken, its frame checked against

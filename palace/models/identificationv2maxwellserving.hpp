@@ -108,7 +108,7 @@ struct MaxwellPlacementRead
   std::size_t untiled = 0, feet_off_metal = 0, feet_beyond_thickness = 0;
   std::vector<MaxwellPlacementField> fields;
   bool sliver = false;
-  std::int64_t owner = -1;  // its placement's owner (the consumer's; M1 MAJOR-2)
+  std::int64_t owner = -1;  // its placement's owner: the OwnerList ROW (Placement::owner)
 };
 
 // THE MAXWELL READ OF A WALKED CHUNK (contract 3.1 (1)-(3); collective): the visited cells'
@@ -146,9 +146,11 @@ std::vector<double> FinishMaxwellReads(std::vector<MaxwellPlacementRead> &reads,
 
 // THE 3D READS' PREMISE NUMBERS ON THE ROOT (M1 MAJOR-2 step 1, ruling WM-R57; MINORS-OWED
 // 213; information, no bar): per read placement of the rank (owner >= 0) and field, in
-// order, kOwnReadingWidth doubles: its owner, the field, the read's loop residual r (over
-// both parts, P7M 2.9), its reading over its OWN wall scale (0 where that scale is 0) and
-// its Im share; gathered on the root in rank order (empty elsewhere). Collective.
+// order, kOwnReadingWidth doubles: its OwnerList row (the read's `owner`; joined to a
+// record by OwnerRecord::row, never by the hand-over's index), the field, the read's loop
+// residual r (over both parts, P7M 2.9), its reading over its OWN wall scale (0 where that
+// scale is 0) and its Im share; gathered on the root in rank order (empty elsewhere).
+// Collective.
 inline constexpr std::size_t kOwnReadingWidth = 5;
 std::vector<double> MaxwellOwnReadingsOnRoot(std::span<const MaxwellPlacementRead> reads,
                                              MPI_Comm comm);

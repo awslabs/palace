@@ -441,26 +441,33 @@ TEST_CASE("IdentificationV2 Maxwell solve THE BOXES' COLUMNS: each record's box 
 }
 
 // THE PREMISE NUMBERS (M1 MAJOR-2 step 1, ruling WM-R57; MINORS-OWED 213): two whole
-// fields; owner 4's 3D record (served at field 0, CONDUCTORS at field 1), owner 9's section
-// run 2 (served at both); the 3D rows (owner, field, r, reading over its own scale, Im
-// share) and the runs' rows give each record its residual and departure, and each field the
-// largest over its SERVED records only (a CONDUCTORS record carries its numbers, not
-// counted); a row not whole, or a field out of range, throws.
-TEST_CASE("IdentificationV2 Maxwell solve THE PREMISE NUMBERS: each record's residual and "
-          "reading over its own wall scale, each field's served largest",
-          "[identificationv2][Serial]")
+// fields; owner 4's 3D record (OwnerList row 17; served at field 0, CONDUCTORS at field 1),
+// owner 9's section run 2 (served at both), owner 17's 3D record (OwnerList row 4, served
+// at field 0, not read); the 3D rows (OwnerList row, field, r, reading over its own scale,
+// Im share) and the runs' rows give each record its residual and departure BY ITS ROW,
+// never by its owner (the re-check's MAJOR-1: owner != row on every record), a record
+// without numbers NaN and counted, and each field the largest over its SERVED records only
+// (a CONDUCTORS record carries its numbers, not counted); a row not whole, a field out of
+// range, or two rows of one OwnerList row and field throw.
+TEST_CASE(
+    "IdentificationV2 Maxwell solve THE PREMISE NUMBERS: each record's residual and "
+    "reading over its own wall scale by its OwnerList row, each field's served largest",
+    "[identificationv2][Serial]")
 {
-  std::vector<ServedRecord> records(4);
+  std::vector<ServedRecord> records(5);
   for (int F = 0; F < 2; F++)
   {
     auto &a = records[2 * F].record;
-    a.owner = 4, a.field.field = F, a.by = ServedBy::kStoredModel;
+    a.owner = 4, a.row = 17, a.field.field = F, a.by = ServedBy::kStoredModel;
     a.word = (F == 1) ? std::string(kConductorsWord) : std::string();
     auto &b = records[2 * F + 1];
-    b.run = 2, b.record.owner = 9, b.record.field.field = F;
+    b.run = 2, b.record.owner = 9, b.record.row = 30, b.record.field.field = F;
     b.record.by = ServedBy::kSectionOwner;
   }
-  const std::vector<double> own = {4, 0, 3.0e-3, 0.011, 0.25, 4, 1, 5.0e-3, 0.07, 0.5};
+  auto &c = records[4].record;
+  c.owner = 17, c.row = 4, c.field.field = 0, c.by = ServedBy::kStoredModel;
+  c.served[0] = 0.5;
+  const std::vector<double> own = {17, 0, 3.0e-3, 0.011, 0.25, 17, 1, 5.0e-3, 0.07, 0.5};
   records[0].record.served[0] = 1.0, records[1].record.served[0] = 2.0;  // WM-R63's share
   records[2].record.served[0] = 8.0, records[3].record.served[0] = 4.0;
   std::vector<MaxwellRunCheck> runs(2);
@@ -479,14 +486,18 @@ TEST_CASE("IdentificationV2 Maxwell solve THE PREMISE NUMBERS: each record's res
   CHECK((p[1].loop_residual == 0.0 && p[1].imaginary_share == 0.0));  // CONDUCTORS
   CHECK((p[1].misclosure_own == 6.0e-4 && p[1].reading_own == 0.03));
   // The served energy and its part beyond the bar over the own scale (WM-R63): field 0's
-  // records within it (0.011, 0.004); field 1's section run beyond (0.03), its CONDUCTORS
-  // record not served.
-  CHECK((p[0].served[0] == 3.0 && p[0].served_beyond[0] == 0.0));
+  // records within it (0.011, 0.004) and owner 17's unread record in the served energy;
+  // field 1's section run beyond (0.03), its CONDUCTORS record not served.
+  CHECK((p[0].served[0] == 3.5 && p[0].served_beyond[0] == 0.0));
   CHECK((p[1].served[0] == 4.0 && p[1].served_beyond[0] == 4.0));
-  const std::vector<double> torn = {4, 0, 3.0e-3, 0.011};
+  CHECK((std::isnan(c.residual) && std::isnan(c.departure)));  // NaN, never 0
+  CHECK((p[0].unread == 1.0 && p[1].unread == 0.0));
+  const std::vector<double> torn = {17, 0, 3.0e-3, 0.011};
   CHECK_THROWS_AS(MaxwellPremiseOf(torn, runs, records, 2), std::logic_error);
-  const std::vector<double> beyond = {4, 2, 3.0e-3, 0.011, 0.25};
+  const std::vector<double> beyond = {17, 2, 3.0e-3, 0.011, 0.25};
   CHECK_THROWS_AS(MaxwellPremiseOf(beyond, runs, records, 2), std::logic_error);
+  const std::vector<double> twice = {17, 0, 3.0e-3, 0.011, 0.25, 17, 0, 1.0, 1.0, 1.0};
+  CHECK_THROWS_AS(MaxwellPremiseOf(twice, runs, records, 2), std::logic_error);
 }
 
 // A FIELD'S SERVING DOES NOT DEPEND ON ITS BATCH-MATES (rulings WM-R58 MAJOR-1, MAJOR-2;

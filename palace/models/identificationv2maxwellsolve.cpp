@@ -576,12 +576,19 @@ std::vector<MaxwellPremise> MaxwellPremiseOf(std::span<const double> own,
     throw std::logic_error("the 3D reads' premise rows are not whole");
   }
   const auto F_max = static_cast<std::int64_t>(fields);
-  std::map<std::pair<std::int64_t, std::int64_t>, std::array<double, 3>> of_owner;
+  // Keyed by (the OwnerList row, field): a row carries its read placement's owner, which
+  // is the OwnerList row (Placement::owner), and a record carries it as OwnerRecord::row
+  // (OwnerRecord::owner is the hand-over's index: another axis).
+  std::map<std::pair<std::int64_t, std::int64_t>, std::array<double, 3>> of_row;
   for (std::size_t i = 0; i < own.size(); i += kOwnReadingWidth)
   {
-    const auto o = IndexOf(own[i], std::numeric_limits<std::int32_t>::max(), "owner");
-    of_owner[{o, IndexOf(own[i + 1], F_max, "field")}] = {own[i + 2], own[i + 3],
-                                                          own[i + 4]};
+    const auto row =
+        IndexOf(own[i], std::numeric_limits<std::int32_t>::max(), "OwnerList row");
+    const std::array<double, 3> x = {own[i + 2], own[i + 3], own[i + 4]};
+    if (!of_row.emplace(std::make_pair(row, IndexOf(own[i + 1], F_max, "field")), x).second)
+    {
+      throw std::logic_error("two 3D reads' premise rows of one OwnerList row and field");
+    }
   }
   std::map<std::pair<std::int64_t, std::int64_t>, const MaxwellRunCheck *> of_run;
   for (const auto &x : runs)
@@ -589,50 +596,47 @@ std::vector<MaxwellPremise> MaxwellPremiseOf(std::span<const double> own,
     of_run[{x.run, x.field}] = &x;
   }
   std::vector<MaxwellPremise> out(fields);
-  const auto count = [](MaxwellPremise &p, const OwnerRecord &o)  // WM-R63: information
-  {
-    for (std::size_t T = 0; T < kServedTypes; T++)
-    {
-      p.served[T] += o.served[T];
-      p.served_beyond[T] += (o.departure > kMaxwellReadingBar) ? o.served[T] : 0.0;
-    }
-  };
   for (auto &served : records)
   {
     OwnerRecord &o = served.record;
     const auto F = IndexOf(static_cast<double>(o.field.field), F_max, "record's field");
     auto &p = out[static_cast<std::size_t>(F)];
     const bool kept = o.word.empty() && o.by != ServedBy::kRaw;
+    const bool counted = kept && (served.run >= 0 || o.by == ServedBy::kStoredModel);
+    o.residual = o.departure = MaxwellRunCheck::kNaN;  // no numbers: NaN, never 0
+    bool read = false;
     if (served.run < 0)
     {
-      const auto x = of_owner.find({o.owner, F});
-      if (x != of_owner.end())
+      const auto x = of_row.find({o.row, F});  // the OwnerList row on both sides
+      read = x != of_row.end();
+      if (read)
       {
         o.residual = x->second[0], o.departure = x->second[1];
-        const bool three_d = kept && o.by == ServedBy::kStoredModel;
-        p.loop_residual = three_d ? std::max(p.loop_residual, o.residual) : p.loop_residual;
-        p.reading_own = three_d ? std::max(p.reading_own, o.departure) : p.reading_own;
+        p.loop_residual = counted ? std::max(p.loop_residual, o.residual) : p.loop_residual;
+        p.reading_own = counted ? std::max(p.reading_own, o.departure) : p.reading_own;
         p.imaginary_share =
-            three_d ? std::max(p.imaginary_share, x->second[2]) : p.imaginary_share;
-        if (three_d)
-        {
-          count(p, o);
-        }
+            counted ? std::max(p.imaginary_share, x->second[2]) : p.imaginary_share;
       }
-      continue;
     }
-    const auto x = of_run.find({served.run, F});
-    if (x != of_run.end() && std::isfinite(x->second->misclosure_own) &&
-        std::isfinite(x->second->reading_own))
+    else
     {
-      o.residual = x->second->misclosure_own, o.departure = x->second->reading_own;
-      p.misclosure_own = kept ? std::max(p.misclosure_own, o.residual) : p.misclosure_own;
-      p.reading_own = kept ? std::max(p.reading_own, o.departure) : p.reading_own;
-      if (kept)
+      const auto x = of_run.find({served.run, F});
+      read = x != of_run.end() && std::isfinite(x->second->misclosure_own) &&
+             std::isfinite(x->second->reading_own);
+      if (read)
       {
-        count(p, o);
+        o.residual = x->second->misclosure_own, o.departure = x->second->reading_own;
+        p.misclosure_own =
+            counted ? std::max(p.misclosure_own, o.residual) : p.misclosure_own;
+        p.reading_own = counted ? std::max(p.reading_own, o.departure) : p.reading_own;
       }
     }
+    for (std::size_t T = 0; counted && T < kServedTypes; T++)  // WM-R63: information
+    {
+      p.served[T] += o.served[T];
+      p.served_beyond[T] += (read && o.departure > kMaxwellReadingBar) ? o.served[T] : 0.0;
+    }
+    p.unread += (counted && !read) ? 1.0 : 0.0;
   }
   return out;
 }

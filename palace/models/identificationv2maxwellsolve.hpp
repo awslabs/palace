@@ -78,6 +78,8 @@ struct MaxwellPremise
   // records (J) and of those whose reading over their OWN wall scale passes
   // kMaxwellReadingBar (the question kept open by name, MINORS 224).
   std::array<double, kServedTypes> served{}, served_beyond{};
+  // The served records with no premise numbers (NaN in surface-response-owners.csv).
+  double unread = 0.0;
 };
 
 struct MaxwellServedSolve
@@ -168,10 +170,13 @@ void MaxwellBoxColumns(std::span<const owners::TargetEntry> entries,
 // THE PREMISE NUMBERS INTO THE RECORDS (M1 MAJOR-2 step 1; on the root): each whole
 // record's residual and departure over its owner's OWN wall scale: an owner's record (run
 // < 0) from `own` (MaxwellOwnReadingsOnRoot's rows: its loop residual r and reading over
-// its wall's scale), a section run's from its row in `runs` (misclosure_own,
-// reading_own; not finite: left 0); returned per whole field < `fields` its served
-// records' largest (MaxwellPremise). std::logic_error: `own` not whole rows, or a row's
-// owner or field not an integer in range.
+// its wall's scale) BY ITS OWNERLIST ROW (OwnerRecord::row; the rows carry the read
+// placement's owner, the OwnerList row: one axis on both sides, MAJOR-1 of the re-check),
+// a section run's from its row in `runs` (misclosure_own, reading_own) by run; a record
+// with no numbers keeps NaN in both (its word, its cause or the count `unread` says why).
+// Returned per whole field < `fields` its served records' largest (MaxwellPremise).
+// std::logic_error: `own` not whole rows, or a row's OwnerList row or field not an
+// integer in range.
 std::vector<MaxwellPremise> MaxwellPremiseOf(std::span<const double> own,
                                              std::span<const MaxwellRunCheck> runs,
                                              std::span<ServedRecord> records,

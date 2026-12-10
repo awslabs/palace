@@ -547,9 +547,10 @@ void MaxwellServingOnRoot(const ResponseCorrection &request,
                "Identification v2 Maxwell premise, field {} (information, no bar): kR "
                "{:.3e}; over its served owners the largest loop residual {:.3e} (3D), "
                "misclosure over the wall's own scale {:.3e} (sections), reading over the "
-               "owner's own wall scale {:.3e}, Im share {:.3e} (3D)\n",
+               "owner's own wall scale {:.3e}, Im share {:.3e} (3D); served records "
+               "without premise numbers {:.0f} (NaN in the per-owner file)\n",
                F, kR, pm.loop_residual, pm.misclosure_own, pm.reading_own,
-               pm.imaginary_share);
+               pm.imaginary_share, pm.unread);
     auto &reading = out.metadata["Fields"].back()["Reading"];
     reading["kR"] = kR;
     reading["LargestLoopResidual3D"] = pm.loop_residual;
