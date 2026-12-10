@@ -565,7 +565,8 @@ std::vector<double> MaxwellOwnReadingsOnRoot(std::span<const MaxwellPlacementRea
     for (std::size_t f = 0; r.owner >= 0 && f < r.fields.size(); f++)
     {
       const auto &x = r.fields[f];
-      const double own = (x.own_scale > 0.0) ? x.read.reading / x.own_scale : 0.0;
+      const double own = (x.own_scale > 0.0) ? x.read.reading / x.own_scale
+                                             : MaxwellRunCheck::kNaN;  // no scale: unread
       local.insert(local.end(), {static_cast<double>(r.owner), static_cast<double>(f),
                                  x.read.r, own, x.read.imaginary_share});
     }

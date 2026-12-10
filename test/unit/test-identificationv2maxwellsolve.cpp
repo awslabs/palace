@@ -507,6 +507,21 @@ TEST_CASE(
   CHECK_THROWS_AS(MaxwellPremiseOf(beyond, runs, records, 2), std::logic_error);
   const std::vector<double> twice = {17, 0, 3.0e-3, 0.011, 0.25, 17, 0, 1.0, 1.0, 1.0};
   CHECK_THROWS_AS(MaxwellPremiseOf(twice, runs, records, 2), std::logic_error);
+  // MINOR-A of the second re-check: a read with no own wall scale (the 3D read's reading
+  // over a scale 0 is NaN in MaxwellOwnReadingsOnRoot; a section run whose stations hold
+  // no wall scale keeps NaN in FinishMaxwellSections) has no numbers: NaN in both, unread.
+  const double nan = MaxwellRunCheck::kNaN;
+  const std::vector<double> scaleless = {17, 0, 3.0e-3, nan,  0.25,
+                                         17, 1, 5.0e-3, 0.07, 0.5};
+  runs[0].misclosure_own = nan, runs[0].reading_own = nan;
+  const auto q = MaxwellPremiseOf(scaleless, runs, records, 2);
+  CHECK(
+      (std::isnan(records[0].record.residual) && std::isnan(records[0].record.departure)));
+  CHECK(
+      (std::isnan(records[1].record.residual) && std::isnan(records[1].record.departure)));
+  CHECK(q.at(0).unread == 3.0);  // owner 4's, run 2's and owner 17's records at field 0
+  CHECK((q.at(0).loop_residual == 0.0 && q.at(0).reading_own == 0.0));
+  CHECK((q.at(1).unread == 0.0 && q.at(1).reading_own == 0.03));
 }
 
 // A FIELD'S SERVING DOES NOT DEPEND ON ITS BATCH-MATES (rulings WM-R58 MAJOR-1, MAJOR-2;

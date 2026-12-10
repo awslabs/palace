@@ -174,10 +174,12 @@ void MaxwellBoxColumns(std::span<const owners::TargetEntry> entries,
 // its wall's scale) BY ITS OWNERLIST ROW (OwnerRecord::row; the rows carry the read
 // placement's owner, the OwnerList row: one axis on both sides, MAJOR-1 of the re-check),
 // a section run's from its row in `runs` (misclosure_own, reading_own) by run; a record
-// with no numbers keeps NaN in both (its word, its cause or the count `unread` says why).
-// Returned per whole field < `fields` its served records' largest (MaxwellPremise).
-// std::logic_error: `own` not whole rows, or a row's OwnerList row or field not an
-// integer in range.
+// with no numbers keeps NaN in both (its word, its cause or the count `unread` says why),
+// a record whose read has no own wall scale too (a station-less or zero-scale wall: NaN,
+// unread; MINOR-A of the second re-check). Returned per whole field < `fields` its served
+// records' largest (MaxwellPremise). std::logic_error: `own` not whole rows, a row's
+// OwnerList row or field not an integer in range, or two rows of one OwnerList row and
+// field (one placement an owner).
 std::vector<MaxwellPremise> MaxwellPremiseOf(std::span<const double> own,
                                              std::span<const MaxwellRunCheck> runs,
                                              std::span<ServedRecord> records,

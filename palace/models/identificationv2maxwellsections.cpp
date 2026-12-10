@@ -647,8 +647,10 @@ std::vector<MaxwellSectionScale> FinishMaxwellSections(
         continue;
       }
       double reading = 0.0, contact = 0.0, misclosure = 0.0, foot = 0.0;
-      double reading_own = 0.0, misclosure_own = 0.0,
-             uncovered = 0.0;                      // M1 MAJOR-2, MINOR-6
+      double reading_own = MaxwellRunCheck::kNaN, misclosure_own = MaxwellRunCheck::kNaN,
+             uncovered = 0.0;                     // M1 MAJOR-2, MINOR-6
+      const auto raise = [](double &x, double v)  // NaN until a station has a scale
+      { x = std::isnan(x) ? v : std::max(x, v); };
       const MaxwellStationRead *footed = nullptr;  // the station of the largest foot's
       std::size_t footed_j = 0;                    // and its index (its own key)
       double wall_scale = MaxwellRunCheck::kNaN;
@@ -676,10 +678,9 @@ std::vector<MaxwellSectionScale> FinishMaxwellSections(
         misclosure = std::max(misclosure, std::hypot(rd.misclosure[0], rd.misclosure[1]));
         if (rd.contact_scale > 0.0)  // over the station wall's OWN scale (information)
         {
-          reading_own = std::max(reading_own, rd.reading / rd.contact_scale);
-          misclosure_own =
-              std::max(misclosure_own,
-                       std::hypot(rd.misclosure[0], rd.misclosure[1]) / rd.contact_scale);
+          raise(reading_own, rd.reading / rd.contact_scale);
+          raise(misclosure_own,
+                std::hypot(rd.misclosure[0], rd.misclosure[1]) / rd.contact_scale);
         }
         uncovered = std::max(uncovered, rd.uncovered);
         for (std::size_t part = 0; part < 2; part++)

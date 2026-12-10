@@ -628,7 +628,8 @@ std::vector<MaxwellPremise> MaxwellPremiseOf(std::span<const double> own,
     if (served.run < 0)
     {
       const auto x = of_row.find({o.row, F});  // the OwnerList row on both sides
-      read = x != of_row.end();
+      read = x != of_row.end() && std::isfinite(x->second[0]) &&
+             std::isfinite(x->second[1]);  // an own scale 0: NaN, unread (re-check MINOR-A)
       if (read)
       {
         o.residual = x->second[0], o.departure = x->second[1];
