@@ -2157,6 +2157,74 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     model; no stored model took that path); the recheck lists a level whose first way it decides
     against as differ with its words; the words of such a front read 'made a cavity mesh the join's
     checks refuse'. No Palace code or output changes.
+  - THE SAME MESHER FAILURE, THE SAME WORD ON EVERY ROUTE (rulings BF-R12, BF-R18 (a); lane
+    builders-fix, package 3; no model that builds changes): a leg the mesher's own record reports
+    failed (the same text twice, in two worker processes) ends its attempt or corner level NOT-BUILT
+    `MESH-GATE NO-MESH` on every route: an attempt of the junction-gap class no longer reads its gap
+    count (N2) from a thick mesh the record says was never made (a prepare fault before:
+    `BUILD-ERROR`, a missing `thick-base.json`), and a corner level reads the thin leg's record before
+    the gates (a `GATE-ERROR` before); an exception in a corner level, its retry or the gap check leg
+    is recorded in the build record as the base's is (`BUILD-ERROR`, still a fault: before, the
+    prepare ended without its build record); a host's `OSError` or `MemoryError` there stays the
+    host's (re-raised: the prepare's `OSERROR` fault, as before). No Palace code or output changes.
+  - THE CLOSED CONDUCTOR SHELL WHATEVER ITS EXTENT (ruling BF-R4 (2); lane builders-fix, package 3;
+    no model that builds changes): G6's exemption of a closed one-conductor shell (P10BC-R22) followed
+    the flood only inside a search region about the box, so a large bump shell of the device meshed
+    inside as vacuum and clipped by the box was refused (NOT-BUILT `MESH-GATE G6`). The cut now
+    follows each component of its crop whatever its extent (the crop doubled while the component is
+    open only at its rim) and records the components' plan footprints; the gate exempts a shell
+    beyond the search region only where its footprint clipped to the final box equals the model's
+    bump footprints there within G6b's bar (`MOVE_TOL`). Every exemption of today stands. No Palace
+    code or output changes.
+  - THE WALL-ROW RETRY (ruling BF-R19 (1); lane builders-fix, package 3; no model that builds
+    changes): where the window mesher refuses a model's base attempt twice with one of the band's two
+    sentences (a band column of a metal edge at the box wall that does not fit: the edge's vertex off
+    the wall lies within one first row r of it), the window is placed again with rule B2r's walls
+    also moved off every metal edge that crosses a wall within that attempt's r (the recipe's own r;
+    B2r's 0.1-um moves) and the cap ladder is walked again from its first rung; the build record
+    names the retry (`wall_row_retry`: the sentence, r, the walls' moves). No Palace code or output
+    changes.
+  - A DEPTH REFUSAL MET IN A RETRY IS NAMED ON ITS ROW (BF-R20, review MINOR-2; lane builders-fix,
+    package 3; no model that builds changes): where the graded sweep refuses the depth in the wall-end
+    cap retry or the wall-row retry, the depth ladder's row of that rung carries `retry` (the record
+    keys of the retries) with `wall_end_extent_um` or `wall_row_um`; the next depth walks main's ladder
+    first as before. No Palace code or output changes.
+  - THE WALL-ROW RETRY READS THE POCKET RINGS (ruling BF-R22 (1); lane builders-fix, package 3; no
+    model that builds changes): rule B2r places the walls on the metal and the pockets (B6) are read
+    after, in the placed box, so no wall rule saw a pocket's outline; inside the wall-row retry only,
+    the row conflict is also read on the pockets' footprints of each box tried (B6's own reading).
+    No Palace code or output changes.
+  - THE WALL-ROW RETRY'S ROW TEST AT A VERTEX IS THE MESHER'S OWN COLUMN (ruling BF-R22 (2); lane
+    builders-fix, package 3; no model that builds changes): inside the retry only, a crossing edge's
+    vertex off the wall is also a conflict where a row-1 node of the window mesher's own column there
+    (the mitre r / cos(turn / 2) along the two normals' bisector, or the fan of r beyond the fan
+    threshold) lies beyond the wall; the mesher's constants and lines are read by a test from its
+    source. No Palace code or output changes.
+  - THE WALL-ROW RETRY READS THE METAL AFTER THE SLIVER CUT (ruling BF-R22 (3); lane builders-fix,
+    package 3; no model that builds changes): the window applies rule B7 (slits filled, slivers cut)
+    after the walls are placed, so the wall rule never saw a vertex B7 leaves near a wall; inside the
+    retry only, the wall rule reads each conductor's metal after B7, as the window writes it. No
+    Palace code or output changes.
+  - THE POCKET REFUSALS BY NAME (ruling BF-R19 (3); lane builders-fix, package 3; no model that
+    builds changes): rule B6 models a box's pockets as one vertical prism of vacuum of the deepest
+    depth, under an up-facing plane, from the vacuum tetrahedra alone. The three cases it cannot model
+    now end the model NOT-BUILT `MESH-GATE` with their own word, not as a wrong model or a later gate's
+    refusal, read once on the window's final box after B6's reading (`pockets()` stays a pure reading;
+    the wall-row retry reads it alone): `POCKET-DEPTHS` (two pieces of a plane's footprint, read on a
+    plane of two or more pieces, whose floors AS SEEN INSIDE THE BOX, each the deepest node of the box's
+    vacuum face-connected inside the box to the piece's slice, differ by more than `POCKET_SLICE_UM`: a
+    refusal is safe and a wrong model is not, so a deeper part outside the box is not read and a step
+    inside the box is refused; a piece with no such vacuum within `POCKET_SEARCH_UM`, or narrower than
+    gate G6's `POCKET_WALL_TOL`, is not read; NAMED LIMIT: a second pocket's tilted wall clipped by the
+    box into a strip wider than `POCKET_WALL_TOL` is refused by name), `POCKET-FILLED` (another
+    material at a plane's slice: a filled pocket or a layer; bar 1e-6 um2) and `POCKET-DOWN` (vacuum just
+    above a down-facing plane where its die is at rule B13's far slice, beyond B13's allowance of a
+    vertical side: also an undercut die side beyond `DIE_SLOPE_UM` per um). Constants borrowed, with
+    their basis: `POCKET_SLICE_UM` 0.06 um (B6's slice, under the 0.05-um overetch; as a depth
+    tolerance: NONE), `POCKET_SEARCH_UM` 100 um (B1's deepest keep), 1e-6 um2 (B6's piece bar: NONE),
+    `POCKET_WALL_TOL` 0.25 um (gate G6's prism deviation: the device's pocket wall slopes by up to 0.25
+    um), 1e-12 um2 (the floors' hit test: NONE, numerical),
+    `DIE_SLICE_UM` and `DIE_SLOPE_UM` (B13's). No new constant. No Palace code or output changes.
 
   - THE BUILD LIST'S 20th COLUMN `sample` (P10BC-R102, R104 (1)): one word a leg row of the device-cut
     builder's build list, read by the run harness (a model with a row not `-` keeps its full records

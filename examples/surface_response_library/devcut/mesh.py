@@ -25,6 +25,11 @@ from .join import CAVITY_MARK, FRONT_FLAG
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WINDOW_MESHER = os.path.normpath(os.path.join(HERE, "..", "..", "cpw3d_surface", "window_validation"))
+# THE WINDOW MESHER'S OWN COLUMN LAW AT A CHAIN NODE (structured_band.jl; the builders pass no fan_turn_angle_deg), read by
+# devcut.window.first_row_nodes (BF-R22 (2)); not the cut's numbers: test_wall_row_retry reads them from the mesher's source
+MESHER_FAN_TURN_DEG = 90.0  # DEFAULT_FAN_TURN_ANGLE_DEG
+MESHER_FAN_TURN_TOLERANCE_DEG = 1.0e-6  # FAN_TURN_TOLERANCE_DEG
+MESHER_FAN_COLUMNS = 7  # FAN_COLUMNS
 SINGLE_THREAD = {"OMP_NUM_THREADS": "1", "JULIA_NUM_THREADS": "1", "OPENBLAS_NUM_THREADS": "1", "MKL_NUM_THREADS": "1"}
 JOB_TIMEOUT_S = 1100.0  # a mesh job longer than this is stopped: class TIMEOUT
 # P10BC-R165 (2): WHAT A FAILURE TEXT OF A MESH OR JOIN RECORD IS. The mesher (devcut/mesher.jl run_one) records a failed
@@ -317,8 +322,8 @@ def attempt(w, dev, d, tag, numbers, R, timeout=JOB_TIMEOUT_S, row_law="today", 
                 rec["mesh"]["thick"]["sha16"] = sha16(os.path.join(d, "thick-%s.msh2" % tag))
             except clip.ClipNoFace as e:  # CLIP-NO-FACE: recorded, never repaired (another exception: a fault, R165 (2))
                 rec["gates"] = {"pass": False, "failed": ["CLIP-NO-FACE"], "error": str(e)[-600:]}
-        if gap_field is not None:  # JG-R15 / H2: the ray-independent count N2 of every B8 gap, beside G4
-            rec["gap_counts"] = jgap.gap_counts(d, tag)
+        if gap_field is not None and rec["mesh"]["thick"]["ok"]:  # JG-R15 / H2: the ray-independent count N2 of every
+            rec["gap_counts"] = jgap.gap_counts(d, tag)   # B8 gap, beside G4; BF-R12: on a thick mesh the mesher's record holds
     rec["gate_wall_s"] = round(time.time() - t1, 2)
     return rec
 

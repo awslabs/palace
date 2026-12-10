@@ -16,10 +16,12 @@ import os
 import numpy as np
 import shapely
 import shapely.prepared
+from scipy.sparse import coo_matrix
+from scipy.sparse.csgraph import connected_components
 from shapely.geometry import LineString, Point, Polygon, box as sbox
 from shapely.geometry.polygon import orient
 
-from . import recipe, split_planes
+from . import gates, mesh, recipe, split_planes
 from .jsonio import write_json
 from .localdev import SNAP_UM
 
@@ -360,6 +362,29 @@ def plane_crossings(v, zs):
     return pts
 
 
+class PocketError(RuntimeError):
+    """NOT-BUILT with the word of B6's refusals (BF-R19 (3), D1): POCKET-DEPTHS, POCKET-FILLED or POCKET-DOWN: a pocket the
+    window's model (one vertical prism of vacuum of the deepest depth, under an up-facing plane only) does not hold."""
+
+
+def slice_area(V, zs, g):
+    """the area inside the polygon g of the cross-sections at z = zs of the tetrahedra V (n x 4 x 3), each read by
+    plane_crossings (B6's); overlaps count twice: a reading of presence, not a footprint."""
+    cuts = [shapely.convex_hull(shapely.MultiPoint(q)) for q in (plane_crossings(v, zs) for v in V) if len(q) >= 3]
+    return float(shapely.area(shapely.intersection(np.array(cuts, dtype=object), g)).sum()) if cuts else 0.0
+
+
+def pocket_filled(V, tt, inb, B, p, spec):
+    """D1 POCKET-FILLED: a material neither the substrate nor the vacuum crossing the plane P's slice (POCKET_SLICE_UM
+    inside its substrate, off the node levels of the box's tetrahedra) inside the box B: B6 reads vacuum tetrahedra only.
+    Returns (the slice's z, the materials, their area there in um2)."""
+    f = 1.0 if p["facing"] == "up" else -1.0
+    zs = off_node_levels(np.unique(V[inb][:, :, 2]), p["z"] - f * POCKET_SLICE_UM, -f)
+    other = inb & ~np.isin(tt, list(spec.get("vacuum", [])) + list(spec.get("substrate", [])))
+    other &= (V[:, :, 2].min(1) < zs) & (V[:, :, 2].max(1) > zs)
+    return zs, sorted(set(tt[other].tolist())), (slice_area(V[other], zs, B) if other.any() else 0.0)
+
+
 def pockets(dev, X, B, planes, spec):
     """BUILDER RULE B6 (E6; fix round: read at a SLICE): etched pockets read from the device's VOLUMES. The footprint is
     the union of the cross-sections of the device's vacuum tetrahedra with the plane POCKET_SLICE_UM below an up-facing
@@ -406,6 +431,59 @@ def pockets(dev, X, B, planes, spec):
     return out
 
 
+def pocket_floors(T, V, tt, inb, p, vac, polys):
+    """D1 (BF-R24 (2); BF-R27 (2)): the floors of the pieces of POLYS (pockets()' footprint of the up-facing plane P) AS SEEN
+    INSIDE THE BOX (what B6's prism holds: a refusal is safe, a silent wrong model is not): a piece's floor is the deepest
+    node of the box's vacuum tetrahedra below pockets()' slice (within POCKET_SEARCH_UM of the plane) face-connected, inside
+    the box, to the box's tetrahedra crossing the slice inside the piece (a crossing's hull meeting it over more than 1e-12
+    um2: basis NONE, numerical). SKIPPED: a piece with no such crossing, and a piece narrower than gate G6's POCKET_WALL_TOL
+    (where G6 accepts the prism's deviation). Returns the floors of the pieces read. NAMED LIMIT: a second pocket's tilted
+    wall clipped by the box into a strip wider than POCKET_WALL_TOL reads its clipped floor: refused (false, and safe)."""
+    zmin, zmax, vb = V[:, :, 2].min(1), V[:, :, 2].max(1), np.isin(tt, vac) & inb
+    zs = off_node_levels(np.unique(V[vb][:, :, 2]), p["z"] - POCKET_SLICE_UM, -1)   # pockets()' own slice
+    sel = np.flatnonzero(vb & (zmin < zs) & (zmin > p["z"] - POCKET_SEARCH_UM))
+    if not len(sel):
+        return []
+    f = np.sort(T[sel][:, [[0, 1, 2], [0, 1, 3], [0, 2, 3], [1, 2, 3]]], axis=2).reshape(-1, 3)
+    _, fid = np.unique(f, axis=0, return_inverse=True)
+    n, m = len(sel), int(fid.max()) + 1 if len(fid) else 0
+    g = coo_matrix((np.ones(4 * n), (np.repeat(np.arange(n), 4), n + fid.ravel())), shape=(n + m, n + m))
+    lab = connected_components(g, directed=False)[1][:n]
+    cross = [(i, shapely.convex_hull(shapely.MultiPoint(plane_crossings(V[sel[i]], zs))))
+             for i in np.flatnonzero(zmax[sel] > zs)]
+    floors = []
+    for q in polys:
+        hit = {lab[i] for i, c in cross if c.intersection(q).area > 1e-12}
+        if hit and not q.buffer(-0.5 * gates.POCKET_WALL_TOL).is_empty:   # G6's constant, read there (not pinned here)
+            floors.append(float((zmin[sel][np.isin(lab, list(hit))]).min()))
+    return floors
+
+
+def pocket_refusals(dev, X, B, planes, spec, pk):
+    """D1 (BF-R19 (3); BF-R24 (1), (2)): the cases B6's model (one vertical prism of vacuum of the deepest depth a plane,
+    under an up-facing plane only, in one substrate) does not hold, read ONCE on the window's FINAL box B after pockets()
+    (PK, its pure reading): POCKET-FILLED, another material at a plane's slice (a filled pocket or a layer; POCKET_SLICE_UM:
+    B6's slice; the area bar 1e-6 um2: B6's piece bar, basis NONE); POCKET-DEPTHS, two pieces of an up-facing plane whose
+    floors in the box (pocket_floors, read for 2 or more pieces) differ by more than POCKET_SLICE_UM (its use as a depth
+    tolerance: basis NONE)."""
+    T, tt = dev["tet"], dev["tett"]
+    if not len(T) or not spec.get("vacuum"):
+        return
+    V = X[T]
+    x0, y0, x1, y1 = B.bounds
+    inb = (V[:, :, 0].max(1) >= x0) & (V[:, :, 0].min(1) <= x1) & (V[:, :, 1].max(1) >= y0) & (V[:, :, 1].min(1) <= y1)
+    for p in planes:
+        zf, other, a = pocket_filled(V, tt, inb, B, p, spec)   # every plane, both facings
+        if a > 1e-6:
+            raise PocketError("POCKET-FILLED: plane z %.6g: another material at the slice (a filled pocket or a layer): "
+                              "materials %s at z %.6g, %.6g um2 in the box" % (p["z"], other, zf, a))
+        polys = pk[p["z"]][1] if p["facing"] == "up" and p["z"] in pk else []
+        fl = pocket_floors(T, V, tt, inb, p, spec["vacuum"], polys) if len(polys) > 1 else []
+        if fl and max(fl) - min(fl) > POCKET_SLICE_UM:
+            raise PocketError("POCKET-DEPTHS: plane z %.6g: %d pieces whose pockets' floors differ by %.6g um (deepest %.6g, "
+                              "shallowest %.6g)" % (p["z"], len(fl), max(fl) - min(fl), min(fl), max(fl)))
+
+
 class DieError(RuntimeError):
     """NOT-BUILT with the word of B13 (P10b-3 fix (i)): DIE-SLOPE, DIE-METAL, DIE-THIN or DIE-ABSENT."""
 
@@ -447,6 +525,34 @@ DIE_SLICE_UM = 0.5   # B13 reads the die this far inside the kept substrate's en
 DIE_AREA_TOL = 1e-6  # relative: a die within this of the box area covers the box (B13 writes nothing)
 DIE_SLOPE_UM = 1e-3  # a vertical die side: the near slice beyond the far one, per um of its outline, at most this
 DIE_SNAP_UM = 2.0 * SNAP_UM  # two F1-rounded readings of one edge lie within sqrt 2 SNAP_UM (measured 1.0e-6 um)
+
+
+def pocket_down(dev, X, B, out_planes, spec):
+    """D1 POCKET-DOWN (BF-R19 (3)): B6 reads pockets under up-facing planes only, so a pocket etched into the die ABOVE a
+    down-facing plane would be modelled as that die's substrate. Vacuum POCKET_SLICE_UM above the plane where the plane's
+    substrate is at B13's far slice (DIE_SLICE_UM inside the kept substrate's end, SubstrateThickness as B13 reads it: the
+    die is there) is such a pocket; a piece counts above DIE_SLOPE_UM per um of its outline off the box walls (B13's
+    allowance of a vertical die side). A trench through the far slice is a die end: B13's (die_footprints). A vertical or
+    outward die side is not refused; an UNDERCUT side (the die narrower at the plane than above it) beyond DIE_SLOPE_UM per
+    um IS refused POCKET-DOWN with no pocket present (review 3 MINOR-2: B13's DIE-SLOPE reads the other lean only)."""
+    x0, y0, x1, y1 = B.bounds
+    W = X[dev["tet"]]
+    inb = (W[:, :, 0].max(1) >= x0) & (W[:, :, 0].min(1) <= x1) & (W[:, :, 1].max(1) >= y0) & (W[:, :, 1].min(1) <= y1)
+    W, tt = W[inb], dev["tett"][inb]
+    lv = np.unique(W[:, :, 2])
+    for q in out_planes:
+        if q["Facing"] != "down":
+            continue
+        z, keep = q["SurfaceZ"], float(q["SubstrateThickness"])
+        near, _ = die_slice(W[np.isin(tt, spec.get("vacuum", []))], off_node_levels(lv, z + POCKET_SLICE_UM, 1), B, 1)
+        if near.is_empty:
+            continue
+        far, _ = die_slice(W[np.isin(tt, spec.get("substrate", []))], off_node_levels(lv, z + keep - DIE_SLICE_UM, 1), B, 1)
+        hit = [g for g in polys_of(near.intersection(far))
+               if g.area > DIE_SLOPE_UM * g.boundary.difference(B.exterior.buffer(SNAP_UM)).length]
+        if hit:
+            raise PocketError("POCKET-DOWN: plane %s: %d pieces of vacuum above it, %.6g um2, where its die is at the far "
+                              "slice" % (q["Name"], len(hit), sum(g.area for g in hit)))
 
 
 def die_footprints(dev, X, B, out_planes, spec, metal_union):
@@ -510,6 +616,15 @@ def window_planes(planes_dev, zc, R, pad, zkeep_r):
     return [p for p in planes_dev if abs(p["z"] - zc) <= 3.0 * R + pad], max(3.0 * R, zkeep_r * R) + pad
 
 
+def retry_pocket_rings(dev, X, planes_dev, zc, R, pad, zkeep_r, spec, first_row):
+    """BF-R22 (1): the pocket rings wall_severity reads in the wall-row retry: a function of the box giving B6's own
+    footprints (pockets()) on the planes window.main keeps (window_planes); None when FIRST_ROW is None (today's walls)."""
+    if first_row is None:
+        return None
+    pl = window_planes(planes_dev, zc, R, pad, zkeep_r)[0]
+    return lambda B: [q for _, ps in pockets(dev, X, B, pl, spec).values() for q in ps]
+
+
 def widest_z(planes_dev, zc, R, pad, zlo_dev, zhi_dev):
     """the widest z range that main's B1 / B1' can keep for a claim on the plane zc, whatever its box and its rung of the
     depth ladder (the top rung); below, the deepest
@@ -519,7 +634,9 @@ def widest_z(planes_dev, zc, R, pad, zlo_dev, zhi_dev):
     return zlo, min(zhi_dev, max(p["z"] for p in planes) + zkeep)
 
 
-def main(dev_path, win_path, wid, outdir, pad, R, zkeep_r=recipe.DEPTH_LADDER_R[0]):
+def main(dev_path, win_path, wid, outdir, pad, R, zkeep_r=recipe.DEPTH_LADDER_R[0], first_row=None):
+    """FIRST_ROW (BF-R19 (1), the wall-row retry): B2r's walls also move off a metal edge crossing a wall whose vertex off
+    the wall lies closer to it than FIRST_ROW (um; wall_conflicts); None: today's walls."""
     dev = np.load(dev_path) if isinstance(dev_path, str) else dev_path  # a path, or the device read once (gates.DeviceIndex)
     X = dev["X"]
     planes_dev = json.loads(str(dev["planes_json"]))
@@ -537,12 +654,15 @@ def main(dev_path, win_path, wid, outdir, pad, R, zkeep_r=recipe.DEPTH_LADDER_R[
     zc = w["z"]
     shifts = {"x0": 0, "x1": 0, "y0": 0, "y1": 0}
     mt0, mc0 = dev["metal_tri"], dev["metal_comp"]
-    (x0, x1, y0, y1), shifts, left = place_walls(lambda B: wall_severity(X, mt0, mc0, planes_dev, B),
+    rings = retry_pocket_rings(dev, X, planes_dev, zc, R, pad, zkeep_r, spec, first_row)   # BF-R22 (1): the retry only
+    (x0, x1, y0, y1), shifts, left = place_walls(lambda B: wall_severity(X, mt0, mc0, planes_dev, B, first_row, rings),
                                                  x0, x1, y0, y1, lo, hi)
     B = sbox(x0, y0, x1, y1)
     if left is not None:
         w["wall_conflicts_left"] = left
     w["wall_shifts"] = shifts
+    if first_row is not None:   # BF-R19 (1): the record names the retry and the moved walls
+        w["wall_row_retry"] = {"first_row_um": first_row, "wall_shifts": dict(shifts)}
     # BUILDER RULE B1 (E6): the planes within D + S = 3 R of the claim's plane are in the window, and EVERY plane in it
     # keeps 3 R of its own substrate and of the space on its metal side (its edges need the same context as the claim's;
     # a 0.9-um slab of the other substrate is refused by the graded sweep, which needs beta h_(K-1) ~ 1.9 um beyond a step)
@@ -552,6 +672,7 @@ def main(dev_path, win_path, wid, outdir, pad, R, zkeep_r=recipe.DEPTH_LADDER_R[
     planes, zkeep = window_planes(planes_dev, zc, R, pad, zkeep_r)
     w["z_keep_R"] = zkeep_r   # the rung, into facts.json (devcut.build.window_at reads it)
     pk = pockets(dev, X, B, planes, spec)
+    pocket_refusals(dev, X, B, planes, spec, pk)   # D1 (BF-R24 (1)): once, on this window's final box, after the reading
     zlo = max(lo[2], min(p["z"] - max(zkeep, pk[p["z"]][0] + 3.0 * R if p["z"] in pk else 0.0) for p in planes))
     zhi = min(hi[2], max(p["z"] for p in planes) + zkeep)
     mt, ma, mc = dev["metal_tri"], dev["metal_attr"], dev["metal_comp"]
@@ -602,6 +723,7 @@ def main(dev_path, win_path, wid, outdir, pad, R, zkeep_r=recipe.DEPTH_LADDER_R[
         pset["Vacuum"] = {"Below": 0.0, "Above": round(float(zhi - p["z"]), 6)} if p["facing"] == "up" else \
             {"Below": round(float(p["z"] - zlo), 6), "Above": 0.0}
     pset["_pockets"] = pk
+    pocket_down(dev, X, B, out_planes, spec)   # D1 (BF-R19 (3)): before B13, which reads the same far slice
     die = die_footprints(dev, X, B, out_planes, spec, metal_union)  # B13 (P10b-3 fix (i)): only where a die ends in the box
     if die:
         pset["DieFootprint"] = die
@@ -722,6 +844,8 @@ def write(dev, X, w, wid, B, planes, out_planes, metal_union, pset, notes, spec,
         facts["B10"] = w["B10"]
     if w.get("wall_conflicts_left"):  # B2r (round 3): the conflicts a wall keeps after its moves, with their angles
         facts["wall_conflicts_left"] = w["wall_conflicts_left"]
+    if w.get("wall_row_retry"):  # BF-R19 (1): the walls of the wall-row retry (absent: today's walls)
+        facts["wall_row_retry"] = w["wall_row_retry"]
     e_in = 0.0
     for m in metal_union:
         if not m.is_empty:
@@ -798,24 +922,69 @@ def place_walls(severity, x0, x1, y0, y1, lo, hi, rule="B2r"):
     return (x0, x1, y0, y1), shifts, severity(sbox(x0, y0, x1, y1))
 
 
-def wall_severity(X, mt0, mc0, planes_dev, B):
-    """B2 / B2r: {wall: the smallest angle (deg) of its conflicts} over every conductor of every plane in the box B."""
+def wall_severity(X, mt0, mc0, planes_dev, B, first_row=None, pocket_rings=None):
+    """B2 / B2r: {wall: the smallest angle (deg) of its conflicts} over every conductor of every plane in the box B
+    (FIRST_ROW: wall_conflicts' row conflict too, on the metal after B7 (clean_slivers, BF-R22 (3)): main applies B7 after
+    the walls are placed, so today's reading never sees a vertex B7 makes; POCKET_RINGS (BF-R22 (1), the wall-row retry
+    only): a function of the box
+    giving the pockets' footprints, B6's own (pockets()), whose rings are read for the row conflict alone: the walls are
+    placed on the metal and the pockets read after, in the placed box, so today's rule never sees a pocket ring)."""
     sel0 = in_box(X, mt0, B, 1.0)
     sev = {}
     for p in planes_dev:
         on0 = plane_tris(X, mt0[sel0], p["z"])
         for c in set(mc0[sel0][on0].tolist()):
             u = shapely.simplify(union_tris(X, mt0[sel0][on0 & (mc0[sel0] == c)]).intersection(B), 1e-9)
-            for b, a in wall_conflicts(polys_of(u), B, angles=True).items():
+            if first_row is not None:   # BF-R22 (3): the retry reads the metal as main writes it, after B7's sliver cut
+                u = clean_slivers(u, B)[0]
+            for b, a in wall_conflicts(polys_of(u), B, angles=True, first_row=first_row).items():
                 sev[b] = min(sev.get(b, 90.0), a)
+    if pocket_rings is not None:
+        for b, a in wall_conflicts(pocket_rings(B), B, angles=True, first_row=first_row, row_only=True).items():
+            sev[b] = min(sev.get(b, 90.0), a)
     return sev
 
 
-def wall_conflicts(polys, B, delta=0.1, max_deg=30.0, angles=False):
+def first_row_nodes(a, v, b, r):
+    """BF-R22 (2): THE WINDOW MESHER'S OWN ROW-1 NODES at a chain node V between A and B, both sides of the curve
+    (structured_band.jl chain_columns: the band on the left of each walking direction, turn the signed angle t1 -> t2): up to
+    the fan threshold the two left normals' bisector scaled by 1 / cos(turn / 2) (the mitre: r from both edge lines); an
+    outward turn beyond it, mesh.MESHER_FAN_COLUMNS columns of length r rotated from the first normal to the second."""
+    rot = lambda u, g: np.array([u[0] * np.cos(g) - u[1] * np.sin(g), u[0] * np.sin(g) + u[1] * np.cos(g)])  # noqa: E731
+    a, v, b, out = np.asarray(a, float), np.asarray(v, float), np.asarray(b, float), []
+    for p, q in ((a, b), (b, a)):
+        e1, e2 = v - p, q - v
+        if min(np.linalg.norm(e1), np.linalg.norm(e2)) < 1e-12:
+            continue
+        t1, t2 = e1 / np.linalg.norm(e1), e2 / np.linalg.norm(e2)
+        n1, n2 = np.array([-t1[1], t1[0]]), np.array([-t2[1], t2[0]])
+        turn = np.arctan2(t1[0] * t2[1] - t1[1] * t2[0], t1 @ t2)
+        if turn < -np.radians(mesh.MESHER_FAN_TURN_DEG + mesh.MESHER_FAN_TURN_TOLERANCE_DEG):
+            out += [v + r * rot(n1, turn * j / (mesh.MESHER_FAN_COLUMNS - 1)) for j in range(mesh.MESHER_FAN_COLUMNS)]
+        else:
+            out.append(v + r / np.cos(0.5 * turn) * (n1 + n2) / np.linalg.norm(n1 + n2))
+    return out
+
+
+def row_conflict(c, i, ax, v, high, r):
+    """the wall-row retry's conflict of the ring C's edge i -> i + 1 that crosses the wall (axis AX at V; HIGH: the box lies
+    below it, x1 / y1): its vertex off the wall closer to it than one first row R (BF-R19 (1)), or a row-1 node of the
+    mesher's own column at that vertex (first_row_nodes, BF-R22 (2)) beyond the wall."""
+    n = len(c)
+    k = (i + 1) % n if abs(c[i][ax] - v) < 1e-7 else i
+    if 1e-7 <= abs(c[k][ax] - v) < r:
+        return True
+    return any((p[ax] - v if high else v - p[ax]) > 0.0 for p in first_row_nodes(c[k - 1], c[k], c[(k + 1) % n], r))
+
+
+def wall_conflicts(polys, B, delta=0.1, max_deg=30.0, angles=False, first_row=None, row_only=False):
     """BUILDER RULE B2 (E6): the walls that a metal boundary runs along (closer than delta, at less than max_deg), touches
     at a lone vertex, or nearly touches (a vertex closer than delta), which the thick mesher cannot band
-    (first row r never dropped; a gap partition touching itself). Returns the set of walls: 'x0', 'x1', 'y0', 'y1'
-    (angles=True, round 3: {wall: the smallest angle in degrees of its conflicts; 0 for a touch or a short run})."""
+    (first row r never dropped; a gap partition touching itself); FIRST_ROW given (BF-R19 (1)): also a metal edge that
+    crosses the wall with its vertex off the wall closer to it than FIRST_ROW (the band's first column leaves the box).
+    Returns the set of walls: 'x0', 'x1', 'y0', 'y1'
+    (angles=True, round 3: {wall: the smallest angle in degrees of its conflicts; 0 for a touch or a short run}).
+    ROW_ONLY (BF-R22 (1), with FIRST_ROW): the row conflict alone (the pocket rings in the wall-row retry)."""
     x0, y0, x1, y1 = B.bounds
     walls = {"x0": (0, x0), "x1": (0, x1), "y0": (1, y0), "y1": (1, y1)}
     bad, worst = set(), {}
@@ -832,10 +1001,14 @@ def wall_conflicts(polys, B, delta=0.1, max_deg=30.0, angles=False):
                 for i in range(n):
                     a, b = c[i], c[(i + 1) % n]
                     if on[i] and on[(i + 1) % n]:
-                        if 1e-12 < np.linalg.norm(b - a) < delta:
+                        if 1e-12 < np.linalg.norm(b - a) < delta and not row_only:
                             hit(name, 0.0)  # a wall run shorter than delta between two metal edges (fix round)
                         continue  # a run along the wall: not a metal edge
                     da, db = abs(a[ax] - v), abs(b[ax] - v)
+                    if row_only:   # BF-R22 (1): the row conflict alone
+                        if on[i] != on[(i + 1) % n] and row_conflict(c, i, ax, v, name[1] == "1", first_row):
+                            hit(name, 0.0)
+                        continue
                     seg = b - a
                     ln = np.linalg.norm(seg)
                     if ln < 1e-12:
@@ -843,6 +1016,9 @@ def wall_conflicts(polys, B, delta=0.1, max_deg=30.0, angles=False):
                     ang = np.degrees(np.arcsin(min(1.0, abs(seg[ax]) / ln)))
                     if ang < max_deg and min(da, db) < delta and max(da, db) > 1e-7:
                         hit(name, float(ang))
+                    if first_row is not None and on[i] != on[(i + 1) % n] and row_conflict(c, i, ax, v, name[1] == "1",
+                                                                                          first_row):
+                        hit(name, 0.0)  # BF-R19 (1): the crossing edge's vertex off the wall within one first row
                     if 1e-7 <= da < delta and not on[(i - 1) % n]:
                         hit(name, 0.0)  # a corner that nearly touches the wall
                     if on[i] and not on[(i - 1) % n] and not on[(i + 1) % n]:
