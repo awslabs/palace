@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <fstream>
 #include <limits>
 #include <map>
@@ -32,6 +33,38 @@ namespace palace
 namespace
 {
 
+// The bytes of a prescribed potential trace file, read by the root process alone and
+// broadcast: a library leg has a file of a few MB for each of hundreds of sources, and
+// every process opening and parsing each one was a large share of the leg. Every process
+// parses the same bytes (TracePotentialCoefficient), so that a malformed file stops every
+// process with the same message and none waits in a collective for another's error. A read
+// error after the open ends the bytes where it occurred, as the line-by-line read of the
+// file did (istream::read turns the stream buffer's exception, a directory's, into badbit).
+std::string ReadTraceFileOnRoot(MPI_Comm comm, const std::string &path)
+{
+  std::string text;
+  std::int64_t size = -1;  // -1: the root could not open the file.
+  if (Mpi::Root(comm))
+  {
+    std::ifstream input(path, std::ios::binary);
+    if (input)
+    {
+      char chunk[1 << 16];
+      while (input.read(chunk, sizeof(chunk)) || input.gcount() > 0)
+      {
+        text.append(chunk, static_cast<std::size_t>(input.gcount()));
+      }
+      size = static_cast<std::int64_t>(text.size());
+    }
+  }
+  Mpi::Broadcast(1, &size, 0, comm);
+  MFEM_VERIFY(size >= 0,
+              "Unable to open prescribed potential trace file \"" << path << "\"!");
+  text.resize(static_cast<std::size_t>(size));
+  Mpi::BroadcastLarge(size, text.data(), 0, comm);
+  return text;
+}
+
 class TracePotentialCoefficient : public mfem::Coefficient
 {
 private:
@@ -57,13 +90,14 @@ private:
   }
 
 public:
-  TracePotentialCoefficient(const std::string &path, int dimension_,
-                            double mesh_coordinate_scale, double voltage_scale)
+  // text: the file's bytes (ReadTraceFileOnRoot); path: the file's name in the messages.
+  TracePotentialCoefficient(const std::string &text, const std::string &path,
+                            int dimension_, double mesh_coordinate_scale,
+                            double voltage_scale)
     : dimension(dimension_)
   {
-    std::ifstream input(path);
-    MFEM_VERIFY(input,
-                "Unable to open prescribed potential trace file \"" << path << "\"!");
+    // The lines of the bytes as std::getline gave them from the file itself.
+    std::istringstream input(text);
 
     std::string line;
     bool have_data = false;
@@ -548,8 +582,10 @@ void LaplaceOperator::GetExcitationVector(int idx, const Operator &K, Vector &X,
   mfem::Array<int> source_marker = mesh::AttrToMarker(bdr_attr_max, source_attr_lists[idx]);
   if (auto it = source_data_files.find(idx); it != source_data_files.end())
   {
-    TracePotentialCoefficient trace(it->second, mesh.SpaceDimension(),
-                                    mesh_coordinate_scale, voltage_scale);
+    // The file's bytes, read on the root only, are freed once the coefficient is built.
+    TracePotentialCoefficient trace(ReadTraceFileOnRoot(GetComm(), it->second), it->second,
+                                    mesh.SpaceDimension(), mesh_coordinate_scale,
+                                    voltage_scale);
     x.ProjectBdrCoefficient(trace, source_marker);  // Values only correct on master
     // ProjectBdrCoefficient writes shared boundary dofs as well as the interiors of the
     // selected trace attributes. Reimpose every grounded/conductor boundary before

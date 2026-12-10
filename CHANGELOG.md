@@ -2464,6 +2464,13 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### Performance Improvements
 
+  - A PRESCRIBED POTENTIAL'S TRACE FILE IS READ ONCE (decision 2595): the root process
+    reads the file's bytes and broadcasts them, and every process parses the same bytes;
+    before, every process opened and parsed the file of every source (on a library leg a
+    file of a few MB for each of hundreds of sources: 6 to 35 % of the leg). The parse, its
+    numbers and its messages are unchanged: a file that cannot be opened or parsed stops
+    every process with the message of before.
+
   - THE BATCHED INTERFACE EVALUATION of the interface response matrices (ruling AC-R2 Q4;
     always on): the N coefficients of the pass share, at each sample, the neighbour
     transformations and the normal made by the first one
