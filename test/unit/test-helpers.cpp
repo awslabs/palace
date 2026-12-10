@@ -11,9 +11,11 @@
 #include <map>
 #include <numbers>
 #include <random>
+#include <regex>
 #include <stdexcept>
 #include <unistd.h>
 #include "fixtures.hpp"
+#include "utils/communication.hpp"
 
 mfem::Mesh SingleTetMesh()
 {
@@ -99,6 +101,20 @@ std::string CaptureStdout(const std::function<void()> &f)
     out.push_back(static_cast<char>(c));
   }
   return out;
+}
+
+int StrumpackCholeskyFronts(const std::string &output, MPI_Comm comm)
+{
+  const std::regex line(" STRUMPACK: the ([0-9]+) fronts were factored by Cholesky");
+  std::smatch match;
+  int n = 0;
+  if (Mpi::Root(comm) && std::regex_search(output, match, line) &&
+      !std::regex_search(match.suffix().first, output.end(), line))
+  {
+    n = std::stoi(match[1].str());
+  }
+  Mpi::Broadcast(1, &n, 0, comm);
+  return n;
 }
 
 std::vector<std::array<mfem::Vector, 3>> ObliqueFrames(int num_frames)

@@ -10,7 +10,6 @@
 #include <limits>
 #include <memory>
 #include <optional>
-#include <regex>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -405,8 +404,6 @@ TEST_CASE_METHOD(test::SharedTempDir,
   // block solutions equal the solves one by one is the case above; that they equal LU's is
   // in test-strumpackcholesky.cpp.
   WriteBlockSolveFixture(temp_dir);
-  const std::regex cholesky_line(
-      " STRUMPACK: the ([0-9]+) fronts were factored by Cholesky");
   for (const auto block_size :
        {std::optional<int>(), std::optional<int>(2), std::optional<int>(n_sources)})
   {
@@ -417,14 +414,7 @@ TEST_CASE_METHOD(test::SharedTempDir,
     const auto output = test::CaptureStdout([&] { test::RunElectrostatic(config); });
     Mpi::Barrier(Mpi::World());
     CHECK(output.find("not positive definite") == std::string::npos);
-    if (Mpi::Root(Mpi::World()))
-    {
-      std::smatch match;
-      REQUIRE(std::regex_search(output, match, cholesky_line));
-      CHECK(std::stoi(match[1].str()) > 0);
-      const auto rest = match.suffix().str();
-      CHECK_FALSE(std::regex_search(rest, cholesky_line));
-    }
+    REQUIRE(test::StrumpackCholeskyFronts(output, Mpi::World()) > 0);
   }
 }
 #endif
