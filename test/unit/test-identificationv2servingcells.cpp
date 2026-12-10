@@ -902,6 +902,13 @@ TEST_CASE(
     // THE TILING BOXES add to the Type's total.
     CHECK(near(b.corrected + rows.rows[3].corrected + rows.rows[4].corrected,
                v.corrected[0]));
+    // THE TWO QUADRATURES (review C m3): none in the box nothing is served in; in box 1
+    // k7's estimate against its copies' exact cut; over the tiling boxes the gaps cancel
+    // (either quadrature gives the boxes all of a record's served energy).
+    CHECK((c.box_quadrature_gap == 0.0 && b.box_quadrature_gap != 0.0));
+    CHECK(near(b.box_quadrature_gap + rows.rows[3].box_quadrature_gap +
+                   rows.rows[4].box_quadrature_gap,
+               0.0));
     if (f == 0)
     {
       // WR-R38: k0's whole (its samples all in the box: s = 1 bit for bit), k7's unit [0,
@@ -965,6 +972,22 @@ TEST_CASE(
     records_b[f ? 8 : 7].record.served[0] = std::numeric_limits<double>::infinity();
     CHECK_THROWS_AS(V2RowsOf(f, all_boxed[f], boxed, records_b, vb, raw_b),
                     std::logic_error);
+  }
+  // TWO TYPES ON ONE BOXED FACE (review C m6, its M6): an SA and an MS entry, each boxed
+  // over the whole face: each box's share holds its own Type's whole alone, bit for bit.
+  std::vector<TargetEntry> two(2, entries[4]);
+  two[0].box.lo[0] = two[1].box.lo[0] = -10.0, two[0].box.hi[0] = two[1].box.hi[0] = 20.0;
+  two[1].type = static_cast<int>(InterfaceDielectric::MS);
+  const auto both = ledgers_of(two);
+  for (std::size_t b = 0; b < 2; b++)
+  {
+    const std::int32_t whole = TypeWholeSlot(2, two[b].type), share = BoxShareSlot(2, b);
+    REQUIRE(!both[0].Labels(whole).empty());
+    CHECK(both[0].Labels(share) == both[0].Labels(whole));
+    for (const std::int32_t l : both[0].Labels(whole))
+    {
+      CHECK(both[0].Area(share, l) == both[0].Area(whole, l));
+    }
   }
   // THE SHARE'S GUARD (WR-R38) on a ledger by hand: one boxed SA entry (copies slot 1, its
   // Type's whole slot 5, its share slot 6), one served record without units (1 J): its
@@ -1634,6 +1657,15 @@ TEST_CASE("IdentificationV2 serving THE DEVICE CELLS' ENERGIES: the hand route's
   CHECK(SameCellGeometry(c0, c0));
   CHECK(!SameCellGeometry(c0, negated));
   CHECK(!SameCellGeometry(c0, moved));
+  // A WANTED LIST THAT DIFFERS (review C m6, its M8): the same segments, the first wanted
+  // slot another segment's value: not one geometry.
+  DeviceCells wanted = c0;
+  for (const int v : values)
+  {
+    wanted.slots[0] = (v != c0.slots[0]) ? v : wanted.slots[0];
+  }
+  REQUIRE(wanted.slots[0] != c0.slots[0]);
+  CHECK(!SameCellGeometry(c0, wanted));
   std::vector<std::int64_t> part1;
   for (std::size_t k = 0; k < all.size(); k++)
   {

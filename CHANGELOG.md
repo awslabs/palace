@@ -1325,6 +1325,18 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     beside them, `ContactUnreadServedShareSections` (per Type, the served energy of the
     runs holding any over that of every served record, `UnreadRunsServedShare`). Values
     unchanged. Switch-off outputs unchanged.
+  - IDENTIFICATION v2, THE BOXED ROWS: ONE PASS A TYPE AND THE TWO QUADRATURES' GAP (lane
+    idv2-wire, ruling WR-R78, review C's minors 3 and 5): the boxed rows of a Type are
+    formed in one pass over the labels of its whole and boxes (`BoxRowsOf`; before: every
+    label of the whole walked once a box); each boxed row now says how far its two
+    quadratures apart are: `QuadratureGap` in `palace.json`'s `BoxedRows` (J: the served
+    energy the row gives the box by the whole's own samples, its share, less the same with
+    every share from the box's copies instead, `CopiesBoxServed`), and the rows line prints
+    the largest over a box's value. Values unchanged. Switch-off outputs unchanged. With
+    review C's minor 6, four cases for its four surviving mutants: a rebuild of the cells'
+    rules where a near segment keeps its first point with another direction, and under
+    another tie tolerance; two Types on one boxed face (each box's share its own Type's
+    whole alone); two parts with one segment list and another wanted list.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the

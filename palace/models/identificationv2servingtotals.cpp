@@ -256,24 +256,61 @@ void BoxShareRecord(std::int32_t label, std::size_t T, const owners::CellLedger 
   shared(owners::ExactSum(rest), (energy_W != 0.0) ? energy : area,
          (energy_W != 0.0) ? energy_W : area_W, unplaced);
 }
+// ONE RECORD'S SERVED ENERGY GIVEN TO A BOX BY THE COPIES' QUADRATURE (review C m3): as
+// BoxShareRecord gives it, but each share the box's copies (slot `box`) over the whole's,
+// by energy (the rest by area where the whole's energy is 0), unclipped: information.
+double CopiesBoxServed(std::int32_t label, std::size_t T, const owners::CellLedger &ledger,
+                       std::int32_t whole, std::int32_t box, const ServedRecord &sr)
+{
+  const auto fraction = [&](std::int32_t channel)
+  {
+    const double w =
+        (channel < 0) ? ledger.Area(whole, label) : ledger.Energy(whole, label, channel);
+    const double b =
+        (channel < 0) ? ledger.Area(box, label) : ledger.Energy(box, label, channel);
+    return (w != 0.0) ? b / w : 0.0;
+  };
+  std::vector<double> rest = {sr.record.served[T]}, given;
+  for (std::size_t u = 0; u < sr.units.size(); u++)
+  {
+    const auto channel = static_cast<std::int32_t>(1 + u);
+    if (ledger.Energy(whole, label, channel) != 0.0)  // else in the rest, as the share's
+    {
+      rest.push_back(-sr.units[u][T]), given.push_back(sr.units[u][T] * fraction(channel));
+    }
+  }
+  const bool by_energy = ledger.Energy(whole, label, 0) != 0.0;
+  given.push_back(owners::ExactSum(rest) * fraction(by_energy ? 0 : -1));
+  return owners::ExactSum(given);
+}
 // THE ROW OF A BOXED ENTRY (WR-R31, WR-R37, WR-R38) in ledger slot `box` (its copies), its
 // share slot `share`, its raw in row.raw, over
 // its Type's whole (slot `whole`): U_b = raw_b + its correction over the served records
 // that hold a region of the whole; THE BOX'S LINE in corrections: |(U_b - raw_b) + (U_c -
 // raw_c) - SUM_k (served_k - theta_whole(k))| against (terms + 2) 2^-52 SUM |terms|; its
 // coverage's energies: theta_b over its labels but OUTSIDE (box_near), of those not served
-// (box_raw).
-void BoxRowOf(std::size_t f, std::int32_t box, std::int32_t share, std::int32_t whole,
-              std::size_t T, const owners::CellLedger &ledger,
-              std::span<const ServedRecord> records, V2Row &row)
+// (box_raw). ONE PASS over the labels of the Type's whole and boxes for all its boxes
+// (review C m5): a label of another box alone adds 0 to a box's near and raw sums.
+struct BoxSums
 {
+  std::int32_t box = 0, share = 0;
+  V2Row *row = nullptr;
   V2Row complement;
-  const std::array<V2Row *, 2> rows = {&row, &complement};
-  const std::array<std::int32_t, 1> slots = {whole};
-  std::vector<std::vector<double>> terms(2);
-  std::vector<double> total, near, raw;
+  std::vector<std::vector<double>> terms = std::vector<std::vector<double>>(2);
+  std::vector<double> total, near, raw, gaps;
   double abs_sum = 0.0;
-  for (const std::int32_t label : LabelsOf(ledger, std::array<std::int32_t, 2>{whole, box}))
+};
+void BoxRowsOf(std::size_t f, std::int32_t whole, std::size_t T,
+               const owners::CellLedger &ledger, std::span<const ServedRecord> records,
+               std::vector<BoxSums> &boxes)
+{
+  const std::array<std::int32_t, 1> slots = {whole};
+  std::vector<std::int32_t> read = {whole};
+  for (const BoxSums &s : boxes)
+  {
+    read.push_back(s.box);
+  }
+  for (const std::int32_t label : LabelsOf(ledger, read))
   {
     const auto k = static_cast<std::size_t>(label);
     if (label >= 0 && (k >= records.size() ||
@@ -285,37 +322,51 @@ void BoxRowOf(std::size_t f, std::int32_t box, std::int32_t share, std::int32_t 
     {
       continue;
     }
-    near.push_back(ledger.Energy(box, label, 0));
-    if (!(label >= 0 && RecordServed(records[k].record) &&
-          HoldsTargetRegion(ledger, slots, label)))
+    const bool served = label >= 0 && RecordServed(records[k].record) &&
+                        HoldsTargetRegion(ledger, slots, label);
+    for (BoxSums &s : boxes)
     {
-      raw.push_back(near.back());
-      continue;
+      s.near.push_back(ledger.Energy(s.box, label, 0));
+      if (!served)
+      {
+        s.raw.push_back(s.near.back());
+        continue;
+      }
+      s.total.push_back(-records[k].record.served[T]);
+      s.total.push_back(ledger.Energy(whole, label, 0));
+      s.abs_sum += std::abs(s.total[s.total.size() - 2]) + std::abs(s.total.back());
+      const std::size_t first = s.terms[0].size() + 1;  // its shares: after -theta_b(k)
+      const std::array<V2Row *, 2> rows = {s.row, &s.complement};
+      BoxShareRecord(label, T, ledger, whole, s.box, s.share, records[k], s.terms, rows,
+                     s.abs_sum);
+      s.row->box_served.emplace_back(
+          label,
+          owners::ExactSum(std::vector<double>(
+              s.terms[0].begin() + static_cast<std::ptrdiff_t>(first), s.terms[0].end())));
+      s.gaps.push_back(s.row->box_served.back().second);
+      s.gaps.push_back(-CopiesBoxServed(label, T, ledger, whole, s.box, records[k]));
     }
-    total.push_back(-records[k].record.served[T]);
-    total.push_back(ledger.Energy(whole, label, 0));
-    abs_sum += std::abs(total[total.size() - 2]) + std::abs(total.back());
-    const std::size_t first = terms[0].size() + 1;  // its shares: after its -theta_b(k)
-    BoxShareRecord(label, T, ledger, whole, box, share, records[k], terms, rows, abs_sum);
-    row.box_served.emplace_back(
-        label, owners::ExactSum(std::vector<double>(
-                   terms[0].begin() + static_cast<std::ptrdiff_t>(first), terms[0].end())));
   }
-  std::vector<double> u = terms[0], check = total;
-  u.push_back(row.raw);
-  row.corrected = owners::ExactSum(u);
-  row.box_near = owners::ExactSum(near), row.box_raw = owners::ExactSum(raw);
-  row.box_whole = -owners::ExactSum(total);
-  check.insert(check.end(), terms[0].begin(), terms[0].end());
-  check.insert(check.end(), terms[1].begin(), terms[1].end());
-  row.box_residual = std::abs(owners::ExactSum(check));
-  row.box_bar = static_cast<double>(check.size() + 2) * std::ldexp(1.0, -52) * abs_sum;
-  if (!(row.box_residual <= row.box_bar))  // THE BOX'S LINE: a wrong box would print
+  for (BoxSums &s : boxes)
   {
-    TotalsDefect(
-        fmt::format("the box of entry {} and its complement correct by {:.3e} more "
-                    "than their Type's whole, above their bar {:.3e}",
-                    row.entry, row.box_residual, row.box_bar));
+    V2Row &row = *s.row;
+    row.box_quadrature_gap = owners::ExactSum(s.gaps);
+    std::vector<double> u = s.terms[0], check = s.total;
+    u.push_back(row.raw);
+    row.corrected = owners::ExactSum(u);
+    row.box_near = owners::ExactSum(s.near), row.box_raw = owners::ExactSum(s.raw);
+    row.box_whole = -owners::ExactSum(s.total);
+    check.insert(check.end(), s.terms[0].begin(), s.terms[0].end());
+    check.insert(check.end(), s.terms[1].begin(), s.terms[1].end());
+    row.box_residual = std::abs(owners::ExactSum(check));
+    row.box_bar = static_cast<double>(check.size() + 2) * std::ldexp(1.0, -52) * s.abs_sum;
+    if (!(row.box_residual <= row.box_bar))  // THE BOX'S LINE: a wrong box would print
+    {
+      TotalsDefect(
+          fmt::format("the box of entry {} and its complement correct by {:.3e} more "
+                      "than their Type's whole, above their bar {:.3e}",
+                      row.entry, row.box_residual, row.box_bar));
+    }
   }
 }
 }  // namespace
@@ -730,14 +781,23 @@ V2Rows V2RowsOf(std::size_t f, const owners::CellLedger &ledger,
                                kServedTypeNames[T], out.residual[T], out.bar[T]));
     }
   }
-  for (std::size_t b = 0; b < entries.size(); b++)  // THE BOXED ROWS (WR-R31, WR-R37)
+  for (std::size_t T = 0; T < kServedTypes; T++)  // THE BOXED ROWS (WR-R31, WR-R37)
   {
-    if (entries[b].boxed)
+    std::vector<BoxSums> boxes;
+    std::int32_t whole = -1;
+    for (std::size_t b = 0; b < entries.size(); b++)
     {
-      BoxRowOf(f, static_cast<std::int32_t>(entries.size() + b),
-               BoxShareSlot(entries.size(), b),
-               TypeWholeSlot(entries.size(), entries[b].type), out.rows[b].type, ledger,
-               records, out.rows[b]);
+      if (entries[b].boxed && ServedTypeOf(entries[b].type) == T)
+      {
+        BoxSums &s = boxes.emplace_back();
+        s.box = static_cast<std::int32_t>(entries.size() + b);
+        s.share = BoxShareSlot(entries.size(), b), s.row = &out.rows[b];
+        whole = TypeWholeSlot(entries.size(), entries[b].type);
+      }
+    }
+    if (!boxes.empty())
+    {
+      BoxRowsOf(f, whole, T, ledger, records, boxes);
     }
   }
   return out;
@@ -757,11 +817,14 @@ std::string V2RowsLine(const V2Rows &rows, std::size_t f)
     line += (T + 1 < kServedTypes) ? "," : ";";
   }
   std::int64_t split = 0, boxed = 0, evaluated = 0, crossing = 0, clipped = 0;
-  double largest = 0.0, worst = 0.0, carried = 0.0, clipped_served = 0.0;
+  double largest = 0.0, worst = 0.0, carried = 0.0, clipped_served = 0.0, gap = 0.0;
   for (const V2Row &r : rows.rows)
   {
     boxed += r.word.empty() ? 0 : 1;
     evaluated += (r.boxed && r.word.empty()) ? 1 : 0;
+    gap = (r.boxed && r.corrected != 0.0)
+              ? std::max(gap, std::abs(r.box_quadrature_gap / r.corrected))
+              : gap;  // review C m3
     worst =
         (r.boxed && r.box_bar > 0.0) ? std::max(worst, r.box_residual / r.box_bar) : worst;
     crossing += r.boxed ? r.split_units : 0, carried += r.boxed ? r.crossing_served : 0.0;
@@ -774,10 +837,11 @@ std::string V2RowsLine(const V2Rows &rows, std::size_t f)
   return line +
          fmt::format(" rows with split units {} (largest share {:.3e}); boxed rows "
                      "{} (box + complement within {:.3e} of the bar; crossing units {} "
-                     "carrying {:.3e} J; shares clipped to [0, 1] {} carrying {:.3e} J); "
-                     "NOT-EVALUATED {}",
+                     "carrying {:.3e} J; shares clipped to [0, 1] {} carrying {:.3e} J; "
+                     "the two quadratures of a box's share apart by at most {:.3e} of its "
+                     "value); NOT-EVALUATED {}",
                      split, largest, evaluated, worst, crossing, carried, clipped,
-                     clipped_served, boxed);
+                     clipped_served, gap, boxed);
 }
 
 }  // namespace palace::identv2

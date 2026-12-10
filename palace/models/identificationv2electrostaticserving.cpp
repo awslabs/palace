@@ -410,6 +410,7 @@ nlohmann::json SourceMetadata(int source, const ServedPartResult &part, std::int
                                 {"CrossingServed", r.crossing_served},
                                 {"ClippedShares", r.clipped_shares},  // MAJOR-1 (C)
                                 {"ClippedServed", r.clipped_served},
+                                {"QuadratureGap", r.box_quadrature_gap},  // C m3
                                 {"NearEdge", r.box_near},
                                 {"RawNearEdge", r.box_raw}});
     }

@@ -151,6 +151,10 @@ struct V2Row
   // A boxed row's served records (labels) and each one's served energy given to the box
   // (the sum of its shares, J): U_b = raw_b + SUM_k (box_served_k - theta_b(k)) by hand.
   std::vector<std::pair<std::int32_t, double>> box_served;
+  // THE TWO QUADRATURES OF ITS SHARE (review C m3; J): SUM_k (box_served_k - the same
+  // record's served energy given to the box with every share from the box's copies over
+  // the whole's instead, CopiesBoxServed): information beside the row, printed.
+  double box_quadrature_gap = 0.0;
   bool boxed = false;
 };
 struct V2Rows
