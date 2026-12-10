@@ -169,24 +169,26 @@ ServeStoredModels(mfem::ParMesh &mesh, std::vector<ServedPlacement> &block,
                   std::span<const double> excitation, const ServingSettings &settings,
                   const ChunkConsumer &consumer = {});
 
-// THE GROUP POINTS OF A SECTION RUN, in the section frame (ruling WR-R5; the contract's
-// erratum E1): per wall group k its widest interval of `p` among the SMP groups
-// `smp_groups[k]` (the entry's rep_conductors, ruling WR-R30; ties: the own sheet before
-// the facing, then the smallest x0), its point at y 0 on the own sheet or y
-// g on the facing one: an interval closed at both ends its midpoint, std::nullopt (GROUPS)
-// when it is not wider than 2 t (no guaranteed point on the device's metal); a half-open
-// interval (x0 = -a or x1 = a to half a pm: its metal runs to the section's edge) 2 t
-// inside its one closed end, std::nullopt too when it is not wider than 2 t (ruling
-// WR-R53: that point would lie beyond the piece); open at both ends its midpoint. A group
-// with no interval: std::nullopt. Lengths um.
-std::optional<std::vector<std::array<double, 2>>>
+// THE GROUP POINTS OF A SECTION RUN, in the section frame (rulings WR-R5, WR-R77 (review
+// B's major 1); the contract's erratum E1): per wall group k a point at EVERY interval of
+// `p` among the SMP groups `smp_groups[k]` (the entry's rep_conductors, ruling WR-R30) that
+// holds a guaranteed point on the device's metal, the own sheet's first, each sheet's by
+// x0, at y 0 on the own sheet or y g on the facing one (their spread is the group's
+// check: CONDUCTORS where they differ): an interval closed at both ends its midpoint, not
+// read when it is not wider than 2 t; a half-open interval (x0 = -a or x1 = a to half a
+// pm: its metal runs to the section's edge) 2 t inside its one closed end, not read when
+// it is not wider than 2 t (ruling WR-R53: that point would lie beyond the piece); open at
+// both ends its midpoint. A group with no interval read: std::nullopt (GROUPS). Lengths
+// um.
+std::optional<std::vector<std::vector<std::array<double, 2>>>>
 SectionGroupFramePoints(const SectionProblem &p,
                         std::span<const std::vector<int>> smp_groups, double t_um);
 
 // The same placed at each station of a run (FrameOfStation at `metal_side` and
 // SectionStationSz(substrate_side), the member's own sheet side alone, WR-R22; PlacedKnot
-// in um), from the served section entry's SMP: per group its points, one a station, in
-// station order (GroupPoints of ApplySectionsAtStations). Empty: GROUPS (that function's
+// in um), from the served section entry's SMP: per group its points, per station its
+// group's frame points in their order, in station order (GroupPoints of
+// ApplySectionsAtStations). Empty: GROUPS (that function's
 // own word for it). Throws std::runtime_error where the entry's SMP is refused by
 // ReadSmpSectionProblem (the frame against the device's facing sheet: CheckSectionFrames,
 // at the wiring, WR-R22 (iii)).

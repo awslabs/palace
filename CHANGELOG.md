@@ -1303,6 +1303,13 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     piece's places (`UnreadPlacesAt`); the counts of places, runs and blind groups are
     summed over the pieces; the dump's `run_unread_places.npy` names each piece's span.
     Switch-off outputs unchanged.
+  - IDENTIFICATION v2, A SECTION GROUP READ AT EVERY INTERVAL (lane idv2-wire, ruling
+    WR-R77, review B's major 1): a served section's group was read at its widest interval
+    alone, so a device holding another conductor at one of the group's other intervals
+    (a partition the match cannot tell) was served unseen; `SectionGroupFramePoints` now
+    gives a point at every interval of the group with a guaranteed point on the device's
+    metal (the rules of a point unchanged), placed at every station, and the group's spread
+    over them is its check (CONDUCTORS where they differ). Switch-off outputs unchanged.
   - IDENTIFICATION v2, PACKAGE P5, THE WINDOW SPLIT AND THE CAPS (in progress; design note
     version 5, rulings P5-R1..R29; on no path yet: its commits 1 to 5 run on recorded inputs
     in unit tests only, the seam's call is commit 6): `identificationv2split.hpp` holds the
