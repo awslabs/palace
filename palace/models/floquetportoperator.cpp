@@ -1081,25 +1081,22 @@ bool FloquetPortOperator::AddExcitationVector(int excitation_idx, double omega,
   return nnz;
 }
 
-int FloquetPortOperator::GetIlluminatedPort(const mfem::Vector &direction) const
+std::optional<int>
+FloquetPortOperator::GetIlluminatedPort(const mfem::Vector &direction) const
 {
-  int illuminated = 0, n_illuminated = 0;
+  std::optional<int> illuminated;
   for (const auto &[idx, port] : ports)
   {
     const double kn = direction * port.GetNormal();
-    MFEM_VERIFY(std::abs(kn) > 1.0e-6,
-                "A plane wave on a periodic cell with Floquet ports must not propagate "
-                "along Floquet port "
-                    << idx << "!");
+    if (std::abs(kn) <= 1.0e-6 || (kn < 0.0 && illuminated))
+    {
+      return std::nullopt;
+    }
     if (kn < 0.0)
     {
       illuminated = idx;
-      n_illuminated++;
     }
   }
-  MFEM_VERIFY(n_illuminated == 1, "A plane wave on a periodic cell with Floquet ports must "
-                                  "enter the domain through exactly one of them (found "
-                                      << n_illuminated << ")!");
   return illuminated;
 }
 

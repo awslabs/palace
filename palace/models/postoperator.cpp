@@ -2243,8 +2243,12 @@ void PostOperator<solver_t>::MeasureFloquetPortsPlaneWave() const
     MFEM_VERIFY(Es, "Missing scattered field for the Floquet port S-parameters!");
     const auto &floquet_port_op = fem_op->GetFloquetPortOp();
     const auto &src = fem_op->GetPlaneWaveOp().GetSource(measurement_cache.ex_idx);
-    const int illuminated = floquet_port_op.GetIlluminatedPort(src.direction);
-    const auto &port_in = floquet_port_op.GetPort(illuminated);
+    const auto illuminated = floquet_port_op.GetIlluminatedPort(src.direction);
+    if (!illuminated)
+    {
+      return;  // No Floquet port S-parameters, see PostOperatorCSV::InitializeFloquetPortS
+    }
+    const auto &port_in = floquet_port_op.GetPort(*illuminated);
 
     GridFunction E_inc(*E);
     E_inc.Real() -= Es->Real();
@@ -2266,13 +2270,13 @@ void PostOperator<solver_t>::MeasureFloquetPortsPlaneWave() const
     }
     MFEM_VERIFY(power > 0.0,
                 "The plane wave is not an order with power of the Floquet port "
-                    << illuminated << " it enters through!");
+                    << *illuminated << " it enters through!");
     const std::complex<double> a_inc = std::sqrt(power) * S_ref / std::abs(S_ref);
 
     measurement_cache.floquet_circular_output = false;
     for (const auto &[idx, port] : floquet_port_op)
     {
-      auto S_all = port.GetAllSParameters((idx == illuminated) ? *Es : *E);
+      auto S_all = port.GetAllSParameters((idx == *illuminated) ? *Es : *E);
       for (auto &[key, S] : S_all)
       {
         S /= a_inc;
