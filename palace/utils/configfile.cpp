@@ -915,29 +915,20 @@ std::map<int, std::vector<int>> GroupByExcitation(const Sources &...sources)
 }
 
 // Whether every excitation drives a single source (the S-parameter or inductance-matrix
-// case), given the sources grouped by excitation index and the plane waves grouped by
-// excitation index: a plane wave is a source of its excitation, as the ports, but without
-// an index of the ports.
-bool SingleSourceExcitations(const std::map<int, std::vector<int>> &groups,
-                             const std::map<int, std::vector<int>> &plane_waves = {})
+// case).
+bool SingleSourceExcitations(const std::map<int, std::vector<int>> &groups)
 {
   return !groups.empty() &&
-         std::ranges::all_of(
-             groups, [&](const auto &x)
-             { return x.second.size() == 1 && !plane_waves.contains(x.first); });
+         std::ranges::all_of(groups, [](const auto &x) { return x.second.size() == 1; });
 }
 
 // For single-source excitations the excitation index must equal the source index so a
-// matrix column is unambiguous; a lone "Excitation": true (1) of the only excitation is
-// also accepted and upgraded to the source index. The excitations of the plane waves are
-// other excitations, without a source index to match.
-bool SingleSourceExcitationsMatchIndices(
-    const std::map<int, std::vector<int>> &groups,
-    const std::map<int, std::vector<int>> &plane_waves = {})
+// matrix column is unambiguous; a lone "Excitation": true (1) is also accepted and upgraded
+// to the source index.
+bool SingleSourceExcitationsMatchIndices(const std::map<int, std::vector<int>> &groups)
 {
   const auto &ext1 = *groups.begin();
-  return (groups.size() == 1 && plane_waves.empty() &&
-          (ext1.first == 1 || ext1.second[0] == ext1.first)) ||
+  return (groups.size() == 1 && (ext1.first == 1 || ext1.second[0] == ext1.first)) ||
          std::ranges::all_of(groups, [](const auto &x) { return x.first == x.second[0]; });
 }
 
@@ -1600,13 +1591,13 @@ BoundaryData::BoundaryData(const json &boundaries,
 
   // Normalize excitation indices: upgrade excitation=1 to excitation=port_idx when
   // calculating S-parameters (each port has a single excitation) and indices are valid.
-  // A port which shares its excitation with a plane wave is not a single source, and
-  // stays in the excitation of the plane wave. Flux loops (magnetostatic) form their own
-  // excitation space, normalized the same way for the inductance matrix.
-  if (auto groups = GroupByExcitation(lumpedport, waveport, floquetport),
-      plane_waves = GroupByExcitation(plane_wave);
-      SingleSourceExcitations(groups, plane_waves) &&
-      SingleSourceExcitationsMatchIndices(groups, plane_waves))
+  // There are no S-parameters with plane waves, which share the excitation indices of the
+  // ports: the excitation indices of the ports are then kept as given. Flux loops
+  // (magnetostatic) form their own excitation space, normalized the same way for the
+  // inductance matrix.
+  if (auto groups = GroupByExcitation(lumpedport, waveport, floquetport);
+      plane_wave.empty() && SingleSourceExcitations(groups) &&
+      SingleSourceExcitationsMatchIndices(groups))
   {
     UpgradeUnitExcitation(lumpedport, waveport, floquetport);
   }
@@ -2317,13 +2308,12 @@ std::optional<std::string> Validate(const BoundaryData &boundaries,
   CheckSourceIndices(boundaries.floquetport, "FloquetPort");
   CheckSourceIndices(boundaries.terminal, "Terminal");
 
-  // Check excitation indices match port indices for S-parameter calculation, and flux loop
-  // indices for the inductance matrix.
+  // Check excitation indices match port indices for S-parameter calculation, which has no
+  // plane waves, and flux loop indices for the inductance matrix.
   if (auto groups = GroupByExcitation(boundaries.lumpedport, boundaries.waveport,
-                                      boundaries.floquetport),
-      plane_waves = GroupByExcitation(plane_wave);
-      SingleSourceExcitations(groups, plane_waves) &&
-      !SingleSourceExcitationsMatchIndices(groups, plane_waves))
+                                      boundaries.floquetport);
+      plane_wave.empty() && SingleSourceExcitations(groups) &&
+      !SingleSourceExcitationsMatchIndices(groups))
   {
     errors << "\"Excitation\" must match \"Index\" for single ports to avoid ambiguity\n";
   }

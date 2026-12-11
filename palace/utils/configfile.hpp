@@ -1181,8 +1181,8 @@ public:
   std::vector<int> GetMeshCrackAttributes(std::optional<bool> crack_bdr_elements) const;
 
   BoundaryData() = default;
-  // The plane waves of config["Domains"] are sources of the excitations of the ports, so a
-  // port which shares its excitation with one is not a single source.
+  // The plane waves of config["Domains"] share the excitation indices of the ports, which
+  // are then kept as given: there are no S-parameters to label.
   BoundaryData(const json &boundaries, const std::map<int, PlaneWaveData> &plane_wave = {});
 };
 
@@ -1622,7 +1622,8 @@ ParseStringAsDirection(std::string str, bool required = true);
 
 // Validation functions for cross-field checks. Return empty string if valid, otherwise
 // return all error messages concatenated. The plane waves are those of config["Domains"],
-// which share the excitation indices of the ports.
+// which share the excitation indices of the ports: with them, the excitation index of a
+// single port need not be its index.
 std::optional<std::string> Validate(const BoundaryData &boundaries,
                                     const std::map<int, PlaneWaveData> &plane_wave = {});
 
