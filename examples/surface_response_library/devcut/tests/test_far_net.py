@@ -16,6 +16,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", ".."))
 from devcut import build, mesh, recipe  # noqa: E402
 from devcut.tests import synth, test_cap_ladder, test_depth  # noqa: E402
+from devcut.tests.test_far_form_tables import TABLES  # noqa: E402
 
 FAR = {"recipe": recipe.RECIPE_VERSION_FAR, "ends": "/m/slot-ends.json"}
 NUMBERS = [0.1, 0.1, 0.5, 1.0]   # r, t, lcf, lcfar of the planted passing attempt
@@ -42,8 +43,9 @@ def planted(plan, cls=False, far=FAR, levels=("cr2",), front=False, ladder=recip
                               wall_end_extent_um=wall_end_extent_um, join_front=join_front)
 
     def base(w, dev, d, R, **kw):
-        if w.far is not None and w.far.get("form") is None:   # the class switch, as base_and_retry decides it
-            w.far["form"] = recipe.far_form(cls, False)
+        if w.far is not None and w.far.get("form") is None:   # the class switch, as base_and_retry decides it, by the
+            w.far["form"] = recipe.far_form(cls, False, TABLES["cautious"])   # measured table that has both forms (the
+            # cases are of the net; the product's table: test_far_form_tables)
         form = None if w.far is None else w.far["form"]
         calls.append(("base", form, kw))
         if front and sum(1 for c in calls if c[0] == "base") == 1:

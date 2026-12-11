@@ -12,6 +12,9 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspa
 from unittest import mock
 
 from devcut import build_library, entry, mesh, recipe, window  # noqa: E402
+from devcut.tests.test_far_form_tables import PRODUCT_TABLE, TABLES  # noqa: E402
+
+PRODUCT = TABLES[PRODUCT_TABLE]   # the product's table as the tables' test names it (a change of table: PRODUCT_TABLE)
 
 
 class TestFarRecipeNames(unittest.TestCase):
@@ -24,8 +27,7 @@ class TestFarRecipeNames(unittest.TestCase):
         far = recipe.constants(recipe.RECIPE_VERSION_FAR)
         self.assertEqual(far.pop("far"), {"forms": ["law", "faced-sheet", "today"], "slope": 0.5, "bin_ratio": 2.0 ** 0.5,
                                           "sub_step_um": 0.05, "cure": "a column boundary at each owned stretch's end",
-                                          "table": [[[True, True], "faced-sheet"], [[True, False], "faced-sheet"],
-                                                    [[False, True], "law"], [[False, False], "law"]]})
+                                          "table": [[list(k), PRODUCT[k]] for k in recipe.FAR_FORM_KEYS]})
         self.assertEqual(far, dict(recipe.constants(), recipe_version="p10b-recipe-13"))
         self.assertEqual(recipe.RECIPE_VERSIONS, {"p10b-recipe-11": "p10b-recipe-12", "p10b-recipe-13": "p10b-recipe-14"})
 
@@ -63,8 +65,7 @@ class TestTheEntrysName(unittest.TestCase):
             self.name("p10b-recipe-12", 1)
 
     def test_one_table_a_recipe_version(self):   # a far build prepared under another table is refused, never stored
-        other = dict(recipe.FAR_FORM_TABLE)
-        other[(False, True)] = recipe.FAR_FACED_SHEET   # another table: a cut of no class with a facing edge faced-sheet
+        other = next(t for t in TABLES.values() if t != recipe.FAR_FORM_TABLE)   # a table measured, not the product's
         for v in (1, 2):
             with self.assertRaisesRegex(entry.InputRefused, "^RECIPE: the model's far forms were chosen by the table"):
                 self.name("p10b-recipe-13", v, recipe.far_table_record(other))
@@ -92,10 +93,9 @@ class TestTheFarJobLine(unittest.TestCase):
 class TestFarForm(unittest.TestCase):
     """THE CLASS SWITCH: one function of (the class, holds a facing sheet) by one table (its tables: test_far_form_tables)."""
 
-    def test_the_product_s_table_follows_the_class_alone(self):
-        for holds in (False, True):
-            self.assertEqual(recipe.far_form(True, holds), "faced-sheet")
-            self.assertEqual(recipe.far_form(False, holds), "law")
+    def test_the_product_s_table_is_the_one_named(self):
+        for (cls, holds), form in PRODUCT.items():
+            self.assertEqual(recipe.far_form(cls, holds), form)
 
     def test_a_job_of_an_undecided_form_is_refused_never_today_s(self):
         w = mock.Mock(far={"recipe": recipe.RECIPE_VERSION_FAR, "ends": "/m/slot-ends.json"})
@@ -123,8 +123,9 @@ class TestFarForm(unittest.TestCase):
             return seen, mesh.base_and_retry(w, None, d, 1.9)["far"]
 
     def test_the_switch_decides_before_the_base_attempt_and_records_the_facing_sheet(self):
-        self.assertEqual(self.base(True, False), (["faced-sheet"], {"form": "faced-sheet", "holds_facing_sheet": False}))
-        self.assertEqual(self.base(False, True), (["law"], {"form": "law", "holds_facing_sheet": True}))
+        for cls, holds in ((True, False), (False, True)):
+            want = PRODUCT[(cls, holds)]
+            self.assertEqual(self.base(cls, holds), ([want], {"form": want, "holds_facing_sheet": holds}))
         self.assertEqual(self.base(True, True, form="today"), (["today"], {"form": "today", "holds_facing_sheet": True}))
 
     def test_the_mesher_s_numbers_are_the_recipe_s_and_rule_b8_s(self):
