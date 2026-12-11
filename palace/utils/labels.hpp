@@ -148,8 +148,8 @@ enum class KrylovSolver : char
   BICGSTAB
 };
 
-// Multigrid V-cycles: symmetric ones, one-sided ones, or the one-sided ones if they need at
-// most as many iterations in the first linear solve.
+// Multigrid V-cycles: symmetric ones, one-sided ones, or a choice between them on the first
+// two linear solves (see BaseKspSolver::SetAutoMultigridCycle).
 enum class MultigridCycle : char
 {
   DEFAULT,
