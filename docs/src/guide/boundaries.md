@@ -749,7 +749,16 @@ for implementation details.
     `S[P<port>(<m>,<n>)<pol>][<exc>]` where `<port>` is the port index, `(<m>,<n>)` is
     the diffraction order, `<pol>` is the polarization (TE/TM or RHC/LHC for circular
     excitation), and `<exc>` is the excitation index. Values of `nan` are given to non-propagating
-    modes. The circular polarizations `"RHC"` and `"LHC"` rotate by the right-hand and
+    modes. The TE and TM parts of an order with the transverse wave vector ``\bm{k}_t`` are
+    its tangential electric fields along the unit vectors
+    ``\hat{\bm{e}}_\text{TE} = \hat{\bm{k}}_t \times \hat{\bm{n}}`` and
+    ``\hat{\bm{e}}_\text{TM} = \hat{\bm{n}} \times \hat{\bm{e}}_\text{TE}``, with
+    ``\hat{\bm{n}}`` the outward normal of the port. At normal incidence, ``\bm{k}_t = 0``,
+    ``\hat{\bm{n}}`` is replaced by the absolute values of its components, and
+    ``\hat{\bm{k}}_t`` by the first coordinate axis along which they are the smallest: for
+    a port normal to ``z``, ``\hat{\bm{e}}_\text{TE} = -\hat{\bm{y}}`` and
+    ``\hat{\bm{e}}_\text{TM} = \hat{\bm{x}}``.
+    The circular polarizations `"RHC"` and `"LHC"` rotate by the right-hand and
     left-hand rule about the direction of propagation (the IEEE convention, for the time
     dependence ``e^{i\omega t}``): that of the incident wave into the domain, and that of
     each outgoing wave out of it. A transparent structure keeps the handedness of a circular
