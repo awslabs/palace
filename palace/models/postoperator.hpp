@@ -357,6 +357,9 @@ protected:
 
   mutable Measurement measurement_cache;
 
+  // Flux linkage of each inductive lumped port at the current time step (transient only).
+  std::map<int, double> lumped_port_flux;
+
   // Reduced-coordinate outputs for adaptive online postprocessing: the electric energy
   // form, the factor R of the curls of the basis vectors (the time-averaged magnetic energy
   // is 1/4 |R y|² / ω²), the domain energy forms (electric in the basis, magnetic in the
@@ -580,8 +583,10 @@ public:
   double MeasureAndPrintAll(int step, const Vector &a, const Vector &b, int idx)
     requires(solver_t == ProblemType::MAGNETOSTATIC);
 
+  // The flux linkage Φ = ∫ V dt of each inductive lumped port, from the time integrator,
+  // gives the inductor energy Φ² / (2 L).
   double MeasureAndPrintAll(int step, const Vector &e, const Vector &b, double time,
-                            double J_coef)
+                            double J_coef, const std::map<int, double> &lumped_port_flux)
     requires(solver_t == ProblemType::TRANSIENT);
 
   // Mode analysis: complex E-field tangential (ND) and normal (H1) eigenvectors,

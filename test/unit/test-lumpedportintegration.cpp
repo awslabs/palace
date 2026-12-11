@@ -371,6 +371,78 @@ TEST_CASE("LumpedPort batched voltages", "[lumped_port][Serial][Parallel][GPU]")
   CheckBatched();
 }
 
+TEST_CASE("LumpedPort voltage dual vector", "[lumped_port][Serial][Parallel]")
+{
+  MPI_Comm comm = Mpi::World();
+  auto mesh_path =
+      GENERATE(fs::path(PALACE_TEST_DATA_DIR) / "lumpedport_mesh/cube_mesh_3_2_1_hex.msh",
+               fs::path(PALACE_TEST_DATA_DIR) / "lumpedport_mesh/cube_mesh_3_2_1_tet.msh");
+  auto order = GENERATE(1, 2);
+  CAPTURE(mesh_path, order);
+
+  IoData iodata{Units(1.0e-6, 7.0)};
+  iodata.model.mesh = mesh_path;
+  iodata.model.L0 = 1.0e-6;
+  iodata.model.Lc = 7.0;
+  iodata.model.crack_bdr_elements = false;
+  iodata.solver.order = order;
+  json domains_json = {
+      {"Materials",
+       json::array({json::object({{"Attributes", json::array({1, 2, 3, 4, 5, 6})},
+                                  {"Permeability", 1.0},
+                                  {"Permittivity", 1.0},
+                                  {"LossTan", 0.0}})})}};
+  iodata.domains = config::DomainData(domains_json);
+  json boundaries_json = {
+      {"LumpedPort",
+       json::array(
+           {json::object({{"Index", 1},
+                          {"R", 50.0},
+                          {"Excitation", uint(1)},
+                          {"Attributes", json::array({1})},
+                          {"Direction", "+Y"}}),
+            json::object(
+                {{"Index", 2},
+                 {"L", 1.0e-9},
+                 {"Elements",
+                  json::array({json::object({{"Attributes", json::array({9, 11})},
+                                             {"Direction", "+Y"}}),
+                               json::object({{"Attributes", json::array({2, 6, 10})},
+                                             {"Direction", "+X"}})})}})})}};
+  iodata.boundaries = config::BoundaryData(boundaries_json);
+  iodata.CheckConfiguration();
+
+  auto mesh = LoadScaleParMesh(iodata, comm);
+  SpaceOperator space_op(iodata, mesh);
+  GridFunction E(space_op.GetNDSpace(), false);
+  mfem::VectorFunctionCoefficient Er(3,
+                                     [](const mfem::Vector &x, mfem::Vector &v)
+                                     {
+                                       v(0) = 1.0 + x(1);
+                                       v(1) = 0.5 + 2.0 * x(0);
+                                       v(2) = x(0) - x(1);
+                                     });
+  E.Real().ProjectCoefficient(Er);
+
+  // Make E exactly the prolongation of its true dofs.
+  mfem::Vector Et;
+  E.Real().GetTrueDofs(Et);
+  E.Real().SetFromTrueDofs(Et);
+
+  for (const auto &[idx, data] : space_op.GetLumpedPortOp())
+  {
+    Vector dual;
+    data.GetVoltageDual(space_op.GetNDSpace(), dual);
+    REQUIRE(dual.Size() == Et.Size());
+    double V = dual * Et;
+    Mpi::GlobalSum(1, &V, comm);
+    const double ref = data.GetVoltage(E).real();
+    CAPTURE(idx, V, ref);
+    CHECK(std::abs(ref) > 0.0);
+    CHECK_THAT(V, WithinAbs(ref, 1.0e-11 * std::max(std::abs(ref), 1.0)));
+  }
+}
+
 TEST_CASE("LumpedPort_BasicTests_1ElementPort_Cube321", "[lumped_port][Serial][Parallel]")
 {
   // This is a test of a square lumped port with R=50 Ohm. It tests the geometry,

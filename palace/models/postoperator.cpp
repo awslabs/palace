@@ -2130,6 +2130,21 @@ void PostOperator<solver_t>::MeasureLumpedPorts(
       vi.P = port_powers.at(idx);
       vi.V = port_voltages.at(idx);
       vi.I = (std::abs(vi.V) > 0.0) ? std::conj(vi.P / vi.V) : 0.0;
+
+      // Instantaneous stored energies of the reactive branches: E_cap = 1/2 C v(t)² and
+      // E_ind = 1/2 L i_L(t)² = Φ² / (2 L), with the flux linkage Φ = ∫ v dt integrated by
+      // the time stepper.
+      if (std::abs(data.C) > 0.0)
+      {
+        vi.capacitor_energy = 0.5 * std::abs(data.C) * std::norm(vi.V);
+        measurement_cache.lumped_port_capacitor_energy += vi.capacitor_energy;
+      }
+      if (std::abs(data.L) > 0.0)
+      {
+        const double phi = lumped_port_flux.at(idx);
+        vi.inductor_energy = 0.5 * phi * phi / std::abs(data.L);
+        measurement_cache.lumped_port_inductor_energy += vi.inductor_energy;
+      }
     }
   }
 }
@@ -3111,14 +3126,16 @@ double PostOperator<solver_t>::MeasureAndPrintAll(int step, const Vector &a,
 }
 
 template <ProblemType solver_t>
-double PostOperator<solver_t>::MeasureAndPrintAll(int step, const Vector &e,
-                                                  const Vector &b, double time,
-                                                  double J_coef)
+double
+PostOperator<solver_t>::MeasureAndPrintAll(int step, const Vector &e, const Vector &b,
+                                           double time, double J_coef,
+                                           const std::map<int, double> &lumped_port_flux)
   requires(solver_t == ProblemType::TRANSIENT)
 {
   BlockTimer bt0(Timer::POSTPRO);
   SetEGridFunction(e);
   SetBGridFunction(b);
+  this->lumped_port_flux = lumped_port_flux;
 
   measurement_cache = {};
   measurement_cache.Jcoeff_excitation = J_coef;
