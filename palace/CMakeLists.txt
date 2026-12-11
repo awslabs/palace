@@ -268,8 +268,6 @@ endif()
 if(PALACE_WITH_ARPACK)
   find_package(arpackng REQUIRED CONFIG)
   message(STATUS "Found ARPACK: ${arpackng_VERSION} in ${arpackng_DIR}")
-elseif(NOT PALACE_WITH_SLEPC)
-  message(FATAL_ERROR "Build requires at least one of ARPACK or SLEPc dependencies")
 endif()
 
 # Optionally configure static analysis
@@ -392,20 +390,6 @@ if(PALACE_BUILD_ID)
   set_property(
     SOURCE ${CMAKE_SOURCE_DIR}/main.cpp
     APPEND PROPERTY COMPILE_DEFINITIONS "PALACE_BUILD_ID=\"${PALACE_BUILD_ID}\""
-  )
-endif()
-
-# Check C++ compiler support for constexpr std::sqrt and std::filesystem
-if(NOT DEFINED STD_FS_LIBRARIES_CACHE)
-  check_std_fs_support(STD_FS_SUPPORT STD_FS_LIBRARIES)
-  if(NOT STD_FS_SUPPORT)
-    message(FATAL_ERROR "Could not compile a C++ program using std::filesystem")
-  endif()
-  set(STD_FS_LIBRARIES_CACHE ${STD_FS_LIBRARIES} CACHE INTERNAL "")
-endif()
-if(NOT "${STD_FS_LIBRARIES_CACHE}" STREQUAL "")
-  target_link_libraries(${LIB_TARGET_NAME}
-    PUBLIC ${STD_FS_LIBRARIES_CACHE}
   )
 endif()
 
