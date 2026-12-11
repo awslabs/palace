@@ -33,7 +33,9 @@ class SpaceOperator;
 // positive definite, else LU) in the arithmetic TD of S_E: that of the system, or complex
 // for a real one (a lossless region against a lossy environment), which is then factored
 // as indefinite, and whose solves take their vectors' real and imaginary parts apart. A
-// solve condenses onto Γ, solves there and expands, which is exact but for rounding.
+// solve condenses onto Γ, solves there and expands, which is exact but for rounding. A
+// system of too few rows for all the processes is factored on a subset of them (see
+// SubsetSchurFactorization), its Schur complement then moved to the grid.
 //
 template <typename T, typename TD = T>
 class RegionSolver
@@ -64,8 +66,16 @@ public:
   // system. Y may alias X. Collective.
   void Mult(const std::vector<const VecType *> &X, const std::vector<VecType *> &Y) const;
 
+  // The processes of the system's factorization, and the time of the last factorization
+  // of the system and of S_R + S_E.
+  int Processes() const { return processes; }
+  double SystemSeconds() const { return system_seconds; }
+  double InterfaceSeconds() const { return interface_seconds; }
+
 private:
   const BlockCyclicGrid &grid;
+  int processes;
+  double system_seconds = 0.0, interface_seconds = 0.0;
   std::unique_ptr<SchurFactorization<T>> factorization;
   // S_R + S_E on the grid, factored: in MUMPS's Schur buffer, or in dense.
   std::vector<TD> dense;

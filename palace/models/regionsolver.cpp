@@ -11,6 +11,7 @@
 #include "linalg/mumpsschur.hpp"
 #include "linalg/rap.hpp"
 #include "linalg/schurfactory.hpp"
+#include "linalg/subsetschur.hpp"
 #include "models/environmentoperator.hpp"
 #include "models/spaceoperator.hpp"
 #include "utils/communication.hpp"
@@ -18,6 +19,26 @@
 
 namespace palace
 {
+
+namespace
+{
+
+// The rows of a region's system for each process of its factorization, at least, but on
+// at least kRegionProcesses processes (one node's online): MUMPS's factorization of a
+// region of DS-SCT-002-D2 at third order, of 13 M rows with Γ of 70 k, on all of 768,
+// 1,536 and 2,304 processes took 1.4, 2.1 and 3.5 ks at five frequencies, and 0.76, 2.1
+// and 4.2 TB.
+constexpr long long kRegionRows = 100000;
+constexpr int kRegionProcesses = 192;
+
+// The wall time, once the processes of comm have reached it.
+double Wall(MPI_Comm comm)
+{
+  MPI_Barrier(comm);
+  return MPI_Wtime();
+}
+
+}  // namespace
 
 template <typename T, typename TD>
 RegionSolver<T, TD>::RegionSolver(
@@ -30,26 +51,51 @@ RegionSolver<T, TD>::RegionSolver(
   MFEM_VERIFY(static_cast<int>(gamma.size()) == grid.Size(),
               "The interface of a region solver is not that of its grid!");
   const bool has_gamma = (grid.Size() > 0);
+  MPI_Comm comm = grid.GetComm();
+  const int np = Mpi::Size(comm);
+  processes = static_cast<int>(std::clamp<long long>(
+      (static_cast<long long>(n_glob) + kRegionRows - 1) / kRegionRows,
+      std::min(np, kRegionProcesses), np));
   // A real system with a real interface term is positive definite (static), and with a
   // complex one indefinite (driven).
-  factorization = MakeSchurFactorization<T>(
-      type, ordering, grid.GetComm(), n_glob, n_loc, std::move(A), gamma, std::move(rows),
-      std::is_same_v<TD, double>, refactor, has_gamma ? &grid : nullptr);
+  const double t0 = Wall(comm);
+  if (processes < np)
+  {
+    auto subset = std::make_unique<SubsetSchurFactorization<T>>(
+        type, ordering, comm, processes, n_glob, n_loc, std::move(A), gamma,
+        std::move(rows), std::is_same_v<TD, double>, has_gamma ? &grid : nullptr);
+    processes = subset->Processes();
+    factorization = std::move(subset);
+  }
+  else
+  {
+    factorization = MakeSchurFactorization<T>(
+        type, ordering, comm, n_glob, n_loc, std::move(A), gamma, std::move(rows),
+        std::is_same_v<TD, double>, refactor, has_gamma ? &grid : nullptr);
+  }
+  const double t1 = Wall(comm);
   if (has_gamma)
   {
     FactorInterface(add_interface);
   }
+  system_seconds = t1 - t0;
+  interface_seconds = Wall(comm) - t1;
 }
 
 template <typename T, typename TD>
 void RegionSolver<T, TD>::Refactor(
     const std::function<void(std::vector<TD> &)> &add_interface)
 {
+  MPI_Comm comm = grid.GetComm();
+  const double t0 = Wall(comm);
   factorization->Refactor();
+  const double t1 = Wall(comm);
   if (grid.Size() > 0)
   {
     FactorInterface(add_interface);
   }
+  system_seconds = t1 - t0;
+  interface_seconds = Wall(comm) - t1;
 }
 
 template <typename T, typename TD>
@@ -175,6 +221,15 @@ void DrivenRegionSolver::SetOperator(const ComplexOperator &op)
   // S_E(ω) on the grid, at the frequency of the matrix.
   auto add = [this, omega = P->Frequency()](std::vector<std::complex<double>> &C)
   { env.AddSchurBlocks(omega, C); };
+  // The time of a factorization's stages.
+  auto report = [this](const auto &solver)
+  {
+    Mpi::Print(
+        space_op.GetComm(),
+        " Region factorization in {:.1f} s: the system {:.1f} s, S_R + S_E {:.1f} s\n",
+        solver.SystemSeconds() + solver.InterfaceSeconds(), solver.SystemSeconds(),
+        solver.InterfaceSeconds());
+  };
   if (region_real)
   {
     // The new values in the same pattern, the imaginary part to stay zero.
@@ -198,6 +253,7 @@ void DrivenRegionSolver::SetOperator(const ComplexOperator &op)
     MFEM_VERIFY(imag == 0.0, "The real system of the region has an imaginary part at "
                              "another frequency!");
     region_real->Refactor(add);
+    report(*region_real);
     return;
   }
   if (region)
@@ -214,6 +270,7 @@ void DrivenRegionSolver::SetOperator(const ComplexOperator &op)
       side->AddPart(*Ai, std::complex<double>(0.0, 1.0), val);
     }
     region->Refactor(add);
+    report(*region);
     return;
   }
 
@@ -260,11 +317,22 @@ void DrivenRegionSolver::SetOperator(const ComplexOperator &op)
                                                       std::move(side->jcn), std::move(val)},
         gamma, side->rows, add, true);
   }
-  Mpi::Print(comm,
-             " Region solver: {}, in {} arithmetic, dense LU on a {:d} x {:d} process "
-             "grid\n",
-             SchurFactorizationName(type), region_real ? "real" : "complex",
-             env.Grid().NumProcessRows(), env.Grid().NumProcessCols());
+  const int processes = region_real ? region_real->Processes() : region->Processes();
+  Mpi::Print(
+      comm,
+      " Region solver: {} on {:d} of {:d} processes, in {} arithmetic, dense LU on a "
+      "{:d} x {:d} process grid\n",
+      SchurFactorizationName(type), processes, Mpi::Size(comm),
+      region_real ? "real" : "complex", env.Grid().NumProcessRows(),
+      env.Grid().NumProcessCols());
+  if (region_real)
+  {
+    report(*region_real);
+  }
+  else
+  {
+    report(*region);
+  }
 }
 
 void DrivenRegionSolver::Mult(const ComplexVector &x, ComplexVector &y) const
