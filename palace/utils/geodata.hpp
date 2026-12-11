@@ -7,6 +7,7 @@
 #include <cmath>
 #include <map>
 #include <memory>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -184,6 +185,12 @@ inline mfem::Array<int> BdrAttrToMarker(const mfem::ParMesh &mesh, const T &attr
 {
   return AttrToMarker(GetMaxBdrAttribute(mesh), attr_list, skip_invalid);
 }
+
+// Check that no boundary attribute is marked by more than one of the given boundary
+// conditions, each a name and a marker array of its boundary attributes of the same size.
+// The error names each such attribute with its boundary conditions.
+void CheckUniqueBoundaryConditions(
+    const std::vector<std::pair<std::string_view, mfem::Array<int>>> &conditions);
 
 // Helper function to construct the axis-aligned bounding box for all elements with the
 // given attribute.

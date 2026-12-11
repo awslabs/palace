@@ -6,6 +6,7 @@
 #include <mfem.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 #include "fem/gridfunction.hpp"
 #include "fem/mesh.hpp"
 #include "linalg/vector.hpp"
@@ -100,6 +101,33 @@ TEST_CASE("CurlCurlOperator London domains", "[curlcurloperator][Serial][Paralle
   P->Mult(A, y);
   const double shift = iodata.solver.linear.london_pc_shift * (a * a) * volume[0];
   CHECK_THAT(linalg::Dot(comm, A, y), WithinRel(london + shift, 1.0e-10));
+}
+
+// The film of a flux loop is a superconductor sheet, so a film on a PEC attribute is a
+// conflict of PEC and of the sheets.
+TEST_CASE("CurlCurlOperator rejects multiple boundary conditions on an attribute",
+          "[curlcurloperator][Serial][Parallel]")
+{
+  MPI_Comm comm = Mpi::World();
+  IoData iodata(Units(1.0e-6, 1.0e-6));
+  iodata.problem.type = ProblemType::MAGNETOSTATIC;
+  iodata.domains.materials.emplace_back().attributes = {1};
+  iodata.boundaries.pec.attributes = {1, 2};
+  auto &loop = iodata.boundaries.fluxloop[1];
+  loop.film_attributes = {2};
+  loop.hole_attributes = {3};
+  loop.flux_amounts = {1.0};
+  iodata.CheckConfiguration();
+
+  auto serial_mesh = std::make_unique<mfem::Mesh>(
+      mfem::Mesh::MakeCartesian3D(2, 2, 2, mfem::Element::HEXAHEDRON));
+  iodata.model.Lc = mesh::ComputeReferenceLength(serial_mesh, comm);
+  iodata.NondimensionalizeInputs(serial_mesh);
+  std::vector<std::unique_ptr<Mesh>> mesh;
+  mesh.push_back(
+      std::make_unique<Mesh>(std::make_unique<mfem::ParMesh>(comm, *serial_mesh)));
+  CHECK_THROWS_WITH(CurlCurlOperator(iodata, mesh),
+                    ContainsSubstring("attribute 2 (PEC, Superconductor or FluxLoop)!"));
 }
 
 }  // namespace palace

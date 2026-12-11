@@ -107,6 +107,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     ones, which only pre-smooth, at twice the smoothing order of each level.
     `config["Solver"]["Linear"]["MGCycleType"]` (`"Symmetric"`, `"OneSided"` or `"Auto"`)
     sets them. SchemaVer 6-9-0 [PR 1233](https://github.com/awslabs/palace/pull/1233).
+  - The error for a boundary attribute given more than one boundary condition now names
+    each such attribute with its boundary conditions.
+    [PR 1381](https://github.com/awslabs/palace/pull/1381).
 
 #### Performance Improvements
 
