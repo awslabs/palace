@@ -106,6 +106,116 @@ std::vector<E> Exchange(MPI_Comm comm, std::vector<std::vector<E>> out,
   return in;
 }
 
+// Of plain records E grouped by destination process (out[q], released as they are sent):
+// those this process receives, as Exchange but in two stages through the processes of
+// each node of the rank on it of their destinations, so that the processes of two nodes
+// exchange one message each rather than one for each pair of them: within each node, to
+// the process of the destination's rank on it (node, by rank on it); then from it, of
+// all its node's processes together, to the destination (peers, the processes of the
+// same rank on every node, by node). rank_at holds the rank of the process of each node at
+// each rank on it, by node. The records arrive by the node of their sender, then by its
+// rank there. Collective.
+template <typename E>
+std::vector<E> NodeExchange(MPI_Comm node, MPI_Comm peers, int nodes, int per_node,
+                            const std::vector<int> &rank_at,
+                            std::vector<std::vector<E>> out)
+{
+  static_assert(std::is_trivially_copyable_v<E>);
+  constexpr auto int_max = static_cast<std::size_t>(std::numeric_limits<int>::max());
+  MPI_Datatype type;
+  MPI_Type_contiguous(static_cast<int>(sizeof(E)), MPI_BYTE, &type);
+  MPI_Type_commit(&type);
+  auto displacements = [](const std::vector<int> &c)
+  {
+    std::vector<int> d(c.size(), 0);
+    for (std::size_t k = 1; k < c.size(); k++)
+    {
+      d[k] = d[k - 1] + c[k - 1];
+    }
+    return d;
+  };
+  // Within the node: to the process of each rank r on it, the records for the process of
+  // that rank on each node k in turn, with their counts.
+  std::vector<int> sub(static_cast<std::size_t>(per_node) * nodes), scnt(per_node, 0);
+  std::size_t ns = 0;
+  for (int r = 0; r < per_node; r++)
+  {
+    for (int k = 0; k < nodes; k++)
+    {
+      const auto c = out[rank_at[static_cast<std::size_t>(k) * per_node + r]].size();
+      sub[static_cast<std::size_t>(r) * nodes + k] = static_cast<int>(c);
+      ns += c;
+    }
+  }
+  MFEM_VERIFY(ns <= int_max, "HierarchicalSchurSolver: more than 2^31 entries to exchange "
+                             "on a process!");
+  std::vector<E> sbuf;
+  sbuf.reserve(ns);
+  for (int r = 0; r < per_node; r++)
+  {
+    for (int k = 0; k < nodes; k++)
+    {
+      auto &o = out[rank_at[static_cast<std::size_t>(k) * per_node + r]];
+      scnt[r] += static_cast<int>(o.size());
+      sbuf.insert(sbuf.end(), o.begin(), o.end());
+      std::vector<E>().swap(o);
+    }
+  }
+  std::vector<int> rsub(sub.size()), rcnt(per_node, 0);
+  MPI_Alltoall(sub.data(), nodes, MPI_INT, rsub.data(), nodes, MPI_INT, node);
+  std::size_t nm = 0;
+  for (int s = 0; s < per_node; s++)
+  {
+    for (int k = 0; k < nodes; k++)
+    {
+      rcnt[s] += rsub[static_cast<std::size_t>(s) * nodes + k];
+    }
+    nm += static_cast<std::size_t>(rcnt[s]);
+  }
+  MFEM_VERIFY(nm <= int_max, "HierarchicalSchurSolver: more than 2^31 entries to exchange "
+                             "on a process!");
+  std::vector<E> mid(nm);
+  MPI_Alltoallv(sbuf.data(), scnt.data(), displacements(scnt).data(), type, mid.data(),
+                rcnt.data(), displacements(rcnt).data(), type, node);
+  std::vector<E>().swap(sbuf);
+  // Between the nodes: to the process of this rank on each node k, the records of all
+  // this node's processes for it, by their ranks.
+  const auto rdsp = displacements(rcnt);
+  std::vector<int> pcnt(nodes, 0);
+  std::vector<E> pbuf;
+  pbuf.reserve(nm);
+  for (int k = 0; k < nodes; k++)
+  {
+    for (int s = 0; s < per_node; s++)
+    {
+      std::size_t off = static_cast<std::size_t>(rdsp[s]);
+      for (int j = 0; j < k; j++)
+      {
+        off += static_cast<std::size_t>(rsub[static_cast<std::size_t>(s) * nodes + j]);
+      }
+      const int c = rsub[static_cast<std::size_t>(s) * nodes + k];
+      pbuf.insert(pbuf.end(), mid.begin() + static_cast<std::ptrdiff_t>(off),
+                  mid.begin() + static_cast<std::ptrdiff_t>(off + c));
+      pcnt[k] += c;
+    }
+  }
+  std::vector<E>().swap(mid);
+  std::vector<int> qcnt(nodes);
+  MPI_Alltoall(pcnt.data(), 1, MPI_INT, qcnt.data(), 1, MPI_INT, peers);
+  std::size_t nr = 0;
+  for (int k = 0; k < nodes; k++)
+  {
+    nr += static_cast<std::size_t>(qcnt[k]);
+  }
+  MFEM_VERIFY(nr <= int_max, "HierarchicalSchurSolver: more than 2^31 entries to exchange "
+                             "on a process!");
+  std::vector<E> in(nr);
+  MPI_Alltoallv(pbuf.data(), pcnt.data(), displacements(pcnt).data(), type, in.data(),
+                qcnt.data(), displacements(qcnt).data(), type, peers);
+  MPI_Type_free(&type);
+  return in;
+}
+
 // The failure of a LAPACK or ScaLAPACK call on any process: an illegal argument (info < 0)
 // before a singular pivot block (info > 0). Collective.
 int Failure(int info, MPI_Comm comm)
@@ -657,6 +767,39 @@ HierarchicalSchurSolverT<T>::HierarchicalSchurSolverT(
               "HierarchicalSchurSolver: wrong entries!");
   MFEM_VERIFY(nk > 0, "HierarchicalSchurSolver: no Schur variables!");
 
+  // The processes by node, if every node holds as many.
+  {
+    MPI_Comm_split_type(comm, MPI_COMM_TYPE_SHARED, rank, MPI_INFO_NULL, &topology.node);
+    const int local = Mpi::Rank(topology.node), size = Mpi::Size(topology.node);
+    int sizes[2] = {-size, size};
+    MPI_Allreduce(MPI_IN_PLACE, sizes, 2, MPI_INT, MPI_MAX, comm);
+    MPI_Comm leaders;
+    MPI_Comm_split(comm, (local == 0) ? 0 : MPI_UNDEFINED, rank, &leaders);
+    int index = 0;
+    if (leaders != MPI_COMM_NULL)
+    {
+      index = Mpi::Rank(leaders);
+      topology.nodes = Mpi::Size(leaders);
+      MPI_Comm_free(&leaders);
+    }
+    MPI_Bcast(&index, 1, MPI_INT, 0, topology.node);
+    MPI_Bcast(&topology.nodes, 1, MPI_INT, 0, topology.node);
+    topology.per_node = size;
+    topology.valid = (-sizes[0] == sizes[1]);
+    MPI_Comm_split(comm, local, index, &topology.peers);
+    if (topology.valid)
+    {
+      // The rank of the process of each node at each rank on it.
+      std::vector<int> mine = {index * size + local, rank}, all(2 * nranks);
+      MPI_Allgather(mine.data(), 2, MPI_INT, all.data(), 2, MPI_INT, comm);
+      topology.rank_at.assign(nranks, 0);
+      for (int q = 0; q < nranks; q++)
+      {
+        topology.rank_at[all[2 * q]] = all[2 * q + 1];
+      }
+    }
+  }
+
   // The rows of each process, in rank order.
   row_start.assign(nranks + 1, 0);
   {
@@ -1189,6 +1332,13 @@ HierarchicalSchurSolverT<T>::HierarchicalSchurSolverT(
 template <typename T>
 HierarchicalSchurSolverT<T>::~HierarchicalSchurSolverT()
 {
+  for (MPI_Comm *c : {&topology.node, &topology.peers})
+  {
+    if (*c != MPI_COMM_NULL)
+    {
+      MPI_Comm_free(c);
+    }
+  }
   leaf.reset();
   leaf_grid.reset();
   if (leaf_comm != MPI_COMM_NULL)
@@ -1312,6 +1462,14 @@ void HierarchicalSchurSolverT<T>::Factor(bool first)
     const bool records = !plan.valid;
     std::vector<std::vector<GridEntry<T>>> out(records ? nranks : 0);
     std::vector<std::vector<T>> values(records ? 0 : nranks);
+    // Through the nodes where they hold as many processes each (the same order every time).
+    auto exchange = [&](auto &&buckets)
+    {
+      return topology.valid
+                 ? NodeExchange(topology.node, topology.peers, topology.nodes,
+                                topology.per_node, topology.rank_at, std::move(buckets))
+                 : Exchange(comm, std::move(buckets));
+    };
     auto send = [&](const Layout &L, int a, int b, const T &v)
     {
       const int i = std::max(a, b), j = std::min(a, b), q = L.Owner(i, j, mb);
@@ -1395,7 +1553,7 @@ void HierarchicalSchurSolverT<T>::Factor(bool first)
           plan.send[q] = static_cast<int>(out[q].size());
           ex[1] += static_cast<double>(sizeof(GridEntry<T>)) * plan.send[q];
         }
-        const auto in = Exchange(comm, std::move(out), &plan.recv);
+        const auto in = exchange(std::move(out));
         ex[3] = MPI_Wtime() - t0;
         t0 = MPI_Wtime();
         plan.runs.clear();
@@ -1417,31 +1575,15 @@ void HierarchicalSchurSolverT<T>::Factor(bool first)
       else
       {
         // The values alone, in the order of the plan.
-        std::vector<int> sdsp(nranks, 0), rdsp(nranks, 0);
         for (int q = 0; q < nranks; q++)
         {
           MFEM_VERIFY(
               static_cast<int>(values[q].size()) == plan.send[q],
               "HierarchicalSchurSolver: the entries of a level are not those of its "
               "plan!");
-          sdsp[q] = (q > 0) ? sdsp[q - 1] + plan.send[q - 1] : 0;
-          rdsp[q] = (q > 0) ? rdsp[q - 1] + plan.recv[q - 1] : 0;
           ex[1] += static_cast<double>(sizeof(T)) * plan.send[q];
         }
-        std::vector<T> sbuf;
-        sbuf.reserve(static_cast<std::size_t>(sdsp.back()) + plan.send.back());
-        for (auto &v : values)
-        {
-          sbuf.insert(sbuf.end(), v.begin(), v.end());
-          std::vector<T>().swap(v);
-        }
-        std::vector<T> rbuf(static_cast<std::size_t>(rdsp.back()) + plan.recv.back());
-        MPI_Datatype type;
-        MPI_Type_contiguous(static_cast<int>(sizeof(T)), MPI_BYTE, &type);
-        MPI_Type_commit(&type);
-        MPI_Alltoallv(sbuf.data(), plan.send.data(), sdsp.data(), type, rbuf.data(),
-                      plan.recv.data(), rdsp.data(), type, comm);
-        MPI_Type_free(&type);
+        const auto rbuf = exchange(std::move(values));
         ex[3] = MPI_Wtime() - t0;
         t0 = MPI_Wtime();
         std::size_t e = 0;
