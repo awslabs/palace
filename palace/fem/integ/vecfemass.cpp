@@ -34,11 +34,11 @@ void VectorFEMassIntegrator::Assemble(Ceed ceed, CeedElemRestriction trial_restr
   MFEM_VERIFY(
       trial_num_comp == test_num_comp && trial_num_comp == 1,
       "VectorFEMassIntegrator requires test and trial spaces with a single component!");
-  MFEM_VERIFY(!field_data || (space_dim == 2 && dim == 2 &&
-                              trial_map_type == mfem::FiniteElement::H_CURL &&
-                              test_map_type == mfem::FiniteElement::H_CURL),
-              "Spatially-varying material coefficients are only supported for the 2D "
-              "H(curl) mass!");
+  MFEM_VERIFY(!field_data ||
+                  (space_dim == 2 && dim == 2 && trial_map_type == test_map_type &&
+                   (trial_map_type == mfem::FiniteElement::H_CURL ||
+                    trial_map_type == mfem::FiniteElement::H_DIV)),
+              "Material fields require matching 2D H(curl) or H(div) mass spaces!");
   switch (10 * space_dim + dim)
   {
     case 22:
@@ -60,9 +60,17 @@ void VectorFEMassIntegrator::Assemble(Ceed ceed, CeedElemRestriction trial_restr
       else if (trial_map_type == mfem::FiniteElement::H_DIV &&
                test_map_type == mfem::FiniteElement::H_DIV)
       {
-        info.apply_qf = assemble_q_data ? f_build_hdiv_22 : f_apply_hdiv_22;
-        info.apply_qf_path = PalaceQFunctionRelativePath(
-            assemble_q_data ? f_build_hdiv_22_loc : f_apply_hdiv_22_loc);
+        if (field_data)
+        {
+          info.apply_qf = f_apply_hdiv_22_field;
+          info.apply_qf_path = PalaceQFunctionRelativePath(f_apply_hdiv_22_field_loc);
+        }
+        else
+        {
+          info.apply_qf = assemble_q_data ? f_build_hdiv_22 : f_apply_hdiv_22;
+          info.apply_qf_path = PalaceQFunctionRelativePath(
+              assemble_q_data ? f_build_hdiv_22_loc : f_apply_hdiv_22_loc);
+        }
       }
       else if (trial_map_type == mfem::FiniteElement::H_CURL &&
                test_map_type == mfem::FiniteElement::H_DIV)

@@ -5,10 +5,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <fstream>
 #include <iterator>
 #include <limits>
-#include <numeric>
 #include <regex>
 #include <sstream>
 #include <unordered_map>
@@ -293,23 +293,43 @@ std::vector<double> MatchVertices(const mfem::Mesh &mesh, const FieldData &data,
       high[d] = std::max(high[d], point[d]);
     }
   }
-  int axis = 0;
   double scale = 0.0;
   for (int d = 0; d < 3; d++)
   {
-    if (high[d] - low[d] > high[axis] - low[axis])
-    {
-      axis = d;
-    }
-    scale = std::max({scale, std::abs(high[d]), std::abs(low[d]), high[d] - low[d]});
+    scale = std::max({scale, std::abs(high[d]), std::abs(low[d])});
   }
-  std::vector<std::size_t> order(data.points.size());
-  std::iota(order.begin(), order.end(), 0);
-  std::ranges::sort(order, {}, [&](std::size_t i) { return data.points[i][axis]; });
 
-  // Allow rounding by ASCII field writers and by curved mesh reconstruction. Cap
-  // the search radius by the shortest incident edge at each vertex.
-  std::vector<double> tolerance(mesh.GetNV(), 5.0e-11 * scale);
+  // A cell spans the largest possible tolerance radius. Only its immediate neighbors
+  // can intersect a vertex's search ball, even on a rectilinear mesh.
+  const double cell_size = std::max(5.0e-11 * scale, std::numeric_limits<double>::min());
+  using Cell = std::array<std::int64_t, 3>;
+  const auto cell_of = [cell_size](const std::array<double, 3> &point)
+  {
+    Cell cell;
+    for (int d = 0; d < 3; ++d)
+    {
+      cell[d] = static_cast<std::int64_t>(std::floor(point[d] / cell_size));
+    }
+    return cell;
+  };
+  const auto cell_hash = [](const Cell &cell)
+  {
+    std::size_t hash = 0;
+    for (auto x : cell)
+    {
+      hash ^= std::hash<std::int64_t>{}(x) + 0x9e3779b9 + (hash << 6) + (hash >> 2);
+    }
+    return hash;
+  };
+  std::unordered_multimap<Cell, std::size_t, decltype(cell_hash)> points(0, cell_hash);
+  points.reserve(data.points.size());
+  for (std::size_t i = 0; i < data.points.size(); ++i)
+  {
+    points.emplace(cell_of(data.points[i]), i);
+  }
+
+  // Cap the tolerance at each vertex by its shortest incident edge.
+  std::vector<double> tolerance(mesh.GetNV(), cell_size);
   mfem::Array<int> edge;
   for (int e = 0; e < mesh.GetNEdges(); e++)
   {
@@ -324,7 +344,6 @@ std::vector<double> MatchVertices(const mfem::Mesh &mesh, const FieldData &data,
       tolerance[v] = std::min(tolerance[v], 0.01 * length);
     }
   }
-  std::vector<bool> used(data.points.size(), false);
   for (int v = 0; v < mesh.GetNV(); v++)
   {
     if (!active[v])
@@ -334,25 +353,46 @@ std::vector<double> MatchVertices(const mfem::Mesh &mesh, const FieldData &data,
     std::array<double, 3> point{};
     std::copy_n(mesh.GetVertex(v), mesh.SpaceDimension(), point.begin());
     const double radius = tolerance[v];
-    auto point_axis = [&](std::size_t i) { return data.points[i][axis]; };
-    auto it = std::ranges::lower_bound(order, point[axis] - radius, {}, point_axis);
     std::size_t match = data.points.size();
-    for (; it != order.end() && point_axis(*it) <= point[axis] + radius; ++it)
+    // Reject distant mesh vertices before converting coordinates to cell indices.
+    if (point[0] >= low[0] - radius && point[0] <= high[0] + radius &&
+        point[1] >= low[1] - radius && point[1] <= high[1] + radius &&
+        point[2] >= low[2] - radius && point[2] <= high[2] + radius)
     {
-      const auto &x = data.points[*it];
-      if (std::hypot(x[0] - point[0], x[1] - point[1], x[2] - point[2]) <= radius)
+      std::array<double, 3> lower, upper;
+      for (int d = 0; d < 3; ++d)
       {
-        MFEM_VERIFY(match == data.points.size(),
-                    "Material field has ambiguous points for mesh vertex " << v << "!");
-        match = *it;
+        lower[d] = std::max(low[d], point[d] - radius);
+        upper[d] = std::min(high[d], point[d] + radius);
+      }
+      const auto first = cell_of(lower), last = cell_of(upper);
+      for (auto i = first[0]; i <= last[0]; ++i)
+      {
+        for (auto j = first[1]; j <= last[1]; ++j)
+        {
+          for (auto k = first[2]; k <= last[2]; ++k)
+          {
+            const auto [begin, end] = points.equal_range({i, j, k});
+            for (auto it = begin; it != end; ++it)
+            {
+              const auto &x = data.points[it->second];
+              if (std::hypot(x[0] - point[0], x[1] - point[1], x[2] - point[2]) <= radius)
+              {
+                MFEM_VERIFY(match == data.points.size(),
+                            "Material field has ambiguous points for mesh vertex " << v
+                                                                                   << "!");
+                match = it->second;
+              }
+            }
+          }
+        }
       }
     }
     MFEM_VERIFY(match < data.points.size(), "Material field has no point for mesh vertex "
                                                 << v << " at (" << point[0] << ", "
                                                 << point[1] << ", " << point[2]
                                                 << ") within tolerance " << radius << "!");
-    MFEM_VERIFY(!used[match], "Material field point matched more than one mesh vertex!");
-    used[match] = true;
+    // Vertices duplicated along a cracked boundary share the input field value.
     matched[v] = data.values[match];
   }
   return matched;

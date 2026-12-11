@@ -1091,7 +1091,10 @@
           "description": "Integer array of mesh domain attributes this object applies to."
         },
         "Permeability": {
-          "$ref": "#/$defs/ScalarOrVector3",
+          "oneOf": [
+            { "$ref": "#/$defs/ScalarOrVector3" },
+            { "$ref": "#/$defs/MaterialField" }
+          ],
           "description": "Relative permeability for this material. Scalar or vector of 3 coefficients corresponding to each of `\"MaterialAxes\"`.",
           "default": 1.0
         },
@@ -1102,9 +1105,12 @@
             },
             {
               "$ref": "#/$defs/PermittivityModel"
+            },
+            {
+              "$ref": "#/$defs/MaterialField"
             }
           ],
-          "description": "Relative permittivity for this material. A number or 3-vector specifies a frequency-independent value; the object form specifies its scalar high-frequency limit and additive frequency-dependent terms.",
+          "description": "Relative permittivity for this material. A number or 3-vector specifies a frequency-independent value; the object form specifies its scalar high-frequency limit and additive frequency-dependent terms, or a File supplying a scalar spatial field.",
           "default": 1.0
         },
         "LossTan": {
@@ -3656,21 +3662,6 @@
           "items": {
             "type": "integer"
           }
-        },
-        "MaterialFields": {
-          "type": "object",
-          "description": "Optional spatially-varying relative material properties, defined on the solve mesh vertices and sampled at the solver quadrature points. The field replaces the corresponding material property on the specified domain attributes or on the entire solve domain when omitted (scalar/isotropic only).",
-          "additionalProperties": false,
-          "properties": {
-            "Permittivity": {
-              "$ref": "#/$defs/MaterialField",
-              "description": "Spatially-varying relative permittivity `epsilon_r(x)`."
-            },
-            "Permeability": {
-              "$ref": "#/$defs/MaterialField",
-              "description": "Spatially-varying relative permeability `mu_r(x)`."
-            }
-          }
         }
       }
     },
@@ -3691,13 +3682,6 @@
         "Name": {
           "type": "string",
           "description": "Name of the scalar array to read from the file. When omitted, the first array in the file is used."
-        },
-        "Attributes": {
-          "type": "array",
-          "description": "Domain attributes on which to apply this field. Omit for all domain attributes.",
-          "minItems": 1,
-          "uniqueItems": true,
-          "items": { "type": "integer", "minimum": 1 }
         }
       }
     },

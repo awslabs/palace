@@ -39,10 +39,11 @@ void MassIntegrator::Assemble(Ceed ceed, CeedElemRestriction trial_restr,
              test_l2 = (test_map_type == mfem::FiniteElement::INTEGRAL);
   if (field_data)
   {
-    MFEM_VERIFY(trial_num_comp == 1 && !trial_l2 && !test_l2,
-                "Material fields require scalar VALUE mass spaces!");
-    info.apply_qf = f_apply_h1_field_1;
-    info.apply_qf_path = PalaceQFunctionRelativePath(f_apply_h1_field_1_loc);
+    MFEM_VERIFY(trial_num_comp == 1 && trial_l2 == test_l2,
+                "Material fields require matching scalar VALUE or INTEGRAL mass spaces!");
+    info.apply_qf = trial_l2 ? f_apply_l2_field_1 : f_apply_h1_field_1;
+    info.apply_qf_path = PalaceQFunctionRelativePath(trial_l2 ? f_apply_l2_field_1_loc
+                                                              : f_apply_h1_field_1_loc);
   }
   else if (trial_l2 && test_l2)
   {

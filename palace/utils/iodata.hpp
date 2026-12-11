@@ -52,7 +52,8 @@ public:
 
   // Boundary-mode permittivity and permeability in serial vertex order before
   // partitioning, then in rank-local vertex order for the solve.
-  std::array<std::vector<double>, 2> boundary_mode_field_vertices;
+  // Entries 2*i and 2*i+1 hold the two properties of material i.
+  std::vector<std::vector<double>> material_field_vertices;
 
 private:
   bool init;

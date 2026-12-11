@@ -2044,18 +2044,7 @@ void PostOperatorCSV<solver_t>::InitializeCSVDataCollection(
   // Whether U, which normalizes the participations and coupling rates, is available
   // (Measurement::ElectricEnergyNormalization), fixed for the run.
   const bool total_energy = post_op.dom_post_op.HasStoredElectricFieldEnergy();
-  if constexpr (solver_t == ProblemType::BOUNDARYMODE)
-  {
-    if (!post_op.fem_op->GetPermittivityField() &&
-        !post_op.fem_op->GetInvPermeabilityField())
-    {
-      InitializeDomainE(post_op.dom_post_op);
-    }
-  }
-  else
-  {
-    InitializeDomainE(post_op.dom_post_op);
-  }
+  InitializeDomainE(post_op.dom_post_op);
   InitializeSurfaceF(post_op.surf_post_op);
   InitializeSurfaceQ(post_op.surf_post_op, total_energy);
 

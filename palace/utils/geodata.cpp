@@ -101,9 +101,9 @@ std::unique_ptr<int[]> GetMeshPartitioning(const mfem::Mesh &, int,
 
 // Given a serial mesh on the root processor and element partitioning, create a parallel
 // mesh over the given communicator. The serial mesh is destroyed when no longer needed.
-std::unique_ptr<mfem::ParMesh>
-DistributeMesh(MPI_Comm, std::unique_ptr<mfem::Mesh> &, const int *,
-               const std::string & = "", std::array<std::vector<double>, 2> * = nullptr);
+std::unique_ptr<mfem::ParMesh> DistributeMesh(MPI_Comm, std::unique_ptr<mfem::Mesh> &,
+                                              const int *, const std::string & = "",
+                                              std::vector<std::vector<double>> * = nullptr);
 
 // Rebalance a conformal mesh across processor ranks, using the MeshPartitioner. Gathers the
 // mesh onto the root rank before scattering the partitioned mesh.
@@ -541,10 +541,8 @@ std::unique_ptr<mfem::ParMesh> Partition(IoData &iodata, std::unique_ptr<mfem::M
 
   if (!pmesh && use_mesh_partitioner)
   {
-    const auto &bm = iodata.solver.boundary_mode;
-    auto *fields = (bm.permittivity_field.empty() && bm.permeability_field.empty())
-                       ? nullptr
-                       : &iodata.boundary_mode_field_vertices;
+    auto *fields =
+        iodata.material_field_vertices.empty() ? nullptr : &iodata.material_field_vertices;
     pmesh = DistributeMesh(comm, smesh, partitioning.get(), iodata.problem.output, fields);
   }
   else if (!pmesh)
@@ -6081,7 +6079,7 @@ std::unique_ptr<int[]> GetMeshPartitioning(const mfem::Mesh &mesh, int size,
 
 std::unique_ptr<mfem::ParMesh>
 DistributeMesh(MPI_Comm comm, std::unique_ptr<mfem::Mesh> &smesh, const int *partitioning,
-               const std::string &output_dir, std::array<std::vector<double>, 2> *fields)
+               const std::string &output_dir, std::vector<std::vector<double>> *fields)
 {
   // Take a serial mesh and partitioning on the root process and construct the global
   // parallel mesh. For now, prefer the MPI-based version to the file IO one. When
@@ -6114,12 +6112,13 @@ DistributeMesh(MPI_Comm comm, std::unique_ptr<mfem::Mesh> &smesh, const int *par
                                       const_cast<int *>(partitioning));
     std::unique_ptr<mfem::H1_FECollection> fec;
     std::unique_ptr<mfem::FiniteElementSpace> fes;
-    std::array<std::unique_ptr<mfem::GridFunction>, 2> grid;
+    std::vector<std::unique_ptr<mfem::GridFunction>> grid;
     mfem::Array<int> dofs;
     if (fields)
     {
       fec = std::make_unique<mfem::H1_FECollection>(1, smesh->Dimension());
       fes = std::make_unique<mfem::FiniteElementSpace>(smesh.get(), fec.get());
+      grid.resize(fields->size());
       for (std::size_t k = 0; k < fields->size(); k++)
       {
         const auto &field = (*fields)[k];

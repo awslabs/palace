@@ -264,26 +264,38 @@ void BoundaryModeSolver::Preprocess(IoData &iodata, std::unique_ptr<mfem::Mesh> 
     z(2) = 1.0;
     WarnTiltedPermeability(iodata.domains.materials, z, smesh.get(), comm,
                            "the cross-section");
-    if (!bm.permittivity_field.empty() || !bm.permeability_field.empty())
+    const auto &materials = iodata.domains.materials;
+    if (std::ranges::any_of(materials,
+                            [](const auto &material)
+                            {
+                              return !material.permittivity_field.empty() ||
+                                     !material.permeability_field.empty();
+                            }))
     {
+      auto &fields = iodata.material_field_vertices;
+      fields.resize(2 * materials.size());
       if (Mpi::Root(comm))
       {
         MFEM_VERIFY(smesh->Dimension() == 2 && smesh->Conforming(),
                     "BoundaryMode material fields require a conforming 2D input mesh!");
-        const auto read = [&](const config::MaterialFieldData &cfg)
+        for (std::size_t i = 0; i < materials.size(); ++i)
         {
-          if (cfg.empty())
+          const auto &material = materials[i];
+          const auto read =
+              [&](const config::MaterialFieldData &cfg, std::vector<double> &values)
           {
-            return std::vector<double>{};
-          }
-          auto values = fieldio::MatchVertices(
-              *smesh, fieldio::ReadFieldFile(cfg.file, cfg.name), cfg.attributes);
-          MFEM_VERIFY(std::ranges::all_of(values, [](double value) { return value > 0.0; }),
-                      "Material field '" << cfg.file << "' requires positive values!");
-          return values;
-        };
-        iodata.boundary_mode_field_vertices[0] = read(bm.permittivity_field);
-        iodata.boundary_mode_field_vertices[1] = read(bm.permeability_field);
+            if (!cfg.empty())
+            {
+              values = fieldio::MatchVertices(
+                  *smesh, fieldio::ReadFieldFile(cfg.file, cfg.name), material.attributes);
+              MFEM_VERIFY(
+                  std::ranges::all_of(values, [](double value) { return value > 0.0; }),
+                  "Material field '" << cfg.file << "' requires positive values!");
+            }
+          };
+          read(material.permittivity_field, fields[2 * i]);
+          read(material.permeability_field, fields[2 * i + 1]);
+        }
       }
     }
     BaseSolver::Preprocess(iodata, smesh, comm);
@@ -445,44 +457,9 @@ BoundaryModeSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
   BlockTimer bt0(Timer::CONSTRUCT);
   MaterialOperator mat_op(iodata, *mesh.back());
 
-  auto BuildGrid = [&](int field_index)
-  {
-    return std::make_unique<fieldio::FieldGridFunction>(fieldio::BuildGridFunction(
-        *mesh.back(), iodata.boundary_mode_field_vertices[field_index]));
-  };
-  const auto Reference = [&](const config::MaterialFieldData &cfg, bool permeability)
-  {
-    std::unordered_map<int, double> reference;
-    for (const auto &mat : iodata.domains.materials)
-    {
-      for (int attr : mat.attributes)
-      {
-        if (cfg.AppliesTo(attr))
-        {
-          reference.emplace(attr, permeability ? mat.mu_r.s[0] : mat.epsilon_r.s[0]);
-        }
-      }
-    }
-    return reference;
-  };
-  std::unique_ptr<fieldio::FieldGridFunction> eps_grid, mu_grid;
-  std::unique_ptr<MaterialField> eps_field, muinv_field;
-  if (!bm.permittivity_field.empty())
-  {
-    eps_grid = BuildGrid(0);
-    eps_field = std::make_unique<MaterialField>(*eps_grid->gf, false,
-                                                Reference(bm.permittivity_field, false));
-    Mpi::Print(" Read permittivity field from \"{}\"\n", bm.permittivity_field.file);
-  }
-  if (!bm.permeability_field.empty())
-  {
-    mu_grid = BuildGrid(1);
-    muinv_field = std::make_unique<MaterialField>(*mu_grid->gf, true,
-                                                  Reference(bm.permeability_field, true));
-    Mpi::Print(" Read permeability field from \"{}\"\n", bm.permeability_field.file);
-  }
-
-  BoundaryModeOperator mode_op(iodata, mesh, mat_op, eps_field.get(), muinv_field.get());
+  const auto *eps_field = mat_op.GetPermittivityField();
+  const auto *mu_field = mat_op.GetPermeabilityField();
+  BoundaryModeOperator mode_op(iodata, mesh, mat_op);
 
   // Combined block system DBC tdof list: ND indices, then H1 indices offset by nd_size.
   const int nd_size = mode_op.GetNDTrueVSize();
@@ -509,10 +486,6 @@ BoundaryModeSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
       iodata.solver.linear.estimator_tol, iodata.solver.linear.estimator_max_it, 0,
       iodata.solver.linear.estimator_mg, iodata.boundaries.GetSheetAttributes());
 
-  if (eps_field || muinv_field)
-  {
-    Mpi::Warning("Material fields disable domain energy and flux error estimation!\n");
-  }
   ErrorIndicator indicator;
 
   // Determine kn_target.
@@ -529,11 +502,11 @@ BoundaryModeSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
     double mu_eps_max =
         std::max(mode_op.GetMaterialOp().GetMaxMuEpsilon(),
                  mode_op.GetMaterialOp().GetFrequencyDependentMaxMuEpsilon(omega));
-    if (eps_field || muinv_field)
+    if (eps_field || mu_field)
     {
       // Conservative bound using the field extrema where a field supplies the property.
       double eps_max = eps_field ? eps_field->GetLocalMax() : 0.0;
-      double mu_max = muinv_field ? muinv_field->GetLocalMax() : 0.0;
+      double mu_max = mu_field ? mu_field->GetLocalMax() : 0.0;
       for (const auto &material : iodata.domains.materials)
       {
         eps_max = std::max(eps_max, *std::ranges::max_element(material.epsilon_r.s));
@@ -668,7 +641,7 @@ BoundaryModeSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
     auto total_domain_energy =
         post_op.MeasureAndPrintAll(i, et, en, kn, omega, error_abs, error_bkwd, n_print);
 
-    if (!eps_field && !muinv_field && i < num_modes && ModeEigenSolver::IsPropagating(kn))
+    if (i < num_modes && ModeEigenSolver::IsPropagating(kn))
     {
       // Bz = curl(Et) / (i·omega) = (Im(curl Et) - i·Re(curl Et)) / omega.
       ComplexVector bz(l2_size);

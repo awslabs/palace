@@ -3334,7 +3334,7 @@ TEST_CASE("ConcretizeDefaults", "[config][Serial]")
     // from the mesh/materials at solve time, so omission remains the auto-selection path.
     auto bm_gaps = SchemaCoverageGaps("/properties/Solver/properties/BoundaryMode",
                                       config["Solver"]["BoundaryMode"],
-                                      /*skip=*/{"Attributes", "Target", "MaterialFields"});
+                                      /*skip=*/{"Attributes", "Target"});
     INFO("Solver.BoundaryMode missing keys: " << json(bm_gaps).dump());
     CHECK(bm_gaps.empty());
   }

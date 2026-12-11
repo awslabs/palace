@@ -431,11 +431,24 @@ PermittivityModelData ParsePermittivityModel(const json &permittivity)
 
 }  // namespace
 
+MaterialFieldData::MaterialFieldData(const json &field)
+  : file(field.at("File").get<std::string>()), name(field.value("Name", std::string{}))
+{
+  MFEM_VERIFY(!file.empty(), "Material field File must be nonempty!");
+}
+
 MaterialData::MaterialData(const json &domain)
 {
   attributes = domain.at("Attributes").get<std::vector<int>>();  // Required
   std::ranges::sort(attributes);
-  ParseSymmetricMatrixData(domain, "Permeability", mu_r);
+  if (const auto mu = domain.find("Permeability"); mu != domain.end() && mu->is_object())
+  {
+    permeability_field = MaterialFieldData(*mu);
+  }
+  else
+  {
+    ParseSymmetricMatrixData(domain, "Permeability", mu_r);
+  }
   ParseSymmetricMatrixData(domain, "LossTan", tandelta);
   ParseSymmetricMatrixData(domain, "Conductivity", sigma);
   lambda_L = domain.value("LondonDepth", lambda_L);
@@ -447,6 +460,11 @@ MaterialData::MaterialData(const json &domain)
     return;
   }
 
+  if (permittivity->contains("File"))
+  {
+    permittivity_field = MaterialFieldData(*permittivity);
+    return;
+  }
   auto model = ParsePermittivityModel(*permittivity);
   epsilon_r = SymmetricMatrixData<3>(model.eps_inf);
   permittivity_terms = std::move(model.terms);
@@ -2122,13 +2140,6 @@ TransientSolverData::TransientSolverData(const json &transient)
   }
 }
 
-MaterialFieldData::MaterialFieldData(const json &mf)
-{
-  file = mf.at("File").get<std::string>();  // Required
-  name = mf.value("Name", name);
-  attributes = mf.value("Attributes", attributes);
-}
-
 BoundaryModeSolverData::BoundaryModeSolverData(const json &ma)
 {
   freq = ma.at("Freq");  // Required
@@ -2143,18 +2154,6 @@ BoundaryModeSolverData::BoundaryModeSolverData(const json &ma)
     attributes = it->get<std::vector<int>>();
     std::ranges::sort(attributes);
   }
-  if (auto it = ma.find("MaterialFields"); it != ma.end())
-  {
-    if (auto jt = it->find("Permittivity"); jt != it->end())
-    {
-      permittivity_field = MaterialFieldData(*jt);
-    }
-    if (auto jt = it->find("Permeability"); jt != it->end())
-    {
-      permeability_field = MaterialFieldData(*jt);
-    }
-  }
-
   // Resolve subspace sentinel: ModeEigenSolver forwards this to SLEPc/ARPACK, which
   // treat negative sizes as memory corruption, not as "use default".
   if (max_size <= 0)

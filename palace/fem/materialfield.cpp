@@ -11,13 +11,51 @@
 namespace palace
 {
 
-MaterialField::MaterialField(const mfem::ParGridFunction &gf, bool reciprocal,
-                             const std::unordered_map<int, double> &reference)
-  : gf(&gf), reciprocal(reciprocal), reference(reference),
-    local_max(gf.Size() ? gf.Max() : 0.0)
+MaterialField::MaterialField(const mfem::Mesh &mesh, bool reciprocal)
+  : mesh(mesh), reciprocal(reciprocal)
 {
+}
+
+MaterialField::MaterialField(const mfem::ParGridFunction &gf, bool reciprocal)
+  : MaterialField(*gf.ParFESpace()->GetMesh(), reciprocal)
+{
+  Add(gf, {mesh.attributes.begin(), mesh.attributes.end()});
+}
+
+void MaterialField::Add(const mfem::ParGridFunction &gf, const std::vector<int> &attributes)
+{
+  MFEM_VERIFY(data.empty() && gf.ParFESpace()->GetMesh() == &mesh,
+              "Material field must be defined on the operator mesh before assembly!");
   MFEM_VERIFY(!reciprocal || !gf.Size() || gf.Min() > 0.0,
               "Permeability field must be positive!");
+  if (gf.Size())
+  {
+    local_max = std::max(local_max, gf.Max());
+  }
+  for (int attr : attributes)
+  {
+    MFEM_VERIFY(fields.emplace(attr, &gf).second,
+                "Multiple fields for one material property on attribute " << attr << "!");
+  }
+}
+
+double MaterialField::Eval(int element, const mfem::IntegrationPoint &point) const
+{
+  const auto it = fields.find(mesh.GetAttribute(element));
+  if (it == fields.end())
+  {
+    return 1.0;
+  }
+  const double value = it->second->GetValue(element, point);
+  return reciprocal ? 1.0 / value : value;
+}
+
+std::unique_ptr<MaterialField> MaterialField::Inverse() const
+{
+  auto inverse = std::make_unique<MaterialField>(mesh, !reciprocal);
+  inverse->fields = fields;
+  inverse->local_max = local_max;
+  return inverse;
 }
 
 MaterialField::~MaterialField()
@@ -35,7 +73,6 @@ MaterialField::~MaterialField()
 CeedMaterialFieldData MaterialField::BuildData(Ceed ceed, mfem::Geometry::Type geom,
                                                const std::vector<int> &indices) const
 {
-  const mfem::Mesh &mesh = *gf->ParFESpace()->GetMesh();
   const int q_order = fem::DefaultIntegrationOrder::Get(mesh, geom);
   const mfem::IntegrationRule &ir = mfem::IntRules.Get(geom, q_order);
   const int num_qpts = ir.GetNPoints();
@@ -46,20 +83,9 @@ CeedMaterialFieldData MaterialField::BuildData(Ceed ceed, mfem::Geometry::Type g
   std::vector<double> values(num_elem * num_qpts);
   for (std::size_t e = 0; e < num_elem; e++)
   {
-    const auto ref = reference.find(mesh.GetAttribute(indices[e]));
     for (int q = 0; q < num_qpts; q++)
     {
-      const double value = gf->GetValue(indices[e], ir.IntPoint(q));
-      double factor = 1.0;
-      if (reference.empty())
-      {
-        factor = reciprocal ? 1.0 / value : value;
-      }
-      else if (ref != reference.end())
-      {
-        factor = reciprocal ? ref->second / value : value / ref->second;
-      }
-      values[e * num_qpts + q] = factor;
+      values[e * num_qpts + q] = Eval(indices[e], ir.IntPoint(q));
     }
   }
 
@@ -85,7 +111,7 @@ const CeedMaterialFieldData &MaterialField::GetData(Ceed ceed, mfem::Geometry::T
 
 void MaterialField::WarmCache(Ceed ceed, const Mesh &mesh) const
 {
-  MFEM_VERIFY(gf->ParFESpace()->GetMesh() == &mesh.Get(),
+  MFEM_VERIFY(&this->mesh == &mesh.Get(),
               "Material field and integrator must use the same mesh!");
   // A material field is a domain quantity: only warm the domain element geometries (the
   // boundary geometries in the same map have a lower dimension and different element

@@ -123,25 +123,21 @@ TEST_CASE("MaterialFields config parsing", "[gridfunctionio][Serial]")
   auto setup = nlohmann::json::parse(R"({
     "Problem": { "Type": "BoundaryMode" },
     "Model": { "Mesh": "x.msh" },
-    "Domains": { "Materials": [{ "Attributes": [1] }] },
+    "Domains": { "Materials": [{
+      "Attributes": [1],
+      "Permittivity": { "File": "eps.msh", "Name": "eps" },
+      "Permeability": { "File": "mu.vtu" }
+    }] },
     "Boundaries": { "PEC": { "Attributes": [1, 2, 3, 4] } },
-    "Solver": {
-      "BoundaryMode": {
-        "Freq": 1.0,
-        "MaterialFields": {
-          "Permittivity": { "File": "eps.msh", "Name": "eps" },
-          "Permeability": { "File": "mu.vtu" }
-        }
-      }
-    }
+    "Solver": { "BoundaryMode": { "Freq": 1.0 } }
   })");
   IoData iodata(setup, /*print=*/false);
-  CHECK(iodata.solver.boundary_mode.permittivity_field.file == "eps.msh");
-  CHECK(iodata.solver.boundary_mode.permittivity_field.name == "eps");
-  CHECK(iodata.solver.boundary_mode.permeability_field.file == "mu.vtu");
-  CHECK(iodata.solver.boundary_mode.permeability_field.name.empty());
-  CHECK_FALSE(iodata.solver.boundary_mode.permittivity_field.empty());
-  CHECK_FALSE(iodata.solver.boundary_mode.permeability_field.empty());
+  CHECK(iodata.domains.materials[0].permittivity_field.file == "eps.msh");
+  CHECK(iodata.domains.materials[0].permittivity_field.name == "eps");
+  CHECK(iodata.domains.materials[0].permeability_field.file == "mu.vtu");
+  CHECK(iodata.domains.materials[0].permeability_field.name.empty());
+  CHECK_FALSE(iodata.domains.materials[0].permittivity_field.empty());
+  CHECK_FALSE(iodata.domains.materials[0].permeability_field.empty());
   for (const std::string key : {"UniformLevels", "SerialUniformLevels", "MaxIts"})
   {
     auto refined = setup;

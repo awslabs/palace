@@ -22,6 +22,7 @@ namespace palace
 
 class MaterialPropertyCoefficient;
 class MaterialOperator;
+class MaterialField;
 
 //
 // Classes used in the estimation of element-wise solution errors via a global L2 projection
@@ -70,7 +71,8 @@ public:
   FluxProjector(const MaterialPropertyCoefficient &coeff,
                 const FiniteElementSpaceHierarchy &smooth_fespaces,
                 const FiniteElementSpace &rhs_fespace, double tol, int max_it, int print,
-                bool use_mg, const std::vector<MaterialPropertyCoefficient> &coeff_k);
+                bool use_mg, const std::vector<MaterialPropertyCoefficient> &coeff_k,
+                const MaterialField *field = nullptr);
 
   // y = M⁻¹ F₀ x.
   void Mult(const VecType &x, VecType &y) const;

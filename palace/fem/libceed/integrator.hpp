@@ -101,7 +101,8 @@ void AssembleCeedElementErrorIntegrator(
     CeedVector input1, CeedVector input2, CeedElemRestriction input1_restr,
     CeedElemRestriction input2_restr, CeedBasis input1_basis, CeedBasis input2_basis,
     CeedElemRestriction mesh_elem_restr, CeedVector geom_data,
-    CeedElemRestriction geom_data_restr, CeedOperator *op);
+    CeedElemRestriction geom_data_restr, CeedOperator *op,
+    const CeedMaterialFieldData *field_data = nullptr);
 
 // Construct a libCEED operator which integrates a function of several fields, each a
 // passive input named u_1, u_2, ... with its own restriction and basis, over every element
@@ -121,7 +122,8 @@ void AssembleCeedElementErrorIntegrator(const CeedQFunctionInfo &info, void *ctx
                                         CeedElemRestriction mesh_elem_restr,
                                         CeedVector geom_data,
                                         CeedElemRestriction geom_data_restr,
-                                        CeedOperator *op, CeedQFunctionContext *ctx_out);
+                                        CeedOperator *op, CeedQFunctionContext *ctx_out,
+                                        const CeedMaterialFieldData *field_data = nullptr);
 
 }  // namespace palace::ceed
 

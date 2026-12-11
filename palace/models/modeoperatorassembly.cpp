@@ -68,26 +68,6 @@ void AddScaledComplex(std::unique_ptr<mfem::HypreParMatrix> &real,
 }
 }  // namespace
 
-// Build the attribute-based coefficient for a material property. When a spatially-varying
-// field supplies the property, the material constant is replaced by a unit coefficient so
-// that the field multiplies only the sign/scaling `a` (the field then carries the value).
-MaterialPropertyCoefficient MakeMaterialCoefficient(const mfem::Array<int> &attr_to_mat,
-                                                    const mfem::DenseTensor &property,
-                                                    double a, const MaterialField *field)
-{
-  if (!field || field->UsesReference())
-  {
-    return MaterialPropertyCoefficient(attr_to_mat, property, a);
-  }
-  const int n = (attr_to_mat.Size() > 0) ? attr_to_mat.Max() + 1 : 1;
-  mfem::DenseTensor unit(1, 1, n);
-  for (int k = 0; k < n; k++)
-  {
-    unit(0, 0, k) = 1.0;
-  }
-  return MaterialPropertyCoefficient(attr_to_mat, unit, a);
-}
-
 mfem::DenseMatrix GetTransverseInvPermeability(const mfem::DenseMatrix &muinv,
                                                const mfem::Vector *normal)
 {
@@ -149,15 +129,14 @@ mfem::DenseTensor GetTransverseInvPermeability(const mfem::DenseTensor &muinv,
 ComplexHypreParMatrix AssembleAtn(const FiniteElementSpace &nd_fespace,
                                   const FiniteElementSpace &h1_fespace,
                                   const MaterialOperator &mat_op,
-                                  const mfem::Vector *normal,
-                                  const MaterialField *muinv_field)
+                                  const mfem::Vector *normal)
 {
-  MaterialPropertyCoefficient nu_func = MakeMaterialCoefficient(
+  MaterialPropertyCoefficient nu_func(
       mat_op.GetAttributeToMaterial(),
-      GetTransverseInvPermeability(mat_op.GetInvPermeability(), normal), -1.0, muinv_field);
+      GetTransverseInvPermeability(mat_op.GetInvPermeability(), normal), -1.0);
   BilinearForm atn(h1_fespace, nd_fespace);
   atn.AddDomainIntegrator<MixedVectorGradientIntegrator>(nu_func).SetMaterialField(
-      muinv_field);
+      mat_op.GetPermeabilityField());
   return {ParOperator(atn.FullAssemble(skip_zeros), h1_fespace, nd_fespace, false)
               .StealParallelAssemble(),
           nullptr};
@@ -165,14 +144,14 @@ ComplexHypreParMatrix AssembleAtn(const FiniteElementSpace &nd_fespace,
 
 ComplexHypreParMatrix AssembleBtt(const FiniteElementSpace &nd_fespace,
                                   const MaterialOperator &mat_op,
-                                  const mfem::Vector *normal,
-                                  const MaterialField *muinv_field)
+                                  const mfem::Vector *normal)
 {
-  MaterialPropertyCoefficient nu_func = MakeMaterialCoefficient(
+  MaterialPropertyCoefficient nu_func(
       mat_op.GetAttributeToMaterial(),
-      GetTransverseInvPermeability(mat_op.GetInvPermeability(), normal), 1.0, muinv_field);
+      GetTransverseInvPermeability(mat_op.GetInvPermeability(), normal), 1.0);
   BilinearForm btt(nd_fespace);
-  btt.AddDomainIntegrator<VectorFEMassIntegrator>(nu_func).SetMaterialField(muinv_field);
+  btt.AddDomainIntegrator<VectorFEMassIntegrator>(nu_func).SetMaterialField(
+      mat_op.GetPermeabilityField());
   return {ParOperator(btt.FullAssemble(skip_zeros), nd_fespace).StealParallelAssemble(),
           nullptr};
 }
@@ -190,11 +169,12 @@ ModeOperatorModel::ModeOperatorModel(
     const MaterialOperator &mat_op, const mfem::Vector *normal, SurfaceTerms &surface_terms,
     const mfem::HypreParMatrix &Bttr, const mfem::HypreParMatrix *Atnr,
     const mfem::HypreParMatrix *Atni, const mfem::HypreParMatrix *Btnr,
-    const mfem::Array<int> &dbc_tdof_list, const MaterialField *eps_field,
-    const MaterialField *muinv_field)
+    const mfem::Array<int> &dbc_tdof_list)
   : mat_op(mat_op), surface_terms(surface_terms)
 {
-  MFEM_VERIFY(!(normal && (eps_field || muinv_field)),
+  const auto *eps_field = mat_op.GetPermittivityField();
+  const auto *mu_field = mat_op.GetPermeabilityField();
+  MFEM_VERIFY(!(normal && (eps_field || mu_field)),
               "Spatially-varying material coefficients are not supported with a surface "
               "normal!");
   auto assemble_nd = [&](BilinearForm &form)
@@ -235,16 +215,16 @@ ModeOperatorModel::ModeOperatorModel(
 
   // Constant: curl-curl/negative diffusion, London mass, and surface inductance.
   {
-    MaterialPropertyCoefficient muinv_cc = MakeMaterialCoefficient(
+    MaterialPropertyCoefficient muinv_cc(
         attr_to_mat,
-        normal ? mat_op.GetInvPermeability() : mat_op.GetCurlCurlInvPermeability(), 1.0,
-        muinv_field);
+        normal ? mat_op.GetInvPermeability() : mat_op.GetCurlCurlInvPermeability(), 1.0);
     if (normal)
     {
       muinv_cc.NormalProjectedCoefficient(*normal);
     }
     BilinearForm att(nd_fespace);
-    att.AddDomainIntegrator<CurlCurlIntegrator>(muinv_cc).SetMaterialField(muinv_field);
+    att.AddDomainIntegrator<CurlCurlIntegrator>(muinv_cc).SetMaterialField(
+        mat_op.GetPermeabilityField());
     MaterialPropertyCoefficient london_t(n_attr);
     if (mat_op.HasLondonDepth())
     {
@@ -261,11 +241,12 @@ ModeOperatorModel::ModeOperatorModel(
 
     // The diffusion of the out-of-plane component comes from the in-plane part of the curl,
     // with ν, not the out-of-plane component of μ⁻¹.
-    auto neg_nu = MakeMaterialCoefficient(
+    auto neg_nu = MaterialPropertyCoefficient(
         attr_to_mat, GetTransverseInvPermeability(mat_op.GetInvPermeability(), normal),
-        -1.0, muinv_field);
+        -1.0);
     BilinearForm ann(h1_fespace);
-    ann.AddDomainIntegrator<DiffusionIntegrator>(neg_nu).SetMaterialField(muinv_field);
+    ann.AddDomainIntegrator<DiffusionIntegrator>(neg_nu).SetMaterialField(
+        mat_op.GetPermeabilityField());
     // The H1 block is assembled with the opposite sign (negative diffusion), so the London
     // mass, like the surface inductance, enters with a negative coefficient.
     MaterialPropertyCoefficient london_n(n_attr);
@@ -335,8 +316,7 @@ ModeOperatorModel::ModeOperatorModel(
   // Quadratic omega: signed permittivity/loss and surface capacitance.
   {
     BilinearForm attr(nd_fespace), atti(nd_fespace);
-    MaterialPropertyCoefficient neg_eps =
-        MakeMaterialCoefficient(attr_to_mat, mat_op.GetPermittivityReal(), -1.0, eps_field);
+    MaterialPropertyCoefficient neg_eps(attr_to_mat, mat_op.GetPermittivityReal(), -1.0);
     attr.AddDomainIntegrator<VectorFEMassIntegrator>(neg_eps).SetMaterialField(eps_field);
     MaterialPropertyCoefficient surf_m_t(max_bdr_attr);
     surface_terms.AddMassBdrCoefficients(-1.0, surf_m_t);
@@ -355,9 +335,9 @@ ModeOperatorModel::ModeOperatorModel(
     }
 
     BilinearForm annr(h1_fespace), anni(h1_fespace);
-    MaterialPropertyCoefficient eps_n = MakeMaterialCoefficient(
+    MaterialPropertyCoefficient eps_n(
         attr_to_mat, normal ? mat_op.GetPermittivityReal() : mat_op.GetPermittivityScalar(),
-        1.0, eps_field);
+        1.0);
     if (normal)
     {
       eps_n.NormalProjectedCoefficient(*normal);

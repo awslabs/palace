@@ -17,7 +17,6 @@
 namespace palace
 {
 
-class MaterialField;
 class SurfaceTerms;
 
 //
@@ -28,13 +27,9 @@ class SurfaceTerms;
 class BoundaryModeOperator
 {
 public:
-  // Caller owns mat_op; it must outlive this operator. The optional material fields
-  // supply spatially-varying relative permittivity and inverse permeability over the
-  // solve domain; fields are caller-owned and must outlive this operator.
+  // The caller owns mat_op and keeps it alive for the lifetime of this operator.
   BoundaryModeOperator(const IoData &iodata, const std::vector<std::unique_ptr<Mesh>> &mesh,
-                       const MaterialOperator &mat_op,
-                       const MaterialField *eps_field = nullptr,
-                       const MaterialField *muinv_field = nullptr);
+                       const MaterialOperator &mat_op);
 
   // Access FE spaces.
   FiniteElementSpace &GetNDSpace() { return nd_fespaces.GetFinestFESpace(); }
@@ -66,8 +61,6 @@ public:
 
   // Access material and boundary operators.
   const MaterialOperator &GetMaterialOp() const { return mat_op; }
-  const MaterialField *GetPermittivityField() const { return eps_field; }
-  const MaterialField *GetInvPermeabilityField() const { return muinv_field; }
   SurfaceTerms &GetSurfaceTerms() { return *surface_terms; }
 
   // Frequency-independent block matrices, assembled in the constructor, with the in-plane
@@ -128,7 +121,6 @@ private:
   // Material and boundary operators. mat_op is caller-owned; the rest are constructed
   // from mat_op + the solve mesh at construction time.
   const MaterialOperator &mat_op;
-  const MaterialField *eps_field, *muinv_field;
   std::unique_ptr<SurfaceTerms> surface_terms;
 
   // Frequency-independent block matrices.

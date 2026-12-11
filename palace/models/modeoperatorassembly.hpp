@@ -17,7 +17,6 @@ namespace palace
 {
 
 class FiniteElementSpace;
-class MaterialField;
 class MaterialPropertyCoefficient;
 class MaterialOperator;
 class SurfaceTerms;
@@ -98,9 +97,7 @@ public:
                     const mfem::Vector *normal, SurfaceTerms &surface_terms,
                     const mfem::HypreParMatrix &Bttr, const mfem::HypreParMatrix *Atnr,
                     const mfem::HypreParMatrix *Atni, const mfem::HypreParMatrix *Btnr,
-                    const mfem::Array<int> &dbc_tdof_list,
-                    const MaterialField *eps_field = nullptr,
-                    const MaterialField *muinv_field = nullptr);
+                    const mfem::Array<int> &dbc_tdof_list);
 
   const std::vector<OperatorComponent> &GetComponents() const { return components; }
   std::complex<double> EvaluateCoefficient(const OperatorComponent &component,
@@ -172,18 +169,13 @@ mfem::DenseTensor GetTransverseInvPermeability(const mfem::DenseTensor &muinv,
 
 // Frequency-independent block matrices Atn = -(ν ∇ₜu, v) and Btt = (ν u, v), with ν of
 // GetTransverseInvPermeability for the normal of the cross-section (null for a 2D mesh).
-MaterialPropertyCoefficient MakeMaterialCoefficient(const mfem::Array<int> &attr_to_mat,
-                                                    const mfem::DenseTensor &property,
-                                                    double a, const MaterialField *field);
 ComplexHypreParMatrix AssembleAtn(const FiniteElementSpace &nd_fespace,
                                   const FiniteElementSpace &h1_fespace,
                                   const MaterialOperator &mat_op,
-                                  const mfem::Vector *normal,
-                                  const MaterialField *muinv_field = nullptr);
+                                  const mfem::Vector *normal);
 ComplexHypreParMatrix AssembleBtt(const FiniteElementSpace &nd_fespace,
                                   const MaterialOperator &mat_op,
-                                  const mfem::Vector *normal,
-                                  const MaterialField *muinv_field = nullptr);
+                                  const mfem::Vector *normal);
 
 ComplexHypreParMatrix BuildSystemMatrixA(
     const FiniteElementSpace &nd_fespace, const FiniteElementSpace &h1_fespace,

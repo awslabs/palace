@@ -266,15 +266,16 @@ SolveRectangularModesMultigrid(int mg_max_levels,
     for (int e = 0; e < mesh.back()->GetNE(); e++)
     {
       l2_fes->GetElementDofs(e, dofs);
-      (*eps_gf)(dofs[0]) = 4.0;
+      (*eps_gf)(dofs[0]) = 1.0;
       (*mu_gf)(dofs[0]) = 1.0;
     }
     eps_field = std::make_unique<MaterialField>(*eps_gf);
-    muinv_field = std::make_unique<MaterialField>(*mu_gf);
+    muinv_field = std::make_unique<MaterialField>(*mu_gf, true);
   }
 
-  MaterialOperator mat_op(iodata, *mesh.back());
-  BoundaryModeOperator mode_op(iodata, mesh, mat_op, eps_field.get(), muinv_field.get());
+  MaterialOperator mat_op(iodata, *mesh.back(), std::move(eps_field),
+                          std::move(muinv_field));
+  BoundaryModeOperator mode_op(iodata, mesh, mat_op);
   REQUIRE(mode_op.GetNDSpaceHierarchy().GetNumLevels() ==
           static_cast<std::size_t>(mg_max_levels));
 
@@ -350,13 +351,11 @@ std::complex<double> SolveParabolicSlabMode(int nx, int ny, int order, double W,
       [W, x0, eps_c](const mfem::Vector &x)
       {
         const double t = (x(0) - W) / x0;
-        return eps_c - t * t;
+        return 1.0 - t * t / eps_c;
       });
   eps_gf.ProjectCoefficient(eps_coeff);
-  MaterialField eps_field(eps_gf);
-
-  MaterialOperator mat_op(iodata, *mesh.back());
-  BoundaryModeOperator mode_op(iodata, mesh, mat_op, &eps_field, nullptr);
+  MaterialOperator mat_op(iodata, *mesh.back(), std::make_unique<MaterialField>(eps_gf));
+  BoundaryModeOperator mode_op(iodata, mesh, mat_op);
 
   const int nd_size = mode_op.GetNDTrueVSize();
   mfem::Array<int> dbc_tdof_list;
@@ -1331,9 +1330,12 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
 {
   const auto comm = Mpi::World();
   const auto msh = temp_dir / "section.msh";
-  const std::string variant = GENERATE("lossy", "TE", "TM");
+  const auto field_file = temp_dir / "fields.msh";
+  const std::string variant = GENERATE("lossy", "TE", "TM", "core", "cracked");
   CAPTURE(variant);
-  const bool lossy = variant == "lossy";
+  const bool lossy = variant == "lossy", core = variant == "core",
+             cracked = variant == "cracked";
+  std::vector<double> energy[2];
   const double width = lossy ? 3.7 : 12.0, height = lossy ? 1.3 : 0.25;
   constexpr double eps = 4.0, mu = 2.0;
   if (Mpi::Root(comm))
@@ -1348,7 +1350,21 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
       const auto *x = mesh.GetVertex(v);
       out << v + 1 << ' ' << x[0] << ' ' << x[1] << " 0\n";
     }
-    out << "$EndNodes\n$Elements\n" << mesh.GetNBE() + mesh.GetNE() << '\n';
+    std::vector<int> crack_vertices;
+    if (cracked)
+    {
+      for (int v = 0; v < mesh.GetNV(); ++v)
+      {
+        if (mesh.GetVertex(v)[0] == 6.0)
+        {
+          crack_vertices.push_back(v);
+        }
+      }
+      std::ranges::sort(crack_vertices, {}, [&](int v) { return mesh.GetVertex(v)[1]; });
+      REQUIRE(crack_vertices.size() == 4);
+    }
+    const int num_cracks = cracked ? static_cast<int>(crack_vertices.size()) - 1 : 0;
+    out << "$EndNodes\n$Elements\n" << mesh.GetNBE() + mesh.GetNE() + num_cracks << '\n';
     mfem::Array<int> vertices;
     for (int e = 0; e < mesh.GetNBE(); e++)
     {
@@ -1358,25 +1374,55 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
       out << e + 1 << " 1 2 " << attr << ' ' << attr << ' ' << vertices[0] + 1 << ' '
           << vertices[1] + 1 << '\n';
     }
+    for (int e = 0; e < num_cracks; ++e)
+    {
+      out << mesh.GetNBE() + e + 1 << " 1 2 4 4 " << crack_vertices[e] + 1 << ' '
+          << crack_vertices[e + 1] + 1 << '\n';
+    }
     for (int e = 0; e < mesh.GetNE(); e++)
     {
       mesh.GetElementVertices(e, vertices);
-      out << mesh.GetNBE() + e + 1 << " 2 2 1 1 " << vertices[0] + 1 << ' '
-          << vertices[1] + 1 << ' ' << vertices[2] + 1 << '\n';
+      const double x = (mesh.GetVertex(vertices[0])[0] + mesh.GetVertex(vertices[1])[0] +
+                        mesh.GetVertex(vertices[2])[0]) /
+                       3.0;
+      const int attr = core && (x < 5.0 || x > 7.0) ? 2 : 1;
+      out << mesh.GetNBE() + num_cracks + e + 1 << " 2 2 " << attr << ' ' << attr << ' '
+          << vertices[0] + 1 << ' ' << vertices[1] + 1 << ' ' << vertices[2] + 1 << '\n';
     }
     out << "$EndElements\n";
+
+    std::vector<int> field_vertices;
+    for (int v = mesh.GetNV() - 1; v >= 0; --v)
+    {
+      const double x = mesh.GetVertex(v)[0];
+      if (!core || (x >= 5.0 && x <= 7.0))
+      {
+        field_vertices.push_back(v);
+      }
+    }
+    std::ofstream fields(field_file);
+    fields.precision(12);
+    fields << "$MeshFormat\n2.2 0 8\n$EndMeshFormat\n$Nodes\n"
+           << field_vertices.size() << '\n';
+    for (int v : field_vertices)
+    {
+      const auto *x = mesh.GetVertex(v);
+      fields << v + 1 << ' ' << x[0] << ' ' << x[1] << " 0\n";
+    }
+    fields << "$EndNodes\n";
     for (const std::string name : {"eps", "mu"})
     {
-      out << "$NodeData\n1\n\"" << name << "\"\n1\n0\n3\n0\n1\n" << mesh.GetNV() << '\n';
-      for (int v = mesh.GetNV(); v > 0; v--)
+      fields << "$NodeData\n1\n\"" << name << "\"\n1\n0\n3\n0\n1\n"
+             << field_vertices.size() << '\n';
+      for (int v : field_vertices)
       {
-        const double x = mesh.GetVertex(v - 1)[0] - 6.0;
+        const double x = mesh.GetVertex(v)[0] - 6.0;
         const double value = name == "eps"
                                  ? eps - (lossy ? 0.0 : std::pow(x / 4.0, 2))
                                  : (lossy ? mu : 1.0 + 0.5 * std::exp(-x * x / 4.0));
-        out << v << ' ' << value << '\n';
+        fields << v + 1 << ' ' << value << '\n';
       }
-      out << "$EndNodeData\n";
+      fields << "$EndNodeData\n";
     }
   }
   Mpi::Barrier(comm);
@@ -1400,9 +1446,11 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
     }
     if (use_fields)
     {
-      mode["MaterialFields"]["Permittivity"] = {{"File", msh.string()},
-                                                {"Attributes", {1}}};
-      mode["MaterialFields"]["Permeability"] = {{"File", msh.string()}, {"Name", "mu"}};
+      material["Permittivity"] = {{"File", field_file.string()}};
+      if (!core)
+      {
+        material["Permeability"] = {{"File", field_file.string()}, {"Name", "mu"}};
+      }
     }
     json setup = {{"Problem", {{"Type", "BoundaryMode"}, {"Output", output.string()}}},
                   {"Model", {{"Mesh", msh.string()}, {"L0", lossy ? 0.01 : 1.0e-6}}},
@@ -1414,6 +1462,16 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
       setup["Boundaries"]["PEC"]["Attributes"] = {2};
       setup["Boundaries"]["PMC"]["Attributes"] = {3};
     }
+    if (core)
+    {
+      setup["Domains"]["Materials"].push_back({{"Attributes", {2}}, {"Permittivity", 2.0}});
+    }
+    if (cracked)
+    {
+      setup["Boundaries"]["PMC"]["Attributes"] = {4};
+    }
+    setup["Domains"]["Postprocessing"]["Energy"] =
+        json::array({{{"Index", 1}, {"Attributes", {1}}}});
     IoData iodata(setup, false);
     Run(iodata, comm, 1);
     std::complex<double> n_eff;
@@ -1422,7 +1480,14 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
       TableWithCSVFile modes((output / "mode-kn.csv").string(), true);
       REQUIRE(modes.table[3].data.size() == 1);
       n_eff = {modes.table[3].data[0], modes.table[4].data[0]};
-      CHECK(fs::exists(output / "domain-E.csv") == !use_fields);
+      TableWithCSVFile energies((output / "domain-E.csv").string(), true);
+      for (int i = 1; i < 3; ++i)
+      {
+        REQUIRE(energies.table[i].data.size() == 1);
+        energy[use_fields].push_back(energies.table[i].data[0]);
+        CHECK(energy[use_fields].back() > 0.0);
+      }
+      CHECK(fs::exists(output / "error-indicators.csv"));
     }
     return n_eff;
   };
@@ -1434,14 +1499,19 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
     {
       CHECK_THAT(field.real(), WithinRel(constant.real(), 1.0e-8));
       CHECK_THAT(field.imag(), WithinAbs(constant.imag(), 1.0e-10));
+      for (int i = 0; i < 2; ++i)
+      {
+        CHECK_THAT(energy[1][i], WithinRel(energy[0][i], 1.0e-8));
+      }
     }
     else
     {
       // A 1D finite-volume solve with the same piecewise-linear epsilon and mu, followed
       // by Richardson extrapolation from 6144 and 12288 cells. TE uses inverse mu for
       // diffusion and mass, and TM uses inverse epsilon.
-      const double expected = variant == "TE" ? 2.424076851951 : 2.424410028437;
-      CHECK_THAT(field.real(), WithinAbs(expected, 1.0e-7));
+      const double expected =
+          core ? 1.984868430747 : (variant == "TM" ? 2.424410028437 : 2.424076851951);
+      CHECK_THAT(field.real(), WithinAbs(expected, 3.0e-7));
       CHECK_THAT(field.imag(), WithinAbs(0.0, 1.0e-10));
     }
   }

@@ -44,7 +44,8 @@ struct FieldGridFunction
 // file.
 FieldData ReadFieldFile(const std::string &filename, const std::string &name);
 
-// Match field points to mesh vertices in vertex order, with a one-to-one tolerance check.
+// Match field points to mesh vertices in vertex order, with a unique point within tolerance
+// for each vertex.
 std::vector<double> MatchVertices(const mfem::Mesh &mesh, const FieldData &data,
                                   const std::vector<int> &attributes = {});
 

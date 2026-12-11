@@ -20,7 +20,7 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 #### New Features
 
   - Added scalar permittivity and permeability fields to the 2D boundary mode solver
-    via `Solver.BoundaryMode.MaterialFields`, with optional domain attribute selection.
+    via file-valued `Domains.Materials[].Permittivity` and `Permeability`.
     Input uses scalar ASCII Gmsh 2.2 node data or ASCII VTU point data. SchemaVer 6-9-0
     [PR 1046](https://github.com/awslabs/palace/pull/1046).
   - Added perfectly matched layer (PML) absorbing regions for 3D frequency domain driven and

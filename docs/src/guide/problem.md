@@ -414,30 +414,25 @@ When the target is zero, it is computed automatically from the material properti
 eigenvalue solver uses a shift-and-invert spectral transformation to find modes near the
 target.
 
-Spatially-varying relative material properties can be supplied as scalar fields on the
-solve mesh vertices under
-[`config["Solver"]["BoundaryMode"]["MaterialFields"]`](../config/reference.md#config-solver-boundarymode-materialfields),
-using a scalar `$NodeData` array in an ASCII Gmsh 2.2 (`.msh`) file or scalar point data in
-a single-piece ASCII VTU (`.vtu`) file. Set `File` and optionally `Name`. With no name, the
-first array is selected. Give point coordinates in the same units as the input mesh.
-Palace matches the input vertices uniquely within a tolerance capped by the neighboring
-edge lengths and transfers the nodal field with the mesh partition. Extra points, such
-as higher-order mesh nodes, are allowed.
+For a standalone conforming 2D mesh, a material's
+[`Permittivity`](../config/reference.md#config-domains-materials-permittivity) or
+[`Permeability`](../config/reference.md#config-domains-materials-permeability) may be an object
+with `File` and optional `Name`, for example `{"File": "profile.vtu", "Name": "eps"}`.
+The file supplies positive scalar values on that material's vertices. Neighboring materials may have different values at a shared vertex.
 
-A field supplies positive values for the corresponding scalar, isotropic property. Set `Attributes` inside
-the field specification to keep the configured material constants on other regions. Only vertices incident to
-those attributes need values. Values are interpolated by the lowest-order nodal basis within each selected element.
-Represent material interfaces with mesh attributes to avoid interpolating a step across
-an element. The loss tangent scales the local permittivity, and the solver takes the
-reciprocal of interpolated permeability at quadrature points.
+Use a scalar `$NodeData` array in ASCII Gmsh 2.2 (`.msh`) or scalar point data in a single-piece
+ASCII VTU (`.vtu`). Palace defaults to the first array if `Name` is omitted. Point coordinates
+use the input mesh's units. Each vertex is matched to a unique point within a tolerance capped
+by its neighboring edge lengths. Vertices duplicated along a cracked interior boundary
+inherit the original point's value. Extra points such as higher-order mesh nodes are allowed.
 
-Material fields require a standalone conforming 2D mesh and support polynomial
-multigrid. Mesh refinement, absorbing boundaries, PML, a dispersive permittivity
-replacement, and permeability replacement in London materials are unavailable.
-The mode solve reports propagation constants, eigenpair residuals, and configured
-voltage, impedance, and field outputs. Domain energy, participation, flux postprocessing,
-and flux error indicators are unavailable with material fields. Voltage-current
-impedance also requires constant permeability.
+Palace interpolates the values within each material using the lowest-order nodal basis.
+Loss tangent scales the local permittivity, and permeability is inverted at quadrature points.
+Material fields support polynomial multigrid, domain energies and participations, and flux
+error indicators. Mesh refinement, absorbing boundaries, PML, interface dielectric
+participation and surface flux postprocessing are unavailable. Voltage-current impedance
+requires constant permeability. A permeability field and London depth cannot both be
+set on the same material.
 
 The computed propagation constants ``k_n`` and effective indices
 ``n_\text{eff} = k_n / k_0`` (where ``k_0 = \omega / c_0`` is the free-space wavenumber)

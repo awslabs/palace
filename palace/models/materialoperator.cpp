@@ -130,10 +130,42 @@ MaterialOperator::MaterialOperator(const std::vector<config::MaterialData> &mate
   SetUpPML(pml, materials, problem_type, mesh, fe_order);
 }
 
-MaterialOperator::MaterialOperator(const IoData &iodata, const Mesh &mesh)
+MaterialOperator::MaterialOperator(const IoData &iodata, const Mesh &mesh,
+                                   std::unique_ptr<MaterialField> eps,
+                                   std::unique_ptr<MaterialField> mu)
   : MaterialOperator(iodata.domains.materials, iodata.boundaries.periodic,
                      iodata.problem.type, mesh, iodata.domains.pml, iodata.solver.order)
 {
+  permittivity_field = std::move(eps);
+  permeability_field = std::move(mu);
+  const auto &vertices = iodata.material_field_vertices;
+  if (vertices.empty())
+  {
+    return;
+  }
+  const auto &materials = iodata.domains.materials;
+  MFEM_VERIFY(vertices.size() == 2 * materials.size(), "Invalid material field partition!");
+  for (std::size_t i = 0; i < materials.size(); ++i)
+  {
+    const auto &material = materials[i];
+    const auto add = [&](const config::MaterialFieldData &config, bool reciprocal,
+                         std::unique_ptr<MaterialField> &field)
+    {
+      if (config.empty())
+      {
+        return;
+      }
+      if (!field)
+      {
+        field = std::make_unique<MaterialField>(mesh.Get(), reciprocal);
+      }
+      const auto &grid = material_grids.emplace_back(
+          fieldio::BuildGridFunction(mesh, vertices[2 * i + reciprocal]));
+      field->Add(*grid.gf, material.attributes);
+    };
+    add(material.permittivity_field, false, permittivity_field);
+    add(material.permeability_field, true, permeability_field);
+  }
 }
 
 void MaterialOperator::SetUpMaterialProperties(

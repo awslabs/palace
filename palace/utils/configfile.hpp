@@ -461,6 +461,16 @@ public:
   std::vector<PermittivityTermData> terms = {};
 };
 
+struct MaterialFieldData
+{
+  std::string file;
+  std::string name;
+
+  MaterialFieldData() = default;
+  explicit MaterialFieldData(const json &field);
+  bool empty() const { return file.empty(); }
+};
+
 struct MaterialData
 {
 public:
@@ -469,6 +479,9 @@ public:
 
   // Relative permittivity.
   SymmetricMatrixData<3> epsilon_r = 1.0;
+
+  // A field replaces its corresponding scalar property on this material's attributes.
+  MaterialFieldData permittivity_field, permeability_field;
 
   // Loss tangent.
   SymmetricMatrixData<3> tandelta = 0.0;
@@ -1374,28 +1387,6 @@ public:
   TransientSolverData(const json &transient);
 };
 
-struct MaterialFieldData
-{
-public:
-  // Path to the field file (ASCII Gmsh 2.2 or ASCII VTU).
-  std::string file = "";
-
-  // Name of the scalar array to read from the file. When empty, the first array is used.
-  std::string name = "";
-
-  // Domain attributes on which to replace the material property. Empty means all.
-  std::vector<int> attributes;
-
-  [[nodiscard]] bool empty() const { return file.empty(); }
-  bool AppliesTo(int attr) const
-  {
-    return attributes.empty() || std::ranges::find(attributes, attr) != attributes.end();
-  }
-
-  MaterialFieldData() = default;
-  MaterialFieldData(const json &mf);
-};
-
 struct BoundaryModeSolverData
 {
 public:
@@ -1427,11 +1418,6 @@ public:
   // the mesh must be 3D and a 2D submesh is extracted from these boundary faces. When
   // empty, the mesh must be 2D (current behavior).
   std::vector<int> attributes = {};
-
-  // Optional spatially-varying relative permittivity and permeability fields, defined on
-  // the solve mesh vertices and sampled at the solver quadrature points.
-  MaterialFieldData permittivity_field = {};
-  MaterialFieldData permeability_field = {};
 
   BoundaryModeSolverData() = default;
   BoundaryModeSolverData(const json &bm);

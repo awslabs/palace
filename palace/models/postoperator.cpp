@@ -3489,14 +3489,7 @@ std::optional<double> PostOperator<solver_t>::MeasureAndPrintAll(
     measurement_cache.mode_data.voltage[idx] = {V};
   }
 
-  if (fem_op->GetPermittivityField() || fem_op->GetInvPermeabilityField())
-  {
-    MeasureProbes();
-  }
-  else
-  {
-    MeasureAllImpl();
-  }
+  MeasureAllImpl();
 
   // Pretty-print mode summary using Table (matches eigenmode solver style).
   if (Mpi::Root(fem_op->GetComm()))

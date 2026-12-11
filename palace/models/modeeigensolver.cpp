@@ -126,7 +126,7 @@ ModeEigenSolver::ModeEigenSolver(BoundaryModeOperator &bmo,
   Bttr = bmo.GetBtt();
   mode_op_model = std::make_unique<mode_assembly::ModeOperatorModel>(
       nd_fespace, h1_fespace, mat_op, nullptr, surface_terms, *Bttr, Atnr, Atni, Btnr,
-      dbc_tdof_list, bmo.GetPermittivityField(), bmo.GetInvPermeabilityField());
+      dbc_tdof_list);
 
   Init(nd_fespace.GetComm());
 }
@@ -943,17 +943,16 @@ ModeEigenSolver::AssembleAttPreconditioner(double omega, double sigma) const
   const bool shifted = linear.pc_mat_shifted, real_pc = linear.pc_mat_real;
   const double mass_coeff = shifted ? std::abs(omega * omega) : (-omega * omega);
   const double shift_coeff = shifted ? std::abs(sigma) : (-sigma);
-  const auto *eps = bmo->GetPermittivityField();
-  const auto *mu = bmo->GetInvPermeabilityField();
+  const auto *eps = mat_op.GetPermittivityField();
+  const auto *mu = mat_op.GetPermeabilityField();
   const auto &permittivity =
       real_pc ? mat_op.GetPermittivityAbs() : mat_op.GetPermittivityReal();
   const auto nu =
       mode_assembly::GetTransverseInvPermeability(mat_op.GetInvPermeability(), normal);
-  auto eps_mass =
-      mode_assembly::MakeMaterialCoefficient(attr_to_mat, permittivity, mass_coeff, eps);
-  auto mu_mass = mode_assembly::MakeMaterialCoefficient(attr_to_mat, nu, shift_coeff, mu);
-  auto mu_curl = mode_assembly::MakeMaterialCoefficient(
-      attr_to_mat, mat_op.GetCurlCurlInvPermeability(), 1.0, mu);
+  auto eps_mass = MaterialPropertyCoefficient(attr_to_mat, permittivity, mass_coeff);
+  auto mu_mass = MaterialPropertyCoefficient(attr_to_mat, nu, shift_coeff);
+  auto mu_curl =
+      MaterialPropertyCoefficient(attr_to_mat, mat_op.GetCurlCurlInvPermeability(), 1.0);
   MaterialPropertyCoefficient fr(mat_op.MaxCeedAttribute());
   if (!eps)
   {
@@ -1150,16 +1149,15 @@ ModeEigenSolver::AssembleAnnPreconditioner(double omega) const
   // local frame.
   const auto &attr_to_mat = mat_op.GetAttributeToMaterial();
   const bool real_pc = linear.pc_mat_real;
-  const auto *eps = bmo->GetPermittivityField();
-  const auto *mu = bmo->GetInvPermeabilityField();
-  auto neg_muinv_func = mode_assembly::MakeMaterialCoefficient(
+  const auto *eps = mat_op.GetPermittivityField();
+  const auto *mu = mat_op.GetPermeabilityField();
+  auto neg_muinv_func = MaterialPropertyCoefficient(
       attr_to_mat,
       mode_assembly::GetTransverseInvPermeability(mat_op.GetInvPermeability(), normal),
-      -1.0, mu);
+      -1.0);
   const auto &permittivity =
       real_pc ? mat_op.GetPermittivityAbsScalar() : mat_op.GetPermittivityScalar();
-  auto eps_mass =
-      mode_assembly::MakeMaterialCoefficient(attr_to_mat, permittivity, omega * omega, eps);
+  auto eps_mass = MaterialPropertyCoefficient(attr_to_mat, permittivity, omega * omega);
   MaterialPropertyCoefficient fr(mat_op.MaxCeedAttribute());
   if (!eps)
   {

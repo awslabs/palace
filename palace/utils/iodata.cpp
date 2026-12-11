@@ -413,6 +413,13 @@ void IoData::WarnPermittivityModelDefects() const
 
 void IoData::CheckConfiguration()
 {
+  MFEM_VERIFY(
+      problem.type == ProblemType::BOUNDARYMODE ||
+          std::ranges::none_of(
+              domains.materials, [](const auto &m)
+              { return !m.permittivity_field.empty() || !m.permeability_field.empty(); }),
+      "Spatial material fields require the BoundaryMode solver!");
+
   // Mesh cracking of interior boundaries is no longer required for error estimation, and is
   // selected per boundary with the "Crack" option of impedance, rational impedance, and
   // conductivity boundaries.
@@ -805,9 +812,11 @@ void IoData::CheckConfiguration()
     MFEM_VERIFY(solver.boundary_mode.n >= 1,
                 "BoundaryMode solver requires at least one mode (n >= 1)!");
     const auto &bm = solver.boundary_mode;
-    const auto &eps = bm.permittivity_field;
-    const auto &mu = bm.permeability_field;
-    if (!eps.empty() || !mu.empty())
+    const bool has_eps = std::ranges::any_of(domains.materials, [](const auto &m)
+                                             { return !m.permittivity_field.empty(); });
+    const bool has_mu = std::ranges::any_of(domains.materials, [](const auto &m)
+                                            { return !m.permeability_field.empty(); });
+    if (has_eps || has_mu)
     {
       const auto &r = model.refinement;
       MFEM_VERIFY(bm.attributes.empty(),
@@ -819,52 +828,22 @@ void IoData::CheckConfiguration()
       MFEM_VERIFY(
           boundaries.farfield.empty() && domains.pml.empty(),
           "BoundaryMode material fields do not support absorbing boundaries or PML!");
-      MFEM_VERIFY(domains.postpro.energy.empty() && boundaries.postpro.dielectric.empty() &&
-                      boundaries.postpro.flux.empty(),
-                  "BoundaryMode material fields do not support energy, participation, or "
-                  "flux postprocessing!");
-      MFEM_VERIFY(mu.empty() ||
-                      std::ranges::none_of(boundaries.postpro.impedance,
-                                           [](const auto &item)
-                                           {
-                                             const auto &cfg = item.second;
-                                             return !cfg.current_path.empty() ||
-                                                    !cfg.current_attributes.empty();
-                                           }),
+      MFEM_VERIFY(boundaries.postpro.dielectric.empty() && boundaries.postpro.flux.empty(),
+                  "BoundaryMode material fields do not support interface dielectric or "
+                  "surface flux postprocessing!");
+      MFEM_VERIFY(!has_mu || std::ranges::none_of(boundaries.postpro.impedance,
+                                                  [](const auto &item)
+                                                  {
+                                                    const auto &cfg = item.second;
+                                                    return !cfg.current_path.empty() ||
+                                                           !cfg.current_attributes.empty();
+                                                  }),
                   "A permeability field does not support voltage-current impedance!");
-      for (const auto &field : {&eps, &mu})
-      {
-        for (int attr : field->attributes)
-        {
-          MFEM_VERIFY(
-              std::ranges::any_of(domains.materials,
-                                  [&](const auto &material)
-                                  {
-                                    return std::ranges::find(material.attributes, attr) !=
-                                           material.attributes.end();
-                                  }),
-              "Material field attribute " << attr << " has no configured material!");
-        }
-      }
       for (const auto &mat : domains.materials)
       {
-        const auto applies = [&](const auto &field)
-        {
-          return !field.empty() && std::ranges::any_of(mat.attributes, [&](int attr)
-                                                       { return field.AppliesTo(attr); });
-        };
-        const auto positive_scalar = [](const auto &property)
-        {
-          return property.s[0] > 0.0 && property.s[0] == property.s[1] &&
-                 property.s[0] == property.s[2];
-        };
-        MFEM_VERIFY(!applies(eps) || (positive_scalar(mat.epsilon_r) &&
-                                      !mat.HasFrequencyDependentPermittivity()),
-                    "A permittivity field requires a positive isotropic, nondispersive "
-                    "reference permittivity!");
-        MFEM_VERIFY(!applies(mu) || (positive_scalar(mat.mu_r) && mat.lambda_L == 0.0),
-                    "A permeability field requires positive isotropic reference "
-                    "permeability and no London depth!");
+        MFEM_VERIFY(
+            mat.permeability_field.empty() || mat.lambda_L == 0.0,
+            "A permeability field is incompatible with London depth on the same material!");
       }
     }
     if (!boundaries.lumpedport.empty())

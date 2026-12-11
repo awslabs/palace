@@ -7,9 +7,10 @@
 #include "../coeff/coeff_2_qf.h"
 #include "utils_22_qf.h"
 
-CEED_QFUNCTION(f_apply_hcurlhdiv_error_22)(void *__restrict__ ctx, CeedInt Q,
-                                           const CeedScalar *const *in,
-                                           CeedScalar *const *out)
+CEED_QFUNCTION_HELPER int Apply_hcurlhdiv_error_22(void *__restrict__ ctx, CeedInt Q,
+                                                   const CeedScalar *const *in,
+                                                   CeedScalar *const *out,
+                                                   const CeedScalar *field)
 {
   const CeedScalar *attr = in[0], *wdetJ = in[0] + Q, *adjJt = in[0] + 2 * Q, *u1 = in[1],
                    *u2 = in[2];
@@ -32,11 +33,34 @@ CEED_QFUNCTION(f_apply_hcurlhdiv_error_22)(void *__restrict__ ctx, CeedInt Q,
       AdjJt22(adjJt_loc, J_loc);
       MultBAx22(J_loc, coeff, u2_loc, v2_loc);
     }
+    if (field)
+    {
+      const CeedScalar root = sqrt(field[i]);
+      for (CeedInt d = 0; d < 2; ++d)
+      {
+        v1_loc[d] *= root;
+        v2_loc[d] /= root;
+      }
+    }
     v2_loc[0] -= v1_loc[0];
     v2_loc[1] -= v1_loc[1];
     v[i] = wdetJ[i] * (v2_loc[0] * v2_loc[0] + v2_loc[1] * v2_loc[1]);
   }
   return 0;
+}
+
+CEED_QFUNCTION(f_apply_hcurlhdiv_error_22)(void *__restrict__ ctx, CeedInt Q,
+                                           const CeedScalar *const *in,
+                                           CeedScalar *const *out)
+{
+  return Apply_hcurlhdiv_error_22(ctx, Q, in, out, NULL);
+}
+
+CEED_QFUNCTION(f_apply_hcurlhdiv_error_22_field)(void *__restrict__ ctx, CeedInt Q,
+                                                 const CeedScalar *const *in,
+                                                 CeedScalar *const *out)
+{
+  return Apply_hcurlhdiv_error_22(ctx, Q, in, out, in[3]);
 }
 
 CEED_QFUNCTION(f_apply_hdivhcurl_error_22)(void *__restrict__ ctx, CeedInt Q,

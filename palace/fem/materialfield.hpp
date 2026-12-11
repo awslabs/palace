@@ -36,10 +36,13 @@ struct CeedMaterialFieldData
 class MaterialField
 {
 public:
-  // Construct from a real scalar grid function. For permeability, invert after sampling.
-  MaterialField(const mfem::ParGridFunction &gf, bool reciprocal = false,
-                const std::unordered_map<int, double> &reference = {});
-  bool UsesReference() const { return !reference.empty(); }
+  // The grid function supplies the scalar property on each listed attribute. Other
+  // attributes retain a unit multiplier. Permeability is inverted after interpolation.
+  MaterialField(const mfem::Mesh &mesh, bool reciprocal);
+  MaterialField(const mfem::ParGridFunction &gf, bool reciprocal = false);
+  void Add(const mfem::ParGridFunction &gf, const std::vector<int> &attributes);
+  double Eval(int element, const mfem::IntegrationPoint &point) const;
+  std::unique_ptr<MaterialField> Inverse() const;
   ~MaterialField();
 
   MaterialField(const MaterialField &) = delete;
@@ -61,10 +64,10 @@ public:
   double GetLocalMax() const { return local_max; }
 
 private:
-  const mfem::ParGridFunction *gf;
+  const mfem::Mesh &mesh;
   bool reciprocal;
-  std::unordered_map<int, double> reference;
-  double local_max;
+  std::unordered_map<int, const mfem::ParGridFunction *> fields;
+  double local_max = 0.0;
   mutable ceed::CeedObjectMap<CeedMaterialFieldData> data;
 
   CeedMaterialFieldData BuildData(Ceed ceed, mfem::Geometry::Type geom,
