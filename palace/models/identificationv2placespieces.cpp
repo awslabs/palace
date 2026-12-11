@@ -20,8 +20,10 @@ std::vector<std::array<double, kServedTypes>> PlacesPieceSums(const StretchAppli
 {
   const auto &st = at.stations;
   const auto &starts = s.places_xi;
+  const auto &b = at.breakpoints;
   if (starts.size() < 2 || !app.fallback.empty() || f >= app.sums.size() ||
-      app.sums[f][0].empty() || st.empty() || app.stations.size() != st.size())
+      app.sums[f][0].empty() || st.empty() || app.stations.size() != st.size() ||
+      b.size() < 2)
   {
     return {};
   }
@@ -32,25 +34,47 @@ std::vector<std::array<double, kServedTypes>> PlacesPieceSums(const StretchAppli
       return {};
     }
   }
-  std::vector<std::array<double, kServedTypes>> out(starts.size(),
-                                                    std::array<double, kServedTypes>{});
+  // Each sub-interval's station sum (set 0, in station order).
+  std::vector<std::array<double, kServedTypes>> unit(b.size() - 1,
+                                                     std::array<double, kServedTypes>{});
   for (std::size_t j = 0; j < st.size(); j++)
   {
     if (st[j].set != 0)
     {
       continue;
     }
-    const auto next = std::upper_bound(starts.begin(), starts.end(), st[j].xi);
-    const auto k =
-        (next == starts.begin()) ? std::size_t{0} : std::size_t(next - starts.begin()) - 1;
+    if (st[j].interval >= unit.size())
+    {
+      return {};
+    }
+    const std::size_t k = st[j].interval;
     for (const TypeEnergy &e : app.stations[j].fields[f].energies)
     {
       for (std::size_t t = 0; t < kServedTypes; t++)
       {
         if (e.type == kServedTypeNames[t])
         {
-          out[k][t] += st[j].weight * e.energy;
+          unit[k][t] += st[j].weight * e.energy;
         }
+      }
+    }
+  }
+  // Each piece: the whole sum of every sub-interval it overlaps (a sub-interval straddling
+  // a piece's start in both pieces).
+  std::vector<std::array<double, kServedTypes>> out(starts.size(),
+                                                    std::array<double, kServedTypes>{});
+  for (std::size_t k = 0; k < starts.size(); k++)
+  {
+    const double lo = starts[k], hi = (k + 1 < starts.size()) ? starts[k + 1] : s.xi1;
+    for (std::size_t i = 0; i < unit.size(); i++)
+    {
+      if (!(std::min(b[i + 1], hi) - std::max(b[i], lo) > 0.0))
+      {
+        continue;
+      }
+      for (std::size_t t = 0; t < kServedTypes; t++)
+      {
+        out[k][t] += unit[i][t];
       }
     }
   }

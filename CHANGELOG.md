@@ -888,9 +888,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     carry their settled test's records. The image bar of a sample on its element (1e-10 x
     the element's scale + 64 ulps) is one function, `ElementPointLocator::ImageOffAndBar`,
     for the locators and the serving. Where the served set changed, its term weighs a served
-    section run of two pieces of places or more by its changed pieces alone (each with its
-    stations' served sums and its run's thin energy pro rata by the served share), not by the
-    whole run. Switch-off outputs unchanged.
+    section run of two pieces of places or more by its changed pieces alone, counted
+    cautiously (a piece takes the whole station sums of every sub-interval it overlaps and its
+    run's thin energy by that share; the changed pieces of one run at most the run's whole
+    weight), not by the whole run. Switch-off outputs unchanged.
   - IDENTIFICATION v2, THE SERVING'S SAMPLE ON ITS ELEMENT: THE IMAGE DECIDES (lane
     idv2-census, named edits E-21, E-21a, E-21b, E-21c; rulings CN-R48, CN-R50, CN-R51):
     a sample of a target interface is a point of its boundary element when the image of

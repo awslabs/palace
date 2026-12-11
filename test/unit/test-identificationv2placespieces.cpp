@@ -51,6 +51,13 @@ void AddRun(PassKit &kit, std::int64_t run, std::vector<double> places,
   StretchStations &at = kit.stations.emplace_back();
   StretchApplication &app = kit.applications.emplace_back();
   app.stretch = kit.stretches.size() - 1;
+  // Station j alone in sub-interval j: from 0, between neighbours' midpoints, to 100 um.
+  at.breakpoints = {0.0};
+  for (std::size_t j = 0; j + 1 < xi.size(); j++)
+  {
+    at.breakpoints.push_back(0.5 * (xi[j] + xi[j + 1]));
+  }
+  at.breakpoints.push_back(100.0);
   for (std::size_t j = 0; j < xi.size(); j++)
   {
     for (const int set : {0, 1})
@@ -75,22 +82,35 @@ void AddRun(PassKit &kit, std::int64_t run, std::vector<double> places,
 
 }  // namespace
 
-TEST_CASE("IdentificationV2 places pieces: a run's station sums cut by piece of places (a "
-          "station at a piece's start reads that piece; set 1 never); none where the run "
-          "has one piece, is not applied, has no sums at the part or holds a clipped "
-          "station",
-          "[identificationv2][Serial]")
+TEST_CASE(
+    "IdentificationV2 places pieces: a run's station sums by piece of places, counted "
+    "cautiously (a piece takes every sub-interval it overlaps whole; a straddling one "
+    "in both; a piece without a station its sub-interval's; set 1 never); none where "
+    "the run has one piece, is not applied, has no sums at the part or holds a "
+    "clipped station",
+    "[identificationv2][Serial]")
 {
   PassKit kit;
   AddRun(kit, 0, {0.0, 4.0, 7.0}, {1.0, 3.0, 4.0, 6.0, 8.0}, 0.5);
   const auto &app = kit.applications[0];
   const auto sums = PlacesPieceSums(app, kit.stations[0], kit.stretches[0], 1);
-  // Part 1 (x 2): [0, 4) 0.5 (1 + 2) x 2; [4, 7) 0.5 (3 + 4) x 2; [7, 100] 0.5 x 5 x 2.
+  // Part 1 (x 2): the sub-intervals [0, 2], [2, 3.5], [3.5, 5], [5, 7], [7, 100] sum 1, 2,
+  // 3, 4, 5 J (SA): [0, 4) overlaps the first three, [4, 7) the third and fourth (the
+  // straddling one in both), [7, 100] the last: 6, 7, 5 J, adding to more than the run's 15
+  // J.
   REQUIRE(sums.size() == 3);
-  CHECK(sums[0] == std::array<double, kServedTypes>{3.0, 6.0, 9.0});
+  CHECK(sums[0] == std::array<double, kServedTypes>{6.0, 12.0, 18.0});
   CHECK(sums[1] == std::array<double, kServedTypes>{7.0, 14.0, 21.0});
   CHECK(sums[2] == std::array<double, kServedTypes>{5.0, 10.0, 15.0});
   CHECK(PlacesPieceSums(app, kit.stations[0], kit.stretches[0], 2).empty());  // no part 2
+  // A piece holding no station, [4.2, 4.5) inside the sub-interval [3.5, 5]: never below
+  // its stations, it takes that sub-interval's whole 3 J (SA).
+  auto narrow = kit;
+  narrow.stretches[0].places_xi = {0.0, 4.2, 4.5, 7.0};
+  const auto n = PlacesPieceSums(app, narrow.stations[0], narrow.stretches[0], 1);
+  REQUIRE(n.size() == 4);
+  CHECK(n[1] == std::array<double, kServedTypes>{3.0, 6.0, 9.0});
+  CHECK(n[2] == std::array<double, kServedTypes>{7.0, 14.0, 21.0});  // [4.5, 7): 3 + 4
   auto one = kit;
   one.stretches[0].places_xi = {0.0};
   CHECK(PlacesPieceSums(app, one.stations[0], one.stretches[0], 0).empty());
@@ -114,8 +134,8 @@ namespace
 {
 
 // The held record of one long run on the root (R = 1 um; record 0 = run 0 over [0, hi] um
-// with ten pieces of places from every 10 um, served 1e-2 J and thin 5e-3 J by Type; E_cons
-// and N_T 1 J) with the pieces' sums `sums` (none: held whole).
+// with ten pieces of places from every 10 um, served 1e-2, 2e-2, 3e-2 J (SA, MS, MA) and
+// thin 5e-3 J by Type; E_cons and N_T 1 J) with the pieces' sums `sums` (none: held whole).
 std::shared_ptr<const ServedSetRecord>
 HeldLongRun(double hi,
             const std::map<std::size_t, std::vector<std::array<double, 3>>> &sums)
@@ -132,7 +152,7 @@ HeldLongRun(double hi,
   ServedSolve solve;
   ServedRecord &r = solve.records.emplace_back();
   r.record.field.field = 0, r.record.by = ServedBy::kSectionOwner, r.run = 0;
-  r.record.served = {1e-2, 1e-2, 1e-2}, r.record.thin = {5e-3, 5e-3, 5e-3};
+  r.record.served = {1e-2, 2e-2, 3e-2}, r.record.thin = {5e-3, 5e-3, 5e-3};
   solve.places_pieces = sums;
   solve.parts.emplace_back().totals.near_edge = {1.0, 1.0, 1.0};
   solve.parts.back().totals.consistent_total = 1.0;

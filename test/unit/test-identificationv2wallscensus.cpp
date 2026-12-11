@@ -237,7 +237,8 @@ TEST_CASE("IdentificationV2 walls census: THE PIECES OF PLACES through the secti
       mfem::Mesh::MakeCartesian3D(4, 1, 1, mfem::Element::TETRAHEDRON, 4.0, 1.0, 1.0);
   mfem::ParMesh mesh(comm, serial);
   // Run 0 on the last rank: pieces of places from 0, 4 and 7 um; one set-0 station in each
-  // (xi 1, 5, 8; weight 1; SA 1, MS 2, MA 3 J at both parts).
+  // (xi 1, 5, 8; weight 1; SA 1, MS 2, MA 3 J at both parts), each alone in its
+  // sub-interval [0, 3], [3, 6.5], [6.5, 10]: the pieces take 1 + 1, 1 + 1 and 1 J (SA).
   std::vector<SectionStretch> stretches(1);
   stretches[0].owner = 0, stretches[0].build = "s", stretches[0].xi1 = 10.0;
   stretches[0].places_xi = {0.0, 4.0, 7.0}, stretches[0].unread_places = {0, 0, 0};
@@ -248,9 +249,11 @@ TEST_CASE("IdentificationV2 walls census: THE PIECES OF PLACES through the secti
   if (rank == size - 1)
   {
     StretchApplication &app = apps.emplace_back();
+    stations[0].breakpoints = {0.0, 3.0, 6.5, 10.0};
     for (const double xi : {1.0, 5.0, 8.0})
     {
       Station &s = stations[0].stations.emplace_back();
+      s.interval = stations[0].stations.size() - 1;
       s.xi = xi, s.weight = 1.0, s.point = {xi / 3.0, 0.5, 0.5},
       s.tangent = {1.0, 0.0, 0.0};
       StationRecord &r = app.stations.emplace_back();
@@ -289,10 +292,9 @@ TEST_CASE("IdentificationV2 walls census: THE PIECES OF PLACES through the secti
   {
     REQUIRE(pieces.size() == 1);
     REQUIRE(pieces.at(0).size() == 3);
-    for (const auto &p : pieces.at(0))
-    {
-      CHECK(p == std::array<double, 3>{1.0, 2.0, 3.0});
-    }
+    CHECK(pieces.at(0)[0] == std::array<double, 3>{2.0, 4.0, 6.0});
+    CHECK(pieces.at(0)[1] == std::array<double, 3>{2.0, 4.0, 6.0});
+    CHECK(pieces.at(0)[2] == std::array<double, 3>{1.0, 2.0, 3.0});
   }
   CHECK((rank == 0 || pieces.empty()));
 }

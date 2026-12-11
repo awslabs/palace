@@ -80,18 +80,23 @@ inline constexpr double kServedSetEndToleranceR = 1e-6;
 // key the held pieces of the runs (of both levels; a run's pieces of places, each with its
 // own weight: ServedSetRecord) overlapping a piece of its union that entered or left, the
 // pieces longer than q_s; a record or a run's piece weighs |served| + |thin| of the Type
-// (the records are signed: the sum bounds a record's served - thin). Its term, 100 J / |U|
-// / log2(N / N_anchor) (U = p x E_cons, the row's corrected energy at the level), is ADDED
-// to the row's move a doubling against the same bar T (the word names the term that kept a
-// row).
+// (the records are signed: the sum bounds a record's served - thin). TWO PROPERTIES OF A
+// RUN'S PIECES: (i) a piece's served part is counted cautiously, never below its own
+// stations (the whole station sum of every sub-interval it overlaps: PlacesPieceSums);
+// (ii) the changed pieces of one run add at most the run's whole weight, so the term is
+// never above the run held whole and equals it when the whole run changed. Its term, 100 J
+// / |U| / log2(N / N_anchor) (U = p x E_cons, the row's corrected energy at the level), is
+// ADDED to the row's move a doubling against the same bar T (the word names the term that
+// kept a row).
 // WHERE IT IS NOT A BOUND (the narrow re-check; ruling CN-R46): (1) a serving change that
 // keeps the owner keys and the unions (a new answer under its key; a re-partition of runs
 // inside an unchanged union) shows in the move only; (2) pieces within q R have no record;
 // (3) E_cons moves with the changed pieces' cell mismatch, which is not in J (the E_raw
-// column has no such move); (4) a run's piece holds its run's thin energy pro rata by its
-// served share, which bounds the piece's own thin only where the two are in proportion
-// along the run. A BOXED ROW (ruling CN-R43 (a)): its term is the whole run's
-// bound over the box's own value, so a change far from the box can only hold it MARGINAL.
+// column has no such move); (4) a run's piece holds its run's thin energy by its served
+// share, not from the piece's own cells: a bound of the piece's own thin only where the two
+// are in proportion along the run (the cautious served sum makes that share larger). A
+// BOXED ROW (ruling CN-R43 (a)): its term is the whole run's bound over the box's own
+// value, so a change far from the box can only hold it MARGINAL.
 inline constexpr const char *kResolutionServedSetHeld = "SERVED-SET-HELD";
 inline constexpr std::size_t kServedSetTypes =
     3;  // SA, MS, MA (the serving's kServedTypes)
@@ -112,6 +117,10 @@ struct ServedSetRun
 {
   std::array<double, 2> s{};  // [s_lo, s_hi], or a piece's [start, end]
   ServedSetWeight weight{};
+  // A run held as its pieces: each piece's run index (-1: a run held whole) and the run's
+  // whole weight, which its changed pieces together never exceed (CompareServedSets).
+  std::int64_t run = -1;
+  ServedSetWeight whole{};
 };
 struct ServedSetRecord
 {
@@ -247,9 +256,10 @@ std::string RouteDigest(const ServingRoute &route);
 // intervals, held pieces, bytes) printed in the level's stage line. A placement's record
 // carries every Type its entry stores: the record is the field's, the same for each of its
 // Types. A served run's record with its pieces of places in solve.places_pieces is held as
-// those pieces (their served sums; the record's thin pro rata by their served share); it is
-// held whole (as one piece) where it has one piece, is raw, or a Type's thin has no served
-// share to follow.
+// those pieces (their cautious served sums; the record's thin by each piece's served sum
+// over the record's served value; each with the run's whole weight, its cap); it is held
+// whole (as one piece) where it has one piece, is raw, or a Type's thin has no served value
+// to share it.
 std::shared_ptr<const ServedSetRecord> ServedSetRecordOf(const ServingRoute &route,
                                                          const ServedSolve &solve,
                                                          std::int32_t field, MPI_Comm comm);
