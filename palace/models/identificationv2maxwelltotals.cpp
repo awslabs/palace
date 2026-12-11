@@ -141,13 +141,55 @@ cutcell::CellIntegrand MaxwellCellIntegrand(const mfem::ParGridFunction &E_re,
     throw std::invalid_argument("MaxwellCellIntegrand: the two parts on one space of a "
                                 "vector-valued (Nedelec) collection");
   }
-  return [&E_re, &E_im, e = mfem::Vector(dim), d = mfem::Vector(dim)](
-             mfem::ElementTransformation &T, const mfem::DenseMatrix &eps) mutable
+  // ONE SHAPE EVALUATION A POINT FOR BOTH PARTS: GridFunction::GetVectorValue of an own
+  // element's vector-valued field is its dofs (GetElementVDofs, GetSubVector,
+  // InvTransformPrimal), CalcVShape at the transformation's point and MultTranspose; the
+  // two parts share the element and the point, so the dofs are taken once an element (at
+  // its first point: the fields do not change while the integrand is used) and the shapes
+  // once a point, and each part's value is the same product of the same numbers:
+  // GetVectorValue's, bit for bit. Another transformation (not an own element) is
+  // evaluated by GetVectorValue itself.
+  struct Element
   {
-    E_re.GetVectorValue(T, T.GetIntPoint(), e);
+    int number = -1, vdim = 0;
+    const mfem::FiniteElement *fe = nullptr;
+    mfem::Array<int> vdofs;
+    mfem::DofTransformation doftrans;
+    mfem::Vector re, im;
+    mfem::DenseMatrix vshape;
+  };
+  return [&E_re, &E_im, fespace, dim, at = Element(), e = mfem::Vector(dim),
+          d = mfem::Vector(dim)](mfem::ElementTransformation &T,
+                                 const mfem::DenseMatrix &eps) mutable
+  {
+    if (T.ElementType != mfem::ElementTransformation::ELEMENT ||
+        T.ElementNo >= fespace->GetNE())
+    {
+      E_re.GetVectorValue(T, T.GetIntPoint(), e);
+      eps.Mult(e, d);
+      const double re = e * d;
+      E_im.GetVectorValue(T, T.GetIntPoint(), e);
+      eps.Mult(e, d);
+      return MaxwellWhole(re, e * d);
+    }
+    if (T.ElementNo != at.number)
+    {
+      at.number = T.ElementNo;
+      fespace->GetElementVDofs(at.number, at.vdofs, at.doftrans);
+      at.fe = fespace->GetFE(at.number);
+      E_re.GetSubVector(at.vdofs, at.re);
+      at.doftrans.InvTransformPrimal(at.re);
+      E_im.GetSubVector(at.vdofs, at.im);
+      at.doftrans.InvTransformPrimal(at.im);
+      at.vdim = std::max(dim, at.fe->GetRangeDim());
+      at.vshape.SetSize(at.fe->GetDof(), at.vdim);
+    }
+    at.fe->CalcVShape(T, at.vshape);
+    e.SetSize(at.vdim);
+    at.vshape.MultTranspose(at.re, e);
     eps.Mult(e, d);
     const double re = e * d;
-    E_im.GetVectorValue(T, T.GetIntPoint(), e);
+    at.vshape.MultTranspose(at.im, e);
     eps.Mult(e, d);
     return MaxwellWhole(re, e * d);
   };
