@@ -548,6 +548,10 @@ public:
 struct PlaneWaveData
 {
 public:
+  // Excitation index (positive), shared with the ports. An excitation has at most one
+  // plane wave.
+  int excitation = 0;
+
   // Volume attributes of the total-field region, inside the Huygens surface. The plane wave
   // is injected on the boundary of this region, which must be surrounded by vacuum.
   std::vector<int> attributes = {};

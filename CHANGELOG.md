@@ -110,6 +110,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     `config["Boundaries"]["Postprocessing"]["Voltage"]` entries must be positive, as every
     other `"Index"`. SchemaVer 7-0-0
     [PR 1370](https://github.com/awslabs/palace/pull/1370).
+  - The `"Index"` of a `config["Domains"]["PlaneWave"]` entry identifies the plane wave,
+    and the new required `"Excitation"` is its excitation index, which it can share with
+    ports. An excitation can have only one plane wave. The `"PlaneWave"` lists of the
+    `"Excitations"` in `palace.json` hold the `"Index"` of the plane waves.
+    [PR 1370](https://github.com/awslabs/palace/pull/1370).
 
 #### Performance Improvements
 
