@@ -12,7 +12,8 @@
 # middle part (between its vertex ladders) each end is a break and each piece takes today's rule (ceil(length / t) equal
 # intervals); inside a vertex ladder an end is one more rung unless a station lies within CURE_TOL_UM; an end at the
 # curve's end point is a node already. CURE_ENDS[] = the plan points of the ends for the plan mesh in hand (empty:
-# today's stations); CURE_RECORD[] counts the stations made (devcut/mesher.jl sets and reads both around each mesh).
+# today's stations); CURE_RECORD[] counts the stations made and the shortest interval the cure made, beside a rung it
+# inserted or in the middle part (devcut/mesher.jl sets and reads both around each mesh).
 const CURE_ENDS = Ref{Vector{Tuple{Float64, Float64}}}(Tuple{Float64, Float64}[])
 const CURE_TOL_UM = 1.0e-6
 const CURE_ZERO = (cuts=0, in_ladder=0, shortest_um=Inf)
@@ -44,6 +45,7 @@ function cure_curve_nodes(curve, tangential_um::Float64, radial_um::Float64, phi
     tail = vcat(length_um .- reverse(ladder_b), length_um)
     breaks = Float64[start]
     in_ladder = 0
+    shortest = Inf   # the shortest interval the cure made: beside a rung it inserted and in the middle part
     for s in cuts
         if s <= start + CURE_TOL_UM || s >= stop - CURE_TOL_UM
             side = s <= start + CURE_TOL_UM ? head : tail   # inside a ladder: one more rung, unless a station already
@@ -51,6 +53,8 @@ function cure_curve_nodes(curve, tangential_um::Float64, radial_um::Float64, phi
                 push!(side, s)
                 sort!(side)
                 in_ladder += 1
+                i = searchsortedfirst(side, s)
+                shortest = min(shortest, i > 1 ? s - side[i - 1] : Inf, i < length(side) ? side[i + 1] - s : Inf)
             end
         elseif s - breaks[end] > CURE_TOL_UM
             push!(breaks, s)
@@ -58,7 +62,6 @@ function cure_curve_nodes(curve, tangential_um::Float64, radial_um::Float64, phi
     end
     push!(breaks, stop)
     middle = Float64[]
-    shortest = Inf
     for i = 1:(length(breaks) - 1)
         a, b = breaks[i], breaks[i + 1]
         m = max(1, ceil(Int, (b - a) / tangential_um - 1.0e-6))

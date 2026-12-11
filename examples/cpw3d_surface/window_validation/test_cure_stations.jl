@@ -43,6 +43,11 @@ end
     @test xs(base)[2:5] ≈ [0.03, 0.07, 0.15, 0.31]
     n, rec = cured(E10, [(0.10, 0.0)]; phi_a=q)                                         # C5: between two rungs
     @test at(n, 0.10) && length(n) == length(base) + 1 && rec.in_ladder == 1 && rec.cuts == 1
+    @test abs(rec.shortest_um - 0.03) < 1.0e-12                                         # its rung's interval recorded
+    n, rec = cured(E10, [(0.0703, 0.0)]; phi_a=q)                                       # C5b: 3e-4 um beside a rung
+    @test at(n, 0.0703) && rec.in_ladder == 1 && abs(rec.shortest_um - 3.0e-4) < 1.0e-12
+    n, rec = cured(E10, [(9.90, 0.0)]; phi_b=q)                                         # C5c: the far end's ladder
+    @test at(n, 9.90) && rec.in_ladder == 1 && abs(rec.shortest_um - 0.03) < 1.0e-12
     n, rec = cured(E10, [(0.07 + 5.0e-7, 0.0)]; phi_a=q)                                # C6: within 1e-6 of a rung
     @test n == base && rec.cuts == 0
     n, rec = cured(E10, [(0.31, 0.0)]; phi_a=q)                                         # C7: at the ladder's last rung
