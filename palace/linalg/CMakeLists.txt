@@ -17,6 +17,7 @@ target_sources(${LIB_TARGET_NAME}
   ${CMAKE_CURRENT_SOURCE_DIR}/complexcoarse.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/complexcsr.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/cudss.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/denseldlt.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/densematrix.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/directschur.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/distrelaxation.cpp
