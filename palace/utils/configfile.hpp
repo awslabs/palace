@@ -1603,8 +1603,8 @@ public:
   // the whole, or hierarchically, over the tree of a nested dissection of its partition
   // over the processes (see HierarchicalSchurSolver). The tree's groups of processes hold
   // at most leaf_size unknowns, or are single processes; 0 for its default, which follows
-  // the order in the hierarchical condensation (see DrivenSubstructure::Factor) and is
-  // kNestedDissectionLeafRows for MUMPS's ordering.
+  // the order and the processes in the hierarchical condensation (see
+  // DrivenSubstructure::Factor) and is kNestedDissectionLeafRows for MUMPS's ordering.
   EnvironmentCondensation condensation = EnvironmentCondensation::DEFAULT;
   long long leaf_size = 0;
 
