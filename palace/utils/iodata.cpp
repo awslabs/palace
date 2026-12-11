@@ -615,6 +615,21 @@ void IoData::CheckConfiguration()
     }
   }
 
+  // A far-field surface on a periodic boundary cuts through the periodic structure instead
+  // of enclosing it or crossing the cell over it, so its integral is not a far field.
+  {
+    const auto periodic = boundaries.GetPeriodicAttributes();
+    for (auto attr : boundaries.postpro.farfield.attributes)
+    {
+      MFEM_VERIFY(!std::ranges::binary_search(periodic, attr),
+                  "FarField attribute "
+                      << attr
+                      << " is a periodic boundary (a donor or receiver "
+                         "attribute of Boundaries.Periodic): the far-field "
+                         "surface must not lie on a periodic boundary!");
+    }
+  }
+
   // Check that the provided domain and boundary objects are all supported by the requested
   // problem type.
   if (problem.type == ProblemType::DRIVEN)
@@ -1266,21 +1281,6 @@ void IoData::CheckConfiguration()
   MFEM_VERIFY(solver.linear.type != LinearSolver::CUDSS,
               "Linear solver cuDSS requested but Palace was not built with cuDSS support!");
 #endif
-  // A far-field surface on a periodic boundary cuts through the periodic structure instead
-  // of enclosing it or crossing the cell over it, so its integral is not a far field.
-  {
-    const auto periodic = boundaries.GetPeriodicAttributes();
-    for (auto attr : boundaries.postpro.farfield.attributes)
-    {
-      MFEM_VERIFY(!std::ranges::binary_search(periodic, attr),
-                  "FarField attribute "
-                      << attr
-                      << " is a periodic boundary (a donor or receiver "
-                         "attribute of Boundaries.Periodic): the far-field "
-                         "surface must not lie on a periodic boundary!");
-    }
-  }
-
 #if !defined(PALACE_WITH_PARMETIS)
   if (solver.linear.sym_factorization == SymbolicFactorization::PARMETIS)
   {
