@@ -2464,9 +2464,16 @@ void PostOperator<solver_t>::MeasureSParameter() const
                        fem_op->GetWavePortOp().GetPort(drive_port_idx).d_offset)
             : std::complex<double>{1.0, 0.0};
 
-    // Iterate over observation lumped ports.
+    // Iterate over observation lumped ports. Next to the excitation of a plane wave, only
+    // the Floquet port S-parameters are written (PostOperatorCSV::InitializePortS), so
+    // those of the lumped and wave ports are not printed either.
+    const bool port_s = excitations.HasSParameters();
     for (const auto &[idx, data] : fem_op->GetLumpedPortOp())
     {
+      if (!port_s)
+      {
+        continue;
+      }
       auto &vi = measurement_cache.lumped_port_vi.at(idx);
       vi.S /= drive_weight;
       if (drive_port_type == PortType::LumpedPort && idx == drive_port_idx)
@@ -2484,6 +2491,10 @@ void PostOperator<solver_t>::MeasureSParameter() const
     // Iterate over observation wave ports.
     for (const auto &[idx, data] : fem_op->GetWavePortOp())
     {
+      if (!port_s)
+      {
+        continue;
+      }
       auto &vi = measurement_cache.wave_port_vi.at(idx);
       vi.S /= drive_weight;
       if (drive_port_type == PortType::WavePort && idx == drive_port_idx)
