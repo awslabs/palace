@@ -676,8 +676,12 @@ RouteIdentification(const config::ElectrostaticSolverData::ResponseCorrectionDat
     }
     StopOnRootText(comm, plan_stop);
   }
-  MFEM_VERIFY(request.preflight_only || version4->run == StoreRunKind::kElectrostatic,
-              kVersion4MaxwellNotWiredStop);
+  // A Maxwell run on the new route (lane idv2-wire-mx, MX5b; QM8): post-processing only.
+  MFEM_VERIFY(request.preflight_only || version4->run == StoreRunKind::kElectrostatic ||
+                  (!request.IncludesSelfConsistent() &&
+                   request.translational_domain_correction !=
+                       ResponseCorrection::TranslationalDomainCorrection::FIXED_FLUX),
+              kVersion4MaxwellParkedModeStop);
   MFEM_VERIFY(request.preflight_only || iodata.model.refinement.max_it == 0,
               kVersion4AdaptiveNotWiredStop);
   return route;

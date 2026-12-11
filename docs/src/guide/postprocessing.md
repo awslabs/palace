@@ -204,7 +204,11 @@ file. These include:
     is not served by them (raw unless the library holds a model of its own law) and the run
     names it. See
     [Maxwell response correction](../reference.md#Maxwell-response-correction)
-    for the supported geometry and confidence limits.
+    for the supported geometry and confidence limits. With a Version-4 library and the
+    developer switch `"IdentificationV2"`, an eigenmode or driven run is the raw run and
+    only its surface participations are corrected after the solve, every converged mode or
+    post-processed frequency a field of its own (see
+    [Identification v2 on a Maxwell field](../reference.md#Identification-v2-on-a-Maxwell-field)).
     The energies (J) of these outputs are time averages, as the other energies of a
     frequency-domain solution: in eigenmode and boundary-mode simulations they are one
     half of the values of *Palace* before version 0.20.0, in port-driven simulations they

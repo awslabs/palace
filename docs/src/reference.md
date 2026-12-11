@@ -3736,6 +3736,85 @@ fraction, not a statistical confidence interval.
 The implementation and validation work required for production use is tracked in the
 [thin-metal surface-response roadmap](developer/surface_response_roadmap.md).
 
+#### Identification v2 on a Maxwell field
+
+With `"IdentificationV2": true` (it needs `"Developer": true`) and a Version-4 library
+(the store of identification v2), an eigenmode or driven run is the raw thin-metal run:
+its solve, its frequencies, the quality factors of its ports and their energy
+participations are unchanged, and none of the corrections above is applied. After the
+solve, the surface participations are corrected by post-processing alone, by the same
+route as an electrostatic run's: each near-edge owner is served by a stored model, by its
+section runs, or left raw and counted by a word. The fields are held in volts and served
+in batches of at most 16 (a memory cap, not physics: the held fields take 16 fields x 2
+vectors x the field's size; each batch prints its bytes): an eigenmode run's converged
+modes, a batch when 16 are held and the rest after its mode loop; a driven run's
+post-processed fields (a uniform sweep's solved field a step, an adaptive sweep's field
+expanded at each output frequency, of every excitation; its reduced post-processing is
+not used on this route); what belongs to the mesh is still formed once a batch. A run with
+no converged mode serves nothing and says so.
+
+The stored models are electrostatic. A Maxwell field drives them through its potential on
+the placed wall, read from the line integrals of `E` along the wall's edges, for its real
+and imaginary parts apart; a part whose wall does not hold each conductor at one
+potential, within 2 % of the field's largest conductor potential difference, is not served
+by its model: the owner falls back to its own section runs, and a section run failing the
+same reading keeps its thin energy raw (both counted `CONDUCTORS`). The stored models are
+read against their own pass's largest difference, the section runs against the larger of
+it and their own (the scale), so the stored side is the stricter: a stored model it sends to
+its section runs may lie within the bar of the final scale, and those are counted. The two
+parts' energies are then
+combined with the time-average weight `1/2` of a complex peak phasor, as Palace's raw
+energies are, so that a mode or a driven solution is one field for the totals and the
+rows. The near-edge premise is quasi-static: the library radius `R` must be small against
+the wavelength. The reading's 2 % bar does not check that: it checks that the wall's field
+is one pattern of conductor potentials (its edge integrals a gradient, each conductor at
+one potential, to within the bar), whatever its cause.
+
+Per field the log prints the totals line (the raw total `E_raw`, the participations'
+denominator `U = E_elec + E_cap`; the energy-consistent total `E_cons`), the ledgers', the
+rows' and the coverage lines of each type, and the reading (the sections' largest
+conductor potential difference, the scale and the count of stored models read
+`CONDUCTORS` within the bar of it); once, the feet that anchor no wall and the words of the
+route. A NAMED LIMIT of the Maxwell route: a wall component that meets a conductor only on
+its far face is anchored through its foot on the nearer sheet plane, accepted where any
+device metal face lies within the foot's reach (`0.01 R`, 0.019 um at R = 1.9 um); that the
+face is the group's own conductor is not checked, so a foot within its reach of a second
+conductor is not detected (the smallest gap between two conductors measured on two
+device windows, 0.12 um, is six times that reach; full chips not measured). Per field the premise line is information, with no bar: `kR` (`k` from the field's
+frequency and the largest `sqrt(eps_r mu_r)` of the materials, `R` the library's) and,
+over the served owners, the largest loop residual of a stored model's read (the part of
+the wall's edge integrals that is not a gradient, over both parts), misclosure of a
+section run and reading (each conductor's departure from one potential), both over the
+owner's own wall scale, and imaginary share; `palace.json`'s `Reading` holds them (`kR`,
+`LargestLoopResidual3D`, `LargestMisclosureOwnSections`, `LargestReadingOwn`,
+`LargestImaginaryShare`), and each record of `surface-response-owners.csv` its own
+(`residual`, `departure`; NaN where the record has none: not read, or read on a wall
+without an own scale, its `word` or `by` says why, and the premise line counts the served
+ones) with its `frequency` and `excitation`. `Reading` also holds
+`ServedShareReadingOwnBeyondBar` per type: the share of the served energy in owners whose
+reading over their own wall scale passes 2 %, served because the bar reads the run's
+largest difference (an open question, read on the runs; neither way shown). Each row of `surface-participation.csv` carries `p corrected` over `E_cons` and
+`p corrected over the raw total` over `E_raw`, at the mode's index or the driven step, its
+frequency and its excitation; `palace.json` holds `SurfaceResponse.V2Serving` (one entry
+a field in `Fields`: `Source`, `Frequency` (GHz), `Excitation`, `RawTotal` and
+`ConsistentTotal` (J), `CoveredShare`, `PiecesWithoutD`, `DriveOwners`, per type `Types`
+(`Raw`, `Corrected`, `NearEdge`, `ByCause`, `RawByWord` in J; `L5` and `RowsResidual`
+relative), `BoxedRows`, `MA`, `BoundaryWedges`, `Reading` (`SectionsAmax`, `Scale` and
+`Amax3D` in V; counts; the contact departures over the wall's own scale) and `PortInCell`
+(a count); once, `Words`, `Records`, `MaLibraryConvergenceBar`, `FeetOffMetal`,
+`FeetBeyondThickness` and `PortFacePoints`) and, with `"PatchEnergy": true`,
+`surface-response-owners.csv` lists the served records. A field's outputs do not depend
+on its batch-mates: each field reads its own section runs only (an owner's runs at the
+fields where it falls back), and both per-record files list their rows by source: within
+a source the per-owner file lists the 3D owners' records by owner, then the section
+records (owner -1) by run, and the per-run file its rows by run. Palace's own outputs stay
+the thin run's: the frequencies and quality factors, the ports' participations, `surface-Q.csv`
+(its `p` and `Q` are raw) and, in a driven run, a synthesized circuit's interface
+matrices. Every row of this route reads `DO-NOT-USE` until its resolution census exists. A
+Maxwell run on a Version-4 library asking for a self-consistent correction
+(`CorrectionMode` `"SelfConsistent"` or `"Both"`) or a fixed-flux one stops by name, as
+does one with adaptive mesh refinement.
+
 ### Coverage of the response correction
 
 Every corrected run (both solve families) measures how much of the surface energy the

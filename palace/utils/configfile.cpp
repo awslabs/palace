@@ -2447,6 +2447,16 @@ ElectrostaticSolverData::ElectrostaticSolverData(const json &electrostatic,
           "identification v2, a development path; set \"Developer\": true in the same "
           "response-correction block to use it!");
     }
+    // The old route's keys given (presence, not value): refused by name at load where an
+    // eigenmode or driven run holds identification v2's route (ruling WM-R58 m6).
+    for (const char *key : {"Magnetic", "ConductorConsistency", "TraceCoupling",
+                            "MortarOversampling", "SolveTol", "AllowElectricOnlyFallback"})
+    {
+      if (correction.contains(key))
+      {
+        data.old_route_keys.emplace_back(key);
+      }
+    }
     const std::string correction_mode =
         correction.value("CorrectionMode", "PostprocessOnly");
     if (correction_mode == "PostprocessOnly")

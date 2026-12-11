@@ -1873,6 +1873,12 @@ public:
     // (palace/models/identificationv2.hpp). Not a parked option: not in developer_options.
     bool identification_v2 = false;
 
+    // The old route's keys this block gives ("Magnetic", "ConductorConsistency",
+    // "TraceCoupling", "MortarOversampling", "SolveTol", "AllowElectricOnlyFallback"),
+    // in that order: an eigenmode or driven run holding identification v2's route refuses
+    // them by name at load (identv2::MaxwellRouteRefusalAtLoad); presence, not value.
+    std::vector<std::string> old_route_keys;
+
     // The parked options this block selects, in the order the parser met them (with the
     // switch on): printed in one log line and recorded in palace.json as
     // SurfaceResponse.Developer. Mutable: the mesh load and the library read append the

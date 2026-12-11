@@ -191,6 +191,20 @@ struct WalkSettings
   const std::vector<MirrorPlane> *planes = nullptr;
   double mirror_band = 0.0, mirror_tolerance = 0.0;
   bool record_holders = false;
+  // The Maxwell line pieces (lane idv2-wire-mx, ruling WM-R2 QM3): with record_visits the
+  // cells each placed triangle's walk visited on this rank are kept (WalkedWalls::visits).
+  bool record_visits = false;
+};
+
+// A placed triangle whose walk visited cells of this rank (record_visits; the mirror's
+// second walk is not recorded): its owner rank and index there, its placed orientation and
+// vertices (as the walk read them) and the visited cells, sorted.
+struct WalkVisit
+{
+  int owner = 0, orientation = 1;
+  std::int64_t triangle = 0;
+  std::array<Point3, 3> vertex{};
+  std::vector<int> elements;
 };
 
 // A PLACED TRIANGLE AFTER THE WALK, on its owner rank (design note 19.8 (5), (6), 19.9): a
@@ -227,7 +241,8 @@ struct HeldPoint
 // (7 a triangle: the sum of its four quantised corners, a property of the mesh; an extended
 // point's the extending cell's; {-1, -1, -1} none). `centroid_starts`: triangles with no
 // vertex start (each on a crack or in no cell) started from their centroid's decision
-// point. The cell rank's: the points its cells hold, ordered by (owner, triangle, q).
+// point. The cell rank's: the points its cells hold, ordered by (owner, triangle, q), and
+// with record_visits the triangles that visited its cells, ordered by (owner, triangle).
 struct WalkedWalls
 {
   std::vector<std::size_t> offsets;
@@ -236,6 +251,7 @@ struct WalkedWalls
   std::vector<Lattice3> holders;
   std::size_t centroid_starts = 0;
   std::vector<HeldPoint> held_points;
+  std::vector<WalkVisit> visits;
 };
 
 // THE WALK (design note 19.4 (2), 19.8, 19.9): every placed triangle of the rank's block

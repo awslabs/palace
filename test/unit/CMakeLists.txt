@@ -136,8 +136,16 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2cellread.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2serving.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2servingenergies.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2maxwelllines.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2maxwellserving.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2segmentflood.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2maxwellfeet.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2maxwellsections.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2maxwelltotals.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2maxwellsolve.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2servingcells.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2electrostaticserving.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2maxwellrun.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2contactruns.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2elementimage.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-initialguess.cpp
@@ -330,6 +338,10 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|IntelLLVM")
            ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2ownercellsboxes.cpp
            ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2expansions.cpp
            ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2cellread.cpp
+           ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2maxwelllines.cpp
+           ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2maxwellserving.cpp
+           ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2maxwellfeet.cpp
+           ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2maxwellsections.cpp
     APPEND PROPERTY COMPILE_OPTIONS "-ffp-contract=off"
   )
 endif()

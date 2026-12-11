@@ -725,10 +725,25 @@ void ContactRecords(const StoredEntry &entry, const MaxwellWall &wall,
 
 MaxwellWall PrepareMaxwellWall(const StoredEntry &entry,
                                std::span<const std::uint8_t> sheet,
-                               std::span<const double> sheet_planes, MaxwellAnchor anchor)
+                               std::span<const double> sheet_planes, MaxwellAnchor anchor,
+                               std::span<const std::uint8_t> far_off)
 {
   MaxwellWall wall;
   wall.anchor = anchor;
+  if (!far_off.empty() && far_off.size() != entry.group.size())
+  {
+    throw std::invalid_argument("PrepareMaxwellWall: the far-face mask has " +
+                                std::to_string(far_off.size()) + " flags for " +
+                                std::to_string(entry.group.size()) + " vertices");
+  }
+  // THE GUARD'S MASK (WM-R5 Q2) AND THE CONTACT SLIVERS (WM-R13): the flags the anchors,
+  // the pools and the segments read, a masked contact (a FAR-FACE vertex of the guard, a
+  // SHEET vertex of a CONTACT-SLIVER piece) read as free there; the checks read `sheet`.
+  std::vector<std::uint8_t> flags(sheet.begin(), sheet.end());
+  for (std::size_t v = 0; v < far_off.size() && v < flags.size(); v++)
+  {
+    flags[v] = (far_off[v] && flags[v] != kWallVertexFree) ? kWallVertexFree : flags[v];
+  }
   std::string refusal = WallRefusal(entry, sheet, sheet_planes);
   const std::size_t n = entry.group.size(), nt = entry.cells.size() / 3;
   if (refusal.empty())
@@ -782,11 +797,11 @@ MaxwellWall PrepareMaxwellWall(const StoredEntry &entry,
       std::sort(neighbours.begin(), neighbours.end());
     }
     BuildComponents(n, adjacency, wall.component);
-    refusal = BuildAnchors(entry, sheet, wall, on_sheet, on_far);
+    refusal = BuildAnchors(entry, flags, wall, on_sheet, on_far);
   }
   if (refusal.empty())
   {
-    BuildSegments(entry, sheet, sheet_planes, wall, on_sheet);
+    BuildSegments(entry, flags, sheet_planes, wall, on_sheet);
   }
   if (refusal.empty())
   {

@@ -40,6 +40,7 @@
 #include "models/boundarymodeoperator.hpp"
 #include "models/cornertracebasis.hpp"
 #include "models/identificationv2.hpp"
+#include "models/identificationv2maxwellrun.hpp"
 #include "models/identificationv2wiring.hpp"
 #include "models/laplaceoperator.hpp"
 #include "models/materialoperator.hpp"
@@ -3235,10 +3236,12 @@ void CheckResponseLibraryAtLoad(const IoData &iodata, MPI_Comm comm, bool prefli
   {
     LibraryCheckLibrary inputs;
     std::vector<LibraryCheckRow> version4_rows;  // identification v2's own rows
+    bool version4 = false;                       // the route held (E-24)
     try
     {
       if (identv2::RouteLibrary(*request) == identv2::LibraryRoute::kVersion4)
       {
+        version4 = true;
         auto check = identv2::ReadVersion4LoadCheck(
             *request, iodata.units.GetMeshLengthRelativeScale());
         inputs = std::move(check.library);
@@ -3283,6 +3286,21 @@ void CheckResponseLibraryAtLoad(const IoData &iodata, MPI_Comm comm, bool prefli
     level = report.stop ? 2 : report.Empty() && substrate_line.conditional.empty() ? 0 : 1;
     RecordLibraryMismatch(report, *request);
     record = LibraryMismatchJson(request->library_mismatch).dump();
+    // Identification v2's Maxwell route: its refusals at load, by name (named edit E-24;
+    // rulings WM-R58 m6, m7, WM-R60); a throw is a refusal, told on every rank below.
+    std::string refusal;
+    try
+    {
+      refusal = identv2::MaxwellRouteRefusalAtLoad(iodata, *request, version4);
+    }
+    catch (const std::exception &e)
+    {
+      refusal = e.what();
+    }
+    if (!refusal.empty())
+    {
+      message += refusal + "\n", level = 2;
+    }
   }
   Mpi::Broadcast(1, &level, 0, comm);
   for (std::string *text : {&message, &record})
@@ -35956,9 +35974,9 @@ void SurfaceResponseOperator::ConfigureMaxwellResponse(
     }
     else
     {
-      local_config = BuildAutomaticResponseData3D(iodata, fespace.GetParMesh(), mat_op,
-                                                  *request, true, &local_diagnostics,
-                                                  nullptr, &local_statistics, film_seam);
+      local_config = BuildAutomaticResponseData3D(
+          iodata, fespace.GetParMesh(), mat_op, *request, true, &local_diagnostics, nullptr,
+          &local_statistics, film_seam, &serving_route);
     }
     MFEM_VERIFY(!impedance_rule_candidate || dimension == 3,
                 "The impedance-metal rule's candidate is built on three-dimensional meshes "
@@ -36035,6 +36053,13 @@ void SurfaceResponseOperator::ConfigureMaxwellResponse(
   {
     raw_fallback = true;
     geometry_ledger.Enforce("Maxwell surface-response configuration");
+    return;
+  }
+  // IDENTIFICATION v2's ROUTE (lane idv2-wire-mx, MX5b): a Version-4 library's full run
+  // holds the route and no configuration: the raw form at construction (the driver saves
+  // this record, releases the operator, runs the thin solve and serves the route after it).
+  if (serving_route)
+  {
     return;
   }
   // The mirror planes for the fail-closed check of the Maxwell line samples (no mirror in
