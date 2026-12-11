@@ -3323,6 +3323,25 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     beside their grid functions. The node's memory peak of a library leg, a spike right
     after the loop with the factorization still held, is gone. Every output is unchanged.
 
+  - THE CELL MATRIX'S BASIS VALUES KEPT BY THE POINT: the cut-cell matrix of a library leg
+    (`"CellMatrix"`) evaluated the field's and the transformation's nodal bases at every
+    rule point (an LU solve of each, a point); the points repeat from element to element,
+    so their values are kept by the element and the bits of the point (at most 120,000
+    points a table; a point past the cap is evaluated as before) and the transformation's
+    Jacobian, weight and point follow by MFEM's own steps. On a 3D leg at one process the
+    pass takes about two thirds of its time (9.9 to 6.7 s); every value is unchanged to the
+    bit. A stage line of the log says at how many points the values were kept.
+
+  - THE CELL MATRIX'S WORK SPREAD OVER THE WAITING PROCESSES: the elements a cell meets sit
+    on few processes while the others wait (88 to 95 % of them on a library leg). A process
+    whose candidates weigh more than 1.5 times the mean (`kCellMatrixGiverFactor`) now hands
+    them all out, in chunks of 64 elements and rounds of at most 64 MiB a taker
+    (`kCellMatrixRoundBytes`), to processes below the mean, which compute them by the same
+    routine; it adds the returned entries in its own element order, so every value is
+    unchanged to the bit. The routine returns the upper triangle as summed and the lower one
+    as its mirror (the stored table holds j >= i). A failure on one process stops every
+    process with its text. A stage line says how many elements were handed out.
+
   - THE BATCHED INTERFACE EVALUATION of the interface response matrices (ruling AC-R2 Q4;
     always on): the N coefficients of the pass share, at each sample, the neighbour
     transformations and the normal made by the first one

@@ -9,11 +9,13 @@
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <limits>
 #include <memory>
 #include <numbers>
+#include <optional>
 #include <random>
 #include <sstream>
 #include <string>
@@ -1239,7 +1241,398 @@ TEST_CASE("CutCellRule cell matrix equal at every rank count",
   }
 }
 
+// The bits of n doubles equal.
+bool SameBits(const double *a, const double *b, int n)
+{
+  return std::memcmp(a, b, sizeof(double) * static_cast<std::size_t>(n)) == 0;
+}
+
+TEST_CASE("CutCellRule the kept basis values are MFEM's evaluations to the bit",
+          "[CutCell][Serial]")
+{
+  // ReferenceValueTable against FiniteElement::CalcDShape and CalcShape and against the
+  // element transformation's Jacobian, inverse, weight and Transform, bit for bit, at the
+  // points of the cut rules of the fixture's cell (each point read twice: evaluated, then
+  // kept), with and without curved Nodes, in 2D and 3D.
+  for (const int dim : {2, 3})
+  {
+    for (const int nodes : {0, 2})
+    {
+      auto mesh = FixtureMesh(dim, nodes);
+      const auto cell = FixtureCell(dim);
+      mfem::H1_FECollection fec(3, dim);
+      mfem::FiniteElementSpace fespace(&mesh, &fec);
+      cutcell::ReferenceValueTable field_values(false), geometry_values(true);
+      mfem::IsoparametricTransformation T;
+      cutcell::ElementRules rules;
+      mfem::DenseMatrix dshape, jacobian, inverse;
+      mfem::Vector x, y;
+      int points = 0, equal = 0;
+      for (int e = 0; e < mesh.GetNE(); e++)
+      {
+        mesh.GetElementTransformation(e, &T);
+        if (!cutcell::BuildElementRules(T, cell, 4, rules))
+        {
+          continue;
+        }
+        const auto &fe = *fespace.GetFE(e);
+        for (const auto &rule : rules.level)
+        {
+          for (int i = 0; i < rule.GetNPoints(); i++)
+          {
+            const auto &ip = rule.IntPoint(i);
+            T.SetIntPoint(&ip);
+            dshape.SetSize(fe.GetDof(), dim);
+            fe.CalcDShape(ip, dshape);
+            T.Transform(ip, y);
+            for (int pass = 0; pass < 2; pass++)
+            {
+              double weight = 0.0;
+              geometry_values.Transform(*T.GetFE(), T.GetPointMat(), ip, jacobian, inverse,
+                                        weight, x);
+              const auto &kept = field_values.Get(fe, ip).dshape;
+              const double expected = T.Weight();
+              points++;
+              equal +=
+                  (SameBits(kept.GetData(), dshape.GetData(), dshape.Height() * dim) &&
+                   SameBits(jacobian.GetData(), T.Jacobian().GetData(), dim * dim) &&
+                   SameBits(inverse.GetData(), T.InverseJacobian().GetData(), dim * dim) &&
+                   SameBits(&weight, &expected, 1) &&
+                   SameBits(x.GetData(), y.GetData(), dim))
+                      ? 1
+                      : 0;
+            }
+          }
+        }
+      }
+      INFO("dim " << dim << ", nodes " << nodes << ": " << equal << " of " << points);
+      CHECK(points > 1000);
+      CHECK(equal == points);
+      CHECK(field_values.PastCap() == 0);
+    }
+  }
+}
+
+TEST_CASE("CutCellRule the kept basis values past the table's cap", "[CutCell][Serial]")
+{
+  // kMaxPoints distinct points fill the table; a further point is evaluated at each call,
+  // counted, and gives CalcShape's and CalcDShape's bits as a kept point does; a kept point
+  // read again is not counted.
+  constexpr std::size_t cap = cutcell::ReferenceValueTable::kMaxPoints, extra = 50;
+  mfem::H1_TriangleElement fe(2);
+  cutcell::ReferenceValueTable table(true);
+  mfem::DenseMatrix dshape(fe.GetDof(), 2);
+  mfem::Vector shape(fe.GetDof());
+  const auto point = [](std::size_t k)
+  {
+    mfem::IntegrationPoint ip;
+    ip.Init(0);
+    ip.x = 0.25 * static_cast<double>(k) / static_cast<double>(cap + extra);
+    ip.y = 0.5 * ip.x + 0.125;
+    return ip;
+  };
+  int compared = 0, equal = 0;
+  for (std::size_t k = 0; k < cap + extra; k++)
+  {
+    const auto ip = point(k);
+    const auto &values = table.Get(fe, ip);
+    if (k % 997 == 0 || k >= cap)
+    {
+      fe.CalcDShape(ip, dshape);
+      fe.CalcShape(ip, shape);
+      compared++;
+      equal += (SameBits(values.dshape.GetData(), dshape.GetData(), 2 * fe.GetDof()) &&
+                SameBits(values.shape.GetData(), shape.GetData(), fe.GetDof()))
+                   ? 1
+                   : 0;
+    }
+  }
+  CHECK(table.Kept() == cap);
+  CHECK(table.PastCap() == extra);
+  table.Get(fe, point(7));
+  CHECK(table.PastCap() == extra);
+  CHECK(compared > static_cast<int>(extra));
+  CHECK(equal == compared);
+}
+
+TEST_CASE("CutCellRule the candidates' class is the first exit of the element rules",
+          "[CutCell][Serial]")
+{
+  // ElementCandidateClass against BuildElementRules on every element of the fixtures: -1
+  // (no candidate) gives no point, 1 (wholly inside) gives points; both -1 and candidates
+  // are met (a curved 3D fixture has no element wholly inside).
+  for (const int dim : {2, 3})
+  {
+    for (const int nodes : {0, 1, 2})
+    {
+      auto mesh = FixtureMesh(dim, nodes);
+      const auto cell = FixtureCell(dim);
+      mfem::IsoparametricTransformation T;
+      cutcell::ElementRules rules;
+      std::array<int, 3> count = {}, wrong = {};
+      for (int e = 0; e < mesh.GetNE(); e++)
+      {
+        mesh.GetElementTransformation(e, &T);
+        const int kind = cutcell::ElementCandidateClass(T, cell);
+        const bool built = cutcell::BuildElementRules(T, cell, 4, rules);
+        count[kind + 1]++;
+        wrong[kind + 1] += ((kind < 0 && built) || (kind > 0 && !built)) ? 1 : 0;
+      }
+      INFO("dim " << dim << ", nodes " << nodes << ": classes -1 / 0 / 1 " << count[0]
+                  << " / " << count[1] << " / " << count[2]);
+      CHECK(wrong == std::array<int, 3>{});
+      CHECK(count[0] > 0);
+      CHECK(count[1] + count[2] > 0);
+    }
+  }
+}
+
+// The fixture's cell matrix on a distributed mesh: three interpolated fields of order 3.
+cutcell::CellMatrix
+FixtureCellMatrix(mfem::ParMesh &mesh, int dim, bool axisymmetric,
+                  std::optional<double> giver_factor,
+                  const cutcell::Permittivity &epsilon = FixturePermittivity,
+                  std::size_t round_bytes = cutcell::kCellMatrixRoundBytes)
+{
+  mfem::H1_FECollection fec(3, dim);
+  mfem::ParFiniteElementSpace fespace(&mesh, &fec);
+  std::vector<mfem::ParGridFunction> gf;
+  gf.reserve(3);
+  for (int i = 0; i < 3; i++)
+  {
+    gf.emplace_back(&fespace);
+    mfem::FunctionCoefficient f(
+        [i](const mfem::Vector &x)
+        { return std::sin(0.7 * x(0) + i) * std::cos(0.5 * x(1)) + (i + 1) * x(0); });
+    gf.back().ProjectCoefficient(f);
+  }
+  std::vector<const mfem::Vector *> fields = {&gf[0], &gf[1], &gf[2]};
+  // Without a factor: the routine's default arguments.
+  return giver_factor
+             ? cutcell::AssembleCellMatrix(fespace, fields, epsilon, FixtureCell(dim),
+                                           axisymmetric, *giver_factor, round_bytes)
+             : cutcell::AssembleCellMatrix(fespace, fields, epsilon, FixtureCell(dim),
+                                           axisymmetric);
+}
+
+// A partition of the fixture: the cell's candidates on process 0 but every m-th one (m =
+// 1 / (1 - share); none at share 1) on the last process; the remaining elements in turn on
+// the processes after 0.
+std::vector<int> CandidatePartition(mfem::Mesh &serial, int dim, int size, double share)
+{
+  std::vector<int> part(serial.GetNE(), 0), candidates;
+  const auto cell = FixtureCell(dim);
+  mfem::IsoparametricTransformation T;
+  for (int e = 0; e < serial.GetNE(); e++)
+  {
+    serial.GetElementTransformation(e, &T);
+    if (cutcell::ElementCandidateClass(T, cell) >= 0)
+    {
+      candidates.push_back(e);
+    }
+    else
+    {
+      part[e] = (size > 1) ? 1 + e % (size - 1) : 0;
+    }
+  }
+  const auto m =
+      (share < 1.0) ? static_cast<std::size_t>(std::lround(1.0 / (1.0 - share))) : 0;
+  for (std::size_t k = 0; k < candidates.size(); k++)
+  {
+    part[candidates[k]] = (m > 0 && k % m == m - 1) ? size - 1 : 0;
+  }
+  return part;
+}
+
+// Every entry and moment of two cell matrices the same bits.
+bool SameCellMatrix(const cutcell::CellMatrix &a, const cutcell::CellMatrix &b)
+{
+  bool same = true;
+  for (int l = 0; l < 2; l++)
+  {
+    const int n = a.matrix[l].Height();
+    same = same && b.matrix[l].Height() == n &&
+           a.moments[l].size() == b.moments[l].size() &&
+           SameBits(a.matrix[l].GetData(), b.matrix[l].GetData(), n * n) &&
+           SameBits(a.moments[l].data(), b.moments[l].data(),
+                    static_cast<int>(a.moments[l].size()));
+  }
+  return same;
+}
+
+// This process's totals of two cell matrices, each total's running sum and compensation,
+// the same bits: the same addends added in the same order.
+bool SameProcessTotals(const cutcell::CellMatrix &a, const cutcell::CellMatrix &b)
+{
+  bool same = true;
+  for (int l = 0; l < 2; l++)
+  {
+    const auto &x = a.process_totals[l], &y = b.process_totals[l];
+    same = same && !x.empty() && x.size() == y.size() &&
+           SameBits(x.data(), y.data(), static_cast<int>(x.size()));
+  }
+  return same;
+}
+
+TEST_CASE("CutCellRule cell matrix handed out equals computed in place to the bit",
+          "[CutCell][Serial][Parallel]")
+{
+  // At this process count, the fixture's cell matrix with its candidates handed out against
+  // none handed out (giver_factor +inf) on the same partition: every entry and moment the
+  // same bits, the lower triangle the upper's mirror, and on every process its totals'
+  // running sums and compensations the same bits (it adds the records in its own element
+  // order, wherever they were computed). Partitions: every candidate on process 0 (it
+  // gives them all; the others hold none and take), and METIS's; plans: the default
+  // (kCellMatrixGiverFactor, also as the default argument) and 0 (every holder of a chunk
+  // gives). 2D and 3D, with and without curved Nodes, axisymmetric in 2D, two attributes.
+  // The order of the additions shows in the running sums at 3 or more processes (two
+  // takers or more: chunk order is not taker order).
+  MPI_Comm comm = Mpi::World();
+  const int size = Mpi::Size(comm);
+  const double none = std::numeric_limits<double>::infinity();
+  REQUIRE(cutcell::kCellMatrixGiverFactor == 1.5);
+  for (const int dim : {2, 3})
+  {
+    for (const int nodes : {0, 2})
+    {
+      for (const bool axisymmetric : {false, true})
+      {
+        if (axisymmetric && dim == 3)
+        {
+          continue;
+        }
+        auto serial = FixtureMesh(dim, nodes);
+        SetTwoAttributes(serial);
+        auto part = CandidatePartition(serial, dim, size, 1.0);
+        for (const bool metis : {false, true})
+        {
+          mfem::ParMesh mesh(comm, serial, metis ? nullptr : part.data());
+          const auto reference = FixtureCellMatrix(mesh, dim, axisymmetric, none);
+          const auto plain = FixtureCellMatrix(mesh, dim, axisymmetric, std::nullopt);
+          const auto constant =
+              FixtureCellMatrix(mesh, dim, axisymmetric, cutcell::kCellMatrixGiverFactor);
+          const auto every = FixtureCellMatrix(mesh, dim, axisymmetric, 0.0);
+          INFO("dim " << dim << ", nodes " << nodes << ", axisymmetric " << axisymmetric
+                      << ", METIS " << metis << ", " << size << " processes: handed out "
+                      << plain.elements_handed_out << " by " << plain.givers << " to "
+                      << plain.takers << "; every holder: " << every.elements_handed_out);
+          CHECK(reference.givers == 0);
+          CHECK(reference.moments[1][0] > 0.0);
+          CHECK(SameCellMatrix(plain, reference));
+          CHECK(SameCellMatrix(every, reference));
+          CHECK(SameProcessTotals(plain, reference));
+          CHECK(SameProcessTotals(every, reference));
+          // The default argument is the named constant: the same plan.
+          CHECK(plain.givers == constant.givers);
+          CHECK(plain.takers == constant.takers);
+          CHECK(plain.elements_handed_out == constant.elements_handed_out);
+          if (size > 1 && !metis)
+          {
+            CHECK(plain.givers == 1);
+            CHECK(plain.takers == size - 1);
+            CHECK(plain.elements_handed_out > 0);
+          }
+          bool mirrored = true;
+          for (int l = 0; l < 2; l++)
+          {
+            for (int j = 0; j < 3; j++)
+            {
+              for (int i = 0; i < j; i++)
+              {
+                mirrored =
+                    mirrored && SameBits(&plain.matrix[l](i, j), &plain.matrix[l](j, i), 1);
+              }
+            }
+          }
+          CHECK(mirrored);
+        }
+      }
+    }
+  }
+}
+
+TEST_CASE("CutCellRule cell matrix handed out over several rounds equals computed in place",
+          "[CutCell][Serial][Parallel]")
+{
+  // A leg's giver sends its chunks in rounds of kCellMatrixRoundBytes of inputs a taker;
+  // the fixture's fit in one. Here rounds of one chunk a taker (round_bytes 1) on the 3D
+  // fixture with every candidate on process 0: every entry and moment the same bits as
+  // computed in place and as one round. At 2 processes one taker takes every chunk in a
+  // round of its own; at 8 processes seven takers take 4 rounds (28 chunks) and, with
+  // curved Nodes, 8 rounds (55 chunks: the last one short). The rounds are counted from
+  // the chunk of 64 elements (CellMatrixPass); each process's totals are compared too.
+  MPI_Comm comm = Mpi::World();
+  const int size = Mpi::Size(comm);
+  const double none = std::numeric_limits<double>::infinity();
+  const double giver_factor = cutcell::kCellMatrixGiverFactor;
+  REQUIRE(cutcell::kCellMatrixRoundBytes == std::size_t(64) << 20);
+  for (const int nodes : {0, 2})
+  {
+    auto serial = FixtureMesh(3, nodes);
+    SetTwoAttributes(serial);
+    auto part = CandidatePartition(serial, 3, size, 1.0);
+    mfem::ParMesh mesh(comm, serial, part.data());
+    const auto reference = FixtureCellMatrix(mesh, 3, false, none);
+    const auto one_round = FixtureCellMatrix(mesh, 3, false, giver_factor);
+    const auto rounds =
+        FixtureCellMatrix(mesh, 3, false, giver_factor, FixturePermittivity, 1);
+    const std::int64_t chunks = (rounds.elements_handed_out + 63) / 64;
+    const std::int64_t count =
+        (rounds.takers > 0) ? (chunks + rounds.takers - 1) / rounds.takers : 0;
+    INFO("nodes " << nodes << ", " << size << " processes: " << rounds.elements_handed_out
+                  << " handed out in " << chunks << " chunks to " << rounds.takers
+                  << " takers, " << count << " rounds of one chunk a taker");
+    CHECK(reference.givers == 0);
+    CHECK(SameCellMatrix(one_round, reference));
+    CHECK(SameCellMatrix(rounds, reference));
+    CHECK(SameProcessTotals(rounds, reference));
+    CHECK(rounds.elements_handed_out == one_round.elements_handed_out);
+    if (size > 1)
+    {
+      CHECK(rounds.givers == 1);
+      CHECK(rounds.takers == size - 1);
+      CHECK(count >= 2);
+    }
+  }
+}
+
+TEST_CASE("CutCellRule cell matrix a stop on one process told on every process",
+          "[CutCell][Parallel]")
+{
+  // Nine tenths of the fixture's candidates on process 0 (a giver), every tenth on the last
+  // one (a taker with candidates of its own). The permittivity fails on one process: on the
+  // last, in its own elements after it served its giver; on process 0, while it packs its
+  // hand-out. Every process stops with the failing process's text (none waits on another).
+  MPI_Comm comm = Mpi::World();
+  const int size = Mpi::Size(comm);
+  if (size < 2)
+  {
+    SUCCEED("one process: nothing is handed out");
+    return;
+  }
+  auto serial = FixtureMesh(3, 0);
+  auto part = CandidatePartition(serial, 3, size, 0.9);
+  mfem::ParMesh mesh(comm, serial, part.data());
+  const auto plan = FixtureCellMatrix(mesh, 3, false, std::nullopt);
+  REQUIRE(plan.givers == 1);
+  for (const int failing : {size - 1, 0})
+  {
+    const cutcell::Permittivity epsilon = [&](int attribute, mfem::DenseMatrix &eps)
+    {
+      if (Mpi::Rank(comm) == failing)
+      {
+        throw std::runtime_error("an injected permittivity failure");
+      }
+      FixturePermittivity(attribute, eps);
+    };
+    CHECK_THROWS_WITH(FixtureCellMatrix(mesh, 3, false, std::nullopt, epsilon),
+                      Catch::Matchers::ContainsSubstring(fmt::format(
+                          "process {:d}: an injected permittivity failure", failing)));
+  }
+}
+
 TEST_CASE("CutCellRule pruned equals uniform on a curved mesh", "[CutCell][Serial]")
+
 {
   // ERRATA E6 (4): on a curved element the pruning radius must bound the curved
   // sub-element. With order-2 Nodes |J| has degree 3 and the rule's order is 2p - 2 + 3, so

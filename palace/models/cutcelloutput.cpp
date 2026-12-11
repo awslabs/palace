@@ -143,9 +143,16 @@ void WriteCellMatrices(const IoData &iodata, const MaterialOperator &mat_op,
   }
   const double length = iodata.units.Dimensionalize<VT::LENGTH>(1.0);
   const int n = static_cast<int>(fields.size());
+  std::int64_t points_kept = 0, points_past_cap = 0, handed_out = 0;
+  int givers = 0, takers = 0;
   for (const auto &cell : cells)
   {
     const auto result = AssembleCellMatrix(fespace, fields, epsilon, cell, axisymmetric);
+    points_kept += result.points_kept;
+    points_past_cap += result.points_past_cap;
+    handed_out += result.elements_handed_out;
+    givers = std::max(givers, result.givers);
+    takers = std::max(takers, result.takers);
     MFEM_VERIFY(result.moments[0][0] > 0.0 && result.moments[1][0] > 0.0,
                 "Electrostatic \"CellMatrix\": the cell of owned slot "
                     << cell.Slot() << " holds no meshed volume!");
@@ -187,6 +194,16 @@ void WriteCellMatrices(const IoData &iodata, const MaterialOperator &mat_op,
       mesh.GetComm(),
       " Cut-cell matrices: {:d} owned slot(s), {:d} sources, levels 2 and 3: {:.2f} s\n",
       static_cast<int>(cells.size()), n, elapsed.count());
+  Mpi::Print(
+      mesh.GetComm(),
+      " Cut-cell matrices' basis values: kept at {:d} points, {:d} evaluated past the "
+      "cap of {:d} a table (over the processes and cells)\n",
+      points_kept, points_past_cap, ReferenceValueTable::kMaxPoints);
+  Mpi::Print(
+      mesh.GetComm(),
+      " Cut-cell matrices' spread: {:d} elements handed out (over the cells), by at most "
+      "{:d} giver(s) to {:d} taker(s) a cell\n",
+      handed_out, givers, takers);
 }
 
 }  // namespace palace::cutcell
