@@ -2244,6 +2244,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     its column size capped at a quarter of its narrowest gap (`far_law.jl`, `mesher.jl far_plane_sizes`). Until
     part 3 the law's stations take no cure station. No Palace code or output changes.
 
+  - THE FAR RECIPE `p10b-recipe-13`, PART 3: THE LAW WITH THE CURE: under `law` the stations along a metal
+    edge are a subset of the cured stations (today's and the owned stretches' ends), and no end's station is
+    dropped (`far_law.jl law_subset_nodes`). No Palace code or output changes.
+
   - THE BUILD LIST'S 20th COLUMN `sample` (P10BC-R102, R104 (1)): one word a leg row of the device-cut
     builder's build list, read by the run harness (a model with a row not `-` keeps its full records
     whole): `count` the count check's leg, `gap` the gap check's leg, `level3` every row of the third

@@ -17,11 +17,9 @@ const CURE_ENDS = Ref{Vector{Tuple{Float64, Float64}}}(Tuple{Float64, Float64}[]
 const CURE_TOL_UM = 1.0e-6
 const CURE_ZERO = (cuts=0, in_ladder=0, shortest_um=Inf)
 const CURE_RECORD = Ref{Any}(CURE_ZERO)
-function cure_curve_nodes(curve, tangential_um::Float64, radial_um::Float64, phi_a::Float64, phi_b::Float64;
-                          row_law::Symbol=:today)
-    nodes, nl = vertex_graded_curve_nodes(curve, tangential_um, radial_um, phi_a, phi_b; row_law=row_law)
-    isempty(CURE_ENDS[]) && return nodes, nl
-    length_um = point_distance(curve.a, curve.b)
+# the cure's ends inside a metal curve: their distances from its point a, sorted (an end within CURE_TOL_UM of the curve's
+# line, more than CURE_TOL_UM from both end points: an end at an end point is a node already)
+function cure_cuts(curve, length_um::Float64)
     ux, uy = (curve.b[1] - curve.a[1]) / length_um, (curve.b[2] - curve.a[2]) / length_um
     cuts = Float64[]
     for p in CURE_ENDS[]
@@ -29,8 +27,15 @@ function cure_curve_nodes(curve, tangential_um::Float64, radial_um::Float64, phi
         s = dx * ux + dy * uy
         abs(dx * uy - dy * ux) <= CURE_TOL_UM && CURE_TOL_UM < s < length_um - CURE_TOL_UM && push!(cuts, s)
     end
+    return sort!(cuts)
+end
+function cure_curve_nodes(curve, tangential_um::Float64, radial_um::Float64, phi_a::Float64, phi_b::Float64;
+                          row_law::Symbol=:today)
+    nodes, nl = vertex_graded_curve_nodes(curve, tangential_um, radial_um, phi_a, phi_b; row_law=row_law)
+    isempty(CURE_ENDS[]) && return nodes, nl
+    length_um = point_distance(curve.a, curve.b)
+    cuts = cure_cuts(curve, length_um)
     isempty(cuts) && return nodes, nl
-    sort!(cuts)
     ladder_a = isnan(phi_a) ? Float64[] : vertex_ladder_stations(length_um, tangential_um, radial_um, phi_a; row_law=row_law)
     ladder_b = isnan(phi_b) ? Float64[] : vertex_ladder_stations(length_um, tangential_um, radial_um, phi_b; row_law=row_law)
     start = isempty(ladder_a) ? 0.0 : ladder_a[end]
@@ -71,8 +76,8 @@ function cure_curve_nodes(curve, tangential_um::Float64, radial_um::Float64, phi
     return out, nl
 end
 
-# THE STATIONS OF ONE METAL CURVE in a thick mesh (PolygonWindowMesh's band): the law's where it acts (FAR_LAW[]), else
-# the cure's (today's where no end lies on it).
+# THE STATIONS OF ONE METAL CURVE in a thick mesh (PolygonWindowMesh's band): the law's where it acts (FAR_LAW[]: a
+# subset of the cure's stations), else the cure's (today's where no end lies on it).
 far_curve_nodes(curve, curves, t::Float64, radial::Float64, phi_a::Float64, phi_b::Float64; row_law::Symbol=:today) =
     far_law_on() ? law_curve_nodes(curve, curves, t, radial, phi_a, phi_b; row_law=row_law) :
     cure_curve_nodes(curve, t, radial, phi_a, phi_b; row_law=row_law)
@@ -134,23 +139,30 @@ end
 far_tau_curve(p, t::Float64, curve, curves) =
     min(far_tau(p, t), max(t, far_facing(p, curve, curves) / B8_DIVISOR))
 
-# THE LAW'S STATIONS OF A METAL CURVE ARE A SUBSET OF TODAY'S (the far-mesh page: inside the neighbourhood and at the
-# wall the columns along the edges are today's): today's stations at the sheet's base size, the vertex ladders kept
-# whole; in the middle part a run of today's stations becomes one interval while the integral of ds / A along it, by the
-# trapezoid rule on today's stations, is at most one part; A = the law's tau at each station (the base size where a
-# ladder ends), smoothed at slope 1 both ways.
+# THE LAW'S STATIONS OF A METAL CURVE ARE A SUBSET OF THE CURE'S (the far-mesh page: inside the neighbourhood and at the
+# wall the columns along the edges are today's; ruling FR-R2 Q1: the subset is taken from the cured stations and an
+# end's station is never dropped): today's stations at the sheet's base size with the owned stretches' ends
+# (cure_curve_nodes), the vertex ladders kept whole; in the middle part a run of those stations becomes one interval
+# while the integral of ds / A along it, by the trapezoid rule on the stations, is at most one part, and no end lies
+# inside it; A = the law's tau at each station (the base size where a ladder ends), smoothed at slope 1 both ways.
 function law_subset_nodes(curve, curves, tangential_um::Float64, radial_um::Float64, phi_a::Float64, phi_b::Float64;
                           row_law::Symbol=:today)
-    nodes, nl = vertex_graded_curve_nodes(curve, tangential_um, radial_um, phi_a, phi_b; row_law=row_law)
+    nodes, nl = cure_curve_nodes(curve, tangential_um, radial_um, phi_a, phi_b; row_law=row_law)   # today's and the ends
     length_um = point_distance(curve.a, curve.b)
-    na = isnan(phi_a) ? 0 : length(vertex_ladder_stations(length_um, tangential_um, radial_um, phi_a; row_law=row_law))
-    nb = isnan(phi_b) ? 0 : length(vertex_ladder_stations(length_um, tangential_um, radial_um, phi_b; row_law=row_law))
-    first, last = na + 1, length(nodes) - nb
+    ladder_a = isnan(phi_a) ? Float64[] : vertex_ladder_stations(length_um, tangential_um, radial_um, phi_a; row_law=row_law)
+    ladder_b = isnan(phi_b) ? Float64[] : vertex_ladder_stations(length_um, tangential_um, radial_um, phi_b; row_law=row_law)
+    start = isempty(ladder_a) ? 0.0 : ladder_a[end]
+    stop = isempty(ladder_b) ? length_um : length_um - ladder_b[end]
+    along = [point_distance(curve.a, p) for p in nodes]
+    first = findlast(x -> x <= start + CURE_TOL_UM, along)   # the middle part: from a's last rung (or a) to b's (or b)
+    last = findfirst(x -> x >= stop - CURE_TOL_UM, along)
     last - first >= 2 || return nodes, nl
-    d = [point_distance(curve.a, nodes[i]) for i = first:last]
+    d = along[first:last]
+    cuts = cure_cuts(curve, length_um)
+    pinned = [any(abs(x - s) <= CURE_TOL_UM for s in cuts) for x in d]   # the cure: an end's station is never dropped
     A = [far_tau_curve(nodes[i], tangential_um, curve, curves) for i = first:last]
-    na > 0 && (A[1] = tangential_um)
-    nb > 0 && (A[end] = tangential_um)
+    isempty(ladder_a) || (A[1] = tangential_um)
+    isempty(ladder_b) || (A[end] = tangential_um)
     for i = 2:length(A)
         A[i] = min(A[i], A[i - 1] + (d[i] - d[i - 1]))
     end
@@ -162,7 +174,8 @@ function law_subset_nodes(curve, curves, tangential_um::Float64, radial_um::Floa
     while i < length(A)
         j = i + 1
         part = 0.5 * (d[j] - d[i]) * (1.0 / A[i] + 1.0 / A[j])
-        while j < length(A) && part + 0.5 * (d[j + 1] - d[j]) * (1.0 / A[j] + 1.0 / A[j + 1]) <= 1.0 + 1.0e-9
+        while j < length(A) && !pinned[j] &&
+              part + 0.5 * (d[j + 1] - d[j]) * (1.0 / A[j] + 1.0 / A[j + 1]) <= 1.0 + 1.0e-9
             part += 0.5 * (d[j + 1] - d[j]) * (1.0 / A[j] + 1.0 / A[j + 1])
             j += 1
         end
@@ -172,14 +185,14 @@ function law_subset_nodes(curve, curves, tangential_um::Float64, radial_um::Floa
     return vcat(nodes[1:(first - 1)], [nodes[first + k - 1] for k in keep], nodes[(last + 1):end]), nl
 end
 
-# the law's stations of one metal curve: today's where tau is the base size at every sub-step's middle point (the
-# sub-steps: FAR_SUB_STEP_UM at most), else law_subset_nodes
+# the law's stations of one metal curve: the cure's (today's and the ends) where tau is the base size at every sub-step's
+# middle point (the sub-steps: FAR_SUB_STEP_UM at most), else law_subset_nodes
 function law_curve_nodes(curve, curves, t::Float64, radial::Float64, phi_a::Float64, phi_b::Float64; row_law::Symbol=:today)
     length_um = point_distance(curve.a, curve.b)
     m = max(1, ceil(Int, length_um / FAR_SUB_STEP_UM))
     at(s) = (curve.a[1] + (curve.b[1] - curve.a[1]) * s / length_um, curve.a[2] + (curve.b[2] - curve.a[2]) * s / length_um)
     all(far_tau_curve(at(length_um * (i - 0.5) / m), t, curve, curves) <= t * (1.0 + 1.0e-12) for i = 1:m) &&
-        return vertex_graded_curve_nodes(curve, t, radial, phi_a, phi_b; row_law=row_law)
+        return cure_curve_nodes(curve, t, radial, phi_a, phi_b; row_law=row_law)
     return law_subset_nodes(curve, curves, t, radial, phi_a, phi_b; row_law=row_law)
 end
 

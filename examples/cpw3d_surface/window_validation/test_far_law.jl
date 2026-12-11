@@ -70,3 +70,27 @@ end
     @test factors("law"; gap=0.8, b11=true)[1:2] == (4.0, 4.0)                      # the exemption is the same rule
     @test factors("law"; gap=2.0)[3:4] == (4.0, 4.0)                                # (d) after (b) and (c)
 end
+# THE LAW WITH THE CURE (ruling FR-R2 Q1): the law's stations are a subset of the cured stations; no end is dropped
+function with_ends(f, ends)
+    P.CURE_ENDS[] = ends
+    P.CURE_RECORD[] = P.CURE_ZERO
+    try
+        return f()
+    finally
+        P.CURE_ENDS[] = Tuple{Float64, Float64}[]
+    end
+end
+cured(c, ends; phi_b=NaN) = with_ends(() -> first(P.cure_curve_nodes(c, T, RAD, NaN, phi_b)), ends)
+at(n, x) = any(p -> abs(p[1] - x) < 1.0e-12 && p[2] == 0.0, n)
+@testset "the law with the cure's ends (L6)" begin
+    for ends in ([(12.3, 0.0)], [(12.3, 0.0), (12.4, 0.0)], [(4.07, 0.0), (21.13, 0.0)])
+        n = with_ends(() -> law(E30, [E30]), ends)
+        @test all(e -> at(n, e[1]), ends)                                           # every end a station
+        @test all(p -> p in cured(E30, ends), n)                                    # a subset of the cured stations
+        @test length(n) < length(cured(E30, ends)) && maximum(diff(xs(n))) <= CAP + 1.0e-12
+    end
+    n = with_ends(() -> law(E30, [E30]; phi_b=pi / 2), [(29.99, 0.0)])               # an end inside the far ladder
+    @test at(n, 29.99) && all(p -> p in cured(E30, [(29.99, 0.0)]; phi_b=pi / 2), n)
+    inside = edge(1, (1.0, 0.0), (5.0, 0.0))                                        # all of it where g = 0
+    @test with_ends(() -> law(inside, [inside]), [(3.37, 0.0)]) == cured(inside, [(3.37, 0.0)])
+end
