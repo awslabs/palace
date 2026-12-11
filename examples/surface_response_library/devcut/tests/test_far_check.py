@@ -60,6 +60,20 @@ class TheFarCheckMesh(unittest.TestCase):
                 self.assertEqual((w.job.call_args.kwargs["far_form"], rec["far_form"]), (want, want))
                 self.assertEqual(w.job.call_args.kwargs["cure_ends"], "/m/slot-ends.json")   # the cure in both
 
+    def test_the_far_check_mesh_of_a_class_cut_keeps_the_passing_attempt_s_gap_field(self):   # its job, planted
+        w = mock.Mock(far={"recipe": recipe.RECIPE_VERSION_FAR, "form": "faced-sheet", "ends": "/m/slot-ends.json"},
+                      region_size_max_um=None, wall_end_extent_um=None)
+
+        def mesher_record(w, job, d, tag):
+            job()
+            return "TIMEOUT", None, None
+        with mock.patch.object(build.mesh, "mesher_record", side_effect=mesher_record):
+            for gf in ("fixed", None):   # a class cut's passing attempt (the gap field fixed); a cut of no class
+                a0 = {"tag": "base", "recipe": [0.1, 0.1, 0.5, 1.0], "gap_field": gf}
+                rec = build.far_check_leg(w, None, "/d", a0, "base", 1.9, retry=False)
+                kw = w.job.call_args.kwargs
+                self.assertEqual((rec["tag"], kw["far_form"], kw.get("gap_field")), (recipe.FAR_CHECK_TAG, "today", gf))
+
     def test_an_unsampled_model_and_today_s_recipe_have_none(self):   # hand case R5d
         self.assertNotIn("far_check", planted({"law": PASS})[0])
         self.assertNotIn("far_check", planted({None: PASS}, far=None)[0])

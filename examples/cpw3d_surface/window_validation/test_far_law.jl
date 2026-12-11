@@ -94,3 +94,11 @@ at(n, x) = any(p -> abs(p[1] - x) < 1.0e-12 && p[2] == 0.0, n)
     inside = edge(1, (1.0, 0.0), (5.0, 0.0))                                        # all of it where g = 0
     @test with_ends(() -> law(inside, [inside]), [(3.37, 0.0)]) == cured(inside, [(3.37, 0.0)])
 end
+@testset "the band-top bins (far_bin, far_bin_size): steps of sqrt 2 from t, capped at the region's size max" begin
+    bins(lens) = [P.far_bin((0.0, 0.0), (x * T, 0.0), T) for x in lens]
+    lens = (0.5, 1.0, 1.41, 1.42, 2.0, 2.9, 4.0)                                    # edge lengths over t
+    @test with_law(() -> bins(lens)) == [0, 0, 0, 1, 2, 3, 4]                       # bin j: length >= t 2^(j / 2)
+    @test [P.far_bin_size(j, T, 100.0) for j = 0:4] ≈ [T, sqrt(2) * T, 2T, 2sqrt(2) * T, 4T]   # bin j starts at its floor
+    @test P.far_bin_size(0, T, 100.0) == T && P.far_bin_size(9, T, 1.0) == 1.0     # bin 0 at t as today; the cap
+    @test bins(lens) == zeros(Int, length(lens))                                    # the law off: every edge in bin 0
+end

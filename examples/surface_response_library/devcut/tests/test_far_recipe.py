@@ -11,7 +11,7 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 from unittest import mock
 
-from devcut import entry, mesh, recipe, window  # noqa: E402
+from devcut import build_library, entry, mesh, recipe, window  # noqa: E402
 
 
 class TestFarRecipeNames(unittest.TestCase):
@@ -128,6 +128,31 @@ class TestFarForm(unittest.TestCase):
         self.assertEqual(num(law, "B8_DIVISOR"), window.B8_DIVISOR)
         self.assertEqual(num(law, "B8_GAP_UM"), window.B8_GAP)
         self.assertIn('const FAR_FORMS = ("%s")' % '", "'.join(recipe.FAR_FORMS), jl)
+        # the band-top bins: bin j starts at t FAR_BIN_RATIO^j (the ratio recorded in build.json is the mesher's literal)
+        self.assertIn("far_bin_size(j::Int, t::Float64, size_max::Float64) = min(size_max, t * 2.0^(j / 2))", law)
+        self.assertIn("floor(Int, 2.0 * log2(max(hypot(b[1] - a[1], b[2] - a[2]), t) / t) + 1.0e-9)", law)
+        self.assertEqual(recipe.FAR_BIN_RATIO, 2.0 ** (1 / 2))
+
+
+class TestTheCuresInput(unittest.TestCase):
+    """build_library.slot_ends: both plan ends of every segment of every owned sub-slot, once, sorted, at 9 decimals."""
+
+    def ends(self, owned, claim=None):
+        with tempfile.TemporaryDirectory() as m:
+            with open(os.path.join(m, "row.json"), "w") as f:
+                json.dump({"windows": [{"claim_segments": claim or []}]}, f)
+            with mock.patch.object(build_library, "owned_sub_slots", return_value=(owned, None)):
+                return entry.load(build_library.slot_ends(m, {}))
+
+    def test_a_two_segment_slot_gives_its_three_points(self):
+        L = [[(0.0, 0.0, 0.0, 5.0, 0.0, 0.0), (5.0, 0.0, 0.0, 5.0, 3.0000000004, 0.0)]]   # an L: two segments, one turn
+        self.assertEqual(self.ends(L), {"ends": [[0.0, 0.0], [5.0, 0.0], [5.0, 3.0]], "owned_slots": 1})
+        two = L + [[(9.0, 1.0, 0.0, 12.0, 1.0, 0.0)]]   # a second owned sub-slot: its two ends too
+        self.assertEqual(self.ends(two)["ends"], [[0.0, 0.0], [5.0, 0.0], [5.0, 3.0], [9.0, 1.0], [12.0, 1.0]])
+
+    def test_no_owned_rows_take_the_claim_s_segments(self):
+        claim = [[1.0, 2.0, 0.0, 4.0, 2.0, 0.0], [4.0, 2.0, 0.0, 4.0, 7.0, 0.0]]
+        self.assertEqual(self.ends(None, claim), {"ends": [[1.0, 2.0], [4.0, 2.0], [4.0, 7.0]], "owned_slots": 1})
 
 
 if __name__ == "__main__":
