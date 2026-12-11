@@ -4243,6 +4243,56 @@ TEST_CASE("farfield_interior", "[Serial][Parallel][GPU][Regression]")
                                   "farfield_interior", opts);
 }
 
+// The lossless slab of floquet_dielectric_slab_lossless (eps_r = 4, 5 mm thick, in a
+// periodic cell of 4 cm x 1 cm) under a TE plane wave at 30 deg incidence at 2 GHz, with
+// the slab as the total-field region and Floquet ports at both ends. The far field of the
+// scattered field on the two port faces gives the amplitude of each order in the direction
+// it propagates, |E_mn| = lambda |r E| / (A cos theta_mn): the reflected order from the
+// face below the slab, and the scattered part of the transmitted order (the transmitted
+// wave less the incident one) from the face above it, both against the Fresnel solution.
+// This checks the Floquet phase of the far field through a solve.
+TEST_CASE("farfield_planewave_slab", "[Serial][Parallel][GPU][Regression]")
+{
+  palace::test::RegressionOptions opts;
+  opts.paraview_fields = false;
+  opts.unstored_files = {"domain-E.csv", "error-indicators.csv"};
+  opts.custom_checks["farfield-rE.csv"] =
+      [](palace::Table &actual, palace::Table &, const std::filesystem::path &)
+  {
+    REQUIRE(actual.n_rows() == 2);
+    REQUIRE(actual.n_cols() == 10);
+    constexpr std::complex<double> imaginary{0.0, 1.0};
+    const double frequency = 2.0e9, c0 = 299792458.0, wavelength = c0 / frequency;
+    const double k0 = 2.0 * std::numbers::pi / wavelength, n = 2.0, d = 0.005;
+    const double area = 0.04 * 0.01, theta = std::numbers::pi / 6.0;
+    const double cos_1 = std::cos(theta),
+                 cos_2 = std::sqrt(1.0 - std::pow(std::sin(theta) / n, 2));
+    const double r_12 = (cos_1 - n * cos_2) / (cos_1 + n * cos_2);  // TE
+    const auto q = std::exp(-imaginary * k0 * n * d * cos_2);
+    const auto denominator = 1.0 - r_12 * r_12 * q * q;
+    const auto reflection = r_12 * (1.0 - q * q) / denominator;
+    const auto transmission = (1.0 + r_12) * (1.0 - r_12) * q / denominator;
+    const auto scattered = transmission - std::exp(-imaginary * k0 * cos_1 * d);
+    for (std::size_t row = 0; row < 2; row++)
+    {
+      const double theta_mn = actual[2].data[row] * std::numbers::pi / 180.0;
+      INFO("theta = " << actual[2].data[row] << " deg");
+      double rE = 0.0;
+      for (std::size_t col = 4; col < 10; col++)
+      {
+        rE += std::pow(actual[col].data[row], 2);
+      }
+      const double amplitude =
+          wavelength * std::sqrt(rE) / (area * std::abs(std::cos(theta_mn)));
+      const double expected =
+          std::abs((theta_mn < 0.5 * std::numbers::pi) ? scattered : reflection);
+      CHECK_THAT(amplitude, Catch::Matchers::WithinRel(expected, 1.0e-3));
+    }
+  };
+  palace::test::RunRegressionCase("dielectric_slab", "farfield_planewave.json",
+                                  "farfield_planewave", opts);
+}
+
 // Plane wave scattering by a coated sphere (examples/rcs_coated_sphere): PEC core of radius
 // 5 cm with a lossy magnetic coating (eps_r = 4, mu_r = 2, sigma = 0.5 S/m) to 7.5 cm,
 // plane wave of 1 V/m along +z polarized along +x at 600 MHz. The far field is checked

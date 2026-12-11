@@ -1,0 +1,34 @@
+{
+  "Problem": {"Type": "Driven", "Verbose": 1, "Output": "postpro/farfield_planewave"},
+  "Model": {"Mesh": "mesh/slab.msh", "L0": 0.01},
+  "Domains": {
+    "Materials": [
+      {"Attributes": [1], "Permittivity": 1.0},
+      {"Attributes": [2], "Permittivity": 4.0}
+    ],
+    "PlaneWave": [
+      {"Index": 1, "Attributes": [2], "Direction": [0.5, 0.0, 0.8660254037844386], "Polarization": "+Y"}
+    ]
+  },
+  "Boundaries": {
+    "Periodic": {
+      "BoundaryPairs": [
+        {"DonorAttributes": [1], "ReceiverAttributes": [2]},
+        {"DonorAttributes": [3], "ReceiverAttributes": [4]}
+      ],
+      "FloquetWaveVector": [0.2095845022, 0.0, 0.0]  // 30° incidence at 2 GHz
+    },
+    "FloquetPort": [
+      {"Index": 1, "Attributes": [5], "MaxOrder": 0},
+      {"Index": 2, "Attributes": [6], "MaxOrder": 0}
+    ],
+    "Postprocessing": {
+      "FarField": {"Attributes": [5, 6], "ThetaPhis": [[30.0, 0.0], [150.0, 0.0]]}
+    }
+  },
+  "Solver": {
+    "Order": 2,
+    "Driven": {"MinFreq": 2.0, "MaxFreq": 2.0, "FreqStep": 1.0},
+    "Linear": {"Type": "Default", "KSPType": "GMRES", "Tol": 1.0e-10, "MaxIts": 200, "ComplexCoarseSolve": true}
+  }
+}
