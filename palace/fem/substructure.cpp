@@ -14,6 +14,7 @@
 #include <limits>
 #include <map>
 #include <numeric>
+#include <ranges>
 #include <fmt/format.h>
 #include <nlohmann/json.hpp>
 #include "fem/coefficient.hpp"
@@ -485,7 +486,7 @@ std::optional<SignatureMap> MatchSignatureBasis(const std::vector<double> &curre
   {
     groups[find(p.g)].push_back(p);
   }
-  for (auto &[root, members] : groups)
+  for (auto &members : groups | std::views::values)
   {
     std::vector<int> gs, ss;
     for (const auto &p : members)
