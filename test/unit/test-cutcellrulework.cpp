@@ -216,4 +216,79 @@ TEST_CASE("CutCellRule work the sampled points' long lists by the tree equal the
   }
 }
 
+// The partition's rules (the segments' candidate grid read by one walk of its sorted
+// registrations) against BuildElementRules slot by slot with every segment: on each
+// process's elements of a plain and a curved mesh in 2D and 3D, every element with a slot
+// that meets it is there with that slot's rules bit for bit, and no other. The segments
+// cross the grid's cells in every coordinate, at negative coordinates too, and leave empty
+// cells between them (a walk one cell short or a jump too far loses a segment's cell).
+TEST_CASE(
+    "CutCellRule work the partition's rules by the grid's walk equal the slots one at "
+    "a time",
+    "[CutCell][Serial][Parallel]")
+{
+  const double R = 0.06, tol = 1e-12;
+  const std::vector<int> slots = {0, 2, 4, 5, 7};
+  for (const int dim : {2, 3})
+  {
+    for (const int nodes : {0, 2})
+    {
+      mfem::Mesh serial = CoarseMesh(dim, nodes);
+      serial.UniformRefinement();
+      mfem::ParMesh mesh(Mpi::World(), serial);
+      mfem::H1_FECollection fec(2, dim);
+      mfem::ParFiniteElementSpace fespace(&mesh, &fec);
+      std::vector<Segment> segments = DenseEdge(dim);
+      // A diagonal from outside the domain (negative coordinates) across it, a short piece
+      // far from the others, and a point site.
+      segments.push_back(
+          {7, {-0.3, -0.2, (dim == 3) ? -0.25 : 0.0}, {1.1, 0.9, (dim == 3) ? 1.0 : 0.0}});
+      segments.push_back({0, {0.9, 0.1, (dim == 3) ? 0.9 : 0.0}, {0.02, 0.01, 0.0}});
+      segments.push_back({2, {0.2, 0.2, (dim == 3) ? 0.15 : 0.0}, {0.0, 0.0, 0.0}});
+      const auto rules = cutcell::BuildPartitionCellRules(fespace, segments, R, tol, slots);
+      mfem::IsoparametricTransformation T;
+      std::size_t stored = 0, different = 0, met = 0;
+      for (int e = 0; e < mesh.GetNE(); e++)
+      {
+        const cutcell::PartitionCellRules::Element *at = nullptr;
+        for (const auto &element : rules.elements)
+        {
+          at = (element.element == e) ? &element : at;
+        }
+        std::size_t k = 0;
+        for (std::size_t i = 0; i < slots.size(); i++)
+        {
+          mesh.GetElementTransformation(e, &T);
+          const int order = cutcell::FieldRuleOrder(fespace.GetFE(e)->GetOrder(), T);
+          cutcell::ElementRules alone;
+          if (!cutcell::BuildElementRules(T, CellIndicator(segments, R, tol, slots[i], dim),
+                                          order, alone))
+          {
+            continue;
+          }
+          met++;
+          if (at == nullptr || k >= at->slots.size() || at->slots[k].first != i)
+          {
+            different++;
+            continue;
+          }
+          for (int l = 0; l < 2; l++)
+          {
+            different += RuleDifference(at->slots[k].second.level[l], alone.level[l]);
+          }
+          k++;
+        }
+        stored += (at != nullptr) ? at->slots.size() : 0;
+        different += (at != nullptr && k != at->slots.size()) ? 1 : 0;
+      }
+      INFO("dim " << dim << " nodes " << nodes << " met " << met);
+      CHECK(different == 0);
+      CHECK(stored == met);
+      std::int64_t all = static_cast<std::int64_t>(met);
+      Mpi::GlobalSum(1, &all, Mpi::World());
+      CHECK(all > 0);
+    }
+  }
+}
+
 }  // namespace palace

@@ -1928,47 +1928,42 @@ SegmentBins::SegmentBins(const std::vector<Segment> &segments,
 std::vector<std::size_t> SegmentBins::Near(const double *c, double reach) const
 {
   Key lo{}, hi{};
-  double count = 1.0;
   for (int d = 0; d < dim; d++)
   {
     lo[d] = static_cast<std::int64_t>(std::floor((c[d] - reach - h) / h));
     hi[d] = static_cast<std::int64_t>(std::floor((c[d] + reach + h) / h));
-    count *= static_cast<double>(hi[d] - lo[d] + 1);
   }
+  // EVERY REGISTRATION WHOSE CELL LIES IN THE BOX [lo, hi] (the set a reading of the box
+  // cell by cell finds), by one walk of the registrations, sorted by cell: a registration
+  // outside the box in y or z jumps to the first cell after it that can lie in the box
+  // again (the keys skipped all lie outside it; in 2D every key's z is 0 = lo = hi), so
+  // the walk costs the cells that hold a segment near the box, not the box's volume.
   std::vector<std::size_t> found;
-  if (count > static_cast<double>(cells.size()))  // a ball wider than the grid holds
+  const auto from = [&](auto at, const Key &key)
+  { return std::lower_bound(at, cells.end(), std::make_pair(key, std::size_t{0})); };
+  for (auto it = from(cells.begin(), lo); it != cells.end() && it->first[0] <= hi[0];)
   {
-    for (const auto &[key, k] : cells)
+    const Key &key = it->first;
+    if (key[1] < lo[1])
     {
-      bool inside = true;
-      for (int d = 0; d < dim; d++)
-      {
-        inside = inside && key[d] >= lo[d] && key[d] <= hi[d];
-      }
-      if (inside)
-      {
-        found.push_back(k);
-      }
+      it = from(it, {key[0], lo[1], lo[2]});
     }
-  }
-  else  // every cell of the box by one index over the dimensions (2D and 3D alike)
-  {
-    const auto total = static_cast<std::int64_t>(count);
-    for (std::int64_t i = 0; i < total; i++)
+    else if (key[1] > hi[1])
     {
-      Key key{};
-      std::int64_t rest = i;
-      for (int d = 0; d < dim; d++)
-      {
-        const std::int64_t n = hi[d] - lo[d] + 1;
-        key[d] = lo[d] + rest % n, rest /= n;
-      }
-      auto it =
-          std::lower_bound(cells.begin(), cells.end(), std::make_pair(key, std::size_t{0}));
-      for (; it != cells.end() && it->first == key; ++it)
-      {
-        found.push_back(it->second);
-      }
+      it = from(it, {key[0] + 1, lo[1], lo[2]});
+    }
+    else if (key[2] < lo[2])
+    {
+      it = from(it, {key[0], key[1], lo[2]});
+    }
+    else if (key[2] > hi[2])
+    {
+      it = from(it, {key[0], key[1] + 1, lo[2]});
+    }
+    else
+    {
+      found.push_back(it->second);
+      ++it;
     }
   }
   std::sort(found.begin(), found.end());
