@@ -24,10 +24,9 @@ namespace
 {
 
 // The rows of a region's system for each process of its factorization, at least, but on
-// at least kRegionProcesses processes (one node's online): MUMPS's factorization of a
-// region of DS-SCT-002-D2 at third order, of 13 M rows with Γ of 70 k, on all of 768,
-// 1,536 and 2,304 processes took 1.4, 2.1 and 3.5 ks at five frequencies, and 0.76, 2.1
-// and 4.2 TB.
+// at least kRegionProcesses processes (one node's online): on a test chip at third order,
+// MUMPS's factorization of a region on all of 768, 1,536 and 2,304 processes took 1.4, 2.1
+// and 3.5 ks at five frequencies, and 0.76, 2.1 and 4.2 TB.
 constexpr long long kRegionRows = 100000;
 constexpr int kRegionProcesses = 192;
 

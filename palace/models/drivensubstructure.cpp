@@ -247,15 +247,14 @@ std::array<std::complex<double>, 8> Coefficients(double omega)
 constexpr std::array<int, 3> kImaginaryParts = {1, 2, 5};
 
 // The most elements of the environment of a leaf of the hierarchical condensation by
-// default, in their unknowns (see Factor): the fastest leaves at third order held 29-45 M
-// rows (about 18 a tetrahedron) on the flip-chip test chips and the QPU, from 2 leaves on
-// the QPU to 8 on DS-CTX-005, and leaves of the same elements were fastest at second order.
+// default, in their unknowns (see Factor): on test chips at third order the fastest leaves
+// held 29-45 M rows (about 18 a tetrahedron), from 2 leaves to 8, and leaves of the same
+// elements were fastest at second order.
 constexpr long long kLeafElements = 3000000;
 
 // The most processes of a leaf of the hierarchical condensation by default, about (see
-// Factor): MUMPS's partial factorization of a leaf of DS-SCT-002-D2 at third order
-// took 1.2x less time on 192 processes than on 96, and more on 288, the leaves then 3-4x
-// apart.
+// Factor): on a test chip at third order, MUMPS's partial factorization of a leaf took 1.2x
+// less time on 192 processes than on 96, and more on 288, the leaves then 3-4x apart.
 constexpr long long kLeafProcesses = 128;
 
 // The most unknowns of complex terms of a real system, unless Γ has more (their dense
