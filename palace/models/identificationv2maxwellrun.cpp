@@ -425,7 +425,12 @@ MaxwellServing ServeMaxwellRun(
   out.solve = ServeMaxwellSolvedRun(mesh, route, solved, inputs.run, walk, inputs.feet,
                                     inputs.port_points);
   MPI_Comm comm = mesh.GetComm();
-  NoteSamplesAcceptedByImage(comm, out.metadata);  // E-21b: all ranks
+  nlohmann::json counts;  // collective on every rank; the record's keys on the root alone
+  NoteSamplesAcceptedByImage(comm, counts);  // E-21b
+  if (Mpi::Root(comm))
+  {
+    out.metadata = std::move(counts);
+  }
   // L5 on Palace's own raw energies (ruling WM-R58 m1): beyond its bar, a stop on every
   // rank. The bar's basis at this run's term count (MINOR-9; information, no value).
   Mpi::Print(comm,
