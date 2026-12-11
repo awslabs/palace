@@ -141,6 +141,12 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     ([GCC PR 124802](https://gcc.gnu.org/PR124802)), and the Spack package conflicts with
     GCC 15.0 to 15.2 and the GCC 16.0 snapshots on x86.
     [PR 1349](https://github.com/awslabs/palace/pull/1349).
+  - Fixed adaptive frequency sweeps which aborted with "Minimal rational interpolation sample
+    in the span of the previous ones". Near high-Q resonances, where the samples are
+    dominated by the same few modes, the state of a new sample can be in the span of those
+    of the previous samples to round-off: such a sample is now a support point of the
+    interpolation which selects the samples, but adds no direction to it, as before 0.20.0.
+    [PR 1360](https://github.com/awslabs/palace/pull/1360).
   - Fixed the eigenvectors of eigenmode simulations with loss tangents which vary between
     materials or directions, or with a lumped port or impedance boundary which has only a
     capacitance: the divergence-free projection of the eigenvalue solve removed part of
