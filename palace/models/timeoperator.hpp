@@ -5,6 +5,7 @@
 #define PALACE_MODELS_TIME_OPERATOR_HPP
 
 #include <functional>
+#include <map>
 #include <memory>
 #include <mfem.hpp>
 #include "linalg/ksp.hpp"
@@ -53,6 +54,10 @@ public:
   // Access solution vectors for E- and B-fields.
   const Vector &GetE() const { return E; }
   const Vector &GetB() const { return B; }
+
+  // Flux linkage Φ = ∫ V dt of each inductive lumped port, keyed by port index
+  // (nondimensional). The same on every process.
+  std::map<int, double> GetFlux() const;
 
   // Return the linear solver associated with the implicit or explicit time integrator.
   const KspSolver &GetLinearSolver() const;
