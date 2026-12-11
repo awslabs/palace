@@ -210,6 +210,11 @@ TEST_CASE("IdentificationV2 split far test: an item at the radius exactly is met
     CheckSplitAgainstTemplateTest(l, end, t2, gaps);
   }
   CHECK(t2 == 3);
+  // An END at the radius exactly along one axis (its box's gap r, its distance r): it does
+  // not block (an END blocks below r), passed over or not, as the unfiltered test says.
+  ItemSet at_r;
+  AddSegment(at_r, kItemEnd, {6.5, r, 0.0}, {7.5, r, 0.0});
+  CheckSplitAgainstTemplateTest(l, at_r, t2, gaps);
 }
 
 TEST_CASE("IdentificationV2 split far test: Split's corner decisions are the unfiltered "

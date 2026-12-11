@@ -12,8 +12,10 @@
 #include <cstring>
 #include <functional>
 #include <limits>
+#include <optional>
 #include <random>
 #include <string>
+#include <type_traits>
 #include <vector>
 #include <mpi.h>
 #include <catch2/catch_test_macros.hpp>
@@ -411,4 +413,145 @@ TEST_CASE(
     }
   }
   spread.Finish();
+}
+
+namespace
+{
+
+// Every member of a reading set apart from every other (a counter's next value; two
+// elements in every list), so that two members of a type exchanged by the packed form
+// would show in the bytes of the reading packed again.
+struct Distinct
+{
+  int next = 1;
+};
+template <class T>
+  requires(std::is_arithmetic_v<T> || std::is_enum_v<T>)
+void Fill(T &x, Distinct &d)
+{
+  if constexpr (std::is_same_v<T, bool>)
+  {
+    x = (d.next++ % 2) == 0;
+  }
+  else
+  {
+    x = static_cast<T>(d.next++ % 100 + 1);
+  }
+}
+void Fill(std::string &x, Distinct &d)
+{
+  x = "s" + std::to_string(d.next++);
+}
+void Fill(Core &c, Distinct &d);
+void Fill(VertexGroup &g, Distinct &d);
+void Fill(SharpGroup &g, Distinct &d);
+void Fill(ConcRun &r, Distinct &d);
+void Fill(ChordRecord &r, Distinct &d);
+void Fill(SubCluster &s, Distinct &d);
+void Fill(SectionPart &p, Distinct &d);
+template <class T>
+void Fill(std::vector<T> &v, Distinct &d);
+template <class T, std::size_t N>
+void Fill(std::array<T, N> &a, Distinct &d);
+template <class T>
+void Fill(std::optional<T> &o, Distinct &d);
+template <class... T>
+void FillAll(Distinct &d, T &...x)
+{
+  (Fill(x, d), ...);
+}
+template <class T>
+void Fill(std::vector<T> &v, Distinct &d)
+{
+  v.resize(2);
+  for (auto &x : v)
+  {
+    Fill(x, d);
+  }
+}
+template <class T, std::size_t N>
+void Fill(std::array<T, N> &a, Distinct &d)
+{
+  for (auto &x : a)
+  {
+    Fill(x, d);
+  }
+}
+template <class T>
+void Fill(std::optional<T> &o, Distinct &d)
+{
+  o.emplace();
+  Fill(*o, d);
+}
+void Fill(VertexGroup &g, Distinct &d)
+{
+  auto &[idx, a, b, sign, soft] = g;
+  FillAll(d, idx, a, b, sign, soft);
+}
+void Fill(SharpGroup &g, Distinct &d)
+{
+  auto &[lo, hi, idx, sign, peak, tot, F_pk, F_tot] = g;
+  FillAll(d, lo, hi, idx, sign, peak, tot, F_pk, F_tot);
+}
+void Fill(ConcRun &r, Distinct &d)
+{
+  auto &[cores, full, i0, i1, gaps_c, F_cores, F_gaps, jn_in, jn_out] = r;
+  FillAll(d, cores, full, i0, i1, gaps_c, F_cores, F_gaps, jn_in, jn_out);
+}
+void Fill(ChordRecord &r, Distinct &d)
+{
+  auto &[sag, b, joint] = r;
+  FillAll(d, sag, b, joint);
+}
+void Fill(SubCluster &s, Distinct &d)
+{
+  auto &[a, b, kind, theta, L, mix, cen, cmax, jnear, mnear, n_hull, F_theta, F_mix, F_cmax,
+         F_L] = s;
+  FillAll(d, a, b, kind, theta, L, mix, cen, cmax, jnear, mnear, n_hull, F_theta, F_mix,
+          F_cmax, F_L);
+}
+void Fill(Core &c, Distinct &d)
+{
+  auto &[a, b, cmax] = c;
+  FillAll(d, a, b, cmax);
+}
+void Fill(SectionPart &p, Distinct &d)
+{
+  auto &[lo, hi, ys, weights] = p;
+  FillAll(d, lo, hi, ys, weights);
+}
+
+}  // namespace
+
+TEST_CASE(
+    "IdentificationV2 spread: a reading whose every member is set apart, packed and read "
+    "back, is the same reading to the bit",
+    "[identificationv2][Serial]")
+{
+  ChainReading r;
+  Distinct d;
+  auto &[null, m_in, P, s, c, T, phi, closed, keep_map, folds, short_chords, Fi, Fo, Fn, st,
+         groups, gV, PhiV, FPhiV, iso, chain_pts, vband_pts, chain_g, hulls, isV, isV_rec,
+         phiD, wA, C, F_C, F_Cmax, hi, lo, runs, record_c, record] = r.atoms;
+  FillAll(d, null, m_in, P, s, c, T, phi, closed, keep_map, folds, short_chords, Fi, Fo, Fn,
+          st, groups, gV, PhiV, FPhiV, iso, chain_pts, vband_pts, chain_g, hulls, isV,
+          isV_rec, phiD, wA, C, F_C, F_Cmax, hi, lo, runs, record_c, record);
+  r.clusters.resize(2);
+  for (Member &m : r.clusters)
+  {
+    auto &[a, b, open_end, cls, why, subs, ts, tt, kap, dev, tail, b_dev, b_dev_type, theta,
+           L, ctx, n_merged, mnear, near, ring] = m;
+    FillAll(d, a, b, open_end, cls, why, subs, ts, tt, kap, dev, tail, b_dev, b_dev_type,
+            theta, L, ctx, n_merged, mnear, near, ring);
+  }
+  auto &[periodic, periodic_a, parts, own_total, fallback] = r.ks;
+  FillAll(d, periodic, periodic_a, parts, own_total, fallback);
+  FillAll(d, r.cells, r.n_closing, r.loop_window, r.loop_band, r.cons, r.metal_left,
+          r.guard_X);
+  const std::string bytes = Packed(r);
+  SpreadReader back{bytes};
+  const ChainReading copy = UnpackChainReading(back);
+  CHECK(back.at == bytes.size());  // every byte read, no more
+  CHECK(Packed(copy) == bytes);    // every member back in its place
+  CHECK(copy.atoms.groups.at(1).a != copy.atoms.groups.at(1).b);
 }
