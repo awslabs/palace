@@ -40,10 +40,11 @@ struct PassKit
 };
 
 // Run `run` with pieces of places from `places` and one set-0 station of weight w at each
-// xi of `xi` (energy e_j by Type SA, MS, MA = (1, 2, 3) e_j (f + 1) at part f, e_j = `e` or
-// j + 1 where `e` is 0), each with a set-1 station beside it that no piece sum may read.
+// xi of `xi` (energy e_j by Type SA, MS, MA = (1, 2, 3) e_j (f + 1) at part f < `parts`,
+// e_j = `e` or j + 1 where `e` is 0), each with a set-1 station beside it that no piece sum
+// may read.
 void AddRun(PassKit &kit, std::int64_t run, std::vector<double> places,
-            const std::vector<double> &xi, double w, double e = 0.0)
+            const std::vector<double> &xi, double w, double e = 0.0, std::size_t parts = 2)
 {
   SectionStretch &s = kit.stretches.emplace_back();
   s.owner = run, s.xi1 = 100.0, s.places_xi = std::move(places);
@@ -66,14 +67,15 @@ void AddRun(PassKit &kit, std::int64_t run, std::vector<double> places,
       st.set = set, st.interval = j, st.xi = xi[j], st.weight = w;
       StationRecord &r = app.stations.emplace_back();
       const double ej = (set == 1) ? 1e6 : (e > 0.0) ? e : double(j + 1);
-      for (const double f : {1.0, 2.0})
+      for (std::size_t p = 1; p <= parts; p++)
       {
+        const double f = static_cast<double>(p);
         r.fields.emplace_back().energies = {
             {"SA", ej * f}, {"MS", 2.0 * ej * f}, {"MA", 3.0 * ej * f}};
       }
     }
   }
-  app.sums.resize(2);
+  app.sums.resize(parts);
   for (auto &part : app.sums)
   {
     part[0] = {{"SA", 0.0}, {"MS", 0.0}, {"MA", 0.0}};  // applied: the sums formed
@@ -135,10 +137,12 @@ namespace
 
 // The held record of one long run on the root (R = 1 um; record 0 = run 0 over [0, hi] um
 // with ten pieces of places from every 10 um, served 1e-2, 2e-2, 3e-2 J (SA, MS, MA) and
-// thin 5e-3 J by Type; E_cons and N_T 1 J) with the pieces' sums `sums` (none: held whole).
+// thin 5e-3 J by Type; E_cons and N_T 1 J) with the pieces' sums `sums` (none: held whole),
+// at field `field`.
 std::shared_ptr<const ServedSetRecord>
 HeldLongRun(double hi,
-            const std::map<std::size_t, std::vector<std::array<double, 3>>> &sums)
+            const std::map<std::size_t, std::vector<std::array<double, 3>>> &sums,
+            std::int32_t field = 0)
 {
   ServingRoute route;
   route.root = std::make_unique<WiringRoot>();
@@ -151,12 +155,13 @@ HeldLongRun(double hi,
   }
   ServedSolve solve;
   ServedRecord &r = solve.records.emplace_back();
-  r.record.field.field = 0, r.record.by = ServedBy::kSectionOwner, r.run = 0;
+  r.record.field.field = field, r.record.by = ServedBy::kSectionOwner, r.run = 0;
   r.record.served = {1e-2, 2e-2, 3e-2}, r.record.thin = {5e-3, 5e-3, 5e-3};
   solve.places_pieces = sums;
   solve.parts.emplace_back().totals.near_edge = {1.0, 1.0, 1.0};
+  solve.parts.back().totals.field.field = field;
   solve.parts.back().totals.consistent_total = 1.0;
-  return ServedSetRecordOf(route, solve, 0, MPI_COMM_SELF);
+  return ServedSetRecordOf(route, solve, field, MPI_COMM_SELF);
 }
 
 }  // namespace
@@ -169,26 +174,33 @@ TEST_CASE(
 {
   const MPI_Comm comm = MPI_COMM_WORLD;
   const int rank = Mpi::Rank(comm), size = Mpi::Size(comm);
-  // Runs 0, 1, 2 of three pieces (rank r % size holds run r); run 3 of one piece.
+  // Runs 0, 1, 2 of three pieces (rank r % size holds run r; run 2 at four parts: a Maxwell
+  // run's two fields); run 3 of one piece.
   PassKit kit;
+  std::size_t doubles = 0;
   for (std::int64_t run = 0; run < 4; run++)
   {
     if (run % size == rank)
     {
+      const std::size_t parts = (run == 2) ? 4 : 2;
       AddRun(kit, run, (run == 3) ? std::vector<double>{0.0} : std::vector<double>{0, 4, 7},
-             {1.0, 3.0, 4.0, 6.0, 8.0}, 0.5);
+             {1.0, 3.0, 4.0, 6.0, 8.0}, 0.5, 0.0, parts);
+      doubles += (run < 3) ? parts * (3 + 9) : 0;
     }
   }
   PlacesPieceCensus census(comm);
   census.Record(kit.Pass());
-  CHECK(census.Size() == ((rank < 3)
-                              ? 2 * (3 + 9) * std::size_t((3 - rank + size - 1) / size)
-                              : std::size_t{0}));
+  CHECK(census.Size() == doubles);
   // The root's records: run 0 at field 0, run 1 at field 1, run 2 a Maxwell field 0, run 3,
-  // a placement (run -1).
-  std::vector<ServedRecord> records(Mpi::Root(comm) ? 5 : 0);
-  const std::array<std::pair<std::int64_t, FieldPart>, 5> at = {
-      {{0, {0, 0}}, {1, {1, 0}}, {2, {0, kFieldPartWhole}}, {3, {0, 0}}, {-1, {0, 0}}}};
+  // a placement (run -1), run 2 a Maxwell field 1 (parts 2, 3: values unlike field 0's).
+  std::vector<ServedRecord> records(Mpi::Root(comm) ? 6 : 0);
+  const std::array<std::pair<std::int64_t, FieldPart>, 6> at = {
+      {{0, {0, 0}},
+       {1, {1, 0}},
+       {2, {0, kFieldPartWhole}},
+       {3, {0, 0}},
+       {-1, {0, 0}},
+       {2, {1, kFieldPartWhole}}}};
   for (std::size_t i = 0; i < records.size(); i++)
   {
     records[i].run = at[i].first, records[i].record.field = at[i].second;
@@ -196,10 +208,14 @@ TEST_CASE(
   const auto sums = census.SumsOf(records);
   if (Mpi::Root(comm))
   {
-    REQUIRE(sums.size() == 3);
+    REQUIRE(sums.size() == 4);
     CHECK(sums.at(0)[1] == std::array<double, 3>{3.5, 7.0, 10.5});   // part 0
     CHECK(sums.at(1)[1] == std::array<double, 3>{7.0, 14.0, 21.0});  // part 1
     CHECK(sums.at(2)[2][0] == MaxwellWhole(2.5, 5.0));
+    // Field 1 from parts 2 and 3 (x 3, x 4): piece [7, 100] SA 7.5 and 10, [0, 4] MA 27 and
+    // 36 (parts 1 and 2 would read 5 and 7.5, 18 and 27).
+    CHECK(sums.at(5)[2][0] == MaxwellWhole(7.5, 10.0));
+    CHECK(sums.at(5)[0][2] == MaxwellWhole(27.0, 36.0));
   }
   else
   {
@@ -222,13 +238,14 @@ TEST_CASE("IdentificationV2 places pieces: TWO ADAPTIVE LEVELS of a long run of 
   const bool mine = Mpi::Rank(comm) == Mpi::Size(comm) - 1;
   // Level 1: two set-0 stations a piece (w 5 um, 1e-4 J/um by Type x (1, 2, 3)); level 2,
   // refined: four a piece (w 2.5 um) and the run cut to [0, 99.99] um. Each piece serves
-  // 1e-3 J SA at both levels; the record's 1e-2 J served, 5e-3 J thin.
+  // 1e-3 J SA at both levels; the record's 1e-2 J served, 5e-3 J thin. The run's four parts
+  // also hold a Maxwell field 1 (parts 2, 3: 3e-3 and 4e-3 J SA a piece).
   std::vector<double> places;
   for (int k = 0; k < 10; k++)
   {
     places.push_back(10.0 * k);
   }
-  std::array<std::shared_ptr<const ServedSetRecord>, 2> held, whole;
+  std::array<std::shared_ptr<const ServedSetRecord>, 2> held, whole, field1;
   for (const int level : {1, 2})
   {
     const int n = 2 * level;
@@ -240,24 +257,26 @@ TEST_CASE("IdentificationV2 places pieces: TWO ADAPTIVE LEVELS of a long run of 
     PassKit kit;
     if (mine)
     {
-      AddRun(kit, 0, places, xi, 10.0 / n, 1e-4);
+      AddRun(kit, 0, places, xi, 10.0 / n, 1e-4, 4);
     }
     PlacesPieceCensus census(comm);
     census.Record(kit.Pass());
-    std::vector<ServedRecord> records(Mpi::Root(comm) ? 1 : 0);
-    for (auto &r : records)
+    std::vector<ServedRecord> records(Mpi::Root(comm) ? 2 : 0);
+    for (std::size_t i = 0; i < records.size(); i++)
     {
-      r.run = 0, r.record.field = {0, 0};
+      records[i].run = 0;
+      records[i].record.field = (i == 0) ? FieldPart{0, 0} : FieldPart{1, kFieldPartWhole};
     }
     std::map<std::size_t, std::vector<std::array<double, 3>>> sums = census.SumsOf(records);
     if (Mpi::Root(comm))
     {
-      REQUIRE(sums.size() == 1);
+      REQUIRE(sums.size() == 2);
       REQUIRE(sums.at(0).size() == 10);
       CHECK(std::abs(sums.at(0)[9][0] - 1e-3) <= 1e-18);
       const double hi = (level == 1) ? 100.0 : 99.99;
-      held[level - 1] = HeldLongRun(hi, sums);
+      held[level - 1] = HeldLongRun(hi, {{0, sums.at(0)}});
       whole[level - 1] = HeldLongRun(hi, {});
+      field1[level - 1] = HeldLongRun(hi, {{0, sums.at(1)}}, 1);
     }
   }
   if (Mpi::Root(comm))
@@ -269,6 +288,10 @@ TEST_CASE("IdentificationV2 places pieces: TWO ADAPTIVE LEVELS of a long run of 
     CHECK(std::abs(c.bound[2] - 3.5e-3) <= 1e-17);  // MA: 3e-3 + 5e-3 x 3e-3 / 3e-2
     CHECK(std::abs(CompareServedSets(*whole[0], *whole[1]).bound[0] - 1.5e-2) <= 1e-17);
     CHECK(held[0]->digest == whole[0]->digest);
+    // Field 1's last piece from parts 2 and 3 (parts 1 and 2 would weigh 2e-3 and 3e-3 J):
+    // its served sum s and s x 5e-3 / 1e-2 of the thin.
+    const double s = MaxwellWhole(3e-3, 4e-3);
+    CHECK(std::abs(CompareServedSets(*field1[0], *field1[1]).bound[0] - 1.5 * s) <= 1e-17);
   }
 }
 
