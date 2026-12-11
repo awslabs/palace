@@ -19,6 +19,7 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", ".."))
 from devcut import build, buildlist, entry, prepare, recipe, samples  # noqa: E402
+from devcut.tests import synth_entry as se  # noqa: E402
 from devcut.tests.test_far_net import FAR, PASS, forms, planted  # noqa: E402
 
 CHECKED = dict(FAR, check=True)   # the plan's check sample's second build
@@ -68,6 +69,39 @@ class TheFarCheckMesh(unittest.TestCase):
         today = {k: v for k, v in buildlist.SAMPLE_WORDS.items() if k != buildlist.FAR_CHECK_LEG}
         self.assertEqual(today, {"thick-countcheck": "count", "thick-gapcheck": "gap", "thick-r4": "level3",
                                  "thick-order3": "order", "thick-order5": "order"})
+
+
+class TheFarCheckLegPriced(unittest.TestCase):
+    """the far check's mesh readings beside the build record's sizes (no cause, in-plane refusal or number reads them) and
+    the build list's price of its leg by them: before they were recorded the plan step refused the leg (a prepare fault)."""
+
+    def test_the_build_record_keeps_the_far_check_s_readings_beside_its_sizes(self):
+        def readings(d, tag, gated=False):
+            return {"tag": tag, "thick_tets": 1507538, "thick_counts": se.counts(0)}
+        with mock.patch.object(build, "readings", side_effect=readings):
+            rec, _ = planted({"law": PASS}, far=CHECKED)
+            net, _ = planted({"law": {"base": ["G4"]}, "today": PASS}, far=CHECKED)
+        self.assertEqual(rec["far_check"]["readings"], readings(None, recipe.FAR_CHECK_TAG))
+        self.assertEqual([s["tag"] for s in rec["sizes"]], ["base", "cr2"])   # the model's meshes only
+        self.assertNotIn("readings", net["far_check"])   # built by the net: no far check mesh, no readings
+
+    def test_the_plan_step_prices_the_far_check_leg_by_its_readings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            mdir, prob, _ = se.write_model(tmp, ("base", "cr2"))
+            lp, bp = os.path.join(mdir, "lib", "legs.json"), os.path.join(mdir, "build.json")
+            legs, b = entry.load(lp)["legs"], entry.load(bp)
+            leg = dict(legs[0], name=buildlist.FAR_CHECK_LEG, tag=recipe.FAR_CHECK_TAG)
+            se.dump(lp, dict(entry.load(lp), legs=legs + [leg]))
+            fc = {"tag": recipe.FAR_CHECK_TAG, "recipe": b["base"]["attempts"][0]["recipe"],
+                  "gates": {"pass": True, "failed": []}}
+            se.dump(bp, dict(b, far_check=fc))
+            with self.assertRaisesRegex(ValueError, "leg thick-farcheck: no thick tetrahedra or mesh counts"):
+                buildlist.model_rows(mdir, "x", prob, "3d/k")   # a far check without its readings: refused by name
+            se.dump(bp, dict(b, far_check=dict(fc, readings=dict(b["sizes"][0], tag=recipe.FAR_CHECK_TAG))))
+            rows = buildlist.model_rows(mdir, "x", prob, "3d/k")
+        self.assertEqual([(r["name"], r["sample"]) for r in rows], [("x-thick-r", "-"), ("x-thick-r2", "-"),
+                                                                    ("x-thick-farcheck", "far")])
+        self.assertEqual((rows[2]["unknowns"], rows[2]["layout"]), (rows[0]["unknowns"], rows[0]["layout"]))
 
 
 class ThePostSolveNet(unittest.TestCase):

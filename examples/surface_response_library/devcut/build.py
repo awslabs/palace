@@ -411,6 +411,9 @@ def build_at_depth(mdir, R, kind, profile, levels, keep_meshes, zkeep_r, refused
     rec["stamps"]["versions"] = records.lock_check(w.gmsh.get("GMSH_VERSION"))
     recs = rec.get("base", {}).get("attempts", []) + rec["levels"] + ([rec["gap_check"]] if rec.get("gap_check") else [])
     rec["sizes"] = [readings(d, x["tag"], "WALL-EXTENT" in x["gates"]["failed"]) for x in recs]   # R169b: the walk's
+    fc = rec.get("far_check")
+    if fc is not None and fc.get("gates"):   # the far check's mesh readings beside the record's sizes (no cause, in-plane
+        fc["readings"] = readings(d, fc["tag"])   # refusal or number reads them): the build list prices its leg by them
     rec.update(cause=cause(rec), wall_s=round(time.time() - t0, 2))
     rec["number"] = number(rec, kind)
     rec["meshes"] = records.keep_as_sha256(d, keep_meshes)

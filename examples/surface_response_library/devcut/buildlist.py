@@ -138,8 +138,9 @@ def model_rows(mdir, prefix, problem, entry_parent, supersedes=None, node_table=
     node_table = node_table or NODE_TABLES[solver]
     with open(os.path.join(mdir, "build.json")) as f:
         b = json.load(f)
-    tets = {s["tag"]: s["thick_tets"] for s in b.get("sizes") or []}
-    counts = {s["tag"]: s.get("thick_counts") for s in b.get("sizes") or []}
+    sizes = (b.get("sizes") or []) + [g["readings"] for g in [b.get("far_check")] if g and g.get("readings")]   # the far
+    tets = {s["tag"]: s["thick_tets"] for s in sizes}   # check's mesh by its own readings (devcut.build: beside the sizes)
+    counts = {s["tag"]: s.get("thick_counts") for s in sizes}
     # P10BC-R117 MAJOR-1 (R104 (3)): a check sample's third level (a second build's thick-r4) by the node table alone, as
     # the order legs: SIZE above it (not made), never a measurement leg
     by_table = set(ORDER_LEGS) | ({THIRD_LEVEL_LEG} if b.get("check_sample") else set())
