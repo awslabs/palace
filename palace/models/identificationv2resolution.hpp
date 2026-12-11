@@ -77,16 +77,20 @@ inline constexpr double kServedSetEndToleranceR = 1e-6;
 // THE SERVED SET'S BOUND (ruling CN-R42 Q1 (A); derived, no constant): where two levels'
 // served sets differ, the change of a row's value is bounded by the changed pieces' own
 // records, J by Type: the owner records entering or leaving whole, and per changed section
-// key the runs (of both levels) overlapping a piece of its union that entered or left, the
-// pieces longer than q_s; a record weighs |served| + |thin| of the Type (the records are
-// signed: the sum bounds a record's served - thin). Its term, 100 J / |U| / log2(N /
-// N_anchor) (U = p x E_cons, the row's corrected energy at the level), is ADDED to the
-// row's move a doubling against the same bar T (the word names the term that kept a row).
+// key the held pieces of the runs (of both levels; a run's pieces of places, each with its
+// own weight: ServedSetRecord) overlapping a piece of its union that entered or left, the
+// pieces longer than q_s; a record or a run's piece weighs |served| + |thin| of the Type
+// (the records are signed: the sum bounds a record's served - thin). Its term, 100 J / |U|
+// / log2(N / N_anchor) (U = p x E_cons, the row's corrected energy at the level), is ADDED
+// to the row's move a doubling against the same bar T (the word names the term that kept a
+// row).
 // WHERE IT IS NOT A BOUND (the narrow re-check; ruling CN-R46): (1) a serving change that
 // keeps the owner keys and the unions (a new answer under its key; a re-partition of runs
 // inside an unchanged union) shows in the move only; (2) pieces within q R have no record;
 // (3) E_cons moves with the changed pieces' cell mismatch, which is not in J (the E_raw
-// column has no such move). A BOXED ROW (ruling CN-R43 (a)): its term is the whole run's
+// column has no such move); (4) a run's piece holds its run's thin energy pro rata by its
+// served share, which bounds the piece's own thin only where the two are in proportion
+// along the run. A BOXED ROW (ruling CN-R43 (a)): its term is the whole run's
 // bound over the box's own value, so a change far from the box can only hold it MARGINAL.
 inline constexpr const char *kResolutionServedSetHeld = "SERVED-SET-HELD";
 inline constexpr std::size_t kServedSetTypes =
@@ -99,12 +103,14 @@ using ServedSetWeight = std::array<double, kServedSetTypes>;
 // [s_lo, s_hi] (the hand-over's units), ascending and disjoint; the run partition, the run
 // indices and the runs' model answers are left out of its digest. Beside it, for the bound
 // (ruling CN-R42): each owner record's and each served run's weight by Type, |served| +
-// |thin| of its records, the runs as served (by key, unmerged), N_T and E_cons of the
-// part. q_s = q R and to_um (um a unit) in the hand-over's units; digest = sha256 hex of
-// the owners and the unions (the rows' served_digest).
+// |thin| of its records, the runs as served (by key, unmerged), a run of two pieces of
+// places or more held as its pieces (each [start, end] with its own weight:
+// ServedSetRecordOf), N_T and E_cons of the part. q_s = q R and to_um (um a unit) in the
+// hand-over's units; digest = sha256 hex of the owners and the unions (the rows'
+// served_digest).
 struct ServedSetRun
 {
-  std::array<double, 2> s{};  // [s_lo, s_hi]
+  std::array<double, 2> s{};  // [s_lo, s_hi], or a piece's [start, end]
   ServedSetWeight weight{};
 };
 struct ServedSetRecord
@@ -238,8 +244,12 @@ struct ServedSolve;
 std::string RouteDigest(const ServingRoute &route);
 // THE SERVED SET'S HELD RECORD of field `field` (ServedSetRecord; on the root, from the
 // level's hand-over runs and the root's handed owners' tiers), its size (records,
-// intervals, bytes) printed in the level's stage line. A placement's record carries every
-// Type its entry stores: the record is the field's, the same for each of its Types.
+// intervals, held pieces, bytes) printed in the level's stage line. A placement's record
+// carries every Type its entry stores: the record is the field's, the same for each of its
+// Types. A served run's record with its pieces of places in solve.places_pieces is held as
+// those pieces (their served sums; the record's thin pro rata by their served share); it is
+// held whole (as one piece) where it has one piece, is raw, or a Type's thin has no served
+// share to follow.
 std::shared_ptr<const ServedSetRecord> ServedSetRecordOf(const ServingRoute &route,
                                                          const ServedSolve &solve,
                                                          std::int32_t field, MPI_Comm comm);

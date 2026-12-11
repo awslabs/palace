@@ -1326,4 +1326,102 @@ TEST_CASE(
   CHECK(released.rfind("MOVING: OWNERS-CHANGED", 0) == 0);
 }
 
+namespace pieces
+{
+// A level of one long run by hand (stretch 1 over [0, hi] um; R = 1 um): its pieces of
+// places start every 10 um and serve 1e-3 J each by Type (held as its pieces when
+// `pieces`), the record 1e-2 J served and `thin` J thin by Type; E_cons and N_T 1 J.
+std::shared_ptr<const ServedSetRecord>
+LongRun(double hi, bool pieces, double thin = 5e-3, ServedBy by = ServedBy::kSectionOwner,
+        std::size_t places = 10, std::array<double, 3> piece = {1e-3, 1e-3, 1e-3})
+{
+  ServingRoute route;
+  route.root = std::make_unique<WiringRoot>();
+  route.root->R = 1.0, route.root->to_um = 1.0;
+  StationRun run;
+  run.stretch = 1, run.s_lo = 0.0, run.s_hi = hi;
+  for (std::size_t k = 0; k < places; k++)
+  {
+    run.places_s.push_back(10.0 * double(k));
+  }
+  route.handover.runs.push_back(run);
+  ServedSolve solve;
+  ServedRecord r;
+  r.record.field.field = 0, r.record.by = by, r.run = 0;
+  r.record.served = {1e-2, 1e-2, 1e-2}, r.record.thin = {thin, thin, thin};
+  solve.records.push_back(r);
+  if (pieces)
+  {
+    solve.places_pieces[0].assign(std::max<std::size_t>(places, 1), piece);
+  }
+  solve.parts.emplace_back();
+  solve.parts.back().totals.near_edge = {1.0, 1.0, 1.0};
+  solve.parts.back().totals.consistent_total = 1.0;
+  return ServedSetRecordOf(route, solve, 0, MPI_COMM_SELF);
+}
+}  // namespace pieces
+
+TEST_CASE("IdentificationV2 resolution: A LONG RUN OF WHICH ONE PIECE OF PLACES CHANGES: "
+          "the served set's term weighs that piece, not the whole run (a row settles that "
+          "the run's whole weight kept MARGINAL); a run of one piece, a raw run and a thin "
+          "energy without a served share are held whole as before",
+          "[identificationv2][Serial]")
+{
+  using namespace review1;
+  using pieces::LongRun;
+  const ServedSetRecord::SectionKey key = {1, int(ServedBy::kSectionOwner), ""};
+  const auto A = LongRun(100.0, true), B = LongRun(99.99, true);
+  REQUIRE(A->section_runs.at(key).size() == 10);
+  CHECK(A->section_runs.at(key).back().s == std::array<double, 2>{90.0, 100.0});
+  CHECK(A->digest == LongRun(100.0, false)->digest);  // the unions: the same set
+  // The pieces' weights (1e-3 + 5e-3 / 10 J each) add to the run's |served| + |thin|.
+  double sum = 0.0;
+  for (const auto &p : A->section_runs.at(key))
+  {
+    CHECK(std::abs(p.weight[1] - 1.5e-3) <= 1e-18);
+    sum += p.weight[0];
+  }
+  CHECK(std::abs(sum - 1.5e-2) <= 1e-17);
+  // 0.01 um left at the run's end: the anchor's last piece [90, 100] alone, 1.5e-3 J by
+  // Type; held whole (no pieces recorded) the whole run's 1.5e-2 J.
+  const auto c = CompareServedSets(*A, *B);
+  CHECK_FALSE(c.same);
+  CHECK(std::abs(c.left_um - 0.01) < 1e-12);
+  const auto whole = CompareServedSets(*LongRun(100.0, false), *LongRun(99.99, false));
+  for (std::size_t t = 0; t < kServedSetTypes; t++)
+  {
+    CHECK(std::abs(c.bound[t] - 1.5e-3) <= 1e-18);
+    CHECK(std::abs(whole.bound[t] - 1.5e-2) <= 1e-17);
+  }
+  // THE WORD: a move of 0.5 % a doubling (1.0 -> 1.005); the term 100 x 1.5e-3 / 1.005 %:
+  // SETTLED (SERVED-SET-HELD); the whole run's term 1.49 % keeps it MARGINAL.
+  const auto lv = [](int it, double n, double p, std::shared_ptr<const ServedSetRecord> s)
+  {
+    ResolutionLevel l = L(it, n, p, p, 4.0 / it);
+    l.served_set = s, l.served_digest = s->digest, l.type = 0;  // SA
+    return l;
+  };
+  auto r =
+      ReadResolution(lv(2, 2000, 1.005, B), {lv(1, 1000, 1.0, A)}, "Electrostatic", false);
+  CHECK(r.settled);
+  CHECK(std::abs(r.served_term - 0.15 / 1.005) < 1e-12);
+  CHECK(r.information.rfind("SERVED-SET-HELD: ", 0) == 0);
+  r = ReadResolution(lv(2, 2000, 1.005, LongRun(99.99, false)),
+                     {lv(1, 1000, 1.0, LongRun(100.0, false))}, "Electrostatic", false);
+  CHECK_FALSE(r.settled);
+  CHECK(r.convergence == "MOVING: OWNERS-CHANGED");
+  // Held whole, the weight as before: one piece of places; a raw run; SA's thin with no
+  // served share (its pieces' SA sums all zero).
+  for (const auto &x :
+       {LongRun(100.0, true, 5e-3, ServedBy::kSectionOwner, 1),
+        LongRun(100.0, true, 5e-3, ServedBy::kRaw),
+        LongRun(100.0, true, 5e-3, ServedBy::kSectionOwner, 10, {0.0, 1e-3, 1e-3})})
+  {
+    const auto &runs = x->section_runs.begin()->second;
+    REQUIRE(runs.size() == 1);
+    CHECK(runs[0].s == std::array<double, 2>{0.0, 100.0});
+    CHECK(runs[0].weight == ServedSetWeight{1e-2 + 5e-3, 1e-2 + 5e-3, 1e-2 + 5e-3});
+  }
+}
+
 }  // namespace palace
