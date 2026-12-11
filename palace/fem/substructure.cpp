@@ -8,26 +8,20 @@
 #include <cmath>
 #include <complex>
 #include <cstring>
-#include <filesystem>
 #include <functional>
 #include <initializer_list>
 #include <iterator>
 #include <limits>
 #include <map>
 #include <numeric>
-#include <set>
-#include <sstream>
 #include <fmt/format.h>
 #include <nlohmann/json.hpp>
 #include "fem/coefficient.hpp"
 #include "fem/fespace.hpp"
 #include "fem/interpolator.hpp"
 #include "fem/substructuremesh.hpp"
-#include "fem/substructuremodel.hpp"
 #include "utils/communication.hpp"
 #include "utils/configfile.hpp"
-#include "utils/geodata.hpp"
-#include "utils/outputdir.hpp"
 
 namespace palace
 {

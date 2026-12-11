@@ -11,7 +11,6 @@
 #include <map>
 #include <memory>
 #include <numbers>
-#include <optional>
 #include <string>
 #include <vector>
 #include <fmt/core.h>
