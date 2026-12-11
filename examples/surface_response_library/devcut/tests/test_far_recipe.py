@@ -46,10 +46,13 @@ class TestThePlanNamesTheRecipe(unittest.TestCase):
 
 
 class TestTheEntrysName(unittest.TestCase):
-    def name(self, meshed, version):
+    def name(self, meshed, version, table=None):
         with tempfile.TemporaryDirectory() as m:
-            with open(os.path.join(m, "build.json"), "w") as f:
-                json.dump({"recipe": {"recipe_version": meshed}}, f)
+            with open(os.path.join(m, "build.json"), "w") as f:   # the recipe record as the build writes it
+                rec = recipe.constants(meshed) if meshed in (recipe.RECIPE_VERSION, recipe.RECIPE_VERSION_FAR) else {}
+                if table is not None:
+                    rec["far"]["table"] = table
+                json.dump({"recipe": dict(rec, recipe_version=meshed)}, f)
             row = {"problem": {k: 0 for k in entry.entrycheck.PROBLEM_BOX}} if version == 2 else None
             return entry.recipe_version_of(m, row)
 
@@ -58,6 +61,16 @@ class TestTheEntrysName(unittest.TestCase):
         self.assertEqual([self.name("p10b-recipe-13", v) for v in (1, 2)], ["p10b-recipe-13", "p10b-recipe-14"])
         with self.assertRaisesRegex(entry.InputRefused, "^RECIPE: the model's meshes are p10b-recipe-12, this builder"):
             self.name("p10b-recipe-12", 1)
+
+    def test_one_table_a_recipe_version(self):   # a far build prepared under another table is refused, never stored
+        other = dict(recipe.FAR_FORM_TABLE)
+        other[(False, True)] = recipe.FAR_FACED_SHEET   # another table: a cut of no class with a facing edge faced-sheet
+        for v in (1, 2):
+            with self.assertRaisesRegex(entry.InputRefused, "^RECIPE: the model's far forms were chosen by the table"):
+                self.name("p10b-recipe-13", v, recipe.far_table_record(other))
+            with self.assertRaisesRegex(entry.InputRefused, r"^RECIPE: the model's far forms were chosen by the table \[\],"):
+                self.name("p10b-recipe-13", v, [])   # a far build record with no table
+        self.assertEqual(self.name("p10b-recipe-13", 2, recipe.far_table_record()), "p10b-recipe-14")
 
 
 class TestTheFarJobLine(unittest.TestCase):

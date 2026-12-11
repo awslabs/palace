@@ -208,11 +208,17 @@ def recipe_version_of(mdir, plan_row=None):
     """I1: the recipe version naming the model's entry (the version-2 name of a version-2 build, else the build's recipe:
     devcut.recipe.RECIPE_VERSIONS). P10BC-R109 (MINORS-OWED 68): THE NAME IS THE CODE'S, NEVER THE MODEL'S: a model whose
     build.json was meshed under a recipe this builder does not build (build.json recipe.recipe_version) is refused, RECIPE
-    (its meshes are not the recipe the name would say). The far recipe is the builder's second recipe."""
-    meshed = (load(os.path.join(mdir, "build.json")).get("recipe") or {}).get("recipe_version")
+    (its meshes are not the recipe the name would say). The far recipe is the builder's second recipe; ONE TABLE A RECIPE
+    VERSION: a far build whose class switch's table (build.json recipe.far.table) is not this builder's is refused, RECIPE."""
+    built = load(os.path.join(mdir, "build.json")).get("recipe") or {}
+    meshed = built.get("recipe_version")
     if meshed not in (RECIPE_VERSION, recipe.RECIPE_VERSION_FAR):
         raise InputRefused("RECIPE: the model's meshes are %s, this builder names %s or %s" % (meshed, RECIPE_VERSION,
                                                                                             recipe.RECIPE_VERSION_FAR))
+    table = (built.get("far") or {}).get("table")
+    if meshed == recipe.RECIPE_VERSION_FAR and table != recipe.far_table_record():
+        raise InputRefused("RECIPE: the model's far forms were chosen by the table %s, this builder's %s is %s" % (
+            table, meshed, recipe.far_table_record()))
     return recipe.RECIPE_VERSIONS[meshed] if entry_version_of(mdir, plan_row) == 2 else meshed
 
 

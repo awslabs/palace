@@ -52,8 +52,18 @@ FAR_CHECK_TAG, FAR_NET_FILE = "farcheck", "far-net.json"
 # (devcut.jgap.junction_gap_class) and whether it holds a facing sheet (a faced plane with an edge in the box, meshed on
 # its own plan mesh: devcut.split_planes.plane_sets), by THE ONE TABLE FAR_FORM_TABLE: its forms in the order of
 # FAR_FORM_KEYS (the class, holds a facing sheet); devcut/tests/test_far_form_tables.py names it among the tables measured.
+# ONE TABLE A RECIPE VERSION: p10b-recipe-13 / -14 mean the table this line holds when the first such model is stored (its
+# build.json recipe.far.table, far_table_record; the entry writer refuses a build of another table: devcut.entry
+# recipe_version_of); a later change of the table takes the next version names.
 FAR_FORM_KEYS = ((True, True), (True, False), (False, True), (False, False))
 FAR_FORM_TABLE = dict(zip(FAR_FORM_KEYS, (FAR_FACED_SHEET, FAR_FACED_SHEET, FAR_LAW, FAR_LAW)))
+
+
+def far_table_record(table=None):
+    """the class switch's table as build.json recipe.far.table records it: [[[the class, holds a facing sheet], form], ...]
+    in the order of FAR_FORM_KEYS (TABLE: another table, the tests' only)."""
+    t = FAR_FORM_TABLE if table is None else table
+    return [[list(k), t[k]] for k in FAR_FORM_KEYS]
 
 
 def far_form(junction_gap_class, holds_facing_sheet, table=None):
@@ -274,7 +284,7 @@ def constants(recipe_version=RECIPE_VERSION):
             "ksp_type_3d": KSP_TYPE_3D, "block_solve_size_3d": BLOCK_SOLVE_SIZE_3D, "linear_tol_3d": LINEAR_TOL_3D},
                 **({"far": {"forms": [FAR_LAW, FAR_FACED_SHEET, FAR_TODAY], "slope": FAR_SLOPE, "bin_ratio": FAR_BIN_RATIO,
                             "sub_step_um": FAR_SUB_STEP_UM, "cure": "a column boundary at each owned stretch's end",
-                            "table": [[list(k), FAR_FORM_TABLE[k]] for k in FAR_FORM_KEYS]}}   # the class switch's
+                            "table": far_table_record()}}   # the class switch's
                    if recipe_version == RECIPE_VERSION_FAR else {}))
 
 
