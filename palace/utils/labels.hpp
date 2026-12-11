@@ -69,6 +69,15 @@ enum class MeshEntityType : char
   Boundary
 };
 
+// Representation of interior boundary faces (with domain elements on both sides) in the
+// boundary visualization output: one cell per face with the average of the traces of the
+// two sides, or one cell per side of the face with the trace of that side.
+enum class InteriorBoundaryOutput : char
+{
+  AVERAGE,
+  TWO_SIDED
+};
+
 // Non-reducing point field outputs for visualization. These produce one value per
 // sampled mesh point rather than a globally reduced scalar/array.
 enum class PointFieldKind : char
