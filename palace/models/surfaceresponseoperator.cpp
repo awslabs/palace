@@ -291,7 +291,8 @@ std::vector<ResolutionPatchReading>
 LocateResolutionPatchKnots(mfem::ParMesh &mesh, int dimension,
                            const std::vector<std::vector<std::array<double, 3>>> &knots)
 {
-  DistributedPointLocator locator(mesh, dimension);
+  DistributedPointLocator locator(mesh, dimension, 0, nullptr,
+                                  DistributedPointLocator::kCellLengthFromMesh);
   return LocateResolutionKnotsWith(
       locator, mesh, dimension, knots.size(),
       [&knots](std::size_t patch, std::vector<std::array<double, 3>> &points)
