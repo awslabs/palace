@@ -189,7 +189,7 @@ class B11ForTheClass(unittest.TestCase):
 
     def job_kw(self, tag, gap_field):
         got = {}
-        w = mock.Mock()
+        w = mock.Mock(far=None)   # the far recipe: none (mesh.Worker's default)
         w.job.side_effect = lambda d, t, numbers, timeout, gap_stations=False, **kw: got.update(b11=gap_stations, **kw) or "NO-MESH"
         with tempfile.TemporaryDirectory() as d:
             rec = mesh.attempt(w, None, d, tag, (0.01, 0.25, 0.25, 0.5), 1.9, gap_field=gap_field)
