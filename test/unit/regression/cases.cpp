@@ -3743,28 +3743,31 @@ TEST_CASE("dielectric_grating_adaptive", "[Serial][Parallel][GPU][Regression]")
                                   "adaptive", opts);
 }
 
-// The cell of dielectric_grating_uniform on a structured hexahedral mesh, illuminated at 30
-// deg in TE by its Floquet port 1 (excitation 1) and by a plane wave (excitation 2) with a
-// total-field region |z| < 1 cm around the bar, at 8 GHz (specular orders only) and 12 GHz
-// (also the orders (+-1, 0)). The S-parameters of the plane wave are normalized to it, and
-// agree with those of the port excitation to the discretization error of the incident
-// field (below 1e-3 here); both satisfy the power balance.
+// The cell of dielectric_grating_uniform on a structured hexahedral mesh at 12 GHz (the
+// specular orders and the orders (+-1, 0)), with a total-field region |z| < 1 cm around the
+// bar, illuminated at 30 deg from below in TE by its Floquet port 1 (excitation 1) and by a
+// plane wave (excitation 3), and from above in TM by its Floquet port 2 (excitation 2) and
+// by a plane wave (excitation 4). The polarizations of the plane waves are along the TE and
+// TM unit vectors of the ports. The S-parameters of the plane waves are normalized to them,
+// and agree with those of the port excitations to the discretization error of the incident
+// field (below 2e-3 here); all satisfy the power balance.
 TEST_CASE("dielectric_grating_planewave", "[Serial][Parallel][GPU][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-3;
   opts.atol = 1.0e-16;
   opts.excluded_columns = {"Maximum", "Minimum"};
-  opts.skip_rowcount = true;
   opts.paraview_fields = false;
   auto check_ref = TestFloquetSParams(opts.rtol, opts.atol);
-  auto check_pw = TestFloquetPlaneWave(1, 2, 2.0e-3);
+  auto check_te = TestFloquetPlaneWave(1, 3, 2.0e-3);
+  auto check_tm = TestFloquetPlaneWave(2, 4, 2.0e-3);
   opts.custom_checks["port-floquet-S.csv"] =
-      [check_ref, check_pw](palace::Table &actual, palace::Table &reference,
-                            const std::filesystem::path &path)
+      [check_ref, check_te, check_tm](palace::Table &actual, palace::Table &reference,
+                                      const std::filesystem::path &path)
   {
     check_ref(actual, reference, path);
-    check_pw(actual, reference, path);
+    check_te(actual, reference, path);
+    check_tm(actual, reference, path);
   };
   palace::test::RunRegressionCase("dielectric_grating", "dielectric_grating_planewave.json",
                                   "planewave", opts);
