@@ -248,10 +248,24 @@ private:
   struct LevelPlan
   {
     bool valid = false;
-    std::vector<int> send, recv;
+    std::vector<int> send;
     std::vector<std::pair<long long, int>> runs;
   };
   std::vector<LevelPlan> plans;
+
+  // The processes by node, for the exchanges between levels, which pass through the
+  // processes of each node of the rank on it of their destinations (see NodeExchange): the
+  // processes of this process's node (by rank), those of every node of this process's rank
+  // there (by node), and the rank of the process of each node at each rank on it, by node;
+  // unused (valid false) where the nodes hold different numbers of processes.
+  struct NodeTopology
+  {
+    bool valid = false;
+    MPI_Comm node = MPI_COMM_NULL, peers = MPI_COMM_NULL;
+    int nodes = 1, per_node = 1;
+    std::vector<int> rank_at;
+  };
+  NodeTopology topology;
 };
 
 using HierarchicalSchurSolver = HierarchicalSchurSolverT<double>;
