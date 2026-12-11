@@ -891,7 +891,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     section run of two pieces of places or more by its changed pieces alone, counted
     cautiously (a piece takes the whole station sums of every sub-interval it overlaps and its
     run's thin energy by that share; the changed pieces of one run at most the run's whole
-    weight), not by the whole run. Switch-off outputs unchanged.
+    weight), not by the whole run. The count is cautious: a row near the bar can read
+    `MARGINAL` where an exact count would read `RESOLVED-INTERIM`, never the reverse.
+    Switch-off outputs unchanged.
   - IDENTIFICATION v2, THE SERVING'S SAMPLE ON ITS ELEMENT: THE IMAGE DECIDES (lane
     idv2-census, named edits E-21, E-21a, E-21b, E-21c; rulings CN-R48, CN-R50, CN-R51):
     a sample of a target interface is a point of its boundary element when the image of

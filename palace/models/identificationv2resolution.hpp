@@ -82,7 +82,8 @@ inline constexpr double kServedSetEndToleranceR = 1e-6;
 // pieces longer than q_s; a record or a run's piece weighs |served| + |thin| of the Type
 // (the records are signed: the sum bounds a record's served - thin). TWO PROPERTIES OF A
 // RUN'S PIECES: (i) a piece's served part is counted cautiously, never below its own
-// stations (the whole station sum of every sub-interval it overlaps: PlacesPieceSums);
+// stations (energies >= 0): the whole station sum of every sub-interval it overlaps
+// (PlacesPieceSums);
 // (ii) the changed pieces of one run add at most the run's whole weight, so the term is
 // never above the run held whole and equals it when the whole run changed. Its term, 100 J
 // / |U| / log2(N / N_anchor) (U = p x E_cons, the row's corrected energy at the level), is

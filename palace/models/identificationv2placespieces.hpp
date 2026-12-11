@@ -29,12 +29,13 @@ namespace palace::identv2
 // applied by `app` at its stations `at` on stretch `s`, at part f, COUNTED CAUTIOUSLY: a
 // piece takes the whole station sum (SUM w_j E_T(j) over the set-0 stations, in station
 // order) of EVERY sub-interval of `at.breakpoints` it overlaps, a sub-interval straddling a
-// piece's start in each piece it touches. So a piece's sum is never below that of its own
-// stations (a piece shorter than the station spacing holds its sub-interval's whole sum),
-// and the pieces' sums add to at least the run's. EMPTY (the run is held whole) where the
-// stretch holds fewer than two pieces, the run is not applied, its sums at f are empty
-// (CONDUCTORS), a sub-interval holds a clipped station (that sub-interval is raw and its
-// thin energy has no served share to follow) or a station holds no energies at f.
+// piece's start in each piece it touches. So (energies >= 0) a piece's sum is never below
+// that of its own stations (a piece shorter than the station spacing holds its
+// sub-interval's whole sum), and the pieces' sums add to at least the run's. EMPTY (the run
+// is held whole) where the stretch holds fewer than two pieces, the run is not applied, its
+// sums at f are empty (CONDUCTORS), a sub-interval holds a clipped station (that
+// sub-interval is raw and its thin energy has no served share to follow) or a station holds
+// no energies at f.
 std::vector<std::array<double, kServedTypes>> PlacesPieceSums(const StretchApplication &app,
                                                               const StretchStations &at,
                                                               const SectionStretch &s,
