@@ -286,9 +286,10 @@ rest):
   - `"FarField"` is rejected.
 
 The collar of a driven model (see [Configuration](#Configuration)) also holds the environment
-elements at the environment's ports, whose excitations and outputs need them. Impedance and conductivity boundaries on the interface itself need the full mesh online,
-since the mesh of the region would hold them in the region alone. On large designs, reading and
-partitioning the full mesh take most of an online sweep's time.
+elements at the environment's ports, whose excitations and outputs need them. Impedance and
+conductivity boundaries on the interface itself need the full mesh online, since the mesh of the
+region would hold them in the region alone. On large designs, reading and partitioning the full mesh
+take most of an online sweep's time.
 
 A restarted sweep ([`"Restart": x`](../config/reference.md#config-solver-driven-restart)) continues
 in the order of its solves, all excitations at a frequency before the next one, after its first
