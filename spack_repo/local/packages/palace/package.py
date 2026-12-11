@@ -985,7 +985,7 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
         # Lets `palace --version` point at the full spec (`spack find /<hash>`)
         args.append(self.define("PALACE_BUILD_ID", f"Spack {self.spec.dag_hash()}"))
 
-        if self.spec.satisfies("+enzyme"):
+        if self.spec.satisfies("+enzyme @:0.20"):
             args.append(
                 self.define(
                     "ENZYME_DIR", self.spec["enzyme"].prefix.lib.join("cmake").join("Enzyme")

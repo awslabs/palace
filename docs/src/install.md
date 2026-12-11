@@ -281,15 +281,15 @@ make -j install
 Unlike the top-level build, this build installs to the CMake default prefix and sets no
 RPATH unless told otherwise. It finds:
 
-  - MFEM built with CMake, through its CMake package (`CMAKE_PREFIX_PATH` or `MFEM_DIR`).
+  - MFEM built with CMake, through its CMake package.
     *Palace* links HYPRE, METIS, the sparse direct solvers, SUNDIALS, GSLIB, and Umpire
     through MFEM, and uses OpenMP, CUDA, or HIP when MFEM does. With MUMPS, the complex
     double precision library `zmumps` must be in the same directory as the MUMPS libraries
     of MFEM.
   - libCEED, and PETSc and SLEPc when `PALACE_WITH_SLEPC=ON`, with `pkg-config`
     (`PKG_CONFIG_PATH`, or `LIBCEED_DIR`, `PETSC_DIR`, and `SLEPC_DIR`).
-  - ARPACK-NG when `PALACE_WITH_ARPACK=ON`, and the ParMETIS header when
-    `PALACE_WITH_PARMETIS=ON`.
+  - ARPACK-NG, through its CMake package, when `PALACE_WITH_ARPACK=ON`, and the ParMETIS
+    header when `PALACE_WITH_PARMETIS=ON`.
   - MPI, BLAS, and LAPACK, with the CMake modules `FindMPI` and `FindLAPACK` (`BLA_VENDOR`
     selects the library; the environment variables of [Math libraries](#Math-libraries)
     are not read).
@@ -297,6 +297,10 @@ RPATH unless told otherwise. It finds:
     CMake packages.
   - Catch2 3 for the unit tests. With `PALACE_FETCH_CATCH2=ON`, the build downloads Catch2
     instead.
+
+Instead of `CMAKE_PREFIX_PATH`, a dependency found through its CMake package can be located
+with `<Package>_ROOT`, its installation prefix, or `<Package>_DIR`, the directory of its
+package configuration file, for example `MFEM_ROOT`, `arpackng_ROOT`, or `Enzyme_ROOT`.
 
 The `PALACE_WITH_*` options other than `PALACE_WITH_SLEPC`, `PALACE_WITH_ARPACK`,
 `PALACE_WITH_PARMETIS`, and `PALACE_WITH_ENZYME` do not apply. `make palace-tests` builds
