@@ -211,6 +211,7 @@ COUNT_CHECK_CLASS = "%s:1:%d" % (INSTANCE, RANKS)   # the leg's forced class (th
 COUNT_CHECK_LEG = "thick-countcheck"   # the leg (lib/<leg>/config.json) on level r's mesh at twice the count
 COUNT_CHECK_DRIVE, COUNT_CHECK_TRACES = "drive-countcheck", "traces-countcheck"   # its drive set and traces in a model folder
 GAP_CHECK_LEG = "thick-gapcheck"       # NL-R13: the junction-gap class's gap check leg (no level; devcut.build_library's)
+FAR_CHECK_LEG = "thick-farcheck"       # the far recipe's far check leg (no level; a check sample's second build alone)
 THIRD_LEVEL_LEG = "thick-r4"          # the leg of the third corner level cr4 (built on a sample or for a sampled class model)
 THIRD_LEVEL = "cr4"                   # P10BC-R104 (3): the check sample's third corner level (the mesh step's check level)
 # P10BC-R102, R104 (1): THE BUILD LIST'S 20th COLUMN 'sample', one word a leg row, read by the run harness (a model with any
@@ -218,7 +219,8 @@ THIRD_LEVEL = "cr4"                   # P10BC-R104 (3): the check sample's third
 # 'level3' (every row of the third corner level's leg), 'order' (an element-order leg: the check sample's legs at Order p - 1
 # and p + 1, ORDER_LEGS; a 3D build outside the check sample holds none, P10BC-R38), '-' (any other row: the corner levels r and
 # r / 2 of the stored limit).
-SAMPLE_WORDS = {COUNT_CHECK_LEG: "count", GAP_CHECK_LEG: "gap", THIRD_LEVEL_LEG: "level3"}
+SAMPLE_WORDS = {COUNT_CHECK_LEG: "count", GAP_CHECK_LEG: "gap", THIRD_LEVEL_LEG: "level3", FAR_CHECK_LEG: "far"}   # 'far':
+# the far check's leg, made only under the far recipe (today's plans hold none: their words are today's)
 # P10BC-R104 (3): THE CHECK SAMPLE'S ELEMENT-ORDER LEGS, at configure.ORDER - 1 and + 1 (a test holds them to it) on level r's
 # mesh with the r leg's drive set and traces (a trace is projected by Palace at any Order), no cut-cell key
 ORDER_LEGS = {"thick-order3": 3, "thick-order5": 5}

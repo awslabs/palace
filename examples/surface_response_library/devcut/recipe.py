@@ -43,6 +43,11 @@ FAR_SLOPE = 0.5   # the law's slope kappa: MEASURED (12 models, 3 slopes: half t
 FAR_BIN_RATIO = 2.0 ** 0.5   # AN IMPLEMENTATION NUMBER, NOT VARIED: the step of the band-top region's start sizes (no basis)
 FAR_SUB_STEP_UM = 0.05   # AN IMPLEMENTATION NUMBER, NOT VARIED: the law's largest sub-step along a curve (a fifth of t)
 FAR_FORMS = (FAR_LAW, FAR_FACED_SHEET, FAR_TODAY)   # devcut/mesher.jl FAR_FORMS (the 17th job token)
+# THE FAR CHECK: on the plan's check sample, a model built in its far form (not by the net) takes one more mesh in its second
+# build: the passing attempt's numbers by today's far mesh with the cure (FAR_CHECK_TAG); its entry reads the change of
+# level r's wall trace and of each lift against it, bar GAP_CHECK_BARS (the recipe's existing one). A miss is that model's
+# post-solve net: the plan's optional FAR_NET_FILE names the ranks the prepare builds again by today's far mesh with the cure.
+FAR_CHECK_TAG, FAR_NET_FILE = "farcheck", "far-net.json"
 # THE FAR FORM OF A CUT: ONE FUNCTION of data read before the base attempt: the cut's junction-gap class
 # (devcut.jgap.junction_gap_class) and whether it holds a facing sheet (a faced plane with an edge in the box, meshed on
 # its own plan mesh: devcut.split_planes.plane_sets), by THE ONE TABLE FAR_FORM_TABLE: its forms in the order of

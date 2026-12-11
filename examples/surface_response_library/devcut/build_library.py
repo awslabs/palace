@@ -101,6 +101,10 @@ def step_mesh(a):
     cut.cut_problem(localdev.Device(a.device), P, a.model, a.label or a.problem)
     rv = getattr(a, "recipe", None) or recipe.RECIPE_VERSION   # the far recipe only where the plan names it (prepare)
     far = {"far": {"recipe": rv, "ends": slot_ends(a.model, P)}} if rv == recipe.RECIPE_VERSION_FAR else {}
+    if far and cs:                                       # the far check: the plan's check sample, its second build
+        far["far"]["check"] = True
+    if far and getattr(a, "far_net", None):              # the post-solve net: the plan's far-net row (devcut.prepare)
+        far["far"]["post_solve"] = a.far_net
     b = build.build_model(a.model, P["R"], P["page_kind"], P["profile_list"], levels, keep_meshes=True,
                           check_level=buildlist.THIRD_LEVEL if cs else None, **far)
     if far:   # the far recipe: the form asked and the form built, the net by name (never silent)
@@ -270,6 +274,8 @@ def step_configure(a):
     cell_legs = cell_keyed(stored, version)              # page 7e's F8: the corner-level legs that carry the cut-cell key
     if b.get("gap_check"):                              # NL-R13: a BUILT model of the class has passed it (build.cause)
         legs.append((GAP_CHECK_LEG, b["gap_check"]["tag"]))
+    if ((b.get("far_check") or {}).get("gates") or {}).get("pass"):   # the far check's leg (its mesh passed its gates)
+        legs.append((buildlist.FAR_CHECK_LEG, b["far_check"]["tag"]))
     if cs:                                              # the element-order legs on level r's mesh, drive set and traces
         legs += [(name, tag) for name in buildlist.ORDER_LEGS]
     md = os.path.abspath(a.run_mesh_dir or os.path.join(mdir, "mesh", "w0000"))
@@ -316,7 +322,7 @@ def step_plan(a):
     rows = buildlist.model_rows(a.model, a.prefix, os.path.abspath(a.problem), parent, a.supersedes, table, a.solver)
     rows = gap_sampled(a, rows)
     rows, cs = check_sampled(a, rows)                    # P10BC-R104 (3): the check sample's legs (SIZE dropped) and record
-    checks = (GAP_CHECK_LEG, buildlist.COUNT_CHECK_LEG) + tuple(buildlist.ORDER_LEGS) + (
+    checks = (GAP_CHECK_LEG, buildlist.COUNT_CHECK_LEG, buildlist.FAR_CHECK_LEG) + tuple(buildlist.ORDER_LEGS) + (
         (buildlist.THIRD_LEVEL_LEG,) if cs else ())   # no level of the stored limit (a check sample's third level: a check)
     n = sum(1 for r in rows if not r["name"].endswith(tuple("-" + x for x in checks)))   # the levels
     from limit import forms

@@ -218,7 +218,8 @@ def recipe_version_of(mdir, plan_row=None):
 
 def level_of(build, tag):
     """a mesh tag's corner level in um: the first recipe number of its attempt or level (4.5)."""
-    for a in build["base"]["attempts"] + build.get("levels", []) + [g for g in [build.get("gap_check")] if g]:
+    for a in build["base"]["attempts"] + build.get("levels", []) + [g for g in [build.get("gap_check")] if g] + [
+            g for g in [build.get("far_check")] if g and g.get("gates")]:   # the far check's mesh (none: no leg)
         if a["tag"] == tag:
             return float(a["recipe"][0])
     raise InputRefused("no attempt or level %r in build.json" % tag)
@@ -266,9 +267,10 @@ def leg_rows(mdir, plan_row, legs):
         out.append({"leg": x["leg"], "lib": lib, "tag": tags[lib], "level_um": level_of(build, tags[lib]), "dir": x["dir"],
                     "end_word": x["end_word"], "node_h": float(nh)})
     out.sort(key=lambda r: -r["level_um"])
-    lv = [r for r in out if r["tag"] != GAP_CHECK_TAG and r["lib"] != buildlist.COUNT_CHECK_LEG and
-          r["lib"] not in buildlist.ORDER_LEGS]   # NL-R13, P10BC-R87, R104 (3): the gap check leg, the count check leg and the
-    # element-order legs are at the base level, no level of their own
+    lv = [r for r in out if r["tag"] not in (GAP_CHECK_TAG, recipe.FAR_CHECK_TAG) and
+          r["lib"] != buildlist.COUNT_CHECK_LEG and r["lib"] not in buildlist.ORDER_LEGS]   # NL-R13, P10BC-R87, R104 (3): the gap
+    # check leg, the count check leg and the element-order legs are at the base level, no level of their own (and the far
+    # recipe's far check leg)
     if len({r["level_um"] for r in lv}) != len(lv):
         raise InputRefused("two legs at one level: %s" % [(r["leg"], r["level_um"]) for r in lv])
     return out
@@ -610,6 +612,34 @@ def gap_check_record(build, check, r_row, drive, slots_n):
     return rec, bad
 
 
+def far_check_record(build, farc, r_row, drive, libd):
+    """THE FAR CHECK of an entry built in its far form on the plan's check sample (records/convergence.json far_check): per
+    Type on the OWNED slots summed, the relative change v(r) / v(check) - 1 of level r's wall trace (Q's diagonal over the
+    mode rows) and of each lift (a lift row's own energy) against the far check's leg FARC (today's far mesh with the cure
+    at the same numbers); a Type's verdict: its largest |change| beyond GAP_CHECK_BARS FAILED (a zero reference: no value,
+    FAILED); MA RECORDED. No leg (a build by the net), its mesh failing its gates, no leg row (SIZE) or a leg not DONE:
+    its word, nothing read, no verdict. Returns (the record, the Types beyond their bars)."""
+    fc = build["far_check"]
+    rec = {"tag": fc["tag"], "leg": farc[0]["leg"] if farc else None, "bars": dict(GAP_CHECK_BARS), "types": {}}
+    if not fc.get("gates"):
+        return dict(rec, word="NO-LEG", why=fc.get("why")), []
+    if not fc["gates"]["pass"] or not farc or farc[0]["end_word"] != DONE:
+        return dict(rec, word="MESH:" + "+".join(fc["gates"]["failed"]) if not fc["gates"]["pass"] else
+                    "NOT-MADE" if not farc else "LEG:%s" % farc[0]["end_word"]), []
+    R, L = drive_R([r_row]), sum(1 for x in drive["rows"] if not x.startswith("mode-"))
+    qr, qf = (legread.read_leg(x["dir"], drive["rows"], R, libd["slots_n"])["Q"] for x in (r_row, farc[0]))
+    bad = []
+    for t in legread.TYPES:
+        dr, df = (np.diag(sum(q[(t, s)] for s in range(libd["owned"]))) for q in (qr, qf))
+        pairs = zip([dr[L:].sum()] + list(dr[:L]), [df[L:].sum()] + list(df[:L]))   # the wall trace, then each lift
+        ch = [float(a / b - 1.0) if b != 0 else None for a, b in pairs]
+        top, bar = None if None in ch else max(ch, key=abs), GAP_CHECK_BARS.get(t)
+        verdict = "RECORDED" if bar is None else "PASS" if top is not None and abs(top) <= bar else "FAILED"
+        rec["types"][t] = {"wall_trace": ch[0], "lifts": ch[1:], "largest": top, "bar": bar, "verdict": verdict}
+        bad += [t] if verdict == "FAILED" else []
+    return dict(rec, word="READ"), bad
+
+
 def count_check_unplanned(mdir):
     """P10BC-R87: the count check record of a model whose leg at twice the count was not made (MODEL_DIR/COUNT_CHECK_PLAN,
     the configure step's): NOT SAMPLED with its cause (NOT SAMPLED, SIZE: R87 (c), or DRIVE:<sub>), rule, place, kind,
@@ -943,6 +973,7 @@ def write_entry(problem, plan_row, legs, basis, target, field="electrostatic", t
     drive = load(dj) if os.path.isfile(basis) and os.path.isfile(dj) else None
     rows = leg_rows(mdir, plan_row, legs) if legs else []
     check, rows = [r for r in rows if r["tag"] == GAP_CHECK_TAG], [r for r in rows if r["tag"] != GAP_CHECK_TAG]
+    farc, rows = [r for r in rows if r["tag"] == recipe.FAR_CHECK_TAG], [r for r in rows if r["tag"] != recipe.FAR_CHECK_TAG]
     cc = buildlist.COUNT_CHECK_LEG                    # P10BC-R87: the count check leg is no level of the entry
     count, rows = [r for r in rows if r["lib"] == cc], [r for r in rows if r["lib"] != cc]
     csp = check_sample_plan(mdir)                     # P10BC-R104 (3): the order legs and a second build's third level
@@ -956,7 +987,7 @@ def write_entry(problem, plan_row, legs, basis, target, field="electrostatic", t
     op = os.path.join(mdir, "lib", "ownership.csv")
     if rows and not manifest:                         # P10BC-R52 (c): a leg read traces: never an empty proof
         raise InputRefused("TRACE-MANIFEST: no trace manifest (the plan row's or traces/trace-manifest.tsv) for the legs")
-    for r in rows + check + third + orders:           # P10BC-R52 (a): every leg bound to this model
+    for r in rows + check + third + orders + farc:    # P10BC-R52 (a): every leg bound to this model
         bind_leg(r, build, manifest, entrycheck.sha256(op) if os.path.isfile(op) else None)
     for r in count:                                   # P10BC-R87: the count check leg on its own traces
         bind_leg(r, build, trace_manifest(os.path.join(mdir, buildlist.COUNT_CHECK_TRACES, "trace-manifest.tsv")),
@@ -985,6 +1016,12 @@ def write_entry(problem, plan_row, legs, basis, target, field="electrostatic", t
                                                for t in bad]
         conv_rec["junction_gap_class"] = {"ma_uncertainty": JGAP_MA_UNCERTAINTY, "ruling": "NL-R14: MA's two-level value "
                                           "between two film walls is not a corner's; stored with this named uncertainty"}
+    if cause is None and build.get("far_check"):     # the far recipe's far check: a miss is the model's post-solve net
+        conv_rec["far_check"], bad = far_check_record(build, farc, rows[0], drive, libd)
+        if bad:                                       # beyond SA's or MS's bar: NOT-BUILT, cause CONVERGENCE
+            ty = conv_rec["far_check"]["types"]
+            cause, chain = "CONVERGENCE", ["farcheck:%s:%s" % (t, "NO-VALUE" if ty[t]["largest"] is None else
+                                                             "%+.4f%%" % (100.0 * ty[t]["largest"])) for t in bad]
     if cause is None and (count or count_check_unplanned(mdir)):   # P10BC-R87: the count check records, it never judges
         conv_rec["count_check"] = count_check_record(count[0], mdir, drive_R(rows), libd["slots_n"], libd["owned"]) \
             if count else count_check_unplanned(mdir)

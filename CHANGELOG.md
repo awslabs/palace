@@ -2260,6 +2260,16 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     three tables measured (`tests/test_far_form_tables.py`) and show the switch following any of them. No
     Palace code or output changes.
 
+  - THE FAR RECIPE `p10b-recipe-13`: THE FAR CHECK AND ITS POST-SOLVE NET: on the plan's check sample a model
+    built in its far form takes one more mesh in its second build, the passing attempt's numbers by today's
+    far mesh with the cure (`build.far_check_leg`; its gates recorded, no cause; a build by the net takes
+    none), its leg `thick-farcheck` with the build list's word `far` (plans of today's recipe hold none);
+    the entry reads the change of level r's wall trace and of each lift over the owned slots against it
+    (`entry.far_check_record`; bar `GAP_CHECK_BARS` on SA and MS, MA recorded): a miss is NOT-BUILT, cause
+    `CONVERGENCE`, chain `farcheck:<Type>:<change>`. The plan's optional `far-net.json` names the ranks the
+    prepare builds again by today's far mesh with the cure (`prepare.far_net_row`, refused by name;
+    `build.json` far: net `post-solve`). No Palace code or output changes.
+
   - THE BUILD LIST'S 20th COLUMN `sample` (P10BC-R102, R104 (1)): one word a leg row of the device-cut
     builder's build list, read by the run harness (a model with a row not `-` keeps its full records
     whole): `count` the count check's leg, `gap` the gap check's leg, `level3` every row of the third

@@ -154,10 +154,12 @@ def recheck(mdir, keep=False):
     with open(os.path.join(mdir, "build.json")) as f:
         b = json.load(f)
     d = os.path.join(mdir, "mesh", "w0000")
-    steps = (b.get("base") or {}).get("attempts", []) + b.get("levels", []) + [g for g in [b.get("gap_check")] if g]
+    steps = (b.get("base") or {}).get("attempts", []) + b.get("levels", []) + [g for g in [b.get("gap_check")] if g] + [
+        g for g in [b.get("far_check")] if g and g.get("gates")]   # the far check's mesh (none where it made no leg)
     sel = [(s["tag"], s["recipe"], s.get("gap_stations", False), job_keywords(s)) for s in steps
            if s.get("mesh_status") == "DONE"]
-    levels = {L["tag"] for L in b.get("levels", []) + [g for g in [b.get("gap_check")] if g]}   # NL-R13: no thin kept
+    levels = {L["tag"] for L in steps[len((b.get("base") or {}).get("attempts", [])):]}   # NL-R13: the steps after the
+    # attempts (the levels, the gap check leg, the far check's mesh): no thin kept
     clipped = {s["tag"] for s in steps if s.get("clip")}   # P10BC-R43: the thick meshes the build re-tagged
     if clipped:
         import numpy as np

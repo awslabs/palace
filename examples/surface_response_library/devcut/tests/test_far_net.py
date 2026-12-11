@@ -52,7 +52,7 @@ def planted(plan, cls=False, far=FAR, levels=("cr2",), front=False, ladder=recip
 
     def level(w, dev, d, tag, numbers, from_tag, R, gap_stations=False, **kw):
         form = None if w.far is None else w.far["form"]
-        calls.append(("level", form, (tag, bool(kw.get("vertex_zones")))))
+        calls.append(("level", form, (tag, bool(kw.get("vertex_zones"))), kw.get("far_form")))
         fails = [] if kw.get("vertex_zones") else plan[form].get(tag, [])
         return {"tag": tag, "gates": {"pass": not fails, "failed": list(fails)}}
 

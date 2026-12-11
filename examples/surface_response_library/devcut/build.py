@@ -25,7 +25,7 @@ LEVEL_TIMEOUT_S = 1100.0  # a level's mesh job longer than this is stopped: clas
 
 
 def level(w, dev, d, tag, numbers, from_tag, R, gap_stations=False, vertex_zones=False, capped_cell_width=False,
-          row_law="today", vertex_ladder_um=None, gap_field=None):
+          row_law="today", vertex_ladder_um=None, gap_field=None, far_form=None):
     """one corner level of a passing cut (the builders' corner_levels step): the thick mesh at NUMBERS (rule B11 as in the
     passing attempt: GAP_STATIONS; VERTEX-ZONE's zoned thick sets: VERTEX_ZONES; CAPPED-CELL-WIDTH's keyword:
     CAPPED_CELL_WIDTH; NL-R7's ROW_LAW with the vertex ladder held at the passing attempt's r: VERTEX_LADDER_UM), the join
@@ -45,6 +45,8 @@ def level(w, dev, d, tag, numbers, from_tag, R, gap_stations=False, vertex_zones
         kw.update(wall_end_extent_um=w.wall_end_extent_um)
     if w.far is not None:   # the far recipe: its form and the cure's ends in every job (Worker.job's 17th, 18th tokens)
         kw.update(mesh.far_job_keywords(w))
+        if far_form is not None:   # the far check's mesh: today's far mesh with the cure in a build of another form
+            kw["far_form"] = far_form
     s, m, rep = mesh.mesher_record(w, lambda: w.job(d, tag, numbers, LEVEL_TIMEOUT_S, gap_stations=gap_stations, **kw),
                                    d, tag)
     rec = {"tag": tag, "from_tag": from_tag, "recipe": list(numbers), "gap_stations": bool(gap_stations),
@@ -98,7 +100,7 @@ def level(w, dev, d, tag, numbers, from_tag, R, gap_stations=False, vertex_zones
     return rec
 
 
-def passing_level(w, dev, d, tag, numbers, a0, tag0, R, gap_field=None, retry=True):
+def passing_level(w, dev, d, tag, numbers, a0, tag0, R, gap_field=None, retry=True, far_form=None):
     """a corner level (or the gap check leg) of the passing attempt A0 at NUMBERS with A0's keywords (B11's gap stations,
     the vertex zones, the capped cell width, NL-R7's row law with its ladder held) and GAP_FIELD (NL-R12, R13), then the
     level's one retry by rule: VERTEX-ZONE on G7 alone, CAPPED-CELL-WIDTH on G1 alone, P10c's gapgrade on G4 alone; RETRY
@@ -108,6 +110,8 @@ def passing_level(w, dev, d, tag, numbers, a0, tag0, R, gap_field=None, retry=Tr
     law = {} if a0.get("row_law", "today") == "today" else {"row_law": a0["row_law"], "vertex_ladder_um": a0["vertex_ladder_um"]}
     if gap_field is not None:
         law["gap_field"] = gap_field
+    if far_form is not None:   # FAR_FORM: the far check's form in every mesh of the level (build.far_check_leg)
+        law["far_form"] = far_form
     args = (w, dev, d, tag, numbers, tag0, R, a0.get("gap_stations", False))
     L = level(*args, vertex_zones=vz, **cw, **law)  # none when off: today's call
     if not retry:
@@ -133,6 +137,14 @@ def gap_check_leg(w, dev, d, a0, tag0, R, retry=True):
         return {"tag": tag, "from_tag": tag0, "recipe": list(a0["recipe"]), "gap_band": band, "boxes": boxes,
                 "gates": {"pass": False, "failed": ["GAP-BAND"]}}
     return dict(passing_level(w, dev, d, tag, tuple(a0["recipe"]), a0, tag0, R, recipe.GAP_CHECK_DIVISOR, retry), boxes=boxes)
+
+
+def far_check_leg(w, dev, d, a0, tag0, R, retry=True):
+    """THE FAR CHECK'S MESH (the far recipe, a model of the plan's check sample built in its far form): the passing attempt
+    A0's numbers and keywords (its gap field where the cut is of the class) by today's far mesh with the cure, as a level
+    (passing_level); its gates are recorded and are no cause of the model (cause and depth_refusal do not read it)."""
+    return passing_level(w, dev, d, recipe.FAR_CHECK_TAG, tuple(a0["recipe"]), a0, tag0, R, a0.get("gap_field"), retry,
+                         recipe.FAR_TODAY)
 
 
 def level_state(L, jg, check_level):
@@ -384,6 +396,9 @@ def build_at_depth(mdir, R, kind, profile, levels, keep_meshes, zkeep_r, refused
                 rec["levels"].append(level_state(L, jg, check_level))
             if jg:
                 rec["gap_check"] = gap_check_leg(w, dev, d, a0, tag0, R, not first_try)
+            if far and far.get("check"):   # the far check on the plan's check sample: no leg in a build by the net
+                rec["far_check"] = (far_check_leg(w, dev, d, a0, tag0, R, not first_try) if w.far["form"] != recipe.FAR_TODAY
+                                    else {"tag": recipe.FAR_CHECK_TAG, "leg": None, "why": "built by today's far mesh"})
         except mesh.FrontDecided as e:   # a level, its retry, the check sample's third level, the gap check leg
             return by_the_front(e)
         except (OSError, MemoryError):   # review 3 MINOR-1: the host's (a full disk, memory): prepare.main names them
@@ -523,6 +538,8 @@ def build_model(mdir, R, kind, profile, levels=("cr2",), keep_meshes=False, chec
     {"recipe", "ends": MODEL/slot-ends.json}: every mesh of the build carries the far form and the cure's ends
     (devcut.mesh.Worker's far; build.json recipe and far); a form not given is the class switch's, tried once by
     far_first_try (the net); None: today's recipe. Returns and writes MODEL_DIR/build.json."""
+    if far and far.get("post_solve"):
+        return far_post_solve(mdir, R, kind, profile, levels, keep_meshes, check_level, far)
     if far and far.get("form") is None:
         return far_first_try(mdir, R, kind, profile, levels, keep_meshes, check_level, far)
     refused = []
@@ -571,6 +588,19 @@ def far_first_try(mdir, R, kind, profile, levels, keep_meshes, check_level, far)
     return rec
 
 
+def far_post_solve(mdir, R, kind, profile, levels, keep_meshes, check_level, far):
+    """THE POST-SOLVE NET: a model whose far check missed (FAR["post_solve"]: the plan's far-net file's row, read by
+    devcut.prepare) built by today's far mesh with the cure through build_model's whole ladder; build.json far: net
+    "post-solve", asked and cause the missed build's, built (today; None: not built)."""
+    ps = far["post_solve"]
+    rec = build_model(mdir, R, kind, profile, levels, keep_meshes, check_level,
+                      dict({k: v for k, v in far.items() if k != "post_solve"}, form=recipe.FAR_TODAY))
+    rec["far"] = dict(rec.get("far") or {}, asked=ps["asked"], built=recipe.FAR_TODAY if rec.get("built") else None,
+                      net="post-solve", cause=ps["cause"])
+    records.write_json(os.path.join(mdir, "build.json"), rec)
+    return rec
+
+
 def far_try_summary(rec, refusal):
     """the far form's first try as the net keeps it beside the build (build.json far.first_try): its cause (DEPTH where the
     sweep refused the depth: REFUSAL), the failed gates of each attempt, level and gap check leg, its far record, its word,
@@ -587,7 +617,8 @@ def far_words(rec):
     f = rec.get("far") or {}
     built = f.get("built") or "NOT-BUILT"
     if f.get("net"):
-        return "FAR NET %s asked %s cause %s" % (built, f.get("asked"), f.get("cause"))
+        return "FAR NET%s %s asked %s cause %s" % (" post-solve" if f["net"] == "post-solve" else "", built, f.get("asked"),
+                                                f.get("cause"))
     return "FAR %s asked %s" % (built, f.get("asked"))
 
 
