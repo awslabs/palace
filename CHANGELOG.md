@@ -67,6 +67,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     convergence and polynomial exactness on hexahedra and tetrahedra with anisotropic
     materials, for the mass and curl-curl terms and for PEC, PMC and impedance boundaries.
     [PR 1361](https://github.com/awslabs/palace/pull/1361).
+  - The configuration schema declares that the `"Index"` of `LumpedPort`, `WavePort`,
+    `FloquetPort`, `SurfaceCurrent`, `FluxLoop`, and `Terminal` entries share one pool of
+    indices, with the custom keyword `"x-palace-index-pool"`, for tools which write
+    configuration files. [PR 1370](https://github.com/awslabs/palace/pull/1370).
 
 #### Interface Changes
 

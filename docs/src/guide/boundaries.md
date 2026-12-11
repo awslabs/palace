@@ -843,7 +843,8 @@ available for lumped ports.
     Any `"Index"` of [`"LumpedPort"`](../config/reference.md#config-boundaries-lumpedport),
     [`"WavePort"`](../config/reference.md#config-boundaries-waveport),
     [`"FloquetPort"`](../config/reference.md#config-boundaries-floquetport),
-    [`"SurfaceCurrent"`](../config/reference.md#config-boundaries-surfacecurrent), or
+    [`"SurfaceCurrent"`](../config/reference.md#config-boundaries-surfacecurrent),
+    [`"FluxLoop"`](../config/reference.md#config-boundaries-fluxloop), or
     [`"Terminal"`](../config/reference.md#config-boundaries-terminal) must be unique, including between
     different boundary conditions types (e.g. you can not have a lumped port and wave port both with
     `Index: 5`).
