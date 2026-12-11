@@ -104,7 +104,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     directory. SchemaVer 6-7-3 [PR 1344](https://github.com/awslabs/palace/pull/1344).
   - A far-field surface (`Boundaries.Postprocessing.FarField`) on a periodic boundary (a
     donor or receiver attribute of `Boundaries.Periodic`) is now an error: it cuts through
-    the periodic structure, and its integral is not a far field.
+    the periodic structure, and its integral is not a far field. So is an interior far-field
+    surface with a face on a plane through the center of its bounding box, such as a single
+    plane across a periodic cell: the side its faces are traced from is then undefined.
     [PR 1295](https://github.com/awslabs/palace/pull/1295).
 
 #### Performance Improvements

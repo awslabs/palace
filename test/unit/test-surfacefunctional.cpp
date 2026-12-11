@@ -3142,12 +3142,14 @@ TEST_CASE("SurfaceFunctional FarField", "[surfacefunctional][Serial][Parallel][G
   CHECK(Norm(Interior(6, E0, B1)) <= 1.0e-12 * lower);
 
   // The materials are checked at setup: both sides need the same isotropic material, with
-  // the same speed of light.
+  // the same speed of light. They are checked before the side of the faces, which a single
+  // plane leaves undefined (the bounding box of the surface is centered on it).
   config::BoundaryPostData postpro;
   postpro.farfield.attributes = {7};
   postpro.farfield.thetaphis.emplace_back();
-  CHECK_NOTHROW(
-      SurfacePostOperator(postpro, ProblemType::DRIVEN, mat_op, nd_fespace, nd_fespace));
+  CHECK_THROWS_WITH(
+      SurfacePostOperator(postpro, ProblemType::DRIVEN, mat_op, nd_fespace, nd_fespace),
+      Catch::Matchers::ContainsSubstring("lies on a plane through the center"));
   for (int side : {1, 2})
   {
     CAPTURE(side);

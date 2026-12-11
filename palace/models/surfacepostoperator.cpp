@@ -258,6 +258,51 @@ SurfacePostOperator::FarFieldData::FarFieldData(const config::FarFieldPostData &
     interior = !mesh.GetFaceInformation(f).IsBoundary();
   }
   Mpi::GlobalOr(1, &interior, mesh.GetComm());
+  if (!interior)
+  {
+    return;
+  }
+
+  // The side of a face of an interior surface is undefined when the face lies on a plane
+  // through the center of the bounding box, as for a single plane across a periodic cell:
+  // it would then depend on the element numbering.
+  mfem::Vector bbmin, bbmax;
+  mesh::GetAxisAlignedBoundingBox(mesh, marker, true, bbmin, bbmax);
+  mfem::Vector x0(bbmin);
+  x0 += bbmax;
+  x0 *= 0.5;
+  const double tol = 1.0e-6 * bbmin.DistanceTo(bbmax);
+  const int sdim = mesh.SpaceDimension();
+  bool undefined = false;
+  for (int i = 0; i < mesh.GetNBE() && !undefined; i++)
+  {
+    if (!marker[mesh.GetBdrAttribute(i) - 1])
+    {
+      continue;
+    }
+    int f, o;
+    mesh.GetBdrElementFace(i, &f, &o);
+    if (mesh.GetFaceInformation(f).IsBoundary())
+    {
+      continue;
+    }
+    mfem::IsoparametricTransformation T;
+    mesh.GetBdrElementTransformation(i, &T);
+    const auto &ip = mfem::Geometries.GetCenter(T.GetGeometryType());
+    T.SetIntPoint(&ip);
+    double n_data[3], dx_data[3];
+    mfem::Vector n(n_data, sdim), dx(dx_data, sdim);
+    BdrGridFunctionCoefficient::GetNormal(T, n, false);
+    T.Transform(ip, dx);
+    dx -= x0;
+    undefined = (std::abs(n * dx) <= tol);
+  }
+  Mpi::GlobalOr(1, &undefined, mesh.GetComm());
+  MFEM_VERIFY(!undefined,
+              "A face of the interior far-field surface lies on a plane through the center "
+              "of the bounding box of the surface, which leaves the side it is traced from "
+              "undefined: use an exterior boundary, a plane on each side of the structure, "
+              "or a closed surface!");
 }
 
 SurfacePostOperator::SurfacePostOperator(const config::BoundaryPostData &postpro,
