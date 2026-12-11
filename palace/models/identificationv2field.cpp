@@ -54,8 +54,7 @@ std::optional<std::string> FileBytes(const fs::path &path)
   {
     return std::nullopt;
   }
-  return std::string((std::istreambuf_iterator<char>(in)),
-                     std::istreambuf_iterator<char>());
+  return npy::StreamBytes(in, path);  // one sized read: the same bytes
 }
 
 // C2: a file that is not JSON, or holds NaN or Infinity (not JSON to this parser), is

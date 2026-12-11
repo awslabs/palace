@@ -158,6 +158,24 @@ V2Rows V2RowsOf(std::size_t f, const owners::CellLedger &ledger,
 // over its bar; the entries NOT-EVALUATED), printed by the run on the root.
 std::string V2RowsLine(const V2Rows &rows, std::size_t f);
 
+// PROTOTYPE ONLY (form V3, placing by energy; identificationv2servingplacing.hpp). THE
+// KEY'S SUMS of one field's ledger whose labels >= 0 are the plan's placements (label i:
+// placement i's one raw record: its owner's WHOLE REGION): thin[i * kServedTypes + T] =
+// theta_T(i) and the returned N_T = the sum of theta_T over every label but OUTSIDE, both
+// over the Type's unboxed entries exactly as V2TotalsOf forms them. No word is asked of a
+// label; a label >= `placements`: std::logic_error.
+std::array<double, kServedTypes>
+PlacingKeySums(const owners::CellLedger &ledger,
+               std::span<const owners::TargetEntry> entries, std::size_t placements,
+               std::vector<double> &thin);
+// WHAT EACH RECORD ADDS TO THE CORRECTED TOTAL of part f a Type: served - thin where
+// V2TotalsOf counts it (a served record at f holding a target region), else 0. After
+// V2TotalsOf (the records' thin).
+std::vector<std::array<double, kServedTypes>>
+RecordGains(std::size_t f, const owners::CellLedger &ledger,
+            std::span<const owners::TargetEntry> entries,
+            std::span<const ServedRecord> records);
+
 }  // namespace palace::identv2
 
 #endif  // PALACE_MODELS_IDENTIFICATION_V2_SERVING_TOTALS_HPP

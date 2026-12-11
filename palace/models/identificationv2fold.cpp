@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <exception>
 #include <limits>
 #include <map>
 #include <stdexcept>
@@ -17,6 +18,7 @@
 #include <utility>
 #include "identificationv2foldframe.hpp"
 #include "identificationv2sitesfold.hpp"
+#include "identificationv2spread.hpp"
 #include "identificationv2statement.hpp"
 
 namespace palace::identv2
@@ -122,6 +124,17 @@ public:
       out.push_back(m);
     }
     return out;
+  }
+  // A reading carried on from the state another guard of the same X and R had reached
+  // (its branch count and its Margins()): every later Note continues from there.
+  void Restore(int branch_so_far, const std::vector<FoldMargin> &margins)
+  {
+    branch = branch_so_far;
+    margins_.clear();
+    for (const FoldMargin &m : margins)
+    {
+      margins_[m.site] = m;
+    }
   }
 
 private:
@@ -1242,27 +1255,42 @@ void ReadSections(FoldGuard &g, const Flood &f, const std::array<std::int64_t, 2
 // ONE EDGE's FOLD READING (foldpin.edge_reading under PIN21): the flood (S1-S5), fewer than
 // 2 segments FOLD-SHORT with the defaults; the walks' sections (S6; past the bound
 // FOLD-TURN, code 1, tie_bound, walks 0); one section: its reading; several: R4's
-// precedence, branch_tie, walks = the sections.
-FoldReading ReadEdge(Surface &s, std::size_t sub, double X, double R)
+// precedence, branch_tie, walks = the sections. In two steps: the flood, which walks the
+// surface (FloodSub), then ReadFlood, which reads the flood, the edge's two nodes and the
+// guard alone.
+FoldReading ReadFlood(FoldGuard &g, const Flood &f, const std::array<std::int64_t, 2> &side,
+                      double X, double R)
 {
-  FoldGuard g(X, R);
-  // D_section as in ReadSections (sqrt(2.0) inline, as the pinned page reads it).
-  const double D = R + std::sqrt(2.0) * R;
   FoldReading out;
   out.kind = FoldKind::kFoldShort;
   out.code_at_M = kNoCode;
   out.orient = {kNoCode, kNoCode, kNoCode, kNoCode};
   out.turn_deg = std::numeric_limits<double>::quiet_NaN();
-  const Flood f = FloodSub(g, s, sub, D);
   out.nseg = static_cast<int>(f.segs.size());
   if (f.segs.size() >= 2)
   {
-    ReadSections(g, f, (*s.sub)[sub], X, R, out);
+    ReadSections(g, f, side, X, R, out);
   }
   out.answer = (out.kind == FoldKind::kSmooth) ? FoldAnswer::kSmooth : FoldAnswer::kFold;
   out.branch = g.branch;
   out.margins = g.Margins();
   return out;
+}
+
+FoldReading ReadEdge(Surface &s, std::size_t sub, double X, double R)
+{
+  FoldGuard g(X, R);
+  // D_section as in ReadSections (sqrt(2.0) inline, as the pinned page reads it).
+  const double D = R + std::sqrt(2.0) * R;
+  const Flood f = FloodSub(g, s, sub, D);
+  return ReadFlood(g, f, (*s.sub)[sub], X, R);
+}
+
+// The words a stop of an edge's reading gains: the edge by its two end nodes (S2c (3)).
+std::string EdgeNamed(const char *what, const std::array<std::int64_t, 2> &e)
+{
+  return std::string(what) + " (the edge of the welded nodes " + std::to_string(e[0]) +
+         " and " + std::to_string(e[1]) + ")";
 }
 
 // An edge's reading; a named stop of the form names the edge by its two end nodes (S2c
@@ -1275,15 +1303,185 @@ FoldReading ReadEdgeNamed(Surface &s, std::size_t sub, double X, double R)
   }
   catch (const FoldFormStop &err)  // the named stop keeps its kind (the seam's catch)
   {
-    const auto &e = (*s.sub)[sub];
-    throw FoldFormStop(std::string(err.what()) + " (the edge of the welded nodes " +
-                       std::to_string(e[0]) + " and " + std::to_string(e[1]) + ")");
+    throw FoldFormStop(EdgeNamed(err.what(), (*s.sub)[sub]));
   }
   catch (const std::logic_error &err)
   {
-    const auto &e = (*s.sub)[sub];
-    throw std::logic_error(std::string(err.what()) + " (the edge of the welded nodes " +
-                           std::to_string(e[0]) + " and " + std::to_string(e[1]) + ")");
+    throw std::logic_error(EdgeNamed(err.what(), (*s.sub)[sub]));
+  }
+}
+
+// THE READINGS OVER THE RANKS (identificationv2spread.hpp, kind kFoldSections). An item:
+// X, R, the guard's state after the edge's flood, the edge's two nodes and the flood; its
+// result: 0 and the reading, or 1 | 2 and the words of a stop of the form | of a logic
+// error (the root names the edge). Each Put names EVERY member of its type by a
+// structured binding: a member added to the type breaks the build here.
+void PutMargins(SpreadWriter &w, const std::vector<FoldMargin> &margins)
+{
+  w.Put<std::uint64_t>(margins.size());
+  for (const FoldMargin &m : margins)
+  {
+    const auto &[site, inside_max, outside_min, inside] = m;
+    w.PutBytes(site), w.Put(inside_max), w.Put(outside_min);
+    w.Put<std::int64_t>(inside);
+  }
+}
+
+std::vector<FoldMargin> GetMargins(SpreadReader &in)
+{
+  std::vector<FoldMargin> margins(in.Get<std::uint64_t>());
+  for (FoldMargin &m : margins)
+  {
+    m.site = std::string(in.Bytes());
+    m.inside_max = in.Get<double>(), m.outside_min = in.Get<double>();
+    m.inside = static_cast<long>(in.Get<std::int64_t>());
+  }
+  return margins;
+}
+
+void PutNode(SpreadWriter &w, const SNode &n)
+{
+  const auto &[x, e, o] = n;
+  const auto &[kind, a, b] = o;
+  w.Put(x), w.Put(e), w.Put(kind), w.Put(a), w.Put(b);
+}
+
+SNode GetNode(SpreadReader &in)
+{
+  SNode n;
+  n.x = in.Get<Point3>(), n.e = in.Get<double>();
+  n.o.kind = in.Get<char>(), n.o.a = in.Get<std::int64_t>();
+  n.o.b = in.Get<std::int64_t>();
+  return n;
+}
+
+void PutFlood(SpreadWriter &w, const Flood &f)
+{
+  const auto &[M, d, ln, gd, segs] = f;
+  w.Put(M), w.Put(d), w.Put(ln), w.Put(gd);
+  w.Put<std::uint64_t>(segs.size());
+  for (const Segment &s : segs)
+  {
+    const auto &[A, B] = s;
+    PutNode(w, A), PutNode(w, B);
+  }
+}
+
+Flood GetFlood(SpreadReader &in)
+{
+  Flood f;
+  f.M = in.Get<Point3>(), f.d = in.Get<Point3>();
+  f.ln = in.Get<double>(), f.gd = in.Get<double>();
+  f.segs.resize(in.Get<std::uint64_t>());
+  for (Segment &s : f.segs)
+  {
+    s.A = GetNode(in), s.B = GetNode(in);
+  }
+  return f;
+}
+
+void PutReading(SpreadWriter &w, const FoldReading &r)
+{
+  const auto &[edge, diel, ends, answer, kind, after, code_at_M, orient, nseg, nV, nkept,
+               branch, turn_deg, kept_length, branch_tie, walks, tie_bound, margins] = r;
+  w.Put(edge), w.Put(diel), w.Put(ends), w.Put(answer), w.Put(kind), w.Put(after);
+  w.Put(code_at_M), w.Put(orient), w.Put(nseg), w.Put(nV), w.Put(nkept), w.Put(branch);
+  w.Put(turn_deg), w.Put(kept_length), w.Put(branch_tie), w.Put(walks), w.Put(tie_bound);
+  PutMargins(w, margins);
+}
+
+FoldReading GetReading(SpreadReader &in)
+{
+  FoldReading r;
+  r.edge = in.Get<std::int64_t>(), r.diel = in.Get<bool>();
+  r.ends = in.Get<std::array<std::int64_t, 2>>();
+  r.answer = in.Get<FoldAnswer>(), r.kind = in.Get<FoldKind>();
+  r.after = in.Get<FoldAfter>();
+  r.code_at_M = in.Get<std::int8_t>(), r.orient = in.Get<std::array<std::int8_t, 4>>();
+  r.nseg = in.Get<int>(), r.nV = in.Get<int>(), r.nkept = in.Get<int>();
+  r.branch = in.Get<int>();
+  r.turn_deg = in.Get<double>(), r.kept_length = in.Get<double>();
+  r.branch_tie = in.Get<bool>(), r.walks = in.Get<int>(), r.tie_bound = in.Get<bool>();
+  r.margins = GetMargins(in);
+  return r;
+}
+
+// The edges whose floods the root holds at once for the spread.
+constexpr std::size_t kFoldBatch = 4096;
+
+// ReadEdgeNamed of the sub-edges sub_of(0 .. n - 1), each handed to done(k, reading) in
+// order. With a spread: in batches; each edge's flood on the root (it walks the surface),
+// the rest of its reading on a rank, from the flood and the guard's state after it. A
+// stop is raised where the one-by-one loop raises it: after every reading before its
+// edge was handed on.
+template <class SubOf, class Done>
+void ReadEdgesNamed(Surface &s, std::size_t n, SubOf sub_of, Done done, double X, double R,
+                    const RootSpread *spread)
+{
+  if (!spread)
+  {
+    for (std::size_t k = 0; k < n; k++)
+    {
+      done(k, ReadEdgeNamed(s, sub_of(k), X, R));
+    }
+    return;
+  }
+  const double D = R + std::sqrt(2.0) * R;  // as ReadEdge
+  for (std::size_t k0 = 0; k0 < n; k0 += kFoldBatch)
+  {
+    std::vector<std::string> items;
+    std::vector<std::array<std::int64_t, 2>> side;
+    std::exception_ptr stop;  // of sub_of or of a flood: the batch ends before its edge
+    for (std::size_t k = k0; k < std::min(n, k0 + kFoldBatch) && !stop; k++)
+    {
+      try
+      {
+        const std::size_t sub = sub_of(k);
+        try
+        {
+          FoldGuard g(X, R);
+          const Flood f = FloodSub(g, s, sub, D);
+          SpreadWriter w;
+          w.Put(X), w.Put(R), w.Put<std::int32_t>(g.branch);
+          PutMargins(w, g.Margins());
+          w.Put((*s.sub)[sub]);
+          PutFlood(w, f);
+          items.push_back(std::move(w.out)), side.push_back((*s.sub)[sub]);
+        }
+        catch (const FoldFormStop &err)  // as ReadEdgeNamed
+        {
+          throw FoldFormStop(EdgeNamed(err.what(), (*s.sub)[sub]));
+        }
+        catch (const std::logic_error &err)
+        {
+          throw std::logic_error(EdgeNamed(err.what(), (*s.sub)[sub]));
+        }
+      }
+      catch (...)
+      {
+        stop = std::current_exception();
+      }
+    }
+    const std::vector<std::string> replies = spread->Run(SpreadKind::kFoldSections, items);
+    for (std::size_t j = 0; j < replies.size(); j++)
+    {
+      SpreadReader in{replies[j]};
+      const auto status = in.Get<std::uint8_t>();
+      if (status != 0)
+      {
+        const std::string what = EdgeNamed(std::string(in.Bytes()).c_str(), side[j]);
+        if (status == 1)
+        {
+          throw FoldFormStop(what);
+        }
+        throw std::logic_error(what);
+      }
+      done(k0 + j, GetReading(in));
+    }
+    if (stop)
+    {
+      std::rethrow_exception(stop);
+    }
   }
 }
 
@@ -1410,10 +1608,41 @@ std::vector<Point3> CutTriangle(const std::array<Point3, 3> &P,
   return sec;
 }
 
+std::string FoldSectionsKernel(std::string_view item)
+{
+  SpreadReader in{item};
+  const double X = in.Get<double>(), R = in.Get<double>();
+  FoldGuard g(X, R);
+  const int branch = in.Get<std::int32_t>();
+  g.Restore(branch, GetMargins(in));
+  const auto side = in.Get<std::array<std::int64_t, 2>>();
+  const Flood f = GetFlood(in);
+  SpreadWriter w;
+  try
+  {
+    const FoldReading r = ReadFlood(g, f, side, X, R);
+    w.Put<std::uint8_t>(0);
+    PutReading(w, r);
+  }
+  catch (const FoldFormStop &err)  // the kinds ReadEdgeNamed names: the root names the edge
+  {
+    w.out.clear();
+    w.Put<std::uint8_t>(1), w.PutBytes(err.what());
+  }
+  catch (const std::logic_error &err)
+  {
+    w.out.clear();
+    w.Put<std::uint8_t>(2), w.PutBytes(err.what());
+  }
+  return std::move(w.out);
+}
+
 // THE FOLD DECISION (design note 7; FOLD-PIN version 2.1): every UNDECIDED edge read on the
 // surface of the metal triangles, every DIEL-UNDECIDED edge on the interface surface (I2),
-// in the order of their lists; then the classes after and the perimeter.
-FoldDecision DecideFolds(EdgeClassification &c, double X, double R)
+// in the order of their lists; then the classes after and the perimeter. With a spread the
+// readings from the floods on are made over the ranks (ReadEdgesNamed).
+FoldDecision DecideFolds(EdgeClassification &c, double X, double R,
+                         const RootSpread *spread)
 {
   FoldDecision out;
   if (std::count(c.edge_class.begin(), c.edge_class.end(), kClassUndecided) > 0)
@@ -1425,19 +1654,27 @@ FoldDecision DecideFolds(EdgeClassification &c, double X, double R)
     }
     Surface s =
         MakeSurface(c.node, c.triangle, c.edge, c.edge_tri_offsets, c.edge_tri, metal);
+    std::vector<std::size_t> which;
     for (std::size_t e = 0; e < c.edge.size(); e++)
     {
       if (c.edge_class[e] == kClassUndecided)
       {
-        FoldReading r = ReadEdgeNamed(s, e, X, R);
-        r.edge = static_cast<std::int64_t>(e);
-        r.ends = LexEnds(c.node, c.edge[e]);
-        r.after = (r.answer == FoldAnswer::kSmooth) ? FoldAfter::kInterior
-                  : FBox(c, e)                      ? FoldAfter::kFBox
-                                                    : FoldAfter::kF;
-        out.edges.push_back(std::move(r));
+        which.push_back(e);
       }
     }
+    ReadEdgesNamed(
+        s, which.size(), [&](std::size_t k) { return which[k]; },
+        [&](std::size_t k, FoldReading r)
+        {
+          const std::size_t e = which[k];
+          r.edge = static_cast<std::int64_t>(e);
+          r.ends = LexEnds(c.node, c.edge[e]);
+          r.after = (r.answer == FoldAnswer::kSmooth) ? FoldAfter::kInterior
+                    : FBox(c, e)                      ? FoldAfter::kFBox
+                                                      : FoldAfter::kF;
+          out.edges.push_back(std::move(r));
+        },
+        X, R, spread);
   }
   if (std::count(c.diel_class.begin(), c.diel_class.end(), kClassDielUndecided) > 0)
   {
@@ -1447,19 +1684,28 @@ FoldDecision DecideFolds(EdgeClassification &c, double X, double R)
     }
     Surface s = MakeSurface(c.node, c.surface_triangle, c.surface_edge,
                             c.surface_edge_tri_offsets, c.surface_edge_tri, {});
+    std::vector<std::size_t> which;
     for (std::size_t i = 0; i < c.diel_edge.size(); i++)
     {
       if (c.diel_class[i] == kClassDielUndecided)
       {
-        FoldReading r = ReadEdgeNamed(s, SubIndex(c.surface_edge, c.diel_edge[i]), X, R);
-        r.edge = static_cast<std::int64_t>(i);
-        r.diel = true;
-        r.ends = LexEnds(c.node, c.diel_edge[i]);
-        r.after =
-            (r.answer == FoldAnswer::kSmooth) ? FoldAfter::kDropped : FoldAfter::kDiel;
-        out.edges.push_back(std::move(r));
+        which.push_back(i);
       }
     }
+    ReadEdgesNamed(
+        s, which.size(),
+        [&](std::size_t k) { return SubIndex(c.surface_edge, c.diel_edge[which[k]]); },
+        [&](std::size_t k, FoldReading r)
+        {
+          const std::size_t i = which[k];
+          r.edge = static_cast<std::int64_t>(i);
+          r.diel = true;
+          r.ends = LexEnds(c.node, c.diel_edge[i]);
+          r.after =
+              (r.answer == FoldAnswer::kSmooth) ? FoldAfter::kDropped : FoldAfter::kDiel;
+          out.edges.push_back(std::move(r));
+        },
+        X, R, spread);
   }
   ApplyFolds(c, out);
   return out;

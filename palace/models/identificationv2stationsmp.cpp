@@ -733,7 +733,8 @@ double SmpQz(double x)
   }
 }
 
-StationSmp StationSmpOf(const StationSmpInputs &in, std::size_t k, int substrate_side)
+StationSmp StationSmpOf(const StationSmpInputs &in, std::size_t k, int substrate_side,
+                        bool bytes, bool *process_checked)
 {
   if (!in.stations || !in.subs || k + 1 >= in.stations->m_off.size() ||
       k >= in.stations->claim.size() || in.stations->claim[k] < 0 ||
@@ -749,7 +750,14 @@ StationSmp StationSmpOf(const StationSmpInputs &in, std::size_t k, int substrate
     throw std::invalid_argument(
         "StationSmpOf: the builder reads stations in micrometres only");
   }
-  CheckSmpProcess(in.process);
+  if (!process_checked || !*process_checked)
+  {
+    CheckSmpProcess(in.process);
+    if (process_checked)
+    {
+      *process_checked = true;
+    }
+  }
   CheckStationSpans(*in.stations, k);
   const StationList &S = *in.stations;
   StationSmp out;
@@ -788,7 +796,10 @@ StationSmp StationSmpOf(const StationSmpInputs &in, std::size_t k, int substrate
     out.smp = json();
     return out;
   }
-  out.bytes = PythonJsonDumps(out.smp, true);
+  if (bytes)
+  {
+    out.bytes = PythonJsonDumps(out.smp, true);
+  }
   out.effective_side = EffectiveSide(S, k, substrate_side);
   if (const auto refusal = ReadSmpSectionProblem(out.smp, out.problem))
   {

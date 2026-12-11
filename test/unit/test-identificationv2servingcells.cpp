@@ -370,11 +370,48 @@ TEST_CASE("IdentificationV2 serving THE SAMPLES' CLASSES AND ENERGIES: the hand 
   };
   const auto l_world = ServingCellLedgers(world, c_world, k_world, 2, density);
   const auto l_self = ServingCellLedgers(MPI_COMM_SELF, c_self, k_self, 2, density);
+  // KEPT KEYS (LedgerKeys): the call that forms them and a call that reuses them book the
+  // ledgers of a call without; the reuse READS the kept keys (a key changed in them moves
+  // its sample's terms: on the rank that holds the first sample).
+  LedgerKeys keys;
+  const auto l_formed = ServingCellLedgers(world, c_world, k_world, 2, density, {}, &keys);
+  const bool formed = keys.formed;
+  const std::size_t kept_samples = keys.keyed.size();
+  const auto l_kept = ServingCellLedgers(world, c_world, k_world, 2, density, {}, &keys);
+  const bool same_samples = keys.formed && keys.keyed.size() == kept_samples;
+  for (auto &sample : keys.keyed)
+  {
+    sample.key = SampleKey{};  // OUTSIDE: no owner, no run
+  }
+  const auto l_changed = ServingCellLedgers(world, c_world, k_world, 2, density, {}, &keys);
   if (!root)
   {
     return;
   }
   REQUIRE((l_world.size() == 2 && l_self.size() == 2));
+  REQUIRE((formed && same_samples && l_formed.size() == 2 && l_kept.size() == 2));
+  bool changed = false;
+  for (std::size_t f = 0; f < 2; f++)
+  {
+    for (std::int32_t slot = 0; slot < 10; slot++)
+    {
+      CAPTURE(f, slot);
+      REQUIRE(l_formed[f].Labels(slot) == l_world[f].Labels(slot));
+      REQUIRE(l_kept[f].Labels(slot) == l_world[f].Labels(slot));
+      changed = changed || l_changed[f].Labels(slot) != l_world[f].Labels(slot);
+      for (const std::int32_t label : l_world[f].Labels(slot))
+      {
+        CHECK(l_formed[f].Area(slot, label) == l_world[f].Area(slot, label));
+        CHECK(l_kept[f].Area(slot, label) == l_world[f].Area(slot, label));
+        for (std::int32_t u = 0; u <= 3; u++)
+        {
+          CHECK(l_formed[f].Energy(slot, label, u) == l_world[f].Energy(slot, label, u));
+          CHECK(l_kept[f].Energy(slot, label, u) == l_world[f].Energy(slot, label, u));
+        }
+      }
+    }
+  }
+  CHECK(changed);
   for (std::size_t f = 0; f < 2; f++)
   {
     for (std::int32_t slot = 0; slot < 10; slot++)  // 4: the whole, 9: box 1's share

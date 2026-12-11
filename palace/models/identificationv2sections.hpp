@@ -7,6 +7,8 @@
 #include <array>
 #include <cstdint>
 #include <span>
+#include <string>
+#include <string_view>
 #include <vector>
 #include "models/identificationv2claims.hpp"
 #include "models/identificationv2geometry.hpp"
@@ -14,6 +16,10 @@
 
 namespace palace::identv2
 {
+
+// The root's spread (identificationv2spread.hpp): where one is given, the S2 reads of the
+// section test are answered over the ranks; else by the caller alone. The same kernel.
+class RootSpread;
 
 //
 // THE SECTION TEST OF C2, PART ONE: THE S2 READING AND THE TAPER CUT (P3b design note 9.2,
@@ -117,6 +123,12 @@ struct S2Crossing
 };
 S2Crossing NearestCrossing(const OwnLine &own, double q, const S2Segments &segs,
                            double reach, double tau_id);
+
+// THE S2 READ OF ONE CLAIM'S ITEMS AS A KERNEL OF THE ROOT'S SPREAD (identificationv2spread
+// .hpp): the packed job (the read's parameters and reach, the claim's grid, each item's
+// segments) to the packed readings, one an item: ReadStations' own arithmetic on the
+// job's numbers, wherever it runs.
+std::string S2ReadItemsKernel(std::string_view item);
 
 // THE STATION READING OF S2-3..S2-7 for one (claim [lo, hi], item) (note 9.2 (3)-(5); base
 // 13 station_reading [s2r14.py:111-151]): d at the chain's grid every R / 32 over [lo - 2
@@ -276,13 +288,14 @@ SectionTest RunSectionTest(const ClaimSweep &w, const std::vector<GammaPiece> &p
                            const std::vector<KeptPolyline> &kept,
                            const std::vector<std::vector<Point3>> &n_metal,
                            const std::vector<std::vector<ChainRun>> &runs,
-                           const S2Sources &src, const ItemSet &items, const S2Params &p);
+                           const S2Sources &src, const ItemSet &items, const S2Params &p,
+                           const RootSpread *spread = nullptr);
 
 // The band of every section claim of st (st.band, per claim of st.cut; empty on the
 // others); own: per chain its own line.
 void ReadBandContents(SectionTest &st, const std::vector<GammaPiece> &pieces,
                       const std::vector<OwnLine> &own, const S2Sources &src,
-                      const S2Params &p);
+                      const S2Params &p, const RootSpread *spread = nullptr);
 
 // TAPER_NB (note 9.5; base 13 taper_neighbours [strata6.py:199-214]; P3B-R16, R17): the
 // bit on every SECTION claim within D (the exact distance of the two claims' sub-segments)

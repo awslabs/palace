@@ -424,6 +424,72 @@ V2Totals V2TotalsOf(std::size_t f, const owners::CellLedger &ledger,
   return out;
 }
 
+std::array<double, kServedTypes>
+PlacingKeySums(const owners::CellLedger &ledger,
+               std::span<const owners::TargetEntry> entries, std::size_t placements,
+               std::vector<double> &thin)
+{
+  const auto slots = UnboxedSlots(entries);
+  thin.assign(placements * kServedTypes, 0.0);
+  std::array<double, kServedTypes> near_edge{};
+  for (std::size_t T = 0; T < kServedTypes; T++)
+  {
+    std::vector<double> near;
+    for (const std::int32_t label : LabelsOf(ledger, slots[T]))
+    {
+      std::vector<double> terms;
+      for (const std::int32_t e : slots[T])
+      {
+        terms.push_back(ledger.Energy(e, label, 0));
+      }
+      const double theta = owners::ExactSum(terms);
+      if (label == owners::kPartOutside)
+      {
+        continue;
+      }
+      near.push_back(theta);
+      if (label >= 0)
+      {
+        if (static_cast<std::size_t>(label) >= placements)
+        {
+          TotalsDefect(fmt::format("the key's label {} is not one of the {} placements",
+                                   label, placements));
+        }
+        thin[static_cast<std::size_t>(label) * kServedTypes + T] = theta;
+      }
+    }
+    near_edge[T] = owners::ExactSum(near);
+  }
+  return near_edge;
+}
+
+std::vector<std::array<double, kServedTypes>>
+RecordGains(std::size_t f, const owners::CellLedger &ledger,
+            std::span<const owners::TargetEntry> entries,
+            std::span<const ServedRecord> records)
+{
+  const auto slots = UnboxedSlots(entries);
+  std::vector<std::array<double, kServedTypes>> out(records.size(),
+                                                    std::array<double, kServedTypes>{});
+  for (std::size_t T = 0; T < kServedTypes; T++)
+  {
+    for (const std::int32_t label : LabelsOf(ledger, slots[T]))
+    {
+      if (label < 0 || static_cast<std::size_t>(label) >= records.size())
+      {
+        continue;
+      }
+      const OwnerRecord &o = records[static_cast<std::size_t>(label)].record;
+      if (o.field.field == static_cast<std::int32_t>(f) && RecordServed(o) &&
+          HoldsTargetRegion(ledger, slots[T], label))
+      {
+        out[static_cast<std::size_t>(label)][T] = o.served[T] - o.thin[T];
+      }
+    }
+  }
+  return out;
+}
+
 void ConsistentTotalOf(std::size_t f, std::span<const ServedRecord> records, double E_raw,
                        V2Totals &totals)
 {
