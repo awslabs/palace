@@ -794,6 +794,104 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     orient a section); for OFF-PLANE and STATION-CHECK owners a station is served by a
     section only by the fallback rule of the order of serving, when the wiring lane rules
     it (rulings P6-R127, P7-R73).
+  - IDENTIFICATION v2, THE ADAPTIVE ROUNDS AND THE SETTLED TEST (lane idv2-census, in
+    progress; rulings CN-R5, CN-R8, CN-R9): an electrostatic run with a Version-4 library
+    and adaptive rounds (`Model.Refinement.MaxIts` above 0) no longer stops by name: a
+    Version-4 route caches no response geometry, so every adaptive level re-makes its whole
+    route on its own mesh (the identification, the lookup, the hand-over and the serving
+    after the solve) and prints its table, coverage line and ledgers; an eigenmode or
+    driven run with adaptive rounds keeps its named stop. The settled test of the new route
+    (`palace/models/identificationv2resolution.{hpp,cpp}`: the working definition D1w on
+    both columns, the served set's held record, the walls guard, its constants named
+    once with their bases, all interim) now gives the words of every row of the new route at
+    every level (`JoinParticipationLevel`): `RESOLVED-INTERIM` (summary `CHECK`) when both
+    columns moved by less than 1 percent per doubling of the unknowns since the latest level
+    with at least 1.2 times fewer unknowns holding the same served set, or a changed one
+    whose bound's term added to the move stays below 1 % (`SERVED-SET-HELD`), with the
+    walls refined; else `MARGINAL` (`CHECK`) with its reason; a run on one mesh reads
+    `MARGINAL` with 'resolution not evaluated: one mesh; run adaptive rounds'; a boxed
+    target row (ruling CN-R23) is read by the same test on its own values and its own
+    history against the whole run's served set, its information cell naming its m90_wall as
+    its Type's over the whole device (its summary stays at most `CHECK` by the box rule); a
+    target with a reason not to be evaluated stays `NOT-EVALUATED` (`DO-NOT-USE`).
+    THE WALLS CENSUS (ruling
+    CN-R11; `identificationv2wallscensus.{hpp,cpp}`): at every level each served record's
+    walls are read once (a 3D placement's placed wall vertices, a section run's station
+    knots; h the largest longest edge of the leaves holding a point, the lower median a
+    piece, over R; a stage line gives its seconds); a row's m90_wall is the served-energy
+    weighted 90 % quantile of its source's records of its Type, `NaN` (`WALLS-NOT-READ`)
+    where a record with energy has none. THE SERVED SET'S HELD RECORD (rulings CN-R19,
+    CN-R20): a level's served set is its owner records (id, row, tier, cause, word) and per
+    stretch the union of its served runs' intervals (no run partition, run index or model
+    answer), held in the table's history (one a level and field part, released once older
+    than the row's anchor, and at once by a row the test does not read: ruling CN-R39); two
+    levels hold the same set when every interval end agrees
+    within 1e-6 R (in the hand-over's unit); where the set changed, its bound (ruling
+    CN-R42: the changed pieces' own records, `|served| + |thin|` of the row's Type: the owner
+    records entering or leaving whole and the runs of both levels overlapping a piece that
+    entered or left, longer than 1e-6 R) over the row's corrected energy, a doubling, is
+    added to the row's move against the same bar (no constant of its own): the term alone or
+    the sum not below it reads `OWNERS-CHANGED`, else the row may settle and reads
+    `SERVED-SET-HELD`, both terms printed (not a bound, ruling CN-R46: where a serving change
+    keeps the owner keys and the unions, for pieces within 1e-6 R, and for E_cons's move with
+    the changed pieces' cell mismatch); an `OWNERS-CHANGED` row names the section length
+    that entered and left and keeps its move; a boxed row's term is the whole run's bound
+    over the box's own value (ruling CN-R43: a stated limit; it can only hold a box
+    `MARGINAL`): a re-cut far from a box can keep a small box from settling (one 4.6 um re-cut
+    elsewhere read 426 % a doubling on a box that holds little of a source's energy);
+    a repeated owner key in a record is a logic error; a level or an anchor without unknowns
+    reads `NO-VALUE`; both columns' moves are printed when they differ;
+    the route's digest is `palace.json`'s record only, no condition. `palace.json` gains
+    `SurfaceResponse.V2Serving.Resolution` (the constants, their bases, the tag, the route
+    digest). Switch-off outputs unchanged. The settled test's `Provenance` string and the new
+    route's code comments name no lane (ruling CN-R59).
+  - IDENTIFICATION v2, THE RESOLUTION WORD OF EIGENMODE AND DRIVEN RUNS (lane idv2-census,
+    step two; in progress; rulings CN-R31, CN-R32, CN-R37, CN-R38): A CHANGE OF THE MAXWELL
+    OUTPUTS: since
+    the join of the Maxwell serving, an eigenmode or driven run of the new route on one mesh
+    reads its rows `MARGINAL` with the sentence `resolution not evaluated: one mesh; run
+    adaptive rounds`, summary `CHECK` (they read `NOT-EVALUATED`, `DO-NOT-USE`): decision
+    2580's rule for every run of the new route on one mesh. A row of the new route whose
+    served set was not read at its level or at its anchor (an empty digest) reads `MOVING:
+    SERVED-SET-NOT-READ` and never settles. EIGENMODE AND DRIVEN RUNS OF THE NEW ROUTE UNDER
+    ADAPTIVE ROUNDS (the stop lifted in its own commit, E-11; the Maxwell form's geometry
+    cache lifted after it, E-16): the route is made again on
+    every level's mesh; each field's rows carry the route's digest, the field's own held
+    served-set record, its walls' `m90_wall` (the walls census runs in the Maxwell serving)
+    and, for a mode, its lumped ports' |EPR| in the join's fingerprint; the settled test reads
+    every row at every level against its own chain: a mode by the table's join, then, on the
+    new route only, a mode the rule left unjoined joins the one previous mode no mode joined
+    when its fingerprint passes with that one alone, both ways (a crossing of two distinct
+    modes is followed; a mode passing with two stays `MOVING: UNMATCHED`; LIMITS: an entering
+    and a leaving mode whose fingerprints pass with each other alone are joined at any
+    frequency, and the rule joins one mode a level at any frequency: such a join reads a jump
+    unless the frequency, both values and the served sets all agree); a driven sample by its
+    point and frequency. An eigenmode row of the new route settles only if its mode's
+    frequency also moved by less than the same 1 % a doubling since the anchor (read first,
+    else `MOVING: FREQUENCY`); on a window's eigenmode run at Order 1 (levels 2 -> 3) three
+    modes moved 4.78 / 3.34 / 2.96 % a doubling: their rows would read `MOVING: FREQUENCY`
+    (computed from that run's frequencies), no word
+    changes (all `MARGINAL`). A followed join is printed as followed, with the rule's reason;
+    each field prints one line of its rows' readings (the fingerprint's ports, the walls' m90
+    by Type, the served set's digest). The old route's joins are unchanged. Cases of the
+    narrow re-check (ruling CN-R46): the frequency read against the anchor at the bar, the
+    served set's term added to the larger column's move per doubling, and today's
+    conservative word for a row read after a level it was not read (a later item). Switch-off
+    outputs unchanged.
+  - IDENTIFICATION v2, THE SETTLED TEST'S WORD ON THE SERVED ROUTES: a row of the
+    Version-4 route reads `DO-NOT-USE` by the route's own rule only where its resolution was
+    not read; a row whose resolution was read reads by the bars (`RESOLVED-INTERIM` and
+    `MARGINAL` read `CHECK`). Eigenmode and driven runs on a Version-4 library are no longer
+    refused at load for adaptive rounds: each level makes its route again and each mode or
+    driven field is read by the same settled test (its own served set, walls and anchor; a
+    mode followed by its fingerprint with the lumped ports' |EPR|). A Maxwell batch's rows
+    carry their settled test's records. The image bar of a sample on its element (1e-10 x
+    the element's scale + 64 ulps) is one function, `ElementPointLocator::ImageOffAndBar`,
+    for the locators and the serving. A KNOWN LIMIT, repaired in the next change: the settled
+    test's served-set term counts the whole weight of a served section run of which one piece
+    changed its serving between two levels, so on long runs a row can read `MARGINAL`
+    (`MOVING: OWNERS-CHANGED`) where it is settled: more cautious, never the reverse.
+    Switch-off outputs unchanged.
   - IDENTIFICATION v2, THE SERVING'S SAMPLE ON ITS ELEMENT: THE IMAGE DECIDES (lane
     idv2-census, named edits E-21, E-21a, E-21b, E-21c; rulings CN-R48, CN-R50, CN-R51):
     a sample of a target interface is a point of its boundary element when the image of

@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <memory>
 #include <span>
 #include <string>
 #include <utility>
@@ -18,6 +19,7 @@
 #include "models/identificationv2maxwellsections.hpp"
 #include "models/identificationv2servingenergies.hpp"
 #include "models/identificationv2walk.hpp"
+#include "models/identificationv2wallscensus.hpp"
 
 namespace palace::identv2
 {
@@ -231,6 +233,7 @@ struct MaxwellServedEnergies
   ServedEnergies served;
   std::vector<MaxwellSectionScale> scales;
   std::vector<MaxwellRunCheck> run_checks;
+  std::shared_ptr<WallsCensus> walls;  // the passes' walls census (E-13)
   // THE READS' BYTES ON THIS RANK AT THE PASS'S END (M1 MAJOR-1, the stated law): the 3D
   // reads' and the station reads' vectors (capacity x element size), the per-vertex and
   // per-knot ones emptied once read: ~ fields x (placements x (5 G + 2 amplitudes + slots

@@ -86,8 +86,8 @@ struct MaxwellRunInputs
 // reading of the library's seam, a Version-4 library with the switch on); else the named
 // refusal of the first that holds: the old route's keys given (by name), CorrectionMode
 // "SelfConsistent" or "Both" or TranslationalDomainCorrection "FixedFlux" (parked),
-// Model.Refinement.MaxIts above 0 (adaptive rounds not served), FluxRecovery on a target
-// interface (the route's density reads E alone). The library check at load stops the run
+// FluxRecovery on a target interface (the route's density reads E alone); adaptive rounds
+// go on (each level makes its route again). The library check at load stops the run
 // with it on every rank, before the mesh; the later stops stay as backstops.
 std::string MaxwellRouteRefusalAtLoad(const IoData &iodata,
                                       const ResponseCorrection &request, bool route_held);
@@ -118,6 +118,7 @@ struct MaxwellFieldRaw
   SourceRawEnergies energies;
   double frequency = 0.0;
   int excitation = 0;
+  std::map<int, double> ports;  // an eigenmode's lumped ports' |EPR| (E-14)
 };
 
 // THE MAXWELL RUN'S SERVING ON THE NEW ROUTE AFTER ITS FIELD LOOP (MX5b; contract 4, 5; the

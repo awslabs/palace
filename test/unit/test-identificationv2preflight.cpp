@@ -695,9 +695,9 @@ TEST_CASE_METHOD(
 TEST_CASE_METHOD(
     palace::test::PerRankTempDir,
     "IdentificationV2 wiring AT THE SEAM on the tree's built store: the hand-over's dump "
-    "with its owner rows; a full electrostatic or Maxwell run goes on with the route, a "
-    "Maxwell one asking for a parked part or one with adaptive rounds stops by name on "
-    "every rank after it (lanes idv2-wire W6b, idv2-wire-mx MX5b)",
+    "with its owner rows; a full electrostatic or Maxwell run goes on with the route, with "
+    "adaptive rounds too; a Maxwell one asking for a parked part stops by name on every "
+    "rank after it (lanes idv2-wire W6b, idv2-wire-mx MX5b, idv2-census)",
     "[identificationv2][Serial][Parallel]")
 {
   const std::array<double, 5> profile = {0.2, 0.05, 90.0, 0.0, 0.0};
@@ -712,8 +712,7 @@ TEST_CASE_METHOD(
   CHECK(SeamHeld("M1", 3.8, temp_dir / "maxwell", profile, false, &maxwell).route !=
         nullptr);
   for (const auto &[out, run, max_it, both, words] :
-       {std::tuple{"parked", &maxwell, 0, true, kVersion4MaxwellParkedModeStop},
-        std::tuple{"rounds", &v4, 1, false, kVersion4AdaptiveNotWiredStop}})
+       {std::tuple{"parked", &maxwell, 0, true, kVersion4MaxwellParkedModeStop}})
   {
     INFO(out);
     std::string stop;
@@ -727,6 +726,10 @@ TEST_CASE_METHOD(
     }
     CHECK(stop.find(std::string(words)) != std::string::npos);
   }
+  CHECK(SeamHeld("M1", 3.8, temp_dir / "es-rounds", profile, false, &v4, 1).route !=
+        nullptr);
+  CHECK(SeamHeld("M1", 3.8, temp_dir / "mx-rounds", profile, false, &maxwell, 1).route !=
+        nullptr);
   if (!Mpi::Root(MPI_COMM_WORLD))
   {
     return;

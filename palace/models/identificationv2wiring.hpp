@@ -38,9 +38,10 @@ struct ChainSet;
 // 14.3 (2); rulings P6-R101, P6-R102): THE WIRING OF THE LOOKUP INTO A RUN. With the switch
 // on and a Version-4 library, after the preflight (a2) the root forms the 3D owners the
 // lookup reads, the one lookup runs inside the broadcast of the hand-over, and the
-// hand-over's dump is written. NOTHING IS APPLIED HERE: a full electrostatic run is served
-// after its solve (lane idv2-wire, W6b), a Maxwell one or one with adaptive rounds stops by
-// name after the dump; a PreflightOnly run serves no corrected feature.
+// hand-over's dump is written. NOTHING IS APPLIED HERE: a full run is served after its
+// solve (electrostatic: W6b; eigenmode and driven: on whole fields),
+// with adaptive rounds too (each level re-makes its route); a parked
+// Maxwell mode stops by name; a PreflightOnly run serves no corrected feature.
 //
 
 // THE PROCESS OF A VERSION-4 INDEX AS READ (P6-R98 (1), R101 Q1): R_um its MatchingRadius
@@ -270,9 +271,8 @@ WiringRoot WiringRootOf(const EdgeClassification &classification, const ChainSet
 // line. It returns what is handed on, on every rank alike (review MINOR-7): the
 // hand-over as broadcast and its owners' OwnerList rows (the root's
 // HandedOwners::owner_row, broadcast; std::logic_error on every rank where their count is
-// not the hand-over's owners'); a full run's named stops (kVersion4MaxwellParkedModeStop,
-// kVersion4AdaptiveNotWiredStop) are the
-// caller's, after the serving plan (lane idv2-wire, W2). root: the root's WiringRoot
+// not the hand-over's owners'); a full run's named stop (kVersion4MaxwellParkedModeStop) is
+// the caller's, after the serving plan (W2). root: the root's WiringRoot
 // (nullptr elsewhere, or where the preflight formed nothing). builds: the index's build
 // names by entry index (what LookupCandidate::entry indexes), ON THE ROOT ALONE (empty
 // elsewhere: the root's serving plan alone reads them; ruling WR-R75, MAJOR-3);
@@ -337,21 +337,17 @@ Version4LoadCheck ReadVersion4LoadCheckOnEveryRank(
     const config::ElectrostaticSolverData::ResponseCorrectionData &request,
     double length_scale, MPI_Comm comm);
 
-// THE STOPS OF A FULL RUN ON A VERSION-4 LIBRARY that the wiring does not serve (P6-R101
+// THE STOP OF A FULL RUN ON A VERSION-4 LIBRARY that the wiring does not serve (P6-R101
 // Q1; lane idv2-wire, W6b, contract 6; lane idv2-wire-mx, MX5b, QM8), after the dump, on
 // every rank: an eigenmode or a driven run asking for a parked part of the correction (the
-// new route is post-processing only) and a run with adaptive rounds (lane p7-7: a later
-// round would read a cached configuration without the route).
+// new route is post-processing only). Adaptive rounds go on for every run: each level makes
+// its route again (rulings CN-R8 Q1, CN-R32).
 inline constexpr std::string_view kVersion4MaxwellParkedModeStop =
     "IDENTIFICATION v2: a Version-4 library (the store of identification v2) on an "
     "eigenmode or driven run asking for a parked part of the correction (CorrectionMode "
     "\"SelfConsistent\" or \"Both\", or TranslationalDomainCorrection \"FixedFlux\"): the "
     "new route corrects the surface participations after the solve only; a named stop of "
     "version 2 ends the run. Run with CorrectionMode \"PostprocessOnly\".";
-inline constexpr std::string_view kVersion4AdaptiveNotWiredStop =
-    "IDENTIFICATION v2: a Version-4 library with adaptive rounds (Model.Refinement.MaxIts "
-    "above 0): the new route serves the first mesh only and its later rounds are not wired "
-    "yet; a named stop of version 2 ends the run. Run without adaptive rounds (MaxIts 0).";
 
 // THE ONE WHOLE-RUN RECORD OF A PreflightOnly RUN ON A VERSION-4 LIBRARY (P6-R107 F1): the
 // census refusal its preflight notes, of the class a Version-3 library of no model notes

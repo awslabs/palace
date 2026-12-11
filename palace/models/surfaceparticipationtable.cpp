@@ -13,6 +13,7 @@
 #include <mfem.hpp>
 #include <nlohmann/json.hpp>
 #include "embedded_verdict_bars.hpp"
+#include "models/identificationv2resolution.hpp"
 #include "models/surfaceresponsecoverage.hpp"
 #include "models/surfaceresponseidentification.hpp"
 #include "models/surfaceresponseresolution.hpp"
@@ -625,7 +626,9 @@ JoinParticipationLevel(std::vector<SurfaceParticipationRow> &rows,
       }
       return signatures;
     };
-    mode_joins = MatchParticipationModes(Signatures(*previous), Signatures(rows));
+    const auto before = Signatures(*previous), now = Signatures(rows);
+    mode_joins = MatchParticipationModes(before, now);
+    identv2::FollowUnmatchedModes(mode_joins, before, now, rows);  // the new route (CN-R32)
   }
   const std::string not_target(CoverageStatusName(CoverageStatus::NOT_TARGET));
   std::map<std::tuple<int, int, std::string>, const SurfaceParticipationRow *> type_rows;
@@ -658,8 +661,10 @@ JoinParticipationLevel(std::vector<SurfaceParticipationRow> &rows,
       {
         matched = true;
         row.history = match->history;
-        row.history.push_back(
-            {static_cast<double>(match->unknowns), match->p_corrected, match->m90});
+        row.history.push_back({static_cast<double>(match->unknowns), match->p_corrected,
+                               match->m90, match->p_corrected_raw_total, match->iteration,
+                               match->route_digest, match->served_digest, match->served_set,
+                               match->frequency});
         if (std::isfinite(row.p_corrected) && std::isfinite(match->p_corrected) &&
             match->p_corrected != 0.0)
         {
@@ -684,6 +689,7 @@ JoinParticipationLevel(std::vector<SurfaceParticipationRow> &rows,
       row.resolution = ParticipationResolutionWord(row.m90, order, indicator.settled,
                                                    row.region, bars, row.problem);
     }
+    identv2::ReadRowResolution(row, previous == nullptr);  // v2 rows only
     if (row.type_total)
     {
       type_rows[{row.point, row.excitation, row.type}] = &row;
@@ -700,6 +706,8 @@ JoinParticipationLevel(std::vector<SurfaceParticipationRow> &rows,
       row.per_doubling = total->second->per_doubling;
       row.convergence = total->second->convergence;
       row.resolution = total->second->resolution;
+      row.resolution_read = total->second->resolution_read;
+      row.resolution_information = total->second->resolution_information;
     }
     row.flags = ParticipationFlags(row);
     row.information = ParticipationInformation(row);
@@ -796,9 +804,10 @@ std::string ParticipationInformation(const SurfaceParticipationRow &row)
     return std::string();
   }
   std::vector<std::string> parts;
-  if (row.version4_route)
+  if (row.version4_route && !(row.resolution_read && row.resolution_information.empty()))
   {
-    parts.push_back(kParticipationV2ResolutionNotEvaluated);
+    parts.push_back(row.resolution_read ? row.resolution_information
+                                        : kParticipationV2ResolutionNotEvaluated);
   }
   if (row.sheet_served)
   {
@@ -833,9 +842,9 @@ std::string ParticipationSummary(const SurfaceParticipationRow &row,
   }
   const bool under_resolved =
       row.resolution.rfind(ResolutionStatusName(ResolutionStatus::UNDER_RESOLVED), 0) == 0;
-  // A row of the version-4 route reads DO-NOT-USE by its own rule until its census
-  // (review C minor 1): not by the absence of its resolution's input.
-  if (row.version4_route || row.sheet_not_served ||
+  // A row of the version-4 route whose resolution was not read reads DO-NOT-USE by its own
+  // rule; a row whose resolution was read goes on to the bars below.
+  if ((row.version4_route && !row.resolution_read) || row.sheet_not_served ||
       row.coverage == CoverageStatusName(CoverageStatus::TARGET_NOT_SERVED) ||
       under_resolved ||
       row.resolution == ResolutionStatusName(ResolutionStatus::NOT_EVALUATED) ||
@@ -914,11 +923,15 @@ std::string ParticipationLogBlock(const std::vector<SurfaceParticipationRow> &le
       bars.sha256.empty() ? "" : ", sha256 " + bars.sha256.substr(0, 16));
   for (const auto &[point, join] : joins)
   {
+    // A join the rule refused and the follow step made keeps the rule's reason (E-18).
+    const std::string followed =
+        join.failed.empty() ? std::string()
+                            : " (followed by fingerprint; the rule: " + join.failed + ")";
     out += join.joined
                ? fmt::format(" mode {:d} <- mode {:d} of iteration {:d}: {:.9g} -> {:.9g} "
-                             "GHz, overlap {:.6f}\n",
+                             "GHz, overlap {:.6f}{}\n",
                              point, join.nearest, iteration - 1, join.nearest_frequency,
-                             join.frequency, join.overlap)
+                             join.frequency, join.overlap, followed)
            : join.nearest < 0
                ? fmt::format(" mode {:d} UNMATCHED ({}): {:.9g} GHz\n", point, join.failed,
                              join.frequency)
@@ -1061,6 +1074,16 @@ SurfaceParticipationTable::SurfaceParticipationTable(std::string path, std::stri
 
 void SurfaceParticipationTable::UseRawTotalColumn()
 {
+  // A later level of the same run holds the column, in its place after p_corrected (K1;
+  // ruling CN-R10); a table with rows but not the column stops below.
+  auto &table = file.table;
+  for (std::size_t i = 1; i < table.n_cols(); i++)
+  {
+    if (table[i].name == "p_corrected_raw_total" && table[i - 1].name == "p_corrected")
+    {
+      return;
+    }
+  }
   MFEM_VERIFY(!started && current.empty(),
               "The surface-participation table takes its column over the raw total before "
               "its first row!");

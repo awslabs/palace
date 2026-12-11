@@ -488,22 +488,37 @@ public:
   // face's plane (FindSegmentIntersections).
   static constexpr double kLinearSimplexReferenceTolerance = 1.0e-9;
 
-  // E-21'S BAR (the identification v2 route's image rule, ruling WR-R81; the same bar is
-  // written a second time in InterfaceDensityAt, kept equal by hand): the image of
-  // `reference` under T lies within 1e-10 x the element's scale (|det J|^(1 / dimension))
-  // + 64 ulps of `physical`.
-  static bool ImageWithinBar(mfem::ElementTransformation &T,
-                             const mfem::IntegrationPoint &reference,
-                             const mfem::Vector &physical, int dimension)
+  // THE IMAGE BAR (the identification v2 route's image rule, its one form for every site):
+  // `off`, the distance (max norm) of the image of `reference` under T from `physical`,
+  // against `bar` = 1e-10 x the element's scale (|det J|^(1 / dimension); the square root
+  // where the dimension is 2) + 64 ulps of `physical` (its coordinates' own rounding, which
+  // a tiny element far from the origin would not hold); `scale` for a stop's text.
+  struct ImageBar
+  {
+    double off, bar, scale;
+  };
+  static ImageBar ImageOffAndBar(mfem::ElementTransformation &T,
+                                 const mfem::IntegrationPoint &reference,
+                                 const mfem::Vector &physical, int dimension)
   {
     T.SetIntPoint(&reference);
     mfem::Vector image(physical.Size());
     T.Transform(reference, image);
     image -= physical;
-    const double scale = std::pow(std::abs(T.Weight()), 1.0 / dimension);
-    return image.Normlinf() <=
-           1.0e-10 * scale +
-               64.0 * std::numeric_limits<double>::epsilon() * physical.Normlinf();
+    const double w = std::abs(T.Weight());
+    const double scale = (dimension == 2) ? std::sqrt(w) : std::pow(w, 1.0 / dimension);
+    return {image.Normlinf(),
+            1.0e-10 * scale +
+                64.0 * std::numeric_limits<double>::epsilon() * physical.Normlinf(),
+            scale};
+  }
+  // The image of `reference` under T within the bar of `physical` (ImageOffAndBar).
+  static bool ImageWithinBar(mfem::ElementTransformation &T,
+                             const mfem::IntegrationPoint &reference,
+                             const mfem::Vector &physical, int dimension)
+  {
+    const ImageBar r = ImageOffAndBar(T, reference, physical, dimension);
+    return r.off <= r.bar;
   }
   // An unconverged map's point ACCEPTED BY ITS IMAGE: `reference` inside the element by its
   // geometry's own check (Find's tolerance) AND its image within the bar; either alone is

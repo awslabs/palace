@@ -7,6 +7,7 @@
 #include <array>
 #include <limits>
 #include <map>
+#include <memory>
 #include <set>
 #include <string>
 #include <utility>
@@ -18,6 +19,11 @@
 
 namespace palace
 {
+
+namespace identv2
+{
+struct ServedSetRecord;  // identificationv2resolution.hpp: the settled test's held record
+}  // namespace identv2
 
 struct CoverageCell;
 struct ResolutionCell;
@@ -88,8 +94,8 @@ inline constexpr const char *kParticipationMaLibraryUnconvergedFlag =
     "MA-LIBRARY-UNCONVERGED";
 inline constexpr const char *kParticipationEconsPartialFlag = "ECONS-PARTIAL";
 inline constexpr const char *kParticipationV2ResolutionNotEvaluated =
-    "resolution not evaluated under identification v2 (the census of the new route is "
-    "not built yet)";
+    "resolution not evaluated under identification v2 (the settled test does not read "
+    "this row: a boxed target entry or a box value)";
 
 // The summary word of a row (column `summary`; SUPERVISOR-RULINGS R5, lane v1wordscode).
 inline constexpr const char *kParticipationSummaryOk = "OK";
@@ -165,10 +171,17 @@ enum class ParticipationNotEvaluated : char
   CELL_NOT_REFINED
 };
 
-// One earlier level of a value: its unknowns, its value and its cell census m90.
+// One earlier level of a value: its unknowns, value, census m90 (v2: iteration, digests and
+// the served set's held record, released once older than the row's anchor: ruling CN-R20).
 struct ParticipationHistoryEntry
 {
-  double unknowns = 0.0, p = 0.0, m90 = 0.0;
+  double unknowns = 0.0, p = 0.0, m90 = 0.0, p_corrected_raw_total = 0.0;
+  int iteration = 0;
+  std::string route_digest, served_digest;
+  std::shared_ptr<const identv2::ServedSetRecord> served_set;
+  // The level's mode frequency (GHz), read by the settled test of an eigenmode row of
+  // identification v2 (ruling CN-R37); never printed.
+  double frequency = std::numeric_limits<double>::quiet_NaN();
 };
 
 // The indicator of a value p with cell census m90 at a level of N unknowns, from its own
@@ -290,6 +303,12 @@ struct SurfaceParticipationRow
   // the three words above (their row flags and information).
   double p_corrected_raw_total = std::numeric_limits<double>::quiet_NaN();
   bool version4_route = false, ma_library_unconverged = false, econs_partial = false;
+  // Not columns: the digests, the served set's held record (one a level and field part,
+  // shared by its rows; ruling CN-R20), the settled test's sentence and whether it read the
+  // row.
+  std::string route_digest, served_digest, resolution_information;
+  std::shared_ptr<const identv2::ServedSetRecord> served_set;
+  bool resolution_read = false;
   // Not columns: the Maxwell gates of the row's fixed-trace estimate (flags and summary).
   ParticipationMaxwellGates gates;
   std::vector<ParticipationHistoryEntry> history;

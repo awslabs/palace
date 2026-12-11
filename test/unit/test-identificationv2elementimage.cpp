@@ -12,6 +12,7 @@
 #include <nlohmann/json.hpp>
 #include "models/identificationv2electrostaticserving.hpp"
 #include "models/identificationv2elementimage.hpp"
+#include "models/identificationv2maxwellrun.hpp"
 #include "utils/communication.hpp"
 #include "utils/constants.hpp"
 
@@ -166,6 +167,40 @@ TEST_CASE(
   CHECK(outside == pmesh.GetNBE());                  // every point beyond an edge
   CHECK(SamplesOutsideByDesignOnRank() == outside);  // Outside: by design
   CHECK(SamplesUnconvergedOnRank() == 0);
+}
+
+TEST_CASE(
+    "IdentificationV2 serving THE IMAGE DECIDES (E-21c): a Maxwell run's count is the "
+    "sum over its batches; a batch without the count adds nothing",
+    "[identificationv2][Serial]")
+{
+  // Two batches (a driven run serves one field a batch) of 2 and 3 samples accepted by
+  // their image, then one of an older record form (no count): the record holds 5.
+  const auto Batch = [](const nlohmann::json *count)
+  {
+    MaxwellServing served;
+    served.metadata["Fields"] = nlohmann::json::array();
+    served.metadata["Words"] = "words";
+    served.metadata["MaLibraryConvergenceBar"] = 0.1;
+    if (count)
+    {
+      served.metadata["SamplesUnconvergedAcceptedByImage"] = *count;
+      served.metadata["SamplesOutsideElementByDesign"] = 10.0 * count->get<double>();
+    }
+    return served;
+  };
+  MaxwellRunRecord record;
+  const nlohmann::json two = 2.0, three = 3.0;
+  AddMaxwellBatch(record, Batch(&two), {});
+  CHECK(record.metadata.at("SamplesUnconvergedAcceptedByImage").get<double>() == 2.0);
+  CHECK(record.metadata.at("SamplesOutsideElementByDesign").get<double>() == 10.0 * 2.0);
+  AddMaxwellBatch(record, Batch(&three), {});
+  CHECK(record.metadata.at("SamplesUnconvergedAcceptedByImage").get<double>() == 5.0);
+  CHECK(record.metadata.at("SamplesOutsideElementByDesign").get<double>() == 10.0 * 5.0);
+  CHECK_NOTHROW(AddMaxwellBatch(record, Batch(nullptr), {}));
+  CHECK(record.metadata.at("SamplesUnconvergedAcceptedByImage").get<double>() == 5.0);
+  CHECK(record.metadata.at("SamplesOutsideElementByDesign").get<double>() == 10.0 * 5.0);
+  CHECK(record.metadata.at("Records").get<std::size_t>() == 0);
 }
 
 TEST_CASE("IdentificationV2 serving THE IMAGE DECIDES: the count is summed over the ranks "

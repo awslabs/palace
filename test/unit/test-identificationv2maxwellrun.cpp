@@ -466,10 +466,10 @@ TEST_CASE("IdentificationV2 Maxwell run THE ROWS OF A BATCH: each row its field'
 
 // THE REFUSALS AT LOAD (M2 m7, rulings WM-R58, WM-R60): an eigenmode or driven run holding
 // the route (a Version-4 index with the switch on) is refused by name at load for a parked
-// mode, adaptive rounds or FluxRecovery on a target; an electrostatic run, a Version-3
-// library or the switch off: no refusal.
-TEST_CASE("IdentificationV2 Maxwell run THE REFUSALS AT LOAD: the parked modes, adaptive "
-          "rounds and FluxRecovery on a target, by name",
+// mode or FluxRecovery on a target, not for adaptive rounds; an electrostatic run, a
+// Version-3 library or the switch off: no refusal.
+TEST_CASE("IdentificationV2 Maxwell run THE REFUSALS AT LOAD: the parked modes and "
+          "FluxRecovery on a target, by name; adaptive rounds go on",
           "[identificationv2][Serial]")
 {
   const auto dir = std::filesystem::temp_directory_path() / "idv2-mx-refusals";
@@ -493,9 +493,8 @@ TEST_CASE("IdentificationV2 Maxwell run THE REFUSALS AT LOAD: the parked modes, 
   CHECK(MaxwellRouteRefusalAtLoad(iodata, request, true).find("parked") !=
         std::string::npos);
   request.correction_mode = ResponseCorrection::CorrectionMode::POSTPROCESS_ONLY;
-  iodata.model.refinement.max_it = 2;
-  CHECK(MaxwellRouteRefusalAtLoad(iodata, request, true).find("MaxIts") !=
-        std::string::npos);
+  iodata.model.refinement.max_it = 2;  // adaptive rounds: each level makes its route
+  CHECK(MaxwellRouteRefusalAtLoad(iodata, request, true).empty());
   iodata.model.refinement.max_it = 0;
   iodata.boundaries.postpro.dielectric[3].flux_recovery = true;
   iodata.problem.type = ProblemType::DRIVEN;
@@ -730,6 +729,10 @@ TEST_CASE_METHOD(
     CHECK(served.metadata["Fields"][0]["Reading"]["kR"].get<double>() == kR);
     CHECK(served.solve.solve.parts.size() == 1);
     CHECK(!served.rows.empty());
+    for (const auto &row : served.rows)  // each row carries its settled test's records
+    {
+      CHECK(!row.route_digest.empty());
+    }
   }
   else
   {

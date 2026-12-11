@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <iterator>
 #include <limits>
 #include <memory>
 #include <numeric>
@@ -19,12 +20,15 @@
 #include "models/identificationv2conductors.hpp"
 #include "models/identificationv2contactruns.hpp"
 #include "models/identificationv2electrostaticserving.hpp"
+#include "models/identificationv2elementimage.hpp"
 #include "models/identificationv2field.hpp"
 #include "models/identificationv2library.hpp"
 #include "models/identificationv2ownercellsmesh.hpp"
+#include "models/identificationv2resolution.hpp"
 #include "models/identificationv2servingtotals.hpp"
 #include "models/identificationv2walk.hpp"
 #include "models/identificationv2walkmeshtables.hpp"
+#include "models/identificationv2wallscensus.hpp"
 #include "models/identificationv2wiring.hpp"
 #include "models/materialoperator.hpp"
 #include "models/surfacepostoperator.hpp"
@@ -157,10 +161,6 @@ std::string MaxwellRouteRefusalAtLoad(const IoData &iodata,
           ResponseCorrection::TranslationalDomainCorrection::FIXED_FLUX)
   {
     return std::string(kVersion4MaxwellParkedModeStop) + " (refused at load)";
-  }
-  if (iodata.model.refinement.max_it > 0)
-  {
-    return std::string(kVersion4AdaptiveNotWiredStop) + " (refused at load)";
   }
   for (const auto &entry : owners::OwnerCellsTargetsOf(iodata, request.target_interfaces))
   {
@@ -378,8 +378,9 @@ namespace
 {
 
 // ServeMaxwellRun's part on the root after the run's last collective: the lines of each
-// field, the batch's metadata and rows.
-void MaxwellServingOnRoot(const ResponseCorrection &request,
+// field, the batch's metadata and rows (`route`: the settled test's digests and served
+// sets).
+void MaxwellServingOnRoot(const ResponseCorrection &request, const ServingRoute &route,
                           std::span<const MaxwellFieldRaw> raw,
                           const MaxwellRunInputs &inputs,
                           const std::map<int, std::string> &types,
@@ -424,6 +425,12 @@ MaxwellServing ServeMaxwellRun(
   out.solve = ServeMaxwellSolvedRun(mesh, route, solved, inputs.run, walk, inputs.feet,
                                     inputs.port_points);
   MPI_Comm comm = mesh.GetComm();
+  nlohmann::json counts;  // collective on every rank; the record's keys on the root alone
+  NoteSamplesAcceptedByImage(comm, counts);  // E-21b
+  if (Mpi::Root(comm))
+  {
+    out.metadata = std::move(counts);
+  }
   // L5 on Palace's own raw energies (ruling WM-R58 m1): beyond its bar, a stop on every
   // rank. The bar's basis at this run's term count (MINOR-9; information, no value).
   Mpi::Print(comm,
@@ -438,7 +445,7 @@ MaxwellServing ServeMaxwellRun(
   {
     try
     {
-      MaxwellServingOnRoot(request, raw, inputs, types, regions, comm, out);
+      MaxwellServingOnRoot(request, route, raw, inputs, types, regions, comm, out);
     }
     catch (const std::exception &e)
     {
@@ -452,7 +459,7 @@ MaxwellServing ServeMaxwellRun(
 namespace
 {
 
-void MaxwellServingOnRoot(const ResponseCorrection &request,
+void MaxwellServingOnRoot(const ResponseCorrection &request, const ServingRoute &route,
                           std::span<const MaxwellFieldRaw> raw,
                           const MaxwellRunInputs &inputs,
                           const std::map<int, std::string> &types,
@@ -462,11 +469,14 @@ void MaxwellServingOnRoot(const ResponseCorrection &request,
                                 request.coverage.max_uncovered_share};
   const std::string words =
       "Identification v2: p corrected is over the energy-consistent total E_cons and the "
-      "column 'p corrected over the raw total' over E_raw; every row of the new route "
-      "reads DO-NOT-USE until its resolution census exists; the surface participations "
+      "column 'p corrected over the raw total' over E_raw; a row reads RESOLVED-INTERIM "
+      "(CHECK) only when settled under adaptive rounds (the settled test, interim; its "
+      "constants measured on electrostatic runs); the surface participations "
       "alone are corrected: the frequencies, the quality factors of the ports, the "
       "ports' energy participations, surface-Q.csv's p and Q and a synthesized circuit's "
       "interface matrices are the thin run's";
+  const std::string route_digest = RouteDigest(route);  // the settled test's
+  out.metadata["Resolution"] = ResolutionMetadata(route_digest);
   for (std::size_t F = 0; F < raw.size(); F++)
   {
     const ServedPartResult &part = out.solve.solve.parts.at(F);
@@ -536,6 +546,30 @@ void MaxwellServingOnRoot(const ResponseCorrection &request,
         F, 100.0 * kContactRunBar, scale.contact_runs, scale.contact_3d, conductors,
         share(0), share(1), share(2), scale.sliver_runs, scale.sliver_3d,
         scale.largest_passing, scale.smallest_refused);
+    const auto served_set =
+        ServedSetRecordOf(route, out.solve.solve, static_cast<std::int32_t>(F), comm);
+    const auto m90 = WallsM90(out.solve.solve.records, out.solve.solve.walls,
+                              static_cast<std::int32_t>(F));
+    // The field's rows (MaxwellBatchRows on this field alone) with their settled test's
+    // records.
+    auto rows = MaxwellBatchRows(
+        raw.subspan(F, 1),
+        std::span<const ServedPartResult>(out.solve.solve.parts).subspan(F, 1), types,
+        regions, inputs.run.entries, bars);
+    SetRowResolutionRecords(rows, route_digest, served_set, m90, inputs.run.entries,
+                            raw[F].ports);  // the settled test's
+    std::move(rows.begin(), rows.end(), std::back_inserter(out.rows));
+    std::string ports;  // the settled test's readings of the field (E-20, ruling CN-R38)
+    for (const auto &[index, epr] : raw[F].ports)
+    {
+      ports += fmt::format(" {:d} {:.9e}", index, epr);
+    }
+    Mpi::Print(
+        comm,
+        "Identification v2 resolution, field {}: the fingerprint's ports {}{}; walls "
+        "h/R m90 SA {:.9g} MS {:.9g} MA {:.9g}; the served set's digest {}\n",
+        F, raw[F].ports.size(), ports, m90[0], m90[1], m90[2],
+        served_set ? served_set->digest : std::string("none"));
     out.metadata["Fields"].push_back(FieldMetadata(raw[F], part,
                                                    static_cast<std::int64_t>(drive.size()),
                                                    scale, out.solve.amax.at(F)));
@@ -573,8 +607,6 @@ void MaxwellServingOnRoot(const ResponseCorrection &request,
                "run's scale; information, MINORS 224): {}\n",
                F, 100.0 * kMaxwellReadingBar, shares);
   }
-  out.rows = MaxwellBatchRows(raw, out.solve.solve.parts, types, regions,
-                              inputs.run.entries, bars);
   Mpi::Print(
       comm,
       "Identification v2 Maxwell feet: {:.0f} off the metal, {:.0f} beyond the metal "
@@ -705,8 +737,17 @@ void AddMaxwellBatch(MaxwellRunRecord &record, const MaxwellServing &served,
   }
   auto &m = record.metadata;
   m["Words"] = served.metadata.at("Words");
+  if (served.metadata.contains("Resolution"))  // the settled test's
+  {
+    m["Resolution"] = served.metadata.at("Resolution");
+  }
   m["MaLibraryConvergenceBar"] = served.metadata.at("MaLibraryConvergenceBar");
   m["Records"] = m.value("Records", std::size_t(0)) + served.solve.solve.records.size();
+  for (const char *key :
+       {"SamplesOutsideElementByDesign", "SamplesUnconvergedAcceptedByImage"})
+  {
+    m[key] = m.value(key, 0.0) + served.metadata.value(key, 0.0);  // E-21c (CN-R55)
+  }
   // The feet are the walls' (geometry alone): every batch reads the same counts.
   m["FeetOffMetal"] = served.solve.feet_off_metal;
   m["FeetBeyondThickness"] = served.solve.feet_beyond_thickness;

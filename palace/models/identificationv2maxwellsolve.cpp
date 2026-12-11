@@ -381,6 +381,7 @@ MaxwellServedSolve ServeMaxwellSolvedRun(mfem::ParMesh &mesh, const ServingRoute
   }
   StopOnAnyRank(comm, local_error);
   out.solve.records = std::move(whole.records);
+  out.solve.walls = mx.walls->Readings(out.solve.records);  // the walls census (E-13)
   try  // the per-owner file's canonical owner a record (WR-R47 (2); ServeSolvedRun's form)
   {
     out.solve.owner_c = CanonicalOwnersOf(cells.geometry.row, out.solve.records);

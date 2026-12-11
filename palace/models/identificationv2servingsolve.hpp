@@ -148,6 +148,8 @@ struct ServedSolve
   PlanLedger plan;
   std::vector<ServedRecord> records;
   std::vector<ServedPartResult> parts;
+  // Per record of `records`, its walls' h / R (WallsCensus; NaN: not read; on the root).
+  std::vector<double> walls;
   // WR-R31 (addition): the boxed target entries' indices (entry order) and, per boxed
   // entry, each record's thin energy of the box's Type inside its box at the record's part
   // (J).

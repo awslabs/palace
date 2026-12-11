@@ -772,6 +772,8 @@ MaxwellServedEnergies ServeMaxwellEnergies(mfem::ParMesh &mesh, const ServingRou
   state.t_um = settings.models.t_um;     // and the 3D walls' (WM-R13)
   MaxwellServedEnergies out;
   const auto row_of_run = MaxwellRowsOfRuns(plan, route, mesh.GetComm());  // F4, MINOR-D
+  out.walls =
+      std::make_shared<WallsCensus>(mesh, settings.R_um, settings.models.length_scale);
   const SectionConsumer finish = [&](const SectionPass &pass)
   {
     std::string error;
@@ -798,9 +800,10 @@ MaxwellServedEnergies ServeMaxwellEnergies(mfem::ParMesh &mesh, const ServingRou
     }
     StopOnAnyRank(mesh.GetComm(), error);
   };
-  out.served = ServeEnergies(mesh, route, plan, options, {}, {}, settings,
-                             MaxwellChunkConsumer(state), parts.size(), finish, parts,
-                             MaxwellSectionIntegrand(sections));
+  out.served =
+      ServeEnergies(mesh, route, plan, options, {}, {}, settings,
+                    out.walls->Placements(MaxwellChunkConsumer(state)), parts.size(),
+                    out.walls->Sections(finish), parts, MaxwellSectionIntegrand(sections));
   out.read_bytes = MaxwellReadBytes(state.reads, sections);  // M1 MAJOR-1's law
   return out;
 }

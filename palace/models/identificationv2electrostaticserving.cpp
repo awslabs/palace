@@ -17,11 +17,14 @@
 #include "models/identificationv2conductors.hpp"
 #include "models/identificationv2elementimage.hpp"
 #include "models/identificationv2library.hpp"
+#include "models/identificationv2resolution.hpp"
 #include "models/identificationv2walk.hpp"
+#include "models/identificationv2wallscensus.hpp"
 #include "models/identificationv2wiring.hpp"
 #include "models/laplaceoperator.hpp"
 #include "models/materialoperator.hpp"
 #include "models/surfacepostoperator.hpp"
+#include "models/surfaceresponselocator.hpp"
 #include "utils/communication.hpp"
 #include "utils/constants.hpp"
 #include "utils/iodata.hpp"
@@ -56,17 +59,11 @@ double InterfaceDensityAt(mfem::Coefficient &coefficient, mfem::ParMesh &mesh,
   mfem::Vector point(const_cast<double *>(x.data()), 3);
   mfem::IntegrationPoint ip;
   const int found = inverse.Transform(point, ip);
-  T.SetIntPoint(&ip);
-  mfem::Vector image(3);
-  T.Transform(ip, image);
-  image -= point;
-  const double off = image.Normlinf(), scale = std::sqrt(std::abs(T.Weight()));
-  // The bar: 1e-10 of the element's scale, plus 64 ulps of the point (its coordinates'
-  // own rounding, which a tiny element far from the origin would not hold). THE IMAGE
-  // DECIDES (E-21, ruling CN-R48): within the bar the sample is a point of its element
-  // whatever the map's flag; a flag other than Inside so accepted is only counted.
-  const double bar =
-      1.0e-10 * scale + 64.0 * std::numeric_limits<double>::epsilon() * point.Normlinf();
+  // THE IMAGE DECIDES: within the image bar
+  // (ElementPointLocator::ImageOffAndBar; it sets T's point to ip) the sample is a point of
+  // its element whatever the map's flag; a flag other than Inside so accepted is only
+  // counted.
+  const auto [off, bar, scale] = ElementPointLocator::ImageOffAndBar(T, ip, point, 2);
   if (off <= bar && found != mfem::InverseElementTransformation::Inside)
   {
     CountSampleAcceptedByImage(found);
@@ -491,11 +488,14 @@ void ServedRootRows(const IoData &iodata, const ResponseCorrection &request,
                                 request.coverage.max_uncovered_share};
   const std::string words =
       "Identification v2: p corrected is over the energy-consistent total E_cons and the "
-      "column 'p corrected over the raw total' over E_raw; every row of the new route "
-      "reads DO-NOT-USE until its resolution census exists";
+      "column 'p corrected over the raw total' over E_raw; a row reads RESOLVED-INTERIM "
+      "(CHECK) only when settled under adaptive rounds (the settled test, interim)";
+  const std::string route_digest = RouteDigest(route);  // the settled test's
+  out.metadata["Resolution"] = ResolutionMetadata(route_digest);
   for (std::size_t k = 0; k < raw.size(); k++)
   {
     const ServedPartResult &part = out.solve.parts.at(k);
+    const auto served_set = ServedSetRecordOf(route, out.solve, std::int32_t(k), comm);
     std::set<std::int64_t> drive;
     for (const auto &r : out.solve.records)
     {
@@ -524,8 +524,12 @@ void ServedRootRows(const IoData &iodata, const ResponseCorrection &request,
         Mpi::Print(comm, "{}\n", V2CoverageLine(raw[k].source, T, part.totals, part.ma));
       }
     }
+    const auto m90 = WallsM90(out.solve.records, out.solve.walls, std::int32_t(k));
     for (auto &row : V2ParticipationRows(raw[k], types, regions, run.entries, part, bars))
     {
+      row.route_digest = route_digest, row.served_digest = served_set->digest;
+      row.served_set = served_set;
+      row.m90 = RowWallsM90(row.interface, run.entries, m90);  // the walls' h / R
       out.rows.push_back(std::move(row));
     }
     out.metadata["Sources"].push_back(

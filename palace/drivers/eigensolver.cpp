@@ -1737,15 +1737,16 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
                          space_op.GetNDSpace().GetParMesh(), *v2_route,
                          *surface_participation, v2_record);
       }
-      v2_batch->Add(
-          identv2::MaxwellPartsInVolts(
-              E, space_op.GetNDSpace().Get(),
-              iodata.units.Dimensionalize<Units::ValueType::VOLTAGE>(1.0)),
-          identv2::MaxwellFieldRawOf(
-              post_op.GetCachedMaxwellEnergies(), i + 1,
-              iodata.units.Dimensionalize<Units::ValueType::FREQUENCY>(omega.real()) /
-                  (2 * M_PI),
-              0));
+      auto raw = identv2::MaxwellFieldRawOf(
+          post_op.GetCachedMaxwellEnergies(), i + 1,
+          iodata.units.Dimensionalize<Units::ValueType::FREQUENCY>(omega.real()) /
+              (2 * M_PI),
+          0);
+      raw.ports = post_op.GetCachedModePorts();  // the join's fingerprint
+      v2_batch->Add(identv2::MaxwellPartsInVolts(
+                        E, space_op.GetNDSpace().Get(),
+                        iodata.units.Dimensionalize<Units::ValueType::VOLTAGE>(1.0)),
+                    raw);
     }
     if (mark_not_applied)
     {
