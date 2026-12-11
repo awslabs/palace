@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <iterator>
 #include <limits>
+#include <map>
 #include <numbers>
 #include <set>
 #include <string>
@@ -152,6 +153,81 @@ std::vector<std::string> SchemaCoverageGaps(const std::string &pointer,
     }
   }
   return gaps;
+}
+
+// The schema node with its local "$ref", if any, merged in: the keys beside the "$ref"
+// (such as the description) override those of its target, as in the documentation.
+json InlineRef(const json &root, const json &node)
+{
+  auto it = node.find("$ref");
+  if (it == node.end())
+  {
+    return node;
+  }
+  const auto ref = it->get<std::string>();
+  REQUIRE(ref.starts_with("#/"));
+  json merged = InlineRef(root, root.at(json::json_pointer(ref.substr(1))));
+  for (const auto &[key, value] : node.items())
+  {
+    if (key != "$ref")
+    {
+      merged[key] = value;
+    }
+  }
+  return merged;
+}
+
+// The "x-palace-index-pool" of the "Index" of each array of the given object schema
+// whose entries have one, empty without it, keyed by the path of the array below the
+// object (such as "LumpedPort" or "Postprocessing/SurfaceFlux"). The arrays of nested
+// objects are searched too. The variants of the entries of an array (its "oneOf") must
+// have the same pool.
+std::map<std::string, std::string> IndexPools(const json &root, const json &object,
+                                              const std::string &prefix = "")
+{
+  std::map<std::string, std::string> pools;
+  for (const auto &[name, raw_field] : object.at("properties").items())
+  {
+    const json field = InlineRef(root, raw_field);
+    const std::string path = prefix + name;
+    if (auto items_it = field.find("items"); items_it != field.end())
+    {
+      const json items = InlineRef(root, *items_it);
+      std::vector<json> variants;
+      if (auto it = items.find("oneOf"); it != items.end())
+      {
+        for (const auto &variant : *it)
+        {
+          variants.push_back(InlineRef(root, variant));
+        }
+      }
+      else
+      {
+        variants.push_back(items);
+      }
+      std::set<std::string> variant_pools;
+      for (const auto &variant : variants)
+      {
+        if (auto it = variant.find("properties");
+            it != variant.end() && it->contains("Index"))
+        {
+          variant_pools.insert(
+              InlineRef(root, it->at("Index")).value("x-palace-index-pool", ""));
+        }
+      }
+      if (!variant_pools.empty())
+      {
+        INFO("Entries of " << path << " with different index pools");
+        CHECK(variant_pools.size() == 1);
+        pools.emplace(path, *variant_pools.begin());
+      }
+    }
+    else if (field.contains("properties"))
+    {
+      pools.merge(IndexPools(root, field, path + "/"));
+    }
+  }
+  return pools;
 }
 
 }  // namespace
@@ -885,6 +961,106 @@ TEST_CASE("Config Boundary Ports", "[config][Serial]")
     CHECK(boundary_data.waveport.at(2).complex_coarse_solve.value());
     REQUIRE(boundary_data.waveport.at(3).complex_coarse_solve.has_value());
     CHECK_FALSE(boundary_data.waveport.at(3).complex_coarse_solve.value());
+  }
+}
+
+TEST_CASE("Config Index pools of the schema", "[config][Serial]")
+{
+  // The "Index" values whose schemas carry the same "x-palace-index-pool" must be unique
+  // across all those sections, and the others only within their own array. Tools number
+  // the entries from the schema, and config::Validate checks the pools: check that the two
+  // agree on every pair of sections with an "Index".
+  const auto &schema_map = schema::GetSchemaMap();
+  auto it = schema_map.find("config-schema.json");
+  REQUIRE(it != schema_map.end());
+  const json root = json::parse(it->second);
+
+  SECTION("Boundaries")
+  {
+    const auto pools =
+        IndexPools(root, root.at(json::json_pointer("/properties/Boundaries")));
+
+    // A minimal entry, without its "Index", of each section of config["Boundaries"] with
+    // an "Index" in the schema.
+    const std::map<std::string, json> entries = {
+        {"LumpedPort", {{"Attributes", {1}}, {"R", 50.0}, {"Direction", "+X"}}},
+        {"WavePort", {{"Attributes", {2}}}},
+        {"FloquetPort", {{"Attributes", {3}}}},
+        {"SurfaceCurrent", {{"Attributes", {4}}, {"Direction", "+X"}}},
+        {"FluxLoop",
+         {{"FilmAttributes", {5}},
+          {"HoleAttributes", {6}},
+          {"FluxAmounts", {1.0}},
+          {"Direction", "+Z"}}},
+        {"Terminal", {{"Attributes", {7}}}},
+        {"Postprocessing/SurfaceFlux", {{"Attributes", {8}}, {"Type", "Electric"}}},
+        {"Postprocessing/Dielectric",
+         {{"Attributes", {9}}, {"Thickness", 1.0}, {"Permittivity", 1.0}}},
+        {"Postprocessing/Impedance", {{"VoltageAttributes", {10}}}},
+        {"Postprocessing/Voltage", {{"VoltageAttributes", {11}}}}};
+    for (const auto &[section, pool] : pools)
+    {
+      INFO("Boundaries section with an \"Index\" without an entry in this test: "
+           << section);
+      CHECK(entries.contains(section));
+    }
+    for (const auto &[section, entry] : entries)
+    {
+      INFO("Entry of this test for no Boundaries section with an \"Index\": " << section);
+      CHECK(pools.contains(section));
+    }
+
+    // config["Boundaries"] with an entry of each given section, all with "Index" 1.
+    auto MakeBoundaries = [&entries](std::initializer_list<std::string> sections)
+    {
+      json boundaries = json::object();
+      for (const auto &section : sections)
+      {
+        json entry = entries.at(section);
+        entry["Index"] = 1;
+        boundaries[json::json_pointer("/" + section)].push_back(entry);
+      }
+      CHECK(ValidateConfig(boundaries, "Boundaries").empty());
+      return boundaries;
+    };
+    for (const auto &[section, pool] : pools)
+    {
+      if (!entries.contains(section))
+      {
+        continue;
+      }
+      INFO("Section: " << section);
+      CHECK_FALSE(
+          config::Validate(config::BoundaryData(MakeBoundaries({section}))).has_value());
+    }
+    for (auto a = pools.begin(); a != pools.end(); ++a)
+    {
+      for (auto b = std::next(a); b != pools.end(); ++b)
+      {
+        if (!entries.contains(a->first) || !entries.contains(b->first))
+        {
+          continue;
+        }
+        const bool shared = !a->second.empty() && a->second == b->second;
+        INFO("Sections: " << a->first << " (pool \"" << a->second << "\") and " << b->first
+                          << " (pool \"" << b->second << "\")");
+        const auto err =
+            config::Validate(config::BoundaryData(MakeBoundaries({a->first, b->first})));
+        CHECK((err && err->find("Duplicate \"Index\"") != std::string::npos) == shared);
+      }
+    }
+  }
+
+  SECTION("Domains")
+  {
+    // config::Validate checks the pools of config["Boundaries"] only.
+    const auto pools = IndexPools(root, root.at(json::json_pointer("/properties/Domains")));
+    CHECK_FALSE(pools.empty());
+    for (const auto &[section, pool] : pools)
+    {
+      INFO("Domains section: " << section);
+      CHECK(pool.empty());
+    }
   }
 }
 

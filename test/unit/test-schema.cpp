@@ -1,11 +1,13 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -30,20 +32,20 @@ namespace
 using json_validator = nlohmann::json_schema::json_validator;
 
 // Collect (JSON-pointer path, subschema) for every object in the schema tree
-// that declares a "default". The path is a plain RFC 6901 JSON pointer (with
-// "~0"/"~1" escaping) and is used only for diagnostics.
-void CollectDefaultNodes(const json &node, const std::string &ptr,
+// that declares the given key. The path is a plain RFC 6901 JSON pointer (with
+// "~0"/"~1" escaping).
+void CollectNodesWithKey(const json &node, const std::string &key, const std::string &ptr,
                          std::vector<std::pair<std::string, json>> &out)
 {
   if (node.is_object())
   {
-    if (node.contains("default"))
+    if (node.contains(key))
     {
       out.emplace_back(ptr, node);
     }
-    for (const auto &[key, value] : node.items())
+    for (const auto &[name, value] : node.items())
     {
-      std::string token = key;
+      std::string token = name;
       // RFC 6901 escaping: "~" -> "~0" (must run before the "/" pass), "/" -> "~1".
       for (std::size_t pos = 0; (pos = token.find('~', pos)) != std::string::npos; pos += 2)
       {
@@ -53,14 +55,14 @@ void CollectDefaultNodes(const json &node, const std::string &ptr,
       {
         token.replace(pos, 1, "~1");
       }
-      CollectDefaultNodes(value, ptr + "/" + token, out);
+      CollectNodesWithKey(value, key, ptr + "/" + token, out);
     }
   }
   else if (node.is_array())
   {
     for (std::size_t i = 0; i < node.size(); i++)
     {
-      CollectDefaultNodes(node[i], ptr + "/" + std::to_string(i), out);
+      CollectNodesWithKey(node[i], key, ptr + "/" + std::to_string(i), out);
     }
   }
 }
@@ -82,7 +84,7 @@ std::string ValidateSchemaDefaults()
   const json defs = root.contains("$defs") ? root["$defs"] : json::object();
 
   std::vector<std::pair<std::string, json>> default_nodes;
-  CollectDefaultNodes(root, "", default_nodes);
+  CollectNodesWithKey(root, "default", "", default_nodes);
 
   std::ostringstream errors;
   for (const auto &[ptr, node] : default_nodes)
@@ -1295,4 +1297,72 @@ TEST_CASE("Schema Validation - Defaults Match Their Subschemas", "[schema][Seria
   std::string err = ValidateSchemaDefaults();
   INFO("Inconsistent schema defaults:\n" << err);
   CHECK(err.empty());
+}
+
+TEST_CASE("Schema Validation - Index Pools Are Declared Once", "[schema][Serial]")
+{
+  // Tools read the "x-palace-index-pool" of an "Index" through its "$ref" (see the
+  // developer notes): each pool is declared by one entry of "$defs", which the "Index" of
+  // each section of the pool references, and is not repeated inline, where it could drift.
+  const auto &schema_map = schema::GetSchemaMap();
+  auto it = schema_map.find("config-schema.json");
+  REQUIRE(it != schema_map.end());
+  const json root = json::parse(it->second);
+
+  std::vector<std::pair<std::string, json>> nodes;
+  CollectNodesWithKey(root, "x-palace-index-pool", "", nodes);
+  std::map<std::string, std::string> declarations;  // Pool to the $defs entry
+  for (const auto &[ptr, node] : nodes)
+  {
+    INFO("\"x-palace-index-pool\" at " << ptr);
+    const std::string defs = "/$defs/";
+    CHECK((ptr.starts_with(defs) && ptr.find('/', defs.size()) == std::string::npos));
+    const auto pool = node.at("x-palace-index-pool").get<std::string>();
+    CHECK_FALSE(pool.empty());
+    auto [decl, inserted] = declarations.try_emplace(pool, ptr);
+    INFO("Pool \"" << pool << "\" also declared at " << decl->second);
+    CHECK(inserted);
+  }
+  CHECK(declarations ==
+        std::map<std::string, std::string>{{"sources", "/$defs/SourceIndex"}});
+}
+
+TEST_CASE("Schema Validation - Excitation Indices", "[schema][Serial]")
+{
+  // Tools find the excitation index of an entry from the schema: every "Excitation"
+  // property refers to $defs/ExcitationIndex, directly or in a branch of its "oneOf" (the
+  // boolean form) or "allOf" (which narrows it). The "Excitation" of the transient solver
+  // is the time dependence of the source instead.
+  const auto &schema_map = schema::GetSchemaMap();
+  auto it = schema_map.find("config-schema.json");
+  REQUIRE(it != schema_map.end());
+  const json root = json::parse(it->second);
+
+  auto IsExcitationIndex = [](const json &node)
+  { return node.is_object() && node.value("$ref", "") == "#/$defs/ExcitationIndex"; };
+  std::vector<std::pair<std::string, json>> nodes;
+  CollectNodesWithKey(root, "properties", "", nodes);
+  int n_excitation = 0;
+  for (const auto &[ptr, node] : nodes)
+  {
+    const auto &properties = node.at("properties");
+    if (!properties.is_object() || !properties.contains("Excitation") ||
+        ptr == "/$defs/Transient")
+    {
+      continue;
+    }
+    INFO("\"Excitation\" of " << ptr);
+    const auto &field = properties.at("Excitation");
+    bool refers = IsExcitationIndex(field);
+    for (const auto *key : {"oneOf", "allOf"})
+    {
+      if (auto branches = field.find(key); branches != field.end())
+      {
+        refers = refers || std::ranges::any_of(*branches, IsExcitationIndex);
+      }
+    }
+    CHECK(refers);
+    n_excitation++;
+  }
+  CHECK(n_excitation > 0);
 }
