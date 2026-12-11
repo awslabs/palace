@@ -2742,11 +2742,14 @@ TEST_CASE("parallel_plate_london_sheet", "[Serial][Parallel][GPU][Regression]")
                                   "parallel_plate_london_sheet.json", "london_sheet", opts);
 }
 
+// Substructuring condenses on the host (with sparse and dense direct solvers): only a few
+// of its cases are tagged [GPU], whose jobs run each [GPU] case on one process.
+
 // The line substructured, with the gaps and the middle slab in the region: the currents
 // close through the London slabs on both sides of the interface, and the energy of the
 // field leaves out their kinetic energy. The references are a regular simulation, solved to
 // a tight tolerance.
-TEST_CASE("substructuring_parallel_plate_london", "[Serial][Parallel][GPU][Regression]")
+TEST_CASE("substructuring_parallel_plate_london", "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-6;
@@ -2758,8 +2761,7 @@ TEST_CASE("substructuring_parallel_plate_london", "[Serial][Parallel][GPU][Regre
 }
 
 // The same with the slabs in the environment, condensed without saving a model.
-TEST_CASE("substructuring_parallel_plate_london_unsaved",
-          "[Serial][Parallel][GPU][Regression]")
+TEST_CASE("substructuring_parallel_plate_london_unsaved", "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-6;
@@ -2845,8 +2847,7 @@ TEST_CASE("substructuring_electrostatic", "[Serial][Parallel][GPU][Regression]")
 // The postprocessing of the region: the energy of its domain, and the surface flux and the
 // interface dielectric on its terminal, not those outside it. The references are a regular
 // simulation of these, solved to a tight tolerance (the substructured solves are direct).
-TEST_CASE("substructuring_electrostatic_postprocessing",
-          "[Serial][Parallel][GPU][Regression]")
+TEST_CASE("substructuring_electrostatic_postprocessing", "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-6;
@@ -2859,7 +2860,7 @@ TEST_CASE("substructuring_electrostatic_postprocessing",
 // The same online on the mesh of the region, where the sides of the cube, which the
 // environment also borders, are not in the region either.
 TEST_CASE("substructuring_electrostatic_postprocessing_region",
-          "[Serial][Parallel][GPU][Regression]")
+          "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-6;
@@ -2905,7 +2906,7 @@ TEST_CASE("substructuring_magnetostatic", "[Serial][Parallel][GPU][Regression]")
 // The flux loops of substructuring_magnetostatic in one excitation: the stored energy and
 // the fluxoids of the loops, without an inductance matrix. The references are regular
 // simulations.
-TEST_CASE("substructuring_magnetostatic_grouped", "[Serial][Parallel][GPU][Regression]")
+TEST_CASE("substructuring_magnetostatic_grouped", "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-5;
@@ -2917,7 +2918,7 @@ TEST_CASE("substructuring_magnetostatic_grouped", "[Serial][Parallel][GPU][Regre
 
 // The same with the loop of the environment held at zero fluxoid instead: the inductance of
 // the region's loop, screened by the other.
-TEST_CASE("substructuring_magnetostatic_held", "[Serial][Parallel][GPU][Regression]")
+TEST_CASE("substructuring_magnetostatic_held", "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-5;
@@ -2943,7 +2944,7 @@ TEST_CASE("substructuring_magnetostatic_london", "[Serial][Parallel][GPU][Regres
 // Magnetostatic substructuring with surface currents across two square holes of a film
 // that crosses the interface, one hole in the region and one in the environment. The
 // references are regular simulations of the same configuration.
-TEST_CASE("substructuring_magnetostatic_current", "[Serial][Parallel][GPU][Regression]")
+TEST_CASE("substructuring_magnetostatic_current", "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-5;
@@ -2955,8 +2956,7 @@ TEST_CASE("substructuring_magnetostatic_current", "[Serial][Parallel][GPU][Regre
 
 // As above with a finite-penetration-depth London film (λ = 0.4 μm, d = 0.1 μm), whose
 // supercurrent closes the port currents.
-TEST_CASE("substructuring_magnetostatic_current_london",
-          "[Serial][Parallel][GPU][Regression]")
+TEST_CASE("substructuring_magnetostatic_current_london", "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-5;
@@ -2970,7 +2970,7 @@ TEST_CASE("substructuring_magnetostatic_current_london",
 // As above with the environment a London domain (λ = 2 μm), whose kinetic energy the
 // energy of the field leaves out, as the environment's excitation shows.
 TEST_CASE("substructuring_magnetostatic_current_london_domain",
-          "[Serial][Parallel][GPU][Regression]")
+          "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-5;
@@ -2984,7 +2984,7 @@ TEST_CASE("substructuring_magnetostatic_current_london_domain",
 // Mixed surface-current and flux-loop extraction with substructuring on a small ring-disk
 // mesh: the region holds the ring terminal, and the ring's aperture crosses the interface.
 // The references are regular simulations of the same configurations.
-TEST_CASE("substructuring_magnetostatic_mixed", "[Serial][Parallel][GPU][Regression]")
+TEST_CASE("substructuring_magnetostatic_mixed", "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-5;
@@ -2997,8 +2997,7 @@ TEST_CASE("substructuring_magnetostatic_mixed", "[Serial][Parallel][GPU][Regress
 // An online run on the mesh of the region written by the offline run of the mixed case
 // (with the environment elements at the surface current, its aperture and the flux-loop
 // film), against the references of the mixed case.
-TEST_CASE("substructuring_magnetostatic_mixed_region",
-          "[Serial][Parallel][GPU][Regression]")
+TEST_CASE("substructuring_magnetostatic_mixed_region", "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-5;
@@ -3015,8 +3014,7 @@ TEST_CASE("substructuring_magnetostatic_mixed_region",
 // flux loop each, one in the region and one in the environment: the mesh leaves out the
 // film and the hole of the environment, whose excitation comes from the model. The
 // references are regular simulations.
-TEST_CASE("substructuring_magnetostatic_two_films_region",
-          "[Serial][Parallel][GPU][Regression]")
+TEST_CASE("substructuring_magnetostatic_two_films_region", "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-5;
@@ -3034,8 +3032,7 @@ TEST_CASE("substructuring_magnetostatic_two_films_region",
 // An online run on the full mesh of the two films: the excitation of the flux loop of the
 // environment, unchanged, needs no generator, as the model holds it. The references are
 // regular simulations.
-TEST_CASE("substructuring_magnetostatic_two_films_online",
-          "[Serial][Parallel][GPU][Regression]")
+TEST_CASE("substructuring_magnetostatic_two_films_online", "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-5;
@@ -3050,8 +3047,7 @@ TEST_CASE("substructuring_magnetostatic_two_films_online",
 
 // The same with the fields of both excitations saved: that of the flux loop of the
 // environment, whose excitation is the model's, has its own drive.
-TEST_CASE("substructuring_magnetostatic_two_films_fields",
-          "[Serial][Parallel][GPU][Regression]")
+TEST_CASE("substructuring_magnetostatic_two_films_fields", "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-5;
@@ -3071,7 +3067,7 @@ TEST_CASE("substructuring_magnetostatic_two_films_fields",
 // that of its generator, whose modes are computed again. The references are regular
 // simulations of this configuration.
 TEST_CASE("substructuring_magnetostatic_two_films_online_changed",
-          "[Serial][Parallel][GPU][Regression]")
+          "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-5;
@@ -3087,7 +3083,7 @@ TEST_CASE("substructuring_magnetostatic_two_films_online_changed",
 // and the flux through the hole of its loop, not those of the environment. The references
 // are a regular simulation of the region's postprocessing (to a tight tolerance).
 TEST_CASE("substructuring_magnetostatic_two_films_postprocessing",
-          "[Serial][Parallel][GPU][Regression]")
+          "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-5;
@@ -3100,7 +3096,7 @@ TEST_CASE("substructuring_magnetostatic_two_films_postprocessing",
 
 // The same online on the mesh of the region.
 TEST_CASE("substructuring_magnetostatic_two_films_postprocessing_region",
-          "[Serial][Parallel][GPU][Regression]")
+          "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-5;
@@ -3116,7 +3112,7 @@ TEST_CASE("substructuring_magnetostatic_two_films_postprocessing_region",
 // The same with the two loops in one excitation: the stored energy and the fluxoids of the
 // loops, that on the loop of the environment from the model.
 TEST_CASE("substructuring_magnetostatic_two_films_grouped_region",
-          "[Serial][Parallel][GPU][Regression]")
+          "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-5;
@@ -3150,8 +3146,7 @@ TEST_CASE("substructuring_magnetostatic_mixed_amr", "[Serial][Parallel][Regressi
 }
 
 // As above with a finite-penetration-depth London disk (λ = 0.4 μm, d = 0.1 μm).
-TEST_CASE("substructuring_magnetostatic_mixed_london",
-          "[Serial][Parallel][GPU][Regression]")
+TEST_CASE("substructuring_magnetostatic_mixed_london", "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-5;
@@ -3164,7 +3159,7 @@ TEST_CASE("substructuring_magnetostatic_mixed_london",
 // As above with a two-sided (two-port) London disk at d > λ (λ = 0.1 μm, d = 0.2 μm) in the
 // environment, on the parent space broken across the film. The references are regular
 // simulations.
-TEST_CASE("substructuring_magnetostatic_two_sided", "[Serial][Parallel][GPU][Regression]")
+TEST_CASE("substructuring_magnetostatic_two_sided", "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-5;
@@ -3193,7 +3188,7 @@ TEST_CASE("substructuring_magnetostatic_two_sided_region",
 // The two-sided case with the region and the environment swapped, so the film lies in the
 // region.
 TEST_CASE("substructuring_magnetostatic_two_sided_swapped",
-          "[Serial][Parallel][GPU][Regression]")
+          "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-5;
@@ -3208,7 +3203,7 @@ TEST_CASE("substructuring_magnetostatic_two_sided_swapped",
 // two-sided film of the environment, which the mesh holds as a plain boundary under the
 // port (the environment DOFs are not solved for). The references are regular simulations.
 TEST_CASE("substructuring_magnetostatic_two_sided_port_region",
-          "[Serial][Parallel][GPU][Regression]")
+          "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-5;
@@ -3230,8 +3225,7 @@ TEST_CASE("substructuring_magnetostatic_two_sided_port_region",
 // online runs are on the meshes of the region of their offline runs, which they reproduce.
 // The references are regular simulations; the smallest output is the current-flux mutual
 // of about 4.9e-14 H.
-TEST_CASE("substructuring_magnetostatic_two_sided_cross",
-          "[Serial][Parallel][GPU][Regression]")
+TEST_CASE("substructuring_magnetostatic_two_sided_cross", "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-5;
@@ -3243,7 +3237,7 @@ TEST_CASE("substructuring_magnetostatic_two_sided_cross",
 }
 
 TEST_CASE("substructuring_magnetostatic_two_sided_cross_swapped",
-          "[Serial][Parallel][GPU][Regression]")
+          "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-5;
@@ -3257,7 +3251,7 @@ TEST_CASE("substructuring_magnetostatic_two_sided_cross_swapped",
 // Without a saved model, a partial factorization condenses the environment, whose dense
 // Schur root can exceed the workspace estimates of the analysis in parallel.
 TEST_CASE("substructuring_magnetostatic_two_sided_cross_unsaved",
-          "[Serial][Parallel][GPU][Regression]")
+          "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-5;
@@ -3270,7 +3264,7 @@ TEST_CASE("substructuring_magnetostatic_two_sided_cross_unsaved",
 }
 
 TEST_CASE("substructuring_magnetostatic_two_sided_cross_region",
-          "[Serial][Parallel][GPU][Regression]")
+          "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-5;
@@ -3284,7 +3278,7 @@ TEST_CASE("substructuring_magnetostatic_two_sided_cross_region",
 }
 
 TEST_CASE("substructuring_magnetostatic_two_sided_ground_region",
-          "[Serial][Parallel][GPU][Regression]")
+          "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-5;
@@ -3298,7 +3292,7 @@ TEST_CASE("substructuring_magnetostatic_two_sided_ground_region",
 }
 
 TEST_CASE("substructuring_magnetostatic_two_sided_inner_region",
-          "[Serial][Parallel][GPU][Regression]")
+          "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-5;
@@ -3312,7 +3306,7 @@ TEST_CASE("substructuring_magnetostatic_two_sided_inner_region",
 }
 
 TEST_CASE("substructuring_magnetostatic_two_sided_end_region",
-          "[Serial][Parallel][GPU][Regression]")
+          "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-5;
@@ -3326,7 +3320,7 @@ TEST_CASE("substructuring_magnetostatic_two_sided_end_region",
 }
 
 TEST_CASE("substructuring_magnetostatic_two_sided_end_swapped_region",
-          "[Serial][Parallel][GPU][Regression]")
+          "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-5;

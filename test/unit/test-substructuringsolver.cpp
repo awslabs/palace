@@ -560,6 +560,12 @@ TEST_CASE("SubstructuringSolver reproduces full-domain electrostatics",
   {
     run(1.0, 10.0, 1, [] { return MakeSplitCube(6); });
   }
+  // One layer of elements on each side: every DOF is on a terminal or on Γ, so that neither
+  // side has internal unknowns, and its Schur complement is its matrix.
+  SECTION("no internal unknowns, order 1")
+  {
+    run(1.0, 10.0, 1, [] { return MakeSplitCube(2); });
+  }
   SECTION("contrast across interface, order 2")
   {
     run(1.0, 10.0, 2, [] { return MakeSplitCube(6); });
