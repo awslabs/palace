@@ -898,7 +898,11 @@ TEST_CASE_METHOD(palace::test::SharedTempDir, "Eigenmode sensitivities of a loss
   // f and Q of a cavity with two dielectrics of different loss tangents and a lumped port
   // given by R, L and C, against finite differences of Palace on morphed meshes. The
   // velocity stretches the port and moves the interface of the dielectrics, which changes Q
-  // through the irrotational part of the eigenvectors.
+  // through the irrotational part of the eigenvectors. With a film, the top face is a
+  // conductivity boundary with a tabulated conductivity σ₂ ~ 1/f, a conductor term which
+  // is continued to complex frequencies to first order, so that A2 is not holomorphic.
+  const bool film = GENERATE(false, true);
+  INFO("Film: " << film);
   auto smesh =
       mfem::Mesh::MakeCartesian3D(4, 3, 4, mfem::Element::HEXAHEDRON, 1.0, 0.8, 0.6);
   for (int e = 0; e < smesh.GetNE(); e++)
@@ -945,8 +949,27 @@ TEST_CASE_METHOD(palace::test::SharedTempDir, "Eigenmode sensitivities of a loss
              {"Direction", "+Y"}}}}}},
         {"Solver",
          {{"Order", 2},
-          {"Eigenmode", {{"N", 2}, {"Target", 10.0}, {"Tol", 1.0e-11}}},
+          {"Eigenmode", {{"N", 2}, {"Target", 10.0}, {"Tol", film ? 1.0e-10 : 1.0e-11}}},
           {"Linear", {{"Tol", 1.0e-12}, {"MaxIts", 1000}}}}}};
+    if (film)
+    {
+      std::vector<double> f, sigma1, sigma2;
+      for (int k = 0; k <= 76; k++)
+      {
+        f.push_back(2.0 + 0.5 * k);          // GHz, beyond 3 times the target
+        sigma2.push_back(1.6e7 / f.back());  // S/m
+        sigma1.push_back(0.01 * sigma2.back());
+      }
+      config["Boundaries"]["PEC"]["Attributes"] = {1, 2, 4, 5};
+      config["Boundaries"]["Conductivity"] = {{{"Attributes", {6}},
+                                               {"Permittivity",
+                                                {{"HighFrequencyLimit", 1.0},
+                                                 {"Terms",
+                                                  {{{"Type", "TabulatedConductivity"},
+                                                    {"Frequency", f},
+                                                    {"Sigma1", sigma1},
+                                                    {"Sigma2", sigma2}}}}}}}};
+    }
     if (sensitivity)
     {
       config["Sensitivity"] = {{"Velocities", (temp_dir / "velocities.csv").string()}};
