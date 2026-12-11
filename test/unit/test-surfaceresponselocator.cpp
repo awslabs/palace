@@ -10,12 +10,17 @@
 // element decides), just beyond the face x = 1 (the rank-local gslib fallback), far
 // outside; segment intersections, exact and in-face.
 
+#include <algorithm>
 #include <array>
 #include <bit>
+#include <cmath>
 #include <cstdint>
 #include <functional>
 #include <iterator>
+#include <map>
 #include <memory>
+#include <stdexcept>
+#include <string>
 #include <vector>
 #include <mfem.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -375,4 +380,320 @@ TEST_CASE("SurfaceResponseLocator: the moved ElementPointLocator gives main's an
     }
   }
   CHECK(row == std::size(kMainSegmentIntervals));
+}
+
+namespace
+{
+
+// The unit cube in 4 x 4 x 4 x 6 tetrahedra, graded toward the corner (0, 0, 0): a node's
+// coordinate c becomes c * c on every axis (the nodes 0, 1/16, 1/4, 9/16, 1 an axis: the
+// elements at the corner a seventh across of those at the far corner).
+mfem::Mesh MakeGradedCube()
+{
+  mfem::Mesh serial =
+      mfem::Mesh::MakeCartesian3D(4, 4, 4, mfem::Element::TETRAHEDRON, 1.0, 1.0, 1.0);
+  for (int v = 0; v < serial.GetNV(); v++)
+  {
+    double *x = serial.GetVertex(v);
+    for (int d = 0; d < 3; d++)
+    {
+      x[d] = x[d] * x[d];
+    }
+  }
+  return serial;
+}
+
+// The graded cube's elements in contiguous blocks of the first size - `empty` ranks; the
+// last `empty` ranks hold no element.
+std::vector<int> GradedCubePartitioning(const mfem::Mesh &serial, int size, int empty)
+{
+  const int holders = size - empty;
+  std::vector<int> partitioning(serial.GetNE());
+  for (int e = 0; e < serial.GetNE(); e++)
+  {
+    partitioning[e] = (e * holders) / serial.GetNE();
+  }
+  return partitioning;
+}
+
+std::unique_ptr<mfem::ParMesh> MakeGradedCubeMesh(MPI_Comm comm, int empty = 0)
+{
+  mfem::Mesh serial = MakeGradedCube();
+  auto partitioning = GradedCubePartitioning(serial, Mpi::Size(comm), empty);
+  auto mesh = std::make_unique<mfem::ParMesh>(comm, serial, partitioning.data());
+  mesh->EnsureNodes();  // the gslib fallback searches the nodal mesh
+  return mesh;
+}
+
+// The points of the cells' cases on this rank. First, on every rank, a point OUTSIDE the
+// cube whose cell at the length 1 / 2 is the cell of the next point, on the face x = 1 (a
+// cell's first point that no rank finds must not hide the later one). Then this rank's
+// share (every size-th, from its rank) of: the grid of the coordinates k / 16 (k = 0 to
+// 16: the mesh's nodes, points on faces, edges and vertices shared by elements of several
+// ranks; every coordinate a multiple of 1 / 16, on a cell's face at the lengths 1 / 16 and
+// 1 / 2), k / 16 - 2^-44 (within the boxes' tolerance below a face: in the cell below the
+// face's), -1/4, 1 + 2^-20 (beyond the faces within the gslib border rule's reach) and 5/4;
+// pseudo-random points of the cube; and, on rank 0, a NaN and an infinity.
+std::vector<std::array<double, 3>> CellCasePoints(int rank, int size)
+{
+  std::vector<std::array<double, 3>> points = {{1.2, 0.2, 0.2}, {1.0, 0.2, 0.2}};
+  std::vector<double> axis = {-0.25, 1.0 + 0x1p-20, 1.25};
+  for (int k = 0; k <= 16; k++)
+  {
+    axis.push_back(k / 16.0);
+    axis.push_back(k / 16.0 - 0x1p-44);
+  }
+  std::size_t index = 0;
+  for (const double x : axis)
+  {
+    for (const double y : axis)
+    {
+      for (const double z : axis)
+      {
+        if (index++ % size == static_cast<std::size_t>(rank))
+        {
+          points.push_back({x, y, z});
+        }
+      }
+    }
+  }
+  std::uint64_t state = 88172645463325252ULL;
+  const auto next = [&state]()
+  {
+    state ^= state << 13, state ^= state >> 7, state ^= state << 17;
+    return static_cast<double>(state >> 11) / 9007199254740992.0;
+  };
+  for (int i = 0; i < 2000 * size; i++)
+  {
+    const std::array<double, 3> p = {next(), next(), next()};
+    if (i % size == rank)
+    {
+      points.push_back(p);
+    }
+  }
+  if (rank == 0)
+  {
+    points.push_back({std::nan(""), 0.5, 0.5});
+    points.push_back({0.5, mfem::infinity(), 0.5});
+  }
+  return points;
+}
+
+mfem::Vector ByNodes(const std::vector<std::array<double, 3>> &points)
+{
+  const int n = static_cast<int>(points.size());
+  mfem::Vector xyz(3 * n);
+  for (int i = 0; i < n; i++)
+  {
+    for (int d = 0; d < 3; d++)
+    {
+      xyz(d * n + i) = points[i][d];
+    }
+  }
+  return xyz;
+}
+
+// Whether two results are the same: owners, elements, and by their bytes the reference
+// coordinates, the owners' values and the border distances; the fallback's query counts.
+bool SameLocation(const DistributedPointLocator::Result &a,
+                  const DistributedPointLocator::Result &b)
+{
+  bool same = a.owners == b.owners && a.elements == b.elements &&
+              a.references.size() == b.references.size() &&
+              a.owner_values.size() == b.owner_values.size() &&
+              a.border_distances.size() == b.border_distances.size() &&
+              a.fallback_queries == b.fallback_queries;
+  for (std::size_t i = 0; same && i < a.references.size(); i++)
+  {
+    same = BitEqual(a.references[i], b.references[i]);
+  }
+  for (std::size_t i = 0; same && i < a.owner_values.size(); i++)
+  {
+    same = BitEqual(a.owner_values[i], b.owner_values[i]);
+  }
+  for (std::size_t i = 0; same && i < a.border_distances.size(); i++)
+  {
+    same = BitEqual(a.border_distances[i], b.border_distances[i]);
+  }
+  return same;
+}
+
+// The owner a mesh node must have, from the serial mesh alone: the lowest rank holding an
+// element at the node (a node lies in the closures of its own elements only); -1 for a
+// point that is not a node.
+std::vector<int> NodeOwners(const std::vector<std::array<double, 3>> &points, int size,
+                            int empty)
+{
+  mfem::Mesh serial = MakeGradedCube();
+  const auto partitioning = GradedCubePartitioning(serial, size, empty);
+  std::map<std::array<double, 3>, int> node_owner;
+  mfem::Array<int> vertices;
+  for (int e = 0; e < serial.GetNE(); e++)
+  {
+    serial.GetElementVertices(e, vertices);
+    for (const int v : vertices)
+    {
+      const double *x = serial.GetVertex(v);
+      const auto at = node_owner.try_emplace({x[0], x[1], x[2]}, partitioning[e]).first;
+      at->second = std::min(at->second, partitioning[e]);
+    }
+  }
+  std::vector<int> owners(points.size(), -1);
+  for (std::size_t i = 0; i < points.size(); i++)
+  {
+    const auto at = node_owner.find(points[i]);
+    owners[i] = (at == node_owner.end()) ? -1 : at->second;
+  }
+  return owners;
+}
+
+}  // namespace
+
+TEST_CASE("SurfaceResponseLocator: the candidates by cell give the routing boxes' answers "
+          "at any cell length",
+          "[Locator][Serial][Parallel]")
+{
+  // The form the new route's locators ask for (a cell's first point goes to every rank one
+  // of whose routing boxes meets the cell, and each answers besides whether one of its own
+  // element boxes meets it; the cell's later points go to those ranks alone) against the
+  // routing boxes' form, by the bytes, on a graded cube: with the gslib fallback, without
+  // it, and under the largest-value owner rule; at the length taken from the mesh, at
+  // 1 / 16 and 1 / 2, and at two absurd lengths. A mesh node's owner is the lowest rank
+  // holding an element at it, in every form. On three ranks or more rank 1 has no point.
+  MPI_Comm comm = Mpi::World();
+  const int rank = Mpi::Rank(comm), size = Mpi::Size(comm);
+  auto mesh = MakeGradedCubeMesh(comm);
+  const bool none = size > 2 && rank == 1;
+  const auto points =
+      none ? std::vector<std::array<double, 3>>{} : CellCasePoints(rank, size);
+  std::vector<std::array<double, 3>> finite;
+  std::copy_if(
+      points.begin(), points.end(), std::back_inserter(finite),
+      [](const std::array<double, 3> &p)
+      { return std::isfinite(p[0]) && std::isfinite(p[1]) && std::isfinite(p[2]); });
+  const mfem::Vector all = ByNodes(points), xyz = ByNodes(finite);
+  const std::function<double(int)> element_value = [rank](int element)
+  { return 0.25 * element + 1000.0 * rank; };
+  DistributedPointLocator boxes(*mesh, 3);
+  const auto expected = boxes.Locate(xyz, &element_value);
+  const auto expected_plain = boxes.Locate(all, nullptr, false);
+  const auto expected_largest = boxes.Locate(all, &element_value, false, true);
+  const auto node_owners = NodeOwners(points, size, 0);
+  int nodes = 0;
+  for (std::size_t i = 0; i < points.size(); i++)
+  {
+    if (node_owners[i] >= 0)
+    {
+      nodes++;
+      CHECK(expected_plain.owners[i] == node_owners[i]);
+    }
+  }
+  Mpi::GlobalSum(1, &nodes, comm);
+  CHECK(nodes > 0);
+  if (size <= 2)
+  {
+    CHECK(nodes == 125);  // every node of the 5 x 5 x 5 is in some rank's share
+  }
+  if (!none)
+  {
+    CHECK(expected_plain.owners[0] == size);  // outside the cube
+    CHECK(expected_plain.owners[1] < size);  // on the face x = 1, in the same cell at 1 / 2
+  }
+  long long int queries[2] = {expected_plain.candidate_queries, 0};
+  for (const double length :
+       {DistributedPointLocator::kCellLengthFromMesh, 1.0 / 16.0, 0.5, 1.0e-300, 1.0e+300})
+  {
+    CAPTURE(size, rank, length);
+    DistributedPointLocator cells(*mesh, 3, 0, nullptr, length);
+    CHECK(SameLocation(cells.Locate(xyz, &element_value), expected));
+    const auto plain = cells.Locate(all, nullptr, false);
+    CHECK(SameLocation(plain, expected_plain));
+    CHECK(SameLocation(cells.Locate(all, &element_value, false, true), expected_largest));
+    if (length == DistributedPointLocator::kCellLengthFromMesh)
+    {
+      queries[1] = plain.candidate_queries;
+    }
+  }
+  Mpi::GlobalSum(2, queries, comm);
+  INFO("candidate queries: by the routing boxes " << queries[0]
+                                                  << ", by cell at the length "
+                                                  << "of the mesh " << queries[1]);
+  CHECK(queries[1] > 0);
+}
+
+TEST_CASE("SurfaceResponseLocator: ranks that hold no element locate through the others, "
+          "by cell as by the routing boxes",
+          "[Locator][Serial][Parallel]")
+{
+  // The last ranks hold no element (one of two to seven ranks, two of eight or more): each
+  // locates its own points through the others, owns none, and its empty boxes meet no cell.
+  MPI_Comm comm = Mpi::World();
+  const int rank = Mpi::Rank(comm), size = Mpi::Size(comm);
+  if (size < 2)
+  {
+    return;  // one rank holds every element
+  }
+  const int empty = (size >= 8) ? 2 : 1;
+  auto mesh = MakeGradedCubeMesh(comm, empty);
+  REQUIRE((mesh->GetNE() == 0) == (rank >= size - empty));
+  const auto points = CellCasePoints(rank, size);
+  const mfem::Vector all = ByNodes(points);
+  const std::function<double(int)> element_value = [rank](int element)
+  { return 0.25 * element + 1000.0 * rank; };
+  const auto expected =
+      DistributedPointLocator(*mesh, 3).Locate(all, &element_value, false);
+  const auto node_owners = NodeOwners(points, size, empty);
+  for (std::size_t i = 0; i < points.size(); i++)
+  {
+    CHECK((expected.owners[i] < size - empty || expected.owners[i] == size));
+    CHECK((node_owners[i] < 0 || expected.owners[i] == node_owners[i]));
+  }
+  for (const double length : {DistributedPointLocator::kCellLengthFromMesh, 1.0 / 16.0})
+  {
+    CAPTURE(size, rank, length);
+    DistributedPointLocator cells(*mesh, 3, 0, nullptr, length);
+    CHECK(SameLocation(cells.Locate(all, &element_value, false), expected));
+  }
+}
+
+TEST_CASE("SurfaceResponseLocator: a search that throws on one rank stops every rank by "
+          "name",
+          "[Locator][Serial][Parallel]")
+{
+  // The last rank's value throws where it finds a point: every rank gets the same words
+  // after the answers' exchange (nobody waits), in both forms; the locator serves again.
+  MPI_Comm comm = Mpi::World();
+  const int rank = Mpi::Rank(comm), size = Mpi::Size(comm);
+  auto mesh = MakeGradedCubeMesh(comm);
+  const mfem::Vector xyz = ByNodes({{0.3, 0.3, 0.3}, {0.9, 0.85, 0.95}, {0.1, 0.9, 0.5}});
+  const int thrower = size - 1;
+  const std::function<double(int)> throwing = [rank, thrower](int element) -> double
+  {
+    if (rank == thrower)
+    {
+      throw std::runtime_error("the value's own words");
+    }
+    return element;
+  };
+  const std::function<double(int)> fine = [](int element) { return 1.0 * element; };
+  const auto expected = DistributedPointLocator(*mesh, 3).Locate(xyz, &fine, false);
+  REQUIRE(expected.owners[1] == thrower);  // the last rank does find a point
+  for (const double length :
+       {DistributedPointLocator::kCellsOff, DistributedPointLocator::kCellLengthFromMesh})
+  {
+    CAPTURE(size, rank, length);
+    DistributedPointLocator locator(*mesh, 3, 0, nullptr, length);
+    std::string what;
+    try
+    {
+      locator.Locate(xyz, &throwing, false);
+    }
+    catch (const std::exception &e)
+    {
+      what = e.what();
+    }
+    CHECK(what == "point locator: the search of the queries received failed on rank " +
+                      std::to_string(thrower) + ": the value's own words");
+    CHECK(SameLocation(locator.Locate(xyz, &fine, false), expected));
+  }
 }
