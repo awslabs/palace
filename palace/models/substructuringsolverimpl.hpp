@@ -20,6 +20,7 @@
 #include "fem/fespace.hpp"
 #include "fem/mesh.hpp"
 #include "fem/substructure.hpp"
+#include "fem/substructuremesh.hpp"
 #include "fem/substructuremodel.hpp"
 #include "linalg/blockcyclic.hpp"
 #include "linalg/operator.hpp"
@@ -158,7 +159,6 @@ struct SubstructuringSolver::Impl
   // which gives S_E and every environment interior solve, and how it is factored.
   std::unique_ptr<SchurFactorization<double>> env_schur;
   std::string env_factorization;
-  std::string model_id;  // of the model saved or loaded (see ModelFile::NewId)
   // Block size of the batched multi-RHS environment solves.
   static constexpr int kMaterializeBlock = 32;
   // Relative tolerance of the fingerprint checks of a saved model: the fingerprints are
@@ -523,9 +523,8 @@ struct SubstructuringSolver::Impl
   std::array<double, kEnvFpSize> saved_env_fp = {};
   bool have_env_fp = false;
 
-  // Append the EnvironmentRecord, with written marking the elements written in the mesh of
-  // the region. Collective.
-  void AppendEnvRecord(const std::string &path, const std::vector<char> &written);
+  // Append the EnvironmentRecord. Collective.
+  void AppendEnvRecord(const std::string &path);
 
   void AppendEnvFingerprint(const std::string &path);
 
@@ -544,14 +543,14 @@ struct SubstructuringSolver::Impl
   std::vector<char> RegionFilmClosure(std::vector<char> &keep,
                                       const std::set<int> &whole) const;
 
-  // The mesh of the region for online runs: the region, with the environment elements
-  // touching the region's Dirichlet DOFs (set on Γ by boundary conditions of the
-  // environment) and, in magnetostatics, those of the surface currents and of the flux
-  // loops not in env_loops (their films whole), whose excitations need their boundaries,
-  // and the two-sided films of RegionFilmClosure, and the interface (see
-  // palace::WriteRegionMesh), next to the model at model_path, which they are written with
-  // and which gets the collar. Collective.
-  std::vector<char> WriteRegionMesh(const std::string &model_path);
+  // The mesh of the region alone and the interface for online runs (see
+  // palace::WriteRegionMesh), next to the model at model_path, which gets their records:
+  // its collar holds the environment elements touching the region's Dirichlet DOFs (set on
+  // Γ by boundary conditions of the environment) and, in magnetostatics, those of the
+  // surface currents and of the flux loops not in env_loops (their films whole), whose
+  // excitations need their boundaries, and the two-sided films of RegionFilmClosure.
+  // Collective.
+  void WriteRegionMesh(const std::string &model_path);
 
   // Abort if a loaded model was condensed from a different environment than the current
   // one.

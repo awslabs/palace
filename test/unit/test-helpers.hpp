@@ -8,6 +8,7 @@
 #include <complex>
 #include <cstdlib>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -71,6 +72,7 @@ public:
 namespace palace
 {
 class DrivenSubstructureModel;
+class IoData;
 }  // namespace palace
 
 namespace palace::test
@@ -85,6 +87,15 @@ std::string CaptureStdout(const std::function<void()> &f);
 // online run ("Online") which loads it.
 void SetModelRun(nlohmann::json &config, std::string_view mode,
                  const std::string &model_path);
+
+// The mesh of the region alone that the offline run wrote next to the model of an online
+// run, read as mesh::Load reads it: with the model's collar, which sets
+// iodata.region_mesh_interface (see AddModelCollar), and no other preprocessing, as a
+// serial and a parallel mesh. With change, the mesh is changed first.
+mfem::Mesh ReadSerialRegionMesh(IoData &iodata,
+                                const std::function<void(mfem::Mesh &)> &change = {});
+std::unique_ptr<mfem::ParMesh>
+ReadRegionMesh(IoData &iodata, const std::function<void(mfem::Mesh &)> &change = {});
 
 // The record j of the frequencies in the file of a driven substructuring model, as written:
 // the lower triangle of S by columns, then g, h and c (see

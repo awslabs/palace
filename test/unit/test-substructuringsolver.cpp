@@ -41,6 +41,7 @@
 #include "fem/mesh.hpp"
 #include "fem/multigrid.hpp"
 #include "fem/substructure.hpp"
+#include "fem/substructuremesh.hpp"
 #include "fem/substructuremodel.hpp"
 #include "fixtures.hpp"
 #include "linalg/blockcyclic.hpp"
@@ -614,17 +615,19 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
                  "SubstructuringSolver mesh of the region takes no a priori refinement",
                  "[substructure][Serial][Parallel][GPU]")
 {
-  // The offline run writes the mesh of the region refined: an online run on it with a
-  // priori refinement would refine the region again, its interface included, so it is
-  // rejected (on the full mesh, both runs refine alike).
+  // The offline run writes the mesh of the region alone against its interface Γ, as it
+  // refined it: an online run on it with a priori refinement would refine Γ again, so it
+  // is rejected as the mesh is read, with the model's collar of environment elements at the
+  // ground reaching the interface or without (on the full mesh, both runs refine alike). A
+  // mesh which is neither, as the full mesh refined, is told by its environment.
   const std::string model_path =
       (temp_dir / "substruct_region_refined" / "environment.model").string();
-  auto make_config =
-      [&](const std::string &mode, const json &refinement, bool ground = false)
+  auto make_config = [&](const std::string &mode, const json &refinement, bool ground,
+                         const std::string &mesh = "test.msh")
   {
     json config = {
         {"Problem", {{"Type", "Electrostatic"}, {"Output", "test_output"}}},
-        {"Model", {{"Mesh", "test.msh"}, {"Refinement", refinement}}},
+        {"Model", {{"Mesh", mesh}, {"Refinement", refinement}}},
         {"Domains",
          {{"Materials",
            {{{"Attributes", {1}}, {"Permittivity", 1.0}},
@@ -650,43 +653,29 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
     SubstructuringSolver ss(iodata, mesh);
     ss.CondenseEnvironment();
   };
-  auto region_mesh = [&]()
-  {
-    mfem::Mesh serial(RegionMeshPath(model_path).c_str());
-    return std::make_unique<mfem::ParMesh>(Mpi::World(), serial);
-  };
   const json none = json::object(), uniform = {{"UniformLevels", 1}},
              boxes = {{"Boxes",
                        {{{"Levels", 1},
                          {"BoundingBoxMin", {0.0, 0.0, 0.0}},
                          {"BoundingBoxMax", {0.25, 1.0, 1.0}}}}}};
-  condense(make_config("Offline", none), MakeSplitCube(4));
-  CHECK_NOTHROW(condense(make_config("Online", none), region_mesh()));
-  CHECK_NOTHROW(condense(make_config("Online", uniform), MakeSplitCube(4)));
-  for (const json &refinement : {uniform, boxes})
+  for (bool ground : {false, true})
   {
-    CHECK_THROWS_WITH(condense(make_config("Online", refinement), region_mesh()),
-                      Catch::Matchers::ContainsSubstring("is written refined"));
+    CAPTURE(ground);
+    condense(make_config("Offline", none, ground), MakeSplitCube(4));
+    auto online = make_config("Online", none, ground, RegionMeshPath(model_path));
+    CHECK_NOTHROW(condense(online, mesh::ReadMesh(online, Mpi::World())));
+    CHECK_NOTHROW(condense(make_config("Online", uniform, ground), MakeSplitCube(4)));
+    for (const json &refinement : {uniform, boxes})
+    {
+      auto refined = make_config("Online", refinement, ground, RegionMeshPath(model_path));
+      CHECK_THROWS_WITH(mesh::ReadMesh(refined, Mpi::World()),
+                        Catch::Matchers::ContainsSubstring("takes no \"Refinement\""));
+    }
   }
-
-  // With the ground reaching the interface, environment elements are written with the
-  // region: once refined, they are told from a changed environment by the moments that
-  // refinement keeps.
-  auto refined = [](std::unique_ptr<mfem::ParMesh> &&pmesh)
-  {
-    pmesh->UniformRefinement();
-    return std::move(pmesh);
-  };
-  auto no_ground = region_mesh();
-  condense(make_config("Offline", none, true), MakeSplitCube(4));
-  CHECK_THROWS_WITH(condense(make_config("Online", uniform, true), refined(region_mesh())),
-                    Catch::Matchers::ContainsSubstring("is written refined"));
-  // A mesh which is neither, as that of the region without the ground, is rejected.
-  CHECK_THROWS_WITH(condense(make_config("Online", none, true), std::move(no_ground)),
-                    Catch::Matchers::ContainsSubstring("its mesh changed"));
-  CHECK_THROWS_WITH(
-      condense(make_config("Online", uniform, true), refined(MakeSplitCube(4))),
-      Catch::Matchers::ContainsSubstring("The environment differs"));
+  auto refined = MakeSplitCube(4);
+  refined->UniformRefinement();
+  CHECK_THROWS_WITH(condense(make_config("Online", uniform, true), std::move(refined)),
+                    Catch::Matchers::ContainsSubstring("The environment differs"));
 }
 
 #if defined(MFEM_USE_STRUMPACK)
@@ -1124,20 +1113,18 @@ TEST_CASE_METHOD(
     SubstructuringSolver ss(iodata, mesh);
     ss.CondenseEnvironment();
   };
-  auto region_mesh = [&]()
+  auto on_region = [&](IoData iodata)
   {
-    mfem::Mesh serial(RegionMeshPath(model_path).c_str());
-    return std::make_unique<mfem::ParMesh>(Mpi::World(), serial);
+    auto pmesh = test::ReadRegionMesh(iodata);
+    condense(iodata, std::move(pmesh));
   };
   condense(make_config("Offline", 1.0, 10.0, false), MakeSplitCube(4));
-  CHECK_NOTHROW(condense(make_config("Online", 1.0, 10.0, false), region_mesh()));
-  CHECK_NOTHROW(condense(make_config("Online", 2.5, 10.0, false), region_mesh()));
+  CHECK_NOTHROW(on_region(make_config("Online", 1.0, 10.0, false)));
+  CHECK_NOTHROW(on_region(make_config("Online", 2.5, 10.0, false)));
   const auto changed = Catch::Matchers::ContainsSubstring(
       "its attributes, materials, boundary conditions or discretization changed");
-  CHECK_THROWS_WITH(condense(make_config("Online", 1.0, 12.0, false), region_mesh()),
-                    changed);
-  CHECK_THROWS_WITH(condense(make_config("Online", 1.0, 10.0, true), region_mesh()),
-                    changed);
+  CHECK_THROWS_WITH(on_region(make_config("Online", 1.0, 12.0, false)), changed);
+  CHECK_THROWS_WITH(on_region(make_config("Online", 1.0, 10.0, true)), changed);
 }
 
 TEST_CASE_METHOD(
@@ -1692,10 +1679,10 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
                             std::istreambuf_iterator<char>());
     CHECK(bytes.find("SKIN") == std::string::npos);
   }
-  mfem::Mesh serial(RegionMeshPath(model_path).c_str());
   const double E_full = energy(make_config("Online", !offline_sheet), MakeSplitCube(4));
-  const double E_region = energy(make_config("Online", !offline_sheet),
-                                 std::make_unique<mfem::ParMesh>(Mpi::World(), serial));
+  IoData on_region = make_config("Online", !offline_sheet);
+  auto region = test::ReadRegionMesh(on_region);
+  const double E_region = energy(on_region, std::move(region));
   CAPTURE(E_full, E_region);
   CHECK(E_full > 0.0);
   CHECK(std::abs(E_region - E_full) <= 1.0e-9 * E_full);
@@ -1741,14 +1728,17 @@ TEST_CASE_METHOD(
     return ss.CapacitanceMatrix({1, k});
   };
   (void)capacitance(make_config("Offline", 2), MakeSplitCube(4), 2);
-  mfem::Mesh serial(RegionMeshPath(model_path).c_str());
-  auto region = [&]() { return std::make_unique<mfem::ParMesh>(Mpi::World(), serial); };
-  CHECK(capacitance(make_config("Online", 2), region(), 2)(1, 1) > 0.0);
+  auto on_region = [&](IoData iodata, int k)
+  {
+    auto pmesh = test::ReadRegionMesh(iodata);
+    return capacitance(iodata, std::move(pmesh), k);
+  };
+  CHECK(on_region(make_config("Online", 2), 2)(1, 1) > 0.0);
   CHECK_THROWS_WITH(
-      capacitance(make_config("Online", 2, {1, 99}), region(), 2),
+      on_region(make_config("Online", 2, {1, 99}), 2),
       Catch::Matchers::ContainsSubstring("Unknown terminal boundary attribute 99"));
   CHECK_THROWS_WITH(
-      capacitance(make_config("Online", 5), region(), 5),
+      on_region(make_config("Online", 5), 5),
       Catch::Matchers::ContainsSubstring("The excitations of the environment differ"));
   // Strip the record of the terminal modes, the last one.
   const auto file = substructuring::ModelFile::Read(model_path, Mpi::World());
@@ -1759,7 +1749,7 @@ TEST_CASE_METHOD(
     std::filesystem::resize_file(model_path, file.records.back().pos - 12);
   }
   Mpi::Barrier(Mpi::World());
-  CHECK_THROWS_WITH(capacitance(make_config("Online", 2), region(), 2),
+  CHECK_THROWS_WITH(on_region(make_config("Online", 2), 2),
                     Catch::Matchers::ContainsSubstring("Excitation 2 has no DOFs"));
 }
 
@@ -1768,7 +1758,7 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
                  "[substructure][Serial][Parallel]")
 {
   // On the mesh of the region, the vertex at the center of Γ (x = 0.5), which the collar
-  // does not touch, moved: the online run tells the model's interface DOF there.
+  // does not touch, moved: the online run tells a face of the model's interface there.
   const std::string model_path =
       (temp_dir / "substruct_moved" / "environment.model").string();
   auto make_config = [&](const std::string &mode)
@@ -1797,27 +1787,30 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
     return ss.CapacitanceMatrix({1, 2});
   };
   (void)capacitance(make_config("Offline"), MakeSplitCube(4));
-  mfem::Mesh serial(RegionMeshPath(model_path).c_str());
-  int center = -1;
-  for (int v = 0; v < serial.GetNV(); v++)
+  auto move_center = [](mfem::Mesh &serial)
   {
-    const double *x = serial.GetVertex(v);
-    if (std::hypot(x[0] - 0.5, x[1] - 0.5, x[2] - 0.5) < 1.0e-12)
+    int center = -1;
+    for (int v = 0; v < serial.GetNV(); v++)
     {
-      center = v;
+      const double *x = serial.GetVertex(v);
+      if (std::hypot(x[0] - 0.5, x[1] - 0.5, x[2] - 0.5) < 1.0e-12)
+      {
+        center = v;
+      }
     }
-  }
-  REQUIRE(center >= 0);
-  serial.GetVertex(center)[1] += 0.01;
-  if (mfem::GridFunction *nodes = serial.GetNodes())
-  {
-    mfem::Array<int> vdofs;
-    nodes->FESpace()->GetVertexVDofs(center, vdofs);
-    (*nodes)(vdofs[1]) += 0.01;
-  }
-  CHECK_THROWS_WITH(capacitance(make_config("Online"),
-                                std::make_unique<mfem::ParMesh>(Mpi::World(), serial)),
-                    Catch::Matchers::ContainsSubstring("model at (0.5, 0.5, 0.5)"));
+    REQUIRE(center >= 0);
+    serial.GetVertex(center)[1] += 0.01;
+    if (mfem::GridFunction *nodes = serial.GetNodes())
+    {
+      mfem::Array<int> vdofs;
+      nodes->FESpace()->GetVertexVDofs(center, vdofs);
+      (*nodes)(vdofs[1]) += 0.01;
+    }
+  };
+  IoData online = make_config("Online");
+  CHECK_THROWS_WITH(test::ReadRegionMesh(online, move_center),
+                    Catch::Matchers::ContainsSubstring(
+                        "does not hold the face of the model's interface"));
 }
 
 TEST_CASE("SubstructuringSolver magnetostatics ignores terminals",
@@ -1911,10 +1904,9 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
   const mfem::DenseMatrix C_full =
       capacitance(make_config("Online", true, model_path), MakeSplitCube(4), &factored);
   CHECK_FALSE(factored);
-  mfem::Mesh serial(RegionMeshPath(model_path).c_str());
-  const mfem::DenseMatrix C_region =
-      capacitance(make_config("Online", true, model_path),
-                  std::make_unique<mfem::ParMesh>(Mpi::World(), serial), &factored);
+  IoData on_region = make_config("Online", true, model_path);
+  auto region = test::ReadRegionMesh(on_region);
+  const mfem::DenseMatrix C_region = capacitance(on_region, std::move(region), &factored);
   for (int i = 0; i < 2; i++)
   {
     for (int j = 0; j < 2; j++)
@@ -2477,11 +2469,9 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
     offline.CondenseEnvironment();
   }
   test::SetModelRun(config, "Online", model_path);
-  const IoData online(config, false);
-  mfem::Mesh serial(RegionMeshPath(model_path).c_str());
+  IoData online(config, false);
   std::vector<std::unique_ptr<Mesh>> region;
-  region.push_back(
-      std::make_unique<Mesh>(std::make_unique<mfem::ParMesh>(Mpi::World(), serial)));
+  region.push_back(std::make_unique<Mesh>(test::ReadRegionMesh(online)));
   const IoData region_post =
       SubstructuringSolver(online, region).RegionPostprocessing(online);
   CHECK(indices(region_post.boundaries.postpro.flux) == std::vector<int>{1});
@@ -3001,11 +2991,10 @@ TEST_CASE_METHOD(palace::test::SharedTempDir, "SubstructuringSolver London sheet
   // On the mesh of the region, a source without DOFs in it is of the environment, whose
   // modes the model must hold (a model without them reads as complete).
   {
-    mfem::Mesh serial(RegionMeshPath(model_path).c_str());
+    IoData iodata_region = iodata_on;
     std::vector<std::unique_ptr<Mesh>> region;
-    region.push_back(
-        std::make_unique<Mesh>(std::make_unique<mfem::ParMesh>(Mpi::World(), serial)));
-    SubstructuringSolver on_region(iodata_on, region);
+    region.push_back(std::make_unique<Mesh>(test::ReadRegionMesh(iodata_region)));
+    SubstructuringSolver on_region(iodata_region, region);
     on_region.CondenseEnvironment();
     Vector zero(on_region.GetCurlCurlOperator().GetNDSpace().GetTrueVSize());
     zero.UseDevice(true);
@@ -3893,12 +3882,11 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
                  "[substructure][Serial]")
 {
   // A model of two interface unknowns, an excitation and a port at three frequencies, with
-  // its ID and collar, interrupted while writing its third record, then cut to its first
-  // record by a restart at the second frequency, which keeps its ID and collar.
+  // the records of its mesh of the region, interrupted while writing its third record, then
+  // cut to its first record by a restart at the second frequency, which keeps them.
   using Model = DrivenSubstructureModel;
   Model m;
-  m.id = "00112233445566778899aabbccddeeff";
-  m.collar = "palace_collar 1 0\n";
+  m.region_mesh = {"Γ", "palace_collar 2 0\n", true};
   m.nG = 2;
   m.sig_w = 1;
   m.signatures = {0.25, 0.75};
@@ -3909,7 +3897,6 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
   m.environment.attributes = {2};
   m.environment.bdr_attributes = {3, 4};
   m.environment.moments = {{4.0, 1.0, 0.5, 0.25, 0.75, 0.3}};
-  m.environment.region_moments = {{2.0, 0.5, 0.25, 0.1, 0.4, 0.1}};
   m.environment.bdr_moments = {{2.0, 1.0, 0.5, 0.5, 1.0, 0.25},
                                {1.0, 0.5, 0.0, 0.25, 0.5, 0.1}};
   m.environment.config_hash = 11;
@@ -3944,8 +3931,10 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
   CHECK(m.NumRecords(path) == 2);
   Model saved;
   saved.ReadHeader(path, Mpi::World());
-  CHECK(saved.id == m.id);
-  CHECK(ReadModelCollar(path) == m.collar);
+  const auto region_mesh = [&]
+  { return ReadRegionMeshRecords(path).value_or(RegionMeshRecords{}); };
+  CHECK(region_mesh().interface == m.region_mesh.interface);
+  CHECK(region_mesh().collar == m.region_mesh.collar);
   CHECK(saved.environment.bdr_attributes == m.environment.bdr_attributes);
   CHECK(saved.environment.bdr_moments == m.environment.bdr_moments);
   CHECK(saved.environment.config_hash == m.environment.config_hash);
@@ -3977,8 +3966,8 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
   {
     Model cut;
     cut.ReadHeader(path, Mpi::World());
-    CHECK(cut.id == m.id);
-    CHECK(ReadModelCollar(path) == m.collar);
+    CHECK(region_mesh().interface == m.region_mesh.interface);
+    CHECK(region_mesh().collar == m.region_mesh.collar);
   }
   m.AppendRecord(path, record(4.0), MPI_COMM_SELF);
   CHECK(m.NumRecords(path) == 2);
@@ -3997,10 +3986,9 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
   other.environment.config_hash++;
   CHECK_FALSE(other.SameHeader(saved, 1.0e-10));
   other = m;
-  other.environment.region_moments[0][1] *= 1.0 + 1.0e-6;
+  other.environment.moments[0][1] *= 1.0 + 1.0e-6;
   CHECK_FALSE(other.SameHeader(saved, 1.0e-10));
-  other.environment.region_moments[0][1] =
-      m.environment.region_moments[0][1] * (1.0 + 1.0e-13);
+  other.environment.moments[0][1] = m.environment.moments[0][1] * (1.0 + 1.0e-13);
   CHECK(other.SameHeader(saved, 1.0e-10));
   other = m;
   other.omega[2] = 3.5;
@@ -5654,80 +5642,12 @@ TEST_CASE_METHOD(
 }
 
 TEST_CASE_METHOD(palace::test::SharedTempDir,
-                 "Driven substructuring keeps the ID of a model it continues",
-                 "[substructure][Serial][Parallel]")
-{
-  // The box of substructuring_driven_box swept offline at its two frequencies, then again
-  // from the second (restarted at its third solve, of two excitations), with its tables
-  // cut to their first row as by a sweep stopped there, which continues the model: the
-  // model keeps its ID, which the interface written again names.
-  const auto dir = std::filesystem::path(PALACE_TEST_DATA_DIR) / "regression" / "input" /
-                   "substructuring_driven_box";
-  auto run = [&](int restart)
-  {
-    std::ifstream fi(dir / "driven_offline.json");
-    json config = json::parse(fi, nullptr, true, true);
-    config["Model"]["Mesh"] = (dir / "mesh" / "box.mesh").string();
-    config["Problem"]["Output"] = (temp_dir / "postpro_restart").string();
-    config["Solver"]["Driven"]["Restart"] = restart;
-    IoData iodata(config, false);
-    MPI_Comm comm = Mpi::World();
-    MakeOutputFolder(iodata, comm);
-    BlockTimer::Reset();
-    palace::Run(iodata, comm, 1);
-  };
-  const std::string model = (temp_dir / "postpro_restart" / "environment.model").string();
-  auto interface_id = [&]()
-  {
-    std::ifstream f(InterfaceMeshPath(model));
-    for (std::string line; std::getline(f, line);)
-    {
-      if (line.starts_with("model "))
-      {
-        return line.substr(6);
-      }
-    }
-    return std::string();
-  };
-  auto model_id = [&]()
-  {
-    return substructuring::ModelFile::ReadBytes(model, substructuring::kModelIdTag,
-                                                Mpi::World());
-  };
-  run(1);
-  const auto id = model_id();
-  REQUIRE(id);
-  CHECK(id->size() == 32);
-  CHECK(interface_id() == *id);
-  if (Mpi::Root(Mpi::World()))
-  {
-    for (const auto &entry :
-         std::filesystem::directory_iterator(temp_dir / "postpro_restart"))
-    {
-      if (entry.path().extension() == ".csv")
-      {
-        std::ifstream in(entry.path());
-        std::string header, row;
-        std::getline(in, header);
-        std::getline(in, row);
-        in.close();
-        std::ofstream(entry.path()) << header << "\n" << row << "\n";
-      }
-    }
-  }
-  Mpi::Barrier(Mpi::World());
-  run(3);
-  CHECK(model_id() == id);
-  CHECK(interface_id() == *id);
-}
-
-TEST_CASE_METHOD(palace::test::SharedTempDir,
                  "Driven substructuring checks the environment against the model",
                  "[substructure][Serial][Parallel][Long]")
 {
-  // The record of the environment tells the mesh of the region from the full mesh, and
-  // rejects an environment refined, with another material, or with another resistance of
-  // its port on the mesh of the region (which holds no environment to fingerprint). The
+  // The record of the environment rejects an environment refined, with another material,
+  // or with another resistance of its port on the mesh of the region (which holds no
+  // environment to fingerprint). The
   // excitation of the environment's port is not its configuration: a sweep without it runs,
   // as does one with it on the mesh of the region, which fingerprints its sources there.
   RunDrivenSheetSquare(temp_dir, "Offline");
@@ -5958,9 +5878,9 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
                  "Driven substructuring mesh of the region takes no a priori refinement",
                  "[substructure][Serial][Parallel][Long]")
 {
-  // As in the static substructuring, the mesh of the region is written refined: an online
-  // run on it takes no a priori refinement, also of the region only (which leaves the
-  // written environment elements as they were).
+  // As in the static substructuring, the mesh of the region alone is against the offline
+  // run's Γ, as it refined it: an online run on it takes no a priori refinement, also of
+  // the region only.
   RunDrivenSheetSquare(temp_dir, "Offline");
   const std::string region_mesh = RegionMeshPath(DrivenModel(temp_dir).string());
   const json uniform = {{"UniformLevels", 1}},
@@ -5978,7 +5898,7 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
                                              config["Model"]["Mesh"] = region_mesh;
                                              config["Model"]["Refinement"] = refinement;
                                            }),
-                      Catch::Matchers::ContainsSubstring("is written refined"));
+                      Catch::Matchers::ContainsSubstring("takes no \"Refinement\""));
   }
 }
 
@@ -7288,7 +7208,7 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
   RegionDesign design;
   design.sheet = true;
   auto energy = [&](const std::vector<int> &pec, bool london, bool strip = false,
-                    const std::string &mode = "", mfem::Mesh *serial = nullptr)
+                    const std::string &mode = "", bool region = false)
   {
     json config = {
         {"Problem", {{"Type", "Magnetostatic"}, {"Output", "test_output"}}},
@@ -7322,8 +7242,7 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
     }
     IoData iodata(config, false);
     std::vector<std::unique_ptr<Mesh>> mesh;
-    mesh.push_back(serial ? std::make_unique<Mesh>(
-                                std::make_unique<mfem::ParMesh>(Mpi::World(), *serial))
+    mesh.push_back(region ? std::make_unique<Mesh>(test::ReadRegionMesh(iodata))
                           : std::make_unique<Mesh>(MakeGradedSplit(4, 5, 6, design)));
     auto &pmesh = mesh.back()->Get();
     mfem::ND_FECollection fec(order, 3);
@@ -7358,14 +7277,13 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
   CHECK(energy({1, 2, 3}, false) > 0.0);
   CHECK(energy({1, 2}, true) > 0.0);
   CHECK(energy({1, 2, 3}, false, false, "Offline") > 0.0);
-  mfem::Mesh region_mesh(RegionMeshPath(model_path).c_str());
-  CHECK(energy({1, 2, 3}, false, false, "Online", &region_mesh) > 0.0);
+  CHECK(energy({1, 2, 3}, false, false, "Online", true) > 0.0);
 #if defined(MFEM_USE_EXCEPTIONS)
   CHECK_THROWS_WITH(energy({1, 2}, false),
                     Catch::Matchers::ContainsSubstring("does not close"));
   CHECK_THROWS_WITH(energy({1, 2, 3}, false, true),
                     Catch::Matchers::ContainsSubstring("does not close"));
-  CHECK_THROWS_WITH(energy({1, 2, 3}, false, true, "Online", &region_mesh),
+  CHECK_THROWS_WITH(energy({1, 2, 3}, false, true, "Online", true),
                     Catch::Matchers::ContainsSubstring("does not close"));
 #endif
 }

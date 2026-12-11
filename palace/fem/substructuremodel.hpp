@@ -91,17 +91,12 @@ struct ModelFile
                           const std::string &bytes);
   static std::optional<std::string> ReadBytes(const std::string &path, std::uint32_t tag,
                                               MPI_Comm comm);
-
-  // A new ID of a model (see kModelIdTag): 32 random hexadecimal digits, the same on every
-  // rank. Collective.
-  static std::string NewId(MPI_Comm comm);
 };
 
-// The records of every kind of model: the ID that an offline run gives a model as it
-// creates it, which the interface written with it also holds (see WriteRegionMesh), and the
-// collar of its mesh of the region, which an online run adds to a mesh of the region alone
-// (see RegionCollar).
-inline constexpr std::uint32_t kModelIdTag = ModelFile::Tag("MDID"),
+// The records every kind of model holds of its mesh of the region, for online runs on a
+// mesh of the region alone (see RegionMeshRecords): Γ, as the text of the interface file,
+// and the collar.
+inline constexpr std::uint32_t kModelInterfaceTag = ModelFile::Tag("GAMA"),
                                kModelCollarTag = ModelFile::Tag("COLR");
 
 // The records of the interface every substructuring model holds: the signatures of its DOFs

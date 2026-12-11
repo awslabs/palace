@@ -172,61 +172,6 @@ RegionPostprocessing(const mfem::ParMesh &mesh, const std::vector<int> &region_a
                      const std::vector<int> &env_bdr_attributes,
                      config::DomainData &domains, config::BoundaryData &boundaries);
 
-// The mesh of the region and the interface written next to a saved substructuring model:
-// <model>_region.mesh and <model>_interface.msh.
-std::string RegionMeshPath(const std::string &model_path);
-std::string InterfaceMeshPath(const std::string &model_path);
-
-// The format version of the interface file of WriteRegionMesh.
-inline constexpr int kInterfaceMeshVersion = 1;
-
-// Write a mesh of the region for online substructuring runs from a conforming mesh, from
-// rank 0 in mesh length units (coordinates times length_scale): the region, and the
-// environment elements touching the marked local true DOFs (the collar), with their
-// boundary elements. The local boundary elements marked in plain_bdr (if not empty) are
-// written with the attribute of the boundary faces the submesh generates. Also writes Γ,
-// the faces between the region and the environment, to interface_path for meshing a
-// redesigned region against it (see AddRegionCollar): a Gmsh 2.2 mesh of these faces with
-// that attribute, at the mesh's geometric order (2 at most), with a $PalaceInterface
-// section of the format version, the ID of the model it is written with (model_id), the
-// geometric and discretization orders and the mesh's length unit (length_unit m), which
-// depends on Γ alone, not on the mesh's numbering or partitioning: nodes numbered by their
-// coordinates, faces oriented out of the region, from their least node, in order. Sets
-// collar, on rank 0, to the collar of the mesh written, for the model to hold (see
-// RegionCollar). Returns the local environment elements written. Collective.
-std::vector<char>
-WriteRegionMesh(const std::string &path, const std::string &interface_path,
-                const std::string &model_id, mfem::ParFiniteElementSpace &fespace,
-                const std::vector<int> &region_attributes,
-                const std::vector<int> &environment_attributes,
-                const std::vector<char> &keep, double length_scale, double length_unit,
-                std::string &collar, const std::vector<char> &plain_bdr = {});
-
-// Whether a serial mesh holds elements of the region only (a mesh of a redesigned region
-// without the collar of AddRegionCollar).
-bool RegionElementsOnly(const mfem::Mesh &mesh, const std::vector<int> &region_attributes);
-
-// The collar of a model's mesh of the region (see WriteRegionMesh), which the model holds
-// for online runs on a mesh of the region alone: a mesh of the collar's elements and of
-// their boundary elements in the mesh of the region, with Γ's faces under the collar
-// (between it and the region) as boundary elements of an attribute of their own, after a
-// line of the format version and that attribute (0, and no mesh, without a collar).
-std::string RegionCollar(const mfem::Mesh &region_mesh,
-                         const std::vector<int> &region_attributes);
-
-// The collar a model holds (see RegionCollar), read by the calling process alone, or
-// nullopt if the model holds none (or cannot be read).
-std::optional<std::string> ReadModelCollar(const std::string &model_path);
-
-// A serial mesh of the region alone (as a mesher meshes a redesigned region against Γ),
-// with a model's collar (see RegionCollar) added, or null without a collar: the collar's
-// elements share the mesh's vertices and nodes (geometric order 2 at most) on Γ, and its
-// boundary elements are those of the model's mesh of the region, under which Γ's faces
-// become interior. Aborts at a face of Γ under the collar which is no boundary face of the
-// mesh.
-std::unique_ptr<mfem::Mesh> AddRegionCollar(const mfem::Mesh &mesh,
-                                            const std::string &collar);
-
 // Whether two moments of AttributeMoments describe the same elements within the relative
 // tolerance (the centroid moments relative to the distance moment, as they may vanish).
 bool MomentsMatch(const std::array<double, 6> &a, const std::array<double, 6> &b,
@@ -286,7 +231,9 @@ inline constexpr const char *kEnvironmentDiffers =
     "changed): rerun offline (without \"ModelFile\") to condense it again!";
 inline constexpr const char *kEnvironmentMeshDiffers =
     "The environment differs from the one the saved substructuring model was condensed "
-    "from: its mesh changed. Rerun offline (without \"ModelFile\") to condense it again!";
+    "from: its mesh changed (a mesh of the region holds the region's elements alone). "
+    "Rerun "
+    "offline (without \"ModelFile\") to condense it again!";
 inline constexpr const char *kEnvironmentConfigDiffers =
     "The environment differs from the one the saved substructuring model was condensed "
     "from: its attributes, materials, boundary conditions or discretization changed. Rerun "
@@ -306,18 +253,17 @@ struct EnvironmentRecord
   // The environment attributes, and the boundary attributes next to them.
   std::vector<int> attributes, bdr_attributes;
 
-  // The AttributeMoments of the environment elements and of those written in the mesh of
-  // the region, and the BoundaryAttributeMoments of the boundary attributes.
-  std::vector<std::array<double, 6>> moments, region_moments, bdr_moments;
+  // The AttributeMoments of the environment elements, and the BoundaryAttributeMoments of
+  // the boundary attributes.
+  std::vector<std::array<double, 6>> moments, bdr_moments;
 
   // The EnvironmentConfigHash on these attributes, without and with the excitations.
   std::uint64_t config_hash = 0, excitations_hash = 0;
 
   // The record of the environment with the given attributes, with the configuration of the
-  // run, and written[e] marking the elements written in the mesh of the region. Collective.
+  // run. Collective.
   static EnvironmentRecord Make(mfem::ParMesh &mesh, const std::vector<int> &attributes,
-                                const nlohmann::json &config,
-                                const std::vector<char> &written);
+                                const nlohmann::json &config);
 
   // The record as bytes, and back (nullopt if the bytes are not a record).
   std::vector<char> Serialize() const;
@@ -325,10 +271,11 @@ struct EnvironmentRecord
 
   // Online, check that the mesh holds the environment within the relative tolerance of the
   // moments: all its elements and their boundaries (those the configuration names by their
-  // attributes, the others in the order of theirs), or the elements written in the mesh of
-  // the region (that mesh, or a re-meshing of its region, which is not refined again).
-  // Returns whether it is the mesh of the region. Collective.
-  bool CheckMesh(mfem::ParMesh &mesh, const nlohmann::json &config, double tol) const;
+  // attributes, the others in the order of theirs), but on a mesh of the region alone, read
+  // with the model's collar (region_mesh, see AddModelCollar), which it returns.
+  // Collective.
+  bool CheckMesh(mfem::ParMesh &mesh, const nlohmann::json &config, double tol,
+                 bool region_mesh) const;
 
   // Online, check that the environment attributes of the run are those of the record (on
   // the mesh of the region, some of them), and that the configuration on it is unchanged.
@@ -337,21 +284,18 @@ struct EnvironmentRecord
                    const std::vector<int> &environment_attributes, bool region_mesh) const;
 };
 
-// The message of an a priori refinement of the mesh of the region, written refined.
-inline constexpr const char *kRegionMeshRefined =
-    "The mesh of the region is written refined: an online run on it takes no "
-    "\"UniformLevels\", \"SerialUniformLevels\", \"Boxes\" or \"Spheres\" refinement!";
-
-// On a mesh of the region, the interface: the DOFs t of the region side (candidate[t])
-// whose parent true DOF (parent[t], or t if parent is empty, for a space broken across
-// interior boundaries) lies on the boundary of the mesh at the point of one of the saved
-// interface DOFs (signatures of saved_width), where the environment was cut off.
-// Collective.
+// On a mesh of the region alone, the interface where the environment was cut off: the DOFs
+// t of the region side (candidate[t]) whose parent true DOF (parent[t], or t if parent is
+// empty, for a space broken across interior boundaries) is on Γ's faces, the boundary
+// elements of interface_attribute (see AddModelCollar), each at the point of one of the
+// saved interface DOFs (signatures of saved_width), or else an abort at the point of one
+// that is not (in mesh length units, coordinates times length_scale). Collective.
 std::vector<char> RegionMeshInterface(mfem::ParFiniteElementSpace &parent_fespace,
                                       const std::vector<char> &candidate,
                                       const std::vector<int> &parent,
                                       const std::vector<double> &saved_signatures,
-                                      int saved_width);
+                                      int saved_width, int interface_attribute,
+                                      double length_scale);
 
 // The message of a current interface which MatchSignatureBasis does not match to the saved
 // one (signatures as for MatchSignaturePoints): the point of a DOF of one of them at which

@@ -47,8 +47,9 @@ EnvironmentOperator::EnvironmentOperator(const IoData &iodata, SpaceOperator &sp
                           (2 * std::numbers::pi);
 
   // The mesh and the configuration of the environment are those of the model (the sources
-  // of the excitations, which may be fewer, are checked one by one below), and the mesh of
-  // the region is written refined. A model sampled in this run is of its environment.
+  // of the excitations, which may be fewer, are checked one by one below), or a mesh of the
+  // region alone was read with the model's collar (see AddModelCollar). A model sampled in
+  // this run is of its environment.
   if (sampled)
   {
     model = *sampled;
@@ -56,22 +57,16 @@ EnvironmentOperator::EnvironmentOperator(const IoData &iodata, SpaceOperator &sp
   else
   {
     model.ReadHeader(model_path, comm);
-    region_mesh = model.environment.CheckMesh(space_op.GetNDSpace().GetParMesh(),
-                                              *iodata.resolved_config,
-                                              DrivenSubstructureModel::kEnvironmentTol);
-    if (region_mesh)
-    {
-      const auto &refinement = iodata.model.refinement;
-      MFEM_VERIFY(refinement.uniform_ref_levels == 0 &&
-                      refinement.ser_uniform_ref_levels == 0 &&
-                      refinement.GetBoxes().empty() && refinement.GetSpheres().empty(),
-                  kRegionMeshRefined);
-    }
+    region_mesh = model.environment.CheckMesh(
+        space_op.GetNDSpace().GetParMesh(), *iodata.resolved_config,
+        DrivenSubstructureModel::kEnvironmentTol, iodata.region_mesh_interface > 0);
     model.environment.CheckConfig(*iodata.resolved_config, sub.environment_attributes,
                                   region_mesh);
   }
   auto ds = std::make_unique<DrivenSubstructure>(
-      space_op, sub.region_attributes, sub.environment_attributes, model, region_mesh);
+      space_op, sub.region_attributes, sub.environment_attributes, model,
+      region_mesh ? iodata.region_mesh_interface : 0,
+      iodata.units.GetMeshLengthRelativeScale());
   if (region_mesh)
   {
     // Γ is on the boundary of the mesh of the region, so a boundary term on it would be the
@@ -102,8 +97,7 @@ EnvironmentOperator::EnvironmentOperator(const IoData &iodata, SpaceOperator &sp
   Mpi::Print("\nSubstructuring: |Γ| = {:d} interface unknowns\n", nG);
   if (!sampled)
   {
-    Mpi::Print(" Environment: loaded from {}{}\n", model_path,
-               model.id.empty() ? "" : fmt::format(" (ID {})", model.id));
+    Mpi::Print(" Environment: loaded from {}\n", model_path);
   }
   std::vector<int> port_attributes;
   env_ports = EnvironmentPorts(iodata, *ds, port_attributes);

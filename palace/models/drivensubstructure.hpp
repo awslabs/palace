@@ -13,6 +13,7 @@
 #include <vector>
 #include <mfem.hpp>
 #include "fem/substructure.hpp"
+#include "fem/substructuremesh.hpp"
 #include "linalg/operator.hpp"
 #include "linalg/schursolver.hpp"
 #include "linalg/vector.hpp"
@@ -106,9 +107,8 @@ struct DrivenSubstructureModel
   // by rounding only.
   static constexpr double kEnvironmentTol = 1.0e-10;
   int nG = 0, sig_w = 0;
-  double length_scale = 0.0;  // model.Lc of the offline run
-  std::string id;             // see ModelFile::NewId
-  std::string collar;         // of its mesh of the region, on rank 0 (see RegionCollar)
+  double length_scale = 0.0;      // model.Lc of the offline run
+  RegionMeshRecords region_mesh;  // on rank 0 (see palace::WriteRegionMesh)
   EnvironmentRecord environment;
   std::vector<double> signatures;                        // nG x sig_w
   std::vector<double> env_fp;                            // environment fingerprint
@@ -211,12 +211,14 @@ public:
                      SymbolicFactorization ordering = SymbolicFactorization::DEFAULT);
 
   // Online, against a model of the environment (saved, or sampled in this run): its
-  // fingerprint centers, and on the mesh of the region (region_mesh) Γ is the set of the
-  // region's boundary DOFs at the points of its interface DOFs. The environment is not
-  // condensed.
+  // fingerprint centers, and on a mesh of the region alone, whose Γ's faces have the
+  // attribute region_mesh_interface (see AddModelCollar), Γ holds the region's DOFs on
+  // these faces at the points of its interface DOFs (a mismatch told in mesh length units,
+  // coordinates times length_scale). The environment is not condensed.
   DrivenSubstructure(SpaceOperator &space_op, const std::vector<int> &region_attributes,
                      const std::vector<int> &environment_attributes,
-                     const DrivenSubstructureModel &model, bool region_mesh);
+                     const DrivenSubstructureModel &model, int region_mesh_interface = 0,
+                     double length_scale = 1.0);
   ~DrivenSubstructure();
 
   // Condense the environment at the angular frequency ω (nondimensional): S_E(ω) (see
@@ -255,16 +257,17 @@ public:
   std::vector<int>
   InterfaceBoundaryAttributes(const std::vector<int> &bdr_attributes) const;
 
-  // Write a mesh of the region for online runs, in mesh length units (coordinates times
-  // length_scale, of length_unit m): the region, and the environment elements on the
-  // boundary elements with the given attributes (the environment's ports, whose excitations
-  // and outputs need them), and the interface, for the model of the given ID, and its
-  // collar, on rank 0 (see palace::WriteRegionMesh). Returns the local environment elements
-  // written. Collective.
-  std::vector<char>
-  WriteRegionMesh(const std::string &path, const std::string &interface_path,
-                  const std::string &model_id, const std::vector<int> &port_attributes,
-                  double length_scale, double length_unit, std::string &collar) const;
+  // Write the mesh of the region alone and the interface for online runs next to the model
+  // at model_path, in mesh length units (coordinates times length_scale, of length_unit
+  // m), and return the model's records of them (see palace::WriteRegionMesh): its collar
+  // holds the environment elements on the boundary elements with the given attributes (the
+  // environment's ports, whose excitations and outputs need them) and those touching the
+  // region's Dirichlet DOFs, uncracked on the boundaries of the cracked attributes.
+  // Collective.
+  RegionMeshRecords WriteRegionMesh(const std::string &model_path,
+                                    const std::vector<int> &port_attributes,
+                                    double length_scale, double length_unit,
+                                    const std::vector<int> &cracked) const;
 
   // The wave ports in the environment (each wave port lies inside one side).
   std::vector<int> EnvironmentWavePorts() const;
@@ -301,8 +304,9 @@ private:
 
   DrivenSubstructure(SpaceOperator &space_op, const std::vector<int> &region_attributes,
                      const std::vector<int> &environment_attributes,
-                     const DrivenSubstructureModel *model, bool region_mesh,
-                     LinearSolver solver, SymbolicFactorization ordering);
+                     const DrivenSubstructureModel *model, int region_mesh_interface,
+                     double length_scale, LinearSolver solver,
+                     SymbolicFactorization ordering);
 
   // The operator K + iω C - ω² M + A2(ω) of the environment, factored on its interior and
   // Γ: the lower-triangle pattern and the entries of the

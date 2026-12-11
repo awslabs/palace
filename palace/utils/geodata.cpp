@@ -20,8 +20,7 @@
 #include <fmt/ranges.h>
 #include "fem/coefficient.hpp"
 #include "fem/interpolator.hpp"
-#include "fem/substructure.hpp"
-#include "fem/substructuremodel.hpp"
+#include "fem/substructuremesh.hpp"
 #include "utils/communication.hpp"
 #include "utils/diagnostic.hpp"
 #include "utils/filesystem.hpp"
@@ -47,10 +46,6 @@ constexpr auto MSH_FLT_PRECISION = std::numeric_limits<double>::max_digits10;
 std::unique_ptr<mfem::Mesh> LoadMesh(const std::string &, bool,
                                      const config::BoundaryData &);
 
-// Add the collar of the model's mesh of the region to the serial mesh of an online
-// substructuring run whose elements are all in the region (see AddRegionCollar).
-void AddModelCollar(std::unique_ptr<mfem::Mesh> &, const IoData &);
-
 // Read a serial mesh from a stream like the mfem::Mesh stream constructor, but removing the
 // boundary elements which are not faces of any element of the mesh.
 std::unique_ptr<mfem::Mesh> ReadMeshStream(std::istream &, bool, bool, bool);
@@ -73,8 +68,10 @@ void SplitMeshElements(std::unique_ptr<mfem::Mesh> &, bool, bool);
 // cache usage.
 void ReorderMeshElements(mfem::Mesh &, bool = true);
 
-// Check that mesh boundary conditions are given for external boundaries.
-std::unordered_map<int, int> CheckMesh(const mfem::Mesh &, const config::BoundaryData &);
+// Check that mesh boundary conditions are given for external boundaries (but those of the
+// given attribute, of the interface of a mesh of the region alone, if positive).
+std::unordered_map<int, int> CheckMesh(const mfem::Mesh &, const config::BoundaryData &,
+                                       int = 0);
 
 // Adding boundary elements for material interfaces and exterior boundaries, and "crack"
 // desired internal boundary elements to disconnect the elements on either side.
@@ -183,10 +180,16 @@ std::unique_ptr<mfem::Mesh> Load(IoData &iodata, MPI_Comm comm, bool parallel_nc
     if (Mpi::Root(comm) && !nc_file)
     {
       smesh = LoadMesh(iodata.model.mesh, iodata.model.remove_curvature, iodata.boundaries);
-      AddModelCollar(smesh, iodata);
+      iodata.region_mesh_interface = AddModelCollar(smesh, iodata);
       use_mesh_partitioner &= smesh->Conforming();
     }
     Mpi::Broadcast(1, &use_mesh_partitioner, 0, comm);
+    Mpi::Broadcast(1, &iodata.region_mesh_interface, 0, comm);
+    MFEM_VERIFY(!iodata.region_mesh_interface ||
+                    (refinement.max_it == 0 && refinement.uniform_ref_levels == 0 &&
+                     refinement.ser_uniform_ref_levels == 0 &&
+                     refinement.GetBoxes().empty() && refinement.GetSpheres().empty()),
+                kRegionMeshRefined);
   }
 
   MPI_Comm node_comm = MPI_COMM_NULL;
@@ -201,7 +204,7 @@ std::unique_ptr<mfem::Mesh> Load(IoData &iodata, MPI_Comm comm, bool parallel_nc
     {
       // Only one process per node reads the serial mesh when not using the partitioner.
       smesh = LoadMesh(iodata.model.mesh, iodata.model.remove_curvature, iodata.boundaries);
-      AddModelCollar(smesh, iodata);
+      AddModelCollar(smesh, iodata);  // as on the root
       MFEM_VERIFY(!(smesh->Nonconforming() && use_mesh_partitioner),
                   "Cannot use mesh partitioner on a nonconforming mesh!");
     }
@@ -375,7 +378,7 @@ std::unique_ptr<mfem::Mesh> Load(IoData &iodata, MPI_Comm comm, bool parallel_nc
   // insertion. Only meaningful on an initial conformal mesh.
   if (smesh->Conforming())
   {
-    auto face_to_be = CheckMesh(*smesh, iodata.boundaries);
+    auto face_to_be = CheckMesh(*smesh, iodata.boundaries, iodata.region_mesh_interface);
     if (iodata.model.crack_bdr_elements.value_or(true) || iodata.model.add_bdr_elements)
     {
       while (AddInterfaceBdrElements(iodata, smesh, face_to_be, comm) != 1)
@@ -3137,31 +3140,6 @@ double RebalanceMesh(const IoData &iodata, std::unique_ptr<mfem::ParMesh> &mesh,
 namespace
 {
 
-void AddModelCollar(std::unique_ptr<mfem::Mesh> &mesh, const IoData &iodata)
-{
-  const auto &sub = iodata.solver.substructuring;
-  if (!sub || !sub->Online() || !RegionElementsOnly(*mesh, sub->region_attributes))
-  {
-    return;
-  }
-  const auto collar = ReadModelCollar(sub->model_file);
-  MFEM_VERIFY(
-      collar || substructuring::ModelFile::Read(sub->model_file, MPI_COMM_SELF).version > 0,
-      "Cannot read the substructuring model \""
-          << sub->model_file << "\" (run offline first, without \"ModelFile\")!");
-  MFEM_VERIFY(collar, "The mesh holds the region only, and the substructuring model \""
-                          << sub->model_file
-                          << "\" holds no collar for it (an offline run writes it with the "
-                             "mesh of the region, from a conforming mesh): run on the full "
-                             "mesh!");
-  if (auto merged = AddRegionCollar(*mesh, *collar))
-  {
-    Mpi::Print("Added the collar of the substructuring model to the mesh: {:d} elements\n",
-               merged->GetNE() - mesh->GetNE());
-    mesh = std::move(merged);
-  }
-}
-
 std::unique_ptr<mfem::Mesh> LoadMesh(const std::string &mesh_file, bool remove_curvature,
                                      const config::BoundaryData &boundaries)
 {
@@ -5081,7 +5059,8 @@ std::unordered_map<int, int> GetFaceToBdrElementMap(const mfem::Mesh &mesh,
 }
 
 std::unordered_map<int, int> CheckMesh(const mfem::Mesh &mesh,
-                                       const config::BoundaryData &boundaries)
+                                       const config::BoundaryData &boundaries,
+                                       int interface_attribute)
 {
   // Check for:
   //   (1) Boundary elements with no prescribed boundary condition, and
@@ -5104,7 +5083,7 @@ std::unordered_map<int, int> CheckMesh(const mfem::Mesh &mesh,
     if (it != face_to_be.end())
     {
       int attr = mesh.GetBdrAttribute(it->second);
-      if (!bdr_marker[attr - 1])
+      if (!bdr_marker[attr - 1] && attr != interface_attribute)
       {
         // Boundary element with no prescribed boundary condition.
         bdr_warn_list.insert(attr);
@@ -5752,6 +5731,19 @@ int AddInterfaceBdrElements(IoData &iodata, std::unique_ptr<mfem::Mesh> &orig_me
                                      : orig_mesh->ElementToFaceTable());
     int bdr_attr_max =
         orig_mesh->bdr_attributes.Size() ? orig_mesh->bdr_attributes.Max() : 0;
+    if (iodata.region_mesh_interface > 0)
+    {
+      // A mesh of the region alone lacks the boundary attributes of the environment, which
+      // the configuration names: the new attributes are above them too.
+      for (const auto *attrs :
+           {&iodata.boundaries.attributes, &iodata.boundaries.postpro.attributes})
+      {
+        if (!attrs->empty())
+        {
+          bdr_attr_max = std::max(bdr_attr_max, *std::ranges::max_element(*attrs));
+        }
+      }
+    }
     for (int f = 0; f < orig_mesh->GetNumFaces(); f++)
     {
       if (new_face_bdr_elem[f] > 0)
