@@ -23,7 +23,9 @@ class TestFarRecipeNames(unittest.TestCase):
     def test_the_far_record_is_today_s_with_its_name_and_far_numbers_only(self):
         far = recipe.constants(recipe.RECIPE_VERSION_FAR)
         self.assertEqual(far.pop("far"), {"forms": ["law", "faced-sheet", "today"], "slope": 0.5, "bin_ratio": 2.0 ** 0.5,
-                                          "sub_step_um": 0.05, "cure": "a column boundary at each owned stretch's end"})
+                                          "sub_step_um": 0.05, "cure": "a column boundary at each owned stretch's end",
+                                          "table": [[[True, True], "faced-sheet"], [[True, False], "faced-sheet"],
+                                                    [[False, True], "law"], [[False, False], "law"]]})
         self.assertEqual(far, dict(recipe.constants(), recipe_version="p10b-recipe-13"))
         self.assertEqual(recipe.RECIPE_VERSIONS, {"p10b-recipe-11": "p10b-recipe-12", "p10b-recipe-13": "p10b-recipe-14"})
 
@@ -75,19 +77,12 @@ class TestTheFarJobLine(unittest.TestCase):
 
 
 class TestFarForm(unittest.TestCase):
-    """THE CLASS SWITCH (ruling FR-R4b): one function of (the class, holds a facing sheet), each candidate form a table."""
+    """THE CLASS SWITCH: one function of (the class, holds a facing sheet) by one table (its tables: test_far_form_tables)."""
 
-    def test_the_cautious_table_follows_the_class_alone(self):
+    def test_the_product_s_table_follows_the_class_alone(self):
         for holds in (False, True):
             self.assertEqual(recipe.far_form(True, holds), "faced-sheet")
             self.assertEqual(recipe.far_form(False, holds), "law")
-
-    def test_the_other_candidates_are_tables_of_the_same_function(self):
-        every_cut_faced = {key: recipe.FAR_FACED_SHEET for key in recipe.FAR_FORM_CAUTIOUS}
-        by_the_sheet = {(c, h): recipe.FAR_FACED_SHEET if h else recipe.FAR_LAW for (c, h) in recipe.FAR_FORM_CAUTIOUS}
-        self.assertEqual(recipe.far_form(False, False, every_cut_faced), "faced-sheet")
-        self.assertEqual(recipe.far_form(True, False, by_the_sheet), "law")
-        self.assertEqual(recipe.far_form(False, True, by_the_sheet), "faced-sheet")
 
     def test_a_job_of_an_undecided_form_is_refused_never_today_s(self):
         w = mock.Mock(far={"recipe": recipe.RECIPE_VERSION_FAR, "ends": "/m/slot-ends.json"})

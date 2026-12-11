@@ -30,7 +30,7 @@ RECIPE_VERSION = "p10b-recipe-11"  # 2 (P10BC-R62, draft 7c2's F6): F4's dense C
 ENTRY_VERSION = 2   # the page's F6: THE ONE DEFAULT entry_version of a build, read by both families (P10BC-R142: page 7e's F8,
 # the cell arrays); version 1 only by a command's explicit --entry-version 1 (a test's, a fixture's)
 RECIPE_VERSION_V2 = "p10b-recipe-12"  # I1: a version-2 build's recipe (p10b-recipe-11 + the legs' CellMatrix key and F8's arrays)
-# THE FAR RECIPE (decision 2606: "1a. Yes keep 1b. Do cautious"): p10b-recipe-11 with (A) THE CUT'S CURE (a column boundary
+# THE FAR RECIPE: p10b-recipe-11 with (A) THE CUT'S CURE (a column boundary
 # of the own plane's thick mesh at each end of every owned stretch) and (B) THE FAR-MESH LAW IN ITS CAUTIOUS FORM (the far
 # forms below, one a cut: far_form). Only a plan that names it builds it (samples.json "recipe": recipe_of_plan); -11 / -12
 # stay the default and re-make every stored model to the byte.
@@ -43,17 +43,18 @@ FAR_SLOPE = 0.5   # the law's slope kappa: MEASURED (12 models, 3 slopes: half t
 FAR_BIN_RATIO = 2.0 ** 0.5   # AN IMPLEMENTATION NUMBER, NOT VARIED: the step of the band-top region's start sizes (no basis)
 FAR_SUB_STEP_UM = 0.05   # AN IMPLEMENTATION NUMBER, NOT VARIED: the law's largest sub-step along a curve (a fifth of t)
 FAR_FORMS = (FAR_LAW, FAR_FACED_SHEET, FAR_TODAY)   # devcut/mesher.jl FAR_FORMS (the 17th job token)
-# THE FAR FORM OF A CUT (ruling FR-R4b): ONE FUNCTION of data read before the base attempt: the cut's junction-gap class
+# THE FAR FORM OF A CUT: ONE FUNCTION of data read before the base attempt: the cut's junction-gap class
 # (devcut.jgap.junction_gap_class) and whether it holds a facing sheet (a faced plane with an edge in the box, meshed on
-# its own plan mesh: devcut.split_planes.plane_sets). The cautious form of decision 2606 is the table FAR_FORM_CAUTIOUS:
-# the class takes the faced sheet alone coarsened, any other cut the law; no form hangs on the facing sheet in it.
-FAR_FORM_CAUTIOUS = {(True, True): FAR_FACED_SHEET, (True, False): FAR_FACED_SHEET,
-                     (False, True): FAR_LAW, (False, False): FAR_LAW}
+# its own plan mesh: devcut.split_planes.plane_sets), by THE ONE TABLE FAR_FORM_TABLE: its forms in the order of
+# FAR_FORM_KEYS (the class, holds a facing sheet); devcut/tests/test_far_form_tables.py names it among the tables measured.
+FAR_FORM_KEYS = ((True, True), (True, False), (False, True), (False, False))
+FAR_FORM_TABLE = dict(zip(FAR_FORM_KEYS, (FAR_FACED_SHEET, FAR_FACED_SHEET, FAR_LAW, FAR_LAW)))
 
 
-def far_form(junction_gap_class, holds_facing_sheet, table=FAR_FORM_CAUTIOUS):
-    """the far form of a cut by TABLE (key: (the class, holds a facing sheet)); FAR_TODAY is the net's, never a table's."""
-    return table[(bool(junction_gap_class), bool(holds_facing_sheet))]
+def far_form(junction_gap_class, holds_facing_sheet, table=None):
+    """the far form of a cut by FAR_FORM_TABLE (TABLE: another table, the tests' only); FAR_TODAY is the net's, never a
+    table's."""
+    return (FAR_FORM_TABLE if table is None else table)[(bool(junction_gap_class), bool(holds_facing_sheet))]
 CELL_GROUP = 1      # the ownership group the legs' CellMatrix key reads (groups 1-3 hold the same Signature rows: write_ownership)
 CELL_KEY_LEVELS = "all"   # P10BC-R96: the corner levels whose leg carries the key: "all" (the proof's) or "finest" (E11's one leg)
 # P10BC-R106 (1), AM-R5: THE 3D LEGS' LINEAR SOLVER: THE DEFAULT of the configure step's --solver (P10BC-R146 (4): a
@@ -267,7 +268,8 @@ def constants(recipe_version=RECIPE_VERSION):
             "count_check": {"K": COUNT_CHECK_K, "cause": COUNT_CHECK_CAUSE, "words": COUNT_CHECK_WORDS},
             "ksp_type_3d": KSP_TYPE_3D, "block_solve_size_3d": BLOCK_SOLVE_SIZE_3D, "linear_tol_3d": LINEAR_TOL_3D},
                 **({"far": {"forms": [FAR_LAW, FAR_FACED_SHEET, FAR_TODAY], "slope": FAR_SLOPE, "bin_ratio": FAR_BIN_RATIO,
-                            "sub_step_um": FAR_SUB_STEP_UM, "cure": "a column boundary at each owned stretch's end"}}
+                            "sub_step_um": FAR_SUB_STEP_UM, "cure": "a column boundary at each owned stretch's end",
+                            "table": [[list(k), FAR_FORM_TABLE[k]] for k in FAR_FORM_KEYS]}}   # the class switch's
                    if recipe_version == RECIPE_VERSION_FAR else {}))
 
 

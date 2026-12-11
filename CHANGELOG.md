@@ -2255,6 +2255,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     records the form asked and built, `net`, the first try's cause and summary; the mesh step prints one
     `FAR` line. No Palace code or output changes.
 
+  - THE FAR RECIPE `p10b-recipe-13`: THE CLASS SWITCH'S ONE TABLE `recipe.FAR_FORM_TABLE` (its forms in the
+    order of `FAR_FORM_KEYS`, one line; recorded in `build.json`'s far numbers); the tests name it among the
+    three tables measured (`tests/test_far_form_tables.py`) and show the switch following any of them. No
+    Palace code or output changes.
+
   - THE BUILD LIST'S 20th COLUMN `sample` (P10BC-R102, R104 (1)): one word a leg row of the device-cut
     builder's build list, read by the run harness (a model with a row not `-` keeps its full records
     whole): `count` the count check's leg, `gap` the gap check's leg, `level3` every row of the third
