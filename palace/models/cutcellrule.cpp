@@ -1981,6 +1981,18 @@ std::vector<std::size_t> SegmentBins::Near(const double *c, double reach) const
   return found;
 }
 
+// An integration rule's points and order taken from `from` into the empty rule `to`
+// without a copy: the point arrays swapped, the order set (`from` is left empty). The same
+// points in the same storage; the rule's weights array, formed on request from the points,
+// is formed again from them (IntegrationRule::GetWeights).
+void TakeRule(mfem::IntegrationRule &from, mfem::IntegrationRule &to)
+{
+  MFEM_ASSERT(to.GetNPoints() == 0, "A rule is taken into an empty rule!");
+  mfem::Array<mfem::IntegrationPoint> &a = from, &b = to;
+  a.Swap(b);
+  to.SetOrder(from.GetOrder());
+}
+
 // A held element's rules for this build's element (ruling WR-R41 (2)): its rule order and
 // near segments are this element's (end points bit for bit, in their order) and their slots
 // pair one to one, order kept, wanted with wanted: each held (index, rules) then moves to
@@ -2019,9 +2031,18 @@ bool KeepElementRules(PartitionCellRules::Element &held, int order,
       return false;
     }
   }
+  // The held rules are taken, not copied (an IntegrationRule has no move: its declared
+  // destructor suppresses it, so moving ElementRules copies every point), and the list is
+  // reserved first (no rule copied again as it grows).
+  slots.reserve(slots.size() + held.slots.size());
   for (auto &[k, rules] : held.slots)
   {
-    slots.emplace_back(wanted.at(to.at(held_slots[k])), std::move(rules));
+    auto &taken =
+        slots.emplace_back(wanted.at(to.at(held_slots[k])), ElementRules{}).second;
+    for (std::size_t l = 0; l < taken.level.size(); l++)
+    {
+      TakeRule(rules.level[l], taken.level[l]);
+    }
   }
   return true;
 }
@@ -2171,9 +2192,18 @@ PartitionCellRules BuildRulesFrom(const mfem::ParFiniteElementSpace &fespace,
     local.slot_elements += static_cast<std::int64_t>(owned_slots.size());
     local.near_segments += static_cast<std::int64_t>(near.size());
     PartitionCellRules::Element stored{e, {}, order, std::move(index)};
+    // A held element no later element reads is released at once (passed, its rules taken
+    // by the element kept from it, or built again): the held rules never stand beside the
+    // new ones.
+    const auto release = [](PartitionCellRules::Element &passed)
+    {
+      std::vector<std::pair<std::size_t, ElementRules>>().swap(passed.slots);
+      std::vector<std::uint32_t>().swap(passed.near);
+    };
     while (held != nullptr && next < held->elements.size() &&
            held->elements[next].element < e)
     {
+      release(held->elements[next]);
       next++;
     }
     if (held != nullptr && next < held->elements.size() &&
@@ -2189,6 +2219,7 @@ PartitionCellRules BuildRulesFrom(const mfem::ParFiniteElementSpace &fespace,
       const CellIndicator cell(std::move(near), radius, tie_tolerance, owned_slots[0], dim);
       const auto built = BuildSlotRules(
           T, cell, owned_slots, CallerRuleOrder(order, T, axisymmetric), rules, local);
+      stored.slots.reserve(owned_slots.size());  // no rule copied again as the list grows
       for (std::size_t i = 0; i < owned_slots.size(); i++)
       {
         if (built[i])
@@ -2196,6 +2227,11 @@ PartitionCellRules BuildRulesFrom(const mfem::ParFiniteElementSpace &fespace,
           stored.slots.emplace_back(wanted.at(owned_slots[i]), std::move(rules[i]));
         }
       }
+    }
+    if (held != nullptr && next < held->elements.size() &&
+        held->elements[next].element == e)
+    {
+      release(held->elements[next]);
     }
     for (const auto &[k, slot_rules] : stored.slots)
     {
