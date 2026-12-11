@@ -765,7 +765,7 @@ constexpr std::uint32_t kHeaderTag = ModelFile::Tag("DHED"),
                         kFrequenciesTag = ModelFile::Tag("DFRQ"),
                         kWeightsTag = ModelFile::Tag("DWGT"),
                         kSamplingTag = ModelFile::Tag("DSMP"),
-                        kEnvRecordTag = ModelFile::Tag("ENVR"),
+                        kEnvRecordTag = substructuring::kEnvironmentRecordTag,
                         kRecordTag = ModelFile::Tag("DREC");
 
 // Append the entries of x as the record tag.

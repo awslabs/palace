@@ -467,7 +467,7 @@ struct SubstructuringSolver::Impl
                                  kEnvFpTag = ModelFile::Tag("ENVF"),
                                  kEpsTag = ModelFile::Tag("MEPS"),
                                  kSheetSidesTag = ModelFile::Tag("SIDS"),
-                                 kEnvRecordTag = ModelFile::Tag("ENVR"),
+                                 kEnvRecordTag = substructuring::kEnvironmentRecordTag,
                                  kSKenTag = ModelFile::Tag("SKEN"),
                                  kSKinTag = ModelFile::Tag("SKIN"),
                                  kModesTag = ModelFile::Tag("MODE"),

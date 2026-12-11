@@ -126,8 +126,10 @@ inline constexpr const char *kRegionMeshRefined =
 
 // As a mesh is read for an online substructuring run: a mesh of the region alone gets the
 // model's Γ and collar (AddRegionCollar), and then takes no refinement (see
-// kRegionMeshRefined). Returns Γ's attribute, or 0 for another mesh. Serial.
-int AddModelCollar(std::unique_ptr<mfem::Mesh> &mesh, const IoData &iodata);
+// kRegionMeshRefined). Returns Γ's attribute, or 0 for another mesh, and sets absent to
+// the boundary attributes of the model's environment that the mesh lacks. Serial.
+int AddModelCollar(std::unique_ptr<mfem::Mesh> &mesh, const IoData &iodata,
+                   std::vector<int> *absent = nullptr);
 
 }  // namespace palace
 

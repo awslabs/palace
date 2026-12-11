@@ -99,6 +99,10 @@ struct ModelFile
 inline constexpr std::uint32_t kModelInterfaceTag = ModelFile::Tag("GAMA"),
                                kModelCollarTag = ModelFile::Tag("COLR");
 
+// The record of the environment every kind of model holds (see EnvironmentRecord), the last
+// one superseding the others.
+inline constexpr std::uint32_t kEnvironmentRecordTag = ModelFile::Tag("ENVR");
+
 // The records of the interface every substructuring model holds: the signatures of its DOFs
 // (n x width, row-major, see TrueDofSignatures) and the characteristic length of the run
 // that saved it (model.Lc, which an online run takes, see BaseSolver::Preprocess).

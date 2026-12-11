@@ -68,11 +68,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     re-meshing of it. An exact offline sweep gives the outputs of the whole device.
     SchemaVer 6-8-1. [PR 1044](https://github.com/awslabs/palace/pull/1044).
   - Substructuring offline runs also write the interface as a Gmsh mesh of its faces
-    (`environment_interface.msh`, with the ID of the model, the same file whatever the
-    number of processes), for meshing a redesigned
-    region against it, and online runs take a mesh of the region alone, adding the
-    environment elements the model holds. An interface which differs from the model's is
-    rejected at a point where it does.
+    (`environment_interface.msh`, the same file whatever the number of processes), for
+    meshing a redesigned region against it, and the mesh of the region alone. Online runs
+    on a mesh of the region alone check it against the model's interface, face by face,
+    and add the environment elements the model holds.
     [PR 1275](https://github.com/awslabs/palace/pull/1275).
 
 #### Interface Changes

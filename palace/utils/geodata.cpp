@@ -146,6 +146,41 @@ bool UseNCMeshFile(const IoData &iodata)
 
 }  // namespace
 
+namespace
+{
+
+// Remove the given attributes from the boundary conditions which act on boundary faces (on
+// a mesh of the region alone, the environment's, which the mesh lacks: their boundaries are
+// in the substructuring model), so that they are not reported unknown. The list of all
+// attributes keeps them.
+void RemoveBoundaryAttributes(config::BoundaryData &boundaries,
+                              const std::vector<int> &absent)
+{
+  if (absent.empty())
+  {
+    return;
+  }
+  auto gone = [&](int a) { return std::ranges::find(absent, a) != absent.end(); };
+  std::erase_if(boundaries.pec.attributes, gone);
+  std::erase_if(boundaries.pmc.attributes, gone);
+  std::erase_if(boundaries.auxpec.attributes, gone);
+  std::erase_if(boundaries.farfield.attributes, gone);
+  auto prune = [&](auto &entries)
+  {
+    for (auto &data : entries)
+    {
+      std::erase_if(data.attributes, gone);
+    }
+    std::erase_if(entries, [](const auto &data) { return data.attributes.empty(); });
+  };
+  prune(boundaries.conductivity);
+  prune(boundaries.impedance);
+  prune(boundaries.rational_impedance);
+  prune(boundaries.superconductor);
+}
+
+}  // namespace
+
 std::unique_ptr<mfem::Mesh> Load(IoData &iodata, MPI_Comm comm, bool parallel_nc)
 {
   BlockTimer bt0(Timer::MESH_PREPROCESS);
@@ -159,6 +194,7 @@ std::unique_ptr<mfem::Mesh> Load(IoData &iodata, MPI_Comm comm, bool parallel_nc
   // nonconforming meshes.
   std::unique_ptr<mfem::Mesh> smesh;
   bool use_mesh_partitioner = !use_amr || !refinement.nonconformal;
+  std::vector<int> absent;  // of the environment, on a mesh of the region alone
   {
     // The coarse mesh of a mesh read in parallel, on every process, without nodes until
     // Partition refines it.
@@ -180,11 +216,16 @@ std::unique_ptr<mfem::Mesh> Load(IoData &iodata, MPI_Comm comm, bool parallel_nc
     if (Mpi::Root(comm) && !nc_file)
     {
       smesh = LoadMesh(iodata.model.mesh, iodata.model.remove_curvature, iodata.boundaries);
-      iodata.region_mesh_interface = AddModelCollar(smesh, iodata);
+      iodata.region_mesh_interface = AddModelCollar(smesh, iodata, &absent);
       use_mesh_partitioner &= smesh->Conforming();
     }
     Mpi::Broadcast(1, &use_mesh_partitioner, 0, comm);
     Mpi::Broadcast(1, &iodata.region_mesh_interface, 0, comm);
+    int nabsent = static_cast<int>(absent.size());
+    Mpi::Broadcast(1, &nabsent, 0, comm);
+    absent.resize(nabsent);
+    Mpi::Broadcast(nabsent, absent.data(), 0, comm);
+    RemoveBoundaryAttributes(iodata.boundaries, absent);
     MFEM_VERIFY(!iodata.region_mesh_interface ||
                     (refinement.max_it == 0 && refinement.uniform_ref_levels == 0 &&
                      refinement.ser_uniform_ref_levels == 0 &&

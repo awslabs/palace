@@ -511,7 +511,7 @@ TEST_CASE("Versions of split Nédélec DOFs are matched by their sides",
   add(current, p, t, -side);
   add(current, q, {-u[0], -u[1], -u[2]}, 0.0);
   add(current, p, {-t[0], -t[1], -t[2]}, -side);
-  const SignatureMap map = MatchSignatureBasis(current, saved, 13);
+  const SignatureMap map = MatchSignatureBasis(current, saved, 13).value();
   REQUIRE(map.rows.size() == 3);
   using Entry = std::vector<std::pair<int, double>>;
   CHECK(map.rows[0] == Entry{{0, 1.0}});
@@ -521,7 +521,7 @@ TEST_CASE("Versions of split Nédélec DOFs are matched by their sides",
   // A version whose side moment matches neither saved one is rejected, even though the
   // combinations of the saved versions reproduce it.
   current[12] *= 2.0;
-  CHECK_THROWS(MatchSignatureBasis(current, saved, 13));
+  CHECK_FALSE(MatchSignatureBasis(current, saved, 13));
 }
 
 TEST_CASE("H1 DOFs at the points of saved ones", "[substructure][Serial]")
@@ -542,7 +542,8 @@ TEST_CASE("An interface DOF without counterpart is told by its point",
           "[substructure][Serial]")
 {
   // A saved DOF without a current one at its point first, then a current one without a
-  // saved one, in mesh length units; else the sizes.
+  // saved one, in mesh length units; else, with every DOF at a point of the other's, that
+  // their bases differ (as when Γ's faces are divided otherwise at the same points).
   const std::vector<double> saved = {0.1, 0.2, 0.3, 0.5, -0.2, 0.0};
   std::vector<char> saved_matched;
   MatchSignaturePoints({0.5, -0.2, 0.0, 0.1, 0.2, 0.3 + 1.0e-6}, 3, saved, 3,
@@ -559,7 +560,8 @@ TEST_CASE("An interface DOF without counterpart is told by its point",
   CHECK_THAT(message({0.5, -0.2, 0.0, 0.1, 0.2, 0.3, 0.7, 0.8, 0.9}),
              ContainsSubstring("at (7, 8, 9)"));
   CHECK_THAT(message({0.1, 0.2, 0.3, 0.5, -0.2, 0.0}),
-             ContainsSubstring("(2 DOFs)") && !ContainsSubstring(" at ("));
+             ContainsSubstring("in other bases") && !ContainsSubstring(" at (") &&
+                 ContainsSubstring("postpro/environment_interface.msh"));
 
   // Nédélec DOFs: the two of a face, at its center in other bases on either side, and one
   // which the current interface holds at another point. That point is told, not the face's,
@@ -630,7 +632,7 @@ TEST_CASE("Saved DOFs are matched in large sets", "[substructure][Serial]")
             1.0e-10 * u(gen);
       }
     }
-    const SignatureMap map = MatchSignatureBasis(current, saved, width);
+    const SignatureMap map = MatchSignatureBasis(current, saved, width).value();
     int wrong = 0;
     for (int g = 0; g < n; g++)
     {
@@ -644,7 +646,7 @@ TEST_CASE("Saved DOFs are matched in large sets", "[substructure][Serial]")
       {
         x = -x;
       }
-      CHECK_THROWS(MatchSignatureBasis(current, saved, width));
+      CHECK_FALSE(MatchSignatureBasis(current, saved, width));
     }
   }
 }
@@ -757,7 +759,7 @@ TEST_CASE("Saved Nédélec DOFs are mapped across meshes and partitions",
   std::vector<double> sig_s, b_s, M_s, sig_c, b_c, M_c;
   measure(base, sig_s, b_s, M_s);
   measure(perm, sig_c, b_c, M_c);
-  const SignatureMap map = MatchSignatureBasis(sig_c, sig_s, 12);
+  const SignatureMap map = MatchSignatureBasis(sig_c, sig_s, 12).value();
   int blocks = 0;
   for (const auto &r : map.rows)
   {

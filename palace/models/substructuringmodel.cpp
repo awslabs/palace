@@ -734,15 +734,13 @@ void SubstructuringSolver::Impl::LoadModel(const std::string &model_path, int si
   // permutation. H(curl): signed matches, and blocks for the DOFs whose basis depends on
   // the face orientation (second-order face DOFs on tetrahedra).
   const std::vector<double> signatures = InterfaceSignatures(sig_w);
-  bool matches = saved.nG == nG;
-  SignatureMap map;
-  if (matches)
-  {
-    map = MatchSignatureBasis(signatures, saved.sig, saved.width, &matches);
-  }
-  MFEM_VERIFY(matches, InterfaceDiffersMessage(signatures, sig_w, saved.sig, saved.width,
+  const auto matched = (saved.nG == nG)
+                           ? MatchSignatureBasis(signatures, saved.sig, saved.width)
+                           : std::nullopt;
+  MFEM_VERIFY(matched, InterfaceDiffersMessage(signatures, sig_w, saved.sig, saved.width,
                                                iodata.units.GetMeshLengthRelativeScale(),
                                                model_path));
+  const SignatureMap &map = *matched;
   {
     BlockTimer bt_io(Timer::IO);
     S_grid = ReadTriangle(model_path, saved.S_pos, map);

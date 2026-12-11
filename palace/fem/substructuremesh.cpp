@@ -13,6 +13,7 @@
 #include <sstream>
 #include <utility>
 #include <fmt/format.h>
+#include "fem/substructure.hpp"
 #include "fem/substructuremodel.hpp"
 #include "utils/communication.hpp"
 #include "utils/geodata.hpp"
@@ -1140,7 +1141,8 @@ std::unique_ptr<mfem::Mesh> AddRegionCollar(mfem::Mesh &mesh, const std::string 
   return merged;
 }
 
-int AddModelCollar(std::unique_ptr<mfem::Mesh> &mesh, const IoData &iodata)
+int AddModelCollar(std::unique_ptr<mfem::Mesh> &mesh, const IoData &iodata,
+                   std::vector<int> *absent)
 {
   const auto &sub = iodata.solver.substructuring;
   if (!sub || !sub->Online() || !RegionElementsOnly(*mesh, sub->region_attributes))
@@ -1166,6 +1168,33 @@ int AddModelCollar(std::unique_ptr<mfem::Mesh> &mesh, const IoData &iodata)
   Mpi::Print("Mesh of the region alone: checked against the {:d} faces of the interface of "
              "the substructuring model, and added its collar ({:d} elements)\n",
              gamma.faces.size(), mesh->GetNE() - elements);
+  if (absent)
+  {
+    // The environment's boundary attributes, which the model's record of the environment
+    // lists, that the mesh lacks: their boundaries are in the model.
+    using substructuring::ModelFile;
+    absent->clear();
+    const ModelFile file = ModelFile::Read(sub->model_file, MPI_COMM_SELF);
+    if (const auto *r = file.Find(substructuring::kEnvironmentRecordTag))
+    {
+      if (const auto env = EnvironmentRecord::Deserialize(
+              ModelFile::ReadPayload(sub->model_file, *r, MPI_COMM_SELF)))
+      {
+        std::set<int> present;
+        for (int be = 0; be < mesh->GetNBE(); be++)
+        {
+          present.insert(mesh->GetBdrAttribute(be));
+        }
+        for (int a : env->bdr_attributes)
+        {
+          if (!present.contains(a))
+          {
+            absent->push_back(a);
+          }
+        }
+      }
+    }
+  }
   return gamma.attribute;
 }
 

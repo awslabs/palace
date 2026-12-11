@@ -125,14 +125,14 @@ std::vector<char> MatchSignaturePoints(const std::vector<double> &candidates, in
                                        const std::vector<double> &saved, int saved_width,
                                        std::vector<char> *saved_matched = nullptr);
 
-// The map from the saved to the current signatures, aborting unless the current signatures
-// equal M times the saved ones within a relative tolerance (H1: a permutation), or with
-// matches, telling whether they do. A 13th column (width 13) tells the versions of a DOF of
-// a broken space apart, which must match one to one: a side moment, zero for the other
-// DOFs, which flips with the orientation as the others.
-SignatureMap MatchSignatureBasis(const std::vector<double> &current,
-                                 const std::vector<double> &saved, int width,
-                                 bool *matches = nullptr);
+// The map from the saved to the current signatures, if the current signatures equal M
+// times the saved ones within a relative tolerance (H1: a permutation), or else nullopt
+// (see InterfaceDiffersMessage). A 13th column (width 13) tells the versions of a DOF of a
+// broken space apart, which must match one to one: a side moment, zero for the other DOFs,
+// which flips with the orientation as the others.
+std::optional<SignatureMap> MatchSignatureBasis(const std::vector<double> &current,
+                                                const std::vector<double> &saved,
+                                                int width);
 
 template <typename T>
 std::vector<T> SignatureMap::DualRows(const std::vector<T> &X, int k) const
@@ -300,7 +300,8 @@ std::vector<char> RegionMeshInterface(mfem::ParFiniteElementSpace &parent_fespac
 // The message of a current interface which MatchSignatureBasis does not match to the saved
 // one (signatures as for MatchSignaturePoints): the point of a DOF of one of them at which
 // the other has none (a saved one first), in mesh length units (coordinates times
-// length_scale), or else their sizes.
+// length_scale), or else, with every DOF at a point of the other's (one to one), that
+// their bases differ.
 std::string InterfaceDiffersMessage(const std::vector<double> &current, int width,
                                     const std::vector<double> &saved, int saved_width,
                                     double length_scale, const std::string &model_path);

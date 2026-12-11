@@ -9,6 +9,7 @@
 #include <complex>
 #include <cstring>
 #include <filesystem>
+#include <functional>
 #include <initializer_list>
 #include <iterator>
 #include <limits>
@@ -371,15 +372,17 @@ std::string InterfaceDiffersMessage(const std::vector<double> &current, int widt
                        (*p)[0] * length_scale, (*p)[1] * length_scale,
                        (*p)[2] * length_scale, InterfaceMeshPath(model_path));
   }
-  return fmt::format(
-      "The interface (Gamma) of this run ({:d} DOFs) differs from that of the "
-      "saved substructuring model ({:d} DOFs): it must be identical between "
-      "the offline and online runs!",
-      current.size() / width, saved.size() / saved_width);
+  // Every DOF at a point of the other's, one to one (so as many).
+  return fmt::format("The interface (Gamma) of this run has its unknowns at the points of "
+                     "those of the saved substructuring model, but in other bases: its "
+                     "faces are divided or oriented otherwise. Mesh a redesigned region "
+                     "against the model's interface ({}) as it is, or rerun offline "
+                     "(without \"ModelFile\") to condense the environment again!",
+                     InterfaceMeshPath(model_path));
 }
 
-SignatureMap MatchSignatureBasis(const std::vector<double> &current,
-                                 const std::vector<double> &saved, int width, bool *matches)
+std::optional<SignatureMap> MatchSignatureBasis(const std::vector<double> &current,
+                                                const std::vector<double> &saved, int width)
 {
   MFEM_VERIFY(width == 3 || width == 12 || width == 13,
               "Unknown DOF signature width " << width << "!");
@@ -431,12 +434,18 @@ SignatureMap MatchSignatureBasis(const std::vector<double> &current,
   SignatureMap map;
   map.rows.assign(n, {});
   std::vector<char> used(n, 0), matched(n, 0);
+  // The candidate pairs (current, saved) within the tolerance, with their distance and
+  // sign.
+  struct Pair
+  {
+    int g, s;
+    double d, sign;
+  };
+  std::vector<Pair> pairs;
   for (int g = 0; g < n; g++)
   {
     const double *c = row(current, g);
     const double kc = key(c);
-    int best = -1;
-    double bd = tol * tol, bs = 1.0;
     auto it = std::lower_bound(order.begin(), order.end(), kc - window,
                                [&](int s, double x) { return ks[s] < x; });
     for (; it != order.end() && ks[*it] <= kc + window; ++it)
@@ -452,18 +461,101 @@ SignatureMap MatchSignatureBasis(const std::vector<double> &current,
       {
         dm = dp;  // H1 DOFs are not flipped
       }
-      if (!used[*it] && std::min(dp, dm) <= bd &&
-          (!nedelec || std::min(dp, dm) <= rel * rel * sn2[*it]))
+      const double d2 = std::min(dp, dm);
+      if (d2 <= tol * tol && (!nedelec || d2 <= rel * rel * sn2[*it]))
       {
-        best = *it;
-        bd = std::min(dp, dm);
-        bs = (dp <= dm) ? 1.0 : -1.0;
+        pairs.push_back({g, *it, std::sqrt(d2), (dp <= dm) ? 1.0 : -1.0});
       }
     }
-    if (best >= 0)
+  }
+  // The pairs in groups of the DOFs they join: a DOF with one candidate matches it, and a
+  // group of copies (of a vertex on a cracked boundary, whose positions an online run
+  // reproduces to the displacement of the crack only) matches with the least sum of
+  // distances, whatever the order of the DOFs (a large group by its nearest pairs first).
+  std::vector<int> group(2 * n);
+  std::iota(group.begin(), group.end(), 0);
+  auto find = [&](int x)
+  {
+    while (group[x] != x)
     {
-      used[best] = matched[g] = 1;
-      map.rows[g] = {{best, bs}};
+      x = group[x] = group[group[x]];
+    }
+    return x;
+  };
+  for (const auto &p : pairs)
+  {
+    group[find(p.g)] = find(n + p.s);
+  }
+  std::map<int, std::vector<Pair>> groups;
+  for (const auto &p : pairs)
+  {
+    groups[find(p.g)].push_back(p);
+  }
+  for (auto &[root, members] : groups)
+  {
+    std::vector<int> gs, ss;
+    for (const auto &p : members)
+    {
+      gs.push_back(p.g);
+      ss.push_back(p.s);
+    }
+    std::ranges::sort(gs);
+    gs.erase(std::unique(gs.begin(), gs.end()), gs.end());
+    std::ranges::sort(ss);
+    ss.erase(std::unique(ss.begin(), ss.end()), ss.end());
+    std::vector<const Pair *> chosen;
+    if (gs.size() <= 4 && ss.size() <= 4)
+    {
+      // Every assignment of the group's DOFs to distinct candidates, the most DOFs matched
+      // and then the least sum of distances.
+      std::vector<const Pair *> trial;
+      std::vector<char> taken(ss.size(), 0);
+      double best_sum = 0.0;
+      std::function<void(std::size_t, double)> assign = [&](std::size_t k, double sum)
+      {
+        if (k == gs.size())
+        {
+          if (trial.size() > chosen.size() ||
+              (trial.size() == chosen.size() && sum < best_sum))
+          {
+            chosen = trial;
+            best_sum = sum;
+          }
+          return;
+        }
+        assign(k + 1, sum);  // gs[k] unmatched
+        for (const auto &p : members)
+        {
+          const auto j = std::ranges::find(ss, p.s) - ss.begin();
+          if (p.g == gs[k] && !taken[j])
+          {
+            taken[j] = 1;
+            trial.push_back(&p);
+            assign(k + 1, sum + p.d);
+            trial.pop_back();
+            taken[j] = 0;
+          }
+        }
+      };
+      assign(0, 0.0);
+    }
+    else
+    {
+      std::ranges::sort(members, [](const Pair &a, const Pair &b)
+                        { return a.d < b.d || (a.d == b.d && a.s < b.s); });
+      for (const auto &p : members)
+      {
+        if (!matched[p.g] && !used[p.s])
+        {
+          matched[p.g] = used[p.s] = 1;
+          chosen.push_back(&p);
+        }
+      }
+    }
+    for (const Pair *p : chosen)
+    {
+      used[p->s] = matched[p->g] = 1;
+      map.rows[p->g] = {{p->s, p->sign}};
     }
   }
 
@@ -471,7 +563,6 @@ SignatureMap MatchSignatureBasis(const std::vector<double> &current,
   // tetrahedra, the two tangents at the face center, one of which may have matched): the
   // block M_g with current = M_g saved, M_g = C S^T (S S^T)^-1 for the signature blocks.
   bool ok = true;
-  double worst = 0.0;  // largest block residual
   if (std::find(matched.begin(), matched.end(), 0) != matched.end())
   {
     const auto pc = SignaturePoints(current, width), ps = SignaturePoints(saved, width);
@@ -538,7 +629,6 @@ SignatureMap MatchSignatureBasis(const std::vector<double> &current,
       mfem::Mult(CSt, SSt, Mg);
       mfem::Mult(Mg, Sm, R);
       R -= Cm;
-      worst = std::max(worst, R.MaxMaxNorm());
       ok = (R.MaxMaxNorm() <= tol);  // also false for a NaN residual
       if (!ok)
       {
@@ -569,17 +659,7 @@ SignatureMap MatchSignatureBasis(const std::vector<double> &current,
     }
   }
   ok = ok && std::find(used.begin(), used.end(), 0) == used.end();
-  if (matches)
-  {
-    *matches = ok;
-    return map;
-  }
-  const auto unmatched = std::count(matched.begin(), matched.end(), 0);
-  MFEM_VERIFY(ok, "Online interface DOFs do not match the saved model ("
-                      << unmatched << " of " << n
-                      << " not matched one to one, largest block residual " << worst
-                      << "): the interface (Gamma) must be identical!");
-  return map;
+  return ok ? std::optional<SignatureMap>(std::move(map)) : std::nullopt;
 }
 
 std::vector<char> BoundaryTrueDofs(mfem::ParFiniteElementSpace &fespace,

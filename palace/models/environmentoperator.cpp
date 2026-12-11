@@ -138,14 +138,13 @@ EnvironmentOperator::EnvironmentOperator(const IoData &iodata, SpaceOperator &sp
   // The interface, environment and ports of the model.
   const auto &nd = space_op.GetNDSpace().Get();
   const auto signatures = TrueDofSignatures(nd, ds->GetInterface().index, nG);
-  bool matches = model.nG == nG;
-  if (matches)
-  {
-    gamma_map = MatchSignatureBasis(signatures, model.signatures, model.sig_w, &matches);
-  }
-  MFEM_VERIFY(matches, InterfaceDiffersMessage(
+  auto matched = (model.nG == nG)
+                     ? MatchSignatureBasis(signatures, model.signatures, model.sig_w)
+                     : std::nullopt;
+  MFEM_VERIFY(matched, InterfaceDiffersMessage(
                            signatures, SignatureWidth(nd), model.signatures, model.sig_w,
                            iodata.units.GetMeshLengthRelativeScale(), sub.model_file));
+  gamma_map = std::move(*matched);
   saved_to_current.resize(nG);
   for (int g = 0; g < nG; g++)
   {
