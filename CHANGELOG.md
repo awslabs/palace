@@ -3465,6 +3465,18 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     a column's largest value) and `surface-response-uncovered-feature-energy.csv` (cells
     below 6e-51 J now read exactly 0).
 
+  - THE POINT LOCATOR'S CANDIDATES BY CELL on the new route of identification v2: the walls'
+    placement, the walk's centroid starts, the stations' seeds and the segment flood send a
+    point's query only to the ranks one of whose element boxes meets the point's cell (a
+    cell's first point goes to every rank whose routing boxes meet the cell, and each says
+    whether its own element boxes do), instead of to every rank whose routing boxes hold the
+    point; the same owner, element and reference coordinates for every point, to the bit, at
+    any cell length (`DistributedPointLocator`'s `cell_length`; the length from the mesh is 4
+    times the least over the ranks of a rank's mean element-box extent). The old route keeps
+    the routing boxes' candidates. A search that throws on one rank while answering, and a
+    contour point of the old route that no rank located, now stop every rank with the same
+    words (the domain-boundary exclusion's notch section hung at 4 and 8 ranks).
+
   - THE BATCHED INTERFACE EVALUATION of the interface response matrices (ruling AC-R2 Q4;
     always on): the N coefficients of the pass share, at each sample, the neighbour
     transformations and the normal made by the first one
