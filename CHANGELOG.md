@@ -887,7 +887,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     mode followed by its fingerprint with the lumped ports' |EPR|). A Maxwell batch's rows
     carry their settled test's records. The image bar of a sample on its element (1e-10 x
     the element's scale + 64 ulps) is one function, `ElementPointLocator::ImageOffAndBar`,
-    for the locators and the serving. Switch-off outputs unchanged.
+    for the locators and the serving. A KNOWN LIMIT, repaired in the next change: the settled
+    test's served-set term counts the whole weight of a served section run of which one piece
+    changed its serving between two levels, so on long runs a row can read `MARGINAL`
+    (`MOVING: OWNERS-CHANGED`) where it is settled: more cautious, never the reverse.
+    Switch-off outputs unchanged.
   - IDENTIFICATION v2, THE SERVING'S SAMPLE ON ITS ELEMENT: THE IMAGE DECIDES (lane
     idv2-census, named edits E-21, E-21a, E-21b, E-21c; rulings CN-R48, CN-R50, CN-R51):
     a sample of a target interface is a point of its boundary element when the image of
