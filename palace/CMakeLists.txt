@@ -42,9 +42,6 @@ set(PALACE_WITH_ENZYME OFF CACHE BOOL "Build Enzyme support for Palace unit test
 set(PALACE_FETCH_CATCH2 OFF CACHE BOOL "Download Catch2 for the unit tests instead of finding it")
 
 # Help find third-party dependencies
-set(MFEM_DIR "" CACHE STRING
-  "Path to MFEM installation or CMake package directory (not required if already on CMAKE_PREFIX_PATH)"
-)
 set(LIBCEED_DIR "" CACHE STRING
   "Path to libCEED build or installation directory (not required if already on CMAKE_PREFIX_PATH or PKG_CONFIG_PATH)"
 )
@@ -54,21 +51,15 @@ set(PETSC_DIR "" CACHE STRING
 set(SLEPC_DIR "" CACHE STRING
   "Path to SLEPc build or installation directory (not required if already on CMAKE_PREFIX_PATH or PKG_CONFIG_PATH)"
 )
-set(ARPACK_DIR "" CACHE STRING
-  "Path to ARPACK build or installation directory (not required if already on CMAKE_PREFIX_PATH)"
-)
 set(PARMETIS_DIR "" CACHE STRING
   "Path to ParMETIS build or installation directory, used with PALACE_WITH_PARMETIS (not required if already on CMAKE_PREFIX_PATH)"
-)
-set(ENZYME_DIR "" CACHE STRING
-  "Path to Enzyme build or installation directory (not required if already on CMAKE_PREFIX_PATH)"
 )
 
 # Find MFEM. The mfem target also links HYPRE, METIS, the sparse direct solvers, SUNDIALS,
 # GSLIB, Umpire, and the other libraries MFEM was built with. It can link Threads::Threads,
 # which MFEM's CMake package does not find.
 find_package(Threads REQUIRED)
-find_package(MFEM REQUIRED CONFIG HINTS "${MFEM_DIR}")
+find_package(MFEM REQUIRED CONFIG)
 message(STATUS "Found MFEM: ${MFEM_VERSION} in ${MFEM_DIR}")
 if(NOT MFEM_USE_MPI)
   message(FATAL_ERROR "Build requires MFEM with MPI support")
@@ -203,7 +194,7 @@ if(PALACE_WITH_ENZYME)
       "(got ${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION})"
     )
   endif()
-  find_package(Enzyme REQUIRED CONFIG HINTS "${ENZYME_DIR}")
+  find_package(Enzyme REQUIRED CONFIG)
   set(ENZYME_LLVM_VERSION
     "${Enzyme_LLVM_VERSION_MAJOR}.${Enzyme_LLVM_VERSION_MINOR}.${Enzyme_LLVM_VERSION_PATCH}"
   )
@@ -275,9 +266,6 @@ endif()
 
 # Find ARPACK
 if(PALACE_WITH_ARPACK)
-  if(NOT "${ARPACK_DIR}" STREQUAL "")
-    set(arpackng_ROOT ${ARPACK_DIR})
-  endif()
   find_package(arpackng REQUIRED CONFIG)
   message(STATUS "Found ARPACK: ${arpackng_VERSION} in ${arpackng_DIR}")
 elseif(NOT PALACE_WITH_SLEPC)
