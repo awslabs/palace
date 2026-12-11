@@ -916,104 +916,737 @@ CellIndicator CellFromArrays(const std::vector<int> &slots,
   return {std::move(segments), radius, tie_tolerance, slot, dimension};
 }
 
+std::size_t ReferenceValueTable::KeyHash::operator()(const Key &key) const noexcept
+{
+  // The element's address and the three coordinates' bits, mixed word by word.
+  std::uint64_t h = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(key.fe));
+  for (const auto word : key.x)
+  {
+    h ^= word + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
+  }
+  return static_cast<std::size_t>(h);
+}
+
+const ReferenceValueTable::Values &
+ReferenceValueTable::Get(const mfem::FiniteElement &fe, const mfem::IntegrationPoint &ip)
+{
+  const Key key{&fe,
+                {std::bit_cast<std::uint64_t>(ip.x), std::bit_cast<std::uint64_t>(ip.y),
+                 std::bit_cast<std::uint64_t>(ip.z)}};
+  if (const auto it = table.find(key); it != table.end())
+  {
+    return it->second;
+  }
+  Values &values = (table.size() < kMaxPoints) ? table[key] : scratch;
+  past_cap += (&values == &scratch) ? 1 : 0;
+  values.dshape.SetSize(fe.GetDof(), fe.GetDim());
+  fe.CalcDShape(ip, values.dshape);
+  if (with_shape)
+  {
+    values.shape.SetSize(fe.GetDof());
+    fe.CalcShape(ip, values.shape);
+  }
+  return values;
+}
+
+void ReferenceValueTable::Transform(const mfem::FiniteElement &fe,
+                                    const mfem::DenseMatrix &point_mat,
+                                    const mfem::IntegrationPoint &ip,
+                                    mfem::DenseMatrix &jacobian,
+                                    mfem::DenseMatrix &inverse_jacobian, double &weight,
+                                    mfem::Vector &x)
+{
+  // MFEM's steps (fem/eltrans.cpp) with the same functions on the same operands.
+  const Values &values = Get(fe, ip);
+  jacobian.SetSize(point_mat.Height(), values.dshape.Width());
+  mfem::Mult(point_mat, values.dshape, jacobian);
+  inverse_jacobian.SetSize(jacobian.Width(), jacobian.Height());
+  mfem::CalcInverse(jacobian, inverse_jacobian);
+  weight = jacobian.Weight();
+  x.SetSize(point_mat.Height());
+  point_mat.Mult(values.shape, x);
+}
+
+int ElementCandidateClass(mfem::ElementTransformation &T, const CellIndicator &cell)
+{
+  ElementMap map(T);
+  SubElement root = {};
+  for (int v = 1; v <= map.Dimension(); v++)
+  {
+    root[v][v - 1] = 1.0;
+  }
+  double c[3] = {}, r = 0.0;
+  map.Ball(root, c, r);
+  const CellIndicator near = cell.Near(c, r);
+  if (near.Empty())
+  {
+    return -1;
+  }
+  const int inside = near.Classify(c, r);
+  return (inside > 0) ? 1 : (inside < 0) ? -1 : 0;
+}
+
+namespace
+{
+
+// CALLER 1's work on one element (one routine for an element computed by its owner and for
+// one handed to another process: its results are a function of its inputs alone): the cut
+// rules, then at the two levels K = SUM over the rule's points of w |J| (grad N) eps
+// (grad N)^T, the fields' block V^T K V (n x n) and the element's volume and first moments.
+class CellMatrixKernel
+{
+public:
+  std::array<mfem::DenseMatrix, 2> contribution;
+  std::array<mfem::Vector, 2> element;
+  ReferenceValueTable field_values{false}, geometry_values{true};
+
+  // The element's cut rules; false when they hold no point.
+  bool Rules(const mfem::FiniteElement &fe, mfem::ElementTransformation &T,
+             const CellIndicator &cell, bool axisymmetric)
+  {
+    return BuildElementRules(T, cell, CallerRuleOrder(fe.GetOrder(), T, axisymmetric),
+                             rules);
+  }
+
+  // The contributions of the element whose rules were built last (values: ndof x n).
+  void Contributions(const mfem::FiniteElement &fe, mfem::IsoparametricTransformation &T,
+                     const mfem::DenseMatrix &values, const mfem::DenseMatrix &eps,
+                     bool axisymmetric);
+
+  // The element's record: at each level the upper triangle (i <= j, column by column) of
+  // its contribution, then its volume and first moments; what its owner adds
+  // (CellMatrixTotals).
+  void Pack(double *record) const
+  {
+    for (int l = 0; l < 2; l++)
+    {
+      const int n = contribution[l].Width();
+      for (int j = 0; j < n; j++)
+      {
+        for (int i = 0; i <= j; i++)
+        {
+          *record++ = contribution[l](i, j);
+        }
+      }
+      for (int d = 0; d < element[l].Size(); d++)
+      {
+        *record++ = element[l](d);
+      }
+    }
+  }
+
+private:
+  ElementRules rules;
+  mfem::DenseMatrix dshape, scaled, K, KV, jacobian, inverse_jacobian;
+  mfem::Vector x;
+};
+
+void CellMatrixKernel::Contributions(const mfem::FiniteElement &fe,
+                                     mfem::IsoparametricTransformation &T,
+                                     const mfem::DenseMatrix &values,
+                                     const mfem::DenseMatrix &eps, bool axisymmetric)
+{
+  const int ndof = fe.GetDof(), n = values.Width(), dim = eps.Height();
+  dshape.SetSize(ndof, dim);
+  scaled.SetSize(ndof, dim);
+  x.SetSize(dim);
+  for (int l = 0; l < 2; l++)
+  {
+    // K = sum over the rule's points of w |J| (grad N) eps (grad N)^T; then V^T K V.
+    K.SetSize(ndof);
+    K = 0.0;
+    element[l].SetSize(dim + 1);
+    element[l] = 0.0;
+    for (int i = 0; i < rules.level[l].GetNPoints(); i++)
+    {
+      const auto &ip = rules.level[l].IntPoint(i);
+      // CalcPhysDShape, T.Transform and T.Weight by MFEM's own steps, the elements' basis
+      // values kept by the point: the same functions on the same bits.
+      double weight = 0.0;
+      geometry_values.Transform(*T.GetFE(), T.GetPointMat(), ip, jacobian, inverse_jacobian,
+                                weight, x);
+      mfem::Mult(field_values.Get(fe, ip).dshape, inverse_jacobian, dshape);
+      double w = ip.weight * weight;
+      if (axisymmetric)
+      {
+        w *= RevolutionMeasure(x);
+      }
+      mfem::Mult(dshape, eps, scaled);
+      mfem::AddMult_a_ABt(w, scaled, dshape, K);
+      element[l](0) += w;
+      for (int d = 0; d < dim; d++)
+      {
+        element[l](d + 1) += w * x(d);
+      }
+    }
+    KV.SetSize(ndof, n);
+    mfem::Mult(K, values, KV);
+    contribution[l].SetSize(n);
+    mfem::MultAtB(values, KV, contribution[l]);
+  }
+}
+
+// CALLER 1's compensated totals on one process (CompensatedSum): each element's record
+// (CellMatrixKernel::Pack) enters them whole, in the order of the process's elements: the
+// sequence of addends of each total is the element loop's, wherever the element was
+// computed. The upper triangle is summed; the lower one is its mirror (the stored table
+// reads j >= i).
+class CellMatrixTotals
+{
+public:
+  CellMatrixTotals(int n, int dim) : n(n), dim(dim)
+  {
+    for (int l = 0; l < 2; l++)
+    {
+      matrix[l].resize(static_cast<std::size_t>(n) * (n + 1) / 2);
+      moments[l].resize(dim + 1);
+    }
+  }
+
+  // The doubles of one element's record.
+  int RecordSize() const { return 2 * (n * (n + 1) / 2 + dim + 1); }
+
+  void Add(const double *record)
+  {
+    for (int l = 0; l < 2; l++)
+    {
+      for (auto &entry : matrix[l])
+      {
+        entry.Add(0.5 * *record++);
+      }
+      for (auto &moment : moments[l])
+      {
+        moment.Add(*record++);
+      }
+    }
+  }
+
+  // The totals summed over the processes, as the element loop summed them before: the full
+  // n x n buffer (the upper triangle at its positions), then the lower triangle mirrored.
+  // This process's words first (CellMatrix::process_totals).
+  void Result(CellMatrix &result, MPI_Comm comm) const
+  {
+    for (int l = 0; l < 2; l++)
+    {
+      auto &words = result.process_totals[l];
+      words.clear();
+      for (const auto *totals : {&matrix[l], &moments[l]})
+      {
+        for (const auto &total : *totals)
+        {
+          words.push_back(total.sum);
+          words.push_back(total.compensation);
+        }
+      }
+      result.matrix[l].SetSize(n);
+      result.matrix[l] = 0.0;
+      for (int j = 0, p = 0; j < n; j++)
+      {
+        for (int i = 0; i <= j; i++, p++)
+        {
+          result.matrix[l](i, j) = matrix[l][p].Value();
+        }
+      }
+      result.moments[l].assign(dim + 1, 0.0);
+      for (int d = 0; d <= dim; d++)
+      {
+        result.moments[l][d] = moments[l][d].Value();
+      }
+      Mpi::GlobalSum(n * n, result.matrix[l].GetData(), comm);
+      Mpi::GlobalSum(dim + 1, result.moments[l].data(), comm);
+      for (int j = 0; j < n; j++)
+      {
+        for (int i = 0; i < j; i++)
+        {
+          result.matrix[l](j, i) = result.matrix[l](i, j);
+        }
+      }
+    }
+  }
+
+private:
+  int n, dim;
+  std::array<std::vector<CompensatedSum>, 2> matrix, moments;
+};
+
+// A stop raised on any process told on every process: the text of the lowest process that
+// has one is broadcast and every process stops with it (no process waits on one that left).
+void StopOnAnyProcessText(MPI_Comm comm, const std::string &text)
+{
+  int first = text.empty() ? Mpi::Size(comm) : Mpi::Rank(comm);
+  Mpi::GlobalMin(1, &first, comm);
+  if (first == Mpi::Size(comm))
+  {
+    return;
+  }
+  std::string told = (Mpi::Rank(comm) == first) ? text : std::string();
+  int length = static_cast<int>(told.size());
+  Mpi::Broadcast(1, &length, first, comm);
+  told.resize(static_cast<std::size_t>(length));
+  Mpi::Broadcast(length, told.data(), first, comm);
+  MFEM_ABORT(told);
+}
+
+// THE SPREAD OF CALLER 1: the elements a cell meets sit on few processes and the others
+// wait. A process holding much more than the mean (a giver) hands all its candidates to
+// processes below the mean (its takers), which compute them by the same kernel and return
+// each element's record; the giver adds them in its own element order.
+// The elements of a chunk: one message of inputs and one of records between the two.
+constexpr int kHandOutChunk = 64;
+// A cut element's weight against a whole element's 1 (its sub-elements' points at levels 2
+// and 3, an estimate): it balances the plan only; no value depends on it.
+constexpr std::int64_t kCutElementWeight = 10;
+constexpr int kInputsTag = 1, kRecordsTag = 2;
+
+// The plan, alike on every process (integer arithmetic on the gathered counts and weights).
+struct HandOutPlan
+{
+  bool stop = false;                  // a process failed in its candidate walk
+  std::vector<int> takers;            // this process's takers (chunk q -> taker q mod size)
+  int giver = -1, taker_index = -1;   // the giver this process serves, its place there
+  int giver_takers = 0;               // that giver's takers
+  std::int64_t giver_candidates = 0;  // that giver's candidates
+  int givers = 0, serving = 0;        // over the processes (the stage line)
+  std::int64_t handed_out = 0;
+  // The inputs a taker holds at most in one round (HandOutRounds): the caller's, alike.
+  std::size_t round_bytes = kCellMatrixRoundBytes;
+};
+
+// Givers: at least one chunk of candidates and a weight above giver_factor times the mean;
+// takers: below the mean, shared among the givers in proportion to the givers' weights, ONE
+// giver a taker (a taker waits on one process only). None when a process stopped or cannot
+// hand out (eligible: one order, simplices), at one process, or without a giver or a taker.
+HandOutPlan MakeHandOutPlan(MPI_Comm comm, std::int64_t count, std::int64_t weight,
+                            bool eligible, bool stop, double giver_factor)
+{
+  const int size = Mpi::Size(comm), rank = Mpi::Rank(comm);
+  const std::int64_t mine[4] = {count, weight, eligible ? 1 : 0, stop ? 1 : 0};
+  std::vector<std::int64_t> all(4 * static_cast<std::size_t>(size));
+  MPI_Allgather(mine, 4, MPI_INT64_T, all.data(), 4, MPI_INT64_T, comm);
+  HandOutPlan plan;
+  std::int64_t total = 0;
+  bool every_eligible = true;
+  for (int p = 0; p < size; p++)
+  {
+    total += all[4 * p + 1];
+    every_eligible = every_eligible && all[4 * p + 2] == 1;
+    plan.stop = plan.stop || all[4 * p + 3] == 1;
+  }
+  if (plan.stop || !every_eligible || size < 2 || total == 0)
+  {
+    return plan;
+  }
+  // w / mean = w size / total, in doubles alike on every process (exact below 2^53).
+  const auto above = [&](std::int64_t w)
+  { return static_cast<double>(w) * size > giver_factor * static_cast<double>(total); };
+  std::vector<int> givers, takers;
+  std::int64_t given = 0;
+  for (int p = 0; p < size; p++)
+  {
+    const std::int64_t c = all[4 * p], w = all[4 * p + 1];
+    if (c >= kHandOutChunk && above(w))
+    {
+      givers.push_back(p);
+      given += w;
+    }
+    else if (w * size < total)
+    {
+      takers.push_back(p);
+    }
+  }
+  std::int64_t cumulative = 0;
+  std::size_t begin = 0;
+  for (const int g : givers)
+  {
+    cumulative += all[4 * g + 1];
+    const auto end = static_cast<std::size_t>(static_cast<std::int64_t>(takers.size()) *
+                                              cumulative / given);
+    if (end == begin)
+    {
+      continue;  // no taker for this giver: it keeps its candidates
+    }
+    plan.givers++;
+    plan.serving += static_cast<int>(end - begin);
+    plan.handed_out += all[4 * g];
+    for (std::size_t k = begin; k < end; k++)
+    {
+      if (takers[k] == rank)
+      {
+        plan.giver = g;
+        plan.taker_index = static_cast<int>(k - begin);
+        plan.giver_takers = static_cast<int>(end - begin);
+        plan.giver_candidates = all[4 * g];
+      }
+    }
+    if (g == rank)
+    {
+      plan.takers.assign(takers.begin() + begin, takers.begin() + end);
+    }
+    begin = end;
+  }
+  return plan;
+}
+
+// A giver's chunks by rounds, alike on the giver and its takers: chunk q (candidates q c to
+// q c + c - 1, c = kHandOutChunk) goes to taker q mod takers; a round holds at most
+// per_round chunks a taker (round_bytes of inputs, kCellMatrixRoundBytes in a leg).
+struct HandOutRounds
+{
+  std::int64_t candidates, chunks, span;
+  int takers;
+  HandOutRounds(std::int64_t candidates, int takers, std::size_t chunk_doubles,
+                std::size_t round_bytes)
+    : candidates(candidates), chunks((candidates + kHandOutChunk - 1) / kHandOutChunk),
+      takers(takers)
+  {
+    const auto per_round =
+        std::max<std::size_t>(1, round_bytes / (sizeof(double) * chunk_doubles));
+    span = static_cast<std::int64_t>(per_round) * takers;
+  }
+  std::int64_t Rounds() const { return (chunks + span - 1) / span; }
+  std::int64_t First(std::int64_t round) const { return round * span; }
+  std::int64_t End(std::int64_t round) const
+  {
+    return std::min(chunks, (round + 1) * span);
+  }
+  int Elements(std::int64_t q) const
+  {
+    return static_cast<int>(
+        std::min<std::int64_t>(kHandOutChunk, candidates - q * kHandOutChunk));
+  }
+};
+
+// One cell's pass on one process (CALLER 1): its candidates, then its elements computed in
+// place or handed out, and its giver's elements served, into its compensated totals. A
+// failure leaves its text in `stop` (StopOnAnyProcessText tells it on every process).
+class CellMatrixPass
+{
+public:
+  CellMatrixPass(mfem::ParFiniteElementSpace &fespace,
+                 const std::vector<const mfem::Vector *> &fields,
+                 const Permittivity &epsilon, const CellIndicator &cell, bool axisymmetric);
+
+  void Candidates();
+  void InPlace();
+  void HandOut(const HandOutPlan &plan, MPI_Comm comm);
+  void Serve(const HandOutPlan &plan, MPI_Comm comm);
+
+  std::vector<int> candidates;  // this process's elements, in its order
+  std::int64_t weight = 0;
+  bool eligible = true;  // its elements are the collections' simplex elements, one order
+  std::string stop;
+  CellMatrixKernel kernel;
+  CellMatrixTotals totals;
+
+private:
+  // A giver's inputs of element e: its transformation's point matrix (dim x gdof), its
+  // permittivity (by its attribute, on this its owner), the fields' values on its dofs.
+  void Pack(int e, double *inputs);
+  // A taker's work on one handed-out element; false when its rules hold no point.
+  bool Compute(const double *inputs, double *record);
+  void Fail(const std::exception &error);
+  // The inputs and the records of one chunk, each led by its status (0, or 1: failed).
+  std::size_t ChunkInputs() const { return 1 + kHandOutChunk * input_doubles; }
+  std::size_t ChunkRecords() const { return 1 + kHandOutChunk * (1 + record_doubles); }
+
+  mfem::ParFiniteElementSpace &fespace;
+  mfem::ParMesh &mesh;
+  const std::vector<const mfem::Vector *> &fields;
+  const Permittivity &epsilon;
+  const CellIndicator &cell;
+  const bool axisymmetric;
+  const int n, dim;
+  const mfem::FiniteElement *field_fe = nullptr, *geometry_fe = nullptr;
+  int ndof = 0, gdof = 0;
+  std::size_t input_doubles = 0, record_doubles = 0;
+  mfem::IsoparametricTransformation T;
+  mfem::Array<int> vdofs;
+  mfem::DenseMatrix values, eps;
+  mfem::Vector column;
+  std::vector<double> record;
+};
+
+CellMatrixPass::CellMatrixPass(mfem::ParFiniteElementSpace &fespace,
+                               const std::vector<const mfem::Vector *> &fields,
+                               const Permittivity &epsilon, const CellIndicator &cell,
+                               bool axisymmetric)
+  : totals(static_cast<int>(fields.size()), fespace.GetParMesh()->SpaceDimension()),
+    fespace(fespace), mesh(*fespace.GetParMesh()), fields(fields), epsilon(epsilon),
+    cell(cell), axisymmetric(axisymmetric), n(static_cast<int>(fields.size())),
+    dim(mesh.SpaceDimension())
+{
+  // The elements a taker builds from its giver's inputs: the collections' simplex elements
+  // (Mesh::GetElementTransformation's choice for the geometry's element).
+  const auto geom =
+      (mesh.Dimension() == 3) ? mfem::Geometry::TETRAHEDRON : mfem::Geometry::TRIANGLE;
+  const mfem::GridFunction *nodes = mesh.GetNodes();
+  field_fe = fespace.FEColl()->FiniteElementForGeometry(geom);
+  geometry_fe = nodes ? nodes->FESpace()->FEColl()->FiniteElementForGeometry(geom)
+                      : mfem::Mesh::GetTransformationFEforElementType(
+                            mfem::Element::TypeFromGeometry(geom));
+  eligible = field_fe && geometry_fe && !fespace.IsVariableOrder() &&
+             fespace.GetVDim() == 1 && !mesh.NURBSext &&
+             (!nodes || !nodes->FESpace()->IsVariableOrder());
+  ndof = field_fe ? field_fe->GetDof() : 0;
+  gdof = geometry_fe ? geometry_fe->GetDof() : 0;
+  input_doubles = static_cast<std::size_t>(dim * gdof + dim * dim + ndof * n);
+  record_doubles = static_cast<std::size_t>(totals.RecordSize());
+  record.resize(record_doubles);
+  eps.SetSize(dim);  // a Permittivity reads its size (dim x dim) from the matrix it fills
+}
+
+void CellMatrixPass::Fail(const std::exception &error)
+{
+  stop = fmt::format("Electrostatic \"CellMatrix\", process {:d}: {}",
+                     Mpi::Rank(mesh.GetComm()), error.what());
+}
+
+void CellMatrixPass::Candidates()
+{
+  try
+  {
+    for (int e = 0; e < mesh.GetNE(); e++)
+    {
+      mesh.GetElementTransformation(e, &T);
+      const int kind = ElementCandidateClass(T, cell);
+      if (kind < 0)
+      {
+        continue;
+      }
+      candidates.push_back(e);
+      weight += (kind > 0) ? 1 : kCutElementWeight;
+      eligible = eligible && fespace.GetFE(e) == field_fe && T.GetFE() == geometry_fe;
+    }
+  }
+  catch (const std::exception &error)
+  {
+    Fail(error);
+  }
+}
+
+void CellMatrixPass::InPlace()
+{
+  for (std::size_t c = 0; c < candidates.size() && stop.empty(); c++)
+  {
+    try
+    {
+      const int e = candidates[c];
+      const mfem::FiniteElement &fe = *fespace.GetFE(e);
+      mesh.GetElementTransformation(e, &T);
+      if (!kernel.Rules(fe, T, cell, axisymmetric))
+      {
+        continue;
+      }
+      // The fields' values on the element's dofs (ndof x n).
+      fespace.GetElementVDofs(e, vdofs);
+      values.SetSize(fe.GetDof(), n);
+      for (int i = 0; i < n; i++)
+      {
+        fields[i]->GetSubVector(vdofs, column);
+        values.SetCol(i, column);
+      }
+      epsilon(mesh.GetAttribute(e), eps);
+      kernel.Contributions(fe, T, values, eps, axisymmetric);
+      kernel.Pack(record.data());
+      totals.Add(record.data());
+    }
+    catch (const std::exception &error)
+    {
+      Fail(error);
+    }
+  }
+}
+
+void CellMatrixPass::Pack(int e, double *inputs)
+{
+  mesh.GetElementTransformation(e, &T);
+  const mfem::DenseMatrix &points = T.GetPointMat();
+  inputs = std::copy(points.GetData(), points.GetData() + dim * gdof, inputs);
+  epsilon(mesh.GetAttribute(e), eps);
+  inputs = std::copy(eps.GetData(), eps.GetData() + dim * dim, inputs);
+  fespace.GetElementVDofs(e, vdofs);
+  for (int i = 0; i < n; i++)
+  {
+    fields[i]->GetSubVector(vdofs, column);
+    inputs = std::copy(column.GetData(), column.GetData() + ndof, inputs);
+  }
+}
+
+bool CellMatrixPass::Compute(const double *inputs, double *out)
+{
+  // The owner's transformation rebuilt from its element and point matrix (the same bits).
+  T.SetFE(geometry_fe);
+  T.GetPointMat().SetSize(dim, gdof);
+  std::copy(inputs, inputs + dim * gdof, T.GetPointMat().GetData());
+  T.Reset();
+  if (!kernel.Rules(*field_fe, T, cell, axisymmetric))
+  {
+    return false;
+  }
+  inputs += dim * gdof;
+  eps.SetSize(dim);
+  std::copy(inputs, inputs + dim * dim, eps.GetData());
+  inputs += dim * dim;
+  values.SetSize(ndof, n);
+  std::copy(inputs, inputs + ndof * n, values.GetData());
+  kernel.Contributions(*field_fe, T, values, eps, axisymmetric);
+  kernel.Pack(out);
+  return true;
+}
+
+void CellMatrixPass::HandOut(const HandOutPlan &plan, MPI_Comm comm)
+{
+  const int takers = static_cast<int>(plan.takers.size());
+  const HandOutRounds rounds(static_cast<std::int64_t>(candidates.size()), takers,
+                             ChunkInputs(), plan.round_bytes);
+  std::vector<double> inputs(ChunkInputs()), records(ChunkRecords());
+  for (std::int64_t round = 0; round < rounds.Rounds(); round++)
+  {
+    // The round's inputs, taker by taker in its chunks' order (a failure: status 1 only).
+    for (int h = 0; h < takers; h++)
+    {
+      for (auto q = rounds.First(round) + h; q < rounds.End(round); q += takers)
+      {
+        const int k = rounds.Elements(q);
+        try
+        {
+          for (int i = 0; i < k && stop.empty(); i++)
+          {
+            Pack(candidates[q * kHandOutChunk + i], &inputs[1 + i * input_doubles]);
+          }
+        }
+        catch (const std::exception &error)
+        {
+          Fail(error);
+        }
+        inputs[0] = stop.empty() ? 0.0 : 1.0;
+        const std::size_t count = stop.empty() ? 1 + k * input_doubles : 1;
+        MPI_Send(inputs.data(), static_cast<int>(count), MPI_DOUBLE, plan.takers[h],
+                 kInputsTag, comm);
+      }
+    }
+    // The round's records in chunk order: each element's enters the totals at its place.
+    for (auto q = rounds.First(round); q < rounds.End(round); q++)
+    {
+      MPI_Recv(records.data(), static_cast<int>(records.size()), MPI_DOUBLE,
+               plan.takers[q % takers], kRecordsTag, comm, MPI_STATUS_IGNORE);
+      const int k = rounds.Elements(q);
+      const double *r = &records[1 + k];
+      for (int i = 0; i < k && records[0] == 0.0 && stop.empty(); i++)
+      {
+        if (records[1 + i] != 0.0)  // the element met the cell
+        {
+          totals.Add(r);
+          r += record_doubles;
+        }
+      }
+    }
+  }
+}
+
+void CellMatrixPass::Serve(const HandOutPlan &plan, MPI_Comm comm)
+{
+  const HandOutRounds rounds(plan.giver_candidates, plan.giver_takers, ChunkInputs(),
+                             plan.round_bytes);
+  std::vector<double> job, records(ChunkRecords());
+  std::vector<std::int64_t> chunks;
+  for (std::int64_t round = 0; round < rounds.Rounds(); round++)
+  {
+    // This taker's chunks of the round, received whole before any is computed.
+    chunks.clear();
+    for (auto q = rounds.First(round) + plan.taker_index; q < rounds.End(round);
+         q += plan.giver_takers)
+    {
+      chunks.push_back(q);
+    }
+    job.resize(chunks.size() * ChunkInputs());
+    for (std::size_t j = 0; j < chunks.size(); j++)
+    {
+      MPI_Recv(&job[j * ChunkInputs()], static_cast<int>(ChunkInputs()), MPI_DOUBLE,
+               plan.giver, kInputsTag, comm, MPI_STATUS_IGNORE);
+    }
+    // Each chunk's records (its status, a flag an element, the records of those that met
+    // the cell), sent before the next chunk is computed.
+    for (std::size_t j = 0; j < chunks.size(); j++)
+    {
+      const double *in = &job[j * ChunkInputs()];
+      const int k = rounds.Elements(chunks[j]);
+      double *r = &records[1 + k];
+      records[0] = 1.0;
+      try
+      {
+        for (int i = 0; i < k && in[0] == 0.0 && stop.empty(); i++)
+        {
+          const bool met = Compute(in + 1 + i * input_doubles, r);
+          records[1 + i] = met ? 1.0 : 0.0;
+          r += met ? record_doubles : 0;
+        }
+        records[0] = (in[0] == 0.0 && stop.empty()) ? 0.0 : 1.0;
+      }
+      catch (const std::exception &error)
+      {
+        Fail(error);
+      }
+      const std::size_t count =
+          (records[0] == 0.0) ? static_cast<std::size_t>(r - records.data()) : 1;
+      MPI_Send(records.data(), static_cast<int>(count), MPI_DOUBLE, plan.giver, kRecordsTag,
+               comm);
+    }
+  }
+}
+
+}  // namespace
+
 CellMatrix AssembleCellMatrix(mfem::ParFiniteElementSpace &fespace,
                               const std::vector<const mfem::Vector *> &fields,
                               const Permittivity &epsilon, const CellIndicator &cell,
-                              bool axisymmetric)
+                              bool axisymmetric, double giver_factor,
+                              std::size_t round_bytes)
 {
   auto &mesh = *fespace.GetParMesh();
+  const MPI_Comm comm = mesh.GetComm();
   VerifyAxisymmetric(mesh, axisymmetric);
-  const int n = static_cast<int>(fields.size()), dim = mesh.SpaceDimension();
+  // BuildElementRules's check, made on every process before any element.
+  MFEM_VERIFY(cell.Dimension() == mesh.Dimension(),
+              "The cut cell's dimension is not the mesh's!");
+  CellMatrixPass pass(fespace, fields, epsilon, cell, axisymmetric);
+  pass.Candidates();
+  auto plan = MakeHandOutPlan(comm, static_cast<std::int64_t>(pass.candidates.size()),
+                              pass.weight, pass.eligible, !pass.stop.empty(), giver_factor);
+  plan.round_bytes = round_bytes;  // the same on every process (the caller's)
+  if (plan.givers > 0)
+  {
+    // The hand-out's messages on a communicator of their own.
+    MPI_Comm spread;
+    MPI_Comm_dup(comm, &spread);
+    if (!plan.takers.empty())
+    {
+      pass.HandOut(plan, spread);  // a giver keeps none of its candidates
+    }
+    else if (plan.giver >= 0)
+    {
+      pass.Serve(plan, spread);  // a taker serves its giver before its own candidates
+    }
+    MPI_Comm_free(&spread);
+  }
+  if (!plan.stop && plan.takers.empty())
+  {
+    pass.InPlace();
+  }
+  StopOnAnyProcessText(comm, pass.stop);
   CellMatrix result;
-  for (int l = 0; l < 2; l++)
-  {
-    result.matrix[l].SetSize(n);
-    result.matrix[l] = 0.0;
-    result.moments[l].assign(dim + 1, 0.0);
-  }
-  // Each element's contribution is summed whole into compensated totals (CompensatedSum).
-  std::array<std::vector<CompensatedSum>, 2> matrix, moments;
-  for (int l = 0; l < 2; l++)
-  {
-    matrix[l].resize(n * n);
-    moments[l].resize(dim + 1);
-  }
-  mfem::IsoparametricTransformation T;
-  ElementRules rules;
-  mfem::Array<int> vdofs;
-  mfem::DenseMatrix values, dshape, scaled, K, KV, contribution(n), eps(dim);
-  mfem::Vector column, x(dim), element(dim + 1);
-  for (int e = 0; e < mesh.GetNE(); e++)
-  {
-    const mfem::FiniteElement &fe = *fespace.GetFE(e);
-    mesh.GetElementTransformation(e, &T);
-    if (!BuildElementRules(T, cell, CallerRuleOrder(fe.GetOrder(), T, axisymmetric), rules))
-    {
-      continue;
-    }
-    // The fields' values on the element's dofs (ndof x n).
-    fespace.GetElementVDofs(e, vdofs);
-    const int ndof = fe.GetDof();
-    values.SetSize(ndof, n);
-    for (int i = 0; i < n; i++)
-    {
-      fields[i]->GetSubVector(vdofs, column);
-      values.SetCol(i, column);
-    }
-    epsilon(mesh.GetAttribute(e), eps);
-    dshape.SetSize(ndof, dim);
-    scaled.SetSize(ndof, dim);
-    for (int l = 0; l < 2; l++)
-    {
-      // K = sum over the rule's points of w |J| (grad N) eps (grad N)^T; M += 1/2 V^T K V.
-      K.SetSize(ndof);
-      K = 0.0;
-      element = 0.0;
-      for (int i = 0; i < rules.level[l].GetNPoints(); i++)
-      {
-        const auto &ip = rules.level[l].IntPoint(i);
-        T.SetIntPoint(&ip);
-        fe.CalcPhysDShape(T, dshape);
-        T.Transform(ip, x);
-        double w = ip.weight * T.Weight();
-        if (axisymmetric)
-        {
-          w *= RevolutionMeasure(x);
-        }
-        mfem::Mult(dshape, eps, scaled);
-        mfem::AddMult_a_ABt(w, scaled, dshape, K);
-        element(0) += w;
-        for (int d = 0; d < dim; d++)
-        {
-          element(d + 1) += w * x(d);
-        }
-      }
-      KV.SetSize(ndof, n);
-      mfem::Mult(K, values, KV);
-      mfem::MultAtB(values, KV, contribution);
-      for (int k = 0; k < n * n; k++)
-      {
-        matrix[l][k].Add(0.5 * contribution.GetData()[k]);
-      }
-      for (int d = 0; d <= dim; d++)
-      {
-        moments[l][d].Add(element(d));
-      }
-    }
-  }
-  for (int l = 0; l < 2; l++)
-  {
-    for (int k = 0; k < n * n; k++)
-    {
-      result.matrix[l].GetData()[k] = matrix[l][k].Value();
-    }
-    for (int d = 0; d <= dim; d++)
-    {
-      result.moments[l][d] = moments[l][d].Value();
-    }
-    Mpi::GlobalSum(n * n, result.matrix[l].GetData(), mesh.GetComm());
-    Mpi::GlobalSum(dim + 1, result.moments[l].data(), mesh.GetComm());
-  }
+  pass.totals.Result(result, comm);
+  const auto &kernel = pass.kernel;
+  std::int64_t work[2] = {
+      static_cast<std::int64_t>(kernel.field_values.Kept() + kernel.geometry_values.Kept()),
+      static_cast<std::int64_t>(kernel.field_values.PastCap() +
+                                kernel.geometry_values.PastCap())};
+  Mpi::GlobalSum(2, work, comm);
+  result.points_kept = work[0];
+  result.points_past_cap = work[1];
+  result.elements_handed_out = plan.handed_out;
+  result.givers = plan.givers;
+  result.takers = plan.serving;
   return result;
 }
 
