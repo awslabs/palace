@@ -4,6 +4,8 @@
 #include "boundarymodeoperator.hpp"
 
 #include <algorithm>
+#include <string_view>
+#include <utility>
 #include <vector>
 #include "fem/multigrid.hpp"
 #include "linalg/operator.hpp"
@@ -118,42 +120,36 @@ void BoundaryModeOperator::CheckBoundaryProperties() const
   const auto &pmesh = solve_mesh->Get();
   const int bdr_attr_max = pmesh.bdr_attributes.Size() ? pmesh.bdr_attributes.Max() : 0;
   const auto &boundaries = iodata.boundaries;
-  std::vector<int> count(bdr_attr_max, 0);
-  auto Add = [&](std::vector<int> attributes)
+  std::vector<std::pair<std::string_view, mfem::Array<int>>> conditions;
+  auto Add = [&](std::string_view name, const std::vector<int> &attributes)
   {
-    std::ranges::sort(attributes);
-    const auto [first, last] = std::ranges::unique(attributes);
-    attributes.erase(first, last);
+    auto &marker = conditions.emplace_back(name, mfem::Array<int>(bdr_attr_max)).second;
+    marker = 0;
     for (auto attr : attributes)
     {
       if (attr > 0 && attr <= bdr_attr_max &&
           std::ranges::find(boundaries.auxpec.attributes, attr) ==
               boundaries.auxpec.attributes.end())
       {
-        count[attr - 1]++;
+        marker[attr - 1] = 1;
       }
     }
   };
-  Add(boundaries.pec.attributes);
-  Add(boundaries.farfield.attributes);
+  Add("PEC", boundaries.pec.attributes);
+  Add("Absorbing", boundaries.farfield.attributes);
   for (const auto &data : boundaries.conductivity)
   {
-    Add(data.attributes);
+    Add("Conductivity", data.attributes);
   }
   for (const auto &data : boundaries.impedance)
   {
-    Add(data.attributes);
+    Add("Impedance", data.attributes);
   }
   for (const auto &data : boundaries.rational_impedance)
   {
-    Add(data.attributes);
+    Add("RationalImpedance", data.attributes);
   }
-  for (int i = 0; i < bdr_attr_max; i++)
-  {
-    MFEM_VERIFY(count[i] <= 1, "Boundary attribute "
-                                   << i + 1
-                                   << " should not be specified with multiple BC!");
-  }
+  mesh::CheckUniqueBoundaryConditions(conditions);
 }
 
 void BoundaryModeOperator::SetUpFESpaces(const std::vector<std::unique_ptr<Mesh>> &mesh)
