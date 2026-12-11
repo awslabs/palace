@@ -22,13 +22,18 @@ docs:
 	$(JULIA) --project=docs -e 'using Pkg; Pkg.instantiate()'
 	$(JULIA) --project=docs --color=yes docs/make.jl
 
+# MMS verification snapshot. MMS_PROBLEMS selects a subset, e.g.
+# `make docs-mms-refresh BUILD_DIR=build MMS_PROBLEMS="magnetostatic driven"`.
+MMS_PROBLEMS ?= electrostatic magnetostatic driven
+MMS_PROBLEM_ARGS = $(foreach problem,$(MMS_PROBLEMS),--problem $(problem))
+
 docs-mms-data:
-	$(JULIA) --project=examples docs/generate_electrostatic_mms_data.jl \
+	$(JULIA) --project=examples docs/generate_mms_data.jl \
 	  --test-exe "$(BUILD_DIR)/palace-build/test/unit/palace-unit-tests" \
-	  --out "$(abspath docs/src/assets/verification/electrostatic_mms.csv)"
+	  --data-dir "$(abspath docs/src/assets/verification)" $(MMS_PROBLEM_ARGS)
 
 docs-mms-plots:
-	$(JULIA) --project=examples docs/generate_electrostatic_mms_plots.jl
+	$(JULIA) --project=examples docs/generate_mms_plots.jl $(MMS_PROBLEM_ARGS)
 
 docs-mms-refresh: docs-mms-data
 	$(MAKE) docs-mms-plots

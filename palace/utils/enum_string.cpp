@@ -164,6 +164,10 @@ PALACE_ENUM_STRING_DEFINE(MaterialProperty,
                            {MaterialProperty::PERMEABILITY, "Permeability"},
                            {MaterialProperty::LONDON_DEPTH, "LondonDepth"}})
 
+PALACE_ENUM_STRING_DEFINE(InteriorBoundaryOutput,
+                          {{InteriorBoundaryOutput::AVERAGE, "Average"},
+                           {InteriorBoundaryOutput::TWO_SIDED, "TwoSided"}})
+
 #undef PALACE_ENUM_STRING_DEFINE
 
 }  // namespace palace

@@ -13,6 +13,7 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -41,6 +42,23 @@ namespace
 // Floating point precision for mesh IO. This precision is important, make sure nothing is
 // lost!
 constexpr auto MSH_FLT_PRECISION = std::numeric_limits<double>::max_digits10;
+
+// Meshes saved to the output directory are gzip-compressed when MFEM is built with zlib,
+// and written uncompressed otherwise. MFEM detects gzip from the file's magic bytes on
+// read, so a saved mesh reads back as an input mesh regardless of its name.
+#if defined(MFEM_USE_ZLIB)
+constexpr bool COMPRESS_SAVED_MESH = true;
+#else
+constexpr bool COMPRESS_SAVED_MESH = false;
+#endif
+
+// The path of a mesh saved to the output directory: the input mesh name with the given
+// suffix, and the ".meshgz" extension when compressed, or ".mesh" otherwise.
+fs::path SavedMeshPath(const IoData &, std::string_view = {});
+
+// Write the mesh of the root process of the communicator to a file as a serial mesh: a
+// parallel mesh must have all of its elements on the root. Collective.
+void WriteSerialMesh(const fs::path &, MPI_Comm, const mfem::Mesh &);
 
 // Load the serial mesh from disk.
 std::unique_ptr<mfem::Mesh> LoadMesh(const std::string &, bool,
@@ -3139,46 +3157,26 @@ double RebalanceMesh(const IoData &iodata, std::unique_ptr<mfem::ParMesh> &mesh,
 
   if (iodata.model.refinement.save_adapt_mesh)
   {
-    // Write the mesh to disk as one serial file. When MFEM is built with zlib the mesh
-    // is gzip-compressed and written with a ".meshgz" extension; MFEM detects gzip from the
-    // file's magic bytes on read, so a restart reopens it transparently regardless of the
-    // name. Without zlib it is written uncompressed as ".mesh".
-    auto sfile = fs::path(iodata.problem.output) / fs::path(iodata.model.mesh).stem();
-#if defined(MFEM_USE_ZLIB)
-    constexpr bool compress_mesh = true;
-    sfile += ".meshgz";
-#else
-    constexpr bool compress_mesh = false;
-    sfile += ".mesh";
-#endif
-
+    // Write the mesh to disk as one file, in parallel for a nonconforming mesh if possible.
+    const auto sfile = SavedMeshPath(iodata);
     auto PrintSerial = [&](mfem::Mesh &smesh)
     {
       // The gathered serial mesh holds all elements on the root rank, so the counts are
       // exact global topological counts. Compute before writing (the counts are
-      // scale-invariant, so dimensionalization inside the write is irrelevant).
+      // scale-invariant, so the dimensionalization is irrelevant).
       if (out_counts != nullptr && Mpi::Root(comm))
       {
         FillMeshEntityCounts(smesh, *out_counts);
       }
-      BlockTimer bt(Timer::IO);
-      WriteRootOutputFile(
-          sfile, comm,
-          [&](std::ostream &stream)
-          {
-            stream << std::scientific;
-            stream.precision(MSH_FLT_PRECISION);
-            mesh::DimensionalizeMesh(smesh, iodata.units.GetMeshLengthRelativeScale());
-            smesh.Mesh::Print(
-                stream);  // Do not need to nondimensionalize the temporary mesh
-          },
-          compress_mesh);
+      // Do not need to nondimensionalize the temporary mesh.
+      mesh::DimensionalizeMesh(smesh, iodata.units.GetMeshLengthRelativeScale());
+      WriteSerialMesh(sfile, comm, smesh);
     };
 
     std::string reason;
     if (mesh->Nonconforming() &&
         !PrintParallelNCMesh(*mesh, iodata.units.GetMeshLengthRelativeScale(),
-                             sfile.string(), compress_mesh, out_counts, &reason))
+                             sfile.string(), COMPRESS_SAVED_MESH, out_counts, &reason))
     {
       static bool warned = false;
       if (!warned)
@@ -3211,10 +3209,37 @@ double RebalanceMesh(const IoData &iodata, std::unique_ptr<mfem::ParMesh> &mesh,
   return ratio;
 }
 
+fs::path PreprocessedMeshPath(const IoData &iodata)
+{
+  return SavedMeshPath(iodata, "_preprocessed");
+}
+
 }  // namespace mesh
 
 namespace
 {
+
+fs::path SavedMeshPath(const IoData &iodata, std::string_view suffix)
+{
+  auto path = fs::path(iodata.problem.output) / fs::path(iodata.model.mesh).stem();
+  path += suffix;
+  path += COMPRESS_SAVED_MESH ? ".meshgz" : ".mesh";
+  return path;
+}
+
+void WriteSerialMesh(const fs::path &path, MPI_Comm comm, const mfem::Mesh &mesh)
+{
+  BlockTimer bt(Timer::IO);
+  WriteRootOutputFile(
+      path, comm,
+      [&](std::ostream &stream)
+      {
+        stream << std::scientific;
+        stream.precision(MSH_FLT_PRECISION);
+        mesh.Mesh::Print(stream);
+      },
+      COMPRESS_SAVED_MESH);
+}
 
 std::unique_ptr<mfem::Mesh> LoadMesh(const std::string &mesh_file, bool remove_curvature,
                                      const config::BoundaryData &boundaries)
@@ -5689,17 +5714,11 @@ int AddInterfaceBdrElements(IoData &iodata, std::unique_ptr<mfem::Mesh> &orig_me
     }
   }
 
-  // Export mesh after pre-processing, before cracking boundary elements.
+  // Export the mesh before cracking, as SaveAdaptMesh saves an adapted mesh. Not every
+  // process holds the serial mesh here, so the root writes it alone.
   if (iodata.model.export_prerefined_mesh && Mpi::Root(comm))
   {
-    auto meshfile =
-        fs::path(iodata.model.mesh).replace_extension().string() + "_preprocessed.mesh";
-    WriteOutputFile(meshfile,
-                    [&](std::ostream &fo)
-                    {
-                      fo.precision(MSH_FLT_PRECISION);
-                      orig_mesh->Print(fo);
-                    });
+    WriteSerialMesh(mesh::PreprocessedMeshPath(iodata), MPI_COMM_SELF, *orig_mesh);
   }
 
   // Create the new mesh. We can't just add the new vertices and boundary elements to the

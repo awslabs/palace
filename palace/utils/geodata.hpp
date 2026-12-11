@@ -12,6 +12,7 @@
 #include <utility>
 #include <vector>
 #include <mfem.hpp>
+#include "utils/filesystem.hpp"
 
 namespace palace
 {
@@ -49,6 +50,10 @@ class NodalFields;
 // preparation; the mesh is then read whole.
 std::unique_ptr<mfem::Mesh> Load(IoData &iodata, MPI_Comm comm, bool parallel_nc = true,
                                  NodalFields *fields = nullptr);
+
+// The path of the mesh which Load exports to the output directory before cracking it, with
+// config["Model"]["ExportPrerefinedMesh"].
+fs::path PreprocessedMeshPath(const IoData &iodata);
 
 // Interior conductivity boundary attributes without "Crack" (all of their elements are
 // interior), which are uncracked sheets by default. Serial mesh, no communication.

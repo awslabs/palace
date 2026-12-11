@@ -353,7 +353,8 @@ For our electrostatic problem, we define:
   - Two `Terminal` surfaces (one for each sphere)
 
 `Terminals` are particularly important for `Electrostatic` simulations. *Palace*
-activates each terminal sequentially (applying a unit of potential and grounding
+activates each terminal sequentially (applying a
+[unit of potential](guide/problem.md#Electrostatic-problems), about 19.41 V, and grounding
 all the other ones) and solves Maxwell's equations. Each of these steps adds a
 new row to the output CSV files.
 
@@ -482,7 +483,8 @@ nothing # hide
 
 The first column `i` indicates the iteration and corresponds to the `Index`
 associated to each `Terminal`, whereas the `[1]` in column headers corresponds
-to the `Index` we specified in the `Probe` section.
+to the `Index` we specified in the `Probe` section. These fields are for the
+terminal voltage of about 19.41 V written to `terminal-V.csv`, not for 1 V.
 
 One of the key outputs of the `Electrostatics` problem type is the capacitance
 matrix, saved in `terminal-C.csv`:

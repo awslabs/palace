@@ -32,7 +32,8 @@ namespace palace
 
 using json = nlohmann::json;
 
-fs::path SaveIteration(MPI_Comm comm, const fs::path &output_dir, int step, int width)
+fs::path SaveIteration(MPI_Comm comm, const fs::path &output_dir, int step, int width,
+                       const fs::path &keep)
 {
   BlockTimer bt(Timer::IO);
   Mpi::Barrier(comm);  // Wait for all processes to write postprocessing files
@@ -92,11 +93,11 @@ fs::path SaveIteration(MPI_Comm comm, const fs::path &output_dir, int step, int 
               fs::copy(path, dest, fs::copy_options::overwrite_existing);
             }
           }
-          else if (fname.ends_with("_resolved.json"))
+          else if (fname.ends_with("_resolved.json") || path.filename() == keep.filename())
           {
-            // The resolved configuration is a global record of the run, not per-iteration
-            // output. Leave it in the top-level output folder rather than moving it into an
-            // iteration subfolder and symlinking back.
+            // The resolved configuration and the exported mesh are global records of the
+            // run, not per-iteration output. Leave them in the top-level output folder
+            // rather than moving them into an iteration subfolder and symlinking back.
             continue;
           }
           else
@@ -371,9 +372,13 @@ void BaseSolver::SolveEstimateMarkRefine(std::vector<std::unique_ptr<Mesh>> &mes
     // never sees an iteration whose output is still being moved.
     if (refinement.save_adapt_iterations)
     {
+      const auto exported_mesh = iodata.model.export_prerefined_mesh
+                                     ? mesh::PreprocessedMeshPath(iodata)
+                                     : fs::path();
       SaveAdaptationIteration(
           it, SaveIteration(comm, post_dir, it,
-                            1 + static_cast<int>(std::log10(refinement.max_it))));
+                            1 + static_cast<int>(std::log10(refinement.max_it)),
+                            exported_mesh));
     }
     else
     {

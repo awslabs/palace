@@ -16,6 +16,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include "linalg/iterative.hpp"
 #include "linalg/jacobi.hpp"
+#include "linalg/ksp.hpp"
 #include "linalg/operator.hpp"
 #include "test-linalg-helpers.hpp"
 #include "utils/communication.hpp"
@@ -973,6 +974,32 @@ TEST_CASE("CgSolver zero residual", "[iterative][Serial][Parallel]")
     CHECK_THAT(x[0], WithinAbs(1.0, 1.0e-14));
     CHECK_THAT(x[1], WithinAbs(-2.0, 1.0e-14));
   }
+}
+
+TEST_CASE("KspSolver counts the solves which do not converge",
+          "[iterative][Serial][Parallel]")
+{
+  // One GMRES iteration does not solve the 2 x 2 system for a right-hand side which is not
+  // an eigenvector, ten do.
+  auto gmres = std::make_unique<GmresSolver<Operator>>(Mpi::World(), 0);
+  auto *gmres_ptr = gmres.get();
+  gmres->SetRelTol(1.0e-8);
+  gmres->SetMaxIter(1);
+  KspSolver ksp(std::move(gmres), nullptr);
+  SpdTestOperator A;
+  ksp.SetOperators(A, A);
+  Vector b(2), x(2);
+  b = 1.0;
+  b[1] = -2.0;
+  x = 0.0;
+  ksp.Mult(b, x);
+  CHECK(!ksp.GetConverged());
+  CHECK(ksp.NumTotalMultUnconverged() == 1);
+  gmres_ptr->SetMaxIter(10);
+  ksp.Mult(b, x);
+  CHECK(ksp.GetConverged());
+  CHECK(ksp.NumTotalMult() == 2);
+  CHECK(ksp.NumTotalMultUnconverged() == 1);
 }
 
 TEST_CASE("GmresSolver zero residual", "[iterative][Serial][Parallel]")
