@@ -89,6 +89,10 @@ struct RegressionOptions
 // the default reference comparison and add a reference-free assertion on top of it.
 void CompareCSVFiles(Table &actual, Table &reference, const RegressionOptions &opts);
 
+// Load a CSV output file into a Table. Lets a custom check read sibling outputs of the
+// file it is given.
+Table LoadTable(const std::filesystem::path &path);
+
 // End-to-end case runner. Calls palace::Run on every rank; rank 0
 // diffs the live postpro/<subdir>/ tree against the reference tree.
 void RunRegressionCase(std::string_view case_dir, std::string_view config_json,

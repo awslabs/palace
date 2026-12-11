@@ -256,15 +256,6 @@ std::optional<std::size_t> GetRequestedEigenmodeRows(const nlohmann::json &confi
   return n_it->get<std::size_t>();
 }
 
-// Load `path` via palace::TableWithCSVFile (load_existing_file=true),
-// which reads the whole file and parses it through Table's string
-// constructor.
-Table LoadTable(const std::filesystem::path &path)
-{
-  TableWithCSVFile wrapped(path.string(), /*load_existing_file=*/true);
-  return std::move(wrapped.table);
-}
-
 // Shape and header validation: column count, optional row count, then
 // header names. Run for every CSV before either the default comparator
 // or a custom callback so malformed output can't slip past.
@@ -314,6 +305,15 @@ bool SkipNumericComparison(const RegressionOptions &opts)
 }
 
 }  // namespace
+
+// Load `path` via palace::TableWithCSVFile (load_existing_file=true),
+// which reads the whole file and parses it through Table's string
+// constructor.
+Table LoadTable(const std::filesystem::path &path)
+{
+  TableWithCSVFile wrapped(path.string(), /*load_existing_file=*/true);
+  return std::move(wrapped.table);
+}
 
 // Column-wise diff using Catch2's WithinRel + WithinAbs matchers.
 //   |a - b| <= max(atol, rtol * max(|a|, |b|))
