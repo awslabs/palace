@@ -25,6 +25,7 @@
 #include "models/identificationv2serving.hpp"
 #include "models/identificationv2split.hpp"
 #include "models/identificationv2splitstage.hpp"
+#include "models/identificationv2spread.hpp"
 #include "models/identificationv2stationsmp.hpp"
 #include "models/surfaceresponselibrarycheck.hpp"
 #include "utils/communication.hpp"
@@ -1333,10 +1334,18 @@ WiredLookup WireLookup(MPI_Comm comm, const ResponseCorrection &request,
                     contacts_offered = offered.size();
   offered.clear();
   double find3d_seconds = 0.0;
+  // The root's spread for the owners' reading pairs (identificationv2spread.hpp): the
+  // other ranks answer its blocks until its end, which the root's work reaches on every
+  // path (the spread's destructor on an exception) before the hand-over's broadcast.
+  if (!on_root)
+  {
+    RootSpread(comm).Finish();
+  }
   out.handover = BroadcastHandOver(
       comm,
       [&]() -> HandOver
       {
+        RootSpread pairs_spread(comm);
         if (unread)
         {
           std::rethrow_exception(unread);
@@ -1351,7 +1360,9 @@ WiredLookup WireLookup(MPI_Comm comm, const ResponseCorrection &request,
                  : std::span<const owners::KeptChain>();
         CheckSectionFrames(*library, stations, answers);
         auto h = LookupRun(*lookup, v4.run, handed.owners, handed.spans, metal,
-                           stations.stations, chains, std::move(answers), &find3d_seconds);
+                           stations.stations, chains, std::move(answers), &find3d_seconds,
+                           &pairs_spread);
+        pairs_spread.Finish();
         seconds_3d = since(run);
         return h;
       },

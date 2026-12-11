@@ -7,6 +7,7 @@
 #include <array>
 #include <climits>
 #include <exception>
+#include "models/identificationv2handover.hpp"
 #include "models/identificationv2readingpack.hpp"
 #include "models/identificationv2sections.hpp"
 
@@ -83,6 +84,8 @@ std::string SpreadKernel(SpreadKind kind, std::string_view item)
       return ChainReadingKernel(item);
     case SpreadKind::kStationCurvature:
       return StationCurvatureKernel(item);
+    case SpreadKind::kWithin3DPairs:
+      return Within3DPairsKernel(item);
     case SpreadKind::kEnd:
       break;
   }

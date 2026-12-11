@@ -112,7 +112,9 @@ enum class SpreadKind : std::int32_t
   kS2ReadItems = 1,  // identificationv2sections: the S2 readings of one claim's items
   // identificationv2readingpack: one chain's reading; one chain's stations' curvature
   kChainReading = 2,
-  kStationCurvature = 3
+  kStationCurvature = 3,
+  // identificationv2handover: the reading pairs of a block of 3D owners, each decided
+  kWithin3DPairs = 4
 };
 std::string SpreadKernel(SpreadKind kind, std::string_view item);
 
@@ -153,6 +155,9 @@ public:
   // root's blocks until then. Collective (each rank calls it once; a second call does
   // nothing).
   void Finish();
+
+  // The ranks of the spread (a caller sizes its blocks by it).
+  int Size() const { return size_; }
 
 private:
   MPI_Comm comm_;
