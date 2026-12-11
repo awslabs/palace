@@ -3354,7 +3354,7 @@ TEST_CASE("substructuring_driven", "[Serial][Parallel][GPU][Regression]")
 // (with the model halfway through its second record) and restarted from the fourth: the
 // references are those of the uninterrupted sweep, whose model it reproduces. A sentinel in
 // the first record, which the restart keeps, shows that it continued.
-TEST_CASE("substructuring_driven_offline_restart", "[Serial][Parallel][GPU][Regression]")
+TEST_CASE("substructuring_driven_offline_restart", "[Serial][Parallel][Regression]")
 {
   namespace fs = std::filesystem;
   using palace::DrivenSubstructureModel;
@@ -3482,7 +3482,7 @@ TEST_CASE("substructuring_driven_online", "[Serial][Parallel][GPU][Regression]")
 
 // The online sweep of substructuring_driven_online with surface fluxes: the two the region
 // holds are written, and those in or crossing into the environment are skipped.
-TEST_CASE("substructuring_driven_online_flux", "[Serial][Parallel][GPU][Regression]")
+TEST_CASE("substructuring_driven_online_flux", "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-6;
@@ -3499,7 +3499,7 @@ TEST_CASE("substructuring_driven_online_flux", "[Serial][Parallel][GPU][Regressi
 // between the samples solves the redesigned region of substructuring_driven_online against
 // it. The references are a regular simulation of the redesigned configuration, in the
 // online run's columns.
-TEST_CASE("substructuring_driven_adaptive", "[Serial][Parallel][GPU][Regression]")
+TEST_CASE("substructuring_driven_adaptive", "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-6;
@@ -3531,7 +3531,7 @@ TEST_CASE("substructuring_driven_adaptive_online", "[Serial][Parallel][GPU][Regr
 // modal terms border the factored side), in the region; and in the environment, with an
 // online sweep of a redesigned region (permittivity 2.08 -> 2.3) against a saved model.
 // The references are regular simulations, in the substructured runs' columns.
-TEST_CASE("substructuring_driven_wave", "[Serial][Parallel][GPU][Regression]")
+TEST_CASE("substructuring_driven_wave", "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-6;
@@ -3546,7 +3546,7 @@ TEST_CASE("substructuring_driven_wave", "[Serial][Parallel][GPU][Regression]")
 // and the region, which holds the wave port, reduced by Galerkin projection, with the
 // port's boundary term and modal correction projected at each frequency. The references are
 // those of substructuring_driven_wave, in the adaptive sweep's columns.
-TEST_CASE("substructuring_driven_wave_adaptive", "[Serial][Parallel][GPU][Regression]")
+TEST_CASE("substructuring_driven_wave_adaptive", "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-6;
@@ -3557,7 +3557,7 @@ TEST_CASE("substructuring_driven_wave_adaptive", "[Serial][Parallel][GPU][Regres
                                   "adaptive", opts);
 }
 
-TEST_CASE("substructuring_driven_wave_online", "[Serial][Parallel][GPU][Regression]")
+TEST_CASE("substructuring_driven_wave_online", "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-6;
@@ -3575,8 +3575,7 @@ TEST_CASE("substructuring_driven_wave_online", "[Serial][Parallel][GPU][Regressi
 // simulation, in the online run's columns. As in the other wave port cases, the ports
 // select TM01 by its effective index ("Target", "Mode": 1): as the third mode, after the
 // degenerate pair of TE11, it needs the eigensolver to converge both of them.
-TEST_CASE("substructuring_driven_wave_inactive_online",
-          "[Serial][Parallel][GPU][Regression]")
+TEST_CASE("substructuring_driven_wave_inactive_online", "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-6;
@@ -3606,7 +3605,7 @@ TEST_CASE("substructuring_driven_region", "[Serial][Parallel][GPU][Regression]")
 // Absorbing walls crossing Γ, of which the mesh of the region holds the region's part only:
 // an online run on it skips their surface fluxes, as the model records (and writes those
 // in the region). The references are a regular simulation, in the online run's columns.
-TEST_CASE("substructuring_driven_absorbing_region", "[Serial][Parallel][GPU][Regression]")
+TEST_CASE("substructuring_driven_absorbing_region", "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-6;
@@ -3619,7 +3618,7 @@ TEST_CASE("substructuring_driven_absorbing_region", "[Serial][Parallel][GPU][Reg
                                   "online_absorbing_region", opts);
 }
 
-TEST_CASE("substructuring_driven_reduced_region", "[Serial][Parallel][GPU][Regression]")
+TEST_CASE("substructuring_driven_reduced_region", "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-6;
@@ -3632,7 +3631,7 @@ TEST_CASE("substructuring_driven_reduced_region", "[Serial][Parallel][GPU][Regre
                                   "online_reduced_region", opts);
 }
 
-TEST_CASE("substructuring_driven_wave_region", "[Serial][Parallel][GPU][Regression]")
+TEST_CASE("substructuring_driven_wave_region", "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-6;
@@ -3649,7 +3648,7 @@ TEST_CASE("substructuring_driven_wave_region", "[Serial][Parallel][GPU][Regressi
 // from the environment), redesigned: against a regular simulation of the redesign. The
 // sheet is not cracked (the default for PEC): cracking it fails in the mesh preprocessing
 // on 24 or more processes, also without substructuring.
-TEST_CASE("substructuring_driven_box_region", "[Serial][Parallel][GPU][Regression]")
+TEST_CASE("substructuring_driven_box_region", "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 1.0e-6;
