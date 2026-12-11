@@ -1191,6 +1191,7 @@
       "additionalProperties": false,
       "required": [
         "Index",
+        "Excitation",
         "Attributes",
         "Direction",
         "Polarization"
@@ -1199,7 +1200,17 @@
         "Index": {
           "type": "integer",
           "exclusiveMinimum": 0,
-          "description": "Excitation index of this plane wave."
+          "description": "Index of this plane wave."
+        },
+        "Excitation": {
+          "description": "Excitation index of this plane wave. Plane waves are always excited, together with the ports of the same excitation index. An excitation can have only one plane wave.",
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "allOf": [
+            {
+              "$ref": "#/$defs/ExcitationIndex"
+            }
+          ]
         },
         "Attributes": {
           "$ref": "#/$defs/Attributes",

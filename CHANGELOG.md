@@ -46,11 +46,14 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     [PR 1157](https://github.com/awslabs/palace/pull/1157).
   - Incident plane wave excitations (`Domains.PlaneWave`) for driven simulations, with the
     total-field/scattered-field formulation, in the uniform and adaptive frequency sweeps.
-    The outputs use the total field, the far field the scattered field, and with a
-    far-field surface the bistatic and monostatic radar cross sections are written
-    (`farfield-rcs.csv`, `rcs-monostatic.csv`). See the new example
-    `examples/rcs_coated_sphere`. SchemaVer 6-5-0
-    [PR 1212](https://github.com/awslabs/palace/pull/1212).
+    The outputs use the total field, the far field the scattered field, and with a far-field
+    surface the bistatic and monostatic radar cross sections are written
+    (`farfield-rcs.csv`, `rcs-monostatic.csv`). Each plane wave has an `"Index"` and an
+    `"Excitation"`, which it can share with ports, and an excitation has at most one plane
+    wave. The `"PlaneWave"` lists of the `"Excitations"` in `palace.json` hold the `"Index"`
+    of the plane waves. See the new example `examples/rcs_coated_sphere`. SchemaVer 6-5-0
+    [PR 1212](https://github.com/awslabs/palace/pull/1212),
+    [PR 1370](https://github.com/awslabs/palace/pull/1370).
   - Added `MattisBardeen` and `TabulatedConductivity` terms to frequency-dependent
     `Permittivity` objects, for superconductors and other conductors with a complex
     conductivity `σ(ω) = σ₁ - iσ₂`, in driven, boundary mode, and eigenmode simulations,
