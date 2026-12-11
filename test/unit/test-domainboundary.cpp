@@ -831,9 +831,25 @@ TEST_CASE_METHOD(test::SurfaceResponseFiles,
     std::vector<std::unique_ptr<Mesh>> meshes;
     meshes.push_back(std::make_unique<Mesh>(MakeObliqueCutLeadMesh(shear, true)));
     LaplaceOperator laplace(iodata, meshes);
-    CHECK_THROWS_WITH(SurfaceResponseOperator(iodata, laplace),
-                      ContainsSubstring("could not be located") &&
+    // Every rank stops with the same words, those of the lowest rank holding such a point
+    // (at 4 and 8 ranks some ranks hold none: they stop too, before the owners' exchange).
+    std::string words;
+    try
+    {
+      SurfaceResponseOperator op(iodata, laplace);
+    }
+    catch (const std::exception &e)
+    {
+      words = e.what();
+    }
+    CHECK_THAT(words, ContainsSubstring("could not be located") &&
                           ContainsSubstring("patch") && ContainsSubstring("isolated"));
+    std::string root_words = words;
+    int length = static_cast<int>(root_words.size());
+    Mpi::Broadcast(1, &length, 0, Mpi::World());
+    root_words.resize(static_cast<std::size_t>(length));
+    Mpi::Broadcast(length, root_words.data(), 0, Mpi::World());
+    CHECK(words == root_words);
   }
 
   SECTION("a coupon placed off the mesh fails closed as misplaced, naming the patch")
