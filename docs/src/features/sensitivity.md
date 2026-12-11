@@ -33,8 +33,7 @@ where ``\mathbf{g}_k`` is its gradient with respect to the position of node ``k`
 derivatives are those of the discrete quantities *Palace* computes on morphed input meshes,
 so they agree with finite differences of simulations on them, and none needs an adjoint
 solve. Their cost is the reading of the table with the mesh, and a few operator
-applications per quantity and parameter, plus one correction of the eigenvector of each
-mode of an eigenmode simulation with losses.
+applications per quantity and parameter.
 
   - The capacitances are ``C_{ij} = V_j^T K V_i`` for the terminal potentials ``V_i``. As
     each ``V_i`` minimizes the field energy for its terminal voltages, the derivative is
@@ -162,7 +161,9 @@ With `"Gradient": true`, the entry `"Gradient"` describes the file of the gradie
     and the current densities of sources change with their shape. For each of their
     elements, add the derivative with respect to its width, such as
     `"LumpedPorts[1].Elements[1].Width"`, times the relative change along ``V`` of the ratio
-    of its width to its length (lumped ports) or of its width (sources).
+    of its width to its length (lumped ports) or of its width (sources). The width of an
+    element is the measure of its cross-section normal to its direction half way along it,
+    and its length is its area divided by its width.
 
 ```julia
 using JSON
