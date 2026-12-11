@@ -237,6 +237,7 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/test-cutcellrulework.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2maxwellintegrand.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-npyarraystreambytes.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-eigensolverstaged.cpp
 )
 
 if(PALACE_WITH_ENZYME)
