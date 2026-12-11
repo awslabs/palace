@@ -443,14 +443,33 @@ target_link_libraries(${LIB_TARGET_NAME}
 # without a header or runtime query that Palace can reach are taken from CMake.
 set(VERSION_DEFINITIONS)
 
-# Optional STRUMPACK dependencies, for their versions
+# Optional STRUMPACK dependencies, for their versions. Only the ones STRUMPACK was built
+# with, so that other installations on the search path are not linked.
 if(MFEM_USE_STRUMPACK)
-  find_package(ButterflyPACK QUIET)
-  if(ButterflyPACK_FOUND AND ButterflyPACK_VERSION)
-    list(APPEND VERSION_DEFINITIONS
-      "PALACE_BUTTERFLYPACK_VERSION=\"${ButterflyPACK_VERSION}\"")
+  include(CheckCXXSymbolExists)
+  set(CMAKE_REQUIRED_LIBRARIES mfem)
+  set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
+  check_cxx_symbol_exists(STRUMPACK_USE_BPACK StrumpackConfig.h STRUMPACK_WITH_BPACK)
+  check_cxx_symbol_exists(STRUMPACK_USE_ZFP StrumpackConfig.h STRUMPACK_WITH_ZFP)
+  check_cxx_symbol_exists(STRUMPACK_USE_SLATE_SCALAPACK StrumpackConfig.h
+    STRUMPACK_WITH_SLATE)
+  unset(CMAKE_REQUIRED_LIBRARIES)
+  unset(CMAKE_TRY_COMPILE_TARGET_TYPE)
+  if(STRUMPACK_WITH_BPACK)
+    find_package(ButterflyPACK QUIET)
+    if(ButterflyPACK_FOUND AND ButterflyPACK_VERSION)
+      list(APPEND VERSION_DEFINITIONS
+        "PALACE_BUTTERFLYPACK_VERSION=\"${ButterflyPACK_VERSION}\"")
+    endif()
   endif()
-  foreach(pkg zfp slate lapackpp blaspp)
+  set(STRUMPACK_OPTIONAL_PACKAGES)
+  if(STRUMPACK_WITH_ZFP)
+    list(APPEND STRUMPACK_OPTIONAL_PACKAGES zfp)
+  endif()
+  if(STRUMPACK_WITH_SLATE)
+    list(APPEND STRUMPACK_OPTIONAL_PACKAGES slate lapackpp blaspp)
+  endif()
+  foreach(pkg ${STRUMPACK_OPTIONAL_PACKAGES})
     find_package(${pkg} QUIET)
     if(${pkg}_FOUND)
       message(STATUS "Found ${pkg}")
