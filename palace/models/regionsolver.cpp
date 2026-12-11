@@ -45,7 +45,7 @@ RegionSolver<T, TD>::RegionSolver(
     HYPRE_BigInt n_glob, int n_loc, typename SchurFactorization<T>::Coo &&A,
     const std::vector<HYPRE_BigInt> &gamma, std::vector<int> rows,
     const std::function<void(std::vector<TD> &)> &add_interface, bool refactor)
-  : grid(grid)
+  : grid(grid), symmetric_schur(type == LinearSolver::MUMPS)
 {
   MFEM_VERIFY(static_cast<int>(gamma.size()) == grid.Size(),
               "The interface of a region solver is not that of its grid!");
@@ -122,6 +122,15 @@ void RegionSolver<T, TD>::FactorInterface(
     dense.assign(S.begin(), S.end());
   }
   add_interface(*C);
+  if (!std::is_same_v<TD, double> && symmetric_schur)
+  {
+    if (!ldlt)
+    {
+      ldlt = std::make_unique<DenseLdltFactorization<TD>>(grid);
+    }
+    ldlt->Factor(*C);
+    return;
+  }
   if (!factors)
   {
     factors = std::make_unique<BlockCyclicFactorization<TD>>(grid);
@@ -139,14 +148,14 @@ void RegionSolver<T, TD>::Mult(const std::vector<const VecType *> &X,
   }
   if constexpr (std::is_same_v<T, TD>)
   {
-    if (!factors)
+    if (!InterfaceFactored())
     {
       factorization->SolveInternal(X, Y);
       return;
     }
     std::vector<T> u;
     factorization->Reduce(X, u);
-    factors->Solve(u, static_cast<int>(X.size()));
+    SolveInterface(u, static_cast<int>(X.size()));
     factorization->Expand(u, Y);
   }
   else
@@ -163,7 +172,7 @@ void RegionSolver<T, TD>::Mult(const std::vector<const VecType *> &X,
       Yr.push_back(&Y[k]->Real());
       Yr.push_back(&Y[k]->Imag());
     }
-    if (!factors)
+    if (!InterfaceFactored())
     {
       factorization->SolveInternal(Xr, Yr);
       return;
@@ -179,7 +188,7 @@ void RegionSolver<T, TD>::Mult(const std::vector<const VecType *> &X,
         u[k * n + i] = TD(ur[2 * k * n + i], ur[(2 * k + 1) * n + i]);
       }
     }
-    factors->Solve(u, nb);
+    SolveInterface(u, nb);
     for (std::size_t k = 0; k < u.size() / std::max<std::size_t>(n, 1); k++)
     {
       for (std::size_t i = 0; i < n; i++)
@@ -317,13 +326,14 @@ void DrivenRegionSolver::SetOperator(const ComplexOperator &op)
         gamma, side->rows, add, true);
   }
   const int processes = region_real ? region_real->Processes() : region->Processes();
-  Mpi::Print(
-      comm,
-      " Region solver: {} on {:d} of {:d} processes, in {} arithmetic, dense LU on a "
-      "{:d} x {:d} process grid\n",
-      SchurFactorizationName(type), processes, Mpi::Size(comm),
-      region_real ? "real" : "complex", env.Grid().NumProcessRows(),
-      env.Grid().NumProcessCols());
+  Mpi::Print(comm,
+             " Region solver: {} on {:d} of {:d} processes, in {} arithmetic, dense {} on "
+             "a {:d} x "
+             "{:d} process grid\n",
+             SchurFactorizationName(type), processes, Mpi::Size(comm),
+             region_real ? "real" : "complex",
+             (type == LinearSolver::MUMPS) ? "LDL^T" : "LU", env.Grid().NumProcessRows(),
+             env.Grid().NumProcessCols());
   if (region_real)
   {
     report(*region_real);

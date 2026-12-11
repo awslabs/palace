@@ -10,6 +10,7 @@
 #include <vector>
 #include <mfem.hpp>
 #include "linalg/blockcyclic.hpp"
+#include "linalg/denseldlt.hpp"
 #include "linalg/ksp.hpp"
 #include "linalg/operator.hpp"
 #include "linalg/schursolver.hpp"
@@ -26,16 +27,19 @@ class SideSystem;
 class SpaceOperator;
 
 //
-// The direct solver of a substructured region with the environment's S_E on Γ. The
-// region's system is factored for its Schur complement S_R onto Γ, on the grid of Γ (by
-// MUMPS) or on rank 0 and then scattered to it, and S_R + S_E by a dense factorization on
-// the grid (BlockCyclicFactorization: Cholesky's for a real system, which must be symmetric
-// positive definite, else LU) in the arithmetic TD of S_E: that of the system, or complex
-// for a real one (a lossless region against a lossy environment), which is then factored
-// as indefinite, and whose solves take their vectors' real and imaginary parts apart. A
-// solve condenses onto Γ, solves there and expands, which is exact but for rounding. A
-// system of too few rows for all the processes is factored on a subset of them (see
-// SubsetSchurFactorization), its Schur complement then moved to the grid.
+// The direct solver of a substructured region with the environment's S_E on Γ. The region's
+// system is factored for its Schur complement S_R onto Γ, on the grid of Γ (by MUMPS) or on
+// rank 0 and then scattered to it, and S_R + S_E by a dense factorization on the grid in
+// the arithmetic TD of S_E: that of the system, or complex for a real one (a lossless
+// region against a lossy environment), which is then factored as indefinite, and whose
+// solves take their vectors' real and imaginary parts apart. A real S_R + S_E, which must
+// be symmetric positive definite, is factored by Cholesky's factorization; a complex one by
+// LDL^T (DenseLdltFactorization) when S_R is MUMPS's, symmetric as S_E is, else by LU
+// (BlockCyclicFactorization): the S_R of an LU factorization is symmetric only to rounding,
+// and near a resonance of the region not at all. A solve condenses onto Γ, solves there and
+// expands, which is exact but for rounding. A system of too few rows for all the processes
+// is factored on a subset of them (see SubsetSchurFactorization), its Schur complement then
+// moved to the grid.
 //
 template <typename T, typename TD = T>
 class RegionSolver
@@ -80,6 +84,15 @@ private:
   // S_R + S_E on the grid, factored: in MUMPS's Schur buffer, or in dense.
   std::vector<TD> dense;
   std::unique_ptr<BlockCyclicFactorization<TD>> factors;
+  std::unique_ptr<DenseLdltFactorization<TD>> ldlt;
+  bool symmetric_schur = false;  // S_R is MUMPS's, symmetric
+
+  // Solve with the factors of S_R + S_E, if any, in place (see BlockCyclicFactorization).
+  bool InterfaceFactored() const { return factors || ldlt; }
+  void SolveInterface(std::vector<TD> &u, int nb) const
+  {
+    ldlt ? ldlt->Solve(u, nb) : factors->Solve(u, nb);
+  }
 
   // Factor S_R + S_E, from the last factorization of the system and add_interface.
   void FactorInterface(const std::function<void(std::vector<TD> &)> &add_interface);
