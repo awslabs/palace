@@ -18,6 +18,7 @@
 #include <nlohmann/json.hpp>
 #include <catch2/generators/catch_generators_all.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 
 #include "fem/gridfunction.hpp"
 #include "fem/mesh.hpp"
@@ -357,6 +358,74 @@ TEST_CASE_METHOD(test::SharedTempDir, "Floquet port illuminated by a plane wave"
   CHECK(floquet_op.GetIlluminatedPort(Direction(-0.5)) ==
         (two_ports ? std::optional<int>(2) : std::nullopt));
   CHECK_FALSE(floquet_op.GetIlluminatedPort(Direction(0.0)).has_value());
+}
+
+TEST_CASE_METHOD(test::SharedTempDir, "Floquet port medium of a plane wave",
+                 "[floquetport][Serial][Parallel]")
+{
+  // A box with Floquet ports at z = 0 (port 1) and z = L (port 2), in six layers of
+  // elements: the total-field region of a plane wave is the fourth (attribute 3), in vacuum
+  // (attribute 1), and the bottom layer next to port 1 has attribute 2, a dielectric or
+  // vacuum. A plane wave which propagates up enters through port 1, which must have the
+  // background material of the plane wave; one which propagates down enters through port 2.
+  using json = nlohmann::json;
+  const double eps_bottom = GENERATE(1.0, 2.0);
+  const double kz = GENERATE(1.0, -1.0);
+  CAPTURE(eps_bottom, kz);
+  MPI_Comm comm = Mpi::World();
+  IoData iodata{Units(1.0e-3, 1.0e-3)};
+  iodata.model.L0 = 1.0e-3;
+  iodata.model.Lc = 1.0;
+  iodata.problem.type = ProblemType::DRIVEN;
+  iodata.solver.order = 1;
+  iodata.solver.driven.sample_f = {100.0};  // GHz
+  iodata.domains = config::DomainData(json{
+      {"Materials", json::array({{{"Attributes", {1, 3}}},
+                                 {{"Attributes", {2}}, {"Permittivity", eps_bottom}}})},
+      {"PlaneWave", json::array({{{"Index", 1},
+                                  {"Attributes", {3}},
+                                  {"Direction", {0.0, 0.0, kz}},
+                                  {"Polarization", "+X"}}})}});
+  iodata.boundaries = config::BoundaryData(
+      json{{"Periodic",
+            {{"BoundaryPairs", json::array({{{"DonorAttributes", json::array({5})},
+                                             {"ReceiverAttributes", json::array({3})}},
+                                            {{"DonorAttributes", json::array({2})},
+                                             {"ReceiverAttributes", json::array({4})}}})}}},
+           {"FloquetPort",
+            json::array({{{"Index", 1}, {"Attributes", {1}}, {"MaxOrder", 0}},
+                         {{"Index", 2}, {"Attributes", {6}}, {"MaxOrder", 0}}})}});
+  iodata.CheckConfiguration();
+  iodata.model.mesh = (temp_dir / "floquet_layers.mesh").string();
+  if (Mpi::Root(comm))
+  {
+    auto box =
+        mfem::Mesh::MakeCartesian3D(3, 3, 6, mfem::Element::HEXAHEDRON, 0.5, 0.5, 0.75);
+    for (int e = 0; e < box.GetNE(); e++)
+    {
+      mfem::Vector x(3);
+      box.GetElementCenter(e, x);
+      const int layer = static_cast<int>(x(2) / 0.125);
+      box.SetAttribute(e, (layer == 0) ? 2 : (layer == 3) ? 3 : 1);
+    }
+    box.SetAttributes();
+    std::ofstream ofs(iodata.model.mesh);
+    box.Print(ofs);
+  }
+  Mpi::Barrier(comm);
+  auto smesh = mesh::Load(iodata, comm);
+  iodata.NondimensionalizeInputs(smesh);
+  std::vector<std::unique_ptr<Mesh>> mesh;
+  mesh.push_back(std::make_unique<Mesh>(mesh::Partition(iodata, std::move(smesh), comm)));
+  if (kz > 0.0 && eps_bottom != 1.0)
+  {
+    CHECK_THROWS_WITH(SpaceOperator(iodata, mesh),
+                      ContainsSubstring("enters the domain through Floquet port 1"));
+  }
+  else
+  {
+    CHECK_NOTHROW(SpaceOperator(iodata, mesh));
+  }
 }
 
 }  // namespace palace

@@ -12,6 +12,7 @@
 #include <fmt/ranges.h>
 #include "fem/fespace.hpp"
 #include "fem/mesh.hpp"
+#include "models/floquetportoperator.hpp"
 #include "models/materialoperator.hpp"
 #include "utils/communication.hpp"
 #include "utils/geodata.hpp"
@@ -604,6 +605,32 @@ bool PlaneWaveOperator::AddLayerToMarkedElements(Mesh &mesh,
   return added;
 }
 
+void PlaneWaveOperator::CheckFloquetPorts(const FloquetPortOperator &floquet_port_op) const
+{
+  // The port medium is that of the elements next to the port, which another material may
+  // separate from the background around the total-field region.
+  constexpr double tol = 1.0e-12;
+  for (const auto &[idx, src] : sources)
+  {
+    const auto illuminated = floquet_port_op.GetIlluminatedPort(src.direction);
+    if (!illuminated)
+    {
+      continue;
+    }
+    const auto &port = floquet_port_op.GetPort(*illuminated);
+    const double mu_eps = 1.0 / (src.c * src.c);
+    MFEM_VERIFY(!port.HasFrequencyDependentMedium() &&
+                    std::abs(port.GetMuEpsInf() - mu_eps) <= tol * mu_eps &&
+                    std::abs(port.GetMuR() - src.mu_r) <= tol * src.mu_r,
+                "Plane wave " << idx << " enters the domain through Floquet port "
+                              << *illuminated
+                              << ", which must have the background material of the plane "
+                                 "wave (relative permittivity "
+                              << mu_eps / src.mu_r << ", relative permeability " << src.mu_r
+                              << ")!");
+  }
+}
+
 void PlaneWaveOperator::CheckBoundaries(const config::BoundaryData &boundaries,
                                         const FiniteElementSpace &nd_fespace) const
 {
@@ -965,6 +992,7 @@ void PlaneWaveOperator::SetUpBackground(const MaterialOperator &mat_op,
     }
 
     src.c = std::sqrt(muinv_max / eps_max);
+    src.mu_r = 1.0 / muinv_max;
     if (mat_op.HasWaveVector())
     {
       src.kf = mat_op.GetWaveVector();

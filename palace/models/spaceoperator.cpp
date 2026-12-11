@@ -100,6 +100,7 @@ SpaceOperator::SpaceOperator(const config::SolverData &solver,
   plane_wave_op.CheckPeriodicity(boundaries.periodic, solver.driven.sample_f,
                                  mesh.back()->Get());
   plane_wave_op.CheckBoundaries(boundaries, GetNDSpace());
+  plane_wave_op.CheckFloquetPorts(floquet_port_op);
 
   // In 2D, curl maps H(curl) → L2 (scalar), so we need an L2 FE space for B = curl E.
   // Must use INTEGRAL map type so the discrete interpolator recognizes this as the curl

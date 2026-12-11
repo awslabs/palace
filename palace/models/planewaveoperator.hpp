@@ -15,6 +15,7 @@ namespace palace
 {
 
 class FiniteElementSpace;
+class FloquetPortOperator;
 class Mesh;
 class MaterialOperator;
 class Units;
@@ -56,6 +57,7 @@ public:
     mfem::Vector direction, polarization, origin;  // Nondimensional
     double amplitude;                              // Nondimensional
     double c = 1.0;  // Speed of light of the background (nondimensional), vacuum by default
+    double mu_r = 1.0;  // Relative permeability of the background
     // Floquet wave vector of the solution (nondimensional), empty without one. When
     // kf_scaled, it is k_F / omega and scales with the frequency.
     mfem::Vector kf;
@@ -210,6 +212,11 @@ public:
   // scattered field, touches the total-field region anywhere.
   void CheckBoundaries(const config::BoundaryData &boundaries,
                        const FiniteElementSpace &nd_fespace) const;
+
+  // Check that the Floquet port through which a plane wave enters the domain, if any, has
+  // the background material of the plane wave: its Floquet port S-parameters are normalized
+  // to the projection of the incident field on this port, with the modes of its medium.
+  void CheckFloquetPorts(const FloquetPortOperator &floquet_port_op) const;
 
   // Whether the domain is a periodic cell, with periodic boundaries.
   bool IsPeriodicCell() const { return periodic_cell; }
