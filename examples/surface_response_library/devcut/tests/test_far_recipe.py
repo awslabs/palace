@@ -3,6 +3,7 @@
 """The far recipe (decision 2606): its names beside today's, its record, the plan that names it, the entry's name."""
 import json
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -10,7 +11,7 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 from unittest import mock
 
-from devcut import entry, mesh, recipe  # noqa: E402
+from devcut import entry, mesh, recipe, window  # noqa: E402
 
 
 class TestFarRecipeNames(unittest.TestCase):
@@ -71,6 +72,67 @@ class TestTheFarJobLine(unittest.TestCase):
         self.assertEqual(self.line(region_size_max_um=1.25, far_form="today", cure_ends="/m/slot-ends.json"),
                          today[:-1] + " NaN today /m/slot-ends.json\n")
         self.assertEqual(self.line(far_form="law"), self.line()[:-1] + " NaN NaN law -\n")
+
+
+class TestFarForm(unittest.TestCase):
+    """THE CLASS SWITCH (ruling FR-R4b): one function of (the class, holds a facing sheet), each candidate form a table."""
+
+    def test_the_cautious_table_follows_the_class_alone(self):
+        for holds in (False, True):
+            self.assertEqual(recipe.far_form(True, holds), "faced-sheet")
+            self.assertEqual(recipe.far_form(False, holds), "law")
+
+    def test_the_other_candidates_are_tables_of_the_same_function(self):
+        every_cut_faced = {key: recipe.FAR_FACED_SHEET for key in recipe.FAR_FORM_CAUTIOUS}
+        by_the_sheet = {(c, h): recipe.FAR_FACED_SHEET if h else recipe.FAR_LAW for (c, h) in recipe.FAR_FORM_CAUTIOUS}
+        self.assertEqual(recipe.far_form(False, False, every_cut_faced), "faced-sheet")
+        self.assertEqual(recipe.far_form(True, False, by_the_sheet), "law")
+        self.assertEqual(recipe.far_form(False, True, by_the_sheet), "faced-sheet")
+
+    def test_a_job_of_an_undecided_form_is_refused_never_today_s(self):
+        w = mock.Mock(far={"recipe": recipe.RECIPE_VERSION_FAR, "ends": "/m/slot-ends.json"})
+        with self.assertRaises(ValueError):
+            mesh.far_job_keywords(w)
+        w.far["form"] = "law"
+        self.assertEqual(mesh.far_job_keywords(w), {"far_form": "law", "cure_ends": "/m/slot-ends.json"})
+
+    def base(self, cls, holds, form=None):
+        """base_and_retry under the far recipe on a planted cut (of the class CLS; a facing sheet: HOLDS), not meshed: the
+        far form of every attempt's job and the base record's far."""
+        seen = []
+        w = mock.Mock(far=dict({"recipe": recipe.RECIPE_VERSION_FAR, "ends": "-"}, **({"form": form} if form else {})))
+
+        def attempt(w, dev, d, tag, numbers, R, row_law="today", gap_field=None):
+            seen.append(mesh.far_job_keywords(w)["far_form"])
+            return {"tag": tag, "gates": {"pass": True, "failed": []}}
+        sheets = [("L1", {}), ("L2", {})] if holds else []
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(mesh, "attempt", side_effect=attempt), \
+                mock.patch.object(mesh.jgap, "junction_gap_class", return_value={"class": cls}), \
+                mock.patch.object(mesh.split_planes, "plane_sets", return_value=sheets):
+            for name, obj in (("facts.json", {"planes": []}), ("pset-thick.json", {"Planes": []})):
+                with open(os.path.join(d, name), "w") as f:
+                    json.dump(obj, f)
+            return seen, mesh.base_and_retry(w, None, d, 1.9)["far"]
+
+    def test_the_switch_decides_before_the_base_attempt_and_records_the_facing_sheet(self):
+        self.assertEqual(self.base(True, False), (["faced-sheet"], {"form": "faced-sheet", "holds_facing_sheet": False}))
+        self.assertEqual(self.base(False, True), (["law"], {"form": "law", "holds_facing_sheet": True}))
+        self.assertEqual(self.base(True, True, form="today"), (["today"], {"form": "today", "holds_facing_sheet": True}))
+
+    def test_the_mesher_s_numbers_are_the_recipe_s_and_rule_b8_s(self):
+        here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        with open(os.path.join(here, "..", "..", "cpw3d_surface", "window_validation", "far_law.jl")) as f:
+            law = f.read()
+        with open(os.path.join(here, "mesher.jl")) as f:
+            jl = f.read()
+
+        def num(text, name):
+            return float(re.search(r"^const %s = ([0-9.]+)" % name, text, re.M).group(1))
+        self.assertEqual(num(law, "FAR_SLOPE"), recipe.FAR_SLOPE)
+        self.assertEqual(num(law, "FAR_SUB_STEP_UM"), recipe.FAR_SUB_STEP_UM)
+        self.assertEqual(num(law, "B8_DIVISOR"), window.B8_DIVISOR)
+        self.assertEqual(num(law, "B8_GAP_UM"), window.B8_GAP)
+        self.assertIn('const FAR_FORMS = ("%s")' % '", "'.join(recipe.FAR_FORMS), jl)
 
 
 if __name__ == "__main__":

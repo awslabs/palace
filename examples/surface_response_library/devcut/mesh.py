@@ -20,7 +20,7 @@ import threading
 import time
 import traceback
 
-from . import capwidth, clip, gates, jgap, recipe, records, vzone
+from . import capwidth, clip, gates, jgap, recipe, records, split_planes, vzone
 from .join import CAVITY_MARK, FRONT_FLAG
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -265,6 +265,14 @@ def join(d, tag, gmsh, z_interval_max_um=None, front=False):
     return rec
 
 
+def far_job_keywords(w):
+    """the far recipe's keywords of every job of worker W (Worker.job's 17th and 18th tokens): the cut's far form and the
+    cure's ends. A form not decided (base_and_retry decides it before the base attempt) is refused: never today's mesh."""
+    if w.far.get("form") not in recipe.FAR_FORMS:
+        raise ValueError("the far recipe's form %r is none of %s" % (w.far.get("form"), ", ".join(recipe.FAR_FORMS)))
+    return {"far_form": w.far["form"], "cure_ends": w.far["ends"]}
+
+
 def attempt(w, dev, d, tag, numbers, R, timeout=JOB_TIMEOUT_S, row_law="today", gap_field=None):
     """one attempt (the base or the retry): both legs meshed at NUMBERS (rule B11 in the thick leg where the tag is one of
     recipe.GAP_STATIONS_TAGS or the cut is of the junction-gap class, P10BC-R78; VERTEX-ZONE's zoned thick sets where the tag is recipe.VZONE_RETRY_TAG; CAPPED-CELL-WIDTH's
@@ -285,7 +293,7 @@ def attempt(w, dev, d, tag, numbers, R, timeout=JOB_TIMEOUT_S, row_law="today", 
     if w.wall_end_extent_um is not None:  # BF-R11, R14: the retry's wall-end bound (um)
         kw.update(wall_end_extent_um=w.wall_end_extent_um)
     if w.far is not None:   # the far recipe: its form and the cure's ends in every job (Worker.job's 17th, 18th tokens)
-        kw.update(far_form=w.far["form"], cure_ends=w.far["ends"])
+        kw.update(far_job_keywords(w))
     st, m, rep = mesher_record(w, lambda: w.job(d, tag, numbers, timeout, gap_stations=b11, **kw), d, tag)
     rec = {"tag": tag, "recipe": list(numbers), "gap_stations": b11, "mesh_status": st,
            "mesh_wall_s": round(time.time() - t0, 2), "row_law": row_law, "vertex_ladder_um": ladder,
@@ -366,6 +374,11 @@ def base_and_retry(w, dev, d, R):
     rec = {"start": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
            "facts": {k: v for k, v in facts.items() if k != "claim_pts"}, "junction_gap": cls, "row_law": law}
     gf = rec["gap_field"] = recipe.JGAP_GAP_FIELD if cls["class"] else None
+    if w.far is not None:   # the far recipe: THE CUT'S FAR FORM, from data read before the base attempt (one function)
+        holds = bool(split_planes.plane_sets(pset))   # a faced plane with an edge in the box: its own plan mesh
+        if w.far.get("form") is None:   # not forced (the net forces FAR_TODAY)
+            w.far["form"] = recipe.far_form(cls["class"], holds)
+        rec["far"] = {"form": w.far["form"], "holds_facing_sheet": holds}
     n0 = recipe.numbers(facts, "base")
     band = recipe.gap_band(pset.get("LocalSizes", []), n0[0]) if gf is not None else []
     if band:  # JG-R18: NOT-BUILT, MESH-GATE, chain word GAP-BAND, with the gap widths; nothing meshed

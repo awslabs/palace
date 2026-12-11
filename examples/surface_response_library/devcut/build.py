@@ -44,7 +44,7 @@ def level(w, dev, d, tag, numbers, from_tag, R, gap_stations=False, vertex_zones
     if w.wall_end_extent_um is not None:  # BF-R11, R14: the retry's wall-end bound (um)
         kw.update(wall_end_extent_um=w.wall_end_extent_um)
     if w.far is not None:   # the far recipe: its form and the cure's ends in every job (Worker.job's 17th, 18th tokens)
-        kw.update(far_form=w.far["form"], cure_ends=w.far["ends"])
+        kw.update(mesh.far_job_keywords(w))
     s, m, rep = mesh.mesher_record(w, lambda: w.job(d, tag, numbers, LEVEL_TIMEOUT_S, gap_stations=gap_stations, **kw),
                                    d, tag)
     rec = {"tag": tag, "from_tag": from_tag, "recipe": list(numbers), "gap_stations": bool(gap_stations),
@@ -333,7 +333,7 @@ def build_at_depth(mdir, R, kind, profile, levels, keep_meshes, zkeep_r, refused
     w = mesh.Worker(open(os.path.join(d, "worker.log"), "a", buffering=1), region_size_max_um=cap_um,
                     **({"wall_end_extent_um": wall_end_um} if wall_end_um is not None else {}),   # BF-R11, R14
                     **({"join_front": True} if front_decided is not None else {}),   # none when off: today's call
-                    **({"far": dict(far, form=far.get("form", recipe.FAR_TODAY))} if far else {}))   # the far recipe
+                    **({"far": dict(far)} if far else {}))   # the far recipe (no "form": the class switch decides)
 
     def by_the_front(e):   # P10BC-R185 (1): the model built again in a cleared window, every join by the front
         if front_decided is not None:   # the front's build never raises it: a second decision is the code's own fault
@@ -347,7 +347,7 @@ def build_at_depth(mdir, R, kind, profile, levels, keep_meshes, zkeep_r, refused
         window_at(dev, mdir, d, R, zkeep_r, **({"first_row": wall_row_um} if wall_row_um is not None else {}))   # BF-R19 (1)
         rec["base"] = {k: v for k, v in mesh.base_and_retry(w, dev, d, R).items() if k != "facts"}
         if far:   # the far recipe's record: the form this build meshed and the cure's input (its counts: each mesh record)
-            rec["far"] = {"form": w.far["form"], "ends_file": far["ends"]}
+            rec["far"] = dict(rec["base"].get("far", {}), form=w.far["form"], ends_file=far["ends"])
         rec["junction_gap_class"] = bool((rec["base"].get("junction_gap") or {}).get("class"))   # the sentence's, jgap
     except mesh.FrontDecided as e:   # the base or its retry
         return by_the_front(e)

@@ -37,7 +37,7 @@ def base_of(gap, cls=True):
         for name, obj in (("facts.json", {"planes": []}), ("pset-thick.json", {"Planes": [], "LocalSizes": local(gap)})):
             with open(os.path.join(d, name), "w") as f:
                 json.dump(obj, f)
-        return mesh.base_and_retry(None, None, d, R), calls
+        return mesh.base_and_retry(mock.Mock(far=None), None, d, R), calls   # today's recipe: no far form
 
 
 class GapOption(unittest.TestCase):

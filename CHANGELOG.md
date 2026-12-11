@@ -2235,6 +2235,15 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     inside a metal curve is a station (`far_law.jl`); the mesh record counts the ends matched and unmatched.
     No Palace code or output changes.
 
+  - THE FAR RECIPE `p10b-recipe-13`, PART 2: THE FAR-MESH LAW IN ITS CAUTIOUS FORM AND THE CLASS SWITCH
+    (decision 2606): the far form of a cut is one function of data read before the base attempt
+    (`recipe.far_form`: its junction-gap class and whether it holds a facing sheet; the cautious table: the
+    class takes `faced-sheet`, any other cut `law`); `law` grades the stations along the metal edges with the
+    distance from the served neighbourhood or the wall (slope 1/2, under the recipe's caps; a subset of today's
+    stations) and coarsens a faced sheet's rows by powers of two; `faced-sheet` coarsens the faced sheet alone,
+    its column size capped at a quarter of its narrowest gap (`far_law.jl`, `mesher.jl far_plane_sizes`). Until
+    part 3 the law's stations take no cure station. No Palace code or output changes.
+
   - THE BUILD LIST'S 20th COLUMN `sample` (P10BC-R102, R104 (1)): one word a leg row of the device-cut
     builder's build list, read by the run harness (a model with a row not `-` keeps its full records
     whole): `count` the count check's leg, `gap` the gap check's leg, `level3` every row of the third

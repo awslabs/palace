@@ -42,6 +42,18 @@ FAR_LAW, FAR_FACED_SHEET, FAR_TODAY = "law", "faced-sheet", "today"   # the far 
 FAR_SLOPE = 0.5   # the law's slope kappa: MEASURED (12 models, 3 slopes: half the largest slope that held)
 FAR_BIN_RATIO = 2.0 ** 0.5   # AN IMPLEMENTATION NUMBER, NOT VARIED: the step of the band-top region's start sizes (no basis)
 FAR_SUB_STEP_UM = 0.05   # AN IMPLEMENTATION NUMBER, NOT VARIED: the law's largest sub-step along a curve (a fifth of t)
+FAR_FORMS = (FAR_LAW, FAR_FACED_SHEET, FAR_TODAY)   # devcut/mesher.jl FAR_FORMS (the 17th job token)
+# THE FAR FORM OF A CUT (ruling FR-R4b): ONE FUNCTION of data read before the base attempt: the cut's junction-gap class
+# (devcut.jgap.junction_gap_class) and whether it holds a facing sheet (a faced plane with an edge in the box, meshed on
+# its own plan mesh: devcut.split_planes.plane_sets). The cautious form of decision 2606 is the table FAR_FORM_CAUTIOUS:
+# the class takes the faced sheet alone coarsened, any other cut the law; no form hangs on the facing sheet in it.
+FAR_FORM_CAUTIOUS = {(True, True): FAR_FACED_SHEET, (True, False): FAR_FACED_SHEET,
+                     (False, True): FAR_LAW, (False, False): FAR_LAW}
+
+
+def far_form(junction_gap_class, holds_facing_sheet, table=FAR_FORM_CAUTIOUS):
+    """the far form of a cut by TABLE (key: (the class, holds a facing sheet)); FAR_TODAY is the net's, never a table's."""
+    return table[(bool(junction_gap_class), bool(holds_facing_sheet))]
 CELL_GROUP = 1      # the ownership group the legs' CellMatrix key reads (groups 1-3 hold the same Signature rows: write_ownership)
 CELL_KEY_LEVELS = "all"   # P10BC-R96: the corner levels whose leg carries the key: "all" (the proof's) or "finest" (E11's one leg)
 # P10BC-R106 (1), AM-R5: THE 3D LEGS' LINEAR SOLVER: THE DEFAULT of the configure step's --solver (P10BC-R146 (4): a

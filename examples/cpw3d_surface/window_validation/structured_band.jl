@@ -310,7 +310,7 @@ gap_box_distance(p, b::NTuple{5, Float64}) =
     hypot(max(b[1] - p[1], 0.0, p[1] - b[3]), max(b[2] - p[2], 0.0, p[2] - b[4]))
 
 function gap_target_spacing(p, boxes, tangential_um::Float64)
-    h = tangential_um
+    h = far_tau(p, tangential_um)   # far_law.jl: the far-mesh law's size (tangential_um where the law is off)
     for b in boxes
         h = min(h, b[5] + gap_box_distance(p, b))
     end
@@ -1209,7 +1209,11 @@ end
 RegionSizing(grading_size_um::Float64) =
     RegionSizing(grading_size_um, NaN, NaN, NTuple{5, Float64}[], REGION_MESH_SIZE_MAX_UM)
 
-function region_size_field!(transfinite::Vector{Int32}, sizing::RegionSizing)
+function region_size_field!(
+    transfinite::Vector{Int32},
+    sizing::RegionSizing;
+    far_bins::Dict{Int, Vector{Int32}}=Dict{Int, Vector{Int32}}()   # far_law.jl far_bin: the band-top edges by bin
+)
     field = gmsh.model.mesh.field
     graded = 0
     if sizing.grading_size_um > 0.0 && !isempty(transfinite)
@@ -1228,6 +1232,29 @@ function region_size_field!(transfinite::Vector{Int32}, sizing::RegionSizing)
                 (sizing.size_max_um - sizing.grading_size_um) / REGION_GRADING_SLOPE
             )
             graded = threshold
+            if any(j -> j > 0, keys(far_bins))   # the far-mesh law: a band-top edge starts the region at its own size
+                bin_fields = Float64[]
+                for j in sort(collect(keys(far_bins)))
+                    size_j = j == 0 ? sizing.grading_size_um :
+                             far_bin_size(j, sizing.grading_size_um, sizing.size_max_um)
+                    distance_j = field.add("Distance")
+                    field.set_numbers(distance_j, "CurvesList", far_bins[j])
+                    field.set_number(distance_j, "Sampling", REGION_GRADING_DISTANCE_SAMPLING)
+                    threshold_j = field.add("Threshold")
+                    field.set_number(threshold_j, "InField", distance_j)
+                    field.set_number(threshold_j, "SizeMin", size_j)
+                    field.set_number(threshold_j, "SizeMax", sizing.size_max_um)
+                    field.set_number(threshold_j, "DistMin", 0.0)
+                    field.set_number(
+                        threshold_j,
+                        "DistMax",
+                        max((sizing.size_max_um - size_j) / REGION_GRADING_SLOPE, 1.0e-6)
+                    )
+                    push!(bin_fields, Float64(threshold_j))
+                end
+                graded = field.add("Min")
+                field.set_numbers(graded, "FieldsList", bin_fields)
+            end
         else
             h, d = sizing.size_at_R_um, sizing.band_to_R_um
             d > 0.0 && h > 0.0 ||
@@ -1294,6 +1321,7 @@ function mesh_region(
         return geo.add_point(p[1], p[2], 0.0)
     end
     transfinite = Int32[]
+    far_bins = Dict{Int, Vector{Int32}}()   # far_law.jl: the band-top edges by size bin (the law only)
     loop_tags = Int32[]
     region_area = 0.0
     for edges in loops_edges
@@ -1306,6 +1334,8 @@ function mesh_region(
             line = geo.add_line(a, b)
             push!(lines, line)
             edge.transfinite && push!(transfinite, line)
+            edge.transfinite && far_law_on() &&
+                push!(get!(far_bins, far_bin(edge.a, edge.b, sizing.grading_size_um), Int32[]), line)
             region_area += 0.5 * (edge.a[1] * edge.b[2] - edge.b[1] * edge.a[2])
         end
         push!(loop_tags, geo.add_curve_loop(lines))
@@ -1325,7 +1355,7 @@ function mesh_region(
     # on the distance to the transfinite band-top lines). Off (0) in the tensor sweep: its plan
     # is the recorded family's. mesher-v6 (E6 round 3): `sizing.size_at_R_um` (the h-twin) and
     # `sizing.local_boxes` (rule B8) change the field; with neither the field is the one above.
-    region_size_field!(transfinite, sizing)
+    region_size_field!(transfinite, sizing; far_bins=far_bins)
     gmsh.model.mesh.generate(2)
     node_tags, node_coordinates, _ = gmsh.model.mesh.get_nodes()
     coordinate_by_tag = Dict{UInt64, Point2}()

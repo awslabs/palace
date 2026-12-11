@@ -120,7 +120,7 @@ class BaseRetry(unittest.TestCase):
                 for name in ("facts.json", "pset-thick.json"):
                     with open(os.path.join(d, name), "w") as f:
                         json.dump({"planes": []}, f)
-                rec = mesh.base_and_retry(None, None, d, R)
+                rec = mesh.base_and_retry(mock.Mock(far=None), None, d, R)   # today's recipe: no far form
             self.assertEqual((tags, rec["final"], rec.get("capped_cell_width", False)),
                              (want, "PASS" if thin else "FAIL", thin))
 

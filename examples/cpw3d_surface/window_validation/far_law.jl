@@ -71,8 +71,10 @@ function cure_curve_nodes(curve, tangential_um::Float64, radial_um::Float64, phi
     return out, nl
 end
 
-# THE STATIONS OF ONE METAL CURVE in a thick mesh (PolygonWindowMesh's band): the cure's (today's where no end lies on it).
+# THE STATIONS OF ONE METAL CURVE in a thick mesh (PolygonWindowMesh's band): the law's where it acts (FAR_LAW[]), else
+# the cure's (today's where no end lies on it).
 far_curve_nodes(curve, curves, t::Float64, radial::Float64, phi_a::Float64, phi_b::Float64; row_law::Symbol=:today) =
+    far_law_on() ? law_curve_nodes(curve, curves, t, radial, phi_a, phi_b; row_law=row_law) :
     cure_curve_nodes(curve, t, radial, phi_a, phi_b; row_law=row_law)
 
 # THE CURE'S ENDS AGAINST THE PLANE'S METAL CURVES: an end within CURE_TOL_UM of a metal curve (inside it: a station of
@@ -90,4 +92,146 @@ function cure_ends_matched(curves)
         d <= CURE_TOL_UM || push!(unmatched, (p[1], p[2], d))
     end
     return length(CURE_ENDS[]) - length(unmatched), unmatched
+end
+
+# THE FAR-MESH LAW IN ITS CAUTIOUS FORM (decision 2606; the far recipe's form "law": devcut/mesher.jl far_plane_sizes
+# sets FAR_LAW[] for each plan mesh; nothing: every hook below is inert). Along a metal curve the station spacing at a
+# plan point p may grow with g(p), the distance from the served neighbourhood (the radius R about the owned stretch, the
+# plane lying dz above or below it) or, if nearer, from the cut's lateral wall:
+#     tau(p) = min(max(t, cap), max(t, t0 + FAR_SLOPE g(p))),   g(p) = min(max(0, sqrt(d(p)^2 + dz^2) - R), wall(p))
+# t = the sheet's base size, t0 = today's size t, cap = the recipe's own cap (devcut/mesher.jl). Inside the neighbourhood
+# and at the wall g = 0: tau is the base size there.
+const FAR_LAW = Ref{Any}(nothing)   # nothing or (claim = the owned stretch's plan points, dz, R, box, cap, t0)
+const FAR_SLOPE = 0.5   # the law's slope: MEASURED (the far-mesh page: 12 models at three slopes; half the largest held)
+const B8_DIVISOR = 4.0   # rule B8's divisor (devcut/window.py B8_DIVISOR): tau <= a quarter of the facing distance
+const FAR_SUB_STEP_UM = 0.05   # AN IMPLEMENTATION NUMBER, NOT VARIED: the law's largest sub-step along a curve
+far_law_on() = FAR_LAW[] !== nothing
+function far_g(p)
+    law = FAR_LAW[]
+    d2 = Inf
+    for q in law.claim
+        d2 = min(d2, (p[1] - q[1])^2 + (p[2] - q[2])^2)
+    end
+    wall = min(p[1] - law.box[1], law.box[3] - p[1], p[2] - law.box[2], law.box[4] - p[2])
+    return min(max(0.0, sqrt(d2 + law.dz^2) - law.R), max(0.0, wall))
+end
+# the law at a plan point (t = THE SHEET'S BASE SIZE: today's t on the own sheet, t 2^k on a sheet whose first row is
+# r 2^k: the far-mesh page's sentence (3)); today's t where the law is off
+far_tau(p, t::Float64) =
+    far_law_on() ? min(max(t, FAR_LAW[].cap), max(t, FAR_LAW[].t0 + FAR_SLOPE * far_g(p))) : t
+# the facing distance at a point of a curve, on either side (segment_facing_distance, out to B8_DIVISOR cap)
+function far_facing(p, curve, curves)
+    ux, uy = curve.b[1] - curve.a[1], curve.b[2] - curve.a[2]
+    n = hypot(ux, uy)
+    reach = B8_DIVISOR * FAR_LAW[].cap
+    q = (Float64(p[1]), Float64(p[2]))
+    return min(
+        segment_facing_distance(q, q, (-uy / n, ux / n), curve, curves, reach),
+        segment_facing_distance(q, q, (uy / n, -ux / n), curve, curves, reach)
+    )
+end
+# the law on a curve: never above a quarter of the facing distance, never below the base size by it
+far_tau_curve(p, t::Float64, curve, curves) =
+    min(far_tau(p, t), max(t, far_facing(p, curve, curves) / B8_DIVISOR))
+
+# THE LAW'S STATIONS OF A METAL CURVE ARE A SUBSET OF TODAY'S (the far-mesh page: inside the neighbourhood and at the
+# wall the columns along the edges are today's): today's stations at the sheet's base size, the vertex ladders kept
+# whole; in the middle part a run of today's stations becomes one interval while the integral of ds / A along it, by the
+# trapezoid rule on today's stations, is at most one part; A = the law's tau at each station (the base size where a
+# ladder ends), smoothed at slope 1 both ways.
+function law_subset_nodes(curve, curves, tangential_um::Float64, radial_um::Float64, phi_a::Float64, phi_b::Float64;
+                          row_law::Symbol=:today)
+    nodes, nl = vertex_graded_curve_nodes(curve, tangential_um, radial_um, phi_a, phi_b; row_law=row_law)
+    length_um = point_distance(curve.a, curve.b)
+    na = isnan(phi_a) ? 0 : length(vertex_ladder_stations(length_um, tangential_um, radial_um, phi_a; row_law=row_law))
+    nb = isnan(phi_b) ? 0 : length(vertex_ladder_stations(length_um, tangential_um, radial_um, phi_b; row_law=row_law))
+    first, last = na + 1, length(nodes) - nb
+    last - first >= 2 || return nodes, nl
+    d = [point_distance(curve.a, nodes[i]) for i = first:last]
+    A = [far_tau_curve(nodes[i], tangential_um, curve, curves) for i = first:last]
+    na > 0 && (A[1] = tangential_um)
+    nb > 0 && (A[end] = tangential_um)
+    for i = 2:length(A)
+        A[i] = min(A[i], A[i - 1] + (d[i] - d[i - 1]))
+    end
+    for i = (length(A) - 1):-1:1
+        A[i] = min(A[i], A[i + 1] + (d[i + 1] - d[i]))
+    end
+    keep = Int[1]
+    i = 1
+    while i < length(A)
+        j = i + 1
+        part = 0.5 * (d[j] - d[i]) * (1.0 / A[i] + 1.0 / A[j])
+        while j < length(A) && part + 0.5 * (d[j + 1] - d[j]) * (1.0 / A[j] + 1.0 / A[j + 1]) <= 1.0 + 1.0e-9
+            part += 0.5 * (d[j + 1] - d[j]) * (1.0 / A[j] + 1.0 / A[j + 1])
+            j += 1
+        end
+        push!(keep, j)
+        i = j
+    end
+    return vcat(nodes[1:(first - 1)], [nodes[first + k - 1] for k in keep], nodes[(last + 1):end]), nl
+end
+
+# the law's stations of one metal curve: today's where tau is the base size at every sub-step's middle point (the
+# sub-steps: FAR_SUB_STEP_UM at most), else law_subset_nodes
+function law_curve_nodes(curve, curves, t::Float64, radial::Float64, phi_a::Float64, phi_b::Float64; row_law::Symbol=:today)
+    length_um = point_distance(curve.a, curve.b)
+    m = max(1, ceil(Int, length_um / FAR_SUB_STEP_UM))
+    at(s) = (curve.a[1] + (curve.b[1] - curve.a[1]) * s / length_um, curve.a[2] + (curve.b[2] - curve.a[2]) * s / length_um)
+    all(far_tau_curve(at(length_um * (i - 0.5) / m), t, curve, curves) <= t * (1.0 + 1.0e-12) for i = 1:m) &&
+        return vertex_graded_curve_nodes(curve, t, radial, phi_a, phi_b; row_law=row_law)
+    return law_subset_nodes(curve, curves, t, radial, phi_a, phi_b; row_law=row_law)
+end
+
+# THE REGION'S SIZE ON THE BAND TOPS under the law (structured_band.jl region_size_field!): a band-top edge starts the
+# region at its own length (the local station spacing), in bins of ratio sqrt 2 (AN IMPLEMENTATION NUMBER, NOT VARIED):
+# bin j holds the edges of length >= t 2^(j / 2) and starts at that size; bin 0 (every shorter edge) starts at t as today.
+far_bin(a, b, t::Float64) =
+    far_law_on() && t > 0.0 ? max(0, floor(Int, 2.0 * log2(max(hypot(b[1] - a[1], b[2] - a[2]), t) / t) + 1.0e-9)) : 0
+far_bin_size(j::Int, t::Float64, size_max::Float64) = min(size_max, t * 2.0^(j / 2))
+
+# THE TANGENT CHECK OF A METAL EDGE under the law (PolygonWindowMesh edge_metrics): the integral of ds / tau along it (the
+# law without the facing cap: a bound of the spacing its stations were given) and whether it lies inside the neighbourhood
+# or at the wall (g = 0 at both ends and its middle: today's bound holds there).
+function far_edge_check(a, b, t::Float64)
+    len = hypot(b[1] - a[1], b[2] - a[2])
+    m = max(1, ceil(Int, len / FAR_SUB_STEP_UM))
+    integral = sum(
+        (len / m) / far_tau((a[1] + (b[1] - a[1]) * (i - 0.5) / m, a[2] + (b[2] - a[2]) * (i - 0.5) / m), t) for i = 1:m
+    )
+    near = far_g(a) == 0.0 && far_g(b) == 0.0 && far_g((0.5 * (a[1] + b[1]), 0.5 * (a[2] + b[2]))) == 0.0
+    return integral, near
+end
+# the tangent check's record of one plan mesh (devcut/mesher.jl resets it before each mesh)
+const FAR_TANGENT_ZERO = (parts_maximum=0.0, near_maximum_um=0.0, near_edges=0, far_maximum_um=0.0)
+const FAR_TANGENT = Ref{Any}(FAR_TANGENT_ZERO)
+
+# SENTENCE (3) OF THE LAW: THE FACTORS OF ONE SHEET'S MESH (devcut/mesher.jl far_plane_sizes reads the numbers). 2^k is the
+# largest power of two with (a) 2^k <= tau(max(0, dz - R)) / t (the sheet's distance from the neighbourhood were one of its
+# edges right over the stretch), (b) two whole rows through the film and the over-etch (2 r 2^k <= each of STEPS), (c)
+# r 2^k <= every gap box's size of the sheet in this mesh (BOX_SIZES; gate GAP-BAND), and in the form "law" (d) t 2^k <=
+# a quarter of the sheet's narrowest gap GAP_UM (rule B8's divisor). The form "faced-sheet" keeps (a) to (c) for the rows
+# and the ladder and caps the COLUMN size alone by (d), as a real number never below t. A gap narrower than B8_GAP_UM is
+# left out of (d) where rule B11 grades the stations to its gap box (B11). The own sheet has dz = 0: k = 0.
+# Returns (the row factor 2^k, the column factor, the factors before clauses (c) and (d), the ratio of (a)).
+const B8_GAP_UM = 1.0   # devcut/window.py B8_GAP: a gap narrower than it takes rule B8's gap boxes
+function far_sheet_factors(form, dz, R, r, t, cap, steps, box_sizes, gap_um, b11)
+    ratio = min(max(t, cap), t + FAR_SLOPE * max(0.0, dz - R)) / t
+    k = max(0, floor(Int, log2(ratio) + 1.0e-9))
+    while k > 0 && 2.0 * r * 2.0^k > minimum(steps) * (1.0 + 1.0e-9)
+        k -= 1
+    end
+    k_film = k
+    while k > 0 && !isempty(box_sizes) && r * 2.0^k > minimum(box_sizes) * (1.0 + 1.0e-9)
+        k -= 1
+    end
+    k_band = k
+    clause_d = gap_um !== nothing && !(b11 && gap_um < B8_GAP_UM)
+    form == "faced-sheet" && return 2.0^k, (clause_d ? min(2.0^k, max(1.0, gap_um / (B8_DIVISOR * t))) : 2.0^k),
+                                    2.0^k_film, 2.0^k_band, ratio
+    form == "law" || error("the far form $(form) has no sheet factors (law or faced-sheet)")
+    while clause_d && k > 0 && t * 2.0^k > max(t, gap_um / B8_DIVISOR) * (1.0 + 1.0e-9)   # (d) cuts the whole factor
+        k -= 1
+    end
+    return 2.0^k, 2.0^k, 2.0^k_film, 2.0^k_band, ratio
 end
