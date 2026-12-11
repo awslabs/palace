@@ -96,7 +96,9 @@ A plane wave is an excitation of
 [ports](../guide/boundaries.md#Lumped-and-wave-port-excitation): several plane waves with
 different excitation indices (for example several directions of incidence) are solved one
 after the other, as port excitations are, and the ports of the same excitation index are
-excited with the plane wave. An excitation can have only one plane wave. The mesh needs:
+excited with the plane wave (`"Excitation": true` is excitation index 1): their radiation
+is part of the scattered field, and *Palace* warns about them. An excitation can have only
+one plane wave. The mesh needs:
 
   - a total-field region ``T`` containing the scatterer, separated from the truncation of
     the domain (absorbing boundaries or PML regions) by at least one layer of elements of

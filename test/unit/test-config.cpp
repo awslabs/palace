@@ -12,6 +12,7 @@
 #include <numbers>
 #include <set>
 #include <string>
+#include <utility>
 #include <variant>
 #include <vector>
 #include <unistd.h>
@@ -23,6 +24,7 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 #include "embedded_schema.hpp"
 #include "linalg/ksp.hpp"
+#include "test-helpers.hpp"
 #include "utils/conductivitymodel.hpp"
 #include "utils/configfile.hpp"
 #include "utils/constants.hpp"
@@ -1010,6 +1012,54 @@ TEST_CASE("Config Index pools of the schema", "[config][Serial]")
       CHECK((err && err->find("Duplicate \"Index\"") != std::string::npos) == shared);
     }
   }
+}
+
+TEST_CASE("Config port excitations with plane waves", "[config][Serial]")
+{
+  // A single port with "Excitation" 1 is upgraded to its "Index" for the S-parameters, and
+  // otherwise single ports must give their "Index" as "Excitation". There are none with
+  // plane waves, which share the excitation indices of the ports: these are kept as given.
+  json config = {
+      {"Problem", {{"Type", "Driven"}, {"Output", "test_output"}}},
+      {"Model", {{"Mesh", "test.msh"}}},
+      {"Domains",
+       {{"Materials", {{{"Attributes", {1, 2}}}}},
+        {"PlaneWave",
+         {{{"Index", 2},
+           {"Excitation", 1},
+           {"Attributes", {1}},
+           {"Direction", "+Z"},
+           {"Polarization", "+X"}}}}}},
+      {"Boundaries",
+       {{"LumpedPort",
+         {{{"Index", 3},
+           {"Attributes", {3}},
+           {"R", 50.0},
+           {"Direction", "+X"},
+           {"Excitation", 1}}}}}},
+      {"Solver", {{"Driven", {{"MinFreq", 1.0}, {"MaxFreq", 2.0}, {"FreqStep", 0.5}}}}}};
+  // The excitation index of the port, and whether a warning tells that it is excited with
+  // the plane wave.
+  auto PortExcitation = [&config]()
+  {
+    int excitation = 0;
+    const auto out = test::CaptureStdout(
+        [&] { excitation = IoData(config, false).boundaries.lumpedport.at(3).excitation; });
+    return std::pair(excitation,
+                     out.find("Port 3 is excited with plane wave 2 (excitation 1)") !=
+                         std::string::npos);
+  };
+  CHECK(PortExcitation() == std::pair(1, true));
+  config["Boundaries"]["LumpedPort"][0]["Excitation"] = true;
+  CHECK(PortExcitation() == std::pair(1, true));
+  config["Boundaries"]["LumpedPort"][0]["Excitation"] = 2;
+  CHECK(PortExcitation() == std::pair(2, false));  // Alone in its excitation
+
+  config["Domains"].erase("PlaneWave");
+  CHECK_THROWS_WITH(PortExcitation(), Catch::Matchers::ContainsSubstring(
+                                          "\"Excitation\" must match \"Index\""));
+  config["Boundaries"]["LumpedPort"][0]["Excitation"] = 1;
+  CHECK(PortExcitation() == std::pair(3, false));
 }
 
 TEST_CASE("LumpedPort excitation weight", "[config][Serial]")

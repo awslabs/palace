@@ -51,8 +51,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     (`farfield-rcs.csv`, `rcs-monostatic.csv`). Each plane wave has an `"Index"` and an
     `"Excitation"`, which it can share with ports, and an excitation has at most one plane
     wave. The `"PlaneWave"` lists of the `"Excitations"` in `palace.json` hold the `"Index"`
-    of the plane waves. See the new example `examples/rcs_coated_sphere`. SchemaVer 6-5-0
-    [PR 1212](https://github.com/awslabs/palace/pull/1212),
+    of the plane waves. With plane waves, there are no S-parameters, so the ports keep their
+    excitation indices (`"Excitation": true` is excitation 1), and a warning names the ports
+    excited with a plane wave. See the new example `examples/rcs_coated_sphere`.
+    SchemaVer 6-5-0 [PR 1212](https://github.com/awslabs/palace/pull/1212),
     [PR 1370](https://github.com/awslabs/palace/pull/1370).
   - Added `MattisBardeen` and `TabulatedConductivity` terms to frequency-dependent
     `Permittivity` objects, for superconductors and other conductors with a complex
