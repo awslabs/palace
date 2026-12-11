@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <ostream>
 #include <string>
 #include <vector>
@@ -83,7 +84,24 @@ struct ModelFile
   static void Append(const std::string &path, MPI_Comm comm, std::uint32_t tag,
                      long long size, const std::function<void(std::ostream &)> &write,
                      const std::function<void()> &others = {});
+
+  // Append a record of the bytes of rank 0, and read the bytes of the last record with the
+  // tag (nullopt if the file holds none, or cannot be read). Collective.
+  static void AppendBytes(const std::string &path, MPI_Comm comm, std::uint32_t tag,
+                          const std::string &bytes);
+  static std::optional<std::string> ReadBytes(const std::string &path, std::uint32_t tag,
+                                              MPI_Comm comm);
 };
+
+// The records every kind of model holds of its mesh of the region, for online runs on a
+// mesh of the region alone (see RegionMeshRecords): Γ, as the text of the interface file,
+// and the collar.
+inline constexpr std::uint32_t kModelInterfaceTag = ModelFile::Tag("GAMA"),
+                               kModelCollarTag = ModelFile::Tag("COLR");
+
+// The record of the environment every kind of model holds (see EnvironmentRecord), the last
+// one superseding the others.
+inline constexpr std::uint32_t kEnvironmentRecordTag = ModelFile::Tag("ENVR");
 
 // The records of the interface every substructuring model holds: the signatures of its DOFs
 // (n x width, row-major, see TrueDofSignatures) and the characteristic length of the run

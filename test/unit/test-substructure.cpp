@@ -9,10 +9,15 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <iterator>
+#include <limits>
 #include <map>
 #include <memory>
+#include <numbers>
 #include <numeric>
 #include <random>
+#include <sstream>
+#include <string>
 #include <type_traits>
 #include <vector>
 #include <mfem.hpp>
@@ -22,12 +27,15 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 #include "fem/interpolator.hpp"
 #include "fem/substructure.hpp"
+#include "fem/substructuremesh.hpp"
 #include "fem/substructuremodel.hpp"
 #include "fixtures.hpp"
 #include "linalg/blockcyclic.hpp"
 #include "linalg/lowertriangle.hpp"
 #include "test-helpers.hpp"
 #include "utils/communication.hpp"
+#include "utils/geodata.hpp"
+#include "utils/iodata.hpp"
 
 namespace palace
 {
@@ -316,25 +324,12 @@ TEST_CASE("Environment records are those of any partition",
   }
   const auto config = nlohmann::json::parse(
       R"({"Domains": {"Materials": [{"Attributes": [2], "Permittivity": 2.0}]}})");
-  std::vector<char> written(mesh.GetNE(), 0), written_rep(repartitioned.GetNE(), 0);
-  mfem::Vector c;
-  for (int e = 0; e < mesh.GetNE(); e++)
-  {
-    mesh.GetElementCenter(e, c);
-    written[e] = (c(0) < 1.5);
-  }
-  for (int e = 0; e < repartitioned.GetNE(); e++)
-  {
-    repartitioned.GetElementCenter(e, c);
-    written_rep[e] = (c(0) < 1.5);
-  }
-  const auto r = EnvironmentRecord::Make(mesh, {2}, config, written),
-             s = EnvironmentRecord::Make(repartitioned, {2}, config, written_rep);
+  const auto r = EnvironmentRecord::Make(mesh, {2}, config),
+             s = EnvironmentRecord::Make(repartitioned, {2}, config);
   CHECK(r.bdr_attributes == s.bdr_attributes);
   CHECK(r.config_hash == s.config_hash);
   CHECK(r.excitations_hash == s.excitations_hash);
-  for (const auto v : {&EnvironmentRecord::moments, &EnvironmentRecord::region_moments,
-                       &EnvironmentRecord::bdr_moments})
+  for (const auto v : {&EnvironmentRecord::moments, &EnvironmentRecord::bdr_moments})
   {
     REQUIRE((r.*v).size() == (s.*v).size());
     for (std::size_t a = 0; a < (r.*v).size(); a++)
@@ -342,14 +337,12 @@ TEST_CASE("Environment records are those of any partition",
       CHECK(MomentsMatch((r.*v)[a], (s.*v)[a], 1.0e-12));
     }
   }
-  CHECK(r.region_moments[0][0] == 4.0);
   const auto bytes = r.Serialize();
   const auto t = EnvironmentRecord::Deserialize(bytes);
   REQUIRE(t);
   CHECK(t->attributes == r.attributes);
   CHECK(t->bdr_attributes == r.bdr_attributes);
   CHECK(t->moments == r.moments);
-  CHECK(t->region_moments == r.region_moments);
   CHECK(t->bdr_moments == r.bdr_moments);
   CHECK(t->config_hash == r.config_hash);
   CHECK(t->excitations_hash == r.excitations_hash);
@@ -358,10 +351,11 @@ TEST_CASE("Environment records are those of any partition",
   auto longer = bytes;
   longer.push_back(0);
   CHECK_FALSE(EnvironmentRecord::Deserialize(longer));
-  // The full mesh is told from the mesh of the region, and the record tells whether the
-  // excitations of the environment are its own (a flux loop added next to it changes them,
-  // not its configuration).
-  CHECK_FALSE(r.CheckMesh(mesh, config, 1.0e-9));
+  // The full mesh holds the environment (a mesh of the region alone is read with the
+  // model's collar), and the record tells whether the excitations of the environment are
+  // its own (a flux loop added next to it changes them, not its configuration).
+  CHECK_FALSE(r.CheckMesh(mesh, config, 1.0e-9, false));
+  CHECK(r.CheckMesh(mesh, config, 1.0e-9, true));
   CHECK(r.CheckConfig(config, {2}, false));
   auto excited = config;
   excited["Boundaries"]["FluxLoop"] = {{{"Index", 1},
@@ -517,7 +511,7 @@ TEST_CASE("Versions of split Nédélec DOFs are matched by their sides",
   add(current, p, t, -side);
   add(current, q, {-u[0], -u[1], -u[2]}, 0.0);
   add(current, p, {-t[0], -t[1], -t[2]}, -side);
-  const SignatureMap map = MatchSignatureBasis(current, saved, 13);
+  const SignatureMap map = MatchSignatureBasis(current, saved, 13).value();
   REQUIRE(map.rows.size() == 3);
   using Entry = std::vector<std::pair<int, double>>;
   CHECK(map.rows[0] == Entry{{0, 1.0}});
@@ -527,7 +521,7 @@ TEST_CASE("Versions of split Nédélec DOFs are matched by their sides",
   // A version whose side moment matches neither saved one is rejected, even though the
   // combinations of the saved versions reproduce it.
   current[12] *= 2.0;
-  CHECK_THROWS(MatchSignatureBasis(current, saved, 13));
+  CHECK_FALSE(MatchSignatureBasis(current, saved, 13));
 }
 
 TEST_CASE("H1 DOFs at the points of saved ones", "[substructure][Serial]")
@@ -542,6 +536,71 @@ TEST_CASE("H1 DOFs at the points of saved ones", "[substructure][Serial]")
   CHECK(match[0]);
   CHECK(match[1]);
   CHECK_FALSE(match[2]);
+}
+
+TEST_CASE("An interface DOF without counterpart is told by its point",
+          "[substructure][Serial]")
+{
+  // A saved DOF without a current one at its point first, then a current one without a
+  // saved one, in mesh length units; else, with every DOF at a point of the other's, that
+  // their bases differ (as when Γ's faces are divided otherwise at the same points).
+  const std::vector<double> saved = {0.1, 0.2, 0.3, 0.5, -0.2, 0.0};
+  std::vector<char> saved_matched;
+  MatchSignaturePoints({0.5, -0.2, 0.0, 0.1, 0.2, 0.3 + 1.0e-6}, 3, saved, 3,
+                       &saved_matched);
+  CHECK(saved_matched == std::vector<char>{0, 1});
+  auto message = [&](const std::vector<double> &current)
+  {
+    return InterfaceDiffersMessage(current, 3, saved, 3, 10.0, "postpro/environment.model");
+  };
+  using Catch::Matchers::ContainsSubstring;
+  CHECK_THAT(message({0.5, -0.2, 0.0, 0.1, 0.2, 0.4}),
+             ContainsSubstring("at (1, 2, 3)") &&
+                 ContainsSubstring("postpro/environment_interface.msh"));
+  CHECK_THAT(message({0.5, -0.2, 0.0, 0.1, 0.2, 0.3, 0.7, 0.8, 0.9}),
+             ContainsSubstring("at (7, 8, 9)"));
+  CHECK_THAT(message({0.1, 0.2, 0.3, 0.5, -0.2, 0.0}),
+             ContainsSubstring("in other bases") && !ContainsSubstring(" at (") &&
+                 ContainsSubstring("postpro/environment_interface.msh"));
+
+  // Nédélec DOFs: the two of a face, at its center in other bases on either side, and one
+  // which the current interface holds at another point. That point is told, not the face's,
+  // whose second saved DOF the first current one must not leave unmatched.
+  auto nedelec = [](const std::array<double, 3> &x, const std::array<double, 3> &t)
+  {
+    std::vector<double> s(12);
+    for (int b = 0; b < 3; b++)
+    {
+      s[b] = t[b];
+      for (int a = 0; a < 3; a++)
+      {
+        s[3 + 3 * a + b] = x[a] * t[b];
+      }
+    }
+    return s;
+  };
+  auto join = [](std::initializer_list<std::vector<double>> parts)
+  {
+    std::vector<double> v;
+    for (const auto &p : parts)
+    {
+      v.insert(v.end(), p.begin(), p.end());
+    }
+    return v;
+  };
+  const std::array<double, 3> face = {0.1, 0.2, 0.3}, there = {0.5, -0.2, 0.0},
+                              elsewhere = {0.5, -0.2, 0.1};
+  const auto saved_nd =
+      join({nedelec(face, {1.0e-3, 0.0, 0.0}), nedelec(face, {0.0, 1.0e-3, 0.0}),
+            nedelec(there, {0.0, 0.0, 1.0e-3})});
+  const auto current_nd =
+      join({nedelec(face, {1.0e-3, 1.0e-3, 0.0}), nedelec(face, {1.0e-3, -1.0e-3, 0.0}),
+            nedelec(elsewhere, {0.0, 0.0, 1.0e-3})});
+  MatchSignaturePoints(current_nd, 12, saved_nd, 12, &saved_matched);
+  CHECK(saved_matched == std::vector<char>{1, 1, 0});
+  CHECK_THAT(InterfaceDiffersMessage(current_nd, 12, saved_nd, 12, 10.0,
+                                     "postpro/environment.model"),
+             ContainsSubstring("at (5, -2, 0)"));
 }
 
 TEST_CASE("Saved DOFs are matched in large sets", "[substructure][Serial]")
@@ -573,7 +632,7 @@ TEST_CASE("Saved DOFs are matched in large sets", "[substructure][Serial]")
             1.0e-10 * u(gen);
       }
     }
-    const SignatureMap map = MatchSignatureBasis(current, saved, width);
+    const SignatureMap map = MatchSignatureBasis(current, saved, width).value();
     int wrong = 0;
     for (int g = 0; g < n; g++)
     {
@@ -587,7 +646,7 @@ TEST_CASE("Saved DOFs are matched in large sets", "[substructure][Serial]")
       {
         x = -x;
       }
-      CHECK_THROWS(MatchSignatureBasis(current, saved, width));
+      CHECK_FALSE(MatchSignatureBasis(current, saved, width));
     }
   }
 }
@@ -700,7 +759,7 @@ TEST_CASE("Saved Nédélec DOFs are mapped across meshes and partitions",
   std::vector<double> sig_s, b_s, M_s, sig_c, b_c, M_c;
   measure(base, sig_s, b_s, M_s);
   measure(perm, sig_c, b_c, M_c);
-  const SignatureMap map = MatchSignatureBasis(sig_c, sig_s, 12);
+  const SignatureMap map = MatchSignatureBasis(sig_c, sig_s, 12).value();
   int blocks = 0;
   for (const auto &r : map.rows)
   {
@@ -944,6 +1003,555 @@ TEST_CASE("The parts of a model record pass through rank 0 in chunks",
   }
   CHECK(got == expected);
   CHECK(most <= chunk);
+}
+
+namespace
+{
+
+// The sections of an interface file by name, without their name and end lines.
+std::map<std::string, std::vector<std::string>> InterfaceSections(const std::string &text)
+{
+  std::istringstream in(text);
+  std::map<std::string, std::vector<std::string>> sections;
+  for (std::string line, name; std::getline(in, line);)
+  {
+    if (line.starts_with("$End"))
+    {
+      name.clear();
+    }
+    else if (line.starts_with("$"))
+    {
+      name = line;
+    }
+    else
+    {
+      sections[name].push_back(line);
+    }
+  }
+  return sections;
+}
+
+std::string ReadText(const std::string &path)
+{
+  std::ifstream in(path);
+  return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+}
+
+// n^3 cubes in tetrahedra, of the given geometric order, split at x = 0.5 into the region
+// (1) and the environment (2), numbered the other way round with reversed.
+mfem::Mesh SplitCube(int n, int order, bool reversed = false)
+{
+  auto mesh = mfem::Mesh::MakeCartesian3D(n, n, n, mfem::Element::TETRAHEDRON);
+  if (reversed)
+  {
+    mfem::Array<int> ordering(mesh.GetNE());
+    for (int e = 0; e < mesh.GetNE(); e++)
+    {
+      ordering[e] = mesh.GetNE() - 1 - e;
+    }
+    mesh.ReorderElements(ordering);
+  }
+  for (int e = 0; e < mesh.GetNE(); e++)
+  {
+    mfem::Vector c;
+    mesh.GetElementCenter(e, c);
+    mesh.SetAttribute(e, (c(0) < 0.5) ? 1 : 2);
+  }
+  mesh.SetAttributes();
+  if (order > 1)
+  {
+    mesh.SetCurvature(order);
+  }
+  return mesh;
+}
+
+// A copy of a serial mesh with its boundary elements taking the attributes given by
+// attribute(be), or dropped where it gives 0.
+template <typename Attribute>
+mfem::Mesh WithBoundary(const mfem::Mesh &m, const Attribute &attribute)
+{
+  mfem::Mesh out(m.Dimension(), m.GetNV(), m.GetNE(), 0, m.SpaceDimension());
+  for (int v = 0; v < m.GetNV(); v++)
+  {
+    out.AddVertex(m.GetVertex(v));
+  }
+  for (int e = 0; e < m.GetNE(); e++)
+  {
+    out.AddElement(m.GetElement(e)->Duplicate(&out));
+  }
+  for (int be = 0; be < m.GetNBE(); be++)
+  {
+    if (const int a = attribute(be); a > 0)
+    {
+      mfem::Element *el = m.GetBdrElement(be)->Duplicate(&out);
+      el->SetAttribute(a);
+      out.AddBdrElement(el);
+    }
+  }
+  out.FinalizeTopology(false);
+  out.Finalize(false, false);
+  if (const mfem::GridFunction *nodes = m.GetNodes())
+  {
+    out.SetCurvature(nodes->FESpace()->GetMaxElementOrder(), false, m.SpaceDimension(),
+                     nodes->FESpace()->GetOrdering());
+    mfem::Array<int> vdofs, out_vdofs;
+    mfem::Vector values;
+    for (int e = 0; e < m.GetNE(); e++)
+    {
+      nodes->FESpace()->GetElementVDofs(e, vdofs);
+      nodes->GetSubVector(vdofs, values);
+      out.GetNodes()->FESpace()->GetElementVDofs(e, out_vdofs);
+      out.GetNodes()->SetSubVector(out_vdofs, values);
+    }
+  }
+  return out;
+}
+
+}  // namespace
+
+TEST_CASE_METHOD(palace::test::SharedTempDir,
+                 "The interface of a curved mesh shares its nodes",
+                 "[substructure][Serial][Parallel]")
+{
+  // Γ of a second-order mesh of n^3 cubes split at x = 0.5 (n^2 squares of two triangles):
+  // six-node triangles on its (n + 1)^2 vertices and 3 n^2 + 2 n edges, with the attribute
+  // after the cube's six. The mesh of the region alone holds the region's elements, with
+  // Γ's faces as boundary elements of that attribute.
+  constexpr int n = 2;
+  auto serial = SplitCube(n, 2);
+  mfem::ParMesh mesh(Mpi::World(), serial);
+  mfem::H1_FECollection fec(1, 3);
+  mfem::ParFiniteElementSpace fespace(&mesh, &fec);
+  const auto model = (temp_dir / "curved.model").string();
+  const auto records =
+      WriteRegionMesh(model, fespace, {1}, {2},
+                      std::vector<char>(fespace.GetTrueVSize(), 0), 1.0, 1.0e-6, {});
+  CHECK(records.written);
+  Mpi::Barrier(Mpi::World());
+  const std::string text = ReadText(InterfaceMeshPath(model));
+  auto sections = InterfaceSections(text);
+  CHECK(std::stoi(sections["$Nodes"].front()) == (n + 1) * (n + 1) + 3 * n * n + 2 * n);
+  REQUIRE(std::stoi(sections["$Elements"].front()) == 2 * n * n);
+  for (std::size_t i = 1; i < sections["$Elements"].size(); i++)
+  {
+    std::istringstream element(sections["$Elements"][i]);
+    int id, type, ntags, attribute;
+    element >> id >> type >> ntags >> attribute;
+    CHECK(type == 9);
+    CHECK(attribute == 7);
+  }
+  CHECK(sections["$PalaceInterface"] ==
+        std::vector<std::string>{"version 1", "geometric_order 2", "order 1",
+                                 "length_unit 9.9999999999999995e-07"});
+  mfem::Mesh region(RegionMeshPath(model).c_str(), 1, 0, false);
+  CHECK(RegionElementsOnly(region, {1}));
+  CHECK(2 * region.GetNE() == serial.GetNE());
+  int gamma = 0;
+  for (int be = 0; be < region.GetNBE(); be++)
+  {
+    gamma += (region.GetBdrAttribute(be) == 7);
+  }
+  CHECK(gamma == 2 * n * n);
+  if (Mpi::Root(Mpi::World()))
+  {
+    // Γ the model holds is the file, and without an environment element written its
+    // collar is empty.
+    CHECK(records.interface == text);
+    CHECK(records.collar == "palace_collar 2 0\n");
+  }
+}
+
+TEST_CASE_METHOD(palace::test::SharedTempDir,
+                 "The interface file is Γ's, whatever the mesh's numbering",
+                 "[substructure][Serial][Parallel]")
+{
+  // Γ of a second-order mesh of n^3 cubes split at x = 0.5, written from the mesh and from
+  // the mesh with its elements, and so its vertices and faces, numbered the other way
+  // round.
+  constexpr int n = 2;
+  std::vector<std::string> files;
+  for (bool reversed : {false, true})
+  {
+    auto serial = SplitCube(n, 2, reversed);
+    mfem::ParMesh mesh(Mpi::World(), serial);
+    mfem::H1_FECollection fec(1, 3);
+    mfem::ParFiniteElementSpace fespace(&mesh, &fec);
+    const auto model = (temp_dir / ("numbered_" + std::to_string(reversed) + ".model"));
+    WriteRegionMesh(model.string(), fespace, {1}, {2},
+                    std::vector<char>(fespace.GetTrueVSize(), 0), 1.0, 1.0e-6, {});
+    Mpi::Barrier(Mpi::World());
+    files.push_back(ReadText(InterfaceMeshPath(model.string())));
+  }
+  if (!Mpi::Root(Mpi::World()))
+  {
+    return;
+  }
+  CHECK(files[0] == files[1]);
+
+  // The nodes by their coordinates, each face from its least node with its normal out of
+  // the region (+x), the faces by their nodes.
+  const InterfaceFaces gamma = ParseInterface(files[0]);
+  REQUIRE(gamma.faces.size() == 2 * n * n);
+  CHECK(std::ranges::is_sorted(gamma.nodes));
+  std::vector<std::vector<int>> keys;
+  for (const auto &face : gamma.faces)
+  {
+    CHECK(face[0] == *std::min_element(face.begin(), face.begin() + 3));
+    const auto &a = gamma.nodes[face[0]], &b = gamma.nodes[face[1]],
+               &c = gamma.nodes[face[2]];
+    CHECK((b[1] - a[1]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[1] - a[1]) > 0.0);
+    keys.emplace_back(face.begin(), face.begin() + 3);
+    std::ranges::sort(keys.back());
+  }
+  CHECK(std::ranges::is_sorted(keys));
+}
+
+namespace
+{
+
+// Each element of a mesh by its vertices (rounded), with its attribute and nodes (if any).
+std::map<std::vector<long long>, std::pair<int, std::vector<long long>>>
+ElementsByVertices(const mfem::Mesh &m)
+{
+  std::map<std::vector<long long>, std::pair<int, std::vector<long long>>> els;
+  auto key = [sdim = m.SpaceDimension()](const double *x, std::vector<long long> &k)
+  {
+    for (int d = 0; d < sdim; d++)
+    {
+      k.push_back(std::llround(1.0e9 * x[d]));
+    }
+  };
+  mfem::Array<int> v, vdofs;
+  mfem::Vector values;
+  for (int e = 0; e < m.GetNE(); e++)
+  {
+    m.GetElementVertices(e, v);
+    std::vector<std::vector<long long>> corners;
+    for (int i : v)
+    {
+      corners.emplace_back();
+      key(m.GetVertex(i), corners.back());
+    }
+    std::ranges::sort(corners);
+    std::vector<long long> k;
+    for (const auto &c : corners)
+    {
+      k.insert(k.end(), c.begin(), c.end());
+    }
+    std::vector<long long> n;
+    if (m.GetNodes())
+    {
+      m.GetNodes()->FESpace()->GetElementVDofs(e, vdofs);
+      m.GetNodes()->GetSubVector(vdofs, values);
+      for (int i = 0; i < values.Size(); i++)
+      {
+        n.push_back(std::llround(1.0e9 * values(i)));
+      }
+    }
+    els[k] = {m.GetAttribute(e), n};
+  }
+  return els;
+}
+
+// The boundary elements of a mesh by attribute.
+std::map<int, int> BoundaryAttributeCounts(const mfem::Mesh &m)
+{
+  std::map<int, int> n;
+  for (int be = 0; be < m.GetNBE(); be++)
+  {
+    n[m.GetBdrAttribute(be)]++;
+  }
+  return n;
+}
+
+}  // namespace
+
+TEST_CASE_METHOD(palace::test::SharedTempDir, "A mesh of the region takes its collar back",
+                 "[substructure][Serial]")
+{
+  // A curved model's mesh of the region (1) and its collar (2), split: the region alone, Γ
+  // and the collar the model holds, added back, give each element with its nodes, and the
+  // boundary elements. With a vertex of Γ moved, the face there is told.
+  auto mesh =
+      mfem::Mesh::MakeCartesian3D(3, 2, 2, mfem::Element::TETRAHEDRON, 1.5, 1.0, 1.0);
+  for (int e = 0; e < mesh.GetNE(); e++)
+  {
+    mfem::Vector c;
+    mesh.GetElementCenter(e, c);
+    mesh.SetAttribute(e, (c(0) < 0.5) ? 1 : 2);
+  }
+  mesh.SetAttributes();
+  mesh.SetCurvature(2);
+  mfem::GridFunction &nodes = *mesh.GetNodes();
+  mfem::VectorFunctionCoefficient bend(3,
+                                       [](const mfem::Vector &x, mfem::Vector &y)
+                                       {
+                                         y = x;
+                                         y(1) += 0.05 * std::sin(3.0 * x(0)) * x(2);
+                                       });
+  nodes.ProjectCoefficient(bend);
+  const std::string path = (temp_dir / "collar_region.mesh").string();
+  {
+    std::ofstream out(path);
+    out.precision(std::numeric_limits<double>::max_digits10);
+    mesh.Print(out);
+  }
+  mfem::Mesh model(path.c_str(), 1, 0, false);
+  auto parts = SplitRegionMesh(model, {1}, std::vector<char>(model.GetNE(), 1),
+                               model.bdr_attributes.Max() + 1, 0, 1, 1.0e-6);
+  CHECK(RegionElementsOnly(parts.region, {1}));
+  const auto merged = AddRegionCollar(parts.region, parts.interface, parts.collar, "Γ.msh");
+  REQUIRE(merged->GetNE() == model.GetNE());
+  CHECK(BoundaryAttributeCounts(*merged) == BoundaryAttributeCounts(model));
+  CHECK(ElementsByVertices(*merged) == ElementsByVertices(model));
+
+  // A vertex of Γ moved off it.
+  mfem::Array<int> v;
+  int moved = -1;
+  for (int f = 0; f < parts.region.GetNumFaces() && moved < 0; f++)
+  {
+    int e1, e2;
+    parts.region.GetFaceElements(f, &e1, &e2);
+    parts.region.GetFaceVertices(f, v);
+    if (e2 < 0 && std::abs(parts.region.GetVertex(v[0])[0] - 0.5) < 1.0e-12)
+    {
+      moved = v[0];
+    }
+  }
+  REQUIRE(moved >= 0);
+  parts.region.GetVertex(moved)[1] += 1.0e-3;
+  CHECK_THROWS_WITH(AddRegionCollar(parts.region, parts.interface, parts.collar, "Γ.msh"),
+                    Catch::Matchers::ContainsSubstring(
+                        "does not hold the face of the model's interface"));
+}
+
+TEST_CASE("A mesh of the region alone is checked against Γ", "[substructure][Serial]")
+{
+  // The region (x < 0.5) of a second-order mesh of a cube, its collar the environment
+  // elements of a quarter of Γ, and meshes of the region alone that differ from the model's
+  // on Γ: refined, with its faces divided otherwise (the diagonals of its squares flipped),
+  // with its faces moved off it, with Γ's attribute on another face, and without the
+  // boundary elements on Γ, which the faces of Γ off the collar take back.
+  auto model = SplitCube(2, 2);
+  const int gamma = 7;  // after the six faces of the cube
+  std::vector<char> collar(model.GetNE(), 0);
+  int uncovered = 0, ncollar = 0;  // Γ's faces off the collar, and its elements
+  {
+    mfem::Vector c;
+    for (int e = 0; e < model.GetNE(); e++)
+    {
+      model.GetElementCenter(e, c);
+      collar[e] = (model.GetAttribute(e) == 2 && c(1) < 0.5 && c(2) < 0.5);
+      ncollar += collar[e];
+    }
+    for (int f = 0; f < model.GetNumFaces(); f++)
+    {
+      int e1, e2;
+      model.GetFaceElements(f, &e1, &e2);
+      if (e1 >= 0 && e2 >= 0 && model.GetAttribute(e1) != model.GetAttribute(e2))
+      {
+        uncovered += !collar[(model.GetAttribute(e1) == 2) ? e1 : e2];
+      }
+    }
+  }
+  REQUIRE(uncovered == 6);
+  auto parts = SplitRegionMesh(model, {1}, collar, gamma, 0, 1, 1.0e-6);
+  auto add = [&](mfem::Mesh &region)
+  { return AddRegionCollar(region, parts.interface, parts.collar, "Γ.msh"); };
+  // The faces of Γ's attribute on the region's side.
+  auto gamma_faces = [&](const mfem::Mesh &m)
+  {
+    int count = 0;
+    for (int be = 0; be < m.GetNBE(); be++)
+    {
+      int e, info;
+      m.GetBdrElementAdjacentElement(be, e, info);
+      count += (m.GetBdrAttribute(be) == gamma && m.GetAttribute(e) == 1);
+    }
+    return count;
+  };
+  using Catch::Matchers::ContainsSubstring;
+
+  SECTION("As written")
+  {
+    const auto merged = add(parts.region);
+    CHECK(gamma_faces(*merged) == uncovered);
+    CHECK(merged->GetNE() == parts.region.GetNE() + ncollar);
+  }
+  SECTION("Refined")
+  {
+    mfem::Mesh region(parts.region);
+    region.UniformRefinement();
+    CHECK_THROWS_WITH(add(region),
+                      ContainsSubstring("does not hold the face of the model's interface"));
+  }
+  SECTION("With its faces divided otherwise")
+  {
+    // Mirrored in y: every vertex of Γ stays, and the diagonals of its squares flip (read
+    // back, for the vertices of the curved mesh and its orientation).
+    mfem::Mesh mirrored(parts.region);
+    mirrored.Transform(
+        [](const mfem::Vector &x, mfem::Vector &y)
+        {
+          y = x;
+          y(1) = 1.0 - x(1);
+        });
+    std::stringstream text;
+    text.precision(std::numeric_limits<double>::max_digits10);
+    mirrored.Print(text);
+    mfem::Mesh region(text, 1, 0, true);
+    CHECK_THROWS_WITH(add(region),
+                      ContainsSubstring("does not hold the face of the model's interface"));
+  }
+  SECTION("With its nodes off Γ")
+  {
+    // The second-order nodes of Γ moved off its plane, its vertices kept.
+    mfem::Mesh region(parts.region);
+    region.Transform(
+        [](const mfem::Vector &x, mfem::Vector &y)
+        {
+          y = x;
+          constexpr double pi = std::numbers::pi;
+          y(0) += 1.0e-3 * (std::sin(2.0 * pi * x(1)) + std::sin(2.0 * pi * x(2)));
+        });
+    CHECK_THROWS_WITH(add(region), ContainsSubstring("has a node on the face"));
+  }
+  SECTION("With Γ's attribute on another face")
+  {
+    int other = -1;
+    for (int be = 0; be < parts.region.GetNBE() && other < 0; be++)
+    {
+      other = (parts.region.GetBdrAttribute(be) != gamma) ? be : -1;
+    }
+    REQUIRE(other >= 0);
+    auto region =
+        WithBoundary(parts.region, [&](int be)
+                     { return (be == other) ? gamma : parts.region.GetBdrAttribute(be); });
+    CHECK_THROWS_WITH(add(region), ContainsSubstring("off the interface"));
+  }
+  SECTION("Without the boundary elements on Γ")
+  {
+    auto region = WithBoundary(parts.region,
+                               [&](int be)
+                               {
+                                 const int a = parts.region.GetBdrAttribute(be);
+                                 return (a == gamma) ? 0 : a;
+                               });
+    const auto merged = add(region);
+    CHECK(gamma_faces(*merged) == uncovered);
+  }
+}
+
+TEST_CASE("A 2D mesh of the region takes its collar back", "[substructure][Serial]")
+{
+  // As in 3D, on quadrilaterals and triangles, straight and curved: the collar of a model's
+  // mesh of the region (2), added to the region alone (1), gives back each element with its
+  // nodes, and the boundary elements.
+  const auto type = GENERATE(mfem::Element::QUADRILATERAL, mfem::Element::TRIANGLE);
+  const int order = GENERATE(1, 2);
+  CAPTURE(type, order);
+  auto mesh = mfem::Mesh::MakeCartesian2D(3, 2, type, true, 1.5, 1.0);
+  for (int e = 0; e < mesh.GetNE(); e++)
+  {
+    mfem::Vector c;
+    mesh.GetElementCenter(e, c);
+    mesh.SetAttribute(e, (c(0) < 0.5) ? 1 : 2);
+  }
+  mesh.SetAttributes();
+  if (order == 2)
+  {
+    mesh.SetCurvature(2);
+    mfem::VectorFunctionCoefficient bend(2,
+                                         [](const mfem::Vector &x, mfem::Vector &y)
+                                         {
+                                           y = x;
+                                           y(1) += 0.05 * std::sin(3.0 * x(0));
+                                         });
+    mesh.GetNodes()->ProjectCoefficient(bend);
+  }
+  std::stringstream text;
+  text.precision(std::numeric_limits<double>::max_digits10);
+  mesh.Print(text);
+  mfem::Mesh model(text, 1, 0, false);
+  auto parts = SplitRegionMesh(model, {1}, std::vector<char>(model.GetNE(), 1),
+                               model.bdr_attributes.Max() + 1, 0, 1, 1.0e-6);
+  // The storage of a vertex in 2D has a third coordinate, which is not set: set it, so that
+  // a use of it shows on any platform.
+  for (int v = 0; v < parts.region.GetNV(); v++)
+  {
+    parts.region.GetVertex(v)[2] = 1.0e3 + v;
+  }
+  const auto merged = AddRegionCollar(parts.region, parts.interface, parts.collar, "Γ.msh");
+  CHECK(merged->GetNE() == model.GetNE());
+  CHECK(BoundaryAttributeCounts(*merged) == BoundaryAttributeCounts(model));
+  CHECK(ElementsByVertices(*merged) == ElementsByVertices(model));
+}
+
+TEST_CASE_METHOD(palace::test::SharedTempDir,
+                 "A mesh of the region alone is read with the model's collar",
+                 "[substructure][Serial]")
+{
+  // The collar is added to a mesh of the region alone as it is read: a model that cannot be
+  // read, or one without the records of a mesh of the region, is rejected by what it lacks.
+  // With them, the faces of Γ are told (by their attribute, which no boundary condition
+  // takes), and the boundary attributes Palace adds where the mesh has no boundary element
+  // are above those of the environment that the configuration names, which the mesh lacks.
+  auto read = [&](const std::string &mesh_path, const std::string &model,
+                  const nlohmann::json &boundaries, int *interface = nullptr)
+  {
+    nlohmann::json config = {
+        {"Problem",
+         {{"Type", "Electrostatic"}, {"Output", (temp_dir / "postpro").string()}}},
+        {"Model", {{"Mesh", mesh_path}}},
+        {"Domains", {{"Materials", {{{"Attributes", {1, 2}}, {"Permittivity", 1.0}}}}}},
+        {"Boundaries", boundaries},
+        {"Solver",
+         {{"Substructuring",
+           {{"Region", {{"Attributes", {1}}}},
+            {"Environment", {{"Attributes", {2}}}},
+            {"ModelFile", model}}}}}};
+    IoData iodata(config, false);
+    auto mesh = mesh::ReadMesh(iodata, Mpi::World());
+    if (interface)
+    {
+      *interface = iodata.region_mesh_interface;
+    }
+    return mesh;
+  };
+  const auto alone_path = (temp_dir / "region_alone.mesh").string();
+  mfem::Mesh::MakeCartesian3D(2, 2, 2, mfem::Element::TETRAHEDRON).Save(alone_path);
+  using Catch::Matchers::ContainsSubstring;
+  CHECK_THROWS_WITH(
+      read(alone_path, (temp_dir / "missing.model").string(), nlohmann::json::object()),
+      ContainsSubstring("Cannot read the substructuring model"));
+  const auto without = (temp_dir / "without_records.model").string();
+  substructuring::ModelFile::Create(without, Mpi::World());
+  CHECK_THROWS_WITH(read(alone_path, without, nlohmann::json::object()),
+                    ContainsSubstring("holds no interface and collar"));
+
+  // A model of a cube split at x = 0.5, without a collar, and its mesh of the region alone
+  // without its boundary elements off Γ: Γ's faces (7) are told, and the boundary
+  // attribute of the region's outer faces, which Palace numbers 7 + 2 above the mesh's
+  // largest attribute, is above the environment's ground (9) too.
+  auto cube = SplitCube(2, 1);
+  auto parts = SplitRegionMesh(cube, {1}, std::vector<char>(cube.GetNE(), 0), 7, 0, 1, 1.0);
+  const auto model = (temp_dir / "split.model").string();
+  substructuring::ModelFile::Create(model, Mpi::World());
+  AppendRegionMeshRecords(model, Mpi::World(), {parts.interface, parts.collar, true});
+  const auto region_path = (temp_dir / "split_region.mesh").string();
+  WithBoundary(parts.region,
+               [&](int be)
+               {
+                 const int a = parts.region.GetBdrAttribute(be);
+                 return (a == 7) ? 7 : 0;
+               })
+      .Save(region_path);
+  int interface = 0;
+  const auto mesh =
+      read(region_path, model, {{"Ground", {{"Attributes", {9}}}}}, &interface);
+  CHECK(interface == 7);
+  CHECK(mesh->bdr_attributes.Find(7) >= 0);
+  CHECK(mesh->bdr_attributes.Find(9) < 0);
 }
 
 TEST_CASE_METHOD(palace::test::SharedTempDir, "Records of a substructuring model file",

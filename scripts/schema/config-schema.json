@@ -3716,7 +3716,7 @@
         },
         "ModelFile": {
           "type": "string",
-          "description": "A saved model of the environment: the run is online, and solves only the region against the model. The region may be re-meshed, provided the interface is unchanged, and on the mesh of the region, which an online run tells from the full mesh by the environment elements it holds, only the region is read. A run without a model condenses the environment (offline) and, with \"SaveModel\", saves its model as `environment.model` in [`/Problem/Output`](@ref config-problem-output), and on a conforming mesh the mesh of the region, `environment_region.mesh`, next to it."
+          "description": "A saved model of the environment: the run is online, and solves only the region against the model. The region may be re-meshed, provided the interface is unchanged, and on a mesh of the region alone, to which an online run adds the environment elements the model holds, only the region is read. A run without a model condenses the environment (offline) and, with \"SaveModel\", saves its model as `environment.model` in [`/Problem/Output`](@ref config-problem-output), and on a conforming mesh the mesh of the region alone, `environment_region.mesh`, and the interface, `environment_interface.msh`, next to it."
         },
         "SaveModel": {
           "type": "boolean",

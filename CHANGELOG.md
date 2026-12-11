@@ -70,8 +70,12 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
   - Added substructuring for electrostatic and magnetostatic simulations
     (`config["Solver"]["Substructuring"]`): the environment of a region is condensed onto
     their interface once and saved, and later runs solve only the region, also after a
-    redesign or re-meshing of it, for the capacitance and inductance matrices. SchemaVer
-    6-9-0. [PR 995](https://github.com/awslabs/palace/pull/995).
+    redesign or re-meshing of it, for the capacitance and inductance matrices. Offline runs
+    also write the mesh of the region alone and the interface, a Gmsh mesh of its faces
+    (`environment_interface.msh`, the same file whatever the number of processes), for
+    meshing a redesigned region against it. Online runs on a mesh of the region alone check
+    it against the model's interface, face by face, and add the environment elements the
+    model holds. SchemaVer 6-9-0. [PR 995](https://github.com/awslabs/palace/pull/995).
   - Added substructuring for driven simulations: the environment is condensed onto the
     interface at each frequency, exactly or as a rational model sampled by an adaptive
     sweep, and saved, and later sweeps solve only the region, also after a redesign or

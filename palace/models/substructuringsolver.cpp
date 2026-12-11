@@ -253,7 +253,8 @@ SubstructuringSolver::Impl::Impl(const IoData &iodata,
     magnetostatic(iodata.problem.type == ProblemType::MAGNETOSTATIC),
     saved(ReadOnlineHead(iodata, magnetostatic, parent.GetComm())),
     region_only(saved.width > 0 && saved.environment.CheckMesh(
-                                       parent, *iodata.resolved_config, kFingerprintTol)),
+                                       parent, *iodata.resolved_config, kFingerprintTol,
+                                       iodata.region_mesh_interface > 0)),
     laplace_op(magnetostatic ? nullptr : MakeLaplaceOperator(iodata, mesh_, region_only)),
     curlcurl_op(magnetostatic ? MakeCurlCurlOperator(iodata, mesh_, region_only) : nullptr),
     parent_space(magnetostatic ? curlcurl_op->GetNDSpace() : laplace_op->GetH1Space()),
@@ -384,24 +385,14 @@ SubstructuringSolver::Impl::Impl(const IoData &iodata,
     region_dbc[i] = rm[i] && dir_mark[i];
   }
 
-  // Online, the configuration on the environment is that of the model, and on the mesh of
-  // the region (written refined) the interface is at the saved interface DOFs.
+  // Online, the configuration on the environment is that of the model, and on a mesh of the
+  // region alone (unrefined, see AddModelCollar) the interface is at the saved interface
+  // DOFs.
   std::vector<char> cut(nt, 0);
   double model_eps = 0.0;
   if (saved.width > 0)
   {
     env_loops = ReadEnvLoops(sub.model_file, parent.GetComm());
-    if (region_only)
-    {
-      MFEM_VERIFY(iodata.model.refinement.max_it == 0,
-                  "Adaptive refinement with substructuring needs the full mesh, not the "
-                  "mesh of the region!");
-      const auto &refinement = iodata.model.refinement;
-      MFEM_VERIFY(refinement.uniform_ref_levels == 0 &&
-                      refinement.ser_uniform_ref_levels == 0 &&
-                      refinement.GetBoxes().empty() && refinement.GetSpheres().empty(),
-                  kRegionMeshRefined);
-    }
     env_excitations_unchanged =
         saved.environment.CheckConfig(*iodata.resolved_config, env_attributes, region_only);
     MFEM_VERIFY(!region_only || env_excitations_unchanged, kEnvironmentExcitationsDiffer);
@@ -409,9 +400,9 @@ SubstructuringSolver::Impl::Impl(const IoData &iodata,
     model_eps = saved.regularization;
     if (region_only)
     {
-      // The versions on the region side only of the DOFs on the boundary, at the points of
-      // the saved interface DOFs, are interface DOFs (both sides of a two-sided film
-      // crossing Gamma).
+      // The versions on the region side only of the DOFs on Γ's faces, at the points of the
+      // saved interface DOFs, are interface DOFs (both sides of a two-sided film crossing
+      // Gamma).
       std::vector<char> region_side(nt);
       for (int t = 0; t < nt; t++)
       {
@@ -419,7 +410,8 @@ SubstructuringSolver::Impl::Impl(const IoData &iodata,
       }
       cut = RegionMeshInterface(parent_fes, region_side,
                                 broken ? version_parent : std::vector<int>{}, saved.sig,
-                                saved.width);
+                                saved.width, iodata.region_mesh_interface,
+                                iodata.units.GetMeshLengthRelativeScale());
     }
   }
   // As in the regular solve, the terminal attributes are boundary attributes of the mesh
