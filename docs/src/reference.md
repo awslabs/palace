@@ -3819,10 +3819,7 @@ reads `MARGINAL` with `resolution not evaluated: one mesh; run adaptive rounds` 
 `CHECK`); a row of this route whose resolution was not read reads `DO-NOT-USE`. A Maxwell
 run on a Version-4 library asking for a self-consistent correction (`CorrectionMode`
 `"SelfConsistent"` or `"Both"`) or a fixed-flux one stops by name; eigenmode and driven
-runs go on with adaptive mesh refinement (each level re-makes its route). A known limit: the
-served set's term counts the whole weight of a served section run of which one piece changed
-its serving between the two levels, so on long runs a row can read `MARGINAL` (`MOVING:
-OWNERS-CHANGED`) where it is settled: the word is more cautious there, never the reverse.
+runs go on with adaptive mesh refinement (each level re-makes its route).
 
 ### Coverage of the response correction
 
