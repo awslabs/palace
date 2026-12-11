@@ -78,6 +78,11 @@ if(MFEM_USE_CUDA)
   set(CMAKE_CUDA_FLAGS "${CMAKE_CUDA_FLAGS} --expt-extended-lambda")
 elseif(MFEM_USE_HIP)
   enable_language(HIP)
+  # The mfem target links hip::device, which compiles every C++ source as HIP. Only the
+  # device sources of Palace are HIP sources, so link hip::host instead.
+  get_target_property(MFEM_LINK_LIBRARIES mfem INTERFACE_LINK_LIBRARIES)
+  list(TRANSFORM MFEM_LINK_LIBRARIES REPLACE "^hip::device$" "hip::host")
+  set_target_properties(mfem PROPERTIES INTERFACE_LINK_LIBRARIES "${MFEM_LINK_LIBRARIES}")
 endif()
 
 # Device translation units share headers with host code, so compile them with the same C++
