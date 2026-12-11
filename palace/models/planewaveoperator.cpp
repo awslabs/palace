@@ -45,7 +45,13 @@ PlaneWaveOperator::PlaneWaveOperator(const std::map<int, config::PlaneWaveData> 
   const int attr_max = mesh.attributes.Size() ? mesh.attributes.Max() : 0;
   for (const auto &[idx, data] : plane_wave)
   {
+    // An excitation has at most one plane wave (see config::DomainData).
+    const auto other = GetExcitationPlaneWave(data.excitation);
+    MFEM_VERIFY(!other, "Plane waves " << *other << " and " << idx
+                                       << " have the same excitation " << data.excitation
+                                       << "!");
     PlaneWaveSource src;
+    src.excitation = data.excitation;
     src.direction.SetSize(3);
     src.polarization.SetSize(3);
     src.origin.SetSize(3);
@@ -82,11 +88,11 @@ PlaneWaveOperator::PlaneWaveOperator(const std::map<int, config::PlaneWaveData> 
   Mpi::Print("\nConfiguring incident plane wave (total-field/scattered-field) sources:\n");
   for (const auto &[idx, src] : sources)
   {
-    Mpi::Print(" Plane wave {:d}: amplitude = {:.3e} V/m\n"
+    Mpi::Print(" Plane wave {:d} (excitation {:d}): amplitude = {:.3e} V/m\n"
                " \tDirection = ({:.3e})\n"
                " \tPolarization = ({:.3e})\n"
                " \tTotal-field attributes: {}\n",
-               idx, plane_wave.at(idx).amplitude,
+               idx, src.excitation, plane_wave.at(idx).amplitude,
                fmt::join(std::span(src.direction.GetData(), 3), ", "),
                fmt::join(std::span(src.polarization.GetData(), 3), ", "),
                fmt::join(plane_wave.at(idx).attributes, " "));
@@ -783,14 +789,28 @@ PlaneWaveOperator::GetLastIncidentField(int idx, double omega,
   return g;
 }
 
-bool PlaneWaveOperator::AddExcitationVector(int idx, double omega, const ComplexOperator &A,
+std::optional<int> PlaneWaveOperator::GetExcitationPlaneWave(int excitation_idx) const
+{
+  auto it = std::ranges::find_if(sources, [excitation_idx](const auto &s)
+                                 { return s.second.excitation == excitation_idx; });
+  if (it == sources.end())
+  {
+    return std::nullopt;
+  }
+  return it->first;
+}
+
+bool PlaneWaveOperator::AddExcitationVector(int excitation_idx, double omega,
+                                            const ComplexOperator &A,
                                             const FiniteElementSpace &nd_fespace,
                                             ComplexVector &RHS) const
 {
-  if (sources.find(idx) == sources.end())
+  const auto pw_idx = GetExcitationPlaneWave(excitation_idx);
+  if (!pw_idx)
   {
     return false;
   }
+  const int idx = *pw_idx;
   const Vector &tmark = GetTotalFieldMarker(idx, nd_fespace);
 
   const int n = nd_fespace.GetTrueVSize();
@@ -1135,16 +1155,13 @@ void PlaneWaveOperator::CheckPeriodicity(const config::PeriodicBoundaryData &per
   }
 }
 
-bool PlaneWaveOperator::GetTotalAndScatteredField(int idx, double omega,
+void PlaneWaveOperator::GetTotalAndScatteredField(int idx, double omega,
                                                   const FiniteElementSpace &nd_fespace,
                                                   const ComplexVector &x,
                                                   ComplexVector &E_t,
                                                   ComplexVector &E_s) const
 {
-  if (sources.find(idx) == sources.end())
-  {
-    return false;
-  }
+  MFEM_VERIFY(sources.contains(idx), "Unknown plane wave " << idx << "!");
   const Vector &tmark = GetTotalFieldMarker(idx, nd_fespace);
   const int n = nd_fespace.GetTrueVSize();
   const ComplexVector &g = GetLastIncidentField(idx, omega, nd_fespace);
@@ -1166,7 +1183,6 @@ bool PlaneWaveOperator::GetTotalAndScatteredField(int idx, double omega,
     sr[i] = xr[i] - m[i] * gr[i];
     si[i] = xi[i] - m[i] * gi[i];
   }
-  return true;
 }
 
 }  // namespace palace

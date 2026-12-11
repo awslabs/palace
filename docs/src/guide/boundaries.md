@@ -782,7 +782,9 @@ and [`config["WavePort"][]["Excitation"]`](../config/reference.md#config-boundar
 The `Excitation` settings can either be specified as non-negative integers or booleans.
 
   - *Boolean setting*: `true`/`false` indicates the presence / absence of an incident excitation.
-    Usually, only a single port will be marked as excited. In that case, the `"Excitation"` will promoted to the port `"Index"`. If there are multiple excited ports, the `"Excitation"` is `1`.
+    Usually, only a single port will be marked as excited. In that case, the `"Excitation"` is
+    promoted to the port `"Index"`, unless there are [plane waves](../features/planewave.md). If
+    there are multiple excited ports, or plane waves, the `"Excitation"` is `1`.
 
   - *Integer setting*: Here the user manually assigns excitation indices to ports. The value `0`
     corresponds to no excitation. A positive integer `i` means that port is excited during
@@ -790,6 +792,11 @@ The `Excitation` settings can either be specified as non-negative integers or bo
     same time. In the special, but common, case that each excitation consists of only a single port,
     the port index and excitation index must be equal. This avoids ambiguity in the scattering
     matrix.
+
+[Plane waves](../features/planewave.md) share the excitation indices of the ports: a port with the
+excitation index of a plane wave is excited with it. There is no scattering matrix with plane
+waves, so the excitation indices of the ports are then kept as given, and need not be the port
+indices.
 
 For frequency domain driven simulations only, it is possible to specify multiple excitations in the
 same simulation using different positive integers ("multi-excitation"). These excitations are

@@ -1197,6 +1197,33 @@ void AttrToMarker(int max_attr, const int *attr_list, int attr_list_size,
   }
 }
 
+void CheckUniqueBoundaryConditions(
+    const std::vector<std::pair<std::string_view, mfem::Array<int>>> &conditions)
+{
+  const int size = conditions.empty() ? 0 : conditions.front().second.Size();
+  std::vector<std::string> errors;
+  for (int i = 0; i < size; i++)
+  {
+    std::vector<std::string_view> names;
+    for (const auto &[name, marker] : conditions)
+    {
+      MFEM_ASSERT(marker.Size() == size, "Marker arrays of different sizes!");
+      if (marker[i])
+      {
+        names.push_back(name);
+      }
+    }
+    if (names.size() > 1)
+    {
+      errors.push_back(fmt::format("attribute {} ({})", i + 1, fmt::join(names, ", ")));
+    }
+  }
+  MFEM_VERIFY(errors.empty(),
+              "Boundary attributes should not be specified with multiple boundary "
+              "conditions: "
+                  << fmt::format("{}", fmt::join(errors, ", ")) << "!");
+}
+
 void GetAxisAlignedBoundingBox(const mfem::ParMesh &mesh, const mfem::Array<int> &marker,
                                bool bdr, mfem::Vector &min, mfem::Vector &max)
 {

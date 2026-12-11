@@ -956,8 +956,7 @@ void PostOperatorCSV<solver_t>::InitializeFarFieldRCS(
   std::vector<std::size_t> ex_idx_v_pw;
   for (const auto ex_idx : ex_idx_v_all)
   {
-    if (std::ranges::any_of(plane_wave_op, [ex_idx](const auto &src)
-                            { return static_cast<std::size_t>(src.first) == ex_idx; }))
+    if (plane_wave_op.GetExcitationPlaneWave(static_cast<int>(ex_idx)))
     {
       ex_idx_v_pw.push_back(ex_idx);
     }
@@ -1011,9 +1010,9 @@ template <ProblemType solver_t>
 void PostOperatorCSV<solver_t>::PrintFarFieldRCS(const SpaceOperator &fem_op)
   requires(solver_t == ProblemType::DRIVEN)
 {
-  if ((!farfield_rcs && !rcs_monostatic) ||
-      std::ranges::none_of(fem_op.GetPlaneWaveOp(), [this](const auto &src)
-                           { return static_cast<std::size_t>(src.first) == m_ex_idx; }))
+  const auto &plane_wave_op = fem_op.GetPlaneWaveOp();
+  const auto pw_idx = plane_wave_op.GetExcitationPlaneWave(static_cast<int>(m_ex_idx));
+  if ((!farfield_rcs && !rcs_monostatic) || !pw_idx)
   {
     return;
   }
@@ -1051,7 +1050,7 @@ void PostOperatorCSV<solver_t>::PrintFarFieldRCS(const SpaceOperator &fem_op)
 
   if (rcs_monostatic)
   {
-    const auto &src = fem_op.GetPlaneWaveOp().GetSource(static_cast<int>(m_ex_idx));
+    const auto &src = plane_wave_op.GetSource(*pw_idx);
     const double p[3] = {src.polarization(0), src.polarization(1), src.polarization(2)};
     const double q[3] = {src.direction(1) * p[2] - src.direction(2) * p[1],
                          src.direction(2) * p[0] - src.direction(0) * p[2],
@@ -1629,8 +1628,7 @@ void PostOperatorCSV<solver_t>::InitializeFloquetPortS(const SpaceOperator &fem_
   {
     // Floquet port S-parameters are normalized to the incident Floquet mode of a port, so
     // they are not written for the excitations with a plane wave.
-    if (std::ranges::any_of(fem_op.GetPlaneWaveOp(),
-                            [ex_idx](const auto &kv) { return kv.first == ex_idx; }))
+    if (fem_op.GetPlaneWaveOp().GetExcitationPlaneWave(static_cast<int>(ex_idx)))
     {
       continue;
     }

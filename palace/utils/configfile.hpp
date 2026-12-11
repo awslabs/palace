@@ -548,6 +548,10 @@ public:
 struct PlaneWaveData
 {
 public:
+  // Excitation index (positive): the plane wave is a source of this excitation, with the
+  // ports of the same excitation index. An excitation has at most one plane wave.
+  int excitation = 0;
+
   // Volume attributes of the total-field region, inside the Huygens surface. The plane wave
   // is injected on the boundary of this region, which must be surrounded by vacuum.
   std::vector<int> attributes = {};
@@ -1177,7 +1181,9 @@ public:
   std::vector<int> GetMeshCrackAttributes(std::optional<bool> crack_bdr_elements) const;
 
   BoundaryData() = default;
-  BoundaryData(const json &boundaries);
+  // The plane waves of config["Domains"] share the excitation indices of the ports, which
+  // are then kept as given: there are no S-parameters to label.
+  BoundaryData(const json &boundaries, const std::map<int, PlaneWaveData> &plane_wave = {});
 };
 
 // Solver Configuration.
@@ -1615,8 +1621,11 @@ std::pair<std::array<double, 3>, CoordinateSystem>
 ParseStringAsDirection(std::string str, bool required = true);
 
 // Validation functions for cross-field checks. Return empty string if valid, otherwise
-// return all error messages concatenated.
-std::optional<std::string> Validate(const BoundaryData &boundaries);
+// return all error messages concatenated. The plane waves are those of config["Domains"],
+// which share the excitation indices of the ports: with them, the excitation index of a
+// single port need not be its index.
+std::optional<std::string> Validate(const BoundaryData &boundaries,
+                                    const std::map<int, PlaneWaveData> &plane_wave = {});
 
 }  // namespace palace::config
 

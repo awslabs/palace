@@ -343,15 +343,12 @@ void CurlCurlOperator::CheckBoundaryProperties()
   // A final check that no boundary attribute is assigned multiple boundary conditions.
   const mfem::ParMesh &mesh = GetMesh();
   int bdr_attr_max = mesh.bdr_attributes.Size() ? mesh.bdr_attributes.Max() : 0;
-  const auto dbc_marker = mesh::AttrToMarker(bdr_attr_max, dbc_attr);
-  const auto surf_j_marker = mesh::AttrToMarker(bdr_attr_max, surf_j_op.GetAttrList());
-  const auto sc_marker = mesh::AttrToMarker(bdr_attr_max, sc_sheet_op.GetAttrList());
-  for (int i = 0; i < dbc_marker.Size(); i++)
-  {
-    MFEM_VERIFY(dbc_marker[i] + surf_j_marker[i] + sc_marker[i] <= 1,
-                "Boundary attributes should not be specified with multiple BC "
-                "(PEC, SurfaceCurrent, Superconductor)!");
-  }
+  // The essential boundary attributes are those of PEC and of the films of the flux loops
+  // which are not superconductor sheets.
+  mesh::CheckUniqueBoundaryConditions(
+      {{"PEC or FluxLoop", mesh::AttrToMarker(bdr_attr_max, dbc_attr)},
+       {"SurfaceCurrent", mesh::AttrToMarker(bdr_attr_max, surf_j_op.GetAttrList())},
+       {"Superconductor", mesh::AttrToMarker(bdr_attr_max, sc_sheet_op.GetAttrList())}});
 }
 
 namespace

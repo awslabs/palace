@@ -70,13 +70,15 @@ the mesh.
 The configuration file `rcs_coated_sphere.json` sets up a driven simulation at a single
 frequency. The plane wave is defined in
 [`config["Domains"]["PlaneWave"]`](../config/reference.md#config-domains), with the
-volume attributes of the total-field region (the coating and the vacuum inside ``S``):
+volume attributes of the total-field region (the coating and the vacuum inside ``S``), as
+the source of excitation 1:
 
 ```json
 "PlaneWave":
 [
     {
         "Index": 1,
+        "Excitation": 1,
         "Attributes": [1, 2],
         "Direction": "+Z",
         "Polarization": "+X",

@@ -53,13 +53,13 @@ std::unique_ptr<mfem::ParMesh> MakeMesh(int n)
   return std::make_unique<mfem::ParMesh>(Mpi::World(), mesh);
 }
 
-config::PlaneWaveData MakePlaneWave(const std::vector<int> &attributes,
-                                    const std::array<double, 3> &direction,
-                                    const std::array<double, 3> &polarization,
-                                    double amplitude = 1.0,
-                                    const std::array<double, 3> &origin = {0.0, 0.0, 0.0})
+config::PlaneWaveData
+MakePlaneWave(const std::vector<int> &attributes, const std::array<double, 3> &direction,
+              const std::array<double, 3> &polarization, double amplitude = 1.0,
+              const std::array<double, 3> &origin = {0.0, 0.0, 0.0}, int excitation = 1)
 {
   config::PlaneWaveData data;
+  data.excitation = excitation;
   data.attributes = attributes;
   data.direction = direction;
   data.polarization = polarization;
@@ -93,6 +93,25 @@ TEST_CASE("PlaneWaveOperator source", "[planewaveoperator][Serial]")
   CHECK(src.attr_marker[0] == 1);
   CHECK(src.attr_marker[1] == 0);
   CHECK(src.attr_marker[2] == 1);
+
+  // Each plane wave is the source of its excitation, which need not be its index, and an
+  // excitation has at most one plane wave.
+  {
+    const auto data = MakePlaneWave({1}, {0.0, 0.0, 1.0}, {1.0, 0.0, 0.0});
+    auto Excited = [&data](int excitation)
+    {
+      auto excited = data;
+      excited.excitation = excitation;
+      return excited;
+    };
+    PlaneWaveOperator op2({{1, Excited(3)}, {2, Excited(1)}}, units, *mesh);
+    CHECK(op2.GetSource(1).excitation == 3);
+    CHECK(op2.GetExcitationPlaneWave(3) == 1);
+    CHECK(op2.GetExcitationPlaneWave(1) == 2);
+    CHECK_FALSE(op2.GetExcitationPlaneWave(2).has_value());
+    CHECK_THROWS_WITH(PlaneWaveOperator({{1, Excited(2)}, {2, Excited(2)}}, units, *mesh),
+                      Catch::Matchers::ContainsSubstring("same excitation"));
+  }
 
   // Invalid sources.
   auto Make = [&](const config::PlaneWaveData &data)
@@ -158,8 +177,10 @@ TEST_CASE("PlaneWaveOperator right-hand side", "[planewaveoperator][Serial][Para
   Units units(1.0, 1.0);
   const double omega = 2.0 * std::numbers::pi, E0 = 1.5;
   const std::array<double, 3> x0 = {0.2, 0.1, -0.3};
+  // Plane wave 2 is the source of excitation 1: the right-hand side is that of an
+  // excitation, and the other methods take the index of the plane wave.
   std::map<int, config::PlaneWaveData> plane_wave = {
-      {1, MakePlaneWave({1}, {1.0, 2.0, 2.0}, {0.0, 1.0, 0.0}, E0, x0)}};
+      {2, MakePlaneWave({1}, {1.0, 2.0, 2.0}, {0.0, 1.0, 0.0}, E0, x0, 1)}};
   PlaneWaveOperator op(plane_wave, units, mesh.Get());
 
   // System operator of the total field in vacuum, without boundary conditions.
@@ -209,7 +230,7 @@ TEST_CASE("PlaneWaveOperator right-hand side", "[planewaveoperator][Serial][Para
 
   // The vectors may be on the device (MFEM's debug device in the tests): the host loops
   // read and write them through HostRead and HostWrite.
-  const auto *m = op.GetTotalFieldMarker(1, nd_fespace).HostRead();
+  const auto *m = op.GetTotalFieldMarker(2, nd_fespace).HostRead();
   ComplexVector x(n), Ax(n), Ag(n);
   {
     const auto *gr = g.Real().HostRead(), *gi = g.Imag().HostRead();
@@ -266,7 +287,7 @@ TEST_CASE("PlaneWaveOperator total and scattered fields",
   const int n = nd_fespace.GetTrueVSize();
   ComplexVector g(n), x(n), E_t, E_s;
   REQUIRE(op.GetIncidentField(1, omega, nd_fespace, g));
-  CHECK_FALSE(op.GetTotalAndScatteredField(2, omega, nd_fespace, x, E_t, E_s));
+  CHECK_THROWS(op.GetTotalAndScatteredField(2, omega, nd_fespace, x, E_t, E_s));
   // The vectors may be on the device (MFEM's debug device in the tests): the host loops
   // read and write them through HostRead and HostWrite.
   const auto *m = op.GetTotalFieldMarker(1, nd_fespace).HostRead();
@@ -291,7 +312,7 @@ TEST_CASE("PlaneWaveOperator total and scattered fields",
         xim[i] = m[i] * gim[i];
       }
     }
-    REQUIRE(op.GetTotalAndScatteredField(1, omega, nd_fespace, x, E_t, E_s));
+    op.GetTotalAndScatteredField(1, omega, nd_fespace, x, E_t, E_s);
     REQUIRE(E_t.Size() == n);
     REQUIRE(E_s.Size() == n);
     double err[4] = {0.0, 0.0, 0.0, 0.0};  // E_t - E_s - g, E_t or E_s - x, E_t - g, E_s
