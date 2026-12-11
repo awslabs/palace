@@ -2234,7 +2234,7 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     plane's mesh takes each end inside a metal curve as a station (`far_law.jl`). THE FAR FORM of a cut
     is one function of data read before the base attempt, `recipe.far_form` (the cut's junction-gap
     class and whether it holds a facing sheet), by one table `recipe.FAR_FORM_TABLE`:
-    the class takes `faced-sheet`, any other cut `law`.
+    the class and a cut whose facing sheet holds an edge take `faced-sheet`, any other cut `law`.
     One table a recipe version: `build.json` records it and the entry writer refuses a far build of
     another table (RECIPE). `law` grades the stations along the metal edges with the distance from the
     served neighbourhood or the wall (slope 1/2, under the recipe's caps; a subset of the cured

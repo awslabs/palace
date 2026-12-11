@@ -26,7 +26,7 @@ TABLES = {   # key: (of the junction-gap class, holds a facing sheet)
     "every-cut-faced": {(True, True): FS, (True, False): FS, (False, True): FS, (False, False): FS},
     "by-the-facing-edge": {(True, True): FS, (True, False): FS, (False, True): FS, (False, False): LAW},
 }
-PRODUCT_TABLE = "cautious"
+PRODUCT_TABLE = "by-the-facing-edge"
 
 
 def switched(cls, holds):

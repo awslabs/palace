@@ -56,7 +56,7 @@ FAR_CHECK_TAG, FAR_NET_FILE = "farcheck", "far-net.json"
 # build.json recipe.far.table, far_table_record; the entry writer refuses a build of another table: devcut.entry
 # recipe_version_of); a later change of the table takes the next version names.
 FAR_FORM_KEYS = ((True, True), (True, False), (False, True), (False, False))
-FAR_FORM_TABLE = dict(zip(FAR_FORM_KEYS, (FAR_FACED_SHEET, FAR_FACED_SHEET, FAR_LAW, FAR_LAW)))
+FAR_FORM_TABLE = dict(zip(FAR_FORM_KEYS, (FAR_FACED_SHEET, FAR_FACED_SHEET, FAR_FACED_SHEET, FAR_LAW)))
 
 
 def far_table_record(table=None):
