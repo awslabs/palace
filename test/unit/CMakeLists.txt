@@ -153,6 +153,7 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2elementimage.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2wiringstations.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2splitfar.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2spread.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-initialguess.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-interfaceownership.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-interfaceregion.cpp
