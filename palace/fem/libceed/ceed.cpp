@@ -3,6 +3,7 @@
 
 #include "ceed.hpp"
 
+#include <filesystem>
 #include <string_view>
 #include "basis.hpp"
 #include "utils/omp.hpp"
@@ -29,6 +30,13 @@ std::size_t NumCeeds()
 
 void Initialize(const char *resource, const char *jit_source_dir)
 {
+  // The GPU backends compile the QFunction sources installed with Palace at run time.
+  MFEM_VERIFY(!jit_source_dir || !*jit_source_dir ||
+                  std::string_view(resource).starts_with("/cpu") ||
+                  std::filesystem::is_directory(jit_source_dir),
+              "libCEED QFunction source directory " << jit_source_dir
+                                                    << " not found, install Palace before "
+                                                       "running on a GPU!");
   PalacePragmaOmp(parallel)
   {
     PalacePragmaOmp(master)
