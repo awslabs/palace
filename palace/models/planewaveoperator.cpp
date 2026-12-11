@@ -12,7 +12,6 @@
 #include <fmt/ranges.h>
 #include "fem/fespace.hpp"
 #include "fem/mesh.hpp"
-#include "models/floquetportoperator.hpp"
 #include "models/materialoperator.hpp"
 #include "utils/communication.hpp"
 #include "utils/geodata.hpp"
@@ -605,32 +604,6 @@ bool PlaneWaveOperator::AddLayerToMarkedElements(Mesh &mesh,
   return added;
 }
 
-void PlaneWaveOperator::CheckFloquetPorts(const FloquetPortOperator &floquet_port_op) const
-{
-  // The port medium is that of the elements next to the port, which another material may
-  // separate from the background around the total-field region.
-  constexpr double tol = 1.0e-12;
-  for (const auto &[idx, src] : sources)
-  {
-    const auto illuminated = floquet_port_op.GetIlluminatedPort(src.direction);
-    if (!illuminated)
-    {
-      continue;
-    }
-    const auto &port = floquet_port_op.GetPort(*illuminated);
-    const double mu_eps = 1.0 / (src.c * src.c);
-    MFEM_VERIFY(!port.HasFrequencyDependentMedium() &&
-                    std::abs(port.GetMuEpsInf() - mu_eps) <= tol * mu_eps &&
-                    std::abs(port.GetMuR() - src.mu_r) <= tol * src.mu_r,
-                "Plane wave " << idx << " enters the domain through Floquet port "
-                              << *illuminated
-                              << ", which must have the background material of the plane "
-                                 "wave (relative permittivity "
-                              << mu_eps / src.mu_r << ", relative permeability " << src.mu_r
-                              << ")!");
-  }
-}
-
 void PlaneWaveOperator::CheckBoundaries(const config::BoundaryData &boundaries,
                                         const FiniteElementSpace &nd_fespace) const
 {
@@ -884,9 +857,14 @@ void PlaneWaveOperator::SetUpBackground(const MaterialOperator &mat_op,
 {
   // The incident field only enters the right-hand side through the elements outside of the
   // total-field region which are coupled to it, and it is the plane wave of a homogeneous
-  // medium: these elements must have one isotropic, lossless, non-dispersive material. Each
-  // process checks the attributes of its own elements, since the material operator only
-  // knows the local attributes, and the results are reduced before any process aborts.
+  // medium: these elements must have one isotropic, lossless, non-dispersive material, the
+  // background. Outside of the region, the solution is the scattered field, and the total
+  // field is the scattered field plus the incident field of the background: an element of
+  // another material would only scatter the scattered field, as if the incident wave passed
+  // through it unchanged, so all the elements outside of the region, except those of PML
+  // regions, must have the background material. Each process checks the attributes of its
+  // own elements, since the material operator only knows the local attributes, and the
+  // results are reduced before any process aborts.
   constexpr double tol = 1.0e-12;
   auto IsScalar = [](const mfem::DenseMatrix &M, double diag)
   {
@@ -902,6 +880,19 @@ void PlaneWaveOperator::SetUpBackground(const MaterialOperator &mat_op,
     }
     return true;
   };
+  auto IsIsotropicLossless = [&mat_op, &IsScalar](int attr)
+  {
+    return IsScalar(mat_op.GetPermittivityReal(attr),
+                    mat_op.GetPermittivityReal(attr)(0, 0)) &&
+           IsScalar(mat_op.GetInvPermeability(attr),
+                    mat_op.GetInvPermeability(attr)(0, 0)) &&
+           IsScalar(mat_op.GetPermittivityImag(attr), 0.0) &&
+           IsScalar(mat_op.GetConductivity(attr), 0.0) &&
+           IsScalar(mat_op.GetInvLondonDepth(attr), 0.0) &&
+           mat_op.GetFrequencyDependentPermittivityModelMaterial(attr) < 0;
+  };
+  const auto pml_attr = mat_op.HasPML() ? mat_op.GetPMLAttributes() : std::vector<int>{};
+  auto IsPML = [&pml_attr](int attr) { return std::ranges::binary_search(pml_attr, attr); };
   const mfem::ParFiniteElementSpace &fes = nd_fespace.Get();
   const mfem::ParMesh &mesh = *fes.GetParMesh();
   mfem::Array<int> l_c, layer;
@@ -921,12 +912,7 @@ void PlaneWaveOperator::SetUpBackground(const MaterialOperator &mat_op,
       n_layer++;
       const double eps = mat_op.GetPermittivityReal(attr)(0, 0),
                    muinv = mat_op.GetInvPermeability(attr)(0, 0);
-      if (!IsScalar(mat_op.GetPermittivityReal(attr), eps) ||
-          !IsScalar(mat_op.GetInvPermeability(attr), muinv) ||
-          !IsScalar(mat_op.GetPermittivityImag(attr), 0.0) ||
-          !IsScalar(mat_op.GetConductivity(attr), 0.0) ||
-          !IsScalar(mat_op.GetInvLondonDepth(attr), 0.0) ||
-          mat_op.GetFrequencyDependentPermittivityModelMaterial(attr) >= 0)
+      if (!IsIsotropicLossless(attr))
       {
         bad_attr = std::max(bad_attr, attr);
       }
@@ -958,14 +944,39 @@ void PlaneWaveOperator::SetUpBackground(const MaterialOperator &mat_op,
                                  "surrounded by a single homogeneous material, but the "
                                  "elements outside of the region which touch it have "
                                  "different permittivities or permeabilities!");
+    // The rest of the domain outside of the region, except the PML regions, has the
+    // material of the layer: what the incident wave illuminates must be inside the region.
+    int other_attr = 0;
+    for (int e = 0; e < mesh.GetNE(); e++)
+    {
+      const int attr = mesh.GetAttribute(e);
+      if (src.attr_marker[attr - 1] || IsPML(attr))
+      {
+        continue;
+      }
+      if (!IsIsotropicLossless(attr) ||
+          std::abs(mat_op.GetPermittivityReal(attr)(0, 0) - eps_max) > tol * eps_max ||
+          std::abs(mat_op.GetInvPermeability(attr)(0, 0) - muinv_max) > tol * muinv_max)
+      {
+        other_attr = std::max(other_attr, attr);
+      }
+    }
+    Mpi::GlobalMax(1, &other_attr, fes.GetComm());
+    MFEM_VERIFY(
+        other_attr == 0,
+        "Plane wave " << idx << ": domain attribute " << other_attr
+                      << " outside of the total-field region does not have the background "
+                         "material (relative permittivity "
+                      << fmt::format("{:.3e}", eps_max) << ", relative permeability "
+                      << fmt::format("{:.3e}", 1.0 / muinv_max)
+                      << "), which the incident wave would pass through unchanged: the "
+                         "total-field region must contain all the materials of the domain "
+                         "other than the background, except PML regions!");
     // PML regions truncate the scattered field, as absorbing boundaries do, and their
     // attributes have the material of the background, so they would pass the check above:
     // they must not overlap the total-field region nor touch its closure, even at a vertex.
     if (mat_op.HasPML())
     {
-      const auto pml_attr = mat_op.GetPMLAttributes();
-      auto IsPML = [&pml_attr](int attr)
-      { return std::ranges::binary_search(pml_attr, attr); };
       mfem::Array<int> neighbors, bdr_neighbors;
       GetVertexNeighbors(idx, const_cast<mfem::ParMesh &>(mesh), neighbors, bdr_neighbors);
       int touching = 0;

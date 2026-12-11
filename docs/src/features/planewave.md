@@ -44,7 +44,13 @@ incident field inside ``S`` and nothing outside. The incident field is known in 
 form only in a homogeneous medium, so these elements must have one isotropic, lossless
 material without a frequency-dependent permittivity, the background, which *Palace*
 checks at setup; inside ``S``, the materials and boundary conditions are arbitrary
-(conductors, lossy, dispersive, magnetic or anisotropic materials).
+(conductors, lossy, dispersive, magnetic or anisotropic materials). Outside of ``T``, the
+unknown is the scattered field, and the total field is the scattered field plus the
+incident field of the background: another material outside of ``T`` would only scatter
+the scattered field, as if the incident wave passed through it unchanged. So the whole
+domain outside of ``T``, except PML regions, must have the background material, which
+*Palace* also checks at setup, and all the materials which the plane wave illuminates must
+be inside ``T``.
 
 The boundary conditions which touch the layer of elements around ``S`` would couple the
 incident field into the scattered-field region, so *Palace* rejects them at setup, for
@@ -95,9 +101,9 @@ A plane wave is an excitation of
 several directions of incidence) are solved one after the other, as port excitations are.
 The mesh needs:
 
-  - a total-field region ``T`` containing the scatterer, separated from the truncation of
-    the domain (absorbing boundaries or PML regions) by at least one layer of elements of
-    the background;
+  - a total-field region ``T`` containing the scatterer, and every material other than the
+    background, separated from the truncation of the domain (absorbing boundaries or PML
+    regions) by at least one layer of elements of the background;
   - for the far field and the radar cross section, a closed surface
     ([`config["Boundaries"]["Postprocessing"]["FarField"]`](../config/reference.md#config-boundaries))
     around the scatterer, in the background material. It is usually an interior surface
@@ -153,11 +159,12 @@ normalized to unit power, with the phase of the incident field along the polariz
 polarization, and a TE or TM plane wave gives the S-parameters of the Floquet port
 excitation with the same polarization, times the sign of
 ``\hat{\bm{p}}\cdot\hat{\bm{e}}_q``. For a lossless structure, ``\sum |S|^2 = 1``. The
-illuminated port must have the background material of the plane wave, and the order of
-the plane wave must be one of its output orders (see
-[`"MaxOrder"`](../config/reference.md#config-boundaries-floquetport)). The S-parameters
-are not written when the plane wave enters the domain through none of the ports, for
-example through a PML, or when it is excited together with other sources.
+order of the plane wave must be one of the output orders of the illuminated port (see
+[`"MaxOrder"`](../config/reference.md#config-boundaries-floquetport)). The ports are
+outside of ``T``, so they are in the background material: a structure on a substrate
+which reaches a port needs the excitation of the port instead. The S-parameters are not
+written when the plane wave enters the domain through none of the ports, for example
+through a PML, or when it is excited together with other sources.
 
 ## Accuracy
 

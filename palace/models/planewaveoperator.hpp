@@ -15,7 +15,6 @@ namespace palace
 {
 
 class FiniteElementSpace;
-class FloquetPortOperator;
 class Mesh;
 class MaterialOperator;
 class Units;
@@ -190,8 +189,9 @@ public:
   // Set the background material of each plane wave from the elements outside of its
   // total-field region which touch its boundary, where the incident field is evaluated,
   // and the Floquet wave vector of the solution, if any. Aborts if these elements are not
-  // one homogeneous, isotropic, lossless and non-dispersive material, or if a PML region
-  // overlaps the total-field region or touches its closure.
+  // one homogeneous, isotropic, lossless and non-dispersive material, if another element
+  // outside of the region, other than in a PML region, does not have this material, or if
+  // a PML region overlaps the total-field region or touches its closure.
   void SetUpBackground(const MaterialOperator &mat_op,
                        const FiniteElementSpace &nd_fespace);
 
@@ -212,11 +212,6 @@ public:
   // scattered field, touches the total-field region anywhere.
   void CheckBoundaries(const config::BoundaryData &boundaries,
                        const FiniteElementSpace &nd_fespace) const;
-
-  // Check that the Floquet port through which a plane wave enters the domain, if any, has
-  // the background material of the plane wave: its Floquet port S-parameters are normalized
-  // to the projection of the incident field on this port, with the modes of its medium.
-  void CheckFloquetPorts(const FloquetPortOperator &floquet_port_op) const;
 
   // Whether the domain is a periodic cell, with periodic boundaries.
   bool IsPeriodicCell() const { return periodic_cell; }

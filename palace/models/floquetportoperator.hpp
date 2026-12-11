@@ -107,11 +107,6 @@ public:
   const mfem::Vector &GetNormal() const { return port_normal; }
   // Area of the port, the area of the unit cell.
   double GetArea() const { return port_area; }
-  // Relative permeability and high-frequency μ_r ε_r of the medium of the port, and
-  // whether its permittivity is frequency-dependent.
-  double GetMuR() const { return mu_r_port; }
-  double GetMuEpsInf() const { return mu_eps_port_inf; }
-  bool HasFrequencyDependentMedium() const { return port_material >= 0; }
   // Propagation constant of the (0,0) TE mode, the Robin reference iγ₀/μ (complex in a
   // lossy port medium).
   std::complex<double> GetGamma0() const { return gamma0; }

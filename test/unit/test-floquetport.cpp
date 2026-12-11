@@ -360,14 +360,16 @@ TEST_CASE_METHOD(test::SharedTempDir, "Floquet port illuminated by a plane wave"
   CHECK_FALSE(floquet_op.GetIlluminatedPort(Direction(0.0)).has_value());
 }
 
-TEST_CASE_METHOD(test::SharedTempDir, "Floquet port medium of a plane wave",
+TEST_CASE_METHOD(test::SharedTempDir,
+                 "Background material outside the total-field region of a plane wave",
                  "[floquetport][Serial][Parallel]")
 {
   // A box with Floquet ports at z = 0 (port 1) and z = L (port 2), in six layers of
   // elements: the total-field region of a plane wave is the fourth (attribute 3), in vacuum
   // (attribute 1), and the bottom layer next to port 1 has attribute 2, a dielectric or
-  // vacuum. A plane wave which propagates up enters through port 1, which must have the
-  // background material of the plane wave; one which propagates down enters through port 2.
+  // vacuum. The incident wave would pass through a dielectric outside of the total-field
+  // region unchanged, whether the plane wave enters through port 1 (up) or leaves through
+  // it (down), so the dielectric is rejected in both directions.
   using json = nlohmann::json;
   const double eps_bottom = GENERATE(1.0, 2.0);
   const double kz = GENERATE(1.0, -1.0);
@@ -417,10 +419,11 @@ TEST_CASE_METHOD(test::SharedTempDir, "Floquet port medium of a plane wave",
   iodata.NondimensionalizeInputs(smesh);
   std::vector<std::unique_ptr<Mesh>> mesh;
   mesh.push_back(std::make_unique<Mesh>(mesh::Partition(iodata, std::move(smesh), comm)));
-  if (kz > 0.0 && eps_bottom != 1.0)
+  if (eps_bottom != 1.0)
   {
     CHECK_THROWS_WITH(SpaceOperator(iodata, mesh),
-                      ContainsSubstring("enters the domain through Floquet port 1"));
+                      ContainsSubstring("domain attribute 2 outside of the total-field "
+                                        "region does not have the background material"));
   }
   else
   {
