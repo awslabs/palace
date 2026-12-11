@@ -472,11 +472,15 @@ RouteIdentification(const config::ElectrostaticSolverData::ResponseCorrectionDat
   }
   StopAfterEdgeStage(comm, iodata, files, stop);
   std::vector<StatementDumpPoints> points;
+  // The root's spread for the chains' readings (identificationv2spread.hpp): while the
+  // root classifies, the other ranks read the chains it packs for them, until its Finish.
+  RootSpread statement_spread(comm);
   if (Mpi::Root(comm))
   {
     const auto read_at = std::chrono::steady_clock::now();
     const double input_seconds = statement.seconds;
-    statement = ClassifyStatementInput(std::move(input));
+    statement = ClassifyStatementInput(std::move(input), &statement_spread);
+    statement_spread.Finish();
     const auto dump_at = std::chrono::steady_clock::now();
     statement.seconds =
         input_seconds + std::chrono::duration<double>(dump_at - read_at).count();
@@ -489,6 +493,7 @@ RouteIdentification(const config::ElectrostaticSolverData::ResponseCorrectionDat
     cost.high_water_after = memory_reporting::GetPeakMemory();
     statement.peak_gb = double(cost.high_water_after) / 1e9;
   }
+  statement_spread.Finish();  // the other ranks: the chains' readings until the root's end
   PrintFoldStage(comm, folds, length_scale, cost.fold_seconds);
   PrintStatementStage(comm, statement, statement_dump, cost);
   // PACKAGE P3 (design note 12; ruling P3-R24 (C)): on the root, after P2's statement, the

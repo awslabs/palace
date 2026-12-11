@@ -45,6 +45,12 @@ struct SpreadWriter
     Put<std::uint64_t>(v.size());
     out.append(reinterpret_cast<const char *>(v.data()), v.size() * sizeof(T));
   }
+  template <class T>
+  void PutRange(const T *v, std::size_t n)  // read back as a vector
+  {
+    Put<std::uint64_t>(n);
+    out.append(reinterpret_cast<const char *>(v), n * sizeof(T));
+  }
   void PutBytes(std::string_view s)
   {
     Put<std::uint64_t>(s.size());
@@ -103,7 +109,10 @@ struct SpreadReader
 enum class SpreadKind : std::int32_t
 {
   kEnd = 0,
-  kS2ReadItems = 1  // identificationv2sections: the S2 readings of one claim's items
+  kS2ReadItems = 1,  // identificationv2sections: the S2 readings of one claim's items
+  // identificationv2readingpack: one chain's reading; one chain's stations' curvature
+  kChainReading = 2,
+  kStationCurvature = 3
 };
 std::string SpreadKernel(SpreadKind kind, std::string_view item);
 

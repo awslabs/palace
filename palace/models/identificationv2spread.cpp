@@ -7,6 +7,7 @@
 #include <array>
 #include <climits>
 #include <exception>
+#include "models/identificationv2readingpack.hpp"
 #include "models/identificationv2sections.hpp"
 
 namespace palace::identv2
@@ -78,6 +79,10 @@ std::string SpreadKernel(SpreadKind kind, std::string_view item)
   {
     case SpreadKind::kS2ReadItems:
       return S2ReadItemsKernel(item);
+    case SpreadKind::kChainReading:
+      return ChainReadingKernel(item);
+    case SpreadKind::kStationCurvature:
+      return StationCurvatureKernel(item);
     case SpreadKind::kEnd:
       break;
   }

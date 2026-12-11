@@ -17,8 +17,11 @@
 #include <vector>
 #include <mpi.h>
 #include <catch2/catch_test_macros.hpp>
+#include "models/identificationv2guard.hpp"
+#include "models/identificationv2readingpack.hpp"
 #include "models/identificationv2sections.hpp"
 #include "models/identificationv2spread.hpp"
+#include "models/identificationv2statement.hpp"
 #include "utils/communication.hpp"
 
 using namespace palace;
@@ -298,6 +301,113 @@ TEST_CASE("IdentificationV2 spread: the section test over the ranks is the one-b
                                                     src, s.build.items, kP, &spread);
       CHECK(alone.candidates > 0);
       CheckSameSectionTest(alone, spread_out);
+    }
+  }
+  spread.Finish();
+}
+
+namespace
+{
+
+// Hand-made chains (rows x, y in R): a notched rectangle and a 24-gon (closed), an L and
+// a sawtooth (open); each chain's context: the other chains' nodes.
+StatementInput HandChains()
+{
+  StatementInput in;
+  in.chains.push_back({{0, 0, 12, 0, 12, 5, 7, 5, 7, 3.5, 5, 3.5, 5, 5, 0, 5}, true, true});
+  std::vector<double> gon;
+  for (int k = 0; k < 24; k++)
+  {
+    gon.push_back(30.0 + 6.0 * std::cos(k * 3.14159265358979323846 / 12.0));
+    gon.push_back(6.0 * std::sin(k * 3.14159265358979323846 / 12.0));
+  }
+  in.chains.push_back({gon, true, false});
+  in.chains.push_back({{-20, 0, -10, 0, -10, 9}, false, true});
+  std::vector<double> saw;
+  for (int k = 0; k <= 16; k++)
+  {
+    saw.push_back(k * 1.5), saw.push_back(-12.0 + ((k % 2) ? 1.0 : 0.0));
+  }
+  in.chains.push_back({saw, false, true});
+  for (std::size_t c = 0; c < in.chains.size(); c++)
+  {
+    in.others.emplace_back();
+    for (std::size_t o = 0; o < in.chains.size(); o++)
+    {
+      if (o != c)
+      {
+        const auto &P = in.chains[o].P;
+        in.others.back().insert(in.others.back().end(), P.begin(), P.end());
+      }
+    }
+  }
+  return in;
+}
+
+std::string Packed(const ChainReading &r)
+{
+  SpreadWriter w;
+  PackChainReading(w, r);
+  return std::move(w.out);
+}
+
+}  // namespace
+
+TEST_CASE("IdentificationV2 spread: a chain's reading packed and read back is the same "
+          "reading to the bit",
+          "[identificationv2][Serial]")
+{
+  const StatementInput in = HandChains();
+  const std::vector<ChainReading> readings = Classify(in);
+  REQUIRE(readings.size() == in.chains.size());
+  for (const ChainReading &r : readings)
+  {
+    const std::string bytes = Packed(r);
+    SpreadReader back{bytes};
+    const ChainReading copy = UnpackChainReading(back);
+    CHECK(back.at == bytes.size());  // every byte read, no more
+    CHECK(Packed(copy) == bytes);
+    // Read on the copy at every 0.1 R of the reading: the original's codes and kR.
+    std::vector<double> q;
+    for (int k = 0; k < 300; k++)
+    {
+      q.push_back(0.037 + 0.1 * k);
+    }
+    const Guard guard(r.guard_X);
+    const PointReading a = Read(guard, r, q), b = Read(guard, copy, q);
+    CHECK(a.code == b.code);
+    CHECK(SameBits(a.kR, b.kR));
+  }
+}
+
+TEST_CASE(
+    "IdentificationV2 spread: the chains' readings and their stations' curvature over "
+    "the ranks are the one-by-one ones",
+    "[identificationv2][Serial][Parallel]")
+{
+  MPI_Comm comm = Mpi::World();
+  RootSpread spread(comm);
+  if (Mpi::Root(comm))
+  {
+    const StatementInput in = HandChains();
+    const std::vector<ChainReading> alone = Classify(in);
+    const std::vector<ChainReading> over = Classify(in, nullptr, &spread);
+    REQUIRE(over.size() == alone.size());
+    std::vector<std::string> items;
+    for (std::size_t c = 0; c < alone.size(); c++)
+    {
+      CHECK(Packed(over[c]) == Packed(alone[c]));
+      items.push_back(PackStationCurvatureItem(alone[c].guard_X, alone[c],
+                                               std::vector<double>{0.5, 2.25, 4.0 + c}));
+    }
+    const std::vector<std::string> read = spread.Run(SpreadKind::kStationCurvature, items);
+    for (std::size_t c = 0; c < alone.size(); c++)
+    {
+      const PointReading r =
+          Read(Guard(alone[c].guard_X), alone[c], std::vector<double>{0.5, 2.25, 4.0 + c});
+      SpreadWriter w;
+      w.PutVector(r.code), w.PutVector(r.kR);
+      CHECK(read[c] == w.out);
     }
   }
   spread.Finish();
