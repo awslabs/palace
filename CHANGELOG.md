@@ -72,6 +72,7 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     indices, unique across all of them, with the custom keyword `"x-palace-index-pool"` of
     `$defs/SourceIndex`, so that tools which write configuration files can number them.
     The descriptions of `FluxLoop` and `Terminal` now also say so. SchemaVer 6-8-1
+    [PR 1370](https://github.com/awslabs/palace/pull/1370).
 
 #### Interface Changes
 
@@ -110,6 +111,7 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
   - The `"Index"` of `config["Boundaries"]["Postprocessing"]["Impedance"]` and
     `config["Boundaries"]["Postprocessing"]["Voltage"]` entries must be positive, as every
     other `"Index"` of the configuration file. SchemaVer 7-0-0
+    [PR 1370](https://github.com/awslabs/palace/pull/1370).
   - The `"Index"` of a `config["Domains"]["PlaneWave"]` entry identifies the plane wave,
     as for the ports, and its excitation index is the new required `"Excitation"`, a
     positive integer, which it can share with ports. An excitation can have only one plane
@@ -117,13 +119,16 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     are those of each excitation with a plane wave, as before. The `"PlaneWave"` lists of
     the `"Excitations"` in `palace.json` hold the `"Index"` of the plane waves, as those of
     the ports, instead of their excitation indices. SchemaVer 8-0-0
+    [PR 1370](https://github.com/awslabs/palace/pull/1370).
   - With plane waves, which share the excitation indices of the ports, the excitation
     indices of the ports are kept as given, since there are no S-parameters: a single port
     with `"Excitation": true` or `1` is no longer given its `"Index"` as excitation index,
     which separated it from a plane wave of excitation 1, and the excitation index of a port
     alone in its excitation need not be its `"Index"`.
+    [PR 1370](https://github.com/awslabs/palace/pull/1370).
   - The error for a boundary attribute given more than one boundary condition now names
     each such attribute with its boundary conditions.
+    [PR 1370](https://github.com/awslabs/palace/pull/1370).
 
 #### Performance Improvements
 
