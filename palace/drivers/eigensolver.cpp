@@ -326,6 +326,13 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
   const bool exact_poles = poles_only && !pole_ops.empty();
   const bool hybrid_seed =
       has_A2 && nonlinear_type == NonlinearEigenSolver::HYBRID && !exact_poles;
+  // Unrefined, the eigenpairs are those of the interpolation of the nonlinear problem, and
+  // their derivatives are not those of the problem.
+  MFEM_VERIFY(
+      iodata.sensitivity.empty() || !hybrid_seed ||
+          iodata.solver.eigenmode.refine_nonlinear,
+      "Eigenmode sensitivities need the eigenpairs of the nonlinear problem refined "
+      "(config[\"Solver\"][\"Eigenmode\"][\"RefineNonlinear\"])!");
   const bool seed_poles = hybrid_seed && !pole_ops.empty();
   if (hybrid_seed || nonlinear_type == NonlinearEigenSolver::SLP)
   {

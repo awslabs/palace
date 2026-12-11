@@ -19,6 +19,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
 #include <catch2/generators/catch_generators_all.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 #include "driver.hpp"
 #include "fem/fespace.hpp"
 #include "fem/mesh.hpp"
@@ -1012,6 +1013,15 @@ TEST_CASE_METHOD(palace::test::SharedTempDir, "Eigenmode sensitivities of a loss
                          << ", finite difference " << fd);
       CHECK(std::abs(d - fd) <= 1.0e-6 * std::abs(J[m]));
     }
+  }
+
+  // The film makes the problem nonlinear, and its eigenpairs must be refined.
+  if (film)
+  {
+    auto unrefined = Config(0.0, true);
+    unrefined["Solver"]["Eigenmode"]["RefineNonlinear"] = false;
+    CHECK_THROWS_WITH(RunPalace(unrefined),
+                      Catch::Matchers::ContainsSubstring("RefineNonlinear"));
   }
 }
 

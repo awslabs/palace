@@ -204,9 +204,11 @@ gmsh.finalize()
 ## Limitations
 
   - Velocities and the gradient are not available with periodic boundaries or coaxial
-    surface current sources, eigenmode sensitivities not with wave ports, Floquet ports, a Floquet wave
-    vector, PML regions or frequency-dependent permittivities, and magnetostatic ones not
-    with flux loops, superconductors or shorted inactive ports.
+    surface current sources, eigenmode sensitivities not with wave ports, Floquet ports, a
+    Floquet wave vector, PML regions or frequency-dependent permittivities, nor for a
+    nonlinear problem without the refinement of its eigenpairs
+    ([`config["Solver"]["Eigenmode"]["RefineNonlinear"]`](../config/reference.md#config-solver-eigenmode-refinenonlinear)),
+    and magnetostatic ones not with flux loops, superconductors or shorted inactive ports.
   - The derivatives of an eigenvalue are defined only if it is simple: for a degenerate
     mode, *Palace* warns and writes `null`.
   - In 2D, the capacitances and inductances depend on the characteristic length
