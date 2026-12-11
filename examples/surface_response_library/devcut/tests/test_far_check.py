@@ -111,7 +111,7 @@ class ThePostSolveNet(unittest.TestCase):
         self.assertEqual((forms(calls, "worker"), [c[2] for c in calls if c[0] == "base"]), (["today"], [{}]))
         self.assertEqual({k: rec["far"][k] for k in ("asked", "built", "net", "cause")},
                          {"asked": "law", "built": "today", "net": "post-solve", "cause": "farcheck:SA:+0.6100%"})
-        self.assertEqual(build.far_words(rec), "FAR NET post-solve today asked law cause farcheck:SA:+0.6100%")
+        self.assertEqual(build.far_words(rec), "FAR NET post-solve today asked law cause farcheck:SA:+0.6100% cure 4/4")
         self.assertIsNone(rec["far_check"]["leg"])   # a build by today's far mesh: nothing to compare
 
     def reader(self, doc, rank=7, rv=recipe.RECIPE_VERSION_FAR):

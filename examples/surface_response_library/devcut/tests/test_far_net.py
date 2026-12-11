@@ -21,6 +21,15 @@ FAR = {"recipe": recipe.RECIPE_VERSION_FAR, "ends": "/m/slot-ends.json"}
 NUMBERS = [0.1, 0.1, 0.5, 1.0]   # r, t, lcf, lcfar of the planted passing attempt
 
 
+def cured(d, tag):
+    """a planted mesh's manifest thick-TAG.json with its cure record (the mesher's band.cure: the model's two ends matched);
+    its mesh status."""
+    with open(os.path.join(d, "thick-%s.json" % tag), "w") as f:
+        json.dump({"band": {"cure": {"ends": 2, "matched": 2, "unmatched": 0, "unmatched_ends": [],
+                                     "shortest_interval_um": 0.25}}}, f)
+    return "DONE"
+
+
 def planted(plan, cls=False, far=FAR, levels=("cr2",), front=False, ladder=recipe.WALL_CAP_LADDER_K):
     """build_model with the meshing planted. PLAN[form] = {"base": the base's failed gates (or "DEPTH"), TAG: a level's
     failed gates on its first mesh (its retry by rule passes), "gapcheck": the gap check leg's}; CLS: a cut of the
@@ -43,7 +52,7 @@ def planted(plan, cls=False, far=FAR, levels=("cr2",), front=False, ladder=recip
         with open(os.path.join(d, "gates-base.json"), "w") as f:   # WALL-EXTENT: refused in plane (the cap ladder's reading)
             json.dump(test_cap_ladder.wall(["axis_xy"] if "WALL-EXTENT" in fails else []), f)
         a = test_depth.refusal("base") if fails == "DEPTH" else {
-            "tag": "base", "recipe": NUMBERS, "gates": {"pass": not fails, "failed": list(fails)}}
+            "tag": "base", "recipe": NUMBERS, "gates": {"pass": not fails, "failed": list(fails)}, "mesh_status": cured(d, "base")}
         rec = {"final": "FAIL" if fails else "PASS", "final_tag": None if fails else "base", "attempts": [a],
                "junction_gap": {"class": cls, "by_sentence": cls}}
         if w.far is not None:
@@ -54,7 +63,7 @@ def planted(plan, cls=False, far=FAR, levels=("cr2",), front=False, ladder=recip
         form = None if w.far is None else w.far["form"]
         calls.append(("level", form, (tag, bool(kw.get("vertex_zones"))), kw.get("far_form")))
         fails = [] if kw.get("vertex_zones") else plan[form].get(tag, [])
-        return {"tag": tag, "gates": {"pass": not fails, "failed": list(fails)}}
+        return {"tag": tag, "gates": {"pass": not fails, "failed": list(fails)}, "mesh_status": cured(d, tag)}
 
     def gap_check(w, dev, d, a0, tag0, R, retry=True):
         calls.append(("gapcheck", w.far["form"], retry))
@@ -70,6 +79,10 @@ def planted(plan, cls=False, far=FAR, levels=("cr2",), front=False, ladder=recip
             mock.patch.object(build.vzone, "retry_zones", return_value=1), \
             mock.patch.object(build.records, "lock_check", return_value={}), \
             mock.patch.object(recipe, "WALL_CAP_LADDER_K", ladder):
+        if far and far.get("ends"):   # the cure's ends file of the model (the two ends of one owned segment)
+            far = dict(far, ends=os.path.join(d, "slot-ends.json"))
+            with open(far["ends"], "w") as f:
+                json.dump({"ends": [[0.0, 0.0], [10.0, 0.0]], "owned_slots": 1}, f)
         return build.build_model(d, synth.R, "PLAIN", list(recipe.PROFILE_OF_RECORD), levels, far=far), calls
 
 
@@ -90,7 +103,7 @@ class TheNet(unittest.TestCase):
         self.assertEqual([c[2] for c in calls if c[0] == "base"], [{"retry": False}])
         self.assertEqual(calls[0][2][0], recipe.wall_cap_um(recipe.WALL_CAP_LADDER_K[0], synth.R))   # the first cap rung
         self.assertEqual(rec["depth"]["z_keep_R"], recipe.DEPTH_LADDER_R[0])
-        self.assertEqual(build.far_words(rec), "FAR law asked law")
+        self.assertEqual(build.far_words(rec), "FAR law asked law cure 4/4")
 
     def test_a_gate_failing_on_the_first_try_builds_by_today_with_the_cure(self):   # hand case R4a
         rec, calls = planted({"law": {"base": ["G4"]}, "today": PASS})
@@ -101,7 +114,7 @@ class TheNet(unittest.TestCase):
         self.assertIn("meshes", rec["far"]["first_try"])   # its meshes' sha256, made before the window was cleared
         self.assertEqual((forms(calls, "worker"), forms(calls, "base")), ([None, "today"], ["law", "today"]))
         self.assertEqual([c[2] for c in calls if c[0] == "base"], [{"retry": False}, {}])   # today's call: its retry
-        self.assertEqual(build.far_words(rec), "FAR NET today asked law cause r:G4")
+        self.assertEqual(build.far_words(rec), "FAR NET today asked law cause r:G4 cure 4/4")
 
     def test_a_level_that_needs_its_retry_is_a_net_not_a_retry(self):   # hand case R4b (the literal reading)
         rec, calls = planted({"law": {"base": [], "cr2": ["G7"]}, "today": {"base": [], "cr2": ["G7"]}})
@@ -119,7 +132,7 @@ class TheNet(unittest.TestCase):
         rec, calls = planted({"law": {"base": ["G4"]}, "today": {"base": ["G8"]}})
         self.assertEqual((rec["built"], rec["cause"], rec["number"]["word"]), (False, "r:G8", "G8"))
         self.assertEqual((rec["far"]["built"], rec["far"]["net"], rec["far"]["cause"]), (None, True, "r:G4"))
-        self.assertEqual(build.far_words(rec), "FAR NET NOT-BUILT asked law cause r:G4")
+        self.assertEqual(build.far_words(rec), "FAR NET NOT-BUILT asked law cause r:G4 cure 2/2")
 
     def test_today_s_recipe_has_no_net_and_no_far_record(self):   # hand case R4f
         rec, calls = planted({None: {"base": ["G4"]}}, far=None)
@@ -179,6 +192,46 @@ class TheFirstTrysBase(unittest.TestCase):
         today, _, _ = self.base([])
         drop = ("start", "window_wall_s")
         self.assertEqual({k: v for k, v in first.items() if k not in drop}, {k: v for k, v in today.items() if k not in drop})
+
+
+def manifest(d, name, cure=None):
+    """a thick mesh manifest NAME.json in D (the mesher's), with CURE as its band.cure record (None: a mesh given no ends)"""
+    with open(os.path.join(d, name + ".json"), "w") as f:
+        json.dump({"band": {} if cure is None else {"cure": cure}}, f)
+
+
+class TheCureCount(unittest.TestCase):
+    """build.json far.cure: the cure's count over the build's meshes (the own plane's: the one mesh of a step given the
+    ends), the unmatched ends by mesh and distance, the shortest interval; the FAR line's cure m/n."""
+
+    def test_the_count_over_the_own_plane_s_meshes_of_the_meshed_steps(self):
+        off = {"x": 3.0, "y": 1.0, "distance_um": 0.001}
+        with tempfile.TemporaryDirectory() as d:
+            ends = os.path.join(d, "slot-ends.json")
+            with open(ends, "w") as f:
+                json.dump({"ends": [[0, 0], [3, 1]], "owned_slots": 1}, f)
+            manifest(d, "thick-base")                      # the joined mesh of a two-plane window: no band record
+            manifest(d, "thick-base-plane-L1", {"ends": 2, "matched": 2, "unmatched": 0, "unmatched_ends": [],
+                                                "shortest_interval_um": 0.25})
+            manifest(d, "thick-base-plane-L2")             # the faced plane: no ends given
+            manifest(d, "thick-cr2", {"ends": 2, "matched": 1, "unmatched": 1, "unmatched_ends": [off],
+                                      "shortest_interval_um": 0.125})
+            manifest(d, "thick-gapcheck")                  # a meshed step without its record
+            steps = [{"tag": t, "mesh_status": "DONE"} for t in ("base", "cr2", "gapcheck")] + [
+                {"tag": "cr4", "mesh_status": "TIMEOUT"}]
+            c = build.cure_record(d, ends, steps)
+        self.assertEqual(c, {"ends_per_mesh": 2, "meshes": ["thick-base-plane-L1.json", "thick-cr2.json"], "ends": 4,
+                             "matched": 3, "unmatched": 1, "unmatched_ends": [dict(off, mesh="thick-cr2.json")],
+                             "shortest_interval_um": 0.125, "without_record": ["gapcheck"]})
+        self.assertEqual(build.far_words({"far": {"built": "law", "asked": "law", "cure": c}}), "FAR law asked law cure 3/4")
+
+    def test_the_kept_build_and_the_net_s_first_try_carry_their_counts(self):
+        rec, _ = planted({"law": PASS})
+        self.assertEqual((rec["far"]["cure"]["meshes"], rec["far"]["cure"]["ends"]), (["thick-base.json", "thick-cr2.json"], 4))
+        net, _ = planted({"law": {"base": ["G4"]}, "today": PASS})
+        self.assertEqual((net["far"]["cure"]["matched"], net["far"]["first_try"]["far"]["cure"]["meshes"]),
+                         (4, ["thick-base.json"]))   # the first try: its base alone was meshed
+        self.assertNotIn("far", planted({None: PASS}, far=None)[0])   # today's recipe: no far record
 
 
 if __name__ == "__main__":

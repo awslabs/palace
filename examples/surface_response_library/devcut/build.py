@@ -9,6 +9,7 @@ THE BUILD RECORD (MODEL_DIR/build.json): every attempt's gates with G7's h_max /
 harness compares it with the store's index), P10c's junction-gap class with its K-160 flag and the departures (D-jgap-1); the
 meshes kept as sha256 + bytes (DISK rule 3) and removed unless asked to keep them.
     build_model(MODEL_DIR, R, kind, levels)   (MODEL_DIR/device.npz, row.json; meshes in MODEL_DIR/mesh/w0000)"""
+import glob
 import json
 import os
 import shutil
@@ -145,6 +146,38 @@ def far_check_leg(w, dev, d, a0, tag0, R, retry=True):
     (passing_level); its gates are recorded and are no cause of the model (cause and depth_refusal do not read it)."""
     return passing_level(w, dev, d, recipe.FAR_CHECK_TAG, tuple(a0["recipe"]), a0, tag0, R, a0.get("gap_field"), retry,
                          recipe.FAR_TODAY)
+
+
+def band_cure(path):
+    """the cure record (band.cure) of the thick mesh manifest PATH (the mesher's); None where the file or the record is absent."""
+    if not os.path.exists(path):
+        return None
+    with open(path) as f:
+        return (json.load(f).get("band") or {}).get("cure")
+
+
+def cure_record(d, ends_file, steps):
+    """THE CURE'S COUNT of a build in the far recipe (build.json far.cure): over each meshed step of STEPS, the cure record
+    (band.cure) of its thick meshes (the own plane's: the one mesh of a step given the ends): the ends given, matched and
+    unmatched summed over the meshes, the unmatched ends with their mesh and distance, the shortest interval of a cut
+    curve; a meshed step with no cure record while the ends file holds ends is named in without_record."""
+    with open(ends_file) as f:
+        n = len(json.load(f)["ends"])
+    out = {"ends_per_mesh": n, "meshes": [], "ends": 0, "matched": 0, "unmatched": 0, "unmatched_ends": [],
+           "shortest_interval_um": None, "without_record": []}
+    for tag in [s["tag"] for s in steps if s.get("mesh_status") == "DONE"]:
+        files = sorted(glob.glob(os.path.join(d, "thick-%s-plane-*.json" % tag))) or [os.path.join(d, "thick-%s.json" % tag)]
+        cures = [(os.path.basename(p), c) for p, c in ((p, band_cure(p)) for p in files) if c is not None]
+        if n and not cures:
+            out["without_record"].append(tag)
+        for name, c in cures:
+            out["meshes"].append(name)
+            for k in ("ends", "matched", "unmatched"):
+                out[k] += c[k]
+            out["unmatched_ends"] += [dict(u, mesh=name) for u in c["unmatched_ends"]]
+            s = [x for x in (out["shortest_interval_um"], c.get("shortest_interval_um")) if x is not None]
+            out["shortest_interval_um"] = min(s) if s else None
+    return out
 
 
 def level_state(L, jg, check_level):
@@ -414,6 +447,11 @@ def build_at_depth(mdir, R, kind, profile, levels, keep_meshes, zkeep_r, refused
     fc = rec.get("far_check")
     if fc is not None and fc.get("gates"):   # the far check's mesh readings beside the record's sizes (no cause, in-plane
         fc["readings"] = readings(d, fc["tag"])   # refusal or number reads them): the build list prices its leg by them
+    if far and rec.get("far") is not None:   # the cure's count over the meshes of the kept attempt, the levels and the legs
+        att = rec["base"].get("attempts", [])
+        kept = [a for a in att if a["tag"] == rec["base"].get("final_tag")] or att   # not built: the last attempt
+        rec["far"]["cure"] = cure_record(d, far["ends"], kept[-1:] + rec["levels"] +
+                                         [g for g in (rec.get("gap_check"), fc) if g])
     rec.update(cause=cause(rec), wall_s=round(time.time() - t0, 2))
     rec["number"] = number(rec, kind)
     rec["meshes"] = records.keep_as_sha256(d, keep_meshes)
@@ -616,13 +654,15 @@ def far_try_summary(rec, refusal):
 
 def far_words(rec):
     """the far record of a build as the mesh step prints it: FAR <the form built> (asked <form>), or FAR NET <the form
-    built> asked <form> cause <the first try's cause>; a form not built reads NOT-BUILT."""
+    built> asked <form> cause <the first try's cause>; a form not built reads NOT-BUILT; then cure <matched>/<ends> (the
+    cure's count over the build's meshes, far.cure) where the build counted it."""
     f = rec.get("far") or {}
     built = f.get("built") or "NOT-BUILT"
+    cure = " cure %d/%d" % (f["cure"]["matched"], f["cure"]["ends"]) if f.get("cure") else ""
     if f.get("net"):
-        return "FAR NET%s %s asked %s cause %s" % (" post-solve" if f["net"] == "post-solve" else "", built, f.get("asked"),
-                                                f.get("cause"))
-    return "FAR %s asked %s" % (built, f.get("asked"))
+        return "FAR NET%s %s asked %s cause %s%s" % (" post-solve" if f["net"] == "post-solve" else "", built,
+                                                  f.get("asked"), f.get("cause"), cure)
+    return "FAR %s asked %s%s" % (built, f.get("asked"), cure)
 
 
 def wall_levels_added(d):
