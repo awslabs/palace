@@ -43,6 +43,7 @@ public:
 
   // Configure whether or not to use an initial guess when applying the solver.
   virtual void SetInitialGuess(bool guess) { initial_guess = guess; }
+  bool GetInitialGuess() const { return initial_guess; }
 
   // Set the operator associated with the solver, or update it if called repeatedly.
   virtual void SetOperator(const OperType &op) = 0;

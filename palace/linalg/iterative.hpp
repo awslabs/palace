@@ -82,6 +82,9 @@ public:
     int_width = 1 + static_cast<int>(std::log10(its));
   }
 
+  // Get the maximum number of iterations.
+  int GetMaxIter() const { return max_it; }
+
   // Set the operator for the solver.
   void SetOperator(const OperType &op) override
   {
@@ -199,6 +202,9 @@ protected:
   RealType max_rel_correction;
   mutable bool correction_exceeded;
 
+  // Whether a solve which does not converge prints its summary line.
+  bool print_unconverged;
+
   // With CGS2 (see Arnoldi), the Hessenberg matrix before the Givens rotations, the upper
   // triangular U such that each V[j] before its reorthogonalization and normalization is
   // Σₗ U[l, j] V[l] in the final basis, s[j] before the latest rotation, and the power of
@@ -231,7 +237,7 @@ public:
   GmresSolver(MPI_Comm comm, int print)
     : IterativeSolver<OperType>(comm, print), max_dim(-1),
       gs_orthog(Orthogonalization::MGS), pc_side(PreconditionerSide::LEFT),
-      max_rel_correction(0.0), correction_exceeded(false)
+      max_rel_correction(0.0), correction_exceeded(false), print_unconverged(true)
   {
   }
 
@@ -260,9 +266,14 @@ public:
   // FGMRES, or after a restart. With a limit, x₀ is not scaled (also by FGMRES), so that
   // the correction is to x₀ itself, as when certifying x₀.
   void SetMaxRelativeCorrection(double tol) { max_rel_correction = tol; }
+  double GetMaxRelativeCorrection() const { return max_rel_correction; }
 
   // Whether the previous solve was stopped by the correction limit.
   bool GetCorrectionExceeded() const { return correction_exceeded; }
+
+  // Print the summary line of a solve which does not converge (the default), or leave it to
+  // a caller which limits the iterations on purpose and reports the outcome.
+  void SetPrintUnconverged(bool print) { print_unconverged = print; }
 
   void Mult(const VecType &b, VecType &x) const override;
 };
@@ -303,6 +314,7 @@ protected:
   using GmresSolver<OperType>::sn;
   using GmresSolver<OperType>::cs;
   using GmresSolver<OperType>::max_rel_correction;
+  using GmresSolver<OperType>::print_unconverged;
   using GmresSolver<OperType>::U;
   using GmresSolver<OperType>::full_u;
 

@@ -102,6 +102,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     instead of next to the input mesh, where the write could fail or replace the mesh
     exported by another simulation. `SaveAdaptIterations` leaves it in the top-level output
     directory. SchemaVer 6-7-3 [PR 1344](https://github.com/awslabs/palace/pull/1344).
+  - Eigenmode simulations with GMRES or FGMRES now choose the V-cycles of their geometric
+    multigrid preconditioners on the first two linear solves: symmetric ones, or one-sided
+    ones, which only pre-smooth, at twice the smoothing order of each level.
+    `config["Solver"]["Linear"]["MGCycleType"]` (`"Symmetric"`, `"OneSided"` or `"Auto"`)
+    sets them. SchemaVer 6-9-0 [PR 1233](https://github.com/awslabs/palace/pull/1233).
 
 #### Performance Improvements
 

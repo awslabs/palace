@@ -3,6 +3,8 @@
 
 #include "ksp.hpp"
 
+#include <algorithm>
+#include <cmath>
 #include <vector>
 #include <mfem.hpp>
 #include "fem/fespace.hpp"
@@ -415,6 +417,7 @@ ConfigurePreconditionerSolver(const config::LinearSolverData &linear,
     // (ownership of pc is transferred to the GeometricMultigridSolver). When a special
     // auxiliary space smoother for pre-/post-smoothing is not desired, the auxiliary
     // space is a nullptr here.
+    const auto one_sided_orders = GetOneSidedSmoothOrders(fespaces, linear.mg_smooth_order);
     auto gmg = [&]()
     {
       if (linear.mg_smooth_aux)
@@ -425,14 +428,16 @@ ConfigurePreconditionerSolver(const config::LinearSolverData &linear,
         return std::make_unique<GeometricMultigridSolver<OperType>>(
             comm, std::move(pc), fespaces.GetProlongationOperators(), &G,
             linear.mg_cycle_it, linear.mg_smooth_it, linear.mg_smooth_order,
-            linear.mg_smooth_sf_max, linear.mg_smooth_sf_min, linear.mg_smooth_cheby_4th);
+            linear.mg_smooth_sf_max, linear.mg_smooth_sf_min, linear.mg_smooth_cheby_4th,
+            linear.mg_cycle == MultigridCycle::ONE_SIDED, one_sided_orders);
       }
       else
       {
         return std::make_unique<GeometricMultigridSolver<OperType>>(
             comm, std::move(pc), fespaces.GetProlongationOperators(), nullptr,
             linear.mg_cycle_it, linear.mg_smooth_it, linear.mg_smooth_order,
-            linear.mg_smooth_sf_max, linear.mg_smooth_sf_min, linear.mg_smooth_cheby_4th);
+            linear.mg_smooth_sf_max, linear.mg_smooth_sf_min, linear.mg_smooth_cheby_4th,
+            linear.mg_cycle == MultigridCycle::ONE_SIDED, one_sided_orders);
       }
     }();
     gmg->EnableTimer();  // Enable timing for primary geometric multigrid solver
@@ -491,6 +496,13 @@ BaseKspSolver<OperType>::BaseKspSolver(const config::LinearSolverData &linear,
                       fespaces, aux_fespaces))
 {
   use_timer = true;
+  if (linear.mg_cycle == MultigridCycle::AUTO)
+  {
+    if (auto *gmg = dynamic_cast<GeometricMultigridSolver<OperType> *>(pc.get()))
+    {
+      SetAutoMultigridCycle({gmg}, verbose);
+    }
+  }
 }
 
 template <OperatorType OperType>
@@ -506,7 +518,8 @@ template <OperatorType OperType>
 BaseKspSolver<OperType>::BaseKspSolver(std::unique_ptr<IterativeSolver<OperType>> &&ksp,
                                        std::unique_ptr<Solver<OperType>> &&pc)
   : ksp(std::move(ksp)), pc(std::move(pc)), ksp_mult(0), ksp_mult_it(0),
-    ksp_mult_unconverged(0), use_timer(false)
+    ksp_mult_unconverged(0), converged(false), correction_exceeded(false), use_timer(false),
+    auto_cycle_print(0), auto_cycle_its(0)
 {
   if (this->pc)
   {
@@ -535,6 +548,24 @@ void BaseKspSolver<OperType>::SetOperators(const OperType &op, const OperType &p
 }
 
 template <OperatorType OperType>
+void BaseKspSolver<OperType>::SetAutoMultigridCycle(
+    std::vector<GeometricMultigridSolver<OperType> *> &&gmg, int print)
+{
+  auto_cycle_gmg.clear();
+  for (auto *gmg_l : gmg)
+  {
+    if (gmg_l->GetNumLevels() > 1)
+    {
+      auto_cycle_gmg.push_back(gmg_l);
+    }
+  }
+  auto_cycle_print = print;
+  auto_cycle_its = 0;
+  MFEM_VERIFY(auto_cycle_gmg.empty() || dynamic_cast<GmresSolver<OperType> *>(ksp.get()),
+              "The choice of multigrid V-cycles requires the GMRES or FGMRES solver!");
+}
+
+template <OperatorType OperType>
 void BaseKspSolver<OperType>::SetMaxRelativeCorrection(double tol)
 {
   if (auto *gmres = dynamic_cast<GmresSolver<OperType> *>(ksp.get()))
@@ -546,6 +577,12 @@ void BaseKspSolver<OperType>::SetMaxRelativeCorrection(double tol)
 template <OperatorType OperType>
 bool BaseKspSolver<OperType>::GetCorrectionExceeded() const
 {
+  return correction_exceeded;
+}
+
+template <OperatorType OperType>
+bool BaseKspSolver<OperType>::KrylovCorrectionExceeded() const
+{
   const auto *gmres = dynamic_cast<const GmresSolver<OperType> *>(ksp.get());
   return gmres && gmres->GetCorrectionExceeded();
 }
@@ -554,17 +591,143 @@ template <OperatorType OperType>
 void BaseKspSolver<OperType>::Mult(const VecType &x, VecType &y) const
 {
   BlockTimer bt(Timer::KSP, use_timer);
-  ksp->Mult(x, y);
-  if (!ksp->GetConverged() && !GetCorrectionExceeded())
+  double final_res, initial_res;
+  if (!auto_cycle_gmg.empty())
+  {
+    converged = MultAutoCycle(x, y, final_res, initial_res);
+  }
+  else
+  {
+    ksp->Mult(x, y);
+    converged = ksp->GetConverged();
+    final_res = ksp->GetFinalRes();
+    initial_res = ksp->GetInitialRes();
+    ksp_mult_it += ksp->GetNumIterations();
+    correction_exceeded = KrylovCorrectionExceeded();
+  }
+  if (!converged && !GetCorrectionExceeded())
   {
     Mpi::Warning(
         ksp->GetComm(),
         "Linear solver did not converge, norm(Ax-b)/norm(b) = {:.3e} (norm(b) = {:.3e})!\n",
-        ksp->GetFinalRes() / ksp->GetInitialRes(), ksp->GetInitialRes());
+        final_res / initial_res, initial_res);
     ksp_mult_unconverged++;
   }
   ksp_mult++;
-  ksp_mult_it += ksp->GetNumIterations();
+}
+
+template <OperatorType OperType>
+bool BaseKspSolver<OperType>::MultAutoCycle(const VecType &x, VecType &y, double &final_res,
+                                            double &initial_res) const
+{
+  // The first solve uses symmetric V-cycles, and the second one-sided ones, limited to the
+  // smoothing work of the first. The one-sided V-cycles are kept if the second solve
+  // converges within the limit, and otherwise the solve is finished with symmetric
+  // V-cycles, which are kept. With the smoothing order of each level (see
+  // GetOneSidedSmoothOrders), a one-sided iteration does less smoothing work at orders 3
+  // and above. The first system of an eigenvalue solve usually needs at least as many
+  // iterations as the second, so one-sided V-cycles which are slower than symmetric ones by
+  // less than the ratio of the two are still kept. Only a second solve of the same system
+  // avoids that: the late convergence rates of two solves can differ by more between their
+  // right-hand sides than between the V-cycles.
+  auto SetOneSided = [this](bool one_sided)
+  {
+    for (auto *gmg : auto_cycle_gmg)
+    {
+      gmg->SetOneSided(one_sided);
+    }
+  };
+  auto Solve = [&](VecType &u)
+  {
+    ksp->Mult(x, u);
+    converged = ksp->GetConverged();
+    final_res = ksp->GetFinalRes();
+    initial_res = ksp->GetInitialRes();
+    ksp_mult_it += ksp->GetNumIterations();
+    correction_exceeded = KrylovCorrectionExceeded();
+    return ksp->GetNumIterations();
+  };
+  if (auto_cycle_its == 0)
+  {
+    // Nothing to compare after a solve without iterations, or one stopped by the
+    // correction limit, which the caller repeats: the next solve is the first.
+    SetOneSided(false);
+    const int its = Solve(y);
+    if (its > 0 && !correction_exceeded)
+    {
+      auto_cycle_its = its;
+    }
+    return converged;
+  }
+
+  // The one-sided iterations with the smoothing work of the symmetric iterations of the
+  // first solve.
+  double work_symmetric = 0.0, work_one_sided = 0.0;
+  for (auto *gmg : auto_cycle_gmg)
+  {
+    work_symmetric += gmg->GetSmoothingWork(false);
+    work_one_sided += gmg->GetSmoothingWork(true);
+  }
+  const double work_ratio = (work_symmetric > 0.0 && work_one_sided > 0.0)
+                                ? work_symmetric / work_one_sided
+                                : 1.0;
+  const int max_it = ksp->GetMaxIter();
+  const int limit = std::min(
+      max_it, static_cast<int>(std::floor(auto_cycle_its * work_ratio * (1.0 + 1.0e-12))));
+
+  // A second solve which reaches the limit is finished from its one-sided iterate, or else,
+  // with an initial guess or a correction limit, which refer to the initial guess, repeated
+  // from the initial guess.
+  auto &gmres = dynamic_cast<GmresSolver<OperType> &>(*ksp);
+  const bool repeat = ksp->GetInitialGuess() || gmres.GetMaxRelativeCorrection() > 0.0;
+  VecType y0;
+  if (repeat)
+  {
+    y0.SetSize(y.Size());
+    y0.UseDevice(true);
+    y0 = y;
+  }
+  ksp->SetMaxIter(limit);
+  gmres.SetPrintUnconverged(false);  // The line of the choice reports a stop at the limit
+  SetOneSided(true);
+  const int its = Solve(y);
+  gmres.SetPrintUnconverged(true);
+  ksp->SetMaxIter(max_it);
+  if ((converged && its == 0) || correction_exceeded)
+  {
+    return converged;  // The next solve is the second
+  }
+  const bool one_sided = converged;
+  if (auto_cycle_print > 0)
+  {
+    Mpi::Print(ksp->GetComm(),
+               " Multigrid V-cycles: {} (the second solve {} within {:d} one-sided "
+               "iterations, the smoothing work of the {:d} symmetric iterations of the "
+               "first)\n",
+               one_sided ? "one-sided" : "symmetric",
+               one_sided ? "converged" : "did not converge", limit, auto_cycle_its);
+  }
+  if (!one_sided)
+  {
+    // With an initial guess, the stopping test of GMRES and FGMRES refers to the residual
+    // of a zero initial guess, ‖B b - B A y‖ ≤ tol ‖B b‖ (‖b - A y‖ ≤ tol ‖b‖ with right
+    // preconditioning), so a solve finished from the one-sided iterate has the stopping
+    // test of a symmetric solve.
+    SetOneSided(false);
+    if (repeat)
+    {
+      y = y0;
+      Solve(y);
+    }
+    else
+    {
+      ksp->SetInitialGuess(true);
+      Solve(y);
+      ksp->SetInitialGuess(false);
+    }
+  }
+  auto_cycle_gmg.clear();
+  return converged;
 }
 
 template class BaseKspSolver<Operator>;
