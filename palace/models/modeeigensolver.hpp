@@ -155,11 +155,25 @@ public:
   // terms M, and the magnitudes |·| of the entries of these matrices and of e. The
   // curl-curl term vanishes on gradients: on the transverse field of a quasi-TEM mode,
   // nearly a gradient, its roundoff, of order ε |C||e| and largest on the smallest
-  // elements, competes with the terms of order kₙ² and ω²ε which set the mode. The errors
-  // of the effective index of the quasi-TEM modes of a London slab guide against its exact
-  // solution, and of superconducting microstrips and coplanar waveguides against higher
-  // frequencies, are 0.03 to 0.9 times this estimate, and their solves fail when it exceeds
-  // about 0.2. Above ROUNDOFF_ERROR_WARNING, the mode solvers warn with RoundoffErrorHint.
+  // elements, competes with the terms of order kₙ² and ω²ε which set the mode.
+  //
+  // For the TEM mode of a parallel-plate guide on rectangles of width h along the plates,
+  // the estimate is 1.2, 5.6 and 13.9 times ε/(kₙ h)² for elements of order 1, 2 and 3.
+  // This is 1.2, 1.06 and 0.99 times the first-order bound of the relative change of kₙ
+  // when each entry of the curl-curl matrix is perturbed by a rounding error, ε/2 of its
+  // magnitude, which is reached when these changes all add up. The rounding errors of a
+  // solve partly cancel, differently on each platform: its error should not be much above
+  // the estimate, is often well below it, and has no lower bound. The solves fail when the
+  // estimate exceeds about 0.2.
+  //
+  // The transverse field of a mode which is not quasi-TEM is not a gradient, and the term
+  // |eₜᴴ Cₜₜ eₜ| then keeps the estimate small at all frequencies (0.3 ε for the first
+  // mode of a hollow guide on two first-order elements): such perturbations barely change
+  // the mode. The estimate does not cover the errors of a linear solver which are not of
+  // this kind: with SuperLU_DIST, which pivots statically and is used without iterative
+  // refinement, the error of that mode is up to 0.7 times the estimate of the TEM mode of
+  // the same guide without the PEC sides, depending on the partition. Above
+  // ROUNDOFF_ERROR_WARNING, the mode solvers warn with RoundoffErrorHint.
   double EstimateRoundoffError(const ComplexVector &e) const;
   static constexpr double ROUNDOFF_ERROR_WARNING = 1.0e-5;
   static const char *RoundoffErrorHint();

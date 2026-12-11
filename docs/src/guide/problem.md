@@ -466,11 +466,11 @@ quasi-TEM mode, whose transverse field is nearly a gradient, is set by terms of 
 ``k_n^2``, which are summed with the curl-curl term, of order ``1 / h^2`` on the smallest
 elements of size ``h``: the relative error of ``k_n`` from roundoff is proportional to the
 machine precision divided by ``(k_n h)^2``, with a factor which grows with the order of the
-elements and with their aspect ratio. *Palace* estimates this error after the solve, and
-warns when it exceeds ``10^{-5}`` for a postprocessed mode, as wave ports do for their mode.
-The linear solves of the eigenvalue solve stop converging when the estimate reaches about
-``0.2``, and a `"BoundaryMode"` simulation fails when a linear solve of its eigenvalue solve
-does not converge. When the materials do not depend on frequency, the effective index,
-impedance, and per-unit-length inductance and capacitance of a quasi-TEM line barely change
-with frequency, and can be computed at a higher frequency. Otherwise, avoid elements much
-smaller than needed.
+elements and with their aspect ratio. After the solve, *Palace* estimates how large this
+error can be, and warns when the estimate exceeds ``10^{-5}`` for a postprocessed mode, as
+wave ports do for their mode. The linear solves of the eigenvalue solve stop converging when
+the estimate reaches about ``0.2``, and a `"BoundaryMode"` simulation fails when a linear
+solve of its eigenvalue solve does not converge. When the materials do not depend on
+frequency, the effective index, impedance, and per-unit-length inductance and capacitance of
+a quasi-TEM line barely change with frequency, and can be computed at a higher frequency.
+Otherwise, avoid elements much smaller than needed.

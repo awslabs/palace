@@ -566,7 +566,8 @@ BoundaryModeSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
     if (const double error = eig.EstimateRoundoffError(e);
         error > ModeEigenSolver::ROUNDOFF_ERROR_WARNING)
     {
-      roundoff.push_back(fmt::format("{:d} (relative error about {:.0e})", i + 1, error));
+      roundoff.push_back(
+          fmt::format("{:d} (relative error up to about {:.0e})", i + 1, error));
     }
   }
   if (!affected.empty())
