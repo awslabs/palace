@@ -2464,50 +2464,45 @@ void PostOperator<solver_t>::MeasureSParameter() const
                        fem_op->GetWavePortOp().GetPort(drive_port_idx).d_offset)
             : std::complex<double>{1.0, 0.0};
 
-    // Iterate over observation lumped ports. Next to the excitation of a plane wave, only
-    // the Floquet port S-parameters are written (PostOperatorCSV::InitializePortS), so
-    // those of the lumped and wave ports are not printed either.
-    const bool port_s = excitations.HasSParameters();
-    for (const auto &[idx, data] : fem_op->GetLumpedPortOp())
+    // Next to the excitation of a plane wave, only the Floquet port S-parameters are
+    // written (PostOperatorCSV::InitializePortS), so those of the lumped and wave ports are
+    // not printed either.
+    if (excitations.HasSParameters())
     {
-      if (!port_s)
+      // Iterate over observation lumped ports.
+      for (const auto &[idx, data] : fem_op->GetLumpedPortOp())
       {
-        continue;
-      }
-      auto &vi = measurement_cache.lumped_port_vi.at(idx);
-      vi.S /= drive_weight;
-      if (drive_port_type == PortType::LumpedPort && idx == drive_port_idx)
-      {
-        vi.S.real(vi.S.real() - 1.0);
-      }
-      // Lumped observation has no d_offset — only the source-side factor applies.
-      vi.S *= src_deembed;
+        auto &vi = measurement_cache.lumped_port_vi.at(idx);
+        vi.S /= drive_weight;
+        if (drive_port_type == PortType::LumpedPort && idx == drive_port_idx)
+        {
+          vi.S.real(vi.S.real() - 1.0);
+        }
+        // Lumped observation has no d_offset — only the source-side factor applies.
+        vi.S *= src_deembed;
 
-      Mpi::Print(" {0} = {1:+.3e}{2:+.3e}i, |{0}| = {3:+.3e}, arg({0}) = {4:+.3e}\n",
-                 format("S[{}][{}]", idx, drive_port_idx), vi.S.real(), vi.S.imag(),
-                 Measurement::Magnitude(vi.S), Measurement::Phase(vi.S));
-    }
-
-    // Iterate over observation wave ports.
-    for (const auto &[idx, data] : fem_op->GetWavePortOp())
-    {
-      if (!port_s)
-      {
-        continue;
+        Mpi::Print(" {0} = {1:+.3e}{2:+.3e}i, |{0}| = {3:+.3e}, arg({0}) = {4:+.3e}\n",
+                   format("S[{}][{}]", idx, drive_port_idx), vi.S.real(), vi.S.imag(),
+                   Measurement::Magnitude(vi.S), Measurement::Phase(vi.S));
       }
-      auto &vi = measurement_cache.wave_port_vi.at(idx);
-      vi.S /= drive_weight;
-      if (drive_port_type == PortType::WavePort && idx == drive_port_idx)
-      {
-        vi.S.real(vi.S.real() - 1.0);
-      }
-      // Apply both source and observation de-embedding factors.
-      vi.S *= src_deembed;
-      vi.S *= std::exp(1i * data.kn0 * data.d_offset);
 
-      Mpi::Print(" {0} = {1:+.3e}{2:+.3e}i, |{0}| = {3:+.3e}, arg({0}) = {4:+.3e}\n",
-                 format("S[{}][{}]", idx, drive_port_idx), vi.S.real(), vi.S.imag(),
-                 Measurement::Magnitude(vi.S), Measurement::Phase(vi.S));
+      // Iterate over observation wave ports.
+      for (const auto &[idx, data] : fem_op->GetWavePortOp())
+      {
+        auto &vi = measurement_cache.wave_port_vi.at(idx);
+        vi.S /= drive_weight;
+        if (drive_port_type == PortType::WavePort && idx == drive_port_idx)
+        {
+          vi.S.real(vi.S.real() - 1.0);
+        }
+        // Apply both source and observation de-embedding factors.
+        vi.S *= src_deembed;
+        vi.S *= std::exp(1i * data.kn0 * data.d_offset);
+
+        Mpi::Print(" {0} = {1:+.3e}{2:+.3e}i, |{0}| = {3:+.3e}, arg({0}) = {4:+.3e}\n",
+                   format("S[{}][{}]", idx, drive_port_idx), vi.S.real(), vi.S.imag(),
+                   Measurement::Magnitude(vi.S), Measurement::Phase(vi.S));
+      }
     }
 
     // Floquet port S-parameters (already post-processed in MeasureFloquetPorts). Floquet

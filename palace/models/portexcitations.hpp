@@ -103,7 +103,11 @@ public:
       {
         return std::make_tuple(true, PortType::CurrentDipole, current_dipole.at(0));
       }
-      return std::make_tuple(true, PortType::PlaneWave, plane_wave.at(0));
+      else if (plane_wave.size() == 1)
+      {
+        return std::make_tuple(true, PortType::PlaneWave, plane_wave.at(0));
+      }
+      return std::make_tuple(false, PortType::Undefined, 0);
     }
   };
 
