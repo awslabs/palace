@@ -58,7 +58,7 @@ set(PALACE_GIT_COMMIT_ID "" CACHE STRING "Version string to embed instead of git
 set(PALACE_BUILD_ID "" CACHE STRING "Build identifier to embed (e.g. Spack DAG hash)")
 set(LLVM_DIR "" CACHE PATH "Path to the LLVM CMake package used to build Enzyme")
 set(ENZYME_DIR "" CACHE PATH
-  "Path to an existing Enzyme installation (build Enzyme when empty)"
+  "Path to the CMake package of an existing Enzyme installation (build Enzyme when empty)"
 )
 
 # Enable Fortran if required
