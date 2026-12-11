@@ -1333,7 +1333,8 @@ namespace pieces
 // `pieces`), the record 1e-2 J served and `thin` J thin by Type; E_cons and N_T 1 J.
 std::shared_ptr<const ServedSetRecord>
 LongRun(double hi, bool pieces, double thin = 5e-3, ServedBy by = ServedBy::kSectionOwner,
-        std::size_t places = 10, std::array<double, 3> piece = {1e-3, 1e-3, 1e-3})
+        std::size_t places = 10, std::array<double, 3> piece = {1e-3, 1e-3, 1e-3},
+        double last = 1e-3)
 {
   ServingRoute route;
   route.root = std::make_unique<WiringRoot>();
@@ -1353,6 +1354,7 @@ LongRun(double hi, bool pieces, double thin = 5e-3, ServedBy by = ServedBy::kSec
   if (pieces)
   {
     solve.places_pieces[0].assign(std::max<std::size_t>(places, 1), piece);
+    solve.places_pieces[0].back() = {last, last, last};
   }
   solve.parts.emplace_back();
   solve.parts.back().totals.near_edge = {1.0, 1.0, 1.0};
@@ -1393,6 +1395,12 @@ TEST_CASE("IdentificationV2 resolution: A LONG RUN OF WHICH ONE PIECE OF PLACES 
     CHECK(std::abs(c.bound[t] - 1.5e-3) <= 1e-18);
     CHECK(std::abs(whole.bound[t] - 1.5e-2) <= 1e-17);
   }
+  // The thin part by the served share: a last piece serving 2e-3 J of 1.1e-2 J holds
+  // 5e-3 x 2 / 11 J of the run's thin.
+  const auto unequal = CompareServedSets(
+      *LongRun(100.0, true, 5e-3, ServedBy::kSectionOwner, 10, {1e-3, 1e-3, 1e-3}, 2e-3),
+      *LongRun(99.99, true, 5e-3, ServedBy::kSectionOwner, 10, {1e-3, 1e-3, 1e-3}, 2e-3));
+  CHECK(std::abs(unequal.bound[0] - (2e-3 + 5e-3 * 2.0 / 11.0)) <= 1e-17);
   // THE WORD: a move of 0.5 % a doubling (1.0 -> 1.005); the term 100 x 1.5e-3 / 1.005 %:
   // SETTLED (SERVED-SET-HELD); the whole run's term 1.49 % keeps it MARGINAL.
   const auto lv = [](int it, double n, double p, std::shared_ptr<const ServedSetRecord> s)
