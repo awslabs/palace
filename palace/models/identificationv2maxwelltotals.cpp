@@ -4,10 +4,12 @@
 #include "models/identificationv2maxwelltotals.hpp"
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <stdexcept>
 #include <string>
+#include <typeinfo>
 #include <utility>
 #include <fmt/format.h>
 #include <mfem.hpp>
@@ -18,6 +20,12 @@ namespace palace::identv2
 
 namespace
 {
+
+// The Maxwell cells' integrand keeps at most this many bytes of reference shapes a process
+// (one integrand at a time: its caller makes one for a field's pass): every distinct rule
+// point of an Order-2 run fits (about 24,600 points of 480 B of shapes each on a
+// tetrahedron); a higher order keeps what fits and evaluates the rest as before.
+constexpr std::size_t kMaxwellShapeBytes = std::size_t{16} << 20;
 
 [[noreturn]] void FieldRecordDefect(const std::string &what)
 {
@@ -157,10 +165,18 @@ cutcell::CellIntegrand MaxwellCellIntegrand(const mfem::ParGridFunction &E_re,
     mfem::DofTransformation doftrans;
     mfem::Vector re, im;
     mfem::DenseMatrix vshape;
+    bool kept_shapes = false;
   };
-  return [&E_re, &E_im, fespace, dim, at = Element(), e = mfem::Vector(dim),
-          d = mfem::Vector(dim)](mfem::ElementTransformation &T,
-                                 const mfem::DenseMatrix &eps) mutable
+  // THE REFERENCE SHAPES OF A RULE POINT KEPT (cutcell::ReferenceValueTable, a table of
+  // vector shapes): a simplex Nedelec element's CalcVShape(T, shape) is CalcVShape(ip,
+  // reference) then Mult(reference, T.InverseJacobian(), shape)
+  // (VectorFiniteElement::CalcVShape_ND), and the cut rules' points recur element after
+  // element: the kept reference shapes are the bits of that evaluation, and the product is
+  // formed as there.
+  return [&E_re, &E_im, fespace, dim, at = Element(),
+          shapes = cutcell::ReferenceValueTable::VectorShapes(kMaxwellShapeBytes),
+          e = mfem::Vector(dim), d = mfem::Vector(dim)](
+             mfem::ElementTransformation &T, const mfem::DenseMatrix &eps) mutable
   {
     if (T.ElementType != mfem::ElementTransformation::ELEMENT ||
         T.ElementNo >= fespace->GetNE())
@@ -183,8 +199,18 @@ cutcell::CellIntegrand MaxwellCellIntegrand(const mfem::ParGridFunction &E_re,
       at.doftrans.InvTransformPrimal(at.im);
       at.vdim = std::max(dim, at.fe->GetRangeDim());
       at.vshape.SetSize(at.fe->GetDof(), at.vdim);
+      at.kept_shapes = typeid(*at.fe) == typeid(mfem::ND_TetrahedronElement) ||
+                       typeid(*at.fe) == typeid(mfem::ND_TriangleElement);
     }
-    at.fe->CalcVShape(T, at.vshape);
+    if (at.kept_shapes)
+    {
+      mfem::Mult(shapes.VectorShape(*at.fe, T.GetIntPoint()), T.InverseJacobian(),
+                 at.vshape);
+    }
+    else
+    {
+      at.fe->CalcVShape(T, at.vshape);
+    }
     e.SetSize(at.vdim);
     at.vshape.MultTranspose(at.re, e);
     eps.Mult(e, d);

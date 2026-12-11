@@ -353,4 +353,48 @@ TEST_CASE("CutCellRule work a rebuild taking the held rules equals a fresh build
   }
 }
 
+// A table of vector shapes (the Maxwell cells' integrand's kept reference shapes) against
+// MFEM's CalcVShape: the bits of the evaluation for every point of two Nedelec orders,
+// kept below the byte law and evaluated past it (counted), the same on a second reading.
+TEST_CASE("CutCellRule work the kept vector shapes are MFEM's evaluations to the bit",
+          "[CutCell][Serial]")
+{
+  const mfem::ND_TetrahedronElement nd1(1), nd2(2);
+  const mfem::IntegrationRule &ir = mfem::IntRules.Get(mfem::Geometry::TETRAHEDRON, 8);
+  // Room for 40 points of the second order's shapes and their entries.
+  auto shapes = cutcell::ReferenceValueTable::VectorShapes(40 * (20 * 3 * 8 + 400));
+  std::size_t different = 0, read = 0;
+  for (int pass = 0; pass < 2; pass++)
+  {
+    for (const mfem::FiniteElement *fe : {static_cast<const mfem::FiniteElement *>(&nd2),
+                                          static_cast<const mfem::FiniteElement *>(&nd1)})
+    {
+      for (int i = 0; i < ir.GetNPoints(); i++)
+      {
+        mfem::DenseMatrix fresh(fe->GetDof(), fe->GetDim());
+        fe->CalcVShape(ir.IntPoint(i), fresh);
+        const mfem::DenseMatrix &kept = shapes.VectorShape(*fe, ir.IntPoint(i));
+        read++;
+        different +=
+            (kept.Height() == fresh.Height() && kept.Width() == fresh.Width()) ? 0 : 1;
+        for (int k = 0; k < fresh.Height() * fresh.Width() && different == 0; k++)
+        {
+          different += (std::bit_cast<std::uint64_t>(kept.Data()[k]) ==
+                        std::bit_cast<std::uint64_t>(fresh.Data()[k]))
+                           ? 0
+                           : 1;
+        }
+      }
+    }
+  }
+  INFO("points " << ir.GetNPoints() << " kept " << shapes.Kept() << " past "
+                 << shapes.PastCap());
+  CHECK(different == 0);
+  CHECK(shapes.Kept() > 0);
+  CHECK(shapes.Kept() < static_cast<std::size_t>(2 * ir.GetNPoints()));
+  CHECK(shapes.Kept() + shapes.PastCap() > 0);
+  CHECK(shapes.PastCap() > 0);
+  CHECK(read == 4 * static_cast<std::size_t>(ir.GetNPoints()));
+}
+
 }  // namespace palace

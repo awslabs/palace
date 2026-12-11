@@ -181,14 +181,16 @@ using Permittivity = std::function<void(int attribute, mfem::DenseMatrix &epsilo
 // nodal basis is an LU solve. A kept value holds the bits of the one evaluation
 // (FiniteElement::CalcDShape, with CalcShape for a transformation's element): the objects
 // that reach the cell matrix are simplices' (ElementMap verifies it first), owned by their
-// collection for the whole pass, and their values depend on the point alone.
+// collection for the whole pass, and their values depend on the point alone. A table of
+// vector shapes keeps CalcVShape of a vector-valued element the same way (the Maxwell
+// cells' integrand: Nedelec elements of simplices, owned by their space's collection).
 class ReferenceValueTable
 {
 public:
   struct Values
   {
     mfem::Vector shape;        // CalcShape (a table made with shapes only)
-    mfem::DenseMatrix dshape;  // CalcDShape
+    mfem::DenseMatrix dshape;  // CalcDShape (CalcVShape in a table of vector shapes)
   };
 
   // The points kept at most: 120,000 points of the field's values take about 0.1 GB at 35
@@ -198,8 +200,19 @@ public:
 
   explicit ReferenceValueTable(bool with_shape) : with_shape(with_shape) {}
 
+  // A TABLE OF A VECTOR-VALUED ELEMENT'S REFERENCE SHAPES (CalcVShape at the point:
+  // VectorShape) under a byte law: it keeps at most max_bytes of entries (each the
+  // shapes' doubles and about the entry's own bytes); a point past it is evaluated at each
+  // call (the same bits), counted.
+  static ReferenceValueTable VectorShapes(std::size_t max_bytes);
+
   // The values of fe at ip (valid until the next call evaluated past the cap).
   const Values &Get(const mfem::FiniteElement &fe, const mfem::IntegrationPoint &ip);
+
+  // The reference vector shapes of fe at ip in a table of vector shapes (valid until the
+  // next call evaluated past the cap).
+  const mfem::DenseMatrix &VectorShape(const mfem::FiniteElement &fe,
+                                       const mfem::IntegrationPoint &ip);
 
   // The element transformation's values at ip from the kept values of its element fe (a
   // table made with shapes) and its point matrix P: IsoparametricTransformation's own steps
@@ -225,7 +238,10 @@ private:
   std::unordered_map<Key, Values, KeyHash> table;
   Values scratch;
   bool with_shape;
+  bool vector_shapes = false;
+  std::size_t max_bytes = 0, kept_bytes = 0;
   std::size_t past_cap = 0;
+  static Key KeyOf(const mfem::FiniteElement &fe, const mfem::IntegrationPoint &ip);
 };
 
 // CALLER 1, THE BUILDERS' LEGS: at levels 2 and 3, the cell matrix M_ij = 1/2 INTEGRAL over

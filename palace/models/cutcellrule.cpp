@@ -1081,12 +1081,26 @@ std::size_t ReferenceValueTable::KeyHash::operator()(const Key &key) const noexc
   return static_cast<std::size_t>(h);
 }
 
+ReferenceValueTable::Key ReferenceValueTable::KeyOf(const mfem::FiniteElement &fe,
+                                                    const mfem::IntegrationPoint &ip)
+{
+  return {&fe,
+          {std::bit_cast<std::uint64_t>(ip.x), std::bit_cast<std::uint64_t>(ip.y),
+           std::bit_cast<std::uint64_t>(ip.z)}};
+}
+
+ReferenceValueTable ReferenceValueTable::VectorShapes(std::size_t max_bytes)
+{
+  ReferenceValueTable shapes(false);
+  shapes.vector_shapes = true;
+  shapes.max_bytes = max_bytes;
+  return shapes;
+}
+
 const ReferenceValueTable::Values &
 ReferenceValueTable::Get(const mfem::FiniteElement &fe, const mfem::IntegrationPoint &ip)
 {
-  const Key key{&fe,
-                {std::bit_cast<std::uint64_t>(ip.x), std::bit_cast<std::uint64_t>(ip.y),
-                 std::bit_cast<std::uint64_t>(ip.z)}};
+  const Key key = KeyOf(fe, ip);
   if (const auto it = table.find(key); it != table.end())
   {
     return it->second;
@@ -1101,6 +1115,29 @@ ReferenceValueTable::Get(const mfem::FiniteElement &fe, const mfem::IntegrationP
     fe.CalcShape(ip, values.shape);
   }
   return values;
+}
+
+const mfem::DenseMatrix &ReferenceValueTable::VectorShape(const mfem::FiniteElement &fe,
+                                                          const mfem::IntegrationPoint &ip)
+{
+  MFEM_VERIFY(vector_shapes, "A table of basis gradients holds no vector shapes!");
+  const Key key = KeyOf(fe, ip);
+  if (const auto it = table.find(key); it != table.end())
+  {
+    return it->second.dshape;
+  }
+  // An entry's bytes: its shapes, the map's node (the key, the values, a link and the
+  // hash) and a bucket.
+  const std::size_t bytes =
+      sizeof(double) * static_cast<std::size_t>(fe.GetDof() * fe.GetDim()) +
+      sizeof(std::pair<const Key, Values>) + 3 * sizeof(void *);
+  const bool keep = kept_bytes + bytes <= max_bytes;
+  Values &values = keep ? table[key] : scratch;
+  kept_bytes += keep ? bytes : 0;
+  past_cap += keep ? 0 : 1;
+  values.dshape.SetSize(fe.GetDof(), fe.GetDim());
+  fe.CalcVShape(ip, values.dshape);
+  return values.dshape;
 }
 
 void ReferenceValueTable::Transform(const mfem::FiniteElement &fe,
