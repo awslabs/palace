@@ -107,6 +107,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     ones, which only pre-smooth, at twice the smoothing order of each level.
     `config["Solver"]["Linear"]["MGCycleType"]` (`"Symmetric"`, `"OneSided"` or `"Auto"`)
     sets them. SchemaVer 6-9-0 [PR 1233](https://github.com/awslabs/palace/pull/1233).
+  - The `"Index"` of `config["Boundaries"]["Postprocessing"]["Impedance"]` and
+    `config["Boundaries"]["Postprocessing"]["Voltage"]` entries must be positive, as every
+    other `"Index"`. SchemaVer 7-0-0
+    [PR 1370](https://github.com/awslabs/palace/pull/1370).
 
 #### Performance Improvements
 
