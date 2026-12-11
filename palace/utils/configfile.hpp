@@ -4,6 +4,7 @@
 #ifndef PALACE_UTILS_CONFIG_FILE_HPP
 #define PALACE_UTILS_CONFIG_FILE_HPP
 
+#include <algorithm>
 #include <array>
 #include <complex>
 #include <map>
@@ -460,6 +461,16 @@ public:
   std::vector<PermittivityTermData> terms = {};
 };
 
+struct MaterialFieldData
+{
+  std::string file;
+  std::string name;
+
+  MaterialFieldData() = default;
+  explicit MaterialFieldData(const json &field);
+  bool empty() const { return file.empty(); }
+};
+
 struct MaterialData
 {
 public:
@@ -468,6 +479,9 @@ public:
 
   // Relative permittivity.
   SymmetricMatrixData<3> epsilon_r = 1.0;
+
+  // A field replaces its corresponding scalar property on this material's attributes.
+  MaterialFieldData permittivity_field, permeability_field;
 
   // Loss tangent.
   SymmetricMatrixData<3> tandelta = 0.0;

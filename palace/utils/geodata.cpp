@@ -102,7 +102,8 @@ std::unique_ptr<int[]> GetMeshPartitioning(const mfem::Mesh &, int,
 // Given a serial mesh on the root processor and element partitioning, create a parallel
 // mesh over the given communicator. The serial mesh is destroyed when no longer needed.
 std::unique_ptr<mfem::ParMesh> DistributeMesh(MPI_Comm, std::unique_ptr<mfem::Mesh> &,
-                                              const int *, const std::string & = "");
+                                              const int *, const std::string & = "",
+                                              std::vector<std::vector<double>> * = nullptr);
 
 // Rebalance a conformal mesh across processor ranks, using the MeshPartitioner. Gathers the
 // mesh onto the root rank before scattering the partitioned mesh.
@@ -540,7 +541,9 @@ std::unique_ptr<mfem::ParMesh> Partition(IoData &iodata, std::unique_ptr<mfem::M
 
   if (!pmesh && use_mesh_partitioner)
   {
-    pmesh = DistributeMesh(comm, smesh, partitioning.get(), iodata.problem.output);
+    auto *fields =
+        iodata.material_field_vertices.empty() ? nullptr : &iodata.material_field_vertices;
+    pmesh = DistributeMesh(comm, smesh, partitioning.get(), iodata.problem.output, fields);
   }
   else if (!pmesh)
   {
@@ -6074,10 +6077,9 @@ std::unique_ptr<int[]> GetMeshPartitioning(const mfem::Mesh &mesh, int size,
   return partitioning;
 }
 
-std::unique_ptr<mfem::ParMesh> DistributeMesh(MPI_Comm comm,
-                                              std::unique_ptr<mfem::Mesh> &smesh,
-                                              const int *partitioning,
-                                              const std::string &output_dir)
+std::unique_ptr<mfem::ParMesh>
+DistributeMesh(MPI_Comm comm, std::unique_ptr<mfem::Mesh> &smesh, const int *partitioning,
+               const std::string &output_dir, std::vector<std::vector<double>> *fields)
 {
   // Take a serial mesh and partitioning on the root process and construct the global
   // parallel mesh. For now, prefer the MPI-based version to the file IO one. When
@@ -6086,10 +6088,51 @@ std::unique_ptr<mfem::ParMesh> DistributeMesh(MPI_Comm comm,
   // same as mfem::Mesh! Each processor's component gets sent as a byte string.
   constexpr bool generate_edges = false, refine = true, fix_orientation = false;
   std::unique_ptr<mfem::ParMesh> pmesh;
+  auto ReadFields = [&](std::istream &in)
+  {
+    if (!fields)
+    {
+      return;
+    }
+    for (auto &field : *fields)
+    {
+      int size;
+      MFEM_VERIFY((in >> size) && size >= 0, "Invalid partitioned material field size!");
+      field.resize(size);
+      for (double &value : field)
+      {
+        MFEM_VERIFY(in >> value, "Invalid partitioned material field value!");
+      }
+    }
+    in >> std::ws;
+  };
   if (Mpi::Root(comm))
   {
     mfem::MeshPartitioner partitioner(*smesh, Mpi::Size(comm),
                                       const_cast<int *>(partitioning));
+    std::unique_ptr<mfem::H1_FECollection> fec;
+    std::unique_ptr<mfem::FiniteElementSpace> fes;
+    std::vector<std::unique_ptr<mfem::GridFunction>> grid;
+    mfem::Array<int> dofs;
+    if (fields)
+    {
+      fec = std::make_unique<mfem::H1_FECollection>(1, smesh->Dimension());
+      fes = std::make_unique<mfem::FiniteElementSpace>(smesh.get(), fec.get());
+      grid.resize(fields->size());
+      for (std::size_t k = 0; k < fields->size(); k++)
+      {
+        const auto &field = (*fields)[k];
+        if (!field.empty())
+        {
+          grid[k] = std::make_unique<mfem::GridFunction>(fes.get());
+          for (int v = 0; v < smesh->GetNV(); v++)
+          {
+            fes->GetVertexDofs(v, dofs);
+            (*grid[k])(dofs[0]) = field[v];
+          }
+        }
+      }
+    }
     std::vector<MPI_Request> send_requests(Mpi::Size(comm) - 1, MPI_REQUEST_NULL);
     std::vector<std::string> so;
     so.reserve(Mpi::Size(comm));
@@ -6101,6 +6144,24 @@ std::unique_ptr<mfem::ParMesh> DistributeMesh(MPI_Comm comm,
       // fo << std::fixed;
       fo << std::scientific;
       fo.precision(MSH_FLT_PRECISION);
+      if (fields)
+      {
+        auto local_fes = partitioner.ExtractFESpace(part, *fes);
+        for (const auto &gf : grid)
+        {
+          const int nv = gf ? part.num_vertices : 0;
+          fo << nv << '\n';
+          if (gf)
+          {
+            const auto local = partitioner.ExtractGridFunction(part, *gf, *local_fes);
+            for (int v = 0; v < nv; v++)
+            {
+              local_fes->GetVertexDofs(v, dofs);
+              fo << (*local)(dofs[0]) << '\n';
+            }
+          }
+        }
+      }
       part.Print(fo);
       so.push_back(fo.str());
       if (i > 0)
@@ -6111,8 +6172,14 @@ std::unique_ptr<mfem::ParMesh> DistributeMesh(MPI_Comm comm,
         MPI_Isend(so[i].data(), slen, MPI_CHAR, i, i, comm, &send_requests[i - 1]);
       }
     }
+    for (auto &gf : grid)
+    {
+      gf.reset();
+    }
+    fes.reset();
     smesh.reset();
     std::istringstream fi(so[0]);
+    ReadFields(fi);
     pmesh =
         std::make_unique<mfem::ParMesh>(comm, fi, refine, generate_edges, fix_orientation);
     MPI_Waitall(static_cast<int>(send_requests.size()), send_requests.data(),
@@ -6128,6 +6195,7 @@ std::unique_ptr<mfem::ParMesh> DistributeMesh(MPI_Comm comm,
     si.resize(rlen);
     MPI_Recv(si.data(), rlen, MPI_CHAR, 0, Mpi::Rank(comm), comm, MPI_STATUS_IGNORE);
     std::istringstream fi(si);
+    ReadFields(fi);
     pmesh =
         std::make_unique<mfem::ParMesh>(comm, fi, refine, generate_edges, fix_orientation);
   }

@@ -4,8 +4,10 @@
 #ifndef PALACE_UTILS_IODATA_HPP
 #define PALACE_UTILS_IODATA_HPP
 
+#include <array>
 #include <memory>
 #include <sstream>
+#include <vector>
 #include <nlohmann/json_fwd.hpp>
 #include "utils/configfile.hpp"
 #include "utils/units.hpp"
@@ -47,6 +49,11 @@ public:
 
   // What mesh::Load keeps of a mesh file read in parallel, for mesh::Partition.
   std::shared_ptr<mesh::NCMeshFile> nc_mesh_file;
+
+  // Boundary-mode permittivity and permeability in serial vertex order before
+  // partitioning, then in rank-local vertex order for the solve.
+  // Entries 2*i and 2*i+1 hold the two properties of material i.
+  std::vector<std::vector<double>> material_field_vertices;
 
 private:
   bool init;

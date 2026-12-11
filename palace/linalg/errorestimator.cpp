@@ -154,7 +154,7 @@ FluxProjector<VecType>::FluxProjector(
     const MaterialPropertyCoefficient &coeff,
     const FiniteElementSpaceHierarchy &smooth_fespaces,
     const FiniteElementSpace &rhs_fespace, double tol, int max_it, int print, bool use_mg,
-    const std::vector<MaterialPropertyCoefficient> &coeff_k)
+    const std::vector<MaterialPropertyCoefficient> &coeff_k, const MaterialField *field)
 {
   BlockTimer bt(Timer::CONSTRUCT_ESTIMATOR);
   const auto &smooth_fespace = smooth_fespaces.GetFinestFESpace();
@@ -173,14 +173,16 @@ FluxProjector<VecType>::FluxProjector(
       linalg::MatrixPow(coeff.GetMaterialProperties(), -1.0));
   {
     constexpr bool skip_zeros = false;
+    const auto inverse = field ? field->Inverse() : nullptr;
     BilinearForm m(smooth_fespace);
     if (scalar_flux)
     {
-      m.AddDomainIntegrator<MassIntegrator>(inv_coeff);
+      m.AddDomainIntegrator<MassIntegrator>(inv_coeff).SetMaterialField(inverse.get());
     }
     else
     {
-      m.AddDomainIntegrator<VectorFEMassIntegrator>(inv_coeff);
+      m.AddDomainIntegrator<VectorFEMassIntegrator>(inv_coeff).SetMaterialField(
+          inverse.get());
     }
     if (!use_mg)
     {
@@ -527,40 +529,41 @@ GradFluxErrorEstimator<VecType>::GradFluxErrorEstimator(
                           return m;
                         }()),
     fd_loss_tangent(!fd_materials.empty() && mat_op.HasLossTangent()),
-    projector(MaterialPropertyCoefficient(mat_op.GetAttributeToMaterial(),
-                                          mat_op.GetPermittivityReal()),
-              broken_rt_fespaces ? *broken_rt_fespaces : rt_fespaces, nd_fespace, tol,
-              max_it, print, use_mg && !broken_rt_fespaces,
-              [&]()
-              {
-                // The weighted terms of the complex constitutive flux, relative to
-                // Re{ε} (ε∞ of a frequency-dependent material): Im{ε} of the constant
-                // materials (weight i), then the flux of each frequency-dependent material
-                // (weight ε(iω) − ε∞). The recovery is so the projection weighted by
-                // Re{ε}⁻¹ at every frequency, which is the weight of the indicator for the
-                // constant materials, but not for a frequency-dependent one (W⁻¹(ω)).
-                std::vector<MaterialPropertyCoefficient> coeff_k;
-                if (fd_loss_tangent)
-                {
-                  coeff_k.emplace_back(
-                      mat_op.GetAttributeToMaterial(),
-                      linalg::Mult(linalg::MatrixPow(mat_op.GetPermittivityReal(), -1.0),
-                                   mat_op.GetPermittivityImag()));
-                }
-                for (auto m : fd_materials)
-                {
-                  auto &f = coeff_k.emplace_back(mat_op.MaxCeedAttribute());
-                  const auto attrs = mat_op.GetCeedAttributes(
-                      mat_op.GetFrequencyDependentPermittivityAttributes(m));
-                  if (attrs.Size() > 0)
-                  {
-                    f.AddMaterialProperty(
-                        attrs,
-                        1.0 / mat_op.GetFrequencyDependentPermittivityHighFrequency(m));
-                  }
-                }
-                return coeff_k;
-              }()),
+    projector(
+        MaterialPropertyCoefficient(mat_op.GetAttributeToMaterial(),
+                                    mat_op.GetPermittivityReal()),
+        broken_rt_fespaces ? *broken_rt_fespaces : rt_fespaces, nd_fespace, tol, max_it,
+        print, use_mg && !broken_rt_fespaces,
+        [&]()
+        {
+          // The weighted terms of the complex constitutive flux, relative to
+          // Re{ε} (ε∞ of a frequency-dependent material): Im{ε} of the constant
+          // materials (weight i), then the flux of each frequency-dependent material
+          // (weight ε(iω) − ε∞). The recovery is so the projection weighted by
+          // Re{ε}⁻¹ at every frequency, which is the weight of the indicator for the
+          // constant materials, but not for a frequency-dependent one (W⁻¹(ω)).
+          std::vector<MaterialPropertyCoefficient> coeff_k;
+          if (fd_loss_tangent)
+          {
+            coeff_k.emplace_back(
+                mat_op.GetAttributeToMaterial(),
+                linalg::Mult(linalg::MatrixPow(mat_op.GetPermittivityReal(), -1.0),
+                             mat_op.GetPermittivityImag()));
+          }
+          for (auto m : fd_materials)
+          {
+            auto &f = coeff_k.emplace_back(mat_op.MaxCeedAttribute());
+            const auto attrs = mat_op.GetCeedAttributes(
+                mat_op.GetFrequencyDependentPermittivityAttributes(m));
+            if (attrs.Size() > 0)
+            {
+              f.AddMaterialProperty(
+                  attrs, 1.0 / mat_op.GetFrequencyDependentPermittivityHighFrequency(m));
+            }
+          }
+          return coeff_k;
+        }(),
+        mat_op.GetPermittivityField()),
     integ_op(nd_fespace.GetMesh().GetNE(), nd_fespace.GetVSize()),
     E_gf(nd_fespace.GetVSize()), D(rt_fespace.GetTrueVSize()), D_gf(rt_fespace.GetVSize())
 {
@@ -591,6 +594,14 @@ GradFluxErrorEstimator<VecType>::GradFluxErrorEstimator(
   // Construct the libCEED operator used for integrating the element-wise error. The
   // discontinuous flux is ε E = ε ∇V.
   const auto &mesh = nd_fespace.GetMesh();
+  const auto *field = mat_op.GetPermittivityField();
+  if (field)
+  {
+    for (Ceed ceed : ceed::internal::GetCeedObjects())
+    {
+      field->WarmCache(ceed, mesh);
+    }
+  }
   PalacePragmaOmp(parallel if (ceed::internal::NumCeeds() > 1))
   {
     Ceed ceed = ceed::internal::GetCeedObjects()[utils::GetThreadNum()];
@@ -636,6 +647,7 @@ GradFluxErrorEstimator<VecType>::GradFluxErrorEstimator(
       CeedBasis nd_basis = nd_fespace.GetCeedBasis(ceed, geom);
       CeedBasis rt_basis = rt_fespace.GetCeedBasis(ceed, geom);
 
+      const auto *field_data = field ? &field->GetData(ceed, geom, data.indices) : nullptr;
       ceed::CeedQFunctionInfo info;
       info.assemble_q_data = false;
       info.trial_ops = info.test_ops = ceed::EvalMode::Interp;
@@ -650,9 +662,11 @@ GradFluxErrorEstimator<VecType>::GradFluxErrorEstimator(
         switch (10 * mesh.SpaceDimension() + mesh.Dimension())
         {
           case 22:
-            info.apply_qf = f_apply_hcurlhdiv_complex_error_22;
-            info.apply_qf_path =
-                PalaceQFunctionRelativePath(f_apply_hcurlhdiv_complex_error_22_loc);
+            info.apply_qf = field ? f_apply_hcurlhdiv_complex_error_22_field
+                                  : f_apply_hcurlhdiv_complex_error_22;
+            info.apply_qf_path = PalaceQFunctionRelativePath(
+                field ? f_apply_hcurlhdiv_complex_error_22_field_loc
+                      : f_apply_hcurlhdiv_complex_error_22_loc);
             break;
           case 33:
             info.apply_qf = f_apply_hcurlhdiv_complex_error_33;
@@ -671,7 +685,8 @@ GradFluxErrorEstimator<VecType>::GradFluxErrorEstimator(
              {E_gf_vec_i, nd_restr, nd_basis},
              {D_gf_vec, rt_restr, rt_basis},
              {D_gf_vec_i, rt_restr, rt_basis}},
-            mesh_elem_restr, data.geom_data, data.geom_data_restr, &sub_op, &sub_ctx);
+            mesh_elem_restr, data.geom_data, data.geom_data_restr, &sub_op, &sub_ctx,
+            field_data);
         integ_ctx.Append(ceed, sub_ctx);
       }
       else
@@ -692,9 +707,11 @@ GradFluxErrorEstimator<VecType>::GradFluxErrorEstimator(
         switch (10 * mesh.SpaceDimension() + mesh.Dimension())
         {
           case 22:
-            info.apply_qf = f_apply_hcurlhdiv_error_22;
+            info.apply_qf =
+                field ? f_apply_hcurlhdiv_error_22_field : f_apply_hcurlhdiv_error_22;
             info.apply_qf_path =
-                PalaceQFunctionRelativePath(f_apply_hcurlhdiv_error_22_loc);
+                PalaceQFunctionRelativePath(field ? f_apply_hcurlhdiv_error_22_field_loc
+                                                  : f_apply_hcurlhdiv_error_22_loc);
             break;
           case 33:
             info.apply_qf = f_apply_hcurlhdiv_error_33;
@@ -709,7 +726,7 @@ GradFluxErrorEstimator<VecType>::GradFluxErrorEstimator(
         ceed::AssembleCeedElementErrorIntegrator(
             info, (void *)ctx.data(), ctx.size() * sizeof(CeedIntScalar), ceed, E_gf_vec,
             D_gf_vec, nd_restr, rt_restr, nd_basis, rt_basis, mesh_elem_restr,
-            data.geom_data, data.geom_data_restr, &sub_op);
+            data.geom_data, data.geom_data_restr, &sub_op, field_data);
       }
       integ_op.AddSubOperator(sub_op);  // Sub-operator owned by ceed::Operator
 
@@ -879,7 +896,8 @@ CurlFluxErrorEstimator<VecType>::CurlFluxErrorEstimator(
     projector(MaterialPropertyCoefficient(mat_op.GetAttributeToMaterial(),
                                           mat_op.GetCurlCurlInvPermeability()),
               broken_nd_fespaces ? *broken_nd_fespaces : nd_fespaces, rt_fespace, tol,
-              max_it, print, use_mg && !broken_nd_fespaces),
+              max_it, print, use_mg && !broken_nd_fespaces, {},
+              mat_op.GetPermeabilityField()),
     integ_op(nd_fespace.GetMesh().GetNE(), rt_fespace.GetVSize()),
     B_gf(rt_fespace.GetVSize()), H(nd_fespace.GetTrueVSize()), H_gf(nd_fespace.GetVSize())
 {
@@ -894,6 +912,14 @@ CurlFluxErrorEstimator<VecType>::CurlFluxErrorEstimator(
                   rt_fespace.GetFEColl().GetMapType(mesh.Dimension()) ==
                       mfem::FiniteElement::INTEGRAL,
               "CurlFluxErrorEstimator in 2D requires an L2 space with INTEGRAL map type!");
+  const auto *field = mat_op.GetPermeabilityField();
+  if (field)
+  {
+    for (Ceed ceed : ceed::internal::GetCeedObjects())
+    {
+      field->WarmCache(ceed, mesh);
+    }
+  }
   PalacePragmaOmp(parallel if (ceed::internal::NumCeeds() > 1))
   {
     Ceed ceed = ceed::internal::GetCeedObjects()[utils::GetThreadNum()];
@@ -956,8 +982,9 @@ CurlFluxErrorEstimator<VecType>::CurlFluxErrorEstimator(
       {
         case 22:
           // 2D scalar curl: L2 (B) × H1 (smooth H) error
-          info.apply_qf = f_apply_l2h1_error;
-          info.apply_qf_path = PalaceQFunctionRelativePath(f_apply_l2h1_error_loc);
+          info.apply_qf = field ? f_apply_l2h1_error_field : f_apply_l2h1_error;
+          info.apply_qf_path = PalaceQFunctionRelativePath(
+              field ? f_apply_l2h1_error_field_loc : f_apply_l2h1_error_loc);
           break;
         case 33:
           info.apply_qf = f_apply_hdivhcurl_error_33;
@@ -978,7 +1005,8 @@ CurlFluxErrorEstimator<VecType>::CurlFluxErrorEstimator(
       ceed::AssembleCeedElementErrorIntegrator(
           info, (void *)ctx.data(), ctx.size() * sizeof(CeedIntScalar), ceed, B_gf_vec,
           H_gf_vec, rt_restr, nd_restr, rt_basis, nd_basis, mesh_elem_restr, data.geom_data,
-          data.geom_data_restr, &sub_op);
+          data.geom_data_restr, &sub_op,
+          field ? &field->GetData(ceed, geom, data.indices) : nullptr);
       integ_op.AddSubOperator(sub_op);  // Sub-operator owned by ceed::Operator
 
       // Element restriction is owned by the operator.

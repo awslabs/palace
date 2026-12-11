@@ -10,10 +10,12 @@
 #include <map>
 #include <numbers>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 #include <fmt/format.h>
 #include <fmt/ranges.h>
+#include "fem/materialfield.hpp"
 #include "linalg/errorestimator.hpp"
 #include "linalg/vector.hpp"
 #include "models/boundarymodeoperator.hpp"
@@ -22,6 +24,7 @@
 #include "models/postoperator.hpp"
 #include "utils/communication.hpp"
 #include "utils/geodata.hpp"
+#include "utils/gridfunctionio.hpp"
 #include "utils/iodata.hpp"
 #include "utils/timer.hpp"
 
@@ -261,6 +264,40 @@ void BoundaryModeSolver::Preprocess(IoData &iodata, std::unique_ptr<mfem::Mesh> 
     z(2) = 1.0;
     WarnTiltedPermeability(iodata.domains.materials, z, smesh.get(), comm,
                            "the cross-section");
+    const auto &materials = iodata.domains.materials;
+    if (std::ranges::any_of(materials,
+                            [](const auto &material)
+                            {
+                              return !material.permittivity_field.empty() ||
+                                     !material.permeability_field.empty();
+                            }))
+    {
+      auto &fields = iodata.material_field_vertices;
+      fields.resize(2 * materials.size());
+      if (Mpi::Root(comm))
+      {
+        MFEM_VERIFY(smesh->Dimension() == 2 && smesh->Conforming(),
+                    "BoundaryMode material fields require a conforming 2D input mesh!");
+        for (std::size_t i = 0; i < materials.size(); ++i)
+        {
+          const auto &material = materials[i];
+          const auto read =
+              [&](const config::MaterialFieldData &cfg, std::vector<double> &values)
+          {
+            if (!cfg.empty())
+            {
+              values = fieldio::MatchVertices(
+                  *smesh, fieldio::ReadFieldFile(cfg.file, cfg.name), material.attributes);
+              MFEM_VERIFY(
+                  std::ranges::all_of(values, [](double value) { return value > 0.0; }),
+                  "Material field '" << cfg.file << "' requires positive values!");
+            }
+          };
+          read(material.permittivity_field, fields[2 * i]);
+          read(material.permeability_field, fields[2 * i + 1]);
+        }
+      }
+    }
     BaseSolver::Preprocess(iodata, smesh, comm);
     return;
   }
@@ -420,6 +457,8 @@ BoundaryModeSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
   BlockTimer bt0(Timer::CONSTRUCT);
   MaterialOperator mat_op(iodata, *mesh.back());
 
+  const auto *eps_field = mat_op.GetPermittivityField();
+  const auto *mu_field = mat_op.GetPermeabilityField();
   BoundaryModeOperator mode_op(iodata, mesh, mat_op);
 
   // Combined block system DBC tdof list: ND indices, then H1 indices offset by nd_size.
@@ -460,9 +499,34 @@ BoundaryModeSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
   {
     // A frequency-dependent permittivity exceeds its high-frequency value below its
     // resonances, so the bound is taken at the solve frequency.
-    const double mu_eps_max =
+    double mu_eps_max =
         std::max(mode_op.GetMaterialOp().GetMaxMuEpsilon(),
                  mode_op.GetMaterialOp().GetFrequencyDependentMaxMuEpsilon(omega));
+    if (eps_field || mu_field)
+    {
+      // Conservative bound using the field extrema where a field supplies the property.
+      double eps_max = eps_field ? eps_field->GetLocalMax() : 0.0;
+      double mu_max = mu_field ? mu_field->GetLocalMax() : 0.0;
+      for (const auto &material : iodata.domains.materials)
+      {
+        eps_max = std::max(eps_max, *std::ranges::max_element(material.epsilon_r.s));
+        mu_max = std::max(mu_max, *std::ranges::max_element(material.mu_r.s));
+      }
+      // A permeability field can overlap a dispersive permittivity, so include its
+      // value at the solve frequency in the same conservative bound.
+      for (std::size_t i = 0; i < mat_op.NumFrequencyDependentPermittivityMaterials(); i++)
+      {
+        if (mat_op.HasFrequencyDependentPermittivitySupport(i) &&
+            mat_op.HasFrequencyDependentPermittivityA2(i))
+        {
+          const auto eps = mat_op.EvaluateFrequencyDependentPermittivity(i, {0.0, omega});
+          eps_max = std::max(eps_max, eps.real());
+        }
+      }
+      Mpi::GlobalMax(1, &eps_max, mode_op.GetComm());
+      Mpi::GlobalMax(1, &mu_max, mode_op.GetComm());
+      mu_eps_max = std::max(mu_eps_max, eps_max * mu_max);
+    }
     kn_target = omega * std::sqrt(1.1 * mu_eps_max);
     Mpi::Print(" Auto kn_target = {:.6e} (from max(mu_r) * max(epsilon_r) = {:.6e})\n",
                kn_target, mu_eps_max);

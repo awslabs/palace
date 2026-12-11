@@ -8,9 +8,11 @@
 #include "utils_22_qf.h"
 
 // 2D version of f_apply_hcurlhdiv_complex_error_33.
-CEED_QFUNCTION(f_apply_hcurlhdiv_complex_error_22)(void *__restrict__ ctx, CeedInt Q,
-                                                   const CeedScalar *const *in,
-                                                   CeedScalar *const *out)
+CEED_QFUNCTION_HELPER int Apply_hcurlhdiv_complex_error_22(void *__restrict__ ctx,
+                                                           CeedInt Q,
+                                                           const CeedScalar *const *in,
+                                                           CeedScalar *const *out,
+                                                           const CeedScalar *field)
 {
   const CeedScalar *attr = in[0], *wdetJ = in[0] + Q, *adjJt = in[0] + 2 * Q, *u1r = in[1],
                    *u1i = in[2], *u2r = in[3], *u2i = in[4];
@@ -27,6 +29,16 @@ CEED_QFUNCTION(f_apply_hcurlhdiv_complex_error_22)(void *__restrict__ ctx, CeedI
     CoeffUnpack2(ctx_r, (CeedInt)attr[i], eps_r);
     CoeffUnpack2(ctx_i, (CeedInt)attr[i], eps_i);
     CoeffUnpack2(ctx_w, (CeedInt)attr[i], winv);
+
+    if (field)
+    {
+      for (CeedInt d = 0; d < 4; ++d)
+      {
+        eps_r[d] *= field[i];
+        eps_i[d] *= field[i];
+        winv[d] /= field[i];
+      }
+    }
 
     // Physical E (covariant Piola) and D (contravariant Piola).
     CeedScalar Er[2], Ei[2], Dr[2], Di[2];
@@ -62,6 +74,20 @@ CEED_QFUNCTION(f_apply_hcurlhdiv_complex_error_22)(void *__restrict__ ctx, CeedI
     v[i] = wdetJ[i] * (er[0] * a[0] + er[1] * a[1] + ei[0] * b[0] + ei[1] * b[1]);
   }
   return 0;
+}
+
+CEED_QFUNCTION(f_apply_hcurlhdiv_complex_error_22)(void *__restrict__ ctx, CeedInt Q,
+                                                   const CeedScalar *const *in,
+                                                   CeedScalar *const *out)
+{
+  return Apply_hcurlhdiv_complex_error_22(ctx, Q, in, out, NULL);
+}
+
+CEED_QFUNCTION(f_apply_hcurlhdiv_complex_error_22_field)(void *__restrict__ ctx, CeedInt Q,
+                                                         const CeedScalar *const *in,
+                                                         CeedScalar *const *out)
+{
+  return Apply_hcurlhdiv_complex_error_22(ctx, Q, in, out, in[5]);
 }
 
 #endif  // PALACE_LIBCEED_HCURLHDIV_COMPLEX_ERROR_22_QF_H

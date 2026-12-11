@@ -17,6 +17,7 @@ namespace palace
 {
 
 class FiniteElementSpace;
+class MaterialPropertyCoefficient;
 class MaterialOperator;
 class SurfaceTerms;
 

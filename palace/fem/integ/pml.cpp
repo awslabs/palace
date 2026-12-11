@@ -51,7 +51,8 @@ void AssemblePMLOperator(CeedQFunctionUser build_qf, const char *build_qf_loc,
   info.trial_ops = ops;
   info.test_ops = ops;
   AssembleCeedOperator(info, const_cast<void *>(ctx), ctx_size, ceed, trial_restr,
-                       test_restr, trial_basis, test_basis, geom_data, geom_data_restr, op);
+                       test_restr, trial_basis, test_basis, geom_data, geom_data_restr,
+                       nullptr, op);
 }
 
 }  // namespace
@@ -60,8 +61,10 @@ void CurlCurlPMLIntegrator::Assemble(Ceed ceed, CeedElemRestriction trial_restr,
                                      CeedElemRestriction test_restr, CeedBasis trial_basis,
                                      CeedBasis test_basis, CeedVector geom_data,
                                      CeedElemRestriction geom_data_restr,
+                                     const CeedMaterialFieldData *field_data,
                                      CeedOperator *op) const
 {
+  MFEM_VERIFY(!field_data, "This integrator does not support material fields!");
   AssemblePMLOperator(f_build_hcurl_pml_curl_33, f_build_hcurl_pml_curl_33_loc,
                       EvalMode::Curl, ctx, ctx_size, ceed, trial_restr, test_restr,
                       trial_basis, test_basis, geom_data, geom_data_restr, op);
@@ -72,8 +75,10 @@ void VectorFEMassPMLIntegrator::Assemble(Ceed ceed, CeedElemRestriction trial_re
                                          CeedBasis trial_basis, CeedBasis test_basis,
                                          CeedVector geom_data,
                                          CeedElemRestriction geom_data_restr,
+                                         const CeedMaterialFieldData *field_data,
                                          CeedOperator *op) const
 {
+  MFEM_VERIFY(!field_data, "This integrator does not support material fields!");
   AssemblePMLOperator(f_build_hcurl_pml_mass_33, f_build_hcurl_pml_mass_33_loc,
                       EvalMode::Interp, ctx, ctx_size, ceed, trial_restr, test_restr,
                       trial_basis, test_basis, geom_data, geom_data_restr, op);
@@ -84,8 +89,10 @@ void CurlCurlMassPMLIntegrator::Assemble(Ceed ceed, CeedElemRestriction trial_re
                                          CeedBasis trial_basis, CeedBasis test_basis,
                                          CeedVector geom_data,
                                          CeedElemRestriction geom_data_restr,
+                                         const CeedMaterialFieldData *field_data,
                                          CeedOperator *op) const
 {
+  MFEM_VERIFY(!field_data, "This integrator does not support material fields!");
   AssemblePMLOperator(f_build_hcurl_pml_curlmass_33, f_build_hcurl_pml_curlmass_33_loc,
                       EvalMode::Interp | EvalMode::Curl, ctx, ctx_size, ceed, trial_restr,
                       test_restr, trial_basis, test_basis, geom_data, geom_data_restr, op);
@@ -95,8 +102,10 @@ void DiffusionPMLIntegrator::Assemble(Ceed ceed, CeedElemRestriction trial_restr
                                       CeedElemRestriction test_restr, CeedBasis trial_basis,
                                       CeedBasis test_basis, CeedVector geom_data,
                                       CeedElemRestriction geom_data_restr,
+                                      const CeedMaterialFieldData *field_data,
                                       CeedOperator *op) const
 {
+  MFEM_VERIFY(!field_data, "This integrator does not support material fields!");
   // H1 gradients pull back from the reference element with adj(J)ᵀ / |J| like H(curl)
   // fields, so the mass QFunction computes the diffusion form for the gradient evaluation
   // mode.
@@ -110,8 +119,10 @@ void FloquetMassPMLIntegrator::Assemble(Ceed ceed, CeedElemRestriction trial_res
                                         CeedBasis trial_basis, CeedBasis test_basis,
                                         CeedVector geom_data,
                                         CeedElemRestriction geom_data_restr,
+                                        const CeedMaterialFieldData *field_data,
                                         CeedOperator *op) const
 {
+  MFEM_VERIFY(!field_data, "This integrator does not support material fields!");
   AssemblePMLOperator(f_build_hcurl_pml_floquet_mass_33,
                       f_build_hcurl_pml_floquet_mass_33_loc, EvalMode::Interp, ctx,
                       ctx_size, ceed, trial_restr, test_restr, trial_basis, test_basis,
@@ -123,8 +134,10 @@ void FloquetDiffusionPMLIntegrator::Assemble(Ceed ceed, CeedElemRestriction tria
                                              CeedBasis trial_basis, CeedBasis test_basis,
                                              CeedVector geom_data,
                                              CeedElemRestriction geom_data_restr,
+                                             const CeedMaterialFieldData *field_data,
                                              CeedOperator *op) const
 {
+  MFEM_VERIFY(!field_data, "This integrator does not support material fields!");
   AssemblePMLOperator(f_build_hcurl_pml_floquet_mass_33,
                       f_build_hcurl_pml_floquet_mass_33_loc, EvalMode::Grad, ctx, ctx_size,
                       ceed, trial_restr, test_restr, trial_basis, test_basis, geom_data,
@@ -151,8 +164,10 @@ void FloquetCrossPMLIntegrator::Assemble(Ceed ceed, CeedElemRestriction trial_re
                                          CeedBasis trial_basis, CeedBasis test_basis,
                                          CeedVector geom_data,
                                          CeedElemRestriction geom_data_restr,
+                                         const CeedMaterialFieldData *field_data,
                                          CeedOperator *op) const
 {
+  MFEM_VERIFY(!field_data, "This integrator does not support material fields!");
   // The cross term couples the field to the curl and the curl to the field, so its
   // quadrature data is applied by f_apply_33_cross rather than f_apply_33.
   AssemblePMLOperator(

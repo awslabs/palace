@@ -14,6 +14,8 @@ namespace palace
 {
 
 class MaterialPropertyCoefficient;
+class MaterialField;
+struct CeedMaterialFieldData;
 
 //
 // Classes which implement or extend bilinear and linear form integrators. In doc strings u
@@ -43,17 +45,21 @@ class BilinearFormIntegrator
 {
 protected:
   const MaterialPropertyCoefficient *Q;
+
+  // Optional spatially-varying material coefficient field, sampled at quadrature points
+  // and consumed as an extra inactive input by field-aware QFunctions.
+  const MaterialField *field;
   bool assemble_q_data;
   bool transpose;
 
 public:
   BilinearFormIntegrator(const MaterialPropertyCoefficient *Q = nullptr,
                          const bool transpose = false)
-    : Q(Q), assemble_q_data(false), transpose(transpose)
+    : Q(Q), field(nullptr), assemble_q_data(false), transpose(transpose)
   {
   }
   BilinearFormIntegrator(const MaterialPropertyCoefficient &Q, const bool transpose = false)
-    : Q(&Q), assemble_q_data(false), transpose(transpose)
+    : Q(&Q), field(nullptr), assemble_q_data(false), transpose(transpose)
   {
   }
   virtual ~BilinearFormIntegrator() = default;
@@ -61,7 +67,9 @@ public:
   virtual void Assemble(Ceed ceed, CeedElemRestriction trial_restr,
                         CeedElemRestriction test_restr, CeedBasis trial_basis,
                         CeedBasis test_basis, CeedVector geom_data,
-                        CeedElemRestriction geom_data_restr, CeedOperator *op) const = 0;
+                        CeedElemRestriction geom_data_restr,
+                        const CeedMaterialFieldData *field_data,
+                        CeedOperator *op) const = 0;
 
   virtual void SetMapTypes(int trial_type, int test_type) {}
 
@@ -73,6 +81,9 @@ public:
 
   void AssembleQuadratureData() { assemble_q_data = true; }
 
+  // Attach a spatially-varying material coefficient field.
+  void SetMaterialField(const MaterialField *f) { field = f; }
+  const MaterialField *GetMaterialField() const { return field; }
   // Whether the form is symmetric, a(u, v) = a(v, u), with the same trial and test spaces.
   virtual bool IsSymmetric() const { return false; }
 
@@ -94,7 +105,8 @@ public:
 
   void Assemble(Ceed ceed, CeedElemRestriction trial_restr, CeedElemRestriction test_restr,
                 CeedBasis trial_basis, CeedBasis test_basis, CeedVector geom_data,
-                CeedElemRestriction geom_data_restr, CeedOperator *op) const override;
+                CeedElemRestriction geom_data_restr,
+                const CeedMaterialFieldData *field_data, CeedOperator *op) const override;
 
   void SetMapTypes(int trial_type, int test_type) override
   {
@@ -119,7 +131,8 @@ public:
 
   void Assemble(Ceed ceed, CeedElemRestriction trial_restr, CeedElemRestriction test_restr,
                 CeedBasis trial_basis, CeedBasis test_basis, CeedVector geom_data,
-                CeedElemRestriction geom_data_restr, CeedOperator *op) const override;
+                CeedElemRestriction geom_data_restr,
+                const CeedMaterialFieldData *field_data, CeedOperator *op) const override;
 
   void SetMapTypes(int trial_type, int test_type) override
   {
@@ -148,7 +161,8 @@ public:
 
   void Assemble(Ceed ceed, CeedElemRestriction trial_restr, CeedElemRestriction test_restr,
                 CeedBasis trial_basis, CeedBasis test_basis, CeedVector geom_data,
-                CeedElemRestriction geom_data_restr, CeedOperator *op) const override;
+                CeedElemRestriction geom_data_restr,
+                const CeedMaterialFieldData *field_data, CeedOperator *op) const override;
 
   void SetMapTypes(int trial_type, int test_type) override
   {
@@ -169,7 +183,8 @@ public:
 
   void Assemble(Ceed ceed, CeedElemRestriction trial_restr, CeedElemRestriction test_restr,
                 CeedBasis trial_basis, CeedBasis test_basis, CeedVector geom_data,
-                CeedElemRestriction geom_data_restr, CeedOperator *op) const override;
+                CeedElemRestriction geom_data_restr,
+                const CeedMaterialFieldData *field_data, CeedOperator *op) const override;
 
   // Symmetric for symmetric coefficients, with the transposed coefficients as transpose.
   bool IsSymmetric() const override;
@@ -184,7 +199,8 @@ public:
 
   void Assemble(Ceed ceed, CeedElemRestriction trial_restr, CeedElemRestriction test_restr,
                 CeedBasis trial_basis, CeedBasis test_basis, CeedVector geom_data,
-                CeedElemRestriction geom_data_restr, CeedOperator *op) const override;
+                CeedElemRestriction geom_data_restr,
+                const CeedMaterialFieldData *field_data, CeedOperator *op) const override;
 
   // Symmetric for symmetric coefficients, with the transposed coefficients as transpose.
   bool IsSymmetric() const override;
@@ -235,7 +251,8 @@ public:
 
   void Assemble(Ceed ceed, CeedElemRestriction trial_restr, CeedElemRestriction test_restr,
                 CeedBasis trial_basis, CeedBasis test_basis, CeedVector geom_data,
-                CeedElemRestriction geom_data_restr, CeedOperator *op) const override;
+                CeedElemRestriction geom_data_restr,
+                const CeedMaterialFieldData *field_data, CeedOperator *op) const override;
 };
 
 // a(u, v) = (c ε̃ u, v) for H(curl) elements.
@@ -246,7 +263,8 @@ public:
 
   void Assemble(Ceed ceed, CeedElemRestriction trial_restr, CeedElemRestriction test_restr,
                 CeedBasis trial_basis, CeedBasis test_basis, CeedVector geom_data,
-                CeedElemRestriction geom_data_restr, CeedOperator *op) const override;
+                CeedElemRestriction geom_data_restr,
+                const CeedMaterialFieldData *field_data, CeedOperator *op) const override;
 };
 
 // a(u, v) = (c_μ μ̃⁻¹ curl u, curl v) + (c_ε ε̃ u, v) for H(curl) elements.
@@ -257,7 +275,8 @@ public:
 
   void Assemble(Ceed ceed, CeedElemRestriction trial_restr, CeedElemRestriction test_restr,
                 CeedBasis trial_basis, CeedBasis test_basis, CeedVector geom_data,
-                CeedElemRestriction geom_data_restr, CeedOperator *op) const override;
+                CeedElemRestriction geom_data_restr,
+                const CeedMaterialFieldData *field_data, CeedOperator *op) const override;
 };
 
 // a(u, v) = (c ε̃ ∇u, ∇v) for H1 elements: the auxiliary space (gradient subspace)
@@ -269,7 +288,8 @@ public:
 
   void Assemble(Ceed ceed, CeedElemRestriction trial_restr, CeedElemRestriction test_restr,
                 CeedBasis trial_basis, CeedBasis test_basis, CeedVector geom_data,
-                CeedElemRestriction geom_data_restr, CeedOperator *op) const override;
+                CeedElemRestriction geom_data_restr,
+                const CeedMaterialFieldData *field_data, CeedOperator *op) const override;
 };
 
 // a(u, v) = (c [k ×]ᵀ μ̃⁻¹ [k ×] u, v) for H(curl) elements, where [k ×] is the matrix
@@ -281,7 +301,8 @@ public:
 
   void Assemble(Ceed ceed, CeedElemRestriction trial_restr, CeedElemRestriction test_restr,
                 CeedBasis trial_basis, CeedBasis test_basis, CeedVector geom_data,
-                CeedElemRestriction geom_data_restr, CeedOperator *op) const override;
+                CeedElemRestriction geom_data_restr,
+                const CeedMaterialFieldData *field_data, CeedOperator *op) const override;
 };
 
 // a(u, v) = (c [k ×]ᵀ μ̃⁻¹ [k ×] ∇u, ∇v) for H1 elements: the auxiliary space projection of
@@ -293,7 +314,8 @@ public:
 
   void Assemble(Ceed ceed, CeedElemRestriction trial_restr, CeedElemRestriction test_restr,
                 CeedBasis trial_basis, CeedBasis test_basis, CeedVector geom_data,
-                CeedElemRestriction geom_data_restr, CeedOperator *op) const override;
+                CeedElemRestriction geom_data_restr,
+                const CeedMaterialFieldData *field_data, CeedOperator *op) const override;
 };
 
 // a(u, v) = (c [k ×]ᵀ μ̃⁻¹ curl u, v) - (c μ̃⁻¹ [k ×] u, curl v) for H(curl) elements,
@@ -310,7 +332,8 @@ public:
 
   void Assemble(Ceed ceed, CeedElemRestriction trial_restr, CeedElemRestriction test_restr,
                 CeedBasis trial_basis, CeedBasis test_basis, CeedVector geom_data,
-                CeedElemRestriction geom_data_restr, CeedOperator *op) const override;
+                CeedElemRestriction geom_data_restr,
+                const CeedMaterialFieldData *field_data, CeedOperator *op) const override;
 };
 
 // Integrator for a(u, v) = (Q div u, div v) for Raviart-Thomas elements.
@@ -321,7 +344,8 @@ public:
 
   void Assemble(Ceed ceed, CeedElemRestriction trial_restr, CeedElemRestriction test_restr,
                 CeedBasis trial_basis, CeedBasis test_basis, CeedVector geom_data,
-                CeedElemRestriction geom_data_restr, CeedOperator *op) const override;
+                CeedElemRestriction geom_data_restr,
+                const CeedMaterialFieldData *field_data, CeedOperator *op) const override;
 
   // Symmetric for symmetric coefficients, with the transposed coefficients as transpose.
   bool IsSymmetric() const override;
@@ -346,7 +370,8 @@ public:
 
   void Assemble(Ceed ceed, CeedElemRestriction trial_restr, CeedElemRestriction test_restr,
                 CeedBasis trial_basis, CeedBasis test_basis, CeedVector geom_data,
-                CeedElemRestriction geom_data_restr, CeedOperator *op) const override;
+                CeedElemRestriction geom_data_restr,
+                const CeedMaterialFieldData *field_data, CeedOperator *op) const override;
 
   std::optional<std::vector<int>> GetNonzeroCoefficientAttributes() const override;
 
@@ -373,7 +398,8 @@ public:
 
   void Assemble(Ceed ceed, CeedElemRestriction trial_restr, CeedElemRestriction test_restr,
                 CeedBasis trial_basis, CeedBasis test_basis, CeedVector geom_data,
-                CeedElemRestriction geom_data_restr, CeedOperator *op) const override;
+                CeedElemRestriction geom_data_restr,
+                const CeedMaterialFieldData *field_data, CeedOperator *op) const override;
 
   std::optional<std::vector<int>> GetNonzeroCoefficientAttributes() const override;
 
@@ -400,7 +426,8 @@ public:
 
   void Assemble(Ceed ceed, CeedElemRestriction trial_restr, CeedElemRestriction test_restr,
                 CeedBasis trial_basis, CeedBasis test_basis, CeedVector geom_data,
-                CeedElemRestriction geom_data_restr, CeedOperator *op) const override;
+                CeedElemRestriction geom_data_restr,
+                const CeedMaterialFieldData *field_data, CeedOperator *op) const override;
 
   std::optional<std::vector<int>> GetNonzeroCoefficientAttributes() const override;
 
@@ -421,7 +448,8 @@ public:
 
   void Assemble(Ceed ceed, CeedElemRestriction trial_restr, CeedElemRestriction test_restr,
                 CeedBasis trial_basis, CeedBasis test_basis, CeedVector geom_data,
-                CeedElemRestriction geom_data_restr, CeedOperator *op) const override;
+                CeedElemRestriction geom_data_restr,
+                const CeedMaterialFieldData *field_data, CeedOperator *op) const override;
 
   void SetMapTypes(int trial_type, int test_type) override
   {
@@ -438,7 +466,8 @@ public:
 
   void Assemble(Ceed ceed, CeedElemRestriction trial_restr, CeedElemRestriction test_restr,
                 CeedBasis trial_basis, CeedBasis test_basis, CeedVector geom_data,
-                CeedElemRestriction geom_data_restr, CeedOperator *op) const override;
+                CeedElemRestriction geom_data_restr,
+                const CeedMaterialFieldData *field_data, CeedOperator *op) const override;
 };
 
 // Integrator for a(u, v) = (Q curl u, v) for u in H(curl) and v in H(div) or H(curl), times
@@ -456,7 +485,8 @@ public:
 
   void Assemble(Ceed ceed, CeedElemRestriction trial_restr, CeedElemRestriction test_restr,
                 CeedBasis trial_basis, CeedBasis test_basis, CeedVector geom_data,
-                CeedElemRestriction geom_data_restr, CeedOperator *op) const override;
+                CeedElemRestriction geom_data_restr,
+                const CeedMaterialFieldData *field_data, CeedOperator *op) const override;
 
   void SetMapTypes(int trial_type, int test_type) override
   {
@@ -486,7 +516,8 @@ public:
 
   void Assemble(Ceed ceed, CeedElemRestriction trial_restr, CeedElemRestriction test_restr,
                 CeedBasis trial_basis, CeedBasis test_basis, CeedVector geom_data,
-                CeedElemRestriction geom_data_restr, CeedOperator *op) const override;
+                CeedElemRestriction geom_data_restr,
+                const CeedMaterialFieldData *field_data, CeedOperator *op) const override;
 
   void SetMapTypes(int trial_type, int test_type) override
   {
@@ -509,7 +540,8 @@ public:
 
   void Assemble(Ceed ceed, CeedElemRestriction trial_restr, CeedElemRestriction test_restr,
                 CeedBasis trial_basis, CeedBasis test_basis, CeedVector geom_data,
-                CeedElemRestriction geom_data_restr, CeedOperator *op) const override;
+                CeedElemRestriction geom_data_restr,
+                const CeedMaterialFieldData *field_data, CeedOperator *op) const override;
 };
 
 // Base class for all discrete interpolators.

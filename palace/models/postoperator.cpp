@@ -3489,7 +3489,6 @@ std::optional<double> PostOperator<solver_t>::MeasureAndPrintAll(
     measurement_cache.mode_data.voltage[idx] = {V};
   }
 
-  // Compute electric field energy via the domain post operator.
   MeasureAllImpl();
 
   // Pretty-print mode summary using Table (matches eigenmode solver style).

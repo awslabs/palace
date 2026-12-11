@@ -943,13 +943,25 @@ ModeEigenSolver::AssembleAttPreconditioner(double omega, double sigma) const
   const bool shifted = linear.pc_mat_shifted, real_pc = linear.pc_mat_real;
   const double mass_coeff = shifted ? std::abs(omega * omega) : (-omega * omega);
   const double shift_coeff = shifted ? std::abs(sigma) : (-sigma);
-  MaterialPropertyCoefficient fr(
-      attr_to_mat, real_pc ? mat_op.GetPermittivityAbs() : mat_op.GetPermittivityReal(),
-      mass_coeff);
-  fr.AddCoefficient(
-      attr_to_mat,
-      mode_assembly::GetTransverseInvPermeability(mat_op.GetInvPermeability(), normal),
-      shift_coeff);
+  const auto *eps = mat_op.GetPermittivityField();
+  const auto *mu = mat_op.GetPermeabilityField();
+  const auto &permittivity =
+      real_pc ? mat_op.GetPermittivityAbs() : mat_op.GetPermittivityReal();
+  const auto nu =
+      mode_assembly::GetTransverseInvPermeability(mat_op.GetInvPermeability(), normal);
+  auto eps_mass = MaterialPropertyCoefficient(attr_to_mat, permittivity, mass_coeff);
+  auto mu_mass = MaterialPropertyCoefficient(attr_to_mat, nu, shift_coeff);
+  auto mu_curl =
+      MaterialPropertyCoefficient(attr_to_mat, mat_op.GetCurlCurlInvPermeability(), 1.0);
+  MaterialPropertyCoefficient fr(mat_op.MaxCeedAttribute());
+  if (!eps)
+  {
+    fr.AddCoefficient(attr_to_mat, permittivity, mass_coeff);
+  }
+  if (!mu)
+  {
+    fr.AddCoefficient(attr_to_mat, nu, shift_coeff);
+  }
   if (mat_op.HasLondonDepth())
   {
     fr.AddCoefficient(attr_to_mat, mat_op.GetInvLondonDepth(), 1.0);
@@ -961,9 +973,11 @@ ModeEigenSolver::AssembleAttPreconditioner(double omega, double sigma) const
         .AddCoefficient(attr_to_mat, mat_op.GetConductivity(),
                         real_pc ? std::abs(omega) : omega);
   }
+  MaterialPropertyCoefficient eps_imag(mat_op.MaxCeedAttribute());
   if (!real_pc && mat_op.HasLossTangent())
   {
-    fi.AddCoefficient(attr_to_mat, mat_op.GetPermittivityImag(), -omega * omega);
+    (eps ? eps_imag : fi)
+        .AddCoefficient(attr_to_mat, mat_op.GetPermittivityImag(), -omega * omega);
   }
   // Frequency-dependent permittivity beyond ε∞: Re g is mass-like, shifted like the
   // ε∞ mass; Im g is loss-like, treated as the other imaginary terms above.
@@ -1015,7 +1029,7 @@ ModeEigenSolver::AssembleAttPreconditioner(double omega, double sigma) const
       surface_terms.AddSecondOrderFarfieldTermCoefficients(i, fbi, coeff.imag());
     }
   }
-  const bool has_imag = AnyNonEmpty(solver_comm, {&fi, &fbi});
+  const bool has_imag = AnyNonEmpty(solver_comm, {&eps_imag, &fi, &fbi});
 
   // Assemble ND operators at all levels, and the auxiliary H1 operators for Hiptmair
   // smoothing from the same mass coefficients. Unlike SpaceOperator's configured-coarse/
@@ -1025,7 +1039,23 @@ ModeEigenSolver::AssembleAttPreconditioner(double omega, double sigma) const
                         const MaterialPropertyCoefficient &fb)
   {
     BilinearForm a(nd_spaces.GetFinestFESpace());
-    if (muinv)
+    if (muinv && (eps || mu))
+    {
+      a.AddDomainIntegrator<CurlCurlIntegrator>(mu_curl).SetMaterialField(mu);
+      if (eps)
+      {
+        a.AddDomainIntegrator<VectorFEMassIntegrator>(eps_mass).SetMaterialField(eps);
+      }
+      if (mu)
+      {
+        a.AddDomainIntegrator<VectorFEMassIntegrator>(mu_mass).SetMaterialField(mu);
+      }
+      if (!f.empty())
+      {
+        a.AddDomainIntegrator<VectorFEMassIntegrator>(f);
+      }
+    }
+    else if (muinv)
     {
       a.AddDomainIntegrator<CurlCurlMassIntegrator>(*muinv, f);
     }
@@ -1033,19 +1063,35 @@ ModeEigenSolver::AssembleAttPreconditioner(double omega, double sigma) const
     {
       a.AddDomainIntegrator<VectorFEMassIntegrator>(f);
     }
+    if (!muinv && !eps_imag.empty())
+    {
+      a.AddDomainIntegrator<VectorFEMassIntegrator>(eps_imag).SetMaterialField(eps);
+    }
     if (!fb.empty())
     {
       a.AddBoundaryIntegrator<VectorFEMassIntegrator>(fb);
     }
     return a.Assemble(nd_spaces, skip_zeros);
   };
-  auto AssembleAux =
-      [&](const MaterialPropertyCoefficient &f, const MaterialPropertyCoefficient &fb)
+  auto AssembleAux = [&](const MaterialPropertyCoefficient &f,
+                         const MaterialPropertyCoefficient &fb, bool real)
   {
     BilinearForm a(h1_aux_spaces.GetFinestFESpace());
+    if (real && eps)
+    {
+      a.AddDomainIntegrator<DiffusionIntegrator>(eps_mass).SetMaterialField(eps);
+    }
+    if (real && mu)
+    {
+      a.AddDomainIntegrator<DiffusionIntegrator>(mu_mass).SetMaterialField(mu);
+    }
     if (!f.empty())
     {
       a.AddDomainIntegrator<DiffusionIntegrator>(f);
+    }
+    if (!real && !eps_imag.empty())
+    {
+      a.AddDomainIntegrator<DiffusionIntegrator>(eps_imag).SetMaterialField(eps);
     }
     if (!fb.empty())
     {
@@ -1054,12 +1100,12 @@ ModeEigenSolver::AssembleAttPreconditioner(double omega, double sigma) const
     return a.Assemble(h1_aux_spaces, skip_zeros);
   };
   auto att_ops = AssembleND(&muinv_cc_func, fr, fbr);
-  auto att_aux_ops = AssembleAux(fr, fbr);
+  auto att_aux_ops = AssembleAux(fr, fbr, true);
   std::vector<std::unique_ptr<Operator>> att_i_ops(n_levels), att_aux_i_ops(n_levels);
   if (has_imag)
   {
     att_i_ops = AssembleND(nullptr, fi, fbi);
-    att_aux_i_ops = AssembleAux(fi, fbi);
+    att_aux_i_ops = AssembleAux(fi, fbi, false);
   }
   for (std::size_t l = 0; l < n_levels; l++)
   {
@@ -1103,14 +1149,20 @@ ModeEigenSolver::AssembleAnnPreconditioner(double omega) const
   // local frame.
   const auto &attr_to_mat = mat_op.GetAttributeToMaterial();
   const bool real_pc = linear.pc_mat_real;
-  MaterialPropertyCoefficient neg_muinv_func(
+  const auto *eps = mat_op.GetPermittivityField();
+  const auto *mu = mat_op.GetPermeabilityField();
+  auto neg_muinv_func = MaterialPropertyCoefficient(
       attr_to_mat,
       mode_assembly::GetTransverseInvPermeability(mat_op.GetInvPermeability(), normal),
       -1.0);
-  MaterialPropertyCoefficient fr(attr_to_mat,
-                                 real_pc ? mat_op.GetPermittivityAbsScalar()
-                                         : mat_op.GetPermittivityScalar(),
-                                 omega * omega);
+  const auto &permittivity =
+      real_pc ? mat_op.GetPermittivityAbsScalar() : mat_op.GetPermittivityScalar();
+  auto eps_mass = MaterialPropertyCoefficient(attr_to_mat, permittivity, omega * omega);
+  MaterialPropertyCoefficient fr(mat_op.MaxCeedAttribute());
+  if (!eps)
+  {
+    fr.AddCoefficient(attr_to_mat, permittivity, omega * omega);
+  }
   if (mat_op.HasLondonDepth())
   {
     fr.AddCoefficient(attr_to_mat, mat_op.GetInvLondonDepthScalar(), -1.0);
@@ -1122,9 +1174,11 @@ ModeEigenSolver::AssembleAnnPreconditioner(double omega) const
         .AddCoefficient(attr_to_mat, mat_op.GetConductivityScalar(),
                         real_pc ? -std::abs(omega) : -omega);
   }
+  MaterialPropertyCoefficient eps_imag(mat_op.MaxCeedAttribute());
   if (!real_pc && mat_op.HasLossTangent())
   {
-    fi.AddCoefficient(attr_to_mat, mat_op.GetPermittivityImagScalar(), omega * omega);
+    (eps ? eps_imag : fi)
+        .AddCoefficient(attr_to_mat, mat_op.GetPermittivityImagScalar(), omega * omega);
   }
   // Frequency-dependent permittivity beyond ε∞: -g, with the opposite sign of the ND
   // block in both real and imaginary slots.
@@ -1184,7 +1238,7 @@ ModeEigenSolver::AssembleAnnPreconditioner(double omega) const
       surface_terms.AddSecondOrderFarfieldTermCoefficients(i, dfbi, -beta.imag());
     }
   }
-  const bool has_imag = AnyNonEmpty(solver_comm, {&fi, &fbi, &dfbi});
+  const bool has_imag = AnyNonEmpty(solver_comm, {&eps_imag, &fi, &fbi, &dfbi});
 
   // Assemble H1 operators at all levels using hierarchy-aware assembly.
   auto AssembleH1 = [&](const MaterialPropertyCoefficient *neg_muinv,
@@ -1193,13 +1247,29 @@ ModeEigenSolver::AssembleAnnPreconditioner(double omega) const
                         const MaterialPropertyCoefficient &dfb)
   {
     BilinearForm a(h1_spaces.GetFinestFESpace());
-    if (neg_muinv)
+    if (neg_muinv && (eps || mu))
+    {
+      a.AddDomainIntegrator<DiffusionIntegrator>(*neg_muinv).SetMaterialField(mu);
+      if (eps)
+      {
+        a.AddDomainIntegrator<MassIntegrator>(eps_mass).SetMaterialField(eps);
+      }
+      if (!f.empty())
+      {
+        a.AddDomainIntegrator<MassIntegrator>(f);
+      }
+    }
+    else if (neg_muinv)
     {
       a.AddDomainIntegrator<DiffusionMassIntegrator>(*neg_muinv, f);
     }
     else if (!f.empty())
     {
       a.AddDomainIntegrator<MassIntegrator>(f);
+    }
+    if (!neg_muinv && !eps_imag.empty())
+    {
+      a.AddDomainIntegrator<MassIntegrator>(eps_imag).SetMaterialField(eps);
     }
     if (!fb.empty())
     {

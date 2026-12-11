@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "urn:palace:schema:6-8-0",
+  "$id": "urn:palace:schema:6-9-0",
   "title": "Configuration File Schema",
   "description": "Palace configuration file schema for 3D electromagnetic simulations.",
   "type": "object",
@@ -1091,7 +1091,10 @@
           "description": "Integer array of mesh domain attributes this object applies to."
         },
         "Permeability": {
-          "$ref": "#/$defs/ScalarOrVector3",
+          "oneOf": [
+            { "$ref": "#/$defs/ScalarOrVector3" },
+            { "$ref": "#/$defs/MaterialField" }
+          ],
           "description": "Relative permeability for this material. Scalar or vector of 3 coefficients corresponding to each of `\"MaterialAxes\"`.",
           "default": 1.0
         },
@@ -1102,9 +1105,12 @@
             },
             {
               "$ref": "#/$defs/PermittivityModel"
+            },
+            {
+              "$ref": "#/$defs/MaterialField"
             }
           ],
-          "description": "Relative permittivity for this material. A number or 3-vector specifies a frequency-independent value; the object form specifies its scalar high-frequency limit and additive frequency-dependent terms.",
+          "description": "Relative permittivity for this material. A number or 3-vector specifies a frequency-independent value; the object form specifies its scalar high-frequency limit and additive frequency-dependent terms, or a File supplying a scalar spatial field.",
           "default": 1.0
         },
         "LossTan": {
@@ -3656,6 +3662,26 @@
           "items": {
             "type": "integer"
           }
+        }
+      }
+    },
+    "MaterialField": {
+      "type": "object",
+      "title": "Material Field",
+      "description": "A named scalar field read from a standard mesh file (ASCII Gmsh 2.2 `.msh` `$NodeData` or ASCII VTU point data) and mapped to the solve mesh by coordinate matching.",
+      "additionalProperties": false,
+      "required": [
+        "File"
+      ],
+      "properties": {
+        "File": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Path to the field file (ASCII Gmsh 2.2 `.msh` or ASCII `.vtu`), relative to the working directory."
+        },
+        "Name": {
+          "type": "string",
+          "description": "Name of the scalar array to read from the file. When omitted, the first array in the file is used."
         }
       }
     },

@@ -18,8 +18,10 @@ void DiffusionMassIntegrator::Assemble(Ceed ceed, CeedElemRestriction trial_rest
                                        CeedBasis trial_basis, CeedBasis test_basis,
                                        CeedVector geom_data,
                                        CeedElemRestriction geom_data_restr,
+                                       const CeedMaterialFieldData *field_data,
                                        CeedOperator *op) const
 {
+  MFEM_VERIFY(!field_data, "This integrator does not support material fields!");
   CeedQFunctionInfo info;
   info.assemble_q_data = assemble_q_data;
 
@@ -70,7 +72,7 @@ void DiffusionMassIntegrator::Assemble(Ceed ceed, CeedElemRestriction trial_rest
   auto ctx = PopulateCoefficientContext(1, Q_mass, space_dim, Q, transpose_mass, transpose);
   AssembleCeedOperator(info, (void *)ctx.data(), ctx.size() * sizeof(CeedIntScalar), ceed,
                        trial_restr, test_restr, trial_basis, test_basis, geom_data,
-                       geom_data_restr, op);
+                       geom_data_restr, field_data, op);
 }
 
 }  // namespace palace

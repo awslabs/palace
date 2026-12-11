@@ -9,9 +9,11 @@
 #include <string>
 #include <vector>
 #include <mfem.hpp>
+#include "fem/materialfield.hpp"
 #include "fem/mesh.hpp"
 #include "models/pml.hpp"
 #include "utils/configfile.hpp"
+#include "utils/gridfunctionio.hpp"
 #include "utils/permittivitymodel.hpp"
 
 namespace palace
@@ -34,6 +36,10 @@ public:
 private:
   // Reference to underlying mesh object (not owned).
   const Mesh &mesh;
+
+  // Each material has its own nodal values, including at shared interface vertices.
+  std::vector<fieldio::FieldGridFunction> material_grids;
+  std::unique_ptr<MaterialField> permittivity_field, permeability_field;
 
   // Mapping from the local libCEED attribute to material index.
   mfem::Array<int> attr_mat;
@@ -129,7 +135,12 @@ public:
                    const config::PeriodicBoundaryData &periodic, ProblemType problem_type,
                    const Mesh &mesh, const std::vector<config::PMLData> &pml = {},
                    int fe_order = 1);
-  MaterialOperator(const IoData &iodata, const Mesh &mesh);
+  MaterialOperator(const IoData &iodata, const Mesh &mesh,
+                   std::unique_ptr<MaterialField> eps = {},
+                   std::unique_ptr<MaterialField> mu = {});
+
+  const MaterialField *GetPermittivityField() const { return permittivity_field.get(); }
+  const MaterialField *GetPermeabilityField() const { return permeability_field.get(); }
 
   int SpaceDimension() const { return mat_muinv.SizeI(); }
 

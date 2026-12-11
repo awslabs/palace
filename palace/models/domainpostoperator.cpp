@@ -37,15 +37,16 @@ double LocalQuadraticForm(const Operator &M, const GridFunction &u, Vector &Mu)
 
 // The mass integrator of the coefficient q on an H(curl) or a scalar space.
 void AddMassIntegrator(BilinearForm &a, const FiniteElementSpace &fespace,
-                       const MaterialPropertyCoefficient &q)
+                       const MaterialPropertyCoefficient &q,
+                       const MaterialField *field = nullptr)
 {
   if (fespace.GetFEColl().GetMapType(fespace.Dimension()) == mfem::FiniteElement::H_CURL)
   {
-    a.AddDomainIntegrator<VectorFEMassIntegrator>(q);
+    a.AddDomainIntegrator<VectorFEMassIntegrator>(q).SetMaterialField(field);
   }
   else
   {
-    a.AddDomainIntegrator<MassIntegrator>(q);
+    a.AddDomainIntegrator<MassIntegrator>(q).SetMaterialField(field);
   }
 }
 
@@ -76,7 +77,8 @@ DomainPostOperator::DomainPostOperator(const config::DomainPostData &postpro,
     MaterialPropertyCoefficient epsilon_func(mat_op.GetBulkAttributeToMaterial(),
                                              mat_op.GetPermittivityReal());
     BilinearForm m(nd_fespace);
-    m.AddDomainIntegrator<VectorFEMassIntegrator>(epsilon_func);
+    m.AddDomainIntegrator<VectorFEMassIntegrator>(epsilon_func)
+        .SetMaterialField(mat_op.GetPermittivityField());
     M_elec = m.PartialAssemble();
     D.SetSize(M_elec->Height());
     D.UseDevice(true);
@@ -93,7 +95,8 @@ DomainPostOperator::DomainPostOperator(const config::DomainPostData &postpro,
       MaterialPropertyCoefficient muinv_func(mat_op.GetBulkAttributeToMaterial(),
                                              mat_op.GetCurlCurlInvPermeability());
       BilinearForm m(rt_fespace);
-      m.AddDomainIntegrator<MassIntegrator>(muinv_func);
+      m.AddDomainIntegrator<MassIntegrator>(muinv_func)
+          .SetMaterialField(mat_op.GetPermeabilityField());
       M_mag = m.PartialAssemble();
     }
     else
@@ -122,7 +125,8 @@ DomainPostOperator::DomainPostOperator(const config::DomainPostData &postpro,
       // operator is only ever applied, never assembled as a matrix, so a postprocessing
       // domain inside the shared lossy-domain set is assembled over that subset only.
       m.SkipZeroCoefficientElements();
-      m.AddDomainIntegrator<VectorFEMassIntegrator>(epsilon_func);
+      m.AddDomainIntegrator<VectorFEMassIntegrator>(epsilon_func)
+          .SetMaterialField(mat_op.GetPermittivityField());
       M_elec_i = m.PartialAssemble();
     }
     {
@@ -133,7 +137,8 @@ DomainPostOperator::DomainPostOperator(const config::DomainPostData &postpro,
         muinv_func.RestrictCoefficient(mat_op.GetCeedAttributes(data.attributes));
         BilinearForm m(rt_fespace);
         m.SkipZeroCoefficientElements();
-        m.AddDomainIntegrator<MassIntegrator>(muinv_func);
+        m.AddDomainIntegrator<MassIntegrator>(muinv_func)
+            .SetMaterialField(mat_op.GetPermeabilityField());
         M_mag_i = m.PartialAssemble();
       }
       else
@@ -274,7 +279,7 @@ DomainPostOperator::DomainPostOperator(const config::DomainPostData &postpro,
   // in-plane inverse permeability rotated by 90 degrees, as in the mode eigenproblem
   // (mode_assembly::GetTransverseInvPermeability).
   auto Assemble = [&](const FiniteElementSpace &fespace, const mfem::DenseTensor &mat,
-                      const std::vector<int> *attributes)
+                      const std::vector<int> *attributes, const MaterialField *field)
   {
     MaterialPropertyCoefficient q(attributes ? mat_op.GetAttributeToMaterial()
                                              : mat_op.GetBulkAttributeToMaterial(),
@@ -285,20 +290,23 @@ DomainPostOperator::DomainPostOperator(const config::DomainPostData &postpro,
       q.RestrictCoefficient(mat_op.GetCeedAttributes(*attributes));
       m.SkipZeroCoefficientElements();
     }
-    AddMassIntegrator(m, fespace, q);
+    AddMassIntegrator(m, fespace, q, field);
     return m.PartialAssemble();
   };
   const auto nu =
       mode_assembly::GetTransverseInvPermeability(mat_op.GetInvPermeability(), nullptr);
-  M_elec_n = Assemble(h1_fespace, mat_op.GetPermittivityScalar(), nullptr);
-  M_mag_t = Assemble(nd_fespace, nu, nullptr);
+  M_elec_n = Assemble(h1_fespace, mat_op.GetPermittivityScalar(), nullptr,
+                      mat_op.GetPermittivityField());
+  M_mag_t = Assemble(nd_fespace, nu, nullptr, mat_op.GetPermeabilityField());
   D_n.SetSize(M_elec_n->Height());
   D_n.UseDevice(true);
   for (const auto &[idx, data] : postpro.energy)
   {
-    M_n_i.emplace(idx, std::make_pair(Assemble(h1_fespace, mat_op.GetPermittivityScalar(),
-                                               &data.attributes),
-                                      Assemble(nd_fespace, nu, &data.attributes)));
+    M_n_i.emplace(idx,
+                  std::make_pair(Assemble(h1_fespace, mat_op.GetPermittivityScalar(),
+                                          &data.attributes, mat_op.GetPermittivityField()),
+                                 Assemble(nd_fespace, nu, &data.attributes,
+                                          mat_op.GetPermeabilityField())));
   }
   SetUpFrequencyDependentForms(postpro, mat_op, h1_fespace, {}, M_elec_n_fd, M_elec_n_fd_i);
 }

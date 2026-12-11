@@ -8,6 +8,7 @@
 #include "fem/fespace.hpp"
 #include "fem/libceed/basis.hpp"
 #include "fem/libceed/ceed.hpp"
+#include "fem/materialfield.hpp"
 #include "fem/mesh.hpp"
 #include "utils/omp.hpp"
 
@@ -99,7 +100,7 @@ BilinearForm::PartialAssemble(const FiniteElementSpace &trial_fespace,
         subsets.emplace_back(std::nullopt);
         continue;
       }
-      if (!skip_zero_coeff_elems)
+      if (!skip_zero_coeff_elems || integ->GetMaterialField())
       {
         subsets.emplace_back(ceed::CeedElementSubset::Full);
         continue;
@@ -138,6 +139,19 @@ BilinearForm::PartialAssemble(const FiniteElementSpace &trial_fespace,
     }
   }
 
+  // Warm material field quadrature data (which is independent of the FE space order)
+  // before the parallel region so that the per-thread lookups below are read-only.
+  for (const auto &integ : domain_integs)
+  {
+    if (const MaterialField *field = integ->GetMaterialField())
+    {
+      for (Ceed ceed : ceed::internal::GetCeedObjects())
+      {
+        field->WarmCache(ceed, mesh);
+      }
+    }
+  }
+
   // Assemble the libCEED operator in parallel, each thread builds a composite operator.
   // This should work fine if some threads create an empty operator (no elements or boundary
   // elements).
@@ -172,6 +186,9 @@ BilinearForm::PartialAssemble(const FiniteElementSpace &trial_fespace,
           {
             continue;
           }
+          MFEM_VERIFY(!integ->GetMaterialField() ||
+                          (!use_bdr && *subset == ceed::CeedElementSubset::Full),
+                      "Material fields require the full domain element set!");
           CeedElemRestriction trial_restr =
               trial_fespace.GetCeedElemRestriction(ceed, geom, data, *subset);
           CeedElemRestriction test_restr =
@@ -180,14 +197,20 @@ BilinearForm::PartialAssemble(const FiniteElementSpace &trial_fespace,
           CeedOperator sub_op, sub_op_t = nullptr;
           integ->SetMapTypes(trial_map_type, test_map_type);
           integ->Assemble(ceed, trial_restr, test_restr, trial_basis, test_basis,
-                          data.geom_data, data.GetGeomDataRestriction(*subset), &sub_op);
+                          data.geom_data, data.GetGeomDataRestriction(*subset),
+                          integ->GetMaterialField() ? &integ->GetMaterialField()->GetData(
+                                                          ceed, geom, data.indices)
+                                                    : nullptr,
+                          &sub_op);
           if (!integs_t.empty() && integs_t[i])
           {
+            MFEM_VERIFY(!integ->GetMaterialField(),
+                        "Explicit transpose assembly does not support material fields!");
             // The transposed form maps the test space to the trial space.
             integs_t[i]->SetMapTypes(test_map_type, trial_map_type);
             integs_t[i]->Assemble(ceed, test_restr, trial_restr, test_basis, trial_basis,
                                   data.geom_data, data.GetGeomDataRestriction(*subset),
-                                  &sub_op_t);
+                                  nullptr, &sub_op_t);
           }
           else if (!integs_t.empty())
           {
@@ -226,17 +249,21 @@ BilinearForm::PartialAssemble(const FiniteElementSpace &trial_fespace,
             continue;
           }
           const auto &integ = domain_integs[k];
+          MFEM_VERIFY(!integ->GetMaterialField(),
+                      "Restricted assembly does not support material fields!");
           CeedOperator sub_op, sub_op_t = nullptr;
           integ->SetMapTypes(trial_map_type, test_map_type);
           integ->Assemble(ceed, trial_restr, test_restr, trial_basis, test_basis,
-                          data.geom_data, data.geom_data_restr, &sub_op);
+                          data.geom_data, data.geom_data_restr, nullptr, &sub_op);
           if (!domain_integs_t.empty() && domain_integs_t[k])
           {
+            MFEM_VERIFY(!integ->GetMaterialField(),
+                        "Explicit transpose assembly does not support material fields!");
             // The transposed form maps the test space to the trial space.
             domain_integs_t[k]->SetMapTypes(test_map_type, trial_map_type);
             domain_integs_t[k]->Assemble(ceed, test_restr, trial_restr, test_basis,
                                          trial_basis, data.geom_data, data.geom_data_restr,
-                                         &sub_op_t);
+                                         nullptr, &sub_op_t);
           }
           else if (!domain_integs_t.empty())
           {

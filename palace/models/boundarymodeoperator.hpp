@@ -27,7 +27,7 @@ class SurfaceTerms;
 class BoundaryModeOperator
 {
 public:
-  // Caller owns mat_op; it must outlive this operator.
+  // The caller owns mat_op and keeps it alive for the lifetime of this operator.
   BoundaryModeOperator(const IoData &iodata, const std::vector<std::unique_ptr<Mesh>> &mesh,
                        const MaterialOperator &mat_op);
 

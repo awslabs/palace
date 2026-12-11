@@ -5,6 +5,7 @@
 
 #include "fem/libceed/coefficient.hpp"
 #include "fem/libceed/integrator.hpp"
+#include "fem/materialfield.hpp"
 
 #include "fem/qfunctions/h1_qf.h"
 #include "fem/qfunctions/l2_qf.h"
@@ -18,7 +19,9 @@ using namespace ceed;
 void MassIntegrator::Assemble(Ceed ceed, CeedElemRestriction trial_restr,
                               CeedElemRestriction test_restr, CeedBasis trial_basis,
                               CeedBasis test_basis, CeedVector geom_data,
-                              CeedElemRestriction geom_data_restr, CeedOperator *op) const
+                              CeedElemRestriction geom_data_restr,
+                              const CeedMaterialFieldData *field_data,
+                              CeedOperator *op) const
 {
   CeedQFunctionInfo info;
   info.assemble_q_data = assemble_q_data;
@@ -34,7 +37,15 @@ void MassIntegrator::Assemble(Ceed ceed, CeedElemRestriction trial_restr,
   // the quadrature weights.
   const bool trial_l2 = (trial_map_type == mfem::FiniteElement::INTEGRAL),
              test_l2 = (test_map_type == mfem::FiniteElement::INTEGRAL);
-  if (trial_l2 && test_l2)
+  if (field_data)
+  {
+    MFEM_VERIFY(trial_num_comp == 1 && trial_l2 == test_l2,
+                "Material fields require matching scalar VALUE or INTEGRAL mass spaces!");
+    info.apply_qf = trial_l2 ? f_apply_l2_field_1 : f_apply_h1_field_1;
+    info.apply_qf_path = PalaceQFunctionRelativePath(trial_l2 ? f_apply_l2_field_1_loc
+                                                              : f_apply_h1_field_1_loc);
+  }
+  else if (trial_l2 && test_l2)
   {
     switch (trial_num_comp)
     {
@@ -101,7 +112,7 @@ void MassIntegrator::Assemble(Ceed ceed, CeedElemRestriction trial_restr,
   auto ctx = PopulateCoefficientContext(trial_num_comp, Q, transpose);
   AssembleCeedOperator(info, (void *)ctx.data(), ctx.size() * sizeof(CeedIntScalar), ceed,
                        trial_restr, test_restr, trial_basis, test_basis, geom_data,
-                       geom_data_restr, op);
+                       geom_data_restr, field_data, op);
 }
 
 }  // namespace palace

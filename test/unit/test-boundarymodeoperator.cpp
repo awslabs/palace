@@ -24,6 +24,7 @@
 #include "drivers/boundarymodesolver.hpp"
 
 #include "fem/fespace.hpp"
+#include "fem/materialfield.hpp"
 #include "fem/mesh.hpp"
 #include "fixtures.hpp"
 #include "linalg/vector.hpp"
@@ -215,7 +216,8 @@ ModeResult SolveRectangularModes(double width, double height, double freq_ghz,
 // the BoundaryMode driver, which uses p-multigrid preconditioning when mg_max_levels > 1.
 std::vector<std::complex<double>>
 SolveRectangularModesMultigrid(int mg_max_levels,
-                               const std::function<void(IoData &)> &configure_bcs)
+                               const std::function<void(IoData &)> &configure_bcs,
+                               bool use_fields = false)
 {
   constexpr double width = 1000.0, height = 500.0, freq_ghz = 100.0, eig_tol = 1.0e-8;
   constexpr int order = 2, num_modes = 1;
@@ -247,7 +249,32 @@ SolveRectangularModesMultigrid(int mg_max_levels,
       std::make_unique<Mesh>(std::make_unique<mfem::ParMesh>(comm, *serial_mesh)));
   iodata.CheckConfiguration();
 
-  MaterialOperator mat_op(iodata, *mesh.back());
+  // Optional constant material fields matching the config material (epsilon_r = 4,
+  // mu_r = 1), used to exercise the GridFunction coefficient path end to end.
+  std::unique_ptr<mfem::L2_FECollection> l2_fec;
+  std::unique_ptr<mfem::ParFiniteElementSpace> l2_fes;
+  std::unique_ptr<mfem::ParGridFunction> eps_gf, mu_gf;
+  std::unique_ptr<MaterialField> eps_field, muinv_field;
+  if (use_fields)
+  {
+    l2_fec = std::make_unique<mfem::L2_FECollection>(0, mesh.back()->Dimension());
+    l2_fes =
+        std::make_unique<mfem::ParFiniteElementSpace>(&mesh.back()->Get(), l2_fec.get());
+    eps_gf = std::make_unique<mfem::ParGridFunction>(l2_fes.get());
+    mu_gf = std::make_unique<mfem::ParGridFunction>(l2_fes.get());
+    mfem::Array<int> dofs;
+    for (int e = 0; e < mesh.back()->GetNE(); e++)
+    {
+      l2_fes->GetElementDofs(e, dofs);
+      (*eps_gf)(dofs[0]) = 1.0;
+      (*mu_gf)(dofs[0]) = 1.0;
+    }
+    eps_field = std::make_unique<MaterialField>(*eps_gf);
+    muinv_field = std::make_unique<MaterialField>(*mu_gf, true);
+  }
+
+  MaterialOperator mat_op(iodata, *mesh.back(), std::move(eps_field),
+                          std::move(muinv_field));
   BoundaryModeOperator mode_op(iodata, mesh, mat_op);
   REQUIRE(mode_op.GetNDSpaceHierarchy().GetNumLevels() ==
           static_cast<std::size_t>(mg_max_levels));
@@ -275,6 +302,77 @@ SolveRectangularModesMultigrid(int mg_max_levels,
     kn.push_back(mode_solver.GetPropagationConstant(i));
   }
   return kn;
+}
+
+// Fundamental TE mode of a planar parabolic-index slab waveguide,
+//   eps_r(x) = eps_c - ((x - W)/x0)^2,   x in [0, 2W], y in [0, H],
+// with PEC walls. The permittivity is supplied as a GridFunction field, exactly
+// representable in an order-2 H1 space. The analytic dispersion of the full vector TE
+// problem is kn^2 = omega^2 eps_c - (2m+1) omega / x0 (Hermite-Gaussian modes); the mode is
+// uniform in y with E normal to the y-walls, so PEC there is satisfied exactly, and the
+// Gaussian tail makes the PEC truncation error exponentially small for W >> sqrt(x0/omega).
+std::complex<double> SolveParabolicSlabMode(int nx, int ny, int order, double W, double H,
+                                            double x0, double eps_c, double omega,
+                                            int mg_max_levels = 1)
+{
+  const double kn_exact = std::sqrt(omega * omega * eps_c - omega / x0);
+  MPI_Comm comm = Mpi::World();
+  Units units(1.0, 1.0);
+  IoData iodata(units);
+  iodata.problem.type = ProblemType::BOUNDARYMODE;
+  iodata.model.L0 = 1.0;
+  iodata.model.Lc = 1.0;
+  auto &material = iodata.domains.materials.emplace_back();
+  material.attributes = {1};
+  material.epsilon_r.s = {eps_c, eps_c, eps_c};
+  iodata.boundaries.pec.attributes = {1, 2, 3, 4};
+  iodata.solver.order = order;
+  iodata.solver.boundary_mode.n = 1;
+  iodata.solver.boundary_mode.tol = 1.0e-11;
+  iodata.solver.linear.tol = 1.0e-12;
+  iodata.solver.linear.max_it = 200;
+  iodata.solver.linear.mg_max_levels = mg_max_levels;
+
+  auto serial_mesh = std::make_unique<mfem::Mesh>(
+      mfem::Mesh::MakeCartesian2D(nx, ny, mfem::Element::QUADRILATERAL, false, 2.0 * W, H));
+  iodata.NondimensionalizeInputs(serial_mesh);
+  iodata.solver.boundary_mode.freq =
+      iodata.units.Dimensionalize<Units::ValueType::FREQUENCY>(omega / (2.0 * M_PI));
+  std::vector<std::unique_ptr<Mesh>> mesh;
+  mesh.push_back(
+      std::make_unique<Mesh>(std::make_unique<mfem::ParMesh>(comm, *serial_mesh)));
+  iodata.CheckConfiguration();
+
+  // Permittivity field on an order-2 H1 space (the parabola is exactly representable).
+  mfem::H1_FECollection eps_fec(2, mesh.back()->Dimension());
+  mfem::ParFiniteElementSpace eps_fes(&mesh.back()->Get(), &eps_fec);
+  mfem::ParGridFunction eps_gf(&eps_fes);
+  mfem::FunctionCoefficient eps_coeff(
+      [W, x0, eps_c](const mfem::Vector &x)
+      {
+        const double t = (x(0) - W) / x0;
+        return 1.0 - t * t / eps_c;
+      });
+  eps_gf.ProjectCoefficient(eps_coeff);
+  MaterialOperator mat_op(iodata, *mesh.back(), std::make_unique<MaterialField>(eps_gf));
+  BoundaryModeOperator mode_op(iodata, mesh, mat_op);
+
+  const int nd_size = mode_op.GetNDTrueVSize();
+  mfem::Array<int> dbc_tdof_list;
+  dbc_tdof_list.Append(mode_op.GetNDDbcTDofLists().back());
+  for (auto tdof : mode_op.GetH1DbcTDofLists().back())
+  {
+    dbc_tdof_list.Append(nd_size + tdof);
+  }
+
+  constexpr int num_modes = 1, num_vec = 16;
+  ModeEigenSolver mode_solver(mode_op, dbc_tdof_list, num_modes, num_vec,
+                              iodata.solver.boundary_mode.tol,
+                              EigenvalueSolver::WhichType::LARGEST_MAGNITUDE,
+                              iodata.solver.linear, iodata.solver.boundary_mode.type, 0);
+  auto result = mode_solver.Solve(omega, -kn_exact * kn_exact);
+  REQUIRE(result.num_converged >= 1);
+  return mode_solver.GetPropagationConstant(0);
 }
 
 // Components of the 2D mode eigenproblem matrix for a W × H rectangle (MakeCartesian2D
@@ -1243,6 +1341,259 @@ TEST_CASE("ModeEigenSolver p-multigrid preconditioning", "[boundarymodeoperator]
           imp.Ls = 1.0e-8;
         });
   }
+}
+
+TEST_CASE_METHOD(palace::test::SharedTempDir,
+                 "BoundaryMode distributes Gmsh material fields",
+                 "[boundarymodeoperator][gridfunctionio][Serial][Parallel]")
+{
+  const auto comm = Mpi::World();
+  const auto msh = temp_dir / "section.msh";
+  const auto field_file = temp_dir / "fields.msh";
+  const std::string variant = GENERATE("lossy", "TE", "TM", "core", "cracked");
+  CAPTURE(variant);
+  const bool lossy = variant == "lossy", core = variant == "core",
+             cracked = variant == "cracked";
+  std::vector<double> energy[2];
+  double indicator_norm[2] = {};
+  const double width = lossy ? 3.7 : 12.0, height = lossy ? 1.3 : 0.25;
+  constexpr double eps = 4.0, mu = 2.0;
+  if (Mpi::Root(comm))
+  {
+    auto mesh = mfem::Mesh::MakeCartesian2D(lossy ? 12 : 96, lossy ? 4 : 3,
+                                            mfem::Element::TRIANGLE, true, width, height);
+    std::ofstream out(msh);
+    out.precision(17);
+    out << "$MeshFormat\n2.2 0 8\n$EndMeshFormat\n$Nodes\n" << mesh.GetNV() << '\n';
+    for (int v = 0; v < mesh.GetNV(); v++)
+    {
+      const auto *x = mesh.GetVertex(v);
+      out << v + 1 << ' ' << x[0] << ' ' << x[1] << " 0\n";
+    }
+    std::vector<int> crack_vertices;
+    if (cracked)
+    {
+      for (int v = 0; v < mesh.GetNV(); ++v)
+      {
+        if (mesh.GetVertex(v)[0] == 6.0)
+        {
+          crack_vertices.push_back(v);
+        }
+      }
+      std::ranges::sort(crack_vertices, {}, [&](int v) { return mesh.GetVertex(v)[1]; });
+      REQUIRE(crack_vertices.size() == 4);
+    }
+    const int num_cracks = cracked ? static_cast<int>(crack_vertices.size()) - 1 : 0;
+    out << "$EndNodes\n$Elements\n" << mesh.GetNBE() + mesh.GetNE() + num_cracks << '\n';
+    mfem::Array<int> vertices;
+    for (int e = 0; e < mesh.GetNBE(); e++)
+    {
+      mesh.GetBdrElementVertices(e, vertices);
+      const int attr =
+          mesh.GetVertex(vertices[0])[1] == mesh.GetVertex(vertices[1])[1] ? 3 : 2;
+      out << e + 1 << " 1 2 " << attr << ' ' << attr << ' ' << vertices[0] + 1 << ' '
+          << vertices[1] + 1 << '\n';
+    }
+    for (int e = 0; e < num_cracks; ++e)
+    {
+      out << mesh.GetNBE() + e + 1 << " 1 2 4 4 " << crack_vertices[e] + 1 << ' '
+          << crack_vertices[e + 1] + 1 << '\n';
+    }
+    for (int e = 0; e < mesh.GetNE(); e++)
+    {
+      mesh.GetElementVertices(e, vertices);
+      const double x = (mesh.GetVertex(vertices[0])[0] + mesh.GetVertex(vertices[1])[0] +
+                        mesh.GetVertex(vertices[2])[0]) /
+                       3.0;
+      const int attr = core && (x < 5.0 || x > 7.0) ? 2 : 1;
+      out << mesh.GetNBE() + num_cracks + e + 1 << " 2 2 " << attr << ' ' << attr << ' '
+          << vertices[0] + 1 << ' ' << vertices[1] + 1 << ' ' << vertices[2] + 1 << '\n';
+    }
+    out << "$EndElements\n";
+
+    std::vector<int> field_vertices;
+    for (int v = mesh.GetNV() - 1; v >= 0; --v)
+    {
+      const double x = mesh.GetVertex(v)[0];
+      if (!core || (x >= 5.0 && x <= 7.0))
+      {
+        field_vertices.push_back(v);
+      }
+    }
+    std::ofstream fields(field_file);
+    fields.precision(12);
+    fields << "$MeshFormat\n2.2 0 8\n$EndMeshFormat\n$Nodes\n"
+           << field_vertices.size() << '\n';
+    for (int v : field_vertices)
+    {
+      const auto *x = mesh.GetVertex(v);
+      fields << v + 1 << ' ' << x[0] << ' ' << x[1] << " 0\n";
+    }
+    fields << "$EndNodes\n";
+    for (const std::string name : {"eps", "mu"})
+    {
+      fields << "$NodeData\n1\n\"" << name << "\"\n1\n0\n3\n0\n1\n"
+             << field_vertices.size() << '\n';
+      for (int v : field_vertices)
+      {
+        const double x = mesh.GetVertex(v)[0] - 6.0;
+        const double value = name == "eps"
+                                 ? eps - (lossy ? 0.0 : std::pow(x / 4.0, 2))
+                                 : (lossy ? mu : 1.0 + 0.5 * std::exp(-x * x / 4.0));
+        fields << v + 1 << ' ' << value << '\n';
+      }
+      fields << "$EndNodeData\n";
+    }
+  }
+  Mpi::Barrier(comm);
+  auto Solve = [&](bool use_fields)
+  {
+    using nlohmann::json;
+    const auto output = temp_dir / (use_fields ? "fields" : "constants");
+    if (Mpi::Root(comm))
+    {
+      fs::create_directory(output);
+    }
+    Mpi::Barrier(comm);
+    json material = {{"Attributes", {1}},
+                     {"Permittivity", use_fields ? 1.0 : eps},
+                     {"Permeability", use_fields ? 1.0 : mu},
+                     {"LossTan", lossy ? 1.0e-3 : 0.0}};
+    json mode = {{"Freq", lossy ? 50.0 : 299792.458}, {"Save", 0}, {"N", 1}};
+    if (lossy)
+    {
+      mode["Target"] = 2.8;
+    }
+    if (use_fields)
+    {
+      material["Permittivity"] = {{"File", field_file.string()}};
+      if (!core)
+      {
+        material["Permeability"] = {{"File", field_file.string()}, {"Name", "mu"}};
+      }
+    }
+    json setup = {{"Problem", {{"Type", "BoundaryMode"}, {"Output", output.string()}}},
+                  {"Model", {{"Mesh", msh.string()}, {"L0", lossy ? 0.01 : 1.0e-6}}},
+                  {"Domains", {{"Materials", json::array({material})}}},
+                  {"Boundaries", {{"PEC", {{"Attributes", {2, 3}}}}}},
+                  {"Solver", {{"Order", lossy ? 2 : 3}, {"BoundaryMode", mode}}}};
+    if (variant == "TM")
+    {
+      setup["Boundaries"]["PEC"]["Attributes"] = {2};
+      setup["Boundaries"]["PMC"]["Attributes"] = {3};
+    }
+    if (core)
+    {
+      setup["Domains"]["Materials"].push_back({{"Attributes", {2}}, {"Permittivity", 2.0}});
+    }
+    if (cracked)
+    {
+      setup["Boundaries"]["PMC"]["Attributes"] = {4};
+    }
+    setup["Domains"]["Postprocessing"]["Energy"] =
+        json::array({{{"Index", 1}, {"Attributes", {1}}}});
+    IoData iodata(setup, false);
+    Run(iodata, comm, 1);
+    CHECK(iodata.boundaries.cracked_attributes.contains(4) == cracked);
+    std::complex<double> n_eff;
+    if (Mpi::Root(comm))
+    {
+      TableWithCSVFile modes((output / "mode-kn.csv").string(), true);
+      REQUIRE(modes.table[3].data.size() == 1);
+      n_eff = {modes.table[3].data[0], modes.table[4].data[0]};
+      TableWithCSVFile energies((output / "domain-E.csv").string(), true);
+      for (int i = 1; i < 3; ++i)
+      {
+        REQUIRE(energies.table[i].data.size() == 1);
+        energy[use_fields].push_back(energies.table[i].data[0]);
+        CHECK(energy[use_fields].back() > 0.0);
+      }
+      TableWithCSVFile indicators((output / "error-indicators.csv").string(), true);
+      REQUIRE(indicators.table[0].data.size() == 1);
+      indicator_norm[use_fields] = indicators.table[0].data[0];
+      CHECK(indicator_norm[use_fields] > 0.0);
+    }
+    return n_eff;
+  };
+  const auto constant = lossy ? Solve(false) : std::complex<double>{};
+  const auto field = Solve(true);
+  if (Mpi::Root(comm))
+  {
+    if (lossy)
+    {
+      CHECK_THAT(field.real(), WithinRel(constant.real(), 1.0e-8));
+      CHECK_THAT(field.imag(), WithinAbs(constant.imag(), 1.0e-10));
+      CHECK_THAT(indicator_norm[1], WithinRel(indicator_norm[0], 1.0e-6));
+      for (int i = 0; i < 2; ++i)
+      {
+        CHECK_THAT(energy[1][i], WithinRel(energy[0][i], 1.0e-8));
+      }
+    }
+    else
+    {
+      // A 1D finite-volume solve with the same piecewise-linear epsilon and mu, followed
+      // by Richardson extrapolation from 6144 and 12288 cells. TE uses inverse mu for
+      // diffusion and mass, and TM uses inverse epsilon.
+      const double expected =
+          core ? 1.984868430747 : (variant == "TM" ? 2.424410028437 : 2.424076851951);
+      CHECK_THAT(field.real(), WithinAbs(expected, 3.0e-7));
+      CHECK_THAT(field.imag(), WithinAbs(0.0, 1.0e-10));
+    }
+  }
+}
+
+TEST_CASE("BoundaryModeOperator constant material field equivalence",
+          "[boundarymodeoperator][Serial]")
+{
+  // A constant GridFunction material field matching the config material must reproduce the
+  // default material assembly through the full BoundaryModeOperator path.
+  const auto direct = SolveRectangularModesMultigrid(1, [](IoData &) {});
+  const auto fields = SolveRectangularModesMultigrid(1, [](IoData &) {}, true);
+  REQUIRE(direct.size() >= 1);
+  REQUIRE(fields.size() >= 1);
+  CHECK_THAT(fields[0].real(), WithinRel(direct[0].real(), 1.0e-8));
+  CHECK_THAT(fields[0].imag(), WithinAbs(direct[0].imag(), 1.0e-10));
+}
+
+TEST_CASE("BoundaryModeOperator parabolic-index slab convergence",
+          "[boundarymodeoperator][Serial]")
+{
+  // eps_r(x) = eps_c - ((x - W)/x0)^2 with eps_c = 4, x0 = 1, omega = 1; the analytic
+  // fundamental TE propagation constant is kn = sqrt(omega^2 eps_c - omega/x0) = sqrt(3).
+  constexpr double W = 6.0, H = 1.0, x0 = 1.0, eps_c = 4.0, omega = 1.0;
+  const double kn_exact = std::sqrt(omega * omega * eps_c - omega / x0);
+
+  double prev_err = std::numeric_limits<double>::infinity();
+  for (int nx : {16, 32, 64})
+  {
+    const auto kn = SolveParabolicSlabMode(nx, 1, 2, W, H, x0, eps_c, omega);
+    REQUIRE(std::abs(kn.imag()) < 1.0e-6 * kn_exact);
+    const double err = std::abs(kn.real() - kn_exact);
+    CAPTURE(nx, kn.real(), kn_exact, err);
+    // Order-2 ND elements give an O(h^4) eigenvalue error; require at least a factor of 8
+    // per uniform refinement.
+    if (std::isfinite(prev_err))
+    {
+      CHECK(err < prev_err / 8.0);
+    }
+    prev_err = err;
+  }
+  CHECK(prev_err < 5.0e-6);
+}
+
+TEST_CASE("BoundaryModeOperator parabolic-index slab p-multigrid with fields",
+          "[boundarymodeoperator][Serial]")
+{
+  // The direct and field-aware p-multigrid solves converge to the same mode.
+  constexpr double W = 6.0, H = 1.0, x0 = 1.0, eps_c = 4.0, omega = 1.0;
+  const double kn_exact = std::sqrt(omega * omega * eps_c - omega / x0);
+  const auto direct = SolveParabolicSlabMode(16, 1, 2, W, H, x0, eps_c, omega, 1);
+  const auto multigrid = SolveParabolicSlabMode(16, 1, 2, W, H, x0, eps_c, omega, 2);
+  CAPTURE(direct, multigrid, kn_exact);
+  REQUIRE(std::abs(multigrid.imag()) < 1.0e-6 * kn_exact);
+  CHECK_THAT(multigrid.real(), WithinRel(direct.real(), 1.0e-6));
+  CHECK_THAT(multigrid.imag(), WithinAbs(direct.imag(), 1.0e-8));
+  CHECK_THAT(direct.real(), WithinRel(kn_exact, 1.0e-2));
 }
 
 TEST_CASE("ModeEigenSolver preconditioners of lossy modes",

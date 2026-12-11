@@ -6,6 +6,7 @@
 #include <string>
 #include <ceed/backend.h>
 #include <mfem.hpp>
+#include "fem/materialfield.hpp"
 #include "utils/diagnostic.hpp"
 
 PalacePragmaDiagnosticPush
@@ -460,8 +461,12 @@ void AssembleCeedOperator(const CeedQFunctionInfo &info, void *ctx, std::size_t 
                           Ceed ceed, CeedElemRestriction trial_restr,
                           CeedElemRestriction test_restr, CeedBasis trial_basis,
                           CeedBasis test_basis, CeedVector geom_data,
-                          CeedElemRestriction geom_data_restr, CeedOperator *op)
+                          CeedElemRestriction geom_data_restr,
+                          const CeedMaterialFieldData *field_data, CeedOperator *op)
 {
+  MFEM_VERIFY(!(field_data && info.assemble_q_data),
+              "Material field coefficients cannot be combined with quadrature data "
+              "assembly!");
   // If we are going to be assembling the quadrature data, construct the storage vector for
   // it (to be owned by the operator).
   CeedVector q_data = nullptr;
@@ -502,6 +507,11 @@ void AssembleCeedOperator(const CeedQFunctionInfo &info, void *ctx, std::size_t 
   if (!info.assemble_q_data)
   {
     AddQFunctionActiveInputs(info.trial_ops, ceed, trial_basis, apply_qf);
+    if (field_data)
+    {
+      PalaceCeedCall(ceed,
+                     CeedQFunctionAddInput(apply_qf, "coeff_data", 1, CEED_EVAL_NONE));
+    }
     AddQFunctionActiveOutputs(info.test_ops, ceed, test_basis, apply_qf);
   }
   else
@@ -526,6 +536,11 @@ void AssembleCeedOperator(const CeedQFunctionInfo &info, void *ctx, std::size_t 
   if (!info.assemble_q_data)
   {
     AddOperatorActiveInputFields(info.trial_ops, ceed, trial_restr, trial_basis, *op);
+    if (field_data)
+    {
+      PalaceCeedCall(ceed, CeedOperatorSetField(*op, "coeff_data", field_data->data_restr,
+                                                CEED_BASIS_NONE, field_data->data));
+    }
     AddOperatorActiveOutputFields(info.test_ops, ceed, test_restr, test_basis, *op);
   }
   else
@@ -588,7 +603,8 @@ void AssembleCeedElementErrorIntegrator(
     CeedVector input1, CeedVector input2, CeedElemRestriction input1_restr,
     CeedElemRestriction input2_restr, CeedBasis input1_basis, CeedBasis input2_basis,
     CeedElemRestriction mesh_elem_restr, CeedVector geom_data,
-    CeedElemRestriction geom_data_restr, CeedOperator *op)
+    CeedElemRestriction geom_data_restr, CeedOperator *op,
+    const CeedMaterialFieldData *field_data)
 {
   MFEM_VERIFY(!info.assemble_q_data,
               "Quadrature interpolator does not support quadrature data assembly!");
@@ -625,6 +641,10 @@ void AssembleCeedElementErrorIntegrator(
   }
   AddQFunctionActiveInputs(info.trial_ops, ceed, input1_basis, apply_qf, "u_1");
   AddQFunctionActiveInputs(info.test_ops, ceed, input2_basis, apply_qf, "u_2");
+  if (field_data)
+  {
+    PalaceCeedCall(ceed, CeedQFunctionAddInput(apply_qf, "coeff_data", 1, CEED_EVAL_NONE));
+  }
   PalaceCeedCall(ceed, CeedQFunctionAddOutput(apply_qf, "v", 1, CEED_EVAL_INTERP));
 
   // Create the operator.
@@ -642,6 +662,11 @@ void AssembleCeedElementErrorIntegrator(
                                input1);
   AddOperatorActiveInputFields(info.test_ops, ceed, input2_restr, input2_basis, *op, "u_2",
                                input2);
+  if (field_data)
+  {
+    PalaceCeedCall(ceed, CeedOperatorSetField(*op, "coeff_data", field_data->data_restr,
+                                              CEED_BASIS_NONE, field_data->data));
+  }
   PalaceCeedCall(ceed, CeedOperatorSetField(*op, "v", mesh_elem_restr, mesh_elem_basis,
                                             CEED_VECTOR_ACTIVE));
 
@@ -657,7 +682,8 @@ void AssembleCeedElementErrorIntegrator(const CeedQFunctionInfo &info, void *ctx
                                         CeedElemRestriction mesh_elem_restr,
                                         CeedVector geom_data,
                                         CeedElemRestriction geom_data_restr,
-                                        CeedOperator *op, CeedQFunctionContext *ctx_out)
+                                        CeedOperator *op, CeedQFunctionContext *ctx_out,
+                                        const CeedMaterialFieldData *field_data)
 {
   MFEM_VERIFY(!info.assemble_q_data,
               "Quadrature interpolator does not support quadrature data assembly!");
@@ -700,6 +726,10 @@ void AssembleCeedElementErrorIntegrator(const CeedQFunctionInfo &info, void *ctx
     AddQFunctionActiveInputs(info.trial_ops, ceed, inputs[k].basis, apply_qf,
                              "u_" + std::to_string(k + 1));
   }
+  if (field_data)
+  {
+    PalaceCeedCall(ceed, CeedQFunctionAddInput(apply_qf, "coeff_data", 1, CEED_EVAL_NONE));
+  }
   PalaceCeedCall(ceed, CeedQFunctionAddOutput(apply_qf, "v", 1, CEED_EVAL_INTERP));
 
   PalaceCeedCall(ceed, CeedOperatorCreate(ceed, apply_qf, nullptr, nullptr, op));
@@ -711,6 +741,11 @@ void AssembleCeedElementErrorIntegrator(const CeedQFunctionInfo &info, void *ctx
   {
     AddOperatorActiveInputFields(info.trial_ops, ceed, inputs[k].restr, inputs[k].basis,
                                  *op, "u_" + std::to_string(k + 1), inputs[k].vec);
+  }
+  if (field_data)
+  {
+    PalaceCeedCall(ceed, CeedOperatorSetField(*op, "coeff_data", field_data->data_restr,
+                                              CEED_BASIS_NONE, field_data->data));
   }
   PalaceCeedCall(ceed, CeedOperatorSetField(*op, "v", mesh_elem_restr, mesh_elem_basis,
                                             CEED_VECTOR_ACTIVE));
