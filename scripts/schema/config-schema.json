@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "urn:palace:schema:6-8-0",
+  "$id": "urn:palace:schema:6-8-1",
   "title": "Configuration File Schema",
   "description": "Palace configuration file schema for 3D electromagnetic simulations.",
   "type": "object",
@@ -1747,9 +1747,8 @@
       ],
       "properties": {
         "Index": {
-          "type": "integer",
-          "description": "Index of this lumped port, used in postprocessing output files. Must be unique across all port and source types.",
-          "exclusiveMinimum": 0
+          "$ref": "#/$defs/SourceIndex",
+          "description": "Index of this lumped port, used in postprocessing output files. Must be unique across all `LumpedPort`, `WavePort`, `FloquetPort`, `SurfaceCurrent`, `FluxLoop`, and `Terminal` entries."
         },
         "Attributes": {
           "$ref": "#/$defs/Attributes",
@@ -1847,9 +1846,8 @@
       ],
       "properties": {
         "Index": {
-          "type": "integer",
-          "description": "Index of this lumped port, used in postprocessing output files. Must be unique across all port and source types.",
-          "exclusiveMinimum": 0
+          "$ref": "#/$defs/SourceIndex",
+          "description": "Index of this lumped port, used in postprocessing output files. Must be unique across all `LumpedPort`, `WavePort`, `FloquetPort`, `SurfaceCurrent`, `FluxLoop`, and `Terminal` entries."
         },
         "Elements": {
           "type": "array",
@@ -2040,9 +2038,8 @@
       ],
       "properties": {
         "Index": {
-          "type": "integer",
-          "description": "Index of this wave port, used in postprocessing output files. Must be unique across all port and source types.",
-          "exclusiveMinimum": 0
+          "$ref": "#/$defs/SourceIndex",
+          "description": "Index of this wave port, used in postprocessing output files. Must be unique across all `LumpedPort`, `WavePort`, `FloquetPort`, `SurfaceCurrent`, `FluxLoop`, and `Terminal` entries."
         },
         "Attributes": {
           "$ref": "#/$defs/Attributes",
@@ -2179,9 +2176,8 @@
       ],
       "properties": {
         "Index": {
-          "type": "integer",
-          "description": "Index of this Floquet port, used in postprocessing output files. Must be unique across all port and source types.",
-          "exclusiveMinimum": 0
+          "$ref": "#/$defs/SourceIndex",
+          "description": "Index of this Floquet port, used in postprocessing output files. Must be unique across all `LumpedPort`, `WavePort`, `FloquetPort`, `SurfaceCurrent`, `FluxLoop`, and `Terminal` entries."
         },
         "Attributes": {
           "$ref": "#/$defs/Attributes",
@@ -2239,9 +2235,8 @@
       ],
       "properties": {
         "Index": {
-          "type": "integer",
-          "description": "Index of this surface current source, used in postprocessing output files. Must be unique across all port and source types.",
-          "exclusiveMinimum": 0
+          "$ref": "#/$defs/SourceIndex",
+          "description": "Index of this surface current source, used in postprocessing output files. Must be unique across all `LumpedPort`, `WavePort`, `FloquetPort`, `SurfaceCurrent`, `FluxLoop`, and `Terminal` entries."
         },
         "Attributes": {
           "$ref": "#/$defs/Attributes",
@@ -2282,9 +2277,8 @@
       ],
       "properties": {
         "Index": {
-          "type": "integer",
-          "description": "Index of this surface current source, used in postprocessing output files. Must be unique across all port and source types.",
-          "exclusiveMinimum": 0
+          "$ref": "#/$defs/SourceIndex",
+          "description": "Index of this surface current source, used in postprocessing output files. Must be unique across all `LumpedPort`, `WavePort`, `FloquetPort`, `SurfaceCurrent`, `FluxLoop`, and `Terminal` entries."
         },
         "Elements": {
           "type": "array",
@@ -2313,9 +2307,8 @@
       ],
       "properties": {
         "Index": {
-          "type": "integer",
-          "description": "Index of this flux loop, used in postprocessing output files.",
-          "exclusiveMinimum": 0
+          "$ref": "#/$defs/SourceIndex",
+          "description": "Index of this flux loop, used in postprocessing output files. Must be unique across all `LumpedPort`, `WavePort`, `FloquetPort`, `SurfaceCurrent`, `FluxLoop`, and `Terminal` entries."
         },
         "FilmAttributes": {
           "$ref": "#/$defs/Attributes",
@@ -2372,9 +2365,8 @@
       ],
       "properties": {
         "Index": {
-          "type": "integer",
-          "description": "Index of this terminal, used in postprocessing output files and to index the computed capacitance matrix.",
-          "exclusiveMinimum": 0
+          "$ref": "#/$defs/SourceIndex",
+          "description": "Index of this terminal, used in postprocessing output files and to index the computed capacitance matrix. Must be unique across all `LumpedPort`, `WavePort`, `FloquetPort`, `SurfaceCurrent`, `FluxLoop`, and `Terminal` entries."
         },
         "Attributes": {
           "$ref": "#/$defs/Attributes",
@@ -2638,6 +2630,12 @@
     "ExcitationIndex": {
       "type": "integer",
       "minimum": 0
+    },
+    "SourceIndex": {
+      "type": "integer",
+      "exclusiveMinimum": 0,
+      "x-palace-index-pool": "sources",
+      "description": "Index of a port or source of `config[\"Boundaries\"]` which names its output columns. The lumped ports, wave ports, Floquet ports, surface currents, flux loops, and terminals share one pool of these indices: each index must be unique across all of them."
     },
     "ExcitationAmplitude": {
       "type": "number",
