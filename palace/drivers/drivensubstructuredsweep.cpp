@@ -228,8 +228,8 @@ void DrivenSubstructuredSweep::SetUpModel()
                model_path, adaptive ? "up to " : "",
                adaptive ? iodata.solver.driven.adaptive_max_size : omega_sample.size(),
                model.excitations.size(), env_ports.size());
-    // The mesh of the region for online runs, with the environment's ports, and the record
-    // of the environment and of its part in that mesh.
+    // The mesh of the region alone for online runs, its collar with the environment's
+    // ports, and the record of the environment.
     std::vector<int> port_attrs;
     for (int p : env_ports)
     {
@@ -247,12 +247,13 @@ void DrivenSubstructuredSweep::SetUpModel()
         port_attrs.insert(port_attrs.end(), attrs.begin(), attrs.end());
       }
     }
-    const auto region_mesh = RegionMeshPath(model_path);
-    const std::vector<char> written = ds->WriteRegionMesh(
-        region_mesh, port_attrs, iodata.units.GetMeshLengthRelativeScale());
-    model.environment = EnvironmentRecord::Make(space_op.GetNDSpace().GetParMesh(),
-                                                sub.environment_attributes,
-                                                *iodata.resolved_config, written);
+    const auto &cracked = iodata.boundaries.cracked_attributes;
+    model.region_mesh = ds->WriteRegionMesh(
+        model_path, port_attrs, iodata.units.GetMeshLengthRelativeScale(), iodata.model.L0,
+        std::vector<int>(cracked.begin(), cracked.end()));
+    model.environment =
+        EnvironmentRecord::Make(space_op.GetNDSpace().GetParMesh(),
+                                sub.environment_attributes, *iodata.resolved_config);
   }
   if (save && first_freq > 0)
   {

@@ -3887,11 +3887,12 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
                  "A saved driven model continues from its complete records",
                  "[substructure][Serial]")
 {
-  // A model of two interface unknowns, an excitation and a port at three frequencies,
-  // interrupted while writing its third record, then cut to its first record by a restart
-  // at the second frequency.
+  // A model of two interface unknowns, an excitation and a port at three frequencies, with
+  // the records of its mesh of the region, interrupted while writing its third record, then
+  // cut to its first record by a restart at the second frequency, which keeps them.
   using Model = DrivenSubstructureModel;
   Model m;
+  m.region_mesh = {"Γ", "palace_collar 2 0\n", true};
   m.nG = 2;
   m.sig_w = 1;
   m.signatures = {0.25, 0.75};
@@ -3902,7 +3903,6 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
   m.environment.attributes = {2};
   m.environment.bdr_attributes = {3, 4};
   m.environment.moments = {{4.0, 1.0, 0.5, 0.25, 0.75, 0.3}};
-  m.environment.region_moments = {{2.0, 0.5, 0.25, 0.1, 0.4, 0.1}};
   m.environment.bdr_moments = {{2.0, 1.0, 0.5, 0.5, 1.0, 0.25},
                                {1.0, 0.5, 0.0, 0.25, 0.5, 0.1}};
   m.environment.config_hash = 11;
@@ -3937,6 +3937,10 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
   CHECK(m.NumRecords(path) == 2);
   Model saved;
   saved.ReadHeader(path, Mpi::World());
+  const auto region_mesh = [&]
+  { return ReadRegionMeshRecords(path).value_or(RegionMeshRecords{}); };
+  CHECK(region_mesh().interface == m.region_mesh.interface);
+  CHECK(region_mesh().collar == m.region_mesh.collar);
   CHECK(saved.environment.bdr_attributes == m.environment.bdr_attributes);
   CHECK(saved.environment.bdr_moments == m.environment.bdr_moments);
   CHECK(saved.environment.config_hash == m.environment.config_hash);
@@ -3965,6 +3969,12 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
   m.TruncateRecords(path, 1);
   CHECK(m.NumRecords(path) == 1);
   CHECK(test::ReadDrivenRecord(m, path, 0) == flat(1.0));
+  {
+    Model cut;
+    cut.ReadHeader(path, Mpi::World());
+    CHECK(region_mesh().interface == m.region_mesh.interface);
+    CHECK(region_mesh().collar == m.region_mesh.collar);
+  }
   m.AppendRecord(path, record(4.0), MPI_COMM_SELF);
   CHECK(m.NumRecords(path) == 2);
   CHECK(test::ReadDrivenRecord(m, path, 1) == flat(4.0));
@@ -3982,10 +3992,9 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
   other.environment.config_hash++;
   CHECK_FALSE(other.SameHeader(saved, 1.0e-10));
   other = m;
-  other.environment.region_moments[0][1] *= 1.0 + 1.0e-6;
+  other.environment.moments[0][1] *= 1.0 + 1.0e-6;
   CHECK_FALSE(other.SameHeader(saved, 1.0e-10));
-  other.environment.region_moments[0][1] =
-      m.environment.region_moments[0][1] * (1.0 + 1.0e-13);
+  other.environment.moments[0][1] = m.environment.moments[0][1] * (1.0 + 1.0e-13);
   CHECK(other.SameHeader(saved, 1.0e-10));
   other = m;
   other.omega[2] = 3.5;
@@ -5642,9 +5651,9 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
                  "Driven substructuring checks the environment against the model",
                  "[substructure][Serial][Parallel][Long]")
 {
-  // The record of the environment tells the mesh of the region from the full mesh, and
-  // rejects an environment refined, with another material, or with another resistance of
-  // its port on the mesh of the region (which holds no environment to fingerprint). The
+  // The record of the environment rejects an environment refined, with another material,
+  // or with another resistance of its port on the mesh of the region (which holds no
+  // environment to fingerprint). The
   // excitation of the environment's port is not its configuration: a sweep without it runs,
   // as does one with it on the mesh of the region, which fingerprints its sources there.
   RunDrivenSheetSquare(temp_dir, "Offline");
@@ -5875,9 +5884,9 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
                  "Driven substructuring mesh of the region takes no a priori refinement",
                  "[substructure][Serial][Parallel][Long]")
 {
-  // As in the static substructuring, the mesh of the region is written refined: an online
-  // run on it takes no a priori refinement, also of the region only (which leaves the
-  // written environment elements as they were).
+  // As in the static substructuring, the mesh of the region alone is against the offline
+  // run's Γ, as it refined it: an online run on it takes no a priori refinement, also of
+  // the region only.
   RunDrivenSheetSquare(temp_dir, "Offline");
   const std::string region_mesh = RegionMeshPath(DrivenModel(temp_dir).string());
   const json uniform = {{"UniformLevels", 1}},
@@ -5895,7 +5904,7 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
                                              config["Model"]["Mesh"] = region_mesh;
                                              config["Model"]["Refinement"] = refinement;
                                            }),
-                      Catch::Matchers::ContainsSubstring("is written refined"));
+                      Catch::Matchers::ContainsSubstring("takes no \"Refinement\""));
   }
 }
 

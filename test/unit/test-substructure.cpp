@@ -369,7 +369,7 @@ TEST_CASE("Environment records are those of any partition",
   auto port = config;
   port["Boundaries"]["LumpedPort"] = {
       {{"Index", 1}, {"R", 50.0}, {"Attributes", {5}}, {"Direction", "+Z"}}};
-  const auto q = EnvironmentRecord::Make(mesh, {2}, port, written);
+  const auto q = EnvironmentRecord::Make(mesh, {2}, port);
   CHECK(q.config_hash != r.config_hash);
   port["Boundaries"]["LumpedPort"][0]["Excitation"] = true;
   port["Boundaries"]["LumpedPort"][0]["ExcitationAmplitude"] = 2.0;

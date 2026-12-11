@@ -3597,8 +3597,8 @@ TEST_CASE("substructuring_driven_wave_inactive_online", "[Serial][Parallel][Regr
                                   opts);
 }
 
-// Online runs on the mesh of the region written by the offline run (with the environment's
-// ports), against the references of the online runs on the full mesh.
+// Online runs on the mesh of the region alone written by the offline run (whose collar holds
+// the environment's ports), against the references of the online runs on the full mesh.
 TEST_CASE("substructuring_driven_region", "[Serial][Parallel][GPU][Regression]")
 {
   palace::test::RegressionOptions opts;
