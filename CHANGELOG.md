@@ -277,6 +277,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     [PR 1355](https://github.com/awslabs/palace/pull/1355).
   - Fixed the PML quadrature unit test hanging on 3 or more MPI processes.
     [PR 1366](https://github.com/awslabs/palace/pull/1366).
+  - Fixed two unit tests that failed on some numbers of MPI processes because they checked
+    the values of each process: the boundary mode `Sn` test and the libCEED diagonal check.
+    [PR 1369](https://github.com/awslabs/palace/pull/1369).
 
 #### Documentation
 
