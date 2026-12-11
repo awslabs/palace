@@ -30,15 +30,15 @@ RECIPE_VERSION = "p10b-recipe-11"  # 2 (P10BC-R62, draft 7c2's F6): F4's dense C
 ENTRY_VERSION = 2   # the page's F6: THE ONE DEFAULT entry_version of a build, read by both families (P10BC-R142: page 7e's F8,
 # the cell arrays); version 1 only by a command's explicit --entry-version 1 (a test's, a fixture's)
 RECIPE_VERSION_V2 = "p10b-recipe-12"  # I1: a version-2 build's recipe (p10b-recipe-11 + the legs' CellMatrix key and F8's arrays)
-# THE FAR RECIPE: p10b-recipe-11 with (A) THE CUT'S CURE (a column boundary
-# of the own plane's thick mesh at each end of every owned stretch) and (B) THE FAR-MESH LAW IN ITS CAUTIOUS FORM (the far
-# forms below, one a cut: far_form). Only a plan that names it builds it (samples.json "recipe": recipe_of_plan); -11 / -12
-# stay the default and re-make every stored model to the byte.
+# THE FAR RECIPE: p10b-recipe-11 with (A) THE CUT'S CURE (a column boundary of the own plane's thick mesh at each end of
+# every owned stretch) and (B) THE FAR FORMS (the far-mesh law, the faced sheet alone coarsened, today's far mesh: one a
+# cut, far_form by FAR_FORM_TABLE). Only a plan that names it builds it (samples.json "recipe": recipe_of_plan); -11 /
+# -12 stay the default and re-make every stored model to the byte.
 RECIPE_VERSION_FAR = "p10b-recipe-13"
 RECIPE_VERSION_FAR_V2 = "p10b-recipe-14"   # its version-2 name, as -12 is -11's
 RECIPE_VERSIONS = {RECIPE_VERSION: RECIPE_VERSION_V2, RECIPE_VERSION_FAR: RECIPE_VERSION_FAR_V2}
 FAR_LAW, FAR_FACED_SHEET, FAR_TODAY = "law", "faced-sheet", "today"   # the far forms: the law's sentences (1)-(3); the
-# faced sheet alone coarsened (the junction-gap class); today's far mesh (the net). The cure is in all three.
+# faced sheet alone coarsened; today's far mesh (the net's). The cure is in all three.
 FAR_SLOPE = 0.5   # the law's slope kappa: MEASURED (12 models, 3 slopes: half the largest slope that held)
 FAR_BIN_RATIO = 2.0 ** 0.5   # AN IMPLEMENTATION NUMBER, NOT VARIED: the step of the band-top region's start sizes (no basis)
 FAR_SUB_STEP_UM = 0.05   # AN IMPLEMENTATION NUMBER, NOT VARIED: the law's largest sub-step along a curve (a fifth of t)

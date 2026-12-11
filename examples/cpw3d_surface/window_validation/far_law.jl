@@ -99,8 +99,8 @@ function cure_ends_matched(curves)
     return length(CURE_ENDS[]) - length(unmatched), unmatched
 end
 
-# THE FAR-MESH LAW IN ITS CAUTIOUS FORM (the far recipe's form "law": devcut/mesher.jl far_plane_sizes
-# sets FAR_LAW[] for each plan mesh; nothing: every hook below is inert). Along a metal curve the station spacing at a
+# THE FAR-MESH LAW (the far recipe's form "law": devcut/mesher.jl far_plane_sizes sets FAR_LAW[] for each plan mesh
+# of a cut of that form; nothing: every hook below is inert). Along a metal curve the station spacing at a
 # plan point p may grow with g(p), the distance from the served neighbourhood (the radius R about the owned stretch, the
 # plane lying dz above or below it) or, if nearer, from the cut's lateral wall:
 #     tau(p) = min(max(t, cap), max(t, t0 + FAR_SLOPE g(p))),   g(p) = min(max(0, sqrt(d(p)^2 + dz^2) - R), wall(p))
@@ -139,9 +139,10 @@ end
 far_tau_curve(p, t::Float64, curve, curves) =
     min(far_tau(p, t), max(t, far_facing(p, curve, curves) / B8_DIVISOR))
 
-# THE LAW'S STATIONS OF A METAL CURVE ARE A SUBSET OF THE CURE'S (inside the neighbourhood and at the
-# wall the columns along the edges are today's; the subset is taken from the cured stations and an
-# end's station is never dropped): today's stations at the sheet's base size with the owned stretches' ends
+# THE LAW'S STATIONS OF A METAL CURVE ARE A SUBSET OF THE CURE'S (taken from the cured stations; an end's station is
+# never dropped; inside the neighbourhood and at the wall the columns along the edges are today's, except at the
+# neighbourhood's edge, where a curve astride it can lose a station that lies just inside: its run's integral reads the
+# larger size beyond the edge): today's stations at the sheet's base size with the owned stretches' ends
 # (cure_curve_nodes), the vertex ladders kept whole; in the middle part a run of those stations becomes one interval
 # while the integral of ds / A along it, by the trapezoid rule on the stations, is at most one part, and no end lies
 # inside it; A = the law's tau at each station (the base size where a ladder ends), smoothed at slope 1 both ways.
