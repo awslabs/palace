@@ -43,7 +43,6 @@ message(STATUS "ARPACK_OPTIONS: ${ARPACK_OPTIONS_PRINT}")
 # ARPACK-NG patches zdotc to a custom zzdotc, which unfortunately conflicts with a similar
 # patch from the reference ScaLAPACK, so we patch the patch
 set(ARPACK_PATCH_FILES
-  "${CMAKE_SOURCE_DIR}/extern/patch/arpack-ng/patch_build.diff"
   "${CMAKE_SOURCE_DIR}/extern/patch/arpack-ng/patch_zdotc.diff"
   "${CMAKE_SOURCE_DIR}/extern/patch/arpack-ng/patch_pzneupd.diff"
 )
