@@ -1251,6 +1251,13 @@ void HierarchicalSchurSolverT<T>::Factor(bool first)
       MPI_Comm_free(&leaf_comm);
       leaf_np = std::move(pending);
       pending.clear();
+      for (std::size_t l = 0; l < fronts.size() && l < plans.size(); l++)
+      {
+        for (int d : leaf_depths)
+        {
+          plans[l].valid = plans[l].valid && fronts[l].depth != d - 1;
+        }
+      }
       for (std::size_t m = 0, r0 = 0; m < leaf_np.size(); r0 += leaf_np[m++])
       {
         leaf_ranks[m].resize(leaf_np[m]);
@@ -1291,14 +1298,31 @@ void HierarchicalSchurSolverT<T>::Factor(bool first)
   // each front is added up and eliminated.
   std::vector<double> level_seconds, level_flops, level_fastest;
   std::vector<std::array<double, 11>> level_slowest;
+  // Each level's exchange: whether by records, its volume (bytes sent), and the time of its
+  // packing, of the exchange itself and of its assembly.
+  std::vector<std::array<double, 5>> level_exchange;
+  if (plans.size() != fronts.size())
+  {
+    plans.assign(fronts.size(), LevelPlan{});
+  }
   for (std::size_t l = 0; l < fronts.size(); l++)
   {
     Front &fr = fronts[l];
-    std::vector<std::vector<GridEntry<T>>> out(nranks);
+    LevelPlan &plan = plans[l];
+    const bool records = !plan.valid;
+    std::vector<std::vector<GridEntry<T>>> out(records ? nranks : 0);
+    std::vector<std::vector<T>> values(records ? 0 : nranks);
     auto send = [&](const Layout &L, int a, int b, const T &v)
     {
-      const int i = std::max(a, b), j = std::min(a, b);
-      out[L.Owner(i, j, mb)].push_back({i, j, v});
+      const int i = std::max(a, b), j = std::min(a, b), q = L.Owner(i, j, mb);
+      if (records)
+      {
+        out[q].push_back({i, j, v});
+      }
+      else
+      {
+        values[q].push_back(v);
+      }
     };
     if (fr.depth < leaf_depth)
     {
@@ -1356,15 +1380,81 @@ void HierarchicalSchurSolverT<T>::Factor(bool first)
       std::vector<T>().swap(ch.front);
     }
     {
-      const auto in = Exchange(comm, std::move(out));
+      std::array<double, 5> ex = {records ? 1.0 : 0.0, 0.0, MPI_Wtime() - t, 0.0, 0.0};
+      double t0 = MPI_Wtime();
       if (fr.grid->InGrid())
       {
         fr.front.assign(fr.grid->LocalSize(), T(0.0));
+      }
+      if (records)
+      {
+        // The entries with their rows, and where they go, for the plan.
+        plan.send.assign(nranks, 0);
+        for (int q = 0; q < nranks; q++)
+        {
+          plan.send[q] = static_cast<int>(out[q].size());
+          ex[1] += static_cast<double>(sizeof(GridEntry<T>)) * plan.send[q];
+        }
+        const auto in = Exchange(comm, std::move(out), &plan.recv);
+        ex[3] = MPI_Wtime() - t0;
+        t0 = MPI_Wtime();
+        plan.runs.clear();
         for (const auto &e : in)
         {
-          fr.front[fr.grid->LocalIndex(e.a, e.b)] += e.v;
+          const auto k = static_cast<long long>(fr.grid->LocalIndex(e.a, e.b));
+          fr.front[k] += e.v;
+          if (!plan.runs.empty() && plan.runs.back().first + plan.runs.back().second == k)
+          {
+            plan.runs.back().second++;
+          }
+          else
+          {
+            plan.runs.emplace_back(k, 1);
+          }
+        }
+        plan.valid = true;
+      }
+      else
+      {
+        // The values alone, in the order of the plan.
+        std::vector<int> sdsp(nranks, 0), rdsp(nranks, 0);
+        for (int q = 0; q < nranks; q++)
+        {
+          MFEM_VERIFY(
+              static_cast<int>(values[q].size()) == plan.send[q],
+              "HierarchicalSchurSolver: the entries of a level are not those of its "
+              "plan!");
+          sdsp[q] = (q > 0) ? sdsp[q - 1] + plan.send[q - 1] : 0;
+          rdsp[q] = (q > 0) ? rdsp[q - 1] + plan.recv[q - 1] : 0;
+          ex[1] += static_cast<double>(sizeof(T)) * plan.send[q];
+        }
+        std::vector<T> sbuf;
+        sbuf.reserve(static_cast<std::size_t>(sdsp.back()) + plan.send.back());
+        for (auto &v : values)
+        {
+          sbuf.insert(sbuf.end(), v.begin(), v.end());
+          std::vector<T>().swap(v);
+        }
+        std::vector<T> rbuf(static_cast<std::size_t>(rdsp.back()) + plan.recv.back());
+        MPI_Datatype type;
+        MPI_Type_contiguous(static_cast<int>(sizeof(T)), MPI_BYTE, &type);
+        MPI_Type_commit(&type);
+        MPI_Alltoallv(sbuf.data(), plan.send.data(), sdsp.data(), type, rbuf.data(),
+                      plan.recv.data(), rdsp.data(), type, comm);
+        MPI_Type_free(&type);
+        ex[3] = MPI_Wtime() - t0;
+        t0 = MPI_Wtime();
+        std::size_t e = 0;
+        for (const auto &[k, len] : plan.runs)
+        {
+          for (int i = 0; i < len; i++)
+          {
+            fr.front[static_cast<std::size_t>(k) + i] += rbuf[e++];
+          }
         }
       }
+      ex[4] = MPI_Wtime() - t0;
+      level_exchange.push_back(ex);
     }
     const double t_assembled = Wall(comm);
     t_exchange += t_assembled - t;
@@ -1438,6 +1528,20 @@ void HierarchicalSchurSolverT<T>::Factor(bool first)
         l + 1, static_cast<long long>(f[0]), static_cast<long long>(f[1]),
         static_cast<int>(f[2]), static_cast<int>(f[3]), static_cast<int>(f[4]), f[6],
         f[5] / std::max(f[6], 1.0e-9) / 1.0e9, f[7], f[8], f[9], f[10]);
+  }
+
+  // Each level's exchange: its volume, and the time of its stages, each of the slowest
+  // process.
+  for (std::size_t l = 0; l < level_exchange.size(); l++)
+  {
+    auto &ex = level_exchange[l];
+    MPI_Allreduce(MPI_IN_PLACE, &ex[1], 1, MPI_DOUBLE, MPI_SUM, comm);
+    MPI_Allreduce(MPI_IN_PLACE, &ex[2], 3, MPI_DOUBLE, MPI_MAX, comm);
+    Mpi::Print(comm,
+               "  Exchange, level {:d}: {:.1f} GB of {} in {:.1f} s: packing {:.1f} s, the "
+               "exchange {:.1f} s, assembly {:.1f} s\n",
+               l + 1, ex[1] / 1.0e9, (ex[0] > 0.0) ? "records" : "values",
+               ex[2] + ex[3] + ex[4], ex[2], ex[3], ex[4]);
   }
 
   // Each leaf: its rows, its boundary, its processes, and the flops and the time (of its
