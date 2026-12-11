@@ -824,6 +824,19 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
 
     with when("@0.21:"):
         depends_on("mfem build_system=cmake")
+        # https://github.com/mfem/mfem/pull/5828 (the libunwind check of the CMake build
+        # passes without the library on aarch64, so MFEM does not link it)
+        depends_on(
+            "mfem+libunwind",
+            when="build_type=Debug",
+            patches=[
+                patch(
+                    "https://github.com/mfem/mfem/commit/"
+                    "5d95715d2f900a0a2a668615c32a63602c2aab38.diff?full_index=1",
+                    sha256="8cc01737265a4fa682664889e91859cbcb9ba4eb2ebf5ef80d85e0313c71406a",
+                ),
+            ],
+        )
         # palace/ uses CUDA, HIP, and cuDSS when MFEM does
         depends_on("mfem~cuda", when="~cuda")
         depends_on("mfem~rocm", when="~rocm")
