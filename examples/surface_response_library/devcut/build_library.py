@@ -103,6 +103,8 @@ def step_mesh(a):
     far = {"far": {"recipe": rv, "ends": slot_ends(a.model, P)}} if rv == recipe.RECIPE_VERSION_FAR else {}
     b = build.build_model(a.model, P["R"], P["page_kind"], P["profile_list"], levels, keep_meshes=True,
                           check_level=buildlist.THIRD_LEVEL if cs else None, **far)
+    if far:   # the far recipe: the form asked and the form built, the net by name (never silent)
+        print(build.far_words(b), flush=True)
     b["problem_file"] = pf
     bad = check_sample_proof(b, cs) if cs else None
     records.write_json(os.path.join(a.model, "build.json"), b)

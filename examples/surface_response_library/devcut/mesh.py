@@ -359,11 +359,12 @@ def gapgrade_fires(d, tag, R):
     return jgap.gapgrade_trigger(g, facts, pset, jgap.junction_gap_class(pset, R), R)
 
 
-def base_and_retry(w, dev, d, R):
+def base_and_retry(w, dev, d, R, retry=True):
     """the base attempt and, by rule, THE ONE RETRY (4.4; P10c 5.3-5.4): the cut's junction-gap class (devcut.jgap), the
     gapgrade retry where the class-bounded trigger holds, else the half by 4.4; the record of the builders' batch
     (attempts, final, the passing tag) with the class, the trigger and the row law (NL-R7). A cut of the class takes its
-    one recipe's gap field (NL-R12: devcut.recipe.JGAP_GAP_FIELD) in every attempt; a box below r refused GAP-BAND first."""
+    one recipe's gap field (NL-R12: devcut.recipe.JGAP_GAP_FIELD) in every attempt; a box below r refused GAP-BAND first.
+    RETRY False (the far form's first try, devcut.build.far_first_try): the base alone; a failing base reads no trigger."""
     t0 = time.time()
     with open(os.path.join(d, "facts.json")) as f:
         facts = json.load(f)
@@ -388,6 +389,9 @@ def base_and_retry(w, dev, d, R):
         return rec
     r0 = attempt(w, dev, d, "base", n0, R, row_law=law, gap_field=gf)
     rec["attempts"] = [r0]
+    if not (retry or r0["gates"]["pass"]):   # the first try: no retry by rule, no trigger read
+        rec.update(junction_gap_trigger=False, final="FAIL", final_tag=None, window_wall_s=round(time.time() - t0, 2))
+        return rec
     trig = False
     if r0["gates"]["failed"] == ["G4"]:
         with open(os.path.join(d, "gates-base.json")) as f:

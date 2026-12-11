@@ -98,10 +98,11 @@ def level(w, dev, d, tag, numbers, from_tag, R, gap_stations=False, vertex_zones
     return rec
 
 
-def passing_level(w, dev, d, tag, numbers, a0, tag0, R, gap_field=None):
+def passing_level(w, dev, d, tag, numbers, a0, tag0, R, gap_field=None, retry=True):
     """a corner level (or the gap check leg) of the passing attempt A0 at NUMBERS with A0's keywords (B11's gap stations,
     the vertex zones, the capped cell width, NL-R7's row law with its ladder held) and GAP_FIELD (NL-R12, R13), then the
-    level's one retry by rule: VERTEX-ZONE on G7 alone, CAPPED-CELL-WIDTH on G1 alone, P10c's gapgrade on G4 alone."""
+    level's one retry by rule: VERTEX-ZONE on G7 alone, CAPPED-CELL-WIDTH on G1 alone, P10c's gapgrade on G4 alone; RETRY
+    False (the far form's first try, build_model's net): the level alone, no retry."""
     vz = bool(a0.get("vertex_zones"))
     cw = {"capped_cell_width": True} if a0.get("capped_cell_width") else {}
     law = {} if a0.get("row_law", "today") == "today" else {"row_law": a0["row_law"], "vertex_ladder_um": a0["vertex_ladder_um"]}
@@ -109,6 +110,8 @@ def passing_level(w, dev, d, tag, numbers, a0, tag0, R, gap_field=None):
         law["gap_field"] = gap_field
     args = (w, dev, d, tag, numbers, tag0, R, a0.get("gap_stations", False))
     L = level(*args, vertex_zones=vz, **cw, **law)  # none when off: today's call
+    if not retry:
+        return L
     if not vz and L["gates"]["failed"] == ["G7"] and vzone.retry_zones(d, tag, R):
         L = dict(level(*args, vertex_zones=True, **cw, **law), first=L)
     elif not cw and L["gates"]["failed"] == ["G1"] and capwidth.retry_fires(d, tag):
@@ -118,7 +121,7 @@ def passing_level(w, dev, d, tag, numbers, a0, tag0, R, gap_field=None):
     return L
 
 
-def gap_check_leg(w, dev, d, a0, tag0, R):
+def gap_check_leg(w, dev, d, a0, tag0, R, retry=True):
     """NL-R13 THE GAP CHECK LEG of a model of the junction-gap class: the passing attempt's numbers at the base level with
     the B8 sizes halved (recipe.GAP_CHECK_DIVISOR: gap / 8), as a level (passing_level); a halved size below r is refused
     GAP-BAND before any mesh. Its record carries the boxes at the check (size and size / r)."""
@@ -129,7 +132,7 @@ def gap_check_leg(w, dev, d, a0, tag0, R):
     if band:
         return {"tag": tag, "from_tag": tag0, "recipe": list(a0["recipe"]), "gap_band": band, "boxes": boxes,
                 "gates": {"pass": False, "failed": ["GAP-BAND"]}}
-    return dict(passing_level(w, dev, d, tag, tuple(a0["recipe"]), a0, tag0, R, recipe.GAP_CHECK_DIVISOR), boxes=boxes)
+    return dict(passing_level(w, dev, d, tag, tuple(a0["recipe"]), a0, tag0, R, recipe.GAP_CHECK_DIVISOR, retry), boxes=boxes)
 
 
 def level_state(L, jg, check_level):
@@ -275,7 +278,7 @@ def depth_refusal(rec):
 
 
 def build_at_depth(mdir, R, kind, profile, levels, keep_meshes, zkeep_r, refused, cap_um=None, check_level=None,
-                   front_decided=None, wall_end_um=None, wall_row_um=None, far=None):
+                   front_decided=None, wall_end_um=None, wall_row_um=None, far=None, first_try=False):
     """the meshes of one cut model (MODEL_DIR/device.npz and row.json from devcut.cut) by the recipe at the depth ladder's rung
     ZKEEP_R (REFUSED: the rungs the graded sweep refused before it; devcut.build.build_model walks the ladder): the window
     builder's inputs at that rung, the base and the one retry, the levels asked and, for a cut of the junction-gap class, its gap
@@ -290,7 +293,9 @@ def build_at_depth(mdir, R, kind, profile, levels, keep_meshes, zkeep_r, refused
     refusal of its boundary recovery (devcut.mesh.FrontDecided: the
     base, its retry, a level, its retry, the check sample's third
     level or the gap check leg), the window is cleared (every input and mesh of this build, as a new rung) and the model
-    is built again, FRONT_DECIDED (that level's record, front_decided_by) given: a fresh worker, every join by the front."""
+    is built again, FRONT_DECIDED (that level's record, front_decided_by) given: a fresh worker, every join by the front.
+    FIRST_TRY (build_model's net: the far form tried once): the base, each level and the gap check leg without their one
+    retry by rule; a join decided by the front is the model's own join, chosen by its mesh, and stays in it."""
     t0 = time.time()
     d = os.path.join(mdir, "mesh", "w0000")
     rec = {"model": os.path.abspath(mdir), "start": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "kind": kind,
@@ -342,10 +347,11 @@ def build_at_depth(mdir, R, kind, profile, levels, keep_meshes, zkeep_r, refused
         decided = dict(e.decision, first_pass=first_pass_joins(d), first_pass_wall_s=round(time.time() - t0, 2))
         clear_window(d)
         return build_at_depth(mdir, R, kind, profile, levels, keep_meshes, zkeep_r, refused, cap_um, check_level, decided,
-                              wall_end_um, wall_row_um, far)
+                              wall_end_um, wall_row_um, far, first_try)   # a join by the front: the model's own, no retry
     try:
         window_at(dev, mdir, d, R, zkeep_r, **({"first_row": wall_row_um} if wall_row_um is not None else {}))   # BF-R19 (1)
-        rec["base"] = {k: v for k, v in mesh.base_and_retry(w, dev, d, R).items() if k != "facts"}
+        rec["base"] = {k: v for k, v in mesh.base_and_retry(w, dev, d, R, **({"retry": False} if first_try else {})).items()
+                       if k != "facts"}   # FIRST_TRY: the base alone (build_model's net)
         if far:   # the far recipe's record: the form this build meshed and the cure's input (its counts: each mesh record)
             rec["far"] = dict(rec["base"].get("far", {}), form=w.far["form"], ends_file=far["ends"])
         rec["junction_gap_class"] = bool((rec["base"].get("junction_gap") or {}).get("class"))   # the sentence's, jgap
@@ -373,10 +379,11 @@ def build_at_depth(mdir, R, kind, profile, levels, keep_meshes, zkeep_r, refused
         jg = rec["junction_gap_class"]
         try:
             for tag in levels:  # each level from the passing attempt (passing_level: its keywords and the level's one retry)
-                L = passing_level(w, dev, d, tag, recipe.level_numbers(a0["recipe"], tag), a0, tag0, R, a0.get("gap_field"))
+                L = passing_level(w, dev, d, tag, recipe.level_numbers(a0["recipe"], tag), a0, tag0, R, a0.get("gap_field"),
+                                  not first_try)
                 rec["levels"].append(level_state(L, jg, check_level))
             if jg:
-                rec["gap_check"] = gap_check_leg(w, dev, d, a0, tag0, R)
+                rec["gap_check"] = gap_check_leg(w, dev, d, a0, tag0, R, not first_try)
         except mesh.FrontDecided as e:   # a level, its retry, the check sample's third level, the gap check leg
             return by_the_front(e)
         except (OSError, MemoryError):   # review 3 MINOR-1: the host's (a full disk, memory): prepare.main names them
@@ -416,7 +423,7 @@ def in_plane_refusal(rec):
 
 
 def build_at_caps(mdir, R, kind, profile, levels, keep_meshes, zkeep_r, refused, check_level=None, wall_row_um=None,
-                  far=None):
+                  far=None, first_try=False):
     """P10BC-R100: THE CAP LADDER AT ONE DEPTH RUNG (inside the depth ladder): build_at_depth at each rung k of
     recipe.WALL_CAP_LADDER_K in turn (every thick mesh's region plan size max recipe.wall_cap_um(k, R)); the next rung ONLY when
     the build is not built and a mesh of it failed WALL-EXTENT by its in-plane reading; the sweep's depth refusal ends the walk
@@ -425,10 +432,11 @@ def build_at_caps(mdir, R, kind, profile, levels, keep_meshes, zkeep_r, refused,
     BF-R11, R14, THE WALL-END RETRY: the ladder is walked WHOLE as above first (every build this walk keeps is today's, by
     construction); only where it ends refused in plane at every rung, it is walked again from its first rung with every
     thick mesh's wall-end bound WALL_DZ_MAX_R x R (the gate's own bound), wall_cap.retry naming it; a rung of the second
-    walk refused in plane is listed in refused with its wall_end_extent_um."""
+    walk refused in plane is listed in refused with its wall_end_extent_um. FIRST_TRY (build_model's net): the first rung
+    alone, its record returned as it ends."""
     if recipe.WALL_CAP_LADDER_K is None:
         return build_at_depth(mdir, R, kind, profile, levels, keep_meshes, zkeep_r, refused, check_level=check_level,
-                              wall_row_um=wall_row_um, far=far)
+                              wall_row_um=wall_row_um, far=far, first_try=first_try)
     caps_refused, d = [], os.path.join(mdir, "mesh", "w0000")
     bound = recipe.WALL_DZ_MAX_R * R
     for i, (wall_end, k) in enumerate((e, k) for e in (None, bound) for k in recipe.WALL_CAP_LADDER_K):
@@ -436,13 +444,13 @@ def build_at_caps(mdir, R, kind, profile, levels, keep_meshes, zkeep_r, refused,
             clear_window(d)                            # the next rung starts clean (no mesh of the rung before kept)
         cap = recipe.wall_cap_um(k, R)
         rec = build_at_depth(mdir, R, kind, profile, levels, keep_meshes, zkeep_r, refused, cap, check_level,
-                             wall_end_um=wall_end, wall_row_um=wall_row_um, far=far)
+                             wall_end_um=wall_end, wall_row_um=wall_row_um, far=far, first_try=first_try)
         x = [] if depth_refusal(rec) is not None else in_plane_refusal(rec)
         rec["wall_cap"] = {"k": k, "region_size_max_um": cap, "refused": list(caps_refused),
                            "extents": {z["tag"]: z.get("wall") for z in rec.get("sizes", [])}}
         if wall_end is not None:
             rec["wall_cap"]["retry"] = {"wall_end_extent_um": wall_end, "after": "every rung refused in plane"}
-        if rec.get("built") or not x:
+        if rec.get("built") or not x or first_try:
             records.write_json(os.path.join(mdir, "build.json"), rec)
             return rec
         caps_refused.append(dict({"k": k, "region_size_max_um": cap, "meshes": x},
@@ -511,9 +519,12 @@ def build_model(mdir, R, kind, profile, levels=("cr2",), keep_meshes=False, chec
     """THE MESHES OF ONE CUT MODEL WITH ITS DEPTH (P10BC-R85 (1)): the build at the first rung of recipe.DEPTH_LADDER_R (with
     its cap ladder, build_at_caps: P10BC-R100), then at each next rung while the graded sweep refuses the depth
     (depth_refusal), up to the ladder's top; the record kept is the last rung's, with the refused rungs (rung, tag, error) in
-    its depth record. CHECK_LEVEL: the check sample's third level (build_at_depth). FAR (the far recipe, decision 2606):
+    its depth record. CHECK_LEVEL: the check sample's third level (build_at_depth). FAR (the far recipe):
     {"recipe", "ends": MODEL/slot-ends.json}: every mesh of the build carries the far form and the cure's ends
-    (devcut.mesh.Worker's far; build.json recipe and far); None: today's recipe. Returns and writes MODEL_DIR/build.json."""
+    (devcut.mesh.Worker's far; build.json recipe and far); a form not given is the class switch's, tried once by
+    far_first_try (the net); None: today's recipe. Returns and writes MODEL_DIR/build.json."""
+    if far and far.get("form") is None:
+        return far_first_try(mdir, R, kind, profile, levels, keep_meshes, check_level, far)
     refused = []
     for zr in recipe.DEPTH_LADDER_R:
         rec = wall_row_retry(build_at_caps(mdir, R, kind, profile, levels, keep_meshes, zr, refused, check_level, far=far),
@@ -532,6 +543,51 @@ def build_model(mdir, R, kind, profile, levels=("cr2",), keep_meshes=False, chec
                                                    "sizes": (rec.get("number") or {}).get("sizes", [])})
     records.write_json(os.path.join(mdir, "build.json"), rec)
     return rec
+
+
+def far_first_try(mdir, R, kind, profile, levels, keep_meshes, check_level, far):
+    """THE FAR RECIPE'S NET: the cut's far form (the class switch: devcut.mesh.base_and_retry) tried ONCE, at the first depth
+    rung and the first cap rung, the base, each level and the gap check leg without their one retry, no wall-end walk, no
+    wall-row retry (a join decided by the front is the model's own join, chosen by its mesh: no retry of the far form); kept
+    where it builds (cause None, no depth refusal). Else the window is cleared and the model built by today's far mesh with
+    the cure (recipe.FAR_TODAY) through build_model's whole ladder in its order. build.json far: asked (the form tried; None:
+    refused before its form), built (the form kept; None: not built), net, cause and first_try (far_try_summary)."""
+    d = os.path.join(mdir, "mesh", "w0000")
+    rec = build_at_caps(mdir, R, kind, profile, levels, keep_meshes, recipe.DEPTH_LADDER_R[0], [], check_level, far=far,
+                        first_try=True)
+    asked, refusal = (rec.get("far") or {}).get("form"), depth_refusal(rec)
+    if rec.get("built") and refusal is None:
+        rec["depth"]["wall_levels_added"] = wall_levels_added(d)
+        rec["far"].update(asked=asked, built=asked, net=False, cause=None)
+        records.write_json(os.path.join(mdir, "build.json"), rec)
+        return rec
+    first = far_try_summary(rec, refusal)
+    if os.path.isdir(d):
+        clear_window(d)
+    rec = build_model(mdir, R, kind, profile, levels, keep_meshes, check_level, dict(far, form=recipe.FAR_TODAY))
+    rec["far"] = dict(rec.get("far") or {}, asked=asked, built=recipe.FAR_TODAY if rec.get("built") else None, net=True,
+                      cause=first["cause"], first_try=first)
+    records.write_json(os.path.join(mdir, "build.json"), rec)
+    return rec
+
+
+def far_try_summary(rec, refusal):
+    """the far form's first try as the net keeps it beside the build (build.json far.first_try): its cause (DEPTH where the
+    sweep refused the depth: REFUSAL), the failed gates of each attempt, level and gap check leg, its far record, its word."""
+    steps = (rec.get("base") or {}).get("attempts", []) + rec.get("levels", []) + [g for g in [rec.get("gap_check")] if g]
+    return {"cause": "DEPTH" if refusal is not None else rec.get("cause"), "depth_refusal": refusal, "far": rec.get("far"),
+            "failed": {x["tag"]: x["gates"]["failed"] for x in steps if not x["gates"]["pass"]},
+            "number": (rec.get("number") or {}).get("word"), "wall_s": rec.get("wall_s")}
+
+
+def far_words(rec):
+    """the far record of a build as the mesh step prints it: FAR <the form built> (asked <form>), or FAR NET <the form
+    built> asked <form> cause <the first try's cause>; a form not built reads NOT-BUILT."""
+    f = rec.get("far") or {}
+    built = f.get("built") or "NOT-BUILT"
+    if f.get("net"):
+        return "FAR NET %s asked %s cause %s" % (built, f.get("asked"), f.get("cause"))
+    return "FAR %s asked %s" % (built, f.get("asked"))
 
 
 def wall_levels_added(d):

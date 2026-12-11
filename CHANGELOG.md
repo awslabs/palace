@@ -2248,6 +2248,13 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     edge are a subset of the cured stations (today's and the owned stretches' ends), and no end's station is
     dropped (`far_law.jl law_subset_nodes`). No Palace code or output changes.
 
+  - THE FAR RECIPE `p10b-recipe-13`, PART 4: THE NET: the far form of a cut is tried once (the first depth
+    rung and cap rung; no retry of the base, of a level or of the gap check leg; no wall-end walk or wall-row
+    retry; a join decided by the front stays the model's own); a model that try does not build is built by
+    today's far mesh with the cure through today's whole ladder (`build.far_first_try`); `build.json` `far`
+    records the form asked and built, `net`, the first try's cause and summary; the mesh step prints one
+    `FAR` line. No Palace code or output changes.
+
   - THE BUILD LIST'S 20th COLUMN `sample` (P10BC-R102, R104 (1)): one word a leg row of the device-cut
     builder's build list, read by the run harness (a model with a row not `-` keeps its full records
     whole): `count` the count check's leg, `gap` the gap check's leg, `level3` every row of the third
