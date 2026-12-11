@@ -4341,18 +4341,18 @@ TEST_CASE("coaxial_matched", "[Serial][Parallel][GPU][Regression]")
   palace::test::RunRegressionCase("coaxial", "coaxial_matched.json", "matched", opts);
 }
 
-// Coaxial line driven by a 50 Ω lumped port and loaded by a parallel LC lumped port. Besides
-// the reference diff, the stored energy of the lossless load, E_cap + E_ind, must match the
-// energy delivered to it, ∫ V I dt, up to the time discretization error.
+// Coaxial line driven by a 50 Ω lumped port and loaded by a parallel LC lumped port.
+// Besides the reference diff, the stored energy of the lossless load, E_cap + E_ind, must
+// match the energy delivered to it, ∫ V I dt, up to the time discretization error.
 TEST_CASE("coaxial_lc", "[Serial][Parallel][GPU][Regression]")
 {
   palace::test::RegressionOptions opts;
   opts.rtol = 2.0e-2;
   opts.atol = 1.0e-11;
   opts.excluded_columns = {"Maximum", "Minimum"};
-  opts.custom_checks["domain-E.csv"] =
-      [opts](palace::Table &actual, palace::Table &reference,
-             const std::filesystem::path &path)
+  opts.custom_checks["domain-E.csv"] = [opts](palace::Table &actual,
+                                              palace::Table &reference,
+                                              const std::filesystem::path &path)
   {
     palace::test::CompareCSVFiles(actual, reference, opts);
     auto V = palace::test::LoadTable(path.parent_path() / "port-V.csv");

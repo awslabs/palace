@@ -7,8 +7,8 @@
 #include <memory>
 #include <vector>
 #include <catch2/catch_test_macros.hpp>
-#include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <nlohmann/json.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include "fem/gridfunction.hpp"
 #include "fem/mesh.hpp"
 #include "models/lumpedportoperator.hpp"

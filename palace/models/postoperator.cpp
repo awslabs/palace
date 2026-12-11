@@ -3126,9 +3126,10 @@ double PostOperator<solver_t>::MeasureAndPrintAll(int step, const Vector &a,
 }
 
 template <ProblemType solver_t>
-double PostOperator<solver_t>::MeasureAndPrintAll(
-    int step, const Vector &e, const Vector &b, double time, double J_coef,
-    const std::map<int, double> &lumped_port_flux)
+double
+PostOperator<solver_t>::MeasureAndPrintAll(int step, const Vector &e, const Vector &b,
+                                           double time, double J_coef,
+                                           const std::map<int, double> &lumped_port_flux)
   requires(solver_t == ProblemType::TRANSIENT)
 {
   BlockTimer bt0(Timer::POSTPRO);
