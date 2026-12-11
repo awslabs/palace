@@ -102,6 +102,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     instead of next to the input mesh, where the write could fail or replace the mesh
     exported by another simulation. `SaveAdaptIterations` leaves it in the top-level output
     directory. SchemaVer 6-7-3 [PR 1344](https://github.com/awslabs/palace/pull/1344).
+  - A far-field surface (`Boundaries.Postprocessing.FarField`) on a periodic boundary (a
+    donor or receiver attribute of `Boundaries.Periodic`) is now an error: it cuts through
+    the periodic structure, and its integral is not a far field.
+    [PR 1295](https://github.com/awslabs/palace/pull/1295).
 
 #### Performance Improvements
 
@@ -266,6 +270,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     [PR 1355](https://github.com/awslabs/palace/pull/1355).
   - Fixed the PML quadrature unit test hanging on 3 or more MPI processes.
     [PR 1366](https://github.com/awslabs/palace/pull/1366).
+  - Fixed far-field extraction with a Floquet wave vector
+    (`Boundaries.Periodic.FloquetWaveVector`): the Stratton-Chu integral took the periodic
+    envelopes of the fields, without their Floquet phase.
+    [PR 1295](https://github.com/awslabs/palace/pull/1295).
 
 #### Documentation
 

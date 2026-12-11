@@ -1003,6 +1003,7 @@ std::vector<std::array<std::complex<double>, 3>> SurfacePostOperator::GetFarFiel
   // everything at the end. We make them std::vector<std::array<double, 3>>
   // because we want a very simple memory layout so that we can reduce
   // everything with two MPI calls.
+  const auto k_F = mat_op.GetFloquetWaveVector(omega.real());
   std::vector<std::array<double, 3>> integrals_r(theta_phi_pairs.size());
   std::vector<std::array<double, 3>> integrals_i(theta_phi_pairs.size());
 
@@ -1016,7 +1017,7 @@ std::vector<std::array<std::complex<double>, 3>> SurfacePostOperator::GetFarFiel
     const auto *ir =
         &mfem::IntRules.Get(fe->GetGeomType(), fem::DefaultIntegrationOrder::Get(*T));
 
-    AddStrattonChuIntegrandAtElement(E, B, mat_op, c0, omega.real(), omega.imag(),
+    AddStrattonChuIntegrandAtElement(E, B, mat_op, c0, omega.real(), omega.imag(), k_F,
                                      r_naughts, *T, *ir, integrals_r, integrals_i);
   }
 
