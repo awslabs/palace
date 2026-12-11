@@ -99,7 +99,11 @@ excited, and several plane waves with different excitation indices (for example 
 directions of incidence) are solved one after the other, as port excitations are. A plane
 wave can share its excitation with ports, which are then excited together with it, but an
 excitation can have only one plane wave, since the total and scattered fields and the
-radar cross section of the excitation are those of its plane wave. The mesh needs:
+radar cross section of the excitation are those of its plane wave. A plane wave counts as
+a source of its excitation, as a port: a single port with `"Excitation": true` or `1` keeps
+the excitation of a plane wave which shares it, instead of being promoted to its `"Index"`,
+and a port alone in its excitation beside a plane wave of another excitation must have its
+`"Index"` as `"Excitation"`, as with several excitations. The mesh needs:
 
   - a total-field region ``T`` containing the scatterer, separated from the truncation of
     the domain (absorbing boundaries or PML regions) by at least one layer of elements of

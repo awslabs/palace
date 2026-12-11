@@ -1181,7 +1181,9 @@ public:
   std::vector<int> GetMeshCrackAttributes(std::optional<bool> crack_bdr_elements) const;
 
   BoundaryData() = default;
-  BoundaryData(const json &boundaries);
+  // The plane waves of config["Domains"] are sources of the excitations of the ports, so a
+  // port which shares its excitation with one is not a single source.
+  BoundaryData(const json &boundaries, const std::map<int, PlaneWaveData> &plane_wave = {});
 };
 
 // Solver Configuration.
@@ -1619,8 +1621,10 @@ std::pair<std::array<double, 3>, CoordinateSystem>
 ParseStringAsDirection(std::string str, bool required = true);
 
 // Validation functions for cross-field checks. Return empty string if valid, otherwise
-// return all error messages concatenated.
-std::optional<std::string> Validate(const BoundaryData &boundaries);
+// return all error messages concatenated. The plane waves are those of config["Domains"],
+// which share the excitation indices of the ports.
+std::optional<std::string> Validate(const BoundaryData &boundaries,
+                                    const std::map<int, PlaneWaveData> &plane_wave = {});
 
 }  // namespace palace::config
 

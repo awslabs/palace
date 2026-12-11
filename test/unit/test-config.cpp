@@ -719,6 +719,55 @@ TEST_CASE("Config Boundary Ports", "[config][Serial]")
     CHECK(boundary_data.lumpedport.at(2).excitation == 1);
   }
 
+  SECTION("Plane waves are sources of the excitations of the ports")
+  {
+    // A lone port is a single source, and "Excitation" 1 is upgraded to its index, unless
+    // a plane wave shares its excitation: the two then drive one excitation. A plane wave
+    // in another excitation makes the port one of several excitations, whose excitation
+    // index must be its index.
+    auto MakeBoundaries = [](const json &excitation)
+    {
+      return json{{"LumpedPort",
+                   {{{"Attributes", {5}},
+                     {"Index", 2},
+                     {"R", 50},
+                     {"Direction", "+Y"},
+                     {"Excitation", excitation}}}}};
+    };
+    auto MakePlaneWaves = [](int excitation)
+    {
+      std::map<int, config::PlaneWaveData> plane_wave;
+      plane_wave[1].excitation = excitation;
+      return plane_wave;
+    };
+    const auto boundaries = MakeBoundaries(1);
+    config::BoundaryData lone(boundaries);
+    CHECK(!config::Validate(lone).has_value());
+    CHECK(lone.lumpedport.at(2).excitation == 2);
+    for (const auto &excitation : {json(1), json(true)})
+    {
+      CAPTURE(excitation);
+      const auto shared_plane_wave = MakePlaneWaves(1);
+      config::BoundaryData shared(MakeBoundaries(excitation), shared_plane_wave);
+      CHECK(!config::Validate(shared, shared_plane_wave).has_value());
+      CHECK(shared.lumpedport.at(2).excitation == 1);
+    }
+    for (int excitation : {2, 3})
+    {
+      CAPTURE(excitation);
+      const auto plane_wave = MakePlaneWaves(excitation);
+      config::BoundaryData other(boundaries, plane_wave);
+      CHECK(other.lumpedport.at(2).excitation == 1);
+      const auto error = config::Validate(other, plane_wave);
+      REQUIRE(error.has_value());
+      CHECK_THAT(*error, Catch::Matchers::ContainsSubstring(
+                             "\"Excitation\" must match \"Index\" for single ports"));
+      CHECK(
+          !config::Validate(config::BoundaryData(MakeBoundaries(2), plane_wave), plane_wave)
+               .has_value());
+    }
+  }
+
   SECTION("Multi-excitation valid")
   {
     json boundaries = {{"LumpedPort",
@@ -1096,7 +1145,7 @@ TEST_CASE("Config checks of a dry run", "[config][Serial]")
   auto DryRun = [](const json &config)
   {
     IoData::Validate(config);
-    IoData(config, false);
+    return IoData(config, false);
   };
   const json config = {
       {"Problem", {{"Type", "Driven"}, {"Output", "test_output"}}},
@@ -1119,6 +1168,20 @@ TEST_CASE("Config checks of a dry run", "[config][Serial]")
         {"WavePort", {{{"Index", 2}, {"Attributes", {4}}}}}}},
       {"Solver", {{"Driven", {{"MinFreq", 1.0}, {"MaxFreq", 2.0}, {"FreqStep", 0.5}}}}}};
   CHECK_NOTHROW(DryRun(config));  // The plane wave shares the excitation of the port
+
+  // A port of another index which shares the excitation of the plane wave stays in it,
+  // and a port alone in its excitation is upgraded to its index.
+  json shared = config;
+  shared["Boundaries"]["LumpedPort"][0]["Index"] = 3;
+  CHECK(DryRun(shared).boundaries.lumpedport.at(3).excitation == 1);
+  json lone = shared;
+  lone["Domains"].erase("PlaneWave");
+  CHECK(DryRun(lone).boundaries.lumpedport.at(3).excitation == 3);
+  json other = shared;
+  other["Domains"]["PlaneWave"][0]["Excitation"] = 3;
+  CHECK_THROWS_WITH(
+      DryRun(other),
+      ContainsSubstring("\"Excitation\" must match \"Index\" for single ports"));
 
   // The ports and sources of the shared index pool.
   json pool = config;

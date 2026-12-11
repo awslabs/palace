@@ -115,6 +115,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     positive integer, which it can share with ports. An excitation can have only one plane
     wave, which is checked when the configuration file is read. The radar cross sections
     are those of each excitation with a plane wave, as before. SchemaVer 8-0-0
+  - A plane wave is a source of its excitation, as the ports: a lone port which shares its
+    excitation with a plane wave is no longer given its `"Index"` as excitation index,
+    which made it a separate excitation, and a lone port beside a plane wave of another
+    excitation must give its `"Index"` as `"Excitation"`, as with several ports.
   - The error for a boundary attribute given more than one boundary condition now names
     each such attribute with its boundary conditions.
 

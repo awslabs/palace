@@ -273,7 +273,7 @@ IoData::IoData(const nlohmann::json &config, bool print) : units(1.0, 1.0), init
   auto boundaries_it = config.find("Boundaries");
   MFEM_VERIFY(boundaries_it != config.end(),
               "\"Boundaries\" must be specified in the configuration file!");
-  boundaries = config::BoundaryData(*boundaries_it);
+  boundaries = config::BoundaryData(*boundaries_it, domains.plane_wave);
   if (auto pml_it = boundaries_it->find("PML"); pml_it != boundaries_it->end())
   {
     // The entries of the PML extruded from boundaries are the last PML blocks.
@@ -285,7 +285,7 @@ IoData::IoData(const nlohmann::json &config, bool print) : units(1.0, 1.0), init
       domains.pml.emplace_back((*pml_it)[i], true).extrusion.entry = static_cast<int>(i);
     }
   }
-  if (auto err = config::Validate(boundaries))
+  if (auto err = config::Validate(boundaries, domains.plane_wave))
   {
     MFEM_ABORT("Configuration file validation failed!\n  " << *err);
   }
