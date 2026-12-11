@@ -81,7 +81,7 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     (`environment_interface.msh`, the same file whatever the number of processes), for
     meshing a redesigned region against it, and the mesh of the region alone. Online runs
     on a mesh of the region alone check it against the model's interface, face by face,
-    and add the environment elements the model holds.
+    and add the environment elements the model holds. SchemaVer 6-9-2.
     [PR 1275](https://github.com/awslabs/palace/pull/1275).
 
 #### Interface Changes
