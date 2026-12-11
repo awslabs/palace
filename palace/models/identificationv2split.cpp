@@ -1086,17 +1086,189 @@ double SegmentTriangleDistance(const Point3 &P0, const Point3 &P1,
   return d;
 }
 
-bool DomainClear(const std::vector<Stretch> &region, const std::vector<SplitChain> &chains,
-                 const ItemSet &items, const SplitParams &p)
+namespace
+{
+
+// THE FAR TEST OF THE DOMAIN TEST'S SCANS (it changes no decision). DomainClear and
+// FacingGap measure every stretch segment of a region against every item segment and
+// triangle of the chip; an item whose box lies farther from the region's box than the
+// radius plus a reach is passed over, by bounds on the values the two distance routines
+// COMPUTE (u = 2^-53; M the largest coordinate met; this unit keeps every operation as
+// written):
+//  (a) SegmentSegmentDistance returns |w| of w = (P0 - Q0) + s d1 - t d2 with s and t in
+//      [0, 1] after their clamps: the difference of a point of each segment, each inside
+//      its segment's box up to the rounding of five operations (20 u M in all): a gap g of
+//      the two boxes along one axis gives a value >= (g - 20 u M)(1 - 3 u).
+//  (b) SegmentTriangleDistance is the least of three such values (the triangle's edges)
+//      and, for a triangle of positive normal and Gram determinant, of |h| at a segment
+//      end whose foot passes the barycentric test, and 0 when the crossing point passes
+//      it. With sigma the computed sin^2 of the angle at the first vertex (>= 1e-8) and
+//      eta = 64 u W / (sigma min(|e1|, |e2|)) <= 1 / 8 (W: a bound of every |X - T0|
+//      met), the computed coordinates v, u of a point X differ from the exact ones of its
+//      projection onto the triangle's plane by at most eta / 3.99 + 1.8e-7 (|v| or |u|),
+//      and X leaves that plane by at most 0.49 eta L (L the longer of e1, e2): a point
+//      passing the computed test lies within (3 eta + 8e-7) L of a point of the triangle.
+//      The foot of an end Q with |h| <= r lies within r (1 + 6 u) of Q, and the crossing
+//      point in the segment's box up to 5 u M: a triangle whose box is farther than r +
+//      slack + (4 eta + 1e-5) L from the region's answers a value > r for every segment.
+// A triangle of positive normal without that certificate is never passed over; the slack
+// 1e-6 (M + r) is 4e8 times the rounding terms. A NaN anywhere compares false: not far.
+class ItemFar
+{
+public:
+  struct RegionBox
+  {
+    std::array<double, 6> box = {};  // lo x y z, hi x y z of the region's segments
+    double reach = 0.0;              // r + slack
+    double W = 0.0;                  // the bound of every distance met, for eta
+  };
+
+  explicit ItemFar(const ItemSet &items)
+  {
+    seg_.resize(items.seg_a.size());
+    for (std::size_t q = 0; q < seg_.size(); q++)
+    {
+      seg_[q] = BoxOf(std::array<Point3, 2>{items.seg_a[q], items.seg_b[q]});
+    }
+    tri_.resize(items.tri.size());
+    tri_long_.resize(tri_.size());
+    tri_eta_.resize(tri_.size());
+    constexpr double inf = std::numeric_limits<double>::infinity();
+    for (std::size_t t = 0; t < tri_.size(); t++)
+    {
+      const std::array<Point3, 3> T = {Vertex(items.tri[t], 0), Vertex(items.tri[t], 1),
+                                       Vertex(items.tri[t], 2)};
+      tri_[t] = BoxOf(T);
+      // The routine's own numbers, by its own expressions.
+      const Point3 e1 = Sub(T[1], T[0]), e2 = Sub(T[2], T[0]);
+      const Point3 c = Cross(e1, e2);
+      const double nn = std::sqrt(Dot(c, c));
+      const double d00 = Dot(e1, e1), d01 = Dot(e1, e2), d11 = Dot(e2, e2);
+      const double den = d00 * d11 - d01 * d01;
+      tri_long_[t] = inf, tri_eta_[t] = inf;
+      if (!(nn > 0.0) || !(den > 0.0) || !(den >= 1.0e-8 * (d00 * d11)))
+      {
+        continue;  // never passed over
+      }
+      const double sigma = den / (d00 * d11);
+      const double longer = std::sqrt(std::max(d00, d11)),
+                   shorter = std::sqrt(std::min(d00, d11));
+      tri_long_[t] = longer;
+      tri_eta_[t] = 64.0 * (0.5 * std::numeric_limits<double>::epsilon()) /
+                    (sigma * shorter);  // eta / W
+    }
+    for (const auto &b : seg_)
+    {
+      Grow(b);
+    }
+    for (const auto &b : tri_)
+    {
+      Grow(b);
+    }
+  }
+
+  RegionBox Box(const std::vector<std::array<Point3, 2>> &segs, double r) const
+  {
+    RegionBox out;
+    constexpr double nan = std::numeric_limits<double>::quiet_NaN();
+    out.box = {nan, nan, nan, nan, nan, nan};  // no segment: nothing is far
+    double m = max_abs_;
+    bool first = true;
+    for (const auto &s : segs)
+    {
+      const std::array<double, 6> b = BoxOf(s);
+      for (int i = 0; i < 3; i++)
+      {
+        out.box[i] = first ? b[i] : std::min(out.box[i], b[i]);
+        out.box[3 + i] = first ? b[3 + i] : std::max(out.box[3 + i], b[3 + i]);
+        m = std::max({m, std::abs(b[i]), std::abs(b[3 + i])});
+      }
+      first = false;
+    }
+    out.reach = r + 1.0e-6 * (m + r);
+    out.W = 8.0 * m + 2.0 * r;
+    return out;
+  }
+
+  // No stretch segment of the region comes within r of item segment q (computed value).
+  bool SegmentFar(std::size_t q, const RegionBox &region) const
+  {
+    return q < seg_.size() && Apart(seg_[q], region.box, region.reach);
+  }
+
+  // No stretch segment of the region comes within r of triangle t (computed value).
+  bool TriangleFar(std::size_t t, const RegionBox &region) const
+  {
+    if (t >= tri_.size())
+    {
+      return false;
+    }
+    const double eta = tri_eta_[t] * region.W;
+    return eta <= 0.125 &&
+           Apart(tri_[t], region.box, region.reach + (4.0 * eta + 1.0e-5) * tri_long_[t]);
+  }
+
+private:
+  template <class Points>
+  static std::array<double, 6> BoxOf(const Points &P)
+  {
+    std::array<double, 6> b = {P[0][0], P[0][1], P[0][2], P[0][0], P[0][1], P[0][2]};
+    for (const Point3 &x : P)
+    {
+      for (int i = 0; i < 3; i++)
+      {
+        b[i] = std::min(b[i], x[i]);
+        b[3 + i] = std::max(b[3 + i], x[i]);
+      }
+    }
+    return b;
+  }
+
+  // The boxes lie farther apart than `reach` along one axis.
+  static bool Apart(const std::array<double, 6> &a, const std::array<double, 6> &b,
+                    double reach)
+  {
+    for (int i = 0; i < 3; i++)
+    {
+      if (a[i] - b[3 + i] > reach || b[i] - a[3 + i] > reach)
+      {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  void Grow(const std::array<double, 6> &b)
+  {
+    for (const double v : b)
+    {
+      max_abs_ = std::max(max_abs_, std::abs(v));
+    }
+  }
+
+  std::vector<std::array<double, 6>> seg_, tri_;
+  std::vector<double> tri_long_, tri_eta_;  // L; eta / W (+inf: never passed over)
+  double max_abs_ = 0.0;
+};
+
+// DomainClear; far (given): the items it shows far from the region are passed over.
+bool DomainClearWith(const std::vector<Stretch> &region,
+                     const std::vector<SplitChain> &chains, const ItemSet &items,
+                     const SplitParams &p, const ItemFar *far)
 {
   const double r = kTemplateRadiusR * p.R;
   const std::vector<std::array<Point3, 2>> segs = RegionSegments(region, chains);
+  const ItemFar::RegionBox box = far ? far->Box(segs, r) : ItemFar::RegionBox{};
   for (std::size_t q = 0; q < items.seg_item.size(); q++)
   {
     const std::uint8_t kind = items.kind[items.seg_item[q]];
     if (kind == kItemLine || kind == kItemBent)
     {
       continue;  // a part: the member's context (X2_PARTS_BLOCK False; no image, C12)
+    }
+    if (far && far->SegmentFar(q, box))
+    {
+      continue;  // every distance below is >= r
     }
     for (const auto &s : segs)
     {
@@ -1110,6 +1282,10 @@ bool DomainClear(const std::vector<Stretch> &region, const std::vector<SplitChai
   std::optional<Point3> nz;
   for (std::size_t t = 0; t < items.tri_item.size(); t++)
   {
+    if (far && far->TriangleFar(t, box))
+    {
+      continue;  // no segment meets it
+    }
     bool meets = false;
     for (const auto &s : segs)
     {
@@ -1140,17 +1316,20 @@ bool DomainClear(const std::vector<Stretch> &region, const std::vector<SplitChai
   return true;
 }
 
-double FacingGap(const std::vector<Stretch> &region, const std::vector<SplitChain> &chains,
-                 const ItemSet &items, const SplitParams &p)
+// FacingGap; far (given): the triangles it shows far from the region are passed over.
+double FacingGapWith(const std::vector<Stretch> &region,
+                     const std::vector<SplitChain> &chains, const ItemSet &items,
+                     const SplitParams &p, const ItemFar *far)
 {
   const double r = kTemplateRadiusR * p.R;
   const std::vector<std::array<Point3, 2>> segs = RegionSegments(region, chains);
+  const ItemFar::RegionBox box = far ? far->Box(segs, r) : ItemFar::RegionBox{};
   const SplitChain &ch = chains[region.front().chain];
   std::optional<Point3> nz;
   double g = std::numeric_limits<double>::quiet_NaN();
   for (std::size_t t = 0; t < items.tri_item.size(); t++)
   {
-    if (items.kind[items.tri_item[t]] != kItemMFace ||
+    if (items.kind[items.tri_item[t]] != kItemMFace || (far && far->TriangleFar(t, box)) ||
         std::none_of(segs.begin(), segs.end(), [&](const std::array<Point3, 2> &s)
                      { return SegmentTriangleDistance(s[0], s[1], items.tri[t]) <= r; }))
     {
@@ -1169,20 +1348,44 @@ double FacingGap(const std::vector<Stretch> &region, const std::vector<SplitChai
   return g;
 }
 
+// TemplateTest; far as above.
+RegionTemplate TemplateTestWith(const std::vector<Stretch> &region,
+                                const std::vector<SplitChain> &chains,
+                                const std::vector<ChainMembers> &members,
+                                const ItemSet &items, const SplitParams &p,
+                                const ItemFar *far)
+{
+  RegionTemplate out;
+  const std::int32_t m = TurnMemberOf(region, chains, members, p);
+  if (m < 0 || !DomainClearWith(region, chains, items, p, far))
+  {
+    return out;
+  }
+  out.member = m;
+  out.facing_gap = FacingGapWith(region, chains, items, p, far);
+  return out;
+}
+
+}  // namespace
+
+bool DomainClear(const std::vector<Stretch> &region, const std::vector<SplitChain> &chains,
+                 const ItemSet &items, const SplitParams &p)
+{
+  return DomainClearWith(region, chains, items, p, nullptr);
+}
+
+double FacingGap(const std::vector<Stretch> &region, const std::vector<SplitChain> &chains,
+                 const ItemSet &items, const SplitParams &p)
+{
+  return FacingGapWith(region, chains, items, p, nullptr);
+}
+
 RegionTemplate TemplateTest(const std::vector<Stretch> &region,
                             const std::vector<SplitChain> &chains,
                             const std::vector<ChainMembers> &members, const ItemSet &items,
                             const SplitParams &p)
 {
-  RegionTemplate out;
-  const std::int32_t m = TurnMemberOf(region, chains, members, p);
-  if (m < 0 || !DomainClear(region, chains, items, p))
-  {
-    return out;
-  }
-  out.member = m;
-  out.facing_gap = FacingGap(region, chains, items, p);
-  return out;
+  return TemplateTestWith(region, chains, members, items, p, nullptr);
 }
 
 std::array<double, 2> CapsuleInterval(const Point3 &p0, const Point3 &u, double L,
@@ -1484,10 +1687,11 @@ SplitOutcome Split(const ClaimSet &claims, const std::vector<SplitChain> &chains
     by_region[out.region[i]].push_back(strs[i]);
   }
   std::vector<RegionPieces> pieces;
+  const ItemFar far(items);  // the domain test's far items, passed over (no decision moves)
   for (std::int64_t rid = 0; rid < n_regions; rid++)
   {
     const std::vector<Stretch> &ss = by_region[rid];
-    const RegionTemplate tpl = TemplateTest(ss, chains, members, items, p);
+    const RegionTemplate tpl = TemplateTestWith(ss, chains, members, items, p, &far);
     if (tpl.member >= 0)
     {
       out.t2_region.push_back(rid);

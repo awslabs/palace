@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <chrono>
 #include <cmath>
 #include <limits>
 #include <map>
@@ -21,6 +22,7 @@
 #include <mfem.hpp>
 #include "models/identificationv2contactruns.hpp"
 #include "models/identificationv2library.hpp"
+#include "models/identificationv2servingenergies.hpp"
 #include "models/identificationv2stations.hpp"
 #include "models/identificationv2walkmeshtables.hpp"
 #include "models/surfaceresponselocator.hpp"
@@ -171,39 +173,76 @@ std::vector<std::int64_t> StretchWork(const std::vector<SectionStretch> &stretch
   return work;
 }
 
+namespace
+{
+
+// A mesh vertex in um as the stations' vertex pass reads it.
+std::array<double, 3> VertexUm(mfem::ParMesh &mesh, int v, double length_scale)
+{
+  const Point3 x = WalkVertex(mesh, v);
+  return {x[0] / length_scale, x[1] / length_scale, x[2] / length_scale};
+}
+
+}  // namespace
+
+std::array<double, 6> StretchVertexBox(std::span<const double> polyline, double tau)
+{
+  std::array<double, 6> b = {
+      std::numeric_limits<double>::infinity(),  std::numeric_limits<double>::infinity(),
+      std::numeric_limits<double>::infinity(),  -std::numeric_limits<double>::infinity(),
+      -std::numeric_limits<double>::infinity(), -std::numeric_limits<double>::infinity()};
+  for (std::size_t k = 0; k < polyline.size(); k++)
+  {
+    b[k % 3] = std::min(b[k % 3], polyline[k] - tau);
+    b[3 + k % 3] = std::max(b[3 + k % 3], polyline[k] + tau);
+  }
+  return b;
+}
+
+std::array<double, 6> MeshVertexBox(mfem::ParMesh &mesh, double length_scale)
+{
+  std::array<double, 6> b = {
+      std::numeric_limits<double>::infinity(),  std::numeric_limits<double>::infinity(),
+      std::numeric_limits<double>::infinity(),  -std::numeric_limits<double>::infinity(),
+      -std::numeric_limits<double>::infinity(), -std::numeric_limits<double>::infinity()};
+  for (int v = 0; v < mesh.GetNV(); v++)
+  {
+    const auto u = VertexUm(mesh, v, length_scale);
+    for (int c = 0; c < 3; c++)
+    {
+      b[c] = std::min(b[c], u[c]);
+      b[3 + c] = std::max(b[3 + c], u[c]);
+    }
+  }
+  return b;
+}
+
 std::vector<StretchStations> StationsOnMesh(mfem::ParMesh &mesh,
                                             const std::vector<SectionStretch> &stretches,
                                             std::span<const int> rank_of, int order,
-                                            double length_scale, double tau)
+                                            double length_scale, double tau,
+                                            std::span<const std::int64_t> global)
 {
   MPI_Comm comm = mesh.GetComm();
   const int size = Mpi::Size(comm), rank = Mpi::Rank(comm);
-  MFEM_VERIFY(rank_of.size() == stretches.size(), "One owner rank a stretch!");
+  MFEM_VERIFY(rank_of.size() == stretches.size() &&
+                  (global.empty() || global.size() == stretches.size()),
+              "One owner rank a stretch (and one index in the whole list)!");
   std::vector<std::vector<double>> arclengths;
   std::vector<std::array<double, 6>> box;
   for (const auto &s : stretches)
   {
     arclengths.push_back(PolylineArclengths(s.polyline));
-    std::array<double, 6> b = {
-        std::numeric_limits<double>::infinity(),  std::numeric_limits<double>::infinity(),
-        std::numeric_limits<double>::infinity(),  -std::numeric_limits<double>::infinity(),
-        -std::numeric_limits<double>::infinity(), -std::numeric_limits<double>::infinity()};
-    for (std::size_t k = 0; k < s.polyline.size(); k++)
-    {
-      b[k % 3] = std::min(b[k % 3], s.polyline[k] - tau);
-      b[3 + k % 3] = std::max(b[3 + k % 3], s.polyline[k] + tau);
-    }
-    box.push_back(b);
+    box.push_back(StretchVertexBox(s.polyline, tau));
   }
   // Each rank's own vertices from the nodes (ruling P7-R58), in um; a vertex on a stretch's
-  // polyline within its span (to tau) sends (stretch, xi) to the stretch's owner rank. The
-  // cost is a pass over the stretches a vertex (a developer list's; named in the lane).
+  // polyline within its span (to tau) sends (stretch, xi) to the stretch's owner rank: the
+  // stretch by its index in the whole list. The cost is a pass over the rank's stretches a
+  // vertex: its own and those its vertices can meet when the list is a rank's part.
   std::vector<std::vector<double>> to(size);
   for (int v = 0; v < mesh.GetNV(); v++)
   {
-    const Point3 x = WalkVertex(mesh, v);
-    const std::array<double, 3> u = {x[0] / length_scale, x[1] / length_scale,
-                                     x[2] / length_scale};
+    const std::array<double, 3> u = VertexUm(mesh, v, length_scale);
     for (std::size_t i = 0; i < stretches.size(); i++)
     {
       const auto &b = box[i];
@@ -215,18 +254,45 @@ std::vector<StretchStations> StationsOnMesh(mfem::ParMesh &mesh,
       const auto xi = ArclengthOnPolyline(stretches[i].polyline, arclengths[i], u, tau);
       if (xi && *xi >= stretches[i].xi0 - tau && *xi <= stretches[i].xi1 + tau)
       {
-        to[rank_of[i]].insert(to[rank_of[i]].end(), {static_cast<double>(i), *xi});
+        to[rank_of[i]].insert(
+            to[rank_of[i]].end(),
+            {static_cast<double>(global.empty() ? static_cast<std::int64_t>(i) : global[i]),
+             *xi});
       }
     }
   }
   const auto from = Exchange(std::move(to), comm);
   std::vector<std::vector<double>> nodes(stretches.size());
+  bool defect = false;  // a message for a stretch this rank does not hold
   for (const auto &r : from)
   {
     for (std::size_t k = 0; k + 1 < r.size(); k += 2)
     {
-      nodes[static_cast<std::size_t>(r[k])].push_back(r[k + 1]);
+      // The stretch a message names (its index in the whole list) as this rank's.
+      const auto g = static_cast<std::int64_t>(r[k]);
+      std::size_t i = stretches.size();
+      if (global.empty())
+      {
+        i = (g >= 0 && static_cast<std::size_t>(g) < i) ? static_cast<std::size_t>(g) : i;
+      }
+      else if (const auto it = std::lower_bound(global.begin(), global.end(), g);
+               it != global.end() && *it == g)
+      {
+        i = static_cast<std::size_t>(it - global.begin());
+      }
+      if (i == stretches.size())
+      {
+        defect = true;
+        continue;
+      }
+      nodes[i].push_back(r[k + 1]);
     }
+  }
+  Mpi::GlobalOr(1, &defect, comm);
+  if (defect)
+  {
+    throw std::logic_error("IDENTIFICATION v2 STOP in the stations on the mesh: a vertex's "
+                           "message names a stretch its owner rank does not hold");
   }
   std::vector<StretchStations> out(stretches.size());
   for (std::size_t i = 0; i < stretches.size(); i++)
@@ -409,6 +475,7 @@ void WalkSegments(SegmentWalker &walker, std::vector<std::vector<double>> to, MP
     {
       return;
     }
+    ServingPartAdd("the items' walk's exchange rounds (count)", 1.0);  // log only
     const auto from = Exchange(std::move(to), comm);
     to.assign(size, {});
     for (int r = 0; r < size; r++)
@@ -565,6 +632,9 @@ std::vector<StretchApplication> ApplySectionsAtStations(
               "stations a stretch!");
   const int order = fields[0]->ParFESpace()->GetMaxElementOrder(), m = order + 1;
   const double tau = settings.tau, ls = settings.length_scale;
+  const auto since = [](std::chrono::steady_clock::time_point t)
+  { return std::chrono::duration<double>(std::chrono::steady_clock::now() - t).count(); };
+  auto part_started = std::chrono::steady_clock::now();
   // THE OWNER'S ITEMS (design note 7.3): each station's wall placed and cut into its
   // sub-segments; each group's reading points as probes 2 tau long along +e_z.
   std::vector<StretchApplication> apps;
@@ -653,7 +723,11 @@ std::vector<StretchApplication> ApplySectionsAtStations(
   }
   // THE SEEDS (one per item end), located; each found seed starts its item in the holding
   // cell's rank.
+  ServingPartAdd("of the items and their walk: the items formed", since(part_started));
+  auto sub_started = std::chrono::steady_clock::now();
   WalkMesh walk(mesh);
+  ServingPartAdd("of the items and their walk: the mesh tables", since(sub_started));
+  sub_started = std::chrono::steady_clock::now();
   std::vector<std::vector<double>> to(size);
   double count = static_cast<double>(seeds.size());
   Mpi::GlobalSum(1, &count, comm);
@@ -670,6 +744,11 @@ std::vector<StretchApplication> ApplySectionsAtStations(
     }
     DistributedPointLocator locator(mesh, 3);
     const auto found = locator.Locate(xyz, nullptr, false);
+    {
+      const auto &st = locator.Stats();  // log only
+      ServingLocatorParts(st.scan, st.calls, st.answers, static_cast<double>(st.rounds),
+                          static_cast<double>(st.sent), static_cast<double>(st.received));
+    }
     for (std::size_t i = 0; i < n; i++)
     {
       if (found.owners[i] < size && found.elements[i] >= 0)
@@ -681,59 +760,160 @@ std::vector<StretchApplication> ApplySectionsAtStations(
       }
     }
   }
+  ServingPartAdd("of the items and their walk: the seeds located", since(sub_started));
+  ServingPartAdd("the items' seeds (count)", static_cast<double>(seeds.size() / 3));
+  sub_started = std::chrono::steady_clock::now();
   SegmentWalker walker(walk, settings.delta_out);
   WalkSegments(walker, std::move(to), comm);
+  ServingPartAdd("of the items and their walk: the items walked", since(sub_started));
+  ServingPartAdd("the stations' items and their walk", since(part_started));
+  {  // what a rank works on: its own runs' stations; the wall pieces its cells hold
+    double own_stations = 0.0, held_pieces = 0.0;
+    for (const auto &app : apps)
+    {
+      own_stations += static_cast<double>(app.stations.size());
+    }
+    for (const auto &item : walker.items)
+    {
+      held_pieces += static_cast<double>(item.pieces.size());
+    }
+    ServingPartAdd("the stations (count)", own_stations);
+    ServingPartAdd("the stations' wall pieces (count)", held_pieces);
+  }
+  // THE VALUES IN ROUNDS (a memory law, not physics; no value depends on a round's size):
+  // the owners' items are taken `per_round` ids a round, the same number on every rank; a
+  // round's pieces are evaluated by their cells' ranks, sent, and held by the owner until
+  // their application is finished (BringValues, ReleaseValues below). per_round: the
+  // settings' round_bytes over kPassRecordCopies records of the mean item's pieces (all
+  // ranks' pieces over all ranks' items), at least 1; every item in one round when
+  // round_bytes is 0. An application larger than a round is held whole.
+  const std::size_t record = 3 + F * m;
+  auto items_most = static_cast<std::int64_t>(owned.size());
+  Mpi::GlobalMax(1, &items_most, comm);
+  std::int64_t per_round = std::max<std::int64_t>(items_most, 1);
+  if (settings.round_bytes > 0.0)
+  {
+    double sums[2] = {static_cast<double>(owned.size()), 0.0};  // items, pieces
+    for (const auto &item : walker.items)
+    {
+      sums[1] += static_cast<double>(item.pieces.size());
+    }
+    Mpi::GlobalSum(2, sums, comm);
+    const double an_item = kPassRecordCopies * 8.0 * static_cast<double>(record) *
+                           ((sums[0] > 0.0) ? sums[1] / sums[0] : 0.0);
+    const double n = (an_item > 0.0) ? std::floor(settings.round_bytes / an_item)
+                                     : static_cast<double>(per_round);
+    per_round = !(n >= 1.0)                             ? 1
+                : (n >= static_cast<double>(per_round)) ? per_round
+                                                        : static_cast<std::int64_t>(n);
+  }
+  const std::int64_t rounds =
+      std::max<std::int64_t>((items_most + per_round - 1) / per_round, 1);
+  ServingPartAdd("the pass's value rounds (count)", static_cast<double>(rounds));
+  // Per owned item its pieces, sorted by (t0, t1, values): the order every partition gives.
+  std::vector<std::vector<std::vector<double>>> pieces(owned.size());
+  std::int64_t round = 0;       // the rounds run so far: every id below round x per_round
+  double rounds_seconds = 0.0;  // is in
+  // ONE ROUND (collective: every rank runs `rounds` of them, in order).
   // THE PER-PIECE VALUES (design note 7.4 (2)): each held piece evaluated by its cell's
   // rank at its p + 1 parameters, every field; one record a piece to the item's owner: id,
   // t0, t1, then the values field after field.
-  to.assign(size, {});
-  for (const auto &item : walker.items)
+  const auto RunRound = [&]()
   {
-    for (const auto &[cell, piece] : item.pieces)
+    const auto round_started = std::chrono::steady_clock::now();
+    to.assign(size, {});
+    for (const auto &item : walker.items)
     {
-      auto &r = to[item.owner];
-      r.insert(r.end(), {double(item.id), piece.t0, piece.t1});
-      const auto t = PieceParameters(piece.t0, piece.t1, order);
-      std::vector<mfem::IntegrationPoint> ip;
-      for (const double u : t)
+      if (item.id / per_round != round)
       {
-        ip.push_back(ExtendedReference(mesh, cell,
-                                       {item.p0[0] + u * (item.p1[0] - item.p0[0]),
-                                        item.p0[1] + u * (item.p1[1] - item.p0[1]),
-                                        item.p0[2] + u * (item.p1[2] - item.p0[2])}));
+        continue;
       }
-      for (std::size_t fi = 0; fi < F; fi++)
+      for (const auto &[cell, piece] : item.pieces)
       {
-        const auto before = r.size();
-        r.resize(before + ip.size());
-        if (integrand.piece)
+        auto &r = to[item.owner];
+        r.insert(r.end(), {double(item.id), piece.t0, piece.t1});
+        const auto t = PieceParameters(piece.t0, piece.t1, order);
+        std::vector<mfem::IntegrationPoint> ip;
+        for (const double u : t)
         {
-          integrand.piece(fields[fi], cell, ip, item.p0, item.p1,
-                          std::span<double>(r).subspan(before));
+          ip.push_back(ExtendedReference(mesh, cell,
+                                         {item.p0[0] + u * (item.p1[0] - item.p0[0]),
+                                          item.p0[1] + u * (item.p1[1] - item.p0[1]),
+                                          item.p0[2] + u * (item.p1[2] - item.p0[2])}));
         }
-        for (std::size_t q = 0; q < ip.size() && !integrand.piece; q++)
+        if (integrand.pieces)  // every field at once: the shapes once a point
         {
-          r[before + q] = fields[fi]->GetValue(cell, ip[q]);
+          const auto before = r.size();
+          r.resize(before + F * ip.size());
+          integrand.pieces(fields, cell, ip, item.p0, item.p1,
+                           std::span<double>(r).subspan(before));
+        }
+        for (std::size_t fi = 0; fi < F && !integrand.pieces; fi++)
+        {
+          const auto before = r.size();
+          r.resize(before + ip.size());
+          if (integrand.piece)
+          {
+            integrand.piece(fields[fi], cell, ip, item.p0, item.p1,
+                            std::span<double>(r).subspan(before));
+          }
+          for (std::size_t q = 0; q < ip.size() && !integrand.piece; q++)
+          {
+            r[before + q] = fields[fi]->GetValue(cell, ip[q]);
+          }
         }
       }
     }
-  }
-  const auto from = Exchange(std::move(to), comm);
-  // Per owned item its pieces, sorted by (t0, t1, values): the order every partition gives.
-  const std::size_t record = 3 + F * m;
-  std::vector<std::vector<std::vector<double>>> pieces(owned.size());
-  for (const auto &r : from)
-  {
-    for (std::size_t k = 0; k + record <= r.size(); k += record)
+    ServingPartAdd("the pieces' values", since(round_started));
+    const auto exchange_started = std::chrono::steady_clock::now();
+    auto from = Exchange(std::move(to), comm);
+    ServingPartAdd("the values' exchange", since(exchange_started));
+    rounds_seconds += since(round_started);  // the owner's reading below: its products'
+    const auto first = static_cast<std::size_t>(round * per_round);
+    const std::size_t last =
+        std::min(owned.size(), first + static_cast<std::size_t>(per_round));
+    for (auto &r : from)
     {
-      pieces[static_cast<std::size_t>(r[k])].emplace_back(r.begin() + k + 1,
-                                                          r.begin() + k + record);
+      for (std::size_t k = 0; k + record <= r.size(); k += record)
+      {
+        pieces[static_cast<std::size_t>(r[k])].emplace_back(r.begin() + k + 1,
+                                                            r.begin() + k + record);
+      }
+      std::vector<double>().swap(r);  // read: released source by source
     }
-  }
-  for (auto &p : pieces)
+    for (std::size_t id = first; id < last; id++)
+    {
+      std::sort(pieces[id].begin(), pieces[id].end());
+    }
+    round++;
+  };
+  // An application's items are consecutive ids [app_first, app_last): its values are in
+  // once every id below app_last is (BringValues runs the rounds still owed for it); after
+  // its products its items' pieces are released.
+  std::vector<std::size_t> app_first(apps.size(), 0), app_last(apps.size(), 0);
+  for (std::size_t id = owned.size(); id-- > 0;)
   {
-    std::sort(p.begin(), p.end());
+    app_first[owned[id].app] = id;
   }
+  for (std::size_t id = 0; id < owned.size(); id++)
+  {
+    app_last[owned[id].app] = id + 1;
+  }
+  const auto BringValues = [&](std::size_t ai)
+  {
+    while (round<rounds &&static_cast<std::int64_t>(app_last[ai])> round * per_round)
+    {
+      RunRound();
+    }
+  };
+  const auto ReleaseValues = [&](std::size_t ai)
+  {
+    for (std::size_t id = app_first[ai]; id < app_last[ai]; id++)
+    {
+      std::vector<std::vector<double>>().swap(pieces[id]);
+    }
+  };
+  const auto products_started = std::chrono::steady_clock::now();
   const auto values = [&](std::size_t id, std::size_t fi)
   {
     std::vector<PieceValues> out;
@@ -782,8 +962,9 @@ std::vector<StretchApplication> ApplySectionsAtStations(
     }
     return it->second;
   };
-  for (std::size_t ai = 0; ai < apps.size(); ai++)
+  for (std::size_t ai = 0; ai < apps.size(); ReleaseValues(ai), ai++)
   {
+    BringValues(ai);
     auto &app = apps[ai];
     if (!app.fallback.empty())
     {
@@ -962,6 +1143,11 @@ std::vector<StretchApplication> ApplySectionsAtStations(
       }
     }
   }
+  while (round < rounds)  // the rounds this rank's applications did not ask for
+  {
+    RunRound();
+  }
+  ServingPartAdd("the stations' products", since(products_started) - rounds_seconds);
   return apps;
 }
 

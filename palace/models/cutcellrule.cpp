@@ -591,24 +591,54 @@ void AddRule(const SubElement &s, const mfem::IntegrationRule &ir, double scale,
   }
 }
 
+// A sampled point's list longer than this is read by the indicator's own search.
+constexpr std::size_t kSampledScan = 64;
+
 // AddRule's sampled form for the undecided slots `open` of one sub-element at once (ruling
-// WR-R33): each point's nearest distance and foot slot formed once (Nearest); the point
-// enters, at each level l with k = kLevels[l], the rule of the one open slot that is its
-// foot within the radius: what AddRule with that slot's cell adds there, point for point.
+// WR-R33): each point's nearest distance and foot slot formed once
+// (CellIndicator::Nearest's two steps over `list`, the segments of `near` within reach of
+// the sub-element's ball: a segment outside it is farther than radius + tie_tolerance from
+// every point of the ball, so neither the nearest distance within the radius nor its ties
+// read it); the point enters, at each level l with k = kLevels[l], the rule of the one open
+// slot that is its foot within the radius: what AddRule with that slot's cell adds there,
+// point for point.
 void AddSampledRules(const SubElement &s, const mfem::IntegrationRule &ir, double scale,
                      int k, ElementMap &map, const CellIndicator &near,
+                     const std::vector<std::uint32_t> &list, std::vector<double> &distance,
                      const std::vector<int> &slots, const std::vector<std::size_t> &open,
                      std::vector<ElementRules> &rules, PartitionWork &work)
 {
   const int dim = map.Dimension();
+  distance.resize(list.size());
   for (int i = 0; i < ir.GetNPoints(); i++)
   {
     const auto &ip = ir.IntPoint(i);
     const Point xi = RulePoint(s, ip, dim);
-    double x[3] = {}, best = 0.0;
-    int foot = 0;
+    double x[3] = {};
     map.Map(xi, x);
-    near.Nearest(x, best, foot);
+    double best = std::numeric_limits<double>::infinity();
+    int foot = std::numeric_limits<int>::max();
+    if (list.size() > kSampledScan)
+    {
+      // A long list: the indicator's own search over all its segments (its tree of the
+      // segments' boxes): the same nearest distance and foot.
+      near.Nearest(x, best, foot);
+    }
+    else
+    {
+      for (std::size_t n = 0; n < list.size(); n++)
+      {
+        distance[n] = near.Distance(x, list[n]);
+        best = std::min(best, distance[n]);
+      }
+      for (std::size_t n = 0; best <= near.Radius() && n < list.size(); n++)
+      {
+        if (distance[n] <= best + near.TieTolerance())
+        {
+          foot = std::min(foot, near.SegmentSlot(list[n]));
+        }
+      }
+    }
     work.points++;
     for (const std::size_t j : open)
     {
@@ -687,19 +717,30 @@ double ElementCellEnergy(mfem::ElementTransformation &T, const mfem::Integration
                          const mfem::DenseMatrix &eps, bool axisymmetric, mfem::Vector &x,
                          const CellIntegrand &q)
 {
-  double element = 0.0;
+  // AN AFFINE SIMPLEX'S WEIGHT ONCE A RULE: a first-order simplex transformation has one
+  // Jacobian at every point (its nodal shapes' reference gradients are constants formed
+  // from exact terms), so its weight is taken at the rule's first point; any other element
+  // is weighed at every point.
+  const auto geometry = T.GetGeometryType();
+  const bool affine = T.Order() <= 1 && (geometry == mfem::Geometry::TETRAHEDRON ||
+                                         geometry == mfem::Geometry::TRIANGLE);
+  double element = 0.0, weight = 0.0;
   for (int i = 0; i < rule.GetNPoints(); i++)
   {
     const auto &ip = rule.IntPoint(i);
     T.SetIntPoint(&ip);
     const double value = q(T, eps);
+    if (!affine || i == 0)
+    {
+      weight = T.Weight();
+    }
     if (axisymmetric)
     {
       T.Transform(ip, x);
-      element += 0.5 * ip.weight * T.Weight() * RevolutionMeasure(x) * value;
+      element += 0.5 * ip.weight * weight * RevolutionMeasure(x) * value;
       continue;
     }
-    element += 0.5 * ip.weight * T.Weight() * value;
+    element += 0.5 * ip.weight * weight * value;
   }
   return element;
 }
@@ -787,36 +828,142 @@ std::vector<bool> BuildSlotRules(mfem::ElementTransformation &T, const CellIndic
   {
     return built;
   }
-  // BuildElementRules' levels for every slot at once: a live sub-element with its open
-  // slots (undecided at every coarser level), met in the order of each slot's own pass.
-  std::vector<std::pair<SubElement, std::vector<std::size_t>>> live(1), next;
-  live[0].first = root;
+  const double inf = std::numeric_limits<double>::infinity();
+  // THE SLOT GROUPS of the near segments: a segment's group is its slot's rank among the
+  // distinct slots; a wanted slot's group (-1: no near segment of it).
+  std::vector<int> distinct(near.Size());
+  for (std::size_t k = 0; k < near.Size(); k++)
+  {
+    distinct[k] = near.SegmentSlot(k);
+  }
+  std::sort(distinct.begin(), distinct.end());
+  distinct.erase(std::unique(distinct.begin(), distinct.end()), distinct.end());
+  const auto group_of = [&distinct](int slot) -> std::int64_t
+  {
+    const auto it = std::lower_bound(distinct.begin(), distinct.end(), slot);
+    return (it != distinct.end() && *it == slot) ? it - distinct.begin() : -1;
+  };
+  std::vector<std::uint32_t> all(near.Size()), group(near.Size());
+  for (std::size_t k = 0; k < near.Size(); k++)
+  {
+    all[k] = static_cast<std::uint32_t>(k);
+    group[k] = static_cast<std::uint32_t>(group_of(near.SegmentSlot(k)));
+  }
+  std::vector<std::int64_t> slot_group(slots.size());
   for (std::size_t i = 0; i < slots.size(); i++)
   {
-    live[0].second.push_back(i);
+    slot_group[i] = group_of(slots[i]);
   }
-  std::vector<int> open_slots;
-  std::vector<double> owned, other;
+  std::vector<double> group_min(distinct.size(), inf);
+  std::vector<std::uint32_t> touched;
+  // BuildElementRules' levels for every slot at once: a live sub-element with its open
+  // slots (undecided at every coarser level), met in the order of each slot's own pass.
+  // THE SEGMENTS A SUB-ELEMENT READS (its `list`: -1 the element's near segments, else one
+  // of the level's lists, formed at the ball (c, r) of its parent): the segments within
+  // radius + 2 r + tie_tolerance of the parent ball's centre. A ball inside that reach
+  // (|c_s - c| + 2 r_s <= 2 r, less a margin for the coordinates' rounding) reads only
+  // such segments: a dropped one is farther than radius + 2 r_s + tie_tolerance from c_s,
+  // so its distance decides nothing (Decide: -1 or +1 without it as with it) and no point
+  // of the ball has it nearest within the radius or tied (CellIndicator::Near's argument,
+  // one level down); any other ball reads the element's list. Minima are exact, so a list
+  // in place of the element's changes no decision, point or weight.
+  struct Live
+  {
+    SubElement s;
+    std::vector<std::size_t> open;
+    std::int64_t list = -1;
+    std::array<double, 3> c = {};
+    double r = 0.0;
+  };
+  const auto size_of = [dim](const double *x)
+  {
+    double m = 0.0;
+    for (int d = 0; d < dim; d++)
+    {
+      m = std::max(m, std::abs(x[d]));
+    }
+    return m;
+  };
+  const double kListMargin = 1.0e-9;
+  std::vector<Live> live(1), next;
+  live[0].s = root;
+  for (std::size_t i = 0; i < slots.size(); i++)
+  {
+    live[0].open.push_back(i);
+  }
+  std::vector<std::vector<std::uint32_t>> lists, next_lists;
+  std::vector<std::uint32_t> kept;
+  std::vector<double> distance, point_distance;
   std::vector<SubElement> children;
   for (int k = 0; k <= kLevels[1]; k++)
   {
     const double scale = std::ldexp(1.0, -k * dim);
     next.clear();
-    for (const auto &[s, open] : live)
+    next_lists.clear();
+    for (const Live &at : live)
     {
+      const SubElement &s = at.s;
+      const std::vector<std::size_t> &open = at.open;
       double cs[3] = {}, rs = 0.0;
       map.Ball(s, cs, rs);
-      open_slots.clear();
-      for (const std::size_t i : open)
+      const std::vector<std::uint32_t> *read = &all;
+      if (at.list >= 0)
       {
-        open_slots.push_back(slots[i]);
+        double gap = 0.0;
+        for (int d = 0; d < dim; d++)
+        {
+          gap += (cs[d] - at.c[d]) * (cs[d] - at.c[d]);
+        }
+        const double margin = kListMargin * (size_of(cs) + size_of(at.c.data()) +
+                                             near.Radius() + near.TieTolerance() + at.r);
+        if (std::sqrt(gap) + 2.0 * rs + margin <= 2.0 * at.r)
+        {
+          read = &lists[static_cast<std::size_t>(at.list)];
+        }
       }
-      near.SlotMinima(cs, open_slots, owned, other);
+      // SlotMinima's minima over the list in one pass: the minimum a slot group, then the
+      // best and the second best over the groups (an open slot's `other` is the best of
+      // the groups that are not its own).
+      distance.resize(read->size());
+      touched.clear();
+      for (std::size_t n = 0; n < read->size(); n++)
+      {
+        const double d = near.Distance(cs, (*read)[n]);
+        distance[n] = d;
+        double &nearest = group_min[group[(*read)[n]]];
+        if (d < nearest)
+        {
+          if (nearest == inf)
+          {
+            touched.push_back(group[(*read)[n]]);
+          }
+          nearest = d;
+        }
+      }
+      double best = inf, second = inf;
+      std::int64_t best_group = -1;
+      for (const std::uint32_t g : touched)
+      {
+        const double m = group_min[g];
+        if (m < best)
+        {
+          second = best;
+          best = m;
+          best_group = g;
+        }
+        else if (m < second)
+        {
+          second = m;
+        }
+      }
       work.balls++;
       std::vector<std::size_t> undecided;
       for (std::size_t j = 0; j < open.size(); j++)
       {
-        const int inside = near.Decide(owned[j], other[j], rs);
+        const std::int64_t g = slot_group[open[j]];
+        const double owned = (g >= 0) ? group_min[static_cast<std::size_t>(g)] : inf;
+        const double other = (g >= 0 && g == best_group) ? second : best;
+        const int inside = near.Decide(owned, other, rs);
         for (int l = 0; l < 2 && inside > 0; l++)
         {
           if (k <= kLevels[l])
@@ -829,21 +976,52 @@ std::vector<bool> BuildSlotRules(mfem::ElementTransformation &T, const CellIndic
           undecided.push_back(open[j]);
         }
       }
-      if (!undecided.empty() && (k == kLevels[0] || k == kLevels[1]))
+      for (const std::uint32_t g : touched)
       {
-        AddSampledRules(s, ir, scale, k, map, near, slots, undecided, rules, work);
+        group_min[g] = inf;
       }
-      if (!undecided.empty() && k < kLevels[1])
+      if (undecided.empty())
       {
+        continue;
+      }
+      // The ball's own list (no cut for a ball below the coordinates' rounding).
+      const bool cut =
+          rs >= kListMargin * (size_of(cs) + near.Radius() + near.TieTolerance());
+      if (cut)
+      {
+        const double reach = near.Radius() + 2.0 * rs + near.TieTolerance();
+        kept.clear();
+        for (std::size_t n = 0; n < read->size(); n++)
+        {
+          if (distance[n] <= reach)
+          {
+            kept.push_back((*read)[n]);
+          }
+        }
+      }
+      if (k == kLevels[0] || k == kLevels[1])
+      {
+        AddSampledRules(s, ir, scale, k, map, near, cut ? kept : *read, point_distance,
+                        slots, undecided, rules, work);
+      }
+      if (k < kLevels[1])
+      {
+        std::int64_t list = -1;
+        if (cut && !(read == &all && kept.size() == all.size()))
+        {
+          next_lists.push_back(kept);
+          list = static_cast<std::int64_t>(next_lists.size()) - 1;
+        }
         children.clear();
         Refine(s, map, children);
         for (const auto &child : children)
         {
-          next.emplace_back(child, undecided);
+          next.push_back({child, undecided, list, {cs[0], cs[1], cs[2]}, rs});
         }
       }
     }
     std::swap(live, next);
+    std::swap(lists, next_lists);
   }
   for (std::size_t i = 0; i < slots.size(); i++)
   {
@@ -1146,47 +1324,41 @@ SegmentBins::SegmentBins(const std::vector<Segment> &segments,
 std::vector<std::size_t> SegmentBins::Near(const double *c, double reach) const
 {
   Key lo{}, hi{};
-  double count = 1.0;
   for (int d = 0; d < dim; d++)
   {
     lo[d] = static_cast<std::int64_t>(std::floor((c[d] - reach - h) / h));
     hi[d] = static_cast<std::int64_t>(std::floor((c[d] + reach + h) / h));
-    count *= static_cast<double>(hi[d] - lo[d] + 1);
   }
+  // EVERY REGISTRATION WHOSE CELL LIES IN THE BOX [lo, hi] (the set a reading of the box
+  // cell by cell finds), by one walk of the registrations, sorted by cell: a registration
+  // outside the box in a coordinate jumps to the first cell that can lie in it again, so
+  // the walk costs the cells that hold a segment near the box, not the box's volume.
   std::vector<std::size_t> found;
-  if (count > static_cast<double>(cells.size()))  // a ball wider than the grid holds
+  const auto from = [&](auto at, const Key &key)
+  { return std::lower_bound(at, cells.end(), std::make_pair(key, std::size_t{0})); };
+  for (auto it = from(cells.begin(), lo); it != cells.end() && it->first[0] <= hi[0];)
   {
-    for (const auto &[key, k] : cells)
+    const Key &key = it->first;
+    if (key[1] < lo[1])
     {
-      bool inside = true;
-      for (int d = 0; d < dim; d++)
-      {
-        inside = inside && key[d] >= lo[d] && key[d] <= hi[d];
-      }
-      if (inside)
-      {
-        found.push_back(k);
-      }
+      it = from(it, {key[0], lo[1], lo[2]});
     }
-  }
-  else  // every cell of the box by one index over the dimensions (2D and 3D alike)
-  {
-    const auto total = static_cast<std::int64_t>(count);
-    for (std::int64_t i = 0; i < total; i++)
+    else if (key[1] > hi[1])
     {
-      Key key{};
-      std::int64_t rest = i;
-      for (int d = 0; d < dim; d++)
-      {
-        const std::int64_t n = hi[d] - lo[d] + 1;
-        key[d] = lo[d] + rest % n, rest /= n;
-      }
-      auto it =
-          std::lower_bound(cells.begin(), cells.end(), std::make_pair(key, std::size_t{0}));
-      for (; it != cells.end() && it->first == key; ++it)
-      {
-        found.push_back(it->second);
-      }
+      it = from(it, {key[0] + 1, lo[1], lo[2]});
+    }
+    else if (key[2] < lo[2])
+    {
+      it = from(it, {key[0], key[1], lo[2]});
+    }
+    else if (key[2] > hi[2])
+    {
+      it = from(it, {key[0], key[1] + 1, lo[2]});
+    }
+    else
+    {
+      found.push_back(it->second);
+      ++it;
     }
   }
   std::sort(found.begin(), found.end());
@@ -1208,6 +1380,16 @@ std::vector<std::size_t> SegmentBins::Near(const double *c, double reach) const
 // near segments are this element's (end points bit for bit, in their order) and their slots
 // pair one to one, order kept, wanted with wanted: each held (index, rules) then moves to
 // (the paired slot's index in `wanted`, rules), in its order; else false, nothing moved.
+// An integration rule's points and order TAKEN from `from` without a copy: the point arrays
+// swapped (`to` is empty: a fresh rule), the order set; `from` is left empty. The same
+// points in the same storage; a rule's lazily gathered weights are formed again on request.
+void TakeRule(mfem::IntegrationRule &from, mfem::IntegrationRule &to)
+{
+  mfem::Array<mfem::IntegrationPoint> &a = from, &b = to;
+  a.Swap(b);
+  to.SetOrder(from.GetOrder());
+}
+
 bool KeepElementRules(PartitionCellRules::Element &held, int order,
                       const std::vector<Segment> &near,
                       const std::vector<Segment> &held_segments,
@@ -1242,9 +1424,18 @@ bool KeepElementRules(PartitionCellRules::Element &held, int order,
       return false;
     }
   }
+  // THE KEPT RULES ARE TAKEN, NOT COPIED: mfem::IntegrationRule has no move (its declared
+  // destructor suppresses it), so moving an ElementRules copied every point and a kept
+  // element's rules stood twice until the held rules were dropped.
+  slots.reserve(slots.size() + held.slots.size());
   for (auto &[k, rules] : held.slots)
   {
-    slots.emplace_back(wanted.at(to.at(held_slots[k])), std::move(rules));
+    auto &taken =
+        slots.emplace_back(wanted.at(to.at(held_slots[k])), ElementRules{}).second;
+    for (std::size_t l = 0; l < taken.level.size(); l++)
+    {
+      TakeRule(rules.level[l], taken.level[l]);
+    }
   }
   return true;
 }
@@ -1394,9 +1585,17 @@ PartitionCellRules BuildRulesFrom(const mfem::ParFiniteElementSpace &fespace,
     local.slot_elements += static_cast<std::int64_t>(owned_slots.size());
     local.near_segments += static_cast<std::int64_t>(near.size());
     PartitionCellRules::Element stored{e, {}, order, std::move(index)};
+    // A held element no later element reads is released at once (its rules taken by the
+    // element kept from it, or dead): the held rules never stand beside the new ones.
+    const auto drop = [](PartitionCellRules::Element &passed)
+    {
+      std::vector<std::pair<std::size_t, ElementRules>>().swap(passed.slots);
+      std::vector<std::uint32_t>().swap(passed.near);
+    };
     while (held != nullptr && next < held->elements.size() &&
            held->elements[next].element < e)
     {
+      drop(held->elements[next]);
       next++;
     }
     if (held != nullptr && next < held->elements.size() &&
@@ -1412,6 +1611,7 @@ PartitionCellRules BuildRulesFrom(const mfem::ParFiniteElementSpace &fespace,
       const CellIndicator cell(std::move(near), radius, tie_tolerance, owned_slots[0], dim);
       const auto built = BuildSlotRules(
           T, cell, owned_slots, CallerRuleOrder(order, T, axisymmetric), rules, local);
+      stored.slots.reserve(owned_slots.size());  // no rule copied again as the list grows
       for (std::size_t i = 0; i < owned_slots.size(); i++)
       {
         if (built[i])
@@ -1419,6 +1619,11 @@ PartitionCellRules BuildRulesFrom(const mfem::ParFiniteElementSpace &fespace,
           stored.slots.emplace_back(wanted.at(owned_slots[i]), std::move(rules[i]));
         }
       }
+    }
+    if (held != nullptr && next < held->elements.size() &&
+        held->elements[next].element == e)
+    {
+      drop(held->elements[next]);  // kept from (its rules taken) or built again
     }
     for (const auto &[k, slot_rules] : stored.slots)
     {

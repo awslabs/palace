@@ -178,6 +178,10 @@ enum class Cause3D : std::uint8_t
 };
 Decision Within3D(const Problem3D &A, int ia, const Problem3D &B, int ib, double t,
                   GroundRole role = GroundRole::kMerged);
+// Within3D for two problems that have EACH passed CheckProblem3D (a lookup checks an owner
+// once and an entry once): the same decision, the two checks not run again.
+Decision Within3DChecked(const Problem3D &A, int ia, const Problem3D &B, int ib, double t,
+                         GroundRole role = GroundRole::kMerged);
 
 // Two problems are within t when SOME reading pair is (5.1); the pairs in 3.3's order,
 // first i_a then i_b; the cause of the last pair tried when none is.
@@ -303,6 +307,10 @@ enum class Cause2D : std::uint8_t
 };
 Decision Within2D(const SectionProblem &A, const SectionProblem &B, double t_R,
                   GroundRole role = GroundRole::kMerged);
+// Within2D for two problems that have EACH passed CheckSectionProblem (a lookup checks a
+// station once and an entry once): the same decision, the two checks not run again.
+Decision Within2DChecked(const SectionProblem &A, const SectionProblem &B, double t_R,
+                         GroundRole role = GroundRole::kMerged);
 
 // The 2D discrete part's bytes (4.2): disc, facing present, the steps' (sheet, side, depth)
 // sorted, the images' parities sorted. No rounded number.

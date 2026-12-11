@@ -1289,15 +1289,20 @@ std::string CheckProblem3D(const Problem3D &p)
   return {};
 }
 
-Decision Within3D(const Problem3D &A, int ia, const Problem3D &B, int ib, double t,
-                  GroundRole role)
+namespace
+{
+
+// Within3D's decision; checked: both problems are known to pass CheckProblem3D (a pure
+// check: the same answer at every call), which is then not run again.
+Decision Within3DWith(const Problem3D &A, int ia, const Problem3D &B, int ib, double t,
+                      GroundRole role, bool checked)
 {
   const auto refuse = [](Cause3D c)
   { return Decision{false, static_cast<std::uint8_t>(c)}; };
   if (!(t > 0.0) || !InDomain(t) || ia < 0 || ib < 0 ||
       ia >= static_cast<int>(A.readings.size()) ||
-      ib >= static_cast<int>(B.readings.size()) || !CheckProblem3D(A).empty() ||
-      !CheckProblem3D(B).empty())
+      ib >= static_cast<int>(B.readings.size()) ||
+      (!checked && (!CheckProblem3D(A).empty() || !CheckProblem3D(B).empty())))
   {
     return refuse(Cause3D::kInput);
   }
@@ -1341,6 +1346,20 @@ Decision Within3D(const Problem3D &A, int ia, const Problem3D &B, int ib, double
   }
   const Cause3D narrow = NarrowClause3D(A, ra, B, rb, t, role);  // last (E1)
   return {narrow == Cause3D::kWithin, static_cast<std::uint8_t>(narrow)};
+}
+
+}  // namespace
+
+Decision Within3D(const Problem3D &A, int ia, const Problem3D &B, int ib, double t,
+                  GroundRole role)
+{
+  return Within3DWith(A, ia, B, ib, t, role, false);
+}
+
+Decision Within3DChecked(const Problem3D &A, int ia, const Problem3D &B, int ib, double t,
+                         GroundRole role)
+{
+  return Within3DWith(A, ia, B, ib, t, role, true);
 }
 
 Decision Within3DAny(const Problem3D &A, const Problem3D &B, double t, GroundRole role)
@@ -1805,15 +1824,15 @@ bool ImagesCover(const SectionProblem &A, const SectionProblem &B, double tR, do
   return true;
 }
 
-}  // namespace
-
-Decision Within2D(const SectionProblem &A, const SectionProblem &B, double t_R,
-                  GroundRole role)
+// Within2D's decision; checked: both problems are known to pass CheckSectionProblem (a
+// pure check: the same answer at every call), which is then not run again.
+Decision Within2DWith(const SectionProblem &A, const SectionProblem &B, double t_R,
+                      GroundRole role, bool checked)
 {
   const auto refuse = [](Cause2D c)
   { return Decision{false, static_cast<std::uint8_t>(c)}; };
-  if (!(t_R > 0.0) || !InDomain(t_R) || !CheckSectionProblem(A).empty() ||
-      !CheckSectionProblem(B).empty())
+  if (!(t_R > 0.0) || !InDomain(t_R) ||
+      (!checked && (!CheckSectionProblem(A).empty() || !CheckSectionProblem(B).empty())))
   {
     return refuse(Cause2D::kInput);
   }
@@ -1908,6 +1927,20 @@ Decision Within2D(const SectionProblem &A, const SectionProblem &B, double t_R,
       break;
   }
   return refuse(Cause2D::kInput);
+}
+
+}  // namespace
+
+Decision Within2D(const SectionProblem &A, const SectionProblem &B, double t_R,
+                  GroundRole role)
+{
+  return Within2DWith(A, B, t_R, role, false);
+}
+
+Decision Within2DChecked(const SectionProblem &A, const SectionProblem &B, double t_R,
+                         GroundRole role)
+{
+  return Within2DWith(A, B, t_R, role, true);
 }
 
 std::string BucketKey2D(const SectionProblem &p)
