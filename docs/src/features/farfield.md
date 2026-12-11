@@ -61,10 +61,12 @@ directions is the radiated power. For another homogeneous exterior, use the wave
     bottom face too if the structure radiates on both sides), the order ``(m, n)`` has the
     amplitude ``|\bm{E}_{mn}| = \lambda\,|r\bm{E}(\hat{\bm{r}}_{mn})| / (A\cos\theta_{mn})``,
     with ``A`` the area of the cell and ``\theta_{mn}`` the angle between
-    ``\hat{\bm{r}}_{mn}`` and the normal of the surface. A closed surface inside the cell
-    gives the far field of what it encloses only, as if the rest of the cell were the
-    exterior medium. Between the Floquet directions, the far field depends on the surface.
-    The surface must not lie on the periodic boundaries. With a
+    ``\hat{\bm{r}}_{mn}`` and the normal of the surface. An interior surface across the
+    cell needs a plane on each side of the structure: a single plane has no side facing
+    the center of its bounding box. A closed surface inside the cell gives the far field
+    of what it encloses only, as if the rest of the cell were the exterior medium, and
+    must not cross the periodic boundaries. Between the Floquet directions, the far field
+    depends on the surface. The surface must not lie on the periodic boundaries. With a
     [Floquet wave vector](../config/reference.md#config-boundaries-periodic-floquetwavevector)
     ``\bm{k}_F``, the computed fields are the periodic envelopes
     ``\bm{E}\,e^{i\bm{k}_F\cdot\bm{x}}`` of the physical fields ``\bm{E}``, and the integral

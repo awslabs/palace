@@ -436,8 +436,8 @@ TEST_CASE("PostOperator with a Floquet wave vector", "[strattonchu][Serial]")
 TEST_CASE("FarField surfaces must not lie on periodic boundaries", "[strattonchu][Serial]")
 {
   // A far-field surface on a donor or receiver boundary of a periodic pair is rejected
-  // from the configuration; any other surface is accepted, also one which touches or
-  // crosses the periodic boundaries.
+  // from the configuration; any other surface is accepted, also one which touches the
+  // periodic boundaries or spans the cell.
   using json = nlohmann::json;
   auto Check = [](const std::vector<int> &farfield_attributes)
   {
@@ -456,6 +456,57 @@ TEST_CASE("FarField surfaces must not lie on periodic boundaries", "[strattonchu
   CHECK_NOTHROW(Check({3, 7}));
   CHECK_THROWS_WITH(Check({1}), ContainsSubstring("FarField attribute 1"));
   CHECK_THROWS_WITH(Check({2, 6}), ContainsSubstring("FarField attribute 6"));
+}
+
+TEST_CASE("FarField interior surfaces need a side for every face",
+          "[strattonchu][Serial][Parallel]")
+{
+  // Interior boundary elements on the planes z = 1/4 (attribute 7), z = 1/2 (attribute 8)
+  // and z = 3/4 (attribute 9) of the unit cube. A single plane lies on the center of its
+  // own bounding box, so the side its faces are traced from is undefined; two planes have
+  // their center between them.
+  config::MaterialData material;
+  material.attributes = {1};
+  config::PeriodicBoundaryData periodic;
+  MPI_Comm comm = Mpi::World();
+  mfem::Mesh smesh = mfem::Mesh::MakeCartesian3D(4, 4, 4, mfem::Element::HEXAHEDRON);
+  for (int f = 0; f < smesh.GetNumFaces(); f++)
+  {
+    int e1, e2;
+    smesh.GetFaceElements(f, &e1, &e2);
+    if (e1 < 0 || e2 < 0)
+    {
+      continue;
+    }
+    mfem::Vector c1(3), c2(3);
+    smesh.GetElementCenter(e1, c1);
+    smesh.GetElementCenter(e2, c2);
+    const double z = 0.5 * (c1(2) + c2(2));
+    if (std::abs(c1(2) - c2(2)) > 0.1)
+    {
+      auto *face_elem = smesh.GetFace(f)->Duplicate(&smesh);
+      face_elem->SetAttribute(7 + static_cast<int>(std::round(4.0 * z)) - 1);
+      smesh.AddBdrElement(face_elem);
+    }
+  }
+  smesh.FinalizeTopology();
+  smesh.Finalize();
+  smesh.SetAttributes();
+  smesh.EnsureNodes();
+  Mesh palace_mesh(std::make_unique<mfem::ParMesh>(comm, smesh));
+  mfem::ND_FECollection nd_fec(1, 3);
+  FiniteElementSpace nd_fespace(palace_mesh, &nd_fec);
+  MaterialOperator mat_op({material}, periodic, ProblemType::DRIVEN, palace_mesh);
+  auto Make = [&](const std::vector<int> &attributes)
+  {
+    config::BoundaryPostData postpro;
+    postpro.farfield.attributes = attributes;
+    postpro.farfield.thetaphis.emplace_back();
+    SurfacePostOperator(postpro, ProblemType::DRIVEN, mat_op, nd_fespace, nd_fespace);
+  };
+  CHECK_THROWS_WITH(Make({8}), ContainsSubstring("lies on a plane through the center"));
+  CHECK_THROWS_WITH(Make({7}), ContainsSubstring("lies on a plane through the center"));
+  CHECK_NOTHROW(Make({7, 9}));
 }
 
 TEST_CASE("FarField constructor fails with anisotropic materials", "[strattonchu][Serial]")
