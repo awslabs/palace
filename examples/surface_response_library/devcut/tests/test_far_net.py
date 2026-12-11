@@ -98,6 +98,7 @@ class TheNet(unittest.TestCase):
         self.assertEqual({k: rec["far"][k] for k in ("asked", "built", "net", "cause", "form")},
                          {"asked": "law", "built": "today", "net": True, "cause": "r:G4", "form": "today"})
         self.assertEqual(rec["far"]["first_try"]["failed"], {"base": ["G4"]})
+        self.assertIn("meshes", rec["far"]["first_try"])   # its meshes' sha256, made before the window was cleared
         self.assertEqual((forms(calls, "worker"), forms(calls, "base")), ([None, "today"], ["law", "today"]))
         self.assertEqual([c[2] for c in calls if c[0] == "base"], [{"retry": False}, {}])   # today's call: its retry
         self.assertEqual(build.far_words(rec), "FAR NET today asked law cause r:G4")

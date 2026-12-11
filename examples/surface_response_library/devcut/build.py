@@ -573,11 +573,12 @@ def far_first_try(mdir, R, kind, profile, levels, keep_meshes, check_level, far)
 
 def far_try_summary(rec, refusal):
     """the far form's first try as the net keeps it beside the build (build.json far.first_try): its cause (DEPTH where the
-    sweep refused the depth: REFUSAL), the failed gates of each attempt, level and gap check leg, its far record, its word."""
+    sweep refused the depth: REFUSAL), the failed gates of each attempt, level and gap check leg, its far record, its word,
+    its meshes' sha256 (records.keep_as_sha256: made before the window was cleared)."""
     steps = (rec.get("base") or {}).get("attempts", []) + rec.get("levels", []) + [g for g in [rec.get("gap_check")] if g]
     return {"cause": "DEPTH" if refusal is not None else rec.get("cause"), "depth_refusal": refusal, "far": rec.get("far"),
             "failed": {x["tag"]: x["gates"]["failed"] for x in steps if not x["gates"]["pass"]},
-            "number": (rec.get("number") or {}).get("word"), "wall_s": rec.get("wall_s")}
+            "number": (rec.get("number") or {}).get("word"), "wall_s": rec.get("wall_s"), "meshes": rec.get("meshes")}
 
 
 def far_words(rec):
