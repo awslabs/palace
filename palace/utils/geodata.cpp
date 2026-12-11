@@ -144,11 +144,6 @@ bool UseNCMeshFile(const IoData &iodata)
          iodata.problem.type != ProblemType::BOUNDARYMODE;
 }
 
-}  // namespace
-
-namespace
-{
-
 // Remove the given attributes from the boundary conditions which act on boundary faces (on
 // a mesh of the region alone, the environment's, which the mesh lacks: their boundaries are
 // in the substructuring model), so that they are not reported unknown. The list of all

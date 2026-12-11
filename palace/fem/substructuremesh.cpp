@@ -995,13 +995,13 @@ std::unique_ptr<mfem::Mesh> AddRegionCollar(mfem::Mesh &mesh, const std::string 
         !gamma_face[mesh.GetBdrElementFaceIndex(be)])
     {
       mesh.GetBdrElementVertices(be, fv);
-      MFEM_VERIFY(false, "The boundary attribute "
-                             << gamma.attribute
-                             << " of the model's interface (Gamma) is on a face of the "
-                                "mesh of the region off the interface, at "
-                             << here(Position(mesh.GetVertex(fv[0]), sdim))
-                             << " (in mesh length units): number the boundary attributes "
-                                "of a redesign above it!");
+      MFEM_ABORT("The boundary attribute "
+                 << gamma.attribute
+                 << " of the model's interface (Gamma) is on a face of the mesh of the "
+                    "region off the interface, at "
+                 << here(Position(mesh.GetVertex(fv[0]), sdim))
+                 << " (in mesh length units): number the boundary attributes of a "
+                    "redesign above it!");
     }
   }
 

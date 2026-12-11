@@ -126,9 +126,9 @@ struct SubstructuringSolver::Impl
   // Collective.
   static SavedHead ReadOnlineHead(const IoData &iodata, bool magnetostatic, MPI_Comm comm);
   SavedHead saved;
-  // Online on a mesh of the region (written offline next to the model, whose environment
-  // elements it holds, which tell it from the full mesh): Γ also holds the region's
-  // boundary DOFs at the saved interface DOFs, and the environment is that of the model.
+  // Online on a mesh of the region alone, read with the model's collar (see
+  // AddModelCollar): Γ also holds the region's DOFs on Γ's faces at the saved interface
+  // DOFs, and the environment is that of the model.
   bool region_only;
   // The operator of the regular electrostatic or magnetostatic solve on the finest mesh,
   // which assembles the operators of the sides (see GetTerm), and its (unbroken)
@@ -528,18 +528,18 @@ struct SubstructuringSolver::Impl
 
   void AppendEnvFingerprint(const std::string &path);
 
-  // The true DOFs of the environment elements touching the marked true DOFs, those written
-  // in the mesh of the region (see palace::WriteRegionMesh). Collective.
+  // The true DOFs of the environment elements touching the marked true DOFs, those of the
+  // collar of the mesh of the region (see palace::WriteRegionMesh). Collective.
   std::vector<char> WrittenEnvTrueDofs(const std::vector<char> &keep) const;
 
-  // The two-sided films of the mesh of the region (see WriteRegionMesh), whose interface
-  // DOFs must have the versions of the full mesh: the films of the region, and the films
-  // given whole (their DOFs are kept). If a written environment element touches an
+  // The two-sided films of the mesh of the region with its collar (see WriteRegionMesh),
+  // whose interface DOFs must have the versions of the full mesh: the films of the region,
+  // and the films given whole (their DOFs are kept). If an element of the collar touches an
   // interface DOF on a film crossing Gamma, the DOFs of the environment film faces at such
-  // DOFs are kept, which writes the environment along every crossing. An interface DOF at
-  // the edge of a film of the region is kept, for the environment to join its sides.
-  // Returns the other film faces of the environment, written as plain boundaries (the
-  // environment DOFs are not solved for). Collective.
+  // DOFs are kept, which puts the environment along every crossing in the collar. An
+  // interface DOF at the edge of a film of the region is kept, for the environment to join
+  // its sides. Returns the other film faces of the environment, written as plain
+  // boundaries (the environment DOFs are not solved for). Collective.
   std::vector<char> RegionFilmClosure(std::vector<char> &keep,
                                       const std::set<int> &whole) const;
 

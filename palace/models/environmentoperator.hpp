@@ -73,7 +73,7 @@ public:
                       const ExpandFunction &expand = {});
   ~EnvironmentOperator();
 
-  // Whether the mesh is the mesh of the region written with the model.
+  // Whether the mesh is a mesh of the region alone, read with the model's collar.
   bool RegionMesh() const { return region_mesh; }
 
   // Whether the environment's part of a solution is known (an offline exact sweep, at the

@@ -1287,42 +1287,41 @@ bool EnvironmentRecord::CheckMesh(mfem::ParMesh &mesh, const nlohmann::json &con
                               { return MomentsMatch(x, y, tol); });
   };
   MFEM_VERIFY(match(AttributeMoments(mesh, attributes), moments), kEnvironmentMeshDiffers);
+
+  // The boundary attributes the configuration names, and in order the others, which
+  // Palace numbers, for the boundary elements it adds, from the largest attribute of the
+  // mesh: an attribute added elsewhere shifts them.
+  const std::vector<int> named = NamedBoundaryAttributes(config);
+  auto in_order = [&named](const std::vector<int> &attrs)
   {
-    // The boundary attributes the configuration names, and in order the others, which
-    // Palace numbers, for the boundary elements it adds, from the largest attribute of the
-    // mesh: an attribute added elsewhere shifts them.
-    const std::vector<int> named = NamedBoundaryAttributes(config);
-    auto in_order = [&named](const std::vector<int> &attrs)
-    {
-      std::vector<int> order(attrs.size());
-      std::iota(order.begin(), order.end(), 0);
-      std::ranges::stable_partition(
-          order, [&](int i) { return std::ranges::binary_search(named, attrs[i]); });
-      return order;
-    };
-    const std::vector<int> next = BoundaryAttributesNextTo(mesh, attributes);
-    const std::vector<int> cur = in_order(next), rec = in_order(bdr_attributes);
-    bool same = (cur.size() == rec.size());
-    for (std::size_t i = 0; same && i < cur.size(); i++)
-    {
-      const bool is_named = std::ranges::binary_search(named, next[cur[i]]);
-      same = (is_named == std::ranges::binary_search(named, bdr_attributes[rec[i]])) &&
-             (!is_named || next[cur[i]] == bdr_attributes[rec[i]]);
-    }
-    if (same)
-    {
-      std::vector<int> attrs;
-      std::vector<std::array<double, 6>> saved;
-      for (std::size_t i = 0; i < cur.size(); i++)
-      {
-        attrs.push_back(next[cur[i]]);
-        saved.push_back(bdr_moments[rec[i]]);
-      }
-      same = match(BoundaryAttributeMoments(mesh, attrs, attributes), saved);
-    }
-    MFEM_VERIFY(same, kEnvironmentMeshDiffers);
-    return false;
+    std::vector<int> order(attrs.size());
+    std::iota(order.begin(), order.end(), 0);
+    std::ranges::stable_partition(order, [&](int i)
+                                  { return std::ranges::binary_search(named, attrs[i]); });
+    return order;
+  };
+  const std::vector<int> next = BoundaryAttributesNextTo(mesh, attributes);
+  const std::vector<int> cur = in_order(next), rec = in_order(bdr_attributes);
+  bool same = (cur.size() == rec.size());
+  for (std::size_t i = 0; same && i < cur.size(); i++)
+  {
+    const bool is_named = std::ranges::binary_search(named, next[cur[i]]);
+    same = (is_named == std::ranges::binary_search(named, bdr_attributes[rec[i]])) &&
+           (!is_named || next[cur[i]] == bdr_attributes[rec[i]]);
   }
+  if (same)
+  {
+    std::vector<int> attrs;
+    std::vector<std::array<double, 6>> saved;
+    for (std::size_t i = 0; i < cur.size(); i++)
+    {
+      attrs.push_back(next[cur[i]]);
+      saved.push_back(bdr_moments[rec[i]]);
+    }
+    same = match(BoundaryAttributeMoments(mesh, attrs, attributes), saved);
+  }
+  MFEM_VERIFY(same, kEnvironmentMeshDiffers);
+  return false;
 }
 
 bool EnvironmentRecord::CheckConfig(const nlohmann::json &config,

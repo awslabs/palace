@@ -70,7 +70,8 @@ region and the environment are given by domain attributes, which together must c
 
 An offline run that saves a model on a conforming mesh (not one from adaptive refinement) of
 geometric order 2 at most also writes next to it the mesh of the region alone,
-`environment_region.mesh`, and the interface (below). The model holds the few environment
+`environment_region.mesh` (uncracked, as a mesher writes it), and the interface (below). The
+model holds the few environment
 elements that an online run on a mesh of the region alone needs, its collar: those along the
 boundary conditions of the environment that reach the interface and, in magnetostatics, at the
 surface currents of the environment and at the flux loops whose film or hole reaches the region or
