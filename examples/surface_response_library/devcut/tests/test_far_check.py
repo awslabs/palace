@@ -46,6 +46,19 @@ class TheFarCheckMesh(unittest.TestCase):
         self.assertEqual((rec["far"]["built"], rec["far_check"]["leg"], rec["far_check"]["tag"]), ("today", None, "farcheck"))
         self.assertIn("today's far mesh", rec["far_check"]["why"])
 
+    def test_the_level_s_job_carries_the_far_check_s_form_not_the_build_s(self):   # the real level(), its job planted
+        w = mock.Mock(far={"recipe": recipe.RECIPE_VERSION_FAR, "form": "law", "ends": "/m/slot-ends.json"},
+                      region_size_max_um=None, wall_end_extent_um=None)
+
+        def mesher_record(w, job, d, tag):
+            job()
+            return "TIMEOUT", None, None
+        with mock.patch.object(build.mesh, "mesher_record", side_effect=mesher_record):
+            for form, want in ((None, "law"), (recipe.FAR_TODAY, "today")):
+                rec = build.level(w, None, "/d", recipe.FAR_CHECK_TAG, (0.1, 0.1, 0.5, 1.0), "base", 1.9, far_form=form)
+                self.assertEqual((w.job.call_args.kwargs["far_form"], rec["far_form"]), (want, want))
+                self.assertEqual(w.job.call_args.kwargs["cure_ends"], "/m/slot-ends.json")   # the cure in both
+
     def test_an_unsampled_model_and_today_s_recipe_have_none(self):   # hand case R5d
         self.assertNotIn("far_check", planted({"law": PASS})[0])
         self.assertNotIn("far_check", planted({None: PASS}, far=None)[0])
