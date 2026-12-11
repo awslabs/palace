@@ -231,7 +231,7 @@ if(PALACE_WITH_STRUMPACK OR PALACE_WITH_MUMPS)
       message(FATAL_ERROR "Intel Fortran compiler detected but not compatible without \
 Intel C++ compiler for MUMPS and STRUMPACK dependencies")
     endif()
-    set(STRUMPACK_MUMPS_GFORTRAN_LIBRARY ifport$<SEMICOLON>ifcore)
+    set(STRUMPACK_MUMPS_GFORTRAN_LIBRARY ifport$<SEMICOLON>ifcoremt)
   endif()
 endif()
 
