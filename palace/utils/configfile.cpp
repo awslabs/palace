@@ -2050,6 +2050,9 @@ SubstructuringData::SubstructuringData(const json &substructuring)
   save_model = substructuring.value("SaveModel", save_model);
   condensation = substructuring.value("Condensation", condensation);
   leaf_size = substructuring.value("LeafSize", leaf_size);
+  compression_tol = substructuring.value("CompressionTol", compression_tol);
+  MFEM_VERIFY(compression_tol >= 0.0,
+              "config[\"Substructuring\"][\"CompressionTol\"] must be non-negative!");
 }
 
 SolverData::SolverData(const json &solver)

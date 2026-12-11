@@ -68,9 +68,10 @@ DrivenSubstructure::DrivenSubstructure(SpaceOperator &space_op,
                                        LinearSolver solver, SymbolicFactorization ordering,
                                        bool expand, bool nested_dissection,
                                        EnvironmentCondensation condensation,
-                                       long long leaf_rows)
+                                       long long leaf_rows, double compression_tol)
   : DrivenSubstructure(space_op, region_attributes, environment_attributes, nullptr, false,
-                       solver, ordering, expand, nested_dissection, condensation, leaf_rows)
+                       solver, ordering, expand, nested_dissection, condensation, leaf_rows,
+                       compression_tol)
 {
 }
 
@@ -82,7 +83,7 @@ DrivenSubstructure::DrivenSubstructure(SpaceOperator &space_op,
   : DrivenSubstructure(space_op, region_attributes, environment_attributes, &model,
                        region_mesh, LinearSolver::DEFAULT, SymbolicFactorization::DEFAULT,
                        false, false, EnvironmentCondensation::DEFAULT,
-                       kNestedDissectionLeafRows)
+                       kNestedDissectionLeafRows, 0.0)
 {
 }
 
@@ -90,11 +91,17 @@ DrivenSubstructure::DrivenSubstructure(
     SpaceOperator &space_op, const std::vector<int> &region_attributes,
     const std::vector<int> &environment_attributes, const DrivenSubstructureModel *saved,
     bool region_mesh, LinearSolver solver, SymbolicFactorization ordering, bool expand,
-    bool nested_dissection, EnvironmentCondensation condensation, long long leaf_rows)
+    bool nested_dissection, EnvironmentCondensation condensation, long long leaf_rows,
+    double compression_tol)
   : space_op(space_op), solver(solver), ordering(ordering), online(saved != nullptr),
     expand(expand), nested_dissection(nested_dissection), condensation(condensation),
-    leaf_rows(leaf_rows), region_attrs(region_attributes)
+    leaf_rows(leaf_rows), compression_tol(compression_tol), region_attrs(region_attributes)
 {
+  MFEM_VERIFY(compression_tol >= 0.0 &&
+                  (compression_tol == 0.0 ||
+                   (!online && condensation == EnvironmentCondensation::HIERARCHICAL)),
+              "The compression of the condensation of the environment needs its "
+              "hierarchical condensation (\"Condensation\": \"Hierarchical\"), offline!");
   // The hierarchical condensation condenses the leaves with MUMPS, discarding the factors.
   if (!online && condensation == EnvironmentCondensation::HIERARCHICAL)
   {
@@ -251,6 +258,12 @@ constexpr std::array<int, 3> kImaginaryParts = {1, 2, 5};
 // held 29-45 M rows (about 18 a tetrahedron), from 2 leaves to 8, and leaves of the same
 // elements were fastest at second order.
 constexpr long long kLeafElements = 3000000;
+
+// The tiles of the hierarchical condensation's fronts in block low-rank form, the block
+// size of their grids (see EliminateFrontBlr): on a test chip at third order, tiles of 256
+// left the update by a panel about as few of its dense flops as tiles of 512 (within 1.3x),
+// with half the solve of each panel's tile column, which no other process column shares.
+constexpr int kBlrTile = 256;
 
 // The most processes of a leaf of the hierarchical condensation by default, about (see
 // Factor): on a test chip at third order, MUMPS's partial factorization of a leaf took 1.2x
@@ -837,7 +850,7 @@ void DrivenSubstructure::Factor(Side &side, double omega, int ny,
             comm, n_sys + ny, n_loc,
             HierarchicalSchurSolver::Coo{std::move(sys.irn), std::move(sys.jcn),
                                          std::move(side.val_real)},
-            schur_vars, nd);
+            schur_vars, nd, (compression_tol > 0.0) ? kBlrTile : 64, compression_tol, ny);
         return;
       }
       if (hierarchical)
@@ -846,7 +859,7 @@ void DrivenSubstructure::Factor(Side &side, double omega, int ny,
             comm, n_sys + ny, n_loc,
             ComplexHierarchicalSchurSolver::Coo{std::move(sys.irn), std::move(sys.jcn),
                                                 std::move(side.val)},
-            schur_vars, nd);
+            schur_vars, nd, (compression_tol > 0.0) ? kBlrTile : 64, compression_tol, ny);
         return;
       }
 #endif

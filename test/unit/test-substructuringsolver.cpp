@@ -8329,6 +8329,143 @@ TEST_CASE("EliminateLeading condenses a front on a grid as on one process",
   CheckEliminateLeading<std::complex<double>>();
 }
 
+namespace
+{
+
+// A front of a smooth kernel over the points of a square, its rows in clusters of 8 x 8
+// points (one tile of 64 each), so that the tiles of distant clusters have low rank: an
+// indefinite diagonal of +-3 (pairs of small entries coupled strongly, which take 2 x 2
+// pivots), 0.01 / (1 + 10 |x - y|^2) off it, and its last nborder rows, which border the
+// system, 1e6 times larger. In BLR on grids of blocks of 64 over the processes, against
+// Eigen's on one process: with tol 0, every tile dense, as the dense elimination; with
+// 1e-10 and 1e-6, its tiles compressed (fewer kept at the larger tolerance), S's bulk
+// within 10 tol of its largest entry, and its rows that border the system within 1e5 tol of
+// S's: their trailing entries take the bulk tiles' errors at their own scale, which the
+// solves of the later panels then amplify, by about the conditioning of V (1e4 here).
+template <typename T>
+void CheckEliminateLeadingBlr()
+{
+  MPI_Comm comm = Mpi::World();
+  constexpr int side = 48, n = side * side, nv = 1280, nb = n - nv, nborder = 20, mb = 64;
+  // The point of a row: its cluster of 8 x 8 points, and its place in it.
+  auto point = [](int i)
+  {
+    const int c = i / 64, q = i % 64, cx = c % (side / 8), cy = c / (side / 8);
+    return std::array<double, 2>{(8 * cx + q % 8) / double(side),
+                                 (8 * cy + q / 8) / double(side)};
+  };
+  auto entry = [&](int i, int j)
+  {
+    const int a = std::max(i, j), c = std::min(i, j);
+    const double big = (a >= n - nborder) ? 1.0e6 : 1.0;
+    if (a == c)
+    {
+      return T(((a % 7 == 2 || a % 7 == 3) ? 1.0e-3 : ((a % 2) ? -3.0 : 3.0)) * big);
+    }
+    if (a == c + 1 && c % 7 == 2)
+    {
+      return T(50.0);
+    }
+    const auto x = point(a), y = point(c);
+    const double r2 = (x[0] - y[0]) * (x[0] - y[0]) + (x[1] - y[1]) * (x[1] - y[1]);
+    const double v = 0.01 * big / (1.0 + 10.0 * r2);
+    if constexpr (std::is_same_v<T, double>)
+    {
+      return T(v);
+    }
+    else
+    {
+      return T(v, 0.3 * v);
+    }
+  };
+  using Matrix = Eigen::Matrix<T, Eigen::Dynamic, Eigen::Dynamic>;
+  Matrix ref;
+  if (Mpi::Root(comm))
+  {
+    Matrix A(n, n);
+    for (int j = 0; j < n; j++)
+    {
+      for (int i = 0; i < n; i++)
+      {
+        A(i, j) = entry(i, j);
+      }
+    }
+    ref = A.bottomRightCorner(nb, nb) -
+          A.bottomLeftCorner(nb, nv) *
+              A.topLeftCorner(nv, nv).partialPivLu().solve(A.topRightCorner(nv, nb));
+  }
+  std::vector<long long> stored;
+  for (const double tol : {0.0, 1.0e-10, 1.0e-6})
+  {
+    BlockCyclicGrid grid(comm, n, 0, mb), target(comm, nb);
+    std::vector<T> F(grid.LocalSize());
+    if (grid.InGrid())
+    {
+      for (int c = 0; c < grid.LocalCols(); c++)
+      {
+        for (int l = 0; l < grid.LocalRows(); l++)
+        {
+          F[static_cast<std::size_t>(c) * grid.LeadingDim() + l] =
+              entry(grid.GlobalRow(l), grid.GlobalCol(c));
+        }
+      }
+    }
+    BlrStats st;
+    const auto S = target.GatherToRoot(
+        EliminateLeadingBlr(grid, std::move(F), nv, nborder, tol, target, &st));
+    long long counts[3] = {st.compressed, st.dense, st.dropped};
+    double entries[2] = {st.stored_entries, st.dense_entries};
+    Mpi::GlobalSum(3, counts, comm);
+    Mpi::GlobalSum(2, entries, comm);
+    stored.push_back(static_cast<long long>(entries[0]));
+    // The errors and scales of the bulk and of all of S.
+    double err[4] = {0.0, 0.0, 0.0, 0.0};
+    if (Mpi::Root(comm))
+    {
+      for (int j = 0; j < nb; j++)
+      {
+        for (int i = 0; i < nb; i++)
+        {
+          const double d = std::abs(S[static_cast<std::size_t>(j) * nb + i] - ref(i, j)),
+                       a = std::abs(ref(i, j));
+          if (i < nb - nborder && j < nb - nborder)
+          {
+            err[0] = std::max(err[0], d);
+            err[1] = std::max(err[1], a);
+          }
+          err[2] = std::max(err[2], d);
+          err[3] = std::max(err[3], a);
+        }
+      }
+    }
+    Mpi::Broadcast(4, err, 0, comm);
+    CAPTURE(tol, counts[0], counts[1], counts[2], entries[0] / entries[1], err[0] / err[1],
+            err[2] / err[3]);
+    if (tol == 0.0)
+    {
+      CHECK(counts[0] == 0);
+      CHECK(err[2] <= 1.0e-10 * err[3]);
+    }
+    else
+    {
+      CHECK(counts[0] > 0);
+      CHECK(err[0] <= 10.0 * tol * err[1]);
+      CHECK(err[2] <= 1.0e5 * tol * err[3]);
+    }
+  }
+  CHECK(stored[2] < stored[1]);
+  CHECK(stored[1] < stored[0]);
+}
+
+}  // namespace
+
+TEST_CASE("EliminateLeadingBlr condenses a front in BLR within its tolerance",
+          "[substructure][Serial][Parallel]")
+{
+  CheckEliminateLeadingBlr<double>();
+  CheckEliminateLeadingBlr<std::complex<double>>();
+}
+
 TEST_CASE("HierarchicalSchurSolver condenses as MUMPS does on the same entries",
           "[substructure][Serial][Parallel]")
 {
@@ -8340,12 +8477,12 @@ TEST_CASE("HierarchicalSchurSolver condenses as MUMPS does on the same entries",
   // and fifth Neumann eigenvalues), whose fronts' elimination pivots by interchanges, and
   // at the mean ratio sigma_d of K's diagonal to M's, where it takes 2 x 2 pivots too
   // (K - sigma_d M has diagonal entries near zero), with blocks of 16, whose panels divide
-  // the finer cube's separators; at the first values and refactored with
-  // new ones; its Schur complement on another grid; and no solves. From 3 processes, the
-  // tree has nodes below the root. On the finer cube, the fronts of the separators and of
-  // the face (above 1,024 rows) are on grids of several processes, which do not follow
-  // their subtrees' (see HierarchicalSchurSolverT::Layout), and their separators span
-  // several panels.
+  // the finer cube's separators, and so again with the fronts in block low-rank form within
+  // 1e-12 (to 1e-9); at the first values and refactored with new ones; its Schur complement
+  // on another grid; and no solves. From 3 processes, the tree has nodes below the root. On
+  // the finer cube, the fronts of the separators and of the face (above 1,024 rows) are on
+  // grids of several processes, which do not follow their subtrees' (see
+  // HierarchicalSchurSolverT::Layout), and their separators span several panels.
   const int nx = GENERATE(4, 12);
   CAPTURE(nx);
   auto pmesh = MakeSplitCube(nx);
@@ -8405,7 +8542,7 @@ TEST_CASE("HierarchicalSchurSolver condenses as MUMPS does on the same entries",
   };
   const int ns = static_cast<int>(schur_vars.size());
 
-  auto compare = [&](const auto &S, const auto &R, const char *what)
+  auto compare = [&](const auto &S, const auto &R, const char *what, double tol = 1.0e-10)
   {
     if (Mpi::Root(comm))
     {
@@ -8417,11 +8554,13 @@ TEST_CASE("HierarchicalSchurSolver condenses as MUMPS does on the same entries",
         m = std::max(m, std::abs(R[q]));
       }
       CAPTURE(what, d, m);
-      CHECK(d <= 1.0e-10 * m);
+      CHECK(d <= tol * m);
     }
   };
-  auto run = [&](auto a, auto scale, auto refactor_scale, bool spd, int block = 64)
+  auto run = [&](auto a, auto scale, auto refactor_scale, bool spd, int block = 64,
+                 double compression = 0.0)
   {
+    const double tol = (compression > 0.0) ? 1.0e3 * compression : 1.0e-10;
     using T = decltype(scale);
     typename SchurFactorization<T>::Coo coo;
     coo.irn = irn;
@@ -8432,7 +8571,7 @@ TEST_CASE("HierarchicalSchurSolver condenses as MUMPS does on the same entries",
     }
     auto ref_coo = coo;
     HierarchicalSchurSolverT<T> engine(comm, A->GetGlobalNumRows(), nt, std::move(coo),
-                                       schur_vars, tree, block);
+                                       schur_vars, tree, block, compression);
     MumpsSchurSolverT<T> mumps(comm, A->GetGlobalNumRows(), nt, std::move(ref_coo),
                                schur_vars, 0.0, true, spd);
     int ancestors = engine.NumAncestors();
@@ -8440,7 +8579,7 @@ TEST_CASE("HierarchicalSchurSolver condenses as MUMPS does on the same entries",
     CHECK(engine.NumLeaves() == nranks);
     CHECK((engine.SeparatorRows() > 0) == (nranks > 1));
     CHECK((ancestors > 1) == (nranks > 2));
-    compare(engine.ReleaseSchur(), mumps.ReleaseSchur(), "first");
+    compare(engine.ReleaseSchur(), mumps.ReleaseSchur(), "first", tol);
     for (auto *f : {static_cast<SchurFactorization<T> *>(&engine),
                     static_cast<SchurFactorization<T> *>(&mumps)})
     {
@@ -8451,7 +8590,7 @@ TEST_CASE("HierarchicalSchurSolver condenses as MUMPS does on the same entries",
       f->Refactor();
     }
     const auto S = engine.ReleaseSchur();
-    compare(S, mumps.ReleaseSchur(), "refactored");
+    compare(S, mumps.ReleaseSchur(), "refactored", tol);
     const BlockCyclicGrid grid(comm, ns, 0, 16);
     compare(grid.GatherToRoot(engine.ReleaseSchurBlocks(grid)), S, "on a grid");
     typename SchurFactorization<T>::VecType x(nt), y(nt);
@@ -8476,6 +8615,9 @@ TEST_CASE("HierarchicalSchurSolver condenses as MUMPS does on the same entries",
   const double sigma_d = ratio[0] / ratio[1];
   run(std::complex<double>(-sigma_d, 0.01 * sigma_d), std::complex<double>(1.0),
       std::complex<double>(2.0, -0.5), false, 16);
+  // The same, its fronts in block low-rank form (tiles of 16) within 1e-12: within 1e-9.
+  run(std::complex<double>(-sigma_d, 0.01 * sigma_d), std::complex<double>(1.0),
+      std::complex<double>(2.0, -0.5), false, 16, 1.0e-12);
 }
 
 TEST_CASE("HierarchicalSchurSolver near a resonance of a leaf", "[substructure][Parallel]")

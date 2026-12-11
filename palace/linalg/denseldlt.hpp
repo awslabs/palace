@@ -4,6 +4,7 @@
 #ifndef PALACE_LINALG_DENSE_LDLT_HPP
 #define PALACE_LINALG_DENSE_LDLT_HPP
 
+#include <cstdint>
 #include <vector>
 #include "linalg/blockcyclic.hpp"
 
@@ -57,6 +58,43 @@ double EliminateFront(const BlockCyclicGrid &grid, std::vector<T> &F, int nv, in
 // after it on and below their diagonal; then the update of the lower triangle of the rest
 // of the front.
 long double FrontMadds(int nv, int nb, int mb);
+
+// The tiles of a front's L21 in block low-rank form (see EliminateFrontBlr), on a process:
+// those compressed, kept dense and dropped (within the threshold of zero), the sum of the
+// compressed ones' ranks, and the entries stored against those of the dense tiles.
+struct BlrStats
+{
+  long long compressed = 0, dense = 0, dropped = 0, rank_sum = 0;
+  double stored_entries = 0.0, dense_entries = 0.0;
+};
+
+// The elimination of a front as EliminateFront, with its panels' L21 compressed (block
+// low-rank, BLR): the grid's blocks are the tiles and each block of V a panel. A panel's
+// block is factored by its process and the rows below it solved by its process column, as
+// in EliminateFront (pivoting within the block); its L21 sent dense along each process row;
+// each of the row's tiles compressed by one process of the row (CompressTile), within tol
+// of the panel's largest entry of L21 outside the last nborder rows of the front (which
+// border the system: their tiles stay dense); the compressed tiles shared along the rows
+// and gathered along the columns; and the lower triangle of the rest of the front, dense,
+// updated a pair of tiles at a time by U_I (S_I D S_J^T) U_J^T. That leaves the Schur
+// complement on B, within about tol of the exact one, in the lower triangle of the trailing
+// block. Returns the flops, with the time of the stages (the compression as the panels')
+// and the tiles' statistics on this process if asked for. Collective on the grid's
+// communicator.
+template <typename T>
+double EliminateFrontBlr(const BlockCyclicGrid &grid, std::vector<T> &F, int nv, int nb,
+                         int nborder, double tol, FrontSeconds *seconds = nullptr,
+                         BlrStats *stats = nullptr);
+
+// A tile A (m x n, column-major, leading dimension lda) compressed to U S, U m x r with
+// orthonormal columns and S r x n, within thr of it in the spectral norm: a randomized
+// range finder of blocks of columns (its draws by seed, the same at every run), until the
+// residual's Frobenius norm is at most thr / 2, then the singular values above thr / 2 of
+// the projection kept. Returns r (0 for a tile within thr of zero), or -1 where r would
+// exceed half of m or of n: the tile is then kept dense (U and S empty).
+template <typename T>
+int CompressTile(const T *A, int lda, int m, int n, double thr, std::uint64_t seed,
+                 std::vector<T> &U, std::vector<T> &S);
 
 //
 // The LDL^T factorization of a dense symmetric matrix (real, or complex symmetric) on a

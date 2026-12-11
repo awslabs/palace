@@ -215,7 +215,9 @@ public:
   // NestedDissection), in place of ordering it on its host alone. With a hierarchical
   // condensation, the environment is condensed over the tree of that nested dissection
   // instead (see HierarchicalSchurSolver), by MUMPS on its leaves, without expand. The
-  // tree's groups of processes hold at most leaf_rows rows, or are single processes.
+  // tree's groups of processes hold at most leaf_rows rows, or are single processes. With
+  // compression_tol, the hierarchical condensation eliminates its fronts in block low-rank
+  // form within it (see EliminateFrontBlr).
   DrivenSubstructure(
       SpaceOperator &space_op, const std::vector<int> &region_attributes,
       const std::vector<int> &environment_attributes,
@@ -223,7 +225,7 @@ public:
       SymbolicFactorization ordering = SymbolicFactorization::DEFAULT, bool expand = true,
       bool nested_dissection = false,
       EnvironmentCondensation condensation = EnvironmentCondensation::DEFAULT,
-      long long leaf_rows = kNestedDissectionLeafRows);
+      long long leaf_rows = kNestedDissectionLeafRows, double compression_tol = 0.0);
 
   // Online, against a model of the environment (saved, or sampled in this run): its
   // fingerprint centers, and on the mesh of the region (region_mesh) Γ is the set of the
@@ -331,6 +333,7 @@ private:
   bool online, expand = true, nested_dissection = false, region_only = false;
   EnvironmentCondensation condensation = EnvironmentCondensation::DEFAULT;
   long long leaf_rows = kNestedDissectionLeafRows;
+  double compression_tol = 0.0;
   std::vector<int> region_attrs;
   SubstructureInterface iface;
 
@@ -339,7 +342,7 @@ private:
                      const DrivenSubstructureModel *model, bool region_mesh,
                      LinearSolver solver, SymbolicFactorization ordering, bool expand,
                      bool nested_dissection, EnvironmentCondensation condensation,
-                     long long leaf_rows);
+                     long long leaf_rows, double compression_tol);
 
   // The operator K + iω C - ω² M + A2(ω) of the environment, factored on its interior and
   // Γ: the lower-triangle pattern and the entries of the

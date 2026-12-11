@@ -159,7 +159,7 @@ DrivenSubstructuredSweep::DrivenSubstructuredSweep(const IoData &iodata,
   ds = std::make_unique<DrivenSubstructure>(
       space_op, sub.region_attributes, sub.environment_attributes, sub.direct_solver,
       iodata.solver.linear.sym_factorization, !adaptive_sweep, sub.parallel_ordering,
-      sub.condensation, sub.leaf_size);
+      sub.condensation, sub.leaf_size, sub.compression_tol);
   nG = ds->GetInterface().size;
   MFEM_VERIFY(nG > 0, "The substructuring interface holds no unknowns, as of a region "
                       "enclosed by PEC: the region does not couple to the environment, so "

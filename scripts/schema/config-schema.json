@@ -3502,6 +3502,12 @@
           "minimum": 0,
           "description": "The largest number of unknowns of a group of processes in the nested dissection of the environment of a driven run, with \"Condensation\": \"Hierarchical\", or for MUMPS with a parallel [`/Solver/Linear/ColumnOrdering`](@ref config-solver-linear-columnordering): the bisection of the processes stops at a group of at most this many unknowns, or at a single process, which may hold more. 0 (the default) gives the hierarchical condensation leaves of the unknowns of at most about 3 million elements of the environment, so that their number follows the order, and of at most about 128 processes, and MUMPS's ordering leaves of 5 million unknowns.",
           "default": 0
+        },
+        "CompressionTol": {
+          "type": "number",
+          "minimum": 0,
+          "description": "The tolerance of the compression of the fronts of the hierarchical condensation of the environment of a driven run (\"Condensation\": \"Hierarchical\"), in block low-rank form: each panel's tiles of its factor are compressed within this tolerance of the panel's largest entry, the rows that border the system (its excitations and functionals) dense, and the fronts' blocks are tiles of 256. The errors of the rows that border the system grow by about the conditioning of the fronts, so that it is set by the accuracy wanted of the S-parameters. 0 (the default) for none, the condensation exact but for rounding.",
+          "default": 0
         }
       }
     },

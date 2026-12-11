@@ -5,6 +5,7 @@
 #include <complex>
 #include <type_traits>
 #include <vector>
+#include <Eigen/Dense>
 #include <mfem.hpp>
 #include <catch2/catch_template_test_macros.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -315,6 +316,59 @@ TEMPLATE_TEST_CASE("Dense LDL^T factorizations solve symmetric indefinite system
   Mpi::Broadcast(4, res, 0, comm);
   CAPTURE(n, nproc, pivoting);
   CHECK(std::sqrt(res[0]) / (std::sqrt(res[2] * res[3]) + std::sqrt(res[1])) < 1.0e-13);
+}
+
+TEMPLATE_TEST_CASE(
+    "Tiles compress within their threshold, to the ranks of their singular values",
+    "[blockcyclic][Serial]", double, cplx)
+{
+  // A = X Sigma Y^H of random orthonormal X and Y, its singular values 10^(-i/4): each tile
+  // within thr of its compression in the spectral norm, at a rank within 2 of the count of
+  // its singular values above thr / 2; a tile of slowly decaying ones kept dense, and one
+  // within thr of zero dropped.
+  using T = TestType;
+  using Matrix = Eigen::Matrix<T, Eigen::Dynamic, Eigen::Dynamic>;
+  for (const auto &[m, n] :
+       std::vector<std::pair<int, int>>{{256, 256}, {200, 120}, {64, 300}})
+  {
+    const int p = std::min(m, n);
+    Eigen::HouseholderQR<Matrix> qx(Matrix::Random(m, m)), qy(Matrix::Random(n, n));
+    const Matrix X = qx.householderQ(), Y = qy.householderQ();
+    for (const double decay : {0.25, 0.0025})
+    {
+      Matrix Sigma = Matrix::Zero(m, n);
+      for (int i = 0; i < p; i++)
+      {
+        Sigma(i, i) = std::pow(10.0, -decay * i);
+      }
+      const Matrix A = X * Sigma * Y.adjoint();
+      for (const double thr : {1.0e-3, 1.0e-6, 1.0e-9})
+      {
+        std::vector<T> U, S;
+        const int r = CompressTile(A.data(), m, m, n, thr, 7, U, S);
+        int expect = 0;
+        while (expect < p && std::pow(10.0, -decay * expect) > 0.5 * thr)
+        {
+          expect++;
+        }
+        CAPTURE(m, n, decay, thr, r, expect);
+        if (expect > p / 2 + 2)
+        {
+          CHECK(r == -1);
+          continue;
+        }
+        REQUIRE(r >= 0);
+        CHECK(std::abs(r - expect) <= 2);
+        const Matrix US = Eigen::Map<const Matrix>(U.data(), m, r) *
+                          Eigen::Map<const Matrix>(S.data(), r, n);
+        Eigen::JacobiSVD<Matrix> svd(A - US);
+        CHECK(svd.singularValues()(0) <= thr);
+      }
+    }
+  }
+  std::vector<T> U, S;
+  const Matrix small = 1.0e-12 * Matrix::Random(50, 40);
+  CHECK(CompressTile(small.data(), 50, 50, 40, 1.0e-9, 3, U, S) == 0);
 }
 
 }  // namespace palace
