@@ -12,8 +12,12 @@
 #include <numbers>
 #include <random>
 #include <stdexcept>
+#include <system_error>
+#include <utility>
 #include <unistd.h>
+#include "fem/substructuremesh.hpp"
 #include "fixtures.hpp"
+#include "utils/iodata.hpp"
 
 mfem::Mesh SingleTetMesh()
 {
@@ -65,6 +69,45 @@ std::string TestMeshPath(const std::string &name)
 
 namespace palace::test
 {
+
+void SetModelRun(nlohmann::json &config, std::string_view mode,
+                 const std::string &model_path)
+{
+  const std::filesystem::path path(model_path);
+  if (mode == "Online")
+  {
+    config["Solver"]["Substructuring"]["ModelFile"] = model_path;
+    return;
+  }
+  if (path.filename() != "environment.model")
+  {
+    throw std::invalid_argument("An offline run saves its model as environment.model!");
+  }
+  config["Problem"]["Output"] = path.parent_path().string();
+  config["Solver"]["Substructuring"]["SaveModel"] = true;
+  std::error_code ec;
+  std::filesystem::create_directories(path.parent_path(), ec);
+}
+
+mfem::Mesh ReadSerialRegionMesh(IoData &iodata,
+                                const std::function<void(mfem::Mesh &)> &change)
+{
+  auto serial = std::make_unique<mfem::Mesh>(
+      RegionMeshPath(iodata.solver.substructuring->model_file).c_str());
+  if (change)
+  {
+    change(*serial);
+  }
+  iodata.region_mesh_interface = AddModelCollar(serial, iodata);
+  return std::move(*serial);
+}
+
+std::unique_ptr<mfem::ParMesh>
+ReadRegionMesh(IoData &iodata, const std::function<void(mfem::Mesh &)> &change)
+{
+  mfem::Mesh serial = ReadSerialRegionMesh(iodata, change);
+  return std::make_unique<mfem::ParMesh>(Mpi::World(), serial);
+}
 
 std::string CaptureStdout(const std::function<void()> &f)
 {

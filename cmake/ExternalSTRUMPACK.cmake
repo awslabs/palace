@@ -393,6 +393,11 @@ download_patch(STRUMPACK_PATCH_FILES "${CMAKE_BINARY_DIR}/extern/STRUMPACK-patch
   "https://raw.githubusercontent.com/awslabs/palace/cd74a14c07a0d30b15b6d1006fe60f557d4e9da6/extern/patch/STRUMPACK/strumpack_pr178.diff"
   1e521490c2875e6c64752da5705cc8452c2ec37456b1ee5e37f853b9dfa4a21c
 )
+# A Schur complement interface, for the substructuring condensations: the source changes
+# of https://github.com/pghysels/STRUMPACK/pull/167, onto the patches above
+list(APPEND STRUMPACK_PATCH_FILES
+  "${CMAKE_SOURCE_DIR}/extern/patch/STRUMPACK/strumpack_pr167.diff"
+)
 
 include(ExternalProject)
 ExternalProject_Add(strumpack

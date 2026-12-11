@@ -8,10 +8,13 @@
 #include <complex>
 #include <cstdlib>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 #include <mfem.hpp>
+#include <nlohmann/json.hpp>
 #include "fem/bilinearform.hpp"
 #include "fem/integrator.hpp"
 #include "utils/configfile.hpp"
@@ -58,12 +61,32 @@ public:
   ~ScopedEnvironmentVariable() { Set(previous ? previous->c_str() : nullptr); }
 };
 
+namespace palace
+{
+class IoData;
+}  // namespace palace
+
 namespace palace::test
 {
 
 // The standard output of this process while f runs (on the root process, the output of
 // Mpi::Print and Mpi::Warning). The standard output is restored also when f throws.
 std::string CaptureStdout(const std::function<void()> &f);
+
+// Set a substructuring configuration for an offline run which saves its model at
+// model_path (environment.model in the output directory, which it creates), or for an
+// online run ("Online") which loads it.
+void SetModelRun(nlohmann::json &config, std::string_view mode,
+                 const std::string &model_path);
+
+// The mesh of the region alone that the offline run wrote next to the model of an online
+// run, read as mesh::Load reads it: with the model's collar, which sets
+// iodata.region_mesh_interface (see AddModelCollar), and no other preprocessing, as a
+// serial and a parallel mesh. With change, the mesh is changed first.
+mfem::Mesh ReadSerialRegionMesh(IoData &iodata,
+                                const std::function<void(mfem::Mesh &)> &change = {});
+std::unique_ptr<mfem::ParMesh>
+ReadRegionMesh(IoData &iodata, const std::function<void(mfem::Mesh &)> &change = {});
 
 // Deterministic pseudo-random orthonormal frames (e1, e2, normal) of planes oblique to
 // every coordinate axis.
