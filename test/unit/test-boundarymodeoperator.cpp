@@ -1355,6 +1355,7 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
   const bool lossy = variant == "lossy", core = variant == "core",
              cracked = variant == "cracked";
   std::vector<double> energy[2];
+  double indicator_norm[2] = {};
   const double width = lossy ? 3.7 : 12.0, height = lossy ? 1.3 : 0.25;
   constexpr double eps = 4.0, mu = 2.0;
   if (Mpi::Root(comm))
@@ -1493,6 +1494,7 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
         json::array({{{"Index", 1}, {"Attributes", {1}}}});
     IoData iodata(setup, false);
     Run(iodata, comm, 1);
+    CHECK(iodata.boundaries.cracked_attributes.contains(4) == cracked);
     std::complex<double> n_eff;
     if (Mpi::Root(comm))
     {
@@ -1506,7 +1508,10 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
         energy[use_fields].push_back(energies.table[i].data[0]);
         CHECK(energy[use_fields].back() > 0.0);
       }
-      CHECK(fs::exists(output / "error-indicators.csv"));
+      TableWithCSVFile indicators((output / "error-indicators.csv").string(), true);
+      REQUIRE(indicators.table[0].data.size() == 1);
+      indicator_norm[use_fields] = indicators.table[0].data[0];
+      CHECK(indicator_norm[use_fields] > 0.0);
     }
     return n_eff;
   };
@@ -1518,6 +1523,7 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
     {
       CHECK_THAT(field.real(), WithinRel(constant.real(), 1.0e-8));
       CHECK_THAT(field.imag(), WithinAbs(constant.imag(), 1.0e-10));
+      CHECK_THAT(indicator_norm[1], WithinRel(indicator_norm[0], 1.0e-6));
       for (int i = 0; i < 2; ++i)
       {
         CHECK_THAT(energy[1][i], WithinRel(energy[0][i], 1.0e-8));
