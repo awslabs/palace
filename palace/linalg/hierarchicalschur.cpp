@@ -408,17 +408,18 @@ void MultiplyDiagonal(const T *d, const T *e, int k, T *x, std::size_t row, std:
 // grid (F, the local part of this process, of which the lower triangle is referenced):
 // F_VV = P L D L^T P^T, D block diagonal of 1 x 1 and 2 x 2 blocks, by blocks of the grid's
 // block size, each pivoting within itself (LAPACK's ?sytrf_rk, by rook pivoting), so that
-// its interchanges and its solves stay on its process column, and by panels of
-// kPanelBlocks blocks. Each block's process column solves the rows below the block with
-// its factors, which leaves L21 = A21 P L^-T D^-1 there, and sends L21 and D along each
-// process row, once, so that every process holds the panel's L21 on its rows. The panel's
-// columns after the block are updated by their process column, with L21 D on their rows
-// from the process row that holds them. Then, with L21 D on the rows of its columns,
-// gathered along its process column, each process updates its part of the lower triangle
-// of the rest of the front by its own products, as SUMMA does, each panel sent once. That
-// leaves F_BB - F_BV F_VV^-1 F_VB, the Schur complement on B, in the lower triangle of the
-// trailing block. Returns the flops of the elimination, with the time of its stages on
-// this process if asked for. Collective on the grid's communicator.
+// its interchanges and its solves stay on its process column, and by panels of kPanelBlocks
+// blocks. Each block's process column solves the rows below the block with its factors,
+// which leaves L21 = A21 P L^-T D^-1 there, and sends L21 and D along each process row,
+// once, so that every process holds the panel's L21 on its rows. The panel's columns after
+// the block are updated by their process column, with L21 D on their rows from the process
+// row that holds them. Then, with L21 D on the rows of its columns, gathered along its
+// process column (broadcast by its diagonal process, on a square grid), each process
+// updates its part of the lower triangle of the rest of the front by its own products, as
+// SUMMA does, each panel sent once. That leaves F_BB - F_BV F_VV^-1 F_VB, the Schur
+// complement on B, in the lower triangle of the trailing block. Returns the flops of the
+// elimination, with the time of its stages on this process if asked for. Collective on the
+// grid's communicator.
 template <typename T>
 double EliminateFront(const BlockCyclicGrid &grid, std::vector<T> &F, int nv, int nb,
                       FrontSeconds *seconds = nullptr)
@@ -615,14 +616,31 @@ double EliminateFront(const BlockCyclicGrid &grid, std::vector<T> &F, int nv, in
       }
       MultiplyDiagonal(d.data(), e.data(), width, mine.data(), width, 1,
                        mine.size() / width);
+      // From the one process row that holds it all (on a square grid, the diagonal's), by
+      // a broadcast, as an all-gather of one part passes it along its ring a step at a
+      // time; else gathered.
+      int parts = 0, root = 0;
       for (int r = 0; r < nprow; r++)
       {
         displs[r] = (r > 0) ? displs[r - 1] + counts[r - 1] : 0;
+        parts += (counts[r] > 0);
+        root = (counts[r] > 0) ? r : root;
       }
       gathered.resize(static_cast<std::size_t>(displs.back()) + counts.back());
       stage(stages.rest);
-      MPI_Allgatherv(mine.data(), counts[myrow], type, gathered.data(), counts.data(),
-                     displs.data(), type, column);
+      if (parts == 1)
+      {
+        if (myrow == root)
+        {
+          std::copy(mine.begin(), mine.end(), gathered.begin());
+        }
+        MPI_Bcast(gathered.data(), counts[root], type, root, column);
+      }
+      else
+      {
+        MPI_Allgatherv(mine.data(), counts[myrow], type, gathered.data(), counts.data(),
+                       displs.data(), type, column);
+      }
       stage(stages.exchanges);
       B.resize(static_cast<std::size_t>(nc) * width);
       next = displs;
