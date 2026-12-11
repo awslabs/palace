@@ -1423,7 +1423,7 @@ TEST_CASE("IdentificationV2 resolution: A LONG RUN OF WHICH ONE PIECE OF PLACES 
   for (const auto &x :
        {LongRun(100.0, true, 5e-3, ServedBy::kSectionOwner, 1),
         LongRun(100.0, true, 5e-3, ServedBy::kRaw),
-        LongRun(100.0, true, 5e-3, ServedBy::kSectionOwner, 10, {0.0, 1e-3, 1e-3})})
+        LongRun(100.0, true, 5e-3, ServedBy::kSectionOwner, 10, {0.0, 1e-3, 1e-3}, 0.0)})
   {
     const auto &runs = x->section_runs.begin()->second;
     REQUIRE(runs.size() == 1);
