@@ -753,7 +753,8 @@ void LocateStarts(mfem::ParMesh &mesh, const std::vector<double> &points,
       xyz(static_cast<int>(d * n + i)) = points[3 * i + d];
     }
   }
-  DistributedPointLocator locator(mesh, 3, 0, &PointsAcceptedByImageOnRank());  // WR-R81
+  DistributedPointLocator locator(mesh, 3, 0, &PointsAcceptedByImageOnRank(),  // WR-R81
+                                  DistributedPointLocator::kCellLengthFromMesh);
   const auto found = locator.Locate(xyz, nullptr, false);
   for (std::size_t i = 0; i < n; i++)
   {
