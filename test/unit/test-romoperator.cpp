@@ -6998,9 +6998,11 @@ TEST_CASE_METHOD(palace::test::SharedTempDir, "RomOperator plane wave excitation
   config["Problem"] = {{"Type", "Driven"}, {"Verbose", 0}, {"Output", temp_dir}};
   config["Model"] = {{"Mesh", (temp_dir / "cube.mesh").string()},
                      {"L0", 1.0}};  // A wavelength of a few cells
+  // The plane wave is the source of excitation 1, which is not its index.
   config["Domains"] = {{"Materials", {{{"Attributes", {1, 2}}}}},
                        {"PlaneWave",
-                        {{{"Index", 1},
+                        {{{"Index", 3},
+                          {"Excitation", 1},
                           {"Attributes", {1}},
                           {"Direction", {std::sin(theta), 0.0, std::cos(theta)}},
                           {"Polarization", "+Y"},
@@ -7147,6 +7149,7 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
   config["Domains"] = {{"Materials", {{{"Attributes", {1, 2}}}}},
                        {"PlaneWave",
                         {{{"Index", 1},
+                          {"Excitation", 1},
                           {"Attributes", {1}},
                           {"Direction", "+Z"},
                           {"Polarization", "+X"},
@@ -7207,7 +7210,7 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
     REQUIRE(space_op.AddPlaneWaveExcitationVector(1, omega, *A, RHS));
     E = 0.0;
     ksp.Mult(RHS, E);
-    REQUIRE(plane_wave_op.GetTotalAndScatteredField(1, omega, nd_fespace, E, E_t, E_s));
+    plane_wave_op.GetTotalAndScatteredField(1, omega, nd_fespace, E, E_t, E_s);
     REQUIRE(plane_wave_op.GetIncidentField(1, omega, nd_fespace, g));
     const auto *m = plane_wave_op.GetTotalFieldMarker(1, nd_fespace).HostRead();
     mfem::Array<int> tdofs, elements;

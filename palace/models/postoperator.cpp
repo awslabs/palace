@@ -232,7 +232,7 @@ PostOperator<solver_t>::PostOperator(const config::ProblemData &problem,
         {
           phi += 2.0 * std::numbers::pi;
         }
-        farfield_back.emplace(idx, std::make_pair(theta, phi));
+        farfield_back.emplace(src.excitation, std::make_pair(theta, phi));
       }
     }
   }
@@ -2241,12 +2241,9 @@ void PostOperator<solver_t>::MeasureFloquetPorts() const
     }
     // Floquet port S-parameters are normalized to the incident Floquet mode of a port, so
     // they are not computed for the excitations with a plane wave.
-    for (const auto &[idx, src] : fem_op->GetPlaneWaveOp())
+    if (fem_op->GetPlaneWaveOp().GetExcitationPlaneWave(measurement_cache.ex_idx))
     {
-      if (idx == measurement_cache.ex_idx)
-      {
-        return;
-      }
+      return;
     }
     // Determine if the excitation uses circular polarization (for output basis).
     bool circular_output = false;
@@ -2459,11 +2456,14 @@ void PostOperator<solver_t>::MeasureFarField() const
     }
     auto rE = surf_post_op.GetFarFieldrE(thetaphis, *Es, *Bs, measurement_cache.freq);
     std::size_t i = n;
-    for (const auto &[idx, thetaphi] : farfield_back)
+    for (const auto &[ex_idx, thetaphi] : farfield_back)
     {
-      if (idx == measurement_cache.ex_idx)
+      if (ex_idx == measurement_cache.ex_idx)
       {
-        measurement_cache.farfield.E0 = fem_op->GetPlaneWaveOp().GetSource(idx).amplitude;
+        const auto &plane_wave_op = fem_op->GetPlaneWaveOp();
+        measurement_cache.farfield.E0 =
+            plane_wave_op.GetSource(*plane_wave_op.GetExcitationPlaneWave(ex_idx))
+                .amplitude;
         measurement_cache.farfield.thetaphi_back = thetaphi;
         measurement_cache.farfield.E_back = rE[i];
       }

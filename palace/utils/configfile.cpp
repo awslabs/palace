@@ -712,6 +712,11 @@ CurrentDipoleData::CurrentDipoleData(const json &source)
 
 PlaneWaveData::PlaneWaveData(const json &source)
 {
+  const int index = source.at("Index");       // Required
+  const auto &exc = source.at("Excitation");  // Required
+  MFEM_VERIFY(exc.is_number_integer() && exc.get<int>() > 0,
+              "\"Excitation\" of plane wave " << index << " must be a positive integer!");
+  excitation = exc.get<int>();
   attributes = source.at("Attributes").get<std::vector<int>>();  // Required
   std::ranges::sort(attributes);
   auto ParseDirection = [](const json &dir)
@@ -740,6 +745,17 @@ DomainData::DomainData(const json &domains)
                                                        "\"CurrentDipole\" source");
   plane_wave =
       ParseOptionalMap<PlaneWaveData>(domains, "PlaneWave", "\"PlaneWave\" source");
+  // The total and scattered fields and the radar cross section of an excitation are those
+  // of its plane wave, so an excitation has at most one.
+  std::map<int, int> plane_wave_excitations;
+  for (const auto &[idx, data] : plane_wave)
+  {
+    auto [it, inserted] = plane_wave_excitations.try_emplace(data.excitation, idx);
+    MFEM_VERIFY(inserted, "Plane waves "
+                              << it->second << " and " << idx
+                              << " have the same \"Excitation\" " << data.excitation
+                              << ": an excitation can have only one plane wave!");
+  }
   postpro = ParseOptional<DomainPostData>(domains, "Postprocessing");
   if (auto it = domains.find("PML"); it != domains.end())
   {

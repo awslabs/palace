@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "urn:palace:schema:7-0-0",
+  "$id": "urn:palace:schema:8-0-0",
   "title": "Configuration File Schema",
   "description": "Palace configuration file schema for 3D electromagnetic simulations.",
   "type": "object",
@@ -1191,6 +1191,7 @@
       "additionalProperties": false,
       "required": [
         "Index",
+        "Excitation",
         "Attributes",
         "Direction",
         "Polarization"
@@ -1199,7 +1200,17 @@
         "Index": {
           "type": "integer",
           "exclusiveMinimum": 0,
-          "description": "Excitation index of this plane wave."
+          "description": "Index of this plane wave, unique among the plane waves. Its outputs are those of its excitation, `\"Excitation\"`."
+        },
+        "Excitation": {
+          "description": "Excitation index of this plane wave. Plane waves are always excited: the plane wave is a source of the excitation with this index, together with the ports with the same excitation index, and its outputs, such as its radar cross section, are those of this excitation. An excitation can have only one plane wave.",
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "allOf": [
+            {
+              "$ref": "#/$defs/ExcitationIndex"
+            }
+          ]
         },
         "Attributes": {
           "$ref": "#/$defs/Attributes",

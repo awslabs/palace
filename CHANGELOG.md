@@ -110,6 +110,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
   - The `"Index"` of `config["Boundaries"]["Postprocessing"]["Impedance"]` and
     `config["Boundaries"]["Postprocessing"]["Voltage"]` entries must be positive, as every
     other `"Index"` of the configuration file. SchemaVer 7-0-0
+  - The `"Index"` of a `config["Domains"]["PlaneWave"]` entry identifies the plane wave,
+    as for the ports, and its excitation index is the new required `"Excitation"`, a
+    positive integer, which it can share with ports. An excitation can have only one plane
+    wave, which is checked when the configuration file is read. The radar cross sections
+    are those of each excitation with a plane wave, as before. SchemaVer 8-0-0
 
 #### Performance Improvements
 

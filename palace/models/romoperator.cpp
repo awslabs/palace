@@ -920,14 +920,14 @@ RomOperator::RomOperator(const IoData &iodata, SpaceOperator &space_op,
     const auto &attr_marker = src.attr_marker;
     auto shared = std::ranges::find_if(
         plane_wave_terms, [&](const PlaneWaveTerm &pw)
-        { return plane_wave_op.GetSource(pw.excitations[0]).attr_marker == attr_marker; });
+        { return plane_wave_op.GetSource(pw.plane_waves[0]).attr_marker == attr_marker; });
     if (shared != plane_wave_terms.end())
     {
-      shared->excitations.push_back(idx);
+      shared->plane_waves.push_back(idx);
       continue;
     }
     auto &pw = plane_wave_terms.emplace_back();
-    pw.excitations = {idx};
+    pw.plane_waves = {idx};
     pw.tf_marker = &plane_wave_op.GetTotalFieldMarker(idx, nd_fespace);
     plane_wave_op.GetLayer(idx, nd_fespace, pw.tdofs, pw.elements);
     ComplexVector z(r.Size()), y(r.Size());
@@ -1744,7 +1744,7 @@ Eigen::VectorXcd RomOperator::UpdatePROM(const ComplexVector &u,
         }
         Mpi::GlobalSum(2, norm2, space_op.GetComm());
         MFEM_VERIFY(norm2[1] <= 1.0e-24 * norm2[0],
-                    "Plane wave " << pw.excitations[0]
+                    "Plane wave " << pw.plane_waves[0]
                                   << ": the coupling of the total-field region and the "
                                      "rest of the domain has rows outside of the layer of "
                                      "dofs of its excitation (relative norm "
@@ -2088,17 +2088,18 @@ void RomOperator::SolvePROM(double omega, std::optional<int> only_excitation)
         }
       }
     }
-    // Plane wave excitation Σ_X c_X U_Xᵀ g(ω), with the incident field on the layer dofs
-    // only, summed over the processes.
+    // Excitation Σ_X c_X U_Xᵀ g(ω) of the plane wave of this excitation index, with the
+    // incident field on the layer dofs only, summed over the processes.
+    const auto pw_idx = space_op.GetPlaneWaveOp().GetExcitationPlaneWave(excitation_idx);
     for (const auto &pw : plane_wave_terms)
     {
-      if (std::ranges::find(pw.excitations, excitation_idx) == pw.excitations.end())
+      if (!pw_idx || std::ranges::find(pw.plane_waves, *pw_idx) == pw.plane_waves.end())
       {
         continue;
       }
       ComplexVector g;
-      space_op.GetPlaneWaveOp().GetIncidentField(excitation_idx, omega,
-                                                 space_op.GetNDSpace(), pw.elements, g);
+      space_op.GetPlaneWaveOp().GetIncidentField(*pw_idx, omega, space_op.GetNDSpace(),
+                                                 pw.elements, g);
       Eigen::VectorXcd gl(pw.tdofs.Size());
       const auto *gr = g.Real().HostRead();
       const auto *gi = g.Imag().HostRead();

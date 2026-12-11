@@ -163,7 +163,8 @@ set of Floquet orders.
 `farfield-rcs.csv` has the rows of `farfield-rE.csv` (when `"ThetaPhis"` or `"NSample"`
 give any direction) for the excitations with a plane wave, with the columns:
 
-  - `f (GHz)`, `exc`, `theta (deg.)`, `phi (deg.)` : As in `farfield-rE.csv`
+  - `f (GHz)`, `exc`, `theta (deg.)`, `phi (deg.)` : As in `farfield-rE.csv`: `exc` is
+    the `"Excitation"` of the plane wave, not its `"Index"`
   - `sigma (m²)` : Bistatic radar cross section, ``\sigma = \sigma_\theta + \sigma_\phi``
   - `sigma_theta (m²)`, `sigma_phi (m²)` : Contributions of the ``\hat{\theta}`` and
     ``\hat{\phi}`` components of the far field
@@ -172,7 +173,8 @@ give any direction) for the excitations with a plane wave, with the columns:
 the backscattering direction ``-\hat{\mathbf{k}}`` of each excitation with a plane wave (added
 automatically to the far-field directions, also without `"ThetaPhis"`):
 
-  - `sigma[i] (m²)` : Monostatic radar cross section of excitation `i`
+  - `sigma[i] (m²)` : Monostatic radar cross section of excitation `i`, the `"Excitation"`
+    of the plane wave
   - `sigma_co[i] (m²)`, `sigma_cross[i] (m²)` : Contributions of the far field
     components along the incident polarization ``\hat{\mathbf{p}}`` and along
     ``\hat{\mathbf{k}} \times \hat{\mathbf{p}}``
