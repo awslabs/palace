@@ -520,7 +520,8 @@ bool SameLocation(const DistributedPointLocator::Result &a,
 
 // The owner a mesh node must have, from the serial mesh alone: the lowest rank holding an
 // element at the node (a node lies in the closures of its own elements only); -1 for a
-// point that is not a node.
+// point that is not a node. A point with a coordinate that is not finite is never looked
+// up: under C++20 the arrays' order makes a NaN equivalent to every key.
 std::vector<int> NodeOwners(const std::vector<std::array<double, 3>> &points, int size,
                             int empty)
 {
@@ -541,7 +542,12 @@ std::vector<int> NodeOwners(const std::vector<std::array<double, 3>> &points, in
   std::vector<int> owners(points.size(), -1);
   for (std::size_t i = 0; i < points.size(); i++)
   {
-    const auto at = node_owner.find(points[i]);
+    const auto &p = points[i];
+    if (!std::isfinite(p[0]) || !std::isfinite(p[1]) || !std::isfinite(p[2]))
+    {
+      continue;
+    }
+    const auto at = node_owner.find(p);
     owners[i] = (at == node_owner.end()) ? -1 : at->second;
   }
   return owners;
