@@ -1246,7 +1246,7 @@ void HierarchicalSchurSolverT<T>::Factor(bool first)
       }
       const auto &grid = *fr.grid;
       const int width = c1 - c0, nprow = grid.NumProcessRows(),
-                lb = BlockCyclicGrid::LocalCount(c1, dump_mb, grid.MyRow(), nprow);
+                lb = BlockCyclicGrid::LocalCount(c0, dump_mb, grid.MyRow(), nprow);
       constexpr int reals = static_cast<int>(sizeof(T) / sizeof(double));
       std::vector<long long> pos;
       std::vector<T> vals;
