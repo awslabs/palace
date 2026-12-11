@@ -10,6 +10,7 @@
 #include "models/identificationv2handover.hpp"
 #include "models/identificationv2readingpack.hpp"
 #include "models/identificationv2sections.hpp"
+#include "models/identificationv2wiring.hpp"
 
 namespace palace::identv2
 {
@@ -86,6 +87,8 @@ std::string SpreadKernel(SpreadKind kind, std::string_view item)
       return StationCurvatureKernel(item);
     case SpreadKind::kWithin3DPairs:
       return Within3DPairsKernel(item);
+    case SpreadKind::kStationSmps:
+      return StationSmpsKernel(item);
     case SpreadKind::kEnd:
       break;
   }

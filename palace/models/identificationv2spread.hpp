@@ -114,7 +114,9 @@ enum class SpreadKind : std::int32_t
   kChainReading = 2,
   kStationCurvature = 3,
   // identificationv2handover: the reading pairs of a block of 3D owners, each decided
-  kWithin3DPairs = 4
+  kWithin3DPairs = 4,
+  // identificationv2wiring: the SMPs of a block of stations (their own rows of the lists)
+  kStationSmps = 5
 };
 std::string SpreadKernel(SpreadKind kind, std::string_view item);
 

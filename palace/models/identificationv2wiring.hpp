@@ -7,6 +7,7 @@
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <optional>
 #include <span>
@@ -20,6 +21,8 @@
 #include "models/identificationv2keys.hpp"
 #include "models/identificationv2ownercells.hpp"
 #include "models/identificationv2p3btypes.hpp"
+#include "models/identificationv2spread.hpp"
+#include "models/identificationv2stationsmp.hpp"
 
 namespace palace::identv2
 {
@@ -155,7 +158,10 @@ struct StationFacts
 // the station file's (mesh units per identification unit). facing_up_um: the device's
 // facing sheet above the station's point along e_z, um (StationList::h_facing times the
 // sign of n_z . e_z, times length_scale; NaN: no facing sheet), read by CheckSectionFrames
-// alone.
+// alone. spread (given: the root's, open): the stations' SMPs made by StationSmpOf over its
+// ranks, a round of at most kSpreadCallBytes of rows at a time (StationSmpsKernel), each
+// taken in the stations' order: the same rows and stops; where the lists cannot be sliced
+// to a station's own rows, or a round's spread does not complete, one by one here.
 struct HandedStations
 {
   LookupStations stations;
@@ -173,7 +179,31 @@ HandedStations StationsHandedOf(const DeviceStageResult &device,
                                 const SplitStageResult &split,
                                 const PreflightStageResult &preflight,
                                 const LibraryProcess &process, const StationFacts &facts,
-                                const std::map<std::int32_t, NotHanded> &side_stretch);
+                                const std::map<std::int32_t, NotHanded> &side_stretch,
+                                const RootSpread *spread = nullptr);
+
+// The kernel of SpreadKind::kStationSmps: one block of stations (their own rows of the
+// lists, their claims and sub-stretches numbered in the block) to each one's cause,
+// weight, effective side and section problem, by StationSmpOf (no text).
+std::string StationSmpsKernel(std::string_view block);
+
+// THE STATIONS' SMPs OVER THE RANKS (the root, inside its open spread). StationsSliceable:
+// every station's own fields and rows lie within the lists as StationSmpOf's checks ask,
+// and its rates (two a metal row, then four a wall row, from its sub-stretch's first) lie
+// wholly in the rate list; a block's slices are then the very values StationSmpOf reads
+// of its stations. SpreadStationSmps (for sliceable inputs, in.process =
+// StationProcessOf(process)): the round of stations from k0 whose rows fill at most
+// round_bytes (its end in k1), in K = min(ranks, stations) blocks of about equal station
+// counts, one a rank, each station's SMP made by StationSmpOf (no text) on its own rows
+// with side_at(k), returned in the stations' order; empty where the spread did not
+// complete (a kernel's failure on any rank; the round is then read one by one).
+bool StationsSliceable(const StationSmpInputs &in);
+std::vector<StationSmp> SpreadStationSmps(const StationSmpInputs &in,
+                                          const LibraryProcess &process,
+                                          const std::function<int(std::size_t)> &side_at,
+                                          std::size_t k0, const RootSpread &spread,
+                                          std::size_t &k1,
+                                          std::size_t round_bytes = kSpreadCallBytes);
 
 // THE STATION LEDGER (P6-R103 G5): the handed rows strictly increasing and below `rows`;
 // handed + not handed by word = `rows`. std::logic_error naming the first that fails.
@@ -261,7 +291,8 @@ struct WiringRoot
 WiringRoot WiringRootOf(const EdgeClassification &classification, const ChainSet &chains,
                         const DeviceStageResult &device, const SplitStageInput &split_input,
                         const SplitStageResult &split, PreflightStageResult &&preflight,
-                        const LibraryProcess &process, const StationFacts &facts);
+                        const LibraryProcess &process, const StationFacts &facts,
+                        const RootSpread *spread = nullptr);
 
 // THE WIRING AT THE SEAM (collective; after the seam's earlier stop has been told on every
 // rank): the root reads the store once (ReadLibrary, JSON-only) and runs the lookup of the

@@ -9,8 +9,10 @@
 #include <cmath>
 #include <cstring>
 #include <exception>
+#include <functional>
 #include <limits>
 #include <map>
+#include <numeric>
 #include <optional>
 #include <stdexcept>
 #include <fmt/format.h>
@@ -405,12 +407,317 @@ HandedOwners HandedOwnersOf(const SplitStageInput &split_input,
   return h;
 }
 
+namespace
+{
+
+// A section problem in the spread's packed form (identificationv2spread.hpp): every member
+// in its order, each number's bits kept (a structured binding: a member added fails to
+// compile here).
+void PutSectionProblem(SpreadWriter &w, const SectionProblem &p)
+{
+  const auto &[disc, R, a, facing, g, x0, x1, kind, group, own_group, kappa, wall_sheet,
+               wall_x, wall_depth, wall_side, image_x, image_h, image_parity] = p;
+  w.PutBytes(disc), w.Put(R), w.Put(a), w.Put(facing), w.Put(g);
+  for (std::size_t j = 0; j < 2; j++)
+  {
+    w.PutVector(x0[j]), w.PutVector(x1[j]), w.PutVector(kind[j]), w.PutVector(group[j]);
+  }
+  w.Put(own_group), w.Put(kappa), w.PutVector(wall_sheet), w.PutVector(wall_x);
+  w.PutVector(wall_depth), w.PutVector(wall_side), w.PutVector(image_x);
+  w.PutVector(image_h), w.PutVector(image_parity);
+}
+
+SectionProblem GetSectionProblem(SpreadReader &in)
+{
+  SectionProblem p;
+  auto &[disc, R, a, facing, g, x0, x1, kind, group, own_group, kappa, wall_sheet, wall_x,
+         wall_depth, wall_side, image_x, image_h, image_parity] = p;
+  disc = std::string(in.Bytes());
+  R = in.Get<double>(), a = in.Get<double>(), facing = in.Get<bool>(), g = in.Get<double>();
+  for (std::size_t j = 0; j < 2; j++)
+  {
+    x0[j] = in.Vector<double>(), x1[j] = in.Vector<double>();
+    kind[j] = in.Vector<std::uint8_t>(), group[j] = in.Vector<std::int32_t>();
+  }
+  own_group = in.Get<std::int32_t>(), kappa = in.Get<double>();
+  wall_sheet = in.Vector<std::uint8_t>(), wall_x = in.Vector<double>();
+  wall_depth = in.Vector<double>(), wall_side = in.Vector<std::int8_t>();
+  image_x = in.Vector<double>(), image_h = in.Vector<double>();
+  image_parity = in.Vector<std::int8_t>();
+  return p;
+}
+
+// The library's process in the packed form (its optional numbers with their presence).
+template <class T>
+void PutOptional(SpreadWriter &w, const std::optional<T> &v)
+{
+  w.Put(v.has_value()), w.Put(v.value_or(T{}));
+}
+template <class T>
+std::optional<T> GetOptional(SpreadReader &in)
+{
+  const bool has = in.Get<bool>();
+  const T v = in.Get<T>();
+  return has ? std::optional<T>(v) : std::nullopt;
+}
+void PutProcess(SpreadWriter &w, const LibraryProcess &p)
+{
+  const auto &[R, R_um, profile, length_unit, layers, substrate_permittivity] = p;
+  w.Put(R), w.Put(R_um), PutOptional(w, profile), w.PutBytes(length_unit);
+  PutOptional(w, layers), PutOptional(w, substrate_permittivity);
+}
+LibraryProcess GetProcess(SpreadReader &in)
+{
+  LibraryProcess p;
+  auto &[R, R_um, profile, length_unit, layers, substrate_permittivity] = p;
+  R = in.Get<double>(), R_um = in.Get<double>();
+  profile = GetOptional<std::array<double, 5>>(in), length_unit = std::string(in.Bytes());
+  layers = GetOptional<std::array<std::array<double, 2>, 3>>(in);
+  substrate_permittivity = GetOptional<double>(in);
+  return p;
+}
+
+}  // namespace
+
+bool StationsSliceable(const StationSmpInputs &in)
+{
+  const StationList &S = *in.stations;
+  const SubStretches &U = *in.subs;
+  const std::size_t n = S.s.size();
+  const auto rows =
+      [n](const std::vector<std::int64_t> &off, std::initializer_list<std::size_t> sizes)
+  {
+    if (off.size() < n + 1 || off[0] < 0)
+    {
+      return false;
+    }
+    for (std::size_t k = 0; k < n; k++)
+    {
+      if (off[k] > off[k + 1])
+      {
+        return false;
+      }
+    }
+    return std::all_of(sizes.begin(), sizes.end(), [&](std::size_t size)
+                       { return static_cast<std::uint64_t>(off[n]) <= size; });
+  };
+  const std::initializer_list<std::size_t> fields = {
+      S.claim.size(), S.flags.size(), S.s_lo.size(),     S.s_hi.size(),
+      S.kap.size(),   S.kR.size(),    S.h_facing.size(), S.sub_stretch.size(),
+      S.u.size(),     S.n_m.size(),   S.n_z.size()};
+  if (!std::all_of(fields.begin(), fields.end(),
+                   [n](std::size_t size) { return n <= size; }) ||
+      !rows(S.m_off, {S.m_sheet.size(), S.m_x_lo.size(), S.m_x_hi.size(),
+                      S.m_conductor.size(), S.m_relation.size()}) ||
+      !rows(S.w_off, {S.w_seg.size(), S.w_side.size()}))
+  {
+    return false;
+  }
+  const auto rates = static_cast<std::int64_t>(U.rate.size());
+  for (std::size_t k = 0; k < n; k++)
+  {
+    const std::int32_t j = S.sub_stretch[k];
+    if (S.claim[k] < 0 || static_cast<std::size_t>(S.claim[k]) >= in.claim_flags.size() ||
+        j < 0 || static_cast<std::size_t>(j) >= U.r_off.size() || U.r_off[j] < 0 ||
+        U.r_off[j] + 2 * (S.m_off[k + 1] - S.m_off[k]) + 4 * (S.w_off[k + 1] - S.w_off[k]) >
+            rates)
+    {
+      return false;
+    }
+  }
+  return true;
+}
+
+namespace
+{
+
+// The bytes station k adds to a block of PackStationBlock: its own row, its metal rows
+// with their two rates each and its wall rows with their four.
+std::size_t StationBlockBytes(const StationList &S, std::size_t k)
+{
+  const auto m = static_cast<std::size_t>(S.m_off[k + 1] - S.m_off[k]),
+             ws = static_cast<std::size_t>(S.w_off[k + 1] - S.w_off[k]);
+  return 2 * sizeof(std::uint8_t) + 5 * sizeof(double) + 3 * sizeof(std::array<double, 3>) +
+         sizeof(std::int32_t) + 3 * sizeof(std::int64_t) +
+         m * (2 * sizeof(std::uint8_t) + 4 * sizeof(double) + sizeof(std::int32_t)) +
+         ws * (sizeof(std::array<double, 4>) + sizeof(std::int8_t) + 4 * sizeof(double));
+}
+
+// Stations [k0, k1) as one block of StationSmpsKernel: the inputs' scalars and process,
+// each station's side (as StationSmpOf is handed it), its claim's flags, its own fields,
+// its rows and its rates; its claim and sub-stretch are its place in the block.
+std::string PackStationBlock(const StationSmpInputs &in, const LibraryProcess &process,
+                             std::size_t k0, std::size_t k1, std::span<const int> side)
+{
+  const StationList &S = *in.stations;
+  const SubStretches &U = *in.subs;
+  const std::size_t n = k1 - k0;
+  SpreadWriter w;
+  w.Put(in.length_scale), w.Put(in.unit_m), w.Put(in.R_header);
+  PutProcess(w, process);
+  w.PutRange(side.data(), n);
+  std::vector<std::uint8_t> claim_flags(n);
+  std::vector<std::int64_t> m_off(n + 1), w_off(n + 1), r_off(n);
+  std::vector<double> rate;
+  for (std::size_t i = 0; i < n; i++)
+  {
+    const std::size_t k = k0 + i;
+    claim_flags[i] = in.claim_flags[static_cast<std::size_t>(S.claim[k])];
+    m_off[i] = S.m_off[k] - S.m_off[k0], w_off[i] = S.w_off[k] - S.w_off[k0];
+    const std::int64_t r0 = U.r_off[static_cast<std::size_t>(S.sub_stretch[k])],
+                       r1 = r0 + 2 * (S.m_off[k + 1] - S.m_off[k]) +
+                            4 * (S.w_off[k + 1] - S.w_off[k]);
+    r_off[i] = static_cast<std::int64_t>(rate.size());
+    rate.insert(rate.end(), U.rate.begin() + r0, U.rate.begin() + r1);
+  }
+  m_off[n] = S.m_off[k1] - S.m_off[k0], w_off[n] = S.w_off[k1] - S.w_off[k0];
+  w.PutVector(claim_flags);
+  w.PutRange(S.flags.data() + k0, n), w.PutRange(S.s_lo.data() + k0, n);
+  w.PutRange(S.s_hi.data() + k0, n), w.PutRange(S.kap.data() + k0, n);
+  w.PutRange(S.kR.data() + k0, n), w.PutRange(S.h_facing.data() + k0, n);
+  w.PutRange(S.u.data() + k0, n), w.PutRange(S.n_m.data() + k0, n);
+  w.PutRange(S.n_z.data() + k0, n);
+  const auto m0 = static_cast<std::size_t>(S.m_off[k0]),
+             m = static_cast<std::size_t>(m_off[n]);
+  w.PutVector(m_off);
+  w.PutRange(S.m_sheet.data() + m0, m), w.PutRange(S.m_x_lo.data() + m0, m);
+  w.PutRange(S.m_x_hi.data() + m0, m), w.PutRange(S.m_conductor.data() + m0, m);
+  w.PutRange(S.m_relation.data() + m0, m);
+  const auto w0 = static_cast<std::size_t>(S.w_off[k0]),
+             ws = static_cast<std::size_t>(w_off[n]);
+  w.PutVector(w_off);
+  w.PutRange(S.w_seg.data() + w0, ws), w.PutRange(S.w_side.data() + w0, ws);
+  w.PutVector(r_off), w.PutVector(rate);
+  return std::move(w.out);
+}
+
+// A station's answer as StationSmpsKernel packs it, read back.
+StationSmp TakeStationSmp(SpreadReader &in)
+{
+  StationSmp smp;
+  smp.cause = std::string(in.Bytes());
+  smp.weight_pm = in.Get<std::int64_t>(), smp.effective_side = in.Get<int>();
+  if (smp.cause.empty())
+  {
+    smp.problem = GetSectionProblem(in);
+  }
+  return smp;
+}
+
+}  // namespace
+
+std::vector<StationSmp> SpreadStationSmps(const StationSmpInputs &in,
+                                          const LibraryProcess &process,
+                                          const std::function<int(std::size_t)> &side_at,
+                                          std::size_t k0, const RootSpread &spread,
+                                          std::size_t &k1, std::size_t round_bytes)
+{
+  const StationList &S = *in.stations;
+  std::size_t bytes = 0;
+  for (k1 = k0; k1 < S.s.size() && bytes < round_bytes; k1++)
+  {
+    bytes += StationBlockBytes(S, k1);
+  }
+  std::vector<int> side(k1 - k0);
+  for (std::size_t k = k0; k < k1; k++)
+  {
+    side[k - k0] = side_at(k);
+  }
+  // K blocks of about equal station counts, one a rank; block b is [lo[b], lo[b + 1]).
+  const std::size_t K =
+      std::min<std::size_t>(static_cast<std::size_t>(spread.Size()), k1 - k0);
+  std::vector<std::size_t> lo(K + 1);
+  for (std::size_t b = 0; b <= K; b++)
+  {
+    lo[b] = k0 + (k1 - k0) * b / K;
+  }
+  std::vector<StationSmp> out;
+  try
+  {
+    std::vector<std::string> blocks(K);
+    for (std::size_t b = 0; b < K; b++)
+    {
+      blocks[b] = PackStationBlock(
+          in, process, lo[b], lo[b + 1],
+          std::span<const int>(side).subspan(lo[b] - k0, lo[b + 1] - lo[b]));
+    }
+    const std::vector<std::string> replies = spread.Run(SpreadKind::kStationSmps, blocks);
+    blocks.clear();
+    out.reserve(k1 - k0);
+    for (std::size_t b = 0; b < K; b++)
+    {
+      SpreadReader r{replies[b]};
+      for (std::size_t k = lo[b]; k < lo[b + 1]; k++)
+      {
+        out.push_back(TakeStationSmp(r));
+      }
+      if (r.at != r.in.size())
+      {
+        throw std::runtime_error(
+            "identification v2 wiring: a block's reply holds more than "
+            "its stations' SMPs");
+      }
+    }
+  }
+  catch (const std::exception &)
+  {
+    out.clear();
+  }
+  return out;
+}
+
+std::string StationSmpsKernel(std::string_view block)
+{
+  SpreadReader in{block};
+  StationSmpInputs smp_in;
+  smp_in.length_scale = in.Get<double>(), smp_in.unit_m = in.Get<double>();
+  smp_in.R_header = in.Get<double>();
+  smp_in.process = StationProcessOf(GetProcess(in));
+  const std::vector<int> side = in.Vector<int>();
+  const std::vector<std::uint8_t> claim_flags = in.Vector<std::uint8_t>();
+  StationList S;
+  SubStretches U;
+  S.flags = in.Vector<std::uint8_t>();
+  S.s_lo = in.Vector<double>(), S.s_hi = in.Vector<double>();
+  S.kap = in.Vector<double>(), S.kR = in.Vector<double>(), S.h_facing = in.Vector<double>();
+  S.u = in.Vector<std::array<double, 3>>(), S.n_m = in.Vector<std::array<double, 3>>();
+  S.n_z = in.Vector<std::array<double, 3>>();
+  S.m_off = in.Vector<std::int64_t>(), S.m_sheet = in.Vector<std::uint8_t>();
+  S.m_x_lo = in.Vector<double>(), S.m_x_hi = in.Vector<double>();
+  S.m_conductor = in.Vector<std::int32_t>(), S.m_relation = in.Vector<std::uint8_t>();
+  S.w_off = in.Vector<std::int64_t>(), S.w_seg = in.Vector<std::array<double, 4>>();
+  S.w_side = in.Vector<std::int8_t>();
+  U.r_off = in.Vector<std::int64_t>(), U.rate = in.Vector<double>();
+  const std::size_t n = side.size();
+  if (claim_flags.size() != n || in.at != in.in.size())
+  {
+    throw std::runtime_error("identification v2 wiring: a block of stations is malformed");
+  }
+  S.claim.resize(n), S.sub_stretch.resize(n);
+  std::iota(S.claim.begin(), S.claim.end(), 0);
+  std::iota(S.sub_stretch.begin(), S.sub_stretch.end(), 0);
+  smp_in.stations = &S, smp_in.subs = &U, smp_in.claim_flags = claim_flags;
+  bool process_checked = false;  // of smp_in.process, unchanged over the block
+  SpreadWriter w;
+  for (std::size_t i = 0; i < n; i++)
+  {
+    const StationSmp smp = StationSmpOf(smp_in, i, side[i], false, &process_checked);
+    w.PutBytes(smp.cause), w.Put(smp.weight_pm), w.Put(smp.effective_side);
+    if (smp.cause.empty())
+    {
+      PutSectionProblem(w, smp.problem);
+    }
+  }
+  return std::move(w.out);
+}
+
 HandedStations StationsHandedOf(const DeviceStageResult &device,
                                 const SplitStageInput &split_input,
                                 const SplitStageResult &split,
                                 const PreflightStageResult &preflight,
                                 const LibraryProcess &process, const StationFacts &facts,
-                                const std::map<std::int32_t, NotHanded> &side_stretch)
+                                const std::map<std::int32_t, NotHanded> &side_stretch,
+                                const RootSpread *spread)
 {
   const auto started = std::chrono::steady_clock::now();
   HandedStations h;
@@ -437,6 +744,25 @@ HandedStations StationsHandedOf(const DeviceStageResult &device,
   in.R_header = facts.R_header;
   in.process = limited ? nlohmann::json() : StationProcessOf(process);
   bool process_checked = false;  // of in.process, unchanged over the loop
+  // With the root's spread: the SMPs of a round of stations made over the ranks
+  // (SpreadStationSmps), each taken below in the stations' order; a station's side there
+  // is the one handed below (0 for a chain beyond the list: the loop stops at that station
+  // before its SMP is read).
+  const bool spread_smps = spread && !limited && StationsSliceable(in);
+  const auto side_at = [&](std::size_t k) -> int
+  {
+    const std::int32_t c = (k < S.chain.size()) ? S.chain[k] : -1;
+    if (c < 0 || static_cast<std::size_t>(c) >= split_input.chains.size())
+    {
+      return 0;
+    }
+    const std::int32_t l = split_input.chains[c].layer;
+    return (l >= 0 && static_cast<std::size_t>(l) < preflight.layer_side.size())
+               ? preflight.layer_side[l].side
+               : 0;
+  };
+  std::vector<StationSmp> round;  // the SMPs of stations [round_lo, round_hi)
+  std::size_t round_lo = 0, round_hi = 0;
   for (std::size_t k = 0; k < S.s.size(); k++)
   {
     if (limited)
@@ -448,9 +774,16 @@ HandedStations StationsHandedOf(const DeviceStageResult &device,
     const int side = (l >= 0 && static_cast<std::size_t>(l) < preflight.layer_side.size())
                          ? preflight.layer_side[l].side
                          : 0;
+    if (spread_smps && k == round_hi)
+    {
+      round_lo = k;
+      round = SpreadStationSmps(in, process, side_at, k, *spread, round_hi);
+    }
     // The SMP's text is read by nobody here (the cause, the problem, the weight and the
     // side are); the run's one process block is checked at the first station reaching it.
-    StationSmp smp = StationSmpOf(in, k, side, false, &process_checked);
+    StationSmp smp = (k - round_lo < round.size())
+                         ? std::move(round[k - round_lo])
+                         : StationSmpOf(in, k, side, false, &process_checked);
     if (!smp.cause.empty())
     {
       h.open_face += (smp.cause == "STATION-CHECK" &&
@@ -756,7 +1089,8 @@ LibraryProcess Version4Process(const ResponseCorrection &request, double length_
 WiringRoot WiringRootOf(const EdgeClassification &classification, const ChainSet &chains,
                         const DeviceStageResult &device, const SplitStageInput &split_input,
                         const SplitStageResult &split, PreflightStageResult &&preflight,
-                        const LibraryProcess &process, const StationFacts &facts)
+                        const LibraryProcess &process, const StationFacts &facts,
+                        const RootSpread *spread)
 {
   WiringRoot w;
   std::vector<std::vector<Point3>> n_metal;
@@ -768,7 +1102,7 @@ WiringRoot WiringRootOf(const EdgeClassification &classification, const ChainSet
   w.handed = HandedOwnersOf(split_input, split, preflight, device.claims, w.chains);
   CheckLedger(w.handed, split.owners.list.tier);
   w.stations = StationsHandedOf(device, split_input, split, preflight, process, facts,
-                                w.handed.side_stretch);
+                                w.handed.side_stretch, spread);
   CheckStationLedger(w.stations);
   w.sheets = std::move(preflight.sheets);
   w.to_um = split_input.to_um;

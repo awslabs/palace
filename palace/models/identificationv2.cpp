@@ -579,7 +579,7 @@ RouteIdentification(const config::ElectrostaticSolverData::ResponseCorrectionDat
                 iodata.units.Dimensionalize<Units::ValueType::LENGTH>(1.0) / k};
             wiring = std::make_unique<WiringRoot>(
                 WiringRootOf(stage.classification, chains, *device, split_input, split,
-                             std::move(preflight.stage), process, facts));
+                             std::move(preflight.stage), process, facts, &spread));
           });
     }
     preflight.stage = PreflightStageResult{};
