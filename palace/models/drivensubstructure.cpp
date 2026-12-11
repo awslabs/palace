@@ -252,6 +252,12 @@ constexpr std::array<int, 3> kImaginaryParts = {1, 2, 5};
 // the QPU to 8 on DS-CTX-005, and leaves of the same elements were fastest at second order.
 constexpr long long kLeafElements = 3000000;
 
+// The most processes of a leaf of the hierarchical condensation by default, about (see
+// Factor): MUMPS's partial factorization of a leaf of DS-SCT-002-D2 at third order
+// took 1.2x less time on 192 processes than on 96, and more on 288, the leaves then 3-4x
+// apart.
+constexpr long long kLeafProcesses = 128;
+
 // The most unknowns of complex terms of a real system, unless Γ has more (their dense
 // elimination costs about as much as the factorization of S_E at that size), and at most
 // half its rows (beyond which a complex factorization costs no more).
@@ -765,7 +771,8 @@ void DrivenSubstructure::Factor(Side &side, double omega, int ny,
       const double t0 = MPI_Wtime();
       // The leaves' size: given, or by default for the hierarchical condensation the
       // unknowns of kLeafElements elements of the environment, so that it follows the
-      // order, and for MUMPS's ordering kNestedDissectionLeafRows.
+      // order, but of at most about kLeafProcesses processes; and for MUMPS's ordering
+      // kNestedDissectionLeafRows.
       long long rows = leaf_rows;
       if (rows == 0 && hierarchical)
       {
@@ -781,6 +788,9 @@ void DrivenSubstructure::Factor(Side &side, double omega, int ny,
                                       static_cast<double>(sys.n_glob) /
                                       std::max(elements, 1.0)) +
                1;
+        rows = std::min(rows, static_cast<long long>(static_cast<double>(sys.n_glob) *
+                                                     kLeafProcesses / Mpi::Size(comm)) +
+                                  1);
       }
       else if (rows == 0)
       {
