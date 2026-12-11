@@ -2266,59 +2266,26 @@ std::optional<std::string> Validate(const BoundaryData &boundaries)
   std::ostringstream errors;
 
   // Check for duplicate indices across LumpedPort, WavePort, FloquetPort,
-  // SurfaceCurrent, FluxLoop, Terminal.
+  // SurfaceCurrent, FluxLoop, Terminal: the "x-palace-index-pool" of $defs/SourceIndex.
   std::map<int, std::string> index_map;
-  for (const auto &[idx, data] : boundaries.lumpedport)
+  auto CheckIndices = [&](const auto &sources, const std::string &name)
   {
-    auto [it, inserted] = index_map.try_emplace(idx, "LumpedPort");
-    if (!inserted)
+    for (const auto &[idx, data] : sources)
     {
-      errors << "Duplicate \"Index\": " << idx << " in " << it->second
-             << " and LumpedPort\n";
+      auto [it, inserted] = index_map.try_emplace(idx, name);
+      if (!inserted)
+      {
+        errors << "Duplicate \"Index\": " << idx << " in " << it->second << " and " << name
+               << "\n";
+      }
     }
-  }
-  for (const auto &[idx, data] : boundaries.waveport)
-  {
-    auto [it, inserted] = index_map.try_emplace(idx, "WavePort");
-    if (!inserted)
-    {
-      errors << "Duplicate \"Index\": " << idx << " in " << it->second << " and WavePort\n";
-    }
-  }
-  for (const auto &[idx, data] : boundaries.current)
-  {
-    auto [it, inserted] = index_map.try_emplace(idx, "SurfaceCurrent");
-    if (!inserted)
-    {
-      errors << "Duplicate \"Index\": " << idx << " in " << it->second
-             << " and SurfaceCurrent\n";
-    }
-  }
-  for (const auto &[idx, data] : boundaries.fluxloop)
-  {
-    auto [it, inserted] = index_map.try_emplace(idx, "FluxLoop");
-    if (!inserted)
-    {
-      errors << "Duplicate \"Index\": " << idx << " in " << it->second << " and FluxLoop\n";
-    }
-  }
-  for (const auto &[idx, data] : boundaries.floquetport)
-  {
-    auto [it, inserted] = index_map.try_emplace(idx, "FloquetPort");
-    if (!inserted)
-    {
-      errors << "Duplicate \"Index\": " << idx << " in " << it->second
-             << " and FloquetPort\n";
-    }
-  }
-  for (const auto &[idx, data] : boundaries.terminal)
-  {
-    auto [it, inserted] = index_map.try_emplace(idx, "Terminal");
-    if (!inserted)
-    {
-      errors << "Duplicate \"Index\": " << idx << " in " << it->second << " and Terminal\n";
-    }
-  }
+  };
+  CheckIndices(boundaries.lumpedport, "LumpedPort");
+  CheckIndices(boundaries.waveport, "WavePort");
+  CheckIndices(boundaries.current, "SurfaceCurrent");
+  CheckIndices(boundaries.fluxloop, "FluxLoop");
+  CheckIndices(boundaries.floquetport, "FloquetPort");
+  CheckIndices(boundaries.terminal, "Terminal");
 
   // Check excitation indices match port indices for S-parameter calculation, and flux loop
   // indices for the inductance matrix.

@@ -239,6 +239,14 @@ The generator reads the following JSON Schema fields:
   - `"x-palace-advanced"`: Custom field; shows `advanced` badge if `true`.
   - `"x-palace-deprecated"`: Custom field; shows `deprecated` badge if `true`.
 
+The generator does not render one other custom field, for tools which write configuration
+files:
+
+  - `"x-palace-index-pool"`: Custom field on the schema of an `"Index"`, the name of its
+    pool. `"Index"` values with the same pool must be unique across all those sections, and
+    the others only within their own array. `config::Validate` checks the `"sources"` pool
+    of `$defs/SourceIndex`, and a unit test checks that the two agree.
+
 ### Schema versioning
 
 The root schema (`scripts/schema/config-schema.json`) carries a standard `"$id"` field
