@@ -281,15 +281,24 @@ make -j install
 Unlike the top-level build, this build installs to the CMake default prefix and sets no
 RPATH unless told otherwise. It finds:
 
-  - MFEM built with CMake, through its CMake package.
-    *Palace* links HYPRE, METIS, the sparse direct solvers, SUNDIALS, GSLIB, and Umpire
-    through MFEM, and uses OpenMP, CUDA, or HIP when MFEM does. With MUMPS, the complex
+  - MFEM built with CMake, with MPI, and with the patches that *Palace* applies to it (in
+    `cmake/ExternalMFEM.cmake`; the Spack package applies the same ones), through its CMake
+    package. *Palace* links HYPRE, METIS, the sparse direct solvers, SUNDIALS, GSLIB, and
+    Umpire through MFEM, and uses OpenMP, CUDA, or HIP when MFEM does. The CMake package of
+    MFEM finds some of the libraries MFEM was built with, for example cuDSS, so their
+    prefixes must also be in `CMAKE_PREFIX_PATH`. It does not record the GPU architecture:
+    set `CMAKE_CUDA_ARCHITECTURES` or `CMAKE_HIP_ARCHITECTURES`. With MUMPS, the complex
     double precision library `zmumps` must be in the same directory as the MUMPS libraries
     of MFEM.
   - libCEED, and PETSc and SLEPc when `PALACE_WITH_SLEPC=ON`, with `pkg-config`
     (`PKG_CONFIG_PATH`, or `LIBCEED_DIR`, `PETSC_DIR`, and `SLEPC_DIR`).
-  - ARPACK-NG, through its CMake package, when `PALACE_WITH_ARPACK=ON`, and the ParMETIS
-    header when `PALACE_WITH_PARMETIS=ON`.
+  - ARPACK-NG built with `MPI=ON` and `ICB=ON`, and with the patches in
+    `extern/patch/arpack-ng` (without them, eigenvalue solves on more than one process can
+    fail), through its CMake package, when `PALACE_WITH_ARPACK=ON`. A static ARPACK-NG
+    enables Fortran: set `CMAKE_Fortran_COMPILER` to the Fortran compiler of the same GCC
+    as the C++ compiler.
+  - The ParMETIS header, on `CMAKE_PREFIX_PATH` or in `PARMETIS_DIR`, when
+    `PALACE_WITH_PARMETIS=ON`.
   - MPI, BLAS, and LAPACK, with the CMake modules `FindMPI` and `FindLAPACK` (`BLA_VENDOR`
     selects the library; the environment variables of [Math libraries](#Math-libraries)
     are not read).
@@ -297,6 +306,10 @@ RPATH unless told otherwise. It finds:
     CMake packages.
   - Catch2 3 for the unit tests. With `PALACE_FETCH_CATCH2=ON`, the build downloads Catch2
     instead.
+
+Use the versions of `cmake/ExternalGitTags.cmake`, or versions close to them. Older ones
+can fail to compile or to run: for example, HYPRE 2.28, Eigen 3.4, and fmt 9.1 do not
+compile, and SLEPc 3.19 fails at run time. PETSc and SLEPc must use complex scalars.
 
 Instead of `CMAKE_PREFIX_PATH`, a dependency found through its CMake package can be located
 with `<Package>_ROOT`, its installation prefix, or `<Package>_DIR`, the directory of its
@@ -306,8 +319,8 @@ The `PALACE_WITH_*` options other than `PALACE_WITH_SLEPC`, `PALACE_WITH_ARPACK`
 `PALACE_WITH_PARMETIS`, and `PALACE_WITH_ENZYME` do not apply. `make palace-tests` builds
 and installs the unit tests. They need MFEM built with `MFEM_USE_EXCEPTIONS=ON`, read the
 *Palace* test data from the install prefix, and read meshes from the `data/` folder that
-MFEM installs when its `copy_data` target is built (set `PALACE_MFEM_DATA_DIR` if it is not
-next to the library directory of MFEM).
+MFEM installs when its `copy_data` target is built before its install (set
+`PALACE_MFEM_DATA_DIR` if it is not next to the library directory of MFEM).
 
 ## Dependencies
 
