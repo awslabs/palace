@@ -1335,7 +1335,7 @@ bool EnvironmentRecord::CheckConfig(const nlohmann::json &config,
   MFEM_VERIFY((region_mesh ? std::ranges::includes(attributes, env) : env == attributes) &&
                   EnvironmentConfigHash(config, attributes, bdr_attributes, false) ==
                       config_hash,
-              kEnvironmentConfigDiffers);
+              kEnvironmentConfigDiffers << (region_mesh ? kRegionMeshAttributeHint : ""));
   return EnvironmentConfigHash(config, attributes, bdr_attributes, true) ==
          excitations_hash;
 }

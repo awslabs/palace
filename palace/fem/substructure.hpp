@@ -238,6 +238,11 @@ inline constexpr const char *kEnvironmentConfigDiffers =
     "The environment differs from the one the saved substructuring model was condensed "
     "from: its attributes, materials, boundary conditions or discretization changed. Rerun "
     "offline (without \"ModelFile\") to condense it again!";
+inline constexpr const char *kRegionMeshAttributeHint =
+    " (On a mesh of the region alone, a new boundary group of the redesign with an "
+    "attribute "
+    "of the environment's changes its configuration: number new boundary groups above the "
+    "attribute of the interface, the physical tag of its file.)";
 
 // The message of excitations of the environment which differ from those of a saved
 // substructuring model, on the mesh of the region (the full mesh computes their modes).
