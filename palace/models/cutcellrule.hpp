@@ -53,7 +53,7 @@ class CellIndicator
     std::array<double, 3> lo, hi;
     std::int32_t begin, end, left, right;
   };
-  static constexpr std::size_t kTreeFrom = 64, kTreeLeaf = 8;
+  static constexpr std::size_t kTreeLeaf = 8;
   std::vector<TreeNode> tree;
   std::vector<std::int32_t> tree_order;
   double tree_margin = 0.0;
@@ -65,9 +65,15 @@ public:
                 int slot, int dimension);
 
   double Radius() const { return radius; }
+  double TieTolerance() const { return tie_tolerance; }
   int Slot() const { return slot; }
   int Dimension() const { return dimension; }
   bool Empty() const { return segments.empty(); }
+  std::size_t Size() const { return segments.size(); }
+  int SegmentSlot(std::size_t k) const { return segments[k].slot; }
+
+  // Above this many segments the indicator keeps its tree of boxes (Nearest descends it).
+  static constexpr std::size_t kTreeFrom = 64;
 
   // The indicator at a physical point.
   bool Contains(const double *x) const;
@@ -81,11 +87,8 @@ public:
   // undecided (0), by the 1-Lipschitz distances to the owned and the other slots.
   int Classify(const double *c, double r) const;
 
-  // Classify's minima at c for each of `slots` (the segments of slots[i] in owned[i], the
-  // others in other[i]) and its decision from one slot's minima: Classify(c, r) =
-  // Decide(owned, other, r) with this cell's own slot's minima.
-  void SlotMinima(const double *c, const std::vector<int> &slots,
-                  std::vector<double> &owned, std::vector<double> &other) const;
+  // Classify's decision from the minimum distance at the ball's centre to the owned slot's
+  // segments and to the others' (Classify(c, r) = Decide(owned, other, r)).
   int Decide(double owned, double other, double r) const;
 
   // The same cell with only the segments within radius + 2 r of c: exact for the
@@ -142,9 +145,14 @@ struct PartitionWork
 // THE ROUTINE FOR SEVERAL OWNED SLOTS AT ONCE (PRUNED; ruling WR-R33): rules[i] and the
 // return's [i] = BuildElementRules(T, the cell of `cell`'s segments owning slots[i], ...)
 // BIT FOR BIT (`cell`'s own slot is not read), the geometry formed once for every slot: the
-// root ball's near segments, each sub-element ball's minima per slot (SlotMinima), each
-// sampled point's nearest distance and foot (Nearest); a sub-element is refined while a
-// slot leaves it undecided and carries the slots it is undecided for. Slots distinct.
+// root ball's near segments; at each sub-element ball, in one pass over the segments it
+// reads, the minimum distance a slot, then the best and the second best over the slots (a
+// slot's `other` is the best of the slots that are not its own); each sampled point's
+// nearest distance and foot (Nearest's); a sub-element is refined while a slot leaves it
+// undecided and carries the slots it is undecided for. A refined ball hands its children
+// the segments within radius + 2 r + tie_tolerance of its centre, and a child whose ball
+// lies inside that reach reads only those (a segment beyond the reach decides nothing and
+// is nearest to no point inside the child's ball). Slots distinct.
 std::vector<bool> BuildSlotRules(mfem::ElementTransformation &T, const CellIndicator &cell,
                                  const std::vector<int> &slots, int rule_order,
                                  std::vector<ElementRules> &rules, PartitionWork &work);

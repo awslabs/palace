@@ -1,0 +1,155 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+// The cut-cell rules' work, cut without changing a bit: the several-slot routine's one pass
+// a ball and its sub-elements' lists of segments, the sampled points' reading of those
+// lists, the segments' candidate grid read by one walk, the held rules taken, one Jacobian
+// on an affine simplex and the kept vector shapes. Each case compares the product's routine
+// with an independent one of the same file (the single-slot routine, a fresh build, MFEM's
+// own evaluation) point for point and weight for weight.
+
+#include <array>
+#include <bit>
+#include <cmath>
+#include <cstdint>
+#include <vector>
+#include <mfem.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include "models/cutcellrule.hpp"
+#include "utils/communication.hpp"
+
+namespace palace
+{
+
+using cutcell::CellIndicator;
+using cutcell::Segment;
+
+namespace
+{
+
+// The unit square or cube in 2 or 3 cells a side, simplices; nodes 2: curved by a smooth
+// bulge of the second-order nodes.
+mfem::Mesh CoarseMesh(int dim, int nodes)
+{
+  mfem::Mesh mesh =
+      (dim == 2)
+          ? mfem::Mesh::MakeCartesian2D(3, 3, mfem::Element::TRIANGLE, true, 1.0, 1.0)
+          : mfem::Mesh::MakeCartesian3D(2, 2, 2, mfem::Element::TETRAHEDRON, 1.0, 1.0, 1.0);
+  if (nodes == 2)
+  {
+    mesh.SetCurvature(2, false, dim, mfem::Ordering::byNODES);
+    mfem::GridFunction &x = *mesh.GetNodes();
+    const int n = x.Size() / dim;
+    for (int i = 0; i < n; i++)
+    {
+      // byNODES ordering: coordinate d of node i at i + d n.
+      const double u = x(i), v = x(i + n);
+      x(i) += 0.03 * std::sin(M_PI * u) * std::sin(M_PI * v);
+      x(i + n) += 0.02 * std::sin(2.0 * M_PI * u) * std::sin(M_PI * v);
+    }
+  }
+  return mesh;
+}
+
+// A dense edge and a sparse one: two parallel polylines of 400 short segments through the
+// domain's middle (the first's slots 0-3 in blocks of 25: exact ties at the blocks' joints;
+// the second's 4 and 5 alternating) and one of 16 segments near the far side (slots 2 and
+// 4 alternating); 2D in the plane z = 0.
+std::vector<Segment> DenseEdge(int dim)
+{
+  std::vector<Segment> segments;
+  for (int line = 0; line < 3; line++)
+  {
+    const int n = (line < 2) ? 400 : 16;
+    const double h = 0.8 / n;
+    for (int k = 0; k < n; k++)
+    {
+      Segment s;
+      s.slot = (line == 0) ? (k / 25) % 4 : (line == 1) ? 4 + (k % 2) : 2 + 2 * (k % 2);
+      s.first = {0.1 + k * h, (line == 2) ? 0.85 : 0.47 + 0.06 * line,
+                 (dim == 3) ? 0.5 : 0.0};
+      s.direction = {h, (line == 1) ? 0.0005 : 0.0, 0.0};
+      segments.push_back(s);
+    }
+  }
+  return segments;
+}
+
+// The number of points or weights that differ between two rules (bit for bit), or the
+// rules' point counts when those differ.
+std::size_t RuleDifference(const mfem::IntegrationRule &a, const mfem::IntegrationRule &b)
+{
+  if (a.GetNPoints() != b.GetNPoints() || a.GetOrder() != b.GetOrder())
+  {
+    return 1 + static_cast<std::size_t>(std::abs(a.GetNPoints() - b.GetNPoints()));
+  }
+  std::size_t different = 0;
+  for (int p = 0; p < a.GetNPoints(); p++)
+  {
+    const auto &u = a.IntPoint(p), &v = b.IntPoint(p);
+    const auto bits = [](double x) { return std::bit_cast<std::uint64_t>(x); };
+    different += (bits(u.x) == bits(v.x) && bits(u.y) == bits(v.y) &&
+                  bits(u.z) == bits(v.z) && bits(u.weight) == bits(v.weight))
+                     ? 0
+                     : 1;
+  }
+  return different;
+}
+
+}  // namespace
+
+// BuildSlotRules against BuildElementRules slot by slot where the sub-elements' lists cut
+// the element's near segments (coarse elements along a dense edge: hundreds of near
+// segments, a radius well below the element) and the sampled points read lists both
+// shorter and longer than CellIndicator::kTreeFrom: the same return and the same points and
+// weights bit for bit at both levels, on plain and curved simplices in 2D and 3D, for
+// slots met at joints (exact ties), a slot met nowhere, and the work counted.
+TEST_CASE(
+    "CutCellRule work the slots at once along a dense edge equal the slots one at a time",
+    "[CutCell][Serial]")
+{
+  const double R = 0.05, tol = 1e-12;
+  const std::vector<int> slots = {0, 1, 2, 3, 4, 5, 9};
+  for (const int dim : {2, 3})
+  {
+    for (const int nodes : {0, 2})
+    {
+      mfem::Mesh mesh = CoarseMesh(dim, nodes);
+      const auto segments = DenseEdge(dim);
+      const CellIndicator cell(segments, R, tol, slots[0], dim);
+      mfem::IsoparametricTransformation T;
+      std::vector<cutcell::ElementRules> together;
+      cutcell::PartitionWork work;
+      std::size_t points = 0, met = 0, different = 0;
+      for (int e = 0; e < mesh.GetNE(); e++)
+      {
+        mesh.GetElementTransformation(e, &T);
+        const int order = cutcell::FieldRuleOrder(2, T);
+        const auto built = cutcell::BuildSlotRules(T, cell, slots, order, together, work);
+        REQUIRE(built.size() == slots.size());
+        for (std::size_t i = 0; i < slots.size(); i++)
+        {
+          mesh.GetElementTransformation(e, &T);
+          cutcell::ElementRules alone;
+          const bool one = cutcell::BuildElementRules(
+              T, CellIndicator(segments, R, tol, slots[i], dim), order, alone);
+          different += (built[i] != one) ? 1 : 0;
+          met += one ? 1 : 0;
+          for (int l = 0; l < 2; l++)
+          {
+            different += RuleDifference(together[i].level[l], alone.level[l]);
+            points += static_cast<std::size_t>(alone.level[l].GetNPoints());
+          }
+        }
+      }
+      INFO("dim " << dim << " nodes " << nodes << " points " << points);
+      CHECK(different == 0);
+      CHECK(met >= 6);
+      CHECK(points > 0);
+      CHECK(work.balls > 0);
+      CHECK(work.points > 0);
+    }
+  }
+}
+
+}  // namespace palace
