@@ -95,7 +95,7 @@ inline constexpr double kServedSetEndToleranceR = 1e-6;
 // column has no such move); (4) a run's piece holds its run's thin energy by its served
 // share, not from the piece's own cells: a bound of the piece's own thin only where the two
 // are in proportion along the run (the cautious served sum makes that share larger). A
-// BOXED ROW (ruling CN-R43 (a)): its term is the whole run's bound over the box's own
+// BOXED ROW: its term is the whole run's bound over the box's own
 // value, so a change far from the box can only hold it MARGINAL.
 inline constexpr const char *kResolutionServedSetHeld = "SERVED-SET-HELD";
 inline constexpr std::size_t kServedSetTypes =
