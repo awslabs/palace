@@ -75,6 +75,11 @@ about the available configuration options and dependencies can be found using
 tutorial](https://spack-tutorial.readthedocs.io/en/latest/tutorial_basics.html)
 for an introduction.
 
+*Palace* 0.21 and later need MFEM built with CMake. An external MFEM in `packages.yaml`
+must be built with CMake and declare it in its spec, for example
+`mfem@4.10.0 build_system=cmake`: Spack takes `build_system=generic` for an external that
+does not.
+
 If you are developing *Palace*, refer to the [Working with
 Spack](developer/spack.md) page.
 
