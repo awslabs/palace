@@ -283,6 +283,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
   - Fixed CUDA builds aborting at startup when no GPU is visible, even with
     `"Device": "CPU"`.
     [PR 1113](https://github.com/awslabs/palace/pull/1113).
+  - Fixed GPU simulations crashing when *Palace* is not installed: they stop with an error,
+    since the libCEED GPU backends read the QFunction sources from the install prefix.
+    Fixed two unit tests with MFEM built without zlib or GSLIB.
+    [PR 1113](https://github.com/awslabs/palace/pull/1113).
 
 #### Documentation
 
