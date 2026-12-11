@@ -457,7 +457,9 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
         depends_on("petsc~openmp", when="~openmp")
 
     with when("+arpack"):
-        depends_on("fortran", type="build")
+        # The CMake package of a static ARPACK-NG enables Fortran
+        depends_on("fortran", type="build", when="@:0.20")
+        depends_on("fortran", type="build", when="~shared")
         depends_on("arpack-ng+mpi+icb")
         depends_on("arpack-ng+shared", when="+shared")
         depends_on("arpack-ng~shared", when="~shared")
