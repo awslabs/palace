@@ -1855,8 +1855,9 @@ function mesh_plan(
             if vertex_column_grading
                 phi_a = get(vertex_angles, curve.points[1], NaN)
                 phi_b = get(vertex_angles, curve.points[2], NaN)
-                nodes_by_curve[k], added = vertex_graded_curve_nodes(
+                nodes_by_curve[k], added = far_curve_nodes(   # far_law.jl: today's stations unless the far recipe acts
                     curve,
+                    curves,
                     tangential_um,
                     isnan(vertex_ladder_um) ? radial_um : vertex_ladder_um,
                     phi_a,
@@ -1881,6 +1882,15 @@ function mesh_plan(
                 )
                 gap_stations_added += length(nodes_by_curve[k]) - before
             end
+        end
+        if !isempty(CURE_ENDS[])   # far_law.jl: the cure's stations and ends of this mesh (the far recipe only)
+            cure_matched, cure_unmatched = cure_ends_matched(curves)
+            band_record["cure"] = Dict(
+                "ends" => length(CURE_ENDS[]), "matched" => cure_matched, "unmatched" => length(cure_unmatched),
+                "unmatched_ends" => [Dict("x" => u[1], "y" => u[2], "distance_um" => u[3]) for u in cure_unmatched],
+                "cut_stations" => CURE_RECORD[].cuts, "in_ladder" => CURE_RECORD[].in_ladder,
+                "shortest_interval_um" => isfinite(CURE_RECORD[].shortest_um) ? CURE_RECORD[].shortest_um : nothing,
+                "stations" => sum(length(v) for v in values(nodes_by_curve); init=0))
         end
         statistics = BandStatistics()
         band_triangles = 0

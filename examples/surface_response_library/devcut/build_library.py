@@ -71,6 +71,22 @@ def step_device(a):
     return "DEVICE", "OK", a.out, "pieces=%d reference_piece=%d" % (len(dev["comp_area"]), int(dev["ground_comp"]))
 
 
+SLOT_ENDS_FILE = "slot-ends.json"   # the far recipe's cure: the owned stretches' ends, an input of every thick mesh job
+
+
+def slot_ends(mdir, P):
+    """THE CUT'S CURE'S INPUT (the far recipe): the plan points of both ends of every segment of every owned sub-slot of the
+    model (owned_sub_slots: the segments lib/ownership.csv will hold as its owned slots; no owned rows: the claim's segments),
+    at the ownership file's 9 decimals: MODEL/slot-ends.json; its path."""
+    owned, _ = owned_sub_slots(mdir, P)
+    if owned is None:
+        owned = [entry.load(os.path.join(mdir, "row.json"))["windows"][0]["claim_segments"]]
+    ends = sorted({(round(float(s[k]), 9), round(float(s[k + 1]), 9)) for slot in owned for s in slot for k in (0, 3)})
+    out = os.path.join(mdir, SLOT_ENDS_FILE)
+    records.write_json(out, {"ends": [list(e) for e in ends], "owned_slots": len(owned)})
+    return out
+
+
 def step_mesh(a):
     """FRAME, CUT, KIND, MESH, GATE, LEVELS (steps 2-7): the cut of the problem on the device, its build by the recipe (the
     one retry, the levels asked); the thick meshes kept for the drive set and the run, every other mesh kept as its sha256
@@ -83,8 +99,10 @@ def step_mesh(a):
     pf = entry.problem_file_record(entry.read_problem(a.problem, a.test))   # P10BC-R58: the folder's problem
     cs = check_sample_first(a, levels, pf)               # P10BC-R104 (3): read (and refused) before anything is cut
     cut.cut_problem(localdev.Device(a.device), P, a.model, a.label or a.problem)
+    rv = getattr(a, "recipe", None) or recipe.RECIPE_VERSION   # the far recipe only where the plan names it (prepare)
+    far = {"far": {"recipe": rv, "ends": slot_ends(a.model, P)}} if rv == recipe.RECIPE_VERSION_FAR else {}
     b = build.build_model(a.model, P["R"], P["page_kind"], P["profile_list"], levels, keep_meshes=True,
-                          check_level=buildlist.THIRD_LEVEL if cs else None)
+                          check_level=buildlist.THIRD_LEVEL if cs else None, **far)
     b["problem_file"] = pf
     bad = check_sample_proof(b, cs) if cs else None
     records.write_json(os.path.join(a.model, "build.json"), b)
@@ -488,6 +506,8 @@ def parser():
         if "--problem" in required:     # P10BC-R53: a version-1 problem is read only under this option
             s.add_argument("--test", action="store_true", help="read a version-1 problem (the lanes'; a test library's)")
     sub.choices["mesh"].add_argument("--levels", default="", help="the corner levels asked, e.g. cr2 (default: r only)")
+    sub.choices["mesh"].add_argument("--recipe", choices=(recipe.RECIPE_VERSION, recipe.RECIPE_VERSION_FAR), default=None,
+                                      help="the recipe built (default: today's %s)" % recipe.RECIPE_VERSION)
     sub.choices["mesh"].add_argument("--label", default=None, help="the problem's name in row.json (default: its path)")
     sub.choices["mesh"].add_argument("--check-sample", default=None, type=os.path.abspath,
                                      help="the check sample (samples.check_extract): the second build of a sampled model")

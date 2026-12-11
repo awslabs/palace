@@ -141,6 +141,8 @@ def job_keywords(step):
         kw.update(region_size_max_um=step["region_size_max_um"])
     if step.get("wall_end_extent_um") is not None:   # BF-R11, R14: the retry's wall-end bound the step was meshed with
         kw.update(wall_end_extent_um=step["wall_end_extent_um"])
+    if step.get("far_form") is not None:   # the far recipe: the form and the cure's ends the step was meshed with
+        kw.update(far_form=step["far_form"], cure_ends=step.get("cure_ends"))
     return kw
 
 

@@ -125,6 +125,10 @@ def prepare(D, K, M, S, solver=None, entry_version=None):
         raise samples.Refused("MODEL-DIR: %s exists: prepare writes a new folder" % M)
     solver = solver or recipe.LINEAR_SOLVER_3D
     s = samples.load(D, solver)
+    rv = recipe.recipe_of_plan(s)   # the recipe the plan names (decision 2606: the far recipe only where named)
+    far = {"recipe": rv} if rv == recipe.RECIPE_VERSION_FAR else {}
+    if far:
+        print("RECIPE %s asked by the plan %s" % (rv, D), flush=True)
     m, r = samples.model_of(s, K), plan_row(D, K)
     p, want = r["row"].get("problem"), entry_version or recipe.ENTRY_VERSION   # P10BC-R163 (m4): never another silently
     if (2 if isinstance(p, dict) and set(entry.entrycheck.PROBLEM_BOX) <= set(p) else 1) != want:
@@ -136,7 +140,7 @@ def prepare(D, K, M, S, solver=None, entry_version=None):
 
     def mesh(mdir, levels, cs=None, first=None):
         return st.run(BL.step_mesh, "mesh" if first is None else "mesh-second", model=mdir, device=dev, problem=r["problem"],
-                      levels=levels, label=name, test=False, check_sample=cs, first=first)
+                      levels=levels, label=name, test=False, check_sample=cs, first=first, **far)
 
     def ended(mdir):
         cause, detail = not_built(mdir)

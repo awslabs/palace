@@ -69,15 +69,16 @@ class FrontDecided(Exception):
 
 
 class Worker:
-    def __init__(self, log, region_size_max_um=None, join_front=False, wall_end_extent_um=None):
+    def __init__(self, log, region_size_max_um=None, join_front=False, wall_end_extent_um=None, far=None):
         """REGION_SIZE_MAX_UM (P10BC-R100): the cap ladder's rung of the build this worker meshes (um): mesh.attempt and
         build.level give it to every job (the 15th token, the region's plan size max); None: no 15th token, today's line.
         JOIN_FRONT (P10BC-R185 (1)): every join of the build this worker meshes is by the front (join's FRONT).
         WALL_END_EXTENT_UM (BF-R11, R14): the wall-end bound of the build's retry (um), the 16th token of every thick job;
-        None: no 16th token, today's line."""
+        None: no 16th token, today's line. FAR (the far recipe, decision 2606): {"recipe", "ends": MODEL/slot-ends.json,
+        "form"}: the 17th and 18th tokens of every job (far_form; the cure's ends); None: today's recipe, today's lines."""
         self.log, self.p, self.gmsh = log, None, {}
         self.region_size_max_um, self.join_front = region_size_max_um, join_front
-        self.wall_end_extent_um = wall_end_extent_um
+        self.wall_end_extent_um, self.far = wall_end_extent_um, far
 
     def start(self):
         env = dict(os.environ, **SINGLE_THREAD)
@@ -110,7 +111,7 @@ class Worker:
 
     def job(self, d, tag, numbers, timeout, gap_stations=False, vertex_zones=False, capped_cell_width=False,
             row_law="today", vertex_ladder_um=None, gap_field=None, z_interval_max_um=None, region_size_max_um=None,
-            wall_end_extent_um=None):
+            wall_end_extent_um=None, far_form=None, cure_ends=None):
         if self.p is None or self.p.poll() is not None:
             self.start()
         self.want, self.seen = "DONE %s %s" % (d, tag), False
@@ -136,6 +137,12 @@ class Worker:
             if region_size_max_um is None:
                 raise ValueError("wall_end_extent_um needs region_size_max_um (the 16th token follows the 15th)")
             vz += " %r" % float(wall_end_extent_um)
+        if far_form is not None:   # the far recipe: the 17th (the far form) and 18th (the cure's ends) after every token
+            if z_interval_max_um is None:
+                raise ValueError("the far recipe's tokens need z_interval_max_um (the 17th follows the 14th to 16th)")
+            vz += "" if region_size_max_um is not None else " NaN"
+            vz += "" if wall_end_extent_um is not None else " NaN"
+            vz += " %s %s" % (far_form, cure_ends or "-")
         self.p.stdin.write("%s %s %r %r %r %r %r %d%s\n" % ((d, tag) + tuple(numbers) + (recipe.VERTEX_COLUMN_Z_RATIO,
                                                                                  int(bool(gap_stations)), vz)))
         self.p.stdin.flush()
@@ -277,6 +284,8 @@ def attempt(w, dev, d, tag, numbers, R, timeout=JOB_TIMEOUT_S, row_law="today", 
         kw.update(region_size_max_um=w.region_size_max_um)
     if w.wall_end_extent_um is not None:  # BF-R11, R14: the retry's wall-end bound (um)
         kw.update(wall_end_extent_um=w.wall_end_extent_um)
+    if w.far is not None:   # the far recipe: its form and the cure's ends in every job (Worker.job's 17th, 18th tokens)
+        kw.update(far_form=w.far["form"], cure_ends=w.far["ends"])
     st, m, rep = mesher_record(w, lambda: w.job(d, tag, numbers, timeout, gap_stations=b11, **kw), d, tag)
     rec = {"tag": tag, "recipe": list(numbers), "gap_stations": b11, "mesh_status": st,
            "mesh_wall_s": round(time.time() - t0, 2), "row_law": row_law, "vertex_ladder_um": ladder,
@@ -285,6 +294,8 @@ def attempt(w, dev, d, tag, numbers, R, timeout=JOB_TIMEOUT_S, row_law="today", 
         rec["region_size_max_um"] = kw["region_size_max_um"]
     if "wall_end_extent_um" in kw:
         rec["wall_end_extent_um"] = kw["wall_end_extent_um"]
+    if "far_form" in kw:   # the far recipe (the recheck re-makes the step with them: records.job_keywords)
+        rec.update(far_form=kw["far_form"], cure_ends=kw["cure_ends"])
     if gap_field is not None:
         rec["gap_field"] = gap_field
     if vz:

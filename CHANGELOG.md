@@ -2225,6 +2225,15 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     `POCKET_WALL_TOL` 0.25 um (gate G6's prism deviation: the device's pocket wall slopes by up to 0.25
     um), 1e-12 um2 (the floors' hit test: NONE, numerical),
     `DIE_SLICE_UM` and `DIE_SLOPE_UM` (B13's). No new constant. No Palace code or output changes.
+  - THE FAR RECIPE `p10b-recipe-13` (version-2 name `-14`), PART 1: ITS NAMES AND THE CUT'S CURE (decision
+    2606; lane far-recipe; today's recipe `-11` / `-12` stays the default and its meshes do not change): a plan
+    builds the far recipe only when its `samples.json` names it (`samples --recipe`; absent: today's); the
+    prepare prints the recipe asked, `build.json` records it with its far numbers (the measured slope 1/2; the
+    two implementation numbers, the square-root-of-two step and the 0.05 um sub-step) and the entry takes its
+    pair's name. THE CURE: the mesh step writes the owned stretches' ends (`slot-ends.json`) and every thick
+    mesh job of the own plane carries them (the job's 17th and 18th tokens: the far form, the ends): each end
+    inside a metal curve is a station (`far_law.jl`); the mesh record counts the ends matched and unmatched.
+    No Palace code or output changes.
 
   - THE BUILD LIST'S 20th COLUMN `sample` (P10BC-R102, R104 (1)): one word a leg row of the device-cut
     builder's build list, read by the run harness (a model with a row not `-` keeps its full records

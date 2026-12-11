@@ -205,13 +205,15 @@ def entry_version_of(mdir, plan_row=None):
 
 
 def recipe_version_of(mdir, plan_row=None):
-    """I1: the recipe version naming the model's entry (RECIPE_VERSION_V2 for a version-2 build, else today's). P10BC-R109
-    (MINORS-OWED 68): THE NAME IS THE CODE'S, NEVER THE MODEL'S: a model whose build.json was meshed under another recipe than
-    this builder's (build.json recipe.recipe_version) is refused, RECIPE (its meshes are not the recipe the name would say)."""
+    """I1: the recipe version naming the model's entry (the version-2 name of a version-2 build, else the build's recipe:
+    devcut.recipe.RECIPE_VERSIONS). P10BC-R109 (MINORS-OWED 68): THE NAME IS THE CODE'S, NEVER THE MODEL'S: a model whose
+    build.json was meshed under a recipe this builder does not build (build.json recipe.recipe_version) is refused, RECIPE
+    (its meshes are not the recipe the name would say). The far recipe (decision 2606) is the builder's second recipe."""
     meshed = (load(os.path.join(mdir, "build.json")).get("recipe") or {}).get("recipe_version")
-    if meshed != RECIPE_VERSION:
-        raise InputRefused("RECIPE: the model's meshes are %s, this builder names %s" % (meshed, RECIPE_VERSION))
-    return recipe.RECIPE_VERSION_V2 if entry_version_of(mdir, plan_row) == 2 else RECIPE_VERSION
+    if meshed not in (RECIPE_VERSION, recipe.RECIPE_VERSION_FAR):
+        raise InputRefused("RECIPE: the model's meshes are %s, this builder names %s or %s" % (meshed, RECIPE_VERSION,
+                                                                                            recipe.RECIPE_VERSION_FAR))
+    return recipe.RECIPE_VERSIONS[meshed] if entry_version_of(mdir, plan_row) == 2 else meshed
 
 
 def level_of(build, tag):

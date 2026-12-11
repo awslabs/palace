@@ -97,8 +97,30 @@ function gap_level_boxes(boxes, r, gdiv; fixed=false)  # FIXED: GDIV is 1 (the s
     return out
 end
 
+# THE FAR RECIPE'S TWO JOB TOKENS (devcut/mesh.py Worker.job; absent: today's recipe): the 17th, the far form of the
+# cut ("today": today's far mesh); the 18th, the path of MODEL/slot-ends.json ("-": none), the cure's input: its ends are
+# stations of the OWN plane's thick mesh (the plane at the claim's z; the one plane of a one-plane cut), never of the faced
+# plane's or of the thin mesh.
+const NO_ENDS = Tuple{Float64, Float64}[]
+const FAR_FORMS = ("today",)
+own_plane(d) = let f = JSON.parsefile(joinpath(d, "facts.json"))
+    only(q["name"] for q in f["planes"] if abs(Float64(q["z"]) - Float64(f["claim_z"])) < 1.0e-6)
+end
+read_ends(path) = path == "-" ? NO_ENDS :
+    [(Float64(q[1]), Float64(q[2])) for q in JSON.parsefile(path)["ends"]]
 function thick(pth, r, t, out, vcz; snap=NaN, b11=false, roundoff=false, cw=false, law=:today, ladder=NaN,
-               gdiv=NaN, gfix=false, zmax=NaN, cap=NaN, wall_end=NaN)
+               gdiv=NaN, gfix=false, zmax=NaN, cap=NaN, wall_end=NaN, ends=NO_ENDS)
+    PolygonWindowMesh.CURE_ENDS[] = ends   # the far recipe's cure: the owned stretches' ends in this mesh (none: today's)
+    PolygonWindowMesh.CURE_RECORD[] = PolygonWindowMesh.CURE_ZERO
+    try
+        return thick_mesh(pth, r, t, out, vcz; snap=snap, b11=b11, roundoff=roundoff, cw=cw, law=law, ladder=ladder,
+                          gdiv=gdiv, gfix=gfix, zmax=zmax, cap=cap, wall_end=wall_end)
+    finally
+        PolygonWindowMesh.CURE_ENDS[] = NO_ENDS
+    end
+end
+function thick_mesh(pth, r, t, out, vcz; snap=NaN, b11=false, roundoff=false, cw=false, law=:today, ladder=NaN,
+                    gdiv=NaN, gfix=false, zmax=NaN, cap=NaN, wall_end=NaN)
     return mesh_polygon_window(
         read_polygon_set(pth),
         r,
@@ -146,7 +168,7 @@ println("READY")
 flush(stdout)
 for line in eachline(stdin)
     parts = split(strip(line))
-    length(parts) in 8:16 || continue  # NL-R7: 11th the row law, 12th the vertex ladder's r; 13th the gap field; 14th zmax; 15th cap; 16th wall end
+    length(parts) in 8:18 || continue  # NL-R7: 11th the row law, 12th the vertex ladder's r; 13th the gap field; 14th zmax; 15th cap; 16th wall end; 17th far form; 18th cure ends
     d, tag = parts[1], parts[2]
     r, t, lcf, lcfar, vcz = parse.(Float64, parts[3:7])
     b11 = parse(Int, parts[8]) == 1
@@ -158,7 +180,10 @@ for line in eachline(stdin)
     gdiv = length(parts) >= 13 && !gfix ? parse(Float64, parts[13]) : NaN  # "NaN": none
     zmax = length(parts) >= 14 ? parse(Float64, parts[14]) : NaN  # the 14th: P10BC-R85 (2)'s wall bound (um)
     cap = length(parts) >= 15 ? parse(Float64, parts[15]) : NaN  # the 15th: P10BC-R100's region plan size max (um)
-    wall_end = length(parts) == 16 ? parse(Float64, parts[16]) : NaN  # the 16th: BF-R11, R14's wall-end bound (um)
+    wall_end = length(parts) >= 16 ? parse(Float64, parts[16]) : NaN  # the 16th: BF-R11, R14's wall-end bound (um)
+    far = length(parts) >= 17 ? String(parts[17]) : nothing   # the 17th: the far recipe's form (absent: today's recipe)
+    far === nothing || far in FAR_FORMS || error("the far form $(far) is not one of $(FAR_FORMS)")
+    ends = length(parts) == 18 ? read_ends(parts[18]) : NO_ENDS   # the 18th: the cure's ends (the far recipe)
     thickset = name -> joinpath(d, vz ? replace(name, r"\.json$" => ".vz.json") : name)
     rec = Dict{String, Any}(
         "radial_um" => r,
@@ -176,7 +201,8 @@ for line in eachline(stdin)
         "gap_field" => gfix ? "fixed" : isnan(gdiv) ? nothing : gdiv,
         (isnan(zmax) ? () : ("z_interval_max_um" => zmax,))...,
         (isnan(cap) ? () : ("region_size_max_um" => cap,))...,
-        (isnan(wall_end) ? () : ("wall_end_extent_um" => wall_end,))...
+        (isnan(wall_end) ? () : ("wall_end_extent_um" => wall_end,))...,
+        (far === nothing ? () : ("far_form" => far, "cure_ends" => length(ends)))...
     )
     planes = [p for p in ("L1", "L2") if isfile(joinpath(d, "pset-plane-$(p).json"))]
     if length(planes) == 2
@@ -198,7 +224,8 @@ for line in eachline(stdin)
                     gfix=gfix,
                     zmax=zmax,
                     cap=cap,
-                    wall_end=wall_end
+                    wall_end=wall_end,
+                    ends=(isempty(ends) || p != own_plane(d) ? NO_ENDS : ends)   # the own plane's mesh alone
                 )
             ) for p in planes
         )
@@ -235,7 +262,8 @@ for line in eachline(stdin)
                 gfix=gfix,
                 zmax=zmax,
                 cap=cap,
-                wall_end=wall_end
+                wall_end=wall_end,
+                ends=ends
             )
         )
     end

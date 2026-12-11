@@ -130,6 +130,7 @@ class RecordingWorker:
     gmsh = {}
     region_size_max_um = None   # P10BC-R100: no cap rung (mesh.Worker's default)
     wall_end_extent_um = None   # BF-R11, R14: no wall-end bound (mesh.Worker's default)
+    far = None   # the far recipe: none (mesh.Worker's default)
 
     def __init__(self):
         self.jobs = []

@@ -1442,3 +1442,4 @@ function mesh_partition_band(
         )
     return band_area, region_mesh_area, minimum_rows, length(band)
 end
+include("far_law.jl")   # the far recipe's stations along a metal curve (none of it acts in today's recipe)

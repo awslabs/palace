@@ -30,6 +30,18 @@ RECIPE_VERSION = "p10b-recipe-11"  # 2 (P10BC-R62, draft 7c2's F6): F4's dense C
 ENTRY_VERSION = 2   # the page's F6: THE ONE DEFAULT entry_version of a build, read by both families (P10BC-R142: page 7e's F8,
 # the cell arrays); version 1 only by a command's explicit --entry-version 1 (a test's, a fixture's)
 RECIPE_VERSION_V2 = "p10b-recipe-12"  # I1: a version-2 build's recipe (p10b-recipe-11 + the legs' CellMatrix key and F8's arrays)
+# THE FAR RECIPE (decision 2606: "1a. Yes keep 1b. Do cautious"): p10b-recipe-11 with (A) THE CUT'S CURE (a column boundary
+# of the own plane's thick mesh at each end of every owned stretch) and (B) THE FAR-MESH LAW IN ITS CAUTIOUS FORM (the far
+# forms below, one a cut: far_form). Only a plan that names it builds it (samples.json "recipe": recipe_of_plan); -11 / -12
+# stay the default and re-make every stored model to the byte.
+RECIPE_VERSION_FAR = "p10b-recipe-13"
+RECIPE_VERSION_FAR_V2 = "p10b-recipe-14"   # its version-2 name, as -12 is -11's
+RECIPE_VERSIONS = {RECIPE_VERSION: RECIPE_VERSION_V2, RECIPE_VERSION_FAR: RECIPE_VERSION_FAR_V2}
+FAR_LAW, FAR_FACED_SHEET, FAR_TODAY = "law", "faced-sheet", "today"   # the far forms: the law's sentences (1)-(3); the
+# faced sheet alone coarsened (the junction-gap class); today's far mesh (the net). The cure is in all three.
+FAR_SLOPE = 0.5   # the law's slope kappa: MEASURED (12 models, 3 slopes: half the largest slope that held)
+FAR_BIN_RATIO = 2.0 ** 0.5   # AN IMPLEMENTATION NUMBER, NOT VARIED: the step of the band-top region's start sizes (no basis)
+FAR_SUB_STEP_UM = 0.05   # AN IMPLEMENTATION NUMBER, NOT VARIED: the law's largest sub-step along a curve (a fifth of t)
 CELL_GROUP = 1      # the ownership group the legs' CellMatrix key reads (groups 1-3 hold the same Signature rows: write_ownership)
 CELL_KEY_LEVELS = "all"   # P10BC-R96: the corner levels whose leg carries the key: "all" (the proof's) or "finest" (E11's one leg)
 # P10BC-R106 (1), AM-R5: THE 3D LEGS' LINEAR SOLVER: THE DEFAULT of the configure step's --solver (P10BC-R146 (4): a
@@ -221,9 +233,11 @@ def level_numbers(passing, tag):
     return r / LEVELS[tag], t, lcf, lcfar
 
 
-def constants():
-    """every number of the recipe, for the build record (C6)."""
-    return {"recipe_version": RECIPE_VERSION, "profile": dict(zip(PROFILE_NAMES, PROFILE_OF_RECORD)),
+def constants(recipe_version=RECIPE_VERSION):
+    """every number of the recipe, for the build record (C6); the far recipe's adds its "far" numbers (today's dict unchanged)."""
+    if recipe_version not in (RECIPE_VERSION, RECIPE_VERSION_FAR):
+        raise ValueError("RECIPE: %r is not a recipe of this builder (%s)" % (recipe_version, ", ".join(RECIPE_VERSIONS)))
+    return dict({"recipe_version": recipe_version, "profile": dict(zip(PROFILE_NAMES, PROFILE_OF_RECORD)),
             "recipes": {k: list(v) for k, v in RECIPES.items()}, "retry_on": sorted(RETRY_ON), "retry_tag": RETRY_TAG,
             "gap_stations_tags": sorted(GAP_STATIONS_TAGS), "jgap_retry_tag": JGAP_RETRY_TAG,
             "mode_count": MODE_COUNT, "mode_count_cause": MODE_COUNT_CAUSE,
@@ -239,7 +253,19 @@ def constants():
             "wall_cap_ladder": None if WALL_CAP_LADDER_K is None else {"k": list(WALL_CAP_LADDER_K), "c_k": "2^(-k/2)",
                                                                        "basis": "SEARCH"},
             "count_check": {"K": COUNT_CHECK_K, "cause": COUNT_CHECK_CAUSE, "words": COUNT_CHECK_WORDS},
-            "ksp_type_3d": KSP_TYPE_3D, "block_solve_size_3d": BLOCK_SOLVE_SIZE_3D, "linear_tol_3d": LINEAR_TOL_3D}
+            "ksp_type_3d": KSP_TYPE_3D, "block_solve_size_3d": BLOCK_SOLVE_SIZE_3D, "linear_tol_3d": LINEAR_TOL_3D},
+                **({"far": {"forms": [FAR_LAW, FAR_FACED_SHEET, FAR_TODAY], "slope": FAR_SLOPE, "bin_ratio": FAR_BIN_RATIO,
+                            "sub_step_um": FAR_SUB_STEP_UM, "cure": "a column boundary at each owned stretch's end"}}
+                   if recipe_version == RECIPE_VERSION_FAR else {}))
+
+
+def recipe_of_plan(samples_doc):
+    """the recipe a plan builds (its samples.json "recipe"; absent: today's RECIPE_VERSION); a name of no recipe is refused."""
+    name = samples_doc.get("recipe", RECIPE_VERSION)
+    if name not in (RECIPE_VERSION, RECIPE_VERSION_FAR):
+        raise ValueError("RECIPE: the plan names %r, not a recipe of this builder (%s or %s)" % (name, RECIPE_VERSION,
+                                                                                             RECIPE_VERSION_FAR))
+    return name
 
 
 def gap_boxes(local_sizes, r, divisor=1.0):
