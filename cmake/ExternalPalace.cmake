@@ -48,7 +48,8 @@ if(PALACE_WITH_CUDSS)
   # For MFEM's CMake package, which finds cuDSS
   list(APPEND PALACE_OPTIONS "-Dcudss_ROOT=${CUDSS_DIR}")
 endif()
-if(PALACE_WITH_ARPACK)
+if(PALACE_WITH_ARPACK AND NOT BUILD_SHARED_LIBS)
+  # The CMake package of a static ARPACK enables Fortran
   list(APPEND PALACE_OPTIONS
     "-DCMAKE_Fortran_COMPILER=${CMAKE_Fortran_COMPILER}"
     "-DCMAKE_Fortran_FLAGS=${CMAKE_Fortran_FLAGS}"
