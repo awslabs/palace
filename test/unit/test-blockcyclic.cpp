@@ -11,6 +11,7 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/generators/catch_generators_range.hpp>
 #include "linalg/blockcyclic.hpp"
+#include "linalg/denseldlt.hpp"
 #include "utils/communication.hpp"
 
 namespace palace
@@ -232,6 +233,88 @@ TEMPLATE_TEST_CASE("Block cyclic factorizations solve dense systems",
   }
   Mpi::Broadcast(2, res, 0, comm);
   CHECK(std::sqrt(res[0] / res[1]) < 1.0e-12);
+}
+
+TEMPLATE_TEST_CASE("Dense LDL^T factorizations solve symmetric indefinite systems",
+                   "[blockcyclic][Serial][Parallel]", double, cplx)
+{
+  // A symmetric matrix, real or complex: diagonally dominant, or a symmetric cyclic shift
+  // with a small diagonal, indefinite (which needs 2 x 2 pivots), over several panels. The
+  // solves' backward error, as the matrices' conditioning grows with their size.
+  using T = TestType;
+  MPI_Comm comm = Mpi::World();
+  const int nranks = Mpi::Size(comm);
+  const int n = GENERATE(1, 40, 101, 600);
+  const int nproc = GENERATE_COPY(Catch::Generators::range(1, nranks + 1));
+  const bool pivoting = GENERATE(false, true);
+  BlockCyclicGrid grid(comm, n, nproc, 16);
+  const bool root = Mpi::Root(comm);
+  std::vector<T> A;
+  if (root)
+  {
+    A.resize(static_cast<std::size_t>(n) * n);
+    for (int j = 0; j < n; j++)
+    {
+      for (int i = j; i < n; i++)
+      {
+        T v = Entry<T>(0.1 * Value(i, j));
+        if (pivoting)
+        {
+          v += (n > 1 && (i == j + 1 || (j == 0 && i == n - 1))) ? 1.0 : 0.0;
+          v += (i == j) ? 1.0e-3 : 0.0;
+        }
+        else
+        {
+          v += (i == j) ? double(n) : 0.0;
+        }
+        A[i + static_cast<std::size_t>(n) * j] = A[j + static_cast<std::size_t>(n) * i] = v;
+      }
+    }
+  }
+  auto local = grid.ScatterFromRoot(A);
+  DenseLdltFactorization<T> factors(grid);
+  factors.Factor(local);
+  constexpr int nb = 2;
+  std::vector<T> b, x;
+  if (root)
+  {
+    b.resize(static_cast<std::size_t>(n) * nb);
+    for (std::size_t q = 0; q < b.size(); q++)
+    {
+      b[q] = Entry<T>(Value(static_cast<int>(q), -1));
+    }
+    x = b;
+  }
+  factors.Solve(x, nb);
+  double res[4] = {0.0, 0.0, 0.0, 0.0};
+  if (root)
+  {
+    for (const T &v : A)
+    {
+      res[2] += std::norm(v);
+    }
+    for (const T &v : x)
+    {
+      res[3] += std::norm(v);
+    }
+    for (int k = 0; k < nb; k++)
+    {
+      for (int i = 0; i < n; i++)
+      {
+        T r = b[i + static_cast<std::size_t>(n) * k];
+        for (int j = 0; j < n; j++)
+        {
+          r -= A[i + static_cast<std::size_t>(n) * j] *
+               x[j + static_cast<std::size_t>(n) * k];
+        }
+        res[0] += std::norm(r);
+        res[1] += std::norm(b[i + static_cast<std::size_t>(n) * k]);
+      }
+    }
+  }
+  Mpi::Broadcast(4, res, 0, comm);
+  CAPTURE(n, nproc, pivoting);
+  CHECK(std::sqrt(res[0]) / (std::sqrt(res[2] * res[3]) + std::sqrt(res[1])) < 1.0e-13);
 }
 
 }  // namespace palace

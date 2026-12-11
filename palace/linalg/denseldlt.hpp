@@ -20,6 +20,16 @@ struct FrontSeconds
   double blocks = 0.0, exchanges = 0.0, panels = 0.0, rest = 0.0;
 };
 
+// What the elimination of all the rows of a matrix keeps for the solves with its factors
+// (see EliminateFront), by row, on every process of the grid: D's diagonal and subdiagonal,
+// and the row that each row was interchanged with.
+template <typename T>
+struct LdltFactors
+{
+  std::vector<T> d, e;
+  std::vector<int> partner;
+};
+
 // The dense elimination of the first nv rows and columns of a symmetric front [V, B] on a
 // grid (F, the local part of this process, of which the lower triangle is referenced):
 // F_VV = P L D L^T P^T, D block diagonal of 1 x 1 and 2 x 2 blocks, by blocks of the grid's
@@ -34,11 +44,13 @@ struct FrontSeconds
 // updates its part of the lower triangle of the rest of the front by its own products, as
 // SUMMA does, each panel sent once. That leaves F_BB - F_BV F_VV^-1 F_VB, the Schur
 // complement on B, in the lower triangle of the trailing block. Returns the flops of the
-// elimination, with the time of its stages on this process if asked for. Collective on the
-// grid's communicator.
+// elimination, with the time of its stages on this process if asked for. With kept, each
+// block's interchanges are also applied to its rows of the columns before it, so that the
+// lower triangle of F_VV holds L, for solves with the rest of the factors in kept.
+// Collective on the grid's communicator.
 template <typename T>
 double EliminateFront(const BlockCyclicGrid &grid, std::vector<T> &F, int nv, int nb,
-                      FrontSeconds *seconds = nullptr);
+                      FrontSeconds *seconds = nullptr, LdltFactors<T> *kept = nullptr);
 
 // The multiply-adds of the elimination of a front of a separator of nv rows and a boundary
 // of nb (see EliminateFront): for each panel of the separator, the factorization of each of
@@ -46,6 +58,35 @@ double EliminateFront(const BlockCyclicGrid &grid, std::vector<T> &F, int nv, in
 // after it on and below their diagonal; then the update of the lower triangle of the rest
 // of the front.
 long double FrontMadds(int nv, int nb, int mb);
+
+//
+// The LDL^T factorization of a dense symmetric matrix (real, or complex symmetric) on a
+// BlockCyclicGrid, in place, by EliminateFront: pivoting within the blocks of the grid's
+// block size, so that it takes half the flops of LU with partial pivoting and none of its
+// interchanges across the grid; and solves with it, by ScaLAPACK's triangular solves (or
+// LAPACK's, on a grid of one process). Collective on the communicator of the grid.
+//
+template <typename T>
+class DenseLdltFactorization
+{
+public:
+  explicit DenseLdltFactorization(const BlockCyclicGrid &grid);
+  DenseLdltFactorization(const DenseLdltFactorization &) = delete;
+  DenseLdltFactorization &operator=(const DenseLdltFactorization &) = delete;
+
+  // Factor A (the local part of this process, of which the lower triangle is referenced),
+  // which then holds the factors: it must outlive the solves.
+  void Factor(std::vector<T> &A);
+
+  // Solve for nb right-hand sides on rank 0 (n x nb, column-major), in place.
+  void Solve(std::vector<T> &b, int nb) const;
+
+private:
+  const BlockCyclicGrid &grid;
+  BlacsContext blacs;
+  std::vector<T> *factors = nullptr;
+  LdltFactors<T> kept;
+};
 
 }  // namespace palace
 
