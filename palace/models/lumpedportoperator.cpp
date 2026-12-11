@@ -426,6 +426,15 @@ std::complex<double> LumpedPortData::GetVoltage(GridFunction &E) const
   return dot;
 }
 
+void LumpedPortData::GetVoltageDual(FiniteElementSpace &nd_fespace, Vector &dual) const
+{
+  // The linear form v holds ∫ φᵢ ⋅ (mode / w) dS on local dofs; Pᵀ maps it to true dofs.
+  InitializeLinearForms(nd_fespace.Get());
+  dual.SetSize(nd_fespace.GetTrueVSize());
+  dual.UseDevice(true);
+  nd_fespace.GetProlongationMatrix()->MultTranspose(*v, dual);
+}
+
 void LumpedPortData::AddDampingBdrCoefficients(double coeff,
                                                MaterialPropertyCoefficient &fb) const
 {

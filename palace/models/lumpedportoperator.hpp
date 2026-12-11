@@ -186,6 +186,11 @@ public:
   std::complex<double> GetSParameter(GridFunction &E) const;
   std::complex<double> GetVoltage(GridFunction &E) const;
 
+  // True-dof dual vector v of the port voltage on nd_fespace, so that V = v ⋅ E summed over
+  // processes for the true-dof vector E of a real field. Used to integrate the port voltage
+  // in time inside the ODE system (flux linkage of inductive ports).
+  void GetVoltageDual(FiniteElementSpace &nd_fespace, Vector &dual) const;
+
   // Add the sheet admittance 1 / R_s of each port element, scaled by coeff, to the boundary
   // coefficient. This term is zero for a port without resistance. It does not depend on
   // whether the port is active.
