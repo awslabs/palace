@@ -729,6 +729,10 @@ TEST_CASE_METHOD(
     CHECK(served.metadata["Fields"][0]["Reading"]["kR"].get<double>() == kR);
     CHECK(served.solve.solve.parts.size() == 1);
     CHECK(!served.rows.empty());
+    for (const auto &row : served.rows)  // each row carries its settled test's records
+    {
+      CHECK(!row.route_digest.empty());
+    }
   }
   else
   {
