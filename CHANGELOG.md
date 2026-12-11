@@ -57,6 +57,17 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     and an optional `"Permittivity"` of the conductor on finite conductivity boundaries,
     which models superconducting films by their surface impedance. SchemaVer 6-7-0
     [PR 1309](https://github.com/awslabs/palace/pull/1309).
+  - Added shape and material sensitivities. With the `"Sensitivity"` section, *Palace*
+    writes the derivatives of the capacitance and inductance matrices (electrostatic and
+    magnetostatic simulations), and of the frequencies and quality factors of the eigenmodes,
+    with respect to design parameters, the material properties and the lumped port elements
+    to `sensitivity.json`, with no adjoint solve. The design parameters are given by a table
+    of their velocities at the nodes of the input mesh, for example from DeviceLayout.jl,
+    which *Palace* carries through its refinement of the mesh, so that the derivatives are
+    those of simulations on morphed input meshes, at fixed lumped port elements and source
+    currents. With `"Gradient"`, it also writes the gradients of the outputs with respect to
+    the positions of the mesh nodes, for any number of parameters. SchemaVer 6-9-0.
+    [PR 1127](https://github.com/awslabs/palace/pull/1127).
   - Added `config["Problem"]["OutputFormats"]["InteriorBoundaries"]`. With `"TwoSided"`, the
     ParaView boundary output writes each side of an interior boundary, such as a metal
     sheet, as its own cell with the fields of that side instead of their average, tagged by

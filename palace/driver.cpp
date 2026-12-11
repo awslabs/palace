@@ -63,11 +63,12 @@ void Run(IoData &iodata, MPI_Comm comm, int omp_threads, const char *git_tag)
     // umbrella time to "Initialization" and nests the inner MESH_PREPROCESS
     // timers under it, matching the "  Mesh Preprocessing" row's indentation.
     BlockTimer bt(Timer::INIT);
-    auto smesh = mesh::Load(iodata, comm);
+    auto *velocities = solver->GetDesignVelocities();
+    auto smesh = mesh::Load(iodata, comm, true, velocities);
     solver->Preprocess(iodata, smesh, comm);
     std::vector<std::unique_ptr<mfem::ParMesh>> mfem_mesh;
-    mfem_mesh.push_back(mesh::Partition(iodata, std::move(smesh), comm));
-    mesh::RefineMesh(iodata, mfem_mesh);
+    mfem_mesh.push_back(mesh::Partition(iodata, std::move(smesh), comm, velocities));
+    mesh::RefineMesh(iodata, mfem_mesh, velocities);
     Mpi::Print(comm, "\n");
     memory_reporting::PrintMemoryUsage(comm, memory_reporting::GetCurrentMemoryStats(comm));
     memory_reporting::PrintMemoryUsage(comm,

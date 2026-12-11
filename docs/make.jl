@@ -117,7 +117,8 @@ makedocs(
             "features/farfield.md",
             "features/planewave.md",
             "features/adaptive_driven_solver.md",
-            "features/circuit_extraction.md"
+            "features/circuit_extraction.md",
+            "features/sensitivity.md"
         ],
         "Examples" => Any[
             "examples/examples.md",
