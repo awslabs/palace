@@ -185,11 +185,17 @@ TEST_CASE("Config Substructuring", "[config][Serial]")
     CHECK(config::SolverData(solver).substructuring->condensation ==
           EnvironmentCondensation::MONOLITHIC);
     CHECK(config::SolverData(solver).substructuring->leaf_size == 0);
+    CHECK(config::SolverData(solver).substructuring->compression_tol == 0.0);
     solver["Substructuring"]["Condensation"] = "Hierarchical";
     solver["Substructuring"]["LeafSize"] = 1000;
+    solver["Substructuring"]["CompressionTol"] = 1.0e-10;
     CHECK(config::SolverData(solver).substructuring->condensation ==
           EnvironmentCondensation::HIERARCHICAL);
     CHECK(config::SolverData(solver).substructuring->leaf_size == 1000);
+    CHECK(config::SolverData(solver).substructuring->compression_tol == 1.0e-10);
+    solver["Substructuring"]["CompressionTol"] = -1.0;
+    CHECK_THROWS(config::SolverData(solver));
+    solver["Substructuring"].erase("CompressionTol");
   }
 
   SECTION("Hierarchical condensation is for driven adaptive sweeps, with MUMPS")
@@ -3604,6 +3610,8 @@ TEST_CASE("ConcretizeDefaults", "[config][Serial]")
           iodata1.solver.substructuring->condensation);
     CHECK(iodata2.solver.substructuring->leaf_size ==
           iodata1.solver.substructuring->leaf_size);
+    CHECK(iodata2.solver.substructuring->compression_tol ==
+          iodata1.solver.substructuring->compression_tol);
 
     auto sub_gaps = SchemaCoverageGaps("/properties/Solver/properties/Substructuring",
                                        config["Solver"]["Substructuring"]);

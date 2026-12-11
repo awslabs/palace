@@ -335,8 +335,9 @@ template <typename T>
 HierarchicalSchurSolverT<T>::HierarchicalSchurSolverT(
     MPI_Comm comm, HYPRE_BigInt n_glob, int n_loc, Coo &&A,
     const std::vector<HYPRE_BigInt> &schur_vars, const NestedDissectionOrder &tree,
-    int block)
-  : comm(comm), mb(block), nk(static_cast<int>(schur_vars.size())), irn(std::move(A.irn)),
+    int block, double compression_tol, int border)
+  : comm(comm), mb(block), nk(static_cast<int>(schur_vars.size())),
+    compression_tol(compression_tol), border0(n_glob - border), irn(std::move(A.irn)),
     jcn(std::move(A.jcn)), val(std::move(A.val))
 {
   const double t_setup = Wall(comm);
@@ -730,8 +731,11 @@ HierarchicalSchurSolverT<T>::HierarchicalSchurSolverT(
     {
       if (Mpi::Rank(node.comm) == 0)
       {
-        mine.insert(mine.end(), {node.id, node.depth, static_cast<int>(node.V.size()),
-                                 static_cast<int>(node.B.size())});
+        const auto nborder = std::count_if(node.B.begin(), node.B.end(),
+                                           [this](HYPRE_BigInt g) { return g >= border0; });
+        mine.insert(mine.end(),
+                    {node.id, node.depth, static_cast<int>(node.V.size()),
+                     static_cast<int>(node.B.size()), static_cast<int>(nborder)});
       }
     }
     const int n = static_cast<int>(mine.size());
@@ -744,13 +748,14 @@ HierarchicalSchurSolverT<T>::HierarchicalSchurSolverT(
     std::vector<int> all(dsp.back() + cnt.back());
     MPI_Allgatherv(mine.data(), n, MPI_INT, all.data(), cnt.data(), dsp.data(), MPI_INT,
                    comm);
-    for (std::size_t k = 0; k < all.size(); k += 4)
+    for (std::size_t k = 0; k < all.size(); k += 5)
     {
       auto &L = layout[all[k] + 1];
       is_front[all[k] + 1] = 1;
       L.depth = all[k + 1];
       L.nv = all[k + 2];
       L.nb = all[k + 3];
+      L.nborder = all[k + 4];
       L.parent = (all[k] >= 0) ? tree.parent[all[k]] : -1;
     }
   }
@@ -1029,6 +1034,9 @@ void HierarchicalSchurSolverT<T>::Factor(bool first)
   // each front is added up and eliminated.
   std::vector<double> level_seconds, level_flops, level_fastest;
   std::vector<std::array<double, 11>> level_slowest;
+  // The tiles of each level's fronts in BLR: compressed, dense, dropped, the sum of the
+  // ranks, and the entries stored and dense.
+  std::vector<std::array<double, 6>> level_blr;
   // Each level's exchange: whether by records, its volume (bytes sent), and the time of its
   // packing, of the exchange itself and of its assembly.
   std::vector<std::array<double, 5>> level_exchange;
@@ -1182,7 +1190,23 @@ void HierarchicalSchurSolverT<T>::Factor(bool first)
     const double t_assembled = Wall(comm);
     t_exchange += t_assembled - t;
     FrontSeconds stages;
-    double flops = EliminateFront(*fr.grid, fr.front, fr.nv, fr.nb, &stages);
+    BlrStats blr;
+    double flops = 0.0;
+    if (compression_tol > 0.0)
+    {
+      // Each process's flops, the front's their sum.
+      flops = EliminateFrontBlr(*fr.grid, fr.front, fr.nv, fr.nb, layout[fr.id + 1].nborder,
+                                compression_tol, &stages, &blr);
+      MPI_Allreduce(MPI_IN_PLACE, &flops, 1, MPI_DOUBLE, MPI_SUM, fr.comm);
+    }
+    else
+    {
+      flops = EliminateFront(*fr.grid, fr.front, fr.nv, fr.nb, &stages);
+    }
+    level_blr.push_back({static_cast<double>(blr.compressed),
+                         static_cast<double>(blr.dense), static_cast<double>(blr.dropped),
+                         static_cast<double>(blr.rank_sum), blr.stored_entries,
+                         blr.dense_entries});
     const double own =
         fr.grid->InGrid() ? MPI_Wtime() - t_assembled : std::numeric_limits<double>::max();
     // The front's sizes, processes, time and stages (each of its slowest process), for
@@ -1243,14 +1267,28 @@ void HierarchicalSchurSolverT<T>::Factor(bool first)
     } mine = {f[6], Mpi::Rank(comm)};
     MPI_Allreduce(MPI_IN_PLACE, &mine, 1, MPI_DOUBLE_INT, MPI_MAXLOC, comm);
     MPI_Bcast(f.data(), static_cast<int>(f.size()), MPI_DOUBLE, mine.rank, comm);
+    std::string blr;
+    if (compression_tol > 0.0)
+    {
+      // The level's tiles, of all its fronts.
+      auto &z = level_blr[l];
+      MPI_Allreduce(MPI_IN_PLACE, z.data(), static_cast<int>(z.size()), MPI_DOUBLE, MPI_SUM,
+                    comm);
+      const double tiles = std::max(z[0] + z[1] + z[2], 1.0);
+      blr = fmt::format("; in BLR, {:.0f} tiles: {:.1f}% compressed (mean rank {:.1f}), "
+                        "{:.1f}% dense, {:.1f}% dropped, storing {:.1f}%",
+                        tiles, 100.0 * z[0] / tiles, z[3] / std::max(z[0], 1.0),
+                        100.0 * z[1] / tiles, 100.0 * z[2] / tiles,
+                        100.0 * z[4] / std::max(z[5], 1.0));
+    }
     Mpi::Print(
         comm,
         "  Fronts, level {:d}: the slowest of {:d} + {:d} rows on {:d} processes ({:d} "
         "x {:d}) in {:.1f} s ({:.0f} Gflop/s): blocks {:.1f} s, exchanges {:.1f} s, "
-        "panels {:.1f} s, the rest {:.1f} s\n",
+        "panels {:.1f} s, the rest {:.1f} s{}\n",
         l + 1, static_cast<long long>(f[0]), static_cast<long long>(f[1]),
         static_cast<int>(f[2]), static_cast<int>(f[3]), static_cast<int>(f[4]), f[6],
-        f[5] / std::max(f[6], 1.0e-9) / 1.0e9, f[7], f[8], f[9], f[10]);
+        f[5] / std::max(f[6], 1.0e-9) / 1.0e9, f[7], f[8], f[9], f[10], blr);
   }
 
   // Each level's exchange: its volume, and the time of its stages, each of the slowest
@@ -1595,6 +1633,24 @@ std::vector<T> EliminateLeading(const BlockCyclicGrid &grid, std::vector<T> &&F,
 template std::vector<double> EliminateLeading(const BlockCyclicGrid &,
                                               std::vector<double> &&, int,
                                               const BlockCyclicGrid &);
+
+template <typename T>
+std::vector<T> EliminateLeadingBlr(const BlockCyclicGrid &grid, std::vector<T> &&F, int nv,
+                                   int nborder, double tol, const BlockCyclicGrid &target,
+                                   BlrStats *stats)
+{
+  MFEM_VERIFY(F.size() == grid.LocalSize() && target.Size() == grid.Size() - nv,
+              "EliminateLeadingBlr: wrong sizes of the matrix or of its grids!");
+  EliminateFrontBlr(grid, F, nv, grid.Size() - nv, nborder, tol, nullptr, stats);
+  return ReleaseTrailing(grid.GetComm(), grid, F, nv, target);
+}
+
+template std::vector<double> EliminateLeadingBlr(const BlockCyclicGrid &,
+                                                 std::vector<double> &&, int, int, double,
+                                                 const BlockCyclicGrid &, BlrStats *);
+template std::vector<std::complex<double>>
+EliminateLeadingBlr(const BlockCyclicGrid &, std::vector<std::complex<double>> &&, int, int,
+                    double, const BlockCyclicGrid &, BlrStats *);
 template std::vector<std::complex<double>>
 EliminateLeading(const BlockCyclicGrid &, std::vector<std::complex<double>> &&, int,
                  const BlockCyclicGrid &);

@@ -15,6 +15,7 @@
 #include <utility>
 #include <vector>
 #include "linalg/blockcyclic.hpp"
+#include "linalg/denseldlt.hpp"
 #include "linalg/mumpsschur.hpp"
 #include "linalg/nesteddissection.hpp"
 #include "linalg/schursolver.hpp"
@@ -55,10 +56,13 @@ public:
   // rows of the Schur variables in their order in S (replicated), and the nested dissection
   // of the rows, whose leaves group the processes and give the order of the leaves' rows.
   // block: the block size of the grids of the dense Schur complements and fronts.
+  // With compression_tol, the fronts are eliminated in block low-rank form within it (see
+  // EliminateFrontBlr), the last border rows bordering the system, their tiles dense.
   // Collective; the first factorization prints its memory.
   HierarchicalSchurSolverT(MPI_Comm comm, HYPRE_BigInt n_glob, int n_loc, Coo &&A,
                            const std::vector<HYPRE_BigInt> &schur_vars,
-                           const NestedDissectionOrder &tree, int block = 64);
+                           const NestedDissectionOrder &tree, int block = 64,
+                           double compression_tol = 0.0, int border = 0);
 
   ~HierarchicalSchurSolverT() override;
 
@@ -139,7 +143,8 @@ private:
   // slowest front, is balanced, or to their memory, where that is the larger share.
   struct Layout
   {
-    int depth = 0, nv = 0, nb = 0, parent = -1, r0 = 0, np = 0, nprow = 1, npcol = 1;
+    int depth = 0, nv = 0, nb = 0, nborder = 0, parent = -1, r0 = 0, np = 0, nprow = 1,
+        npcol = 1;
     int Owner(int a, int b, int mb) const
     {
       return r0 + ((a / mb) % nprow) * npcol + (b / mb) % npcol;
@@ -183,6 +188,10 @@ private:
 
   MPI_Comm comm, leaf_comm = MPI_COMM_NULL;
   int mb, nk, ns = 0, num_leaves = 1, levels = 0, leaf_depth = 0;
+  // The tolerance of the fronts' compression (0: dense) and the first row that borders the
+  // system.
+  double compression_tol = 0.0;
+  HYPRE_BigInt border0 = 0;
 
   // The rows: the first of each process (in rank order) and this process's, the node of
   // each of these, its position in its leaf's interior (-1 if none) and in the tree's order
@@ -278,6 +287,14 @@ using ComplexHierarchicalSchurSolver = HierarchicalSchurSolverT<std::complex<dou
 template <typename T>
 std::vector<T> EliminateLeading(const BlockCyclicGrid &grid, std::vector<T> &&F, int nv,
                                 const BlockCyclicGrid &target);
+
+// The same in block low-rank form (EliminateFrontBlr, the grid's blocks the tiles), within
+// about tol, the last nborder rows bordering the system; with the tiles' statistics on this
+// process if asked for.
+template <typename T>
+std::vector<T> EliminateLeadingBlr(const BlockCyclicGrid &grid, std::vector<T> &&F, int nv,
+                                   int nborder, double tol, const BlockCyclicGrid &target,
+                                   BlrStats *stats = nullptr);
 
 // The same, of a complex symmetric matrix [V, B]: a real matrix (the local part of this
 // process, which it takes) plus entries (in its lower triangle, from any process, added).

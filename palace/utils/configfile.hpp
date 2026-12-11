@@ -1608,6 +1608,11 @@ public:
   EnvironmentCondensation condensation = EnvironmentCondensation::DEFAULT;
   long long leaf_size = 0;
 
+  // The tolerance of the compression of the hierarchical condensation's fronts, in block
+  // low-rank form (see EliminateFrontBlr), relative to each panel's largest entry; 0 for
+  // none, the condensation exact but for rounding.
+  double compression_tol = 0.0;
+
   SubstructuringData() = default;
   SubstructuringData(const json &substructuring);
 };
