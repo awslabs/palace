@@ -165,7 +165,8 @@ cutcell::CellIntegrand MaxwellCellIntegrand(const mfem::ParGridFunction &E_re,
     mfem::DofTransformation doftrans;
     mfem::Vector re, im;
     mfem::DenseMatrix vshape;
-    bool kept_shapes = false;
+    bool kept_shapes = false, one_jacobian = false, inverse_set = false;
+    mfem::DenseMatrix inverse;
   };
   // THE REFERENCE SHAPES OF A RULE POINT KEPT (cutcell::ReferenceValueTable, a table of
   // vector shapes): a simplex Nedelec element's CalcVShape(T, shape) is CalcVShape(ip,
@@ -201,8 +202,22 @@ cutcell::CellIntegrand MaxwellCellIntegrand(const mfem::ParGridFunction &E_re,
       at.vshape.SetSize(at.fe->GetDof(), at.vdim);
       at.kept_shapes = typeid(*at.fe) == typeid(mfem::ND_TetrahedronElement) ||
                        typeid(*at.fe) == typeid(mfem::ND_TriangleElement);
+      at.one_jacobian = cutcell::HasPointIndependentJacobian(T);
+      at.inverse_set = false;
     }
-    if (at.kept_shapes)
+    if (at.kept_shapes && at.one_jacobian)
+    {
+      // One Jacobian at every point: its inverse is the element's first point's (the
+      // same nonzero numbers; a zero's sign reaches no energy: every sum of them starts
+      // at +0).
+      if (!at.inverse_set)
+      {
+        at.inverse = T.InverseJacobian();
+        at.inverse_set = true;
+      }
+      mfem::Mult(shapes.VectorShape(*at.fe, T.GetIntPoint()), at.inverse, at.vshape);
+    }
+    else if (at.kept_shapes)
     {
       mfem::Mult(shapes.VectorShape(*at.fe, T.GetIntPoint()), T.InverseJacobian(),
                  at.vshape);

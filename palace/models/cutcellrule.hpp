@@ -117,6 +117,18 @@ enum class Mode
 // element, plus the order of |J| on a curved one (as Palace's own rule adds it).
 int FieldRuleOrder(int field_order, const mfem::ElementTransformation &T);
 
+// ONE JACOBIAN AT EVERY POINT: true for a triangle or a tetrahedron in its own dimension
+// whose isoparametric transformation is of order 1 on MFEM's Linear2DFiniteElement,
+// Linear3DFiniteElement, H1_TriangleElement, H1_TetrahedronElement, L2_TriangleElement or
+// L2_TetrahedronElement. Their reference gradients (CalcDShape) are constants, or Ti du
+// with every entry of du 2, -2 or a zero whose sign alone depends on the point (the
+// Chebyshev basis (1, 2x - 1), (0, 2) at order 1); a zero's sign cannot change a nonzero
+// sum, difference or product, and nothing divides by such a zero. So the Jacobian, its
+// inverse and its weight hold the same nonzero numbers at every point of the element, and
+// a value formed from those of one point differs from the value formed from another's at
+// most in the sign of a zero.
+bool HasPointIndependentJacobian(const mfem::ElementTransformation &T);
+
 // THE ROUTINE: the rules of one simplex element (tetrahedron or triangle) at levels 2 and 3
 // for the cell. Returns false (and empty rules) when the element does not meet the cell.
 // Nothing is cached: the rule is a function of the element's geometry and the cell only.

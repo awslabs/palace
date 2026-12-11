@@ -397,4 +397,57 @@ TEST_CASE("CutCellRule work the kept vector shapes are MFEM's evaluations to the
   CHECK(read == 4 * static_cast<std::size_t>(ir.GetNPoints()));
 }
 
+// One Jacobian at every point: true on first-order simplices without nodes and with
+// first-order H1 and L2 nodes, false on second-order (curved) ones; where true, the
+// Jacobian, its inverse and the weight at every point of a rule hold the first point's
+// numbers (equal, and bit for bit where not zero).
+TEST_CASE("CutCellRule work one Jacobian at every point of an affine simplex",
+          "[CutCell][Serial]")
+{
+  for (const int dim : {2, 3})
+  {
+    for (const int nodes : {0, 1, -1, 2})  // -1: first-order L2 (discontinuous) nodes
+    {
+      mfem::Mesh mesh = CoarseMesh(dim, (nodes == 2) ? 2 : 0);
+      if (nodes == 1 || nodes == -1)
+      {
+        mesh.SetCurvature(1, nodes == -1, dim, mfem::Ordering::byNODES);
+      }
+      const mfem::IntegrationRule &ir = mfem::IntRules.Get(mesh.GetElementGeometry(0), 8);
+      mfem::IsoparametricTransformation T;
+      std::size_t affine = 0, different = 0;
+      const auto same = [](double a, double b)
+      {
+        return a == b && (a == 0.0 || std::bit_cast<std::uint64_t>(a) ==
+                                          std::bit_cast<std::uint64_t>(b));
+      };
+      for (int e = 0; e < mesh.GetNE(); e++)
+      {
+        mesh.GetElementTransformation(e, &T);
+        if (!cutcell::HasPointIndependentJacobian(T))
+        {
+          continue;
+        }
+        affine++;
+        T.SetIntPoint(&ir.IntPoint(0));
+        const mfem::DenseMatrix J = T.Jacobian(), inverse = T.InverseJacobian();
+        const double weight = T.Weight();
+        for (int i = 1; i < ir.GetNPoints(); i++)
+        {
+          T.SetIntPoint(&ir.IntPoint(i));
+          different += same(T.Weight(), weight) ? 0 : 1;
+          for (int k = 0; k < dim * dim; k++)
+          {
+            different += same(T.Jacobian().Data()[k], J.Data()[k]) ? 0 : 1;
+            different += same(T.InverseJacobian().Data()[k], inverse.Data()[k]) ? 0 : 1;
+          }
+        }
+      }
+      INFO("dim " << dim << " nodes " << nodes);
+      CHECK(affine == ((nodes == 2) ? 0 : static_cast<std::size_t>(mesh.GetNE())));
+      CHECK(different == 0);
+    }
+  }
+}
+
 }  // namespace palace

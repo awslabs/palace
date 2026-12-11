@@ -14,6 +14,7 @@
 #include <numeric>
 #include <set>
 #include <stdexcept>
+#include <typeinfo>
 #include <utility>
 #include "utils/communication.hpp"
 
@@ -672,6 +673,25 @@ int FieldRuleOrder(int field_order, const mfem::ElementTransformation &T)
   return (T.Order() <= 1) ? order : order + T.OrderW();
 }
 
+bool HasPointIndependentJacobian(const mfem::ElementTransformation &T)
+{
+  const auto geometry = T.GetGeometryType();
+  const auto *iso = dynamic_cast<const mfem::IsoparametricTransformation *>(&T);
+  if (iso == nullptr || iso->GetFE() == nullptr || T.Order() != 1 ||
+      T.GetSpaceDim() != T.GetDimension() ||
+      (geometry != mfem::Geometry::TETRAHEDRON && geometry != mfem::Geometry::TRIANGLE))
+  {
+    return false;
+  }
+  const std::type_info &fe = typeid(*iso->GetFE());
+  return fe == typeid(mfem::Linear2DFiniteElement) ||
+         fe == typeid(mfem::Linear3DFiniteElement) ||
+         fe == typeid(mfem::H1_TriangleElement) ||
+         fe == typeid(mfem::H1_TetrahedronElement) ||
+         fe == typeid(mfem::L2_TriangleElement) ||
+         fe == typeid(mfem::L2_TetrahedronElement);
+}
+
 namespace
 {
 
@@ -705,19 +725,26 @@ double ElementCellEnergy(mfem::ElementTransformation &T, const mfem::Integration
                          const mfem::DenseMatrix &eps, bool axisymmetric, mfem::Vector &x,
                          const CellIntegrand &q)
 {
-  double element = 0.0;
+  // One Jacobian at every point (HasPointIndependentJacobian): the element is weighed at
+  // the rule's first point, the same weight to the bit; any other element at every point.
+  const bool one_weight = HasPointIndependentJacobian(T);
+  double element = 0.0, weight = 0.0;
   for (int i = 0; i < rule.GetNPoints(); i++)
   {
     const auto &ip = rule.IntPoint(i);
     T.SetIntPoint(&ip);
     const double value = q(T, eps);
+    if (!one_weight || i == 0)
+    {
+      weight = T.Weight();
+    }
     if (axisymmetric)
     {
       T.Transform(ip, x);
-      element += 0.5 * ip.weight * T.Weight() * RevolutionMeasure(x) * value;
+      element += 0.5 * ip.weight * weight * RevolutionMeasure(x) * value;
       continue;
     }
-    element += 0.5 * ip.weight * T.Weight() * value;
+    element += 0.5 * ip.weight * weight * value;
   }
   return element;
 }
