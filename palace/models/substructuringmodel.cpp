@@ -310,7 +310,7 @@ void SubstructuringSolver::Impl::AppendEnvFingerprint(const std::string &path)
 }
 
 std::vector<char>
-SubstructuringSolver::Impl::WrittenEnvTrueDofs(const std::vector<char> &keep) const
+SubstructuringSolver::Impl::CollarTrueDofs(const std::vector<char> &keep) const
 {
   const auto &P = *parent_fes.Dof_TrueDof_Matrix();
   mfem::Vector t(P.Width()), l(P.Height()), lw(P.Height());
@@ -342,12 +342,12 @@ SubstructuringSolver::Impl::WrittenEnvTrueDofs(const std::vector<char> &keep) co
   }
   P.AbsMultTranspose(1.0, lw, 0.0, t);
   const double *tw = t.HostRead();
-  std::vector<char> written(t.Size());
+  std::vector<char> collar(t.Size());
   for (int i = 0; i < t.Size(); i++)
   {
-    written[i] = (tw[i] > 0.0);
+    collar[i] = (tw[i] > 0.0);
   }
-  return written;
+  return collar;
 }
 
 std::vector<char>
@@ -408,11 +408,11 @@ SubstructuringSolver::Impl::RegionFilmClosure(std::vector<char> &keep,
     split[t0] = gamma[t0] && broken->GetNumVersions(t0) > 1;
     keep[t0] = keep[t0] || (gamma[t0] && !split[t0] && r[t0] > 0.0);
   }
-  const auto written = WrittenEnvTrueDofs(keep);
+  const auto collar = CollarTrueDofs(keep);
   int touched = 0;
   for (int t0 = 0; t0 < nt0 && !touched; t0++)
   {
-    touched = split[t0] && written[t0];
+    touched = split[t0] && collar[t0];
   }
   Mpi::GlobalMax(1, &touched, parent.GetComm());
   std::vector<char> plain(parent.GetNBE(), 0);
