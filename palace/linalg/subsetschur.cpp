@@ -107,7 +107,7 @@ template <typename T>
 SubsetSchurFactorization<T>::SubsetSchurFactorization(
     LinearSolver type, SymbolicFactorization ordering, MPI_Comm comm, int processes,
     HYPRE_BigInt n_glob, int n_loc, Coo &&coo, const std::vector<HYPRE_BigInt> &schur_vars,
-    std::vector<int> rows, bool spd, const BlockCyclicGrid *grid)
+    std::vector<int> rows, bool spd, const BlockCyclicGrid *grid, double blr_tol)
   : comm(comm), n_loc(n_loc), rows(std::move(rows)), val(std::move(coo.val))
 {
   const int np = Mpi::Size(comm), rank = Mpi::Rank(comm);
@@ -211,9 +211,9 @@ SubsetSchurFactorization<T>::SubsetSchurFactorization(
     // Its rows in their order in its vectors (which some solvers need given).
     std::vector<int> own(n_sub);
     std::iota(own.begin(), own.end(), 0);
-    inner =
-        MakeSchurFactorization<T>(type, ordering, sub, n_glob, n_sub, std::move(in),
-                                  schur_vars, std::move(own), spd, true, sub_grid.get());
+    inner = MakeSchurFactorization<T>(type, ordering, sub, n_glob, n_sub, std::move(in),
+                                      schur_vars, std::move(own), spd, true, sub_grid.get(),
+                                      false, {}, blr_tol);
   }
 }
 

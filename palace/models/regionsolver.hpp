@@ -12,6 +12,7 @@
 #include "linalg/blockcyclic.hpp"
 #include "linalg/ksp.hpp"
 #include "linalg/operator.hpp"
+#include "linalg/schurfactory.hpp"
 #include "linalg/schursolver.hpp"
 #include "linalg/solver.hpp"
 #include "linalg/vector.hpp"
@@ -48,13 +49,14 @@ public:
   // MakeSchurFactorization takes them, with gamma, its (0-based) rows of Γ in the order of
   // the grid (replicated), factored by the sparse direct solver type. add_interface adds
   // the local part of S_E on the grid to that of a matrix. With refactor, the entries are
-  // kept for Refactor. Collective.
+  // kept for Refactor. blr_tol is MUMPS's BLR tolerance for the system (see
+  // MakeSchurFactorization). Collective.
   RegionSolver(const BlockCyclicGrid &grid, LinearSolver type,
                SymbolicFactorization ordering, HYPRE_BigInt n_glob, int n_loc,
                typename SchurFactorization<T>::Coo &&A,
                const std::vector<HYPRE_BigInt> &gamma, std::vector<int> rows,
                const std::function<void(std::vector<TD> &)> &add_interface,
-               bool refactor = false);
+               bool refactor = false, double blr_tol = kBlrTol);
 
   // The entries of the next Refactor, in the order of the input (with refactor).
   std::vector<T> &Values() { return factorization->Values(); }

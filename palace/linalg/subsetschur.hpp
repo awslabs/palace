@@ -8,6 +8,7 @@
 #include <vector>
 #include <mpi.h>
 #include "linalg/blockcyclic.hpp"
+#include "linalg/schurfactory.hpp"
 #include "linalg/schursolver.hpp"
 #include "utils/labels.hpp"
 
@@ -37,7 +38,8 @@ public:
   SubsetSchurFactorization(LinearSolver type, SymbolicFactorization ordering, MPI_Comm comm,
                            int processes, HYPRE_BigInt n_glob, int n_loc, Coo &&coo,
                            const std::vector<HYPRE_BigInt> &schur_vars,
-                           std::vector<int> rows, bool spd, const BlockCyclicGrid *grid);
+                           std::vector<int> rows, bool spd, const BlockCyclicGrid *grid,
+                           double blr_tol = kBlrTol);
 
   ~SubsetSchurFactorization() override;
 

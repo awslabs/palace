@@ -31,6 +31,11 @@ namespace
 constexpr long long kRegionRows = 100000;
 constexpr int kRegionProcesses = 192;
 
+// MUMPS's BLR tolerance for the system of a driven region: looser than round-off, as the
+// region's solver preconditions FGMRES with the exact operator (see MakeDrivenKspSolver),
+// which corrects it in a few more iterations, to its tolerance.
+constexpr double kRegionBlrTol = 1.0e-6;
+
 // The wall time, once the processes of comm have reached it.
 double Wall(MPI_Comm comm)
 {
@@ -45,7 +50,8 @@ RegionSolver<T, TD>::RegionSolver(
     const BlockCyclicGrid &grid, LinearSolver type, SymbolicFactorization ordering,
     HYPRE_BigInt n_glob, int n_loc, typename SchurFactorization<T>::Coo &&A,
     const std::vector<HYPRE_BigInt> &gamma, std::vector<int> rows,
-    const std::function<void(std::vector<TD> &)> &add_interface, bool refactor)
+    const std::function<void(std::vector<TD> &)> &add_interface, bool refactor,
+    double blr_tol)
   : grid(grid)
 {
   MFEM_VERIFY(static_cast<int>(gamma.size()) == grid.Size(),
@@ -63,15 +69,16 @@ RegionSolver<T, TD>::RegionSolver(
   {
     auto subset = std::make_unique<SubsetSchurFactorization<T>>(
         type, ordering, comm, processes, n_glob, n_loc, std::move(A), gamma,
-        std::move(rows), std::is_same_v<TD, double>, has_gamma ? &grid : nullptr);
+        std::move(rows), std::is_same_v<TD, double>, has_gamma ? &grid : nullptr, blr_tol);
     processes = subset->Processes();
     factorization = std::move(subset);
   }
   else
   {
-    factorization = MakeSchurFactorization<T>(
-        type, ordering, comm, n_glob, n_loc, std::move(A), gamma, std::move(rows),
-        std::is_same_v<TD, double>, refactor, has_gamma ? &grid : nullptr);
+    factorization =
+        MakeSchurFactorization<T>(type, ordering, comm, n_glob, n_loc, std::move(A), gamma,
+                                  std::move(rows), std::is_same_v<TD, double>, refactor,
+                                  has_gamma ? &grid : nullptr, false, {}, blr_tol);
   }
   const double t1 = Wall(comm);
   if (has_gamma)
@@ -305,7 +312,7 @@ void DrivenRegionSolver::SetOperator(const ComplexOperator &op)
         env.Grid(), type, ordering, side->n_glob, n_loc,
         SchurFactorization<double>::Coo{std::move(side->irn), std::move(side->jcn),
                                         std::move(val)},
-        gamma, side->rows, add, true);
+        gamma, side->rows, add, true, kRegionBlrTol);
   }
   else
   {
@@ -315,7 +322,7 @@ void DrivenRegionSolver::SetOperator(const ComplexOperator &op)
         env.Grid(), type, ordering, side->n_glob, n_loc,
         SchurFactorization<std::complex<double>>::Coo{std::move(side->irn),
                                                       std::move(side->jcn), std::move(val)},
-        gamma, side->rows, add, true);
+        gamma, side->rows, add, true, kRegionBlrTol);
   }
   const int processes = region_real ? region_real->Processes() : region->Processes();
   Mpi::Print(
