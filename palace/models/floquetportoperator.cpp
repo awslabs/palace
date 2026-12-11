@@ -628,10 +628,9 @@ void FloquetPortData::Initialize(double omega)
                                       static_cast<std::size_t>(port_material),
                                       std::complex<double>(0.0, omega));
 
-  // Compute k_F at this frequency. When frequency scaling is active, the stored k_F is
-  // k₀ = k_F/ω (frequency-independent), so k_F(ω) = ω × k₀. Without scaling, k_F is the
-  // fixed Bloch vector and kF_scale = 1.
-  double kF_scale = mat_op.HasFloquetFrequencyScaling() ? omega : 1.0;
+  // Floquet wave vector at this frequency (it scales with the frequency with
+  // FloquetReferenceFrequency).
+  const auto kF = mat_op.GetFloquetWaveVector(omega);
 
   // BZ consistency: when frequency scaling is active, BZ wrapping is disabled in
   // MaterialOperator (the volume and port both use the unwrapped kF). No zone
@@ -646,7 +645,7 @@ void FloquetPortData::Initialize(double omega)
     mfem::Vector kt(3);
     for (int i = 0; i < 3; i++)
     {
-      kt(i) = order.B_mn(i) + kF_scale * k_F(i);
+      kt(i) = order.B_mn(i) + kF[i];
     }
     double kt_sq = kt * kt;
     order.gamma_sq = omega * omega * mu_eps_port - kt_sq;

@@ -168,6 +168,12 @@ PlaneWaveOperator::GetTotalFieldMarker(int idx, const FiniteElementSpace &nd_fes
   return tmark;
 }
 
+std::array<double, 3> PlaneWaveOperator::GetFloquetWaveVector(double omega) const
+{
+  return mat_op ? mat_op->GetFloquetWaveVector(omega)
+                : std::array<double, 3>{0.0, 0.0, 0.0};
+}
+
 bool PlaneWaveOperator::GetIncidentField(int idx, double omega,
                                          const FiniteElementSpace &nd_fespace,
                                          ComplexVector &g) const
@@ -184,16 +190,7 @@ bool PlaneWaveOperator::GetIncidentField(int idx, double omega,
   // which is the unknown with a Floquet wave vector k_F.
   auto &fes = const_cast<mfem::ParFiniteElementSpace &>(nd_fespace.Get());
   auto &mesh = *fes.GetParMesh();
-  mfem::Vector kf(3);
-  kf = 0.0;
-  if (src.kf.Size() == 3)
-  {
-    kf = src.kf;
-    if (src.kf_scaled)
-    {
-      kf *= omega;
-    }
-  }
+  const auto kf = GetFloquetWaveVector(omega);
   const int n = fes.GetTrueVSize();
   g.SetSize(n);
   g.UseDevice(true);
@@ -211,7 +208,7 @@ bool PlaneWaveOperator::GetIncidentField(int idx, double omega,
           for (int d = 0; d < 3; d++)
           {
             phase += src.direction(d) * (x(d) - src.origin(d));
-            phase_f += kf(d) * x(d);
+            phase_f += kf[d] * x(d);
           }
           phase = phase * omega / src.c - phase_f;
           const double f =
@@ -273,14 +270,14 @@ bool PlaneWaveOperator::GetIncidentField(int idx, double omega,
     // configuration file.
     mfem::Vector k(src.direction);
     k *= omega / src.c / mesh_scale;
-    kf *= 1.0 / mesh_scale;
     const auto msg = fmt::format(
         "Plane wave {:d}: the incident field is not quasi-periodic with the Floquet wave "
         "vector of the periodic boundaries (relative jump {:.2e} across them). The "
         "Floquet wave vector [{:.6e}, {:.6e}, {:.6e}] must be the part of the wave vector "
         "of the plane wave [{:.6e}, {:.6e}, {:.6e}] along the periodic directions, up to a "
         "reciprocal lattice vector",
-        idx, rel, kf(0), kf(1), kf(2), k(0), k(1), k(2));
+        idx, rel, kf[0] / mesh_scale, kf[1] / mesh_scale, kf[2] / mesh_scale, k(0), k(1),
+        k(2));
     MFEM_VERIFY(rel <= 1.0e-2, msg << "!");
     if (warned_interpolated.insert(idx).second)
     {
@@ -300,16 +297,7 @@ void PlaneWaveOperator::GetIncidentField(int idx, double omega,
 {
   const auto &src = sources.at(idx);
   auto &fes = const_cast<mfem::ParFiniteElementSpace &>(nd_fespace.Get());
-  mfem::Vector kf(3);
-  kf = 0.0;
-  if (src.kf.Size() == 3)
-  {
-    kf = src.kf;
-    if (src.kf_scaled)
-    {
-      kf *= omega;
-    }
-  }
+  const auto kf = GetFloquetWaveVector(omega);
   g.SetSize(fes.GetTrueVSize());
   g.UseDevice(true);
   mfem::Array<int> vdofs;
@@ -327,7 +315,7 @@ void PlaneWaveOperator::GetIncidentField(int idx, double omega,
           for (int d = 0; d < 3; d++)
           {
             phase += src.direction(d) * (x(d) - src.origin(d));
-            phase_f += kf(d) * x(d);
+            phase_f += kf[d] * x(d);
           }
           phase = phase * omega / src.c - phase_f;
           const double f =
@@ -855,6 +843,7 @@ bool PlaneWaveOperator::AddExcitationVector(int idx, double omega, const Complex
 void PlaneWaveOperator::SetUpBackground(const MaterialOperator &mat_op,
                                         const FiniteElementSpace &nd_fespace)
 {
+  this->mat_op = &mat_op;
   // The incident field only enters the right-hand side through the elements outside of the
   // total-field region which are coupled to it, and it is the plane wave of a homogeneous
   // medium: these elements must have one isotropic, lossless, non-dispersive material. Each
@@ -965,11 +954,6 @@ void PlaneWaveOperator::SetUpBackground(const MaterialOperator &mat_op,
     }
 
     src.c = std::sqrt(muinv_max / eps_max);
-    if (mat_op.HasWaveVector())
-    {
-      src.kf = mat_op.GetWaveVector();
-      src.kf_scaled = mat_op.HasFloquetFrequencyScaling();
-    }
     Mpi::Print(" Plane wave {:d}: background relative permittivity = {:.3e}, relative "
                "permeability = {:.3e}\n",
                idx, eps_max, 1.0 / muinv_max);
@@ -1072,6 +1056,8 @@ void PlaneWaveOperator::CheckPeriodicity(const config::PeriodicBoundaryData &per
     a.push_back(std::move(t));
   }
 
+  const bool scaled =
+      mat_op && mat_op->HasWaveVector() && mat_op->HasFloquetFrequencyScaling();
   for (const auto &[idx, src] : sources)
   {
     // The largest mismatch over the frequencies of the sweep, and its message.
@@ -1079,35 +1065,27 @@ void PlaneWaveOperator::CheckPeriodicity(const config::PeriodicBoundaryData &per
     std::string worst_msg;
     for (const double w : omega)
     {
-      mfem::Vector kf(3);
-      kf = 0.0;
-      if (src.kf.Size() == 3)
-      {
-        kf = src.kf;
-        if (src.kf_scaled)
-        {
-          kf *= w;
-        }
-      }
+      const auto kf = GetFloquetWaveVector(w);
       mfem::Vector dk(src.direction);
       dk *= w / src.c;
-      dk -= kf;
+      for (int d = 0; d < 3; d++)
+      {
+        dk(d) -= kf[d];
+      }
       double mismatch = 0.0;
       for (const auto &t : a)
       {
         // A fixed k_F may differ from the tangential wave vector by a reciprocal lattice
         // vector, while a k_F which scales with the frequency must match it.
         const double phase = dk * t;
-        mismatch = std::max(mismatch,
-                            std::abs(src.kf_scaled
-                                         ? phase
-                                         : std::remainder(phase, 2.0 * std::numbers::pi)));
+        mismatch = std::max(
+            mismatch,
+            std::abs(scaled ? phase : std::remainder(phase, 2.0 * std::numbers::pi)));
       }
       if (mismatch > 1.0e-6)
       {
         mfem::Vector k(src.direction);
         k *= w / src.c / mesh_scale;
-        kf *= 1.0 / mesh_scale;
         const auto msg = fmt::format(
             "Plane wave {:d}: the incident field is not quasi-periodic with the Floquet "
             "wave vector across the periodic boundaries at {:.6e} GHz (phase mismatch "
@@ -1115,9 +1093,10 @@ void PlaneWaveOperator::CheckPeriodicity(const config::PeriodicBoundaryData &per
             "Floquet wave vector [{:.6e}, {:.6e}, {:.6e}] (zero if not given) must be the "
             "part of the wave vector of the plane wave [{:.6e}, {:.6e}, {:.6e}] along the "
             "periodic directions{}",
-            idx, w * unit_GHz, mismatch, kf(0), kf(1), kf(2), k(0), k(1), k(2),
-            src.kf_scaled ? ", with \"FloquetReferenceFrequency\""
-                          : ", up to a reciprocal lattice vector");
+            idx, w * unit_GHz, mismatch, kf[0] / mesh_scale, kf[1] / mesh_scale,
+            kf[2] / mesh_scale, k(0), k(1), k(2),
+            scaled ? ", with \"FloquetReferenceFrequency\""
+                   : ", up to a reciprocal lattice vector");
         MFEM_VERIFY(mismatch <= 1.0e-2, msg << "!");
         if (mismatch > worst)
         {
