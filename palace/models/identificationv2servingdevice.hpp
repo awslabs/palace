@@ -52,10 +52,29 @@ struct DevicePieces
   std::vector<DeviceSite> sites;
   double radius = 0.0, tie_tolerance = 0.0;
 };
+// `wanted` (PROTOTYPE, class one: a rank's own pieces): empty: every segment, as before;
+// else one flag a P4 segment: pieces only of the wanted segments, in the whole list's
+// order, each the whole list's piece bit for bit (a piece reads its own segment, its
+// chain's cuts and its cover's cuts, which are formed from every segment as before); a
+// site only where every adjacent segment the whole list gives it is wanted (its in / out
+// pieces are then the whole list's; indices are this list's), else dropped. `grid`
+// (PROTOTYPE, class one): the candidate grid the sites' owners are found on (the batch's:
+// ServingSegmentGrid with this `wanted`); none: a grid over all segments, as before.
 DevicePieces DevicePiecesOf(const owners::BroadcastGeometry &geometry,
                             const CellClassTable &table, const HandOver &handover,
                             std::span<const std::int64_t> owner_row,
-                            const CellClassifier &classify, double to_um);
+                            const CellClassifier &classify, double to_um,
+                            std::span<const std::uint8_t> wanted = {},
+                            const owners::SegmentGrid *grid = nullptr);
+// THE SEGMENTS A RANK'S ELEMENTS CAN REACH (PROTOTYPE, class one): one flag a P4 segment:
+// 1 iff its box lies, in every coordinate, within the cut-cell rule's reach of the rank's
+// element box (cutcell::ElementsReachOf with the radius R, the tie tolerance delta and a
+// scale no smaller than any list's cut from these segments) plus a slack of 1e-6 of that
+// scale: a piece's end computed along its segment leaves the segment's box by round-off
+// only, so every rule segment and point site the rule's builder can take for a local
+// element comes from a flagged segment. The root passes no flags (its list is the whole).
+std::vector<std::uint8_t> DeviceSegmentsWanted(const owners::BroadcastGeometry &geometry,
+                                               const mfem::ParMesh &mesh);
 
 // THE DEVICE CELLS OF FIELD PART f (W5b): the pieces as the cut-cell rule's segments, a
 // piece's slot by its class at f (Class): n + 1 + k where the class is a SERVED record k
@@ -76,10 +95,19 @@ struct DeviceCells
   std::vector<std::int64_t> record;
   std::int64_t boundary_wedges = 0;
   double radius = 0.0, tie_tolerance = 0.0;
+  double scale = 0.0;  // the whole list's (cutcell::SegmentsScale); 0: this is the whole
 };
 DeviceCells DeviceCellsAt(const DevicePieces &pieces, const CellClassifier &classify,
                           const CellClassTable &table,
                           std::span<const std::uint8_t> record_served, std::size_t f);
+// A PART'S CELLS CUT TO A RANK TAKE WHAT IS THE WHOLE LIST'S FROM THE ROOT (PROTOTYPE,
+// class one; collective): the root's cells are the whole list's (its pieces were formed
+// with every segment wanted); its slots, record and the whole list's scale replace every
+// other rank's own (a rank's used slots are a subset: the per-slot sums over the ranks go
+// by the slot's position in the whole list's); boundary_wedges stays the rank's (read on
+// the root alone). dim: the mesh's space dimension (the builder's scale reads that many
+// coordinates). std::logic_error on every rank: the root's slots and records differ.
+void ShareWholeDeviceCells(MPI_Comm comm, DeviceCells &cells, int dim);
 
 // TWO PARTS' CELLS ARE THE SAME (ruling WR-R33 (2)) when their radius, tie tolerance and
 // segments' end points are equal bit for bit and their slots (the segments' and the wanted,

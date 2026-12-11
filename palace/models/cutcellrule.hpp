@@ -66,6 +66,11 @@ public:
   int Slot() const { return slot; }
   int Dimension() const { return dimension; }
   bool Empty() const { return segments.empty(); }
+  // The segments' count, a segment's slot and the tie tolerance (the multi-slot routine's
+  // one-pass minima and its sub-elements' lists read them).
+  std::size_t Size() const { return segments.size(); }
+  int SegmentSlot(std::size_t k) const { return segments[k].slot; }
+  double TieTolerance() const { return tie_tolerance; }
 
   // The indicator at a physical point.
   bool Contains(const double *x) const;
@@ -134,9 +139,13 @@ struct PartitionWork
 // THE ROUTINE FOR SEVERAL OWNED SLOTS AT ONCE (PRUNED; ruling WR-R33): rules[i] and the
 // return's [i] = BuildElementRules(T, the cell of `cell`'s segments owning slots[i], ...)
 // BIT FOR BIT (`cell`'s own slot is not read), the geometry formed once for every slot: the
-// root ball's near segments, each sub-element ball's minima per slot (SlotMinima), each
-// sampled point's nearest distance and foot (Nearest); a sub-element is refined while a
-// slot leaves it undecided and carries the slots it is undecided for. Slots distinct.
+// root ball's near segments, each sub-element ball's minima per slot (SlotMinima's, in one
+// pass over the segments within reach of the ball: the minimum a slot group, then the best
+// and the second best over the groups), each sampled point's nearest distance and foot
+// (Nearest's, over the sub-element's segments within reach); a sub-element is refined
+// while a slot leaves it undecided and carries the slots it is undecided for and the
+// segments within radius + 2 r + tie_tolerance of its ball (a segment beyond that reach
+// decides nothing inside the ball). Slots distinct.
 std::vector<bool> BuildSlotRules(mfem::ElementTransformation &T, const CellIndicator &cell,
                                  const std::vector<int> &slots, int rule_order,
                                  std::vector<ElementRules> &rules, PartitionWork &work);
@@ -237,7 +246,8 @@ PartitionCellRules BuildPartitionCellRules(const mfem::ParFiniteElementSpace &fe
                                            const std::vector<Segment> &segments,
                                            double radius, double tie_tolerance,
                                            const std::vector<int> &slots,
-                                           bool axisymmetric = false);
+                                           bool axisymmetric = false,
+                                           double whole_scale = 0.0);
 // THE RULES OF NEW CELLS FROM HELD RULES (ruling WR-R41 (2)): BuildPartitionCellRules of
 // the same arguments BIT FOR BIT (every element, slot index, point and weight), but an
 // element whose rule order and near segments are those `held` keeps at it (end points bit
@@ -250,7 +260,28 @@ PartitionCellRules RebuildPartitionCellRules(
     const mfem::ParFiniteElementSpace &fespace, const std::vector<Segment> &segments,
     double radius, double tie_tolerance, const std::vector<int> &slots,
     PartitionCellRules &&held, const std::vector<Segment> &held_segments,
-    const std::vector<int> &held_slots, bool axisymmetric = false);
+    const std::vector<int> &held_slots, bool axisymmetric = false,
+    double whole_scale = 0.0);
+// A SEGMENT LIST CUT TO A RANK (the builder reads of its segments only those within reach
+// of the rank's elements): `segments` may be any sub-list of a whole list, in the whole
+// list's order, that holds every segment whose box lies within ElementsReachOf(..).reach
+// of the box [lo, hi] in every coordinate, when whole_scale = SegmentsScale(the whole
+// list): the rules are then the whole list's BIT FOR BIT (the same reach, the same taken
+// segments, each element's near segments in the same order). whole_scale 0: `segments` is
+// the whole list. SegmentsScale: the largest absolute end coordinate of the segments (the
+// builder's own expressions; 0 for none). ElementsReachOf: the box of the local elements'
+// ball centres (lo > hi: no element) and the builder's reach of its largest ball with the
+// scale max(1, the centres', segments_scale): a segments_scale no smaller than the whole
+// list's gives a reach no smaller than the builder's.
+double SegmentsScale(const std::vector<Segment> &segments, int dim);
+struct ElementsReach
+{
+  std::array<double, 3> lo, hi;
+  double reach = 0.0;
+  int dim = 3;
+};
+ElementsReach ElementsReachOf(const mfem::ParMesh &mesh, double radius,
+                              double tie_tolerance, double segments_scale);
 std::vector<std::array<double, 2>>
 ApplyPartitionCellRules(const PartitionCellRules &rules,
                         const mfem::ParFiniteElementSpace &fespace, const CellIntegrand &q,

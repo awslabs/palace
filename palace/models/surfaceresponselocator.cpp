@@ -4,8 +4,11 @@
 #include "surfaceresponselocator.hpp"
 
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <cstdlib>
 #include <limits>
+#include <numeric>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -48,6 +51,154 @@ int LocatorExchangeBlockQueries(MPI_Comm comm)
               "PALACE_RESPONSE_EXCHANGE_BLOCK_QUERIES must be a positive point count "
               "(default 4096)!");
   return static_cast<int>(value);
+}
+
+RoutingBoxGrid::RoutingBoxGrid(const std::vector<double> &routing, int ranks, int boxes,
+                               int dimension_, double tolerance_)
+  : dimension(dimension_), tolerance(tolerance_)
+{
+  all_ranks.resize(static_cast<std::size_t>(ranks));
+  std::iota(all_ranks.begin(), all_ranks.end(), 0);
+  // The used boxes, widened, rank after rank; their union.
+  struct Wide
+  {
+    int rank;
+    std::array<double, 3> min, max;
+  };
+  std::vector<Wide> wide;
+  lo.fill(std::numeric_limits<double>::infinity());
+  hi.fill(-std::numeric_limits<double>::infinity());
+  for (int r = 0; r < ranks; r++)
+  {
+    for (int b = 0; b < boxes; b++)
+    {
+      const double *v = routing.data() + 6 * (static_cast<std::size_t>(r) * boxes + b);
+      Wide w{r, {}, {}};
+      bool used = true;
+      for (int d = 0; d < dimension; d++)
+      {
+        w.min[d] = v[d] - tolerance, w.max[d] = v[3 + d] + tolerance;
+        scan_all = scan_all || std::isnan(w.min[d]) || std::isnan(w.max[d]);
+        used = used && w.min[d] <= w.max[d];
+      }
+      if (!used)
+      {
+        continue;  // it contains no point at any tolerance up to this one
+      }
+      for (int d = 0; d < dimension; d++)
+      {
+        lo[d] = std::min(lo[d], w.min[d]), hi[d] = std::max(hi[d], w.max[d]);
+      }
+      wide.push_back(w);
+    }
+  }
+  if (scan_all || wide.empty())
+  {
+    offsets.assign(2, 0);  // one cell of no rank (scan_all: Candidates gives every rank)
+    return;
+  }
+  // The cells a dimension: the cube root of the boxes' count (at most 64), halved while
+  // the cells' lists would hold more than 64 ranks a box.
+  const auto cells_of = [&](const Wide &w, int d)
+  { return std::pair<int, int>{CellOf(w.min[d], d), CellOf(w.max[d], d)}; };
+  int m = std::clamp(static_cast<int>(std::ceil(std::cbrt(double(wide.size())))), 1, 64);
+  for (;; m /= 2)
+  {
+    for (int d = 0; d < 3; d++)
+    {
+      const bool flat = d >= dimension || !(hi[d] > lo[d]) || !std::isfinite(hi[d] - lo[d]);
+      n[d] = flat ? 1 : m;
+      inv[d] = flat ? 0.0 : n[d] / (hi[d] - lo[d]);
+    }
+    double entries = 0.0;
+    for (const Wide &w : wide)
+    {
+      double cells = 1.0;
+      for (int d = 0; d < dimension; d++)
+      {
+        const auto [c0, c1] = cells_of(w, d);
+        cells *= double(c1 - c0 + 1);
+      }
+      entries += cells;
+    }
+    if (m <= 1 || entries <= 64.0 * double(wide.size()))
+    {
+      break;
+    }
+  }
+  // Two passes (count, fill): the ranks come increasing; a rank once a cell.
+  const std::size_t cells = static_cast<std::size_t>(n[0]) * n[1] * n[2];
+  for (const bool fill : {false, true})
+  {
+    std::vector<int> last(cells, -1), cursor(fill ? offsets : std::vector<int>());
+    if (!fill)
+    {
+      offsets.assign(cells + 1, 0);
+    }
+    for (const Wide &w : wide)
+    {
+      std::array<std::pair<int, int>, 3> c = {{{0, 0}, {0, 0}, {0, 0}}};
+      for (int d = 0; d < dimension; d++)
+      {
+        c[d] = cells_of(w, d);
+      }
+      for (int i = c[0].first; i <= c[0].second; i++)
+      {
+        for (int j = c[1].first; j <= c[1].second; j++)
+        {
+          for (int k = c[2].first; k <= c[2].second; k++)
+          {
+            const std::size_t cell = (static_cast<std::size_t>(i) * n[1] + j) * n[2] + k;
+            if (last[cell] == w.rank)
+            {
+              continue;
+            }
+            last[cell] = w.rank;
+            fill ? void(cell_ranks[cursor[cell]++] = w.rank) : void(offsets[cell + 1]++);
+          }
+        }
+      }
+    }
+    if (!fill)
+    {
+      std::partial_sum(offsets.begin(), offsets.end(), offsets.begin());
+      cell_ranks.resize(static_cast<std::size_t>(offsets.back()));
+    }
+  }
+}
+
+int RoutingBoxGrid::CellOf(double x, int d) const
+{
+  // Monotone in x (a subtraction, a product by a positive number, a floor, a clamp): a
+  // point between a box's widened bounds lies in a cell between the bounds' cells.
+  const double c = std::floor((x - lo[d]) * inv[d]);
+  return !(c > 0.0) ? 0 : (c >= double(n[d] - 1)) ? n[d] - 1 : static_cast<int>(c);
+}
+
+std::pair<const int *, const int *>
+RoutingBoxGrid::Candidates(const std::array<double, 3> &point) const
+{
+  std::size_t cell = 0;
+  bool outside = false;
+  for (int d = 0; d < dimension; d++)
+  {
+    if (scan_all || std::isnan(point[d]))
+    {
+      return AllRanks();
+    }
+    outside = outside || point[d] < lo[d] || point[d] > hi[d];
+    cell = cell * static_cast<std::size_t>(n[d]) +
+           static_cast<std::size_t>(CellOf(point[d], d));
+  }
+  for (int d = dimension; d < 3; d++)
+  {
+    cell *= static_cast<std::size_t>(n[d]);
+  }
+  if (outside)
+  {
+    return {nullptr, nullptr};
+  }
+  return {cell_ranks.data() + offsets[cell], cell_ranks.data() + offsets[cell + 1]};
 }
 
 long long int LocatorExchangeRounds(std::size_t local_count, int block_queries,

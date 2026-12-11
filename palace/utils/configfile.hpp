@@ -1873,6 +1873,13 @@ public:
     // (palace/models/identificationv2.hpp). Not a parked option: not in developer_options.
     bool identification_v2 = false;
 
+    // PROTOTYPE ONLY (lane cost-proto-s, form V3; rulings CP-R18, CP-R19, CP-R21; never
+    // product code: the product form has no key): where the stored 3D models are placed
+    // ("IdentificationV2Placing"; needs "IdentificationV2": true): 0 "All" (default: every
+    // placement, today's bytes), 1 "ByEnergy", 2 "ByEnergyForced", 3 "ByEnergyRuns",
+    // 4 "ByEnergyRunsForced" (identv2::kPlacing* in identificationv2servingplacing.hpp).
+    int identification_v2_placing = 0;
+
     // The old route's keys this block gives ("Magnetic", "ConductorConsistency",
     // "TraceCoupling", "MortarOversampling", "SolveTol", "AllowElectricOnlyFallback"),
     // in that order: an eigenmode or driven run holding identification v2's route refuses

@@ -5,6 +5,7 @@
 #include <array>
 #include <cmath>
 #include <functional>
+#include <limits>
 #include <map>
 #include <memory>
 #include <string>
@@ -1421,6 +1422,28 @@ TEST_CASE("IdentificationV2 serving THE CELL FORM'S STORED SIDE: a^T D a over th
   CHECK_THROWS_AS(OwnedCellEnergy(held.builds.at(kOneGroup).cell,
                                   out[0].fields[0].amplitudes, std::vector<int>{0}),
                   std::logic_error);
+}
+
+TEST_CASE("IdentificationV2 serving THE CHUNK'S BYTES: a rank's chunk in stored triangles "
+          "from its bytes and the batch's field parts",
+          "[identificationv2][Serial]")
+{
+  // ChunkTriangleBudget: floor(rank_bytes / (once + a_part x parts)), at least 1, never
+  // above the settings' budget; the settings' budget where nothing is measured or where
+  // it is below one (every placement a chunk of its own).
+  const double MiB = 1048576.0;
+  REQUIRE((kChunkBytesLines.once == 2048.0 && kChunkBytesLines.a_part == 224.0));
+  CHECK(ChunkTriangleBudget(1000000, 2, kChunkBytesLines, 36.5 * MiB) == 15333);
+  CHECK(ChunkTriangleBudget(1000000, 6, kChunkBytesLines, 36.5 * MiB) == 11283);
+  CHECK(ChunkTriangleBudget(1000000, 1, kChunkBytesProjected, 944.0e6) == 1000000);
+  CHECK(ChunkTriangleBudget(1000000, 1, kChunkBytesProjected, 943.0e3) == 998);
+  CHECK(ChunkTriangleBudget(1000000, 64, kChunkBytesLines, 1000.0) == 1);
+  CHECK(ChunkTriangleBudget(5, 2, kChunkBytesLines, 1.0e12) == 5);
+  CHECK(ChunkTriangleBudget(0, 2, kChunkBytesLines, 1.0e9) == 0);
+  for (const double bad : {0.0, -1.0, std::numeric_limits<double>::quiet_NaN()})
+  {
+    CHECK(ChunkTriangleBudget(1000, 2, kChunkBytesLines, bad) == 1000);
+  }
 }
 
 }  // namespace palace::identv2

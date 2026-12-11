@@ -18,6 +18,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include "models/identificationv2readingpack.hpp"
 #include "models/identificationv2sites.hpp"
 #include "models/identificationv2stageb.hpp"
 
@@ -712,7 +713,8 @@ PointReading ReadWithBands(const Guard &guard, const ChainReading &res,
 // classify(chains) [10ah:1352-1363]: the guard set once (begin(): the stated domain X, else
 // the largest absolute coordinate of every chain), then per chain StageA and StageB with
 // its context nodes and metal_left; StageB keeps the guard's X (res['guard_X']).
-std::vector<ChainReading> Classify(const StatementInput &input, GuardSink *sink)
+std::vector<ChainReading> Classify(const StatementInput &input, GuardSink *sink,
+                                   const RootSpread *spread)
 {
   double X = input.X;
   for (std::size_t k = 0; !(input.X > 0.0) && k < input.chains.size(); k++)
@@ -722,9 +724,29 @@ std::vector<ChainReading> Classify(const StatementInput &input, GuardSink *sink)
       X = std::max(X, std::abs(v));
     }
   }
-  const Guard guard(X, sink);
   std::vector<ChainReading> out;
   out.reserve(input.chains.size());
+  if (spread && !sink)
+  {
+    // A chain's reading is a function of X, the chain and its context nodes alone: the
+    // chains go over the ranks, each with its own numbers, and come back in their order.
+    std::vector<std::string> items;
+    items.reserve(input.chains.size());
+    for (std::size_t k = 0; k < input.chains.size(); k++)
+    {
+      items.push_back(PackChainReadingItem(X, input.chains[k],
+                                           (k < input.others.size())
+                                               ? std::span<const double>(input.others[k])
+                                               : std::span<const double>()));
+    }
+    for (const std::string &packed : spread->Run(SpreadKind::kChainReading, items))
+    {
+      SpreadReader in{packed};
+      out.push_back(UnpackChainReading(in));
+    }
+    return out;
+  }
+  const Guard guard(X, sink);
   for (std::size_t k = 0; k < input.chains.size(); k++)
   {
     const StatementChain &chain = input.chains[k];

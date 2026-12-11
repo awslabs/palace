@@ -14,6 +14,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -26,6 +27,8 @@
 #include "models/identificationv2fold.hpp"
 #include "models/identificationv2foldframe.hpp"
 #include "models/identificationv2geometry.hpp"
+#include "models/identificationv2spread.hpp"
+#include "utils/communication.hpp"
 #include "utils/npyarray.hpp"
 #include "utils/outputfile.hpp"
 
@@ -394,6 +397,65 @@ TEST_CASE("IdentificationV2 fold reads the in-tree fixture as the goldens",
     CAPTURE(n.gold, n.cpp, n.matched, n.differ, n.first);
     CHECK(n.Pass());
   }
+}
+
+TEST_CASE("IdentificationV2 fold readings made over the ranks are the one-by-one loop's",
+          "[identificationv2][Serial][Parallel]")
+{
+  // DecideFolds with the root's spread (each edge's flood on the root, the rest of its
+  // reading on a rank from the packed flood and the guard's state: kind kFoldSections)
+  // against DecideFolds without one: every member of every reading, the margins among
+  // them, and the classes after. Collective: every rank opens the session; the root reads.
+  const auto same = [](const FoldReading &a, const FoldReading &b)
+  {
+    bool margins = a.margins.size() == b.margins.size();
+    for (std::size_t i = 0; margins && i < a.margins.size(); i++)
+    {
+      margins = a.margins[i].site == b.margins[i].site &&
+                a.margins[i].inside_max == b.margins[i].inside_max &&
+                a.margins[i].outside_min == b.margins[i].outside_min &&
+                a.margins[i].inside == b.margins[i].inside;
+    }
+    return margins && a.edge == b.edge && a.diel == b.diel && a.ends == b.ends &&
+           a.answer == b.answer && a.kind == b.kind && a.after == b.after &&
+           a.code_at_M == b.code_at_M && a.orient == b.orient && a.nseg == b.nseg &&
+           a.nV == b.nV && a.nkept == b.nkept && a.branch == b.branch &&
+           std::memcmp(&a.turn_deg, &b.turn_deg, sizeof(double)) == 0 &&
+           std::memcmp(&a.kept_length, &b.kept_length, sizeof(double)) == 0 &&
+           a.branch_tie == b.branch_tie && a.walks == b.walks && a.tie_bound == b.tie_bound;
+  };
+  const bool root = Mpi::Root(MPI_COMM_WORLD);
+  std::size_t readings = 0;
+  for (const std::string name :
+       {"nc-hang-q", "nc-red1", "tree4", "tree5", "bump4", "stag1e-10"})
+  {
+    CAPTURE(name);
+    const FixtureSet f = ReadFixture(name);
+    EdgeClassification c0 = ClassifyBoundaryTriangles(TrianglesOf(f.a), f.X, f.R);
+    EdgeClassification c1 = c0;
+    const FoldDecision one = DecideFolds(c0, f.X, f.R);
+    RootSpread spread(MPI_COMM_WORLD);
+    FoldDecision over;
+    if (root)
+    {
+      over = DecideFolds(c1, f.X, f.R, &spread);
+    }
+    spread.Finish();
+    if (root)
+    {
+      REQUIRE(over.edges.size() == one.edges.size());
+      std::size_t equal = 0;
+      for (std::size_t i = 0; i < one.edges.size(); i++)
+      {
+        equal += same(one.edges[i], over.edges[i]);
+      }
+      CHECK(equal == one.edges.size());
+      CHECK(c1.edge_class == c0.edge_class);
+      CHECK(c1.diel_class == c0.diel_class);
+      readings += one.edges.size();
+    }
+  }
+  CHECK((!root || readings > 0));
 }
 
 TEST_CASE("IdentificationV2 fold reads a hanging node off its side by round-off as on it",
