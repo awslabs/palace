@@ -12,6 +12,7 @@
 #include <complex>
 #include <memory>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 #include "linalg/blockcyclic.hpp"
 #include "linalg/mumpsschur.hpp"
@@ -237,6 +238,20 @@ private:
   std::vector<Node> nodes;
   std::vector<Layout> layout;
   std::vector<Front> fronts;
+
+  // The entries that each level of fronts receives, by the same loops at every
+  // factorization: once planned (by records with their rows), the entries sent to each
+  // process and received from each, and where those received go in this process's front,
+  // in their order (runs of consecutive local indices: the first, and its length), so that
+  // the next factorizations send their values alone. A level that the leaves send to is
+  // planned again when the leaves move to other processes.
+  struct LevelPlan
+  {
+    bool valid = false;
+    std::vector<int> send, recv;
+    std::vector<std::pair<long long, int>> runs;
+  };
+  std::vector<LevelPlan> plans;
 };
 
 using HierarchicalSchurSolver = HierarchicalSchurSolverT<double>;
