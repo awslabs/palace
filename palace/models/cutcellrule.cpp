@@ -584,11 +584,12 @@ void AddRule(const SubElement &s, const mfem::IntegrationRule &ir, double scale,
 // AddRule's sampled form for the undecided slots `open` of one sub-element at once: each
 // point's nearest distance and foot slot formed once, as
 // CellIndicator::Nearest forms them but over `list`, the segments of `near` that the
-// sub-element's ball reads (BuildSlotRules): a segment not in it is farther than radius +
-// tie_tolerance from every point of the ball, so neither a nearest distance within the
-// radius nor its ties read it; the point enters, at each level l with k = kLevels[l], the
-// rule of the one open slot that is its foot within the radius: what AddRule with that
-// slot's cell adds there, point for point.
+// sub-element's ball reads (BuildSlotRules), or by Nearest itself (the indicator's tree)
+// when the list is longer than CellIndicator::kTreeFrom: a segment not in it is farther
+// than radius + tie_tolerance from every point of the ball, so neither a nearest distance
+// within the radius nor its ties read it; the point enters, at each level l with k =
+// kLevels[l], the rule of the one open slot that is its foot within the radius: what
+// AddRule with that slot's cell adds there, point for point.
 void AddSampledRules(const SubElement &s, const mfem::IntegrationRule &ir, double scale,
                      int k, ElementMap &map, const CellIndicator &near,
                      const std::vector<std::uint32_t> &list, std::vector<double> &distance,
@@ -605,16 +606,25 @@ void AddSampledRules(const SubElement &s, const mfem::IntegrationRule &ir, doubl
     map.Map(xi, x);
     double best = std::numeric_limits<double>::infinity();
     int foot = std::numeric_limits<int>::max();
-    for (std::size_t n = 0; n < list.size(); n++)
+    if (list.size() > CellIndicator::kTreeFrom)
     {
-      distance[n] = near.Distance(x, list[n]);
-      best = std::min(best, distance[n]);
+      // A long list: the indicator's own search over all its segments (its tree): the
+      // same nearest distance within the radius and the same foot.
+      near.Nearest(x, best, foot);
     }
-    for (std::size_t n = 0; best <= near.Radius() && n < list.size(); n++)
+    else
     {
-      if (distance[n] <= best + near.TieTolerance())
+      for (std::size_t n = 0; n < list.size(); n++)
       {
-        foot = std::min(foot, near.SegmentSlot(list[n]));
+        distance[n] = near.Distance(x, list[n]);
+        best = std::min(best, distance[n]);
+      }
+      for (std::size_t n = 0; best <= near.Radius() && n < list.size(); n++)
+      {
+        if (distance[n] <= best + near.TieTolerance())
+        {
+          foot = std::min(foot, near.SegmentSlot(list[n]));
+        }
       }
     }
     work.points++;

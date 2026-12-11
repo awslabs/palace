@@ -152,4 +152,68 @@ TEST_CASE(
   }
 }
 
+// The sampled points' long lists: a denser edge (1,600 pieces a line) puts far more than
+// CellIndicator::kTreeFrom segments within reach of every sampled sub-element, so those
+// points are read by the indicator's own search, and the sparse line's sub-elements keep
+// short lists that are scanned: BuildSlotRules against BuildElementRules slot by slot, bit
+// for bit, on plain and curved tetrahedra.
+TEST_CASE("CutCellRule work the sampled points' long lists by the tree equal the slots one "
+          "at a time",
+          "[CutCell][Serial]")
+{
+  const double R = 0.05, tol = 1e-12;
+  const std::vector<int> slots = {0, 1, 2, 3, 4, 5};
+  for (const int nodes : {0, 2})
+  {
+    mfem::Mesh mesh = CoarseMesh(3, nodes);
+    std::vector<Segment> segments;
+    for (const Segment &s : DenseEdge(3))
+    {
+      if (s.first[1] > 0.8)
+      {
+        segments.push_back(s);  // the sparse line as it is
+        continue;
+      }
+      for (int k = 0; k < 4; k++)  // each dense piece in four
+      {
+        Segment quarter = s;
+        for (int d = 0; d < 3; d++)
+        {
+          quarter.first[d] = s.first[d] + 0.25 * k * s.direction[d];
+          quarter.direction[d] = 0.25 * s.direction[d];
+        }
+        segments.push_back(quarter);
+      }
+    }
+    const CellIndicator cell(segments, R, tol, slots[0], 3);
+    mfem::IsoparametricTransformation T;
+    std::vector<cutcell::ElementRules> together;
+    cutcell::PartitionWork work;
+    std::size_t points = 0, different = 0;
+    for (int e = 0; e < mesh.GetNE(); e++)
+    {
+      mesh.GetElementTransformation(e, &T);
+      const int order = cutcell::FieldRuleOrder(2, T);
+      const auto built = cutcell::BuildSlotRules(T, cell, slots, order, together, work);
+      for (std::size_t i = 0; i < slots.size(); i++)
+      {
+        mesh.GetElementTransformation(e, &T);
+        cutcell::ElementRules alone;
+        const bool one = cutcell::BuildElementRules(
+            T, CellIndicator(segments, R, tol, slots[i], 3), order, alone);
+        different += (built[i] != one) ? 1 : 0;
+        for (int l = 0; l < 2; l++)
+        {
+          different += RuleDifference(together[i].level[l], alone.level[l]);
+          points += static_cast<std::size_t>(alone.level[l].GetNPoints());
+        }
+      }
+    }
+    INFO("nodes " << nodes << " points " << points << " sampled " << work.points);
+    CHECK(different == 0);
+    CHECK(points > 0);
+    CHECK(work.points > 0);
+  }
+}
+
 }  // namespace palace
