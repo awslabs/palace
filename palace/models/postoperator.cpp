@@ -2238,8 +2238,9 @@ void PostOperator<solver_t>::MeasureFloquetPortsPlaneWave() const
     // E_s = E - E_inc at the illuminated port, where the incident wave is incoming, and the
     // total field at the others, where it is outgoing. They are normalized to the incident
     // wave: its power, the sum over its TE and TM parts of the projection of E_inc on the
-    // illuminated port, and the phase of its larger part (TE if equal), so that a TE or TM
-    // plane wave gives the S-parameters of the same Floquet port excitation.
+    // illuminated port, and its phase along the polarization of the plane wave, so that a
+    // TE or TM plane wave gives the S-parameters of the same Floquet port excitation, up to
+    // the sign of the polarization along the TE or TM unit vector of the port.
     MFEM_VERIFY(Es, "Missing scattered field for the Floquet port S-parameters!");
     const auto &floquet_port_op = fem_op->GetFloquetPortOp();
     const auto &src = fem_op->GetPlaneWaveOp().GetSource(measurement_cache.ex_idx);
@@ -2258,24 +2259,34 @@ void PostOperator<solver_t>::MeasureFloquetPortsPlaneWave() const
     {
       S -= S_s.at(key);
     }
+    // The incident wave has the phase of the incident field along its own polarization
+    // p: its parts are S_q = c_q (p . e_q) e^{i phi} with c_q > 0, so sum_q (p . e_q) S_q
+    // has the phase phi for any polarization, which is continuous in the polarization.
     double power = 0.0;
-    std::complex<double> S_ref = 0.0;
-    bool ref_te = false;
-    for (const auto &[key, S] : S_inc)
+    std::complex<double> s = 0.0;
+    for (const auto &order : port_in.GetOrders())
     {
-      power += std::norm(S);
-      const bool is_te = std::get<2>(key);
-      const double r = std::abs(S), r_ref = std::abs(S_ref);
-      if (r > r_ref * (1.0 + 1.0e-12) || (is_te && !ref_te && r >= r_ref * (1.0 - 1.0e-12)))
+      for (bool is_te : {true, false})
       {
-        S_ref = S;
-        ref_te = is_te;
+        if (const auto it = S_inc.find({order.m, order.n, is_te}); it != S_inc.end())
+        {
+          power += std::norm(it->second);
+          s += (src.polarization * order.e_pol[is_te ? 0 : 1]) * it->second;
+        }
       }
     }
-    MFEM_VERIFY(power > 0.0,
-                "The plane wave is not an order with power of the Floquet port "
-                    << *illuminated << " it enters through!");
-    const std::complex<double> a_inc = std::sqrt(power) * S_ref / std::abs(S_ref);
+    // The incident plane wave carries the power E_0^2 |khat . n| |Gamma| / (2 Z) through
+    // the port, with Z = mu_r c the impedance of the background. Without its order among
+    // the output orders of the port (MaxOrder), the projections are discretization noise.
+    const double power_inc = src.amplitude * src.amplitude *
+                             std::abs(src.direction * port_in.GetNormal()) *
+                             port_in.GetArea() / (2.0 * src.mu_r * src.c);
+    MFEM_VERIFY(std::abs(power - power_inc) <= 0.1 * power_inc && std::abs(s) > 0.0,
+                "The incident wave of plane wave "
+                    << measurement_cache.ex_idx << " on Floquet port " << *illuminated
+                    << " carries the power " << power << " instead of " << power_inc
+                    << ": its order must be an output order of the port (MaxOrder)!");
+    const std::complex<double> a_inc = std::sqrt(power) * s / std::abs(s);
 
     measurement_cache.floquet_circular_output = false;
     for (const auto &[idx, port] : floquet_port_op)

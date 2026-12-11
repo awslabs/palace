@@ -146,10 +146,17 @@ along none of them, are its reflection and transmission coefficients in each dif
 order: the projections of the scattered field on the orders of the illuminated port, and
 those of the total field on the orders of the other ports, relative to the incident wave.
 The incident wave is the projection of the incident field on the illuminated port,
-normalized to unit power, with the phase of its larger TE or TM part (TE if they are
-equal), so that a TE or TM plane wave gives the same S-parameters as the Floquet port
-excitation with the same polarization, and ``\sum |S|^2 = 1`` for a lossless structure.
-They are not written when the plane wave enters the domain through none of the ports, for
+normalized to unit power, with the phase of the incident field along the polarization
+``\hat{\bm{p}}`` of the plane wave, the phase of
+``\sum_q (\hat{\bm{p}}\cdot\hat{\bm{e}}_q) S_q`` over its TE and TM parts ``S_q``, with
+``\hat{\bm{e}}_q`` the TE and TM unit vectors of the port. This phase is continuous in the
+polarization, and a TE or TM plane wave gives the S-parameters of the Floquet port
+excitation with the same polarization, times the sign of
+``\hat{\bm{p}}\cdot\hat{\bm{e}}_q``. For a lossless structure, ``\sum |S|^2 = 1``. The
+illuminated port must have the background material of the plane wave, and the order of
+the plane wave must be one of its output orders (see
+[`"MaxOrder"`](../config/reference.md#config-boundaries-floquetport)). The S-parameters
+are not written when the plane wave enters the domain through none of the ports, for
 example through a PML, or when it is excited together with other sources.
 
 ## Accuracy
