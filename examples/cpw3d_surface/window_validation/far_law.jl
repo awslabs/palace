@@ -8,14 +8,22 @@
 # THE CUT'S CURE. Palace gives each quadrature point of an interface element to its nearest ownership segment: where an
 # owned stretch of a model ends inside a metal curve at a place that is no station, one column of the band is split by its
 # quadrature points and the stored response depends on where the stations fall. THE CURE: every end of an owned stretch
-# that lies inside a metal curve of the own plane (within CURE_TOL_UM, the mesher's snap) is a station. In the curve's
+# that lies inside a metal curve of the own plane (within CURE_TOL_UM, the bound of the readings' rounding below) is a
+# station. In the curve's
 # middle part (between its vertex ladders) each end is a break and each piece takes today's rule (ceil(length / t) equal
 # intervals); inside a vertex ladder an end is one more rung unless a station lies within CURE_TOL_UM; an end at the
 # curve's end point is a node already. CURE_ENDS[] = the plan points of the ends for the plan mesh in hand (empty:
 # today's stations); CURE_RECORD[] counts the stations made and the shortest interval the cure made, beside a rung it
 # inserted or in the middle part (devcut/mesher.jl sets and reads both around each mesh).
 const CURE_ENDS = Ref{Vector{Tuple{Float64, Float64}}}(Tuple{Float64, Float64}[])
-const CURE_TOL_UM = 1.0e-6
+# THE CURE'S TOLERANCE, DERIVED FROM THE ROUNDINGS: an end and the vertices of the plane's metal edges are readings of the
+# device mapped into the cut's frame and rounded to the snap's quantum q = PLAN_SNAP_UM, each coordinate at most q / 2 off.
+# An end lies at most q / sqrt 2 off its true point; an edge between two snapped vertices at most q / sqrt 2 off its true
+# line anywhere between them; a vertex the window makes on that outline (the box's clip, a crossing of the union) and
+# rounds to q (devcut/window.py ring) adds at most q / sqrt 2. So an end lies within 3 q / sqrt 2 of its own edge. The
+# window's simplify (1e-9 um) and the ownership file's 9 decimals stay three orders below q.
+const PLAN_SNAP_UM = 1.0e-6   # devcut/localdev.py SNAP_UM
+const CURE_TOL_UM = 3.0 * PLAN_SNAP_UM / sqrt(2.0)
 const CURE_ZERO = (cuts=0, in_ladder=0, shortest_um=Inf)
 const CURE_RECORD = Ref{Any}(CURE_ZERO)
 # the cure's ends inside a metal curve: their distances from its point a, sorted (an end within CURE_TOL_UM of the curve's

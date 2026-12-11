@@ -11,7 +11,7 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 from unittest import mock
 
-from devcut import build_library, entry, mesh, recipe, window  # noqa: E402
+from devcut import build_library, entry, localdev, mesh, recipe, window  # noqa: E402
 from devcut.tests.test_far_form_tables import PRODUCT_TABLE, TABLES  # noqa: E402
 
 PRODUCT = TABLES[PRODUCT_TABLE]   # the product's table as the tables' test names it (a change of table: PRODUCT_TABLE)
@@ -141,6 +141,9 @@ class TestFarForm(unittest.TestCase):
         self.assertEqual(num(law, "FAR_SUB_STEP_UM"), recipe.FAR_SUB_STEP_UM)
         self.assertEqual(num(law, "B8_DIVISOR"), window.B8_DIVISOR)
         self.assertEqual(num(law, "B8_GAP_UM"), window.B8_GAP)
+        # the cure's tolerance: three readings rounded to the snap's quantum (far_law.jl's derivation), the quantum F1's
+        self.assertEqual(float(re.search(r"^const PLAN_SNAP_UM = ([0-9.e-]+)", law, re.M).group(1)), localdev.SNAP_UM)
+        self.assertIn("\nconst CURE_TOL_UM = 3.0 * PLAN_SNAP_UM / sqrt(2.0)\n", law)
         self.assertIn('const FAR_FORMS = ("%s")' % '", "'.join(recipe.FAR_FORMS), jl)
         # the band-top bins: bin j starts at t FAR_BIN_RATIO^j (the ratio recorded in build.json is the mesher's literal)
         self.assertIn("far_bin_size(j::Int, t::Float64, size_max::Float64) = min(size_max, t * 2.0^(j / 2))", law)

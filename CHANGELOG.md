@@ -2231,7 +2231,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     `samples.json` names it (`samples --recipe`). THE CUT'S CURE: the mesh step writes both ends of
     every owned segment (the claim's where the problem gives no owned rows: `slot-ends.json`); every
     thick mesh job carries the far form and the ends (the job's 17th and 18th tokens) and the own
-    plane's mesh takes each end inside a metal curve as a station (`far_law.jl`). THE FAR FORM of a cut
+    plane's mesh takes each end inside a metal curve as a station (`far_law.jl`), an end within
+    3 q / sqrt 2 of the curve, q = 1e-6 um the snap's quantum (the bound of the end's and the
+    edge's roundings: `CURE_TOL_UM`). THE FAR FORM of a cut
     is one function of data read before the base attempt, `recipe.far_form` (the cut's junction-gap
     class and whether it holds a facing sheet), by one table `recipe.FAR_FORM_TABLE`:
     the class and a cut whose facing sheet holds an edge take `faced-sheet`, any other cut `law`.

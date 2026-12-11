@@ -34,7 +34,7 @@ const E10 = edge((0.0, 0.0), (10.0, 0.0))   # a 10-um straight edge along x: tod
     n, rec = cured(E10, [(5.0, 0.0), (5.1, 0.0)])                                       # C8: two ends 0.10 um apart
     @test at(n, 5.0) && at(n, 5.1) && rec.cuts == 2 && abs(rec.shortest_um - 0.1) < 1.0e-12
     @test count(x -> 5.0 < x < 5.1, xs(n)) == 0                                         # the piece between: one interval
-    n, rec = cured(E10, [(5.0, 0.0), (5.0 + 5.0e-7, 0.0)])                              # C9: closer than 1e-6 um: one break
+    n, rec = cured(E10, [(5.0, 0.0), (5.0 + 5.0e-7, 0.0)])                              # C9: closer than CURE_TOL_UM: one break
     @test rec.cuts == 1 && at(n, 5.0)
 end
 @testset "the cure inside a vertex ladder, on a polyline, and its matched ends" begin
@@ -48,7 +48,7 @@ end
     @test at(n, 0.0703) && rec.in_ladder == 1 && abs(rec.shortest_um - 3.0e-4) < 1.0e-12
     n, rec = cured(E10, [(9.90, 0.0)]; phi_b=q)                                         # C5c: the far end's ladder
     @test at(n, 9.90) && rec.in_ladder == 1 && abs(rec.shortest_um - 0.03) < 1.0e-12
-    n, rec = cured(E10, [(0.07 + 5.0e-7, 0.0)]; phi_a=q)                                # C6: within 1e-6 of a rung
+    n, rec = cured(E10, [(0.07 + 5.0e-7, 0.0)]; phi_a=q)                                # C6: within CURE_TOL_UM of a rung
     @test n == base && rec.cuts == 0
     n, rec = cured(E10, [(0.31, 0.0)]; phi_a=q)                                         # C7: at the ladder's last rung
     @test n == base && rec.cuts == 0
@@ -60,4 +60,18 @@ end
     m, un = P.cure_ends_matched([E10])
     P.CURE_ENDS[] = Tuple{Float64, Float64}[]
     @test m == 2 && length(un) == 1 && un[1][1:2] == (5.0, 1.0e-5) && abs(un[1][3] - 1.0e-5) < 1.0e-15
+end
+@testset "the cure's tolerance: three readings rounded to the snap's quantum" begin
+    q = P.PLAN_SNAP_UM
+    @test P.CURE_TOL_UM == 3.0 * q / sqrt(2.0)
+    n, rec = cured(E10, [(5.0, 1.061e-6)])                                              # C12: two readings and an end's
+    @test rec.cuts == 1                                                                  # (1.061 q off the edge): matched
+    d = 0.49q   # C13: a 45-degree line y = x read at q, each coordinate 0.49 q off: the end (+d, -d) off its point, the
+    c = edge((1.0 - d, 1.0 + d), (8.0 - 2d, 8.0 + 2d))   # vertex a (-d, +d), the made vertex b (-d, +d) + its rounding
+    n, rec = cured(c, [(7.9 + d, 7.9 - d)])                                             # 2.98 x 0.98 q / sqrt 2 off
+    @test rec.cuts == 1
+    P.CURE_ENDS[] = [(5.0, 1.01 * P.CURE_TOL_UM)]                                        # C14: just past the bound
+    m, un = P.cure_ends_matched([E10])
+    P.CURE_ENDS[] = Tuple{Float64, Float64}[]
+    @test m == 0 && length(un) == 1 && cured(E10, [(5.0, 1.01 * P.CURE_TOL_UM)])[2].cuts == 0
 end
