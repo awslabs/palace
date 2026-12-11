@@ -435,6 +435,7 @@ HandedStations StationsHandedOf(const DeviceStageResult &device,
   in.unit_m = facts.unit_m;
   in.R_header = facts.R_header;
   in.process = limited ? nlohmann::json() : StationProcessOf(process);
+  bool process_checked = false;  // of in.process, unchanged over the loop
   for (std::size_t k = 0; k < S.s.size(); k++)
   {
     if (limited)
@@ -446,7 +447,9 @@ HandedStations StationsHandedOf(const DeviceStageResult &device,
     const int side = (l >= 0 && static_cast<std::size_t>(l) < preflight.layer_side.size())
                          ? preflight.layer_side[l].side
                          : 0;
-    StationSmp smp = StationSmpOf(in, k, side);
+    // The SMP's text is read by nobody here (the cause, the problem, the weight and the
+    // side are); the run's one process block is checked at the first station reaching it.
+    StationSmp smp = StationSmpOf(in, k, side, false, &process_checked);
     if (!smp.cause.empty())
     {
       h.open_face += (smp.cause == "STATION-CHECK" &&
