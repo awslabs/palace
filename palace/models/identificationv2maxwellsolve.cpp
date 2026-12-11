@@ -176,6 +176,11 @@ MaxwellServedSolve ServeMaxwellSolvedRun(mfem::ParMesh &mesh, const ServingRoute
     local_error = std::string("the serving plan: ") + e.what();
   }
   StopOnAnyRank(comm, local_error);
+  // THE CUT FIRST, in every run: the surface cells are cut before any stored model is
+  // served (one order of the passes), and held through the stored models' stage.
+  const SurfaceCells cells =
+      CutSurfaceCells(comm, mesh, run.entries, run.density_degree, run.nm_per_unit,
+                      root ? route.cells_input.get() : nullptr);
   const double tau = run.settings.models.walk.tau;
   MaxwellServingState state = {walk, parts, tau, &feet, {}, {}, {}};
   MaxwellServedEnergies mx =
@@ -194,9 +199,6 @@ MaxwellServedSolve ServeMaxwellSolvedRun(mfem::ParMesh &mesh, const ServingRoute
   std::tie(out.feet_off_metal, out.feet_beyond_thickness) = FeetCounts(state, comm);
   const std::size_t n = fields.size();
   ServedEnergies whole = MaxwellFieldServing(comm, mx.served, n);
-  const SurfaceCells cells =
-      CutSurfaceCells(comm, mesh, run.entries, run.density_degree, run.nm_per_unit,
-                      root ? route.cells_input.get() : nullptr);
   // THE CLASS TABLE A FIELD AT A TIME (M2 MAJOR-1, ruling WM-R58): CellClassTableOf over
   // one whole field's records (parts 1, their indices mapped back to the batch's), on the
   // root, broadcast where that field is classed: (owners + runs) x 1 field on every rank.
