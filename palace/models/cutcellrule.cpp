@@ -2283,7 +2283,10 @@ PartitionCellRules BuildRulesFrom(const mfem::ParFiniteElementSpace &fespace,
       const CellIndicator cell(std::move(near), radius, tie_tolerance, owned_slots[0], dim);
       const auto built = BuildSlotRules(
           T, cell, owned_slots, CallerRuleOrder(order, T, axisymmetric), rules, local);
-      stored.slots.reserve(owned_slots.size());  // no rule copied again as the list grows
+      // Exactly the built rules (no rule copied again as the list grows, and no room for
+      // the slots that met nothing: an element may own many more slots than it builds).
+      stored.slots.reserve(
+          static_cast<std::size_t>(std::count(built.begin(), built.end(), true)));
       for (std::size_t i = 0; i < owned_slots.size(); i++)
       {
         if (built[i])

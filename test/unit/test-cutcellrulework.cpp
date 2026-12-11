@@ -13,6 +13,7 @@
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#include <numeric>
 #include <vector>
 #include <mfem.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -448,6 +449,41 @@ TEST_CASE("CutCellRule work one Jacobian at every point of an affine simplex",
       CHECK(different == 0);
     }
   }
+}
+
+// The stored rules' lists hold no spare room: an element owns many slots of a dense edge
+// and builds rules for few of them; its list is reserved to its built rules (a fresh build)
+// or to its held ones (a rebuild), never to the slots it owns.
+TEST_CASE("CutCellRule work an element's list of rules holds exactly its rules",
+          "[CutCell][Serial][Parallel]")
+{
+  const double R = 0.06, tol = 1e-12;
+  std::vector<int> slots(6);
+  std::iota(slots.begin(), slots.end(), 0);
+  mfem::Mesh serial = CoarseMesh(3, 0);
+  serial.UniformRefinement();
+  mfem::ParMesh mesh(Mpi::World(), serial);
+  mfem::ND_FECollection fec(1, 3);
+  mfem::ParFiniteElementSpace fespace(&mesh, &fec);
+  const auto segments = DenseEdge(3);
+  auto held = cutcell::BuildPartitionCellRules(fespace, segments, R, tol, slots);
+  std::size_t spare = 0, owning_more = 0;
+  for (const auto &element : held.elements)
+  {
+    spare += element.slots.capacity() - element.slots.size();
+  }
+  const auto out = cutcell::RebuildPartitionCellRules(fespace, segments, R, tol, slots,
+                                                      std::move(held), segments, slots);
+  for (const auto &element : out.elements)
+  {
+    spare += element.slots.capacity() - element.slots.size();
+    owning_more += (element.slots.size() < slots.size()) ? 1 : 0;
+  }
+  CHECK(spare == 0);
+  std::int64_t counts[2] = {static_cast<std::int64_t>(owning_more), out.work.kept};
+  Mpi::GlobalSum(2, counts, Mpi::World());
+  CHECK(counts[0] > 0);  // elements with fewer rules than slots wanted
+  CHECK(counts[1] > 0);  // and held rules taken
 }
 
 }  // namespace palace
