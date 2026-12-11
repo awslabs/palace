@@ -4,11 +4,15 @@
 #include "models/identificationv2servingenergies.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <limits>
 #include <map>
 #include <stdexcept>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 #include <fmt/format.h>
 #include <mfem.hpp>
@@ -25,6 +29,113 @@ namespace
 constexpr const char *kEnergiesSite = "the serving's energies (lane idv2-wire, W3)";
 
 }  // namespace
+
+namespace
+{
+// The parts a rank added since the last line (ServingPartAdd), in the order first added.
+std::vector<std::pair<std::string, double>> &ServingParts()
+{
+  static std::vector<std::pair<std::string, double>> parts;
+  return parts;
+}
+}  // namespace
+
+void ServingPartAdd(std::string_view name, double seconds)
+{
+  auto &parts = ServingParts();
+  const auto it = std::find_if(parts.begin(), parts.end(),
+                               [&](const auto &p) { return p.first == name; });
+  if (it != parts.end())
+  {
+    it->second += seconds;
+    return;
+  }
+  parts.emplace_back(std::string(name), seconds);
+}
+
+std::string ServingPartsWords(MPI_Comm comm)
+{
+  auto &parts = ServingParts();
+  std::string names;  // the root's names, a line each
+  for (const auto &[name, seconds] : parts)
+  {
+    names += name, names += '\n';
+  }
+  auto n = static_cast<std::int64_t>(Mpi::Root(comm) ? names.size() : 0);
+  Mpi::Broadcast(1, &n, 0, comm);
+  names.resize(static_cast<std::size_t>(n));
+  Mpi::BroadcastLarge(n, names.data(), 0, comm);
+  std::vector<std::string> list;
+  for (std::size_t at = 0; at < names.size();)
+  {
+    const std::size_t end = names.find('\n', at);
+    list.push_back(names.substr(at, end - at));
+    at = end + 1;
+  }
+  std::vector<double> most(list.size(), 0.0), sum(list.size(), 0.0);
+  for (std::size_t k = 0; k < list.size(); k++)
+  {
+    const auto it = std::find_if(parts.begin(), parts.end(),
+                                 [&](const auto &p) { return p.first == list[k]; });
+    most[k] = sum[k] = (it != parts.end()) ? it->second : 0.0;
+  }
+  parts.clear();
+  if (list.empty())
+  {
+    return {};
+  }
+  Mpi::GlobalMax(static_cast<int>(list.size()), most.data(), comm);
+  Mpi::GlobalSum(static_cast<int>(list.size()), sum.data(), comm);
+  std::string words;
+  for (std::size_t k = 0; k < list.size(); k++)
+  {
+    // A name ending ' (count)' is a number of things a rank added, not seconds.
+    words +=
+        std::string_view(list[k]).ends_with(" (count)")
+            ? fmt::format("{}{} {:.0f} on the rank with the most, {:.0f} in all",
+                          k == 0 ? "" : "; ", list[k], most[k], sum[k])
+            : fmt::format("{}{} {:.2f} s on the slowest rank, {:.2f} s on the mean "
+                          "rank",
+                          k == 0 ? "" : "; ", list[k], most[k], sum[k] / Mpi::Size(comm));
+  }
+  return words;
+}
+
+void PrintServingStageWithParts(MPI_Comm comm, std::string_view what,
+                                std::chrono::steady_clock::time_point &lap)
+{
+  const std::string parts = ServingPartsWords(comm);  // collective: every rank is here
+  PrintServingStage(comm,
+                    parts.empty() ? std::string(what)
+                                  : fmt::format("{} (its parts: {})", what, parts),
+                    lap);
+  lap = std::chrono::steady_clock::now();  // the line's own collectives are no stage's
+}
+
+void ServingLocatorParts(double scan, double calls, double answers, double rounds,
+                         double sent, double received)
+{
+  ServingPartAdd("the point locator's candidate scans", scan);
+  ServingPartAdd("the point locator's all-to-all calls", calls);
+  ServingPartAdd("the point locator's answers", answers);
+  ServingPartAdd("the point locator's exchange rounds (count)", rounds);
+  ServingPartAdd("the point locator's queries sent (count)", sent);
+  ServingPartAdd("the point locator's queries received (count)", received);
+}
+
+std::int64_t ChunkTriangleBudget(std::int64_t most, std::size_t parts,
+                                 const ChunkBytes &bytes, double rank_bytes)
+{
+  const double a_triangle = bytes.once + bytes.a_part * static_cast<double>(parts);
+  if (!(rank_bytes > 0.0) || !(a_triangle > 0.0) || most < 1)
+  {
+    return most;  // nothing measured: the settings' budget
+  }
+  const double n = std::floor(rank_bytes / a_triangle);
+  return !(n >= 1.0)
+             ? 1
+             : ((n >= static_cast<double>(most)) ? most : static_cast<std::int64_t>(n));
+}
 
 // A defect raised on some ranks (an exception's text), told on every rank before the next
 // collective: every rank throws with the texts gathered on the root (elsewhere the site).
@@ -82,11 +193,27 @@ void ServeChunk(mfem::ParMesh &mesh, const std::vector<ServedPlacement> &block,
     p.owned_slots = block[i].sub_slots;
     chunk.push_back(std::move(p));
   }
+  const auto part = [](std::string_view name, const auto &work)
+  {
+    const ServingPartTimer timer(name);
+    return work();
+  };
   const auto located =
-      LocatePlacedWalls(mesh, chunk, held, settings.length_scale, settings.walk.delta_out);
-  const auto walked = WalkPlacedWalls(mesh, chunk, held, located, settings.walk);
-  const auto loads = ProjectPlacedWalls(walked, chunk, held, fields, comm);
-  const auto values = EvaluatePlacedVertices(located, fields, comm);
+      part("the walls located",
+           [&]
+           {
+             return LocatePlacedWalls(mesh, chunk, held, settings.length_scale,
+                                      settings.walk.delta_out);
+           });
+  const auto walked =
+      part("the walk",
+           [&] { return WalkPlacedWalls(mesh, chunk, held, located, settings.walk); });
+  const auto loads =
+      part("the loads and vertex values",
+           [&] { return ProjectPlacedWalls(walked, chunk, held, fields, comm); });
+  const auto values = part("the loads and vertex values",
+                           [&] { return EvaluatePlacedVertices(located, fields, comm); });
+  const auto products_started = std::chrono::steady_clock::now();
   const double um2_per_unit2 = 1.0 / (settings.length_scale * settings.length_scale);
   std::string error;
   std::map<std::string, std::vector<ContactRun>> pieces_of;  // per build (WR-R32)
@@ -186,6 +313,10 @@ void ServeChunk(mfem::ParMesh &mesh, const std::vector<ServedPlacement> &block,
     error = std::string(e.what()) + "\n";
   }
   StopOnAnyRank(comm, error);
+  ServingPartAdd(
+      "the chunk's products",
+      std::chrono::duration<double>(std::chrono::steady_clock::now() - products_started)
+          .count());
   if (consumer)  // after the chunk's own records (WR-R7): nothing of the consumer's is
                  // overwritten
   {
@@ -283,6 +414,7 @@ ServeStoredModels(mfem::ParMesh &mesh, std::vector<ServedPlacement> &block,
     {
       throw std::logic_error("one excitation potential a field part is needed");
     }
+    const ServingPartTimer timer("the builds taken, read and prepared");
     for (std::size_t i = 0; i < block.size(); i++)
     {
       TakeStoredModel(block[i], held, store, index, options, settings.t_um, out[i]);
@@ -310,9 +442,11 @@ ServeStoredModels(mfem::ParMesh &mesh, std::vector<ServedPlacement> &block,
       chunks.emplace_back(), in_chunk = 0;
     }
     chunks.back().push_back(i), in_chunk += n;
+    ServingPartAdd("the stored triangles applied (count)", static_cast<double>(n));
   }
   int calls = static_cast<int>(chunks.size());
   Mpi::GlobalMax(1, &calls, comm);
+  ServingPartAdd("the walk's rounds (count)", static_cast<double>(calls));
   const std::vector<std::size_t> none;
   for (int k = 0; k < calls; k++)
   {

@@ -75,6 +75,24 @@ struct CellClassTable
 CellClassTable CellClassTableOf(const HandOver &handover, const HandedStations &stations,
                                 const ServingPlan &plan, const ServedEnergies &served,
                                 std::size_t parts);
+// ONE FIELD'S TABLE READ IN PLACE (no copy of its records): the table of `parts` = 1 over
+// the records of `served` whose field is `field` alone, each read as part 0; its record
+// indices are the indices in `served.records` (the whole list's). Every member equals
+// CellClassTableOf over a list of that field's records copied with field 0, its record
+// indices mapped back to the whole list's.
+CellClassTable CellClassTableOfField(const HandOver &handover,
+                                     const HandedStations &stations,
+                                     const ServingPlan &plan, const ServedEnergies &served,
+                                     std::int32_t field);
+// ANOTHER FIELD ON A KEPT TABLE: `t` = CellClassTableOfField's table of some field over
+// this hand-over, plan and `served` (its runs, covers and contacts unchanged since): its
+// record columns (owner_record, run_record, owner_record_by, run_served) become those of
+// `field`; the other members read no record and stay. Every member then equals
+// CellClassTableOfField(handover, stations, plan, served, field): the columns are formed
+// by the one body both use. std::invalid_argument for a table of other counts or parts.
+void CellClassTableSetField(const HandOver &handover, const ServingPlan &plan,
+                            const ServedEnergies &served, std::int32_t field,
+                            CellClassTable &t);
 void BroadcastCellClassTable(MPI_Comm comm, CellClassTable &table);
 
 // THE CLASSES OF A SAMPLE (W4b; contract 3.4, 4): P4's labels kept (kPartOutside,
@@ -170,11 +188,33 @@ using SurfaceDensity =
 // caller's collective work for that part (W6b: Palace's E of the part); its throw on any
 // rank is told on every rank as the density's. Collective.
 using DensityPart = std::function<void(std::size_t f)>;
-std::vector<owners::CellLedger> ServingCellLedgers(MPI_Comm comm, const SurfaceCells &cells,
-                                                   const CellClassifier &classify,
-                                                   std::size_t parts,
-                                                   const SurfaceDensity &density,
-                                                   const DensityPart &density_part = {});
+// THE LEDGERS' KEYED SAMPLES, KEPT FROM ONE CALL TO THE NEXT (ServingCellLedgers' `kept`):
+// a sample's key (CellClassifier::Key) reads the cut, the geometry and the class table's
+// columns that read no record (the covers, the runs' chains, spans, raw sub-intervals and
+// ends): the caller passes the same `kept` only while those and the cells are the same
+// (it empties `kept` otherwise); a call with formed keys keys nothing and books every
+// term as a call that keyed them: every bit of its ledgers is that call's.
+struct LedgerKeyedSample
+{
+  std::size_t sample = 0;
+  std::int32_t entry = 0;
+  int be = -1;
+  Point3 x{};
+  SampleKey key;
+  std::int32_t type_whole = -1;  // its Type's whole slot where it stands for it (WR-R37)
+  bool own = true;               // booked in its own slot (a boxed entry's whole: not)
+};
+struct LedgerKeys
+{
+  bool formed = false;
+  std::vector<LedgerKeyedSample> keyed;
+  std::vector<std::pair<std::size_t, std::int32_t>> box_shares;  // (keyed, its share slot)
+  double largest_area = 0.0;  // this rank's, before the ranks' maximum
+};
+std::vector<owners::CellLedger>
+ServingCellLedgers(MPI_Comm comm, const SurfaceCells &cells, const CellClassifier &classify,
+                   std::size_t parts, const SurfaceDensity &density,
+                   const DensityPart &density_part = {}, LedgerKeys *kept = nullptr);
 // The ledgers' slot of THE TYPE'S WHOLE (WR-R37): 2 n + t for n target entries and an
 // entry's type t (TargetEntry::type, InterfaceDielectric as an integer); std::logic_error
 // for a type that is not one.

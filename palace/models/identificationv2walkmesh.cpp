@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <chrono>
 #include <cmath>
 #include <limits>
 #include <map>
@@ -23,6 +24,7 @@
 #include <utility>
 #include <vector>
 #include <mfem.hpp>
+#include "models/identificationv2servingenergies.hpp"
 #include "models/identificationv2walk.hpp"
 #include "models/identificationv2walkmeshtables.hpp"
 #include "models/surfaceresponseidentification.hpp"
@@ -714,6 +716,7 @@ void Walker::Rounds(std::vector<std::vector<double>> to)
     {
       return;
     }
+    ServingPartAdd("the walk's exchange rounds (count)", 1.0);  // log only
     const auto from = Exchange(std::move(to), comm);
     to.assign(from.size(), {});
     for (std::size_t r = 0; r < from.size(); r++)
@@ -753,8 +756,21 @@ void LocateStarts(mfem::ParMesh &mesh, const std::vector<double> &points,
       xyz(static_cast<int>(d * n + i)) = points[3 * i + d];
     }
   }
-  DistributedPointLocator locator(mesh, 3);
+  // the candidates by cell, the cell's length taken from the mesh
+  DistributedPointLocator locator(mesh, 3, 0, kLocatorReceiveBarBytes, 0.0);
   const auto found = locator.Locate(xyz, nullptr, false);
+  {
+    const auto &st = locator.Stats();  // log only
+    ServingLocatorParts(st.scan, st.calls, st.answers, static_cast<double>(st.rounds),
+                        static_cast<double>(st.sent), static_cast<double>(st.received));
+    ServingPartAdd("the point locator's points (count)", static_cast<double>(st.points));
+    ServingPartAdd("the point locator's first points of a cell (count)",
+                   static_cast<double>(st.firsts));
+    ServingPartAdd("the point locator's cells learned (count)",
+                   static_cast<double>(st.cells));
+    ServingPartAdd("the point locator's largest receive of a round (count)",
+                   static_cast<double>(st.most_received));
+  }
   for (std::size_t i = 0; i < n; i++)
   {
     if (found.owners[i] < Mpi::Size(mesh.GetComm()))
@@ -889,7 +905,12 @@ WalkedWalls WalkPlacedWalls(mfem::ParMesh &mesh, const std::vector<Placement> &b
 {
   MPI_Comm comm = mesh.GetComm();
   const int size = Mpi::Size(comm), me = Mpi::Rank(comm);
+  // Its parts by rank (log only): the mesh tables; the centroid starts; its rounds.
+  const auto since = [](std::chrono::steady_clock::time_point t)
+  { return std::chrono::duration<double>(std::chrono::steady_clock::now() - t).count(); };
+  auto part_started = std::chrono::steady_clock::now();
   WalkMesh walk(mesh);
+  ServingPartAdd("of the walk: the mesh tables", since(part_started));
   Walker walker(walk, settings);
   WalkedWalls walked;
   std::vector<Point3> points(walls.rank.size());
@@ -962,8 +983,14 @@ WalkedWalls WalkPlacedWalls(mfem::ParMesh &mesh, const std::vector<Placement> &b
     return TriangleRecord(me, t, PlacedOrientation(block[p], held), 0x7F, 0, vertex);
   };
   walked.centroid_starts = centroids.size() / 3;
+  part_started = std::chrono::steady_clock::now();
   LocateStarts(mesh, centroids, centroid_records, to);
+  ServingPartAdd("of the walk: the centroid starts located", since(part_started));
+  ServingPartAdd("the walk's centroid starts (count)",
+                 static_cast<double>(walked.centroid_starts));
+  part_started = std::chrono::steady_clock::now();
   walker.Rounds(std::move(to));
+  ServingPartAdd("of the walk: its rounds over the ranks", since(part_started));
   if (settings.record_holders)
   {
     walked.holders.assign(kRulePoints * walked.triangles.size(), Lattice3{-1, -1, -1});
