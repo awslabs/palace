@@ -308,9 +308,11 @@ ComplexVector RandomComplexVector(const SpaceOperator &space_op, std::mt19937 &g
     x.Real()(i) = dist(gen);
     x.Imag()(i) = dist(gen);
   }
-  for (const int i : space_op.GetNDDbcTDofLists().back())
+  const auto &dbc_tdof_list = space_op.GetNDDbcTDofLists().back();
+  const auto *dbc = dbc_tdof_list.HostRead();
+  for (int k = 0; k < dbc_tdof_list.Size(); k++)
   {
-    x.Real()(i) = x.Imag()(i) = 0.0;
+    x.Real()(dbc[k]) = x.Imag()(dbc[k]) = 0.0;
   }
   return x;
 }

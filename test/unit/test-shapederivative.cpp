@@ -145,6 +145,7 @@ Vector AffineDisplacement(const mfem::ParFiniteElementSpace &nodal_fespace,
                           const mfem::Vector &b)
 {
   const int dim = nodal_fespace.GetVDim();
+  const auto *x = nodes.HostRead();
   mfem::Vector V_l(nodal_fespace.GetVSize());
   for (int i = 0; i < nodal_fespace.GetNDofs(); i++)
   {
@@ -153,7 +154,7 @@ Vector AffineDisplacement(const mfem::ParFiniteElementSpace &nodal_fespace,
       double v = b(d);
       for (int e = 0; e < dim; e++)
       {
-        v += A(d, e) * nodes(nodal_fespace.DofToVDof(i, e));
+        v += A(d, e) * x[nodal_fespace.DofToVDof(i, e)];
       }
       V_l(nodal_fespace.DofToVDof(i, d)) = v;
     }
@@ -359,9 +360,10 @@ void TestShapeDerivative(const std::string &mesh_name, bool amr, int order, Form
   const auto &nodes = *mesh->Get().GetNodes();
   auto Contract = [&](const Vector &V) { return linalg::Dot<Vector>(Mpi::World(), g, V); };
   double g_scale = 0.0;
+  const auto *h_g = g.HostRead();
   for (int i = 0; i < g.Size(); i++)
   {
-    g_scale += std::abs(g(i));
+    g_scale += std::abs(h_g[i]);
   }
   Mpi::GlobalSum(1, &g_scale, Mpi::World());
 

@@ -538,6 +538,9 @@ std::unique_ptr<Operator> CurlCurlOperator::AssembleShiftedPreconditioner(
     for (std::size_t l = 0; l < h1_fespaces_aux.GetNumLevels(); l++)
     {
       const auto &h1_fespace_l = h1_fespaces_aux.GetFESpaceAtLevel(l);
+      // A list filled by an earlier call may be on the device, where GetEssentialTrueDofs
+      // would append to it on the host: start it anew.
+      h1_dbc_tdof_lists[l].DeleteAll();
       h1_fespace_l.GetEssentialTrueDofs(marker, h1_dbc_tdof_lists[l]);
       auto A_l = std::make_unique<ParOperator>(std::move(a_aux_vec[l]), h1_fespace_l);
       A_l->SetEssentialTrueDofs(h1_dbc_tdof_lists[l], Operator::DiagonalPolicy::DIAG_ONE);
@@ -730,6 +733,10 @@ void CurlCurlOperator::AssembleCurrentExcitation(SumVectorCoefficient &fb, Vecto
     rhs.UseDevice(true);
     GetNDSpace().GetProlongationMatrix()->AddMultTranspose(rhs, RHS, -1.0);
   }
+  // After a solve, a host read of the list through an operator's alias of it leaves MFEM's
+  // debug device protecting its device copy, unknown to the list: reading it on the host
+  // resets that protection, at no cost elsewhere.
+  dbc_tdof_lists.back().HostRead();
   linalg::SetSubVector(RHS, dbc_tdof_lists.back(), 0.0);
 }
 
