@@ -2225,8 +2225,8 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     `POCKET_WALL_TOL` 0.25 um (gate G6's prism deviation: the device's pocket wall slopes by up to 0.25
     um), 1e-12 um2 (the floors' hit test: NONE, numerical),
     `DIE_SLICE_UM` and `DIE_SLOPE_UM` (B13's). No new constant. No Palace code or output changes.
-  - THE FAR RECIPE `p10b-recipe-13` (version-2 name `-14`), PART 1: ITS NAMES AND THE CUT'S CURE (decision
-    2606; lane far-recipe; today's recipe `-11` / `-12` stays the default and its meshes do not change): a plan
+  - THE FAR RECIPE `p10b-recipe-13` (version-2 name `-14`), PART 1: ITS NAMES AND THE CUT'S CURE (today's
+    recipe `-11` / `-12` stays the default and its meshes do not change): a plan
     builds the far recipe only when its `samples.json` names it (`samples --recipe`; absent: today's); the
     prepare prints the recipe asked, `build.json` records it with its far numbers (the measured slope 1/2; the
     two implementation numbers, the square-root-of-two step and the 0.05 um sub-step) and the entry takes its
@@ -2235,8 +2235,8 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     inside a metal curve is a station (`far_law.jl`); the mesh record counts the ends matched and unmatched.
     No Palace code or output changes.
 
-  - THE FAR RECIPE `p10b-recipe-13`, PART 2: THE FAR-MESH LAW IN ITS CAUTIOUS FORM AND THE CLASS SWITCH
-    (decision 2606): the far form of a cut is one function of data read before the base attempt
+  - THE FAR RECIPE `p10b-recipe-13`, PART 2: THE FAR-MESH LAW IN ITS CAUTIOUS FORM AND THE CLASS SWITCH:
+    the far form of a cut is one function of data read before the base attempt
     (`recipe.far_form`: its junction-gap class and whether it holds a facing sheet; the cautious table: the
     class takes `faced-sheet`, any other cut `law`); `law` grades the stations along the metal edges with the
     distance from the served neighbourhood or the wall (slope 1/2, under the recipe's caps; a subset of today's

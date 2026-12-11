@@ -74,7 +74,7 @@ class Worker:
         build.level give it to every job (the 15th token, the region's plan size max); None: no 15th token, today's line.
         JOIN_FRONT (P10BC-R185 (1)): every join of the build this worker meshes is by the front (join's FRONT).
         WALL_END_EXTENT_UM (BF-R11, R14): the wall-end bound of the build's retry (um), the 16th token of every thick job;
-        None: no 16th token, today's line. FAR (the far recipe, decision 2606): {"recipe", "ends": MODEL/slot-ends.json,
+        None: no 16th token, today's line. FAR (the far recipe): {"recipe", "ends": MODEL/slot-ends.json,
         "form"}: the 17th and 18th tokens of every job (far_form; the cure's ends); None: today's recipe, today's lines."""
         self.log, self.p, self.gmsh = log, None, {}
         self.region_size_max_um, self.join_front = region_size_max_um, join_front

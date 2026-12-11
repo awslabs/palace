@@ -1,6 +1,6 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""The far recipe (decision 2606): its names beside today's, its record, the plan that names it, the entry's name."""
+"""The far recipe: its names beside today's, its record, the plan that names it, the entry's name."""
 import json
 import os
 import re

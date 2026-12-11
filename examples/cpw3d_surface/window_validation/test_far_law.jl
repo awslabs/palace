@@ -70,7 +70,7 @@ end
     @test factors("law"; gap=0.8, b11=true)[1:2] == (4.0, 4.0)                      # the exemption is the same rule
     @test factors("law"; gap=2.0)[3:4] == (4.0, 4.0)                                # (d) after (b) and (c)
 end
-# THE LAW WITH THE CURE (ruling FR-R2 Q1): the law's stations are a subset of the cured stations; no end is dropped
+# THE LAW WITH THE CURE: the law's stations are a subset of the cured stations; no end is dropped
 function with_ends(f, ends)
     P.CURE_ENDS[] = ends
     P.CURE_RECORD[] = P.CURE_ZERO

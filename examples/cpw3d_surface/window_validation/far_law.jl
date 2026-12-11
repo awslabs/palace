@@ -1,7 +1,7 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 #
-# THE FAR RECIPE'S STATIONS ALONG A METAL CURVE (the surface-response library's far recipe, decision 2606; included at the
+# THE FAR RECIPE'S STATIONS ALONG A METAL CURVE (the surface-response library's far recipe; included at the
 # end of structured_band.jl). Today's recipe never reaches this file: with no cure ends and no law every curve takes
 # vertex_graded_curve_nodes' stations, bit for bit.
 #
@@ -99,7 +99,7 @@ function cure_ends_matched(curves)
     return length(CURE_ENDS[]) - length(unmatched), unmatched
 end
 
-# THE FAR-MESH LAW IN ITS CAUTIOUS FORM (decision 2606; the far recipe's form "law": devcut/mesher.jl far_plane_sizes
+# THE FAR-MESH LAW IN ITS CAUTIOUS FORM (the far recipe's form "law": devcut/mesher.jl far_plane_sizes
 # sets FAR_LAW[] for each plan mesh; nothing: every hook below is inert). Along a metal curve the station spacing at a
 # plan point p may grow with g(p), the distance from the served neighbourhood (the radius R about the owned stretch, the
 # plane lying dz above or below it) or, if nearer, from the cut's lateral wall:
@@ -107,7 +107,7 @@ end
 # t = the sheet's base size, t0 = today's size t, cap = the recipe's own cap (devcut/mesher.jl). Inside the neighbourhood
 # and at the wall g = 0: tau is the base size there.
 const FAR_LAW = Ref{Any}(nothing)   # nothing or (claim = the owned stretch's plan points, dz, R, box, cap, t0)
-const FAR_SLOPE = 0.5   # the law's slope: MEASURED (the far-mesh page: 12 models at three slopes; half the largest held)
+const FAR_SLOPE = 0.5   # the law's slope: MEASURED (12 models at three slopes; half the largest that held)
 const B8_DIVISOR = 4.0   # rule B8's divisor (devcut/window.py B8_DIVISOR): tau <= a quarter of the facing distance
 const FAR_SUB_STEP_UM = 0.05   # AN IMPLEMENTATION NUMBER, NOT VARIED: the law's largest sub-step along a curve
 far_law_on() = FAR_LAW[] !== nothing
@@ -121,7 +121,7 @@ function far_g(p)
     return min(max(0.0, sqrt(d2 + law.dz^2) - law.R), max(0.0, wall))
 end
 # the law at a plan point (t = THE SHEET'S BASE SIZE: today's t on the own sheet, t 2^k on a sheet whose first row is
-# r 2^k: the far-mesh page's sentence (3)); today's t where the law is off
+# r 2^k: the law's sentence (3)); today's t where the law is off
 far_tau(p, t::Float64) =
     far_law_on() ? min(max(t, FAR_LAW[].cap), max(t, FAR_LAW[].t0 + FAR_SLOPE * far_g(p))) : t
 # the facing distance at a point of a curve, on either side (segment_facing_distance, out to B8_DIVISOR cap)
@@ -139,8 +139,8 @@ end
 far_tau_curve(p, t::Float64, curve, curves) =
     min(far_tau(p, t), max(t, far_facing(p, curve, curves) / B8_DIVISOR))
 
-# THE LAW'S STATIONS OF A METAL CURVE ARE A SUBSET OF THE CURE'S (the far-mesh page: inside the neighbourhood and at the
-# wall the columns along the edges are today's; ruling FR-R2 Q1: the subset is taken from the cured stations and an
+# THE LAW'S STATIONS OF A METAL CURVE ARE A SUBSET OF THE CURE'S (inside the neighbourhood and at the
+# wall the columns along the edges are today's; the subset is taken from the cured stations and an
 # end's station is never dropped): today's stations at the sheet's base size with the owned stretches' ends
 # (cure_curve_nodes), the vertex ladders kept whole; in the middle part a run of those stations becomes one interval
 # while the integral of ds / A along it, by the trapezoid rule on the stations, is at most one part, and no end lies

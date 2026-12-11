@@ -208,7 +208,7 @@ def recipe_version_of(mdir, plan_row=None):
     """I1: the recipe version naming the model's entry (the version-2 name of a version-2 build, else the build's recipe:
     devcut.recipe.RECIPE_VERSIONS). P10BC-R109 (MINORS-OWED 68): THE NAME IS THE CODE'S, NEVER THE MODEL'S: a model whose
     build.json was meshed under a recipe this builder does not build (build.json recipe.recipe_version) is refused, RECIPE
-    (its meshes are not the recipe the name would say). The far recipe (decision 2606) is the builder's second recipe."""
+    (its meshes are not the recipe the name would say). The far recipe is the builder's second recipe."""
     meshed = (load(os.path.join(mdir, "build.json")).get("recipe") or {}).get("recipe_version")
     if meshed not in (RECIPE_VERSION, recipe.RECIPE_VERSION_FAR):
         raise InputRefused("RECIPE: the model's meshes are %s, this builder names %s or %s" % (meshed, RECIPE_VERSION,

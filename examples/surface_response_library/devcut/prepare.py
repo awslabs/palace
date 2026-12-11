@@ -125,7 +125,7 @@ def prepare(D, K, M, S, solver=None, entry_version=None):
         raise samples.Refused("MODEL-DIR: %s exists: prepare writes a new folder" % M)
     solver = solver or recipe.LINEAR_SOLVER_3D
     s = samples.load(D, solver)
-    rv = recipe.recipe_of_plan(s)   # the recipe the plan names (decision 2606: the far recipe only where named)
+    rv = recipe.recipe_of_plan(s)   # the recipe the plan names (the far recipe only where named)
     far = {"recipe": rv} if rv == recipe.RECIPE_VERSION_FAR else {}
     if far:
         print("RECIPE %s asked by the plan %s" % (rv, D), flush=True)
