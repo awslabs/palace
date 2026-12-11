@@ -65,11 +65,6 @@ if(NOT MFEM_USE_MPI)
   message(FATAL_ERROR "Build requires MFEM with MPI support")
 endif()
 
-# Enable Fortran if required
-if(PALACE_WITH_ARPACK)
-  enable_language(Fortran)
-endif()
-
 # Enable CUDA/HIP if required
 if(MFEM_USE_CUDA)
   enable_language(CUDA)
@@ -154,9 +149,6 @@ check_gcc_pr124802(CXX)
 
 # Find MPI
 find_package(MPI REQUIRED)
-if(PALACE_WITH_ARPACK)
-  find_package(MPI REQUIRED COMPONENTS Fortran)
-endif()
 
 # Find OpenMP
 if(MFEM_USE_OPENMP)
@@ -264,7 +256,7 @@ if(MFEM_USE_CUDA)
   endforeach()
 endif()
 
-# Find ARPACK
+# Find ARPACK. For static libraries, its CMake package enables Fortran and finds MPI for it.
 if(PALACE_WITH_ARPACK)
   find_package(arpackng REQUIRED CONFIG)
   message(STATUS "Found ARPACK: ${arpackng_VERSION} in ${arpackng_DIR}")
@@ -404,7 +396,7 @@ if(PALACE_WITH_SLEPC)
 endif()
 if(PALACE_WITH_ARPACK)
   target_link_libraries(${LIB_TARGET_NAME}
-    PUBLIC PARPACK::PARPACK ARPACK::ARPACK ${MPI_Fortran_LIBRARIES}
+    PUBLIC PARPACK::PARPACK ARPACK::ARPACK
   )
   target_compile_definitions(${LIB_TARGET_NAME}
     PUBLIC PALACE_WITH_ARPACK
