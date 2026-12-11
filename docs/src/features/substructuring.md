@@ -68,22 +68,21 @@ region and the environment are given by domain attributes, which together must c
 
 An offline run that saves a model on a conforming mesh (not one from adaptive refinement) of
 geometric order 2 at most also writes next to it the mesh of the region alone,
-`environment_region.mesh` (uncracked, as a mesher writes it), and the interface (below). The
-model holds the few environment
-elements that an online run on a mesh of the region alone needs, its collar: those along the
-boundary conditions of the environment that reach the interface and, in magnetostatics, at the
-surface currents of the environment and at the flux loops whose film or hole reaches the region or
-the interface (with these films whole and, if these elements reach a `"TwoSided"` film where it
-crosses the interface, the environment along every such crossing) and next to the films on the
-interface. The flux loops entirely in the environment are left out: their excitations and the
-fluxoids they impose come from the model. An online run on a mesh of the region alone (as
-`"Model"/"Mesh"`, with the configuration otherwise unchanged) adds the collar as it reads the mesh,
-and reads and partitions the region only. The environment is then that of the model: a
+`environment_region.mesh` (uncracked, as a mesher writes it), and the interface (below). The model
+holds the few environment elements that an online run on a mesh of the region alone needs, its
+collar: those along the boundary conditions of the environment that reach the interface and, in
+magnetostatics, at the surface currents of the environment and at the flux loops whose film or hole
+reaches the region or the interface (with these films whole and, if these elements reach a
+`"TwoSided"` film where it crosses the interface, the environment along every such crossing) and
+next to the films on the interface. The flux loops entirely in the environment are left out: their
+excitations and the fluxoids they impose come from the model. An online run on a mesh of the region
+alone (as `"Model"/"Mesh"`, with the configuration otherwise unchanged) adds the collar as it reads
+the mesh, and reads and partitions the region only. The environment is then that of the model: a
 configuration that changes it is rejected (an excitation of the environment that changed needs the
-full mesh), the interface is the model's, and the
-nondimensionalization is that of the model. Every excitation with sources in the environment must be
-in the model, the fields are written in the region and on the interface only, and a priori and
-adaptive refinement need the full mesh (the interface is the offline run's, as it refined it).
+full mesh), the interface is the model's, and the nondimensionalization is that of the model. Every
+excitation with sources in the environment must be in the model, the fields are written in the
+region and on the interface only, and a priori and adaptive refinement need the full mesh (the
+interface is the offline run's, as it refined it).
 
 The interface, the faces between the region and the environment, is written for a mesher to mesh
 a redesigned region against: a Gmsh 2.2 mesh of its faces (`environment_interface.msh`) in the

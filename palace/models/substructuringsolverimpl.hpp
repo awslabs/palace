@@ -530,7 +530,7 @@ struct SubstructuringSolver::Impl
 
   // The true DOFs of the environment elements touching the marked true DOFs, those of the
   // collar of the mesh of the region (see palace::WriteRegionMesh). Collective.
-  std::vector<char> WrittenEnvTrueDofs(const std::vector<char> &keep) const;
+  std::vector<char> CollarTrueDofs(const std::vector<char> &keep) const;
 
   // The two-sided films of the mesh of the region with its collar (see WriteRegionMesh),
   // whose interface DOFs must have the versions of the full mesh: the films of the region,
