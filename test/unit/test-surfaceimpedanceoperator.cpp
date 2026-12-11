@@ -244,21 +244,25 @@ TEST_CASE("SurfaceConductivityOperator conductor permittivity",
 
   SECTION("HFSS finite-thickness formula")
   {
-    // With skin depth δ and ν = h/δ, at a real and a complex frequency.
+    // With skin depth δ and ν = h/δ, at a real and a complex frequency, and the conjugate
+    // at −ω̄.
     const double h = GENERATE(0.0, 0.3);
     CAPTURE(h);
     data.sigma = sigma;
     data.h = h;
     for (std::complex<double> omega : {std::complex<double>(1.5, 0.0), {1.5, 0.2}})
     {
+      CAPTURE(omega);
       const auto delta = std::sqrt(2.0 / (mu * sigma * omega)), nu = h / delta;
       const auto Z =
           (h > 0.0)
               ? ((std::sinh(nu) + std::sin(nu)) + 1i * (std::sinh(nu) - std::sin(nu))) /
                     ((std::cosh(nu) - std::cos(nu)) * sigma * delta)
               : (1.0 + 1i) / (sigma * delta);
-      CHECK(std::abs(Admittance(data, omega) - 1i * omega / Z) <
-            1.0e-12 * std::abs(1i * omega / Z));
+      const auto ref = 1i * omega / Z;
+      CHECK(std::abs(Admittance(data, omega) - ref) < 1.0e-12 * std::abs(ref));
+      CHECK(std::abs(Admittance(data, -std::conj(omega)) - std::conj(ref)) <
+            1.0e-12 * std::abs(ref));
     }
   }
 
@@ -277,17 +281,44 @@ TEST_CASE("SurfaceConductivityOperator conductor permittivity",
   SECTION("Dielectric")
   {
     // A lossless dielectric layer, σ = 0 and ε = 4: k = iω√(με), and iω/Z = iω√(ε/μ) for
-    // the half-space, times i tan(ω√(με) h/2) for a thickness h.
+    // the half-space, times i tan(ω√(με) h/2) for a thickness h, entire in ω: at a real
+    // frequency, at complex ones of quality factor above and below 1/2, and at Re ω < 0.
     const double h = GENERATE(0.0, 0.3);
     CAPTURE(h);
-    constexpr double eps = 4.0, omega = 1.5;
+    constexpr double eps = 4.0;
     data.permittivity = config::PermittivityModelData{eps};
     data.h = h;
-    const std::complex<double> half_space = 1i * omega * std::sqrt(eps / mu);
-    const auto ref = (h > 0.0)
-                         ? half_space * 1i * std::tan(0.5 * omega * std::sqrt(mu * eps) * h)
-                         : half_space;
-    CHECK(std::abs(Admittance(data, omega) - ref) < 1.0e-12 * std::abs(ref));
+    for (std::complex<double> omega :
+         {std::complex<double>(1.5, 0.0), {1.5, 0.2}, {1.0, 1.1}, {-1.5, 0.2}})
+    {
+      CAPTURE(omega);
+      const std::complex<double> half_space = 1i * omega * std::sqrt(eps / mu);
+      const auto ref =
+          (h > 0.0) ? half_space * 1i * std::tan(0.5 * omega * std::sqrt(mu * eps) * h)
+                    : half_space;
+      CHECK(std::abs(Admittance(data, omega) - ref) < 1.0e-12 * std::abs(ref));
+    }
+  }
+
+  SECTION("Inductive conductor")
+  {
+    // A lossless inductive conductor, σ = -iσ₂ with σ₂ = c/ω (London) and ε∞ = 1, whose
+    // effective permittivity σ/(iω) is negative real at a real ω: k = √(μ(c - ω²)) is real,
+    // and iω/Z = k/μ for the half-space, times tanh(kh/2) for a thickness h. The table
+    // interpolates ωσ₂ = c exactly.
+    const double h = GENERATE(0.0, 0.3);
+    CAPTURE(h);
+    constexpr double c = 30.0;
+    data.permittivity = config::PermittivityModelData{
+        1.0, {config::TabulatedConductivityData{{1.0, 2.0}, {0.0, 0.0}, {c, 0.5 * c}}}};
+    data.h = h;
+    for (double omega : {1.5, -1.5})
+    {
+      CAPTURE(omega);
+      const auto k = std::sqrt(mu * (c - omega * omega));
+      const auto ref = (h > 0.0) ? k / mu * std::tanh(0.5 * k * h) : k / mu;
+      CHECK(std::abs(Admittance(data, omega) - ref) < 1.0e-12 * std::abs(ref));
+    }
   }
 }
 

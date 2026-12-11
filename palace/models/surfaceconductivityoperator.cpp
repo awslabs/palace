@@ -196,14 +196,28 @@ std::complex<double>
 SurfaceConductivityOperator::EvaluateScalar(std::size_t group_idx,
                                             std::complex<double> omega) const
 {
-  // Surface impedance Z = iωμ/k of the conductor, k² = iωμσ(ω) with Re k > 0: (1 + i)/(σδ)
-  // for a constant conductivity with skin depth δ, and Z coth(kh/2) for a thickness h
-  // (Ansys HFSS user manual, "Surface Impedance Boundary Condition for Metal Traces of
-  // Finite Thickness"). σ(ω) includes the displacement and polarization currents
-  // iω(ε∞ + χ(iω)) of a given permittivity. The BC coefficient iω/Z = (k/μ) tanh(kh/2) is
-  // analytic in ω, so a complex ω continues its real-ω value.
+  // Surface impedance Z = iωμ/k of the conductor, k² = iωμσ(ω): (1 + i)/(σδ) for a
+  // constant conductivity with skin depth δ, and Z coth(kh/2) for a thickness h (Ansys HFSS
+  // user manual, "Surface Impedance Boundary Condition for Metal Traces of Finite
+  // Thickness"). σ(ω) includes the displacement and polarization currents iω(ε∞ + χ(iω))
+  // of a given permittivity. The BC coefficient iω/Z = (k/μ) tanh(kh/2) is analytic in ω,
+  // so a complex ω continues its real-ω value. The response is real in time, so iω/Z at
+  // −ω̄ is the conjugate of iω/Z at ω. At Re ω ≥ 0, k = (1 + i)ω√(μσ(ω)/(2ω)), with the
+  // branch cut of the square root at a negative real σ/ω. At a real ω > 0, a passive σ,
+  // Re σ ≥ 0, is off the cut and gives Re k ≥ 0, also for a lossless dielectric or
+  // inductive conductor. The cut meets the positive real axis only where σ is zero or
+  // infinite: k = iω√(με) of a constant permittivity is entire, and the cut of a constant
+  // conductivity and permittivity is on the imaginary axis.
   MFEM_ASSERT(group_idx < boundaries.size(),
               "SurfaceConductivityOperator::EvaluateScalar: group_idx out of range!");
+  if (omega.real() < 0.0)
+  {
+    return std::conj(EvaluateScalar(group_idx, -std::conj(omega)));
+  }
+  if (omega == 0.0)
+  {
+    return 0.0;
+  }
   const auto &bdr = boundaries[group_idx];
   const std::complex<double> s = 1i * omega;
   std::complex<double> sigma = bdr.sigma;
@@ -212,7 +226,8 @@ SurfaceConductivityOperator::EvaluateScalar(std::size_t group_idx,
     sigma += s * (bdr.permittivity->eps_inf +
                   permittivity::Susceptibility(bdr.permittivity->terms, s));
   }
-  const std::complex<double> k = std::sqrt(s * bdr.mu * sigma);
+  const std::complex<double> k =
+      (1.0 + 1i) * omega * std::sqrt(0.5 * bdr.mu * sigma / omega);
   return (bdr.h > 0.0) ? k / bdr.mu * std::tanh(0.5 * k * bdr.h) : k / bdr.mu;
 }
 
