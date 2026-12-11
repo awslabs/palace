@@ -157,6 +157,10 @@ PALACE_ENUM_STRING_DEFINE(Device, {{Device::CPU, "CPU"},
 PALACE_ENUM_STRING_DEFINE(InactivePortMode, {{InactivePortMode::OPEN, "Open"},
                                              {InactivePortMode::SHORT, "Short"}})
 
+PALACE_ENUM_STRING_DEFINE(InteriorBoundaryOutput,
+                          {{InteriorBoundaryOutput::AVERAGE, "Average"},
+                           {InteriorBoundaryOutput::TWO_SIDED, "TwoSided"}})
+
 #undef PALACE_ENUM_STRING_DEFINE
 
 }  // namespace palace

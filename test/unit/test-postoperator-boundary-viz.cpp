@@ -24,6 +24,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators_all.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include "fem/boundary_physical_trace.hpp"
 #include "fem/coefficient.hpp"
 #include "fem/gridfunction.hpp"
 #include "fem/integrator.hpp"
@@ -640,6 +641,77 @@ void RequirePointFieldUsesAppendedData(std::string_view xml, const std::string &
   CHECK(xml.find("<AppendedData encoding=\"raw\">") != std::string_view::npos);
 }
 
+// Cells of the two-sided boundary output of a process: every boundary element with the
+// trace of its attached element FET.Elem1 (side 0), then the interior boundary elements
+// with the trace of FET.Elem2 (side 1), in boundary element order.
+struct BoundaryOutputCell
+{
+  int bdr_elem;
+  int side;
+};
+
+std::vector<BoundaryOutputCell> TwoSidedBoundaryOutputCells(const mfem::ParMesh &pmesh)
+{
+  std::vector<BoundaryOutputCell> cells;
+  for (int i = 0; i < pmesh.GetNBE(); i++)
+  {
+    cells.push_back({i, 0});
+  }
+  mfem::FaceElementTransformations FET;
+  mfem::IsoparametricTransformation T1, T2;
+  for (int i = 0; i < pmesh.GetNBE(); i++)
+  {
+    BdrGridFunctionCoefficient::GetBdrElementNeighborTransformations(i, pmesh, FET, T1, T2);
+    if (FET.Elem2)
+    {
+      cells.push_back({i, 1});
+    }
+  }
+  return cells;
+}
+
+// Compare the values of a two-sided boundary output field with eval(T, n, ref), which
+// evaluates the reference at the integration point of the element transformation T of the
+// side of the cell, with n the unit normal pointing into it.
+template <typename Eval>
+ErrorStats CompareTwoSidedField(const std::vector<double> &values, mfem::ParMesh &pmesh,
+                                int lod, const std::vector<BoundaryOutputCell> &cells,
+                                int vdim, Eval &&eval, double rtol, double atol)
+{
+  ErrorStats stats;
+  std::size_t idx = 0;
+  mfem::FaceElementTransformations FET;
+  mfem::IsoparametricTransformation T1, T2, T;
+  mfem::Vector n(pmesh.SpaceDimension()), ref(vdim);
+  for (const auto &cell : cells)
+  {
+    const auto &RefG = *mfem::GlobGeometryRefiner.Refine(
+        pmesh.GetBdrElementBaseGeometry(cell.bdr_elem), lod, 1);
+    pmesh.GetBdrElementTransformation(cell.bdr_elem, &T);
+    for (int j = 0; j < RefG.RefPts.GetNPoints(); j++)
+    {
+      const auto &ip = RefG.RefPts.IntPoint(j);
+      const bool ori = BdrGridFunctionCoefficient::GetBdrElementNeighborTransformations(
+          cell.bdr_elem, pmesh, FET, T1, T2, &ip);
+      REQUIRE((cell.side == 0 || FET.Elem2));
+      T.SetIntPoint(&ip);
+      BdrGridFunctionCoefficient::GetNormal(T, n, ori);  // Into FET.Elem1
+      if (cell.side == 1)
+      {
+        n.Neg();
+      }
+      eval(cell.side == 0 ? *FET.Elem1 : *FET.Elem2, n, ref);
+      for (int c = 0; c < vdim; c++, idx++)
+      {
+        REQUIRE(idx < values.size());
+        stats.Add(values[idx], ref(c), rtol, atol);
+      }
+    }
+  }
+  REQUIRE(idx == values.size());
+  return stats;
+}
+
 }  // namespace
 
 TEST_CASE_METHOD(test::SharedTempDir,
@@ -1254,6 +1326,315 @@ TEST_CASE_METHOD(test::SharedTempDir,
                                                        lod, Um_legacy, rtol, atol));
   CheckStats("S domain 2D", CompareVectorDomainField(ReadDomainChecked("S", 2), pmesh, lod,
                                                      S_legacy, rtol, atol));
+}
+
+TEST_CASE_METHOD(test::SharedTempDir, "PostOperator two-sided boundary ParaView fields",
+                 "[postoperator][boundary-viz][Serial][Parallel]")
+{
+  // With "InteriorBoundaries": "TwoSided", every interior boundary element is written once
+  // for each side, with the fields of that side: the traces of E and B, the surface charge
+  // and current with the normal into that side, and the energy densities and Poynting
+  // vector of that side, tagged by the attribute of the element on that side and the unit
+  // normal into it. Exterior boundary elements are written once. Each process checks its
+  // own piece, including the sides of interior boundary elements on a face shared with
+  // another process, and the coarse sides of nonconforming interface faces.
+  MPI_Comm comm = MPI_COMM_WORLD;
+  const int dim = GENERATE(3, 2);
+  const bool nonconforming = GENERATE(false, true);
+  CAPTURE(dim, nonconforming);
+  constexpr int order = 2;
+  constexpr double rtol = 5.0e-5;
+  constexpr double atol = 5.0e-7;
+
+  auto serial_mesh =
+      (dim == 3) ? MakeSmallTetInterfaceSerialMesh() : MakeSmallTriInterfaceSerialMesh();
+  if (nonconforming)
+  {
+    // Refine an element below the interface and one above it, on interface faces which
+    // share no element, nonconformingly: the faces of the refined elements on the
+    // interface are then boundary elements whose other side is a coarse element.
+    serial_mesh->EnsureNCMesh(true);
+    std::vector<std::pair<int, int>> interface;  // Lower and upper element of each face
+    for (int i = 0; i < serial_mesh->GetNBE(); i++)
+    {
+      if (serial_mesh->GetBdrAttribute(i) == 7)
+      {
+        int f, o, e1, e2;
+        serial_mesh->GetBdrElementFace(i, &f, &o);
+        serial_mesh->GetFaceElements(f, &e1, &e2);
+        REQUIRE((e1 >= 0 && e2 >= 0));
+        interface.emplace_back((serial_mesh->GetAttribute(e1) == 1) ? e1 : e2,
+                               (serial_mesh->GetAttribute(e1) == 1) ? e2 : e1);
+      }
+    }
+    REQUIRE(interface.size() >= 2);
+    const int lower = interface.front().first, upper = interface.front().second;
+    const auto other =
+        std::find_if(interface.rbegin(), interface.rend(), [&](const auto &elems)
+                     { return elems.first != lower && elems.second != upper; });
+    REQUIRE(other != interface.rend());
+    mfem::Array<int> refs;
+    refs.Append(lower);
+    refs.Append(other->second);
+    serial_mesh->GeneralRefinement(refs, 1);
+  }
+  IoData iodata(Units(1.0e-4, 2.5e-4));
+  iodata.problem.type = ProblemType::EIGENMODE;
+  iodata.problem.verbose = 0;
+  iodata.problem.output = temp_dir.string();
+  iodata.problem.output_formats.paraview = true;
+  iodata.problem.output_formats.gridfunction = false;
+  iodata.problem.output_formats.interior_boundaries = InteriorBoundaryOutput::TWO_SIDED;
+  iodata.model.L0 = 1.0e-4;
+  iodata.model.Lc = 2.5;
+  iodata.domains.materials = MakeTwoMaterials();
+  iodata.boundaries.pec.attributes =
+      (dim == 3) ? std::vector<int>{1, 2, 3, 4, 5, 6} : std::vector<int>{1, 2, 3, 4};
+  iodata.solver.order = order;
+  iodata.solver.eigenmode.n_post = 1;
+  iodata.CheckConfiguration();
+  iodata.NondimensionalizeInputs(serial_mesh);
+
+  // In parallel, partition the mesh across the material interface, so that the elements
+  // on its two sides are on different processes.
+  const int num_procs = Mpi::Size(comm);
+  std::vector<int> partitioning;
+  if (num_procs > 1 && num_procs <= 4)
+  {
+    partitioning.resize(serial_mesh->GetNE());
+    mfem::Vector bbmin, bbmax, center(dim);
+    serial_mesh->GetBoundingBox(bbmin, bbmax);
+    for (int e = 0; e < serial_mesh->GetNE(); e++)
+    {
+      serial_mesh->GetElementCenter(e, center);
+      const bool upper = center(dim - 1) > 0.5 * (bbmin(dim - 1) + bbmax(dim - 1));
+      const bool right = center(0) > 0.5 * (bbmin(0) + bbmax(0));
+      partitioning[e] = (upper + 2 * right) % num_procs;
+    }
+  }
+  auto par_mesh = std::make_unique<mfem::ParMesh>(
+      comm, *serial_mesh, partitioning.empty() ? nullptr : partitioning.data());
+  std::vector<std::unique_ptr<Mesh>> mesh;
+  mesh.push_back(std::make_unique<Mesh>(std::move(par_mesh)));
+  auto &pmesh = mesh.front()->Get();
+
+  const long long local_unions_before = BoundaryPhysicalTraceCache::LocalUnionGroupCount();
+  const long long ghost_unions_before = BoundaryPhysicalTraceCache::GhostUnionGroupCount();
+  SpaceOperator space_op(iodata, mesh);
+  PostOperator<ProblemType::EIGENMODE> post_op(iodata, space_op);
+  GridFunction E(space_op.GetNDSpace(), true), B(space_op.GetCurlSpace(), true);
+  (dim == 3) ? ProjectTestFields3D(E, B) : ProjectTestFields2D(E, B);
+  ComplexVector e_true(space_op.GetNDSpace().GetTrueVSize());
+  ComplexVector b_true(space_op.GetCurlSpace().GetTrueVSize());
+  GetTrueDofs(E, e_true);
+  GetTrueDofs(B, b_true);
+  // The written fields are those of the true dofs, which on a nonconforming mesh constrain
+  // the projected values on the fine side of a nonconforming face: compare with them.
+  for (auto [gf, x] : {std::pair{&E, &e_true}, std::pair{&B, &b_true}})
+  {
+    gf->Real().SetFromTrueDofs(x->Real());
+    gf->Imag().SetFromTrueDofs(x->Imag());
+    gf->Real().ExchangeFaceNbrData();
+    gf->Imag().ExchangeFaceNbrData();
+  }
+  post_op.MeasureAndPrintAll(0, e_true, b_true, {1.0, 0.1}, 0.0, 0.0, 1);
+  const auto boundary_vtu =
+      ReadFile(fs::path(iodata.problem.output) / "paraview" / "eigenmode_boundary" /
+               "Cycle000001" / fmt::format("proc{:06d}.vtu", Mpi::Rank(comm)));
+  if (nonconforming)
+  {
+    // The coarse sides of the interface faces of the refined elements are evaluated once
+    // for the fine faces which share them (coarse-face unions), on another process in
+    // parallel.
+    long long unions[2] = {
+        BoundaryPhysicalTraceCache::LocalUnionGroupCount() - local_unions_before,
+        BoundaryPhysicalTraceCache::GhostUnionGroupCount() - ghost_unions_before};
+    Mpi::GlobalSum(2, unions, comm);
+    CHECK(unions[0] + unions[1] > 0);
+    CHECK((partitioning.empty() || unions[1] > 0));
+  }
+  RequirePointFieldUsesAppendedData(boundary_vtu, "Normal");
+
+  // The cells: one for every boundary element and one more for every interior one, with
+  // the interior material interface, attribute 7, on both sides on some process.
+  const auto cells = TwoSidedBoundaryOutputCells(pmesh);
+  const auto attributes = ReadIntDataArray(boundary_vtu, "attribute");
+  const auto domain_attributes = ReadIntDataArray(boundary_vtu, "DomainAttribute");
+  REQUIRE(attributes.size() == cells.size());
+  REQUIRE(domain_attributes.size() == cells.size());
+  int num_side_b = 0, num_ghost_side_b = 0, num_interface_sides[2] = {0, 0};
+  mfem::FaceElementTransformations FET;
+  mfem::IsoparametricTransformation T1, T2;
+  for (std::size_t k = 0; k < cells.size(); k++)
+  {
+    BdrGridFunctionCoefficient::GetBdrElementNeighborTransformations(cells[k].bdr_elem,
+                                                                     pmesh, FET, T1, T2);
+    const int side_attr =
+        (cells[k].side == 0) ? FET.Elem1->Attribute : FET.Elem2->Attribute;
+    CHECK(attributes[k] == pmesh.GetBdrAttribute(cells[k].bdr_elem));
+    CHECK(domain_attributes[k] == side_attr);
+    num_side_b += cells[k].side;
+    num_ghost_side_b += (cells[k].side == 1 && FET.Elem2No >= pmesh.GetNE());
+    if (attributes[k] == 7)
+    {
+      num_interface_sides[side_attr - 1]++;
+    }
+  }
+  Mpi::GlobalSum(1, &num_side_b, comm);
+  Mpi::GlobalSum(1, &num_ghost_side_b, comm);
+  Mpi::GlobalSum(2, num_interface_sides, comm);
+  CHECK(num_side_b > 0);
+  CHECK((partitioning.empty() || num_ghost_side_b > 0));
+  CHECK(num_interface_sides[0] > 0);
+  CHECK(num_interface_sides[0] == num_interface_sides[1]);
+
+  // The points of each cell are those of its boundary element, in output coordinates.
+  const double L = iodata.units.GetMeshLengthRelativeScale();
+  {
+    const auto points = ReadPointsDataArray(boundary_vtu);
+    ErrorStats stats;
+    std::size_t idx = 0;
+    mfem::Vector x(pmesh.SpaceDimension());
+    for (const auto &cell : cells)
+    {
+      const auto &RefG = *mfem::GlobGeometryRefiner.Refine(
+          pmesh.GetBdrElementBaseGeometry(cell.bdr_elem), order, 1);
+      auto *T = pmesh.GetBdrElementTransformation(cell.bdr_elem);
+      for (int j = 0; j < RefG.RefPts.GetNPoints(); j++)
+      {
+        T->Transform(RefG.RefPts.IntPoint(j), x);
+        for (int c = 0; c < 3; c++, idx++)
+        {
+          REQUIRE(idx < points.size());
+          stats.Add(points[idx], (c < x.Size()) ? L * x(c) : 0.0, rtol, atol);
+        }
+      }
+    }
+    REQUIRE(idx == points.size());
+    CheckStats("two-sided boundary mesh points", stats);
+  }
+
+  // The fields are evaluated from the nondimensional fields on the nondimensional mesh,
+  // where they have the same values as the dimensional fields on the dimensional mesh up
+  // to their units.
+  const auto &mat_op = space_op.GetMaterialOp();
+  const auto &units = iodata.units;
+  const double e_unit = units.Dimensionalize<Units::ValueType::FIELD_E>(1.0);
+  const double b_unit = units.Dimensionalize<Units::ValueType::FIELD_B>(1.0);
+  const double eps_scaling = units.Dimensionalize<Units::ValueType::FIELD_D>(1.0) / e_unit;
+  const double invmu_scaling =
+      units.Dimensionalize<Units::ValueType::FIELD_H>(1.0) / b_unit;
+  constexpr double time_average = 0.5;
+  const int sdim = pmesh.SpaceDimension();
+  auto Read = [&](const std::string &name, int vdim)
+  {
+    auto values = ReadFloatDataArray(boundary_vtu, name);
+    REQUIRE(values.size() % static_cast<std::size_t>(vdim) == 0);
+    return values;
+  };
+  CheckStats("Normal",
+             CompareTwoSidedField(
+                 Read("Normal", sdim), pmesh, order, cells, sdim,
+                 [](mfem::ElementTransformation &, const mfem::Vector &n, mfem::Vector &ref)
+                 { ref = n; }, rtol, atol));
+  for (const bool imag : {false, true})
+  {
+    const std::string suffix = imag ? "_imag" : "_real";
+    const auto &e = imag ? E.Imag() : E.Real();
+    const auto &e_other = imag ? E.Real() : E.Imag();
+    const auto &b = imag ? B.Imag() : B.Real();
+    CheckStats("E" + suffix, CompareTwoSidedField(
+                                 Read("E" + suffix, sdim), pmesh, order, cells, sdim,
+                                 [&](mfem::ElementTransformation &T, const mfem::Vector &,
+                                     mfem::Vector &ref)
+                                 {
+                                   e.GetVectorValue(T, T.GetIntPoint(), ref);
+                                   ref *= e_unit;
+                                 },
+                                 rtol, atol));
+    if (dim == 3)
+    {
+      CheckStats("B" + suffix, CompareTwoSidedField(
+                                   Read("B" + suffix, 3), pmesh, order, cells, 3,
+                                   [&](mfem::ElementTransformation &T, const mfem::Vector &,
+                                       mfem::Vector &ref)
+                                   {
+                                     b.GetVectorValue(T, T.GetIntPoint(), ref);
+                                     ref *= b_unit;
+                                   },
+                                   rtol, atol));
+    }
+
+    // Surface charge D ⋅ n of the side, with the complex permittivity of its material:
+    // Q_r = Re{ε} E_r ⋅ n - Im{ε} E_i ⋅ n and Q_i = Re{ε} E_i ⋅ n + Im{ε} E_r ⋅ n.
+    CheckStats("Q_s" + suffix, CompareTwoSidedField(
+                                   Read("Q_s" + suffix, 1), pmesh, order, cells, 1,
+                                   [&](mfem::ElementTransformation &T,
+                                       const mfem::Vector &n, mfem::Vector &ref)
+                                   {
+                                     mfem::Vector u(sdim), v(sdim), D(sdim), W(sdim);
+                                     e.GetVectorValue(T, T.GetIntPoint(), u);
+                                     e_other.GetVectorValue(T, T.GetIntPoint(), v);
+                                     mat_op.GetPermittivityReal(T.Attribute).Mult(u, D);
+                                     mat_op.GetPermittivityImag(T.Attribute).Mult(v, W);
+                                     D.Add(imag ? 1.0 : -1.0, W);
+                                     ref(0) = eps_scaling * e_unit * (D * n);
+                                   },
+                                   rtol, atol * eps_scaling));
+
+    // Surface current n x H of the side (H = H_z ẑ in 2D).
+    CheckStats(
+        "J_s" + suffix,
+        CompareTwoSidedField(
+            Read("J_s" + suffix, sdim), pmesh, order, cells, sdim,
+            [&](mfem::ElementTransformation &T, const mfem::Vector &n, mfem::Vector &ref)
+            {
+              if (dim == 2)
+              {
+                const double Hz = b.GetValue(T, T.GetIntPoint()) *
+                                  mat_op.GetInvPermeabilityZZ(T.Attribute);
+                ref(0) = Hz * n(1);
+                ref(1) = -Hz * n(0);
+              }
+              else
+              {
+                mfem::Vector u(3), H(3);
+                b.GetVectorValue(T, T.GetIntPoint(), u);
+                mat_op.GetInvPermeability(T.Attribute).Mult(u, H);
+                linalg::Cross3(n, H, ref);
+              }
+              ref *= invmu_scaling * b_unit;
+            },
+            rtol, atol));
+  }
+
+  // Time-averaged energy densities and Poynting vector of the side.
+  EnergyDensityCoefficient<EnergyDensityType::ELECTRIC> Ue(E, mat_op,
+                                                           time_average * eps_scaling);
+  EnergyDensityCoefficient<EnergyDensityType::MAGNETIC> Um(B, mat_op,
+                                                           time_average * invmu_scaling);
+  PoyntingVectorCoefficient S(E, B, mat_op, time_average * invmu_scaling);
+  CheckStats(
+      "U_e",
+      CompareTwoSidedField(
+          Read("U_e", 1), pmesh, order, cells, 1,
+          [&](mfem::ElementTransformation &T, const mfem::Vector &, mfem::Vector &ref)
+          { ref(0) = e_unit * e_unit * Ue.Eval(T, T.GetIntPoint()); }, rtol, atol));
+  CheckStats(
+      "U_m",
+      CompareTwoSidedField(
+          Read("U_m", 1), pmesh, order, cells, 1,
+          [&](mfem::ElementTransformation &T, const mfem::Vector &, mfem::Vector &ref)
+          { ref(0) = b_unit * b_unit * Um.Eval(T, T.GetIntPoint()); }, rtol, atol));
+  CheckStats(
+      "S", CompareTwoSidedField(
+               Read("S", sdim), pmesh, order, cells, sdim,
+               [&](mfem::ElementTransformation &T, const mfem::Vector &, mfem::Vector &ref)
+               {
+                 S.Eval(ref, T, T.GetIntPoint());
+                 ref *= e_unit * b_unit;
+               },
+               rtol, atol));
 }
 
 TEST_CASE_METHOD(test::SharedTempDir,

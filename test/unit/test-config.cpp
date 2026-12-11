@@ -2019,6 +2019,58 @@ TEST_CASE("Config Eigenmode iteration limits", "[config][Serial]")
   CHECK(nonlinear.nonlinear_max_it == 500);
 }
 
+TEST_CASE("Config output formats", "[config][Serial]")
+{
+  // The standard output of a configuration parse, for its warnings.
+  auto Output = [](auto &&parse)
+  {
+    std::fflush(stdout);
+    std::FILE *tmp = std::tmpfile();
+    REQUIRE(tmp);
+    const int saved = dup(fileno(stdout));
+    dup2(fileno(tmp), fileno(stdout));
+    parse();
+    std::fflush(stdout);
+    dup2(saved, fileno(stdout));
+    close(saved);
+    std::rewind(tmp);
+    std::string out;
+    for (int c; (c = std::fgetc(tmp)) != EOF;)
+    {
+      out.push_back(static_cast<char>(c));
+    }
+    std::fclose(tmp);
+    return out;
+  };
+
+  const config::ProblemData defaults(json{{"Type", "Eigenmode"}});
+  CHECK(defaults.output_formats.paraview);
+  CHECK(!defaults.output_formats.gridfunction);
+  CHECK(defaults.output_formats.interior_boundaries == InteriorBoundaryOutput::AVERAGE);
+
+  // The two-sided boundary output only applies to the ParaView output, and warns without
+  // it. The default representation does not.
+  const std::string warning = "has no effect without ParaView output";
+  for (const auto *value : {"Average", "TwoSided"})
+  {
+    for (const bool paraview : {true, false})
+    {
+      CAPTURE(value, paraview);
+      const json problem = {
+          {"Type", "Eigenmode"},
+          {"OutputFormats", {{"Paraview", paraview}, {"InteriorBoundaries", value}}}};
+      auto parsed = InteriorBoundaryOutput::AVERAGE;
+      const auto out = Output(
+          [&]
+          { parsed = config::ProblemData(problem).output_formats.interior_boundaries; });
+      const bool two_sided = (std::string(value) == "TwoSided");
+      CHECK(parsed == (two_sided ? InteriorBoundaryOutput::TWO_SIDED
+                                 : InteriorBoundaryOutput::AVERAGE));
+      CHECK((out.find(warning) != std::string::npos) == (two_sided && !paraview));
+    }
+  }
+}
+
 TEST_CASE("Config Magnetostatic InactivePorts", "[config][Serial]")
 {
   auto MixedConfig = []()
