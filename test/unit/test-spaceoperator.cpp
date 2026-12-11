@@ -1514,9 +1514,14 @@ void CheckPMLIntegrator(const FiniteElementSpace &space, const pml::Layer &layer
   const int ceed_attr = (it == mesh.GetCeedAttributes().end()) ? 0 : it->second;
 
   BilinearForm a(space);
-  (a.AddDomainIntegratorOnAttributes<Ts>(layer.GetAttributes(), ctx.data(),
-                                         ctx.size() * sizeof(CeedIntScalar)),
-   ...);
+  // A process without elements in the layer has an empty context, which SpaceOperator
+  // skips too.
+  if (!ctx.empty())
+  {
+    (a.AddDomainIntegratorOnAttributes<Ts>(layer.GetAttributes(), ctx.data(),
+                                           ctx.size() * sizeof(CeedIntScalar)),
+     ...);
+  }
   ParOperator A(a.PartialAssemble(), space);
 
   // MFEM reference.

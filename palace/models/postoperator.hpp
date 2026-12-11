@@ -161,6 +161,10 @@ protected:
   bool enable_gridfunction_output = false;
   bool field_coefficients_initialized = false;
 
+  // Whether the ParaView boundary output has one copy of each interior boundary element for
+  // each of its sides (InteriorBoundaryOutput::TWO_SIDED).
+  bool two_sided_bdr_output = false;
+
   // How many / which fields to output.
   int output_delta_post = 0;                          // printing rate (TRANSIENT)
   int output_n_post = 0;                              // max printing (OTHER SOLVERS)
@@ -251,6 +255,8 @@ protected:
   // One immutable boundary lattice/trace plan is shared by every compatible ParaView
   // evaluator built for this PostOperator setup.
   std::shared_ptr<const FaceSamplingPlan> bdr_sampling_plan;
+  // Unit normals of the two-sided boundary output, into the side of each cell.
+  Vector bdr_output_normals;
   // Save-generation-scoped physical ND/RT/scalar traces shared by every compatible
   // boundary point evaluator. The cache keeps canonical side traces device-resident;
   // individual fields retain their legacy output routing.

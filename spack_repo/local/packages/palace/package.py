@@ -143,6 +143,12 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
         when="platform=darwin %gcc",
         msg="GCC does not support AddressSanitizer on macOS (Apple Silicon). Use Clang instead.",
     )
+    conflicts(
+        "%gcc@15:15.2,16.0",
+        when="target=x86_64:",
+        msg="GCC 15.0 to 15.2 and the GCC 16.0 snapshots miscompile complex arithmetic for x86 "
+        "targets with FMA (https://gcc.gnu.org/PR124802). Use GCC 14, 15.3, or 16.1 or later.",
+    )
     requires(
         "%c=llvm@15:21",
         when="+enzyme",
@@ -206,7 +212,15 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
     # https://github.com/pghysels/STRUMPACK/pull/174, which add the option to store the
     # permutation of the distributed solver once per node, of the source changes of
     # https://github.com/pghysels/STRUMPACK/pull/173, which add the option to invert the
-    # triangular factors of the distributed fronts (selective inversion), and of
+    # triangular factors of the distributed fronts (selective inversion), with
+    # https://github.com/pghysels/STRUMPACK/pull/180 for matrices with 2^31 or more
+    # nonzeros, with the copies of the source changes of
+    # https://github.com/pghysels/STRUMPACK/pull/176,
+    # https://github.com/pghysels/STRUMPACK/pull/177 and
+    # https://github.com/pghysels/STRUMPACK/pull/178 for the selective inversion, which keep
+    # the triangular factors of the fronts stored compressed, decide the inversion of the
+    # two triangular factors of a front separately, and do not invert a factor U that a
+    # lower bound of its condition number rejects, and with
     # https://github.com/pghysels/STRUMPACK/pull/167 for the Schur complements of
     # substructuring. Kept off the `with` blocks so the Palace variants are not folded
     # into the patch condition.
@@ -266,6 +280,33 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
                 "0b00898094ba6aea3f4f4f55da5e428c6bd40eb5/extern/patch/STRUMPACK/"
                 "strumpack_pr173.diff",
                 sha256="b1c059fd008af16e53f036bdcc9ea14b3d33b79b3a05ad06f12175b46b2e6d06",
+                when="@8.1.0",
+            ),
+            patch(
+                "https://github.com/pghysels/STRUMPACK/commit/"
+                "c5698897e9a0c38599b8935787a4333fc21452d5.diff?full_index=1",
+                sha256="391a89c1b7b9bb8f974a8bb1cb81886f8ed64999be0f8b0e48197e7cc4f35c0a",
+                when="@8.1.0",
+            ),
+            patch(
+                "https://raw.githubusercontent.com/awslabs/palace/"
+                "cd74a14c07a0d30b15b6d1006fe60f557d4e9da6/extern/patch/STRUMPACK/"
+                "strumpack_pr176.diff",
+                sha256="03c374e4d4563605ae26f2b4d45c444ce57c600799535c40f4752b61917e2be2",
+                when="@8.1.0",
+            ),
+            patch(
+                "https://raw.githubusercontent.com/awslabs/palace/"
+                "cd74a14c07a0d30b15b6d1006fe60f557d4e9da6/extern/patch/STRUMPACK/"
+                "strumpack_pr177.diff",
+                sha256="b752eaf788b932e5773efef12259256c4b355abfa3190b567eb1b31933401c4b",
+                when="@8.1.0",
+            ),
+            patch(
+                "https://raw.githubusercontent.com/awslabs/palace/"
+                "cd74a14c07a0d30b15b6d1006fe60f557d4e9da6/extern/patch/STRUMPACK/"
+                "strumpack_pr178.diff",
+                sha256="1e521490c2875e6c64752da5705cc8452c2ec37456b1ee5e37f853b9dfa4a21c",
                 when="@8.1.0",
             ),
             patch(
@@ -345,8 +386,10 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
         ],
     )
 
-    # As in the superbuild, https://github.com/hypre-space/hypre/pull/1651 (hybrid
-    # Gauss-Seidel relaxation without the halo exchange of a zero initial guess), the
+    # As in the superbuild, https://github.com/hypre-space/hypre/pull/1650 (builds with
+    # CUDA 13.5; also applied to the develop version, narrow to @3.2.0:3.2.1 once it is in
+    # hypre's master and Lookahead flags it), https://github.com/hypre-space/hypre/pull/1651
+    # (hybrid Gauss-Seidel relaxation without the halo exchange of a zero initial guess), the
     # implementation of https://github.com/hypre-space/hypre/pull/1652, with fixes
     # (multicomponent vectors in hybrid Gauss-Seidel and Gaussian elimination), and the
     # copies in extern/patch/hypre of the patch for AMS with a fixed number of iterations (no
@@ -358,6 +401,12 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
         "hypre",
         when="@0.20:",
         patches=[
+            patch(
+                "https://github.com/hypre-space/hypre/commit/"
+                "ff50a2832ee666e356f785f0ae8ed3b36f66e30f.patch?full_index=1",
+                sha256="1c9e7d3897a131431b1586cb5139617f2891080975b39ca260158c43460cb494",
+                when="@3.2.0:",
+            ),
             patch(
                 "https://github.com/hypre-space/hypre/commit/"
                 "2f3d54fe8aa3169e4820eeafad4a672922ea77d6.patch?full_index=1",
@@ -728,7 +777,8 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
             # https://github.com/mfem/mfem/pull/5791: ParMesh::PrintInfo reduces defined
             # element sizes from a process without elements
             patch(
-                "https://github.com/mfem/mfem/pull/5791.diff?full_index=1",
+                "https://github.com/mfem/mfem/commit/"
+                "74e2b71ebf798d0e64c9be3c0792eb3759dc58a4.diff?full_index=1",
                 sha256="16843fe49626ded2f85e4f883a65128c2ad218ce56e41c6974f6a9d5828e5850",
                 when="@4.10.0",
             ),
@@ -747,6 +797,17 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
                 "7cd9da1d2e2c77e4e272f668504f5e2f90de756a/extern/patch/mfem/"
                 "mfem_pr5754.diff",
                 sha256="8a5cfeaf4fa4d7f9e9fe656413096beb8bad0d6ac46558c3484a368e1695577a",
+                when="@4.10:",
+            ),
+            # https://github.com/mfem/mfem/pull/5817 (narrow to @4.10.0 once merged upstream
+            # and Lookahead flags it): parallel spaces on nonconforming meshes with prisms
+            # constrain the interior edges of master faces whose slave faces are on other
+            # processes
+            patch(
+                "https://raw.githubusercontent.com/awslabs/palace/"
+                "57674f6ebf8f3d85acdabdee3973e764dce98305/extern/patch/mfem/"
+                "mfem_pr5817.diff",
+                sha256="45e0b4c05d5dee5b6246c207073249dfcd7e8b40a31c9abc843cccbef05ca1e3",
                 when="@4.10:",
             ),
         ],

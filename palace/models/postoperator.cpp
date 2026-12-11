@@ -242,6 +242,8 @@ PostOperator<solver_t>::PostOperator(const config::ProblemData &problem,
   // Prepare for saving fields
   enable_paraview_output = problem.output_formats.paraview;
   enable_gridfunction_output = problem.output_formats.gridfunction;
+  two_sided_bdr_output =
+      (problem.output_formats.interior_boundaries == InteriorBoundaryOutput::TWO_SIDED);
   if (solver_t == ProblemType::DRIVEN)
   {
     output_save_indices = solver.driven.save_indices;
@@ -581,8 +583,8 @@ void PostOperator<solver_t>::SetupFieldCoefficients()
     const int bdr_attr_max = pmesh.bdr_attributes.Size() ? pmesh.bdr_attributes.Max() : 0;
     mfem::Array<int> marker(bdr_attr_max);
     marker = 1;
-    bdr_sampling_plan =
-        std::make_shared<FaceSamplingPlan>(mesh, marker, paraview_refine_order);
+    bdr_sampling_plan = std::make_shared<FaceSamplingPlan>(
+        mesh, marker, paraview_refine_order, two_sided_bdr_output);
     bdr_trace_cache =
         std::make_shared<BoundaryPhysicalTraceCache>(mesh, marker, bdr_sampling_plan);
   };
@@ -940,6 +942,19 @@ void PostOperator<solver_t>::InitializeParaviewDataCollection(
   paraview_bdr->SetCompressionLevel(0);
   paraview_bdr->SetHighOrderOutput(use_ho);
   paraview_bdr->SetLevelsOfDetail(refine_ho);
+  if (bdr_sampling_plan && bdr_sampling_plan->TwoSided())
+  {
+    // One cell for each side of the interior boundary elements, with the domain attribute
+    // of the side and the unit normal pointing into it.
+    paraview_bdr->SetBoundaryOutputCells(bdr_sampling_plan->OutputBdrElements(),
+                                         bdr_sampling_plan->OutputDomainAttributes());
+    const auto normals = bdr_sampling_plan->OutputNormals();
+    bdr_output_normals.SetSize(static_cast<int>(normals.size()));
+    std::copy(normals.begin(), normals.end(), bdr_output_normals.begin());
+    paraview_bdr->RegisterBoundaryPointField(
+        "Normal", bdr_output_normals, bdr_sampling_plan->OutputBases(),
+        fem_op->GetNDSpace().GetParMesh().SpaceDimension());
+  }
 
   // Register libCEED domain and boundary visualization fields lazily: ParaView Save()
   // evaluates one field at a time into a reusable device-capable buffer and then writes
@@ -2254,7 +2269,10 @@ void PostOperator<solver_t>::MeasureFloquetPorts() const
       bool is_driving = (data.excitation == measurement_cache.ex_idx);
       auto S_all = data.GetAllSParameters(*E, is_driving);
 
-      // For circular excitation, rotate TE/TM output to RHC/LHC basis.
+      // For circular excitation, rotate TE/TM output to RHC/LHC basis, which rotate by the
+      // right-hand rule about the direction of propagation of the outgoing wave: RHC is
+      // (ê_TE − iσ ê_TM)/√2, with σ the orientation of the TE/TM pair about the port
+      // normal (FloquetPortData::GetOrientation).
       // Unitary: |S_RHC|² + |S_LHC|² = |S_TE|² + |S_TM|² (energy conserved).
       if (circular_output)
       {
@@ -2271,8 +2289,9 @@ void PostOperator<solver_t>::MeasureFloquetPorts() const
           auto it_tm = S_all.find({m, n, false});
           auto s_te = (it_te != S_all.end()) ? it_te->second : 0.0;
           auto s_tm = (it_tm != S_all.end()) ? it_tm->second : 0.0;
-          circ[{m, n, true}] = (s_te + 1i * s_tm) * inv_sqrt2;   // RHC
-          circ[{m, n, false}] = (s_te - 1i * s_tm) * inv_sqrt2;  // LHC
+          const std::complex<double> i_sigma = 1i * data.GetOrientation(m, n);
+          circ[{m, n, true}] = (s_te + i_sigma * s_tm) * inv_sqrt2;   // RHC
+          circ[{m, n, false}] = (s_te - i_sigma * s_tm) * inv_sqrt2;  // LHC
         }
         S_all = std::move(circ);
       }

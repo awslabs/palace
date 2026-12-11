@@ -159,6 +159,12 @@ private:
   bool warned_evanescent = false;
   void WarnEvanescent(std::complex<double> kn, std::complex<double> omega);
 
+  // Warn once if roundoff may perturb the propagation constant of the selected mode at a
+  // real frequency, with its raw eigenvector in e0
+  // (ModeEigenSolver::EstimateRoundoffError).
+  bool warned_roundoff = false;
+  void WarnRoundoff(std::complex<double> kn, double omega);
+
   // Warn once if the selected mode has field, at a real frequency, on edges of second-order
   // absorbing boundaries which are not passive for it, with its raw eigenvector in e0
   // (ModeEigenSolver::IsAffectedByNonPassiveFarfield).

@@ -169,13 +169,13 @@ TEST_CASE("Electrostatic MMS analytic handles a Neumann boundary",
 }
 
 TEST_CASE("Electrostatic MMS analytic converges at the optimal rate",
-          "[electrostatic][mms][analytic][Serial][Parallel]")
+          "[electrostatic][mms][analytic][Serial][Parallel][Long]")
 {
   CheckOptimalConvergence(analytic::NonHomogeneousCase());
 }
 
 TEST_CASE("Electrostatic MMS analytic converges on curved tetrahedra",
-          "[electrostatic][mms][analytic][Serial][Parallel]")
+          "[electrostatic][mms][analytic][Serial][Parallel][Long]")
 {
   CheckCurvedConvergence(analytic::CurvedCylinderCase());
 }
