@@ -138,7 +138,7 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
   - Fixed the stored energies of lumped capacitors and inductors in transient simulations,
     `E_cap` and `E_ind` in `domain-E.csv`, which were always zero. The inductor energy uses
     the flux linkage of each inductive lumped port, integrated in time together with the
-    fields. [PR NNNN](https://github.com/awslabs/palace/pull/NNNN).
+    fields. [PR 1367](https://github.com/awslabs/palace/pull/1367).
   - Fixed wrong results of the x86 containers, for example of adaptive driven sweeps with a
     frequency-dependent PML: the containers are built with GCC 16, which Spack builds,
     instead of GCC 15.2, which miscompiles complex arithmetic for x86 targets with FMA
