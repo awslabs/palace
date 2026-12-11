@@ -8,6 +8,7 @@
 #include <complex>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <tuple>
 #include <vector>
@@ -102,6 +103,15 @@ public:
 
   // Access the enumerated orders (for CSV column setup).
   const auto &GetOrders() const { return orders; }
+  // Unit normal of the port pointing out of the domain.
+  const mfem::Vector &GetNormal() const { return port_normal; }
+  // Area of the port, the area of the unit cell.
+  double GetArea() const { return port_area; }
+  // Relative permeability and high-frequency μ_r ε_r of the medium of the port, and
+  // whether its permittivity is frequency-dependent.
+  double GetMuR() const { return mu_r_port; }
+  double GetMuEpsInf() const { return mu_eps_port_inf; }
+  bool HasFrequencyDependentMedium() const { return port_material >= 0; }
   // Propagation constant of the (0,0) TE mode, the Robin reference iγ₀/μ (complex in a
   // lossy port medium).
   std::complex<double> GetGamma0() const { return gamma0; }
@@ -204,7 +214,7 @@ private:
   // Bloch wave vector (BZ-wrapped, from MaterialOperator).
   mfem::Vector k_F;
 
-  // Port geometry.
+  // Port geometry, with the normal pointing out of the domain.
   mfem::Vector port_normal;
   double port_area;
 
@@ -314,6 +324,10 @@ public:
 
   // Collect all boundary attributes from all Floquet ports.
   mfem::Array<int> GetAttrList() const;
+
+  // The index of the port through which a plane wave with the given propagation direction
+  // enters the domain, if it enters through exactly one port and propagates along none.
+  std::optional<int> GetIlluminatedPort(const mfem::Vector &direction) const;
 };
 
 }  // namespace palace

@@ -37,7 +37,8 @@ enum class PortType : std::uint8_t
   FloquetPort = 2,
   CurrentPort = 3,
   CurrentDipole = 4,
-  Undefined = 5
+  Undefined = 5,
+  PlaneWave = 6
 };
 
 class PortExcitations
@@ -64,7 +65,10 @@ public:
       return out;
     }
 
-    // Only a single port is excited.
+    // Only a single plane wave is excited, without any port.
+    bool IsPlaneWaveOnly() const { return std::get<1>(IsSimple()) == PortType::PlaneWave; }
+
+    // Only a single port, or a single plane wave, is excited.
     std::tuple<bool, PortType, int> IsSimple() const
     {
       auto n_lumped = lumped_port.size();
@@ -99,7 +103,7 @@ public:
       {
         return std::make_tuple(true, PortType::CurrentDipole, current_dipole.at(0));
       }
-      return std::make_tuple(false, PortType::Undefined, 0);
+      return std::make_tuple(true, PortType::PlaneWave, plane_wave.at(0));
     }
   };
 
@@ -155,6 +159,20 @@ public:
                                                        type == PortType::WavePort ||
                                                        type == PortType::FloquetPort);
                                    });
+  }
+
+  // The Floquet port S-parameters are also defined for the excitations of a single plane
+  // wave, normalized to the incident plane wave.
+  [[nodiscard]] bool HasFloquetPortSParameters() const
+  {
+    return !Empty() &&
+           std::ranges::all_of(excitations,
+                               [](const auto &ex)
+                               {
+                                 const auto [simple, type, idx] = ex.second.IsSimple();
+                                 return simple && type != PortType::CurrentPort &&
+                                        type != PortType::CurrentDipole;
+                               });
   }
 
   // Multiple Simple (only 1 port per excitation) Excitation.
