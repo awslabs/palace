@@ -176,6 +176,30 @@ void ModelFile::Append(const std::string &path, MPI_Comm comm, std::uint32_t tag
       });
 }
 
+void ModelFile::AppendBytes(const std::string &path, MPI_Comm comm, std::uint32_t tag,
+                            const std::string &bytes)
+{
+  Append(path, comm, tag, static_cast<long long>(bytes.size()), [&](std::ostream &f)
+         { f.write(bytes.data(), static_cast<std::streamsize>(bytes.size())); });
+}
+
+std::optional<std::string> ModelFile::ReadBytes(const std::string &path, std::uint32_t tag,
+                                                MPI_Comm comm)
+{
+  const ModelFile file = Read(path, comm);
+  const Record *r = (file.version == static_cast<int>(kVersion)) ? file.Find(tag) : nullptr;
+  if (!r)
+  {
+    return std::nullopt;
+  }
+  const std::vector<char> p = ReadPayload(path, *r, comm);
+  if (p.size() != static_cast<std::size_t>(r->size))
+  {
+    return std::nullopt;
+  }
+  return std::string(p.begin(), p.end());
+}
+
 void InterfaceRecords::Append(const std::string &path, MPI_Comm comm) const
 {
   MFEM_VERIFY(signatures.size() == static_cast<std::size_t>(n) * width,

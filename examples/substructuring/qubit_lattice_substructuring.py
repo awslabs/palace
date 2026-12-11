@@ -19,9 +19,9 @@ The configurations (qubit_lattice_<run>.json) differ from the offline one by the
 reuse, the output directory, and for each run its mesh:
 
   online           the mesh of the offline run: only the region is solved
-  online_region    the mesh of the region, which the offline run writes
+  online_region    the mesh of the region alone, which the offline run writes
   redesign         the re-meshed redesign of the region (see remesh_region.py)
-  redesign_region  the redesign on its mesh of the region (remesh_region.py --region-mesh)
+  redesign_region  the redesign of the region alone (remesh_region.py --region-only)
 
 Usage (from this directory):
 

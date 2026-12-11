@@ -118,17 +118,21 @@ struct SignatureMap
 
 // Which of a set of DOFs (H1 or H(curl) signatures of the given width) lie at the point of
 // one of a saved set of DOFs (of saved_width, 13 with the side moments of split DOFs),
-// within the tolerance of MatchSignatureBasis.
+// within the tolerance of MatchSignatureBasis. With saved_matched, one to one: each saved
+// DOF is taken by one of them at most (at a point of several saved DOFs, as the two of a
+// second-order face, the next one takes the next), and saved_matched tells which are.
 std::vector<char> MatchSignaturePoints(const std::vector<double> &candidates, int width,
-                                       const std::vector<double> &saved, int saved_width);
+                                       const std::vector<double> &saved, int saved_width,
+                                       std::vector<char> *saved_matched = nullptr);
 
-// The map from the saved to the current signatures, aborting unless the current signatures
-// equal M times the saved ones within a relative tolerance (H1: a permutation). A 13th
-// column (width 13) tells the versions of a DOF of a broken space apart, which must match
-// one to one: a side moment, zero for the other DOFs, which flips with the orientation as
-// the others.
-SignatureMap MatchSignatureBasis(const std::vector<double> &current,
-                                 const std::vector<double> &saved, int width);
+// The map from the saved to the current signatures, if the current signatures equal M
+// times the saved ones within a relative tolerance (H1: a permutation), or else nullopt
+// (see InterfaceDiffersMessage). A 13th column (width 13) tells the versions of a DOF of a
+// broken space apart, which must match one to one: a side moment, zero for the other DOFs,
+// which flips with the orientation as the others.
+std::optional<SignatureMap> MatchSignatureBasis(const std::vector<double> &current,
+                                                const std::vector<double> &saved,
+                                                int width);
 
 template <typename T>
 std::vector<T> SignatureMap::DualRows(const std::vector<T> &X, int k) const
@@ -167,22 +171,6 @@ std::vector<std::pair<std::string, std::vector<int>>>
 RegionPostprocessing(const mfem::ParMesh &mesh, const std::vector<int> &region_attributes,
                      const std::vector<int> &env_bdr_attributes,
                      config::DomainData &domains, config::BoundaryData &boundaries);
-
-// The mesh of the region written next to a saved substructuring model: <model>_region.mesh.
-std::string RegionMeshPath(const std::string &model_path);
-
-// Write a mesh of the region for online substructuring runs from a conforming mesh, from
-// rank 0 in mesh length units (coordinates times length_scale): the region, and the
-// environment elements touching
-// the marked local true DOFs, with their boundary elements. The local boundary elements
-// marked in plain_bdr (if not empty) are written with the attribute of the boundary faces
-// the submesh generates. Returns the local environment elements written. Collective.
-std::vector<char> WriteRegionMesh(const std::string &path,
-                                  mfem::ParFiniteElementSpace &fespace,
-                                  const std::vector<int> &region_attributes,
-                                  const std::vector<int> &environment_attributes,
-                                  const std::vector<char> &keep, double length_scale,
-                                  const std::vector<char> &plain_bdr = {});
 
 // Whether two moments of AttributeMoments describe the same elements within the relative
 // tolerance (the centroid moments relative to the distance moment, as they may vanish).
@@ -243,11 +231,18 @@ inline constexpr const char *kEnvironmentDiffers =
     "changed): rerun offline (without \"ModelFile\") to condense it again!";
 inline constexpr const char *kEnvironmentMeshDiffers =
     "The environment differs from the one the saved substructuring model was condensed "
-    "from: its mesh changed. Rerun offline (without \"ModelFile\") to condense it again!";
+    "from: its mesh changed (a mesh of the region holds the region's elements alone). "
+    "Rerun "
+    "offline (without \"ModelFile\") to condense it again!";
 inline constexpr const char *kEnvironmentConfigDiffers =
     "The environment differs from the one the saved substructuring model was condensed "
     "from: its attributes, materials, boundary conditions or discretization changed. Rerun "
     "offline (without \"ModelFile\") to condense it again!";
+inline constexpr const char *kRegionMeshAttributeHint =
+    " (On a mesh of the region alone, a new boundary group of the redesign with an "
+    "attribute "
+    "of the environment's changes its configuration: number new boundary groups above the "
+    "attribute of the interface, the physical tag of its file.)";
 
 // The message of excitations of the environment which differ from those of a saved
 // substructuring model, on the mesh of the region (the full mesh computes their modes).
@@ -263,18 +258,17 @@ struct EnvironmentRecord
   // The environment attributes, and the boundary attributes next to them.
   std::vector<int> attributes, bdr_attributes;
 
-  // The AttributeMoments of the environment elements and of those written in the mesh of
-  // the region, and the BoundaryAttributeMoments of the boundary attributes.
-  std::vector<std::array<double, 6>> moments, region_moments, bdr_moments;
+  // The AttributeMoments of the environment elements, and the BoundaryAttributeMoments of
+  // the boundary attributes.
+  std::vector<std::array<double, 6>> moments, bdr_moments;
 
   // The EnvironmentConfigHash on these attributes, without and with the excitations.
   std::uint64_t config_hash = 0, excitations_hash = 0;
 
   // The record of the environment with the given attributes, with the configuration of the
-  // run, and written[e] marking the elements written in the mesh of the region. Collective.
+  // run. Collective.
   static EnvironmentRecord Make(mfem::ParMesh &mesh, const std::vector<int> &attributes,
-                                const nlohmann::json &config,
-                                const std::vector<char> &written);
+                                const nlohmann::json &config);
 
   // The record as bytes, and back (nullopt if the bytes are not a record).
   std::vector<char> Serialize() const;
@@ -282,10 +276,11 @@ struct EnvironmentRecord
 
   // Online, check that the mesh holds the environment within the relative tolerance of the
   // moments: all its elements and their boundaries (those the configuration names by their
-  // attributes, the others in the order of theirs), or the elements written in the mesh of
-  // the region (that mesh, or a re-meshing of its region, which is not refined again).
-  // Returns whether it is the mesh of the region. Collective.
-  bool CheckMesh(mfem::ParMesh &mesh, const nlohmann::json &config, double tol) const;
+  // attributes, the others in the order of theirs), but on a mesh of the region alone, read
+  // with the model's collar (region_mesh, see AddModelCollar), which it returns.
+  // Collective.
+  bool CheckMesh(mfem::ParMesh &mesh, const nlohmann::json &config, double tol,
+                 bool region_mesh) const;
 
   // Online, check that the environment attributes of the run are those of the record (on
   // the mesh of the region, some of them), and that the configuration on it is unchanged
@@ -295,21 +290,27 @@ struct EnvironmentRecord
                    const std::vector<int> &environment_attributes, bool region_mesh) const;
 };
 
-// The message of an a priori refinement of the mesh of the region, written refined.
-inline constexpr const char *kRegionMeshRefined =
-    "The mesh of the region is written refined: an online run on it takes no "
-    "\"UniformLevels\", \"SerialUniformLevels\", \"Boxes\" or \"Spheres\" refinement!";
-
-// On a mesh of the region, the interface: the DOFs t of the region side (candidate[t])
-// whose parent true DOF (parent[t], or t if parent is empty, for a space broken across
-// interior boundaries) lies on the boundary of the mesh at the point of one of the saved
-// interface DOFs (signatures of saved_width), where the environment was cut off.
-// Collective.
+// On a mesh of the region alone, the interface where the environment was cut off: the DOFs
+// t of the region side (candidate[t]) whose parent true DOF (parent[t], or t if parent is
+// empty, for a space broken across interior boundaries) is on Γ's faces, the boundary
+// elements of interface_attribute (see AddModelCollar), each at the point of one of the
+// saved interface DOFs (signatures of saved_width), or else an abort at the point of one
+// that is not (in mesh length units, coordinates times length_scale). Collective.
 std::vector<char> RegionMeshInterface(mfem::ParFiniteElementSpace &parent_fespace,
                                       const std::vector<char> &candidate,
                                       const std::vector<int> &parent,
                                       const std::vector<double> &saved_signatures,
-                                      int saved_width);
+                                      int saved_width, int interface_attribute,
+                                      double length_scale);
+
+// The message of a current interface which MatchSignatureBasis does not match to the saved
+// one (signatures as for MatchSignaturePoints): the point of a DOF of one of them at which
+// the other has none (a saved one first), in mesh length units (coordinates times
+// length_scale), or else, with every DOF at a point of the other's (one to one), that
+// their bases differ.
+std::string InterfaceDiffersMessage(const std::vector<double> &current, int width,
+                                    const std::vector<double> &saved, int saved_width,
+                                    double length_scale, const std::string &model_path);
 
 // Centers for the three fields of FingerprintField, at fixed fractions of the bounding box
 // of the centers of the elements with the given attributes (the origin without any).

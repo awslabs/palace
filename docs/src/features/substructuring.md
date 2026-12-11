@@ -66,25 +66,52 @@ region and the environment are given by domain attributes, which together must c
     only the region. The region may be re-meshed between runs, as long as the environment and the
     interface are unchanged.
 
-An offline run that saves a model on a conforming mesh (not one from adaptive refinement) also
-writes a mesh of the region next to it, `environment_region.mesh`, with the few environment elements
-along the boundary conditions of the environment that reach the interface and, in magnetostatics, at
-the surface currents of the environment and at the flux loops whose film or hole reaches the region
-or the interface (with these films whole and, if these elements reach a `"TwoSided"` film where it
+An offline run that saves a model on a conforming mesh (not one from adaptive refinement) of
+geometric order 2 at most also writes next to it the mesh of the region alone,
+`environment_region.mesh` (uncracked, as a mesher writes it), and the interface (below). The
+model holds the few environment
+elements that an online run on a mesh of the region alone needs, its collar: those along the
+boundary conditions of the environment that reach the interface and, in magnetostatics, at the
+surface currents of the environment and at the flux loops whose film or hole reaches the region or
+the interface (with these films whole and, if these elements reach a `"TwoSided"` film where it
 crosses the interface, the environment along every such crossing) and next to the films on the
 interface. The flux loops entirely in the environment are left out: their excitations and the
-fluxoids they impose come from the model. An online run on it (as `"Model"/"Mesh"`, with the
-configuration otherwise unchanged) reads and partitions the region only, and tells it from the full
-mesh by the environment elements it holds. The environment is then that of the model: a
+fluxoids they impose come from the model. An online run on a mesh of the region alone (as
+`"Model"/"Mesh"`, with the configuration otherwise unchanged) adds the collar as it reads the mesh,
+and reads and partitions the region only. The environment is then that of the model: a
 configuration that changes it is rejected (an excitation of the environment that changed needs the
-full mesh), and the mesh must hold the environment elements written with it; the interface is found
-from the saved interface DOFs, and the nondimensionalization is that of the model. Every excitation
-with sources in the environment must be in the model, the fields are written in the region and on
-the interface only, and a priori and adaptive refinement need the full mesh (the mesh of the region
-is written refined).
-A redesign of the region is re-meshed inside the mesh of the region with
+full mesh), the interface is the model's, and the
+nondimensionalization is that of the model. Every excitation with sources in the environment must be
+in the model, the fields are written in the region and on the interface only, and a priori and
+adaptive refinement need the full mesh (the interface is the offline run's, as it refined it).
+
+The interface, the faces between the region and the environment, is written for a mesher to mesh
+a redesigned region against: a Gmsh 2.2 mesh of its faces (`environment_interface.msh`) in the
+mesh's length units, at its geometric order, with a `$PalaceInterface` section of its format
+version, its geometric and discretization orders and the mesh's length unit in m, and the
+interface's attribute as its physical tag (the one after the mesh's largest boundary attribute).
+The file is the interface's alone, whatever the number of processes of the run and the numbering
+of the mesh: its nodes are numbered by their coordinates (the copies of a node on a cracked
+boundary across the interface are one), and each face, oriented with its normal out of the region,
+starts from its least node, the faces in the order of their nodes. The model holds the same
+interface, against which an online run checks a mesh of the region alone as it reads it, rejecting
+it at the position of a face or a node which differs. A mesh of the region alone holds:
+
+  - the elements of the region, with the domain and boundary attributes of the offline mesh for
+    what the redesign keeps;
+  - the faces of the interface as they are in the file, at their vertices, and at geometric order 2
+    with their nodes: not refined, nor divided otherwise. Their boundary elements take the
+    interface's attribute, which no other boundary element may have (*Palace* adds those the mesh
+    lacks);
+  - new boundary attributes above the interface's: *Palace* numbers the boundary attributes it
+    generates (at material interfaces) above those of the offline mesh, and those of a mesh of
+    the region alone above every attribute the configuration names.
+
+[DeviceLayout.jl](https://github.com/aws-cqc/DeviceLayout.jl) meshes a redesign of a region it
+split off a solid model against the interface file. Without a layout tool, the script
 [`examples/substructuring/remesh_region.py`](https://github.com/awslabs/palace/blob/main/examples/substructuring/remesh_region.py)
-and `--region-mesh` (see [Example: qubit lattice](@ref substructuring-lattice-example)).
+re-meshes a region of two materials with planar features (`--region-only` writes the region alone,
+see [Example: qubit lattice](@ref substructuring-lattice-example)).
 
 The remaining settings (terminals, materials, `"Solver"/"Order"`, ...) are those of the regular
 electrostatic or magnetostatic simulation, except `"KSPType"`, `"Tol"` and `"MaxIts"` of
@@ -300,15 +327,14 @@ python3 remesh_region.py --model mesh/qubit_lattice_substructuring.msh2 \
 palace qubit_lattice_redesign.json  # reuses the saved model
 ```
 
-The offline run also writes the mesh of the region,
+The offline run also writes the mesh of the region alone,
 `postpro/qubit_lattice_offline/environment_region.mesh`, on which the online runs read only the
-region (10,205 of the mesh's 249,307 elements). With `--region-mesh`, the re-meshing script writes
-the redesign in the same way:
+region and the model's collar. With `--region-only`, the re-meshing script writes the redesign of
+the region alone in the same way:
 
 ```bash
 python3 remesh_region.py --model mesh/qubit_lattice_substructuring.msh2 \
-    --design mesh/qubit_lattice_redesign_labeled.msh2 \
-    --region-mesh postpro/qubit_lattice_offline/environment_region.mesh \
+    --design mesh/qubit_lattice_redesign_labeled.msh2 --region-only \
     --output mesh/qubit_lattice_redesign_region.msh2
 palace qubit_lattice_online_region.json    # the original region, on the mesh of the region
 palace qubit_lattice_redesign_region.json  # the redesign, on its mesh of the region

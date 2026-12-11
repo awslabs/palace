@@ -36,6 +36,7 @@
 #include "driver.hpp"
 #include "fixtures.hpp"
 
+#include "fem/substructuremesh.hpp"
 #include "regression_helpers.hpp"
 #include "test-helpers.hpp"
 #include "utils/communication.hpp"
@@ -2286,9 +2287,10 @@ palace::test::CustomCheck TestFieldsReproduced(const std::string &offline,
   };
 }
 
-// The check, and that the mesh of the region next to the model (in the staging directory)
-// lacks the boundary attributes left_out and holds those kept.
-palace::test::CustomCheck TestRegionMeshLeavesOut(const std::string &mesh,
+// The check, and that the mesh of the region alone next to the model (in the staging
+// directory), with the model's collar as an online run adds it, lacks the boundary
+// attributes left_out and holds those kept.
+palace::test::CustomCheck TestRegionMeshLeavesOut(const std::string &model,
                                                   const std::vector<int> &left_out,
                                                   const std::vector<int> &kept,
                                                   const palace::test::CustomCheck &check)
@@ -2297,22 +2299,22 @@ palace::test::CustomCheck TestRegionMeshLeavesOut(const std::string &mesh,
              const std::filesystem::path &actual_path)
   {
     check(actual, reference, actual_path);
-    const auto path = actual_path.parent_path().parent_path().parent_path() / mesh;
-    CHECK(std::filesystem::is_regular_file(path));
-    if (!std::filesystem::is_regular_file(path))
-    {
-      return;
-    }
-    mfem::Mesh region_mesh(path.string().c_str());
+    const auto path =
+        (actual_path.parent_path().parent_path().parent_path() / model).string();
+    const auto records = palace::ReadRegionMeshRecords(path);
+    REQUIRE(records);
+    mfem::Mesh region(palace::RegionMeshPath(path).c_str());
+    const auto mesh = palace::AddRegionCollar(region, records->interface, records->collar,
+                                              palace::InterfaceMeshPath(path));
     for (int a : left_out)
     {
       CAPTURE(a);
-      CHECK(region_mesh.bdr_attributes.Find(a) < 0);
+      CHECK(mesh->bdr_attributes.Find(a) < 0);
     }
     for (int a : kept)
     {
       CAPTURE(a);
-      CHECK(region_mesh.bdr_attributes.Find(a) >= 0);
+      CHECK(mesh->bdr_attributes.Find(a) >= 0);
     }
   };
 }
@@ -2875,8 +2877,8 @@ TEST_CASE("substructuring_electrostatic_postprocessing_region",
                                   "postpro_online_region", opts);
 }
 
-// An online run on the mesh of the region written by the offline run (the environment's
-// terminal is not in it), against the reference of the full mesh.
+// An online run on the mesh of the region alone written by the offline run (the
+// environment's terminal is not in it), against the reference of the full mesh.
 TEST_CASE("substructuring_electrostatic_region", "[Serial][Parallel][GPU][Regression]")
 {
   palace::test::RegressionOptions opts;
@@ -2996,9 +2998,9 @@ TEST_CASE("substructuring_magnetostatic_mixed", "[Serial][Parallel][Regression]"
                                   "magnetostatic_mixed.json", "mixed", opts);
 }
 
-// An online run on the mesh of the region written by the offline run of the mixed case
-// (with the environment elements at the surface current, its aperture and the flux-loop
-// film), against the references of the mixed case.
+// An online run on the mesh of the region alone written by the offline run of the mixed
+// case (whose collar holds the environment elements at the surface current, its aperture
+// and the flux-loop film), against the references of the mixed case.
 TEST_CASE("substructuring_magnetostatic_mixed_region", "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
@@ -3012,10 +3014,10 @@ TEST_CASE("substructuring_magnetostatic_mixed_region", "[Serial][Parallel][Regre
                                   "mixed_online_region", opts);
 }
 
-// An online run on the mesh of the region written by an offline run, for two films with a
-// flux loop each, one in the region and one in the environment: the mesh leaves out the
-// film and the hole of the environment, whose excitation comes from the model. The
-// references are regular simulations.
+// An online run on the mesh of the region alone written by an offline run, for two films
+// with a flux loop each, one in the region and one in the environment: the mesh with the
+// model's collar leaves out the film and the hole of the environment, whose excitation
+// comes from the model. The references are regular simulations.
 TEST_CASE("substructuring_magnetostatic_two_films_region", "[Serial][Parallel][Regression]")
 {
   palace::test::RegressionOptions opts;
@@ -3024,7 +3026,7 @@ TEST_CASE("substructuring_magnetostatic_two_films_region", "[Serial][Parallel][R
   opts.paraview_fields = false;  // Solver.Magnetostatic.Save = 0
   opts.setup_config = "magnetostatic_two_films.json";
   opts.custom_checks["terminal-M.csv"] =
-      TestRegionMeshLeavesOut("postpro/two_films/environment_region.mesh", {4, 5}, {2, 3},
+      TestRegionMeshLeavesOut("postpro/two_films/environment.model", {4, 5}, {2, 3},
                               TestOfflineRunReproduced("two_films", opts));
   palace::test::RunRegressionCase("substructuring_magnetostatic",
                                   "magnetostatic_two_films_online_region.json",
@@ -3171,8 +3173,8 @@ TEST_CASE("substructuring_magnetostatic_two_sided", "[Serial][Parallel][Regressi
                                   "magnetostatic_two_sided.json", "two_sided", opts);
 }
 
-// An online run on the mesh of the region written by the offline run of the two-sided case
-// (which holds the flux-loop film), against its references.
+// An online run on the mesh of the region alone written by the offline run of the
+// two-sided case (whose collar holds the flux-loop film), against its references.
 TEST_CASE("substructuring_magnetostatic_two_sided_region",
           "[Serial][Parallel][GPU][Regression]")
 {
@@ -3202,8 +3204,9 @@ TEST_CASE("substructuring_magnetostatic_two_sided_swapped",
 }
 
 // An online run on the mesh of the region, for a surface-current port standing on a
-// two-sided film of the environment, which the mesh holds as a plain boundary under the
-// port (the environment DOFs are not solved for). The references are regular simulations.
+// two-sided film of the environment, which the model's collar holds as a plain boundary
+// under the port (the environment DOFs are not solved for). The references are regular
+// simulations.
 TEST_CASE("substructuring_magnetostatic_two_sided_port_region",
           "[Serial][Parallel][Regression]")
 {
@@ -3222,7 +3225,7 @@ TEST_CASE("substructuring_magnetostatic_two_sided_port_region",
 // them have a version on each side: a flux-loop washer with the hole in the region (in the
 // environment when swapped) and a surface-current port across the interface, the washer as
 // a film without a flux loop driven by that port ("ground") or by a port inside the region
-// ("inner", whose mesh of the region holds no environment element on the film), and a film
+// ("inner", whose collar holds no environment element on the film), and a film
 // ending on the interface in the region (in the environment when swapped, "end"). The
 // online runs are on the meshes of the region of their offline runs, which they reproduce.
 // The references are regular simulations; the smallest output is the current-flux mutual

@@ -20,6 +20,7 @@
 #include "fem/fespace.hpp"
 #include "fem/mesh.hpp"
 #include "fem/substructure.hpp"
+#include "fem/substructuremesh.hpp"
 #include "fem/substructuremodel.hpp"
 #include "linalg/blockcyclic.hpp"
 #include "linalg/operator.hpp"
@@ -125,9 +126,9 @@ struct SubstructuringSolver::Impl
   // Collective.
   static SavedHead ReadOnlineHead(const IoData &iodata, bool magnetostatic, MPI_Comm comm);
   SavedHead saved;
-  // Online on a mesh of the region (written offline next to the model, whose environment
-  // elements it holds, which tell it from the full mesh): Γ also holds the region's
-  // boundary DOFs at the saved interface DOFs, and the environment is that of the model.
+  // Online on a mesh of the region alone, read with the model's collar (see
+  // AddModelCollar): Γ also holds the region's DOFs on Γ's faces at the saved interface
+  // DOFs, and the environment is that of the model.
   bool region_only;
   // The operator of the regular electrostatic or magnetostatic solve on the finest mesh,
   // which assembles the operators of the sides (see GetTerm), and its (unbroken)
@@ -466,7 +467,7 @@ struct SubstructuringSolver::Impl
                                  kEnvFpTag = ModelFile::Tag("ENVF"),
                                  kEpsTag = ModelFile::Tag("MEPS"),
                                  kSheetSidesTag = ModelFile::Tag("SIDS"),
-                                 kEnvRecordTag = ModelFile::Tag("ENVR"),
+                                 kEnvRecordTag = substructuring::kEnvironmentRecordTag,
                                  kSKenTag = ModelFile::Tag("SKEN"),
                                  kSKinTag = ModelFile::Tag("SKIN"),
                                  kModesTag = ModelFile::Tag("MODE"),
@@ -522,33 +523,34 @@ struct SubstructuringSolver::Impl
   std::array<double, kEnvFpSize> saved_env_fp = {};
   bool have_env_fp = false;
 
-  // Append the EnvironmentRecord, with written marking the elements written in the mesh of
-  // the region. Collective.
-  void AppendEnvRecord(const std::string &path, const std::vector<char> &written);
+  // Append the EnvironmentRecord. Collective.
+  void AppendEnvRecord(const std::string &path);
 
   void AppendEnvFingerprint(const std::string &path);
 
-  // The true DOFs of the environment elements touching the marked true DOFs, those written
-  // in the mesh of the region (see palace::WriteRegionMesh). Collective.
+  // The true DOFs of the environment elements touching the marked true DOFs, those of the
+  // collar of the mesh of the region (see palace::WriteRegionMesh). Collective.
   std::vector<char> WrittenEnvTrueDofs(const std::vector<char> &keep) const;
 
-  // The two-sided films of the mesh of the region (see WriteRegionMesh), whose interface
-  // DOFs must have the versions of the full mesh: the films of the region, and the films
-  // given whole (their DOFs are kept). If a written environment element touches an
+  // The two-sided films of the mesh of the region with its collar (see WriteRegionMesh),
+  // whose interface DOFs must have the versions of the full mesh: the films of the region,
+  // and the films given whole (their DOFs are kept). If an element of the collar touches an
   // interface DOF on a film crossing Gamma, the DOFs of the environment film faces at such
-  // DOFs are kept, which writes the environment along every crossing. An interface DOF at
-  // the edge of a film of the region is kept, for the environment to join its sides.
-  // Returns the other film faces of the environment, written as plain boundaries (the
-  // environment DOFs are not solved for). Collective.
+  // DOFs are kept, which puts the environment along every crossing in the collar. An
+  // interface DOF at the edge of a film of the region is kept, for the environment to join
+  // its sides. Returns the other film faces of the environment, written as plain
+  // boundaries (the environment DOFs are not solved for). Collective.
   std::vector<char> RegionFilmClosure(std::vector<char> &keep,
                                       const std::set<int> &whole) const;
 
-  // The mesh of the region for online runs: the region, with the environment elements
-  // touching the region's Dirichlet DOFs (set on Γ by boundary conditions of the
-  // environment) and, in magnetostatics, those of the surface currents and of the flux
-  // loops not in env_loops (their films whole), whose excitations need their boundaries,
-  // and the two-sided films of RegionFilmClosure. Collective.
-  std::vector<char> WriteRegionMesh(const std::string &path);
+  // The mesh of the region alone and the interface for online runs (see
+  // palace::WriteRegionMesh), next to the model at model_path, which gets their records:
+  // its collar holds the environment elements touching the region's Dirichlet DOFs (set on
+  // Γ by boundary conditions of the environment) and, in magnetostatics, those of the
+  // surface currents and of the flux loops not in env_loops (their films whole), whose
+  // excitations need their boundaries, and the two-sided films of RegionFilmClosure.
+  // Collective.
+  void WriteRegionMesh(const std::string &model_path);
 
   // Abort if a loaded model was condensed from a different environment than the current
   // one.

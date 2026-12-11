@@ -13,8 +13,11 @@
 #include <random>
 #include <stdexcept>
 #include <system_error>
+#include <utility>
 #include <unistd.h>
+#include "fem/substructuremesh.hpp"
 #include "fixtures.hpp"
+#include "utils/iodata.hpp"
 
 mfem::Mesh SingleTetMesh()
 {
@@ -84,6 +87,26 @@ void SetModelRun(nlohmann::json &config, std::string_view mode,
   config["Solver"]["Substructuring"]["SaveModel"] = true;
   std::error_code ec;
   std::filesystem::create_directories(path.parent_path(), ec);
+}
+
+mfem::Mesh ReadSerialRegionMesh(IoData &iodata,
+                                const std::function<void(mfem::Mesh &)> &change)
+{
+  auto serial = std::make_unique<mfem::Mesh>(
+      RegionMeshPath(iodata.solver.substructuring->model_file).c_str());
+  if (change)
+  {
+    change(*serial);
+  }
+  iodata.region_mesh_interface = AddModelCollar(serial, iodata);
+  return std::move(*serial);
+}
+
+std::unique_ptr<mfem::ParMesh>
+ReadRegionMesh(IoData &iodata, const std::function<void(mfem::Mesh &)> &change)
+{
+  mfem::Mesh serial = ReadSerialRegionMesh(iodata, change);
+  return std::make_unique<mfem::ParMesh>(Mpi::World(), serial);
 }
 
 std::string CaptureStdout(const std::function<void()> &f)

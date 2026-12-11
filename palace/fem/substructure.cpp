@@ -8,19 +8,20 @@
 #include <cmath>
 #include <complex>
 #include <cstring>
-#include <filesystem>
+#include <functional>
 #include <initializer_list>
 #include <limits>
+#include <map>
 #include <numeric>
-#include <set>
+#include <ranges>
+#include <fmt/format.h>
 #include <nlohmann/json.hpp>
 #include "fem/coefficient.hpp"
 #include "fem/fespace.hpp"
 #include "fem/interpolator.hpp"
+#include "fem/substructuremesh.hpp"
 #include "utils/communication.hpp"
 #include "utils/configfile.hpp"
-#include "utils/geodata.hpp"
-#include "utils/outputdir.hpp"
 
 namespace palace
 {
@@ -283,7 +284,8 @@ double SignatureTolerance(const std::vector<double> &saved)
 }  // namespace
 
 std::vector<char> MatchSignaturePoints(const std::vector<double> &candidates, int width,
-                                       const std::vector<double> &saved, int saved_width)
+                                       const std::vector<double> &saved, int saved_width,
+                                       std::vector<char> *saved_matched)
 {
   auto known = [](int w) { return w == 3 || w == 12 || w == 13; };
   MFEM_VERIFY(known(width) && known(saved_width) && (width == 3) == (saved_width == 3),
@@ -299,21 +301,82 @@ std::vector<char> MatchSignaturePoints(const std::vector<double> &candidates, in
   }
   std::sort(order.begin(), order.end(), [&](int a, int b) { return ps[a][0] < ps[b][0]; });
   std::vector<char> match(pc.size(), 0);
+  if (saved_matched)
+  {
+    saved_matched->assign(ps.size(), 0);
+  }
   for (std::size_t g = 0; g < pc.size(); g++)
   {
     auto it = std::lower_bound(order.begin(), order.end(), pc[g][0] - tol,
                                [&](int s, double x) { return ps[s][0] < x; });
-    for (; it != order.end() && ps[*it][0] <= pc[g][0] + tol && !match[g]; ++it)
+    for (; it != order.end() && ps[*it][0] <= pc[g][0] + tol; ++it)
     {
       const auto &q = ps[*it];
-      match[g] = std::hypot(pc[g][0] - q[0], pc[g][1] - q[1], pc[g][2] - q[2]) <= tol;
+      if (std::hypot(pc[g][0] - q[0], pc[g][1] - q[1], pc[g][2] - q[2]) <= tol &&
+          !(saved_matched && (*saved_matched)[*it]))
+      {
+        match[g] = 1;
+        if (saved_matched)
+        {
+          (*saved_matched)[*it] = 1;
+        }
+        break;
+      }
     }
   }
   return match;
 }
 
-SignatureMap MatchSignatureBasis(const std::vector<double> &current,
-                                 const std::vector<double> &saved, int width)
+namespace
+{
+
+// The point of a saved interface DOF at which no current one lies, or else of a current one
+// at which no saved one lies, if any.
+std::optional<std::array<double, 3>>
+UnmatchedInterfacePoint(const std::vector<double> &current, int width,
+                        const std::vector<double> &saved, int saved_width)
+{
+  std::vector<char> saved_matched;
+  const auto match =
+      MatchSignaturePoints(current, width, saved, saved_width, &saved_matched);
+  if (const auto it = std::ranges::find(saved_matched, 0); it != saved_matched.end())
+  {
+    return SignaturePoints(saved, saved_width)[it - saved_matched.begin()];
+  }
+  if (const auto it = std::ranges::find(match, 0); it != match.end())
+  {
+    return SignaturePoints(current, width)[it - match.begin()];
+  }
+  return std::nullopt;
+}
+
+}  // namespace
+
+std::string InterfaceDiffersMessage(const std::vector<double> &current, int width,
+                                    const std::vector<double> &saved, int saved_width,
+                                    double length_scale, const std::string &model_path)
+{
+  if (const auto p = UnmatchedInterfacePoint(current, width, saved, saved_width))
+  {
+    return fmt::format("The interface (Gamma) differs from that of the saved "
+                       "substructuring model at ({:.6g}, {:.6g}, {:.6g}) (in mesh length "
+                       "units). Mesh a redesigned region against the model's interface "
+                       "({}), or rerun offline (without \"ModelFile\") to condense the "
+                       "environment again!",
+                       (*p)[0] * length_scale, (*p)[1] * length_scale,
+                       (*p)[2] * length_scale, InterfaceMeshPath(model_path));
+  }
+  // Every DOF at a point of the other's, one to one (so as many).
+  return fmt::format("The interface (Gamma) of this run has its unknowns at the points of "
+                     "those of the saved substructuring model, but in other bases: its "
+                     "faces are divided or oriented otherwise. Mesh a redesigned region "
+                     "against the model's interface ({}) as it is, or rerun offline "
+                     "(without \"ModelFile\") to condense the environment again!",
+                     InterfaceMeshPath(model_path));
+}
+
+std::optional<SignatureMap> MatchSignatureBasis(const std::vector<double> &current,
+                                                const std::vector<double> &saved, int width)
 {
   MFEM_VERIFY(width == 3 || width == 12 || width == 13,
               "Unknown DOF signature width " << width << "!");
@@ -365,12 +428,18 @@ SignatureMap MatchSignatureBasis(const std::vector<double> &current,
   SignatureMap map;
   map.rows.assign(n, {});
   std::vector<char> used(n, 0), matched(n, 0);
+  // The candidate pairs (current, saved) within the tolerance, with their distance and
+  // sign.
+  struct Pair
+  {
+    int g, s;
+    double d, sign;
+  };
+  std::vector<Pair> pairs;
   for (int g = 0; g < n; g++)
   {
     const double *c = row(current, g);
     const double kc = key(c);
-    int best = -1;
-    double bd = tol * tol, bs = 1.0;
     auto it = std::lower_bound(order.begin(), order.end(), kc - window,
                                [&](int s, double x) { return ks[s] < x; });
     for (; it != order.end() && ks[*it] <= kc + window; ++it)
@@ -386,18 +455,101 @@ SignatureMap MatchSignatureBasis(const std::vector<double> &current,
       {
         dm = dp;  // H1 DOFs are not flipped
       }
-      if (!used[*it] && std::min(dp, dm) <= bd &&
-          (!nedelec || std::min(dp, dm) <= rel * rel * sn2[*it]))
+      const double d2 = std::min(dp, dm);
+      if (d2 <= tol * tol && (!nedelec || d2 <= rel * rel * sn2[*it]))
       {
-        best = *it;
-        bd = std::min(dp, dm);
-        bs = (dp <= dm) ? 1.0 : -1.0;
+        pairs.push_back({g, *it, std::sqrt(d2), (dp <= dm) ? 1.0 : -1.0});
       }
     }
-    if (best >= 0)
+  }
+  // The pairs in groups of the DOFs they join: a DOF with one candidate matches it, and a
+  // group of copies (of a vertex on a cracked boundary, whose positions an online run
+  // reproduces to the displacement of the crack only) matches with the least sum of
+  // distances, whatever the order of the DOFs (a large group by its nearest pairs first).
+  std::vector<int> group(2 * n);
+  std::iota(group.begin(), group.end(), 0);
+  auto find = [&](int x)
+  {
+    while (group[x] != x)
     {
-      used[best] = matched[g] = 1;
-      map.rows[g] = {{best, bs}};
+      x = group[x] = group[group[x]];
+    }
+    return x;
+  };
+  for (const auto &p : pairs)
+  {
+    group[find(p.g)] = find(n + p.s);
+  }
+  std::map<int, std::vector<Pair>> groups;
+  for (const auto &p : pairs)
+  {
+    groups[find(p.g)].push_back(p);
+  }
+  for (auto &members : groups | std::views::values)
+  {
+    std::vector<int> gs, ss;
+    for (const auto &p : members)
+    {
+      gs.push_back(p.g);
+      ss.push_back(p.s);
+    }
+    std::ranges::sort(gs);
+    gs.erase(std::unique(gs.begin(), gs.end()), gs.end());
+    std::ranges::sort(ss);
+    ss.erase(std::unique(ss.begin(), ss.end()), ss.end());
+    std::vector<const Pair *> chosen;
+    if (gs.size() <= 4 && ss.size() <= 4)
+    {
+      // Every assignment of the group's DOFs to distinct candidates, the most DOFs matched
+      // and then the least sum of distances.
+      std::vector<const Pair *> trial;
+      std::vector<char> taken(ss.size(), 0);
+      double best_sum = 0.0;
+      std::function<void(std::size_t, double)> assign = [&](std::size_t k, double sum)
+      {
+        if (k == gs.size())
+        {
+          if (trial.size() > chosen.size() ||
+              (trial.size() == chosen.size() && sum < best_sum))
+          {
+            chosen = trial;
+            best_sum = sum;
+          }
+          return;
+        }
+        assign(k + 1, sum);  // gs[k] unmatched
+        for (const auto &p : members)
+        {
+          const auto j = std::ranges::find(ss, p.s) - ss.begin();
+          if (p.g == gs[k] && !taken[j])
+          {
+            taken[j] = 1;
+            trial.push_back(&p);
+            assign(k + 1, sum + p.d);
+            trial.pop_back();
+            taken[j] = 0;
+          }
+        }
+      };
+      assign(0, 0.0);
+    }
+    else
+    {
+      std::ranges::sort(members, [](const Pair &a, const Pair &b)
+                        { return a.d < b.d || (a.d == b.d && a.s < b.s); });
+      for (const auto &p : members)
+      {
+        if (!matched[p.g] && !used[p.s])
+        {
+          matched[p.g] = used[p.s] = 1;
+          chosen.push_back(&p);
+        }
+      }
+    }
+    for (const Pair *p : chosen)
+    {
+      used[p->s] = matched[p->g] = 1;
+      map.rows[p->g] = {{p->s, p->sign}};
     }
   }
 
@@ -405,7 +557,6 @@ SignatureMap MatchSignatureBasis(const std::vector<double> &current,
   // tetrahedra, the two tangents at the face center, one of which may have matched): the
   // block M_g with current = M_g saved, M_g = C S^T (S S^T)^-1 for the signature blocks.
   bool ok = true;
-  double worst = 0.0;  // largest block residual
   if (std::find(matched.begin(), matched.end(), 0) != matched.end())
   {
     const auto pc = SignaturePoints(current, width), ps = SignaturePoints(saved, width);
@@ -472,7 +623,6 @@ SignatureMap MatchSignatureBasis(const std::vector<double> &current,
       mfem::Mult(CSt, SSt, Mg);
       mfem::Mult(Mg, Sm, R);
       R -= Cm;
-      worst = std::max(worst, R.MaxMaxNorm());
       ok = (R.MaxMaxNorm() <= tol);  // also false for a NaN residual
       if (!ok)
       {
@@ -503,12 +653,7 @@ SignatureMap MatchSignatureBasis(const std::vector<double> &current,
     }
   }
   ok = ok && std::find(used.begin(), used.end(), 0) == used.end();
-  const auto unmatched = std::count(matched.begin(), matched.end(), 0);
-  MFEM_VERIFY(ok, "Online interface DOFs do not match the saved model ("
-                      << unmatched << " of " << n
-                      << " not matched one to one, largest block residual " << worst
-                      << "): the interface (Gamma) must be identical!");
-  return map;
+  return ok ? std::optional<SignatureMap>(std::move(map)) : std::nullopt;
 }
 
 std::vector<char> BoundaryTrueDofs(mfem::ParFiniteElementSpace &fespace,
@@ -636,160 +781,6 @@ RegionPostprocessing(const mfem::ParMesh &mesh, const std::vector<int> &region_a
     }
   }
   return left_out;
-}
-
-std::string RegionMeshPath(const std::string &model_path)
-{
-  std::filesystem::path p(model_path);
-  return p.replace_filename(p.stem().string() + "_region.mesh").string();
-}
-
-namespace
-{
-
-// A serial mesh of the region, written without the boundary elements duplicated by the
-// cracking of interior boundaries (the online run cracks them again).
-class SerialRegionMesh : public mfem::Mesh
-{
-public:
-  explicit SerialRegionMesh(mfem::Mesh &&mesh) : mfem::Mesh(std::move(mesh)) {}
-
-  // Shift the attributes above shift back and drop the duplicated boundary elements (for
-  // writing only: the boundary tables are not updated). With a plain attribute (nonzero),
-  // its boundary elements inside the mesh are dropped, and those the submesh generated
-  // (with the next attribute) take it.
-  void PrepareForPrint(int shift, int plain)
-  {
-    for (int e = 0; e < GetNE(); e++)
-    {
-      if (GetAttribute(e) > shift)
-      {
-        SetAttribute(e, GetAttribute(e) - shift);
-      }
-    }
-    std::set<std::vector<int>> seen;  // attribute, then the sorted vertices
-    int nbe = 0;
-    for (int be = 0; be < NumOfBdrElements; be++)
-    {
-      if (plain > 0 && boundary[be]->GetAttribute() == plain &&
-          GetFaceInformation(GetBdrElementFaceIndex(be)).IsInterior())
-      {
-        FreeElement(boundary[be]);
-        continue;
-      }
-      if (plain > 0 && boundary[be]->GetAttribute() == plain + 1)
-      {
-        boundary[be]->SetAttribute(plain);
-      }
-      mfem::Array<int> v;
-      boundary[be]->GetVertices(v);
-      std::vector<int> key(v.begin(), v.end());
-      std::sort(key.begin(), key.end());
-      key.insert(key.begin(), boundary[be]->GetAttribute());
-      if (!seen.insert(key).second)
-      {
-        FreeElement(boundary[be]);
-        continue;
-      }
-      boundary[nbe++] = boundary[be];
-    }
-    NumOfBdrElements = nbe;
-    boundary.SetSize(nbe);
-    SetAttributes();
-  }
-};
-
-}  // namespace
-
-std::vector<char> WriteRegionMesh(const std::string &path,
-                                  mfem::ParFiniteElementSpace &fespace,
-                                  const std::vector<int> &region_attributes,
-                                  const std::vector<int> &environment_attributes,
-                                  const std::vector<char> &keep, double length_scale,
-                                  const std::vector<char> &plain_bdr)
-{
-  // On a copy of the mesh, the environment elements touching the kept DOFs take shifted
-  // attributes for the domain submesh, and get theirs back in the written mesh.
-  const auto &parent = *fespace.GetParMesh();
-  MFEM_VERIFY(!parent.Nonconforming(),
-              "The mesh of the region is written from a conforming mesh only!");
-  mfem::Vector tmark(fespace.GetTrueVSize()), lmark(fespace.GetVSize());
-  for (int i = 0; i < fespace.GetTrueVSize(); i++)
-  {
-    tmark(i) = keep[i] ? 1.0 : 0.0;
-  }
-  fespace.Dof_TrueDof_Matrix()->Mult(tmark, lmark);
-  const double *lm = lmark.HostRead();
-  mfem::ParMesh mesh(parent);
-  const int shift = mesh.attributes.Size() ? mesh.attributes.Max() : 0;
-  auto in = [](const std::vector<int> &s, int a)
-  { return std::find(s.begin(), s.end(), a) != s.end(); };
-  std::vector<char> written(mesh.GetNE(), 0);
-  mfem::Array<int> dofs;
-  for (int e = 0; e < mesh.GetNE(); e++)
-  {
-    if (!in(environment_attributes, parent.GetAttribute(e)))
-    {
-      continue;
-    }
-    fespace.GetElementDofs(e, dofs);
-    if (std::any_of(dofs.begin(), dofs.end(),
-                    [&](int d) { return lm[d >= 0 ? d : -1 - d] != 0.0; }))
-    {
-      mesh.SetAttribute(e, parent.GetAttribute(e) + shift);
-      written[e] = 1;
-    }
-  }
-  // The plain boundary elements take the attribute of the boundary faces the submesh
-  // generates (the one after the largest).
-  int plain = std::any_of(plain_bdr.begin(), plain_bdr.end(), [](char c) { return c; });
-  Mpi::GlobalMax(1, &plain, parent.GetComm());
-  if (plain)
-  {
-    plain = (parent.bdr_attributes.Size() ? parent.bdr_attributes.Max() : 0) + 1;
-    for (int be = 0; be < static_cast<int>(plain_bdr.size()); be++)
-    {
-      if (plain_bdr[be])
-      {
-        mesh.SetBdrAttribute(be, plain);
-      }
-    }
-  }
-  mesh.SetAttributes();
-  mfem::Array<int> attrs;
-  for (int a : region_attributes)
-  {
-    attrs.Append(a);
-  }
-  for (int a : environment_attributes)
-  {
-    attrs.Append(a + shift);
-  }
-
-  // The submesh is extracted from the whole mesh on rank 0 (gathering a parallel submesh
-  // can duplicate entities shared between ranks that hold few of its elements).
-  MPI_Comm comm = parent.GetComm();
-  auto write = [&](mfem::Mesh &smesh)
-  {
-    WriteRootOutputFile(path, comm,
-                        [&](std::ostream &out)
-                        {
-                          out << std::scientific;
-                          out.precision(std::numeric_limits<double>::max_digits10);
-                          mesh::DimensionalizeMesh(smesh, length_scale);
-                          smesh.Mesh::Print(out);
-                        });
-  };
-  mfem::Mesh smesh = mesh.GetSerialMesh(0);
-  SerialRegionMesh sub(Mpi::Root(comm)
-                           ? mfem::Mesh(mfem::SubMesh::CreateFromDomain(smesh, attrs))
-                           : mfem::Mesh());
-  if (Mpi::Root(comm))
-  {
-    sub.PrepareForPrint(shift, plain);
-  }
-  write(sub);
-  return written;
 }
 
 namespace
@@ -1182,8 +1173,7 @@ std::uint64_t EnvironmentConfigHash(const nlohmann::json &config,
 
 EnvironmentRecord EnvironmentRecord::Make(mfem::ParMesh &mesh,
                                           const std::vector<int> &attributes,
-                                          const nlohmann::json &config,
-                                          const std::vector<char> &written)
+                                          const nlohmann::json &config)
 {
   EnvironmentRecord r;
   r.attributes = attributes;
@@ -1192,7 +1182,6 @@ EnvironmentRecord EnvironmentRecord::Make(mfem::ParMesh &mesh,
                      r.attributes.end());
   r.bdr_attributes = BoundaryAttributesNextTo(mesh, r.attributes);
   r.moments = AttributeMoments(mesh, r.attributes);
-  r.region_moments = AttributeMoments(mesh, r.attributes, written);
   r.bdr_moments = BoundaryAttributeMoments(mesh, r.bdr_attributes, r.attributes);
   r.config_hash = EnvironmentConfigHash(config, r.attributes, r.bdr_attributes, false);
   r.excitations_hash = EnvironmentConfigHash(config, r.attributes, r.bdr_attributes, true);
@@ -1213,7 +1202,6 @@ std::vector<char> EnvironmentRecord::Serialize() const
   put(attributes.data(), attributes.size());
   put(bdr_attributes.data(), bdr_attributes.size());
   put(moments.data(), moments.size());
-  put(region_moments.data(), region_moments.size());
   put(bdr_moments.data(), bdr_moments.size());
   put(&config_hash, 1);
   put(&excitations_hash, 1);
@@ -1243,12 +1231,10 @@ EnvironmentRecord::Deserialize(const std::vector<char> &bytes)
   r.attributes.resize(n[0]);
   r.bdr_attributes.resize(n[1]);
   r.moments.resize(n[0]);
-  r.region_moments.resize(n[0]);
   r.bdr_moments.resize(n[1]);
   if (!get(r.attributes.data(), r.attributes.size()) ||
       !get(r.bdr_attributes.data(), r.bdr_attributes.size()) ||
       !get(r.moments.data(), r.moments.size()) ||
-      !get(r.region_moments.data(), r.region_moments.size()) ||
       !get(r.bdr_moments.data(), r.bdr_moments.size()) || !get(&r.config_hash, 1) ||
       !get(&r.excitations_hash, 1) || at != bytes.size())
   {
@@ -1277,64 +1263,55 @@ bool MomentsAgree(const std::array<double, 6> &a, const std::array<double, 6> &b
 }  // namespace
 
 bool EnvironmentRecord::CheckMesh(mfem::ParMesh &mesh, const nlohmann::json &config,
-                                  double tol) const
+                                  double tol, bool region_mesh) const
 {
-  // Whether the moments of each attribute match, or with refined only those which a
-  // refinement of the elements keeps: their volume and first moments, not their number.
-  auto match = [tol](const std::vector<std::array<double, 6>> &a,
-                     const std::vector<std::array<double, 6>> &b, bool refined = false)
+  // On a mesh of the region alone, the environment elements are the model's collar.
+  if (region_mesh)
   {
-    return std::ranges::equal(a, b,
-                              [&](const auto &x, const auto &y)
-                              {
-                                return refined ? MomentsAgree(x, y, tol, {1, 3, 4, 5})
-                                               : MomentsMatch(x, y, tol);
-                              });
-  };
-  const auto current = AttributeMoments(mesh, attributes);
-  if (match(current, moments))
-  {
-    // The boundary attributes the configuration names, and in order the others, which
-    // Palace numbers, for the boundary elements it adds, from the largest attribute of the
-    // mesh: an attribute added elsewhere shifts them.
-    const std::vector<int> named = NamedBoundaryAttributes(config);
-    auto in_order = [&named](const std::vector<int> &attrs)
-    {
-      std::vector<int> order(attrs.size());
-      std::iota(order.begin(), order.end(), 0);
-      std::ranges::stable_partition(
-          order, [&](int i) { return std::ranges::binary_search(named, attrs[i]); });
-      return order;
-    };
-    const std::vector<int> next = BoundaryAttributesNextTo(mesh, attributes);
-    const std::vector<int> cur = in_order(next), rec = in_order(bdr_attributes);
-    bool same = (cur.size() == rec.size());
-    for (std::size_t i = 0; same && i < cur.size(); i++)
-    {
-      const bool is_named = std::ranges::binary_search(named, next[cur[i]]);
-      same = (is_named == std::ranges::binary_search(named, bdr_attributes[rec[i]])) &&
-             (!is_named || next[cur[i]] == bdr_attributes[rec[i]]);
-    }
-    if (same)
-    {
-      std::vector<int> attrs;
-      std::vector<std::array<double, 6>> saved;
-      for (std::size_t i = 0; i < cur.size(); i++)
-      {
-        attrs.push_back(next[cur[i]]);
-        saved.push_back(bdr_moments[rec[i]]);
-      }
-      same = match(BoundaryAttributeMoments(mesh, attrs, attributes), saved);
-    }
-    MFEM_VERIFY(same, kEnvironmentMeshDiffers);
-    return false;
+    return true;
   }
-  // The mesh of the region is written refined, and refined again, it is told from another
-  // mesh by the moments of its environment elements that refinement keeps.
-  const bool region = match(current, region_moments);
-  MFEM_VERIFY(region || !match(current, region_moments, true), kRegionMeshRefined);
-  MFEM_VERIFY(region, kEnvironmentMeshDiffers);
-  return true;
+  auto match = [tol](const std::vector<std::array<double, 6>> &a,
+                     const std::vector<std::array<double, 6>> &b)
+  {
+    return std::ranges::equal(a, b, [&](const auto &x, const auto &y)
+                              { return MomentsMatch(x, y, tol); });
+  };
+  MFEM_VERIFY(match(AttributeMoments(mesh, attributes), moments), kEnvironmentMeshDiffers);
+
+  // The boundary attributes the configuration names, and in order the others, which
+  // Palace numbers, for the boundary elements it adds, from the largest attribute of the
+  // mesh: an attribute added elsewhere shifts them.
+  const std::vector<int> named = NamedBoundaryAttributes(config);
+  auto in_order = [&named](const std::vector<int> &attrs)
+  {
+    std::vector<int> order(attrs.size());
+    std::iota(order.begin(), order.end(), 0);
+    std::ranges::stable_partition(order, [&](int i)
+                                  { return std::ranges::binary_search(named, attrs[i]); });
+    return order;
+  };
+  const std::vector<int> next = BoundaryAttributesNextTo(mesh, attributes);
+  const std::vector<int> cur = in_order(next), rec = in_order(bdr_attributes);
+  bool same = (cur.size() == rec.size());
+  for (std::size_t i = 0; same && i < cur.size(); i++)
+  {
+    const bool is_named = std::ranges::binary_search(named, next[cur[i]]);
+    same = (is_named == std::ranges::binary_search(named, bdr_attributes[rec[i]])) &&
+           (!is_named || next[cur[i]] == bdr_attributes[rec[i]]);
+  }
+  if (same)
+  {
+    std::vector<int> attrs;
+    std::vector<std::array<double, 6>> saved;
+    for (std::size_t i = 0; i < cur.size(); i++)
+    {
+      attrs.push_back(next[cur[i]]);
+      saved.push_back(bdr_moments[rec[i]]);
+    }
+    same = match(BoundaryAttributeMoments(mesh, attrs, attributes), saved);
+  }
+  MFEM_VERIFY(same, kEnvironmentMeshDiffers);
+  return false;
 }
 
 bool EnvironmentRecord::CheckConfig(const nlohmann::json &config,
@@ -1347,7 +1324,7 @@ bool EnvironmentRecord::CheckConfig(const nlohmann::json &config,
   MFEM_VERIFY((region_mesh ? std::ranges::includes(attributes, env) : env == attributes) &&
                   EnvironmentConfigHash(config, attributes, bdr_attributes, false) ==
                       config_hash,
-              kEnvironmentConfigDiffers);
+              kEnvironmentConfigDiffers << (region_mesh ? kRegionMeshAttributeHint : ""));
   const bool excitations =
       EnvironmentConfigHash(config, attributes, bdr_attributes, true) == excitations_hash;
   MFEM_VERIFY(!region_mesh || excitations, kEnvironmentExcitationsDiffer);
@@ -1370,16 +1347,15 @@ std::vector<char> RegionMeshInterface(mfem::ParFiniteElementSpace &parent_fespac
                                       const std::vector<char> &candidate,
                                       const std::vector<int> &parent,
                                       const std::vector<double> &saved_signatures,
-                                      int saved_width)
+                                      int saved_width, int interface_attribute,
+                                      double length_scale)
 {
   const auto &mesh = *parent_fespace.GetParMesh();
   MPI_Comm comm = parent_fespace.GetComm();
   const int nt = static_cast<int>(candidate.size());
   auto parent_of = [&](int t) { return parent.empty() ? t : parent[t]; };
-  const std::vector<char> bdr =
-      BoundaryTrueDofs(parent_fespace, std::vector<int>(mesh.bdr_attributes.begin(),
-                                                        mesh.bdr_attributes.end()));
-  // The candidates' parent DOFs on the boundary, numbered over the processes.
+  const std::vector<char> bdr = BoundaryTrueDofs(parent_fespace, {interface_attribute});
+  // The candidates' parent DOFs on Γ's faces, numbered over the processes.
   std::vector<int> index(parent_fespace.GetTrueVSize(), -1);
   int nc = 0;
   for (int t = 0; t < nt; t++)
@@ -1398,9 +1374,20 @@ std::vector<char> RegionMeshInterface(mfem::ParFiniteElementSpace &parent_fespac
   {
     g += (g >= 0) ? off : 0;
   }
-  const auto match =
-      MatchSignaturePoints(TrueDofSignatures(parent_fespace, index, nc),
-                           SignatureWidth(parent_fespace), saved_signatures, saved_width);
+  const auto signatures = TrueDofSignatures(parent_fespace, index, nc);
+  const int width = SignatureWidth(parent_fespace);
+  const auto match = MatchSignaturePoints(signatures, width, saved_signatures, saved_width);
+  // Γ's faces are the model's (see AddRegionCollar): a DOF on them at no saved point is of
+  // nodes of Γ other than the model's.
+  if (const auto it = std::ranges::find(match, 0); it != match.end())
+  {
+    const auto p = SignaturePoints(signatures, width)[it - match.begin()];
+    MFEM_ABORT(fmt::format("The mesh of the region has an unknown on the interface (Gamma) "
+                           "at ({:.6g}, {:.6g}, {:.6g}) (in mesh length units) where the "
+                           "saved substructuring model has none: mesh the region against "
+                           "the model's interface as it is!",
+                           p[0] * length_scale, p[1] * length_scale, p[2] * length_scale));
+  }
   std::vector<char> cut(nt, 0);
   for (int t = 0; t < nt; t++)
   {
