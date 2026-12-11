@@ -202,6 +202,9 @@ protected:
   RealType max_rel_correction;
   mutable bool correction_exceeded;
 
+  // Whether a solve which does not converge prints its summary line.
+  bool print_unconverged;
+
   // With CGS2 (see Arnoldi), the Hessenberg matrix before the Givens rotations, the upper
   // triangular U such that each V[j] before its reorthogonalization and normalization is
   // Σₗ U[l, j] V[l] in the final basis, s[j] before the latest rotation, and the power of
@@ -234,7 +237,7 @@ public:
   GmresSolver(MPI_Comm comm, int print)
     : IterativeSolver<OperType>(comm, print), max_dim(-1),
       gs_orthog(Orthogonalization::MGS), pc_side(PreconditionerSide::LEFT),
-      max_rel_correction(0.0), correction_exceeded(false)
+      max_rel_correction(0.0), correction_exceeded(false), print_unconverged(true)
   {
   }
 
@@ -267,6 +270,10 @@ public:
 
   // Whether the previous solve was stopped by the correction limit.
   bool GetCorrectionExceeded() const { return correction_exceeded; }
+
+  // Print the summary line of a solve which does not converge (the default), or leave it to
+  // a caller which limits the iterations on purpose and reports the outcome.
+  void SetPrintUnconverged(bool print) { print_unconverged = print; }
 
   void Mult(const VecType &b, VecType &x) const override;
 };
@@ -307,6 +314,7 @@ protected:
   using GmresSolver<OperType>::sn;
   using GmresSolver<OperType>::cs;
   using GmresSolver<OperType>::max_rel_correction;
+  using GmresSolver<OperType>::print_unconverged;
   using GmresSolver<OperType>::U;
   using GmresSolver<OperType>::full_u;
 

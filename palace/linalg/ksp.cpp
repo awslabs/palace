@@ -678,7 +678,7 @@ bool BaseKspSolver<OperType>::MultAutoCycle(const VecType &x, VecType &y, double
   // A second solve which reaches the limit is finished from its one-sided iterate, or else,
   // with an initial guess or a correction limit, which refer to the initial guess, repeated
   // from the initial guess.
-  const auto &gmres = dynamic_cast<const GmresSolver<OperType> &>(*ksp);
+  auto &gmres = dynamic_cast<GmresSolver<OperType> &>(*ksp);
   const bool repeat = ksp->GetInitialGuess() || gmres.GetMaxRelativeCorrection() > 0.0;
   VecType y0;
   if (repeat)
@@ -688,8 +688,10 @@ bool BaseKspSolver<OperType>::MultAutoCycle(const VecType &x, VecType &y, double
     y0 = y;
   }
   ksp->SetMaxIter(limit);
+  gmres.SetPrintUnconverged(false);  // The line of the choice reports a stop at the limit
   SetOneSided(true);
   const int its = Solve(y);
+  gmres.SetPrintUnconverged(true);
   ksp->SetMaxIter(max_it);
   if ((converged && its == 0) || correction_exceeded)
   {
