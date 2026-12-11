@@ -1,0 +1,295 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <numeric>
+#include <stdexcept>
+#include <vector>
+#include <catch2/catch_test_macros.hpp>
+#include "models/identificationv2servingplacing.hpp"
+
+namespace palace
+{
+namespace
+{
+
+using namespace identv2;
+
+// An owner key ordered by x (tier 0; P_min (x, 0, 0); direction e_x; metal side e_y; length
+// 1).
+owners::OwnerKey Key(double x)
+{
+  owners::OwnerKey key;
+  key.p_min = {x, 0.0, 0.0};
+  key.direction = {1.0, 0.0, 0.0};
+  key.metal_side = {0.0, 1.0, 0.0};
+  key.length = 1.0;
+  return key;
+}
+
+std::vector<owners::OwnerKey> Keys(std::size_t n)
+{
+  std::vector<owners::OwnerKey> keys;
+  for (std::size_t i = 0; i < n; i++)
+  {
+    keys.push_back(Key(static_cast<double>(i)));
+  }
+  return keys;
+}
+
+// One ranked Type (SA) with the owners' thin energies `sa` and the near-edge energy `near`.
+PlacingTypes OneType(const std::vector<double> &sa, double near)
+{
+  PlacingTypes types;
+  types.thin.assign(sa.size() * kServedTypes, 0.0);
+  for (std::size_t o = 0; o < sa.size(); o++)
+  {
+    types.thin[o * kServedTypes] = sa[o];
+  }
+  types.near_edge = {near, 0.0, 0.0};
+  types.ranked = {true, false, false};
+  return types;
+}
+
+}  // namespace
+
+TEST_CASE("IdentificationV2 placing: the hash of a canonical key by known answer",
+          "[identificationv2][Serial]")
+{
+  // An independent reference of the chained splitmix64 gives these words.
+  CHECK(PlacingHash(Key(0.0)) == 0x0DA423E5D96489BBULL);
+  CHECK(PlacingHash(Key(2.0)) == 0xEE3B115753F5C94CULL);
+  CHECK(PlacingHash(Key(9.0)) == 0x14B8F8F14CF69380ULL);
+  owners::OwnerKey moved = Key(2.0);
+  moved.length = std::nextafter(1.0, 2.0);
+  CHECK(PlacingHash(moved) != PlacingHash(Key(2.0)));
+  moved = Key(2.0);
+  moved.tier = 1;
+  CHECK(PlacingHash(moved) != PlacingHash(Key(2.0)));
+}
+
+TEST_CASE("IdentificationV2 placing: the line keeps the shortest leading list, its <= and "
+          "its ties by the canonical key",
+          "[identificationv2][Serial]")
+{
+  const auto keys = Keys(5);
+  const PlacingConstants c{0.25, 32, 0};
+  // B by thin / 16: 8, 4, 2, 1, 1; the bar 0.25 x 16 = 4: the owners left after the
+  // first two hold 2 + 1 + 1 = 4 <= 4: two kept.
+  const auto two = PlaceByEnergy(keys, OneType({8, 4, 2, 1, 1}, 16), {}, {}, c);
+  CHECK(two.whole == PlacedWhole::kNo);
+  CHECK(two.kept == 2);
+  CHECK(two.state[0] == Placed::kKept);
+  CHECK(two.state[1] == Placed::kKept);
+  CHECK(two.state[2] != Placed::kKept);
+  CHECK(two.line_last_key == 4.0 / 16.0);
+  CHECK(two.line_first_key == 2.0 / 16.0);
+  // The bar 1.5: the line falls between the two owners of equal key B: the smaller
+  // canonical key is kept.
+  const PlacingConstants tie{1.5 / 16.0, 32, 0};
+  const auto first = PlaceByEnergy(keys, OneType({8, 4, 2, 1, 1}, 16), {}, {}, tie);
+  CHECK(first.kept == 4);
+  CHECK(first.state[3] == Placed::kKept);
+  CHECK(first.state[4] != Placed::kKept);
+  auto swapped = keys;
+  std::swap(swapped[3], swapped[4]);
+  const auto second = PlaceByEnergy(swapped, OneType({8, 4, 2, 1, 1}, 16), {}, {}, tie);
+  CHECK(second.state[3] != Placed::kKept);
+  CHECK(second.state[4] == Placed::kKept);
+}
+
+TEST_CASE("IdentificationV2 placing: the sample by size, its floor and its hash by known "
+          "answer",
+          "[identificationv2][Serial]")
+{
+  // The bar 0.125 x 128 = 16 keeps owners 0 and 1 (the seven left hold 13). m = 2: n = 7
+  // left, p = min(1, max(1 / 8, 3.5 B / the sum of B left)): owners 2, 3 p = 1; 4, 5 p =
+  // 7 / 13; 7 p = 3.5 / 13; 6 and 8 (no thin energy) the floor 1 / 8. The hashes / 2^64 of
+  // owners 4 to 8 (an independent reference): 0.6166, 0.3400, 0.6942, 0.3726, 0.1037.
+  const auto keys = Keys(9);
+  const PlacingConstants c{0.125, 2, 0};
+  const auto placing =
+      PlaceByEnergy(keys, OneType({64, 8, 4, 4, 2, 2, 0, 1, 0}, 128), {}, {}, c);
+  const std::vector<Placed> expect = {Placed::kKept,    Placed::kKept, Placed::kSampled,
+                                      Placed::kSampled, Placed::kNot,  Placed::kSampled,
+                                      Placed::kNot,     Placed::kNot,  Placed::kSampled};
+  CHECK(placing.state == expect);
+  CHECK(placing.kept == 2);
+  CHECK(placing.sampled == 4);
+  CHECK(placing.not_placed == 3);
+  CHECK(placing.p[2] == 1.0);
+  CHECK(std::abs(placing.p[4] - 7.0 / 13.0) < 1e-15);
+  CHECK(std::abs(placing.p[7] - 3.5 / 13.0) < 1e-15);
+  CHECK(placing.p[6] == 0.125);
+  CHECK(placing.p[8] == 0.125);
+  CHECK(placing.thin_not_placed[0] == 3.0);
+  CHECK(placing.thin_not_placed[1] == 0.0);
+  // The nearest decision: owner 8, |0.1037 - 0.125|.
+  CHECK(std::abs(placing.sample_margin - (0.125 - 0x1A89F419AD795849ULL / 0x1p64)) < 1e-15);
+}
+
+TEST_CASE("IdentificationV2 placing: the estimate D and its spread s by hand",
+          "[identificationv2][Serial]")
+{
+  // Kept, sampled at 1 / 4 and 1 / 2, not placed, sampled at p = 1: only the two sampled
+  // with p < 1 count. Column 0: D = 2 x 3 + (-1) x 1 = 5, s^2 = 4 x 0.75 / 0.0625 + 1 x 0.5
+  // / 0.25 = 50. Column 1: D = 0.5 x 3 = 1.5, s^2 = 0.25 x 12 = 3.
+  FieldPlacing placing;
+  placing.state = {Placed::kKept, Placed::kSampled, Placed::kSampled, Placed::kNot,
+                   Placed::kSampled};
+  placing.p = {1.0, 0.25, 0.5, 0.3, 1.0};
+  const std::vector<double> delta = {100, 9, 2, 0.5, -1, 0, 50, 9, 7, 9};
+  const auto est = EstimateNotPlaced(placing, delta, 2);
+  REQUIRE(est.size() == 2);
+  CHECK(est[0].D == 5.0);
+  CHECK(est[0].s == std::sqrt(50.0));
+  CHECK(est[1].D == 1.5);
+  CHECK(est[1].s == std::sqrt(3.0));
+  CHECK_THROWS_AS(EstimateNotPlaced(placing, delta, 3), std::invalid_argument);
+  CHECK(kPlacingIntervalMultiple == 5.0);
+}
+
+TEST_CASE("IdentificationV2 placing: below the count and where the key cannot rank every "
+          "owner is kept",
+          "[identificationv2][Serial]")
+{
+  const auto keys = Keys(5);
+  const auto types = OneType({8, 4, 2, 1, 1}, 16);
+  const auto at = PlaceByEnergy(keys, types, {}, {}, {0.25, 32, 5});
+  CHECK(at.whole == PlacedWhole::kNo);
+  CHECK(at.kept == 2);
+  const auto below = PlaceByEnergy(keys, types, {}, {}, {0.25, 32, 6});
+  CHECK(below.whole == PlacedWhole::kBelowCount);
+  CHECK(below.kept == 5);
+  CHECK(below.sampled + below.not_placed == 0);
+  CHECK(std::all_of(below.p.begin(), below.p.end(), [](double p) { return p == 1.0; }));
+  CHECK(PlaceByEnergy(keys, OneType({8, 4, 2, 1, 1}, 0), {}, {}, {0.25, 32, 0}).whole ==
+        PlacedWhole::kCannotRank);
+  CHECK(PlaceByEnergy(keys, OneType({0, 0, 0, 0, 0}, 16), {}, {}, {0.25, 32, 0}).whole ==
+        PlacedWhole::kCannotRank);
+  // A Type that is not ranked does not stop the rule, whatever its numbers.
+  auto other = types;
+  other.near_edge[1] = 0.0;
+  other.thin[1] = 7.0;
+  CHECK(PlaceByEnergy(keys, other, {}, {}, {0.25, 32, 0}).whole == PlacedWhole::kNo);
+}
+
+TEST_CASE(
+    "IdentificationV2 placing: the line holds for every ranked Type; a box's own line "
+    "and count; a target entry's line is counted only",
+    "[identificationv2][Serial]")
+{
+  // SA [4, 0, 1, 0], MS [0, 4, 0, 1], both 5; the bar 0.2 x 5 = 1: B = 0.8, 0.8, 0.2, 0.2;
+  // the owners left after two hold SA 1 and MS 1: two kept. With MS not ranked, B = 0.8,
+  // 0, 0.2, 0: the line keeps owner 0 alone.
+  const auto keys4 = Keys(4);
+  PlacingTypes two;
+  two.thin = {4, 0, 0, 0, 4, 0, 1, 0, 0, 0, 1, 0};
+  two.near_edge = {5, 5, 0};
+  two.ranked = {true, true, false};
+  const auto both = PlaceByEnergy(keys4, two, {}, {}, {0.2, 32, 0});
+  CHECK(both.state[0] == Placed::kKept);
+  CHECK(both.state[1] == Placed::kKept);
+  CHECK(both.kept == 2);
+  two.ranked = {true, false, false};
+  const auto sa = PlaceByEnergy(keys4, two, {}, {}, {0.2, 32, 0});
+  CHECK(sa.state[0] == Placed::kKept);
+  CHECK(sa.kept == 1);
+  // SA [8, 4, 2, 1, 0.5, 0.5], 16, the bar 4: owners 0 and 1 kept. Box 0: two owners hold
+  // its thin energy, fewer than the count 3: both kept. Box 1: three owners, its bar 0.25 x
+  // 8 = 2: owner 2 kept. Owner 3 is left alone (p = 1 / 4, its hash 0.6131): not placed.
+  const auto keys6 = Keys(6);
+  std::vector<PlacingColumn> boxes(2);
+  boxes[0].thin = {0, 0, 0, 0, 0.5, 0.25};
+  boxes[0].near_edge = 1.0;
+  boxes[1].thin = {0, 0, 1, 1, 1, 0};
+  boxes[1].near_edge = 8.0;
+  std::vector<PlacingColumn> targets(1);
+  targets[0].thin = {0, 0, 0, 1, 0, 0};
+  targets[0].near_edge = 1.0;
+  const auto boxed = PlaceByEnergy(keys6, OneType({8, 4, 2, 1, 0.5, 0.5}, 16), boxes,
+                                   targets, {0.25, 4, 3});
+  const std::vector<Placed> expect = {Placed::kKept, Placed::kKept, Placed::kKept,
+                                      Placed::kNot,  Placed::kKept, Placed::kKept};
+  CHECK(boxed.state == expect);
+  CHECK(boxed.p[3] == 0.25);
+  CHECK(boxed.thin_not_placed[0] == 1.0);
+  REQUIRE(boxed.box_thin_not_placed.size() == 2);
+  CHECK(boxed.box_thin_not_placed[0] == 0.0);
+  CHECK(boxed.box_thin_not_placed[1] == 1.0);
+  CHECK(boxed.target_kept == std::vector<std::uint8_t>{0, 0, 0, 1, 0, 0});
+}
+
+TEST_CASE("IdentificationV2 placing: the same sets whatever the owners' order; the "
+          "arguments refused",
+          "[identificationv2][Serial]")
+{
+  const std::size_t n = 500;
+  std::uint64_t z = 12345;
+  const auto next = [&z]()
+  { return (z = z * 6364136223846793005ULL + 1442695040888963407ULL) >> 11; };
+  PlacingTypes types;
+  for (std::size_t i = 0; i < n * kServedTypes; i++)
+  {
+    const double x = static_cast<double>(next() % 1000000) / 1000.0;
+    types.thin.push_back(x * x * x);
+  }
+  types.near_edge = {2e11, 2e11, 2e11};
+  types.ranked = {true, true, true};
+  std::vector<PlacingColumn> boxes(1);
+  for (std::size_t o = 0; o < n; o++)
+  {
+    boxes[0].thin.push_back((o % 7 == 0) ? types.thin[o * kServedTypes] : 0.0);
+  }
+  boxes[0].near_edge = 4e10;
+  const auto keys = Keys(n);
+  const PlacingConstants c{0.01, 4, 0};
+  const auto a = PlaceByEnergy(keys, types, boxes, {}, c);
+  CHECK(a.sampled > 0);
+  CHECK(a.not_placed > 0);
+  // The owners in another order: owner o at position perm[o].
+  std::vector<std::size_t> perm(n);
+  for (std::size_t o = 0; o < n; o++)
+  {
+    perm[o] = (n - 1 - o + 137) % n;
+  }
+  PlacingTypes shuffled = types;
+  std::vector<PlacingColumn> sboxes = boxes;
+  std::vector<owners::OwnerKey> skeys(keys);
+  for (std::size_t o = 0; o < n; o++)
+  {
+    std::copy_n(types.thin.begin() + o * kServedTypes, kServedTypes,
+                shuffled.thin.begin() + perm[o] * kServedTypes);
+    sboxes[0].thin[perm[o]] = boxes[0].thin[o];
+    skeys[perm[o]] = keys[o];
+  }
+  const auto b = PlaceByEnergy(skeys, shuffled, sboxes, {}, c);
+  bool same = a.kept == b.kept && a.sampled == b.sampled;
+  for (std::size_t o = 0; o < n; o++)
+  {
+    same = same && a.state[o] == b.state[perm[o]] && a.p[o] == b.p[perm[o]];
+  }
+  CHECK(same);
+  CHECK(a.thin_not_placed == b.thin_not_placed);
+  CHECK(a.box_thin_not_placed == b.box_thin_not_placed);
+  CHECK(a.line_last_key == b.line_last_key);
+  // Refused: sizes, a negative or non-finite energy, two equal keys, the constants.
+  auto twice = keys;
+  twice[1] = twice[0];
+  CHECK_THROWS_AS(PlaceByEnergy(twice, types, {}, {}, c), std::invalid_argument);
+  auto negative = types;
+  negative.thin[4] = -1.0;
+  CHECK_THROWS_AS(PlaceByEnergy(keys, negative, {}, {}, c), std::invalid_argument);
+  auto short_box = boxes;
+  short_box[0].thin.pop_back();
+  CHECK_THROWS_AS(PlaceByEnergy(keys, types, short_box, {}, c), std::invalid_argument);
+  CHECK_THROWS_AS(PlaceByEnergy(keys, types, {}, {}, {1.0, 4, 0}), std::invalid_argument);
+  CHECK_THROWS_AS(PlaceByEnergy(keys, types, {}, {}, {0.01, 0, 0}), std::invalid_argument);
+  CHECK_THROWS_AS(PlaceByEnergy(keys, types, {}, {}, {0.01, 2048, 0}),
+                  std::invalid_argument);
+}
+
+}  // namespace palace
