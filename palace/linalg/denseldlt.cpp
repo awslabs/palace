@@ -176,7 +176,7 @@ long double FrontMadds(int nv, int nb, int mb)
 
 template <typename T>
 double EliminateFront(const BlockCyclicGrid &grid, std::vector<T> &F, int nv, int nb,
-                      FrontSeconds *seconds, LdltFactors<T> *kept)
+                      FrontSeconds *seconds, LdltFactors<T> *kept, const PanelHook<T> *hook)
 {
   constexpr bool real = std::is_same_v<T, double>;
   const int n = nv + nb, mb = grid.BlockSize(), pw = kPanelBlocks * mb,
@@ -483,7 +483,15 @@ double EliminateFront(const BlockCyclicGrid &grid, std::vector<T> &F, int nv, in
     // front (the lookahead): each entry is updated by the panels in their order, as without
     // it.
     Panel cur, nxt;
+    auto dump = [&](const Panel &P)
+    {
+      if (hook)
+      {
+        (*hook)(P.c0, P.c1, P.A.data(), P.r0, P.ma, P.d.data(), P.e.data(), column, mycol);
+      }
+    };
     factor(cur, 0);
+    dump(cur);
     start_gather(cur);
     finish_gather(cur);
     while (cur.c1 < nv)
@@ -491,6 +499,7 @@ double EliminateFront(const BlockCyclicGrid &grid, std::vector<T> &F, int nv, in
       const int c2 = std::min(cur.c1 + pw, nv);
       update(cur, cols_before(cur.c1), cols_before(c2), nullptr);
       factor(nxt, cur.c1);
+      dump(nxt);
       start_gather(nxt);
       update(cur, cols_before(c2), nloc, &nxt.request);
       finish_gather(nxt);
@@ -519,10 +528,12 @@ double EliminateFront(const BlockCyclicGrid &grid, std::vector<T> &F, int nv, in
 }
 
 template double EliminateFront(const BlockCyclicGrid &, std::vector<double> &, int, int,
-                               FrontSeconds *, LdltFactors<double> *);
+                               FrontSeconds *, LdltFactors<double> *,
+                               const PanelHook<double> *);
 template double EliminateFront(const BlockCyclicGrid &, std::vector<std::complex<double>> &,
                                int, int, FrontSeconds *,
-                               LdltFactors<std::complex<double>> *);
+                               LdltFactors<std::complex<double>> *,
+                               const PanelHook<std::complex<double>> *);
 
 template <typename T>
 DenseLdltFactorization<T>::DenseLdltFactorization(const BlockCyclicGrid &grid)

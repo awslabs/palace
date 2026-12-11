@@ -7,6 +7,8 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -807,6 +809,107 @@ void DrivenSubstructure::Factor(Side &side, double omega, int ny,
       auto nd = NestedDissection(comm, n_loc, sys.irn, sys.jcn, sys.rows,
                                  *space_op.GetNDSpace().Get().Dof_TrueDof_Matrix(),
                                  schur_vars, rows, groups);
+      // Instrumentation (a throwaway build): the positions (their mesh entity's centre) of
+      // the unknowns of the separators and of the last rows, on rank 0.
+      {
+        const char *dump_env = std::getenv("PALACE_FRONT_DUMP");
+        const std::string dump_dir =
+            dump_env ? dump_env : "/data/home/dzpham/pmem/frontsblr";
+        static bool positions_dumped = false;
+        if (hierarchical && !positions_dumped && std::filesystem::is_directory(dump_dir))
+        {
+          positions_dumped = true;
+          const auto &fes = space_op.GetNDSpace().Get();
+          const auto &mesh = *fes.GetParMesh();
+          const double nan = std::numeric_limits<double>::quiet_NaN();
+          std::vector<std::array<double, 3>> tpos(fes.GetTrueVSize(), {nan, nan, nan});
+          mfem::Array<int> dofs, verts;
+          auto mark = [&]()
+          {
+            std::array<double, 3> x = {0.0, 0.0, 0.0};
+            for (int v : verts)
+            {
+              const double *c = mesh.GetVertex(v);
+              for (int q = 0; q < 3; q++)
+              {
+                x[q] += c[q] / verts.Size();
+              }
+            }
+            for (int dd : dofs)
+            {
+              const int t = fes.GetLocalTDofNumber((dd >= 0) ? dd : -1 - dd);
+              if (t >= 0)
+              {
+                tpos[t] = x;
+              }
+            }
+          };
+          for (int e = 0; e < mesh.GetNEdges(); e++)
+          {
+            fes.GetEdgeInteriorDofs(e, dofs);
+            mesh.GetEdgeVertices(e, verts);
+            mark();
+          }
+          for (int f = 0; f < mesh.GetNFaces(); f++)
+          {
+            fes.GetFaceInteriorDofs(f, dofs);
+            mesh.GetFaceVertices(f, verts);
+            mark();
+          }
+          for (int e = 0; e < mesh.GetNE(); e++)
+          {
+            fes.GetElementInteriorDofs(e, dofs);
+            mesh.GetElementVertices(e, verts);
+            mark();
+          }
+          std::vector<char> separator(nd.parent.size(), 0);
+          for (int parent : nd.parent)
+          {
+            if (parent >= 0)
+            {
+              separator[parent] = 1;
+            }
+          }
+          long long first = 0, mine_rows = n_loc;
+          MPI_Exscan(&mine_rows, &first, 1, MPI_LONG_LONG, MPI_SUM, comm);
+          first = (Mpi::Rank(comm) == 0) ? 0 : first;
+          std::vector<double> rec;
+          for (int r = 0; r < n_loc; r++)
+          {
+            const int k = nd.node[r];
+            if (k == -1 || (k >= 0 && separator[k]))
+            {
+              rec.push_back(static_cast<double>(first + r));
+              const auto x = (sys.rows[r] >= 0) ? tpos[sys.rows[r]]
+                                                : std::array<double, 3>{nan, nan, nan};
+              rec.insert(rec.end(), x.begin(), x.end());
+            }
+          }
+          const int nr = Mpi::Size(comm);
+          int count = static_cast<int>(rec.size());
+          std::vector<int> cnt(nr), dsp(nr, 0);
+          MPI_Gather(&count, 1, MPI_INT, cnt.data(), 1, MPI_INT, 0, comm);
+          long long total = 0;
+          for (int q = 0; q < nr; q++)
+          {
+            dsp[q] = static_cast<int>(total);
+            total += cnt[q];
+          }
+          std::vector<double> all(Mpi::Root(comm) ? total : 0);
+          MPI_Gatherv(rec.data(), count, MPI_DOUBLE, all.data(), cnt.data(), dsp.data(),
+                      MPI_DOUBLE, 0, comm);
+          if (Mpi::Root(comm))
+          {
+            if (std::FILE *f = std::fopen((dump_dir + "/pos.bin").c_str(), "wb"))
+            {
+              const long long records = total / 4;
+              std::fwrite(&records, sizeof(long long), 1, f);
+              std::fwrite(all.data(), sizeof(double), all.size(), f);
+              std::fclose(f);
+            }
+          }
+        }
+      }
       MPI_Barrier(comm);
       const double seconds = MPI_Wtime() - t0;
       double grow[2];

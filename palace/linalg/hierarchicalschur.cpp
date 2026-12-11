@@ -6,6 +6,9 @@
 #if defined(MFEM_USE_MUMPS)
 
 #include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
 #include <limits>
 #include <numeric>
 #include <string>
@@ -1182,7 +1185,118 @@ void HierarchicalSchurSolverT<T>::Factor(bool first)
     const double t_assembled = Wall(comm);
     t_exchange += t_assembled - t;
     FrontSeconds stages;
-    double flops = EliminateFront(*fr.grid, fr.front, fr.nv, fr.nb, &stages);
+    // Instrumentation (a throwaway build): the panels of the largest front of each depth.
+    static int dump_factorization = 0;
+    if (l == 0)
+    {
+      dump_factorization++;
+    }
+    const char *dump_env = std::getenv("PALACE_FRONT_DUMP");
+    const std::string dump_dir = dump_env ? dump_env : "/data/home/dzpham/pmem/frontsblr";
+    bool dump_front = dump_factorization <= 2 && std::filesystem::is_directory(dump_dir);
+    if (dump_front)
+    {
+      int best = -1;
+      for (std::size_t k = 0; k < layout.size(); k++)
+      {
+        if (layout[k].depth == fr.depth && layout[k].nv > 0 &&
+            (best < 0 || layout[k].nv + layout[k].nb > layout[best].nv + layout[best].nb))
+        {
+          best = static_cast<int>(k);
+        }
+      }
+      dump_front = (best == fr.id + 1);
+    }
+    if (dump_front && dump_factorization == 1)
+    {
+      // The front's rows: its separator, then its boundary (global rows).
+      for (const Node &node : nodes)
+      {
+        if (node.id == fr.id && Mpi::Rank(node.comm) == 0)
+        {
+          const std::string name =
+              fmt::format("{}/front_d{}_id{}_rows.bin", dump_dir, fr.depth, fr.id);
+          if (std::FILE *f = std::fopen(name.c_str(), "wb"))
+          {
+            const long long sizes[2] = {static_cast<long long>(node.V.size()),
+                                        static_cast<long long>(node.B.size())};
+            std::fwrite(sizes, sizeof(long long), 2, f);
+            std::vector<long long> v(node.V.begin(), node.V.end()),
+                b(node.B.begin(), node.B.end());
+            std::fwrite(v.data(), sizeof(long long), v.size(), f);
+            std::fwrite(b.data(), sizeof(long long), b.size(), f);
+            std::fclose(f);
+          }
+        }
+      }
+    }
+    const int dump_mb = fr.grid->BlockSize();
+    std::vector<int> dump_panels;
+    for (double frac : {0.1, 0.5, 0.9})
+    {
+      const int pw = 16 * dump_mb;
+      dump_panels.push_back(static_cast<int>(frac * fr.nv) / pw * pw);
+    }
+    PanelHook<T> hook = [&](int c0, int c1, const T *A, int r0, int ma, const T *d,
+                            const T *e, MPI_Comm column, int mycol)
+    {
+      if (std::ranges::find(dump_panels, c0) == dump_panels.end() || mycol != 0)
+      {
+        return;
+      }
+      const auto &grid = *fr.grid;
+      const int width = c1 - c0, nprow = grid.NumProcessRows(),
+                lb = BlockCyclicGrid::LocalCount(c1, dump_mb, grid.MyRow(), nprow);
+      constexpr int reals = static_cast<int>(sizeof(T) / sizeof(double));
+      std::vector<long long> pos;
+      std::vector<T> vals;
+      for (int il = lb; il < grid.LocalRows(); il++)
+      {
+        pos.push_back(grid.GlobalRow(il));
+        for (int j = 0; j < width; j++)
+        {
+          vals.push_back(
+              A[static_cast<std::size_t>(il - r0) + static_cast<std::size_t>(ma) * j]);
+        }
+      }
+      const int nr = Mpi::Size(column), me = Mpi::Rank(column);
+      int mine = static_cast<int>(pos.size());
+      std::vector<int> cnt(nr), dsp(nr, 0), vcnt(nr), vdsp(nr, 0);
+      MPI_Gather(&mine, 1, MPI_INT, cnt.data(), 1, MPI_INT, 0, column);
+      long long total = 0;
+      for (int q = 0; q < nr; q++)
+      {
+        dsp[q] = static_cast<int>(total);
+        total += cnt[q];
+        vcnt[q] = cnt[q] * width * reals;
+        vdsp[q] = dsp[q] * width * reals;
+      }
+      std::vector<long long> all_pos(me == 0 ? total : 0);
+      std::vector<T> all_vals(me == 0 ? total * width : 0);
+      MPI_Gatherv(pos.data(), mine, MPI_LONG_LONG, all_pos.data(), cnt.data(), dsp.data(),
+                  MPI_LONG_LONG, 0, column);
+      MPI_Gatherv(vals.data(), mine * width * reals, MPI_DOUBLE, all_vals.data(),
+                  vcnt.data(), vdsp.data(), MPI_DOUBLE, 0, column);
+      if (me == 0)
+      {
+        const std::string name = fmt::format("{}/front_d{}_id{}_f{}_p{}.bin", dump_dir,
+                                             fr.depth, fr.id, dump_factorization, c0);
+        if (std::FILE *f = std::fopen(name.c_str(), "wb"))
+        {
+          const long long head[7] = {
+              fr.depth, fr.nv, fr.nb, c0, c1, total, static_cast<long long>(sizeof(T))};
+          std::fwrite(head, sizeof(long long), 7, f);
+          std::fwrite(all_pos.data(), sizeof(long long), all_pos.size(), f);
+          std::fwrite(all_vals.data(), sizeof(T), all_vals.size(), f);
+          std::fwrite(d, sizeof(T), width, f);
+          std::fwrite(e, sizeof(T), width, f);
+          std::fclose(f);
+        }
+      }
+    };
+    double flops = EliminateFront<T>(*fr.grid, fr.front, fr.nv, fr.nb, &stages, nullptr,
+                                     dump_front ? &hook : nullptr);
+
     const double own =
         fr.grid->InGrid() ? MPI_Wtime() - t_assembled : std::numeric_limits<double>::max();
     // The front's sizes, processes, time and stages (each of its slowest process), for

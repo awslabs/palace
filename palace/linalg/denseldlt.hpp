@@ -4,6 +4,7 @@
 #ifndef PALACE_LINALG_DENSE_LDLT_HPP
 #define PALACE_LINALG_DENSE_LDLT_HPP
 
+#include <functional>
 #include <vector>
 #include "linalg/blockcyclic.hpp"
 
@@ -47,9 +48,17 @@ struct LdltFactors
 // this process if asked for. With kept, each block's interchanges are also applied to its
 // rows of the columns before it, so that the lower triangle of F_VV holds L, for solves
 // with the rest of the factors in kept. Collective on the grid's communicator.
+// Instrumentation (a throwaway build): called after each panel's factorization, on the
+// processes of the grid, with the panel's L21 on this process's rows from the panel's first
+// row (A, ma rows from the local row r0, column-major), its D, and the process column.
+template <typename T>
+using PanelHook = std::function<void(int c0, int c1, const T *A, int r0, int ma, const T *d,
+                                     const T *e, MPI_Comm column, int mycol)>;
+
 template <typename T>
 double EliminateFront(const BlockCyclicGrid &grid, std::vector<T> &F, int nv, int nb,
-                      FrontSeconds *seconds = nullptr, LdltFactors<T> *kept = nullptr);
+                      FrontSeconds *seconds = nullptr, LdltFactors<T> *kept = nullptr,
+                      const PanelHook<T> *hook = nullptr);
 
 // The multiply-adds of the elimination of a front of a separator of nv rows and a boundary
 // of nb (see EliminateFront): for each panel of the separator, the factorization of each of
