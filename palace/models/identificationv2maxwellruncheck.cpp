@@ -4,6 +4,7 @@
 #include "identificationv2maxwellruncheck.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cstring>
 #include <map>
 #include <set>
@@ -14,6 +15,7 @@
 #include <fmt/format.h>
 #include "models/identificationv2electrostaticserving.hpp"
 #include "models/identificationv2library.hpp"
+#include "models/identificationv2servingenergies.hpp"
 #include "utils/communication.hpp"
 #include "utils/tablecsv.hpp"
 
@@ -235,12 +237,20 @@ MaxwellRunChecksOnRoot(MPI_Comm comm, const std::vector<MaxwellRunCheck> &rows,
                        std::span<const ServedStretch> plan,
                        std::span<const ServedRecord> whole, double t_um)
 {
+  // Its parts by rank (log only): packed on every rank, gathered, the rows on the root.
+  const auto since = [](std::chrono::steady_clock::time_point t)
+  { return std::chrono::duration<double>(std::chrono::steady_clock::now() - t).count(); };
+  auto part_started = std::chrono::steady_clock::now();
   Writer w;
   for (const auto &row : rows)
   {
     PutRow(w, row);
   }
+  ServingPartAdd("the per-run rows packed", since(part_started));
+  part_started = std::chrono::steady_clock::now();
   const auto all = Mpi::GatherLarge(w.out, 0, comm);
+  ServingPartAdd("the per-run rows gathered", since(part_started));
+  part_started = std::chrono::steady_clock::now();
   std::vector<MaxwellRunCheck> out;
   std::string error;
   try
@@ -323,6 +333,7 @@ MaxwellRunChecksOnRoot(MPI_Comm comm, const std::vector<MaxwellRunCheck> &rows,
     error = std::string("the Maxwell run checks: ") + e.what() + "\n";
     out.clear();
   }
+  ServingPartAdd("the per-run rows formed (the root's)", since(part_started));
   StopOnAnyRank(comm, error);
   return out;
 }

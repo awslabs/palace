@@ -98,6 +98,7 @@ SolvedRun ElectrostaticSolvedRun(const IoData &iodata, const ResponseCorrection 
       iodata.boundaries.cracked_attributes.end());
   run.settings.order = iodata.solver.order;
   run.settings.R_um = radius.R_um;
+  run.settings.placing = request.identification_v2_placing;  // PROTOTYPE ONLY (V3)
   run.volt = iodata.units.Dimensionalize<Units::ValueType::VOLTAGE>(1.0);
   run.joule = iodata.units.Dimensionalize<Units::ValueType::ENERGY>(1.0);
   run.options.developer = request.developer;
@@ -354,6 +355,10 @@ nlohmann::json SourceMetadata(int source, const ServedPartResult &part, std::int
   s["CoveredShare"] = t.covered_share;
   s["PiecesWithoutD"] = t.pieces_without_d;
   s["DriveOwners"] = drive;
+  if (part.placing)  // PROTOTYPE ONLY (form V3): absent with the key All
+  {
+    s["Placing"] = PlacingJson(*part.placing);
+  }
   for (std::size_t T = 0; T < kServedTypes; T++)
   {
     auto &type = s["Types"][kServedTypeNames[T]];

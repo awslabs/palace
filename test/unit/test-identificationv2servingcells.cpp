@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -370,11 +371,48 @@ TEST_CASE("IdentificationV2 serving THE SAMPLES' CLASSES AND ENERGIES: the hand 
   };
   const auto l_world = ServingCellLedgers(world, c_world, k_world, 2, density);
   const auto l_self = ServingCellLedgers(MPI_COMM_SELF, c_self, k_self, 2, density);
+  // KEPT KEYS (LedgerKeys): the call that forms them and a call that reuses them book the
+  // ledgers of a call without; the reuse READS the kept keys (a key changed in them moves
+  // its sample's terms: on the rank that holds the first sample).
+  LedgerKeys keys;
+  const auto l_formed = ServingCellLedgers(world, c_world, k_world, 2, density, {}, &keys);
+  const bool formed = keys.formed;
+  const std::size_t kept_samples = keys.keyed.size();
+  const auto l_kept = ServingCellLedgers(world, c_world, k_world, 2, density, {}, &keys);
+  const bool same_samples = keys.formed && keys.keyed.size() == kept_samples;
+  for (auto &sample : keys.keyed)
+  {
+    sample.key = SampleKey{};  // OUTSIDE: no owner, no run
+  }
+  const auto l_changed = ServingCellLedgers(world, c_world, k_world, 2, density, {}, &keys);
   if (!root)
   {
     return;
   }
   REQUIRE((l_world.size() == 2 && l_self.size() == 2));
+  REQUIRE((formed && same_samples && l_formed.size() == 2 && l_kept.size() == 2));
+  bool changed = false;
+  for (std::size_t f = 0; f < 2; f++)
+  {
+    for (std::int32_t slot = 0; slot < 10; slot++)
+    {
+      CAPTURE(f, slot);
+      REQUIRE(l_formed[f].Labels(slot) == l_world[f].Labels(slot));
+      REQUIRE(l_kept[f].Labels(slot) == l_world[f].Labels(slot));
+      changed = changed || l_changed[f].Labels(slot) != l_world[f].Labels(slot);
+      for (const std::int32_t label : l_world[f].Labels(slot))
+      {
+        CHECK(l_formed[f].Area(slot, label) == l_world[f].Area(slot, label));
+        CHECK(l_kept[f].Area(slot, label) == l_world[f].Area(slot, label));
+        for (std::int32_t u = 0; u <= 3; u++)
+        {
+          CHECK(l_formed[f].Energy(slot, label, u) == l_world[f].Energy(slot, label, u));
+          CHECK(l_kept[f].Energy(slot, label, u) == l_world[f].Energy(slot, label, u));
+        }
+      }
+    }
+  }
+  CHECK(changed);
   for (std::size_t f = 0; f < 2; f++)
   {
     for (std::int32_t slot = 0; slot < 10; slot++)  // 4: the whole, 9: box 1's share
@@ -1529,6 +1567,162 @@ TEST_CASE("IdentificationV2 serving THE DEVICE CELLS' ENERGIES: the hand route's
   CHECK_THROWS_AS(DeviceCellEnergies(rules, fespace, q0, eps2, std::vector<std::int64_t>{},
                                      3.0, 0, recs),
                   std::runtime_error);
+}
+
+TEST_CASE("IdentificationV2 serving THE DEVICE CELLS A RANK'S OWN (prototype, class one): "
+          "the wanted segments' pieces are the whole list's, a site only with its adjacent "
+          "segments, the rules and energies on the cut list the whole list's bit for bit, "
+          "at every rank count",
+          "[identificationv2][Serial][Parallel]")
+{
+  const MPI_Comm world = Mpi::World();
+  const bool root = Mpi::Root(world);
+  const HandOver h = CellsHandOver();
+  const ServedEnergies served = DeviceRouteServed();
+  CellClassTable table = root
+                             ? CellClassTableOf(h, CellsStations(h), CellsPlan(), served, 2)
+                             : CellClassTable{};
+  BroadcastCellClassTable(world, table);
+  const auto in = DeviceRouteRoot(false);
+  const auto geometry = BroadcastOwnerGeometry(world, root ? &in : nullptr, 1.0);
+  const std::vector<std::int64_t> owner_row = {1, 2, 3};
+  const CellClassifier classify(geometry, table, h, owner_row, 1.0);
+  const DevicePieces whole = DevicePiecesOf(geometry, table, h, owner_row, classify, 1.0);
+  const auto bits = [](double x) { return std::bit_cast<std::uint64_t>(x); };
+  const auto same_point = [&](const Point3 &a, const Point3 &b)
+  {
+    return bits(a[0]) == bits(b[0]) && bits(a[1]) == bits(b[1]) && bits(a[2]) == bits(b[2]);
+  };
+  const auto same_key = [](const SampleKey &a, const SampleKey &b)
+  {
+    return a.fixed == b.fixed && a.owner == b.owner && a.run == b.run &&
+           a.slot_unit == b.slot_unit && a.run_unit == b.run_unit &&
+           a.in_cover == b.in_cover && a.wedge == b.wedge && a.clipped == b.clipped;
+  };
+  // A cut list against the whole list: the wanted segments' pieces in order, bit for bit;
+  // a site of the cut list is a site of the whole list (point, key, the segments of its
+  // adjacent pieces) and every whole site whose adjacent segments are all wanted is there.
+  const auto check_cut = [&](const std::vector<std::uint8_t> &mask, const DevicePieces &cut)
+  {
+    std::size_t at = 0;
+    for (const DevicePiece &p : whole.pieces)
+    {
+      if (mask[static_cast<std::size_t>(p.segment)] == 0)
+      {
+        continue;
+      }
+      REQUIRE(at < cut.pieces.size());
+      const DevicePiece &q = cut.pieces[at++];
+      CHECK((q.segment == p.segment && q.owner == p.owner && same_point(q.first, p.first) &&
+             same_point(q.last, p.last) && same_key(q.key, p.key)));
+    }
+    CHECK(at == cut.pieces.size());
+    const auto segment_of = [](const DevicePieces &d, std::int64_t i)
+    { return i < 0 ? std::int64_t{-1} : d.pieces[static_cast<std::size_t>(i)].segment; };
+    std::size_t s = 0;
+    for (const DeviceSite &w : whole.sites)
+    {
+      const std::int64_t a = segment_of(whole, w.in), b = segment_of(whole, w.out);
+      const bool kept = (a >= 0 || b >= 0) &&
+                        (a < 0 || mask[static_cast<std::size_t>(a)] != 0) &&
+                        (b < 0 || mask[static_cast<std::size_t>(b)] != 0);
+      if (!kept)
+      {
+        continue;
+      }
+      REQUIRE(s < cut.sites.size());
+      const DeviceSite &c = cut.sites[s++];
+      CHECK((same_point(c.x, w.x) && same_key(c.key, w.key) && segment_of(cut, c.in) == a &&
+             segment_of(cut, c.out) == b));
+    }
+    CHECK(s == cut.sites.size());
+  };
+  const std::size_t n = geometry.g.segments.size();
+  REQUIRE(n >= 4);
+  for (const int form : {0, 1, 2})  // every other segment; the first half; none
+  {
+    std::vector<std::uint8_t> mask(n, 0);
+    for (std::size_t k = 0; k < n; k++)
+    {
+      mask[k] = (form == 0) ? (k % 2 == 0) : (form == 1) ? (k < n / 2) : 0;
+    }
+    check_cut(mask, DevicePiecesOf(geometry, table, h, owner_row, classify, 1.0, mask));
+  }
+  CHECK_THROWS_AS(DevicePiecesOf(geometry, table, h, owner_row, classify, 1.0,
+                                 std::vector<std::uint8_t>(n + 1, 1)),
+                  std::logic_error);
+  // On a mesh over the ranks: a rank's own flags (the root: none = the whole list), its cut
+  // pieces and cells with the root's slots, records and scale; the rules on the cut list
+  // against the rules on the whole list: the build's counts on this rank and the energies
+  // summed over the ranks, bit for bit, for both parts.
+  auto serial =
+      mfem::Mesh::MakeCartesian3D(28, 6, 6, mfem::Element::TETRAHEDRON, 7.0, 1.5, 1.5);
+  serial.Transform([](const mfem::Vector &p, mfem::Vector &q)
+                   { q = p, q(0) -= 1.0, q(1) -= 0.75, q(2) -= 0.75; });
+  mfem::ParMesh mesh(world, serial);
+  mfem::H1_FECollection fec(2, 3);
+  mfem::ParFiniteElementSpace fespace(&mesh, &fec);
+  mfem::ParGridFunction phi(&fespace);
+  mfem::FunctionCoefficient xy([](const mfem::Vector &p) { return p(0) * p(0) + p(1); });
+  phi.ProjectCoefficient(xy);
+  const auto q = cutcell::PotentialDensity(phi);
+  const cutcell::Permittivity eps2 = [](int, mfem::DenseMatrix &e)
+  {
+    e = 0.0;
+    for (int i = 0; i < e.Height(); i++)
+    {
+      e(i, i) = 2.0;
+    }
+  };
+  const std::vector<std::uint8_t> wanted =
+      root ? std::vector<std::uint8_t>{} : DeviceSegmentsWanted(geometry, mesh);
+  if (!root)
+  {
+    check_cut(wanted, DevicePiecesOf(geometry, table, h, owner_row, classify, 1.0, wanted));
+  }
+  double dropped = 0.0;
+  for (const std::uint8_t w : wanted)
+  {
+    dropped += (w == 0) ? 1.0 : 0.0;
+  }
+  Mpi::GlobalSum(1, &dropped, world);
+  if (Mpi::Size(world) >= 4)
+  {
+    CHECK(dropped > 0.0);  // the cut is exercised: some rank holds less than the whole
+  }
+  const DevicePieces mine =
+      DevicePiecesOf(geometry, table, h, owner_row, classify, 1.0, wanted);
+  std::vector<ServedRecord> all = served.records;
+  all[0].cell_word = all[2].cell_word = kCellReadWord, all[5].cell_word = "D-ABSENT";
+  const auto flags = RecordsServedOf(world, root ? all : std::vector<ServedRecord>{});
+  for (std::size_t f = 0; f < 2; f++)
+  {
+    const DeviceCells w = DeviceCellsAt(whole, classify, table, flags, f);
+    DeviceCells c = DeviceCellsAt(mine, classify, table, flags, f);
+    ShareWholeDeviceCells(world, c, 3);
+    CHECK((c.slots == w.slots && c.record == w.record));
+    CHECK(bits(c.scale) == bits(cutcell::SegmentsScale(w.segments, 3)));
+    const auto rules_w = cutcell::BuildPartitionCellRules(fespace, w.segments, w.radius,
+                                                          w.tie_tolerance, w.slots);
+    const auto rules_c = cutcell::BuildPartitionCellRules(
+        fespace, c.segments, c.radius, c.tie_tolerance, c.slots, false, c.scale);
+    CHECK((rules_c.work.elements == rules_w.work.elements &&
+           rules_c.work.slot_elements == rules_w.work.slot_elements &&
+           rules_c.work.near_segments == rules_w.work.near_segments &&
+           rules_c.work.balls == rules_w.work.balls &&
+           rules_c.work.points == rules_w.work.points &&
+           rules_c.work.rule_points == rules_w.work.rule_points));
+    const auto e_w = cutcell::ApplyPartitionCellRules(rules_w, fespace, q, eps2);
+    const auto e_c = cutcell::ApplyPartitionCellRules(rules_c, fespace, q, eps2);
+    REQUIRE(e_c.size() == e_w.size());
+    bool any = false;
+    for (std::size_t k = 0; k < e_w.size(); k++)
+    {
+      CHECK((bits(e_c[k][0]) == bits(e_w[k][0]) && bits(e_c[k][1]) == bits(e_w[k][1])));
+      any = any || e_w[k][1] != 0.0;
+    }
+    CHECK(any);
+  }
 }
 
 TEST_CASE("IdentificationV2 serving MA'S NUMBERS: the bar at 2 percent and r_bar, the "

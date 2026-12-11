@@ -7,7 +7,9 @@
 #include <array>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <string>
+#include <tuple>
 #include <vector>
 
 namespace palace::identv2
@@ -178,6 +180,10 @@ enum class Cause3D : std::uint8_t
 };
 Decision Within3D(const Problem3D &A, int ia, const Problem3D &B, int ib, double t,
                   GroundRole role = GroundRole::kMerged);
+// Within3D for two problems that have EACH passed CheckProblem3D (a lookup checks an owner
+// once and an entry once): the same decision, the two checks not run again.
+Decision Within3DChecked(const Problem3D &A, int ia, const Problem3D &B, int ib, double t,
+                         GroundRole role = GroundRole::kMerged);
 
 // Two problems are within t when SOME reading pair is (5.1); the pairs in 3.3's order,
 // first i_a then i_b; the cause of the last pair tried when none is.
@@ -303,6 +309,62 @@ enum class Cause2D : std::uint8_t
 };
 Decision Within2D(const SectionProblem &A, const SectionProblem &B, double t_R,
                   GroundRole role = GroundRole::kMerged);
+// Within2D for two problems that have EACH passed CheckSectionProblem (a lookup checks a
+// station once and an entry once): the same decision, the two checks not run again.
+Decision Within2DChecked(const SectionProblem &A, const SectionProblem &B, double t_R,
+                         GroundRole role = GroundRole::kMerged);
+
+// One end of a sheet's metal inside the box as Within2D reads it: side +1: metal on
+// x > end; label a kind, the served kind for the own edge.
+struct SectionEnd2D
+{
+  double x;
+  int side, label;
+};
+
+// WHAT Within2D READS OF ONE PROBLEM ALONE: each a pure function of the problem, t_R and
+// the role, made at its first use and kept. A lookup that tests one station against many
+// entries (and an entry against many stations) holds one reading a problem, so that none
+// of them is made again at every pair. The problem outlives its reading; one thread.
+class SectionReading2D
+{
+public:
+  SectionReading2D(const SectionProblem &p, double t_R,
+                   GroundRole role = GroundRole::kMerged)
+    : p_(&p), t_R_(t_R), role_(role)
+  {
+  }
+  const SectionProblem &Problem() const { return *p_; }
+  double ToleranceR() const { return t_R_; }
+  GroundRole Role() const { return role_; }
+  // The steps sorted by (sheet, side, depth, x_w); the images' parities sorted.
+  const std::vector<std::tuple<int, int, double, double>> &Walls() const;
+  const std::vector<int> &Parities() const;
+  // The groups whose metal reaches depth, by kind; the ends of each sheet.
+  const std::array<int, 2> &Groups() const;
+  const std::array<std::vector<SectionEnd2D>, 2> &Ends() const;
+  // At x = -R, 0, R (k = 0, 1, 2) on sheet j: whether an end of the sheet lies within t
+  // of x; the occupancy of the sheet at x.
+  bool NearEnd(int j, int k) const;
+  int Occupancy(int j, int k) const;
+  const NarrowWidths &Narrow() const;
+
+private:
+  const SectionProblem *p_;
+  double t_R_;
+  GroundRole role_;
+  mutable std::optional<std::vector<std::tuple<int, int, double, double>>> walls_;
+  mutable std::optional<std::vector<int>> parities_;
+  mutable std::optional<std::array<int, 2>> groups_;
+  mutable std::optional<std::array<std::vector<SectionEnd2D>, 2>> ends_;
+  mutable std::array<std::array<std::optional<bool>, 3>, 2> near_;
+  mutable std::array<std::array<std::optional<int>, 3>, 2> occupancy_;
+  mutable std::optional<NarrowWidths> narrow_;
+};
+// Within2D's decision from the two problems' readings (of one t_R and one role: a logic
+// error otherwise); checked as Within2DChecked. Within2D and Within2DChecked are this
+// routine on two fresh readings.
+Decision Within2DRead(const SectionReading2D &A, const SectionReading2D &B, bool checked);
 
 // The 2D discrete part's bytes (4.2): disc, facing present, the steps' (sheet, side, depth)
 // sorted, the images' parities sorted. No rounded number.
