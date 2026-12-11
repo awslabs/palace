@@ -228,6 +228,9 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/test-interfacegram.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-responsetables.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-tracepotentialfile.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-edgedistancetrim.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-edgedistanceweight.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-edgedistancebroadcast.cpp
 )
 
 if(PALACE_WITH_ENZYME)
