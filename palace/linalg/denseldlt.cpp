@@ -210,15 +210,11 @@ double EliminateFront(const BlockCyclicGrid &grid, std::vector<T> &F, int nv, in
     auto cols_before = [&](int g)
     { return BlockCyclicGrid::LocalCount(g, mb, mycol, npcol); };
     // A block's factors (L and D, D's subdiagonal after them) and its interchanges, with
-    // its status; the panel's L21 on this process's rows from the panel's first row (A, of
-    // ma rows from the local row r0) and D's diagonal and subdiagonal; a block's D and L21
-    // along a process row, and L21 D on the rows of a block of the panel's columns; and L21
-    // D on the rows of this process column's columns after the panel (B, a row of the
-    // panel's columns for each), from the processes of the column.
+    // its status; a block's D and L21 along a process row; and L21 D on the rows of a block
+    // of the panel's columns.
     std::vector<T> factors(static_cast<std::size_t>(mb) * mb + mb),
-        work(static_cast<std::size_t>(mb) * 64), A, d(pw), e(pw), message, panel, mine,
-        gathered, B;
-    std::vector<int> pivots(mb + 1), counts(nprow), displs(nprow), next(nprow);
+        work(static_cast<std::size_t>(mb) * 64), message, panel;
+    std::vector<int> pivots(mb + 1), next(nprow);
     const int lwork = static_cast<int>(work.size());
     double t = MPI_Wtime();
     auto stage = [&t](double &s)
@@ -227,11 +223,33 @@ double EliminateFront(const BlockCyclicGrid &grid, std::vector<T> &F, int nv, in
       s += now - t;
       t = now;
     };
-    for (int c0 = 0; c0 < nv; c0 += pw)
+    // A panel [c0, c1): its L21 on this process's rows from the panel's first row (A, of ma
+    // rows from the local row r0), and D's diagonal and subdiagonal; then L21 D on the rows
+    // of this process column's columns after the panel, from the processes of the column,
+    // as gathered from them (with their counts and displacements, by their process rows)
+    // and by the columns (B, a row of the panel's columns for each).
+    struct Panel
     {
-      const int c1 = std::min(c0 + pw, nv), width = c1 - c0, r0 = rows_before(c0),
-                ma = mloc - r0;
-      A.assign(static_cast<std::size_t>(ma) * width, T(0.0));
+      int c0 = 0, c1 = 0, width = 0, r0 = 0, ma = 0;
+      std::vector<T> A, d, e, mine, gathered, B;
+      std::vector<int> counts, displs;
+      MPI_Request request = MPI_REQUEST_NULL;
+    };
+
+    // The panel from c0: each of its blocks factored, with its D and L21 along the process
+    // rows, and the panel's columns after it updated.
+    auto factor = [&](Panel &P, int c0)
+    {
+      P.c0 = c0;
+      P.c1 = std::min(c0 + pw, nv);
+      P.width = P.c1 - c0;
+      P.r0 = rows_before(c0);
+      P.ma = mloc - P.r0;
+      const int c1 = P.c1, r0 = P.r0, ma = P.ma;
+      auto &A = P.A, &d = P.d, &e = P.e;
+      A.assign(static_cast<std::size_t>(ma) * P.width, T(0.0));
+      d.assign(P.width, T(0.0));
+      e.assign(P.width, T(0.0));
       for (int k0 = c0; k0 < c1; k0 += mb)
       {
         const int kb = std::min(mb, c1 - k0), k1 = k0 + kb, prow = (k0 / mb) % nprow,
@@ -374,67 +392,111 @@ double EliminateFront(const BlockCyclicGrid &grid, std::vector<T> &F, int nv, in
           stage(stages.panels);
         }
       }
+    };
 
-      // The rest of the front: L21 D on the rows of this process column's columns there,
-      // each block of them from the process row that holds it, then the lower triangle of
-      // this process's part, by groups of its columns.
-      const int cb = cols_before(c1), nc = nloc - cb;
-      mine.clear();
-      std::fill(counts.begin(), counts.end(), 0);
-      for (int g = c1; g < n;)
+    // The start of the gather of L21 D on the rows of this process column's columns after
+    // the panel, each block of them from the process row that holds it.
+    auto start_gather = [&](Panel &P)
+    {
+      P.mine.clear();
+      P.counts.assign(nprow, 0);
+      P.displs.assign(nprow, 0);
+      for (int g = P.c1; g < n;)
       {
         const int g1 = std::min((g / mb + 1) * mb, n), pr = (g / mb) % nprow;
         if ((g / mb) % npcol == mycol)
         {
-          counts[pr] += (g1 - g) * width;
+          P.counts[pr] += (g1 - g) * P.width;
           if (pr == myrow)
           {
-            const int l = rows_before(g) - r0;
+            const int l = rows_before(g) - P.r0;
             for (int q = l; q < l + g1 - g; q++)
             {
-              for (int j = 0; j < width; j++)
+              for (int j = 0; j < P.width; j++)
               {
-                mine.push_back(
-                    A[static_cast<std::size_t>(q) + static_cast<std::size_t>(ma) * j]);
+                P.mine.push_back(
+                    P.A[static_cast<std::size_t>(q) + static_cast<std::size_t>(P.ma) * j]);
               }
             }
           }
         }
         g = g1;
       }
-      MultiplyDiagonal(d.data(), e.data(), width, mine.data(), width, 1,
-                       mine.size() / width);
-      for (int r = 0; r < nprow; r++)
+      MultiplyDiagonal(P.d.data(), P.e.data(), P.width, P.mine.data(), P.width, 1,
+                       P.mine.size() / P.width);
+      for (int r = 1; r < nprow; r++)
       {
-        displs[r] = (r > 0) ? displs[r - 1] + counts[r - 1] : 0;
+        P.displs[r] = P.displs[r - 1] + P.counts[r - 1];
       }
-      gathered.resize(static_cast<std::size_t>(displs.back()) + counts.back());
+      P.gathered.resize(static_cast<std::size_t>(P.displs.back()) + P.counts.back());
       stage(stages.rest);
-      MPI_Allgatherv(mine.data(), counts[myrow], type, gathered.data(), counts.data(),
-                     displs.data(), type, column);
+      MPI_Iallgatherv(P.mine.data(), P.counts[myrow], type, P.gathered.data(),
+                      P.counts.data(), P.displs.data(), type, column, &P.request);
       stage(stages.exchanges);
-      B.resize(static_cast<std::size_t>(nc) * width);
-      next = displs;
+    };
+
+    // Its end, with L21 D by this process's columns after the panel.
+    auto finish_gather = [&](Panel &P)
+    {
+      MPI_Wait(&P.request, MPI_STATUS_IGNORE);
+      stage(stages.exchanges);
+      const int cb = cols_before(P.c1);
+      P.B.resize(static_cast<std::size_t>(nloc - cb) * P.width);
+      next = P.displs;
       for (int l = cb; l < nloc; l++)
       {
         const int pr = (grid.GlobalCol(l) / mb) % nprow;
-        std::copy_n(gathered.data() + next[pr], width,
-                    B.data() + static_cast<std::size_t>(l - cb) * width);
-        next[pr] += width;
+        std::copy_n(P.gathered.data() + next[pr], P.width,
+                    P.B.data() + static_cast<std::size_t>(l - cb) * P.width);
+        next[pr] += P.width;
       }
-      for (int l0 = cb; l0 < nloc; l0 += kRestColumns)
+      stage(stages.rest);
+    };
+
+    // The update by the panel of this process's columns [lb, le) after it, on and below
+    // their diagonal, by groups of columns, testing a request between them for its
+    // progress.
+    auto update = [&](const Panel &P, int lb, int le, MPI_Request *request)
+    {
+      const int cb = cols_before(P.c1);
+      for (int l0 = lb; l0 < le; l0 += kRestColumns)
       {
-        const int l1 = std::min(l0 + kRestColumns, nloc),
+        const int l1 = std::min(l0 + kRestColumns, le),
                   rl = rows_before(grid.GlobalCol(l0));
         if (mloc > rl)
         {
-          Gemm("N", mloc - rl, l1 - l0, width, A.data() + (rl - r0), ma,
-               B.data() + static_cast<std::size_t>(l0 - cb) * width, width,
+          Gemm("N", mloc - rl, l1 - l0, P.width, P.A.data() + (rl - P.r0), P.ma,
+               P.B.data() + static_cast<std::size_t>(l0 - cb) * P.width, P.width,
                F.data() + rl + static_cast<std::size_t>(ld) * l0, ld);
+        }
+        if (request)
+        {
+          int done = 0;
+          MPI_Test(request, &done, MPI_STATUS_IGNORE);
         }
       }
       stage(stages.rest);
+    };
+
+    // Each panel updates the next one's columns first, which is then factored and its
+    // gather started, so that the gather proceeds while the panel updates the rest of the
+    // front (the lookahead): each entry is updated by the panels in their order, as without
+    // it.
+    Panel cur, nxt;
+    factor(cur, 0);
+    start_gather(cur);
+    finish_gather(cur);
+    while (cur.c1 < nv)
+    {
+      const int c2 = std::min(cur.c1 + pw, nv);
+      update(cur, cols_before(cur.c1), cols_before(c2), nullptr);
+      factor(nxt, cur.c1);
+      start_gather(nxt);
+      update(cur, cols_before(c2), nloc, &nxt.request);
+      finish_gather(nxt);
+      std::swap(cur, nxt);
     }
+    update(cur, cols_before(cur.c1), nloc, nullptr);
     MPI_Type_free(&type);
   }
   for (MPI_Comm *c : {&column, &row})
