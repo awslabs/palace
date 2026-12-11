@@ -475,4 +475,19 @@ double UncoveredFraction(std::span<const PieceValues> pieces)
   return std::max(0.0, 1.0 - covered);
 }
 
+std::uint8_t UnreadPlacesAt(const SectionStretch &s, double xi)
+{
+  if (s.places_xi.size() != s.unread_places.size())
+  {
+    throw std::logic_error("a stretch's places not read are not one a piece");
+  }
+  if (s.unread_places.empty())
+  {
+    return 0;
+  }
+  const auto at = std::upper_bound(s.places_xi.begin(), s.places_xi.end(), xi);
+  const auto k = (at == s.places_xi.begin()) ? 0 : (at - s.places_xi.begin()) - 1;
+  return s.unread_places[static_cast<std::size_t>(k)];
+}
+
 }  // namespace palace::identv2

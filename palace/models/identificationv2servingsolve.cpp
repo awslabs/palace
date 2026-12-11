@@ -6,7 +6,9 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <map>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -109,6 +111,34 @@ const std::string &ServedBuildOf(const ServedRecord &record, const ServedEnergie
                                      record.record.owner, record.run));
 }
 
+std::vector<StoredEntryName> StoredEntriesOf(std::span<const ServedRecord> records,
+                                             const ServedEnergies &served,
+                                             const StoreIndex &index)
+{
+  std::map<std::string, const StoreIndexRow *> row_of;  // by build name
+  for (const StoreIndexRow &r : index.rows)
+  {
+    row_of.emplace(r.name, &r);
+  }
+  std::vector<StoredEntryName> out(records.size());
+  for (std::size_t k = 0; k < records.size(); k++)
+  {
+    if (!RecordServed(records[k].record))
+    {
+      continue;
+    }
+    out[k].build = ServedBuildOf(records[k], served);
+    const auto it = row_of.find(out[k].build);
+    if (it == row_of.end())
+    {
+      throw std::logic_error("a served build is not in the store's index: " + out[k].build);
+    }
+    out[k].list = (it->second->family == "SECTION") ? "Sections" : "Entries3D";
+    out[k].key = it->second->key;
+  }
+  return out;
+}
+
 MaServed MaServedOf(std::size_t f, std::span<const ServedRecord> records,
                     const ServedEnergies &served,
                     const std::map<std::string, std::optional<MaRecord>> &ma,
@@ -172,7 +202,7 @@ void AddSectionContactCounts(std::span<const ServedRun> runs, std::size_t f,
   {
     const double d = (f < run.contact.size()) ? run.contact[f]
                                               : std::numeric_limits<double>::quiet_NaN();
-    const bool refused = d > kContactRunBar;  // NaN: not read, never refused
+    const bool refused = d > kRoundOffBar;  // WR-R83; NaN: not read, never refused
     counts.sections += refused ? 1.0 : 0.0;
     counts.sections_sliver += (run.sliver && !refused) ? 1.0 : 0.0;
     counts.unread_section_runs += run.unread_runs;  // WR-R54
@@ -186,7 +216,55 @@ void AddSectionContactCounts(std::span<const ServedRun> runs, std::size_t f,
     {
       counts.largest_passing = d;
     }
+    // The spread check's margin (WR-R83): its largest passing and smallest refused.
+    const double g =
+        (f < run.spread.size()) ? run.spread[f] : std::numeric_limits<double>::quiet_NaN();
+    if (g > kRoundOffBar && !(counts.spread_smallest_refused <= g))
+    {
+      counts.spread_smallest_refused = g;
+    }
+    if (g <= kRoundOffBar && !(counts.spread_largest_passing >= g))
+    {
+      counts.spread_largest_passing = g;
+    }
   }
+}
+
+std::array<double, kServedTypes>
+UnreadRunsServedShare(std::span<const ServedRun> runs,
+                      std::span<const ServedRecord> records, std::size_t f)
+{
+  std::set<std::int64_t> unread;
+  for (const ServedRun &run : runs)
+  {
+    if (run.unread_runs > 0.0 || run.unread_places > 0.0 || run.blind_groups > 0.0)
+    {
+      unread.insert(run.run);
+    }
+  }
+  std::array<std::vector<double>, kServedTypes> of_unread, all;
+  for (const ServedRecord &r : records)
+  {
+    if (r.record.field.field != static_cast<std::int32_t>(f) || !RecordServed(r.record))
+    {
+      continue;
+    }
+    for (std::size_t T = 0; T < kServedTypes; T++)
+    {
+      all[T].push_back(r.record.served[T]);
+      if (r.run >= 0 && unread.count(r.run) > 0)
+      {
+        of_unread[T].push_back(r.record.served[T]);
+      }
+    }
+  }
+  std::array<double, kServedTypes> out{};
+  for (std::size_t T = 0; T < kServedTypes; T++)
+  {
+    const double total = owners::ExactSum(all[T]);
+    out[T] = (total != 0.0) ? owners::ExactSum(of_unread[T]) / total : 0.0;
+  }
+  return out;
 }
 
 ServedSolve ServeSolvedRun(mfem::ParMesh &mesh, const ServingRoute &route,
@@ -285,6 +363,7 @@ ServedSolve ServeSolvedRun(mfem::ParMesh &mesh, const ServingRoute &route,
         {
           out.boxed_entries.push_back(cells.entries[b].index);
           out.box_thin.emplace_back(served.records.size(), 0.0);
+          out.box_served.emplace_back(served.records.size(), 0.0);
         }
         const auto slot = static_cast<std::int32_t>(cells.entries.size() + b);
         for (const std::int32_t label : ledgers[f].Labels(slot))
@@ -299,6 +378,10 @@ ServedSolve ServeSolvedRun(mfem::ParMesh &mesh, const ServingRoute &route,
           {
             out.box_thin[j][k] = ledgers[f].Energy(slot, label, 0);
           }
+        }
+        for (const auto &[label, energy] : out.parts.back().rows.rows.at(b).box_served)
+        {
+          out.box_served[j].at(static_cast<std::size_t>(label)) = energy;  // WR-R42
         }
         j++;
       }
@@ -346,6 +429,8 @@ ServedSolve ServeSolvedRun(mfem::ParMesh &mesh, const ServingRoute &route,
       out.parts[f].contacts =
           (f < served.contacts.size()) ? served.contacts[f] : ContactCounts{};
       AddSectionContactCounts(served.runs, f, out.parts[f].contacts);
+      out.parts[f].contacts.unread_served_share =
+          UnreadRunsServedShare(served.runs, served.records, f);  // review B m5
     }
     const auto &fespace = *parts[f].potential->ParFESpace();
     bool same = rules.has_value() && SameCellGeometry(first, at) &&
@@ -403,6 +488,7 @@ ServedSolve ServeSolvedRun(mfem::ParMesh &mesh, const ServingRoute &route,
         }
         ma.emplace(name, MaRecordOf(build.entry));
       }
+      out.stored_entry = StoredEntriesOf(served.records, served, index);  // WR-R47 (2)
     }
     for (std::size_t f = 0; root && f < parts.size(); f++)
     {
@@ -416,7 +502,36 @@ ServedSolve ServeSolvedRun(mfem::ParMesh &mesh, const ServingRoute &route,
     local_error = std::string("the consistent total and MA's numbers: ") + e.what();
   }
   StopOnAnyRank(comm, local_error);
+  try
+  {
+    out.owner_c = CanonicalOwnersOf(cells.geometry.row, served.records);  // WR-R47 (2)
+  }
+  catch (const std::exception &e)
+  {
+    local_error = std::string("the records' canonical owners: ") + e.what();
+  }
+  StopOnAnyRank(comm, local_error);
   out.records = std::move(served.records);
+  return out;
+}
+
+std::vector<std::int64_t> CanonicalOwnersOf(std::span<const std::int32_t> row,
+                                            std::span<const ServedRecord> records)
+{
+  std::map<std::int64_t, std::int64_t> c_of_row;
+  for (std::size_t c = 0; c < row.size(); c++)
+  {
+    if (!c_of_row.emplace(row[c], static_cast<std::int64_t>(c)).second)
+    {
+      throw std::logic_error(fmt::format("the OwnerList row {} of two owners", row[c]));
+    }
+  }
+  std::vector<std::int64_t> out;
+  for (const ServedRecord &sr : records)
+  {
+    const auto it = (sr.record.row >= 0) ? c_of_row.find(sr.record.row) : c_of_row.end();
+    out.push_back((it != c_of_row.end()) ? it->second : -1);
+  }
   return out;
 }
 

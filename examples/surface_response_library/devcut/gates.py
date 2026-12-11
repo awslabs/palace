@@ -347,7 +347,8 @@ def probes(d, facts, pset, dev, mt, mn, Ls):
                 got[side] = ["metal" if i < 0 else cls[side](int((L.tag)[i])) for i in idx]
                 if side == "device" and sh is not None:  # the device element of each probe, as device.npz's index
                     idx = np.asarray(idx, np.int64)
-                    ex = shells.exempt(sh, np.where(idx >= 0, near_idx[np.maximum(idx, 0)], -1), facts["box"], facts["z"])[0]
+                    ex = shells.exempt(sh, np.where(idx >= 0, near_idx[np.maximum(idx, 0)], -1), facts["box"], facts["z"],
+                                       bumps, MOVE_TOL)[0]   # BF-R4 (2): a shell beyond the region by the bumps' footprint
             for i, p in enumerate(pts):
                 if pl["Name"] in cav and -cav[pl["Name"]][1] - POCKET_WALL_TOL < s * (z - zp) < 0 and \
                         cav[pl["Name"]][0].boundary.distance(Point(p[:2])) < POCKET_WALL_TOL:

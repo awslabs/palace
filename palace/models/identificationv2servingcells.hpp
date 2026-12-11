@@ -24,7 +24,7 @@ class ParMesh;
 namespace palace::identv2
 {
 
-// THE CELLS ON THE SURFACE AFTER THE SOLVE (lane idv2-wire, W4b; contract 3.4; WR-R2 Q2):
+// THE CELLS ON THE SURFACE AFTER THE SOLVE (W4b; contract 3.4; WR-R2 Q2):
 // P4's cut run again from the held root input as the seam's own stage runs it
 // (OwnerCellsStage: stations none, the stored inputs empty) on the rank's local target
 // elements, and per element its boundary element. `entries`: OwnerCellsTargetsOf's; D:
@@ -120,7 +120,9 @@ struct SampleKey
 // span's last closed. Unit(key, f): the unit of Class(key, f) (W4d): an IN record's
 // slot_unit, a run's record's run_unit; -1 for every other class. A run's sub-interval
 // [e_i, e_(i+1)) holds the foot's offset as a raw one does (the last closed). It keeps
-// references to its arguments.
+// references to its arguments. It never reads an owner's canonical key end (direction and
+// metal side) apart: that end flips with a last-bit move of p_min (MINORS 144); the case A
+// STORED MODEL'S UNITS IN A BOX flips it and reads every class and energy bit for bit.
 class CellClassifier
 {
 public:

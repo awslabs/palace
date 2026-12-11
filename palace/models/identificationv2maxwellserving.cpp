@@ -70,7 +70,10 @@ MaxwellPlacementRead ReadPlacement(const StoredBuild &build,
                                    const MaxwellFootRead &foot)
 {
   MaxwellPlacementRead out;
-  out.sliver = std::any_of(held_wall.runs.begin(), held_wall.runs.end(),
+  // The runs as read (WR-R50): their unread knots out of each run's reading.
+  const std::vector<ContactRun> read_runs =
+      RunsReadAt(held_wall.runs, placement.unread_contacts);
+  out.sliver = std::any_of(read_runs.begin(), read_runs.end(),
                            [](const ContactRun &r) { return !r.readable; });
   const MaxwellWall &held = held_wall.wall;
   if (!held.accepted)
@@ -111,13 +114,17 @@ MaxwellPlacementRead ReadPlacement(const StoredBuild &build,
     return out;
   }
   // THE MASKED LOAD (ruling WM-R5 Q2): a foot that is no anchor masked (its contact no
-  // anchor, its segment not read); the anchoring feet's integrals, field after field.
+  // anchor, its segment not read), and (WM-R35; WR-R50) every contact row the lookup's map
+  // did not read; the anchoring feet's integrals, field after field.
+  const std::vector<std::uint8_t> unread =
+      ContactReadMask(held_wall.runs, build.stored.group.size(), placement.unread_contacts);
+  const bool masking = !placement.unread_contacts.empty();
   MaxwellWall masked;
   std::vector<int> kept;
   std::vector<double> s[2];
   for (std::size_t j = 0; j < ns; j++)
   {
-    if (!foot.off[j])
+    if (!foot.off[j] && !unread[held.segment_vertex[j]])
     {
       kept.push_back(held.segment_vertex[j]);
     }
@@ -126,19 +133,19 @@ MaxwellPlacementRead ReadPlacement(const StoredBuild &build,
   {
     for (std::size_t j = 0; j < ns; j++)
     {
-      for (int p = 0; p < 2 && !foot.off[j]; p++)
+      for (int p = 0; p < 2 && !foot.off[j] && !unread[held.segment_vertex[j]]; p++)
       {
         s[p].push_back(foot.s[p][f * ns + j]);
       }
     }
   }
-  if (kept.size() < ns)
+  if (kept.size() < ns || masking)
   {
-    // The guard's mask on the FAR-FACE vertices beside the held wall's CONTACT-SLIVER mask.
-    std::vector<std::uint8_t> mask = SliverMask(held_wall.runs, build.stored.group.size());
+    // The guard's mask on the FAR-FACE vertices beside the slivers and the unread rows.
+    std::vector<std::uint8_t> mask = unread;
     for (std::size_t j = 0; j < ns; j++)
     {
-      mask[held.segment_vertex[j]] = foot.off[j];
+      mask[held.segment_vertex[j]] = foot.off[j] || unread[held.segment_vertex[j]];
     }
     masked = PrepareMaxwellWall(build.stored, build.sheet, held_wall.planes, kMaxwellAnchor,
                                 mask);
@@ -152,7 +159,7 @@ MaxwellPlacementRead ReadPlacement(const StoredBuild &build,
       throw std::logic_error("a masked wall's R2.3 segments are not the anchoring feet");
     }
   }
-  const MaxwellWall &wall = (kept.size() < ns) ? masked : held;
+  const MaxwellWall &wall = (kept.size() < ns || masking) ? masked : held;
   const std::size_t nk = kept.size();
   const std::size_t ne = wall.edge_owner.size(), w = 2 * nf;
   for (std::size_t f = 0; f < nf; f++)
@@ -213,9 +220,30 @@ MaxwellPlacementRead ReadPlacement(const StoredBuild &build,
       scale = std::max(scale, std::hypot(mf.read.phi[0][v] - mf.read.V[0].at(0),
                                          mf.read.phi[1][v] - mf.read.V[1].at(0)));
     }
-    mf.contact = ContactRunDeparture(held_wall.runs, mf.read.phi, mf.read.V, scale);
+    mf.contact = ContactRunDeparture(read_runs, mf.read.phi, mf.read.V, scale);
+    mf.own_scale = scale;
+    // The groups' phase-free spread (M1 MINOR-2): each group's largest |phi_c - V_k| over
+    // the sheet contacts the core read (its reading is their largest).
+    mf.group_departure.assign(mf.read.V[0].size(), 0.0);
+    for (std::size_t g = 0; g < mf.group_departure.size() && g < wall.sheet_contacts.size();
+         g++)
+    {
+      for (const int v : wall.sheet_contacts[g])
+      {
+        const auto i = static_cast<std::size_t>(v);
+        mf.group_departure[g] = std::max(mf.group_departure[g],
+                                         std::hypot(mf.read.phi[0][i] - mf.read.V[0][g],
+                                                    mf.read.phi[1][i] - mf.read.V[1][g]));
+      }
+    }
     std::vector<double> b[2];
     MedianLoad(build.stored, wall, mf.read, loads, b);
+    // THE READ'S PER-VERTEX POTENTIALS CLEARED (M1 MAJOR-1, ruling WM-R57): read by the
+    // contact check, the groups' departures and the load above, by nothing after.
+    for (auto &phi : mf.read.phi)
+    {
+      std::vector<double>().swap(phi);
+    }
     for (int p = 0; p < 2; p++)
     {
       PlacementField &pf = mf.part[p];
@@ -235,6 +263,62 @@ MaxwellPlacementRead ReadPlacement(const StoredBuild &build,
     }
   }
   return out;
+}
+
+template <class T>
+double BytesOf(const std::vector<T> &v)
+{
+  return static_cast<double>(v.capacity() * sizeof(T));
+}
+
+// The station reads' bytes on this rank (per application, station and field).
+double MaxwellStationBytes(const MaxwellSectionState &sections)
+{
+  double b = 0.0;
+  for (const auto &app : sections.reads)
+  {
+    for (const auto &station : app)
+    {
+      for (const auto &rd : station)
+      {
+        for (std::size_t p = 0; p < 2; p++)
+        {
+          b += BytesOf(rd.potential[p]) + BytesOf(rd.on_plane[p]) + BytesOf(rd.spread[p]);
+          for (const auto &v : rd.paths[p])
+          {
+            b += BytesOf(v);
+          }
+        }
+        b += BytesOf(rd.knot) + BytesOf(rd.wall);
+      }
+    }
+  }
+  return b;
+}
+
+// The reads' bytes on this rank (MaxwellServedEnergies::read_bytes).
+double MaxwellReadBytes(const std::vector<MaxwellPlacementRead> &reads,
+                        const MaxwellSectionState &sections)
+{
+  double b = 0.0;
+  for (const auto &r : reads)
+  {
+    for (const auto &f : r.fields)
+    {
+      b += BytesOf(f.read.phi[0]) + BytesOf(f.read.phi[1]) + BytesOf(f.read.V[0]) +
+           BytesOf(f.read.V[1]) + BytesOf(f.read.spread) + BytesOf(f.group_departure);
+      for (const auto &p : f.part)
+      {
+        b += BytesOf(p.groups.potential) + BytesOf(p.groups.spread) +
+             BytesOf(p.amplitudes) + BytesOf(p.energies) + BytesOf(p.slot_energies);
+        for (const auto &slot : p.slot_energies)  // the inner vectors (MINOR-4)
+        {
+          b += BytesOf(slot);
+        }
+      }
+    }
+  }
+  return b + MaxwellStationBytes(sections);
 }
 
 }  // namespace
@@ -458,11 +542,36 @@ std::vector<double> FinishMaxwellReads(std::vector<MaxwellPlacementRead> &reads,
       {
         g = read.has_reading ? g / amax[f] : 0.0;
       }
-      r.fields[f].part[0].groups.spread = read.spread;
-      r.fields[f].part[1].groups.spread = read.spread;
+      // The record's groups' spread: the phase-free form over A_max (M1 MINOR-2); the
+      // core's per-part range stays in `read`.
+      std::vector<double> spread = r.fields[f].group_departure;
+      for (auto &g : spread)
+      {
+        g = read.has_reading ? g / amax[f] : 0.0;
+      }
+      r.fields[f].part[0].groups.spread = spread;
+      r.fields[f].part[1].groups.spread = spread;
     }
   }
   return amax;
+}
+
+std::vector<double> MaxwellOwnReadingsOnRoot(std::span<const MaxwellPlacementRead> reads,
+                                             MPI_Comm comm)
+{
+  std::vector<double> local;
+  for (const auto &r : reads)
+  {
+    for (std::size_t f = 0; r.owner >= 0 && f < r.fields.size(); f++)
+    {
+      const auto &x = r.fields[f];
+      const double own = (x.own_scale > 0.0) ? x.read.reading / x.own_scale
+                                             : MaxwellRunCheck::kNaN;  // no scale: unread
+      local.insert(local.end(), {static_cast<double>(r.owner), static_cast<double>(f),
+                                 x.read.r, own, x.read.imaginary_share});
+    }
+  }
+  return Mpi::GatherLarge(local, 0, comm);
 }
 
 ChunkConsumer MaxwellChunkConsumer(MaxwellServingState &state)
@@ -478,10 +587,14 @@ ChunkConsumer MaxwellChunkConsumer(MaxwellServingState &state)
       const std::size_t F = state.fields.size();
       state.contact_count.assign(F, {0.0, 0.0});
       state.contact.assign(F, {0.0, std::numeric_limits<double>::infinity()});
+      state.unread_rows = 0.0, state.unread_placements = 0.0;
+      std::vector<std::int64_t> conductors_at;  // (OwnerList row, field) pairs: MAJOR-2
       for (std::size_t i = 0; i < serving.size(); i++)
       {
         auto &s = serving[i];
         const auto &r = state.reads[i];
+        state.unread_rows += static_cast<double>(s.unread_contacts);  // WR-R50's count
+        state.unread_placements += (s.unread_contacts > 0) ? 1.0 : 0.0;
         if (s.by != ServedBy::kStoredModel || r.fields.empty())
         {
           continue;
@@ -497,6 +610,11 @@ ChunkConsumer MaxwellChunkConsumer(MaxwellServingState &state)
           c[1] = by_contact ? std::min(c[1], field.contact) : c[1];
           state.contact_count[f][0] += by_contact ? 1.0 : 0.0;
           state.contact_count[f][1] += (r.sliver && !conductors) ? 1.0 : 0.0;
+          if (conductors)
+          {
+            conductors_at.insert(conductors_at.end(),
+                                 {r.owner, static_cast<std::int64_t>(f)});
+          }
           for (const auto &part : field.part)
           {
             PlacementField &pf = s.fields.emplace_back(part);
@@ -509,6 +627,13 @@ ChunkConsumer MaxwellChunkConsumer(MaxwellServingState &state)
           }
         }
       }
+      const auto all = Mpi::AllgatherLarge(conductors_at, state.walk.mesh.GetComm());
+      state.conductors_at.clear();
+      for (std::size_t k = 0; k + 1 < all.size(); k += 2)
+      {
+        state.conductors_at.emplace_back(all[k], all[k + 1]);
+      }
+      std::sort(state.conductors_at.begin(), state.conductors_at.end());
       return;
     }
     if (!state.feet)
@@ -518,10 +643,25 @@ ChunkConsumer MaxwellChunkConsumer(MaxwellServingState &state)
     auto reads = ReadMaxwellChunk(state.walk, chunk.placements, chunk.located, chunk.walked,
                                   chunk.held, state.walls, state.fields, state.tau,
                                   *state.feet, state.t_um);
+    // The chunk's shape (the wiring's: a member a placement, each a serving slot), checked
+    // on every rank alike before the reads are kept (ruling WM-R66: no stop of one rank).
+    bool defect =
+        reads.size() != chunk.placements.size() || chunk.members.size() != reads.size();
+    for (std::size_t p = 0; p < reads.size() && !defect; p++)
+    {
+      defect = chunk.members[p] >= serving.size();
+    }
+    Mpi::GlobalOr(1, &defect, state.walk.mesh.GetComm());
+    if (defect)
+    {
+      throw std::logic_error("IDENTIFICATION v2 STOP in the Maxwell read: a chunk's reads, "
+                             "members and serving slots are not one a placement");
+    }
     for (std::size_t p = 0; p < reads.size(); p++)
     {
       auto &s = serving.at(chunk.members[p]);
       auto &r = reads[p];
+      r.owner = chunk.placements.at(p).owner;
       if (s.by != ServedBy::kStoredModel)
       {
         continue;
@@ -540,6 +680,70 @@ ChunkConsumer MaxwellChunkConsumer(MaxwellServingState &state)
       state.reads[chunk.members[p]] = std::move(r);
     }
   };
+}
+
+std::map<std::int64_t, std::int64_t>
+MaxwellRowsOfRuns(const ServingPlan &plan, const ServingRoute &route, MPI_Comm comm)
+{
+  std::vector<std::int64_t> pairs;  // (run, OwnerList row) a 3D-served stretch: 16 bytes
+  std::string error;
+  try
+  {
+    for (const auto &s : plan.stretches)  // the root's plan (empty elsewhere)
+    {
+      if (s.by == ServedBy::kStoredModel)
+      {
+        pairs.insert(pairs.end(),
+                     {s.run, route.owner_row.at(static_cast<std::size_t>(s.owner))});
+      }
+    }
+  }
+  catch (const std::exception &e)
+  {
+    error = std::string("the 3D owners' runs: ") + e.what() + "\n";
+  }
+  StopOnAnyRank(comm, error);
+  auto n = static_cast<std::int64_t>(pairs.size());
+  Mpi::Broadcast(1, &n, 0, comm);
+  pairs.resize(static_cast<std::size_t>(n));
+  Mpi::BroadcastLarge(n, pairs.data(), 0, comm);
+  std::map<std::int64_t, std::int64_t> row_of_run;
+  for (std::size_t k = 0; k + 1 < pairs.size(); k += 2)
+  {
+    if (pairs[k + 1] >= 0)
+    {
+      row_of_run.emplace(pairs[k], pairs[k + 1]);
+    }
+  }
+  return row_of_run;
+}
+
+// Per application of the section pass, per field: 1 where its run is of that field's own
+// pass (the wiring's fallback set): a section home's or NOT-BUILT owner's run at every
+// field; a 3D owner's run (`row_of_run`: its OwnerList row) at its CONDUCTORS fields where
+// it has one, else at every field.
+std::vector<std::vector<char>>
+PassOfFields(const std::map<std::int64_t, std::int64_t> &row_of_run,
+             const SectionPass &pass, const MaxwellServingState &state, std::size_t F)
+{
+  std::vector<std::vector<char>> out;
+  for (const auto &app : pass.applications)
+  {
+    auto &in = out.emplace_back(F, 1);
+    const auto s = (app.stretch < pass.stretches.size())
+                       ? row_of_run.find(pass.stretches[app.stretch].owner)  // the run
+                       : row_of_run.end();
+    const auto &at = state.conductors_at;
+    const std::int64_t row = (s == row_of_run.end()) ? -1 : s->second;
+    const auto lo =
+        std::lower_bound(at.begin(), at.end(), std::make_pair(row, std::int64_t(0)));
+    for (std::size_t f = 0; row >= 0 && lo != at.end() && lo->first == row && f < F; f++)
+    {
+      in[f] =
+          std::binary_search(lo, at.end(), std::make_pair(row, std::int64_t(f))) ? 1 : 0;
+    }
+  }
+  return out;
 }
 
 MaxwellServedEnergies ServeMaxwellEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
@@ -567,14 +771,25 @@ MaxwellServedEnergies ServeMaxwellEnergies(mfem::ParMesh &mesh, const ServingRou
   sections.t_um = settings.models.t_um;  // the readable contacts' 2 t (WM-R12 (1))
   state.t_um = settings.models.t_um;     // and the 3D walls' (WM-R13)
   MaxwellServedEnergies out;
+  const auto row_of_run = MaxwellRowsOfRuns(plan, route, mesh.GetComm());  // F4, MINOR-D
   out.walls =
       std::make_shared<WallsCensus>(mesh, settings.R_um, settings.models.length_scale);
   const SectionConsumer finish = [&](const SectionPass &pass)
   {
-    out.scales =
-        FinishMaxwellSections(sections, pass.applications, pass.stretches, pass.stations,
-                              &state, state.fields.size(), mesh.GetComm(), &out.run_checks);
     std::string error;
+    std::vector<std::vector<char>> in_pass;  // MAJOR-2 of the re-check: a field alone
+    try
+    {
+      in_pass = PassOfFields(row_of_run, pass, state, state.fields.size());
+    }
+    catch (const std::exception &e)
+    {
+      error = std::string("the section runs' passes: ") + e.what() + "\n";
+    }
+    StopOnAnyRank(mesh.GetComm(), error);
+    out.scales = FinishMaxwellSections(sections, pass.applications, pass.stretches,
+                                       pass.stations, &state, state.fields.size(),
+                                       mesh.GetComm(), &out.run_checks, in_pass);
     try
     {
       MaxwellRunEntries(out.run_checks, pass.held);
@@ -589,6 +804,7 @@ MaxwellServedEnergies ServeMaxwellEnergies(mfem::ParMesh &mesh, const ServingRou
       ServeEnergies(mesh, route, plan, options, {}, {}, settings,
                     out.walls->Placements(MaxwellChunkConsumer(state)), parts.size(),
                     out.walls->Sections(finish), parts, MaxwellSectionIntegrand(sections));
+  out.read_bytes = MaxwellReadBytes(state.reads, sections);  // M1 MAJOR-1's law
   return out;
 }
 

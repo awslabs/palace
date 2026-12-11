@@ -135,7 +135,8 @@ std::vector<TargetElement> LocalTargetElements(const mfem::ParMesh &mesh,
 // round-off.
 inline constexpr std::int32_t kLabelRawStationCheck = -4, kLabelRawOpenFace = -5,
                               kLabelCurved = -6, kLabelFace = -7, kLabelRawPartition = -8,
-                              kLabelRawKeyTie = -9, kLabelDegenerate = -10;
+                              kLabelRawKeyTie = -9, kLabelDegenerate = -10,
+                              kLabelRawSide = -17;  // -11..-16: the serving's classes
 
 // A BOXED ENTRY'S CROSSING OWNER (6.4, 6.5; P4-R41 (1)): an owner whose copies lie both
 // inside and outside the box, and the cause it is counted by: NO-STATION-DOMAIN (T1, no D),
@@ -152,7 +153,8 @@ enum class CrossingCause : std::uint8_t
   kBoxEntry = 5,
   kRawUndeclared = 6,
   kRawPartition = 7,
-  kRawKeyTie = 8
+  kRawKeyTie = 8,
+  kRawSide = 9
 };
 struct CrossingOwner
 {
@@ -177,7 +179,7 @@ struct OwnerCellsCounts
                uncertified_premise = 0;
   std::int64_t uncertified_leaves = 0, samples = 0, raw_station_check = 0,
                raw_open_face = 0, raw_side = 0;
-  std::array<std::int64_t, 9> crossing{};
+  std::array<std::int64_t, 10> crossing{};
 };
 
 // THE OWNER GEOMETRY ON EVERY RANK (design note 8.1, 8.4 (1)): the root's ONE computation
@@ -188,8 +190,9 @@ struct OwnerCellsCounts
 // raw: P5's flags bits 3-4 and, P4-R43 (3), bit 5 OWNER-LIST-PARTITION (a span on a chain
 // failing the load check alone) and bit 6 CANONICAL-KEY-TIE; their counts on the root.
 // P5's side words (flags bits 5-6, OFF-PLANE and METAL-SIDE-UNDECIDED; P5-R41, R42): raw
-// as a whole, read as bit 3 with bit 7 beside it (kRawSide): booked RAW-STATION-CHECK, of
-// which the line and the JSON count them apart.
+// as a whole, read as bit 3 with bit 7 beside it (kRawSide): booked RAW-SIDE, a word of
+// the ledger of its own (kLabelRawSide; MINORS 147), counted apart on the line and in the
+// JSON.
 inline constexpr std::uint8_t kRawPartition = 32, kRawKeyTie = 64, kRawSide = 128;
 struct BroadcastGeometry
 {

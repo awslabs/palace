@@ -8,6 +8,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <limits>
 #include <numeric>
@@ -231,6 +232,10 @@ private:
   mfem::ParMesh &mesh;
   int dimension;
   bool linear_mesh;
+  // THE IMAGE DECIDES (the identification v2 route's option, ruling WR-R81): set, an
+  // unconverged map's point is contained when AcceptedByImage holds, and counted here; null
+  // (the old route's): the flag alone decides.
+  std::int64_t *image_decides = nullptr;
   std::vector<ElementBox> element_boxes;
   std::vector<int> indices;
   std::vector<Node> nodes;
@@ -447,16 +452,29 @@ private:
     inverse.SetInitialGuessType(transformation.Order() > 1
                                     ? mfem::InverseElementTransformation::ClosestPhysNode
                                     : mfem::InverseElementTransformation::Center);
-    if (inverse.Transform(physical, reference) ==
-        mfem::InverseElementTransformation::Inside)
+    const auto contains = [&](int found)
+    {
+      if (found == mfem::InverseElementTransformation::Inside)
+      {
+        return true;
+      }
+      if (image_decides == nullptr ||
+          found != mfem::InverseElementTransformation::Unknown ||
+          !AcceptedByImage(geometry, transformation, reference, physical, dimension))
+      {
+        return false;
+      }
+      ++*image_decides;
+      return true;
+    };
+    if (contains(inverse.Transform(physical, reference)))
     {
       return true;
     }
     if (transformation.Order() > 1)
     {
       inverse.SetInitialGuessType(mfem::InverseElementTransformation::ClosestRefNode);
-      if (inverse.Transform(physical, reference) ==
-          mfem::InverseElementTransformation::Inside)
+      if (contains(inverse.Transform(physical, reference)))
       {
         return true;
       }
@@ -470,11 +488,56 @@ public:
   // face's plane (FindSegmentIntersections).
   static constexpr double kLinearSimplexReferenceTolerance = 1.0e-9;
 
-  ElementPointLocator(mfem::ParMesh &mesh_, int dimension_)
+  // THE IMAGE BAR (the identification v2 route's image rule, its one form for every site):
+  // `off`, the distance (max norm) of the image of `reference` under T from `physical`,
+  // against `bar` = 1e-10 x the element's scale (|det J|^(1 / dimension); the square root
+  // where the dimension is 2) + 64 ulps of `physical` (its coordinates' own rounding, which
+  // a tiny element far from the origin would not hold); `scale` for a stop's text.
+  struct ImageBar
+  {
+    double off, bar, scale;
+  };
+  static ImageBar ImageOffAndBar(mfem::ElementTransformation &T,
+                                 const mfem::IntegrationPoint &reference,
+                                 const mfem::Vector &physical, int dimension)
+  {
+    T.SetIntPoint(&reference);
+    mfem::Vector image(physical.Size());
+    T.Transform(reference, image);
+    image -= physical;
+    const double w = std::abs(T.Weight());
+    const double scale = (dimension == 2) ? std::sqrt(w) : std::pow(w, 1.0 / dimension);
+    return {image.Normlinf(),
+            1.0e-10 * scale +
+                64.0 * std::numeric_limits<double>::epsilon() * physical.Normlinf(),
+            scale};
+  }
+  // The image of `reference` under T within the bar of `physical` (ImageOffAndBar).
+  static bool ImageWithinBar(mfem::ElementTransformation &T,
+                             const mfem::IntegrationPoint &reference,
+                             const mfem::Vector &physical, int dimension)
+  {
+    const ImageBar r = ImageOffAndBar(T, reference, physical, dimension);
+    return r.off <= r.bar;
+  }
+  // An unconverged map's point ACCEPTED BY ITS IMAGE: `reference` inside the element by its
+  // geometry's own check (Find's tolerance) AND its image within the bar; either alone is
+  // not enough (an unconverged reference point may be anything).
+  static bool AcceptedByImage(mfem::Geometry::Type geometry, mfem::ElementTransformation &T,
+                              const mfem::IntegrationPoint &reference,
+                              const mfem::Vector &physical, int dimension)
+  {
+    return mfem::Geometry::CheckPoint(geometry, reference,
+                                      kLinearSimplexReferenceTolerance) &&
+           ImageWithinBar(T, reference, physical, dimension);
+  }
+
+  ElementPointLocator(mfem::ParMesh &mesh_, int dimension_,
+                      std::int64_t *image_decides_ = nullptr)
     : mesh(mesh_), dimension(dimension_),
       linear_mesh(!mesh.GetNodes() ||
                   mesh.GetNodes()->FESpace()->GetMaxElementOrder() == 1),
-      element_boxes(mesh.GetNE()), indices(mesh.GetNE())
+      image_decides(image_decides_), element_boxes(mesh.GetNE()), indices(mesh.GetNE())
   {
     MFEM_VERIFY(mesh.SpaceDimension() == dimension,
                 "Surface-response point coordinates do not match the mesh dimension!");
@@ -1221,11 +1284,14 @@ private:
   }
 
 public:
-  DistributedPointLocator(mfem::ParMesh &mesh_, int dimension_, int block_queries_ = 0)
+  // `image_decides`: ElementPointLocator's option of the same name (the identification v2
+  // route's; null: the old route's).
+  DistributedPointLocator(mfem::ParMesh &mesh_, int dimension_, int block_queries_ = 0,
+                          std::int64_t *image_decides = nullptr)
     : mesh(mesh_), dimension(dimension_), comm(mesh.GetComm()), size(Mpi::Size(comm)),
       block_queries(block_queries_ > 0 ? block_queries_
                                        : LocatorExchangeBlockQueries(mesh_.GetComm())),
-      local(mesh, dimension)
+      local(mesh, dimension, image_decides)
   {
     std::array<double, routing_box_count * routing_box_values> local_routing;
     for (int box = 0; box < routing_box_count; box++)

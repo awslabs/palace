@@ -7,6 +7,7 @@
 // reading, its scale and the count of WM-R6 (MXS-3). Synthetic, hand-made fixtures only.
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdio>
@@ -29,8 +30,10 @@
 #include "models/identificationv2application.hpp"
 #include "models/identificationv2electrostaticserving.hpp"
 #include "models/identificationv2field.hpp"
+#include "models/identificationv2library.hpp"
 #include "models/identificationv2maxwellsections.hpp"
 #include "models/identificationv2maxwellserving.hpp"
+#include "models/identificationv2servingenergies.hpp"
 #include "models/identificationv2stations.hpp"
 #include "models/identificationv2walk.hpp"
 #include "models/identificationv2walkmeshtables.hpp"
@@ -254,7 +257,7 @@ SectionStretch Stretch(std::int64_t owner, double y, double z, int metal, int su
 // One section pass on `mesh` (um; R = 1 um): the owner blocks, the stations, each stretch's
 // group points at its first station's placed contacts (group 0 at (-a, film / 2), group 1
 // at (a, film / 2): the electrostatic pass's probes), then the electrostatic pass on V or
-// (`maxwell`) the Maxwell pass on the parts {E, null} with the integrand.
+// (`maxwell`) the Maxwell pass on the parts {E, im} (im null: none) with the integrand.
 struct SectionRun
 {
   std::vector<int> blocks;
@@ -265,7 +268,9 @@ struct SectionRun
 };
 SectionRun Run(mfem::ParMesh &mesh, std::vector<SectionStretch> stretches,
                const HeldEntries &held, const TestFields &f, int order, bool maxwell,
-               double t_um = 0.0)
+               double t_um = 0.0,
+               const std::function<void(SectionIntegrand &)> &extend = {},
+               const mfem::ParGridFunction *im = nullptr)
 {
   SectionRun run;
   run.state.t_um = t_um;  // the readable contacts' 2 t (WM-R12 (1))
@@ -287,14 +292,26 @@ SectionRun Run(mfem::ParMesh &mesh, std::vector<SectionStretch> stretches,
       const auto p = PlacedKnot(frame, xy, 1.0);
       s.group_points.push_back({p[0], p[1], p[2]});
     }
+    const auto held_build = held.builds.find(s.build);  // MXS-9's island: unread probes
+    while (held_build != held.builds.end() &&
+           s.group_points.size() <
+               static_cast<std::size_t>(held_build->second.stored.groups))
+    {
+      s.group_points.push_back(s.group_points.back());
+    }
   }
   run.stretches = stretches;
   const StationWalkSettings walk = {tau, kDeltaOutOverR * R, 1.0};
   if (maxwell)
   {
-    const std::array<const mfem::ParGridFunction *, 2> parts = {&f.E, nullptr};
+    const std::array<const mfem::ParGridFunction *, 2> parts = {&f.E, im};
+    auto integrand = MaxwellSectionIntegrand(run.state);
+    if (extend)
+    {
+      extend(integrand);  // MXS-8: the walk's extra segments (WM-R28)
+    }
     run.apps = ApplySectionsAtStations(mesh, run.stretches, run.blocks, run.stations, held,
-                                       parts, {}, walk, MaxwellSectionIntegrand(run.state));
+                                       parts, {}, walk, integrand);
   }
   else
   {
@@ -326,6 +343,59 @@ void Report(const char *what, double value)
 double W(const mfem::Vector &x)
 {
   return 0.5 + 0.25 * x(1) + (x(1) * x(1) - 9.0) * (0.125 + 0.0625 * x(2));
+}
+
+// MXS-9's sections (ruling WM-R33): SectionBuild with a facing sheet at g (group 1's
+// interval [x_facing, a]) and, with `island`, a third group's interval on the facing sheet
+// (kind OTHER, no wall contact; its lift 1/4 on the wall's free knots); with `own_x1` < a,
+// group 1's own interval cut to [0, own_x1] and its own contact knots freed (its one wall
+// contact the facing one: a sliver where a - x_facing is not above 2 t).
+StoredBuild FootBuild(double g, double x_facing, std::array<double, 2> island,
+                      double own_x1 = kHalfWidth)
+{
+  auto b = SectionBuild(kHalfWidth, 6, 6, kFilm, g, x_facing, 1);
+  auto &s = b.stored;
+  auto &smp = b.entry["smp"];
+  const std::size_t n = s.group.size();
+  if (own_x1 < kHalfWidth)
+  {
+    smp["own"][1][1] = own_x1;
+    for (std::size_t i = 0; i < n; i++)
+    {
+      s.group[i] = (s.group[i] == 1 && s.X[2 * i + 1] < 0.5 * g) ? -1 : s.group[i];
+    }
+  }
+  if (island[1] > island[0])
+  {
+    b.entry["rep_conductors"] = nlohmann::json::parse("[[0], [1], [2]]");
+    smp["groups"].push_back({{"id", 2}, {"kind", "OTHER"}});
+    auto &intervals = smp["facing"]["intervals"];
+    intervals.insert(intervals.begin(),
+                     nlohmann::json::array({island[0], island[1], "OTHER", 2}));
+    s.groups = 3;
+    for (std::size_t i = 0; i < n; i++)
+    {
+      s.rows.push_back(s.group[i] < 0 ? 0.25 : 0.0);
+    }
+    s.row_kind.push_back(StoredRowKind::kLift);
+    s.row_group.push_back(2);
+    const std::size_t R = s.row_kind.size();
+    for (auto &r : s.responses)  // SectionBuild's form over the R rows
+    {
+      const double scale = r.Q[0] / 2.25;
+      r.Q.assign(R * R, 0.0);
+      for (std::size_t i = 0; i < R; i++)
+      {
+        for (std::size_t j = 0; j < R; j++)
+        {
+          r.Q[i * R + j] = scale * ((i == j ? 2.0 + i : 0.0) +
+                                    0.25 / (1.0 + std::abs(double(i) - double(j))));
+        }
+      }
+    }
+  }
+  b.prepared = PrepareStoredEntry(s);
+  return b;
 }
 
 }  // namespace
@@ -529,6 +599,49 @@ TEST_CASE("IdentificationV2 Maxwell sections: MXS-2 each station its own potenti
   CHECK(std::abs(scale[0].sections - amax) <= 1.0e-12 * amax);
   CHECK(scale[0].scale == scale[0].sections);
   CHECK(scale[0].stricter == 0.0);
+  // A RUN'S MISCLOSURE OVER ITS STATIONS' OWN SCALES (MINOR-5 of the re-check): each
+  // station's over its own wall's scale, the run's the largest: two stations set by hand
+  // (|m| 5 over 10 and 1 over 1: 1.0; over the other's scale 0.5 or 5), the others none.
+  auto own = mv.state;
+  auto own_apps = mv.apps;
+  std::vector<MaxwellRunCheck> rows;
+  std::int64_t run = -1;
+  for (std::size_t ai = 0; ai < own_apps.size() && ai < own.reads.size(); ai++)
+  {
+    for (std::size_t j = 0; j < own.reads[ai].size(); j++)
+    {
+      auto &rd = own.reads[ai][j].at(0);
+      rd.contact_scale = (run < 0 && j < 2) ? ((j == 0) ? 10.0 : 1.0) : 0.0;
+      rd.misclosure =
+          (j == 0) ? std::array<double, 2>{3.0, 4.0} : std::array<double, 2>{0.6, 0.8};
+    }
+    run = (run < 0 && own.reads[ai].size() >= 2)
+              ? mv.stretches.at(own_apps[ai].stretch).owner
+              : run;
+  }
+  FinishMaxwellSections(own, own_apps, mv.stretches, mv.stations, nullptr, 1,
+                        MPI_COMM_WORLD, &rows);
+  int checked = 0;
+  for (const auto &row : rows)
+  {
+    CHECK((row.run != run || row.misclosure_own == 1.0));
+    checked += (row.run == run) ? 1 : 0;
+  }
+  Mpi::GlobalSum(1, &checked, MPI_COMM_WORLD);
+  CHECK(checked >= 1);
+  // A FIELD READS AS SERVED ALONE (MAJOR-2 of the re-check): a run outside the field's
+  // own pass enters neither its A_max nor its rows nor its counts.
+  auto out_apps = mv.apps;
+  const std::vector<std::vector<char>> none(out_apps.size(), std::vector<char>(1, 0));
+  std::vector<MaxwellRunCheck> out_rows;
+  const auto out_scale =
+      FinishMaxwellSections(mv.state, out_apps, mv.stretches, mv.stations, nullptr, 1,
+                            MPI_COMM_WORLD, &out_rows, none);
+  CHECK((out_scale[0].sections == 0.0 && out_rows.empty()));
+  CHECK((out_scale[0].contact_runs == 0.0 && out_scale[0].sliver_runs == 0.0));
+  const std::vector<std::vector<char>> torn(out_apps.size() + 1, std::vector<char>(1, 1));
+  CHECK_THROWS(FinishMaxwellSections(mv.state, out_apps, mv.stretches, mv.stations, nullptr,
+                                     1, MPI_COMM_WORLD, nullptr, torn));
 }
 
 TEST_CASE("IdentificationV2 Maxwell sections: MXS-3 the reading, its scale and the count",
@@ -586,7 +699,7 @@ TEST_CASE("IdentificationV2 Maxwell sections: MXS-3 the reading, its scale and t
       for (std::size_t k = 0; k < 2; k++)
       {
         worst = std::max(worst, std::abs(app.groups[0].spread[k]) / (0.1 * delta));
-        CHECK(app.groups[1].spread[k] == 0.0);
+        CHECK(app.groups[1].spread[k] == app.groups[0].spread[k]);  // one, phase-free
       }
     }
     CHECK(worst <= 1.0e-12);
@@ -676,12 +789,20 @@ TEST_CASE("IdentificationV2 Maxwell sections: MXS-4 the frame at all four pairs 
     const auto &st = mx.stations[mx.apps[ai].stretch].stations;
     for (std::size_t j = 0; j < st.size(); j++)
     {
-      const auto &dep = mx.state.reads.at(ai).at(j).at(0).departure[0];
-      REQUIRE(dep.size() == y.size());
+      // The station keeps the smallest and largest knot departure (M1 MAJOR-1: not one a
+      // knot): those of -side y over the four contact knots.
+      const auto &rd = mx.state.reads.at(ai).at(j).at(0);
+      const auto &dep = rd.departure[0];
+      REQUIRE(rd.knots[0] == y.size());
+      CHECK((rd.on_plane[0].empty() && rd.on_plane[1].empty()));  // emptied once read
+      double lo = 0.0, hi = 0.0;
       for (std::size_t c = 0; c < y.size(); c++)
       {
-        worst = std::max(worst, std::abs(dep[c] + s.substrate_side * y[c]) / (0.5 * kFilm));
+        const double d = -s.substrate_side * y[c];
+        lo = (c == 0) ? d : std::min(lo, d), hi = (c == 0) ? d : std::max(hi, d);
       }
+      worst = std::max({worst, std::abs(dep[0] - lo) / (0.5 * kFilm),
+                        std::abs(dep[1] - hi) / (0.5 * kFilm)});
       read += 1.0;
     }
   }
@@ -921,6 +1042,10 @@ TEST_CASE_METHOD(palace::test::PerRankTempDir,
       plan.back().stretch = s;
     }
     const auto all = MaxwellRunChecksOnRoot(comm, rows, h, nullptr, plan, {}, t);
+    for (const auto &x : all)
+    {
+      CHECK(x.cause != "-");  // no record at its field: NOT-USED (M1 MINOR-5)
+    }
     if (Mpi::Root(comm))
     {
       WriteMaxwellRunChecks(csv.string(), all, sources);
@@ -1040,5 +1165,556 @@ TEST_CASE("IdentificationV2 Maxwell sections: MXS-7 the reading on the sheet-pla
       CHECK(std::abs(film - 0.075) <= 1.0e-9);
       CHECK(film / 1.5 > kMaxwellReadingBar);
     }
+  }
+}
+
+TEST_CASE("IdentificationV2 Maxwell sections: MXS-8 the walk's extra segments (WM-R28)",
+          "[identificationv2][Serial][Parallel]")
+{
+  // MXS-1's V (p = 3), no loop, its two stretches. Per station TWO EXTRA SEGMENTS (section
+  // coordinates): the stored wall's first knot -> (0, film / 2) -> (a / 2, film), side +up.
+  // (1) THE WALK WITH `feet` GIVES EVERY STATION AND FIELD BIT FOR BIT WHAT IT GIVES
+  // WITHOUT (never loaded); `feet` asked once a station, `foot` told once a station and
+  // field; (2) each segment's pieces tile [0, 1] once; (3) the integral of their
+  // interpolants of g = E.(p1 - p0) is V(p0) - V(p1) within 1e-12 (V is O(1)); the null
+  // part's pieces 0.
+  HeldEntries held;
+  held.builds.emplace("sec", SectionBuild(kHalfWidth, 6, 6, kFilm));
+  REQUIRE(held.builds.at("sec").prepared.accepted);
+  const std::vector<SectionStretch> stretches = {Stretch(0, 0.0, 0.0, 1, 1),
+                                                 Stretch(6, 0.0, 0.0, -1, -1)};
+  const int p = 3;
+  const Field V = [](const mfem::Vector &x)
+  { return W(x) + 0.03125 * (x(1) * x(1) - 9.0) * x(0); };
+  auto serial = Box();
+  mfem::ParMesh mesh(MPI_COMM_WORLD, serial);
+  const TestFields f(mesh, p, V);
+  struct Got
+  {
+    std::size_t app, j, field;
+    std::vector<std::vector<PieceValues>> pieces;
+  };
+  std::vector<Got> got;
+  double asked = 0.0;
+  const auto segments = [](const StoredBuild &b)
+  {
+    return std::vector<std::array<double, 6>>{
+        {b.stored.X[0], b.stored.X[1], 0.0, 0.5 * kFilm, 0.0, 1.0},
+        {0.0, 0.5 * kFilm, 0.5 * kHalfWidth, kFilm, 0.0, 1.0}};
+  };
+  const auto extend = [&](SectionIntegrand &in)
+  {
+    in.feet = [&](std::size_t, std::size_t, const StoredBuild &b, std::uint8_t)
+    {
+      asked += 1.0;
+      return segments(b);
+    };
+    in.foot = [&](std::size_t app, std::size_t j, std::size_t field,
+                  std::vector<std::vector<PieceValues>> &&pieces)
+    { got.push_back({app, j, field, std::move(pieces)}); };
+  };
+  const auto same = [](const std::vector<double> &a, const std::vector<double> &b)
+  {
+    return a.size() == b.size() &&
+           std::equal(a.begin(), a.end(), b.begin(), [](double x, double y)
+                      { return x == y || (std::isnan(x) && std::isnan(y)); });
+  };
+  const auto plain = Run(mesh, stretches, held, f, p, true);
+  const auto with = Run(mesh, stretches, held, f, p, true, 0.0, extend);
+  REQUIRE(plain.apps.size() == with.apps.size());
+  double stations = 0.0, tiled = 0.0, worst = 0.0;
+  for (std::size_t ai = 0; ai < with.apps.size(); ai++)
+  {
+    const auto &a = plain.apps[ai], &b = with.apps[ai];
+    REQUIRE(a.stations.size() == b.stations.size());
+    REQUIRE(a.groups.size() == b.groups.size());
+    for (std::size_t fi = 0; fi < a.groups.size(); fi++)
+    {
+      CHECK(same(a.groups[fi].potential, b.groups[fi].potential));
+      CHECK(a.groups[fi].conductors == b.groups[fi].conductors);
+    }
+    for (std::size_t j = 0; j < a.stations.size(); j++, stations += 1.0)
+    {
+      for (std::size_t fi = 0; fi < a.stations[j].fields.size(); fi++)
+      {
+        CHECK(same(a.stations[j].fields[fi].load, b.stations[j].fields[fi].load));
+        CHECK(
+            same(a.stations[j].fields[fi].amplitudes, b.stations[j].fields[fi].amplitudes));
+      }
+    }
+  }
+  CHECK(asked == stations);
+  CHECK(static_cast<double>(got.size()) == 2.0 * stations);
+  const auto rule = GaussLegendre(p + 2);
+  for (const auto &g : got)
+  {
+    const auto &s = with.stretches[with.apps[g.app].stretch];
+    const auto frame = FrameOfStation(with.stations[with.apps[g.app].stretch].stations[g.j],
+                                      s.metal_side, SectionStationSz(s.substrate_side));
+    const auto seg = segments(held.builds.at("sec"));
+    REQUIRE(g.pieces.size() == seg.size());
+    for (std::size_t e = 0; e < seg.size(); e++)
+    {
+      const auto &pv = g.pieces[e];
+      REQUIRE(!pv.empty());
+      bool tile = pv.front().t0 == 0.0 && pv.back().t1 == 1.0;
+      double integral = 0.0;
+      for (std::size_t i = 0; i < pv.size(); i++)
+      {
+        tile = tile && (i == 0 || pv[i].t0 == pv[i - 1].t1);
+        const double h = pv[i].t1 - pv[i].t0;
+        for (std::size_t q = 0; q < rule.x.size(); q++)
+        {
+          const double u = pv[i].t0 + 0.5 * (rule.x[q] + 1.0) * h;
+          integral +=
+              0.5 * rule.w[q] * h * InterpolatePiece(pv[i].values, pv[i].t0, pv[i].t1, u);
+        }
+      }
+      CHECK(tile);
+      tiled += tile ? 1.0 : 0.0;
+      auto p0 = PlacedKnot(frame, &seg[e][0], 1.0), p1 = PlacedKnot(frame, &seg[e][2], 1.0);
+      const mfem::Vector x0(p0.data(), 3), x1(p1.data(), 3);
+      const double want = (g.field % 2 == 0) ? V(x0) - V(x1) : 0.0;
+      worst = std::max(worst, std::abs(integral - want));
+    }
+  }
+  Mpi::GlobalSum(1, &tiled, MPI_COMM_WORLD);
+  Mpi::GlobalMax(1, &worst, MPI_COMM_WORLD);
+  CHECK(tiled > 0.0);
+  CHECK(worst <= 1.0e-12);
+  Report("MXS-8 worst foot integral", worst);
+}
+
+TEST_CASE("IdentificationV2 Maxwell sections: MXS-9 the section foot (WM-R33)",
+          "[identificationv2][Serial][Parallel]")
+{
+  // A facing sheet at g = 0.75 (group 1's [1, a]), t = 0.05 um, MXS-1's V plus z / 32 (p =
+  // 3; varying along the wall's sides, where the feet start) and its stretches. (1) AN
+  // ISLAND IN A KNOWN POTENTIAL: group 2's [-2, -0.5] on the facing sheet, no wall contact:
+  // its foot at the electrostatic route's point (-1.25, g) by two paths from (+-a, g); at
+  // every station V_2 - V_0 = V(P) - V(-a, 0) within 1e-12 and the paths agree to 1e-12;
+  // every run served. (2) A LOOP: MXS-1's rotation c = 1/16 added: the two paths differ by
+  // 2 a c g (its flux between them) within 1e-12, every run CONDUCTORS by FOOT, its row
+  // holding the group, the point and the paths; (2b) within the bar (c = 1/1024): served at
+  // the paths' mean; (2c) the loop in Im alone: FOOT by the complex modulus. (3) NO
+  // INTERVAL WIDER THAN 2 t (closed, or half-open at the wall): group 2's [-1, -0.95] or
+  // [-a, -a + 0.05]: no foot, every run DEFECT by NO-READABLE-RUN. (4) THE SLIVER SECTION:
+  // group 1's own [0, 2], its one wall contact the facing sliver [a
+  // - 0.04, a] (not read): its foot at (1, 0) along the own sheet; served, V_1 - V_0 = V(P)
+  // - V(-a, 0).
+  const std::vector<SectionStretch> stretches = {Stretch(0, 0.0, 0.0, 1, 1),
+                                                 Stretch(6, 0.0, 0.0, -1, -1)};
+  const int p = 3;
+  const double a = kHalfWidth, g = 0.75, t = 0.05, c = 0.0625;
+  const Field V = [](const mfem::Vector &x)  // + z / 32: varying along the sides x = +-a
+  { return W(x) + 0.03125 * (x(1) * x(1) - 9.0) * x(0) + 0.03125 * x(2); };
+  const VectorField loop = [c](const mfem::Vector &x, mfem::Vector &e)
+  {
+    e.SetSize(3);
+    e(0) = 0.0;
+    e(1) = -c * x(2);
+    e(2) = c * x(1);
+  };
+  auto serial = Box();
+  mfem::ParMesh mesh(MPI_COMM_WORLD, serial);
+  const TestFields plain(mesh, p, V), looped(mesh, p, V, loop);
+  struct Read
+  {
+    SectionRun run;
+    std::vector<MaxwellRunCheck> rows;
+  };
+  const auto read = [&](const StoredBuild &b, const TestFields &f,
+                        const mfem::ParGridFunction *im = nullptr)
+  {
+    HeldEntries held;
+    held.builds.emplace("sec", b);
+    REQUIRE(held.builds.at("sec").prepared.accepted);
+    Read r{Run(mesh, stretches, held, f, p, true, t, {}, im), {}};
+    FinishMaxwellSections(r.run.state, r.run.apps, r.run.stretches, r.run.stations, nullptr,
+                          1, MPI_COMM_WORLD, &r.rows);
+    return r;
+  };
+  // Per station of this rank at part `part`: the worst |(V_k - V_0) - (V(P) - V(-a, 0))|
+  // and the worst ||path 1 - path 2| - want| of the foot `f` (P, k its own).
+  const auto check = [&](const Read &r, std::size_t f, int k, double want, double &drop,
+                         double &paths, std::size_t part = 0)
+  {
+    if (r.run.apps.empty())  // no run on this rank: no feet formed
+    {
+      return;
+    }
+    const auto &feet = r.run.state.feet.at({"sec", 0});
+    REQUIRE(f < feet.size());
+    CHECK(feet[f].group == k);
+    for (std::size_t ai = 0; ai < r.run.apps.size(); ai++)
+    {
+      const auto &s = r.run.stretches[r.run.apps[ai].stretch];
+      const auto &st = r.run.stations[r.run.apps[ai].stretch].stations;
+      for (std::size_t j = 0; j < st.size() && j < r.run.state.reads[ai].size(); j++)
+      {
+        const auto frame =
+            FrameOfStation(st[j], s.metal_side, SectionStationSz(s.substrate_side));
+        const double Q[2] = {-a, 0.0};
+        auto x0 = PlacedKnot(frame, feet[f].point.data(), 1.0),
+             x1 = PlacedKnot(frame, Q, 1.0);
+        const mfem::Vector P0(x0.data(), 3), P1(x1.data(), 3);
+        const auto &rd = r.run.state.reads[ai][j][0];
+        drop = std::max(drop, std::abs(rd.potential[part][k] - rd.potential[part][0] -
+                                       (V(P0) - V(P1))));
+        const auto &v = rd.paths[part].at(f);
+        REQUIRE(v.size() == 2);
+        paths = std::max(paths, std::abs(std::abs(v[0] - v[1]) - want));
+      }
+    }
+  };
+  const auto causes = [](const Read &r, const std::string &cause)
+  {
+    double n = 0.0, all = static_cast<double>(r.rows.size());
+    for (const auto &x : r.rows)
+    {
+      n += (x.cause == cause) ? 1.0 : 0.0;
+    }
+    Mpi::GlobalSum(1, &n, MPI_COMM_WORLD);
+    Mpi::GlobalSum(1, &all, MPI_COMM_WORLD);
+    return std::array<double, 2>{n, all};
+  };
+  // (1) The island in a known potential.
+  const auto island = FootBuild(g, 1.0, {-2.0, -0.5});
+  {
+    const auto r = read(island, plain);
+    if (!r.run.apps.empty())
+    {
+      const auto &feet = r.run.state.feet.at({"sec", 0});
+      REQUIRE(feet.size() == 1);
+      CHECK(feet[0].point == std::array<double, 2>{-1.25, g});
+      CHECK(feet[0].starts == std::vector<std::array<double, 2>>{{a, g}, {-a, g}});
+      CHECK(feet[0].side == -1.0);
+    }
+    double drop = 0.0, paths = 0.0;
+    check(r, 0, 2, 0.0, drop, paths);
+    Mpi::GlobalMax(1, &drop, MPI_COMM_WORLD);
+    Mpi::GlobalMax(1, &paths, MPI_COMM_WORLD);
+    CHECK(drop <= 1.0e-12);
+    CHECK(paths <= 1.0e-12);
+    const auto served = causes(r, "-");
+    CHECK(served[1] == 2.0);
+    CHECK(served[0] == served[1]);
+    Report("MXS-9 island: worst V_2 - V_0 against V(P) - V(-a, 0)", drop);
+  }
+  // (2) The loop.
+  {
+    const auto r = read(island, looped);
+    double drop = 0.0, paths = 0.0;
+    check(r, 0, 2, 2.0 * a * c * g, drop, paths);
+    Mpi::GlobalMax(1, &paths, MPI_COMM_WORLD);
+    CHECK(paths <= 1.0e-12);
+    const auto foot = causes(r, "FOOT");
+    CHECK(foot[1] == 2.0);
+    CHECK(foot[0] == foot[1]);
+    for (const auto &x : r.rows)
+    {
+      CHECK(x.foot > kContactRunBar);
+      CHECK(x.foot_group == 2);
+      CHECK(x.foot_point == std::array<double, 2>{-1.25, g});
+      CHECK(std::abs(std::abs(x.foot_paths[0] - x.foot_paths[2]) - 2.0 * a * c * g) <=
+            1.0e-12);
+      CHECK(x.foot_paths[1] == 0.0);
+      CHECK(x.foot_paths[3] == 0.0);
+    }
+    for (const auto &app : r.run.apps)
+    {
+      CHECK(app.groups[0].conductors);
+      CHECK(app.groups[1].conductors);
+    }
+    Report("MXS-9 loop: worst |path 1 - path 2| against 2 a c g", paths);
+  }
+  // (2b) A loop within the bar: c = 1/1024: served, V_2 the paths' mean: V(P) - V(-a, 0) +
+  // c g x_P up to its sign. (2c) THE COMPLEX MODULUS: Re the potential alone, Im with the
+  // loop of (2): CONDUCTORS by FOOT, the Re paths equal and the Im ones 2 a c g apart in
+  // the row.
+  {
+    const double cs = 1.0 / 1024.0;
+    const TestFields slight(mesh, p, V,
+                            [cs](const mfem::Vector &x, mfem::Vector &e)
+                            {
+                              e.SetSize(3);
+                              e(0) = 0.0, e(1) = -cs * x(2), e(2) = cs * x(1);
+                            });
+    const auto r = read(island, slight);
+    double drop = 0.0, paths = 0.0;
+    check(r, 0, 2, 2.0 * a * cs * g, drop, paths);
+    Mpi::GlobalMax(1, &drop, MPI_COMM_WORLD);
+    Mpi::GlobalMax(1, &paths, MPI_COMM_WORLD);
+    CHECK(std::abs(drop - cs * g * 1.25) <= 1.0e-12);
+    CHECK(paths <= 1.0e-12);
+    const auto served = causes(r, "-");
+    CHECK(served[0] == served[1]);
+    const auto c2 = read(island, plain, &looped.E);
+    const auto foot = causes(c2, "FOOT");
+    CHECK(foot[1] == 2.0);
+    CHECK(foot[0] == foot[1]);
+    for (const auto &x : c2.rows)
+    {
+      CHECK(std::abs(x.foot_paths[0] - x.foot_paths[2]) <= 1.0e-12);
+      CHECK(std::abs(std::abs(x.foot_paths[1] - x.foot_paths[3]) - 2.0 * a * c * g) <=
+            1.0e-12);
+    }
+  }
+  // (3) No interval wider than 2 t (closed; and half-open at the wall, where the
+  // electrostatic route's point would lie 2 t inside its closed end: off the piece).
+  for (const auto &iv :
+       {std::array<double, 2>{-1.0, -0.95}, std::array<double, 2>{-a, -a + 0.05}})
+  {
+    const auto r = read(FootBuild(g, 1.0, iv), plain);
+    CHECK((r.run.apps.empty() || r.run.state.feet.at({"sec", 0}).empty()));
+    const auto defect = causes(r, "DEFECT");
+    CHECK(defect[1] == 2.0);
+    CHECK(defect[0] == defect[1]);
+    for (const auto &x : r.rows)
+    {
+      CHECK(x.defect == "NO-READABLE-RUN");
+      CHECK(x.foot_group == -1);
+    }
+  }
+  // (4) The sliver section.
+  {
+    const auto r = read(FootBuild(g, a - 0.04, {0.0, 0.0}, 2.0), plain);
+    if (!r.run.apps.empty())
+    {
+      const auto &feet = r.run.state.feet.at({"sec", 0});
+      REQUIRE(feet.size() == 1);
+      CHECK(feet[0].point == std::array<double, 2>{1.0, 0.0});
+      CHECK(feet[0].starts == std::vector<std::array<double, 2>>{{a, 0.0}, {-a, 0.0}});
+      CHECK(feet[0].side == 1.0);
+      const auto &runs = r.run.state.runs.at({"sec", 0});
+      CHECK(std::none_of(runs.begin(), runs.end(),
+                         [](const ContactRun &x) { return x.group == 1 && x.readable; }));
+    }
+    double drop = 0.0, paths = 0.0;
+    check(r, 0, 1, 0.0, drop, paths);
+    Mpi::GlobalMax(1, &drop, MPI_COMM_WORLD);
+    Mpi::GlobalMax(1, &paths, MPI_COMM_WORLD);
+    CHECK(drop <= 1.0e-12);
+    CHECK(paths <= 1.0e-12);
+    const auto served = causes(r, "-");
+    CHECK(served[0] == served[1]);
+    Report("MXS-9 sliver: worst V_1 - V_0 against V(P) - V(-a, 0)", drop);
+  }
+}
+
+TEST_CASE("IdentificationV2 Maxwell sections: MXS-10 the places the lookup did not read "
+          "(WR-R54; WM-R37)",
+          "[identificationv2][Serial][Parallel]")
+{
+  // Ruling WM-R37 (2): a readable contact run at a place of its stretch's unread_places
+  // (ContactPlaceBit: sheet 1 side +1 the facing run, sheet 0 side +1 group 1's own run) is
+  // taken out before the reading; the feet member tells the walk's places to the station
+  // member's key. MXS-5's wide builds (V = z^2, exact at p = 2; both entry sides, both
+  // member sides): UNMASKED group 1 reads the mean of its two runs and each departs by
+  // 0.125 of the wall's scale (CONDUCTORS); THE FACING PLACE masked: group 1 reads its own
+  // run alone, nothing departs (served), one run taken out an application; BOTH OF GROUP
+  // 1'S PLACES masked: two runs taken out, group 1 left with no readable run (blind, one an
+  // application) and given a foot (WM-R33), which it has at neither of the other masks.
+  const double g = 1.5, t = 0.02;
+  HeldEntries held;
+  for (const int entry : {1, -1})
+  {
+    StoredBuild b = SectionBuild(kHalfWidth, 6, 6, kFilm, g, 1.0);
+    b.row.name = fmt::format("sec{}", entry);
+    b.entry["substrate_side"] = entry;
+    held.builds.emplace(b.row.name, std::move(b));
+  }
+  const auto bit = [](int sheet, int side)
+  { return static_cast<std::uint8_t>(1u << ContactPlaceBit(sheet, side)); };
+  const std::uint8_t facing = bit(1, 1), both = bit(1, 1) | bit(0, 1);
+  const int p = 2;
+  auto serial = Box();
+  mfem::ParMesh mesh(MPI_COMM_WORLD, serial);
+  const TestFields f(mesh, p, [](const mfem::Vector &x) { return x(2) * x(2); });
+  for (const std::uint8_t places : {std::uint8_t{0}, facing, both})
+  {
+    std::vector<SectionStretch> stretches;
+    for (const int entry : {1, -1})
+    {
+      for (const int member : {1, -1})
+      {
+        const auto owner = static_cast<std::int64_t>(6 * stretches.size());
+        stretches.push_back(Stretch(owner, 0.0, 0.0, 1, member));
+        stretches.back().build = fmt::format("sec{}", entry);
+        stretches.back().places_xi = {0.0};  // one piece (WR-R75)
+        stretches.back().unread_places = {places};
+      }
+    }
+    auto mx = Run(mesh, stretches, held, f, p, true, t);
+    auto apps = mx.apps;
+    const auto scales = FinishMaxwellSections(mx.state, apps, mx.stretches, mx.stations,
+                                              nullptr, 1, MPI_COMM_WORLD);
+    REQUIRE(scales.size() == 1u);
+    double n = 0.0, conductors = 0.0, wrong = 0.0;
+    for (std::size_t ai = 0; ai < apps.size(); ai++)
+    {
+      n += 1.0;
+      conductors += apps[ai].groups.at(0).conductors ? 1.0 : 0.0;
+      const auto feet = mx.state.feet.find({mx.stretches[apps[ai].stretch].build, places});
+      const bool footed = feet != mx.state.feet.end() &&
+                          std::any_of(feet->second.begin(), feet->second.end(),
+                                      [](const SectionFoot &x) { return x.group == 1; });
+      wrong += (feet == mx.state.feet.end() || footed != (places == both)) ? 1.0 : 0.0;
+      for (const auto &station : mx.state.reads.at(ai))
+      {
+        const double expect = (places == 0) ? 0.125 : 0.0;
+        const bool off = std::abs(station.at(0).contact - expect) > 1.0e-12;
+        wrong += (places != both && off) ? 1.0 : 0.0;
+      }
+    }
+    Mpi::GlobalSum(1, &n, MPI_COMM_WORLD);
+    Mpi::GlobalSum(1, &conductors, MPI_COMM_WORLD);
+    Mpi::GlobalSum(1, &wrong, MPI_COMM_WORLD);
+    INFO("places " << static_cast<int>(places));
+    CHECK(n == 4.0);
+    CHECK(wrong == 0.0);
+    if (places != both)
+    {
+      CHECK(conductors == ((places == 0) ? 4.0 : 0.0));
+    }
+    const double taken = (places == 0) ? 0.0 : (places == facing) ? 1.0 : 2.0;
+    CHECK(scales[0].unread_runs_sections == 4.0 * taken);
+    CHECK(scales[0].unread_places_sections == 4.0 * std::popcount(places));
+    CHECK(scales[0].blind_groups_sections == ((places == both) ? 4.0 : 0.0));
+    // MINOR-C of the second re-check: the masked counts of a field over its own pass only:
+    // with each rank's first application out of field 0's pass, its runs taken out, places
+    // and blind groups leave the counts.
+    auto out_apps = mx.apps;
+    std::vector<std::vector<char>> in_pass(out_apps.size(), std::vector<char>(1, 1));
+    double dropped = in_pass.empty() ? 0.0 : 1.0;
+    if (!in_pass.empty())
+    {
+      in_pass[0][0] = 0;
+    }
+    Mpi::GlobalSum(1, &dropped, MPI_COMM_WORLD);
+    const auto part = FinishMaxwellSections(mx.state, out_apps, mx.stretches, mx.stations,
+                                            nullptr, 1, MPI_COMM_WORLD, nullptr, in_pass);
+    REQUIRE(part.size() == 1u);
+    CHECK(part[0].unread_runs_sections == (4.0 - dropped) * taken);
+    CHECK(part[0].unread_places_sections == (4.0 - dropped) * std::popcount(places));
+    CHECK(part[0].blind_groups_sections == ((places == both) ? 4.0 - dropped : 0.0));
+  }
+}
+
+TEST_CASE(
+    "IdentificationV2 Maxwell sections: MXS-11 a run kept whole reads each station at "
+    "its own piece's places (WR-R75; the join)",
+    "[identificationv2][Serial][Parallel]")
+{
+  // MXS-10's builds (V = z^2, exact at p = 2; both entry sides, both member sides), each
+  // stretch kept whole over two pieces (WR-R75): from 0 um every place read, from 10 um the
+  // facing place not read. Each station is read at its own piece's key: before 10 um group
+  // 1 reads the mean of its two runs and departs by 0.125 of the wall's scale, from 10 um
+  // it reads its own run alone (0). The counts are the pieces' sum: one run taken out, one
+  // place, no blind group an application. A key a run (the last station's places) reads
+  // the stations before 10 um at the facing mask: 0 there.
+  const double g = 1.5, t = 0.02;
+  HeldEntries held;
+  for (const int entry : {1, -1})
+  {
+    StoredBuild b = SectionBuild(kHalfWidth, 6, 6, kFilm, g, 1.0);
+    b.row.name = fmt::format("sec{}", entry);
+    b.entry["substrate_side"] = entry;
+    held.builds.emplace(b.row.name, std::move(b));
+  }
+  const auto facing = static_cast<std::uint8_t>(1u << ContactPlaceBit(1, 1));
+  const int p = 2;
+  auto serial = Box();
+  mfem::ParMesh mesh(MPI_COMM_WORLD, serial);
+  const TestFields f(mesh, p, [](const mfem::Vector &x) { return x(2) * x(2); });
+  std::vector<SectionStretch> stretches;
+  for (const int entry : {1, -1})
+  {
+    for (const int member : {1, -1})
+    {
+      const auto owner = static_cast<std::int64_t>(6 * stretches.size());
+      stretches.push_back(Stretch(owner, 0.0, 0.0, 1, member));
+      stretches.back().build = fmt::format("sec{}", entry);
+      stretches.back().places_xi = {0.0, 10.0};
+      stretches.back().unread_places = {std::uint8_t{0}, facing};
+    }
+  }
+  auto mx = Run(mesh, stretches, held, f, p, true, t);
+  auto apps = mx.apps;
+  const auto scales = FinishMaxwellSections(mx.state, apps, mx.stretches, mx.stations,
+                                            nullptr, 1, MPI_COMM_WORLD);
+  REQUIRE(scales.size() == 1u);
+  double n = 0.0, before = 0.0, after = 0.0, wrong = 0.0;
+  for (std::size_t ai = 0; ai < apps.size(); ai++)
+  {
+    n += 1.0;
+    const auto &at = mx.stations.at(apps[ai].stretch).stations;
+    const auto &reads = mx.state.reads.at(ai);
+    for (std::size_t j = 0; j < reads.size() && j < at.size(); j++)
+    {
+      if (reads[j].empty())
+      {
+        continue;
+      }
+      const bool first = at[j].xi < 10.0;
+      const auto told = mx.state.places.find({ai, j});
+      wrong += (told == mx.state.places.end() || told->second != (first ? 0 : facing))
+                   ? 1.0
+                   : 0.0;
+      const double expect = first ? 0.125 : 0.0;
+      wrong += (std::abs(reads[j].at(0).contact - expect) > 1.0e-12) ? 1.0 : 0.0;
+      (first ? before : after) += 1.0;
+    }
+  }
+  for (double *x : {&n, &before, &after, &wrong})
+  {
+    Mpi::GlobalSum(1, x, MPI_COMM_WORLD);
+  }
+  CHECK(n == 4.0);
+  CHECK(before > 0.0);
+  CHECK(after > 0.0);
+  CHECK(wrong == 0.0);
+  CHECK(scales[0].unread_runs_sections == 4.0);
+  CHECK(scales[0].unread_places_sections == 4.0);
+  CHECK(scales[0].blind_groups_sections == 0.0);
+}
+
+TEST_CASE("IdentificationV2 Maxwell sections: MXS-12 a blind group's foot at its widest "
+          "interval (WM-R72; the join)",
+          "[identificationv2][Serial]")
+{
+  // MXS-9's island (group 2 on the facing sheet at g = 0.75, no wall contact; t = 0.05 um)
+  // with a second interval of group 2 before it. SectionGroupFramePoints gives a point at
+  // each (the wiring's B-M1); the foot keeps the widest interval's point as before the
+  // join: [-2.8, -2.4] then [-2.0, -0.5]: the second's midpoint (the first point would be
+  // the narrower's); equal widths [-2.9, -2.4] and [-1.5, -1.0]: the smaller x0's.
+  const double g = 0.75, t = 0.05;
+  struct Form
+  {
+    std::array<double, 2> first, second, want;
+  };
+  for (const Form &form : {Form{{-2.8, -2.4}, {-2.0, -0.5}, {-2.0, -0.5}},
+                           Form{{-2.9, -2.4}, {-1.5, -1.0}, {-2.9, -2.4}}})
+  {
+    auto b = FootBuild(g, 1.0, form.second);
+    auto &intervals = b.entry["smp"]["facing"]["intervals"];
+    intervals.insert(intervals.begin(),
+                     nlohmann::json::array({form.first[0], form.first[1], "OTHER", 2}));
+    SectionProblem prob;
+    REQUIRE_FALSE(ReadSmpSectionProblem(b.entry.at("smp"), prob).has_value());
+    const auto smp_groups =
+        b.entry.at("rep_conductors").get<std::vector<std::vector<int>>>();
+    const auto points =
+        SectionGroupFramePoints(prob, std::span(smp_groups).subspan(2, 1), t);
+    REQUIRE(points);
+    CHECK(points->front().size() == 2u);  // a point at each interval (B-M1)
+    const auto runs = SectionContactRuns(b.stored.X, b.stored.group, prob, smp_groups, t);
+    const auto feet = SectionFeet(prob, smp_groups, runs, b.stored.X, b.stored.group, t);
+    const auto foot = std::find_if(feet.begin(), feet.end(),
+                                   [](const SectionFoot &x) { return x.group == 2; });
+    REQUIRE(foot != feet.end());
+    INFO("first [" << form.first[0] << ", " << form.first[1] << "]");
+    CHECK(foot->point[0] == 0.5 * (form.want[0] + form.want[1]));
+    CHECK(foot->point[1] == g);
   }
 }

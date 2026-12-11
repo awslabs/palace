@@ -1873,6 +1873,12 @@ public:
     // (palace/models/identificationv2.hpp). Not a parked option: not in developer_options.
     bool identification_v2 = false;
 
+    // The old route's keys this block gives ("Magnetic", "ConductorConsistency",
+    // "TraceCoupling", "MortarOversampling", "SolveTol", "AllowElectricOnlyFallback"),
+    // in that order: an eigenmode or driven run holding identification v2's route refuses
+    // them by name at load (identv2::MaxwellRouteRefusalAtLoad); presence, not value.
+    std::vector<std::string> old_route_keys;
+
     // The parked options this block selects, in the order the parser met them (with the
     // switch on): printed in one log line and recorded in palace.json as
     // SurfaceResponse.Developer. Mutable: the mesh load and the library read append the
@@ -2566,6 +2572,10 @@ public:
 
   // Whether to sum response-matrix entries over physical edges before writing them.
   bool aggregate_response_matrix = false;
+  // Right-hand sides a call of the sparse direct solver after the first source
+  // (Solver.Electrostatic.BlockSolveSize; 0, the default, solves each source alone):
+  // drivers/electrostaticblocksolve.hpp.
+  int block_solve_size = 0;
 
   // The cut-cell matrix of the energy-consistent total (Solver.Electrostatic.CellMatrix,
   // absent by default): the cells of the owned slots, from the Signature rows of an
@@ -2820,6 +2830,11 @@ public:
   double strumpack_lr_tol = 1.0e-3;
   int strumpack_lossy_precision = 16;
   int strumpack_butterfly_l = 1;
+
+  // Cholesky factorization of the dense fronts of STRUMPACK, for a symmetric positive
+  // definite matrix (a front that is not positive definite is factored by LU). Not a
+  // configuration key: set from the problem type in IoData::CheckConfiguration.
+  bool strumpack_cholesky = false;
 
   // Selective inversion of the distributed fronts of the STRUMPACK coarse solvers: faster
   // solves with a factorization, slower factorizations. Not a configuration key: set from

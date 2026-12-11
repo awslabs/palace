@@ -65,8 +65,11 @@ std::vector<LinePiece> ClipVisitedLines(WalkMesh &walk, std::span<const WalkVisi
                                         double tau);
 
 // THE GAUSS POINTS OF A PIECE (P7M 2.1): `rule` = GaussLegendre(LineGaussCount(p)), n =
-// floor(p / 2) + 1 points (exact for 2n - 1 >= p on an affine cell), at x = p0 + t (p1 -
-// p0), their reference coordinates in the holding cell (on its rank) by ExtendedReference
+// floor(p / 2) + 1 points, at x = p0 + t (p1 -
+// p0); on an affine cell E.t of a Nedelec field of order p is of degree p - 1 along any
+// line (the space's degree-p part is normal to x), so ceil(p / 2) points are exact and
+// n is one more at even p: kept so that no served value moves (M1 MINOR-4); their
+// reference coordinates in the holding cell (on its rank) by ExtendedReference
 // (the cell's map extended: an edge's point lies within 2 tau of its cell) and their
 // weights (t1 - t0) w_g / 2: the piece's integral of E.dl is SUM weight E(x) . (p1 - p0).
 int LineGaussCount(int order);

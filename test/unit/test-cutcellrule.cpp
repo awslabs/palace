@@ -2070,7 +2070,9 @@ TEST_CASE("CutCellRule a rebuild from held rules equals the build",
   // two slots swapped (a piece of each lies on one line: their tie goes to the smaller);
   // (3) a wanted slot no longer wanted: some kept, some built; (4) another radius: none
   // kept; (5) the slots relabelled, order kept, but one piece of slot 3 given a slot of its
-  // own (one held slot paired with two). The held rules are left empty.
+  // own (one held slot paired with two); (6) a near segment keeping its first point with
+  // another direction: some built (review C m6, its M3); (7) another tie tolerance: none
+  // kept (its M4). The held rules are left empty.
   MPI_Comm comm = Mpi::World();
   const double R = 0.3, tol = 1e-12;
   const std::vector<int> slots = {3, 0, 7, 4};
@@ -2116,9 +2118,9 @@ TEST_CASE("CutCellRule a rebuild from held rules equals the build",
       auto segments = PartitionSegments(dim);
       segments.push_back({4, segments[0].first, segments[0].direction});  // 0 and 4 tie
       const int length = (dim == 3) ? 5 : 4;
-      std::vector<std::vector<Segment>> changed(6, segments);
-      std::vector<std::vector<int>> wanted(6, slots);
-      std::vector<double> radius(6, R);
+      std::vector<std::vector<Segment>> changed(8, segments);
+      std::vector<std::vector<int>> wanted(8, slots);
+      std::vector<double> radius(8, R), tie(8, tol);
       for (auto &s : changed[0])
       {
         s.slot = 3 * s.slot + 11;
@@ -2142,14 +2144,17 @@ TEST_CASE("CutCellRule a rebuild from held rules equals the build",
       }
       changed[5][3].slot = 35;  // line 0's piece 3 (slot 3) apart from the other 3s
       wanted[5] = {30, 0, 70, 40, 35};
-      for (int c = 0; c < 6; c++)
+      auto &turned = changed[6][length + 1].direction;
+      turned = {-turned[1], turned[0], turned[2]};
+      tie[7] = 2.0 * tol;
+      for (int c = 0; c < 8; c++)
       {
         INFO("dim " << dim << " nodes " << nodes << " case " << c);
         auto held = cutcell::BuildPartitionCellRules(fespace, segments, R, tol, slots);
         const auto fresh = cutcell::BuildPartitionCellRules(fespace, changed[c], radius[c],
-                                                            tol, wanted[c]);
+                                                            tie[c], wanted[c]);
         const auto again =
-            cutcell::RebuildPartitionCellRules(fespace, changed[c], radius[c], tol,
+            cutcell::RebuildPartitionCellRules(fespace, changed[c], radius[c], tie[c],
                                                wanted[c], std::move(held), segments, slots);
         CHECK(held.elements.empty());
         CHECK(same_rules(fresh, again));
@@ -2173,14 +2178,15 @@ TEST_CASE("CutCellRule a rebuild from held rules equals the build",
         {
           CHECK(n[1] == n[0]);  // every element kept
         }
-        else if (c == 4)
+        else if (c == 4 || c == 7)
         {
-          CHECK(n[1] == 0);  // another radius: none
+          CHECK(n[1] == 0);  // another radius, another tie tolerance: none
         }
         else
         {
-          CHECK(n[1] < n[0]);           // some built
-          CHECK((c == 2 || n[1] > 0));  // (2): on a curved 3D mesh every element sees both
+          CHECK(n[1] < n[0]);  // some built
+          CHECK((c == 2 || c == 6 ||
+                 n[1] > 0));  // (2): on a curved 3D mesh every element sees both
         }
         CHECK(n[2] == 0);
         CHECK(n[3] == 0);

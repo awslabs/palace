@@ -567,4 +567,140 @@ TEST_CASE("IdentificationV2 Maxwell lines: exact line integrals of both parts fr
   }
 }
 
+// THE GAUSS RULE AT ORDERS 1-4 (the fresh review's case, review-m1/cases/rv-lines.cpp; M1
+// MINOR-4, MINOR-7): on a RANDOM Nedelec field of order p over the lines' box, every
+// piece's integral by IntegrateLinePieces equals a 10-point rule's to 1e-12 of the largest,
+// and so does ceil(p / 2) points' (E.t is of degree p - 1 along a line).
+TEST_CASE("IdentificationV2 Maxwell lines: the Gauss count is exact on a random field of "
+          "orders 1 to 4, and so is ceil(p / 2)",
+          "[identificationv2][Serial][Parallel]")
+{
+  auto serial = LinesBox(4, 40.0);
+  mfem::ParMesh mesh(MPI_COMM_WORLD, serial);
+  WalkMesh walk(mesh);
+  const auto triangles = LinesTriangles();
+  std::vector<WalkVisit> visits;
+  for (std::size_t i = 0; i < triangles.size(); i++)
+  {
+    visits.push_back(VisitOf(mesh, triangles[i], static_cast<std::int64_t>(i), 0));
+  }
+  const auto local = ClipVisitedLines(walk, visits, kTau);
+  const auto integral = [&](const mfem::ParGridFunction &E, const LinePiece &piece,
+                            const LineSegment &segment, int n)
+  {
+    double sum = 0.0;
+    mfem::Vector value(3);
+    for (const auto &point : PieceGaussPoints(mesh, piece, segment, GaussLegendre(n)))
+    {
+      E.GetVectorValue(piece.element, point.ip, value);
+      for (int i = 0; i < 3; i++)
+      {
+        sum += point.weight * value(i) * (segment.p1[i] - segment.p0[i]);
+      }
+    }
+    return sum;
+  };
+  for (const int p : {1, 2, 3, 4})
+  {
+    mfem::ND_FECollection fec(p, 3);
+    mfem::ParFiniteElementSpace fes(&mesh, &fec);
+    mfem::ParGridFunction E(&fes);
+    mfem::Vector tv(fes.GetTrueVSize());
+    tv.Randomize(17 + Mpi::Rank(MPI_COMM_WORLD));
+    E.SetFromTrueDofs(tv);
+    const MaxwellFieldParts parts[1] = {{&E, nullptr}};
+    const auto values = IntegrateLinePieces(walk, local, visits, parts, kTau);
+    double worst = 0.0, fewer = 0.0, scale = 0.0;
+    for (std::size_t k = 0; k < local.size(); k++)
+    {
+      PlacedTriangle t;
+      t.vertex = triangles[local[k].triangle];
+      const auto segment = LineSegmentsOf(t, walk.lattice, kTau)[local[k].segment];
+      const double ref = integral(E, local[k], segment, 10);
+      worst = std::max(worst, std::abs(values.at(2 * k) - ref));
+      fewer = std::max(fewer, std::abs(integral(E, local[k], segment, (p + 1) / 2) - ref));
+      scale = std::max(scale, std::abs(ref));
+    }
+    Mpi::GlobalMax(1, &worst, MPI_COMM_WORLD);
+    Mpi::GlobalMax(1, &fewer, MPI_COMM_WORLD);
+    Mpi::GlobalMax(1, &scale, MPI_COMM_WORLD);
+    INFO("order " << p << ": worst " << worst << ", ceil(p / 2) " << fewer << ", scale "
+                  << scale);
+    CHECK(scale > 0.0);
+    CHECK(worst <= 1.0e-12 * scale);
+    CHECK(fewer <= 1.0e-12 * scale);
+  }
+}
+
+// A WALL CROSSING A CRACKED SHEET (the fresh review's crack case, M1 MINOR-7): two placed
+// triangles share the edge a -> b on the crack (z = 0), one above and one below, the field
+// A above and B below. Each triangle's pieces of a -> b read its own face (A.dl, B.dl);
+// EdgeReaders gives the shared edge, both ends SHEET vertices, to both triangles at 1/2:
+// the edge's integral is the mean of the two faces (ruling P7M-R3).
+TEST_CASE("IdentificationV2 Maxwell lines: a crack edge read from both faces, the half of "
+          "each",
+          "[identificationv2][Serial][Parallel]")
+{
+  auto serial = CrackedLinesBox(4, 40.0);
+  mfem::ParMesh mesh(MPI_COMM_WORLD, serial);
+  WalkMesh walk(mesh);
+  const Point3 a = {-13.3, -4.1, 0.0}, b = {12.9, 6.7, 0.0};
+  const std::vector<std::array<Point3, 3>> tri = {{{a, b, {0.7, 1.3, 9.1}}},
+                                                  {{a, b, {0.7, 1.3, -9.1}}}};
+  std::vector<WalkVisit> visits;  // every local cell visited: the chord alone decides
+  for (std::size_t i = 0; i < tri.size(); i++)
+  {
+    visits.push_back(VisitOf(mesh, tri[i], static_cast<std::int64_t>(i), 0));
+  }
+  const auto local = ClipVisitedLines(walk, visits, kTau);
+  mfem::ND_FECollection fec(2, 3);
+  mfem::ParFiniteElementSpace fes(&mesh, &fec);
+  mfem::ParGridFunction E(&fes), below(&fes);
+  mfem::Vector va(3), vb(3);
+  va(0) = 1.0, va(1) = 2.0, va(2) = 0.0, vb(0) = 3.0, vb(1) = -1.0, vb(2) = 0.0;
+  mfem::VectorConstantCoefficient A(va), B(vb);
+  E.ProjectCoefficient(A);
+  below.ProjectCoefficient(B);
+  mfem::Array<int> vd;
+  mfem::Vector x, c(3);
+  for (int e = 0; e < mesh.GetNE(); e++)
+  {
+    mesh.GetElementCenter(e, c);
+    if (c(2) < 0.0)
+    {
+      fes.GetElementVDofs(e, vd);
+      below.GetSubVector(vd, x);
+      E.SetSubVector(vd, x);
+    }
+  }
+  const MaxwellFieldParts parts[1] = {{&E, nullptr}};
+  const auto values = IntegrateLinePieces(walk, local, visits, parts, kTau);
+  double face[2] = {0.0, 0.0};
+  for (std::size_t k = 0; k < local.size(); k++)
+  {
+    face[local[k].triangle] += (local[k].segment == 0) ? values.at(2 * k) : 0.0;
+  }
+  Mpi::GlobalSum(2, face, MPI_COMM_WORLD);
+  const double d[2] = {b[0] - a[0], b[1] - a[1]};
+  const double up = 1.0 * d[0] + 2.0 * d[1], down = 3.0 * d[0] - 1.0 * d[1];
+  CHECK(std::abs(face[0] - up) <= 1.0e-10 * std::abs(up));
+  CHECK(std::abs(face[1] - down) <= 1.0e-10 * std::abs(down));
+  // The wall of the two triangles: vertices a, b (SHEET), the two apexes (free); triangles
+  // (a b c+) and (a c- b) hold edges (a b) (a c+) (a c-) (b c+) (b c-); (a b) both.
+  MaxwellWall wall;
+  wall.edges = {0, 1, 0, 2, 0, 3, 1, 2, 1, 3};
+  wall.edge_owner = {0, 0, 1, 0, 1};
+  wall.triangle_edges = {0, 3, 1, 2, 4, 0};
+  const std::vector<std::uint8_t> sheet = {kWallVertexSheet, kWallVertexSheet,
+                                           kWallVertexFree, kWallVertexFree};
+  const auto readers = EdgeReaders(wall, sheet);
+  REQUIRE(readers[0].size() == 2);
+  double edge = 0.0;
+  for (const auto &r : readers[0])
+  {
+    edge += r.weight * face[r.triangle];
+  }
+  CHECK(std::abs(edge - 0.5 * (up + down)) <= 1.0e-10 * std::abs(up + down));
+}
+
 }  // namespace palace::identv2

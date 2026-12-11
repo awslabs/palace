@@ -75,7 +75,23 @@ struct MaxwellRunInputs
   SolvedRun run;
   MaxwellFeet feet;
   std::vector<Point3> port_points;  // PortFacePointsOf(PortFaceAttributesOf)
+  double refractive_max = 1.0;      // the materials' largest sqrt(eps_r mu_r) (kR's): over
+                                    // each rank's own elements, one collective maximum
+  // L5's term count (MINOR-9): the boundary elements of the unboxed target entries over
+  // the ranks, in double; the bar's basis 2 n 2^-53 is printed with it.
+  double l5_terms = 0.0;
 };
+// THE MAXWELL ROUTE'S REFUSALS AT LOAD (M2 m6, m7; rulings WM-R58, WM-R60): "" unless
+// an eigenmode or driven run holds the new route (`route_held`: the library check's own
+// reading of the library's seam, a Version-4 library with the switch on); else the named
+// refusal of the first that holds: the old route's keys given (by name), CorrectionMode
+// "SelfConsistent" or "Both" or TranslationalDomainCorrection "FixedFlux" (parked),
+// FluxRecovery on a target interface (the route's density reads E alone); adaptive rounds
+// go on (each level makes its route again). The library check at load stops the run
+// with it on every rank, before the mesh; the later stops stay as backstops.
+std::string MaxwellRouteRefusalAtLoad(const IoData &iodata,
+                                      const ResponseCorrection &request, bool route_held);
+
 MaxwellRunInputs MaxwellRunInputsOf(const IoData &iodata, const ResponseCorrection &request,
                                     const MaterialOperator &mat_op,
                                     const SurfacePostOperator &surf, mfem::ParMesh &mesh,
@@ -117,7 +133,8 @@ struct MaxwellFieldRaw
 // once the feet that are no anchor and the words; the rows
 // (V2ParticipationRows, each with the field's frequency and excitation) and palace.json's
 // block. `raw`: one a field in `fields`' order (std::logic_error otherwise). Collective;
-// the results on the root (empty elsewhere).
+// the results on the root (empty elsewhere); a stop of the root's part is told on every
+// rank (std::runtime_error, ruling WM-R66).
 struct MaxwellServing
 {
   MaxwellServedSolve solve;
@@ -130,6 +147,14 @@ MaxwellServing ServeMaxwellRun(
     std::span<const MaxwellSolvedField> fields, std::span<const MaxwellFieldRaw> raw,
     const std::map<int, std::string> &types, const std::set<int> &regions);
 
+// THE ROWS OF A BATCH (ruling WM-R58 m2): per whole field F in order
+// V2ParticipationRows of raw[F]'s energies and parts[F], each row carrying field F's
+// frequency (GHz) and excitation. std::logic_error where raw and parts differ in size.
+std::vector<SurfaceParticipationRow> MaxwellBatchRows(
+    std::span<const MaxwellFieldRaw> raw, std::span<const ServedPartResult> parts,
+    const std::map<int, std::string> &types, const std::set<int> &regions,
+    std::span<const owners::TargetEntry> entries, const CoverageThresholds &bars);
+
 // A FIELD'S PARTS IN VOLTS (MaxwellSolvedField's form; the walls' potentials then in
 // volts): the real and imaginary parts of the true-dof field E (Palace's units) on `nd`,
 // times volt.
@@ -141,7 +166,8 @@ MaxwellPartsInVolts(const ComplexVector &E, mfem::ParFiniteElementSpace &nd, dou
 // block (every batch's Fields in the run's order; the words, the bar, the feet's counts and
 // the port-face points (the walls' and faces': every batch's) once; the records summed) and
 // the per-owner file's records
-// (each batch's whole fields numbered on in the run's order) and sources
+// (each batch's whole fields numbered on in the run's order; a batch's records stable by
+// field, the gather's order within one: no row depends on its batch-mates) and sources
 // (WriteServedOwnersTable's). AddMaxwellBatch, on the root only: `raw` the batch's, one a
 // whole field of `served` (std::logic_error otherwise).
 struct MaxwellRunRecord
@@ -149,6 +175,7 @@ struct MaxwellRunRecord
   nlohmann::json metadata;
   ServedSolve owners;
   std::vector<SourceRawEnergies> sources;
+  std::vector<std::array<double, 2>> source_points;  // per source: f (GHz), excitation
   std::vector<MaxwellRunCheck> run_checks;  // every batch's, its fields numbered on
 };
 void AddMaxwellBatch(MaxwellRunRecord &record, const MaxwellServing &served,
@@ -184,6 +211,49 @@ void ServeMaxwellBatch(const IoData &iodata, const ResponseCorrection &request,
                        std::span<const MaxwellSolvedField> fields,
                        std::span<const MaxwellFieldRaw> raw,
                        SurfaceParticipationTable &table, MaxwellRunRecord &record);
+
+// THE HELD FIELDS OF A MAXWELL RUN (M2 MAJOR-2, m3; rulings WM-R58, WM-R60): an eigenmode
+// run's converged modes and a driven run's post-processed fields (a uniform sweep's solved
+// field a step; an adaptive sweep's field expanded at an output frequency, a copy) are held
+// in volts, at most kMaxwellFieldsPerBatch at once, and served as one batch
+// (ServeMaxwellBatch) when the cap is reached and at Finish: K fields cost ceil(K / 16)
+// batches. A MEMORY CAP, not physics: the held fields' bytes = 16 fields x 2 vectors x the
+// field's size (8 B a local dof), printed a batch. What belongs to the mesh (the walk, the
+// plan, the stored models' read, the section pass, P4's cut, the class table's geometry,
+// the device pieces) is still formed once a batch. Finish with no field ever added: the
+// word 'no field to serve' (no converged mode), no serving. Collective: every rank adds the
+// same fields in the same order. `cap` (the product's callers: kMaxwellFieldsPerBatch; a
+// test's entry point, MAJOR-2 of the re-check: 1 serves each field alone): every output of
+// a run is the same at any cap.
+inline constexpr std::size_t kMaxwellFieldsPerBatch = 16;
+class MaxwellFieldBatch
+{
+public:
+  MaxwellFieldBatch(const IoData &iodata, const ResponseCorrection &request,
+                    const MaterialOperator &mat_op, const SurfacePostOperator &surf,
+                    mfem::ParMesh &mesh, const ServingRoute &route,
+                    SurfaceParticipationTable &table, MaxwellRunRecord &record,
+                    std::size_t cap = kMaxwellFieldsPerBatch);
+  void Add(std::array<std::unique_ptr<mfem::ParGridFunction>, 2> parts,
+           const MaxwellFieldRaw &raw);
+  void Finish();
+  std::size_t Served() const { return served; }
+
+private:
+  const IoData &iodata;
+  const ResponseCorrection &request;
+  const MaterialOperator &mat_op;
+  const SurfacePostOperator &surf;
+  mfem::ParMesh &mesh;
+  const ServingRoute &route;
+  SurfaceParticipationTable &table;
+  MaxwellRunRecord &record;
+  std::vector<std::array<std::unique_ptr<mfem::ParGridFunction>, 2>> held;
+  std::vector<MaxwellFieldRaw> raw_held;
+  std::size_t served = 0;
+  std::size_t cap;
+  void Serve();
+};
 
 }  // namespace palace::identv2
 

@@ -188,9 +188,16 @@ struct SectionStretch
   int metal_side = 1, substrate_side = 1;
   std::vector<std::vector<double>> group_points;
   std::string fallback;
-  // The served build's contact places the lookup did not read (WR-R54; ContactPlaceBit).
-  std::uint8_t unread_places = 0;
+  // The served build's contact places the lookup did not read (WR-R54; ContactPlaceBit) BY
+  // PIECE of the stretch (WR-R75: the run kept whole): piece k from places_xi[k] (um along
+  // the polyline; increasing, the first 0) to the next's or xi1; empty: every place read.
+  std::vector<double> places_xi;
+  std::vector<std::uint8_t> unread_places;
 };
+
+// The places not read at arclength xi (um) of the stretch: the last piece starting at or
+// before xi (a station at a piece's start reads that piece); 0 without pieces.
+std::uint8_t UnreadPlacesAt(const SectionStretch &s, double xi);
 
 // {"Stretches": [{"Owner", "Build", "Polyline", "Span", "MetalSide", "SubstrateSide",
 // "GroupPoints"}]}: every field required, typed and finite, no other field, owners strictly
@@ -265,28 +272,31 @@ struct StretchApplication
   std::vector<std::array<std::vector<TypeEnergy>, 2>> sums;
   std::array<std::size_t, 2> clipped = {0, 0};
   std::array<double, 2> clipped_weight = {0.0, 0.0};
-  // THE CONTACT CHECK (rulings WR-R27, WM-R12 (3)): per field the largest departure of a
-  // readable contact run over the stations (ContactRunDeparture; NaN: not read); beyond
-  // kContactRunBar the run is CONDUCTORS at that field. `sliver`: a contact run of the
-  // section is not readable (CONTACT-SLIVER, counted; the run still served).
-  std::vector<double> contact;
+  // THE CONTACT CHECK (rulings WR-R27, WM-R12 (3), WR-R83): per field the largest departure
+  // of a readable contact run over the stations, over the drive (ContactRunDeparture; NaN:
+  // not read); beyond kRoundOffBar the run is CONDUCTORS at that field. `spread`: per field
+  // the largest group spread over the drive (NaN: none finite), the printed margin of the
+  // spread check. `sliver`: a contact run of the section is not readable (CONTACT-SLIVER,
+  // counted; the run still served).
+  std::vector<double> contact, spread;
   bool sliver = false;
   // THE PLACES NOT READ (ruling WR-R54): the section's contact runs at the places the
   // lookup did not read (left out of the check), those places, and the groups that had a
-  // readable run and are left with none (the check blind there). Counts in double.
+  // readable run and are left with none (the check blind there). Counts in double, summed
+  // over the stretch's pieces of places (WR-R75).
   double unread_runs = 0.0, unread_places = 0.0, blind_groups = 0.0;
 };
 // ONE STATION'S CONTACT CHECK (rulings WR-R27 (2), WR-R32; the Maxwell route's unit): the
 // potential at the wall's contact knots from `wall`'s pieces (the piece holding the knot's
 // parameter; NaN at a free knot), V = ReadableGroupPotentials over `groups`, and the
-// departure ContactRunDeparture of the readable `runs` against V over the wall's largest
-// |phi - v_ref| (v_ref: the route's gauge of group 0); +inf where a readable run's reading
-// knot is uncovered (no piece holds it).
+// departure ContactRunDeparture of the readable `runs` against V over the drive `drive`
+// (the excitation's largest |phi|: ruling WR-R83); +inf where a readable run's reading knot
+// is uncovered (no piece holds it).
 double SectionContactDeparture(std::span<const ContactRun> runs,
                                std::span<const WallSubSegment> subs,
                                std::span<const int> group,
                                const std::vector<std::vector<PieceValues>> &wall,
-                               double v_ref, std::size_t groups);
+                               double drive, std::size_t groups);
 
 // THE SECTION INTEGRAND (rulings WM-R4, WM-R6): an optional replacement of what a piece
 // sends and of how its owner reads one station's wall; an empty member: today's arithmetic.
@@ -297,7 +307,14 @@ double SectionContactDeparture(std::span<const ContactRun> runs,
 // pieces sorted by (t0, t1): their values made the potentials at their parameters, and
 // `groups` the station's group potentials (conductors: the run is CONDUCTORS at that
 // field). With `station` the probes are not walked and the application's groups hold zeros
-// (the reading: the caller's).
+// (the reading: the caller's). `feet` (ruling WM-R28; optional), on the owner: per
+// application and station, extra segments in the stored section's coordinates (x0, y0 ->
+// x1, y1; the side n_x, n_y that holds a segment lying in a face's plane), placed by the
+// station's frame and walked with its wall by the same walk, never loaded; before `station`
+// at each field, `foot` receives each extra segment's pieces (in the order given, sorted by
+// (t0, t1)). `feet` also takes the station's contact places the lookup did not read
+// (UnreadPlacesAt, rulings WR-R54, WR-R75; WM-R37). Without `feet` the walk is
+// bit-equal.
 struct SectionIntegrand
 {
   std::function<void(const mfem::ParGridFunction *field, int cell,
@@ -310,6 +327,12 @@ struct SectionIntegrand
                      std::span<const double> lengths,
                      std::vector<std::vector<PieceValues>> &wall, GroupPotentials &groups)>
       station;
+  std::function<std::vector<std::array<double, 6>>(
+      std::size_t app, std::size_t j, const StoredBuild &build, std::uint8_t unread_places)>
+      feet;
+  std::function<void(std::size_t app, std::size_t j, std::size_t field,
+                     std::vector<std::vector<PieceValues>> &&pieces)>
+      foot;
 };
 
 // THE SECTIONS AT THEIR STATIONS OF THIS RANK'S BLOCK (design note 7.3, 7.4, 19.6): per

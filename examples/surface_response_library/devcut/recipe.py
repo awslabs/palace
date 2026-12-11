@@ -11,7 +11,7 @@ walls at least 3.41 R from every owned cell (devcut.cut.model_cut_um: 3 R + 2.68
 clusters tried (up to +1.34 % against 5 R), no value of record uses it yet, and it is ruled after a thick truth leg exists:
 its numbers are pinned unchanged (tests/test_recipe_pin.py), not ruled."""
 
-RECIPE_VERSION = "p10b-recipe-9"  # 2 (P10BC-R62, draft 7c2's F6): F4's dense CHECK drives; 3 (NL-R7): the row law
+RECIPE_VERSION = "p10b-recipe-11"  # 2 (P10BC-R62, draft 7c2's F6): F4's dense CHECK drives; 3 (NL-R7): the row law
 # and SCH-R49's check drives: the page of record 7c3 (decision 2514) names p10b-recipe-3 in its I1 as this form;
 # 4 (NL-R12, R13, R15; P10BC-R72 (1)): the junction-gap class's fixed gap and its gap check leg (the page's form unchanged);
 # in the same version (ONE RAISE A MERGE: the version names main's recipes and part 1 of the builders' second follow-up is
@@ -21,10 +21,15 @@ RECIPE_VERSION = "p10b-recipe-9"  # 2 (P10BC-R62, draft 7c2's F6): F4's dense CH
 # legs' EstimatorMG false (P10BC-R80 (3)); 6 (part 2's item B3, P10BC-R85; one raise for its merge): the depth with its
 # ladder, the wall bound, the one mode count (and the count check, P10BC-R87, in the same raise); 7 (P10BC-R98, R100: the
 # mesh bytes move): the wall bound for both extents of every wall triangle, its cap ladder and the gate WALL-EXTENT;
-# 9 (P6-R78; lane P6a's FRAME-F1X.md): rule F1 made exact in both twins (frame.py: the cut's frame moves).
+# 9 (P6-R78; lane P6a's FRAME-F1X.md): rule F1 made exact in both twins (frame.py: the cut's frame moves); 11 (P10BC-R183:
+# the builders' batch before the rebuild, ONE move; 10 is 9's version-2 name): the join's second way after two SIGSEGV deaths
+# (P10BC-R181: a model the first way cannot join is joined by the front; every other mesh as before), a check sample's order
+# record and third-level pair limits stored, a forced check sample that cannot run passed to the next of its kind, the
+# rule version in build.json's stamps, each leg's iterations and solves recorded; and (BS2-R3) the 3D legs' Krylov wrapper
+# KSP_TYPE_3D (FGMRES; was CG): the legs' configurations move.
 ENTRY_VERSION = 2   # the page's F6: THE ONE DEFAULT entry_version of a build, read by both families (P10BC-R142: page 7e's F8,
 # the cell arrays); version 1 only by a command's explicit --entry-version 1 (a test's, a fixture's)
-RECIPE_VERSION_V2 = "p10b-recipe-10"  # I1: a version-2 build's recipe (p10b-recipe-9 + the legs' CellMatrix key and F8's arrays)
+RECIPE_VERSION_V2 = "p10b-recipe-12"  # I1: a version-2 build's recipe (p10b-recipe-11 + the legs' CellMatrix key and F8's arrays)
 CELL_GROUP = 1      # the ownership group the legs' CellMatrix key reads (groups 1-3 hold the same Signature rows: write_ownership)
 CELL_KEY_LEVELS = "all"   # P10BC-R96: the corner levels whose leg carries the key: "all" (the proof's) or "finest" (E11's one leg)
 # P10BC-R106 (1), AM-R5: THE 3D LEGS' LINEAR SOLVER: THE DEFAULT of the configure step's --solver (P10BC-R146 (4): a
@@ -35,6 +40,37 @@ CELL_KEY_LEVELS = "all"   # P10BC-R96: the corner levels whose leg carries the k
 # its solver (lib/legs.json 'solver'), and the entry's records keep each leg's resolved configuration (palace_config_resolved.json).
 LINEAR_SOLVER_3D = "MUMPS"
 LINEAR_SOLVERS_3D = ("MUMPS", "STRUMPACK")
+# BS2-R3: THE 3D LEGS' KRYLOV WRAPPER, the KSPType of every 3D leg's Solver.Linear block under both solvers (the levels, the
+# element-order legs, the count check, the gap check; the sections keep their own block). The factorisation is exact, so as
+# the preconditioner it converges in one application: CG applies it three times a source (B r0, B b, B r1), FGMRES once.
+# Measured on three real legs of the final plan on the build image (base CG then FGMRES on the same nodes; STRUMPACK): Palace
+# Total -21.0 % (4.30 M unknowns, 48 ranks), -23.4 % (9.74 M, 192 ranks), -16.1 % (20.1 M, 384 ranks); every stored matrix
+# within 1.6e-14, 2.7e-14, 6.9e-15 of its largest entry (the bar 1e-8); every source one iteration, residual below 1e-13.
+# Where an application does not converge (a factorisation that is not exact), FGMRES then iterates to Tol 1e-10 on the l2
+# residual (recurrence estimate) relative to ||b||_2, CG on the B-norm; with an inexact preconditioner both give the same
+# accuracy order on a desktop test (STRUMPACK-MP 7.0e-10 vs 5.8e-10, BoomerAMG 3.8e-9 vs 4.0e-9). THE MEMORY TERM: FGMRES
+# keeps 16 B an unknown an iteration up to MaxSize = MaxIts = 1000 (about 580 GB at 36 M unknowns) where a leg iterates
+# many times; the entry records each leg's TotalIts against its TotalSolves (legread.solver_counts, the flag).
+KSP_TYPE_3D = "FGMRES"
+# AC-R2 (lane build-accel): THE 3D LEGS' BLOCK SOLVE, Solver.Electrostatic.BlockSolveSize of every 3D leg (the same legs as
+# KSP_TYPE_3D; the sections have none): after the first source, the right-hand sides of 54 sources at a time are solved by ONE
+# application of the factorisation, and each solution is the initial guess of that source's own FGMRES solve (0 iterations
+# when it holds). Measured at real size on five legs (lane build-speed2, session 3): a further 9 to 12 % of a leg on top of
+# FGMRES; the stored numbers within 3.8e-14 of their largest entry (the bar 1e-9); 9 to 15 % more memory. The size is
+# written into MUMPS legs too; its gain and memory were measured on STRUMPACK legs only. The recipe
+# version does not move (no stored number moves beyond the floor). AN IMAGE WITHOUT THE KEY REFUSES SUCH A LEG AT LOAD (the
+# schema): the key needs an image of main with it.
+BLOCK_SOLVE_SIZE_3D = 54
+# MINORS-OWED 219 (decision 2595): THE 3D LEGS' LINEAR-SOLVER TOLERANCE, Solver.Linear.Tol of every 3D leg (the same legs as
+# KSP_TYPE_3D; the sections keep their own 1e-12). At 1e-10 the entry writer's check rows (R9, bar 1e-9 of the check energy)
+# compare two solves of one state at the legs' own accuracy: they refused 1 of 2,075 models (the factorisation of that
+# leg's earlier form left 1.9e-11 after one application and FGMRES accepted it). Measured on the build image (the third
+# speed study): Tol 1e-12 costs nothing where one application reaches it (S, W and that model's leg in the
+# current form: every stored table EQUAL TO THE BYTE to Tol 1e-10, the same iterations and seconds; the check 3.5 orders
+# inside its bar); elsewhere it buys one more application of the source. The recipe version does not move: a stored number
+# moves only on a leg where one application leaves a residual above 1e-12, and there by the 1e-10 solve's error (within
+# 1e-9 of the table's largest entry: 5.0e-10 measured on the leg that tripped); entries of both forms sit in one library.
+LINEAR_TOL_3D = 1e-12
 # S2.8's five profile parameters of the library of record: MetalThickness, OveretchDepth (um), SidewallAngle (deg),
 # TopRoundingRadius, BottomRoundingRadius (um)
 PROFILE_NAMES = ("MetalThickness", "OveretchDepth", "SidewallAngle", "TopRoundingRadius", "BottomRoundingRadius")
@@ -202,7 +238,8 @@ def constants():
             "depth_ladder_R": list(DEPTH_LADDER_R), "sweep_depth_refusal": SWEEP_DEPTH_REFUSAL, "wall_dz_max_R": WALL_DZ_MAX_R,
             "wall_cap_ladder": None if WALL_CAP_LADDER_K is None else {"k": list(WALL_CAP_LADDER_K), "c_k": "2^(-k/2)",
                                                                        "basis": "SEARCH"},
-            "count_check": {"K": COUNT_CHECK_K, "cause": COUNT_CHECK_CAUSE, "words": COUNT_CHECK_WORDS}}
+            "count_check": {"K": COUNT_CHECK_K, "cause": COUNT_CHECK_CAUSE, "words": COUNT_CHECK_WORDS},
+            "ksp_type_3d": KSP_TYPE_3D, "block_solve_size_3d": BLOCK_SOLVE_SIZE_3D, "linear_tol_3d": LINEAR_TOL_3D}
 
 
 def gap_boxes(local_sizes, r, divisor=1.0):

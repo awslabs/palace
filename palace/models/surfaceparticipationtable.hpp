@@ -86,7 +86,7 @@ inline constexpr double kMaxwellGateMaximumLibraryDistance = 0.8;
 inline constexpr double kMaxwellGateMaximumCurvatureRatio = 0.25;
 inline constexpr const char *kParticipationBoundaryLawFlag = "boundary law not verified";
 inline constexpr const char *kParticipationMaNotCertified = "MA not certified";
-// Identification v2's route (lane idv2-wire, W6b): an MA row of an entry with served thin
+// Identification v2's route (W6b): an MA row of an entry with served thin
 // MA energy on a build whose stored MA estimate is beyond its bar (ruling WR-R12 QA), a row
 // of an excitation whose energy-consistent total holds served pieces without their cell
 // form (WR-R2 Q6) and the information sentence of every target row there (WR-R12 QB).
@@ -465,13 +465,13 @@ class SurfaceParticipationTable
 public:
   // `path` the table file; `problem` Electrostatic / Eigenmode / Driven; `order` the FE
   // order of the run (the bar's order).
-  // `raw_total_column`: the table of identification v2's route (lane idv2-wire, W6b): the
+  // `raw_total_column`: the table of identification v2's route (W6b): the
   // column p_corrected_raw_total beside p_corrected (ruling WR-R2 Q1 (A)).
   SurfaceParticipationTable(std::string path, std::string problem, int order,
                             ParticipationVerdictBars bars, bool raw_total_column = false);
   const std::string &Problem() const { return problem; }
   const ParticipationVerdictBars &Bars() const { return bars; }
-  // The table of identification v2's route (lane idv2-wire, W6b): called by the run that
+  // The table of identification v2's route (W6b): called by the run that
   // takes the route, before any row: the table again with raw_total_column.
   void UseRawTotalColumn();
   // A row of the level being solved (root; iteration, unknowns and the join are set by

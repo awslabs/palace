@@ -24,6 +24,7 @@
 #include <nlohmann/json.hpp>
 #include "fem/bilinearform.hpp"
 #include "fem/integrator.hpp"
+#include "linalg/strumpack.hpp"
 #include "models/portexcitations.hpp"
 #include "utils/communication.hpp"
 #include "utils/enum_string.hpp"
@@ -1239,6 +1240,54 @@ void IoData::CheckConfiguration()
   // or sources of the other problem types, against the few tens of solves of one frequency
   // and excitation of a driven problem.
   solver.linear.strumpack_selective_inversion = (problem.type != ProblemType::DRIVEN);
+  // The Cholesky fronts of STRUMPACK (not a configuration key; linalg/strumpack.hpp), for
+  // the symmetric positive definite matrices of electrostatic and transient problems, when
+  // the fronts are not compressed. Not for the curl-curl matrix of a magnetostatic problem,
+  // which is only semi-definite outside the London domains, nor for the shifted
+  // preconditioner matrix of an eigenmode or driven problem, the coarse solve of its
+  // multigrid, where they gain nothing.
+#if defined(MFEM_USE_STRUMPACK)
+  solver.linear.strumpack_cholesky =
+      (problem.type == ProblemType::ELECTROSTATIC ||
+       problem.type == ProblemType::TRANSIENT) &&
+      solver.linear.strumpack_compression_type == SparseCompression::NONE &&
+      StrumpackHasCholeskyFronts();
+#endif
+  // The block solve of the electrostatic sources (drivers/electrostaticblocksolve.hpp)
+  // applies one exact factorization to several right-hand sides at once and hands each
+  // source's block solution to that source's Krylov solve as its initial guess.
+  if (problem.type == ProblemType::ELECTROSTATIC &&
+      solver.electrostatic.block_solve_size > 0)
+  {
+    const auto &linear = solver.linear;
+    MFEM_VERIFY(linear.type == LinearSolver::STRUMPACK ||
+                    linear.type == LinearSolver::MUMPS,
+                "Electrostatic \"BlockSolveSize\" requires the linear solver \"Type\" "
+                "STRUMPACK or MUMPS (a block is solved by one exact factorization; MFEM's "
+                "SuperLU solver keeps the number of right-hand sides of its first solve)!");
+    MFEM_VERIFY(linear.mg_max_levels == 1,
+                "Electrostatic \"BlockSolveSize\" requires \"MGMaxLevels\": 1 (a multigrid "
+                "preconditioner is not one factorization)!");
+    MFEM_VERIFY(
+        linear.krylov_solver == KrylovSolver::FGMRES ||
+            (linear.krylov_solver == KrylovSolver::GMRES &&
+             linear.pc_side == PreconditionerSide::RIGHT),
+        "Electrostatic \"BlockSolveSize\" requires \"KSPType\" FGMRES, or GMRES with "
+        "\"PCSide\" Right (the other Krylov solvers apply the factorization again "
+        "to the initial guess)!");
+    using ArchiveMode = config::ElectrostaticSolverData::ResponseArchiveData::Mode;
+    const auto &archive = solver.electrostatic.response_archive;
+    MFEM_VERIFY(
+        linear.initial_guess == 1,
+        "Electrostatic \"BlockSolveSize\" requires \"InitialGuess\" true (the block "
+        "solution is each source's initial guess)!");
+    MFEM_VERIFY(!archive || !archive->mode || *archive->mode == ArchiveMode::NONE,
+                "Electrostatic \"BlockSolveSize\" is not supported with a "
+                "\"ResponseArchive\" mode!");
+    MFEM_VERIFY(!solver.electrostatic.response_correction,
+                "Electrostatic \"BlockSolveSize\" is not supported with a "
+                "\"ResponseCorrection\"!");
+  }
   // Magnetostatic superconducting domains, with a London depth.
   const bool london_domains =
       problem.type == ProblemType::MAGNETOSTATIC &&

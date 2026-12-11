@@ -11,6 +11,7 @@
 #include <limits>
 #include <map>
 #include <numbers>
+#include <optional>
 #include <tuple>
 #include <vector>
 #include <mfem.hpp>
@@ -746,10 +747,11 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
   SurfaceResponseOperator *response_correction = post_op.GetSurfaceResponseOperator();
   // IDENTIFICATION v2's ROUTE (lane idv2-wire-mx, MX5b; contract 4): the route the seam
   // held; the operator's record saved and the operator dropped (the solve and the per-mode
-  // outputs are the raw run's); every converged mode served once after the mode loop.
+  // outputs are the raw run's); the converged modes served in batches of at most 16 held
+  // modes (MaxwellFieldBatch: inside the mode loop when full, the rest after it).
   const auto v2_route = TakeMaxwellServingRoute(response_correction);
-  std::vector<identv2::MaxwellFieldRaw> v2_raw;
-  std::vector<std::array<std::unique_ptr<mfem::ParGridFunction>, 2>> v2_E;  // Re, Im (V)
+  identv2::MaxwellRunRecord v2_record;
+  std::optional<identv2::MaxwellFieldBatch> v2_batch;  // at most 16 modes held (M2 m3)
   if (v2_route)
   {
     post_op.ReleaseSurfaceResponseOperator();
@@ -1726,17 +1728,25 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
         post_op.MeasureAndPrintAll(i, E, B, omega, error_abs, error_bkwd, num_report);
     if (v2_route)
     {
-      // The new route's raw energies of this mode and its field in volts, served after the
-      // loop (MX5b).
-      v2_raw.push_back(identv2::MaxwellFieldRawOf(
+      // The new route's raw energies of this mode and its field in volts, held for its
+      // batch (MX5b; M2 MAJOR-2, m3: at most 16 modes held).
+      if (!v2_batch)
+      {
+        v2_batch.emplace(iodata, *iodata.solver.surface_response_correction,
+                         space_op.GetMaterialOp(), post_op.GetSurfacePostOp(),
+                         space_op.GetNDSpace().GetParMesh(), *v2_route,
+                         *surface_participation, v2_record);
+      }
+      auto raw = identv2::MaxwellFieldRawOf(
           post_op.GetCachedMaxwellEnergies(), i + 1,
           iodata.units.Dimensionalize<Units::ValueType::FREQUENCY>(omega.real()) /
               (2 * M_PI),
-          0));
-      v2_raw.back().ports = post_op.GetCachedModePorts();  // the join's fingerprint
-      v2_E.push_back(identv2::MaxwellPartsInVolts(
-          E, space_op.GetNDSpace().Get(),
-          iodata.units.Dimensionalize<Units::ValueType::VOLTAGE>(1.0)));
+          0);
+      raw.ports = post_op.GetCachedModePorts();  // the join's fingerprint
+      v2_batch->Add(identv2::MaxwellPartsInVolts(
+                        E, space_op.GetNDSpace().Get(),
+                        iodata.units.Dimensionalize<Units::ValueType::VOLTAGE>(1.0)),
+                    raw);
     }
     if (mark_not_applied)
     {
@@ -1771,23 +1781,24 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
         (longitudinal.size() > 1) ? "s" : "", fmt::join(longitudinal, ", "),
         (longitudinal.size() > 1) ? "have" : "has", longitudinal_tol);
   }
-  // IDENTIFICATION v2's SERVING AFTER THE MODE LOOP (lane idv2-wire-mx, MX5b): every
-  // converged mode at once; its rows into the table and palace.json's
-  // SurfaceResponse.V2Serving.
+  // IDENTIFICATION v2's SERVING AFTER THE MODE LOOP (lane idv2-wire-mx, MX5b): the held
+  // modes' last batch (or the word of no converged mode: M2 m7); its rows into the table
+  // and palace.json's SurfaceResponse.V2Serving.
   if (v2_route)
   {
-    BlockTimer response_timer(Timer::POSTPRO_RESPONSE);
-    std::vector<identv2::MaxwellSolvedField> fields(v2_raw.size());
-    for (std::size_t F = 0; F < fields.size(); F++)
+    if (v2_batch)
     {
-      fields[F].re = v2_E.at(F)[0].get(), fields[F].im = v2_E.at(F)[1].get();
+      v2_batch->Finish();
     }
-    identv2::MaxwellRunRecord record;
-    identv2::ServeMaxwellBatch(iodata, *iodata.solver.surface_response_correction,
-                               space_op.GetMaterialOp(), post_op.GetSurfacePostOp(),
-                               space_op.GetNDSpace().GetParMesh(), *v2_route, fields,
-                               v2_raw, *surface_participation, record);
-    SaveMaxwellServingRecord(record);
+    else
+    {
+      identv2::MaxwellFieldBatch(iodata, *iodata.solver.surface_response_correction,
+                                 space_op.GetMaterialOp(), post_op.GetSurfacePostOp(),
+                                 space_op.GetNDSpace().GetParMesh(), *v2_route,
+                                 *surface_participation, v2_record)
+          .Finish();
+    }
+    SaveMaxwellServingRecord(v2_record, space_op.GetComm());
   }
   post_op.MeasureFinalize(indicator);
   if (mark_not_applied && mode_matching_pairs > 0 && Mpi::Root(space_op.GetComm()))

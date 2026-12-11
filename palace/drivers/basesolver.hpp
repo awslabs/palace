@@ -230,10 +230,12 @@ public:
   // postprocessing result next to the operator statistics).
   void SaveSurfaceResponseMetadata(const std::string &key,
                                    const nlohmann::json &value) const;
-  // Root only: identification v2's record of a Maxwell run (lane idv2-wire-mx, MX5b):
-  // palace.json SurfaceResponse.V2Serving and, under PatchEnergy, the per-owner file
-  // surface-response-owners.csv.
-  void SaveMaxwellServingRecord(const identv2::MaxwellRunRecord &record) const;
+  // Identification v2's record of a Maxwell run (lane idv2-wire-mx, MX5b), written on the
+  // root: palace.json SurfaceResponse.V2Serving and, under PatchEnergy, the per-owner file
+  // surface-response-owners.csv. Collective: a stop of the root's files is told on every
+  // rank of `comm` (ruling WM-R66).
+  void SaveMaxwellServingRecord(const identv2::MaxwellRunRecord &record,
+                                MPI_Comm comm) const;
   // Identification v2's held route of a Maxwell run (MX5b): null when `op` (the run's
   // PostOperator's response operator, or null) holds none; else the route, with the
   // operator's record saved (its coverage named the new route's) and the participation

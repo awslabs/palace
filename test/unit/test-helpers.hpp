@@ -65,6 +65,12 @@ namespace palace::test
 // Mpi::Print and Mpi::Warning). The standard output is restored also when f throws.
 std::string CaptureStdout(const std::function<void()> &f);
 
+// The number of fronts in the one line " STRUMPACK: the N fronts were factored by Cholesky"
+// that the root's log of one factorization holds at Verbose 2 (CaptureStdout), or 0 when it
+// holds none or more than one: the same on every process, so that a REQUIRE of it fails on
+// all of them together.
+int StrumpackCholeskyFronts(const std::string &output, MPI_Comm comm);
+
 // Deterministic pseudo-random orthonormal frames (e1, e2, normal) of planes oblique to
 // every coordinate axis.
 std::vector<std::array<mfem::Vector, 3>> ObliqueFrames(int num_frames);

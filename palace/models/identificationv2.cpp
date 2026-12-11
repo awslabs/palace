@@ -635,7 +635,7 @@ RouteIdentification(const config::ElectrostaticSolverData::ResponseCorrectionDat
   StopOnRootText(comm, table_stop);
   // PACKAGE P6, commit a4 (1): the lookup and the hand-over on every rank, once the earlier
   // stop has been told (ruling P6-R101 Q1); what it hands on (the answers and their owner
-  // rows, on every rank) is HELD for the serving after the solve (lane idv2-wire, WR-R2
+  // rows, on every rank) is HELD for the serving after the solve (WR-R2
   // Q2): with the wiring's root and P4's input on the root.
   if (version4 == nullptr)
   {

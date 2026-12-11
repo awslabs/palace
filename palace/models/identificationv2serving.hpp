@@ -24,7 +24,7 @@
 namespace palace::identv2
 {
 
-// THE SERVING OF A VERSION-4 LIBRARY (lane idv2-wire, CONTRACT-WIRING.md; rulings WR-R1,
+// THE SERVING OF A VERSION-4 LIBRARY (CONTRACT-WIRING.md; rulings WR-R1,
 // WR-R2). These declarations are the interface the Maxwell form reads too (WR-R2 (b)):
 // they change only by a ruling.
 
@@ -58,10 +58,23 @@ enum class ServedBy : std::uint8_t
   kSectionSlots = 4,       // ... SLOTS
   kSectionConductors = 5,  // ... CONDUCTORS (at that field part only)
   kRaw = 6,                // raw: its thin energy kept, counted by its word
-  kSectionUnanchored = 7   // a 3D owner no candidate of which anchors a Maxwell field
+  kSectionUnanchored = 7,  // a 3D owner no candidate of which anchors a Maxwell field
                            // (NO-SHARED-GROUP, P7-R31; WR-R4): its own station runs
+  kSectionMalformed = 8    // a 3D owner whose taken model the product cannot use
+                           // (MODEL-MALFORMED, WR-R86): its own station runs
 };
-inline constexpr std::size_t kServedByCount = 8;
+inline constexpr std::size_t kServedByCount = 9;
+static_assert(static_cast<std::size_t>(ServedBy::kSectionMalformed) + 1 == kServedByCount,
+              "kServedByCount is the number of ServedBy values: the last one plus one");
+
+// THE RUN-TIME FALLBACKS THAT SEND A 3D OWNER TO ITS OWN STATION RUNS AT EVERY FIELD PART
+// (contract 5; WR-R4, WR-R86): DRIVE, SLOTS, NO-SHARED-GROUP and MODEL-MALFORMED
+// (CONDUCTORS is one part's; NOT-BUILT is the plan's).
+constexpr bool OwnRunsAtEveryPart(ServedBy by)
+{
+  return by == ServedBy::kSectionDrive || by == ServedBy::kSectionSlots ||
+         by == ServedBy::kSectionUnanchored || by == ServedBy::kSectionMalformed;
+}
 
 // One field part: an electrostatic excitation's potential (part 0); a Maxwell field's real
 // (0) or imaginary (1) part of one mode or frequency, or the whole field (kFieldPartWhole:
@@ -98,8 +111,8 @@ struct ServedCandidate
 
 // THE OWNER'S STRETCH AS CHAINS (ruling WR-R61; the sub-slot rule's input): the cut hands a
 // window's stretch one polyline a split piece (CutOf), and two pieces of one chain that
-// meet end to end are ONE chain: a piece whose last point is another's first (within 1e-12
-// of the stretch's length: the rule of a run's end at a node) is joined to it, in the
+// meet end to end are ONE chain: a piece whose last point is another's first (exactly
+// equal: the cut hands both pieces the same point; WR-R77 (iii)) is joined to it, in the
 // pieces' order; pieces that do not meet stay apart. x y z a point.
 std::vector<std::vector<double>> JoinedStretch(std::vector<std::vector<double>> pieces);
 struct ServedPlacement
@@ -117,8 +130,8 @@ struct ServedStretch
   std::int64_t run = -1;    // its index in HandOver::runs
   ServedBy by = ServedBy::kSectionOwner;
   std::vector<std::string> builds;
-  // Per build (the order of `builds`): its contact places the lookup did not read
-  // (LookupCandidate::unread_places, WR-R54).
+  // Per piece of stretch.places_xi, per build (the order of `builds`): its contact places
+  // the lookup did not read (LookupCandidate::unread_places, WR-R54; by piece: WR-R75).
   std::vector<std::uint8_t> unread_places;
   SectionStretch stretch;
 };

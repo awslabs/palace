@@ -139,6 +139,8 @@ def job_keywords(step):
         kw.update(z_interval_max_um=step["z_interval_max_um"])
     if step.get("region_size_max_um") is not None:   # P10BC-R100: the cap ladder's rung the step was meshed with
         kw.update(region_size_max_um=step["region_size_max_um"])
+    if step.get("wall_end_extent_um") is not None:   # BF-R11, R14: the retry's wall-end bound the step was meshed with
+        kw.update(wall_end_extent_um=step["wall_end_extent_um"])
     return kw
 
 
@@ -162,11 +164,15 @@ def recheck(mdir, keep=False):
             cdev = {"clip_json": z["clip_json"]}
     w = mesh.Worker(open(os.path.join(d, "recheck-worker.log"), "a", buffering=1))
     rec = {"model": os.path.abspath(mdir), "jobs": []}
+    decided = {}   # BF-R5 (MINOR-4): tag -> the words of a first way refused HERE (valid at the build; Netgen varies)
     for tag, r, b11, kw in sel:
         s = w.job(d, tag, tuple(r), mesh.JOB_TIMEOUT_S, gap_stations=b11, **kw)
         m = json.load(open(os.path.join(d, "mesh-%s.json" % tag))) if s == "DONE" else {}
         if m.get("thick", {}).get("per_plane") and m["thick"].get("ok"):
-            mesh.join(d, tag, w.gmsh, kw.get("z_interval_max_um"))   # P10BC-R92: the join as the step's bound made it
+            try:
+                mesh.join(d, tag, w.gmsh, kw.get("z_interval_max_um"), front="front_decided_by" in b)   # R92; R185 (1)
+            except mesh.FrontDecided as e:
+                decided[tag] = "%s %s" % (e, e.decision)
         if tag in clipped and s == "DONE":
             clip.apply(cdev, d, tag)
         if tag in levels and os.path.exists(os.path.join(d, "thin-%s.msh2" % tag)):
@@ -178,6 +184,13 @@ def recheck(mdir, keep=False):
     got = {f: v[0] for f, v in keep_as_sha256(d, keep).items()}
     rec.update(equal=sorted(f for f in want if got.get(f) == want[f]), differ=sorted(f for f in want if f in got and got[f] != want[f]),
                missing=sorted(f for f in want if f not in got), wall_s=round(time.time() - t0, 2))
+    for tag, words in decided.items():   # its joined mesh was not made again: it differs, with the words
+        f = "thick-%s.msh2" % tag
+        if f in want:
+            rec["equal"], rec["missing"] = [x for x in rec["equal"] if x != f], [x for x in rec["missing"] if x != f]
+            rec["differ"] = sorted(set(rec["differ"]) | {f})
+    if decided:
+        rec["front_decided"] = decided
     rec["byte_equal"] = not rec["differ"] and not rec["missing"]
     write_json(os.path.join(mdir, "recheck.json"), rec)
     return rec

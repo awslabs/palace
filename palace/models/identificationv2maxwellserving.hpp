@@ -11,6 +11,7 @@
 #include <memory>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 #include <mfem.hpp>
 #include "models/identificationv2maxwelllines.hpp"
@@ -83,12 +84,18 @@ using MaxwellHeldWalls = std::map<std::string, MaxwellHeldWall>;
 // (ProjectWallLoad on the median form's load of that part) and the energies over the owned
 // sub-slots (OwnedSlotEnergies; the parts' sum = MaxwellSlotEnergies); `contact` the
 // contact check's departure (WM-R12 (3): ContactRunDeparture of the readable pieces against
-// V_k over the wall's largest modulus of phi - V_0).
+// V_k over the wall's largest modulus of phi - V_0); `group_departure` per group its
+// largest complex modulus |phi_c - V_k| over its sheet contacts (V; the groups' spread of
+// the served record, phase-free: M1 MINOR-2; FinishMaxwellReads takes it over A_max);
+// `own_scale` that wall's largest modulus of phi - V_0 (V; the owner's OWN wall scale, the
+// contact check's: M1 MAJOR-2 takes the reading over it, information).
 struct MaxwellPlacementField
 {
   MaxwellFieldRead read;
   PlacementField part[2];
   double contact = 0.0;
+  std::vector<double> group_departure;
+  double own_scale = 0.0;
 };
 
 // ONE PLACEMENT OF A CHUNK AFTER THE MAXWELL READ (on its owner): `refusal` the Maxwell
@@ -104,6 +111,7 @@ struct MaxwellPlacementRead
   std::size_t untiled = 0, feet_off_metal = 0, feet_beyond_thickness = 0;
   std::vector<MaxwellPlacementField> fields;
   bool sliver = false;
+  std::int64_t owner = -1;  // its placement's owner: the OwnerList ROW (Placement::owner)
 };
 
 // THE MAXWELL READ OF A WALKED CHUNK (contract 3.1 (1)-(3); collective): the visited cells'
@@ -139,6 +147,17 @@ ReadMaxwellChunk(WalkMesh &walk, const std::vector<Placement> &placements,
 std::vector<double> FinishMaxwellReads(std::vector<MaxwellPlacementRead> &reads,
                                        std::size_t fields, MPI_Comm comm);
 
+// THE 3D READS' PREMISE NUMBERS ON THE ROOT (M1 MAJOR-2 step 1, ruling WM-R57; MINORS-OWED
+// 213; information, no bar): per read placement of the rank (owner >= 0) and field, in
+// order, kOwnReadingWidth doubles: its OwnerList row (the read's `owner`; joined to a
+// record by OwnerRecord::row, never by the hand-over's index), the field, the read's loop
+// residual r (over both parts, P7M 2.9), its reading over its OWN wall scale (0 where that
+// scale is 0) and its Im share; gathered on the root in rank order (empty elsewhere).
+// Collective.
+inline constexpr std::size_t kOwnReadingWidth = 5;
+std::vector<double> MaxwellOwnReadingsOnRoot(std::span<const MaxwellPlacementRead> reads,
+                                             MPI_Comm comm);
+
 // THE MAXWELL READING'S BAR (contract 3.2; ruling P7M-R6): a placement whose reading at a
 // field exceeds 2 % of the run's A_max is CONDUCTORS at that field (both parts).
 inline constexpr double kMaxwellReadingBar = 0.02;
@@ -150,7 +169,9 @@ inline constexpr double kMaxwellReadingBar = 0.02;
 // last call. `t_um` the matching tolerance (the readable pieces' 2 t, WM-R13; set by
 // ServeMaxwellEnergies); after the last call, per field on this rank: `contact_count` the
 // owners CONDUCTORS by the contact check and those served whose wall holds a CONTACT-SLIVER
-// (in double), `contact` the largest departure that passed and the smallest refused.
+// (in double), `contact` the largest departure that passed and the smallest refused, and
+// over the block's placements `unread_rows` the contact rows the lookup's map did not read
+// and `unread_placements` the placements holding one (WM-R35; WR-R50; in double).
 struct MaxwellServingState
 {
   WalkMesh &walk;
@@ -162,6 +183,11 @@ struct MaxwellServingState
   std::vector<double> amax;
   double t_um = 0.0;
   std::vector<std::array<double, 2>> contact_count, contact;
+  double unread_rows = 0.0, unread_placements = 0.0;
+  // Every rank's 3D placements CONDUCTORS by (OwnerList row, field), sorted, on every rank
+  // after the last chunk (16 B a pair): their runs are of those fields' passes only
+  // (MAJOR-2 of the re-check).
+  std::vector<std::pair<std::int64_t, std::int64_t>> conductors_at;
 };
 
 // The consumer (collective on every call). On a chunk: ReadMaxwellChunk on its members;
@@ -172,9 +198,27 @@ struct MaxwellServingState
 // then each kept member's fields = two PlacementField a field (part f = 2 field + Re / Im),
 // both CONDUCTORS (no amplitudes, no energies) where the field's ratio exceeds
 // kMaxwellReadingBar or its contact departure kContactRunBar (WM-R12 (3), WM-R13; the
-// owners counted in `state` by cause). A DRIVE of the chunk's own (its rule points) stays
-// as it is.
+// owners counted in `state` by cause; their (OwnerList row, field) gathered on every rank
+// into `conductors_at`). A DRIVE of the chunk's own (its rule points) stays as it is.
 ChunkConsumer MaxwellChunkConsumer(MaxwellServingState &state);
+
+// THE 3D OWNERS' RUNS AND THEIR OWNERLIST ROWS ON EVERY RANK (F4; MINOR-C and MINOR-D of
+// the second re-check; collective): per stretch of the root's `plan` served by a stored
+// model its run and route.owner_row of its owner, formed on the root and broadcast: 16
+// bytes such a stretch, held on every rank for the section pass; a stop of the root (an
+// owner beyond owner_row) told on every rank. Every rank reads its own runs' passes from
+// it.
+std::map<std::int64_t, std::int64_t>
+MaxwellRowsOfRuns(const ServingPlan &plan, const ServingRoute &route, MPI_Comm comm);
+
+// THE PASS OF EACH APPLICATION A FIELD (MAJOR-2 of the first re-check): per application of
+// `pass`, per field < F, 1 where its run is of that field's own pass (the wiring's fallback
+// set): a section home's or NOT-BUILT owner's run at every field; a 3D owner's run
+// (`row_of_run`: MaxwellRowsOfRuns) at its CONDUCTORS fields (state.conductors_at) where it
+// has one, else at every field.
+std::vector<std::vector<char>>
+PassOfFields(const std::map<std::int64_t, std::int64_t> &row_of_run,
+             const SectionPass &pass, const MaxwellServingState &state, std::size_t F);
 
 // THE SERVING OF A MAXWELL RUN (commit MX4b; contract 1 S8, 3.1-3.3; rulings WM-R3, WM-R6
 // Q2, WR-R10): ServeEnergies with no scalar field and two parts a field of state.fields
@@ -190,6 +234,11 @@ struct MaxwellServedEnergies
   std::vector<MaxwellSectionScale> scales;
   std::vector<MaxwellRunCheck> run_checks;
   std::shared_ptr<WallsCensus> walls;  // the passes' walls census (E-13)
+  // THE READS' BYTES ON THIS RANK AT THE PASS'S END (M1 MAJOR-1, the stated law): the 3D
+  // reads' and the station reads' vectors (capacity x element size), the per-vertex and
+  // per-knot ones emptied once read: ~ fields x (placements x (5 G + 2 amplitudes + slots
+  // x Types) + stations x (4 G + feet)) doubles, G an entry's groups.
+  double read_bytes = 0.0;
 };
 MaxwellServedEnergies ServeMaxwellEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
                                            const ServingPlan &plan,

@@ -43,7 +43,6 @@ K_CAUSES = ("NONE", "JUNCTION-GAP", "OTHER-PLANE-METAL", "BOTH", "UNDECIDED")  #
 # lower bound); one count for every model; the builder's chain on each member's box.
 K_SOURCES = ("PRODUCT", "K-ON-REACH", "ONE-COUNT", "BUILDER-BOX")
 PORT_KIND = PR.KINDS.index("window-port")  # no problem file has it (decision 2493)
-EPS_M = entrycheck.EPS_M  # a frame's canonical zero and unit (page C3, H4)
 TIE_QUANTUM_UM = 1e-6  # 6.4: the tie key's lengths in pm
 RULE_VERSION = "10a-19i"  # the class statement of the problems (= devcut.entry.RULE_VERSION)
 SHA256_FORM = re.compile(r"[0-9a-f]{64}\Z")
@@ -445,19 +444,11 @@ def tie_key(P, R_um):
 # ---- WHAT THE BUILDER READS (the page's A and B) ----
 
 
-def _canon(m):
-    """A frame's entry in the page's canonical form (C3, H4): 0 and +-1 within EPS_M."""
-    if abs(m) <= EPS_M:
-        return 0.0
-    if abs(abs(m) - 1.0) <= EPS_M:
-        return math.copysign(1.0, m)
-    return m + 0.0
-
-
 def frames_record(P):
     """Every reading's frame in THE K RECORD'S FRAME (FrameF1's M and O: a build-frame
     point y lies at y M + O in the device): O' = (O - O_F) M_F^T, M' = M M_F^T, each a sum
-    of two products in index order, in the page's canonical form."""
+    of two products in index order, in the page's canonical form (C3 with H4:
+    devcut.entrycheck.canon_frame)."""
     F, OF = P["box"]["M"], P["box"]["O"]
     out = []
     for r in P["readings"]:
@@ -469,7 +460,7 @@ def frames_record(P):
             [M[2] * F[0] + M[3] * F[1], M[2] * F[2] + M[3] * F[3]],
         ]
         out.append(
-            dict(O=[o[0] + 0.0, o[1] + 0.0], M=[[_canon(v) for v in row] for row in m])
+            dict(O=[o[0] + 0.0, o[1] + 0.0], M=entrycheck.canon_frame(m).tolist())
         )
     return out
 

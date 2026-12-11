@@ -44,15 +44,19 @@ struct MaxwellRunPiece
 // plan's SectionStretch::owner, carried with the run); `build` the build taken; `cause`
 // '-' served, else the first that holds of DEFECT (a station read not finite, a wall not
 // anchored or a group with no readable contact run), CONTACT (the largest contact
-// departure beyond kContactRunBar, WM-R12 (3)), READING (the largest reading beyond
-// kMaxwellReadingBar of the field's scale, P7M-R6), or the application's own word (the
-// run not read); `defect` a DEFECT's sub-cause (WM-R25 Q2: NOT-ANCHORED, NO-READABLE-RUN or
-// NOT-FINITE, the first station's that holds one; '-' else); `reading` that largest
-// reading (on the sheet-plane knots, WM-R25 Q1) over the scale (NaN: a scale of 0);
-// `contact` the largest contact departure as decided; `wall_scale` (V) the wall's largest
-// |phi - V_0| at the station of that departure; `misclosure` (V) the run's largest
+// departure beyond kContactRunBar, WM-R12 (3)), FOOT (the largest difference of a foot's
+// two paths beyond kContactRunBar of the wall's scale, WM-R33), READING (the largest
+// reading beyond kMaxwellReadingBar of the field's scale, P7M-R6), or the application's own
+// word (the run not read); `defect` a DEFECT's sub-cause (WM-R25 Q2: NOT-ANCHORED,
+// NO-READABLE-RUN or NOT-FINITE, the first station's that holds one; '-' else); `reading`
+// that largest reading (on the sheet-plane knots, WM-R25 Q1) over the scale (NaN: a scale
+// of 0); `contact` the largest contact departure as decided; `wall_scale` (V) the wall's
+// largest |phi - V_0| at the station of that departure; `misclosure` (V) the run's largest
 // |(Re, Im)| misclosure of a wall's line integrals and `misclosure_rel` it over the scale;
-// the run's stretch as the run read it (`polyline`, `xi0`, `xi1`: the pairing's check).
+// the run's stretch as the run read it (`polyline`, `xi0`, `xi1`: the pairing's check);
+// `foot` the largest difference of a foot's two paths over the wall's scale, its group
+// (`foot_group`), point (`foot_point`, um, the SMP's frame) and the two paths' values
+// (`foot_paths`: Re, Im of the first, then of the second; V; NaN, -1: no foot with two).
 // By MaxwellRunEntries on that rank: the served entry's index list and key (`list`,
 // `key`: StoreIndexRow's family and key) and its wall groups' `pieces`. On the root by
 // MaxwellRunChecksOnRoot: the run's key in the hand-over (`claim`, `stretch`, `s_lo`,
@@ -66,8 +70,15 @@ struct MaxwellRunCheck
   std::string build, cause, defect = "-";
   double reading = kNaN, contact = kNaN, wall_scale = kNaN, misclosure = kNaN,
          misclosure_rel = kNaN;
+  // Over the station walls' OWN scale (M1 MAJOR-2, information): the largest reading and
+  // misclosure; the largest wall length left uncovered by pieces (um; M1 MINOR-6).
+  double reading_own = kNaN, misclosure_own = kNaN, uncovered = kNaN;
   std::vector<double> polyline;
   double xi0 = 0.0, xi1 = 0.0;
+  double foot = kNaN;
+  std::int32_t foot_group = -1;
+  std::array<double, 2> foot_point = {kNaN, kNaN};
+  std::array<double, 4> foot_paths = {kNaN, kNaN, kNaN, kNaN};
   std::string list = "-", key = "-";
   std::vector<MaxwellRunPiece> pieces;
   std::uint8_t claim = 0;

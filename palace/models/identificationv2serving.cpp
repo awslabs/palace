@@ -24,10 +24,9 @@ namespace palace::identv2
 namespace
 {
 
-constexpr const char *kPlanSite = "the serving plan (lane idv2-wire, W2)";
+constexpr const char *kPlanSite = "the serving plan";
 // A point within this share of a length of another IS that point: a run's end at a node
-// (ChainStretch: within 1e-12 L of the node's arclength) and a stretch piece's end at the
-// next piece's start (JoinedStretch: within 1e-12 of the stretch's length).
+// (ChainStretch: within 1e-12 L of the node's arclength).
 constexpr double kSameNodeRelative = 1.0e-12;
 
 [[noreturn]] void PlanDefect(const std::string &what)
@@ -222,20 +221,12 @@ std::vector<RunFacts> RunsOfStations(const HandOver &h, const HandedStations &hs
 
 std::vector<std::vector<double>> JoinedStretch(std::vector<std::vector<double>> pieces)
 {
-  double length = 0.0;
-  for (const auto &p : pieces)
-  {
-    for (std::size_t k = 3; k + 2 < p.size(); k += 3)
-    {
-      length += std::hypot(p[k] - p[k - 3], p[k + 1] - p[k - 2], p[k + 2] - p[k - 1]);
-    }
-  }
-  const double within = kSameNodeRelative * length;
-  const auto meets = [within](const std::vector<double> &a, const std::vector<double> &b)
+  // Two pieces meet where one's last point IS the other's first (WR-R77 (iii)): the cut
+  // hands both pieces the same point, so the test is exact equality.
+  const auto meets = [](const std::vector<double> &a, const std::vector<double> &b)
   {
     return a.size() >= 3 && b.size() >= 3 &&
-           std::hypot(a[a.size() - 3] - b[0], a[a.size() - 2] - b[1],
-                      a[a.size() - 1] - b[2]) <= within;
+           std::equal(a.end() - 3, a.end(), b.begin(), b.begin() + 3);
   };
   for (bool joined = true; joined;)
   {
@@ -428,9 +419,10 @@ ServingPlan PlanServing(const ServingRoute &route)
       }
       plan.placements.push_back(std::move(sp));
     }
-    else if (a.reason == LookupReason::kNotBuilt)
+    else if (a.reason == LookupReason::kNotBuilt &&
+             h.owner_runs_off[o] < h.owner_runs_off[o + 1])
     {
-      by = ServedBy::kSectionNotBuilt;
+      by = ServedBy::kSectionNotBuilt;  // without a run of its own: RAW (WR-R61 (ii))
     }
     const auto b = static_cast<std::size_t>(by);
     const std::int64_t pm = owners[o].length_pm;
@@ -490,7 +482,6 @@ ServingPlan PlanServing(const ServingRoute &route)
             fmt::format("run {}: a candidate's entry {} is not the index's", r, c.entry));
       }
       st.builds.push_back(route.builds[c.entry]);
-      st.unread_places.push_back(c.unread_places);  // WR-R54
     }
     const auto chain = static_cast<std::size_t>(facts[r].chain);
     if (st.builds.empty() || chain >= w.chains.size())
@@ -506,6 +497,20 @@ ServingPlan PlanServing(const ServingRoute &route)
       s.xi1 += std::hypot(s.polyline[i] - s.polyline[i - 3],
                           s.polyline[i + 1] - s.polyline[i - 2],
                           s.polyline[i + 2] - s.polyline[i - 1]);
+    }
+    // WR-R54, R75: the run's pieces of places not read, their starts mapped from the cells'
+    // s to the stretch's xi (um; the first 0); per piece per build, the first build's on
+    // the stretch until the pass takes its build.
+    const auto [starts, bits] = RunPlacePieces(run);
+    for (const double at : starts)
+    {
+      s.places_xi.push_back(std::clamp((at - run.s_lo) / ls * w.to_um, 0.0, s.xi1));
+    }
+    s.places_xi.front() = 0.0;
+    st.unread_places = bits;
+    for (std::size_t p = 0; p < starts.size(); p++)
+    {
+      s.unread_places.push_back(bits[p * st.builds.size()]);
     }
     // P7-R70: the reader twin's effective side (the sheet side x the sign of n_z) gives the
     // metal side of P1's sense (n_z = +e_z: metal left); the placement's s_z reads the

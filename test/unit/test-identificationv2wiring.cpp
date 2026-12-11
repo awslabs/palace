@@ -22,7 +22,9 @@
 #include <vector>
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
+#include "fixtures.hpp"
 #include "models/identificationv2.hpp"
+#include "models/identificationv2field.hpp"
 #include "models/identificationv2library.hpp"
 #include "models/identificationv2preflight.hpp"
 #include "models/identificationv2split.hpp"
@@ -685,4 +687,128 @@ TEST_CASE(
   }
   CHECK((!Mpi::Root(comm) || rows_compared > 0));
   CHECK((!Mpi::Root(comm) || (offered_total >= 2 && planted_total >= 1)));
+}
+
+TEST_CASE_METHOD(
+    test::PerRankTempDir,
+    "IdentificationV2 wiring A ROW OF THE CHECKED INDEX REFUSED AT THE READ: an "
+    "entry file removed or changed after the index stops the store read by name "
+    "(ruling WR-R75, MAJOR-1)",
+    "[identificationv2][Serial]")
+{
+  const fs::path built =
+      fs::path(PALACE_TEST_DATA_DIR) / "identificationv2" / "p6" / "store-built";
+  const Library intact = ReadLibrary(built, StoreReadOptions{});
+  REQUIRE(!intact.index.refusal);
+  REQUIRE(intact.entries.size() == 3);
+  CHECK(intact.refused.empty());
+  CHECK(RowsRefusedAtRead(intact).empty());
+  // A copy of the tree's built store: the one build of a 3D key loses its entry.json, the
+  // section's entry.json gains a byte (its sha256 no longer the index's).
+  const fs::path store = temp_dir / "store";
+  fs::copy(built, store, fs::copy_options::recursive);
+  const fs::path removed =
+      store / "3d" / "1599c8964f6933528691b7d290515cb43b3ea97e386b94f0ac563e7fa95e6199" /
+      "p6b-test-1" / "7cddf6691501a692" / "NONE" / "b0001" / "entry.json";
+  REQUIRE(fs::remove(removed));
+  const fs::path changed =
+      store / "sections" /
+      "8670efba800da5f527035148e25eeb897893108d10bdb7ee1486de00ca57647d" / "p6b-test-1" /
+      "7cddf6691501a692" / "NONE" / "b0001" / "entry.json";
+  std::ofstream(changed, std::ios::app) << " ";
+  const Library read = ReadLibrary(store, StoreReadOptions{});
+  REQUIRE(!read.index.refusal);
+  REQUIRE(read.entries.size() == 3);
+  std::vector<std::string> refused;
+  for (const auto &entry : read.entries)
+  {
+    if (entry.refusal)
+    {
+      refused.push_back(entry.build.row.name + " " + entry.refusal->check);
+    }
+  }
+  REQUIRE(refused.size() == 2);
+  CHECK(std::any_of(refused.begin(), refused.end(), [](const std::string &r)
+                    { return r.find(" JSON-SHA") != std::string::npos; }));
+  const std::string stop = RowsRefusedAtRead(read);
+  INFO(stop);
+  CHECK(stop.rfind("2 rows of the checked index are refused at the read (the library is "
+                   "not what its index says); the first: " +
+                       refused.front(),
+                   0) == 0);
+}
+
+TEST_CASE(
+    "IdentificationV2 wiring THE SECTION-FRAME GUARD: a stored facing sheet placed by "
+    "the candidate's s_z is the device's within t; a mirrored s_z, a sheet beyond t or "
+    "none at the device stops by name (review A MINOR-6)",
+    "[identificationv2][Serial]")
+{
+  // One section entry with a facing sheet at g = 3 um (R = 1.9 um: t = 0.038 um), one
+  // without. The device's facing sheet lies across the vacuum: above the own sheet where
+  // the member's substrate is below (side -1), below it where the substrate is above (+1).
+  // The heights are exact binary fractions (a planted height carries no rounding).
+  Library library;
+  library.entries.resize(2);
+  library.entries[0].build.row.name = "facing";
+  library.entries[0].section.emplace();
+  library.entries[0].section->R = 1.9, library.entries[0].section->facing = true;
+  library.entries[0].section->g = 3.0;
+  library.entries[1].build.row.name = "open";
+  library.entries[1].section.emplace();
+  library.entries[1].section->R = 1.9;
+  REQUIRE(kMatchingToleranceR * 1.9 > 9.0 / 256.0);
+  REQUIRE(kMatchingToleranceR * 1.9 < 5.0 / 128.0);
+  const double none = std::numeric_limits<double>::quiet_NaN();
+  const auto stop = [&](int side, double up, int mirror, std::size_t entry) -> std::string
+  {
+    HandedStations handed;
+    LookupStation station;
+    station.station = 7, station.substrate_side = side, station.problem.R = 1.9;
+    handed.stations.problems.push_back(station);
+    handed.facing_up_um.push_back(up);
+    StationAnswers answers;
+    answers.answers.resize(1);
+    LookupCandidate c;
+    c.entry = entry, c.placed.s_z = mirror * SectionStationSz(side);
+    answers.answers[0].candidates.push_back(c);
+    try
+    {
+      CheckSectionFrames(library, handed, answers);
+    }
+    catch (const std::logic_error &e)
+    {
+      return e.what();
+    }
+    return "";
+  };
+  for (const int side : {-1, 1})
+  {
+    const double across = -side * 3.0, out = -side;  // out: away from the substrate
+    CAPTURE(side);
+    // Served: the device's sheet at g, inside t on either side; no stored facing sheet.
+    CHECK(stop(side, across, 1, 0).empty());
+    CHECK(stop(side, across + out * 9.0 / 256.0, 1, 0).empty());
+    CHECK(stop(side, across - out * 9.0 / 256.0, 1, 0).empty());
+    CHECK(stop(side, none, 1, 1).empty());
+    CHECK(stop(side, across, -1, 1).empty());
+    // Stopped: the frame mirrored (the facing sheet placed in the substrate); the device's
+    // sheet beyond t on either side; no device sheet under a facing stored section.
+    CHECK(stop(side, across, -1, 0).rfind("SECTION-FRAME: the stored section facing ", 0) ==
+          0);
+    CHECK(!stop(side, across + out * 5.0 / 128.0, 1, 0).empty());
+    CHECK(!stop(side, across - out * 5.0 / 128.0, 1, 0).empty());
+    CHECK(!stop(side, none, 1, 0).empty());
+  }
+  // The columns: one facing height a handed station, no more answers than stations.
+  HandedStations two;
+  two.stations.problems.resize(2);
+  two.facing_up_um.resize(1);
+  CHECK_THROWS_AS(CheckSectionFrames(library, two, StationAnswers{}), std::logic_error);
+  two.facing_up_um.resize(2);
+  StationAnswers three;
+  three.answers.resize(3);
+  CHECK_THROWS_AS(CheckSectionFrames(library, two, three), std::logic_error);
+  three.answers.resize(2);
+  CHECK_NOTHROW(CheckSectionFrames(library, two, three));
 }

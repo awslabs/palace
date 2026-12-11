@@ -237,8 +237,24 @@ TEST_CASE("IdentificationV2 Maxwell serving A POTENTIAL READ AS A MAXWELL FIELD 
     }
   };
   const std::vector<const mfem::ParGridFunction *> scalars = {&V};
-  const std::vector<double> excitation = {1.0};
+  // The electrostatic route is given a drive of 1e6 V ONLY so that its round-off bar
+  // (kRoundOffBar = sqrt(eps) times the drive, WR-R83) admits this test field, whose
+  // contact potentials vary by design (its scale 0.002 V); the drive enters that route only
+  // through its bars (asserted below: the same served numbers at 2e6 V), and at 1.0 V it
+  // reads this field CONDUCTORS while the Maxwell read serves it: the two routes' bars
+  // differ by ruling (the electrostatic one round-off, the Maxwell one a physical
+  // remainder; WM-R73).
+  const std::vector<double> excitation = {1.0e6};
   const auto index = ReadStoreIndex(MaxwellStore(), MaxwellOptions());
+  const auto at_drive = [&](double drive)  // on copies: the call takes its block and held
+  {
+    auto block_copy = block;
+    auto held_copy = held;
+    return ServeStoredModels(mesh, block_copy, held_copy, MaxwellStore(), index,
+                             MaxwellOptions(), scalars, std::vector<double>{drive},
+                             settings, consumer);
+  };
+  const auto out2 = at_drive(2.0e6), out1 = at_drive(1.0);
   const auto out =
       ServeStoredModels(mesh, block, held, MaxwellStore(), index, MaxwellOptions(), scalars,
                         excitation, settings, consumer);
@@ -269,6 +285,10 @@ TEST_CASE("IdentificationV2 Maxwell serving A POTENTIAL READ AS A MAXWELL FIELD 
     REQUIRE(r.untiled == 0);
     REQUIRE(r.fields.size() == 2);
     const PlacementField &es = out[p].fields.at(0);
+    REQUIRE_FALSE(es.groups.conductors);
+    CHECK(out2.at(p).fields.at(0).amplitudes == es.amplitudes);  // bit for bit
+    CHECK(Energies(out2.at(p).fields.at(0).energies) == Energies(es.energies));
+    CHECK(out1.at(p).fields.at(0).groups.conductors);  // at 1.0 V: round-off, CONDUCTORS
     const std::string &name = block[p].candidates[0].placement.build;
     const StoredBuild &build = held.builds.at(name);
     const MaxwellHeldWall &hw = walls.at(name);
@@ -356,7 +376,8 @@ TEST_CASE("IdentificationV2 Maxwell serving THE READING AT ITS BAR after the las
     {
       auto &mf = state.reads[i].fields.emplace_back();
       mf.read.entry_amplitude = 1.0, mf.read.reading = readings[i][f];
-      mf.read.spread = {0.5};
+      mf.read.spread = {0.7};      // the core's per-part range: not the record's (MINOR-2)
+      mf.group_departure = {0.5};  // the phase-free form: the record's
       for (int p = 0; p < 2; p++)
       {
         mf.part[p].amplitudes = {1.0 + p, 2.0 * f};
@@ -410,12 +431,12 @@ TEST_CASE("IdentificationV2 Maxwell serving A MAXWELL RUN THROUGH THE SERVING'S 
   // (1e-12), field 0's imaginary part 0, the same cause and word at both fields (the
   // reading's ratio is field-free); the placements walked with their visits recorded (no
   // DRIVE: set by the function); the section home's run read through the parts and the
-  // integrand (else the section pass refuses the call; its own A_max is 0 in this fixture:
-  // the sections' known answers are MXS-1 to MXS-3); the scale per field >= the 3D pass's
-  // A_max > 0; field 1's scale, sections' A_max and A_max sqrt(5) x field 0's. This V does
-  // not hold a conductor at one potential: the reading leaves no owner or run served (a
-  // word on each; the energies of a served owner against the electrostatic route: MXT-3
-  // above, and the full runs of MX5).
+  // integrand (else the section pass refuses the call; the sections' known answers are
+  // MXS-1 to MXS-3 and MXS-9); the scale per field >= the 3D pass's A_max > 0; field 1's
+  // scale, sections' A_max and A_max sqrt(5) x field 0's. This V does not hold a conductor
+  // at one potential: the reading leaves no 3D owner served (a word on each; the section
+  // home's run is served, its own group read at its foot, WM-R33; the energies of a served
+  // owner against the electrostatic route: MXT-3 above, and the full runs of MX5).
   MPI_Comm comm = MPI_COMM_WORLD;
   const bool root = Mpi::Root(comm);
   HeldEntries all;
@@ -508,7 +529,11 @@ TEST_CASE("IdentificationV2 Maxwell serving A MAXWELL RUN THROUGH THE SERVING'S 
     CHECK((a0->record.by == b0->record.by && a0->record.word == b0->record.word));
     CHECK((a1->record.word == a0->record.word && b1->record.word == b0->record.word));
     CHECK(a0->record.by != ServedBy::kSectionDrive);
-    CHECK((!RecordServed(a0->record) && !a0->record.word.empty()));
+    // The 3D owners refused by a word; the section home's run served (WM-R33): its own
+    // group's interval [0, 5] stops short of the wall and is read at its foot.
+    const bool home = owner < 0;
+    CHECK((home ? (RecordServed(a0->record) && a0->record.word.empty())
+                : (!RecordServed(a0->record) && !a0->record.word.empty())));
   }
 }
 
@@ -655,8 +680,8 @@ TEST_CASE_METHOD(palace::test::PerRankTempDir,
   // on every rank, MaxwellRunChecksOnRoot, WriteMaxwellRunChecks: THE FILE IS BYTE-EQUAL
   // (each row formed on the rank that decides its run, gathered, sorted); one row a field,
   // the run's key from the hand-over, its entry by the index row's key and family, the same
-  // cause at both fields and not served (MX4b: this V holds no conductor at one potential;
-  // the sections' own scale is 0: the reading NaN), the thin energies its whole-field
+  // cause at both fields, served (WM-R33: its own group's interval stops short of the wall
+  // and is read at its foot), the thin energies its whole-field
   // record's (the numbers of a read run over the ranks: MXS-6); the
   // member = the stored SMP itself: every piece on one member group, no tie (the split
   // station of another stretch not read). A plan without the run: a defect, on every rank.
@@ -695,7 +720,7 @@ TEST_CASE_METHOD(palace::test::PerRankTempDir,
     CHECK((x.field == f && x.run == 0 && x.claim == 0 && x.stretch == 7));
     CHECK((x.s_lo == 0.0 && x.s_hi == 20.0));
     CHECK((x.list == "SECTION" && x.key == world.row.key && x.build == world.row.name));
-    CHECK((x.cause != "-" && x.cause == rows[0].cause));
+    CHECK((x.cause == "-" && x.cause == rows[0].cause));  // served at its foot (WM-R33)
     CHECK(((std::isnan(x.reading) && std::isnan(rows[0].reading)) ||
            std::abs(x.reading - rows[0].reading) <= 1.0e-12 * rows[0].reading));
     CHECK(x.groups.find("none") == std::string::npos);
@@ -705,6 +730,303 @@ TEST_CASE_METHOD(palace::test::PerRankTempDir,
                                   { return r.run == 0 && r.record.field.field == f; });
     REQUIRE(rec != world.whole.records.end());
     CHECK(x.thin == rec->record.thin);
+  }
+}
+
+TEST_CASE("IdentificationV2 Maxwell serving MXT-13 THE MAP'S ROWS ONLY: the contacts a "
+          "placement's map did not read are not read (ruling WM-R35; WR-R50)",
+          "[identificationv2][Serial]")
+{
+  // MX2's one-group placement and field E = -grad V (V varies over the group's contacts),
+  // read through the serving's walk twice: as it is, and with every group-0 SHEET contact
+  // but the two of lowest id put in the placement's unread_contacts (the lookup's map did
+  // not read them). Masked: at both fields and parts the gauge's root (the lowest-id one,
+  // phi 0) and V_0 = the mean of phi over the two kept contacts (to 1e-15 of its size), the
+  // group's spread that of the two alone; plain: the pooled mean over them all differs.
+  MPI_Comm comm = MPI_COMM_WORLD;
+  HeldEntries all;
+  const ServedPlacement base =
+      MaxwellServed(0, kOneGroupBuild, all, {1.0, 0.0, 0.0, 1.0}, {0.0, 0.0});
+  const StoredBuild &build = all.builds.at(kOneGroupBuild);
+  std::vector<int> group0;
+  for (std::size_t v = 0; v < build.stored.group.size(); v++)
+  {
+    (build.sheet.at(v) == 1 && build.stored.group[v] == 0) ? group0.push_back(int(v))
+                                                           : void();
+  }
+  REQUIRE(group0.size() >= 4);
+  auto serial = MaxwellBox(6);
+  mfem::ParMesh mesh(comm, serial);
+  mfem::H1_FECollection h1(4, 3);
+  mfem::ParFiniteElementSpace scalar(&mesh, &h1);
+  mfem::ParGridFunction V(&scalar);
+  mfem::FunctionCoefficient potential(BoxPotential);
+  V.ProjectCoefficient(potential);
+  mfem::ND_FECollection nd(4, 3);
+  mfem::ParFiniteElementSpace vector(&mesh, &nd);
+  mfem::ParGridFunction E(&vector), E2(&vector);
+  mfem::VectorFunctionCoefficient field(3, BoxField);
+  E.ProjectCoefficient(field);
+  E2 = E;
+  E2 *= 2.0;
+  const MaxwellFieldParts parts[2] = {{&E, nullptr}, {&E, &E2}};
+  const auto settings = MaxwellSettings();
+  const MaxwellFeet feet;  // this wall holds no R2.3 segment
+  const std::vector<const mfem::ParGridFunction *> scalars = {&V};
+  const auto index = ReadStoreIndex(MaxwellStore(), MaxwellOptions());
+  const auto read = [&](std::vector<int> unread)
+  {
+    std::vector<ServedPlacement> block;
+    if (Mpi::Root(comm))
+    {
+      block = {base};
+      block[0].candidates.at(0).placement.unread_contacts = std::move(unread);
+    }
+    WalkMesh walk(mesh);
+    MaxwellHeldWalls walls;
+    std::vector<MaxwellPlacementRead> reads(block.size());
+    const ChunkConsumer consumer = [&](const WalkedChunk &chunk)
+    {
+      if (chunk.last)
+      {
+        return;
+      }
+      auto r =
+          ReadMaxwellChunk(walk, chunk.placements, chunk.located, chunk.walked, chunk.held,
+                           walls, parts, settings.walk.tau, feet, settings.t_um);
+      for (std::size_t p = 0; p < r.size(); p++)
+      {
+        reads[chunk.members[p]] = std::move(r[p]);
+      }
+    };
+    HeldEntries held;
+    ServeStoredModels(mesh, block, held, MaxwellStore(), index, MaxwellOptions(), scalars,
+                      std::vector<double>{1.0}, settings, consumer);
+    return reads;
+  };
+  const auto plain = read({});
+  const auto masked = read(std::vector<int>(group0.begin() + 2, group0.end()));
+  if (!Mpi::Root(comm))
+  {
+    return;
+  }
+  REQUIRE((plain.size() == 1 && masked.size() == 1));
+  REQUIRE((plain[0].refusal.empty() && masked[0].refusal.empty()));
+  REQUIRE((plain[0].fields.size() == 2 && masked[0].fields.size() == 2));
+  const auto v0 = static_cast<std::size_t>(group0[0]),
+             v1 = static_cast<std::size_t>(group0[1]);
+  for (std::size_t f = 0; f < 2; f++)
+  {
+    for (int p = 0; p < 2; p++)
+    {
+      CAPTURE(f, p);
+      const auto &m = masked[0].fields[f].read, &a = plain[0].fields[f].read;
+      // The per-vertex potentials are emptied once the load is formed (M1 MAJOR-1): the
+      // masked gauge is read from V (below) and the groups' departures.
+      CHECK((m.phi[p].empty() && a.phi[p].empty()));
+      CHECK(((f == 0 && p == 1) || std::abs(a.V[p].at(0) - m.V[p].at(0)) > 1.0e-9));
+    }
+    const auto &m = masked[0].fields[f].read, &a = plain[0].fields[f].read;
+    CHECK(m.spread.at(0) < a.spread.at(0));
+    CHECK(masked[0].fields[f].group_departure.at(0) <
+          plain[0].fields[f].group_departure.at(0));
+  }
+  (void)v0, (void)v1;
+}
+
+namespace
+{
+// The fresh review's fields (review-m1/cases/rv-serving.cpp): a gradient weak near x0 plus
+// a rotation of strength beta about (x1, 0), or a plane wave E0 x e^{-i k z}; times the
+// unit phase e^{i theta}.
+struct PhaseField
+{
+  double grad = 0.0, beta = 0.0, k = 0.0, theta = 0.0;
+};
+void PhaseEval(const PhaseField &f, const mfem::Vector &x, mfem::Vector &re,
+               mfem::Vector &im)
+{
+  constexpr double x0 = -12.0, x1 = 12.0, eps = 0.02, s = 0.002, l2 = 64.0;
+  const double e = std::exp(-(x(0) - x0) * (x(0) - x0) / l2);
+  const double w = eps + (1.0 - eps) * e, dw = -(1.0 - eps) * 2.0 * (x(0) - x0) / l2 * e;
+  const double g = (0.3 * x(2) - 0.2 * x(0) + 0.1 * x(1)) / 30.0, E0 = s / 30.0;
+  const double gr[3] = {-s * (dw * g + w * (-0.2 / 30.0)), -s * w * (0.1 / 30.0),
+                        -s * w * (0.3 / 30.0)};
+  const double rot[3] = {-x(1), x(0) - x1, 0.0};
+  for (int i = 0; i < 3; i++)
+  {
+    const double a = f.grad * gr[i] + f.beta * rot[i] +
+                     ((i == 0 && f.k > 0.0) ? E0 * std::cos(f.k * x(2)) : 0.0);
+    const double b = (i == 0 && f.k > 0.0) ? -E0 * std::sin(f.k * x(2)) : 0.0;
+    re(i) = std::cos(f.theta) * a - std::sin(f.theta) * b;
+    im(i) = std::sin(f.theta) * a + std::cos(f.theta) * b;
+  }
+}
+}  // namespace
+
+// A UNIT PHASE CHANGES NO NUMBER OF A READ (M1 MINOR-2, MAJOR-2; M2 m11): three placements
+// (the reviewer's) read a gradient with a loop and a plane wave, each also times e^{0.7 i}
+// (and the first times e^{2.4 i}): the served energies, the loop residual r, the reading
+// over the wall's own scale, the Im share and the record's groups' spread (the same on both
+// parts) are equal to round-off.
+TEST_CASE("IdentificationV2 Maxwell serving A UNIT PHASE: energies, r, the own-scale "
+          "reading, the Im share and the spread unchanged",
+          "[identificationv2][Serial][Parallel]")
+{
+  MPI_Comm comm = MPI_COMM_WORLD;
+  const double k = 1.0e-2 / 1.9;
+  const std::vector<PhaseField> list = {
+      {1, 1e-7, 0, 0}, {1, 1e-7, 0, 0.7}, {1, 1e-7, 0, 2.4}, {0, 0, k, 0}, {0, 0, k, 0.7}};
+  HeldEntries held;
+  std::vector<ServedPlacement> block;
+  if (Mpi::Root(comm))
+  {
+    block = {MaxwellServed(0, kThreeGroupBuild, held, {1.0, 0.0, 0.0, 1.0}, {-12.0, 0.0}),
+             MaxwellServed(1, kThreeGroupBuild, held, {1.0, 0.0, 0.0, 1.0}, {12.0, 0.0}),
+             MaxwellServed(2, kOneGroupBuild, held, {1.0, 0.0, 0.0, 1.0}, {12.0, 9.0})};
+  }
+  auto serial = MaxwellBox(6);
+  mfem::ParMesh mesh(comm, serial);
+  mfem::ND_FECollection nd(2, 3);
+  mfem::ParFiniteElementSpace vector(&mesh, &nd);
+  std::vector<std::unique_ptr<mfem::ParGridFunction>> gf;
+  std::vector<MaxwellFieldParts> parts;
+  for (const auto &f : list)
+  {
+    for (int p = 0; p < 2; p++)
+    {
+      mfem::VectorFunctionCoefficient c(3,
+                                        [f, p](const mfem::Vector &x, mfem::Vector &v)
+                                        {
+                                          mfem::Vector re(3), im(3);
+                                          PhaseEval(f, x, re, im);
+                                          v = (p == 0) ? re : im;
+                                        });
+      gf.push_back(std::make_unique<mfem::ParGridFunction>(&vector));
+      gf.back()->ProjectCoefficient(c);
+    }
+    parts.push_back({gf[gf.size() - 2].get(), gf.back().get()});
+  }
+  mfem::H1_FECollection h1(1, 3);
+  mfem::ParFiniteElementSpace scalar(&mesh, &h1);
+  mfem::ParGridFunction V(&scalar);
+  V = 0.0;
+  WalkMesh walk(mesh);
+  MaxwellHeldWalls walls;
+  std::vector<MaxwellPlacementRead> reads(block.size());
+  const auto settings = MaxwellSettings();
+  const MaxwellFeet feet;
+  const ChunkConsumer consumer = [&](const WalkedChunk &chunk)
+  {
+    if (chunk.last)
+    {
+      return;
+    }
+    auto r =
+        ReadMaxwellChunk(walk, chunk.placements, chunk.located, chunk.walked, chunk.held,
+                         walls, parts, settings.walk.tau, feet, settings.t_um);
+    for (std::size_t p = 0; p < r.size(); p++)
+    {
+      reads[chunk.members[p]] = std::move(r[p]);
+    }
+  };
+  const std::vector<const mfem::ParGridFunction *> scalars = {&V};
+  const std::vector<double> excitation = {1.0};
+  const auto index = ReadStoreIndex(MaxwellStore(), MaxwellOptions());
+  ServeStoredModels(mesh, block, held, MaxwellStore(), index, MaxwellOptions(), scalars,
+                    excitation, settings, consumer);
+  FinishMaxwellReads(reads, list.size(), comm);
+  double wrong = 0.0, compared = 0.0;
+  const auto near = [](double a, double b)
+  { return std::abs(a - b) <= 1.0e-10 * std::max(std::abs(a), std::abs(b)) + 1.0e-300; };
+  for (const auto &r : reads)
+  {
+    if (r.fields.size() != list.size())
+    {
+      continue;  // a placement not read here (its owner's rank holds it)
+    }
+    for (const auto &[a, b] : std::vector<std::pair<int, int>>{{0, 1}, {0, 2}, {3, 4}})
+    {
+      const auto &x = r.fields[a], &y = r.fields[b];
+      const auto own = [](const MaxwellPlacementField &z)
+      { return z.own_scale > 0.0 ? z.read.reading / z.own_scale : 0.0; };
+      bool same = near(x.read.r, y.read.r) && near(own(x), own(y)) &&
+                  x.read.phi[0].empty() && x.read.phi[1].empty() &&  // M1 MAJOR-1
+                  std::abs(x.read.imaginary_share - y.read.imaginary_share) <= 1.0e-10 &&
+                  x.part[0].groups.spread == x.part[1].groups.spread &&
+                  x.part[0].energies.size() == y.part[0].energies.size() &&
+                  x.group_departure.size() == y.group_departure.size();
+      for (std::size_t g = 0; same && g < x.group_departure.size(); g++)
+      {
+        same = near(x.group_departure[g], y.group_departure[g]) &&
+               near(x.part[0].groups.spread[g], y.part[0].groups.spread[g]);
+      }
+      for (std::size_t i = 0; same && i < x.part[0].energies.size(); i++)
+      {
+        same = near(x.part[0].energies[i].energy + x.part[1].energies[i].energy,
+                    y.part[0].energies[i].energy + y.part[1].energies[i].energy);
+      }
+      wrong += same ? 0.0 : 1.0;
+      compared += 1.0;
+    }
+  }
+  Mpi::GlobalSum(1, &wrong, comm);
+  Mpi::GlobalSum(1, &compared, comm);
+  CHECK(compared > 0.0);
+  CHECK(wrong == 0.0);
+}
+
+TEST_CASE("IdentificationV2 Maxwell serving THE 3D OWNERS' RUNS ON EVERY RANK "
+          "(MaxwellRowsOfRuns) and EACH APPLICATION'S PASS A FIELD (PassOfFields)",
+          "[identificationv2][Serial][Parallel]")
+{
+  // MINOR-C and MINOR-D of the second re-check: the plan is the root's alone; every rank
+  // receives the 3D-served stretches' (run, OwnerList row) pairs only (runs 5 and 7; the
+  // section owner's run 6 has none); an owner beyond owner_row stops every rank. Then each
+  // application's pass a field: a 3D owner's run at its CONDUCTORS fields where it has one
+  // (row 41 at field 1), else at every field (row 40), a section run and an application of
+  // no stretch at every field. Would fail: the pairs formed on every rank's empty plan, a
+  // section run sent with row -1 and read, the mask inverted or read by owner, not by run.
+  MPI_Comm comm = MPI_COMM_WORLD;
+  ServingPlan plan;
+  ServingRoute route;
+  route.owner_row = {40, 41};
+  if (Mpi::Root(comm))
+  {
+    plan.stretches.resize(3);
+    plan.stretches[0].run = 5, plan.stretches[0].owner = 1;
+    plan.stretches[0].by = ServedBy::kStoredModel;
+    plan.stretches[1].run = 6, plan.stretches[1].by = ServedBy::kSectionOwner;
+    plan.stretches[2].run = 7, plan.stretches[2].owner = 0;
+    plan.stretches[2].by = ServedBy::kStoredModel;
+  }
+  const auto rows = MaxwellRowsOfRuns(plan, route, comm);
+  CHECK(rows == std::map<std::int64_t, std::int64_t>{{5, 41}, {7, 40}});
+  ServingPlan beyond = plan;
+  if (Mpi::Root(comm))
+  {
+    beyond.stretches[2].owner = 2;  // owner_row holds two owners
+  }
+  CHECK_THROWS(MaxwellRowsOfRuns(beyond, route, comm));
+  auto serial = MaxwellBox(2);
+  mfem::ParMesh mesh(comm, serial);
+  WalkMesh walk(mesh);
+  MaxwellServingState state = {walk, {}, 0.0, nullptr, {}, {}, {}};
+  state.conductors_at = {{41, 1}};
+  std::vector<SectionStretch> stretches(3);
+  stretches[0].owner = 5, stretches[1].owner = 6, stretches[2].owner = 7;  // their runs
+  std::vector<StretchStations> stations;
+  HeldEntries held;
+  std::vector<StretchApplication> applications(4);
+  applications[0].stretch = 0, applications[1].stretch = 1;
+  applications[2].stretch = 2, applications[3].stretch = 9;
+  const SectionPass pass{stretches, stations, held, applications};
+  const auto in = PassOfFields(rows, pass, state, 3);
+  REQUIRE(in.size() == 4u);
+  CHECK(in[0] == std::vector<char>{0, 1, 0});
+  for (std::size_t a = 1; a < 4; a++)
+  {
+    CHECK(in[a] == std::vector<char>{1, 1, 1});
   }
 }
 

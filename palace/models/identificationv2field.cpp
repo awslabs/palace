@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <exception>
 #include <fstream>
 #include <iterator>
 #include <limits>
@@ -2589,36 +2590,53 @@ StoreIndex IndexRowsOfNames(const StoreIndex &index, const fs::path &store,
   for (const auto &name : names)
   {
     PutText(asked, name);
-    if (const auto parent = BoxParentOf(store, name))
+    if (const auto parent = BoxParentOf(store, name))  // never throws
     {
       PutText(asked, *parent);
     }
   }
+  // A failure of the root's rows or of a rank's parse is thrown after the collectives below
+  // (review A, MINOR-7): every rank takes part in them, the caller tells the stop on every
+  // rank.
+  std::exception_ptr failed;
   Mpi::LargeGatherPlan plan;
   const auto all = Mpi::GatherLarge(asked, 0, comm, &plan);
   std::vector<char> header, rows;
   std::vector<std::int64_t> counts(plan.counts.size(), 0);
   if (Mpi::Root(comm))
   {
-    header = IndexHeaderBytes(index);
-    std::map<std::string, std::vector<std::size_t>> rows_of;  // each name's rows, in order
-    for (std::size_t r = 0; r < index.rows.size(); r++)
+    try
     {
-      rows_of[index.rows[r].name].push_back(r);
+      header = IndexHeaderBytes(index);
+      std::map<std::string, std::vector<std::size_t>> rows_of;  // each name's rows
+      for (std::size_t r = 0; r < index.rows.size(); r++)
+      {
+        rows_of[index.rows[r].name].push_back(r);
+      }
+      for (std::size_t q = 0; q < counts.size(); q++)
+      {
+        const auto start = rows.size(), at = static_cast<std::size_t>(plan.offsets[q]);
+        PutRowsAsked(index, rows_of, all, at, at + static_cast<std::size_t>(plan.counts[q]),
+                     rows);
+        counts[q] = static_cast<std::int64_t>(rows.size() - start);
+      }
     }
-    for (std::size_t q = 0; q < counts.size(); q++)
+    catch (...)
     {
-      const auto start = rows.size(), at = static_cast<std::size_t>(plan.offsets[q]);
-      PutRowsAsked(index, rows_of, all, at, at + static_cast<std::size_t>(plan.counts[q]),
-                   rows);
-      counts[q] = static_cast<std::int64_t>(rows.size() - start);
+      failed = std::current_exception();
+      header.clear(), rows.clear(), std::fill(counts.begin(), counts.end(), 0);
     }
   }
   auto bytes = static_cast<std::int64_t>(header.size());
   Mpi::Broadcast(1, &bytes, 0, comm);
   header.resize(static_cast<std::size_t>(bytes));
   Mpi::Broadcast(static_cast<int>(bytes), header.data(), 0, comm);
-  return IndexOfBytes(header, Mpi::ScattervLarge(rows, counts, 0, comm));
+  auto scattered = Mpi::ScattervLarge(rows, counts, 0, comm);
+  if (failed)
+  {
+    std::rethrow_exception(failed);
+  }
+  return IndexOfBytes(header, scattered);
 }
 
 std::vector<std::int64_t> PlacementWork(const fs::path &store, const StoreIndex &index,
@@ -2850,12 +2868,18 @@ GroupPotentials ReadGroupPotentials(const StoredBuild &build,
                            : std::numeric_limits<double>::quiet_NaN();
     }
   }
-  const double bar =
-      kGroupSpreadBar * std::max(std::abs(excitation_potential), kGroupSpreadFloor);
+  const double drive = std::abs(excitation_potential);
+  const double bar = kRoundOffBar * drive;  // WR-R83: over the drive, no floor
   for (std::size_t k = 0; k < G; k++)
   {
     read.conductors = read.conductors || !std::isfinite(read.potential[k]) ||
                       !std::isfinite(read.spread[k]) || read.spread[k] > bar;
+    if (std::isfinite(read.spread[k]))
+    {
+      const double r = (read.spread[k] > 0.0) ? read.spread[k] / drive : 0.0;
+      read.spread_over_drive =
+          std::isnan(read.spread_over_drive) ? r : std::max(read.spread_over_drive, r);
+    }
   }
   return read;
 }

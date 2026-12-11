@@ -62,22 +62,56 @@ void ElementVectorShapeCache::GetVectorValue(const mfem::ParGridFunction &U,
     slot = &s;
   }
 
-  // The rest of MFEM's evaluation, unchanged: the element's (or the face neighbour's) dofs
-  // and their transformation, then the shapes' transposed product.
-  mfem::Array<int> vdofs;
-  mfem::DofTransformation doftrans;
-  mfem::Vector loc_data;
-  if (neighbor < 0)
+  // The rest of MFEM's evaluation: the element's (or the face neighbour's) dofs of U and
+  // their transformation, gathered once for the samples of the element, then the shapes'
+  // transposed product.
+  const std::size_t number =
+      field_numbers.try_emplace(&U, field_numbers.size()).first->second;
+  LocalData *local = nullptr;
+  for (auto &l : local_data)
   {
-    fespace.GetElementVDofs(T.ElementNo, vdofs, doftrans);
-    U.GetSubVector(vdofs, loc_data);
+    if (l.fespace == &fespace && l.element == T.ElementNo)
+    {
+      local = &l;
+      break;
+    }
+  }
+  if (!local)
+  {
+    local = &local_data[next_local];
+    next_local = (next_local + 1) % local_data.size();
+    local->fespace = &fespace;
+    local->element = T.ElementNo;
+    std::fill(local->held.begin(), local->held.end(), 0);
+  }
+  if (local->data.size() <= number)
+  {
+    local->data.resize(number + 1);
+    local->held.resize(number + 1, 0);
+  }
+  mfem::Vector &loc_data = local->data[number];
+  if (local->held[number])
+  {
+    gathered_reused++;
   }
   else
   {
-    fespace.GetFaceNbrElementVDofs(neighbor, vdofs, doftrans);
-    U.FaceNbrData().GetSubVector(vdofs, loc_data);
+    mfem::Array<int> vdofs;
+    mfem::DofTransformation doftrans;
+    if (neighbor < 0)
+    {
+      fespace.GetElementVDofs(T.ElementNo, vdofs, doftrans);
+      U.GetSubVector(vdofs, loc_data);
+    }
+    else
+    {
+      fespace.GetFaceNbrElementVDofs(neighbor, vdofs, doftrans);
+      U.FaceNbrData().GetSubVector(vdofs, loc_data);
+    }
+    doftrans.InvTransformPrimal(loc_data);
+    local->held[number] = 1;
+    gathered++;
   }
-  doftrans.InvTransformPrimal(loc_data);
   val.SetSize(slot->shape.Width());
   slot->shape.MultTranspose(loc_data, val);
 }

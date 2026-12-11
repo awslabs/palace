@@ -5,8 +5,9 @@ mesh_model.py): the base attempt and the one retry by rule (devcut.mesh), then t
 recipe with r divided, the same cut, rule F3 in every mesh, the same gates; a level that fails ends the model), the cause
 of a model that does not build as a NUMBER (S1.57's reason word, the kind, the cause chain per attempt, the sizes), and
 THE BUILD RECORD (MODEL_DIR/build.json): every attempt's gates with G7's h_max / R, the recipe's constants, the stamps of
-4.7, P10c's junction-gap class with its K-160 flag and the departures (D-jgap-1); the meshes kept as sha256 + bytes (DISK
-rule 3) and removed unless asked to keep them.
+4.7 with the rule version the builders ran with (stamps.rule_version = devcut.entry.RULE_VERSION, MINORS-OWED 156: the run
+harness compares it with the store's index), P10c's junction-gap class with its K-160 flag and the departures (D-jgap-1); the
+meshes kept as sha256 + bytes (DISK rule 3) and removed unless asked to keep them.
     build_model(MODEL_DIR, R, kind, levels)   (MODEL_DIR/device.npz, row.json; meshes in MODEL_DIR/mesh/w0000)"""
 import json
 import os
@@ -18,6 +19,7 @@ import shapely.errors
 
 from . import capwidth, clip, gates, jgap, mesh, recipe, records, vzone, window
 from .cut import PAD_UM
+from .entry import RULE_VERSION
 
 LEVEL_TIMEOUT_S = 1100.0  # a level's mesh job longer than this is stopped: class TIMEOUT
 
@@ -39,6 +41,8 @@ def level(w, dev, d, tag, numbers, from_tag, R, gap_stations=False, vertex_zones
     kw.update(z_interval_max_um=recipe.WALL_DZ_MAX_R * R)   # P10BC-R85 (2): the wall bound in every thick mesh
     if w.region_size_max_um is not None:  # P10BC-R100: the cap ladder's rung of this build (um)
         kw.update(region_size_max_um=w.region_size_max_um)
+    if w.wall_end_extent_um is not None:  # BF-R11, R14: the retry's wall-end bound (um)
+        kw.update(wall_end_extent_um=w.wall_end_extent_um)
     s, m, rep = mesh.mesher_record(w, lambda: w.job(d, tag, numbers, LEVEL_TIMEOUT_S, gap_stations=gap_stations, **kw),
                                    d, tag)
     rec = {"tag": tag, "from_tag": from_tag, "recipe": list(numbers), "gap_stations": bool(gap_stations),
@@ -46,6 +50,8 @@ def level(w, dev, d, tag, numbers, from_tag, R, gap_stations=False, vertex_zones
            "vertex_ladder_um": vertex_ladder_um, "z_interval_max_um": kw["z_interval_max_um"]}   # NL-R7: the law, the ladder
     if "region_size_max_um" in kw:
         rec["region_size_max_um"] = kw["region_size_max_um"]
+    if "wall_end_extent_um" in kw:
+        rec["wall_end_extent_um"] = kw["wall_end_extent_um"]
     if gap_field is not None:
         rec["gap_field"] = gap_field
     if vertex_zones:
@@ -57,8 +63,10 @@ def level(w, dev, d, tag, numbers, from_tag, R, gap_stations=False, vertex_zones
     if s == "DONE":       # the mesher's own record (a DONE without it is WORKER-DIED: mesh.mesher_record)
         rec["mesh"] = m
         if rec["mesh"]["thick"].get("per_plane") and rec["mesh"]["thick"]["ok"]:
-            rec["join"] = mesh.join(d, tag, w.gmsh, kw["z_interval_max_um"])
-        ok = rec["mesh"]["thick"]["ok"] and (not rec.get("join") or rec["join"]["ok"])
+            rec["join"] = mesh.join(d, tag, w.gmsh, kw["z_interval_max_um"], front=w.join_front)   # R185 (1)
+        ok = rec["mesh"]["thick"]["ok"] and rec["mesh"]["thin"]["ok"]   # BF-R12: both legs by the mesher's own record
+        join_ok = not rec.get("join") or rec["join"]["ok"]
+        ok = ok and join_ok
         lost = mesh.lost_legs(d, tag, rec["mesh"]) if ok else []   # P10BC-R169b: a mesh lost is never gated
         if ok and not lost:
             try:
@@ -77,7 +85,7 @@ def level(w, dev, d, tag, numbers, from_tag, R, gap_stations=False, vertex_zones
         elif lost:
             rec["gates"] = {"pass": False, "failed": ["MESH-LOST"], "lost": lost}
         else:
-            rec["gates"] = {"pass": False, "failed": [rec["join"].get("word", "JOIN") if rec.get("join") else "NO-MESH"]}
+            rec["gates"] = {"pass": False, "failed": ["NO-MESH" if join_ok else rec["join"].get("word", "JOIN")]}
         th = os.path.join(d, "thin-%s.msh2" % tag)
         if os.path.exists(th):
             os.remove(th)
@@ -205,10 +213,10 @@ def junction_gap_record(base, built):
     return rec, [recipe.JGAP_DEPARTURE] if built and jg["class"] else []
 
 
-def window_at(dev, mdir, d, R, zkeep_r):
+def window_at(dev, mdir, d, R, zkeep_r, first_row=None):
     """the window builder's inputs in D at the depth ladder's rung ZKEEP_R (P10BC-R85 (1)): made where absent; inputs made at
     another rung (facts.json's z_keep_R) are removed first with every mesh of D (the worker's log stays); inputs that carry
-    no rung (planted before the ladder) are kept as they are."""
+    no rung (planted before the ladder) are kept as they are. FIRST_ROW (BF-R19 (1)): the wall-row retry's walls."""
     fp = os.path.join(d, "facts.json")
     if os.path.exists(fp):
         with open(fp) as f:
@@ -216,7 +224,8 @@ def window_at(dev, mdir, d, R, zkeep_r):
                 return
         clear_window(d)
     try:
-        window.main(dev, os.path.join(mdir, "row.json"), 0, d, PAD_UM, R, zkeep_r)
+        window.main(dev, os.path.join(mdir, "row.json"), 0, d, PAD_UM, R, zkeep_r,
+                    **({"first_row": first_row} if first_row is not None else {}))   # none when off: today's call
     except shapely.errors.ShapelyError as e:   # P10BC-R118 (4): the window or corner cut's geometry raised: named
         raise window.CutGeometryError(e) from e
 
@@ -229,6 +238,23 @@ def clear_window(d):
             shutil.rmtree(p)
         else:
             os.remove(p)
+
+
+def first_pass_joins(d):
+    """P10BC-R185 (1): the joins the first way made in D before a level's crash decided the model's one way (information,
+    read before D is cleared): {tag: {join_method, cavity_tets_new, min_sicn_cavity, gates_failed}} from each join-TAG.json
+    and gates-TAG.json (the crashed level has no join record: its children's are removed before each child)."""
+    out = {}
+    for n in sorted(f for f in os.listdir(d) if f.startswith("join-") and f.endswith(".json")):
+        tag = n[len("join-"):-len(".json")]
+        with open(os.path.join(d, n)) as f:
+            j = json.load(f).get("record") or {}
+        g = os.path.join(d, "gates-%s.json" % tag)
+        out[tag] = {k: j.get(k) for k in ("join_method", "cavity_tets_new", "min_sicn_cavity")}
+        if os.path.exists(g):
+            with open(g) as f:
+                out[tag]["gates_failed"] = json.load(f).get("failed")
+    return out
 
 
 def depth_refusal(rec):
@@ -244,20 +270,32 @@ def depth_refusal(rec):
     return None
 
 
-def build_at_depth(mdir, R, kind, profile, levels, keep_meshes, zkeep_r, refused, cap_um=None, check_level=None):
+def build_at_depth(mdir, R, kind, profile, levels, keep_meshes, zkeep_r, refused, cap_um=None, check_level=None,
+                   front_decided=None, wall_end_um=None, wall_row_um=None):
     """the meshes of one cut model (MODEL_DIR/device.npz and row.json from devcut.cut) by the recipe at the depth ladder's rung
     ZKEEP_R (REFUSED: the rungs the graded sweep refused before it; devcut.build.build_model walks the ladder): the window
     builder's inputs at that rung, the base and the one retry, the levels asked and, for a cut of the junction-gap class, its gap
     check leg (NL-R13; its fixed gap in every mesh, NL-R12); CAP_UM (P10BC-R100): the cap ladder's rung, every thick mesh's
-    region plan size max (None: no cap); CHECK_LEVEL (P10BC-R104 (3)): the check sample's third level (buildlist.THIRD_LEVEL),
+    region plan size max (None: no cap); WALL_END_UM (BF-R11, R14): the cap retry's wall-end bound, every thick mesh's
+    wall_end_extent_um (None: none, today's job lines); WALL_ROW_UM (BF-R19 (1)): the wall-row retry's first row, B2r's walls
+    placed with window.main's first_row (None: today's walls); CHECK_LEVEL (P10BC-R104 (3)): the check sample's third
+    level (buildlist.THIRD_LEVEL),
     whose failure is recorded on its level (cap: CAP; not_built: its gates) and is no cause; returns and writes
-    MODEL_DIR/build.json."""
+    MODEL_DIR/build.json. P10BC-R185 (1), ONE WAY A MODEL, DECIDED HERE ALONE: where a join's first way dies by SIGSEGV in
+    the cavity's mesher twice, or (BF-R1) makes a cavity mesh the join's checks refuse, or (BF-R5) meets Delaunay's
+    refusal of its boundary recovery (devcut.mesh.FrontDecided: the
+    base, its retry, a level, its retry, the check sample's third
+    level or the gap check leg), the window is cleared (every input and mesh of this build, as a new rung) and the model
+    is built again, FRONT_DECIDED (that level's record, front_decided_by) given: a fresh worker, every join by the front."""
     t0 = time.time()
     d = os.path.join(mdir, "mesh", "w0000")
     rec = {"model": os.path.abspath(mdir), "start": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "kind": kind,
            "R_um": R, "levels_asked": list(levels), "levels": [], "recipe": recipe.constants(), "gate_bars": gates.bars(),
-           "stamps": records.stamps(), "junction_gap_class": False,   # P10BC-R75: the class, ONE boolean (set below)
+           "stamps": dict(records.stamps(), rule_version=RULE_VERSION),   # MINORS-OWED 156: the rule version built by
+           "junction_gap_class": False,   # P10BC-R75: the class, ONE boolean (set below)
            "depth": {"z_keep_R": zkeep_r, "depth_um": max(3.0 * R, zkeep_r * R) + PAD_UM, "refused": list(refused)}}
+    if front_decided is not None:   # P10BC-R185 (1): the level whose first way's crash decided the model's one way
+        rec["front_decided_by"] = front_decided
     try:
         recipe.check_profile(profile)
     except recipe.ProfileRefused as e:  # C3: refused by name, nothing meshed
@@ -287,18 +325,32 @@ def build_at_depth(mdir, R, kind, profile, levels, keep_meshes, zkeep_r, refused
         return rec
     os.makedirs(d, exist_ok=True)
     dev = gates.DeviceIndex(os.path.join(mdir, "device.npz"))
-    w = mesh.Worker(open(os.path.join(d, "worker.log"), "a", buffering=1), region_size_max_um=cap_um)
+    w = mesh.Worker(open(os.path.join(d, "worker.log"), "a", buffering=1), region_size_max_um=cap_um,
+                    **({"wall_end_extent_um": wall_end_um} if wall_end_um is not None else {}),   # BF-R11, R14
+                    **({"join_front": True} if front_decided is not None else {}))   # none when off: today's call
+
+    def by_the_front(e):   # P10BC-R185 (1): the model built again in a cleared window, every join by the front
+        if front_decided is not None:   # the front's build never raises it: a second decision is the code's own fault
+            raise e
+        w.stop()
+        decided = dict(e.decision, first_pass=first_pass_joins(d), first_pass_wall_s=round(time.time() - t0, 2))
+        clear_window(d)
+        return build_at_depth(mdir, R, kind, profile, levels, keep_meshes, zkeep_r, refused, cap_um, check_level, decided,
+                              wall_end_um, wall_row_um)
     try:
-        window_at(dev, mdir, d, R, zkeep_r)
+        window_at(dev, mdir, d, R, zkeep_r, **({"first_row": wall_row_um} if wall_row_um is not None else {}))   # BF-R19 (1)
         rec["base"] = {k: v for k, v in mesh.base_and_retry(w, dev, d, R).items() if k != "facts"}
         rec["junction_gap_class"] = bool((rec["base"].get("junction_gap") or {}).get("class"))   # the sentence's, jgap
+    except mesh.FrontDecided as e:   # the base or its retry
+        return by_the_front(e)
     except records.GmshRefused as e:  # P10BC-R24: the worker's Gmsh refused by name, nothing meshed
         n = {"reason": "STAMP", "word": "GMSH", "kind": kind, "cause": "GMSH", "cause_chain": str(e), "sizes": []}
         rec["stamps"].update(gmsh=dict(w.gmsh), versions=records.lock_check(w.gmsh.get("GMSH_VERSION")))
         rec.update(cause="GMSH", built=False, meshes={}, number=n)
         records.write_json(os.path.join(mdir, "build.json"), rec)
         return rec
-    except (window.UnionError, window.DieError, window.CutGeometryError) as e:  # B14: UNION; B13: DIE-*; CUT-GEOMETRY
+    except (window.UnionError, window.DieError, window.CutGeometryError, window.PocketError) as e:  # B14 UNION; B13 DIE-*;
+        # CUT-GEOMETRY; D1 (BF-R19 (3)) POCKET-*
         w.stop()
         word = str(e).split(":")[0]
         n = {"reason": "NOT-BUILT", "word": word, "kind": kind, "cause": word, "cause_chain": str(e), "sizes": []}
@@ -311,11 +363,19 @@ def build_at_depth(mdir, R, kind, profile, levels, keep_meshes, zkeep_r, refused
         tag0 = rec["base"]["final_tag"]
         a0 = [a for a in rec["base"]["attempts"] if a["tag"] == tag0][-1]
         jg = rec["junction_gap_class"]
-        for tag in levels:  # each level from the passing attempt (passing_level: its keywords and the level's one retry)
-            L = passing_level(w, dev, d, tag, recipe.level_numbers(a0["recipe"], tag), a0, tag0, R, a0.get("gap_field"))
-            rec["levels"].append(level_state(L, jg, check_level))
-        if jg:
-            rec["gap_check"] = gap_check_leg(w, dev, d, a0, tag0, R)
+        try:
+            for tag in levels:  # each level from the passing attempt (passing_level: its keywords and the level's one retry)
+                L = passing_level(w, dev, d, tag, recipe.level_numbers(a0["recipe"], tag), a0, tag0, R, a0.get("gap_field"))
+                rec["levels"].append(level_state(L, jg, check_level))
+            if jg:
+                rec["gap_check"] = gap_check_leg(w, dev, d, a0, tag0, R)
+        except mesh.FrontDecided as e:   # a level, its retry, the check sample's third level, the gap check leg
+            return by_the_front(e)
+        except (OSError, MemoryError):   # review 3 MINOR-1: the host's (a full disk, memory): prepare.main names them
+            w.stop()
+            raise
+        except Exception:  # noqa: BLE001  BF-R18 (a): recorded as the base's (BUILD-ERROR, a fault), never a prepare
+            rec["error"] = traceback.format_exc()[-800:]   # ended without its build record
     w.stop()
     rec["stamps"]["gmsh"] = dict(w.gmsh)  # the ONE pinned Gmsh the worker and the join used
     rec["stamps"]["versions"] = records.lock_check(w.gmsh.get("GMSH_VERSION"))
@@ -330,7 +390,12 @@ def build_at_depth(mdir, R, kind, profile, levels, keep_meshes, zkeep_r, refused
                                                        for x in (L.get("first"), L) if x]
     front = [a["tag"] for a in tried if ((a.get("join") or {}).get("record") or {}).get("join_method") == "front"]
     if front:  # P10BC-R51: a cavity meshed by the advancing front where Delaunay refused its boundary recovery
-        rec["joined_by_front"] = front
+        rec["joined_by_front"] = front   # (and P10BC-R185 (1): every join of a model whose first way crashed twice)
+    crashed = front_decided and not {"first_way_invalid", "first_way_delaunay_refusal"} & set(front_decided)   # BF-R1,
+    # BF-R5: a front decided by the mesh (an invalid cavity mesh, Delaunay's refusal) is no signal
+    signals = dict(signal_joins(tried), **({front_decided["tag"]: 2} if crashed else {}))
+    if signals:  # P10BC-R181: the levels whose join's first way died by SIGSEGV: {tag: 1 (then clean) or 2 (the front)}
+        rec["joined_after_signal"] = signals
     records.write_json(os.path.join(mdir, "build.json"), rec)
     return rec
 
@@ -342,33 +407,94 @@ def in_plane_refusal(rec):
             if "axis_xy" in ((z.get("wall") or {}).get("failed_extents") or [])]
 
 
-def build_at_caps(mdir, R, kind, profile, levels, keep_meshes, zkeep_r, refused, check_level=None):
+def build_at_caps(mdir, R, kind, profile, levels, keep_meshes, zkeep_r, refused, check_level=None, wall_row_um=None):
     """P10BC-R100: THE CAP LADDER AT ONE DEPTH RUNG (inside the depth ladder): build_at_depth at each rung k of
     recipe.WALL_CAP_LADDER_K in turn (every thick mesh's region plan size max recipe.wall_cap_um(k, R)); the next rung ONLY when
     the build is not built and a mesh of it failed WALL-EXTENT by its in-plane reading; the sweep's depth refusal ends the walk
     (the depth ladder decides first). The record kept is the last rung's, with wall_cap {k, region_size_max_um, extents (the
-    three per mesh), refused}; every rung refused: NOT-BUILT by the mesh gate, cause WALL-EXTENT. No ladder: no cap."""
+    three per mesh), refused}; every rung refused: NOT-BUILT by the mesh gate, cause WALL-EXTENT. No ladder: no cap.
+    BF-R11, R14, THE WALL-END RETRY: the ladder is walked WHOLE as above first (every build this walk keeps is today's, by
+    construction); only where it ends refused in plane at every rung, it is walked again from its first rung with every
+    thick mesh's wall-end bound WALL_DZ_MAX_R x R (the gate's own bound), wall_cap.retry naming it; a rung of the second
+    walk refused in plane is listed in refused with its wall_end_extent_um."""
     if recipe.WALL_CAP_LADDER_K is None:
-        return build_at_depth(mdir, R, kind, profile, levels, keep_meshes, zkeep_r, refused, check_level=check_level)
+        return build_at_depth(mdir, R, kind, profile, levels, keep_meshes, zkeep_r, refused, check_level=check_level,
+                              wall_row_um=wall_row_um)
     caps_refused, d = [], os.path.join(mdir, "mesh", "w0000")
-    for i, k in enumerate(recipe.WALL_CAP_LADDER_K):
+    bound = recipe.WALL_DZ_MAX_R * R
+    for i, (wall_end, k) in enumerate((e, k) for e in (None, bound) for k in recipe.WALL_CAP_LADDER_K):
         if i and os.path.isdir(d):
             clear_window(d)                            # the next rung starts clean (no mesh of the rung before kept)
         cap = recipe.wall_cap_um(k, R)
-        rec = build_at_depth(mdir, R, kind, profile, levels, keep_meshes, zkeep_r, refused, cap, check_level)
+        rec = build_at_depth(mdir, R, kind, profile, levels, keep_meshes, zkeep_r, refused, cap, check_level,
+                             wall_end_um=wall_end, wall_row_um=wall_row_um)
         x = [] if depth_refusal(rec) is not None else in_plane_refusal(rec)
         rec["wall_cap"] = {"k": k, "region_size_max_um": cap, "refused": list(caps_refused),
                            "extents": {z["tag"]: z.get("wall") for z in rec.get("sizes", [])}}
+        if wall_end is not None:
+            rec["wall_cap"]["retry"] = {"wall_end_extent_um": wall_end, "after": "every rung refused in plane"}
         if rec.get("built") or not x:
             records.write_json(os.path.join(mdir, "build.json"), rec)
             return rec
-        caps_refused.append({"k": k, "region_size_max_um": cap, "meshes": x})
+        caps_refused.append(dict({"k": k, "region_size_max_um": cap, "meshes": x},
+                                 **({} if wall_end is None else {"wall_end_extent_um": wall_end})))
     rec["wall_cap"].update(k=None, refused=list(caps_refused))
     rec.update(built=False, cause="WALL-EXTENT", number={
         "reason": "MESH-GATE", "word": "WALL-EXTENT", "kind": kind, "cause": "WALL-EXTENT", "sizes": rec.get("sizes", []),
-        "cause_chain": "wall extent: the %d cap rungs refused in plane, the last %g um" % (len(caps_refused), cap)})
+        "cause_chain": "wall extent: the %d cap rungs refused in plane, the last %g um, and again with the wall-end bound %g um"
+        % (len(recipe.WALL_CAP_LADDER_K), cap, bound)})
     records.write_json(os.path.join(mdir, "build.json"), rec)
     return rec
+
+
+BAND_REFUSALS = ("the fronts collide", "Band end columns overlap along the wall run")   # the window mesher's two band
+# sentences (structured_band.jl): a band column of a metal edge at the box wall that does not fit (BF-R19 (1))
+
+
+def band_refusal(rec):
+    """BF-R19 (1): {sentence, first_row_um} of a build record whose BASE attempt's thick leg the mesher refused twice with
+    one of BAND_REFUSALS (its gates NO-MESH, its repeat the same; first_row_um its own recorded r); else None."""
+    a = ((rec.get("base") or {}).get("attempts") or [{}])[0]
+    rep = a.get("mesh_repeat") or {}
+    text = str((rep.get("first") or {}).get("thick", ""))
+    if a.get("tag") != "base" or (a.get("gates") or {}).get("failed") != ["NO-MESH"] or rep.get("first") != rep.get("second"):
+        return None
+    return {"sentence": text[-400:], "first_row_um": float(a["recipe"][0])} if any(s in text for s in BAND_REFUSALS) else None
+
+
+def wall_row_retry(rec, mdir, R, kind, profile, levels, keep_meshes, zkeep_r, refused, check_level):
+    """BF-R19 (1), THE WALL-ROW RETRY: where the build REC (the cap ladder walked as today) ends with its base attempt's
+    thick leg refused by the band (band_refusal), the window is cleared and the cap ladder walked again from its first rung
+    with B2r's walls also moved off every metal edge that crosses a wall within that attempt's first row r (window.main's
+    first_row); the record names it (wall_row_retry: the first walk's sentence, r and the walls' moves). Any other build
+    is returned as it is: a model that builds today meets no such refusal and is meshed as today."""
+    b = band_refusal(rec)
+    if b is None:
+        return rec
+    d = os.path.join(mdir, "mesh", "w0000")
+    clear_window(d)
+    rec = build_at_caps(mdir, R, kind, profile, levels, keep_meshes, zkeep_r, refused, check_level, b["first_row_um"])
+    fp, moved = os.path.join(d, "facts.json"), None
+    if os.path.exists(fp):   # the window of the retry's last rung (absent where its cut refused before a window)
+        with open(fp) as f:
+            moved = (json.load(f).get("wall_row_retry") or {}).get("wall_shifts")
+    rec["wall_row_retry"] = dict(b, wall_shifts=moved)
+    records.write_json(os.path.join(mdir, "build.json"), rec)
+    return rec
+
+
+def retries_named(rec):
+    """MINORS 216 (BF-R20): the retries a build record's walk was in when it met its depth refusal, for that depth-refusal
+    row (the order at every depth stays: main's walk first, so the next depth may build without them): retry (the record
+    keys of each, in the order taken), wall_end_extent_um (wall_cap.retry's bound), wall_row_um (wall_row_retry's first
+    row); {} where the refusal was met in today's walk."""
+    cap, row = (rec.get("wall_cap") or {}).get("retry"), rec.get("wall_row_retry")
+    out = {"retry": [n for n, x in (("wall_row_retry", row), ("wall_cap.retry", cap)) if x]}
+    if cap:
+        out["wall_end_extent_um"] = cap["wall_end_extent_um"]
+    if row:
+        out["wall_row_um"] = row["first_row_um"]
+    return out if out["retry"] else {}
 
 
 def build_model(mdir, R, kind, profile, levels=("cr2",), keep_meshes=False, check_level=None):
@@ -378,13 +504,14 @@ def build_model(mdir, R, kind, profile, levels=("cr2",), keep_meshes=False, chec
     its depth record. CHECK_LEVEL: the check sample's third level (build_at_depth). Returns and writes MODEL_DIR/build.json."""
     refused = []
     for zr in recipe.DEPTH_LADDER_R:
-        rec = build_at_caps(mdir, R, kind, profile, levels, keep_meshes, zr, refused, check_level)
+        rec = wall_row_retry(build_at_caps(mdir, R, kind, profile, levels, keep_meshes, zr, refused, check_level),
+                             mdir, R, kind, profile, levels, keep_meshes, zr, refused, check_level)   # BF-R19 (1)
         r = depth_refusal(rec)
         if r is None:                                  # P10BC-R99 (3): the levels the wall bound added, by mesh record
             rec["depth"]["wall_levels_added"] = wall_levels_added(os.path.join(mdir, "mesh", "w0000"))
             records.write_json(os.path.join(mdir, "build.json"), rec)
             return rec
-        refused.append(dict(r, z_keep_R=zr))
+        refused.append(dict(r, z_keep_R=zr, **retries_named(rec)))   # MINORS 216: the retry's name and bound
     # P10BC-R97 (3), MINOR-2: every rung refused: the top rung's refusal recorded too, no rung kept, NOT-BUILT by DEPTH
     rec["depth"].update(z_keep_R=None, refused=list(refused))
     rec.update(built=False, cause="DEPTH", number={"reason": "MESH-GATE", "word": "DEPTH", "kind": kind, "cause": "DEPTH",
@@ -418,3 +545,10 @@ def front_join_count(recs):
     """P10BC-R51: how many build records of a build set were joined (at any attempt or level) by the advancing front; the
     set builder prints it beside its other counts."""
     return sum(1 for b in recs if b.get("joined_by_front"))
+
+
+def signal_joins(tried):
+    """P10BC-R181: {tag: how many times its join's first way died by SIGSEGV} over the attempts and levels TRIED, for
+    those where it did (devcut.mesh.join's first_way_rc): 1 = then a clean first way (its mesh), 2 = the second way."""
+    return {a["tag"]: n for a in tried
+            for n in [((a.get("join") or {}).get("first_way_rc") or []).count(mesh.JOIN_CRASH_RC)] if n}

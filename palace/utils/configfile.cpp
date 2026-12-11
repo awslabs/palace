@@ -2338,6 +2338,9 @@ ElectrostaticSolverData::ElectrostaticSolverData(const json &electrostatic,
   response_matrix = electrostatic.value("ResponseMatrix", response_matrix);
   aggregate_response_matrix =
       electrostatic.value("AggregateResponseMatrix", aggregate_response_matrix);
+  block_solve_size = electrostatic.value("BlockSolveSize", block_solve_size);
+  MFEM_VERIFY(block_solve_size >= 0,
+              "Electrostatic \"BlockSolveSize\" must be non-negative!");
   if (auto it = electrostatic.find("CellMatrix"); it != electrostatic.end())
   {
     MFEM_VERIFY(it->is_object(), "Electrostatic \"CellMatrix\" must be an object!");
@@ -2443,6 +2446,16 @@ ElectrostaticSolverData::ElectrostaticSolverData(const json &electrostatic,
           "Response-correction \"IdentificationV2\": true is the developer switch of "
           "identification v2, a development path; set \"Developer\": true in the same "
           "response-correction block to use it!");
+    }
+    // The old route's keys given (presence, not value): refused by name at load where an
+    // eigenmode or driven run holds identification v2's route (ruling WM-R58 m6).
+    for (const char *key : {"Magnetic", "ConductorConsistency", "TraceCoupling",
+                            "MortarOversampling", "SolveTol", "AllowElectricOnlyFallback"})
+    {
+      if (correction.contains(key))
+      {
+        data.old_route_keys.emplace_back(key);
+      }
     }
     const std::string correction_mode =
         correction.value("CorrectionMode", "PostprocessOnly");

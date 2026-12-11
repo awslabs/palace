@@ -3694,7 +3694,8 @@ SurfacePostOperator::GetInterfaceElectricFieldEnergyMatricesImpl(
 
   std::vector<std::unique_ptr<InterfaceDielectricCoefficient<Type>>> evaluators;
   evaluators.reserve(E.size());
-  // The N coefficients evaluate at the same samples: they share the elements' shapes.
+  // The N coefficients evaluate at the same samples: they share the elements' shapes and
+  // the fields' local data, and the first one's neighbour transformations and normal.
   ElementVectorShapeCache vector_shapes;
   for (std::size_t i = 0; i < E.size(); i++)
   {
@@ -3702,6 +3703,10 @@ SurfacePostOperator::GetInterfaceElectricFieldEnergyMatricesImpl(
         *E[i], mat_op, data.t, data.epsilon, &data.sum_sides_marker,
         data.flux_recovery ? D[i] : nullptr));
     evaluators.back()->SetVectorShapeCache(&vector_shapes);
+    if (i > 0)
+    {
+      evaluators.back()->SetGeometrySource(evaluators.front().get());
+    }
   }
 
   std::vector<double> weights, distances, amplitudes;

@@ -25,6 +25,7 @@ namespace palace::identv2
 {
 
 struct LibraryProcess;
+struct Library;
 struct PreflightStageResult;
 struct SplitStageInput;
 struct SplitStageResult;
@@ -98,6 +99,9 @@ struct HandedOwners
   std::array<std::int64_t, kNotHandedCount> not_handed{};
   std::int64_t rows = 0;  // the owner list's rows of tiers 2, 3 and 5
   std::int64_t formed = 0, trunc_cond = 0, own_count = 0, sheet_side = 0;
+  // Per claim-kind-1 stretch (a ClaimSet id) of a row RAW by a side word: that word (its T2
+  // held claims, its T3 / T5 provenance; MINORS 150): StationsHandedOf's input.
+  std::map<std::int32_t, NotHanded> side_stretch;
 };
 HandedOwners HandedOwnersOf(const SplitStageInput &split_input,
                             const SplitStageResult &split,
@@ -143,15 +147,21 @@ struct StationFacts
 // row), counted with its cells' length in R; open_face: the STATION-CHECK rows whose claim
 // is OPEN-FACE. A cell left out splits its stretch's run (LookupRun joins only cells whose
 // ends are equal). A T1 station whose home's owner row (SPLIT's home_row) carries a side
-// word is RAW by that word (ruling P6-R123: the owner is raw as a whole). Per handed
-// station (the order of `stations`) for the serving (lane idv2-wire): its P1 chain and the
+// word is RAW by that word (ruling P6-R123: the owner is raw as a whole); so is a 3D
+// stretch's station whose stretch a row RAW by a side word holds (`side_stretch`,
+// HandedOwners::side_stretch; MINORS 150). Per handed
+// station (the order of `stations`) for the serving: its P1 chain and the
 // reader twin's effective side (StationSmp::effective_side, P6-R87, P7-R70); length_scale:
-// the station file's (mesh units per identification unit).
+// the station file's (mesh units per identification unit). facing_up_um: the device's
+// facing sheet above the station's point along e_z, um (StationList::h_facing times the
+// sign of n_z . e_z, times length_scale; NaN: no facing sheet), read by CheckSectionFrames
+// alone.
 struct HandedStations
 {
   LookupStations stations;
   std::vector<std::int32_t> chain;
   std::vector<std::int8_t> effective_side;
+  std::vector<double> facing_up_um;
   double length_scale = 1.0;
   std::map<std::string, std::pair<std::int64_t, double>> not_handed;
   std::int64_t rows = 0, open_face = 0;
@@ -162,11 +172,23 @@ HandedStations StationsHandedOf(const DeviceStageResult &device,
                                 const SplitStageInput &split_input,
                                 const SplitStageResult &split,
                                 const PreflightStageResult &preflight,
-                                const LibraryProcess &process, const StationFacts &facts);
+                                const LibraryProcess &process, const StationFacts &facts,
+                                const std::map<std::int32_t, NotHanded> &side_stretch);
 
 // THE STATION LEDGER (P6-R103 G5): the handed rows strictly increasing and below `rows`;
 // handed + not handed by word = `rows`. std::logic_error naming the first that fails.
 void CheckStationLedger(const HandedStations &handed);
+
+// THE SECTION-FRAME GUARD (WR-R22 (iii); review A MINOR-6), on the root before LookupRun:
+// for every answered handed station and every candidate of a stored section that has a
+// facing sheet, that sheet placed by the candidate's s_z (s_z g up from the own sheet) is
+// the device's facing sheet (facing_up_um) within t = kMatchingToleranceR R, the lookup's
+// own gap bar (Within2D's kGap) widened by 8 epsilon (this comparison's own roundings). A
+// mirrored frame places it at -g: a wrong number otherwise; no facing sheet at the device
+// (NaN) under a facing stored section fails too. std::logic_error SECTION-FRAME naming
+// the station and the entry (thrown inside BroadcastHandOver's work: told on every rank).
+void CheckSectionFrames(const Library &library, const HandedStations &handed,
+                        const StationAnswers &answers);
 
 // P1's kept chains as the hand-over reads them (the WEDGE nodes): per chain its kept
 // polyline's nodes, kept arclength (the seam's unit) and length, and each kept piece's
@@ -230,6 +252,11 @@ struct WiringRoot
   std::vector<owners::KeptChain> chains;
   std::vector<PlanSheet> sheets;
   double to_um = 0.0, R = 0.0;
+  // WR-R66 (4): each device conductor's boundary attributes (ConductorAttributesOf) and its
+  // name (DeviceConductors::name in the classification's units; x to_um in um), for the
+  // conductors at two potentials.
+  std::vector<std::vector<int>> conductor_attributes;
+  std::vector<std::array<double, 3>> conductor_name;
 };
 WiringRoot WiringRootOf(const EdgeClassification &classification, const ChainSet &chains,
                         const DeviceStageResult &device, const SplitStageInput &split_input,
@@ -247,9 +274,9 @@ WiringRoot WiringRootOf(const EdgeClassification &classification, const ChainSet
 // not the hand-over's owners'); a full run's named stop (kVersion4MaxwellParkedModeStop) is
 // the caller's, after the serving plan (W2). root: the root's WiringRoot
 // (nullptr elsewhere, or where the preflight formed nothing). builds: the index's build
-// names by entry index (what LookupCandidate::entry indexes), on every rank;
-// handover_bytes: the hand-over's packed size, the bytes each rank holds (lane idv2-wire,
-// contract 2).
+// names by entry index (what LookupCandidate::entry indexes), ON THE ROOT ALONE (empty
+// elsewhere: the root's serving plan alone reads them; ruling WR-R75, MAJOR-3);
+// handover_bytes: the hand-over's packed size, the bytes each rank holds (contract 2).
 struct WiredLookup
 {
   HandOver handover;
@@ -261,7 +288,14 @@ WiredLookup WireLookup(MPI_Comm comm, const ResponseCorrection &request,
                        const Version4Run &v4, const WiringRoot *root,
                        const std::filesystem::path &dir);
 
-// THE STORE READ'S FILES OVER THE RANKS (lane idv2-wire, ruling WR-R41 (3); WireLookup's
+// A ROW OF THE CHECKED INDEX REFUSED AT THE READ (ruling WR-R75, MAJOR-1): the library is
+// not what its index says (an entry's file missing or changed since the index was written):
+// WireLookup's store read stops by name on every rank, never a candidate that vanishes
+// from the lookup unseen. The stop's text (the count of refused rows and the first one's
+// build name, check and problem), empty where no row of `library` is refused.
+std::string RowsRefusedAtRead(const Library &library);
+
+// THE STORE READ'S FILES OVER THE RANKS (ruling WR-R41 (3); WireLookup's
 // first step): the root's build names (`root`, read on the root alone) on every rank; rank
 // r reads block r of them (ReadEntryFiles) and sends it to the root, which keeps them by
 // name; a block a rank could not read is left out (ReadLibrary then reads its files on the

@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <complex>
+#include <functional>
 #include <initializer_list>
 #include <limits>
 #include <map>
@@ -1469,17 +1470,22 @@ public:
   // Batch aggregate interface response matrices for electrostatic basis fields. Grid
   // functions are materialized once and reused for one quadrature traversal per interface.
   // (Not #1156's plain-energy matrices of the DRIVEN overload of the same name above.)
+  // The COUNT fields are given one at a time: e_true_vector(i, scratch) returns the E true
+  // vector of field i, made into scratch (one vector for all the fields) or held by the
+  // caller, just before field i's grid function is filled: true vectors made for the pass
+  // are not held together beside the grid functions.
   template <ProblemType U = solver_t>
   auto GetInterfaceElectricFieldEnergyMatrices(
-      const std::vector<Vector> &e, const std::vector<Vector> *d = nullptr,
-      int quadrature_extra = 0,
+      std::size_t count,
+      const std::function<const Vector &(std::size_t, Vector &)> &e_true_vector,
+      const std::vector<Vector> *d = nullptr, int quadrature_extra = 0,
       std::vector<SurfacePostOperator::InterfaceQuadratureRule> *quadrature_rules = nullptr,
       bool edge_window_diagonals = false)
       -> std::enable_if_t<
           U == ProblemType::ELECTROSTATIC,
           std::map<int, std::vector<SurfacePostOperator::InterfaceResponseMatrix>>>
   {
-    MFEM_VERIFY(!e.empty() && (!d || d->size() == e.size()),
+    MFEM_VERIFY(count > 0 && (!d || d->size() == count),
                 "Invalid batched electrostatic response fields!");
     MFEM_VERIFY(!NeedsRecoveredElectricFlux() || d,
                 "Recovered electric flux is required for interface postprocessing!");
@@ -1488,17 +1494,18 @@ public:
 
     std::vector<std::unique_ptr<GridFunction>> e_grid, d_grid;
     std::vector<const GridFunction *> e_ptr, d_ptr;
-    e_grid.reserve(e.size());
-    e_ptr.reserve(e.size());
+    e_grid.reserve(count);
+    e_ptr.reserve(count);
     if (d)
     {
       d_grid.reserve(d->size());
       d_ptr.reserve(d->size());
     }
-    for (std::size_t i = 0; i < e.size(); i++)
+    Vector scratch;
+    for (std::size_t i = 0; i < count; i++)
     {
       auto field = std::make_unique<GridFunction>(*E->ParFESpace());
-      field->Real().SetFromTrueDofs(e[i]);
+      field->Real().SetFromTrueDofs(e_true_vector(i, scratch));
       field->Real().ExchangeFaceNbrData();
       e_ptr.push_back(field.get());
       e_grid.push_back(std::move(field));
@@ -1510,8 +1517,25 @@ public:
         d_grid.push_back(std::move(flux));
       }
     }
+    scratch.Destroy();
     return surf_post_op.GetInterfaceElectricFieldEnergyMatrices(
         e_ptr, d_ptr, quadrature_extra, quadrature_rules, edge_window_diagonals);
+  }
+
+  // The same for fields held by the caller as E true vectors.
+  template <ProblemType U = solver_t>
+  auto GetInterfaceElectricFieldEnergyMatrices(
+      const std::vector<Vector> &e, const std::vector<Vector> *d = nullptr,
+      int quadrature_extra = 0,
+      std::vector<SurfacePostOperator::InterfaceQuadratureRule> *quadrature_rules = nullptr,
+      bool edge_window_diagonals = false)
+      -> std::enable_if_t<
+          U == ProblemType::ELECTROSTATIC,
+          std::map<int, std::vector<SurfacePostOperator::InterfaceResponseMatrix>>>
+  {
+    return GetInterfaceElectricFieldEnergyMatrices<U>(
+        e.size(), [&e](std::size_t i, Vector &) -> const Vector & { return e[i]; }, d,
+        quadrature_extra, quadrature_rules, edge_window_diagonals);
   }
 
   // P3-16: a batched interface response (the two forms above and below) cannot represent

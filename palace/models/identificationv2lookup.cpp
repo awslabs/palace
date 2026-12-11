@@ -624,8 +624,9 @@ bool LibraryLookup::MapGroups(LookupCandidate &c, const LookupOwner3D &owner,
   // THE GROUP MAP BY POSITION (7.7): each SHEET contact placed by the reading taken and
   // read in the metal of the plane it lies on (its z within the page's 1e-6 um of the
   // entry's own sheet z0: the member's own sheet; else its facing sheet: the flags keep
-  // their meaning under s_z = -1); a row closer than delta = t R + OveretchDepth to an edge
-  // of that plane's metal is skipped; a row off the metal names no conductor.
+  // their meaning under s_z = -1); a row closer than delta = t + OveretchDepth (t =
+  // kMatchingToleranceR x R, in um) to an edge of that plane's metal is skipped; a row off
+  // the metal names no conductor.
   auto read = contacts_read_.find(c.entry);
   if (read == contacts_read_.end())
   {

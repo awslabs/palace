@@ -6,7 +6,8 @@ from the device-cut lane's config.py (ownership_csv, other_pieces, leg) and cfg/
 drive set's sources as PrescribedPotential
 (Index 1 CHECK, 2 CHECK2, then the basis rows in the page's order), the owned-cell energies through Postprocessing Dielectric
 with OwnershipDataFile / OwnershipGroup (1 SA, 2 MS, 3 MA) / OwnershipSlot and LocalizeEdgeEnergy at EdgeDistances = [R],
-ResponseMatrix + AggregateResponseMatrix. No new Palace key. The paths the run reads (the mesh, the traces, the ownership
+ResponseMatrix + AggregateResponseMatrix, and the sources solved in blocks (BlockSolveSize: recipe.BLOCK_SOLVE_SIZE_3D;
+AC-R2). The paths the run reads (the mesh, the traces, the ownership
 file) are inputs: they are where the run sees them. R comes from the problem (M11): no micron length stands for it."""
 import json
 import os
@@ -18,8 +19,10 @@ from .drive import WALL_NAMES, check_rows
 from .gates import MOVE_TOL  # G6b's bar (1 nm): a claim edge lies on the metal edge within it (P10BC-R57)
 
 ORDER = 4                                # S2.10: the thick legs at Order 4 ...
-LINEAR = {"Type": "MUMPS", "KSPType": "CG", "Tol": 1e-10, "MaxIts": 1000, "EstimatorTol": 1.0, "EstimatorMaxIts": 5,
-          "EstimatorMG": False, "MGMaxLevels": 1}  # ... with MUMPS on the whole operator, one multigrid level; EstimatorTol
+LINEAR = {"Type": "MUMPS", "KSPType": recipe.KSP_TYPE_3D, "Tol": recipe.LINEAR_TOL_3D, "MaxIts": 1000, "EstimatorTol": 1.0,
+          "EstimatorMaxIts": 5, "EstimatorMG": False, "MGMaxLevels": 1}  # ... with MUMPS on the whole operator, one multigrid
+# level; KSPType the recipe's Krylov wrapper (BS2-R3: FGMRES, was CG; LINEAR_STRUMPACK inherits it); Tol the recipe's
+# LINEAR_TOL_3D (MINORS-OWED 219: 1e-12, was 1e-10; LINEAR_STRUMPACK inherits it); EstimatorTol
 # 1.0 (P10BC-R76, the USER's decision 2521; was 0.5): the estimator's seconds halve, the owned energies unchanged (9.2e-13);
 # EstimatorMG false (P10BC-R80 (3); was true): the estimator's solve without its multigrid saves a further 3 to 4 % of a
 # leg's time, the answers within 9.8e-13 (the build-cost lane's checked row)
@@ -255,7 +258,9 @@ def leg_config(drive, manifest, have, mesh, traces, ownership, box, zc, R, n_slo
            "Boundaries": {"PrescribedPotential": pp,
                           "Postprocessing": {"Dielectric": dielectric_entries(by, sorted(walls + clips), box, zc, R, n_slots,
                                                                               ownership)}},
-           "Solver": {"Order": order, "Electrostatic": {"Save": 0, "ResponseMatrix": True, "AggregateResponseMatrix": True},
+           "Solver": {"Order": order,
+                      "Electrostatic": {"Save": 0, "ResponseMatrix": True, "AggregateResponseMatrix": True,
+                                        "BlockSolveSize": recipe.BLOCK_SOLVE_SIZE_3D},   # AC-R2: the block solve
                       "Linear": linear_block(recipe.LINEAR_SOLVER_3D if solver is None else solver)}}
     if grp[0] or clip.CLIP_ATTR["ground"] in clips:   # P10BC-R43: a clip face on the device's ground joins the Ground
         cfg["Boundaries"]["Ground"] = {"Attributes": sorted(grp[0] + [a for a in clips if a == clip.CLIP_ATTR["ground"]])}
@@ -278,7 +283,8 @@ def write_legs(mdir, drive, legs, run, out, R, owned=None, members=None, cell_le
     directory, "ownership": path}. OWNED = the owned sub-slots (segment lists; None: one, the claim), MEMBERS {member: its
     sub-slots} (recorded). CELL_LEGS: the legs that carry the cut-cell key over every owned sub-slot (a version-2 build, page
     7e's F8; recorded as legs.json's 'cell'; none: version 1, no key, no record). The last slot = every other edge piece, the
-    owned pieces removed. SOLVER: every leg's linear solver (leg_config; each leg's record names it: 'solver'). Returns the
+    owned pieces removed. SOLVER: every leg's linear solver (leg_config; each leg's record names it: 'solver'; and its
+    linear-solver tolerance 'tol' and its 'block_solve_size'). Returns the
     record, also written to OUT/legs.json (the entry writer reads the slots and each leg's
     mesh tag from it)."""
     w = os.path.join(mdir, "mesh", "w0000")
@@ -330,6 +336,9 @@ def write_legs(mdir, drive, legs, run, out, R, owned=None, members=None, cell_le
         diel = cfg["Boundaries"]["Postprocessing"]["Dielectric"]
         rec["legs"].append({"name": name, "tag": tag, "sources": len(cfg["Boundaries"]["PrescribedPotential"]),
                             "solver": cfg["Solver"]["Linear"]["Type"],   # P10BC-R106 (1): the leg's record names its solver
+                            # ... and its tolerance and block size as the configuration writes them (AC2-R10 (m4))
+                            "tol": cfg["Solver"]["Linear"]["Tol"],
+                            "block_solve_size": cfg["Solver"]["Electrostatic"]["BlockSolveSize"],
                             "entries": [{"index": e["Index"], "type": e["Type"], "slot": e["OwnershipSlot"]} for e in diel]})
         if cfg["Solver"]["Order"] != ORDER:   # P10BC-R104 (3): an element-order leg's Order (absent: ORDER, the records as before)
             rec["legs"][-1]["order"] = cfg["Solver"]["Order"]

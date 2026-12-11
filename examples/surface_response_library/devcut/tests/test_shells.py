@@ -203,12 +203,13 @@ class Dev(dict):
     pass
 
 
-def g6(sh, inner=-1):
-    """G6 of a model against a device whose shell element is device.npz's element 3 (element 0 is not near the box)."""
+def g6(sh, inner=-1, bumps=None):
+    """G6 of a model against a device whose shell element is device.npz's element 3 (element 0 is not near the box);
+    BUMPS: the polygon set's bumps (BF-R4 (2))."""
     dev = Dev(spec_json=json.dumps({"substrate": [1]}), X=np.zeros((4, 3)), tet=np.zeros((4, 4), int),
               tett=np.array([2, 1, 2, 2]))
     dev.vmin, dev.vmax, dev.shells = np.array([[90.0] * 3] + [[-9.0] * 3] * 3), np.array([[99.0] * 3] + [[9.0] * 3] * 3), sh
-    pset = {"Planes": [{"Name": "L1", "Facing": "up", "SurfaceZ": 0.0, "Polygons": []}]}
+    pset = {"Planes": [{"Name": "L1", "Facing": "up", "SurfaceZ": 0.0, "Polygons": []}], **({"Bumps": bumps} if bumps else {})}
     facts = {"box": [-5.0, -5.0, 5.0, 5.0], "z": [-3.0, 3.0]}
     with mock.patch.object(gates, "Locator", DevWorld):
         return gates.probes(None, facts, pset, dev, None, None, {"thick": ModelWorld(inner), "thin": ModelWorld(inner, False)})

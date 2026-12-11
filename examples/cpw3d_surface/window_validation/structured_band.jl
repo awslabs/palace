@@ -533,6 +533,7 @@ mutable struct BandStatistics
     scale_clamped_columns::Int # scaled columns whose first row already exceeds the cap
     wall_end_columns::Int
     segments_below_2p5r::Int
+    wall_end_extent_capped::Int # wall ends shortened by cap_wall_end_extent!
     quad_min_abs_sin::Float64
     triangle_min_angle_deg::Float64
     max_mitre_scale::Float64 # outward (mitre) corners: 1 / cos(turn / 2)
@@ -541,6 +542,7 @@ mutable struct BandStatistics
     length_um_by_rows::Dict{Int, Float64}
 end
 BandStatistics() = BandStatistics(
+    0,
     0,
     0,
     0,
@@ -709,6 +711,55 @@ function chain_segment_rows(
     return rows, distances
 end
 
+# THE WALL BOUND AT A WALL END (MINORS-OWED 162 (a)). In the graded sweep only the base line
+# and the top line of a column span the box, so an end column (along the wall, scale
+# 1 / sin(theta)) puts at the box's far z ONE wall cell from its base to its top, and the box's
+# top and bottom faces hold the band's top edge from its top to the neighbouring column's top
+# (an edge of the region triangle there). Where either, read on the points as the mesh file
+# holds them (`written`: the writer's %.16g), is longer along x or y than the mesh gate
+# WALL-EXTENT's own bar `bound` x (1 + WALL_EXTENT_MARGIN) (devcut.gates: the same margin), the
+# gate refuses that mesh as it stands (a wall triangle holds the pair), so no mesh the gate
+# passes moves; then the end column
+# keeps the most rows m whose cell base..node m and whose band cell with the neighbouring
+# column (base, node m, the neighbour's base and top) lie within `bound` along x and along y;
+# its rows above m collapse onto its top node as a capped column's do. No such m: one row
+# (the gate decides). Returns the columns capped.
+const WALL_EXTENT_MARGIN = 1.0e-6  # devcut.gates.WALL_EXTENT_MARGIN (the gate's margin, one bar)
+
+written(v::Float64) = parse(Float64, @sprintf("%.16g", v))  # as the msh2 writer prints it
+written(p::Point2) = (written(p[1]), written(p[2]))
+
+axis_extent(points) = max(
+    maximum(p[1] for p in points) - minimum(p[1] for p in points),
+    maximum(p[2] for p in points) - minimum(p[2] for p in points)
+)
+
+function cap_wall_end_extent!(
+    columns::Vector{BandColumn},
+    node_rows::Vector{Int},
+    bound::Float64
+)
+    capped, n_columns = 0, length(columns)
+    for (c, neighbour, i) in ((1, 2, 1), (n_columns, n_columns - 1, length(node_rows)))
+        column, other = columns[c], columns[neighbour]
+        top = written(column.nodes[end])
+        far = max(
+            axis_extent((written(column.base), top)),
+            axis_extent((top, written(other.nodes[end])))
+        )
+        far > bound * (1.0 + WALL_EXTENT_MARGIN) || continue
+        fits(m) =
+            axis_extent((column.base, column.nodes[m])) <= bound &&
+            axis_extent((column.base, column.nodes[m], other.base, other.nodes[end])) <= bound
+        m = something(findlast(fits, 1:(length(column.nodes) - 1)), 1)
+        m < length(column.nodes) || continue
+        columns[c] = BandColumn(column.base, column.nodes[1:m])
+        node_rows[i] = m
+        capped += 1
+    end
+    return capped
+end
+
 # Columns of a chain (corners, fans, wall ends, the clearance caps, the length cap of the
 # scaled columns) and the per-column rows.
 function chain_columns(
@@ -717,7 +768,8 @@ function chain_columns(
     segment_distances::Vector{Float64},
     heights::Vector{Float64},
     fan_turn::Float64,
-    statistics::BandStatistics
+    statistics::BandStatistics;
+    wall_end_extent_um::Float64=NaN  # cap_wall_end_extent!'s bound; NaN: off
 )
     n = length(chain.bases)
     n_segments = length(chain.segment_curve)
@@ -877,6 +929,10 @@ function chain_columns(
             cap_scaled!(i, scale)
             push_column!(i, unit((n1[1] + n2[1], n1[2] + n2[2])), scale)
         end
+    end
+    if !chain.closed && !isnan(wall_end_extent_um)
+        statistics.wall_end_extent_capped +=
+            cap_wall_end_extent!(columns, node_rows, wall_end_extent_um)
     end
     return columns, column_node, node_rows
 end
@@ -1327,7 +1383,8 @@ function mesh_partition_band(
     chains_out::Vector{Tuple{Bool, Int, Vector{BandColumn}}},
     sizing::RegionSizing;
     collinear_roundoff::Bool=false,
-    row_law::Symbol=:today
+    row_law::Symbol=:today,
+    wall_end_extent_um::Float64=NaN  # chain_columns' wall-end bound; NaN: off
 )
     where = "partition $(partition.surface)"
     band = NTuple{3, Point2}[]
@@ -1345,7 +1402,8 @@ function mesh_partition_band(
                 segment_distances,
                 heights,
                 fan_turn,
-                statistics
+                statistics;
+                wall_end_extent_um=wall_end_extent_um
             )
             minimum_rows = min(minimum_rows, minimum(node_rows))
             for c = 1:(length(columns) - 1)

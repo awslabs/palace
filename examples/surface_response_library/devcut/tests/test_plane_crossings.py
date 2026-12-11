@@ -41,8 +41,11 @@ def shared(f):
 
 
 def pocket():
+    """B6's footprint of the pair; the pair alone is an overhang (its deepest vertex lies outside its surface section), which
+    D1's POCKET-DEPTHS refuses: its floor reading (slice_area) is set aside here, the union is this file's subject."""
     dev = dict(tet=TETS, tett=np.array([VACUUM, VACUUM]))
-    return window.pockets(dev, X, box(-20.0, -20.0, 20.0, 20.0), [dict(facing="up", z=0.0)], dict(vacuum=[VACUUM]))
+    with mock.patch.object(window, "slice_area", return_value=1.0):
+        return window.pockets(dev, X, box(-20.0, -20.0, 20.0, 20.0), [dict(facing="up", z=0.0)], dict(vacuum=[VACUUM]))
 
 
 class PlaneCrossings(unittest.TestCase):

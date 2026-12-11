@@ -241,6 +241,32 @@ TEST_CASE(
   CHECK(bars.WordSuffix("Eigenmode") == "-INTERIM");
 }
 
+TEST_CASE("IdentificationV2 resolution: THE WORD ON THE VERSION-4 ROUTE: a row whose "
+          "resolution was read reads by the bars; a row whose resolution was not read "
+          "reads DO-NOT-USE",
+          "[identificationv2][Serial]")
+{
+  SurfaceParticipationRow row;
+  row.type = "SA";
+  row.coverage = std::string(CoverageStatusName(CoverageStatus::OK));
+  row.p_corrected = 0.01;
+  row.version4_route = true;
+  const auto bars = SettledTestBars();
+  for (const auto &[resolution, summary] :
+       {std::pair<std::string, const char *>{"MARGINAL", kParticipationSummaryCheck},
+        {"RESOLVED-INTERIM", kParticipationSummaryCheck},
+        {"NOT-EVALUATED", kParticipationSummaryDoNotUse},
+        {"RESOLVED", kParticipationSummaryOk}})
+  {
+    INFO(resolution);
+    row.resolution = resolution;
+    row.resolution_read = true;
+    CHECK(ParticipationSummary(row, bars) == summary);
+    row.resolution_read = false;
+    CHECK(ParticipationSummary(row, bars) == kParticipationSummaryDoNotUse);
+  }
+}
+
 TEST_CASE("IdentificationV2 resolution: A SERVED SET THAT CHANGES breaks the anchor "
           "(OWNERS-CHANGED); the route's digest is no condition; the next level anchors "
           "after it",

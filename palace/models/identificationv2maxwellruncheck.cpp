@@ -107,6 +107,8 @@ void PutRow(Writer &w, const MaxwellRunCheck &r)
   w.Put(r.reading), w.Put(r.contact), w.Put(r.wall_scale), w.Put(r.misclosure);
   w.Put(r.misclosure_rel), w.Put(r.polyline), w.Put(r.xi0), w.Put(r.xi1);
   w.Put(r.list), w.Put(r.key), w.Put(r.pieces);
+  w.Put(r.foot), w.Put(r.foot_group), w.Put(r.foot_point), w.Put(r.foot_paths);
+  w.Put(r.reading_own), w.Put(r.misclosure_own), w.Put(r.uncovered);
 }
 
 MaxwellRunCheck GetRow(Reader &r)
@@ -116,6 +118,8 @@ MaxwellRunCheck GetRow(Reader &r)
   r.Get(x.reading), r.Get(x.contact), r.Get(x.wall_scale), r.Get(x.misclosure);
   r.Get(x.misclosure_rel), r.Get(x.polyline), r.Get(x.xi0), r.Get(x.xi1);
   r.Get(x.list), r.Get(x.key), r.Get(x.pieces);
+  r.Get(x.foot), r.Get(x.foot_group), r.Get(x.foot_point), r.Get(x.foot_paths);
+  r.Get(x.reading_own), r.Get(x.misclosure_own), r.Get(x.uncovered);
   return x;
 }
 
@@ -306,6 +310,7 @@ MaxwellRunChecksOnRoot(MPI_Comm comm, const std::vector<MaxwellRunCheck> &rows,
       if (t == thin.end())
       {
         x.thin.fill(MaxwellRunCheck::kNaN);  // no record of the run at that field
+        x.cause = (x.cause.empty() || x.cause == "-") ? "NOT-USED" : x.cause;  // M1 MINOR-5
       }
       else
       {
@@ -342,6 +347,18 @@ void WriteMaxwellRunChecks(const std::string &path, std::span<const MaxwellRunCh
   table.insert("wall_scale_V", "wall scale (V)");
   table.insert("misclosure_V", "misclosure (V)");
   table.insert("misclosure_rel", "misclosure / scale");
+  table.insert("reading_own", "reading / own wall scale");  // M1 MAJOR-2
+  table.insert("misclosure_own", "misclosure / own wall scale");
+  table.insert("uncovered_um", "uncovered wall (um)");          // M1 MINOR-6
+  table.insert("foot", "foot paths' difference / wall scale");  // WM-R33
+  table.insert(Column::Integer("foot_group", "foot group"));
+  table.insert("foot_x_um", "foot x (um)");
+  table.insert("foot_y_um", "foot y (um)");
+  for (const char *name :
+       {"foot_path1_re_V", "foot_path1_im_V", "foot_path2_re_V", "foot_path2_im_V"})
+  {
+    table.insert(name, name);
+  }
   table.insert(Column::Text("groups", "groups"));
   table.insert(Column::Text("tied", "tied"));
   for (std::size_t T = 0; T < kServedTypes; T++)
@@ -364,12 +381,9 @@ void WriteMaxwellRunChecks(const std::string &path, std::span<const MaxwellRunCh
     for (auto &[name, cell] : text)
     {
       cell = cell.empty() ? std::string("-") : cell;  // an empty cell reads '-'
-      if (cell.find(',') != std::string::npos)
-      {
-        throw std::logic_error("identification v2 Maxwell run checks: a text cell holds a "
-                               "comma: " +
-                               cell);
-      }
+      // The table's text cells hold no comma (tablecsv.hpp): one is written ';' (M1
+      // MINOR-5: no stop on the root after the solve).
+      std::replace(cell.begin(), cell.end(), ',', ';');
       table[name] << cell;
     }
     table["source"] << static_cast<double>(raw[f].source);
@@ -383,6 +397,17 @@ void WriteMaxwellRunChecks(const std::string &path, std::span<const MaxwellRunCh
     table["wall_scale_V"] << r.wall_scale;
     table["misclosure_V"] << r.misclosure;
     table["misclosure_rel"] << r.misclosure_rel;
+    table["reading_own"] << r.reading_own;
+    table["misclosure_own"] << r.misclosure_own;
+    table["uncovered_um"] << r.uncovered;
+    table["foot"] << r.foot;
+    table["foot_group"] << static_cast<double>(r.foot_group);
+    table["foot_x_um"] << r.foot_point[0];
+    table["foot_y_um"] << r.foot_point[1];
+    table["foot_path1_re_V"] << r.foot_paths[0];
+    table["foot_path1_im_V"] << r.foot_paths[1];
+    table["foot_path2_re_V"] << r.foot_paths[2];
+    table["foot_path2_im_V"] << r.foot_paths[3];
     for (std::size_t T = 0; T < kServedTypes; T++)
     {
       table[fmt::format("thin_{}", kServedTypeNames[T])] << r.thin[T];

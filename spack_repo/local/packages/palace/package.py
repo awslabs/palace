@@ -206,8 +206,11 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
     # https://github.com/pghysels/STRUMPACK/pull/174, which add the option to store the
     # permutation of the distributed solver once per node, and of the source changes of
     # https://github.com/pghysels/STRUMPACK/pull/173, which add the option to invert the
-    # triangular factors of the distributed fronts (selective inversion). Kept off the
-    # `with` blocks so the Palace variants are not folded into the patch condition.
+    # triangular factors of the distributed fronts (selective inversion), and of the local
+    # strumpack_cholesky_fronts.diff, which factors the dense fronts of a symmetric positive
+    # definite matrix by Cholesky (the file of extern/patch/STRUMPACK, byte for byte, as
+    # the superbuild checks). Kept off the `with` blocks so the Palace variants are not
+    # folded into the patch condition.
     depends_on(
         "strumpack@8.1.0",
         when="@0.20:+strumpack",
@@ -266,6 +269,7 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
                 sha256="b1c059fd008af16e53f036bdcc9ea14b3d33b79b3a05ad06f12175b46b2e6d06",
                 when="@8.1.0",
             ),
+            patch("strumpack_cholesky_fronts.diff", when="@8.1.0"),
         ],
     )
 

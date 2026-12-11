@@ -18,6 +18,7 @@
 #include "linalg/ksp.hpp"
 #include "models/domainpostoperator.hpp"
 #include "models/identificationv2maxwellrun.hpp"
+#include "models/identificationv2servingenergies.hpp"
 #include "models/materialoperator.hpp"
 #include "models/portexcitations.hpp"
 #include "models/postoperator.hpp"
@@ -1310,21 +1311,31 @@ void BaseSolver::SaveSurfaceResponseMetadata(const std::string &key,
   }
 }
 
-void BaseSolver::SaveMaxwellServingRecord(const identv2::MaxwellRunRecord &record) const
+void BaseSolver::SaveMaxwellServingRecord(const identv2::MaxwellRunRecord &record,
+                                          MPI_Comm comm) const
 {
-  SaveSurfaceResponseMetadata("V2Serving", record.metadata);
-  if (root && iodata.solver.surface_response_correction &&
-      iodata.solver.surface_response_correction->patch_energy)
+  std::string error;  // the root's: told on every rank (ruling WM-R66)
+  try
   {
-    identv2::WriteServedOwnersTable((post_dir / "surface-response-owners.csv").string(),
-                                    record.owners, record.sources);
+    SaveSurfaceResponseMetadata("V2Serving", record.metadata);
+    if (root && iodata.solver.surface_response_correction &&
+        iodata.solver.surface_response_correction->patch_energy)
+    {
+      identv2::WriteServedOwnersTable((post_dir / "surface-response-owners.csv").string(),
+                                      record.owners, record.sources, record.source_points);
+    }
+    if (root && iodata.solver.surface_response_correction &&
+        iodata.solver.surface_response_correction->developer)  // WM-R23 (A)
+    {
+      identv2::WriteMaxwellRunChecks((post_dir / identv2::kMaxwellRunChecksFile).string(),
+                                     record.run_checks, record.sources);
+    }
   }
-  if (root && iodata.solver.surface_response_correction &&
-      iodata.solver.surface_response_correction->developer)  // WM-R23 (A)
+  catch (const std::exception &e)
   {
-    identv2::WriteMaxwellRunChecks((post_dir / identv2::kMaxwellRunChecksFile).string(),
-                                   record.run_checks, record.sources);
+    error = std::string("IDENTIFICATION v2 STOP in the Maxwell record: ") + e.what();
   }
+  identv2::StopOnAnyRank(comm, error);
 }
 
 std::shared_ptr<const identv2::ServingRoute>

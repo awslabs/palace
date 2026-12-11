@@ -94,6 +94,9 @@ std::vector<ServedRecord> MaxwellFieldRecords(std::span<const ServedRecord> reco
     o.cell_device_d = MaxwellWhole(a.cell_device_d, b.cell_device_d);
     o.cell_bar = MaxwellWhole(a.cell_bar, b.cell_bar);
     o.cell_stored = MaxwellWhole(a.cell_stored, b.cell_stored);
+    // Both parts carry the field's own residual and departure (the read's loop residual
+    // over both parts, P7M 2.9's energy-weighted form; the groups' complex-modulus spread):
+    // phase-free, so the larger is that number (ruling WM-R58 m11).
     o.residual = std::max(a.residual, b.residual);
     o.departure = std::max(a.departure, b.departure);
     out.push_back(std::move(w));

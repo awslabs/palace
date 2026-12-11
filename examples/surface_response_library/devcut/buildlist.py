@@ -29,16 +29,24 @@ INSTANCE, RANKS = "r8g.48xlarge", 192   # the legs' node (the offline lanes' lay
 # plan passes the harness's table there.
 NODE_TABLE = {"bytes_per_unknown": [73000, 73000, 92000], "node_bytes": 1594700000000, "share": [3, 4],
               "measurement_nodes": 4}
-# P10BC-R106 (1), AM-R5 (4): THE SECOND TABLE, for legs on STRUMPACK with PT-Scotch (PROVISIONAL like the first): 68 kB an
-# unknown on one node (to 17.59 M), 66 kB on two (to 36.2 M), both measured (accel-mrs session 3, the largest rounded up);
-# above 36.2 M NOT MEASURED under STRUMPACK: three nodes at MUMPS's 92 kB (to 39.0 M) until a leg holds one. Chosen by the
-# legs' recorded solver (lib/legs.json 'solver'; a leg recorded before the setting is MUMPS's).
-NODE_TABLE_STRUMPACK = dict(NODE_TABLE, bytes_per_unknown=[68000, 66000, 92000])
+# P10BC-R106 (1), AM-R5 (4): THE SECOND TABLE, for legs on STRUMPACK with PT-Scotch. DECISION 2595 (the third speed study's
+# CLASS-TABLE.md: 28 legs of 12 models; the largest typical level at the top of each class x 1.10): 42.0 kB an unknown on
+# one node (to 28.48 M), 48.5 kB on two (to 49.3 M); was 68 / 66 kB (to 17.59 / 36.2 M). Three nodes at MUMPS's 92 kB (to
+# 39.0 M, so never chosen below two nodes' 49.3 M; NOT MEASURED in this form): a leg above 49.3 M is a MEASUREMENT-LEG.
+# THESE LIMITS HOLD FOR A LEG BUILT ON AN IMAGE OF THIS CODE OR LATER, which holds all three: Palace's linear solver
+# released after the electrostatic source loop (decision 2595), the Cholesky fronts of STRUMPACK chosen by the problem type
+# (decision 2598) and the block solve (recipe.BLOCK_SOLVE_SIZE_3D): on an older image the spike after the solves sets the
+# peak (a leg of 9.74 M on 48 ranks:
+# 0.93 of the node). A leg that still exceeds its class is stopped by the run harness's memory watch and re-made once, one
+# class up (read live at real size by the study). Chosen by the legs' recorded solver (lib/legs.json 'solver'; a leg
+# recorded before the setting is MUMPS's).
+NODE_TABLE_STRUMPACK = dict(NODE_TABLE, bytes_per_unknown=[42000, 48500, 92000])
 NODE_TABLES = {"MUMPS": NODE_TABLE, "STRUMPACK": NODE_TABLE_STRUMPACK}
-# AM-R5 (4): the two small classes under STRUMPACK (bytes an unknown, to the unknowns at 3/4 of the class's memory), the run
-# harness's to apply by its class plan (its second class table: tools round 18); this builder plans r8g.48xlarge nodes only
+# AM-R5 (4): the two small classes under STRUMPACK (bytes an unknown, to the unknowns at 3/4 of the class's memory; the same
+# basis and condition as above: 32.5 kB on 48 ranks to 9.19 M, 37.5 kB on 96 ranks to 15.94 M; was 42 / 54 kB, 7.1 / 11.1 M),
+# the run harness's to apply by its class plan (its second class table); this builder plans r8g.48xlarge nodes only
 # (the harness replaces the layout from column 18): recorded here as the setting's values, read by no step of this builder.
-SMALL_CLASSES_STRUMPACK = {"r8g.12xlarge:1:48": (42000, 7.1e6), "r8g.24xlarge:1:96": (54000, 11.1e6)}
+SMALL_CLASSES_STRUMPACK = {"r8g.12xlarge:1:48": (32500, 9.19e6), "r8g.24xlarge:1:96": (37500, 15.94e6)}
 # THE PLAN'S ESTIMATE OF A LEG'S WALL; THE ADMISSION OF THE RUN HARNESS COUNTS ITS LIMIT. THE LEG LAW (rebuild-price PRICE-TABLE
 # version 3.1, METHOD VERSION 3 V3.1; the legs of today's images IR and IM2): on one r8g.48xlarge at 192 ranks t = F + S q (s),
 # F = F0 + F1 N, q = q0 + q1 N (N the leg's unknowns in millions, S its sources), least squares a solver (MUMPS 11 legs, worst
@@ -264,17 +272,25 @@ ORDER5_MEASURED_UNKNOWNS = {1: 9513466, 2: 24460933, 3: 31871244}
 ORDER_TIME_FACTOR = {3: 1.0, 4: 1.15, 5: 1.15}   # 4: a check sample's third level (P10BC-R117 MAJOR-1)
 
 
-def order_leg_estimate(solver, sources, n_unknowns, order, table):
-    """P10BC-R104 (3): (nodes, word, peak GB a node, minutes, limit minutes) of an element-order leg at ORDER (3 or 5), or of
-    a check sample's third level at Order 4 (P10BC-R117 MAJOR-1), on the node TABLE of its solver (Order 5:
-    ORDER5_BYTES_PER_UNKNOWN on at least ORDER5_MIN_NODES nodes, to ORDER5_MEASURED_UNKNOWNS): word TABLE, or (None,
-    SIZE, ...) where no node count of the table holds it: the leg is not made (no measurement leg for a check)."""
+def order_leg_nodes(n_unknowns, order, table):
+    """P10BC-R104 (3): the fewest nodes of TABLE that hold an element-order leg of N_UNKNOWNS at ORDER (3 or 5), or a check
+    sample's third level at Order 4 (Order 5: ORDER5_BYTES_PER_UNKNOWN on at least ORDER5_MIN_NODES nodes, to
+    ORDER5_MEASURED_UNKNOWNS); None: SIZE, no node count holds it (the one rule of order_leg_estimate and check_legs_unfit)."""
     t = dict(table, bytes_per_unknown=ORDER5_BYTES_PER_UNKNOWN) if order == 5 else table
     n = next((k for k, m in enumerate(t["bytes_per_unknown"], 1)
               if n_unknowns * m * t["share"][1] <= k * t["node_bytes"] * t["share"][0]), None)
     if n is not None and order == 5:   # MINOR-6: the fewest nodes at least ORDER5_MIN_NODES whose measured size holds it
         n = next((k for k in sorted(ORDER5_MEASURED_UNKNOWNS) if k >= max(n, ORDER5_MIN_NODES)
                   and n_unknowns <= ORDER5_MEASURED_UNKNOWNS[k]), None)
+    return n
+
+
+def order_leg_estimate(solver, sources, n_unknowns, order, table):
+    """P10BC-R104 (3): (nodes, word, peak GB a node, minutes, limit minutes) of an element-order leg at ORDER (3 or 5), or of
+    a check sample's third level at Order 4 (P10BC-R117 MAJOR-1), on the node TABLE of its solver (order_leg_nodes): word
+    TABLE, or (None, SIZE, ...) where no node count of the table holds it: the leg is not made (no measurement leg)."""
+    t = dict(table, bytes_per_unknown=ORDER5_BYTES_PER_UNKNOWN) if order == 5 else table
+    n = order_leg_nodes(n_unknowns, order, table)
     if n is None:
         return None, "SIZE", None, None, None
     minutes = leg_minutes(solver, sources, n_unknowns, n) * ORDER_TIME_FACTOR[order]
@@ -321,3 +337,26 @@ def check_sample(strata, size=CHECK_SAMPLE_SIZE, seed=CHECK_SAMPLE_SEED):
     for s in sorted(groups, key=lambda s: groups[s][0]):
         picked |= {groups[s][j] for j in rng.permutation(len(groups[s]))[:take[s]]}
     return picked, forced
+
+
+def check_legs_unfit(b, table, count=False):
+    """P10BC-R183 (3), MINORS-OWED 160: {leg: CAP | SIZE} of the extra legs of a check sample that the model of build record
+    B (its build with THIRD_LEVEL as the check level, devcut.build) cannot run, by the rules that decide them at its prepare:
+    the third level over the cell cap (devcut.build.level_state's CAP) or held by no node count of TABLE at configure's
+    Order (order_leg_nodes); each element-order leg on level r's mesh (the base's final tag) held by none (order_leg_nodes);
+    with COUNT (a model of the count sample) its count check leg fitting no one node (count_check_fits). Empty: every extra
+    leg fits. A build not built: ValueError NOT-BUILT (its cause; no leg of it runs)."""
+    from .configure import ORDER
+    if not b.get("built"):
+        raise ValueError("NOT-BUILT: %s" % b.get("cause"))
+    counts = {s["tag"]: s.get("thick_counts") for s in b.get("sizes") or []}
+    base = counts[b["base"]["final_tag"]]
+    out = {leg: "SIZE" for leg, p in sorted(ORDER_LEGS.items()) if order_leg_nodes(unknowns(base, p), p, table) is None}
+    L = next((x for x in b.get("levels") or [] if x["tag"] == THIRD_LEVEL), None)
+    if L is not None and L.get("cap"):
+        out[THIRD_LEVEL_LEG] = "CAP"
+    elif L is not None and L["gates"]["pass"] and order_leg_nodes(unknowns(counts[THIRD_LEVEL], ORDER), ORDER, table) is None:
+        out[THIRD_LEVEL_LEG] = "SIZE"
+    if count and not count_check_fits(unknowns(base, ORDER), table):
+        out[COUNT_CHECK_LEG] = "SIZE"
+    return out

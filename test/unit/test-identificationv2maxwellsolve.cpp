@@ -408,3 +408,193 @@ TEST_CASE("IdentificationV2 Maxwell solve MXT-11 THE DEVICE CELLS' RULES ONCE A 
   CHECK_THROWS_AS(MaxwellDeviceCellEnergies(comm, half, cells_of, eps, 3.0, stopped),
                   std::invalid_argument);
 }
+
+// THE BOXES' COLUMNS (ruling WM-R58 m2): one boxed target entry (slot n + b = 3 of two
+// entries, b = 1); two whole fields, records 0 and 1 of field 0 and record 2 of field 1;
+// field 0's ledger holds records 0 and 1 in the box, field 1's record 2: each record's
+// column value comes from its OWN field's ledger (field 0's read for field 1, or one
+// ledger for every field, fails); a label of a ledger that is not a record of its field
+// throws.
+TEST_CASE("IdentificationV2 Maxwell solve THE BOXES' COLUMNS: each record's box energy "
+          "from its own field's ledger",
+          "[identificationv2][Serial]")
+{
+  std::vector<owners::TargetEntry> entries(2);
+  entries[0].index = 5, entries[1].index = 6, entries[1].boxed = true;
+  std::vector<ServedRecord> records(3);
+  records[0].record.field.field = 0, records[1].record.field.field = 0;
+  records[2].record.field.field = 1;
+  const int s = owners::ScaleExponent(8.0);
+  std::vector<owners::CellLedger> ledgers(2, owners::CellLedger(s, s));
+  ledgers[0].AddTerm(3, 0, 0, 1.5);
+  ledgers[0].AddTerm(3, 1, 0, 0.25);
+  ledgers[1].AddTerm(3, 2, 0, 2.5);
+  ledgers[1].AddTerm(2, 2, 0, 7.0);  // the whole's slot: not the box's
+  ServedSolve solve;
+  solve.parts.resize(2);  // the rows' served energy given to the box (WR-R42): row b = 1
+  for (auto &part : solve.parts)
+  {
+    part.rows.rows.resize(2);
+  }
+  solve.parts[0].rows.rows[1].box_served = {{1, 0.125}};
+  solve.parts[1].rows.rows[1].box_served = {{2, 2.25}};
+  ServedSolve wrong = solve;
+  MaxwellBoxColumns(entries, ledgers, records, solve);
+  REQUIRE(solve.boxed_entries == std::vector<int>{6});
+  REQUIRE(solve.box_thin.size() == 1);
+  CHECK(solve.box_thin[0] == std::vector<double>{1.5, 0.25, 2.5});
+  REQUIRE(solve.box_served.size() == 1);
+  CHECK(solve.box_served[0] == std::vector<double>{0.0, 0.125, 2.25});
+  ledgers[1].AddTerm(3, 1, 0, 1.0);  // field 1's ledger names a record of field 0
+  CHECK_THROWS_AS(MaxwellBoxColumns(entries, ledgers, records, wrong), std::logic_error);
+}
+
+// THE PREMISE NUMBERS (M1 MAJOR-2 step 1, ruling WM-R57; MINORS-OWED 213): two whole
+// fields; owner 4's 3D record (OwnerList row 17; served at field 0, CONDUCTORS at field 1),
+// owner 9's section run 2 (served at both), owner 17's 3D record (OwnerList row 4, served
+// at field 0, not read); the 3D rows (OwnerList row, field, r, reading over its own scale,
+// Im share) and the runs' rows give each record its residual and departure BY ITS ROW,
+// never by its owner (the re-check's MAJOR-1: owner != row on every record), a record
+// without numbers NaN and counted, and each field the largest over its SERVED records only
+// (a CONDUCTORS record carries its numbers, not counted); a row not whole, a field out of
+// range, or two rows of one OwnerList row and field throw.
+TEST_CASE(
+    "IdentificationV2 Maxwell solve THE PREMISE NUMBERS: each record's residual and "
+    "reading over its own wall scale by its OwnerList row, each field's served largest",
+    "[identificationv2][Serial]")
+{
+  std::vector<ServedRecord> records(5);
+  for (int F = 0; F < 2; F++)
+  {
+    auto &a = records[2 * F].record;
+    a.owner = 4, a.row = 17, a.field.field = F, a.by = ServedBy::kStoredModel;
+    a.word = (F == 1) ? std::string(kConductorsWord) : std::string();
+    auto &b = records[2 * F + 1];
+    b.run = 2, b.record.owner = 9, b.record.row = 30, b.record.field.field = F;
+    b.record.by = ServedBy::kSectionOwner;
+  }
+  auto &c = records[4].record;
+  c.owner = 17, c.row = 4, c.field.field = 0, c.by = ServedBy::kStoredModel;
+  c.served[0] = 0.5;
+  const std::vector<double> own = {17, 0, 3.0e-3, 0.011, 0.25, 17, 1, 5.0e-3, 0.07, 0.5};
+  records[0].record.served[0] = 1.0, records[1].record.served[0] = 2.0;  // WM-R63's share
+  records[2].record.served[0] = 8.0, records[3].record.served[0] = 4.0;
+  std::vector<MaxwellRunCheck> runs(2);
+  runs[0].run = 2, runs[0].field = 0, runs[0].misclosure_own = 2.0e-4;
+  runs[0].reading_own = 0.004;
+  runs[1].run = 2, runs[1].field = 1, runs[1].misclosure_own = 6.0e-4;
+  runs[1].reading_own = 0.03;
+  const auto p = MaxwellPremiseOf(own, runs, records, 2);
+  REQUIRE(p.size() == 2);
+  CHECK((records[0].record.residual == 3.0e-3 && records[0].record.departure == 0.011));
+  CHECK((records[2].record.residual == 5.0e-3 && records[2].record.departure == 0.07));
+  CHECK((records[1].record.residual == 2.0e-4 && records[1].record.departure == 0.004));
+  CHECK((records[3].record.residual == 6.0e-4 && records[3].record.departure == 0.03));
+  CHECK((p[0].loop_residual == 3.0e-3 && p[0].imaginary_share == 0.25));
+  CHECK((p[0].misclosure_own == 2.0e-4 && p[0].reading_own == 0.011));
+  CHECK((p[1].loop_residual == 0.0 && p[1].imaginary_share == 0.0));  // CONDUCTORS
+  CHECK((p[1].misclosure_own == 6.0e-4 && p[1].reading_own == 0.03));
+  // The served energy and its part beyond the bar over the own scale (WM-R63): field 0's
+  // records within it (0.011, 0.004) and owner 17's unread record in the served energy;
+  // field 1's section run beyond (0.03), its CONDUCTORS record not served.
+  CHECK((p[0].served[0] == 3.5 && p[0].served_beyond[0] == 0.0));
+  CHECK((p[1].served[0] == 4.0 && p[1].served_beyond[0] == 4.0));
+  CHECK((std::isnan(c.residual) && std::isnan(c.departure)));  // NaN, never 0
+  CHECK((p[0].unread == 1.0 && p[1].unread == 0.0));
+  const std::vector<double> torn = {17, 0, 3.0e-3, 0.011};
+  CHECK_THROWS_AS(MaxwellPremiseOf(torn, runs, records, 2), std::logic_error);
+  const std::vector<double> beyond = {17, 2, 3.0e-3, 0.011, 0.25};
+  CHECK_THROWS_AS(MaxwellPremiseOf(beyond, runs, records, 2), std::logic_error);
+  const std::vector<double> twice = {17, 0, 3.0e-3, 0.011, 0.25, 17, 0, 1.0, 1.0, 1.0};
+  CHECK_THROWS_AS(MaxwellPremiseOf(twice, runs, records, 2), std::logic_error);
+  // MINOR-A of the second re-check: a read with no own wall scale (the 3D read's reading
+  // over a scale 0 is NaN in MaxwellOwnReadingsOnRoot; a section run whose stations hold
+  // no wall scale keeps NaN in FinishMaxwellSections) has no numbers: NaN in both, unread.
+  const double nan = MaxwellRunCheck::kNaN;
+  const std::vector<double> scaleless = {17, 0, 3.0e-3, nan,  0.25,
+                                         17, 1, 5.0e-3, 0.07, 0.5};
+  runs[0].misclosure_own = nan, runs[0].reading_own = nan;
+  const auto q = MaxwellPremiseOf(scaleless, runs, records, 2);
+  CHECK(
+      (std::isnan(records[0].record.residual) && std::isnan(records[0].record.departure)));
+  CHECK(
+      (std::isnan(records[1].record.residual) && std::isnan(records[1].record.departure)));
+  CHECK(q.at(0).unread == 3.0);  // owner 4's, run 2's and owner 17's records at field 0
+  CHECK((q.at(0).loop_residual == 0.0 && q.at(0).reading_own == 0.0));
+  CHECK((q.at(1).unread == 0.0 && q.at(1).reading_own == 0.03));
+}
+
+// A FIELD'S SERVING DOES NOT DEPEND ON ITS BATCH-MATES (rulings WM-R58 MAJOR-1, MAJOR-2;
+// the class table a field at a time, batches of at most 16): on the seam's route with the
+// tree's built store, MXT-10's two potentials written as Maxwell fields, field F of
+// pattern F mod 2, served in batches of 1, 3 and 9 fields: every field's totals, rows and
+// record count are those of its pattern served alone, bit for bit.
+TEST_CASE_METHOD(
+    palace::test::PerRankTempDir,
+    "IdentificationV2 Maxwell solve MXT-14 ONE FIELD AS IN ANY BATCH: 1, 3 and 9 "
+    "fields give each field its own totals",
+    "[identificationv2][Serial][Parallel]")
+{
+  const std::filesystem::path built = std::filesystem::path(PALACE_TEST_DATA_DIR) /
+                                      "identificationv2" / "p6" / "store-built";
+  const Version4Run mx_run{built, StoreRunKind::kMaxwell};
+  HeldSeam mx = SeamHeld("M1", temp_dir / "mx-batches", mx_run);
+  REQUIRE(mx.route != nullptr);
+  mfem::ND_FECollection nd(2, mx.mesh->Dimension());
+  mfem::ParFiniteElementSpace fes(mx.mesh.get(), &nd);
+  SolvedRun run = RunOf(mx, 1.0, 1.0, true);
+  // The fixture's density reads the field's index: here its pattern's (F mod 2), so that a
+  // field's density is its pattern's at any place in a batch.
+  run.density = [](std::int32_t e, std::size_t f, int, const Point3 &x)
+  { return 1.0 + 0.25 * static_cast<double>((f / 2) % 2) + 0.125 * e + 0.0625 * x[0]; };
+  const auto serve = [&](std::size_t n)
+  {
+    std::vector<std::unique_ptr<mfem::ParGridFunction>> E;
+    std::vector<MaxwellSolvedField> fields;
+    for (std::size_t F = 0; F < n; F++)
+    {
+      auto &p = E.emplace_back(std::make_unique<mfem::ParGridFunction>(&fes));
+      mfem::Vector g(3);
+      g(0) = -0.25, g(1) = 0.125 * static_cast<double>(F % 2), g(2) = 0.0;
+      mfem::VectorConstantCoefficient c(g);
+      p->ProjectCoefficient(c);
+      const int pattern = static_cast<int>(F % 2);
+      fields.push_back(
+          {p.get(), p.get(), 10.0 + pattern, RawEntryOf(pattern, run.entries.size())});
+    }
+    WalkMesh walk(*mx.mesh);
+    return ServeMaxwellSolvedRun(*mx.mesh, *mx.route, fields, run, walk, MaxwellFeet{});
+  };
+  const auto alone = serve(2);  // the two patterns, as MXT-10 serves them
+  if (!Mpi::Root(MPI_COMM_WORLD))
+  {
+    serve(1), serve(3), serve(9);
+    return;
+  }
+  REQUIRE(alone.solve.parts.size() == 2u);
+  const auto records_of = [](const MaxwellServedSolve &s, std::size_t F)
+  {
+    std::size_t n = 0;
+    for (const auto &r : s.solve.records)
+    {
+      n += (r.record.field.field == static_cast<std::int32_t>(F)) ? 1 : 0;
+    }
+    return n;
+  };
+  for (const std::size_t n : {1, 3, 9})
+  {
+    const auto batch = serve(n);
+    REQUIRE(batch.solve.parts.size() == n);
+    for (std::size_t F = 0; F < n; F++)
+    {
+      CAPTURE(n, F);
+      const auto &a = alone.solve.parts[F % 2].totals, &b = batch.solve.parts[F].totals;
+      CHECK((a.raw_total == b.raw_total && a.consistent_total == b.consistent_total));
+      CHECK((a.raw == b.raw && a.corrected == b.corrected && a.near_edge == b.near_edge));
+      CHECK(alone.solve.parts[F % 2].rows.rows.size() ==
+            batch.solve.parts[F].rows.rows.size());
+      CHECK(records_of(alone, F % 2) == records_of(batch, F));
+      CHECK(alone.port_in_cell.at(F % 2) == batch.port_in_cell.at(F));
+    }
+  }
+}
