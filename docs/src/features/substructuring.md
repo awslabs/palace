@@ -248,15 +248,15 @@ factors, and would take memory on every process in proportion to the whole envir
 `"Condensation": "Hierarchical"`, an adaptive sweep condenses the environment over the tree of that
 nested dissection instead (see [Solvers](#Solvers)): MUMPS condenses each leaf of the tree onto its
 boundary, discarding the factors, and the separators above the leaves are eliminated densely (by a
-symmetric factorization, with ScaLAPACK's products), level by level, each level's on all the
-processes, shared by their work. The leaves are factored by the processes of their rows, then, where
-their first factorizations took uneven times, by processes in proportion to them. No process
-analyzes the whole environment or holds arrays of its size, as MUMPS does for one partial
-factorization of the whole. The region is then solved against the condensed environment, factored
-once per frequency for all excitations. Lumped ports, impedance, absorbing and conductivity
-boundaries, and lossy materials may lie in the region, in the environment, or on both sides, and
-wave ports inside either side, away from the interface (the modal terms of the environment's border
-its factorization).
+symmetric factorization, each block of a separator sent once along the rows and the columns of the
+grid of its processes), level by level, each level's on all the processes, shared by their work. The
+leaves are factored by the processes of their rows, then, where their first factorizations took
+uneven times, by processes in proportion to them. No process analyzes the whole environment or holds
+arrays of its size, as MUMPS does for one partial factorization of the whole. The region is then
+solved against the condensed environment, factored once per frequency for all excitations. Lumped
+ports, impedance, absorbing and conductivity boundaries, and lossy materials may lie in the region,
+in the environment, or on both sides, and wave ports inside either side, away from the interface
+(the modal terms of the environment's border its factorization).
 
 An offline sweep saves these per frequency (unless `"SaveModel": false`). An online sweep at saved
 frequencies (any subset of them, matched by value) then solves only the region, which may be
