@@ -1366,3 +1366,37 @@ TEST_CASE("Schema Validation - Excitation Indices", "[schema][Serial]")
   }
   CHECK(n_excitation > 0);
 }
+
+TEST_CASE("Schema Validation - Indices Are Positive", "[schema][Serial]")
+{
+  // Every "Index" of the configuration file is a positive integer, directly or through the
+  // "$defs" entry of its pool.
+  const auto &schema_map = schema::GetSchemaMap();
+  auto it = schema_map.find("config-schema.json");
+  REQUIRE(it != schema_map.end());
+  const json root = json::parse(it->second);
+
+  std::vector<std::pair<std::string, json>> nodes;
+  CollectNodesWithKey(root, "properties", "", nodes);
+  int n_index = 0;
+  for (const auto &[ptr, node] : nodes)
+  {
+    const auto &properties = node.at("properties");
+    if (!properties.is_object() || !properties.contains("Index"))
+    {
+      continue;
+    }
+    INFO("\"Index\" of " << ptr);
+    json index = properties.at("Index");
+    if (auto ref = index.find("$ref"); ref != index.end())
+    {
+      const auto target = ref->get<std::string>();
+      REQUIRE(target.starts_with("#/"));
+      index = root.at(json::json_pointer(target.substr(1)));
+    }
+    CHECK(index.value("type", "") == "integer");
+    CHECK(index.value("exclusiveMinimum", -1) == 0);
+    n_index++;
+  }
+  CHECK(n_index > 0);
+}

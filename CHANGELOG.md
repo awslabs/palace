@@ -107,6 +107,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     instead of next to the input mesh, where the write could fail or replace the mesh
     exported by another simulation. `SaveAdaptIterations` leaves it in the top-level output
     directory. SchemaVer 6-7-3 [PR 1344](https://github.com/awslabs/palace/pull/1344).
+  - The `"Index"` of `config["Boundaries"]["Postprocessing"]["Impedance"]` and
+    `config["Boundaries"]["Postprocessing"]["Voltage"]` entries must be positive, as every
+    other `"Index"` of the configuration file. SchemaVer 7-0-0
 
 #### Performance Improvements
 

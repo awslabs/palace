@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "urn:palace:schema:6-8-1",
+  "$id": "urn:palace:schema:7-0-0",
   "title": "Configuration File Schema",
   "description": "Palace configuration file schema for 3D electromagnetic simulations.",
   "type": "object",
@@ -2486,7 +2486,8 @@
       "properties": {
         "Index": {
           "type": "integer",
-          "description": "Index of this impedance postprocessing boundary, used in postprocessing output files."
+          "description": "Index of this impedance postprocessing boundary, used in postprocessing output files.",
+          "exclusiveMinimum": 0
         },
         "VoltageAttributes": {
           "$ref": "#/$defs/Attributes",
@@ -2515,7 +2516,8 @@
       "properties": {
         "Index": {
           "type": "integer",
-          "description": "Index of this voltage postprocessing boundary, used in postprocessing output files."
+          "description": "Index of this voltage postprocessing boundary, used in postprocessing output files.",
+          "exclusiveMinimum": 0
         },
         "VoltageAttributes": {
           "$ref": "#/$defs/Attributes",
