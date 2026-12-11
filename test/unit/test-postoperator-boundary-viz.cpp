@@ -822,13 +822,17 @@ TEST_CASE_METHOD(test::SharedTempDir,
   // component-major value through an offset view.
   packed(0) = 9999.0;
   collection.SetCycle(2);
+#ifdef MFEM_USE_ZLIB
   collection.SetCompressionLevel(1);
+#endif
   collection.Save();
   const auto second_vtu =
       ReadFile(temp_dir / "packed_boundary_provider" / "Cycle000002" / "proc000000.vtu");
+#ifdef MFEM_USE_ZLIB
   CHECK(VtuUsesCompression(second_vtu));
   CHECK(ExtractDataArrayTag(second_vtu, "E").find("format=\"appended\"") ==
         std::string_view::npos);
+#endif
   CHECK(ReadFloatDataArray(second_vtu, "E").front() == 9999.0);
   CHECK(callback_count == 2);
   CHECK(CeedParaViewDataCollection::ProviderCallCount() == provider_calls_before + 2);
