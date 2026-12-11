@@ -47,6 +47,12 @@ applications per quantity and parameter.
     symmetric, a simple eigenvalue changes by
     ``d\lambda = -x^T dT\, x / x^T T'(\lambda) x``, which gives the derivatives of
     ``f = \mathrm{Re}\{\omega\} / 2\pi`` and ``Q = |\omega| / 2|\mathrm{Im}\{\omega\}|``.
+    The `"MattisBardeen"` and `"TabulatedConductivity"` terms of a conductivity boundary,
+    as for a superconducting film, are continued from real frequencies to first order, so
+    that ``A_2`` is not holomorphic: ``d\lambda`` then solves the two real equations
+    ``x^T dT\, x + d_r\, d\mathrm{Re}\{\lambda\} + d_i\, d\mathrm{Im}\{\lambda\} = 0``,
+    with ``d_r`` and ``d_i`` the derivatives of ``x^T T(\lambda) x`` along the real and
+    imaginary axes.
 
 The resistance, inductance and capacitance of the lumped ports, and the currents of the
 surface current sources, are fixed. The impedances per square of the elements of a port

@@ -1317,9 +1317,10 @@ void EigenSolver::PostprocessSensitivities(
 {
   // T(λ) = K + λ C + λ² M + A2(λ), with λ = iω, is complex symmetric, so its left
   // eigenvectors are its right ones: a simple eigenvalue changes by
-  // dλ = -xᵀ ∂T x / xᵀ T'(λ) x, and no adjoint solve is needed. At fixed R, L and C of the
-  // lumped ports, the per-square values R q_e, L q_e and C / q_e of each element e change
-  // with its shape, through q_e = n w_e / l_e (see LumpedPortData).
+  // dλ = -xᵀ ∂T x / xᵀ T'(λ) x where T is holomorphic (see below where it is not), and no
+  // adjoint solve is needed. At fixed R, L and C of the lumped ports, the per-square values
+  // R q_e, L q_e and C / q_e of each element e change with its shape, through
+  // q_e = n w_e / l_e (see LumpedPortData).
   const DesignVelocities velocities(design_velocities.get(), iodata, space_op.GetMesh());
   std::unique_ptr<NodalGradients> gradients;
   if (iodata.sensitivity.gradient)
