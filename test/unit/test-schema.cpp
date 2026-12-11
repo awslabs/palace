@@ -348,6 +348,19 @@ TEST_CASE("Schema Validation - Sub-schema by Key", "[schema][Serial]")
     CHECK(!err.empty());
   }
 
+  SECTION("Invalid postprocessing Impedance and Voltage - zero Index")
+  {
+    for (const auto *key : {"Impedance", "Voltage"})
+    {
+      json boundaries = {
+          {"Postprocessing",
+           {{key, json::array({{{"Index", 1}, {"VoltageAttributes", {1}}}})}}}};
+      CHECK(ValidateConfig(boundaries, "Boundaries").empty());
+      boundaries["Postprocessing"][key][0]["Index"] = 0;
+      CHECK(!ValidateConfig(boundaries, "Boundaries").empty());
+    }
+  }
+
   SECTION("RationalImpedance polynomials require a nonzero coefficient")
   {
     json impedance = {
