@@ -1539,7 +1539,8 @@ BoundaryPostData::BoundaryPostData(const json &postpro)
   attributes.shrink_to_fit();
 }
 
-BoundaryData::BoundaryData(const json &boundaries)
+BoundaryData::BoundaryData(const json &boundaries,
+                           const std::map<int, PlaneWaveData> &plane_wave)
 {
   // PEC can be specified as "PEC" or "Ground".
   auto pec_it = boundaries.find("PEC");
@@ -1584,11 +1585,12 @@ BoundaryData::BoundaryData(const json &boundaries)
   postpro = ParseOptional<BoundaryPostData>(boundaries, "Postprocessing");
 
   // Normalize excitation indices: upgrade excitation=1 to excitation=port_idx when
-  // calculating S-parameters (each port has a single excitation) and indices are valid.
-  // Flux loops (magnetostatic) form their own excitation space, normalized the same way for
-  // the inductance matrix.
+  // calculating S-parameters (each port has a single excitation, and there are no plane
+  // waves) and indices are valid. Flux loops (magnetostatic) form their own excitation
+  // space, normalized the same way for the inductance matrix.
   if (auto groups = GroupByExcitation(lumpedport, waveport, floquetport);
-      SingleSourceExcitations(groups) && SingleSourceExcitationsMatchIndices(groups))
+      plane_wave.empty() && SingleSourceExcitations(groups) &&
+      SingleSourceExcitationsMatchIndices(groups))
   {
     UpgradeUnitExcitation(lumpedport, waveport, floquetport);
   }
@@ -2272,7 +2274,8 @@ std::pair<std::array<double, 3>, CoordinateSystem> ParseStringAsDirection(std::s
   }
 }
 
-std::optional<std::string> Validate(const BoundaryData &boundaries)
+std::optional<std::string> Validate(const BoundaryData &boundaries,
+                                    const std::map<int, PlaneWaveData> &plane_wave)
 {
   std::ostringstream errors;
 
@@ -2298,11 +2301,12 @@ std::optional<std::string> Validate(const BoundaryData &boundaries)
   CheckIndices(boundaries.floquetport, "FloquetPort");
   CheckIndices(boundaries.terminal, "Terminal");
 
-  // Check excitation indices match port indices for S-parameter calculation, and flux loop
-  // indices for the inductance matrix.
+  // Check excitation indices match port indices for S-parameter calculation, without plane
+  // waves, and flux loop indices for the inductance matrix.
   if (auto groups = GroupByExcitation(boundaries.lumpedport, boundaries.waveport,
                                       boundaries.floquetport);
-      SingleSourceExcitations(groups) && !SingleSourceExcitationsMatchIndices(groups))
+      plane_wave.empty() && SingleSourceExcitations(groups) &&
+      !SingleSourceExcitationsMatchIndices(groups))
   {
     errors << "\"Excitation\" must match \"Index\" for single ports to avoid ambiguity\n";
   }

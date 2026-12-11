@@ -113,8 +113,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
   - The `"Index"` of a `config["Domains"]["PlaneWave"]` entry identifies the plane wave,
     and the new required `"Excitation"` is its excitation index, which it can share with
     ports. An excitation can have only one plane wave. The `"PlaneWave"` lists of the
-    `"Excitations"` in `palace.json` hold the `"Index"` of the plane waves.
-    [PR 1370](https://github.com/awslabs/palace/pull/1370).
+    `"Excitations"` in `palace.json` hold the `"Index"` of the plane waves. With plane
+    waves, the excitation indices of the ports are kept as given, since there are no
+    S-parameters. [PR 1370](https://github.com/awslabs/palace/pull/1370).
 
 #### Performance Improvements
 
