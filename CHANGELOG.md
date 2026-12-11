@@ -116,6 +116,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     `"Excitations"` in `palace.json` hold the `"Index"` of the plane waves. With plane
     waves, the excitation indices of the ports are kept as given, since there are no
     S-parameters. [PR 1370](https://github.com/awslabs/palace/pull/1370).
+  - The error for a boundary attribute given more than one boundary condition now names
+    each such attribute with its boundary conditions.
+    [PR 1370](https://github.com/awslabs/palace/pull/1370).
 
 #### Performance Improvements
 
