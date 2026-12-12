@@ -3478,6 +3478,14 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     every rank with the same words (the domain-boundary exclusion's notch section hung at 4
     and 8 ranks).
 
+  - THE SECTION PASS'S SHAPES ONCE A POINT FOR EVERY PART on the Maxwell route of
+    identification v2: a section piece's values of all the parts of a batch (the real and
+    imaginary parts of every field) take the cell's dofs once a part and the Nedelec shapes
+    once a point (`SectionIntegrand::pieces`), instead of both once a part at every point;
+    every value is the one `GetVectorValue` gives, to the bit. Parts on more than one space,
+    a cell that is not a local element and a scalar element keep the per-part form; the
+    electrostatic route is unchanged.
+
   - THE BATCHED INTERFACE EVALUATION of the interface response matrices (ruling AC-R2 Q4;
     always on): the N coefficients of the pass share, at each sample, the neighbour
     transformations and the normal made by the first one
