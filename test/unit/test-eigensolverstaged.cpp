@@ -4,7 +4,8 @@
 // An eigenmode run that serves identification v2 stages its converged modes in host memory
 // and releases its eigensolver and operators before the serving, with and without written
 // fields: the served modes are the solver's bytes either way, so every output but the
-// written fields is the same file byte for byte.
+// written fields is the same file byte for byte, and the modes' table and domain energies
+// are those of a run without the route, which reads its modes from the eigensolver itself.
 
 #include <algorithm>
 #include <cctype>
@@ -152,12 +153,16 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
           {"IdentificationV2", true},
           {"Developer", true},
           {"PatchEnergy", true}}}}}};
-  const auto Run = [&](const std::string &stem, int save)
+  const auto Run = [&](const std::string &stem, int save, bool route = true)
   {
     nlohmann::json run = config;
     const auto output = temp_dir / stem;
     run["Problem"]["Output"] = output.string();
     run["Solver"]["Eigenmode"]["Save"] = save;
+    if (!route)
+    {
+      run["Solver"].erase("SurfaceResponseCorrection");
+    }
     IoData iodata(run, false);
     MakeOutputFolder(iodata, comm);
     BlockTimer::Reset();
@@ -167,9 +172,17 @@ TEST_CASE_METHOD(palace::test::SharedTempDir,
   };
   const auto without = Run("without-fields", 0);
   const auto with = Run("with-fields", 2);
+  // Without the route and without written fields the modes are not staged.
+  const auto unstaged = Run("without-route", 0, false);
   if (!Mpi::Root(comm))
   {
     return;
+  }
+  for (const char *name : {"eig.csv", "domain-E.csv"})
+  {
+    REQUIRE(std::filesystem::is_regular_file(unstaged / name));
+    CHECK(Bytes(without / name) == Bytes(unstaged / name));
+    CHECK(Bytes(with / name) == Bytes(unstaged / name));
   }
   const auto files = OutputFiles(without), with_files = OutputFiles(with);
   std::string one_sided, differing;
