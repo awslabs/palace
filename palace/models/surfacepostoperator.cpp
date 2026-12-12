@@ -1482,7 +1482,8 @@ SurfacePostOperator::SurfacePostOperator(
       // The interface's segments of the perimeter and its exclusions, where the perimeter
       // is held: on the root alone a stop is told on every rank before the next collective
       // (the exclusion record is the root's: SaveMetadata writes it there).
-      const std::string perimeter_step = "the metal perimeter of interface " + std::to_string(idx);
+      const std::string perimeter_step =
+          "the metal perimeter of interface " + std::to_string(idx);
       auto HeldStep = [&](std::string &stop, const auto &step)
       {
         try
@@ -1505,7 +1506,8 @@ SurfacePostOperator::SurfacePostOperator(
       {
         std::vector<std::size_t> indices;
         std::string stop;
-        HeldStep(stop, [&]
+        HeldStep(stop,
+                 [&]
                  {
                    indices = GetInterfaceMetalEdgeSegmentIndices(edges, idx, data.type,
                                                                  physical_only);
@@ -1516,10 +1518,12 @@ SurfacePostOperator::SurfacePostOperator(
         }
         ExcludeMetalEdgeSegmentIndices(mesh, edges, data.edge_exclude_attributes, indices,
                                        perimeter_on_root);  // tells its own stop
-        HeldStep(stop, [&]
+        HeldStep(stop,
+                 [&]
                  {
                    ExcludeCoincidentMetalEdgeSegmentIndices(
-                       edges, data.edge_exclude_segments, data.edge_exclude_segment_sagittas,
+                       edges, data.edge_exclude_segments,
+                       data.edge_exclude_segment_sagittas,
                        data.edge_exclude_segment_tolerance, mesh.SpaceDimension(), indices,
                        record);
                  });
@@ -1831,10 +1835,9 @@ void SendStop(int to, MPI_Comm comm)
   MPI_Send(head.data(), 4, mpi::DataType<long long int>(), to, 0, comm);
 }
 
-// The tree rank `from` sends this rank (SendTree), checked by its digest; `whole_bytes` set.
-std::shared_ptr<const EdgeDistanceTree> ReceiveTree(MPI_Comm comm, int from,
-                                                    const std::string &label,
-                                                    std::size_t &whole_bytes)
+// The tree that rank `from` sends (SendTree), checked by its digest; `whole_bytes` set.
+std::shared_ptr<const EdgeDistanceTree>
+ReceiveTree(MPI_Comm comm, int from, const std::string &label, std::size_t &whole_bytes)
 {
   std::array<long long int, 4> head{};
   MPI_Recv(head.data(), 4, mpi::DataType<long long int>(), from, 0, comm,
@@ -1892,11 +1895,9 @@ std::shared_ptr<const EdgeDistanceTree> CutPart(const EdgeDistanceTree &whole,
 // each other helper, checked by its digest (an exact copy); `whole_bytes` its heap bytes on
 // the root. A stop is kept in `stop` (the root's: its head says so and nothing else is
 // sent). Collective over `helpers`; nullptr on the root.
-std::shared_ptr<const EdgeDistanceTree> CopyToHelpers(const EdgeDistanceTree *whole,
-                                                      const std::string &label,
-                                                      MPI_Comm helpers,
-                                                      std::size_t &whole_bytes,
-                                                      std::string &stop)
+std::shared_ptr<const EdgeDistanceTree>
+CopyToHelpers(const EdgeDistanceTree *whole, const std::string &label, MPI_Comm helpers,
+              std::size_t &whole_bytes, std::string &stop)
 {
   const bool root = Mpi::Root(helpers);
   std::vector<double> reals;
@@ -2233,8 +2234,9 @@ void SurfacePostOperator::TrimEdgeDistanceTrees(SurfacePostGeometry *new_geometr
     // cut by the helpers, ShareEdgeDistanceTree; a stop told on every rank).
     const auto boxes =
         root ? std::vector<EdgeDistanceTree::QueryBox>{} : QueryBoxes(use.attributes);
-    const auto share = ShareEdgeDistanceTree(root ? use.tree : nullptr, boxes, use.label,
-                                             comm, EdgeDistanceTreeGroupSize(Mpi::Size(comm)));
+    const auto share =
+        ShareEdgeDistanceTree(root ? use.tree : nullptr, boxes, use.label, comm,
+                              EdgeDistanceTreeGroupSize(Mpi::Size(comm)));
     if (root)
     {
       segments += static_cast<double>(use.tree->Size());
@@ -2243,7 +2245,8 @@ void SurfacePostOperator::TrimEdgeDistanceTrees(SurfacePostGeometry *new_geometr
     }
     others[0] += static_cast<double>(share.tree->KeptSize());
     others[1] += static_cast<double>(share.whole_bytes);
-    others[2] += static_cast<double>(share.whole ? share.whole_bytes : share.tree->HeapBytes());
+    others[2] +=
+        static_cast<double>(share.whole ? share.whole_bytes : share.tree->HeapBytes());
     Replace(static_cast<int>(number), share.tree);
   }
   // The count line: trees and segments are global (the same at every rank count).

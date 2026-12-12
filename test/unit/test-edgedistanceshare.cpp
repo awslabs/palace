@@ -68,9 +68,16 @@ bool SamePacked(const EdgeDistanceTree &tree, const std::vector<double> &reals,
 
 TEST_CASE("EdgeDistanceTreeGroupSizeRule", "[edgedistance][Serial]")
 {
-  for (const auto &[ranks, group] : std::vector<std::pair<int, int>>{
-           {1, 1}, {2, 2}, {8, 8}, {15, 15}, {16, 4}, {17, 4}, {100, 10}, {3840, 62},
-           {3844, 62}, {3845, 62}})
+  for (const auto &[ranks, group] : std::vector<std::pair<int, int>>{{1, 1},
+                                                                     {2, 2},
+                                                                     {8, 8},
+                                                                     {15, 15},
+                                                                     {16, 4},
+                                                                     {17, 4},
+                                                                     {100, 10},
+                                                                     {3840, 62},
+                                                                     {3844, 62},
+                                                                     {3845, 62}})
   {
     CHECK(EdgeDistanceTreeGroupSize(ranks) == group);
   }
@@ -144,7 +151,8 @@ TEST_CASE("EdgeDistanceTreeShareByHelpers", "[edgedistance][Serial][Parallel]")
       REQUIRE(share.tree);
       if (root || expect_whole)
       {
-        CHECK(SamePacked(*share.tree, root_reals, root_ints));  // the root's, field for field
+        CHECK(
+            SamePacked(*share.tree, root_reals, root_ints));  // the root's, field for field
         continue;
       }
       std::vector<double> reals;

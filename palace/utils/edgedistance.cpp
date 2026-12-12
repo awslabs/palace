@@ -1284,11 +1284,10 @@ namespace
 {
 
 // ExcludeMetalEdgeSegmentIndices' step once every list is formed; no collective.
-void ExcludeIndicesOnExcludedBoundary(const mfem::ParMesh &mesh,
-                                      const MetalEdgeGeometry &geometry,
-                                      std::vector<mesh::BoundaryEdgeSegment> excluded_segments,
-                                      const mfem::Vector &bbmin, const mfem::Vector &bbmax,
-                                      std::vector<std::size_t> &segment_indices)
+void ExcludeIndicesOnExcludedBoundary(
+    const mfem::ParMesh &mesh, const MetalEdgeGeometry &geometry,
+    std::vector<mesh::BoundaryEdgeSegment> excluded_segments, const mfem::Vector &bbmin,
+    const mfem::Vector &bbmax, std::vector<std::size_t> &segment_indices)
 {
   MFEM_VERIFY(!excluded_segments.empty(),
               "No boundary geometry was found for interface dielectric edge exclusion "
