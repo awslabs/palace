@@ -92,7 +92,7 @@ std::string PlacingEstimateLine(const FieldPlacingSummary &summary, std::size_t 
 // (`holds_not_placed`: energy or area not 0 in the key's ledger, whatever its thin energy)
 // while no sampled owner has a term on it (s = 0) is NOT ESTIMATED BY THE SAMPLE: its D = 0
 // would read as nothing lost. It prints no estimate, only that and the thin energy not
-// placed, an exact number of the run.
+// placed, an exact number of the run and no bound of the loss (that energy's correction).
 bool PlacingEstimated(const PlacingEstimate &estimate, bool holds_not_placed);
 // A row's information sentence (surface-participation.csv) where the rule acted: the
 // estimate of what the owners not placed would have added to the row's corrected value

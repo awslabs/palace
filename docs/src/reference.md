@@ -3853,9 +3853,10 @@ line leaves out over 32, whatever the number of 3D owners. In `palace.json` as
 on a log line after the field's totals. A row where an owner not placed holds the row's
 region (energy or area in the field's own reading, whatever its thin energy: a region of
 thin energy 0 can still be served, as MA's often is) but on which no sampled owner has a
-term is NOT ESTIMATED BY THE SAMPLE (its D = 0 would
-read as nothing lost): it prints that and its thin energy not placed as a share of the
-value (`Estimate` and `Spread` null), and the log line counts such target rows. A batch
+term is NOT ESTIMATED BY THE SAMPLE (its D = 0 would read as nothing lost): it prints that
+and its thin energy not placed as a share of the value (`Estimate` and `Spread` null), and
+the log line counts such target rows; that thin share is no bound of the loss, which is
+that thin energy's correction (larger or smaller than it). A batch
 places the union of its fields' owners; a field's outputs do not depend on its batch (the
 union is on the batch's log line alone).
 `"All"` places every stored model: run it to check the estimate on a new design. Known

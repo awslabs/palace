@@ -331,7 +331,8 @@ std::string PlacingEstimateLine(const FieldPlacingSummary &summary, std::size_t 
                  ? fmt::format(" {} {:+.3e} +- {:.3e}", kServedTypeNames[T],
                                x.D / corrected[T],
                                kPlacingIntervalMultiple * x.s / std::abs(corrected[T]))
-                 : fmt::format(" {} not estimated by the sample (thin {:.3e} not placed)",
+                 : fmt::format(" {} not estimated by the sample (thin {:.3e} not placed, "
+                               "no bound of the loss)",
                                kServedTypeNames[T],
                                summary.thin_not_placed[T] / std::abs(corrected[T]));
     }
@@ -362,10 +363,12 @@ std::string PlacingRowInformation(const PlacingEstimate &estimate, double thin,
     return (value != 0.0)
                ? fmt::format("3D models not placed: not estimated by the sample (no "
                              "sampled owner on this row); thin {:.2e} of the "
-                             "value not placed",
+                             "value not placed (the loss is its correction, not "
+                             "bounded by it)",
                              thin / std::abs(value))
                : fmt::format("3D models not placed: not estimated by the sample (no "
-                             "sampled owner on this row); thin {:.2e} J not placed",
+                             "sampled owner on this row); thin {:.2e} J not placed "
+                             "(the loss is its correction, not bounded by it)",
                              thin);
   }
   return (value != 0.0)

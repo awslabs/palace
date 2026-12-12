@@ -347,21 +347,23 @@ TEST_CASE("IdentificationV2 placing pass: a row whose owners not placed hold its
   CHECK(PlacingEstimated(h.entry[1], true));
   CHECK(PlacingRowInformation(h.entry[0], 0.03, true, 2.0) ==
         "3D models not placed: not estimated by the sample (no sampled owner on this row); "
-        "thin 1.50e-02 of the value not placed");
+        "thin 1.50e-02 of the value not placed (the loss is its correction, not bounded by "
+        "it)");
   CHECK(PlacingRowInformation(h.entry[0], 0.03, true, 0.0) ==
         "3D models not placed: not estimated by the sample (no sampled owner on this row); "
-        "thin 3.00e-02 J not placed");
+        "thin 3.00e-02 J not placed (the loss is its correction, not bounded by it)");
   CHECK(PlacingRowInformation(h.type[2], 0.0, true, 2.0) ==
         "3D models not placed: not estimated by the sample (no sampled owner on this row); "
-        "thin 0.00e+00 of the value not placed");
+        "thin 0.00e+00 of the value not placed (the loss is its correction, not bounded by "
+        "it)");
   CHECK(PlacingRowInformation(h.entry[1], 0.01, true, 2.0) ==
         "3D models not placed: estimate +5.00e-01 +- 1.25e+00 of the value");
   const std::string line = PlacingEstimateLine(h, 1, {4.0, 5.0, 2.0});
-  CHECK(line.find("SA not estimated by the sample (thin 5.000e-02 not placed)") !=
-        std::string::npos);
+  CHECK(line.find("SA not estimated by the sample (thin 5.000e-02 not placed, no bound of "
+                  "the loss)") != std::string::npos);
   CHECK(line.find("MS +0.000e+00 +- 0.000e+00") != std::string::npos);
-  CHECK(line.find("MA not estimated by the sample (thin 0.000e+00 not placed)") !=
-        std::string::npos);
+  CHECK(line.find("MA not estimated by the sample (thin 0.000e+00 not placed, no bound of "
+                  "the loss)") != std::string::npos);
   CHECK(line.find("(no sampled owner on them): 1 of 2\n") != std::string::npos);
   std::vector<owners::TargetEntry> entries(2);
   entries[0].index = 7, entries[1].index = 8, entries[1].boxed = true;
