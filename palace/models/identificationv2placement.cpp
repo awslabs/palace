@@ -379,7 +379,8 @@ LocatedWalls LocatePlacedWalls(mfem::ParMesh &mesh, const std::vector<Placement>
       xyz(static_cast<int>(d * n + v)) = walls.points[3 * v + d];
     }
   }
-  DistributedPointLocator locator(mesh, 3, 0, &PointsAcceptedByImageOnRank());  // WR-R81
+  DistributedPointLocator locator(mesh, 3, 0, &PointsAcceptedByImageOnRank(),
+                                  DistributedPointLocator::kCellLengthFromMesh);
   const auto found = locator.Locate(xyz, nullptr, false);
   const int size = Mpi::Size(mesh.GetComm());
   std::vector<std::size_t> unresolved;
