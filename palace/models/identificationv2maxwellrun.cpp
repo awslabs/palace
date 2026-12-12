@@ -578,7 +578,7 @@ void MaxwellServingOnRoot(const ResponseCorrection &request, const ServingRoute 
     if (part.placing.acted)  // the stored models placed by the solved field
     {
       out.metadata["Fields"].back()["Placing"] =
-          PlacingJson(part.placing, inputs.run.entries);
+          PlacingJson(part.placing, inputs.run.entries, part.totals.corrected, part.rows);
     }
     // THE PREMISE (M1 MAJOR-2 step 1; MINORS-OWED 213; QM7 (A)): information, no bar.
     const MaxwellPremise &pm = out.solve.premise.at(F);

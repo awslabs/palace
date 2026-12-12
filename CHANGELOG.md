@@ -26,7 +26,9 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     reads raw under `NOT-PLACED-LOW-ENERGY` (counted in `ByCause`, `RawByWord` and the
     coverage share). Each field prints, per type and target row, the sample's estimate of
     what the owners not placed would have added, `D +- 5 s` (`palace.json` `Placing`; the
-    `information` of `surface-participation.csv`; the log). A field with fewer than 4,096
+    `information` of `surface-participation.csv`; the log); a row on which no sampled owner
+    has a term prints that it is not estimated by the sample and its thin share not placed.
+    A field with fewer than 4,096
     3D owners places every one. The new key `"StoredModelPlacing"` of the response-correction
     block: `"ByEnergy"` (the default) or `"All"` (every stored model placed). SchemaVer 9-1-0
 

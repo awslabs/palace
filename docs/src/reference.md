@@ -3841,12 +3841,19 @@ Chebyshev's inequality the interval holds the missing part with a probability of
 96 % whatever the owners' terms: an estimate, not a proved bound): in `palace.json` as
 `Placing` of the field or source (`Owners3D`, `Kept`, `Sampled`, `NotPlaced`; per type
 `NearEdge`, `ThinNotPlaced`, `Estimate`, `Spread`; per target entry `Entry`, `Boxed`,
-`ThinNotPlaced`, `Estimate`, `Spread`; in J), in the `information` of each row of
+`ThinNotPlaced`, `Estimate`, `Spread`; for each, `EstimatedBySample` and
+`ThinNotPlacedShare`; in J), in the `information` of each row of
 `surface-participation.csv` (`3D models not placed: estimate D/U +- 5s/U of the value`) and
-on a log line after the field's totals. A batch places the union of its fields' owners; a
-field's outputs do not depend on its batch (the union is on the batch's log line alone).
+on a log line after the field's totals. A row whose owners not placed hold thin energy in it
+but on which no sampled owner has a term is NOT ESTIMATED BY THE SAMPLE (its D = 0 would
+read as nothing lost): it prints that and its thin energy not placed as a share of the
+value (`Estimate` and `Spread` null), and the log line counts such target rows. A batch
+places the union of its fields' owners; a field's outputs do not depend on its batch (the
+union is on the batch's log line alone).
 `"All"` places every stored model: run it to check the estimate on a new design. Known
-limits: the Maxwell contact scale A_max is read over a field's booked owners, so where the
+limits: a field whose every target entry is boxed places every model (no Type ranks the
+owners; said on the log); the Maxwell contact scale A_max is read over a field's booked
+owners, so where the
 full serving's largest amplitude sits on an owner not placed, a booked owner's refusal can
 differ from the full serving's; an adaptive run draws the booked set again at each level,
 and the settled test reads a changed booked set as the served set moving.

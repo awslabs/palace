@@ -48,6 +48,7 @@ struct BatchPlacing
   std::vector<FieldPlacing> fields;     // one a field (empty: every stored model placed)
   std::vector<std::array<double, kServedTypes>> near_edge;  // N_T a field
   std::vector<std::vector<double>> entry_thin_not_placed;   // a field, an entry
+  std::vector<std::uint8_t> every_entry_boxed;  // a field: no Type ranks (no unboxed entry)
   PlacingBooked booked;
 };
 BatchPlacing PlaceBatchByEnergy(MPI_Comm comm, const ServingRoute &route,
@@ -80,19 +81,33 @@ FieldPlacingSummary PlacingSummaryOf(const BatchPlacing &placing, std::size_t F,
                                      std::span<const ServedRecord> records,
                                      const V2Rows &rows);
 // The field's estimate line: per Type D +- kPlacingIntervalMultiple s, each a share of the
-// Type's corrected total (empty where the rule did not act).
+// Type's corrected total, or that it is not estimated by the sample (PlacingEstimated); and
+// the count of target rows not estimated by the sample (empty where the rule did not act).
 std::string PlacingEstimateLine(const FieldPlacingSummary &summary, std::size_t F,
                                 const std::array<double, kServedTypes> &corrected);
+// A row (a Type's total, a target entry) whose owners not placed hold thin energy in it
+// while no sampled owner has a term on it (s = 0) is NOT ESTIMATED BY THE SAMPLE: its D = 0
+// would read as nothing lost. It prints no estimate, only that and the thin energy not
+// placed, an exact number of the run.
+bool PlacingEstimated(const PlacingEstimate &estimate, double thin_not_placed);
 // A row's information sentence (surface-participation.csv) where the rule acted: the
 // estimate of what the owners not placed would have added to the row's corrected value
-// `value` (J), D +- kPlacingIntervalMultiple s as shares of it (in J where it is 0).
-std::string PlacingRowInformation(const PlacingEstimate &estimate, double value);
+// `value` (J), D +- kPlacingIntervalMultiple s as shares of it (in J where it is 0); where
+// the row is not estimated by the sample, that and its thin energy not placed `thin` as a
+// share of the value.
+std::string PlacingRowInformation(const PlacingEstimate &estimate, double thin,
+                                  double value);
 // THE FIELD'S BLOCK in palace.json (V2Serving's field or source "Placing"; J): Owners3D,
 // Kept, Sampled, NotPlaced; per Type NearEdge, ThinNotPlaced, Estimate, Spread (s); per
-// target entry its index ("Entry", Palace's), ThinNotPlaced, Estimate, Spread. No number
-// of the batch (the union placed is on the batch's log line alone).
+// target entry its index ("Entry", Palace's), ThinNotPlaced, Estimate, Spread; for each
+// row EstimatedBySample and ThinNotPlacedShare (of the Type's `corrected` total, of the
+// entry's corrected value in `rows`; null where it is 0), Estimate and Spread null where
+// it is not estimated by the sample. No number of the batch (the union placed is on the
+// batch's log line alone).
 nlohmann::json PlacingJson(const FieldPlacingSummary &summary,
-                           std::span<const owners::TargetEntry> entries);
+                           std::span<const owners::TargetEntry> entries,
+                           const std::array<double, kServedTypes> &corrected,
+                           const V2Rows &rows);
 
 }  // namespace palace::identv2
 
