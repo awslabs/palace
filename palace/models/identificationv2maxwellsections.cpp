@@ -432,7 +432,9 @@ void FormSectionReads(MaxwellSectionState &state, const StoredBuild &build,
 // MultTranspose: fields on one space share the cell's element and the points, so the dofs
 // are taken once a field and the shapes once a point, each field's E is the same product of
 // the same numbers, and its value the same sum as `piece`'s. Fields on more than one space,
-// a cell that is not a local element and a scalar element: `piece` a field.
+// a cell that is not a local element and a scalar element: `piece` a field. The sum below
+// must stay the same expression as `piece`'s: this unit contracts both alike (a multiply
+// and an add may fuse in each); the unit cases MXS-13 and MXS-14 compare them to the bit.
 void PiecesOfFields(const decltype(SectionIntegrand::piece) &piece,
                     std::span<const mfem::ParGridFunction *const> fields, int cell,
                     std::span<const mfem::IntegrationPoint> ip,
