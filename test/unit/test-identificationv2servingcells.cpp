@@ -1,7 +1,9 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+#include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -1963,4 +1965,189 @@ TEST_CASE(
   }
   CHECK(UnreadRunsServedShare(runs, records, 0) == std::array<double, 3>{0.2, 0.0, 0.25});
   CHECK(UnreadRunsServedShare(runs, records, 1) == std::array<double, 3>{1.0, 0.0, 0.0});
+}
+
+namespace
+{
+
+// Two builds' rules bit for bit: the same elements in order, each with its rule order, its
+// slots' indices, both levels' points and weights, and its near segments by value (their
+// indices are each list's own).
+bool SameRules(const cutcell::PartitionCellRules &a,
+               const std::vector<cutcell::Segment> &sa,
+               const cutcell::PartitionCellRules &b,
+               const std::vector<cutcell::Segment> &sb)
+{
+  const auto bits = [](double x) { return std::bit_cast<std::uint64_t>(x); };
+  bool same = a.elements.size() == b.elements.size() && a.slots == b.slots;
+  for (std::size_t i = 0; same && i < a.elements.size(); i++)
+  {
+    const auto &x = a.elements[i], &y = b.elements[i];
+    same = x.element == y.element && x.order == y.order &&
+           x.slots.size() == y.slots.size() && x.near.size() == y.near.size();
+    for (std::size_t j = 0; same && j < x.near.size(); j++)
+    {
+      const cutcell::Segment &s = sa[x.near[j]], &t = sb[y.near[j]];
+      same = s.slot == t.slot;
+      for (int d = 0; d < 3; d++)
+      {
+        same = same && bits(s.first[d]) == bits(t.first[d]) &&
+               bits(s.direction[d]) == bits(t.direction[d]);
+      }
+    }
+    for (std::size_t j = 0; same && j < x.slots.size(); j++)
+    {
+      same = x.slots[j].first == y.slots[j].first;
+      for (int l = 0; same && l < 2; l++)
+      {
+        const mfem::IntegrationRule &p = x.slots[j].second.level[l],
+                                    &q = y.slots[j].second.level[l];
+        same = p.GetNPoints() == q.GetNPoints();
+        for (int k = 0; same && k < p.GetNPoints(); k++)
+        {
+          const mfem::IntegrationPoint &u = p.IntPoint(k), &v = q.IntPoint(k);
+          same = bits(u.x) == bits(v.x) && bits(u.y) == bits(v.y) &&
+                 bits(u.z) == bits(v.z) && bits(u.weight) == bits(v.weight);
+        }
+      }
+    }
+  }
+  return same;
+}
+
+}  // namespace
+
+TEST_CASE("IdentificationV2 serving THE DEVICE CELLS A RANK'S RULES CAN REACH: the cut "
+          "lists are the whole lists' reached pieces and sites, the rules and energies on "
+          "them the whole lists' bit for bit, at every rank count",
+          "[identificationv2][Serial][Parallel]")
+{
+  // The hand route (straight and bent) on tetrahedra of [-1, 6] x [-0.75, 0.75]^2 (edge
+  // 0.25 = R / 2) in slabs of x over the ranks, rank 1 also holding the first slab (its box
+  // spans the mesh); the chain runs to x = 12 (bent: up to y = 8), so every rank's cut
+  // drops some. A cut piece or site is the whole list's (by value, in order); a part's cut
+  // cells with the whole cells' slots, records and scale build the whole cells' rules on
+  // every rank (every element, slot, point and weight; the near segments by value) and set
+  // every record's cell energies bit for bit; the root's whole cells shared give the same.
+  const MPI_Comm world = Mpi::World();
+  const bool root = Mpi::Root(world);
+  const int size = Mpi::Size(world);
+  const auto bits = [](double x) { return std::bit_cast<std::uint64_t>(x); };
+  const HandOver h = CellsHandOver();
+  const ServedEnergies served = DeviceRouteServed();
+  CellClassTable table = root
+                             ? CellClassTableOf(h, CellsStations(h), CellsPlan(), served, 2)
+                             : CellClassTable{};
+  BroadcastCellClassTable(world, table);
+  std::vector<ServedRecord> all = served.records;
+  all[0].cell_word = all[2].cell_word = kCellReadWord, all[5].cell_word = "D-ABSENT";
+  const auto flags = RecordsServedOf(world, root ? all : std::vector<ServedRecord>{});
+  auto serial =
+      mfem::Mesh::MakeCartesian3D(28, 6, 6, mfem::Element::TETRAHEDRON, 7.0, 1.5, 1.5);
+  serial.Transform([](const mfem::Vector &p, mfem::Vector &q)
+                   { q = p, q(0) -= 1.0, q(1) -= 0.75, q(2) -= 0.75; });
+  std::vector<int> part(serial.GetNE());
+  for (int e = 0; e < serial.GetNE(); e++)
+  {
+    mfem::Vector c(3);
+    serial.GetElementCenter(e, c);
+    const int slab = std::clamp(static_cast<int>(std::floor((c(0) + 1.0) / 0.25)), 0, 27);
+    part[e] = (slab == 0 && size > 1) ? 1 : slab * size / 28;
+  }
+  mfem::ParMesh mesh(world, serial, part.data());
+  mfem::H1_FECollection fec(2, 3);
+  mfem::ParFiniteElementSpace fespace(&mesh, &fec);
+  mfem::ParGridFunction phi(&fespace);
+  mfem::FunctionCoefficient xy([](const mfem::Vector &p) { return p(0) * p(0) + p(1); });
+  phi.ProjectCoefficient(xy);
+  const auto q = cutcell::PotentialDensity(phi);
+  const cutcell::Permittivity eps2 = [](int, mfem::DenseMatrix &e)
+  {
+    e = 0.0;
+    for (int i = 0; i < e.Height(); i++)
+    {
+      e(i, i) = 2.0;
+    }
+  };
+  for (const bool bent : {false, true})
+  {
+    const auto in = DeviceRouteRoot(bent);
+    const auto geometry = BroadcastOwnerGeometry(world, root ? &in : nullptr, 1.0);
+    const std::vector<std::int64_t> owner_row = {1, 2, 3};
+    const CellClassifier classify(geometry, table, h, owner_row, 1.0);
+    const DevicePieces whole = DevicePiecesOf(geometry, table, h, owner_row, classify, 1.0);
+    const DevicePieces cut =
+        DevicePiecesOf(geometry, table, h, owner_row, classify, 1.0, &mesh);
+    CHECK((whole.cut_for == nullptr && cut.cut_for == &mesh));
+    CHECK(cut.pieces.size() < whole.pieces.size());
+    const auto same_point = [&](const Point3 &x, const Point3 &y)
+    {
+      return bits(x[0]) == bits(y[0]) && bits(x[1]) == bits(y[1]) &&
+             bits(x[2]) == bits(y[2]);
+    };
+    std::size_t at = 0;  // the cut pieces: a subsequence of the whole pieces
+    for (const DevicePiece &p : whole.pieces)
+    {
+      const DevicePiece *c = (at < cut.pieces.size()) ? &cut.pieces[at] : nullptr;
+      if (c != nullptr && c->segment == p.segment)
+      {
+        CHECK((same_point(c->first, p.first) && same_point(c->last, p.last) &&
+               c->owner == p.owner));
+        at++;
+      }
+    }
+    CHECK(at == cut.pieces.size());
+    for (std::size_t f = 0; f < 2; f++)
+    {
+      const DeviceCells w = DeviceCellsAt(whole, classify, table, flags, f);
+      DeviceCells c = DeviceCellsAt(cut, classify, table, flags, f);
+      CHECK(c.segments.size() < w.segments.size());
+      c.slots = w.slots, c.record = w.record, c.scale = cutcell::SegmentsScale(w.segments);
+      DeviceCells shared = root ? w : DeviceCellsAt(cut, classify, table, flags, f);
+      ShareDeviceCellSlots(world, shared);
+      CHECK((shared.slots == w.slots && shared.record == w.record));
+      CHECK((bits(shared.scale[0]) == bits(c.scale[0]) &&
+             bits(shared.scale[1]) == bits(c.scale[1]) &&
+             bits(shared.scale[2]) == bits(c.scale[2])));
+      const auto rules_w = DeviceCellRules(fespace, w, f);
+      const auto rules_c = DeviceCellRules(fespace, c, f);
+      const auto rules_s = DeviceCellRules(fespace, shared, f);
+      CHECK(rules_w.elements.size() > 0);
+      CHECK(SameRules(rules_w, w.segments, rules_c, c.segments));
+      CHECK(SameRules(rules_w, w.segments, rules_s, shared.segments));
+      std::vector<ServedRecord> e_w = root ? all : std::vector<ServedRecord>{}, e_s = e_w;
+      DeviceCellEnergies(rules_w, fespace, q, eps2, w.record, 3.0, f, e_w);
+      DeviceCellEnergies(rules_s, fespace, q, eps2, shared.record, 3.0, f, e_s);
+      for (std::size_t k = 0; k < e_w.size(); k++)
+      {
+        const auto &a = e_w[k].record, &b = e_s[k].record;
+        CHECK((bits(a.cell_device) == bits(b.cell_device) &&
+               bits(a.cell_bar) == bits(b.cell_bar) &&
+               bits(a.cell_device_d) == bits(b.cell_device_d) &&
+               e_w[k].cell_device_evaluated == e_s[k].cell_device_evaluated));
+      }
+      if (bent || f > 0)
+      {
+        continue;
+      }
+      // A stop on one rank told on every rank: cells cut for another mesh (the root's whole
+      // where shared), a rank's slot not among the root's, the build refused on the root.
+      mfem::ParMesh other(world, serial);
+      mfem::ParFiniteElementSpace elsewhere(&other, &fec);
+      CHECK_THROWS_AS(DeviceCellRules(elsewhere, c, 0), std::runtime_error);
+      DeviceCells refused = c;
+      refused.radius = root ? -1.0 : refused.radius;
+      CHECK_THROWS_AS(DeviceCellRules(fespace, refused, 0), std::runtime_error);
+      if (size > 1)
+      {
+        CHECK_THROWS_AS(DeviceCellRules(elsewhere, shared, 0), std::runtime_error);
+        DeviceCells lost = root ? w : DeviceCellsAt(cut, classify, table, flags, 0);
+        if (!root)
+        {
+          lost.slots.push_back(1 << 30);  // above every slot of the root's
+        }
+        CHECK_THROWS_AS(ShareDeviceCellSlots(world, lost), std::runtime_error);
+      }
+    }
+  }
 }

@@ -4,6 +4,7 @@
 #ifndef PALACE_MODELS_IDENTIFICATION_V2_SERVING_DEVICE_HPP
 #define PALACE_MODELS_IDENTIFICATION_V2_SERVING_DEVICE_HPP
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -15,6 +16,7 @@
 namespace mfem
 {
 class ParFiniteElementSpace;
+class ParMesh;
 }  // namespace mfem
 
 namespace palace::identv2
@@ -33,6 +35,12 @@ namespace palace::identv2
 // OwnerOfPoint's owner there (P4's rule at the node) and its adjacent pieces (`in` the one
 // ending there, `out` the one starting there; -1: none). radius R and tie_tolerance P4's
 // delta (mesh units). std::logic_error: a segment's owner outside the geometry.
+// A LIST CUT FOR cut_for (not null): the pieces only of the P4 segments and the sites only
+// at the points that meet cutcell::RulesReachOf(*cut_for, R, delta, S) in every coordinate
+// (S: the largest |coordinate| of the segments' ends and the chains' nodes), and the pieces
+// of a kept site's adjacent segments: every piece and site the cut-cell rules on cut_for's
+// local elements can reach, each as in the whole list and in its order (a site's in and
+// out name the cut list's pieces). Null: the whole lists.
 struct DevicePiece
 {
   std::int64_t segment = -1;
@@ -51,11 +59,13 @@ struct DevicePieces
   std::vector<DevicePiece> pieces;
   std::vector<DeviceSite> sites;
   double radius = 0.0, tie_tolerance = 0.0;
+  const mfem::ParMesh *cut_for = nullptr;
 };
 DevicePieces DevicePiecesOf(const owners::BroadcastGeometry &geometry,
                             const CellClassTable &table, const HandOver &handover,
                             std::span<const std::int64_t> owner_row,
-                            const CellClassifier &classify, double to_um);
+                            const CellClassifier &classify, double to_um,
+                            const mfem::ParMesh *cut_for = nullptr);
 
 // THE DEVICE CELLS OF FIELD PART f (W5b): the pieces as the cut-cell rule's segments, a
 // piece's slot by its class at f (Class): n + 1 + k where the class is a SERVED record k
@@ -68,7 +78,9 @@ DevicePieces DevicePiecesOf(const owners::BroadcastGeometry &geometry,
 // classes at f (P4's cut halves that wedge region by the node's wedge plane; the device
 // cell gives it wholly to the node's class): the count for the run's line.
 // std::invalid_argument: f outside the table's parts, more records than the slots' int
-// holds; std::logic_error: a class naming a record outside record_served.
+// holds; std::logic_error: a class naming a record outside record_served. Cells of cut
+// pieces (cut_for: theirs) are the whole cells of the segments and sites kept, in order;
+// their slots and records are their own until ShareDeviceCellSlots.
 struct DeviceCells
 {
   std::vector<cutcell::Segment> segments;
@@ -76,6 +88,8 @@ struct DeviceCells
   std::vector<std::int64_t> record;
   std::int64_t boundary_wedges = 0;
   double radius = 0.0, tie_tolerance = 0.0;
+  const mfem::ParMesh *cut_for = nullptr;
+  std::array<double, 3> scale{};  // the whole cells' SegmentsScale (zeros: not shared)
 };
 DeviceCells DeviceCellsAt(const DevicePieces &pieces, const CellClassifier &classify,
                           const CellClassTable &table,
@@ -87,6 +101,16 @@ DeviceCells DeviceCellsAt(const DevicePieces &pieces, const CellClassifier &clas
 // part's slot values: the cut cell reads a slot only by == and min, so the rules and the
 // energies are the same wanted slot for wanted slot (the i-th of each).
 bool SameCellGeometry(const DeviceCells &a, const DeviceCells &b);
+
+// THE ROOT'S SLOTS ON EVERY RANK (collective): the root's slots, records and SegmentsScale
+// of its cells replace every rank's own (the root forms the whole cells; a rank's cut cells
+// use some of the whole cells' slots: the rules sum by the whole list's slot positions over
+// the ranks, and build at the whole list's scale). A rank's own slot not among the root's
+// (a cut that lost a class): std::runtime_error on every rank. Two parts' cut cells are
+// judged by the root's whole cells (SameCellGeometry there, broadcast): each element's near
+// segments are the whole cells', so the rules of the one serve the other where the root's
+// are equal.
+void ShareDeviceCellSlots(MPI_Comm comm, DeviceCells &cells);
 
 // THE ROOT'S RECORDS SERVED (RecordServed per record, canonical order) on every rank.
 // Collective.
@@ -113,7 +137,8 @@ void DeviceCellEnergies(const mfem::ParFiniteElementSpace &fespace,
 // of the cells of part f on the space's elements, for every field part whose cells are the
 // same (SameCellGeometry): every source, mode or sample on this space; its stage line (the
 // counts over the ranks; the largest rank's rule points and MB; the build's seconds at most
-// and on average). Collective.
+// and on average). Collective. Cells cut for another mesh than the space's, and every
+// refusal of the build on any rank: std::runtime_error on every rank.
 cutcell::PartitionCellRules DeviceCellRules(const mfem::ParFiniteElementSpace &fespace,
                                             const DeviceCells &cells, std::size_t f,
                                             bool axisymmetric = false);
