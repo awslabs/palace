@@ -488,6 +488,40 @@ class DieError(RuntimeError):
     """NOT-BUILT with the word of B13 (P10b-3 fix (i)): DIE-SLOPE, DIE-METAL, DIE-THIN or DIE-ABSENT."""
 
 
+class FreeMetalError(RuntimeError):
+    """NOT-BUILT with the word FREE-METAL: metal of a free-standing plane (devcut.device's free_planes_json: a level of flat
+    metal that no substrate touches, an air bridge's top, with the metal that is not horizontal joining it: its legs) meets
+    the window's box. A model holds metal on its planes only: it would lack that metal."""
+
+
+def free_metal_refusal(dev, X, B, zlo, zhi, zkeep_r):
+    """FREE-METAL, read once on the window's final box B at the depth rung ZKEEP_R (its z range (ZLO, ZHI), open): the
+    pieces, by shared edges, of the local device's flat metal on a free plane and of its metal that is not horizontal that
+    hold a free-plane triangle (a bridge's top and its legs); one of their triangles whose plan meets B's interior and whose
+    z range meets (ZLO, ZHI) refuses, the rung named (a bridge above the box at one rung is inside it at a deeper one).
+    Nothing is read on a device without a free plane."""
+    if "free_planes_json" not in dev:
+        return
+    from .device import components
+    zf = np.array([p["z"] for p in json.loads(str(dev["free_planes_json"]))])
+    mt = dev["metal_tri"]
+    tz = X[mt][:, :, 2]
+    flat = np.ptp(tz, axis=1) < 1e-9
+    on = flat & np.any(np.abs(tz[:, :1] - zf[None, :]) < 1e-6, axis=1)
+    if not on.any():
+        return
+    cand = np.flatnonzero(on | ~flat)
+    lab = components(mt[cand])
+    piece = cand[np.isin(lab, lab[on[cand]])]
+    meets = lambda g: g.intersects(B) and not g.touches(B)  # noqa: E731  (the plan meets B's interior)
+    hit = [k for k in piece if tz[k].min() < zhi and tz[k].max() > zlo and
+           meets(shapely.convex_hull(shapely.multipoints(X[mt[k]][:, :2])))]
+    if hit:
+        raise FreeMetalError("FREE-METAL: %d triangles of free-standing metal (free planes z %s, with the metal joining "
+                             "them) inside the box (z %.6g .. %.6g) at the depth rung %g R" % (
+                                 len(hit), zf.tolist(), zlo, zhi, zkeep_r))
+
+
 def off_node_levels(lv, zs, deeper):
     """THE SLICE OFF THE NODE LEVELS (B13's, and B6's since P10BC-R121 MINOR-4): a zs within SNAP_UM of a level of LV (the
     distinct node z of the tetrahedra read, sorted) moves to the midpoint between it and the next distinct level DEEPER in
@@ -675,6 +709,7 @@ def main(dev_path, win_path, wid, outdir, pad, R, zkeep_r=recipe.DEPTH_LADDER_R[
     pocket_refusals(dev, X, B, planes, spec, pk)   # D1 (BF-R24 (1)): once, on this window's final box, after the reading
     zlo = max(lo[2], min(p["z"] - max(zkeep, pk[p["z"]][0] + 3.0 * R if p["z"] in pk else 0.0) for p in planes))
     zhi = min(hi[2], max(p["z"] for p in planes) + zkeep)
+    free_metal_refusal(dev, X, B, zlo, zhi, zkeep_r)   # FREE-METAL: once, on this window's final box at its rung
     mt, ma, mc = dev["metal_tri"], dev["metal_attr"], dev["metal_comp"]
     sel = in_box(X, mt, B)
     mt, ma, mc = mt[sel], ma[sel], mc[sel]

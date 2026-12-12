@@ -2494,6 +2494,28 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     `POCKET_WALL_TOL` 0.25 um (gate G6's prism deviation: the device's pocket wall slopes by up to 0.25
     um), 1e-12 um2 (the floors' hit test: NONE, numerical),
     `DIE_SLICE_UM` and `DIE_SLOPE_UM` (B13's). No new constant. No Palace code or output changes.
+  - A FREE-STANDING METAL PLANE IS READ AS WHAT IT IS (no model that builds changes): the
+    device-cut builder's device step read every level of flat metal triangles as a plane with a
+    substrate side and ended `DEVICE REFUSED` (a minimum over an empty set) on a device whose air
+    bridges' tops touch no substrate. A level none of whose own flat metal triangles has a vertex in
+    a substrate tetrahedron is now a free-standing metal plane, saved apart as `free_planes_json` (its
+    z, its triangles, their area; at any count of triangles) and only on a device that has one, so
+    the saved device of every other device is unchanged; it is not one of the planes (`planes_json`),
+    whose readers mean a plane with a substrate side. A substrate-touched level of fewer than ten
+    flat triangles is still not read (the existing count rule, named). No Palace code or output
+    changes.
+  - FREE-STANDING METAL IN A MODEL'S BOX ENDS THE MODEL BY NAME (no model that builds changes): a
+    model holds metal on its planes only. The window now reads, once on its final box at its depth
+    rung, the pieces of metal that hold a free-plane triangle (a bridge's top with its legs): one
+    of their triangles meeting the box's open interior ends the model NOT-BUILT `MESH-GATE`
+    `FREE-METAL`, the rung in its words (at R = 1.9 um a top 10 um above the plane lies above the
+    box at the rungs 3 R and 3.5 R, 8.38 and 9.33 um, and inside it from 4 R, 10.28 um; a leg inside
+    the box's plan is inside at every rung). A claim on a free-standing plane ends NOT-BUILT
+    `MESH-GATE` `FREE-PLANE` at the cut, its frame kept and nothing else cut. Their places are served
+    as the product serves an unbuilt model's. Only a bridge with a FLAT top is read: a top that is
+    not flat is no free plane, and a box holding it is built without it. Straight edges under a
+    bridge are served as plain straight edges: the bridge lies above the sections' box and above
+    the 3D box at the rungs 3 R and 3.5 R. No Palace code or output changes.
 
   - THE FAR RECIPE `p10b-recipe-13` (version-2 name `-14`) beside today's `p10b-recipe-11` / `-12`,
     which stays the default and whose meshes do not change: a plan builds it only when its
@@ -3511,6 +3533,24 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     a column's largest value) and `surface-response-uncovered-feature-energy.csv` (cells
     below 6e-51 J now read exactly 0).
 
+  - THE POINT LOCATOR'S CANDIDATES BY CELL on the new route of identification v2: the walls'
+    placement, the walk's centroid starts, the stations' seeds, the segment flood and the
+    walls census send a point's query only to the ranks one of whose element boxes meets the
+    point's cell (a cell's first point goes to every rank whose routing boxes meet the cell,
+    and each says whether its own element boxes do), instead of to every rank whose routing
+    boxes hold the point; the same owner, element and reference coordinates for every point,
+    to the bit, at any cell length (`DistributedPointLocator`'s `cell_length`; the length
+    from the mesh is 4 times the least over the ranks of a rank's mean element-box extent).
+    The old route keeps the routing boxes' candidates.
+
+  - THE SECTION PASS'S SHAPES ONCE A POINT FOR EVERY PART on the Maxwell route of
+    identification v2: a section piece's values of all the parts of a batch (the real and
+    imaginary parts of every field) take the cell's dofs once a part and the Nedelec shapes
+    once a point (`SectionIntegrand::pieces`), instead of both once a part at every point;
+    every value is the one `GetVectorValue` gives, to the bit. Parts on more than one space,
+    a cell that is not a local element and a scalar element keep the per-part form; the
+    electrostatic route is unchanged.
+
   - THE BATCHED INTERFACE EVALUATION of the interface response matrices (ruling AC-R2 Q4;
     always on): the N coefficients of the pass share, at each sample, the neighbour
     transformations and the normal made by the first one
@@ -3674,7 +3714,28 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     on one process, this step takes 1.6 s instead of 3.6 s.
     [PR 1334](https://github.com/awslabs/palace/pull/1334).
 
+  - THE SERVING'S CUT-CELL RULES AND MAXWELL CELL ENERGIES, CHEAPER WITH EVERY OUTPUT
+    UNCHANGED: after the solve, identification v2 builds the cut-cell rules of the elements
+    near the metal's edges and integrates each field's energy on them. A sub-element's ball
+    now forms the slots' minimum distances in one pass over its segments (the minimum a slot,
+    then the best two) instead of one pass a slot, and hands its children only the segments
+    within its reach; a sampled point reads that list (the indicator's tree for a long one);
+    the segments' candidate grid is read by one walk of its sorted cells; an element whose
+    held rules are kept takes them instead of copying every point. The Maxwell cells'
+    integrand reads an element's dofs once for both parts, keeps the Nedelec reference
+    shapes of a rule point (at most 16 MiB a process; a point past it is evaluated as
+    before), and on a first-order simplex takes the Jacobian's inverse and the weight once
+    an element (the same numbers at every point, to the bit). An eigenmode run that serves
+    the new route stages its modes in host memory and releases its eigensolver and
+    operators before the serving, as it does when fields are written. A library file is
+    read by one read of its size. Every output is the same to the bit.
+
 #### Bug Fixes
+
+  - THE POINT LOCATOR'S STOPS ON EVERY RANK: a search that throws on one rank while
+    answering, and a contour point of the old route that no rank located, now stop every
+    rank with the same words (the domain-boundary exclusion's notch section hung at 4 and 8
+    ranks: some ranks stopped while the others waited in the exchange).
 
   - A configuration with `"SynthesisAnchor"` on a lumped port of an adaptive driven sweep with
     circuit synthesis and a self-consistent `"SurfaceResponseCorrection"` (`"CorrectionMode"`
