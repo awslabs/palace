@@ -2127,6 +2127,46 @@ PartitionCellEnergies(const mfem::ParFiniteElementSpace &fespace, const CellInte
 namespace
 {
 
+// Each local element's ball (the whole element's: centre and radius), the box of the
+// centres (box.lo > box.hi: no element), the largest radius and the largest of 1 and every
+// |centre coordinate|: the build's own loop, also RulesReachOf's.
+void ElementBalls(const mfem::ParMesh &mesh, std::vector<std::array<double, 4>> &ball,
+                  RulesReach &box, double &r_max, double &scale)
+{
+  const int dim = mesh.SpaceDimension();
+  ball.assign(mesh.GetNE(), {});
+  mfem::IsoparametricTransformation T;
+  box.dim = dim;
+  box.lo.fill(std::numeric_limits<double>::infinity()), box.hi.fill(-box.lo[0]);
+  r_max = 0.0, scale = 1.0;
+  for (int e = 0; e < mesh.GetNE(); e++)
+  {
+    mesh.GetElementTransformation(e, &T);
+    ElementMap map(T);
+    SubElement root = {};
+    for (int v = 1; v <= map.Dimension(); v++)
+    {
+      root[v][v - 1] = 1.0;
+    }
+    map.Ball(root, ball[e].data(), ball[e][3]);
+    r_max = std::max(r_max, ball[e][3]);
+    for (int d = 0; d < dim; d++)
+    {
+      box.lo[d] = std::min(box.lo[d], ball[e][d]),
+      box.hi[d] = std::max(box.hi[d], ball[e][d]);
+      scale = std::max(scale, std::abs(ball[e][d]));
+    }
+  }
+}
+
+// The reach of the segments a ball of radius r can need (the partition's: radius + 2 r +
+// the tie, with its margins at the coordinates' scale).
+double CellRuleReach(double radius, double r, double tie_tolerance, double scale)
+{
+  return (radius + 2.0 * r + tie_tolerance) * (1.0 + kReachMargin) +
+         kCoordinateMargin * scale;
+}
+
 // BuildPartitionCellRules, an element's rules taken from `held` (when not null) where
 // KeepElementRules finds them this build's (ruling WR-R41 (2)).
 PartitionCellRules BuildRulesFrom(const mfem::ParFiniteElementSpace &fespace,
@@ -2134,7 +2174,8 @@ PartitionCellRules BuildRulesFrom(const mfem::ParFiniteElementSpace &fespace,
                                   double tie_tolerance, const std::vector<int> &slots,
                                   bool axisymmetric, PartitionCellRules *held,
                                   const std::vector<Segment> &held_segments,
-                                  const std::vector<int> &held_slots)
+                                  const std::vector<int> &held_slots,
+                                  std::array<double, 3> whole_scale)
 {
   std::map<int, std::size_t> wanted;
   if (!(radius > 0.0) || !std::isfinite(radius))
@@ -2158,28 +2199,11 @@ PartitionCellRules BuildRulesFrom(const mfem::ParFiniteElementSpace &fespace,
   const int dim = mesh.SpaceDimension();
   // Each local element's ball (the routine's own: the whole element's), their box and the
   // coordinates' scale: the grid holds only the segments within reach of that box.
-  std::vector<std::array<double, 4>> ball(mesh.GetNE());
-  mfem::IsoparametricTransformation T;
-  std::array<double, 3> lo, hi;
-  lo.fill(std::numeric_limits<double>::infinity()), hi.fill(-lo[0]);
+  std::vector<std::array<double, 4>> ball;
+  RulesReach box;
   double r_max = 0.0, scale = 1.0;
-  for (int e = 0; e < mesh.GetNE(); e++)
-  {
-    mesh.GetElementTransformation(e, &T);
-    ElementMap map(T);
-    SubElement root = {};
-    for (int v = 1; v <= map.Dimension(); v++)
-    {
-      root[v][v - 1] = 1.0;
-    }
-    map.Ball(root, ball[e].data(), ball[e][3]);
-    r_max = std::max(r_max, ball[e][3]);
-    for (int d = 0; d < dim; d++)
-    {
-      lo[d] = std::min(lo[d], ball[e][d]), hi[d] = std::max(hi[d], ball[e][d]);
-      scale = std::max(scale, std::abs(ball[e][d]));
-    }
-  }
+  ElementBalls(mesh, ball, box, r_max, scale);
+  mfem::IsoparametricTransformation T;  // the elements' loop below reads into it
   for (const auto &s : segments)
   {
     for (int d = 0; d < dim; d++)
@@ -2188,11 +2212,15 @@ PartitionCellRules BuildRulesFrom(const mfem::ParFiniteElementSpace &fespace,
           std::max({scale, std::abs(s.first[d]), std::abs(s.first[d] + s.direction[d])});
     }
   }
-  const auto reach = [&](double r)
+  // A list cut from a whole list (a process's share): the whole list's scale, so that the
+  // reach is the whole list's to the bit (a maximum is exact); zeros: this list is whole.
+  for (int d = 0; d < dim; d++)
   {
-    return (radius + 2.0 * r + tie_tolerance) * (1.0 + kReachMargin) +
-           kCoordinateMargin * scale;
-  };
+    scale = std::max(scale, whole_scale[d]);
+  }
+  const auto reach = [&](double r)
+  { return CellRuleReach(radius, r, tie_tolerance, scale); };
+  box.reach = reach(r_max);
   std::vector<std::size_t> taken;  // the segments within reach of the elements' box
   for (std::size_t k = 0; k < segments.size(); k++)
   {
@@ -2200,8 +2228,7 @@ PartitionCellRules BuildRulesFrom(const mfem::ParFiniteElementSpace &fespace,
     for (int d = 0; d < dim; d++)
     {
       const double u = segments[k].first[d], v = u + segments[k].direction[d];
-      out = out || std::max(u, v) < lo[d] - reach(r_max) ||
-            std::min(u, v) > hi[d] + reach(r_max);
+      out = out || !box.Meets(d, u, v);
     }
     if (!out)
     {
@@ -2317,22 +2344,52 @@ PartitionCellRules BuildRulesFrom(const mfem::ParFiniteElementSpace &fespace,
 PartitionCellRules BuildPartitionCellRules(const mfem::ParFiniteElementSpace &fespace,
                                            const std::vector<Segment> &segments,
                                            double radius, double tie_tolerance,
-                                           const std::vector<int> &slots, bool axisymmetric)
+                                           const std::vector<int> &slots, bool axisymmetric,
+                                           std::array<double, 3> whole_scale)
 {
   return BuildRulesFrom(fespace, segments, radius, tie_tolerance, slots, axisymmetric,
-                        nullptr, {}, {});
+                        nullptr, {}, {}, whole_scale);
 }
 
 PartitionCellRules RebuildPartitionCellRules(
     const mfem::ParFiniteElementSpace &fespace, const std::vector<Segment> &segments,
     double radius, double tie_tolerance, const std::vector<int> &slots,
     PartitionCellRules &&held, const std::vector<Segment> &held_segments,
-    const std::vector<int> &held_slots, bool axisymmetric)
+    const std::vector<int> &held_slots, bool axisymmetric,
+    std::array<double, 3> whole_scale)
 {
-  PartitionCellRules out = BuildRulesFrom(fespace, segments, radius, tie_tolerance, slots,
-                                          axisymmetric, &held, held_segments, held_slots);
+  PartitionCellRules out =
+      BuildRulesFrom(fespace, segments, radius, tie_tolerance, slots, axisymmetric, &held,
+                     held_segments, held_slots, whole_scale);
   held = PartitionCellRules{};
   return out;
+}
+
+std::array<double, 3> SegmentsScale(const std::vector<Segment> &segments)
+{
+  std::array<double, 3> scale{};
+  for (const auto &s : segments)
+  {
+    for (int d = 0; d < 3; d++)
+    {
+      scale[d] =
+          std::max({scale[d], std::abs(s.first[d]), std::abs(s.first[d] + s.direction[d])});
+    }
+  }
+  return scale;
+}
+
+RulesReach RulesReachOf(const mfem::ParMesh &mesh, double radius, double tie_tolerance,
+                        double scale)
+{
+  std::vector<std::array<double, 4>> ball;
+  RulesReach box;
+  double r_max = 0.0, balls_scale = 1.0;
+  ElementBalls(mesh, ball, box, r_max, balls_scale);
+  scale = std::max(scale, balls_scale);
+  box.reach =
+      CellRuleReach(radius, r_max, tie_tolerance, scale) + kCoordinateMargin * scale;
+  return box;
 }
 
 std::vector<std::array<double, 2>>
