@@ -65,9 +65,9 @@ std::size_t LineLength(std::span<const std::size_t> order, std::span<const doubl
   return 0;
 }
 
-// A column's own line (a box's or a target entry's): its owners with a positive ranked
-// energy by that energy descending, ties by the canonical key; every one of them when they
-// are fewer than `count` (0: no count). Sets keep[o] = 1 for the owners it keeps.
+// A column's own line (a box's or a target entry's): its owners holding its region by their
+// ranked energy descending, ties by the canonical key; every one of them when they are
+// fewer than `count` (0: no count). Sets keep[o] = 1 for the owners it keeps.
 void ColumnLine(const PlacingColumn &column, std::span<const owners::OwnerKey> keys,
                 double eps, std::int64_t count, std::vector<std::uint8_t> &keep)
 {
@@ -75,7 +75,7 @@ void ColumnLine(const PlacingColumn &column, std::span<const owners::OwnerKey> k
   std::vector<std::size_t> order;
   for (std::size_t o = 0; o < thin.size(); o++)
   {
-    if (thin[o] > 0.0)
+    if (column.holds[o] != 0)
     {
       order.push_back(o);
     }
@@ -125,9 +125,9 @@ FieldPlacing PlaceByEnergy(std::span<const owners::OwnerKey> keys,
   std::iota(by_key.begin(), by_key.end(), std::size_t(0));
   std::sort(by_key.begin(), by_key.end(), [&](std::size_t x, std::size_t y)
             { return owners::KeyLess(keys[x], keys[y]); });
-  bool valid = types.thin.size() == n * K && AllFinite(types.thin) && constants.eps > 0.0 &&
-               constants.eps < 1.0 && constants.m >= 1 && constants.m <= 1024 &&
-               constants.count >= 0;
+  bool valid = types.thin.size() == n * K && types.holds.size() == n * K &&
+               AllFinite(types.thin) && constants.eps > 0.0 && constants.eps < 1.0 &&
+               constants.m >= 1 && constants.m <= 1024 && constants.count >= 0;
   for (std::size_t j = 1; j < n && valid; j++)
   {
     valid = owners::KeyLess(keys[by_key[j - 1]], keys[by_key[j]]);
@@ -136,8 +136,8 @@ FieldPlacing PlaceByEnergy(std::span<const owners::OwnerKey> keys,
   {
     for (const PlacingColumn &column : *columns)
     {
-      valid = valid && column.thin.size() == n && AllFinite(column.thin) &&
-              std::isfinite(column.near_edge);
+      valid = valid && column.thin.size() == n && column.holds.size() == n &&
+              AllFinite(column.thin) && std::isfinite(column.near_edge);
     }
   }
   if (!valid)
@@ -233,7 +233,8 @@ FieldPlacing PlaceByEnergy(std::span<const owners::OwnerKey> keys,
     out.state[o] = take ? Placed::kSampled : Placed::kNot;
     (take ? out.sampled : out.not_placed)++;
   }
-  // THE THIN ENERGY NOT PLACED, a Type and a box.
+  // THE THIN ENERGY NOT PLACED, a Type and a box, and whether an owner not placed holds the
+  // Type's region.
   for (std::size_t T = 0; T < K; T++)
   {
     column.clear();
@@ -242,6 +243,7 @@ FieldPlacing PlaceByEnergy(std::span<const owners::OwnerKey> keys,
       if (out.state[o] == Placed::kNot)
       {
         column.push_back(types.thin[o * K + T]);
+        out.holds_not_placed[T] = out.holds_not_placed[T] || types.holds[o * K + T] != 0;
       }
     }
     out.thin_not_placed[T] = owners::ExactSum(column);

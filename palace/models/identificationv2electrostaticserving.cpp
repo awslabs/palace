@@ -278,12 +278,13 @@ V2ParticipationRows(const SourceRawEnergies &raw, const std::map<int, std::strin
     if (part.placing.acted)  // the stored models placed by the solved field
     {
       row.placing_information = PlacingRowInformation(
-          part.placing.entry.at(e), part.placing.entry_thin_not_placed.at(e), v2.corrected);
+          part.placing.entry.at(e), part.placing.entry_thin_not_placed.at(e),
+          part.placing.entry_holds_not_placed.at(e) != 0, v2.corrected);
       row.placing_type_information =
           (part.placing.near_edge[v2.type] > 0.0)
-              ? PlacingRowInformation(part.placing.type[v2.type],
-                                      part.placing.thin_not_placed[v2.type],
-                                      part.totals.corrected[v2.type])
+              ? PlacingRowInformation(
+                    part.placing.type[v2.type], part.placing.thin_not_placed[v2.type],
+                    part.placing.holds_not_placed[v2.type], part.totals.corrected[v2.type])
               : std::string();
     }
   }

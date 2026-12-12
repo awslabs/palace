@@ -33,8 +33,8 @@ namespace palace::identv2
 // owners::KeyLess); the shortest leading list after which the owners left hold at most eps
 // N_T of EVERY ranked Type. THE LINE of a box: the owners by N_b(o) descending (the same
 // ties), the shortest leading list after which those left hold at most eps N_b; a box whose
-// owners with N_b(o) > 0 are fewer than `count` keeps all of them. An owner is KEPT when a
-// line keeps it.
+// owners holding its region (thin energy 0 or not) are fewer than `count` keeps all of
+// them. An owner is KEPT when a line keeps it.
 // THE SAMPLE: of the n owners not kept, owner o is SAMPLED when PlacingHash(its key) / 2^64
 // < p(o) = min(1, max(1 / (kPlacingFloorDivisor m), (n / m) B(o) / the sum of B over the
 // owners not kept)): about n / m owners, the larger first. Every owner keeps p > 0, so
@@ -80,17 +80,23 @@ struct PlacingSettings
 std::uint64_t PlacingHash(const owners::OwnerKey &key);
 
 // THE TYPES' NUMBERS of one field: `thin` kServedTypes an owner (owner o's Type T at o *
-// kServedTypes + T); `near_edge` a Type; `ranked` a Type with an unboxed target entry.
+// kServedTypes + T); `holds` the same: whether o's region holds T's target region (energy
+// or area not 0: HoldsTargetRegion), the test of an owner left out of a row, never its thin
+// energy alone (a region of thin energy 0 can still be served); `near_edge` a Type;
+// `ranked` a Type with an unboxed target entry.
 struct PlacingTypes
 {
   std::vector<double> thin;
+  std::vector<std::uint8_t> holds;
   std::array<double, kServedTypes> near_edge{};
   std::array<bool, kServedTypes> ranked{};
 };
-// A BOX'S (or a target entry's) numbers: one thin energy an owner and its near-edge energy.
+// A BOX'S (or a target entry's) numbers: one thin energy an owner, whether the owner's
+// region holds the column's (as `holds` above) and its near-edge energy.
 struct PlacingColumn
 {
   std::vector<double> thin;
+  std::vector<std::uint8_t> holds;
   double near_edge = 0.0;
 };
 
@@ -116,7 +122,8 @@ inline constexpr const char *kNotPlacedWord = "NOT-PLACED-LOW-ENERGY";
 // `line_last_key` and `line_first_key` the key B of the Types' line's last kept owner and
 // of its first owner left (0 where there is none): the line's margin; `sample_margin` the
 // smallest |u - p| over the owners with p < 1 (1 where there is none): the sample's nearest
-// decision; the thin energy of the owners not placed a Type and a box; `target_kept` (one
+// decision; the thin energy of the owners not placed a Type and a box, and whether one of
+// them holds the Type's region (`holds_not_placed`); `target_kept` (one
 // an owner; empty without target columns) whether a target entry's own line (eps of its own
 // near-edge energy; no count) would keep the owner: counted, never placed.
 struct FieldPlacing
@@ -127,6 +134,7 @@ struct FieldPlacing
   std::int64_t kept = 0, sampled = 0, not_placed = 0;
   double line_last_key = 0.0, line_first_key = 0.0, sample_margin = 1.0;
   std::array<double, kServedTypes> thin_not_placed{};
+  std::array<bool, kServedTypes> holds_not_placed{};
   std::vector<double> box_thin_not_placed;
   std::vector<std::uint8_t> target_kept;
 };

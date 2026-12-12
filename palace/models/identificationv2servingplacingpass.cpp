@@ -66,16 +66,20 @@ void DecideField(const owners::CellLedger &ledger,
   out.near_edge.push_back(numbers.types.near_edge);
   out.every_entry_boxed.push_back(targets.empty() && !boxes.empty() ? 1 : 0);
   auto &thin = out.entry_thin_not_placed.emplace_back();
+  auto &holds = out.entry_holds_not_placed.emplace_back();
   std::size_t b = 0, t = 0;
   for (std::size_t e = 0; e < entries.size(); e++)
   {
     const PlacingColumn &c = entries[e].boxed ? boxes[b++] : targets[t++];
     std::vector<double> terms;
+    bool held = false;
     for (std::size_t o = 0; o < keys.size(); o++)
     {
       terms.push_back((f.state[o] == Placed::kNot) ? c.thin[o] : 0.0);
+      held = held || (f.state[o] == Placed::kNot && c.holds[o] != 0);
     }
     thin.push_back(owners::ExactSum(terms));
+    holds.push_back(held ? 1 : 0);
   }
 }
 
@@ -253,7 +257,9 @@ FieldPlacingSummary PlacingSummaryOf(const BatchPlacing &placing, std::size_t F,
   out.acted = true, out.owners = placing.owners, out.kept = f.kept;
   out.sampled = f.sampled, out.not_placed = f.not_placed;
   out.near_edge = placing.near_edge.at(F), out.thin_not_placed = f.thin_not_placed;
+  out.holds_not_placed = f.holds_not_placed;
   out.entry_thin_not_placed = placing.entry_thin_not_placed.at(F);
+  out.entry_holds_not_placed = placing.entry_holds_not_placed.at(F);
   // The sampled owners' records at the part (of[j]: the owner of labels[j]).
   const auto P = static_cast<std::size_t>(table.parts);
   const HandOver &h = route.handover;
@@ -321,7 +327,7 @@ std::string PlacingEstimateLine(const FieldPlacingSummary &summary, std::size_t 
     if (summary.near_edge[T] > 0.0 && corrected[T] != 0.0)
     {
       const PlacingEstimate &x = summary.type[T];
-      out += PlacingEstimated(x, summary.thin_not_placed[T])
+      out += PlacingEstimated(x, summary.holds_not_placed[T])
                  ? fmt::format(" {} {:+.3e} +- {:.3e}", kServedTypeNames[T],
                                x.D / corrected[T],
                                kPlacingIntervalMultiple * x.s / std::abs(corrected[T]))
@@ -334,23 +340,24 @@ std::string PlacingEstimateLine(const FieldPlacingSummary &summary, std::size_t 
   for (std::size_t e = 0; e < summary.entry.size(); e++)
   {
     rows_not_estimated +=
-        PlacingEstimated(summary.entry[e], summary.entry_thin_not_placed.at(e)) ? 0 : 1;
+        PlacingEstimated(summary.entry[e], summary.entry_holds_not_placed.at(e) != 0) ? 0
+                                                                                      : 1;
   }
   return out + fmt::format("; target rows not estimated by the sample (no sampled owner on "
                            "them): {} of {}\n",
                            rows_not_estimated, summary.entry.size());
 }
 
-bool PlacingEstimated(const PlacingEstimate &estimate, double thin_not_placed)
+bool PlacingEstimated(const PlacingEstimate &estimate, bool holds_not_placed)
 {
-  return !(thin_not_placed > 0.0 && estimate.s == 0.0);
+  return !(holds_not_placed && estimate.s == 0.0);
 }
 
 std::string PlacingRowInformation(const PlacingEstimate &estimate, double thin,
-                                  double value)
+                                  bool holds_not_placed, double value)
 {
   const double w = kPlacingIntervalMultiple * estimate.s;
-  if (!PlacingEstimated(estimate, thin))
+  if (!PlacingEstimated(estimate, holds_not_placed))
   {
     return (value != 0.0)
                ? fmt::format("3D models not placed: not estimated by the sample (no "
@@ -375,9 +382,9 @@ nlohmann::json PlacingJson(const FieldPlacingSummary &summary,
 {
   // A row's estimate (null where it is not estimated by the sample) and its thin share.
   const auto row =
-      [](nlohmann::json &j, const PlacingEstimate &x, double thin, double value)
+      [](nlohmann::json &j, const PlacingEstimate &x, double thin, bool holds, double value)
   {
-    const bool estimated = PlacingEstimated(x, thin);
+    const bool estimated = PlacingEstimated(x, holds);
     j["ThinNotPlaced"] = thin, j["EstimatedBySample"] = estimated;
     j["ThinNotPlacedShare"] =
         (value != 0.0) ? nlohmann::json(thin / std::abs(value)) : nullptr;
@@ -391,14 +398,15 @@ nlohmann::json PlacingJson(const FieldPlacingSummary &summary,
   {
     auto &t = j["Types"][kServedTypeNames[T]];
     t["NearEdge"] = summary.near_edge[T];
-    row(t, summary.type[T], summary.thin_not_placed[T], corrected[T]);
+    row(t, summary.type[T], summary.thin_not_placed[T], summary.holds_not_placed[T],
+        corrected[T]);
   }
   j["Entries"] = nlohmann::json::array();
   for (std::size_t e = 0; e < entries.size() && e < summary.entry.size(); e++)
   {
     nlohmann::json x = {{"Entry", entries[e].index}, {"Boxed", entries[e].boxed}};
     row(x, summary.entry[e], summary.entry_thin_not_placed.at(e),
-        rows.rows.at(e).corrected);
+        summary.entry_holds_not_placed.at(e) != 0, rows.rows.at(e).corrected);
     j["Entries"].push_back(x);
   }
   return j;

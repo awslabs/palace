@@ -41,6 +41,17 @@ std::vector<owners::OwnerKey> Keys(std::size_t n)
   return keys;
 }
 
+// Whether each owner holds a region: here wherever its thin energy is not 0.
+std::vector<std::uint8_t> HeldWhereNotZero(const std::vector<double> &thin)
+{
+  std::vector<std::uint8_t> holds;
+  for (const double x : thin)
+  {
+    holds.push_back((x != 0.0) ? 1 : 0);
+  }
+  return holds;
+}
+
 // One ranked Type (SA) with the owners' thin energies `sa` and the near-edge energy `near`.
 PlacingTypes OneType(const std::vector<double> &sa, double near)
 {
@@ -50,6 +61,7 @@ PlacingTypes OneType(const std::vector<double> &sa, double near)
   {
     types.thin[o * kServedTypes] = sa[o];
   }
+  types.holds = HeldWhereNotZero(types.thin);
   types.near_edge = {near, 0.0, 0.0};
   types.ranked = {true, false, false};
   return types;
@@ -189,6 +201,7 @@ TEST_CASE(
   const auto keys4 = Keys(4);
   PlacingTypes two;
   two.thin = {4, 0, 0, 0, 4, 0, 1, 0, 0, 0, 1, 0};
+  two.holds = HeldWhereNotZero(two.thin);
   two.near_edge = {5, 5, 0};
   two.ranked = {true, true, false};
   const auto both = PlaceByEnergy(keys4, two, {}, {}, {0.2, 32, 0});
@@ -211,6 +224,10 @@ TEST_CASE(
   std::vector<PlacingColumn> targets(1);
   targets[0].thin = {0, 0, 0, 1, 0, 0};
   targets[0].near_edge = 1.0;
+  for (auto *c : {&boxes[0], &boxes[1], &targets[0]})
+  {
+    c->holds = HeldWhereNotZero(c->thin);
+  }
   const auto boxed = PlaceByEnergy(keys6, OneType({8, 4, 2, 1, 0.5, 0.5}, 16), boxes,
                                    targets, {0.25, 4, 3});
   const std::vector<Placed> expect = {Placed::kKept, Placed::kKept, Placed::kKept,
@@ -246,6 +263,8 @@ TEST_CASE("IdentificationV2 placing: the same sets whatever the owners' order; t
     boxes[0].thin.push_back((o % 7 == 0) ? types.thin[o * kServedTypes] : 0.0);
   }
   boxes[0].near_edge = 4e10;
+  types.holds = HeldWhereNotZero(types.thin);
+  boxes[0].holds = HeldWhereNotZero(boxes[0].thin);
   const auto keys = Keys(n);
   const PlacingConstants c{0.01, 4, 0};
   const auto a = PlaceByEnergy(keys, types, boxes, {}, c);
@@ -264,7 +283,10 @@ TEST_CASE("IdentificationV2 placing: the same sets whatever the owners' order; t
   {
     std::copy_n(types.thin.begin() + o * kServedTypes, kServedTypes,
                 shuffled.thin.begin() + perm[o] * kServedTypes);
+    std::copy_n(types.holds.begin() + o * kServedTypes, kServedTypes,
+                shuffled.holds.begin() + perm[o] * kServedTypes);
     sboxes[0].thin[perm[o]] = boxes[0].thin[o];
+    sboxes[0].holds[perm[o]] = boxes[0].holds[o];
     skeys[perm[o]] = keys[o];
   }
   const auto b = PlaceByEnergy(skeys, shuffled, sboxes, {}, c);
@@ -301,11 +323,13 @@ TEST_CASE("IdentificationV2 placing: a negative thin energy ranks as 0 and stops
           "[identificationv2][Serial]")
 {
   const std::vector<double> sa = {8.0, 4.0, 2.0, 0.0, 1.0, 0.5, 0.25, 0.125};
-  const PlacingTypes zero = OneType(sa, 16.0);
+  PlacingTypes zero = OneType(sa, 16.0);
+  zero.holds[3 * kServedTypes] = 1;  // owner 3 holds the region, its energy 0 or below
   PlacingTypes negative = zero;
   negative.thin[3 * kServedTypes] = -0.03125;
   std::vector<PlacingColumn> boxes(1);
   boxes[0].thin = {0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0};
+  boxes[0].holds = {0, 0, 1, 1, 1, 0, 0, 0};
   boxes[0].near_edge = 4.0;
   std::vector<PlacingColumn> negative_boxes = boxes;
   negative_boxes[0].thin[3] = -0.03125;
@@ -323,6 +347,37 @@ TEST_CASE("IdentificationV2 placing: a negative thin energy ranks as 0 and stops
   const double signed_part = (a.state[3] == Placed::kNot) ? -0.03125 : 0.0;
   CHECK(a.thin_not_placed[0] == b.thin_not_placed[0] + signed_part);
   CHECK(a.box_thin_not_placed[0] == b.box_thin_not_placed[0] + signed_part);
+  CHECK(a.holds_not_placed[0] == (a.state[3] == Placed::kNot));
+}
+
+// THE TESTS ON THE REGION, NOT ON THE THIN ENERGY (a region of thin energy 0 can still be
+// served, as MA's): SA [8, 4, 2, 1, 0, 0.5, 0] over 16 and MS [2, 0, ...] over 2, eps 1/4:
+// the Types' line keeps owners 0 and 1. The box (thin [.., 0, 0.25, 0], held by owners 4
+// and 5) keeps both: fewer holders than the count 3, owner 4 at thin 0 too. Owners 2, 3 and
+// 6 are left out (p 1/2, 1/4, the floor 1/16; hashes 0.931, 0.613, 0.694): not placed.
+// Owner 6 holds MS's region at thin 0: MS holds an owner not placed, its thin 0.
+TEST_CASE("IdentificationV2 placing: a box's owners and a row's owners left out are those "
+          "holding its region, of thin energy 0 or not",
+          "[identificationv2][Serial]")
+{
+  PlacingTypes types = OneType({8.0, 4.0, 2.0, 1.0, 0.0, 0.5, 0.0}, 16.0);
+  types.thin[1] = 2.0, types.holds[1] = 1;  // MS: owner 0's
+  types.holds[6 * kServedTypes + 1] = 1;    // MS: owner 6 holds it at thin 0
+  types.near_edge[1] = 2.0, types.ranked[1] = true;
+  std::vector<PlacingColumn> boxes(1);
+  boxes[0].thin = {0.0, 0.0, 0.0, 0.0, 0.0, 0.25, 0.0};
+  boxes[0].holds = {0, 0, 0, 0, 1, 1, 0};
+  boxes[0].near_edge = 1.0;
+  const auto placing = PlaceByEnergy(Keys(7), types, boxes, {}, {0.25, 4, 3});
+  const std::vector<Placed> expect = {Placed::kKept, Placed::kKept, Placed::kNot,
+                                      Placed::kNot,  Placed::kKept, Placed::kKept,
+                                      Placed::kNot};
+  CHECK(placing.state == expect);
+  CHECK((placing.kept == 4 && placing.sampled == 0 && placing.not_placed == 3));
+  CHECK(placing.p[6] == 0.0625);
+  CHECK(placing.box_thin_not_placed[0] == 0.0);
+  CHECK((placing.thin_not_placed[0] == 3.0 && placing.thin_not_placed[1] == 0.0));
+  CHECK(placing.holds_not_placed == std::array<bool, kServedTypes>{true, true, false});
 }
 
 }  // namespace palace

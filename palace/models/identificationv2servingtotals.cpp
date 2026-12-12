@@ -370,13 +370,14 @@ void BoxRowsOf(std::size_t f, std::int32_t whole, std::size_t T,
   }
 }
 
-// ONE SLOT'S COLUMN OF THE KEY (PlacingKeyNumbersOf): label i's energy in it, and the sum
-// over every label but OUTSIDE.
+// ONE SLOT'S COLUMN OF THE KEY (PlacingKeyNumbersOf): label i's energy in it and whether it
+// holds the slot's region, and the sum over every label but OUTSIDE.
 PlacingColumn KeyColumnOf(const owners::CellLedger &ledger, std::int32_t slot,
                           std::size_t placements)
 {
   PlacingColumn out;
   out.thin.assign(placements, 0.0);
+  out.holds.assign(placements, 0);
   std::vector<double> near;
   for (const std::int32_t label : ledger.Labels(slot))
   {
@@ -392,6 +393,8 @@ PlacingColumn KeyColumnOf(const owners::CellLedger &ledger, std::int32_t slot,
     if (label >= 0)
     {
       out.thin[static_cast<std::size_t>(label)] = near.back();
+      out.holds[static_cast<std::size_t>(label)] =
+          HoldsTargetRegion(ledger, std::array<std::int32_t, 1>{slot}, label) ? 1 : 0;
     }
   }
   out.near_edge = owners::ExactSum(near);
@@ -780,6 +783,7 @@ PlacingKeyNumbers PlacingKeyNumbersOf(const owners::CellLedger &ledger,
   }
   const auto slots = UnboxedSlots(entries);
   out.types.thin.assign(placements * kServedTypes, 0.0);
+  out.types.holds.assign(placements * kServedTypes, 0);
   for (std::size_t T = 0; T < kServedTypes; T++)
   {
     out.types.ranked[T] = !slots[T].empty();
@@ -795,7 +799,9 @@ PlacingKeyNumbers PlacingKeyNumbersOf(const owners::CellLedger &ledger,
       near.push_back((label != owners::kPartOutside) ? theta : 0.0);
       if (label >= 0)  // a label beyond the placements: KeyColumnOf's stop
       {
-        out.types.thin[static_cast<std::size_t>(label) * kServedTypes + T] = theta;
+        const auto i = static_cast<std::size_t>(label) * kServedTypes + T;
+        out.types.thin[i] = theta;
+        out.types.holds[i] = HoldsTargetRegion(ledger, slots[T], label) ? 1 : 0;
       }
     }
     out.types.near_edge[T] = owners::ExactSum(near);

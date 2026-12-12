@@ -53,9 +53,11 @@ Planted ThreeOwners()
   f.state = {Placed::kSampled, Placed::kSampled, Placed::kNot};
   f.p = {0.5, 0.25, 0.125};
   f.sampled = 2, f.not_placed = 1, f.thin_not_placed = {0.5, 0.0, 0.0};
+  f.holds_not_placed = {true, false, false};
   t.placing.on = true, t.placing.owners = 3, t.placing.fields = {f};
   t.placing.near_edge = {{10.0, 2.0, 0.0}};
   t.placing.entry_thin_not_placed = {{0.5, 0.0, 0.0}};
+  t.placing.entry_holds_not_placed = {{1, 0, 0}};
   for (std::int64_t o = 0; o < 3; o++)
   {
     t.plan.placements.emplace_back().owner = o;
@@ -115,6 +117,8 @@ TEST_CASE("IdentificationV2 placing pass: the estimate of a field by known answe
   CHECK((s.entry[1].D == 1.5 && s.entry[1].s == std::sqrt(4.5)));
   CHECK((s.entry[2].D == 0.5 && s.entry[2].s == std::sqrt(0.5)));
   CHECK(s.entry_thin_not_placed == std::vector<double>{0.5, 0.0, 0.0});
+  CHECK(s.entry_holds_not_placed == std::vector<std::uint8_t>{1, 0, 0});
+  CHECK(s.holds_not_placed == std::array<bool, kServedTypes>{true, false, false});
   const nlohmann::json j = PlacingJson(s, t.entries, {10.0, 0.0, 0.0}, t.rows);
   CHECK((j["Owners3D"] == 3 && j["Kept"] == 0 && j["Sampled"] == 2 && j["NotPlaced"] == 1));
   CHECK((j["Types"]["SA"]["Estimate"] == 5.0 && j["Types"]["SA"]["NearEdge"] == 10.0));
@@ -123,9 +127,9 @@ TEST_CASE("IdentificationV2 placing pass: the estimate of a field by known answe
   CHECK((j["Entries"].size() == 3 && j["Entries"][2]["Entry"] == 13 &&
          j["Entries"][2]["Boxed"] == true && j["Entries"][2]["Estimate"] == 0.5));
   CHECK(!j.contains("BatchPlaced"));  // no number of the batch in a file
-  CHECK(PlacingRowInformation(s.type[0], s.thin_not_placed[0], 10.0) ==
+  CHECK(PlacingRowInformation(s.type[0], s.thin_not_placed[0], true, 10.0) ==
         "3D models not placed: estimate +5.00e-01 +- 2.24e+00 of the value");
-  CHECK(PlacingRowInformation(s.type[0], s.thin_not_placed[0], 0.0) ==
+  CHECK(PlacingRowInformation(s.type[0], s.thin_not_placed[0], true, 0.0) ==
         "3D models not placed: estimate +5.00e+00 +- 2.24e+01 J");
   const std::string line = PlacingEstimateLine(s, 0, {10.0, 0.0, 0.0});
   CHECK(line.find("SA +5.000e-01 +- 2.236e+00") != std::string::npos);
@@ -314,46 +318,58 @@ TEST_CASE(
   CHECK(CompareServedSets(level, level).same);
 }
 
-TEST_CASE("IdentificationV2 placing pass: a row with thin energy not placed and no sampled "
-          "owner's term is not estimated by the sample, by known answer",
+TEST_CASE("IdentificationV2 placing pass: a row whose owners not placed hold its region "
+          "(thin energy 0 or not) and no sampled owner's term is not estimated by the "
+          "sample, by known answer",
           "[identificationv2][Serial]")
 {
   // SA: thin 0.2 J not placed, no sampled owner on it (s = 0): not estimated; MS: nothing
-  // not placed (s = 0 is then exact). Entry 0: thin 0.03 J, s = 0; entry 1: D 1, s 0.5.
+  // not placed (s = 0 is then exact); MA: an owner not placed holds its region at thin
+  // energy 0 (served all the same), s = 0: not estimated, never '0 +- 0'. Entry 0: thin
+  // 0.03 J, s = 0; entry 1: D 1, s 0.5.
   FieldPlacingSummary h;
   h.acted = true, h.owners = 4096, h.kept = 4000, h.sampled = 3, h.not_placed = 93;
-  h.near_edge = {10.0, 10.0, 0.0}, h.thin_not_placed = {0.2, 0.0, 0.0};
+  h.near_edge = {10.0, 10.0, 1.0}, h.thin_not_placed = {0.2, 0.0, 0.0};
+  h.holds_not_placed = {true, false, true};
   h.entry = {PlacingEstimate{}, PlacingEstimate{1.0, 0.5}};
-  h.entry_thin_not_placed = {0.03, 0.01};
-  CHECK(!PlacingEstimated(h.type[0], 0.2));
-  CHECK(PlacingEstimated(h.type[1], 0.0));
-  CHECK(PlacingEstimated(h.entry[1], 0.01));
-  CHECK(PlacingRowInformation(h.entry[0], 0.03, 2.0) ==
+  h.entry_thin_not_placed = {0.03, 0.01}, h.entry_holds_not_placed = {1, 1};
+  CHECK(!PlacingEstimated(h.type[0], true));
+  CHECK(PlacingEstimated(h.type[1], false));
+  CHECK(!PlacingEstimated(h.type[2], true));
+  CHECK(PlacingEstimated(h.entry[1], true));
+  CHECK(PlacingRowInformation(h.entry[0], 0.03, true, 2.0) ==
         "3D models not placed: not estimated by the sample (no sampled owner on this row); "
         "thin 1.50e-02 of the value not placed");
-  CHECK(PlacingRowInformation(h.entry[0], 0.03, 0.0) ==
+  CHECK(PlacingRowInformation(h.entry[0], 0.03, true, 0.0) ==
         "3D models not placed: not estimated by the sample (no sampled owner on this row); "
         "thin 3.00e-02 J not placed");
-  CHECK(PlacingRowInformation(h.entry[1], 0.01, 2.0) ==
+  CHECK(PlacingRowInformation(h.type[2], 0.0, true, 2.0) ==
+        "3D models not placed: not estimated by the sample (no sampled owner on this row); "
+        "thin 0.00e+00 of the value not placed");
+  CHECK(PlacingRowInformation(h.entry[1], 0.01, true, 2.0) ==
         "3D models not placed: estimate +5.00e-01 +- 1.25e+00 of the value");
-  const std::string line = PlacingEstimateLine(h, 1, {4.0, 5.0, 0.0});
+  const std::string line = PlacingEstimateLine(h, 1, {4.0, 5.0, 2.0});
   CHECK(line.find("SA not estimated by the sample (thin 5.000e-02 not placed)") !=
         std::string::npos);
   CHECK(line.find("MS +0.000e+00 +- 0.000e+00") != std::string::npos);
+  CHECK(line.find("MA not estimated by the sample (thin 0.000e+00 not placed)") !=
+        std::string::npos);
   CHECK(line.find("(no sampled owner on them): 1 of 2\n") != std::string::npos);
   std::vector<owners::TargetEntry> entries(2);
   entries[0].index = 7, entries[1].index = 8, entries[1].boxed = true;
   V2Rows rows;
   rows.rows.resize(2);
   rows.rows[0].corrected = 2.0, rows.rows[1].corrected = -4.0;
-  const nlohmann::json j = PlacingJson(h, entries, {4.0, 5.0, 0.0}, rows);
+  const nlohmann::json j = PlacingJson(h, entries, {4.0, 5.0, 2.0}, rows);
   const nlohmann::json &sa = j["Types"]["SA"], &e0 = j["Entries"][0], &e1 = j["Entries"][1];
   CHECK((sa["EstimatedBySample"] == false && sa["Estimate"].is_null() &&
          sa["Spread"].is_null() && sa["ThinNotPlaced"] == 0.2 &&
          sa["ThinNotPlacedShare"] == 0.05));
   CHECK((j["Types"]["MS"]["EstimatedBySample"] == true &&
-         j["Types"]["MS"]["Estimate"] == 0.0 &&
-         j["Types"]["MA"]["ThinNotPlacedShare"].is_null()));
+         j["Types"]["MS"]["Estimate"] == 0.0));
+  CHECK((j["Types"]["MA"]["EstimatedBySample"] == false &&
+         j["Types"]["MA"]["Estimate"].is_null() &&
+         j["Types"]["MA"]["ThinNotPlacedShare"] == 0.0));
   CHECK((e0["Entry"] == 7 && e0["EstimatedBySample"] == false && e0["Estimate"].is_null() &&
          e0["ThinNotPlacedShare"] == 0.015));
   CHECK((e1["Entry"] == 8 && e1["Boxed"] == true && e1["EstimatedBySample"] == true &&

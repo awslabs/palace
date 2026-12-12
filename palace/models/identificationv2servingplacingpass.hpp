@@ -46,8 +46,9 @@ struct BatchPlacing
   bool on = false;
   std::int64_t owners = 0, placed = 0;  // the 3D owners; the union placed by the batch
   std::vector<FieldPlacing> fields;     // one a field (empty: every stored model placed)
-  std::vector<std::array<double, kServedTypes>> near_edge;  // N_T a field
-  std::vector<std::vector<double>> entry_thin_not_placed;   // a field, an entry
+  std::vector<std::array<double, kServedTypes>> near_edge;        // N_T a field
+  std::vector<std::vector<double>> entry_thin_not_placed;         // a field, an entry
+  std::vector<std::vector<std::uint8_t>> entry_holds_not_placed;  // the same: one held
   std::vector<std::uint8_t> every_entry_boxed;  // a field: no Type ranks (no unboxed entry)
   PlacingBooked booked;
 };
@@ -68,8 +69,10 @@ struct FieldPlacingSummary
   bool acted = false;
   std::int64_t owners = 0, kept = 0, sampled = 0, not_placed = 0;
   std::array<double, kServedTypes> near_edge{}, thin_not_placed{};
+  std::array<bool, kServedTypes> holds_not_placed{};
   std::array<PlacingEstimate, kServedTypes> type{};
   std::vector<double> entry_thin_not_placed;
+  std::vector<std::uint8_t> entry_holds_not_placed;
   std::vector<PlacingEstimate> entry;
 };
 // F: the field (its records' part); `part`: the field's part in `table`.
@@ -85,18 +88,19 @@ FieldPlacingSummary PlacingSummaryOf(const BatchPlacing &placing, std::size_t F,
 // the count of target rows not estimated by the sample (empty where the rule did not act).
 std::string PlacingEstimateLine(const FieldPlacingSummary &summary, std::size_t F,
                                 const std::array<double, kServedTypes> &corrected);
-// A row (a Type's total, a target entry) whose owners not placed hold thin energy in it
+// A row (a Type's total, a target entry) where an owner not placed holds the row's region
+// (`holds_not_placed`: energy or area not 0 in the key's ledger, whatever its thin energy)
 // while no sampled owner has a term on it (s = 0) is NOT ESTIMATED BY THE SAMPLE: its D = 0
 // would read as nothing lost. It prints no estimate, only that and the thin energy not
 // placed, an exact number of the run.
-bool PlacingEstimated(const PlacingEstimate &estimate, double thin_not_placed);
+bool PlacingEstimated(const PlacingEstimate &estimate, bool holds_not_placed);
 // A row's information sentence (surface-participation.csv) where the rule acted: the
 // estimate of what the owners not placed would have added to the row's corrected value
 // `value` (J), D +- kPlacingIntervalMultiple s as shares of it (in J where it is 0); where
 // the row is not estimated by the sample, that and its thin energy not placed `thin` as a
 // share of the value.
 std::string PlacingRowInformation(const PlacingEstimate &estimate, double thin,
-                                  double value);
+                                  bool holds_not_placed, double value);
 // THE FIELD'S BLOCK in palace.json (V2Serving's field or source "Placing"; J): Owners3D,
 // Kept, Sampled, NotPlaced; per Type NearEdge, ThinNotPlaced, Estimate, Spread (s); per
 // target entry its index ("Entry", Palace's), ThinNotPlaced, Estimate, Spread; for each
