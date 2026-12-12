@@ -9,6 +9,7 @@
 #include <exception>
 #include "models/identificationv2fold.hpp"
 #include "models/identificationv2handover.hpp"
+#include "models/identificationv2provider.hpp"
 #include "models/identificationv2readingpack.hpp"
 #include "models/identificationv2sections.hpp"
 #include "models/identificationv2wiring.hpp"
@@ -172,6 +173,8 @@ std::string SpreadKernel(SpreadKind kind, std::string_view item)
       return StationSmpsKernel(item);
     case SpreadKind::kFoldSections:
       return FoldSectionsKernel(item);
+    case SpreadKind::kUncertainCorners:
+      return UncertainCornersKernel(item);
     case SpreadKind::kEnd:
       break;
   }

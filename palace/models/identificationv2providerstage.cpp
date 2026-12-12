@@ -218,7 +218,7 @@ StatementCalls ProviderStageCalls()
 ProviderStageResult RunProviderStage(const StatementStageResult &st,
                                      std::span<const std::vector<double>> raw,
                                      std::span<const StatementDumpPoints> points,
-                                     const ArmTable &table)
+                                     const ArmTable &table, const RootSpread *spread)
 {
   const auto started = std::chrono::steady_clock::now();
   const Guard guard(st.X);
@@ -230,8 +230,10 @@ ProviderStageResult RunProviderStage(const StatementStageResult &st,
   }
   ProviderStageResult out;
   out.layers = LayersOf(guard, raw);
-  out.maps =
-      MapByLayer(chains, out.layers, FramePlaceOf(st.chains), table, CtxPrune::kGrid);
+  // The guard above has no sink and the calls are ProviderStageCalls: the two conditions
+  // of the uncertain corners' spread (UncertainCornersSpread).
+  out.maps = MapByLayer(chains, out.layers, FramePlaceOf(st.chains), table, CtxPrune::kGrid,
+                        spread);
   for (std::size_t k = 0; k < st.chains.size(); k++)
   {
     const ChainReading &reading = st.chains[k].reading;

@@ -33,7 +33,8 @@ import subprocess
 import sys
 
 WRAPPERS = ["SpreadKernel", "ChainReadingKernel", "StationCurvatureKernel",
-            "Within3DPairsKernel", "StationSmpsKernel", "FoldSectionsKernel"]
+            "Within3DPairsKernel", "StationSmpsKernel", "FoldSectionsKernel",
+            "UncertainCornersKernel"]
 NO_CONTRACTION = "-ffp-contract=off"
 # The instructions that contraction forms or feeds: the floating-point multiplies, adds and
 # subtracts and their fused forms (AArch64 scalar, Advanced SIMD and SVE; x86-64). A compare,

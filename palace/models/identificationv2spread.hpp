@@ -175,7 +175,10 @@ enum class SpreadKind : std::int32_t
   // identificationv2wiring: the SMPs of a block of stations (their own rows of the lists)
   kStationSmps = 5,
   // identificationv2fold: one edge's fold reading from its flood on
-  kFoldSections = 6
+  kFoldSections = 6,
+  // identificationv2context: a chain's uncertain corners (a block of its members against
+  // its own corners; its seam read)
+  kUncertainCorners = 7
 };
 std::string SpreadKernel(SpreadKind kind, std::string_view item);
 

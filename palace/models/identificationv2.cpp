@@ -300,7 +300,7 @@ std::string ProviderStageOnRoot(MPI_Comm comm, const StatementStageResult &state
                                 std::span<const StatementDumpPoints> points,
                                 std::map<std::string, std::string> &files,
                                 std::vector<std::array<double, 2>> &extent_um,
-                                ProviderStageResult &held)
+                                ProviderStageResult &held, const RootSpread *spread)
 {
   const ArmTable *table = nullptr;
   try
@@ -321,7 +321,7 @@ std::string ProviderStageOnRoot(MPI_Comm comm, const StatementStageResult &state
           raw.push_back(RawRows(c, ch, statement.scale));
         }
         const long before = memory_reporting::GetPeakMemory();
-        ProviderStageResult provider = RunProviderStage(statement, raw, points, *table);
+        auto provider = RunProviderStage(statement, raw, points, *table, spread);
         provider.high_water_before = before;
         provider.high_water_after = memory_reporting::GetPeakMemory();
         Mpi::Print(comm, "{}\n{}\n{}\n", ArmTableStampLine(*table),
@@ -535,7 +535,7 @@ RouteIdentification(const config::ElectrostaticSolverData::ResponseCorrectionDat
     std::vector<std::array<double, 2>> extent_um;
     ProviderStageResult provider;
     table_stop = ProviderStageOnRoot(comm, statement, stage.classification, chains, points,
-                                     files, extent_um, provider);
+                                     files, extent_um, provider, &spread);
     // PACKAGE P3b (design note 13; commit 7): on the root after P3's map, on the pass's
     // classification (after the folds) and chains; P1's gather released after it.
     std::string lines;
