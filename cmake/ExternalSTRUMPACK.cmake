@@ -239,6 +239,11 @@ download_patch(STRUMPACK_PATCH_FILES "${CMAKE_BINARY_DIR}/extern/STRUMPACK-patch
   "https://raw.githubusercontent.com/awslabs/palace/cd74a14c07a0d30b15b6d1006fe60f557d4e9da6/extern/patch/STRUMPACK/strumpack_pr178.diff"
   1e521490c2875e6c64752da5705cc8452c2ec37456b1ee5e37f853b9dfa4a21c
 )
+# Skip the extend-add of a distributed BLR front without an update block, which crashed:
+# the roots of parts of the matrix which are decoupled from each other are such fronts
+list(APPEND STRUMPACK_PATCH_FILES
+  "${CMAKE_SOURCE_DIR}/extern/patch/STRUMPACK/strumpack_blr_empty_update.diff"
+)
 
 include(ExternalProject)
 ExternalProject_Add(strumpack

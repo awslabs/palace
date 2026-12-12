@@ -300,6 +300,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     matrix, and never compressed. For an electrostatic problem with 11.4M unknowns factored
     on 192 processes with `"ColumnOrdering": "PTScotch"`, the preconditioner setup takes
     101 s instead of 236 s.
+  - Added a STRUMPACK patch for the BLR compression of matrices with parts which are
+    decoupled from each other, which the Dirichlet boundaries of electrostatic problems can
+    give: the factorization crashed when the root of such a part was a compressed front
+    distributed over several processes.
 
 #### Documentation
 

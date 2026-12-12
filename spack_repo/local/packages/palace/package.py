@@ -223,8 +223,10 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
     # https://github.com/pghysels/STRUMPACK/pull/178 for the selective inversion, which keep
     # the triangular factors of the fronts stored compressed, decide the inversion of the
     # two triangular factors of a front separately, and do not invert a factor U that a
-    # lower bound of its condition number rejects. Kept off the `with` blocks so the Palace
-    # variants are not folded into the patch condition.
+    # lower bound of its condition number rejects, and with the patch in
+    # extern/patch/STRUMPACK which skips the extend-add of a distributed BLR front without
+    # an update block, which crashed. Kept off the `with` blocks so the Palace variants are
+    # not folded into the patch condition.
     depends_on(
         "strumpack@8.1.0",
         when="@0.20:+strumpack",
@@ -308,6 +310,13 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
                 "cd74a14c07a0d30b15b6d1006fe60f557d4e9da6/extern/patch/STRUMPACK/"
                 "strumpack_pr178.diff",
                 sha256="1e521490c2875e6c64752da5705cc8452c2ec37456b1ee5e37f853b9dfa4a21c",
+                when="@8.1.0",
+            ),
+            patch(
+                "https://raw.githubusercontent.com/awslabs/palace/"
+                "038842e008e18f9d27fa45b1199f10559ee8d89b/extern/patch/STRUMPACK/"
+                "strumpack_blr_empty_update.diff",
+                sha256="f51f039c91a64744411f23123bf06587b04dcecbfc7f1cf09e56774242c258a1",
                 when="@8.1.0",
             ),
         ],
