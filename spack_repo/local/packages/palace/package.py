@@ -188,7 +188,10 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
 
     with when("+strumpack"):
         depends_on("fortran", type="build")
-        depends_on("strumpack+butterflypack+zfp")
+        # Only Palace before 0.21 has the HODLR and ZFP compression types, which need
+        # ButterflyPACK and ZFP. The builtin strumpack package builds both by default.
+        depends_on("strumpack+butterflypack+zfp", when="@:0.20")
+        depends_on("strumpack~butterflypack~zfp", when="@0.21:")
         depends_on("strumpack+parmetis", when="@:0.19")
         depends_on("strumpack+parmetis", when="+parmetis")
         depends_on("strumpack~parmetis", when="~parmetis")
@@ -220,8 +223,12 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
     # https://github.com/pghysels/STRUMPACK/pull/178 for the selective inversion, which keep
     # the triangular factors of the fronts stored compressed, decide the inversion of the
     # two triangular factors of a front separately, and do not invert a factor U that a
-    # lower bound of its condition number rejects. Kept off the `with` blocks so the Palace
-    # variants are not folded into the patch condition.
+    # lower bound of its condition number rejects, and with the patches in
+    # extern/patch/STRUMPACK which skip the extend-add of a distributed BLR front without an
+    # update block, which crashed, which solve with the distributed BLR fronts by moving
+    # only the right-hand sides and keep the message sizes of their redistributions, and
+    # which keep the permutation stored once per node with compression. Kept off the `with`
+    # blocks so the Palace variants are not folded into the patch condition.
     depends_on(
         "strumpack@8.1.0",
         when="@0.20:+strumpack",
@@ -305,6 +312,34 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
                 "cd74a14c07a0d30b15b6d1006fe60f557d4e9da6/extern/patch/STRUMPACK/"
                 "strumpack_pr178.diff",
                 sha256="1e521490c2875e6c64752da5705cc8452c2ec37456b1ee5e37f853b9dfa4a21c",
+                when="@8.1.0",
+            ),
+            patch(
+                "https://raw.githubusercontent.com/awslabs/palace/"
+                "038842e008e18f9d27fa45b1199f10559ee8d89b/extern/patch/STRUMPACK/"
+                "strumpack_blr_empty_update.diff",
+                sha256="f51f039c91a64744411f23123bf06587b04dcecbfc7f1cf09e56774242c258a1",
+                when="@8.1.0",
+            ),
+            patch(
+                "https://raw.githubusercontent.com/awslabs/palace/"
+                "c7173996760481e82f0cb6aecae68338ce3b21bd/extern/patch/STRUMPACK/"
+                "strumpack_blr_solve_rhs.diff",
+                sha256="f7683b609dd22d36425c70d37b2f9a0b727a5e7c49821a469f9a4bbe1b2f124b",
+                when="@8.1.0",
+            ),
+            patch(
+                "https://raw.githubusercontent.com/awslabs/palace/"
+                "c7173996760481e82f0cb6aecae68338ce3b21bd/extern/patch/STRUMPACK/"
+                "strumpack_blr_solve_rsizes.diff",
+                sha256="e01e282dd894f40a713f143e8a554e6b6e20f31dff2659b66d6ff1e2e740b3b0",
+                when="@8.1.0",
+            ),
+            patch(
+                "https://raw.githubusercontent.com/awslabs/palace/"
+                "ae0d5b93ae6be165b63f57aa4a29b4a4f6ba8302/extern/patch/STRUMPACK/"
+                "strumpack_shared_perm_compression.diff",
+                sha256="c6969b023d54dc2070d4334e81a83ad60fc81d42aef98a2eea1c730b3fe616b8",
                 when="@8.1.0",
             ),
         ],

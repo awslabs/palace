@@ -1,0 +1,10 @@
+--- a/src/sparse/fronts/FrontBLRMPI.cpp	2026-12-08 00:19:49.672246760 +0000
++++ b/src/sparse/fronts/FrontBLRMPI.cpp	2026-12-08 00:19:49.692246480 +0000
+@@ -120,6 +120,7 @@
+   template<typename scalar_t,typename integer_t> void
+   FrontBLRMPI<scalar_t,integer_t>::extend_add_copy_to_buffers
+   (std::vector<std::vector<scalar_t>>& sbuf, const FMPI_t* pa) const {
++    if (!dim_upd()) return; // no update block (F22blr_ has no grid)
+     DistM_t F22(grid(), dim_upd(), dim_upd());
+     F22blr_.to_ScaLAPACK(F22);
+     ExtendAdd<scalar_t,integer_t>::extend_add_copy_to_buffers

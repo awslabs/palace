@@ -18,142 +18,6 @@ endif()
 #   list(APPEND STRUMPACK_DEPENDENCIES magma)
 # endif()
 
-# Build ZFP dependency for lossy compression
-if(PALACE_WITH_STRUMPACK_ZFP)
-  set(ZFP_DEPENDENCIES)
-
-  set(ZFP_OPTIONS ${PALACE_SUPERBUILD_DEFAULT_ARGS})
-  list(APPEND ZFP_OPTIONS
-    "-DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}"
-    "-DCMAKE_CXX_FLAGS=${CMAKE_CXX_FLAGS}"
-    "-DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}"
-    "-DCMAKE_C_FLAGS=${CMAKE_C_FLAGS}"
-    "-DBUILD_ZFORP=OFF"
-    "-DBUILD_UTILITIES=OFF"
-    "-DBUILD_TESTING=OFF"
-    "-DBUILD_EXAMPLES=OFF"
-    "-DZFP_WITH_OPENMP=${PALACE_WITH_OPENMP}"
-  )
-
-  string(REPLACE ";" "; " ZFP_OPTIONS_PRINT "${ZFP_OPTIONS}")
-  message(STATUS "ZFP_OPTIONS: ${ZFP_OPTIONS_PRINT}")
-
-  # Fix zfp_stream_maximum_size() overflow (https://github.com/LLNL/zfp/issues/270), using
-  # the patch from the Spack build (https://github.com/spack/spack-packages/pull/6879)
-  include(PatchHelpers)
-  set(ZFP_PATCH_FILES)
-  download_patch(ZFP_PATCH_FILES "${CMAKE_BINARY_DIR}/extern/zfp-patches"
-    stream-maximum-size-overflow.patch
-    "https://raw.githubusercontent.com/spack/spack-packages/94ba1d9eb8e89a4e01919a9f41b8c857b5fbe5cc/repos/spack_repo/builtin/packages/zfp/stream-maximum-size-overflow.patch"
-    7ed755650fdcd79208ab165b42c902d64a916187be6dade4643814c09ba6d894
-  )
-
-  include(ExternalProject)
-  ExternalProject_Add(zfp
-    DEPENDS           ${ZFP_DEPENDENCIES}
-    GIT_REPOSITORY    ${EXTERN_ZFP_URL}
-    GIT_TAG           ${EXTERN_ZFP_GIT_TAG}
-    SOURCE_DIR        ${CMAKE_BINARY_DIR}/extern/zfp
-    BINARY_DIR        ${CMAKE_BINARY_DIR}/extern/zfp-build
-    INSTALL_DIR       ${CMAKE_INSTALL_PREFIX}
-    PREFIX            ${CMAKE_BINARY_DIR}/extern/zfp-cmake
-    UPDATE_COMMAND    ""
-    PATCH_COMMAND
-      git reset --hard &&
-      git clean -fd &&
-      git apply "${ZFP_PATCH_FILES}"
-    CONFIGURE_COMMAND ${CMAKE_COMMAND} <SOURCE_DIR> "${ZFP_OPTIONS}"
-    TEST_COMMAND      ""
-  )
-  list(APPEND STRUMPACK_DEPENDENCIES zfp)
-
-  include(GNUInstallDirs)
-  if(BUILD_SHARED_LIBS)
-    set(_ZFP_LIB_SUFFIX ${CMAKE_SHARED_LIBRARY_SUFFIX})
-  else()
-    set(_ZFP_LIB_SUFFIX ${CMAKE_STATIC_LIBRARY_SUFFIX})
-  endif()
-  set(_ZFP_LIBRARIES ${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_LIBDIR}/libzfp${_ZFP_LIB_SUFFIX})
-  # list(APPEND _ZFP_LIBRARIES ${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_LIBDIR}/zFORp${_ZFP_LIB_SUFFIX})
-endif()
-
-# Build ButterflyPACK dependency for HODLR/HODBF compression
-if(PALACE_WITH_STRUMPACK_BUTTERFLYPACK)
-  set(BUTTERFLYPACK_DEPENDENCIES scalapack)
-
-  set(BUTTERFLYPACK_OPTIONS ${PALACE_SUPERBUILD_DEFAULT_ARGS})
-  list(APPEND BUTTERFLYPACK_OPTIONS
-    "-DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}"
-    "-DCMAKE_CXX_FLAGS=${CMAKE_CXX_FLAGS}"
-    "-DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}"
-    "-DCMAKE_C_FLAGS=${CMAKE_C_FLAGS}"
-    "-DCMAKE_Fortran_COMPILER=${CMAKE_Fortran_COMPILER}"
-    "-DCMAKE_Fortran_FLAGS=${CMAKE_Fortran_FLAGS}"
-    "-Denable_doc=OFF"
-    "-Denable_openmp=${PALACE_WITH_OPENMP}"
-    "-DTPL_SCALAPACK_LIBRARIES=${SCALAPACK_LIBRARIES}"
-  )
-  # if(PALACE_WITH_STRUMPACK_ZFP)
-  #   string(REPLACE ";" "$<SEMICOLON>" _ZFP_LIBRARIES "${_ZFP_LIBRARIES}")
-  #   list(APPEND BUTTERFLYPACK_OPTIONS
-  #     "-DTPL_ZFP_LIBRARIES=${_ZFP_LIBRARIES}"
-  #     "-DTPL_ZFP_INCLUDE=${CMAKE_INSTALL_PREFIX}/include"
-  #   )
-  # endif()
-
-  # Nested Fortran functions in ButterflyPACK cause a static linkage problem Clang on MacOS
-  if(NOT BUILD_SHARED_LIBS AND
-     (CMAKE_SYSTEM_NAME MATCHES "Darwin" AND CMAKE_C_COMPILER_ID MATCHES "Clang"))
-    list(TRANSFORM BUTTERFLYPACK_OPTIONS REPLACE
-      ".*BUILD_SHARED_LIBS.*" "-DBUILD_SHARED_LIBS=ON"
-    )
-  endif()
-
-  # Configure BLAS/LAPACK
-  if(NOT "${BLAS_LAPACK_LIBRARIES}" STREQUAL "")
-    list(APPEND BUTTERFLYPACK_OPTIONS
-      "-DBLAS_LIBRARIES=${BLAS_LAPACK_LIBRARIES}"
-      "-DLAPACK_LIBRARIES=${BLAS_LAPACK_LIBRARIES}"
-    )
-  endif()
-
-  string(REPLACE ";" "; " BUTTERFLYPACK_OPTIONS_PRINT "${BUTTERFLYPACK_OPTIONS}")
-  message(STATUS "BUTTERFLYPACK_OPTIONS: ${BUTTERFLYPACK_OPTIONS_PRINT}")
-
-  # Fix build
-  set(BUTTERFLYPACK_PATCH_FILES
-    "${CMAKE_SOURCE_DIR}/extern/patch/ButterflyPACK/patch_build.diff"
-  )
-
-  include(ExternalProject)
-  ExternalProject_Add(butterflypack
-    DEPENDS           ${BUTTERFLYPACK_DEPENDENCIES}
-    GIT_REPOSITORY    ${EXTERN_BUTTERFLYPACK_URL}
-    GIT_TAG           ${EXTERN_BUTTERFLYPACK_GIT_TAG}
-    SOURCE_DIR        ${CMAKE_BINARY_DIR}/extern/ButterflyPACK
-    BINARY_DIR        ${CMAKE_BINARY_DIR}/extern/ButterflyPACK-build
-    INSTALL_DIR       ${CMAKE_INSTALL_PREFIX}
-    PREFIX            ${CMAKE_BINARY_DIR}/extern/ButterflyPACK-cmake
-    UPDATE_COMMAND    ""
-    PATCH_COMMAND     git apply "${BUTTERFLYPACK_PATCH_FILES}"
-    CONFIGURE_COMMAND ${CMAKE_COMMAND} <SOURCE_DIR> "${BUTTERFLYPACK_OPTIONS}"
-    TEST_COMMAND      ""
-  )
-  list(APPEND STRUMPACK_DEPENDENCIES butterflypack)
-
-  include(GNUInstallDirs)
-  if(BUILD_SHARED_LIBS OR
-     (CMAKE_SYSTEM_NAME MATCHES "Darwin" AND CMAKE_C_COMPILER_ID MATCHES "Clang"))
-    set(_BUTTERFLYPACK_LIB_SUFFIX ${CMAKE_SHARED_LIBRARY_SUFFIX})
-  else()
-    set(_BUTTERFLYPACK_LIB_SUFFIX ${CMAKE_STATIC_LIBRARY_SUFFIX})
-  endif()
-  set(_BUTTERFLYPACK_LIBRARIES ${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_LIBDIR}/libdbutterflypack${_BUTTERFLYPACK_LIB_SUFFIX})
-  list(APPEND _BUTTERFLYPACK_LIBRARIES ${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_LIBDIR}/libsbutterflypack${_BUTTERFLYPACK_LIB_SUFFIX})
-  list(APPEND _BUTTERFLYPACK_LIBRARIES ${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_LIBDIR}/libzbutterflypack${_BUTTERFLYPACK_LIB_SUFFIX})
-  list(APPEND _BUTTERFLYPACK_LIBRARIES ${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_LIBDIR}/libcbutterflypack${_BUTTERFLYPACK_LIB_SUFFIX})
-endif()
-
 set(STRUMPACK_OPTIONS ${PALACE_SUPERBUILD_DEFAULT_ARGS})
 list(APPEND STRUMPACK_OPTIONS
   "-DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}"
@@ -170,32 +34,14 @@ list(APPEND STRUMPACK_OPTIONS
   "-DTPL_ENABLE_PTSCOTCH=OFF"
   "-DTPL_ENABLE_COMBBLAS=OFF"
   "-DTPL_ENABLE_PAPI=OFF"
+  "-DTPL_ENABLE_BPACK=OFF"
+  "-DTPL_ENABLE_ZFP=OFF"
   "-DTPL_SCALAPACK_LIBRARIES=${SCALAPACK_LIBRARIES}"
 )
 if(PALACE_WITH_PARMETIS)
   list(APPEND STRUMPACK_OPTIONS
     "-DTPL_PARMETIS_LIBRARIES=${PARMETIS_LIBRARIES}$<SEMICOLON>${METIS_LIBRARIES}"
     "-DTPL_PARMETIS_INCLUDE_DIRS=${CMAKE_INSTALL_PREFIX}/include"
-  )
-endif()
-if(PALACE_WITH_STRUMPACK_BUTTERFLYPACK)
-  list(APPEND STRUMPACK_OPTIONS
-    "-DTPL_ENABLE_BPACK=ON"
-    "-DTPL_BUTTERFLYPACK_PREFIX=${CMAKE_INSTALL_PREFIX}"
-  )
-else()
-  list(APPEND STRUMPACK_OPTIONS
-    "-DTPL_ENABLE_BPACK=OFF"
-  )
-endif()
-if(PALACE_WITH_STRUMPACK_ZFP)
-  list(APPEND STRUMPACK_OPTIONS
-    "-DTPL_ENABLE_ZFP=ON"
-    "-DTPL_ZFP_PREFIX=${CMAKE_INSTALL_PREFIX}"
-  )
-else()
-  list(APPEND STRUMPACK_OPTIONS
-    "-DTPL_ENABLE_ZFP=OFF"
   )
 endif()
 
@@ -393,6 +239,23 @@ download_patch(STRUMPACK_PATCH_FILES "${CMAKE_BINARY_DIR}/extern/STRUMPACK-patch
   "https://raw.githubusercontent.com/awslabs/palace/cd74a14c07a0d30b15b6d1006fe60f557d4e9da6/extern/patch/STRUMPACK/strumpack_pr178.diff"
   1e521490c2875e6c64752da5705cc8452c2ec37456b1ee5e37f853b9dfa4a21c
 )
+# Skip the extend-add of a distributed BLR front without an update block, which crashed:
+# the roots of parts of the matrix which are decoupled from each other are such fronts
+list(APPEND STRUMPACK_PATCH_FILES
+  "${CMAKE_SOURCE_DIR}/extern/patch/STRUMPACK/strumpack_blr_empty_update.diff"
+)
+# Solve with the distributed BLR fronts by moving only the right-hand sides, whatever their
+# number, instead of broadcasting the factor tiles in every solve with two or more, and keep
+# the message sizes of the redistributions of the right-hand sides between solves
+list(APPEND STRUMPACK_PATCH_FILES
+  "${CMAKE_SOURCE_DIR}/extern/patch/STRUMPACK/strumpack_blr_solve_rhs.diff"
+  "${CMAKE_SOURCE_DIR}/extern/patch/STRUMPACK/strumpack_blr_solve_rsizes.diff"
+)
+# Keep the permutation stored once per node with compression, which reorders the
+# separators of the compressed fronts and updates the permutation in the shared window
+list(APPEND STRUMPACK_PATCH_FILES
+  "${CMAKE_SOURCE_DIR}/extern/patch/STRUMPACK/strumpack_shared_perm_compression.diff"
+)
 
 include(ExternalProject)
 ExternalProject_Add(strumpack
@@ -414,12 +277,6 @@ ExternalProject_Add(strumpack
 
 # Save variables to cache
 set(_STRUMPACK_EXTRA_LIBRARIES)
-if(PALACE_WITH_STRUMPACK_BUTTERFLYPACK)
-  list(APPEND _STRUMPACK_EXTRA_LIBRARIES ${_BUTTERFLYPACK_LIBRARIES})
-endif()
-if(PALACE_WITH_STRUMPACK_ZFP)
-  list(APPEND _STRUMPACK_EXTRA_LIBRARIES ${_ZFP_LIBRARIES})
-endif()
 # if(PALACE_WITH_CUDA OR PALACE_WITH_HIP)
 #   include(GNUInstallDirs)
 #   if(BUILD_SHARED_LIBS)

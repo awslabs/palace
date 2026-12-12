@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <memory>
 #include <vector>
 #include <mfem.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -73,6 +74,87 @@ HYPRE_BigInt CountEntriesWithoutTranspose(const mfem::HypreParMatrix &A)
   hypre_CSRMatrixDestroy(csr);
   Mpi::GlobalSum(1, &missing, comm);
   return missing;
+}
+
+// K - shift M, where K and M are the stiffness and mass matrices of the Laplacian on the
+// unit cube with natural boundary conditions, for n^3 hexahedral elements of order 2
+// (tensor products of the 1D matrices), in a number of diagonal blocks which are decoupled
+// from each other, with the rows distributed in contiguous blocks.
+std::unique_ptr<mfem::HypreParMatrix> ShiftedLaplacian(MPI_Comm comm, int n, double shift,
+                                                       int copies)
+{
+  const int P = Mpi::Size(comm), rank = Mpi::Rank(comm);
+  const int m = 2 * n + 1;
+  const double h = 1.0 / n;
+  const double K_e[3][3] = {{7.0, -8.0, 1.0}, {-8.0, 16.0, -8.0}, {1.0, -8.0, 7.0}};
+  const double M_e[3][3] = {{4.0, 2.0, -1.0}, {2.0, 16.0, 2.0}, {-1.0, 2.0, 4.0}};
+  std::vector<double> K1(m * m, 0.0), M1(m * m, 0.0);
+  for (int e = 0; e < n; e++)
+  {
+    for (int a = 0; a < 3; a++)
+    {
+      for (int b = 0; b < 3; b++)
+      {
+        K1[(2 * e + a) * m + 2 * e + b] += K_e[a][b] / (3.0 * h);
+        M1[(2 * e + a) * m + 2 * e + b] += M_e[a][b] * h / 30.0;
+      }
+    }
+  }
+  const HYPRE_BigInt N_block = m * m * m, N = copies * N_block;
+  const HYPRE_BigInt first = (N * rank) / P, last = (N * (rank + 1)) / P;
+  const int n_loc = static_cast<int>(last - first);
+  std::vector<int> I(n_loc + 1, 0);
+  std::vector<HYPRE_BigInt> J;
+  std::vector<double> data;
+  for (HYPRE_BigInt g = first; g < last; g++)
+  {
+    const HYPRE_BigInt offset = (g / N_block) * N_block, l = g - offset;
+    const int i = static_cast<int>(l % m), j = static_cast<int>((l / m) % m),
+              k = static_cast<int>(l / (m * m));
+    for (int k2 = std::max(0, k - 2); k2 <= std::min(m - 1, k + 2); k2++)
+    {
+      for (int j2 = std::max(0, j - 2); j2 <= std::min(m - 1, j + 2); j2++)
+      {
+        for (int i2 = std::max(0, i - 2); i2 <= std::min(m - 1, i + 2); i2++)
+        {
+          // An entry of the 1D mass matrix is nonzero exactly when its two nodes belong to
+          // one element.
+          const double Mx = M1[i * m + i2], My = M1[j * m + j2], Mz = M1[k * m + k2];
+          if (Mx == 0.0 || My == 0.0 || Mz == 0.0)
+          {
+            continue;
+          }
+          const double Kx = K1[i * m + i2], Ky = K1[j * m + j2], Kz = K1[k * m + k2];
+          J.push_back(offset + i2 + m * (j2 + m * k2));
+          data.push_back(Kx * My * Mz + Mx * Ky * Mz + Mx * My * Kz - shift * Mx * My * Mz);
+        }
+      }
+    }
+    I[g - first + 1] = static_cast<int>(J.size());
+  }
+  HYPRE_BigInt row_starts[2] = {first, last};
+  return std::make_unique<mfem::HypreParMatrix>(comm, n_loc, N, N, I.data(), J.data(),
+                                                data.data(), row_starts, row_starts);
+}
+
+// Relative residual of one solve with the STRUMPACK BLR factorization of a matrix.
+double BLRSolveResidual(const mfem::HypreParMatrix &A, double lr_tol)
+{
+  MPI_Comm comm = A.GetComm();
+  mfem::HypreParVector b(A), x(A), r(A);
+  const HYPRE_BigInt first = A.GetRowStarts()[0];
+  for (int i = 0; i < b.Size(); i++)
+  {
+    b(i) = std::sin(static_cast<double>((first + i) * (first + i)));
+  }
+  StrumpackSolver strumpack(comm, SymbolicFactorization::DEFAULT, SparseCompression::BLR,
+                            lr_tol, false, 0);
+  strumpack.SetOperator(A);
+  x = 0.0;
+  strumpack.Mult(b, x);
+  A.Mult(x, r);
+  r -= b;
+  return std::sqrt(mfem::InnerProduct(comm, r, r) / mfem::InnerProduct(comm, b, b));
 }
 
 }  // namespace
@@ -171,7 +253,7 @@ TEST_CASE("StrumpackSolver unsymmetric sparsity pattern", "[strumpack][Serial][P
   const bool selective_inversion = GENERATE(false, true);
   CAPTURE(selective_inversion);
   StrumpackSolver strumpack(comm, SymbolicFactorization::DEFAULT, SparseCompression::NONE,
-                            0.0, 0, 0, false, 0, true, selective_inversion);
+                            0.0, false, 0, true, selective_inversion);
   strumpack.SetOperator(A);
   x = 0.0;
   strumpack.Mult(b, x);
@@ -211,89 +293,69 @@ TEST_CASE("StrumpackSolver unsymmetric sparsity pattern", "[strumpack][Serial][P
 TEST_CASE("StrumpackSolver BLR compression of an indefinite matrix",
           "[strumpack][Serial][Parallel]")
 {
-  MPI_Comm comm = Mpi::World();
-  const int P = Mpi::Size(comm), rank = Mpi::Rank(comm);
+  // The largest separator of the matrix, a plane of (2 n + 1)^2 = 625 unknowns, is above
+  // the 512 unknowns from which STRUMPACK compresses a front, and is the only compressed
+  // front. The matrix is indefinite, so that the factorization interchanges rows. The shift
+  // is between two eigenvalues of the discrete problem, 98.7 and 108.6 (10 pi^2 and 11 pi^2
+  // for the Laplacian), with 35 eigenvalues below it: the factorization of the compressed
+  // front then does 16 to 29 row interchanges on 1 to 8 processes. A small shift is a
+  // weaker test: with 20, just above the eigenvalue 2 pi^2, it does 1 to 3 on most process
+  // counts. The residual of one solve is 1e-10 to 3e-10 on 1 to 8 processes at this
+  // compression tolerance. With the defect it was 0.23 on 2 processes, 0.44 on 4 and 0.46
+  // on 8, and at least 0.045 on 2 to 8 processes.
+  const auto A = ShiftedLaplacian(Mpi::World(), 12, 104.0, 1);
+  CHECK(BLRSolveResidual(*A, 1.0e-9) <= 1.0e-6);
+}
 
-  // K - 104 M, where K and M are the stiffness and mass matrices of the Laplacian on the
-  // unit cube with natural boundary conditions, for n^3 hexahedral elements of order 2
-  // (tensor products of the 1D matrices), with the rows distributed in contiguous blocks.
-  // Its largest separator, a plane of (2 n + 1)^2 = 625 unknowns, is above the 512 unknowns
-  // from which STRUMPACK compresses a front, and is the only compressed front. The matrix
-  // is indefinite, so that the factorization interchanges rows. The shift is between two
-  // eigenvalues of the discrete problem, 98.7 and 108.6 (10 pi^2 and 11 pi^2 for the
-  // Laplacian), with 35 eigenvalues below it: the factorization of the compressed front
-  // then does 16 to 29 row interchanges on 1 to 8 processes. A small shift is a weaker
-  // test: with 20, just above the eigenvalue 2 pi^2, it does 1 to 3 on most process counts.
-  const int n = 12, m = 2 * n + 1;
-  const double h = 1.0 / n, shift = 104.0;
-  const double K_e[3][3] = {{7.0, -8.0, 1.0}, {-8.0, 16.0, -8.0}, {1.0, -8.0, 7.0}};
-  const double M_e[3][3] = {{4.0, 2.0, -1.0}, {2.0, 16.0, 2.0}, {-1.0, 2.0, 4.0}};
-  std::vector<double> K1(m * m, 0.0), M1(m * m, 0.0);
-  for (int e = 0; e < n; e++)
-  {
-    for (int a = 0; a < 3; a++)
-    {
-      for (int b = 0; b < 3; b++)
-      {
-        K1[(2 * e + a) * m + 2 * e + b] += K_e[a][b] / (3.0 * h);
-        M1[(2 * e + a) * m + 2 * e + b] += M_e[a][b] * h / 30.0;
-      }
-    }
-  }
-  const HYPRE_BigInt N = m * m * m;
-  const HYPRE_BigInt first = (N * rank) / P, last = (N * (rank + 1)) / P;
-  const int n_loc = static_cast<int>(last - first);
-  std::vector<int> I(n_loc + 1, 0);
-  std::vector<HYPRE_BigInt> J;
-  std::vector<double> data;
-  for (HYPRE_BigInt g = first; g < last; g++)
-  {
-    const int i = static_cast<int>(g % m), j = static_cast<int>((g / m) % m),
-              k = static_cast<int>(g / (m * m));
-    for (int k2 = std::max(0, k - 2); k2 <= std::min(m - 1, k + 2); k2++)
-    {
-      for (int j2 = std::max(0, j - 2); j2 <= std::min(m - 1, j + 2); j2++)
-      {
-        for (int i2 = std::max(0, i - 2); i2 <= std::min(m - 1, i + 2); i2++)
-        {
-          // An entry of the 1D mass matrix is nonzero exactly when its two nodes belong to
-          // one element.
-          const double Mx = M1[i * m + i2], My = M1[j * m + j2], Mz = M1[k * m + k2];
-          if (Mx == 0.0 || My == 0.0 || Mz == 0.0)
-          {
-            continue;
-          }
-          const double Kx = K1[i * m + i2], Ky = K1[j * m + j2], Kz = K1[k * m + k2];
-          J.push_back(i2 + m * (j2 + m * k2));
-          data.push_back(Kx * My * Mz + Mx * Ky * Mz + Mx * My * Kz - shift * Mx * My * Mz);
-        }
-      }
-    }
-    I[g - first + 1] = static_cast<int>(J.size());
-  }
-  HYPRE_BigInt row_starts[2] = {first, last};
-  mfem::HypreParMatrix A(comm, n_loc, N, N, I.data(), J.data(), data.data(), row_starts,
-                         row_starts);
+// The roots of the parts of a matrix which are decoupled from each other are fronts without
+// an update block. From 4 processes on, those of this matrix, with its two decoupled
+// copies of the matrix of the test above, are BLR fronts distributed over several
+// processes, and STRUMPACK 8.1.0 crashed in their extend-add (fixed by
+// extern/patch/STRUMPACK/strumpack_blr_empty_update.diff).
+TEST_CASE("StrumpackSolver BLR compression of decoupled blocks",
+          "[strumpack][Serial][Parallel]")
+{
+  const auto A = ShiftedLaplacian(Mpi::World(), 12, 104.0, 2);
+  CHECK(BLRSolveResidual(*A, 1.0e-9) <= 1.0e-6);
+}
 
-  mfem::HypreParVector b(A), x(A), r(A);
-  for (int i = 0; i < n_loc; i++)
-  {
-    b(i) = std::sin(static_cast<double>((first + i) * (first + i)));
-  }
-
-  // The residual of one solve is 1e-10 to 3e-10 on 1 to 8 processes at this compression
-  // tolerance. With the defect it was 0.23 on 2 processes, 0.44 on 4 and 0.46 on 8, and at
-  // least 0.045 on 2 to 8 processes.
+// The eigenmode solver and the driven solver apply the real-valued preconditioner of a
+// complex-valued matrix to the real and imaginary parts in one solve with two right-hand
+// sides: with BLR compression, its solutions are those of two solves with one right-hand
+// side, up to round-off.
+TEST_CASE("StrumpackSolver BLR solve of several right-hand sides",
+          "[strumpack][Serial][Parallel]")
+{
+  const auto A = ShiftedLaplacian(Mpi::World(), 12, 104.0, 1);
+  MPI_Comm comm = A->GetComm();
   StrumpackSolver strumpack(comm, SymbolicFactorization::DEFAULT, SparseCompression::BLR,
-                            1.0e-9, 0, 0, false, 0);
-  strumpack.SetOperator(A);
-  x = 0.0;
-  strumpack.Mult(b, x);
-  A.Mult(x, r);
-  r -= b;
-  const double res =
-      std::sqrt(mfem::InnerProduct(comm, r, r) / mfem::InnerProduct(comm, b, b));
-  CHECK(res <= 1.0e-6);
+                            1.0e-9, false, 0);
+  strumpack.SetOperator(*A);
+  mfem::HypreParVector b0(*A), b1(*A), x0(*A), x1(*A), y(*A), r(*A);
+  const HYPRE_BigInt first = A->GetRowStarts()[0];
+  for (int i = 0; i < b0.Size(); i++)
+  {
+    b0(i) = std::sin(static_cast<double>((first + i) * (first + i)));
+    b1(i) = std::cos(static_cast<double>(first + i));
+  }
+  mfem::Array<const mfem::Vector *> X(2);
+  mfem::Array<mfem::Vector *> Y(2);
+  X[0] = &b0;
+  X[1] = &b1;
+  Y[0] = &x0;
+  Y[1] = &x1;
+  strumpack.ArrayMult(X, Y);
+  for (int k = 0; k < 2; k++)
+  {
+    strumpack.Mult(*X[k], y);
+    const double norm = std::sqrt(mfem::InnerProduct(comm, y, y));
+    y -= *Y[k];
+    CHECK(std::sqrt(mfem::InnerProduct(comm, y, y)) <= 1.0e-10 * norm);
+    A->Mult(*Y[k], r);
+    r -= *X[k];
+    CHECK(std::sqrt(mfem::InnerProduct(comm, r, r) /
+                    mfem::InnerProduct(comm, *X[k], *X[k])) <= 1.0e-6);
+  }
 }
 
 // The solver maps the elimination tree to the processes by factor size unless its
@@ -308,9 +370,9 @@ TEST_CASE("StrumpackSolver proportional mapping", "[strumpack][Serial][Parallel]
   };
   MPI_Comm comm = Mpi::World();
   const Probe by_factor_size(comm, SymbolicFactorization::DEFAULT, SparseCompression::NONE,
-                             0.0, 0, 0, false, 0);
+                             0.0, false, 0);
   const Probe by_operations(comm, SymbolicFactorization::DEFAULT, SparseCompression::NONE,
-                            0.0, 0, 0, false, 0, false);
+                            0.0, false, 0, false);
   CHECK(by_factor_size.Mapping() == strumpack::ProportionalMapping::FACTOR_MEMORY);
   CHECK(by_operations.Mapping() == strumpack::ProportionalMapping::FLOPS);
 }
@@ -327,9 +389,9 @@ TEST_CASE("StrumpackSolver selective inversion", "[strumpack][Serial][Parallel]"
   };
   MPI_Comm comm = Mpi::World();
   const Probe requested(comm, SymbolicFactorization::DEFAULT, SparseCompression::NONE, 0.0,
-                        0, 0, false, 0, true, true);
+                        false, 0, true, true);
   const Probe by_default(comm, SymbolicFactorization::DEFAULT, SparseCompression::NONE, 0.0,
-                         0, 0, false, 0);
+                         false, 0);
   [](const auto &opts, const auto &opts_default)
   {
     if constexpr (requires { opts.selective_inversion(); })
@@ -338,6 +400,27 @@ TEST_CASE("StrumpackSolver selective inversion", "[strumpack][Serial][Parallel]"
       CHECK_FALSE(opts_default.selective_inversion());
     }
   }(requested.Options(), by_default.Options());
+}
+
+// The mixed precision solver orders and factors the matrix with its single precision
+// solver, which has its own options: the ordering, matching and compression of the solver
+// are set there, not only in the options of the refinement in double precision.
+TEST_CASE("StrumpackMixedPrecisionSolver factorization options",
+          "[strumpack][Serial][Parallel]")
+{
+  struct Probe : public StrumpackMixedPrecisionSolver
+  {
+    using StrumpackMixedPrecisionSolver::StrumpackMixedPrecisionSolver;
+    const auto &FactorOptions() const { return this->solver_->solver().options(); }
+  };
+  MPI_Comm comm = Mpi::World();
+  const Probe solver(comm, SymbolicFactorization::AMD, SparseCompression::BLR, 1.0e-6,
+                     false, 0);
+  const auto &opts = solver.FactorOptions();
+  CHECK(opts.reordering_method() == strumpack::ReorderingStrategy::AMD);
+  CHECK(opts.matching() == strumpack::MatchingJob::NONE);
+  CHECK(opts.compression() == strumpack::CompressionType::BLR);
+  CHECK(opts.compression_rel_tol() == 1.0e-6f);
 }
 
 }  // namespace palace

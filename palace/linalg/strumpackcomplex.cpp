@@ -56,12 +56,10 @@ void ConfigureOptions(strumpack::SPOptions<std::complex<double>> &opts,
 
 StrumpackComplexSolver::StrumpackComplexSolver(MPI_Comm comm, SymbolicFactorization reorder,
                                                SparseCompression compression, double lr_tol,
-                                               int butterfly_l, int lossy_prec,
                                                bool drop_small_entries, bool reorder_reuse,
                                                int print, bool selective_inversion)
   : Solver<ComplexOperator>(), comm(comm), reorder(reorder), compression(compression),
-    lr_tol(lr_tol), butterfly_l(butterfly_l), lossy_prec(lossy_prec),
-    drop_small_entries(drop_small_entries), reorder_reuse(reorder_reuse),
+    lr_tol(lr_tol), drop_small_entries(drop_small_entries), reorder_reuse(reorder_reuse),
     selective_inversion(selective_inversion), print(print)
 {
 }
@@ -96,8 +94,7 @@ void StrumpackComplexSolver::SetOperator(const ComplexOperator &op)
           strumpack::SparseSolverMPIDist<std::complex<double>, HYPRE_BigInt>>(comm,
                                                                               print > 1);
       ConfigureOptions(solver->options(), reorder, print);
-      ConfigureStrumpackCompression(solver->options(), compression, lr_tol, butterfly_l,
-                                    lossy_prec);
+      ConfigureStrumpackCompression(solver->options(), compression, lr_tol);
       EnableStrumpackSharedPermutation(solver->options());
       SetStrumpackFactorSizeMapping(solver->options());
       if (selective_inversion)

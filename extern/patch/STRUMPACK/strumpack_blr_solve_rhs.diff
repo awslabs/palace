@@ -1,0 +1,65 @@
+diff --git a/src/BLR/BLRMatrixMPI.cpp b/src/BLR/BLRMatrixMPI.cpp
+index c14942e7..dfb71344 100644
+--- a/src/BLR/BLRMatrixMPI.cpp
++++ b/src/BLR/BLRMatrixMPI.cpp
+@@ -3221,11 +3221,11 @@ namespace strumpack {
+       for (std::size_t j=0, lj=0; j<nbx; j++) {
+         if (g->is_local_col(j)) {
+           auto m = x.tilerows(j);
+-          DenseM_t Xj(m, 1);
++          DenseM_t Xj(m, x.cols());
+           int src = j % g->nprows();
+           auto& c = g->col_comm();
+           if (c.rank() == src) copy(X[lj]->D(), Xj);
+-          c.broadcast_from(Xj.data(), m, src);
++          c.broadcast_from(Xj.data(), m*x.cols(), src);
+ #pragma omp parallel
+ #pragma omp single
+           for (std::size_t i=0, lm=0; i<nby; i++)
+diff --git a/src/sparse/fronts/FrontBLRMPI.cpp b/src/sparse/fronts/FrontBLRMPI.cpp
+index b1257ba8..1aceaad8 100644
+--- a/src/sparse/fronts/FrontBLRMPI.cpp
++++ b/src/sparse/fronts/FrontBLRMPI.cpp
+@@ -396,16 +396,12 @@ namespace strumpack {
+       auto bupd_blr = BLRMPI_t::from_ScaLAPACK
+         (bupd, pgrid_, upd_tiles_, col_tiles);
+       b_blr.laswp(piv_, true);
+-      if (b.cols() == 1) {
+-        trsv(UpLo::L, Trans::N, Diag::U, F11blr_, b_blr);
+-        if (dim_upd())
+-          gemv(Trans::N, scalar_t(-1.), F21blr_, b_blr, scalar_t(1.), bupd_blr);
+-      } else {
+-        trsm(Side::L, UpLo::L, Trans::N, Diag::U, scalar_t(1.), F11blr_, b_blr);
+-        if (dim_upd())
+-          gemm(Trans::N, Trans::N, scalar_t(-1.), F21blr_, b_blr,
+-               scalar_t(1.), bupd_blr);
+-      }
++      // trsv and gemv handle any number of columns, and they only
++      // communicate the right-hand sides, whereas trsm and gemm
++      // broadcast the tiles of the factors
++      trsv(UpLo::L, Trans::N, Diag::U, F11blr_, b_blr);
++      if (dim_upd())
++        gemv(Trans::N, scalar_t(-1.), F21blr_, b_blr, scalar_t(1.), bupd_blr);
+       b_blr.to_ScaLAPACK(b);
+       bupd_blr.to_ScaLAPACK(bupd);
+       TIMER_STOP(t_s);
+@@ -424,16 +420,9 @@ namespace strumpack {
+         (y, pgrid_, sep_tiles_, col_tiles);
+       auto yupd_blr = BLRMPI_t::from_ScaLAPACK
+         (yupd, pgrid_, upd_tiles_, col_tiles);
+-      if (y.cols() == 1) {
+-        if (dim_upd())
+-          gemv(Trans::N, scalar_t(-1.), F12blr_, yupd_blr, scalar_t(1.), y_blr);
+-        trsv(UpLo::U, Trans::N, Diag::N, F11blr_, y_blr);
+-      } else {
+-        if (dim_upd())
+-          gemm(Trans::N, Trans::N, scalar_t(-1.), F12blr_, yupd_blr,
+-               scalar_t(1.), y_blr);
+-        trsm(Side::L, UpLo::U, Trans::N, Diag::N, scalar_t(1.), F11blr_, y_blr);
+-      }
++      if (dim_upd())
++        gemv(Trans::N, scalar_t(-1.), F12blr_, yupd_blr, scalar_t(1.), y_blr);
++      trsv(UpLo::U, Trans::N, Diag::N, F11blr_, y_blr);
+       y_blr.to_ScaLAPACK(y);
+       yupd_blr.to_ScaLAPACK(yupd);
+       TIMER_STOP(t_s);

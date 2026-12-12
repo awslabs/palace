@@ -14,24 +14,16 @@ namespace palace
 namespace
 {
 
+// The solvers which are given the default compression type factor the matrix without
+// compression: ConfigurePreconditionerSolver decides where the default compression type
+// means BLR.
 strumpack::CompressionType GetCompressionType(SparseCompression type)
 {
   switch (type)
   {
-    case SparseCompression::HSS:
-      return strumpack::CompressionType::HSS;
     case SparseCompression::BLR:
       return strumpack::CompressionType::BLR;
-    case SparseCompression::HODLR:
-      return strumpack::CompressionType::HODLR;
-    case SparseCompression::ZFP:
-      return strumpack::CompressionType::LOSSY;
-    case SparseCompression::BLR_HODLR:
-      return strumpack::CompressionType::BLR_HODLR;
-      break;
-    case SparseCompression::ZFP_BLR_HODLR:
-      return strumpack::CompressionType::ZFP_BLR_HODLR;
-      break;
+    case SparseCompression::DEFAULT:
     case SparseCompression::NONE:
       return strumpack::CompressionType::NONE;
   }
@@ -42,46 +34,28 @@ strumpack::CompressionType GetCompressionType(SparseCompression type)
 
 template <typename ScalarType>
 void ConfigureStrumpackCompression(strumpack::SPOptions<ScalarType> &opts,
-                                   SparseCompression compression, double lr_tol,
-                                   int butterfly_l, int lossy_prec)
+                                   SparseCompression compression, double lr_tol)
 {
-  opts.set_compression(GetCompressionType(compression));
-  switch (compression)
+  const auto type = GetCompressionType(compression);
+  opts.set_compression(type);
+  if (type != strumpack::CompressionType::NONE)
   {
-    case SparseCompression::ZFP:
-      if (lossy_prec <= 0)
-      {
-        opts.set_compression(strumpack::CompressionType::LOSSLESS);
-      }
-      else
-      {
-        opts.set_lossy_precision(lossy_prec);
-      }
-      break;
-    case SparseCompression::ZFP_BLR_HODLR:
-      opts.set_lossy_precision(lossy_prec);
-    case SparseCompression::HODLR:
-    case SparseCompression::BLR_HODLR:
-      opts.HODLR_options().set_butterfly_levels(butterfly_l);
-    case SparseCompression::HSS:
-    case SparseCompression::BLR:
-      opts.set_compression_rel_tol(lr_tol);
-      break;
-    case SparseCompression::NONE:
-      break;
+    opts.set_compression_rel_tol(lr_tol);
   }
 }
 
+template void ConfigureStrumpackCompression(strumpack::SPOptions<float> &,
+                                            SparseCompression, double);
 template void ConfigureStrumpackCompression(strumpack::SPOptions<double> &,
-                                            SparseCompression, double, int, int);
+                                            SparseCompression, double);
 template void ConfigureStrumpackCompression(strumpack::SPOptions<std::complex<double>> &,
-                                            SparseCompression, double, int, int);
+                                            SparseCompression, double);
 
 template <typename StrumpackSolverType>
 StrumpackSolverBase<StrumpackSolverType>::StrumpackSolverBase(
     MPI_Comm comm, SymbolicFactorization reorder, SparseCompression compression,
-    double lr_tol, int butterfly_l, int lossy_prec, bool reorder_reuse, int print,
-    bool factor_size_mapping, bool selective_inversion)
+    double lr_tol, bool reorder_reuse, int print, bool factor_size_mapping,
+    bool selective_inversion)
   : StrumpackSolverType(comm), comm(comm)
 {
   // Configure the solver.
@@ -119,18 +93,23 @@ StrumpackSolverBase<StrumpackSolverType>::StrumpackSolverBase(
   this->SetReorderingReuse(
       reorder_reuse);  // If true repeated calls use same sparsity pattern
 
-  // Configure compression.
-  ConfigureStrumpackCompression(this->solver_->options(), compression, lr_tol, butterfly_l,
-                                lossy_prec);
-
-  // Store the permutation once per node. The mixed precision solver computes the ordering
-  // in its single precision solver, which has its own options.
+  // Configure compression, and store the permutation once per node.
   if constexpr (std::is_same_v<StrumpackSolverType, mfem::STRUMPACKMixedPrecisionSolver>)
   {
-    EnableStrumpackSharedPermutation(this->solver_->solver().options());
+    // The options set above through MFEM are those of the mixed precision solver, which
+    // refines the solution in double precision. The ordering and the factorization are
+    // done by its single precision solver, which has its own options.
+    auto &opts = this->solver_->solver().options();
+    opts.set_reordering_method(this->solver_->options().reordering_method());
+    opts.set_matching(this->solver_->options().matching());
+    opts.set_verbose(print > 1);
+    opts.disable_gpu();
+    ConfigureStrumpackCompression(opts, compression, lr_tol);
+    EnableStrumpackSharedPermutation(opts);
   }
   else
   {
+    ConfigureStrumpackCompression(this->solver_->options(), compression, lr_tol);
     EnableStrumpackSharedPermutation(this->solver_->options());
 
     // Map the elimination tree by factor size (the mixed precision solver keeps the

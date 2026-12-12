@@ -107,6 +107,19 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     ones, which only pre-smooth, at twice the smoothing order of each level.
     `config["Solver"]["Linear"]["MGCycleType"]` (`"Symmetric"`, `"OneSided"` or `"Auto"`)
     sets them. SchemaVer 6-9-0 [PR 1233](https://github.com/awslabs/palace/pull/1233).
+  - Removed the HODLR and ZFP compression of the STRUMPACK solvers: the `"HODLR"`, `"ZFP"`,
+    `"BLR-HODLR"`, and `"ZFP-BLR-HODLR"` values of
+    `config["Solver"]["Linear"]["STRUMPACKCompressionType"]`, the
+    `"STRUMPACKLossyPrecision"` and `"STRUMPACKButterflyLevels"` options of
+    `config["Solver"]["Linear"]`, and the superbuild options
+    `PALACE_WITH_STRUMPACK_BUTTERFLYPACK` and `PALACE_WITH_STRUMPACK_ZFP`. STRUMPACK is
+    built without ButterflyPACK and ZFP. `"BLR"` is unchanged. SchemaVer 7-0-0
+  - Removed the HSS compression of the STRUMPACK solvers, the `"HSS"` value of
+    `config["Solver"]["Linear"]["STRUMPACKCompressionType"]`. Where it was measured, the
+    HSS factorization took 31 times as long as the BLR factorization of a 3.3M-unknown
+    electrostatic problem, and 42 times as long as the factorization without compression of
+    a multigrid coarse matrix, and kept 94% to 96% of the memory of the factors. SchemaVer
+    8-0-0
 
 #### Performance Improvements
 
@@ -137,6 +150,31 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     parts in place, so each row sorts half as many entries. For a matrix with 749k unknowns
     on one process, this step takes 1.6 s instead of 3.6 s.
     [PR 1334](https://github.com/awslabs/palace/pull/1334).
+  - Added STRUMPACK patches for the solves with the BLR fronts distributed over several
+    processes, which move only the right-hand sides, also when there are two or more,
+    instead of broadcasting the factor tiles in every solve, and keep the message sizes of
+    the redistributions of the right-hand sides. With BLR compression, the solves of the
+    real-valued preconditioner of a complex-valued matrix, which has two right-hand sides,
+    are 3.7 to 7.9 times faster on eigenmode problems with 0.4M to 9M unknowns.
+  - The STRUMPACK factorization of the whole preconditioner matrix (without multigrid, for
+    example with `"MGMaxLevels": 1`) uses block low-rank (BLR) compression by default, for
+    every problem type: `config["Solver"]["Linear"]["STRUMPACKCompressionType"]` has a new
+    default value, `"Default"`, and `"None"` turns the compression off. Multigrid coarse
+    solves, the mode solves of boundary mode simulations and wave ports, the direct solves
+    of PML regions, and `"STRUMPACK-MP"` are not compressed by default.
+    `"STRUMPACKCompressionTol"` defaults to `1e-10` instead of `1e-3`. When a linear solve
+    does not converge with the default compression, the matrix is factored again without
+    compression, for this solve and the following ones. On one node, electrostatic, driven,
+    eigenmode, and transient simulations with 2.1M to 27M unknowns took 7% to 82% less time,
+    and the peak memory changed by -13% to +18%. Simulations with fewer than about 1M
+    unknowns, or fewer than about 10000 unknowns per process, can take up to 27%, or 17 s,
+    more time, and so can eigenmode simulations of large lossy models with many modes: at
+    least 10% for a 19M-unknown model with 20 modes. SchemaVer 9-0-0
+  - Added a STRUMPACK patch which keeps the fill-reducing permutation stored once per node
+    with compression: the STRUMPACK solvers with BLR compression on several processes per
+    node keep one copy of the permutation and its inverse per node, instead of one per
+    process (two integers per matrix row on every process but one per node). Results are
+    unchanged.
 
 #### Bug Fixes
 
@@ -280,6 +318,17 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
   - Fixed two unit tests that failed on some numbers of MPI processes because they checked
     the values of each process: the boundary mode `Sn` test and the libCEED diagonal check.
     [PR 1369](https://github.com/awslabs/palace/pull/1369).
+  - Fixed `"STRUMPACK-MP"` ignoring `config["Solver"]["Linear"]["ColumnOrdering"]` and
+    `"STRUMPACKCompressionType"`: these options, the matching, which *Palace* turns off,
+    and the statistics of `"Verbose"` went to the refinement in double precision instead of
+    the factorization in single precision, which ordered with METIS, matched and scaled the
+    matrix, and never compressed. For an electrostatic problem with 11.4M unknowns factored
+    on 192 processes with `"ColumnOrdering": "PTScotch"`, the preconditioner setup takes
+    101 s instead of 236 s.
+  - Added a STRUMPACK patch for the BLR compression of matrices with parts which are
+    decoupled from each other, which the Dirichlet boundaries of electrostatic problems can
+    give: the factorization crashed when the root of such a part was a compressed front
+    distributed over several processes.
 
 #### Documentation
 

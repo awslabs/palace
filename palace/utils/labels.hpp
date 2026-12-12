@@ -202,17 +202,13 @@ enum class SymbolicFactorization : char
   RCM
 };
 
-// Low-rank and butterfly compression scheme for sparse direct solvers which support it
-// (mainly STRUMPACK).
+// Low-rank compression scheme for sparse direct solvers which support it (mainly
+// STRUMPACK).
 enum class SparseCompression : char
 {
+  DEFAULT,
   NONE,
-  BLR,
-  HSS,
-  HODLR,
-  ZFP,
-  BLR_HODLR,
-  ZFP_BLR_HODLR
+  BLR
 };
 
 // Variations of Gram-Schmidt orthogonalization for GMRES/FGMRES iterative solvers and SLEPc

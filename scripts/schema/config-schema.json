@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "urn:palace:schema:6-9-0",
+  "$id": "urn:palace:schema:9-0-0",
   "title": "Configuration File Schema",
   "description": "Palace configuration file schema for 3D electromagnetic simulations.",
   "type": "object",
@@ -3121,8 +3121,12 @@
     },
     "SparseCompression": {
       "type": "string",
-      "default": "None",
+      "default": "Default",
       "oneOf": [
+        {
+          "const": "Default",
+          "description": "Use block low-rank compression for the STRUMPACK factorization of the whole preconditioner matrix (without multigrid), and no compression otherwise. When a linear solve does not converge with it, the matrix is factored again without compression for this solve and the following ones."
+        },
         {
           "const": "None",
           "description": "Disable low-rank compression."
@@ -3130,26 +3134,6 @@
         {
           "const": "BLR",
           "description": "Use block low-rank compression."
-        },
-        {
-          "const": "HSS",
-          "description": "Use hierarchically semi-separable compression."
-        },
-        {
-          "const": "HODLR",
-          "description": "Use hierarchically off-diagonal low-rank compression."
-        },
-        {
-          "const": "ZFP",
-          "description": "Use ZFP lossy compression."
-        },
-        {
-          "const": "BLR-HODLR",
-          "description": "Use the BLR-HODLR hybrid compression mode."
-        },
-        {
-          "const": "ZFP-BLR-HODLR",
-          "description": "Use the ZFP-BLR-HODLR hybrid compression mode."
         }
       ]
     },
@@ -3871,23 +3855,9 @@
         },
         "STRUMPACKCompressionTol": {
           "type": "number",
-          "description": "Tolerance for STRUMPACK lossy compression.",
+          "description": "Tolerance for STRUMPACK low-rank compression.",
           "minimum": 0.0,
-          "default": 0.001,
-          "x-palace-advanced": true
-        },
-        "STRUMPACKLossyPrecision": {
-          "type": "integer",
-          "description": "Precision bits for STRUMPACK ZFP lossy compression.",
-          "minimum": 0,
-          "default": 16,
-          "x-palace-advanced": true
-        },
-        "STRUMPACKButterflyLevels": {
-          "type": "integer",
-          "description": "Number of butterfly levels for STRUMPACK HODLR compression.",
-          "minimum": 0,
-          "default": 1,
+          "default": 1e-10,
           "x-palace-advanced": true
         },
         "SuperLU3DCommunicator": {

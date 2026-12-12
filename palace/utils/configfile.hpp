@@ -1514,13 +1514,15 @@ public:
   // direct solvers.
   SymbolicFactorization sym_factorization = SymbolicFactorization::DEFAULT;
 
-  // Low-rank and butterfly compression parameters for sparse direct solvers which support
-  // it (mainly STRUMPACK).
-  SparseCompression strumpack_compression_type = SparseCompression::NONE;
+  // Low-rank compression parameters for sparse direct solvers which support it (mainly
+  // STRUMPACK). With DEFAULT, the STRUMPACK factorization of the whole preconditioner
+  // matrix (without multigrid) uses BLR compression, and the other factorizations none
+  // (see ConfigurePreconditionerSolver).
+  SparseCompression strumpack_compression_type = SparseCompression::DEFAULT;
 
-  double strumpack_lr_tol = 1.0e-3;
-  int strumpack_lossy_precision = 16;
-  int strumpack_butterfly_l = 1;
+  // Small enough for the Krylov solver to take a few iterations also near the resonances
+  // of a low-loss driven model, where the error of the compression is amplified.
+  double strumpack_lr_tol = 1.0e-10;
 
   // Selective inversion of the distributed fronts of the STRUMPACK coarse solvers: faster
   // solves with a factorization, slower factorizations. Not a configuration key: set from
