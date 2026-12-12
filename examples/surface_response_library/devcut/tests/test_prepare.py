@@ -273,7 +273,8 @@ NOT_REFUSALS = {"AGREE", "SIZE", "ENTRY-VERSION", "K-BOX"}
 SOURCES = ("build.py", "mesh.py", "gates.py", "window.py", "cut.py", "drive.py", "configure.py")
 SITES = (r'failed"?\]?\s*[=:]\s*\["([A-Z][A-Z0-9-]*)"', r'failed\.append\("([A-Z][A-Z0-9-]*)"', r'"word": "([A-Z][A-Z0-9-]*)"',
          r'cause="([A-Z][A-Z0-9-]*)"', r'Refused\("([A-Z][A-Z0-9-]*)"', r'raise DieError\("%s: .*\n?.*"(DIE-[A-Z]+)"',
-         r'"(DIE-[A-Z]+)" if', r'raise (?:Union|CutGeometry|Pocket)Error\("([A-Z-]+):', r'"(CUT-GEOMETRY): %s')
+         r'"(DIE-[A-Z]+)" if', r'raise (?:Union|CutGeometry|Pocket)Error\("([A-Z-]+):', r'"(CUT-GEOMETRY): %s',
+         r'"(FREE-[A-Z]+): ')   # devcut.window.FreeMetalError's FREE-METAL, devcut.cut.free_plane_refusal's FREE-PLANE
 
 
 class ClosedLists(unittest.TestCase):
@@ -479,7 +480,7 @@ class MesherFaultsThroughPrepare(PlanFixture):
         for texts, want, stops in (([], ["WORKER-DIED"], 0), ([GEOMETRY, GEOMETRY], ["NO-MESH"], 1),
                                    ([GEOMETRY, GEOMETRY + " "], ["MESH-UNREPEATED"], 1)):
             with self.subTest(want=want), tempfile.TemporaryDirectory() as d:
-                w, left = mock.Mock(region_size_max_um=None, wall_end_extent_um=None), list(texts)
+                w, left = mock.Mock(region_size_max_um=None, wall_end_extent_um=None, far=None), list(texts)
 
                 def job(d_, tag, *a, **kw):
                     if left:
@@ -609,7 +610,7 @@ class MesherFaultsThroughPrepare(PlanFixture):
             with self.subTest(exc=type(exc).__name__), tempfile.TemporaryDirectory() as d, \
                     mock.patch.object(mesh.gates, "main", return_value={"pass": True, "failed": []}), \
                     mock.patch.object(mesh.clip, "apply", side_effect=exc):
-                w = mock.Mock(region_size_max_um=None, wall_end_extent_um=None)
+                w = mock.Mock(region_size_max_um=None, wall_end_extent_um=None, far=None)
 
                 def job(d_, tag, *a, **kw):   # the mesher's ok record and its two meshes (P10BC-R169b: else MESH-LOST)
                     se.dump(os.path.join(d_, "mesh-%s.json" % tag), {"thick": {"ok": True, "error": None},
