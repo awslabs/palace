@@ -3473,10 +3473,7 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     boxes hold the point; the same owner, element and reference coordinates for every point,
     to the bit, at any cell length (`DistributedPointLocator`'s `cell_length`; the length
     from the mesh is 4 times the least over the ranks of a rank's mean element-box extent).
-    The old route keeps the routing boxes' candidates. A search that throws on one rank
-    while answering, and a contour point of the old route that no rank located, now stop
-    every rank with the same words (the domain-boundary exclusion's notch section hung at 4
-    and 8 ranks).
+    The old route keeps the routing boxes' candidates.
 
   - THE BATCHED INTERFACE EVALUATION of the interface response matrices (ruling AC-R2 Q4;
     always on): the N coefficients of the pass share, at each sample, the neighbour
@@ -3642,6 +3639,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     [PR 1334](https://github.com/awslabs/palace/pull/1334).
 
 #### Bug Fixes
+
+  - THE POINT LOCATOR'S STOPS ON EVERY RANK: a search that throws on one rank while
+    answering, and a contour point of the old route that no rank located, now stop every
+    rank with the same words (the domain-boundary exclusion's notch section hung at 4 and 8
+    ranks: some ranks stopped while the others waited in the exchange).
 
   - A configuration with `"SynthesisAnchor"` on a lumped port of an adaptive driven sweep with
     circuit synthesis and a self-consistent `"SurfaceResponseCorrection"` (`"CorrectionMode"`
