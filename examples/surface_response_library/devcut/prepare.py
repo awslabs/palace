@@ -118,6 +118,32 @@ def not_built_row(M, mdir, r, solver):
     buildlist.write(os.path.join(M, "not-built.tsv"), [row])
 
 
+def far_net_row(D, K, rv, s):
+    """THE POST-SOLVE NET'S READER: the plan D's optional recipe.FAR_NET_FILE ({"ranks": [{"rank", "asked", "cause"}]}: the
+    models whose far check missed, the form each was built in and the miss's chain; written by the build's driver): rank
+    K's row, or None (no file; K not in it). Refused by name (FAR-NET): a file not of that form, a plan of today's recipe
+    RV, a rank not in the plan's samples S or twice, a row whose build was by today's far mesh (already built by the net)."""
+    p = os.path.join(D, recipe.FAR_NET_FILE)
+    if not os.path.isfile(p):
+        return None
+    try:
+        rows = entry.load(p)["ranks"]
+        ranks = [x["rank"] for x in rows]
+        malformed = [x for x in rows if not (type(x["rank"]) is int and isinstance(x["asked"], str)
+                                             and isinstance(x["cause"], str))]
+    except (ValueError, KeyError, TypeError) as e:
+        raise samples.Refused("FAR-NET: %s is not of the form {ranks: [{rank, asked, cause}]} (%s)" % (p, e))
+    netted = [x["rank"] for x in rows if x["asked"] not in (recipe.FAR_LAW, recipe.FAR_FACED_SHEET)]
+    for why, bad in (("rows not of the form {rank, asked, cause}", malformed),
+                     ("a plan of today's recipe " + rv, rv != recipe.RECIPE_VERSION_FAR),
+                     ("ranks not in the plan", sorted(set(ranks) - {m["rank"] for m in s["models"]})),
+                     ("ranks twice", sorted({k for k in ranks if ranks.count(k) > 1})),
+                     ("ranks already built by the net", netted)):
+        if bad:
+            raise samples.Refused("FAR-NET: %s: %s%s" % (p, why, "" if bad is True else " %s" % bad))
+    return next((x for x in rows if x["rank"] == K), None)
+
+
 def prepare(D, K, M, S, solver=None, entry_version=None):
     """the model of plan rank K of D into the new folder M (its legs' run folder S): (the result line, its Steps)."""
     D, M, S = (os.path.abspath(x) for x in (D, M, S))
@@ -125,7 +151,16 @@ def prepare(D, K, M, S, solver=None, entry_version=None):
         raise samples.Refused("MODEL-DIR: %s exists: prepare writes a new folder" % M)
     solver = solver or recipe.LINEAR_SOLVER_3D
     s = samples.load(D, solver)
+    rv = recipe.recipe_of_plan(s)   # the recipe the plan names (the far recipe only where named)
+    far = {"recipe": rv} if rv == recipe.RECIPE_VERSION_FAR else {}
+    if far:
+        print("RECIPE %s asked by the plan %s" % (rv, D), flush=True)
     m, r = samples.model_of(s, K), plan_row(D, K)
+    net = far_net_row(D, K, rv, s)   # the post-solve net: this rank built by today's far mesh with the cure
+    if net:
+        far["far_net"] = net
+        print("FAR-NET rank %d by today's far mesh with the cure (asked %s, cause %s)" % (K, net["asked"], net["cause"]),
+              flush=True)
     p, want = r["row"].get("problem"), entry_version or recipe.ENTRY_VERSION   # P10BC-R163 (m4): never another silently
     if (2 if isinstance(p, dict) and set(entry.entrycheck.PROBLEM_BOX) <= set(p) else 1) != want:
         raise samples.Refused("ENTRY-VERSION: rank %d's plan row is not of version %d (the version asked: default "
@@ -136,7 +171,7 @@ def prepare(D, K, M, S, solver=None, entry_version=None):
 
     def mesh(mdir, levels, cs=None, first=None):
         return st.run(BL.step_mesh, "mesh" if first is None else "mesh-second", model=mdir, device=dev, problem=r["problem"],
-                      levels=levels, label=name, test=False, check_sample=cs, first=first)
+                      levels=levels, label=name, test=False, check_sample=cs, first=first, **far)
 
     def ended(mdir):
         cause, detail = not_built(mdir)

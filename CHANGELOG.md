@@ -2493,6 +2493,37 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     um), 1e-12 um2 (the floors' hit test: NONE, numerical),
     `DIE_SLICE_UM` and `DIE_SLOPE_UM` (B13's). No new constant. No Palace code or output changes.
 
+  - THE FAR RECIPE `p10b-recipe-13` (version-2 name `-14`) beside today's `p10b-recipe-11` / `-12`,
+    which stays the default and whose meshes do not change: a plan builds it only when its
+    `samples.json` names it (`samples --recipe`). THE CUT'S CURE: the mesh step writes both ends of
+    every owned segment (the claim's where the problem gives no owned rows: `slot-ends.json`); every
+    thick mesh job carries the far form and the ends (the job's 17th and 18th tokens) and the own
+    plane's mesh takes each end inside a metal curve as a station (`far_law.jl`), an end within
+    3 q / sqrt 2 of the curve, q = 1e-6 um the snap's quantum (the bound of the end's and the
+    edge's roundings: `CURE_TOL_UM`). THE FAR FORM of a cut
+    is one function of data read before the base attempt, `recipe.far_form` (the cut's junction-gap
+    class and whether it holds a facing sheet), by one table `recipe.FAR_FORM_TABLE`:
+    the class and a cut whose facing sheet holds an edge take `faced-sheet`, any other cut `law`.
+    One table a recipe version: `build.json` records it and the entry writer refuses a far build of
+    another table (RECIPE). `law` grades the stations along the metal edges with the distance from the
+    served neighbourhood or the wall (slope 1/2, under the recipe's caps; a subset of the cured
+    stations, no end dropped) and coarsens a faced sheet's rows by powers of two; `faced-sheet` coarsens
+    the faced sheet alone, its column size capped at a quarter of its narrowest gap (`mesher.jl
+    far_plane_sizes`). THE NET: the far form is tried once, at the first depth and cap rungs (no retry
+    of the base, a level or the gap check leg; no wall-end walk or wall-row retry; a join decided by the
+    front stays the model's own); a model it does not build is built by today's far mesh with the cure
+    through today's whole ladder (`build.far_first_try`). `build.json` `far` records the form asked and
+    built, `net`, the first try's cause and summary, and the cure's count over the build's meshes
+    (`cure`: the ends matched and unmatched with their distance, the shortest interval); the mesh step
+    prints one `FAR` line (`cure m/n`). THE FAR CHECK on the plan's check sample: a model built in its
+    far form takes one more mesh in its second build, the passing attempt's numbers by today's far mesh
+    with the cure (`build.far_check_leg`; its readings kept beside the build's sizes), leg
+    `thick-farcheck`, the build list's word `far`; the entry reads the change of level r's wall trace
+    and of each lift against it (bar `GAP_CHECK_BARS` on SA and MS, MA recorded): a miss is NOT-BUILT,
+    cause `CONVERGENCE`, chain `farcheck:<Type>:<change>`; the plan's optional `far-net.json` names the
+    ranks the prepare builds again by today's far mesh with the cure (`build.json` far: net
+    `post-solve`). No Palace code or output changes.
+
   - THE BUILD LIST'S 20th COLUMN `sample` (P10BC-R102, R104 (1)): one word a leg row of the device-cut
     builder's build list, read by the run harness (a model with a row not `-` keeps its full records
     whole): `count` the count check's leg, `gap` the gap check's leg, `level3` every row of the third
