@@ -68,6 +68,8 @@ struct DeviceStageInput
   std::function<std::array<double, 3>(int)> permittivity;
   std::array<double, 6> box{};
   double R = 0.0, X = 0.0;
+  // The root's spread (identificationv2spread.hpp; null: this rank answers alone).
+  const RootSpread *spread = nullptr;
 };
 // The configuration's part of the input (note 4.5): the materials, the outer classes and
 // the permittivity of every material of iodata; box from the classification's nodes.
@@ -189,7 +191,7 @@ std::string DeviceStageOnRoot(const IoData &iodata, const EdgeStageResult &stage
                               DeviceStageResult &r,
                               std::map<std::string, std::string> &files,
                               std::map<std::string, std::string> &station_files,
-                              std::string &lines);
+                              std::string &lines, const RootSpread *spread = nullptr);
 
 }  // namespace palace::identv2
 

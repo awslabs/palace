@@ -15,6 +15,7 @@
 #include <mpi.h>
 #include "models/identificationv2lookup.hpp"
 #include "models/identificationv2ownercells.hpp"
+#include "models/identificationv2spread.hpp"
 #include "utils/configfile.hpp"
 
 namespace palace::identv2
@@ -146,6 +147,11 @@ HandOver LookupRun(LibraryLookup &lookup, StoreRunKind run,
 // as above); the LookupRun above is it on AnswerStations(lookup, stations.problems).
 // find3d_seconds (given): the seconds of the owners' Find3D calls, their candidates'
 // contact reads among them, added to it (the wiring's stage line: WR-R41 (3)).
+// spread (given: the root's, open): the owners' reading pairs (LibraryLookup::Pairs3D)
+// decided over its ranks in rounds of at most kSpreadCallBytes of listed pairs
+// (SpreadDecisions3D), each owner's answer then formed from them in the owners' order, an
+// owner's exception of Pairs3D raised at its turn: the answers and stops of Find3D; where
+// a round's spread failed, its owners are answered by Find3D.
 struct StationAnswers
 {
   std::vector<LookupAnswer> answers;
@@ -160,7 +166,7 @@ HandOver LookupRun(LibraryLookup &lookup, StoreRunKind run,
                    const std::vector<LookupOwner3D> &owners, const OwnerSpans &spans,
                    const PlaneMetalFunction &metal, const LookupStations &stations,
                    std::span<const owners::KeptChain> chains, StationAnswers answers,
-                   double *find3d_seconds = nullptr);
+                   double *find3d_seconds = nullptr, const RootSpread *spread = nullptr);
 
 // THE SECTION LOOKUP SPREAD OVER THE RANKS (WR-R25 (A)): the root's stations in contiguous
 // blocks in their order, one a rank; the library's section entries (SectionEntries: each
@@ -209,6 +215,28 @@ HandOver BroadcastHandOver(MPI_Comm comm, const std::function<HandOver()> &work,
 std::map<std::string, std::string> HandOverDumpFiles(const HandOver &handover);
 std::map<std::string, std::string>
 ProblemDumpFiles(const std::vector<LookupOwner3D> &owners);
+
+// A 3D problem in the spread's packed form (identificationv2spread.hpp): every member in
+// its order, each number's bits kept, so that the problem read back is the same object.
+void PackProblem3D(SpreadWriter &w, const Problem3D &p);
+Problem3D UnpackProblem3D(SpreadReader &in);
+
+// THE OWNERS' READING PAIRS DECIDED OVER THE RANKS (the root, inside its open spread):
+// decisions[o][k] = LibraryLookup::Decide3D of pairs[o][k] for owners[o]'s problem. The
+// owners with pairs go in contiguous blocks of about equal pair counts, one a rank, a
+// block cut also at call_bytes / ranks of packed bytes; a block holds its owners' problems
+// and pairs and, once each, the problems of the entries they meet (no list of the library
+// goes to a rank); the blocks go in calls of the spread of at most call_bytes (a larger
+// block alone). Throws SpreadFailure where a kernel failed (on any rank) and
+// std::runtime_error where a reply does not hold one decision a pair.
+std::vector<std::vector<Decision>>
+SpreadDecisions3D(const LibraryLookup &lookup, std::span<const LookupOwner3D> owners,
+                  const std::vector<std::vector<LibraryLookup::Pair3D>> &pairs,
+                  const RootSpread &spread, std::size_t call_bytes = kSpreadCallBytes);
+
+// The kernel of SpreadKind::kWithin3DPairs: one block of SpreadDecisions3D to its pairs'
+// decisions in their order (two bytes a pair: within, cause).
+std::string Within3DPairsKernel(std::string_view block);
 
 }  // namespace palace::identv2
 

@@ -6,7 +6,8 @@ The attribute lists of the device (metal, bump, ports, gap, exterior, substrate,
 configuration and mesh BY RULE (spec_from_config; the metal by the product's one table, boundary_materials and device_metal:
 P10BC-R44, R118), never from a file per design. read_device then returns the metal, bump, port and gap triangles, a
 CONDUCTOR id per metal triangle (components of all metal-kind triangles by shared edges, the exterior included: bump
-columns join the planes), the ground conductor, the planes (z, facing, substrate extent) and the device's box.
+columns join the planes), the ground conductor, the planes (z, facing, substrate extent), the free-standing metal planes
+(z, triangles, area: a level of flat metal that no substrate volume touches; only where one exists) and the device's box.
 """
 import json
 
@@ -236,17 +237,26 @@ def read_device(mesh, config):
     area = 0.5 * np.linalg.norm(np.cross(X[tri[metal, 1]] - X[tri[metal, 0]], X[tri[metal, 2]] - X[tri[metal, 0]]), axis=1)
     carea = np.bincount(comp, weights=area, minlength=n_conductors)
     ground = ground_conductor(carea)
-    # planes: z of horizontal metal triangles; facing from the substrate volumes' z extents
+    # planes: z of horizontal metal triangles; facing from the substrate volumes' z extents. A level whose own flat metal
+    # triangles have no vertex in a substrate tet is a FREE-STANDING metal plane (an air bridge's top: vacuum on both
+    # sides): it has no facing and no substrate extent, so it is recorded apart (free_planes_json, at any count of
+    # triangles) and is not one of the planes
     tz = X[tri[metal]][:, :, 2]
     flat = np.ptp(tz, axis=1) < 1e-9
     zs = np.unique(np.round(tz[flat, 0], 6))
     sub = np.isin(m.tett, spec["substrate"])
-    planes = []
+    planes, free = [], []
     for k, z in enumerate(sorted(zs)):
-        if np.sum(np.abs(tz[flat, 0] - z) < 1e-6) < 10:
+        on = flat & (np.abs(tz[:, 0] - z) < 1e-6)
+        mine = np.zeros(len(X), bool)
+        mine[tri[metal][on].ravel()] = True   # the vertices of the level's own flat metal triangles
+        if not mine[m.tet[sub]].any():
+            free.append({"z": float(z), "triangles": int(on.sum()), "area_um2": float(area[on].sum())})
+            continue
+        if on.sum() < 10:
             continue
         below = sub & np.any(np.abs(X[m.tet][:, :, 2] - z) < 1e-6, axis=1)
-        zt = X[m.tet[below]][:, :, 2].mean(1) if below.any() else np.array([0.0])
+        zt = X[m.tet[below]][:, :, 2].mean(1)
         facing = "up" if np.median(zt) < z else "down"
         st = sub & np.isin(m.tett, np.unique(m.tett[below]))
         zz = X[m.tet[st]][:, :, 2]
@@ -261,6 +271,8 @@ def read_device(mesh, config):
         res[key + "_tri"], res[key + "_attr"] = tri[s], trit[s]
     res["lo"], res["hi"] = X.min(0), X.max(0)
     res["planes_json"] = np.array(json.dumps(planes))
+    if free:   # written only where one exists: a device without a free-standing plane is read as before
+        res["free_planes_json"] = np.array(json.dumps(free))
     res["names_json"] = np.array(json.dumps({str(k): v for k, v in names.items()}))
     res["spec_json"] = np.array(json.dumps(spec))
     res["side_bc_json"] = np.array(json.dumps(side_conditions(config, m)))   # P10BC-R43: read by the clip alone

@@ -1,0 +1,565 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+// The cut-cell rules' work, cut without changing a bit: the several-slot routine's one pass
+// a ball and its sub-elements' lists of segments, the sampled points' reading of those
+// lists, the segments' candidate grid read by one walk, the held rules taken, one Jacobian
+// on an affine simplex and the kept vector shapes. Each case compares the product's routine
+// with an independent one of the same file (the single-slot routine, a fresh build, MFEM's
+// own evaluation) point for point and weight for weight.
+
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <cmath>
+#include <cstdint>
+#include <numeric>
+#include <vector>
+#include <mfem.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include "models/cutcellrule.hpp"
+#include "utils/communication.hpp"
+
+namespace palace
+{
+
+using cutcell::CellIndicator;
+using cutcell::Segment;
+
+namespace
+{
+
+// The unit square or cube in 2 or 3 cells a side, simplices; nodes 2: curved by a smooth
+// bulge of the second-order nodes.
+mfem::Mesh CoarseMesh(int dim, int nodes)
+{
+  mfem::Mesh mesh =
+      (dim == 2)
+          ? mfem::Mesh::MakeCartesian2D(3, 3, mfem::Element::TRIANGLE, true, 1.0, 1.0)
+          : mfem::Mesh::MakeCartesian3D(2, 2, 2, mfem::Element::TETRAHEDRON, 1.0, 1.0, 1.0);
+  if (nodes == 2)
+  {
+    mesh.SetCurvature(2, false, dim, mfem::Ordering::byNODES);
+    mfem::GridFunction &x = *mesh.GetNodes();
+    const int n = x.Size() / dim;
+    for (int i = 0; i < n; i++)
+    {
+      // byNODES ordering: coordinate d of node i at i + d n.
+      const double u = x(i), v = x(i + n);
+      x(i) += 0.03 * std::sin(M_PI * u) * std::sin(M_PI * v);
+      x(i + n) += 0.02 * std::sin(2.0 * M_PI * u) * std::sin(M_PI * v);
+    }
+  }
+  return mesh;
+}
+
+// A dense edge and a sparse one: two parallel polylines of 400 short segments through the
+// domain's middle (the first's slots 0-3 in blocks of 25: exact ties at the blocks' joints;
+// the second's 4 and 5 alternating) and one of 16 segments near the far side (slots 2 and
+// 4 alternating); 2D in the plane z = 0.
+std::vector<Segment> DenseEdge(int dim)
+{
+  std::vector<Segment> segments;
+  for (int line = 0; line < 3; line++)
+  {
+    const int n = (line < 2) ? 400 : 16;
+    const double h = 0.8 / n;
+    for (int k = 0; k < n; k++)
+    {
+      Segment s;
+      s.slot = (line == 0) ? (k / 25) % 4 : (line == 1) ? 4 + (k % 2) : 2 + 2 * (k % 2);
+      s.first = {0.1 + k * h, (line == 2) ? 0.85 : 0.47 + 0.06 * line,
+                 (dim == 3) ? 0.5 : 0.0};
+      s.direction = {h, (line == 1) ? 0.0005 : 0.0, 0.0};
+      segments.push_back(s);
+    }
+  }
+  return segments;
+}
+
+// The number of points or weights that differ between two rules (bit for bit), or the
+// rules' point counts when those differ.
+std::size_t RuleDifference(const mfem::IntegrationRule &a, const mfem::IntegrationRule &b)
+{
+  if (a.GetNPoints() != b.GetNPoints() || a.GetOrder() != b.GetOrder())
+  {
+    return 1 + static_cast<std::size_t>(std::abs(a.GetNPoints() - b.GetNPoints()));
+  }
+  std::size_t different = 0;
+  for (int p = 0; p < a.GetNPoints(); p++)
+  {
+    const auto &u = a.IntPoint(p), &v = b.IntPoint(p);
+    const auto bits = [](double x) { return std::bit_cast<std::uint64_t>(x); };
+    different += (bits(u.x) == bits(v.x) && bits(u.y) == bits(v.y) &&
+                  bits(u.z) == bits(v.z) && bits(u.weight) == bits(v.weight))
+                     ? 0
+                     : 1;
+  }
+  return different;
+}
+
+}  // namespace
+
+// BuildSlotRules against BuildElementRules slot by slot where the sub-elements' lists cut
+// the element's near segments (coarse elements along a dense edge: hundreds of near
+// segments, a radius well below the element) and the sampled points read lists both
+// shorter and longer than CellIndicator::kTreeFrom: the same return and the same points and
+// weights bit for bit at both levels, on plain and curved simplices in 2D and 3D, for
+// slots met at joints (exact ties), a slot met nowhere, and the work counted.
+TEST_CASE(
+    "CutCellRule work the slots at once along a dense edge equal the slots one at a time",
+    "[CutCell][Serial]")
+{
+  const double R = 0.05, tol = 1e-12;
+  const std::vector<int> slots = {0, 1, 2, 3, 4, 5, 9};
+  for (const int dim : {2, 3})
+  {
+    for (const int nodes : {0, 2})
+    {
+      mfem::Mesh mesh = CoarseMesh(dim, nodes);
+      const auto segments = DenseEdge(dim);
+      const CellIndicator cell(segments, R, tol, slots[0], dim);
+      mfem::IsoparametricTransformation T;
+      std::vector<cutcell::ElementRules> together;
+      cutcell::PartitionWork work;
+      std::size_t points = 0, met = 0, different = 0;
+      for (int e = 0; e < mesh.GetNE(); e++)
+      {
+        mesh.GetElementTransformation(e, &T);
+        const int order = cutcell::FieldRuleOrder(2, T);
+        const auto built = cutcell::BuildSlotRules(T, cell, slots, order, together, work);
+        REQUIRE(built.size() == slots.size());
+        for (std::size_t i = 0; i < slots.size(); i++)
+        {
+          mesh.GetElementTransformation(e, &T);
+          cutcell::ElementRules alone;
+          const bool one = cutcell::BuildElementRules(
+              T, CellIndicator(segments, R, tol, slots[i], dim), order, alone);
+          different += (built[i] != one) ? 1 : 0;
+          met += one ? 1 : 0;
+          for (int l = 0; l < 2; l++)
+          {
+            different += RuleDifference(together[i].level[l], alone.level[l]);
+            points += static_cast<std::size_t>(alone.level[l].GetNPoints());
+          }
+        }
+      }
+      INFO("dim " << dim << " nodes " << nodes << " points " << points);
+      CHECK(different == 0);
+      CHECK(met >= 6);
+      CHECK(points > 0);
+      CHECK(work.balls > 0);
+      CHECK(work.points > 0);
+    }
+  }
+}
+
+// The sampled points' long lists: a denser edge (1,600 pieces a line) puts far more than
+// CellIndicator::kTreeFrom segments within reach of every sampled sub-element, so those
+// points are read by the indicator's own search, and the sparse line's sub-elements keep
+// short lists that are scanned: BuildSlotRules against BuildElementRules slot by slot, bit
+// for bit, on plain and curved tetrahedra.
+TEST_CASE("CutCellRule work the sampled points' long lists by the tree equal the slots one "
+          "at a time",
+          "[CutCell][Serial]")
+{
+  const double R = 0.05, tol = 1e-12;
+  const std::vector<int> slots = {0, 1, 2, 3, 4, 5};
+  for (const int nodes : {0, 2})
+  {
+    mfem::Mesh mesh = CoarseMesh(3, nodes);
+    std::vector<Segment> segments;
+    for (const Segment &s : DenseEdge(3))
+    {
+      if (s.first[1] > 0.8)
+      {
+        segments.push_back(s);  // the sparse line as it is
+        continue;
+      }
+      for (int k = 0; k < 4; k++)  // each dense piece in four
+      {
+        Segment quarter = s;
+        for (int d = 0; d < 3; d++)
+        {
+          quarter.first[d] = s.first[d] + 0.25 * k * s.direction[d];
+          quarter.direction[d] = 0.25 * s.direction[d];
+        }
+        segments.push_back(quarter);
+      }
+    }
+    const CellIndicator cell(segments, R, tol, slots[0], 3);
+    mfem::IsoparametricTransformation T;
+    std::vector<cutcell::ElementRules> together;
+    cutcell::PartitionWork work;
+    std::size_t points = 0, different = 0;
+    for (int e = 0; e < mesh.GetNE(); e++)
+    {
+      mesh.GetElementTransformation(e, &T);
+      const int order = cutcell::FieldRuleOrder(2, T);
+      const auto built = cutcell::BuildSlotRules(T, cell, slots, order, together, work);
+      for (std::size_t i = 0; i < slots.size(); i++)
+      {
+        mesh.GetElementTransformation(e, &T);
+        cutcell::ElementRules alone;
+        const bool one = cutcell::BuildElementRules(
+            T, CellIndicator(segments, R, tol, slots[i], 3), order, alone);
+        different += (built[i] != one) ? 1 : 0;
+        for (int l = 0; l < 2; l++)
+        {
+          different += RuleDifference(together[i].level[l], alone.level[l]);
+          points += static_cast<std::size_t>(alone.level[l].GetNPoints());
+        }
+      }
+    }
+    INFO("nodes " << nodes << " points " << points << " sampled " << work.points);
+    CHECK(different == 0);
+    CHECK(points > 0);
+    CHECK(work.points > 0);
+  }
+}
+
+// Scattered pieces of many slots (a fixed pseudo-random draw): a slot's nearest piece often
+// lies just beyond a sub-element's reach, where a list one radius too short would drop it
+// from a child's ball that still needs it; BuildSlotRules against BuildElementRules slot by
+// slot, bit for bit, on plain and curved simplices in 2D and 3D.
+TEST_CASE("CutCellRule work scattered pieces of many slots equal the slots one at a time",
+          "[CutCell][Serial]")
+{
+  const double R = 0.07, tol = 1e-12;
+  const std::vector<int> slots = {0, 1, 2, 3, 4, 5};
+  for (const int dim : {2, 3})
+  {
+    std::vector<Segment> segments;
+    std::uint32_t seed = 12345u;
+    const auto draw = [&seed]()
+    {
+      seed = seed * 1664525u + 1013904223u;
+      return static_cast<double>(seed >> 8) / static_cast<double>(1u << 24);
+    };
+    for (int k = 0; k < 300; k++)
+    {
+      Segment s;
+      s.slot = k % 6;
+      for (int d = 0; d < 3; d++)
+      {
+        s.first[d] = (d < dim) ? 0.05 + 0.9 * draw() : 0.0;
+        s.direction[d] = (d < dim) ? 0.1 * (draw() - 0.5) : 0.0;
+      }
+      segments.push_back(s);
+    }
+    for (const int nodes : {0, 2})
+    {
+      mfem::Mesh mesh = CoarseMesh(dim, nodes);
+      const CellIndicator cell(segments, R, tol, slots[0], dim);
+      mfem::IsoparametricTransformation T;
+      std::vector<cutcell::ElementRules> together;
+      cutcell::PartitionWork work;
+      std::size_t points = 0, different = 0;
+      for (int e = 0; e < mesh.GetNE(); e++)
+      {
+        mesh.GetElementTransformation(e, &T);
+        const int order = cutcell::FieldRuleOrder(2, T);
+        const auto built = cutcell::BuildSlotRules(T, cell, slots, order, together, work);
+        for (std::size_t i = 0; i < slots.size(); i++)
+        {
+          mesh.GetElementTransformation(e, &T);
+          cutcell::ElementRules alone;
+          const bool one = cutcell::BuildElementRules(
+              T, CellIndicator(segments, R, tol, slots[i], dim), order, alone);
+          different += (built[i] != one) ? 1 : 0;
+          for (int l = 0; l < 2; l++)
+          {
+            different += RuleDifference(together[i].level[l], alone.level[l]);
+            points += static_cast<std::size_t>(alone.level[l].GetNPoints());
+          }
+        }
+      }
+      INFO("dim " << dim << " nodes " << nodes << " points " << points);
+      CHECK(different == 0);
+      CHECK(points > 0);
+    }
+  }
+}
+
+// The partition's rules (the segments' candidate grid read by one walk of its sorted
+// registrations) against BuildElementRules slot by slot with every segment: on each
+// process's elements of a plain and a curved mesh in 2D and 3D, every element with a slot
+// that meets it is there with that slot's rules bit for bit, and no other. The segments
+// cross the grid's cells in every coordinate, at negative coordinates too, and leave empty
+// cells between them (a walk one cell short or a jump too far loses a segment's cell).
+TEST_CASE(
+    "CutCellRule work the partition's rules by the grid's walk equal the slots one at "
+    "a time",
+    "[CutCell][Serial][Parallel]")
+{
+  const double R = 0.06, tol = 1e-12;
+  const std::vector<int> slots = {0, 2, 4, 5, 7};
+  for (const int dim : {2, 3})
+  {
+    for (const int nodes : {0, 2})
+    {
+      mfem::Mesh serial = CoarseMesh(dim, nodes);
+      serial.UniformRefinement();
+      mfem::ParMesh mesh(Mpi::World(), serial);
+      mfem::H1_FECollection fec(2, dim);
+      mfem::ParFiniteElementSpace fespace(&mesh, &fec);
+      std::vector<Segment> segments = DenseEdge(dim);
+      // A diagonal from outside the domain (negative coordinates) across it, a short piece
+      // far from the others, and a point site.
+      segments.push_back(
+          {7, {-0.3, -0.2, (dim == 3) ? -0.25 : 0.0}, {1.1, 0.9, (dim == 3) ? 1.0 : 0.0}});
+      segments.push_back({0, {0.9, 0.1, (dim == 3) ? 0.9 : 0.0}, {0.02, 0.01, 0.0}});
+      segments.push_back({2, {0.2, 0.2, (dim == 3) ? 0.15 : 0.0}, {0.0, 0.0, 0.0}});
+      // Point sites scattered over the domain (a fixed pseudo-random draw): each is
+      // registered in one cell of the grid alone, so a cell the walk skips loses one.
+      std::uint32_t seed = 271828u;
+      const auto draw = [&seed]()
+      {
+        seed = seed * 1664525u + 1013904223u;
+        return static_cast<double>(seed >> 8) / static_cast<double>(1u << 24);
+      };
+      for (int k = 0; k < 150; k++)
+      {
+        const double x = draw(), y = draw(), z = (dim == 3) ? draw() : 0.0;
+        segments.push_back({slots[k % slots.size()], {x, y, z}, {0.0, 0.0, 0.0}});
+      }
+      const auto rules = cutcell::BuildPartitionCellRules(fespace, segments, R, tol, slots);
+      mfem::IsoparametricTransformation T;
+      std::size_t stored = 0, different = 0, met = 0;
+      for (int e = 0; e < mesh.GetNE(); e++)
+      {
+        const cutcell::PartitionCellRules::Element *at = nullptr;
+        for (const auto &element : rules.elements)
+        {
+          at = (element.element == e) ? &element : at;
+        }
+        std::size_t k = 0;
+        for (std::size_t i = 0; i < slots.size(); i++)
+        {
+          mesh.GetElementTransformation(e, &T);
+          const int order = cutcell::FieldRuleOrder(fespace.GetFE(e)->GetOrder(), T);
+          cutcell::ElementRules alone;
+          if (!cutcell::BuildElementRules(T, CellIndicator(segments, R, tol, slots[i], dim),
+                                          order, alone))
+          {
+            continue;
+          }
+          met++;
+          if (at == nullptr || k >= at->slots.size() || at->slots[k].first != i)
+          {
+            different++;
+            continue;
+          }
+          for (int l = 0; l < 2; l++)
+          {
+            different += RuleDifference(at->slots[k].second.level[l], alone.level[l]);
+          }
+          k++;
+        }
+        stored += (at != nullptr) ? at->slots.size() : 0;
+        different += (at != nullptr && k != at->slots.size()) ? 1 : 0;
+      }
+      INFO("dim " << dim << " nodes " << nodes << " met " << met);
+      CHECK(different == 0);
+      CHECK(stored == met);
+      std::int64_t all = static_cast<std::int64_t>(met);
+      Mpi::GlobalSum(1, &all, Mpi::World());
+      CHECK(all > 0);
+    }
+  }
+}
+
+// A rebuild from held rules against a fresh build: some elements keep their held rules
+// (taken, not copied) and those near a moved piece are built again; every element, slot
+// index, point, weight, rule order and weights array is the fresh build's bit for bit, and
+// the held rules are left empty.
+TEST_CASE("CutCellRule work a rebuild taking the held rules equals a fresh build",
+          "[CutCell][Serial][Parallel]")
+{
+  const double R = 0.06, tol = 1e-12;
+  const std::vector<int> slots = {0, 2, 4, 5};
+  for (const int dim : {2, 3})
+  {
+    mfem::Mesh serial = CoarseMesh(dim, 0);
+    serial.UniformRefinement();
+    mfem::ParMesh mesh(Mpi::World(), serial);
+    mfem::ND_FECollection fec(1, dim);
+    mfem::ParFiniteElementSpace fespace(&mesh, &fec);
+    const std::vector<Segment> held_segments = DenseEdge(dim);
+    std::vector<Segment> segments = held_segments;
+    segments.back().first[0] -= 0.05;  // the sparse line's last piece moved
+    auto held = cutcell::BuildPartitionCellRules(fespace, held_segments, R, tol, slots);
+    const auto fresh = cutcell::BuildPartitionCellRules(fespace, segments, R, tol, slots);
+    const auto out = cutcell::RebuildPartitionCellRules(
+        fespace, segments, R, tol, slots, std::move(held), held_segments, slots);
+    CHECK(held.elements.empty());
+    REQUIRE(out.elements.size() == fresh.elements.size());
+    std::size_t different = 0;
+    for (std::size_t n = 0; n < out.elements.size(); n++)
+    {
+      const auto &a = out.elements[n], &b = fresh.elements[n];
+      different += (a.element == b.element && a.order == b.order && a.near == b.near &&
+                    a.slots.size() == b.slots.size())
+                       ? 0
+                       : 1;
+      for (std::size_t k = 0; k < std::min(a.slots.size(), b.slots.size()); k++)
+      {
+        different += (a.slots[k].first == b.slots[k].first) ? 0 : 1;
+        for (int l = 0; l < 2; l++)
+        {
+          const auto &u = a.slots[k].second.level[l], &v = b.slots[k].second.level[l];
+          different += RuleDifference(u, v);
+          const mfem::Array<double> &w = u.GetWeights(), &x = v.GetWeights();
+          for (int p = 0; p < w.Size() && w.Size() == x.Size(); p++)
+          {
+            different +=
+                (std::bit_cast<std::uint64_t>(w[p]) == std::bit_cast<std::uint64_t>(x[p]))
+                    ? 0
+                    : 1;
+          }
+        }
+      }
+    }
+    INFO("dim " << dim << " kept " << out.work.kept << " of " << out.elements.size());
+    CHECK(different == 0);
+    std::int64_t counts[2] = {
+        out.work.kept, static_cast<std::int64_t>(out.elements.size()) - out.work.kept};
+    Mpi::GlobalSum(2, counts, Mpi::World());
+    CHECK(counts[0] > 0);  // held rules taken
+    CHECK(counts[1] > 0);  // and rules built again
+  }
+}
+
+// A table of vector shapes (the Maxwell cells' integrand's kept reference shapes) against
+// MFEM's CalcVShape: the bits of the evaluation for every point of two Nedelec orders,
+// kept below the byte law and evaluated past it (counted), the same on a second reading.
+TEST_CASE("CutCellRule work the kept vector shapes are MFEM's evaluations to the bit",
+          "[CutCell][Serial]")
+{
+  const mfem::ND_TetrahedronElement nd1(1), nd2(2);
+  const mfem::IntegrationRule &ir = mfem::IntRules.Get(mfem::Geometry::TETRAHEDRON, 8);
+  // Room for 40 points of the second order's shapes and their entries.
+  auto shapes = cutcell::ReferenceValueTable::VectorShapes(40 * (20 * 3 * 8 + 400));
+  std::size_t different = 0, read = 0;
+  for (int pass = 0; pass < 2; pass++)
+  {
+    for (const mfem::FiniteElement *fe : {static_cast<const mfem::FiniteElement *>(&nd2),
+                                          static_cast<const mfem::FiniteElement *>(&nd1)})
+    {
+      for (int i = 0; i < ir.GetNPoints(); i++)
+      {
+        mfem::DenseMatrix fresh(fe->GetDof(), fe->GetDim());
+        fe->CalcVShape(ir.IntPoint(i), fresh);
+        const mfem::DenseMatrix &kept = shapes.VectorShape(*fe, ir.IntPoint(i));
+        read++;
+        different +=
+            (kept.Height() == fresh.Height() && kept.Width() == fresh.Width()) ? 0 : 1;
+        for (int k = 0; k < fresh.Height() * fresh.Width() && different == 0; k++)
+        {
+          different += (std::bit_cast<std::uint64_t>(kept.Data()[k]) ==
+                        std::bit_cast<std::uint64_t>(fresh.Data()[k]))
+                           ? 0
+                           : 1;
+        }
+      }
+    }
+  }
+  INFO("points " << ir.GetNPoints() << " kept " << shapes.Kept() << " past "
+                 << shapes.PastCap());
+  CHECK(different == 0);
+  CHECK(shapes.Kept() > 0);
+  CHECK(shapes.Kept() < static_cast<std::size_t>(2 * ir.GetNPoints()));
+  CHECK(shapes.Kept() + shapes.PastCap() > 0);
+  CHECK(shapes.PastCap() > 0);
+  CHECK(read == 4 * static_cast<std::size_t>(ir.GetNPoints()));
+}
+
+// One Jacobian at every point: true on first-order simplices without nodes and with
+// first-order H1 and L2 nodes, false on second-order (curved) ones; where true, the
+// Jacobian, its inverse and the weight at every point of a rule hold the first point's
+// numbers (equal, and bit for bit where not zero).
+TEST_CASE("CutCellRule work one Jacobian at every point of an affine simplex",
+          "[CutCell][Serial]")
+{
+  for (const int dim : {2, 3})
+  {
+    for (const int nodes : {0, 1, -1, 2})  // -1: first-order L2 (discontinuous) nodes
+    {
+      mfem::Mesh mesh = CoarseMesh(dim, (nodes == 2) ? 2 : 0);
+      if (nodes == 1 || nodes == -1)
+      {
+        mesh.SetCurvature(1, nodes == -1, dim, mfem::Ordering::byNODES);
+      }
+      const mfem::IntegrationRule &ir = mfem::IntRules.Get(mesh.GetElementGeometry(0), 8);
+      mfem::IsoparametricTransformation T;
+      std::size_t affine = 0, different = 0;
+      const auto same = [](double a, double b)
+      {
+        return a == b && (a == 0.0 || std::bit_cast<std::uint64_t>(a) ==
+                                          std::bit_cast<std::uint64_t>(b));
+      };
+      for (int e = 0; e < mesh.GetNE(); e++)
+      {
+        mesh.GetElementTransformation(e, &T);
+        if (!cutcell::HasPointIndependentJacobian(T))
+        {
+          continue;
+        }
+        affine++;
+        T.SetIntPoint(&ir.IntPoint(0));
+        const mfem::DenseMatrix J = T.Jacobian(), inverse = T.InverseJacobian();
+        const double weight = T.Weight();
+        for (int i = 1; i < ir.GetNPoints(); i++)
+        {
+          T.SetIntPoint(&ir.IntPoint(i));
+          different += same(T.Weight(), weight) ? 0 : 1;
+          for (int k = 0; k < dim * dim; k++)
+          {
+            different += same(T.Jacobian().Data()[k], J.Data()[k]) ? 0 : 1;
+            different += same(T.InverseJacobian().Data()[k], inverse.Data()[k]) ? 0 : 1;
+          }
+        }
+      }
+      INFO("dim " << dim << " nodes " << nodes);
+      CHECK(affine == ((nodes == 2) ? 0 : static_cast<std::size_t>(mesh.GetNE())));
+      CHECK(different == 0);
+    }
+  }
+}
+
+// The stored rules' lists hold no spare room: an element owns many slots of a dense edge
+// and builds rules for few of them; its list is reserved to its built rules (a fresh build)
+// or to its held ones (a rebuild), never to the slots it owns.
+TEST_CASE("CutCellRule work an element's list of rules holds exactly its rules",
+          "[CutCell][Serial][Parallel]")
+{
+  const double R = 0.06, tol = 1e-12;
+  std::vector<int> slots(6);
+  std::iota(slots.begin(), slots.end(), 0);
+  mfem::Mesh serial = CoarseMesh(3, 0);
+  serial.UniformRefinement();
+  mfem::ParMesh mesh(Mpi::World(), serial);
+  mfem::ND_FECollection fec(1, 3);
+  mfem::ParFiniteElementSpace fespace(&mesh, &fec);
+  const auto segments = DenseEdge(3);
+  auto held = cutcell::BuildPartitionCellRules(fespace, segments, R, tol, slots);
+  std::size_t spare = 0, owning_more = 0;
+  for (const auto &element : held.elements)
+  {
+    spare += element.slots.capacity() - element.slots.size();
+  }
+  const auto out = cutcell::RebuildPartitionCellRules(fespace, segments, R, tol, slots,
+                                                      std::move(held), segments, slots);
+  for (const auto &element : out.elements)
+  {
+    spare += element.slots.capacity() - element.slots.size();
+    owning_more += (element.slots.size() < slots.size()) ? 1 : 0;
+  }
+  CHECK(spare == 0);
+  std::int64_t counts[2] = {static_cast<std::int64_t>(owning_more), out.work.kept};
+  Mpi::GlobalSum(2, counts, Mpi::World());
+  CHECK(counts[0] > 0);  // elements with fewer rules than slots wanted
+  CHECK(counts[1] > 0);  // and held rules taken
+}
+
+}  // namespace palace

@@ -1,0 +1,108 @@
+#!/usr/bin/env python3
+
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+"""Usage: check-identificationv2-kernel-fp <build-dir>
+
+Identification v2 answers the root's items on the other ranks by kernel wrappers that only
+unpack an item, call the routines of the units compiled with -ffp-contract=off and pack the
+result. Four units that hold such wrappers are compiled with the compiler's default
+contraction (identificationv2handover.cpp, identificationv2wiring.cpp,
+identificationv2readingpack.cpp, identificationv2spread.cpp): a floating-point operation on
+a wrapper's path there could be contracted where the root's one-by-one form is not, and a
+result of the spread would no longer be the root's to the bit.
+
+This check disassembles those units' objects under <build-dir> (objdump) and fails if a
+kernel wrapper, or a function of those objects that a wrapper calls (transitively), holds a
+floating-point multiply, add or subtract, fused or not (AArch64 or x86-64): with none on a
+wrapper's path, contraction cannot make the spread's result differ from the root's.
+"""
+
+import pathlib
+import re
+import subprocess
+import sys
+
+UNITS = ["handover", "wiring", "readingpack", "spread"]
+WRAPPERS = ["SpreadKernel", "ChainReadingKernel", "StationCurvatureKernel",
+            "Within3DPairsKernel", "StationSmpsKernel"]
+WRAPPER = re.compile(r"^palace::identv2::(?:" + "|".join(WRAPPERS) + r")(?:\[abi:\w+\])?\(")
+# The instructions that contraction forms or feeds: the floating-point multiplies, adds and
+# subtracts and their fused forms (AArch64 scalar, Advanced SIMD and SVE; x86-64). A compare,
+# a conversion or a move is the same under any contraction.
+FP = re.compile(
+    r"^f(?:add|addp|adda|addv|sub|subr|mul|mulx|nmul|madd|msub|nmadd|nmsub|mad|msb|nmad"
+    r"|nmsb|mla|mls|nmla|nmls|mlal2?|mlsl2?|cmla|cadd)$"
+    r"|^v?(?:add|sub|mul)(?:sd|ss|pd|ps)$|^v?f(?:n)?m(?:add|sub)\w*$"
+)
+HEAD = re.compile(r"^[0-9a-f]+ <(.+)>:$")
+INSN = re.compile(r"^\s+[0-9a-f]+:\s+([a-z][a-z0-9.]*)\b")
+CALL = re.compile(r"\b(?:bl?|call|jmp)\s+[0-9a-f]+ <([^>+]+)(?:\+0x[0-9a-f]+)?>")
+RELOC = re.compile(r"R_(?:AARCH64_(?:CALL26|JUMP26)|X86_64_(?:PLT32|PC32))\s+([^\s+-]+)")
+
+
+def functions(obj):
+    """Each function of an object: its FP instruction count and the symbols it calls."""
+    out = subprocess.run(["objdump", "-d", "-r", "--no-show-raw-insn", str(obj)],
+                         check=True, capture_output=True, text=True).stdout
+    fns, name = {}, None
+    for line in out.splitlines():
+        m = HEAD.match(line)
+        if m:
+            name = m.group(1)
+            fns[name] = [0, set()]
+            continue
+        if name is None:
+            continue
+        m = INSN.match(line)
+        if m and FP.match(m.group(1).split(".")[0]):
+            fns[name][0] += 1
+        for pattern in (CALL, RELOC):
+            for target in pattern.findall(line):
+                fns[name][1].add(target)
+    return fns
+
+
+def demangle(names):
+    out = subprocess.run(["c++filt"], input="\n".join(names), check=True,
+                         capture_output=True, text=True).stdout.splitlines()
+    return dict(zip(names, out))
+
+
+def main():
+    if len(sys.argv) != 2:
+        print(__doc__.strip(), file=sys.stderr)
+        return 2
+    root = pathlib.Path(sys.argv[1])
+    fns = {}
+    for unit in UNITS:
+        objs = sorted(root.rglob(f"identificationv2{unit}.cpp.o"))
+        if len(objs) != 1:
+            print(f"identificationv2{unit}.cpp.o: {len(objs)} found under {root}",
+                  file=sys.stderr)
+            return 2
+        fns.update(functions(objs[0]))
+    names = demangle(list(fns))
+    todo = [f for f in fns if WRAPPER.match(names[f])]
+    if len(todo) != len(WRAPPERS):
+        print(f"kernel wrappers found: {len(todo)} of {len(WRAPPERS)}", file=sys.stderr)
+        return 2
+    seen, bad = set(todo), []
+    while todo:
+        f = todo.pop()
+        if fns[f][0] > 0:
+            bad.append(f)
+        for g in fns[f][1]:
+            if g in fns and g not in seen:
+                seen.add(g)
+                todo.append(g)
+    for f in sorted(bad):
+        print(f"{fns[f][0]} floating-point multiplies, adds or subtracts: {names[f]}")
+    print(f"kernel paths: {len(seen)} functions of {len(fns)} in {len(UNITS)} units; "
+          f"{len(bad)} with a floating-point multiply, add or subtract")
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

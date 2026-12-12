@@ -358,6 +358,16 @@ def build_at_depth(mdir, R, kind, profile, levels, keep_meshes, zkeep_r, refused
         rec.update(cause="PROFILE", built=False, meshes={}, number=n)
         records.write_json(os.path.join(mdir, "build.json"), rec)
         return rec
+    fp0, cut_refused = os.path.join(mdir, "frame.json"), None
+    if os.path.exists(fp0):
+        with open(fp0) as f:
+            cut_refused = json.load(f).get("refused")
+    if cut_refused:  # the cut refused the claim's plane (devcut.cut.free_plane_refusal, FREE-PLANE): NOT-BUILT, nothing meshed
+        word = cut_refused.split(":")[0]
+        n = {"reason": "NOT-BUILT", "word": word, "kind": kind, "cause": word, "cause_chain": cut_refused, "sizes": []}
+        rec.update(cause=word, built=False, meshes={}, number=n)
+        records.write_json(os.path.join(mdir, "build.json"), rec)
+        return rec
     kp, kinds_refused = os.path.join(mdir, "kinds.json"), None
     if os.path.exists(kp):
         with open(kp) as f:
@@ -408,7 +418,8 @@ def build_at_depth(mdir, R, kind, profile, levels, keep_meshes, zkeep_r, refused
         rec.update(cause="GMSH", built=False, meshes={}, number=n)
         records.write_json(os.path.join(mdir, "build.json"), rec)
         return rec
-    except (window.UnionError, window.DieError, window.CutGeometryError, window.PocketError) as e:  # B14 UNION; B13 DIE-*;
+    except (window.UnionError, window.DieError, window.CutGeometryError, window.PocketError,
+            window.FreeMetalError) as e:  # B14 UNION; B13 DIE-*; FREE-METAL;
         # CUT-GEOMETRY; D1 (BF-R19 (3)) POCKET-*
         w.stop()
         word = str(e).split(":")[0]

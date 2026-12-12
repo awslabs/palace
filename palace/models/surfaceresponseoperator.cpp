@@ -291,7 +291,8 @@ std::vector<ResolutionPatchReading>
 LocateResolutionPatchKnots(mfem::ParMesh &mesh, int dimension,
                            const std::vector<std::vector<std::array<double, 3>>> &knots)
 {
-  DistributedPointLocator locator(mesh, dimension);
+  DistributedPointLocator locator(mesh, dimension, 0, nullptr,
+                                  DistributedPointLocator::kCellLengthFromMesh);
   return LocateResolutionKnotsWith(
       locator, mesh, dimension, knots.size(),
       [&knots](std::size_t patch, std::vector<std::array<double, 3>> &points)
@@ -38770,10 +38771,20 @@ void SurfaceResponseOperator::ConfigurePointCommunication(
                weighted_tangents ? "contour line(s)" : "patch(es)",
                border_distance * mesh_coordinate_scale);
   }
-  for (int point = 0; point < point_query_count; point++)
+  // A point no rank located stops EVERY rank, with the words of the lowest rank that holds
+  // one (not only the ranks that hold one, while the others would wait in the owners'
+  // exchange below).
+  std::string unlocated;
+  for (int point = 0; point < point_query_count && unlocated.empty(); point++)
   {
-    MFEM_VERIFY(point_owners[point] < size, DescribeUnlocatedPoint(point));
+    if (point_owners[point] >= size)
+    {
+      unlocated = DescribeUnlocatedPoint(point);
+    }
   }
+  const auto [unlocated_rank, unlocated_words] =
+      LowestFailingRankWords(unlocated, fespace.GetComm());
+  MFEM_VERIFY(unlocated_rank == size, unlocated_words);
 
   point_send_counts.assign(size, 0);
   for (int i = 0; i < point_query_count; i++)

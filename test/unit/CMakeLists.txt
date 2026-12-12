@@ -152,6 +152,10 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2maxwellrun.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2contactruns.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2elementimage.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2wiringstations.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2splitfar.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2spread.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2find3dspread.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2servingplacing.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2servingplacingpass.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-initialguess.cpp
@@ -237,6 +241,10 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/test-edgedistancetrim.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-edgedistanceweight.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-edgedistancebroadcast.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-cutcellrulework.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2maxwellintegrand.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-npyarraystreambytes.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-eigensolverstaged.cpp
 )
 
 if(PALACE_WITH_ENZYME)

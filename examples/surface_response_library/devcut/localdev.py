@@ -75,6 +75,8 @@ def finish(dev, out, rc):
     against the device's own box and clipped there, P10BC-R43: cut.cut_problem then sets the plan box to the device's)."""
     for k in ("planes_json", "names_json", "spec_json"):
         out[k] = dev[k]
+    if "free_planes_json" in dev:   # only where the device has a free-standing metal plane (devcut.device)
+        out["free_planes_json"] = dev["free_planes_json"]
     out["lo"] = np.array([-1e9, -1e9, float(dev["lo"][2])])
     out["hi"] = np.array([1e9, 1e9, float(dev["hi"][2])])
     out["crop_rc_um"] = np.float64(rc)
