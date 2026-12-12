@@ -2339,7 +2339,7 @@ const std::vector<BoundaryEdgeSegment> &MeshEdgeSegmentCache::Get(int edge)
 
 std::vector<BoundaryEdgeSegment>
 GetBoundaryElementEdgeSegments(const mfem::ParMesh &mesh, const mfem::Array<int> &marker,
-                               bool exterior_only)
+                               bool exterior_only, bool root_only)
 {
   MFEM_VERIFY(mesh.Dimension() == 2 || mesh.Dimension() == 3,
               "Boundary element edge extraction is only supported for 2D and 3D meshes!");
@@ -2416,10 +2416,23 @@ GetBoundaryElementEdgeSegments(const mfem::ParMesh &mesh, const mfem::Array<int>
     total_entities += entity_counts[rank];
   }
 
-  std::vector<double> global_coordinates(6 * total_entities);
-  Mpi::Allgatherv(static_cast<int>(local_coordinates.size()), local_coordinates.data(),
-                  global_coordinates.data(), coordinate_counts.data(),
-                  coordinate_displacements.data(), mesh.GetComm());
+  std::vector<double> global_coordinates;
+  if (root_only)
+  {
+    // The ranks' segments in rank order on the root alone (the replicated layout below).
+    global_coordinates = Mpi::GatherLarge(local_coordinates, 0, mesh.GetComm());
+    if (!Mpi::Root(mesh.GetComm()))
+    {
+      return {};
+    }
+  }
+  else
+  {
+    global_coordinates.resize(6 * total_entities);
+    Mpi::Allgatherv(static_cast<int>(local_coordinates.size()), local_coordinates.data(),
+                    global_coordinates.data(), coordinate_counts.data(),
+                    coordinate_displacements.data(), mesh.GetComm());
+  }
 
   using Point = std::array<double, 3>;
   using SegmentKey = std::pair<Point, Point>;
@@ -2446,7 +2459,8 @@ GetBoundaryElementEdgeSegments(const mfem::ParMesh &mesh, const mfem::Array<int>
 }
 
 std::vector<BoundaryEdgeSegment> GetBoundaryEdgeSegments(const mfem::ParMesh &mesh,
-                                                         const mfem::Array<int> &marker)
+                                                         const mfem::Array<int> &marker,
+                                                         bool root_only)
 {
   MFEM_VERIFY(mesh.Dimension() == 2 || mesh.Dimension() == 3,
               "Boundary edge extraction is only supported for 2D and 3D meshes!");
@@ -2592,17 +2606,35 @@ std::vector<BoundaryEdgeSegment> GetBoundaryEdgeSegments(const mfem::ParMesh &me
     total_entities += entity_counts[rank];
   }
 
-  std::vector<HYPRE_BigInt> global_keys(2 * total_entities);
-  std::vector<int> global_side_attributes(total_entities);
-  std::vector<double> global_coordinates(6 * total_entities);
-  Mpi::Allgatherv(static_cast<int>(local_keys.size()), local_keys.data(),
-                  global_keys.data(), key_counts.data(), key_displacements.data(),
-                  mesh.GetComm());
-  Mpi::Allgatherv(local_count, local_side_attributes.data(), global_side_attributes.data(),
-                  entity_counts.data(), entity_displacements.data(), mesh.GetComm());
-  Mpi::Allgatherv(static_cast<int>(local_coordinates.size()), local_coordinates.data(),
-                  global_coordinates.data(), coordinate_counts.data(),
-                  coordinate_displacements.data(), mesh.GetComm());
+  std::vector<HYPRE_BigInt> global_keys;
+  std::vector<int> global_side_attributes;
+  std::vector<double> global_coordinates;
+  if (root_only)
+  {
+    // The ranks' entities in rank order on the root alone (the replicated layout below).
+    global_keys = Mpi::GatherLarge(local_keys, 0, mesh.GetComm());
+    global_side_attributes = Mpi::GatherLarge(local_side_attributes, 0, mesh.GetComm());
+    global_coordinates = Mpi::GatherLarge(local_coordinates, 0, mesh.GetComm());
+    if (!Mpi::Root(mesh.GetComm()))
+    {
+      return {};
+    }
+  }
+  else
+  {
+    global_keys.resize(2 * total_entities);
+    global_side_attributes.resize(total_entities);
+    global_coordinates.resize(6 * total_entities);
+    Mpi::Allgatherv(static_cast<int>(local_keys.size()), local_keys.data(),
+                    global_keys.data(), key_counts.data(), key_displacements.data(),
+                    mesh.GetComm());
+    Mpi::Allgatherv(local_count, local_side_attributes.data(),
+                    global_side_attributes.data(), entity_counts.data(),
+                    entity_displacements.data(), mesh.GetComm());
+    Mpi::Allgatherv(static_cast<int>(local_coordinates.size()), local_coordinates.data(),
+                    global_coordinates.data(), coordinate_counts.data(),
+                    coordinate_displacements.data(), mesh.GetComm());
+  }
 
   if (mesh.Dimension() == 2)
   {
