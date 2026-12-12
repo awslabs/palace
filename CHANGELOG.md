@@ -3465,6 +3465,20 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     a column's largest value) and `surface-response-uncovered-feature-energy.csv` (cells
     below 6e-51 J now read exactly 0).
 
+  - THE SURFACE POSTPROCESSING'S SET-UP HOLDS NOTHING OF THE WHOLE MESH'S SIZE ON A RANK
+    BUT THE ROOT (always on): the metal-edge extraction forms the lists of the support trees
+    of its perimeter classification (the SA sheets' perimeters, the junction tests, the port
+    faces and the domain's exterior faces) on the root alone, where every rank formed them
+    before (`mesh::GetBoundaryEdgeSegments` and `mesh::GetBoundaryElementEdgeSegments` take
+    `root_only`); the perimeter stays on the root and the edge-distance trees are built
+    there; every other rank receives from the root its own part of each tree (cut at
+    `EdgeDistanceTree::PartReachSquared`, whose two margins bound rounding only) and makes on
+    it the trim it made on the whole tree before, so it keeps the same nodes: at an
+    `EdgeDistanceSmoothing` of 0 (the default) every output is equal bit for bit (above 0:
+    as before). A part found short stops every rank with a named error. A run with a
+    LocalizeEdgeEnergy entry keeps the trees that entry reads whole on every rank, and the
+    perimeter there, because its table sums every segment on every rank.
+
   - THE BATCHED INTERFACE EVALUATION of the interface response matrices (ruling AC-R2 Q4;
     always on): the N coefficients of the pass share, at each sample, the neighbour
     transformations and the normal made by the first one
