@@ -20,8 +20,10 @@ const CURE_ENDS = Ref{Vector{Tuple{Float64, Float64}}}(Tuple{Float64, Float64}[]
 # device mapped into the cut's frame and rounded to the snap's quantum q = PLAN_SNAP_UM, each coordinate at most q / 2 off.
 # An end lies at most q / sqrt 2 off its true point; an edge between two snapped vertices at most q / sqrt 2 off its true
 # line anywhere between them; a vertex the window makes on that outline (the box's clip, a crossing of the union) and
-# rounds to q (devcut/window.py ring) adds at most q / sqrt 2. So an end lies within 3 q / sqrt 2 of its own edge. The
-# window's simplify (1e-9 um) and the ownership file's 9 decimals stay three orders below q.
+# rounds to q (devcut/window.py ring) adds at most q / sqrt 2. So an end lies within 3 q / sqrt 2 of its own edge, where no
+# rule moved that edge (B10's ramp of a small step, B7's cleaning, the cross-plane reconciliation): such an end is
+# unmatched, makes no station and is listed in build.json's far.cure. The window's simplify (1e-9 um) and the ownership
+# file's 9 decimals stay three orders below q.
 const PLAN_SNAP_UM = 1.0e-6   # devcut/localdev.py SNAP_UM
 const CURE_TOL_UM = 3.0 * PLAN_SNAP_UM / sqrt(2.0)
 const CURE_ZERO = (cuts=0, in_ladder=0, shortest_um=Inf)
