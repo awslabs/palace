@@ -1803,7 +1803,8 @@ std::uint64_t PackedDigest(const std::vector<double> &reals,
   return digest;
 }
 
-// A tree from the root to rank `to`: its packed form, its digest and `whole_bytes` beside.
+// A tree to rank `to`: its packed form, its digest and `whole_bytes` beside (a tree too
+// large for one message: a stop before anything is sent).
 void SendTree(const EdgeDistanceTree &tree, std::size_t whole_bytes, int to, MPI_Comm comm)
 {
   std::vector<double> reals;
@@ -1823,37 +1824,47 @@ void SendTree(const EdgeDistanceTree &tree, std::size_t whole_bytes, int to, MPI
            0, comm);
 }
 
-// The tree the root sends this rank (SendTree), checked by its digest; `whole_bytes` set.
-std::shared_ptr<const EdgeDistanceTree> ReceiveTree(MPI_Comm comm, const std::string &label,
+// In place of a tree to rank `to`: its sender stopped (ReceiveTree throws there).
+void SendStop(int to, MPI_Comm comm)
+{
+  const std::array<long long int, 4> head = {-1, 0, 0, 0};
+  MPI_Send(head.data(), 4, mpi::DataType<long long int>(), to, 0, comm);
+}
+
+// The tree rank `from` sends this rank (SendTree), checked by its digest; `whole_bytes` set.
+std::shared_ptr<const EdgeDistanceTree> ReceiveTree(MPI_Comm comm, int from,
+                                                    const std::string &label,
                                                     std::size_t &whole_bytes)
 {
   std::array<long long int, 4> head{};
-  MPI_Recv(head.data(), 4, mpi::DataType<long long int>(), 0, 0, comm, MPI_STATUS_IGNORE);
+  MPI_Recv(head.data(), 4, mpi::DataType<long long int>(), from, 0, comm,
+           MPI_STATUS_IGNORE);
+  if (head[0] < 0)
+  {
+    throw std::runtime_error("The edge-distance tree of " + label + " for rank " +
+                             std::to_string(Mpi::Rank(comm)) + " was not sent: rank " +
+                             std::to_string(from) + ", which cuts it, stopped.");
+  }
   std::vector<double> reals(static_cast<std::size_t>(head[0]));
   std::vector<long long int> ints(static_cast<std::size_t>(head[1]));
-  MPI_Recv(reals.data(), static_cast<int>(head[0]), mpi::DataType<double>(), 0, 0, comm,
+  MPI_Recv(reals.data(), static_cast<int>(head[0]), mpi::DataType<double>(), from, 0, comm,
            MPI_STATUS_IGNORE);
-  MPI_Recv(ints.data(), static_cast<int>(head[1]), mpi::DataType<long long int>(), 0, 0,
+  MPI_Recv(ints.data(), static_cast<int>(head[1]), mpi::DataType<long long int>(), from, 0,
            comm, MPI_STATUS_IGNORE);
   MFEM_VERIFY(PackedDigest(reals, ints) == static_cast<std::uint64_t>(head[2]),
               "The edge-distance tree of "
-                  << label << " received on rank " << Mpi::Rank(comm)
+                  << label << " received on rank " << Mpi::Rank(comm) << " from rank "
+                  << from
                   << " is not the root's (its digest): a defect of the surface post "
                      "set-up's transfer, not of the input: please report it!");
   whole_bytes = static_cast<std::size_t>(head[3]);
   return EdgeDistanceTree::Unpack(reals, ints);
 }
 
-// Every other rank's part of the root's whole tree: each rank's query boxes' bounding box
-// goes to the root, which cuts that rank's part at PartReachSquared and sends it to that
-// rank alone, rank after rank (its own peak: one part beside the whole tree). Collective;
-// nullptr on the root; `whole_bytes` the whole tree's heap bytes on every rank.
-std::shared_ptr<const EdgeDistanceTree>
-ExchangeTreeParts(const EdgeDistanceTree *whole,
-                  const std::vector<EdgeDistanceTree::QueryBox> &boxes,
-                  const std::string &label, MPI_Comm comm, std::size_t &whole_bytes)
+// The 7 doubles of a rank's query boxes: a flag (any box), then their exact min and max.
+std::array<double, 7> BoundingBoxOf(const std::vector<EdgeDistanceTree::QueryBox> &boxes)
 {
-  std::vector<double> mine(7, 0.0);  // a flag (any box), then min and max
+  std::array<double, 7> mine{};
   for (const auto &box : boxes)
   {
     for (int d = 0; d < 3; d++)
@@ -1863,45 +1874,113 @@ ExchangeTreeParts(const EdgeDistanceTree *whole,
     }
     mine[0] = 1.0;
   }
-  const auto all = Mpi::GatherLarge(mine, 0, comm);
-  if (!Mpi::Root(comm))
-  {
-    return ReceiveTree(comm, label, whole_bytes);
-  }
-  whole_bytes = whole->HeapBytes();
-  for (int rank = 1; rank < Mpi::Size(comm); rank++)
-  {
-    const double *b = all.data() + 7 * rank;
-    const EdgeDistanceTree::QueryBox box{{b[1], b[2], b[3]}, {b[4], b[5], b[6]}};
-    const auto part =
-        (b[0] != 0.0) ? whole->Trimmed({box}, {whole->PartReachSquared(box)}, rank, label)
-                      : whole->Trimmed({}, {}, rank, label);
-    SendTree(*part, whole_bytes, rank, comm);
-  }
-  return nullptr;
+  return mine;
 }
 
-// The whole tree to the ranks that keep it whole (their trim is not smaller), field for
-// field the root's, checked by its digest. Collective; nullptr on the other ranks.
-std::shared_ptr<const EdgeDistanceTree> SendWholeTrees(const EdgeDistanceTree *whole,
-                                                       bool wanted,
-                                                       const std::string &label,
-                                                       MPI_Comm comm)
+// Rank `rank`'s part of the whole tree `whole` for its 7 doubles `b` (BoundingBoxOf): the
+// tree cut at PartReachSquared of their box (Trimmed({}, {}) without one).
+std::shared_ptr<const EdgeDistanceTree> CutPart(const EdgeDistanceTree &whole,
+                                                const std::array<double, 7> &b, int rank,
+                                                const std::string &label)
 {
-  const auto wants = Mpi::GatherLarge(std::vector<int>{wanted ? 1 : 0}, 0, comm);
-  std::size_t whole_bytes = 0;
-  if (!Mpi::Root(comm))
+  const EdgeDistanceTree::QueryBox box{{b[1], b[2], b[3]}, {b[4], b[5], b[6]}};
+  return (b[0] != 0.0) ? whole.Trimmed({box}, {whole.PartReachSquared(box)}, rank, label)
+                       : whole.Trimmed({}, {}, rank, label);
+}
+
+// The root's whole tree on every helper: packed, broadcast over `helpers` and unpacked on
+// each other helper, checked by its digest (an exact copy); `whole_bytes` its heap bytes on
+// the root. A stop is kept in `stop` (the root's: its head says so and nothing else is
+// sent). Collective over `helpers`; nullptr on the root.
+std::shared_ptr<const EdgeDistanceTree> CopyToHelpers(const EdgeDistanceTree *whole,
+                                                      const std::string &label,
+                                                      MPI_Comm helpers,
+                                                      std::size_t &whole_bytes,
+                                                      std::string &stop)
+{
+  const bool root = Mpi::Root(helpers);
+  std::vector<double> reals;
+  std::vector<long long int> ints;
+  std::array<long long int, 5> head = {0, 0, 0, 0, 0};  // sizes, digest, heap bytes, sent
+  try
   {
-    return wanted ? ReceiveTree(comm, label, whole_bytes) : nullptr;
-  }
-  for (int rank = 1; rank < Mpi::Size(comm); rank++)
-  {
-    if (wants[rank])
+    if (root)
     {
-      SendTree(*whole, whole->HeapBytes(), rank, comm);
+      whole->Pack(reals, ints);
+      head = {static_cast<long long int>(reals.size()),
+              static_cast<long long int>(ints.size()),
+              static_cast<long long int>(PackedDigest(reals, ints)),
+              static_cast<long long int>(whole->HeapBytes()), 1};
     }
   }
-  return nullptr;
+  catch (const std::exception &error)
+  {
+    stop = error.what();
+  }
+  Mpi::Broadcast(5, head.data(), 0, helpers);
+  whole_bytes = static_cast<std::size_t>(head[3]);
+  if (!head[4])
+  {
+    stop = root ? stop : "the root's whole tree of " + label + " was not sent";
+    return nullptr;
+  }
+  reals.resize(static_cast<std::size_t>(head[0]));
+  ints.resize(static_cast<std::size_t>(head[1]));
+  Mpi::BroadcastLarge(head[0], reals.data(), 0, helpers);
+  Mpi::BroadcastLarge(head[1], ints.data(), 0, helpers);
+  if (root)
+  {
+    return nullptr;
+  }
+  try
+  {
+    MFEM_VERIFY(PackedDigest(reals, ints) == static_cast<std::uint64_t>(head[2]),
+                "The edge-distance tree of "
+                    << label
+                    << " copied to a helper is not the root's (its digest): a defect of "
+                       "the surface post set-up's transfer, not of the input: please "
+                       "report it!");
+    return EdgeDistanceTree::Unpack(reals, ints);
+  }
+  catch (const std::exception &error)
+  {
+    stop = error.what();
+    return nullptr;
+  }
+}
+
+// A helper's service to the ranks of its group after it (up to `last`), in rank order:
+// each rank's 7 doubles received (BoundingBoxOf; with `wholes`, its wish in the first)
+// and its part of the whole tree `whole` sent to it alone (with `wholes`: the whole tree,
+// to each rank that wishes it). After a stop (kept in `stop`) a failure header goes in
+// place of every tree not yet sent: no rank waits.
+void ServeGroup(const EdgeDistanceTree *whole, bool wholes, int last,
+                std::size_t whole_bytes, const std::string &label, MPI_Comm comm,
+                std::string &stop)
+{
+  for (int rank = Mpi::Rank(comm) + 1; rank < last; rank++)
+  {
+    std::array<double, 7> b{};
+    MPI_Recv(b.data(), 7, mpi::DataType<double>(), rank, 0, comm, MPI_STATUS_IGNORE);
+    if (wholes && b[0] == 0.0)
+    {
+      continue;  // the rank keeps its trim
+    }
+    if (stop.empty())
+    {
+      try
+      {
+        SendTree(wholes ? *whole : *CutPart(*whole, b, rank, label), whole_bytes, rank,
+                 comm);
+        continue;
+      }
+      catch (const std::exception &error)
+      {
+        stop = error.what();
+      }
+    }
+    SendStop(rank, comm);
+  }
 }
 
 }  // namespace
@@ -1989,6 +2068,111 @@ BroadcastWholeEdgeDistanceTree(const EdgeDistanceTree *tree, MPI_Comm comm,
                   << "): a defect of the broadcast of the surface post set-up, not of the "
                      "input: please report it!");
   return rebuilt;
+}
+
+int EdgeDistanceTreeGroupSize(int ranks)
+{
+  constexpr int fewest_ranks_with_helpers = 16;
+  if (ranks < fewest_ranks_with_helpers)
+  {
+    return std::max(ranks, 1);
+  }
+  int k = 1;
+  while (static_cast<long long int>(k) * k < ranks)
+  {
+    k++;
+  }
+  return (ranks + k - 1) / k;
+}
+
+EdgeDistanceTreeShare
+ShareEdgeDistanceTree(const std::shared_ptr<const EdgeDistanceTree> &whole,
+                      const std::vector<EdgeDistanceTree::QueryBox> &boxes,
+                      const std::string &label, MPI_Comm comm, int group_size)
+{
+  MFEM_VERIFY(group_size >= 1, "An edge-distance tree's share needs a positive group!");
+  const int rank = Mpi::Rank(comm), size = Mpi::Size(comm);
+  const bool root = Mpi::Root(comm);
+  const int helper = group_size * (rank / group_size);
+  const int last = std::min(helper + group_size, size);
+  EdgeDistanceTreeShare share;
+  share.whole_bytes = root ? whole->HeapBytes() : 0;
+  std::string stop;
+  // (a) An exact copy of the root's tree on every other helper (the root alone: none).
+  std::shared_ptr<const EdgeDistanceTree> copy;
+  if (group_size < size)
+  {
+    MPI_Comm helpers = MPI_COMM_NULL;
+    MPI_Comm_split(comm, helper == rank ? 0 : MPI_UNDEFINED, rank, &helpers);
+    if (helpers != MPI_COMM_NULL)
+    {
+      copy = CopyToHelpers(whole.get(), label, helpers, share.whole_bytes, stop);
+      MPI_Comm_free(&helpers);
+    }
+  }
+  const EdgeDistanceTree *source = root ? whole.get() : copy.get();
+  // (b) The parts: a helper serves its group, every other rank receives its own; (c) the
+  // trims: every rank but the root makes today's reaches and trim on its part.
+  std::shared_ptr<const EdgeDistanceTree> trimmed;
+  try
+  {
+    std::shared_ptr<const EdgeDistanceTree> part;
+    const auto mine = BoundingBoxOf(boxes);
+    if (helper == rank)
+    {
+      ServeGroup(source, false, last, share.whole_bytes, label, comm, stop);
+      part = (root || !stop.empty()) ? nullptr : CutPart(*source, mine, rank, label);
+    }
+    else
+    {
+      MPI_Send(mine.data(), 7, mpi::DataType<double>(), helper, 0, comm);
+      part = ReceiveTree(comm, helper, label, share.whole_bytes);
+    }
+    if (part)
+    {
+      std::vector<double> reaches_squared;
+      reaches_squared.reserve(boxes.size());
+      for (const auto &box : boxes)
+      {
+        reaches_squared.push_back(part->TrimReachSquared(box));
+      }
+      trimmed = part->Trimmed(boxes, reaches_squared, rank, label);
+    }
+  }
+  catch (const std::exception &error)
+  {
+    if (stop.empty())
+    {
+      stop = error.what();
+    }
+  }
+  StopEveryRankIfAny(comm, "the edge-distance tree of " + label, stop);
+  // (d) A trim that is not smaller than the whole tree (nearly every node kept, its global
+  // indices and stubs beside): the rank keeps the whole tree, from its helper (a helper
+  // keeps its own copy); every copy is freed with the share.
+  share.whole = !root && trimmed->HeapBytes() >= share.whole_bytes;
+  share.tree = root ? whole : trimmed;
+  try
+  {
+    if (helper == rank)
+    {
+      ServeGroup(source, true, last, share.whole_bytes, label, comm, stop);
+      share.tree = share.whole ? copy : share.tree;
+    }
+    else
+    {
+      const std::array<double, 7> wish = {share.whole ? 1.0 : 0.0};
+      MPI_Send(wish.data(), 7, mpi::DataType<double>(), helper, 0, comm);
+      std::size_t bytes = 0;
+      share.tree = share.whole ? ReceiveTree(comm, helper, label, bytes) : share.tree;
+    }
+  }
+  catch (const std::exception &error)
+  {
+    stop = error.what();
+  }
+  StopEveryRankIfAny(comm, "the edge-distance tree of " + label, stop);
+  return share;
 }
 
 void SurfacePostOperator::TrimEdgeDistanceTrees(SurfacePostGeometry *new_geometry)
@@ -2129,52 +2313,23 @@ void SurfacePostOperator::TrimEdgeDistanceTrees(SurfacePostGeometry *new_geometr
       continue;
     }
     trees++;
-    // The root keeps its whole tree and sends every other rank its part; a rank keeps of
-    // its part what its own boundary elements can query: today's reaches and trim, made on
-    // the part (a part found short: a named stop, told on every rank).
+    // The root keeps its whole tree; every other rank keeps of its part what its own
+    // boundary elements can query: today's reaches and trim, made on the part (the parts
+    // cut by the helpers, ShareEdgeDistanceTree; a stop told on every rank).
     const auto boxes =
         root ? std::vector<EdgeDistanceTree::QueryBox>{} : QueryBoxes(use.attributes);
-    std::size_t whole_bytes = 0;
-    std::shared_ptr<const EdgeDistanceTree> trimmed;
-    std::string stop;
-    try
-    {
-      const auto part = ExchangeTreeParts(root ? use.tree.get() : nullptr, boxes, use.label,
-                                          comm, whole_bytes);
-      std::vector<double> reaches_squared;
-      reaches_squared.reserve(boxes.size());
-      for (const auto &box : boxes)
-      {
-        reaches_squared.push_back(part->TrimReachSquared(box));
-      }
-      trimmed = root ? nullptr
-                     : part->Trimmed(boxes, reaches_squared, Mpi::Rank(comm), use.label);
-    }
-    catch (const std::exception &error)
-    {
-      if (root)
-      {
-        throw;  // a defect of the root's own cut (it holds the whole tree)
-      }
-      stop = error.what();
-    }
-    StopEveryRankIfAny(comm, "the edge-distance tree of " + use.label, stop);
-    // A copy that is not smaller than the whole tree (nearly every node kept, its global
-    // indices and stubs beside): the rank keeps the whole tree, which answers every query.
-    const bool keep_whole = !root && trimmed->HeapBytes() >= whole_bytes;
-    const auto whole =
-        SendWholeTrees(root ? use.tree.get() : nullptr, keep_whole, use.label, comm);
+    const auto share = ShareEdgeDistanceTree(root ? use.tree : nullptr, boxes, use.label,
+                                             comm, EdgeDistanceTreeGroupSize(Mpi::Size(comm)));
     if (root)
     {
       segments += static_cast<double>(use.tree->Size());
       root_bytes += static_cast<double>(use.tree->HeapBytes());
       continue;
     }
-    const auto &kept = keep_whole ? whole : trimmed;
-    others[0] += static_cast<double>(kept->KeptSize());
-    others[1] += static_cast<double>(whole_bytes);
-    others[2] += static_cast<double>(keep_whole ? whole_bytes : kept->HeapBytes());
-    Replace(static_cast<int>(number), kept);
+    others[0] += static_cast<double>(share.tree->KeptSize());
+    others[1] += static_cast<double>(share.whole_bytes);
+    others[2] += static_cast<double>(share.whole ? share.whole_bytes : share.tree->HeapBytes());
+    Replace(static_cast<int>(number), share.tree);
   }
   // The count line: trees and segments are global (the same at every rank count).
   Mpi::GlobalSum(3, others.data(), comm);

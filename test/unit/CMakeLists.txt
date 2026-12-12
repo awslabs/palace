@@ -247,6 +247,7 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/test-edgedistancepart.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-edgedistancepartsrun.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-edgeexclusionrootperimeter.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-edgedistanceshare.cpp
 )
 
 if(PALACE_WITH_ENZYME)
