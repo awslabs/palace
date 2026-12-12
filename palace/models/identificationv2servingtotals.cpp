@@ -369,6 +369,61 @@ void BoxRowsOf(std::size_t f, std::int32_t whole, std::size_t T,
     }
   }
 }
+
+// ONE SLOT'S COLUMN OF THE KEY (PlacingKeyNumbersOf): label i's energy in it, and the sum
+// over every label but OUTSIDE.
+PlacingColumn KeyColumnOf(const owners::CellLedger &ledger, std::int32_t slot,
+                          std::size_t placements)
+{
+  PlacingColumn out;
+  out.thin.assign(placements, 0.0);
+  std::vector<double> near;
+  for (const std::int32_t label : ledger.Labels(slot))
+  {
+    if (label >= 0 && static_cast<std::size_t>(label) >= placements)
+    {
+      TotalsDefect(fmt::format("the key's label {} is not one of the {} placements", label,
+                               placements));
+    }
+    if (label != owners::kPartOutside)
+    {
+      near.push_back(ledger.Energy(slot, label, 0));
+    }
+    if (label >= 0)
+    {
+      out.thin[static_cast<std::size_t>(label)] = near.back();
+    }
+  }
+  out.near_edge = owners::ExactSum(near);
+  return out;
+}
+
+// ONE SERVED RECORD'S GAINS AT A TYPE (RecordGainsOf): the total's at g[T] and each of the
+// Type's unboxed rows' at g[kServedTypes + e] (ShareRecord's terms, over scratch rows).
+void TypeGains(std::int32_t label, std::size_t T, const owners::CellLedger &ledger,
+               std::span<const std::int32_t> slots, const ServedRecord &sr,
+               std::span<double> g)
+{
+  g[T] = sr.record.served[T] - sr.record.thin[T];
+  if (slots.size() == 1)  // its row is the Type's total
+  {
+    g[kServedTypes + static_cast<std::size_t>(slots[0])] = g[T];
+    return;
+  }
+  std::vector<std::vector<double>> terms(slots.size());
+  std::vector<V2Row> scratch(slots.size());
+  std::vector<V2Row *> rows;
+  for (V2Row &r : scratch)
+  {
+    rows.push_back(&r);
+  }
+  double abs_sum = 0.0;
+  ShareRecord(label, T, ledger, slots, sr, terms, rows, abs_sum);
+  for (std::size_t i = 0; i < slots.size(); i++)
+  {
+    g[kServedTypes + static_cast<std::size_t>(slots[i])] = owners::ExactSum(terms[i]);
+  }
+}
 }  // namespace
 
 std::size_t ServedTypeOf(int interface_type)
@@ -709,6 +764,80 @@ std::array<double, kServedTypes> RawByType(std::span<const owners::TargetEntry> 
       terms.push_back(raw_entry[static_cast<std::size_t>(e)]);
     }
     out[T] = owners::ExactSum(terms);
+  }
+  return out;
+}
+
+PlacingKeyNumbers PlacingKeyNumbersOf(const owners::CellLedger &ledger,
+                                      std::span<const owners::TargetEntry> entries,
+                                      std::size_t placements)
+{
+  PlacingKeyNumbers out;
+  for (std::size_t e = 0; e < entries.size(); e++)  // a boxed entry's: its box's copies
+  {
+    const std::size_t slot = entries[e].boxed ? entries.size() + e : e;
+    out.entries.push_back(KeyColumnOf(ledger, static_cast<std::int32_t>(slot), placements));
+  }
+  const auto slots = UnboxedSlots(entries);
+  out.types.thin.assign(placements * kServedTypes, 0.0);
+  for (std::size_t T = 0; T < kServedTypes; T++)
+  {
+    out.types.ranked[T] = !slots[T].empty();
+    std::vector<double> near;
+    for (const std::int32_t label : LabelsOf(ledger, slots[T]))
+    {
+      std::vector<double> terms;
+      for (const std::int32_t e : slots[T])
+      {
+        terms.push_back(ledger.Energy(e, label, 0));
+      }
+      const double theta = owners::ExactSum(terms);
+      near.push_back((label != owners::kPartOutside) ? theta : 0.0);
+      if (label >= 0)  // a label beyond the placements: KeyColumnOf's stop
+      {
+        out.types.thin[static_cast<std::size_t>(label) * kServedTypes + T] = theta;
+      }
+    }
+    out.types.near_edge[T] = owners::ExactSum(near);
+  }
+  return out;
+}
+
+std::vector<double> RecordGainsOf(std::size_t f, const owners::CellLedger &ledger,
+                                  std::span<const owners::TargetEntry> entries,
+                                  std::span<const ServedRecord> records, const V2Rows &rows,
+                                  std::span<const std::int32_t> labels)
+{
+  const auto slots = UnboxedSlots(entries);
+  const std::size_t n = entries.size(), C = kServedTypes + n;
+  std::vector<double> out(labels.size() * C, 0.0);
+  for (std::size_t j = 0; j < labels.size(); j++)
+  {
+    const auto k = static_cast<std::size_t>(labels[j]);
+    if (labels[j] < 0 || k >= records.size() ||
+        records[k].record.field.field != static_cast<std::int32_t>(f))
+    {
+      TotalsDefect(fmt::format("the label {} is not a record at part {}", labels[j], f));
+    }
+    const std::span<double> g(out.data() + j * C, C);
+    for (std::size_t T = 0; T < kServedTypes && RecordServed(records[k].record); T++)
+    {
+      if (!slots[T].empty() && HoldsTargetRegion(ledger, slots[T], labels[j]))
+      {
+        TypeGains(labels[j], T, ledger, slots[T], records[k], g);
+      }
+    }
+    for (std::size_t b = 0; b < n && b < rows.rows.size(); b++)  // a boxed entry's row
+    {
+      for (const auto &[label, served] : rows.rows[b].box_served)
+      {
+        if (label == labels[j])
+        {
+          g[kServedTypes + b] =
+              served - ledger.Energy(static_cast<std::int32_t>(n + b), label, 0);
+        }
+      }
+    }
   }
   return out;
 }

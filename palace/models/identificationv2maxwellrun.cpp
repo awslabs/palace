@@ -574,6 +574,11 @@ void MaxwellServingOnRoot(const ResponseCorrection &request, const ServingRoute 
                                                    static_cast<std::int64_t>(drive.size()),
                                                    scale, out.solve.amax.at(F)));
     out.metadata["Fields"].back()["PortInCell"] = out.solve.port_in_cell.at(F);
+    if (part.placing.acted)  // the stored models placed by the solved field
+    {
+      out.metadata["Fields"].back()["Placing"] =
+          PlacingJson(part.placing, inputs.run.entries);
+    }
     // THE PREMISE (M1 MAJOR-2 step 1; MINORS-OWED 213; QM7 (A)): information, no bar.
     const MaxwellPremise &pm = out.solve.premise.at(F);
     const double kR = 2.0 * M_PI * raw[F].frequency * 1.0e9 * inputs.refractive_max *

@@ -307,6 +307,9 @@ struct SurfaceParticipationRow
   // shared by its rows; ruling CN-R20), the settled test's sentence and whether it read the
   // row.
   std::string route_digest, served_digest, resolution_information;
+  // Not columns: the stored models' placing by the solved field where it acted (its
+  // information sentence: the row's own; its Type total's, which that row takes).
+  std::string placing_information, placing_type_information;
   std::shared_ptr<const identv2::ServedSetRecord> served_set;
   bool resolution_read = false;
   // Not columns: the Maxwell gates of the row's fixed-trace estimate (flags and summary).

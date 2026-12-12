@@ -57,6 +57,20 @@ struct PlacingConstants
   std::int64_t count = 4096;  // 128 m
 };
 
+// WHERE THE STORED 3D MODELS ARE PLACED (the configuration's "StoredModelPlacing"): by the
+// run's own solved field (kByEnergy: this file's rule) or every one (kAll: the serving
+// without the rule). A run not told otherwise places every one.
+enum class StoredModelPlacing : std::uint8_t
+{
+  kByEnergy = 0,
+  kAll = 1
+};
+struct PlacingSettings
+{
+  StoredModelPlacing mode = StoredModelPlacing::kAll;
+  PlacingConstants constants;
+};
+
 // THE SAMPLE'S HASH: splitmix64 chained over the canonical key's words (the tier, then the
 // binary64 bits of P_min, the direction, the metal side and the length): h = 0; for each
 // word w, h = SplitMix64(h ^ w), SplitMix64(z) the published finaliser of z +

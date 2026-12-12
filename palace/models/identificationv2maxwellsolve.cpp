@@ -23,6 +23,7 @@
 #include "models/identificationv2ownercells.hpp"
 #include "models/identificationv2serving.hpp"
 #include "models/identificationv2servingdevice.hpp"
+#include "models/identificationv2servingplacingpass.hpp"
 #include "models/identificationv2wiring.hpp"
 #include "utils/communication.hpp"
 
@@ -182,9 +183,38 @@ MaxwellServedSolve ServeMaxwellSolvedRun(mfem::ParMesh &mesh, const ServingRoute
       CutSurfaceCells(comm, mesh, run.entries, run.density_degree, run.nm_per_unit,
                       root ? route.cells_input.get() : nullptr);
   const double tau = run.settings.models.walk.tau;
+  // The part density in Palace's units times joule; the whole field's by MaxwellWhole.
+  const SurfaceDensity part = [&](std::int32_t e, std::size_t f, int be, const Point3 &x)
+  { return joule * run.density(e, f, be, x); };
+  // Whole field F's density reads both its parts at every sample: both formed before it.
+  DensityPart whole_part;
+  if (run.density_part)
+  {
+    whole_part = [&run](std::size_t F)
+    {
+      run.density_part(2 * F);
+      run.density_part(2 * F + 1);
+    };
+  }
+  const SurfaceDensity whole_density = MaxwellFieldDensity(part);
+  // A whole field's ledger over `classify` (its two parts formed first): the key's, the
+  // final.
+  const auto field_ledger = [&](std::size_t F, const CellClassifier &classify)
+  {
+    const SurfaceDensity density = [&](std::int32_t e, std::size_t, int be, const Point3 &x)
+    { return whole_density(e, F, be, x); };
+    const DensityPart field_part =
+        whole_part ? DensityPart([&](std::size_t) { whole_part(F); }) : DensityPart();
+    return std::move(
+        ServingCellLedgers(comm, cells, classify, 1, density, field_part).at(0));
+  };
+  BatchPlacing placing = PlaceBatchByEnergy(comm, route, plan, cells, run.placing,
+                                            fields.size(), 2, to_um, field_ledger);
   MaxwellServingState state = {walk, parts, tau, &feet, {}, {}, {}};
+  state.placing = placing.on ? &placing.booked : nullptr;
   MaxwellServedEnergies mx =
       ServeMaxwellEnergies(mesh, route, plan, run.options, run.settings, state);
+  placing.booked = PlacingBooked(), state.placing = nullptr;  // read: released
   // THE READS' MEMORY LAW (M1 MAJOR-1, ruling WM-R57): the bytes the reads hold over the
   // ranks at the pass's end, a field; the per-vertex and per-knot vectors emptied once
   // read. A lower bound (MINOR-4): the vectors' elements, not the records' own shells.
@@ -223,22 +253,8 @@ MaxwellServedSolve ServeMaxwellSolvedRun(mfem::ParMesh &mesh, const ServingRoute
     BroadcastCellClassTable(comm, t);
     return t;
   };
-  // The part density in Palace's units times joule; the whole field's by MaxwellWhole.
-  const SurfaceDensity part = [&](std::int32_t e, std::size_t f, int be, const Point3 &x)
-  { return joule * run.density(e, f, be, x); };
-  // Whole field F's density reads both its parts at every sample: both formed before it.
-  DensityPart whole_part;
-  if (run.density_part)
-  {
-    whole_part = [&run](std::size_t F)
-    {
-      run.density_part(2 * F);
-      run.density_part(2 * F + 1);
-    };
-  }
   // Per whole field: its table and classes, its ledger, and on the root its totals, the
   // ledgers' identities and the per-entry rows.
-  const SurfaceDensity whole_density = MaxwellFieldDensity(part);
   std::vector<owners::CellLedger> ledgers;
   std::vector<std::vector<double>> raw_entry(n);
   for (std::size_t F = 0; F < n; F++)
@@ -246,15 +262,7 @@ MaxwellServedSolve ServeMaxwellSolvedRun(mfem::ParMesh &mesh, const ServingRoute
     const CellClassTable table = table_of(F);
     const CellClassifier classify(cells.geometry, table, route.handover, route.owner_row,
                                   to_um);
-    const SurfaceDensity density = [&](std::int32_t e, std::size_t, int be, const Point3 &x)
-    { return whole_density(e, F, be, x); };
-    DensityPart field_part;
-    if (whole_part)
-    {
-      field_part = [&](std::size_t) { whole_part(F); };
-    }
-    auto one_ledger = ServingCellLedgers(comm, cells, classify, 1, density, field_part);
-    ledgers.push_back(std::move(one_ledger.at(0)));
+    ledgers.push_back(field_ledger(F, classify));
     try
     {
       for (const double x : root ? fields[F].raw_entry : std::vector<double>{})
@@ -270,6 +278,9 @@ MaxwellServedSolve ServeMaxwellSolvedRun(mfem::ParMesh &mesh, const ServingRoute
         r.check = CheckServingLedgers(ledgers[F], cells.result.ledger, cells.entries, raw);
         r.rows =
             V2RowsOf(F, ledgers[F], cells.entries, whole.records, r.totals, raw_entry[F]);
+        r.placing = PlacingSummaryOf(placing, F, route, plan, table, 0, ledgers[F],
+                                     cells.entries, whole.records, r.rows);
+        Mpi::Print(comm, "{}", PlacingEstimateLine(r.placing, F, r.totals.corrected));
         out.solve.parts.push_back(std::move(r));
       }
     }

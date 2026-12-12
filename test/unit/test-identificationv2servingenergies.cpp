@@ -16,6 +16,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include "models/identificationv2library.hpp"
 #include "models/identificationv2servingenergies.hpp"
+#include "models/identificationv2servingplacing.hpp"
 #include "utils/communication.hpp"
 
 namespace palace::identv2
@@ -1073,7 +1074,7 @@ TEST_CASE("IdentificationV2 serving THE DRIVER: the blocks to the ranks, the fal
   }
   const std::vector<double> excitation = {1.0, 1.0};
   const ServingRunSettings settings = {Settings(), 4, 1.9};
-  const auto run = [&](mfem::ParMesh &mesh)
+  const auto run = [&](mfem::ParMesh &mesh, PlacingBooked *placing = nullptr)
   {
     DeviceFields fields(mesh);
     // The part count given (WR-R7: the same as the fields'), the section hook once a rank.
@@ -1093,7 +1094,8 @@ TEST_CASE("IdentificationV2 serving THE DRIVER: the blocks to the ranks, the fal
               CHECK(st.unread_places == std::vector<std::uint8_t>{3, 5});
             }
           }
-        });
+        },
+        {}, {}, placing);
     CHECK(pass_calls == 1);
     return served;
   };
@@ -1219,6 +1221,68 @@ TEST_CASE("IdentificationV2 serving THE DRIVER: the blocks to the ranks, the fal
   CHECK(PackServedCovers(again) == PackServedCovers(reference.covers));
   CHECK_THROWS_AS(UnpackServedCovers(PackServedCovers(reference.covers) + "x"),
                   std::runtime_error);
+  // THE BOOKED TABLE (the stored models' placing by the solved field): placement 0 booked
+  // at part 0 alone, 1 at no part (not placed), 2 at both, 3 (DRIVE) at part 1 alone. A
+  // record at a booked part is the full serving's bit for bit; at a part not booked, and
+  // every one of a placement not placed, raw under NOT-PLACED-LOW-ENERGY with no energy; a
+  // fallback's runs at its booked parts alone; a part's contact counts over its booked
+  // placements.
+  {
+    PlacingBooked booked;
+    if (Mpi::Root(MPI_COMM_WORLD))
+    {
+      booked.booked = {1, 0, 0, 0, 1, 1, 0, 1};
+    }
+    const auto placed = run(mesh, &booked);
+    double flags = static_cast<double>(booked.block.size());  // the 3 placed, 2 parts each
+    Mpi::GlobalSum(1, &flags, MPI_COMM_WORLD);
+    CHECK(flags == 6.0);
+    REQUIRE((placed.contacts.size() == 2 && got.contacts.size() == 2));
+    for (std::size_t f = 0; f < 2; f++)
+    {
+      CHECK(placed.contacts[f].placements <= got.contacts[f].placements);
+      CHECK(placed.contacts[f].unread_placements <= got.contacts[f].unread_placements);
+    }
+    if (Mpi::Root(MPI_COMM_WORLD))
+    {
+      const std::vector<Key> placed_keys = {
+          {0, -1, 0, ServedBy::kStoredModel, ""},
+          {0, -1, 1, ServedBy::kRaw, kNotPlacedWord},
+          {1, -1, 0, ServedBy::kRaw, kNotPlacedWord},
+          {1, -1, 1, ServedBy::kRaw, kNotPlacedWord},
+          {2, -1, 0, ServedBy::kStoredModel, ""},
+          {2, -1, 1, ServedBy::kSectionConductors, kConductorsWord},
+          {3, -1, 0, ServedBy::kRaw, kNotPlacedWord},
+          {3, -1, 1, ServedBy::kSectionDrive, kDriveWord},
+          {3, 1, 1, ServedBy::kRaw, kConductorsWord},
+          {9, 4, 0, ServedBy::kSectionNotBuilt, ""},
+          {9, 4, 1, ServedBy::kRaw, kConductorsWord},
+          {-1, 0, 0, ServedBy::kSectionOwner, ""},
+          {-1, 0, 1, ServedBy::kRaw, kConductorsWord}};
+      std::vector<Key> placed_got;
+      for (const auto &s : placed.records)
+      {
+        placed_got.push_back(key(s));
+        CAPTURE(s.record.owner, s.run, s.record.field.field);
+        CHECK((s.record.row == ((s.record.owner >= 0) ? 100 + s.record.owner : -1)));
+        if (s.record.word == kNotPlacedWord)
+        {
+          CHECK((s.record.served == decltype(s.record.served){} && s.units.empty()));
+          continue;
+        }
+        const auto full = std::find_if(got.records.begin(), got.records.end(),
+                                       [&](const auto &x) { return key(x) == key(s); });
+        REQUIRE(full != got.records.end());
+        CHECK((full->record.served == s.record.served &&
+               full->record.departure == s.record.departure && full->units == s.units));
+      }
+      CHECK(placed_got == placed_keys);
+    }
+    // A table that is not one flag a placement and part: told on every rank.
+    PlacingBooked short_table;
+    short_table.booked.assign(Mpi::Root(MPI_COMM_WORLD) ? 7 : 0, 1);
+    CHECK_THROWS(run(mesh, &short_table));
+  }
   // At every rank count the same list; its numbers to 1e-11 of one rank's (WR-R6 (a)).
   if (!Mpi::Root(MPI_COMM_WORLD))
   {

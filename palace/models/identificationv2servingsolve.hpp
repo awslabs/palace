@@ -18,6 +18,7 @@
 #include "models/identificationv2field.hpp"
 #include "models/identificationv2servingcells.hpp"
 #include "models/identificationv2servingenergies.hpp"
+#include "models/identificationv2servingplacingpass.hpp"
 #include "models/identificationv2servingtotals.hpp"
 
 namespace mfem
@@ -70,6 +71,7 @@ struct SolvedRun
   double volt = 1.0, joule = 1.0;
   ServingRunSettings settings;
   StoreReadOptions options;
+  PlacingSettings placing;  // where the stored 3D models are placed (the serving's rule)
 };
 
 // MA'S NUMBERS OF ONE PART (WR-R12 QA; J, over the SERVED records): beyond, the thin MA
@@ -142,6 +144,7 @@ struct ServedPartResult
   std::int64_t boundary_wedges = 0;
   MaServed ma;
   ContactCounts contacts;
+  FieldPlacingSummary placing;  // the stored models' placing at the part (acted or not)
 };
 struct ServedSolve
 {
