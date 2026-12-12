@@ -63,6 +63,23 @@ class FreeMetal(unittest.TestCase):
         with tempfile.TemporaryDirectory() as t:
             window_at(t, "w", dev, synth_bridge.strip_problem(dev, -10.0, R), recipe.DEPTH_LADDER_R[-1])
 
+    def test_metal_off_the_planes_joined_to_no_free_plane_is_not_free_metal(self):
+        """the refusal reads the pieces that hold a free-plane triangle: a non-horizontal triangle in the box joined to no
+        bridge (the bridge far away) is not read by it."""
+        dev = device.read_device(*synth_bridge.make(H=10.0, L=10.0, Y0=20.0, post=(7.0, -10.0)))
+        with tempfile.TemporaryDirectory() as t:
+            window_at(t, "w", dev, synth_bridge.strip_problem(dev, -10.0, R))
+
+    def test_the_samples_step_reads_both_words(self):
+        """the samples' cut facts (devcut.samples.cut_facts) end a FREE-METAL window and a FREE-PLANE claim by their word."""
+        from devcut import samples
+        dev = localdev.Device(device.read_device(*synth_bridge.make(H=10.0, L=10.0)))
+        P = dict(synth_bridge.strip_problem(dev, 2.5, R), profile_list=list(recipe.PROFILE_OF_RECORD))
+        with tempfile.TemporaryDirectory() as t:
+            self.assertEqual(samples.cut_facts(dev, P, t, "a"), {"cut": "FREE-METAL", "class": False, "gap_um": None})
+            self.assertEqual(samples.cut_facts(dev, dict(P, z0=10.0), t, "b"),
+                             {"cut": "FREE-PLANE", "class": False, "gap_um": None})
+
     def test_a_free_metal_refusal_ends_the_model_not_built_with_its_word(self):
         word = "FREE-METAL: 2 triangles of free-standing metal (free planes z [10.0], with the metal joining them) inside"
         with tempfile.TemporaryDirectory() as d, mock.patch.object(build.gates, "DeviceIndex"), \

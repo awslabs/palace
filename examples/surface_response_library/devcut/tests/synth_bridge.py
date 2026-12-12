@@ -18,8 +18,9 @@ ATTR = {"ground": 9, "strip": 11, "bridge": 12, "upper": 13}
 SUB, SUB_UP, VAC = 1, 2, 3
 
 
-def make(H=10.0, Y0=0.0, L=10.0, top_split=1, die_x=None, G=None, upper_cells=0, bridge=True):
-    """(msh2.Mesh, configuration dict) of the device described in the module's text."""
+def make(H=10.0, Y0=0.0, L=10.0, top_split=1, die_x=None, G=None, upper_cells=0, bridge=True, post=None):
+    """(msh2.Mesh, configuration dict) of the device described in the module's text; POST (x, y): one more metal triangle
+    of the bridge's attribute, not horizontal (z 0 .. 2) and joined to nothing."""
     vid, X, tris, tets = {}, [], [], []
 
     def v(x, y, z):
@@ -47,6 +48,8 @@ def make(H=10.0, Y0=0.0, L=10.0, top_split=1, die_x=None, G=None, upper_cells=0,
             for j in range(top_split):
                 quad(ATTR["bridge"], v(x, Y0 + j * t, 0), v(x, Y0 + (j + 1) * t, 0), v(x, Y0 + (j + 1) * t, H),
                      v(x, Y0 + j * t, H))
+    if post is not None:
+        tris.append((ATTR["bridge"], v(post[0], post[1], 0), v(post[0] + 1, post[1], 0), v(post[0], post[1], 2)))
     top = (G + 10.0) if G is not None else 30.0
     zs = sorted({-10.0, 0.0, top} | ({H} if bridge else set()) | ({G} if G is not None else set()))
     for x, y in cells:
@@ -58,7 +61,7 @@ def make(H=10.0, Y0=0.0, L=10.0, top_split=1, die_x=None, G=None, upper_cells=0,
     t_, T = np.array(tris, np.int64), np.array(tets, np.int64)
     m = msh2.Mesh("synth-bridge", "0" * 64, np.array(X, float), t_[:, 1:], t_[:, 0].astype(np.int32), T[:, 1:],
                   T[:, 0].astype(np.int32), {})
-    metal = [ATTR["ground"], ATTR["strip"]] + ([ATTR["bridge"]] if bridge else []) + ([ATTR["upper"]] if upper_cells else [])
+    metal = [ATTR["ground"], ATTR["strip"]] + ([ATTR["bridge"]] if bridge or post else []) + ([ATTR["upper"]] if upper_cells else [])
     mats = [{"Attributes": [SUB], "Permittivity": 11.45}, {"Attributes": [VAC], "Permittivity": 1.0}]
     if G is not None:
         mats.append({"Attributes": [SUB_UP], "Permittivity": 11.45})
