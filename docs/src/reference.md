@@ -3867,8 +3867,12 @@ limits: a field whose every target entry is boxed places every model (no Type ra
 owners; said on the log); the Maxwell contact scale A_max is read over a field's booked
 owners, so where the
 full serving's largest amplitude sits on an owner not placed, a booked owner's refusal can
-differ from the full serving's; an adaptive run draws the booked set again at each level,
-and the settled test reads a changed booked set as the served set moving.
+differ from the full serving's; an adaptive run draws the booked set again at each level, and the
+settled test reads a changed booked set as the served set moving. A COST: an electrostatic
+run serves the device cells of all its sources from one rule set only where they book the
+same owners; where the rule acts, each source books its own and its device cells take
+their own rules, a stage that grows with the sources of a batch and can cost more time than
+placing fewer stored models saves; `"All"` keeps the one rule set.
 
 ### Coverage of the response correction
 
