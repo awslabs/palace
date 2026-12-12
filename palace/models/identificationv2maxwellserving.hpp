@@ -143,9 +143,13 @@ ReadMaxwellChunk(WalkMesh &walk, const std::vector<Placement> &placements,
 // THE RUN'S A_max AND THE READINGS (contract 3.2; ruling P7M-R6, R19; collective, after the
 // last chunk): per field A_max = the largest entry amplitude A_e of the rank's reads, an
 // exact max over ranks; each read's spreads and ratio divided by it (A_max = 0: NO-READING,
-// has_reading false, the ratio and spreads 0). Returns A_max per field.
+// has_reading false, the ratio and spreads 0). Returns A_max per field. `booked` (empty:
+// every read at every field; PlacingBooked::block): per read i and part at i * 2 * fields +
+// part whether its owner is booked there: A_max is over a field's booked reads alone, so
+// that a field's scale does not depend on the other fields of its batch.
 std::vector<double> FinishMaxwellReads(std::vector<MaxwellPlacementRead> &reads,
-                                       std::size_t fields, MPI_Comm comm);
+                                       std::size_t fields, MPI_Comm comm,
+                                       std::span<const std::uint8_t> booked = {});
 
 // THE 3D READS' PREMISE NUMBERS ON THE ROOT (M1 MAJOR-2 step 1, ruling WM-R57; MINORS-OWED
 // 213; information, no bar): per read placement of the rank (owner >= 0) and field, in
@@ -170,8 +174,9 @@ inline constexpr double kMaxwellReadingBar = 0.02;
 // ServeMaxwellEnergies); after the last call, per field on this rank: `contact_count` the
 // owners CONDUCTORS by the contact check and those served whose wall holds a CONTACT-SLIVER
 // (in double), `contact` the largest departure that passed and the smallest refused, and
-// over the block's placements `unread_rows` the contact rows the lookup's map did not read
-// and `unread_placements` the placements holding one (WM-R35; WR-R50; in double).
+// over the block's placements booked at the field `unread` the contact rows the lookup's
+// map did not read and the placements holding one (WM-R35; WR-R50; in double). `placing`:
+// the batch's booked table (null: every placement at every part).
 struct MaxwellServingState
 {
   WalkMesh &walk;
@@ -182,12 +187,12 @@ struct MaxwellServingState
   std::vector<MaxwellPlacementRead> reads;
   std::vector<double> amax;
   double t_um = 0.0;
-  std::vector<std::array<double, 2>> contact_count, contact;
-  double unread_rows = 0.0, unread_placements = 0.0;
+  std::vector<std::array<double, 2>> contact_count, contact, unread;
   // Every rank's 3D placements CONDUCTORS by (OwnerList row, field), sorted, on every rank
   // after the last chunk (16 B a pair): their runs are of those fields' passes only
   // (MAJOR-2 of the re-check).
   std::vector<std::pair<std::int64_t, std::int64_t>> conductors_at;
+  PlacingBooked *placing = nullptr;
 };
 
 // The consumer (collective on every call). On a chunk: ReadMaxwellChunk on its members;

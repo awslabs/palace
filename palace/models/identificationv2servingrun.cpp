@@ -18,6 +18,7 @@
 #include "models/identificationv2application.hpp"
 #include "models/identificationv2contactruns.hpp"
 #include "models/identificationv2servingenergies.hpp"
+#include "models/identificationv2servingplacing.hpp"
 #include "utils/communication.hpp"
 
 // THE SERVING'S DRIVER (commit W3d; contract 1 S8, 3, 5): the plan's
@@ -142,21 +143,33 @@ void GetStretch(Reader &r, SectionStretch &s)
 }
 
 // The 3D placements' share of every part's contact counts (WR-R32), over the ranks: sums;
-// the largest passing departure by max, the smallest refused by min (NaN: none).
-// Collective.
+// the largest passing departure by max, the smallest refused by min (NaN: none). `booked`
+// (this rank's block flags, PlacingBooked::block; empty: every part): a placement counts at
+// its booked parts alone, so that a part's counts do not depend on its batch. Collective.
 std::vector<ContactCounts> PlacementContactCounts(std::span<const PlacementServing> served,
-                                                  std::size_t parts, MPI_Comm comm)
+                                                  std::size_t parts, MPI_Comm comm,
+                                                  std::span<const std::uint8_t> booked)
 {
   const double inf = std::numeric_limits<double>::infinity();
-  // hi, lo: the departures' (part f) and the spreads' (part parts + f) margins (WR-R83).
-  std::vector<double> sums(2 * parts + 2, 0.0), hi(2 * parts, -inf), lo(2 * parts, inf);
-  for (const PlacementServing &s : served)
+  // hi, lo: the departures' (part f) and the spreads' (part parts + f) margins (WR-R83);
+  // sums: per part its refused and sliver placements, then its unread rows and placements.
+  std::vector<double> sums(4 * parts, 0.0), hi(2 * parts, -inf), lo(2 * parts, inf);
+  for (std::size_t i = 0; i < served.size(); i++)
   {
-    sums.at(2 * parts) += static_cast<double>(s.unread_contacts);  // WR-R50
-    sums.at(2 * parts + 1) += (s.unread_contacts > 0) ? 1.0 : 0.0;
+    const PlacementServing &s = served[i];
+    const auto at = [&](std::size_t f) { return booked.empty() || booked[i * parts + f]; };
+    for (std::size_t f = 0; f < parts; f++)  // WR-R50, at the placement's booked parts
+    {
+      sums.at(2 * parts + 2 * f) += at(f) ? static_cast<double>(s.unread_contacts) : 0.0;
+      sums.at(2 * parts + 2 * f + 1) += (at(f) && s.unread_contacts > 0) ? 1.0 : 0.0;
+    }
     for (std::size_t f = 0;
          s.by == ServedBy::kStoredModel && f < parts && f < s.fields.size(); f++)
     {
+      if (!at(f))
+      {
+        continue;
+      }
       const double d = s.fields[f].contact;
       const bool refused = d > kRoundOffBar;  // WR-R83; NaN: not read, never refused
       sums.at(2 * f) += refused ? 1.0 : 0.0;
@@ -176,7 +189,8 @@ std::vector<ContactCounts> PlacementContactCounts(std::span<const PlacementServi
   for (std::size_t f = 0; f < parts; f++)
   {
     out[f].placements = sums[2 * f], out[f].placements_sliver = sums[2 * f + 1];
-    out[f].unread_rows = sums[2 * parts], out[f].unread_placements = sums[2 * parts + 1];
+    out[f].unread_rows = sums[2 * parts + 2 * f],
+    out[f].unread_placements = sums[2 * parts + 2 * f + 1];
     out[f].largest_passing =
         (hi[f] > -inf) ? hi[f] : std::numeric_limits<double>::quiet_NaN();
     out[f].smallest_refused =
@@ -383,6 +397,45 @@ std::vector<ServedPlacement> ScatterPlacements(const std::vector<ServedPlacement
   }
   const auto mine = Mpi::ScattervLarge(data, counts, 0, comm);
   return UnpackServedPlacements(std::string_view(mine.data(), mine.size()));
+}
+
+// The root's booked flags (`booked`: plan placement x part) of the placements placed
+// (`placed_at` their plan indices, rank_of their ranks) to their ranks, each rank's in its
+// block's order (ScatterPlacements' bucketing).
+std::vector<std::uint8_t> ScatterBlockFlags(const std::vector<std::uint8_t> &booked,
+                                            const std::vector<std::size_t> &placed_at,
+                                            const std::vector<int> &rank_of,
+                                            std::size_t parts, MPI_Comm comm)
+{
+  const int P = Mpi::Size(comm);
+  std::vector<std::vector<std::uint8_t>> of_rank(
+      Mpi::Root(comm) ? static_cast<std::size_t>(P) : 0);
+  for (std::size_t j = 0; j < placed_at.size() && !of_rank.empty(); j++)
+  {
+    for (std::size_t f = 0; rank_of[j] >= 0 && rank_of[j] < P && f < parts; f++)
+    {
+      of_rank[static_cast<std::size_t>(rank_of[j])].push_back(
+          booked.at(placed_at[j] * parts + f));
+    }
+  }
+  std::vector<std::uint8_t> data;
+  std::vector<std::int64_t> counts(static_cast<std::size_t>(P), 0);
+  for (std::size_t r = 0; r < of_rank.size(); r++)
+  {
+    data.insert(data.end(), of_rank[r].begin(), of_rank[r].end());
+    counts[r] = static_cast<std::int64_t>(of_rank[r].size());
+  }
+  return Mpi::ScattervLarge(data, counts, 0, comm);
+}
+
+// A 3D owner's record at a part where it is not booked: raw under kNotPlacedWord.
+ServedRecord NotPlacedRecord(std::int64_t owner, std::int64_t row, std::size_t f)
+{
+  ServedRecord out;
+  out.record.owner = owner, out.record.row = row;
+  out.record.field = {static_cast<std::int32_t>(f), 0};
+  out.record.by = ServedBy::kRaw, out.record.word = kNotPlacedWord;
+  return out;
 }
 
 // The root's list on every rank; `bytes`: its packed size, each rank's share of the pass
@@ -618,7 +671,7 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
                              const ChunkConsumer &consumer, std::size_t field_parts,
                              const SectionConsumer &section_consumer,
                              std::span<const mfem::ParGridFunction *const> section_fields,
-                             const SectionIntegrand &integrand)
+                             const SectionIntegrand &integrand, PlacingBooked *placing)
 {
   MPI_Comm comm = mesh.GetComm();
   const bool root = Mpi::Root(comm);
@@ -641,8 +694,28 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
     error = std::string(e.what()) + "\n";
   }
   StopOnAnyRank(comm, error);
+  // THE PLACEMENTS PLACED (the root's list, before any round): those booked at a part
+  // (`placed_at` their plan indices); without a booked table, the plan's.
+  std::vector<ServedPlacement> placed_list;
+  std::vector<std::size_t> placed_at;
+  if (placing && root && placing->booked.size() != plan.placements.size() * parts)
+  {
+    error = "the booked table is not one flag a plan placement and part\n";
+  }
+  for (std::size_t i = 0; placing && root && error.empty() && i < plan.placements.size();
+       i++)
+  {
+    const auto at = placing->booked.begin() + static_cast<std::ptrdiff_t>(i * parts);
+    if (std::any_of(at, at + static_cast<std::ptrdiff_t>(parts),
+                    [](std::uint8_t b) { return b != 0; }))
+    {
+      placed_list.push_back(plan.placements[i]), placed_at.push_back(i);
+    }
+  }
+  StopOnAnyRank(comm, error);
+  const std::vector<ServedPlacement> &to_place = placing ? placed_list : plan.placements;
   // THE STORED MODELS: each placement's work by its candidates' builds; the blocks.
-  auto listed = static_cast<std::int64_t>(root ? plan.placements.size() : 0);
+  auto listed = static_cast<std::int64_t>(root ? to_place.size() : 0);
   Mpi::Broadcast(1, &listed, 0, comm);
   std::vector<Placement> work_list(static_cast<std::size_t>(listed));
   std::vector<std::string>
@@ -650,7 +723,7 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
   std::set<std::string> distinct;  // every candidate's build, the root's
   for (std::size_t i = 0; root && i < work_list.size(); i++)
   {
-    for (const auto &c : plan.placements[i].candidates)
+    for (const auto &c : to_place[i].candidates)
     {
       work_list[i].candidates.push_back({c.placement.build, c.placement.reading});
       distinct.insert(c.placement.build);
@@ -660,7 +733,13 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
   }
   const auto rank_of = EntryBlocks(PlacementWork(route.store, index, work_list, comm),
                                    FirstCandidateRows(index, first, comm), P);
-  auto block = ScatterPlacements(plan.placements, rank_of, comm);
+  auto block = ScatterPlacements(to_place, rank_of, comm);
+  if (placing)  // this rank's booked flags, in its block's order
+  {
+    placing->block = ScatterBlockFlags(placing->booked, placed_at, rank_of, parts, comm);
+  }
+  const auto booked_at = [&](std::size_t i, std::size_t f)
+  { return !placing || placing->block.at(i * parts + f) != 0; };
   std::vector<PlacementServing> served;
   double held_3d =
       0.0;  // the builds held summed over the ranks (M1's bound, its stage line)
@@ -705,20 +784,52 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
     {
       const auto &s = served[i];
       const std::int64_t o = block[i].owner;
-      const auto r = RecordsOfPlacement(block[i], s, route.owner_row.at(o), parts);
+      auto r = RecordsOfPlacement(block[i], s, route.owner_row.at(o), parts);
+      for (std::size_t f = 0; f < parts; f++)  // raw at a part where it is not booked
+      {
+        if (!booked_at(i, f))
+        {
+          r.at(f) = NotPlacedRecord(o, route.owner_row.at(o), f);
+        }
+      }
       records.insert(records.end(), r.begin(), r.end());
       if (OwnRunsAtEveryPart(s.by))
       {
-        fallback.insert(fallback.end(), {o, -1, static_cast<std::int64_t>(s.by)});
+        for (std::size_t f = 0; placing && f < parts; f++)  // its booked parts alone
+        {
+          if (booked_at(i, f))
+          {
+            fallback.insert(fallback.end(), {o, static_cast<std::int64_t>(f),
+                                             static_cast<std::int64_t>(s.by)});
+          }
+        }
+        if (!placing)
+        {
+          fallback.insert(fallback.end(), {o, -1, static_cast<std::int64_t>(s.by)});
+        }
       }
       for (std::size_t f = 0; s.by == ServedBy::kStoredModel && f < parts; f++)
       {
-        if (s.fields.at(f).groups.conductors)
+        if (booked_at(i, f) && s.fields.at(f).groups.conductors)
         {
           fallback.insert(fallback.end(),
                           {o, static_cast<std::int64_t>(f),
                            static_cast<std::int64_t>(ServedBy::kSectionConductors)});
         }
+      }
+    }
+    // The placements not placed (the root's): raw under the word at every part.
+    std::vector<char> is_placed(placing && root ? plan.placements.size() : 0, 0);
+    for (const std::size_t i : placed_at)
+    {
+      is_placed.at(i) = 1;
+    }
+    for (std::size_t i = 0; i < is_placed.size(); i++)
+    {
+      const std::int64_t o = plan.placements[i].owner;
+      for (std::size_t f = 0; is_placed[i] == 0 && f < parts; f++)
+      {
+        records.push_back(NotPlacedRecord(o, route.owner_row.at(o), f));
       }
     }
   }
@@ -733,7 +844,10 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
       "held {:.0f} summed over the ranks, of {} on the root; {:.3f} GB given "
       "back after them, summed over the ranks)",
       held_3d, distinct.size(), rows_3d, index.rows.size(), given_3d / 1e9));
-  auto placement_contacts = PlacementContactCounts(served, parts, comm);
+  auto placement_contacts =
+      PlacementContactCounts(served, parts, comm,
+                             placing ? std::span<const std::uint8_t>(placing->block)
+                                     : std::span<const std::uint8_t>());
   // THE FALLBACK SET on the root: per owner its cause and the parts it needs; the pass's
   // runs: the section homes', the NOT-BUILT owners', the fallback owners' held runs.
   const auto all_fallback = Mpi::GatherLarge(fallback, 0, comm);
