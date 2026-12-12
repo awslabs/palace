@@ -99,11 +99,12 @@ public:
   // order (the same on every process; at least one each, all of them in all).
   void RebalanceLeaves(const std::vector<int> &processes);
 
-  // The processes of each leaf for the time its first factorization took on its processes
-  // (seconds) and the growth of their peak memory there (bytes, added up): in proportion to
-  // its share of the work (its time by its processes) or of the memory, the larger, as the
-  // fronts are placed. Empty unless the slowest leaf, of a second at least, would take a
-  // tenth less, at its work over its new processes.
+  // The processes of each leaf for the time its first numerical factorization took on its
+  // processes (seconds) and the growth of their peak memory there (bytes, added up): in
+  // proportion to its work (its time by its processes), but at least those that hold its
+  // memory at twice the average a process, if all the leaves can have theirs. Empty unless
+  // the slowest leaf, of a second at least, would take a tenth less, at its work over its
+  // new processes.
   static std::vector<int> BalancedLeafProcesses(const std::vector<double> &seconds,
                                                 const std::vector<int> &processes,
                                                 const std::vector<double> &memory,

@@ -6,6 +6,7 @@
 #if defined(MFEM_USE_MUMPS)
 
 #include <algorithm>
+#include <cmath>
 #include <limits>
 #include <numeric>
 #include <string>
@@ -252,8 +253,9 @@ std::vector<int> Proportional(const std::vector<long double> &w, int n)
 constexpr int kSchurNode = -2, kRootKept = -3;
 
 // The leaves are rebalanced when the slowest takes a second at least and would take a tenth
-// less (see HierarchicalSchurSolverT::BalancedLeafProcesses).
-constexpr double kBalanceSeconds = 1.0, kBalanceGain = 0.9;
+// less, each with the processes that hold its memory at twice the average a process at
+// least (see HierarchicalSchurSolverT::BalancedLeafProcesses).
+constexpr double kBalanceSeconds = 1.0, kBalanceGain = 0.9, kLeafMemory = 2.0;
 
 // An entry sent to the process that holds it, with the node it is assigned to.
 struct Routed
@@ -1391,13 +1393,57 @@ std::vector<int> HierarchicalSchurSolverT<T>::BalancedLeafProcesses(
   {
     return {};
   }
+  // Each leaf's processes in proportion to its work (its time by its processes), but at
+  // least those that hold its memory at kLeafMemory times the average a process (if all
+  // the leaves can have theirs): the leaves short of theirs keep them, and the others share
+  // the rest by their work, until none is short.
   std::vector<long double> w(n);
+  std::vector<int> least(n, 1);
+  long long floors = 0;
   for (std::size_t k = 0; k < n; k++)
   {
     w[k] = std::max(static_cast<long double>(seconds[k]) * processes[k] / total_work,
-                    (total_memory > 0.0L) ? memory[k] / total_memory : 0.0L);
+                    1.0e-12L);
+    if (total_memory > 0.0L)
+    {
+      least[k] = std::max(1, static_cast<int>(std::ceil(memory[k] * nranks /
+                                                        (kLeafMemory * total_memory))));
+    }
+    floors += least[k];
   }
-  auto share = Proportional(w, nranks);
+  if (floors > nranks)
+  {
+    std::fill(least.begin(), least.end(), 1);
+  }
+  std::vector<int> share(n);
+  std::vector<bool> kept(n, false);
+  for (bool short_of = true; short_of;)
+  {
+    std::vector<long double> wk;
+    int rest = nranks;
+    for (std::size_t k = 0; k < n; k++)
+    {
+      if (kept[k])
+      {
+        rest -= least[k];
+      }
+      else
+      {
+        wk.push_back(w[k]);
+      }
+    }
+    const auto part = Proportional(wk, rest);
+    short_of = false;
+    for (std::size_t k = 0, i = 0; k < n; k++)
+    {
+      share[k] = kept[k] ? least[k] : part[i++];
+      if (!kept[k] && share[k] < least[k])
+      {
+        kept[k] = true;
+        short_of = true;
+      }
+    }
+  }
   double expected = 0.0;
   for (std::size_t k = 0; k < n; k++)
   {

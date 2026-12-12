@@ -9129,8 +9129,8 @@ TEST_CASE("HierarchicalSchurSolver balances its leaves by their work",
           "[substructure][Serial]")
 {
   // The processes of each leaf for its time on its processes and its memory: in proportion
-  // to the larger of its shares of the work (process-seconds) and of the memory, if the
-  // slowest leaf, of a second at least, gains a tenth.
+  // to its work (process-seconds), but at least those that hold its memory at twice the
+  // average a process, if the slowest leaf, of a second at least, gains a tenth.
   using Solver = HierarchicalSchurSolver;
   CHECK(Solver::BalancedLeafProcesses({10.0, 10.0}, {4, 4}, {1.0, 1.0}, 8).empty());
   CHECK(Solver::BalancedLeafProcesses({0.9, 0.1}, {4, 4}, {1.0, 1.0}, 8).empty());
@@ -9138,13 +9138,19 @@ TEST_CASE("HierarchicalSchurSolver balances its leaves by their work",
   // 50 and 40 process-seconds on 10 processes: 6 and 4, the second leaf then as slow.
   CHECK(Solver::BalancedLeafProcesses({10.0, 8.0}, {5, 5}, {1.0, 1.0}, 10).empty());
   // 40, 20, 20 and 8 process-seconds on 16 processes: by the work alone (the memory in
-  // proportion to it), then with even memory, whose share protects the last leaf.
+  // proportion to it), then with even memory, whose floor (2 processes a leaf) the last
+  // leaf keeps, the others sharing the rest by their work.
   CHECK(Solver::BalancedLeafProcesses({10.0, 5.0, 5.0, 2.0}, {4, 4, 4, 4},
                                       {40.0, 20.0, 20.0, 8.0},
                                       16) == std::vector<int>{7, 4, 4, 1});
   CHECK(Solver::BalancedLeafProcesses({10.0, 5.0, 5.0, 2.0}, {4, 4, 4, 4},
                                       {1.0, 1.0, 1.0, 1.0},
-                                      16) == std::vector<int>{6, 4, 3, 3});
+                                      16) == std::vector<int>{7, 4, 3, 2});
+  // 40, 8 and 8 process-seconds on 12 processes, the last leaf with two thirds of the
+  // memory: it keeps its floor (4 processes), and the others share the rest by their work
+  // (by the larger of the shares of the work and of the memory, it would have had 5).
+  CHECK(Solver::BalancedLeafProcesses({10.0, 2.0, 2.0}, {4, 4, 4}, {1.0, 1.0, 4.0}, 12) ==
+        std::vector<int>{7, 1, 4});
 }
 #endif
 
