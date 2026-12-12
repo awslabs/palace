@@ -119,11 +119,11 @@ public:
   QueryBox RootBox() const { return {nodes[0].min, nodes[0].max}; }
   // A RANK'S PART (the root's side of the surface post set-up): the squared distance from
   // `box` within which lies every node that the trim or the reach of any box inside `box`
-  // can need: TrimReachSquared(box) (1 + 2^-20) + 2^-40 D^2, D the diagonal of the box that
-  // holds `box` and the root box. The two margins bound rounding only (a box gap's few
-  // ulps; a segment distance's error, below 2^-46 D^2): they can add nodes to the part,
-  // never change an answer; a part found short is a named stop (Trimmed, TrimReachSquared).
-  static constexpr double part_reach_relative = 0x1p-20, part_reach_absolute = 0x1p-40;
+  // can need: TrimReachSquared(box) + 2^-40 D^2, D the diagonal of the box that holds
+  // `box` and the root box. The margin bounds rounding only (a box gap's few ulps; a
+  // segment distance's error, below 2^-46 D^2): it can add nodes to the part, never change
+  // an answer; a part found short is a named stop (Trimmed, TrimReachSquared).
+  static constexpr double part_reach_absolute = 0x1p-40;
   double PartReachSquared(const QueryBox &box) const;
   // A trimmed tree as two flat arrays and back, field for field (a rank's part, sent by
   // the root of the surface post set-up).

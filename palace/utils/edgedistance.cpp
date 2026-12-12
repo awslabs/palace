@@ -372,8 +372,7 @@ double EdgeDistanceTree::PartReachSquared(const QueryBox &box) const
         std::max(box.max[d], nodes[0].max[d]) - std::min(box.min[d], nodes[0].min[d]);
     diagonal_squared += extent * extent;
   }
-  return TrimReachSquared(box) * (1.0 + part_reach_relative) +
-         part_reach_absolute * diagonal_squared;
+  return TrimReachSquared(box) + part_reach_absolute * diagonal_squared;
 }
 
 std::shared_ptr<const EdgeDistanceTree>
