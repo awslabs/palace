@@ -34,7 +34,8 @@ from . import build_library as BL, buildlist, configure, cut, entry, recipe, rec
 CAUSES = ("CAP", "CONDUCTORS", "CONTENT", "MESH-GATE", "OWNERSHIP", "PROFILE")   # the page's X2 causes before a leg
 _MESH = ("G1", "G2", "G3", "G4", "G6", "G6b", "G7", "G8", "WALL-EXTENT", "CUT-DOMAIN", "NO-MESH", "JOIN", "GAP-BAND", "DEPTH",
          "CLIP-BC", "CLIP-NO-FACE", "UNION", "CUT-GEOMETRY", "DIE-THIN", "DIE-ABSENT", "DIE-SLOPE", "DIE-METAL",
-         "POCKET-DEPTHS", "POCKET-FILLED", "POCKET-DOWN")   # D1 (BF-R19 (3)): devcut.window.PocketError
+         "POCKET-DEPTHS", "POCKET-FILLED", "POCKET-DOWN",   # D1 (BF-R19 (3)): devcut.window.PocketError
+         "FREE-METAL", "FREE-PLANE")   # devcut.window.FreeMetalError; devcut.cut.free_plane_refusal
 _DRIVE = ("NO-REFERENCE", "NO-CONTACT", "NO-SHEET-CONTACT", "K-INPUTS", "CHECK-ROWS", "K-RECORD")
 # THE DETAILS (closed): each word a step before a leg ends a model with -> the page's cause it gives alone (the writer's own
 # reading: entry.build_cause, entry.state_of); CAP and CONTENT are the page's, no 3D gate gives them today

@@ -2501,6 +2501,16 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     other device is unchanged; it is not one of the planes (`planes_json`), whose readers mean a
     plane with a substrate side. A substrate-touched level of fewer than ten flat triangles is still
     not read (the existing count rule, named). No Palace code or output changes.
+  - FREE-STANDING METAL IN A MODEL'S BOX ENDS THE MODEL BY NAME (no model that builds changes): a
+    model holds metal on its planes only. The window now reads, once on its final box at its depth
+    rung, the pieces of metal that hold a free-plane triangle (a bridge's top with its legs): one
+    of their triangles meeting the box's open interior ends the model NOT-BUILT `MESH-GATE`
+    `FREE-METAL`, the rung in its words (at R = 1.9 um a top 10 um above the plane lies above the
+    box at the rungs 3 R and 3.5 R, 8.38 and 9.33 um, and inside it from 4 R, 10.28 um; a leg inside
+    the box's plan is inside at every rung). A claim on a free-standing plane ends NOT-BUILT
+    `MESH-GATE` `FREE-PLANE` at the cut, nothing else cut (before, a minimum over an empty list
+    stopped the cut). Their places are served as the product serves an unbuilt model's. No Palace
+    code or output changes.
 
   - THE BUILD LIST'S 20th COLUMN `sample` (P10BC-R102, R104 (1)): one word a leg row of the device-cut
     builder's build list, read by the run harness (a model with a row not `-` keeps its full records

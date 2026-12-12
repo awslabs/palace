@@ -273,7 +273,8 @@ NOT_REFUSALS = {"AGREE", "SIZE", "ENTRY-VERSION", "K-BOX"}
 SOURCES = ("build.py", "mesh.py", "gates.py", "window.py", "cut.py", "drive.py", "configure.py")
 SITES = (r'failed"?\]?\s*[=:]\s*\["([A-Z][A-Z0-9-]*)"', r'failed\.append\("([A-Z][A-Z0-9-]*)"', r'"word": "([A-Z][A-Z0-9-]*)"',
          r'cause="([A-Z][A-Z0-9-]*)"', r'Refused\("([A-Z][A-Z0-9-]*)"', r'raise DieError\("%s: .*\n?.*"(DIE-[A-Z]+)"',
-         r'"(DIE-[A-Z]+)" if', r'raise (?:Union|CutGeometry|Pocket)Error\("([A-Z-]+):', r'"(CUT-GEOMETRY): %s')
+         r'"(DIE-[A-Z]+)" if', r'raise (?:Union|CutGeometry|Pocket)Error\("([A-Z-]+):', r'"(CUT-GEOMETRY): %s',
+         r'"(FREE-[A-Z]+): ')   # devcut.window.FreeMetalError's FREE-METAL, devcut.cut.free_plane_refusal's FREE-PLANE
 
 
 class ClosedLists(unittest.TestCase):
