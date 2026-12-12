@@ -280,6 +280,13 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
   - Fixed two unit tests that failed on some numbers of MPI processes because they checked
     the values of each process: the boundary mode `Sn` test and the libCEED diagonal check.
     [PR 1369](https://github.com/awslabs/palace/pull/1369).
+  - Fixed CUDA builds aborting at startup when no GPU is visible, even with
+    `"Device": "CPU"`.
+    [PR 1113](https://github.com/awslabs/palace/pull/1113).
+  - Fixed GPU simulations crashing when *Palace* is not installed: they stop with an error,
+    since the libCEED GPU backends read the QFunction sources from the install prefix.
+    Fixed two unit tests with MFEM built without zlib or GSLIB.
+    [PR 1113](https://github.com/awslabs/palace/pull/1113).
 
 #### Documentation
 
@@ -339,6 +346,15 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     circuit synthesis), and `qpu17_eigenmode`. Their mesh is gzip-compressed, so they are
     skipped when MFEM is built without zlib.
     [PR 1342](https://github.com/awslabs/palace/pull/1342).
+  - `palace/` requires an MFEM built with CMake, links the libraries MFEM was built with
+    through it, and uses OpenMP, CUDA, or HIP when MFEM does. The matching `PALACE_WITH_*`
+    and `*_DIR` options are gone, as are `MFEM_DIR`, `ARPACK_DIR`, and `ENZYME_DIR`: use
+    `CMAKE_PREFIX_PATH` or `<Package>_ROOT`. Spack builds `palace/` directly, and the
+    superbuild no longer has `PALACE_BUILD_EXTERNAL_DEPS`.
+    [PR 1113](https://github.com/awslabs/palace/pull/1113).
+  - Fixed the build of the unit tests of CUDA builds when a pkg-config file has a library
+    path in `Libs.private`, as the libCEED of the superbuild does.
+    [PR 1113](https://github.com/awslabs/palace/pull/1113).
 
 ## [0.20.0] - 2026-11-23
 

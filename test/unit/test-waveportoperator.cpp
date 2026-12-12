@@ -591,6 +591,8 @@ TEST_CASE_METHOD(palace::test::SharedTempDir, "WavePortOperator-ModeFieldOutput"
   MPI_Comm comm = Mpi::World();
   auto setup = LoadCpwWaveConfig();
   setup["Problem"]["Output"] = temp_dir.string();
+  // The probes need GSLIB.
+  setup["Domains"]["Postprocessing"].erase("Probe");
   IoData iodata(setup, /*print=*/false);
   auto mesh_io = LoadScaleParMesh(iodata, comm);
   SpaceOperator space_op(iodata, mesh_io);

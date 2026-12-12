@@ -14,7 +14,7 @@ namespace palace::utils
 // the allocator name as a raw pointer, so this must have static storage duration.
 inline constexpr const char *UMPIRE_DEVICE_POOL_NAME = "PALACE_DEVICE_POOL";
 
-// Return the number of devices available.
+// Return the number of visible devices, zero if there are none.
 int GetDeviceCount();
 
 // Environment variables with the node-local rank of a process, set by Open MPI, MVAPICH,

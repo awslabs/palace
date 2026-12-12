@@ -22,11 +22,23 @@ namespace palace::utils
 
 int GetDeviceCount()
 {
-#if defined(MFEM_USE_CUDA) || defined(MFEM_USE_HIP)
-  return mfem::Device::GetDeviceCount();
-#else
-  return 0;
+  // Zero instead of MFEM's abort when no device is visible, so that GPU builds run on the
+  // CPU of hosts without one.
+  int ngpu = 0;
+#if defined(MFEM_USE_CUDA)
+  if (cudaGetDeviceCount(&ngpu) != cudaSuccess)
+  {
+    (void)cudaGetLastError();
+    ngpu = 0;
+  }
+#elif defined(MFEM_USE_HIP)
+  if (hipGetDeviceCount(&ngpu) != hipSuccess)
+  {
+    (void)hipGetLastError();
+    ngpu = 0;
+  }
 #endif
+  return ngpu;
 }
 
 int GetLauncherLocalRank()
@@ -85,7 +97,7 @@ int GetDeviceId(MPI_Comm comm, int ngpu)
                       &node_comm);
   int node_size = Mpi::Rank(node_comm);
   MPI_Comm_free(&node_comm);
-  return node_size % ngpu;
+  return (ngpu > 0) ? node_size % ngpu : 0;
 #else
   return 0;
 #endif
@@ -113,6 +125,12 @@ void ConfigureMemory(const std::string &device_str, int device_id)
       device_str.find("hip") != std::string::npos ||
       device_str.find("gpu") != std::string::npos)
   {
+    // Without a visible GPU, leave the error to MFEM's device setup, which reports the CUDA
+    // or HIP error, rather than to Umpire's missing allocator.
+    if (GetDeviceCount() == 0)
+    {
+      return;
+    }
     // Build the pool explicitly on this rank's GPU ("DEVICE::<id>"; Umpire aliases plain
     // "DEVICE" to "DEVICE::0"). MFEM and hypre both reuse an existing allocator with the
     // given name and do not take ownership of it.

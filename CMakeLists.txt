@@ -14,6 +14,10 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_BINARY_DIR)
   message(FATAL_ERROR "In-source builds are prohibited")
 endif()
+if(DEFINED PALACE_BUILD_EXTERNAL_DEPS AND NOT PALACE_BUILD_EXTERNAL_DEPS)
+  message(FATAL_ERROR "PALACE_BUILD_EXTERNAL_DEPS=OFF is not supported: to build Palace with "
+    "existing dependencies, configure ${CMAKE_SOURCE_DIR}/palace")
+endif()
 
 # Initialize the project
 project(palace-superbuild LANGUAGES CXX C VERSION 0.20.0)
@@ -25,7 +29,6 @@ set(PALACE_WITH_OPENMP OFF CACHE BOOL "Use OpenMP for shared-memory parallelism"
 set(PALACE_WITH_CUDA OFF CACHE BOOL "Use CUDA for NVIDIA GPU support")
 set(PALACE_WITH_HIP OFF CACHE BOOL "Use HIP for AMD or NVIDIA GPU support")
 
-set(PALACE_BUILD_EXTERNAL_DEPS ON CACHE BOOL "Build external third-party dependency libraries")
 set(PALACE_WITH_SUPERLU ON CACHE BOOL "Build with SuperLU_DIST sparse direct solver")
 set(PALACE_WITH_STRUMPACK OFF CACHE BOOL "Build with STRUMPACK sparse direct solver")
 set(PALACE_WITH_MUMPS OFF CACHE BOOL "Build with MUMPS sparse direct solver")
@@ -55,7 +58,7 @@ set(PALACE_GIT_COMMIT_ID "" CACHE STRING "Version string to embed instead of git
 set(PALACE_BUILD_ID "" CACHE STRING "Build identifier to embed (e.g. Spack DAG hash)")
 set(LLVM_DIR "" CACHE PATH "Path to the LLVM CMake package used to build Enzyme")
 set(ENZYME_DIR "" CACHE PATH
-  "Path to an existing Enzyme installation (build Enzyme when empty)"
+  "Path to the CMake package of an existing Enzyme installation (build Enzyme when empty)"
 )
 
 # Enable Fortran if required
@@ -216,10 +219,11 @@ set(PALACE_SUPERBUILD_DEFAULT_ARGS
   "-DCMAKE_SHARED_LINKER_FLAGS=${CMAKE_SHARED_LINKER_FLAGS}"
   "-DCMAKE_STATIC_LINKER_FLAGS=${CMAKE_STATIC_LINKER_FLAGS}"
 )
+# Search the dependencies built here before other installations of them
 if(NOT "${CMAKE_PREFIX_PATH}" STREQUAL "")
   string(REPLACE ";" "$<SEMICOLON>" PALACE_CMAKE_PREFIX_PATH "${CMAKE_PREFIX_PATH}")
   list(APPEND PALACE_SUPERBUILD_DEFAULT_ARGS
-    "-DCMAKE_PREFIX_PATH=${PALACE_CMAKE_PREFIX_PATH}$<SEMICOLON>${CMAKE_INSTALL_PREFIX}"
+    "-DCMAKE_PREFIX_PATH=${CMAKE_INSTALL_PREFIX}$<SEMICOLON>${PALACE_CMAKE_PREFIX_PATH}"
   )
 else()
   list(APPEND PALACE_SUPERBUILD_DEFAULT_ARGS
@@ -244,9 +248,7 @@ set(PALACE_MAKE_COMMAND "$(MAKE)")
 
 # Add other third-party dependency builds
 include(ExternalGitTags)
-if(PALACE_BUILD_EXTERNAL_DEPS)
-  add_subdirectory("extern")
-endif()
+add_subdirectory("extern")
 
 # Add the main Palace project
 message(STATUS "========================== Configuring Palace ==========================")
