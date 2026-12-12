@@ -14,12 +14,16 @@ namespace palace
 namespace
 {
 
+// The solvers which are given the default compression type factor the matrix without
+// compression: ConfigurePreconditionerSolver decides where the default compression type
+// means BLR.
 strumpack::CompressionType GetCompressionType(SparseCompression type)
 {
   switch (type)
   {
     case SparseCompression::BLR:
       return strumpack::CompressionType::BLR;
+    case SparseCompression::DEFAULT:
     case SparseCompression::NONE:
       return strumpack::CompressionType::NONE;
   }
@@ -32,8 +36,9 @@ template <typename ScalarType>
 void ConfigureStrumpackCompression(strumpack::SPOptions<ScalarType> &opts,
                                    SparseCompression compression, double lr_tol)
 {
-  opts.set_compression(GetCompressionType(compression));
-  if (compression != SparseCompression::NONE)
+  const auto type = GetCompressionType(compression);
+  opts.set_compression(type);
+  if (type != strumpack::CompressionType::NONE)
   {
     opts.set_compression_rel_tol(lr_tol);
   }

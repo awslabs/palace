@@ -156,6 +156,20 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     the redistributions of the right-hand sides. With BLR compression, the solves of the
     real-valued preconditioner of a complex-valued matrix, which has two right-hand sides,
     are 3.7 to 7.9 times faster on eigenmode problems with 0.4M to 9M unknowns.
+  - The STRUMPACK factorization of the whole preconditioner matrix (without multigrid, for
+    example with `"MGMaxLevels": 1`) uses block low-rank (BLR) compression by default, for
+    every problem type: `config["Solver"]["Linear"]["STRUMPACKCompressionType"]` has a new
+    default value, `"Default"`, and `"None"` turns the compression off. Multigrid coarse
+    solves, the mode solves of boundary mode simulations and wave ports, the direct solves
+    of PML regions, and `"STRUMPACK-MP"` are not compressed by default.
+    `"STRUMPACKCompressionTol"` defaults to `1e-10` instead of `1e-3`. When a linear solve
+    does not converge with the default compression, the matrix is factored again without
+    compression, for this solve and the following ones. On one node, electrostatic, driven,
+    eigenmode, and transient simulations with 2.1M to 27M unknowns took 7% to 82% less time,
+    and the peak memory changed by -13% to +18%. Simulations with fewer than about 1M
+    unknowns, or fewer than about 10000 unknowns per process, can take up to 27%, or 17 s,
+    more time, and so can eigenmode simulations of large lossy models with many modes: at
+    least 10% for a 19M-unknown model with 20 modes. SchemaVer 9-0-0
 
 #### Bug Fixes
 

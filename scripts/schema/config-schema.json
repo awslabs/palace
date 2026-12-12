@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "urn:palace:schema:8-0-0",
+  "$id": "urn:palace:schema:9-0-0",
   "title": "Configuration File Schema",
   "description": "Palace configuration file schema for 3D electromagnetic simulations.",
   "type": "object",
@@ -3121,8 +3121,12 @@
     },
     "SparseCompression": {
       "type": "string",
-      "default": "None",
+      "default": "Default",
       "oneOf": [
+        {
+          "const": "Default",
+          "description": "Use block low-rank compression for the STRUMPACK factorization of the whole preconditioner matrix (without multigrid), and no compression otherwise. When a linear solve does not converge with it, the matrix is factored again without compression for this solve and the following ones."
+        },
         {
           "const": "None",
           "description": "Disable low-rank compression."
@@ -3853,7 +3857,7 @@
           "type": "number",
           "description": "Tolerance for STRUMPACK low-rank compression.",
           "minimum": 0.0,
-          "default": 0.001,
+          "default": 1e-10,
           "x-palace-advanced": true
         },
         "SuperLU3DCommunicator": {

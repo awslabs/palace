@@ -206,6 +206,7 @@ enum class SymbolicFactorization : char
 // STRUMPACK).
 enum class SparseCompression : char
 {
+  DEFAULT,
   NONE,
   BLR
 };

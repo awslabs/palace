@@ -499,8 +499,10 @@ struct DrivenTestProblem
   }
 
   // Solve the driven problem at the given multiple of the sample frequency, from a zero
-  // initial guess. Returns the number of linear solver iterations.
-  int Solve(InspectableComplexKspSolver &ksp, double f_scale, ComplexVector &E)
+  // initial guess, and check whether the solve converges. Returns the number of linear
+  // solver iterations.
+  int Solve(InspectableComplexKspSolver &ksp, double f_scale, ComplexVector &E,
+            bool converged = true)
   {
     using namespace std::complex_literals;
     const double omega = f_scale * iodata.solver.driven.sample_f.front();
@@ -521,7 +523,7 @@ struct DrivenTestProblem
     E = 0.0;
     const int it = ksp.NumTotalMultIterations();
     ksp.Mult(RHS, E);
-    CHECK(ksp.GetConverged());
+    CHECK(ksp.GetConverged() == converged);
     return ksp.NumTotalMultIterations() - it;
   }
 };
@@ -656,6 +658,80 @@ TEST_CASE("ComplexKspSolver sparse direct solver with ComplexCoarseSolve",
     CHECK(pc->GetSolver().Height() == n);
   }
 }
+
+#if defined(MFEM_USE_STRUMPACK)
+TEST_CASE("Default STRUMPACK compression", "[strumpack][Serial][Parallel]")
+{
+  // IoData keeps the default compression type for every problem type.
+  for (const auto problem_type :
+       {ProblemType::ELECTROSTATIC, ProblemType::MAGNETOSTATIC, ProblemType::DRIVEN,
+        ProblemType::EIGENMODE, ProblemType::TRANSIENT, ProblemType::BOUNDARYMODE})
+  {
+    CAPTURE(static_cast<int>(problem_type));
+    IoData iodata{Units(1.0, 1.0)};
+    iodata.problem.type = problem_type;
+    iodata.CheckConfiguration();
+    CHECK(iodata.solver.linear.strumpack_compression_type == SparseCompression::DEFAULT);
+  }
+
+  // With the default compression type, the STRUMPACK factorization of the whole
+  // preconditioner matrix (without multigrid) uses BLR compression with the default
+  // tolerance. The fronts of this matrix are too small to be compressed.
+  for (const auto compression : {SparseCompression::DEFAULT, SparseCompression::NONE})
+  {
+    CAPTURE(static_cast<int>(compression));
+    DrivenTestProblem problem(
+        LinearOptions("STRUMPACK", json{{"ComplexCoarseSolve", true}}));
+    problem.iodata.solver.linear.strumpack_compression_type = compression;
+    auto ksp = problem.MakeKspSolver();
+    auto *pc = dynamic_cast<ComplexCoarseSolver *>(ksp->GetPreconditioner());
+    REQUIRE(pc);
+    ComplexVector E;
+    CHECK(problem.Solve(*ksp, 1.0, E) <= 2);
+    auto *solver = dynamic_cast<StrumpackComplexSolver *>(pc->GetComplexSolver());
+    REQUIRE(solver);
+    const auto &opts = solver->GetSolver().options();
+    if (compression == SparseCompression::DEFAULT)
+    {
+      CHECK(opts.compression() == strumpack::CompressionType::BLR);
+      CHECK(opts.compression_rel_tol() == 1.0e-10);
+    }
+    else
+    {
+      CHECK(opts.compression() == strumpack::CompressionType::NONE);
+    }
+  }
+
+  // A solve which does not converge with the default compression type factors the matrix
+  // again without compression, and the following solves use this factorization. A solve
+  // with an explicit compression type does not.
+  for (const auto compression : {SparseCompression::DEFAULT, SparseCompression::BLR})
+  {
+    CAPTURE(static_cast<int>(compression));
+    auto options = LinearOptions("STRUMPACK", json{{"ComplexCoarseSolve", true}});
+    options["Tol"] = 1.0e-30;
+    options["MaxIts"] = 1;
+    DrivenTestProblem problem(options);
+    problem.iodata.solver.linear.strumpack_compression_type = compression;
+    auto ksp = problem.MakeKspSolver();
+    for (const double f_scale : {1.0, 1.1})
+    {
+      ComplexVector E;
+      problem.Solve(*ksp, f_scale, E, false);
+      auto *pc = dynamic_cast<ComplexCoarseSolver *>(ksp->GetPreconditioner());
+      REQUIRE(pc);
+      auto *solver = dynamic_cast<StrumpackComplexSolver *>(pc->GetComplexSolver());
+      REQUIRE(solver);
+      CHECK(solver->GetSolver().options().compression() ==
+            ((compression == SparseCompression::DEFAULT)
+                 ? strumpack::CompressionType::NONE
+                 : strumpack::CompressionType::BLR));
+    }
+    CHECK(ksp->NumTotalMult() == 2);
+    CHECK(ksp->NumTotalMultUnconverged() == 2);
+  }
+}
+#endif
 
 TEST_CASE("ComplexCoarseSolver zero imaginary part",
           "[strumpack][superlu][mumps][Serial][Parallel]")

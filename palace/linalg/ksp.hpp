@@ -4,6 +4,7 @@
 #ifndef PALACE_LINALG_KSP_HPP
 #define PALACE_LINALG_KSP_HPP
 
+#include <functional>
 #include <memory>
 #include <type_traits>
 #include <vector>
@@ -52,7 +53,13 @@ class BaseKspSolver
 protected:
   // The actual solver and preconditioner objects.
   std::unique_ptr<IterativeSolver<OperType>> ksp;
-  std::unique_ptr<Solver<OperType>> pc;
+  mutable std::unique_ptr<Solver<OperType>> pc;
+
+  // When the preconditioner is a STRUMPACK factorization with the default BLR compression:
+  // the preconditioner without compression, which replaces it after a solve which does not
+  // converge, and the operator of the preconditioner.
+  mutable std::function<std::unique_ptr<Solver<OperType>>()> exact_pc;
+  const OperType *pc_operator = nullptr;
 
   // Counters for number of calls to Mult method for linear solves, cumulative number of
   // iterations, and number of solves which did not converge.

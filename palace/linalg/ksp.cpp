@@ -225,6 +225,17 @@ ConfigurePMLSubdomainSolver(const config::LinearSolverData &linear,
   return pc;
 }
 
+// The default compression type of STRUMPACK is BLR for the factorization of the whole
+// preconditioner matrix, and none for a coarse solve: in the multigrid solves where it was
+// measured, the compression saved no time and added iterations.
+bool UseDefaultStrumpackBLR(const config::LinearSolverData &linear,
+                            const FiniteElementSpaceHierarchy &fespaces)
+{
+  return linear.type == LinearSolver::STRUMPACK &&
+         linear.strumpack_compression_type == SparseCompression::DEFAULT &&
+         fespaces.GetNumLevels() == 1;
+}
+
 template <OperatorType OperType>
 std::unique_ptr<Solver<OperType>>
 ConfigurePreconditionerSolver(const config::LinearSolverData &linear,
@@ -237,6 +248,9 @@ ConfigurePreconditionerSolver(const config::LinearSolverData &linear,
   const auto type = linear.type;
   const int print = verbose - 1;
   const bool coarse_solver = fespaces.GetNumLevels() > 1;
+  [[maybe_unused]] const auto strumpack_compression =
+      UseDefaultStrumpackBLR(linear, fespaces) ? SparseCompression::BLR
+                                               : linear.strumpack_compression_type;
   switch (type)
   {
     case LinearSolver::AMS:
@@ -306,18 +320,17 @@ ConfigurePreconditionerSolver(const config::LinearSolverData &linear,
         {
           pc = std::make_unique<ComplexCoarseSolver>(
               comm,
-              [linear, comm, print]()
+              [linear, comm, strumpack_compression, print]()
               {
                 return MakeWrapperSolver<OperType, StrumpackSolver>(
-                    linear, comm, linear.sym_factorization,
-                    linear.strumpack_compression_type, linear.strumpack_lr_tol,
-                    linear.reorder_reuse, print, true,
+                    linear, comm, linear.sym_factorization, strumpack_compression,
+                    linear.strumpack_lr_tol, linear.reorder_reuse, print, true,
                     linear.strumpack_selective_inversion);
               },
-              [linear, comm, print]()
+              [linear, comm, strumpack_compression, print]()
               {
                 return std::make_unique<StrumpackComplexSolver>(
-                    comm, linear.sym_factorization, linear.strumpack_compression_type,
+                    comm, linear.sym_factorization, strumpack_compression,
                     linear.strumpack_lr_tol, linear.drop_small_entries,
                     linear.reorder_reuse, print, linear.strumpack_selective_inversion);
               },
@@ -326,7 +339,7 @@ ConfigurePreconditionerSolver(const config::LinearSolverData &linear,
         }
       }
       pc = MakeWrapperSolver<OperType, StrumpackSolver>(
-          linear, comm, linear.sym_factorization, linear.strumpack_compression_type,
+          linear, comm, linear.sym_factorization, strumpack_compression,
           linear.strumpack_lr_tol, linear.reorder_reuse, print, true,
           linear.strumpack_selective_inversion);
 #endif
@@ -498,6 +511,17 @@ BaseKspSolver<OperType>::BaseKspSolver(const config::LinearSolverData &linear,
       SetAutoMultigridCycle({gmg}, verbose);
     }
   }
+  if (UseDefaultStrumpackBLR(linear, fespaces))
+  {
+    auto exact = linear;
+    exact.strumpack_compression_type = SparseCompression::NONE;
+    exact_pc = [exact, pc_mat_sym, verbose, &fespaces, aux_fespaces]()
+    {
+      return ConfigurePreconditionerSolver<OperType>(exact, pc_mat_sym, verbose,
+                                                     fespaces.GetFinestFESpace().GetComm(),
+                                                     fespaces, aux_fespaces);
+    };
+  }
 }
 
 template <OperatorType OperType>
@@ -531,14 +555,8 @@ void BaseKspSolver<OperType>::SetOperators(const OperType &op, const OperType &p
   {
     const auto *mg_op = dynamic_cast<const BaseMultigridOperator<OperType> *>(&pc_op);
     const auto *mg_pc = dynamic_cast<const GeometricMultigridSolver<OperType> *>(pc.get());
-    if (mg_op && !mg_pc)
-    {
-      pc->SetOperator(mg_op->GetFinestOperator());
-    }
-    else
-    {
-      pc->SetOperator(pc_op);
-    }
+    pc_operator = (mg_op && !mg_pc) ? &mg_op->GetFinestOperator() : &pc_op;
+    pc->SetOperator(*pc_operator);
   }
 }
 
@@ -587,11 +605,7 @@ void BaseKspSolver<OperType>::Mult(const VecType &x, VecType &y) const
 {
   BlockTimer bt(Timer::KSP, use_timer);
   double final_res, initial_res;
-  if (!auto_cycle_gmg.empty())
-  {
-    converged = MultAutoCycle(x, y, final_res, initial_res);
-  }
-  else
+  auto Solve = [&]()
   {
     ksp->Mult(x, y);
     converged = ksp->GetConverged();
@@ -599,6 +613,32 @@ void BaseKspSolver<OperType>::Mult(const VecType &x, VecType &y) const
     initial_res = ksp->GetInitialRes();
     ksp_mult_it += ksp->GetNumIterations();
     correction_exceeded = KrylovCorrectionExceeded();
+  };
+  if (!auto_cycle_gmg.empty())
+  {
+    converged = MultAutoCycle(x, y, final_res, initial_res);
+  }
+  else
+  {
+    Solve();
+    if (!converged && !GetCorrectionExceeded() && exact_pc)
+    {
+      // The error of the BLR compression can be too large for the Krylov solver to
+      // converge (for example near the resonances of a low-loss model): release the
+      // compressed factorization, factor the matrix without compression, for this solve and
+      // the following ones, and solve again.
+      Mpi::Warning(ksp->GetComm(),
+                   "Linear solver did not converge with the BLR compression of the "
+                   "STRUMPACK factorization, norm(Ax-b)/norm(b) = {:.3e}: factoring "
+                   "without compression!\n",
+                   final_res / initial_res);
+      pc.reset();
+      pc = exact_pc();
+      exact_pc = nullptr;
+      pc->SetOperator(*pc_operator);
+      ksp->SetPreconditioner(*pc);
+      Solve();
+    }
   }
   if (!converged && !GetCorrectionExceeded())
   {
