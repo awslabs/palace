@@ -470,7 +470,7 @@ TEST_CASE(
     "reading over its own wall scale by its OwnerList row, each field's served largest",
     "[identificationv2][Serial]")
 {
-  std::vector<ServedRecord> records(5);
+  std::vector<ServedRecord> records(6);
   for (int F = 0; F < 2; F++)
   {
     auto &a = records[2 * F].record;
@@ -483,6 +483,11 @@ TEST_CASE(
   auto &c = records[4].record;
   c.owner = 17, c.row = 4, c.field.field = 0, c.by = ServedBy::kStoredModel;
   c.served[0] = 0.5;
+  // An owner NOT PLACED at field 0 (raw, its word) on OwnerList row 17, whose stored model
+  // a batch placed for field 1: the row's field-0 read is not its own: NaN, as alone.
+  auto &d = records[5].record;
+  d.owner = 40, d.row = 17, d.field.field = 0, d.by = ServedBy::kRaw;
+  d.word = kNotPlacedWord, d.thin[0] = 0.25;
   const std::vector<double> own = {17, 0, 3.0e-3, 0.011, 0.25, 17, 1, 5.0e-3, 0.07, 0.5};
   records[0].record.served[0] = 1.0, records[1].record.served[0] = 2.0;  // WM-R63's share
   records[2].record.served[0] = 8.0, records[3].record.served[0] = 4.0;
@@ -507,6 +512,7 @@ TEST_CASE(
   CHECK((p[0].served[0] == 3.5 && p[0].served_beyond[0] == 0.0));
   CHECK((p[1].served[0] == 4.0 && p[1].served_beyond[0] == 4.0));
   CHECK((std::isnan(c.residual) && std::isnan(c.departure)));  // NaN, never 0
+  CHECK((std::isnan(d.residual) && std::isnan(d.departure)));  // not placed: NaN
   CHECK((p[0].unread == 1.0 && p[1].unread == 0.0));
   const std::vector<double> torn = {17, 0, 3.0e-3, 0.011};
   CHECK_THROWS_AS(MaxwellPremiseOf(torn, runs, records, 2), std::logic_error);

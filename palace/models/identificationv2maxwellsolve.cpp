@@ -640,10 +640,12 @@ std::vector<MaxwellPremise> MaxwellPremiseOf(std::span<const double> own,
     const bool counted = kept && (served.run >= 0 || o.by == ServedBy::kStoredModel);
     o.residual = o.departure = MaxwellRunCheck::kNaN;  // no numbers: NaN, never 0
     bool read = false;
+    // A record of an owner not placed at its field is raw: a read of its stored model is
+    // another field's (in the same batch only), never its own: NaN, as the field alone.
     if (served.run < 0)
     {
       const auto x = of_row.find({o.row, F});  // the OwnerList row on both sides
-      read = x != of_row.end() && std::isfinite(x->second[0]) &&
+      read = o.word != kNotPlacedWord && x != of_row.end() && std::isfinite(x->second[0]) &&
              std::isfinite(x->second[1]);  // an own scale 0: NaN, unread (re-check MINOR-A)
       if (read)
       {
