@@ -18,9 +18,10 @@ ATTR = {"ground": 9, "strip": 11, "bridge": 12, "upper": 13}
 SUB, SUB_UP, VAC = 1, 2, 3
 
 
-def make(H=10.0, Y0=0.0, L=10.0, top_split=1, die_x=None, G=None, upper_cells=0, bridge=True, post=None):
+def make(H=10.0, Y0=0.0, L=10.0, top_split=1, die_x=None, G=None, upper_cells=0, bridge=True, post=None, pedestal=None):
     """(msh2.Mesh, configuration dict) of the device described in the module's text; POST (x, y): one more metal triangle
-    of the bridge's attribute, not horizontal (z 0 .. 2) and joined to nothing."""
+    of the bridge's attribute, not horizontal (z 0 .. 2) and joined to nothing; PEDESTAL (x, y): one more substrate
+    tetrahedron on the cell at (x, y), its apex at z = H (a substrate vertex at the bridge top's z, away from the bridge)."""
     vid, X, tris, tets = {}, [], [], []
 
     def v(x, y, z):
@@ -56,6 +57,9 @@ def make(H=10.0, Y0=0.0, L=10.0, top_split=1, die_x=None, G=None, upper_cells=0,
         for z0, z1 in zip(zs[:-1], zs[1:]):
             mat = (SUB if (die_x is None or x < die_x) else VAC) if z1 <= 0 else SUB_UP if (G is not None and z0 >= G) else VAC
             tets.append((mat, v(x, y, z0), v(x + CELL, y, z0), v(x, y + CELL, z0), v(x, y, z1)))
+    if pedestal is not None:
+        px, py = pedestal
+        tets.append((SUB, v(px, py, 0), v(px + CELL, py, 0), v(px, py + CELL, 0), v(px, py, H)))
     for x, y in ([c for c in cells if c[0] >= 10][:upper_cells] if G is not None else []):
         quad(ATTR["upper"], v(x, y, G), v(x + CELL, y, G), v(x + CELL, y + CELL, G), v(x, y + CELL, G))
     t_, T = np.array(tris, np.int64), np.array(tets, np.int64)

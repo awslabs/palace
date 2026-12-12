@@ -237,9 +237,10 @@ def read_device(mesh, config):
     area = 0.5 * np.linalg.norm(np.cross(X[tri[metal, 1]] - X[tri[metal, 0]], X[tri[metal, 2]] - X[tri[metal, 0]]), axis=1)
     carea = np.bincount(comp, weights=area, minlength=n_conductors)
     ground = ground_conductor(carea)
-    # planes: z of horizontal metal triangles; facing from the substrate volumes' z extents. A level that no substrate tet
-    # touches is a FREE-STANDING metal plane (an air bridge's top: vacuum on both sides): it has no facing and no substrate
-    # extent, so it is recorded apart (free_planes_json, at any count of triangles) and is not one of the planes
+    # planes: z of horizontal metal triangles; facing from the substrate volumes' z extents. A level whose own flat metal
+    # triangles have no vertex in a substrate tet is a FREE-STANDING metal plane (an air bridge's top: vacuum on both
+    # sides): it has no facing and no substrate extent, so it is recorded apart (free_planes_json, at any count of
+    # triangles) and is not one of the planes
     tz = X[tri[metal]][:, :, 2]
     flat = np.ptp(tz, axis=1) < 1e-9
     zs = np.unique(np.round(tz[flat, 0], 6))
@@ -247,12 +248,14 @@ def read_device(mesh, config):
     planes, free = [], []
     for k, z in enumerate(sorted(zs)):
         on = flat & (np.abs(tz[:, 0] - z) < 1e-6)
-        below = sub & np.any(np.abs(X[m.tet][:, :, 2] - z) < 1e-6, axis=1)
-        if not below.any():
+        mine = np.zeros(len(X), bool)
+        mine[tri[metal][on].ravel()] = True   # the vertices of the level's own flat metal triangles
+        if not mine[m.tet[sub]].any():
             free.append({"z": float(z), "triangles": int(on.sum()), "area_um2": float(area[on].sum())})
             continue
         if on.sum() < 10:
             continue
+        below = sub & np.any(np.abs(X[m.tet][:, :, 2] - z) < 1e-6, axis=1)
         zt = X[m.tet[below]][:, :, 2].mean(1)
         facing = "up" if np.median(zt) < z else "down"
         st = sub & np.isin(m.tett, np.unique(m.tett[below]))

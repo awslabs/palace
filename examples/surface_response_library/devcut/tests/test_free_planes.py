@@ -38,6 +38,18 @@ class FreePlanes(unittest.TestCase):
             m, cfg = synth_bridge.make(H=4.0, top_split=split)
             self.assertEqual(planes_of(device.read_device(m, cfg))[1], [{"z": 4.0, "triangles": n, "area_um2": 100.0}])
 
+    def test_a_substrate_vertex_at_the_level_away_from_the_bridge_does_not_hide_it(self):
+        """the rule reads the level's OWN triangles: one substrate tetrahedron with a vertex at z = 10 far from the bridge (a
+        pedestal) leaves the bridge's top a free plane, of 2 triangles (not dropped by the count rule) or of 18 (not read
+        as a plane with a substrate side)."""
+        for split, n in ((1, 2), (3, 18)):
+            with self.subTest(triangles=n):
+                dev = device.read_device(*synth_bridge.make(H=10.0, top_split=split, pedestal=(-30.0, 25.0)))
+                planes, free = planes_of(dev)
+                self.assertEqual(planes, [{"z": 0.0, "facing": "up", "substrate_thickness": 10.0}])
+                self.assertEqual([(p["z"], p["triangles"]) for p in free], [(10.0, n)])
+                self.assertAlmostEqual(free[0]["area_um2"], 100.0, places=9)
+
     def test_two_substrates_with_a_bridge_between(self):
         """a second chip (substrate above z = 12, 12 flat triangles on its face) and a bridge at z = 6 on the first: the two
         planes face up and down with their substrates, the bridge's level is the free plane."""
