@@ -3474,6 +3474,21 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     multiply, add or subtract, fused or not, lies on the path of the spread's kernels in
     the units compiled with the compiler's default contraction.
 
+  - THE REST OF THE MATCHING OVER THE WAITING PROCESSES, AND ITS FREED MEMORY GIVEN BACK
+    (identification v2): the fold decision's readings from each edge's flood on
+    (`FoldSectionsKernel`) and the provider map's uncertain corners
+    (`UncertainCornersKernel`) are answered by the waiting processes as the other stages'
+    items are; the edge stage's second and third subdivisions read their splits from the
+    first; the processes other than the root build the fillets' arc-length table while they
+    wait for the fold decision (it cost the class statement about 2 s at every process
+    count); at the matching's end every process gives its freed pages back to the system
+    before the solves, and a line says how much. Every output is unchanged, at every
+    process count. The spread's packers take arithmetic, enum, `std::array` and `std::pair`
+    values only; an MPI error in its messages ends the job with a line; and
+    `scripts/check-identificationv2-kernel-fp` follows every function a kernel reaches in
+    libpalace, taken addresses included, failing on a floating-point multiply, add or
+    subtract in any unit compiled without `-ffp-contract=off`.
+
   - A PRESCRIBED POTENTIAL'S TRACE FILE IS READ ONCE (decision 2595): the root process
     reads the file's bytes and broadcasts them, and every process parses the same bytes;
     before, every process opened and parsed the file of every source (on a library leg a
