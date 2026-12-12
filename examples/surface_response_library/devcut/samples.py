@@ -112,6 +112,9 @@ def cut_facts(dev, P, scratch, name):
     mdir = os.path.join(scratch, name)
     try:
         cut.cut_problem(dev, P, mdir, name)
+        refused = entry.load(os.path.join(mdir, "frame.json")).get("refused")
+        if refused:   # the cut's FREE-PLANE (devcut.cut.free_plane_refusal): nothing else was cut
+            return {"cut": refused.split(":")[0], "class": False, "gap_um": None}
         try:
             recipe.check_profile(P["profile_list"])
         except recipe.ProfileRefused:
@@ -123,7 +126,8 @@ def cut_facts(dev, P, scratch, name):
         os.makedirs(d)
         try:
             build.window_at(gates.DeviceIndex(os.path.join(mdir, "device.npz")), mdir, d, P["R"], recipe.DEPTH_LADDER_R[0])
-        except (window.UnionError, window.DieError, window.CutGeometryError, window.PocketError) as e:
+        except (window.UnionError, window.DieError, window.CutGeometryError, window.PocketError,
+                window.FreeMetalError) as e:
             return {"cut": str(e).split(":")[0], "class": False, "gap_um": None}
         pset = entry.load(os.path.join(d, "pset-thick.json"))
         gaps = [float(z["Gap"]) for z in pset.get("LocalSizes", [])]
@@ -202,11 +206,13 @@ def pass_forced(models, fit):
     return models
 
 
-def make(D, given, solver=None, scratch=None):
-    """D/samples.json (written once: an existing one REFUSED SAMPLES-EXISTS); returns its content."""
+def make(D, given, solver=None, scratch=None, recipe_version=None):
+    """D/samples.json (written once: an existing one REFUSED SAMPLES-EXISTS); returns its content. RECIPE_VERSION: the
+    recipe the plan builds, written as its "recipe" (devcut.recipe.recipe_of_plan; None: no field, today's recipe)."""
     out = os.path.join(D, SAMPLES_FILE)
     if os.path.exists(out):
         raise Refused("SAMPLES-EXISTS: %s exists: the samples of a plan are drawn once (a NOT-BUILT model is not replaced)" % out)
+    named = None if recipe_version is None else recipe.recipe_of_plan({"recipe": recipe_version})   # refused before a cut
     solver = solver or recipe.LINEAR_SOLVER_3D
     rows = plan_rows(D)
     devs, labels = bind_devices(D, rows, given)
@@ -232,6 +238,8 @@ def make(D, given, solver=None, scratch=None):
                  "gap": GAP_RULE, "gap_every": buildlist.GAP_SAMPLE_EVERY, "check": CHECK_RULE, "check_pass": CHECK_PASS_RULE,
                  "check_size": buildlist.CHECK_SAMPLE_SIZE, "check_seed": buildlist.CHECK_SAMPLE_SEED},
         "models": models}
+    if named is not None:
+        doc["recipe"] = named
     with open(out + ".partial", "w") as f:
         json.dump(doc, f, indent=1, sort_keys=True)
     os.replace(out + ".partial", out)
@@ -314,10 +322,12 @@ def main(argv):
     ap.add_argument("--device", action="append", required=True, help="[LABEL=]DEVICE.npz (build_library device's)")
     ap.add_argument("--solver", choices=recipe.LINEAR_SOLVERS_3D, default=None)
     ap.add_argument("--scratch", default=None, help="the cuts' scratch (default the system's temporary directory)")
+    ap.add_argument("--recipe", choices=(recipe.RECIPE_VERSION, recipe.RECIPE_VERSION_FAR), default=None,
+                    help="the recipe the plan builds (default: none written, today's %s)" % recipe.RECIPE_VERSION)
     a = ap.parse_args(argv)
     given = [tuple(x.split("=", 1)) if "=" in x else (None, x) for x in a.device]
     try:
-        s = make(a.plan_dir, given, a.solver, a.scratch)
+        s = make(a.plan_dir, given, a.solver, a.scratch, a.recipe)
     except (Refused, entry.InputRefused, OSError, KeyError, ValueError) as x:
         print("SAMPLES REFUSED %s %s" % (a.plan_dir, str(x)[:600].replace("\n", " ")))
         return 2

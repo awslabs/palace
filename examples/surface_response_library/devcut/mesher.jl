@@ -97,8 +97,63 @@ function gap_level_boxes(boxes, r, gdiv; fixed=false)  # FIXED: GDIV is 1 (the s
     return out
 end
 
+# THE FAR RECIPE'S TWO JOB TOKENS (devcut/mesh.py Worker.job; absent: today's recipe): the 17th, the far form of the
+# cut (FAR_FORMS: "law", "faced-sheet", or "today": today's far mesh; far_plane_sizes); the 18th, the path of
+# MODEL/slot-ends.json ("-": none), the cure's input: its ends are
+# stations of the OWN plane's thick mesh (the plane at the claim's z; the one plane of a one-plane cut), never of the faced
+# plane's or of the thin mesh.
+const NO_ENDS = Tuple{Float64, Float64}[]
+const FAR_TANGENTS = Dict{String, Any}()   # the far-mesh law's tangent check (far_law.jl) of each mesh file of a job
+const FAR_FORMS = ("law", "faced-sheet", "today")   # devcut/recipe.py FAR_LAW, FAR_FACED_SHEET, FAR_TODAY
+own_plane(d) = let f = JSON.parsefile(joinpath(d, "facts.json"))
+    only(q["name"] for q in f["planes"] if abs(Float64(q["z"]) - Float64(f["claim_z"])) < 1.0e-6)
+end
+read_ends(path) = path == "-" ? NO_ENDS :
+    [(Float64(q[1]), Float64(q[2])) for q in JSON.parsefile(path)["ends"]]
+# THE FAR FORMS' SIZES OF ONE PLAN MESH (window_validation/far_law.jl: the law, far_sheet_factors): for the far form
+# FORM of the cut in folder D, its plane PNAME meshed from the polygon set PTH at today's r and t: (the law of the mesh's
+# stations, or nothing; the factor of its first row and vertex ladder; the factor of its column size; its record). The
+# cap of tau: the region's plan size max (the 15th token: the recipe's cap ladder) or, absent, its first rung 2^(-1/2) R.
+function far_plane_sizes(form, d, pname, pth, r, t, cap, gdiv, gfix, b11)
+    form == "today" && return nothing, 1.0, 1.0, nothing
+    f = JSON.parsefile(joinpath(d, "facts.json"))
+    ps = JSON.parsefile(joinpath(d, "pset-thick.json"))
+    R = Float64(ps["MatchingRadius"])
+    dz = abs(only(Float64(q["z"]) for q in f["planes"] if q["name"] == pname) - Float64(f["claim_z"]))
+    capl = isnan(cap) ? 2.0^(-0.5) * R : cap
+    steps = [Float64(ps["Process"]["MetalThickness"])]   # (b): the film and the over-etch
+    Float64(ps["Process"]["Overetch"]) > 0.0 && push!(steps, Float64(ps["Process"]["Overetch"]))
+    sizes = [b[5] / (gfix || isnan(gdiv) ? 1.0 : gdiv) for b in read_local_boxes(pth)]   # (c): this mesh's gap boxes
+    gap = get(only(q["narrowest"] for q in f["planes"] if q["name"] == pname), "gap", nothing)
+    w = gap === nothing ? nothing : get(gap, "width", nothing)
+    rowf, colf, film, band, ratio = PolygonWindowMesh.far_sheet_factors(form, dz, R, r, t, capl, steps, sizes,
+                                                                        w === nothing ? nothing : Float64(w), b11)
+    law = form == "law" ? (
+        claim=[(Float64(q[1]), Float64(q[2])) for q in f["claim_pts"]], dz=dz, R=R,
+        box=(Float64(ps["Box"]["X"][1]), Float64(ps["Box"]["Y"][1]), Float64(ps["Box"]["X"][2]), Float64(ps["Box"]["Y"][2])),
+        cap=capl, t0=t) : nothing
+    return law, rowf, colf, Dict("dz_um" => dz, "row_factor" => rowf, "size_ratio_at_sheet" => ratio,
+                                 "row_factor_before_gap_band" => film, "row_factor_before_narrow_gap" => band,
+                                 "narrowest_gap_um" => w, "column_factor" => colf)
+end
 function thick(pth, r, t, out, vcz; snap=NaN, b11=false, roundoff=false, cw=false, law=:today, ladder=NaN,
-               gdiv=NaN, gfix=false, zmax=NaN, cap=NaN, wall_end=NaN)
+               gdiv=NaN, gfix=false, zmax=NaN, cap=NaN, wall_end=NaN, ends=NO_ENDS, far_law=nothing)
+    PolygonWindowMesh.CURE_ENDS[] = ends   # the far recipe's cure: the owned stretches' ends in this mesh (none: today's)
+    PolygonWindowMesh.CURE_RECORD[] = PolygonWindowMesh.CURE_ZERO
+    PolygonWindowMesh.FAR_LAW[] = far_law   # the far-mesh law of this mesh (far_plane_sizes; nothing: none)
+    PolygonWindowMesh.FAR_TANGENT[] = PolygonWindowMesh.FAR_TANGENT_ZERO
+    try
+        result = thick_mesh(pth, r, t, out, vcz; snap=snap, b11=b11, roundoff=roundoff, cw=cw, law=law, ladder=ladder,
+                            gdiv=gdiv, gfix=gfix, zmax=zmax, cap=cap, wall_end=wall_end)
+        far_law === nothing || (FAR_TANGENTS[out] = PolygonWindowMesh.FAR_TANGENT[])
+        return result
+    finally
+        PolygonWindowMesh.CURE_ENDS[] = NO_ENDS
+        PolygonWindowMesh.FAR_LAW[] = nothing
+    end
+end
+function thick_mesh(pth, r, t, out, vcz; snap=NaN, b11=false, roundoff=false, cw=false, law=:today, ladder=NaN,
+                    gdiv=NaN, gfix=false, zmax=NaN, cap=NaN, wall_end=NaN)
     return mesh_polygon_window(
         read_polygon_set(pth),
         r,
@@ -146,7 +201,7 @@ println("READY")
 flush(stdout)
 for line in eachline(stdin)
     parts = split(strip(line))
-    length(parts) in 8:16 || continue  # NL-R7: 11th the row law, 12th the vertex ladder's r; 13th the gap field; 14th zmax; 15th cap; 16th wall end
+    length(parts) in 8:18 || continue  # NL-R7: 11th the row law, 12th the vertex ladder's r; 13th the gap field; 14th zmax; 15th cap; 16th wall end; 17th far form; 18th cure ends
     d, tag = parts[1], parts[2]
     r, t, lcf, lcfar, vcz = parse.(Float64, parts[3:7])
     b11 = parse(Int, parts[8]) == 1
@@ -158,7 +213,10 @@ for line in eachline(stdin)
     gdiv = length(parts) >= 13 && !gfix ? parse(Float64, parts[13]) : NaN  # "NaN": none
     zmax = length(parts) >= 14 ? parse(Float64, parts[14]) : NaN  # the 14th: P10BC-R85 (2)'s wall bound (um)
     cap = length(parts) >= 15 ? parse(Float64, parts[15]) : NaN  # the 15th: P10BC-R100's region plan size max (um)
-    wall_end = length(parts) == 16 ? parse(Float64, parts[16]) : NaN  # the 16th: BF-R11, R14's wall-end bound (um)
+    wall_end = length(parts) >= 16 ? parse(Float64, parts[16]) : NaN  # the 16th: BF-R11, R14's wall-end bound (um)
+    far = length(parts) >= 17 ? String(parts[17]) : nothing   # the 17th: the far recipe's form (absent: today's recipe)
+    far === nothing || far in FAR_FORMS || error("the far form $(far) is not one of $(FAR_FORMS)")
+    ends = length(parts) == 18 ? read_ends(parts[18]) : NO_ENDS   # the 18th: the cure's ends (the far recipe)
     thickset = name -> joinpath(d, vz ? replace(name, r"\.json$" => ".vz.json") : name)
     rec = Dict{String, Any}(
         "radial_um" => r,
@@ -176,16 +234,22 @@ for line in eachline(stdin)
         "gap_field" => gfix ? "fixed" : isnan(gdiv) ? nothing : gdiv,
         (isnan(zmax) ? () : ("z_interval_max_um" => zmax,))...,
         (isnan(cap) ? () : ("region_size_max_um" => cap,))...,
-        (isnan(wall_end) ? () : ("wall_end_extent_um" => wall_end,))...
+        (isnan(wall_end) ? () : ("wall_end_extent_um" => wall_end,))...,
+        (far === nothing ? () : ("far_form" => far, "cure_ends" => length(ends)))...
     )
     planes = [p for p in ("L1", "L2") if isfile(joinpath(d, "pset-plane-$(p).json"))]
+    far_sizes = far === nothing ? Dict{String, Any}() : Dict{String, Any}(   # the far recipe's sizes of each plan mesh
+        p => far_plane_sizes(far, d, p, thickset(length(planes) == 2 ? "pset-plane-$(p).json" : "pset-thick.json"),
+                             r, t, cap, gdiv, gfix, b11) for p in (length(planes) == 2 ? planes : [own_plane(d)]))
+    sizes_of(p) = get(far_sizes, p, (nothing, 1.0, 1.0, nothing))   # (the law, the row factor, the column factor, record)
+    far in ("law", "faced-sheet") && (rec["far_planes"] = Dict(p => v[4] for (p, v) in far_sizes))
     if length(planes) == 2
         rec["thick_planes"] = Dict(
             p => run_one(
                 () -> thick(
                     thickset("pset-plane-$(p).json"),
-                    r,
-                    t,
+                    r * sizes_of(p)[2],   # the far recipe's row factor (1: today's)
+                    t * sizes_of(p)[3],   # its column factor (1: today's)
                     joinpath(d, "thick-$(tag)-plane-$(p).msh2"),
                     vcz;
                     snap=SNAP_PER_PLANE_UM,
@@ -193,12 +257,14 @@ for line in eachline(stdin)
                     roundoff=COLLINEAR_ROUNDOFF,
                     cw=cw,
                     law=law,
-                    ladder=ladder,
+                    ladder=ladder * sizes_of(p)[2],
                     gdiv=gdiv,
                     gfix=gfix,
                     zmax=zmax,
                     cap=cap,
-                    wall_end=wall_end
+                    wall_end=wall_end,
+                    ends=(isempty(ends) || p != own_plane(d) ? NO_ENDS : ends),   # the own plane's mesh alone
+                    far_law=sizes_of(p)[1]
                 )
             ) for p in planes
         )
@@ -235,10 +301,15 @@ for line in eachline(stdin)
                 gfix=gfix,
                 zmax=zmax,
                 cap=cap,
-                wall_end=wall_end
+                wall_end=wall_end,
+                ends=ends,
+                far_law=(far === nothing ? nothing : sizes_of(own_plane(d))[1])   # one plan mesh: the own plane's
             )
         )
     end
+    isempty(FAR_TANGENTS) || (rec["far_tangent"] =   # the far-mesh law's tangent check of each thick mesh file
+        Dict(basename(k) => Dict(string(a) => b for (a, b) in pairs(v)) for (k, v) in FAR_TANGENTS))
+    empty!(FAR_TANGENTS)
     rec["thin"] = run_one(
         () -> mesh_thin_window(
             joinpath(d, "pset-thin.json"),

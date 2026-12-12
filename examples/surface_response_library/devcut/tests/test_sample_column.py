@@ -23,7 +23,8 @@ class SampleColumn(unittest.TestCase):
         self.assertEqual([buildlist.sample_word(x) for x in legs], ["-", "-", "level3", "gap", "count"])
         self.assertEqual(build_library.GAP_CHECK_LEG, buildlist.GAP_CHECK_LEG)   # one spelling of the leg's name
         self.assertEqual(build_library.LEG_OF_LEVEL["cr4"], buildlist.THIRD_LEVEL_LEG)   # and of the third level's leg
-        self.assertEqual(set(buildlist.SAMPLE_WORDS.values()), {"count", "gap", "level3", "order"})   # 'order': B5's legs
+        self.assertEqual(set(buildlist.SAMPLE_WORDS.values()), {"count", "gap", "level3", "order", "far"})   # 'order': B5's
+        # legs; 'far': the far recipe's far check leg (a plan of today's recipe holds none)
         self.assertEqual({buildlist.sample_word(x) for x in buildlist.ORDER_LEGS}, {"order"})   # P10BC-R104 (3)
 
     def test_a_model_with_three_levels_and_its_gap_check_leg(self):

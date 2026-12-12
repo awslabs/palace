@@ -1025,8 +1025,8 @@ public:
     return sum / static_cast<double>(element_boxes.size());
   }
 
-  // The index of a coordinate's cell on a grid of cells of length h > 0: floor(x / h), kept
-  // a double (an integer value or an infinity: no cast, so that any h serves).
+  // floor(x / h): x's cell on a grid of cells of length h > 0, a double (an integer or an
+  // infinity: any h serves); the cell tests need IEEE division and floor (this file's end).
   static double CellIndex(double x, double h) { return std::floor(x / h); }
 
   // Whether a box widened by `tolerance` meets the cell `cell` (CellIndex an axis), on
@@ -1395,7 +1395,7 @@ private:
   // each) is sent to the ranks whose routing boxes contain it within `tolerance`; the
   // candidate ranks answer with `answer_size` values per query (filled by `Answer` from
   // the received coordinates), gathered here per (point, candidate rank). One call = one
-  // round of the blocked exchange (round 3 M1): `points` is the round's slice. By cell
+  // round of the blocked exchange: `points` is the round's slice. By cell
   // (each null where unused): `first_cells`, a slice point's cell that it learns (null: the
   // point has none): it goes to every rank whose routing boxes meet the cell; `cell_ranks`,
   // a slice point's cell's ranks (increasing): it goes to those whose boxes contain it.
@@ -1993,5 +1993,11 @@ MaxwellLineCoverage ResolveMaxwellLineCoverage(
     MaxwellLineUncovered *uncovered = nullptr);
 
 }  // namespace palace
+
+// CellIndex and BoxMeetsCell need the division and the floor rounded as IEEE 754 says: a
+// fast-math build (which may take x / h as x times 1 / h) is refused.
+#if defined(__FAST_MATH__)
+#error "The point locator's cells need IEEE division and floor: compile without -ffast-math"
+#endif
 
 #endif  // PALACE_MODELS_SURFACE_RESPONSE_LOCATOR_HPP

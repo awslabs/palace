@@ -887,10 +887,12 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     mode followed by its fingerprint with the lumped ports' |EPR|). A Maxwell batch's rows
     carry their settled test's records. The image bar of a sample on its element (1e-10 x
     the element's scale + 64 ulps) is one function, `ElementPointLocator::ImageOffAndBar`,
-    for the locators and the serving. A KNOWN LIMIT, repaired in the next change: the settled
-    test's served-set term counts the whole weight of a served section run of which one piece
-    changed its serving between two levels, so on long runs a row can read `MARGINAL`
-    (`MOVING: OWNERS-CHANGED`) where it is settled: more cautious, never the reverse.
+    for the locators and the serving. Where the served set changed, its term weighs a served
+    section run of two pieces of places or more by its changed pieces alone, counted
+    cautiously (a piece takes the whole station sums of every sub-interval it overlaps and its
+    run's thin energy by that share; the changed pieces of one run at most the run's whole
+    weight), not by the whole run. The count is cautious: a row near the bar can read
+    `MARGINAL` where an exact count would read `RESOLVED-INTERIM`, never the reverse.
     Switch-off outputs unchanged.
   - IDENTIFICATION v2, THE SERVING'S SAMPLE ON ITS ELEMENT: THE IMAGE DECIDES (lane
     idv2-census, named edits E-21, E-21a, E-21b, E-21c; rulings CN-R48, CN-R50, CN-R51):
@@ -2492,6 +2494,59 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     `POCKET_WALL_TOL` 0.25 um (gate G6's prism deviation: the device's pocket wall slopes by up to 0.25
     um), 1e-12 um2 (the floors' hit test: NONE, numerical),
     `DIE_SLICE_UM` and `DIE_SLOPE_UM` (B13's). No new constant. No Palace code or output changes.
+  - A FREE-STANDING METAL PLANE IS READ AS WHAT IT IS (no model that builds changes): the
+    device-cut builder's device step read every level of flat metal triangles as a plane with a
+    substrate side and ended `DEVICE REFUSED` (a minimum over an empty set) on a device whose air
+    bridges' tops touch no substrate. A level none of whose own flat metal triangles has a vertex in
+    a substrate tetrahedron is now a free-standing metal plane, saved apart as `free_planes_json` (its
+    z, its triangles, their area; at any count of triangles) and only on a device that has one, so
+    the saved device of every other device is unchanged; it is not one of the planes (`planes_json`),
+    whose readers mean a plane with a substrate side. A substrate-touched level of fewer than ten
+    flat triangles is still not read (the existing count rule, named). No Palace code or output
+    changes.
+  - FREE-STANDING METAL IN A MODEL'S BOX ENDS THE MODEL BY NAME (no model that builds changes): a
+    model holds metal on its planes only. The window now reads, once on its final box at its depth
+    rung, the pieces of metal that hold a free-plane triangle (a bridge's top with its legs): one
+    of their triangles meeting the box's open interior ends the model NOT-BUILT `MESH-GATE`
+    `FREE-METAL`, the rung in its words (at R = 1.9 um a top 10 um above the plane lies above the
+    box at the rungs 3 R and 3.5 R, 8.38 and 9.33 um, and inside it from 4 R, 10.28 um; a leg inside
+    the box's plan is inside at every rung). A claim on a free-standing plane ends NOT-BUILT
+    `MESH-GATE` `FREE-PLANE` at the cut, its frame kept and nothing else cut. Their places are served
+    as the product serves an unbuilt model's. Only a bridge with a FLAT top is read: a top that is
+    not flat is no free plane, and a box holding it is built without it. Straight edges under a
+    bridge are served as plain straight edges: the bridge lies above the sections' box and above
+    the 3D box at the rungs 3 R and 3.5 R. No Palace code or output changes.
+
+  - THE FAR RECIPE `p10b-recipe-13` (version-2 name `-14`) beside today's `p10b-recipe-11` / `-12`,
+    which stays the default and whose meshes do not change: a plan builds it only when its
+    `samples.json` names it (`samples --recipe`). THE CUT'S CURE: the mesh step writes both ends of
+    every owned segment (the claim's where the problem gives no owned rows: `slot-ends.json`); every
+    thick mesh job carries the far form and the ends (the job's 17th and 18th tokens) and the own
+    plane's mesh takes each end inside a metal curve as a station (`far_law.jl`), an end within
+    3 q / sqrt 2 of the curve, q = 1e-6 um the snap's quantum (the bound of the end's and the
+    edge's roundings: `CURE_TOL_UM`). THE FAR FORM of a cut
+    is one function of data read before the base attempt, `recipe.far_form` (the cut's junction-gap
+    class and whether it holds a facing sheet), by one table `recipe.FAR_FORM_TABLE`:
+    the class and a cut whose facing sheet holds an edge take `faced-sheet`, any other cut `law`.
+    One table a recipe version: `build.json` records it and the entry writer refuses a far build of
+    another table (RECIPE). `law` grades the stations along the metal edges with the distance from the
+    served neighbourhood or the wall (slope 1/2, under the recipe's caps; a subset of the cured
+    stations, no end dropped) and coarsens a faced sheet's rows by powers of two; `faced-sheet` coarsens
+    the faced sheet alone, its column size capped at a quarter of its narrowest gap (`mesher.jl
+    far_plane_sizes`). THE NET: the far form is tried once, at the first depth and cap rungs (no retry
+    of the base, a level or the gap check leg; no wall-end walk or wall-row retry; a join decided by the
+    front stays the model's own); a model it does not build is built by today's far mesh with the cure
+    through today's whole ladder (`build.far_first_try`). `build.json` `far` records the form asked and
+    built, `net`, the first try's cause and summary, and the cure's count over the build's meshes
+    (`cure`: the ends matched and unmatched with their distance, the shortest interval); the mesh step
+    prints one `FAR` line (`cure m/n`). THE FAR CHECK on the plan's check sample: a model built in its
+    far form takes one more mesh in its second build, the passing attempt's numbers by today's far mesh
+    with the cure (`build.far_check_leg`; its readings kept beside the build's sizes), leg
+    `thick-farcheck`, the build list's word `far`; the entry reads the change of level r's wall trace
+    and of each lift against it (bar `GAP_CHECK_BARS` on SA and MS, MA recorded): a miss is NOT-BUILT,
+    cause `CONVERGENCE`, chain `farcheck:<Type>:<change>`; the plan's optional `far-net.json` names the
+    ranks the prepare builds again by today's far mesh with the cure (`build.json` far: net
+    `post-solve`). No Palace code or output changes.
 
   - THE BUILD LIST'S 20th COLUMN `sample` (P10BC-R102, R104 (1)): one word a leg row of the device-cut
     builder's build list, read by the run harness (a model with a row not `-` keeps its full records
@@ -3473,10 +3528,7 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     boxes hold the point; the same owner, element and reference coordinates for every point,
     to the bit, at any cell length (`DistributedPointLocator`'s `cell_length`; the length
     from the mesh is 4 times the least over the ranks of a rank's mean element-box extent).
-    The old route keeps the routing boxes' candidates. A search that throws on one rank
-    while answering, and a contour point of the old route that no rank located, now stop
-    every rank with the same words (the domain-boundary exclusion's notch section hung at 4
-    and 8 ranks).
+    The old route keeps the routing boxes' candidates.
 
   - THE SECTION PASS'S SHAPES ONCE A POINT FOR EVERY PART on the Maxwell route of
     identification v2: a section piece's values of all the parts of a batch (the real and
@@ -3649,7 +3701,28 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     on one process, this step takes 1.6 s instead of 3.6 s.
     [PR 1334](https://github.com/awslabs/palace/pull/1334).
 
+  - THE SERVING'S CUT-CELL RULES AND MAXWELL CELL ENERGIES, CHEAPER WITH EVERY OUTPUT
+    UNCHANGED: after the solve, identification v2 builds the cut-cell rules of the elements
+    near the metal's edges and integrates each field's energy on them. A sub-element's ball
+    now forms the slots' minimum distances in one pass over its segments (the minimum a slot,
+    then the best two) instead of one pass a slot, and hands its children only the segments
+    within its reach; a sampled point reads that list (the indicator's tree for a long one);
+    the segments' candidate grid is read by one walk of its sorted cells; an element whose
+    held rules are kept takes them instead of copying every point. The Maxwell cells'
+    integrand reads an element's dofs once for both parts, keeps the Nedelec reference
+    shapes of a rule point (at most 16 MiB a process; a point past it is evaluated as
+    before), and on a first-order simplex takes the Jacobian's inverse and the weight once
+    an element (the same numbers at every point, to the bit). An eigenmode run that serves
+    the new route stages its modes in host memory and releases its eigensolver and
+    operators before the serving, as it does when fields are written. A library file is
+    read by one read of its size. Every output is the same to the bit.
+
 #### Bug Fixes
+
+  - THE POINT LOCATOR'S STOPS ON EVERY RANK: a search that throws on one rank while
+    answering, and a contour point of the old route that no rank located, now stop every
+    rank with the same words (the domain-boundary exclusion's notch section hung at 4 and 8
+    ranks: some ranks stopped while the others waited in the exchange).
 
   - A configuration with `"SynthesisAnchor"` on a lumped port of an adaptive driven sweep with
     circuit synthesis and a self-consistent `"SurfaceResponseCorrection"` (`"CorrectionMode"`

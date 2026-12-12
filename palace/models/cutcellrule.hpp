@@ -53,7 +53,7 @@ class CellIndicator
     std::array<double, 3> lo, hi;
     std::int32_t begin, end, left, right;
   };
-  static constexpr std::size_t kTreeFrom = 64, kTreeLeaf = 8;
+  static constexpr std::size_t kTreeLeaf = 8;
   std::vector<TreeNode> tree;
   std::vector<std::int32_t> tree_order;
   double tree_margin = 0.0;
@@ -65,9 +65,15 @@ public:
                 int slot, int dimension);
 
   double Radius() const { return radius; }
+  double TieTolerance() const { return tie_tolerance; }
   int Slot() const { return slot; }
   int Dimension() const { return dimension; }
   bool Empty() const { return segments.empty(); }
+  std::size_t Size() const { return segments.size(); }
+  int SegmentSlot(std::size_t k) const { return segments[k].slot; }
+
+  // Above this many segments the indicator keeps its tree of boxes (Nearest descends it).
+  static constexpr std::size_t kTreeFrom = 64;
 
   // The indicator at a physical point.
   bool Contains(const double *x) const;
@@ -81,11 +87,8 @@ public:
   // undecided (0), by the 1-Lipschitz distances to the owned and the other slots.
   int Classify(const double *c, double r) const;
 
-  // Classify's minima at c for each of `slots` (the segments of slots[i] in owned[i], the
-  // others in other[i]) and its decision from one slot's minima: Classify(c, r) =
-  // Decide(owned, other, r) with this cell's own slot's minima.
-  void SlotMinima(const double *c, const std::vector<int> &slots,
-                  std::vector<double> &owned, std::vector<double> &other) const;
+  // Classify's decision from the minimum distance at the ball's centre to the owned slot's
+  // segments and to the others' (Classify(c, r) = Decide(owned, other, r)).
   int Decide(double owned, double other, double r) const;
 
   // The same cell with only the segments within radius + 2 r of c: exact for the
@@ -113,6 +116,18 @@ enum class Mode
 // The field's rule order on a sub-element for a field of order p: 2p - 2 on an affine
 // element, plus the order of |J| on a curved one (as Palace's own rule adds it).
 int FieldRuleOrder(int field_order, const mfem::ElementTransformation &T);
+
+// ONE JACOBIAN AT EVERY POINT: true for a triangle or a tetrahedron in its own dimension
+// whose isoparametric transformation is of order 1 on MFEM's Linear2DFiniteElement,
+// Linear3DFiniteElement, H1_TriangleElement, H1_TetrahedronElement, L2_TriangleElement or
+// L2_TetrahedronElement. Their reference gradients (CalcDShape) are constants, or Ti du
+// with every entry of du 2, -2 or a zero whose sign alone depends on the point (the
+// Chebyshev basis (1, 2x - 1), (0, 2) at order 1); a zero's sign cannot change a nonzero
+// sum, difference or product, and nothing divides by such a zero. So the Jacobian, its
+// inverse and its weight hold the same nonzero numbers at every point of the element, and
+// a value formed from those of one point differs from the value formed from another's at
+// most in the sign of a zero.
+bool HasPointIndependentJacobian(const mfem::ElementTransformation &T);
 
 // THE ROUTINE: the rules of one simplex element (tetrahedron or triangle) at levels 2 and 3
 // for the cell. Returns false (and empty rules) when the element does not meet the cell.
@@ -142,9 +157,14 @@ struct PartitionWork
 // THE ROUTINE FOR SEVERAL OWNED SLOTS AT ONCE (PRUNED; ruling WR-R33): rules[i] and the
 // return's [i] = BuildElementRules(T, the cell of `cell`'s segments owning slots[i], ...)
 // BIT FOR BIT (`cell`'s own slot is not read), the geometry formed once for every slot: the
-// root ball's near segments, each sub-element ball's minima per slot (SlotMinima), each
-// sampled point's nearest distance and foot (Nearest); a sub-element is refined while a
-// slot leaves it undecided and carries the slots it is undecided for. Slots distinct.
+// root ball's near segments; at each sub-element ball, in one pass over the segments it
+// reads, the minimum distance a slot, then the best and the second best over the slots (a
+// slot's `other` is the best of the slots that are not its own); each sampled point's
+// nearest distance and foot (Nearest's); a sub-element is refined while a slot leaves it
+// undecided and carries the slots it is undecided for. A refined ball hands its children
+// the segments within radius + 2 r + tie_tolerance of its centre, and a child whose ball
+// lies inside that reach reads only those (a segment beyond the reach decides nothing and
+// is nearest to no point inside the child's ball). Slots distinct.
 std::vector<bool> BuildSlotRules(mfem::ElementTransformation &T, const CellIndicator &cell,
                                  const std::vector<int> &slots, int rule_order,
                                  std::vector<ElementRules> &rules, PartitionWork &work);
@@ -173,14 +193,16 @@ using Permittivity = std::function<void(int attribute, mfem::DenseMatrix &epsilo
 // nodal basis is an LU solve. A kept value holds the bits of the one evaluation
 // (FiniteElement::CalcDShape, with CalcShape for a transformation's element): the objects
 // that reach the cell matrix are simplices' (ElementMap verifies it first), owned by their
-// collection for the whole pass, and their values depend on the point alone.
+// collection for the whole pass, and their values depend on the point alone. A table of
+// vector shapes keeps CalcVShape of a vector-valued element the same way (the Maxwell
+// cells' integrand: Nedelec elements of simplices, owned by their space's collection).
 class ReferenceValueTable
 {
 public:
   struct Values
   {
     mfem::Vector shape;        // CalcShape (a table made with shapes only)
-    mfem::DenseMatrix dshape;  // CalcDShape
+    mfem::DenseMatrix dshape;  // CalcDShape (CalcVShape in a table of vector shapes)
   };
 
   // The points kept at most: 120,000 points of the field's values take about 0.1 GB at 35
@@ -190,8 +212,19 @@ public:
 
   explicit ReferenceValueTable(bool with_shape) : with_shape(with_shape) {}
 
+  // A TABLE OF A VECTOR-VALUED ELEMENT'S REFERENCE SHAPES (CalcVShape at the point:
+  // VectorShape) under a byte law: it keeps at most max_bytes of entries (each the
+  // shapes' doubles and about the entry's own bytes); a point past it is evaluated at each
+  // call (the same bits), counted.
+  static ReferenceValueTable VectorShapes(std::size_t max_bytes);
+
   // The values of fe at ip (valid until the next call evaluated past the cap).
   const Values &Get(const mfem::FiniteElement &fe, const mfem::IntegrationPoint &ip);
+
+  // The reference vector shapes of fe at ip in a table of vector shapes (valid until the
+  // next call evaluated past the cap).
+  const mfem::DenseMatrix &VectorShape(const mfem::FiniteElement &fe,
+                                       const mfem::IntegrationPoint &ip);
 
   // The element transformation's values at ip from the kept values of its element fe (a
   // table made with shapes) and its point matrix P: IsoparametricTransformation's own steps
@@ -217,7 +250,10 @@ private:
   std::unordered_map<Key, Values, KeyHash> table;
   Values scratch;
   bool with_shape;
+  bool vector_shapes = false;
+  std::size_t max_bytes = 0, kept_bytes = 0;
   std::size_t past_cap = 0;
+  static Key KeyOf(const mfem::FiniteElement &fe, const mfem::IntegrationPoint &ip);
 };
 
 // CALLER 1, THE BUILDERS' LEGS: at levels 2 and 3, the cell matrix M_ij = 1/2 INTEGRAL over
