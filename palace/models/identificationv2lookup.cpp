@@ -684,8 +684,67 @@ bool LibraryLookup::MapGroups(LookupCandidate &c, const LookupOwner3D &owner,
   return true;
 }
 
+std::vector<LibraryLookup::Pair3D> LibraryLookup::Pairs3D(const LookupOwner3D &owner) const
+{
+  std::vector<Pair3D> pairs;
+  // Decided before any search (8.1, 8.2): no pair is tested.
+  if (owner.tier == split::kTierRawTruncCond || owner.own_count ||
+      (owner.substrate_side != 1 && owner.substrate_side != -1))
+  {
+    return pairs;
+  }
+  const auto &p = owner.problem;
+  if (const auto failed = CheckProblem3D(p); !failed.empty())
+  {
+    throw LookupInputError("identification v2 lookup: owner " +
+                           std::to_string(owner.owner) + "'s problem: " + failed);
+  }
+  // M2 (7.3): the bucket, the finder's window (wider than its admission by the first
+  // number: it only adds candidates), the admission; the exact distance of each admitted
+  // pair is Decide3D's.
+  const double t = kMatchingToleranceR, window = 2.0 * (t + 2.0e-7);
+  const auto bucket = buckets3d_.find(BucketKey3D(p, t));
+  for (std::size_t im = 0; bucket != buckets3d_.end() && im < p.readings.size(); im++)
+  {
+    const auto &rows = bucket->second;
+    const auto f = FinderNumbers3D(p, static_cast<int>(im));
+    auto it = std::lower_bound(rows.begin(), rows.end(), f.V.at(0) - window,
+                               [](const Reading3DRow &r, double v) { return r.v0 < v; });
+    for (; it != rows.end() && it->v0 <= f.V.at(0) + window; ++it)
+    {
+      if (FinderAdmits3D(finders_[it->entry][it->reading], f, t))
+      {
+        pairs.push_back({it->entry, it->reading, static_cast<std::int32_t>(im)});
+      }
+    }
+  }
+  return pairs;
+}
+
+Decision LibraryLookup::Decide3D(const Problem3D &owner, const Problem3D &entry,
+                                 std::int32_t reading, std::int32_t i_m)
+{
+  return Within3D(owner, i_m, entry, reading, kMatchingToleranceR);
+}
+
 LookupAnswer LibraryLookup::Find3D(const LookupOwner3D &owner,
                                    const PlaneMetalFunction &metal)
+{
+  const std::vector<Pair3D> pairs = Pairs3D(owner);
+  std::vector<Decision> decisions;
+  decisions.reserve(pairs.size());
+  for (const Pair3D &pair : pairs)
+  {
+    decisions.push_back(Decide3D(owner.problem, *library_.entries[pair.entry].problem,
+                                 pair.reading, pair.i_m));
+  }
+  return Find3D(owner, metal, pairs, decisions);
+}
+
+LookupAnswer LibraryLookup::Find3D(const LookupOwner3D &owner,
+                                   const PlaneMetalFunction &metal,
+                                   std::span<const Pair3D> tested,
+                                   std::span<const Decision> decisions)
 {
   LookupAnswer answer;
   const auto decided = [&answer](LookupReason reason, const std::string &cause)
@@ -714,34 +773,24 @@ LookupAnswer LibraryLookup::Find3D(const LookupOwner3D &owner,
     throw LookupInputError("identification v2 lookup: owner " +
                            std::to_string(owner.owner) + "'s problem: " + failed);
   }
-  // M2 (7.3): the bucket, the finder's window (wider than its admission by the first
-  // number: it only adds candidates), the admission, then the exact distance per pair.
-  const double t = kMatchingToleranceR, window = 2.0 * (t + 2.0e-7);
-  std::map<std::size_t, std::vector<ReadingPair>> matched;
-  const auto bucket = buckets3d_.find(BucketKey3D(p, t));
-  for (std::size_t im = 0; bucket != buckets3d_.end() && im < p.readings.size(); im++)
+  // The pairs within t by entry, and those refused as input, in Pairs3D's order.
+  if (tested.size() != decisions.size())
   {
-    const auto &rows = bucket->second;
-    const auto f = FinderNumbers3D(p, static_cast<int>(im));
-    auto it = std::lower_bound(rows.begin(), rows.end(), f.V.at(0) - window,
-                               [](const Reading3DRow &r, double v) { return r.v0 < v; });
-    for (; it != rows.end() && it->v0 <= f.V.at(0) + window; ++it)
+    throw std::logic_error(
+        "identification v2 lookup: Find3D's reading pairs and decisions differ in number");
+  }
+  std::map<std::size_t, std::vector<ReadingPair>> matched;
+  for (std::size_t k = 0; k < tested.size(); k++)
+  {
+    const Pair3D &pair = tested[k];
+    if (decisions[k].within)
     {
-      if (!FinderAdmits3D(finders_[it->entry][it->reading], f, t))
-      {
-        continue;
-      }
-      const auto d = Within3D(p, static_cast<int>(im), *library_.entries[it->entry].problem,
-                              it->reading, t);
-      if (d.within)
-      {
-        matched[it->entry].push_back({it->reading, static_cast<std::int32_t>(im)});
-      }
-      else if (d.cause == static_cast<std::uint8_t>(Cause3D::kInput))
-      {
-        answer.refused.push_back({static_cast<std::int64_t>(it->entry), it->reading,
-                                  static_cast<std::int64_t>(im)});
-      }
+      matched[pair.entry].push_back({pair.reading, pair.i_m});
+    }
+    else if (decisions[k].cause == static_cast<std::uint8_t>(Cause3D::kInput))
+    {
+      answer.refused.push_back({static_cast<std::int64_t>(pair.entry), pair.reading,
+                                static_cast<std::int64_t>(pair.i_m)});
     }
   }
   std::vector<std::size_t> within;

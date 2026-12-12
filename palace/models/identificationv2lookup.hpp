@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -198,6 +199,23 @@ class LibraryLookup
 public:
   LibraryLookup(const Library &library, LookupOptions options, ContactsFunction contacts);
   LookupAnswer Find3D(const LookupOwner3D &owner, const PlaneMetalFunction &metal);
+  // FIND3D IN TWO STEPS, for a caller that decides the reading pairs elsewhere (the
+  // wiring's spread over the ranks, identificationv2handover.cpp). Pairs3D: the reading
+  // pairs Find3D decides for this owner, in Find3D's order (none for an owner decided
+  // before any search); it throws Find3D's LookupInputError for an owner's problem that
+  // fails its check. Decide3D: one pair's decision, the call Find3D makes (pure). Find3D
+  // with the owner's pairs and decisions[k] = Decide3D of pairs[k]: Find3D's answer; the
+  // Find3D above is these three steps.
+  struct Pair3D
+  {
+    std::size_t entry = 0;
+    std::int32_t reading = 0, i_m = 0;
+  };
+  std::vector<Pair3D> Pairs3D(const LookupOwner3D &owner) const;
+  static Decision Decide3D(const Problem3D &owner, const Problem3D &entry,
+                           std::int32_t reading, std::int32_t i_m);
+  LookupAnswer Find3D(const LookupOwner3D &owner, const PlaneMetalFunction &metal,
+                      std::span<const Pair3D> tested, std::span<const Decision> decisions);
   LookupAnswer FindStation(const LookupStation &station,
                            std::int64_t *pairs_tested = nullptr) const;
   const Library &library() const { return library_; }

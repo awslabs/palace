@@ -241,6 +241,188 @@ StationAnswers AnswerStations(const LibraryLookup &lookup,
   return out;
 }
 
+void PackProblem3D(SpreadWriter &w, const Problem3D &p)
+{
+  // A structured binding a type: a member added to one of them fails to compile here.
+  const auto &[kind, profile, dz, cut_R, lab, cond, maxdepth, own, ground, readings, k] = p;
+  w.Put(kind), w.Put(profile), w.Put(dz), w.Put(cut_R);
+  w.PutVector(lab), w.PutVector(cond), w.PutVector(maxdepth), w.PutVector(own);
+  w.PutVector(ground);
+  w.Put<std::uint64_t>(readings.size());
+  for (const Reading3D &r : readings)
+  {
+    const auto &[O, M, a, b, s_off, s, occ, dn, oc] = r;
+    w.Put(O), w.Put(M), w.PutVector(a), w.PutVector(b), w.PutVector(s_off);
+    w.PutVector(s), w.Put(occ), w.Put(dn), w.Put(oc);
+  }
+  const auto &[K, cause, frame_M, frame_O, box, corners, w_um] = k;
+  w.Put(K), w.Put(cause), w.Put(frame_M), w.Put(frame_O), w.Put(box), w.Put(corners);
+  w.Put(w_um);
+}
+
+Problem3D UnpackProblem3D(SpreadReader &in)
+{
+  Problem3D p;
+  auto &[kind, profile, dz, cut_R, lab, cond, maxdepth, own, ground, readings, k] = p;
+  kind = in.Get<decltype(kind)>(), profile = in.Get<decltype(profile)>();
+  dz = in.Get<double>(), cut_R = in.Get<double>();
+  lab = in.Vector<std::uint8_t>(), cond = in.Vector<std::int32_t>();
+  maxdepth = in.Vector<double>(), own = in.Vector<std::int32_t>();
+  ground = in.Vector<std::int32_t>();
+  const auto n_readings = in.Get<std::uint64_t>();
+  in.Need(n_readings);  // each reading holds more than a byte: a count past the bytes
+  readings.resize(n_readings);
+  for (Reading3D &r : readings)
+  {
+    auto &[O, M, a, b, s_off, s, occ, dn, oc] = r;
+    O = in.Get<decltype(O)>(), M = in.Get<decltype(M)>();
+    a = in.Vector<double>(), b = in.Vector<double>(), s_off = in.Vector<std::int64_t>();
+    s = in.Vector<double>(), occ = in.Get<decltype(occ)>(), dn = in.Get<decltype(dn)>();
+    oc = in.Get<decltype(oc)>();
+  }
+  auto &[K, cause, frame_M, frame_O, box, corners, w_um] = k;
+  K = in.Get<decltype(K)>(), cause = in.Get<decltype(cause)>();
+  frame_M = in.Get<decltype(frame_M)>(), frame_O = in.Get<decltype(frame_O)>();
+  box = in.Get<decltype(box)>(), corners = in.Get<decltype(corners)>();
+  w_um = in.Get<double>();
+  return p;
+}
+
+std::string Within3DPairsKernel(std::string_view block)
+{
+  // The block: the entries' problems, then each owner's problem and pairs (the entry's
+  // place in the block, the entry's reading, the owner's).
+  SpreadReader in{block};
+  const auto n_entries = in.Get<std::uint64_t>();
+  in.Need(n_entries);  // each problem holds more than a byte
+  std::vector<Problem3D> entries;
+  entries.reserve(n_entries);
+  for (std::uint64_t e = 0; e < n_entries; e++)
+  {
+    entries.push_back(UnpackProblem3D(in));
+  }
+  SpreadWriter w;
+  const auto n_owners = in.Get<std::uint64_t>();
+  for (std::uint64_t o = 0; o < n_owners; o++)
+  {
+    const Problem3D p = UnpackProblem3D(in);
+    const auto n_pairs = in.Get<std::uint64_t>();
+    for (std::uint64_t k = 0; k < n_pairs; k++)
+    {
+      const auto place = in.Get<std::uint32_t>();
+      const auto reading = in.Get<std::int32_t>(), i_m = in.Get<std::int32_t>();
+      const Decision d = LibraryLookup::Decide3D(p, entries.at(place), reading, i_m);
+      w.Put<std::uint8_t>(d.within ? 1 : 0), w.Put<std::uint8_t>(d.cause);
+    }
+  }
+  if (in.at != in.in.size())
+  {
+    throw std::runtime_error("identification v2 lookup: a block of reading pairs holds "
+                             "bytes past its owners");
+  }
+  return std::move(w.out);
+}
+
+std::vector<std::vector<Decision>>
+SpreadDecisions3D(const LibraryLookup &lookup, std::span<const LookupOwner3D> owners,
+                  const std::vector<std::vector<LibraryLookup::Pair3D>> &pairs,
+                  const RootSpread &spread, std::size_t call_bytes)
+{
+  if (pairs.size() != owners.size())
+  {
+    throw std::logic_error("identification v2 lookup: the reading pairs are not one list "
+                           "an owner");
+  }
+  std::vector<std::vector<Decision>> decisions(owners.size());
+  std::uint64_t total = 0;
+  for (const auto &listed : pairs)
+  {
+    total += listed.size();
+  }
+  const auto ranks = static_cast<std::uint64_t>(std::max(1, spread.Size()));
+  const std::uint64_t share = (total + ranks - 1) / ranks;  // a block's pairs
+  const std::size_t block_bytes = std::max<std::size_t>(1, call_bytes / ranks);
+  // The block being packed (its entries' problems, each once, and its owners' problems
+  // and pairs) and the call being filled (its blocks and each block's owners [lo, hi)).
+  SpreadWriter entries, owned;
+  std::map<std::size_t, std::uint32_t> place;  // an entry's place in the block
+  std::uint64_t block_owners = 0, block_pairs = 0;
+  std::size_t block_lo = 0, call_size = 0;
+  std::vector<std::string> call;
+  std::vector<std::array<std::size_t, 2>> range;
+  const auto run_call = [&]()
+  {
+    const std::vector<std::string> replies = spread.Run(SpreadKind::kWithin3DPairs, call);
+    for (std::size_t b = 0; b < replies.size(); b++)
+    {
+      SpreadReader in{replies[b]};
+      for (std::size_t o = range[b][0]; o < range[b][1]; o++)
+      {
+        decisions[o].resize(pairs[o].size());
+        for (Decision &d : decisions[o])
+        {
+          d.within = in.Get<std::uint8_t>() != 0, d.cause = in.Get<std::uint8_t>();
+        }
+      }
+      if (in.at != in.in.size())
+      {
+        throw std::runtime_error("identification v2 lookup: a block's reply holds more "
+                                 "decisions than its pairs");
+      }
+    }
+    call.clear(), range.clear(), call_size = 0;
+  };
+  const auto close_block = [&](std::size_t hi)
+  {
+    SpreadWriter w;
+    w.Put<std::uint64_t>(place.size());
+    w.out += entries.out;
+    w.Put<std::uint64_t>(block_owners);
+    w.out += owned.out;
+    if (!call.empty() && call_size + w.out.size() > call_bytes)
+    {
+      run_call();
+    }
+    call_size += w.out.size();
+    call.push_back(std::move(w.out)), range.push_back({block_lo, hi});
+    entries.out.clear(), owned.out.clear(), place.clear();
+    block_owners = block_pairs = 0, block_lo = hi;
+  };
+  for (std::size_t o = 0; o < owners.size(); o++)
+  {
+    if (pairs[o].empty())
+    {
+      continue;
+    }
+    PackProblem3D(owned, owners[o].problem);
+    owned.Put<std::uint64_t>(pairs[o].size());
+    for (const auto &pair : pairs[o])
+    {
+      const auto [at, added] =
+          place.emplace(pair.entry, static_cast<std::uint32_t>(place.size()));
+      if (added)
+      {
+        PackProblem3D(entries, *lookup.library().entries.at(pair.entry).problem);
+      }
+      owned.Put(at->second), owned.Put(pair.reading), owned.Put(pair.i_m);
+    }
+    block_owners++, block_pairs += pairs[o].size();
+    if (block_pairs >= share || entries.out.size() + owned.out.size() >= block_bytes)
+    {
+      close_block(o + 1);
+    }
+  }
+  if (block_owners > 0)
+  {
+    close_block(owners.size());
+  }
+  if (!call.empty())
+  {
+    run_call();
+  }
+  return decisions;
+}
+
 HandOver LookupRun(LibraryLookup &lookup, StoreRunKind run,
                    const std::vector<LookupOwner3D> &owners, const OwnerSpans &spans,
                    const PlaneMetalFunction &metal, const LookupStations &stations,
@@ -250,11 +432,60 @@ HandOver LookupRun(LibraryLookup &lookup, StoreRunKind run,
                    AnswerStations(lookup, stations.problems));
 }
 
+namespace
+{
+
+// One round of the owners' reading pairs, owners [lo, hi): each owner's pairs or the
+// exception Pairs3D threw for it, and their decisions (decided false: the spread failed;
+// the round's owners are answered by Find3D, which raises their stops itself).
+struct Round3D
+{
+  std::size_t lo = 0, hi = 0;
+  bool decided = false;
+  std::vector<std::vector<LibraryLookup::Pair3D>> pairs;
+  std::vector<std::vector<Decision>> decisions;
+  std::vector<std::exception_ptr> stop;
+};
+
+// The round from owner lo: owners listed until their pairs fill kSpreadCallBytes.
+Round3D DecideRound3D(const LibraryLookup &lookup, const std::vector<LookupOwner3D> &owners,
+                      std::size_t lo, const RootSpread &spread)
+{
+  Round3D r;
+  r.lo = r.hi = lo;
+  for (std::size_t listed = 0; r.hi < owners.size() && listed < kSpreadCallBytes; r.hi++)
+  {
+    r.pairs.emplace_back(), r.stop.emplace_back();
+    try
+    {
+      r.pairs.back() = lookup.Pairs3D(owners[r.hi]);
+    }
+    catch (...)
+    {
+      r.stop.back() = std::current_exception();  // raised at the owner's turn
+    }
+    listed += r.pairs.back().size() * sizeof(LibraryLookup::Pair3D);
+  }
+  try
+  {
+    r.decisions = SpreadDecisions3D(lookup, std::span(owners).subspan(lo, r.hi - lo),
+                                    r.pairs, spread);
+    r.decided = true;
+  }
+  catch (const std::exception &)
+  {
+    r.decided = false;
+  }
+  return r;
+}
+
+}  // namespace
+
 HandOver LookupRun(LibraryLookup &lookup, StoreRunKind run,
                    const std::vector<LookupOwner3D> &owners, const OwnerSpans &spans,
                    const PlaneMetalFunction &metal, const LookupStations &stations,
                    std::span<const owners::KeptChain> chains, StationAnswers given,
-                   double *find3d_seconds)
+                   double *find3d_seconds, const RootSpread *spread)
 {
   HandOver h;
   h.run = run;
@@ -264,12 +495,29 @@ HandOver LookupRun(LibraryLookup &lookup, StoreRunKind run,
   std::vector<LookupAnswer> found(owners.size());
   std::set<std::int32_t> tier3;  // the claim-kind-1 stretches of the tier-3 owners
   h.wedge_off.assign(1, 0);
+  Round3D round;  // with the spread: the owners' pairs and decisions, a round at a time
   for (std::size_t o = 0; o < owners.size(); o++)
   {
     const auto started = std::chrono::steady_clock::now();
+    if (spread && o == round.hi)
+    {
+      round = DecideRound3D(lookup, owners, o, *spread);
+    }
     try
     {
-      found[o] = lookup.Find3D(owners[o], metal);
+      const std::size_t k = o - round.lo;
+      if (!spread || !round.decided)
+      {
+        found[o] = lookup.Find3D(owners[o], metal);
+      }
+      else if (round.stop[k])
+      {
+        std::rethrow_exception(round.stop[k]);
+      }
+      else
+      {
+        found[o] = lookup.Find3D(owners[o], metal, round.pairs[k], round.decisions[k]);
+      }
     }
     catch (const LookupInputError &e)
     {
