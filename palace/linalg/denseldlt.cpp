@@ -932,7 +932,7 @@ double EliminateFrontBlr(const BlockCyclicGrid &grid, std::vector<T> &F, int nv,
   const int n = nv + nb, b = grid.BlockSize(), ld = grid.LeadingDim();
   const int nprow = grid.NumProcessRows(), npcol = grid.NumProcessCols(),
             myrow = grid.MyRow(), mycol = grid.MyCol();
-  const int nblocks = (n + b - 1) / b, border0 = n - nborder;
+  const int nblocks = (n + b - 1) / b, nvb = (nv + b - 1) / b, border0 = n - nborder;
   const T one(1.0), zero(0.0), minus(-1.0);
   int info = 0;
   double flops = 0.0;
@@ -951,6 +951,18 @@ double EliminateFrontBlr(const BlockCyclicGrid &grid, std::vector<T> &F, int nv,
     { return BlockCyclicGrid::LocalCount(g, b, myrow, nprow); };
     auto cols_before = [&](int g)
     { return BlockCyclicGrid::LocalCount(g, b, mycol, npcol); };
+    // The rows of block g below the panel's last row k1: the first and their number.
+    auto part = [&](int g, int k1, int &row0)
+    {
+      row0 = std::max(g * b, k1);
+      return std::max(0, std::min((g + 1) * b, n) - row0);
+    };
+    // The payload of a tile: U then S (or S alone, dense).
+    auto size_of = [](int rows, int rank, int kb) -> std::size_t
+    {
+      return (rank < 0) ? static_cast<std::size_t>(rows) * kb
+                        : static_cast<std::size_t>(rank) * (rows + kb);
+    };
     // A tile of L21 compressed, or dense (rank -1: S its rows, U none) or dropped (rank 0),
     // its factors at an offset in a buffer.
     struct Tile
@@ -958,16 +970,24 @@ double EliminateFrontBlr(const BlockCyclicGrid &grid, std::vector<T> &F, int nv,
       int g = 0, row0 = 0, rows = 0, rank = 0;
       std::size_t u = 0, s = 0;
     };
-    // The rows of block g below the panel's last row k1: the first and their number.
-    auto part = [&](int g, int k1, int &row0)
+    // A panel on its way, by steps each after a collective: D, the scale and its rows of
+    // L21 along the process rows (0), the row's tiles compressed and their ranks (1) and
+    // factors (2) along the row, the column's tiles' ranks (3) and factors with S D (4)
+    // along the column; then ready for its update (5).
+    struct Panel
     {
-      row0 = std::max(g * b, k1);
-      return std::max(0, std::min((g + 1) * b, n) - row0);
+      int k = 0, k0 = 0, kb = 0, k1 = 0, rk = 0, rows = 0, step = 0;
+      std::vector<T> message, d, e, mine, row_t, give, col_t;
+      std::vector<int> ranks, row_ranks, rcnt, rdsp, rtcnt, rtdsp, col_ranks, all_col_ranks,
+          ccnt, cdsp, ctcnt, ctdsp;
+      std::vector<Tile> tiles, cols;
+      std::vector<std::vector<int>> gs;
+      MPI_Request req = MPI_REQUEST_NULL;
     };
+    std::array<Panel, 2> panels;
     std::vector<T> factors(static_cast<std::size_t>(b) * b + b),
-        work(static_cast<std::size_t>(b) * 64), message, d, e, U, S, mine_t, row_t, col_t,
-        Ss, M, N;
-    std::vector<int> pivots(b + 1), ranks, cnt, dsp, tcnt, tdsp;
+        work(static_cast<std::size_t>(b) * 64), U, S, Ss, M, N;
+    std::vector<int> pivots(b + 1);
     const int lwork = static_cast<int>(work.size());
     double t = MPI_Wtime();
     auto stage = [&t](double &s)
@@ -976,26 +996,28 @@ double EliminateFrontBlr(const BlockCyclicGrid &grid, std::vector<T> &F, int nv,
       s += now - t;
       t = now;
     };
-    // The payload of a tile: U then S (or S alone, dense).
-    auto size_of = [](int rows, int rank, int kb) -> std::size_t
+    // 1. A panel's block factored by its process, its factors along its process column,
+    // whose processes solve their rows below it, L21 = A21 P L^-T D^-1, and find the scale,
+    // the panel's largest entry of L21 outside the rows that border the system; then D, the
+    // scale and L21 along each process row, without waiting.
+    auto begin = [&](Panel &p, int k)
     {
-      return (rank < 0) ? static_cast<std::size_t>(rows) * kb
-                        : static_cast<std::size_t>(rank) * (rows + kb);
-    };
-    for (int k = 0; k * b < nv; k++)
-    {
-      const int k0 = k * b, kb = std::min(b, nv - k0), k1 = k0 + kb, prow = k % nprow,
-                pcol = k % npcol, rk = rows_before(k1), rows = mloc - rk;
-      message.resize(2 * static_cast<std::size_t>(kb) +
-                     static_cast<std::size_t>(rows) * kb);
-      // 1. The block's factors, from its process along its process column, whose processes
-      // solve their rows below it: L21 = A21 P L^-T D^-1, with D.
+      p.k = k;
+      p.k0 = k * b;
+      p.kb = std::min(b, nv - p.k0);
+      p.k1 = p.k0 + p.kb;
+      p.rk = rows_before(p.k1);
+      p.rows = mloc - p.rk;
+      p.step = 0;
+      const int kb = p.kb, rows = p.rows, prow = k % nprow, pcol = k % npcol;
+      p.message.resize(2 * static_cast<std::size_t>(kb) + 1 +
+                       static_cast<std::size_t>(rows) * kb);
       if (mycol == pcol)
       {
         T *fe = factors.data() + static_cast<std::size_t>(kb) * kb;
         if (myrow == prow)
         {
-          T *a11 = F.data() + grid.LocalIndex(k0, k0);
+          T *a11 = F.data() + grid.LocalIndex(p.k0, p.k0);
           int status = 0;
           if constexpr (real)
           {
@@ -1017,9 +1039,10 @@ double EliminateFrontBlr(const BlockCyclicGrid &grid, std::vector<T> &F, int nv,
                   prow, column);
         MPI_Bcast(pivots.data(), kb + 1, MPI_INT, prow, column);
         info = (info == 0) ? pivots[kb] : info;
+        double scale = 0.0;
         if (rows > 0)
         {
-          T *a21 = F.data() + rk + static_cast<std::size_t>(ld) * cols_before(k0);
+          T *a21 = F.data() + p.rk + static_cast<std::size_t>(ld) * cols_before(p.k0);
           for (int j = 0; j < kb; j++)
           {
             const int q = std::abs(pivots[j]) - 1;
@@ -1043,227 +1066,277 @@ double EliminateFrontBlr(const BlockCyclicGrid &grid, std::vector<T> &F, int nv,
           for (int j = 0; j < kb; j++)
           {
             std::copy_n(a21 + static_cast<std::size_t>(j) * ld, rows,
-                        message.data() + 2 * kb + static_cast<std::size_t>(rows) * j);
+                        p.message.data() + 2 * kb + 1 + static_cast<std::size_t>(rows) * j);
           }
-        }
-        for (int j = 0; j < kb; j++)
-        {
-          message[j] = factors[static_cast<std::size_t>(j) * kb + j];
-          message[kb + j] = fe[j];
-        }
-      }
-      stage(stages.blocks);
-      // 2. D and the row's L21 (rows x kb, column-major) along each process row.
-      MPI_Bcast(message.data(), static_cast<int>(message.size()), type, pcol, row);
-      d.assign(message.begin(), message.begin() + kb);
-      e.assign(message.begin() + kb, message.begin() + 2 * kb);
-      const T *L21 = message.data() + 2 * kb;
-      stage(stages.exchanges);
-      // 3. The scale: the panel's largest entry of L21 outside the rows that border the
-      // system, over the processes of a column (each holds its process row's rows).
-      double scale = 0.0;
-      for (int l = 0; l < rows; l++)
-      {
-        if (grid.GlobalRow(rk + l) >= border0)
-        {
-          continue;
-        }
-        for (int j = 0; j < kb; j++)
-        {
-          scale = std::max(scale, static_cast<double>(std::abs(
-                                      L21[l + static_cast<std::size_t>(rows) * j])));
-        }
-      }
-      MPI_Allreduce(MPI_IN_PLACE, &scale, 1, MPI_DOUBLE, MPI_MAX, column);
-      const double thr = tol * scale;
-      // 4. The row's tiles below the panel (its blocks' rows there), the t-th compressed by
-      // its process column t % npcol; a tile with a row that borders the system kept dense.
-      std::vector<Tile> tiles;
-      for (int g = k + ((myrow - k % nprow) + nprow) % nprow; g < nblocks; g += nprow)
-      {
-        int row0 = 0;
-        const int nr = part(g, k1, row0);
-        if (nr > 0)
-        {
-          tiles.push_back({g, row0, nr, 0, 0, 0});
-        }
-      }
-      const int nt = static_cast<int>(tiles.size());
-      mine_t.clear();
-      ranks.clear();
-      for (int ti = mycol; ti < nt; ti += npcol)
-      {
-        const Tile &tl = tiles[ti];
-        const T *a = L21 + (rows_before(tl.row0) - rk);
-        int r = -1;
-        if (tl.row0 + tl.rows <= border0)
-        {
-          r = CompressTile(a, rows, tl.rows, kb, thr,
-                           static_cast<std::uint64_t>(k) * nblocks + tl.g, U, S);
-        }
-        ranks.push_back(r);
-        const int third = std::min(2, 3 * k0 / nv);
-        if (r > 0)
-        {
-          mine_t.insert(mine_t.end(), U.begin(), U.end());
-          mine_t.insert(mine_t.end(), S.begin(), S.end());
-          st.compressed++;
-          st.rank_sum += r;
-          st.compressed_by[third]++;
-          st.rank_by[third] += r;
-        }
-        else if (r < 0)
-        {
-          st.dense_by[third]++;
-          for (int j = 0; j < kb; j++)
+          for (int l = 0; l < rows; l++)
           {
-            mine_t.insert(mine_t.end(), a + static_cast<std::size_t>(rows) * j,
-                          a + static_cast<std::size_t>(rows) * j + tl.rows);
+            if (grid.GlobalRow(p.rk + l) >= border0)
+            {
+              continue;
+            }
+            for (int j = 0; j < kb; j++)
+            {
+              scale = std::max(scale, static_cast<double>(std::abs(
+                                          a21[l + static_cast<std::size_t>(ld) * j])));
+            }
           }
-          st.dense++;
+        }
+        MPI_Allreduce(MPI_IN_PLACE, &scale, 1, MPI_DOUBLE, MPI_MAX, column);
+        for (int j = 0; j < kb; j++)
+        {
+          p.message[j] = factors[static_cast<std::size_t>(j) * kb + j];
+          p.message[kb + j] = fe[j];
+        }
+        p.message[2 * kb] = T(scale);
+        stage(stages.blocks);
+      }
+      MPI_Ibcast(p.message.data(), static_cast<int>(p.message.size()), type, pcol, row,
+                 &p.req);
+    };
+    // 2-4. A panel's steps, each once its collective is done (or waited for, block).
+    auto advance = [&](Panel &p, bool block)
+    {
+      while (p.step < 5)
+      {
+        if (block)
+        {
+          MPI_Wait(&p.req, MPI_STATUS_IGNORE);
         }
         else
         {
-          st.dropped++;
-        }
-        st.dense_entries += static_cast<double>(tl.rows) * kb;
-        st.stored_entries += static_cast<double>(size_of(tl.rows, r, kb));
-      }
-      stage(stages.panels);
-      // 5. The row's compressed tiles to all its processes: their ranks, then their
-      // factors.
-      {
-        cnt.assign(npcol, 0);
-        dsp.assign(npcol, 0);
-        for (int c = 0; c < npcol; c++)
-        {
-          cnt[c] = (nt > c) ? (nt - c + npcol - 1) / npcol : 0;
-          dsp[c] = (c > 0) ? dsp[c - 1] + cnt[c - 1] : 0;
-        }
-        std::vector<int> all_ranks(nt);
-        MPI_Allgatherv(ranks.data(), cnt[mycol], MPI_INT, all_ranks.data(), cnt.data(),
-                       dsp.data(), MPI_INT, row);
-        // The tiles in their order; their factors gathered by the processes that compressed
-        // them, in turn.
-        tcnt.assign(npcol, 0);
-        tdsp.assign(npcol, 0);
-        for (int c = 0; c < npcol; c++)
-        {
-          std::size_t sz = 0;
-          for (int ti = c, q = 0; ti < nt; ti += npcol, q++)
+          int done = 0;
+          MPI_Test(&p.req, &done, MPI_STATUS_IGNORE);
+          if (!done)
           {
-            sz += size_of(tiles[ti].rows, all_ranks[dsp[c] + q], kb);
-          }
-          tcnt[c] = static_cast<int>(sz);
-          tdsp[c] = (c > 0) ? tdsp[c - 1] + tcnt[c - 1] : 0;
-        }
-        row_t.resize(static_cast<std::size_t>(tdsp.back()) + tcnt.back());
-        MPI_Allgatherv(mine_t.data(), tcnt[mycol], type, row_t.data(), tcnt.data(),
-                       tdsp.data(), type, row);
-        for (int c = 0; c < npcol; c++)
-        {
-          std::size_t off = tdsp[c];
-          for (int ti = c, q = 0; ti < nt; ti += npcol, q++)
-          {
-            Tile &tl = tiles[ti];
-            tl.rank = all_ranks[dsp[c] + q];
-            tl.u = off;
-            tl.s = off + ((tl.rank > 0) ? static_cast<std::size_t>(tl.rows) * tl.rank : 0);
-            off += size_of(tl.rows, tl.rank, kb);
+            return;
           }
         }
-      }
-      // 6. The column's tiles: each process row gives those of its tiles in this process
-      // column, with S D (the dense ones, their rows times D), along the column.
-      std::vector<Tile> cols;
-      {
-        std::vector<int> my_ranks;
-        std::vector<T> give;
-        for (const Tile &tl : tiles)
+        stage(block ? stages.exchanges : stages.rest);
+        const int k = p.k, kb = p.kb, rows = p.rows, nt = static_cast<int>(p.tiles.size());
+        if (p.step == 0)
         {
-          if (tl.g % npcol != mycol)
-          {
-            continue;
-          }
-          my_ranks.push_back(tl.rank);
-          if (tl.rank > 0)
-          {
-            give.insert(give.end(), row_t.begin() + tl.u, row_t.begin() + tl.s);
-          }
-          const std::size_t s0 = give.size();
-          const int rr = (tl.rank < 0) ? tl.rows : tl.rank;
-          if (tl.rank != 0)
-          {
-            give.insert(give.end(), row_t.begin() + tl.s,
-                        row_t.begin() + tl.s + static_cast<std::size_t>(rr) * kb);
-            MultiplyDiagonal(d.data(), e.data(), kb, give.data() + s0, 1, rr, rr);
-          }
-        }
-        // The tiles of each process row in this column, in their order.
-        std::vector<std::vector<int>> gs(nprow);
-        for (int g = k; g < nblocks; g++)
-        {
-          int row0 = 0;
-          if (g % npcol == mycol && part(g, k1, row0) > 0)
-          {
-            gs[g % nprow].push_back(g);
-          }
-        }
-        cnt.assign(nprow, 0);
-        dsp.assign(nprow, 0);
-        for (int r = 0; r < nprow; r++)
-        {
-          cnt[r] = static_cast<int>(gs[r].size());
-          dsp[r] = (r > 0) ? dsp[r - 1] + cnt[r - 1] : 0;
-        }
-        std::vector<int> all_ranks(static_cast<std::size_t>(dsp.back()) + cnt.back());
-        MPI_Allgatherv(my_ranks.data(), cnt[myrow], MPI_INT, all_ranks.data(), cnt.data(),
-                       dsp.data(), MPI_INT, column);
-        tcnt.assign(nprow, 0);
-        tdsp.assign(nprow, 0);
-        for (int r = 0; r < nprow; r++)
-        {
-          std::size_t sz = 0;
-          for (int q = 0; q < cnt[r]; q++)
+          // The row's tiles below the panel (its blocks' rows there), the t-th compressed
+          // by its process column t % npcol; a tile with a row that borders the system kept
+          // dense. Their ranks then along the row.
+          p.d.assign(p.message.begin(), p.message.begin() + kb);
+          p.e.assign(p.message.begin() + kb, p.message.begin() + 2 * kb);
+          const double thr = tol * std::real(p.message[2 * kb]);
+          const T *L21 = p.message.data() + 2 * kb + 1;
+          p.tiles.clear();
+          for (int g = k + ((myrow - k % nprow) + nprow) % nprow; g < nblocks; g += nprow)
           {
             int row0 = 0;
-            sz += size_of(part(gs[r][q], k1, row0), all_ranks[dsp[r] + q], kb);
+            const int nr = part(g, p.k1, row0);
+            if (nr > 0)
+            {
+              p.tiles.push_back({g, row0, nr, 0, 0, 0});
+            }
           }
-          tcnt[r] = static_cast<int>(sz);
-          tdsp[r] = (r > 0) ? tdsp[r - 1] + tcnt[r - 1] : 0;
-        }
-        col_t.resize(static_cast<std::size_t>(tdsp.back()) + tcnt.back());
-        MPI_Allgatherv(give.data(), tcnt[myrow], type, col_t.data(), tcnt.data(),
-                       tdsp.data(), type, column);
-        for (int r = 0; r < nprow; r++)
-        {
-          std::size_t off = tdsp[r];
-          for (int q = 0; q < cnt[r]; q++)
+          const int ntiles = static_cast<int>(p.tiles.size()),
+                    third = std::min(2, 3 * p.k0 / nv);
+          p.mine.clear();
+          p.ranks.clear();
+          for (int ti = mycol; ti < ntiles; ti += npcol)
           {
-            Tile tl{gs[r][q], 0, 0, all_ranks[dsp[r] + q], off, off};
-            tl.rows = part(tl.g, k1, tl.row0);
-            tl.s = off + ((tl.rank > 0) ? static_cast<std::size_t>(tl.rows) * tl.rank : 0);
-            off += size_of(tl.rows, tl.rank, kb);
-            cols.push_back(tl);
+            const Tile &tl = p.tiles[ti];
+            const T *a = L21 + (rows_before(tl.row0) - p.rk);
+            int r = -1;
+            if (tl.row0 + tl.rows <= border0)
+            {
+              r = CompressTile(a, rows, tl.rows, kb, thr,
+                               static_cast<std::uint64_t>(k) * nblocks + tl.g, U, S);
+            }
+            p.ranks.push_back(r);
+            if (r > 0)
+            {
+              p.mine.insert(p.mine.end(), U.begin(), U.end());
+              p.mine.insert(p.mine.end(), S.begin(), S.end());
+              st.compressed++;
+              st.rank_sum += r;
+              st.compressed_by[third]++;
+              st.rank_by[third] += r;
+            }
+            else if (r < 0)
+            {
+              for (int j = 0; j < kb; j++)
+              {
+                p.mine.insert(p.mine.end(), a + static_cast<std::size_t>(rows) * j,
+                              a + static_cast<std::size_t>(rows) * j + tl.rows);
+              }
+              st.dense++;
+              st.dense_by[third]++;
+            }
+            else
+            {
+              st.dropped++;
+            }
+            st.dense_entries += static_cast<double>(tl.rows) * kb;
+            st.stored_entries += static_cast<double>(size_of(tl.rows, r, kb));
           }
+          p.rcnt.assign(npcol, 0);
+          p.rdsp.assign(npcol, 0);
+          for (int c = 0; c < npcol; c++)
+          {
+            p.rcnt[c] = (ntiles > c) ? (ntiles - c + npcol - 1) / npcol : 0;
+            p.rdsp[c] = (c > 0) ? p.rdsp[c - 1] + p.rcnt[c - 1] : 0;
+          }
+          p.row_ranks.resize(ntiles);
+          stage(stages.panels);
+          MPI_Iallgatherv(p.ranks.data(), p.rcnt[mycol], MPI_INT, p.row_ranks.data(),
+                          p.rcnt.data(), p.rdsp.data(), MPI_INT, row, &p.req);
         }
-        std::sort(cols.begin(), cols.end(),
-                  [](const Tile &x, const Tile &y) { return x.g < y.g; });
+        else if (p.step == 1)
+        {
+          // The row's tiles' factors, gathered by the processes that compressed them in
+          // turn.
+          p.rtcnt.assign(npcol, 0);
+          p.rtdsp.assign(npcol, 0);
+          for (int c = 0; c < npcol; c++)
+          {
+            std::size_t sz = 0;
+            for (int ti = c, q = 0; ti < nt; ti += npcol, q++)
+            {
+              sz += size_of(p.tiles[ti].rows, p.row_ranks[p.rdsp[c] + q], kb);
+            }
+            p.rtcnt[c] = static_cast<int>(sz);
+            p.rtdsp[c] = (c > 0) ? p.rtdsp[c - 1] + p.rtcnt[c - 1] : 0;
+          }
+          p.row_t.resize(static_cast<std::size_t>(p.rtdsp.back()) + p.rtcnt.back());
+          MPI_Iallgatherv(p.mine.data(), p.rtcnt[mycol], type, p.row_t.data(),
+                          p.rtcnt.data(), p.rtdsp.data(), type, row, &p.req);
+        }
+        else if (p.step == 2)
+        {
+          // The row's tiles in their order; then each process row gives those of its tiles
+          // in this process column, with S D (the dense ones, their rows times D), along
+          // the column: their ranks first.
+          for (int c = 0; c < npcol; c++)
+          {
+            std::size_t off = p.rtdsp[c];
+            for (int ti = c, q = 0; ti < nt; ti += npcol, q++)
+            {
+              Tile &tl = p.tiles[ti];
+              tl.rank = p.row_ranks[p.rdsp[c] + q];
+              tl.u = off;
+              tl.s =
+                  off + ((tl.rank > 0) ? static_cast<std::size_t>(tl.rows) * tl.rank : 0);
+              off += size_of(tl.rows, tl.rank, kb);
+            }
+          }
+          p.col_ranks.clear();
+          p.give.clear();
+          for (const Tile &tl : p.tiles)
+          {
+            if (tl.g % npcol != mycol)
+            {
+              continue;
+            }
+            p.col_ranks.push_back(tl.rank);
+            if (tl.rank > 0)
+            {
+              p.give.insert(p.give.end(), p.row_t.begin() + tl.u, p.row_t.begin() + tl.s);
+            }
+            const std::size_t s0 = p.give.size();
+            const int rr = (tl.rank < 0) ? tl.rows : tl.rank;
+            if (tl.rank != 0)
+            {
+              p.give.insert(p.give.end(), p.row_t.begin() + tl.s,
+                            p.row_t.begin() + tl.s + static_cast<std::size_t>(rr) * kb);
+              MultiplyDiagonal(p.d.data(), p.e.data(), kb, p.give.data() + s0, 1, rr, rr);
+            }
+          }
+          // The tiles of each process row in this column, in their order.
+          p.gs.assign(nprow, {});
+          for (int g = k; g < nblocks; g++)
+          {
+            int row0 = 0;
+            if (g % npcol == mycol && part(g, p.k1, row0) > 0)
+            {
+              p.gs[g % nprow].push_back(g);
+            }
+          }
+          p.ccnt.assign(nprow, 0);
+          p.cdsp.assign(nprow, 0);
+          for (int r = 0; r < nprow; r++)
+          {
+            p.ccnt[r] = static_cast<int>(p.gs[r].size());
+            p.cdsp[r] = (r > 0) ? p.cdsp[r - 1] + p.ccnt[r - 1] : 0;
+          }
+          p.all_col_ranks.resize(static_cast<std::size_t>(p.cdsp.back()) + p.ccnt.back());
+          MPI_Iallgatherv(p.col_ranks.data(), p.ccnt[myrow], MPI_INT,
+                          p.all_col_ranks.data(), p.ccnt.data(), p.cdsp.data(), MPI_INT,
+                          column, &p.req);
+        }
+        else if (p.step == 3)
+        {
+          // The column's tiles' factors.
+          p.ctcnt.assign(nprow, 0);
+          p.ctdsp.assign(nprow, 0);
+          for (int r = 0; r < nprow; r++)
+          {
+            std::size_t sz = 0;
+            for (int q = 0; q < p.ccnt[r]; q++)
+            {
+              int row0 = 0;
+              sz +=
+                  size_of(part(p.gs[r][q], p.k1, row0), p.all_col_ranks[p.cdsp[r] + q], kb);
+            }
+            p.ctcnt[r] = static_cast<int>(sz);
+            p.ctdsp[r] = (r > 0) ? p.ctdsp[r - 1] + p.ctcnt[r - 1] : 0;
+          }
+          p.col_t.resize(static_cast<std::size_t>(p.ctdsp.back()) + p.ctcnt.back());
+          MPI_Iallgatherv(p.give.data(), p.ctcnt[myrow], type, p.col_t.data(),
+                          p.ctcnt.data(), p.ctdsp.data(), type, column, &p.req);
+        }
+        else
+        {
+          // The column's tiles in their order.
+          p.cols.clear();
+          for (int r = 0; r < nprow; r++)
+          {
+            std::size_t off = p.ctdsp[r];
+            for (int q = 0; q < p.ccnt[r]; q++)
+            {
+              Tile tl{p.gs[r][q], 0, 0, p.all_col_ranks[p.cdsp[r] + q], off, off};
+              tl.rows = part(tl.g, p.k1, tl.row0);
+              tl.s =
+                  off + ((tl.rank > 0) ? static_cast<std::size_t>(tl.rows) * tl.rank : 0);
+              off += size_of(tl.rows, tl.rank, kb);
+              p.cols.push_back(tl);
+            }
+          }
+          std::sort(p.cols.begin(), p.cols.end(),
+                    [](const Tile &x, const Tile &y) { return x.g < y.g; });
+        }
+        p.step++;
+        if (p.step > 1)
+        {
+          stage(stages.exchanges);
+        }
       }
-      stage(stages.exchanges);
-      // 7. The rest's lower triangle, by the column tiles J of this process. The row tiles
-      // I at or below J are the last of its rows below the panel, so that with their S
-      // stacked, M = S_I (S_J D)^T for all of them is one product, N_I = U_I M_I (M_I
-      // itself, I dense), and C(I, J) -= N U_J^T (N, J dense) one product.
+    };
+    // 5. The rest's lower triangle by a panel, by the column tiles J of this process (that
+    // of block only alone, or all but that of block skip), with the next panel advanced
+    // between them. The row tiles I at or below J are the last of its rows below the panel,
+    // so that with their S stacked, M = S_I (S_J D)^T for all of them is one product,
+    // N_I = U_I M_I (M_I itself, I dense), and C(I, J) -= N U_J^T (N, J dense) one product.
+    int stacked = -1;
+    std::vector<int> soff, loff;
+    bool dropped = false;
+    auto update = [&](Panel &p, int only, int skip, Panel *next)
+    {
+      const int kb = p.kb, rows = p.rows, nt = static_cast<int>(p.tiles.size());
+      if (stacked != p.k)
       {
         // The row tiles' S stacked (a dense tile's rows), and where each tile's rows begin
         // in it and among the rows below the panel.
-        std::vector<int> soff(nt + 1, 0), loff(nt + 1, 0);
-        bool dropped = false;
+        soff.assign(nt + 1, 0);
+        loff.assign(nt + 1, 0);
+        dropped = false;
         for (int i = 0; i < nt; i++)
         {
-          const Tile &ti = tiles[i];
-          MFEM_ASSERT(rows_before(ti.row0) - rk == loff[i],
+          const Tile &ti = p.tiles[i];
+          MFEM_ASSERT(rows_before(ti.row0) - p.rk == loff[i],
                       "The row tiles of a process are not its consecutive rows!");
           soff[i + 1] = soff[i] + ((ti.rank < 0) ? ti.rows : ti.rank);
           loff[i + 1] = loff[i] + ti.rows;
@@ -1277,89 +1350,117 @@ double EliminateFrontBlr(const BlockCyclicGrid &grid, std::vector<T> &F, int nv,
           const int ri = soff[i + 1] - soff[i];
           for (int j = 0; j < kb && ri > 0; j++)
           {
-            std::copy_n(row_t.data() + tiles[i].s + static_cast<std::size_t>(ri) * j, ri,
-                        Ss.data() + soff[i] + static_cast<std::size_t>(ns) * j);
+            std::copy_n(p.row_t.data() + p.tiles[i].s + static_cast<std::size_t>(ri) * j,
+                        ri, Ss.data() + soff[i] + static_cast<std::size_t>(ns) * j);
           }
         }
-        int i0 = 0;
-        for (const Tile &tj : cols)
+        stacked = p.k;
+      }
+      const int ns = soff[nt];
+      int i0 = 0;
+      for (const Tile &tj : p.cols)
+      {
+        if (tj.rank == 0 || (only >= 0 && tj.g != only) || tj.g == skip)
         {
-          if (tj.rank == 0)
+          continue;
+        }
+        while (i0 < nt && p.tiles[i0].g < tj.g)
+        {
+          i0++;
+        }
+        if (i0 == nt)
+        {
+          break;
+        }
+        const int rs = ns - soff[i0], ls = rows - loff[i0];
+        if (rs == 0)
+        {
+          continue;
+        }
+        const T *uj = p.col_t.data() + tj.u, *sj = p.col_t.data() + tj.s;
+        const int cj = cols_before(tj.row0), nj = tj.rows,
+                  rj = (tj.rank < 0) ? tj.rows : tj.rank;
+        // M = S_I (S_J D)^T, rs x rj.
+        M.resize(static_cast<std::size_t>(rs) * rj);
+        Gemm("N", "T", rs, rj, kb, one, Ss.data() + soff[i0], ns, sj, rj, zero, M.data(),
+             rs);
+        flops += madd * rs * rj * kb;
+        // N_I = U_I M_I (M_I, I dense; none, I dropped), ls x rj.
+        if (dropped)
+        {
+          N.assign(static_cast<std::size_t>(ls) * rj, zero);
+        }
+        else
+        {
+          N.resize(static_cast<std::size_t>(ls) * rj);
+        }
+        for (int i = i0; i < nt; i++)
+        {
+          const Tile &ti = p.tiles[i];
+          const int ri = soff[i + 1] - soff[i], ni = ti.rows;
+          T *Ni = N.data() + (loff[i] - loff[i0]);
+          const T *Mi = M.data() + (soff[i] - soff[i0]);
+          if (ti.rank > 0)
           {
-            continue;
+            Gemm("N", "N", ni, rj, ri, one, p.row_t.data() + ti.u, ni, Mi, rs, zero, Ni,
+                 ls);
+            flops += madd * ni * rj * ri;
           }
-          while (i0 < nt && tiles[i0].g < tj.g)
+          else if (ti.rank < 0)
           {
-            i0++;
-          }
-          if (i0 == nt)
-          {
-            break;
-          }
-          const int rs = ns - soff[i0], ls = rows - loff[i0];
-          if (rs == 0)
-          {
-            continue;
-          }
-          const T *uj = col_t.data() + tj.u, *sj = col_t.data() + tj.s;
-          const int cj = cols_before(tj.row0), nj = tj.rows,
-                    rj = (tj.rank < 0) ? tj.rows : tj.rank;
-          // M = S_I (S_J D)^T, rs x rj.
-          M.resize(static_cast<std::size_t>(rs) * rj);
-          Gemm("N", "T", rs, rj, kb, one, Ss.data() + soff[i0], ns, sj, rj, zero, M.data(),
-               rs);
-          flops += madd * rs * rj * kb;
-          // N_I = U_I M_I (M_I, I dense; none, I dropped), ls x rj.
-          if (dropped)
-          {
-            N.assign(static_cast<std::size_t>(ls) * rj, zero);
-          }
-          else
-          {
-            N.resize(static_cast<std::size_t>(ls) * rj);
-          }
-          for (int i = i0; i < nt; i++)
-          {
-            const Tile &ti = tiles[i];
-            const int ri = soff[i + 1] - soff[i], ni = ti.rows;
-            T *Ni = N.data() + (loff[i] - loff[i0]);
-            const T *Mi = M.data() + (soff[i] - soff[i0]);
-            if (ti.rank > 0)
+            for (int c = 0; c < rj; c++)
             {
-              Gemm("N", "N", ni, rj, ri, one, row_t.data() + ti.u, ni, Mi, rs, zero, Ni,
-                   ls);
-              flops += madd * ni * rj * ri;
-            }
-            else if (ti.rank < 0)
-            {
-              for (int c = 0; c < rj; c++)
-              {
-                std::copy_n(Mi + static_cast<std::size_t>(rs) * c, ni,
-                            Ni + static_cast<std::size_t>(ls) * c);
-              }
+              std::copy_n(Mi + static_cast<std::size_t>(rs) * c, ni,
+                          Ni + static_cast<std::size_t>(ls) * c);
             }
           }
-          // C -= N U_J^T (N, J dense).
-          T *C = F.data() + rk + loff[i0] + static_cast<std::size_t>(ld) * cj;
-          if (tj.rank > 0)
+        }
+        // C -= N U_J^T (N, J dense).
+        T *C = F.data() + p.rk + loff[i0] + static_cast<std::size_t>(ld) * cj;
+        if (tj.rank > 0)
+        {
+          Gemm("N", "T", ls, nj, rj, minus, N.data(), ls, uj, nj, one, C, ld);
+          flops += madd * ls * nj * rj;
+        }
+        else
+        {
+          for (int c = 0; c < nj; c++)
           {
-            Gemm("N", "T", ls, nj, rj, minus, N.data(), ls, uj, nj, one, C, ld);
-            flops += madd * ls * nj * rj;
-          }
-          else
-          {
-            for (int c = 0; c < nj; c++)
+            for (int q = 0; q < ls; q++)
             {
-              for (int q = 0; q < ls; q++)
-              {
-                C[q + static_cast<std::size_t>(ld) * c] -=
-                    N[q + static_cast<std::size_t>(ls) * c];
-              }
+              C[q + static_cast<std::size_t>(ld) * c] -=
+                  N[q + static_cast<std::size_t>(ls) * c];
             }
           }
+        }
+        if (next)
+        {
+          advance(*next, false);
         }
       }
       stage(stages.rest);
+    };
+    // The panels in turn, each while the one before it updates the rest: the next panel's
+    // block column first, by the processes that hold it, which then factor and solve it.
+    begin(panels[0], 0);
+    advance(panels[0], true);
+    for (int k = 0; k < nvb; k++)
+    {
+      Panel &p = panels[k % 2], &q = panels[(k + 1) % 2];
+      if (k + 1 < nvb)
+      {
+        if (mycol == (k + 1) % npcol)
+        {
+          update(p, k + 1, -1, nullptr);
+        }
+        begin(q, k + 1);
+        update(p, -1, k + 1, &q);
+        advance(q, true);
+      }
+      else
+      {
+        update(p, -1, -1, nullptr);
+      }
     }
     MPI_Type_free(&type);
   }
