@@ -5,7 +5,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstring>
 #include <map>
 #include <numeric>
 #include <queue>
@@ -239,39 +238,6 @@ std::size_t EdgeDistanceTree::HeapBytes() const
          metadata.capacity() * sizeof(SegmentMetadata) +
          (indices.capacity() + global_ids.capacity()) * sizeof(std::size_t) +
          nodes.capacity() * sizeof(Node) + trim_label.capacity();
-}
-
-std::uint64_t EdgeDistanceTree::InputDigest() const
-{
-  MFEM_VERIFY(!IsTrimmed(), "The input digest is read on a whole edge-distance tree!");
-  std::uint64_t digest = 14695981039346656037ULL;  // FNV-1a 64: its offset basis and prime
-  auto Add = [&digest](const auto &value)
-  {
-    unsigned char bytes[sizeof(value)];
-    std::memcpy(bytes, &value, sizeof(value));
-    for (const unsigned char byte : bytes)
-    {
-      digest = (digest ^ byte) * 1099511628211ULL;
-    }
-  };
-  for (std::size_t i = 0; i < segments.size(); i++)
-  {
-    Add(segments[i].p0);
-    Add(segments[i].p1);
-    if (has_process_normals)
-    {
-      Add(process_normals[i]);
-    }
-    if (has_metadata)
-    {
-      const auto &entry = metadata[i];
-      Add(entry.component);
-      Add(entry.chain);
-      Add(entry.vertex_types);
-      Add(entry.vertex_distances);
-    }
-  }
-  return digest;
 }
 
 std::size_t EdgeDistanceTree::NodeCount(std::size_t count)

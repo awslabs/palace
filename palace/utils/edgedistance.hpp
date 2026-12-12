@@ -5,7 +5,6 @@
 #define PALACE_UTILS_EDGE_DISTANCE_HPP
 
 #include <array>
-#include <cstdint>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -144,10 +143,6 @@ public:
   std::size_t KeptSize() const { return segments.size(); }
   bool IsTrimmed() const { return trim_rank >= 0; }
   std::size_t HeapBytes() const;
-  // A 64-bit digest (FNV-1a over the native bytes) of a whole tree's inputs in input order:
-  // every segment's ends, its process normal and the six fields of its metadata. A whole
-  // tree only: the check that a tree rebuilt on another rank is the root's.
-  std::uint64_t InputDigest() const;
   const mesh::BoundaryEdgeSegment &GetSegment(std::size_t index) const
   {
     return segments[Position(index)];

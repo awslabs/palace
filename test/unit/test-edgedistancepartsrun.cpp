@@ -96,9 +96,22 @@ TEST_CASE("EdgeDistanceTreesOfALocalizedAndAPlainEntry", "[edgedistance][Serial]
   const auto &plain_tree = post.eps_surfs.at(1).edge_distance_tree;
   REQUIRE(plain_tree);
   CHECK(plain_tree->IsTrimmed() == (!root && plain_tree->KeptSize() < plain_tree->Size()));
-  const auto whole = BroadcastWholeEdgeDistanceTree(root ? plain_tree.get() : nullptr, comm,
-                                                    "interfaces 1");
-  const EdgeDistanceTree &reference = root ? *plain_tree : *whole;
+  // The root's whole tree on every rank: its packed form broadcast and unpacked.
+  std::vector<double> whole_reals;
+  std::vector<long long int> whole_ints;
+  if (root)
+  {
+    plain_tree->Pack(whole_reals, whole_ints);
+  }
+  long long int whole_sizes[2] = {static_cast<long long int>(whole_reals.size()),
+                                  static_cast<long long int>(whole_ints.size())};
+  Mpi::Broadcast(2, whole_sizes, 0, comm);
+  whole_reals.resize(whole_sizes[0]);
+  whole_ints.resize(whole_sizes[1]);
+  Mpi::BroadcastLarge(whole_sizes[0], whole_reals.data(), 0, comm);
+  Mpi::BroadcastLarge(whole_sizes[1], whole_ints.data(), 0, comm);
+  const auto whole = EdgeDistanceTree::Unpack(whole_reals, whole_ints);
+  const EdgeDistanceTree &reference = *whole;
   const auto &pmesh = mesh.Get();
   mfem::Vector point(3);
   int checked = 0;

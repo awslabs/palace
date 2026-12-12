@@ -78,15 +78,6 @@ inline double EdgeDistanceOutsideWeight(double distance, double radius, double s
   return std::fma(x * x, std::fma(-2.0, x, 3.0), 0.0);
 }
 
-// A whole edge-distance tree from the root to every rank: the root passes its tree (and
-// gets nullptr), every other rank rebuilds it from its inputs in order and stops by name
-// unless the rebuilt tree has the root's segment count and input digest (`label` names the
-// tree). Collective. (The set-up no longer calls it: each rank receives its own part of a
-// tree, SendTree / ReceiveTree.)
-std::shared_ptr<const EdgeDistanceTree>
-BroadcastWholeEdgeDistanceTree(const EdgeDistanceTree *tree, MPI_Comm comm,
-                               const std::string &label);
-
 // THE SHARE OF A WHOLE EDGE-DISTANCE TREE in the surface post set-up (a tree that no
 // LocalizeEdgeEnergy entry reads): the root holds `whole`; every other rank passes the
 // query boxes of its own boundary elements and keeps its trim of the tree, made on its part

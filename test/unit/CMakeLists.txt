@@ -238,7 +238,6 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/test-tracepotentialfile.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-edgedistancetrim.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-edgedistanceweight.cpp
-  ${CMAKE_CURRENT_SOURCE_DIR}/test-edgedistancebroadcast.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-cutcellrulework.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2maxwellintegrand.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-npyarraystreambytes.cpp
