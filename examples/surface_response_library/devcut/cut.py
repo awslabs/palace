@@ -230,15 +230,16 @@ def free_plane_refusal(dev, z0):
 def cut_problem(dev, P, d, label):
     """the cut of the problem P (the model-problem dict: kind, R, O, chord, A, B, lab, S, z0) on the Device dev, written to
     the directory d (device.npz, row.json, frame.json); returns the frame record. A claim on a free-standing metal plane
-    (free_plane_refusal) is cut no further: frame.json holds its words alone ('refused'), read by the build as NOT-BUILT."""
+    (free_plane_refusal) is cut no further: frame.json holds its frame (O, M: every entry reads them) and its words
+    ('refused'), read by the build as NOT-BUILT."""
+    O, R = np.asarray(P["O"], float), float(P["R"])
+    M, finfo = frame.choose_frame(P["A"], P["B"], P["lab"], O, P["chord"], R)
     free = free_plane_refusal(dev, P["z0"])
     if free:
         os.makedirs(d, exist_ok=True)
-        rec = {"problem": label, "R_um": float(P["R"]), "refused": free}
+        rec = dict(problem=label, O=O.tolist(), M=M.tolist(), frame=finfo, R_um=R, refused=free)
         write_json(os.path.join(d, "frame.json"), rec, indent=1)
         return rec
-    O, R = np.asarray(P["O"], float), float(P["R"])
-    M, finfo = frame.choose_frame(P["A"], P["B"], P["lab"], O, P["chord"], R)
     g = model_cut_um(R)
     loc, ren, row, corners, rc = in_frame(dev, P, O, M, label)
     inside = bool(np.all((corners >= dev["lo"][:2]) & (corners <= dev["hi"][:2])))
