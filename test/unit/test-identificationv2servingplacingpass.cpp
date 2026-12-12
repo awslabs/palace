@@ -1,6 +1,7 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -9,6 +10,7 @@
 #include <vector>
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
+#include "models/identificationv2resolution.hpp"
 #include "models/identificationv2servingplacingpass.hpp"
 #include "utils/communication.hpp"
 #include "utils/labels.hpp"
@@ -273,4 +275,31 @@ TEST_CASE(
   route.owner_row[2] = 999;
   CHECK_THROWS(PlaceBatchByEnergy(comm, route, root ? plan : ServingPlan(), cells, settings,
                                   2, 2, 1.0, ledger_of));
+}
+
+TEST_CASE(
+    "IdentificationV2 placing pass: an owner booked at one level and not placed at the "
+    "next is a CHANGED RECORD of the served set (its cause and word), the two records' "
+    "weights its bound; the same booked set reads the same (CompareServedSets)",
+    "[identificationv2][Serial]")
+{
+  using Key = ServedSetRecord::OwnerKey;
+  const Key kept = {5, 105, 1, static_cast<int>(ServedBy::kStoredModel), ""};
+  const Key raw = {5, 105, 1, static_cast<int>(ServedBy::kRaw), kNotPlacedWord};
+  const Key other = {6, 106, 1, static_cast<int>(ServedBy::kStoredModel), ""};
+  ServedSetRecord anchor, level;
+  anchor.owners = {kept, other}, level.owners = {raw, other};
+  std::sort(anchor.owners.begin(), anchor.owners.end());
+  std::sort(level.owners.begin(), level.owners.end());
+  // The weights |served| + |thin| (J): kept, 3e-18 served + 1e-18 thin; not placed, its
+  // whole region's thin 2.2e-18 (raw: nothing served).
+  anchor.owner_weight = {{kept, {4.0e-18, 0.0, 0.0}}, {other, {1.0e-18, 0.0, 0.0}}};
+  level.owner_weight = {{raw, {2.2e-18, 0.0, 0.0}}, {other, {1.0e-18, 0.0, 0.0}}};
+  anchor.q_s = level.q_s = 0.1;
+  const ServedSetChange d = CompareServedSets(anchor, level);
+  CHECK((!d.same && d.owners_changed));
+  CHECK(std::abs(d.bound[0] - 6.2e-18) <= 1.0e-32);
+  CHECK((d.bound[1] == 0.0 && d.bound[2] == 0.0));
+  CHECK((d.entered_um == 0.0 && d.left_um == 0.0));  // no section run moved
+  CHECK(CompareServedSets(level, level).same);
 }
