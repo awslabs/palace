@@ -322,6 +322,14 @@ struct SectionIntegrand
                      const std::array<double, 3> &p0, const std::array<double, 3> &p1,
                      std::span<double> values)>
       piece;
+  // Optional, in place of `piece` when set (the same rank): every field's values of the
+  // piece at once, values[f * ip.size() + q] = what `piece` writes for fields[f] at ip[q],
+  // to the bit.
+  std::function<void(std::span<const mfem::ParGridFunction *const> fields, int cell,
+                     std::span<const mfem::IntegrationPoint> ip,
+                     const std::array<double, 3> &p0, const std::array<double, 3> &p1,
+                     std::span<double> values)>
+      pieces;
   std::function<void(std::size_t app, std::size_t j, std::size_t field,
                      const StoredBuild &build, std::span<const WallSubSegment> subs,
                      std::span<const double> lengths,
