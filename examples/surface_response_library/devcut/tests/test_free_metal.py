@@ -106,7 +106,22 @@ class FreeMetal(unittest.TestCase):
         self.assertEqual((rec["built"], rec["cause"], rec["number"]["word"]), (False, "FREE-METAL", "FREE-METAL"))
         self.assertRegex(rec["number"]["cause_chain"], r"^FREE-METAL: .* at the depth rung 3 R$")
         self.assertEqual((rec["far"]["net"], rec["far"]["built"]), (True, None))
+        self.assertEqual((rec["far"]["first_try"]["cause"], rec["far"]["first_try"]["number"]), ("FREE-METAL", "FREE-METAL"))
         self.assertEqual(meshes, [])
+
+    def test_a_far_form_claim_on_a_free_plane_is_not_built_free_plane(self):
+        """under the far recipe the cut's FREE-PLANE ends the model through the first try and the net: NOT-BUILT by its
+        word, the first try's cause FREE-PLANE, no window made."""
+        dev = device.read_device(*synth_bridge.make(H=10.0, L=20.0))
+        with tempfile.TemporaryDirectory() as t:
+            d = os.path.join(t, "m")
+            cut.cut_problem(localdev.Device(dev), dict(synth_bridge.strip_problem(dev, 2.5, R), z0=10.0), d, "m")
+            far = {"recipe": recipe.RECIPE_VERSION_FAR, "ends": os.path.join(d, "slot-ends.json")}
+            rec = build.build_model(d, R, "PLAIN", list(recipe.PROFILE_OF_RECORD), (), far=far)
+            made = sorted(os.listdir(d))
+        self.assertEqual((rec["built"], rec["cause"], rec["number"]["word"]), (False, "FREE-PLANE", "FREE-PLANE"))
+        self.assertEqual((rec["far"]["net"], rec["far"]["built"], rec["far"]["first_try"]["cause"]), (True, None, "FREE-PLANE"))
+        self.assertEqual(made, ["build.json", "frame.json"])
 
     def test_a_claim_on_a_free_plane_is_not_built_free_plane_and_nothing_else_is_cut(self):
         dev = device.read_device(*synth_bridge.make(H=10.0, L=20.0))
