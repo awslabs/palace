@@ -14,6 +14,7 @@
 #include <queue>
 #include <set>
 #include <sstream>
+#include <stdexcept>
 #include <streambuf>
 #include <string>
 #include <tuple>
@@ -49,17 +50,42 @@ bool IsCoincident(const mesh::BoundaryEdgeSegment &segment, const EdgeDistanceTr
   return true;
 }
 
+// The support lists are read in the root's block of ExtractMetalEdgeGeometry alone: they
+// are gathered on the root only and the tree is the root's (nullptr on every other rank); a
+// stop in forming them is told on every rank. Collective.
 std::shared_ptr<const EdgeDistanceTree> BuildSupportTree(const mfem::ParMesh &mesh,
                                                          const std::vector<int> &attributes,
                                                          bool perimeter,
                                                          bool exterior_only = false)
 {
   auto marker = mesh::BdrAttrToMarker(mesh, attributes, true);
-  auto segments = perimeter
-                      ? mesh::GetBoundaryEdgeSegments(mesh, marker)
-                      : mesh::GetBoundaryElementEdgeSegments(mesh, marker, exterior_only);
-  return segments.empty() ? nullptr
-                          : std::make_shared<EdgeDistanceTree>(std::move(segments));
+  std::shared_ptr<const EdgeDistanceTree> tree;
+  std::string stop;
+  try
+  {
+    auto segments =
+        perimeter ? mesh::GetBoundaryEdgeSegments(mesh, marker, true)
+                  : mesh::GetBoundaryElementEdgeSegments(mesh, marker, exterior_only, true);
+    tree = segments.empty() ? nullptr
+                            : std::make_shared<EdgeDistanceTree>(std::move(segments));
+  }
+  catch (const std::exception &error)
+  {
+    stop = error.what();
+  }
+  StopEveryRankIfAny(mesh.GetComm(), "the metal perimeter's support lists", stop);
+  return tree;
+}
+
+// The root's integers on every rank (a decision formed from the root-only lists that
+// chooses later collectives). Collective.
+std::vector<int> BroadcastRootInts(std::vector<int> values, MPI_Comm comm)
+{
+  long long int count = static_cast<long long int>(values.size());
+  Mpi::Broadcast(1, &count, 0, comm);
+  values.resize(static_cast<std::size_t>(count));
+  Mpi::Broadcast(static_cast<int>(count), values.data(), 0, comm);
+  return values;
 }
 
 void SortAndUnique(std::vector<MetalBoundaryCondition> &conditions)
@@ -527,6 +553,29 @@ MetalBoundaryConditionsByAttribute(const config::BoundaryData &boundaries)
   return attribute_conditions;
 }
 
+void StopEveryRankIfAny(MPI_Comm comm, const std::string &step,
+                        const std::string &local_error)
+{
+  bool failed = !local_error.empty();
+  Mpi::GlobalOr(1, &failed, comm);
+  if (!failed)
+  {
+    return;
+  }
+  // The texts of the ranks that stopped, in rank order, gathered on the root and sent on.
+  const std::string mine =
+      local_error.empty()
+          ? std::string()
+          : "[rank " + std::to_string(Mpi::Rank(comm)) + "] " + local_error + "\n";
+  auto texts = Mpi::GatherLarge(std::vector<char>(mine.begin(), mine.end()), 0, comm);
+  long long int size = static_cast<long long int>(texts.size());
+  Mpi::Broadcast(1, &size, 0, comm);
+  texts.resize(static_cast<std::size_t>(size));
+  Mpi::BroadcastLarge(size, texts.data(), 0, comm);
+  throw std::runtime_error("The surface post set-up stopped in " + step + ":\n" +
+                           std::string(texts.begin(), texts.end()));
+}
+
 MetalEdgeGeometry ExtractMetalEdgeGeometry(const mfem::ParMesh &mesh,
                                            const config::BoundaryData &boundaries,
                                            MetalSurfaceExtraction surface)
@@ -833,7 +882,8 @@ MetalEdgeGeometry ExtractMetalEdgeGeometry(const mfem::ParMesh &mesh,
             continue;  // a metal attribute is metal, not a port face
           }
           const auto segments = mesh::GetBoundaryElementEdgeSegments(
-              mesh, mesh::BdrAttrToMarker(mesh, std::vector<int>{attribute}, true), false);
+              mesh, mesh::BdrAttrToMarker(mesh, std::vector<int>{attribute}, true), false,
+              true);
           if (segments.empty())
           {
             continue;
@@ -864,6 +914,10 @@ MetalEdgeGeometry ExtractMetalEdgeGeometry(const mfem::ParMesh &mesh,
         }
       }
     }
+    // Formed from the root's lists: the root's set on every rank.
+    const auto junctions = BroadcastRootInts(
+        std::vector<int>(junction_attributes.begin(), junction_attributes.end()), comm);
+    junction_attributes = std::set<int>(junctions.begin(), junctions.end());
     if (!junction_attributes.empty())
     {
       std::string attributes;
@@ -922,8 +976,12 @@ MetalEdgeGeometry ExtractMetalEdgeGeometry(const mfem::ParMesh &mesh,
         tree_it->second = BuildSupportTree(mesh, nonmetal, true);
       }
       support.tree = tree_it->second;
+      // Whether the sheet has a support tree is the root's to say (the lists are its
+      // alone).
+      int sheet_supported = support.tree ? 1 : 0;
+      Mpi::Broadcast(1, &sheet_supported, 0, comm);
       if (dielectric.type == InterfaceDielectric::SA && !junction_attributes.empty() &&
-          support.tree)
+          sheet_supported)
       {
         // The junction faces sharing an edge with this SA sheet (an element edge of the
         // face on the sheet's perimeter) join the sheet: its perimeter becomes the open
@@ -936,7 +994,8 @@ MetalEdgeGeometry ExtractMetalEdgeGeometry(const mfem::ParMesh &mesh,
             continue;
           }
           const auto segments = mesh::GetBoundaryElementEdgeSegments(
-              mesh, mesh::BdrAttrToMarker(mesh, std::vector<int>{attribute}, true), false);
+              mesh, mesh::BdrAttrToMarker(mesh, std::vector<int>{attribute}, true), false,
+              true);
           if (std::any_of(
                   segments.begin(), segments.end(),
                   [&](const mesh::BoundaryEdgeSegment &segment)
@@ -945,6 +1004,7 @@ MetalEdgeGeometry ExtractMetalEdgeGeometry(const mfem::ParMesh &mesh,
             with_junctions.push_back(attribute);
           }
         }
+        with_junctions = BroadcastRootInts(std::move(with_junctions), comm);
         if (with_junctions.size() > nonmetal.size())
         {
           std::sort(with_junctions.begin(), with_junctions.end());
@@ -2306,7 +2366,9 @@ MetalEdgeGeometry ExtractMetalEdgeGeometry(const mfem::ParMesh &mesh,
   }  // root
 
   // Broadcast the compact perimeter (segments, vertices, scalars; no faces) and scatter
-  // every rank's own retained facets. An empty perimeter is empty everywhere.
+  // every rank's own retained facets. An empty perimeter is empty everywhere. With
+  // perimeter_on_root the perimeter stays on the root.
+  if (!surface.perimeter_on_root)
   {
     GeometryBuffers buffers;
     if (root)
