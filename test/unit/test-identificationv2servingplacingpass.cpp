@@ -4,11 +4,13 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
 #include "models/identificationv2servingplacingpass.hpp"
+#include "utils/communication.hpp"
 #include "utils/labels.hpp"
 
 using namespace palace;
@@ -138,4 +140,125 @@ TEST_CASE("IdentificationV2 placing pass: the estimate of a field by known answe
   request.stored_model_placing = ResponseCorrection::StoredModelPlacing::ALL;
   CHECK(PlacingSettingsOf(request).mode == StoredModelPlacing::kAll);
   CHECK(PlacingSettingsOf(request).constants.count == 4096);
+}
+
+TEST_CASE(
+    "IdentificationV2 placing pass: the key's pass on a planted route of six 3D "
+    "owners and a hand-made key ledger, the constants passed: the decision of each "
+    "field as the decision unit's on the same numbers, the booked table and its union",
+    "[identificationv2][Serial][Parallel]")
+{
+  MPI_Comm comm = MPI_COMM_WORLD;
+  const std::size_t n = 6;
+  const std::vector<double> sa = {40.0, 20.0, 10.0, 5.0, 2.0, 1.0},
+                            ms = {1.0, 2.0, 3.0, 4.0, 5.0, 6.0};
+  ServingRoute route;
+  route.root = std::make_unique<WiringRoot>();
+  route.handover.owners.resize(n), route.handover.owner_runs_off.assign(n + 1, 0);
+  ServingPlan plan;
+  plan.owner_by.assign(n, ServedBy::kStoredModel), plan.owner_word.assign(n, "");
+  SurfaceCells cells;
+  const std::array<std::int64_t, 6> perm = {3, 0, 5, 1, 4, 2};  // canonical c -> owner
+  const auto key = [](std::int64_t h)
+  {
+    owners::OwnerKey k;
+    k.p_min = {10.0 * static_cast<double>(h) + 1.0, 0.0, 0.0}, k.length = 1.0;
+    return k;
+  };
+  for (std::size_t i = 0; i < n; i++)
+  {
+    route.owner_row.push_back(100 + static_cast<std::int64_t>(i));
+    plan.placements.emplace_back().owner = static_cast<std::int64_t>(i);
+    cells.geometry.row.push_back(static_cast<std::int32_t>(100 + perm[i]));
+    cells.geometry.tier.push_back(0), cells.geometry.g.keys.push_back(key(perm[i]));
+  }
+  for (const auto type : {InterfaceDielectric::SA, InterfaceDielectric::MS})
+  {
+    owners::TargetEntry &e = cells.entries.emplace_back();
+    e.index = static_cast<int>(cells.entries.size()), e.type = static_cast<int>(type);
+  }
+  // Field F's key ledger: owner i's SA (1 + F) sa[i] and MS ms[i]; a section owner's raw
+  // label (-7) 50 of each; OUTSIDE (-1) 1000, never read as near-edge energy.
+  const int s = owners::ScaleExponent(1.0e4);
+  const auto ledger_of = [&](std::size_t F, const CellClassifier &)
+  {
+    owners::CellLedger L(s, s);
+    for (std::size_t i = 0; i < n; i++)
+    {
+      L.AddTerm(0, static_cast<std::int32_t>(i), 0, (1.0 + static_cast<double>(F)) * sa[i]);
+      L.AddTerm(1, static_cast<std::int32_t>(i), 0, ms[i]);
+    }
+    for (std::int32_t e = 0; e < 2; e++)
+    {
+      L.AddTerm(e, -7, 0, 50.0), L.AddTerm(e, owners::kPartOutside, 0, 1000.0);
+    }
+    return L;
+  };
+  const PlacingSettings settings = {StoredModelPlacing::kByEnergy, {0.3, 1024, 0}};
+  const bool root = Mpi::Root(comm);
+  const BatchPlacing b = PlaceBatchByEnergy(comm, route, root ? plan : ServingPlan(), cells,
+                                            settings, 2, 2, 1.0, ledger_of);
+  CHECK(b.owners == 6);
+  REQUIRE(b.on);  // these numbers leave an owner out at a field
+  std::vector<owners::OwnerKey> keys;
+  for (std::size_t i = 0; i < n; i++)
+  {
+    keys.push_back(key(static_cast<std::int64_t>(i)));  // placement i's, by its row
+  }
+  bool any_not_placed = false;
+  std::int64_t placed = 0;
+  std::vector<std::uint8_t> union_of(n, 0);
+  REQUIRE(b.fields.size() == (root ? 2u : 0u));
+  for (std::size_t F = 0; root && F < 2; F++)
+  {
+    CAPTURE(F);
+    PlacingTypes types;
+    std::vector<PlacingColumn> targets(2);
+    for (std::size_t i = 0; i < n; i++)
+    {
+      const double x = (1.0 + static_cast<double>(F)) * sa[i];
+      types.thin.insert(types.thin.end(), {x, ms[i], 0.0});
+      targets[0].thin.push_back(x), targets[1].thin.push_back(ms[i]);
+    }
+    std::vector<double> near_sa = {50.0}, near_ms = {50.0};
+    for (std::size_t i = 0; i < n; i++)
+    {
+      near_sa.push_back(targets[0].thin[i]), near_ms.push_back(ms[i]);
+    }
+    types.near_edge = {owners::ExactSum(near_sa), owners::ExactSum(near_ms), 0.0};
+    types.ranked = {true, true, false};
+    targets[0].near_edge = types.near_edge[0], targets[1].near_edge = types.near_edge[1];
+    const FieldPlacing want = PlaceByEnergy(keys, types, {}, targets, settings.constants);
+    const FieldPlacing &got = b.fields[F];
+    CHECK((got.state == want.state && got.p == want.p && got.kept == want.kept &&
+           got.sampled == want.sampled && got.target_kept == want.target_kept));
+    CHECK(got.thin_not_placed == want.thin_not_placed);
+    CHECK(b.near_edge.at(F) == types.near_edge);
+    for (std::size_t i = 0; i < n; i++)
+    {
+      const std::uint8_t on = (want.state[i] != Placed::kNot) ? 1 : 0;
+      CHECK((b.booked.booked.at(i * 4 + 2 * F) == on &&
+             b.booked.booked.at(i * 4 + 2 * F + 1) == on));
+      union_of[i] |= on, any_not_placed = any_not_placed || !on;
+    }
+  }
+  for (std::size_t i = 0; root && i < n; i++)
+  {
+    placed += union_of[i];
+  }
+  CHECK(b.placed == (root ? placed : 0));
+  CHECK(b.on == ((root ? any_not_placed : b.on)));
+  // "All", or fewer 3D owners than the count: no table, no decision.
+  for (const PlacingSettings &whole :
+       {PlacingSettings{StoredModelPlacing::kAll, {0.3, 1024, 0}},
+        PlacingSettings{StoredModelPlacing::kByEnergy, {0.3, 1024, 7}}})
+  {
+    const BatchPlacing w = PlaceBatchByEnergy(comm, route, root ? plan : ServingPlan(),
+                                              cells, whole, 2, 2, 1.0, ledger_of);
+    CHECK((!w.on && w.fields.empty() && w.booked.booked.empty() && w.owners == 6));
+  }
+  // A placement whose OwnerList row the owner geometry does not hold: told on every rank.
+  route.owner_row[2] = 999;
+  CHECK_THROWS(PlaceBatchByEnergy(comm, route, root ? plan : ServingPlan(), cells, settings,
+                                  2, 2, 1.0, ledger_of));
 }
