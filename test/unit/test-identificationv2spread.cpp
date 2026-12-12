@@ -214,6 +214,56 @@ TEST_CASE("IdentificationV2 spread: a block the root cannot pack leaves every ra
   MPI_Barrier(comm);
 }
 
+TEST_CASE("IdentificationV2 spread: a block a rank cannot hold is that rank's failure, and "
+          "the rank stays ready",
+          "[identificationv2][Serial][Parallel]")
+{
+  MPI_Comm comm = Mpi::World();
+  // Rank 1 fails its first allocation of at least 1 MiB: the receive of the first call's
+  // block 0 (one item of about 1.2 MB).
+  constexpr std::size_t big = std::size_t(1) << 20;
+  if (Mpi::Rank(comm) == 1)
+  {
+    fail_allocation_from = big;
+  }
+  RootSpread spread(comm);
+  if (Mpi::Root(comm))
+  {
+    std::mt19937_64 rng(13);
+    const std::size_t n = std::max(2, Mpi::Size(comm));
+    std::vector<std::string> items;
+    for (std::size_t i = 0; i < n; i++)
+    {
+      items.push_back(S2Job(rng, (i == 0) ? 12000 : 3, 1));
+    }
+    REQUIRE(items[0].size() > big);
+    if (Mpi::Size(comm) > 1)
+    {
+      std::string text;
+      try
+      {
+        spread.Run(SpreadKind::kS2ReadItems, items);
+      }
+      catch (const SpreadFailure &e)
+      {
+        text = e.what();
+      }
+      CHECK(text == "identification v2 spread: a rank could not hold its block");
+    }
+    const std::vector<std::string> got = spread.Run(SpreadKind::kS2ReadItems, items);
+    REQUIRE(got.size() == n);
+    for (std::size_t i = 0; i < n; i++)
+    {
+      CHECK(got[i] == S2ReadItemsKernel(items[i]));
+    }
+  }
+  spread.Finish();
+  const bool fired = (fail_allocation_from == 0);
+  fail_allocation_from = 0;
+  CHECK((Mpi::Rank(comm) != 1 || fired));
+  MPI_Barrier(comm);
+}
+
 namespace
 {
 
