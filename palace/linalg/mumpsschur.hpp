@@ -86,6 +86,10 @@ public:
   // The floating-point operations of the last factorization (MUMPS's RINFOG(3)).
   double Flops() const { return id.rinfog[2]; }
 
+  // The time of the last numerical factorization on this process (s), without the
+  // analysis.
+  double FactorSeconds() const { return factor_seconds; }
+
   void SolveInternal(const std::vector<const VecType *> &X,
                      const std::vector<VecType *> &Y) override;
 
@@ -137,7 +141,7 @@ private:
   std::vector<MUMPS_INT> irn, jcn, listvar, irhs_loc, isol_loc, perm;
   std::vector<T> val, schur, redrhs, rhs_loc, sol_loc;
   int reduced = 0;  // right-hand sides of the last Reduce, pending Expand
-  double blr_tol = 0.0, scale = 1.0;
+  double blr_tol = 0.0, scale = 1.0, factor_seconds = 0.0;
   // This rank's peak memory after the analysis, and its growth there (bytes).
   long peak_analysis = 0, growth_analysis = 0;
   std::vector<std::size_t> diag_pos;  // the diagonal entries of the local values (BLR)

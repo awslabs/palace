@@ -887,30 +887,39 @@ HierarchicalSchurSolverT<T>::HierarchicalSchurSolverT(
       FormatBytes(grow_sum[1] / np), FormatBytes(grow_max[2]),
       FormatBytes(grow_sum[2] / np));
 
-  // The processes of the leaves from the next factorization on, for the time and memory of
-  // their first.
+  // The processes of the leaves from the next factorization on, for the time of their first
+  // numerical factorization, which the next ones repeat (not their analysis and the routing
+  // of their entries), and its memory.
   const int nl = static_cast<int>(leaf_node.size());
   std::vector<double> seconds(nl, 0.0), memory(nl, 0.0);
-  seconds[work_leaf] = leaf_own_seconds;
+  seconds[work_leaf] = leaf ? leaf->FactorSeconds() : leaf_own_seconds;
   memory[work_leaf] = static_cast<double>(peak1 - peak0);
   MPI_Allreduce(MPI_IN_PLACE, seconds.data(), nl, MPI_DOUBLE, MPI_MAX, comm);
   MPI_Allreduce(MPI_IN_PLACE, memory.data(), nl, MPI_DOUBLE, MPI_SUM, comm);
   const auto balanced = BalancedLeafProcesses(seconds, leaf_np, memory, nranks);
   if (!balanced.empty())
   {
-    double slowest = 0.0, expected = 0.0;
+    double slowest = 0.0, expected = 0.0, work = 0.0, mem = 0.0;
     for (int k = 0; k < nl; k++)
     {
       slowest = std::max(slowest, seconds[k]);
       expected = std::max(expected, seconds[k] * leaf_np[k] / balanced[k]);
+      work += seconds[k] * leaf_np[k];
+      mem += memory[k];
+    }
+    int by_memory = 0;
+    for (int k = 0; k < nl; k++)
+    {
+      by_memory += (mem > 0.0 && memory[k] / mem > seconds[k] * leaf_np[k] / work);
     }
     const auto [lo, hi] = std::minmax_element(leaf_np.begin(), leaf_np.end());
     const auto [lo_new, hi_new] = std::minmax_element(balanced.begin(), balanced.end());
     Mpi::Print(comm,
-               " Hierarchical condensation: the leaves rebalanced by their first "
-               "factorization, on {:d} to {:d} processes each (from {:d} to {:d}), for the "
-               "slowest in about {:.1f} s (from {:.1f} s)\n",
-               *lo_new, *hi_new, *lo, *hi, expected, slowest);
+               " Hierarchical condensation: the leaves rebalanced by their first numerical "
+               "factorizations, on {:d} to {:d} processes each (from {:d} to {:d}; {:d} by "
+               "their share of the memory, larger than that of the work), for the slowest "
+               "in about {:.1f} s (from {:.1f} s)\n",
+               *lo_new, *hi_new, *lo, *hi, by_memory, expected, slowest);
     RebalanceLeaves(balanced);
   }
 }

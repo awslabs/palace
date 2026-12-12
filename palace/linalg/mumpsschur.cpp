@@ -241,6 +241,7 @@ void MumpsSchurSolverT<T>::Factor()
                  T(0.0));
     id.schur = Entries(schur.data());
   }
+  const double t0 = MPI_Wtime();
   for (int attempt = 0;; attempt++)
   {
     id.job = 2;
@@ -269,6 +270,7 @@ void MumpsSchurSolverT<T>::Factor()
                    static_cast<MUMPS_INT>(std::ceil(2.0 * short_mb)) + 1;
   }
   Check("factorization");
+  factor_seconds = MPI_Wtime() - t0;
   // The factors do not need the input entries (no iterative refinement), unless they are
   // refactored with new values.
   if (!refactor)
