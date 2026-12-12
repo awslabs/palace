@@ -10,15 +10,22 @@ unpack an item, call the routines of the units compiled with -ffp-contract=off a
 result. Four units that hold such wrappers are compiled with the compiler's default
 contraction (identificationv2handover.cpp, identificationv2wiring.cpp,
 identificationv2readingpack.cpp, identificationv2spread.cpp): a floating-point operation on
-a wrapper's path there could be contracted where the root's one-by-one form is not, and a
-result of the spread would no longer be the root's to the bit.
+a wrapper's path compiled with contraction could be contracted where the root's one-by-one
+form is not, and a result of the spread would no longer be the root's to the bit.
 
-This check disassembles those units' objects under <build-dir> (objdump) and fails if a
-kernel wrapper, or a function of those objects that a wrapper calls (transitively), holds a
-floating-point multiply, add or subtract, fused or not (AArch64 or x86-64): with none on a
-wrapper's path, contraction cannot make the spread's result differ from the root's.
+This check disassembles the objects of libpalace under <build-dir> (objdump; the units'
+flags from <build-dir>'s compile_commands.json) and follows every function a kernel wrapper
+reaches: a call or jump, and a function whose address is taken (a callback, a function
+object's invoker), from object to object. A function is known by its object and its name
+(a local function of one unit is not another unit's of the same name; an inline function
+defined in several units is checked in every one of them). It fails if a function on a
+wrapper's path holds a floating-point multiply, add or subtract, fused or not (AArch64 or
+x86-64), and its unit is not compiled with -ffp-contract=off: with none, contraction cannot
+make the spread's result differ from the root's. Functions outside libpalace (the C and C++
+libraries, MPI, MFEM) are not followed: they are compiled once, apart from these flags.
 """
 
+import json
 import pathlib
 import re
 import subprocess
@@ -28,6 +35,7 @@ UNITS = ["handover", "wiring", "readingpack", "spread"]
 WRAPPERS = ["SpreadKernel", "ChainReadingKernel", "StationCurvatureKernel",
             "Within3DPairsKernel", "StationSmpsKernel"]
 WRAPPER = re.compile(r"^palace::identv2::(?:" + "|".join(WRAPPERS) + r")(?:\[abi:\w+\])?\(")
+NO_CONTRACTION = "-ffp-contract=off"
 # The instructions that contraction forms or feeds: the floating-point multiplies, adds and
 # subtracts and their fused forms (AArch64 scalar, Advanced SIMD and SVE; x86-64). A compare,
 # a conversion or a move is the same under any contraction.
@@ -36,31 +44,88 @@ FP = re.compile(
     r"|nmsb|mla|mls|nmla|nmls|mlal2?|mlsl2?|cmla|cadd)$"
     r"|^v?(?:add|sub|mul)(?:sd|ss|pd|ps)$|^v?f(?:n)?m(?:add|sub)\w*$"
 )
-HEAD = re.compile(r"^[0-9a-f]+ <(.+)>:$")
-INSN = re.compile(r"^\s+[0-9a-f]+:\s+([a-z][a-z0-9.]*)\b")
+SECTION = re.compile(r"^Disassembly of section (\S+):$")
+HEAD = re.compile(r"^([0-9a-f]+) <(.+)>:$")
+INSN = re.compile(r"^\s+([0-9a-f]+):\s+([a-z][a-z0-9.]*)\b")
+RELOC_AT = re.compile(r"^\s+([0-9a-f]+): R_")
 CALL = re.compile(r"\b(?:bl?|call|jmp)\s+[0-9a-f]+ <([^>+]+)(?:\+0x[0-9a-f]+)?>")
-RELOC = re.compile(r"R_(?:AARCH64_(?:CALL26|JUMP26)|X86_64_(?:PLT32|PC32))\s+([^\s+-]+)")
+# A call or jump, and an address taken (ADRP + ADD, or through the GOT; x86-64 PC-relative).
+RELOC = re.compile(
+    r"R_(?:AARCH64_(?:CALL26|JUMP26|ADR_PREL_PG_HI21(?:_NC)?|ADD_ABS_LO12_NC|ADR_GOT_PAGE"
+    r"|LD64_GOT_LO12_NC)|X86_64_(?:PLT32|PC32|GOTPCRELX?|REX_GOTPCRELX))\s+([^\s+-]+)"
+    r"(?:\+0x([0-9a-f]+))?"
+)
+
+
+def units(root):
+    """Each libpalace object under root: whether its unit is compiled without contraction."""
+    paths = sorted(root.rglob("compile_commands.json"))
+    if len(paths) != 1:
+        raise SystemExit(f"compile_commands.json: {len(paths)} found under {root}")
+    out = {}
+    for entry in json.loads(paths[0].read_text()):
+        obj = entry.get("output", "")
+        if "libpalace.dir" not in obj:
+            continue
+        command = entry.get("command") or " ".join(entry.get("arguments", []))
+        out[str(pathlib.Path(entry["directory"], obj).resolve())] = NO_CONTRACTION in command
+    return out
+
+
+def definitions(objs):
+    """Each defined text symbol: the objects defining it, and whether it is local there."""
+    out = subprocess.run(["nm", "-A", "--defined-only"] + objs, check=True,
+                         capture_output=True, text=True).stdout
+    defs = {}
+    for line in out.splitlines():
+        head, _, rest = line.rpartition(":")
+        fields = rest.split()
+        if len(fields) == 3 and fields[1] in "TtWw":
+            defs.setdefault(fields[2], []).append((head, fields[1] == "t"))
+    return defs
+
 
 
 def functions(obj):
-    """Each function of an object: its FP instruction count and the symbols it calls."""
-    out = subprocess.run(["objdump", "-d", "-r", "--no-show-raw-insn", str(obj)],
+    """Each function of an object: its FP instruction count and the functions it calls or
+    takes the address of. A branch that carries a relocation goes where the relocation
+    says (its encoded target is a placeholder); a section symbol + offset is resolved to
+    the function at that offset."""
+    out = subprocess.run(["objdump", "-d", "-r", "--no-show-raw-insn", obj],
                          check=True, capture_output=True, text=True).stdout
-    fns, name = {}, None
-    for line in out.splitlines():
+    fns, at, section, name, branch = {}, {}, None, None, None
+    for line in out.splitlines() + [""]:
+        m = SECTION.match(line) or HEAD.match(line) or INSN.match(line)
+        if branch and (m or not line):  # a branch without a relocation: its own target
+            fns[name][1].add(branch[1])
+            branch = None
+        m = SECTION.match(line)
+        if m:
+            section, name = m.group(1), None
+            continue
         m = HEAD.match(line)
         if m:
-            name = m.group(1)
+            name = m.group(2)
             fns[name] = [0, set()]
+            at[(section, int(m.group(1), 16))] = name
             continue
         if name is None:
             continue
         m = INSN.match(line)
-        if m and FP.match(m.group(1).split(".")[0]):
-            fns[name][0] += 1
-        for pattern in (CALL, RELOC):
-            for target in pattern.findall(line):
-                fns[name][1].add(target)
+        if m:
+            if FP.match(m.group(2).split(".")[0]):
+                fns[name][0] += 1
+            c = CALL.search(line)
+            branch = (m.group(1), c.group(1)) if c else None
+            continue
+        m = RELOC_AT.match(line)
+        if m and branch and branch[0] == m.group(1):
+            branch = None  # the relocation names the target
+        for target, offset in RELOC.findall(line):
+            fns[name][1].add((target, int(offset or "0", 16)) if target.startswith(".")
+                             else target)
+    for f in fns.values():
+        f[1] = {at.get(t, t[0]) if isinstance(t, tuple) else t for t in f[1]}
     return fns
 
 
@@ -74,33 +139,57 @@ def main():
     if len(sys.argv) != 2:
         print(__doc__.strip(), file=sys.stderr)
         return 2
-    root = pathlib.Path(sys.argv[1])
-    fns = {}
+    root = pathlib.Path(sys.argv[1]).resolve()
+    flags = units(root)
+    objs = sorted(o for o in flags if pathlib.Path(o).exists())
+    if len(objs) != len(flags) or not objs:
+        print(f"libpalace objects: {len(objs)} of {len(flags)} found", file=sys.stderr)
+        return 2
+    defs, cache = definitions(objs), {}
+
+    def body(key):  # (FP count, names reached) of the function `name` in `obj`, or None
+        if key[0] not in cache:
+            cache[key[0]] = functions(key[0])
+        return cache[key[0]].get(key[1])
+
+    def resolved(obj, name):  # obj's own local, else every global or weak definition
+        if (obj, True) in defs.get(name, []):
+            return [(obj, name)]
+        return [(o, name) for o, local in defs.get(name, []) if not local]
+
+    wrapper_objs = []
     for unit in UNITS:
-        objs = sorted(root.rglob(f"identificationv2{unit}.cpp.o"))
-        if len(objs) != 1:
-            print(f"identificationv2{unit}.cpp.o: {len(objs)} found under {root}",
-                  file=sys.stderr)
+        found = [o for o in objs if o.endswith(f"/identificationv2{unit}.cpp.o")]
+        if len(found) != 1:
+            print(f"identificationv2{unit}.cpp.o: {len(found)} found", file=sys.stderr)
             return 2
-        fns.update(functions(objs[0]))
-    names = demangle(list(fns))
-    todo = [f for f in fns if WRAPPER.match(names[f])]
-    if len(todo) != len(WRAPPERS):
+        wrapper_objs += found
+    for obj in wrapper_objs:
+        cache[obj] = functions(obj)
+    todo = [(o, f) for o in wrapper_objs for f in cache[o]]
+    names = demangle(sorted({f for _, f in todo}))
+    todo = [k for k in todo if WRAPPER.match(names[k[1]])]
+    if len({f for _, f in todo}) != len(WRAPPERS):
         print(f"kernel wrappers found: {len(todo)} of {len(WRAPPERS)}", file=sys.stderr)
         return 2
     seen, bad = set(todo), []
     while todo:
-        f = todo.pop()
-        if fns[f][0] > 0:
-            bad.append(f)
-        for g in fns[f][1]:
-            if g in fns and g not in seen:
-                seen.add(g)
-                todo.append(g)
-    for f in sorted(bad):
-        print(f"{fns[f][0]} floating-point multiplies, adds or subtracts: {names[f]}")
-    print(f"kernel paths: {len(seen)} functions of {len(fns)} in {len(UNITS)} units; "
-          f"{len(bad)} with a floating-point multiply, add or subtract")
+        key = todo.pop()
+        fp, reached = body(key)
+        if fp > 0 and (key[0] in wrapper_objs or not flags[key[0]]):
+            bad.append((key, fp))
+        for name in reached:
+            for nxt in resolved(key[0], name):
+                if nxt not in seen and body(nxt) is not None:
+                    seen.add(nxt)
+                    todo.append(nxt)
+    names = demangle(sorted({f for _, f in seen}))
+    for (obj, f), fp in sorted(bad):
+        print(f"{fp} floating-point multiplies, adds or subtracts: {names[f]} "
+              f"({pathlib.Path(obj).name}, without {NO_CONTRACTION})")
+    print(f"kernel paths: {len(seen)} functions in {len({o for o, _ in seen})} of "
+          f"{len(objs)} libpalace objects; {len(bad)} with a floating-point multiply, add "
+          f"or subtract outside a unit compiled with {NO_CONTRACTION}")
     return 1 if bad else 0
 
 
