@@ -3844,7 +3844,10 @@ an estimate whose reliability is MEASURED, not proved: on two full chips every t
 it (offline over redrawn samples 1,200 of 1,200 and 3,600 of 3,600; in chip runs 9 of 9, 12
 of 12 and 36 of 36); on small test windows 87 to 98 % inside over 1,000 redrawn samples,
 weaker where few owners are sampled; the expected sample is about the number of owners the
-line leaves out over 32, whatever the number of 3D owners. In `palace.json` as
+line leaves out over 32, whatever the number of 3D owners. One draw serves every field (the
+hash reads the owner alone), so the fields' estimates are not independent: summing over
+fields (modes, frequencies, sources), add their spreads s, not in quadrature. In
+`palace.json` as
 `Placing` of the field or source (`Owners3D`, `Kept`, `Sampled`, `NotPlaced`; per type
 `NearEdge`, `ThinNotPlaced`, `Estimate`, `Spread`; per target entry `Entry`, `Boxed`,
 `ThinNotPlaced`, `Estimate`, `Spread`; for each, `EstimatedBySample` and
