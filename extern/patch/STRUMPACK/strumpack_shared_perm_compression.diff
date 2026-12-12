@@ -1,0 +1,103 @@
+diff --git a/src/StrumpackOptions.hpp b/src/StrumpackOptions.hpp
+index 54030019..4a1f8b17 100644
+--- a/src/StrumpackOptions.hpp
++++ b/src/StrumpackOptions.hpp
+@@ -794,9 +794,9 @@ namespace strumpack {
+      * node, in an MPI-3 shared memory window, instead of on every
+      * process. Only used by the distributed solver
+      * (SparseSolverMPIDist), with a sequential reordering (METIS,
+-     * Scotch, AMD, ...) and without compression; the other cases keep
+-     * a copy per process. This saves 2 integers per matrix row on
+-     * every process but one per node. The window needs shared memory
++     * Scotch, AMD, ...); the other cases keep a copy per process.
++     * This saves 2 integers per matrix row on every process but one
++     * per node, also with compression. The window needs shared memory
+      * (usually /dev/shm) of 2 integers per matrix row on every node.
+      * If MPI cannot allocate it, or /dev/shm does not have this much
+      * free space plus a margin (10% and 1 MB), all processes keep a
+diff --git a/src/sparse/ordering/MatrixReorderingMPI.cpp b/src/sparse/ordering/MatrixReorderingMPI.cpp
+index c67cddc1..f0c917cf 100644
+--- a/src/sparse/ordering/MatrixReorderingMPI.cpp
++++ b/src/sparse/ordering/MatrixReorderingMPI.cpp
+@@ -187,19 +187,6 @@ namespace strumpack {
+     return true;
+   }
+ 
+-  /**
+-   * Collective. Replaces the node-shared permutation, if any, by a
+-   * copy per process.
+-   */
+-  template<typename scalar_t,typename integer_t> void
+-  MatrixReorderingMPI<scalar_t,integer_t>::unshare_perm() {
+-    if (shm_win_ == MPI_WIN_NULL) return;
+-    alloc_perm();
+-    std::copy(shm_perm_, shm_perm_+n_, perm_.data());
+-    std::copy(shm_iperm_, shm_iperm_+n_, iperm_.data());
+-    free_shared_perm();
+-  }
+-
+   template<typename scalar_t,typename integer_t> int
+   MatrixReorderingMPI<scalar_t,integer_t>::nested_dissection
+   (const Opts_t& opts, const CSRMPI_t& A,
+@@ -208,9 +195,7 @@ namespace strumpack {
+     if (!is_parallel(opts.reordering_method())) {
+       auto rank = comm_->rank();
+       auto P = comm_->size();
+-      // separator_reordering (compression) modifies the permutation
+-      bool shared = opts.use_shared_permutation() &&
+-        opts.compression() == CompressionType::NONE;
++      bool shared = opts.use_shared_permutation();
+       if (!shared || !rank) alloc_perm();
+       auto Aseq = A.gather_graph();
+       SeparatorTree<integer_t> global_sep_tree;
+@@ -405,9 +390,6 @@ namespace strumpack {
+   (const Opts_t& opts, CSM_t& A, F_t* F) {
+     if (opts.compression() == CompressionType::NONE)
+       return;
+-    // compression enabled after a reordering with the shared
+-    // permutation, which is modified here
+-    unshare_perm();
+     auto n = A.size();
+     std::vector<integer_t> sorder(n, -1);
+ #pragma omp parallel
+@@ -416,10 +398,24 @@ namespace strumpack {
+     // not all processes have all fronts, so the sorder vector needs
+     // to be communicated
+     comm_->all_reduce(sorder.data(), sorder.size(), MPI_MAX);
+-    // product of perm_ and sep_order
+-    for (integer_t i=0; i<n; i++) iperm_[i] = sorder[perm_[i]];
+-    for (integer_t i=0; i<n; i++) perm_[iperm_[i]] = i;
+-    std::swap(perm_, iperm_);
++    // product of perm_ and sep_order, computed by the lowest rank of
++    // the node if the permutation is shared (no process reads it
++    // until the barrier)
++    const bool shared = shm_win_ != MPI_WIN_NULL;
++    int lrank = 0;
++    if (shared) MPI_Comm_rank(shm_comm_, &lrank);
++    if (!lrank) {
++      auto p = shared ? shm_perm_ : perm_.data();
++      auto ip = shared ? shm_iperm_ : iperm_.data();
++      for (integer_t i=0; i<n; i++) ip[i] = sorder[p[i]];
++      for (integer_t i=0; i<n; i++) p[ip[i]] = i;
++    }
++    if (shared) {
++      MPI_Win_sync(shm_win_);
++      MPI_Barrier(shm_comm_);
++      MPI_Win_sync(shm_win_);
++      std::swap(shm_perm_, shm_iperm_);
++    } else std::swap(perm_, iperm_);
+ #pragma omp parallel
+ #pragma omp single
+     F->permute_CB(sorder.data());
+diff --git a/src/sparse/ordering/MatrixReorderingMPI.hpp b/src/sparse/ordering/MatrixReorderingMPI.hpp
+index e9945e70..c297cad0 100644
+--- a/src/sparse/ordering/MatrixReorderingMPI.hpp
++++ b/src/sparse/ordering/MatrixReorderingMPI.hpp
+@@ -163,7 +163,6 @@ namespace strumpack {
+     { return MPI_Aint(2) * MPI_Aint(n_) * MPI_Aint(sizeof(integer_t)); }
+     void alloc_perm();
+     bool share_perm();
+-    void unshare_perm();
+     void free_shared_perm();
+ 
+     /**
