@@ -170,6 +170,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     unknowns, or fewer than about 10000 unknowns per process, can take up to 27%, or 17 s,
     more time, and so can eigenmode simulations of large lossy models with many modes: at
     least 10% for a 19M-unknown model with 20 modes. SchemaVer 9-0-0
+  - Added a STRUMPACK patch which keeps the fill-reducing permutation stored once per node
+    with compression: the STRUMPACK solvers with BLR compression on several processes per
+    node keep one copy of the permutation and its inverse per node, instead of one per
+    process (two integers per matrix row on every process but one per node). Results are
+    unchanged.
 
 #### Bug Fixes
 

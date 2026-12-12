@@ -251,6 +251,11 @@ list(APPEND STRUMPACK_PATCH_FILES
   "${CMAKE_SOURCE_DIR}/extern/patch/STRUMPACK/strumpack_blr_solve_rhs.diff"
   "${CMAKE_SOURCE_DIR}/extern/patch/STRUMPACK/strumpack_blr_solve_rsizes.diff"
 )
+# Keep the permutation stored once per node with compression, which reorders the
+# separators of the compressed fronts and updates the permutation in the shared window
+list(APPEND STRUMPACK_PATCH_FILES
+  "${CMAKE_SOURCE_DIR}/extern/patch/STRUMPACK/strumpack_shared_perm_compression.diff"
+)
 
 include(ExternalProject)
 ExternalProject_Add(strumpack

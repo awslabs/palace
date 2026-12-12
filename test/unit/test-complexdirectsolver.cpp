@@ -197,7 +197,14 @@ TEST_CASE("STRUMPACK complex arithmetic solver with compression",
   // compression. The compressed factorization is checked as a solver, within the accuracy
   // of the compression (tolerance 1e-6), and as the preconditioner of GMRES, also when it
   // is computed again for a matrix with the same sparsity pattern and with another one.
+  // The compression reorders the separators, which updates the permutation stored once per
+  // node: by the lowest process of the node, or with STRUMPACK_SHARED_PERM_GROUP=1 by every
+  // process.
   MPI_Comm comm = Mpi::World();
+  const bool process_as_node = GENERATE(false, true);
+  CAPTURE(process_as_node);
+  ScopedEnvironmentVariable group("STRUMPACK_SHARED_PERM_GROUP",
+                                  process_as_node ? "1" : nullptr);
   mfem::Mesh serial_mesh =
       mfem::Mesh::MakeCartesian3D(12, 12, 12, mfem::Element::HEXAHEDRON, 1.0, 1.0, 1.0);
   mfem::ParMesh mesh(comm, serial_mesh);

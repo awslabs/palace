@@ -225,9 +225,10 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
     # two triangular factors of a front separately, and do not invert a factor U that a
     # lower bound of its condition number rejects, and with the patches in
     # extern/patch/STRUMPACK which skip the extend-add of a distributed BLR front without an
-    # update block, which crashed, and which solve with the distributed BLR fronts by moving
-    # only the right-hand sides and keep the message sizes of their redistributions. Kept
-    # off the `with` blocks so the Palace variants are not folded into the patch condition.
+    # update block, which crashed, which solve with the distributed BLR fronts by moving
+    # only the right-hand sides and keep the message sizes of their redistributions, and
+    # which keep the permutation stored once per node with compression. Kept off the `with`
+    # blocks so the Palace variants are not folded into the patch condition.
     depends_on(
         "strumpack@8.1.0",
         when="@0.20:+strumpack",
@@ -332,6 +333,13 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
                 "c7173996760481e82f0cb6aecae68338ce3b21bd/extern/patch/STRUMPACK/"
                 "strumpack_blr_solve_rsizes.diff",
                 sha256="e01e282dd894f40a713f143e8a554e6b6e20f31dff2659b66d6ff1e2e740b3b0",
+                when="@8.1.0",
+            ),
+            patch(
+                "https://raw.githubusercontent.com/awslabs/palace/"
+                "ae0d5b93ae6be165b63f57aa4a29b4a4f6ba8302/extern/patch/STRUMPACK/"
+                "strumpack_shared_perm_compression.diff",
+                sha256="c6969b023d54dc2070d4334e81a83ad60fc81d42aef98a2eea1c730b3fe616b8",
                 when="@8.1.0",
             ),
         ],
