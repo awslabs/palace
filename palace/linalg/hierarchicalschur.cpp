@@ -1636,7 +1636,7 @@ void HierarchicalSchurSolverT<T>::MakeLeaf()
   }
   leaf_grid = std::make_unique<BlockCyclicGrid>(leaf_comm, nb, 0, mb);
   leaf = std::make_unique<MumpsSchurSolverT<T>>(
-      leaf_comm, n + nb, nl, std::move(coo), leaf_schur, compression_tol, true, false,
+      leaf_comm, n + nb, nl, std::move(coo), leaf_schur, 0.1 * compression_tol, true, false,
       std::vector<int>{}, SymbolicFactorization::DEFAULT, mb, leaf_grid->NumProcessRows(),
       leaf_grid->NumProcessCols(), true, std::move(perm), false);
 }
