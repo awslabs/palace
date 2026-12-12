@@ -1846,7 +1846,9 @@ TEST_CASE("IdentificationV2 Maxwell sections: MXS-14 the piece values of every p
   // a box, p = 1, 2, 3: dofs of no pattern (every rounding shows), four reference points
   // (one a vertex), an item along no axis, the output filled with NaN first. (a) Two parts
   // on one space; (b) a null part between them (its values 0); (c) a part on a space of
-  // order p + 1 beside one of order p (the per-part form). Every value the same bits.
+  // order p + 1 beside one of order p; (d) a Raviart-Thomas part of the same order p; (e) a
+  // part on a second space object of the same collection ((c)-(e) the per-part form: spaces
+  // are told apart by the object, not by the order). Every value the same bits.
   auto serial =
       mfem::Mesh::MakeCartesian3D(3, 3, 3, mfem::Element::TETRAHEDRON, 1.0, 1.0, 1.0);
   mfem::ParMesh mesh(MPI_COMM_WORLD, serial);
@@ -1864,19 +1866,27 @@ TEST_CASE("IdentificationV2 Maxwell sections: MXS-14 the piece values of every p
   for (const int p : {1, 2, 3})
   {
     mfem::ND_FECollection fc(p, 3), gc(p + 1, 3);
-    mfem::ParFiniteElementSpace fs(&mesh, &fc), gs(&mesh, &gc);
-    mfem::ParGridFunction a(&fs), b(&fs), c(&gs);
+    mfem::RT_FECollection dc(p - 1, 3);
+    mfem::ParFiniteElementSpace fs(&mesh, &fc), gs(&mesh, &gc), ds(&mesh, &dc);
+    mfem::ParFiniteElementSpace fs2(&mesh, &fc);
+    mfem::ParGridFunction a(&fs), b(&fs), c(&gs), d(&ds), a2(&fs2);
     for (int i = 0; i < a.Size(); i++)
     {
       a(i) = std::sin(1.3 * i + 0.1);
       b(i) = std::cos(0.7 * i + 0.2);
+      a2(i) = std::cos(0.5 * i + 0.6);
     }
     for (int i = 0; i < c.Size(); i++)
     {
       c(i) = std::sin(0.9 * i + 0.4);
     }
+    for (int i = 0; i < d.Size(); i++)
+    {
+      d(i) = std::sin(1.1 * i + 0.3);
+    }
     using Parts = std::vector<const mfem::ParGridFunction *>;
-    for (const Parts &parts : {Parts{&a, &b}, Parts{&a, nullptr, &b}, Parts{&a, &c}})
+    for (const Parts &parts : {Parts{&a, &b}, Parts{&a, nullptr, &b}, Parts{&a, &c},
+                               Parts{&a, &d}, Parts{&a, &a2}})
     {
       for (int cell = 0; cell < std::min(mesh.GetNE(), 6); cell++)
       {
