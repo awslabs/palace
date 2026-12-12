@@ -3506,7 +3506,7 @@
         "CompressionTol": {
           "type": "number",
           "minimum": 0,
-          "description": "The tolerance of the compression of the fronts of the hierarchical condensation of the environment of a driven run (\"Condensation\": \"Hierarchical\"), in block low-rank form: each panel's tiles of its factor are compressed within this tolerance of the panel's largest entry, the rows that border the system (its excitations and functionals) dense, and the fronts' blocks are tiles of 256. The S-parameters' error grows about in proportion to it, by a factor that depends on the problem (300 to 800 on a large chip at third order), so that it is set by the accuracy wanted of them. 0 (the default) for none, the condensation exact but for rounding.",
+          "description": "The tolerance of the compression of the hierarchical condensation of the environment of a driven run (\"Condensation\": \"Hierarchical\"): the leaves are factored by MUMPS's block low-rank factorization within a hundredth of it, and the fronts in block low-rank form, each panel's tiles of its factor compressed within this tolerance of the panel's largest entry, the rows that border the system (its excitations and functionals) dense, and the fronts' blocks are tiles of 256. The S-parameters' error grows about in proportion to it, by a factor that depends on the problem (300 to 800 on a large chip at third order), so that it is set by the accuracy wanted of them. 0 (the default) for none, the condensation exact but for rounding.",
           "default": 0
         }
       }

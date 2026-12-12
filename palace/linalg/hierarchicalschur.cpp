@@ -255,6 +255,13 @@ constexpr int kSchurNode = -2, kRootKept = -3;
 // less (see HierarchicalSchurSolverT::BalancedLeafProcesses).
 constexpr double kBalanceSeconds = 1.0, kBalanceGain = 0.9;
 
+// The leaves are factored by MUMPS's BLR within this share of the compression tolerance: on
+// a test chip at third order, within the tolerance itself the leaves' errors in the
+// S-parameters were 33 times those of the fronts within it, and within a tenth and a
+// hundredth of it 3.6 and 0.6 times, for the same time (1.6-1.7 times less than at full
+// rank).
+constexpr double kLeafCompression = 0.01;
+
 // An entry sent to the process that holds it, with the node it is assigned to.
 struct Routed
 {
@@ -1581,9 +1588,10 @@ void HierarchicalSchurSolverT<T>::MakeLeaf()
   }
   leaf_grid = std::make_unique<BlockCyclicGrid>(leaf_comm, nb, 0, mb);
   leaf = std::make_unique<MumpsSchurSolverT<T>>(
-      leaf_comm, n + nb, nl, std::move(coo), leaf_schur, 0.0, true, false,
-      std::vector<int>{}, SymbolicFactorization::DEFAULT, mb, leaf_grid->NumProcessRows(),
-      leaf_grid->NumProcessCols(), true, std::move(perm), false);
+      leaf_comm, n + nb, nl, std::move(coo), leaf_schur, kLeafCompression * compression_tol,
+      true, false, std::vector<int>{}, SymbolicFactorization::DEFAULT, mb,
+      leaf_grid->NumProcessRows(), leaf_grid->NumProcessCols(), true, std::move(perm),
+      false);
 }
 
 template <typename T>

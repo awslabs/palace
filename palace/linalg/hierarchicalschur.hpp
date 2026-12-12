@@ -56,8 +56,9 @@ public:
   // rows of the Schur variables in their order in S (replicated), and the nested dissection
   // of the rows, whose leaves group the processes and give the order of the leaves' rows.
   // block: the block size of the grids of the dense Schur complements and fronts.
-  // With compression_tol, the fronts are eliminated in block low-rank form within it (see
-  // EliminateFrontBlr), the last border rows bordering the system, their tiles dense.
+  // With compression_tol, the leaves are factored by MUMPS's BLR within a hundredth of it,
+  // and the fronts eliminated in block low-rank form within it (see EliminateFrontBlr), the
+  // last border rows bordering the system, their tiles dense.
   // Collective; the first factorization prints its memory.
   HierarchicalSchurSolverT(MPI_Comm comm, HYPRE_BigInt n_glob, int n_loc, Coo &&A,
                            const std::vector<HYPRE_BigInt> &schur_vars,
