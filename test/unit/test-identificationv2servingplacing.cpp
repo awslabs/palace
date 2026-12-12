@@ -380,4 +380,23 @@ TEST_CASE("IdentificationV2 placing: a box's owners and a row's owners left out 
   CHECK(placing.holds_not_placed == std::array<bool, kServedTypes>{true, true, false});
 }
 
+// THE SAME SETS AT ANY RANK COUNT (run on 1 and on 2 ranks): the draw reads the canonical
+// key alone. SA [2, 100, 3, 10] over 120, eps 0.15, m 4: the line keeps owner 1 (those left
+// hold 15 <= 18); p = 3/4 x 2/15 = 0.1, 0.15, 0.5 for owners 0, 2, 3, whose hashes are
+// 0.0533, 0.931 and 0.613: owner 0 sampled by less than 1/16 (a draw that read anything
+// of the run, its rank count among them, would move it), 2 and 3 not placed.
+TEST_CASE(
+    "IdentificationV2 placing: the same booked set at any rank count, by known answer",
+    "[identificationv2][Serial][Parallel]")
+{
+  const auto placing =
+      PlaceByEnergy(Keys(4), OneType({2.0, 100.0, 3.0, 10.0}, 120.0), {}, {}, {0.15, 4, 0});
+  const std::vector<Placed> expect = {Placed::kSampled, Placed::kKept, Placed::kNot,
+                                      Placed::kNot};
+  CHECK(placing.state == expect);
+  CHECK((placing.kept == 1 && placing.sampled == 1 && placing.not_placed == 2));
+  CHECK(std::abs(placing.p[0] - 0.1) <= 1e-15);
+  CHECK(std::ldexp(static_cast<double>(PlacingHash(Key(0.0))), -64) < placing.p[0]);
+}
+
 }  // namespace palace
