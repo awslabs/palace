@@ -2494,6 +2494,28 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     `POCKET_WALL_TOL` 0.25 um (gate G6's prism deviation: the device's pocket wall slopes by up to 0.25
     um), 1e-12 um2 (the floors' hit test: NONE, numerical),
     `DIE_SLICE_UM` and `DIE_SLOPE_UM` (B13's). No new constant. No Palace code or output changes.
+  - A FREE-STANDING METAL PLANE IS READ AS WHAT IT IS (no model that builds changes): the
+    device-cut builder's device step read every level of flat metal triangles as a plane with a
+    substrate side and ended `DEVICE REFUSED` (a minimum over an empty set) on a device whose air
+    bridges' tops touch no substrate. A level none of whose own flat metal triangles has a vertex in
+    a substrate tetrahedron is now a free-standing metal plane, saved apart as `free_planes_json` (its
+    z, its triangles, their area; at any count of triangles) and only on a device that has one, so
+    the saved device of every other device is unchanged; it is not one of the planes (`planes_json`),
+    whose readers mean a plane with a substrate side. A substrate-touched level of fewer than ten
+    flat triangles is still not read (the existing count rule, named). No Palace code or output
+    changes.
+  - FREE-STANDING METAL IN A MODEL'S BOX ENDS THE MODEL BY NAME (no model that builds changes): a
+    model holds metal on its planes only. The window now reads, once on its final box at its depth
+    rung, the pieces of metal that hold a free-plane triangle (a bridge's top with its legs): one
+    of their triangles meeting the box's open interior ends the model NOT-BUILT `MESH-GATE`
+    `FREE-METAL`, the rung in its words (at R = 1.9 um a top 10 um above the plane lies above the
+    box at the rungs 3 R and 3.5 R, 8.38 and 9.33 um, and inside it from 4 R, 10.28 um; a leg inside
+    the box's plan is inside at every rung). A claim on a free-standing plane ends NOT-BUILT
+    `MESH-GATE` `FREE-PLANE` at the cut, its frame kept and nothing else cut. Their places are served
+    as the product serves an unbuilt model's. Only a bridge with a FLAT top is read: a top that is
+    not flat is no free plane, and a box holding it is built without it. Straight edges under a
+    bridge are served as plain straight edges: the bridge lies above the sections' box and above
+    the 3D box at the rungs 3 R and 3.5 R. No Palace code or output changes.
 
   - THE FAR RECIPE `p10b-recipe-13` (version-2 name `-14`) beside today's `p10b-recipe-11` / `-12`,
     which stays the default and whose meshes do not change: a plan builds it only when its

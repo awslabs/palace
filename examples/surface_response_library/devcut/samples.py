@@ -112,6 +112,9 @@ def cut_facts(dev, P, scratch, name):
     mdir = os.path.join(scratch, name)
     try:
         cut.cut_problem(dev, P, mdir, name)
+        refused = entry.load(os.path.join(mdir, "frame.json")).get("refused")
+        if refused:   # the cut's FREE-PLANE (devcut.cut.free_plane_refusal): nothing else was cut
+            return {"cut": refused.split(":")[0], "class": False, "gap_um": None}
         try:
             recipe.check_profile(P["profile_list"])
         except recipe.ProfileRefused:
@@ -123,7 +126,8 @@ def cut_facts(dev, P, scratch, name):
         os.makedirs(d)
         try:
             build.window_at(gates.DeviceIndex(os.path.join(mdir, "device.npz")), mdir, d, P["R"], recipe.DEPTH_LADDER_R[0])
-        except (window.UnionError, window.DieError, window.CutGeometryError, window.PocketError) as e:
+        except (window.UnionError, window.DieError, window.CutGeometryError, window.PocketError,
+                window.FreeMetalError) as e:
             return {"cut": str(e).split(":")[0], "class": False, "gap_um": None}
         pset = entry.load(os.path.join(d, "pset-thick.json"))
         gaps = [float(z["Gap"]) for z in pset.get("LocalSizes", [])]
