@@ -3836,9 +3836,15 @@ sampled is not placed at that field: its region reads raw under `NOT-PLACED-LOW-
 counted in `ByCause` `raw`, `RawByWord` and the coverage share that the summary word reads
 (no new bar). A field with fewer than 4,096 3D owners places every one (one log line).
 From the sample each field gives, per type and per target row (a box's row among them),
-the estimate D ± 5 s of what the owners not placed would have added (Horvitz-Thompson; by
-Chebyshev's inequality the interval holds the missing part with a probability of at least
-96 % whatever the owners' terms: an estimate, not a proved bound): in `palace.json` as
+the estimate D ± 5 s of what the owners not placed would have added (Horvitz-Thompson: D
+unbiased, s² an unbiased estimate of its variance). Were s the true spread, Chebyshev's
+inequality would put the missing part inside D ± 5 s with a probability of at least 96 %
+whatever the owners' terms; s is estimated from the same sampled owners, so the interval is
+an estimate whose reliability is MEASURED, not proved: on two full chips every total inside
+it (offline over redrawn samples 1,200 of 1,200 and 3,600 of 3,600; in chip runs 9 of 9, 12
+of 12 and 36 of 36); on small test windows 87 to 98 % inside over 1,000 redrawn samples,
+weaker where few owners are sampled; the expected sample is about the number of owners the
+line leaves out over 32, whatever the number of 3D owners. In `palace.json` as
 `Placing` of the field or source (`Owners3D`, `Kept`, `Sampled`, `NotPlaced`; per type
 `NearEdge`, `ThinNotPlaced`, `Estimate`, `Spread`; per target entry `Entry`, `Boxed`,
 `ThinNotPlaced`, `Estimate`, `Spread`; for each, `EstimatedBySample` and
