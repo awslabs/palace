@@ -219,7 +219,8 @@ public:
   // call (the same bits), counted.
   static ReferenceValueTable VectorShapes(std::size_t max_bytes);
 
-  // The values of fe at ip (valid until the next call evaluated past the cap).
+  // The values of fe at ip (valid until the next call evaluated past the cap); a table of
+  // vector shapes refuses it (MFEM_VERIFY), as a table of basis values refuses VectorShape.
   const Values &Get(const mfem::FiniteElement &fe, const mfem::IntegrationPoint &ip);
 
   // The reference vector shapes of fe at ip in a table of vector shapes (valid until the

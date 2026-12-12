@@ -473,6 +473,8 @@ TEST_CASE("CutCellRule work the kept vector shapes are MFEM's evaluations to the
   CHECK(shapes.Kept() + shapes.PastCap() > 0);
   CHECK(shapes.PastCap() > 0);
   CHECK(read == 4 * static_cast<std::size_t>(ir.GetNPoints()));
+  // A table of vector shapes holds no basis gradients: a request for them is refused.
+  CHECK_THROWS_AS(shapes.Get(nd1, ir.IntPoint(0)), mfem::ErrorException);
 }
 
 // One Jacobian at every point: true on first-order simplices without nodes and with

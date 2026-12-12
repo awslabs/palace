@@ -1127,6 +1127,7 @@ ReferenceValueTable ReferenceValueTable::VectorShapes(std::size_t max_bytes)
 const ReferenceValueTable::Values &
 ReferenceValueTable::Get(const mfem::FiniteElement &fe, const mfem::IntegrationPoint &ip)
 {
+  MFEM_VERIFY(!vector_shapes, "A table of vector shapes holds no basis gradients!");
   const Key key = KeyOf(fe, ip);
   if (const auto it = table.find(key); it != table.end())
   {
