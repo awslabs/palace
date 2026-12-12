@@ -257,6 +257,11 @@ TEST_CASE(
                                               cells, whole, 2, 2, 1.0, ledger_of);
     CHECK((!w.on && w.fields.empty() && w.booked.booked.empty() && w.owners == 6));
   }
+  // A count equal to the owners: the rule acts (the same decisions as count 0).
+  const PlacingSettings at_count = {StoredModelPlacing::kByEnergy, {0.3, 1024, 6}};
+  const BatchPlacing c = PlaceBatchByEnergy(comm, route, root ? plan : ServingPlan(), cells,
+                                            at_count, 2, 2, 1.0, ledger_of);
+  CHECK((c.on && c.booked.booked == b.booked.booked && c.fields.size() == b.fields.size()));
   // A placement whose OwnerList row the owner geometry does not hold: told on every rank.
   route.owner_row[2] = 999;
   CHECK_THROWS(PlaceBatchByEnergy(comm, route, root ? plan : ServingPlan(), cells, settings,
