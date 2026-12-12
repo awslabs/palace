@@ -1035,8 +1035,9 @@ void HierarchicalSchurSolverT<T>::Factor(bool first)
   std::vector<double> level_seconds, level_flops, level_fastest;
   std::vector<std::array<double, 11>> level_slowest;
   // The tiles of each level's fronts in BLR: compressed, dense, dropped, the sum of the
-  // ranks, and the entries stored and dense.
-  std::vector<std::array<double, 6>> level_blr;
+  // ranks, the entries stored and dense, and the compressed and dense tiles and the ranks
+  // by the third of V of their panel.
+  std::vector<std::array<double, 15>> level_blr;
   // Each level's exchange: whether by records, its volume (bytes sent), and the time of its
   // packing, of the exchange itself and of its assembly.
   std::vector<std::array<double, 5>> level_exchange;
@@ -1203,10 +1204,15 @@ void HierarchicalSchurSolverT<T>::Factor(bool first)
     {
       flops = EliminateFront(*fr.grid, fr.front, fr.nv, fr.nb, &stages);
     }
-    level_blr.push_back({static_cast<double>(blr.compressed),
-                         static_cast<double>(blr.dense), static_cast<double>(blr.dropped),
-                         static_cast<double>(blr.rank_sum), blr.stored_entries,
-                         blr.dense_entries});
+    level_blr.push_back(
+        {static_cast<double>(blr.compressed), static_cast<double>(blr.dense),
+         static_cast<double>(blr.dropped), static_cast<double>(blr.rank_sum),
+         blr.stored_entries, blr.dense_entries, static_cast<double>(blr.compressed_by[0]),
+         static_cast<double>(blr.compressed_by[1]),
+         static_cast<double>(blr.compressed_by[2]), static_cast<double>(blr.dense_by[0]),
+         static_cast<double>(blr.dense_by[1]), static_cast<double>(blr.dense_by[2]),
+         static_cast<double>(blr.rank_by[0]), static_cast<double>(blr.rank_by[1]),
+         static_cast<double>(blr.rank_by[2])});
     const double own =
         fr.grid->InGrid() ? MPI_Wtime() - t_assembled : std::numeric_limits<double>::max();
     // The front's sizes, processes, time and stages (each of its slowest process), for
@@ -1275,11 +1281,19 @@ void HierarchicalSchurSolverT<T>::Factor(bool first)
       MPI_Allreduce(MPI_IN_PLACE, z.data(), static_cast<int>(z.size()), MPI_DOUBLE, MPI_SUM,
                     comm);
       const double tiles = std::max(z[0] + z[1] + z[2], 1.0);
+      std::string thirds;
+      for (int q = 0; q < 3; q++)
+      {
+        thirds += fmt::format("{}{:.1f} ({:.1f}%)", (q > 0) ? " / " : "",
+                              z[12 + q] / std::max(z[6 + q], 1.0),
+                              100.0 * z[9 + q] / std::max(z[6 + q] + z[9 + q], 1.0));
+      }
       blr = fmt::format("; in BLR, {:.0f} tiles: {:.1f}% compressed (mean rank {:.1f}), "
-                        "{:.1f}% dense, {:.1f}% dropped, storing {:.1f}%",
+                        "{:.1f}% dense, {:.1f}% dropped, storing {:.1f}%; by the thirds of "
+                        "V, the mean rank (dense) {}",
                         tiles, 100.0 * z[0] / tiles, z[3] / std::max(z[0], 1.0),
                         100.0 * z[1] / tiles, 100.0 * z[2] / tiles,
-                        100.0 * z[4] / std::max(z[5], 1.0));
+                        100.0 * z[4] / std::max(z[5], 1.0), thirds);
     }
     Mpi::Print(
         comm,

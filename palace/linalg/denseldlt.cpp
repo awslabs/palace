@@ -232,7 +232,9 @@ int CompressTile(const T *A, int lda, int m, int n, double thr, std::uint64_t se
   // The range, block by block from the residual R = A - Q B (randQB_b), so that each block
   // is drawn and projected at the residual's own scale, accurate to rounding however small
   // it is: Q (m x k) orthonormal and B = Q^H A (k x n, by blocks of rows), until R is at
-  // most thr / 2 in the Frobenius norm, above the spectral norm.
+  // most thr / 2 in the Frobenius norm (above the spectral norm), or a block's rows of B
+  // are in the spectral norm (the largest singular value of the residual that its draws
+  // find): a tile with many singular values below the threshold would not reach the first.
   const T one(1.0), zero(0.0), minus(-1.0);
   const char *adj = real ? "T" : "C";
   std::vector<T> R(static_cast<std::size_t>(m) * n), Q, Y, P, tau, work;
@@ -302,6 +304,38 @@ int CompressTile(const T *A, int lda, int m, int n, double thr, std::uint64_t se
     std::vector<T> Bk(static_cast<std::size_t>(add) * n, zero);
     Gemm(adj, "N", add, n, m, one, Y.data(), m, R.data(), m, zero, Bk.data(), add);
     Gemm("N", "N", m, n, add, minus, Y.data(), m, Bk.data(), add, one, R.data(), m);
+    // The largest singular value of the block's rows of B.
+    double top = 0.0;
+    {
+      std::vector<T> C(Bk);
+      const int kmin = std::min(add, n), ione = 1;
+      std::vector<double> sv(kmin), rw(real ? 0 : 5 * kmin);
+      int sinfo = 0, slwork = -1;
+      T squery(0.0), dummy(0.0);
+      if constexpr (real)
+      {
+        dgesvd_("N", "N", &add, &n, C.data(), &add, sv.data(), &dummy, &ione, &dummy, &ione,
+                &squery, &slwork, &sinfo);
+      }
+      else
+      {
+        zgesvd_("N", "N", &add, &n, C.data(), &add, sv.data(), &dummy, &ione, &dummy, &ione,
+                &squery, &slwork, rw.data(), &sinfo);
+      }
+      slwork = std::max(1, static_cast<int>(std::real(squery)));
+      std::vector<T> swork(slwork);
+      if constexpr (real)
+      {
+        dgesvd_("N", "N", &add, &n, C.data(), &add, sv.data(), &dummy, &ione, &dummy, &ione,
+                swork.data(), &slwork, &sinfo);
+      }
+      else
+      {
+        zgesvd_("N", "N", &add, &n, C.data(), &add, sv.data(), &dummy, &ione, &dummy, &ione,
+                swork.data(), &slwork, rw.data(), &sinfo);
+      }
+      top = sv.empty() ? 0.0 : sv[0];
+    }
     Q.insert(Q.end(), Y.begin(), Y.end());
     Bs.push_back(std::move(Bk));
     k += add;
@@ -311,6 +345,10 @@ int CompressTile(const T *A, int lda, int m, int n, double thr, std::uint64_t se
       res2 += std::norm(v);
     }
     res = std::sqrt(res2);
+    if (top <= 0.5 * thr)
+    {
+      break;
+    }
     if (res > 0.5 * thr && k > limit)
     {
       return -1;
@@ -1064,15 +1102,19 @@ double EliminateFrontBlr(const BlockCyclicGrid &grid, std::vector<T> &F, int nv,
                            static_cast<std::uint64_t>(k) * nblocks + tl.g, U, S);
         }
         ranks.push_back(r);
+        const int third = std::min(2, 3 * k0 / nv);
         if (r > 0)
         {
           mine_t.insert(mine_t.end(), U.begin(), U.end());
           mine_t.insert(mine_t.end(), S.begin(), S.end());
           st.compressed++;
           st.rank_sum += r;
+          st.compressed_by[third]++;
+          st.rank_by[third] += r;
         }
         else if (r < 0)
         {
+          st.dense_by[third]++;
           for (int j = 0; j < kb; j++)
           {
             mine_t.insert(mine_t.end(), a + static_cast<std::size_t>(rows) * j,

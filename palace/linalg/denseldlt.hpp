@@ -4,6 +4,7 @@
 #ifndef PALACE_LINALG_DENSE_LDLT_HPP
 #define PALACE_LINALG_DENSE_LDLT_HPP
 
+#include <array>
 #include <cstdint>
 #include <vector>
 #include "linalg/blockcyclic.hpp"
@@ -66,6 +67,9 @@ struct BlrStats
 {
   long long compressed = 0, dense = 0, dropped = 0, rank_sum = 0;
   double stored_entries = 0.0, dense_entries = 0.0;
+  // The compressed and dense tiles, and the compressed ones' ranks, by the third of V of
+  // their panel.
+  std::array<long long, 3> compressed_by = {}, dense_by = {}, rank_by = {};
 };
 
 // The elimination of a front as EliminateFront, with its panels' L21 compressed (block
