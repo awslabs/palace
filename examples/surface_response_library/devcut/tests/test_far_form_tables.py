@@ -6,7 +6,8 @@ facing sheet: a faced plane with an edge in the box), read before the base attem
   cautious            the class takes faced-sheet, any other cut law;
   every-cut-faced     every cut faced-sheet (the own plane at today's mesh);
   by-the-facing-edge  faced-sheet where the cut is of the class or its facing sheet holds an edge; law where neither.
-A change of the product's table is its one line in recipe.py and PRODUCT_TABLE here; no key, plan or environment picks one.
+A change of the product's table is its one line in recipe.py and PRODUCT_TABLE here, and the recipe's version names with
+them (a new table: new names); no key, plan or environment picks one.
     run: python3 -m unittest discover -s examples/surface_response_library/devcut/tests -t examples/surface_response_library"""
 import itertools
 import json
@@ -48,6 +49,10 @@ class FarFormTables(unittest.TestCase):
         self.assertEqual(recipe.FAR_FORM_TABLE, TABLES[PRODUCT_TABLE])
         self.assertEqual([n for n, t in TABLES.items() if t == recipe.FAR_FORM_TABLE], [PRODUCT_TABLE])
         self.assertEqual(len({tuple(sorted(t.items())) for t in TABLES.values()}), 3)
+
+    def test_the_recipe_s_names_are_its_table_s(self):   # one table a recipe version: a new table takes new names
+        self.assertEqual({recipe.RECIPE_VERSION_FAR: PRODUCT_TABLE, recipe.RECIPE_VERSION_FAR_V2: PRODUCT_TABLE},
+                         {"p10b-recipe-13": "by-the-facing-edge", "p10b-recipe-14": "by-the-facing-edge"})
 
     def test_each_table_answers_each_pair(self):
         for name, table in TABLES.items():
