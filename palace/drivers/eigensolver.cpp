@@ -1482,10 +1482,11 @@ EigenSolver::Solve(const std::vector<std::unique_ptr<Mesh>> &mesh) const
       }
     }
   }
-  const bool stage_eigenvectors = post_op.WillWriteFields();
-  // Field output can construct large libCEED visualization operators. Only in that case,
-  // stage the converged eigenvectors in host memory so the eigensolver and matrices can
-  // release their device allocations before postprocessing.
+  // Field output can construct large libCEED visualization operators, and identification
+  // v2's serving of the modes builds its cut-cell rules and reads its stored models after
+  // the solve. In those cases, stage the converged eigenvectors in host memory so the
+  // eigensolver and matrices can release their device allocations before postprocessing.
+  const bool stage_eigenvectors = post_op.WillWriteFields() || v2_route != nullptr;
   std::vector<std::vector<std::complex<double>>> eigenvectors;
   if (stage_eigenvectors)
   {

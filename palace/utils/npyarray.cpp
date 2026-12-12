@@ -14,6 +14,7 @@
 #include <iterator>
 #include <sstream>
 #include <stdexcept>
+#include <system_error>
 #include <mfem.hpp>
 #if defined(MFEM_USE_ZLIB)
 #include <zlib.h>
@@ -339,12 +340,29 @@ std::string FormatNpy(const NpyArray &array)
   return FormatNpyHeader(array) + array.data;
 }
 
+std::string StreamBytes(std::ifstream &in, const fs::path &path)
+{
+  std::error_code ec;
+  const std::uintmax_t hint = fs::file_size(path, ec);
+  std::string bytes;
+  if (!ec && hint > 0 && hint <= bytes.max_size())
+  {
+    bytes.resize(static_cast<std::size_t>(hint));
+    in.read(bytes.data(), static_cast<std::streamsize>(hint));
+    bytes.resize(static_cast<std::size_t>(in.gcount()));
+  }
+  if (in)  // the hint right or too small: the rest (nothing, as a rule) read as before
+  {
+    bytes.append(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+  }
+  return bytes;
+}
+
 std::map<std::string, std::string> ReadNpzFiles(const fs::path &path)
 {
   std::ifstream in(path, std::ios::binary);
   NPY_VERIFY(in, "NumPy .npz: cannot open " << path << "!");
-  const std::string file((std::istreambuf_iterator<char>(in)),
-                         std::istreambuf_iterator<char>());
+  const std::string file = StreamBytes(in, path);
   const auto end = file.rfind("PK\x05\x06");
   NPY_VERIFY(end != std::string::npos && end + 22 <= file.size(),
              "NumPy .npz: " << path << " has no ZIP end record!");
@@ -430,8 +448,7 @@ std::vector<NpzMember> ReadNpzMembers(const fs::path &path)
 {
   std::ifstream in(path, std::ios::binary);
   NPY_VERIFY(in, "NumPy .npz: cannot open " << path << "!");
-  const std::string file((std::istreambuf_iterator<char>(in)),
-                         std::istreambuf_iterator<char>());
+  const std::string file = StreamBytes(in, path);
   const auto end = file.rfind("PK\x05\x06");
   NPY_VERIFY(end != std::string::npos && end + 22 <= file.size(),
              "NumPy .npz: " << path << " has no ZIP end record!");

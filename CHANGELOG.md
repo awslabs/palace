@@ -3693,6 +3693,22 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     on one process, this step takes 1.6 s instead of 3.6 s.
     [PR 1334](https://github.com/awslabs/palace/pull/1334).
 
+  - THE SERVING'S CUT-CELL RULES AND MAXWELL CELL ENERGIES, CHEAPER WITH EVERY OUTPUT
+    UNCHANGED: after the solve, identification v2 builds the cut-cell rules of the elements
+    near the metal's edges and integrates each field's energy on them. A sub-element's ball
+    now forms the slots' minimum distances in one pass over its segments (the minimum a slot,
+    then the best two) instead of one pass a slot, and hands its children only the segments
+    within its reach; a sampled point reads that list (the indicator's tree for a long one);
+    the segments' candidate grid is read by one walk of its sorted cells; an element whose
+    held rules are kept takes them instead of copying every point. The Maxwell cells'
+    integrand reads an element's dofs once for both parts, keeps the Nedelec reference
+    shapes of a rule point (at most 16 MiB a process; a point past it is evaluated as
+    before), and on a first-order simplex takes the Jacobian's inverse and the weight once
+    an element (the same numbers at every point, to the bit). An eigenmode run that serves
+    the new route stages its modes in host memory and releases its eigensolver and
+    operators before the serving, as it does when fields are written. A library file is
+    read by one read of its size. Every output is the same to the bit.
+
 #### Bug Fixes
 
   - THE POINT LOCATOR'S STOPS ON EVERY RANK: a search that throws on one rank while
