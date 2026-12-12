@@ -2492,6 +2492,15 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     `POCKET_WALL_TOL` 0.25 um (gate G6's prism deviation: the device's pocket wall slopes by up to 0.25
     um), 1e-12 um2 (the floors' hit test: NONE, numerical),
     `DIE_SLICE_UM` and `DIE_SLOPE_UM` (B13's). No new constant. No Palace code or output changes.
+  - A FREE-STANDING METAL PLANE IS READ AS WHAT IT IS (no model that builds changes): the
+    device-cut builder's device step read every level of flat metal triangles as a plane with a
+    substrate side and ended `DEVICE REFUSED` (a minimum over an empty set) on a device whose air
+    bridges' tops touch no substrate. A level that no substrate tetrahedron touches is now a
+    free-standing metal plane, saved apart as `free_planes_json` (its z, its triangles, their area;
+    at any count of triangles) and only on a device that has one, so the saved device of every
+    other device is unchanged; it is not one of the planes (`planes_json`), whose readers mean a
+    plane with a substrate side. A substrate-touched level of fewer than ten flat triangles is still
+    not read (the existing count rule, named). No Palace code or output changes.
 
   - THE BUILD LIST'S 20th COLUMN `sample` (P10BC-R102, R104 (1)): one word a leg row of the device-cut
     builder's build list, read by the run harness (a model with a row not `-` keeps its full records
