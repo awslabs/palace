@@ -10,6 +10,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <vector>
 #include <mpi.h>
 
@@ -30,24 +31,28 @@ namespace palace::identv2
 constexpr std::size_t kSpreadCallBytes = std::size_t(64) << 20;
 
 // The packed forms: plain values and vectors of plain values, in a fixed order, copied
-// byte for byte.
+// byte for byte (each type trivially copyable, checked when compiled). A type with padding
+// bytes or a view of other memory is packed member by member by its own routine.
 struct SpreadWriter
 {
   std::string out;
   template <class T>
   void Put(const T &v)
   {
+    static_assert(std::is_trivially_copyable_v<T>);
     out.append(reinterpret_cast<const char *>(&v), sizeof(T));
   }
   template <class T>
   void PutVector(const std::vector<T> &v)
   {
+    static_assert(std::is_trivially_copyable_v<T>);
     Put<std::uint64_t>(v.size());
     out.append(reinterpret_cast<const char *>(v.data()), v.size() * sizeof(T));
   }
   template <class T>
   void PutRange(const T *v, std::size_t n)  // read back as a vector
   {
+    static_assert(std::is_trivially_copyable_v<T>);
     Put<std::uint64_t>(n);
     out.append(reinterpret_cast<const char *>(v), n * sizeof(T));
   }
@@ -72,6 +77,7 @@ struct SpreadReader
   template <class T>
   T Get()
   {
+    static_assert(std::is_trivially_copyable_v<T>);
     Need(sizeof(T));
     T v;
     std::memcpy(&v, in.data() + at, sizeof(T));
@@ -81,6 +87,7 @@ struct SpreadReader
   template <class T>
   std::vector<T> Vector()
   {
+    static_assert(std::is_trivially_copyable_v<T>);
     const auto n = Get<std::uint64_t>();
     if (n > (in.size() - at) / sizeof(T))
     {

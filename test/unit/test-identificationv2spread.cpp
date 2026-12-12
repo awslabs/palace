@@ -11,6 +11,7 @@
 #include <array>
 #include <atomic>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -19,7 +20,9 @@
 #include <new>
 #include <optional>
 #include <random>
+#include <stdexcept>
 #include <string>
+#include <string_view>
 #include <type_traits>
 #include <vector>
 #include <mpi.h>
@@ -631,10 +634,73 @@ TEST_CASE(
   FillAll(d, periodic, periodic_a, parts, own_total, fallback);
   FillAll(d, r.cells, r.n_closing, r.loop_window, r.loop_band, r.cons, r.metal_left,
           r.guard_X);
+  // The statement's parameters too; their texts stay the constants' (they go as text).
+  auto &[ell, ell_S, ell_L, c_hi, c_lo, band, g_merge, L_max, Theta_max, mix_max, P_c, D,
+         rec_cap, S_chord, tau_id, g_join, n_sub_max, L_cap, Theta_merge, phi_corner, ell_V,
+         dev_max, sigma_stable, rec_lo, coarse_reach, s_dev, g_strong, vtx_reach,
+         joint_on_arc, phi_vertex, d_chain, node_max, s_dev_type, closing, sec_density,
+         cell, st_uniform, tail] = r.p;
+  FillAll(d, ell, ell_S, ell_L, c_hi, c_lo, band, g_merge, L_max, Theta_max, mix_max, P_c,
+          D, rec_cap, S_chord, tau_id, g_join, n_sub_max, L_cap, Theta_merge, phi_corner,
+          ell_V, dev_max, sigma_stable, rec_lo, coarse_reach, s_dev, g_strong, vtx_reach,
+          joint_on_arc, phi_vertex, d_chain, node_max, s_dev_type, closing, cell,
+          st_uniform);
+  for (TailRow &row : tail)
+  {
+    FillAll(d, row.length, row.angle, row.convex);
+  }
+  CHECK(sec_density == kStatementDefaults.sec_density);
   const std::string bytes = Packed(r);
   SpreadReader back{bytes};
   const ChainReading copy = UnpackChainReading(back);
   CHECK(back.at == bytes.size());  // every byte read, no more
   CHECK(Packed(copy) == bytes);    // every member back in its place
   CHECK(copy.atoms.groups.at(1).a != copy.atoms.groups.at(1).b);
+}
+
+TEST_CASE("IdentificationV2 spread: a reading's statement parameters go by value, without "
+          "their padding bytes or an address of the process",
+          "[identificationv2][Serial]")
+{
+  const std::vector<ChainReading> readings = Classify(HandChains());
+  REQUIRE(!readings.empty());
+  const ChainReading &a = readings[0];
+  // The padding bytes after n_sub_max set apart: the packed bytes do not change.
+  ChainReading b = a;
+  const std::size_t pad0 = offsetof(StatementDefaults, n_sub_max) + sizeof(int),
+                    pad1 = offsetof(StatementDefaults, L_cap);
+  REQUIRE(pad1 > pad0);
+  auto *rep = reinterpret_cast<unsigned char *>(&b.p);
+  for (std::size_t k = pad0; k < pad1; k++)
+  {
+    rep[k] = static_cast<unsigned char>(~rep[k]);
+  }
+  const std::string bytes = Packed(a);
+  CHECK(Packed(b) == bytes);
+  // The texts go as text: no address of theirs is in the bytes, and each is read back as
+  // this process's constant.
+  std::vector<std::string_view> texts = {a.p.sec_density};
+  for (const TailRow &row : a.p.tail)
+  {
+    texts.push_back(row.name);
+  }
+  for (const std::string_view text : texts)
+  {
+    const auto at = reinterpret_cast<std::uintptr_t>(text.data());
+    CHECK(bytes.find(std::string(reinterpret_cast<const char *>(&at), sizeof(at))) ==
+          std::string::npos);
+  }
+  SpreadReader back{bytes};
+  const ChainReading copy = UnpackChainReading(back);
+  CHECK(copy.p.sec_density.data() == kStatementDefaults.sec_density.data());
+  for (std::size_t i = 0; i < copy.p.tail.size(); i++)
+  {
+    CHECK(copy.p.tail[i].name.data() == kStatementDefaults.tail[i].name.data());
+  }
+  // A text that is not the statement's constant is not read back (a kernel's failure).
+  ChainReading other = a;
+  other.p.sec_density = "an other density";
+  const std::string other_bytes = Packed(other);
+  SpreadReader in{other_bytes};
+  CHECK_THROWS_AS(UnpackChainReading(in), std::runtime_error);
 }

@@ -6,6 +6,9 @@
 #include <array>
 #include <cstdint>
 #include <optional>
+#include <span>
+#include <stdexcept>
+#include <string_view>
 #include <type_traits>
 #include <vector>
 #include "models/identificationv2guard.hpp"
@@ -268,11 +271,106 @@ SectionDensityReading GetSectionDensityReading(SpreadReader &in)
   return k;
 }
 
+// The statement's texts are views of its own constants: each goes as its text and is read
+// back as this process's view of the constant of that text, so that no pointer is sent.
+std::string_view ConstantText(SpreadReader &in, std::span<const std::string_view> constants)
+{
+  const std::string_view text = in.Bytes();
+  for (const std::string_view c : constants)
+  {
+    if (c == text)
+    {
+      return c;
+    }
+  }
+  throw std::runtime_error(
+      "identification v2 spread: a statement text not of its constants");
+}
+
+void Put(SpreadWriter &w, const TailRow &row)
+{
+  const auto &[name, length, angle, convex] = row;
+  w.PutBytes(name), w.Put(length), w.Put(angle), w.Put(convex);
+}
+
+TailRow GetTailRow(SpreadReader &in)
+{
+  const auto &rows = kStatementDefaults.tail;
+  std::array<std::string_view, kStatementDefaults.tail.size()> names;
+  for (std::size_t i = 0; i < rows.size(); i++)
+  {
+    names[i] = rows[i].name;
+  }
+  TailRow row;
+  auto &[name, length, angle, convex] = row;
+  name = ConstantText(in, names);
+  length = in.Get<double>(), angle = in.Get<double>(), convex = in.Get<int>();
+  return row;
+}
+
+// The statement's parameters member by member (no padding byte goes out).
+void Put(SpreadWriter &w, const StatementDefaults &p)
+{
+  const auto &[ell, ell_S, ell_L, c_hi, c_lo, band, g_merge, L_max, Theta_max, mix_max, P_c,
+               D, rec_cap, S_chord, tau_id, g_join, n_sub_max, L_cap, Theta_merge,
+               phi_corner, ell_V, dev_max, sigma_stable, rec_lo, coarse_reach, s_dev,
+               g_strong, vtx_reach, joint_on_arc, phi_vertex, d_chain, node_max, s_dev_type,
+               closing, sec_density, cell, st_uniform, tail] = p;
+  for (const double v : {ell, ell_S, ell_L, c_hi, c_lo, band, g_merge, L_max, Theta_max,
+                         mix_max, P_c, D, rec_cap, S_chord, tau_id, g_join})
+  {
+    w.Put(v);
+  }
+  w.Put(n_sub_max);
+  for (const double v : {L_cap, Theta_merge, phi_corner, ell_V, dev_max, sigma_stable,
+                         rec_lo, coarse_reach, s_dev, g_strong, vtx_reach})
+  {
+    w.Put(v);
+  }
+  w.Put(joint_on_arc), w.Put(phi_vertex), w.Put(d_chain), w.Put(node_max);
+  w.Put(s_dev_type), w.Put(closing), w.PutBytes(sec_density), w.Put(cell),
+      w.Put(st_uniform);
+  for (const TailRow &row : tail)
+  {
+    Put(w, row);
+  }
+}
+
+StatementDefaults GetStatementDefaults(SpreadReader &in)
+{
+  StatementDefaults p;
+  auto &[ell, ell_S, ell_L, c_hi, c_lo, band, g_merge, L_max, Theta_max, mix_max, P_c, D,
+         rec_cap, S_chord, tau_id, g_join, n_sub_max, L_cap, Theta_merge, phi_corner, ell_V,
+         dev_max, sigma_stable, rec_lo, coarse_reach, s_dev, g_strong, vtx_reach,
+         joint_on_arc, phi_vertex, d_chain, node_max, s_dev_type, closing, sec_density,
+         cell, st_uniform, tail] = p;
+  for (double *v : {&ell, &ell_S, &ell_L, &c_hi, &c_lo, &band, &g_merge, &L_max, &Theta_max,
+                    &mix_max, &P_c, &D, &rec_cap, &S_chord, &tau_id, &g_join})
+  {
+    *v = in.Get<double>();
+  }
+  n_sub_max = in.Get<int>();
+  for (double *v : {&L_cap, &Theta_merge, &phi_corner, &ell_V, &dev_max, &sigma_stable,
+                    &rec_lo, &coarse_reach, &s_dev, &g_strong, &vtx_reach})
+  {
+    *v = in.Get<double>();
+  }
+  joint_on_arc = in.Get<bool>(), phi_vertex = in.Get<double>();
+  d_chain = in.Get<double>(), node_max = in.Get<double>();
+  s_dev_type = in.Get<std::array<double, 3>>(), closing = in.Get<bool>();
+  sec_density = ConstantText(in, std::array{kStatementDefaults.sec_density});
+  cell = in.Get<bool>(), st_uniform = in.Get<bool>();
+  for (TailRow &row : tail)
+  {
+    row = GetTailRow(in);
+  }
+  return p;
+}
+
 }  // namespace
 
 void PackChainReading(SpreadWriter &w, const ChainReading &reading)
 {
-  static_assert(std::is_trivially_copyable_v<StatementDefaults>);
   const auto &[atoms, clusters, ks, cells, n_closing, loop_window, loop_band, cons, p,
                metal_left, guard_X] = reading;
   Put(w, atoms);
@@ -280,7 +378,7 @@ void PackChainReading(SpreadWriter &w, const ChainReading &reading)
   Put(w, ks);
   w.PutVector(cells[0]), w.PutVector(cells[1]);
   w.Put(n_closing), w.PutBytes(loop_window), w.Put(loop_band), w.Put(cons);
-  w.Put(p), w.Put(metal_left), w.Put(guard_X);
+  Put(w, p), w.Put(metal_left), w.Put(guard_X);
 }
 
 ChainReading UnpackChainReading(SpreadReader &in)
@@ -294,7 +392,7 @@ ChainReading UnpackChainReading(SpreadReader &in)
   cells[0] = in.Vector<double>(), cells[1] = in.Vector<double>();
   n_closing = in.Get<int>(), loop_window = std::string(in.Bytes());
   loop_band = in.Get<bool>(), cons = in.Get<double>();
-  p = in.Get<StatementDefaults>();
+  p = GetStatementDefaults(in);
   metal_left = in.Get<bool>(), guard_X = in.Get<double>();
   return reading;
 }
