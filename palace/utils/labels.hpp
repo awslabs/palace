@@ -207,8 +207,7 @@ enum class SymbolicFactorization : char
 enum class SparseCompression : char
 {
   NONE,
-  BLR,
-  HSS
+  BLR
 };
 
 // Variations of Gram-Schmidt orthogonalization for GMRES/FGMRES iterative solvers and SLEPc

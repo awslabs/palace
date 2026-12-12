@@ -136,8 +136,7 @@ PALACE_ENUM_STRING_DEFINE(SymbolicFactorization,
                            {SymbolicFactorization::RCM, "RCM"}})
 
 PALACE_ENUM_STRING_DEFINE(SparseCompression, {{SparseCompression::NONE, "None"},
-                                              {SparseCompression::BLR, "BLR"},
-                                              {SparseCompression::HSS, "HSS"}})
+                                              {SparseCompression::BLR, "BLR"}})
 
 PALACE_ENUM_STRING_DEFINE(Orthogonalization, {{Orthogonalization::DEFAULT, "Default"},
                                               {Orthogonalization::MGS, "MGS"},

@@ -193,12 +193,10 @@ TEST_CASE("STRUMPACK complex arithmetic solver", "[strumpack][Serial][Parallel]"
 TEST_CASE("STRUMPACK complex arithmetic solver with compression",
           "[strumpack][Serial][Parallel]")
 {
-  // Every compression type of StrumpackSolver, on a matrix whose largest separators exceed
-  // the minimum size for BLR compression. STRUMPACK factors the matrix without compression
-  // for HSS, which needs larger separators. The compressed factorization is checked as a
-  // solver, within the accuracy of the compression (tolerance 1e-6), and as the
-  // preconditioner of GMRES, also when it is computed again for a matrix with the same
-  // sparsity pattern and with another one.
+  // BLR compression, on a matrix whose largest separators exceed the minimum size for BLR
+  // compression. The compressed factorization is checked as a solver, within the accuracy
+  // of the compression (tolerance 1e-6), and as the preconditioner of GMRES, also when it
+  // is computed again for a matrix with the same sparsity pattern and with another one.
   MPI_Comm comm = Mpi::World();
   mfem::Mesh serial_mesh =
       mfem::Mesh::MakeCartesian3D(12, 12, 12, mfem::Element::HEXAHEDRON, 1.0, 1.0, 1.0);
@@ -219,32 +217,28 @@ TEST_CASE("STRUMPACK complex arithmetic solver with compression",
     ref.SetOperator(*A);
     ref.Mult(b, x_ref);
   }
-  for (const auto type : {SparseCompression::HSS, SparseCompression::BLR})
+  StrumpackComplexSolver solver(comm, SymbolicFactorization::DEFAULT,
+                                SparseCompression::BLR, 1.0e-6, false, true, 0);
+  GmresSolver<ComplexOperator> gmres(comm, 0);
+  gmres.SetRelTol(1.0e-10);
+  gmres.SetMaxIter(5);
+  gmres.SetPreconditioner(solver);
+  for (const auto *M : {A.get(), A2.get(), D.get()})
   {
-    INFO("compression " << static_cast<int>(type));
-    StrumpackComplexSolver solver(comm, SymbolicFactorization::DEFAULT, type, 1.0e-6, false,
-                                  true, 0);
-    GmresSolver<ComplexOperator> gmres(comm, 0);
-    gmres.SetRelTol(1.0e-10);
-    gmres.SetMaxIter(5);
-    gmres.SetPreconditioner(solver);
-    for (const auto *M : {A.get(), A2.get(), D.get()})
+    solver.SetOperator(*M);
+    x = 0.0;
+    solver.Mult(b, x);
+    M->Mult(x, r);
+    r -= b;
+    CHECK(linalg::Norml2(comm, r) / norm_b < 1.0e-4);
+    gmres.SetOperator(*M);
+    x = 0.0;
+    gmres.Mult(b, x);
+    CHECK(gmres.GetConverged());
+    if (M == A.get())
     {
-      solver.SetOperator(*M);
-      x = 0.0;
-      solver.Mult(b, x);
-      M->Mult(x, r);
-      r -= b;
-      CHECK(linalg::Norml2(comm, r) / norm_b < 1.0e-4);
-      gmres.SetOperator(*M);
-      x = 0.0;
-      gmres.Mult(b, x);
-      CHECK(gmres.GetConverged());
-      if (M == A.get())
-      {
-        x -= x_ref;
-        CHECK(linalg::Norml2(comm, x) / linalg::Norml2(comm, x_ref) < 1.0e-8);
-      }
+      x -= x_ref;
+      CHECK(linalg::Norml2(comm, x) / linalg::Norml2(comm, x_ref) < 1.0e-8);
     }
   }
 }

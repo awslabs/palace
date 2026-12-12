@@ -18,8 +18,6 @@ strumpack::CompressionType GetCompressionType(SparseCompression type)
 {
   switch (type)
   {
-    case SparseCompression::HSS:
-      return strumpack::CompressionType::HSS;
     case SparseCompression::BLR:
       return strumpack::CompressionType::BLR;
     case SparseCompression::NONE:

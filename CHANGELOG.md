@@ -113,7 +113,13 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     `"STRUMPACKLossyPrecision"` and `"STRUMPACKButterflyLevels"` options of
     `config["Solver"]["Linear"]`, and the superbuild options
     `PALACE_WITH_STRUMPACK_BUTTERFLYPACK` and `PALACE_WITH_STRUMPACK_ZFP`. STRUMPACK is
-    built without ButterflyPACK and ZFP. `"BLR"` and `"HSS"` are unchanged. SchemaVer 7-0-0
+    built without ButterflyPACK and ZFP. `"BLR"` is unchanged. SchemaVer 7-0-0
+  - Removed the HSS compression of the STRUMPACK solvers, the `"HSS"` value of
+    `config["Solver"]["Linear"]["STRUMPACKCompressionType"]`. Where it was measured, the
+    HSS factorization took 31 times as long as the BLR factorization of a 3.3M-unknown
+    electrostatic problem, and 42 times as long as the factorization without compression of
+    a multigrid coarse matrix, and kept 94% to 96% of the memory of the factors. SchemaVer
+    8-0-0
 
 #### Performance Improvements
 

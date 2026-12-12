@@ -63,9 +63,9 @@ inline void SetStrumpackFactorSizeMapping(strumpack::SPOptions<ScalarType> &opts
 // on the eigenmode problems this was measured on, 1e8 inverts both factors of every front
 // where 1e3 rejects a factor of the largest ones, where most of the solve time is spent,
 // and on a nearly singular low-frequency driven problem the results were accurate to 2e-7
-// with limits of 1e8 and 1e10 and wrong with 1e12. The fronts compressed as BLR or HSS
-// matrices are other classes and are not changed. STRUMPACK ignores the option when built
-// with SLATE. As for the shared permutation, this does nothing with a STRUMPACK which
+// with limits of 1e8 and 1e10 and wrong with 1e12. The fronts compressed as BLR matrices
+// are another class and are not changed. STRUMPACK ignores the option when built with
+// SLATE. As for the shared permutation, this does nothing with a STRUMPACK which
 // lacks the option.
 // Only the coarse solvers ask for it (see ConfigurePreconditionerSolver): the mode
 // eigenvalue solver showed no gain where it was measured, the direct solve of the PML
