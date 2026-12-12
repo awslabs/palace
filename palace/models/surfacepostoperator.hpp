@@ -81,7 +81,8 @@ inline double EdgeDistanceOutsideWeight(double distance, double radius, double s
 // A whole edge-distance tree from the root to every rank: the root passes its tree (and
 // gets nullptr), every other rank rebuilds it from its inputs in order and stops by name
 // unless the rebuilt tree has the root's segment count and input digest (`label` names the
-// tree). Collective: the trim's rebuild at an AMR reuse.
+// tree). Collective. (The set-up no longer calls it: each rank receives its own part of a
+// tree, SendTree / ReceiveTree.)
 std::shared_ptr<const EdgeDistanceTree>
 BroadcastWholeEdgeDistanceTree(const EdgeDistanceTree *tree, MPI_Comm comm,
                                const std::string &label);
@@ -287,12 +288,11 @@ private:
   // requested (the d1073 review's MINOR-5: an unrequested tree is memory with no reader).
   const bool classified_edge_trees;
 
-  // Every rank but the root keeps of each edge-distance tree (but the LocalizeEdgeEnergy
-  // trees) the nodes its own boundary elements can query (EdgeDistanceTree::Trimmed); a
-  // tree reused from the AMR cache (`reused`) is rebuilt whole from the root's and trimmed
-  // again for the new partition. Collective; one count line.
-  void TrimEdgeDistanceTrees(const std::set<const EdgeDistanceTree *> &reused,
-                             SurfacePostGeometry *new_geometry);
+  // Every rank but the root receives of each edge-distance tree (but the LocalizeEdgeEnergy
+  // trees, whole on every rank) its own part from the root's whole tree and keeps of it the
+  // nodes its own boundary elements can query (EdgeDistanceTree::Trimmed); a tree reused
+  // from the AMR cache goes the same way for the new partition. Collective; one count line.
+  void TrimEdgeDistanceTrees(SurfacePostGeometry *new_geometry);
   mutable EdgeLocateTally edge_locate_tally;
 
   struct LocalVolumeEdgeEnergyCache
