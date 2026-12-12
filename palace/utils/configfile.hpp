@@ -1878,7 +1878,8 @@ public:
     // (palace/models/identificationv2servingplacing.hpp), or ALL. The default is the one
     // named constant kStoredModelPlacingDefault; the texts that state it follow it by hand:
     // scripts/schema/config-schema.json (the key's "default" and its description),
-    // docs/src/reference.md (the key's paragraph) and the key's CHANGELOG entry.
+    // docs/src/reference.md (the key's paragraph) and the key's CHANGELOG entry; one unit
+    // check pins it (test-identificationv2servingplacingpass.cpp, "the run's setting").
     enum class StoredModelPlacing : char
     {
       BY_ENERGY,
