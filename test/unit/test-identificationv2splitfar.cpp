@@ -217,6 +217,37 @@ TEST_CASE("IdentificationV2 split far test: an item at the radius exactly is met
   CheckSplitAgainstTemplateTest(l, at_r, t2, gaps);
 }
 
+TEST_CASE("IdentificationV2 split far test: an item whose box gap is the radius but whose "
+          "computed distance is below it is met",
+          "[identificationv2][Serial]")
+{
+  const double r = kTemplateRadiusR * kR;
+  // The chain off y = 0 at y = Yp; an END from (7, Q0y) down to (7, Q1y) over region 0:
+  // the box gap fl(Q1y - Yp) is r, then one ulp above r, while the distance computed from
+  // fl(Yp - Q0y) and fl(Q1y - Q0y) (each rounded) is below r. The unfiltered test blocks,
+  // so the far test must not pass the END over: a reach of r without the slack would.
+  for (const std::array<double, 3> &s :
+       {std::array<double, 3>{0.109, 16.142152023692002, 3.109},
+        std::array<double, 3>{0.234, 17.863770977295164, 3.2340000000000004}})
+  {
+    const double Yp = s[0];
+    INFO("Yp " << Yp);
+    Layout l;
+    l.chains = {SheetChain({{0.0, Yp, 0.0}, {10.0, Yp, 0.0}, {20.0, Yp, 0.0}})};
+    l.metal.node = {{0.0, Yp, 0.0}, {20.0, Yp, 0.0}};
+    int t2 = 0, gaps = 0;
+    CheckSplitAgainstTemplateTest(l, ItemSet{}, t2, gaps);
+    REQUIRE(t2 == 1);  // region 0 is a corner member without items
+    ItemSet end;
+    AddSegment(end, kItemEnd, {7.0, s[1], 0.0}, {7.0, s[2], 0.0});
+    CHECK(s[2] - Yp >= r);
+    CHECK(SegmentSegmentDistance({6.0, Yp, 0.0}, {8.0, Yp, 0.0}, end.seg_a[0],
+                                 end.seg_b[0]) < r);
+    CheckSplitAgainstTemplateTest(l, end, t2, gaps);
+    CHECK(t2 == 1);  // blocked: region 0 is no corner member
+  }
+}
+
 TEST_CASE("IdentificationV2 split far test: Split's corner decisions are the unfiltered "
           "test's on scenes of needles, degenerate items and NaN about the radius",
           "[identificationv2][Serial]")
