@@ -91,6 +91,23 @@ class FreeMetal(unittest.TestCase):
         self.assertEqual((rec["built"], rec["cause"], rec["number"]["word"]), (False, "FREE-METAL", "FREE-METAL"))
         self.assertEqual(prepare.DETAILS["FREE-METAL"], "MESH-GATE")
 
+    def test_a_far_form_model_that_meets_a_bridge_is_not_built_free_metal(self):
+        """under the far recipe (its first try by the class switch, then its net by today's far mesh with the cure) the
+        window's FREE-METAL ends the model NOT-BUILT by its word, the rung named: a leg in the box at 3 R, nothing meshed."""
+        dev = device.read_device(*synth_bridge.make(H=10.0, L=10.0))
+        with tempfile.TemporaryDirectory() as t, mock.patch.object(build.mesh, "Worker") as worker, \
+                mock.patch.object(build.records, "lock_check", return_value={}):
+            worker.return_value.gmsh = {}
+            d = os.path.join(t, "m")
+            cut.cut_problem(localdev.Device(dev), synth_bridge.strip_problem(dev, 2.5, R), d, "m")
+            far = {"recipe": recipe.RECIPE_VERSION_FAR, "ends": os.path.join(d, "slot-ends.json")}
+            rec = build.build_model(d, R, "PLAIN", list(recipe.PROFILE_OF_RECORD), (), far=far)
+            meshes = [f for _, _, fs in os.walk(d) for f in fs if f.endswith(".msh2")]
+        self.assertEqual((rec["built"], rec["cause"], rec["number"]["word"]), (False, "FREE-METAL", "FREE-METAL"))
+        self.assertRegex(rec["number"]["cause_chain"], r"^FREE-METAL: .* at the depth rung 3 R$")
+        self.assertEqual((rec["far"]["net"], rec["far"]["built"]), (True, None))
+        self.assertEqual(meshes, [])
+
     def test_a_claim_on_a_free_plane_is_not_built_free_plane_and_nothing_else_is_cut(self):
         dev = device.read_device(*synth_bridge.make(H=10.0, L=20.0))
         P = dict(synth_bridge.strip_problem(dev, 2.5, R), z0=10.0)
