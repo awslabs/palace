@@ -319,6 +319,45 @@ TEST_CASE("StrumpackSolver BLR compression of decoupled blocks",
   CHECK(BLRSolveResidual(*A, 1.0e-9) <= 1.0e-6);
 }
 
+// The eigenmode solver and the driven solver apply the real-valued preconditioner of a
+// complex-valued matrix to the real and imaginary parts in one solve with two right-hand
+// sides: with BLR compression, its solutions are those of two solves with one right-hand
+// side, up to round-off.
+TEST_CASE("StrumpackSolver BLR solve of several right-hand sides",
+          "[strumpack][Serial][Parallel]")
+{
+  const auto A = ShiftedLaplacian(Mpi::World(), 12, 104.0, 1);
+  MPI_Comm comm = A->GetComm();
+  StrumpackSolver strumpack(comm, SymbolicFactorization::DEFAULT, SparseCompression::BLR,
+                            1.0e-9, false, 0);
+  strumpack.SetOperator(*A);
+  mfem::HypreParVector b0(*A), b1(*A), x0(*A), x1(*A), y(*A), r(*A);
+  const HYPRE_BigInt first = A->GetRowStarts()[0];
+  for (int i = 0; i < b0.Size(); i++)
+  {
+    b0(i) = std::sin(static_cast<double>((first + i) * (first + i)));
+    b1(i) = std::cos(static_cast<double>(first + i));
+  }
+  mfem::Array<const mfem::Vector *> X(2);
+  mfem::Array<mfem::Vector *> Y(2);
+  X[0] = &b0;
+  X[1] = &b1;
+  Y[0] = &x0;
+  Y[1] = &x1;
+  strumpack.ArrayMult(X, Y);
+  for (int k = 0; k < 2; k++)
+  {
+    strumpack.Mult(*X[k], y);
+    const double norm = std::sqrt(mfem::InnerProduct(comm, y, y));
+    y -= *Y[k];
+    CHECK(std::sqrt(mfem::InnerProduct(comm, y, y)) <= 1.0e-10 * norm);
+    A->Mult(*Y[k], r);
+    r -= *X[k];
+    CHECK(std::sqrt(mfem::InnerProduct(comm, r, r) /
+                    mfem::InnerProduct(comm, *X[k], *X[k])) <= 1.0e-6);
+  }
+}
+
 // The solver maps the elimination tree to the processes by factor size unless its
 // factor_size_mapping constructor argument is false (the mode eigenvalue solver), which
 // keeps the STRUMPACK default, by the operations of the factorization.

@@ -223,10 +223,11 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
     # https://github.com/pghysels/STRUMPACK/pull/178 for the selective inversion, which keep
     # the triangular factors of the fronts stored compressed, decide the inversion of the
     # two triangular factors of a front separately, and do not invert a factor U that a
-    # lower bound of its condition number rejects, and with the patch in
-    # extern/patch/STRUMPACK which skips the extend-add of a distributed BLR front without
-    # an update block, which crashed. Kept off the `with` blocks so the Palace variants are
-    # not folded into the patch condition.
+    # lower bound of its condition number rejects, and with the patches in
+    # extern/patch/STRUMPACK which skip the extend-add of a distributed BLR front without an
+    # update block, which crashed, and which solve with the distributed BLR fronts by moving
+    # only the right-hand sides and keep the message sizes of their redistributions. Kept
+    # off the `with` blocks so the Palace variants are not folded into the patch condition.
     depends_on(
         "strumpack@8.1.0",
         when="@0.20:+strumpack",
@@ -317,6 +318,20 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
                 "038842e008e18f9d27fa45b1199f10559ee8d89b/extern/patch/STRUMPACK/"
                 "strumpack_blr_empty_update.diff",
                 sha256="f51f039c91a64744411f23123bf06587b04dcecbfc7f1cf09e56774242c258a1",
+                when="@8.1.0",
+            ),
+            patch(
+                "https://raw.githubusercontent.com/awslabs/palace/"
+                "c7173996760481e82f0cb6aecae68338ce3b21bd/extern/patch/STRUMPACK/"
+                "strumpack_blr_solve_rhs.diff",
+                sha256="f7683b609dd22d36425c70d37b2f9a0b727a5e7c49821a469f9a4bbe1b2f124b",
+                when="@8.1.0",
+            ),
+            patch(
+                "https://raw.githubusercontent.com/awslabs/palace/"
+                "c7173996760481e82f0cb6aecae68338ce3b21bd/extern/patch/STRUMPACK/"
+                "strumpack_blr_solve_rsizes.diff",
+                sha256="e01e282dd894f40a713f143e8a554e6b6e20f31dff2659b66d6ff1e2e740b3b0",
                 when="@8.1.0",
             ),
         ],

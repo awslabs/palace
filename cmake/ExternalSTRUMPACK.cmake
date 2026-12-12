@@ -244,6 +244,13 @@ download_patch(STRUMPACK_PATCH_FILES "${CMAKE_BINARY_DIR}/extern/STRUMPACK-patch
 list(APPEND STRUMPACK_PATCH_FILES
   "${CMAKE_SOURCE_DIR}/extern/patch/STRUMPACK/strumpack_blr_empty_update.diff"
 )
+# Solve with the distributed BLR fronts by moving only the right-hand sides, whatever their
+# number, instead of broadcasting the factor tiles in every solve with two or more, and keep
+# the message sizes of the redistributions of the right-hand sides between solves
+list(APPEND STRUMPACK_PATCH_FILES
+  "${CMAKE_SOURCE_DIR}/extern/patch/STRUMPACK/strumpack_blr_solve_rhs.diff"
+  "${CMAKE_SOURCE_DIR}/extern/patch/STRUMPACK/strumpack_blr_solve_rsizes.diff"
+)
 
 include(ExternalProject)
 ExternalProject_Add(strumpack

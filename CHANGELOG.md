@@ -150,6 +150,12 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     parts in place, so each row sorts half as many entries. For a matrix with 749k unknowns
     on one process, this step takes 1.6 s instead of 3.6 s.
     [PR 1334](https://github.com/awslabs/palace/pull/1334).
+  - Added STRUMPACK patches for the solves with the BLR fronts distributed over several
+    processes, which move only the right-hand sides, also when there are two or more,
+    instead of broadcasting the factor tiles in every solve, and keep the message sizes of
+    the redistributions of the right-hand sides. With BLR compression, the solves of the
+    real-valued preconditioner of a complex-valued matrix, which has two right-hand sides,
+    are 3.7 to 7.9 times faster on eigenmode problems with 0.4M to 9M unknowns.
 
 #### Bug Fixes
 
