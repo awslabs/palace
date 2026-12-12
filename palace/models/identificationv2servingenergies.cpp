@@ -4,17 +4,21 @@
 #include "models/identificationv2servingenergies.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <fstream>
 #include <limits>
 #include <map>
 #include <stdexcept>
 #include <string>
 #include <vector>
+#include <unistd.h>
 #include <fmt/format.h>
 #include <mfem.hpp>
 #include "models/identificationv2application.hpp"
 #include "models/identificationv2contactruns.hpp"
 #include "utils/communication.hpp"
+#include "utils/memoryreporting.hpp"
 
 namespace palace::identv2
 {
@@ -25,6 +29,104 @@ namespace
 constexpr const char *kEnergiesSite = "the serving";  // every caller's: each text its own
 
 }  // namespace
+
+std::int64_t ChunkTriangleBudget(std::int64_t most, std::size_t parts,
+                                 const ChunkBytes &bytes, double rank_bytes)
+{
+  const double a_triangle = bytes.once + bytes.a_part * static_cast<double>(parts);
+  if (!(rank_bytes > 0.0) || !(a_triangle > 0.0) || most < 1)
+  {
+    return most;  // nothing measured: the settings' budget
+  }
+  const double n = std::floor(rank_bytes / a_triangle);
+  return !(n >= 1.0)                        ? 1
+         : (n >= static_cast<double>(most)) ? most
+                                            : static_cast<std::int64_t>(n);
+}
+
+double HeadroomBytes(double total_bytes, double resident_bytes, double available_bytes)
+{
+  if (!(total_bytes > 0.0))
+  {
+    return -1.0;  // nothing read: unknown
+  }
+  const double left = std::max(total_bytes - std::max(resident_bytes, 0.0), 0.0);
+  return (available_bytes > 0.0) ? std::min(left, available_bytes) : left;
+}
+
+double CgroupLimitBytes(std::string_view memory_max)
+{
+  const auto a = memory_max.find_first_not_of(" \t\n");
+  const auto b = memory_max.find_last_not_of(" \t\n");
+  const std::string_view text =
+      (a == std::string_view::npos) ? std::string_view() : memory_max.substr(a, b - a + 1);
+  const bool digits =
+      !text.empty() && text.find_first_not_of("0123456789") == std::string_view::npos;
+  return digits ? std::stod(std::string(text)) : 0.0;  // "max": no limit
+}
+
+namespace
+{
+
+// This rank's node in bytes {total, available} (0: not read): the physical pages by
+// sysconf, never above the least memory.max set on this process's cgroup-v2 path
+// (/proc/self/cgroup's "0::" line) or an ancestor of it; /proc/meminfo's MemAvailable.
+std::array<double, 2> ReadNodeMemory()
+{
+  const long pages = sysconf(_SC_PHYS_PAGES), page = sysconf(_SC_PAGE_SIZE);
+  double total = (pages > 0 && page > 0) ? static_cast<double>(pages) * page : 0.0;
+  std::ifstream cgroup("/proc/self/cgroup");
+  for (std::string line; total > 0.0 && std::getline(cgroup, line);)
+  {
+    fs::path dir = "/sys/fs/cgroup";
+    for (const auto &part : fs::path(line.rfind("0::", 0) == 0 ? line.substr(3) : ""))
+    {
+      dir = (part.empty() || part == "/") ? dir : dir / part;
+      std::ifstream max(dir / "memory.max");
+      std::string text;
+      const double limit = (max >> text) ? CgroupLimitBytes(text) : 0.0;
+      total = (limit > 0.0) ? std::min(total, limit) : total;
+    }
+  }
+  double available = 0.0;
+  std::ifstream meminfo("/proc/meminfo");
+  for (std::string key, unit; meminfo >> key;)
+  {
+    double kilobytes = 0.0;
+    meminfo >> kilobytes, std::getline(meminfo, unit);
+    available = (key == "MemAvailable:") ? 1024.0 * kilobytes : available;
+  }
+  return {total, available};
+}
+
+}  // namespace
+
+NodeHeadroom GetNodeHeadroom(MPI_Comm comm)
+{
+  const auto [total, available] = ReadNodeMemory();
+  MPI_Comm node;  // a node's ranks (the processes that share its memory)
+  MPI_Comm_split_type(comm, MPI_COMM_TYPE_SHARED, 0, MPI_INFO_NULL, &node);
+  double sums[2] = {static_cast<double>(memory_reporting::GetCurrentMemory()), 1.0};
+  Mpi::GlobalSum(2, sums, node);
+  MPI_Comm_free(&node);
+  double least[4] = {HeadroomBytes(total, sums[0], available), total, available, sums[0]};
+  double most[2] = {sums[0], sums[1]};
+  Mpi::GlobalMin(4, least, comm);
+  Mpi::GlobalMax(2, most, comm);
+  return {least[0], least[1], most[0], least[3], least[2], static_cast<long>(most[1])};
+}
+
+double ChunkRankBytes(double headroom_bytes, double resident_bytes, long ranks)
+{
+  const double n = static_cast<double>(std::max(1L, ranks));
+  double bytes = (resident_bytes > 0.0) ? kChunkResidentShare * resident_bytes / n : 0.0;
+  bytes = std::max(bytes, kChunkBytesLeast);
+  if (headroom_bytes >= 0.0)  // known: the bound
+  {
+    bytes = std::min(bytes, kHeadroomShare * headroom_bytes / n);
+  }
+  return std::max(bytes, 1.0);
+}
 
 // A defect raised on some ranks (an exception's text), told on every rank before the next
 // collective: every rank throws with the texts gathered on the root (elsewhere the site).
@@ -299,7 +401,7 @@ ServeStoredModels(mfem::ParMesh &mesh, std::vector<ServedPlacement> &block,
                   const StoreReadOptions &options,
                   std::span<const mfem::ParGridFunction *const> fields,
                   std::span<const double> excitation, const ServingSettings &settings,
-                  const ChunkConsumer &consumer)
+                  const ChunkConsumer &consumer, ChunkRounds *rounds)
 {
   MPI_Comm comm = mesh.GetComm();
   std::vector<PlacementServing> out(block.size());
@@ -323,6 +425,7 @@ ServeStoredModels(mfem::ParMesh &mesh, std::vector<ServedPlacement> &block,
   // The applied placements in consecutive chunks of the triangle budget.
   std::vector<std::vector<std::size_t>> chunks;
   std::int64_t in_chunk = 0;
+  double above = 0.0;  // the placements larger than the budget (a chunk of their own)
   for (std::size_t i = 0; i < block.size(); i++)
   {
     if (out[i].by != ServedBy::kStoredModel)
@@ -337,9 +440,15 @@ ServeStoredModels(mfem::ParMesh &mesh, std::vector<ServedPlacement> &block,
       chunks.emplace_back(), in_chunk = 0;
     }
     chunks.back().push_back(i), in_chunk += n;
+    above += (n > settings.triangle_budget) ? 1.0 : 0.0;
   }
   int calls = static_cast<int>(chunks.size());
   Mpi::GlobalMax(1, &calls, comm);
+  if (rounds != nullptr)
+  {
+    Mpi::GlobalSum(1, &above, comm);
+    *rounds = {static_cast<double>(calls), above};
+  }
   const std::vector<std::size_t> none;
   for (int k = 0; k < calls; k++)
   {

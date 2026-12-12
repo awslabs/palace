@@ -41,10 +41,71 @@ namespace palace::identv2
 //
 
 // THE WALK'S CHUNK (contract 2: never a chip's placed walls at once): a rank walks its
-// block's applied placements in consecutive chunks of at most this many stored triangles
-// (a larger placement is a chunk of its own); every rank makes as many walk calls as the
-// rank with the most chunks (empty blocks elsewhere).
+// block's applied placements in consecutive chunks of at most the byte law's triangle
+// budget (ChunkTriangleBudget, never above this many stored triangles; a larger placement
+// is a chunk of its own); every rank makes as many walk calls as the rank with the most
+// chunks (empty blocks elsewhere).
 inline constexpr std::int64_t kServingTriangleBudget = 1000000;
+
+// THE CHUNK'S BYTES (a memory law, not physics; no value depends on a chunk's size): what
+// a rank's chunk holds in flight grows with its stored triangles AND with the batch's field
+// parts, so the triangle budget follows from a budget in bytes (ChunkRankBytes below); a
+// stored triangle costs `once` bytes whatever the parts and `a_part` bytes a field part:
+// - kChunkBytesProjected (a scalar field's walls: the located wall, the visits, the
+//   seven-point values): 768 B and 176 B a part;
+// - kChunkBytesLines (a Maxwell field's walls: about 14 line pieces a stored triangle, a
+//   piece's 48 B on its cell's rank, its 56 B record sent and got, its 48 B on the owner,
+//   the visit: 2,048 B; a part: a piece's value on its cell's rank and on its owner while
+//   the gather runs: 2 x 8 B x 14 = 224 B).
+// The budget: floor(rank_bytes / (once + a_part x parts)) triangles, never above `most`,
+// at least 1 (a placement larger than it is a chunk of its own: never cut); `most` when
+// rank_bytes is not a positive number.
+struct ChunkBytes
+{
+  double once, a_part;
+};
+inline constexpr ChunkBytes kChunkBytesProjected = {768.0, 176.0};
+inline constexpr ChunkBytes kChunkBytesLines = {2048.0, 224.0};
+std::int64_t ChunkTriangleBudget(std::int64_t most, std::size_t parts,
+                                 const ChunkBytes &bytes, double rank_bytes);
+
+// THE BYTE LAWS' BASE: THE HEADROOM (memory laws, not physics; no value depends on them):
+// what a node can still take, never what the run holds (a share of the run's resident
+// memory shrinks with every byte the route saves). A node's headroom: its total memory
+// less the sum of its ranks' resident memory, never above its available memory when that
+// was read (positive: a node shared with other processes), never below 0; -1 when the
+// total is not a positive number (nothing read: unknown).
+double HeadroomBytes(double total_bytes, double resident_bytes, double available_bytes);
+// A cgroup-v2 memory.max text in bytes: its number, 0 for "max" (no limit) or a text that
+// is no number.
+double CgroupLimitBytes(std::string_view memory_max);
+// THE NODE WITH THE LEAST HEADROOM (collective): each rank reads its node's total (the
+// physical memory by sysconf, never above the least cgroup-v2 memory.max of this process's
+// cgroup and its ancestors where one is set), its available (/proc/meminfo's MemAvailable;
+// 0 where not read) and its own resident memory; `bytes` is the least HeadroomBytes over
+// the nodes (-1: unknown on some node); beside it the least total and available, the most
+// and the least resident (a node's sum) and the most ranks on a node.
+struct NodeHeadroom
+{
+  double bytes = -1.0, total = 0.0, resident_most = 0.0, resident_least = 0.0,
+         available = 0.0;
+  long ranks = 1;
+};
+NodeHeadroom GetNodeHeadroom(MPI_Comm comm);
+// THE SHARE: what the laws count (a batch's held fields with one round of the stored
+// models; a rank's chunk) may take kHeadroomShare of the headroom. Derived from counts:
+// with one field held a batch counted 7.01 GiB a node on a chip of 3,840 ranks while the
+// serving rose by 55 to 73 GiB a node: the laws count about one byte in 11.4 it takes.
+inline constexpr double kHeadroomShare = 1.0 / 12.0;
+// A RANK'S CHUNK IN BYTES: the run's scale a rank (kChunkResidentShare of what the node's
+// ranks hold, over its ranks: a run of few ranks holds much a rank, and every round has a
+// cost of its own), AT LEAST kChunkBytesLeast (what a chunk needs whatever the run holds:
+// a mean placement of that chip is 52.6 MB at 6 Maxwell parts and 59.6 MB at 8 by
+// kChunkBytesLines), NEVER ABOVE the share of the headroom over the node's ranks when the
+// headroom is known (it wins over the floor on a full node), at least 1 byte.
+inline constexpr double kChunkResidentShare = 0.05;
+inline constexpr double kChunkBytesLeast = 64.0 * 1024.0 * 1024.0;
+double ChunkRankBytes(double headroom_bytes, double resident_bytes, long ranks);
 
 // The run-time words of the fallback (contract 4, 5; design note 8.4, 19.9, 21), beside
 // application.hpp's kSubSlotRefusalReason (SLOTS).
@@ -160,14 +221,20 @@ using ChunkConsumer = std::function<void(const WalkedChunk &)>;
 // EvaluatePlacedVertices); DRIVE; per field part the groups (ReadGroupPotentials at
 // `excitation`, the part's largest potential), the amplitudes (ProjectWallLoad) and the
 // energies (OwnedSlotEnergies on the sub-slots). One record a placement of `block`, in its
-// order. Scalar fields (none: the walk alone, for `consumer`). Collective.
+// order. Scalar fields (none: the walk alone, for `consumer`). `rounds` (when set): the
+// walk calls every rank made (the rank with the most chunks) and the placements larger than
+// the triangle budget (each a chunk of its own), summed over the ranks. Collective.
+struct ChunkRounds
+{
+  double rounds = 0.0, above = 0.0;
+};
 std::vector<PlacementServing>
 ServeStoredModels(mfem::ParMesh &mesh, std::vector<ServedPlacement> &block,
                   HeldEntries &held, const fs::path &store, const StoreIndex &index,
                   const StoreReadOptions &options,
                   std::span<const mfem::ParGridFunction *const> fields,
                   std::span<const double> excitation, const ServingSettings &settings,
-                  const ChunkConsumer &consumer = {});
+                  const ChunkConsumer &consumer = {}, ChunkRounds *rounds = nullptr);
 
 // THE GROUP POINTS OF A SECTION RUN, in the section frame (rulings WR-R5, WR-R77 (review
 // B's major 1); the contract's erratum E1): per wall group k a point at EVERY interval of

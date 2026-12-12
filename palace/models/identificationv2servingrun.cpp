@@ -743,7 +743,9 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
   std::vector<PlacementServing> served;
   double held_3d =
       0.0;  // the builds held summed over the ranks (M1's bound, its stage line)
-  double rows_3d = 0.0;  // M2: the index rows held summed over the ranks
+  double rows_3d = 0.0;     // M2: the index rows held summed over the ranks
+  std::string chunk_words;  // the chunk's law, for the stage line
+  ChunkRounds rounds;       // the walk's rounds and the placements above a chunk
   {
     std::vector<std::string> names;  // every build the rank's block may read
     for (const auto &p : block)
@@ -769,8 +771,26 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
     StopOnAnyRank(comm, rows_error);
     rows_3d = static_cast<double>(block_rows.rows.size());
     HeldEntries held;  // the stored 3D models, dropped after their pass
+    // THE CHUNK'S TRIANGLE BUDGET BY ITS BYTES (ChunkTriangleBudget; ChunkRankBytes: the
+    // run's scale a rank with its floor, inside the share of the node's headroom): a stored
+    // triangle's bytes counting the batch's field parts.
+    ServingSettings models = settings.models;
+    const NodeHeadroom node = GetNodeHeadroom(comm);
+    const double chunk = ChunkRankBytes(node.bytes, node.resident_least, node.ranks);
+    models.triangle_budget = ChunkTriangleBudget(
+        models.triangle_budget, parts,
+        models.walk.record_visits ? kChunkBytesLines : kChunkBytesProjected, chunk);
+    chunk_words = fmt::format(
+        "chunks of at most {} stored triangles a rank (the byte law: {:.0f} bytes a rank's "
+        "chunk, {} field parts; the headroom {:.0f} bytes on the node with the least, -1 "
+        "not "
+        "read: the least total {:.0f}, available {:.0f}, the resident {:.0f} to {:.0f}, "
+        "the "
+        "most ranks {})",
+        models.triangle_budget, chunk, parts, node.bytes, node.total, node.available,
+        node.resident_least, node.resident_most, node.ranks);
     served = ServeStoredModels(mesh, block, held, route.store, block_rows, options, fields,
-                               excitation, settings.models, consumer);
+                               excitation, models, consumer, &rounds);
     held_3d = static_cast<double>(held.builds.size());
   }
   const double given_3d = GiveBackFreedMemory(comm);  // Q4: the held models' pages
@@ -842,8 +862,10 @@ ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
       "the stored models (each placement by its candidates' builds, over the "
       "ranks; builds held {:.0f} summed over the ranks, {} distinct; index rows "
       "held {:.0f} summed over the ranks, of {} on the root; {:.3f} GB given "
-      "back after them, summed over the ranks)",
-      held_3d, distinct.size(), rows_3d, index.rows.size(), given_3d / 1e9));
+      "back after them, summed over the ranks; {}; {:.0f} rounds of the walk, {:.0f} "
+      "placements above a chunk, each a round of its own)",
+      held_3d, distinct.size(), rows_3d, index.rows.size(), given_3d / 1e9, chunk_words,
+      rounds.rounds, rounds.above));
   auto placement_contacts =
       PlacementContactCounts(served, parts, comm,
                              placing ? std::span<const std::uint8_t>(placing->block)

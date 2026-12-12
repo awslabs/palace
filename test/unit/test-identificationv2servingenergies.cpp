@@ -483,7 +483,8 @@ TEST_CASE("IdentificationV2 serving CHUNKS AND RANKS: a block's values at every 
   const auto index = ReadStoreIndex(EnergiesStore(), Options());
   const std::vector<double> excitation = {1.0, 1.0};
   const auto serve = [&](mfem::ParMesh &mesh, std::vector<ServedPlacement> block,
-                         std::int64_t budget, int basis = mfem::BasisType::GaussLobatto)
+                         std::int64_t budget, int basis = mfem::BasisType::GaussLobatto,
+                         ChunkRounds *rounds = nullptr)
   {
     DeviceFields fields(mesh, basis);
     HeldEntries held;
@@ -515,7 +516,8 @@ TEST_CASE("IdentificationV2 serving CHUNKS AND RANKS: a block's values at every 
             CHECK(chunk.walked.offsets.size() == chunk.members.size() + 1);
           }
           CHECK((budget > 1 || chunk.members.size() <= 1));
-        });
+        },
+        rounds);
     std::size_t applied = 0;
     for (const auto &o : out)
     {
@@ -523,6 +525,13 @@ TEST_CASE("IdentificationV2 serving CHUNKS AND RANKS: a block's values at every 
           (o.by == ServedBy::kStoredModel || o.by == ServedBy::kSectionDrive) ? 1 : 0;
     }
     CHECK(members == applied);  // every applied placement in one chunk, DRIVE's too
+    if (rounds != nullptr)  // the rounds told: the walk calls; the placements above budget
+    {
+      double walked = static_cast<double>(members);
+      Mpi::GlobalSum(1, &walked, mesh.GetComm());
+      CHECK(rounds->rounds == static_cast<double>(calls - 1));  // and the last call
+      CHECK(rounds->above == ((budget == 1) ? walked : 0.0));
+    }
     CHECK(calls >= ((members > 0) ? 1u : 0u));
     CHECK(last == 1);
     CHECK((out.empty() || out[0].passed_over.back() == "HOOK"));
@@ -566,6 +575,13 @@ TEST_CASE("IdentificationV2 serving CHUNKS AND RANKS: a block's values at every 
     mfem::ParMesh mesh(MPI_COMM_WORLD, serial);
     const auto one_chunk = serve(mesh, block, kServingTriangleBudget);
     const auto chunked = serve(mesh, block, 1);  // each placement a chunk of its own
+    // The rounds told: budget 1, every walked placement above it, a round each (the rank
+    // with the most); the settings' budget, none above, one round.
+    ChunkRounds one, all_once;
+    serve(mesh, block, 1, mfem::BasisType::GaussLobatto, &one);
+    serve(mesh, block, kServingTriangleBudget, mfem::BasisType::GaussLobatto, &all_once);
+    CHECK((one.rounds >= 1.0 && one.above >= 1.0));
+    CHECK((all_once.rounds == 1.0 && all_once.above == 0.0));
     // WR-R6 (a): a field of the same bits at every node gives the same bits at every rank
     // count (the serving's sums are partition-free given the point values).
     const auto bits =
@@ -1643,6 +1659,46 @@ TEST_CASE("IdentificationV2 serving MODEL-MALFORMED IN A BLOCK: a held model the
     CHECK(r.record.word == kModelMalformedWord);
     CHECK(r.pieces == 0);
   }
+}
+
+TEST_CASE("IdentificationV2 serving THE CHUNK'S BYTE LAW: the triangle budget counting the "
+          "field parts, the headroom, a cgroup limit's text and a rank's chunk by known "
+          "answer",
+          "[identificationv2][Serial][Parallel]")
+{
+  const double mib64 = 64.0 * 1024.0 * 1024.0;
+  CHECK(kChunkBytesLeast == mib64);
+  // The budget: floor(bytes / (once + a_part x parts)); at least 1; never above `most`.
+  CHECK(ChunkTriangleBudget(1000000, 6, kChunkBytesLines, mib64) == 19784);  // 3,392 B
+  CHECK(ChunkTriangleBudget(1000000, 24, kChunkBytesLines, mib64) == 9039);  // 7,424 B
+  CHECK(ChunkTriangleBudget(1000000, 3, kChunkBytesProjected, mib64) == 51781);
+  CHECK(ChunkTriangleBudget(1000000, 6, kChunkBytesLines, 100.0) == 1);
+  CHECK(ChunkTriangleBudget(1000, 6, kChunkBytesLines, mib64) == 1000);
+  CHECK(ChunkTriangleBudget(1000, 6, kChunkBytesLines, 0.0) == 1000);  // nothing measured
+  // The headroom: the total less the resident, never above the available, never below 0.
+  CHECK(HeadroomBytes(100.0, 30.0, 0.0) == 70.0);
+  CHECK(HeadroomBytes(100.0, 30.0, 50.0) == 50.0);
+  CHECK(HeadroomBytes(100.0, 130.0, 0.0) == 0.0);
+  CHECK(HeadroomBytes(0.0, 30.0, 50.0) == -1.0);  // not read: unknown
+  CHECK(CgroupLimitBytes("max\n") == 0.0);
+  CHECK(CgroupLimitBytes(" 8589934592\n") == 8589934592.0);
+  CHECK((CgroupLimitBytes("") == 0.0 && CgroupLimitBytes("12k") == 0.0));
+  // A rank's chunk: the floor on a chip node (5 % of 150 GB over 192 ranks is 39 MB), the
+  // run's scale on one rank holding 5.3 GB, the headroom's share on a full node; unknown
+  // headroom: no bound. A run that holds less never gets less than the floor.
+  CHECK(ChunkRankBytes(1.45e12, 1.5e11, 192) == mib64);
+  CHECK(ChunkRankBytes(1.45e12, 7.5e10, 192) == mib64);
+  CHECK(ChunkRankBytes(4.0e11, 5.3e9, 1) == 0.05 * 5.3e9);
+  CHECK(ChunkRankBytes(1.2e9, 1.5e11, 192) == (1.0 / 12.0) * 1.2e9 / 192.0);
+  CHECK(ChunkRankBytes(-1.0, 5.3e10, 1) == 0.05 * 5.3e10);
+  CHECK(ChunkRankBytes(-1.0, 0.0, 0) == mib64);
+  // The node's headroom: collective, the same on every rank; bounded by the total.
+  const NodeHeadroom node = GetNodeHeadroom(MPI_COMM_WORLD);
+  double v[2] = {node.bytes, static_cast<double>(node.ranks)}, w[2] = {v[0], v[1]};
+  Mpi::GlobalMin(2, v, MPI_COMM_WORLD);
+  Mpi::GlobalMax(2, w, MPI_COMM_WORLD);
+  CHECK((v[0] == w[0] && v[1] == w[1] && node.ranks >= 1));
+  CHECK((node.bytes < 0.0 || node.bytes <= node.total));
 }
 
 }  // namespace palace::identv2
