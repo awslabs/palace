@@ -1395,7 +1395,7 @@ private:
   // each) is sent to the ranks whose routing boxes contain it within `tolerance`; the
   // candidate ranks answer with `answer_size` values per query (filled by `Answer` from
   // the received coordinates), gathered here per (point, candidate rank). One call = one
-  // round of the blocked exchange (round 3 M1): `points` is the round's slice. By cell
+  // round of the blocked exchange: `points` is the round's slice. By cell
   // (each null where unused): `first_cells`, a slice point's cell that it learns (null: the
   // point has none): it goes to every rank whose routing boxes meet the cell; `cell_ranks`,
   // a slice point's cell's ranks (increasing): it goes to those whose boxes contain it.
