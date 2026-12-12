@@ -360,7 +360,8 @@ def build_at_depth(mdir, R, kind, profile, levels, keep_meshes, zkeep_r, refused
         records.write_json(os.path.join(mdir, "build.json"), rec)
         return rec
     except (window.UnionError, window.DieError, window.CutGeometryError, window.PocketError,
-            window.FreeMetalError) as e:  # B14 UNION; B13 DIE-*; CUT-GEOMETRY; D1 (BF-R19 (3)) POCKET-*; FREE-METAL
+            window.FreeMetalError) as e:  # B14 UNION; B13 DIE-*; FREE-METAL;
+        # CUT-GEOMETRY; D1 (BF-R19 (3)) POCKET-*
         w.stop()
         word = str(e).split(":")[0]
         n = {"reason": "NOT-BUILT", "word": word, "kind": kind, "cause": word, "cause_chain": str(e), "sizes": []}
