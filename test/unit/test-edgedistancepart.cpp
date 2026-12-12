@@ -4,7 +4,7 @@
 // A rank's part of an edge-distance tree (EdgeDistanceTree::PartReachSquared, Trimmed and
 // TrimReachSquared on a trimmed tree, Pack / Unpack): the reaches and the trim of a rank's
 // own boxes computed on its part are the whole tree's, node for node and bit for bit; a
-// part cut short is a named stop, never another answer.
+// packed copy answers as its tree; a part cut short is a named stop, never another answer.
 
 #include <algorithm>
 #include <array>
@@ -13,10 +13,12 @@
 #include <memory>
 #include <random>
 #include <string>
+#include <utility>
 #include <vector>
 #include <mfem.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
+#include "edgedistancetesting.hpp"
 #include "utils/edgedistance.hpp"
 
 namespace palace
@@ -28,8 +30,10 @@ namespace
 using Box = EdgeDistanceTree::QueryBox;
 
 // A chip-like planar perimeter: short segments of random direction in a thin slab, and a
-// few long ones (the nodes whose boxes span many ranks' regions).
-std::shared_ptr<const EdgeDistanceTree> MakeTree(unsigned seed, std::size_t count)
+// few long ones (the nodes whose boxes span many ranks' regions); `wall`: the same with y
+// and z swapped (a slab thin in y: a node's box narrower in y than in z).
+std::shared_ptr<const EdgeDistanceTree> MakeTree(unsigned seed, std::size_t count,
+                                                 bool wall = false)
 {
   std::mt19937 rng(seed);
   std::uniform_real_distribution<double> unit(0.0, 1.0);
@@ -46,6 +50,14 @@ std::shared_ptr<const EdgeDistanceTree> MakeTree(unsigned seed, std::size_t coun
     metadata[i].chain = static_cast<int>(i / 11);
     metadata[i].vertex_types = {static_cast<int>(i % 3), -1};
     metadata[i].vertex_distances = {unit(rng), 2.0 * unit(rng)};
+  }
+  for (auto &segment : segments)
+  {
+    if (wall)
+    {
+      std::swap(segment.p0[1], segment.p0[2]);
+      std::swap(segment.p1[1], segment.p1[2]);
+    }
   }
   return std::make_shared<EdgeDistanceTree>(
       std::move(segments), std::vector<std::array<double, 3>>{}, std::move(metadata));
@@ -138,24 +150,45 @@ TEST_CASE("EdgeDistancePartGivesTheWholeTreesTrim", "[edgedistance][Serial]")
 
 TEST_CASE("EdgeDistancePartPacksFieldForField", "[edgedistance][Serial]")
 {
-  const auto whole = MakeTree(7, 900);
-  const auto boxes = OwnBoxes(7, 2.0, 2.0, 1.5, 25);
-  std::vector<double> reaches;
-  for (const auto &box : boxes)
+  // A flat perimeter and a wall: the copy's answers are the tree's made without Pack and
+  // Unpack (a field packed wrong and read back as packed leaves the packed forms equal).
+  for (const bool wall : {false, true})
   {
-    reaches.push_back(whole->TrimReachSquared(box));
-  }
-  const auto trimmed = whole->Trimmed(boxes, reaches, 5, "interfaces 2, 4");
-  for (const auto *tree : {whole.get(), trimmed.get()})
-  {
-    std::vector<double> reals;
-    std::vector<long long int> ints;
-    tree->Pack(reals, ints);
-    const auto back = EdgeDistanceTree::Unpack(reals, ints);
-    CHECK(SameTree(*tree, *back));
-    CHECK(back->Size() == tree->Size());
-    CHECK(back->KeptSize() == tree->KeptSize());
-    CHECK(back->IsTrimmed() == tree->IsTrimmed());
+    const auto whole = MakeTree(7, 900, wall);
+    auto boxes = OwnBoxes(7, 2.0, 2.0, 1.5, 25);
+    for (auto &box : boxes)
+    {
+      box = wall ? edgedistance::testing::SwappedYZ(box) : box;
+    }
+    std::vector<double> reaches;
+    for (const auto &box : boxes)
+    {
+      reaches.push_back(whole->TrimReachSquared(box));
+    }
+    const auto trimmed = whole->Trimmed(boxes, reaches, 5, "interfaces 2, 4");
+    auto around = whole->RootBox();  // the whole tree answers everywhere
+    for (int d = 0; d < 3; d++)
+    {
+      around.min[d] -= 1.0;
+      around.max[d] += 1.0;
+    }
+    for (const auto *tree : {whole.get(), trimmed.get()})
+    {
+      std::vector<double> reals;
+      std::vector<long long int> ints;
+      tree->Pack(reals, ints);
+      const auto back = EdgeDistanceTree::Unpack(reals, ints);
+      CHECK(SameTree(*tree, *back));
+      CHECK(back->Size() == tree->Size());
+      CHECK(back->KeptSize() == tree->KeptSize());
+      CHECK(back->IsTrimmed() == tree->IsTrimmed());
+      auto regions = boxes;
+      if (tree == whole.get())
+      {
+        regions.push_back(around);
+      }
+      CHECK(edgedistance::testing::AnswerDifferences(*whole, *back, regions, 11) == 0);
+    }
   }
 }
 
