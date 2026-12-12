@@ -270,12 +270,13 @@ void QuasiNewtonSolver::SetInitialGuess()
     return linear_squared ? std::complex<double>(0.0, 1.0) * std::sqrt(l) : l;
   };
   eigenvalues.resize(nev_linear);
-  eigenvectors.resize(nev_linear);
+  eigenvectors.clear();
+  eigenvectors.reserve(nev_linear);
   for (int i = 0; i < nev_linear; i++)
   {
     eigenvalues[i] = GetLinearEigenvalue(i);
     linear_eigensolver_->GetEigenvector(i, x1);
-    eigenvectors[i] = x1;
+    eigenvectors.push_back(x1);
   }
 
   // Compute errors.
@@ -758,8 +759,7 @@ int QuasiNewtonSolver::Solve()
         {
           // Update the invariant pair with normalization.
           v *= 1.0 / scale;
-          X.resize(k + 1);
-          X[k] = v;
+          X.push_back(v);
           H.conservativeResizeLike(Eigen::MatrixXd::Zero(k + 1, k + 1));
           H.col(k).head(k) = v2 / scale;
           H(k, k) = eig;
