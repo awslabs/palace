@@ -1611,6 +1611,9 @@ SurfacePostOperator::SurfacePostOperator(
     slot =
         BuildEdgeDistanceTree(edges, indices, std::move(process_normals), !tree.classified);
   };
+  // The stop of a root-only build, told on every rank once after the loop: a rank without
+  // the perimeter forms fewer deferred trees (their keys hold empty segment lists).
+  std::string deferred_stop;
   for (const auto &tree : deferred_trees)
   {
     const bool whole = std::any_of(tree_readers.begin(), tree_readers.end(),
@@ -1625,21 +1628,20 @@ SurfacePostOperator::SurfacePostOperator(
       BuildDeferredTree(tree);  // on every rank: a stop is raised on every rank
       continue;
     }
-    std::string stop;
     try
     {
-      if (Mpi::Root(mesh.GetComm()))
+      if (Mpi::Root(mesh.GetComm()) && deferred_stop.empty())
       {
         BuildDeferredTree(tree);  // no collective
       }
     }
     catch (const std::exception &error)
     {
-      stop = error.what();
+      deferred_stop = error.what();
     }
-    StopEveryRankIfAny(mesh.GetComm(), "the edge-distance trees of the metal perimeter",
-                       stop);
   }
+  StopEveryRankIfAny(mesh.GetComm(), "the edge-distance trees of the metal perimeter",
+                     deferred_stop);
   // Every reader holds its tree (on another rank, nullptr for a tree of the root alone
   // until TrimEdgeDistanceTrees gives it its part); the AMR cache likewise.
   for (const auto &reader : tree_readers)
