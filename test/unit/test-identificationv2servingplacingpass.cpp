@@ -177,15 +177,18 @@ TEST_CASE(
     owners::TargetEntry &e = cells.entries.emplace_back();
     e.index = static_cast<int>(cells.entries.size()), e.type = static_cast<int>(type);
   }
-  // Field F's key ledger: owner i's SA (1 + F) sa[i] and MS ms[i]; a section owner's raw
-  // label (-7) 50 of each; OUTSIDE (-1) 1000, never read as near-edge energy.
+  // Field F's key ledger: owner i's SA sa_of(i, F) (field 1 reverses the order, so that
+  // its decision differs) and MS ms[i]; a section owner's raw label (-7) 50 of each;
+  // OUTSIDE (-1) 1000, never read as near-edge energy.
+  const auto sa_of = [&](std::size_t i, std::size_t F)
+  { return (F == 0) ? sa[i] : 2.0 * sa[n - 1 - i]; };
   const int s = owners::ScaleExponent(1.0e4);
   const auto ledger_of = [&](std::size_t F, const CellClassifier &)
   {
     owners::CellLedger L(s, s);
     for (std::size_t i = 0; i < n; i++)
     {
-      L.AddTerm(0, static_cast<std::int32_t>(i), 0, (1.0 + static_cast<double>(F)) * sa[i]);
+      L.AddTerm(0, static_cast<std::int32_t>(i), 0, sa_of(i, F));
       L.AddTerm(1, static_cast<std::int32_t>(i), 0, ms[i]);
     }
     for (std::int32_t e = 0; e < 2; e++)
@@ -216,7 +219,7 @@ TEST_CASE(
     std::vector<PlacingColumn> targets(2);
     for (std::size_t i = 0; i < n; i++)
     {
-      const double x = (1.0 + static_cast<double>(F)) * sa[i];
+      const double x = sa_of(i, F);
       types.thin.insert(types.thin.end(), {x, ms[i], 0.0});
       targets[0].thin.push_back(x), targets[1].thin.push_back(ms[i]);
     }
@@ -247,6 +250,10 @@ TEST_CASE(
     placed += union_of[i];
   }
   CHECK(b.placed == (root ? placed : 0));
+  if (root)  // the two fields book different owners: the table is not the union's
+  {
+    CHECK(b.fields[0].state != b.fields[1].state);
+  }
   CHECK(b.on == ((root ? any_not_placed : b.on)));
   // "All", or fewer 3D owners than the count: no table, no decision.
   for (const PlacingSettings &whole :
