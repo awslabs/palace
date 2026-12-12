@@ -93,6 +93,14 @@ TEST_CASE("IdentificationV2 placing pass: what each record adds to a total and a
                                         0.0, 0.0, 0.0, 0.0, 0.0, 0.0,   // CONDUCTORS
                                         1.0, 0.0, 0.0, 1.0, 0.0, 0.0};  // its run
   CHECK(g == expected);
+  // A record whose label holds no target region of a Type (its energy copies cancelling in
+  // the Type's slots, no area) adds nothing to it, whatever it serves (D6's predicate).
+  Planted u = ThreeOwners();
+  u.ledger.AddTerm(0, 2, 0, -2.0);
+  const auto h = RecordGainsOf(0, u.ledger, u.entries, u.records, u.rows, labels);
+  CHECK(std::vector<double>(h.begin(), h.begin() + 6) ==
+        std::vector<double>(expected.begin(), expected.begin() + 6));
+  CHECK(std::all_of(h.begin() + 6, h.end(), [](double x) { return x == 0.0; }));
   const std::vector<std::int32_t> outside = {3};
   CHECK_THROWS(RecordGainsOf(0, t.ledger, t.entries, t.records, t.rows, outside));
   CHECK_THROWS(RecordGainsOf(1, t.ledger, t.entries, t.records, t.rows, labels));
