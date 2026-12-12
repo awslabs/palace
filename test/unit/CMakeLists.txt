@@ -504,6 +504,20 @@ set_tests_properties(failfast-AbnormalExitAbortsAllRanks PROPERTIES
   PROCESSORS ${PALACE_TESTS_PROCESSORS}
 )
 
+# The spread's messages (identification v2): an MPI error returned in a block's messages
+# must abort the job with its line, not leave the root and a rank out of step.
+add_test(NAME failfast-SpreadMpiErrorAbortsAllRanks
+  COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} ${PALACE_TESTS_NUMPROC} ${MPIEXEC_PREFLAGS}
+          $<TARGET_FILE:unit-tests> ${MPIEXEC_POSTFLAGS}
+          "IdentificationV2 spread: an MPI error in a block's messages ends the job"
+)
+set_tests_properties(failfast-SpreadMpiErrorAbortsAllRanks PROPERTIES
+  ENVIRONMENT "${PALACE_TESTS_OMP_ENV};PALACE_TEST_SPREAD_MPI_ERROR=1"
+  PASS_REGULAR_EXPRESSION "identification v2 spread: an MPI error in a block's head received"
+  TIMEOUT 120
+  PROCESSORS ${PALACE_TESTS_PROCESSORS}
+)
+
 # Options before the configuration file (review of the ninth sync, F5): the binary itself on
 # one process, with an option and then a small configuration; each form must end with code 0
 # and name the resolved configuration after the file (main.cpp reads argv[argc - 1], where

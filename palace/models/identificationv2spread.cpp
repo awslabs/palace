@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdio>
 #include <exception>
 #include "models/identificationv2handover.hpp"
 #include "models/identificationv2readingpack.hpp"
@@ -17,8 +18,6 @@ namespace palace::identv2
 namespace
 {
 
-constexpr int kRootSpreadTag = 7741;
-
 // A block's bytes go in messages of at most this size, so that bytes nobody can hold are
 // received into one buffer on the stack and dropped.
 constexpr std::int64_t kSpreadMessageBytes = std::int64_t(1) << 16;
@@ -27,26 +26,47 @@ constexpr std::int64_t kSpreadMessageBytes = std::int64_t(1) << 16;
 constexpr std::string_view kUnheldBlockText =
     "identification v2 spread: a rank could not hold its block";
 
+// An MPI error in a block's messages ends the job here, with its line on this rank: the
+// run's communicator returns MPI errors to the caller instead of ending the job, and after
+// one the root and a rank would no longer agree on which message comes next.
+void CheckMessage(MPI_Comm comm, int rc, const char *what)
+{
+  if (rc != MPI_SUCCESS)
+  {
+    char text[MPI_MAX_ERROR_STRING] = {};
+    int n = 0;
+    MPI_Error_string(rc, text, &n);
+    std::fprintf(stderr, "identification v2 spread: an MPI error in %s: %.*s\n", what, n,
+                 text);
+    MPI_Abort(comm, 1);
+  }
+}
+
 void SendBlock(MPI_Comm comm, int to, const std::array<std::int64_t, 2> &head,
                std::string_view bytes)
 {
-  MPI_Send(head.data(), 2, MPI_INT64_T, to, kRootSpreadTag, comm);
+  CheckMessage(comm, MPI_Send(head.data(), 2, MPI_INT64_T, to, kRootSpreadTag, comm),
+               "a block's head sent");
   for (std::int64_t at = 0; at < head[1]; at += kSpreadMessageBytes)
   {
     const auto k = static_cast<int>(std::min(kSpreadMessageBytes, head[1] - at));
-    MPI_Send(bytes.data() + at, k, MPI_CHAR, to, kRootSpreadTag, comm);
+    CheckMessage(comm, MPI_Send(bytes.data() + at, k, MPI_CHAR, to, kRootSpreadTag, comm),
+                 "a block's bytes sent");
   }
 }
 
 // The n bytes of a block from `from` received and dropped. Nothing is allocated, so this
-// cannot fail but by an MPI error, which ends the job.
+// cannot fail but by an MPI error, which ends the job (CheckMessage).
 void DropBytes(MPI_Comm comm, int from, std::int64_t n)
 {
   std::array<char, static_cast<std::size_t>(kSpreadMessageBytes)> sink;
   for (std::int64_t at = 0; at < n; at += kSpreadMessageBytes)
   {
     const auto k = static_cast<int>(std::min(kSpreadMessageBytes, n - at));
-    MPI_Recv(sink.data(), k, MPI_CHAR, from, kRootSpreadTag, comm, MPI_STATUS_IGNORE);
+    CheckMessage(
+        comm,
+        MPI_Recv(sink.data(), k, MPI_CHAR, from, kRootSpreadTag, comm, MPI_STATUS_IGNORE),
+        "a block's bytes dropped");
   }
 }
 
@@ -55,7 +75,10 @@ void DropBytes(MPI_Comm comm, int from, std::int64_t n)
 // the allocation's exception is raised.
 std::string RecvBlock(MPI_Comm comm, int from, std::array<std::int64_t, 2> &head)
 {
-  MPI_Recv(head.data(), 2, MPI_INT64_T, from, kRootSpreadTag, comm, MPI_STATUS_IGNORE);
+  CheckMessage(
+      comm,
+      MPI_Recv(head.data(), 2, MPI_INT64_T, from, kRootSpreadTag, comm, MPI_STATUS_IGNORE),
+      "a block's head received");
   std::string bytes;
   try
   {
@@ -69,7 +92,10 @@ std::string RecvBlock(MPI_Comm comm, int from, std::array<std::int64_t, 2> &head
   for (std::int64_t at = 0; at < head[1]; at += kSpreadMessageBytes)
   {
     const auto k = static_cast<int>(std::min(kSpreadMessageBytes, head[1] - at));
-    MPI_Recv(bytes.data() + at, k, MPI_CHAR, from, kRootSpreadTag, comm, MPI_STATUS_IGNORE);
+    CheckMessage(comm,
+                 MPI_Recv(bytes.data() + at, k, MPI_CHAR, from, kRootSpreadTag, comm,
+                          MPI_STATUS_IGNORE),
+                 "a block's bytes received");
   }
   return bytes;
 }
@@ -78,7 +104,10 @@ std::string RecvBlock(MPI_Comm comm, int from, std::array<std::int64_t, 2> &head
 void DropReply(MPI_Comm comm, int from)
 {
   std::array<std::int64_t, 2> head = {0, 0};
-  MPI_Recv(head.data(), 2, MPI_INT64_T, from, kRootSpreadTag, comm, MPI_STATUS_IGNORE);
+  CheckMessage(
+      comm,
+      MPI_Recv(head.data(), 2, MPI_INT64_T, from, kRootSpreadTag, comm, MPI_STATUS_IGNORE),
+      "a reply's head dropped");
   DropBytes(comm, from, head[1]);
 }
 

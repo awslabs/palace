@@ -32,6 +32,9 @@ namespace palace::identv2
 // the root holds of a call besides its results, and what a waiting rank holds at most.
 constexpr std::size_t kSpreadCallBytes = std::size_t(64) << 20;
 
+// The tag of the spread's messages on the run's communicator.
+constexpr int kRootSpreadTag = 7741;
+
 // The packed forms: plain values and vectors of plain values, in a fixed order. A plain
 // value is an arithmetic or enum value or a std::array of plain values (copied byte for
 // byte), or a std::pair of them (its two members in turn). A pointer, a view, a string or

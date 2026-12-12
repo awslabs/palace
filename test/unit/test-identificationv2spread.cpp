@@ -755,3 +755,31 @@ TEST_CASE("IdentificationV2 spread: a reading's statement parameters go by value
   SpreadReader in{other_bytes};
   CHECK_THROWS_AS(UnpackChainReading(in), std::runtime_error);
 }
+
+// An MPI error in a block's messages ends the job with its line, instead of leaving the
+// root and a rank out of step. The run's communicator returns MPI errors to the caller
+// (PETSc sets MPI_ERRORS_RETURN on it), as this case's copy of it does. Run only by its
+// ctest entry failfast-SpreadMpiErrorAbortsAllRanks (PALACE_TEST_SPREAD_MPI_ERROR=1,
+// passing on the abort line within its timeout); in a sweep it is skipped.
+TEST_CASE("IdentificationV2 spread: an MPI error in a block's messages ends the job",
+          "[identificationv2][Parallel]")
+{
+  const char *enabled = std::getenv("PALACE_TEST_SPREAD_MPI_ERROR");
+  if (!enabled || std::string_view(enabled) != "1" || Mpi::Size(Mpi::World()) < 2)
+  {
+    SKIP("Set PALACE_TEST_SPREAD_MPI_ERROR=1 on 2 or more ranks (the job must abort)");
+  }
+  MPI_Comm comm;
+  MPI_Comm_dup(Mpi::World(), &comm);
+  MPI_Comm_set_errhandler(comm, MPI_ERRORS_RETURN);
+  RootSpread spread(comm);
+  if (Mpi::Root(comm))
+  {
+    // One value more than a block's head: rank 1's receive of the head is truncated.
+    const std::array<std::int64_t, 3> wrong = {1, 0, 0};
+    MPI_Send(wrong.data(), 3, MPI_INT64_T, 1, kRootSpreadTag, comm);
+  }
+  spread.Finish();
+  Mpi::Barrier(comm);
+  FAIL("An MPI error in the spread's messages did not end the job!");
+}
