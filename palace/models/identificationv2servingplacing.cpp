@@ -26,10 +26,22 @@ std::uint64_t SplitMix64(std::uint64_t z)
   return z ^ (z >> 31);
 }
 
-bool NonNegativeFinite(std::span<const double> values)
+bool AllFinite(std::span<const double> values)
 {
   return std::all_of(values.begin(), values.end(),
-                     [](double x) { return std::isfinite(x) && x >= 0.0; });
+                     [](double x) { return std::isfinite(x); });
+}
+
+// The energies the key, the lines and the sample rank by, each at least 0: a ledger's
+// signed sums can leave a region a negative energy at the rounding level; it ranks as 0.
+std::vector<double> RankedEnergies(std::span<const double> thin)
+{
+  std::vector<double> out(thin.begin(), thin.end());
+  for (double &x : out)
+  {
+    x = std::max(x, 0.0);
+  }
+  return out;
 }
 
 // The owners `order` (sorted) keeps: the shortest leading list after which the owners left
@@ -53,16 +65,17 @@ std::size_t LineLength(std::span<const std::size_t> order, std::span<const doubl
   return 0;
 }
 
-// A column's own line (a box's or a target entry's): its owners with a positive thin energy
-// by that energy descending, ties by the canonical key; every one of them when they are
-// fewer than `count` (0: no count). Sets keep[o] = 1 for the owners it keeps.
+// A column's own line (a box's or a target entry's): its owners with a positive ranked
+// energy by that energy descending, ties by the canonical key; every one of them when they
+// are fewer than `count` (0: no count). Sets keep[o] = 1 for the owners it keeps.
 void ColumnLine(const PlacingColumn &column, std::span<const owners::OwnerKey> keys,
                 double eps, std::int64_t count, std::vector<std::uint8_t> &keep)
 {
+  const std::vector<double> thin = RankedEnergies(column.thin);
   std::vector<std::size_t> order;
-  for (std::size_t o = 0; o < column.thin.size(); o++)
+  for (std::size_t o = 0; o < thin.size(); o++)
   {
-    if (column.thin[o] > 0.0)
+    if (thin[o] > 0.0)
     {
       order.push_back(o);
     }
@@ -73,12 +86,11 @@ void ColumnLine(const PlacingColumn &column, std::span<const owners::OwnerKey> k
     std::sort(order.begin(), order.end(),
               [&](std::size_t x, std::size_t y)
               {
-                return (column.thin[x] != column.thin[y])
-                           ? column.thin[x] > column.thin[y]
-                           : owners::KeyLess(keys[x], keys[y]);
+                return (thin[x] != thin[y]) ? thin[x] > thin[y]
+                                            : owners::KeyLess(keys[x], keys[y]);
               });
     const double bar = eps * column.near_edge;
-    k = LineLength(order, column.thin, 1, std::span<const double>(&bar, 1));
+    k = LineLength(order, thin, 1, std::span<const double>(&bar, 1));
   }
   for (std::size_t j = 0; j < k; j++)
   {
@@ -113,9 +125,9 @@ FieldPlacing PlaceByEnergy(std::span<const owners::OwnerKey> keys,
   std::iota(by_key.begin(), by_key.end(), std::size_t(0));
   std::sort(by_key.begin(), by_key.end(), [&](std::size_t x, std::size_t y)
             { return owners::KeyLess(keys[x], keys[y]); });
-  bool valid = types.thin.size() == n * K && NonNegativeFinite(types.thin) &&
-               constants.eps > 0.0 && constants.eps < 1.0 && constants.m >= 1 &&
-               constants.m <= 1024 && constants.count >= 0;
+  bool valid = types.thin.size() == n * K && AllFinite(types.thin) && constants.eps > 0.0 &&
+               constants.eps < 1.0 && constants.m >= 1 && constants.m <= 1024 &&
+               constants.count >= 0;
   for (std::size_t j = 1; j < n && valid; j++)
   {
     valid = owners::KeyLess(keys[by_key[j - 1]], keys[by_key[j]]);
@@ -124,7 +136,7 @@ FieldPlacing PlaceByEnergy(std::span<const owners::OwnerKey> keys,
   {
     for (const PlacingColumn &column : *columns)
     {
-      valid = valid && column.thin.size() == n && NonNegativeFinite(column.thin) &&
+      valid = valid && column.thin.size() == n && AllFinite(column.thin) &&
               std::isfinite(column.near_edge);
     }
   }
@@ -132,9 +144,10 @@ FieldPlacing PlaceByEnergy(std::span<const owners::OwnerKey> keys,
   {
     throw std::invalid_argument(
         "placing the stored 3D models: the owners' thin energies do not agree with the "
-        "owners in number or are negative or not finite, a near-edge energy is not "
-        "finite, two owners share a canonical key, or a constant is outside its range");
+        "owners in number or are not finite, a near-edge energy is not finite, two "
+        "owners share a canonical key, or a constant is outside its range");
   }
+  const std::vector<double> ranked = RankedEnergies(types.thin);
   FieldPlacing out;
   out.state.assign(n, Placed::kKept);
   out.p.assign(n, 1.0);
@@ -154,7 +167,7 @@ FieldPlacing PlaceByEnergy(std::span<const owners::OwnerKey> keys,
     can_rank = can_rank && std::isfinite(types.near_edge[T]) && types.near_edge[T] > 0.0;
     for (std::size_t o = 0; o < n; o++)
     {
-      column[o] = types.thin[o * K + T];
+      column[o] = ranked[o * K + T];
     }
     owners_sum[T] = owners::ExactSum(column);
     bar[T] = constants.eps * types.near_edge[T];
@@ -175,7 +188,7 @@ FieldPlacing PlaceByEnergy(std::span<const owners::OwnerKey> keys,
   std::iota(order.begin(), order.end(), std::size_t(0));
   std::sort(order.begin(), order.end(), [&](std::size_t x, std::size_t y)
             { return (b[x] != b[y]) ? b[x] > b[y] : owners::KeyLess(keys[x], keys[y]); });
-  const std::size_t k = LineLength(order, types.thin, K, bar);
+  const std::size_t k = LineLength(order, ranked, K, bar);
   out.line_last_key = (k > 0) ? b[order[k - 1]] : 0.0;
   out.line_first_key = (k < n) ? b[order[k]] : 0.0;
   std::vector<std::uint8_t> keep(n, 0);

@@ -25,6 +25,8 @@ namespace palace::identv2
 // THE TOTALS. A Type T (its unboxed target entries; a Type with none is not ranked): N_T(o)
 // the thin energy of T in owner o's region, N_T the Type's whole near-edge energy of the
 // field. A box b (a boxed target entry): N_b(o) and its own near-edge energy N_b.
+// The key, the lines and the sample rank an owner by max(0, N(o)): a ledger's signed sums
+// can leave a region a negative energy at the rounding level; it ranks as 0, stops nothing.
 // THE KEY of an owner: B(o) = the sum over the ranked Types of N_T(o) / SUM_o' N_T(o') (a
 // Type whose owners hold none adds 0).
 // THE LINE of the Types: the owners by B descending (ties: the canonical key ascending,
@@ -131,9 +133,8 @@ struct FieldPlacing
 
 // `keys` one an owner (distinct); `types.thin` kServedTypes an owner; every column one
 // thin energy an owner. std::invalid_argument: sizes that do not agree, a thin energy that
-// is negative or not finite, a near-edge energy of a box or a target that is not finite,
-// two equal keys, eps outside (0, 1), m outside [1, 1024] (p 2^64 stays a whole number) or
-// count < 0.
+// is not finite, a near-edge energy of a box or a target that is not finite, two equal
+// keys, eps outside (0, 1), m outside [1, 1024] (p 2^64 stays a whole number) or count < 0.
 FieldPlacing PlaceByEnergy(std::span<const owners::OwnerKey> keys,
                            const PlacingTypes &types, std::span<const PlacingColumn> boxes,
                            std::span<const PlacingColumn> targets,

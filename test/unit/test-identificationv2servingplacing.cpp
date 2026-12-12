@@ -5,6 +5,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <numeric>
 #include <stdexcept>
 #include <vector>
@@ -276,13 +277,13 @@ TEST_CASE("IdentificationV2 placing: the same sets whatever the owners' order; t
   CHECK(a.thin_not_placed == b.thin_not_placed);
   CHECK(a.box_thin_not_placed == b.box_thin_not_placed);
   CHECK(a.line_last_key == b.line_last_key);
-  // Refused: sizes, a negative or non-finite energy, two equal keys, the constants.
+  // Refused: sizes, a non-finite energy, two equal keys, the constants.
   auto twice = keys;
   twice[1] = twice[0];
   CHECK_THROWS_AS(PlaceByEnergy(twice, types, {}, {}, c), std::invalid_argument);
-  auto negative = types;
-  negative.thin[4] = -1.0;
-  CHECK_THROWS_AS(PlaceByEnergy(keys, negative, {}, {}, c), std::invalid_argument);
+  auto not_finite = types;
+  not_finite.thin[4] = std::numeric_limits<double>::quiet_NaN();
+  CHECK_THROWS_AS(PlaceByEnergy(keys, not_finite, {}, {}, c), std::invalid_argument);
   auto short_box = boxes;
   short_box[0].thin.pop_back();
   CHECK_THROWS_AS(PlaceByEnergy(keys, types, short_box, {}, c), std::invalid_argument);
@@ -290,6 +291,38 @@ TEST_CASE("IdentificationV2 placing: the same sets whatever the owners' order; t
   CHECK_THROWS_AS(PlaceByEnergy(keys, types, {}, {}, {0.01, 0, 0}), std::invalid_argument);
   CHECK_THROWS_AS(PlaceByEnergy(keys, types, {}, {}, {0.01, 2048, 0}),
                   std::invalid_argument);
+}
+
+// A NEGATIVE THIN ENERGY (a ledger's signed sums leave a region a little below 0) ranks as
+// 0 and stops nothing: owner 3's SA and box energies at -2^-5 give the decision of the same
+// owner at 0 (line: owners 0-2 by the Type, 2 and 4 by the box); the thin energy not
+// placed is the signed sum (binary fractions: exact).
+TEST_CASE("IdentificationV2 placing: a negative thin energy ranks as 0 and stops nothing",
+          "[identificationv2][Serial]")
+{
+  const std::vector<double> sa = {8.0, 4.0, 2.0, 0.0, 1.0, 0.5, 0.25, 0.125};
+  const PlacingTypes zero = OneType(sa, 16.0);
+  PlacingTypes negative = zero;
+  negative.thin[3 * kServedTypes] = -0.03125;
+  std::vector<PlacingColumn> boxes(1);
+  boxes[0].thin = {0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0};
+  boxes[0].near_edge = 4.0;
+  std::vector<PlacingColumn> negative_boxes = boxes;
+  negative_boxes[0].thin[3] = -0.03125;
+  const auto keys = Keys(sa.size());
+  const PlacingConstants c{0.125, 2, 0};
+  FieldPlacing a;
+  REQUIRE_NOTHROW(a = PlaceByEnergy(keys, negative, negative_boxes, {}, c));
+  const FieldPlacing b = PlaceByEnergy(keys, zero, boxes, {}, c);
+  CHECK(a.whole == PlacedWhole::kNo);
+  CHECK(a.kept == 4);
+  CHECK((a.state == b.state && a.p == b.p));
+  CHECK((a.kept == b.kept && a.sampled == b.sampled && a.not_placed == b.not_placed));
+  CHECK((a.line_last_key == b.line_last_key && a.line_first_key == b.line_first_key));
+  CHECK(a.state[3] != Placed::kKept);
+  const double signed_part = (a.state[3] == Placed::kNot) ? -0.03125 : 0.0;
+  CHECK(a.thin_not_placed[0] == b.thin_not_placed[0] + signed_part);
+  CHECK(a.box_thin_not_placed[0] == b.box_thin_not_placed[0] + signed_part);
 }
 
 }  // namespace palace
