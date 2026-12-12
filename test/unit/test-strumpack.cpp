@@ -171,7 +171,7 @@ TEST_CASE("StrumpackSolver unsymmetric sparsity pattern", "[strumpack][Serial][P
   const bool selective_inversion = GENERATE(false, true);
   CAPTURE(selective_inversion);
   StrumpackSolver strumpack(comm, SymbolicFactorization::DEFAULT, SparseCompression::NONE,
-                            0.0, 0, 0, false, 0, true, selective_inversion);
+                            0.0, false, 0, true, selective_inversion);
   strumpack.SetOperator(A);
   x = 0.0;
   strumpack.Mult(b, x);
@@ -285,7 +285,7 @@ TEST_CASE("StrumpackSolver BLR compression of an indefinite matrix",
   // tolerance. With the defect it was 0.23 on 2 processes, 0.44 on 4 and 0.46 on 8, and at
   // least 0.045 on 2 to 8 processes.
   StrumpackSolver strumpack(comm, SymbolicFactorization::DEFAULT, SparseCompression::BLR,
-                            1.0e-9, 0, 0, false, 0);
+                            1.0e-9, false, 0);
   strumpack.SetOperator(A);
   x = 0.0;
   strumpack.Mult(b, x);
@@ -308,9 +308,9 @@ TEST_CASE("StrumpackSolver proportional mapping", "[strumpack][Serial][Parallel]
   };
   MPI_Comm comm = Mpi::World();
   const Probe by_factor_size(comm, SymbolicFactorization::DEFAULT, SparseCompression::NONE,
-                             0.0, 0, 0, false, 0);
+                             0.0, false, 0);
   const Probe by_operations(comm, SymbolicFactorization::DEFAULT, SparseCompression::NONE,
-                            0.0, 0, 0, false, 0, false);
+                            0.0, false, 0, false);
   CHECK(by_factor_size.Mapping() == strumpack::ProportionalMapping::FACTOR_MEMORY);
   CHECK(by_operations.Mapping() == strumpack::ProportionalMapping::FLOPS);
 }
@@ -327,9 +327,9 @@ TEST_CASE("StrumpackSolver selective inversion", "[strumpack][Serial][Parallel]"
   };
   MPI_Comm comm = Mpi::World();
   const Probe requested(comm, SymbolicFactorization::DEFAULT, SparseCompression::NONE, 0.0,
-                        0, 0, false, 0, true, true);
+                        false, 0, true, true);
   const Probe by_default(comm, SymbolicFactorization::DEFAULT, SparseCompression::NONE, 0.0,
-                         0, 0, false, 0);
+                         false, 0);
   [](const auto &opts, const auto &opts_default)
   {
     if constexpr (requires { opts.selective_inversion(); })
@@ -352,7 +352,7 @@ TEST_CASE("StrumpackMixedPrecisionSolver factorization options",
     const auto &FactorOptions() const { return this->solver_->solver().options(); }
   };
   MPI_Comm comm = Mpi::World();
-  const Probe solver(comm, SymbolicFactorization::AMD, SparseCompression::BLR, 1.0e-6, 0, 0,
+  const Probe solver(comm, SymbolicFactorization::AMD, SparseCompression::BLR, 1.0e-6,
                      false, 0);
   const auto &opts = solver.FactorOptions();
   CHECK(opts.reordering_method() == strumpack::ReorderingStrategy::AMD);

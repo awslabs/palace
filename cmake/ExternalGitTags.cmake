@@ -24,20 +24,6 @@ set(EXTERN_ARPACK_GIT_TAG
   "Git tag for external ARPACK-NG build"
 )
 
-# ButterflyPACK (for STRUMPACK)
-set(EXTERN_BUTTERFLYPACK_URL
-  "https://github.com/liuyangzhuan/ButterflyPACK.git" CACHE STRING
-  "URL for external ButterflyPACK build"
-)
-set(EXTERN_BUTTERFLYPACK_GIT_BRANCH
-  "master" CACHE STRING
-  "Git branch for external ButterflyPACK build"
-)
-set(EXTERN_BUTTERFLYPACK_GIT_TAG
-  "v4.1.0" CACHE STRING
-  "Git tag for external ButterflyPACK build"
-)
-
 # GSLIB
 set(EXTERN_GSLIB_URL
   "https://github.com/Nek5000/gslib.git" CACHE STRING
@@ -232,20 +218,6 @@ set(EXTERN_SUPERLU_GIT_BRANCH
 set(EXTERN_SUPERLU_GIT_TAG
   "v9.3.1" CACHE STRING
   "Git tag for external SuperLU_DIST build"
-)
-
-# ZFP (for STRUMPACK)
-set(EXTERN_ZFP_URL
-  "https://github.com/LLNL/zfp.git" CACHE STRING
-  "URL for external ZFP build"
-)
-set(EXTERN_ZFP_GIT_BRANCH
-  "master" CACHE STRING
-  "Git branch for external ZFP build"
-)
-set(EXTERN_ZFP_GIT_TAG
-  "1.0.1" CACHE STRING
-  "Git tag for external ZFP build"
 )
 
 # nlohmann/json

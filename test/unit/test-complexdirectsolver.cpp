@@ -167,11 +167,11 @@ TEST_CASE("STRUMPACK complex arithmetic solver", "[strumpack][Serial][Parallel]"
   ScopedEnvironmentVariable group("STRUMPACK_SHARED_PERM_GROUP",
                                   process_as_node ? "1" : nullptr);
   StrumpackComplexSolver solver(comm, SymbolicFactorization::DEFAULT,
-                                SparseCompression::NONE, 0.0, 0, 0, false, reorder_reuse, 0,
+                                SparseCompression::NONE, 0.0, false, reorder_reuse, 0,
                                 selective_inversion);
   MfemWrapperSolver<ComplexOperator> ref(
       std::make_unique<StrumpackSolver>(comm, SymbolicFactorization::DEFAULT,
-                                        SparseCompression::NONE, 0.0, 0, 0, true, 0),
+                                        SparseCompression::NONE, 0.0, true, 0),
       true, true, false, true);
   TestComplexDirectSolver(solver, ref, 1.0e-11, unsymmetric);
 
@@ -193,83 +193,60 @@ TEST_CASE("STRUMPACK complex arithmetic solver", "[strumpack][Serial][Parallel]"
 TEST_CASE("STRUMPACK complex arithmetic solver with compression",
           "[strumpack][Serial][Parallel]")
 {
-  // Every compression type of StrumpackSolver: the types with a compression tolerance on a
-  // matrix whose largest separators exceed the minimum size for BLR compression, and the
-  // ZFP types, which compress small fronts too, on a smaller one. STRUMPACK factors the
-  // matrix without compression for the types which need larger separators (HSS, HODLR) or
-  // a library it was not built with (ButterflyPACK for the HODLR types, ZFP for the ZFP
-  // types). The compressed factorization is checked as a solver, within the accuracy of
-  // the compression (which STRUMPACK fixes for the lossy ZFP compression), and as the
+  // Every compression type of StrumpackSolver, on a matrix whose largest separators exceed
+  // the minimum size for BLR compression. STRUMPACK factors the matrix without compression
+  // for HSS, which needs larger separators. The compressed factorization is checked as a
+  // solver, within the accuracy of the compression (tolerance 1e-6), and as the
   // preconditioner of GMRES, also when it is computed again for a matrix with the same
   // sparsity pattern and with another one.
   MPI_Comm comm = Mpi::World();
+  mfem::Mesh serial_mesh =
+      mfem::Mesh::MakeCartesian3D(12, 12, 12, mfem::Element::HEXAHEDRON, 1.0, 1.0, 1.0);
+  mfem::ParMesh mesh(comm, serial_mesh);
+  mfem::H1_FECollection fec(2, 3);
+  mfem::ParFiniteElementSpace fespace(&mesh, &fec);
+  const auto A = AssembleTestMatrix(fespace, 1.0);
+  const auto A2 = AssembleTestMatrix(fespace, 2.0);
+  const auto D = AssembleDiagonalTestMatrix(fespace);
 
-  // Compression type, lossy precision (0 is lossless), bound for the residual of one solve
-  // (with a compression tolerance of 1e-6), and for the GMRES iterations.
-  struct Case
+  ComplexVector b(A->Height()), x(A->Height()), x_ref(A->Height()), r(A->Height());
+  b.Real().Randomize(1);
+  b.Imag().Randomize(2);
+  const double norm_b = linalg::Norml2(comm, b);
   {
-    SparseCompression type;
-    int lossy_prec;
-    double tol;
-    int max_it;
-  };
-  auto Test = [&](int mesh_n, const std::vector<Case> &cases)
+    StrumpackComplexSolver ref(comm, SymbolicFactorization::DEFAULT,
+                               SparseCompression::NONE, 0.0, false, true, 0);
+    ref.SetOperator(*A);
+    ref.Mult(b, x_ref);
+  }
+  for (const auto type : {SparseCompression::HSS, SparseCompression::BLR})
   {
-    mfem::Mesh serial_mesh = mfem::Mesh::MakeCartesian3D(
-        mesh_n, mesh_n, mesh_n, mfem::Element::HEXAHEDRON, 1.0, 1.0, 1.0);
-    mfem::ParMesh mesh(comm, serial_mesh);
-    mfem::H1_FECollection fec(2, 3);
-    mfem::ParFiniteElementSpace fespace(&mesh, &fec);
-    const auto A = AssembleTestMatrix(fespace, 1.0);
-    const auto A2 = AssembleTestMatrix(fespace, 2.0);
-    const auto D = AssembleDiagonalTestMatrix(fespace);
-
-    ComplexVector b(A->Height()), x(A->Height()), x_ref(A->Height()), r(A->Height());
-    b.Real().Randomize(1);
-    b.Imag().Randomize(2);
-    const double norm_b = linalg::Norml2(comm, b);
+    INFO("compression " << static_cast<int>(type));
+    StrumpackComplexSolver solver(comm, SymbolicFactorization::DEFAULT, type, 1.0e-6, false,
+                                  true, 0);
+    GmresSolver<ComplexOperator> gmres(comm, 0);
+    gmres.SetRelTol(1.0e-10);
+    gmres.SetMaxIter(5);
+    gmres.SetPreconditioner(solver);
+    for (const auto *M : {A.get(), A2.get(), D.get()})
     {
-      StrumpackComplexSolver ref(comm, SymbolicFactorization::DEFAULT,
-                                 SparseCompression::NONE, 0.0, 0, 0, false, true, 0);
-      ref.SetOperator(*A);
-      ref.Mult(b, x_ref);
-    }
-    for (const auto &[type, lossy_prec, tol, max_it] : cases)
-    {
-      INFO("compression " << static_cast<int>(type) << ", lossy precision " << lossy_prec);
-      StrumpackComplexSolver solver(comm, SymbolicFactorization::DEFAULT, type, 1.0e-6, 1,
-                                    lossy_prec, false, true, 0);
-      GmresSolver<ComplexOperator> gmres(comm, 0);
-      gmres.SetRelTol(1.0e-10);
-      gmres.SetMaxIter(max_it);
-      gmres.SetPreconditioner(solver);
-      for (const auto *M : {A.get(), A2.get(), D.get()})
+      solver.SetOperator(*M);
+      x = 0.0;
+      solver.Mult(b, x);
+      M->Mult(x, r);
+      r -= b;
+      CHECK(linalg::Norml2(comm, r) / norm_b < 1.0e-4);
+      gmres.SetOperator(*M);
+      x = 0.0;
+      gmres.Mult(b, x);
+      CHECK(gmres.GetConverged());
+      if (M == A.get())
       {
-        solver.SetOperator(*M);
-        x = 0.0;
-        solver.Mult(b, x);
-        M->Mult(x, r);
-        r -= b;
-        CHECK(linalg::Norml2(comm, r) / norm_b < tol);
-        gmres.SetOperator(*M);
-        x = 0.0;
-        gmres.Mult(b, x);
-        CHECK(gmres.GetConverged());
-        if (M == A.get())
-        {
-          x -= x_ref;
-          CHECK(linalg::Norml2(comm, x) / linalg::Norml2(comm, x_ref) < 1.0e-8);
-        }
+        x -= x_ref;
+        CHECK(linalg::Norml2(comm, x) / linalg::Norml2(comm, x_ref) < 1.0e-8);
       }
     }
-  };
-  Test(12, {{SparseCompression::HSS, 16, 1.0e-4, 5},
-            {SparseCompression::BLR, 16, 1.0e-4, 5},
-            {SparseCompression::HODLR, 16, 1.0e-4, 5},
-            {SparseCompression::BLR_HODLR, 16, 1.0e-4, 5}});
-  Test(6, {{SparseCompression::ZFP, 0, 1.0e-10, 2},
-           {SparseCompression::ZFP, 16, 0.5, 30},
-           {SparseCompression::ZFP_BLR_HODLR, 16, 0.5, 30}});
+  }
 }
 
 TEST_CASE("STRUMPACK complex arithmetic solver selective inversion",
@@ -288,7 +265,7 @@ TEST_CASE("STRUMPACK complex arithmetic solver selective inversion",
   mfem::ParFiniteElementSpace fespace(&mesh, &fec);
   const auto A = AssembleTestMatrix(fespace);
   StrumpackComplexSolver by_default(comm, SymbolicFactorization::DEFAULT,
-                                    SparseCompression::NONE, 0.0, 0, 0, false, true, 0);
+                                    SparseCompression::NONE, 0.0, false, true, 0);
   by_default.SetOperator(*A);
   [](const auto &opts)
   {
@@ -370,7 +347,7 @@ TEST_CASE("STRUMPACK complex arithmetic solver unsymmetric sparsity pattern",
   }
   A.Mult(x_ex, b);
   StrumpackComplexSolver solver(comm, SymbolicFactorization::DEFAULT,
-                                SparseCompression::NONE, 0.0, 0, 0, false, true, 0);
+                                SparseCompression::NONE, 0.0, false, true, 0);
   for (int k = 0; k < 2; k++)
   {
     // Factorization, and refactorization reusing the reordering.
@@ -913,7 +890,7 @@ TEST_CASE("Complex arithmetic solvers drop small entries",
     if (type == "STRUMPACK")
     {
       return std::make_unique<StrumpackComplexSolver>(comm, SymbolicFactorization::DEFAULT,
-                                                      SparseCompression::NONE, 0.0, 0, 0,
+                                                      SparseCompression::NONE, 0.0,
                                                       drop_small_entries, true, 0);
     }
 #endif

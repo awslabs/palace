@@ -51,9 +51,6 @@
 #if defined(PALACE_WITH_ZLIB)
 #include <zlib.h>
 #endif
-#if defined(PALACE_WITH_ZFP)
-#include <zfp.h>
-#endif
 
 // SLATE, BLAS++, and LAPACK++ version queries, declared here to avoid pulling in their full
 // headers (which require e.g. OpenMP).
@@ -191,18 +188,6 @@ std::vector<std::pair<std::string, std::string>> GetDependencyVersions()
   versions.emplace_back("STRUMPACK",
                         fmt::format("{}.{}.{}", STRUMPACK_VERSION_MAJOR,
                                     STRUMPACK_VERSION_MINOR, STRUMPACK_VERSION_PATCH));
-#endif
-#if defined(PALACE_BUTTERFLYPACK_VERSION)
-  versions.emplace_back("ButterflyPACK", PALACE_BUTTERFLYPACK_VERSION);
-#endif
-#if defined(PALACE_WITH_ZFP)
-  // zfp_version_string reads "zfp version X.Y.Z (<release date>)"
-  std::string zfp(zfp_version_string);
-  if (zfp.rfind("zfp version ", 0) == 0)
-  {
-    zfp = zfp.substr(12, zfp.find(' ', 12) - 12);
-  }
-  versions.emplace_back("ZFP", zfp);
 #endif
 #if defined(PALACE_WITH_SLATE)
   versions.emplace_back("SLATE", DateVersion(slate::version()));

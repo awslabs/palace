@@ -188,7 +188,10 @@ class Palace(CMakePackage, CudaPackage, ROCmPackage):
 
     with when("+strumpack"):
         depends_on("fortran", type="build")
-        depends_on("strumpack+butterflypack+zfp")
+        # Only Palace before 0.21 has the HODLR and ZFP compression types, which need
+        # ButterflyPACK and ZFP. The builtin strumpack package builds both by default.
+        depends_on("strumpack+butterflypack+zfp", when="@:0.20")
+        depends_on("strumpack~butterflypack~zfp", when="@0.21:")
         depends_on("strumpack+parmetis", when="@:0.19")
         depends_on("strumpack+parmetis", when="+parmetis")
         depends_on("strumpack~parmetis", when="~parmetis")

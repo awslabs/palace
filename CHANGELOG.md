@@ -107,6 +107,13 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     ones, which only pre-smooth, at twice the smoothing order of each level.
     `config["Solver"]["Linear"]["MGCycleType"]` (`"Symmetric"`, `"OneSided"` or `"Auto"`)
     sets them. SchemaVer 6-9-0 [PR 1233](https://github.com/awslabs/palace/pull/1233).
+  - Removed the HODLR and ZFP compression of the STRUMPACK solvers: the `"HODLR"`, `"ZFP"`,
+    `"BLR-HODLR"`, and `"ZFP-BLR-HODLR"` values of
+    `config["Solver"]["Linear"]["STRUMPACKCompressionType"]`, the
+    `"STRUMPACKLossyPrecision"` and `"STRUMPACKButterflyLevels"` options of
+    `config["Solver"]["Linear"]`, and the superbuild options
+    `PALACE_WITH_STRUMPACK_BUTTERFLYPACK` and `PALACE_WITH_STRUMPACK_ZFP`. STRUMPACK is
+    built without ButterflyPACK and ZFP. `"BLR"` and `"HSS"` are unchanged. SchemaVer 7-0-0
 
 #### Performance Improvements
 

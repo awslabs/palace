@@ -135,14 +135,9 @@ PALACE_ENUM_STRING_DEFINE(SymbolicFactorization,
                            {SymbolicFactorization::AMD, "AMD"},
                            {SymbolicFactorization::RCM, "RCM"}})
 
-PALACE_ENUM_STRING_DEFINE(SparseCompression,
-                          {{SparseCompression::NONE, "None"},
-                           {SparseCompression::BLR, "BLR"},
-                           {SparseCompression::HSS, "HSS"},
-                           {SparseCompression::HODLR, "HODLR"},
-                           {SparseCompression::ZFP, "ZFP"},
-                           {SparseCompression::BLR_HODLR, "BLR-HODLR"},
-                           {SparseCompression::ZFP_BLR_HODLR, "ZFP-BLR-HODLR"}})
+PALACE_ENUM_STRING_DEFINE(SparseCompression, {{SparseCompression::NONE, "None"},
+                                              {SparseCompression::BLR, "BLR"},
+                                              {SparseCompression::HSS, "HSS"}})
 
 PALACE_ENUM_STRING_DEFINE(Orthogonalization, {{Orthogonalization::DEFAULT, "Default"},
                                               {Orthogonalization::MGS, "MGS"},

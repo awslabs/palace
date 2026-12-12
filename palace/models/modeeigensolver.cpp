@@ -725,8 +725,7 @@ void ModeEigenSolver::SetUpLinearSolver(MPI_Comm comm)
           // factorization, which the STRUMPACK default mapping by operations balances.
           return std::make_unique<StrumpackSolver>(
               comm, linear.sym_factorization, linear.strumpack_compression_type,
-              linear.strumpack_lr_tol, linear.strumpack_butterfly_l,
-              linear.strumpack_lossy_precision, reorder_reuse, verbose - 1, false);
+              linear.strumpack_lr_tol, reorder_reuse, verbose - 1, false);
 #endif
         }
         else if (pc_type == LinearSolver::MUMPS)
@@ -815,10 +814,9 @@ void ModeEigenSolver::SetUpMultigridLinearSolver(MPI_Comm comm)
         // Without the mapping of the elimination tree by factor size, as in
         // SetUpLinearSolver.
         return std::make_unique<MfemWrapperSolver<ComplexOperator>>(
-            std::make_unique<StrumpackSolver>(
-                comm, linear.sym_factorization, linear.strumpack_compression_type,
-                linear.strumpack_lr_tol, linear.strumpack_butterfly_l,
-                linear.strumpack_lossy_precision, true, print, false),
+            std::make_unique<StrumpackSolver>(comm, linear.sym_factorization,
+                                              linear.strumpack_compression_type,
+                                              linear.strumpack_lr_tol, true, print, false),
             false, linear.complex_coarse_solve, linear.drop_small_entries,
             linear.reorder_reuse);
 #else

@@ -22,16 +22,6 @@ strumpack::CompressionType GetCompressionType(SparseCompression type)
       return strumpack::CompressionType::HSS;
     case SparseCompression::BLR:
       return strumpack::CompressionType::BLR;
-    case SparseCompression::HODLR:
-      return strumpack::CompressionType::HODLR;
-    case SparseCompression::ZFP:
-      return strumpack::CompressionType::LOSSY;
-    case SparseCompression::BLR_HODLR:
-      return strumpack::CompressionType::BLR_HODLR;
-      break;
-    case SparseCompression::ZFP_BLR_HODLR:
-      return strumpack::CompressionType::ZFP_BLR_HODLR;
-      break;
     case SparseCompression::NONE:
       return strumpack::CompressionType::NONE;
   }
@@ -42,48 +32,27 @@ strumpack::CompressionType GetCompressionType(SparseCompression type)
 
 template <typename ScalarType>
 void ConfigureStrumpackCompression(strumpack::SPOptions<ScalarType> &opts,
-                                   SparseCompression compression, double lr_tol,
-                                   int butterfly_l, int lossy_prec)
+                                   SparseCompression compression, double lr_tol)
 {
   opts.set_compression(GetCompressionType(compression));
-  switch (compression)
+  if (compression != SparseCompression::NONE)
   {
-    case SparseCompression::ZFP:
-      if (lossy_prec <= 0)
-      {
-        opts.set_compression(strumpack::CompressionType::LOSSLESS);
-      }
-      else
-      {
-        opts.set_lossy_precision(lossy_prec);
-      }
-      break;
-    case SparseCompression::ZFP_BLR_HODLR:
-      opts.set_lossy_precision(lossy_prec);
-    case SparseCompression::HODLR:
-    case SparseCompression::BLR_HODLR:
-      opts.HODLR_options().set_butterfly_levels(butterfly_l);
-    case SparseCompression::HSS:
-    case SparseCompression::BLR:
-      opts.set_compression_rel_tol(lr_tol);
-      break;
-    case SparseCompression::NONE:
-      break;
+    opts.set_compression_rel_tol(lr_tol);
   }
 }
 
 template void ConfigureStrumpackCompression(strumpack::SPOptions<float> &,
-                                            SparseCompression, double, int, int);
+                                            SparseCompression, double);
 template void ConfigureStrumpackCompression(strumpack::SPOptions<double> &,
-                                            SparseCompression, double, int, int);
+                                            SparseCompression, double);
 template void ConfigureStrumpackCompression(strumpack::SPOptions<std::complex<double>> &,
-                                            SparseCompression, double, int, int);
+                                            SparseCompression, double);
 
 template <typename StrumpackSolverType>
 StrumpackSolverBase<StrumpackSolverType>::StrumpackSolverBase(
     MPI_Comm comm, SymbolicFactorization reorder, SparseCompression compression,
-    double lr_tol, int butterfly_l, int lossy_prec, bool reorder_reuse, int print,
-    bool factor_size_mapping, bool selective_inversion)
+    double lr_tol, bool reorder_reuse, int print, bool factor_size_mapping,
+    bool selective_inversion)
   : StrumpackSolverType(comm), comm(comm)
 {
   // Configure the solver.
@@ -132,13 +101,12 @@ StrumpackSolverBase<StrumpackSolverType>::StrumpackSolverBase(
     opts.set_matching(this->solver_->options().matching());
     opts.set_verbose(print > 1);
     opts.disable_gpu();
-    ConfigureStrumpackCompression(opts, compression, lr_tol, butterfly_l, lossy_prec);
+    ConfigureStrumpackCompression(opts, compression, lr_tol);
     EnableStrumpackSharedPermutation(opts);
   }
   else
   {
-    ConfigureStrumpackCompression(this->solver_->options(), compression, lr_tol,
-                                  butterfly_l, lossy_prec);
+    ConfigureStrumpackCompression(this->solver_->options(), compression, lr_tol);
     EnableStrumpackSharedPermutation(this->solver_->options());
 
     // Map the elimination tree by factor size (the mixed precision solver keeps the

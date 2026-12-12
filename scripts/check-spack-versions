@@ -23,7 +23,6 @@ import sys
 # EXTERN_<NAME> in cmake/ExternalGitTags.cmake -> Spack package
 SPACK_NAMES = {
     "ARPACK": "arpack-ng",
-    "BUTTERFLYPACK": "butterflypack",
     "CATCH2": "catch2",
     "EIGEN": "eigen",
     "ENZYME": "enzyme",
@@ -47,7 +46,6 @@ SPACK_NAMES = {
     "SUNDIALS": "sundials",
     "SUPERLU": "superlu-dist",
     "UMPIRE": "umpire",
-    "ZFP": "zfp",
 }
 
 # Dependencies of every build of Palace: the check fails when one of them is not in a lock, for

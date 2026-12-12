@@ -286,9 +286,7 @@ source code for these dependencies is downloaded during the build process:
   - [SuperLU_DIST](https://github.com/xiaoyeli/superlu_dist) (optional, when
     `PALACE_WITH_SUPERLU=ON`)
   - [STRUMPACK](https://portal.nersc.gov/project/sparse/strumpack) (optional, when
-    `PALACE_WITH_STRUMPACK=ON`), including
-    [ButterflyPACK](https://github.com/liuyangzhuan/ButterflyPACK) and
-    [zfp](https://github.com/LLNL/zfp) support
+    `PALACE_WITH_STRUMPACK=ON`)
   - [MUMPS](http://mumps.enseeiht.fr/) (optional, when `PALACE_WITH_MUMPS=ON`), with real
     and complex double precision (an external MUMPS installation must also provide the
     complex double precision library `zmumps`)

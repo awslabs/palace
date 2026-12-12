@@ -19,8 +19,7 @@ namespace palace
 // arithmetic (StrumpackComplexSolver).
 template <typename ScalarType>
 void ConfigureStrumpackCompression(strumpack::SPOptions<ScalarType> &opts,
-                                   SparseCompression compression, double lr_tol,
-                                   int butterfly_l, int lossy_prec);
+                                   SparseCompression compression, double lr_tol);
 
 // Enable the STRUMPACK option which stores the fill-reducing permutation of the distributed
 // solver and its inverse (two integers per matrix row) once per node, in an MPI shared
@@ -64,12 +63,10 @@ inline void SetStrumpackFactorSizeMapping(strumpack::SPOptions<ScalarType> &opts
 // on the eigenmode problems this was measured on, 1e8 inverts both factors of every front
 // where 1e3 rejects a factor of the largest ones, where most of the solve time is spent,
 // and on a nearly singular low-frequency driven problem the results were accurate to 2e-7
-// with limits of 1e8 and 1e10 and wrong with 1e12. The fronts compressed as BLR, HSS or
-// HODLR matrices are other classes and are not changed. A front stored with ZFP is a dense
-// distributed front, which STRUMPACK compresses after its factorization: STRUMPACK does not
-// invert such a front, with lossless or lossy compression, and keeps its triangular solves.
-// STRUMPACK ignores the option when built with SLATE. As for the shared permutation, this
-// does nothing with a STRUMPACK which lacks the option.
+// with limits of 1e8 and 1e10 and wrong with 1e12. The fronts compressed as BLR or HSS
+// matrices are other classes and are not changed. STRUMPACK ignores the option when built
+// with SLATE. As for the shared permutation, this does nothing with a STRUMPACK which
+// lacks the option.
 // Only the coarse solvers ask for it (see ConfigurePreconditionerSolver): the mode
 // eigenvalue solver showed no gain where it was measured, the direct solve of the PML
 // regions was not measured, and the single precision inverses of the mixed precision
@@ -99,16 +96,14 @@ private:
 
 public:
   StrumpackSolverBase(MPI_Comm comm, SymbolicFactorization reorder,
-                      SparseCompression compression, double lr_tol, int butterfly_l,
-                      int lossy_prec, bool reorder_reuse, int print,
-                      bool factor_size_mapping = true, bool selective_inversion = false);
+                      SparseCompression compression, double lr_tol, bool reorder_reuse,
+                      int print, bool factor_size_mapping = true,
+                      bool selective_inversion = false);
 
   StrumpackSolverBase(const IoData &iodata, MPI_Comm comm, int print)
     : StrumpackSolverBase(comm, iodata.solver.linear.sym_factorization,
                           iodata.solver.linear.strumpack_compression_type,
                           iodata.solver.linear.strumpack_lr_tol,
-                          iodata.solver.linear.strumpack_butterfly_l,
-                          iodata.solver.linear.strumpack_lossy_precision,
                           iodata.solver.linear.reorder_reuse, print)
   {
   }

@@ -1514,13 +1514,11 @@ public:
   // direct solvers.
   SymbolicFactorization sym_factorization = SymbolicFactorization::DEFAULT;
 
-  // Low-rank and butterfly compression parameters for sparse direct solvers which support
-  // it (mainly STRUMPACK).
+  // Low-rank compression parameters for sparse direct solvers which support it (mainly
+  // STRUMPACK).
   SparseCompression strumpack_compression_type = SparseCompression::NONE;
 
   double strumpack_lr_tol = 1.0e-3;
-  int strumpack_lossy_precision = 16;
-  int strumpack_butterfly_l = 1;
 
   // Selective inversion of the distributed fronts of the STRUMPACK coarse solvers: faster
   // solves with a factorization, slower factorizations. Not a configuration key: set from

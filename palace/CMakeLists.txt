@@ -652,15 +652,7 @@ if(PALACE_WITH_STRUMPACK)
   # STRUMPACK dependencies (ScaLAPACK target created earlier)
   target_link_libraries(${LIB_TARGET_NAME} PUBLIC SCALAPACK::SCALAPACK ${MPI_Fortran_LIBRARIES})
 
-  find_package(ButterflyPACK QUIET)
-  if(ButterflyPACK_FOUND)
-    message(STATUS "Found ButterflyPACK")
-    target_link_libraries(${LIB_TARGET_NAME} PUBLIC
-      ButterflyPACK::dbutterflypack ButterflyPACK::zbutterflypack
-      ButterflyPACK::sbutterflypack ButterflyPACK::cbutterflypack)
-  endif()
-
-  foreach(pkg zfp slate lapackpp blaspp ptscotch)
+  foreach(pkg slate lapackpp blaspp ptscotch)
     find_package(${pkg} QUIET)
     if(${pkg}_FOUND)
       message(STATUS "Found ${pkg}")
@@ -786,7 +778,7 @@ endif()
 if(ZLIB_FOUND)
   list(APPEND VERSION_DEFINITIONS PALACE_WITH_ZLIB)
 endif()
-foreach(pkg zfp slate lapackpp blaspp)
+foreach(pkg slate lapackpp blaspp)
   if(PALACE_WITH_STRUMPACK AND ${pkg}_FOUND)
     string(TOUPPER ${pkg} _pkg)
     list(APPEND VERSION_DEFINITIONS PALACE_WITH_${_pkg})
@@ -819,10 +811,6 @@ if(nlohmann_json_schema_validator_VERSION)
 endif()
 if(PALACE_WITH_ARPACK AND arpackng_VERSION)
   list(APPEND VERSION_DEFINITIONS "PALACE_ARPACK_VERSION=\"${arpackng_VERSION}\"")
-endif()
-if(PALACE_WITH_STRUMPACK AND ButterflyPACK_FOUND AND ButterflyPACK_VERSION)
-  list(APPEND VERSION_DEFINITIONS
-    "PALACE_BUTTERFLYPACK_VERSION=\"${ButterflyPACK_VERSION}\"")
 endif()
 # libxsmm and MAGMA are only linked by libCEED, so check its pkg-config dependencies. Query
 # pkg-config directly, since pkg_check_modules caches its results across reconfigures.

@@ -42,7 +42,6 @@ private:
   SymbolicFactorization reorder;
   SparseCompression compression;
   double lr_tol;
-  int butterfly_l, lossy_prec;
   bool drop_small_entries, reorder_reuse, selective_inversion;
   int print;
   std::unique_ptr<strumpack::SparseSolverMPIDist<std::complex<double>, HYPRE_BigInt>>
@@ -55,9 +54,9 @@ private:
 
 public:
   StrumpackComplexSolver(MPI_Comm comm, SymbolicFactorization reorder,
-                         SparseCompression compression, double lr_tol, int butterfly_l,
-                         int lossy_prec, bool drop_small_entries, bool reorder_reuse,
-                         int print, bool selective_inversion = false);
+                         SparseCompression compression, double lr_tol,
+                         bool drop_small_entries, bool reorder_reuse, int print,
+                         bool selective_inversion = false);
   ~StrumpackComplexSolver() override;
 
   // Access the underlying solver (after SetOperator).
