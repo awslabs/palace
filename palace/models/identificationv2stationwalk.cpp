@@ -694,7 +694,14 @@ std::vector<StretchApplication> ApplySectionsAtStations(
                                         item.p0[1] + u * (item.p1[1] - item.p0[1]),
                                         item.p0[2] + u * (item.p1[2] - item.p0[2])}));
       }
-      for (std::size_t fi = 0; fi < F; fi++)
+      if (integrand.pieces)  // every field at once
+      {
+        const auto before = r.size();
+        r.resize(before + F * ip.size());
+        integrand.pieces(fields, cell, ip, item.p0, item.p1,
+                         std::span<double>(r).subspan(before));
+      }
+      for (std::size_t fi = 0; fi < F && !integrand.pieces; fi++)
       {
         const auto before = r.size();
         r.resize(before + ip.size());

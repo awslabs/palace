@@ -426,6 +426,74 @@ void FormSectionReads(MaxwellSectionState &state, const StoredBuild &build,
   state.runs.emplace(key, std::move(runs));
 }
 
+// THE PIECE VALUES OF EVERY FIELD AT ONCE (SectionIntegrand::pieces). mfem's
+// GetVectorValue(cell, ip, E) on a local cell of a vector-valued element is the cell's dofs
+// (GetElementVDofs, GetSubVector, InvTransformPrimal), CalcVShape at the point and
+// MultTranspose: fields on one space share the cell's element and the points, so the dofs
+// are taken once a field and the shapes once a point, each field's E is the same product of
+// the same numbers, and its value the same sum as `piece`'s. Fields on more than one space,
+// a cell that is not a local element and a scalar element: `piece` a field.
+void PiecesOfFields(const decltype(SectionIntegrand::piece) &piece,
+                    std::span<const mfem::ParGridFunction *const> fields, int cell,
+                    std::span<const mfem::IntegrationPoint> ip,
+                    const std::array<double, 3> &p0, const std::array<double, 3> &p1,
+                    std::span<double> values)
+{
+  const std::size_t m = ip.size();
+  const mfem::FiniteElementSpace *fes = nullptr;
+  bool one = true;
+  for (const mfem::ParGridFunction *field : fields)
+  {
+    fes = (fes == nullptr && field != nullptr) ? field->FESpace() : fes;
+    one = one && (field == nullptr || field->FESpace() == fes);
+  }
+  if (fes == nullptr || !one || cell < 0 || cell >= fes->GetNE() ||
+      fes->GetFE(cell)->GetRangeType() == mfem::FiniteElement::SCALAR)
+  {
+    for (std::size_t f = 0; f < fields.size(); f++)
+    {
+      piece(fields[f], cell, ip, p0, p1, values.subspan(f * m, m));
+    }
+    return;
+  }
+  const mfem::FiniteElement *fe = fes->GetFE(cell);
+  mfem::Array<int> vdofs;
+  mfem::DofTransformation doftrans;
+  fes->GetElementVDofs(cell, vdofs, doftrans);
+  std::vector<mfem::Vector> local(fields.size());
+  int vdim = 0;
+  for (std::size_t f = 0; f < fields.size(); f++)
+  {
+    if (fields[f])
+    {
+      fields[f]->GetSubVector(vdofs, local[f]);
+      doftrans.InvTransformPrimal(local[f]);
+      vdim = fields[f]->VectorDim();
+    }
+  }
+  mfem::DenseMatrix vshape(fe->GetDof(), vdim);
+  mfem::ElementTransformation *Tr = fes->GetElementTransformation(cell);
+  mfem::Vector E(3);
+  for (std::size_t q = 0; q < m; q++)
+  {
+    Tr->SetIntPoint(&ip[q]);
+    fe->CalcVShape(*Tr, vshape);
+    for (std::size_t f = 0; f < fields.size(); f++)
+    {
+      values[f * m + q] = 0.0;
+      if (fields[f])
+      {
+        E.SetSize(vdim);
+        vshape.MultTranspose(local[f], E);
+        for (int d = 0; d < 3; d++)
+        {
+          values[f * m + q] += E(d) * (p1[d] - p0[d]);
+        }
+      }
+    }
+  }
+}
+
 }  // namespace
 
 SectionIntegrand MaxwellSectionIntegrand(MaxwellSectionState &state)
@@ -450,6 +518,12 @@ SectionIntegrand MaxwellSectionIntegrand(MaxwellSectionState &state)
       }
     }
   };
+  out.pieces = [piece = out.piece](std::span<const mfem::ParGridFunction *const> fields,
+                                   int cell, std::span<const mfem::IntegrationPoint> ip,
+                                   const std::array<double, 3> &p0,
+                                   const std::array<double, 3> &p1,
+                                   std::span<double> values)
+  { PiecesOfFields(piece, fields, cell, ip, p0, p1, values); };
   out.station =
       [&state](std::size_t app, std::size_t j, std::size_t field, const StoredBuild &build,
                std::span<const WallSubSegment> subs, std::span<const double> lengths,
