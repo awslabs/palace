@@ -3824,6 +3824,34 @@ served set's term counts the whole weight of a served section run of which one p
 its serving between the two levels, so on long runs a row can read `MARGINAL` (`MOVING:
 OWNERS-CHANGED`) where it is settled: the word is more cautious there, never the reverse.
 
+THE STORED 3D MODELS PLACED BY THE SOLVED FIELD (`"StoredModelPlacing"` in the same block:
+`"ByEnergy"`, the default, or `"All"`). After the solve and before any stored 3D model is
+placed, each field (each source of an electrostatic run) reads its own solved field over
+the whole region of every owner the plan gives a stored model (a 3D owner). It keeps the
+largest owners by their share of the thin near-edge energy, summed over the types, until
+those left out hold at most 1e-4 of each type's near-edge energy and of each box's; of
+those left out it places a sample drawn with probability proportional to that share (one
+sampled owner stands for 32 expected ones, a probability of at least 1/128; the draw a
+fixed hash of the owner's geometry, the same at any rank count). An owner neither kept nor
+sampled is not placed at that field: its region reads raw under `NOT-PLACED-LOW-ENERGY`,
+counted in `ByCause` `raw`, `RawByWord` and the coverage share that the summary word reads
+(no new bar). A field with fewer than 4,096 3D owners places every one (one log line).
+From the sample each field gives, per type and per target row (a box's row among them),
+the estimate D ± 5 s of what the owners not placed would have added (Horvitz-Thompson; by
+Chebyshev's inequality the interval holds the missing part with a probability of at least
+96 % whatever the owners' terms: an estimate, not a proved bound): in `palace.json` as
+`Placing` of the field or source (`Owners3D`, `Kept`, `Sampled`, `NotPlaced`; per type
+`NearEdge`, `ThinNotPlaced`, `Estimate`, `Spread`; per target entry `Entry`, `Boxed`,
+`ThinNotPlaced`, `Estimate`, `Spread`; in J), in the `information` of each row of
+`surface-participation.csv` (`3D models not placed: estimate D/U +- 5s/U of the value`) and
+on a log line after the field's totals. A batch places the union of its fields' owners; a
+field's outputs do not depend on its batch (the union is on the batch's log line alone).
+`"All"` places every stored model: run it to check the estimate on a new design. Known
+limits: the Maxwell contact scale A_max is read over a field's booked owners, so where the
+full serving's largest amplitude sits on an owner not placed, a booked owner's refusal can
+differ from the full serving's; an adaptive run draws the booked set again at each level,
+and the settled test reads a changed booked set as the served set moving.
+
 ### Coverage of the response correction
 
 Every corrected run (both solve families) measures how much of the surface energy the

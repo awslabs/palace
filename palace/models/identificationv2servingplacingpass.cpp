@@ -112,6 +112,15 @@ std::string DecisionLine(const BatchPlacing &b, std::size_t F)
 
 }  // namespace
 
+PlacingSettings PlacingSettingsOf(const ResponseCorrection &request)
+{
+  PlacingSettings out;
+  out.mode = (request.stored_model_placing == ResponseCorrection::StoredModelPlacing::ALL)
+                 ? StoredModelPlacing::kAll
+                 : StoredModelPlacing::kByEnergy;
+  return out;
+}
+
 BatchPlacing PlaceBatchByEnergy(MPI_Comm comm, const ServingRoute &route,
                                 const ServingPlan &plan, const SurfaceCells &cells,
                                 const PlacingSettings &settings, std::size_t fields,

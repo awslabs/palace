@@ -19,6 +19,17 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### Interface Changes
 
+  - THE STORED 3D MODELS OF IDENTIFICATION v2 PLACED BY THE SOLVED FIELD: after the solve,
+    each field (each source) keeps the 3D owners holding the largest shares of its own thin
+    near-edge energy until those left out hold at most 1e-4 of each type's and each box's,
+    and places a hashed sample of the rest drawn by size; an owner neither kept nor sampled
+    reads raw under `NOT-PLACED-LOW-ENERGY` (counted in `ByCause`, `RawByWord` and the
+    coverage share). Each field prints, per type and target row, the sample's estimate of
+    what the owners not placed would have added, `D +- 5 s` (`palace.json` `Placing`; the
+    `information` of `surface-participation.csv`; the log). A field with fewer than 4,096
+    3D owners places every one. The new key `"StoredModelPlacing"` of the response-correction
+    block: `"ByEnergy"` (the default) or `"All"` (every stored model placed). SchemaVer 9-1-0
+
   - THE CHOLESKY FRONTS OF STRUMPACK, CHOSEN BY THE PROBLEM TYPE (rulings CF-R1, CF-R2,
     CF-R11): for the symmetric positive definite matrix of an electrostatic or transient
     problem, STRUMPACK factors its dense fronts by Cholesky (`F11 = L L^H`, one triangular

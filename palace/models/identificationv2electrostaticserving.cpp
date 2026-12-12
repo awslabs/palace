@@ -107,6 +107,7 @@ SolvedRun ElectrostaticSolvedRun(const IoData &iodata, const ResponseCorrection 
   run.joule = iodata.units.Dimensionalize<Units::ValueType::ENERGY>(1.0);
   run.options.developer = request.developer;
   run.options.run = StoreRunKind::kElectrostatic;
+  run.placing = PlacingSettingsOf(request);  // where the stored 3D models are placed
   const int dim = laplace_op.GetH1Space().GetParMesh().SpaceDimension();
   run.epsilon = [&mat_op, dim](int attribute, mfem::DenseMatrix &eps)
   {

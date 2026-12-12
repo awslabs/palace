@@ -2447,6 +2447,16 @@ ElectrostaticSolverData::ElectrostaticSolverData(const json &electrostatic,
           "identification v2, a development path; set \"Developer\": true in the same "
           "response-correction block to use it!");
     }
+    // Where identification v2 places its stored 3D models (read on its route alone).
+    if (auto placing = correction.find("StoredModelPlacing"); placing != correction.end())
+    {
+      MFEM_VERIFY(placing->is_string() && (*placing == "ByEnergy" || *placing == "All"),
+                  "Response-correction \"StoredModelPlacing\" must be \"ByEnergy\" or "
+                  "\"All\"!");
+      data.stored_model_placing =
+          (*placing == "All") ? ResponseCorrectionData::StoredModelPlacing::ALL
+                              : ResponseCorrectionData::StoredModelPlacing::BY_ENERGY;
+    }
     // The old route's keys given (presence, not value): refused by name at load where an
     // eigenmode or driven run holds identification v2's route (ruling WM-R58 m6).
     for (const char *key : {"Magnetic", "ConductorConsistency", "TraceCoupling",

@@ -22,6 +22,10 @@
 namespace palace::identv2
 {
 
+// THE RUN'S PLACING from its response-correction block ("StoredModelPlacing"), the
+// constants the product's (PlacingConstants).
+PlacingSettings PlacingSettingsOf(const ResponseCorrection &request);
+
 // THE KEY'S PASS OF A BATCH OF FIELDS (identificationv2servingplacing.hpp): after the
 // solve, before any stored 3D model is placed, the surface cells already cut. The 3D owners
 // are the plan's placements. Under kByEnergy with at least `count` of them: one raw record

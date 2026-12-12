@@ -1873,6 +1873,19 @@ public:
     // (palace/models/identificationv2.hpp). Not a parked option: not in developer_options.
     bool identification_v2 = false;
 
+    // Where identification v2 places its stored 3D models after the solve
+    // ("StoredModelPlacing"): BY_ENERGY, where the run's own solved field says they matter
+    // (palace/models/identificationv2servingplacing.hpp), or ALL. The default is the one
+    // named constant kStoredModelPlacingDefault.
+    enum class StoredModelPlacing : char
+    {
+      BY_ENERGY,
+      ALL
+    };
+    static constexpr StoredModelPlacing kStoredModelPlacingDefault =
+        StoredModelPlacing::BY_ENERGY;
+    StoredModelPlacing stored_model_placing = kStoredModelPlacingDefault;
+
     // The old route's keys this block gives ("Magnetic", "ConductorConsistency",
     // "TraceCoupling", "MortarOversampling", "SolveTol", "AllowElectricOnlyFallback"),
     // in that order: an eigenmode or driven run holding identification v2's route refuses

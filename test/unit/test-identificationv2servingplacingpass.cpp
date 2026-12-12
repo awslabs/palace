@@ -1,0 +1,141 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <string>
+#include <vector>
+#include <catch2/catch_test_macros.hpp>
+#include <nlohmann/json.hpp>
+#include "models/identificationv2servingplacingpass.hpp"
+#include "utils/labels.hpp"
+
+using namespace palace;
+using namespace palace::identv2;
+
+namespace
+{
+
+// THREE 3D OWNERS AT ONE PART: owner 0 sampled at p = 1/2 (its stored model serves SA 6
+// over a thin energy of 1 in entry 0 and 3 in entry 1, and gives 0.75 to the MS box of
+// entry 2 whose copies hold 0.25 of it), owner 1 sampled at p = 1/4 (CONDUCTORS: its own
+// station run 0 serves SA 3 over a thin energy of 2 in entry 0), owner 2 not placed.
+struct Planted
+{
+  std::vector<owners::TargetEntry> entries;
+  BatchPlacing placing;
+  ServingRoute route;
+  ServingPlan plan;
+  CellClassTable table;
+  owners::CellLedger ledger{owners::ScaleExponent(8.0), owners::ScaleExponent(8.0)};
+  std::vector<ServedRecord> records;
+  V2Rows rows;
+};
+
+Planted ThreeOwners()
+{
+  Planted t;
+  for (const auto type :
+       {InterfaceDielectric::SA, InterfaceDielectric::SA, InterfaceDielectric::MS})
+  {
+    owners::TargetEntry &e = t.entries.emplace_back();
+    e.index = static_cast<int>(t.entries.size()) + 10, e.type = static_cast<int>(type);
+  }
+  t.entries[2].boxed = true;
+  FieldPlacing f;
+  f.state = {Placed::kSampled, Placed::kSampled, Placed::kNot};
+  f.p = {0.5, 0.25, 0.125};
+  f.sampled = 2, f.not_placed = 1, f.thin_not_placed = {0.5, 0.0, 0.0};
+  t.placing.on = true, t.placing.owners = 3, t.placing.fields = {f};
+  t.placing.near_edge = {{10.0, 2.0, 0.0}};
+  t.placing.entry_thin_not_placed = {{0.5, 0.0, 0.0}};
+  for (std::int64_t o = 0; o < 3; o++)
+  {
+    t.plan.placements.emplace_back().owner = o;
+  }
+  t.route.handover.owner_runs_off = {0, 0, 1, 1}, t.route.handover.owner_runs = {0};
+  t.table.parts = 1, t.table.owner_record = {0, 1, -1}, t.table.run_record = {2};
+  t.records.resize(3);
+  OwnerRecord &a = t.records[0].record, &b = t.records[1].record, &r = t.records[2].record;
+  a.owner = 0, a.by = ServedBy::kStoredModel, a.served = {6.0, 0.0, 0.0};
+  a.thin = {4.0, 0.0, 0.0};
+  b.owner = 1, b.by = ServedBy::kSectionConductors, b.word = kConductorsWord;
+  r.owner = 1, r.by = ServedBy::kSectionOwner, r.served = {3.0, 0.0, 0.0};
+  r.thin = {2.0, 0.0, 0.0}, t.records[2].run = 0;
+  t.ledger.AddTerm(0, 0, 0, 1.0), t.ledger.AddTerm(1, 0, 0, 3.0);
+  t.ledger.AddTerm(0, 1, 0, 0.5), t.ledger.AddTerm(0, 2, 0, 2.0);
+  t.ledger.AddTerm(5, 0, 0, 0.25);  // the box's copies (slot n + 2)
+  t.rows.rows.resize(3);
+  t.rows.rows[2].boxed = true, t.rows.rows[2].box_served = {{0, 0.75}};
+  return t;
+}
+
+}  // namespace
+
+TEST_CASE("IdentificationV2 placing pass: what each record adds to a total and a row by "
+          "known answer (RecordGainsOf)",
+          "[identificationv2][Serial]")
+{
+  const Planted t = ThreeOwners();
+  const std::vector<std::int32_t> labels = {0, 1, 2};
+  const auto g = RecordGainsOf(0, t.ledger, t.entries, t.records, t.rows, labels);
+  // Per label kServedTypes + 3 columns: SA, MS, MA, then entries 0, 1 and the box 2.
+  const std::vector<double> expected = {2.0, 0.0, 0.0, 0.5, 1.5, 0.5,   // stored model
+                                        0.0, 0.0, 0.0, 0.0, 0.0, 0.0,   // CONDUCTORS
+                                        1.0, 0.0, 0.0, 1.0, 0.0, 0.0};  // its run
+  CHECK(g == expected);
+  const std::vector<std::int32_t> outside = {3};
+  CHECK_THROWS(RecordGainsOf(0, t.ledger, t.entries, t.records, t.rows, outside));
+  CHECK_THROWS(RecordGainsOf(1, t.ledger, t.entries, t.records, t.rows, labels));
+}
+
+TEST_CASE("IdentificationV2 placing pass: the estimate of a field by known answer, its "
+          "block, its sentences, the run's setting (PlacingSummaryOf, PlacingJson)",
+          "[identificationv2][Serial]")
+{
+  Planted t = ThreeOwners();
+  const auto s = PlacingSummaryOf(t.placing, 0, t.route, t.plan, t.table, 0, t.ledger,
+                                  t.entries, t.records, t.rows);
+  REQUIRE(s.acted);
+  CHECK((s.owners == 3 && s.kept == 0 && s.sampled == 2 && s.not_placed == 1));
+  // D = SUM delta (1 - p) / p over the sampled (factors 1 and 3), s^2 = SUM delta^2 (1 -
+  // p) / p^2 (factors 2 and 12): SA (2, 1); entry 0 (0.5, 1); entry 1 (1.5, 0); the box
+  // (0.5, 0); MS and MA nothing.
+  CHECK((s.type[0].D == 5.0 && s.type[0].s == std::sqrt(20.0)));
+  CHECK((s.type[1].D == 0.0 && s.type[1].s == 0.0 && s.type[2].D == 0.0));
+  REQUIRE(s.entry.size() == 3);
+  CHECK((s.entry[0].D == 3.5 && s.entry[0].s == std::sqrt(12.5)));
+  CHECK((s.entry[1].D == 1.5 && s.entry[1].s == std::sqrt(4.5)));
+  CHECK((s.entry[2].D == 0.5 && s.entry[2].s == std::sqrt(0.5)));
+  CHECK(s.entry_thin_not_placed == std::vector<double>{0.5, 0.0, 0.0});
+  const nlohmann::json j = PlacingJson(s, t.entries);
+  CHECK((j["Owners3D"] == 3 && j["Kept"] == 0 && j["Sampled"] == 2 && j["NotPlaced"] == 1));
+  CHECK((j["Types"]["SA"]["Estimate"] == 5.0 && j["Types"]["SA"]["NearEdge"] == 10.0));
+  CHECK((j["Entries"].size() == 3 && j["Entries"][2]["Entry"] == 13 &&
+         j["Entries"][2]["Boxed"] == true && j["Entries"][2]["Estimate"] == 0.5));
+  CHECK(!j.contains("BatchPlaced"));  // no number of the batch in a file
+  CHECK(PlacingRowInformation(s.type[0], 10.0) ==
+        "3D models not placed: estimate +5.00e-01 +- 2.24e+00 of the value");
+  CHECK(PlacingRowInformation(s.type[0], 0.0) ==
+        "3D models not placed: estimate +5.00e+00 +- 2.24e+01 J");
+  const std::string line = PlacingEstimateLine(s, 0, {10.0, 0.0, 0.0});
+  CHECK(line.find("SA +5.000e-01 +- 2.236e+00") != std::string::npos);
+  CHECK(line.find(" MS ") == std::string::npos);  // no corrected total: not printed
+  // NOTHING ACTED: no table, or no owner left out at the field.
+  t.placing.fields[0].not_placed = 0;
+  CHECK(!PlacingSummaryOf(t.placing, 0, t.route, t.plan, t.table, 0, t.ledger, t.entries,
+                          t.records, t.rows)
+             .acted);
+  t.placing.on = false, t.placing.fields[0].not_placed = 1;
+  CHECK(!PlacingSummaryOf(t.placing, 0, t.route, t.plan, t.table, 0, t.ledger, t.entries,
+                          t.records, t.rows)
+             .acted);
+  CHECK(PlacingEstimateLine(FieldPlacingSummary{}, 0, {1.0, 1.0, 1.0}).empty());
+  // THE RUN'S SETTING from the block: the default places by energy; "All" every model.
+  ResponseCorrection request;
+  CHECK(PlacingSettingsOf(request).mode == StoredModelPlacing::kByEnergy);
+  request.stored_model_placing = ResponseCorrection::StoredModelPlacing::ALL;
+  CHECK(PlacingSettingsOf(request).mode == StoredModelPlacing::kAll);
+  CHECK(PlacingSettingsOf(request).constants.count == 4096);
+}

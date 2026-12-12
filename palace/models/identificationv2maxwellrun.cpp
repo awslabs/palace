@@ -231,6 +231,7 @@ MaxwellRunInputs MaxwellRunInputsOf(const IoData &iodata, const ResponseCorrecti
   run.joule = iodata.units.Dimensionalize<Units::ValueType::ENERGY>(1.0);
   run.options.developer = request.developer;
   run.options.run = StoreRunKind::kMaxwell;
+  run.placing = PlacingSettingsOf(request);  // where the stored 3D models are placed
   const int dim = mesh.SpaceDimension();
   run.epsilon = [&mat_op, dim](int attribute, mfem::DenseMatrix &eps)
   {
