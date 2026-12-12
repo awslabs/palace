@@ -1855,8 +1855,9 @@ function mesh_plan(
             if vertex_column_grading
                 phi_a = get(vertex_angles, curve.points[1], NaN)
                 phi_b = get(vertex_angles, curve.points[2], NaN)
-                nodes_by_curve[k], added = vertex_graded_curve_nodes(
+                nodes_by_curve[k], added = far_curve_nodes(   # far_law.jl: today's stations unless the far recipe acts
                     curve,
+                    curves,
                     tangential_um,
                     isnan(vertex_ladder_um) ? radial_um : vertex_ladder_um,
                     phi_a,
@@ -1881,6 +1882,23 @@ function mesh_plan(
                 )
                 gap_stations_added += length(nodes_by_curve[k]) - before
             end
+        end
+        far_law_on() && (band_record["far_law"] = Dict(   # far_law.jl: the far-mesh law's numbers and its stations
+            "slope" => FAR_SLOPE, "cap_um" => FAR_LAW[].cap, "dz_um" => FAR_LAW[].dz, "R_um" => FAR_LAW[].R,
+            "stations" => sum(length(v) for v in values(nodes_by_curve); init=0),
+            "stations_today" => sum(
+                length(vertex_graded_curve_nodes(
+                    c, tangential_um, isnan(vertex_ladder_um) ? radial_um : vertex_ladder_um,
+                    get(vertex_angles, c.points[1], NaN), get(vertex_angles, c.points[2], NaN); row_law=row_law)[1])
+                for c in curves if c.metal; init=0)))
+        if !isempty(CURE_ENDS[])   # far_law.jl: the cure's stations and ends of this mesh (the far recipe only)
+            cure_matched, cure_unmatched = cure_ends_matched(curves)
+            band_record["cure"] = Dict(
+                "ends" => length(CURE_ENDS[]), "matched" => cure_matched, "unmatched" => length(cure_unmatched),
+                "unmatched_ends" => [Dict("x" => u[1], "y" => u[2], "distance_um" => u[3]) for u in cure_unmatched],
+                "cut_stations" => CURE_RECORD[].cuts, "in_ladder" => CURE_RECORD[].in_ladder,
+                "shortest_interval_um" => isfinite(CURE_RECORD[].shortest_um) ? CURE_RECORD[].shortest_um : nothing,
+                "stations" => sum(length(v) for v in values(nodes_by_curve); init=0))
         end
         statistics = BandStatistics()
         band_triangles = 0
@@ -2319,6 +2337,15 @@ function edge_metrics(plan::PlanMesh, topology::PlanTopology, radial_um, tangent
         a, b = plan.xy[edge[1]], plan.xy[edge[2]]
         tangent = hypot(b[1] - a[1], b[2] - a[2])
         push!(tangents, tangent)
+        if far_law_on()   # far_law.jl: the far-mesh law's check of this edge
+            far_parts, far_near = far_edge_check(a, b, Float64(tangential_um))
+            FAR_TANGENT[] = (
+                parts_maximum=max(FAR_TANGENT[].parts_maximum, far_parts),
+                near_maximum_um=far_near ? max(FAR_TANGENT[].near_maximum_um, tangent) : FAR_TANGENT[].near_maximum_um,
+                near_edges=FAR_TANGENT[].near_edges + far_near,
+                far_maximum_um=far_near ? FAR_TANGENT[].far_maximum_um : max(FAR_TANGENT[].far_maximum_um, tangent)
+            )
+        end
         for index in topology.edge_incidence[edge]
             t = plan.triangles[index]
             third = only(setdiff((t[1], t[2], t[3]), edge))
@@ -2329,8 +2356,15 @@ function edge_metrics(plan::PlanMesh, topology::PlanTopology, radial_um, tangent
     end
     tangent_summary = metric_summary(tangents)
     height_summary = metric_summary(heights)
-    tangent_summary["maximum"] <= 1.01tangential_um ||
-        error("Metal-edge tangent target was not enforced: $tangent_summary")
+    if far_law_on()   # the far-mesh law: today's bound inside the neighbourhood and at the wall; one part of its integral elsewhere
+        FAR_TANGENT[].near_maximum_um <= 1.01tangential_um ||
+            error("Metal-edge tangent target was not enforced inside the neighbourhood: $(FAR_TANGENT[])")
+        FAR_TANGENT[].parts_maximum <= 1.01 ||
+            error("Metal-edge tangent target of the far-mesh law was not enforced: $(FAR_TANGENT[])")
+    else
+        tangent_summary["maximum"] <= 1.01tangential_um ||
+            error("Metal-edge tangent target was not enforced: $tangent_summary")
+    end
     height_summary["maximum"] <= 1.1radial_um ||
         error("Metal-edge first-layer normal target was not enforced: $height_summary")
     height_summary["minimum"] >= 0.9radial_um || error(

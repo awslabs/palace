@@ -13,6 +13,7 @@
 #include <utility>
 #include <vector>
 #include "models/identificationv2ownercellsmesh.hpp"
+#include "models/identificationv2placespieces.hpp"
 #include "models/identificationv2resolution.hpp"
 #include "models/identificationv2servingenergies.hpp"
 
@@ -47,12 +48,14 @@ public:
   WallsCensus(mfem::ParMesh &mesh, double R_um, double length_scale);
 
   // The hooks of ServeEnergies (ChunkConsumer, SectionConsumer): they record this rank's
-  // pieces (a placement's located wall vertices; an applied run's station knots).
+  // pieces (a placement's located wall vertices; an applied run's station knots) and, after
+  // the section pass's own finish, its applied runs' pieces of places (PlacesPieceCensus).
   ChunkConsumer Placements();
   SectionConsumer Sections();
   // The same hooks composed with another consumer of the same pass (a Maxwell serving's
   // chunk consumer and its sections' finish; ruling CN-R32, E-13): this census's hook,
-  // then `next` when it is set.
+  // then `next` when it is set, then the pieces of places (a finish may clear a part's
+  // sums).
   ChunkConsumer Placements(ChunkConsumer next);
   SectionConsumer Sections(SectionConsumer next);
 
@@ -60,16 +63,28 @@ public:
   // h / R; NaN: not read. Collective (every rank, once, after ServeEnergies).
   std::vector<double> Readings(const std::vector<ServedRecord> &records) const;
 
+  // The section runs' pieces of places of `records` (PlacesPieceCensus::SumsOf). Collective
+  // (every rank, once, after ServeEnergies).
+  std::map<std::size_t, std::vector<std::array<double, kServedTypes>>>
+  PlacesPieces(const std::vector<ServedRecord> &records) const
+  {
+    return pieces.SumsOf(records);
+  }
+
   // The pieces recorded on this rank, in order: their kind (0 a placement, 1 a run) and
   // key (its OwnerList row, its run), and their points (x y z each, the mesh's unit).
   const std::vector<std::pair<int, std::int64_t>> &Keys() const { return keys; }
   const std::vector<std::vector<std::array<double, 3>>> &Points() const { return points; }
 
 private:
+  // The station knots of an applied run (the section hook's walls part).
+  SectionConsumer Knots();
+
   mfem::ParMesh &mesh;
   double R_mesh, length_scale;
   std::vector<std::pair<int, std::int64_t>> keys;
   std::vector<std::vector<std::array<double, 3>>> points;
+  PlacesPieceCensus pieces;
 };
 
 // m90_wall OF ONE FIELD (addendum A6; tools/walls_census.py's weighted quantile): per Type

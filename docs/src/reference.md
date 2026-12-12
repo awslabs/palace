@@ -3816,13 +3816,12 @@ moved by less than 1 % a doubling of the unknowns since the latest level with at
 times fewer, with the same served set, or a changed one whose bound's term added to the move
 stays below 1 % (`SERVED-SET-HELD`); else `MARGINAL` with its cause; a run on one mesh
 reads `MARGINAL` with `resolution not evaluated: one mesh; run adaptive rounds` (summary
-`CHECK`); a row of this route whose resolution was not read reads `DO-NOT-USE`. A Maxwell
+`CHECK`); a row of this route whose resolution was not read reads `DO-NOT-USE`. The served
+set's term is counted cautiously: a row near the bar can read `MARGINAL` where an exact
+count would read `RESOLVED-INTERIM`, never the reverse. A Maxwell
 run on a Version-4 library asking for a self-consistent correction (`CorrectionMode`
 `"SelfConsistent"` or `"Both"`) or a fixed-flux one stops by name; eigenmode and driven
-runs go on with adaptive mesh refinement (each level re-makes its route). A known limit: the
-served set's term counts the whole weight of a served section run of which one piece changed
-its serving between the two levels, so on long runs a row can read `MARGINAL` (`MOVING:
-OWNERS-CHANGED`) where it is settled: the word is more cautious there, never the reverse.
+runs go on with adaptive mesh refinement (each level re-makes its route).
 
 ### Coverage of the response correction
 
