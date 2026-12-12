@@ -3469,7 +3469,10 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
     one by one, so that a stop is raised where and as before. A call carries at most
     64 MiB (`kSpreadCallBytes`). Also: a station's SMP is made without its canonical text
     where nobody reads it, and the split's domain test passes over the items its bounds
-    show far from a region. Every output is unchanged, at every process count.
+    show far from a region. Every output is unchanged, at every process count. A new check,
+    `scripts/check-identificationv2-kernel-fp <build-dir>`, fails where a floating-point
+    multiply, add or subtract, fused or not, lies on the path of the spread's kernels in
+    the units compiled with the compiler's default contraction.
 
   - A PRESCRIBED POTENTIAL'S TRACE FILE IS READ ONCE (decision 2595): the root process
     reads the file's bytes and broadcasts them, and every process parses the same bytes;
