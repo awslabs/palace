@@ -50,8 +50,9 @@ std::string S2Job(std::mt19937_64 &rng, std::size_t n, std::size_t segments)
   S2Params p{};
   p.R = 1.0, p.D = 3.0, p.tau_id = 1.0e-3, p.gamma_max = 0.1, p.r_o = 1.5, p.tau = 0.1;
   p.a_drive = 3.0;
-  w.Put(p), w.Put<double>(3.0);
-  for (const int m : {3, 9})  // the station grid, then the sample grid
+  w.Put(p.R), w.Put(p.D), w.Put(p.tau_id), w.Put(p.gamma_max), w.Put(p.r_o), w.Put(p.tau);
+  w.Put(p.a_drive), w.Put<double>(3.0);  // the parameters member by member, then the reach
+  for (const int m : {3, 9})             // the station grid, then the sample grid
   {
     std::vector<double> q;
     std::vector<Point3> X;

@@ -4,6 +4,7 @@
 #ifndef PALACE_MODELS_IDENTIFICATION_V2_SPREAD_HPP
 #define PALACE_MODELS_IDENTIFICATION_V2_SPREAD_HPP
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -11,6 +12,7 @@
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <utility>
 #include <vector>
 #include <mpi.h>
 
@@ -30,31 +32,58 @@ namespace palace::identv2
 // the root holds of a call besides its results, and what a waiting rank holds at most.
 constexpr std::size_t kSpreadCallBytes = std::size_t(64) << 20;
 
-// The packed forms: plain values and vectors of plain values, in a fixed order, copied
-// byte for byte (each type trivially copyable, checked when compiled). A type with padding
-// bytes or a view of other memory is packed member by member by its own routine.
+// The packed forms: plain values and vectors of plain values, in a fixed order. A plain
+// value is an arithmetic or enum value or a std::array of plain values (copied byte for
+// byte), or a std::pair of them (its two members in turn). A pointer, a view, a string or
+// a struct is refused when compiled: a struct is packed member by member by its own
+// routine, and a pointer or a view would carry an address instead of the numbers.
+template <class T>
+inline constexpr bool kSpreadBytes = std::is_arithmetic_v<T> || std::is_enum_v<T>;
+template <class U, std::size_t N>
+inline constexpr bool kSpreadBytes<std::array<U, N>> =
+    kSpreadBytes<U> && sizeof(std::array<U, N>) == N * sizeof(U);
+template <class T>
+inline constexpr bool kSpreadPair = false;
+template <class A, class B>
+inline constexpr bool kSpreadPair<std::pair<A, B>> = kSpreadBytes<A> && kSpreadBytes<B>;
+template <class T>
+concept SpreadPlain = kSpreadBytes<T> || kSpreadPair<T>;
+
 struct SpreadWriter
 {
   std::string out;
-  template <class T>
+  template <SpreadPlain T>
   void Put(const T &v)
   {
-    static_assert(std::is_trivially_copyable_v<T>);
-    out.append(reinterpret_cast<const char *>(&v), sizeof(T));
+    if constexpr (kSpreadPair<T>)
+    {
+      Put(v.first), Put(v.second);
+    }
+    else
+    {
+      out.append(reinterpret_cast<const char *>(&v), sizeof(T));
+    }
   }
-  template <class T>
+  template <SpreadPlain T>
   void PutVector(const std::vector<T> &v)
   {
-    static_assert(std::is_trivially_copyable_v<T>);
-    Put<std::uint64_t>(v.size());
-    out.append(reinterpret_cast<const char *>(v.data()), v.size() * sizeof(T));
+    PutRange(v.data(), v.size());
   }
-  template <class T>
+  template <SpreadPlain T>
   void PutRange(const T *v, std::size_t n)  // read back as a vector
   {
-    static_assert(std::is_trivially_copyable_v<T>);
     Put<std::uint64_t>(n);
-    out.append(reinterpret_cast<const char *>(v), n * sizeof(T));
+    if constexpr (kSpreadPair<T>)
+    {
+      for (std::size_t i = 0; i < n; i++)
+      {
+        Put(v[i]);
+      }
+    }
+    else
+    {
+      out.append(reinterpret_cast<const char *>(v), n * sizeof(T));
+    }
   }
   void PutBytes(std::string_view s)
   {
@@ -74,31 +103,49 @@ struct SpreadReader
       throw std::runtime_error("identification v2 spread: a truncated block");
     }
   }
-  template <class T>
+  template <SpreadPlain T>
   T Get()
   {
-    static_assert(std::is_trivially_copyable_v<T>);
-    Need(sizeof(T));
     T v;
-    std::memcpy(&v, in.data() + at, sizeof(T));
-    at += sizeof(T);
+    if constexpr (kSpreadPair<T>)
+    {
+      v.first = Get<typename T::first_type>(), v.second = Get<typename T::second_type>();
+    }
+    else
+    {
+      Need(sizeof(T));
+      std::memcpy(&v, in.data() + at, sizeof(T));
+      at += sizeof(T);
+    }
     return v;
   }
-  template <class T>
+  template <SpreadPlain T>
   std::vector<T> Vector()
   {
-    static_assert(std::is_trivially_copyable_v<T>);
     const auto n = Get<std::uint64_t>();
-    if (n > (in.size() - at) / sizeof(T))
+    std::vector<T> v;
+    if constexpr (kSpreadPair<T>)
     {
-      Need(in.size() + 1);
+      Need(n);  // an element holds at least a byte
+      v.resize(n);
+      for (T &x : v)
+      {
+        x = Get<T>();
+      }
     }
-    std::vector<T> v(n);
-    if (n > 0)
+    else
     {
-      std::memcpy(v.data(), in.data() + at, n * sizeof(T));
+      if (n > (in.size() - at) / sizeof(T))
+      {
+        Need(in.size() + 1);
+      }
+      v.resize(n);
+      if (n > 0)
+      {
+        std::memcpy(v.data(), in.data() + at, n * sizeof(T));
+      }
+      at += n * sizeof(T);
     }
-    at += n * sizeof(T);
     return v;
   }
   std::string_view Bytes()
