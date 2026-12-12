@@ -384,3 +384,31 @@ TEST_CASE("IdentificationV2 placing pass: a row whose owners not placed hold its
          e1["Estimate"] == 1.0 && e1["Spread"] == 0.5 &&
          e1["ThinNotPlacedShare"] == 0.0025));
 }
+
+TEST_CASE("IdentificationV2 placing pass: an owner not placed is in ByCause raw and "
+          "RawByWord, the coverage share the summary word reads, by known answer "
+          "(V2TotalsOf)",
+          "[identificationv2][Serial]")
+{
+  // One SA entry (raw U 10): owner 0's stored model (thin 0.5, served 2) and owner 1 NOT
+  // PLACED (raw under its word, thin 0.25): ByCause raw 0.25 = RawByWord's, over the
+  // near-edge energy 0.75; the corrected total 10 - 0.5 + 2.
+  std::vector<owners::TargetEntry> entries(1);
+  entries[0].type = static_cast<int>(InterfaceDielectric::SA);
+  std::vector<ServedRecord> records(2);
+  OwnerRecord &a = records[0].record, &b = records[1].record;
+  a.owner = 0, a.field = {0, 0}, a.by = ServedBy::kStoredModel, a.served = {2.0, 0.0, 0.0};
+  b.owner = 1, b.field = {0, 0}, b.by = ServedBy::kRaw, b.word = kNotPlacedWord;
+  owners::CellLedger ledger(owners::ScaleExponent(1.0), owners::ScaleExponent(4.0));
+  ledger.AddTerm(0, 0, -1, 1.0), ledger.AddTerm(0, 0, 0, 0.5);
+  ledger.AddTerm(0, 1, -1, 0.5), ledger.AddTerm(0, 1, 0, 0.25);
+  const std::vector<double> raw_entry = {10.0};
+  const V2Totals v = V2TotalsOf(0, ledger, entries, CellClassTable{}, ServingPlan{},
+                                records, RawByType(entries, raw_entry));
+  CHECK(v.corrected[0] == 11.5);
+  CHECK(v.near_edge[0] == 0.75);
+  CHECK(v.by_cause[static_cast<std::size_t>(ServedBy::kRaw)][0] == 0.25);
+  REQUIRE(v.raw_by_word.count(kNotPlacedWord) == 1);
+  CHECK(v.raw_by_word.at(kNotPlacedWord)[0] == 0.25);
+  CHECK(records[1].record.thin[0] == 0.25);
+}
