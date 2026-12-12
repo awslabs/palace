@@ -2,16 +2,21 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Identification v2, the root's spread (identificationv2spread.hpp): its results in the
-// items' order at any rank count, a kernel's failure told once every reply is in, and each
-// stage that uses it against its one-by-one form, by the bytes, on hand-made scenes. Run at
-// 1, 2 and 8 ranks: every rank opens the spread; the root alone calls the stages.
+// items' order at any rank count, a kernel's failure told once every reply is in, a block
+// the root cannot hold leaving every rank ready for the next call, and each stage that
+// uses it against its one-by-one form, by the bytes, on hand-made scenes. Run at 1, 2 and 8
+// ranks: every rank opens the spread; the root alone calls the stages.
 
+#include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <functional>
 #include <limits>
+#include <new>
 #include <optional>
 #include <random>
 #include <string>
@@ -126,6 +131,84 @@ TEST_CASE("IdentificationV2 spread: a kernel's failure is told once every reply 
     }
   }
   spread.Finish();
+}
+
+// The root's allocations made to fail: this test binary replaces the global operator new.
+// While armed (non-zero), the first allocation of at least that many bytes fails and
+// disarms it; every other allocation is malloc's.
+namespace
+{
+
+std::atomic<std::size_t> fail_allocation_from{0};
+
+}  // namespace
+
+void *operator new(std::size_t bytes)
+{
+  std::size_t armed = fail_allocation_from.load(std::memory_order_relaxed);
+  if (armed != 0 && bytes >= armed &&
+      fail_allocation_from.compare_exchange_strong(armed, 0))
+  {
+    throw std::bad_alloc();
+  }
+  if (void *p = std::malloc(bytes != 0 ? bytes : 1))
+  {
+    return p;
+  }
+  throw std::bad_alloc();
+}
+
+void operator delete(void *p) noexcept
+{
+  std::free(p);
+}
+
+void operator delete(void *p, std::size_t) noexcept
+{
+  std::free(p);
+}
+
+TEST_CASE("IdentificationV2 spread: a block the root cannot pack leaves every rank ready",
+          "[identificationv2][Serial][Parallel]")
+{
+  MPI_Comm comm = Mpi::World();
+  RootSpread spread(comm);
+  if (Mpi::Root(comm))
+  {
+    std::mt19937_64 rng(5);
+    // One item a block (as many items as ranks, at least two): item 1 alone is large, so
+    // packing block 1 is the call's one allocation of its size. The other replies are small
+    // (a reply left unread would be what the next call reads) or longer than one message
+    // of the spread (a rank would be left in its send).
+    const std::size_t n = std::max(2, Mpi::Size(comm));
+    for (const std::size_t answers : {2, 600})
+    {
+      INFO("items a job " << answers);
+      std::vector<std::string> items;
+      for (std::size_t i = 0; i < n; i++)
+      {
+        items.push_back(S2Job(rng, (i == 1) ? 8000 : answers, 1));
+      }
+      fail_allocation_from = items[1].size();
+      CHECK_THROWS_AS(spread.Run(SpreadKind::kS2ReadItems, items), SpreadFailure);
+      CHECK(fail_allocation_from == 0);  // the allocation failed
+      fail_allocation_from = 0;
+      // The next call on the same spread: other items, every one answered in its place.
+      std::vector<std::string> next;
+      for (std::size_t i = 0; i < n; i++)
+      {
+        next.push_back(S2Job(rng, answers + i, 2));
+      }
+      const std::vector<std::string> got = spread.Run(SpreadKind::kS2ReadItems, next);
+      REQUIRE(got.size() == n);
+      for (std::size_t i = 0; i < n; i++)
+      {
+        CHECK(got[i] == S2ReadItemsKernel(next[i]));
+      }
+    }
+  }
+  spread.Finish();
+  MPI_Barrier(comm);
 }
 
 namespace

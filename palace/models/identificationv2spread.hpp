@@ -120,9 +120,10 @@ enum class SpreadKind : std::int32_t
 };
 std::string SpreadKernel(SpreadKind kind, std::string_view item);
 
-// A call of the spread in which some kernel failed (on any rank): the text of the first
-// failure in the items' order. Its caller answers the call's items again by its own
-// one-by-one form on the root, so that a stop is raised where and as that form raises it.
+// A call of the spread that did not complete: some kernel failed (on any rank; the text of
+// the first failure in the items' order), or the call itself raised (its text). Its caller
+// answers the call's items again by its own one-by-one form on the root, so that a stop is
+// raised where and as that form raises it.
 class SpreadFailure : public std::runtime_error
 {
 public:
@@ -147,7 +148,8 @@ public:
   // On the root: the result of each item by the kernel of `kind`, in the items' order. The
   // items go out in contiguous blocks of about equal bytes, one a rank (the root answers
   // the last block itself); with one rank, or one item, the root answers alone, by the
-  // same kernel on the same packed items. A kernel's failure on any rank is raised here as
+  // same kernel on the same packed items. A kernel's failure on any rank, and any other
+  // exception inside the call (a block the root or a rank cannot hold), is raised here as
   // SpreadFailure once every reply of the call is in (every rank is ready for the next
   // call).
   std::vector<std::string> Run(SpreadKind kind,

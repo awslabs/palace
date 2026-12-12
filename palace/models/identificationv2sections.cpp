@@ -675,7 +675,7 @@ std::vector<S2StationReading> S2ReadingsOf(std::string_view result, std::size_t 
 }
 
 // The S2 reads of a batch of jobs: over the ranks by the root's spread, or here where none
-// is given; the same kernel either way. A spread in which a kernel failed is read here
+// is given; the same kernel either way. A spread call that did not complete is read here
 // again, job by job, so that a failure is raised as the read itself raises it.
 std::vector<std::string> RunS2Jobs(const RootSpread *spread,
                                    const std::vector<std::string> &jobs)
@@ -686,7 +686,7 @@ std::vector<std::string> RunS2Jobs(const RootSpread *spread,
     {
       return spread->Run(SpreadKind::kS2ReadItems, jobs);
     }
-    catch (const SpreadFailure &)
+    catch (const std::exception &)
     {
       // read below, job by job
     }

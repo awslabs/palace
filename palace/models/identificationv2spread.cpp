@@ -5,7 +5,6 @@
 
 #include <algorithm>
 #include <array>
-#include <climits>
 #include <exception>
 #include "models/identificationv2handover.hpp"
 #include "models/identificationv2readingpack.hpp"
@@ -20,33 +19,85 @@ namespace
 
 constexpr int kRootSpreadTag = 7741;
 
+// A block's bytes go in messages of at most this size, so that bytes nobody can hold are
+// received into one buffer on the stack and dropped.
+constexpr std::int64_t kSpreadMessageBytes = std::int64_t(1) << 16;
+
+// A rank's reply to a block it could not hold.
+constexpr std::string_view kUnheldBlockText =
+    "identification v2 spread: a rank could not hold its block";
+
 void SendBlock(MPI_Comm comm, int to, const std::array<std::int64_t, 2> &head,
-               const std::string &bytes)
+               std::string_view bytes)
 {
   MPI_Send(head.data(), 2, MPI_INT64_T, to, kRootSpreadTag, comm);
-  for (std::int64_t at = 0; at < head[1]; at += INT_MAX)
+  for (std::int64_t at = 0; at < head[1]; at += kSpreadMessageBytes)
   {
-    const auto k = static_cast<int>(std::min<std::int64_t>(INT_MAX, head[1] - at));
+    const auto k = static_cast<int>(std::min(kSpreadMessageBytes, head[1] - at));
     MPI_Send(bytes.data() + at, k, MPI_CHAR, to, kRootSpreadTag, comm);
   }
 }
 
-// head: {the kind (a reply: 0 answered, 1 failed), the bytes that follow}.
+// The n bytes of a block from `from` received and dropped. Nothing is allocated, so this
+// cannot fail but by an MPI error, which ends the job.
+void DropBytes(MPI_Comm comm, int from, std::int64_t n)
+{
+  std::array<char, static_cast<std::size_t>(kSpreadMessageBytes)> sink;
+  for (std::int64_t at = 0; at < n; at += kSpreadMessageBytes)
+  {
+    const auto k = static_cast<int>(std::min(kSpreadMessageBytes, n - at));
+    MPI_Recv(sink.data(), k, MPI_CHAR, from, kRootSpreadTag, comm, MPI_STATUS_IGNORE);
+  }
+}
+
+// head: {the kind (a reply: 0 answered, 1 failed), the bytes that follow}. Every message
+// of the block is received, returned or not: bytes that cannot be held are dropped, then
+// the allocation's exception is raised.
 std::string RecvBlock(MPI_Comm comm, int from, std::array<std::int64_t, 2> &head)
 {
   MPI_Recv(head.data(), 2, MPI_INT64_T, from, kRootSpreadTag, comm, MPI_STATUS_IGNORE);
-  std::string bytes(static_cast<std::size_t>(head[1]), '\0');
-  for (std::int64_t at = 0; at < head[1]; at += INT_MAX)
+  std::string bytes;
+  try
   {
-    const auto k = static_cast<int>(std::min<std::int64_t>(INT_MAX, head[1] - at));
+    bytes.resize(static_cast<std::size_t>(head[1]));
+  }
+  catch (...)
+  {
+    DropBytes(comm, from, head[1]);
+    throw;
+  }
+  for (std::int64_t at = 0; at < head[1]; at += kSpreadMessageBytes)
+  {
+    const auto k = static_cast<int>(std::min(kSpreadMessageBytes, head[1] - at));
     MPI_Recv(bytes.data() + at, k, MPI_CHAR, from, kRootSpreadTag, comm, MPI_STATUS_IGNORE);
   }
   return bytes;
 }
 
+// The reply of a block sent to `from`, received and dropped (nothing is allocated).
+void DropReply(MPI_Comm comm, int from)
+{
+  std::array<std::int64_t, 2> head = {0, 0};
+  MPI_Recv(head.data(), 2, MPI_INT64_T, from, kRootSpreadTag, comm, MPI_STATUS_IGNORE);
+  DropBytes(comm, from, head[1]);
+}
+
+// A failure's text, or no text where even that cannot be held.
+std::string FailureText(const char *what) noexcept
+{
+  try
+  {
+    return what;
+  }
+  catch (...)
+  {
+    return std::string();
+  }
+}
+
 // A block's items answered in their order: the packed results, or the first failure's
-// text (failed set).
-std::string AnswerBlock(SpreadKind kind, std::string_view block, bool &failed)
+// text (failed set). It raises nothing, so that a rank always replies.
+std::string AnswerBlock(SpreadKind kind, std::string_view block, bool &failed) noexcept
 {
   failed = false;
   try
@@ -64,12 +115,12 @@ std::string AnswerBlock(SpreadKind kind, std::string_view block, bool &failed)
   catch (const std::exception &e)
   {
     failed = true;
-    return e.what();
+    return FailureText(e.what());
   }
   catch (...)
   {
     failed = true;
-    return "identification v2 spread: an unknown exception in a kernel";
+    return FailureText("identification v2 spread: an unknown exception in a kernel");
   }
 }
 
@@ -122,21 +173,34 @@ void RootSpread::Finish()
                                              0};
     for (int r = 1; r < size_; r++)
     {
-      SendBlock(comm_, r, end, std::string());
+      SendBlock(comm_, r, end, std::string_view());
     }
     return;
   }
+  // A rank's loop raises nothing (but by an MPI error, which ends the job): a block it
+  // cannot hold is received and dropped, and its reply is that failure.
   for (;;)
   {
     std::array<std::int64_t, 2> head = {0, 0};
-    const std::string block = RecvBlock(comm_, 0, head);
+    std::string block;
+    bool held = true;
+    try
+    {
+      block = RecvBlock(comm_, 0, head);
+    }
+    catch (...)
+    {
+      held = false;
+    }
     if (head[0] == static_cast<std::int64_t>(SpreadKind::kEnd))
     {
       return;
     }
-    bool failed = false;
-    const std::string reply = AnswerBlock(static_cast<SpreadKind>(head[0]), block, failed);
-    SendBlock(comm_, 0, {failed ? 1 : 0, static_cast<std::int64_t>(reply.size())}, reply);
+    bool failed = true;
+    const std::string reply =
+        held ? AnswerBlock(static_cast<SpreadKind>(head[0]), block, failed) : std::string();
+    const std::string_view out = held ? std::string_view(reply) : kUnheldBlockText;
+    SendBlock(comm_, 0, {failed ? 1 : 0, static_cast<std::int64_t>(out.size())}, out);
   }
 }
 
@@ -184,14 +248,7 @@ std::vector<std::string> RootSpread::Run(SpreadKind kind,
     }
     return std::move(w.out);
   };
-  for (std::size_t b = 0; b + 1 < K; b++)
-  {
-    const std::string block = pack(b);
-    SendBlock(comm_, static_cast<int>(b) + 1,
-              {static_cast<std::int64_t>(kind), static_cast<std::int64_t>(block.size())},
-              block);
-  }
-  std::vector<std::string> failures(K);  // by block: the text of its first failure
+  std::vector<std::string> failures;  // by block: the text of its first failure
   const auto take = [&](std::size_t b, const std::string &reply, bool failed)
   {
     if (failed)
@@ -216,14 +273,48 @@ std::vector<std::string> RootSpread::Run(SpreadKind kind,
       failures[b] = e.what();
     }
   };
-  bool failed = false;
-  const std::string own = AnswerBlock(kind, pack(K - 1), failed);
-  take(K - 1, own, failed);
-  for (std::size_t b = 0; b + 1 < K; b++)
+  // Blocks 0 .. sent - 1 are with their ranks, and the replies of blocks 0 .. read - 1 are
+  // in. Any exception (an allocation in a pack, a reply the root cannot hold) is raised as
+  // SpreadFailure once the reply of every block sent is received and dropped: every rank
+  // is then ready for the next call, and the caller answers the items again on the root.
+  std::size_t sent = 0, read = 0;
+  const auto drop = [&]()
   {
-    std::array<std::int64_t, 2> head = {0, 0};
-    const std::string reply = RecvBlock(comm_, static_cast<int>(b) + 1, head);
-    take(b, reply, head[0] != 0);
+    for (; read < sent; read++)
+    {
+      DropReply(comm_, static_cast<int>(read) + 1);
+    }
+  };
+  try
+  {
+    for (; sent + 1 < K; sent++)
+    {
+      const std::string block = pack(sent);
+      SendBlock(comm_, static_cast<int>(sent) + 1,
+                {static_cast<std::int64_t>(kind), static_cast<std::int64_t>(block.size())},
+                block);
+    }
+    failures.resize(K);
+    bool failed = false;
+    const std::string own = AnswerBlock(kind, pack(K - 1), failed);
+    take(K - 1, own, failed);
+    while (read < sent)
+    {
+      const std::size_t b = read++;  // its reply is received whole, returned or not
+      std::array<std::int64_t, 2> head = {0, 0};
+      const std::string reply = RecvBlock(comm_, static_cast<int>(b) + 1, head);
+      take(b, reply, head[0] != 0);
+    }
+  }
+  catch (const std::exception &e)
+  {
+    drop();
+    throw SpreadFailure(e.what());
+  }
+  catch (...)
+  {
+    drop();
+    throw SpreadFailure("identification v2 spread: an unknown exception on the root");
   }
   for (const auto &text : failures)  // the first block in the items' order
   {

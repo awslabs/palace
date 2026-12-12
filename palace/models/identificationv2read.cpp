@@ -735,8 +735,8 @@ std::vector<ChainReading> Classify(const StatementInput &input, GuardSink *sink,
   {
     // A chain's reading is a function of X, the chain and its context nodes alone: the
     // chains go over the ranks in calls of at most kSpreadCallBytes, each with its own
-    // numbers, and come back in their order. Where a kernel failed, every chain is read
-    // again below, one by one, so that a stop is raised where the loop raises it.
+    // numbers, and come back in their order. Where a call did not complete, every chain is
+    // read again below, one by one, so that a stop is raised where the loop raises it.
     try
     {
       std::vector<std::string> items;
@@ -757,7 +757,7 @@ std::vector<ChainReading> Classify(const StatementInput &input, GuardSink *sink,
       }
       return out;
     }
-    catch (const SpreadFailure &)
+    catch (const std::exception &)
     {
       out.clear();
     }
