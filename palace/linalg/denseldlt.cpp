@@ -966,7 +966,7 @@ double EliminateFrontBlr(const BlockCyclicGrid &grid, std::vector<T> &F, int nv,
     };
     std::vector<T> factors(static_cast<std::size_t>(b) * b + b),
         work(static_cast<std::size_t>(b) * 64), message, d, e, U, S, mine_t, row_t, col_t,
-        M, N;
+        Ss, M, N;
     std::vector<int> pivots(b + 1), ranks, cnt, dsp, tcnt, tdsp;
     const int lwork = static_cast<int>(work.size());
     double t = MPI_Wtime();
@@ -1251,53 +1251,109 @@ double EliminateFrontBlr(const BlockCyclicGrid &grid, std::vector<T> &F, int nv,
                   [](const Tile &x, const Tile &y) { return x.g < y.g; });
       }
       stage(stages.exchanges);
-      // 7. The rest's lower triangle, by pairs of a row tile I and a column tile J of this
-      // process, gI >= gJ: C_IJ -= U_I (S_I (S_J D)^T) U_J^T, a dense factor the identity.
-      for (const Tile &tj : cols)
+      // 7. The rest's lower triangle, by the column tiles J of this process. The row tiles
+      // I at or below J are the last of its rows below the panel, so that with their S
+      // stacked, M = S_I (S_J D)^T for all of them is one product, N_I = U_I M_I (M_I
+      // itself, I dense), and C(I, J) -= N U_J^T (N, J dense) one product.
       {
-        if (tj.rank == 0)
+        // The row tiles' S stacked (a dense tile's rows), and where each tile's rows begin
+        // in it and among the rows below the panel.
+        std::vector<int> soff(nt + 1, 0), loff(nt + 1, 0);
+        bool dropped = false;
+        for (int i = 0; i < nt; i++)
         {
-          continue;
+          const Tile &ti = tiles[i];
+          MFEM_ASSERT(rows_before(ti.row0) - rk == loff[i],
+                      "The row tiles of a process are not its consecutive rows!");
+          soff[i + 1] = soff[i] + ((ti.rank < 0) ? ti.rows : ti.rank);
+          loff[i + 1] = loff[i] + ti.rows;
+          dropped = dropped || (ti.rank == 0);
         }
-        const T *uj = col_t.data() + tj.u, *sj = col_t.data() + tj.s;
-        const int cj = cols_before(tj.row0), nj = tj.rows,
-                  rj = (tj.rank < 0) ? tj.rows : tj.rank;
-        for (const Tile &ti : tiles)
+        MFEM_ASSERT(loff[nt] == rows, "The row tiles of a process are not all its rows!");
+        const int ns = soff[nt];
+        Ss.resize(static_cast<std::size_t>(ns) * kb);
+        for (int i = 0; i < nt; i++)
         {
-          if (ti.g < tj.g || ti.rank == 0)
+          const int ri = soff[i + 1] - soff[i];
+          for (int j = 0; j < kb && ri > 0; j++)
+          {
+            std::copy_n(row_t.data() + tiles[i].s + static_cast<std::size_t>(ri) * j, ri,
+                        Ss.data() + soff[i] + static_cast<std::size_t>(ns) * j);
+          }
+        }
+        int i0 = 0;
+        for (const Tile &tj : cols)
+        {
+          if (tj.rank == 0)
           {
             continue;
           }
-          const T *ui = row_t.data() + ti.u, *si = row_t.data() + ti.s;
-          const int ri = (ti.rank < 0) ? ti.rows : ti.rank, ni = ti.rows;
-          T *C = F.data() + rows_before(ti.row0) + static_cast<std::size_t>(ld) * cj;
-          // M = S_I (S_J D)^T, ri x rj.
-          M.resize(static_cast<std::size_t>(ri) * rj);
-          Gemm("N", "T", ri, rj, kb, one, si, ri, sj, rj, zero, M.data(), ri);
-          flops += madd * ri * rj * kb;
-          // N = U_I M (or M, I dense), ni x rj.
-          const T *Nn = M.data();
-          if (ti.rank > 0)
+          while (i0 < nt && tiles[i0].g < tj.g)
           {
-            N.resize(static_cast<std::size_t>(ni) * rj);
-            Gemm("N", "N", ni, rj, ri, one, ui, ni, M.data(), ri, zero, N.data(), ni);
-            flops += madd * ni * rj * ri;
-            Nn = N.data();
+            i0++;
           }
-          // C -= N U_J^T (or N, J dense).
+          if (i0 == nt)
+          {
+            break;
+          }
+          const int rs = ns - soff[i0], ls = rows - loff[i0];
+          if (rs == 0)
+          {
+            continue;
+          }
+          const T *uj = col_t.data() + tj.u, *sj = col_t.data() + tj.s;
+          const int cj = cols_before(tj.row0), nj = tj.rows,
+                    rj = (tj.rank < 0) ? tj.rows : tj.rank;
+          // M = S_I (S_J D)^T, rs x rj.
+          M.resize(static_cast<std::size_t>(rs) * rj);
+          Gemm("N", "T", rs, rj, kb, one, Ss.data() + soff[i0], ns, sj, rj, zero, M.data(),
+               rs);
+          flops += madd * rs * rj * kb;
+          // N_I = U_I M_I (M_I, I dense; none, I dropped), ls x rj.
+          if (dropped)
+          {
+            N.assign(static_cast<std::size_t>(ls) * rj, zero);
+          }
+          else
+          {
+            N.resize(static_cast<std::size_t>(ls) * rj);
+          }
+          for (int i = i0; i < nt; i++)
+          {
+            const Tile &ti = tiles[i];
+            const int ri = soff[i + 1] - soff[i], ni = ti.rows;
+            T *Ni = N.data() + (loff[i] - loff[i0]);
+            const T *Mi = M.data() + (soff[i] - soff[i0]);
+            if (ti.rank > 0)
+            {
+              Gemm("N", "N", ni, rj, ri, one, row_t.data() + ti.u, ni, Mi, rs, zero, Ni,
+                   ls);
+              flops += madd * ni * rj * ri;
+            }
+            else if (ti.rank < 0)
+            {
+              for (int c = 0; c < rj; c++)
+              {
+                std::copy_n(Mi + static_cast<std::size_t>(rs) * c, ni,
+                            Ni + static_cast<std::size_t>(ls) * c);
+              }
+            }
+          }
+          // C -= N U_J^T (N, J dense).
+          T *C = F.data() + rk + loff[i0] + static_cast<std::size_t>(ld) * cj;
           if (tj.rank > 0)
           {
-            Gemm("N", "T", ni, nj, rj, minus, Nn, ni, uj, nj, one, C, ld);
-            flops += madd * ni * nj * rj;
+            Gemm("N", "T", ls, nj, rj, minus, N.data(), ls, uj, nj, one, C, ld);
+            flops += madd * ls * nj * rj;
           }
           else
           {
             for (int c = 0; c < nj; c++)
             {
-              for (int q = 0; q < ni; q++)
+              for (int q = 0; q < ls; q++)
               {
                 C[q + static_cast<std::size_t>(ld) * c] -=
-                    Nn[q + static_cast<std::size_t>(ni) * c];
+                    N[q + static_cast<std::size_t>(ls) * c];
               }
             }
           }
