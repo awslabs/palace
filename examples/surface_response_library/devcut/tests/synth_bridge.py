@@ -18,7 +18,8 @@ ATTR = {"ground": 9, "strip": 11, "bridge": 12, "upper": 13}
 SUB, SUB_UP, VAC = 1, 2, 3
 
 
-def make(H=10.0, Y0=0.0, L=10.0, top_split=1, die_x=None, G=None, upper_cells=0, bridge=True, post=None, pedestal=None):
+def make(H=10.0, Y0=0.0, L=10.0, top_split=1, die_x=None, G=None, upper_cells=0, bridge=True, post=None, pedestal=None,
+         leg_from_top=False):
     """(msh2.Mesh, configuration dict) of the device described in the module's text; POST (x, y): one more metal triangle
     of the bridge's attribute, not horizontal (z 0 .. 2) and joined to nothing; PEDESTAL (x, y): one more substrate
     tetrahedron on the cell at (x, y), its apex at z = H (a substrate vertex at the bridge top's z, away from the bridge)."""
@@ -47,8 +48,8 @@ def make(H=10.0, Y0=0.0, L=10.0, top_split=1, die_x=None, G=None, upper_cells=0,
                 quad(ATTR["bridge"], v(x0, y0, H), v(x0 + s, y0, H), v(x0 + s, y0 + t, H), v(x0, y0 + t, H))
         for x in (-L, L):
             for j in range(top_split):
-                quad(ATTR["bridge"], v(x, Y0 + j * t, 0), v(x, Y0 + (j + 1) * t, 0), v(x, Y0 + (j + 1) * t, H),
-                     v(x, Y0 + j * t, H))
+                q = [v(x, Y0 + j * t, 0), v(x, Y0 + (j + 1) * t, 0), v(x, Y0 + (j + 1) * t, H), v(x, Y0 + j * t, H)]
+                quad(ATTR["bridge"], *(q[2:] + q[:2] if leg_from_top else q))   # LEG_FROM_TOP: the top's vertices first
     if post is not None:
         tris.append((ATTR["bridge"], v(post[0], post[1], 0), v(post[0] + 1, post[1], 0), v(post[0], post[1], 2)))
     top = (G + 10.0) if G is not None else 30.0

@@ -50,6 +50,12 @@ class FreePlanes(unittest.TestCase):
                 self.assertEqual([(p["z"], p["triangles"]) for p in free], [(10.0, n)])
                 self.assertAlmostEqual(free[0]["area_um2"], 100.0, places=9)
 
+    def test_a_leg_listed_from_the_top_is_not_a_triangle_of_the_free_plane(self):
+        """only FLAT triangles make a level: legs whose first vertex lies on the top's level are neither counted nor in its
+        area, nor do their feet on the ground make the top substrate-touched."""
+        dev = device.read_device(*synth_bridge.make(H=10.0, leg_from_top=True))
+        self.assertEqual(planes_of(dev)[1], [{"z": 10.0, "triangles": 2, "area_um2": 100.0}])
+
     def test_two_substrates_with_a_bridge_between(self):
         """a second chip (substrate above z = 12, 12 flat triangles on its face) and a bridge at z = 6 on the first: the two
         planes face up and down with their substrates, the bridge's level is the free plane."""
