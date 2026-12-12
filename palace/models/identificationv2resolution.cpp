@@ -454,18 +454,29 @@ Union Uncovered(const Union &a, const Union &b, double q)
   return out;
 }
 
-// Adds to `bound` the weight of every run that overlaps a piece (ruling CN-R42).
+// Adds to `bound` the weight of every held run or run's piece that overlaps a piece; the
+// overlapping pieces of one run add at most that run's whole weight (by Type).
 void AddOverlapping(ServedSetWeight &bound, const std::vector<ServedSetRun> &runs,
                     const Union &pieces)
 {
+  std::map<std::int64_t, std::array<ServedSetWeight, 2>> of_run;  // the sum, the whole
   for (const auto &run : runs)
   {
     const bool overlaps =
         std::any_of(pieces.begin(), pieces.end(), [&run](const auto &x)
                     { return std::min(run.s[1], x[1]) - std::max(run.s[0], x[0]) > 0.0; });
+    auto &into = (run.run >= 0) ? of_run[run.run] : of_run[-1];
+    into[1] = run.whole;
     for (std::size_t t = 0; overlaps && t < bound.size(); t++)
     {
-      bound[t] += run.weight[t];
+      (run.run >= 0 ? into[0][t] : bound[t]) += run.weight[t];
+    }
+  }
+  for (const auto &[index, x] : of_run)
+  {
+    for (std::size_t t = 0; index >= 0 && t < bound.size(); t++)
+    {
+      bound[t] += std::min(x[0][t], x[1][t]);
     }
   }
 }
@@ -554,6 +565,43 @@ void MergeUnion(Union &u, double q)
   u = std::move(out);
 }
 
+// A served run's held pieces of places: per piece [start, end] (the run's places_s, the
+// last ending at s_hi) its weight by Type, |S_kT| of its cautious served sums plus the
+// record's |thin_T| x |S_kT| / |served_T| (the run's thin by the piece's served share);
+// each piece carries its run's index and whole weight |served| + |thin|, the cap of its
+// changed pieces (AddOverlapping). Empty (the run held whole) where the sums are not one a
+// piece of the run, not finite, or a Type's thin has no served value to share it.
+std::vector<ServedSetRun>
+HeldPiecesOf(const StationRun &run, std::int64_t index, const OwnerRecord &o,
+             const std::vector<std::array<double, kServedTypes>> &sums)
+{
+  const auto &starts = run.places_s;
+  bool shared = starts.size() >= 2 && sums.size() == starts.size();
+  ServedSetWeight whole{};
+  for (std::size_t t = 0; t < whole.size(); t++)
+  {
+    whole[t] = std::abs(o.served[t]) + std::abs(o.thin[t]);
+    shared = shared && std::isfinite(whole[t]) && (o.served[t] != 0.0 || o.thin[t] == 0.0);
+    for (const auto &x : sums)
+    {
+      shared = shared && std::isfinite(x[t]);
+    }
+  }
+  std::vector<ServedSetRun> out;
+  for (std::size_t k = 0; shared && k < sums.size(); k++)
+  {
+    ServedSetRun &piece = out.emplace_back();
+    piece.s = {starts[k], (k + 1 < starts.size()) ? starts[k + 1] : run.s_hi};
+    piece.run = index, piece.whole = whole;
+    for (std::size_t t = 0; t < whole.size(); t++)
+    {
+      const double served = std::abs(o.served[t]), s_k = std::abs(sums[k][t]);
+      piece.weight[t] = s_k + ((served > 0.0) ? std::abs(o.thin[t]) * (s_k / served) : 0.0);
+    }
+  }
+  return out;
+}
+
 std::string RecordDigest(const ServedSetRecord &r)
 {
   std::string bytes;
@@ -598,8 +646,10 @@ std::shared_ptr<const ServedSetRecord> ServedSetRecordOf(const ServingRoute &rou
   {
     tier[o.owner] = o.tier;
   }
-  for (const auto &served : solve.records)
+  std::size_t held_pieces = 0;
+  for (std::size_t i = 0; i < solve.records.size(); i++)
   {
+    const ServedRecord &served = solve.records[i];
     const OwnerRecord &o = served.record;
     if (o.field.field != field)
     {
@@ -625,6 +675,17 @@ std::shared_ptr<const ServedSetRecord> ServedSetRecordOf(const ServingRoute &rou
     const StationRun &run = route.handover.runs.at(static_cast<std::size_t>(served.run));
     r->sections[{run.stretch, by, o.word}].push_back({run.s_lo, run.s_hi});
     auto &runs = r->section_runs[{run.stretch, by, o.word}];
+    // A run of two pieces of places or more is held as its pieces, each with its weight.
+    const auto sums = solve.places_pieces.find(i);
+    auto pieces = (sums == solve.places_pieces.end() || o.by == ServedBy::kRaw)
+                      ? std::vector<ServedSetRun>{}
+                      : HeldPiecesOf(run, served.run, o, sums->second);
+    held_pieces += pieces.size();
+    if (!pieces.empty())
+    {
+      runs.insert(runs.end(), pieces.begin(), pieces.end());
+      continue;
+    }
     runs.push_back({{run.s_lo, run.s_hi}, {}});
     add(runs.back().weight);
   }
@@ -652,8 +713,8 @@ std::shared_ptr<const ServedSetRecord> ServedSetRecordOf(const ServingRoute &rou
   Mpi::Print(
       comm,
       "Identification v2 resolution, the served set's held record of part {:d}: {:d} "
-      "owner records, {:d} section intervals, {:d} B\n",
-      field, r->owners.size(), r->Intervals(), r->Bytes());
+      "owner records, {:d} section intervals, {:d} held pieces of places, {:d} B\n",
+      field, r->owners.size(), r->Intervals(), held_pieces, r->Bytes());
   return r;
 }
 
@@ -672,11 +733,14 @@ nlohmann::json ResolutionMetadata(const std::string &route_digest)
   out["WallsQuantile"] = Constant(kWallsQuantile, "rule");
   out["ServedSetEndToleranceR"] = Constant(kServedSetEndToleranceR, "rule");
   out["ServedSetBound"] =
-      "derived, no constant (ruling CN-R42): where the served set changed, the changed "
-      "pieces' own records (|served| + |thin| of the Type: the owner records entering or "
-      "leaving; the runs of both levels overlapping a piece that entered or left, longer "
-      "than ServedSetEndToleranceR) over the row's |U| a doubling, added to the move "
-      "against MaxChangePerDoublingPercent";
+      "derived, no constant: where the served set changed, the changed pieces' own "
+      "records (|served| + |thin| of the Type: the owner records entering or leaving; the "
+      "held runs of both levels, a run of two pieces of places or more by its pieces, "
+      "overlapping a piece that entered or left, longer than ServedSetEndToleranceR; a "
+      "piece's served part the whole station sums of the sub-intervals it overlaps, its "
+      "thin the run's by that share, the changed pieces of one run at most the run's "
+      "whole weight) over the row's |U| a doubling, added to the move against "
+      "MaxChangePerDoublingPercent";
   out["RouteDigest"] = route_digest;
   return out;
 }

@@ -314,6 +314,7 @@ ServedSolve ServeSolvedRun(mfem::ParMesh &mesh, const ServingRoute &route,
       ServeEnergies(mesh, route, plan, run.options, fields, excitation, run.settings,
                     walls.Placements(), 0, walls.Sections());
   out.walls = walls.Readings(served.records);
+  out.places_pieces = walls.PlacesPieces(served.records);
   const SurfaceCells cells =
       CutSurfaceCells(comm, mesh, run.entries, run.density_degree, run.nm_per_unit,
                       root ? route.cells_input.get() : nullptr);
