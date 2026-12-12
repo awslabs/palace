@@ -94,7 +94,7 @@ class TestCauses(unittest.TestCase):
 
     def test_a_stopped_job_keeps_its_word(self):  # MINOR-1: a timeout or a dead worker is not NO-MESH
         for st in ("TIMEOUT", "WORKER-DIED"):
-            w = mock.Mock()
+            w = mock.Mock(far=None)   # the far recipe: none (mesh.Worker's default)
             w.job.return_value = st
             with tempfile.TemporaryDirectory() as d, mock.patch.object(mesh.gates, "main") as g:
                 a = mesh.attempt(w, None, d, "base", (0.01, 0.25, 0.25, 0.5), 1.9)

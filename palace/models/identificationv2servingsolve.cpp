@@ -335,6 +335,7 @@ ServedSolve ServeSolvedRun(mfem::ParMesh &mesh, const ServingRoute &route,
       0, walls.Sections(), {}, {}, placing.on ? &placing.booked : nullptr);
   placing.booked = PlacingBooked();  // read: released
   out.walls = walls.Readings(served.records);
+  out.places_pieces = walls.PlacesPieces(served.records);
   CellClassTable table;
   try
   {
