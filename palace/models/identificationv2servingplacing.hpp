@@ -62,7 +62,9 @@ struct PlacingConstants
 
 // WHERE THE STORED 3D MODELS ARE PLACED (the configuration's "StoredModelPlacing"): by the
 // run's own solved field (kByEnergy: this file's rule) or every one (kAll: the serving
-// without the rule). A run not told otherwise places every one.
+// without the rule). A run's setting is PlacingSettingsOf its configuration, whose default
+// is ResponseCorrection's kStoredModelPlacingDefault; PlacingSettings{} itself (code that
+// reads no configuration) places every one.
 enum class StoredModelPlacing : std::uint8_t
 {
   kByEnergy = 0,
