@@ -4,6 +4,7 @@
 #include "nleps.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <Eigen/Dense>
 #include <mfem.hpp>
 #include "linalg/divfree.hpp"
@@ -651,6 +652,19 @@ int QuasiNewtonSolver::Solve()
     int it = 0, diverged_it = 0, stalled_windows = 0;
     while (true)
     {
+      // A NaN residual fails every test below, so a residual which is not finite ends the
+      // attempt.
+      if (!std::isfinite(res))
+      {
+        if (print > 0)
+        {
+          Mpi::Print(GetComm(),
+                     "Eigenvalue {:d}, Quasi-Newton residual norm not finite after {:d} "
+                     "iterations, {}.\n",
+                     k, it, next_attempt);
+        }
+        return Outcome::FAILED;
+      }
       // End if residual below tolerance, for the extended eigenpair and for the eigenpair
       // (λ, x) of T itself, T(λ) x = u: with deflation, x is not normalized, and ‖x‖ < 1
       // when x lies near the span of the deflated eigenvectors.
