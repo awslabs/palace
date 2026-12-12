@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <limits>
 #include <memory>
@@ -21,6 +22,7 @@
 #include "models/identificationv2field.hpp"
 #include "models/identificationv2library.hpp"
 #include "models/identificationv2ownercellsmesh.hpp"
+#include "models/identificationv2servingenergies.hpp"
 #include "models/identificationv2servingtotals.hpp"
 #include "models/identificationv2walk.hpp"
 #include "models/identificationv2walkmeshtables.hpp"
@@ -31,6 +33,7 @@
 #include "utils/constants.hpp"
 #include "utils/enum_string.hpp"
 #include "utils/iodata.hpp"
+#include "utils/memoryreporting.hpp"
 #include "utils/timer.hpp"
 
 namespace palace::identv2
@@ -68,6 +71,10 @@ nlohmann::json FieldMetadata(const MaxwellFieldRaw &raw, const ServedPartResult 
   s["CoveredShare"] = t.covered_share;
   s["PiecesWithoutD"] = t.pieces_without_d;
   s["DriveOwners"] = drive;
+  if (part.placing)  // PROTOTYPE ONLY (form V3): absent with the key All
+  {
+    s["Placing"] = PlacingJson(*part.placing);
+  }
   for (std::size_t T = 0; T < kServedTypes; T++)
   {
     auto &type = s["Types"][kServedTypeNames[T]];
@@ -212,6 +219,7 @@ MaxwellRunInputs MaxwellRunInputsOf(const IoData &iodata, const ResponseCorrecti
       iodata.boundaries.cracked_attributes.end());
   run.settings.order = iodata.solver.order;
   run.settings.R_um = radius.R_um;
+  run.settings.placing = request.identification_v2_placing;  // PROTOTYPE ONLY (V3)
   run.volt = iodata.units.Dimensionalize<Units::ValueType::VOLTAGE>(1.0);
   run.joule = iodata.units.Dimensionalize<Units::ValueType::ENERGY>(1.0);
   run.options.developer = request.developer;
@@ -385,6 +393,13 @@ MaxwellServing ServeMaxwellRun(
         raw.size(), fields.size()));
   }
   std::vector<MaxwellSolvedField> solved(fields.begin(), fields.end());
+  // THE BATCH'S FIRST ACT (PROTOTYPE, class one): what the solver freed and the process
+  // kept goes back to the system before the serving forms its lists.
+  GiveBackFreedMemory(mesh.GetComm());
+  // The stage lines of this function's own code (log only): PrintServingStageWithParts.
+  auto lap = std::chrono::steady_clock::now();
+  const auto since = [](std::chrono::steady_clock::time_point t)
+  { return std::chrono::duration<double>(std::chrono::steady_clock::now() - t).count(); };
   const MaxwellRunInputs inputs =
       MaxwellRunInputsOf(iodata, request, mat_op, surf, mesh, solved);
   for (std::size_t F = 0; F < solved.size(); F++)
@@ -404,10 +419,36 @@ MaxwellServing ServeMaxwellRun(
       solved[F].raw_entry.push_back(it->second.energy);
     }
   }
+  ServingPartAdd("the run's inputs and the fields' raw energies", since(lap));
+  {
+    // THE EDGE-DISTANCE TREES THIS RANK HOLDS (log only; ruling CP-R39): the segments this
+    // rank keeps of the distinct trees the surface post-processing holds for its
+    // interfaces (a trimmed tree: its kept segments), and the trees' heap bytes.
+    std::set<const EdgeDistanceTree *> seen;
+    double segments = 0.0, bytes = 0.0;
+    for (const auto &[index, data] : surf.eps_surfs)
+    {
+      for (const auto &tree : {data.edge_distance_tree, data.classified_edge_distance_tree})
+      {
+        if (tree && seen.insert(tree.get()).second)
+        {
+          segments += static_cast<double>(tree->KeptSize());
+          bytes += static_cast<double>(tree->HeapBytes());
+        }
+      }
+    }
+    ServingPartAdd("the edge-distance trees' segments held (count)", segments);
+    ServingPartAdd("the edge-distance trees' heap bytes (count)", bytes);
+  }
+  const auto walk_started = std::chrono::steady_clock::now();
   WalkMesh walk(mesh);
+  ServingPartAdd("the walk's mesh tables", since(walk_started));
+  PrintServingStageWithParts(mesh.GetComm(),
+                             "the batch's inputs and the walk's mesh tables", lap);
   MaxwellServing out;
   out.solve = ServeMaxwellSolvedRun(mesh, route, solved, inputs.run, walk, inputs.feet,
                                     inputs.port_points);
+  lap = std::chrono::steady_clock::now();  // that stage prints its own lines
   MPI_Comm comm = mesh.GetComm();
   // L5 on Palace's own raw energies (ruling WM-R58 m1): beyond its bar, a stop on every
   // rank.
@@ -426,6 +467,7 @@ MaxwellServing ServeMaxwellRun(
     }
   }
   StopOnAnyRank(comm, root_error);
+  PrintServingStageWithParts(comm, "L5 and the batch's lines and rows (the root's)", lap);
   return out;
 }
 
@@ -677,6 +719,7 @@ void ServeMaxwellBatch(const IoData &iodata, const ResponseCorrection &request,
                        std::span<const MaxwellFieldRaw> raw,
                        SurfaceParticipationTable &table, MaxwellRunRecord &record)
 {
+  auto lap = std::chrono::steady_clock::now();  // this function's own parts (log only)
   std::map<int, std::string> types;
   for (const auto &[idx, data] : surf.eps_surfs)
   {
@@ -690,9 +733,13 @@ void ServeMaxwellBatch(const IoData &iodata, const ResponseCorrection &request,
       indices.insert(interface);
     }
   }
-  const MaxwellServing served =
-      ServeMaxwellRun(iodata, request, mat_op, surf, mesh, route, fields, raw, types,
-                      surf.GetRegionInterfaces(indices));
+  const std::set<int> regions = surf.GetRegionInterfaces(indices);
+  ServingPartAdd(
+      "the batch's Types and region interfaces (before this line's seconds)",
+      std::chrono::duration<double>(std::chrono::steady_clock::now() - lap).count());
+  const MaxwellServing served = ServeMaxwellRun(iodata, request, mat_op, surf, mesh, route,
+                                                fields, raw, types, regions);
+  lap = std::chrono::steady_clock::now();  // that stage prints its own lines
   // The batch's rows and record on the root; a defect there is told on every rank before
   // the run goes on (ruling WM-R58 m10).
   std::string local_error;
@@ -712,6 +759,9 @@ void ServeMaxwellBatch(const IoData &iodata, const ResponseCorrection &request,
     local_error = std::string("IDENTIFICATION v2 STOP in the Maxwell batch: ") + e.what();
   }
   StopOnAnyRank(mesh.GetComm(), local_error);
+  PrintServingStageWithParts(
+      mesh.GetComm(), "the batch's rows into the table and the run's record (the root's)",
+      lap);
 }
 
 MaxwellFieldBatch::MaxwellFieldBatch(
@@ -723,12 +773,55 @@ MaxwellFieldBatch::MaxwellFieldBatch(
 {
 }
 
+std::size_t MaxwellBatchFields(double headroom_bytes, double field_bytes, double once_bytes,
+                               double share)
+{
+  if (!(headroom_bytes > 0.0) || !(field_bytes > 0.0))
+  {
+    return 1;  // nothing read, or nothing left: one field a batch
+  }
+  const double n = std::floor((share * headroom_bytes - once_bytes) / field_bytes);
+  return !(n >= 1.0) ? 1
+         : n >= static_cast<double>(kMaxwellFieldsPerBatchMost)
+             ? kMaxwellFieldsPerBatchMost
+             : static_cast<std::size_t>(n);
+}
+
 void MaxwellFieldBatch::Add(std::array<std::unique_ptr<mfem::ParGridFunction>, 2> parts,
                             const MaxwellFieldRaw &raw)
 {
+  if (cap == 0)  // the run's first field: the byte law's fields a batch, once
+  {
+    const long field = 8L * (static_cast<long>(parts[0]->Size()) + parts[1]->Size());
+    const NodeHeadroom node = GetNodeHeadroom(mesh.GetComm());
+    const auto most =
+        memory_reporting::ComputeNodeMemoryStats("a held field", field, mesh.GetComm());
+    // One chunk of the stored models in flight on a node: the mean placement's stored
+    // triangles on each of the node's ranks (0: no placement, or nothing read).
+    StoreReadOptions options;
+    options.developer = request.developer;
+    options.run = StoreRunKind::kMaxwell;
+    const double triangles = MeanPlacementTriangles(route, options, mesh.GetComm());
+    const double round = triangles * static_cast<double>(std::max(1L, node.ranks));
+    const double once = round * kChunkBytesLines.once,
+                 pieces = round * 2.0 * kChunkBytesLines.a_part;
+    cap = MaxwellBatchFields(node.bytes, static_cast<double>(most.max) + pieces, once);
+    Mpi::Print(
+        mesh.GetComm(),
+        "Identification v2 Maxwell batch law: the held fields and one chunk of the stored "
+        "models may take 1 / {:.0f} of the headroom at the first field ({:.0f} bytes on "
+        "the node with the least: over the nodes the least total {:.0f}, the resident "
+        "{:.0f} to {:.0f}, the least available {:.0f}; -1: not read); once a batch: "
+        "{:.0f} bytes (the mean placement's {:.0f} stored triangles on each of {} ranks); "
+        "a field: its vectors {} bytes on the node with the most and its line pieces' "
+        "values {:.0f} bytes: {} fields a batch (at most {})\n",
+        1.0 / kHeadroomShare, node.bytes, node.total, node.resident_least,
+        node.resident_most, node.available, once, triangles, node.ranks, most.max, pieces,
+        cap, kMaxwellFieldsPerBatchMost);
+  }
   held.push_back(std::move(parts));
   raw_held.push_back(raw);
-  if (held.size() >= kMaxwellFieldsPerBatch)
+  if (held.size() >= cap)
   {
     Serve();
   }
@@ -749,11 +842,20 @@ void MaxwellFieldBatch::Serve()
       mesh.GetComm(),
       "Identification v2 Maxwell batch: fields {} to {} ({} held of the cap {}: {:.0f} "
       "bytes over the ranks)\n",
-      served, served + held.size() - 1, held.size(), kMaxwellFieldsPerBatch, bytes);
+      served, served + held.size() - 1, held.size(), cap, bytes);
   ServeMaxwellBatch(iodata, request, mat_op, surf, mesh, route, fields, raw_held, table,
                     record);
   served += held.size();
   held.clear(), raw_held.clear();
+  // The batch's lists are freed: their pages go back to the system before the next solves
+  // (a memory step: no value reads it; the bytes into the stage line).
+  const auto started = std::chrono::steady_clock::now();
+  const double given = GiveBackFreedMemory(mesh.GetComm());
+  PrintServingStage(mesh.GetComm(),
+                    fmt::format("the batch's end ({:.3f} GB given back to the system, "
+                                "summed over the ranks)",
+                                given / 1e9),
+                    started);
 }
 
 void MaxwellFieldBatch::Finish()

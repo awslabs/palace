@@ -8,7 +8,9 @@
 #include <stdexcept>
 #include <utility>
 #include "models/identificationv2provider.hpp"
+#include "models/identificationv2readingpack.hpp"
 #include "models/identificationv2sitesprovider.hpp"
+#include "models/identificationv2spread.hpp"
 
 // IDENTIFICATION v2, PACKAGE P3 (design note 7.1-7.4, 13.2; rulings P3-R1 (d), P3-R10,
 // P3-R11, P3-R12): THE CORNER ROWS, THE GRID PER LAYER, THE CONTEXT / FACING READ AND ITS
@@ -156,52 +158,62 @@ namespace
 
 // [PRh:939]'s test: the own corner at x inside the member [a, b] (to 1e-9; on a loop also
 // x + T), Python's short-circuit 'and' / 'or' kept.
-bool OwnCornerOnMember(const Guard &guard, double x, const Member &cl, double T,
+bool OwnCornerOnMember(const Guard &guard, double x, double a, double b, double T,
                        bool closed)
 {
-  return (guard.Cmp(S::kprov_939_47, x, CmpOp::kGe, cl.a - 1e-9, cl.a, -1e-9) &&
-          guard.Cmp(S::kprov_939_47b, x, CmpOp::kLe, cl.b + 1e-9, cl.b, 1e-9)) ||
-         (closed &&
-          guard.Cmp(S::kprov_939_105, x + T, CmpOp::kGe, cl.a - 1e-9, cl.a, -1e-9) &&
-          guard.Cmp(S::kprov_939_105b, x + T, CmpOp::kLe, cl.b + 1e-9, cl.b, 1e-9));
+  return (guard.Cmp(S::kprov_939_47, x, CmpOp::kGe, a - 1e-9, a, -1e-9) &&
+          guard.Cmp(S::kprov_939_47b, x, CmpOp::kLe, b + 1e-9, b, 1e-9)) ||
+         (closed && guard.Cmp(S::kprov_939_105, x + T, CmpOp::kGe, a - 1e-9, a, -1e-9) &&
+          guard.Cmp(S::kprov_939_105b, x + T, CmpOp::kLe, b + 1e-9, b, 1e-9));
 }
 
-}  // namespace
+// The own corners (their s, in the rows' order) on the member [a, b], appended to sq.
+void OwnCornersOnMember(const Guard &guard, std::span<const double> own_s, double a,
+                        double b, double T, bool closed, std::vector<double> &sq)
+{
+  for (const double x : own_s)
+  {
+    if (OwnCornerOnMember(guard, x, a, b, T, closed))
+    {
+      sq.push_back(x);
+    }
+  }
+}
 
-CornerRows UncertainCorners(const Guard &guard, const ChainReading &reading,
-                            const ProviderMap &map, const CornerRows &own,
-                            const StatementCalls &calls)
+// Whether _uncertain_corners reads the members' part [PRh:931] and the seam part
+// [PRh:940] of a chain.
+bool MembersPartRead(const Guard &guard, const ChainReading &reading)
 {
   const auto &at = reading.atoms;
-  std::vector<double> sq;
-  if (!at.null && guard.Cmp(S::kprov_931_28, at.T, CmpOp::kGt, 0.0) &&
-      !reading.clusters.empty())
+  return !at.null && guard.Cmp(S::kprov_931_28, at.T, CmpOp::kGt, 0.0) &&
+         !reading.clusters.empty();
+}
+
+bool SeamPartRead(const Guard &guard, const ChainReading &reading)
+{
+  const auto &at = reading.atoms;
+  return !at.null && guard.Cmp(S::kprov_940_29, at.T, CmpOp::kGt, 0.0);
+}
+
+// every 0.5 R of the chain's section runs inside S-CONC / S-VTX (a corner may appear)
+void SeamCorners(const Guard &guard, const ChainReading &reading,
+                 const StatementCalls &calls, std::vector<double> &sq)
+{
+  const auto q = guard.Arange(S::kprov_941_12, 0.0, reading.atoms.T, 0.5 * kR);
+  const auto o = calls.read(guard, reading, q);
+  for (std::size_t i = 0; i < q.size(); i++)
   {
-    // zip(pm['members'], pm['risks']): the shorter of the two (a window map has no risks)
-    for (std::size_t k = 0; k < std::min(map.members.size(), map.risks.size()); k++)
+    if ((o.mask[i] & (kSeamConc | kSeamVtx)) > 0 && o.code[i] == 0)
     {
-      for (std::size_t i = 0; i < own.Size() && !map.risks[k].empty(); i++)
-      {
-        if (OwnCornerOnMember(guard, own.s[i], map.unrolled[k], at.T, at.closed))
-        {
-          sq.push_back(own.s[i]);
-        }
-      }
+      sq.push_back(q[i]);
     }
   }
-  if (!at.null && guard.Cmp(S::kprov_940_29, at.T, CmpOp::kGt, 0.0))
-  {
-    // every 0.5 R of the chain's section runs inside S-CONC / S-VTX (a corner may appear)
-    const auto q = guard.Arange(S::kprov_941_12, 0.0, at.T, 0.5 * kR);
-    const auto o = calls.read(guard, reading, q);
-    for (std::size_t i = 0; i < q.size(); i++)
-    {
-      if ((o.mask[i] & (kSeamConc | kSeamVtx)) > 0 && o.code[i] == 0)
-      {
-        sq.push_back(q[i]);
-      }
-    }
-  }
+}
+
+// The uncertain rows at the positions sq of a chain.
+CornerRows UncertainRows(const Guard &guard, const ChainReading &reading,
+                         const std::vector<double> &sq)
+{
   CornerRows out;
   out.has_F = false;  // rows (x, y, 90, convex, a vertex, s): the loosest corner
   const auto X = sq.empty() ? std::vector<double>{} : PosTan(guard, reading, sq).X;
@@ -212,6 +224,135 @@ CornerRows UncertainCorners(const Guard &guard, const ChainReading &reading,
     out.ra.push_back(0.0), out.F.push_back(0.0);
   }
   return out;
+}
+
+}  // namespace
+
+CornerRows UncertainCorners(const Guard &guard, const ChainReading &reading,
+                            const ProviderMap &map, const CornerRows &own,
+                            const StatementCalls &calls)
+{
+  const auto &at = reading.atoms;
+  std::vector<double> sq;
+  if (MembersPartRead(guard, reading))
+  {
+    // zip(pm['members'], pm['risks']): the shorter of the two (a window map has no risks)
+    for (std::size_t k = 0; k < std::min(map.members.size(), map.risks.size()); k++)
+    {
+      if (!map.risks[k].empty())
+      {
+        OwnCornersOnMember(guard, std::span<const double>(own.s).first(own.Size()),
+                           map.unrolled[k].a, map.unrolled[k].b, at.T, at.closed, sq);
+      }
+    }
+  }
+  if (SeamPartRead(guard, reading))
+  {
+    SeamCorners(guard, reading, calls, sq);
+  }
+  return UncertainRows(guard, reading, sq);
+}
+
+namespace
+{
+
+// The (member, own corner) tests one item of the members' part carries at most.
+constexpr std::size_t kUncertainPairsAnItem = std::size_t(1) << 20;
+
+}  // namespace
+
+std::vector<CornerRows> UncertainCornersSpread(const RootSpread &spread,
+                                               std::span<const MapChain> chains,
+                                               std::span<const ProviderMap> maps,
+                                               std::span<const CornerRows> own)
+{
+  // A chain's items in the order UncertainCorners appends its positions: the members'
+  // part in blocks of members (each with the chain's corner positions), then the seam
+  // part (the chain's reading).
+  std::vector<std::string> items;
+  std::vector<std::size_t> count(chains.size(), 0);
+  for (std::size_t i = 0; i < chains.size(); i++)
+  {
+    const Guard &guard = *chains[i].guard;
+    const ChainReading &reading = *chains[i].reading;
+    const std::size_t n = own[i].Size();
+    if (MembersPartRead(guard, reading) && n > 0)
+    {
+      std::vector<double> ab;
+      const auto flush = [&]()
+      {
+        if (!ab.empty())
+        {
+          SpreadWriter w;
+          w.Put<std::uint8_t>(0), w.Put<double>(guard.X()), w.Put<double>(reading.atoms.T);
+          w.Put<std::uint8_t>(reading.atoms.closed ? 1 : 0);
+          w.PutRange(own[i].s.data(), n), w.PutVector(ab);
+          items.push_back(std::move(w.out)), count[i]++, ab.clear();
+        }
+      };
+      const std::size_t per = std::max<std::size_t>(1, kUncertainPairsAnItem / n);
+      for (std::size_t k = 0; k < std::min(maps[i].members.size(), maps[i].risks.size());
+           k++)
+      {
+        if (!maps[i].risks[k].empty())
+        {
+          ab.push_back(maps[i].unrolled[k].a), ab.push_back(maps[i].unrolled[k].b);
+          if (ab.size() == 2 * per)
+          {
+            flush();
+          }
+        }
+      }
+      flush();
+    }
+    if (SeamPartRead(guard, reading))
+    {
+      SpreadWriter w;
+      w.Put<std::uint8_t>(1), w.Put<double>(guard.X());
+      PackChainReading(w, reading);
+      items.push_back(std::move(w.out)), count[i]++;
+    }
+  }
+  const std::vector<std::string> replies = spread.Run(SpreadKind::kUncertainCorners, items);
+  std::vector<CornerRows> out;
+  for (std::size_t i = 0, at = 0; i < chains.size(); i++)
+  {
+    std::vector<double> sq;
+    for (std::size_t c = 0; c < count[i]; c++, at++)
+    {
+      SpreadReader in{replies[at]};
+      const std::vector<double> part = in.Vector<double>();
+      sq.insert(sq.end(), part.begin(), part.end());
+    }
+    out.push_back(UncertainRows(*chains[i].guard, *chains[i].reading, sq));
+  }
+  return out;
+}
+
+std::string UncertainCornersKernel(std::string_view item)
+{
+  SpreadReader in{item};
+  const auto part = in.Get<std::uint8_t>();
+  const Guard guard(in.Get<double>());
+  std::vector<double> sq;
+  if (part == 0)
+  {
+    const double T = in.Get<double>();
+    const bool closed = in.Get<std::uint8_t>() != 0;
+    const std::vector<double> own_s = in.Vector<double>(), ab = in.Vector<double>();
+    for (std::size_t k = 0; k + 1 < ab.size(); k += 2)
+    {
+      OwnCornersOnMember(guard, own_s, ab[k], ab[k + 1], T, closed, sq);
+    }
+  }
+  else
+  {
+    const ChainReading reading = UnpackChainReading(in);
+    SeamCorners(guard, reading, ProviderStageCalls(), sq);
+  }
+  SpreadWriter w;
+  w.PutVector(sq);
+  return std::move(w.out);
 }
 
 LayerCorners LayerCornersOf(std::span<const CornerRows> ctx,

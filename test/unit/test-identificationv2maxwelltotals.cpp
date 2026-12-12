@@ -401,6 +401,62 @@ TEST_CASE("IdentificationV2 Maxwell totals: MXT-8c the serving's totals on a who
   const ServedEnergies whole = {MaxwellFieldRecords(parts.records, 2), parts.runs,
                                 parts.covers};
   const CellClassTable t = CellClassTableOf(h, TotalsStations(h), plan, whole, 2);
+  const auto same_table = [](const CellClassTable &a, const CellClassTable &b)
+  {
+    return a.parts == b.parts && a.owner_by == b.owner_by &&
+           a.owner_record_by == b.owner_record_by && a.owner_record == b.owner_record &&
+           a.owner_cover == b.owner_cover && a.run_record == b.run_record &&
+           a.run_raw_off == b.run_raw_off && a.run_end_off == b.run_end_off &&
+           a.run_chain == b.run_chain && a.run_closed == b.run_closed &&
+           a.run_served == b.run_served && a.run_word == b.run_word &&
+           a.run_raw == b.run_raw && a.run_end == b.run_end && a.run_s == b.run_s &&
+           a.covers.size() == b.covers.size();
+  };
+  // ONE FIELD READ IN PLACE (CellClassTableOfField) = the table over that field's records
+  // copied with field 0, its record indices mapped back to the whole list's.
+  for (std::int32_t F = 0; F < 2; F++)
+  {
+    ServedEnergies one;
+    one.runs = whole.runs, one.covers = whole.covers, one.contacts = whole.contacts;
+    std::vector<std::int64_t> index;
+    for (std::size_t k = 0; k < whole.records.size(); k++)
+    {
+      if (whole.records[k].record.field.field == F)
+      {
+        one.records.push_back(whole.records[k]);
+        one.records.back().record.field.field = 0;
+        index.push_back(static_cast<std::int64_t>(k));
+      }
+    }
+    CellClassTable copy = CellClassTableOf(h, TotalsStations(h), plan, one, 1);
+    for (auto *v : {&copy.owner_record, &copy.run_record})
+    {
+      for (auto &k : *v)
+      {
+        k = (k >= 0) ? index.at(static_cast<std::size_t>(k)) : k;
+      }
+    }
+    const CellClassTable at = CellClassTableOfField(h, TotalsStations(h), plan, whole, F);
+    CHECK((!index.empty() && index.size() < whole.records.size()));
+    CHECK(same_table(at, copy));
+  }
+  CHECK_THROWS_AS(CellClassTableOfField(h, TotalsStations(h), plan, whole, -1),
+                  std::invalid_argument);
+  // ANOTHER FIELD ON A KEPT TABLE (CellClassTableSetField) = that field's own table; the
+  // two fields' tables differ (their records' indices).
+  {
+    CellClassTable kept = CellClassTableOfField(h, TotalsStations(h), plan, whole, 0);
+    CHECK(!same_table(kept, CellClassTableOfField(h, TotalsStations(h), plan, whole, 1)));
+    for (const std::int32_t F : {1, 0, 1})
+    {
+      CellClassTableSetField(h, plan, whole, F, kept);
+      CHECK(same_table(kept, CellClassTableOfField(h, TotalsStations(h), plan, whole, F)));
+    }
+    CHECK_THROWS_AS(CellClassTableSetField(h, plan, whole, -1, kept),
+                    std::invalid_argument);
+    CellClassTable two = t;  // a table of two parts: not one field's
+    CHECK_THROWS_AS(CellClassTableSetField(h, plan, whole, 0, two), std::invalid_argument);
+  }
   const std::int32_t raw_label = kClassOwnerWord - 2;  // owner 2: raw by NO-MODEL
   const int scale = owners::ScaleExponent(100.0);
   {

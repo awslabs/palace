@@ -10,6 +10,7 @@
 #include <cmath>
 #include <limits>
 #include <map>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -71,7 +72,7 @@ std::vector<std::vector<double>> ChainCuts(const std::vector<owners::KeptChain> 
                                            const HandOver &handover)
 {
   std::vector<std::vector<double>> cuts(chains.size());
-  for (std::size_t r = 0; r < handover.runs.size(); r++)
+  for (std::size_t r = 0; r < handover.RunCount(); r++)
   {
     const std::int32_t c = table.run_chain[r];
     if (c < 0 || static_cast<std::size_t>(c) >= chains.size())
@@ -199,14 +200,21 @@ std::string DeviceCellRulesStage(MPI_Comm comm, std::size_t f,
 DevicePieces DevicePiecesOf(const owners::BroadcastGeometry &geometry,
                             const CellClassTable &table, const HandOver &handover,
                             std::span<const std::int64_t> owner_row,
-                            const CellClassifier &classify, double to_um)
+                            const CellClassifier &classify, double to_um,
+                            std::span<const std::uint8_t> wanted,
+                            const owners::SegmentGrid *grid_given)
 {
   const owners::OwnerGeometry &g = geometry.g;
-  if (table.run_chain.size() != handover.runs.size() ||
-      table.run_raw_off.size() != handover.runs.size() + 1)
+  if (table.run_chain.size() != handover.RunCount() ||
+      table.run_raw_off.size() != handover.RunCount() + 1)
   {
     DeviceDefect("the class table is not the hand-over's");
   }
+  if (!wanted.empty() && wanted.size() != g.segments.size())
+  {
+    DeviceDefect("the wanted flags are not the segments'");
+  }
+  const auto want = [&wanted](std::size_t s) { return wanted.empty() || wanted[s] != 0; };
   for (const owners::OwnerSegment &s : g.segments)
   {
     if (s.owner < 0 || static_cast<std::size_t>(s.owner) >= geometry.row.size() ||
@@ -226,28 +234,32 @@ DevicePieces DevicePiecesOf(const owners::BroadcastGeometry &geometry,
   for (std::size_t s = 0; s < g.segments.size(); s++)
   {
     const owners::OwnerSegment &seg = g.segments[s];
-    auto &lam = lambda[s];
-    for (const double p : chain_cuts[static_cast<std::size_t>(seg.chain)])
+    first_piece[s] = last_piece[s] = -1;  // a segment not wanted: no piece
+    if (want(s))
     {
-      if (seg.t0 < p && p < seg.t1)
+      auto &lam = lambda[s];
+      for (const double p : chain_cuts[static_cast<std::size_t>(seg.chain)])
       {
-        lam.push_back((p - seg.t0) / (seg.t1 - seg.t0));
+        if (seg.t0 < p && p < seg.t1)
+        {
+          lam.push_back((p - seg.t0) / (seg.t1 - seg.t0));
+        }
       }
+      lam.push_back(0.0);
+      lam.push_back(1.0);
+      std::sort(lam.begin(), lam.end());
+      lam.erase(std::unique(lam.begin(), lam.end()), lam.end());
+      const std::int32_t label = owners::SampleLabelOf(geometry, seg.owner);
+      first_piece[s] = static_cast<std::int64_t>(out.pieces.size());
+      for (std::size_t i = 0; i + 1 < lam.size(); i++)
+      {
+        DevicePiece &piece = out.pieces.emplace_back();
+        piece.segment = static_cast<std::int64_t>(s), piece.owner = seg.owner;
+        piece.first = Along(seg, lam[i]), piece.last = Along(seg, lam[i + 1]);
+        piece.key = classify.Key(label, Along(seg, 0.5 * (lam[i] + lam[i + 1])));
+      }
+      last_piece[s] = static_cast<std::int64_t>(out.pieces.size()) - 1;
     }
-    lam.push_back(0.0);
-    lam.push_back(1.0);
-    std::sort(lam.begin(), lam.end());
-    lam.erase(std::unique(lam.begin(), lam.end()), lam.end());
-    const std::int32_t label = owners::SampleLabelOf(geometry, seg.owner);
-    first_piece[s] = static_cast<std::int64_t>(out.pieces.size());
-    for (std::size_t i = 0; i + 1 < lam.size(); i++)
-    {
-      DevicePiece &piece = out.pieces.emplace_back();
-      piece.segment = static_cast<std::int64_t>(s), piece.owner = seg.owner;
-      piece.first = Along(seg, lam[i]), piece.last = Along(seg, lam[i + 1]);
-      piece.key = classify.Key(label, Along(seg, 0.5 * (lam[i] + lam[i + 1])));
-    }
-    last_piece[s] = static_cast<std::int64_t>(out.pieces.size()) - 1;
     const auto [it, fresh] =
         of_piece.try_emplace({seg.chain, seg.piece}, std::array<std::size_t, 2>{s, s});
     if (!fresh && seg.t0 < g.segments[it->second[0]].t0)
@@ -261,7 +273,12 @@ DevicePieces DevicePiecesOf(const owners::BroadcastGeometry &geometry,
   }
   // The sites: an open chain's ends and the convex kept nodes, each with its adjacent
   // pieces.
-  const owners::SegmentGrid grid(g.segments, g.R);
+  std::optional<owners::SegmentGrid> own_grid;  // none given: over all segments
+  if (grid_given == nullptr)
+  {
+    own_grid.emplace(g.segments, g.R);
+  }
+  const owners::SegmentGrid &grid = (grid_given != nullptr) ? *grid_given : *own_grid;
   for (std::size_t c = 0; c < g.chains.size(); c++)
   {
     const owners::KeptChain &chain = g.chains[c];
@@ -273,22 +290,35 @@ DevicePieces DevicePiecesOf(const owners::BroadcastGeometry &geometry,
       {
         continue;
       }
-      DeviceSite &site = out.sites.emplace_back();
-      site.x = chain.x[v];
-      const owners::PointOwner po = owners::OwnerOfPoint(g, grid, site.x);
-      site.key = classify.Key(owners::SampleLabelOf(geometry, po.owner), site.x);
+      // The adjacent segments the whole list gives this node (-1: none).
       const auto ci = static_cast<std::int32_t>(c);
+      std::int64_t in_segment = -1, out_segment = -1;
       if (pieces > 0 && (chain.closed || v > 0))
       {
         const auto k = static_cast<std::int32_t>((v + pieces - 1) % pieces);
         const auto it = of_piece.find({ci, k});
-        site.in = (it == of_piece.end()) ? -1 : last_piece[it->second[1]];
+        in_segment = (it == of_piece.end()) ? -1 : static_cast<std::int64_t>(it->second[1]);
       }
       if (pieces > 0 && (chain.closed || v < pieces))
       {
         const auto it = of_piece.find({ci, static_cast<std::int32_t>(v % pieces)});
-        site.out = (it == of_piece.end()) ? -1 : first_piece[it->second[0]];
+        out_segment =
+            (it == of_piece.end()) ? -1 : static_cast<std::int64_t>(it->second[0]);
       }
+      if (!wanted.empty() &&
+          ((in_segment < 0 && out_segment < 0) ||
+           (in_segment >= 0 && !want(static_cast<std::size_t>(in_segment))) ||
+           (out_segment >= 0 && !want(static_cast<std::size_t>(out_segment)))))
+      {
+        continue;  // a cut list: a site only where its adjacent segments are wanted
+      }
+      DeviceSite &site = out.sites.emplace_back();
+      site.x = chain.x[v];
+      const owners::PointOwner po = owners::OwnerOfPoint(g, grid, site.x);
+      site.key = classify.Key(owners::SampleLabelOf(geometry, po.owner), site.x);
+      site.in = (in_segment < 0) ? -1 : last_piece[static_cast<std::size_t>(in_segment)];
+      site.out =
+          (out_segment < 0) ? -1 : first_piece[static_cast<std::size_t>(out_segment)];
     }
   }
   return out;
@@ -372,6 +402,68 @@ DeviceCells DeviceCellsAt(const DevicePieces &pieces, const CellClassifier &clas
   return cells;
 }
 
+std::vector<std::uint8_t> DeviceSegmentsWanted(const owners::BroadcastGeometry &geometry,
+                                               const mfem::ParMesh &mesh)
+{
+  const owners::OwnerGeometry &g = geometry.g;
+  // A scale no smaller than any list's cut from these segments (its ends lie on them; a
+  // point site is a kept node).
+  double scale = 1.0;
+  for (const owners::OwnerSegment &s : g.segments)
+  {
+    for (int d = 0; d < 3; d++)
+    {
+      scale = std::max({scale, std::abs(s.a[d]), std::abs(s.b[d])});
+    }
+  }
+  for (const owners::KeptChain &chain : g.chains)
+  {
+    for (const Point3 &x : chain.x)
+    {
+      scale = std::max({scale, std::abs(x[0]), std::abs(x[1]), std::abs(x[2])});
+    }
+  }
+  scale *= 1.0 + 1e-6;
+  const cutcell::ElementsReach reach = cutcell::ElementsReachOf(mesh, g.R, g.delta, scale);
+  const double m = reach.reach + 1e-6 * scale;
+  std::vector<std::uint8_t> wanted(g.segments.size(), 1);
+  for (std::size_t s = 0; s < g.segments.size(); s++)
+  {
+    const owners::OwnerSegment &seg = g.segments[s];
+    for (int d = 0; d < reach.dim; d++)
+    {
+      if (std::max(seg.a[d], seg.b[d]) < reach.lo[d] - m ||
+          std::min(seg.a[d], seg.b[d]) > reach.hi[d] + m)
+      {
+        wanted[s] = 0;  // also every segment of a rank with no element (lo > hi)
+      }
+    }
+  }
+  return wanted;
+}
+
+void ShareWholeDeviceCells(MPI_Comm comm, DeviceCells &cells, int dim)
+{
+  const bool root = Mpi::Root(comm);
+  double scale = root ? cutcell::SegmentsScale(cells.segments, dim) : 0.0;
+  auto n = static_cast<std::int64_t>(root ? cells.slots.size() : 0);
+  if (root && cells.record.size() != cells.slots.size())
+  {
+    n = -1;  // told on every rank below
+  }
+  Mpi::Broadcast(1, &n, 0, comm);
+  Mpi::Broadcast(1, &scale, 0, comm);
+  if (n < 0)
+  {
+    DeviceDefect("the root's slots and records differ in count");
+  }
+  cells.slots.resize(static_cast<std::size_t>(n));
+  cells.record.resize(static_cast<std::size_t>(n));
+  Mpi::BroadcastLarge(n, cells.slots.data(), 0, comm);
+  Mpi::BroadcastLarge(n, cells.record.data(), 0, comm);
+  cells.scale = scale;
+}
+
 bool SameCellGeometry(const DeviceCells &a, const DeviceCells &b)
 {
   const auto same = [](double x, double y)
@@ -437,9 +529,12 @@ cutcell::PartitionCellRules DeviceCellRules(const mfem::ParFiniteElementSpace &f
                                             bool axisymmetric)
 {
   const auto started = std::chrono::steady_clock::now();  // its stage line (WR-R34 (2))
-  auto rules =
-      cutcell::BuildPartitionCellRules(fespace, cells.segments, cells.radius,
-                                       cells.tie_tolerance, cells.slots, axisymmetric);
+  const double heap = ServingHeapBytes()[0];              // log only: the rules' bytes
+  auto rules = cutcell::BuildPartitionCellRules(fespace, cells.segments, cells.radius,
+                                                cells.tie_tolerance, cells.slots,
+                                                axisymmetric, cells.scale);
+  ServingPartAdd(fmt::format("part {}'s rules bytes (count)", f),
+                 ServingHeapBytes()[0] - heap);
   MPI_Comm comm = fespace.GetComm();
   PrintServingStage(comm, DeviceCellRulesStage(comm, f, rules.work), started);
   return rules;
@@ -452,9 +547,12 @@ cutcell::PartitionCellRules DeviceCellRules(const mfem::ParFiniteElementSpace &f
                                             bool axisymmetric)
 {
   const auto started = std::chrono::steady_clock::now();  // its stage line (WR-R34 (2))
+  const double heap = ServingHeapBytes()[0];              // log only: the rules' bytes
   auto rules = cutcell::RebuildPartitionCellRules(
       fespace, cells.segments, cells.radius, cells.tie_tolerance, cells.slots,
-      std::move(held), held_cells.segments, held_cells.slots, axisymmetric);
+      std::move(held), held_cells.segments, held_cells.slots, axisymmetric, cells.scale);
+  ServingPartAdd(fmt::format("part {}'s rules bytes, net of the held part's (count)", f),
+                 ServingHeapBytes()[0] - heap);
   MPI_Comm comm = fespace.GetComm();
   PrintServingStage(comm, DeviceCellRulesStage(comm, f, rules.work), started);
   return rules;

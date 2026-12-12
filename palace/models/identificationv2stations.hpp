@@ -210,6 +210,14 @@ std::vector<std::int64_t> StretchWork(const std::vector<SectionStretch> &stretch
 // per stretch of the list: OwnerBlocks's); the owner makes the breakpoints
 // (StationBreakpoints) and the stations (MakeStations at `order`, the device field's). Per
 // stretch of the list, on its owner rank (elsewhere empty). Collective.
+// A RANK ITS OWN RUNS: with `global` given, the list is this rank's PART of the run's
+// whole list: its own stretches and every stretch a vertex of its mesh can meet (those
+// whose StretchVertexBox meets its MeshVertexBox; of these the polyline and the span alone
+// are read), in the whole list's order, global[i] the index of stretch i there (strictly
+// increasing; a vertex's message names its stretch by it). The stations of a rank's own
+// stretches are those of the whole list on every rank, bit for bit: a stretch left out of
+// a rank's part passes the box test of none of its vertices. A message naming a stretch
+// its owner does not hold stops the run on every rank (std::logic_error).
 struct StretchStations
 {
   std::vector<double> breakpoints;
@@ -218,7 +226,14 @@ struct StretchStations
 std::vector<StretchStations> StationsOnMesh(mfem::ParMesh &mesh,
                                             const std::vector<SectionStretch> &stretches,
                                             std::span<const int> rank_of, int order,
-                                            double length_scale, double tau);
+                                            double length_scale, double tau,
+                                            std::span<const std::int64_t> global = {});
+// The box StationsOnMesh tests a vertex against before a stretch's polyline is read: the
+// polyline's hull widened by `tau` (um; x y z low, then high; +inf / -inf with no point).
+std::array<double, 6> StretchVertexBox(std::span<const double> polyline, double tau);
+// The hull of this rank's mesh vertices as StationsOnMesh reads them (WalkVertex over
+// `length_scale`: um; low, then high; +inf / -inf on a rank with no vertex).
+std::array<double, 6> MeshVertexBox(mfem::ParMesh &mesh, double length_scale);
 
 // THE 1D WALK'S SETTINGS (the lane's contract 5; mesh units): tau = kInFaceToleranceOverR R
 // (the seeds' and the probes' offsets 2 tau), delta_out = kDeltaOutOverR R (the box reach
@@ -228,7 +243,13 @@ std::vector<StretchStations> StationsOnMesh(mfem::ParMesh &mesh,
 struct StationWalkSettings
 {
   double tau = 0.0, delta_out = 0.0, length_scale = 1.0, t_um = 0.0;
+  // THE PASS'S VALUES IN ROUNDS (a memory law, not physics; no value depends on it): the
+  // bytes a rank's round of piece values may take (ApplySectionsAtStations); 0: one round.
+  double round_bytes = 0.0;
 };
+// What a wall piece's record costs while its round is in flight: its bytes on the cell's
+// rank, as received, and in the owner's sorted list.
+inline constexpr double kPassRecordCopies = 3.0;
 
 // ONE STATION AT ONE FIELD (design note 4.1, 7.4): the load b (one value a knot; emptied
 // once the K-vector is formed from it: Q3, ruling WR-R58), the
@@ -312,6 +333,14 @@ struct SectionIntegrand
                      const std::array<double, 3> &p0, const std::array<double, 3> &p1,
                      std::span<double> values)>
       piece;
+  // A piece's values of EVERY field at once (optional; called in place of `piece` when
+  // set): values[f * ip.size() + q] = `piece`'s value of fields[f] at ip[q], bit for bit
+  // (the element's shapes evaluated once a point for every field).
+  std::function<void(std::span<const mfem::ParGridFunction *const> fields, int cell,
+                     std::span<const mfem::IntegrationPoint> ip,
+                     const std::array<double, 3> &p0, const std::array<double, 3> &p1,
+                     std::span<double> values)>
+      pieces;
   std::function<void(std::size_t app, std::size_t j, std::size_t field,
                      const StoredBuild &build, std::span<const WallSubSegment> subs,
                      std::span<const double> lengths,

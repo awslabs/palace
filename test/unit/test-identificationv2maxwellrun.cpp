@@ -708,3 +708,53 @@ TEST_CASE_METHOD(
     CHECK(served.rows.empty());
   }
 }
+
+TEST_CASE("IdentificationV2 Maxwell run THE BATCH LAW: the held fields' share of a node's "
+          "headroom gives the fields a batch, within one and its most",
+          "[identificationv2][Serial]")
+{
+  // MaxwellBatchFields: floor((kHeadroomShare x headroom - once) / field), at least 1, at
+  // most kMaxwellFieldsPerBatchMost; 1 when a number is missing (zero, negative: the
+  // headroom not read; not a number).
+  const double GiB = 1073741824.0, MiB = 1048576.0;
+  CHECK(kHeadroomShare == 1.0 / 12.0);
+  CHECK(MaxwellBatchFields(42.0 * GiB, 1.0 * GiB) == 3);  // 3.5: the floor
+  CHECK(MaxwellBatchFields(47.9 * GiB, 1.0 * GiB) == 3);  // floor, never above
+  CHECK(MaxwellBatchFields(54.0 * GiB, 1.0 * GiB) == 4);
+  CHECK(MaxwellBatchFields(18.0 * GiB, 1.0 * GiB) == 1);
+  CHECK(MaxwellBatchFields(6.0 * GiB, 1.0 * GiB) == 1);  // below one: one field a batch
+  CHECK(MaxwellBatchFields(131.0 * GiB, 92.0 * MiB) == kMaxwellFieldsPerBatchMost);
+  CHECK(MaxwellBatchFields(1.0e300, 1.0e-300) == kMaxwellFieldsPerBatchMost);
+  REQUIRE(kMaxwellFieldsPerBatchMost == 16);
+  CHECK(MaxwellBatchFields(186.0 * MiB, MiB) == 15);  // 15.5: the floor
+  CHECK(MaxwellBatchFields(198.0 * MiB, MiB) == 16);  // 16.5: the most
+  CHECK(MaxwellBatchFields(1980.0 * MiB, MiB) == 16);
+  // WITH ONE CHUNK OF THE STORED MODELS: floor((share x headroom - once) / field): the
+  // second chip's counts (once 6.098 GB; a field 1.4316 GB) on its node (a headroom of
+  // 1.45e12 bytes: 80 fields fit: the most) and on smaller nodes.
+  const double once = 6.098e9, field = 1.4316e9;
+  CHECK(MaxwellBatchFields(1.45e12, field, once) == 16);
+  CHECK(MaxwellBatchFields(330.0 * GiB, field, once) == 16);  // 16.4
+  CHECK(MaxwellBatchFields(320.0 * GiB, field, once) == 15);  // 15.7
+  CHECK(MaxwellBatchFields(120.0 * GiB, field, once) == 3);   // 3.2
+  CHECK(MaxwellBatchFields(90.0 * GiB, field, once) == 1);    // 1.4
+  CHECK(MaxwellBatchFields(80.0 * GiB, field, once) == 1);    // 0.7: one field a batch
+  CHECK(MaxwellBatchFields(60.0 * GiB, field, once) == 1);    // once beyond the share
+  CHECK(MaxwellBatchFields(66.0 * GiB, 1.0 * GiB, 1.0 * GiB) == 4);  // 4.5
+  // IT GROWS WHEN THE RUN HOLDS LESS (a share of the resident memory shrank with every
+  // saving: three fields a batch became one): a node of 256 GiB, the run's resident
+  // memory at the first field 180, 130 and 50 GiB.
+  CHECK(MaxwellBatchFields(HeadroomBytes(256.0 * GiB, 180.0 * GiB, 0.0), field, once) == 1);
+  CHECK(MaxwellBatchFields(HeadroomBytes(256.0 * GiB, 130.0 * GiB, 0.0), field, once) == 3);
+  CHECK(MaxwellBatchFields(HeadroomBytes(256.0 * GiB, 50.0 * GiB, 0.0), field, once) == 8);
+  // A share given by the caller.
+  CHECK(MaxwellBatchFields(199.0 * GiB, 1.43e9, 6.1e9, 0.10) == 10);
+  CHECK(MaxwellBatchFields(199.0 * GiB, 0.84e9, 6.1e9, 0.10) == 16);  // 18.2: the most
+  CHECK(MaxwellBatchFields(199.0 * GiB, 1.43e9, 0.0, 0.05) == 7);
+  CHECK(MaxwellBatchFields(199.0 * GiB, 1.43e9, 30.0e9, 0.10) == 1);  // once beyond it
+  for (const double bad : {0.0, -1.0, std::numeric_limits<double>::quiet_NaN()})
+  {
+    CHECK(MaxwellBatchFields(bad, MiB) == 1);
+    CHECK(MaxwellBatchFields(GiB, bad) == 1);
+  }
+}

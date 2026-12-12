@@ -5,6 +5,7 @@
 #include <array>
 #include <cmath>
 #include <functional>
+#include <limits>
 #include <map>
 #include <memory>
 #include <string>
@@ -1421,6 +1422,120 @@ TEST_CASE("IdentificationV2 serving THE CELL FORM'S STORED SIDE: a^T D a over th
   CHECK_THROWS_AS(OwnedCellEnergy(held.builds.at(kOneGroup).cell,
                                   out[0].fields[0].amplitudes, std::vector<int>{0}),
                   std::logic_error);
+}
+
+TEST_CASE("IdentificationV2 serving THE CHUNK'S BYTES: a rank's chunk in stored triangles "
+          "from its bytes and the batch's field parts",
+          "[identificationv2][Serial]")
+{
+  // ChunkTriangleBudget: floor(rank_bytes / (once + a_part x parts)), at least 1, never
+  // above the settings' budget; the settings' budget where nothing is measured or where
+  // it is below one (every placement a chunk of its own).
+  const double MiB = 1048576.0;
+  REQUIRE((kChunkBytesLines.once == 2048.0 && kChunkBytesLines.a_part == 224.0));
+  CHECK(ChunkTriangleBudget(1000000, 2, kChunkBytesLines, 36.5 * MiB) == 15333);
+  CHECK(ChunkTriangleBudget(1000000, 6, kChunkBytesLines, 36.5 * MiB) == 11283);
+  CHECK(ChunkTriangleBudget(1000000, 1, kChunkBytesProjected, 944.0e6) == 1000000);
+  CHECK(ChunkTriangleBudget(1000000, 1, kChunkBytesProjected, 943.0e3) == 998);
+  CHECK(ChunkTriangleBudget(1000000, 64, kChunkBytesLines, 1000.0) == 1);
+  CHECK(ChunkTriangleBudget(5, 2, kChunkBytesLines, 1.0e12) == 5);
+  CHECK(ChunkTriangleBudget(0, 2, kChunkBytesLines, 1.0e9) == 0);
+  for (const double bad : {0.0, -1.0, std::numeric_limits<double>::quiet_NaN()})
+  {
+    CHECK(ChunkTriangleBudget(1000, 2, kChunkBytesLines, bad) == 1000);
+  }
+}
+
+TEST_CASE("IdentificationV2 serving THE HEADROOM: the byte laws' base is what a node can "
+          "still take, and a rank's chunk its share of it under the ceiling",
+          "[identificationv2][Serial][Parallel]")
+{
+  const double GiB = 1073741824.0, MiB = 1048576.0;
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  // HeadroomBytes: the total less the resident, never above the available when that was
+  // read (positive), never below 0; -1 when the total was not read.
+  CHECK(HeadroomBytes(256.0 * GiB, 100.0 * GiB, 0.0) == 156.0 * GiB);
+  CHECK(HeadroomBytes(256.0 * GiB, 100.0 * GiB, 150.0 * GiB) == 150.0 * GiB);
+  CHECK(HeadroomBytes(256.0 * GiB, 100.0 * GiB, 200.0 * GiB) == 156.0 * GiB);
+  CHECK(HeadroomBytes(256.0 * GiB, 100.0 * GiB, -1.0) == 156.0 * GiB);
+  CHECK(HeadroomBytes(256.0 * GiB, 100.0 * GiB, nan) == 156.0 * GiB);
+  CHECK(HeadroomBytes(256.0 * GiB, 300.0 * GiB, 0.0) == 0.0);  // a full node: known, 0
+  CHECK(HeadroomBytes(256.0 * GiB, -5.0, 0.0) == 256.0 * GiB);
+  for (const double bad : {0.0, -1.0, nan})
+  {
+    CHECK(HeadroomBytes(bad, 1.0 * GiB, 1.0 * GiB) == -1.0);
+  }
+  // IT GROWS WHEN THE RUN HOLDS LESS (the second chip's node; the resident memory at the
+  // first field before and after the route's savings).
+  CHECK(HeadroomBytes(1485.0 * GiB, 87.1e9, 0.0) >
+        HeadroomBytes(1485.0 * GiB, 154.8e9, 0.0));
+  // ChunkRankBytes: the run's scale a rank (kChunkResidentShare of the node's resident
+  // memory over its ranks), at least kChunkBytesLeast, never above kHeadroomShare of the
+  // headroom over the ranks when that is known, at least one byte.
+  REQUIRE((kHeadroomShare == 1.0 / 12.0 && kChunkResidentShare == 0.05 &&
+           kChunkBytesLeast == 64.0 * MiB));
+  // THE FLOOR: the second chip's node, whatever the run holds (23 to 53 MB by its scale).
+  for (const double resident : {87.1e9, 154.8e9, 204.0e9, 0.0, -5.0, nan})
+  {
+    CHECK(ChunkRankBytes(1400.0 * GiB, resident, 192) == kChunkBytesLeast);
+  }
+  // THE RUN'S SCALE: a node holding 400 GB on 192 ranks; one rank holding 9.56 GB.
+  CHECK(ChunkRankBytes(1400.0 * GiB, 400.0e9, 192) ==
+        kChunkResidentShare * 400.0e9 / 192.0);
+  CHECK(ChunkRankBytes(1400.0 * GiB, 400.0e9, 192) > 99.0 * MiB);
+  CHECK(ChunkRankBytes(370.0e9, 9557667840.0, 1) == kChunkResidentShare * 9557667840.0);
+  // THE BOUND: the headroom's share wins over the scale and over the floor.
+  CHECK(ChunkRankBytes(96.0 * GiB, 400.0e9, 192) == kHeadroomShare * (96.0 * GiB) / 192.0);
+  CHECK(ChunkRankBytes(96.0 * GiB, 0.0, 192) < 43.0 * MiB);        // 42.7 MiB
+  CHECK(ChunkRankBytes(96.0 * GiB, 0.0, 96) == kChunkBytesLeast);  // 85.3 MiB: the floor
+  CHECK(ChunkRankBytes(120.0 * MiB, 0.0, 0) == kHeadroomShare * (120.0 * MiB));  // one rank
+  CHECK(ChunkRankBytes(120.0 * MiB, 0.0, -3) == kHeadroomShare * (120.0 * MiB));
+  CHECK(ChunkRankBytes(0.0, 400.0e9, 192) == 1.0);  // a full node: a chunk of one triangle
+  CHECK(ChunkRankBytes(100.0, 87.1e9, 192) == 1.0);
+  for (const double unknown : {-1.0, nan})  // the headroom not read: no bound
+  {
+    CHECK(ChunkRankBytes(unknown, 87.1e9, 192) == kChunkBytesLeast);
+    CHECK(ChunkRankBytes(unknown, 400.0e9, 192) == kChunkResidentShare * 400.0e9 / 192.0);
+  }
+  // THE CHUNK IN STORED TRIANGLES FROM IT: the floor at a driven batch of three fields
+  // (6 parts) and at four modes (8 parts); a full node: every placement its own chunk.
+  CHECK(ChunkTriangleBudget(1000000, 6, kChunkBytesLines, kChunkBytesLeast) == 19784);
+  CHECK(ChunkTriangleBudget(1000000, 8, kChunkBytesLines, kChunkBytesLeast) == 17476);
+  CHECK(ChunkTriangleBudget(1000000, 6, kChunkBytesLines,
+                            ChunkRankBytes(0.0, 87.1e9, 192)) == 1);
+  // GetNodeHeadroom (collective): the same numbers on every rank; the headroom inside
+  // the least total and the least available; on one node it is HeadroomBytes of the
+  // node's three numbers.
+  const NodeHeadroom node = GetNodeHeadroom(MPI_COMM_WORLD);
+  const int np = Mpi::Size(MPI_COMM_WORLD);
+  double least[6] = {node.bytes,          node.total,     node.resident_most,
+                     node.resident_least, node.available, static_cast<double>(node.ranks)};
+  double most[6] = {least[0], least[1], least[2], least[3], least[4], least[5]};
+  Mpi::GlobalMin(6, least, MPI_COMM_WORLD);
+  Mpi::GlobalMax(6, most, MPI_COMM_WORLD);
+  for (int i = 0; i < 6; i++)
+  {
+    CHECK(least[i] == most[i]);
+  }
+  CHECK((node.ranks >= 1 && node.ranks <= np));
+  CHECK((node.resident_least > 0.0 && node.resident_least <= node.resident_most));
+  if (node.total > 0.0)  // read on every node
+  {
+    CHECK((node.bytes >= 0.0 && node.bytes <= node.total));
+    if (node.available > 0.0)
+    {
+      CHECK(node.bytes <= node.available);
+    }
+    if (node.ranks == np)  // one node
+    {
+      CHECK(node.resident_least == node.resident_most);
+      CHECK(node.bytes == HeadroomBytes(node.total, node.resident_most, node.available));
+    }
+  }
+  else
+  {
+    CHECK(node.bytes == -1.0);
+  }
 }
 
 }  // namespace palace::identv2

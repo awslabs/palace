@@ -7,6 +7,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <map>
 #include <optional>
@@ -18,6 +19,7 @@
 #include "models/identificationv2field.hpp"
 #include "models/identificationv2servingcells.hpp"
 #include "models/identificationv2servingenergies.hpp"
+#include "models/identificationv2servingplacing.hpp"
 #include "models/identificationv2servingtotals.hpp"
 
 namespace mfem
@@ -97,6 +99,17 @@ std::optional<MaRecord> MaRecordOf(const nlohmann::json &entry);
 // THE BUILD OF A SERVED RECORD: a run's (record.run >= 0) ServedRun::build; a stored-model
 // owner's own record its cover's taken candidate's build. std::logic_error: none found.
 const std::string &ServedBuildOf(const ServedRecord &record, const ServedEnergies &served);
+// THE MA RECORDS OF THE SERVED BUILDS, READ OVER THE RANKS AND KEPT FOR THE RUN: the root's
+// distinct served builds (RecordServed; ServedBuildOf) that are not kept yet are dealt over
+// the ranks in the order they are met (the i-th to rank i mod P); each rank reads its
+// builds' entries, JSON only (ReadStoredBuild; MaRecordOf), and the root keeps every record
+// by build name for the run's later calls on the same store (a build's record is the
+// library's). Returns the kept records (the root's; empty elsewhere). A build that is not
+// in the index or is refused at this read, on any rank, is told on every rank. Its stage
+// line. Collective.
+const std::map<std::string, std::optional<MaRecord>> &
+ServedMaRecords(MPI_Comm comm, const ServingRoute &route, const StoreReadOptions &options,
+                const ServedEnergies &served);
 // MA'S NUMBERS OF PART f from the root's records after V2TotalsOf (record.thin[MA] is
 // theta_MA(k)) and the ledger of that part (theta_e(k) per MA entry e: slot e, a boxed
 // entry's slot n + e): `ma` by
@@ -116,6 +129,21 @@ void AddSectionContactCounts(std::span<const ServedRun> runs, std::size_t f,
 // THE SERVING OF ONE PART ON THE ROOT: its totals (V2TotalsOf, then ConsistentTotalOf), its
 // per-entry rows, the ledgers' identities (against P4's own ledger of the cut), the device
 // cells' boundary wedges, MA's numbers and the contact check's counts.
+// PROTOTYPE ONLY (form V3): WHAT THE RUN SAYS OF A FIELD'S PLACING (the root's; the
+// field's block of palace.json and a log line; absent with the key All). `all_why` not
+// empty: every placement placed and booked, why. Else: the 3D owners, those the line kept
+// and the sample took, the placements of the field's batch (the union of its fields'
+// sets), the key's near-edge energy N_T and the thin energy not placed a Type, and THE
+// ESTIMATE D +- s (EstimateNotPlaced; the run prints 5 s) of what the owners not placed
+// would have added to the Type's corrected total.
+struct FieldPlacingSummary
+{
+  int mode = kPlacingAll;
+  std::string all_why;
+  std::int64_t owners = 0, kept = 0, sampled = 0, batch_placed = 0;
+  std::array<double, kServedTypes> near_edge{}, thin_not_placed{}, D{}, s{};
+};
+
 struct ServedPartResult
 {
   V2Totals totals;
@@ -124,7 +152,53 @@ struct ServedPartResult
   std::int64_t boundary_wedges = 0;
   MaServed ma;
   ContactCounts contacts;
+  std::optional<FieldPlacingSummary> placing;  // PROTOTYPE ONLY (V3); none: the key All
 };
+
+// PROTOTYPE ONLY (form V3; rulings CP-R18, CP-R19, CP-R21): THE PLACING OF A BATCH BY
+// ENERGY, formed BEFORE any stored model is placed. On the root one raw record a plan
+// placement and a class table of those records alone (no cover, no run record: every
+// sample of a 3D owner's region takes its record's label); per field F the caller's
+// ledger of that classifier (`ledger_of`: ServingCellLedgers at one part with field F's
+// density; `keys` kept over the fields: one table); on the root PlacingKeySums and
+// PlaceByEnergy (the canonical key = the owner's OwnerList row). `booked.booked`: placement
+// i at part F * field_parts + p for every field F that keeps or samples its owner.
+// EVERYTHING PLACED (all_why, said in the log; no ledger formed): the key All; fewer
+// placements than PlacingSmallCount(m); a boxed target entry (the key is formed on the
+// unboxed entries: a box must not lose owners that are small against the whole device);
+// the last two not looked at by the forced forms. Collective; a throw on the root is told
+// on every rank.
+struct BatchPlacing
+{
+  int mode = kPlacingAll;
+  std::string all_why;                                      // every rank's
+  std::vector<FieldPlacing> fields;                         // the root's, one a field
+  std::vector<std::array<double, kServedTypes>> near_edge;  // the root's: the key's N_T
+  std::int64_t owners = 0, placed = 0;  // the root's: the placements; the batch's union
+  PlacingBooked booked;
+  bool On() const { return mode != kPlacingAll && all_why.empty(); }
+};
+using PlacingLedgerOf = std::function<owners::CellLedger(
+    std::size_t F, const CellClassifier &classify, LedgerKeys &keys)>;
+BatchPlacing PlaceBatchByEnergy(MPI_Comm comm, const ServingRoute &route,
+                                const ServingPlan &plan, const SurfaceCells &cells,
+                                int mode, std::size_t fields, std::size_t field_parts,
+                                double to_um, const PlacingLedgerOf &ledger_of,
+                                const owners::SegmentGrid *grid = nullptr);
+// THE SUMMARY OF FIELD F on the root after its totals: `table` its class table (its
+// records at part `part` of the table), `gains` RecordGains of its ledger: delta of a
+// sampled owner = its own record's gain plus, where a section cause serves it, its station
+// runs' records' gains (what the full route booked for its region less its thin energy
+// there); EstimateNotPlaced.
+FieldPlacingSummary
+PlacingSummaryOf(const BatchPlacing &placing, std::size_t F, const ServingRoute &route,
+                 const ServingPlan &plan, const CellClassTable &table, std::size_t part,
+                 std::span<const ServedRecord> records,
+                 std::span<const std::array<double, kServedTypes>> gains);
+// The summary's log line and its block of palace.json.
+std::string PlacingLine(const FieldPlacingSummary &summary, std::size_t F,
+                        const std::array<double, kServedTypes> &corrected);
+nlohmann::json PlacingJson(const FieldPlacingSummary &summary);
 struct ServedSolve
 {
   PlanLedger plan;

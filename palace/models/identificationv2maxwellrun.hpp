@@ -16,6 +16,7 @@
 #include "models/identificationv2handover.hpp"
 #include "models/identificationv2maxwellfeet.hpp"
 #include "models/identificationv2maxwellsolve.hpp"
+#include "models/identificationv2servingenergies.hpp"
 #include "models/identificationv2servingsolve.hpp"
 #include "models/surfaceparticipationtable.hpp"
 
@@ -210,15 +211,34 @@ void ServeMaxwellBatch(const IoData &iodata, const ResponseCorrection &request,
 // THE HELD FIELDS OF A MAXWELL RUN (M2 MAJOR-2, m3; rulings WM-R58, WM-R60): an eigenmode
 // run's converged modes and a driven run's post-processed fields (a uniform sweep's solved
 // field a step; an adaptive sweep's field expanded at an output frequency, a copy) are held
-// in volts, at most kMaxwellFieldsPerBatch at once, and served as one batch
-// (ServeMaxwellBatch) when the cap is reached and at Finish: K fields cost ceil(K / 16)
-// batches. A MEMORY CAP, not physics: the held fields' bytes = 16 fields x 2 vectors x the
-// field's size (8 B a local dof), printed a batch. What belongs to the mesh (the walk, the
-// plan, the stored models' read, the section pass, P4's cut, the class table's geometry,
-// the device pieces) is still formed once a batch. Finish with no field ever added: the
-// word 'no field to serve' (no converged mode), no serving. Collective: every rank adds the
-// same fields in the same order.
-inline constexpr std::size_t kMaxwellFieldsPerBatch = 16;
+// in volts and served as one batch (ServeMaxwellBatch) when the batch is full and at
+// Finish: K fields cost ceil(K / the batch's size) batches. THE BATCH'S SIZE IS A BYTE LAW
+// (a memory cap, not physics; no value depends on it), decided once, when the run's first
+// field is added (MaxwellBatchFields): the held fields AND ONE CHUNK OF THE STORED MODELS
+// IN FLIGHT may take kHeadroomShare of THE HEADROOM at that moment (GetNodeHeadroom: the
+// node with the least of it: its total memory less its ranks' resident memory, the
+// solver's and the route's objects then alive; a run that holds less may hold more
+// fields):
+// - once a batch: a round's stored triangles on a node (the mean placement's, read once:
+//   MeanPlacementTriangles, on each rank of the node with the most ranks) at the chunk's
+//   bytes a triangle (kChunkBytesLines.once);
+// - a field: its two vectors on the node with the most (8 B a local dof a vector) and
+//   its two parts' values of that round's line pieces (kChunkBytesLines.a_part a stored
+//   triangle and part: a value once on its cell's rank and once on its owner);
+// at least one field, at most kMaxwellFieldsPerBatchMost; printed once with its numbers.
+// The section pass's values travel in rounds under the chunk's law (StationWalkSettings::
+// round_bytes) and the cells' stages take a field at a time: neither grows with the batch.
+// What belongs to the mesh (the walk, the plan, the stored models' read, the section pass,
+// P4's cut, the class table's geometry, the device pieces) is formed once a batch: a
+// larger batch shares it among more fields. Finish with no field ever added: the word 'no
+// field to serve' (no converged mode), no serving. Collective: every rank adds the same
+// fields in the same order.
+inline constexpr std::size_t kMaxwellFieldsPerBatchMost = 16;
+// The law's number: floor((share x headroom_bytes - once_bytes) / field_bytes) within [1,
+// kMaxwellFieldsPerBatchMost]; 1 when headroom_bytes or field_bytes is not a positive
+// number (nothing read, or nothing left) or when once_bytes alone is beyond the share.
+std::size_t MaxwellBatchFields(double headroom_bytes, double field_bytes,
+                               double once_bytes = 0.0, double share = kHeadroomShare);
 class MaxwellFieldBatch
 {
 public:
@@ -243,6 +263,7 @@ private:
   std::vector<std::array<std::unique_ptr<mfem::ParGridFunction>, 2>> held;
   std::vector<MaxwellFieldRaw> raw_held;
   std::size_t served = 0;
+  std::size_t cap = 0;  // the law's fields a batch; 0 until the run's first field
   void Serve();
 };
 
