@@ -8,8 +8,10 @@
 #include <memory>
 #include <string>
 #include <vector>
+#include <mfem.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
+#include "models/identificationv2elementimage.hpp"
 #include "models/identificationv2resolution.hpp"
 #include "models/identificationv2servingplacingpass.hpp"
 #include "utils/communication.hpp"
@@ -191,6 +193,7 @@ TEST_CASE(
   const int s = owners::ScaleExponent(1.0e4);
   const auto ledger_of = [&](std::size_t F, const CellClassifier &)
   {
+    CountSampleAcceptedByImage(mfem::InverseElementTransformation::Outside);  // its samples
     owners::CellLedger L(s, s);
     for (std::size_t i = 0; i < n; i++)
     {
@@ -205,8 +208,11 @@ TEST_CASE(
   };
   const PlacingSettings settings = {StoredModelPlacing::kByEnergy, {0.3, 1024, 0}};
   const bool root = Mpi::Root(comm);
+  const std::int64_t image_outside = SamplesOutsideByDesignOnRank();
   const BatchPlacing b = PlaceBatchByEnergy(comm, route, root ? plan : ServingPlan(), cells,
                                             settings, 2, 2, 1.0, ledger_of);
+  // The key's samples are not the serving's: the pass puts back the image counts it found.
+  CHECK(SamplesOutsideByDesignOnRank() == image_outside);
   CHECK(b.owners == 6);
   REQUIRE(b.on);  // these numbers leave an owner out at a field
   std::vector<owners::OwnerKey> keys;
