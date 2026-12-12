@@ -72,6 +72,8 @@ void ConfigureStrumpackCompression(strumpack::SPOptions<ScalarType> &opts,
   }
 }
 
+template void ConfigureStrumpackCompression(strumpack::SPOptions<float> &,
+                                            SparseCompression, double, int, int);
 template void ConfigureStrumpackCompression(strumpack::SPOptions<double> &,
                                             SparseCompression, double, int, int);
 template void ConfigureStrumpackCompression(strumpack::SPOptions<std::complex<double>> &,
@@ -119,18 +121,24 @@ StrumpackSolverBase<StrumpackSolverType>::StrumpackSolverBase(
   this->SetReorderingReuse(
       reorder_reuse);  // If true repeated calls use same sparsity pattern
 
-  // Configure compression.
-  ConfigureStrumpackCompression(this->solver_->options(), compression, lr_tol, butterfly_l,
-                                lossy_prec);
-
-  // Store the permutation once per node. The mixed precision solver computes the ordering
-  // in its single precision solver, which has its own options.
+  // Configure compression, and store the permutation once per node.
   if constexpr (std::is_same_v<StrumpackSolverType, mfem::STRUMPACKMixedPrecisionSolver>)
   {
-    EnableStrumpackSharedPermutation(this->solver_->solver().options());
+    // The options set above through MFEM are those of the mixed precision solver, which
+    // refines the solution in double precision. The ordering and the factorization are
+    // done by its single precision solver, which has its own options.
+    auto &opts = this->solver_->solver().options();
+    opts.set_reordering_method(this->solver_->options().reordering_method());
+    opts.set_matching(this->solver_->options().matching());
+    opts.set_verbose(print > 1);
+    opts.disable_gpu();
+    ConfigureStrumpackCompression(opts, compression, lr_tol, butterfly_l, lossy_prec);
+    EnableStrumpackSharedPermutation(opts);
   }
   else
   {
+    ConfigureStrumpackCompression(this->solver_->options(), compression, lr_tol,
+                                  butterfly_l, lossy_prec);
     EnableStrumpackSharedPermutation(this->solver_->options());
 
     // Map the elimination tree by factor size (the mixed precision solver keeps the

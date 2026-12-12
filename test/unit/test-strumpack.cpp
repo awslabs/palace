@@ -340,6 +340,27 @@ TEST_CASE("StrumpackSolver selective inversion", "[strumpack][Serial][Parallel]"
   }(requested.Options(), by_default.Options());
 }
 
+// The mixed precision solver orders and factors the matrix with its single precision
+// solver, which has its own options: the ordering, matching and compression of the solver
+// are set there, not only in the options of the refinement in double precision.
+TEST_CASE("StrumpackMixedPrecisionSolver factorization options",
+          "[strumpack][Serial][Parallel]")
+{
+  struct Probe : public StrumpackMixedPrecisionSolver
+  {
+    using StrumpackMixedPrecisionSolver::StrumpackMixedPrecisionSolver;
+    const auto &FactorOptions() const { return this->solver_->solver().options(); }
+  };
+  MPI_Comm comm = Mpi::World();
+  const Probe solver(comm, SymbolicFactorization::AMD, SparseCompression::BLR, 1.0e-6, 0, 0,
+                     false, 0);
+  const auto &opts = solver.FactorOptions();
+  CHECK(opts.reordering_method() == strumpack::ReorderingStrategy::AMD);
+  CHECK(opts.matching() == strumpack::MatchingJob::NONE);
+  CHECK(opts.compression() == strumpack::CompressionType::BLR);
+  CHECK(opts.compression_rel_tol() == 1.0e-6f);
+}
+
 }  // namespace palace
 
 #endif

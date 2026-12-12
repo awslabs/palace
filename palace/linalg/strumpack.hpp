@@ -14,8 +14,9 @@
 namespace palace
 {
 
-// Set the compression options of STRUMPACK, for the real-valued solvers and for the solver
-// in complex arithmetic (StrumpackComplexSolver).
+// Set the compression options of STRUMPACK, for the real-valued solvers (the factorization
+// in single precision of the mixed precision solver) and for the solver in complex
+// arithmetic (StrumpackComplexSolver).
 template <typename ScalarType>
 void ConfigureStrumpackCompression(strumpack::SPOptions<ScalarType> &opts,
                                    SparseCompression compression, double lr_tol,

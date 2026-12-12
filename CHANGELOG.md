@@ -280,6 +280,13 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
   - Fixed two unit tests that failed on some numbers of MPI processes because they checked
     the values of each process: the boundary mode `Sn` test and the libCEED diagonal check.
     [PR 1369](https://github.com/awslabs/palace/pull/1369).
+  - Fixed `"STRUMPACK-MP"` ignoring `config["Solver"]["Linear"]["ColumnOrdering"]` and
+    `"STRUMPACKCompressionType"`: these options, the matching, which *Palace* turns off,
+    and the statistics of `"Verbose"` went to the refinement in double precision instead of
+    the factorization in single precision, which ordered with METIS, matched and scaled the
+    matrix, and never compressed. For an electrostatic problem with 11.4M unknowns factored
+    on 192 processes with `"ColumnOrdering": "PTScotch"`, the preconditioner setup takes
+    101 s instead of 236 s.
 
 #### Documentation
 
