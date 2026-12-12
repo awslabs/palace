@@ -23,6 +23,7 @@
 #include "models/identificationv2serving.hpp"
 #include "models/identificationv2splitstage.hpp"
 #include "models/identificationv2spread.hpp"
+#include "models/identificationv2stageb.hpp"
 #include "models/identificationv2statement.hpp"
 #include "models/identificationv2wiring.hpp"
 #include "models/surfaceresponseidentification.hpp"
@@ -469,6 +470,14 @@ RouteIdentification(const config::ElectrostaticSolverData::ResponseCorrectionDat
       const auto needles = Needles(Guard(input.input.X), input.input.chains);
       stop = needles.empty() ? std::string() : NeedleStopText(needles);
     }
+  }
+  else
+  {
+    // The fillets' arc-length table is built once a process, at its first use (on the
+    // root, as a rule, in the fold decision above). The other ranks build it here, while
+    // they wait for the root, so that the chains they read in the spread below cost what
+    // they cost on the root (the table is a function of constants: the same on every rank).
+    stageb::ArcLengths();
   }
   StopAfterEdgeStage(comm, iodata, files, stop);
   std::vector<StatementDumpPoints> points;

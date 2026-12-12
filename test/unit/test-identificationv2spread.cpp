@@ -31,6 +31,7 @@
 #include "models/identificationv2readingpack.hpp"
 #include "models/identificationv2sections.hpp"
 #include "models/identificationv2spread.hpp"
+#include "models/identificationv2stageb.hpp"
 #include "models/identificationv2statement.hpp"
 #include "utils/communication.hpp"
 
@@ -754,6 +755,23 @@ TEST_CASE("IdentificationV2 spread: a reading's statement parameters go by value
   const std::string other_bytes = Packed(other);
   SpreadReader in{other_bytes};
   CHECK_THROWS_AS(UnpackChainReading(in), std::runtime_error);
+}
+
+// The fillets' arc-length table, which the ranks other than the root build while the root
+// decides the folds (identificationv2.cpp), is the root's to the bit on every rank: a
+// chain read on any rank reads the same table.
+TEST_CASE("IdentificationV2 spread: every rank's arc-length table is the root's to the bit",
+          "[identificationv2][Serial][Parallel]")
+{
+  MPI_Comm comm = Mpi::World();
+  const stageb::ArcLengthTable &t = stageb::ArcLengths();
+  std::array<double, 2 * std::tuple_size_v<decltype(t.LA)>> mine{};
+  std::copy(t.LA.begin(), t.LA.end(), mine.begin());
+  std::copy(t.LR.begin(), t.LR.end(), mine.begin() + t.LA.size());
+  auto root = mine;
+  MPI_Bcast(root.data(), static_cast<int>(root.size()), MPI_DOUBLE, 0, comm);
+  CHECK(std::memcmp(root.data(), mine.data(), sizeof(mine)) == 0);
+  CHECK((t.LA[0] == 0.0 && t.LA.back() > t.LA[1]));
 }
 
 // An MPI error in a block's messages ends the job with its line, instead of leaving the
