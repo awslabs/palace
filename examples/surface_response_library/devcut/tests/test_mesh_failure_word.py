@@ -23,7 +23,7 @@ BAND = "Band quad at (1.0, 2.0) is not strictly convex (partition 4); the fronts
 class RecordWorker:
     """a mesh worker whose every job writes the mesher's record mesh-TAG.json with LEGS ({side: error text or None}) and an
     empty mesh file for each leg that is ok (a two-plane thick leg: PER_PLANE, its plane L1's text); ends DONE."""
-    region_size_max_um, wall_end_extent_um, join_front = None, None, False
+    region_size_max_um, wall_end_extent_um, join_front, far = None, None, False, None
 
     def __init__(self, legs, per_plane=False):
         self.legs, self.per_plane, self.gmsh, self.jobs, self.stops = legs, per_plane, {}, 0, 0

@@ -58,6 +58,8 @@ target_sources(${LIB_TARGET_NAME}
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2sha256.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2keys.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2stationsmp.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2spread.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2readingpack.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2preflight.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2wiring.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2serving.cpp
@@ -78,6 +80,7 @@ target_sources(${LIB_TARGET_NAME}
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2electrostaticserving.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2resolution.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2wallscensus.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2placespieces.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2elementimage.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2maxwellrun.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/identificationv2contactruns.cpp

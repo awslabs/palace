@@ -147,10 +147,15 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2electrostaticserving.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2resolution.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2wallscensus.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2placespieces.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2resolutionmaxwell.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2maxwellrun.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2contactruns.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2elementimage.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2wiringstations.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2splitfar.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2spread.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2find3dspread.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-initialguess.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-interfaceownership.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-interfaceregion.cpp
@@ -234,6 +239,10 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/test-edgedistancetrim.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-edgedistanceweight.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-edgedistancebroadcast.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-cutcellrulework.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2maxwellintegrand.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-npyarraystreambytes.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-eigensolverstaged.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-rootonlyedgesegments.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-edgedistancepart.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-edgedistancepartsrun.cpp

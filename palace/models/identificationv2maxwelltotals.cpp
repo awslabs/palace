@@ -4,10 +4,12 @@
 #include "models/identificationv2maxwelltotals.hpp"
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <stdexcept>
 #include <string>
+#include <typeinfo>
 #include <utility>
 #include <fmt/format.h>
 #include <mfem.hpp>
@@ -18,6 +20,12 @@ namespace palace::identv2
 
 namespace
 {
+
+// The Maxwell cells' integrand keeps at most this many bytes of reference shapes a process
+// (one integrand at a time: its caller makes one for a field's pass): every distinct rule
+// point of an Order-2 run fits (about 24,600 points of 480 B of shapes each on a
+// tetrahedron); a higher order keeps what fits and evaluates the rest as before.
+constexpr std::size_t kMaxwellShapeBytes = std::size_t{16} << 20;
 
 [[noreturn]] void FieldRecordDefect(const std::string &what)
 {
@@ -141,13 +149,88 @@ cutcell::CellIntegrand MaxwellCellIntegrand(const mfem::ParGridFunction &E_re,
     throw std::invalid_argument("MaxwellCellIntegrand: the two parts on one space of a "
                                 "vector-valued (Nedelec) collection");
   }
-  return [&E_re, &E_im, e = mfem::Vector(dim), d = mfem::Vector(dim)](
+  // ONE SHAPE EVALUATION A POINT FOR BOTH PARTS: GridFunction::GetVectorValue of an own
+  // element's vector-valued field is its dofs (GetElementVDofs, GetSubVector,
+  // InvTransformPrimal), CalcVShape at the transformation's point and MultTranspose; the
+  // two parts share the element and the point, so the dofs are taken once an element (at
+  // its first point: the fields do not change while the integrand is used) and the shapes
+  // once a point, and each part's value is the same product of the same numbers:
+  // GetVectorValue's, bit for bit. Another transformation (not an own element) is
+  // evaluated by GetVectorValue itself.
+  struct Element
+  {
+    int number = -1, vdim = 0;
+    const mfem::FiniteElement *fe = nullptr;
+    mfem::Array<int> vdofs;
+    mfem::DofTransformation doftrans;
+    mfem::Vector re, im;
+    mfem::DenseMatrix vshape;
+    bool kept_shapes = false, one_jacobian = false, inverse_set = false;
+    mfem::DenseMatrix inverse;
+  };
+  // THE REFERENCE SHAPES OF A RULE POINT KEPT (cutcell::ReferenceValueTable, a table of
+  // vector shapes): a simplex Nedelec element's CalcVShape(T, shape) is CalcVShape(ip,
+  // reference) then Mult(reference, T.InverseJacobian(), shape)
+  // (VectorFiniteElement::CalcVShape_ND), and the cut rules' points recur element after
+  // element: the kept reference shapes are the bits of that evaluation, and the product is
+  // formed as there.
+  return [&E_re, &E_im, fespace, dim, at = Element(),
+          shapes = cutcell::ReferenceValueTable::VectorShapes(kMaxwellShapeBytes),
+          e = mfem::Vector(dim), d = mfem::Vector(dim)](
              mfem::ElementTransformation &T, const mfem::DenseMatrix &eps) mutable
   {
-    E_re.GetVectorValue(T, T.GetIntPoint(), e);
+    if (T.ElementType != mfem::ElementTransformation::ELEMENT ||
+        T.ElementNo >= fespace->GetNE())
+    {
+      E_re.GetVectorValue(T, T.GetIntPoint(), e);
+      eps.Mult(e, d);
+      const double re = e * d;
+      E_im.GetVectorValue(T, T.GetIntPoint(), e);
+      eps.Mult(e, d);
+      return MaxwellWhole(re, e * d);
+    }
+    if (T.ElementNo != at.number)
+    {
+      at.number = T.ElementNo;
+      fespace->GetElementVDofs(at.number, at.vdofs, at.doftrans);
+      at.fe = fespace->GetFE(at.number);
+      E_re.GetSubVector(at.vdofs, at.re);
+      at.doftrans.InvTransformPrimal(at.re);
+      E_im.GetSubVector(at.vdofs, at.im);
+      at.doftrans.InvTransformPrimal(at.im);
+      at.vdim = std::max(dim, at.fe->GetRangeDim());
+      at.vshape.SetSize(at.fe->GetDof(), at.vdim);
+      at.kept_shapes = typeid(*at.fe) == typeid(mfem::ND_TetrahedronElement) ||
+                       typeid(*at.fe) == typeid(mfem::ND_TriangleElement);
+      at.one_jacobian = cutcell::HasPointIndependentJacobian(T);
+      at.inverse_set = false;
+    }
+    if (at.kept_shapes && at.one_jacobian)
+    {
+      // One Jacobian at every point: its inverse is the element's first point's (the
+      // same nonzero numbers; a zero's sign reaches no energy: every sum of them starts
+      // at +0).
+      if (!at.inverse_set)
+      {
+        at.inverse = T.InverseJacobian();
+        at.inverse_set = true;
+      }
+      mfem::Mult(shapes.VectorShape(*at.fe, T.GetIntPoint()), at.inverse, at.vshape);
+    }
+    else if (at.kept_shapes)
+    {
+      mfem::Mult(shapes.VectorShape(*at.fe, T.GetIntPoint()), T.InverseJacobian(),
+                 at.vshape);
+    }
+    else
+    {
+      at.fe->CalcVShape(T, at.vshape);
+    }
+    e.SetSize(at.vdim);
+    at.vshape.MultTranspose(at.re, e);
     eps.Mult(e, d);
     const double re = e * d;
-    E_im.GetVectorValue(T, T.GetIntPoint(), e);
+    at.vshape.MultTranspose(at.im, e);
     eps.Mult(e, d);
     return MaxwellWhole(re, e * d);
   };

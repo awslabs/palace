@@ -10,6 +10,7 @@
 #include <bit>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -1717,4 +1718,202 @@ TEST_CASE("IdentificationV2 Maxwell sections: MXS-12 a blind group's foot at its
     CHECK(foot->point[0] == 0.5 * (form.want[0] + form.want[1]));
     CHECK(foot->point[1] == g);
   }
+}
+
+TEST_CASE("IdentificationV2 Maxwell sections: MXS-13 the walk's piece values of every part "
+          "at once equal the per-part form's to the bit",
+          "[identificationv2][Serial][Parallel]")
+{
+  // MXS-1's two stretches walked with two parts of different values on one Nedelec space
+  // (Re: a gradient plus a rotation and a shear; Im: another projected field), p = 1, 2, 3:
+  // once with the integrand's `pieces` (every part at once) and once without it (`piece` a
+  // part). Every piece the station callbacks receive (t0, t1, values, in order) and every
+  // station's reading are the same bits, and `pieces` was called.
+  HeldEntries held;
+  held.builds.emplace("sec", SectionBuild(kHalfWidth, 6, 6, kFilm));
+  REQUIRE(held.builds.at("sec").prepared.accepted);
+  const std::vector<SectionStretch> stretches = {Stretch(0, 0.0, 0.0, 1, 1),
+                                                 Stretch(6, 0.0, 0.0, -1, -1)};
+  const Field V = [](const mfem::Vector &x)
+  { return W(x) + 0.03125 * (x(1) * x(1) - 9.0) * x(0); };
+  const VectorField loop = [](const mfem::Vector &x, mfem::Vector &e)
+  {
+    e.SetSize(3);
+    e(0) = 0.1 * x(2);
+    e(1) = -0.0625 * x(2) + 0.3 * x(0);
+    e(2) = 0.0625 * x(1);
+  };
+  mfem::VectorFunctionCoefficient other(3,
+                                        [](const mfem::Vector &x, mfem::Vector &e)
+                                        {
+                                          e.SetSize(3);
+                                          e(0) = std::sin(0.3 * x(1));
+                                          e(1) = 0.2 * x(0) * x(2);
+                                          e(2) = std::cos(0.3 * x(0));
+                                        });
+  const auto record = [](std::vector<double> &seen, SectionIntegrand &in)
+  {
+    in.station =
+        [station = in.station,
+         &seen](std::size_t app, std::size_t j, std::size_t field, const StoredBuild &build,
+                std::span<const WallSubSegment> subs, std::span<const double> lengths,
+                std::vector<std::vector<PieceValues>> &wall, GroupPotentials &groups)
+    {
+      for (const auto &sub : wall)
+      {
+        for (const auto &pv : sub)
+        {
+          seen.insert(seen.end(), {pv.t0, pv.t1});
+          seen.insert(seen.end(), pv.values.begin(), pv.values.end());
+        }
+      }
+      station(app, j, field, build, subs, lengths, wall, groups);
+    };
+  };
+  const auto differ = [](double a, double b)
+  {
+    return std::bit_cast<std::uint64_t>(a) != std::bit_cast<std::uint64_t>(b) ? 1.0 : 0.0;
+  };
+  auto serial = Box();
+  mfem::ParMesh mesh(MPI_COMM_WORLD, serial);
+  for (const int p : {1, 2, 3})
+  {
+    TestFields re(mesh, p, V, loop);
+    mfem::ParGridFunction im(&re.nd);
+    im.ProjectCoefficient(other);
+    std::vector<double> with, without;
+    double calls = 0.0, wrong = 0.0, count = 0.0;
+    const auto all = Run(
+        mesh, stretches, held, re, p, true, 0.0,
+        [&](SectionIntegrand &in)
+        {
+          in.pieces = [pieces = in.pieces,
+                       &calls](std::span<const mfem::ParGridFunction *const> f, int cell,
+                               std::span<const mfem::IntegrationPoint> ip,
+                               const std::array<double, 3> &p0,
+                               const std::array<double, 3> &p1, std::span<double> values)
+          {
+            calls += 1.0;
+            pieces(f, cell, ip, p0, p1, values);
+          };
+          record(with, in);
+        },
+        &im);
+    const auto one = Run(
+        mesh, stretches, held, re, p, true, 0.0,
+        [&](SectionIntegrand &in)
+        {
+          in.pieces = nullptr;
+          record(without, in);
+        },
+        &im);
+    wrong += (with.size() != without.size()) ? 1.0 : 0.0;
+    for (std::size_t i = 0; i < std::min(with.size(), without.size()); i++)
+    {
+      wrong += differ(with[i], without[i]);
+    }
+    count = static_cast<double>(with.size());
+    const auto &a = all.state.reads, &b = one.state.reads;
+    wrong += (a.size() != b.size()) ? 1.0 : 0.0;
+    for (std::size_t i = 0; i < std::min(a.size(), b.size()); i++)
+    {
+      wrong += (a[i].size() != b[i].size()) ? 1.0 : 0.0;
+      for (std::size_t j = 0; j < std::min(a[i].size(), b[i].size()); j++)
+      {
+        wrong += (a[i][j].size() != b[i][j].size()) ? 1.0 : 0.0;
+        for (std::size_t k = 0; k < std::min(a[i][j].size(), b[i][j].size()); k++)
+        {
+          wrong += differ(a[i][j][k].reading, b[i][j][k].reading) +
+                   differ(a[i][j][k].amplitude, b[i][j][k].amplitude);
+        }
+      }
+    }
+    Mpi::GlobalSum(1, &calls, MPI_COMM_WORLD);
+    Mpi::GlobalSum(1, &wrong, MPI_COMM_WORLD);
+    Mpi::GlobalSum(1, &count, MPI_COMM_WORLD);
+    INFO("p = " << p << ", piece values compared " << count << ", calls " << calls);
+    CHECK(wrong == 0.0);
+    CHECK(calls > 0.0);
+    CHECK(count > 0.0);
+  }
+}
+
+TEST_CASE("IdentificationV2 Maxwell sections: MXS-14 the piece values of every part at "
+          "once on one space, with a null part and on two spaces",
+          "[identificationv2][Serial][Parallel]")
+{
+  // The Maxwell integrand's `pieces` against its `piece` a part on the first local cells of
+  // a box, p = 1, 2, 3: dofs of no pattern (every rounding shows), four reference points
+  // (one a vertex), an item along no axis, the output filled with NaN first. (a) Two parts
+  // on one space; (b) a null part between them (its values 0); (c) a part on a space of
+  // order p + 1 beside one of order p; (d) a Raviart-Thomas part of the same order p; (e) a
+  // part on a second space object of the same collection ((c)-(e) the per-part form: spaces
+  // are told apart by the object, not by the order). Every value the same bits.
+  auto serial =
+      mfem::Mesh::MakeCartesian3D(3, 3, 3, mfem::Element::TETRAHEDRON, 1.0, 1.0, 1.0);
+  mfem::ParMesh mesh(MPI_COMM_WORLD, serial);
+  MaxwellSectionState state;
+  const auto in = MaxwellSectionIntegrand(state);
+  REQUIRE(in.pieces);
+  const std::array<double, 3> p0 = {0.1, 0.27, 0.33}, p1 = {0.71, 0.09, 0.58};
+  std::vector<mfem::IntegrationPoint> ip(4);
+  ip[0].Set3(0.1, 0.2, 0.3);
+  ip[1].Set3(0.25, 0.25, 0.25);
+  ip[2].Set3(0.6, 0.1, 0.05);
+  ip[3].Set3(0.0, 0.0, 0.0);
+  const std::size_t m = ip.size();
+  double wrong = 0.0, compared = 0.0, nonzero = 0.0;
+  for (const int p : {1, 2, 3})
+  {
+    mfem::ND_FECollection fc(p, 3), gc(p + 1, 3);
+    mfem::RT_FECollection dc(p - 1, 3);
+    mfem::ParFiniteElementSpace fs(&mesh, &fc), gs(&mesh, &gc), ds(&mesh, &dc);
+    mfem::ParFiniteElementSpace fs2(&mesh, &fc);
+    mfem::ParGridFunction a(&fs), b(&fs), c(&gs), d(&ds), a2(&fs2);
+    for (int i = 0; i < a.Size(); i++)
+    {
+      a(i) = std::sin(1.3 * i + 0.1);
+      b(i) = std::cos(0.7 * i + 0.2);
+      a2(i) = std::cos(0.5 * i + 0.6);
+    }
+    for (int i = 0; i < c.Size(); i++)
+    {
+      c(i) = std::sin(0.9 * i + 0.4);
+    }
+    for (int i = 0; i < d.Size(); i++)
+    {
+      d(i) = std::sin(1.1 * i + 0.3);
+    }
+    using Parts = std::vector<const mfem::ParGridFunction *>;
+    for (const Parts &parts : {Parts{&a, &b}, Parts{&a, nullptr, &b}, Parts{&a, &c},
+                               Parts{&a, &d}, Parts{&a, &a2}})
+    {
+      for (int cell = 0; cell < std::min(mesh.GetNE(), 6); cell++)
+      {
+        const double nan = std::numeric_limits<double>::quiet_NaN();
+        std::vector<double> all(parts.size() * m, nan), one(parts.size() * m, nan);
+        in.pieces(parts, cell, ip, p0, p1, all);
+        for (std::size_t f = 0; f < parts.size(); f++)
+        {
+          in.piece(parts[f], cell, ip, p0, p1, std::span<double>(one).subspan(f * m, m));
+        }
+        for (std::size_t i = 0; i < all.size(); i++)
+        {
+          wrong +=
+              std::bit_cast<std::uint64_t>(all[i]) != std::bit_cast<std::uint64_t>(one[i])
+                  ? 1.0
+                  : 0.0;
+          nonzero += (all[i] != 0.0) ? 1.0 : 0.0;
+          compared += 1.0;
+        }
+      }
+    }
+  }
+  Mpi::GlobalSum(1, &wrong, MPI_COMM_WORLD);
+  Mpi::GlobalSum(1, &compared, MPI_COMM_WORLD);
+  Mpi::GlobalSum(1, &nonzero, MPI_COMM_WORLD);
+  INFO("values compared " << compared << ", of them not zero " << nonzero);
+  CHECK(wrong == 0.0);
+  CHECK(compared > 0.0);
+  CHECK(nonzero > 0.5 * compared);
 }
