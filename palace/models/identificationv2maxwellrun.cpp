@@ -389,11 +389,14 @@ void MaxwellServingOnRoot(const ResponseCorrection &request, const ServingRoute 
 
 }  // namespace
 
-MaxwellServing ServeMaxwellRun(
-    const IoData &iodata, const ResponseCorrection &request, const MaterialOperator &mat_op,
-    const SurfacePostOperator &surf, mfem::ParMesh &mesh, const ServingRoute &route,
-    std::span<const MaxwellSolvedField> fields, std::span<const MaxwellFieldRaw> raw,
-    const std::map<int, std::string> &types, const std::set<int> &regions)
+MaxwellServing ServeMaxwellRun(const IoData &iodata, const ResponseCorrection &request,
+                               const MaterialOperator &mat_op,
+                               const SurfacePostOperator &surf, mfem::ParMesh &mesh,
+                               const ServingRoute &route,
+                               std::span<const MaxwellSolvedField> fields,
+                               std::span<const MaxwellFieldRaw> raw,
+                               const std::map<int, std::string> &types,
+                               const std::set<int> &regions, ServedBuildRecords *held)
 {
   if (raw.size() != fields.size())
   {
@@ -424,7 +427,7 @@ MaxwellServing ServeMaxwellRun(
   WalkMesh walk(mesh);
   MaxwellServing out;
   out.solve = ServeMaxwellSolvedRun(mesh, route, solved, inputs.run, walk, inputs.feet,
-                                    inputs.port_points);
+                                    inputs.port_points, held);
   MPI_Comm comm = mesh.GetComm();
   nlohmann::json counts;  // collective on every rank; the record's keys on the root alone
   NoteSamplesAcceptedByImage(comm, counts);  // E-21b
@@ -765,7 +768,8 @@ void ServeMaxwellBatch(const IoData &iodata, const ResponseCorrection &request,
                        mfem::ParMesh &mesh, const ServingRoute &route,
                        std::span<const MaxwellSolvedField> fields,
                        std::span<const MaxwellFieldRaw> raw,
-                       SurfaceParticipationTable &table, MaxwellRunRecord &record)
+                       SurfaceParticipationTable &table, MaxwellRunRecord &record,
+                       ServedBuildRecords *held)
 {
   std::map<int, std::string> types;
   for (const auto &[idx, data] : surf.eps_surfs)
@@ -782,7 +786,7 @@ void ServeMaxwellBatch(const IoData &iodata, const ResponseCorrection &request,
   }
   const MaxwellServing served =
       ServeMaxwellRun(iodata, request, mat_op, surf, mesh, route, fields, raw, types,
-                      surf.GetRegionInterfaces(indices));
+                      surf.GetRegionInterfaces(indices), held);
   // The batch's rows and record on the root; a defect there is told on every rank before
   // the run goes on (ruling WM-R58 m10).
   std::string local_error;
@@ -841,7 +845,7 @@ void MaxwellFieldBatch::Serve()
       "bytes over the ranks)\n",
       served, served + held.size() - 1, held.size(), cap, bytes);
   ServeMaxwellBatch(iodata, request, mat_op, surf, mesh, route, fields, raw_held, table,
-                    record);
+                    record, &records_held);
   served += held.size();
   held.clear(), raw_held.clear();
 }

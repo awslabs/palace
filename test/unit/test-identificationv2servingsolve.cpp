@@ -1,0 +1,117 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+#include <algorithm>
+#include <cstdint>
+#include <filesystem>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <vector>
+#include <mfem.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include "models/identificationv2field.hpp"
+#include "models/identificationv2serving.hpp"
+#include "models/identificationv2servingsolve.hpp"
+#include "utils/communication.hpp"
+
+using namespace palace;
+using namespace palace::identv2;
+namespace fs = std::filesystem;
+
+namespace
+{
+
+fs::path StoreDir()
+{
+  return fs::path(PALACE_TEST_DATA_DIR) / "identificationv2" / "p7" / "store";
+}
+
+// The test library's three 3D builds (test-identificationv2placement.cpp's).
+const std::vector<std::string> kBuilds = {
+    "3d/95b013290e4146c7b96c48e0a67f52d83a42963ccac2a7774c2cbb165a20ba7c/"
+    "converted-e2e-r6/7cddf6691501a692/NONE/b0001",
+    "3d/c08d856368274104b509184ff86c126d2df56012d6aa14a65dc12913bb8cb979/"
+    "converted-e2e-r6/7cddf6691501a692/NONE/b0001",
+    "3d/130982106ee64d7606e4775b74b0d5be89dd7f6b6d4f62a9f417557fa38611e5/"
+    "converted-e2e-r6/7cddf6691501a692/NONE/b0001"};
+
+// One stored-model owner's own record a build of `builds` (owner o served by builds[o]),
+// two owners on the first build, and a raw record (not served).
+ServedEnergies ServedBy3d(const std::vector<std::string> &builds)
+{
+  ServedEnergies served;
+  for (std::size_t o = 0; o <= builds.size(); o++)
+  {
+    ServedRecord &k = served.records.emplace_back();
+    k.record.owner = static_cast<std::int64_t>(o), k.record.by = ServedBy::kStoredModel;
+    ServedCover &cover = served.covers.emplace_back();
+    cover.placement.owner = k.record.owner, cover.placement.taken = 0;
+    cover.placement.candidates.emplace_back().placement.build =
+        builds[(o < builds.size()) ? o : 0];
+  }
+  ServedRecord &raw = served.records.emplace_back();
+  raw.record.owner = 99, raw.record.by = ServedBy::kRaw, raw.record.word = "NO-MODEL";
+  return served;
+}
+
+}  // namespace
+
+TEST_CASE(
+    "IdentificationV2 serving THE SERVED BUILDS' RECORDS READ OVER THE RANKS: the "
+    "root's own reads to the bit, a build held is not read again, another store stops",
+    "[identificationv2][Serial][Parallel]")
+{
+  const bool root = Mpi::Root(MPI_COMM_WORLD);
+  StoreReadOptions options;
+  options.developer = true;
+  ServingRoute route;
+  route.store = StoreDir();
+  // The reference: the root alone, each build's entry read JSON-only, and the index's
+  // names.
+  StoreReadOptions json = options;
+  json.json_only = true;
+  const StoreIndex index = ReadStoreIndex(StoreDir(), json);
+  REQUIRE(!index.refusal);
+  const ServedEnergies all = ServedBy3d(kBuilds);
+  ServedBuildRecords held;
+  ReadServedBuildRecords(MPI_COMM_WORLD, route, options,
+                         ServedBy3d({kBuilds[0], kBuilds[1]}), held);
+  CHECK(held.store == StoreDir());
+  CHECK(held.ma.size() == (root ? 2u : 0u));
+  ReadServedBuildRecords(MPI_COMM_WORLD, route, options, all, held);  // only the third new
+  REQUIRE(held.ma.size() == (root ? 3u : 0u));
+  for (std::size_t b = 0; root && b < kBuilds.size(); b++)
+  {
+    const auto row =
+        std::find_if(index.rows.begin(), index.rows.end(),
+                     [&](const StoreIndexRow &r) { return r.name == kBuilds[b]; });
+    REQUIRE(row != index.rows.end());
+    const auto m = MaRecordOf(ReadStoredBuild(StoreDir(), index, *row, false, json).entry);
+    const auto &h = held.ma.at(kBuilds[b]);
+    REQUIRE(h.has_value() == m.has_value());
+    CHECK((!m || (h->b_conv == m->b_conv && h->r == m->r && h->r_bar == m->r_bar)));
+  }
+  const auto from_held =
+      root ? StoredEntriesOf(all.records, all, held) : std::vector<StoredEntryName>();
+  const auto from_index =
+      root ? StoredEntriesOf(all.records, all, index) : std::vector<StoredEntryName>();
+  REQUIRE(from_held.size() == from_index.size());
+  for (std::size_t k = 0; k < from_held.size(); k++)
+  {
+    CHECK((from_held[k].list == from_index[k].list &&
+           from_held[k].key == from_index[k].key &&
+           from_held[k].build == from_index[k].build));
+  }
+  // Another store met by the holder: a stop on every rank (never the first store's
+  // records).
+  ServingRoute other;
+  other.store = StoreDir() / "another";
+  CHECK_THROWS_AS(ReadServedBuildRecords(MPI_COMM_WORLD, other, options, all, held),
+                  std::runtime_error);
+  // A served build the index does not list: a stop on every rank, whichever rank reads it.
+  ServedBuildRecords fresh;
+  CHECK_THROWS_AS(ReadServedBuildRecords(MPI_COMM_WORLD, route, options,
+                                         ServedBy3d({kBuilds[0], "3d/none"}), fresh),
+                  std::runtime_error);
+}

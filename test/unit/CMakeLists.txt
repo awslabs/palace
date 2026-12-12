@@ -158,6 +158,7 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2find3dspread.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2servingplacing.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2servingplacingpass.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2servingsolve.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-initialguess.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-interfaceownership.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-interfaceregion.cpp
