@@ -254,15 +254,18 @@ leaves are factored by the processes of their rows, then, where their first fact
 uneven times, by processes in proportion to them. No process analyzes the whole environment or holds
 arrays of its size, as MUMPS does for one partial factorization of the whole. With
 `"CompressionTol"` (0 by default, exact), the separators are eliminated in block low-rank form
-instead: their blocks are tiles of 256 rows, each tile of the factor below a block is compressed
-within that tolerance of the block's largest entry, except those of the rows that border the system,
-and each update of the rest of a front takes a few percent of its dense flops. The condensation is
-then within about that tolerance of the exact one, the rows that border the system within about the
-conditioning of the fronts times it. The region is then solved against the condensed environment,
-factored once per frequency for all excitations. Lumped ports, impedance, absorbing and conductivity
-boundaries, and lossy materials may lie in the region, in the environment, or on both sides, and
-wave ports inside either side, away from the interface (the modal terms of the environment's border
-its factorization).
+instead: their blocks are tiles of 256 rows, and each tile of the factor below a block is compressed
+within that tolerance of the block's largest entry, except those of the rows that border the system.
+The compression's own errors, which the updates of each front carry to its later blocks and to the
+levels above, set the tiles' ranks more than the tolerance does: on a large chip at third order, the
+fronts took 30 to 42% of their dense flops at any tolerance from 1e-10 to 1e-8. The S-parameters'
+error grows about in proportion to the tolerance, by a factor that depends on the problem
+(300 to 800 on that chip: 3e-7 at 1e-9), so that one frequency is best checked against an exact
+condensation. The region is then solved against the condensed environment, factored once per
+frequency for all excitations. Lumped ports, impedance, absorbing and conductivity boundaries, and
+lossy materials may lie in the region, in the environment, or on both sides, and wave ports inside
+either side, away from the interface (the modal terms of the environment's border its
+factorization).
 
 An offline sweep saves these per frequency (unless `"SaveModel": false`). An online sweep at saved
 frequencies (any subset of them, matched by value) then solves only the region, which may be
