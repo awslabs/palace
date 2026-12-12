@@ -663,6 +663,50 @@ void SubIntervalEndsOf(const StretchApplication &app, const StretchStations &at,
   }
 }
 
+double MeanPlacementTriangles(const ServingRoute &route, const StoreReadOptions &options,
+                              MPI_Comm comm)
+{
+  const auto started = std::chrono::steady_clock::now();
+  std::vector<Placement> list;  // the plan's placements by their candidates (the root's)
+  StoreIndex index;
+  try  // the root's: a defect here leaves the list empty (the serving tells it itself)
+  {
+    if (Mpi::Root(comm))
+    {
+      const ServingPlan plan = PlanServing(route);
+      index = ReadStoreIndex(route.store, options);
+      list.resize(plan.placements.size());
+      for (std::size_t i = 0; i < list.size(); i++)
+      {
+        for (const auto &c : plan.placements[i].candidates)
+        {
+          list[i].candidates.push_back({c.placement.build, c.placement.reading});
+        }
+      }
+    }
+  }
+  catch (const std::exception &)
+  {
+    list.clear();
+  }
+  auto n = static_cast<std::int64_t>(list.size());  // every rank: the list's size
+  Mpi::Broadcast(1, &n, 0, comm);
+  list.resize(static_cast<std::size_t>(n));
+  const auto work = PlacementWork(route.store, index, list, comm);
+  double sum = 0.0, count = 0.0;
+  for (const auto w : work)
+  {
+    sum += static_cast<double>(std::max<std::int64_t>(w, 0)), count += (w > 0) ? 1.0 : 0.0;
+  }
+  const double mean = (count > 0.0) ? sum / count : 0.0;
+  PrintServingStage(comm,
+                    fmt::format("the batch law's read (the plan's mean placement: {:.1f} "
+                                "stored triangles over {:.0f} placements of {})",
+                                mean, count, n),
+                    started);
+  return mean;
+}
+
 ServedEnergies ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route,
                              const ServingPlan &plan, const StoreReadOptions &options,
                              std::span<const mfem::ParGridFunction *const> fields,

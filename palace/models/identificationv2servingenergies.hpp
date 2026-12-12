@@ -472,6 +472,13 @@ ServeEnergies(mfem::ParMesh &mesh, const ServingRoute &route, const ServingPlan 
               std::span<const mfem::ParGridFunction *const> section_fields = {},
               const SectionIntegrand &integrand = {}, PlacingBooked *placing = nullptr);
 
+// THE PLAN'S MEAN PLACEMENT (the Maxwell batch law's read, once a run): the stored
+// triangles of the plan's placements with a BUILT candidate (PlacementWork) over their
+// count, the same on every rank; 0 where none has one, or where the plan or the index
+// cannot be read on the root (the serving tells that itself). Collective; its stage line.
+double MeanPlacementTriangles(const ServingRoute &route, const StoreReadOptions &options,
+                              MPI_Comm comm);
+
 // THE COVERS IN BYTES (as the plan's pieces): every field in order; Unpack throws
 // std::runtime_error on bytes that are not one such list.
 std::string PackServedCovers(const std::vector<ServedCover> &list);

@@ -752,7 +752,7 @@ TEST_CASE_METHOD(
 TEST_CASE_METHOD(
     palace::test::PerRankTempDir,
     "IdentificationV2 Maxwell run A BATCH BOUNDARY CHANGES NO OUTPUT: 17 fields "
-    "at the cap 1 and 16, every file byte for byte",
+    "at the cap 1, 16 and the byte law's, every file byte for byte",
     "[identificationv2][Serial][Parallel]")
 {
   const auto dir = std::filesystem::path(PALACE_TEST_DATA_DIR) / "identificationv2";
@@ -860,6 +860,7 @@ TEST_CASE_METHOD(
   };
   serve(1, "one");
   serve(16, "sixteen");
+  serve(kMaxwellFieldsByLaw, "law");  // the byte law's batch at the first field
   if (!Mpi::Root(Mpi::World()))
   {
     return;
@@ -875,6 +876,7 @@ TEST_CASE_METHOD(
     CAPTURE(file);
     CHECK(!text("one-" + file).empty());
     CHECK(text("one-" + file) == text("sixteen-" + file));
+    CHECK(text("one-" + file) == text("law-" + file));
   }
 }
 
@@ -986,4 +988,33 @@ TEST_CASE(
   }
   CHECK(record.owners.box_thin == std::vector<std::vector<double>>{{0.0, 2.0, 1.0, 3.0}});
   CHECK(record.owners.box_served == std::vector<std::vector<double>>{{0.5, 2.5, 1.5, 3.5}});
+}
+
+TEST_CASE("IdentificationV2 Maxwell run THE BATCH LAW: the fields a batch from the node's "
+          "headroom by known answer, a round counted as the larger of the chunk and the "
+          "mean placement",
+          "[identificationv2][Serial]")
+{
+  const double chunk = 64.0 * 1024.0 * 1024.0, field = 97666368.0, mean = 15508.0;
+  // A chip node of 192 ranks and 1.45e12 B of headroom: sixteen fields, the ceiling.
+  CHECK(MaxwellBatchFields(1.45e12, field, chunk, mean, 192) == kMaxwellFieldsPerBatch);
+  // Smaller nodes: fewer fields; one where even one field's round is beyond the share.
+  CHECK(MaxwellBatchFields(2.6e11, field, chunk, mean, 192) == 10);
+  CHECK(MaxwellBatchFields(2.3e11, field, chunk, mean, 192) == 9);
+  CHECK(MaxwellBatchFields(2.0e11, field, chunk, mean, 192) == 7);
+  CHECK(MaxwellBatchFields(1.5e11, field, chunk, mean, 192) == 1);
+  // Nothing read or nothing left: one field a batch.
+  CHECK(MaxwellBatchFields(-1.0, field, chunk, mean, 192) == 1);
+  CHECK(MaxwellBatchFields(0.0, field, chunk, mean, 192) == 1);
+  // Small placements: the round is each rank's chunk (8 x 64 MiB), not the placements alone
+  // (which would allow 15 fields here).
+  CHECK(MaxwellBatchFields(2.0e10, 1.0e8, chunk, 1000.0, 8) == 11);
+  // A run that holds less has more headroom: never fewer fields.
+  std::size_t last = 0;
+  for (const double H : {1.0e11, 1.5e11, 2.0e11, 2.3e11, 2.6e11, 1.0e12, 1.45e12})
+  {
+    const std::size_t k = MaxwellBatchFields(H, field, chunk, mean, 192);
+    CHECK(k >= last);
+    last = k;
+  }
 }
