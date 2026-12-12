@@ -23,7 +23,8 @@ namespace palace::identv2
 {
 
 WallsCensus::WallsCensus(mfem::ParMesh &mesh, double R_um, double length_scale)
-  : mesh(mesh), R_mesh(R_um * length_scale), length_scale(length_scale)
+  : mesh(mesh), R_mesh(R_um * length_scale), length_scale(length_scale),
+    pieces(mesh.GetComm())
 {
   if (!(R_mesh > 0.0) || !std::isfinite(R_mesh))
   {
@@ -48,7 +49,7 @@ ChunkConsumer WallsCensus::Placements()
   };
 }
 
-SectionConsumer WallsCensus::Sections()
+SectionConsumer WallsCensus::Knots()
 {
   return [this](const SectionPass &pass)
   {
@@ -87,15 +88,21 @@ ChunkConsumer WallsCensus::Placements(ChunkConsumer next)
   };
 }
 
+SectionConsumer WallsCensus::Sections()
+{
+  return Sections(SectionConsumer{});
+}
+
 SectionConsumer WallsCensus::Sections(SectionConsumer next)
 {
-  return [census = Sections(), next = std::move(next)](const SectionPass &pass)
+  return [this, census = Knots(), next = std::move(next)](const SectionPass &pass)
   {
     census(pass);
     if (next)
     {
       next(pass);
     }
+    pieces.Record(pass);  // after `next`: a pass's finish may clear a part's sums
   };
 }
 

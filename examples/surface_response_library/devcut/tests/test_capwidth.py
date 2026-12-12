@@ -120,7 +120,7 @@ class BaseRetry(unittest.TestCase):
                 for name in ("facts.json", "pset-thick.json"):
                     with open(os.path.join(d, name), "w") as f:
                         json.dump({"planes": []}, f)
-                rec = mesh.base_and_retry(None, None, d, R)
+                rec = mesh.base_and_retry(mock.Mock(far=None), None, d, R)   # today's recipe: no far form
             self.assertEqual((tags, rec["final"], rec.get("capped_cell_width", False)),
                              (want, "PASS" if thin else "FAIL", thin))
 
@@ -130,6 +130,7 @@ class RecordingWorker:
     gmsh = {}
     region_size_max_um = None   # P10BC-R100: no cap rung (mesh.Worker's default)
     wall_end_extent_um = None   # BF-R11, R14: no wall-end bound (mesh.Worker's default)
+    far = None   # the far recipe: none (mesh.Worker's default)
 
     def __init__(self):
         self.jobs = []

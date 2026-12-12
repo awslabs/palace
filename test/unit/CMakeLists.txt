@@ -147,6 +147,7 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2electrostaticserving.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2resolution.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2wallscensus.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2placespieces.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2resolutionmaxwell.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2maxwellrun.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2contactruns.cpp

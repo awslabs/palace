@@ -1326,4 +1326,222 @@ TEST_CASE(
   CHECK(released.rfind("MOVING: OWNERS-CHANGED", 0) == 0);
 }
 
+namespace pieces
+{
+// A level of one long run by hand (stretch 1 over [0, hi] um; R = 1 um): its pieces of
+// places start every 10 um and serve 1e-3 J each by Type (held as its pieces when
+// `pieces`; the last `last`), the record `served` J served and `thin` J thin by Type;
+// E_cons and N_T 1 J.
+std::shared_ptr<const ServedSetRecord>
+LongRun(double hi, bool pieces, double thin = 5e-3, ServedBy by = ServedBy::kSectionOwner,
+        std::size_t places = 10, std::array<double, 3> piece = {1e-3, 1e-3, 1e-3},
+        double last = 1e-3, double served = 1e-2)
+{
+  ServingRoute route;
+  route.root = std::make_unique<WiringRoot>();
+  route.root->R = 1.0, route.root->to_um = 1.0;
+  StationRun run;
+  run.stretch = 1, run.s_lo = 0.0, run.s_hi = hi;
+  for (std::size_t k = 0; k < places; k++)
+  {
+    run.places_s.push_back(10.0 * double(k));
+  }
+  route.handover.runs.push_back(run);
+  ServedSolve solve;
+  ServedRecord r;
+  r.record.field.field = 0, r.record.by = by, r.run = 0;
+  r.record.served = {served, served, served}, r.record.thin = {thin, thin, thin};
+  solve.records.push_back(r);
+  if (pieces)
+  {
+    solve.places_pieces[0].assign(std::max<std::size_t>(places, 1), piece);
+    solve.places_pieces[0].back() = {last, last, last};
+  }
+  solve.parts.emplace_back();
+  solve.parts.back().totals.near_edge = {1.0, 1.0, 1.0};
+  solve.parts.back().totals.consistent_total = 1.0;
+  return ServedSetRecordOf(route, solve, 0, MPI_COMM_SELF);
+}
+}  // namespace pieces
+
+TEST_CASE("IdentificationV2 resolution: A LONG RUN OF WHICH ONE PIECE OF PLACES CHANGES: "
+          "the served set's term weighs that piece, not the whole run (a row settles that "
+          "the run's whole weight kept MARGINAL); a run of one piece, a raw run and a thin "
+          "energy without a served share are held whole as before",
+          "[identificationv2][Serial]")
+{
+  using namespace review1;
+  using pieces::LongRun;
+  const ServedSetRecord::SectionKey key = {1, int(ServedBy::kSectionOwner), ""};
+  const auto A = LongRun(100.0, true), B = LongRun(99.99, true);
+  REQUIRE(A->section_runs.at(key).size() == 10);
+  CHECK(A->section_runs.at(key).back().s == std::array<double, 2>{90.0, 100.0});
+  CHECK(A->digest == LongRun(100.0, false)->digest);  // the unions: the same set
+  // The pieces' weights (1e-3 + 5e-3 / 10 J each) add to the run's |served| + |thin|.
+  double sum = 0.0;
+  for (const auto &p : A->section_runs.at(key))
+  {
+    CHECK(std::abs(p.weight[1] - 1.5e-3) <= 1e-18);
+    sum += p.weight[0];
+  }
+  CHECK(std::abs(sum - 1.5e-2) <= 1e-17);
+  // 0.01 um left at the run's end: the anchor's last piece [90, 100] alone, 1.5e-3 J by
+  // Type; held whole (no pieces recorded) the whole run's 1.5e-2 J.
+  const auto c = CompareServedSets(*A, *B);
+  CHECK_FALSE(c.same);
+  CHECK(std::abs(c.left_um - 0.01) < 1e-12);
+  const auto whole = CompareServedSets(*LongRun(100.0, false), *LongRun(99.99, false));
+  for (std::size_t t = 0; t < kServedSetTypes; t++)
+  {
+    CHECK(std::abs(c.bound[t] - 1.5e-3) <= 1e-18);
+    CHECK(std::abs(whole.bound[t] - 1.5e-2) <= 1e-17);
+  }
+  // The thin part by the served share: a last piece serving 2e-3 J of the record's 1e-2 J
+  // holds 5e-3 x 0.2 J of the run's thin.
+  const auto unequal = CompareServedSets(
+      *LongRun(100.0, true, 5e-3, ServedBy::kSectionOwner, 10, {1e-3, 1e-3, 1e-3}, 2e-3),
+      *LongRun(99.99, true, 5e-3, ServedBy::kSectionOwner, 10, {1e-3, 1e-3, 1e-3}, 2e-3));
+  CHECK(std::abs(unequal.bound[0] - (2e-3 + 5e-3 * 0.2)) <= 1e-17);
+  // THE WORD: a move of 0.5 % a doubling (1.0 -> 1.005); the term 100 x 1.5e-3 / 1.005 %:
+  // SETTLED (SERVED-SET-HELD); the whole run's term 1.49 % keeps it MARGINAL.
+  const auto lv = [](int it, double n, double p, std::shared_ptr<const ServedSetRecord> s)
+  {
+    ResolutionLevel l = L(it, n, p, p, 4.0 / it);
+    l.served_set = s, l.served_digest = s->digest, l.type = 0;  // SA
+    return l;
+  };
+  auto r =
+      ReadResolution(lv(2, 2000, 1.005, B), {lv(1, 1000, 1.0, A)}, "Electrostatic", false);
+  CHECK(r.settled);
+  CHECK(std::abs(r.served_term - 0.15 / 1.005) < 1e-12);
+  CHECK(r.information.rfind("SERVED-SET-HELD: ", 0) == 0);
+  r = ReadResolution(lv(2, 2000, 1.005, LongRun(99.99, false)),
+                     {lv(1, 1000, 1.0, LongRun(100.0, false))}, "Electrostatic", false);
+  CHECK_FALSE(r.settled);
+  CHECK(r.convergence == "MOVING: OWNERS-CHANGED");
+  // Held whole, the weight as before: one piece of places; a raw run; a thin with no served
+  // value to share it (the record serves 0 J).
+  const ServedSetWeight w = {1e-2 + 5e-3, 1e-2 + 5e-3, 1e-2 + 5e-3}, t = {5e-3, 5e-3, 5e-3};
+  for (const auto &[x, weight] :
+       {std::pair{LongRun(100.0, true, 5e-3, ServedBy::kSectionOwner, 1), w},
+        std::pair{LongRun(100.0, true, 5e-3, ServedBy::kRaw), w},
+        std::pair{LongRun(100.0, true, 5e-3, ServedBy::kSectionOwner, 10,
+                          {1e-3, 1e-3, 1e-3}, 1e-3, 0.0),
+                  t}})
+  {
+    const auto &runs = x->section_runs.begin()->second;
+    REQUIRE(runs.size() == 1);
+    CHECK(runs[0].s == std::array<double, 2>{0.0, 100.0});
+    CHECK(runs[0].weight == weight);
+  }
+}
+
+TEST_CASE("IdentificationV2 resolution: THE CAP OF A RUN'S CHANGED PIECES: their cautious "
+          "weights add at most the run's whole weight, so the term is never above the run "
+          "held whole and equals it when the whole run changed",
+          "[identificationv2][Serial]")
+{
+  using pieces::LongRun;
+  const auto Empty = []
+  {
+    ServingRoute route;
+    route.root = std::make_unique<WiringRoot>();
+    route.root->R = 1.0, route.root->to_um = 1.0;
+    ServedSolve solve;
+    solve.parts.emplace_back().totals.near_edge = {1.0, 1.0, 1.0};
+    solve.parts.back().totals.consistent_total = 1.0;
+    return ServedSetRecordOf(route, solve, 0, MPI_COMM_SELF);
+  };
+  // Ten cautious pieces of 2e-3 J each (their sub-intervals overlap: 2e-2 J against the
+  // record's 1e-2 J served): each weighs 2e-3 + 5e-3 x 0.2 = 3e-3 J, the run whole 1.5e-2
+  // J.
+  const auto A =
+      LongRun(100.0, true, 5e-3, ServedBy::kSectionOwner, 10, {2e-3, 2e-3, 2e-3}, 2e-3);
+  const auto held = LongRun(100.0, false);
+  // One piece changed: 3e-3 J; six (the run cut at 40 um): 1.8e-2 J capped at 1.5e-2 J; the
+  // whole run gone: 1.5e-2 J, the run held whole's to the bit.
+  const std::array<std::shared_ptr<const ServedSetRecord>, 3> B = {
+      LongRun(99.99, false), LongRun(40.0, false), Empty()};
+  const std::array<double, 3> J = {3e-3, 1e-2 + 5e-3, 1e-2 + 5e-3};
+  for (std::size_t i = 0; i < B.size(); i++)
+  {
+    const auto c = CompareServedSets(*A, *B[i]), whole = CompareServedSets(*held, *B[i]);
+    CHECK(std::abs(c.bound[0] - J[i]) <= 1e-17);
+    CHECK(c.bound[0] <= whole.bound[0]);
+  }
+  CHECK(CompareServedSets(*A, *Empty()).bound == CompareServedSets(*held, *Empty()).bound);
+}
+
+namespace pieces
+{
+// A level of split runs by hand on stretch 1 (R = 1 um): run i over [s[0], s[1]] um with
+// its pieces of places from `starts`, each summing `piece` J by Type, its record `served`
+// J served and `thin` J thin by Type; E_cons and N_T 1 J.
+struct SplitRun
+{
+  std::array<double, 2> s;
+  std::vector<double> starts;
+  double piece, served, thin;
+};
+std::shared_ptr<const ServedSetRecord> SplitRuns(const std::vector<SplitRun> &runs)
+{
+  ServingRoute route;
+  route.root = std::make_unique<WiringRoot>();
+  route.root->R = 1.0, route.root->to_um = 1.0;
+  ServedSolve solve;
+  for (std::size_t i = 0; i < runs.size(); i++)
+  {
+    const SplitRun &x = runs[i];
+    StationRun &run = route.handover.runs.emplace_back();
+    run.stretch = 1, run.s_lo = x.s[0], run.s_hi = x.s[1], run.places_s = x.starts;
+    ServedRecord &r = solve.records.emplace_back();
+    r.record.field.field = 0, r.record.by = ServedBy::kSectionOwner;
+    r.run = static_cast<std::int64_t>(i);
+    r.record.served = {x.served, x.served, x.served};
+    r.record.thin = {x.thin, x.thin, x.thin};
+    solve.places_pieces[i].assign(x.starts.size(), {x.piece, x.piece, x.piece});
+  }
+  solve.parts.emplace_back().totals.near_edge = {1.0, 1.0, 1.0};
+  solve.parts.back().totals.consistent_total = 1.0;
+  return ServedSetRecordOf(route, solve, 0, MPI_COMM_SELF);
+}
+}  // namespace pieces
+
+TEST_CASE("IdentificationV2 resolution: TWO SPLIT RUNS OF ONE STRETCH CHANGE AT ONCE: the "
+          "changed pieces of each run are capped by that run's own whole weight, not by "
+          "another run's",
+          "[identificationv2][Serial]")
+{
+  using pieces::SplitRuns;
+  const ServedSetRecord::SectionKey key = {1, int(ServedBy::kSectionOwner), ""};
+  // Run 0 over [0, 20] um: two pieces of 1e-3 J of its 2e-3 J served, 1e-3 J thin: each
+  // weighs 1e-3 + 1e-3 x 0.5 = 1.5e-3 J, the run whole 3e-3 J. Run 1 over [30, 36] um: two
+  // cautious pieces of 2e-4 J of its 2e-4 J served, 1e-4 J thin: each weighs 3e-4 J, the
+  // run whole 3e-4 J.
+  const auto A = SplitRuns({{{0.0, 20.0}, {0.0, 10.0}, 1e-3, 2e-3, 1e-3},
+                            {{30.0, 36.0}, {30.0, 33.0}, 2e-4, 2e-4, 1e-4}});
+  // The next level: run 0 cut to [0, 15] um (its piece [10, 20] changed), run 1 to [31, 35]
+  // um (both its pieces changed): 7 um left.
+  const auto B = SplitRuns({{{0.0, 15.0}, {0.0, 10.0}, 1e-3, 2e-3, 1e-3},
+                            {{31.0, 35.0}, {31.0, 33.0}, 2e-4, 2e-4, 1e-4}});
+  const auto &held = A->section_runs.at(key);
+  REQUIRE(held.size() == 4);
+  for (std::size_t k = 0; k < held.size(); k++)
+  {
+    CHECK(held[k].run == static_cast<std::int64_t>(k / 2));
+    CHECK(std::abs(held[k].whole[0] - ((k < 2) ? 3e-3 : 3e-4)) <= 1e-18);
+  }
+  // Run 0's changed piece 1.5e-3 J under its whole; run 1's two (6e-4 J) capped at its own
+  // 3e-4 J: 1.8e-3 J by Type. One cap shared by the two runs would give 3e-4 J (run 1's
+  // whole) or 2.1e-3 J (run 0's).
+  const auto c = CompareServedSets(*A, *B);
+  CHECK_FALSE(c.same);
+  CHECK(std::abs(c.left_um - 7.0) < 1e-12);
+  CHECK(std::abs(c.entered_um) < 1e-12);
+  for (std::size_t t = 0; t < kServedSetTypes; t++)
+  {
+    CHECK(std::abs(c.bound[t] - 1.8e-3) <= 1e-18);
+  }
+}
+
 }  // namespace palace

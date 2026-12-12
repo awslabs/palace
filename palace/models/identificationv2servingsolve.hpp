@@ -150,6 +150,9 @@ struct ServedSolve
   std::vector<ServedPartResult> parts;
   // Per record of `records`, its walls' h / R (WallsCensus; NaN: not read; on the root).
   std::vector<double> walls;
+  // Per record of a section run of two pieces of places or more (keyed by its index), its
+  // pieces' served sums by Type (WallsCensus::PlacesPieces; on the root).
+  std::map<std::size_t, std::vector<std::array<double, kServedTypes>>> places_pieces;
   // WR-R31 (addition): the boxed target entries' indices (entry order) and, per boxed
   // entry, each record's thin energy of the box's Type inside its box at the record's part
   // (J).
