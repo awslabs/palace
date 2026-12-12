@@ -280,6 +280,11 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
   - Fixed two unit tests that failed on some numbers of MPI processes because they checked
     the values of each process: the boundary mode `Sn` test and the libCEED diagonal check.
     [PR 1369](https://github.com/awslabs/palace/pull/1369).
+  - Fixed the phase normalization of eigenmodes, wave port modes, and quasi-Newton initial
+    guesses, which gave `NaN` for a vector with exactly zero mean, and a size assertion of
+    the quasi-Newton refinement which failed in Debug builds. A quasi-Newton attempt now
+    ends when its residual is not finite.
+    [PR 1375](https://github.com/awslabs/palace/pull/1375).
 
 #### Documentation
 
