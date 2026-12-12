@@ -443,6 +443,10 @@ RouteIdentification(const config::ElectrostaticSolverData::ResponseCorrectionDat
   ChainSet chains;
   StatementStageInput input;
   std::string stop;  // the root's named stop: the fold page's form (FoldFormStop), a needle
+  // The root's spread for the folds' readings (identificationv2spread.hpp): while the root
+  // floods the surface around each undecided edge, the other ranks read the floods it
+  // packs for them, until its Finish.
+  RootSpread fold_spread(comm);
   if (Mpi::Root(comm))
   {
     files = EdgeStageDumpFiles(stage, length_scale, Mpi::Size(comm), seconds);
@@ -451,13 +455,14 @@ RouteIdentification(const config::ElectrostaticSolverData::ResponseCorrectionDat
     const auto fold_at = std::chrono::steady_clock::now();
     try
     {
-      folds = DecideFolds(stage.classification, stage.X, stage.R);
+      folds = DecideFolds(stage.classification, stage.X, stage.R, &fold_spread);
       chains = RebuildChainsAfterFolds(stage.classification, stage.X, stage.R);
     }
     catch (const FoldFormStop &err)
     {
       stop = err.what();
     }
+    fold_spread.Finish();
     const auto read_at = std::chrono::steady_clock::now();
     cost.fold_seconds = std::chrono::duration<double>(read_at - fold_at).count();
     if (stop.empty())
@@ -475,10 +480,12 @@ RouteIdentification(const config::ElectrostaticSolverData::ResponseCorrectionDat
   {
     // The fillets' arc-length table is built once a process, at its first use (on the
     // root, as a rule, in the fold decision above). The other ranks build it here, while
-    // they wait for the root, so that the chains they read in the spread below cost what
-    // they cost on the root (the table is a function of constants: the same on every rank).
+    // the root makes the edge stage's files, so that the edges and chains they read in the
+    // spreads below cost what they cost on the root (the table is a function of constants:
+    // the same on every rank).
     stageb::ArcLengths();
   }
+  fold_spread.Finish();  // the other ranks: the folds' readings until the root's end
   StopAfterEdgeStage(comm, iodata, files, stop);
   std::vector<StatementDumpPoints> points;
   // The root's spread for the chains' readings (identificationv2spread.hpp): while the

@@ -173,7 +173,9 @@ enum class SpreadKind : std::int32_t
   // identificationv2handover: the reading pairs of a block of 3D owners, each decided
   kWithin3DPairs = 4,
   // identificationv2wiring: the SMPs of a block of stations (their own rows of the lists)
-  kStationSmps = 5
+  kStationSmps = 5,
+  // identificationv2fold: one edge's fold reading from its flood on
+  kFoldSections = 6
 };
 std::string SpreadKernel(SpreadKind kind, std::string_view item);
 

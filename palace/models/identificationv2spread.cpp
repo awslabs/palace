@@ -7,6 +7,7 @@
 #include <array>
 #include <cstdio>
 #include <exception>
+#include "models/identificationv2fold.hpp"
 #include "models/identificationv2handover.hpp"
 #include "models/identificationv2readingpack.hpp"
 #include "models/identificationv2sections.hpp"
@@ -169,6 +170,8 @@ std::string SpreadKernel(SpreadKind kind, std::string_view item)
       return Within3DPairsKernel(item);
     case SpreadKind::kStationSmps:
       return StationSmpsKernel(item);
+    case SpreadKind::kFoldSections:
+      return FoldSectionsKernel(item);
     case SpreadKind::kEnd:
       break;
   }

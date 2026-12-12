@@ -158,6 +158,7 @@ add_executable(unit-tests
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2find3dspread.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2spreadpack.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2edgesplits.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-identificationv2foldspread.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-initialguess.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-interfaceownership.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test-interfaceregion.cpp

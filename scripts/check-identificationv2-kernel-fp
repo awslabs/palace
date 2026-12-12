@@ -9,9 +9,10 @@ Identification v2 answers the root's items on the other ranks by kernel wrappers
 unpack an item, call the routines of the units compiled with -ffp-contract=off and pack the
 result. Four units that hold such wrappers are compiled with the compiler's default
 contraction (identificationv2handover.cpp, identificationv2wiring.cpp,
-identificationv2readingpack.cpp, identificationv2spread.cpp): a floating-point operation on
-a wrapper's path compiled with contraction could be contracted where the root's one-by-one
-form is not, and a result of the spread would no longer be the root's to the bit.
+identificationv2readingpack.cpp, identificationv2spread.cpp; identificationv2fold.cpp is
+not): a floating-point operation on a wrapper's path compiled with contraction could be
+contracted where the root's one-by-one form is not, and a result of the spread would no
+longer be the root's to the bit.
 
 This check disassembles the objects of libpalace under <build-dir> (objdump; the units'
 flags from <build-dir>'s compile_commands.json) and follows every function a kernel wrapper
@@ -31,10 +32,8 @@ import re
 import subprocess
 import sys
 
-UNITS = ["handover", "wiring", "readingpack", "spread"]
 WRAPPERS = ["SpreadKernel", "ChainReadingKernel", "StationCurvatureKernel",
-            "Within3DPairsKernel", "StationSmpsKernel"]
-WRAPPER = re.compile(r"^palace::identv2::(?:" + "|".join(WRAPPERS) + r")(?:\[abi:\w+\])?\(")
+            "Within3DPairsKernel", "StationSmpsKernel", "FoldSectionsKernel"]
 NO_CONTRACTION = "-ffp-contract=off"
 # The instructions that contraction forms or feeds: the floating-point multiplies, adds and
 # subtracts and their fused forms (AArch64 scalar, Advanced SIMD and SVE; x86-64). A compare,
@@ -157,26 +156,21 @@ def main():
             return [(obj, name)]
         return [(o, name) for o, local in defs.get(name, []) if not local]
 
-    wrapper_objs = []
-    for unit in UNITS:
-        found = [o for o in objs if o.endswith(f"/identificationv2{unit}.cpp.o")]
+    # Each wrapper by its mangled name (a function of namespace palace::identv2), defined
+    # once, wherever it is.
+    todo = []
+    for w in WRAPPERS:
+        prefix = f"_ZN6palace7identv2{len(w)}{w}"
+        found = [(o, f) for f in defs if f.startswith(prefix) for o, _ in defs[f]]
         if len(found) != 1:
-            print(f"identificationv2{unit}.cpp.o: {len(found)} found", file=sys.stderr)
+            print(f"kernel wrapper {w}: {len(found)} definitions found", file=sys.stderr)
             return 2
-        wrapper_objs += found
-    for obj in wrapper_objs:
-        cache[obj] = functions(obj)
-    todo = [(o, f) for o in wrapper_objs for f in cache[o]]
-    names = demangle(sorted({f for _, f in todo}))
-    todo = [k for k in todo if WRAPPER.match(names[k[1]])]
-    if len({f for _, f in todo}) != len(WRAPPERS):
-        print(f"kernel wrappers found: {len(todo)} of {len(WRAPPERS)}", file=sys.stderr)
-        return 2
+        todo += found
     seen, bad = set(todo), []
     while todo:
         key = todo.pop()
         fp, reached = body(key)
-        if fp > 0 and (key[0] in wrapper_objs or not flags[key[0]]):
+        if fp > 0 and not flags[key[0]]:
             bad.append((key, fp))
         for name in reached:
             for nxt in resolved(key[0], name):
