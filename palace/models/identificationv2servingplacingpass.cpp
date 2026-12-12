@@ -363,12 +363,12 @@ std::string PlacingRowInformation(const PlacingEstimate &estimate, double thin,
     return (value != 0.0)
                ? fmt::format("3D models not placed: not estimated by the sample (no "
                              "sampled owner on this row); thin {:.2e} of the "
-                             "value not placed (the loss is its correction, not "
+                             "value not placed (the loss is its correction; not "
                              "bounded by it)",
                              thin / std::abs(value))
                : fmt::format("3D models not placed: not estimated by the sample (no "
                              "sampled owner on this row); thin {:.2e} J not placed "
-                             "(the loss is its correction, not bounded by it)",
+                             "(the loss is its correction; not bounded by it)",
                              thin);
   }
   return (value != 0.0)
