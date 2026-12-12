@@ -144,6 +144,9 @@ class TestFarForm(unittest.TestCase):
         # the cure's tolerance: three readings rounded to the snap's quantum (far_law.jl's derivation), the quantum F1's
         self.assertEqual(float(re.search(r"^const PLAN_SNAP_UM = ([0-9.e-]+)", law, re.M).group(1)), localdev.SNAP_UM)
         self.assertIn("\nconst CURE_TOL_UM = 3.0 * PLAN_SNAP_UM / sqrt(2.0)\n", law)
+        q = localdev.SNAP_UM   # the third reading: a vertex the window makes is rounded by window.ring at the same quantum
+        made = [window.ring([[f * q, 0.0], [1.0, 0.0], [1.0, 1.0], [f * q, 0.0]])[0][0] for f in (0.4, 0.6)]
+        self.assertEqual(made, [0.0, q])
         self.assertIn('const FAR_FORMS = ("%s")' % '", "'.join(recipe.FAR_FORMS), jl)
         # the band-top bins: bin j starts at t FAR_BIN_RATIO^j (the ratio recorded in build.json is the mesher's literal)
         self.assertIn("far_bin_size(j::Int, t::Float64, size_max::Float64) = min(size_max, t * 2.0^(j / 2))", law)
