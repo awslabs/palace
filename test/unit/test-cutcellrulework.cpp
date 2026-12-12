@@ -218,6 +218,69 @@ TEST_CASE("CutCellRule work the sampled points' long lists by the tree equal the
   }
 }
 
+// Scattered pieces of many slots (a fixed pseudo-random draw): a slot's nearest piece often
+// lies just beyond a sub-element's reach, where a list one radius too short would drop it
+// from a child's ball that still needs it; BuildSlotRules against BuildElementRules slot by
+// slot, bit for bit, on plain and curved simplices in 2D and 3D.
+TEST_CASE("CutCellRule work scattered pieces of many slots equal the slots one at a time",
+          "[CutCell][Serial]")
+{
+  const double R = 0.07, tol = 1e-12;
+  const std::vector<int> slots = {0, 1, 2, 3, 4, 5};
+  for (const int dim : {2, 3})
+  {
+    std::vector<Segment> segments;
+    std::uint32_t seed = 12345u;
+    const auto draw = [&seed]()
+    {
+      seed = seed * 1664525u + 1013904223u;
+      return static_cast<double>(seed >> 8) / static_cast<double>(1u << 24);
+    };
+    for (int k = 0; k < 300; k++)
+    {
+      Segment s;
+      s.slot = k % 6;
+      for (int d = 0; d < 3; d++)
+      {
+        s.first[d] = (d < dim) ? 0.05 + 0.9 * draw() : 0.0;
+        s.direction[d] = (d < dim) ? 0.1 * (draw() - 0.5) : 0.0;
+      }
+      segments.push_back(s);
+    }
+    for (const int nodes : {0, 2})
+    {
+      mfem::Mesh mesh = CoarseMesh(dim, nodes);
+      const CellIndicator cell(segments, R, tol, slots[0], dim);
+      mfem::IsoparametricTransformation T;
+      std::vector<cutcell::ElementRules> together;
+      cutcell::PartitionWork work;
+      std::size_t points = 0, different = 0;
+      for (int e = 0; e < mesh.GetNE(); e++)
+      {
+        mesh.GetElementTransformation(e, &T);
+        const int order = cutcell::FieldRuleOrder(2, T);
+        const auto built = cutcell::BuildSlotRules(T, cell, slots, order, together, work);
+        for (std::size_t i = 0; i < slots.size(); i++)
+        {
+          mesh.GetElementTransformation(e, &T);
+          cutcell::ElementRules alone;
+          const bool one = cutcell::BuildElementRules(
+              T, CellIndicator(segments, R, tol, slots[i], dim), order, alone);
+          different += (built[i] != one) ? 1 : 0;
+          for (int l = 0; l < 2; l++)
+          {
+            different += RuleDifference(together[i].level[l], alone.level[l]);
+            points += static_cast<std::size_t>(alone.level[l].GetNPoints());
+          }
+        }
+      }
+      INFO("dim " << dim << " nodes " << nodes << " points " << points);
+      CHECK(different == 0);
+      CHECK(points > 0);
+    }
+  }
+}
+
 // The partition's rules (the segments' candidate grid read by one walk of its sorted
 // registrations) against BuildElementRules slot by slot with every segment: on each
 // process's elements of a plain and a curved mesh in 2D and 3D, every element with a slot
