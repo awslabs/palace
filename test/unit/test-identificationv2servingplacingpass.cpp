@@ -255,11 +255,20 @@ TEST_CASE(
     types.near_edge = {owners::ExactSum(near_sa), owners::ExactSum(near_ms), 0.0};
     types.ranked = {true, true, false};
     targets[0].near_edge = types.near_edge[0], targets[1].near_edge = types.near_edge[1];
+    // Every owner holds both entries' regions (its energies above 0); MA none.
+    for (std::size_t i = 0; i < n; i++)
+    {
+      types.holds.insert(types.holds.end(), {1, 1, 0});
+    }
+    targets[0].holds.assign(n, 1), targets[1].holds.assign(n, 1);
     const FieldPlacing want = PlaceByEnergy(keys, types, {}, targets, settings.constants);
     const FieldPlacing &got = b.fields[F];
     CHECK((got.state == want.state && got.p == want.p && got.kept == want.kept &&
            got.sampled == want.sampled && got.target_kept == want.target_kept));
     CHECK(got.thin_not_placed == want.thin_not_placed);
+    CHECK(got.holds_not_placed == want.holds_not_placed);
+    const std::uint8_t held = (want.not_placed > 0) ? 1 : 0;  // the key ledger's regions
+    CHECK(b.entry_holds_not_placed.at(F) == std::vector<std::uint8_t>{held, held});
     CHECK(b.near_edge.at(F) == types.near_edge);
     for (std::size_t i = 0; i < n; i++)
     {
