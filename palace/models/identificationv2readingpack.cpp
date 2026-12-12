@@ -303,7 +303,8 @@ std::string PackChainReadingItem(double X, const StatementChain &chain,
                                  std::span<const double> others)
 {
   SpreadWriter w;
-  w.Put(X), w.PutVector(chain.P), w.Put(chain.closed), w.Put(chain.metal_left);
+  const auto &[P, closed, metal_left] = chain;
+  w.Put(X), w.PutVector(P), w.Put(closed), w.Put(metal_left);
   w.PutRange(others.data(), others.size());
   return std::move(w.out);
 }
@@ -315,12 +316,13 @@ std::string ChainReadingKernel(std::string_view item)
   SpreadReader in{item};
   const double X = in.Get<double>();
   StatementChain chain;
-  chain.P = in.Vector<double>();
-  chain.closed = in.Get<bool>(), chain.metal_left = in.Get<bool>();
+  auto &[P, closed, metal_left] = chain;
+  P = in.Vector<double>();
+  closed = in.Get<bool>(), metal_left = in.Get<bool>();
   const std::vector<double> others = in.Vector<double>();
   const Guard guard(X, nullptr);
   SpreadWriter w;
-  PackChainReading(w, StageB(guard, StageA(guard, chain), others, chain.metal_left));
+  PackChainReading(w, StageB(guard, StageA(guard, chain), others, metal_left));
   return std::move(w.out);
 }
 
