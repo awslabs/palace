@@ -1,0 +1,162 @@
+diff --git a/src/BLR/BLRMatrixMPI.cpp b/src/BLR/BLRMatrixMPI.cpp
+index dfb71344..b068a405 100644
+--- a/src/BLR/BLRMatrixMPI.cpp
++++ b/src/BLR/BLRMatrixMPI.cpp
+@@ -2479,7 +2479,7 @@ namespace strumpack {
+     template<typename scalar_t> BLRMatrixMPI<scalar_t>
+     BLRMatrixMPI<scalar_t>::from_ScaLAPACK
+     (const DistM_t& A, const ProcessorGrid2D& g,
+-     const vec_t& Rt, const vec_t& Ct) {
++     const vec_t& Rt, const vec_t& Ct, std::vector<int>* rsizes) {
+       BLRMPI_t B(g, Rt, Ct);
+       auto P = B.Comm().size();
+       std::vector<std::vector<scalar_t>> sbuf(P);
+@@ -2509,7 +2509,7 @@ namespace strumpack {
+       }
+       std::vector<scalar_t,NoInit<scalar_t>> rbuf;
+       std::vector<scalar_t*> pbuf;
+-      B.Comm().all_to_all_v(sbuf, rbuf, pbuf);
++      B.Comm().all_to_all_v(sbuf, rbuf, pbuf, mpi_type<scalar_t>(), rsizes);
+       B.fill(0.);
+       if (B.active()) {
+         const auto lm = B.lrows();
+@@ -2532,7 +2532,7 @@ namespace strumpack {
+     template<typename scalar_t> BLRMatrixMPI<scalar_t>
+     BLRMatrixMPI<scalar_t>::from_ScaLAPACK
+     (const DistM_t& A, const ProcessorGrid2D& g,
+-     const vec_t& Rt, const vec_t& Ct) {
++     const vec_t& Rt, const vec_t& Ct, std::vector<int>*) {
+       BLRMPI_t B(g, Rt, Ct);
+       for (std::size_t j=0; j<B.colblocks(); j++)
+         for (std::size_t i=0; i<B.rowblocks(); i++) {
+@@ -2562,7 +2562,8 @@ namespace strumpack {
+ 
+ #if 1
+     template<typename scalar_t> void
+-    BLRMatrixMPI<scalar_t>::to_ScaLAPACK(DistM_t& A) const {
++    BLRMatrixMPI<scalar_t>::to_ScaLAPACK
++    (DistM_t& A, std::vector<int>* rsizes) const {
+       if (A.rows() != int(rows()) || A.cols() != int(cols()))
+         A.resize(rows(), cols());
+       int P = A.Comm().size();
+@@ -2612,7 +2613,7 @@ namespace strumpack {
+       }
+       std::vector<scalar_t,NoInit<scalar_t>> rbuf;
+       std::vector<scalar_t*> pbuf;
+-      A.Comm().all_to_all_v(sbuf, rbuf, pbuf);
++      A.Comm().all_to_all_v(sbuf, rbuf, pbuf, mpi_type<scalar_t>(), rsizes);
+       if (A.active()) {
+         const auto lm = A.lrows();
+         const auto ln = A.lcols();
+@@ -2632,7 +2633,7 @@ namespace strumpack {
+ #else
+     template<typename scalar_t> void
+     BLRMatrixMPI<scalar_t>::to_ScaLAPACK
+-    (DistributedMatrix<scalar_t>& A) const {
++    (DistributedMatrix<scalar_t>& A, std::vector<int>*) const {
+       if (A.rows() != int(rows()) || A.cols() != int(cols()))
+         A.resize(rows(), cols());
+       DenseM_t B;
+diff --git a/src/BLR/BLRMatrixMPI.hpp b/src/BLR/BLRMatrixMPI.hpp
+index 703825f2..a9f8b340 100644
+--- a/src/BLR/BLRMatrixMPI.hpp
++++ b/src/BLR/BLRMatrixMPI.hpp
+@@ -186,11 +186,14 @@ namespace strumpack {
+       static
+       BLRMPI_t from_ScaLAPACK(const DistM_t& A, const ProcessorGrid2D& g,
+                               const Opts_t& opts);
++      // rsizes, if not null, caches the receive sizes of the
++      // redistribution, see MPIComm::all_to_all_v
+       static
+       BLRMPI_t from_ScaLAPACK(const DistM_t& A, const ProcessorGrid2D& g,
+-                              const vec_t& Rt, const vec_t& Ct);
++                              const vec_t& Rt, const vec_t& Ct,
++                              std::vector<int>* rsizes=nullptr);
+       DistM_t to_ScaLAPACK(const BLACSGrid* g) const;
+-      void to_ScaLAPACK(DistM_t& A) const;
++      void to_ScaLAPACK(DistM_t& A, std::vector<int>* rsizes=nullptr) const;
+ 
+       void print(const std::string& name);
+ 
+diff --git a/src/sparse/fronts/FrontBLRMPI.cpp b/src/sparse/fronts/FrontBLRMPI.cpp
+index 1aceaad8..13ad9aff 100644
+--- a/src/sparse/fronts/FrontBLRMPI.cpp
++++ b/src/sparse/fronts/FrontBLRMPI.cpp
+@@ -391,10 +391,11 @@ namespace strumpack {
+     if (dim_sep()) {
+       TIMER_TIME(TaskType::SOLVE_LOWER, 0, t_s);
+       std::vector<std::size_t> col_tiles(1, b.cols());
++      auto& rs = solve_rsizes_[b.cols()];
+       auto b_blr = BLRMPI_t::from_ScaLAPACK
+-        (b, pgrid_, sep_tiles_, col_tiles);
++        (b, pgrid_, sep_tiles_, col_tiles, &rs[0]);
+       auto bupd_blr = BLRMPI_t::from_ScaLAPACK
+-        (bupd, pgrid_, upd_tiles_, col_tiles);
++        (bupd, pgrid_, upd_tiles_, col_tiles, &rs[1]);
+       b_blr.laswp(piv_, true);
+       // trsv and gemv handle any number of columns, and they only
+       // communicate the right-hand sides, whereas trsm and gemm
+@@ -402,8 +403,8 @@ namespace strumpack {
+       trsv(UpLo::L, Trans::N, Diag::U, F11blr_, b_blr);
+       if (dim_upd())
+         gemv(Trans::N, scalar_t(-1.), F21blr_, b_blr, scalar_t(1.), bupd_blr);
+-      b_blr.to_ScaLAPACK(b);
+-      bupd_blr.to_ScaLAPACK(bupd);
++      b_blr.to_ScaLAPACK(b, &rs[2]);
++      bupd_blr.to_ScaLAPACK(bupd, &rs[3]);
+       TIMER_STOP(t_s);
+     }
+   }
+@@ -416,15 +417,16 @@ namespace strumpack {
+     if (dim_sep()) {
+       TIMER_TIME(TaskType::SOLVE_UPPER, 0, t_s);
+       std::vector<std::size_t> col_tiles(1, y.cols());
++      auto& rs = solve_rsizes_[y.cols()];
+       auto y_blr = BLRMPI_t::from_ScaLAPACK
+-        (y, pgrid_, sep_tiles_, col_tiles);
++        (y, pgrid_, sep_tiles_, col_tiles, &rs[0]);
+       auto yupd_blr = BLRMPI_t::from_ScaLAPACK
+-        (yupd, pgrid_, upd_tiles_, col_tiles);
++        (yupd, pgrid_, upd_tiles_, col_tiles, &rs[1]);
+       if (dim_upd())
+         gemv(Trans::N, scalar_t(-1.), F12blr_, yupd_blr, scalar_t(1.), y_blr);
+       trsv(UpLo::U, Trans::N, Diag::N, F11blr_, y_blr);
+-      y_blr.to_ScaLAPACK(y);
+-      yupd_blr.to_ScaLAPACK(yupd);
++      y_blr.to_ScaLAPACK(y, &rs[2]);
++      yupd_blr.to_ScaLAPACK(yupd, &rs[3]);
+       TIMER_STOP(t_s);
+     }
+     DistM_t CBl, CBr;
+diff --git a/src/sparse/fronts/FrontBLRMPI.hpp b/src/sparse/fronts/FrontBLRMPI.hpp
+index 6a942310..fcaf2116 100644
+--- a/src/sparse/fronts/FrontBLRMPI.hpp
++++ b/src/sparse/fronts/FrontBLRMPI.hpp
+@@ -29,6 +29,9 @@
+ #ifndef FRONTAL_MATRIX_BLR_MPI_HPP
+ #define FRONTAL_MATRIX_BLR_MPI_HPP
+ 
++#include <array>
++#include <map>
++
+ #include "FrontMPI.hpp"
+ #include "BLR/BLRMatrixMPI.hpp"
+ #include "BLR/BLRExtendAdd.hpp"
+@@ -127,6 +130,17 @@ namespace strumpack {
+     BLR::ProcessorGrid2D pgrid_;
+     int leaf_ = 0;
+ 
++    // receive sizes of the redistributions of the right-hand sides
++    // between the ScaLAPACK and BLR layouts in the solve phase, per
++    // number of right-hand sides: separator and update parts, to the
++    // BLR layout and back
++    mutable std::map<int,std::array<std::vector<int>,4>> solve_rsizes_;
++
++    void reset_solve_caches() override {
++      solve_rsizes_.clear();
++      FMPI_t::reset_solve_caches();
++    }
++
+     long long node_factor_nonzeros() const override;
+ 
+     using F_t::lchild_;
