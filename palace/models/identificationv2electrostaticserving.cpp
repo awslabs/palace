@@ -6,9 +6,12 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <iterator>
 #include <limits>
 #include <memory>
+#include <ostream>
 #include <stdexcept>
+#include <fmt/compile.h>
 #include <fmt/format.h>
 #include <mfem.hpp>
 #include "fem/coefficient.hpp"
@@ -25,6 +28,7 @@
 #include "utils/iodata.hpp"
 #include "utils/labels.hpp"
 #include "utils/memoryreporting.hpp"
+#include "utils/outputfile.hpp"
 #include "utils/tablecsv.hpp"
 
 namespace palace::identv2
@@ -98,6 +102,7 @@ SolvedRun ElectrostaticSolvedRun(const IoData &iodata, const ResponseCorrection 
       iodata.boundaries.cracked_attributes.end());
   run.settings.order = iodata.solver.order;
   run.settings.R_um = radius.R_um;
+  run.settings.placing = request.identification_v2_placing;  // PROTOTYPE ONLY (V3)
   run.volt = iodata.units.Dimensionalize<Units::ValueType::VOLTAGE>(1.0);
   run.joule = iodata.units.Dimensionalize<Units::ValueType::ENERGY>(1.0);
   run.options.developer = request.developer;
@@ -354,6 +359,10 @@ nlohmann::json SourceMetadata(int source, const ServedPartResult &part, std::int
   s["CoveredShare"] = t.covered_share;
   s["PiecesWithoutD"] = t.pieces_without_d;
   s["DriveOwners"] = drive;
+  if (part.placing)  // PROTOTYPE ONLY (form V3): absent with the key All
+  {
+    s["Placing"] = PlacingJson(*part.placing);
+  }
   for (std::size_t T = 0; T < kServedTypes; T++)
   {
     auto &type = s["Types"][kServedTypeNames[T]];
@@ -505,12 +514,166 @@ ServeElectrostaticRun(const IoData &iodata, const ResponseCorrection &request,
   return out;
 }
 
+ServedCsvRows::ServedCsvRows(std::string path, Table columns)
+  : path_(std::move(path)), columns_(std::move(columns))
+{
+  const ColumnOptions &defaults = columns_.col_options;
+  for (auto it = columns_.cbegin(); it != columns_.cend(); ++it)
+  {
+    // Column::format_row's width and format strings, once a column.
+    const Column &c = *it;
+    CellFormat f;
+    f.integer = c.print_as_int, f.text = c.print_as_text;
+    const std::size_t width = c.col_width(defaults);
+    f.width = static_cast<int>(width);
+    if (f.integer)
+    {
+      f.format = fmt::format("{{:>{width}d}}", fmt::arg("width", width));
+    }
+    else if (!f.text)
+    {
+      const auto sign = c.fmt_sign.value_or(defaults.fmt_sign);
+      const auto prec = c.float_precision.value_or(defaults.float_precision);
+      f.format = fmt::format("{{:>{sign:s}{width}.{prec}e}}", fmt::arg("sign", sign),
+                             fmt::arg("width", width), fmt::arg("prec", prec));
+      f.precision = static_cast<int>(prec);
+      f.sign = (sign == "+")  ? CellFormat::Sign::kPlus
+               : sign.empty() ? CellFormat::Sign::kNone
+                              : CellFormat::Sign::kOther;
+    }
+    formats_.push_back(std::move(f));
+  }
+  numbers_.assign(formats_.size(), 0.0);
+  texts_.assign(formats_.size(), std::string());
+  set_.assign(formats_.size(), 0);
+  const std::string header = columns_.format_header();
+  block_.append(header.data(), header.data() + header.size());
+}
+
+std::size_t ServedCsvRows::IndexOf(std::string_view name) const
+{
+  std::size_t i = 0;
+  for (auto it = columns_.cbegin(); it != columns_.cend(); ++it, i++)
+  {
+    if (it->name == name)
+    {
+      return i;
+    }
+  }
+  throw std::out_of_range(fmt::format("Column {} not found in table", name));
+}
+
+void ServedCsvRows::Number(std::size_t column, double value)
+{
+  if (formats_.at(column).text)
+  {
+    throw std::logic_error("identification v2 serving: a number in a text column");
+  }
+  numbers_[column] = value, set_[column] = 1;
+}
+
+void ServedCsvRows::Text(std::size_t column, std::string_view value)
+{
+  if (!formats_.at(column).text)
+  {
+    throw std::logic_error("identification v2 serving: a text in a number's column");
+  }
+  texts_[column].assign(value), set_[column] = 1;
+}
+
+void ServedCsvRows::EndRow()
+{
+  const auto out = fmt::appender(block_);
+  const std::string_view column_end = columns_.print_col_separator,
+                         row_end = columns_.print_row_separator;
+  for (std::size_t i = 0; i < formats_.size(); i++)
+  {
+    const CellFormat &f = formats_[i];
+    if (set_[i] == 0)
+    {
+      throw std::logic_error("identification v2 serving: a table's row without a cell");
+    }
+    set_[i] = 0;
+    if (i > 0)
+    {
+      block_.append(column_end.data(), column_end.data() + column_end.size());
+    }
+    const double val = numbers_[i];
+    if (f.text)
+    {
+      fmt::format_to(out, FMT_COMPILE("{:>{}}"), std::string_view(texts_[i]), f.width);
+    }
+    else if (std::isnan(val))
+    {
+      const std::string_view cell = "nan";
+      block_.append(cell.data(), cell.data() + cell.size());
+    }
+    else if (f.integer && std::isinf(val))
+    {
+      const std::string_view cell = std::signbit(val) ? "-inf" : "inf";
+      block_.append(cell.data(), cell.data() + cell.size());
+    }
+    else if (f.integer)
+    {
+      fmt::format_to(out, FMT_COMPILE("{:>{}d}"), int(val), f.width);
+    }
+    else if (std::isinf(val))
+    {
+      std::string cell = fmt::format(fmt::runtime(f.format), val);
+      cell.erase(0, cell.find_first_not_of(' '));
+      block_.append(cell.data(), cell.data() + cell.size());
+    }
+    else if (f.sign == CellFormat::Sign::kPlus)
+    {
+      fmt::format_to(out, FMT_COMPILE("{:>+{}.{}e}"), val, f.width, f.precision);
+    }
+    else if (f.sign == CellFormat::Sign::kNone)
+    {
+      fmt::format_to(out, FMT_COMPILE("{:>{}.{}e}"), val, f.width, f.precision);
+    }
+    else
+    {
+      fmt::format_to(out, fmt::runtime(f.format), val);
+    }
+  }
+  block_.append(row_end.data(), row_end.data() + row_end.size());
+  rows_++;
+  if (block_.size() >= kBlockBytes)
+  {
+    Flush();
+  }
+}
+
+void ServedCsvRows::Flush()
+{
+  WriteOutputFile(
+      path_, [&](std::ostream &os)
+      { os.write(block_.data(), static_cast<std::streamsize>(block_.size())); },
+      started_ ? std::ios::app : std::ios::trunc);
+  started_ = true;
+  block_.clear();
+}
+
+void ServedCsvRows::Close()
+{
+  if (closed_)
+  {
+    return;
+  }
+  if (!started_ || block_.size() != 0)
+  {
+    Flush();
+  }
+  closed_ = true;
+}
+
 void WriteServedOwnersTable(const std::string &path, const ServedSolve &solve,
                             std::span<const SourceRawEnergies> raw,
                             std::span<const std::array<double, 2>> source_points)
 {
-  TableWithCSVFile file(path);
-  auto &table = file.table;
+  // The columns on a table as before; the rows through ServedCsvRows (the same bytes,
+  // never the whole table held).
+  Table table;
   table.insert(Column::Integer("source", "source"));
   table.insert(Column::Integer("owner", "owner"));
   table.insert(Column::Integer("row", "OwnerList row"));
@@ -550,6 +713,32 @@ void WriteServedOwnersTable(const std::string &path, const ServedSolve &solve,
     table.insert(fmt::format("box_{}", solve.boxed_entries[j]),
                  fmt::format("thin in box {} (J)", solve.boxed_entries[j]));
   }
+  ServedCsvRows rows(path, std::move(table));
+  // Each column's index, once (the names as declared above).
+  const std::size_t c_source = rows.IndexOf("source"), c_owner = rows.IndexOf("owner"),
+                    c_row = rows.IndexOf("row"), c_run = rows.IndexOf("run"),
+                    c_by = rows.IndexOf("by"), c_word = rows.IndexOf("word"),
+                    c_cell_device = rows.IndexOf("cell_device"),
+                    c_cell_device_d = rows.IndexOf("cell_device_d"),
+                    c_cell_stored = rows.IndexOf("cell_stored"),
+                    c_pieces = rows.IndexOf("pieces_without_d"),
+                    c_cell_word = rows.IndexOf("cell_word");
+  std::array<std::size_t, kServedTypes> c_served, c_thin;
+  for (std::size_t T = 0; T < kServedTypes; T++)
+  {
+    c_served[T] = rows.IndexOf(fmt::format("served_{}", kServedTypeNames[T]));
+    c_thin[T] = rows.IndexOf(fmt::format("thin_{}", kServedTypeNames[T]));
+  }
+  const bool points = !source_points.empty();
+  const std::size_t c_frequency = points ? rows.IndexOf("frequency") : 0,
+                    c_excitation = points ? rows.IndexOf("excitation") : 0,
+                    c_residual = points ? rows.IndexOf("residual") : 0,
+                    c_departure = points ? rows.IndexOf("departure") : 0;
+  std::vector<std::size_t> c_box;
+  for (std::size_t j = 0; j < solve.boxed_entries.size(); j++)
+  {
+    c_box.push_back(rows.IndexOf(fmt::format("box_{}", solve.boxed_entries[j])));
+  }
   for (std::size_t k = 0; k < solve.records.size(); k++)
   {
     const ServedRecord &served = solve.records[k];
@@ -560,35 +749,37 @@ void WriteServedOwnersTable(const std::string &path, const ServedSolve &solve,
       throw std::logic_error(fmt::format(
           "identification v2 serving: a record of part {} of {} sources", f, raw.size()));
     }
-    table["source"] << static_cast<double>(raw[f].source);
-    table["owner"] << static_cast<double>(r.owner);
-    table["row"] << static_cast<double>(r.row);
-    table["run"] << static_cast<double>(served.run);
-    table["by"] << std::string(kCauseNames.at(static_cast<std::size_t>(r.by)));
-    table["word"] << (r.word.empty() ? std::string("-") : r.word);
+    rows.Number(c_source, static_cast<double>(raw[f].source));
+    rows.Number(c_owner, static_cast<double>(r.owner));
+    rows.Number(c_row, static_cast<double>(r.row));
+    rows.Number(c_run, static_cast<double>(served.run));
+    rows.Text(c_by, kCauseNames.at(static_cast<std::size_t>(r.by)));
+    rows.Text(c_word, r.word.empty() ? std::string_view("-") : std::string_view(r.word));
     for (std::size_t T = 0; T < kServedTypes; T++)
     {
-      table[fmt::format("served_{}", kServedTypeNames[T])] << r.served[T];
-      table[fmt::format("thin_{}", kServedTypeNames[T])] << r.thin[T];
+      rows.Number(c_served[T], r.served[T]);
+      rows.Number(c_thin[T], r.thin[T]);
     }
-    if (!source_points.empty())  // named edit E-23
+    if (points)  // named edit E-23
     {
-      table["frequency"] << source_points[f][0];
-      table["excitation"] << source_points[f][1];
-      table["residual"] << r.residual;
-      table["departure"] << r.departure;
+      rows.Number(c_frequency, source_points[f][0]);
+      rows.Number(c_excitation, source_points[f][1]);
+      rows.Number(c_residual, r.residual);
+      rows.Number(c_departure, r.departure);
     }
-    table["cell_device"] << r.cell_device;
-    table["cell_device_d"] << r.cell_device_d;
-    table["cell_stored"] << r.cell_stored;
-    table["pieces_without_d"] << static_cast<double>(r.pieces_without_d);
-    table["cell_word"] << (served.cell_word.empty() ? std::string("-") : served.cell_word);
+    rows.Number(c_cell_device, r.cell_device);
+    rows.Number(c_cell_device_d, r.cell_device_d);
+    rows.Number(c_cell_stored, r.cell_stored);
+    rows.Number(c_pieces, static_cast<double>(r.pieces_without_d));
+    rows.Text(c_cell_word, served.cell_word.empty() ? std::string_view("-")
+                                                    : std::string_view(served.cell_word));
     for (std::size_t j = 0; j < solve.boxed_entries.size(); j++)
     {
-      table[fmt::format("box_{}", solve.boxed_entries[j])] << solve.box_thin[j].at(k);
+      rows.Number(c_box[j], solve.box_thin[j].at(k));
     }
+    rows.EndRow();
   }
-  file.WriteFullTableTrunc();
+  rows.Close();
 }
 
 void WriteServedOwnersTable(const std::string &path, const ServedSolve &solve,

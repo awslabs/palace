@@ -17,6 +17,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <map>
 #include <numbers>
 #include <random>
@@ -1004,6 +1005,46 @@ TEST_CASE("IdentificationV2 P4 4: the span assertion by its integers on check L1
   CHECK(whole > 100);
   CHECK(across > 1000);
   CHECK(stations > 50000);
+}
+
+TEST_CASE("IdentificationV2 P4 4: a box's labels are its own range of the ledger's ordered "
+          "keys",
+          "[identificationv2][identificationv2ownercells][Serial]")
+{
+  // Labels(box) reads the box's range of the map alone: the labels a walk of every key
+  // gives (Rows: the keys in order), for boxes below, between, at and above the keys'
+  // boxes, with negative boxes and labels, a label under several channels, and a TIE
+  // (never a label of Labels).
+  CellLedger ledger(ScaleExponent(1.0), ScaleExponent(4.0));
+  std::mt19937 gen(20261212);
+  std::uniform_int_distribution<int> box(-1, 5), label(-7, 40), channel(-1, 2);
+  for (int k = 0; k < 4000; k++)
+  {
+    const int b = box(gen);
+    if (b != 2)  // a box between the others holds no key
+    {
+      ledger.AddTerm(b, label(gen), channel(gen), 0.125 * (k % 8));
+    }
+  }
+  ledger.AddTerm(std::numeric_limits<std::int32_t>::max(), -3, 0, 1.0);
+  ledger.AddTerm(std::numeric_limits<std::int32_t>::min(),
+                 std::numeric_limits<std::int32_t>::min(), -1, 1.0);
+  const auto rows = ledger.Rows();
+  for (const std::int32_t b : {std::numeric_limits<std::int32_t>::min(), -2, -1, 0, 1, 2, 3,
+                               4, 5, 6, std::numeric_limits<std::int32_t>::max()})
+  {
+    std::vector<std::int32_t> walked;
+    for (const auto &r : rows)
+    {
+      if (r[0] == 0 && r[1] == b && (walked.empty() || walked.back() != r[2]))
+      {
+        walked.push_back(static_cast<std::int32_t>(r[2]));
+      }
+    }
+    CHECK(ledger.Labels(b) == walked);
+    CHECK((b == 2 || b == -2 || b == 6) == walked.empty());
+  }
+  CHECK(ledger.Labels(0).size() > 40);
 }
 
 }  // namespace palace::identv2::owners

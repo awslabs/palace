@@ -2847,6 +2847,31 @@ See the [developer notes on schema versioning](https://awslabs.github.io/palace/
 
 #### Performance Improvements
 
+  - THE TRIMMED EDGE-DISTANCE TREES of the surface postprocessing (always on):
+    every rank but the root keeps of each edge-distance tree only the nodes that a query from
+    its own boundary elements can enter (`EdgeDistanceTree::Trimmed`, bounded by
+    `EdgeDistanceTree::TrimReachSquared`), instead of the whole metal perimeter of the mesh
+    on every rank; the root keeps every tree whole and locates the portion lists of the
+    coverage and uncovered-energy tables for every rank. A trimmed tree's search does every
+    operation of the whole tree's, and a query it could not answer stops with an error
+    instead: at an `EdgeDistanceSmoothing` of 0 (the default) every output is equal bit for
+    bit (above 0: below). The LocalizeEdgeEnergy trees stay whole. The
+    log gains one line per set-up (`Edge-distance trees: ...`: the global segment count and
+    what the other ranks keep) and one at the operator's end when portion lists were located
+    on the root. The whole tree also reserves its exact node count. The weight of an edge
+    distance (`EdgeDistanceOutsideWeight`) evaluates its smoothing band in one fixed form of
+    explicit fused multiply-adds: the weight's value is the same at every call site in every
+    build (before, the compiler fused the band where it inlined the helper). A sum in a
+    caller that takes the weight remains a function of that caller's compiled code: at an
+    `EdgeDistanceSmoothing` above 0 (a legacy option) the tables that read the smoothed
+    weight are reproducible between builds to round-off, not to the bit (two builds of this
+    source that differ only in the helper's inlining: at most 3.5e-13 of a cell of
+    `surface-Q-edge-local.csv` where measured). Against the previous build, three tables
+    moved where measured: `surface-response-region-share.csv` (at most 4.6e-13 of a cell),
+    LocalizeEdgeEnergy's `surface-Q-edge-local.csv` (its annulus columns: at most 2e-13 of
+    a column's largest value) and `surface-response-uncovered-feature-energy.csv` (cells
+    below 6e-51 J now read exactly 0).
+
   - THE BATCHED INTERFACE GRAM after the source loop (the interface response matrices of
     the N sources; lane leg-speed, ruling LP-R7): the vector shapes of an element at a
     sample are computed once for the N sources' fields (a cache shared by their N

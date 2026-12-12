@@ -15,6 +15,7 @@
 #include <numbers>
 #include <random>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -601,4 +602,78 @@ TEST_CASE("IdentificationV2 P4 T-WALL: points on an owner wall and a medial wall
     CHECK(b->Id(OwnerOfPoint(b->g, grid, {2.0, 0.5, 0.0}).owner) == 1);
     CHECK(b->Id(OwnerOfPoint(b->g, grid, {2.0, 0.5 + 1e-3, 0.0}).owner) == 2);
   }
+}
+
+TEST_CASE("IdentificationV2 P4 the candidate grid restricted to a box of cells (prototype; "
+          "CP-R14)",
+          "[identificationv2][Serial]")
+{
+  const auto seg = [](Point3 a, Point3 b)
+  {
+    OwnerSegment s;
+    s.a = a, s.b = b;
+    return s;
+  };
+  // The tight case (h = R = 1.9): a horizontal triangle's centre cK with the radius R +
+  // rK reads z cell 9; a segment in that layer is found by the whole grid and by the box
+  // of the query's cells; a box one cell short in z refuses the query by name.
+  {
+    const double h = 1.9, r = 18.894;
+    const std::vector<OwnerSegment> segments = {seg({7.0, 7.0, 18.05}, {8.0, 7.5, 18.05})};
+    const Point3 cK{7.6, 7.6, 0.0};
+    const SegmentGrid whole(segments, h);
+    REQUIRE(whole.Near(cK, r) == std::vector<std::int32_t>{0});
+    CellBox box = CellBoxOf(cK, cK, r, h);
+    const SegmentGrid in(segments, h, box);
+    CHECK(in.Near(cK, r) == std::vector<std::int32_t>{0});
+    CHECK(in.Entries() == whole.Entries());
+    box.hi[2] = 8;  // the query's top layer is 9
+    const SegmentGrid short_z(segments, h, box);
+    CHECK_THROWS_AS(short_z.Near(cK, r), std::logic_error);
+    CHECK(SegmentGrid(segments, h, CellBox{}).Entries() == 0);  // no cell: no entry
+    CHECK_THROWS_AS(SegmentGrid(segments, h, CellBox{}).Near(cK, r), std::logic_error);
+  }
+  // Random segments (short ones, and long ones whose range holds more than 64 cells: the
+  // other entry rule, counted on the whole range) and random boxes of points: every query
+  // at a point of the box with a radius within the reach returns the whole grid's list
+  // (the corners first); a query beyond the box is refused.
+  std::mt19937_64 gen(20261211);
+  std::uniform_real_distribution<double> u(-40.0, 40.0), small(-1.5, 1.5), len(-30.0, 30.0),
+      side(0.0, 12.0), t(0.0, 1.0);
+  const double h = 1.0, reach = 1.001;
+  std::vector<OwnerSegment> segments;
+  for (int i = 0; i < 400; i++)
+  {
+    const Point3 a{u(gen), u(gen), 0.25 * small(gen)};
+    const bool longer = i % 5 == 0;
+    segments.push_back(
+        seg(a, {a[0] + (longer ? len(gen) : small(gen)),
+                a[1] + (longer ? len(gen) : small(gen)), a[2] + 0.25 * small(gen)}));
+  }
+  const SegmentGrid whole(segments, h);
+  std::size_t nonempty = 0, smaller = 0;
+  for (int trial = 0; trial < 200; trial++)
+  {
+    const Point3 lo{u(gen), u(gen), -0.3};
+    const Point3 hi{lo[0] + side(gen), lo[1] + side(gen), 0.3};
+    const SegmentGrid own(segments, h, CellBoxOf(lo, hi, reach, h));
+    smaller += own.Entries() < whole.Entries() ? 1 : 0;
+    for (int q = 0; q < 40; q++)
+    {
+      Point3 x{};
+      for (std::size_t d = 0; d < 3; d++)
+      {
+        const double w = (q < 8) ? static_cast<double>((q >> d) & 1) : t(gen);
+        x[d] = lo[d] + w * (hi[d] - lo[d]);
+      }
+      const double r = (q % 2 == 0) ? reach : reach * t(gen);
+      const auto found = own.Near(x, r);
+      REQUIRE(found == whole.Near(x, r));
+      nonempty += found.empty() ? 0 : 1;
+    }
+    CHECK_THROWS_AS(own.Near({hi[0] + 3.0 * reach + 2.0 * h, hi[1], hi[2]}, reach),
+                    std::logic_error);
+  }
+  CHECK(nonempty > 500);  // the lists are not vacuous
+  CHECK(smaller == 200);  // every box holds fewer entries than the whole grid
 }

@@ -4,6 +4,7 @@
 #include "metaledge.hpp"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -24,6 +25,7 @@
 #include "utils/diagnostic.hpp"
 #include "utils/edgedistance.hpp"
 #include "utils/geodata.hpp"
+#include "utils/memoryreporting.hpp"
 
 namespace palace
 {
@@ -592,9 +594,21 @@ MetalEdgeGeometry ExtractMetalEdgeGeometry(const mfem::ParMesh &mesh,
   // ordered polygon of the face with high-order edges sampled as in the perimeter.
   std::vector<double> local_face_data;
   std::size_t local_face_count = 0;
+  // LOG ONLY (a prototype's line, not the product's): each rank's resident memory, now
+  // and its peak, at five points of this stage, told in one line after the gather: on a
+  // chip of 16.6 M elements every rank took 462 MiB here for the root's whole stage and
+  // no list of that size is found by reading.
+  std::array<long, 10> memory_points{};
+  auto MemoryPoint = [&memory_points](std::size_t point)
+  {
+    memory_points[2 * point] = memory_reporting::GetCurrentMemory();
+    memory_points[2 * point + 1] = memory_reporting::GetPeakMemory();
+  };
+  MemoryPoint(0);
   {
     auto &mutable_mesh = const_cast<mfem::ParMesh &>(mesh);
     mutable_mesh.ExchangeFaceNbrData();
+    MemoryPoint(1);
     mfem::L2_FECollection material_fec(0, mesh.Dimension());
     mfem::ParFiniteElementSpace material_fespace(&mutable_mesh, &material_fec);
     mfem::ParGridFunction material_attribute(&material_fespace);
@@ -605,6 +619,7 @@ MetalEdgeGeometry ExtractMetalEdgeGeometry(const mfem::ParMesh &mesh,
       material_attribute[dofs[0]] = mesh.GetAttribute(element);
     }
     material_attribute.ExchangeFaceNbrData();
+    MemoryPoint(2);
 
     mesh::MeshEdgeSegmentCache edge_segment_cache(mesh);
     // Root-level perimeter (decision 899): the refinement-generated vertices of this rank
@@ -721,6 +736,7 @@ MetalEdgeGeometry ExtractMetalEdgeGeometry(const mfem::ParMesh &mesh,
       }
       local_face_count++;
     }
+    MemoryPoint(3);
   }
 
   // (2) Gather the metal faces on the root only (decision 82 infrastructure): the global
@@ -738,6 +754,21 @@ MetalEdgeGeometry ExtractMetalEdgeGeometry(const mfem::ParMesh &mesh,
   const auto &offsets = plan.offsets;
   local_face_data.clear();
   local_face_data.shrink_to_fit();
+  MemoryPoint(4);
+  {
+    std::array<long, 10> all = memory_points, most = memory_points;
+    Mpi::GlobalSum(10, all.data(), comm);
+    Mpi::GlobalMax(10, most.data(), comm);
+    Mpi::Print("  Metal perimeter memory (log only): the ranks' resident bytes, now and "
+               "at their peak, as all ranks' sum (the rank with the most): at the "
+               "extraction's start {} ({}), {} ({}); after the mesh's face-neighbour "
+               "exchange {} ({}), {} ({}); after the material attributes' space and "
+               "exchange {} ({}), {} ({}); after the local faces {} ({}), {} ({}); after "
+               "the gather {} ({}), {} ({})\n",
+               all[0], most[0], all[1], most[1], all[2], most[2], all[3], most[3], all[4],
+               most[4], all[5], most[5], all[6], most[6], all[7], most[7], all[8], most[8],
+               all[9], most[9]);
+  }
   if (plan.total == 0)
   {
     return result;

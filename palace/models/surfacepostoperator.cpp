@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <complex>
 #include <cstring>
@@ -98,31 +99,6 @@ mfem::Array<int> SetUpBoundaryProperties(const T &data,
   return attr_list;
 }
 
-double EdgeDistanceOutsideWeight(double distance, double radius, double smoothing)
-{
-  if (!std::isfinite(radius))
-  {
-    return 0.0;
-  }
-  if (smoothing == 0.0)
-  {
-    return distance >= radius ? 1.0 : 0.0;
-  }
-
-  const double lower = radius * (1.0 - smoothing);
-  const double upper = radius * (1.0 + smoothing);
-  if (distance <= lower)
-  {
-    return 0.0;
-  }
-  if (distance >= upper)
-  {
-    return 1.0;
-  }
-  const double x = (distance - lower) / (upper - lower);
-  return x * x * (3.0 - 2.0 * x);
-}
-
 double EdgeDistanceWindowWeight(double distance, double distance_min, double distance_max,
                                 double smoothing)
 {
@@ -130,8 +106,9 @@ double EdgeDistanceWindowWeight(double distance, double distance_min, double dis
                            EdgeDistanceOutsideWeight(distance, distance_max, smoothing));
 }
 
-// The cached path's weights, out of line: the filtered loops round each weight at a call
-// boundary; a fused multiply-subtract across it changes the last bit if smoothing is not 0.
+// The cached path's weights, out of line: a call boundary that once rounded each weight
+// before the filtered loops' sums; EdgeDistanceOutsideWeight's fixed form no longer needs
+// it.
 [[gnu::noinline]] double OwnedSampleOutsideWeight(double distance, double radius,
                                                   double smoothing)
 {
@@ -277,6 +254,14 @@ struct ClaimEndCheck
   SurfacePostOperator::InterfaceCoveragePartition::EndCensus census;
 };
 
+// Where UncoveredEdgeIntervals locates its portions: the root's whole tree, broadcast over
+// `comm` (the other ranks' trees are trimmed), counted in `tally`.
+struct EdgeLocating
+{
+  MPI_Comm comm;
+  SurfacePostOperator::EdgeLocateTally *tally;
+};
+
 struct UncoveredEdgeIntervals
 {
   struct Interval
@@ -287,7 +272,7 @@ struct UncoveredEdgeIntervals
   std::map<std::size_t, std::vector<Interval>> by_segment;
   std::vector<std::string> types;
 
-  UncoveredEdgeIntervals(const EdgeDistanceTree &tree,
+  UncoveredEdgeIntervals(const EdgeLocating &locating, const EdgeDistanceTree &tree,
                          SurfacePostOperator::PerimeterPortionView portions,
                          double tolerance, ClaimEndCheck *check = nullptr)
   {
@@ -299,6 +284,7 @@ struct UncoveredEdgeIntervals
       bool on_tree = false;
       std::size_t segment = 0;
       double length = 0.0, a0 = 0.0, a1 = 0.0, off0 = 0.0, off1 = 0.0;
+      mesh::BoundaryEdgeSegment ends{};
     };
     auto Locate = [&](std::size_t i)
     {
@@ -338,22 +324,41 @@ struct UncoveredEdgeIntervals
       located.on_tree = true;
       located.segment = nearest.segment;
       located.length = length;
+      located.ends = segment;
       std::tie(located.a0, located.off0) = Foot(p0);
       std::tie(located.a1, located.off1) = Foot(p1);
       return located;
     };
+    // The root locates every portion on its whole tree (another rank's trimmed tree answers
+    // the points of its own elements only) and broadcasts the records: every rank then
+    // forms the same intervals, types and checks as when each located them itself.
+    std::vector<Located> records(portions.Size());
+    if (Mpi::Root(locating.comm))
+    {
+      for (std::size_t i = 0; i < records.size(); i++)
+      {
+        records[i] = Locate(i);
+      }
+    }
+    const std::size_t bytes = records.size() * sizeof(Located);
+    Mpi::BroadcastLarge(static_cast<std::int64_t>(bytes),
+                        reinterpret_cast<char *>(records.data()), 0, locating.comm);
+    locating.tally->lists++;
+    locating.tally->portions += records.size();
+    locating.tally->bytes += bytes;
+    locating.tally->largest = std::max(locating.tally->largest, records.size());
     bool short_inside = false;
     std::unordered_map<std::string, int> type_index;
     for (std::size_t i = 0; i < portions.Size(); i++)
     {
       const auto &portion_p0 = portions.P0(i), &portion_p1 = portions.P1(i);
       const std::string &portion_type = portions.Label(i);
-      const Located located = Locate(i);
+      const Located &located = records[i];
       if (!located.on_tree)
       {
         continue;
       }
-      const auto &segment = tree.GetSegment(located.segment);
+      const auto &segment = located.ends;
       const double length = located.length, a0 = located.a0, a1 = located.a1;
       MFEM_VERIFY(located.off0 <= tolerance && located.off1 <= tolerance,
                   "An uncovered perimeter portion of feature "
@@ -422,7 +427,7 @@ struct UncoveredEdgeIntervals
     {
       for (std::size_t i = 0; i < portions.Size(); i++)
       {
-        const Located located = Locate(i);
+        const Located &located = records[i];
         if (!located.on_tree)
         {
           continue;
@@ -672,7 +677,7 @@ struct WeightedEdgePieces
   std::vector<std::string> groups;
 
   WeightedEdgePieces(
-      const EdgeDistanceTree &tree,
+      const EdgeLocating &locating, const EdgeDistanceTree &tree,
       const std::vector<SurfacePostOperator::UncoveredPerimeterPortion> &portions,
       const std::vector<double> &weights, double tolerance)
   {
@@ -683,7 +688,7 @@ struct WeightedEdgePieces
     {
       indexed[i].type = std::to_string(i);
     }
-    const UncoveredEdgeIntervals intervals(tree, indexed, tolerance);
+    const UncoveredEdgeIntervals intervals(locating, tree, indexed, tolerance);
     for (const auto &[segment, list] : intervals.by_segment)
     {
       std::vector<double> ends;
@@ -1271,6 +1276,7 @@ SurfacePostOperator::SurfacePostOperator(
       automatic_edge_distance_trees;
   std::map<AutomaticEdgeDistanceTreeKey, std::shared_ptr<const EdgeDistanceTree>>
       classified_edge_distance_trees;
+  std::set<const EdgeDistanceTree *> reused_trees;  // from the AMR cache (trimmed again)
   const SurfacePostGeometry *cached_automatic_geometry =
       automatic_geometry && *automatic_geometry ? automatic_geometry->get() : nullptr;
   std::shared_ptr<SurfacePostGeometry> new_automatic_geometry;
@@ -1424,12 +1430,14 @@ SurfacePostOperator::SurfacePostOperator(
         if (cached_tree != cached_automatic_geometry->automatic_edge_distance_trees.end())
         {
           it->second.edge_distance_tree = cached_tree->second;
+          reused_trees.insert(cached_tree->second.get());
           const auto cached_classified =
               cached_automatic_geometry->classified_edge_distance_trees.find(idx);
           if (cached_classified !=
               cached_automatic_geometry->classified_edge_distance_trees.end())
           {
             it->second.classified_edge_distance_tree = cached_classified->second;
+            reused_trees.insert(cached_classified->second.get());
           }
           continue;
         }
@@ -1540,6 +1548,7 @@ SurfacePostOperator::SurfacePostOperator(
         coverage.configured == coverage.expected,
         "Incomplete interface ownership partition: every file slot must be configured!");
   }
+  TrimEdgeDistanceTrees(reused_trees, new_automatic_geometry.get());
   if (automatic_geometry && !*automatic_geometry && new_automatic_geometry &&
       !new_automatic_geometry->automatic_edge_distance_trees.empty())
   {
@@ -1650,6 +1659,281 @@ SurfacePostOperator::SurfacePostOperator(
                         &iodata.boundaries, automatic_geometry,
                         ExclusionEnergyRequested(iodata.solver))
 {
+}
+
+// The whole tree's inputs (segments, normals, metadata, in its input order) from the root,
+// rebuilt on every other rank (Build is deterministic: the root's tree, node for node) and
+// checked against the root's segment count and input digest; the root, which passes its
+// tree, gets nullptr. Collective.
+std::shared_ptr<const EdgeDistanceTree>
+BroadcastWholeEdgeDistanceTree(const EdgeDistanceTree *tree, MPI_Comm comm,
+                               const std::string &label)
+{
+  std::vector<double> reals;
+  std::vector<long long int> ints;
+  for (std::size_t i = 0; tree && i < tree->Size(); i++)
+  {
+    const auto &segment = tree->GetSegment(i);
+    reals.insert(reals.end(), segment.p0.begin(), segment.p0.end());
+    reals.insert(reals.end(), segment.p1.begin(), segment.p1.end());
+    if (tree->HasProcessNormals())
+    {
+      const auto &normal = tree->GetProcessNormal(i);
+      reals.insert(reals.end(), normal.begin(), normal.end());
+    }
+    if (tree->HasMetadata())
+    {
+      const auto &metadata = tree->GetMetadata(i);
+      ints.insert(ints.end(), {metadata.component, metadata.chain, metadata.vertex_types[0],
+                               metadata.vertex_types[1]});
+      reals.insert(reals.end(), metadata.vertex_distances.begin(),
+                   metadata.vertex_distances.end());
+    }
+  }
+  const std::uint64_t digest = tree ? tree->InputDigest() : 0;
+  std::array<long long int, 6> sizes = {tree ? static_cast<long long int>(tree->Size()) : 0,
+                                        tree && tree->HasProcessNormals(),
+                                        tree && tree->HasMetadata(),
+                                        static_cast<long long int>(reals.size()),
+                                        static_cast<long long int>(ints.size()),
+                                        static_cast<long long int>(digest)};
+  Mpi::Broadcast(6, sizes.data(), 0, comm);
+  reals.resize(static_cast<std::size_t>(sizes[3]));
+  ints.resize(static_cast<std::size_t>(sizes[4]));
+  Mpi::BroadcastLarge(sizes[3], reals.data(), 0, comm);
+  Mpi::BroadcastLarge(sizes[4], ints.data(), 0, comm);
+  if (tree)
+  {
+    return nullptr;
+  }
+  const auto count = static_cast<std::size_t>(sizes[0]);
+  std::vector<mesh::BoundaryEdgeSegment> segments(count);
+  std::vector<std::array<double, 3>> normals(sizes[1] ? count : 0);
+  std::vector<EdgeDistanceTree::SegmentMetadata> metadata(sizes[2] ? count : 0);
+  const double *real = reals.data();
+  for (std::size_t i = 0; i < count; i++)
+  {
+    std::copy(real, real + 3, segments[i].p0.begin());
+    std::copy(real + 3, real + 6, segments[i].p1.begin());
+    real += 6;
+    if (!normals.empty())
+    {
+      std::copy(real, real + 3, normals[i].begin());
+      real += 3;
+    }
+    if (!metadata.empty())
+    {
+      const long long int *entry = ints.data() + 4 * i;
+      metadata[i].component = static_cast<int>(entry[0]);
+      metadata[i].chain = static_cast<int>(entry[1]);
+      metadata[i].vertex_types = {static_cast<int>(entry[2]), static_cast<int>(entry[3])};
+      std::copy(real, real + 2, metadata[i].vertex_distances.begin());
+      real += 2;
+    }
+  }
+  auto rebuilt = std::make_shared<EdgeDistanceTree>(std::move(segments), std::move(normals),
+                                                    std::move(metadata));
+  const auto root_digest = static_cast<std::uint64_t>(sizes[5]);
+  const auto rebuilt_digest = rebuilt->InputDigest();
+  MFEM_VERIFY(rebuilt->Size() == static_cast<std::size_t>(sizes[0]) &&
+                  rebuilt_digest == root_digest,
+              "The edge-distance tree of "
+                  << label << " rebuilt on rank " << Mpi::Rank(comm)
+                  << " is not the root's (" << rebuilt->Size() << " segments, input digest "
+                  << rebuilt_digest << "; the root's " << sizes[0] << ", " << root_digest
+                  << "): a defect of the broadcast of the surface post set-up, not of the "
+                     "input: please report it!");
+  return rebuilt;
+}
+
+void SurfacePostOperator::TrimEdgeDistanceTrees(
+    const std::set<const EdgeDistanceTree *> &reused, SurfacePostGeometry *new_geometry)
+{
+  auto &mesh = *h1_fespace.GetParMesh();
+  MPI_Comm comm = mesh.GetComm();
+  const bool root = Mpi::Root(comm);
+  const auto started = std::chrono::steady_clock::now();
+  // The distinct trees in the entries' order (the same on every rank), with the attributes
+  // and indices of the entries that query them; a LocalizeEdgeEnergy entry's stays whole.
+  struct TreeUse
+  {
+    std::shared_ptr<const EdgeDistanceTree> tree;
+    std::set<int> attributes;
+    std::string label = "interfaces";
+    bool whole = false;
+  };
+  std::vector<TreeUse> uses;
+  for (const auto &[idx, data] : eps_surfs)
+  {
+    for (const auto *tree : {&data.edge_distance_tree, &data.classified_edge_distance_tree})
+    {
+      if (!*tree)
+      {
+        continue;
+      }
+      auto use = std::find_if(uses.begin(), uses.end(),
+                              [tree](const TreeUse &u) { return u.tree == *tree; });
+      if (use == uses.end())
+      {
+        use = uses.insert(uses.end(), TreeUse{*tree});
+      }
+      use->label += (use->label == "interfaces" ? " " : ", ") + std::to_string(idx);
+      use->attributes.insert(data.attr_list.begin(), data.attr_list.end());
+      use->whole = use->whole || data.localize_edge_energy;
+    }
+  }
+  if (uses.empty())
+  {
+    return;  // no edge-distance tree (the same on every rank): nothing runs
+  }
+  // A query box of every own boundary element of the attributes: the box of its nodes,
+  // widened by its own diagonal on every side (the points of a curved element).
+  auto QueryBoxes = [&mesh](const std::set<int> &attributes)
+  {
+    std::vector<EdgeDistanceTree::QueryBox> boxes;
+    for (int be = 0; be < mesh.GetNBE(); be++)
+    {
+      if (!attributes.contains(mesh.GetBdrAttribute(be)))
+      {
+        continue;
+      }
+      mfem::IsoparametricTransformation T;
+      mesh.GetBdrElementTransformation(be, &T);
+      const mfem::DenseMatrix &nodes = T.GetPointMat();
+      EdgeDistanceTree::QueryBox box{{0.0, 0.0, 0.0}, {0.0, 0.0, 0.0}};
+      for (int d = 0; d < nodes.Height(); d++)
+      {
+        box.min[d] = box.max[d] = nodes(d, 0);
+        for (int j = 1; j < nodes.Width(); j++)
+        {
+          box.min[d] = std::min(box.min[d], nodes(d, j));
+          box.max[d] = std::max(box.max[d], nodes(d, j));
+        }
+      }
+      double diagonal_squared = 0.0;
+      for (int d = 0; d < 3; d++)
+      {
+        diagonal_squared += (box.max[d] - box.min[d]) * (box.max[d] - box.min[d]);
+      }
+      const double widening = std::sqrt(diagonal_squared);
+      for (int d = 0; d < nodes.Height(); d++)
+      {
+        box.min[d] -= widening;
+        box.max[d] += widening;
+      }
+      boxes.push_back(box);
+    }
+    return boxes;
+  };
+  // Every holder of `from` (the entries, the new AMR cache) holds `to` instead.
+  auto Replace = [this, new_geometry](const std::shared_ptr<const EdgeDistanceTree> &from,
+                                      const std::shared_ptr<const EdgeDistanceTree> &to)
+  {
+    for (auto &entry : eps_surfs)
+    {
+      auto &data = entry.second;
+      for (auto *tree : {&data.edge_distance_tree, &data.classified_edge_distance_tree})
+      {
+        *tree = (*tree == from) ? to : *tree;
+      }
+    }
+    if (!new_geometry)
+    {
+      return;
+    }
+    for (auto *trees : {&new_geometry->automatic_edge_distance_trees,
+                        &new_geometry->classified_edge_distance_trees})
+    {
+      for (auto &entry : *trees)
+      {
+        entry.second = (entry.second == from) ? to : entry.second;
+      }
+    }
+  };
+  std::size_t trees = 0, whole_trees = 0;
+  double segments = 0.0, root_bytes = 0.0;
+  std::array<double, 3> others{0.0, 0.0, 0.0};  // kept segments, bytes before, bytes after
+  for (const auto &use : uses)
+  {
+    if (use.whole)
+    {
+      whole_trees++;
+      continue;
+    }
+    trees++;
+    segments += static_cast<double>(use.tree->Size());
+    // A tree of the AMR cache: the other ranks hold it trimmed for an older partition.
+    auto whole = use.tree;
+    if (reused.contains(use.tree.get()))
+    {
+      auto rebuilt =
+          BroadcastWholeEdgeDistanceTree(root ? use.tree.get() : nullptr, comm, use.label);
+      whole = root ? whole : rebuilt;
+    }
+    if (root)
+    {
+      root_bytes += static_cast<double>(whole->HeapBytes());
+      continue;
+    }
+    const auto boxes = QueryBoxes(use.attributes);
+    std::vector<double> reaches_squared;
+    reaches_squared.reserve(boxes.size());
+    for (const auto &box : boxes)
+    {
+      reaches_squared.push_back(whole->TrimReachSquared(box));
+    }
+    const auto trimmed = whole->Trimmed(boxes, reaches_squared, Mpi::Rank(comm), use.label);
+    // A copy that is not smaller than the whole tree (nearly every node kept, its global
+    // indices and stubs beside): the rank keeps the whole tree, which answers every query.
+    const auto &kept = (trimmed->HeapBytes() < whole->HeapBytes()) ? trimmed : whole;
+    others[0] += static_cast<double>(kept->KeptSize());
+    others[1] += static_cast<double>(whole->HeapBytes());
+    others[2] += static_cast<double>(kept->HeapBytes());
+    Replace(use.tree, kept);
+  }
+  // The count line: trees and segments are global (the same at every rank count).
+  Mpi::GlobalSum(3, others.data(), comm);
+  const double seconds =
+      std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+  constexpr double mib = 1024.0 * 1024.0;
+  const int ranks = Mpi::Size(comm);
+  if (trees > 0 && ranks == 1)
+  {
+    Mpi::Print(comm,
+               "  Edge-distance trees: {:d} trees of {:.0f} segments, whole ({:.1f} MiB)\n",
+               trees, segments, root_bytes / mib);
+  }
+  else if (trees > 0)
+  {
+    const double all = segments * (ranks - 1);
+    Mpi::Print(
+        comm,
+        "  Edge-distance trees: {:d} trees of {:.0f} segments; the other {:d} ranks keep "
+        "{:.0f} of {:.0f} ({:.2f} %), {:.1f} of {:.1f} MiB; the root keeps them whole "
+        "({:.1f} MiB) ({:.2f} s)\n",
+        trees, segments, ranks - 1, others[0], all, 100.0 * others[0] / all,
+        others[2] / mib, others[1] / mib, root_bytes / mib, seconds);
+  }
+  if (whole_trees > 0)
+  {
+    Mpi::Print(comm,
+               "  Edge-distance trees: {:d} LocalizeEdgeEnergy trees whole on every rank\n",
+               whole_trees);
+  }
+}
+
+SurfacePostOperator::~SurfacePostOperator()
+{
+  // On the world communicator: the spaces may be gone; the tally is the same on every rank.
+  if (edge_locate_tally.lists > 0)
+  {
+    Mpi::Print(
+        "  Edge-distance trees: {:d} portion lists located on the root ({:d} portions, "
+        "{:.2f} MiB broadcast; the largest {:d} portions)\n",
+        edge_locate_tally.lists, edge_locate_tally.portions,
+        static_cast<double>(edge_locate_tally.bytes) / (1024.0 * 1024.0),
+        edge_locate_tally.largest);
+  }
 }
 
 std::complex<double> SurfacePostOperator::GetSurfaceFlux(int idx, const GridFunction *E,
@@ -2013,8 +2297,9 @@ SurfacePostOperator::GetInterfaceUncoveredEdgeEnergies(
       continue;
     }
     const double radius = data.edge_distances.back();
-    const UncoveredEdgeIntervals intervals(*data.edge_distance_tree, portions,
-                                           kSignatureParameterToleranceOverRadius * radius);
+    const UncoveredEdgeIntervals intervals(
+        EdgeLocating{h1_fespace.GetComm(), &edge_locate_tally}, *data.edge_distance_tree,
+        portions, kSignatureParameterToleranceOverRadius * radius);
     if (intervals.types.empty())
     {
       continue;
@@ -2094,8 +2379,9 @@ SurfacePostOperator::PartitionInterfaceEdgeEnergies(
         classified ? *data.classified_edge_distance_tree : *data.edge_distance_tree;
     energies.emplace(idx, std::map<std::string, double>{});
     const double radius = data.edge_distances.back();
-    const UncoveredEdgeIntervals intervals(tree, portions,
-                                           kSignatureParameterToleranceOverRadius * radius);
+    const UncoveredEdgeIntervals intervals(
+        EdgeLocating{h1_fespace.GetComm(), &edge_locate_tally}, tree, portions,
+        kSignatureParameterToleranceOverRadius * radius);
     const PartitionedEdgePieces pieces(intervals);
     const auto attr_marker = mesh::AttrToMarker(bdr_attr_max, data.attr_list);
     auto coefficient = data.GetCoefficient(E, D, mat_op);
@@ -2181,7 +2467,8 @@ SurfacePostOperator::GetInterfaceUncoveredFeatureEdgeEnergies(
     for (std::size_t type = 0; type < types.size(); type++)
     {
       const UncoveredEdgeIntervals intervals(
-          tree, portions_by_type[type], kSignatureParameterToleranceOverRadius * radius);
+          EdgeLocating{h1_fespace.GetComm(), &edge_locate_tally}, tree,
+          portions_by_type[type], kSignatureParameterToleranceOverRadius * radius);
       pieces.emplace_back(intervals);
       offsets.push_back(local_energies.size());
       for (const auto &label : pieces.back().groups)
@@ -2342,8 +2629,11 @@ SurfacePostOperator::GetInterfacePerimeterLengths(
     {
       continue;
     }
+    // The total over every segment: on the root's whole tree (another rank's is trimmed),
+    // broadcast.
     const EdgeDistanceTree &tree = *data.edge_distance_tree;
-    for (std::size_t i = 0; i < tree.Size(); i++)
+    const bool root = Mpi::Root(h1_fespace.GetComm());
+    for (std::size_t i = 0; root && i < tree.Size(); i++)
     {
       const auto &segment = tree.GetSegment(i);
       double length2 = 0.0;
@@ -2353,6 +2643,7 @@ SurfacePostOperator::GetInterfacePerimeterLengths(
       }
       entry.total += std::sqrt(length2);
     }
+    Mpi::Broadcast(1, &entry.total, 0, h1_fespace.GetComm());
     const double radius = data.edge_distances.back();
     for (std::size_t k = 0; k < lists.size(); k++)
     {
@@ -2361,7 +2652,8 @@ SurfacePostOperator::GetInterfacePerimeterLengths(
         continue;
       }
       const UncoveredEdgeIntervals intervals(
-          tree, lists[k], kSignatureParameterToleranceOverRadius * radius);
+          EdgeLocating{h1_fespace.GetComm(), &edge_locate_tally}, tree, lists[k],
+          kSignatureParameterToleranceOverRadius * radius);
       for (const auto &[segment, pieces] : intervals.by_segment)
       {
         std::vector<std::pair<double, double>> sorted;
@@ -2453,7 +2745,8 @@ SurfacePostOperator::GetInterfaceCoveragePartition(
     auto AddPieces = [&](PerimeterPortionView portions, ClaimEndCheck *check)
     {
       interface.pieces.emplace_back(
-          UncoveredEdgeIntervals(tree, portions, tolerance, check));
+          UncoveredEdgeIntervals(EdgeLocating{h1_fespace.GetComm(), &edge_locate_tally},
+                                 tree, portions, tolerance, check));
       interface.offsets.push_back(local_energies.size());
       local_energies.resize(local_energies.size() + interface.pieces.back().groups.size(),
                             0.0);
@@ -2489,7 +2782,8 @@ SurfacePostOperator::GetInterfaceCoveragePartition(
     if (dropped_windows && !dropped_windows->inside.empty())
     {
       interface.context.emplace(
-          UncoveredEdgeIntervals(tree, dropped_windows->inside, tolerance, nullptr));
+          UncoveredEdgeIntervals(EdgeLocating{h1_fespace.GetComm(), &edge_locate_tally},
+                                 tree, dropped_windows->inside, tolerance, nullptr));
       for (const auto &group : interface.context->groups)
       {
         std::set<std::size_t> candidates, excluded;
@@ -2891,9 +3185,11 @@ SurfacePostOperator::GetInterfaceRegionPatchFootprints(
     {
       MFEM_VERIFY(kept_class.portions, "A coverage-partition class requires its portions!");
       kept.emplace_back(
-          UncoveredEdgeIntervals(tree, *kept_class.portions, tolerance, &kept_check));
+          UncoveredEdgeIntervals(EdgeLocating{h1_fespace.GetComm(), &edge_locate_tally},
+                                 tree, *kept_class.portions, tolerance, &kept_check));
     }
-    const UncoveredEdgeIntervals own(tree, labelled, tolerance, &own_check);
+    const UncoveredEdgeIntervals own(EdgeLocating{h1_fespace.GetComm(), &edge_locate_tally},
+                                     tree, labelled, tolerance, &own_check);
     std::vector<std::size_t> type_portion;
     type_portion.reserve(own.types.size());
     for (const auto &label : own.types)
@@ -3311,7 +3607,8 @@ SurfacePostOperator::GetInterfaceWeightedPortionEdgeEnergies(
       continue;
     }
     const double radius = data.edge_distances.back();
-    const WeightedEdgePieces pieces(*data.edge_distance_tree, portions, weights,
+    const WeightedEdgePieces pieces(EdgeLocating{h1_fespace.GetComm(), &edge_locate_tally},
+                                    *data.edge_distance_tree, portions, weights,
                                     kSignatureParameterToleranceOverRadius * radius);
     if (pieces.groups.empty())
     {

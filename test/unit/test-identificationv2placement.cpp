@@ -648,6 +648,20 @@ TEST_CASE("IdentificationV2 mesh side: the entries a rank holds are read once",
   }
   placements[0].candidates = {{kWindow, {0, 0}}, {kCut, {0, 0}}};
   CHECK(PlacementWork(StoreDir(), unbuilt, placements, MPI_COMM_WORLD)[0] == 7712);
+  // THE COUNTS READ OVER THE RANKS (each distinct build once, build i by rank i mod the
+  // size): the one-rank read's numbers at any rank count, with a build asked twice, a
+  // placement with no built candidate between them, and the list held on the root alone
+  // (the serving's form: one empty entry a placement on the other ranks).
+  std::vector<Placement> more = placements;
+  more.push_back(placements[1]), more.push_back(placements[3]);
+  more.push_back(placements[2]), more.push_back(placements[0]);
+  const auto alone = PlacementWork(StoreDir(), unbuilt, more, MPI_COMM_SELF);
+  CHECK(alone == std::vector<std::int64_t>{7712, 7712, 8528, 0, 7712, 0, 8528, 7712});
+  CHECK(PlacementWork(StoreDir(), unbuilt, more, MPI_COMM_WORLD) == alone);
+  const std::vector<Placement> roots =
+      Mpi::Root(MPI_COMM_WORLD) ? more : std::vector<Placement>(more.size());
+  CHECK(PlacementWork(StoreDir(), Mpi::Root(MPI_COMM_WORLD) ? unbuilt : StoreIndex{}, roots,
+                      MPI_COMM_WORLD) == alone);
 }
 
 TEST_CASE("IdentificationV2 mesh side: a rank's index rows are the whole index's for its "

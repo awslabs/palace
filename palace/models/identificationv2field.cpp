@@ -54,8 +54,7 @@ std::optional<std::string> FileBytes(const fs::path &path)
   {
     return std::nullopt;
   }
-  return std::string((std::istreambuf_iterator<char>(in)),
-                     std::istreambuf_iterator<char>());
+  return npy::StreamBytes(in, path);  // one sized read: the same bytes
 }
 
 // C2: a file that is not JSON, or holds NaN or Infinity (not JSON to this parser), is
@@ -2626,24 +2625,62 @@ std::vector<std::int64_t> PlacementWork(const fs::path &store, const StoreIndex 
                                         MPI_Comm comm)
 {
   std::vector<std::int64_t> work(placements.size(), 0);
+  // The root: the BUILT names once (an ordered set: the yes / no a scan of the rows gives
+  // a candidate), each placement's first built candidate, and the distinct builds in the
+  // order they are first needed.
+  std::vector<char> names;                                    // the distinct builds, packed
+  std::vector<std::int64_t> build_of(placements.size(), -1);  // -1: no built candidate
+  std::int64_t distinct = 0;
   if (Mpi::Root(comm))
   {
-    std::map<std::string, std::int64_t> triangles;  // by build, each archive read once
-    const auto built = [&](const PlacementCandidate &c)
+    std::set<std::string_view> built;
+    for (const StoreIndexRow &r : index.rows)
     {
-      return std::any_of(index.rows.begin(), index.rows.end(), [&](const StoreIndexRow &r)
-                         { return r.name == c.build && r.state == "BUILT"; });
-    };
+      if (r.state == "BUILT")
+      {
+        built.insert(r.name);
+      }
+    }
+    std::map<std::string_view, std::int64_t> at;
     for (std::size_t p = 0; p < placements.size(); p++)
     {
       const auto &cs = placements[p].candidates;
-      const auto c = std::find_if(cs.begin(), cs.end(), built);
-      if (c != cs.end() && !triangles.contains(c->build))
+      const auto c = std::find_if(cs.begin(), cs.end(), [&](const PlacementCandidate &x)
+                                  { return built.contains(x.build); });
+      if (c != cs.end())
       {
-        triangles[c->build] = StoredTriangles(store / c->build / "entry.npz");
+        const auto [it, fresh] = at.try_emplace(c->build, distinct);
+        if (fresh)
+        {
+          PutText(names, c->build), distinct++;
+        }
+        build_of[p] = it->second;
       }
-      work[p] = (c != cs.end()) ? triangles.at(c->build) : 0;
     }
+  }
+  // THE COUNTS READ OVER THE RANKS (each archive once, as before: build i by rank i mod
+  // the size; a count is the integer StoredTriangles gives whichever rank reads it, 0
+  // where it gives none): one rank's reads become every rank's share of them.
+  Mpi::Broadcast(1, &distinct, 0, comm);
+  auto bytes = static_cast<std::int64_t>(names.size());
+  Mpi::Broadcast(1, &bytes, 0, comm);
+  names.resize(static_cast<std::size_t>(bytes));
+  Mpi::BroadcastLarge(bytes, names.data(), 0, comm);
+  std::vector<std::int64_t> triangles(static_cast<std::size_t>(distinct), 0);
+  const int size = Mpi::Size(comm), rank = Mpi::Rank(comm);
+  std::size_t cursor = 0;
+  for (std::int64_t i = 0; i < distinct; i++)
+  {
+    const std::string name = GetText(names, cursor);
+    if (i % size == rank)
+    {
+      triangles[static_cast<std::size_t>(i)] = StoredTriangles(store / name / "entry.npz");
+    }
+  }
+  Mpi::GlobalSum(static_cast<int>(triangles.size()), triangles.data(), comm);
+  for (std::size_t p = 0; p < placements.size(); p++)
+  {
+    work[p] = (build_of[p] >= 0) ? triangles[static_cast<std::size_t>(build_of[p])] : 0;
   }
   Mpi::Broadcast(static_cast<int>(work.size()), work.data(), 0, comm);
   return work;

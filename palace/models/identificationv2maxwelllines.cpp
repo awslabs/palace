@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <numeric>
 #include <stdexcept>
 #include <tuple>
@@ -145,23 +146,35 @@ std::vector<LinePiece> GatherLinePieces(std::span<const LinePiece> pieces,
                                         std::span<const double> values, int width,
                                         MPI_Comm comm, std::vector<double> &out_values)
 {
-  constexpr std::int64_t kExact = std::int64_t(1) << 53;
-  const int size = Mpi::Size(comm), rank = Mpi::Rank(comm);
+  auto gathered = GatherLinePiecesInPlace(
+      pieces, std::vector<double>(values.begin(), values.end()), width, comm);
   const std::size_t w = static_cast<std::size_t>(std::max(width, 0));
+  out_values.clear();
+  for (std::size_t k = 0; k < gathered.pieces.size(); k++)
+  {
+    out_values.insert(out_values.end(), gathered.Values(k), gathered.Values(k) + w);
+  }
+  return std::move(gathered.pieces);
+}
+
+GatheredLinePieces GatherLinePiecesInPlace(std::span<const LinePiece> pieces,
+                                           std::vector<double> values, int width,
+                                           MPI_Comm comm)
+{
+  constexpr std::int64_t kExact = std::int64_t(1) << 53;
+  constexpr std::int64_t kMost = std::numeric_limits<int>::max();
+  const int size = Mpi::Size(comm), rank = Mpi::Rank(comm);
+  const std::size_t w = static_cast<std::size_t>(std::max(width, 0)), record = 7 + w;
   bool defect = width < 0 || values.size() != w * pieces.size();
-  std::vector<std::vector<double>> to(size);
+  // Each destination's records in the pieces' order: counted, then written once.
+  std::vector<std::int64_t> count(size, 0);
   for (std::size_t i = 0; i < pieces.size() && !defect; i++)
   {
     const auto &p = pieces[i];
     defect = p.triangle < 0 || p.triangle > kExact || p.owner < 0 || p.owner >= size;
     if (!defect)
     {
-      to[p.owner].insert(to[p.owner].end(),
-                         {static_cast<double>(p.triangle), static_cast<double>(p.segment),
-                          static_cast<double>(p.stretch), static_cast<double>(p.holder),
-                          static_cast<double>(p.element), p.t0, p.t1});
-      to[p.owner].insert(to[p.owner].end(), values.begin() + w * i,
-                         values.begin() + w * (i + 1));
+      count[p.owner]++;
     }
   }
   // A defect on one rank is told on every rank before the exchange.
@@ -172,30 +185,79 @@ std::vector<LinePiece> GatherLinePieces(std::span<const LinePiece> pieces,
                            "owner or triangle index is out of range, or its values do not "
                            "match the pieces");
   }
-  const auto from = Exchange(std::move(to), comm);
-  std::vector<LinePiece> got;
-  std::vector<const double *> payload;
-  for (const auto &records : from)
+  bool beyond =
+      static_cast<std::int64_t>(pieces.size()) > kMost / static_cast<std::int64_t>(record);
+  Mpi::GlobalOr(1, &beyond, comm);
+  if (beyond)
   {
-    for (std::size_t at = 0; at + 7 + w <= records.size(); at += 7 + w)
+    throw std::logic_error("IDENTIFICATION v2 STOP in the Maxwell line pieces: a rank's "
+                           "records exceed one exchange's count");
+  }
+  std::vector<int> send(size), recv(size), sdispl(size + 1, 0), rdispl(size + 1, 0);
+  for (int r = 0; r < size; r++)
+  {
+    send[r] = static_cast<int>(count[r] * static_cast<std::int64_t>(record));
+    sdispl[r + 1] = sdispl[r] + send[r];
+  }
+  std::vector<double> packed(static_cast<std::size_t>(sdispl[size]));
+  std::vector<int> cursor(sdispl.begin(), sdispl.begin() + size);
+  for (std::size_t i = 0; i < pieces.size(); i++)
+  {
+    const auto &p = pieces[i];
+    double *r = packed.data() + cursor[p.owner];
+    r[0] = static_cast<double>(p.triangle), r[1] = static_cast<double>(p.segment);
+    r[2] = static_cast<double>(p.stretch), r[3] = static_cast<double>(p.holder);
+    r[4] = static_cast<double>(p.element), r[5] = p.t0, r[6] = p.t1;
+    std::copy(values.begin() + w * i, values.begin() + w * (i + 1), r + 7);
+    cursor[p.owner] += static_cast<int>(record);
+  }
+  std::vector<double>().swap(values);  // the values live in the records from here on
+  Mpi::Alltoall(1, send.data(), recv.data(), comm);
+  bool wide = false;  // what a rank receives is one count too
+  for (int r = 0; r < size; r++)
+  {
+    wide = wide || recv[r] > std::numeric_limits<int>::max() - rdispl[r];
+    rdispl[r + 1] = wide ? 0 : rdispl[r] + recv[r];
+  }
+  Mpi::GlobalOr(1, &wide, comm);
+  if (wide)
+  {
+    throw std::logic_error("IDENTIFICATION v2 STOP in the Maxwell line pieces: a rank's "
+                           "records exceed one exchange's count");
+  }
+  GatheredLinePieces out;
+  out.width = width;
+  out.records.resize(static_cast<std::size_t>(rdispl[size]));
+  Mpi::Alltoallv(packed.data(), send.data(), sdispl.data(), out.records.data(), recv.data(),
+                 rdispl.data(), comm);
+  std::vector<double>().swap(packed);
+  // The pieces in the order they came (source rank after source rank, each source's in
+  // its own order), then the owner's order by an index sort: equal pieces keep the order
+  // they came in.
+  std::vector<LinePiece> got;
+  std::vector<std::size_t> where;
+  got.reserve(out.records.size() / record), where.reserve(out.records.size() / record);
+  for (int s = 0; s < size; s++)
+  {
+    const auto last = static_cast<std::size_t>(rdispl[s + 1]);
+    for (auto a = static_cast<std::size_t>(rdispl[s]); a + record <= last; a += record)
     {
-      const double *r = records.data() + at;
+      const double *r = out.records.data() + a;
       got.push_back({rank, static_cast<std::int64_t>(r[0]), static_cast<int>(r[1]),
                      static_cast<int>(r[2]), static_cast<int>(r[3]), static_cast<int>(r[4]),
                      r[5], r[6]});
-      payload.push_back(r + 7);
+      where.push_back(a + 7);
     }
   }
   std::vector<std::size_t> order(got.size());
   std::iota(order.begin(), order.end(), std::size_t(0));
   std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b)
                    { return PieceOrder(got[a], got[b]); });
-  std::vector<LinePiece> out;
-  out_values.clear();
+  out.pieces.reserve(got.size()), out.at.reserve(got.size());
   for (const auto i : order)
   {
-    out.push_back(got[i]);
-    out_values.insert(out_values.end(), payload[i], payload[i] + w);
+    out.pieces.push_back(got[i]);
+    out.at.push_back(where[i]);
   }
   return out;
 }

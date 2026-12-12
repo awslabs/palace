@@ -8,6 +8,7 @@
 #include <cstring>
 #include <optional>
 #include <set>
+#include <stdexcept>
 #include <tuple>
 #include <utility>
 
@@ -1289,15 +1290,20 @@ std::string CheckProblem3D(const Problem3D &p)
   return {};
 }
 
-Decision Within3D(const Problem3D &A, int ia, const Problem3D &B, int ib, double t,
-                  GroundRole role)
+namespace
+{
+
+// Within3D's decision; checked: both problems are known to pass CheckProblem3D (a pure
+// check: the same answer at every call), which is then not run again.
+Decision Within3DWith(const Problem3D &A, int ia, const Problem3D &B, int ib, double t,
+                      GroundRole role, bool checked)
 {
   const auto refuse = [](Cause3D c)
   { return Decision{false, static_cast<std::uint8_t>(c)}; };
   if (!(t > 0.0) || !InDomain(t) || ia < 0 || ib < 0 ||
       ia >= static_cast<int>(A.readings.size()) ||
-      ib >= static_cast<int>(B.readings.size()) || !CheckProblem3D(A).empty() ||
-      !CheckProblem3D(B).empty())
+      ib >= static_cast<int>(B.readings.size()) ||
+      (!checked && (!CheckProblem3D(A).empty() || !CheckProblem3D(B).empty())))
   {
     return refuse(Cause3D::kInput);
   }
@@ -1341,6 +1347,20 @@ Decision Within3D(const Problem3D &A, int ia, const Problem3D &B, int ib, double
   }
   const Cause3D narrow = NarrowClause3D(A, ra, B, rb, t, role);  // last (E1)
   return {narrow == Cause3D::kWithin, static_cast<std::uint8_t>(narrow)};
+}
+
+}  // namespace
+
+Decision Within3D(const Problem3D &A, int ia, const Problem3D &B, int ib, double t,
+                  GroundRole role)
+{
+  return Within3DWith(A, ia, B, ib, t, role, false);
+}
+
+Decision Within3DChecked(const Problem3D &A, int ia, const Problem3D &B, int ib, double t,
+                         GroundRole role)
+{
+  return Within3DWith(A, ia, B, ib, t, role, true);
 }
 
 Decision Within3DAny(const Problem3D &A, const Problem3D &B, double t, GroundRole role)
@@ -1585,11 +1605,8 @@ int DepthSign(double x, double a, double tR, double R)
       { return Lift<T>(a) - Lift<T>(std::abs(x)) - Lift<T>(tR) * Lift<T>(R); });
 }
 
-struct End2D
-{
-  double x;
-  int side, label;  // side +1: metal on x > end; label a kind, kKindServed for the own edge
-};
+// One end as Within2D reads it (declared in the header: a reading keeps them).
+using End2D = SectionEnd2D;
 
 int RoleKind2D(int k, GroundRole role)
 {
@@ -1807,17 +1824,98 @@ bool ImagesCover(const SectionProblem &A, const SectionProblem &B, double tR, do
 
 }  // namespace
 
-Decision Within2D(const SectionProblem &A, const SectionProblem &B, double t_R,
-                  GroundRole role)
+const std::vector<std::tuple<int, int, double, double>> &SectionReading2D::Walls() const
 {
+  if (!walls_)
+  {
+    walls_ = SortedWalls(*p_);
+  }
+  return *walls_;
+}
+
+const std::vector<int> &SectionReading2D::Parities() const
+{
+  if (!parities_)
+  {
+    parities_ = SortedParities(*p_);
+  }
+  return *parities_;
+}
+
+const std::array<int, 2> &SectionReading2D::Groups() const
+{
+  if (!groups_)
+  {
+    groups_ = GroupCounts2D(*p_, t_R_, role_);
+  }
+  return *groups_;
+}
+
+const std::array<std::vector<SectionEnd2D>, 2> &SectionReading2D::Ends() const
+{
+  if (!ends_)
+  {
+    ends_ = Ends2D(*p_, role_);
+  }
+  return *ends_;
+}
+
+bool SectionReading2D::NearEnd(int j, int k) const
+{
+  auto &near = near_[static_cast<std::size_t>(j)][static_cast<std::size_t>(k)];
+  if (!near)
+  {
+    const double R = p_->R, x = k == 0 ? -R : (k == 1 ? 0.0 : R);
+    bool near_end = false;
+    for (const End2D &e : Ends()[static_cast<std::size_t>(j)])
+    {
+      near_end = near_end || AbsDiffWithin(x, e.x, t_R_, R);
+    }
+    near = near_end;
+  }
+  return *near;
+}
+
+int SectionReading2D::Occupancy(int j, int k) const
+{
+  auto &occupancy = occupancy_[static_cast<std::size_t>(j)][static_cast<std::size_t>(k)];
+  if (!occupancy)
+  {
+    const double R = p_->R;
+    occupancy = Occupancy2D(*p_, j, k == 0 ? -R : (k == 1 ? 0.0 : R), role_);
+  }
+  return *occupancy;
+}
+
+const NarrowWidths &SectionReading2D::Narrow() const
+{
+  if (!narrow_)
+  {
+    narrow_ = ReadNarrowWidths(*p_);
+  }
+  return *narrow_;
+}
+
+// Within2D's decision; checked: both problems are known to pass CheckSectionProblem (a
+// pure check: the same answer at every call), which is then not run again. What the
+// clauses read of one problem alone comes from its reading, in the clauses' own order.
+Decision Within2DRead(const SectionReading2D &ra, const SectionReading2D &rb, bool checked)
+{
+  if (ra.ToleranceR() != rb.ToleranceR() || ra.Role() != rb.Role())
+  {
+    throw std::logic_error("identification v2 problems: two section readings of "
+                           "different tolerances or roles");
+  }
+  const SectionProblem &A = ra.Problem(), &B = rb.Problem();
+  const double t_R = ra.ToleranceR();
   const auto refuse = [](Cause2D c)
   { return Decision{false, static_cast<std::uint8_t>(c)}; };
-  if (!(t_R > 0.0) || !InDomain(t_R) || !CheckSectionProblem(A).empty() ||
-      !CheckSectionProblem(B).empty())
+  if (!(t_R > 0.0) || !InDomain(t_R) ||
+      (!checked && (!CheckSectionProblem(A).empty() || !CheckSectionProblem(B).empty())))
   {
     return refuse(Cause2D::kInput);
   }
-  const auto wa = SortedWalls(A), wb = SortedWalls(B);
+  const auto &wa = ra.Walls(), &wb = rb.Walls();
   bool same_steps = wa.size() == wb.size();
   for (std::size_t i = 0; same_steps && i < wa.size(); i++)
   {
@@ -1826,7 +1924,7 @@ Decision Within2D(const SectionProblem &A, const SectionProblem &B, double t_R,
                  std::get<2>(wa[i]) == std::get<2>(wb[i]);
   }
   if (A.disc != B.disc || A.R != B.R || A.a != B.a || A.facing != B.facing || !same_steps ||
-      SortedParities(A) != SortedParities(B))
+      ra.Parities() != rb.Parities())
   {
     return refuse(Cause2D::kDiscrete);
   }
@@ -1835,25 +1933,18 @@ Decision Within2D(const SectionProblem &A, const SectionProblem &B, double t_R,
   {
     return refuse(Cause2D::kGap);
   }
-  if (GroupCounts2D(A, t_R, role) != GroupCounts2D(B, t_R, role))
+  if (ra.Groups() != rb.Groups())
   {
     return refuse(Cause2D::kGroups);
   }
-  const auto ea = Ends2D(A, role), eb = Ends2D(B, role);
+  const auto &ea = ra.Ends(), &eb = rb.Ends();
   const int sheets = A.facing ? 2 : 1;
   for (int j = 0; j < sheets; j++)
   {
-    for (const double x : {-R, 0.0, R})
+    for (int k = 0; k < 3; k++)  // x = -R, 0, R (R is equal in both)
     {
-      bool near_end = false;
-      for (const auto *E : {&ea[j], &eb[j]})
-      {
-        for (const End2D &e : *E)
-        {
-          near_end = near_end || AbsDiffWithin(x, e.x, t_R, R);
-        }
-      }
-      if (!near_end && Occupancy2D(A, j, x, role) != Occupancy2D(B, j, x, role))
+      const bool near_end = ra.NearEnd(j, k) || rb.NearEnd(j, k);
+      if (!near_end && ra.Occupancy(j, k) != rb.Occupancy(j, k))
       {
         return refuse(Cause2D::kOccupancy);
       }
@@ -1890,7 +1981,7 @@ Decision Within2D(const SectionProblem &A, const SectionProblem &B, double t_R,
   {
     return refuse(Cause2D::kImages);
   }
-  switch (NarrowClause(ReadNarrowWidths(A), ReadNarrowWidths(B), true, t_R, R))
+  switch (NarrowClause(ra.Narrow(), rb.Narrow(), true, t_R, R))
   {
     case NarrowCause::kNone:
       return {true, static_cast<std::uint8_t>(Cause2D::kWithin)};
@@ -1908,6 +1999,19 @@ Decision Within2D(const SectionProblem &A, const SectionProblem &B, double t_R,
       break;
   }
   return refuse(Cause2D::kInput);
+}
+
+Decision Within2D(const SectionProblem &A, const SectionProblem &B, double t_R,
+                  GroundRole role)
+{
+  return Within2DRead(SectionReading2D(A, t_R, role), SectionReading2D(B, t_R, role),
+                      false);
+}
+
+Decision Within2DChecked(const SectionProblem &A, const SectionProblem &B, double t_R,
+                         GroundRole role)
+{
+  return Within2DRead(SectionReading2D(A, t_R, role), SectionReading2D(B, t_R, role), true);
 }
 
 std::string BucketKey2D(const SectionProblem &p)

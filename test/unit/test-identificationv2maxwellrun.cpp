@@ -3,7 +3,9 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -41,6 +43,7 @@
 #include "utils/constants.hpp"
 #include "utils/iodata.hpp"
 #include "utils/labels.hpp"
+#include "utils/tablecsv.hpp"
 #include "utils/units.hpp"
 
 using namespace palace;
@@ -398,6 +401,127 @@ TEST_CASE("IdentificationV2 Maxwell run THE PER-RUN TABLE: a comma in a text cel
   std::filesystem::remove(path);
 }
 
+// THE ROW WRITER OF THE LARGE TABLES (ServedCsvRows): the file's bytes are those the table
+// writer gives for the same columns and cells (the header, every column kind and option,
+// the non-finite cells, more rows than one block), a table with no row its header; a row
+// without a cell and a cell of the other kind are defects.
+TEST_CASE("IdentificationV2 Maxwell run THE ROW WRITER: the table writer's bytes",
+          "[identificationv2][Serial]")
+{
+  const auto dir = std::filesystem::temp_directory_path();
+  const auto path = dir / "idv2-rows-writer.csv", ref_path = dir / "idv2-rows-table.csv";
+  const auto columns = [](Table &table)
+  {
+    table.insert(Column::Integer("i", "i"));
+    table.insert("x", "x (a default number)");
+    table.insert(Column::Text("t", "a text"));
+    table.insert(Column("y", "y", 0, 2, 5, ""));
+    table.insert(Column::Integer("n", "an integer under a long header"));
+    table.insert(Column("z", "a number under a header longer than its width", 0, 1, 3));
+    table.insert(Column("w", "w", 0, 3, 4, " "));  // a sign neither '+' nor none
+  };
+  const double inf = std::numeric_limits<double>::infinity();
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  std::vector<std::array<double, 4>> cells = {
+      {0.0, 0.0, 0.0, 0.0},
+      {1.0, -0.0, 1.0, -1.0},
+      {2.0, nan, nan, nan},
+      {3.0, inf, -inf, inf},
+      {4.0, -inf, inf, -inf},
+      {5.0, 1e-300, 1e300, 5e-324},
+      {-6.0, -1e-300, -1e300, 1.0},
+      {nan, 1.5, 2.5, 3.5},
+      {inf, 9.999999999999e99, 1e100, 1e-100},
+      {-inf, 0.1, 0.2, 0.3},
+      {123456789.0, 1.0 / 3.0, 2.0 / 3.0, -1.0 / 7.0}};
+  std::uint64_t state = 20261212;  // a fixed stream: more rows than one block holds
+  const auto next = [&state]()
+  {
+    state = state * 6364136223846793005ULL + 1442695040888963407ULL;
+    return static_cast<double>(static_cast<std::int64_t>(state >> 11)) * 0x1.0p-40 - 4096.0;
+  };
+  while (cells.size() < 60000)
+  {
+    const double a = next(), b = next(), c = next();
+    cells.push_back({static_cast<double>(cells.size()), a, b * std::exp(0.05 * c), c});
+  }
+  const auto text_of = [](std::size_t k)
+  { return (k % 3 == 0) ? std::string("-") : fmt::format("word {}; more", k % 1000); };
+  TableWithCSVFile ref(ref_path.string());
+  columns(ref.table);
+  Table table;
+  columns(table);
+  ServedCsvRows rows(path.string(), std::move(table));
+  const std::size_t ci = rows.IndexOf("i"), cx = rows.IndexOf("x"), ct = rows.IndexOf("t"),
+                    cy = rows.IndexOf("y"), cn = rows.IndexOf("n"), cz = rows.IndexOf("z"),
+                    cw = rows.IndexOf("w");
+  CHECK_THROWS_AS(rows.IndexOf("none"), std::out_of_range);
+  const auto seconds = [](std::chrono::steady_clock::time_point t)
+  { return std::chrono::duration<double>(std::chrono::steady_clock::now() - t).count(); };
+  auto lap = std::chrono::steady_clock::now();
+  for (std::size_t k = 0; k < cells.size(); k++)
+  {
+    const auto &c = cells[k];
+    ref.table["i"] << c[0];
+    ref.table["x"] << c[1];
+    ref.table["t"] << text_of(k);
+    ref.table["y"] << c[2];
+    ref.table["n"] << static_cast<double>(static_cast<int>(k) - 7);
+    ref.table["z"] << c[3];
+    ref.table["w"] << -0.5 * c[1];
+  }
+  ref.WriteFullTableTrunc();
+  const double table_seconds = seconds(lap);
+  lap = std::chrono::steady_clock::now();
+  for (std::size_t k = 0; k < cells.size(); k++)
+  {
+    const auto &c = cells[k];
+    rows.Number(cz, c[3]);  // any order of a row's cells
+    rows.Text(ct, text_of(k));
+    rows.Number(ci, c[0]);
+    rows.Number(cn, static_cast<double>(static_cast<int>(k) - 7));
+    rows.Number(cy, c[2]);
+    rows.Number(cx, c[1]);
+    rows.Number(cw, -0.5 * c[1]);
+    rows.EndRow();
+  }
+  CHECK(rows.Rows() == cells.size());
+  CHECK_THROWS_AS(rows.Number(ct, 1.0), std::logic_error);
+  CHECK_THROWS_AS(rows.Text(cx, "a"), std::logic_error);
+  rows.Number(cx, 1.0);
+  CHECK_THROWS_AS(rows.EndRow(), std::logic_error);  // a row without its other cells
+  rows.Close();
+  const double rows_seconds = seconds(lap);
+  const auto bytes = [](const std::filesystem::path &file)
+  {
+    std::ifstream in(file, std::ios::binary);
+    return std::string((std::istreambuf_iterator<char>(in)), {});
+  };
+  const std::string written = bytes(path), table_written = bytes(ref_path);
+  CHECK(written.size() > 2 * ServedCsvRows::kBlockBytes);
+  CHECK(written.size() == table_written.size());
+  CHECK(written == table_written);
+  // The two writers' rates on this file (information; no bar).
+  WARN(fmt::format("the row writer {:.3f} s, the table writer {:.3f} s for {} bytes "
+                   "({:.0f} and {:.0f} MB/s)",
+                   rows_seconds, table_seconds, written.size(),
+                   1e-6 * written.size() / rows_seconds,
+                   1e-6 * written.size() / table_seconds));
+  // No row: the header alone, as the table writes it.
+  {
+    TableWithCSVFile empty_ref(ref_path.string());
+    columns(empty_ref.table);
+    empty_ref.WriteFullTableTrunc();
+    Table empty;
+    columns(empty);
+    ServedCsvRows none(path.string(), std::move(empty));
+    none.Close();
+    CHECK(bytes(path) == bytes(ref_path));
+    CHECK(!bytes(path).empty());
+  }
+  std::filesystem::remove(path), std::filesystem::remove(ref_path);
+}
+
 // THE ROWS OF A BATCH (ruling WM-R58 m2): two whole fields of one planted part (one SA
 // target entry) at their own frequency and excitation: each field's rows carry its own
 // (field 0's taken for both, or the order of the fields swapped, fails).
@@ -706,5 +830,55 @@ TEST_CASE_METHOD(
   {
     CHECK(served.metadata.is_null());
     CHECK(served.rows.empty());
+  }
+}
+
+TEST_CASE("IdentificationV2 Maxwell run THE BATCH LAW: the held fields' share of a node's "
+          "headroom gives the fields a batch, within one and its most",
+          "[identificationv2][Serial]")
+{
+  // MaxwellBatchFields: floor((kHeadroomShare x headroom - once) / field), at least 1, at
+  // most kMaxwellFieldsPerBatchMost; 1 when a number is missing (zero, negative: the
+  // headroom not read; not a number).
+  const double GiB = 1073741824.0, MiB = 1048576.0;
+  CHECK(kHeadroomShare == 1.0 / 12.0);
+  CHECK(MaxwellBatchFields(42.0 * GiB, 1.0 * GiB) == 3);  // 3.5: the floor
+  CHECK(MaxwellBatchFields(47.9 * GiB, 1.0 * GiB) == 3);  // floor, never above
+  CHECK(MaxwellBatchFields(54.0 * GiB, 1.0 * GiB) == 4);
+  CHECK(MaxwellBatchFields(18.0 * GiB, 1.0 * GiB) == 1);
+  CHECK(MaxwellBatchFields(6.0 * GiB, 1.0 * GiB) == 1);  // below one: one field a batch
+  CHECK(MaxwellBatchFields(131.0 * GiB, 92.0 * MiB) == kMaxwellFieldsPerBatchMost);
+  CHECK(MaxwellBatchFields(1.0e300, 1.0e-300) == kMaxwellFieldsPerBatchMost);
+  REQUIRE(kMaxwellFieldsPerBatchMost == 16);
+  CHECK(MaxwellBatchFields(186.0 * MiB, MiB) == 15);  // 15.5: the floor
+  CHECK(MaxwellBatchFields(198.0 * MiB, MiB) == 16);  // 16.5: the most
+  CHECK(MaxwellBatchFields(1980.0 * MiB, MiB) == 16);
+  // WITH ONE CHUNK OF THE STORED MODELS: floor((share x headroom - once) / field): the
+  // second chip's counts (once 6.098 GB; a field 1.4316 GB) on its node (a headroom of
+  // 1.45e12 bytes: 80 fields fit: the most) and on smaller nodes.
+  const double once = 6.098e9, field = 1.4316e9;
+  CHECK(MaxwellBatchFields(1.45e12, field, once) == 16);
+  CHECK(MaxwellBatchFields(330.0 * GiB, field, once) == 16);  // 16.4
+  CHECK(MaxwellBatchFields(320.0 * GiB, field, once) == 15);  // 15.7
+  CHECK(MaxwellBatchFields(120.0 * GiB, field, once) == 3);   // 3.2
+  CHECK(MaxwellBatchFields(90.0 * GiB, field, once) == 1);    // 1.4
+  CHECK(MaxwellBatchFields(80.0 * GiB, field, once) == 1);    // 0.7: one field a batch
+  CHECK(MaxwellBatchFields(60.0 * GiB, field, once) == 1);    // once beyond the share
+  CHECK(MaxwellBatchFields(66.0 * GiB, 1.0 * GiB, 1.0 * GiB) == 4);  // 4.5
+  // IT GROWS WHEN THE RUN HOLDS LESS (a share of the resident memory shrank with every
+  // saving: three fields a batch became one): a node of 256 GiB, the run's resident
+  // memory at the first field 180, 130 and 50 GiB.
+  CHECK(MaxwellBatchFields(HeadroomBytes(256.0 * GiB, 180.0 * GiB, 0.0), field, once) == 1);
+  CHECK(MaxwellBatchFields(HeadroomBytes(256.0 * GiB, 130.0 * GiB, 0.0), field, once) == 3);
+  CHECK(MaxwellBatchFields(HeadroomBytes(256.0 * GiB, 50.0 * GiB, 0.0), field, once) == 8);
+  // A share given by the caller.
+  CHECK(MaxwellBatchFields(199.0 * GiB, 1.43e9, 6.1e9, 0.10) == 10);
+  CHECK(MaxwellBatchFields(199.0 * GiB, 0.84e9, 6.1e9, 0.10) == 16);  // 18.2: the most
+  CHECK(MaxwellBatchFields(199.0 * GiB, 1.43e9, 0.0, 0.05) == 7);
+  CHECK(MaxwellBatchFields(199.0 * GiB, 1.43e9, 30.0e9, 0.10) == 1);  // once beyond it
+  for (const double bad : {0.0, -1.0, std::numeric_limits<double>::quiet_NaN()})
+  {
+    CHECK(MaxwellBatchFields(bad, MiB) == 1);
+    CHECK(MaxwellBatchFields(GiB, bad) == 1);
   }
 }

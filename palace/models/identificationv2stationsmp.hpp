@@ -82,7 +82,13 @@ double SmpQz(double x);
 // std::invalid_argument for an input error (no lists, an index or a claim beyond them, a
 // process CheckSmpProcess refuses, units other than micrometres) and std::logic_error if
 // the SMP made fails ReadSmpSectionProblem (an invariant). Nothing a design holds stops it.
-StationSmp StationSmpOf(const StationSmpInputs &in, std::size_t k, int substrate_side);
+// bytes false: the canonical text is not made (StationSmp.bytes stays empty), for a caller
+// that reads the cause, the problem, the weight and the side only; the text cannot throw on
+// an SMP, so every other member and every throw is the same. process_checked (a caller's
+// flag over its calls with ONE unchanged in.process): where it is true the process is not
+// checked again; a call that checks it and passes sets it, at the check's own place.
+StationSmp StationSmpOf(const StationSmpInputs &in, std::size_t k, int substrate_side,
+                        bool bytes = true, bool *process_checked = nullptr);
 
 }  // namespace palace::identv2
 
